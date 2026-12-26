@@ -74,7 +74,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStarkRefinement
-  (packDigest8 address_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
+  (packDigest8V05 addressV05_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor batchClaimsFp callableIndexFast)
@@ -592,7 +592,7 @@ section LiveOuterClaimBridges
 /-- Packed `"ix/compress-wrap/v1\0"` statement-root digest for a 32-byte VK digest `vkDig` and
 a 32-byte claims digest `stmtHash`. -/
 def compressWrapStmtDigestOfHash (vkDig stmtHash : ByteArray) : Digest8 :=
-  packDigest8 (_root_.Address.blake3Pure
+  packDigest8V05 (_root_.AddressV05.blake3Pure
     (compressWrapStatementDomain ++ vkDig ++ stmtHash))
 
 /-- When `stmtHash = Cryptix.CertiFRI.P3.blake3 cb`, `compressWrapStmtDigestOfHash` equals
@@ -944,8 +944,8 @@ theorem ShippedHopOuterClaimWitness.batchClaimsFp_eq_requestClaimRows
     exact hclaims hpay
 
 /-- Bundled live per-hop `outerClaimOkTiling2Checked_{pinned,single,zk}` + `OuterHopPin` chaining
-+ **production pinned-intermediate / terminal-unpinned discipline** + **explicit `Address.blake3Pure`
-hop VK-hash binding (`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`)**
++ **production pinned-intermediate / terminal-unpinned discipline** + **explicit `AddressV05.blake3Pure`
+hop VK-hash binding (`(_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`)**
 across all `m + 1` shipped hops (Finding 18B). -/
 def ShippedLiveOuterClaimHolds {m : ℕ}
     (hops : Fin (m + 1) → ShippedMultiHop)
@@ -955,7 +955,7 @@ def ShippedLiveOuterClaimHolds {m : ℕ}
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).toCompressWrapNarrowHop.base) : Prop :=
   (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
   (hops (Fin.last m)).isPinned = false ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
   (vkDig 0).size = 32 ∧
   (∀ i : Fin m, (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin m, vkDig i.succ = (pins i).vkDigest) ∧
@@ -971,7 +971,7 @@ def ShippedLiveOuterClaimHolds {m : ℕ}
     ShippedHopOuterClaimWitness (hops i) (cps i) (R i) (vkDig i) (cb i))
 
 /-- Complete multi-hop unchaining conclusion (Finding 18B): production pinned intermediate prefix +
-terminal unpinned/ZK hop + explicit `Address.blake3Pure (hops i.castSucc).vkBytes = vkDig i.succ`
+terminal unpinned/ZK hop + explicit `AddressV05.blake3Pure (hops i.castSucc).vkBytes = vkDig i.succ`
 VK-hash binding + `HopChainValid` + `chainHopStatementsChecked` + `tiling2ExpectedArgs true` +
 concrete per-hop `verifyMultiStarkProofPureF = 1` witness bytes with exact BLAKE3 digests down to
 `(vkDig 0, cb 0)` (up to a target-scoped 256-bit BLAKE3 second-preimage collision
@@ -982,7 +982,7 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
     (vkDig cb : Fin (m + 1) → ByteArray) : Prop :=
   (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
   (hops (Fin.last m)).isPinned = false ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
     (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
@@ -992,9 +992,9 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
   ((∀ i : Fin (m + 1),
     ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-      digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+      digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+      digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
@@ -1003,7 +1003,7 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
 
 /-- **Complete live `outerClaimOkTiling2Checked` → shipped multi-hop unchaining soundness
 (Finding 18B: pinned intermediate hops `0..m-1` + terminal unpinned/ZK hop `m` + explicit
-`Address.blake3Pure` VK-hash chaining).** -/
+`AddressV05.blake3Pure` VK-hash chaining).** -/
 theorem shipped_outerClaimOkTiling2Checked_multihop_chain_sound {m : ℕ}
     (hops : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1) → ByteArray × ByteArray)
@@ -1046,7 +1046,7 @@ theorem shipped_outerClaimOkTiling2Checked_multihop_innerRoot {m : ℕ}
 /-- **Single-Event 3-Stage Live-`outerClaimOkTiling2Checked` + Shipped Multi-Hop Outer + `VSet.{u}`
 Soundness Lifter (Finding 18B):** composes ANY `CompressWrapMultiHopHeterogeneousPcdConclusion` over
 `ShippedMultiHop.liftHops hops` (pinned intermediate hops `0..m-1` + terminal unpinned/ZK hop `m` +
-explicit `Address.blake3Pure` VK-hash chaining) with `shipped_outerClaimOkTiling2Checked_multihop_chain_sound`
+explicit `AddressV05.blake3Pure` VK-hash chaining) with `shipped_outerClaimOkTiling2Checked_multihop_chain_sound`
 inside ONE joint-experiment probability event via `prob_mono`. -/
 theorem shipped_liveOuterClaim_of_threeStage_heterogeneous_conclusion
     {m : ℕ} (hops : Fin (m + 1) → ShippedMultiHop)
@@ -2170,7 +2170,7 @@ inhabited:
 - Hop `1` (terminal, verified by `OuterCompact`): concrete unpinned compact key
   (`stage1Pinning = false`, `toSystem = some sys1`, `toPinnedSystem = none`,
   `outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true`);
-- Explicit BLAKE3 VK-hash binding: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+- Explicit BLAKE3 VK-hash binding: `(_root_.AddressV05.blake3Pure kb0).hash = vkDig 1`,
   `(vkDig 1).size = 32`, and `(pins 0).vkDigest = vkDig 1`. -/
 
 section NonVacuityShippedMultiHop
@@ -2383,7 +2383,7 @@ a 2-hop chain consisting of:
 - Hop `1` (terminal): unpinned transparent `balanced` key (`stage1Pinning = false`,
   `toSystem = some sys1`, `toPinnedSystem = none`,
   `outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true`);
-- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+- Explicit BLAKE3 VK-hash chaining: `(_root_.AddressV05.blake3Pure kb0).hash = vkDig 1`,
   `(vkDig 1).size = 32`, and `(pins 0).vkDigest = vkDig 1`. -/
 theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
     ∃ (P0 P1 : Profile) (pre0 pre1 : Preset)
@@ -2411,7 +2411,7 @@ theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
       outerTiling2KeyCheckPinnedVk false true "balanced" kb1 = true ∧
       KeyChecks.fixedTraceOk sys1 T1 = true ∧
       k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 T1] ∧
-      (_root_.Address.blake3Pure kb0).hash = vkDig 1 ∧
+      (_root_.AddressV05.blake3Pure kb0).hash = vkDig 1 ∧
       (vkDig 1).size = 32 ∧
       (pins 0).vkDigest = vkDig 1 := by
   let kb0 := encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
@@ -2420,7 +2420,7 @@ theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
     nonvacuousCompactFixedTrace
   let d1 := FixedKeygen.fixedRoot (nonvacuousTerminalSystem FriParams.compact400KBBalanced)
     nonvacuousCompactFixedTrace
-  let dig1 := (_root_.Address.blake3Pure kb0).hash
+  let dig1 := (_root_.AddressV05.blake3Pure kb0).hash
   let pin0 : OuterHopPin :=
     { vkDigest := dig1, entryCallChannel := 0, entryFnIndex := 0 }
   let pins : Fin 1 → OuterHopPin := ![pin0]
@@ -2473,22 +2473,22 @@ theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
     nonvacuousTerminalKey_toPinnedSystem_none FriParams.compact400KBBalanced,
     nonvacuousTerminalKey_outerKeyCheck_balanced,
     nonvacuousTerminalSystem_fixedTraceOk_balanced (some d1),
-    by rw [hroot1]; rfl, rfl, address_blake3Pure_size kb0, rfl⟩
+    by rw [hroot1]; rfl, rfl, addressV05_blake3Pure_size kb0, rfl⟩
   simp [outerPinnedIntermediateProfile, nonvacuousPinnedOuterProfile, Preset.listBound]
 
 /-- **`Nonempty` 2-hop `ShippedMultiHop` chain inhabitation constructor (Finding 18B):**
 given any pinned intermediate `ShippedPinnedHop` and any terminal `ShippedNarrowHop`, produces a
 concrete `hops : Fin 2 → ShippedMultiHop` and `vkDig : Fin 2 → ByteArray` satisfying
 `(hops 0).isPinned = true`, `(hops 1).isPinned = false`, and
-`(_root_.Address.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
+`(_root_.AddressV05.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
 theorem nonempty_shippedMultiHop_2hop_pinnedPrefix_terminalUnpinned
     (h0 : ShippedPinnedHop) (h1 : ShippedNarrowHop) (vk0 : ByteArray) :
     ∃ (hops : Fin 2 → ShippedMultiHop) (vkDig : Fin 2 → ByteArray),
       (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
       (hops (Fin.last 1)).isPinned = false ∧
-      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+      (∀ i : Fin 1, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
   let hops : Fin 2 → ShippedMultiHop := ![.pinnedIntermediate h0, .terminalUnpinned h1]
-  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.AddressV05.blake3Pure h0.vkBytes).hash]
   refine ⟨hops, vkDig, ?_, rfl, ?_⟩
   · intro i; fin_cases i; rfl
   · intro i; fin_cases i; rfl

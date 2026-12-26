@@ -2461,42 +2461,6 @@ theorem blake3Linear_totalCompressions_linear (d' : Nat) (bs : ByteList)
   have h := totalCompressionsLoop_le linearBlockFuel bs 0 0 0 (by omega)
   omega
 
-/-! ## Section 6: Self-Tests (Official BLAKE3 Boundary Lengths) -/
-
-section SelfTests
-
-private def seqBytes (n : Nat) : List UInt8 :=
-  (List.range n).map fun i => UInt8.ofNat (i % 251)
-
--- Test empty, sub-word, word, sub-block, exact block, multi-block, exact chunk,
--- multi-chunk (2, 3, 4, 5 chunks!) against Blake3.Pure.digest
-#guard blake3LinearDigest (seqBytes 0) == Blake3.Pure.digest (seqBytes 0)
-#guard blake3LinearDigest (seqBytes 1) == Blake3.Pure.digest (seqBytes 1)
-#guard blake3LinearDigest (seqBytes 3) == Blake3.Pure.digest (seqBytes 3)
-#guard blake3LinearDigest (seqBytes 4) == Blake3.Pure.digest (seqBytes 4)
-#guard blake3LinearDigest (seqBytes 63) == Blake3.Pure.digest (seqBytes 63)
-#guard blake3LinearDigest (seqBytes 64) == Blake3.Pure.digest (seqBytes 64)
-#guard blake3LinearDigest (seqBytes 65) == Blake3.Pure.digest (seqBytes 65)
-#guard blake3LinearDigest (seqBytes 1024) == Blake3.Pure.digest (seqBytes 1024)
-#guard blake3LinearDigest (seqBytes 1025) == Blake3.Pure.digest (seqBytes 1025)
-#guard blake3LinearDigest (seqBytes 2048) == Blake3.Pure.digest (seqBytes 2048)
-#guard blake3LinearDigest (seqBytes 2049) == Blake3.Pure.digest (seqBytes 2049)
-#guard blake3LinearDigest (seqBytes 3073) == Blake3.Pure.digest (seqBytes 3073)
-#guard blake3LinearDigest (seqBytes 5121) == Blake3.Pure.digest (seqBytes 5121)
-
--- Test ByteList entrypoint directly on multi-chunk inputs
-#guard blake3LinearByteList (byteListOfUInt8List (seqBytes 0)) ==
-  byteListOfUInt8List (Blake3.Pure.digest (seqBytes 0)).toList
-#guard blake3LinearByteList (byteListOfUInt8List (seqBytes 1025)) ==
-  byteListOfUInt8List (Blake3.Pure.digest (seqBytes 1025)).toList
-#guard blake3LinearByteList (byteListOfUInt8List (seqBytes 3073)) ==
-  byteListOfUInt8List (Blake3.Pure.digest (seqBytes 3073)).toList
-
--- Test fallback byte loop (`fuel = 0`) agrees with `fuel = linearBlockFuel`
-#guard hashBlockFast 0 (byteListOfUInt8List (seqBytes 3073)) 0 0 ivWords [] ==
-  blake3LinearByteListWords (byteListOfUInt8List (seqBytes 3073))
-
-end SelfTests
 
 /-! ## Section 7: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]` or subset) -/
 

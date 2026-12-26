@@ -45,18 +45,24 @@ private theorem validBytes_of_canonicalBytes : ∀ {xs : ByteList},
   | .nil, _ => trivial
   | .cons _ _, ⟨hb, hr⟩ => ⟨hb, validBytes_of_canonicalBytes hr⟩
 
-/-- Plain BLAKE3 equivalence between `Address.blake3Pure` on `byteListToByteArray bs`
+/-- Legacy 32-byte BLAKE3 hash wrapped in `_root_.Address`, matching `AggregatePure`'s
+32-byte BLAKE3 (`bytesToAddr` / `digestBytesToAddress`) until `AggregatePure` cuts over to
+64-byte `B2M16`. -/
+def blake3Addr32 (ba : ByteArray) : _root_.Address :=
+  ⟨(AddressV05.blake3Pure ba).hash⟩
+
+/-- Plain BLAKE3 equivalence between `blake3Addr32` on `byteListToByteArray bs`
 and `digestBytesToAddress (bytesToAddr bs)` on any valid byte stream of length `≤ 1024 * 2^64`. -/
 theorem address_blake3Pure_eq_bytesToAddr {bs : ByteList} (hv : ValidBytes bs)
     (hlen : byteListLen bs ≤ 1024 * 2 ^ 64) :
-    _root_.Address.blake3Pure (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs) := by
+    blake3Addr32 (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs) := by
   have hpure := blake3HashBytes_eq_pure hv hlen
   unfold digestBytesToAddress bytesToAddr digestBytesToUInt8List
   rw [digest32ToDigestBytes_toUInt8List, byteListToUInt8List, List.append_nil]
-  change _root_.Address.blake3Pure (byteListToByteArray bs) =
+  change blake3Addr32 (byteListToByteArray bs) =
     ⟨⟨(digest32ToBytes (blake3HashBytes bs)).toList.toArray⟩⟩
   rw [hpure]
-  unfold _root_.Address.blake3Pure Blake3.Pure.hash byteListToByteArray
+  unfold blake3Addr32 AddressV05.blake3Pure Blake3.Pure.hash byteListToByteArray
   change (⟨⟨(Blake3.Pure.digest (byteListToUInt8List bs)).toArray⟩⟩ : _root_.Address) = _
   generalize Blake3.Pure.digest (byteListToUInt8List bs) = v
   cases v
@@ -282,7 +288,7 @@ inductive PinnedAcceptedAggrTree
   | dynamicLink {stmt : Ix.DynamicLink.DynamicLinkStatement} {wExt : ChildProofWitness} :
       PinnedChildProof wExt →
       Ix.Cert.Aggr.Shape17SecurityEnvelopeOk (toStarkParams (readSystem wExt.vkBytes).val.params) →
-      _root_.Address.blake3Pure (byteListToByteArray wExt.vkBytes) = stmt.circuit.vkDigest →
+      blake3Addr32 (byteListToByteArray wExt.vkBytes) = stmt.circuit.vkDigest →
       (bridgeCert? : Option { wB : ChildProofWitness // PinnedChildProof wB }) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
       sem.DynamicLinkValid stmt →
@@ -484,7 +490,7 @@ def PureAcceptedAggrTree.toPinnedAcceptedAggrTree
   | @PureAcceptedAggrTree.dynamicLink _ _ stmt wExt hExt hEnv hVk br? hBr hDL =>
       have hadmExt : ChildPinnedAdmissible wExt :=
         hadm wExt (by cases br? <;> simp [childWitnesses])
-      have hvkPure : _root_.Address.blake3Pure (byteListToByteArray wExt.vkBytes) =
+      have hvkPure : blake3Addr32 (byteListToByteArray wExt.vkBytes) =
           stmt.circuit.vkDigest := by
         have hf := hadmExt.streamsFit
         simp only [VerifierEntries.streamsFit, Bool.and_eq_true] at hf
@@ -595,29 +601,29 @@ Unlike global injectivity on infinite `ByteArray` (which is provably `False` by 
 `Blake3BindingOn tbl` is decidable and genuinely inhabitable on concrete `Address.blake3Pure`. -/
 structure Blake3BindingOn (tbl : List ByteArray) : Prop where
   no_collision : ∀ a ∈ tbl, ∀ b ∈ tbl,
-    _root_.Address.blake3Pure a = _root_.Address.blake3Pure b → a = b
+    blake3Addr32 a = blake3Addr32 b → a = b
   no_zero_merkle : ∀ a ∈ tbl, (a.size = 33 ∨ a.size = 65) →
-    _root_.Address.blake3Pure a ≠ digestBytesToAddress dummyDigestBytes
+    blake3Addr32 a ≠ digestBytesToAddress dummyDigestBytes
 
-/-- Concrete witness that `Blake3BindingOn tbl` fails: either a concrete `Address.blake3Pure`
-collision between two distinct preimages in `tbl` (`Ix.Cert.Aggr.RunHashedCollision tbl []`),
-or a concrete 33/65-byte Merkle preimage in `tbl` hashing to `0^32` (`dummyDigestBytes`). -/
+/-- Concrete witness that `Blake3BindingOn tbl` fails: either a concrete 32-byte `blake3Addr32`
+collision between two distinct preimages in `tbl`, or a concrete 33/65-byte Merkle preimage in
+`tbl` hashing to `0^32` (`dummyDigestBytes`). -/
 def Blake3CollisionWitness (tbl : List ByteArray) : Prop :=
-  Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision tbl [] ∨
+  (∃ a ∈ tbl, ∃ b ∈ tbl, a ≠ b ∧ blake3Addr32 a = blake3Addr32 b) ∨
   ∃ a ∈ tbl, (a.size = 33 ∨ a.size = 65) ∧
-    _root_.Address.blake3Pure a = digestBytesToAddress dummyDigestBytes
+    blake3Addr32 a = digestBytesToAddress dummyDigestBytes
 
 theorem blake3BindingOn_or_collision (tbl : List ByteArray) :
     Blake3BindingOn tbl ∨ Blake3CollisionWitness tbl := by
-  by_cases hcol : Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision tbl []
+  by_cases hcol : ∃ a ∈ tbl, ∃ b ∈ tbl, a ≠ b ∧ blake3Addr32 a = blake3Addr32 b
   · exact Or.inr (Or.inl hcol)
   · by_cases hzero : ∃ a ∈ tbl, (a.size = 33 ∨ a.size = 65) ∧
-        _root_.Address.blake3Pure a = digestBytesToAddress dummyDigestBytes
+        blake3Addr32 a = digestBytesToAddress dummyDigestBytes
     · exact Or.inr (Or.inr hzero)
     · refine Or.inl ⟨?_, ?_⟩
       · intro a ha b hb heq
         by_contra hne
-        exact hcol ⟨a, ha, b, by simpa using hb, hne, heq⟩
+        exact hcol ⟨a, ha, b, hb, hne, heq⟩
       · intro a ha hsz heq
         exact hzero ⟨a, ha, hsz, heq⟩
 
@@ -630,7 +636,7 @@ theorem blake3BindingOn_mono {tbl₁ tbl₂ : List ByteArray}
 /-- Computable finite checker for `Blake3BindingOn tbl` that evaluates `Address.blake3Pure`
 at most once per element of `tbl`. -/
 def blake3BindingOnB (tbl : List ByteArray) : Bool :=
-  let entries := tbl.map fun ba => (ba, _root_.Address.blake3Pure ba)
+  let entries := tbl.map fun ba => (ba, blake3Addr32 ba)
   let dummy := digestBytesToAddress dummyDigestBytes
   entries.all fun (a, ha) =>
     (!(a.size == 33 || a.size == 65) || decide (ha ≠ dummy)) &&
@@ -643,12 +649,12 @@ theorem blake3BindingOn_of_bool {tbl : List ByteArray}
   rw [List.all_eq_true] at h
   refine ⟨?_, ?_⟩
   · intro a ha b hb heq
-    have h1 := h (a, _root_.Address.blake3Pure a) (List.mem_map.mpr ⟨a, ha, rfl⟩)
+    have h1 := h (a, blake3Addr32 a) (List.mem_map.mpr ⟨a, ha, rfl⟩)
     simp only [Bool.and_eq_true, List.all_eq_true] at h1
-    have h2 := h1.2 (b, _root_.Address.blake3Pure b) (List.mem_map.mpr ⟨b, hb, rfl⟩)
+    have h2 := h1.2 (b, blake3Addr32 b) (List.mem_map.mpr ⟨b, hb, rfl⟩)
     exact (of_decide_eq_true h2) heq
   · intro a ha hsz
-    have h1 := h (a, _root_.Address.blake3Pure a) (List.mem_map.mpr ⟨a, ha, rfl⟩)
+    have h1 := h (a, blake3Addr32 a) (List.mem_map.mpr ⟨a, ha, rfl⟩)
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff,
       beq_eq_false_iff_ne, decide_eq_true_eq] at h1
     rcases h1.1 with ⟨h33, h65⟩ | hne
@@ -754,7 +760,7 @@ private theorem blake3HashBytes_normByteList (bs : ByteList) :
 for arbitrary (not necessarily `ValidBytes`) byte lists of length `≤ 1024 * 2^64`. -/
 theorem address_blake3Pure_eq_bytesToAddr_any {bs : ByteList}
     (hlen : byteListLen bs ≤ 1024 * 2 ^ 64) :
-    _root_.Address.blake3Pure (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs) := by
+    blake3Addr32 (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs) := by
   have hnorm := address_blake3Pure_eq_bytesToAddr (validBytes_normByteList bs)
     (by rw [byteListLen_normByteList]; exact hlen)
   have hba : byteListToByteArray (normByteList bs) = byteListToByteArray bs := by
@@ -806,14 +812,14 @@ private theorem nodePreimage_size (l r : DigestBytes) :
 
 private theorem aggrLeafHash_addr_eq (d : DigestBytes) :
     digestBytesToAddress (aggrLeafHash d) =
-      _root_.Address.blake3Pure (byteListToByteArray (.cons 0 (digestBytesOnto d .nil))) := by
+      blake3Addr32 (byteListToByteArray (.cons 0 (digestBytesOnto d .nil))) := by
   unfold aggrLeafHash
   exact (address_blake3Pure_eq_bytesToAddr_any (by
     simp only [byteListLen, byteListLen_digestBytesOnto]; decide)).symm
 
 private theorem aggrNodeHash_addr_eq (l r : DigestBytes) :
     digestBytesToAddress (aggrNodeHash l r) =
-      _root_.Address.blake3Pure
+      blake3Addr32
         (byteListToByteArray (.cons 1 (digestBytesOnto l (digestBytesOnto r .nil)))) := by
   unfold aggrNodeHash
   exact (address_blake3Pure_eq_bytesToAddr_any (by
@@ -2262,7 +2268,7 @@ decodes `{ lhs, rhs, typ, circuit? }` directly from the matching `0xE8 0x0E` pre
 def canonicalEvalLeafOfAddrOn (tbl : List ByteArray) (a : _root_.Address) :
     Ix.DynamicLink.EvalAssumption :=
   match tbl.find? (fun ba =>
-    decide (_root_.Address.blake3Pure ba = a) &&
+    decide (blake3Addr32 ba = a) &&
     ((aggrParseEvalAssumption (byteArrayToByteList ba)).ok == 1)) with
   | some ba => evalAssumptionOfParsed (aggrParseEvalAssumption (byteArrayToByteList ba))
   | none => { lhs := a, rhs := a, typ := a, circuit? := none }
@@ -2283,7 +2289,7 @@ directly from the matching 210-byte `0xE8 0x0F` preimage in `tbl`. -/
 def canonicalLinkedEntryOfAddrOn (tbl : List ByteArray) (a : _root_.Address) :
     Ix.DynamicLink.LinkedCircuitEntry :=
   match tbl.find? (fun ba =>
-    decide (_root_.Address.blake3Pure ba = a) &&
+    decide (blake3Addr32 ba = a) &&
     (parseLinkedEntry (byteArrayToByteList ba)).isSome) with
   | some ba =>
       (parseLinkedEntry (byteArrayToByteList ba)).getD
@@ -2309,7 +2315,7 @@ preimage in `tbl`. -/
 def canonicalCatalogMemberOfAddrOn (tbl : List ByteArray) (a : _root_.Address) :
     _root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop) :=
   match tbl.find? (fun ba =>
-    decide (_root_.Address.blake3Pure ba = a) &&
+    decide (blake3Addr32 ba = a) &&
     ((aggrParseCheckEnv (byteArrayToByteList ba)).ok == 1)) with
   | some ba =>
       let p := aggrParseCheckEnv (byteArrayToByteList ba)
@@ -2445,13 +2451,13 @@ def canonicalAggrDecodersOn (tbl : List ByteArray) : AggrTreeDecoders where
 theorem canonicalEvalLeafOfOn_eq_parsed {tbl : List ByteArray} (hB : Blake3BindingOn tbl)
     {ba : ByteArray} {d : DigestBytes}
     (hmem : ba ∈ tbl)
-    (hhash : _root_.Address.blake3Pure ba = digestBytesToAddress d)
+    (hhash : blake3Addr32 ba = digestBytesToAddress d)
     (hok : (aggrParseEvalAssumption (byteArrayToByteList ba)).ok = 1) :
     canonicalEvalLeafOfOn tbl d =
       evalAssumptionOfParsed (aggrParseEvalAssumption (byteArrayToByteList ba)) := by
   unfold canonicalEvalLeafOfOn canonicalEvalLeafOfAddrOn
   let pred : ByteArray → Bool := fun x =>
-    decide (_root_.Address.blake3Pure x = digestBytesToAddress d) &&
+    decide (blake3Addr32 x = digestBytesToAddress d) &&
     ((aggrParseEvalAssumption (byteArrayToByteList x)).ok == 1)
   have hp : pred ba = true := by
     simp [pred, hhash, hok]
@@ -2493,7 +2499,7 @@ theorem canonicalLinkedEntryOfOn_eq_parsed {tbl : List ByteArray} (hB : Blake3Bi
       rcases u with ⟨_,_,_,_,_,_,_,_⟩; simp [u64BytesOnto, byteListLen]; omega
     simp only [byteListLen, byteListLen_digestBytesOnto, hu64]
     omega
-  have hhash : _root_.Address.blake3Pure ba = targetAddr := by
+  have hhash : blake3Addr32 ba = targetAddr := by
     exact address_blake3Pure_eq_bytesToAddr_any hlen
   have hparse : parseLinkedEntry (byteArrayToByteList ba) =
       some
@@ -2509,7 +2515,7 @@ theorem canonicalLinkedEntryOfOn_eq_parsed {tbl : List ByteArray} (hB : Blake3Bi
     exact parseLinkedEntry_aggrLinkedEntryPreimage vkDigest entryIdx codec targetConst
       certConst evalType spec binding
   let pred : ByteArray → Bool := fun x =>
-    decide (_root_.Address.blake3Pure x = targetAddr) &&
+    decide (blake3Addr32 x = targetAddr) &&
     (parseLinkedEntry (byteArrayToByteList x)).isSome
   have hp : pred ba = true := by
     simp [pred, hhash, hparse]
@@ -2691,10 +2697,10 @@ theorem canonicalAggrDecodersOn_commitments {tbl : List ByteArray} (hB : Blake3B
     unfold canonicalCatalogMemberOfAddrOn
     obtain ⟨hv, hlen, _⟩ := aggrParseCheckEnv_valid_len hok
     set targetAddr := digestBytesToAddress (bytesToAddr bs)
-    have hhash : _root_.Address.blake3Pure (byteListToByteArray bs) = targetAddr :=
+    have hhash : blake3Addr32 (byteListToByteArray bs) = targetAddr :=
       address_blake3Pure_eq_bytesToAddr_any (by omega)
     let pred : ByteArray → Bool := fun x =>
-      decide (_root_.Address.blake3Pure x = targetAddr) &&
+      decide (blake3Addr32 x = targetAddr) &&
       ((aggrParseCheckEnv (byteArrayToByteList x)).ok == 1)
     have hp : pred (byteListToByteArray bs) = true := by
       dsimp only [pred]
@@ -3342,13 +3348,13 @@ theorem blake3BindingOn_twoLeaf_of_bool (a b : DigestBytes) :
   have hlenAB : byteListLen (.cons 1 (digestBytesOnto (aggrLeafHash a)
       (digestBytesOnto (aggrLeafHash b) .nil))) ≤ 1024 * 2 ^ 64 := by
     simp only [byteListLen, byteListLen_digestBytesOnto]; omega
-  have hA : _root_.Address.blake3Pure (aggrLeafPreimage a) =
+  have hA : blake3Addr32 (aggrLeafPreimage a) =
       digestBytesToAddress (digest32ToDigestBytes ha) :=
     address_blake3Pure_eq_bytesToAddr_any hlenA
-  have hB : _root_.Address.blake3Pure (aggrLeafPreimage b) =
+  have hB : blake3Addr32 (aggrLeafPreimage b) =
       digestBytesToAddress (digest32ToDigestBytes hb) :=
     address_blake3Pure_eq_bytesToAddr_any hlenB
-  have hAB : _root_.Address.blake3Pure (aggrNodePreimage (aggrLeafHash a) (aggrLeafHash b)) =
+  have hAB : blake3Addr32 (aggrNodePreimage (aggrLeafHash a) (aggrLeafHash b)) =
       digestBytesToAddress (digest32ToDigestBytes hab) :=
     address_blake3Pure_eq_bytesToAddr_any hlenAB
   refine ⟨?_, ?_⟩

@@ -1510,61 +1510,6 @@ def ioReadAuthChannel9 (channel w0 w1 w2 w3 w4 w5 w6 w7 : Nat) : ByteList :=
 def ioReadAuthChannel (channel : Nat) (key : DigestWords) : ByteList :=
   ioReadAuthChannel9 channel key.w0 key.w1 key.w2 key.w3 key.w4 key.w5 key.w6 key.w7
 
-/-! ## Section 6: Pure `#guard` Unit Tests -/
-
-#guard byteListLen (byteListOfWords 1 2 3 4 5 6 7 8) == 32
-#guard packDigestBytes? (byteListOfWords 0x04030201 0x08070605 3 4 5 6 7 8) ==
-  some { w0 := 0x04030201, w1 := 0x08070605, w2 := 3, w3 := 4, w4 := 5, w5 := 6, w6 := 7, w7 := 8 }
-#guard (addressOfWords 1 0 0 0 0 0 0 0).hash.size == 32
-#guard (parseAddrWords (byteListOfNatList [])).ok == false
-#guard (parseAddrWords (byteListOfNatList [1, 2, 3])).ok == false
-#guard (parseAddrWords (byteListOfNatList [1, 2, 3, 4])).ok == false
-#guard (parseAddrWords (byteListOfNatList (List.replicate 31 7))).ok == false
-#guard (parseAddrWords (byteListOfWords 11 22 33 44 55 66 77 88)).ok == true
-#guard (parseAddrWords (byteListOfWords 11 22 33 44 55 66 77 88)).addr ==
-  { w0 := 11, w1 := 22, w2 := 33, w3 := 44, w4 := 55, w5 := 66, w6 := 77, w7 := 88 }
-#guard (parseAddrWords (prependDigestWords specDigestWords (.cons 99 .nil))).rest == .cons 99 .nil
-#guard (skipBytesN 0 (byteListOfNatList [1, 2])).ok == true &&
-  (skipBytesN 0 (byteListOfNatList [1, 2])).rest == byteListOfNatList [1, 2]
-#guard (skipBytesN 3 (byteListOfNatList [1, 2])).ok == false
-#guard (skipBytesN 2 (byteListOfNatList [1, 2, 9])).ok == true &&
-  (skipBytesN 2 (byteListOfNatList [1, 2, 9])).rest == .cons 9 .nil
-#guard (skipAddrBytes (byteListOfNatList (List.replicate 31 1))).ok == false
-#guard (skipAddrBytes (prependDigestWords specDigestWords (.cons 42 .nil))).ok == true
-#guard (skipAddrBytes (prependDigestWords specDigestWords (.cons 42 .nil))).rest == .cons 42 .nil
-#guard byteListLen (addr64ToByteList specDigest64) == 64
-#guard (addressOfAddr64 specDigest64).hash.size == 64
-#guard (addressOfAddr64Direct specDigest64).hash.size == 64
-#guard (parseAddr64 (byteListOfNatList (List.replicate 63 7))).ok == false
-#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).ok == true
-#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).addr == specDigest64
-#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).rest == .cons 99 .nil
-#guard (skipAddr64Bytes (byteListOfNatList (List.replicate 63 1))).ok == false
-#guard (skipAddr64Bytes (prependAddr64 specDigest64 (.cons 42 .nil))).ok == true
-#guard (skipAddr64Bytes (prependAddr64 specDigest64 (.cons 42 .nil))).rest == .cons 42 .nil
-#guard splitTag4Check 0xE7 (splitTag4 0xE7) && splitTag4 0xE7 == { q := 14, r := 7 }
-#guard splitTag2Check 0xC5 (splitTag2 0xC5) && splitTag2 0xC5 == { q := 3, r := 5 }
-#guard splitByte8Check 0xAB (splitByte8 0xAB) && splitByte8 0xAB == { q := 21, r := 3 }
-#guard splitByte256Check 123456 (splitByte256 123456) && splitByte256 123456 == { q := 482, r := 64 }
-#guard splitWord4Check 0x04030201 (splitWord4 0x04030201) &&
-  splitWord4 0x04030201 == { b0 := 1, b1 := 2, b2 := 3, b3 := 4, hi := 0 }
-#guard splitQuadCheck 19 (splitQuad 19) && splitQuad 19 == { q := 4, r := .q3 }
-#guard splitRadix6Check 0x12345678 (splitRadix6 0x12345678)
-#guard unpackBits9Check 256 (unpackBits9 256) && (unpackBits9 256).b8 == true && (unpackBits9 256).b0 == false
-#guard unpackBits9Check 511 (unpackBits9 511) && (unpackBits9 511).b0 == true && (unpackBits9 511).b8 == true
-#guard unpackBits9Check 512 (unpackBits9 512) && (unpackBits9 512).b0 == false && (unpackBits9 512).b8 == false
-#guard (parseTagN4 (byteListOfNatList [0xE4])).flag == 14
-#guard (parseTagN4 (byteListOfNatList [0xE4])).lo32 == 4
-#guard (parseTagN4 (byteListOfNatList [0xE8, 0x02])).flag == 14
-#guard (parseTagN4 (byteListOfNatList [0xE8, 0x02])).lo32 == 10
-#guard (parseClaimHeader (byteListOfNatList [0xE4, 4, 3])).ok == true
-#guard (parseClaimHeader (byteListOfNatList [0xE4, 4, 3])).kind == .check
-#guard (parseClaimHeader (byteListOfNatList [0xE4, 4, 3])).validator == 3
--- Variant 10 (Binding): TagN4 flag=14, val=10 = 8 + 0*256 + 2 -> [0xE8, 0x02]
-#guard (parseClaimHeader (byteListOfNatList [0xE8, 0x02, 4, 3])).ok == true
-#guard (parseClaimHeader (byteListOfNatList [0xE8, 0x02, 4, 3])).kind == .binding
--- Variant 9 (retired resource-v1): TagN4 flag=14, val=9 = 8 + 0*256 + 1 -> [0xE8, 0x01] -> rejected!
-#guard (parseClaimHeader (byteListOfNatList [0xE8, 0x01, 4, 2])).ok == false
-#guard (parseClaimHeader (byteListOfNatList [0xE8, 0x01, 4, 2])).kind == .retired
+-- Unit checks migrated to `IxCCAiurTests.IxVMGuardsTests` (`WireSection`).
 
 end IxCCAiur.IxVM.Wire

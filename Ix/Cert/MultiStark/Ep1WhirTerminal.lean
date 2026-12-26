@@ -15,9 +15,10 @@ Bridges Endpoint-1 Hop-4 terminal verification directly to `Cryptix.CertiWHIR.Ve
    order (`maskTarget` observed under `.whirSumcheck` before `zookRho` & `batchGamma`), `P0-1.2`
    unconditional MSB blinding (`p.zkExtParams`, `evalPoint.push 0`), and `64 B` leaf salts.
 2. **End-to-End 128-bit PQ Unified QROM-Q1 Soundness, Constructive Non-Vacuity & Full-Protocol HVZK Bridges:**
-   - `ep1WhirTerminal_oracle_hits_db` & `ep1WhirTerminal_v7J_transparent_nonvacuous` (`P0-1.B` unified
-     hash-only oracle DB alignment + concrete collision-free non-vacuity witness via
-     `whirForgeTransparent_nonvacuous` at locked `v7JParams .transparent`)
+   - `ep1WhirTerminal_oracle_hits_db`, `ep1WhirTerminal_v7J_transparent_nonvacuous`, &
+     `ep1WhirTerminal_v7J_transparent_round1_to_term_nonvacuous` (`P0-1` unified hash-only oracle DB
+     alignment + concrete collision-free non-vacuity witnesses via `whirForgeTransparent_nonvacuous`
+     and `whir_exec_forge_transparent_round1_to_term_nonvacuous` at locked `v7JParams .transparent`)
    - `ep1WhirTerminal_v7J_zk_qrom_soundness_128` (`v7JParams .zk`, `[84, 61, 49, 41]`, `479 KiB`)
    - `ep1WhirTerminal_cdhz25_zk_qrom_soundness_128` (`cdhz25Params .zk`, `[86, 63, 50, 41]`, `489 KiB`)
    - `ep1WhirTerminal_v7J_transparent_qrom_soundness_128` (`v7JParams .transparent`, `[100, 70, 54, 44]`)
@@ -27,11 +28,12 @@ Bridges Endpoint-1 Hop-4 terminal verification directly to `Cryptix.CertiWHIR.Ve
      zero antipodal-average leakage, and `≤ 1 / 2^359` salted Merkle hiding!)
    - `ep1WhirTerminal_p011_forgery_soundness` (`P0-1.1` regression theorem)
    - `ep1WhirTerminal_p11a_rejects_short_seed` (`P1-1.A` explicit `zkSeed.size ≥ 32` fail-closed theorem)
-3. **Executable `#guard` Tests on Real Pure-Lean `Cryptix.CertiWHIR.Prover.proveZkMultiChecked` Proofs:**
-   Verifies real small-domain ZOOK MSB proof acceptance (with explicit `32 B` `zkSeed`) AND fail-closed
-   rejection of empty/short `zkSeed` (`< 32 B`), bad mode (`0x04`), bad version (`[0x01, 0x00]`),
-   trailing byte, truncation, oversized proof, bit flips in `root_0`/`maskTarget`/leaf-salt, AND an
-   explicit `P0-1.1` adaptive `maskTarget` forgery!
+3. **Executable Test Fixtures on Real Pure-Lean `Cryptix.CertiWHIR.Prover.proveZkMultiChecked` Proofs:**
+   Exercised in `Tests.Ix.FormalProdGuards` (`formal-package-tests ix-formal-prod-guards`),
+   verifying real small-domain ZOOK MSB proof acceptance (with explicit `32 B` `zkSeed`) AND
+   fail-closed rejection of empty/short `zkSeed` (`< 32 B`), bad mode (`0x04`), bad version
+   (`[0x01, 0x00]`), trailing byte, truncation, oversized proof, bit flips in
+   `root_0`/`maskTarget`/leaf-salt, AND an explicit `P0-1.1` adaptive `maskTarget` forgery!
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, axioms strictly `⊆ [propext, Classical.choice, Quot.sound]`.
 -/
@@ -224,85 +226,120 @@ theorem ep1WhirTerminal_v7J_transparent_nonvacuous :
         WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr) (fun _ => proof) (w, D) :=
   whirForgeTransparent_nonvacuous
 
-/-- **End-to-End 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1 `v7-J` ZOOK MSB (`479 KiB < 500 KiB`)**:
+/-- Constructive collision-free Round `1..3` / terminal forgery non-vacuity (`P0-1`) at locked
+`v7JParams .transparent`, re-exporting `whir_exec_forge_transparent_round1_to_term_nonvacuous`. -/
+theorem ep1WhirTerminal_v7J_transparent_round1_to_term_nonvacuous :
+    ∃ (evalPointArr targetsArr : Array GoldilocksExt5) (proof : ByteArray)
+      (D : WhirQromX → Option WhirQromY),
+      ¬ DbHasCollision whirObs D ∧
+      (∀ w : WhirQromX × Unit,
+        WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr) (fun _ => proof) (w, D)) ∧
+      (∀ wt : (Fin 17 → Bool) → Fp5Model,
+        ¬ ∃ P₁ ∈ dbRound1JohnsonList D nvP v7JRound1 V7Challenger.zeroDigest,
+          GoldilocksExt5.toModel GoldilocksExt5.one = whirClaimSum wt (polyTable 17 P₁)) :=
+  Cryptix.CertiWHIR.P3.WhirExt5Sound.whir_exec_forge_transparent_round1_to_term_nonvacuous
+
+export Cryptix.CertiWHIR.P3.WhirExt5Sound (whir_exec_forge_transparent_round1_to_term_nonvacuous)
+
+/-- **End-to-End Full 4-Round + Terminal 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1
+`v7-J` ZOOK MSB (`479 KiB < 500 KiB`)**:
 direct bridge from `Ep1WhirTerminal` to `CryptixProofs.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_verifyZkMulti_v7J_128`
-over the unified hash-only QROM (`WhirQromX`/`WhirQromY`), certifying bound `(evalPointArr, targetsArr)`,
+over the unified hash-only QROM (`runVerifierInQrom`), covering ALL Rounds `0..3` + Terminal Sumcheck
+forgeries with zero wrapper assumptions and certifying bound `(evalPointArr, targetsArr)`,
 `P0-1.1` strict ZOOK FS order, and `P0-1.2` unconditional MSB blinding. -/
 theorem ep1WhirTerminal_v7J_zk_qrom_soundness_128
-    {W : Type*} [Fintype W]
+    {W_aux : Type*} [Fintype W_aux]
     (evalPointArr targetsArr : Array GoldilocksExt5)
-    {V : WhirQromX → WhirQromY → QState W → QState W}
-    (hV : ∀ x u, IsUnitary (V x u))
-    (alg : QQueryAlgorithm (WhirQromX × W) WhirQromX WhirQromY)
-    (hO : ∀ k, alg.oracleU k = compressedOracle V)
-    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
-    (proofOf : COState (WhirQromX × W) WhirQromX WhirQromY → ByteArray)
-    [DecidablePred (WhirForgeZk (v7JZkCtx evalPointArr targetsArr) proofOf)] :
-    let Forge := WhirForgeZk (v7JZkCtx evalPointArr targetsArr) proofOf
+    {advU : ℕ → QState (WhirQromX × (WhirQromY × W_aux)) → QState (WhirQromX × (WhirQromY × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (WhirQromX × (WhirQromY × W_aux))} (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hNv : whirVerifierQueryBound ≤ Nv) (hN : Q + Nv ≤ 2 ^ 128)
+    (proofOf : (WhirQromX × (WhirQromY × W_aux)) → ByteArray)
+    [DecidablePred (WhirForgeZk (v7JZkCtx evalPointArr targetsArr)
+      (fun s : VerState WhirQromX WhirQromY W_aux Nv => proofOf (verSavedAdv s)))] :
+    let proofS : VerState WhirQromX WhirQromY W_aux Nv → ByteArray := fun s => proofOf (verSavedAdv s)
+    let Forge := WhirForgeZk (v7JZkCtx evalPointArr targetsArr) proofS
     (Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true ∧
     WhirTerminalPreset.v7J.expectedZkProofKiB < ep1WhirMaxProofKiB ∧
-    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
-    measProb Forge (runAlg alg (Q + Nv)) < (1 : ℝ) := by
-  have hs := exec_qrom_soundness_verifyZkMulti_v7J_128 evalPointArr targetsArr hV alg hO hN proofOf
+    measProb Forge
+      (runVerifierInQrom (v7JZkCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) ≤
+      ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
+    measProb Forge
+      (runVerifierInQrom (v7JZkCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) < (1 : ℝ) := by
+  have hs := exec_qrom_soundness_verifyZkMulti_v7J_128 evalPointArr targetsArr hAdvU hψ0 hNv hN proofOf
   exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .zkWhir,
     WhirTerminalPreset.expectedZkProofKiB_lt_500 .v7J,
     hs.2.2.2.1, hs.2.2.2.2⟩
 
-/-- **End-to-End 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1 `CDHZ25` ZOOK MSB (`489 KiB < 500 KiB`)**:
-direct bridge to `CryptixProofs.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_verifyZkMulti_cdhz25_128`. -/
+/-- **End-to-End Full 4-Round + Terminal 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1
+`CDHZ25` ZOOK MSB (`489 KiB < 500 KiB`)**:
+direct bridge to `CryptixProofs.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_verifyZkMulti_cdhz25_128`
+over `runVerifierInQrom`. -/
 theorem ep1WhirTerminal_cdhz25_zk_qrom_soundness_128
-    {W : Type*} [Fintype W]
+    {W_aux : Type*} [Fintype W_aux]
     (evalPointArr targetsArr : Array GoldilocksExt5)
-    {V : WhirQromX → WhirQromY → QState W → QState W}
-    (hV : ∀ x u, IsUnitary (V x u))
-    (alg : QQueryAlgorithm (WhirQromX × W) WhirQromX WhirQromY)
-    (hO : ∀ k, alg.oracleU k = compressedOracle V)
-    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
-    (proofOf : COState (WhirQromX × W) WhirQromX WhirQromY → ByteArray)
-    [DecidablePred (WhirForgeZk (cdhz25ZkCtx evalPointArr targetsArr) proofOf)] :
-    let Forge := WhirForgeZk (cdhz25ZkCtx evalPointArr targetsArr) proofOf
+    {advU : ℕ → QState (WhirQromX × (WhirQromY × W_aux)) → QState (WhirQromX × (WhirQromY × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (WhirQromX × (WhirQromY × W_aux))} (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hNv : whirVerifierQueryBound ≤ Nv) (hN : Q + Nv ≤ 2 ^ 128)
+    (proofOf : (WhirQromX × (WhirQromY × W_aux)) → ByteArray)
+    [DecidablePred (WhirForgeZk (cdhz25ZkCtx evalPointArr targetsArr)
+      (fun s : VerState WhirQromX WhirQromY W_aux Nv => proofOf (verSavedAdv s)))] :
+    let proofS : VerState WhirQromX WhirQromY W_aux Nv → ByteArray := fun s => proofOf (verSavedAdv s)
+    let Forge := WhirForgeZk (cdhz25ZkCtx evalPointArr targetsArr) proofS
     (Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true ∧
     WhirTerminalPreset.cdhz25.expectedZkProofKiB < ep1WhirMaxProofKiB ∧
-    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
-  have hs := exec_qrom_soundness_verifyZkMulti_cdhz25_128 evalPointArr targetsArr hV alg hO hN proofOf
+    measProb Forge
+      (runVerifierInQrom (cdhz25ZkCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) ≤
+      ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
+  have hs := exec_qrom_soundness_verifyZkMulti_cdhz25_128 evalPointArr targetsArr hAdvU hψ0 hNv hN proofOf
   exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .zkWhir,
     WhirTerminalPreset.expectedZkProofKiB_lt_500 .cdhz25, hs.2⟩
 
-/-- **End-to-End 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1 Transparent `v7-J` (`425 KiB < 500 KiB`)**. -/
+/-- **End-to-End Full 4-Round + Terminal 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1
+Transparent `v7-J` (`425 KiB < 500 KiB`)** over `runVerifierInQrom`. -/
 theorem ep1WhirTerminal_v7J_transparent_qrom_soundness_128
-    {W : Type*} [Fintype W]
+    {W_aux : Type*} [Fintype W_aux]
     (evalPointArr targetsArr : Array GoldilocksExt5)
-    {V : WhirQromX → WhirQromY → QState W → QState W}
-    (hV : ∀ x u, IsUnitary (V x u))
-    (alg : QQueryAlgorithm (WhirQromX × W) WhirQromX WhirQromY)
-    (hO : ∀ k, alg.oracleU k = compressedOracle V)
-    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
-    (proofOf : COState (WhirQromX × W) WhirQromX WhirQromY → ByteArray)
-    [DecidablePred (WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr) proofOf)] :
-    let Forge := WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr) proofOf
+    {advU : ℕ → QState (WhirQromX × (WhirQromY × W_aux)) → QState (WhirQromX × (WhirQromY × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (WhirQromX × (WhirQromY × W_aux))} (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hNv : whirVerifierQueryBound ≤ Nv) (hN : Q + Nv ≤ 2 ^ 128)
+    (proofOf : (WhirQromX × (WhirQromY × W_aux)) → ByteArray)
+    [DecidablePred (WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr)
+      (fun s : VerState WhirQromX WhirQromY W_aux Nv => proofOf (verSavedAdv s)))] :
+    let proofS : VerState WhirQromX WhirQromY W_aux Nv → ByteArray := fun s => proofOf (verSavedAdv s)
+    let Forge := WhirForgeTransparent (v7JTransCtx evalPointArr targetsArr) proofS
     (Ep1ProfileSpec.ofProfile .compact).meets128BitPq = true ∧
-    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
-    measProb Forge (runAlg alg (Q + Nv)) < (1 : ℝ) := by
+    measProb Forge
+      (runVerifierInQrom (v7JTransCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) ≤
+      ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
+    measProb Forge
+      (runVerifierInQrom (v7JTransCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) < (1 : ℝ) := by
   have hs := exec_qrom_soundness_verifyTransparentMulti_v7J_128 evalPointArr targetsArr
-    hV alg hO hN proofOf
+    hAdvU hψ0 hNv hN proofOf
   exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .compact, hs.2.2.2.1, hs.2.2.2.2⟩
 
-/-- **End-to-End 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1 Transparent `CDHZ25` (`[106, 73, 56, 46]`)**. -/
+/-- **End-to-End Full 4-Round + Terminal 128-bit PQ Unified QROM-Q1 Soundness for Hop-4 Endpoint-1
+Transparent `CDHZ25` (`[106, 73, 56, 46]`)** over `runVerifierInQrom`. -/
 theorem ep1WhirTerminal_cdhz25_transparent_qrom_soundness_128
-    {W : Type*} [Fintype W]
+    {W_aux : Type*} [Fintype W_aux]
     (evalPointArr targetsArr : Array GoldilocksExt5)
-    {V : WhirQromX → WhirQromY → QState W → QState W}
-    (hV : ∀ x u, IsUnitary (V x u))
-    (alg : QQueryAlgorithm (WhirQromX × W) WhirQromX WhirQromY)
-    (hO : ∀ k, alg.oracleU k = compressedOracle V)
-    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
-    (proofOf : COState (WhirQromX × W) WhirQromX WhirQromY → ByteArray)
-    [DecidablePred (WhirForgeTransparent (cdhz25TransCtx evalPointArr targetsArr) proofOf)] :
-    let Forge := WhirForgeTransparent (cdhz25TransCtx evalPointArr targetsArr) proofOf
+    {advU : ℕ → QState (WhirQromX × (WhirQromY × W_aux)) → QState (WhirQromX × (WhirQromY × W_aux))}
+    (hAdvU : ∀ k, IsUnitary (advU k))
+    {ψ0 : QState (WhirQromX × (WhirQromY × W_aux))} (hψ0 : IsUnitState ψ0)
+    {Q Nv : ℕ} (hNv : whirVerifierQueryBound ≤ Nv) (hN : Q + Nv ≤ 2 ^ 128)
+    (proofOf : (WhirQromX × (WhirQromY × W_aux)) → ByteArray)
+    [DecidablePred (WhirForgeTransparent (cdhz25TransCtx evalPointArr targetsArr)
+      (fun s : VerState WhirQromX WhirQromY W_aux Nv => proofOf (verSavedAdv s)))] :
+    let proofS : VerState WhirQromX WhirQromY W_aux Nv → ByteArray := fun s => proofOf (verSavedAdv s)
+    let Forge := WhirForgeTransparent (cdhz25TransCtx evalPointArr targetsArr) proofS
     (Ep1ProfileSpec.ofProfile .compact).meets128BitPq = true ∧
-    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
+    measProb Forge
+      (runVerifierInQrom (cdhz25TransCtx evalPointArr targetsArr) proofOf hAdvU hψ0 Q Nv) ≤
+      ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
   have hs := exec_qrom_soundness_verifyTransparentMulti_cdhz25_128 evalPointArr targetsArr
-    hV alg hO hN proofOf
+    hAdvU hψ0 hNv hN proofOf
   exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .compact, hs.2⟩
 
 /-- **Base-Field + Full-`2N` Full-Protocol Executable HVZK for Hop-4 Endpoint-1 `v7-J` ZOOK MSB
@@ -424,7 +461,7 @@ theorem ep1WhirTerminal_p011_forgery_soundness {m numCols : ℕ} (hCpos : 0 < nu
   whir_zook_p011_forgery_triggers_batch2 hCpos v zExt targets maskTarget ρ γ
     hblinded hcol0_false hrest_honest
 
-/-! ## 4. Executable `#guard` Tests (Real Pure-Lean Prover + Bad Mode / Version / Trailing / `P0-1.1` Forgery) -/
+/-! ## 4. Executable Test Fixtures (Real Pure-Lean Prover + Bad Mode / Version / Trailing / `P0-1.1` Forgery) -/
 
 /-- Small-domain hiding ZOOK MSB parameters (`N = 2^6, C = 2, b0 = 2, k = 2, fln = 2, qpow = 2`)
 for fast, real cryptographic `#guard` execution during `lake build`. -/
@@ -499,90 +536,7 @@ def forgeP011Attack (p : WhirParams) (evalPoint targets : Array GoldilocksExt5)
     validProof.extract 0 68 ++ maskBytes ++ validProof.extract 108 validProof.size
   (forgedTargets, forgedProof)
 
--- 1. Real ZOOK MSB `[0xF9, 0x05, 0x00, 0x06]` proof accepts AND satisfies `< 500 KiB` cap
-#guard match smallValidZkOutput with
-  | some out =>
-    out.proof.extract 0 4 == Cryptix.CertiWHIR.zkHeaderPrefix &&
-    verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets out.proof
-  | none => false
-
--- 2. Real transparent `[0xF9, 0x04, 0x00, 0x06]` proof accepts
-#guard match smallValidTransparentOutput with
-  | some out =>
-    out.proof.extract 0 4 == Cryptix.CertiWHIR.transparentHeaderPrefix &&
-    Cryptix.CertiWHIR.verifyTransparentMulti smallTestTransparentParams
-      smallTestEvalPoint out.targets out.proof
-  | none => false
-
--- 3. Bad mode byte (`0x04` instead of `0x05`) rejected fail-closed
-#guard match smallValidZkOutput with
-  | some out =>
-    let badMode := out.proof.set! 1 0x04
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets badMode
-  | none => false
-
--- 4. Bad IxVersion (`[0x01, 0x00]` instead of `[0x00, 0x06]`) rejected fail-closed
-#guard match smallValidZkOutput with
-  | some out =>
-    let badVer := (out.proof.set! 2 0x01).set! 3 0x00
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets badVer
-  | none => false
-
--- 5. Trailing byte (`proof.push 0x00`) rejected fail-closed (`front == back`)
-#guard match smallValidZkOutput with
-  | some out =>
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets (out.proof.push 0x00)
-  | none => false
-
--- 6. Truncated proof rejected fail-closed
-#guard match smallValidZkOutput with
-  | some out =>
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets (out.proof.extract 0 (out.proof.size - 1))
-  | none => false
-
--- 7. Oversized proof (`maxBytes = proof.size - 1`) rejected fail-closed
-#guard match smallValidZkOutput with
-  | some out =>
-    !verifyEp1WhirZkWithParams smallTestZkParams (out.proof.size - 1)
-      smallTestEvalPoint out.targets out.proof
-  | none => false
-
--- 8. Bit flips in `root_0` (byte 4), `maskTarget` (byte 68), and back-cursor Merkle/salt (last byte) rejected
-#guard match smallValidZkOutput with
-  | some out =>
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets (flipByteBit0 out.proof 4) &&
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets (flipByteBit0 out.proof 68) &&
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint out.targets (flipByteBit0 out.proof (out.proof.size - 1))
-  | none => false
-
--- 9. Explicit `P0-1.1` forgery (false target + adaptive `maskTarget` against pre-observation `zookRho`) rejected!
-#guard match smallValidZkOutput with
-  | some out =>
-    let (forgedTargets, forgedProof) :=
-      forgeP011Attack smallTestZkParams smallTestEvalPoint out.targets out.proof
-    !verifyEp1WhirZkWithParams smallTestZkParams ep1WhirMaxProofBytes
-      smallTestEvalPoint forgedTargets forgedProof
-  | none => false
-
--- 10. `P1-1.A` explicit `zkSeed.size ≥ 32` fail-closed guards (empty, 31-byte, and `none` rejected)
-#guard smallTestZkSeed.size == 32 &&
-  smallValidZkChecked.isOk &&
-  !(Cryptix.CertiWHIR.Prover.proveZkMultiChecked smallTestZkParams smallTestCols
-      smallTestEvalPoint ByteArray.empty true).isOk &&
-  !(Cryptix.CertiWHIR.Prover.proveZkMultiChecked smallTestZkParams smallTestCols
-      smallTestEvalPoint (smallTestZkSeed.extract 0 31) true).isOk &&
-  !(Cryptix.CertiWHIR.Prover.proveMulti smallTestZkParams smallTestCols
-      smallTestEvalPoint none true).isOk &&
-  !(Cryptix.CertiWHIR.Prover.proveMulti smallTestZkParams smallTestCols
-      smallTestEvalPoint (some (smallTestZkSeed.extract 0 31)) true).isOk
+-- Executable checks migrated to `Tests/Ix/FormalProdGuards.lean` (`Ep1WhirTerminalChecks`).
 
 /-! ## Strict Axiom Fences -/
 
@@ -601,6 +555,10 @@ def forgeP011Attack (p : WhirParams) (evalPoint targets : Array GoldilocksExt5)
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirTerminal_v7J_transparent_nonvacuous
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_round1_to_term_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirTerminal_v7J_transparent_round1_to_term_nonvacuous
 
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_zk_qrom_soundness_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -567,21 +567,6 @@ theorem decode_rejects_bad_mode {bs : ByteArray}
 
 end OuterProfileWire
 
-/-! ## 4. Compile-Time `#guard` Round-Trip & Negative Controls -/
-
-#guard Ep1Profile.all.all fun p =>
-  let w := OuterProfileWire.ofProfile p Digest64.zero Digest64.zero
-  match w.encode with
-  | .ok bs =>
-    bs.size == outerProfileWireLen &&
-    (match OuterProfileWire.decode bs with | .ok w' => w' == w | .error _ => false) &&
-    (OuterProfileWire.decode (bs.push 0x00)).isOk == false &&
-    (OuterProfileWire.decode (bs.set! 0 0x02)).isOk == false &&
-    (OuterProfileWire.decode (bs.set! 2 0x01)).isOk == false &&
-    (OuterProfileWire.decode (bs.set! 5 0x11)).isOk == false &&
-    (OuterProfileWire.decode (bs.set! 8 0x80)).isOk == false
-  | .error _ => false
-
 /-! ## Strict Axiom Fences -/
 
 /-- info: 'Ix.Cert.MultiStark.ep1Lb5_112_clears_261' does not depend on any axioms -/

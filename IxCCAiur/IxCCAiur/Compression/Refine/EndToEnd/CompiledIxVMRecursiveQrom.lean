@@ -126,9 +126,9 @@ theorem Circuit.outer_bound (c : Circuit G) (A : Machine G Q)
 
 /-- Each predecessor must carry precisely the rows whose byte encoding the
 outer entry hashes. The VK hash binds the *child* key. -/
-def keyDigest (vk : Wire.Key) := packDigest8 (Address.blake3Pure (Wire.encodeKey vk))
+def keyDigest (vk : Wire.Key) := packDigest8V05 (AddressV05.blake3Pure (Wire.encodeKey vk))
 
-def rowsDigest (rows : Rows) := packDigest8 (Address.blake3Pure (Wire.encodeClaims
+def rowsDigest (rows : Rows) := packDigest8V05 (AddressV05.blake3Pure (Wire.encodeClaims
   (rows.map fun row => (row.map fun x => Goldilocks.ofNat x.val).toArray).toArray))
 
 def Edge (base : Tiling2ExportBase) (vk : Wire.Key) (child parent : Rows) : Prop :=

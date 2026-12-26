@@ -224,11 +224,6 @@ def embeddedCompiledPinDigestHex (key : String) : Except String String := do
     | throw s!"tools/ixvm-c.pin.json: malformed 128-hex digest for '{key}': '{hex}'"
   pure (toString addr)
 
--- Fail closed at compile time if embedded `tools/ixvm-c.pin.json` cannot be parsed or lacks
--- valid hex digests (zero silent fallback literals).
-#guard (embeddedCompiledPinDigestHex "root_address").isOk
-#guard (embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3").isOk
-
 /-- Pinned canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived strictly from
 embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`). -/
 def compiledIxvmPinnedRootAddressHex : String :=
@@ -242,9 +237,6 @@ def compiledIxvmPinnedAllowlistBlake3Hex : String :=
   match embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3" with
   | .ok hex => hex
   | .error _ => ""
-
-#guard compiledIxvmPinnedRootAddressHex.length == 128
-#guard compiledIxvmPinnedAllowlistBlake3Hex.length == 128
 
 /-- Canonical count of audited certified bindings pinned in
 `tools/frontend.certified-bindings.json` (`blake3.hash_words`, `ixvm.bytes.digest_words_eq`). -/

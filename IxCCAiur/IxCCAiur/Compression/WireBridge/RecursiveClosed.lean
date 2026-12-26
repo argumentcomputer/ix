@@ -37,7 +37,7 @@ namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 
 /-! ## Section 1: Decoded word bytes (`witnessBytesOk`, `openedBytesOk`) -/
 
@@ -2325,7 +2325,7 @@ bound (`VerifierEntries.streamsFit`, enforced at compiled `StarkIO` ingress by t
 and the key passes `decodeKey`, `Pinned.keyOk`, and `FixedTables.programKeyBoundsOk`, then:
 1. CertiFRI's weak pinned byte verifier `Pinned.verifyBatchBytesPinnedWeak kb cb pb` accepts;
 2. `sysDig` and `claimDig` are the mirror's packed BLAKE3 digests of `kb` and `cb`;
-3. `packDigest8 (Address.blake3Pure kb)` and `packDigest8 (Address.blake3Pure cb)` match
+3. `packDigest8V05 (AddressV05.blake3Pure kb)` and `packDigest8V05 (AddressV05.blake3Pure cb)` match
    `digest8OfWords sysDig` and `digest8OfWords claimDig`. -/
 theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     {sysDig claimDig : Digest32Words} {kb cb pb : ByteArray} {k : Key}
@@ -2342,8 +2342,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sysDig ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
-      packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
+      packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sysDig ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords claimDig := by
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hsd, hcd, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.mp hentry
   have hroot := recursionEntry_mirrorAccepts hentry
@@ -2394,8 +2394,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sysDig ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
-      packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
+      packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sysDig ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords claimDig := by
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hrel, -, -, -⟩ := verifyRootBytesWithFloor_decoders (recursionEntry_mirrorAccepts hentry) hk
   exact verifyBatchBytesPinnedWeak_of_verifyRecursive hacc hfit

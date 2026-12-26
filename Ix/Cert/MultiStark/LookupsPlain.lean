@@ -749,43 +749,4 @@ theorem checkCertiFriPlainOk_implies {F : Type} {c : Cryptix.CertiFRI.Stark.Circ
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hmem
     exact ⟨hmem.1, fun a ha => of_decide_eq_true (Array.all_eq_true_iff_forall_mem.mp hmem.2 a ha)⟩
 
-/-! ## Regression Controls: Wave 17 Finding 30 (`Admissible.constraintsPlainOk`) -/
-
-section Finding30LookupsPlainControls
-
-private def f30PublicInZerosCircuit : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
-    zeros := #[2], lookups := #[] }
-
-private def f30UnusedPublicBeforeZeroCircuit : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.publicInput 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30UnusedStage2BeforeZeroCircuit : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .stage2 .current 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30PlainZeroTrailingPublicCircuit : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-    nodes := #[.var .main .current 0, .isTransition, .mul 0 1, .publicInput 0],
-    zeros := #[2], lookups := #[] }
-
-#guard (checkCompilerContexts f30PublicInZerosCircuit).isOk == false
-#guard checkConstraintsPlain f30PublicInZerosCircuit == false
-#guard (checkCompilerContexts f30UnusedPublicBeforeZeroCircuit).isOk == false
-#guard checkConstraintsPlain f30UnusedPublicBeforeZeroCircuit == false
-#guard (checkCompilerContexts f30UnusedStage2BeforeZeroCircuit).isOk == false
-#guard checkConstraintsPlain f30UnusedStage2BeforeZeroCircuit == false
-#guard (checkCompilerContexts f30PlainZeroTrailingPublicCircuit).isOk == true
-#guard checkConstraintsPlain f30PlainZeroTrailingPublicCircuit == true
-
-end Finding30LookupsPlainControls
-
 end Ix.Cert.MultiStark

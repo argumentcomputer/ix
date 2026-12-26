@@ -43,15 +43,15 @@ def checkBytesStrictPin : SpecHashPin :=
 
 def verifyCellsGroundedPin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGrounded
-    expectedSha256 := "9e8b90cabf62677b18ccb139e698231029a879a392326f89a33809b997bacfb5" }
+    expectedSha256 := "6c20b8af816906a6b45f27eb970e03e8771f2e363fd62905419b47312ce2a416" }
 
 def verifyCellsGroundedBytesPin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes
-    expectedSha256 := "241be04b1844eb0971113cebdbfd1fa3579ee3c60369c8c9f9a320bdf58faf4e" }
+    expectedSha256 := "f4c5d44e65d287039e8bd19e3c9a9b7755b107193951fe45cecf279124ac5cf4" }
 
 def verifyCellsGroundedBytesV4Pin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesV4
-    expectedSha256 := "9587f8270a90ec1a3709dc2246b266cd4428c5779bfb0f7794378f2b9332e81e" }
+    expectedSha256 := "aa26079353e7133a5ae15ba826af03e18b9ceac751ec3329f2965cf800464cef" }
 
 def ep1BridgeCellsVerifyPin : SpecHashPin :=
   { declName := `IxCC.Correct.Ep1Bridge.Cells.verify

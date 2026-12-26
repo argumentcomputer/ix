@@ -591,14 +591,4 @@ def verifyCompactV1PinnedDirect (outerVkBytes expectedClaimsBytes compactPayload
         verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes
   | _, _ => false
 
-/-! ## Regression Controls (Wave 17 Finding 20 / 18A) -/
-
-section RegressionControls
-
-#guard (HeaderParams.mk 4 0 8 3 58 0 28).isAdmittedEp1Profile == true
-#guard (HeaderParams.mk 4 0 8 3 55 0 30).isAdmittedEp1Profile == true
-#guard (HeaderParams.mk 4 0 8 3 62 0 24).isAdmittedEp1Profile == false
-
-end RegressionControls
-
 end Ix.Cert.MultiStark.Ep1PureVerifier

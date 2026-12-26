@@ -39,7 +39,7 @@ open Oracle.ObsFnGBridge Refine.LenientG
 open MultiStark (F)
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 open Refine.Outer (SubWorld SubClosed)
 open Refine.Outer.NarrowFixedHop (W IsNarrowBase fixedHop_to_narrow_subWorld)
@@ -622,10 +622,10 @@ theorem verify_root_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
       computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
       digest8OfWords stmtW = stmtDig ∧
-      packDigest8 (Address.blake3Pure
+      packDigest8V05 (AddressV05.blake3Pure
         (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
-          (Address.blake3Pure predKey).hash.data.toList
-          (Address.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
+          (AddressV05.blake3Pure predKey).hash.data.toList
+          (AddressV05.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -921,9 +921,9 @@ theorem verify_pinned_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
       cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -1021,7 +1021,7 @@ theorem verify_pinned_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
     hVkEq.symm.trans hPkdWV
   have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
     fh_digest8OfWords_of_digestWV_eq hVkWV
-  have hpkA : packDigest8 (Address.blake3Pure predKey) = a := by
+  have hpkA : packDigest8V05 (AddressV05.blake3Pure predKey) = a := by
     rw [packDigest8_blake3Pure_eq predKey hsz]
     exact hsdA
   have hmtVk := matchPattern_wildcard_inv mtVk; subst hmtVk
@@ -1074,7 +1074,7 @@ theorem verify_pinned_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
     (fh_transfer_aggr predKey evPackCO).erase
   have hcdB : digest8OfWords (packDigest (blake3HashBytes (ofBytes cb.data.toList))) = b := by
     rw [hcbToList]; exact fh_digest8OfWords_of_digestWV_eq hClWV
-  have hcbB : packDigest8 (Address.blake3Pure cb) = b := by
+  have hcbB : packDigest8V05 (AddressV05.blake3Pure cb) = b := by
     rw [packDigest8_blake3Pure_eq cb hcb64]; exact hcdB
   have hmtAsCl := matchPattern_wildcard_inv mtAsCl; subst hmtAsCl
   -- 10. Shared `fixedHopVerifyTail`
@@ -1135,9 +1135,9 @@ theorem verify_pinned_fixedHop_narrow_strict64G {G : ByteOracleFn}
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
       cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -1170,9 +1170,9 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64G {G : ByteOracleFn}
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
       cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧

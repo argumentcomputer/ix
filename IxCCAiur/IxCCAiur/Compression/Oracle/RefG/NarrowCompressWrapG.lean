@@ -40,7 +40,7 @@ open Oracle.ObsFnGBridge Refine.LenientG
 open MultiStark (F)
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 open Refine.Outer
 open Refine.Outer.NarrowCW (W)
@@ -565,9 +565,9 @@ theorem verify_root_compressWrap_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat
       (fieldArgsBoundedOn_mono hsubMs hb) (hsamp.mono fun c hc => hsubMs hc)
   have hkb64 : kb.size < 2 ^ 64 := lt_of_le_of_lt hkbSize (by decide)
   have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
-  have hkbWDig : packDigest8 (Address.blake3Pure kbW) = aW := by
+  have hkbWDig : packDigest8V05 (AddressV05.blake3Pure kbW) = aW := by
     rw [packDigest8_blake3Pure_eq kbW hkbW64]
-  have hcbWDig : packDigest8 (Address.blake3Pure cbW) = bW := by
+  have hcbWDig : packDigest8V05 (AddressV05.blake3Pure cbW) = bW := by
     rw [packDigest8_blake3Pure_eq cbW hcbW64]
   have hkdEq : blake3HashBytes (ofBytes kb.data.toList) = kdW := by
     have := blake3HashBytes_eq_of_packDigest8_eq hkb64 hkbW64 (hkbDig.trans hkbWDig.symm)

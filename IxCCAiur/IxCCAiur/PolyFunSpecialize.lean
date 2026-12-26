@@ -3883,6 +3883,16 @@ private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet Fun
     (extraRoots : List FunId) : Program × Nat :=
   trapConstCtorCaseArmsWithBudget P protectedFuns extraRoots (max 64 (min 256 (P.size + 1)))
 
+/-- Public test entrypoints forwarding to the private constant-constructor trapping passes
+without changing their closure-manifest symbols. -/
+def trapConstCtorCaseArmsWithBudgetForTest (P : Program) (protectedFuns : Std.HashSet FunId)
+    (extraRoots : List FunId) (maxIter : Nat) : Program × Nat :=
+  trapConstCtorCaseArmsWithBudget P protectedFuns extraRoots maxIter
+
+def trapConstCtorCaseArmsForTest (P : Program) (protectedFuns : Std.HashSet FunId)
+    (extraRoots : List FunId) : Program × Nat :=
+  trapConstCtorCaseArms P protectedFuns extraRoots
+
 /-- Run constant-constructor dead-arm trapping and polyvariant function specialization on `P`
 (trapping unreachable `.case` arms of constant nullary constructors, cloning type-polymorphic
 container helpers called at ≥ 2 distinct concrete container signatures, cloning small
@@ -4098,145 +4108,6 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
   else
     return baseRes
 
-/-! ## 4. Regression Guard Tests (`S3-2`) -/
-
-section PolySplitGuardTests
-
-private def testCtorA : CtorInfo :=
-  { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] }
-
-private def testCtorB : CtorInfo :=
-  { key := .src 11, tag := 1, nobj := 0, fieldKinds := [] }
-
-private def testHelperFun : Fun :=
-  { (default : Fun) with
-    params := [(0, .obj)]
-    body := .case 0
-      [.mk (.src 10) (.ret (.lit (.nat 1))),
-       .mk (.src 11) (.ret (.lit (.nat 2)))]
-      none }
-
-private def mkProg (fs : List (FunId × Fun)) (sz : Nat) (exps : List FunId) : Program :=
-  let base : Program := default
-  let m := fs.foldl (init := base.funs) fun acc (f, fd) => acc.insert f fd
-  { base with funs := m, size := sz, exports := exps }
-
--- 1. Protected-caller chain regression (S3-2): export `0` calls helper `1` with `ctorA`
---    and calls protected function `2` (in `protectedFuns`, NOT in `exports`), which calls
---    helper `1` with `ctorB`. `trapConstCtorCaseArms` MUST scan `2`'s body so arm `ctorB`
---    of `1` is NOT trapped, and `checkConstCtorSummary` MUST reject claiming `1.0 = ctorA`.
-private def testProtectedCallerNotTrapped : Bool :=
-  let fMain : Fun :=
-    { (default : Fun) with
-      params := [(0, .obj)]
-      body :=
-        .bind 1 (.ctor testCtorA [])
-          (.bind 2 (.call 1 [.var 1])
-            (.tcall 2 [.var 0])) }
-  let fProt : Fun :=
-    { (default : Fun) with
-      params := [(0, .obj)]
-      body := .bind 1 (.ctor testCtorB []) (.tcall 1 [.var 1]) }
-  let P := mkProg [(0, fMain), (1, testHelperFun), (2, fProt)] 3 [0]
-  let prot : Std.HashSet FunId := ({} : Std.HashSet FunId).insert 2
-  let (P', cnt) := trapConstCtorCaseArms P prot []
-  let evalOk :=
-    match evalCall P' 10 0 [.lit (.nat 0)] with
-    | .ok (.lit (.nat 2)) => true
-    | _ => false
-  let unsoundSum : ConstCtorSummary := fun f i =>
-    if f == 1 && i == 0 then some (.src 10) else none
-  cnt == 0 && evalOk && !checkConstCtorSummary P unsoundSum
-
-#guard testProtectedCallerNotTrapped
-
--- 2a. Non-converging chain with tight budget fails closed (returns `(P, 0)`) and never traps live arm.
-private def mkDescendingChainProg (n : Nat) : Program := Id.run do
-  -- `0` is helper matching `ctorA | ctorB`;
-  -- `1` constructs `ctorB` and tail-calls `0`;
-  -- `i` (`2 ≤ i < n - 1`) tail-calls `i - 1`;
-  -- `n - 1` (export) calls `0` with `ctorA` then tail-calls `n - 2`.
-  let f1 : Fun :=
-    { (default : Fun) with
-      params := []
-      body := .bind 0 (.ctor testCtorB []) (.tcall 0 [.var 0]) }
-  let mut fs : List (FunId × Fun) := [(0, testHelperFun), (1, f1)]
-  for i in [2 : n - 1] do
-    let fi : Fun := { (default : Fun) with params := [], body := .tcall (i - 1) [] }
-    fs := (i, fi) :: fs
-  let fMain : Fun :=
-    { (default : Fun) with
-      params := []
-      body :=
-        .bind 0 (.ctor testCtorA [])
-          (.bind 1 (.call 0 [.var 0])
-            (.tcall (n - 2) [])) }
-  fs := (n - 1, fMain) :: fs
-  return mkProg fs n [n - 1]
-
-private def testNonConvergingSmallBudgetFailClosed : Bool :=
-  let P := mkDescendingChainProg 6
-  let (P', cnt) := trapConstCtorCaseArmsWithBudget P {} [] 2
-  let evalOk :=
-    match evalCall P' 20 5 [] with
-    | .ok (.lit (.nat 2)) => true
-    | _ => false
-  cnt == 0 && evalOk
-
-#guard testNonConvergingSmallBudgetFailClosed
-
--- 2b. Descending chain exceeding default iteration cap (`256`) fails closed in `trapConstCtorCaseArms`.
-private def testNonConvergingDefaultCapFailClosed : Bool :=
-  let P := mkDescendingChainProg 262
-  let (P', cnt) := trapConstCtorCaseArms P {} []
-  let evalOk :=
-    match evalCall P' 300 261 [] with
-    | .ok (.lit (.nat 2)) => true
-    | _ => false
-  cnt == 0 && evalOk
-
-#guard testNonConvergingDefaultCapFailClosed
-
--- 3. Valid constant-constructor dead-arm trapping passes `checkTrapDeadArmsProgram`,
---    and `checkConstCtorSummary` rejects non-`none` export parameter summaries.
-private def testValidDeadArmCertified : Bool :=
-  let fMain : Fun :=
-    { (default : Fun) with
-      params := [(0, .obj)]
-      body := .bind 1 (.ctor testCtorA []) (.tcall 1 [.var 1]) }
-  let P := mkProg [(0, fMain), (1, testHelperFun)] 2 [0]
-  let (P', cnt) := trapConstCtorCaseArms P {} []
-  let goodSum : ConstCtorSummary := fun f i =>
-    if f == 1 && i == 0 then some (.src 10) else none
-  let badExportSum : ConstCtorSummary := fun f i =>
-    if f == 0 && i == 0 then some (.src 10) else none
-  cnt == 1 &&
-  checkTrapDeadArmsProgram P P' goodSum &&
-  !checkConstCtorSummary P badExportSum
-
-#guard testValidDeadArmCertified
-
--- 4. Strict cloning checker `checkCloneProgramExact` accepts valid clones, rejects
---    arbitrary `.trap` replacement (unlike backward-only `checkCloneProgram`), and rejects
---    dangling call targets.
-private def testStrictCloneChecker : Bool :=
-  let fMain : Fun := { (default : Fun) with params := [(0, .obj)], body := .tcall 1 [.var 0] }
-  let fHelp : Fun := { (default : Fun) with params := [(0, .obj)], body := .ret (.var 0) }
-  let P := mkProg [(0, fMain), (1, fHelp)] 2 [0]
-  let fMainCloned : Fun := { (default : Fun) with params := [(0, .obj)], body := .tcall 2 [.var 0] }
-  let PClone := mkProg [(0, fMainCloned), (1, fHelp), (2, fHelp)] 3 [0]
-  let origOf : Array FunId := #[0, 1, 1]
-  let fHelpTrap : Fun := { fHelp with body := .trap }
-  let PTrap := mkProg [(0, fMainCloned), (1, fHelp), (2, fHelpTrap)] 3 [0]
-  let PDangling := mkProg [(0, fMainCloned), (1, fHelp)] 3 [0]
-  checkCloneProgramExact P PClone origOf &&
-  checkCloneProgram P PTrap origOf &&
-  !checkCloneProgramExact P PTrap origOf &&
-  !checkCloneProgramExact P PDangling origOf
-
-#guard testStrictCloneChecker
-
-end PolySplitGuardTests
 
 /-! ## 5. Axiom Audit (`#print axioms`) -/
 

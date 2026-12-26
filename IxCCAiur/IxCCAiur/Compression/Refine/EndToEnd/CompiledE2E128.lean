@@ -269,9 +269,9 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
                       WireBridge.keyRowWeightsMirrorOk kIn = true →
                       FixedTables.programKeyBoundsOk kb = true →
                       Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
-                        Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
+                        Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure kb) =
                           WireBridge.digest8OfWords (digest32OfDigest8 a) ∧
-                        Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure cb) =
+                        Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure cb) =
                           WireBridge.digest8OfWords (digest32OfDigest8 b))
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (output p.2).2.2)) []
@@ -295,9 +295,9 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
           WireBridge.keyRowWeightsMirrorOk kIn = true →
           FixedTables.programKeyBoundsOk kb = true →
           Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
-            Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) =
+            Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure kb) =
               WireBridge.digest8OfWords (digest32OfDigest8 a) ∧
-            Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure cb) =
+            Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure cb) =
               WireBridge.digest8OfWords (digest32OfDigest8 b))
     (fun {a b _} ev => by
       obtain ⟨kb, cb, pb, hk32, hc32, hp32, hrec⟩ :=

@@ -1618,40 +1618,6 @@ theorem ConstFoldStep.run_backward {PBase PWork : Program} {cert : ShapeCert} {c
 
 /-! ## Section 3: Concrete Positive & Negative Controls and Axiom Locks -/
 
-private def sampleStrictFsh : FunShapes :=
-  { params := [.natLt (2 ^ 64)]
-    ret := .natLt (2 ^ 64)
-    vars := (IxCC.Src.NatMap.leaf.insert 0 (Shape.natLt (2 ^ 64))).insert 1 (Shape.natLt (2 ^ 64)) }
-
-private def sampleUnboundedFsh : FunShapes :=
-  { params := [.nat]
-    ret := .nat
-    vars := (IxCC.Src.NatMap.leaf.insert 0 Shape.nat).insert 1 Shape.nat }
-
-private def sampleModDropRhs : Rhs :=
-  .prim .natMod [.var 0, .lit (.nat (2 ^ 64))]
-
--- Positive control: dropping `natMod · 2^64` on a strictly `< 2^64` variable passes `word64StrictRhsOk`.
-#guard word64StrictRhsOk sampleStrictFsh 1 sampleModDropRhs == true
--- Negative control: an unbounded `.nat` variable fails `isStrictWord64Arg` (and `isWord64Arg`,
--- so `foldWord64Rhs` never drops `natMod · 2^64` on it, leaving `word64StrictRhsOk = true`).
-#guard isStrictWord64Arg sampleUnboundedFsh (.var 0) == false
-#guard foldWord64Rhs sampleUnboundedFsh 1 sampleModDropRhs != .arg (.var 0)
-#guard word64StrictRhsOk sampleUnboundedFsh 1 sampleModDropRhs == true
--- Positive/negative scoping controls:
-#guard scopedCode [0] (.bind 1 sampleModDropRhs (.ret (.var 1))) == true
-#guard scopedCode [] (.bind 1 sampleModDropRhs (.ret (.var 1))) == false
--- Positive controls: small constant `natPow` / `natShl` (`2^32`, `1 <<< 32`) fold to `4294967296`.
-#guard foldWord64Rhs sampleStrictFsh 1 (.prim .natPow [.lit (.nat 2), .lit (.nat 32)]) ==
-  .arg (.lit (.nat 4294967296))
-#guard foldWord64Rhs sampleStrictFsh 1 (.prim .natShl [.lit (.nat 1), .lit (.nat 32)]) ==
-  .arg (.lit (.nat 4294967296))
--- Negative controls: oversized constant `natPow` / `natShl` (`≥ 2^56`) stay unfolded.
-#guard foldWord64Rhs sampleUnboundedFsh 1 (.prim .natPow [.lit (.nat 2), .lit (.nat 64)]) ==
-  .prim .natPow [.lit (.nat 2), .lit (.nat 64)]
-#guard foldWord64Rhs sampleUnboundedFsh 1 (.prim .natShl [.lit (.nat 1), .lit (.nat 64)]) ==
-  .prim .natShl [.lit (.nat 1), .lit (.nat 64)]
-
 /-- info: 'IxCC.AiurBackend.ConstFoldProof.evalCall_foldWord64_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalCall_foldWord64_backward

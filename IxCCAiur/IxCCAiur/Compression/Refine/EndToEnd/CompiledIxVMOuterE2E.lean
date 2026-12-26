@@ -133,7 +133,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8 address_blake3Pure_size packDigest8_inj)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 addressV05_blake3Pure_size packDigest8V05_inj)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp callableIndexFast)
@@ -950,10 +950,10 @@ theorem outer_aggr_concrete_kappa_123 {p workTotal : ℝ} {d : ℕ} {κ : ℕ �
 
 /-- **Deterministic Outer-to-Inner Lenient Mirror Bridge:**
 Given `OuterMirrorLenientHolds pre` on an outer preamble carrying claims for `(a, b)` and known
-verifier claims `cb₀` (`cb₀.size < 2^35`, `packDigest8 (Address.blake3Pure cb₀) = b`), either:
+verifier claims `cb₀` (`cb₀.size < 2^35`, `packDigest8V05 (AddressV05.blake3Pure cb₀) = b`), either:
 1. the lenient recursive verifier mirror `Refine.Outer.verifyMultiStarkProofPureF` accepts
    `(kb, cb₀, pb)` at some `kb.size < 2^64`, `fuel`, and `(sd, cd)` matching `(a, b)`, OR
-2. a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀`
+2. a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀`
    occurred! -/
 theorem outerMirrorLenient_to_pureF_or_collision
     {pre : BatchPreamble Goldilocks Digest}
@@ -961,17 +961,17 @@ theorem outerMirrorLenient_to_pureF_or_collision
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenient (hMirror a b hclaims) cb₀ hcb₀ hb₀
 
 /-- **Fuel-parameterized mirror statement of `MultiStark::verify_multi_stark_proof`:**
@@ -981,9 +981,9 @@ def RecursionEntryMirrorF (fuel : Nat) (a b : Digest8) : Prop :=
   ∃ (kb cb : ByteArray) (sd cd : StarkWire.Digest32Words),
     kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
     StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) = sd ∧
-    packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
     StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes cb.data.toList)) = cd ∧
-    packDigest8 (_root_.Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
     (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).rest = .nil ∧
@@ -1003,30 +1003,30 @@ theorem recursionEntryMirrorF_to_lenient {fuel : Nat} {a b : Digest8}
     ⟨fuel, pb, hp⟩⟩
 
 /-- **Fuel-preserving known-claims dichotomy:** given `RecursionEntryMirrorF fuel a b` and known
-verifier claims `cb₀` (`cb₀.size < 2 ^ 35`, `packDigest8 (Address.blake3Pure cb₀) = b`), preserves
+verifier claims `cb₀` (`cb₀.size < 2 ^ 35`, `packDigest8V05 (AddressV05.blake3Pure cb₀) = b`), preserves
 the concrete execution fuel `fuel` or exhibits a target-scoped 256-bit BLAKE3 collision against
 `cb₀`. -/
 theorem knownClaims_of_lenientF {fuel : Nat} {a b : Digest8}
     (h : RecursionEntryMirrorF fuel a b)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   obtain ⟨kb, cb, sd, cd, hkb64, -, -, hka, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ := h
   by_cases heq : cb = cb₀
   · subst heq
     obtain ⟨pb, hp⟩ := hacc hcb₀
     exact .inl ⟨kb, pb, sd, cd, hkb64, hka, hsda, hcdb, hp⟩
   · refine .inr ⟨cb, heq, ?_⟩
-    exact packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀)
+    exact packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀)
       (hcbB.trans hb₀.symm)
 
 /-- **Fuel-parameterized outer preamble mirror predicate (`OuterMirrorLenientFHolds fuel pre`):**
@@ -1051,17 +1051,17 @@ theorem outerMirrorLenientF_to_pureF_or_collision
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenientF (hMirror a b hclaims) cb₀ hcb₀ hb₀
 
 /-- **Fuel-64 + `VerifierEntries.streamsFit` Upgrade to CertiFRI's Weak Pinned Verifier:**
@@ -1092,8 +1092,8 @@ theorem verifyMultiStarkProofPureF_to_pinnedWeak
     (hwt : WireBridge.keyRowWeightsMirrorOk k = true)
     (hbounds : FixedTables.programKeyBoundsOk kb = true) :
     Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = digest8OfWords sd ∧
-      packDigest8 (_root_.Address.blake3Pure cb₀) = digest8OfWords cd := by
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = digest8OfWords sd ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = digest8OfWords cd := by
   obtain ⟨hsd, hcd, hcore⟩ := verifyMultiStarkProofWithFloorF_eq_one_iff.mp hPureF
   have hcore64 :
       Refine.Lenient.verifyBatchBytesCoreF 64 1
@@ -1170,11 +1170,11 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -1194,10 +1194,10 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   rcases outerMirrorLenientF_to_pureF_or_collision hMirror hclaims cb₀ hcb₀ hb₀ with
     ⟨kb, pb, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
   · have hC := hClose kb pb sd cd hpa hPureF
@@ -3610,11 +3610,11 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -3634,10 +3634,10 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   outerMirrorLenient_to_pinnedWeak_of_fuel64 (hHop pre hSrc) hclaims cb₀ hcb₀ hb₀ isOuterHop hfuel hClose
 
 
@@ -5184,7 +5184,7 @@ theorem compiledLeafAccepted_vs_compiledIxVM
       (Pinned.proofMessagesBytes proofBytes) proofBytes).symm.trans
       (Pinned.verifyBatchBytes_pinnedOf hdecV hStage1 hVerify)
   · refine Or.inl ⟨vkBytes, vkBytes, by simp, vkV, by simp, heq, ?_⟩
-    exact hVkMatch.trans hVkPin
+    exact congrArg CompiledLeaf.packDigest8F (hVkMatch.trans hVkPin)
 
 /-- Direct driver-certified (`strictOk`) `CompiledLeafAccepted` → `IxVMVSetLeafConclusion` bridge
 (parametric `rowCap`). -/
@@ -5627,7 +5627,7 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
     {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
     {mode : ValidatorMode _root_.Address} (hDis : mode.isBindingDischarged = true)
-    {b : _root_.Address} (hbSize : b.hash.size = 32) {assumed : Bool} {V : IxVM.Refinement.View}
+    {b : _root_.Address} (hbSize : b.hash.size = 64) {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List CompiledLeaf.CompiledShardEntry} {S : _root_.Address → Prop}
     (hLeaf : CompiledLeaf.CompiledLeafSound cfg RunOk Verdict)
     (hPart : CompiledLeaf.CompiledClosedPartition cfg b assumed V entries)
@@ -5639,11 +5639,11 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
       IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
       ∃ t, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : CompiledLeaf.CompiledShardEntry)
-      (p : IxCCAiur.IxVM.VerifyParams) (seeds : List IxCCAiur.IxVM.Wire.DigestWords),
+      (p : IxCCAiur.IxVM.VerifyParams) (seeds : List IxCCAiur.IxVM.Wire.Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ IxCCAiur.IxVM.WireLift.addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : CompiledLeaf.CompiledShardEntry)
       (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
       (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
@@ -5651,7 +5651,7 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
       (let d := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+      p.index.readConst (IxCCAiur.IxVM.WireLift.addr64OfAddress s) = some raw →
       Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -8908,11 +8908,11 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
     (hRargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
     (hclaims : batchClaimsFp pre = requestClaimRows base.S base.idOf R.root)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -8932,10 +8932,10 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   rcases knownClaims_of_lenientF (hMirror a b R hRname hRargs hclaims) cb₀ hcb₀ hb₀ with
     ⟨kb, pb, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
   · have hC := hClose kb pb sd cd hpa hPureF

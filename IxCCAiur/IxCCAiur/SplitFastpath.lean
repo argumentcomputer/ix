@@ -1641,66 +1641,6 @@ def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
       if checkSplitProgram P P' then (P', totalOutlined)
       else (P, 0)
 
-section PlannerGuardTests
-
-private def mkCallChain : Nat → Code
-  | 0 => .ret (.var 0)
-  | n + 1 => .bind (n + 1) (.call 0 [.var n]) (mkCallChain n)
-
-private def mkTestProg (body : Code) : Program :=
-  let fd : Fun := { (default : Fun) with params := [(0, .word)], body := body }
-  let base : Program := default
-  { base with funs := base.funs.insert 0 fd, size := 1, exports := [0] }
-
--- 1. Medium bind chains (e.g. 200 sequential binds) are NOT sliced into lockstep join points.
-private def testBindChainNotSplit : Bool :=
-  let P := mkTestProg (mkCallChain 200)
-  let (_, cnt) := runSplitFastpath P {}
-  cnt == 0
-
-#guard testBindChainNotSplit
-
--- 2. Early-exit 2-arm case (`| err => ret | ok => heavy` with `caseWeight > 960`) is NOT
---    auto-outlined even when `autoSplit = true`, preventing lockstep `.ok` continuation chains.
-private def testEarlyExitNotAutoOutlined : Bool :=
-  let body : Code := .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 200)] none
-  let P := mkTestProg body
-  let (_, cnt) := runSplitFastpath P {} 32 50 48 2400
-  cnt == 0
-
-#guard testEarlyExitNotAutoOutlined
-
--- 3. Genuinely huge multi-branch switch (`≥ 2` heavy arms > 360 weight, `caseWeight > 960`)
---    IS auto-outlined when `autoSplit = true` and passes `checkSplitProgram`.
-private def testMultiHeavyAutoOutlined : Bool :=
-  let body : Code :=
-    .case 0 [.mk (.src 0) (mkCallChain 100), .mk (.src 1) (mkCallChain 100)] none
-  let P := mkTestProg body
-  let (P', cnt) := runSplitFastpath P {} 32 50 48 2400
-  cnt == 2 && checkSplitProgram P P'
-
-#guard testMultiHeavyAutoOutlined
-
--- 4. Explicit `@[circuit_split_fastpath]` continues to outline cold arms and passes checker.
-private def testExplicitStillSplits : Bool :=
-  let body : Code :=
-    .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 50)] none
-  let P := mkTestProg body
-  let sched : Schedule.CircuitSchedule := { byFun := [(0, { splitFastpath := true })] }
-  let (P', cnt) := runSplitFastpath P sched
-  cnt == 1 && checkSplitProgram P P'
-
-#guard testExplicitStillSplits
-
--- 5. Dropping a function from `P.funs` is rejected by `checkSplitProgram` (S3-9 completeness check).
-private def testDroppedFunRejected : Bool :=
-  let P := mkTestProg (.ret (.var 0))
-  let PEmpty : Program := { P with funs := .leaf }
-  !checkSplitProgram P PEmpty
-
-#guard testDroppedFunRejected
-
-end PlannerGuardTests
 
 /-! ## 4. Axiom Audit (`#print axioms`) -/
 

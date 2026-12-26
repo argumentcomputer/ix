@@ -1,6 +1,10 @@
 name = "ix-cc-aiur"
 allowNonModules = true
-defaultTargets = ["IxCCAiur", "IxCCAiurCompression", "IxCCAiurExamples"]
+defaultTargets = ["IxCCAiur"]
+# `IxCCAiurCompression`, `IxCCAiurOracle`, `IxCCAiurRefine`, and `IxCCAiurExamples`
+# are built explicitly by target name (and in CI) so default `lake -d IxCCAiur build`
+# stays focused on the core compiler/IxVM library without pulling `IxVM_A_Refinement`
+# or derived MultiStark `Obs` modules.
 # The lowering from the compiler's first-order IR (`IxCC.Fir`) to Formal Aiur,
 # with its backward simulation. It is a package of its own because it needs
 # both sides: `ix-cc` (which must not depend on Mathlib) and `aiur` (which
@@ -49,9 +53,19 @@ leanOptions = { warningAsError = true }
 [[lean_lib]]
 name = "IxCCAiurCompression"
 roots = ["IxCCAiur.Compression"]
-# Every module of `IxCCAiur/IxCCAiur/Compression/` except `Refine/`, whose refinement proofs of the
-# deployed MultiStark programs are the library `IxCCAiurRefine` below, built on request.
-globs = ["IxCCAiur.Compression.AggrPairEntry", "IxCCAiur.Compression.AggrPairEntrySound", "IxCCAiur.Compression.AggrRangeEntry", "IxCCAiur.Compression.AggrRangeEntrySound", "IxCCAiur.Compression.AggrWrapEntry", "IxCCAiur.Compression.AggrWrapEntrySound", "IxCCAiur.Compression.AggregatePure", "IxCCAiur.Compression.AggrEnvelope", "IxCCAiur.Compression.AggrEnvelopeSound", "IxCCAiur.Compression.AggregateSpec", "IxCCAiur.Compression.AggrFidelityCore", "IxCCAiur.Compression.ChainAudit", "IxCCAiur.Compression.ChainModels", "IxCCAiur.Compression.CompressWrapPure", "IxCCAiur.Compression.CompressWrapCoreSpec", "IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur.Compression.EndToEndChain", "IxCCAiur.Compression.Groth16X86", "IxCCAiur.Compression.KzgPackedPure", "IxCCAiur.Compression.KzgPairingSpec", "IxCCAiur.Compression.KzgWire", "IxCCAiur.Compression.PairingBilinear", "IxCCAiur.Compression.PairingPure", "IxCCAiur.Compression.PipelineAudit", "IxCCAiur.Compression.PipelineClosureManifest", "IxCCAiur.Compression.PipelineConsumer", "IxCCAiur.Compression.PlonkTranscript", "IxCCAiur.Compression.PlonkVerifier", "IxCCAiur.Compression.PlonkVerifierNative", "IxCCAiur.Compression.PlonkVerifierNativeTest", "IxCCAiur.Compression.PlonkVerifierPairing", "IxCCAiur.Compression.PlonkVerifierTest", "IxCCAiur.Compression.RecursionEntryPure", "IxCCAiur.Compression.VerifierEntries", "IxCCAiur.Compression.RowBudgetSpec", "IxCCAiur.Compression.RunChainBls", "IxCCAiur.Compression.RunChainChildren", "IxCCAiur.Compression.RunChain", "IxCCAiur.Compression.Sha256Pure", "IxCCAiur.Compression.ShplonkAgm", "IxCCAiur.Compression.ShplonkStageKs", "IxCCAiur.Compression.ShplonkTerms", "IxCCAiur.Compression.StarkWire", "IxCCAiur.Compression.TerminalChain", "IxCCAiur.Compression.WireBridgeAudit", "IxCCAiur.Compression.WireBridge", "IxCCAiur.Compression.WireBridge.+", "IxCCAiur.Compression.Oracle.+"]
+# Pure-mirror compression specs, codecs, and clean `WireBridge` modules —
+# excludes `Refine/` (`IxCCAiurRefine`) and the refinement/IxVM_A-dependent
+# `Oracle/` & `Pipeline*`/`WireBridge` modules (`IxCCAiurOracle`), built on request.
+globs = ["IxCCAiur.Compression.AggrPairEntry", "IxCCAiur.Compression.AggrPairEntrySound", "IxCCAiur.Compression.AggrRangeEntry", "IxCCAiur.Compression.AggrRangeEntrySound", "IxCCAiur.Compression.AggrWrapEntry", "IxCCAiur.Compression.AggrWrapEntrySound", "IxCCAiur.Compression.AggregatePure", "IxCCAiur.Compression.AggrEnvelope", "IxCCAiur.Compression.AggrEnvelopeSound", "IxCCAiur.Compression.AggregateSpec", "IxCCAiur.Compression.AggrFidelityCore", "IxCCAiur.Compression.ChainAudit", "IxCCAiur.Compression.ChainModels", "IxCCAiur.Compression.CompressWrapPure", "IxCCAiur.Compression.CompressWrapCoreSpec", "IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur.Compression.EndToEndChain", "IxCCAiur.Compression.Groth16X86", "IxCCAiur.Compression.KzgPackedPure", "IxCCAiur.Compression.KzgPairingSpec", "IxCCAiur.Compression.KzgWire", "IxCCAiur.Compression.PairingBilinear", "IxCCAiur.Compression.PairingPure", "IxCCAiur.Compression.PlonkTranscript", "IxCCAiur.Compression.PlonkVerifier", "IxCCAiur.Compression.PlonkVerifierNative", "IxCCAiur.Compression.PlonkVerifierNativeTest", "IxCCAiur.Compression.PlonkVerifierPairing", "IxCCAiur.Compression.PlonkVerifierTest", "IxCCAiur.Compression.RecursionEntryPure", "IxCCAiur.Compression.VerifierEntries", "IxCCAiur.Compression.RowBudgetSpec", "IxCCAiur.Compression.RunChainBls", "IxCCAiur.Compression.RunChainChildren", "IxCCAiur.Compression.RunChain", "IxCCAiur.Compression.Sha256Pure", "IxCCAiur.Compression.ShplonkAgm", "IxCCAiur.Compression.ShplonkStageKs", "IxCCAiur.Compression.ShplonkTerms", "IxCCAiur.Compression.StarkWire", "IxCCAiur.Compression.TerminalChain", "IxCCAiur.Compression.WireBridge"]
+leanOptions = { warningAsError = true }
+
+# Oracle, pipeline-audit, and refinement-coupled `WireBridge` modules that import
+# `IxCCAiur.Compression.Refine.*`, `IxVM_A_Refinement.*`, or `Ix.Cert.MultiStarkSource.Obs.*`.
+# Kept separate from `IxCCAiurCompression` so building pure-mirror compression specs
+# never triggers `IxVM_A_Refinement` or 100+ MiB derived `Obs` builds.
+[[lean_lib]]
+name = "IxCCAiurOracle"
+globs = ["IxCCAiur.Compression.Oracle.+", "IxCCAiur.Compression.WireBridge.+", "IxCCAiur.Compression.PipelineAudit", "IxCCAiur.Compression.PipelineClosureManifest", "IxCCAiur.Compression.PipelineConsumer", "IxCCAiur.Compression.WireBridgeAudit"]
 leanOptions = { warningAsError = true }
 
 # The refinement of the deployed MultiStark Aiur programs to the pure mirror
@@ -68,6 +82,20 @@ roots = ["IxCCAiur.Examples"]
 globs = ["IxCCAiur.Examples.+"]
 leanOptions = { warningAsError = true }
 
+# Compiled LSpec regression test suite migrated from inline `#guard` checks across
+# `IxCCAiur` and `IxCCAiurCompression` (native execution instead of Lean bytecode VM).
+[[lean_lib]]
+name = "IxCCAiurTests"
+roots = ["IxCCAiurTests"]
+globs = ["IxCCAiurTests.+"]
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "ixcc-aiur-tests"
+root = "IxCCAiurTests.Main"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
 # Cross-TCB environment compatibility check verifying that the compiled IxVM-C
 # headline bundle and the independent IxVM-A two-run theorem import together
 # without declaration name conflicts.
@@ -75,6 +103,7 @@ leanOptions = { warningAsError = true }
 name = "TogetherCompat"
 srcDir = ".."
 roots = ["Tests.Ix.TogetherCompat"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 
 # The driver: one root of a closure through `Recheck.runFir`, the lowering and
@@ -114,6 +143,7 @@ name = "IxTranslateClosure"
 srcDir = ".lake/translate-closure"
 roots = ["IxTranslateClosure.Data", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
 globs = ["IxTranslateClosure.Data", "IxTranslateClosure.Data.+", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
+moreLeancArgs = ["-O0"]
 leanOptions = { maxHeartbeats = 40000000 }
 
 # The same check for the whole-closure manifest (plus root arity 9 and VerifyParams
@@ -198,6 +228,7 @@ name = "IxvmCChainCerts"
 srcDir = ".lake/ixvmc-chain-certs"
 roots = ["IxvmCChainCerts.All"]
 globs = ["IxvmCChainCerts.All", "IxvmCChainCerts.Circuits.+", "IxvmCChainCerts.Functions.+"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true, maxHeartbeats = 40000000, maxRecDepth = 65536 }
 
 # `Scripts/EmitIxvmCChainCerts.lean` compiled: pure-Lean sharded certificate emitter for
@@ -222,6 +253,7 @@ name = "FrontendChainCerts"
 srcDir = ".lake/frontend-chain-certs"
 roots = ["FrontendChainCerts.All"]
 globs = ["FrontendChainCerts.All", "FrontendChainCerts.Circuits.+", "FrontendChainCerts.Functions.+"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true, maxHeartbeats = 40000000, maxRecDepth = 65536 }
 
 # `Scripts/EmitFrontendChainCerts.lean` compiled: pure-Lean sharded certificate emitter for

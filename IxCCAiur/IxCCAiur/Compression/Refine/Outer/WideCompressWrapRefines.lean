@@ -40,7 +40,7 @@ open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
 open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
@@ -156,7 +156,7 @@ private theorem wStream_hash_pack {tag xidx xlen : F} {dig : Digest8}
       Heap.Extends h m3 ∧
       ba.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes ba.data.toList)) = dw ∧
-      packDigest8 (Address.blake3Pure ba) = dig ∧
+      packDigest8V05 (AddressV05.blake3Pure ba) = dig ∧
       digest8OfWords dw = dig ∧
       Refine.RepBytes m3 (ofBytes ba.data.toList) bytesV := by
   obtain ⟨e1, l, hlLen, hst⟩ := read_byte_stream_bounded evRbs hfb
@@ -168,7 +168,7 @@ private theorem wStream_hash_pack {tag xidx xlen : F} {dig : Digest8}
     simpa [ba, ByteArray.size] using hlLen
   have hba64 : ba.size < 2 ^ 64 := lt_of_le_of_lt hbaSize (by decide)
   have hdwDig : digest8OfWords dw = dig := wDigest8OfWords_of_digestWV_eq hdwEq
-  have hbaDig : packDigest8 (Address.blake3Pure ba) = dig := by
+  have hbaDig : packDigest8V05 (AddressV05.blake3Pure ba) = dig := by
     rw [packDigest8_blake3Pure_eq ba hba64]
     simpa [ba] using hdwDig
   refine ⟨ba, dw, e1.trans e2, hbaSize, by simp [ba, dw], hbaDig, hdwDig, ?_⟩
@@ -187,9 +187,9 @@ theorem verify_multi_stark_proof_refinesF_heap {fuel : Nat} {a b : Digest8}
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * Refine.callBound + 7 ∧ cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -660,10 +660,10 @@ private theorem fieldArgsBoundedOn_mono {names : String → Prop} {cs₁ cs₂ :
 
 private theorem blake3HashBytes_eq_of_packDigest8_eq {a b : ByteArray}
     (ha : a.size < 2 ^ 64) (hb : b.size < 2 ^ 64)
-    (heq : packDigest8 (Address.blake3Pure a) = packDigest8 (Address.blake3Pure b)) :
+    (heq : packDigest8V05 (AddressV05.blake3Pure a) = packDigest8V05 (AddressV05.blake3Pure b)) :
     blake3HashBytes (ofBytes a.data.toList) = blake3HashBytes (ofBytes b.data.toList) := by
-  have hdig : Address.blake3Pure a = Address.blake3Pure b :=
-    packDigest8_inj (address_blake3Pure_size a) (address_blake3Pure_size b) heq
+  have hdig : AddressV05.blake3Pure a = AddressV05.blake3Pure b :=
+    packDigest8V05_inj (addressV05_blake3Pure_size a) (addressV05_blake3Pure_size b) heq
   have haL : byteListLen (ofBytes a.data.toList) ≤ 1024 * 2 ^ 64 := by
     rw [byteListLen_ofBytes, Array.length_toList]; simp only [ByteArray.size] at ha; omega
   have hbL : byteListLen (ofBytes b.data.toList) ≤ 1024 * 2 ^ 64 := by
@@ -676,8 +676,8 @@ private theorem blake3HashBytes_eq_of_packDigest8_eq {a b : ByteArray}
   have hvec : _root_.Blake3.Pure.digest a.data.toList = _root_.Blake3.Pure.digest b.data.toList := by
     apply Vector.ext
     intro i hi
-    have hbyte := congrArg (fun x : _root_.Address => x.hash.data[i]?) hdig
-    simpa [Address.blake3Pure, _root_.Blake3.Pure.hash, hi] using hbyte
+    have hbyte := congrArg (fun x : _root_.AddressV05 => x.hash.data[i]?) hdig
+    simpa [AddressV05.blake3Pure, _root_.Blake3.Pure.hash, hi] using hbyte
   have hcv : CompressWrapSpec.digest32ToCV (blake3HashBytes (ofBytes a.data.toList)) =
       CompressWrapSpec.digest32ToCV (blake3HashBytes (ofBytes b.data.toList)) := by
     apply Refine.Aggregation.cv_eq_of_cvBytes
@@ -701,7 +701,7 @@ private theorem blake3HashBytes_eq_of_packDigest8_eq {a b : ByteArray}
 /-- **Core refinement of `MultiStark.compressWrapProgram` (`CompressWrap::verify_root`)
 at arbitrary sampler fuel `fuel`**: checks `reserved = 0^8`, refines `"ix/compress-wrap/v1\0"`
 statement hashing, and delegates directly to `verify_multi_stark_proof_refinesF_heap`
-with **zero** extra collision gap between wrapper and inner streams (via `packDigest8_inj`)! -/
+with **zero** extra collision gap between wrapper and inner streams (via `packDigest8V05_inj`)! -/
 theorem verify_root_compressWrap_wide_refinesF {fuel : Nat} {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn MultiStarkSource.WideCW.W MultiStark.compressWrapEntry
@@ -781,12 +781,12 @@ theorem verify_root_compressWrap_wide_refinesF {fuel : Nat} {reserved stmtDig : 
     hSysOk, hClLaxOk, hClLaxRest, hacc⟩ :=
     verify_multi_stark_proof_refinesF_heap evMs
       (fieldArgsBoundedOn_mono hsubMs hb) (hsamp.mono hsubMs)
-  -- 5. Match wrapper `(kdW, cdW)` to inner `(kb, cb)` via `packDigest8_inj` (ZERO collision gap!)
+  -- 5. Match wrapper `(kdW, cdW)` to inner `(kb, cb)` via `packDigest8V05_inj` (ZERO collision gap!)
   have hkb64 : kb.size < 2 ^ 64 := lt_of_le_of_lt hkbSize (by decide)
   have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
-  have hkbWDig : packDigest8 (Address.blake3Pure kbW) = aW := by
+  have hkbWDig : packDigest8V05 (AddressV05.blake3Pure kbW) = aW := by
     rw [packDigest8_blake3Pure_eq kbW hkbW64]
-  have hcbWDig : packDigest8 (Address.blake3Pure cbW) = bW := by
+  have hcbWDig : packDigest8V05 (AddressV05.blake3Pure cbW) = bW := by
     rw [packDigest8_blake3Pure_eq cbW hcbW64]
   have hkdEq : blake3HashBytes (ofBytes kb.data.toList) = kdW := by
     have := blake3HashBytes_eq_of_packDigest8_eq hkb64 hkbW64 (hkbDig.trans hkbWDig.symm)

@@ -602,24 +602,5 @@ def committedManifest : Tiling2Manifest := {
   ]
 }
 
-/-! ## Compile-Time Consistency & Round-Trip Guards -/
-
-#guard bytesToHex hop1VkBytes == "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
-#guard bytesToHex hop2VkBytes == "1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be"
-#guard bytesToHex hop3VkBytes == "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76"
-#guard bytesToHex committedMetaBlake3Bytes == "ed9c8201dd591b5995d2aebfc5d66e9f92c222a41e06de3be255ace669e82a6c"
-#guard committedOuterMeta.validate.isOk
-#guard committedManifest.validate.isOk
-#guard match encodeTiling2Meta committedOuterMeta >>= decodeTiling2Meta with
-  | .ok m => m == committedOuterMeta
-  | .error _ => false
-#guard match encodeArtifactPin (.tiling2Manifest committedManifest) >>= decodeArtifactPin with
-  | .ok (.tiling2Manifest m) => m == committedManifest
-  | _ => false
-#guard (encodeTiling2Meta committedOuterMeta |>.toOption.map isArtifactPinHeader) == some true
-#guard (encodeTiling2Meta committedOuterMeta >>= fun b => decodeTiling2Meta (b.push 0x00)).isOk == false
-#guard artifactPinHeader == ⟨#[0xE9, 0x12, 0x00, 0x06]⟩
-#guard (decodeArtifactPin (⟨#[0xE9, 0x11, 0x00, 0x06]⟩)).isOk == false
-
 end Ix.Cert.MultiStark.OuterTiling2Meta
 end

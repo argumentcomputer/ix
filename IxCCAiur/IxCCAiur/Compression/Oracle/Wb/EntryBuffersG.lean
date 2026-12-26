@@ -74,7 +74,7 @@ open CompressWrapPureG CompressWrapCoreSpecG
 open WireBridge WireBridge.TranscriptBuffers
 open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 open Cryptix.CertiFRI.P3.Encoding
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 
 /-! ## Section 1: Recursion Entry (`WireBridge.RecursionEntry`) -/
 
@@ -221,14 +221,14 @@ theorem recursionEntryG_iff_root (G : ByteOracleFn) (ef : Nat) (kb cb pb : ByteL
   rw [verifyRootBytesWithFloorG_stmt_eq_entry]
 
 /-- The public inputs of an accepting `verifyMultiStarkProofWithFloorG G` run are
-`packDigest8 (Address.blake3Pure kb)` and `packDigest8 (Address.blake3Pure cb)`. -/
+`packDigest8V05 (AddressV05.blake3Pure kb)` and `packDigest8V05 (AddressV05.blake3Pure cb)`. -/
 theorem recursionEntryG_digests (G : ByteOracleFn) {ef : Nat} {sd cd : Digest32Words}
     {kb cb pb : ByteArray}
     (hacc : verifyMultiStarkProofWithFloorG G ef sd cd
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hks : kb.size < 2 ^ 64) (hcs : cb.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure kb) = digest8OfWords sd ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords cd := by
+    packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sd ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords cd := by
   obtain ⟨rfl, rfl, -⟩ := (verifyMultiStarkProofWithFloorG_eq_one_iff G).1 hacc
   exact ⟨packDigest8_blake3Pure_eq kb hks, packDigest8_blake3Pure_eq cb hcs⟩
 
@@ -237,8 +237,8 @@ theorem recursionEntryPureG_digests (G : ByteOracleFn) {sd cd : Digest32Words}
     (hacc : verifyMultiStarkProofPureG G sd cd
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hks : kb.size < 2 ^ 64) (hcs : cb.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure kb) = digest8OfWords sd ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords cd :=
+    packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sd ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords cd :=
   recursionEntryG_digests G hacc hks hcs
 
 /-! ## Section 2: Aggregator Child Entry (`WireBridge.AggrChildEntry`) -/
@@ -328,7 +328,7 @@ theorem aggrVerifyChildBytesG_vk_digest (G : ByteOracleFn) {kind : Nat}
     (hacc : aggrVerifyChildBytesG G kind ixvmVkDigest selfVkDigest
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hks : kb.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure kb) =
+    packDigest8V05 (AddressV05.blake3Pure kb) =
       digest8OfWords (childVkDigest kind ixvmVkDigest selfVkDigest) := by
   have hpin := (aggrVerifyChildBytesG_mirrorAccepts G hacc).1
   rw [← hpin]

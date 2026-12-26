@@ -655,7 +655,7 @@ def CheckSelfContainedSemanticTyped (V : Type w) [SetTheory V]
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.check
-          { spec := addressOfAddr64 specAddr64
+          { spec := addressOfAddr64 specDigest64
             binding := addressOfAddr64 pCtx.bindingAddr
             axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
@@ -697,7 +697,7 @@ def CheckEnvSelfContainedSemanticTyped (V : Type w) [SetTheory V]
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.checkEnv
-          { spec := addressOfAddr64 specAddr64
+          { spec := addressOfAddr64 specDigest64
             binding := addressOfAddr64 pCtx.bindingAddr
             axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
@@ -945,7 +945,7 @@ theorem verify_checkEnv_selfContained_semantic_typed (V : Type w) [SetTheory V]
                               | nil => rw [hleaves] at hprep; exact nomatch hprep
                               | cons hdLeaf tlLeaf =>
                                 rw [hleaves] at hprep; dsimp only at hprep
-                                set ownedList := digestWordsListToList (.cons hdLeaf tlLeaf)
+                                set ownedList := addr64ListToList (.cons hdLeaf tlLeaf)
                                 cases hinert : anyAddrIsInertRole rt' ownedList with
                                 | true => rw [hinert] at hprep; exact nomatch hprep
                                 | false =>
@@ -990,7 +990,7 @@ theorem verify_checkEnv_selfContained_semantic_typed (V : Type w) [SetTheory V]
                                               rw [hleaves] at ht
                                               exact ht
                                             have hSeedsNe : ownedList ≠ [] := by
-                                              change hdLeaf :: digestWordsListToList tlLeaf ≠ []
+                                              change hdLeaf :: addr64ListToList tlLeaf ≠ []
                                               simp
                                             have hAllStored := seedsStored_sound hInv.consts hfind hseeds
                                             have hAllNonInert := anyAddrIsInertRole_eq_false' hinert
@@ -1608,7 +1608,7 @@ theorem witnessFalseMutBlock_parse (lvls : Nat) (hlt : lvls < 128) :
   have hT193 : ∀ s : ByteList,
       parseTagN4 (.cons 193 s) = { ok := true, flag := 12, lo32 := 1, hi32 := 0, rest := s } :=
     fun _ => rfl
-  have hZeroOk : Addr64Ok zeroAddr64 := by unfold Addr64Ok zeroAddr64; decide
+  have hZeroOk : Addr64Ok zeroAddr64 := by unfold Addr64Ok DigestWordsOk zeroAddr64 zeroDigestWords; decide
   have hRefParse : parseAddrWordsList 1
       (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil))) =
       { ok := true, vals := [zeroAddr64], rest := .cons 0 (.cons 0 .nil) } := by
@@ -4084,7 +4084,7 @@ def CheckSelfContainedSemanticFull (V : Type w) [SetTheory V]
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.check
-          { spec := addressOfAddr64 specAddr64
+          { spec := addressOfAddr64 specDigest64
             binding := addressOfAddr64 pCtx.bindingAddr
             axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
@@ -4126,7 +4126,7 @@ def CheckEnvSelfContainedSemanticFull (V : Type w) [SetTheory V]
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.checkEnv
-          { spec := addressOfAddr64 specAddr64
+          { spec := addressOfAddr64 specDigest64
             binding := addressOfAddr64 pCtx.bindingAddr
             axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
@@ -4369,7 +4369,7 @@ theorem verify_checkEnv_selfContained_semantic_full (V : Type w) [SetTheory V]
                               | nil => rw [hleaves] at hprep; exact nomatch hprep
                               | cons hdLeaf tlLeaf =>
                                 rw [hleaves] at hprep; dsimp only at hprep
-                                set ownedList := digestWordsListToList (.cons hdLeaf tlLeaf)
+                                set ownedList := addr64ListToList (.cons hdLeaf tlLeaf)
                                 cases hinert : anyAddrIsInertRole rt' ownedList with
                                 | true => rw [hinert] at hprep; exact nomatch hprep
                                 | false =>
@@ -4414,7 +4414,7 @@ theorem verify_checkEnv_selfContained_semantic_full (V : Type w) [SetTheory V]
                                               have ht := loadAssumptionTreeStore_sound hrootRes.symm hrootOk
                                               rw [hleaves] at ht; exact ht
                                             have hSeedsNe : ownedList ≠ [] := by
-                                              change hdLeaf :: digestWordsListToList tlLeaf ≠ []; simp
+                                              change hdLeaf :: addr64ListToList tlLeaf ≠ []; simp
                                             have hAllStored := seedsStored_sound hInv.consts hfind hseeds
                                             have hAllNonInert := anyAddrIsInertRole_eq_false' hinert
                                             have hOrig : ∀ ci ∈ env.consts, ConstOriginFull rt st ci := by
@@ -5354,11 +5354,11 @@ theorem verify_binding_and_check_no_False_mutMember_anyAdvice_VSet (hΩ : VSet.O
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
-    (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+    (hRefB : digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩)
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
-    (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+    (hRefT : digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
       ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩)
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
@@ -5416,11 +5416,11 @@ theorem verify_binding_and_checkEnv_no_False_mutMember_anyAdvice_VSet (hΩ : VSe
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
-    (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+    (hRefB : digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩)
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
-    (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+    (hRefT : digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
       ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩)
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
@@ -5540,12 +5540,12 @@ theorem ixvmC_conclusion_binding_and_check_no_False_mutMember_VSet (hΩ : VSet.O
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : G}
     {refClaimB refClaimT refRoleBytes refBlockBytes : ByteArray}
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
-    (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+    (hRefB : digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hConcB : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pB
       (goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
-    (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+    (hRefT : digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
       goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7)
     (hConcT : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pT
       (goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7))
@@ -5598,12 +5598,12 @@ theorem ixvmC_conclusion_binding_and_checkEnv_no_False_mutMember_VSet (hΩ : VSe
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : G}
     {refClaimB refClaimT refRoleBytes refBlockBytes : ByteArray}
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
-    (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+    (hRefB : digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hConcB : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pB
       (goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
-    (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+    (hRefT : digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
       goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7)
     (hConcT : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pT
       (goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7))

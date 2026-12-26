@@ -722,7 +722,7 @@ def fibDlc_pinnedTree_5_5 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
     (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
-    let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
+    let vk := AggregateSpec.blake3Addr32 (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
       (.dynamicLinkStmt (fibDlcStmt vk 5 5)) :=
   .dynamicLink hPin hEnv rfl none (fun h => nomatch h) (fibDlcAggrSemantics_accepts_5_5 _)
@@ -732,7 +732,7 @@ def fibDlc_pinnedTree_10_55 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
     (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
-    let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
+    let vk := AggregateSpec.blake3Addr32 (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
       (.dynamicLinkStmt (fibDlcStmt vk 10 55)) :=
   .dynamicLink hPin hEnv rfl none (fun h => nomatch h) (fibDlcAggrSemantics_accepts_10_55 _)

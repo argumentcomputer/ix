@@ -2141,53 +2141,6 @@ theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
         rw [hv]
         rfl
 
--- Finding 17B / Move 2 executable `#guard` controls (including `circuitHasUnsegmentedRomPull`,
--- `validateV6`, and `validateExternalDynamicVkV6` differential parity against Rust `batch.rs`)
--- live in non-`module` `Tests.Ix.PureVerifyCli` and `Ix.Cli.PureStarkVerifierKernel`.
-
--- Finding 30 executable `#guard` controls: exact `Admissible.constraintsPlainOk` on
--- `validateV6` and `validateExternalDynamicVkV6` (rejecting BOTH `Public(6)` in `zeros`
--- AND unused `Public(0)`/`Stage2(0)` placed before a plain zero root).
-private def f30PublicInZerosSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
-    zeros := #[2], lookups := #[] }
-
-private def f30UnusedPublicBeforeZeroSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.publicInput 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30UnusedStage2BeforeZeroSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .stage2 .current 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30PlainZeroTrailingPublicSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-    nodes := #[.var .main .current 0, .publicInput 0],
-    zeros := #[0], lookups := #[] }
-
-private def f30MkSys (c : SysCircuit) : StarkSystem :=
-  { vkDigest := default
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20, stage1Pinning := 1 }
-    circuits := #[c]
-    preprocessedCommit := none
-    preprocessedIndices := #[none] }
-
--- Pure-AST `#guard` controls (byte-level `validateV6` / `validateExternalDynamicVkV6`
--- `#guard`s live in non-`module` `Tests/Ix/PureVerifyCli.lean` + `runSelfTests` above).
-#guard constraintsPlainOk (f30MkSys f30PublicInZerosSys) == false
-#guard constraintsPlainOk (f30MkSys f30UnusedPublicBeforeZeroSys) == false
-#guard constraintsPlainOk (f30MkSys f30UnusedStage2BeforeZeroSys) == false
-#guard constraintsPlainOk (f30MkSys f30PlainZeroTrailingPublicSys) == true
-
 end Ix.Cert.MultiStark.StarkKey
 
 end

@@ -979,6 +979,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   m == `Ix.Cert.AiurCompressionClosureManifest ||
   m == `Ix.Cert.RecordSectionsBridge ||
   m == `Tests.FormalPackageMain ||
+  m == `Tests.Ix.FormalProdGuards ||
   m == `Tests.Ix.IxVM.PwHintsFixture ||
   m == `Tests.Ix.MultiStarkVerifier ||
   m == `Tests.Ix.InstanceSymbols ||

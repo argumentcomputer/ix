@@ -17,7 +17,7 @@ Connects the deployed recursive verifier entry `MultiStark::verify_multi_stark_p
   `MultiStark::verify_multi_stark_proof [a, b]` under `FieldArgsBoundedOn (· ∈ retainedNamesRec)`
   and `SampleBound fuel calls`:
   1. recovers concrete system bytes `kb` and claims bytes `cb` (each `≤ 8 * 2 ^ 39 + 7 < 2 ^ 64`)
-     with `packDigest8 (Address.blake3Pure kb) = a` and `packDigest8 (Address.blake3Pure cb) = b`;
+     with `packDigest8V05 (AddressV05.blake3Pure kb) = a` and `packDigest8V05 (AddressV05.blake3Pure cb) = b`;
   2. proves `(readSystem kb).ok = 1`, `(readClaimsLax cb).ok = 1`, and `(readClaimsLax cb).rest = .nil`;
   3. whenever `cb.size < 2 ^ 35` (the mirror's `< 2 ^ 32` count domain), constructs a canonical
      proof `pb : ByteArray` accepted by `verifyMultiStarkProofPureF fuel sd cd kb cb pb = 1`.
@@ -29,7 +29,7 @@ Connects the deployed recursive verifier entry `MultiStark::verify_multi_stark_p
 * `outerSource_recursionEntry_lenient` & `outerSource_recursionEntry_knownClaims`: applies H-2 to
   `OuterSourceHolds L pre`; for any known verifier-side claims bytes `cb₀` (`cb₀.size < 2 ^ 35`),
   concludes **either** full lenient mirror acceptance `verifyMultiStarkProofPureF fuel sd cd kb cb₀ pb = 1`
-  **or** a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀`.
+  **or** a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀`.
 * `outerVerify_source_sound_closed`, `outerVerify_zk_source_sound_closed`,
   `outerVerify_zk_source_sound_bits_123_7_closed`, `outerVerify_zk_source_sound_bits_123_closed`:
   end-to-end transparent and hiding outer soundness theorems directly to `OuterMirrorLenientHolds`
@@ -64,7 +64,7 @@ open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
 open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
@@ -409,9 +409,9 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * Refine.callBound + 7 ∧ cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -433,7 +433,7 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
   have hkbSize : kb.size ≤ 8 * Refine.callBound + 7 := by rw [byteArray_of_list_size]; exact hklLen
   have hkb64 : kb.size < 2 ^ 64 := lt_of_le_of_lt hkbSize (by decide)
   have hsdA : digest8OfWords sd = a := digest8OfWords_of_digestWV_eq hsdEq
-  have hkbDig : packDigest8 (Address.blake3Pure kb) = a := by
+  have hkbDig : packDigest8V05 (AddressV05.blake3Pure kb) = a := by
     rw [packDigest8_blake3Pure_eq kb hkb64, byteArray_of_list_toList]; exact hsdA
   -- 2. `SystemDeserialize::read_system` with empty remainder
   have hkbRep : RepBytes m3 (ofBytes kl) sbytes := ⟨kl, rfl, stream_mono e2 hstK⟩
@@ -452,7 +452,7 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
   have hcbSize : cb.size ≤ 8 * Refine.callBound + 7 := by rw [byteArray_of_list_size]; exact hclLen
   have hcb64 : cb.size < 2 ^ 64 := lt_of_le_of_lt hcbSize (by decide)
   have hcdB : digest8OfWords cd = b := digest8OfWords_of_digestWV_eq hcdEq
-  have hcbDig : packDigest8 (Address.blake3Pure cb) = b := by
+  have hcbDig : packDigest8V05 (AddressV05.blake3Pure cb) = b := by
     rw [packDigest8_blake3Pure_eq cb hcb64, byteArray_of_list_toList]; exact hcdB
   -- 4. `StarkVerifier::read_claims` (lax) with empty remainder
   have hcbRep : RepBytes m7 (ofBytes cl) cbytes := ⟨cl, rfl, stream_mono e5 hstC⟩
@@ -497,9 +497,9 @@ def RecursionEntryMirrorLenient (a b : Digest8) : Prop :=
   ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
     kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
     packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-    packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+    packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
     packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-    packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
     (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -550,21 +550,21 @@ EITHER full lenient mirror acceptance `verifyMultiStarkProofPureF fuel sd cd kb 
 concrete 256-bit BLAKE3 collision with `cb₀`. -/
 theorem knownClaims_of_lenient {a b : Digest8} (h : RecursionEntryMirrorLenient a b)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (ofBytes kb.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
-    (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+    (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨kb, cb, sd, cd, hkb64, -, -, hka, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ := h
   by_cases heq : cb = cb₀
   · subst heq
     obtain ⟨fuel, pb, hp⟩ := hacc hcb₀
     exact .inl ⟨kb, pb, fuel, sd, cd, hkb64, hka, hsda, hcdb, hp⟩
   · refine .inr ⟨cb, heq, ?_⟩
-    exact packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)
+    exact packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)
 
 /-- **`OuterSourceHolds` with known claims `cb₀` (`cb₀.size < 2 ^ 35`)**: produces either full
 lenient mirror acceptance on `cb₀` or a concrete 256-bit BLAKE3 collision with `cb₀`. -/
@@ -577,14 +577,14 @@ theorem outerSource_recursionEntry_knownClaims {key : Key} {sys : System Goldilo
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (ofBytes kb.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
-    (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) :=
+    (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenient (outerSource_recursionEntry_lenient hret h hclaims) cb₀ hcb₀ hb₀
 
 /-! ## Closed end-to-end outer soundness theorems (zero `hMirror` hypothesis!) -/
@@ -777,9 +777,9 @@ theorem verify_multi_stark_proof_strict64 {a b : Digest8}
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     RecursionEntryMirror a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨kb, cb, sd, cd, hkb, hcb, -, -, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ :=
     verify_multi_stark_proof_refinesF ob hb h64
   by_cases heq : cb = cb₀
@@ -789,11 +789,11 @@ theorem verify_multi_stark_proof_strict64 {a b : Digest8}
     exact .inl ⟨kb, cb, pb, sd, cd, lt_of_le_of_lt hkb (by decide),
       lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
   · exact .inr ⟨cb, heq,
-      packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
+      packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
 
 /-- **Known-claims strict fuel-64 `OuterSourceHolds` corollary**: replaces any uninstantiable
 universal preimage-size assumption with an explicit verifier-side claims byte array `cb₀`
-(`cb₀.size < 2 ^ 35`, `packDigest8 (Address.blake3Pure cb₀) = b`) and `SampleBound 64` on the
+(`cb₀.size < 2 ^ 35`, `packDigest8V05 (AddressV05.blake3Pure cb₀) = b`) and `SampleBound 64` on the
 derived calls, yielding EITHER strict `RecursionEntryMirror a b` (`verifyMultiStarkProofPure = 1`)
 OR a concrete 256-bit BLAKE3 collision with `cb₀`. -/
 theorem outerSource_recursionEntry_strict64_knownClaims {key : Key} {sys : System Goldilocks Digest}
@@ -805,18 +805,18 @@ theorem outerSource_recursionEntry_strict64_knownClaims {key : Key} {sys : Syste
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b)
     (h64 : ∀ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
       ObsFn recursionSource.world recursionEntry
         [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls →
       FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39) →
       SampleBound 64 calls) :
     RecursionEntryMirror a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   have hM : RecursionMirrorH2 L.cert.compiled.Retained (fun a' b' =>
       (a' = a ∧ b' = b) →
       RecursionEntryMirror a' b' ∨
-        (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀)) := by
+        (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀)) := by
     refine ⟨fun a' b' value heap calls ob hb hab => ?_⟩
     rcases hab with ⟨rfl, rfl⟩
     have hbRec : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39) :=

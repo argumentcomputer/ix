@@ -23,7 +23,7 @@ hypotheses!
    - `zeroDigest8`, `compressWrapStmtDigest`, `CompressWrapMirrorLenient` (deduplicated alias of
      `Refine.Outer.CompressWrapMirrorLenient`), `CompressWrapMirrorByDigests`, and
      `compressWrapMirrorLenient_iff_byDigests` (exact equivalence between
-     `StarkWire.computeStatementDigest` and `packDigest8 ∘ Address.blake3Pure` on
+     `StarkWire.computeStatementDigest` and `packDigest8V05 ∘ AddressV05.blake3Pure` on
      `"ix/compress-wrap/v1\0" || kd || cd` + `RecursionEntryMirrorLenient`).
    - `compressWrapStatementArgs_map_fp`: exact word-for-word parity between shipped
      `Ix.Cert.MultiStark.OuterCompact.compressWrapStatementArgs` and
@@ -101,7 +101,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStarkRefinement
-  (packDigest8 packDigest8_inj address_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
+  (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor batchClaimsFp callableIndexFast)
@@ -147,8 +147,8 @@ def zeroDigest8 : Digest8 := fun _ => 0
 /-- Packed `"ix/compress-wrap/v1\0"` statement-root digest for a 32-byte inner VK digest `vkDig`
 and known inner claims bytes `cb`. -/
 def compressWrapStmtDigest (vkDig cb : ByteArray) : Digest8 :=
-  packDigest8 (_root_.Address.blake3Pure
-    (compressWrapStatementDomain ++ vkDig ++ (_root_.Address.blake3Pure cb).hash))
+  packDigest8V05 (_root_.AddressV05.blake3Pure
+    (compressWrapStatementDomain ++ vkDig ++ (_root_.AddressV05.blake3Pure cb).hash))
 
 /-- Exact byte equality between `OuterCompact.compressWrapStatementDomain` and
 `Ix.Cert.AiurCompression.compressWrapDomain`. -/
@@ -165,7 +165,7 @@ private theorem byteArray_append_toList (a b : ByteArray) :
   simp only [ByteArray.data_append, Array.toList_append]
 
 private theorem blake3Pure_hash_toList (x : ByteArray) :
-    (_root_.Address.blake3Pure x).hash.data.toList = (Blake3.Pure.digest x.data.toList).toList := by
+    (_root_.AddressV05.blake3Pure x).hash.data.toList = (Blake3.Pure.digest x.data.toList).toList := by
   change (Blake3.Pure.digest x.data.toList).toArray.toList = _
   exact Vector.toList_toArray
 
@@ -175,7 +175,7 @@ private theorem digest8OfWords_eq_digest32WordsToList (w : StarkWire.Digest32Wor
 
 private theorem packBytes32ToU32Words_eq_packDigest8 (d : List UInt8) (i : Fin 8) :
     (((Ix.Cert.AiurCompression.packBytes32ToU32Words d).getD i.val 0 : Nat) : Fp) =
-      packDigest8 ⟨⟨d.toArray⟩⟩ i := by
+      packDigest8V05 ⟨⟨d.toArray⟩⟩ i := by
   have hget : ∀ k, (d.toArray.getD k 0) = d.getD k 0 := by
     intro k
     by_cases hk : k < d.length
@@ -183,22 +183,22 @@ private theorem packBytes32ToU32Words_eq_packDigest8 (d : List UInt8) (i : Fin 8
     · simp [Array.getD, List.getD, hk]
   fin_cases i <;>
     simp only [Ix.Cert.AiurCompression.packBytes32ToU32Words, Ix.Cert.AiurCompression.u32leOf4,
-      packDigest8, List.range, List.range.loop, List.map, List.getD, List.getElem?_cons_zero,
+      packDigest8V05, List.range, List.range.loop, List.map, List.getD, List.getElem?_cons_zero,
       List.getElem?_cons_succ, Option.getD_some, hget]
 
-/-- **Exact bridge from `StarkWire.computeStatementDigest` to `packDigest8 ∘ Address.blake3Pure`:**
+/-- **Exact bridge from `StarkWire.computeStatementDigest` to `packDigest8V05 ∘ AddressV05.blake3Pure`:**
 for any key bytes `kb` and claims bytes `cb` under `2 ^ 64` bytes, packing the pure mirror's
 `computeStatementDigest` agrees coordinate-for-coordinate with
-`packDigest8 (Address.blake3Pure (compressWrapStatementDomain ++ (Address.blake3Pure kb).hash ++ (Address.blake3Pure cb).hash))`. -/
+`packDigest8V05 (AddressV05.blake3Pure (compressWrapStatementDomain ++ (AddressV05.blake3Pure kb).hash ++ (AddressV05.blake3Pure cb).hash))`. -/
 theorem digest8OfWords_computeStatementDigest_eq
     (kb cb : ByteArray) (hkb : kb.size < 2 ^ 64) (hcb : cb.size < 2 ^ 64) :
     digest8OfWords
       (StarkWire.computeStatementDigest
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb.data.toList)) =
-      packDigest8 (_root_.Address.blake3Pure
-        (compressWrapStatementDomain ++ (_root_.Address.blake3Pure kb).hash ++
-          (_root_.Address.blake3Pure cb).hash)) := by
+      packDigest8V05 (_root_.AddressV05.blake3Pure
+        (compressWrapStatementDomain ++ (_root_.AddressV05.blake3Pure kb).hash ++
+          (_root_.AddressV05.blake3Pure cb).hash)) := by
   have hvK : CompressWrapSpec.ValidBytes (WireBridge.ofBytes kb.data.toList) := by
     rw [WireBridge.ofBytes_eq_ofUInt8List]
     exact CompressWrapSpec.validBytes_ofUInt8List _
@@ -218,8 +218,8 @@ theorem digest8OfWords_computeStatementDigest_eq
     rw [WireBridge.ofBytes_eq_ofUInt8List, CompressWrapSpec.byteListToUInt8List_ofUInt8List]
   rw [htoK, htoC] at hpure
   have hpre :
-      (compressWrapStatementDomain ++ (_root_.Address.blake3Pure kb).hash ++
-        (_root_.Address.blake3Pure cb).hash).data.toList =
+      (compressWrapStatementDomain ++ (_root_.AddressV05.blake3Pure kb).hash ++
+        (_root_.AddressV05.blake3Pure cb).hash).data.toList =
       Ix.Cert.AiurCompression.compressWrapPreimage
         (Blake3.Pure.digest kb.data.toList).toList
         (Blake3.Pure.digest cb.data.toList).toList := by
@@ -234,11 +234,11 @@ theorem digest8OfWords_computeStatementDigest_eq
   have hvec :
       (⟨⟨(Blake3.Pure.digest (Ix.Cert.AiurCompression.compressWrapPreimage
           (Blake3.Pure.digest kb.data.toList).toList
-          (Blake3.Pure.digest cb.data.toList).toList)).toList.toArray⟩⟩ : _root_.Address) =
-      _root_.Address.blake3Pure
-        (compressWrapStatementDomain ++ (_root_.Address.blake3Pure kb).hash ++
-          (_root_.Address.blake3Pure cb).hash) := by
-    show (⟨⟨(Blake3.Pure.digest _).toList.toArray⟩⟩ : _root_.Address) =
+          (Blake3.Pure.digest cb.data.toList).toList)).toList.toArray⟩⟩ : _root_.AddressV05) =
+      _root_.AddressV05.blake3Pure
+        (compressWrapStatementDomain ++ (_root_.AddressV05.blake3Pure kb).hash ++
+          (_root_.AddressV05.blake3Pure cb).hash) := by
+    show (⟨⟨(Blake3.Pure.digest _).toList.toArray⟩⟩ : _root_.AddressV05) =
       ⟨⟨(Blake3.Pure.digest _).toArray⟩⟩
     rw [hpre, Vector.toArray_toList]
   rw [hvec]
@@ -266,8 +266,8 @@ def CompressWrapMirrorByDigests (reserved stmtDig : Digest8) : Prop :=
   (∀ i : Fin 8, reserved i = 0) ∧
   ∃ (kd cd : ByteArray),
     kd.size = 32 ∧ cd.size = 32 ∧
-    packDigest8 (_root_.Address.blake3Pure (compressWrapStatementDomain ++ kd ++ cd)) = stmtDig ∧
-    RecursionEntryMirrorLenient (packDigest8 ⟨kd⟩) (packDigest8 ⟨cd⟩)
+    packDigest8V05 (_root_.AddressV05.blake3Pure (compressWrapStatementDomain ++ kd ++ cd)) = stmtDig ∧
+    RecursionEntryMirrorLenient (packDigest8V05 ⟨kd⟩) (packDigest8V05 ⟨cd⟩)
 
 /-- **Exact equivalence between `CompressWrapMirrorLenient` and `CompressWrapMirrorByDigests`:**
 enables 1-line plug-in of both direct `computeStatementDigest` refinements (e.g.
@@ -278,8 +278,8 @@ theorem compressWrapMirrorLenient_iff_byDigests {reserved stmtDig : Digest8} :
       CompressWrapMirrorByDigests reserved stmtDig := by
   constructor
   · rintro ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, hstmt, hsys, hcl, hcr, hacc⟩
-    refine ⟨hres, (_root_.Address.blake3Pure kb).hash, (_root_.Address.blake3Pure cb).hash,
-      address_blake3Pure_size kb, address_blake3Pure_size cb, ?_, ?_⟩
+    refine ⟨hres, (_root_.AddressV05.blake3Pure kb).hash, (_root_.AddressV05.blake3Pure cb).hash,
+      addressV05_blake3Pure_size kb, addressV05_blake3Pure_size cb, ?_, ?_⟩
     · rw [← digest8OfWords_computeStatementDigest_eq kb cb hkb hcb]
       exact hstmt
     · refine ⟨kb, cb, sd, cd, hkb, hcb, hsd, rfl, ?_, hcd, rfl, ?_, hsys, hcl, hcr, hacc⟩
@@ -287,14 +287,14 @@ theorem compressWrapMirrorLenient_iff_byDigests {reserved stmtDig : Digest8} :
       · rw [← hcd]; exact (WireBridge.packDigest8_blake3Pure_eq cb hcb).symm
   · rintro ⟨hres, kd, cdB, hkd, hcdB, hstmt, kb, cb, sd, cd, hkb, hcb, hsd, hka, -, hcd, hcbB, -,
       hsys, hcl, hcr, hacc⟩
-    have hkd_eq : (_root_.Address.blake3Pure kb).hash = kd := by
-      have ha : _root_.Address.blake3Pure kb = ⟨kd⟩ :=
-        packDigest8_inj (address_blake3Pure_size kb) hkd hka
-      exact congrArg _root_.Address.hash ha
-    have hcd_eq : (_root_.Address.blake3Pure cb).hash = cdB := by
-      have hb : _root_.Address.blake3Pure cb = ⟨cdB⟩ :=
-        packDigest8_inj (address_blake3Pure_size cb) hcdB hcbB
-      exact congrArg _root_.Address.hash hb
+    have hkd_eq : (_root_.AddressV05.blake3Pure kb).hash = kd := by
+      have ha : _root_.AddressV05.blake3Pure kb = ⟨kd⟩ :=
+        packDigest8V05_inj (addressV05_blake3Pure_size kb) hkd hka
+      exact congrArg _root_.AddressV05.hash ha
+    have hcd_eq : (_root_.AddressV05.blake3Pure cb).hash = cdB := by
+      have hb : _root_.AddressV05.blake3Pure cb = ⟨cdB⟩ :=
+        packDigest8V05_inj (addressV05_blake3Pure_size cb) hcdB hcbB
+      exact congrArg _root_.AddressV05.hash hb
     refine ⟨hres, kb, cb, sd, cd, hkb, hcb, hsd, hcd, ?_, hsys, hcl, hcr, hacc⟩
     rw [digest8OfWords_computeStatementDigest_eq kb cb hkb hcb, hkd_eq, hcd_eq]
     exact hstmt
@@ -311,10 +311,10 @@ theorem compressWrapStatementArgs_map_fp (vkDig cb : ByteArray) :
   rw [List.map_append]
   refine congrArg₂ (· ++ ·) ?_ ?_
   · simp [zeroDigest8, List.ofFn_succ, List.ofFn_zero]
-  · set pre := compressWrapStatementDomain ++ vkDig ++ (_root_.Address.blake3Pure cb).hash
+  · set pre := compressWrapStatementDomain ++ vkDig ++ (_root_.AddressV05.blake3Pure cb).hash
     have hword : ∀ i : Fin 8,
-        (((digestWords (_root_.Address.blake3Pure pre).hash).getD i.val 0 : Nat) : Fp) =
-          packDigest8 (_root_.Address.blake3Pure pre) i := by
+        (((digestWords (_root_.AddressV05.blake3Pure pre).hash).getD i.val 0 : Nat) : Fp) =
+          packDigest8V05 (_root_.AddressV05.blake3Pure pre) i := by
       have hbang : ∀ (a : Array UInt8) (k : Nat), a[k]! = a.getD k 0 := by
         intro a k
         by_cases hk : k < a.size
@@ -322,11 +322,11 @@ theorem compressWrapStatementArgs_map_fp (vkDig cb : ByteArray) :
         · simp [Array.getD, hk]; rfl
       intro i
       fin_cases i <;>
-        simp only [digestWords, packDigest8, ByteArray.get!, hbang, List.range, List.range.loop,
+        simp only [digestWords, packDigest8V05, ByteArray.get!, hbang, List.range, List.range.loop,
           List.map, List.foldr, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ,
           Option.getD_some] <;>
         push_cast <;> ring
-    have hlen : (digestWords (_root_.Address.blake3Pure pre).hash).length = 8 := by
+    have hlen : (digestWords (_root_.AddressV05.blake3Pure pre).hash).length = 8 := by
       simp [digestWords]
     apply List.ext_getElem (by simp [hlen])
     intro k hk1 hk2
@@ -339,7 +339,7 @@ theorem compressWrapStatementArgs_map_fp (vkDig cb : ByteArray) :
 Given `CompressWrapMirrorLenient reserved (compressWrapStmtDigest vkDig₀ cb₀)` with `vkDig₀.size = 32`
 and `cb₀.size < 2 ^ 35`:
 - **Either** concrete `(kb, pb)` pass `verifyMultiStarkProofPureF` on `cb₀` with exact 32-byte VK
-  digest `(Address.blake3Pure kb).hash = vkDig₀`,
+  digest `(AddressV05.blake3Pure kb).hash = vkDig₀`,
 - **Or** there exists a target-scoped 256-bit BLAKE3 second-preimage collision
   `CompressWrapStatementSecondPreimage vkDig₀ cb₀` (either against the 84-byte
   `"ix/compress-wrap/v1\0"` statement preimage or against `cb₀`). -/
@@ -348,9 +348,9 @@ theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : By
     (hMir : CompressWrapMirrorLenient reserved (compressWrapStmtDigest vkDig₀ cb₀)) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      (_root_.Address.blake3Pure kb).hash = vkDig₀ ∧
-      digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ ∧
-      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) ∧
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig₀ ∧
+      digest8OfWords sd = packDigest8V05 ⟨vkDig₀⟩ ∧
+      digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -359,14 +359,14 @@ theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : By
   obtain ⟨-, kd, cdB, hkd32, hcd32, hstmt, hRec⟩ :=
     compressWrapMirrorLenient_iff_byDigests.mp hMir
   let p' := compressWrapStatementDomain ++ kd ++ cdB
-  let p₀ := compressWrapStatementDomain ++ vkDig₀ ++ (_root_.Address.blake3Pure cb₀).hash
-  have hpHash : _root_.Address.blake3Pure p' = _root_.Address.blake3Pure p₀ :=
-    packDigest8_inj (address_blake3Pure_size p') (address_blake3Pure_size p₀) hstmt
+  let p₀ := compressWrapStatementDomain ++ vkDig₀ ++ (_root_.AddressV05.blake3Pure cb₀).hash
+  have hpHash : _root_.AddressV05.blake3Pure p' = _root_.AddressV05.blake3Pure p₀ :=
+    packDigest8V05_inj (addressV05_blake3Pure_size p') (addressV05_blake3Pure_size p₀) hstmt
   by_cases hpEq : p' = p₀
   · have hlist :
         Ix.Cert.AiurCompression.compressWrapPreimage kd.data.toList cdB.data.toList =
         Ix.Cert.AiurCompression.compressWrapPreimage vkDig₀.data.toList
-          (_root_.Address.blake3Pure cb₀).hash.data.toList := by
+          (_root_.AddressV05.blake3Pure cb₀).hash.data.toList := by
       have h := congrArg (fun b : ByteArray => b.data.toList) hpEq
       simpa only [p', p₀, byteArray_append_toList, compressWrapStatementDomain_toList,
         Ix.Cert.AiurCompression.compressWrapPreimage] using h
@@ -377,17 +377,17 @@ theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : By
     have hkdEq : kd = vkDig₀ := by
       cases kd with | mk a => cases vkDig₀ with | mk b =>
       congr 1; exact Array.toList_inj.mp hkList
-    have hcdEq : cdB = (_root_.Address.blake3Pure cb₀).hash := by
-      cases cdB with | mk a => cases h : _root_.Address.blake3Pure cb₀ with | mk b =>
+    have hcdEq : cdB = (_root_.AddressV05.blake3Pure cb₀).hash := by
+      cases cdB with | mk a => cases h : _root_.AddressV05.blake3Pure cb₀ with | mk b =>
       cases b with | mk bdata =>
       simp only [h] at hcList
       congr 1; exact Array.toList_inj.mp hcList
     rw [hkdEq, hcdEq] at hRec
     rcases knownClaims_of_lenient hRec cb₀ hcb₀ rfl with
       ⟨kb, pb, fuel, sd, cd, hkb64, hka, hsda, hcdb, hPureF⟩ | ⟨cb', hne, hcol⟩
-    · have hkbDig : (_root_.Address.blake3Pure kb).hash = vkDig₀ :=
-        congrArg _root_.Address.hash
-          (packDigest8_inj (address_blake3Pure_size kb) hvk32 hka)
+    · have hkbDig : (_root_.AddressV05.blake3Pure kb).hash = vkDig₀ :=
+        congrArg _root_.AddressV05.hash
+          (packDigest8V05_inj (addressV05_blake3Pure_size kb) hvk32 hka)
       exact Or.inl ⟨kb, pb, fuel, sd, cd, hkb64, hkbDig, hsda, hcdb, hPureF⟩
     · exact Or.inr (Or.inr ⟨cb', hne, hcol⟩)
   · exact Or.inr (Or.inl ⟨p', hpEq, hpHash⟩)
@@ -401,9 +401,9 @@ theorem compressWrapMirrorF_knownTarget {fuel : Nat} {reserved : Digest8} {vkDig
     (hMir : CompressWrapMirrorF fuel reserved (compressWrapStmtDigest vkDig₀ cb₀)) :
     (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      (_root_.Address.blake3Pure kb).hash = vkDig₀ ∧
-      digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ ∧
-      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) ∧
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig₀ ∧
+      digest8OfWords sd = packDigest8V05 ⟨vkDig₀⟩ ∧
+      digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -706,7 +706,7 @@ theorem tiling2ExpectedArgs_ofFn_eq {m : ℕ} (pins : Fin m → OuterHopPin)
   unfold tiling2ExpectedArgs
   have hcb0 : (Cryptix.CertiFRI.P3.blake3 (cb 0)).size = 32 := by
     rw [certifri_blake3_eq_address_blake3Pure]
-    exact address_blake3Pure_size (cb 0)
+    exact addressV05_blake3Pure_size (cb 0)
   have hall : (List.ofFn pins).all (fun p => p.vkDigest.size == 32) = true := by
     rw [List.all_eq_true]
     intro p hp
@@ -721,7 +721,7 @@ Given `CompressWrapMultiHopMirrorHolds extNames bases pres`, pinned 32-byte stag
 `vkDig : Fin k → ByteArray`, known stage claims `cb : Fin k → ByteArray` (`< 2 ^ 35`), and
 per-hop `Tiling2RootSpec`s carrying `[digestValue zeroDigest8, digestValue (compressWrapStmtDigest (vkDig i) (cb i))]`:
 - **Either** EVERY hop `i : Fin k` has concrete `(kb_i, pb_i)` accepted by
-  `verifyMultiStarkProofPureF` on `cb i` with exact 32-byte digest `(Address.blake3Pure kb_i).hash = vkDig i`,
+  `verifyMultiStarkProofPureF` on `cb i` with exact 32-byte digest `(AddressV05.blake3Pure kb_i).hash = vkDig i`,
 - **Or** some hop `i : Fin k` exhibits a target-scoped 256-bit BLAKE3 second-preimage collision
   `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`. -/
 theorem compressWrapMultiHopMirror_chain_lenient {k : ℕ}
@@ -742,9 +742,9 @@ theorem compressWrapMultiHopMirror_chain_lenient {k : ℕ}
     (∀ i : Fin k,
       ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -783,9 +783,9 @@ theorem compressWrapMultiHopMirrorF_chain {k : ℕ}
     (∀ i : Fin k,
       ∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF (fuels i) sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -838,9 +838,9 @@ theorem compressWrapMultiHopMirror_chain_of_hopPins {m : ℕ}
     ((∀ i : Fin (m + 1),
       ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -890,7 +890,7 @@ contradicted by `verifyMultiStarkProofPureF_mono`), upgrades hop `i = 0` (inner 
 hop `i ≥ 1` (intermediate `LeanTiling2V1` multi-arity 1-shard pinned hop with `stage1Pinning = true`
 and `pre ∈ {.balanced, .ultraZk}`, allowing `Periodic.Compact` / `SingleCircuit.pack` unsegmented
 ROMs!) to CertiFRI's 1-shard pinned multi-arity byte verifier `P.verifyBytesPinned`, with exact
-32-byte VK digest `(Address.blake3Pure kb_i).hash = vkDig i`, or exhibits a target-scoped 256-bit
+32-byte VK digest `(AddressV05.blake3Pure kb_i).hash = vkDig i`, or exhibits a target-scoped 256-bit
 BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`. -/
 theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     {fuels : Fin k → Nat}
@@ -910,7 +910,7 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
     (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      (_root_.Address.blake3Pure kb).hash = vkDig i →
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig i →
       verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
@@ -939,7 +939,7 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
           KeyChecks.pinnedGateOk P sys = true ∧
           P.verifyBytesPinned kb (cb i) (Wire.encodeMessages #[]) pb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
-      (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
       CompressWrapHopVerifierAccepted k i kb (cb i) pb) ∨
     (∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)) := by
   rcases compressWrapMultiHopMirrorF_chain hChain vkDig cb hvkSize hcbSize R hRname hRargs
@@ -7505,7 +7505,7 @@ Proves unconditionally (zero hypotheses) that a concrete `k = 2` chain satisfies
   (`stage1Pinning = true`), `toPinnedSystem = some sys`, `P.bounds.shards = 1`,
   `P.bounds.messages = 0`, `KeyChecks.pinnedSysOk = true`, `KeyChecks.pinnedGateOk = true`, and
   `P.keyChecksPinnedImported = true`, plus explicit BLAKE3 VK-hash chaining
-  `(_root_.Address.blake3Pure (kb i)).hash = vkDig i`. -/
+  `(_root_.AddressV05.blake3Pure (kb i)).hash = vkDig i`. -/
 
 section NonVacuityK2
 
@@ -8056,13 +8056,13 @@ explicitly constructs concrete `(kb0, key0)` for hop `i = 0` (`Pinned.keyOk = tr
 `toPinnedSystem = some sys1`, `Pinned.keyHasUnsegmentedRom = true`, `Pinned.keyOk = false`,
 `P1.bounds.shards = 1`, `P1.bounds.messages = 0`, `KeyChecks.pinnedSysOk = true`,
 `KeyChecks.pinnedGateOk = true`, `P1.keyChecksPinnedImported .balanced = true`), plus explicit
-BLAKE3 VK-hash chaining `(_root_.Address.blake3Pure (kb i)).hash = vkDig i`. -/
+BLAKE3 VK-hash chaining `(_root_.AddressV05.blake3Pure (kb i)).hash = vkDig i`. -/
 theorem nonvacuous_compressWrap_k2_hClose_keys_balanced :
     ∃ (kb : Fin 2 → ByteArray) (vkDig : Fin 2 → ByteArray)
       (key0 : Key)
       (P1 : Profile) (pre1 : Preset) (key1 : Key) (sys1 : System Goldilocks Digest)
       (T1 : FixedTrace Goldilocks),
-      (∀ i : Fin 2, (_root_.Address.blake3Pure (kb i)).hash = vkDig i) ∧
+      (∀ i : Fin 2, (_root_.AddressV05.blake3Pure (kb i)).hash = vkDig i) ∧
       decodeKey (kb 0) = some key0 ∧
       Pinned.keyOk key0 = true ∧
       Pinned.keyHasUnsegmentedRom key0 = false ∧
@@ -8083,7 +8083,7 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_balanced :
   let kb0 := Cryptix.CertiFRI.P3.Wire.encodeKey nonvacuousInnerBinaryKey
   let kb1 := Cryptix.CertiFRI.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
   let kb : Fin 2 → ByteArray := ![kb0, kb1]
-  let vkDig : Fin 2 → ByteArray := fun i => (_root_.Address.blake3Pure (kb i)).hash
+  let vkDig : Fin 2 → ByteArray := fun i => (_root_.AddressV05.blake3Pure (kb i)).hash
   have hdec0 : decodeKey kb0 = some nonvacuousInnerBinaryKey :=
     Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey nonvacuousInnerBinaryKey
       (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec nonvacuousInnerBinaryKey_wireOk)
@@ -8130,7 +8130,7 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
       (key0 : Key)
       (P1 : Profile) (pre1 : Preset) (key1 : Key) (sys1 : System Goldilocks Digest)
       (T1 : FixedTrace Goldilocks),
-      (∀ i : Fin 2, (_root_.Address.blake3Pure (kb i)).hash = vkDig i) ∧
+      (∀ i : Fin 2, (_root_.AddressV05.blake3Pure (kb i)).hash = vkDig i) ∧
       decodeKey (kb 0) = some key0 ∧
       Pinned.keyOk key0 = true ∧
       Pinned.keyHasUnsegmentedRom key0 = false ∧
@@ -8151,7 +8151,7 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
   let kb0 := Cryptix.CertiFRI.P3.Wire.encodeKey nonvacuousInnerBinaryKey
   let kb1 := Cryptix.CertiFRI.P3.Wire.encodeKey (nonvacuousPinnedOuterKey FriParams.ultraCompact400KBZk)
   let kb : Fin 2 → ByteArray := ![kb0, kb1]
-  let vkDig : Fin 2 → ByteArray := fun i => (_root_.Address.blake3Pure (kb i)).hash
+  let vkDig : Fin 2 → ByteArray := fun i => (_root_.AddressV05.blake3Pure (kb i)).hash
   have hdec0 : decodeKey kb0 = some nonvacuousInnerBinaryKey :=
     Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey nonvacuousInnerBinaryKey
       (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec nonvacuousInnerBinaryKey_wireOk)

@@ -67,18 +67,4 @@ def check (encoder : FunId) (trueKey : CtorKey) : Nat → Fact → Code → Bool
 def checkProgram (P : Program) (encoder : FunId) (trueKey : CtorKey) : Bool :=
   P.funList.all fun p => check encoder trueKey p.2.body.size .clear p.2.body
 
-private def demo (k : Code) : Code :=
-  .bind 2 (.prim .natMod [.var 0, .lit (.nat 4294967296)]) k
-
-#guard check 910 (.src 9351) 4 .clear
-  (.bind 1 (.prim .natBlt [.var 0, .lit (.nat 55296)])
-    (.case 1 [.mk (.src 9351) (demo (.tcall 910 [.var 2, .var 3]))] none))
-
-#guard !(check 910 (.src 9351) 2 .clear (demo (.tcall 910 [.var 2, .var 3])))
-
-#guard !(check 910 (.src 9351) 5 .clear
-  (.bind 1 (.prim .natBlt [.var 0, .lit (.nat 55296)])
-    (.case 1 [.mk (.src 9351) (.bind 0 (.arg (.var 3))
-      (demo (.tcall 910 [.var 2, .var 3])))] none)))
-
 end IxCC.AiurBackend.ScalarGuard

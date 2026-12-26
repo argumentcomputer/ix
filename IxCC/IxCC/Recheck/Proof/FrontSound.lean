@@ -445,8 +445,8 @@ private theorem entriesAux_any_arr (F : Nat × Src.Resolve → Bool) (hF : ∀ k
       (Src.NatMap.entriesAux m k w acc).any F = (anyArr m || acc.any F)
   | .leaf, _, _, acc => by simp [Src.NatMap.entriesAux, anyArr]
   | .node v z o, k, w, acc => by
-    have hz := entriesAux_any_arr F hF z k (2 * w) (Src.NatMap.entriesAux o (k + w) (2 * w) acc)
-    have ho := entriesAux_any_arr F hF o (k + w) (2 * w) acc
+    have hz := entriesAux_any_arr F hF z k (w + w) (Src.NatMap.entriesAux o (k + w) (w + w) acc)
+    have ho := entriesAux_any_arr F hF o (k + w) (w + w) acc
     cases v with
     | none =>
       simp only [Src.NatMap.entriesAux]
@@ -469,7 +469,7 @@ private theorem anyArr_setF : ∀ (fuel : Nat) (m : Src.NatMap Src.Resolve) (k :
   | 0, _, _, _, h, _ => absurd h (Nat.not_lt_zero _)
   | fuel + 1, .leaf, k, x, hk, hx => by
     have hx0 : x.any arrB = false := by simpa [Src.NatMap.get?] using hx
-    unfold Src.NatMap.setF
+    rw [Src.NatMap.setF_succ_eq]
     simp only [Src.NatMap.parts]
     by_cases hk0 : k = 0
     · subst hk0; simp [anyArr, hx0]
@@ -483,20 +483,20 @@ private theorem anyArr_setF : ∀ (fuel : Nat) (m : Src.NatMap Src.Resolve) (k :
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr, hih]
         rfl
   | fuel + 1, .node v z o, k, x, hk, hx => by
-    unfold Src.NatMap.setF
+    rw [Src.NatMap.setF_succ_eq]
     simp only [Src.NatMap.parts]
     by_cases hk0 : k = 0
     · subst hk0
-      simp only [Src.NatMap.get?, BEq.rfl, ↓reduceIte] at hx
+      simp only [Src.NatMap.get?_node_eq, BEq.rfl, ↓reduceIte] at hx
       simp [anyArr, hx]
     · have hk0' : (k == 0) = false := by simpa using hk0
       by_cases he : k % 2 = 0
       · have he' : (k % 2 == 0) = true := by simpa using he
-        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [Src.NatMap.get?_node_eq, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
           anyArr_setF fuel z (k / 2) x (by omega) hx]
       · have he' : (k % 2 == 0) = false := by simpa using he
-        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [Src.NatMap.get?_node_eq, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
           anyArr_setF fuel o (k / 2) x (by omega) hx]
 

@@ -1354,9 +1354,10 @@ theorem verifyCellsCoreGrounded_of_e909_repackage
       dsimp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
       have hsB : (X86.ELFRead.natural w.ce.checked.bytes 58 2 == some X86.Exe.Cert.shdrEntrySize) = true := by
         rw [hshent]; rfl
-      have hpayLt' : certBytes.size < 2 ^ 32 := hpayLt
+      have hcoreLt' : w.ce.checked.bytes.size < 1099511627776 := hcoreLt
+      have hpayLt' : certBytes.size < 4294967296 := hpayLt
       dsimp only [core]
-      rw [ite_eq_left h64, ite_eq_left hzB, ite_eq_left hsB, ite_eq_left hcoreLt, ite_eq_left hpayLt']
+      rw [ite_eq_left h64, ite_eq_left hzB, ite_eq_left hsB, ite_eq_left hcoreLt', ite_eq_left hpayLt']
     · cases hOrig
   let e909Image := X86.Exe.Cert.attachTrailerRaw core certBytes
   let e909Core := e909Image.extract 0 core.size

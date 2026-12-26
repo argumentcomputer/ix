@@ -351,20 +351,6 @@ theorem envOk_isWord64Shape {cert : ShapeCert} {enc : IxCC.Fir.Shape.ArrEnc}
     ∃ n : Nat, n < 2 ^ 64 ∧ v = .lit (.nat n) :=
   valOk_isWord64Shape hW64 (hEnv x v hGet)
 
-#guard isSmallNatShape .nat == false
-#guard isWord64Shape .nat == false
-#guard isSmallNatShape (.natLt natLimit) == true
-#guard isSmallNatShape (.natLt (natLimit + 1)) == false
-#guard isSmallNatShape (.word .w8) == true
-#guard isSmallNatShape (.word .w16) == true
-#guard isSmallNatShape (.word .w32) == true
-#guard isSmallNatShape (.word .w64) == false
-#guard isWord64Shape (.natLt (2 ^ 64)) == true
-#guard isWord64Shape (.natLt (2 ^ 64 + 1)) == false
-#guard isWord64Shape (.word .w8) == true
-#guard isWord64Shape (.word .w16) == true
-#guard isWord64Shape (.word .w32) == true
-#guard isWord64Shape (.word .w64) == true
 
 /-- Whether a `Fir.Arg` is guaranteed `< 2^64` under `fsh`. -/
 def isWord64Arg (fsh : FunShapes) : Arg → Bool
@@ -920,19 +906,6 @@ theorem allGuessesComplete_iff (specs : List ResolvedGuess) :
     allGuessesComplete specs = true ↔ ∀ g ∈ specs, g.compCId?.isSome = true := by
   simp [allGuessesComplete]
 
-#guard allGuessesComplete [] == true
-#guard allGuessesComplete
-  [{ fCId := 0, cCId := 1, thmCId := 2, compCId? := some 3,
-     fFunId := 0, cFunId := 1, fName := "f0", cName := "f1",
-     channel := "ixcc.guess.f0", adviceEntry := "f0",
-     paramNames := [], paramReps := [], retRep := .irr,
-     boolCheck := .objTrue "true", usesOpaque := false }] == true
-#guard allGuessesComplete
-  [{ fCId := 0, cCId := 1, thmCId := 2, compCId? := none,
-     fFunId := 0, cFunId := 1, fName := "f0", cName := "f1",
-     channel := "ixcc.guess.f0", adviceEntry := "f0",
-     paramNames := [], paramReps := [], retRep := .irr,
-     boolCheck := .objTrue "true", usesOpaque := false }] == false
 
 /-- Resolve all validated `src.table.guess` entries against `(P, lp)`.
 When `requireComplete = true`, also rejects any guess entry missing a completeness theorem

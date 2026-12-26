@@ -1918,7 +1918,7 @@ private theorem verifyBindingStore_wire_ok {s : IxCCAiur.IxVM.Store} {val : Nat}
     Nat.beq val 3 = true ∧
     (parseAddr64 payload).ok = true ∧
     IxCCAiur.IxVM.Wire.addr64Eq (parseAddr64 payload).addr
-      IxCCAiur.IxVM.Wire.specAddr64 = true ∧
+      IxCCAiur.IxVM.Wire.specDigest64 = true ∧
     (parseAddr64 (parseAddr64 payload).rest).ok = true ∧
     (parseAddr64 (parseAddr64 payload).rest).rest = .nil := by
   unfold IxCCAiur.IxVM.verifyBindingStore at h
@@ -1939,10 +1939,10 @@ private theorem prepareCheckStore_wire_ok {s : IxCCAiur.IxVM.Store} {val : Nat}
     IxCCAiur.IxVM.ClaimVerify.isCheckValidator val = true ∧
     (parseClaimContext payload).ok = true ∧
     (parseAddr64 (parseClaimContext payload).rest).ok = true ∧
-    (IxCCAiur.IxVM.Wire.parseOptAddrWords
+    (IxCCAiur.IxVM.Wire.parseOptAddr64
       (parseAddr64 (parseClaimContext payload).rest).rest).ok = true ∧
     IxCCAiur.IxVM.checkTrailingEvalRootStore s val
-      (IxCCAiur.IxVM.Wire.parseOptAddrWords
+      (IxCCAiur.IxVM.Wire.parseOptAddr64
         (parseAddr64 (parseClaimContext payload).rest).rest).rest = true := by
   unfold IxCCAiur.IxVM.prepareCheckStore at h
   obtain ⟨his, h⟩ := bool_match_eq_some h
@@ -1958,10 +1958,10 @@ private theorem prepareCheckEnvStore_wire_ok {s : IxCCAiur.IxVM.Store} {val : Na
     IxCCAiur.IxVM.ClaimVerify.isCheckValidator val = true ∧
     (parseClaimContext payload).ok = true ∧
     (parseAddr64 (parseClaimContext payload).rest).ok = true ∧
-    (IxCCAiur.IxVM.Wire.parseOptAddrWords
+    (IxCCAiur.IxVM.Wire.parseOptAddr64
       (parseAddr64 (parseClaimContext payload).rest).rest).ok = true ∧
     IxCCAiur.IxVM.checkTrailingEvalRootStore s val
-      (IxCCAiur.IxVM.Wire.parseOptAddrWords
+      (IxCCAiur.IxVM.Wire.parseOptAddr64
         (parseAddr64 (parseClaimContext payload).rest).rest).rest = true := by
   unfold IxCCAiur.IxVM.prepareCheckEnvStore at h
   obtain ⟨his, h⟩ := bool_match_eq_some h
@@ -1977,10 +1977,10 @@ private theorem verifyCheckStore_wire_ok {s : IxCCAiur.IxVM.Store} {val : Nat}
     IxCCAiur.IxVM.ClaimVerify.isCheckValidator val = true ∧
     (parseClaimContext payload).ok = true ∧
     (parseAddr64 (parseClaimContext payload).rest).ok = true ∧
-    (IxCCAiur.IxVM.Wire.parseOptAddrWords
+    (IxCCAiur.IxVM.Wire.parseOptAddr64
       (parseAddr64 (parseClaimContext payload).rest).rest).ok = true ∧
     IxCCAiur.IxVM.checkTrailingEvalRootStore s val
-      (IxCCAiur.IxVM.Wire.parseOptAddrWords
+      (IxCCAiur.IxVM.Wire.parseOptAddr64
         (parseAddr64 (parseClaimContext payload).rest).rest).rest = true := by
   unfold IxCCAiur.IxVM.verifyCheckStore at h
   cases hp : IxCCAiur.IxVM.prepareCheckStore s val payload with
@@ -1996,10 +1996,10 @@ private theorem verifyCheckEnvStore_wire_ok {s : IxCCAiur.IxVM.Store} {val : Nat
     IxCCAiur.IxVM.ClaimVerify.isCheckValidator val = true ∧
     (parseClaimContext payload).ok = true ∧
     (parseAddr64 (parseClaimContext payload).rest).ok = true ∧
-    (IxCCAiur.IxVM.Wire.parseOptAddrWords
+    (IxCCAiur.IxVM.Wire.parseOptAddr64
       (parseAddr64 (parseClaimContext payload).rest).rest).ok = true ∧
     IxCCAiur.IxVM.checkTrailingEvalRootStore s val
-      (IxCCAiur.IxVM.Wire.parseOptAddrWords
+      (IxCCAiur.IxVM.Wire.parseOptAddr64
         (parseAddr64 (parseClaimContext payload).rest).rest).rest = true := by
   unfold IxCCAiur.IxVM.verifyCheckEnvStore at h
   cases hp : IxCCAiur.IxVM.prepareCheckEnvStore s val payload with
@@ -2067,7 +2067,7 @@ private theorem claimDe_spec_eq_binding_of_verify {p : IxCCAiur.IxVM.VerifyParam
     (hClaim : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = claimBytes)
     (hDe : Ix.Claim.de claimBytes = .ok (.binding bindingSpec b))
     (hv : IxCCAiur.IxVM.verifyClaimStore p.index w0 w1 w2 w3 w4 w5 w6 w7 = 1) :
-    bindingSpec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64 := by
+    bindingSpec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64 := by
   obtain ⟨hpClaimEq, hdisp⟩ := verifyClaimStore_head_bridge hok hrc hClaim
   obtain ⟨hhdrOk, hhdrKind, hhdrVal, _⟩ := (claimDe_head_wire_inv hDe).1 bindingSpec b rfl
   rw [← hpClaimEq] at hhdrOk hhdrKind hhdrVal
@@ -2087,7 +2087,7 @@ private theorem claimDe_spec_eq_check_of_verify {p : IxCCAiur.IxVM.VerifyParams}
     (hClaim : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = claimBytes)
     (hDe : Ix.Claim.de claimBytes = .ok (.check ctx tgt asm))
     (hv : IxCCAiur.IxVM.verifyClaimStore p.index w0 w1 w2 w3 w4 w5 w6 w7 = 1) :
-    ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64 := by
+    ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64 := by
   obtain ⟨hpClaimEq, hdisp⟩ := verifyClaimStore_head_bridge hok hrc hClaim
   obtain ⟨hhdrOk, hhdrKind, hhdrVal⟩ := (claimDe_head_wire_inv hDe).2.1 ctx tgt asm rfl
   rw [← hpClaimEq] at hhdrOk hhdrKind hhdrVal
@@ -2109,7 +2109,7 @@ private theorem claimDe_spec_eq_checkEnv_of_verify {p : IxCCAiur.IxVM.VerifyPara
     (hClaim : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = claimBytes)
     (hDe : Ix.Claim.de claimBytes = .ok (.checkEnv ctx root asm))
     (hv : IxCCAiur.IxVM.verifyClaimStore p.index w0 w1 w2 w3 w4 w5 w6 w7 = 1) :
-    ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64 ∧
+    ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64 ∧
     ctx.literalClass = false := by
   obtain ⟨hpClaimEq, hdisp⟩ := verifyClaimStore_head_bridge hok hrc hClaim
   obtain ⟨hhdrOk, hhdrKind, hhdrVal⟩ := (claimDe_head_wire_inv hDe).2.2 ctx root asm rfl
@@ -2143,11 +2143,11 @@ theorem claimDe_spec_eq_of_verify {p : IxCCAiur.IxVM.VerifyParams} {d : DigestWo
     (hClaim : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = claimBytes)
     (hDe : Ix.Claim.de claimBytes = .ok c) :
     (∀ bindingSpec b, c = .binding bindingSpec b →
-      bindingSpec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) ∧
+      bindingSpec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) ∧
     (∀ ctx tgt asm, c = .check ctx tgt asm →
-      ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) ∧
+      ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) ∧
     (∀ ctx root asm, c = .checkEnv ctx root asm →
-      ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64 ∧
+      ctx.spec = IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64 ∧
       ctx.literalClass = false) := by
   cases d with
   | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
@@ -2335,7 +2335,7 @@ def PcdLeafRunOk (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       ParamsByteListOk p ∧
       (let d := digestWordsOfDigest8 d8
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
-      IxCCAiur.IxVM.(b2m16PureAddr64 p.claim).lo = digestWordsOfDigest8 d8 ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo = digestWordsOfDigest8 d8 ∧
       blobs = pcdVerifyBlobs b p
 
 /-- Concrete compiled-leaf verdict predicate `Verdict claimDigest claimBytes c blobs` for
@@ -2352,7 +2352,7 @@ def PcdRawVerdict (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       ParamsByteListOk p ∧
       (let d := digestWordsOfDigest8 d8
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
-      IxCCAiur.IxVM.(b2m16PureAddr64 p.claim).lo = digestWordsOfDigest8 d8 ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo = digestWordsOfDigest8 d8 ∧
       IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = claimBytes ∧
       blobs = pcdVerifyBlobs b p
 
@@ -2932,7 +2932,7 @@ def PcdShardedPartitionWitness
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns)
     (bindRef : ByteArray) (b : _root_.Address)
     (shardSpecs : List (ByteArray × Ix.Claim)) : Prop :=
-  Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
+  Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
   (∃ (pB : List ℕ) (nB : ByteNode) (dB : Digest8),
     pB.length ≤ d ∧ nodeAt ch l n₀ pB = some nB ∧ IsVmNode kA kV nB ∧ ClaimsFor idxV dB nB.2.1 ∧
     IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =

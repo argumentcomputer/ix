@@ -92,8 +92,7 @@ def pinnedTiling2ZkFastLb5VkDigest : Digest :=
   ⟨0x632de3ba, 0x2795b73a, 0x42b0bfb7, 0x12d8fef9,
    0x30152ac7, 0x7db7a552, 0xc508b5bb, 0xa379b1c9⟩
 
-#guard pinnedTiling2FastLb5VkDigest.toHex == "9d896e43b5b1efe77a3b85b2ece9f791c2dd8cba6edde2b4d6322ad9957a04db"
-#guard pinnedTiling2ZkFastLb5VkDigest.toHex == "bae32d633ab79527b7bfb042f9fed812c72a153052a5b77dbbb508c5c9b179a3"
+-- Pinned-digest hex checks migrated to `Tests/Ix/FormalProdGuards.lean`.
 
 /-! ## 2. Monomorphized Strict Compiled Twins for `"fast"` & `"fast-lb5"` -/
 

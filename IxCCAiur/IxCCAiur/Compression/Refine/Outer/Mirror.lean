@@ -25,7 +25,7 @@ open StarkWire RecursionEntryPure WireBridge
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 
 /-- **The mirror statement of the recursion entry on two digests**: some system, claims and proof
@@ -53,7 +53,7 @@ theorem outerSource_recursionEntry {key : Key} {sys : System Goldilocks Digest}
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)]) :
     ∃ kb cb pb : ByteArray,
-      packDigest8 (Address.blake3Pure kb) = a ∧ packDigest8 (Address.blake3Pure cb) = b ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ packDigest8V05 (AddressV05.blake3Pure cb) = b ∧
       ∃ sd cd : Digest32Words, verifyMultiStarkProofPure sd cd (ofBytes kb.data.toList)
         (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 := by
   obtain ⟨kb, cb, pb, sd, cd, hks, hcs, hsd, hcd, hacc⟩ := outerSource_mirror H2 h hclaims

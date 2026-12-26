@@ -76,7 +76,7 @@ open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp callableIndexFast)
@@ -141,7 +141,7 @@ def MultiHopNarrowMirrorFHolds {k : ℕ}
 Given `MultiHopNarrowMirrorHolds bases pres`, a chain of pinned stage VK digests
 `vkDig : Fin k → Digest8`, known stage claims `cb : Fin k → ByteArray` (`(cb i).size < 2 ^ 35`),
 and per-hop `Tiling2RootSpec`s at `MultiStark::verify_multi_stark_proof` carrying
-`[digestValue (vkDig i), digestValue (packDigest8 (blake3Pure (cb i)))]`:
+`[digestValue (vkDig i), digestValue (packDigest8V05 (blake3Pure (cb i)))]`:
 - **Either** every hop `i : Fin k` has concrete system/proof bytes `(kb_i, pb_i)` accepted by
   `verifyMultiStarkProofPureF fuel_i sd_i cd_i kb_i (cb i) pb_i = 1` with `BLAKE3(kb_i) = vkDig i`,
 - **Or** some hop `i : Fin k` exhibits a concrete 256-bit BLAKE3 collision against `cb i`! -/
@@ -155,27 +155,27 @@ theorem multiHopNarrowMirror_chain_lenient {k : ℕ}
     (hRname : ∀ i : Fin k, (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hRargs : ∀ i : Fin k, (R i).args =
       [IxVM.Refinement.digestValue (vkDig i),
-       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))])
+       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
     (∀ i : Fin k,
       ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+        packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i ∧
         digest8OfWords sd = vkDig i ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
           (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ (i : Fin k) (cb' : ByteArray),
-      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) := by
+      cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)) := by
   by_cases hCol : ∃ (i : Fin k) (cb' : ByteArray),
-      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)
+      cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)
   · exact Or.inr hCol
   · refine Or.inl fun i => ?_
     rcases knownClaims_of_lenient
-      (hChain i (vkDig i) (packDigest8 (_root_.Address.blake3Pure (cb i))) (R i)
+      (hChain i (vkDig i) (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i))) (R i)
         (hRname i) (hRargs i) (hclaims i))
       (cb i) (hcbSize i) rfl with hAcc | ⟨cb', hne, hdig⟩
     · exact hAcc
@@ -190,15 +190,15 @@ def MultiHopChainedMirrorUnchained {k : ℕ}
   (∀ i : Fin k,
     ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i ∧
       digest8OfWords sd = vkDig i ∧
-      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+      digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
   (∃ (i : Fin k) (cb' : ByteArray),
-    cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i))
+    cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i))
 
 /-- **Deterministic `k`-hop fuel-64 upgrade (non-vacuous accepting-run fuel bound, Finding 19 / 18B+18C fixed for all `k ≥ 1`):**
 Given concrete per-hop execution fuels `fuels : Fin k → Nat` with `hfuel0 : ∀ i, i.val = 0 → fuels i ≤ 64`
@@ -222,11 +222,11 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     (hRname : ∀ i : Fin k, (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hRargs : ∀ i : Fin k, (R i).args =
       [IxVM.Refinement.digestValue (vkDig i),
-       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))])
+       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
     (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i →
       verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
@@ -246,12 +246,12 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
           WireBridge.keyRowWeightsMirrorOk key = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i ∧
       NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
     (∃ (i : Fin k) (cb' : ByteArray),
-      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) := by
+      cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)) := by
   by_cases hCol : ∃ (i : Fin k) (cb' : ByteArray),
-      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)
+      cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)
   · exact Or.inr hCol
   · refine Or.inl fun i => ?_
     rcases outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
@@ -1588,10 +1588,10 @@ theorem validMultiHopSchedule_snoc {m : ℕ}
 /-- **Static explicit hop claim-chaining predicate (`NarrowHopChainValid`):**
 genuinely links consecutive hops `0 → 1 → … → m` in a `(m + 1)`-hop `ConstructiveNarrowHop` chain:
 1. `ValidMultiHopSchedule hops` (all intermediate hops `i < m` are pinned multi-arity transparent);
-2. `vkDig 0 = packDigest8 (Address.blake3Pure innerVk)` and `cb 0 = innerClaims` (hop `0` binds to
+2. `vkDig 0 = packDigest8V05 (AddressV05.blake3Pure innerVk)` and `cb 0 = innerClaims` (hop `0` binds to
    the inner `IXAGGR2` key and claims);
 3. For every `i : Fin m`,
-   `vkDig i.succ = packDigest8 (Address.blake3Pure (hops i.castSucc).vkBytes)` and
+   `vkDig i.succ = packDigest8V05 (AddressV05.blake3Pure (hops i.castSucc).vkBytes)` and
    `cb i.succ = (hopOut i.castSucc).1` (hop `i + 1` verifies the exact VK digest and claims output
    of hop `i`);
 4. Every hop `i : Fin (m + 1)` has `(cb i).size < 2 ^ 35` and preamble claims matching its
@@ -1603,15 +1603,15 @@ def NarrowHopChainValid {m : ℕ}
     (vkDig : Fin (m + 1) → Digest8) (cb : Fin (m + 1) → ByteArray)
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base) : Prop :=
   ValidMultiHopSchedule hops ∧
-  vkDig 0 = packDigest8 (_root_.Address.blake3Pure innerVk) ∧
+  vkDig 0 = packDigest8V05 (_root_.AddressV05.blake3Pure innerVk) ∧
   cb 0 = innerClaims ∧
-  (∀ i : Fin m, vkDig i.succ = packDigest8 (_root_.Address.blake3Pure (hops i.castSucc).vkBytes)) ∧
+  (∀ i : Fin m, vkDig i.succ = packDigest8V05 (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes)) ∧
   (∀ i : Fin m, cb i.succ = (hopOut i.castSucc).1) ∧
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
   (∀ i : Fin (m + 1), (R i).args =
     [IxVM.Refinement.digestValue (vkDig i),
-     IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))]) ∧
+     IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
   (∀ i : Fin (m + 1),
     batchClaimsFp ((hops i).preambleOf (hopOut i)) =
       requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
@@ -1619,7 +1619,7 @@ def NarrowHopChainValid {m : ℕ}
 /-- **Runtime shared-oracle hop claim-chaining predicate (`MultiHopRuntimeChainValid`):**
 links the sampled inner root `rootI = (encodeKey (keyWith kA kAV.1), cb 0, _)` to hop `0`, and
 links every consecutive hop `i.castSucc → i.succ` via
-`vkDig i.succ = packDigest8 (Address.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))` and
+`vkDig i.succ = packDigest8V05 (AddressV05.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))` and
 `cb i.succ = (hopOut i.castSucc).1`, with matching `Tiling2RootSpec` claims at every hop. -/
 def MultiHopRuntimeChainValid {m : ℕ}
     (hops : Fin (m + 1) → ConstructiveNarrowHop)
@@ -1631,16 +1631,16 @@ def MultiHopRuntimeChainValid {m : ℕ}
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base) : Prop :=
   ValidMultiHopSchedule hops ∧
   rootI.1 = encodeKey (keyWith kA kAV.1) ∧
-  vkDig 0 = packDigest8 (_root_.Address.blake3Pure rootI.1) ∧
+  vkDig 0 = packDigest8V05 (_root_.AddressV05.blake3Pure rootI.1) ∧
   cb 0 = rootI.2.1 ∧
   (∀ i : Fin m,
-    vkDig i.succ = packDigest8 (_root_.Address.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))) ∧
+    vkDig i.succ = packDigest8V05 (_root_.AddressV05.blake3Pure ((specs i.castSucc).vkBytesO (ks i.castSucc)))) ∧
   (∀ i : Fin m, cb i.succ = (hopOut i.castSucc).1) ∧
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
   (∀ i : Fin (m + 1), (R i).args =
     [IxVM.Refinement.digestValue (vkDig i),
-     IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))]) ∧
+     IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
   (∀ i : Fin (m + 1),
     batchClaimsFp ((hops i).preambleOf (hopOut i)) =
       requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
@@ -1709,7 +1709,7 @@ theorem narrowHopChain_sound_pinnedWeak_of_fuel64 {m : ℕ}
     (hfuel0 : ∀ i : Fin (m + 1), i.val = 0 → fuels i ≤ 64)
     (hClose : ∀ (i : Fin (m + 1)) (kb pb : ByteArray)
         (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i →
       verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
@@ -1729,10 +1729,10 @@ theorem narrowHopChain_sound_pinnedWeak_of_fuel64 {m : ℕ}
           WireBridge.keyRowWeightsMirrorOk key = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∀ i : Fin (m + 1), ∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i ∧
       NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
     (∃ (i : Fin (m + 1)) (cb' : ByteArray),
-      cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) :=
+      cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)) :=
   multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 hMir hfuel0 vkDig cb
     hValid.2.2.2.2.2.1 R hValid.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.2 hClose
 
@@ -2945,7 +2945,7 @@ chaining, proving:
    `outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true`,
    `KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true`,
    `k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace]`;
-6. Explicit `blake3Pure` VK-hash chaining `vkDig1 = packDigest8 (Address.blake3Pure vk0)`. -/
+6. Explicit `blake3Pure` VK-hash chaining `vkDig1 = packDigest8V05 (AddressV05.blake3Pure vk0)`. -/
 theorem demoPinnedBalanced_2hop_key_nonvacuity :
     ∃ (P0 : Profile) (vk0 : ByteArray) (k0 : Key) (sys0 : System Goldilocks Digest)
       (vk1 : ByteArray) (k1 : Key) (sys1 : System Goldilocks Digest)
@@ -2967,7 +2967,7 @@ theorem demoPinnedBalanced_2hop_key_nonvacuity :
       outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true ∧
       KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true ∧
       k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace] ∧
-      vkDig1 = packDigest8 (_root_.Address.blake3Pure vk0) := by
+      vkDig1 = packDigest8V05 (_root_.AddressV05.blake3Pure vk0) := by
   -- Abstract `d0`, `d1`, and `vkd` as opaque variables so kernel typechecking never unfolds BLAKE3!
   let helper : ∀ (vkd d0 d1 : Digest),
       vkd = Wire.vkDigestOf #[demoUnsegRomCircuit] demoCircuitUserMax →
@@ -2993,7 +2993,7 @@ theorem demoPinnedBalanced_2hop_key_nonvacuity :
         outerTiling2KeyCheckPinnedVk false true "balanced" vk1 = true ∧
         KeyChecks.fixedTraceOk sys1 demoUnsegRomTrace = true ∧
         k1.preprocessedCommit = some #[FixedKeygen.fixedRoot sys1 demoUnsegRomTrace] ∧
-        vkDig1 = packDigest8 (_root_.Address.blake3Pure vk0) := by
+        vkDig1 = packDigest8V05 (_root_.AddressV05.blake3Pure vk0) := by
     intro vkd d0 d1 hvkd hd0 hd1
     let k0 : Key := demoKeyWithDigest demoPinnedBalancedParams vkd d0
     let sys0 : System Goldilocks Digest := demoSysOf demoPinnedBalancedParams d0
@@ -3085,7 +3085,7 @@ theorem demoPinnedBalanced_2hop_key_nonvacuity :
         (demoSysOfUnpinned_pinnedFixedMetaOk demoTerminalBalancedParams d1).trans (by decide +kernel)
       simp only [h1, h2, k1, demoKeyWithDigest, h3, Bool.and_self]
     exact ⟨demoPinnedBalancedProfile, encodeKey k0, k0, sys0, encodeKey k1, k1, sys1,
-      packDigest8 (_root_.Address.blake3Pure (encodeKey k0)),
+      packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey k0)),
       rfl, hdec0, hsys0, hnoUnpin0, hkeyOk0, hunseg0, rfl, rfl, rfl,
       hpinSys0, hpinGate0, hkc0, hdec1, hsys1, hk1, hT1, hroot1, rfl⟩
   exact helper
@@ -3210,11 +3210,11 @@ theorem constructive_2hop_chained_inhabitation_witness
     (hR0name : R0.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hR1name : R1.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hR0args : R0.args =
-      [IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure innerVk)),
-       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure innerClaims))])
+      [IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure innerVk)),
+       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure innerClaims))])
     (hR1args : R1.args =
-      [IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure h0.vkBytes)),
-       IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (hopOut 0).1))])
+      [IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure h0.vkBytes)),
+       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (hopOut 0).1))])
     (hcl0 : batchClaimsFp ((ConstructiveNarrowHop.singlePinnedMultiArity h0).preambleOf (hopOut 0)) =
       requestClaimRows h0.LO.base.S h0.LO.base.idOf R0.root)
     (hcl1 : batchClaimsFp (h1.preambleOf (hopOut 1)) =
@@ -3222,8 +3222,8 @@ theorem constructive_2hop_chained_inhabitation_witness
     let hops : Fin 2 → ConstructiveNarrowHop :=
       Fin.snoc (fun _ : Fin 1 => .singlePinnedMultiArity h0) h1
     let vkDig : Fin 2 → Digest8 :=
-      Fin.snoc (fun _ : Fin 1 => packDigest8 (_root_.Address.blake3Pure innerVk))
-        (packDigest8 (_root_.Address.blake3Pure h0.vkBytes))
+      Fin.snoc (fun _ : Fin 1 => packDigest8V05 (_root_.AddressV05.blake3Pure innerVk))
+        (packDigest8V05 (_root_.AddressV05.blake3Pure h0.vkBytes))
     let cb : Fin 2 → ByteArray := Fin.snoc (fun _ : Fin 1 => innerClaims) (hopOut 0).1
     Nonempty (Σ' (R : (i : Fin 2) → Tiling2RootSpec (hops i).base),
       ValidMultiHopSchedule hops ∧
@@ -3234,7 +3234,7 @@ theorem constructive_2hop_chained_inhabitation_witness
           (fun i => (hops i).preambleOf (hopOut i)) →
         (∀ i : Fin 2, i.val = 0 → fuels i ≤ 64) →
         (∀ (i : Fin 2) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-          packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
+          packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i →
           verifyMultiStarkProofPureF (fuels i) sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
@@ -3254,16 +3254,16 @@ theorem constructive_2hop_chained_inhabitation_witness
               WireBridge.keyRowWeightsMirrorOk key = true ∧
               FixedTables.programKeyBoundsOk kb = true) →
         (∀ i : Fin 2, ∃ (kb pb : ByteArray),
-          packDigest8 (_root_.Address.blake3Pure kb) = vkDig i ∧
+          packDigest8V05 (_root_.AddressV05.blake3Pure kb) = vkDig i ∧
           NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
         (∃ (i : Fin 2) (cb' : ByteArray),
-          cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)))) := by
+          cb' ≠ cb i ∧ _root_.AddressV05.blake3Pure cb' = _root_.AddressV05.blake3Pure (cb i)))) := by
   intro hops vkDig cb
   have hSched : ValidMultiHopSchedule hops := validMultiHopSchedule_snoc _ (fun _ => rfl) _
   have hH0 : hops 0 = .singlePinnedMultiArity h0 := rfl
   have hH1 : hops 1 = h1 := rfl
-  have hV0 : vkDig 0 = packDigest8 (_root_.Address.blake3Pure innerVk) := rfl
-  have hV1 : vkDig 1 = packDigest8 (_root_.Address.blake3Pure h0.vkBytes) := rfl
+  have hV0 : vkDig 0 = packDigest8V05 (_root_.AddressV05.blake3Pure innerVk) := rfl
+  have hV1 : vkDig 1 = packDigest8V05 (_root_.AddressV05.blake3Pure h0.vkBytes) := rfl
   have hC0 : cb 0 = innerClaims := rfl
   have hC1 : cb 1 = (hopOut 0).1 := rfl
   let R : (i : Fin 2) → Tiling2RootSpec (hops i).base := fun i =>

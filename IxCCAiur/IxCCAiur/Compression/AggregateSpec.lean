@@ -1499,9 +1499,9 @@ theorem preimagesIn_append_right {a b tbl : List ByteArray}
   fun x hx => h x (List.mem_append_right a hx)
 
 /-- `HasEvalPreimageIn tbl d` asserts that the finite witness table `tbl` contains a canonical
-`0xE8 0x0E` `EvalAssumption` serialization whose BLAKE3 digest equals `digestBytesToAddress d`. -/
+`0xE8 0x0E` `EvalAssumption` serialization whose 32-byte BLAKE3 digest equals `digestBytesToAddress d`. -/
 def HasEvalPreimageIn (tbl : List ByteArray) (d : DigestBytes) : Prop :=
-  ∃ ba ∈ tbl, _root_.Address.blake3Pure ba = digestBytesToAddress d ∧
+  ∃ ba ∈ tbl, (⟨(AddressV05.blake3Pure ba).hash⟩ : _root_.Address) = digestBytesToAddress d ∧
     (aggrParseEvalAssumption (byteArrayToByteList ba)).ok = 1
 
 /-- Merkle inclusion path witness whose node preimages all belong to the finite table `tbl`. -/

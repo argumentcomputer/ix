@@ -24,7 +24,7 @@ open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
 
-private def embeddedOuterMetaText : String :=
+def embeddedOuterMetaText : String :=
   include_str "../../../tools/ep1-tiling2/outer-meta.json"
 
 private def isLowerHex64 (s : String) : Bool :=
@@ -173,87 +173,6 @@ def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
       (entryHex "stark-zk-fast-lb5").isSome
     | _, _, _, _, _, _ => false
 
-#guard checkInnerKeyPins Ix.FormalAiurKeys.text
-#guard checkOuterMetaPins embeddedOuterMetaText
-#guard checkOuterMetaManifestPin embeddedOuterMetaText Ix.FormalTiling2Keys.text
-
--- Negative control: mutating the `aggregation-c` digest in `keysText` makes `checkInnerKeyPins`
--- return `false`.
-#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedAggrCVkDigest.toHex
-  "0000000000000000000000000000000000000000000000000000000000000000")
-
--- Negative control: mutating the `ixvm-c` digest in `keysText` makes `checkInnerKeyPins`
--- return `false`.
-#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkDigest.toHex
-  "0000000000000000000000000000000000000000000000000000000000000000")
-
--- Negative control: mutating the `vk-b2m16` `ixvm-c` or `aggregation-c` digest in `keysText`
--- makes `checkInnerKeyPins` return `false`.
-#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkB2m16.toHex
-  (String.ofList (List.replicate 128 '0')))
-#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedAggrCVkB2m16.toHex
-  (String.ofList (List.replicate 128 '0')))
-
--- Negative control: mutating `hop_pins[0]` (`836727cf...`) in `outer-meta.json` fails
--- `checkOuterMetaPins`.
-#guard !checkOuterMetaPins (embeddedOuterMetaText.replace pinnedTiling2Hop1VkDigest.toHex
-  "0000000000000000000000000000000000000000000000000000000000000000")
-
--- Negative control: swapping `hop_pins[1]` and `hop_pins[2]` digests (same shape/channel/fn_index)
--- fails `checkOuterMetaPins`.
-#guard
-  let tmp := "0000000000000000000000000000000000000000000000000000000000000000"
-  let h2 := pinnedTiling2Hop2VkDigest.toHex
-  let h3 := pinnedTiling2Hop3VkDigest.toHex
-  let swapped := ((embeddedOuterMetaText.replace h2 tmp).replace h3 h2).replace tmp h3
-  swapped != embeddedOuterMetaText && !checkOuterMetaPins swapped
-
--- Negative control: altering `entry_call_channel` fails `checkOuterMetaPins`.
-#guard
-  let mutated := embeddedOuterMetaText.replace
-    "\"entry_call_channel\": 17179869185" "\"entry_call_channel\": 17179869186"
-  mutated != embeddedOuterMetaText && !checkOuterMetaPins mutated
-
--- Negative control: altering `entry_fn_index` fails `checkOuterMetaPins`.
-#guard
-  let mutated := embeddedOuterMetaText.replace "\"entry_fn_index\": 0" "\"entry_fn_index\": 1"
-  mutated != embeddedOuterMetaText && !checkOuterMetaPins mutated
-
--- Negative control: altering `request_template` bus word fails `checkOuterMetaPins`.
-#guard
-  let mutated := embeddedOuterMetaText.replace "34359738369" "34359738370"
-  mutated != embeddedOuterMetaText && !checkOuterMetaPins mutated
-
--- Negative control: altering terminal `request_template` word fails `checkOuterMetaPins`.
-#guard
-  let mutated := embeddedOuterMetaText.replace
-    "\"request_template\": [\n    [\n      1," "\"request_template\": [\n    [\n      2,"
-  mutated != embeddedOuterMetaText && !checkOuterMetaPins mutated
-
--- Negative control: altering `shard_width` or `entrypoint` fails `checkOuterMetaPins`.
-#guard
-  let badW12 := embeddedOuterMetaText.replace "\"shard_width\": 12" "\"shard_width\": 13"
-  let badW20 := embeddedOuterMetaText.replace "\"shard_width\": 20" "\"shard_width\": 21"
-  let badEp := embeddedOuterMetaText.replace
-    "\"entrypoint\": \"FixedHop::verify_root\"" "\"entrypoint\": \"FixedHop::verify_other\""
-  badW12 != embeddedOuterMetaText && !checkOuterMetaPins badW12 &&
-  badW20 != embeddedOuterMetaText && !checkOuterMetaPins badW20 &&
-  badEp != embeddedOuterMetaText && !checkOuterMetaPins badEp
-
--- Negative control: mismatched `meta_blake3`, `version`, or `entries.*.vk_blake3` in
--- `manifest.json` fails `checkOuterMetaManifestPin`.
-#guard
-  let metaHex := (Cryptix.CertiFRI.P3.Blake3.hash embeddedOuterMetaText.toUTF8).toHex
-  let badMeta := Ix.FormalTiling2Keys.text.replace metaHex
-    "0000000000000000000000000000000000000000000000000000000000000000"
-  let badVer := Ix.FormalTiling2Keys.text.replace "\"version\": 1" "\"version\": 2"
-  let badEntry := Ix.FormalTiling2Keys.text.replace pinnedTiling2CompactVkDigest.toHex
-    "0000000000000000000000000000000000000000000000000000000000000000"
-  badMeta != Ix.FormalTiling2Keys.text &&
-  !checkOuterMetaManifestPin embeddedOuterMetaText badMeta &&
-  badVer != Ix.FormalTiling2Keys.text &&
-  !checkOuterMetaManifestPin embeddedOuterMetaText badVer &&
-  badEntry != Ix.FormalTiling2Keys.text &&
-  !checkOuterMetaManifestPin embeddedOuterMetaText badEntry
+-- Key-pin & negative-control checks migrated to `Tests/Ix/FormalProdGuards.lean`.
 
 end Ix.Cert.MultiStark.Ep1ClaimKeys

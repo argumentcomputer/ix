@@ -14388,17 +14388,17 @@ theorem compiled_ixvm_multihop_shippedOuter_transparentPrefix_finalZk_qrom64_ixv
 + Terminal Unpinned/ZK Hop (`m + 1` total hops, full-cap `61.5b`, Finding 18B):**
 explicitly enforces `isPinned = true` on every intermediate hop `0..m-1`, `isPinned = false` on the
 terminal hop `m`, AND explicit BLAKE3 VK-hash chaining
-`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
+`(_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
 theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom61_5_strict_withCap
     (m : ℕ) (pinnedPrefix : Fin m → ShippedQromHop61_5)
     (hPin : ∀ i : Fin m, (pinnedPrefix i).isPinned = true)
     (finalHop : ShippedQromHop61_5) (hFinalUnp : finalHop.isPinned = false)
     (vkDig : Fin (m + 1) → ByteArray)
-    (hVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
+    (hVkBind : ∀ i : Fin m, (_root_.AddressV05.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
     let hops : Fin (m + 1) → ShippedQromHop61_5 := Fin.snoc pinnedPrefix finalHop
     (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
     (hops (Fin.last m)).isPinned = false ∧
-    (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+    (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
     MultiHopShipped61Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
       certV exV entryIdxV keyV sysV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV m hops :=
@@ -14414,18 +14414,18 @@ theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom61_5_
 + Terminal Unpinned/ZK Hop (`m + 1` total hops, tightened `64.0b` `IxVm2p23`, Finding 18B):**
 explicitly enforces `isPinned = true` on intermediate hops `0..m-1`, `isPinned = false` on the
 terminal hop `m`, AND explicit BLAKE3 VK-hash chaining
-`(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
+`(_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
 theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ixvm2p23_strict_withCap
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (m : ℕ) (pinnedPrefix : Fin m → ShippedQromHop64)
     (hPin : ∀ i : Fin m, (pinnedPrefix i).isPinned = true)
     (finalHop : ShippedQromHop64) (hFinalUnp : finalHop.isPinned = false)
     (vkDig : Fin (m + 1) → ByteArray)
-    (hVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
+    (hVkBind : ∀ i : Fin m, (_root_.AddressV05.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
     let hops : Fin (m + 1) → ShippedQromHop64 := Fin.snoc pinnedPrefix finalHop
     (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
     (hops (Fin.last m)).isPinned = false ∧
-    (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+    (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
     MultiHopShipped64Conclusion (rowCapV := rowCapV) (lV := lV) hΩ
       certV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV m hops :=
@@ -15580,7 +15580,7 @@ constructs concrete keys, profiles, systems, fixed traces, and BLAKE3 VK digests
   `P0.keyChecksPinnedImported .balanced kb0 T0 false true = true`;
 - Hop `1` (terminal unpinned): `stage1Pinning = false`, `toSystem = some sys1`,
   `P1.keyChecksOneShardImported .balanced kb1 T1 false true = true`;
-- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure kb0).hash = vkDig 1`,
+- Explicit BLAKE3 VK-hash chaining: `(_root_.AddressV05.blake3Pure kb0).hash = vkDig 1`,
   `(vkDig 1).size = 32`. -/
 theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
     ∃ (P0 P1 : Profile) (kb0 kb1 : ByteArray) (k0 k1 : Key)
@@ -15596,7 +15596,7 @@ theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
       k1.toSystem = some sys1 ∧
       k1.toPinnedSystem = none ∧
       P1.keyChecksOneShardImported .balanced kb1 T1 false true = true ∧
-      (_root_.Address.blake3Pure kb0).hash = vkDig 1 ∧
+      (_root_.AddressV05.blake3Pure kb0).hash = vkDig 1 ∧
       (vkDig 1).size = 32 := by
   let kb0 := encodeKey (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced)
   let d0 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
@@ -15610,7 +15610,7 @@ theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
     { nonvacuousOuterSystem FriParams.compact400KBBalanced 27 with preprocessedCommit := some d1 }
   let kb1 := encodeKey k1
   let P1 := nonvacuousOuterProfile false FriParams.compact400KBBalanced
-  let dig1 := (_root_.Address.blake3Pure kb0).hash
+  let dig1 := (_root_.AddressV05.blake3Pure kb0).hash
   let vkDig : Fin 2 → ByteArray := ![dig1, dig1]
   have hwire0 : (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced).wireOk = true :=
     nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
@@ -15630,7 +15630,7 @@ theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
     nonvacuousPinnedOuterKey_hasUnsegmentedRom FriParams.compact400KBBalanced,
     nonvacuousPinnedOuterKey_not_keyOk_balanced,
     nonvacuousPinnedOuterKey_keyChecksPinnedImported_balanced,
-    hdec1, hsys1, hpin1, hkc1, rfl, Ix.Cert.MultiStarkRefinement.address_blake3Pure_size kb0⟩
+    hdec1, hsys1, hpin1, hkc1, rfl, Ix.Cert.MultiStarkRefinement.addressV05_blake3Pure_size kb0⟩
 
 /-- **Unconditional `m = 1` (2-hop) `64.0b` non-vacuity inhabitation witness (Finding 18B):**
 constructs concrete keys, profiles, systems, fixed traces, `64.0b` shape witnesses, and BLAKE3 VK
@@ -15641,7 +15641,7 @@ digests for a 2-hop `64.0b` chain:
   `Admissible.constraintsPlainOk sys0 = true`, `fixedTraceOk sys0 T0 = true`;
 - Hop `1` (terminal unpinned): `stage1Pinning = false`, `toSystem = some sys1`,
   `OuterCompact64Shape sys1 P1`, `fixedTraceOk sys1 T1 = true`;
-- Explicit BLAKE3 VK-hash chaining: `(_root_.Address.blake3Pure (encodeKey k0)).hash = vkDig 1`,
+- Explicit BLAKE3 VK-hash chaining: `(_root_.AddressV05.blake3Pure (encodeKey k0)).hash = vkDig 1`,
   `(vkDig 1).size = 32`. -/
 theorem nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain :
     ∃ (P0 P1 : Profile) (k0 k1 : Key)
@@ -15658,14 +15658,14 @@ theorem nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain :
       k1.toSystem = some sys1 ∧ k1.toPinnedSystem = none ∧
       k1.preprocessedCommit = some #[d1] ∧ fixedTraceOk sys1 T1 = true ∧
       OuterCompact64Shape sys1 P1 ∧
-      (_root_.Address.blake3Pure (encodeKey k0)).hash = vkDig 1 ∧
+      (_root_.AddressV05.blake3Pure (encodeKey k0)).hash = vkDig 1 ∧
       (vkDig 1).size = 32 := by
   obtain ⟨P1, k1, sys1, T1, d1, -, -, hw1, hck1, hks1, -, -, hroot1, hT1, hshape1⟩ :=
     nonvacuous_outerCompact64Shape_balanced_of_toSystem
   let d0 := FixedKeygen.fixedRoot (nonvacuousPinnedSystem FriParams.compact400KBBalanced)
     nonvacuousCompactFixedTrace
   let k0 := nonvacuousPinnedOuterKey FriParams.compact400KBBalanced
-  let dig1 := (_root_.Address.blake3Pure (encodeKey k0)).hash
+  let dig1 := (_root_.AddressV05.blake3Pure (encodeKey k0)).hash
   let vkDig : Fin 2 → ByteArray := ![dig1, dig1]
   have htoPin1 : k1.toPinnedSystem = none := by
     unfold Key.toSystem at hks1
@@ -15689,22 +15689,22 @@ theorem nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain :
     nonvacuousPinnedSystem_ep1V6Tiling2SingleShape (some d0),
     nonvacuousPinnedSystem_ep1V6Tiling2MixedShape (some d0),
     hw1, hck1, hks1, htoPin1, hroot1, hT1, hshape1, rfl,
-    Ix.Cert.MultiStarkRefinement.address_blake3Pure_size (encodeKey k0)⟩
+    Ix.Cert.MultiStarkRefinement.addressV05_blake3Pure_size (encodeKey k0)⟩
 
 /-- **`Nonempty` 2-hop `ShippedQromHop61_5` chain inhabitation constructor (Finding 18B):**
 given any pinned intermediate `h0` (`h0.isPinned = true`) and any terminal unpinned/ZK `h1`
 (`h1.isPinned = false`), constructs `hops : Fin 2 → ShippedQromHop61_5` and `vkDig : Fin 2 → ByteArray`
 with `(hops 0).isPinned = true`, `(hops 1).isPinned = false`, and
-`(_root_.Address.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
+`(_root_.AddressV05.blake3Pure (hops 0).vkBytes).hash = vkDig 1`. -/
 theorem nonempty_shippedQrom61_5_2hop_pinnedPrefix_terminalUnpinned
     (h0 h1 : ShippedQromHop61_5) (hPin0 : h0.isPinned = true) (hUnp1 : h1.isPinned = false)
     (vk0 : ByteArray) :
     ∃ (hops : Fin 2 → ShippedQromHop61_5) (vkDig : Fin 2 → ByteArray),
       (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
       (hops (Fin.last 1)).isPinned = false ∧
-      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+      (∀ i : Fin 1, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
   let hops : Fin 2 → ShippedQromHop61_5 := ![h0, h1]
-  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.AddressV05.blake3Pure h0.vkBytes).hash]
   refine ⟨hops, vkDig, ?_, hUnp1, ?_⟩
   · intro i; fin_cases i; exact hPin0
   · intro i; fin_cases i; rfl
@@ -15716,9 +15716,9 @@ theorem nonempty_shippedQrom64_2hop_pinnedPrefix_terminalUnpinned
     ∃ (hops : Fin 2 → ShippedQromHop64) (vkDig : Fin 2 → ByteArray),
       (∀ i : Fin 1, (hops i.castSucc).isPinned = true) ∧
       (hops (Fin.last 1)).isPinned = false ∧
-      (∀ i : Fin 1, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
+      (∀ i : Fin 1, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) := by
   let hops : Fin 2 → ShippedQromHop64 := ![h0, h1]
-  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.Address.blake3Pure h0.vkBytes).hash]
+  let vkDig : Fin 2 → ByteArray := ![vk0, (_root_.AddressV05.blake3Pure h0.vkBytes).hash]
   refine ⟨hops, vkDig, ?_, hUnp1, ?_⟩
   · intro i; fin_cases i; exact hPin0
   · intro i; fin_cases i; rfl
@@ -16260,18 +16260,18 @@ theorem compiled_ixvm_multihop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCa
 /-- **Shipped Per-Chip (`IxVM-C`) Production Pinned-Intermediate-Prefix (`m` hops) + Terminal
 Unpinned/ZK Hop (`m + 1` total hops, tightened `64.0b` `IxVm2p23`):** explicitly enforces
 `isPinned = true` on intermediate hops `0..m-1`, `isPinned = false` on the terminal hop `m`, AND
-explicit BLAKE3 VK-hash chaining `(_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
+explicit BLAKE3 VK-hash chaining `(_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`. -/
 theorem compiled_ixvm_multihop_shippedOuter_pinnedPrefix_finalUnpinned_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip
     {BV : BatchBounds} (hshapeV : IxVm2p23_4096ShShape sysV BV)
     (m : ℕ) (pinnedPrefix : Fin m → ShippedQromHop64)
     (hPin : ∀ i : Fin m, (pinnedPrefix i).isPinned = true)
     (finalHop : ShippedQromHop64) (hFinalUnp : finalHop.isPinned = false)
     (vkDig : Fin (m + 1) → ByteArray)
-    (hVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
+    (hVkBind : ∀ i : Fin m, (_root_.AddressV05.blake3Pure (pinnedPrefix i).vkBytes).hash = vkDig i.succ) :
     let hops : Fin (m + 1) → ShippedQromHop64 := Fin.snoc pinnedPrefix finalHop
     (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
     (hops (Fin.last m)).isPinned = false ∧
-    (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+    (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
     MultiHopShipped64ConclusionPerChip (rowCapV := rowCapV) (lV := lV) hΩ
       pcV exV entryIdxV keyV sysV BV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV m hops :=

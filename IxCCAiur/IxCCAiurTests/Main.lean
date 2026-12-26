@@ -1,0 +1,29 @@
+import LSpec
+import IxCCAiurTests.Groth16X86Tests
+import IxCCAiurTests.PairingPureTests
+import IxCCAiurTests.CompressWrapPureTests
+import IxCCAiurTests.KzgTests
+import IxCCAiurTests.StarkAndAggrTests
+import IxCCAiurTests.LowerAndIntrinsicsTests
+import IxCCAiurTests.IxVMGuardsTests
+import IxCCAiurTests.CompilerPassTests
+import IxCCAiurTests.PlonkVerifierTests
+import IxCCAiurTests.ExamplesTests
+
+/-! # Compiled `ixcc-aiur-tests` LSpec Executable
+
+Runs all migrated `IxCCAiur`, `IxCCAiurCompression`, and `IxCCAiurExamples`
+regression checks natively via LSpec. -/
+
+def main (args : List String) : IO UInt32 :=
+  LSpec.lspecMain (LSpec.describe "IxCCAiur" (LSpec.parallel do
+    IxCCAiurTests.Groth16X86Tests.suite
+    IxCCAiurTests.PairingPureTests.suite
+    IxCCAiurTests.CompressWrapPureTests.suite
+    IxCCAiurTests.KzgTests.suite
+    IxCCAiurTests.StarkAndAggrTests.suite
+    IxCCAiurTests.LowerAndIntrinsicsTests.suite
+    IxCCAiurTests.IxVMGuardsTests.suite
+    IxCCAiurTests.CompilerPassTests.suite
+    IxCCAiurTests.PlonkVerifierTests.suite
+    IxCCAiurTests.ExamplesTests.suite)) args

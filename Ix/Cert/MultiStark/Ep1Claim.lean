@@ -124,13 +124,7 @@ abbrev ep1Tiling2Hop3VkDigest : Digest := pinnedTiling2Hop3VkDigest
 def ep1Tiling2Chunk0Channel : Nat := 17179869185
 def ep1Tiling2Chunk1Channel : Nat := 34359738369
 
-#guard pinnedIxvmCVkDigest.toHex == "4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80"
-#guard pinnedAggrCVkDigest.toHex == "45eda2f45a55c54d898855ee84b37b8d0a3620e721d76bb82a2cbc7507ee8a7c"
-#guard pinnedIxvmCVkB2m16.toHex == "1fd145bb03214ad64bc20a0370acda67d972609a793716635a144a4dcfcd3a1b1d7be3701285579223f55c791da1a8dc142763d0d7bd137098233ff6868650cb"
-#guard pinnedAggrCVkB2m16.toHex == "5112f8558f06616032ff1146b216b05ded2f09983d0839963a4d4c1431e4d6aa4c64f181e5b752731a11889342a2e33768be8e37a916b133da11f00b3a92871f"
-#guard pinnedTiling2Hop1VkDigest.toHex == "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
-#guard pinnedTiling2Hop2VkDigest.toHex == "1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be"
-#guard pinnedTiling2Hop3VkDigest.toHex == "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76"
+-- Pinned-digest hex checks migrated to `Tests/Ix/FormalProdGuards.lean`.
 
 /-! ## Section 2: Reference Specifications (1-Hop and 4-Hop) -/
 

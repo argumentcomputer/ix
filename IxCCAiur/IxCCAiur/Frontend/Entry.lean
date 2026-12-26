@@ -48,28 +48,33 @@ def ixvmWireToSym : IxCCAiur.IxVM.Wire.ByteList → Ix.Frontend.Sym
   | .nil => .nil
   | .cons b rest => .cons b (ixvmWireToSym rest)
 
-/-- Convert `Ix.Frontend.Circuit.Wire.DigestWords` to `IxCCAiur.IxVM.Wire.DigestWords`,
-    preserving unboxed `.nat` shape for `ParamsEntry` (`u32ShapeOk`) even when upstream
-    containers (`Option`/`Prod`/`List`) widen a frontend `DigestWords` word to `.any`. -/
+/-- Convert `Ix.Frontend.Circuit.Wire.DigestWords` (16 LE `u32` words = 64 B `B2M16`) to
+    `IxCCAiur.IxVM.Wire.Addr64`, preserving unboxed `.nat` shape for `ParamsEntry` (`u32ShapeOk`)
+    even when upstream containers (`Option`/`Prod`/`List`) widen a frontend `DigestWords` word to `.any`. -/
 @[inline] def ofFeDigest (d : Ix.Frontend.Circuit.Wire.DigestWords) :
-    IxCCAiur.IxVM.Wire.DigestWords :=
-  ⟨Nat.sub (Nat.add d.w0 1) 1, Nat.sub (Nat.add d.w1 1) 1,
-   Nat.sub (Nat.add d.w2 1) 1, Nat.sub (Nat.add d.w3 1) 1,
-   Nat.sub (Nat.add d.w4 1) 1, Nat.sub (Nat.add d.w5 1) 1,
-   Nat.sub (Nat.add d.w6 1) 1, Nat.sub (Nat.add d.w7 1) 1⟩
+    IxCCAiur.IxVM.Wire.Addr64 :=
+  { lo := ⟨Nat.sub (Nat.add d.w0 1) 1, Nat.sub (Nat.add d.w1 1) 1,
+           Nat.sub (Nat.add d.w2 1) 1, Nat.sub (Nat.add d.w3 1) 1,
+           Nat.sub (Nat.add d.w4 1) 1, Nat.sub (Nat.add d.w5 1) 1,
+           Nat.sub (Nat.add d.w6 1) 1, Nat.sub (Nat.add d.w7 1) 1⟩
+    hi := ⟨Nat.sub (Nat.add d.w8 1) 1, Nat.sub (Nat.add d.w9 1) 1,
+           Nat.sub (Nat.add d.w10 1) 1, Nat.sub (Nat.add d.w11 1) 1,
+           Nat.sub (Nat.add d.w12 1) 1, Nat.sub (Nat.add d.w13 1) 1,
+           Nat.sub (Nat.add d.w14 1) 1, Nat.sub (Nat.add d.w15 1) 1⟩ }
 
-/-- Convert `IxCCAiur.IxVM.Wire.DigestWords` to `Ix.Frontend.Circuit.Wire.DigestWords`. -/
-@[inline] def toFeDigest (d : IxCCAiur.IxVM.Wire.DigestWords) :
+/-- Convert `IxCCAiur.IxVM.Wire.Addr64` to 16-word `Ix.Frontend.Circuit.Wire.DigestWords`. -/
+@[inline] def toFeDigest (d : IxCCAiur.IxVM.Wire.Addr64) :
     Ix.Frontend.Circuit.Wire.DigestWords :=
-  ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
+  ⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7,
+   d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩
 
-/-- Pure BLAKE3 over frontend `Wire.ByteList` routed directly through the certified
-    `IxCCAiur.IxVM.blake3PureWords` (`blake3.hash_words`) boundary. -/
+/-- Pure 64-byte `B2M16` digest over frontend `Wire.ByteList` routed directly through
+    `IxCCAiur.IxVM.b2m16PureAddr64`. -/
 def blake3FeWords (bs : Ix.Frontend.Circuit.Wire.ByteList) :
-    IxCCAiur.IxVM.Wire.DigestWords :=
-  IxCCAiur.IxVM.blake3PureWords (toIxvmByteList bs)
+    IxCCAiur.IxVM.Wire.Addr64 :=
+  IxCCAiur.IxVM.b2m16PureAddr64 (toIxvmByteList bs)
 
-/-- Pure BLAKE3 returning frontend `Wire.DigestWords` via `blake3.hash_words`. -/
+/-- Pure 64-byte `B2M16` returning frontend `Wire.DigestWords` via `b2m16PureAddr64`. -/
 @[inline] def blake3FeDigest (bs : Ix.Frontend.Circuit.Wire.ByteList) :
     Ix.Frontend.Circuit.Wire.DigestWords :=
   toFeDigest (blake3FeWords bs)
@@ -131,7 +136,7 @@ def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
           | none => 0
           | some (stx, _) =>
             let outDig := blake3FeWords (Ix.Frontend.Circuit.Wire.encodeSyntaxAcc stx .nil)
-            if IxCCAiur.IxVM.Wire.digestWordsEq outDig (ofFeDigest claim.outputAddr) then 1 else 0
+            if IxCCAiur.IxVM.Wire.addr64Eq outDig (ofFeDigest claim.outputAddr) then 1 else 0
 
 /-- **Full elaboration certified entrypoint (`IxCCAiur.Frontend.verifyElabPure`)**:
     1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
@@ -167,12 +172,12 @@ def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
               if claim.seedPrelude || claim.hasSyntax || claim.hasExports then 0
               else
                 let outDig := blake3FeWords (Ix.Frontend.Circuit.Wire.encodeSyntaxAcc stx .nil)
-                if IxCCAiur.IxVM.Wire.digestWordsEq outDig (ofFeDigest claim.outputAddr) then 1 else 0
+                if IxCCAiur.IxVM.Wire.addr64Eq outDig (ofFeDigest claim.outputAddr) then 1 else 0
             else if Nat.beq claim.kind 1 then
               let stxOk :=
                 if claim.hasSyntax then
                   let stxDig := blake3FeWords (Ix.Frontend.Circuit.Wire.encodeSyntaxAcc stx .nil)
-                  IxCCAiur.IxVM.Wire.digestWordsEq stxDig (ofFeDigest claim.syntaxAddr)
+                  IxCCAiur.IxVM.Wire.addr64Eq stxDig (ofFeDigest claim.syntaxAddr)
                 else true
               if !stxOk then 0
               else
@@ -183,13 +188,13 @@ def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
                   | none => 0
                   | some alphaBytes =>
                     let outDig := blake3FeWords alphaBytes
-                    if !IxCCAiur.IxVM.Wire.digestWordsEq outDig (ofFeDigest claim.outputAddr) then 0
+                    if !IxCCAiur.IxVM.Wire.addr64Eq outDig (ofFeDigest claim.outputAddr) then 0
                     else if claim.hasExports then
                       match encodeExportsPure? elabEnv with
                       | none => 0
                       | some expBytes =>
                         let expDig := blake3FeWords expBytes
-                        if IxCCAiur.IxVM.Wire.digestWordsEq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
+                        if IxCCAiur.IxVM.Wire.addr64Eq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
                     else 1
             else 0
 
@@ -225,13 +230,13 @@ def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
             | none => 0
             | some alphaBytes =>
               let outDig := blake3FeWords alphaBytes
-              if !IxCCAiur.IxVM.Wire.digestWordsEq outDig (ofFeDigest claim.outputAddr) then 0
+              if !IxCCAiur.IxVM.Wire.addr64Eq outDig (ofFeDigest claim.outputAddr) then 0
               else if claim.hasExports then
                 match encodeExportsPure? elabEnv with
                 | none => 0
                 | some expBytes =>
                   let expDig := blake3FeWords expBytes
-                  if IxCCAiur.IxVM.Wire.digestWordsEq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
+                  if IxCCAiur.IxVM.Wire.addr64Eq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
               else 1
 
 /-- **E12-lite `Ixon` elaboration certified entrypoint (`IxCCAiur.Frontend.verifyElabIxonLitePure`)**:
@@ -273,7 +278,7 @@ def verifyElabIxonLitePure (p : IxCCAiur.IxVM.VerifyParams)
             let stxOk :=
               if claim.hasSyntax then
                 let stxDig := blake3FeWords (Ix.Frontend.Circuit.Wire.encodeSyntaxAcc stx .nil)
-                IxCCAiur.IxVM.Wire.digestWordsEq stxDig (ofFeDigest claim.syntaxAddr)
+                IxCCAiur.IxVM.Wire.addr64Eq stxDig (ofFeDigest claim.syntaxAddr)
               else true
             if !stxOk then 0
             else
@@ -287,18 +292,18 @@ def verifyElabIxonLitePure (p : IxCCAiur.IxVM.VerifyParams)
                     match Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith blake3FeDigest liteEnv.claimable with
                     | none => 0
                     | some rootDig =>
-                      if !IxCCAiur.IxVM.Wire.digestWordsEq (ofFeDigest rootDig) (ofFeDigest claim.outputAddr) then 0
+                      if !IxCCAiur.IxVM.Wire.addr64Eq (ofFeDigest rootDig) (ofFeDigest claim.outputAddr) then 0
                       else if claim.hasExports then
                         match encodeExportsPure? elabEnv with
                         | none => 0
                         | some expBytes =>
                           let expDig := blake3FeWords expBytes
-                          if IxCCAiur.IxVM.Wire.digestWordsEq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
+                          if IxCCAiur.IxVM.Wire.addr64Eq expDig (ofFeDigest claim.exportsAddr) then 1 else 0
                       else 1
                   else
                     match Ix.Frontend.Circuit.IxonLite.resolveSingleConstTarget stx liteEnv with
                     | none => 0
                     | some (_, targetAddr) =>
-                      if IxCCAiur.IxVM.Wire.digestWordsEq (ofFeDigest targetAddr) (ofFeDigest claim.outputAddr) then 1 else 0
+                      if IxCCAiur.IxVM.Wire.addr64Eq (ofFeDigest targetAddr) (ofFeDigest claim.outputAddr) then 1 else 0
 
 end IxCCAiur.Frontend

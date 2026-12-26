@@ -3460,7 +3460,7 @@ open Refine.Outer (fieldArgsBounded_of_retainedRec)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 
 private theorem ngObsArgsG_cons_lit {G : ByteOracleFn} {locals : Environment F Nat} {x : F}
     {es : List (Generic.Expr F)} {vs : List (SourceValue F)} {h h' : Heap F}
@@ -3718,7 +3718,7 @@ private theorem narrow_stream_hash_packG {tag xidx xlen : F} {dig : Digest8}
       Heap.Extends h m3 ∧
       ba.size ≤ 8 * callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes ba.data.toList)) = dw ∧
-      packDigest8 (Address.blake3Pure ba) = dig ∧
+      packDigest8V05 (AddressV05.blake3Pure ba) = dig ∧
       digest8OfWords dw = dig ∧
       RepBytes m3 (ofBytes ba.data.toList) bytesV := by
   obtain ⟨e1, l, hlLen, hst⟩ := read_byte_stream_bounded evRbs hfb
@@ -3729,7 +3729,7 @@ private theorem narrow_stream_hash_packG {tag xidx xlen : F} {dig : Digest8}
   have hbaSize : ba.size ≤ 8 * callBound + 7 := by simpa [ba, ByteArray.size] using hlLen
   have hba64 : ba.size < 2 ^ 64 := lt_of_le_of_lt hbaSize (by decide)
   have hdwDig : digest8OfWords dw = dig := nDigest8OfWords_of_digestWV_eq hdwEq
-  have hbaDig : packDigest8 (Address.blake3Pure ba) = dig := by
+  have hbaDig : packDigest8V05 (AddressV05.blake3Pure ba) = dig := by
     rw [WireBridge.packDigest8_blake3Pure_eq ba hba64]
     simpa [ba] using hdwDig
   refine ⟨ba, dw, e1.trans e2, hbaSize, by simp [ba, dw], hbaDig, hdwDig, ?_⟩
@@ -3750,9 +3750,9 @@ theorem verify_multi_stark_proof_narrow_refinesGF_heap {G : ByteOracleFn} {fuel 
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * callBound + 7 ∧ cb.size ≤ 8 * callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -3827,9 +3827,9 @@ theorem verify_multi_stark_proof_narrow_strict64G_heap {G : ByteOracleFn}
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * callBound + 7 ∧ cb.size ≤ 8 * callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧

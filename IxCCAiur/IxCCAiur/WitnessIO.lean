@@ -5179,8 +5179,6 @@ def smokeCheckIxvmIOElab : String :=
     if checkIxvmIOFunctions prep.environment.source then "ok"
     else "fail: checkIxvmIOFunctions"
 
-#guard smokeCheckIxvmIOElab == "ok"
-
 /--
 info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_byte_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/

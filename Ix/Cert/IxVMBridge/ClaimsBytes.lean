@@ -131,13 +131,5 @@ theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
       claimFp, Aiur.functionChannel, List.map_append]
     simp only [List.map_map] at hkey
     simp [toZMod_gToGoldilocks_ofNat, hkey, List.cons_append]
-    try rfl
-
--- The serialized claim of `verify_claim` (index `3`) on the digest words `0, 1, …, 7` decodes
--- to the same words.
-#guard (decodeClaims (MultiStark.serializeClaims
-    #[Aiur.buildClaim 3 ((Array.range 8).map Aiur.G.ofNat) #[]])).map
-      (fun cs => cs.map fun c => c.map fun g => g.val.toNat) ==
-    some #[#[1, 3, 0, 1, 2, 3, 4, 5, 6, 7]]
 
 end Ix.Cert.IxVMBridge
