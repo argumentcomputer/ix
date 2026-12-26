@@ -3964,12 +3964,14 @@ fn verify_with_admission_and_htensor_cap(
     .map_err(|e| format!("STARK batch verification failed: {e:?}"))
 }
 
-/// Default cap (24 GiB) on host RAM used to cache Round-1 host-populated 1×
-/// trace matrices across the challenge barrier (also capped to 25% of the
-/// caller's host workspace budget when set, or 25% of the process's default
-/// host RAM budget). Override with `AIUR_HOST_TRACE_CACHE_BYTES` (`0`
-/// disables).
+/// Default ceiling (24 GiB) used by [`default_host_trace_cache_bytes`].
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
+
+/// Tighter runtime default ceiling (6 GiB) applied by
+/// [`configured_host_trace_cache_bytes`] when `AIUR_HOST_TRACE_CACHE_BYTES` is
+/// unset, preventing host trace caching from retaining up to 24 GiB alongside
+/// concurrent execution records.
+const RUNTIME_HOST_TRACE_CACHE_CAP_BYTES: u64 = 6 << 30;
 
 /// Pressure-floor host-RAM cap (4 GiB) across all shards of a streamed batch
 /// for Stage-1 truncated Merkle trees retained across the challenge barrier
@@ -3978,13 +3980,15 @@ const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
 /// to the hard RSS safety margin below `host_limit`.
 const DEFAULT_STAGE1_TREE_FLOOR_CAP_BYTES: u64 = 4 << 30;
 
-/// Adaptive upper ceiling (24 GiB) across all shards of a streamed batch for
-/// Stage-1 truncated Merkle trees when live host RSS has headroom below the
-/// process host-RAM limit (`--max-ram` or default system budget). Holds up to
-/// ~48 × 512 MiB trees (all unretained shards of typical 30–40 shard claims)
-/// while preventing 121-shard claims from ballooning to 60.5 GiB.
-/// Override with `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES` (`0` disables).
+/// Adaptive upper ceiling (24 GiB) used by
+/// [`default_stage1_tree_max_cap_bytes`].
 const DEFAULT_STAGE1_TREE_MAX_CAP_BYTES: u64 = 24 << 30;
+
+/// Tighter runtime adaptive ceiling (8 GiB) applied by
+/// [`configured_stage1_tree_budget`] when `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES`
+/// is unset, bounding combined host trace + Stage-1 tree caches well below the
+/// 48 GiB process RSS target (override via `AIUR_STAGE1_TREE_TOTAL_CAP_BYTES`).
+const RUNTIME_STAGE1_TREE_MAX_CAP_BYTES: u64 = 8 << 30;
 
 /// Hard safety reserve below `host_limit` (`min(16 GiB, limit / 8)`) that
 /// adaptive Stage-1 tree retention will never cross, even for the 4 GiB floor.
@@ -4080,6 +4084,21 @@ pub(super) fn default_host_trace_cache_bytes(
   usize::try_from(cap).unwrap_or(usize::MAX)
 }
 
+fn runtime_host_trace_cache_bytes(
+  host_workspace_bytes: Option<u64>,
+  default_budget_bytes: Option<u64>,
+) -> usize {
+  let raw = default_host_trace_cache_bytes(host_workspace_bytes);
+  let mut cap = RUNTIME_HOST_TRACE_CACHE_CAP_BYTES;
+  if let Some(ws) = host_workspace_bytes {
+    cap = cap.min(ws / 4);
+  }
+  if let Some(budget) = default_budget_bytes {
+    cap = cap.min(budget / 8);
+  }
+  raw.min(usize::try_from(cap).unwrap_or(usize::MAX))
+}
+
 pub(super) fn configured_host_trace_cache_bytes(
   host_workspace_bytes: Option<u64>,
 ) -> Result<usize, String> {
@@ -4087,9 +4106,10 @@ pub(super) fn configured_host_trace_cache_bytes(
     Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
       format!("AIUR_HOST_TRACE_CACHE_BYTES must be a non-negative integer: {e}")
     }),
-    Err(std::env::VarError::NotPresent) => {
-      Ok(default_host_trace_cache_bytes(host_workspace_bytes))
-    },
+    Err(std::env::VarError::NotPresent) => Ok(runtime_host_trace_cache_bytes(
+      host_workspace_bytes,
+      planning::default_budget(),
+    )),
     Err(e) => Err(format!("AIUR_HOST_TRACE_CACHE_BYTES: {e}")),
   }
 }
@@ -4131,6 +4151,27 @@ pub(super) fn default_stage1_tree_max_cap_bytes(
   usize::try_from(ceiling).unwrap_or(usize::MAX).max(floor)
 }
 
+fn runtime_stage1_tree_caps(
+  host_workspace_bytes: Option<u64>,
+  effective_limit: Option<u64>,
+) -> (usize, usize) {
+  let raw_floor = default_stage1_tree_floor_cap_bytes(
+    host_workspace_bytes,
+    effective_limit,
+  );
+  let raw_max = default_stage1_tree_max_cap_bytes(
+    host_workspace_bytes,
+    effective_limit,
+  );
+  let limit_cap = effective_limit.map_or(RUNTIME_STAGE1_TREE_MAX_CAP_BYTES, |l| {
+    (l / 6).min(RUNTIME_STAGE1_TREE_MAX_CAP_BYTES)
+  });
+  let max_cap = raw_max
+    .min(usize::try_from(limit_cap).unwrap_or(usize::MAX));
+  let floor_cap = raw_floor.min(max_cap);
+  (floor_cap, max_cap)
+}
+
 fn configured_stage1_tree_budget(
   host_workspace_bytes: Option<u64>,
   host_ram_limit_bytes: Option<u64>,
@@ -4150,14 +4191,8 @@ fn configured_stage1_tree_budget(
     Err(std::env::VarError::NotPresent) => {
       let effective_limit =
         host_ram_limit_bytes.or_else(planning::default_budget);
-      let floor_cap = default_stage1_tree_floor_cap_bytes(
-        host_workspace_bytes,
-        effective_limit,
-      );
-      let max_cap = default_stage1_tree_max_cap_bytes(
-        host_workspace_bytes,
-        effective_limit,
-      );
+      let (floor_cap, max_cap) =
+        runtime_stage1_tree_caps(host_workspace_bytes, effective_limit);
       let host_limit =
         effective_limit.map(|b| usize::try_from(b).unwrap_or(usize::MAX));
       Ok(Stage1TreeBudget::adaptive(
@@ -4171,6 +4206,67 @@ fn configured_stage1_tree_budget(
     },
     Err(e) => Err(format!("AIUR_STAGE1_TREE_TOTAL_CAP_BYTES: {e}")),
   }
+}
+
+fn record_storage_bytes(s: &crate::execute::RecordStorage) -> usize {
+  s.query_vector_capacity_bytes
+    .saturating_add(s.query_index_estimate_bytes)
+    .saturating_add(s.query_refs_bytes)
+    .saturating_add(s.rom_vector_capacity_bytes)
+    .saturating_add(s.rom_index_estimate_bytes)
+}
+
+/// Compact a completed [`Execution`] record prior to Protocol `v7` streamed
+/// proving by releasing prefetched arena chunks and dropping query hash
+/// indexes not probed by any active function's host fill or depth pass.
+///
+/// Preserves ROM `Memory` type slots so `V7Backend::prove_incremental_fed`'s
+/// `validate_record` check succeeds while still releasing unused query-index
+/// and prefetch memory directly back to the record's reservation budget. Any
+/// subsequent query lookup on a dropped table rebuilds lazily, keeping
+/// compaction lossless. Returns `(freed_bytes, remaining_storage_bytes)`.
+pub fn compact_v7_record_for_proving<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  record: &mut Execution<B>,
+) -> (usize, usize) {
+  let pre_bytes = record_storage_bytes(&record.storage_usage());
+  record.queries.drop_prefetched();
+  record.memory.drop_prefetched();
+
+  let num_functions = plan.artifact.functions.len();
+  let mut keep_tables = vec![false; num_functions];
+  let mut keep_rom_widths = rustc_hash::FxHashSet::default();
+  for (f, table) in record.queries.tables.iter().enumerate() {
+    if table.len() > 0 && f < plan.fills.len() {
+      plan.fills[f].host_lookup_requirements(
+        num_functions,
+        &mut keep_tables,
+        &mut keep_rom_widths,
+      );
+      if let Some(&chip) = plan.members.get(f)
+        && let Some(depth_fill) = plan.depth.fills.get(chip)
+      {
+        depth_fill.host_lookup_tables(&mut keep_tables);
+      }
+    }
+  }
+  if record.queries.tables.iter().any(|t| t.refs.is_some())
+    && let Some(ref_plan) = plan.program.ref_plan()
+  {
+    for frefs in ref_plan.functions.iter().flatten() {
+      for aliases in &frefs.aliases {
+        for &alias in aliases {
+          if let Some(flag) = keep_tables.get_mut(alias) {
+            *flag = true;
+          }
+        }
+      }
+    }
+  }
+  let freed_indexes = record.queries.drop_indexes(&keep_tables);
+  let post_bytes = record_storage_bytes(&record.storage_usage());
+  let freed = pre_bytes.saturating_sub(post_bytes).max(freed_indexes);
+  (freed, post_bytes)
 }
 
 fn live_rss_bytes() -> Option<usize> {
@@ -4571,6 +4667,42 @@ pub(super) fn plan_1x_retention_targets(
   targets
 }
 
+/// Host-RAM threshold (256 MiB) above which retaining a GPU shard's Stage-1
+/// commitment across a Protocol `v6` stage-1 pinning barrier would trigger a
+/// multi-GiB GPU→host 4× LDE download inside `multi_stark::stage_1_pins`
+/// (since Protocol `v6` CUDA accelerates `witness_pins` on-device while
+/// `stage_1_pins` falls back to host `get_evaluations_on_domain`).
+const CUDA_PINNING_RETAINED_HOST_SPILL_THRESHOLD_BYTES: u128 = 256 << 20;
+
+/// Clears Stage-1 retention flags for multi-shard GPU batches under Protocol
+/// `v6` stage-1 pinning whenever a retained shard's 4× LDE meets or exceeds
+/// [`CUDA_PINNING_RETAINED_HOST_SPILL_THRESHOLD_BYTES`], steering `batch_pins`
+/// through GPU-accelerated `witness_pins` (`0` host LDE download) instead of
+/// host `stage_1_pins` (`+25–36 GiB` transient host THP spike).
+fn clear_cuda_pinning_host_spill_retained(
+  shards: usize,
+  stage_1_pinning: bool,
+  is_gpu: bool,
+  allow_retained_override: bool,
+  shard_vram: Option<&[ShardVramProfile]>,
+  flags: &mut [bool],
+) {
+  if shards <= 1 || !stage_1_pinning || !is_gpu || allow_retained_override {
+    return;
+  }
+  let Some(vram) = shard_vram.filter(|v| v.len() == shards) else {
+    return;
+  };
+  for (keep, profile) in flags.iter_mut().zip(vram) {
+    if *keep
+      && profile.s1_resident_bytes
+        >= CUDA_PINNING_RETAINED_HOST_SPILL_THRESHOLD_BYTES
+    {
+      *keep = false;
+    }
+  }
+}
+
 /// Internal retention and verification controls for streamed batch proving.
 #[derive(Clone, Copy, Default)]
 pub(super) struct StreamSchedule<'a> {
@@ -4779,11 +4911,19 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         Val::from_u64(end),
       ]));
     }
-    let retained_flags = self.resolve_retained_flags(
+    let mut retained_flags = self.resolve_retained_flags(
       plan.shards,
       plan.retention,
       schedule.retained,
     )?;
+    clear_cuda_pinning_host_spill_retained(
+      plan.shards,
+      self.system.config.stage_1_pinning(),
+      self.system.device_memory_free_bytes().is_some(),
+      std::env::var_os("AIUR_CUDA_PIN_ALLOW_RETAINED").is_some(),
+      schedule.shard_vram,
+      &mut retained_flags,
+    );
     let shards_retained = retained_flags.iter().filter(|&&keep| keep).count();
     let shards_regenerated = plan.shards - shards_retained;
 
@@ -5185,11 +5325,19 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   where
     Self: Sync,
   {
-    let retained_flags = self.resolve_retained_flags(
+    let mut retained_flags = self.resolve_retained_flags(
       plan.shards,
       plan.retention,
       schedule.retained,
     )?;
+    clear_cuda_pinning_host_spill_retained(
+      plan.shards,
+      self.system.config.stage_1_pinning(),
+      self.system.device_memory_free_bytes().is_some(),
+      std::env::var_os("AIUR_CUDA_PIN_ALLOW_RETAINED").is_some(),
+      schedule.shard_vram,
+      &mut retained_flags,
+    );
     let order = Self::supply_order_with_retained(
       plan.shards,
       &retained_flags,
@@ -8887,5 +9035,98 @@ mod tests {
       let mat = RowMajorMatrix::new(values, 2);
       assert_eq!(pinned_eval::evaluate_columns(&mat, shift, z), expected);
     }
+  }
+
+  #[test]
+  fn runtime_host_caches_stay_bounded_well_below_48_gib() {
+    let gib = 1u64 << 30;
+    // Even with a large 200 GiB budget and no workspace cap, combined default
+    // runtime host trace + Stage-1 tree caches stay <= 14 GiB (down from 48 GiB).
+    let ht_large = runtime_host_trace_cache_bytes(None, Some(200 * gib));
+    let (s1_floor_large, s1_max_large) =
+      runtime_stage1_tree_caps(None, Some(200 * gib));
+    assert_eq!(ht_large, (6 * gib) as usize);
+    assert_eq!(s1_max_large, (8 * gib) as usize);
+    assert_eq!(s1_floor_large, (4 * gib) as usize);
+
+    // At 48 GiB budget + 12 GiB GPU lane workspace: HostTraceCache <= 3 GiB,
+    // Stage1TreeCache max <= 8 GiB (floor <= 3 GiB).
+    let ht_48 = runtime_host_trace_cache_bytes(Some(12 * gib), Some(48 * gib));
+    let (s1_floor_48, s1_max_48) =
+      runtime_stage1_tree_caps(Some(12 * gib), Some(48 * gib));
+    assert_eq!(ht_48, (3 * gib) as usize);
+    assert_eq!(s1_max_48, (8 * gib) as usize);
+    assert_eq!(s1_floor_48, (3 * gib) as usize);
+    assert!(ht_48 + s1_max_48 <= (11 * gib) as usize);
+  }
+
+  #[test]
+  fn cuda_pinning_retention_guard_avoids_large_gpu_host_lde_download() {
+    let mk = |s1_resident_bytes| ShardVramProfile {
+      s1_resident_bytes,
+      s1_commit_bytes: 0,
+      prove_extra_bytes: 0,
+      host_1x_bytes: 0,
+      full_1x_bytes: 0,
+      pin_record_bytes: 0,
+    };
+    let large = [mk(27u128 << 30), mk(25u128 << 30)];
+    let mut flags = vec![true, false];
+    clear_cuda_pinning_host_spill_retained(
+      2,
+      true,
+      true,
+      false,
+      Some(&large),
+      &mut flags,
+    );
+    assert_eq!(flags, vec![false, false]);
+
+    // Small fixture shards (< 256 MiB) and CPU / override / single-shard paths
+    // remain untouched.
+    let small = [mk(64u128 << 20), mk(64u128 << 20)];
+    let mut small_flags = vec![true, false];
+    clear_cuda_pinning_host_spill_retained(
+      2,
+      true,
+      true,
+      false,
+      Some(&small),
+      &mut small_flags,
+    );
+    assert_eq!(small_flags, vec![true, false]);
+
+    let mut cpu_flags = vec![true, false];
+    clear_cuda_pinning_host_spill_retained(
+      2,
+      true,
+      false,
+      false,
+      Some(&large),
+      &mut cpu_flags,
+    );
+    assert_eq!(cpu_flags, vec![true, false]);
+
+    let mut single_flags = vec![true];
+    clear_cuda_pinning_host_spill_retained(
+      1,
+      true,
+      true,
+      false,
+      Some(&large[..1]),
+      &mut single_flags,
+    );
+    assert_eq!(single_flags, vec![true]);
+
+    let mut override_flags = vec![true, false];
+    clear_cuda_pinning_host_spill_retained(
+      2,
+      true,
+      true,
+      true,
+      Some(&large),
+      &mut override_flags,
+    );
+    assert_eq!(override_flags, vec![true, false]);
   }
 }

@@ -106,7 +106,9 @@ pub(crate) const ADMISSION_BUFFER_RATIO_ENV: &str = "IX_ADMISSION_BUFFER_RATIO";
 
 /// Minimum completed executions before live actual/predicted calibration
 /// adjusts remaining model-predicted claims or input-predicted joins.
-const CALIBRATION_MIN_SAMPLES: usize = 3;
+/// Calibrating immediately after sample #1 eliminates cold-start multi-wave
+/// overshoot when a corpus or circuit deviates from static model factors.
+const CALIBRATION_MIN_SAMPLES: usize = 1;
 
 /// Safety multiplier applied on top of observed p90 actual/predicted ratio.
 const CALIBRATION_SAFETY_MARGIN: f64 = 1.10;
@@ -286,10 +288,10 @@ fn live_calibration_factor(
 }
 
 impl AdmissionStats {
-  /// Live multiplier for remaining `Basis::Model` claim charges once enough
-  /// claims have completed, with a +10% safety margin above observed p90.
+  /// Live multiplier for remaining `Basis::Model` claim charges once the first
+  /// claim has completed, with a +10% safety margin above observed p90.
   pub(crate) fn model_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.model, 0.25, 4.0)
+    live_calibration_factor(&self.model, 0.25, 12.0)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` internal aggregation
@@ -404,10 +406,12 @@ mod tests {
   fn live_calibration_adjusts_model_and_join_charges_safely() {
     let mut stats = AdmissionStats::default();
     assert!(stats.model_calibration_factor().is_none());
+    // 1st sample unlocks calibration immediately: 14/20 = 0.70 -> 0.70 * 1.10 = 0.77.
     stats.model.push((20 * GIB, 14 * GIB));
+    let first = stats.model_calibration_factor().unwrap();
+    assert!((first - 0.77).abs() < 1e-6, "got {first}");
+    // Additional samples refine p90: [0.70, 0.75, 0.75] -> p90 = 0.75 -> 0.825.
     stats.model.push((20 * GIB, 15 * GIB));
-    assert!(stats.model_calibration_factor().is_none());
-    // 3rd sample unlocks calibration: p90 = 0.75 -> 0.75 * 1.10 = 0.825.
     stats.model.push((20 * GIB, 15 * GIB));
     let factor = stats.model_calibration_factor().unwrap();
     assert!((factor - 0.825).abs() < 1e-6, "got {factor}");
@@ -430,13 +434,13 @@ mod tests {
     let leaf_factor = stats.leaf_aggr_input_calibration_factor().unwrap();
     assert!((leaf_factor - (0.375 * 1.10)).abs() < 1e-6, "got {leaf_factor}");
 
-    // Model calibration widens to [0.25, 4.0] for low/high-ratio workloads.
+    // Model calibration widens to [0.25, 12.0] for low/high-ratio workloads.
     stats.model = vec![(20 * GIB, GIB), (20 * GIB, GIB), (20 * GIB, GIB)];
     let low = stats.model_calibration_factor().unwrap();
     assert!((low - 0.25).abs() < 1e-6, "got {low}");
     stats.model =
-      vec![(4 * GIB, 20 * GIB), (4 * GIB, 20 * GIB), (4 * GIB, 20 * GIB)];
+      vec![(2 * GIB, 30 * GIB), (2 * GIB, 30 * GIB), (2 * GIB, 30 * GIB)];
     let high = stats.model_calibration_factor().unwrap();
-    assert!((high - 4.0).abs() < 1e-6, "got {high}");
+    assert!((high - 12.0).abs() < 1e-6, "got {high}");
   }
 }

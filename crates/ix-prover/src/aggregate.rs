@@ -1161,20 +1161,74 @@ pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
     && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
 }
 
-/// Dedicated background thread for dropping large [`HostPrepared`] execution
-/// records (20–50 GiB) off the GPU proving worker thread.
+/// Default per-lane host workspace cap (12 GiB) on CUDA devices when
+/// `AIUR_HOST_WORKSPACE_BYTES` is unset. On a GPU lane the 4× LDEs reside in
+/// VRAM rather than host RAM, so host workspace only needs to cover the
+/// bounded host trace cache (<= 3–6 GiB), Stage-1 Merkle trees (<= 6–8 GiB),
+/// and transient proving buffers, leaving maximum headroom for execution
+/// records inside a 48 GiB process RSS ceiling.
+const DEFAULT_GPU_HOST_WORKSPACE_BYTES: usize = 12 << 30;
+
+/// Compute the default per-lane host workspace, capping GPU lanes to
+/// [`DEFAULT_GPU_HOST_WORKSPACE_BYTES`] and respecting the process budget.
+fn default_lane_host_workspace(
+  device: Option<i32>,
+  lanes: usize,
+  budget_opt: Option<usize>,
+) -> Result<usize, String> {
+  match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
+    Ok(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer".into()),
+    Err(std::env::VarError::NotPresent) => {
+      let cells =
+        usize::try_from(planning::configured_cells_for_device(device)?)
+          .map_err(|e| e.to_string())?;
+      let mut ws =
+        cell_workspace(cells).ok_or("prover workspace budget overflow")?;
+      let min_ws = cell_workspace(1).unwrap_or(1);
+      if device.is_some()
+        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+        && ws > DEFAULT_GPU_HOST_WORKSPACE_BYTES
+      {
+        ws = DEFAULT_GPU_HOST_WORKSPACE_BYTES.max(min_ws);
+      }
+      if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+        && let Some(budget) = budget_opt
+      {
+        let cap = if device.is_some() {
+          (budget / 3) / lanes.max(1)
+        } else {
+          (budget / 2) / lanes.max(1)
+        };
+        if cap >= min_ws && ws > cap {
+          ws = cap;
+        }
+      }
+      Ok(ws)
+    },
+    Err(error) => Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
+  }
+}
+
+/// Dedicated bounded background thread (`sync_channel(1)`) for dropping large
+/// execution records (10–50 GiB) off the GPU proving worker thread.
 ///
+/// Using a bounded 1-slot channel keeps normal drops completely asynchronous
+/// off the GPU worker while applying backpressure if deallocation ever falls
+/// more than one proof behind, preventing unbounded deferred-drop RSS piles.
 /// Each record retains its `RecordReservation` until dropped on the background
-/// thread, keeping pool admission and OS RSS accounting exact while letting the
-/// GPU worker advance immediately to the next prepared item.
-struct BackgroundDropper {
-  tx: Mutex<Option<mpsc::Sender<HostPrepared<Field>>>>,
+/// thread, keeping pool admission and OS RSS accounting exact.
+struct BackgroundDropper<T: Send + 'static> {
+  tx: Mutex<Option<mpsc::SyncSender<T>>>,
   handle: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl BackgroundDropper {
+impl<T: Send + 'static> BackgroundDropper<T> {
   fn new() -> Self {
-    let (tx, rx) = mpsc::channel::<HostPrepared<Field>>();
+    let (tx, rx) = mpsc::sync_channel::<T>(1);
     let handle = thread::Builder::new()
       .name("ix-record-dropper".into())
       .spawn(move || {
@@ -1188,7 +1242,7 @@ impl BackgroundDropper {
     Self { tx: Mutex::new(tx), handle: Mutex::new(handle) }
   }
 
-  fn defer(&self, prepared: HostPrepared<Field>) {
+  fn defer(&self, prepared: T) {
     let guard = self.tx.lock().unwrap_or_else(PoisonError::into_inner);
     match guard.as_ref() {
       Some(tx) => {
@@ -1201,7 +1255,7 @@ impl BackgroundDropper {
   }
 }
 
-impl Drop for BackgroundDropper {
+impl<T: Send + 'static> Drop for BackgroundDropper<T> {
   fn drop(&mut self) {
     let _ = self.tx.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(handle) =
@@ -1247,9 +1301,9 @@ pub struct Formal {
   /// Refuse an `IxVM` proof of more than one trace shard (see
   /// [`Self::with_single_trace_shard_ixvm`]).
   single_trace_shard_ixvm: bool,
-  /// Background dropper keeping 20–50 GiB record deallocation off the GPU
-  /// proving worker thread.
-  dropper: BackgroundDropper,
+  /// Background dropper keeping 10–50 GiB record deallocation off the GPU
+  /// proving worker thread with bounded 1-slot backpressure.
+  dropper: BackgroundDropper<HostPrepared<Field>>,
 }
 
 impl Formal {
@@ -1306,31 +1360,11 @@ impl Formal {
       aggr_index,
       fri_parameter_bytes(ixvm.parameters().into()),
     );
-    let workspace = match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
-      Ok(value) => value
-        .parse::<usize>()
-        .ok()
-        .filter(|&n| n > 0)
-        .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
-      Err(std::env::VarError::NotPresent) => {
-        let cells =
-          usize::try_from(planning::configured_cells_for_device(device)?)
-            .map_err(|e| e.to_string())?;
-        let mut ws =
-          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
-        if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-          && let Some(budget) = record_pool::host::default_budget()
-        {
-          let min_ws = cell_workspace(1).unwrap_or(1);
-          let cap = (budget / 2) / lanes.max(1);
-          if cap >= min_ws && ws > cap {
-            ws = cap;
-          }
-        }
-        ws
-      },
-      Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
-    };
+    let workspace = default_lane_host_workspace(
+      device,
+      lanes,
+      record_pool::host::default_budget_for_lanes(lanes),
+    )?;
     let cores = thread::available_parallelism().map_or(1, usize::from);
     let dynamic_capacity = dynamic_cache_capacity()?;
     let dynamic =
@@ -1429,7 +1463,11 @@ impl Formal {
         && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
       {
         let min_ws = cell_workspace(1).unwrap_or(1);
-        let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+        let cap = if self.device.is_some() {
+          (max_ram_bytes / 3) / self.lanes_count.max(1)
+        } else {
+          (max_ram_bytes / 2) / self.lanes_count.max(1)
+        };
         if cap >= min_ws && self.workspace > cap {
           self.workspace = cap;
         }
@@ -2209,6 +2247,9 @@ pub(crate) fn execute_ixvm_claim_record(
       let demand_exec_bytes =
         reservation.bytes().saturating_sub(pre_demand_bytes);
       reservation.release(demand_exec_bytes);
+      if demand_exec_bytes > 0 {
+        ix_common::release_host_memory();
+      }
       if crate::lazy_assumed::demand_stats_enabled() {
         eprintln!(
           "[lanes] demand stats ({demand_exec_name}): intercept_hits={}, intercept_fallbacks={}, evicted_tables={}, demand_bytes={demand_exec_bytes}",
@@ -3539,6 +3580,9 @@ impl Backend for Formal {
         let demand_exec_bytes =
           reservation.bytes().saturating_sub(pre_demand_bytes);
         reservation.release(demand_exec_bytes);
+        if demand_exec_bytes > 0 {
+          ix_common::release_host_memory();
+        }
         if crate::lazy_assumed::demand_stats_enabled() {
           eprintln!(
             "[lanes] demand stats ({demand_exec_name}): intercept_hits={}, intercept_fallbacks={}, evicted_tables={}, demand_bytes={demand_exec_bytes}",
@@ -4794,16 +4838,6 @@ pub struct V7FormalProof {
   pub shards: usize,
 }
 
-impl V7FormalProof {
-  fn from_batch_proof(
-    kind: ChildKind,
-    proof: &aiur::trace::stark::V7BatchProof,
-  ) -> Result<Self, String> {
-    let raw = proof.to_bytes().map_err(|e| format!("v7 proof encode: {e}"))?;
-    Ok(Self { kind, raw: raw.into(), shards: proof.proofs.len() })
-  }
-}
-
 fn v7_magic(kind: ChildKind) -> &'static [u8] {
   match kind {
     ChildKind::Ixvm => IXVM_V7_MAGIC,
@@ -4844,14 +4878,185 @@ pub struct V7RootBundle {
   pub stats: FormalV7RunStats,
 }
 
-/// One GPU or CPU proving lane for [`FormalV7`], holding lazily initialized
-/// device-placed `V7System` (`Ixvm`, `Aggr`) + optional `V7ZkSystem` handles,
-/// a dedicated Rayon pool, and a [`ShardFeed`] for pipelined shard generation.
+enum V7ProverInitState {
+  Idle,
+  Spawning(JoinHandle<Result<V7System, String>>),
+  Taken,
+}
+
+/// Lazily initialized or pre-seeded [`V7System`] supporting asynchronous
+/// background pre-warming serialized against active GPU proving via `gpu_use`.
+struct DeferredV7Prover {
+  lane: usize,
+  kind: ChildKind,
+  prog: Program,
+  params: aiur::trace::stark::V7Parameters,
+  enforce_floor: bool,
+  device: Option<i32>,
+  gpu_use: Arc<Mutex<()>>,
+  cell: OnceLock<Result<V7System, String>>,
+  init: Mutex<V7ProverInitState>,
+}
+
+impl DeferredV7Prover {
+  fn ready(
+    lane: usize,
+    kind: ChildKind,
+    sys: V7System,
+    params: aiur::trace::stark::V7Parameters,
+    enforce_floor: bool,
+    device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Self {
+    let prog = sys.program().clone();
+    let cell = OnceLock::new();
+    let _ = cell.set(Ok(sys));
+    Self {
+      lane,
+      kind,
+      prog,
+      params,
+      enforce_floor,
+      device,
+      gpu_use,
+      cell,
+      init: Mutex::new(V7ProverInitState::Taken),
+    }
+  }
+
+  fn lazy(
+    lane: usize,
+    kind: ChildKind,
+    prog: Program,
+    params: aiur::trace::stark::V7Parameters,
+    enforce_floor: bool,
+    device: Option<i32>,
+    gpu_use: Arc<Mutex<()>>,
+  ) -> Self {
+    Self {
+      lane,
+      kind,
+      prog,
+      params,
+      enforce_floor,
+      device,
+      gpu_use,
+      cell: OnceLock::new(),
+      init: Mutex::new(V7ProverInitState::Idle),
+    }
+  }
+
+  fn build_for(
+    prog: &Program,
+    params: aiur::trace::stark::V7Parameters,
+    enforce_floor: bool,
+    device: Option<i32>,
+    gpu_use: &Arc<Mutex<()>>,
+  ) -> Result<V7System, String> {
+    let _guard = gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+    if enforce_floor {
+      V7System::prepare_batch_on_device(prog, params, device)
+    } else {
+      V7System::prepare_batch_on_device_below_floor(prog, params, device)
+    }
+  }
+
+  /// Spawn background initialization if this prover is still idle.
+  /// Acquires `gpu_use` inside the background thread so GPU initialization
+  /// overlaps CPU join execution cleanly without colliding with an active
+  /// leaf proof on the same device.
+  fn warm(&self) {
+    if self.cell.get().is_some() {
+      return;
+    }
+    let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+    if !matches!(*guard, V7ProverInitState::Idle) || self.cell.get().is_some() {
+      return;
+    }
+    let prog = self.prog.clone();
+    let params = self.params;
+    let enforce_floor = self.enforce_floor;
+    let device = self.device;
+    let gpu_use = Arc::clone(&self.gpu_use);
+    if let Ok(handle) = thread::Builder::new()
+      .name(format!(
+        "ix-v7-lane{}-{}-init",
+        self.lane,
+        ProverChildKind::from(self.kind).label()
+      ))
+      .spawn(move || {
+        Self::build_for(&prog, params, enforce_floor, device, &gpu_use)
+      })
+    {
+      *guard = V7ProverInitState::Spawning(handle);
+    }
+  }
+
+  fn get(&self) -> Result<&V7System, String> {
+    let result = self.cell.get_or_init(|| {
+      let t_wait = Instant::now();
+      let state = {
+        let mut guard =
+          self.init.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *guard, V7ProverInitState::Taken)
+      };
+      let (mode, res) = match state {
+        V7ProverInitState::Spawning(handle) => {
+          let res = match handle.join() {
+            Ok(res) => res,
+            Err(_panic) => Err(format!(
+              "v7 lane {}: {} prover initialization thread panicked",
+              self.lane,
+              ProverChildKind::from(self.kind).label(),
+            )),
+          };
+          ("overlapped", res)
+        },
+        V7ProverInitState::Idle | V7ProverInitState::Taken => (
+          "on-demand",
+          Self::build_for(
+            &self.prog,
+            self.params,
+            self.enforce_floor,
+            self.device,
+            &self.gpu_use,
+          ),
+        ),
+      };
+      if res.is_ok() {
+        eprintln!(
+          "[lanes-v7] lane {} {} prover ready ({mode}, wait {:.1}ms)",
+          self.lane,
+          ProverChildKind::from(self.kind).label(),
+          t_wait.elapsed().as_secs_f64() * 1_000.0,
+        );
+      }
+      res
+    });
+    result.as_ref().map_err(Clone::clone)
+  }
+}
+
+impl Drop for DeferredV7Prover {
+  fn drop(&mut self) {
+    let state = {
+      let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+      std::mem::replace(&mut *guard, V7ProverInitState::Taken)
+    };
+    if let V7ProverInitState::Spawning(handle) = state {
+      let _ = handle.join();
+    }
+  }
+}
+
+/// One GPU or CPU proving lane for [`FormalV7`], holding deduplicated /
+/// lazily pre-warmed device-placed `V7System` (`Ixvm`, `Aggr`) + shared
+/// `V7ZkSystem` handles, a dedicated Rayon pool, and a [`ShardFeed`] for
+/// pipelined shard generation.
 pub struct V7Lane {
-  ixvm: OnceLock<V7System>,
-  aggr: OnceLock<V7System>,
-  aggr_zk: OnceLock<V7ZkSystem>,
-  ixvm_prog: Program,
+  ixvm: Arc<DeferredV7Prover>,
+  aggr: Arc<DeferredV7Prover>,
+  aggr_zk: Arc<OnceLock<V7ZkSystem>>,
   aggr_prog: Program,
   params: aiur::trace::stark::V7Parameters,
   enforce_floor: bool,
@@ -4867,41 +5072,32 @@ impl V7Lane {
     self.device
   }
 
+  /// Start asynchronous background pre-warming of the `Aggr` prover so it
+  /// initializes while final leaf proofs drain or join CPU execution runs.
+  fn warm_aggr(&self) {
+    self.aggr.warm();
+  }
+
+  /// Trim retained CUDA device memory pools cleanly only on `Ixvm` ↔ `Aggr`
+  /// arena switches (avoiding redundant pool flushes between consecutive
+  /// claims or consecutive joins on the same prover arena).
   fn prepare_for_prover(&self, kind: ChildKind) {
     let mut last =
       self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
-    let had_prev = last.is_some();
+    let switched_arena = last.is_some_and(|prev| prev != kind);
     *last = Some(kind);
     drop(last);
-    if had_prev && self.device.is_some() {
+    if switched_arena && self.device.is_some() {
       #[cfg(feature = "cuda")]
       multi_stark::cuda::release_device_memory();
     }
   }
 
   fn prover(&self, kind: ChildKind) -> Result<&V7System, String> {
-    let (slot, prog) = match kind {
-      ChildKind::Ixvm => (&self.ixvm, &self.ixvm_prog),
-      ChildKind::Aggr => (&self.aggr, &self.aggr_prog),
-    };
-    if let Some(sys) = slot.get() {
-      return Ok(sys);
+    match kind {
+      ChildKind::Ixvm => self.ixvm.get(),
+      ChildKind::Aggr => self.aggr.get(),
     }
-    let _guard = self.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(sys) = slot.get() {
-      return Ok(sys);
-    }
-    let built = if self.enforce_floor {
-      V7System::prepare_batch_on_device(prog, self.params, self.device)?
-    } else {
-      V7System::prepare_batch_on_device_below_floor(
-        prog,
-        self.params,
-        self.device,
-      )?
-    };
-    let _ = slot.set(built);
-    Ok(slot.get().expect("v7 lane prover initialized"))
   }
 
   fn zk_prover(&self) -> Result<&V7ZkSystem, String> {
@@ -4926,6 +5122,35 @@ impl V7Lane {
   }
 }
 
+/// Compact a completed Protocol `v7` [`Execution`] record (`prepare_host`
+/// equivalent): releases unused query hash indexes and prefetched arena chunks
+/// directly back to the record's reservation budget while keeping `Memory` type
+/// slots intact for `V7Backend`'s record validation.
+fn compact_v7_host_record(
+  program: &Program,
+  entry: &str,
+  record: &mut Execution<Field>,
+  reservation: Option<&RecordReservation>,
+) -> Result<(), PrepareFailure> {
+  let t0 = Instant::now();
+  let pre_bytes = reservation.map(RecordReservation::bytes);
+  let plan = program.plan().map_err(PrepareFailure::Other)?;
+  let (freed, remaining) =
+    aiur::trace::stark::batch::compact_v7_record_for_proving(&plan, record);
+  let post_bytes = reservation.map(RecordReservation::bytes);
+  if freed > 0 || pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre)
+  {
+    ix_common::release_host_memory();
+  }
+  eprintln!(
+    "[lanes-v7] prepare_host {entry}: {:.1}ms (freed {freed} B, storage {remaining} B, record {} -> {} B)",
+    t0.elapsed().as_secs_f64() * 1_000.0,
+    pre_bytes.unwrap_or(0),
+    post_bytes.unwrap_or(0),
+  );
+  Ok(())
+}
+
 /// Executed Protocol `v7` claim waiting for a [`V7Lane`].
 pub struct V7ClaimRecord {
   claim: ixon::Claim,
@@ -4946,9 +5171,12 @@ pub enum V7Staged {
 pub struct FormalV7 {
   ixvm: V7System,
   aggr: V7System,
-  aggr_zk: Option<V7ZkSystem>,
+  /// Shared lazy `V7ZkSystem` slot for `self.device` (built at most once
+  /// across `FormalV7` and lane 0, avoiding duplicate `System::new`).
+  aggr_zk_slot: Arc<OnceLock<V7ZkSystem>>,
   ixvm_entry: &'static str,
   aggr_entry: &'static str,
+  is_ixvm_a: bool,
   ixvm_vk: Vec<u8>,
   aggr_vk: Vec<u8>,
   identity: WordIdentity,
@@ -4962,6 +5190,9 @@ pub struct FormalV7 {
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
   role_maps_cache:
     Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
+  /// Bounded background dropper keeping large `Execution<Field>` deallocations
+  /// off the GPU proving worker thread without unbounded RSS accumulation.
+  dropper: BackgroundDropper<Execution<Field>>,
   claim_count: AtomicUsize,
   aggr_count: AtomicUsize,
   claim_trace_shards: AtomicUsize,
@@ -5033,13 +5264,18 @@ impl FormalV7 {
     enforce_floor: bool,
   ) -> Result<Self, String> {
     config.validate()?;
+    // Deduplicate `System::new`: build `ixvm` ONCE directly on `device` (so
+    // lane 0 / CPU / shared-device lanes reuse `self.ixvm.clone()` without
+    // rebuilding a second CPU + CUDA `System`), keep `aggr` CPU-only until
+    // pre-warmed for joins (reused directly on CPU lanes), and construct
+    // `aggr_zk` lazily at most once in `aggr_zk_slot` when `V7Zk` wraps root.
     let ixvm = if enforce_floor {
-      V7System::prepare_batch(ixvm_prog, config.params)?
+      V7System::prepare_batch_on_device(ixvm_prog, config.params, device)?
     } else {
       V7System::prepare_batch_on_device_below_floor(
         ixvm_prog,
         config.params,
-        None,
+        device,
       )?
     };
     let aggr = if enforce_floor {
@@ -5051,15 +5287,8 @@ impl FormalV7 {
         None,
       )?
     };
-    let aggr_zk = if config.mode == ProtocolMode::V7Zk {
-      Some(if enforce_floor {
-        V7ZkSystem::prepare(aggr_prog, config.params)?
-      } else {
-        V7ZkSystem::prepare_below_floor(aggr_prog, config.params)?
-      })
-    } else {
-      None
-    };
+    let aggr_zk_slot = Arc::new(OnceLock::new());
+    let is_ixvm_a = is_ixvm_a_program(ixvm_prog.checked());
     let ixvm_vk = ixvm.vk_bytes()?;
     let aggr_vk = aggr.vk_bytes()?;
     let ixvm_index = ixvm.entry_index(ixvm_entry, 8)?;
@@ -5084,31 +5313,11 @@ impl FormalV7 {
     );
     let cores = thread::available_parallelism().map_or(1, usize::from);
     let lanes_count = lanes.max(1);
-    let workspace = match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
-      Ok(value) => value
-        .parse::<usize>()
-        .ok()
-        .filter(|&n| n > 0)
-        .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
-      Err(std::env::VarError::NotPresent) => {
-        let cells =
-          usize::try_from(planning::configured_cells_for_device(device)?)
-            .map_err(|e| e.to_string())?;
-        let mut ws =
-          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
-        if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-          && let Some(budget) = record_pool::host::default_budget()
-        {
-          let min_ws = cell_workspace(1).unwrap_or(1);
-          let cap = (budget / 2) / lanes_count;
-          if cap >= min_ws && ws > cap {
-            ws = cap;
-          }
-        }
-        ws
-      },
-      Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
-    };
+    let workspace = default_lane_host_workspace(
+      device,
+      lanes_count,
+      record_pool::host::default_budget_for_lanes(lanes_count),
+    )?;
     let lazy_assumed_cache = match std::env::var("IX_LAZY_ASSUMED_CACHE") {
       Ok(path) if !path.is_empty() => {
         let cache = LazyAssumedCache::load(Path::new(&path))?;
@@ -5131,9 +5340,10 @@ impl FormalV7 {
     Ok(Self {
       ixvm,
       aggr,
-      aggr_zk,
+      aggr_zk_slot,
       ixvm_entry,
       aggr_entry,
+      is_ixvm_a,
       ixvm_vk,
       aggr_vk,
       identity,
@@ -5147,6 +5357,7 @@ impl FormalV7 {
       workspace,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
+      dropper: BackgroundDropper::new(),
       claim_count: AtomicUsize::new(0),
       aggr_count: AtomicUsize::new(0),
       claim_trace_shards: AtomicUsize::new(0),
@@ -5164,7 +5375,11 @@ impl FormalV7 {
       && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
     {
       let min_ws = cell_workspace(1).unwrap_or(1);
-      let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+      let cap = if self.device.is_some() {
+        (max_ram_bytes / 3) / self.lanes_count.max(1)
+      } else {
+        (max_ram_bytes / 2) / self.lanes_count.max(1)
+      };
       if cap >= min_ws && self.workspace > cap {
         self.workspace = cap;
       }
@@ -5205,7 +5420,28 @@ impl FormalV7 {
   }
 
   pub fn aggr_zk(&self) -> Option<&V7ZkSystem> {
-    self.aggr_zk.as_ref()
+    if self.config.mode != ProtocolMode::V7Zk {
+      return None;
+    }
+    if let Some(sys) = self.aggr_zk_slot.get() {
+      return Some(sys);
+    }
+    let built = if self.enforce_floor {
+      V7ZkSystem::prepare_on_device(
+        self.aggr.program(),
+        self.config.params,
+        self.device,
+      )
+    } else {
+      V7ZkSystem::prepare_on_device_below_floor(
+        self.aggr.program(),
+        self.config.params,
+        self.device,
+      )
+    }
+    .ok()?;
+    let _ = self.aggr_zk_slot.set(built);
+    self.aggr_zk_slot.get()
   }
 
   pub fn lanes_count(&self) -> usize {
@@ -5317,7 +5553,64 @@ impl FormalV7 {
       streamed.run.verify_seconds,
       streamed.proven.proof_bytes.len(),
     );
-    V7FormalProof::from_batch_proof(kind, &streamed.proven.proof)
+    // Reuse the canonical bytes already serialized by `prove_record_streamed`
+    // directly instead of re-encoding the full `V7BatchProof` via `to_bytes()`.
+    Ok(V7FormalProof {
+      kind,
+      raw: streamed.proven.proof_bytes.into(),
+      shards: n_shards,
+    })
+  }
+
+  fn prove_extra_v7_mode(
+    &self,
+    lane: &V7Lane,
+    node: &ExtraNode<'_, V7FormalProof>,
+    reservation: &RecordReservation,
+    verify: bool,
+  ) -> Result<V7FormalProof, String> {
+    lane.warm_aggr();
+    let streams = match node {
+      ExtraNode::Discharge { child, binding, output } => streams::discharge(
+        self.keys(),
+        v7_transport(*child),
+        child.claim_bytes,
+        v7_transport(*binding),
+        binding.claim_bytes,
+        output,
+      )?,
+      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
+        streams::catalog(
+          self.keys(),
+          *shape,
+          [v7_transport(children[0]), v7_transport(children[1])],
+          output,
+          preimages,
+          trees,
+        )
+      },
+    };
+    let (args, mut record) = self
+      .execute_v7_streams(&streams, node.output(), reservation)
+      .map_err(String::from)?;
+    drop(streams);
+    compact_v7_host_record(
+      self.aggr.program(),
+      self.aggr_entry,
+      &mut record,
+      Some(reservation),
+    )
+    .map_err(String::from)?;
+    let proof = self.prove_v7_on_lane(
+      lane,
+      ChildKind::Aggr,
+      &record,
+      self.aggr_entry,
+      &args,
+      verify,
+    )?;
+    self.dropper.defer(record);
+    Ok(proof)
   }
 
   /// Wrap a verified Protocol `v7` (`F9 00`) root proof into:
@@ -5429,6 +5722,31 @@ impl Backend for FormalV7 {
   type Binding = ();
 
   fn lanes(&self, count: usize) -> Result<Vec<V7Lane>, String> {
+    let shared_gpu_use = self.shared_devices.then(|| Arc::new(Mutex::new(())));
+    let shared_aggr = self.shared_devices.then(|| {
+      let gpu_use = Arc::clone(shared_gpu_use.as_ref().unwrap());
+      if self.device.is_none() {
+        Arc::new(DeferredV7Prover::ready(
+          0,
+          ChildKind::Aggr,
+          self.aggr.clone(),
+          self.config.params,
+          self.enforce_floor,
+          None,
+          gpu_use,
+        ))
+      } else {
+        Arc::new(DeferredV7Prover::lazy(
+          0,
+          ChildKind::Aggr,
+          self.aggr.program().clone(),
+          self.config.params,
+          self.enforce_floor,
+          self.device,
+          gpu_use,
+        ))
+      }
+    });
     (0..count)
       .map(|lane| {
         let offset = if self.shared_devices { 0 } else { lane };
@@ -5447,18 +5765,74 @@ impl Backend for FormalV7 {
           .build()
           .map_err(|e| e.to_string())?;
         let feed = ShardFeed::new(self.threads_per_prover)?;
+        let gpu_use = shared_gpu_use
+          .as_ref()
+          .map_or_else(|| Arc::new(Mutex::new(())), Arc::clone);
+        // Deduplicate `System::new`: whenever `device == self.device` (always
+        // true for lane 0, all CPU lanes, and all shared-device lanes), reuse
+        // `self.ixvm` directly without constructing a second `V7System`.
+        let ixvm = if device == self.device {
+          Arc::new(DeferredV7Prover::ready(
+            lane,
+            ChildKind::Ixvm,
+            self.ixvm.clone(),
+            self.config.params,
+            self.enforce_floor,
+            device,
+            Arc::clone(&gpu_use),
+          ))
+        } else {
+          Arc::new(DeferredV7Prover::lazy(
+            lane,
+            ChildKind::Ixvm,
+            self.ixvm.program().clone(),
+            self.config.params,
+            self.enforce_floor,
+            device,
+            Arc::clone(&gpu_use),
+          ))
+        };
+        // On CPU lanes reuse `self.aggr` directly (0 extra `System::new`); on
+        // GPU lanes pre-warm lazily via `DeferredV7Prover`.
+        let aggr = if let Some(shared) = &shared_aggr {
+          Arc::clone(shared)
+        } else if device.is_none() {
+          Arc::new(DeferredV7Prover::ready(
+            lane,
+            ChildKind::Aggr,
+            self.aggr.clone(),
+            self.config.params,
+            self.enforce_floor,
+            None,
+            Arc::clone(&gpu_use),
+          ))
+        } else {
+          Arc::new(DeferredV7Prover::lazy(
+            lane,
+            ChildKind::Aggr,
+            self.aggr.program().clone(),
+            self.config.params,
+            self.enforce_floor,
+            device,
+            Arc::clone(&gpu_use),
+          ))
+        };
+        let aggr_zk = if device == self.device {
+          Arc::clone(&self.aggr_zk_slot)
+        } else {
+          Arc::new(OnceLock::new())
+        };
         Ok(V7Lane {
-          ixvm: OnceLock::new(),
-          aggr: OnceLock::new(),
-          aggr_zk: OnceLock::new(),
-          ixvm_prog: self.ixvm.program().clone(),
+          ixvm,
+          aggr,
+          aggr_zk,
           aggr_prog: self.aggr.program().clone(),
           params: self.config.params,
           enforce_floor: self.enforce_floor,
           pool,
           feed,
           device,
-          gpu_use: Arc::new(Mutex::new(())),
+          gpu_use,
           last_prover: Mutex::new(None),
         })
       })
@@ -5471,6 +5845,10 @@ impl Backend for FormalV7 {
 
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
     Some(self.workspace)
+  }
+
+  fn record_storage_factor(&self) -> f64 {
+    ixon::shard::record_storage_factor(self.is_ixvm_a)
   }
 
   fn bind(&self, _reservation: &RecordReservation) {}
@@ -5486,7 +5864,7 @@ impl Backend for FormalV7 {
     reservation: &RecordReservation,
   ) -> Result<V7ClaimRecord, PrepareFailure> {
     let t0 = Instant::now();
-    let (claim_bytes, decoded_args, record) = execute_ixvm_claim_record(
+    let (claim_bytes, decoded_args, mut record) = execute_ixvm_claim_record(
       self.ixvm.program(),
       self.ixvm_entry,
       self.lazy_assumed_cache.as_deref(),
@@ -5496,6 +5874,12 @@ impl Backend for FormalV7 {
       owned,
       expected,
       reservation,
+    )?;
+    compact_v7_host_record(
+      self.ixvm.program(),
+      self.ixvm_entry,
+      &mut record,
+      Some(reservation),
     )?;
     let exec_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
     self.claim_exec_us.fetch_add(exec_us, Ordering::Relaxed);
@@ -5509,7 +5893,7 @@ impl Backend for FormalV7 {
 
   fn execute_aggregate(
     &self,
-    _lane: &V7Lane,
+    lane: &V7Lane,
     run: Run<'_, Vec<u64>>,
     slot: usize,
     children: &[Arc<BackendSlot<Self>>],
@@ -5529,6 +5913,10 @@ impl Backend for FormalV7 {
     {
       return Ok(V7Staged::Cached(decoded, address));
     }
+    // Pre-warm the lazy `Aggr` prover asynchronously while the first join
+    // executes on CPU and final leaves finish on GPU (`gpu_use` serializes
+    // device allocation safely against any in-flight leaf proof).
+    lane.warm_aggr();
     let streams = match (spec.op, children) {
       (PlanOp::Join(..), [left, right]) => streams::pair(
         self.keys(),
@@ -5553,8 +5941,15 @@ impl Backend for FormalV7 {
       },
     };
     let t_exec = Instant::now();
-    let (args, record) =
+    let (args, mut record) =
       self.execute_v7_streams(&streams, &spec.statement.claim_bytes, reservation)?;
+    drop(streams);
+    compact_v7_host_record(
+      self.aggr.program(),
+      self.aggr_entry,
+      &mut record,
+      Some(reservation),
+    )?;
     let exec_us =
       u64::try_from(t_exec.elapsed().as_micros()).unwrap_or(u64::MAX);
     self.aggr_exec_us.fetch_add(exec_us, Ordering::Relaxed);
@@ -5575,6 +5970,7 @@ impl Backend for FormalV7 {
       &args,
       true,
     )?;
+    self.dropper.defer(record);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -5592,6 +5988,7 @@ impl Backend for FormalV7 {
       &args,
       false,
     )?;
+    self.dropper.defer(record);
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
@@ -5614,6 +6011,7 @@ impl Backend for FormalV7 {
           &args,
           true,
         )?;
+        self.dropper.defer(*record);
         let outer: Vec<u64> = self
           .aggr
           .backend()
@@ -5668,6 +6066,7 @@ impl Backend for FormalV7 {
           &args,
           false,
         )?;
+        self.dropper.defer(*record);
         let outer: Vec<u64> = self
           .aggr
           .backend()
@@ -5693,6 +6092,7 @@ impl Backend for FormalV7 {
     proof: &V7FormalProof,
     reservation: &RecordReservation,
   ) -> Result<V7FormalProof, String> {
+    lane.warm_aggr();
     let streams = streams::wrap(
       self.keys(),
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
@@ -5702,17 +6102,27 @@ impl Backend for FormalV7 {
         claims: &root.claims_bytes,
       },
     );
-    let (args, record) = self
+    let (args, mut record) = self
       .execute_v7_streams(&streams, &root.statement.claim_bytes, reservation)
       .map_err(String::from)?;
-    self.prove_v7_on_lane(
+    drop(streams);
+    compact_v7_host_record(
+      self.aggr.program(),
+      self.aggr_entry,
+      &mut record,
+      Some(reservation),
+    )
+    .map_err(String::from)?;
+    let wrapped = self.prove_v7_on_lane(
       lane,
       ChildKind::Aggr,
       &record,
       self.aggr_entry,
       &args,
       false,
-    )
+    )?;
+    self.dropper.defer(record);
+    Ok(wrapped)
   }
 
   fn prove_extra(
@@ -5721,37 +6131,16 @@ impl Backend for FormalV7 {
     node: ExtraNode<'_, V7FormalProof>,
     reservation: &RecordReservation,
   ) -> Result<V7FormalProof, String> {
-    let streams = match &node {
-      ExtraNode::Discharge { child, binding, output } => streams::discharge(
-        self.keys(),
-        v7_transport(*child),
-        child.claim_bytes,
-        v7_transport(*binding),
-        binding.claim_bytes,
-        output,
-      )?,
-      ExtraNode::Catalog { shape, children, output, preimages, trees } => {
-        streams::catalog(
-          self.keys(),
-          *shape,
-          [v7_transport(children[0]), v7_transport(children[1])],
-          output,
-          preimages,
-          trees,
-        )
-      },
-    };
-    let (args, record) = self
-      .execute_v7_streams(&streams, node.output(), reservation)
-      .map_err(String::from)?;
-    self.prove_v7_on_lane(
-      lane,
-      ChildKind::Aggr,
-      &record,
-      self.aggr_entry,
-      &args,
-      true,
-    )
+    self.prove_extra_v7_mode(lane, &node, reservation, true)
+  }
+
+  fn prove_extra_unverified(
+    &self,
+    lane: &V7Lane,
+    node: ExtraNode<'_, V7FormalProof>,
+    reservation: &RecordReservation,
+  ) -> Result<V7FormalProof, String> {
+    self.prove_extra_v7_mode(lane, &node, reservation, false)
   }
 
   fn verify(
@@ -8506,10 +8895,25 @@ mod tests {
       .field()
       .decode(&backend.public_input(claim_bytes))
       .expect("decode args");
-    let rec = aggr_prog
+    let mut rec = aggr_prog
       .checked()
       .execute("ix_aggr_v7_stub", args.clone())
       .expect("exec stub");
+    // Compacting the v7 execution record prior to proving must preserve
+    // `validate_record` compatibility and produce a valid verified proof.
+    compact_v7_host_record(&aggr_prog, "ix_aggr_v7_stub", &mut rec, None)
+      .expect("compact v7 host record");
+    // CPU lanes reuse `FormalV7`'s pre-built `ixvm` and `aggr` `V7System`s
+    // directly (zero duplicate `System::new` constructions).
+    assert_eq!(
+      lanes[0].prover(ChildKind::Ixvm).unwrap().vk_digest_64(),
+      backend.ixvm.vk_digest_64()
+    );
+    assert_eq!(
+      lanes[0].prover(ChildKind::Aggr).unwrap().vk_digest_64(),
+      backend.aggr.vk_digest_64()
+    );
+    lanes[0].warm_aggr();
     let root_proof = backend
       .prove_v7_on_lane(
         &lanes[0],
@@ -8520,6 +8924,7 @@ mod tests {
         true,
       )
       .expect("prove v7 root");
+    backend.dropper.defer(rec);
     backend
       .verify(ChildKind::Aggr, &outer, &root_proof)
       .expect("verify v7 root");
@@ -8543,5 +8948,27 @@ mod tests {
     let (vroot, _) =
       crate::whir::verify_hop4(&small_whir, &whir.proof).expect("verify whir");
     assert_eq!(vroot, whir.root0);
+  }
+
+  #[test]
+  fn gpu_lane_host_workspace_caps_at_12_gib_and_scales_with_budget() {
+    let gib = 1usize << 30;
+    // GPU lane on 48 GiB budget caps at 12 GiB (leaving >= 30 GiB for records).
+    let ws_gpu_48 =
+      default_lane_host_workspace(Some(0), 1, Some(48 * gib)).unwrap();
+    assert!(
+      ws_gpu_48 <= DEFAULT_GPU_HOST_WORKSPACE_BYTES,
+      "got {ws_gpu_48}"
+    );
+    // Tight 24 GiB budget scales GPU lane workspace to 24/3 = 8 GiB.
+    let ws_gpu_24 =
+      default_lane_host_workspace(Some(0), 1, Some(24 * gib)).unwrap();
+    assert_eq!(ws_gpu_24, 8 * gib);
+    // Bounded BackgroundDropper cleanly drops queued items without deadlock.
+    let dropper = BackgroundDropper::<Vec<u8>>::new();
+    for _ in 0..4 {
+      dropper.defer(vec![0u8; 1024]);
+    }
+    drop(dropper);
   }
 }

@@ -1599,8 +1599,9 @@ fn reshape_top_tree_levels_from_env() -> Result<Option<usize>, String> {
 
 /// Env-var capping concurrent CPU claim executions before the first prepared
 /// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
-/// defaults to `4 * lanes` so early claims avoid excessive L3/DRAM contention
-/// before proving starts while keeping the GPU fed with zero startup bubble).
+/// defaults to `1 * lanes` so sample #1 completes with zero L3/DRAM contention,
+/// immediately calibrates live record predictions, and feeds the GPU without a
+/// cold-start thundering herd).
 pub const STARTUP_EXEC_JOBS_ENV: &str = "IX_STARTUP_EXEC_JOBS";
 
 fn parse_startup_exec_jobs(
@@ -1609,7 +1610,7 @@ fn parse_startup_exec_jobs(
   executions: usize,
 ) -> Result<Option<usize>, String> {
   match raw.map(str::trim).filter(|s| !s.is_empty()) {
-    None => Ok(Some(lanes.saturating_mul(4).clamp(1, executions.max(1)))),
+    None => Ok(Some(lanes.clamp(1, executions.max(1)))),
     Some(value)
       if value == "0"
         || value.eq_ignore_ascii_case("off")
@@ -1881,7 +1882,7 @@ fn plan_pass<B: Backend>(
   let host = HostBudget::new(
     cfg.lanes,
     cfg.max_ram_bytes,
-    record_pool::host::default_budget(),
+    record_pool::host::default_budget_for_lanes(cfg.lanes),
     workspace,
     backend.resident_bytes(),
   )?;
@@ -1926,7 +1927,11 @@ fn plan_pass<B: Backend>(
     "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); concurrent executions admitted by predicted record with {} GiB overshoot buffer (deadlock escape only when idle), on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
-      format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
+      format!(
+        "default host budget (<= {} GiB/lane, MemTotal less {}% reserved)",
+        record_pool::host::DEFAULT_MAX_BUDGET_BYTES >> 30,
+        record_pool::host::RESERVED_PERCENT
+      )
     } else {
       "--max-ram".into()
     },
@@ -3155,9 +3160,9 @@ mod tests {
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
-    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(4));
-    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(8));
-    assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(4));
+    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(1));
+    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(2));
+    assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(2));
     assert_eq!(parse_startup_exec_jobs(None, 2, 1).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some("1"), 1, 8).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some(" 12 "), 1, 6).unwrap(), Some(6));

@@ -24,15 +24,15 @@
 )]
 
 use ixon::shard::{
-  RECORD_STORAGE_FACTOR, RecordShare, ShardInfo, predicted_record_bytes,
-  record_share,
+  IXVM_A_RECORD_STORAGE_FACTOR, RECORD_STORAGE_FACTOR, RecordShare, ShardInfo,
+  predicted_record_bytes, record_share,
 };
 use record_pool::{Growth, Ledger};
 
 use crate::lanes::{
   admission::{
     AGGREGATION_RECORD_BYTES, Basis, Prediction, aggregation_prediction,
-    claim_prediction,
+    claim_prediction, claim_prediction_with_factor,
   },
   cell_workspace,
 };
@@ -146,15 +146,16 @@ const MATHLIB: [(u64, u64, usize); 55] = [
 ];
 
 fn mathlib_claims() -> Vec<Claim> {
+  // The historical 2026-11-04 20 MB Mathlib shards were measured on compact
+  // `IxVM-A`-class records (below the 128 GiB record ceiling).
   MATHLIB
     .iter()
     .map(|&(own_size, cross_ingress, actual)| Claim {
-      prediction: claim_prediction(&ShardInfo {
-        own_size,
-        cross_ingress,
-        ..info(0)
-      }),
-      actual: (actual as f64 * RECORD_STORAGE_FACTOR) as usize,
+      prediction: claim_prediction_with_factor(
+        &ShardInfo { own_size, cross_ingress, ..info(0) },
+        IXVM_A_RECORD_STORAGE_FACTOR,
+      ),
+      actual: (actual as f64 * IXVM_A_RECORD_STORAGE_FACTOR) as usize,
     })
     .collect()
 }

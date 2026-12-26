@@ -163,20 +163,23 @@ pub struct BlockCostSignals {
 /// isolation (`1 Gi` cells).
 pub const DEFAULT_TARGET_TRACE_CELLS: u64 = 1u64 << 30;
 
-/// Estimated trace cells derived from `sig.est_trace_log2` (saturating at `u64::MAX`).
+/// Minimum DAG node count required before `log2_tree_size` can trigger static
+/// mega-declaration auto-isolation. Small shared DAGs are compressed by Ixon
+/// sharing and memoized by the kernel, so unshared tree depth alone must not
+/// isolate them.
+pub const MEGA_DECL_MIN_DAG_NODES: u32 = 65_536;
+
+/// Estimated trace cells derived from `sig.est_trace_log2` (clamped at `2^62`
+/// so cost weights never saturate to `u64::MAX`).
 pub fn estimated_trace_cells(sig: BlockCostSignals) -> u64 {
-  if sig.est_trace_log2 >= 63 {
-    u64::MAX
-  } else {
-    1u64 << sig.est_trace_log2
-  }
+  1u64 << sig.est_trace_log2.min(62)
 }
 
-/// Auto-isolate a block into a 1-block singleton shard when any mega-decl
-/// trigger fires:
+/// Auto-isolate a block into a 1-block singleton shard when any DAG-gated
+/// mega-decl trigger fires:
 /// - `est_trace_cells > 25%` of `target_cells`,
 /// - `max_nat_bits >= 1024 && has_reduce` (`max_nat_limbs >= 16`), or
-/// - `log2_tree_size >= 28`.
+/// - `dag_nodes >= MEGA_DECL_MIN_DAG_NODES && log2_tree_size >= 28`.
 pub fn is_mega_decl_isolated(
   sig: BlockCostSignals,
   est_trace_cells: u64,
@@ -184,7 +187,7 @@ pub fn is_mega_decl_isolated(
 ) -> bool {
   (target_cells > 0 && est_trace_cells.saturating_mul(4) > target_cells)
     || (sig.max_nat_limbs >= 16 && sig.has_reduce)
-    || sig.log2_tree_size >= 28
+    || (sig.dag_nodes >= MEGA_DECL_MIN_DAG_NODES && sig.log2_tree_size >= 28)
 }
 
 /// A recorded kernel profile over an environment.
@@ -203,6 +206,10 @@ pub struct BlockProfile {
   /// Multi-signal static cost annotations (populated by `static_block_profile`;
   /// omitted from `.ixprof` v2 wire bytes for backward compatibility).
   cost_signals: Vec<BlockCostSignals>,
+  /// Per-block flag indicating every member constant of the block is outside
+  /// Lean's logic (unsafe, partial, or uses an inert axiom) and therefore
+  /// skipped by IxVM (omitted from `.ixprof` v2 wire bytes).
+  outside_logic: Vec<bool>,
 }
 
 impl BlockProfile {
@@ -231,11 +238,67 @@ impl BlockProfile {
     self.cost_signals.get(i as usize).copied().unwrap_or_default()
   }
 
+  /// Whether every member constant of block id `i` is outside Lean's logic
+  /// (unsafe, partial, or uses an inert axiom) and therefore skipped by IxVM.
+  pub fn is_outside_logic(&self, i: u32) -> bool {
+    self.outside_logic.get(i as usize).copied().unwrap_or(false)
+  }
+
   /// Whether block id `i` triggers 1-block mega-declaration auto-isolation
-  /// against `target_cells`.
+  /// against `target_cells`. Blocks outside Lean's logic are never isolated.
   pub fn is_mega_isolated(&self, i: u32, target_cells: u64) -> bool {
+    if self.is_outside_logic(i) {
+      return false;
+    }
     let sig = self.cost_signals(i);
     is_mega_decl_isolated(sig, estimated_trace_cells(sig), target_cells)
+  }
+
+  /// Whether this profile carries empirical kernel op counts (e.g. loaded or
+  /// overlaid from an `.ixprof` v2 file) rather than static byte/DAG weights.
+  pub fn has_empirical_ops(&self) -> bool {
+    self
+      .blocks
+      .iter()
+      .any(|b| b.whnf != 0 || b.def_eq != 0 || b.intern != 0)
+  }
+
+  /// Overlay empirical per-block telemetry from an `.ixprof` v2 [`BlockProfile`]
+  /// onto `self` (matched by block content address), preserving `self`'s full
+  /// static claim-walk edges, serialized sizes, `cost_signals`, and
+  /// `outside_logic` flags. Returns the number of matched blocks updated.
+  pub fn overlay_ixprof(&mut self, empirical: &BlockProfile) -> usize {
+    let by_addr: FxHashMap<&Address, &BlockEntry> =
+      empirical.blocks.iter().map(|b| (&b.addr, b)).collect();
+    let mut matched = 0usize;
+    for (idx, block) in self.blocks.iter_mut().enumerate() {
+      let Some(&emp) = by_addr.get(&block.addr) else {
+        continue;
+      };
+      matched += 1;
+      if self.outside_logic.get(idx).copied().unwrap_or(false) {
+        continue;
+      }
+      if emp.heartbeats != 0 {
+        block.heartbeats = emp.heartbeats;
+      }
+      if emp.subst != 0 || emp.whnf != 0 || emp.def_eq != 0 || emp.intern != 0 {
+        block.subst = emp.subst;
+        block.whnf = emp.whnf;
+        block.def_eq = emp.def_eq;
+        block.nat_arith = emp.nat_arith;
+        block.intern = emp.intern;
+      }
+    }
+    matched
+  }
+
+  /// Clone `self` and overlay empirical `.ixprof` v2 bytes onto matching blocks.
+  pub fn with_ixprof_bytes(&self, bytes: &[u8]) -> Result<Self, ProfileError> {
+    let empirical = BlockProfile::from_bytes(bytes)?;
+    let mut merged = self.clone();
+    merged.overlay_ixprof(&empirical);
+    Ok(merged)
   }
 
   /// Producer block ids unfolded by consumer block `c` (sorted, deduped, no
@@ -369,6 +432,7 @@ impl BlockProfile {
       delta_row,
       delta_col,
       cost_signals: Vec::new(),
+      outside_logic: Vec::new(),
     })
   }
 }
@@ -515,7 +579,13 @@ impl ProfileBuilder {
       delta_row.push(delta_col.len());
     }
 
-    BlockProfile { blocks, delta_row, delta_col, cost_signals: Vec::new() }
+    BlockProfile {
+      blocks,
+      delta_row,
+      delta_col,
+      cost_signals: Vec::new(),
+      outside_logic: Vec::new(),
+    }
   }
 }
 
@@ -1324,10 +1394,14 @@ fn analyze_constant_cost(
   }
   let has_reduce = c.refs.iter().any(|a| reduce_addrs.contains(a));
   let log2_tree_size = max_tree_l2.ceil().clamp(0.0, 255.0) as u8;
-  let dag_l2 = if dag_nodes <= 1 {
+  // DAG-gated trace-cell estimate: Ixon sharing + kernel memoization bound
+  // cost by DAG node count (not exponential unshared `max_tree_l2`) plus
+  // quadratic big-Nat reduction work. Clamped to <= 62 so `1 << est_trace_log2`
+  // never saturates to `u64::MAX`.
+  let dag_cells_l2 = if dag_nodes <= 1 {
     0.0
   } else {
-    (dag_nodes as f64).log2()
+    (dag_nodes as f64).log2() + 10.0
   };
   let nat_l2 = if max_nat_limbs == 0 {
     0.0
@@ -1335,11 +1409,10 @@ fn analyze_constant_cost(
     let bits = (f64::from(max_nat_limbs) * 64.0).max(64.0);
     (2.0 * bits.log2() - 6.0).max(0.0) + if has_reduce { 6.0 } else { 0.0 }
   };
-  let est_trace_log2 = max_tree_l2
-    .max(dag_l2)
+  let est_trace_log2 = dag_cells_l2
     .max(nat_l2)
     .ceil()
-    .clamp(0.0, 63.0) as u8;
+    .clamp(0.0, 62.0) as u8;
   BlockCostSignals {
     dag_nodes: dag_nodes.min(u32::MAX as u64) as u32,
     max_nat_limbs,
@@ -1355,10 +1428,11 @@ fn analyze_constant_cost(
 /// - Vertices: ingress units (a Muts block or a standalone constant),
 ///   `serialized_size` real, `const_count` = member constants,
 ///   `heartbeats` := size (report-only).
-/// - Balance weight: multi-signal `(dag_nodes, max_nat_limbs, est_trace_log2)`
-///   combining byte size, DAG node count, quadratic big-Nat limb weight, and
-///   1-block mega-declaration auto-isolation triggers (`>25%` target cells,
-///   `max_nat_bits >= 1024 && has_reduce`, or `log2_tree_size >= 28`).
+/// - Balance weight: DAG-gated multi-signal `(dag_nodes, max_nat_limbs,
+///   est_trace_log2)` combining byte size, DAG node count, quadratic big-Nat
+///   limb weight, and bounded mega-declaration isolation triggers. Blocks
+///   outside Lean's logic (unsafe/partial/inert) carry zero balance weight and
+///   are never isolated.
 /// - Edges: the claim-walk relation (`crate::shard_claim::walk_edges` —
 ///   positively-used refs + projection block pointers) at block
 ///   granularity, deduped, self-edges dropped. These are exactly the
@@ -1379,9 +1453,11 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     home: Address,
     targets: Vec<Address>,
     cost: BlockCostSignals,
+    outside_logic: bool,
   }
   let lit_index = crate::shard_claim::LitRoleIndex::of_env(env);
   let reduce_addrs = reduce_role_addrs(env);
+  let inert = crate::shard_claim::inert_users(env);
   let rows: Vec<ConstRow> = addrs
     .par_iter()
     .filter_map(|addr| {
@@ -1393,6 +1469,12 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
         IxonCI::DPrj(p) => p.block.clone(),
         _ => addr.clone(),
       };
+      let outside_logic = inert.contains(addr)
+        || if home == *addr {
+          crate::shard_claim::record_outside_logic(&c)
+        } else {
+          crate::shard_claim::outside_logic_at(env, addr)
+        };
       let mut targets = Vec::new();
       crate::shard_claim::walk_edges_with_lits(
         addr,
@@ -1401,7 +1483,7 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
         &mut targets,
       );
       let cost = analyze_constant_cost(env, &c, &reduce_addrs);
-      Some(ConstRow { addr: addr.clone(), home, targets, cost })
+      Some(ConstRow { addr: addr.clone(), home, targets, cost, outside_logic })
     })
     .collect();
   // Phase 2 (serial, no parsing): addr→home table, per-block member
@@ -1411,9 +1493,13 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
   let home_of: FxHashMap<&Address, &Address> =
     rows.iter().map(|r| (&r.addr, &r.home)).collect();
   let mut counts: FxHashMap<&Address, u32> = FxHashMap::default();
+  let mut claimable_counts: FxHashMap<&Address, u32> = FxHashMap::default();
   let mut costs: FxHashMap<&Address, BlockCostSignals> = FxHashMap::default();
   for r in &rows {
     *counts.entry(&r.home).or_insert(0) += 1;
+    if !r.outside_logic {
+      *claimable_counts.entry(&r.home).or_insert(0) += 1;
+    }
     let entry = costs.entry(&r.home).or_default();
     entry.dag_nodes = entry.dag_nodes.saturating_add(r.cost.dag_nodes);
     entry.max_nat_limbs = entry.max_nat_limbs.max(r.cost.max_nat_limbs);
@@ -1431,6 +1517,7 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
       }
     }
   }
+  let mut outside_map: FxHashMap<&Address, bool> = FxHashMap::default();
   for (home, cnt) in counts {
     // Size without materializing: `raw_bytes().len()` on the lazy entry
     // (`profile_block_size` would copy the bytes into a fresh Arc).
@@ -1439,25 +1526,28 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
       .get(home)
       .map_or(0, |e| e.value().raw_bytes().len().min(u32::MAX as usize))
       as u32;
+    let is_outside = claimable_counts.get(home).copied().unwrap_or(0) == 0;
+    outside_map.insert(home, is_outside);
     let sig = costs.get(home).copied().unwrap_or_default();
-    let est_cells = estimated_trace_cells(sig);
-    let nat_arith = u64::from(sig.max_nat_limbs).saturating_mul(
-      if sig.has_reduce { u64::from(sig.max_nat_limbs) } else { 1 },
-    );
-    // Boost isolated mega-declarations so the balanced hypergraph bisector
-    // places them in 1-block singleton shards instead of bundling neighbors.
-    let subst_nodes = u64::from(size.max(sig.dag_nodes));
-    let whnf_calls =
-      if is_mega_decl_isolated(sig, est_cells, DEFAULT_TARGET_TRACE_CELLS) {
-        est_cells.max(1 << 28)
-      } else {
-        0
-      };
-    let ops = OpCounts {
-      subst_nodes,
-      whnf_calls,
-      nat_arith,
-      ..OpCounts::default()
+    let ops = if is_outside {
+      // Blocks outside Lean's logic are never typechecked by IxVM; give them
+      // zero balance weight so they never claim a shard of their own.
+      OpCounts::default()
+    } else {
+      let nat_arith = u64::from(sig.max_nat_limbs).saturating_mul(
+        if sig.has_reduce { u64::from(sig.max_nat_limbs) } else { 1 },
+      );
+      // Keep static weights strictly proportional to DAG/wire size (never
+      // forging `whnf_calls = u64::MAX`, which poisoned `cap` and
+      // `rec_dag_bisect`). Genuine mega-declarations are isolated via
+      // water-filling in `Hypergraph::partition_with_tree` using `cost_signals`.
+      let subst_nodes = u64::from(size.max(sig.dag_nodes));
+      OpCounts {
+        subst_nodes,
+        whnf_calls: 0,
+        nat_arith,
+        ..OpCounts::default()
+      }
     };
     builder.block(home.clone(), u64::from(size), size, cnt, ops);
   }
@@ -1466,6 +1556,11 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     .blocks
     .iter()
     .map(|b| costs.get(&b.addr).copied().unwrap_or_default())
+    .collect();
+  profile.outside_logic = profile
+    .blocks
+    .iter()
+    .map(|b| outside_map.get(&b.addr).copied().unwrap_or(false))
     .collect();
   profile
 }
@@ -1478,6 +1573,9 @@ pub struct Hypergraph {
   /// equalizes predicted per-shard *cycles* (the prover-RAM driver) rather than
   /// heartbeats alone — which underweighted ingress-heavy shards.
   vweight: Vec<u64>,
+  /// Per-block DAG-gated mega-declaration isolation flag (never set for blocks
+  /// outside Lean's logic).
+  mega_isolated: Vec<bool>,
   /// Per-block serialized byte size (exact Channel-8 frontier cut weight).
   serialized_size: Vec<u32>,
   /// Reverse directed consumer CSR: `cons_col[cons_row[p]..cons_row[p + 1]]`
@@ -1498,6 +1596,9 @@ impl Hypergraph {
     let n = profile.num_blocks();
     let vweight: Vec<u64> =
       (0..n as u32).map(|i| block_step_cost(profile.block(i))).collect();
+    let mega_isolated: Vec<bool> = (0..n as u32)
+      .map(|i| profile.is_mega_isolated(i, DEFAULT_TARGET_TRACE_CELLS))
+      .collect();
     let serialized_size: Vec<u32> =
       (0..n as u32).map(|i| profile.block(i).serialized_size).collect();
     let (cons_row, cons_col) = profile.consumers_csr();
@@ -1516,6 +1617,7 @@ impl Hypergraph {
     }
     Hypergraph {
       vweight,
+      mega_isolated,
       serialized_size,
       cons_row,
       cons_col,
@@ -1559,6 +1661,136 @@ impl Hypergraph {
     self.partition_with_tree(num_shards, epsilon).0
   }
 
+  /// Compute outlier-proof water-filling per-shard cap and clamped per-vertex
+  /// balance weights `bw[v] <= cap` for partitioning `vertices` into
+  /// `num_shards` shards.
+  ///
+  /// Genuine mega-declarations (`mega_isolated`) and natural heavy outliers
+  /// (`vweight[v] > remaining_sum / remaining_shards`) are peeled (up to
+  /// `max_peels`, preventing outlier cascades from starving normal blocks),
+  /// assigned effective weight `cap` (1 full shard slot), and every remaining
+  /// vertex is clamped to `vweight[v].min(cap)`. Passing the resulting `bw`
+  /// into BOTH `InducedDag::build` and `rec_dag_bisect` keeps every bisection
+  /// ratio `k_left : k_right` immune to `u64::MAX` or heavy-tail weight
+  /// poisoning.
+  fn compute_waterfill_weights(
+    &self,
+    vertices: &[u32],
+    num_shards: usize,
+  ) -> (u64, Vec<u64>) {
+    let n = self.num_vertices();
+    if vertices.is_empty() || num_shards <= 1 {
+      return (1, self.vweight.clone());
+    }
+    let max_peels = if num_shards <= 16 {
+      (num_shards / 4).max(usize::from(num_shards >= 2 && vertices.len() >= 2))
+    } else {
+      num_shards / 8
+    }
+    .min(num_shards.saturating_sub(1))
+    .min(vertices.len().saturating_sub(1));
+
+    // Pre-pass: promote genuinely mega-isolated blocks (heaviest first, capped
+    // at `max_peels`) to dedicated 1-shard balance slots.
+    let mut mega_verts: Vec<u32> = vertices
+      .iter()
+      .copied()
+      .filter(|&v| self.mega_isolated.get(v as usize).copied().unwrap_or(false))
+      .collect();
+    mega_verts
+      .sort_unstable_by_key(|&v| (Reverse(self.vweight[v as usize]), v));
+    mega_verts.truncate(max_peels);
+    let mut pinned = vec![false; n];
+    let mut num_pinned = 0usize;
+    for v in mega_verts {
+      pinned[v as usize] = true;
+      num_pinned += 1;
+    }
+
+    // Remaining vertices sorted descending for iterative water-filling over
+    // natural heavy outliers (e.g. empirical `.ixprof` hotspots or huge blocks).
+    let mut rest: Vec<(u64, u32)> = vertices
+      .iter()
+      .copied()
+      .filter(|&v| !pinned[v as usize])
+      .map(|v| (self.vweight[v as usize], v))
+      .collect();
+    rest.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let rem_sum: u128 = rest.iter().map(|&(w, _)| u128::from(w)).sum();
+    let rem_k = num_shards.saturating_sub(num_pinned).max(1);
+
+    // Robust bulk scale from the 75th-percentile non-zero weight (index `len/4`
+    // in descending order): immune to up to 24% extreme outliers while never
+    // false-triggering on bimodal 50/50 workloads. Combined with the saturated
+    // arithmetic guard (`w >= u64::MAX / 4`) and exact water-filling
+    // (`w * eff_k > bulk_sum`), this catches both single heavy blocks AND
+    // clusters of >num_shards extreme outliers.
+    let nz_count = rest.iter().filter(|&&(w, _)| w > 0).count();
+    let p75_w = if nz_count > 0 { rest[nz_count / 4].0 } else { 0 };
+    let p75_shard_cap = u128::from(p75_w)
+      .saturating_mul((nz_count as u128 / rem_k.max(1) as u128).max(1));
+
+    let mut natural_outliers: Vec<u32> = Vec::new();
+    let mut bulk_sum = rem_sum;
+    let mut bulk_count = rest.len();
+    for &(w, v) in &rest {
+      if bulk_count <= 1 {
+        break;
+      }
+      let eff_k = rem_k
+        .saturating_sub(natural_outliers.len().min(max_peels.saturating_sub(num_pinned)))
+        .max(1);
+      let is_saturated = w >= u64::MAX / 4;
+      let is_super_shard =
+        p75_shard_cap > 0 && u128::from(w) > p75_shard_cap.saturating_mul(16);
+      let is_waterfill = u128::from(w).saturating_mul(eff_k as u128) > bulk_sum;
+      if is_saturated || is_super_shard || is_waterfill {
+        natural_outliers.push(v);
+        bulk_sum = bulk_sum.saturating_sub(u128::from(w));
+        bulk_count -= 1;
+      } else {
+        break;
+      }
+    }
+
+    let total_outliers = num_pinned + natural_outliers.len();
+    let cap_u128 = if bulk_sum > 0 {
+      let bulk_shards = num_shards
+        .saturating_sub(total_outliers.min(max_peels))
+        .max(1);
+      bulk_sum / bulk_shards as u128
+    } else {
+      let total: u128 =
+        vertices.iter().map(|&v| u128::from(self.vweight[v as usize])).sum();
+      total / num_shards as u128
+    };
+    let cap = cap_u128.clamp(1, u128::from(u64::MAX)) as u64;
+
+    let outlier_bw = if total_outliers == 0 || total_outliers <= max_peels {
+      cap
+    } else {
+      // Spread `max_peels` shards of balance weight evenly across all outliers
+      // so even 100+ `u64::MAX` outliers cannot starve normal blocks.
+      ((u128::from(cap).saturating_mul(max_peels.max(1) as u128))
+        / total_outliers as u128)
+        .clamp(1, u128::from(cap)) as u64
+    };
+    for v in natural_outliers {
+      pinned[v as usize] = true;
+    }
+
+    let mut bw = vec![0u64; n];
+    for &v in vertices {
+      let vu = v as usize;
+      bw[vu] = if pinned[vu] {
+        outlier_bw
+      } else {
+        self.vweight[vu].min(cap)
+      };
+    }
+    (cap, bw)
+  }
+
   /// Like [`Self::partition`], but also returns the **DAG-ordered bisection
   /// tree** — the binary tree of downward-closed min-cut splits whose leaves
   /// are the shard ids in left-to-right topological order (`0..num_shards`).
@@ -1576,14 +1808,12 @@ impl Hypergraph {
     if num_shards <= 1 || n == 0 {
       return (vec![0u32; n], AggNode::Leaf(0)); // everything in shard 0
     }
-    let total_hb: u128 = self.vweight.iter().map(|&w| u128::from(w)).sum();
-    let cap =
-      (total_hb / num_shards as u128).max(1).min(u128::from(u64::MAX)) as u64;
     let vertices: Vec<u32> = (0..n as u32).collect();
+    let (cap, bw) = self.compute_waterfill_weights(&vertices, num_shards);
     let shard_of: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(0)).collect();
     let prog = PartitionProgress::new(num_shards);
     let tree = rec_dag_bisect(
-      self, &vertices, num_shards, 0, cap, epsilon, &shard_of, &prog,
+      self, &vertices, num_shards, 0, cap, &bw, epsilon, &shard_of, &prog,
     );
     prog.done();
     let assignment = shard_of.into_iter().map(AtomicU32::into_inner).collect();
@@ -1595,10 +1825,8 @@ impl Hypergraph {
   /// complement suffix, both emitted in topological order so `bisect_leaves`
   /// preserves the F52 unidirectional discharge invariant.
   fn bisect_subset(&self, vertices: &[u32], epsilon: f64) -> [Vec<u32>; 2] {
-    let total_w: u128 =
-      vertices.iter().map(|&v| u128::from(self.vweight[v as usize])).sum();
-    let cap = (total_w / 2).clamp(1, u128::from(u64::MAX)) as u64;
-    dag_bisect_vertices(self, vertices, 1, 1, cap, epsilon)
+    let (cap, bw) = self.compute_waterfill_weights(vertices, 2);
+    dag_bisect_vertices(self, vertices, 1, 1, cap, &bw, epsilon)
   }
 
   /// Undirected multilevel FM bisection fallback used ONLY when a synthetic
@@ -2022,7 +2250,7 @@ struct InducedDag {
 }
 
 impl InducedDag {
-  fn build(h: &Hypergraph, vertices: &[u32], cap: u64) -> InducedDag {
+  fn build(h: &Hypergraph, vertices: &[u32], vertex_bw: &[u64]) -> InducedDag {
     let m = vertices.len();
     let n_global = h.num_vertices();
 
@@ -2077,7 +2305,7 @@ impl InducedDag {
     for (local_i, &g) in vertices.iter().enumerate() {
       let sid = scc_of[local_i] as usize;
       members[sid].push(g);
-      raw_bw[sid] = raw_bw[sid].saturating_add(h.vweight[g as usize].min(cap));
+      raw_bw[sid] = raw_bw[sid].saturating_add(vertex_bw[g as usize]);
       bytes[sid] =
         bytes[sid].saturating_add(u64::from(h.serialized_size[g as usize]));
     }
@@ -2463,13 +2691,14 @@ fn dag_bisect_vertices(
   k_left: usize,
   k_right: usize,
   cap: u64,
+  vertex_bw: &[u64],
   epsilon: f64,
 ) -> [Vec<u32>; 2] {
   let m = vertices.len();
   if m <= 1 {
     return [vertices.to_vec(), Vec::new()];
   }
-  let dag = InducedDag::build(h, vertices, cap);
+  let dag = InducedDag::build(h, vertices, vertex_bw);
   if dag.num_sccs <= 1 {
     // Synthetic cyclic graph condensed to one SCC: fall back to undirected FM
     // bisection so every split of >= 2 vertices still progresses.
@@ -2544,6 +2773,7 @@ fn rec_dag_bisect(
   k: usize,
   base: u32,
   cap: u64,
+  vertex_bw: &[u64],
   epsilon: f64,
   shard_of: &[AtomicU32],
   prog: &PartitionProgress,
@@ -2564,6 +2794,7 @@ fn rec_dag_bisect(
     target_k_left,
     target_k_right,
     cap,
+    vertex_bw,
     epsilon,
   );
   let nl = left.len();
@@ -2576,8 +2807,15 @@ fn rec_dag_bisect(
     return AggNode::Leaf(base);
   }
 
-  let wl: u128 = left.iter().map(|&g| u128::from(h.vweight[g as usize])).sum();
-  let wr: u128 = right.iter().map(|&g| u128::from(h.vweight[g as usize])).sum();
+  // Use the SAME water-filled, capped balance weights (`vertex_bw`) that
+  // `dag_bisect_vertices` balanced against, never raw uncapped `h.vweight`
+  // (where a single outlier could otherwise starve an entire subtree to 1 shard).
+  let raw_wl: u128 =
+    left.iter().map(|&g| u128::from(vertex_bw[g as usize])).sum();
+  let raw_wr: u128 =
+    right.iter().map(|&g| u128::from(vertex_bw[g as usize])).sum();
+  let (wl, wr) =
+    if raw_wl + raw_wr == 0 { (nl as u128, nr as u128) } else { (raw_wl, raw_wr) };
   let wsum = (wl + wr).max(1);
   let ideal = ((k as u128 * wl + wsum / 2) / wsum) as usize;
   let lo = 1.max(k.saturating_sub(nr));
@@ -2587,7 +2825,11 @@ fn rec_dag_bisect(
 
   let (ln, rn) = if nl + nr >= PARALLEL_THRESHOLD {
     rayon::join(
-      || rec_dag_bisect(h, &left, k_left, base, cap, epsilon, shard_of, prog),
+      || {
+        rec_dag_bisect(
+          h, &left, k_left, base, cap, vertex_bw, epsilon, shard_of, prog,
+        )
+      },
       || {
         rec_dag_bisect(
           h,
@@ -2595,6 +2837,7 @@ fn rec_dag_bisect(
           k - k_left,
           rbase,
           cap,
+          vertex_bw,
           epsilon,
           shard_of,
           prog,
@@ -2603,13 +2846,16 @@ fn rec_dag_bisect(
     )
   } else {
     (
-      rec_dag_bisect(h, &left, k_left, base, cap, epsilon, shard_of, prog),
+      rec_dag_bisect(
+        h, &left, k_left, base, cap, vertex_bw, epsilon, shard_of, prog,
+      ),
       rec_dag_bisect(
         h,
         &right,
         k - k_left,
         rbase,
         cap,
+        vertex_bw,
         epsilon,
         shard_of,
         prog,
@@ -3992,24 +4238,21 @@ pub const RECORD_BYTES_PER_FRONTIER_BYTE: f64 =
   RECORD_BYTES_PER_OWNED_BYTE / 3.0;
 
 /// Records relative to the ones [`predicted_record_bytes`] was fitted on,
-/// whose executions stored query rows as 64-bit field elements, query counts
-/// and heights as `u64`s, ROM cells with 40 bytes of bookkeeping beside their
-/// words, and storage that grew by doubling. Calibrated for compiled `IxVM-C`
-/// (31 certified bindings, stream-elim + PGO balanced grouping): 3-shard
-/// `Init+Std` claims measured `68.5 GiB` total (`20.7–24.1 GiB`/claim, within
-/// `1.015x` of `IxVM-A`'s `67.5 GiB`, `actual/predicted = 0.23–0.28` at `1.00`);
-/// `0.36` matches `IxVM-A` with comfortable headroom while seeding 3 shards
-/// under `--max-ram 180` and dispatching all 3 leaves concurrently.
-pub const RECORD_STORAGE_FACTOR: f64 = 0.36;
+/// calibrated for 64-byte `B2M16` compiled `IxVM-C` (`actual / unscaled_pred`
+/// measured at `2.4–4.1×`, median `~2.8–3.0×` across `Init-32` (`22–38 GiB`
+/// for `~3.7 MB` owned + `1.5 MB` frontier) and `Init-64` (`11–14 GiB` for
+/// `~1.9 MB` owned)). Previously `0.36` (fitted for 32-byte BLAKE3) underpredicted
+/// 64-byte `B2M16` `IxVM-C` by `7.8–10.2×`, triggering opening-wave RSS bursts.
+pub const RECORD_STORAGE_FACTOR: f64 = 2.80;
 
 /// Execution-record storage factor for the isolated independent-TCB
-/// Aiur-authored `IxVM-A` backend (`--ixvm-a`), whose compact execution
-/// records keep `InitStd` at 2–3 balanced shards under `--max-ram 180`.
-pub const IXVM_A_RECORD_STORAGE_FACTOR: f64 = 0.36;
+/// Aiur-authored `IxVM-A` backend (`--ixvm-a`) under 64-byte `B2M16`
+/// (`~1.7×` over legacy 32-byte BLAKE3 `0.36`).
+pub const IXVM_A_RECORD_STORAGE_FACTOR: f64 = 0.65;
 
 /// Select the execution-record storage factor for the requested IxVM backend:
-/// [`IXVM_A_RECORD_STORAGE_FACTOR`] (`0.36`) for `--ixvm-a`, or
-/// [`RECORD_STORAGE_FACTOR`] (`0.36`) for default compiled `IxVM-C`.
+/// [`IXVM_A_RECORD_STORAGE_FACTOR`] (`0.65`) for `--ixvm-a`, or
+/// [`RECORD_STORAGE_FACTOR`] (`2.80`) for default compiled `IxVM-C`.
 #[must_use]
 pub const fn record_storage_factor(ixvm_a: bool) -> f64 {
   if ixvm_a { IXVM_A_RECORD_STORAGE_FACTOR } else { RECORD_STORAGE_FACTOR }
@@ -4190,10 +4433,14 @@ pub fn rebalance_static(
 
   let mut owned = vec![0.0f64; num_shards];
   let mut members: Vec<Vec<u32>> = vec![Vec::new(); num_shards];
+  let mut claimable = vec![0usize; num_shards];
   let mut pos_in_shard = vec![0usize; n];
   for b in 0..n {
     let k = shard_of[b] as usize;
     owned[k] += static_owned_weight(size(b as u32));
+    if !profile.is_outside_logic(b as u32) {
+      claimable[k] += 1;
+    }
     pos_in_shard[b] = members[k].len();
     members[k].push(b as u32);
   }
@@ -4247,6 +4494,13 @@ pub fn rebalance_static(
       if src == dst || members[src].len() <= 1 {
         return None;
       }
+      // Preserve isolated mega-declaration singletons: never bundle neighbors
+      // into a dedicated mega-decl shard.
+      if members[dst].len() == 1
+        && profile.is_mega_isolated(members[dst][0], DEFAULT_TARGET_TRACE_CELLS)
+      {
+        return None;
+      }
       let pair_gap = costs[src] - costs[dst];
       if pair_gap <= 0.0 {
         return None;
@@ -4255,6 +4509,11 @@ pub fn rebalance_static(
       let src_u32 = src as u32;
       let mut best: Option<(u32, f64, f64)> = None;
       for &b in &members[src] {
+        // Never move the last claimable block out of `src` (would create an
+        // unsafe/inert-only shard rejected by `prepare_run`).
+        if !profile.is_outside_logic(b) && claimable[src] <= 1 {
+          continue;
+        }
         let w = static_owned_weight(size(b));
         if w > pair_gap {
           continue; // moving it would overshoot the pair gap
@@ -4378,6 +4637,10 @@ pub fn rebalance_static(
     let wb = static_owned_weight(size(b));
     owned[src] -= wb;
     owned[dst] += wb;
+    if !profile.is_outside_logic(b) {
+      claimable[src] = claimable[src].saturating_sub(1);
+      claimable[dst] += 1;
+    }
     for &p in profile.producers(b) {
       if shard_of[p as usize] != src as u32
         && let Some(e) = fcnt[src].get_mut(&p)
@@ -4463,16 +4726,22 @@ pub fn shard_static(
   let h = Hypergraph::from_profile(profile);
   let t_graph = t0.elapsed();
   let t1 = Instant::now();
-  let (mut shard_of, tree) = h.partition_with_tree(num_shards, balance);
+  let (mut shard_of, mut tree) = h.partition_with_tree(num_shards, balance);
   let t_part = t1.elapsed();
   let t2 = Instant::now();
-  let moves = rebalance_static(profile, &mut shard_of, num_shards);
+  let moves = if profile.has_empirical_ops() {
+    0
+  } else {
+    rebalance_static(profile, &mut shard_of, num_shards)
+  };
+  let final_shards =
+    merge_outside_logic_only_shards(profile, &mut shard_of, &mut tree, num_shards);
   eprintln!(
     "[shard_static] hypergraph {t_graph:.1?}, partition {t_part:.1?}, rebalance {:.1?} ({moves} moves)",
     t2.elapsed()
   );
   let mut manifest =
-    ShardManifest::build(profile, &shard_of, num_shards).with_tree(tree);
+    ShardManifest::build(profile, &shard_of, final_shards).with_tree(tree);
   seal_and_write(&mut manifest, out_path)?;
   let costs = static_predicted_costs(profile, &shard_of, num_shards);
   let (mut lo, mut hi, mut sum) = (f64::INFINITY, 0.0f64, 0.0f64);
@@ -4836,6 +5105,140 @@ pub struct PartitionMetrics {
   pub static_cost_spread: f64,
 }
 
+/// Monotone F52-preserving post-pass ensuring ZERO shards own exclusively
+/// outside-logic (unsafe/partial/inert) blocks whenever `profile` contains at
+/// least one claimable block. Merges any outside-logic-only shard into its
+/// lighter adjacent claimable neighbor in left-to-right `tree` leaf order
+/// (a monotone bucket collapse, mathematically guaranteed to introduce `0` F52
+/// backward edges), contracts `tree`, and densely renumbers surviving shards.
+fn merge_outside_logic_only_shards(
+  profile: &BlockProfile,
+  shard_of: &mut [u32],
+  tree: &mut AggNode,
+  num_shards: usize,
+) -> usize {
+  let n = profile.num_blocks();
+  if num_shards <= 1 || n == 0 {
+    return num_shards;
+  }
+  let mut total_blocks = vec![0usize; num_shards];
+  let mut claimable = vec![0usize; num_shards];
+  let mut own_bytes = vec![0u64; num_shards];
+  for b in 0..n {
+    let s = shard_of[b] as usize;
+    if s < num_shards {
+      total_blocks[s] += 1;
+      own_bytes[s] =
+        own_bytes[s].saturating_add(u64::from(profile.block(b as u32).serialized_size));
+      if !profile.is_outside_logic(b as u32) {
+        claimable[s] += 1;
+      }
+    }
+  }
+  let has_any_claimable = claimable.iter().any(|&c| c > 0);
+  let has_unsafe_only =
+    (0..num_shards).any(|s| total_blocks[s] > 0 && claimable[s] == 0);
+  if !has_any_claimable || !has_unsafe_only {
+    return num_shards;
+  }
+
+  let mut leaves = Vec::with_capacity(num_shards);
+  tree.collect_leaves(&mut leaves);
+  if leaves.len() != num_shards {
+    leaves = (0..num_shards as u32).collect();
+  }
+  let mut merge_into: Vec<u32> = (0..num_shards as u32).collect();
+  for (pos, &sid) in leaves.iter().enumerate() {
+    let s = sid as usize;
+    if total_blocks[s] == 0 || claimable[s] > 0 {
+      continue;
+    }
+    let left = (0..pos).rev().find_map(|p| {
+      let id = leaves[p] as usize;
+      (claimable[id] > 0).then_some(leaves[p])
+    });
+    let right = ((pos + 1)..leaves.len()).find_map(|p| {
+      let id = leaves[p] as usize;
+      (claimable[id] > 0).then_some(leaves[p])
+    });
+    let target = match (left, right) {
+      (Some(l), Some(r)) => {
+        if own_bytes[l as usize] <= own_bytes[r as usize] { l } else { r }
+      },
+      (Some(l), None) => l,
+      (None, Some(r)) => r,
+      (None, None) => sid,
+    };
+    merge_into[s] = target;
+    if target != sid {
+      own_bytes[target as usize] =
+        own_bytes[target as usize].saturating_add(own_bytes[s]);
+    }
+  }
+
+  // Build dense renumbering over surviving (claimable or empty-if-kept) leaves.
+  let mut new_id_of = vec![None::<u32>; num_shards];
+  let mut next_id = 0u32;
+  for &sid in &leaves {
+    let s = sid as usize;
+    if merge_into[s] == sid && total_blocks[s] > 0 {
+      new_id_of[s] = Some(next_id);
+      next_id += 1;
+    }
+  }
+  if next_id == 0 {
+    return num_shards;
+  }
+  for s in shard_of.iter_mut() {
+    let mapped = merge_into[*s as usize] as usize;
+    *s = new_id_of[mapped].expect("merge target is retained");
+  }
+  if let Some(contracted) =
+    tree.filter_map_leaves(&|id| new_id_of.get(id as usize).copied().flatten())
+  {
+    *tree = contracted;
+  }
+  next_id as usize
+}
+
+/// Partition `profile` according to `config`, optionally overlaying empirical
+/// `.ixprof` v2 telemetry, sealing assumption roots, guaranteeing zero
+/// outside-logic-only shards, and applying [`ShardPlanConfig::order`].
+#[must_use]
+pub fn build_manifest_with_ixprof(
+  profile: &BlockProfile,
+  empirical_ixprof: Option<&BlockProfile>,
+  config: &ShardPlanConfig,
+) -> (ShardManifest, usize) {
+  let overlaid;
+  let active = if let Some(emp) = empirical_ixprof {
+    let mut p = profile.clone();
+    p.overlay_ixprof(emp);
+    overlaid = p;
+    &overlaid
+  } else {
+    profile
+  };
+  let num_shards = config.resolve_num_shards(active);
+  let h = Hypergraph::from_profile(active);
+  let (mut shard_of, mut tree) =
+    h.partition_with_tree(num_shards, config.balance);
+  let moves = if config.rebalance && !active.has_empirical_ops() {
+    rebalance_static(active, &mut shard_of, num_shards)
+  } else {
+    0
+  };
+  let final_shards =
+    merge_outside_logic_only_shards(active, &mut shard_of, &mut tree, num_shards);
+  let mut manifest =
+    ShardManifest::build(active, &shard_of, final_shards).with_tree(tree);
+  seal_assumption_roots(&mut manifest);
+  if config.order == ShardOrder::SmallestFirst {
+    manifest.order_smallest_first();
+  }
+  (manifest, moves)
+}
+
 /// Partition `profile` according to `config`, sealing assumption roots and
 /// applying [`ShardPlanConfig::order`]. Returns the sealed [`ShardManifest`]
 /// and the number of [`rebalance_static`] moves performed.
@@ -4844,21 +5247,7 @@ pub fn build_static_manifest(
   profile: &BlockProfile,
   config: &ShardPlanConfig,
 ) -> (ShardManifest, usize) {
-  let num_shards = config.resolve_num_shards(profile);
-  let h = Hypergraph::from_profile(profile);
-  let (mut shard_of, tree) = h.partition_with_tree(num_shards, config.balance);
-  let moves = if config.rebalance {
-    rebalance_static(profile, &mut shard_of, num_shards)
-  } else {
-    0
-  };
-  let mut manifest =
-    ShardManifest::build(profile, &shard_of, num_shards).with_tree(tree);
-  seal_assumption_roots(&mut manifest);
-  if config.order == ShardOrder::SmallestFirst {
-    manifest.order_smallest_first();
-  }
-  (manifest, moves)
+  build_manifest_with_ixprof(profile, None, config)
 }
 
 /// Configurable version of [`shard_static`]: resolves the shard count from
@@ -6359,7 +6748,7 @@ mod tests {
     let predicted = predicted_record_bytes(per_shard, 0);
     assert!(predicted.abs_diff(reference_share) < 1 << 20);
     let mut b = ProfileBuilder::new();
-    let blocks = 312u32;
+    let blocks = 1024u32;
     let size = (GPU_SEED_REFERENCE_BYTES / f64::from(blocks)) as u32;
     for i in 0..blocks {
       b.block(addr_u32(i), 1, size, 1, ops(1));
@@ -7210,12 +7599,10 @@ mod tests {
       (record_storage_factor(true) - IXVM_A_RECORD_STORAGE_FACTOR).abs()
         < 1e-12
     );
-    assert!((RECORD_STORAGE_FACTOR - 0.36).abs() < 1e-12);
-    assert!((IXVM_A_RECORD_STORAGE_FACTOR - 0.36).abs() < 1e-12);
+    assert!((RECORD_STORAGE_FACTOR - 2.80).abs() < 1e-12);
+    assert!((IXVM_A_RECORD_STORAGE_FACTOR - 0.65).abs() < 1e-12);
+    assert!(RECORD_STORAGE_FACTOR > IXVM_A_RECORD_STORAGE_FACTOR);
 
-    // On an env sized like Init+Std under --max-ram 180 (1 GPU, ~31.1 GiB
-    // record share), both compiled IxVM-C (0.36) and IxVM-A (0.36) stay in the
-    // 2-3 shard range, while a larger factor (0.50) scales up to 4-5 shards.
     let gib = 1usize << 30;
     let workspace = 26_088_568_116usize;
     let RecordShare { share, .. } = record_share(180 * gib, workspace, 1);
@@ -7241,19 +7628,12 @@ mod tests {
     );
     let a_shards =
       gpu_seed_shards_with_factor(&profile, share, record_storage_factor(true));
-    let higher_shards = gpu_seed_shards_with_factor(&profile, share, 0.50);
     assert!(
-      (2..=3).contains(&c_shards),
-      "expected 2..=3 for IxVM-C, got {c_shards}"
+      c_shards > a_shards,
+      "64B B2M16 IxVM-C ({c_shards}) should seed finer than compact IxVM-A ({a_shards})"
     );
-    assert!(
-      (2..=3).contains(&a_shards),
-      "expected 2..=3 for IxVM-A, got {a_shards}"
-    );
-    assert!(
-      (4..=5).contains(&higher_shards),
-      "expected 4..=5 at storage_factor 0.50, got {higher_shards}"
-    );
+    assert!((24..=27).contains(&c_shards), "got {c_shards}");
+    assert!((5..=7).contains(&a_shards), "got {a_shards}");
 
     let cfg_c =
       ShardPlanConfig::with_max_record_bytes(share as u64).with_ixvm_a(false);
@@ -7421,13 +7801,167 @@ mod tests {
     let deep_id = idx_of(&deep_decl);
     let big_sig = profile.cost_signals(big_id);
     let deep_sig = profile.cost_signals(deep_id);
+    // 2048-bit Nat literal with reduction head is a genuine mega-declaration.
     assert!(big_sig.max_nat_limbs >= 32);
     assert!(big_sig.has_reduce);
     assert!(profile.is_mega_isolated(big_id, DEFAULT_TARGET_TRACE_CELLS));
-    assert!(deep_sig.log2_tree_size >= 28);
-    assert!(deep_sig.est_trace_log2 >= 28);
-    assert!(profile.is_mega_isolated(deep_id, DEFAULT_TARGET_TRACE_CELLS));
     assert!(profile.block(big_id).nat_arith >= 32 * 32);
-    assert!(profile.block(deep_id).whnf >= 1 << 28);
+    // A tiny 31-node DAG with unshared log2_tree_size >= 30 MUST NOT trigger
+    // mega-decl isolation or forge `whnf >= 1 << 28` / `u64::MAX` weights!
+    assert!(deep_sig.log2_tree_size >= 28);
+    assert!(deep_sig.dag_nodes < MEGA_DECL_MIN_DAG_NODES);
+    assert!(!profile.is_mega_isolated(deep_id, DEFAULT_TARGET_TRACE_CELLS));
+    assert_eq!(profile.block(deep_id).whnf, 0);
+    // Explicit DAG-gated check: only when dag_nodes >= MEGA_DECL_MIN_DAG_NODES
+    // does log2_tree_size >= 28 trigger isolation.
+    let huge_dag_sig = BlockCostSignals {
+      dag_nodes: MEGA_DECL_MIN_DAG_NODES,
+      max_nat_limbs: 0,
+      log2_tree_size: 30,
+      est_trace_log2: 26,
+      has_reduce: false,
+    };
+    assert!(is_mega_decl_isolated(
+      huge_dag_sig,
+      estimated_trace_cells(huge_dag_sig),
+      DEFAULT_TARGET_TRACE_CELLS,
+    ));
+  }
+
+  #[test]
+  fn waterfill_prevents_u64_max_outliers_from_collapsing_shards() {
+    // Adversarial reproduction of the Mathlib-512 / InitStd-96 bug:
+    // 640 normal blocks + 120 extreme outlier blocks (`whnf = u64::MAX` ->
+    // `vweight = u64::MAX`) partitioned into 32 shards. Water-filling +
+    // clamped weights in `rec_dag_bisect` MUST keep shard sizes balanced
+    // (never collapsing normal blocks into 1-3 monster shards) and preserve
+    // 0 F52 backward edges.
+    let mut b = ProfileBuilder::new();
+    let total_blocks = 760u32;
+    for i in 0..total_blocks {
+      let is_outlier = i % 6 == 0 && i < 720;
+      let o = if is_outlier {
+        OpCounts {
+          subst_nodes: 2_000,
+          whnf_calls: u64::MAX / 2,
+          ..OpCounts::default()
+        }
+      } else {
+        ops(2_000)
+      };
+      b.block(addr_u32(i), 2_000, 2_000, 1, o);
+      if i > 0 {
+        b.delta_edge(addr_u32(i), addr_u32(i - 1));
+      }
+    }
+    let profile = b.finish();
+    let h = Hypergraph::from_profile(&profile);
+    let (shard_of, tree) = h.partition_with_tree(32, 0.05);
+    let manifest = ShardManifest::build(&profile, &shard_of, 32).with_tree(tree);
+    assert_eq!(count_f52_backward_edges(&profile, &manifest), 0);
+    let mut sizes: Vec<u64> =
+      manifest.shards.iter().map(|s| s.own_size).collect();
+    sizes.sort_unstable();
+    let p50 = sizes[sizes.len() / 2].max(1);
+    let max = *sizes.last().unwrap();
+    let ratio = max as f64 / p50 as f64;
+    assert!(
+      ratio < 2.5,
+      "outlier weights collapsed shards: min={} p50={p50} max={max} ratio={ratio:.2}x",
+      sizes[0]
+    );
+  }
+
+  #[test]
+  fn merge_outside_logic_only_shards_guarantees_zero_unsafe_shards_and_f52() {
+    use crate::constant::{Axiom, Constant};
+    use crate::expr::Expr;
+    use std::sync::Arc;
+
+    let env = IxonEnv::new();
+    // 16 safe blocks + 16 unsafe blocks in a DAG chain.
+    let mut prev: Option<Address> = None;
+    for i in 0..32u32 {
+      let a = Address::hash(&format!("unsafe-shard-test-{i}").into_bytes());
+      let is_unsafe = i >= 16;
+      let refs = prev.iter().cloned().collect();
+      let typ = if prev.is_some() {
+        Arc::new(Expr::App(Arc::new(Expr::Ref(0, vec![])), Arc::new(Expr::Sort(0))))
+      } else {
+        Arc::new(Expr::Sort(0))
+      };
+      env.store_const(
+        a.clone(),
+        Constant::with_tables(
+          IxonCI::Axio(Axiom { is_unsafe, lvls: 0, typ }),
+          vec![],
+          refs,
+          vec![],
+        ),
+      );
+      prev = Some(a);
+    }
+    let profile = static_block_profile(&env);
+    let cfg = ShardPlanConfig::with_target_shards(8)
+      .with_rebalance(true)
+      .with_order(ShardOrder::SmallestFirst);
+    let (manifest, _) = build_static_manifest(&profile, &cfg);
+    assert!(manifest.tree.is_some());
+    assert_eq!(count_f52_backward_edges(&profile, &manifest), 0);
+    let id_of: FxHashMap<&Address, u32> = profile
+      .blocks()
+      .iter()
+      .enumerate()
+      .map(|(i, b)| (&b.addr, i as u32))
+      .collect();
+    for sh in &manifest.shards {
+      assert!(!sh.blocks.is_empty());
+      let safe_count = sh
+        .blocks
+        .iter()
+        .filter(|a| !profile.is_outside_logic(id_of[*a]))
+        .count();
+      assert!(
+        safe_count > 0,
+        "shard {} had 0 claimable blocks ({} total)",
+        sh.id,
+        sh.blocks.len()
+      );
+    }
+  }
+
+  #[test]
+  fn ixprof_v2_overlay_drives_balanced_dag_sharding() {
+    let base = layered_modules_profile(64, 4);
+    // Build an empirical `.ixprof` v2 where the second half of blocks are 4x
+    // heavier in real WHNF steps, round-trip through `.ixprof` v2 bytes, and
+    // verify `build_manifest_with_ixprof` balances empirical work cleanly.
+    let mut emp_b = ProfileBuilder::new();
+    for i in 0..base.num_blocks() as u32 {
+      let b = base.block(i);
+      let whnf = if i >= 32 { 400 } else { 100 };
+      emp_b.block(
+        b.addr.clone(),
+        whnf * 10,
+        b.serialized_size,
+        b.const_count,
+        OpCounts { subst_nodes: 50, whnf_calls: whnf, ..OpCounts::default() },
+      );
+    }
+    let emp_bytes = emp_b.finish().to_bytes();
+    let overlaid = base.with_ixprof_bytes(&emp_bytes).unwrap();
+    assert!(overlaid.has_empirical_ops());
+    assert_eq!(overlaid.num_edges(), base.num_edges());
+    let emp = BlockProfile::from_bytes(&emp_bytes).unwrap();
+    let cfg = ShardPlanConfig::with_target_shards(4)
+      .with_rebalance(true)
+      .with_order(ShardOrder::Bisection);
+    let (manifest, moves) =
+      build_manifest_with_ixprof(&base, Some(&emp), &cfg);
+    assert_eq!(moves, 0, "empirical profile skips byte-only static rebalance");
+    assert_eq!(manifest.shards.len(), 4);
+    assert_eq!(count_f52_backward_edges(&base, &manifest), 0);
+    // Heavier second half (32..64) should receive more shards / fewer blocks per shard.
+    assert!(manifest.shards[0].blocks.len() > manifest.shards[3].blocks.len());
   }
 }
