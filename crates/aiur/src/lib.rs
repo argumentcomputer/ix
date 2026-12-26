@@ -23,6 +23,7 @@ pub mod memory;
 pub mod native;
 mod prefetch;
 pub mod query;
+pub mod ram;
 pub mod refs;
 pub mod shared;
 mod table;

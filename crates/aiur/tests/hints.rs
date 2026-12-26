@@ -12,6 +12,8 @@ fn function(name: &str, registers: usize, code: Vec<Op>) -> Function {
     result: Type::Field,
     registers,
     code,
+    is_mutable: false,
+    no_memoize: false,
   }
 }
 

@@ -2500,6 +2500,261 @@ impl<B: FieldBackend> PartialEq for QueryMap<B> {
 }
 impl<B: FieldBackend> Eq for QueryMap<B> {}
 
+/// Per-call metadata for one invocation of a mutable function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MutableCallMeta {
+  t_in: u64,
+  t_out: u64,
+  ram_event_start: usize,
+  ram_event_end: usize,
+  direct_ram_start: usize,
+  direct_ram_end: usize,
+  subcalls_start: usize,
+  subcalls_end: usize,
+}
+
+/// Zero-copy view of one recorded mutable function invocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MutableCallRecordRef<'a, F = u64> {
+  pub t_in: u64,
+  pub args: &'a [F],
+  pub t_out: u64,
+  pub output: &'a [F],
+  /// Dynamic span `[ram_event_start, ram_event_end)` in [`crate::ram::RamAccessLog`]
+  /// covering this call and all its descendants.
+  pub ram_event_start: usize,
+  pub ram_event_end: usize,
+  /// Exact indices in [`crate::ram::RamAccessLog`] of direct `Alloc`/`Read`/`Write`
+  /// operations executed directly by this frame, in chronological order.
+  pub direct_ram_events: &'a [usize],
+  /// Direct mutable subcalls `(callee_fn_id, child_record_idx)` executed by
+  /// this frame, in chronological order.
+  pub mutable_subcalls: &'a [(usize, usize)],
+}
+
+/// Owned snapshot of one recorded mutable function invocation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MutableCallRecord<F = u64> {
+  pub t_in: u64,
+  pub args: Vec<F>,
+  pub t_out: u64,
+  pub output: Vec<F>,
+  pub ram_event_start: usize,
+  pub ram_event_end: usize,
+  pub direct_ram_events: Vec<usize>,
+  pub mutable_subcalls: Vec<(usize, usize)>,
+}
+
+impl<F: Copy> MutableCallRecordRef<'_, F> {
+  pub fn to_owned_record(self) -> MutableCallRecord<F> {
+    MutableCallRecord {
+      t_in: self.t_in,
+      args: self.args.to_vec(),
+      t_out: self.t_out,
+      output: self.output.to_vec(),
+      ram_event_start: self.ram_event_start,
+      ram_event_end: self.ram_event_end,
+      direct_ram_events: self.direct_ram_events.to_vec(),
+      mutable_subcalls: self.mutable_subcalls.to_vec(),
+    }
+  }
+}
+
+/// Append-only call record table for a single push-log function (either a
+/// mutable function or a pure function with `no_memoize: true`).
+///
+/// Unlike [`QueryTable`], this stores **no** `RowIndex`, **no** hash table,
+/// **no** probing, and **no** multiplicity column: every call gets its own
+/// distinct row with fixed multiplicity `active = 1`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutableCallTable<F = u64> {
+  input_width: usize,
+  output_width: usize,
+  records: Vec<MutableCallMeta>,
+  args: Vec<F>,
+  outputs: Vec<F>,
+  direct_ram_events: Vec<usize>,
+  mutable_subcalls: Vec<(usize, usize)>,
+}
+
+impl<F: Copy> MutableCallTable<F> {
+  pub fn new(input_width: usize, output_width: usize) -> Self {
+    Self {
+      input_width,
+      output_width,
+      records: Vec::new(),
+      args: Vec::new(),
+      outputs: Vec::new(),
+      direct_ram_events: Vec::new(),
+      mutable_subcalls: Vec::new(),
+    }
+  }
+
+  #[inline]
+  pub fn input_width(&self) -> usize {
+    self.input_width
+  }
+
+  #[inline]
+  pub fn output_width(&self) -> usize {
+    self.output_width
+  }
+
+  #[inline]
+  pub fn len(&self) -> usize {
+    self.records.len()
+  }
+
+  #[inline]
+  pub fn is_empty(&self) -> bool {
+    self.records.is_empty()
+  }
+
+  /// Reserve the next append-only record slot on entry to a mutable call.
+  #[inline]
+  pub fn start(
+    &mut self,
+    t_in: u64,
+    args: &[F],
+    zero: F,
+    ram_event_start: usize,
+  ) -> usize {
+    debug_assert_eq!(args.len(), self.input_width);
+    let idx = self.records.len();
+    self.args.extend_from_slice(args);
+    self.outputs.resize(self.outputs.len() + self.output_width, zero);
+    self.records.push(MutableCallMeta {
+      t_in,
+      t_out: t_in,
+      ram_event_start,
+      ram_event_end: ram_event_start,
+      direct_ram_start: 0,
+      direct_ram_end: 0,
+      subcalls_start: 0,
+      subcalls_end: 0,
+    });
+    idx
+  }
+
+  /// Complete a started mutable call record on return.
+  #[inline]
+  pub fn finish(
+    &mut self,
+    idx: usize,
+    t_out: u64,
+    output: &[F],
+    ram_event_end: usize,
+    direct_ram: &[usize],
+    subcalls: &[(usize, usize)],
+  ) {
+    debug_assert_eq!(output.len(), self.output_width);
+    let out_start = idx * self.output_width;
+    self.outputs[out_start..out_start + self.output_width]
+      .copy_from_slice(output);
+    let direct_ram_start = self.direct_ram_events.len();
+    self.direct_ram_events.extend_from_slice(direct_ram);
+    let direct_ram_end = self.direct_ram_events.len();
+    let subcalls_start = self.mutable_subcalls.len();
+    self.mutable_subcalls.extend_from_slice(subcalls);
+    let subcalls_end = self.mutable_subcalls.len();
+    let meta = &mut self.records[idx];
+    meta.t_out = t_out;
+    meta.ram_event_end = ram_event_end;
+    meta.direct_ram_start = direct_ram_start;
+    meta.direct_ram_end = direct_ram_end;
+    meta.subcalls_start = subcalls_start;
+    meta.subcalls_end = subcalls_end;
+  }
+
+  /// Borrow record `idx`.
+  #[inline]
+  pub fn get(&self, idx: usize) -> Option<MutableCallRecordRef<'_, F>> {
+    let meta = *self.records.get(idx)?;
+    let arg_start = idx * self.input_width;
+    let out_start = idx * self.output_width;
+    Some(MutableCallRecordRef {
+      t_in: meta.t_in,
+      args: &self.args[arg_start..arg_start + self.input_width],
+      t_out: meta.t_out,
+      output: &self.outputs[out_start..out_start + self.output_width],
+      ram_event_start: meta.ram_event_start,
+      ram_event_end: meta.ram_event_end,
+      direct_ram_events: &self.direct_ram_events
+        [meta.direct_ram_start..meta.direct_ram_end],
+      mutable_subcalls: &self.mutable_subcalls
+        [meta.subcalls_start..meta.subcalls_end],
+    })
+  }
+
+  /// Iterate over all recorded calls of this mutable function in entry order.
+  pub fn iter(&self) -> impl ExactSizeIterator<Item = MutableCallRecordRef<'_, F>> {
+    (0..self.len()).map(|i| self.get(i).unwrap())
+  }
+}
+
+/// Per-function collection of append-only [`MutableCallTable`]s.
+///
+/// Memoized pure functions (`!is_mutable && !no_memoize`) leave their
+/// corresponding table empty (they continue using memoized [`QueryMap`]).
+/// Both mutable functions (`is_mutable: true`) and pure `no_memoize: true`
+/// functions bump-push their calls here with zero hashing or probing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutableQueryLog<F = u64> {
+  tables: Vec<MutableCallTable<F>>,
+}
+
+impl<F> Default for MutableQueryLog<F> {
+  fn default() -> Self {
+    Self { tables: Vec::new() }
+  }
+}
+
+impl<F: Copy> MutableQueryLog<F> {
+  pub fn new() -> Self {
+    Self::default()
+  }
+
+  pub fn from_widths(widths: impl IntoIterator<Item = (usize, usize)>) -> Self {
+    Self {
+      tables: widths
+        .into_iter()
+        .map(|(in_w, out_w)| MutableCallTable::new(in_w, out_w))
+        .collect(),
+    }
+  }
+
+  #[inline]
+  pub fn function_count(&self) -> usize {
+    self.tables.len()
+  }
+
+  #[inline]
+  pub fn table(&self, function: usize) -> Option<&MutableCallTable<F>> {
+    self.tables.get(function)
+  }
+
+  #[inline]
+  pub fn table_mut(
+    &mut self,
+    function: usize,
+  ) -> Option<&mut MutableCallTable<F>> {
+    self.tables.get_mut(function)
+  }
+
+  pub fn tables(&self) -> &[MutableCallTable<F>] {
+    &self.tables
+  }
+
+  /// Total number of recorded mutable calls across all functions.
+  pub fn len(&self) -> usize {
+    self.tables.iter().map(MutableCallTable::len).sum()
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.tables.iter().all(MutableCallTable::is_empty)
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

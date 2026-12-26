@@ -395,6 +395,7 @@ pub(crate) enum Action<F> {
   },
   Bytecode {
     memory_type: usize,
+    ram_type: usize,
     branch: usize,
   },
 }
@@ -894,6 +895,7 @@ pub(crate) fn prepare<B: FieldBackend>(
           }
           .unwrap_or(Action::Bytecode {
             memory_type: step.memory_type,
+            ram_type: step.ram_type,
             branch: match op {
               Instruction::Branch { otherwise, .. } => entries[*otherwise],
               Instruction::Jump { target } => entries[*target],

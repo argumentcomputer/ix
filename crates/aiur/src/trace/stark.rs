@@ -45,6 +45,7 @@ mod lookup_groups;
 pub mod planning;
 #[cfg(feature = "trace-profile")]
 mod profile;
+pub mod ram;
 mod rom;
 mod statistics;
 pub mod streaming;
@@ -62,6 +63,10 @@ pub use batch::{
 };
 pub use lookup_groups::{
   DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
+};
+pub use ram::{
+  AllocSiteLayout, FunctionChipLayout, MutableStarkBackend, RANGE16_HEIGHT,
+  ReadSiteLayout, WriteSiteLayout,
 };
 pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::{CircuitWireStats, batch::decode_batch_proof};
@@ -118,8 +123,11 @@ pub type BatchProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 pub const MAX_BATCH_ROWS: u64 = 1 << 39;
 
 // Separate message namespaces; callable/type IDs fix the shape within each.
-const CALL: u64 = 1;
-const ROM: u64 = 2;
+pub const CALL: u64 = 1;
+pub const ROM: u64 = 2;
+pub const RAM: u64 = 3;
+pub const ALLOC: u64 = 4;
+pub const RANGE16: u64 = 5;
 pub const MEMSEG: u64 = 16;
 
 /// The FRI parameters that vary. This adapter and the recursive verifier fix
