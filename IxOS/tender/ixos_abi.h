@@ -84,6 +84,8 @@ struct ixos_fs_io_req {
 #define IXOS_IO_GPU_DRM_IOCTL   42ULL /* fd = ioctl_cmd, buf = void *arg, len = arg_len (allowlisted) */
 #define IXOS_IO_GPU_PIN_SLAB    43ULL /* Monitor-routed: fd = job_id, buf = slab_base -> 0 or <0 */
 #define IXOS_IO_GPU_UNPIN_SLAB  44ULL /* Monitor-routed: fd = job_id, buf = slab_base -> 0 or <0 */
+#define IXOS_IO_GPU_MMAP_BO     45ULL /* buf = struct ixos_gpu_mmap_req *, len = sizeof(...) */
+#define IXOS_IO_GPU_MUNMAP_BO   46ULL /* fd = mapped_addr, len = 0 */
 
 #define IXOS_SPAWN_ARG_WORD      0ULL
 #define IXOS_SPAWN_ARG_FROZEN    1ULL

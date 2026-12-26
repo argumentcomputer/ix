@@ -39,7 +39,12 @@
 #endif
 #include "ixos_abi.h"
 #include "ixos_gpu_abi.h"
+#include "ixos_gpu_hw.h"
 #include "tender_core.h"
+
+_Static_assert(IXOS_GPU_MMAP_PROT_READ == PROT_READ &&
+               IXOS_GPU_MMAP_PROT_WRITE == PROT_WRITE,
+               "ixos_gpu_hw.h prot constants must match Linux PROT_READ/PROT_WRITE");
 
 #ifndef IXOS_TENDER_NO_LEAN
 /* From blake3_mini.c */
@@ -76,6 +81,7 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t
 #define MAX_SIPS          4096
 #define MAX_CORES         256
 #define MAX_RPC_SLOTS     512
+#define MAX_GPU_MMAPS     16
 
 /* Exact layout matching `trampoline.S`! (384 bytes: 14 GPRs + 16 XMMs + stub_or_ret + ret_rip) */
 typedef struct {
@@ -172,6 +178,12 @@ static struct {
     struct ixos_gpu_dev_info gpu_info;
     volatile int             has_gpu_holder;
     volatile uint64_t        gpu_holder_sip;
+    pthread_mutex_t          gpu_mmap_lock;
+    struct {
+        void  *addr;
+        size_t len;
+        int    in_use;
+    } gpu_mmaps[MAX_GPU_MMAPS];
     int             listen_fd;
     pthread_t       ctl_thread;
     volatile bool   shutting_down;
@@ -605,6 +617,21 @@ static void gpu_info_reset_sw(struct ixos_gpu_dev_info *info) {
     snprintf(info->driver_name, sizeof(info->driver_name), "%s", "ixos-sw-simt");
 }
 
+static void gpu_unmap_all_bos(void) {
+    pthread_mutex_lock(&G.gpu_mmap_lock);
+    for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+        if (G.gpu_mmaps[i].in_use) {
+            if (G.gpu_mmaps[i].addr && G.gpu_mmaps[i].len > 0) {
+                (void)munmap(G.gpu_mmaps[i].addr, G.gpu_mmaps[i].len);
+            }
+            G.gpu_mmaps[i].addr   = NULL;
+            G.gpu_mmaps[i].len    = 0;
+            G.gpu_mmaps[i].in_use = 0;
+        }
+    }
+    pthread_mutex_unlock(&G.gpu_mmap_lock);
+}
+
 static int64_t handle_sip_gpu_io(uint64_t sip_id, uint64_t op,
                                  uint64_t a1, uint64_t a2, uint64_t a3) {
     /* Monitor-enforced capability gate: ONLY the unique `gpuHolder` SIP may touch GPU I/O! */
@@ -628,15 +655,89 @@ static int64_t handle_sip_gpu_io(uint64_t sip_id, uint64_t op,
         return 0;
     } else if (op == IXOS_IO_GPU_DRM_IOCTL) {
         if (G.gpu_dev_fd < 0) return -19; /* -ENODEV */
-        if (a1 == IXOS_DRM_IOCTL_VERSION) {
-            if (a2 == 0ULL || a3 != sizeof(struct ixos_drm_version)) return -EINVAL;
-        } else if (a1 == IXOS_DRM_IOCTL_GET_CAP) {
-            if (a2 == 0ULL || a3 != sizeof(struct ixos_drm_get_cap)) return -EINVAL;
-        } else {
-            return -EPERM;
-        }
+        uint64_t expected = ixos_gpu_drm_ioctl_expected_size(a1, G.gpu_info.backend_kind);
+        if (expected == 0ULL) return -EPERM;
+        if (a2 == 0ULL || a3 < expected) return -EINVAL;
         int rc = ioctl(G.gpu_dev_fd, (unsigned long)a1, (void *)(uintptr_t)a2);
         return (rc < 0) ? (int64_t)(-errno) : (int64_t)rc;
+    } else if (op == IXOS_IO_GPU_MMAP_BO) {
+        (void)a1;
+        if (G.gpu_dev_fd < 0) return -19; /* -ENODEV */
+        if (a2 == 0ULL || a3 < sizeof(struct ixos_gpu_mmap_req)) return -EINVAL;
+        struct ixos_gpu_mmap_req *req = (struct ixos_gpu_mmap_req *)(uintptr_t)a2;
+        uint64_t offset   = req->offset;
+        uint64_t length   = req->length;
+        uint64_t req_prot = req->prot;
+        req->out_addr     = 0ULL;
+
+        if (length == 0ULL || length > IXOS_GPU_MMAP_MAX_BYTES) return -EINVAL;
+        if ((offset & 4095ULL) != 0ULL ||
+            offset > 0x7FFFFFFFFFFFF000ULL - length) {
+            return -EINVAL;
+        }
+        /* Strictly restrict protection to PROT_READ or PROT_READ|PROT_WRITE (NEVER PROT_EXEC). */
+        int mmap_prot = 0;
+        if (req_prot == (uint64_t)PROT_READ) {
+            mmap_prot = PROT_READ;
+        } else if (req_prot == (uint64_t)(PROT_READ | PROT_WRITE)) {
+            mmap_prot = PROT_READ | PROT_WRITE;
+        } else {
+            return -EINVAL;
+        }
+
+        pthread_mutex_lock(&G.gpu_mmap_lock);
+        if (!G.has_gpu_holder || sip_id != G.gpu_holder_sip) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -EPERM;
+        }
+        int dev_fd = G.gpu_dev_fd;
+        if (dev_fd < 0) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -19; /* -ENODEV */
+        }
+        int slot_idx = -1;
+        for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+            if (!G.gpu_mmaps[i].in_use) {
+                slot_idx = i;
+                break;
+            }
+        }
+        if (slot_idx < 0) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -ENOMEM;
+        }
+        void *mapped = mmap(NULL, (size_t)length, mmap_prot, MAP_SHARED,
+                            dev_fd, (off_t)offset);
+        if (mapped == MAP_FAILED) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -ENOMEM;
+        }
+        G.gpu_mmaps[slot_idx].addr   = mapped;
+        G.gpu_mmaps[slot_idx].len    = (size_t)length;
+        G.gpu_mmaps[slot_idx].in_use = 1;
+        pthread_mutex_unlock(&G.gpu_mmap_lock);
+
+        req->out_addr = (uint64_t)(uintptr_t)mapped;
+        return 0;
+    } else if (op == IXOS_IO_GPU_MUNMAP_BO) {
+        (void)a2;
+        (void)a3;
+        if (a1 == 0ULL) return -ENOENT;
+        void *target = (void *)(uintptr_t)a1;
+        pthread_mutex_lock(&G.gpu_mmap_lock);
+        for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+            if (G.gpu_mmaps[i].in_use && G.gpu_mmaps[i].addr == target) {
+                size_t len = G.gpu_mmaps[i].len;
+                (void)munmap(target, len);
+                G.gpu_mmaps[i].addr   = NULL;
+                G.gpu_mmaps[i].len    = 0;
+                G.gpu_mmaps[i].in_use = 0;
+                pthread_mutex_unlock(&G.gpu_mmap_lock);
+                return 0;
+            }
+        }
+        pthread_mutex_unlock(&G.gpu_mmap_lock);
+        return -ENOENT;
     }
     return -ENOSYS;
 }
@@ -647,7 +748,8 @@ static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
     if (op >= IXOS_IO_FS_STAT && op <= IXOS_IO_FS_RENAME) {
         return handle_sip_fs_io(sip_id, op, fd, buf_ptr, len);
     }
-    if (op >= IXOS_IO_GPU_INFO && op <= IXOS_IO_GPU_DRM_IOCTL) {
+    if ((op >= IXOS_IO_GPU_INFO && op <= IXOS_IO_GPU_DRM_IOCTL) ||
+        op == IXOS_IO_GPU_MMAP_BO || op == IXOS_IO_GPU_MUNMAP_BO) {
         return handle_sip_gpu_io(sip_id, op, fd, buf_ptr, len);
     }
     if (op == IXOS_IO_READ) {
@@ -1363,6 +1465,7 @@ bool ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
         snprintf(G.store_dir, sizeof(G.store_dir), "%s", store_dir);
     }
 
+    pthread_mutex_init(&G.gpu_mmap_lock, NULL);
     pthread_mutex_init(&G.sip_lock, NULL);
     pthread_mutex_init(&G.mbox_lock, NULL);
     pthread_cond_init(&G.mbox_cv, NULL);
@@ -1451,6 +1554,7 @@ void ixos_tender_set_fs_holder_c(bool has_holder, uint64_t sip_id) {
 }
 
 int ixos_tender_set_gpu_dev_c(const char *dev_path) {
+    gpu_unmap_all_bos();
     if (G.gpu_dev_fd >= 0) {
         close(G.gpu_dev_fd);
         G.gpu_dev_fd = -1;
@@ -1459,11 +1563,30 @@ int ixos_tender_set_gpu_dev_c(const char *dev_path) {
     if (!dev_path || dev_path[0] == '\0' || strcmp(dev_path, "sw") == 0) {
         return 0;
     }
-    int fd = open(dev_path, O_RDWR | O_CLOEXEC);
-    if (fd < 0) {
-        fd = open(dev_path, O_RDONLY | O_CLOEXEC);
+    int fd = -1;
+    if (strcmp(dev_path, "auto") == 0) {
+        static const char *const auto_paths[] = {
+            "/dev/dri/renderD128",
+            "/dev/dri/renderD129",
+            "/dev/dri/card0",
+        };
+        for (size_t i = 0; i < sizeof(auto_paths) / sizeof(auto_paths[0]); i++) {
+            fd = open(auto_paths[i], O_RDWR | O_CLOEXEC);
+            if (fd < 0) {
+                fd = open(auto_paths[i], O_RDONLY | O_CLOEXEC);
+            }
+            if (fd >= 0) break;
+        }
+        if (fd < 0) {
+            return 0; /* Clean fallback to SW SIMT mode when no DRM node can be opened. */
+        }
+    } else {
+        fd = open(dev_path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) {
+            fd = open(dev_path, O_RDONLY | O_CLOEXEC);
+        }
+        if (fd < 0) return -1;
     }
-    if (fd < 0) return -1;
 
     G.gpu_dev_fd = fd;
     G.gpu_info.has_drm_fd = 1ULL;
@@ -1519,7 +1642,11 @@ void ixos_tender_set_gpu_holder_c(int has_holder, uint64_t sip_id) {
         G.has_gpu_holder = 0;
         __sync_synchronize();
         G.gpu_holder_sip = 0ULL;
+        gpu_unmap_all_bos();
     } else {
+        if (G.has_gpu_holder && G.gpu_holder_sip != sip_id) {
+            gpu_unmap_all_bos();
+        }
         G.gpu_holder_sip = sip_id;
         __sync_synchronize();
         G.has_gpu_holder = 1;
@@ -4482,6 +4609,7 @@ void ixos_tender_stop_c(void) {
         close(G.mount_root_fd);
         G.mount_root_fd = -1;
     }
+    gpu_unmap_all_bos();
     if (G.gpu_dev_fd >= 0) {
         close(G.gpu_dev_fd);
         G.gpu_dev_fd = -1;

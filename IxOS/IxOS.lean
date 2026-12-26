@@ -10,6 +10,9 @@ import IxOS.GpuIR
 import IxOS.GpuSpirv
 import IxOS.GpuPtx
 import IxOS.GpuAmd
+import IxOS.GpuHw
+import IxOS.GpuQueue
+import IxOS.GpuQueueProof
 import IxOS.Gpu
 import IxOS.RtM
 import IxOS.Memory
