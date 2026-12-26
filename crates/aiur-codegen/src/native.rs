@@ -70,17 +70,48 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
       0 => writeln!(
         s,
         "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-         {target}::<B>(rt, row, a)?; }}"
+         {target}::<B, false>(rt, row, a)?; }}"
       ),
       1 => writeln!(
         s,
         "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-         let o = {target}::<B>(rt, row, a)?; output.push(o); }}"
+         let o = {target}::<B, false>(rt, row, a)?; output.push(o); }}"
       ),
       _ => writeln!(
         s,
         "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-         let mut o = [rt.field().zero(); {m}]; {target}::<B>(rt, row, a, &mut o)?; \
+         let mut o = [rt.field().zero(); {m}]; {target}::<B, false>(rt, row, a, &mut o)?; \
+         output.extend_from_slice(&o); }}"
+      ),
+    };
+  }
+  s.push_str(
+    "_ => unreachable!(\"unknown function\"),\n}\nOk(())\n}\n\
+     fn run_demand<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, function: usize, row: usize, \
+     args: &[B::Element], output: &mut Vec<B::Element>) -> Result<(), Failed> {\n\
+     match function {\n",
+  );
+  for (id, f) in k.plan.functions.iter().enumerate() {
+    let target = match chunk_size {
+      Some(cs) => format!("p{}::f_{id}", id / cs),
+      None => format!("f_{id}"),
+    };
+    let (n, m) = (f.inputs, f.outputs);
+    let _ = match m {
+      0 => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         {target}::<B, true>(rt, row, a)?; }}"
+      ),
+      1 => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         let o = {target}::<B, true>(rt, row, a)?; output.push(o); }}"
+      ),
+      _ => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         let mut o = [rt.field().zero(); {m}]; {target}::<B, true>(rt, row, a, &mut o)?; \
          output.extend_from_slice(&o); }}"
       ),
     };
@@ -128,7 +159,22 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
     .map(|f| optimize_function(f, k.plan.modulus, n_fns, &closed))
     .collect();
   let stack_plan = compute_stack_plan(&optimized);
-  let is_heavy = compute_heavy_callees(&optimized, &stack_plan);
+  let is_heavy = compute_heavy_callees(&optimized, &stack_plan, k.program);
+  let leaf_plans: Vec<Option<PureLeafPlan>> = optimized
+    .iter()
+    .enumerate()
+    .map(|(id, opt_f)| {
+      detect_pure_leaf_plan(
+        k.program,
+        k.plan,
+        &closed,
+        id,
+        &k.plan.functions[id],
+        opt_f,
+        stack_plan.skip_grow[id],
+      )
+    })
+    .collect();
   if let Some(cs) = chunk_size {
     for (chunk_idx, chunk) in optimized.chunks(cs).enumerate() {
       let base = chunk_idx * cs;
@@ -156,6 +202,7 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
           stack_plan.skip_grow[id],
           stack_plan.red_zone_base[id],
           &entry_pf,
+          leaf_plans[id],
         );
         body(
           &mut s,
@@ -169,6 +216,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
           opt_f,
           &is_heavy,
           &entry_pf,
+          leaf_plans[id],
+          &stack_plan.skip_grow,
         );
       }
       s.push_str("}\n");
@@ -189,10 +238,11 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
         stack_plan.skip_grow[id],
         stack_plan.red_zone_base[id],
         &entry_pf,
+        leaf_plans[id],
       );
       body(
         &mut s, "", None, k.program, k.plan, &closed, id, raw_f, opt_f,
-        &is_heavy, &entry_pf,
+        &is_heavy, &entry_pf, leaf_plans[id], &stack_plan.skip_grow,
       );
     }
   }
@@ -250,6 +300,7 @@ fn emit_wrapper_prefetches(id: usize, specs: &[PrefetchSpec]) -> String {
   p
 }
 
+#[allow(clippy::too_many_arguments)]
 fn call_wrapper(
   s: &mut String,
   vis: &str,
@@ -258,55 +309,143 @@ fn call_wrapper(
   skip_grow: bool,
   red_zone_base: usize,
   entry_pf: &[PrefetchSpec],
+  leaf_plan: Option<PureLeafPlan>,
 ) {
   let (n, m) = (f.inputs, f.outputs);
   let regs = f.registers;
   let pf = emit_wrapper_prefetches(id, entry_pf);
   let invoke = |extra_arg: &str| {
     if skip_grow {
-      format!("f_{id}::<B>(rt, row, a{extra_arg})")
+      format!("f_{id}::<B, DEMAND>(rt, row, a{extra_arg})")
     } else {
       format!(
         "grow({red_zone_base} + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-         || f_{id}::<B>(rt, row, a{extra_arg}))"
+         || f_{id}::<B, DEMAND>(rt, row, a{extra_arg}))"
       )
     }
   };
+  let pf = if pf.is_empty() {
+    pf
+  } else if n == 2 {
+    format!("if !DEMAND && !rt.has_direct_u8_pair({id}) {{\n{pf}}}\n")
+  } else {
+    format!("if !DEMAND {{\n{pf}}}\n")
+  };
+  if let Some(leaf) = leaf_plan {
+    let sound_call = match (m, leaf.fast) {
+      (0, Some(BytesLeFastLeaf::CheckU24 { range_map, total_ic })) => format!(
+        "return rt.call_bytes_le_check_u24(caller, pc, {id}, {range_map}, {total_ic}, a, |rt, a| f_{id}_body::<B, false>(rt, a));"
+      ),
+      (0, Some(BytesLeFastLeaf::CheckU56 { range_map, total_ic })) => format!(
+        "return rt.call_bytes_le_check_u56(caller, pc, {id}, {range_map}, {total_ic}, a, |rt, a| f_{id}_body::<B, false>(rt, a));"
+      ),
+      (2, Some(BytesLeFastLeaf::DivMod256_56 { range_map, total_ic })) => {
+        format!(
+          "return rt.call_bytes_le_divmod_256_56(caller, pc, {id}, {range_map}, {total_ic}, a, o, |rt, a, o| f_{id}_body::<B, false>(rt, a, o));"
+        )
+      },
+      (2, Some(BytesLeFastLeaf::SubBorrow56 { range_map, total_ic })) => {
+        format!(
+          "return rt.call_bytes_le_sub_borrow_56(caller, pc, {id}, {range_map}, {total_ic}, a, o, |rt, a, o| f_{id}_body::<B, false>(rt, a, o));"
+        )
+      },
+      (0, _) => format!(
+        "return rt.call_pure_leaf::<{n}, 0, _>(caller, pc, {id}, a, &mut o, |rt, a, _o| f_{id}_body::<B, false>(rt, a));"
+      ),
+      (1, _) => format!(
+        "rt.call_pure_leaf::<{n}, 1, _>(caller, pc, {id}, a, &mut o, |rt, a, o| {{ o[0] = f_{id}_body::<B, false>(rt, a)?; Ok(()) }})?;\nreturn Ok(o[0]);"
+      ),
+      (_, _) => format!(
+        "return rt.call_pure_leaf::<{n}, {m}, _>(caller, pc, {id}, a, o, |rt, a, o| f_{id}_body::<B, false>(rt, a, o));"
+      ),
+    };
+    match m {
+      0 => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
+           let mut o = [rt.field().zero(); 0];\n\
+           if !DEMAND {{\n{sound_call}\n}}\n\
+           match rt.begin_or_read_mode::<{n}, 0, DEMAND>(caller, pc, {id}, a, &mut o)? {{\n\
+           None => Ok(()),\n\
+           Some(row) => f_{id}::<B, DEMAND>(rt, row, a),\n}}\n}}"
+        );
+      },
+      1 => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
+           let mut o = [rt.field().zero(); 1];\n\
+           if !DEMAND {{\n{sound_call}\n}}\n\
+           match rt.begin_or_read_mode::<{n}, 1, DEMAND>(caller, pc, {id}, a, &mut o)? {{\n\
+           None => Ok(o[0]),\n\
+           Some(row) => f_{id}::<B, DEMAND>(rt, row, a),\n}}\n}}"
+        );
+      },
+      2..=8 => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+           if !DEMAND {{\n{sound_call}\n}}\n\
+           match rt.begin_or_read_mode::<{n}, {m}, DEMAND>(caller, pc, {id}, a, o)? {{\n\
+           None => Ok(()),\n\
+           Some(row) => f_{id}::<B, DEMAND>(rt, row, a, o),\n}}\n}}"
+        );
+      },
+      _ => unreachable!("pure leaf outputs <= 8"),
+    }
+    return;
+  }
+  let begin_or_read = |m_lit: usize, out_expr: &str| {
+    format!(
+      "rt.begin_or_read_mode::<{n}, {m_lit}, DEMAND>(caller, pc, {id}, a, {out_expr})?"
+    )
+  };
+  let begin_wide = format!("rt.begin_mode::<{n}, {m}, DEMAND>(caller, pc, {id}, a)?");
   match m {
     0 => {
       let call = invoke("");
+      let bor = begin_or_read(0, "&mut o");
       let _ = writeln!(
         s,
         "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
          {pf}let mut o = [rt.field().zero(); 0];\n\
-         match rt.begin_or_read::<{n}, 0>(caller, pc, {id}, a, &mut o)? {{\n\
+         match {bor} {{\n\
          None => Ok(()),\n\
          Some(row) => {call},\n}}\n}}"
       );
     },
     1 => {
       let call = invoke("");
+      let bor = begin_or_read(1, "&mut o");
       let _ = writeln!(
         s,
         "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
          {pf}let mut o = [rt.field().zero(); 1];\n\
-         match rt.begin_or_read::<{n}, 1>(caller, pc, {id}, a, &mut o)? {{\n\
+         match {bor} {{\n\
          None => Ok(o[0]),\n\
          Some(row) => {call},\n}}\n}}"
       );
     },
     2..=8 => {
       let call = invoke(", o");
+      let bor = begin_or_read(m, "o");
       let _ = writeln!(
         s,
         "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
-         {pf}match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, a, o)? {{\n\
+         {pf}match {bor} {{\n\
          None => Ok(()),\n\
          Some(row) => {call},\n}}\n}}"
       );
@@ -316,10 +455,10 @@ fn call_wrapper(
       let _ = writeln!(
         s,
         "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
-         {pf}match rt.begin::<{n}, {m}>(caller, pc, {id}, a)? {{\n\
-         Begin::Cached(row) => {{ rt.read_output({id}, row, o); Ok(()) }}\n\
+         {pf}match {begin_wide} {{\n\
+         Begin::Cached(row) => {{ rt.read_output_mode::<DEMAND>({id}, row, o); Ok(()) }}\n\
          Begin::Started(row) => {call},\n}}\n}}"
       );
     },
@@ -849,6 +988,375 @@ fn detect_blake3_compress_direct(
   })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BytesLeFastLeaf {
+  CheckU24 { range_map: usize, total_ic: u64 },
+  CheckU56 { range_map: usize, total_ic: u64 },
+  DivMod256_56 { range_map: usize, total_ic: u64 },
+  SubBorrow56 { range_map: usize, total_ic: u64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PureLeafPlan {
+  fast: Option<BytesLeFastLeaf>,
+}
+
+fn type_is_all_field(ty: &aiur::bytecode::Type) -> bool {
+  match ty {
+    aiur::bytecode::Type::Field => true,
+    aiur::bytecode::Type::Tuple { items } => {
+      items.iter().all(type_is_all_field)
+    },
+    _ => false,
+  }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn eval_straight_line_bytes_le(
+  f: &NativeFunction,
+  source_code: &[aiur::bytecode::Instruction],
+  modulus: u64,
+  chain: &[usize],
+  range_map: usize,
+  input: &[u64],
+) -> Option<(Vec<u64>, Vec<u16>)> {
+  let m = u128::from(modulus);
+  let mut r = vec![0u64; f.registers.max(f.inputs)];
+  for (dst, &v) in r.iter_mut().zip(input.iter()) {
+    *dst = v % modulus;
+  }
+  for &(reg, val) in &f.initial {
+    r[reg] = val % modulus;
+  }
+  let mut bumps = Vec::with_capacity(8);
+  for &idx in chain {
+    let e = &f.entries[idx];
+    match &e.op {
+      NativeOp::Literal { dest, value } => r[*dest] = *value % modulus,
+      NativeOp::Copy { dest, source } => {
+        let vals: Vec<u64> = source.iter().map(|&s| r[s]).collect();
+        for (&d, v) in dest.iter().zip(vals) {
+          r[d] = v;
+        }
+      },
+      NativeOp::Neg { dest, source } => {
+        let v = r[*source];
+        r[*dest] = if v == 0 { 0 } else { modulus - v };
+      },
+      NativeOp::Binary { dest, operator, left, right } => {
+        let a = u128::from(r[*left]);
+        let b = u128::from(r[*right]);
+        r[*dest] = match operator {
+          Binary::Add => ((a + b) % m) as u64,
+          Binary::Sub => ((a + m - b) % m) as u64,
+          Binary::Mul => ((a * b) % m) as u64,
+          Binary::Div => return None,
+        };
+      },
+      NativeOp::Guard { tests, .. } => {
+        for &(reg, expected) in tests {
+          if r[reg] != expected % modulus {
+            return None;
+          }
+        }
+      },
+      NativeOp::Assert { left, right, .. } => {
+        if left.len() != right.len() {
+          return None;
+        }
+        for (&l, &ri) in left.iter().zip(right.iter()) {
+          if r[l] != r[ri] {
+            return None;
+          }
+        }
+      },
+      NativeOp::Hint { key, dest } => {
+        if source_code.get(e.pc).and_then(DirectHint::match_instruction)
+          != Some(DirectHint::BytesLe)
+          || key.len() != 1
+          || dest.len() != 8
+        {
+          return None;
+        }
+        let val = r[key[0]];
+        for (i, &d) in dest.iter().enumerate() {
+          r[d] = (val >> (i * 8)) & 0xff;
+        }
+      },
+      NativeOp::Map { function, args, dest } => {
+        if *function != range_map || args.len() != 2 || !dest.is_empty() {
+          return None;
+        }
+        let a = r[args[0]];
+        let b = r[args[1]];
+        if (a | b) >= 256 {
+          return None;
+        }
+        bumps.push(((a << 8) | b) as u16);
+      },
+      NativeOp::Nop => {},
+      NativeOp::Return { values } => {
+        let out: Vec<u64> = values.iter().map(|&reg| r[reg]).collect();
+        bumps.sort_unstable();
+        return Some((out, bumps));
+      },
+      _ => return None,
+    }
+  }
+  None
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn expected_u56_bumps(val: u64) -> Vec<u16> {
+  let mut v = vec![
+    (((val & 0xff) << 8) | ((val >> 8) & 0xff)) as u16,
+    ((((val >> 16) & 0xff) << 8) | ((val >> 24) & 0xff)) as u16,
+    ((((val >> 32) & 0xff) << 8) | ((val >> 40) & 0xff)) as u16,
+    (((val >> 48) & 0xff) << 8) as u16,
+  ];
+  v.sort_unstable();
+  v
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn expected_u24_bumps(val: u64) -> Vec<u16> {
+  let mut v = vec![
+    (((val & 0xff) << 8) | ((val >> 8) & 0xff)) as u16,
+    (((val >> 16) & 0xff) << 8) as u16,
+  ];
+  v.sort_unstable();
+  v
+}
+
+/// Structurally detects and mathematically verifies (by running the exact
+/// bytecode evaluator on multiple test vectors, checking outputs, `range_pair`
+/// tally multiset, and out-of-range rejection) the four hot pure `BytesLe`
+/// arithmetic leaves (`check_u24`, `check_u56`, `divmod_256_56`,
+/// `sub_borrow_56`).
+fn detect_bytes_le_fast_leaf(
+  program: &aiur::Program,
+  plan: &NativePlan,
+  closed: &[Option<ClosedForm>],
+  id: usize,
+  f: &NativeFunction,
+) -> Option<BytesLeFastLeaf> {
+  const U56: u64 = 1u64 << 56;
+  if plan.modulus <= (1u64 << 57) || f.entries.is_empty() {
+    return None;
+  }
+  if !matches!((f.inputs, f.outputs), (1, 0) | (1, 2) | (2, 2)) {
+    return None;
+  }
+  let functions = plan.functions.len();
+  let source_code = &program.functions[id].code;
+  let mut chain = Vec::with_capacity(f.entries.len());
+  let mut total_ic = 0u64;
+  let mut bytes_le_hints = 0usize;
+  let mut range_map: Option<usize> = None;
+  let mut map_calls = 0usize;
+  let mut cur = 0usize;
+  let mut visited = vec![false; f.entries.len()];
+  loop {
+    if cur >= f.entries.len() || visited[cur] {
+      return None;
+    }
+    visited[cur] = true;
+    chain.push(cur);
+    let e = &f.entries[cur];
+    total_ic = total_ic.checked_add(e.instructions)?;
+    match &e.op {
+      NativeOp::Literal { .. }
+      | NativeOp::Copy { .. }
+      | NativeOp::Neg { .. }
+      | NativeOp::Guard { .. }
+      | NativeOp::Assert { .. }
+      | NativeOp::Nop => {},
+      NativeOp::Binary { operator, .. } => {
+        if *operator == Binary::Div {
+          return None;
+        }
+      },
+      NativeOp::Hint { key, dest } => {
+        if source_code.get(e.pc).and_then(DirectHint::match_instruction)
+          != Some(DirectHint::BytesLe)
+          || key.len() != 1
+          || dest.len() != 8
+        {
+          return None;
+        }
+        bytes_le_hints += 1;
+      },
+      NativeOp::Map { function, args, dest } => {
+        let map_idx = (*function).checked_sub(functions)?;
+        let form = closed.get(map_idx)?.as_ref()?;
+        if form.radix != [256, 256]
+          || !form.outputs.is_empty()
+          || args.len() != 2
+          || !dest.is_empty()
+        {
+          return None;
+        }
+        if let Some(prev) = range_map
+          && prev != *function
+        {
+          return None;
+        }
+        range_map = Some(*function);
+        map_calls += 1;
+      },
+      NativeOp::Return { values } if values.len() == f.outputs => break,
+      _ => return None,
+    }
+    cur = e.next?;
+  }
+  if bytes_le_hints != 1 {
+    return None;
+  }
+  let range_map = range_map?;
+  match (f.inputs, f.outputs, map_calls) {
+    (1, 0, 2) => {
+      for x in [0u64, 0x12_3456, 0xff_ffff] {
+        let (out, bumps) = eval_straight_line_bytes_le(
+          f,
+          source_code,
+          plan.modulus,
+          &chain,
+          range_map,
+          &[x],
+        )?;
+        if !out.is_empty() || bumps != expected_u24_bumps(x) {
+          return None;
+        }
+      }
+      if eval_straight_line_bytes_le(
+        f,
+        source_code,
+        plan.modulus,
+        &chain,
+        range_map,
+        &[1u64 << 24],
+      )
+      .is_some()
+      {
+        return None;
+      }
+      Some(BytesLeFastLeaf::CheckU24 { range_map, total_ic })
+    },
+    (1, 0, 4) => {
+      for x in [0u64, 0x12_3456_789a_bcde, U56 - 1] {
+        let (out, bumps) = eval_straight_line_bytes_le(
+          f,
+          source_code,
+          plan.modulus,
+          &chain,
+          range_map,
+          &[x],
+        )?;
+        if !out.is_empty() || bumps != expected_u56_bumps(x) {
+          return None;
+        }
+      }
+      if eval_straight_line_bytes_le(
+        f,
+        source_code,
+        plan.modulus,
+        &chain,
+        range_map,
+        &[U56],
+      )
+      .is_some()
+      {
+        return None;
+      }
+      Some(BytesLeFastLeaf::CheckU56 { range_map, total_ic })
+    },
+    (1, 2, 4) => {
+      for x in [0u64, 0x12_3456_789a_bcde, U56 - 1] {
+        let (out, bumps) = eval_straight_line_bytes_le(
+          f,
+          source_code,
+          plan.modulus,
+          &chain,
+          range_map,
+          &[x],
+        )?;
+        if out != [x >> 8, x & 0xff] || bumps != expected_u56_bumps(x) {
+          return None;
+        }
+      }
+      if eval_straight_line_bytes_le(
+        f,
+        source_code,
+        plan.modulus,
+        &chain,
+        range_map,
+        &[U56],
+      )
+      .is_some()
+      {
+        return None;
+      }
+      Some(BytesLeFastLeaf::DivMod256_56 { range_map, total_ic })
+    },
+    (2, 2, 4) => {
+      for (a, b) in [
+        (0u64, 0u64),
+        (100, 30),
+        (30, 100),
+        (0xdead_beef, 4_294_967_296),
+        (U56 - 1, 4_294_967_296),
+      ] {
+        let (out, bumps) = eval_straight_line_bytes_le(
+          f,
+          source_code,
+          plan.modulus,
+          &chain,
+          range_map,
+          &[a, b],
+        )?;
+        let ge = a >= b;
+        let rem = if ge { a - b } else { U56 + a - b };
+        let expected_out = [if ge { rem } else { 0 }, u64::from(ge)];
+        if out != expected_out || bumps != expected_u56_bumps(rem) {
+          return None;
+        }
+      }
+      Some(BytesLeFastLeaf::SubBorrow56 { range_map, total_ic })
+    },
+    _ => None,
+  }
+}
+
+fn detect_pure_leaf_plan(
+  program: &aiur::Program,
+  plan: &NativePlan,
+  closed: &[Option<ClosedForm>],
+  id: usize,
+  raw_f: &NativeFunction,
+  opt_f: &OptFunction,
+  skip_grow: bool,
+) -> Option<PureLeafPlan> {
+  if !skip_grow || opt_f.outputs > 8 {
+    return None;
+  }
+  if !type_is_all_field(&program.functions[id].result) {
+    return None;
+  }
+  let is_leaf = opt_f.blocks.iter().all(|b| {
+    b.ops.iter().all(|op| {
+      !matches!(
+        op,
+        OptOp::Call { .. } | OptOp::Load { .. } | OptOp::Store { .. }
+      )
+    })
+  });
+  if !is_leaf {
+    return None;
+  }
+  let fast = detect_bytes_le_fast_leaf(program, plan, closed, id, raw_f);
+  Some(PureLeafPlan { fast })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn body(
   s: &mut String,
@@ -862,7 +1370,63 @@ fn body(
   opt_f: &OptFunction,
   is_heavy: &[bool],
   entry_pf: &[PrefetchSpec],
+  leaf_plan: Option<PureLeafPlan>,
+  skip_grow: &[bool],
 ) {
+  let unchecked_finish = type_is_all_field(&program.functions[id].result);
+  if let Some(leaf) = leaf_plan {
+    let (n, m) = (opt_f.inputs, opt_f.outputs);
+    let body_attrs = if leaf.fast.is_some() { "#[cold]\n" } else { "" };
+    emit_opt_body(
+      s,
+      "",
+      &format!("f_{id}_body"),
+      body_attrs,
+      chunk_size,
+      program,
+      plan,
+      closed,
+      id,
+      opt_f,
+      is_heavy,
+      entry_pf,
+      skip_grow,
+      true,
+      unchecked_finish,
+    );
+    match m {
+      0 => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn f_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
+           f_{id}_body::<B, DEMAND>(rt, arg)?;\n\
+           rt.finish_mode::<0, DEMAND>({id}, row, 0, &[])\n}}"
+        );
+      },
+      1 => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn f_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
+           let res = f_{id}_body::<B, DEMAND>(rt, arg)?;\n\
+           let o = [res];\n\
+           rt.finish_mode::<1, DEMAND>({id}, row, 0, &o)?;\n\
+           Ok(res)\n}}"
+        );
+      },
+      _ => {
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+           {vis}fn f_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}], out: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+           f_{id}_body::<B, DEMAND>(rt, arg, out)?;\n\
+           rt.finish_mode::<{m}, DEMAND>({id}, row, 0, out)\n}}"
+        );
+      },
+    }
+    return;
+  }
   if let Some(fast) =
     detect_blake3_compress_direct(program, plan, closed, id, raw_f)
   {
@@ -870,13 +1434,15 @@ fn body(
       s,
       "#[inline(never)]\n\
        #[allow(non_snake_case, clippy::all)]\n\
-       {vis}fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: &[B::Element; 106], out: &mut [B::Element; 32]) \
+       {vis}fn f_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, row: usize, a: &[B::Element; 106], out: &mut [B::Element; 32]) \
        -> Result<(), Failed> {{\n\
+       if !DEMAND {{\n\
        if let Some(res) = rt.blake3_compress_direct({id}, row, {ret_pc}, {total_ic}, {range_map}, {xor_map}, {rot4_map}, {rot7_map}, a)? {{\n\
        *out = res;\n\
        return Ok(());\n\
        }}\n\
-       f_{id}_slow::<B>(rt, row, a, out)\n\
+       }}\n\
+       f_{id}_slow::<B, DEMAND>(rt, row, a, out)\n\
        }}",
       ret_pc = fast.ret_pc,
       total_ic = fast.total_ic,
@@ -898,6 +1464,9 @@ fn body(
       opt_f,
       is_heavy,
       entry_pf,
+      skip_grow,
+      false,
+      unchecked_finish,
     );
     return;
   }
@@ -914,6 +1483,9 @@ fn body(
     opt_f,
     is_heavy,
     entry_pf,
+    skip_grow,
+    false,
+    unchecked_finish,
   );
 }
 
@@ -926,7 +1498,10 @@ struct EmitCtx<'a> {
   opt: &'a OptFunction,
   is_heavy: &'a [bool],
   entry_pf: &'a [PrefetchSpec],
+  skip_grow: &'a [bool],
   use_ic_var: bool,
+  leaf_no_finish: bool,
+  unchecked_finish: bool,
 }
 
 impl<'a> EmitCtx<'a> {
@@ -1141,7 +1716,7 @@ fn emit_op(
         0 => {
           let _ = writeln!(
             s,
-            "{callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+            "{callee}::<B, DEMAND>(rt, {id}, {pc}, &[{}])?;",
             emit_vals(args)
           );
         },
@@ -1149,13 +1724,13 @@ fn emit_op(
           if let Some(d) = dest[0] {
             let _ = writeln!(
               s,
-              "r{d} = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+              "r{d} = {callee}::<B, DEMAND>(rt, {id}, {pc}, &[{}])?;",
               emit_vals(args)
             );
           } else {
             let _ = writeln!(
               s,
-              "let _ = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+              "let _ = {callee}::<B, DEMAND>(rt, {id}, {pc}, &[{}])?;",
               emit_vals(args)
             );
           }
@@ -1165,14 +1740,14 @@ fn emit_op(
             let w = emit_opt_writes(dest, &buf);
             let _ = writeln!(
               s,
-              "{callee}::<B>(rt, {id}, {pc}, &[{}], &mut {buf})?; {w}",
+              "{callee}::<B, DEMAND>(rt, {id}, {pc}, &[{}], &mut {buf})?; {w}",
               emit_vals(args)
             );
           } else {
             let w = emit_opt_writes(dest, "o");
             let _ = writeln!(
               s,
-              "{{ let mut o = [fd.zero(); {m}]; {callee}::<B>(rt, {id}, {pc}, &[{}], &mut o)?; {w} }}",
+              "{{ let mut o = [fd.zero(); {m}]; {callee}::<B, DEMAND>(rt, {id}, {pc}, &[{}], &mut o)?; {w} }}",
               emit_vals(args)
             );
           }
@@ -1287,14 +1862,14 @@ fn emit_op(
       if let Some(d) = *dest {
         let _ = writeln!(
           s,
-          "r{d} = rt.store::<{}>({id}, {pc}, &[{}])?;",
+          "r{d} = rt.store_mode::<{}, DEMAND>({id}, {pc}, &[{}])?;",
           value.len(),
           emit_vals(value)
         );
       } else {
         let _ = writeln!(
           s,
-          "let _ = rt.store::<{}>({id}, {pc}, &[{}])?;",
+          "let _ = rt.store_mode::<{}, DEMAND>({id}, {pc}, &[{}])?;",
           value.len(),
           emit_vals(value)
         );
@@ -1306,14 +1881,14 @@ fn emit_op(
         let w = emit_opt_writes(dest, &buf);
         let _ = writeln!(
           s,
-          "rt.load::<{m}>({id}, {pc}, {}, &mut {buf})?; {w}",
+          "rt.load_mode::<{m}, DEMAND>({id}, {pc}, {}, &mut {buf})?; {w}",
           emit_val(*pointer)
         );
       } else {
         let w = emit_opt_writes(dest, "o");
         let _ = writeln!(
           s,
-          "{{ let mut o = [fd.zero(); {m}]; rt.load::<{m}>({id}, {pc}, {}, &mut o)?; {w} }}",
+          "{{ let mut o = [fd.zero(); {m}]; rt.load_mode::<{m}, DEMAND>({id}, {pc}, {}, &mut o)?; {w} }}",
           emit_val(*pointer)
         );
       }
@@ -1493,7 +2068,40 @@ fn emit_block_ops(
     emit_prefetch_spec(s, ctx.id, spec);
   }
   for (idx, op) in block.ops[..emit_len].iter().enumerate() {
-    emit_op(ctx, s, op, &reused_bufs, &mut declared_bufs);
+    let repeated_from_prev = idx > 0
+      && match (&block.ops[idx - 1], op) {
+        (
+          OptOp::Call { function: f1, args: a1, dest: d1, .. },
+          OptOp::Call { pc: pc2, function: f2, args: a2, dest: d2 },
+        ) if f1 == f2
+          && a1 == a2
+          && (a2.len() == 1 || a2.len() == 2)
+          && d2.len() >= 2
+          && d1.len() == d2.len()
+          && ctx.skip_grow[*f2]
+          && reused_bufs.contains(&d2.len())
+          && !d1
+            .iter()
+            .any(|d| d.is_some_and(|r| a2.contains(&Val::Reg(r)))) =>
+        {
+          let m = d2.len();
+          let buf = format!("o_{m}");
+          let w = emit_opt_writes(d2, &buf);
+          let callee = ctx.callee_path(*f2);
+          let id = ctx.id;
+          let _ = writeln!(
+            s,
+            "if !DEMAND {{ rt.repeat_mru0_hit({id}, {pc2}, {f2})?; }} \
+             else {{ {callee}::<B, DEMAND>(rt, {id}, {pc2}, &[{}], &mut {buf})?; }} {w}",
+            emit_vals(a2)
+          );
+          true
+        },
+        _ => false,
+      };
+    if !repeated_from_prev {
+      emit_op(ctx, s, op, &reused_bufs, &mut declared_bufs);
+    }
     for spec in early.get(&Some(idx)).into_iter().flatten() {
       emit_prefetch_spec(s, ctx.id, spec);
     }
@@ -1519,10 +2127,18 @@ fn emit_block_ops(
       unreachable!();
     };
     let callee = ctx.callee_path(*function);
+    let finish_call = if ctx.unchecked_finish {
+      format!(
+        "if !DEMAND {{ rt.finish_unchecked::<1>({id}, row, {ret_pc}, &o)?; }} \
+         else {{ rt.finish_mode::<1, DEMAND>({id}, row, {ret_pc}, &o)?; }}"
+      )
+    } else {
+      format!("rt.finish_mode::<1, DEMAND>({id}, row, {ret_pc}, &o)?;")
+    };
     let _ = writeln!(
       s,
-      "{{ let o = [{callee}::<B>(rt, {id}, {call_pc}, &[{}])?]; rt.count({ic_expr})?; \
-       rt.finish::<1>({id}, row, {ret_pc}, &o)?; return Ok(o[0]); }}",
+      "{{ let o = [{callee}::<B, DEMAND>(rt, {id}, {call_pc}, &[{}])?]; rt.count({ic_expr})?; \
+       {finish_call} return Ok(o[0]); }}",
       emit_vals(args)
     );
     return true;
@@ -1534,14 +2150,14 @@ fn emit_block_ops(
       let callee = ctx.callee_path(*function);
       let _ = writeln!(
         s,
-        "{callee}::<B>(rt, {id}, {call_pc}, &[{}], out)?;",
+        "{callee}::<B, DEMAND>(rt, {id}, {call_pc}, &[{}], out)?;",
         emit_vals(args)
       );
     },
     OptOp::Load { pc: load_pc, pointer, .. } => {
       let _ = writeln!(
         s,
-        "rt.load::<{m}>({id}, {load_pc}, {}, out)?;",
+        "rt.load_mode::<{m}, DEMAND>({id}, {load_pc}, {}, out)?;",
         emit_val(*pointer)
       );
     },
@@ -1584,10 +2200,20 @@ fn emit_block_ops(
     },
     _ => unreachable!(),
   }
-  let _ = writeln!(
-    s,
-    "rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {ret_pc}, out)?; return Ok(());"
-  );
+  if ctx.leaf_no_finish {
+    let _ = writeln!(s, "rt.count({ic_expr})?; return Ok(());");
+  } else if ctx.unchecked_finish {
+    let _ = writeln!(
+      s,
+      "rt.count({ic_expr})?; if !DEMAND {{ rt.finish_unchecked::<{m}>({id}, row, {ret_pc}, out)?; }} \
+       else {{ rt.finish_mode::<{m}, DEMAND>({id}, row, {ret_pc}, out)?; }} return Ok(());"
+    );
+  } else {
+    let _ = writeln!(
+      s,
+      "rt.count({ic_expr})?; rt.finish_mode::<{m}, DEMAND>({id}, row, {ret_pc}, out)?; return Ok(());"
+    );
+  }
   true
 }
 
@@ -1602,24 +2228,64 @@ fn emit_return_or_fail_term(
       let ic_expr = ctx.ic_expr(block.ic);
       match values.len() {
         0 => {
-          let _ = writeln!(
-            s,
-            "{{ rt.count({ic_expr})?; rt.finish::<0>({id}, row, {pc}, &[])?; return Ok(()); }}"
-          );
+          if ctx.leaf_no_finish {
+            let _ = writeln!(s, "{{ rt.count({ic_expr})?; return Ok(()); }}");
+          } else if ctx.unchecked_finish {
+            let _ = writeln!(
+              s,
+              "{{ rt.count({ic_expr})?; if !DEMAND {{ rt.finish_unchecked::<0>({id}, row, {pc}, &[])?; }} \
+               else {{ rt.finish_mode::<0, DEMAND>({id}, row, {pc}, &[])?; }} return Ok(()); }}"
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "{{ rt.count({ic_expr})?; rt.finish_mode::<0, DEMAND>({id}, row, {pc}, &[])?; return Ok(()); }}"
+            );
+          }
         },
         1 => {
-          let _ = writeln!(
-            s,
-            "{{ let o = [{}]; rt.count({ic_expr})?; rt.finish::<1>({id}, row, {pc}, &o)?; return Ok(o[0]); }}",
-            emit_val(values[0])
-          );
+          if ctx.leaf_no_finish {
+            let _ = writeln!(
+              s,
+              "{{ let o = {}; rt.count({ic_expr})?; return Ok(o); }}",
+              emit_val(values[0])
+            );
+          } else if ctx.unchecked_finish {
+            let _ = writeln!(
+              s,
+              "{{ let o = [{}]; rt.count({ic_expr})?; if !DEMAND {{ rt.finish_unchecked::<1>({id}, row, {pc}, &o)?; }} \
+               else {{ rt.finish_mode::<1, DEMAND>({id}, row, {pc}, &o)?; }} return Ok(o[0]); }}",
+              emit_val(values[0])
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "{{ let o = [{}]; rt.count({ic_expr})?; rt.finish_mode::<1, DEMAND>({id}, row, {pc}, &o)?; return Ok(o[0]); }}",
+              emit_val(values[0])
+            );
+          }
         },
         m => {
-          let _ = writeln!(
-            s,
-            "{{ *out = [{}]; rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {pc}, out)?; return Ok(()); }}",
-            emit_vals(values)
-          );
+          if ctx.leaf_no_finish {
+            let _ = writeln!(
+              s,
+              "{{ *out = [{}]; rt.count({ic_expr})?; return Ok(()); }}",
+              emit_vals(values)
+            );
+          } else if ctx.unchecked_finish {
+            let _ = writeln!(
+              s,
+              "{{ *out = [{}]; rt.count({ic_expr})?; if !DEMAND {{ rt.finish_unchecked::<{m}>({id}, row, {pc}, out)?; }} \
+               else {{ rt.finish_mode::<{m}, DEMAND>({id}, row, {pc}, out)?; }} return Ok(()); }}",
+              emit_vals(values)
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "{{ *out = [{}]; rt.count({ic_expr})?; rt.finish_mode::<{m}, DEMAND>({id}, row, {pc}, out)?; return Ok(()); }}",
+              emit_vals(values)
+            );
+          }
         },
       }
       true
@@ -1802,19 +2468,23 @@ fn emit_opt_body(
   opt: &OptFunction,
   is_heavy: &[bool],
   entry_pf: &[PrefetchSpec],
+  skip_grow: &[bool],
+  leaf_no_finish: bool,
+  unchecked_finish: bool,
 ) {
   let (n, m) = (opt.inputs, opt.outputs);
+  let row_param = if leaf_no_finish { "" } else { "row: usize, " };
   let sig = match m {
     0 => format!(
-      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) \
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, {row_param}arg: &[B::Element; {n}]) \
        -> Result<(), Failed>"
     ),
     1 => format!(
-      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) \
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, {row_param}arg: &[B::Element; {n}]) \
        -> Result<B::Element, Failed>"
     ),
     _ => format!(
-      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}], out: &mut [B::Element; {m}]) \
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, {row_param}arg: &[B::Element; {n}], out: &mut [B::Element; {m}]) \
        -> Result<(), Failed>"
     ),
   };
@@ -1860,7 +2530,10 @@ fn emit_opt_body(
     opt,
     is_heavy,
     entry_pf,
+    skip_grow,
     use_ic_var,
+    leaf_no_finish,
+    unchecked_finish,
   };
 
   if let Some(dom) = &opt.dom {
@@ -2184,9 +2857,9 @@ mod tests {
       "rt.hint_io_read::<8>(11, 0,",
       "rt.hint_io_read::<64>(12, 0,",
       "rt.hint(13, 0,",
-      "rt.begin_or_read::<2, 1>(caller, pc, 10,",
-      "rt.begin_or_read::<2, 8>(caller, pc, 11,",
-      "rt.begin::<2, 64>(caller, pc, 12,",
+      "rt.begin_or_read_mode::<2, 1, DEMAND>(caller, pc, 10,",
+      "rt.begin_or_read_mode::<2, 8, DEMAND>(caller, pc, 11,",
+      "rt.begin_mode::<2, 64, DEMAND>(caller, pc, 12,",
     ] {
       assert!(source.contains(expected), "missing {expected} in:\n{source}");
     }
@@ -2232,7 +2905,8 @@ mod tests {
     let source = crate::native_executor(&program, "Chunked").unwrap();
     assert!(source.contains("mod p0 {"));
     assert!(source.contains("mod p1 {"));
-    assert!(source.contains("p0::f_0::<B>(rt, row, a)?"));
+    assert!(source.contains("p0::f_0::<B, false>(rt, row, a)?"));
+    assert!(source.contains("p0::f_0::<B, true>(rt, row, a)?"));
     assert!(source.contains("super::p1::c_"));
   }
 

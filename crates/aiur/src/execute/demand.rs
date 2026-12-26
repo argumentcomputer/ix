@@ -143,6 +143,40 @@ const BLAKE3_IV_BYTES: [u8; 32] = [
 const MSG_PERMUTATION: [usize; 16] =
   [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 
+/// RFC 7693 §2.6 `BLAKE2b-512` initialization vector `IV[0..8]`.
+const BLAKE2B_IV: [u64; 8] = [
+  0x6a09_e667_f3bc_c908,
+  0xbb67_ae85_84ca_a73b,
+  0x3c6e_f372_fe94_f82b,
+  0xa54f_f53a_5f1d_36f1,
+  0x510e_527f_ade6_82d1,
+  0x9b05_688c_2b3e_6c1f,
+  0x1f83_d9ab_fb41_bd6b,
+  0x5be0_cd19_137e_2179,
+];
+
+/// RFC 7693 §2.7 `BLAKE2b` 12-round message-word permutation `SIGMA[0..12]`.
+const BLAKE2B_SIGMA: [[usize; 16]; 12] = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+  [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+  [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+  [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+  [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+  [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+  [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+  [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+  [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+];
+
+/// Chunk size in bytes (`16 KiB`) for the `B2M16` streaming Merkle tree.
+const B2M16_CHUNK_SIZE: usize = 16_384;
+
+/// Goldilocks prime `p = 2^64 - 2^32 + 1`.
+const GOLDILOCKS_MODULUS: u64 = 0xffff_ffff_0000_0001;
+
 /// Lightweight diagnostic counters collected during a demand execution.
 #[derive(Clone, Debug, Default)]
 pub struct DemandStats {
@@ -201,6 +235,49 @@ pub(crate) enum DemandIntercept {
   BytesPrimHashProj39,
   BytesPrimHashProj,
 
+  // BLAKE2b-512 & 64 B B2M16
+  Blake2b512Round,
+  Blake2b512Compress,
+  Blake2b512CompressPair,
+  Blake2b512V7SqueezeBlock,
+  Blake2b512HashSingleBlock,
+  Blake2b512GlIsCanonical,
+  Blake2b512U64Inc,
+  B2M16Hash {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+  },
+  B2M16BytesToAddr {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+    addr_memory_type: usize,
+  },
+  B2M16VerifyBytesAgainst {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+    addr_is_ptr: bool,
+  },
+  B2M16AddressToFields,
+  B2M16Digest64ToAddr {
+    addr_memory_type: usize,
+  },
+  B2M16PackDigest,
+  B2M16Addr64Eq {
+    start_byte: usize,
+  },
+  B2M16LinearCompress64Nat32,
+  B2M16LinearXor32,
+  B2M16LinearXorByte,
+  B2M16LinearRootLoop {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+    stack_nil_tag: u64,
+  },
+  B2M16LinearStreamHash {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+  },
+
   // Witness IO
   IxvmIoReadByteStream {
     stream_memory_type: usize,
@@ -208,6 +285,12 @@ pub(crate) enum DemandIntercept {
     stream_nil_tag: u64,
   },
   IxvmIoReadInfo {
+    info_site: (usize, usize),
+    stream_memory_type: usize,
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+  },
+  IxvmIoReadInfo64 {
     info_site: (usize, usize),
     stream_memory_type: usize,
     stream_cons_tag: u64,
@@ -237,7 +320,16 @@ pub(crate) enum DemandIntercept {
     stream_cons_tag: u64,
     stream_nil_tag: u64,
   },
+  IxvmIoAddress64ToStream {
+    stream_memory_type: usize,
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+  },
   IxvmIoStreamToAddr32 {
+    stream_cons_tag: u64,
+    stream_nil_tag: u64,
+  },
+  IxvmIoStreamToAddr64 {
     stream_cons_tag: u64,
     stream_nil_tag: u64,
   },
@@ -363,6 +455,16 @@ pub(crate) enum DemandIntercept {
   UInt64And,
   UInt64Or,
   UInt64Xor,
+
+  // Compiled IxCCAiur Prog:: arithmetic helpers
+  ProgCheckU24,
+  ProgCheckU56,
+  ProgDivmod256_56,
+  ProgSubBorrow56,
+  ProgDivmod56,
+  ProgMul56,
+  ProgDivmodU8,
+  ProgDivmodSmall56,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -397,6 +499,7 @@ struct LayerLayout {
 #[derive(Clone, Copy)]
 struct IoHintSites {
   info: Option<(usize, usize)>,
+  info64: Option<(usize, usize)>,
   claim: Option<(usize, usize)>,
   tag32: Option<(usize, usize)>,
   tag64: Option<(usize, usize)>,
@@ -596,6 +699,133 @@ fn detect_intercept<B: FieldBackend>(
       Some(DemandIntercept::BytesPrimHashProj)
     },
 
+    // --- BLAKE2b-512 & 64 B B2M16 ---
+    "Blake2b512::blake2b_round"
+      if caps.u8_ok && in_w == 256 && out_w == 128 =>
+    {
+      Some(DemandIntercept::Blake2b512Round)
+    },
+    "Blake2b512::compress" if caps.u8_ok && in_w == 209 && out_w == 64 => {
+      Some(DemandIntercept::Blake2b512Compress)
+    },
+    "Blake2b512::compress_pair" if caps.u8_ok && in_w == 192 && out_w == 64 => {
+      Some(DemandIntercept::Blake2b512CompressPair)
+    },
+    "Blake2b512::v7_squeeze_block"
+      if caps.u8_ok && in_w == 144 && out_w == 64 =>
+    {
+      Some(DemandIntercept::Blake2b512V7SqueezeBlock)
+    },
+    "Blake2b512::hash_single_block"
+      if caps.u8_ok && in_w == 193 && out_w == 64 =>
+    {
+      Some(DemandIntercept::Blake2b512HashSingleBlock)
+    },
+    "Blake2b512::gl_is_canonical"
+      if caps.u32_ok && in_w == 8 && out_w == 1 =>
+    {
+      Some(DemandIntercept::Blake2b512GlIsCanonical)
+    },
+    "Blake2b512::u64_inc" if caps.u8_ok && in_w == 8 && out_w == 8 => {
+      Some(DemandIntercept::Blake2b512U64Inc)
+    },
+    "B2M16::hash"
+      if caps.u8_ok && in_w == 1 && out_w == 64 && func.params.len() == 1 =>
+    {
+      let stream = stream_enum_layout(program, &func.params[0])?;
+      Some(DemandIntercept::B2M16Hash {
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+      })
+    },
+    "B2M16::bytes_to_addr"
+      if caps.u8_ok && in_w == 1 && out_w == 1 && func.params.len() == 1 =>
+    {
+      let stream = stream_enum_layout(program, &func.params[0])?;
+      let (addr_memory_type, addr_w) = ptr_target_info(program, &func.result)?;
+      if addr_w != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16BytesToAddr {
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+        addr_memory_type,
+      })
+    },
+    "B2M16::verify_bytes_against"
+      if caps.u8_ok && in_w == 65 && out_w == 0 && func.params.len() == 2 =>
+    {
+      let stream = stream_enum_layout(program, &func.params[0])?;
+      Some(DemandIntercept::B2M16VerifyBytesAgainst {
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+        addr_is_ptr: false,
+      })
+    },
+    "B2M16::verify_bytes_against"
+      if caps.u8_ok && in_w == 2 && out_w == 0 && func.params.len() == 2 =>
+    {
+      let stream = stream_enum_layout(program, &func.params[0])?;
+      let (_, addr_w) = ptr_target_info(program, &func.params[1])?;
+      if addr_w != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16VerifyBytesAgainst {
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+        addr_is_ptr: true,
+      })
+    },
+    "B2M16::address_to_fields"
+      if caps.u8_ok && in_w == 1 && out_w == 64 && func.params.len() == 1 =>
+    {
+      let (_, addr_w) = ptr_target_info(program, &func.params[0])?;
+      if addr_w != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16AddressToFields)
+    },
+    "BytesPrim::b2m16_compress64"
+      if caps.u56_ok && in_w == 51 && out_w == 16 =>
+    {
+      Some(DemandIntercept::B2M16LinearCompress64Nat32)
+    },
+    "BytesPrim::b2m16_compress64"
+      if caps.u8_ok && in_w == 209 && out_w == 64 =>
+    {
+      Some(DemandIntercept::Blake2b512Compress)
+    },
+    "B2M16::digest64_to_addr" if caps.u8_ok && in_w == 64 && out_w == 1 => {
+      let (addr_memory_type, addr_w) = ptr_target_info(program, &func.result)?;
+      if addr_w != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16Digest64ToAddr { addr_memory_type })
+    },
+    "B2M16::pack_digest" if caps.u32_ok && in_w == 64 && out_w == 8 => {
+      Some(DemandIntercept::B2M16PackDigest)
+    },
+    "B2M16::address64_eq"
+      if caps.u56_ok && in_w == 2 && out_w == 1 && func.params.len() == 2 =>
+    {
+      let (_, w0) = ptr_target_info(program, &func.params[0])?;
+      let (_, w1) = ptr_target_info(program, &func.params[1])?;
+      if w0 != 64 || w1 != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16Addr64Eq { start_byte: 0 })
+    },
+    "B2M16::address64_eq_tail"
+      if caps.u56_ok && in_w == 2 && out_w == 1 && func.params.len() == 2 =>
+    {
+      let (_, w0) = ptr_target_info(program, &func.params[0])?;
+      let (_, w1) = ptr_target_info(program, &func.params[1])?;
+      if w0 != 64 || w1 != 64 {
+        return None;
+      }
+      Some(DemandIntercept::B2M16Addr64Eq { start_byte: 1 })
+    },
+
     // --- Witness IO ---
     "IxVMIO::read_byte_stream"
       if caps.u32_ok && in_w == 3 && out_w == 1 && func.params.len() == 3 =>
@@ -613,6 +843,19 @@ fn detect_intercept<B: FieldBackend>(
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxvmIoReadInfo {
+        info_site,
+        stream_memory_type,
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+      })
+    },
+    "IxVMIO::read_info64" | "IxVMIO::read_info"
+      if caps.u32_ok && in_w == 65 && out_w == 1 =>
+    {
+      let info_site = io_sites.info64?;
+      let stream = stream_enum_layout(program, &func.result)?;
+      let stream_memory_type = stream.memory_type?;
+      Some(DemandIntercept::IxvmIoReadInfo64 {
         info_site,
         stream_memory_type,
         stream_cons_tag: stream.cons_tag,
@@ -664,11 +907,29 @@ fn detect_intercept<B: FieldBackend>(
         stream_nil_tag: stream.nil_tag,
       })
     },
+    "IxVMIO::address64_to_stream" if caps.u8_ok && in_w == 64 && out_w == 1 => {
+      let stream = stream_enum_layout(program, &func.result)?;
+      let stream_memory_type = stream.memory_type?;
+      Some(DemandIntercept::IxvmIoAddress64ToStream {
+        stream_memory_type,
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+      })
+    },
     "IxVMIO::stream_to_addr32"
       if caps.u8_ok && in_w == 1 && out_w == 32 && func.params.len() == 1 =>
     {
       let stream = stream_enum_layout(program, &func.params[0])?;
       Some(DemandIntercept::IxvmIoStreamToAddr32 {
+        stream_cons_tag: stream.cons_tag,
+        stream_nil_tag: stream.nil_tag,
+      })
+    },
+    "IxVMIO::stream_to_addr64"
+      if caps.u8_ok && in_w == 1 && out_w == 64 && func.params.len() == 1 =>
+    {
+      let stream = stream_enum_layout(program, &func.params[0])?;
+      Some(DemandIntercept::IxvmIoStreamToAddr64 {
         stream_cons_tag: stream.cons_tag,
         stream_nil_tag: stream.nil_tag,
       })
@@ -985,8 +1246,486 @@ fn detect_intercept<B: FieldBackend>(
     "UInt64::xor" if caps.u8_ok && in_w == 16 && out_w == 8 => {
       Some(DemandIntercept::UInt64Xor)
     },
+
+    // --- Compiled IxCCAiur Prog:: arithmetic helpers ---
+    "Prog::check_u24" if caps.u32_ok && in_w == 1 && out_w == 0 => {
+      Some(DemandIntercept::ProgCheckU24)
+    },
+    "Prog::check_u56" if caps.u56_ok && in_w == 1 && out_w == 0 => {
+      Some(DemandIntercept::ProgCheckU56)
+    },
+    "Prog::divmod_256_56" if caps.u56_ok && in_w == 1 && out_w == 2 => {
+      Some(DemandIntercept::ProgDivmod256_56)
+    },
+    "Prog::sub_borrow_56" if caps.u56_ok && in_w == 2 && out_w == 2 => {
+      Some(DemandIntercept::ProgSubBorrow56)
+    },
+    "Prog::divmod_56" if caps.u56_ok && in_w == 2 && out_w == 2 => {
+      Some(DemandIntercept::ProgDivmod56)
+    },
+    "Prog::mul_56" if caps.u56_ok && in_w == 2 && out_w == 1 => {
+      Some(DemandIntercept::ProgMul56)
+    },
+    "Prog::divmod_u8" if caps.u8_ok && in_w == 2 && out_w == 2 => {
+      Some(DemandIntercept::ProgDivmodU8)
+    },
+    "Prog::divmod_small_56" if caps.u56_ok && in_w == 2 && out_w == 2 => {
+      Some(DemandIntercept::ProgDivmodSmall56)
+    },
     _ => None,
   }
+}
+
+fn type_has_ptr(ty: &Type) -> bool {
+  match ty {
+    Type::Ptr { .. } => true,
+    Type::Tuple { items } => items.iter().any(type_has_ptr),
+    Type::Field | Type::Enum { .. } => false,
+  }
+}
+
+fn is_pure_arithmetic_fn<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  fn_id: usize,
+) -> bool {
+  let func = &program.program.functions[fn_id];
+  if func.params.iter().any(type_has_ptr) || type_has_ptr(&func.result) {
+    return false;
+  }
+  !func.code.iter().any(|op| {
+    matches!(
+      op,
+      Instruction::Store { .. }
+        | Instruction::Load { .. }
+        | Instruction::Hint { .. }
+    )
+  })
+}
+
+fn structural_byte_stream_layout<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  ty: &Type,
+) -> Option<(u64, u64)> {
+  let Type::Ptr { target } = ty else { return None };
+  let Type::Enum { name } = target.as_ref() else { return None };
+  let decl = program.program.enums.iter().find(|e| e.name == *name)?;
+  if decl.constructors.len() != 2 {
+    return None;
+  }
+  let mut cons_tag = None;
+  let mut nil_tag = None;
+  for (idx, ctor) in decl.constructors.iter().enumerate() {
+    if ctor.fields.is_empty() {
+      nil_tag = Some(idx as u64);
+    } else if ctor.fields.len() == 2 && ctor.fields[1] == *ty {
+      let elem_w = ctor.fields[0]
+        .layout(&program.program.enums, &mut Vec::new())
+        .ok()?
+        .width();
+      if elem_w == 1 {
+        cons_tag = Some(idx as u64);
+      }
+    }
+  }
+  let mt = find_memory_type(program, target.as_ref())?;
+  if program.memory_types[mt].1.width() != 3 {
+    return None;
+  }
+  Some((cons_tag?, nil_tag?))
+}
+
+fn structural_stack_nil_tag<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  ty: &Type,
+) -> Option<u64> {
+  let Type::Ptr { target } = ty else { return None };
+  let Type::Enum { name } = target.as_ref() else { return None };
+  let decl = program.program.enums.iter().find(|e| e.name == *name)?;
+  if decl.constructors.len() != 2 {
+    return None;
+  }
+  let mut nil_tag = None;
+  let mut cons_ok = false;
+  for (idx, ctor) in decl.constructors.iter().enumerate() {
+    if ctor.fields.is_empty() {
+      nil_tag = Some(idx as u64);
+    } else if ctor.fields.len() == 2 && ctor.fields[1] == *ty {
+      let elem_w = ctor.fields[0]
+        .layout(&program.program.enums, &mut Vec::new())
+        .ok()?
+        .width();
+      if elem_w == 1 {
+        cons_ok = true;
+      }
+    }
+  }
+  let mt = find_memory_type(program, target.as_ref())?;
+  if !cons_ok || program.memory_types[mt].1.width() != 3 {
+    return None;
+  }
+  nil_tag
+}
+
+/// Structurally detects compiled `IxCCAiur.IxVM.B2M16Linear` functions
+/// (`compress64Nat32`, `xor32`, `xorByte`, and the 16 KiB Merkle root loop /
+/// stream wrappers) inside `Prog::f*` compiled artifacts by matching all 18
+/// RFC 7693 `BLAKE2b-512` IV/`!IV[6]` 32-bit half-word constants, `IxB2mLeaf`
+/// personalization words, and exact call graph topology.
+fn detect_b2m16_linear_intercepts<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  caps: FieldCaps,
+) -> Vec<(usize, DemandIntercept)> {
+  if !caps.u56_ok {
+    return Vec::new();
+  }
+  const REQUIRED_CONSTS: [u64; 18] = [
+    BLAKE2B_IV[0] & 0xffff_ffff,
+    BLAKE2B_IV[0] >> 32,
+    BLAKE2B_IV[1] & 0xffff_ffff,
+    BLAKE2B_IV[1] >> 32,
+    BLAKE2B_IV[2] & 0xffff_ffff,
+    BLAKE2B_IV[2] >> 32,
+    BLAKE2B_IV[3] & 0xffff_ffff,
+    BLAKE2B_IV[3] >> 32,
+    BLAKE2B_IV[4] & 0xffff_ffff,
+    BLAKE2B_IV[4] >> 32,
+    BLAKE2B_IV[5] & 0xffff_ffff,
+    BLAKE2B_IV[5] >> 32,
+    BLAKE2B_IV[6] & 0xffff_ffff,
+    BLAKE2B_IV[6] >> 32,
+    (!BLAKE2B_IV[6]) & 0xffff_ffff,
+    (!BLAKE2B_IV[6]) >> 32,
+    BLAKE2B_IV[7] & 0xffff_ffff,
+    BLAKE2B_IV[7] >> 32,
+  ];
+
+  let n_fns = program.program.functions.len();
+  let mut detected = Vec::new();
+  for fn_id in 0..n_fns {
+    if program.inputs[fn_id].width() != 51
+      || program.outputs[fn_id].width() != 16
+      || !is_pure_arithmetic_fn(program, fn_id)
+    {
+      continue;
+    }
+    let func = &program.program.functions[fn_id];
+    let mut seen_mask = 0u32;
+    let mut round_fn: Option<usize> = None;
+    let mut round_calls = 0usize;
+    let mut xor32_fn: Option<usize> = None;
+    let mut xor32_calls = 0usize;
+    let mut ok = true;
+    for op in &func.code {
+      match op {
+        Instruction::Literal { value, .. } => {
+          if let Some(pos) =
+            REQUIRED_CONSTS.iter().position(|&c| B::Word::from(c) == *value)
+          {
+            seen_mask |= 1u32 << pos;
+          }
+        },
+        Instruction::Call { function: callee, .. } => {
+          if *callee >= n_fns {
+            ok = false;
+            break;
+          }
+          let cw =
+            (program.inputs[*callee].width(), program.outputs[*callee].width());
+          match cw {
+            (65, 32) => {
+              if let Some(prev) = round_fn
+                && prev != *callee
+              {
+                ok = false;
+                break;
+              }
+              round_fn = Some(*callee);
+              round_calls += 1;
+            },
+            (2, 1) => {
+              if let Some(prev) = xor32_fn
+                && prev != *callee
+              {
+                ok = false;
+                break;
+              }
+              xor32_fn = Some(*callee);
+              xor32_calls += 1;
+            },
+            (2, 2) => {},
+            _ => {
+              ok = false;
+              break;
+            },
+          }
+        },
+        _ => {},
+      }
+    }
+    if !ok || seen_mask != (1u32 << REQUIRED_CONSTS.len()) - 1 {
+      continue;
+    }
+    let (Some(round_id), Some(xor32_id)) = (round_fn, xor32_fn) else {
+      continue;
+    };
+    if round_calls != 24
+      || xor32_calls != 72
+      || !is_pure_arithmetic_fn(program, round_id)
+      || !is_pure_arithmetic_fn(program, xor32_id)
+    {
+      continue;
+    }
+    detected.push((fn_id, DemandIntercept::B2M16LinearCompress64Nat32));
+    detected.push((xor32_id, DemandIntercept::B2M16LinearXor32));
+
+    // Identify `xorByte` (`2 -> 1`) called 4 times by `xor32` and backed by
+    // `BytesPrim::byte_crumbs4`.
+    let mut xor_byte_fn: Option<usize> = None;
+    let mut xor_byte_calls = 0usize;
+    let mut saw_256 = false;
+    let mut saw_65536 = false;
+    let mut saw_16777216 = false;
+    for op in &program.program.functions[xor32_id].code {
+      match op {
+        Instruction::Literal { value, .. } if *value == B::Word::from(256u64) => {
+          saw_256 = true;
+        },
+        Instruction::Literal { value, .. }
+          if *value == B::Word::from(65_536u64) =>
+        {
+          saw_65536 = true;
+        },
+        Instruction::Literal { value, .. }
+          if *value == B::Word::from(16_777_216u64) =>
+        {
+          saw_16777216 = true;
+        },
+        Instruction::Call { function: callee, .. }
+          if *callee < n_fns
+            && program.inputs[*callee].width() == 2
+            && program.outputs[*callee].width() == 1 =>
+        {
+          if let Some(prev) = xor_byte_fn
+            && prev != *callee
+          {
+            xor_byte_fn = None;
+            break;
+          }
+          xor_byte_fn = Some(*callee);
+          xor_byte_calls += 1;
+        },
+        _ => {},
+      }
+    }
+    if saw_256
+      && saw_65536
+      && saw_16777216
+      && xor_byte_calls == 4
+      && let Some(xb_id) = xor_byte_fn
+      && is_pure_arithmetic_fn(program, xb_id)
+    {
+      let crumbs_calls = program.program.functions[xb_id]
+        .code
+        .iter()
+        .filter(|op| {
+          matches!(
+            op,
+            Instruction::Call { function: callee, .. }
+              if *callee < n_fns
+                && program.program.functions[*callee].name == "BytesPrim::byte_crumbs4"
+          )
+        })
+        .count();
+      if crumbs_calls == 2 {
+        detected.push((xb_id, DemandIntercept::B2M16LinearXorByte));
+      }
+    }
+
+    // Identify the compiled `B2M16` 16 KiB Merkle tree helpers built on top of
+    // `compress64Nat32` (`fn_id`):
+    // - `leaf_loop_fn` (`19 -> 16`, calls `fn_id` and itself)
+    // - `finalize_fn`  (`33 -> 16`, calls `fn_id` and itself)
+    // - `push_fn`      (`19 -> 1`,  calls `fn_id` and itself)
+    // - `root_loop_fn` (`4 -> 16`,  calls `leaf_loop_fn`, `finalize_fn`,
+    //   `push_fn`, itself, and carries the `IxB2mLeaf` personalization words)
+    let fn_calls_both = |cand: usize, target_a: usize, target_b: usize| -> bool {
+      let mut saw_a = false;
+      let mut saw_b = false;
+      for op in &program.program.functions[cand].code {
+        if let Instruction::Call { function: callee, .. } = op {
+          if *callee == target_a {
+            saw_a = true;
+          }
+          if *callee == target_b {
+            saw_b = true;
+          }
+        }
+      }
+      saw_a && saw_b
+    };
+    let mut leaf_loop_fns = Vec::new();
+    let mut finalize_fns = Vec::new();
+    let mut push_fns = Vec::new();
+    for cand in 0..n_fns {
+      let w = (program.inputs[cand].width(), program.outputs[cand].width());
+      match w {
+        (19, 16) if fn_calls_both(cand, fn_id, cand) => {
+          leaf_loop_fns.push(cand);
+        },
+        (33, 16) if fn_calls_both(cand, fn_id, cand) => {
+          finalize_fns.push(cand);
+        },
+        (19, 1) if fn_calls_both(cand, fn_id, cand) => {
+          push_fns.push(cand);
+        },
+        _ => {},
+      }
+    }
+    const LEAF_PERS_CONSTS: [u64; 6] = [
+      2_574_173_442, // IV[6]_lo ^ "ix/b"
+      1_940_698_265, // IV[6]_hi ^ "2m/l"
+      1_008_222_236, // IV[7]_lo ^ "eaf/"
+      1_541_471_343, // IV[7]_hi ^ "v1\0\0"
+      2_600_822_925, // IV[5]_hi ^ 1 (is_root = true)
+      2_600_822_924, // IV[5]_hi     (is_root = false)
+    ];
+    let mut root_loops: Vec<(usize, u64, u64)> = Vec::new();
+    for cand in 0..n_fns {
+      if program.inputs[cand].width() != 4
+        || program.outputs[cand].width() != 16
+      {
+        continue;
+      }
+      let cand_fn = &program.program.functions[cand];
+      if cand_fn.params.len() != 4 {
+        continue;
+      }
+      let Some((stream_cons_tag, stream_nil_tag)) =
+        structural_byte_stream_layout(program, &cand_fn.params[1])
+      else {
+        continue;
+      };
+      let Some(stack_nil_tag) =
+        structural_stack_nil_tag(program, &cand_fn.params[3])
+      else {
+        continue;
+      };
+      let mut pers_mask = 0u32;
+      let mut saw_leaf = false;
+      let mut saw_finalize = false;
+      let mut saw_push = false;
+      let mut saw_self = false;
+      for op in &cand_fn.code {
+        match op {
+          Instruction::Literal { value, .. } => {
+            if let Some(pos) = LEAF_PERS_CONSTS
+              .iter()
+              .position(|&c| B::Word::from(c) == *value)
+            {
+              pers_mask |= 1u32 << pos;
+            }
+          },
+          Instruction::Call { function: callee, .. } => {
+            if leaf_loop_fns.contains(callee) {
+              saw_leaf = true;
+            }
+            if finalize_fns.contains(callee) {
+              saw_finalize = true;
+            }
+            if push_fns.contains(callee) {
+              saw_push = true;
+            }
+            if *callee == cand {
+              saw_self = true;
+            }
+          },
+          _ => {},
+        }
+      }
+      if pers_mask == (1u32 << LEAF_PERS_CONSTS.len()) - 1
+        && saw_leaf
+        && saw_finalize
+        && saw_push
+        && saw_self
+      {
+        detected.push((
+          cand,
+          DemandIntercept::B2M16LinearRootLoop {
+            stream_cons_tag,
+            stream_nil_tag,
+            stack_nil_tag,
+          },
+        ));
+        root_loops.push((cand, stream_cons_tag, stream_nil_tag));
+      }
+    }
+
+    // Identify `1 -> 16` pure stream-hash wrappers around `root_loop_fn`
+    // (`f_33` and `f_32`). If any wrapper (such as `f_33`) is retained by
+    // `DemandPlan::retain`, `CompiledDemandPlan` automatically keeps it and
+    // its callers unintercepted while still intercepting `root_loop_fn` (`f_34`).
+    let mut stream_hashes: Vec<(usize, u64, u64)> = Vec::new();
+    for (root_id, cons_tag, nil_tag) in &root_loops {
+      for cand in 0..n_fns {
+        if program.inputs[cand].width() != 1
+          || program.outputs[cand].width() != 16
+        {
+          continue;
+        }
+        let cand_fn = &program.program.functions[cand];
+        if cand_fn.params.len() != 1
+          || structural_byte_stream_layout(program, &cand_fn.params[0])
+            != Some((*cons_tag, *nil_tag))
+        {
+          continue;
+        }
+        let mut calls = cand_fn.code.iter().filter_map(|op| match op {
+          Instruction::Call { function: callee, .. } => Some(*callee),
+          _ => None,
+        });
+        if calls.next() == Some(*root_id) && calls.next().is_none() {
+          detected.push((
+            cand,
+            DemandIntercept::B2M16LinearStreamHash {
+              stream_cons_tag: *cons_tag,
+              stream_nil_tag: *nil_tag,
+            },
+          ));
+          stream_hashes.push((cand, *cons_tag, *nil_tag));
+        }
+      }
+    }
+    for (inner_id, cons_tag, nil_tag) in stream_hashes {
+      for cand in 0..n_fns {
+        if program.inputs[cand].width() != 1
+          || program.outputs[cand].width() != 16
+        {
+          continue;
+        }
+        let cand_fn = &program.program.functions[cand];
+        if cand_fn.params.len() != 1
+          || structural_byte_stream_layout(program, &cand_fn.params[0])
+            != Some((cons_tag, nil_tag))
+        {
+          continue;
+        }
+        let mut calls = cand_fn.code.iter().filter_map(|op| match op {
+          Instruction::Call { function: callee, .. } => Some(*callee),
+          _ => None,
+        });
+        if calls.next() == Some(inner_id) && calls.next().is_none() {
+          detected.push((
+            cand,
+            DemandIntercept::B2M16LinearStreamHash {
+              stream_cons_tag: cons_tag,
+              stream_nil_tag: nil_tag,
+            },
+          ));
+        }
+      }
+    }
+  }
+  detected
 }
 
 /// Non-intercepted streaming-unique helpers whose inputs almost never repeat;
@@ -1006,6 +1745,14 @@ fn is_streaming_no_memo_name(name: &str) -> bool {
       | "Blake3::finish"
       | "Blake3::bytes_to_block"
       | "Blake3::next_layer"
+      | "B2M16::take_word8"
+      | "B2M16::take_words4"
+      | "B2M16::take_block128"
+      | "B2M16::take_chunk_blocks"
+      | "B2M16::compress_chunk_blocks"
+      | "B2M16::merge_stack"
+      | "B2M16::fold_stack"
+      | "B2M16::hash_chunks"
   )
 }
 
@@ -1021,8 +1768,13 @@ impl DemandPlan {
     let n = program.program.functions.len();
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut io_read_hint_sites = Vec::new();
-    let mut io_sites =
-      IoHintSites { info: None, claim: None, tag32: None, tag64: None };
+    let mut io_sites = IoHintSites {
+      info: None,
+      info64: None,
+      claim: None,
+      tag32: None,
+      tag64: None,
+    };
     for (caller_id, func) in program.program.functions.iter().enumerate() {
       for (pc, op) in func.code.iter().enumerate() {
         match op {
@@ -1031,6 +1783,12 @@ impl DemandPlan {
           },
           Instruction::Hint { channel, key, .. } => match channel.as_str() {
             "ixvm.io.read" => io_read_hint_sites.push((caller_id, pc)),
+            "ixvm.io.info" if key.len() == 33 && io_sites.info.is_none() => {
+              io_sites.info = Some((caller_id, pc));
+            },
+            "ixvm.io.info" if key.len() == 65 && io_sites.info64.is_none() => {
+              io_sites.info64 = Some((caller_id, pc));
+            },
             "ixvm.io.info" if io_sites.info.is_none() => {
               io_sites.info = Some((caller_id, pc));
             },
@@ -1078,6 +1836,11 @@ impl DemandPlan {
       u56_ok: program.field.contains(B::Word::from(U56_LIMIT - 1)),
     };
 
+    let mut structural: Vec<Option<DemandIntercept>> = vec![None; n];
+    for (fn_id, ic) in detect_b2m16_linear_intercepts(program, caps) {
+      structural[fn_id] = Some(ic);
+    }
+
     let mut policies = Vec::with_capacity(n);
     for fn_id in 0..n {
       if is_retained[fn_id] {
@@ -1085,6 +1848,7 @@ impl DemandPlan {
       } else if reaches_retained[fn_id] {
         policies.push(CallPolicy::MemoKeep);
       } else if let Some(ic) = detect_intercept(program, fn_id, caps, io_sites)
+        .or(structural[fn_id])
       {
         policies.push(CallPolicy::Intercept(ic));
       } else if is_streaming_no_memo_name(
@@ -1225,6 +1989,217 @@ fn blake3_compress_from_stage(
 }
 
 #[inline(always)]
+fn blake2b_g(
+  v: &mut [u64; 16],
+  a: usize,
+  b: usize,
+  c: usize,
+  d: usize,
+  x: u64,
+  y: u64,
+) {
+  v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
+  v[d] = (v[d] ^ v[a]).rotate_right(32);
+  v[c] = v[c].wrapping_add(v[d]);
+  v[b] = (v[b] ^ v[c]).rotate_right(24);
+  v[a] = v[a].wrapping_add(v[b]).wrapping_add(y);
+  v[d] = (v[d] ^ v[a]).rotate_right(16);
+  v[c] = v[c].wrapping_add(v[d]);
+  v[b] = (v[b] ^ v[c]).rotate_right(63);
+}
+
+#[inline(always)]
+fn blake2b_round(v: &mut [u64; 16], m: &[u64; 16]) {
+  blake2b_g(v, 0, 4, 8, 12, m[0], m[1]);
+  blake2b_g(v, 1, 5, 9, 13, m[2], m[3]);
+  blake2b_g(v, 2, 6, 10, 14, m[4], m[5]);
+  blake2b_g(v, 3, 7, 11, 15, m[6], m[7]);
+  blake2b_g(v, 0, 5, 10, 15, m[8], m[9]);
+  blake2b_g(v, 1, 6, 11, 12, m[10], m[11]);
+  blake2b_g(v, 2, 7, 8, 13, m[12], m[13]);
+  blake2b_g(v, 3, 4, 9, 14, m[14], m[15]);
+}
+
+#[inline]
+fn blake2b_compress(
+  h: [u64; 8],
+  m: [u64; 16],
+  t_lo: u64,
+  t_hi: u64,
+  is_last: bool,
+) -> [u64; 8] {
+  let mut v = [
+    h[0],
+    h[1],
+    h[2],
+    h[3],
+    h[4],
+    h[5],
+    h[6],
+    h[7],
+    BLAKE2B_IV[0],
+    BLAKE2B_IV[1],
+    BLAKE2B_IV[2],
+    BLAKE2B_IV[3],
+    BLAKE2B_IV[4] ^ t_lo,
+    BLAKE2B_IV[5] ^ t_hi,
+    BLAKE2B_IV[6] ^ if is_last { u64::MAX } else { 0 },
+    BLAKE2B_IV[7],
+  ];
+  for s in &BLAKE2B_SIGMA {
+    let pm = std::array::from_fn(|i| m[s[i]]);
+    blake2b_round(&mut v, &pm);
+  }
+  std::array::from_fn(|i| h[i] ^ v[i] ^ v[i + 8])
+}
+
+#[inline(always)]
+fn b2m16_leaf_init(chunk_idx: u64, chunk_len: u32, is_root: bool) -> [u64; 8] {
+  [
+    0x6a09_e667_f2bd_c948,
+    BLAKE2B_IV[1],
+    BLAKE2B_IV[2],
+    BLAKE2B_IV[3],
+    BLAKE2B_IV[4] ^ chunk_idx,
+    BLAKE2B_IV[5] ^ (u64::from(chunk_len) | (u64::from(is_root) << 32)),
+    0x73ac_b499_996e_c502,
+    0x5be0_fc6f_3c18_401c,
+  ]
+}
+
+#[inline(always)]
+fn b2m16_node_init(is_root: bool) -> [u64; 8] {
+  [
+    0x6a09_e667_f2bd_c948,
+    BLAKE2B_IV[1],
+    BLAKE2B_IV[2],
+    BLAKE2B_IV[3],
+    BLAKE2B_IV[4] ^ u64::from(is_root),
+    BLAKE2B_IV[5],
+    0x71ac_b499_996e_c502,
+    0x5be0_fc6f_3c1b_4516,
+  ]
+}
+
+#[inline]
+fn b2m16_hash_leaf(bytes: &[u8], chunk_idx: u64, is_root: bool) -> [u64; 8] {
+  debug_assert!(bytes.len() <= B2M16_CHUNK_SIZE);
+  let total_len = bytes.len() as u64;
+  #[allow(clippy::cast_possible_truncation)]
+  let mut h = b2m16_leaf_init(chunk_idx, bytes.len() as u32, is_root);
+  if bytes.is_empty() {
+    return blake2b_compress(h, [0u64; 16], 0, 0, true);
+  }
+  let mut off = 0usize;
+  while off < bytes.len() {
+    let end = (off + 128).min(bytes.len());
+    let is_last = end == bytes.len();
+    let mut block_bytes = [0u8; 128];
+    block_bytes[..end - off].copy_from_slice(&bytes[off..end]);
+    let m: [u64; 16] = std::array::from_fn(|i| {
+      let k = i * 8;
+      u64::from_le_bytes(block_bytes[k..k + 8].try_into().unwrap())
+    });
+    let t_lo = if is_last { total_len } else { end as u64 };
+    h = blake2b_compress(h, m, t_lo, 0, is_last);
+    off = end;
+  }
+  h
+}
+
+#[inline]
+fn b2m16_hash_node(left: [u64; 8], right: [u64; 8], is_root: bool) -> [u64; 8] {
+  let mut m = [0u64; 16];
+  m[..8].copy_from_slice(&left);
+  m[8..16].copy_from_slice(&right);
+  blake2b_compress(b2m16_node_init(is_root), m, 128, 0, true)
+}
+
+/// Pure-Rust `B2M16` (`BLAKE2b-512` 16 KiB streaming Merkle tree, 64 B digest),
+/// matching `ix_common::b2m16::root` and `MultiStark::B2M16::hash` bit-for-bit.
+fn b2m16_root(bytes: &[u8]) -> [u8; 64] {
+  let root_words = if bytes.len() <= B2M16_CHUNK_SIZE {
+    b2m16_hash_leaf(bytes, 0, true)
+  } else {
+    let mut stack: Vec<[u64; 8]> = Vec::with_capacity(64);
+    let mut off = 0usize;
+    let mut chunk_idx = 0u64;
+    while off + B2M16_CHUNK_SIZE < bytes.len() {
+      let mut cv =
+        b2m16_hash_leaf(&bytes[off..off + B2M16_CHUNK_SIZE], chunk_idx, false);
+      chunk_idx += 1;
+      let mut t = chunk_idx;
+      while (t & 1) == 0 {
+        let left = stack.pop().expect("balanced CV stack");
+        cv = b2m16_hash_node(left, cv, false);
+        t >>= 1;
+      }
+      stack.push(cv);
+      off += B2M16_CHUNK_SIZE;
+    }
+    let mut acc = b2m16_hash_leaf(&bytes[off..], chunk_idx, false);
+    while let Some(left) = stack.pop() {
+      acc = b2m16_hash_node(left, acc, stack.is_empty());
+    }
+    acc
+  };
+  let mut out = [0u8; 64];
+  for (i, w) in root_words.into_iter().enumerate() {
+    out[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+  }
+  out
+}
+
+#[inline]
+fn decode_u64_words_from_u8s<const W: usize, B: FieldBackend>(
+  field: B,
+  elems: &[B::Element],
+) -> Option<[u64; W]> {
+  let mut out = [0u64; W];
+  for (i, slot) in out.iter_mut().enumerate() {
+    *slot = decode_u64_bytes(field, &elems[i * 8..i * 8 + 8])?;
+  }
+  Some(out)
+}
+
+#[inline]
+fn encode_u64_words_to_u8s<B: FieldBackend>(
+  field: B,
+  words: &[u64],
+  out: &mut [B::Element],
+) {
+  for (i, &w) in words.iter().enumerate() {
+    encode_u64_bytes(field, w, &mut out[i * 8..i * 8 + 8]);
+  }
+}
+
+#[inline]
+fn decode_u64_words_from_u32_pairs<const W: usize, B: FieldBackend>(
+  field: B,
+  elems: &[B::Element],
+) -> Option<[u64; W]> {
+  let mut out = [0u64; W];
+  for (i, slot) in out.iter_mut().enumerate() {
+    let lo = u32::try_from(field.try_to_u64(elems[i * 2]).ok()?).ok()?;
+    let hi = u32::try_from(field.try_to_u64(elems[i * 2 + 1]).ok()?).ok()?;
+    *slot = u64::from(lo) | (u64::from(hi) << 32);
+  }
+  Some(out)
+}
+
+#[inline]
+fn encode_u64_words_to_u32_pairs<B: FieldBackend>(
+  field: B,
+  words: &[u64],
+  out: &mut [B::Element],
+) {
+  for (i, &w) in words.iter().enumerate() {
+    out[i * 2] = field.from_u64(w & 0xffff_ffff);
+    out[i * 2 + 1] = field.from_u64(w >> 32);
+  }
+}
+
+#[inline(always)]
 fn elem_to_u8<B: FieldBackend>(field: B, v: B::Element) -> Option<u8> {
   u8::try_from(field.try_to_u64(v).ok()?).ok()
 }
@@ -1301,14 +2276,16 @@ fn encode_digest_words<B: FieldBackend>(
 
 pub(crate) struct DemandScratch<E> {
   stream_digest_cache: FxHashMap<u64, [u8; 32]>,
+  stream_b2m16_cache: FxHashMap<u64, ([u8; 64], u64)>,
   stream_arena_spans: FxHashMap<u64, (usize, usize, usize)>,
   stream_ptr_cache: FxHashMap<(usize, usize, usize), u64>,
   stream_nil_ptr: Option<u64>,
   stream_bucket: Option<usize>,
   addr_bucket: Option<usize>,
+  addr64_bucket: Option<usize>,
   scratch_bytes: Vec<u8>,
-  io_key_buf: [E; 33],
-  pub(crate) intercept_out: [E; 32],
+  io_key_buf: [E; 65],
+  pub(crate) intercept_out: [E; 128],
 }
 
 impl<E: Copy> DemandScratch<E> {
@@ -1316,17 +2293,20 @@ impl<E: Copy> DemandScratch<E> {
     zero: E,
     stream_bucket: Option<usize>,
     addr_bucket: Option<usize>,
+    addr64_bucket: Option<usize>,
   ) -> Self {
     Self {
       stream_digest_cache: FxHashMap::default(),
+      stream_b2m16_cache: FxHashMap::default(),
       stream_arena_spans: FxHashMap::default(),
       stream_ptr_cache: FxHashMap::default(),
       stream_nil_ptr: None,
       stream_bucket,
       addr_bucket,
+      addr64_bucket,
       scratch_bytes: Vec::new(),
-      io_key_buf: [zero; 33],
-      intercept_out: [zero; 32],
+      io_key_buf: [zero; 65],
+      intercept_out: [zero; 128],
     }
   }
 }
@@ -1862,6 +2842,85 @@ fn stream_digest<B: FieldBackend>(
   Some(digest)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn stream_b2m16_digest_with_len<B: FieldBackend>(
+  memory: &Memory<B::Element>,
+  field: B,
+  stream_ptr: u64,
+  stream_cons_tag: u64,
+  stream_nil_tag: u64,
+  arenas: Option<&[ArenaData<'_>]>,
+  scratch: &mut DemandScratch<B::Element>,
+) -> Option<([u8; 64], u64)> {
+  if let Some(&entry) = scratch.stream_b2m16_cache.get(&stream_ptr) {
+    return Some(entry);
+  }
+  if let Some(&(channel, offset, len)) =
+    scratch.stream_arena_spans.get(&stream_ptr)
+    && let Some(arenas) = arenas
+    && let Some(ArenaData::Bytes(bytes)) = arenas.get(channel)
+    && let Some(end) = offset.checked_add(len)
+    && let Some(slice) = bytes.get(offset..end)
+  {
+    let digest = b2m16_root(slice);
+    let entry = (digest, slice.len() as u64);
+    scratch.stream_b2m16_cache.insert(stream_ptr, entry);
+    return Some(entry);
+  }
+  let stream_bucket = scratch.stream_bucket?;
+  scratch.scratch_bytes.clear();
+  let max_steps = memory.bucket_len(stream_bucket);
+  let mut cur = stream_ptr;
+  let mut steps = 0usize;
+  loop {
+    match pop_stream_byte(
+      memory,
+      stream_bucket,
+      field,
+      cur,
+      stream_cons_tag,
+      stream_nil_tag,
+    ) {
+      PopByte::Nil => break,
+      PopByte::Byte(byte, next) => {
+        if steps >= max_steps {
+          return None;
+        }
+        scratch.scratch_bytes.push(byte);
+        cur = next;
+        steps += 1;
+      },
+      PopByte::Invalid => return None,
+    }
+  }
+  let digest = b2m16_root(&scratch.scratch_bytes);
+  let entry = (digest, scratch.scratch_bytes.len() as u64);
+  scratch.stream_b2m16_cache.insert(stream_ptr, entry);
+  Some(entry)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_b2m16_digest<B: FieldBackend>(
+  memory: &Memory<B::Element>,
+  field: B,
+  stream_ptr: u64,
+  stream_cons_tag: u64,
+  stream_nil_tag: u64,
+  arenas: Option<&[ArenaData<'_>]>,
+  scratch: &mut DemandScratch<B::Element>,
+) -> Option<[u8; 64]> {
+  stream_b2m16_digest_with_len(
+    memory,
+    field,
+    stream_ptr,
+    stream_cons_tag,
+    stream_nil_tag,
+    arenas,
+    scratch,
+  )
+  .map(|(digest, _)| digest)
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn try_intercept<B: FieldBackend>(
   intercept: DemandIntercept,
@@ -2038,7 +3097,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       if rest_words[0] != field.from_u64(layer_nil_tag) {
         return Ok(InterceptOutcome::Fallback);
       }
-      scratch.intercept_out.copy_from_slice(&layer_words[2..34]);
+      scratch.intercept_out[..32].copy_from_slice(&layer_words[2..34]);
       Ok(InterceptOutcome::Handled(32))
     },
     DemandIntercept::Blake3VerifyBytesAgainst {
@@ -2107,6 +3166,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       encode_digest_words(field, digest.as_bytes(), &mut scratch.intercept_out);
       Ok(InterceptOutcome::Handled(8))
     },
+
     DemandIntercept::BytesPrimHashNode65 => {
       let mut buf = [0u8; 65];
       let mut l_bytes = [0u8; 32];
@@ -2123,6 +3183,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       encode_digest_words(field, digest.as_bytes(), &mut scratch.intercept_out);
       Ok(InterceptOutcome::Handled(8))
     },
+
     DemandIntercept::BytesPrimHashProj38 => {
       let (Some(tb), Some(ib)) =
         (elem_to_u8(field, args[0]), elem_to_u8(field, args[1]))
@@ -2141,6 +3202,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       encode_digest_words(field, digest.as_bytes(), &mut scratch.intercept_out);
       Ok(InterceptOutcome::Handled(8))
     },
+
     DemandIntercept::BytesPrimHashProj39 => {
       let (Some(tb), Some(ib), Some(cb)) = (
         elem_to_u8(field, args[0]),
@@ -2162,6 +3224,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       encode_digest_words(field, digest.as_bytes(), &mut scratch.intercept_out);
       Ok(InterceptOutcome::Handled(8))
     },
+
     DemandIntercept::BytesPrimHashProj => {
       let (Some(tb), Some(ib), Some(has_cidx), Some(cb)) = (
         elem_to_u8(field, args[0]),
@@ -2194,6 +3257,393 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       };
       encode_digest_words(field, digest.as_bytes(), &mut scratch.intercept_out);
       Ok(InterceptOutcome::Handled(8))
+    },
+
+    // --- BLAKE2b-512 & 64 B B2M16 ---
+    DemandIntercept::Blake2b512Round => {
+      let (Some(mut v), Some(m)) = (
+        decode_u64_words_from_u8s::<16, _>(field, &args[..128]),
+        decode_u64_words_from_u8s::<16, _>(field, &args[128..256]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      blake2b_round(&mut v, &m);
+      encode_u64_words_to_u8s(field, &v, &mut scratch.intercept_out[..128]);
+      Ok(InterceptOutcome::Handled(128))
+    },
+    DemandIntercept::Blake2b512Compress => {
+      let (Some(h), Some(m), Some(t_lo), Some(t_hi)) = (
+        decode_u64_words_from_u8s::<8, _>(field, &args[..64]),
+        decode_u64_words_from_u8s::<16, _>(field, &args[64..192]),
+        decode_u64_bytes(field, &args[192..200]),
+        decode_u64_bytes(field, &args[200..208]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let is_last = match field.try_to_u64(args[208]) {
+        Ok(0) => false,
+        Ok(1) => true,
+        _ => return Ok(InterceptOutcome::Fallback),
+      };
+      let out = blake2b_compress(h, m, t_lo, t_hi, is_last);
+      encode_u64_words_to_u8s(field, &out, &mut scratch.intercept_out[..64]);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::Blake2b512CompressPair => {
+      let (Some(init_h), Some(left), Some(right)) = (
+        decode_u64_words_from_u8s::<8, _>(field, &args[..64]),
+        decode_u64_words_from_u8s::<8, _>(field, &args[64..128]),
+        decode_u64_words_from_u8s::<8, _>(field, &args[128..192]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut m = [0u64; 16];
+      m[..8].copy_from_slice(&left);
+      m[8..16].copy_from_slice(&right);
+      let out = blake2b_compress(init_h, m, 128, 0, true);
+      encode_u64_words_to_u8s(field, &out, &mut scratch.intercept_out[..64]);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::Blake2b512V7SqueezeBlock => {
+      let (Some(sqz_init), Some(round_w), Some(state), Some(ctr_w)) = (
+        decode_u64_words_from_u8s::<8, _>(field, &args[..64]),
+        decode_u64_bytes(field, &args[64..72]),
+        decode_u64_words_from_u8s::<8, _>(field, &args[72..136]),
+        decode_u64_bytes(field, &args[136..144]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut m = [0u64; 16];
+      m[0] = round_w;
+      m[1..9].copy_from_slice(&state);
+      m[9] = ctr_w;
+      let out = blake2b_compress(sqz_init, m, 80, 0, true);
+      encode_u64_words_to_u8s(field, &out, &mut scratch.intercept_out[..64]);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::Blake2b512HashSingleBlock => {
+      let (Some(init_h), Some(m), Some(len_byte)) = (
+        decode_u64_words_from_u8s::<8, _>(field, &args[..64]),
+        decode_u64_words_from_u8s::<16, _>(field, &args[64..192]),
+        elem_to_u8(field, args[192]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let out = blake2b_compress(init_h, m, u64::from(len_byte), 0, true);
+      encode_u64_words_to_u8s(field, &out, &mut scratch.intercept_out[..64]);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::Blake2b512GlIsCanonical => {
+      let Some(w) = decode_u64_bytes(field, &args[..8]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      scratch.intercept_out[0] = field.from_u64(u64::from(w < GOLDILOCKS_MODULUS));
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::Blake2b512U64Inc => {
+      let Some(a) = decode_u64_bytes(field, &args[..8]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      encode_u64_bytes(
+        field,
+        a.wrapping_add(1),
+        &mut scratch.intercept_out[..8],
+      );
+      Ok(InterceptOutcome::Handled(8))
+    },
+    DemandIntercept::B2M16Hash { stream_cons_tag, stream_nil_tag } => {
+      let Ok(input_ptr) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(digest) = stream_b2m16_digest(
+        memory,
+        field,
+        input_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+        arenas,
+        scratch,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      for (slot, b) in scratch.intercept_out[..64].iter_mut().zip(digest) {
+        *slot = field.from_u64(u64::from(b));
+      }
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::B2M16BytesToAddr {
+      stream_cons_tag,
+      stream_nil_tag,
+      addr_memory_type,
+    } => {
+      let Ok(input_ptr) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(digest) = stream_b2m16_digest(
+        memory,
+        field,
+        input_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+        arenas,
+        scratch,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let addr_cell: [B::Element; 64] =
+        std::array::from_fn(|i| field.from_u64(u64::from(digest[i])));
+      let addr_ptr = memory
+        .intern_demand(addr_memory_type, &addr_cell, field.modulus())
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
+      scratch.intercept_out[0] = field.from_u64(addr_ptr);
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::B2M16VerifyBytesAgainst {
+      stream_cons_tag,
+      stream_nil_tag,
+      addr_is_ptr,
+    } => {
+      let Ok(input_ptr) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(digest) = stream_b2m16_digest(
+        memory,
+        field,
+        input_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+        arenas,
+        scratch,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let matches = if addr_is_ptr {
+        let Some(addr64_bucket) = scratch.addr64_bucket else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        let Some(addr_idx) = elem_to_usize(field, args[1]) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        let Some(words) = memory.bucket_words(addr64_bucket, addr_idx) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        words.len() == 64
+          && words
+            .iter()
+            .zip(digest)
+            .all(|(&w, b)| w == field.from_u64(u64::from(b)))
+      } else {
+        args[1..65]
+          .iter()
+          .zip(digest)
+          .all(|(&w, b)| w == field.from_u64(u64::from(b)))
+      };
+      if !matches {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      Ok(InterceptOutcome::Handled(0))
+    },
+    DemandIntercept::B2M16AddressToFields => {
+      let Some(addr64_bucket) = scratch.addr64_bucket else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(addr_idx) = elem_to_usize(field, args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(words) = memory.bucket_words(addr64_bucket, addr_idx) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if words.len() != 64 {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      scratch.intercept_out[..64].copy_from_slice(words);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::B2M16Digest64ToAddr { addr_memory_type } => {
+      let mut addr_cell = [field.zero(); 64];
+      for i in 0..64 {
+        let Some(b) = elem_to_u8(field, args[i]) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        addr_cell[i] = field.from_u64(u64::from(b));
+      }
+      let addr_ptr = memory
+        .intern_demand(addr_memory_type, &addr_cell, field.modulus())
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
+      scratch.intercept_out[0] = field.from_u64(addr_ptr);
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::B2M16PackDigest => {
+      let mut bytes = [0u8; 32];
+      for (dst, &e) in bytes.iter_mut().zip(&args[..32]) {
+        let Some(b) = elem_to_u8(field, e) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        *dst = b;
+      }
+      encode_digest_words(field, &bytes, &mut scratch.intercept_out[..8]);
+      Ok(InterceptOutcome::Handled(8))
+    },
+    DemandIntercept::B2M16Addr64Eq { start_byte } => {
+      let Some(addr64_bucket) = scratch.addr64_bucket else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let (Some(a_idx), Some(b_idx)) =
+        (elem_to_usize(field, args[0]), elem_to_usize(field, args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let (Some(av), Some(bv)) = (
+        memory.bucket_words(addr64_bucket, a_idx),
+        memory.bucket_words(addr64_bucket, b_idx),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if a_idx == b_idx {
+        scratch.intercept_out[0] = field.one();
+        return Ok(InterceptOutcome::Handled(1));
+      }
+      if av[start_byte..]
+        .iter()
+        .chain(&bv[start_byte..])
+        .any(|&w| elem_to_u8(field, w).is_none())
+      {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let eq = av[start_byte..] == bv[start_byte..];
+      scratch.intercept_out[0] = field.from_u64(u64::from(eq));
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::B2M16LinearCompress64Nat32 => {
+      let (Some(h), Some(m), Ok(t_lo), Ok(t_hi), Ok(is_last)) = (
+        decode_u64_words_from_u32_pairs::<8, _>(field, &args[..16]),
+        decode_u64_words_from_u32_pairs::<16, _>(field, &args[16..48]),
+        field.try_to_u64(args[48]),
+        field.try_to_u64(args[49]),
+        field.try_to_u64(args[50]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if t_lo >= U56_LIMIT || t_hi >= U56_LIMIT || is_last > 1 {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let out = blake2b_compress(h, m, t_lo, t_hi, is_last == 1);
+      encode_u64_words_to_u32_pairs(
+        field,
+        &out,
+        &mut scratch.intercept_out[..16],
+      );
+      Ok(InterceptOutcome::Handled(16))
+    },
+    DemandIntercept::B2M16LinearXor32 => {
+      let (Ok(a), Ok(b)) =
+        (field.try_to_u64(args[0]), field.try_to_u64(args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let (Ok(a), Ok(b)) = (u32::try_from(a), u32::try_from(b)) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      scratch.intercept_out[0] = field.from_u64(u64::from(a ^ b));
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::B2M16LinearXorByte => {
+      let (Some(a), Some(b)) =
+        (elem_to_u8(field, args[0]), elem_to_u8(field, args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      scratch.intercept_out[0] = field.from_u64(u64::from(a ^ b));
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::B2M16LinearRootLoop {
+      stream_cons_tag,
+      stream_nil_tag,
+      stack_nil_tag,
+    } => {
+      let (Ok(fuel), Ok(stream_ptr), Ok(chunk_idx), Ok(stack_ptr)) = (
+        field.try_to_u64(args[0]),
+        field.try_to_u64(args[1]),
+        field.try_to_u64(args[2]),
+        field.try_to_u64(args[3]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if fuel == 0 || chunk_idx != 0 {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let (Some(stream_bucket), Ok(stack_addr)) =
+        (scratch.stream_bucket, usize::try_from(stack_ptr))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(stack_words) = memory.bucket_words(stream_bucket, stack_addr)
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if stack_words.len() != 3
+        || field.try_to_u64(stack_words[0]) != Ok(stack_nil_tag)
+      {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let Some((digest, byte_len)) = stream_b2m16_digest_with_len(
+        memory,
+        field,
+        stream_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+        arenas,
+        scratch,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let chunks = if byte_len == 0 {
+        1
+      } else {
+        (byte_len - 1) / (B2M16_CHUNK_SIZE as u64) + 1
+      };
+      if fuel < chunks {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      for i in 0..16 {
+        let w = u32::from_le_bytes([
+          digest[i * 4],
+          digest[i * 4 + 1],
+          digest[i * 4 + 2],
+          digest[i * 4 + 3],
+        ]);
+        scratch.intercept_out[i] = field.from_u64(u64::from(w));
+      }
+      Ok(InterceptOutcome::Handled(16))
+    },
+    DemandIntercept::B2M16LinearStreamHash {
+      stream_cons_tag,
+      stream_nil_tag,
+    } => {
+      let Ok(stream_ptr) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Some(digest) = stream_b2m16_digest(
+        memory,
+        field,
+        stream_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+        arenas,
+        scratch,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      for i in 0..16 {
+        let w = u32::from_le_bytes([
+          digest[i * 4],
+          digest[i * 4 + 1],
+          digest[i * 4 + 2],
+          digest[i * 4 + 3],
+        ]);
+        scratch.intercept_out[i] = field.from_u64(u64::from(w));
+      }
+      Ok(InterceptOutcome::Handled(16))
     },
 
     // --- Witness IO ---
@@ -2252,6 +3702,42 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         caller_pc,
       )
     },
+    DemandIntercept::IxvmIoReadInfo64 {
+      info_site,
+      stream_memory_type,
+      stream_cons_tag,
+      stream_nil_tag,
+    } => {
+      if arenas.is_none() {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let Some(site) = hints
+        .get(info_site.0)
+        .and_then(|s| s.get(info_site.1))
+        .and_then(Option::as_ref)
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut out = [field.zero(); 2];
+      if site.evaluate(&args[..65], &mut out, field).is_err() {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      read_byte_stream_impl(
+        args[0],
+        out[0],
+        out[1],
+        stream_memory_type,
+        stream_cons_tag,
+        stream_nil_tag,
+        memory,
+        field,
+        arenas,
+        scratch,
+        program,
+        caller_fn,
+        caller_pc,
+      )
+    },
     DemandIntercept::IxvmIoReadInfoWords {
       info_site,
       stream_memory_type,
@@ -2280,7 +3766,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         scratch.io_key_buf[4 + i * 4] = field.from_u64(u64::from(bs[3]));
       }
       let mut out = [field.zero(); 2];
-      if site.evaluate(&scratch.io_key_buf, &mut out, field).is_err() {
+      if site.evaluate(&scratch.io_key_buf[..33], &mut out, field).is_err() {
         return Ok(InterceptOutcome::Fallback);
       }
       read_byte_stream_impl(
@@ -2376,7 +3862,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         scratch.io_key_buf[4 + i * 4] = field.from_u64(u64::from(bs[3]));
       }
       let mut out = [field.zero(); 1];
-      if site.evaluate(&scratch.io_key_buf, &mut out, field).is_err() {
+      if site.evaluate(&scratch.io_key_buf[..33], &mut out, field).is_err() {
         return Ok(InterceptOutcome::Fallback);
       }
       let Ok(tag) = field.try_to_u64(out[0]) else {
@@ -2409,6 +3895,36 @@ pub(crate) fn try_intercept<B: FieldBackend>(
           stream_cons_tag,
           field.from_u64(stream_cons_tag),
           &args[..32],
+          nil_ptr,
+          |e| field.try_to_u64(e).ok(),
+          |p| field.from_u64(p),
+          field.modulus(),
+        )
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
+      scratch.intercept_out[0] = field.from_u64(ptr);
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::IxvmIoAddress64ToStream {
+      stream_memory_type,
+      stream_cons_tag,
+      stream_nil_tag,
+    } => {
+      let nil_ptr = get_or_intern_nil(
+        memory,
+        field,
+        scratch,
+        stream_memory_type,
+        stream_nil_tag,
+        program,
+        caller_fn,
+        caller_pc,
+      )?;
+      let ptr = memory
+        .intern_demand_elem_stream(
+          stream_memory_type,
+          stream_cons_tag,
+          field.from_u64(stream_cons_tag),
+          &args[..64],
           nil_ptr,
           |e| field.try_to_u64(e).ok(),
           |p| field.from_u64(p),
@@ -2451,10 +3967,48 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       ) {
         return Ok(InterceptOutcome::Fallback);
       }
-      for (slot, b) in scratch.intercept_out.iter_mut().zip(bytes) {
+      for (slot, b) in scratch.intercept_out[..32].iter_mut().zip(bytes) {
         *slot = field.from_u64(u64::from(b));
       }
       Ok(InterceptOutcome::Handled(32))
+    },
+    DemandIntercept::IxvmIoStreamToAddr64 {
+      stream_cons_tag,
+      stream_nil_tag,
+    } => {
+      let Some(stream_bucket) = scratch.stream_bucket else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Ok(start_ptr) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let Ok(Some((bytes, rest))) = pop_exact_bytes::<64, _>(
+        memory,
+        stream_bucket,
+        field,
+        start_ptr,
+        stream_cons_tag,
+        stream_nil_tag,
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if !matches!(
+        pop_stream_byte(
+          memory,
+          stream_bucket,
+          field,
+          rest,
+          stream_cons_tag,
+          stream_nil_tag
+        ),
+        PopByte::Nil
+      ) {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      for (slot, b) in scratch.intercept_out[..64].iter_mut().zip(bytes) {
+        *slot = field.from_u64(u64::from(b));
+      }
+      Ok(InterceptOutcome::Handled(64))
     },
 
     // --- BytesPrim / Bytes ---
@@ -3598,6 +5152,113 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         scratch.intercept_out[i] = field.from_u64(u64::from(a ^ b));
       }
       Ok(InterceptOutcome::Handled(8))
+    },
+
+    // --- Compiled IxCCAiur Prog:: arithmetic helpers ---
+    DemandIntercept::ProgCheckU24 => {
+      let Ok(x) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if x >= (1u64 << 24) {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      Ok(InterceptOutcome::Handled(0))
+    },
+    DemandIntercept::ProgCheckU56 => {
+      let Ok(x) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if x >= U56_LIMIT {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      Ok(InterceptOutcome::Handled(0))
+    },
+    DemandIntercept::ProgDivmod256_56 => {
+      let Ok(x) = field.try_to_u64(args[0]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if x >= U56_LIMIT {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      scratch.intercept_out[0] = field.from_u64(x >> 8);
+      scratch.intercept_out[1] = field.from_u64(x & 0xff);
+      Ok(InterceptOutcome::Handled(2))
+    },
+    DemandIntercept::ProgSubBorrow56 => {
+      let (Ok(a), Ok(b)) =
+        (field.try_to_u64(args[0]), field.try_to_u64(args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if a >= U56_LIMIT || b >= U56_LIMIT {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      if a >= b {
+        scratch.intercept_out[0] = field.from_u64(a - b);
+        scratch.intercept_out[1] = field.one();
+      } else {
+        scratch.intercept_out[0] = field.zero();
+        scratch.intercept_out[1] = field.zero();
+      }
+      Ok(InterceptOutcome::Handled(2))
+    },
+    DemandIntercept::ProgDivmod56 => {
+      let (Ok(a), Ok(b)) =
+        (field.try_to_u64(args[0]), field.try_to_u64(args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if a >= U56_LIMIT || b == 0 || b >= U56_LIMIT {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      scratch.intercept_out[0] = field.from_u64(a / b);
+      scratch.intercept_out[1] = field.from_u64(a % b);
+      Ok(InterceptOutcome::Handled(2))
+    },
+    DemandIntercept::ProgMul56 => {
+      let (Ok(a), Ok(b)) =
+        (field.try_to_u64(args[0]), field.try_to_u64(args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if a >= U56_LIMIT || b >= U56_LIMIT {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let prod = u128::from(a) * u128::from(b);
+      if prod >= u128::from(U56_LIMIT) {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      #[allow(clippy::cast_possible_truncation)]
+      {
+        scratch.intercept_out[0] = field.from_u64(prod as u64);
+      }
+      Ok(InterceptOutcome::Handled(1))
+    },
+    DemandIntercept::ProgDivmodU8 => {
+      let (Some(a), Some(b)) =
+        (elem_to_u8(field, args[0]), elem_to_u8(field, args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if b == 0 {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      scratch.intercept_out[0] = field.from_u64(u64::from(a / b));
+      scratch.intercept_out[1] = field.from_u64(u64::from(a % b));
+      Ok(InterceptOutcome::Handled(2))
+    },
+    DemandIntercept::ProgDivmodSmall56 => {
+      let (Ok(a), Ok(b)) =
+        (field.try_to_u64(args[0]), field.try_to_u64(args[1]))
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if a >= U56_LIMIT || b == 0 || b > 256 {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      scratch.intercept_out[0] = field.from_u64(a / b);
+      scratch.intercept_out[1] = field.from_u64(a % b);
+      Ok(InterceptOutcome::Handled(2))
     },
   }
 }
@@ -5048,6 +6709,7 @@ fn execute_demand_with_max_depth<B: FieldBackend>(
   memory.budget = queries.budget.clone();
   let stream_bucket = memory.bucket_for_width(3);
   let addr_bucket = memory.bucket_for_width(32);
+  let addr64_bucket = memory.bucket_for_width(64);
 
   let num_functions = hints.program.program.functions.len();
   let device_arenas = plan.resolve_io_read_arenas(&hints.bindings.sites);
@@ -5083,6 +6745,7 @@ fn execute_demand_with_max_depth<B: FieldBackend>(
       hints.program.field.zero(),
       stream_bucket,
       addr_bucket,
+      addr64_bucket,
     ),
     record: DemandExecution {
       output: Vec::new(),
@@ -6865,5 +8528,875 @@ mod tests {
     assert_eq!(res.output, vec![3 * 1000 + 1 + 64]);
     assert_eq!(res.stats.intercept_hits, 1);
     assert_eq!(res.stats.intercept_fallbacks, 0);
+  }
+
+  #[test]
+  fn blake2b_compress_matches_rfc7693_and_b2m16_tree_consistency() {
+    // RFC 7693 BLAKE2b-512("") = 786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419
+    //                            d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce
+    let mut h_plain = BLAKE2B_IV;
+    h_plain[0] ^= 0x0101_0040;
+    let empty_words = blake2b_compress(h_plain, [0u64; 16], 0, 0, true);
+    let mut empty_bytes = [0u8; 64];
+    for (i, w) in empty_words.into_iter().enumerate() {
+      empty_bytes[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    let expected_empty: [u8; 64] = [
+      0x78, 0x6a, 0x02, 0xf7, 0x42, 0x01, 0x59, 0x03, 0xc6, 0xc6, 0xfd, 0x85,
+      0x25, 0x52, 0xd2, 0x72, 0x91, 0x2f, 0x47, 0x40, 0xe1, 0x58, 0x47, 0x61,
+      0x8a, 0x86, 0xe2, 0x17, 0xf7, 0x1f, 0x54, 0x19, 0xd2, 0x5e, 0x10, 0x31,
+      0xaf, 0xee, 0x58, 0x53, 0x13, 0x89, 0x64, 0x44, 0x93, 0x4e, 0xb0, 0x4b,
+      0x90, 0x3a, 0x68, 0x5b, 0x14, 0x48, 0xb7, 0x55, 0xd5, 0x6f, 0x70, 0x1a,
+      0xfe, 0x9b, 0xe2, 0xce,
+    ];
+    assert_eq!(empty_bytes, expected_empty);
+
+    // RFC 7693 BLAKE2b-512("abc")
+    let mut m_abc = [0u64; 16];
+    m_abc[0] = u64::from_le_bytes([b'a', b'b', b'c', 0, 0, 0, 0, 0]);
+    let abc_words = blake2b_compress(h_plain, m_abc, 3, 0, true);
+    let mut abc_bytes = [0u8; 64];
+    for (i, w) in abc_words.into_iter().enumerate() {
+      abc_bytes[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    let expected_abc: [u8; 64] = [
+      0xba, 0x80, 0xa5, 0x3f, 0x98, 0x1c, 0x4d, 0x0d, 0x6a, 0x27, 0x97, 0xb6,
+      0x9f, 0x12, 0xf6, 0xe9, 0x4c, 0x21, 0x2f, 0x14, 0x68, 0x5a, 0xc4, 0xb7,
+      0x4b, 0x12, 0xbb, 0x6f, 0xdb, 0xff, 0xa2, 0xd1, 0x7d, 0x87, 0xc5, 0x39,
+      0x2a, 0xab, 0x79, 0x2d, 0xc2, 0x52, 0xd5, 0xde, 0x45, 0x33, 0xcc, 0x95,
+      0x18, 0xd3, 0x8a, 0xa8, 0xdb, 0xf1, 0x92, 0x5a, 0xb9, 0x23, 0x86, 0xed,
+      0xd4, 0x00, 0x99, 0x23,
+    ];
+    assert_eq!(abc_bytes, expected_abc);
+
+    // Multi-chunk B2M16 tree check: 3 chunks (`33,000` bytes) splits `leftSplit(3) = 2`,
+    // so root = node(node(leaf0, leaf1, false), leaf2, true).
+    let payload: Vec<u8> =
+      (0..33_000usize).map(|i| ((i * 131 + 17) & 0xff) as u8).collect();
+    let got_root = b2m16_root(&payload);
+    let c0 = b2m16_hash_leaf(&payload[..B2M16_CHUNK_SIZE], 0, false);
+    let c1 = b2m16_hash_leaf(
+      &payload[B2M16_CHUNK_SIZE..2 * B2M16_CHUNK_SIZE],
+      1,
+      false,
+    );
+    let c2 = b2m16_hash_leaf(&payload[2 * B2M16_CHUNK_SIZE..], 2, false);
+    let left = b2m16_hash_node(c0, c1, false);
+    let expected_words = b2m16_hash_node(left, c2, true);
+    let mut expected_root = [0u8; 64];
+    for (i, w) in expected_words.into_iter().enumerate() {
+      expected_root[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    assert_eq!(got_root, expected_root);
+  }
+
+  #[test]
+  fn blake2b512_and_b2m16_intercepts_match_exact_outputs_and_fallback() {
+    let stream_enum = Type::Enum { name: "Stream".into() };
+    let stream_ptr = Type::Ptr { target: Box::new(stream_enum.clone()) };
+    let addr64_ty = Type::Tuple { items: vec![Type::Field; 64] };
+    let addr64_ptr = Type::Ptr { target: Box::new(addr64_ty.clone()) };
+    let block_ty = Type::Tuple { items: vec![Type::Field; 128] };
+    let u64_ty = Type::Tuple { items: vec![Type::Field; 8] };
+    let io_addr64 = IoType::Tuple { items: vec![IoType::Field; 64] };
+    let io_block = IoType::Tuple { items: vec![IoType::Field; 128] };
+    let io_u64 = IoType::Tuple { items: vec![IoType::Field; 8] };
+
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![Enum {
+        name: "Stream".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![Type::Field, stream_ptr.clone()],
+          },
+        ],
+      }],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        // fn 0: Blake2b512::compress (209 -> 64)
+        Function {
+          name: "Blake2b512::compress".into(),
+          params: vec![
+            addr64_ty.clone(),
+            block_ty.clone(),
+            u64_ty.clone(),
+            u64_ty.clone(),
+            Type::Field,
+          ],
+          result: addr64_ty.clone(),
+          registers: 209,
+          code: vec![Instruction::Fail { message: "compress fallback".into() }],
+        },
+        // fn 1: Blake2b512::blake2b_round (256 -> 128)
+        Function {
+          name: "Blake2b512::blake2b_round".into(),
+          params: vec![block_ty.clone(), block_ty.clone()],
+          result: block_ty.clone(),
+          registers: 256,
+          code: vec![Instruction::Fail { message: "round fallback".into() }],
+        },
+        // fn 2: B2M16::hash (1 -> 64)
+        Function {
+          name: "B2M16::hash".into(),
+          params: vec![stream_ptr.clone()],
+          result: addr64_ty.clone(),
+          registers: 1,
+          code: vec![Instruction::Fail { message: "b2m16 hash fallback".into() }],
+        },
+        // fn 3: B2M16::bytes_to_addr (1 -> 1)
+        Function {
+          name: "B2M16::bytes_to_addr".into(),
+          params: vec![stream_ptr.clone()],
+          result: addr64_ptr.clone(),
+          registers: 66,
+          code: vec![
+            Instruction::Branch {
+              tests: vec![(0, 999_999)],
+              otherwise: 3,
+            },
+            Instruction::Store {
+              r#type: addr64_ty.clone(),
+              value: vec![0; 64],
+              dest: 65,
+            },
+            Instruction::Ret { value: vec![65] },
+            Instruction::Fail { message: "bytes_to_addr fallback".into() },
+          ],
+        },
+        // fn 4: B2M16::address64_eq (2 -> 1)
+        Function {
+          name: "B2M16::address64_eq".into(),
+          params: vec![addr64_ptr.clone(), addr64_ptr.clone()],
+          result: Type::Field,
+          registers: 2,
+          code: vec![Instruction::Fail { message: "addr64_eq fallback".into() }],
+        },
+        // fn 5: B2M16::pack_digest (64 -> 8)
+        Function {
+          name: "B2M16::pack_digest".into(),
+          params: vec![addr64_ty.clone()],
+          result: u64_ty.clone(),
+          registers: 64,
+          code: vec![Instruction::Fail { message: "pack_digest fallback".into() }],
+        },
+        // fn 6: Blake2b512::gl_is_canonical (8 -> 1)
+        Function {
+          name: "Blake2b512::gl_is_canonical".into(),
+          params: vec![u64_ty.clone()],
+          result: Type::Field,
+          registers: 8,
+          code: vec![Instruction::Fail { message: "canonical fallback".into() }],
+        },
+        // fn 7: main_b2m16: build 3-byte stream "abc", hash via B2M16::hash & bytes_to_addr,
+        // compare address64_eq, and pack_digest.
+        Function {
+          name: "main_b2m16".into(),
+          params: vec![],
+          result: Type::Tuple { items: vec![addr64_ty.clone(), Type::Field, u64_ty.clone()] },
+          registers: 96,
+          code: vec![
+            // nil at r0
+            Instruction::Literal { dest: 1, value: 0 },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![1, 1, 1], dest: 0 },
+            // cons('c', nil) -> r2
+            Instruction::Literal { dest: 3, value: 1 },
+            Instruction::Literal { dest: 4, value: u64::from(b'c') },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![3, 4, 0], dest: 2 },
+            // cons('b', r2) -> r5
+            Instruction::Literal { dest: 6, value: u64::from(b'b') },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![3, 6, 2], dest: 5 },
+            // cons('a', r5) -> r7
+            Instruction::Literal { dest: 8, value: u64::from(b'a') },
+            Instruction::Store { r#type: stream_enum, value: vec![3, 8, 5], dest: 7 },
+            // digest bytes in r10..r74
+            Instruction::Call { function: 2, args: vec![7], dest: (10..74).collect() },
+            // addr ptr in r74
+            Instruction::Call { function: 3, args: vec![7], dest: vec![74] },
+            // eq(r74, r74) in r75
+            Instruction::Call { function: 4, args: vec![74, 74], dest: vec![75] },
+            // pack_digest(r10..r74) in r76..r84
+            Instruction::Call { function: 5, args: (10..74).collect(), dest: (76..84).collect() },
+            Instruction::Ret { value: (10..74).chain(std::iter::once(75)).chain(76..84).collect() },
+          ],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "compress".into(),
+          function: 0,
+          inputs: vec![io_addr64.clone(), io_block.clone(), io_u64.clone(), io_u64.clone(), IoType::Field],
+          output: Some(io_addr64.clone()),
+        },
+        Entry {
+          name: "round".into(),
+          function: 1,
+          inputs: vec![io_block.clone(), io_block.clone()],
+          output: Some(io_block),
+        },
+        Entry {
+          name: "canonical".into(),
+          function: 6,
+          inputs: vec![io_u64.clone()],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "main_b2m16".into(),
+          function: 7,
+          inputs: vec![],
+          output: Some(IoType::Tuple { items: vec![io_addr64, IoType::Field, io_u64] }),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    assert_eq!(plan.intercept_count(), 7);
+
+    // Test Blake2b512::compress on empty plain BLAKE2b-512
+    let mut h_plain = BLAKE2B_IV;
+    h_plain[0] ^= 0x0101_0040;
+    let mut args = Vec::with_capacity(209);
+    for w in h_plain {
+      args.extend(w.to_le_bytes().into_iter().map(u64::from));
+    }
+    args.extend(std::iter::repeat_n(0u64, 128 + 8 + 8));
+    args.push(1);
+    let comp = hints.execute_demand("compress", args.clone(), &plan).unwrap();
+    assert_eq!(comp.stats.intercept_hits, 1);
+    assert_eq!(comp.output[0], 0x78);
+    assert_eq!(comp.output[63], 0xce);
+    // Out-of-range byte triggers fallback -> Fail
+    args[0] = 256;
+    let err = hints.execute_demand("compress", args, &plan).unwrap_err();
+    assert_eq!(err.message, "compress fallback");
+
+    // Test Blake2b512::blake2b_round (128-element output tests widened intercept_out!)
+    let mut round_args = Vec::with_capacity(256);
+    for i in 0..256u64 {
+      round_args.push((i * 37 + 11) & 0xff);
+    }
+    let r_exec = hints.execute_demand("round", round_args.clone(), &plan).unwrap();
+    assert_eq!(r_exec.stats.intercept_hits, 1);
+    assert_eq!(r_exec.output.len(), 128);
+    let mut v_ref = [0u64; 16];
+    let mut m_ref = [0u64; 16];
+    for i in 0..16 {
+      let vb: [u8; 8] = std::array::from_fn(|j| round_args[i * 8 + j] as u8);
+      let mb: [u8; 8] = std::array::from_fn(|j| round_args[128 + i * 8 + j] as u8);
+      v_ref[i] = u64::from_le_bytes(vb);
+      m_ref[i] = u64::from_le_bytes(mb);
+    }
+    blake2b_round(&mut v_ref, &m_ref);
+    let mut expected_r = Vec::with_capacity(128);
+    for w in v_ref {
+      expected_r.extend(w.to_le_bytes().into_iter().map(u64::from));
+    }
+    assert_eq!(r_exec.output, expected_r);
+
+    // Test gl_is_canonical around GOLDILOCKS_MODULUS
+    let max_canon = (GOLDILOCKS_MODULUS - 1).to_le_bytes().map(u64::from).to_vec();
+    let non_canon = GOLDILOCKS_MODULUS.to_le_bytes().map(u64::from).to_vec();
+    assert_eq!(
+      hints.execute_demand("canonical", max_canon, &plan).unwrap().output,
+      vec![1]
+    );
+    assert_eq!(
+      hints.execute_demand("canonical", non_canon, &plan).unwrap().output,
+      vec![0]
+    );
+
+    // Test B2M16::hash + bytes_to_addr + address64_eq + pack_digest on "abc"
+    let b2m = hints.execute_demand("main_b2m16", vec![], &plan).unwrap();
+    assert_eq!(b2m.stats.intercept_hits, 4);
+    let expected_b2m = b2m16_root(b"abc");
+    let got_digest: Vec<u8> = b2m.output[..64].iter().map(|&x| x as u8).collect();
+    assert_eq!(got_digest.as_slice(), &expected_b2m[..]);
+    assert_eq!(b2m.output[64], 1);
+    for i in 0..8 {
+      let expected_w = u32::from_le_bytes([
+        expected_b2m[i * 4],
+        expected_b2m[i * 4 + 1],
+        expected_b2m[i * 4 + 2],
+        expected_b2m[i * 4 + 3],
+      ]);
+      assert_eq!(b2m.output[65 + i], u64::from(expected_w));
+    }
+  }
+
+  #[test]
+  fn b2m16_linear_structural_and_prog_arith_intercepts_detect_and_match() {
+    // Build a synthetic compiled program containing:
+    // - fn 0: Prog::f49 (structural B2M16Linear::compress64Nat32: 51 -> 16, all 18 IV consts,
+    //         24 calls to fn 1, 72 calls to fn 2)
+    // - fn 1: Prog::f50 (dummy 65 -> 32 pure round)
+    // - fn 2: Prog::f43 (structural xor32: 2 -> 1, literals 256/65536/16777216, 4 calls to fn 3)
+    // - fn 3: Prog::f44 (structural xorByte: 2 -> 1, 2 calls to fn 4)
+    // - fn 4: BytesPrim::byte_crumbs4 (1 -> 4)
+    // - fn 5: Prog::divmod_56 (2 -> 2)
+    // - fn 6: Prog::divmod_256_56 (1 -> 2)
+    // - fn 7: Prog::sub_borrow_56 (2 -> 2)
+    // - fn 8: Prog::mul_56 (2 -> 1)
+    // - fn 9: Prog::check_u56 (1 -> 0)
+    let mut f49_code = Vec::new();
+    let consts: [u64; 18] = [
+      BLAKE2B_IV[0] & 0xffff_ffff, BLAKE2B_IV[0] >> 32,
+      BLAKE2B_IV[1] & 0xffff_ffff, BLAKE2B_IV[1] >> 32,
+      BLAKE2B_IV[2] & 0xffff_ffff, BLAKE2B_IV[2] >> 32,
+      BLAKE2B_IV[3] & 0xffff_ffff, BLAKE2B_IV[3] >> 32,
+      BLAKE2B_IV[4] & 0xffff_ffff, BLAKE2B_IV[4] >> 32,
+      BLAKE2B_IV[5] & 0xffff_ffff, BLAKE2B_IV[5] >> 32,
+      BLAKE2B_IV[6] & 0xffff_ffff, BLAKE2B_IV[6] >> 32,
+      (!BLAKE2B_IV[6]) & 0xffff_ffff, (!BLAKE2B_IV[6]) >> 32,
+      BLAKE2B_IV[7] & 0xffff_ffff, BLAKE2B_IV[7] >> 32,
+    ];
+    for c in consts {
+      f49_code.push(Instruction::Literal { dest: 51, value: c });
+    }
+    for _ in 0..24 {
+      f49_code.push(Instruction::Call {
+        function: 1,
+        args: (0..65).map(|i| i % 51).collect(),
+        dest: (52..84).collect(),
+      });
+    }
+    for _ in 0..72 {
+      f49_code.push(Instruction::Call {
+        function: 2,
+        args: vec![0, 1],
+        dest: vec![51],
+      });
+    }
+    f49_code.push(Instruction::Fail { message: "f49 fallback".into() });
+
+    let f43_code = vec![
+      Instruction::Literal { dest: 2, value: 256 },
+      Instruction::Literal { dest: 2, value: 65_536 },
+      Instruction::Literal { dest: 2, value: 16_777_216 },
+      Instruction::Call { function: 3, args: vec![0, 1], dest: vec![2] },
+      Instruction::Call { function: 3, args: vec![0, 1], dest: vec![2] },
+      Instruction::Call { function: 3, args: vec![0, 1], dest: vec![2] },
+      Instruction::Call { function: 3, args: vec![0, 1], dest: vec![2] },
+      Instruction::Fail { message: "xor32 fallback".into() },
+    ];
+    let f44_code = vec![
+      Instruction::Call { function: 4, args: vec![0], dest: vec![2, 3, 4, 5] },
+      Instruction::Call { function: 4, args: vec![1], dest: vec![2, 3, 4, 5] },
+      Instruction::Fail { message: "xorByte fallback".into() },
+    ];
+
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "Prog::f49".into(),
+          params: vec![Type::Field; 51],
+          result: Type::Tuple { items: vec![Type::Field; 16] },
+          registers: 90,
+          code: f49_code,
+        },
+        Function {
+          name: "Prog::f50".into(),
+          params: vec![Type::Field; 65],
+          result: Type::Tuple { items: vec![Type::Field; 32] },
+          registers: 65,
+          code: vec![Instruction::Ret { value: (0..32).collect() }],
+        },
+        Function {
+          name: "Prog::f43".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 4,
+          code: f43_code,
+        },
+        Function {
+          name: "Prog::f44".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 8,
+          code: f44_code,
+        },
+        Function {
+          name: "BytesPrim::byte_crumbs4".into(),
+          params: vec![Type::Field],
+          result: Type::Tuple { items: vec![Type::Field; 4] },
+          registers: 4,
+          code: vec![Instruction::Fail { message: "crumbs fallback".into() }],
+        },
+        Function {
+          name: "Prog::divmod_56".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Tuple { items: vec![Type::Field; 2] },
+          registers: 2,
+          code: vec![Instruction::Fail { message: "divmod56 fallback".into() }],
+        },
+        Function {
+          name: "Prog::divmod_256_56".into(),
+          params: vec![Type::Field],
+          result: Type::Tuple { items: vec![Type::Field; 2] },
+          registers: 2,
+          code: vec![Instruction::Fail { message: "divmod256 fallback".into() }],
+        },
+        Function {
+          name: "Prog::sub_borrow_56".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Tuple { items: vec![Type::Field; 2] },
+          registers: 2,
+          code: vec![Instruction::Fail { message: "sub56 fallback".into() }],
+        },
+        Function {
+          name: "Prog::mul_56".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![Instruction::Fail { message: "mul56 fallback".into() }],
+        },
+        Function {
+          name: "Prog::check_u56".into(),
+          params: vec![Type::Field],
+          result: Type::Tuple { items: vec![] },
+          registers: 1,
+          code: vec![Instruction::Fail { message: "check56 fallback".into() }],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "f49".into(),
+          function: 0,
+          inputs: vec![IoType::Field; 51],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 16] }),
+        },
+        Entry {
+          name: "xor32".into(),
+          function: 2,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "xorByte".into(),
+          function: 3,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "divmod56".into(),
+          function: 5,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
+        },
+        Entry {
+          name: "divmod256".into(),
+          function: 6,
+          inputs: vec![IoType::Field],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
+        },
+        Entry {
+          name: "sub56".into(),
+          function: 7,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
+        },
+        Entry {
+          name: "mul56".into(),
+          function: 8,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "check56".into(),
+          function: 9,
+          inputs: vec![IoType::Field],
+          output: None,
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    let names = plan.intercept_names(&prog);
+    assert!(names.contains(&"Prog::f49"), "{names:?}");
+    assert!(names.contains(&"Prog::f43"), "{names:?}");
+    assert!(names.contains(&"Prog::f44"), "{names:?}");
+    assert!(names.contains(&"Prog::divmod_56"), "{names:?}");
+    assert!(names.contains(&"Prog::divmod_256_56"), "{names:?}");
+    assert!(names.contains(&"Prog::sub_borrow_56"), "{names:?}");
+    assert!(names.contains(&"Prog::mul_56"), "{names:?}");
+    assert!(names.contains(&"Prog::check_u56"), "{names:?}");
+
+    // Test structural Prog::f49 on plain BLAKE2b-512("")
+    let mut h_plain = BLAKE2B_IV;
+    h_plain[0] ^= 0x0101_0040;
+    let mut args = Vec::with_capacity(51);
+    for w in h_plain {
+      args.push(w & 0xffff_ffff);
+      args.push(w >> 32);
+    }
+    args.extend(std::iter::repeat_n(0u64, 32)); // block
+    args.push(0); // t_lo
+    args.push(0); // t_hi
+    args.push(1); // is_last
+    let out = hints.execute_demand("f49", args.clone(), &plan).unwrap();
+    assert_eq!(out.stats.intercept_hits, 1);
+    let expected = blake2b_compress(h_plain, [0u64; 16], 0, 0, true);
+    for i in 0..8 {
+      assert_eq!(out.output[i * 2], expected[i] & 0xffff_ffff);
+      assert_eq!(out.output[i * 2 + 1], expected[i] >> 32);
+    }
+    // Invalid is_last = 2 falls back
+    args[50] = 2;
+    assert_eq!(
+      hints.execute_demand("f49", args, &plan).unwrap_err().message,
+      "f49 fallback"
+    );
+
+    // Test xor32, xorByte, Prog::* arithmetic intercepts + fallbacks
+    assert_eq!(
+      hints.execute_demand("xor32", vec![0xdead_beef, 0x1234_5678], &plan).unwrap().output,
+      vec![0xdead_beef ^ 0x1234_5678]
+    );
+    assert_eq!(
+      hints.execute_demand("xorByte", vec![0xab, 0x55], &plan).unwrap().output,
+      vec![0xab ^ 0x55]
+    );
+    assert_eq!(
+      hints.execute_demand("divmod56", vec![1000, 13], &plan).unwrap().output,
+      vec![1000 / 13, 1000 % 13]
+    );
+    assert_eq!(
+      hints.execute_demand("divmod56", vec![1000, 0], &plan).unwrap_err().message,
+      "divmod56 fallback"
+    );
+    assert_eq!(
+      hints.execute_demand("divmod256", vec![0x12345], &plan).unwrap().output,
+      vec![0x123, 0x45]
+    );
+    assert_eq!(
+      hints.execute_demand("sub56", vec![100, 30], &plan).unwrap().output,
+      vec![70, 1]
+    );
+    assert_eq!(
+      hints.execute_demand("sub56", vec![30, 100], &plan).unwrap().output,
+      vec![0, 0]
+    );
+    assert_eq!(
+      hints.execute_demand("mul56", vec![123_456, 789], &plan).unwrap().output,
+      vec![123_456 * 789]
+    );
+    assert_eq!(
+      hints.execute_demand("mul56", vec![1u64 << 40, 1u64 << 20], &plan).unwrap_err().message,
+      "mul56 fallback"
+    );
+    assert!(hints.execute_demand("check56", vec![U56_LIMIT - 1], &plan).is_ok());
+    assert_eq!(
+      hints.execute_demand("check56", vec![U56_LIMIT], &plan).unwrap_err().message,
+      "check56 fallback"
+    );
+  }
+
+  #[test]
+  fn b2m16_verify_address_and_bytes_prim_compress64_intercepts() {
+    let stream_enum = Type::Enum { name: "Stream".into() };
+    let stream_ptr = Type::Ptr { target: Box::new(stream_enum.clone()) };
+    let addr64_ty = Type::Tuple { items: vec![Type::Field; 64] };
+    let addr64_ptr = Type::Ptr { target: Box::new(addr64_ty.clone()) };
+    let block_ty = Type::Tuple { items: vec![Type::Field; 128] };
+    let u64_ty = Type::Tuple { items: vec![Type::Field; 8] };
+
+    // Program A: B2M16::bytes_to_addr (1->1), B2M16::address_to_fields (1->64),
+    // B2M16::verify_bytes_against (65->0 bytes form), BytesPrim::b2m16_compress64 (51->16)
+    let prog_a = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![Enum {
+        name: "Stream".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![Type::Field, stream_ptr.clone()],
+          },
+        ],
+      }],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        // fn 0: B2M16::bytes_to_addr (1 -> 1)
+        Function {
+          name: "B2M16::bytes_to_addr".into(),
+          params: vec![stream_ptr.clone()],
+          result: addr64_ptr.clone(),
+          registers: 66,
+          code: vec![
+            Instruction::Branch {
+              tests: vec![(0, 999_999)],
+              otherwise: 3,
+            },
+            Instruction::Store {
+              r#type: addr64_ty.clone(),
+              value: vec![0; 64],
+              dest: 65,
+            },
+            Instruction::Ret { value: vec![65] },
+            Instruction::Fail { message: "bytes_to_addr fallback".into() },
+          ],
+        },
+        // fn 1: B2M16::address_to_fields (1 -> 64)
+        Function {
+          name: "B2M16::address_to_fields".into(),
+          params: vec![addr64_ptr.clone()],
+          result: addr64_ty.clone(),
+          registers: 1,
+          code: vec![Instruction::Fail { message: "addr_to_fields fallback".into() }],
+        },
+        // fn 2: B2M16::verify_bytes_against (65 -> 0, bytes form)
+        Function {
+          name: "B2M16::verify_bytes_against".into(),
+          params: vec![stream_ptr.clone(), addr64_ty.clone()],
+          result: Type::Tuple { items: vec![] },
+          registers: 65,
+          code: vec![Instruction::Fail { message: "verify_bytes fallback".into() }],
+        },
+        // fn 3: BytesPrim::b2m16_compress64 (51 -> 16, u32-limb form)
+        Function {
+          name: "BytesPrim::b2m16_compress64".into(),
+          params: vec![Type::Field; 51],
+          result: Type::Tuple { items: vec![Type::Field; 16] },
+          registers: 51,
+          code: vec![Instruction::Fail { message: "compress51 fallback".into() }],
+        },
+        // fn 4: main_verify(mismatch: Field) -> [Field; 64]
+        Function {
+          name: "main_verify".into(),
+          params: vec![Type::Field],
+          result: addr64_ty.clone(),
+          registers: 80,
+          code: vec![
+            Instruction::Literal { dest: 2, value: 0 },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![2, 2, 2], dest: 1 },
+            Instruction::Literal { dest: 4, value: 1 },
+            Instruction::Literal { dest: 5, value: u64::from(b'x') },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![4, 5, 1], dest: 3 },
+            Instruction::Call { function: 0, args: vec![3], dest: vec![6] },
+            Instruction::Call { function: 1, args: vec![6], dest: (10..74).collect() },
+            Instruction::Binary {
+              dest: 10,
+              operator: crate::bytecode::Binary::Add,
+              left: 10,
+              right: 0,
+            },
+            Instruction::Call {
+              function: 2,
+              args: std::iter::once(3).chain(10..74).collect(),
+              dest: vec![],
+            },
+            Instruction::Ret { value: (10..74).collect() },
+          ],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "compress51".into(),
+          function: 3,
+          inputs: vec![IoType::Field; 51],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 16] }),
+        },
+        Entry {
+          name: "main_verify".into(),
+          function: 4,
+          inputs: vec![IoType::Field],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 64] }),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints_a = prog_a.prepare_hints(&[]).unwrap();
+    let plan_a = DemandPlan::prepare(&prog_a, &[]);
+    assert_eq!(plan_a.intercept_count(), 4);
+
+    let ok = hints_a.execute_demand("main_verify", vec![0], &plan_a).unwrap();
+    assert_eq!(ok.stats.intercept_hits, 3);
+    assert_eq!(ok.stats.intercept_fallbacks, 0);
+    let expected = b2m16_root(b"x");
+    for i in 0..64 {
+      assert_eq!(ok.output[i], u64::from(expected[i]));
+    }
+    assert_eq!(
+      hints_a.execute_demand("main_verify", vec![1], &plan_a).unwrap_err().message,
+      "verify_bytes fallback"
+    );
+
+    let mut h_plain = BLAKE2B_IV;
+    h_plain[0] ^= 0x0101_0040;
+    let mut args51 = Vec::with_capacity(51);
+    for w in h_plain {
+      args51.push(w & 0xffff_ffff);
+      args51.push(w >> 32);
+    }
+    args51.extend(std::iter::repeat_n(0u64, 32));
+    args51.extend([0, 0, 1]);
+    let c51 = hints_a.execute_demand("compress51", args51.clone(), &plan_a).unwrap();
+    assert_eq!(c51.stats.intercept_hits, 1);
+    let exp_words = blake2b_compress(h_plain, [0u64; 16], 0, 0, true);
+    for i in 0..8 {
+      assert_eq!(c51.output[i * 2], exp_words[i] & 0xffff_ffff);
+      assert_eq!(c51.output[i * 2 + 1], exp_words[i] >> 32);
+    }
+    args51[50] = 2;
+    assert_eq!(
+      hints_a.execute_demand("compress51", args51, &plan_a).unwrap_err().message,
+      "compress51 fallback"
+    );
+
+    // Program B: B2M16::verify_bytes_against (2->0 ptr form) and
+    // BytesPrim::b2m16_compress64 (209->64 byte form)
+    let prog_b = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![Enum {
+        name: "Stream".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![Type::Field, stream_ptr.clone()],
+          },
+        ],
+      }],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        // fn 0: B2M16::bytes_to_addr (1 -> 1)
+        Function {
+          name: "B2M16::bytes_to_addr".into(),
+          params: vec![stream_ptr.clone()],
+          result: addr64_ptr.clone(),
+          registers: 66,
+          code: vec![
+            Instruction::Branch {
+              tests: vec![(0, 999_999)],
+              otherwise: 3,
+            },
+            Instruction::Store {
+              r#type: addr64_ty.clone(),
+              value: vec![0; 64],
+              dest: 65,
+            },
+            Instruction::Ret { value: vec![65] },
+            Instruction::Fail { message: "bytes_to_addr fallback".into() },
+          ],
+        },
+        // fn 1: B2M16::verify_bytes_against (2 -> 0, ptr form)
+        Function {
+          name: "B2M16::verify_bytes_against".into(),
+          params: vec![stream_ptr.clone(), addr64_ptr],
+          result: Type::Tuple { items: vec![] },
+          registers: 2,
+          code: vec![Instruction::Fail { message: "verify_ptr fallback".into() }],
+        },
+        // fn 2: BytesPrim::b2m16_compress64 (209 -> 64, byte form)
+        Function {
+          name: "BytesPrim::b2m16_compress64".into(),
+          params: vec![
+            addr64_ty.clone(),
+            block_ty,
+            u64_ty.clone(),
+            u64_ty,
+            Type::Field,
+          ],
+          result: addr64_ty,
+          registers: 209,
+          code: vec![Instruction::Fail { message: "compress209 fallback".into() }],
+        },
+        // fn 3: main_ptr_verify(byte_val: Field) -> ()
+        Function {
+          name: "main_ptr_verify".into(),
+          params: vec![Type::Field],
+          result: Type::Tuple { items: vec![] },
+          registers: 10,
+          code: vec![
+            Instruction::Literal { dest: 2, value: 0 },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![2, 2, 2], dest: 1 },
+            Instruction::Literal { dest: 4, value: 1 },
+            Instruction::Literal { dest: 5, value: u64::from(b'x') },
+            Instruction::Store { r#type: stream_enum.clone(), value: vec![4, 5, 1], dest: 3 },
+            // second stream with param r0 as byte
+            Instruction::Store { r#type: stream_enum, value: vec![4, 0, 1], dest: 7 },
+            // addr ptr of "x" in r6
+            Instruction::Call { function: 0, args: vec![3], dest: vec![6] },
+            // verify second stream against addr("x")
+            Instruction::Call { function: 1, args: vec![7, 6], dest: vec![] },
+            Instruction::Ret { value: vec![] },
+          ],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "compress209".into(),
+          function: 2,
+          inputs: vec![
+            IoType::Tuple { items: vec![IoType::Field; 64] },
+            IoType::Tuple { items: vec![IoType::Field; 128] },
+            IoType::Tuple { items: vec![IoType::Field; 8] },
+            IoType::Tuple { items: vec![IoType::Field; 8] },
+            IoType::Field,
+          ],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 64] }),
+        },
+        Entry {
+          name: "main_ptr_verify".into(),
+          function: 3,
+          inputs: vec![IoType::Field],
+          output: None,
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints_b = prog_b.prepare_hints(&[]).unwrap();
+    let plan_b = DemandPlan::prepare(&prog_b, &[]);
+    assert_eq!(plan_b.intercept_count(), 3);
+
+    let ok_ptr =
+      hints_b.execute_demand("main_ptr_verify", vec![u64::from(b'x')], &plan_b).unwrap();
+    assert_eq!(ok_ptr.stats.intercept_hits, 2);
+    assert_eq!(ok_ptr.stats.intercept_fallbacks, 0);
+    assert_eq!(
+      hints_b
+        .execute_demand("main_ptr_verify", vec![u64::from(b'y')], &plan_b)
+        .unwrap_err()
+        .message,
+      "verify_ptr fallback"
+    );
+
+    let mut args209 = Vec::with_capacity(209);
+    for w in h_plain {
+      args209.extend(w.to_le_bytes().into_iter().map(u64::from));
+    }
+    args209.extend(std::iter::repeat_n(0u64, 128 + 8 + 8));
+    args209.push(1);
+    let c209 = hints_b.execute_demand("compress209", args209.clone(), &plan_b).unwrap();
+    assert_eq!(c209.stats.intercept_hits, 1);
+    assert_eq!(c209.output[0], 0x78);
+    assert_eq!(c209.output[63], 0xce);
+    args209[208] = 2;
+    assert_eq!(
+      hints_b.execute_demand("compress209", args209, &plan_b).unwrap_err().message,
+      "compress209 fallback"
+    );
   }
 }

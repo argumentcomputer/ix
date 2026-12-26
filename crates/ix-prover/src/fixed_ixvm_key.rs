@@ -22,28 +22,37 @@ use std::collections::{HashMap, HashSet};
 use aiur::bytecode::{Instruction, Program, Table};
 
 const FIXED_IXVM_PREFIX: &str = "FixedIxvmKey::";
+const FIXED_IXVM_V7_PREFIX: &str = "FixedIxvmKeyV7::";
 const VERIFY_CHILD_FIXED: &str = "Aggregation::aggr_verify_child_fixed";
+const VERIFY_CHILD_FIXED_V7: &str = "AggregationV7::aggr_verify_child_fixed";
 
-const MAP_NODE: &str = "FixedIxvmKey::key_node";
-const MAP_ID: &str = "FixedIxvmKey::key_id";
-const MAP_LOOKUP: &str = "FixedIxvmKey::key_lookup";
-const MAP_CIRCUIT: &str = "FixedIxvmKey::key_circuit";
-const MAP_TLIMB: &str = "FixedIxvmKey::key_tlimb";
-const MAP_PREP_CAP: &str = "FixedIxvmKey::key_prep_cap";
+const MAP_NODE_SUFFIX: &str = "key_node";
+const MAP_ID_SUFFIX: &str = "key_id";
+const MAP_LOOKUP_SUFFIX: &str = "key_lookup";
+const MAP_CIRCUIT_SUFFIX: &str = "key_circuit";
+const MAP_TLIMB_SUFFIX: &str = "key_tlimb";
+const MAP_PREP_CAP_SUFFIX: &str = "key_prep_cap";
 
-/// All three `Aggregation` functions into which `FixedIxvmKey::assert_vk_digest`
-/// is inlined by `MultiStark.FixedIxvmKey`.
-const ASSERT_VK_DIGEST_CALLERS: [&str; 3] = [
+/// All three Protocol `v6` `Aggregation` functions into which
+/// `FixedIxvmKey::assert_vk_digest` is inlined by `MultiStark.FixedIxvmKey`.
+const ASSERT_VK_DIGEST_CALLERS_V6: [&str; 3] = [
   VERIFY_CHILD_FIXED,
   "Aggregation::aggr_range_leaf",
   "Aggregation::aggr_range_root",
 ];
 
-/// `tlimb_values` rows whose value `MultiStark.FixedIxvmKey.buildTlimbs` fixes
-/// independently of the verifying key: the seed head `3, 2, 0, 1`, the
-/// stage-1 pinning limb (the only value `SystemDeserialize::read_sys_params`
-/// accepts), and the `observe_shape` prefix `3, 2`.
-const CONST_TLIMBS: [(usize, u64, &str); 7] = [
+/// All three Protocol `v7` `AggregationV7` functions into which
+/// `FixedIxvmKey::assert_vk_digest` is inlined for fixed-VK `aggregation_v7_c`.
+const ASSERT_VK_DIGEST_CALLERS_V7: [&str; 3] = [
+  VERIFY_CHILD_FIXED_V7,
+  "AggregationV7::aggr_range_leaf",
+  "AggregationV7::aggr_range_root",
+];
+
+/// Protocol `v6` (`Fp^3`) `tlimb_values` rows fixed independently of the
+/// verifying key: the seed head `3, 2, 0, 1`, the stage-1 pinning limb (`1`),
+/// and the `observe_shape` prefix `3, 2`.
+const CONST_TLIMBS_V6: [(usize, u64, &str); 7] = [
   (0, 3, "seed extension degree"),
   (1, 2, "seed modulus tag"),
   (2, 0, "seed constant 0"),
@@ -53,8 +62,27 @@ const CONST_TLIMBS: [(usize, u64, &str); 7] = [
   (13, 2, "shape modulus tag"),
 ];
 
-/// Index of the first per-circuit shape limb in `tlimb_values`.
-const SHAPE_TLIMB_BASE: usize = 19;
+/// Protocol `v7` (`Fp^5`, `X^5 - 3`, `FriBatching::Tensor`) `tlimb_values` rows
+/// fixed independently of the verifying key: the seed head `5, 1, 3, 1`, the
+/// stage-1 pinning limb (`1`), and the `observe_shape` prefix `5, 1, 3`.
+const CONST_TLIMBS_V7: [(usize, u64, &str); 8] = [
+  (0, 5, "seed extension degree"),
+  (1, 1, "seed extension kind"),
+  (2, 3, "seed modulus w"),
+  (3, 1, "seed fri batching"),
+  (11, 1, "stage-1 pinning"),
+  (12, 5, "shape extension degree"),
+  (13, 1, "shape extension kind"),
+  (14, 3, "shape modulus w"),
+];
+
+/// Number of header limbs before the per-circuit shape rows in Protocol `v6`
+/// (`12` seed + `2` shape tag + `4` `system.vk_digest` + `1` `circuit_count`).
+const SHAPE_TLIMB_BASE_V6: usize = 19;
+
+/// Number of header limbs before the per-circuit shape rows in Protocol `v7`
+/// (`12` seed + `3` shape tag + `8` `system.vk_digest_64` + `1` `circuit_count`).
+const SHAPE_TLIMB_BASE_V7: usize = 24;
 
 /// Names of the 7 per-circuit shape limbs, in `circuitShapeLimbs` order.
 const SHAPE_LIMB_NAMES: [&str; 7] = [
@@ -67,8 +95,10 @@ const SHAPE_LIMB_NAMES: [&str; 7] = [
   "lookup_group_size",
 ];
 
-/// Extension degree baked into every accepted key (`parseIxvmKey` requires 3).
-const EXT_DEGREE: u64 = 3;
+/// Supported extension degrees baked into fixed-VK aggregation artifacts:
+/// `3` for Protocol `v6` (`Fp^3`) and `5` for Protocol `v7` (`Fp^5`).
+pub const EXT_DEGREE_V6: u64 = 3;
+pub const EXT_DEGREE_V7: u64 = 5;
 
 const DIGEST_MSG_PREFIX: &str = "fixed ixvm vk: digest word ";
 const DIGEST_MSG_SUFFIX: &str = " mismatch";
@@ -130,48 +160,91 @@ impl FixedIxvmKeyInfo {
   /// key: [`Self`] keeps only aggregate counts of the tables, so
   /// [`Self::verify_against_vk`] cannot compare individual circuits.
   pub fn detect(program: &Program<u64>) -> Result<Option<Self>, String> {
-    let has_marker =
-      program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
-        || program.tables.iter().any(|t| t.name.starts_with(FIXED_IXVM_PREFIX))
-        || program.functions.iter().any(|f| {
-          f.name.starts_with(FIXED_IXVM_PREFIX) || f.name == VERIFY_CHILD_FIXED
-        });
+    let has_v7_prefix =
+      program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_V7_PREFIX))
+        || program
+          .tables
+          .iter()
+          .any(|t| t.name.starts_with(FIXED_IXVM_V7_PREFIX))
+        || program
+          .functions
+          .iter()
+          .any(|f| f.name.starts_with(FIXED_IXVM_V7_PREFIX));
+    let has_v7_caller =
+      program.functions.iter().any(|f| f.name == VERIFY_CHILD_FIXED_V7);
+    let has_marker = has_v7_prefix
+      || has_v7_caller
+      || program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
+      || program.tables.iter().any(|t| t.name.starts_with(FIXED_IXVM_PREFIX))
+      || program.functions.iter().any(|f| {
+        f.name.starts_with(FIXED_IXVM_PREFIX) || f.name == VERIFY_CHILD_FIXED
+      });
     if !has_marker {
       return Ok(None);
     }
 
-    let (_, node_vals) = find_indexed_map(program, MAP_NODE, None)?;
-    let (_, id_vals) = find_indexed_map(program, MAP_ID, Some(1))?;
-    let (_, lookup_vals) = find_indexed_map(program, MAP_LOOKUP, Some(3))?;
-    let (_, circuit_vals) = find_indexed_map(program, MAP_CIRCUIT, Some(13))?;
-    let (_, tlimb_vals) = find_indexed_map(program, MAP_TLIMB, Some(8))?;
-    let (_, prep_cap_vals) = find_indexed_map(program, MAP_PREP_CAP, Some(8))?;
+    let map_prefix =
+      if has_v7_prefix { FIXED_IXVM_V7_PREFIX } else { FIXED_IXVM_PREFIX };
+    let map_name = |suffix: &str| format!("{map_prefix}{suffix}");
 
+    let (_, node_vals) = find_indexed_map(program, &map_name(MAP_NODE_SUFFIX), None)?;
+    let (_, id_vals) = find_indexed_map(program, &map_name(MAP_ID_SUFFIX), Some(1))?;
+    let (_, lookup_vals) =
+      find_indexed_map(program, &map_name(MAP_LOOKUP_SUFFIX), Some(3))?;
+    let (_, circuit_vals) =
+      find_indexed_map(program, &map_name(MAP_CIRCUIT_SUFFIX), Some(13))?;
+    let (_, tlimb_vals) =
+      find_indexed_map(program, &map_name(MAP_TLIMB_SUFFIX), Some(8))?;
+    let (_, prep_cap_vals) =
+      find_indexed_map(program, &map_name(MAP_PREP_CAP_SUFFIX), Some(8))?;
+
+    let first_tlimb = tlimb_vals
+      .rows
+      .first()
+      .ok_or("fixed ixvm vk: tlimb_values is empty")?;
+    let ext_degree = decode_u64_limb(first_tlimb, "seed extension degree")?;
+    if ext_degree != EXT_DEGREE_V6 && ext_degree != EXT_DEGREE_V7 {
+      return Err(format!(
+        "fixed ixvm vk: tlimb_values[0] (seed extension degree) is {ext_degree}, expected {EXT_DEGREE_V6} or {EXT_DEGREE_V7}"
+      ));
+    }
+    if (has_v7_prefix || has_v7_caller) && ext_degree != EXT_DEGREE_V7 {
+      return Err(format!(
+        "fixed ixvm vk: Protocol v7 fixed-VK markers require extension degree {EXT_DEGREE_V7}, got {ext_degree}"
+      ));
+    }
+
+    let is_v7 = ext_degree == EXT_DEGREE_V7;
+    let shape_base =
+      if is_v7 { SHAPE_TLIMB_BASE_V7 } else { SHAPE_TLIMB_BASE_V6 };
     let circuit_count = circuit_vals.rows.len();
-    let expected_tlimbs = 19usize
+    let expected_tlimbs = shape_base
       .checked_add(circuit_count.saturating_mul(7))
       .ok_or("fixed ixvm vk: tlimb count overflow")?;
     if tlimb_vals.rows.len() != expected_tlimbs {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values has {} rows, expected 19 + 7 * {circuit_count} = {expected_tlimbs}",
+        "fixed ixvm vk: tlimb_values has {} rows, expected {shape_base} + 7 * {circuit_count} = {expected_tlimbs}",
         tlimb_vals.rows.len()
       ));
     }
 
+    let expected_prep_rows = if is_v7 { 8 } else { 4 };
     let preprocessed_commit = match prep_cap_vals.rows.len() {
       0 => None,
-      4 => {
+      n if n == expected_prep_rows => {
         let mut cap = [0u8; 32];
         for (limb_idx, row) in prep_cap_vals.rows.iter().enumerate() {
           let limb = decode_u64_limb(row, "prep_cap")?;
-          cap[limb_idx * 8..(limb_idx + 1) * 8]
-            .copy_from_slice(&limb.to_le_bytes());
+          if limb_idx < 4 {
+            cap[limb_idx * 8..(limb_idx + 1) * 8]
+              .copy_from_slice(&limb.to_le_bytes());
+          }
         }
         Some(cap)
       },
       other => {
         return Err(format!(
-          "fixed ixvm vk: prep_cap_values has {other} rows, expected 0 or 4"
+          "fixed ixvm vk: prep_cap_values has {other} rows, expected 0 or {expected_prep_rows}"
         ));
       },
     };
@@ -184,21 +257,35 @@ impl FixedIxvmKeyInfo {
       })?;
     }
 
+    let (digest_range, circuits_row, const_tlimbs, callers): (
+      std::ops::Range<usize>,
+      usize,
+      &[(usize, u64, &str)],
+      &[&str; 3],
+    ) = if is_v7 {
+      (15..23, 23, &CONST_TLIMBS_V7, &ASSERT_VK_DIGEST_CALLERS_V7)
+    } else {
+      (14..18, 18, &CONST_TLIMBS_V6, &ASSERT_VK_DIGEST_CALLERS_V6)
+    };
+
     let mut system_vk_digest = [0u8; 32];
-    for (limb_idx, row) in tlimb_vals.rows[14..18].iter().enumerate() {
+    for (limb_idx, row) in tlimb_vals.rows[digest_range].iter().enumerate() {
       let limb = decode_u64_limb(row, "system_vk_digest")?;
-      system_vk_digest[limb_idx * 8..(limb_idx + 1) * 8]
-        .copy_from_slice(&limb.to_le_bytes());
+      if limb_idx < 4 {
+        system_vk_digest[limb_idx * 8..(limb_idx + 1) * 8]
+          .copy_from_slice(&limb.to_le_bytes());
+      }
     }
 
-    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[18], "circuits")?;
+    let baked_circuits =
+      decode_u64_limb(&tlimb_vals.rows[circuits_row], "circuits")?;
     if baked_circuits != circuit_count as u64 {
       return Err(format!(
-        "fixed ixvm vk: tlimb_values[18] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
+        "fixed ixvm vk: tlimb_values[{circuits_row}] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
       ));
     }
 
-    for (row, expected, label) in CONST_TLIMBS {
+    for &(row, expected, label) in const_tlimbs {
       let val = decode_u64_limb(&tlimb_vals.rows[row], label)?;
       if val != expected {
         return Err(format!(
@@ -208,8 +295,9 @@ impl FixedIxvmKeyInfo {
     }
 
     for (ci, circuit_row) in circuit_vals.rows.iter().enumerate() {
-      let expected = shape_limbs_from_circuit_row(ci, circuit_row)?;
-      let base = SHAPE_TLIMB_BASE + 7 * ci;
+      let expected =
+        shape_limbs_from_circuit_row(ci, circuit_row, ext_degree)?;
+      let base = shape_base + 7 * ci;
       for (j, (&want, name)) in
         expected.iter().zip(SHAPE_LIMB_NAMES).enumerate()
       {
@@ -224,7 +312,7 @@ impl FixedIxvmKeyInfo {
     }
 
     let mut canonical_words: Option<[u32; 16]> = None;
-    for caller in ASSERT_VK_DIGEST_CALLERS {
+    for &caller in callers {
       let words = extract_asserted_digest_words(program, caller)?;
       match canonical_words {
         None => canonical_words = Some(words),
@@ -253,6 +341,38 @@ impl FixedIxvmKeyInfo {
       tlimb_count: tlimb_vals.rows.len(),
       preprocessed_commit,
     }))
+  }
+
+  /// Extension degree baked into this fixed-`IxVM`-VK metadata (`3` for
+  /// Protocol `v6` with `19 + 7 * circuit_count` tlimbs, `5` for Protocol `v7`
+  /// with `24 + 7 * circuit_count` tlimbs).
+  pub fn ext_degree(&self) -> Result<u64, String> {
+    let per_circuit = self
+      .circuit_count
+      .checked_mul(7)
+      .ok_or("fixed-IxVM-VK check: tlimb count overflow")?;
+    let header = self
+      .tlimb_count
+      .checked_sub(per_circuit)
+      .ok_or_else(|| {
+        format!(
+          "fixed-IxVM-VK check: tlimb_count {} is smaller than 7 * {}",
+          self.tlimb_count, self.circuit_count
+        )
+      })?;
+    match header {
+      SHAPE_TLIMB_BASE_V6 => Ok(EXT_DEGREE_V6),
+      SHAPE_TLIMB_BASE_V7 => Ok(EXT_DEGREE_V7),
+      other => Err(format!(
+        "fixed-IxVM-VK check: unsupported tlimb header count {other} (expected {SHAPE_TLIMB_BASE_V6} for v6 or {SHAPE_TLIMB_BASE_V7} for v7)"
+      )),
+    }
+  }
+
+  /// Returns `true` when this fixed-`IxVM`-VK metadata targets Protocol `v7`
+  /// (`Fp^5`, `EXT_DEGREE = 5`).
+  pub fn is_v7(&self) -> bool {
+    self.ext_degree() == Ok(EXT_DEGREE_V7)
   }
 
   /// Lowercase 128-character hex representation of [`Self::vk_digest`].
@@ -288,13 +408,17 @@ impl FixedIxvmKeyInfo {
   /// agree with `circuit_values`, and the rows that do not depend on the key
   /// (0-3, 11, 12-13) to hold their fixed values.
   pub fn verify_against_vk(&self, ixvm_vk_bytes: &[u8]) -> Result<(), String> {
-    let actual_digest = *ix_common::address::Address::hash(ixvm_vk_bytes).as_bytes();
+    let actual_digest =
+      *ix_common::address::Address::hash(ixvm_vk_bytes).as_bytes();
     if actual_digest != self.vk_digest {
       return Err(format!(
         "fixed-IxVM-VK aggregation artifact pins IxVM VK digest {}, but the loaded IxVM system derives {}",
         hex_bytes(&self.vk_digest),
         hex_bytes(&actual_digest),
       ));
+    }
+    if self.ext_degree()? == EXT_DEGREE_V7 {
+      return self.verify_against_v7_vk_inner(ixvm_vk_bytes, true);
     }
     let (system, cp, fp) = stark_key::from_bytes(ixvm_vk_bytes)
       .map_err(|e| format!("fixed-IxVM-VK check: invalid IxVM VK: {e}"))?;
@@ -331,12 +455,12 @@ impl FixedIxvmKeyInfo {
         system.circuits.len()
       ));
     }
-    let expected_tlimbs = 19usize
+    let expected_tlimbs = SHAPE_TLIMB_BASE_V6
       .checked_add(system.circuits.len().saturating_mul(7))
       .ok_or("fixed-IxVM-VK check: tlimb count overflow")?;
     if self.tlimb_count != expected_tlimbs {
       return Err(format!(
-        "fixed-IxVM-VK aggregation artifact has {} tlimbs, expected 19 + 7 * {} = {expected_tlimbs}",
+        "fixed-IxVM-VK aggregation artifact has {} tlimbs, expected {SHAPE_TLIMB_BASE_V6} + 7 * {} = {expected_tlimbs}",
         self.tlimb_count,
         system.circuits.len()
       ));
@@ -376,6 +500,106 @@ impl FixedIxvmKeyInfo {
     {
       return Err(format!(
         "fixed-IxVM-VK aggregation tables (nodes={}, ids={}, lookups={}) disagree with IxVM VK (nodes={nodes}, ids={ids}, lookups={lookups})",
+        self.node_count, self.id_count, self.lookup_count
+      ));
+    }
+    Ok(())
+  }
+
+  fn verify_against_v7_vk_inner(
+    &self,
+    ixvm_vk_bytes: &[u8],
+    enforce_floor: bool,
+  ) -> Result<(), String> {
+    let (system, params) = stark_verifier::v7::v7_vk_from_bytes_with_floor(
+      ixvm_vk_bytes,
+      enforce_floor,
+    )
+    .map_err(|e| format!("fixed-IxVM-VK check: invalid v7 IxVM VK: {e}"))?;
+    if system.vk_digest != self.system_vk_digest {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact internal system vk_digest {} disagrees with v7 IxVM VK {}",
+        hex_bytes(&self.system_vk_digest),
+        hex_bytes(&system.vk_digest),
+      ));
+    }
+    let expected_params = [
+      u16::try_from(params.log_blowup)
+        .map_err(|_err| "log_blowup overflow")?,
+      0u16,
+      u16::try_from(params.log_final_poly_len)
+        .map_err(|_err| "log_final_poly_len overflow")?,
+      u16::try_from(params.max_log_arity)
+        .map_err(|_err| "max_log_arity overflow")?,
+      u16::try_from(params.num_queries)
+        .map_err(|_err| "num_queries overflow")?,
+      u16::try_from(params.commit_proof_of_work_bits)
+        .map_err(|_err| "commit_pow_bits overflow")?,
+      u16::try_from(params.query_proof_of_work_bits)
+        .map_err(|_err| "query_pow_bits overflow")?,
+    ];
+    if self.params != expected_params {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact parameters {:?} disagree with v7 IxVM VK {:?}",
+        self.params, expected_params
+      ));
+    }
+    if system.circuits.len() != self.circuit_count {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact has {} circuits, but v7 IxVM VK has {}",
+        self.circuit_count,
+        system.circuits.len()
+      ));
+    }
+    let expected_tlimbs = SHAPE_TLIMB_BASE_V7
+      .checked_add(system.circuits.len().saturating_mul(7))
+      .ok_or("fixed-IxVM-VK check: tlimb count overflow")?;
+    if self.tlimb_count != expected_tlimbs {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact has {} tlimbs, expected {SHAPE_TLIMB_BASE_V7} + 7 * {} = {expected_tlimbs}",
+        self.tlimb_count,
+        system.circuits.len()
+      ));
+    }
+    let actual_prep_commit = match &system.preprocessed_commit {
+      None => None,
+      Some(commit) => {
+        let [root] = commit.roots() else {
+          return Err(format!(
+            "fixed-IxVM-VK check: expected single-root v7 preprocessed cap, got {} roots",
+            commit.roots().len()
+          ));
+        };
+        let mut prefix = [0u8; 32];
+        for (i, &w) in root[..4].iter().enumerate() {
+          prefix[i * 8..(i + 1) * 8].copy_from_slice(&w.to_le_bytes());
+        }
+        Some(prefix)
+      },
+    };
+    if actual_prep_commit != self.preprocessed_commit {
+      return Err(
+        "fixed-IxVM-VK aggregation artifact preprocessed commitment disagrees with v7 IxVM VK"
+          .into(),
+      );
+    }
+    let mut nodes = 0usize;
+    let mut ids = 0usize;
+    let mut lookups = 0usize;
+    for circuit in &system.circuits {
+      nodes += circuit.graph.nodes.len();
+      ids += circuit.graph.zeros.len();
+      lookups += circuit.graph.lookups.len();
+      for lookup in &circuit.graph.lookups {
+        ids += lookup.args.len();
+      }
+    }
+    if nodes != self.node_count
+      || ids != self.id_count
+      || lookups != self.lookup_count
+    {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation tables (nodes={}, ids={}, lookups={}) disagree with v7 IxVM VK (nodes={nodes}, ids={ids}, lookups={lookups})",
         self.node_count, self.id_count, self.lookup_count
       ));
     }
@@ -444,9 +668,9 @@ fn decode_u64_limb(row: &[u64], label: &str) -> Result<u64, String> {
   Ok(u64::from_le_bytes(bytes))
 }
 
-/// `SysCircuitData.stage2Width`: `max 1 ⌈lookups / max 1 k⌉ * EXT_DEGREE`.
-fn stage2_width(lookups: u64, group_size: u64) -> Option<u64> {
-  lookups.div_ceil(group_size.max(1)).max(1).checked_mul(EXT_DEGREE)
+/// `SysCircuitData.stage2Width`: `max 1 ⌈lookups / max 1 k⌉ * ext_degree`.
+fn stage2_width(lookups: u64, group_size: u64, ext_degree: u64) -> Option<u64> {
+  lookups.div_ceil(group_size.max(1)).max(1).checked_mul(ext_degree)
 }
 
 /// The 7 `circuitShapeLimbs` values implied by one 13-field
@@ -458,6 +682,7 @@ fn stage2_width(lookups: u64, group_size: u64) -> Option<u64> {
 fn shape_limbs_from_circuit_row(
   ci: usize,
   row: &[u64],
+  ext_degree: u64,
 ) -> Result<[u64; 7], String> {
   let &[
     _node_base,
@@ -481,7 +706,7 @@ fn shape_limbs_from_circuit_row(
     ));
   };
   let expected_s2w =
-    stage2_width(lookup_count, group_size).ok_or_else(|| {
+    stage2_width(lookup_count, group_size, ext_degree).ok_or_else(|| {
       format!("fixed ixvm vk: circuit_values[{ci}] stage_2_width overflow")
     })?;
   if s2w != expected_s2w {
@@ -871,42 +1096,42 @@ mod tests {
 
     let maps = vec![
       Map {
-        name: MAP_NODE.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_NODE_SUFFIX}"),
         params: vec![Type::Field],
         result: sys_node_ty,
         input: 0,
         output: 1,
       },
       Map {
-        name: MAP_ID.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_ID_SUFFIX}"),
         params: vec![Type::Field],
         result: Type::Field,
         input: 2,
         output: 3,
       },
       Map {
-        name: MAP_LOOKUP.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_LOOKUP_SUFFIX}"),
         params: vec![Type::Field],
         result: arr_ty(3),
         input: 4,
         output: 5,
       },
       Map {
-        name: MAP_CIRCUIT.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_CIRCUIT_SUFFIX}"),
         params: vec![Type::Field],
         result: arr_ty(13),
         input: 6,
         output: 7,
       },
       Map {
-        name: MAP_TLIMB.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_TLIMB_SUFFIX}"),
         params: vec![Type::Field],
         result: arr_ty(8),
         input: 8,
         output: 9,
       },
       Map {
-        name: MAP_PREP_CAP.into(),
+        name: format!("{FIXED_IXVM_PREFIX}{MAP_PREP_CAP_SUFFIX}"),
         params: vec![Type::Field],
         result: arr_ty(8),
         input: 10,
@@ -945,9 +1170,9 @@ mod tests {
     };
 
     let functions = vec![
-      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[0], words),
-      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[1], words),
-      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[2], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V6[0], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V6[1], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V6[2], words),
       probe_fn,
     ];
 
@@ -988,7 +1213,7 @@ mod tests {
       maps,
       entries: vec![
         Entry {
-          name: ASSERT_VK_DIGEST_CALLERS[0].into(),
+          name: ASSERT_VK_DIGEST_CALLERS_V6[0].into(),
           function: 0,
           inputs: vec![IoType::Tuple { items: vec![IoType::Field; 16] }],
           output: Some(IoType::Tuple { items: vec![] }),
@@ -1000,6 +1225,274 @@ mod tests {
           output: Some(IoType::Field),
         },
       ],
+    }
+  }
+
+  fn digest64_limbs(bytes: &[u8; 64]) -> Vec<Vec<u64>> {
+    bytes
+      .as_chunks::<8>()
+      .0
+      .iter()
+      .map(|chunk| chunk.iter().copied().map(u64::from).collect())
+      .collect()
+  }
+
+  /// Build a synthetic Protocol `v7` (`EXT_DEGREE = 5`, layout 8)
+  /// fixed-`IxVM`-VK aggregation program matching `vk_bytes`.
+  fn synthetic_fixed_v7_program(vk_bytes: &[u8]) -> Program<u64> {
+    let vk_digest = *ix_common::address::Address::hash(vk_bytes).as_bytes();
+    let words = digest_words(&vk_digest);
+    let (system, params) = stark_verifier::v7::v7_vk_from_bytes(vk_bytes).unwrap();
+
+    let mut node_rows = Vec::new();
+    let mut id_rows = Vec::new();
+    let mut lookup_rows = Vec::new();
+    let mut circuit_rows = Vec::new();
+    for (ci, circuit) in system.circuits.iter().enumerate() {
+      let node_base = node_rows.len() as u64;
+      for _ in &circuit.graph.nodes {
+        node_rows.push(vec![3, 0, 0, 0]);
+      }
+      let zero_base = id_rows.len() as u64;
+      for z in &circuit.graph.zeros {
+        id_rows.push(vec![u64::from(z.0)]);
+      }
+      let lookup_base = lookup_rows.len() as u64;
+      for lk in &circuit.graph.lookups {
+        let arg_base = id_rows.len() as u64;
+        for a in &lk.args {
+          id_rows.push(vec![u64::from(a.0)]);
+        }
+        lookup_rows.push(vec![
+          u64::from(lk.multiplicity.0),
+          arg_base,
+          lk.args.len() as u64,
+        ]);
+      }
+      let prep_idx_plus1 = system
+        .preprocessed_indices
+        .get(ci)
+        .copied()
+        .flatten()
+        .map_or(0, |v| (v + 1) as u64);
+      circuit_rows.push(vec![
+        node_base,
+        circuit.graph.nodes.len() as u64,
+        zero_base,
+        circuit.graph.zeros.len() as u64,
+        circuit.max_constraint_degree as u64,
+        lookup_base,
+        circuit.graph.lookups.len() as u64,
+        circuit.lookup_group_size as u64,
+        circuit.main_width as u64,
+        circuit.preprocessed_width as u64,
+        circuit.preprocessed_height as u64,
+        circuit.stage_2_width as u64,
+        prep_idx_plus1,
+      ]);
+    }
+
+    let mut tlimb_rows = vec![
+      u64_limb(EXT_DEGREE_V7),
+      u64_limb(1),
+      u64_limb(3),
+      u64_limb(1),
+      u64_limb(params.log_blowup as u64),
+      u64_limb(0),
+      u64_limb(params.log_final_poly_len as u64),
+      u64_limb(params.max_log_arity as u64),
+      u64_limb(params.num_queries as u64),
+      u64_limb(params.commit_proof_of_work_bits as u64),
+      u64_limb(params.query_proof_of_work_bits as u64),
+      u64_limb(1),
+      u64_limb(EXT_DEGREE_V7),
+      u64_limb(1),
+      u64_limb(3),
+    ];
+    tlimb_rows.extend(digest64_limbs(&system.vk_digest_64));
+    tlimb_rows.push(u64_limb(system.circuits.len() as u64));
+    for circuit in &system.circuits {
+      tlimb_rows.push(u64_limb(circuit.constraint_count as u64));
+      tlimb_rows.push(u64_limb(circuit.max_constraint_degree as u64));
+      tlimb_rows.push(u64_limb(circuit.preprocessed_height as u64));
+      tlimb_rows.push(u64_limb(circuit.preprocessed_width as u64));
+      tlimb_rows.push(u64_limb(circuit.main_width as u64));
+      tlimb_rows.push(u64_limb(circuit.stage_2_width as u64));
+      tlimb_rows.push(u64_limb(circuit.lookup_group_size as u64));
+    }
+
+    let prep_cap_rows = match &system.preprocessed_commit {
+      Some(cap) => {
+        let mut raw = [0u8; 64];
+        for (i, &w) in cap.roots()[0].iter().enumerate() {
+          raw[i * 8..(i + 1) * 8].copy_from_slice(&w.to_le_bytes());
+        }
+        digest64_limbs(&raw)
+      },
+      None => Vec::new(),
+    };
+
+    let idx_rows =
+      |n: usize| (0..n).map(|i| vec![i as u64]).collect::<Vec<_>>();
+    let arr_ty = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
+    let idx_ty = Type::Tuple { items: vec![Type::Field] };
+    let sys_node_ty = Type::Enum { name: "SystemDeserializeV7::SysNode".into() };
+
+    let tables = vec![
+      Table {
+        name: "FixedIxvmKeyV7::node_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(node_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::node_values".into(),
+        r#type: sys_node_ty.clone(),
+        rows: node_rows,
+      },
+      Table {
+        name: "FixedIxvmKeyV7::id_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(id_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::id_values".into(),
+        r#type: Type::Field,
+        rows: id_rows,
+      },
+      Table {
+        name: "FixedIxvmKeyV7::lookup_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(lookup_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::lookup_values".into(),
+        r#type: arr_ty(3),
+        rows: lookup_rows,
+      },
+      Table {
+        name: "FixedIxvmKeyV7::circuit_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(circuit_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::circuit_values".into(),
+        r#type: arr_ty(13),
+        rows: circuit_rows,
+      },
+      Table {
+        name: "FixedIxvmKeyV7::tlimb_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(tlimb_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::tlimb_values".into(),
+        r#type: arr_ty(8),
+        rows: tlimb_rows,
+      },
+      Table {
+        name: "FixedIxvmKeyV7::prep_cap_inputs".into(),
+        r#type: idx_ty,
+        rows: idx_rows(prep_cap_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKeyV7::prep_cap_values".into(),
+        r#type: arr_ty(8),
+        rows: prep_cap_rows,
+      },
+    ];
+
+    let maps = vec![
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_NODE_SUFFIX}"),
+        params: vec![Type::Field],
+        result: sys_node_ty,
+        input: 0,
+        output: 1,
+      },
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_ID_SUFFIX}"),
+        params: vec![Type::Field],
+        result: Type::Field,
+        input: 2,
+        output: 3,
+      },
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_LOOKUP_SUFFIX}"),
+        params: vec![Type::Field],
+        result: arr_ty(3),
+        input: 4,
+        output: 5,
+      },
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_CIRCUIT_SUFFIX}"),
+        params: vec![Type::Field],
+        result: arr_ty(13),
+        input: 6,
+        output: 7,
+      },
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_TLIMB_SUFFIX}"),
+        params: vec![Type::Field],
+        result: arr_ty(8),
+        input: 8,
+        output: 9,
+      },
+      Map {
+        name: format!("{FIXED_IXVM_V7_PREFIX}{MAP_PREP_CAP_SUFFIX}"),
+        params: vec![Type::Field],
+        result: arr_ty(8),
+        input: 10,
+        output: 11,
+      },
+    ];
+
+    let functions = vec![
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V7[0], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V7[1], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS_V7[2], words),
+    ];
+
+    let sys_node_enum = Enum {
+      name: "SystemDeserializeV7::SysNode".into(),
+      constructors: vec![
+        Constructor { name: "Const".into(), fields: vec![Type::Field] },
+        Constructor {
+          name: "Var".into(),
+          fields: vec![Type::Field, Type::Field, Type::Field],
+        },
+        Constructor { name: "Public".into(), fields: vec![Type::Field] },
+        Constructor { name: "IsFirstRow".into(), fields: vec![] },
+        Constructor { name: "IsLastRow".into(), fields: vec![] },
+        Constructor { name: "IsTransition".into(), fields: vec![] },
+        Constructor {
+          name: "Add".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor {
+          name: "Sub".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor {
+          name: "Mul".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor { name: "Neg".into(), fields: vec![Type::Field] },
+      ],
+    };
+
+    Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![sys_node_enum],
+      tables,
+      maps,
+      entries: vec![Entry {
+        name: ASSERT_VK_DIGEST_CALLERS_V7[0].into(),
+        function: 0,
+        inputs: vec![IoType::Tuple { items: vec![IoType::Field; 16] }],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
     }
   }
 
@@ -1056,13 +1549,13 @@ mod tests {
       .into_iter()
       .map(|w| checked.field().from_u64(u64::from(w)))
       .collect();
-    hints.execute(ASSERT_VK_DIGEST_CALLERS[0], honest_args.clone()).unwrap();
+    hints.execute(ASSERT_VK_DIGEST_CALLERS_V6[0], honest_args.clone()).unwrap();
 
     let mut bad_args = honest_args;
     bad_args[3] =
       checked.field().from_u64(checked.field().to_u64(bad_args[3]) ^ 1);
     let exec_err = hints
-      .execute(ASSERT_VK_DIGEST_CALLERS[0], bad_args)
+      .execute(ASSERT_VK_DIGEST_CALLERS_V6[0], bad_args)
       .unwrap_err()
       .to_string();
     assert!(
@@ -1100,12 +1593,16 @@ mod tests {
 
     // 1. Missing required map (`FixedIxvmKey::key_lookup`).
     let mut missing_map = base.clone();
-    missing_map.maps.retain(|m| m.name != MAP_LOOKUP);
+    missing_map
+      .maps
+      .retain(|m| m.name != format!("{FIXED_IXVM_PREFIX}{MAP_LOOKUP_SUFFIX}"));
     assert!(FixedIxvmKeyInfo::detect(&missing_map).is_err());
 
     // 2. Missing `assert_vk_digest` caller (`aggr_range_root`).
     let mut missing_caller = base.clone();
-    missing_caller.functions.retain(|f| f.name != ASSERT_VK_DIGEST_CALLERS[2]);
+    missing_caller
+      .functions
+      .retain(|f| f.name != ASSERT_VK_DIGEST_CALLERS_V6[2]);
     assert!(FixedIxvmKeyInfo::detect(&missing_caller).is_err());
 
     // 3. Disagreeing digest word between `aggr_verify_child_fixed` and `aggr_range_leaf`.
@@ -1144,7 +1641,7 @@ mod tests {
     assert!(FixedIxvmKeyInfo::detect(&bad_prep).is_err());
 
     // 7. Every key-independent constant row must hold its `buildTlimbs` value.
-    for (row, expected, label) in CONST_TLIMBS {
+    for (row, expected, label) in CONST_TLIMBS_V6 {
       let mut bad_const = base.clone();
       bad_const.tables[9].rows[row] = u64_limb(expected ^ 4);
       let err = FixedIxvmKeyInfo::detect(&bad_const).unwrap_err();
@@ -1162,7 +1659,7 @@ mod tests {
     // 9. Each shape limb of the last circuit must match `circuit_values`.
     let last = base.tables[7].rows.len() - 1;
     for (j, name) in SHAPE_LIMB_NAMES.iter().enumerate() {
-      let row = SHAPE_TLIMB_BASE + 7 * last + j;
+      let row = SHAPE_TLIMB_BASE_V6 + 7 * last + j;
       let mut bad_shape = base.clone();
       bad_shape.tables[9].rows[row][0] ^= 1;
       let err = FixedIxvmKeyInfo::detect(&bad_shape).unwrap_err();
@@ -1174,7 +1671,7 @@ mod tests {
 
     // 10. `circuit_values` stage-2 width inconsistent with its lookup count.
     let mut bad_s2w = base.clone();
-    bad_s2w.tables[7].rows[0][11] += EXT_DEGREE;
+    bad_s2w.tables[7].rows[0][11] += EXT_DEGREE_V6;
     let err = FixedIxvmKeyInfo::detect(&bad_s2w).unwrap_err();
     assert!(err.contains("circuit_values[0] stage_2_width"), "{err}");
 
@@ -1203,5 +1700,89 @@ mod tests {
     stale_layout6.tables[8].rows.pop();
     let err = FixedIxvmKeyInfo::detect(&stale_layout6).unwrap_err();
     assert!(err.contains("expected 19 + 7 *"), "{err}");
+  }
+
+  #[test]
+  fn detect_verify_and_fail_closed_for_v7_ext_degree_5_fixed_ixvm_programs() {
+    use crate::v7::V7System;
+    use aiur::trace::stark::V7Parameters;
+
+    let grouping_prog = crate::load_program(Path::new(GROUPING_FIXTURE)).unwrap();
+    let memory_prog = crate::load_program(Path::new(MEMORY_FIXTURE)).unwrap();
+    let grouping_v6 = load_system(GROUPING_FIXTURE);
+    let grouping_v7 =
+      V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).unwrap();
+    let memory_v7 =
+      V7System::prepare(&memory_prog, V7Parameters::INNER_DEFAULT).unwrap();
+    let grouping_vk = grouping_v7.vk_bytes().unwrap();
+    let memory_vk = memory_v7.vk_bytes().unwrap();
+
+    let (sys_g, _) = stark_verifier::v7::v7_vk_from_bytes(&grouping_vk).unwrap();
+    let base = synthetic_fixed_v7_program(&grouping_vk);
+    let info = FixedIxvmKeyInfo::detect(&base).unwrap().unwrap();
+    assert_eq!(info.ext_degree(), Ok(EXT_DEGREE_V7));
+    assert!(info.is_v7());
+    assert_eq!(
+      info.vk_digest,
+      *ix_common::address::Address::hash(&grouping_vk).as_bytes()
+    );
+    assert_eq!(info.system_vk_digest, sys_g.vk_digest);
+    assert_eq!(info.circuit_count, sys_g.circuits.len());
+    assert_eq!(info.tlimb_count, SHAPE_TLIMB_BASE_V7 + 7 * info.circuit_count);
+
+    // Honest v7 VK passes; wrong v7 VK and cross-protocol v6 VK fail closed.
+    info.verify_against_vk(&grouping_vk).unwrap();
+    assert!(info.verify_against_vk(&memory_vk).is_err());
+    assert!(info.verify_against_vk(grouping_v6.key()).is_err());
+
+    // Memory fixture (also checks prep_cap handling for v7).
+    let mem_prog = synthetic_fixed_v7_program(&memory_vk);
+    let mem_info = FixedIxvmKeyInfo::detect(&mem_prog).unwrap().unwrap();
+    assert_eq!(mem_info.ext_degree(), Ok(EXT_DEGREE_V7));
+    mem_info.verify_against_vk(&memory_vk).unwrap();
+    assert!(mem_info.verify_against_vk(&grouping_vk).is_err());
+
+    // Negative controls on v7 fixed VK:
+    // 1. Every v7 constant limb must hold its expected value.
+    for (row, expected, label) in CONST_TLIMBS_V7 {
+      let mut bad = base.clone();
+      bad.tables[9].rows[row] = u64_limb(expected ^ 4);
+      let err = FixedIxvmKeyInfo::detect(&bad).unwrap_err();
+      assert!(err.contains(&format!("tlimb_values[{row}] ({label})")), "{err}");
+    }
+
+    // 2. v6 stage_2_width (degree 3 instead of 5) rejected in v7 table.
+    let mut bad_s2w = base.clone();
+    bad_s2w.tables[7].rows[0][11] =
+      stage2_width(bad_s2w.tables[7].rows[0][6], bad_s2w.tables[7].rows[0][7], EXT_DEGREE_V6)
+        .unwrap();
+    let err = FixedIxvmKeyInfo::detect(&bad_s2w).unwrap_err();
+    assert!(err.contains("circuit_values[0] stage_2_width"), "{err}");
+
+    // 3. v6-sized 4-row prep_cap rejected in v7 (must be 0 or 8).
+    let mut bad_prep = base.clone();
+    bad_prep.tables[10].rows = (0..4).map(|i| vec![i]).collect();
+    bad_prep.tables[11].rows = vec![vec![0; 8]; 4];
+    let err = FixedIxvmKeyInfo::detect(&bad_prep).unwrap_err();
+    assert!(err.contains("expected 0 or 8"), "{err}");
+
+    // 4. Tampered v7 system_vk_digest fails verify_against_vk.
+    let mut bad_digest = base.clone();
+    bad_digest.tables[9].rows[15][0] ^= 1;
+    let bad_info = FixedIxvmKeyInfo::detect(&bad_digest).unwrap().unwrap();
+    let err = bad_info.verify_against_vk(&grouping_vk).unwrap_err();
+    assert!(err.contains("system vk_digest"), "{err}");
+
+    // 5. v6 prefix with v7 extension degree (5) and v7 layout also works cleanly.
+    let mut shared_prefix = base;
+    for t in &mut shared_prefix.tables {
+      t.name = t.name.replace(FIXED_IXVM_V7_PREFIX, FIXED_IXVM_PREFIX);
+    }
+    for m in &mut shared_prefix.maps {
+      m.name = m.name.replace(FIXED_IXVM_V7_PREFIX, FIXED_IXVM_PREFIX);
+    }
+    let shared_info = FixedIxvmKeyInfo::detect(&shared_prefix).unwrap().unwrap();
+    assert_eq!(shared_info.ext_degree(), Ok(EXT_DEGREE_V7));
+    shared_info.verify_against_vk(&grouping_vk).unwrap();
   }
 }

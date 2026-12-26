@@ -23,9 +23,22 @@ const DIRECT_PAGE_MASK: usize = DIRECT_PAGE_SIZE - 1;
 /// while leaving hash-like 64-bit keys in `RowIndex`.
 const DIRECT_MAX_KEY: usize = 1 << 26;
 const DIRECT_MAX_PAGES: usize = DIRECT_MAX_KEY >> DIRECT_PAGE_SHIFT;
+/// Unconditional low-key direct pages (`0..16383`, at most 16 * 4 KiB = 64 KiB
+/// lazily allocated per touched 4 KiB page) so hot `u8`/`u14` keys are never
+/// permanently banished to `RowIndex` by early random 24-bit keys. Larger dense
+/// unary tables promote to the flat `64 MiB` `direct_u24` LUT at 512K rows.
+const DIRECT_LOW_PAGES: usize = 16;
 /// Unconditional startup allowance in direct pages (`16 * 4 KiB = 64 KiB`,
 /// fitting in the first `Chunks` allocation).
 const DIRECT_MIN_PAGES: usize = 16;
+/// Flat 24-bit unary direct-LUT (`16,777,216 * 4 B = 64 MiB`, hugepage-backed)
+/// opportunistically promoted once a massive `N == 1` table crosses
+/// `DIRECT_U24_PROMOTE_ROWS` with dense `< 2^24` keys (e.g. `check_u56`,
+/// `divmod_256_56`), eliminating `RowIndex` probes, `matches_u64` DRAM misses,
+/// and `RowIndex::rehash` growth for all 16M 24-bit keys.
+const DIRECT_U24_SLOTS: usize = 1 << 24;
+const DIRECT_U24_PROMOTE_ROWS: usize = 1 << 19;
+const DIRECT_U24_MIN_SMALL_ROWS: usize = 1 << 16;
 /// Maximum average sparsity (`allocated_slots <= rows * 6`, i.e., `<= 24 B/row`
 /// ceiling, `4–10 B/row` on dense codec/ROM-pointer functions).
 const DIRECT_MAX_SPARSITY: usize = 6;
@@ -33,6 +46,33 @@ const DIRECT_MAX_SPARSITY: usize = 6;
 const PAGE_UNALLOCATED: u32 = u32::MAX;
 /// Directory sentinel: keys in this 1024-key page live exclusively in `index`.
 const PAGE_HASH_OWNED: u32 = u32::MAX - 1;
+
+/// Flat L2 direct-LUT capacity for binary small-domain `(u8, u8)` tables
+/// (`65,536 * 8 B = 512 KiB`, fitting inside a single core's L2 cache while
+/// packing both `row` and cached scalar `out0` into the same cache line).
+const DIRECT_U8_PAIR_SLOTS: usize = 1 << 16;
+
+/// One slot in the flat `(u8, u8)` L2 direct-LUT: holds the row number and
+/// (when `output_width == 1` and the completed output fits in `< u32::MAX`)
+/// the scalar output itself so hits skip `DynamicChunks::row_chunk`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirectU8PairSlot {
+  row: u32,
+  out0: u32,
+}
+
+impl DirectU8PairSlot {
+  const EMPTY: Self = Self { row: u32::MAX, out0: u32::MAX };
+}
+/// Distinct `(a | b) < 256` rows required before promoting an `N == 2` table
+/// to the flat `256 KiB` direct-LUT.
+const DIRECT_U8_PAIR_THRESHOLD: u16 = 64;
+/// Maximum total rows when considering promotion so one-time backfill stays
+/// strictly bounded (`<= 512` rows) and large hash tables stay zero-overhead.
+const DIRECT_U8_PAIR_MAX_BACKFILL_ROWS: usize = 512;
+/// Sentinel disabling further promotion attempts until `clear_storage`.
+const DIRECT_U8_PAIR_DISABLED: u16 = u16::MAX;
 
 #[cfg(feature = "native")]
 #[inline(always)]
@@ -252,6 +292,20 @@ pub(crate) enum DemandFixedStep {
   StorageErr(StorageError),
 }
 
+/// Outcome of [`QueryTable::lookup_or_prepare_leaf_fixed`]: either a cache hit
+/// (already bumped and output written) or the exact probed insertion slot to
+/// hand to [`QueryTable::insert_completed_leaf_u64`] after the pure-leaf body
+/// computes its output.
+#[cfg(feature = "native")]
+pub(crate) enum LeafProbe {
+  Hit(usize),
+  MissDirectU24 { key: usize },
+  MissDirectSlot { slot: usize, key: usize },
+  MissDirectUnalloc { key: usize },
+  MissDirectU8Pair { slot: usize },
+  MissIndex { hash: u64, bucket: usize, slot: usize },
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   field: B,
@@ -287,10 +341,37 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   //   `index`.
   direct_pages: Vec<u32>,
   direct_data: Chunks<u32>,
+  // Flat hugepage-backed 24-bit direct-LUT (`64 MiB` when active, `0 B` for
+  // all tables below `DIRECT_U24_PROMOTE_ROWS`). Once non-empty, every unary
+  // key `< 2^24` is served exclusively by `direct_u24[key]` (bypassing
+  // `direct_pages`, `FxHash`, `RowIndex`, and `matches_u64`).
+  direct_u24: Vec<u32>,
+  direct_u24_checked: bool,
+  // Flat L2 direct-LUT (`65,536` 8 B slots = `512 KiB`) for binary (`N == 2`)
+  // small-domain tables whose keys satisfy `(a | b) < 256` (e.g. `xorByte`,
+  // `divmod_u8`, `sub_borrow_u8`). Once non-empty, every key with `(a | b) < 256`
+  // is served exclusively by `direct_u8_pair[(a<<8)|b]` (bypassing FxHash,
+  // `RowIndex`, key equality checks, and for `M == 1` even `DynamicChunks`
+  // output reads), while any key with `(a | b) >= 256` lives in `self.index`.
+  direct_u8_pair: Vec<DirectU8PairSlot>,
+  direct_u8_pair_small_rows: u16,
+  // 2-entry L1 MRU cache for `N == 1` and `N == 2` tables: eliminates
+  // redundant DRAM `RowIndex` probes both on back-to-back identical calls
+  // (`divmod_256_56(x)` in `xor32`, `divmod_56(x, 2^32)` in `add64_32`) and on
+  // 2-value alternating calls (`mul_56(0|1, 2^32)` inside `divmod_56`).
+  mru_row: [u32; 2],
+  mru_k0: [u64; 2],
+  mru_k1: [u64; 2],
   // Each row's references, when this function's rows record them.
   pub(crate) refs: Option<crate::refs::TableRefs>,
   // Storage drops before its reservation can admit another allocation.
   pub(crate) budget: crate::budget::Budget,
+}
+
+impl<B: FieldBackend> Drop for QueryTable<B> {
+  fn drop(&mut self) {
+    crate::index::advise_nohugepages_slice(&self.direct_u24);
+  }
 }
 
 impl<B: FieldBackend> QueryTable<B> {
@@ -336,6 +417,13 @@ impl<B: FieldBackend> QueryTable<B> {
         if template.input_width == 1 { DIRECT_PAGE_SIZE } else { 0 },
         CHUNK_BYTES,
       ),
+      direct_u24: vec![],
+      direct_u24_checked: false,
+      direct_u8_pair: vec![],
+      direct_u8_pair_small_rows: 0,
+      mru_row: [u32::MAX; 2],
+      mru_k0: [0; 2],
+      mru_k1: [0; 2],
       refs: None,
     }
   }
@@ -667,6 +755,143 @@ impl<B: FieldBackend> QueryTable<B> {
               let value = canon[i];
               let (slot, mask) = high[i];
               words[i] = value as u32;
+              if mask != 0 {
+                words[slot as usize] = (value >> 32) as u32;
+              }
+            }
+          },
+          QueryChunk::Wide(_) => unreachable!(),
+        }
+        Ok(())
+      },
+    }
+  }
+
+  /// Reserve and append one already-completed row (inputs + outputs together)
+  /// from pre-canonicalized `u64` slices. Used by pure-leaf sound execution to
+  /// avoid a separate `finish` write pass and post-hoc `DynamicChunks` widening.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn push_row_with_output_u64s<const N: usize, const M: usize>(
+    &mut self,
+    in_canon: &[u64; N],
+    in_args: &[B::Element; N],
+    out_canon: &[u64; M],
+    out_args: &[B::Element; M],
+  ) -> Result<(), StorageError> {
+    match self.columns.kind {
+      StorageKind::Wide => {
+        self.wide.reserve(&self.budget)?;
+        let dst = self.wide.push_row(self.field.zero());
+        dst[..N].copy_from_slice(in_args);
+        dst[N..N + M].copy_from_slice(out_args);
+        Ok(())
+      },
+      StorageKind::AllNarrow => {
+        let mut overflow = 0u64;
+        for &w in in_canon {
+          overflow |= w >> 32;
+        }
+        for &w in out_canon {
+          overflow |= w >> 32;
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        self.packed.reserve(&self.budget)?;
+        let words = self.packed.push_row(0);
+        for i in 0..N {
+          words[i] = in_canon[i] as u32;
+        }
+        for i in 0..M {
+          words[N + i] = out_canon[i] as u32;
+        }
+        Ok(())
+      },
+      StorageKind::DynamicWide => {
+        let mut hi = 0u64;
+        for &w in in_canon {
+          hi |= w;
+        }
+        for &w in out_canon {
+          hi |= w;
+        }
+        self.dynamic.reserve_for_push((hi >> 32) != 0, &self.budget)?;
+        let stride = self.stride;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let base = at * stride;
+            let dst = &mut v[base..base + N + M];
+            for i in 0..N {
+              dst[i] = in_canon[i] as u32;
+            }
+            for i in 0..M {
+              dst[N + i] = out_canon[i] as u32;
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let base = at * stride;
+            v[base..base + N].copy_from_slice(in_canon);
+            v[base + N..base + N + M].copy_from_slice(out_canon);
+          },
+          QueryChunk::Mixed(_) => unreachable!(),
+        }
+        Ok(())
+      },
+      StorageKind::DynamicMixed => {
+        let high = &self.columns.high[..N + M];
+        let mut overflow = 0u64;
+        let mut wide_bits = 0u64;
+        for i in 0..N {
+          let hi32 = in_canon[i] >> 32;
+          if high[i].1 == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        for i in 0..M {
+          let hi32 = out_canon[i] >> 32;
+          if high[N + i].1 == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        self.dynamic.reserve_for_push(wide_bits != 0, &self.budget)?;
+        let stride = self.stride;
+        let packed_words = self.columns.words;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let base = at * stride;
+            let dst = &mut v[base..base + N + M];
+            for i in 0..N {
+              dst[i] = in_canon[i] as u32;
+            }
+            for i in 0..M {
+              dst[N + i] = out_canon[i] as u32;
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words = &mut v[at * packed_words..(at + 1) * packed_words];
+            for i in 0..N {
+              let value = in_canon[i];
+              let (slot, mask) = high[i];
+              words[i] = value as u32;
+              if mask != 0 {
+                words[slot as usize] = (value >> 32) as u32;
+              }
+            }
+            for i in 0..M {
+              let value = out_canon[i];
+              let (slot, mask) = high[N + i];
+              words[N + i] = value as u32;
               if mask != 0 {
                 words[slot as usize] = (value >> 32) as u32;
               }
@@ -1465,11 +1690,292 @@ impl<B: FieldBackend> QueryTable<B> {
   }
 
   #[inline(always)]
-  fn allow_new_direct_page(&self, row: usize) -> bool {
+  fn allow_new_direct_page(&self, row: usize, page: usize) -> bool {
     let allocated = self.direct_data.len();
-    allocated < DIRECT_MIN_PAGES
+    page < DIRECT_LOW_PAGES
+      || allocated < DIRECT_MIN_PAGES
       || allocated.saturating_mul(DIRECT_PAGE_SIZE)
         <= row.saturating_mul(DIRECT_MAX_SPARSITY)
+  }
+
+  /// Read the single canonical `u64` input word of stored `row` for one-time
+  /// `direct_u24` backfill (`self.input_width == 1`).
+  fn row_input_u64(&self, row: usize) -> Option<u64> {
+    debug_assert_eq!(self.input_width, 1);
+    match self.columns.kind {
+      StorageKind::Wide => self.field.try_to_u64(self.wide.row(row)[0]).ok(),
+      StorageKind::AllNarrow => Some(u64::from(self.packed.row(row)[0])),
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let mut word = [0u64; 1];
+        self.unpack(row, 0, &mut word, |v| v);
+        Some(word[0])
+      },
+    }
+  }
+
+  /// Opportunistically promote a massive unary (`N == 1`) table with dense
+  /// `< 2^24` keys (e.g. `check_u56`, `divmod_256_56`) to a flat hugepage-
+  /// backed `64 MiB` `direct_u24` LUT once it crosses `DIRECT_U24_PROMOTE_ROWS`.
+  /// Fails silently (staying on `direct_pages` + `index`) if the record budget
+  /// cannot admit the `64 MiB` allocation.
+  #[cold]
+  #[inline(never)]
+  fn maybe_promote_direct_u24(&mut self) {
+    if self.input_width != 1
+      || self.index_dropped
+      || self.direct_u24_checked
+      || !self.direct_u24.is_empty()
+    {
+      return;
+    }
+    self.direct_u24_checked = true;
+    let rows = self.rows_len();
+    let mut small_count = 0usize;
+    for r in 0..rows {
+      if let Some(k) = self.row_input_u64(r)
+        && k < DIRECT_U24_SLOTS as u64
+      {
+        small_count += 1;
+      }
+    }
+    if small_count < DIRECT_U24_MIN_SMALL_ROWS {
+      return;
+    }
+    if self.budget.resize(&mut self.direct_u24, DIRECT_U24_SLOTS).is_err() {
+      return;
+    }
+    self.direct_u24.resize(DIRECT_U24_SLOTS, u32::MAX);
+    crate::index::advise_hugepages_slice(&self.direct_u24);
+    for r in 0..rows {
+      if let Some(k) = self.row_input_u64(r)
+        && k < DIRECT_U24_SLOTS as u64
+      {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+          // SAFETY: `k < DIRECT_U24_SLOTS == self.direct_u24.len()`.
+          unsafe {
+            *self.direct_u24.get_unchecked_mut(k as usize) = r as u32;
+          }
+        }
+      }
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn has_direct_u8_pair(&self) -> bool {
+    !self.direct_u8_pair.is_empty()
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn prefetch_meta(&self, row: usize) {
+    crate::index::prefetch(&raw const self.meta.row(row)[0]);
+  }
+
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn direct_u8_pair_slot(a: u64, b: u64) -> Option<usize> {
+    ((a | b) < 256).then_some(((a as usize) << 8) | (b as usize))
+  }
+
+  /// Read the first two canonical `u64` input words of stored `row` for
+  /// one-time `direct_u8_pair` backfill (`self.input_width == 2`).
+  fn row_input_pair_u64(&self, row: usize) -> Option<(u64, u64)> {
+    debug_assert_eq!(self.input_width, 2);
+    match self.columns.kind {
+      StorageKind::Wide => {
+        let words = self.wide.row(row);
+        Some((
+          self.field.try_to_u64(words[0]).ok()?,
+          self.field.try_to_u64(words[1]).ok()?,
+        ))
+      },
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        Some((u64::from(words[0]), u64::from(words[1])))
+      },
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let mut pair = [0u64; 2];
+        self.unpack(row, 0, &mut pair, |v| v);
+        Some((pair[0], pair[1]))
+      },
+    }
+  }
+
+  /// Opportunistically promote a dense small-domain `N == 2` table to a flat
+  /// `256 KiB` L2 direct-LUT after seeing `DIRECT_U8_PAIR_THRESHOLD` distinct
+  /// `(a | b) < 256` keys within the first `DIRECT_U8_PAIR_MAX_BACKFILL_ROWS`
+  /// rows. Fails silently (staying on `self.index`) if the record budget cannot
+  /// admit the `256 KiB` allocation.
+  #[cold]
+  #[inline(never)]
+  fn maybe_promote_direct_u8_pair(&mut self) {
+    if self.input_width != 2
+      || self.index_dropped
+      || !self.direct_u8_pair.is_empty()
+      || self.direct_u8_pair_small_rows == DIRECT_U8_PAIR_DISABLED
+    {
+      return;
+    }
+    let rows = self.rows_len();
+    if rows > DIRECT_U8_PAIR_MAX_BACKFILL_ROWS {
+      self.direct_u8_pair_small_rows = DIRECT_U8_PAIR_DISABLED;
+      return;
+    }
+    self.direct_u8_pair_small_rows += 1;
+    if self.direct_u8_pair_small_rows < DIRECT_U8_PAIR_THRESHOLD
+      || usize::from(self.direct_u8_pair_small_rows).saturating_mul(2) < rows
+    {
+      return;
+    }
+    if self.budget.resize(&mut self.direct_u8_pair, DIRECT_U8_PAIR_SLOTS).is_err()
+    {
+      self.direct_u8_pair_small_rows = DIRECT_U8_PAIR_DISABLED;
+      return;
+    }
+    self.direct_u8_pair.resize(DIRECT_U8_PAIR_SLOTS, DirectU8PairSlot::EMPTY);
+    for r in 0..rows {
+      if let Some((a, b)) = self.row_input_pair_u64(r)
+        && let Some(slot) = Self::direct_u8_pair_slot(a, b)
+      {
+        let mut out0 = u32::MAX;
+        if self.output_width == 1 && self.meta.row(r)[0] != 0 {
+          let mut out_val = [self.field.zero(); 1];
+          self.read_output(r, &mut out_val);
+          if let Ok(v) = self.field.try_to_u64(out_val[0])
+            && v < u64::from(u32::MAX)
+          {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+              out0 = v as u32;
+            }
+          }
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        {
+          self.direct_u8_pair[slot] = DirectU8PairSlot { row: r as u32, out0 };
+        }
+      }
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn remember_mru<const N: usize>(&mut self, canon: &[u64; N], row: usize) {
+    if N == 1 {
+      let r = row as u32;
+      if self.mru_row[0] != r {
+        self.mru_row[1] = self.mru_row[0];
+        self.mru_k0[1] = self.mru_k0[0];
+        self.mru_row[0] = r;
+        self.mru_k0[0] = canon[0];
+      }
+    } else if N == 2 {
+      let r = row as u32;
+      if self.mru_row[0] != r {
+        self.mru_row[1] = self.mru_row[0];
+        self.mru_k0[1] = self.mru_k0[0];
+        self.mru_k1[1] = self.mru_k1[0];
+        self.mru_row[0] = r;
+        self.mru_k0[0] = canon[0];
+        self.mru_k1[0] = canon[1];
+      }
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn match_mru<const N: usize>(&self, canon: &[u64; N]) -> Option<usize> {
+    if N == 1 {
+      if self.mru_row[0] != u32::MAX && self.mru_k0[0] == canon[0] {
+        return Some(self.mru_row[0] as usize);
+      }
+      if self.mru_row[1] != u32::MAX && self.mru_k0[1] == canon[0] {
+        return Some(self.mru_row[1] as usize);
+      }
+    } else if N == 2 {
+      if self.mru_row[0] != u32::MAX
+        && self.mru_k0[0] == canon[0]
+        && self.mru_k1[0] == canon[1]
+      {
+        return Some(self.mru_row[0] as usize);
+      }
+      if self.mru_row[1] != u32::MAX
+        && self.mru_k0[1] == canon[0]
+        && self.mru_k1[1] == canon[1]
+      {
+        return Some(self.mru_row[1] as usize);
+      }
+    }
+    None
+  }
+
+  /// Like [`Self::match_mru`], promoting an MRU[1] hit into MRU[0] so
+  /// `self.mru_row[0]` always identifies the most recently accessed row.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn match_mru_promote<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+  ) -> Option<usize> {
+    if N == 1 {
+      if self.mru_row[0] != u32::MAX && self.mru_k0[0] == canon[0] {
+        return Some(self.mru_row[0] as usize);
+      }
+      if self.mru_row[1] != u32::MAX && self.mru_k0[1] == canon[0] {
+        let row = self.mru_row[1] as usize;
+        self.mru_row.swap(0, 1);
+        self.mru_k0.swap(0, 1);
+        return Some(row);
+      }
+    } else if N == 2 {
+      if self.mru_row[0] != u32::MAX
+        && self.mru_k0[0] == canon[0]
+        && self.mru_k1[0] == canon[1]
+      {
+        return Some(self.mru_row[0] as usize);
+      }
+      if self.mru_row[1] != u32::MAX
+        && self.mru_k0[1] == canon[0]
+        && self.mru_k1[1] == canon[1]
+      {
+        let row = self.mru_row[1] as usize;
+        self.mru_row.swap(0, 1);
+        self.mru_k0.swap(0, 1);
+        self.mru_k1.swap(0, 1);
+        return Some(row);
+      }
+    }
+    None
+  }
+
+  /// Increment multiplicity and read honest depth of `self.mru_row[0]` for an
+  /// immediately repeated identical call to a non-recursive function.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn bump_mru0_and_depth(&mut self) -> Result<(usize, u64), HitError> {
+    debug_assert_ne!(self.mru_row[0], u32::MAX);
+    let row = self.mru_row[0] as usize;
+    let height = self.bump_completed_and_depth(row)?;
+    Ok((row, height))
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn bump_completed_leaf(&mut self, row: usize) -> Result<(), HitError> {
+    debug_assert!(self.static_map.is_none());
+    let meta = self.meta.row_mut(row);
+    let count = meta[0];
+    if count == 0 {
+      return Err(HitError::Pending);
+    }
+    let Some(next) = count.checked_add(1) else {
+      return Err(HitError::Overflow);
+    };
+    meta[0] = next;
+    Ok(())
   }
 
   #[inline(always)]
@@ -1491,19 +1997,43 @@ impl<B: FieldBackend> QueryTable<B> {
       && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && let Some(state) = self.direct_page_state(key)
     {
-      if state < PAGE_HASH_OWNED {
-        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        let row = *unsafe { self.direct_u24.get_unchecked(key) };
         return if row != u32::MAX {
           (0, Some(row as usize))
         } else {
           (0, None)
         };
       }
-      if state == PAGE_UNALLOCATED {
-        return (0, None);
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+          return if row != u32::MAX {
+            (0, Some(row as usize))
+          } else {
+            (0, None)
+          };
+        }
+        if state == PAGE_UNALLOCATED {
+          return (0, None);
+        }
       }
+    }
+    if let [k0, k1] = args
+      && !self.direct_u8_pair.is_empty()
+      && let (Ok(a), Ok(b)) =
+        (self.field.try_to_u64(*k0), self.field.try_to_u64(*k1))
+      && let Some(slot) = Self::direct_u8_pair_slot(a, b)
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      let row = unsafe { self.direct_u8_pair.get_unchecked(slot).row };
+      return if row != u32::MAX {
+        (0, Some(row as usize))
+      } else {
+        (0, None)
+      };
     }
     let hash = hash_words(self.field, args);
     if args.len() != self.input_width {
@@ -1515,7 +2045,7 @@ impl<B: FieldBackend> QueryTable<B> {
   }
 
   /// Fixed-arity lookup for native tests: eliminates the paged-direct branch
-  /// at compile time when `N != 1`.
+  /// at compile time when `N != 1` and the flat `u8 × u8` LUT branch when `N != 2`.
   #[cfg(all(test, feature = "native"))]
   #[inline(always)]
   pub(crate) fn lookup_fixed<const N: usize>(
@@ -1533,19 +2063,41 @@ impl<B: FieldBackend> QueryTable<B> {
     let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
     if N == 1
       && let Ok(key) = usize::try_from(canon[0])
-      && let Some(state) = self.direct_page_state(key)
     {
-      if state < PAGE_HASH_OWNED {
-        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        let row = *unsafe { self.direct_u24.get_unchecked(key) };
         return if row != u32::MAX {
           (0, Some(row as usize))
         } else {
           (0, None)
         };
       }
-      if state == PAGE_UNALLOCATED {
-        return (0, None);
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+          return if row != u32::MAX {
+            (0, Some(row as usize))
+          } else {
+            (0, None)
+          };
+        }
+        if state == PAGE_UNALLOCATED {
+          return (0, None);
+        }
       }
+    }
+    if N == 2
+      && !self.direct_u8_pair.is_empty()
+      && let Some(slot) = Self::direct_u8_pair_slot(canon[0], canon[1])
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      let row = unsafe { self.direct_u8_pair.get_unchecked(slot).row };
+      return if row != u32::MAX {
+        (0, Some(row as usize))
+      } else {
+        (0, None)
+      };
     }
     let hash = hash_u64s(&canon);
     let found =
@@ -1554,12 +2106,15 @@ impl<B: FieldBackend> QueryTable<B> {
   }
 
   /// Fused lookup + hit-bump (+ optional output read) / miss-insert for native
-  /// `begin` and `begin_or_read`: canonicalizes `args` once, inlines
-  /// `matches_u64`, uses the 3-state paged direct index for `N == 1`, and
+  /// `begin` and `begin_or_read`: canonicalizes `args` once, checks the 1-entry
+  /// L1 MRU cache (`N == 1 | 2`), inlines `matches_u64`, uses the 3-state paged
+  /// direct index for `N == 1` and the flat `512 KiB` L2 direct-LUT (with
+  /// inline scalar `out0` when `M == 1`) for small-domain `N == 2` tables, and
   /// inserts misses directly at the empty `(bucket, slot)` found during the
   /// probe without re-probing `RowIndex`.
   #[cfg(feature = "native")]
   #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
   pub(crate) fn lookup_or_start_fixed<const N: usize, const M: usize>(
     &mut self,
     args: &[B::Element; N],
@@ -1572,13 +2127,68 @@ impl<B: FieldBackend> QueryTable<B> {
     debug_assert_eq!(N, self.input_width);
     debug_assert_eq!(M, self.output_width);
     let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 2
+      && !self.direct_u8_pair.is_empty()
+      && let Some(slot) = Self::direct_u8_pair_slot(canon[0], canon[1])
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      let entry = *unsafe { self.direct_u8_pair.get_unchecked(slot) };
+      if entry.row != u32::MAX {
+        let row = entry.row as usize;
+        return match self.bump_completed_and_depth(row) {
+          Ok(height) => {
+            if let Some(out) = output {
+              if M == 1 && entry.out0 != u32::MAX {
+                out[0] = self.field.from_canonical_u64(u64::from(entry.out0));
+              } else {
+                self.read_output_fixed(row, out);
+                if M == 1 {
+                  let v = self.field.to_u64(out[0]);
+                  if v < u64::from(u32::MAX) {
+                    // SAFETY: `direct_u8_pair` has `DIRECT_U8_PAIR_SLOTS` entries.
+                    unsafe {
+                      self.direct_u8_pair.get_unchecked_mut(slot).out0 =
+                        v as u32;
+                    }
+                  }
+                }
+              }
+            }
+            self.mru_row[0] = row as u32;
+            self.mru_k0[0] = canon[0];
+            self.mru_k1[0] = canon[1];
+            FixedStep::Cached(row, height)
+          },
+          Err(e) => FixedStep::HitErr(e),
+        };
+      }
+      return match self.start_direct_u8_pair_u64(slot, &canon, args) {
+        Ok(row) => {
+          self.mru_row[0] = row as u32;
+          self.mru_k0[0] = canon[0];
+          self.mru_k1[0] = canon[1];
+          FixedStep::Started(row)
+        },
+        Err(e) => FixedStep::StorageErr(e),
+      };
+    }
+    if let Some(row) = self.match_mru_promote(&canon) {
+      return match self.bump_completed_and_depth(row) {
+        Ok(height) => {
+          if let Some(out) = output {
+            self.read_output_fixed(row, out);
+          }
+          FixedStep::Cached(row, height)
+        },
+        Err(e) => FixedStep::HitErr(e),
+      };
+    }
     if N == 1
       && let Ok(key) = usize::try_from(canon[0])
-      && let Some(state) = self.direct_page_state(key)
     {
-      if state < PAGE_HASH_OWNED {
-        let slot = state as usize;
-        let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        let row = *unsafe { self.direct_u24.get_unchecked(key) };
         if row != u32::MAX {
           let row = row as usize;
           return match self.bump_completed_and_depth(row) {
@@ -1586,27 +2196,69 @@ impl<B: FieldBackend> QueryTable<B> {
               if let Some(out) = output {
                 self.read_output_fixed(row, out);
               }
+              self.remember_mru(&canon, row);
               FixedStep::Cached(row, height)
             },
             Err(e) => FixedStep::HitErr(e),
           };
         }
-        return match self.start_direct_slot_u64(slot, key, &canon, args) {
-          Ok(row) => FixedStep::Started(row),
+        return match self.start_direct_u24_u64(key, &canon, args) {
+          Ok(row) => {
+            self.remember_mru(&canon, row);
+            FixedStep::Started(row)
+          },
           Err(e) => FixedStep::StorageErr(e),
         };
       }
-      if state == PAGE_UNALLOCATED {
-        return match self.start_unallocated_direct_u64(key, &canon, args) {
-          Ok(row) => FixedStep::Started(row),
-          Err(e) => FixedStep::StorageErr(e),
-        };
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          let slot = state as usize;
+          let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+          if row != u32::MAX {
+            let row = row as usize;
+            return match self.bump_completed_and_depth(row) {
+              Ok(height) => {
+                if let Some(out) = output {
+                  self.read_output_fixed(row, out);
+                }
+                self.remember_mru(&canon, row);
+                FixedStep::Cached(row, height)
+              },
+              Err(e) => FixedStep::HitErr(e),
+            };
+          }
+          return match self.start_direct_slot_u64(slot, key, &canon, args) {
+            Ok(row) => {
+              self.remember_mru(&canon, row);
+              if !self.direct_u24_checked && row + 1 == DIRECT_U24_PROMOTE_ROWS
+              {
+                self.maybe_promote_direct_u24();
+              }
+              FixedStep::Started(row)
+            },
+            Err(e) => FixedStep::StorageErr(e),
+          };
+        }
+        if state == PAGE_UNALLOCATED {
+          return match self.start_unallocated_direct_u64(key, &canon, args) {
+            Ok(row) => {
+              self.remember_mru(&canon, row);
+              if !self.direct_u24_checked && row + 1 == DIRECT_U24_PROMOTE_ROWS
+              {
+                self.maybe_promote_direct_u24();
+              }
+              FixedStep::Started(row)
+            },
+            Err(e) => FixedStep::StorageErr(e),
+          };
+        }
       }
     }
     let hash = hash_u64s(&canon);
-    let probe = self
-      .index
-      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    let probe = self.index.find_or_slot(tag(hash), |row| {
+      self.prefetch_meta(row as usize);
+      self.matches_u64(row as usize, &canon)
+    });
     match probe {
       Probe::Found(row) => {
         let row = row as usize;
@@ -1615,6 +2267,7 @@ impl<B: FieldBackend> QueryTable<B> {
             if let Some(out) = output {
               self.read_output_fixed(row, out);
             }
+            self.remember_mru(&canon, row);
             FixedStep::Cached(row, height)
           },
           Err(e) => FixedStep::HitErr(e),
@@ -1622,18 +2275,298 @@ impl<B: FieldBackend> QueryTable<B> {
       },
       Probe::Empty { bucket, slot } => {
         match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
-          Ok(row) => FixedStep::Started(row),
+          Ok(row) => {
+            self.remember_mru(&canon, row);
+            if N == 1
+              && !self.direct_u24_checked
+              && row + 1 == DIRECT_U24_PROMOTE_ROWS
+            {
+              self.maybe_promote_direct_u24();
+            }
+            if N == 2
+              && self.direct_u8_pair.is_empty()
+              && self.direct_u8_pair_small_rows != DIRECT_U8_PAIR_DISABLED
+              && (canon[0] | canon[1]) < 256
+            {
+              self.maybe_promote_direct_u8_pair();
+            }
+            FixedStep::Started(row)
+          },
           Err(e) => FixedStep::StorageErr(e),
         }
       },
     }
   }
 
+  /// Sound pure-leaf lookup: on a hit bumps multiplicity, optionally writes
+  /// `output` when `READ_OUTPUT == true`, and returns `Ok(LeafProbe::Hit(row))`;
+  /// on a miss returns the probed insertion location without mutating storage so
+  /// the caller can compute `output` and commit the already-completed row in one
+  /// shot via [`Self::insert_completed_leaf_u64`].
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub(crate) fn lookup_or_prepare_leaf_fixed<
+    const N: usize,
+    const M: usize,
+    const READ_OUTPUT: bool,
+  >(
+    &mut self,
+    canon: &[u64; N],
+    output: &mut [B::Element; M],
+  ) -> Result<LeafProbe, HitError>
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(N, self.input_width);
+    debug_assert_eq!(M, self.output_width);
+    if N == 2
+      && !self.direct_u8_pair.is_empty()
+      && let Some(slot) = Self::direct_u8_pair_slot(canon[0], canon[1])
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      let entry = *unsafe { self.direct_u8_pair.get_unchecked(slot) };
+      if entry.row != u32::MAX {
+        let row = entry.row as usize;
+        self.bump_completed_leaf(row)?;
+        if READ_OUTPUT {
+          if M == 1 && entry.out0 != u32::MAX {
+            output[0] = self.field.from_canonical_u64(u64::from(entry.out0));
+          } else if M > 0 {
+            self.read_output_fixed(row, output);
+            if M == 1 {
+              let v = self.field.to_u64(output[0]);
+              if v < u64::from(u32::MAX) {
+                // SAFETY: `direct_u8_pair` has `DIRECT_U8_PAIR_SLOTS` entries.
+                unsafe {
+                  self.direct_u8_pair.get_unchecked_mut(slot).out0 = v as u32;
+                }
+              }
+            }
+          }
+        }
+        self.mru_row[0] = row as u32;
+        self.mru_k0[0] = canon[0];
+        self.mru_k1[0] = canon[1];
+        return Ok(LeafProbe::Hit(row));
+      }
+      return Ok(LeafProbe::MissDirectU8Pair { slot });
+    }
+    if let Some(row) = self.match_mru_promote(canon) {
+      self.bump_completed_leaf(row)?;
+      if READ_OUTPUT && M > 0 {
+        self.read_output_fixed(row, output);
+      }
+      return Ok(LeafProbe::Hit(row));
+    }
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+    {
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        let row = *unsafe { self.direct_u24.get_unchecked(key) };
+        if row != u32::MAX {
+          let row = row as usize;
+          self.bump_completed_leaf(row)?;
+          if READ_OUTPUT && M > 0 {
+            self.read_output_fixed(row, output);
+          }
+          self.remember_mru(canon, row);
+          return Ok(LeafProbe::Hit(row));
+        }
+        return Ok(LeafProbe::MissDirectU24 { key });
+      }
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          let slot = state as usize;
+          let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+          if row != u32::MAX {
+            let row = row as usize;
+            self.bump_completed_leaf(row)?;
+            if READ_OUTPUT && M > 0 {
+              self.read_output_fixed(row, output);
+            }
+            self.remember_mru(canon, row);
+            return Ok(LeafProbe::Hit(row));
+          }
+          return Ok(LeafProbe::MissDirectSlot { slot, key });
+        }
+        if state == PAGE_UNALLOCATED {
+          return Ok(LeafProbe::MissDirectUnalloc { key });
+        }
+      }
+    }
+    let hash = hash_u64s(canon);
+    match self.index.find_or_slot(tag(hash), |row| {
+      self.prefetch_meta(row as usize);
+      self.matches_u64(row as usize, canon)
+    }) {
+      Probe::Found(row) => {
+        let row = row as usize;
+        self.bump_completed_leaf(row)?;
+        if READ_OUTPUT && M > 0 {
+          self.read_output_fixed(row, output);
+        }
+        self.remember_mru(canon, row);
+        Ok(LeafProbe::Hit(row))
+      },
+      Probe::Empty { bucket, slot } => {
+        Ok(LeafProbe::MissIndex { hash, bucket, slot })
+      },
+    }
+  }
+
+  /// Commit an already-completed pure-leaf row `(in_args, out_args)` at the
+  /// exact probed location from [`Self::lookup_or_prepare_leaf_fixed`]: single
+  /// combined row write, single `meta` write (`count = 1, depth = 0`), zero
+  /// `finish` call and zero second probe.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn insert_completed_leaf_u64<const N: usize, const M: usize>(
+    &mut self,
+    in_canon: &[u64; N],
+    in_args: &[B::Element; N],
+    out_args: &[B::Element; M],
+    probe: LeafProbe,
+  ) -> Result<usize, StorageError>
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    let out_canon: [u64; M] =
+      std::array::from_fn(|i| self.field.to_u64(out_args[i]));
+    self.insert_completed_leaf_with_canon(
+      in_canon, in_args, &out_canon, out_args, probe,
+    )
+  }
+
+  /// Like [`Self::insert_completed_leaf_u64`], accepting pre-canonicalized
+  /// `out_canon` directly so native `u64` fast paths avoid redundant
+  /// `B::Element -> u64` round-trips.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub(crate) fn insert_completed_leaf_with_canon<
+    const N: usize,
+    const M: usize,
+  >(
+    &mut self,
+    in_canon: &[u64; N],
+    in_args: &[B::Element; N],
+    out_canon: &[u64; M],
+    out_args: &[B::Element; M],
+    probe: LeafProbe,
+  ) -> Result<usize, StorageError>
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    match probe {
+      LeafProbe::MissDirectU24 { key } => {
+        self.push_row_with_output_u64s(in_canon, in_args, out_canon, out_args)?;
+        self.meta.push_padded(&[1], 0);
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when `MissDirectU24` is returned.
+        unsafe {
+          *self.direct_u24.get_unchecked_mut(key) = entry;
+        }
+      },
+      LeafProbe::MissDirectSlot { slot, key } => {
+        self.push_row_with_output_u64s(in_canon, in_args, out_canon, out_args)?;
+        self.meta.push_padded(&[1], 0);
+        self.direct_data.row_mut(slot)[key & DIRECT_PAGE_MASK] = entry;
+      },
+      LeafProbe::MissDirectUnalloc { key } => {
+        let page = key >> DIRECT_PAGE_SHIFT;
+        if page >= self.direct_pages.len() {
+          let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+          let extra = new_len - self.direct_pages.len();
+          self.budget.vector(&mut self.direct_pages, extra)?;
+          self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
+        }
+        if self.allow_new_direct_page(row, page) {
+          self.direct_data.reserve(&self.budget)?;
+          self.push_row_with_output_u64s(
+            in_canon, in_args, out_canon, out_args,
+          )?;
+          self.meta.push_padded(&[1], 0);
+          let slot = self.direct_data.len();
+          let page_slice = self.direct_data.push_row(u32::MAX);
+          page_slice[key & DIRECT_PAGE_MASK] = entry;
+          self.direct_pages[page] = slot as u32;
+        } else {
+          self.push_row_with_output_u64s(
+            in_canon, in_args, out_canon, out_args,
+          )?;
+          let replaced = match self
+            .budget
+            .index(self.index.growth(), &mut self.index_bytes)
+          {
+            Ok(replaced) => replaced,
+            Err(e) => {
+              self.pop_last_row();
+              return Err(e.into());
+            },
+          };
+          self.meta.push_padded(&[1], 0);
+          self.direct_pages[page] = PAGE_HASH_OWNED;
+          let hash = hash_u64s(in_canon);
+          self.index.insert(tag(hash), entry);
+          drop(replaced);
+        }
+      },
+      LeafProbe::MissDirectU8Pair { slot } => {
+        self.push_row_with_output_u64s(in_canon, in_args, out_canon, out_args)?;
+        self.meta.push_padded(&[1], 0);
+        let out0 = if M == 1 && out_canon[0] < u64::from(u32::MAX) {
+          out_canon[0] as u32
+        } else {
+          u32::MAX
+        };
+        // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+        unsafe {
+          *self.direct_u8_pair.get_unchecked_mut(slot) =
+            DirectU8PairSlot { row: entry, out0 };
+        }
+      },
+      LeafProbe::MissIndex { hash, bucket, slot } => {
+        self.push_row_with_output_u64s(in_canon, in_args, out_canon, out_args)?;
+        let replaced =
+          match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+            Ok(replaced) => replaced,
+            Err(e) => {
+              self.pop_last_row();
+              return Err(e.into());
+            },
+          };
+        self.meta.push_padded(&[1], 0);
+        self.index.insert_at(tag(hash), entry, bucket, slot);
+        drop(replaced);
+        if N == 2
+          && self.direct_u8_pair.is_empty()
+          && self.direct_u8_pair_small_rows != DIRECT_U8_PAIR_DISABLED
+          && (in_canon[0] | in_canon[1]) < 256
+        {
+          self.maybe_promote_direct_u8_pair();
+        }
+      },
+      LeafProbe::Hit(_) => unreachable!("insert_completed_leaf_u64 on Hit"),
+    }
+    if N == 1 && !self.direct_u24_checked && row + 1 == DIRECT_U24_PROMOTE_ROWS
+    {
+      self.maybe_promote_direct_u24();
+    }
+    self.remember_mru(in_canon, row);
+    Ok(row)
+  }
+
   /// Fused lookup + hit/miss insert for untrusted native Pass-1 demand
   /// execution (`MemoRetained`, `MemoKeep`, `MemoAdaptive`): single hash probe
   /// via `find_or_slot` + `insert_at`, O(1) paged direct index for `N == 1`,
-  /// read-only cache hits when `bump_hit == false`, and optional window
-  /// eviction before inserting a miss.
+  /// O(1) flat L2 direct-LUT for small-domain `N == 2`, read-only cache hits
+  /// when `bump_hit == false`, and optional window eviction before inserting a
+  /// miss.
   #[cfg(feature = "native")]
   #[inline(always)]
   pub(crate) fn lookup_or_start_demand_fixed<const N: usize, const M: usize>(
@@ -1691,6 +2624,36 @@ impl<B: FieldBackend> QueryTable<B> {
         };
       }
     }
+    if N == 2
+      && !self.direct_u8_pair.is_empty()
+      && let Some(slot) = Self::direct_u8_pair_slot(canon[0], canon[1])
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      let row = unsafe { self.direct_u8_pair.get_unchecked(slot).row };
+      if row != u32::MAX {
+        return self.finish_demand_hit(
+          row as usize,
+          output,
+          bump_hit,
+          check_pending,
+        );
+      }
+      if should_evict(self.rows_len()) {
+        self.clear_storage();
+        let hash = hash_u64s(&canon);
+        return match self.start_fresh_index_u64(&canon, args, hash) {
+          Ok(row) => {
+            self.maybe_promote_direct_u8_pair();
+            DemandFixedStep::Started { row, evicted: true }
+          },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        };
+      }
+      return match self.start_direct_u8_pair_u64(slot, &canon, args) {
+        Ok(row) => DemandFixedStep::Started { row, evicted: false },
+        Err(e) => DemandFixedStep::StorageErr(e),
+      };
+    }
     let hash = hash_u64s(&canon);
     let probe = self
       .index
@@ -1712,12 +2675,26 @@ impl<B: FieldBackend> QueryTable<B> {
             };
           }
           return match self.start_fresh_index_u64(&canon, args, hash) {
-            Ok(row) => DemandFixedStep::Started { row, evicted: true },
+            Ok(row) => {
+              if N == 2 && (canon[0] | canon[1]) < 256 {
+                self.maybe_promote_direct_u8_pair();
+              }
+              DemandFixedStep::Started { row, evicted: true }
+            },
             Err(e) => DemandFixedStep::StorageErr(e),
           };
         }
         match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
-          Ok(row) => DemandFixedStep::Started { row, evicted: false },
+          Ok(row) => {
+            if N == 2
+              && self.direct_u8_pair.is_empty()
+              && self.direct_u8_pair_small_rows != DIRECT_U8_PAIR_DISABLED
+              && (canon[0] | canon[1]) < 256
+            {
+              self.maybe_promote_direct_u8_pair();
+            }
+            DemandFixedStep::Started { row, evicted: false }
+          },
           Err(e) => DemandFixedStep::StorageErr(e),
         }
       },
@@ -1751,6 +2728,27 @@ impl<B: FieldBackend> QueryTable<B> {
     DemandFixedStep::Cached(row)
   }
 
+  /// Fast-path unary insert into the flat `64 MiB` `direct_u24` LUT.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_direct_u24_u64<const N: usize>(
+    &mut self,
+    key: usize,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    self.push_row_u64s(canon, args)?;
+    self.meta.push_padded(&[], 0);
+    // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when active and `key < DIRECT_U24_SLOTS`.
+    unsafe {
+      *self.direct_u24.get_unchecked_mut(key) = entry;
+    }
+    Ok(row)
+  }
+
   /// Fast-path unary insert into an already-materialized direct page `slot`.
   #[cfg(feature = "native")]
   #[inline(always)]
@@ -1767,6 +2765,28 @@ impl<B: FieldBackend> QueryTable<B> {
     self.push_row_u64s(canon, args)?;
     self.meta.push_padded(&[], 0);
     self.direct_data.row_mut(slot)[key & DIRECT_PAGE_MASK] = entry;
+    Ok(row)
+  }
+
+  /// Fast-path binary small-domain insert into the flat `512 KiB` L2 LUT.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_direct_u8_pair_u64<const N: usize>(
+    &mut self,
+    slot: usize,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    self.push_row_u64s(canon, args)?;
+    self.meta.push_padded(&[], 0);
+    // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+    unsafe {
+      *self.direct_u8_pair.get_unchecked_mut(slot) =
+        DirectU8PairSlot { row: entry, out0: u32::MAX };
+    }
     Ok(row)
   }
 
@@ -1791,7 +2811,7 @@ impl<B: FieldBackend> QueryTable<B> {
       self.budget.vector(&mut self.direct_pages, extra)?;
       self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
     }
-    if self.allow_new_direct_page(row) {
+    if self.allow_new_direct_page(row, page) {
       self.direct_data.reserve(&self.budget)?;
       self.push_row_u64s(canon, args)?;
       self.meta.push_padded(&[], 0);
@@ -1952,23 +2972,80 @@ impl<B: FieldBackend> QueryTable<B> {
   /// `args`.
   #[cfg(feature = "native")]
   #[inline(always)]
+  pub(crate) fn prefetch_fixed<const N: usize>(&self, args: &[B::Element; N])
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if self.match_mru(&canon).is_some() {
+      return;
+    }
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+    {
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        crate::index::prefetch(unsafe { self.direct_u24.as_ptr().add(key) });
+        return;
+      }
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          crate::index::prefetch(
+            &raw const self.direct_data.row(state as usize)
+              [key & DIRECT_PAGE_MASK],
+          );
+        }
+        return;
+      }
+    }
+    if N == 2
+      && !self.direct_u8_pair.is_empty()
+      && let Some(slot) = Self::direct_u8_pair_slot(canon[0], canon[1])
+    {
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      crate::index::prefetch(unsafe { self.direct_u8_pair.as_ptr().add(slot) });
+      return;
+    }
+    self.index.prefetch(tag(hash_u64s(&canon)));
+  }
+
+  /// Start loading the index entry [`Self::lookup`] reads first for
+  /// `args`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(dead_code)]
   pub(crate) fn prefetch(&self, args: &[B::Element]) {
     if let [key] = args
       && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && let Some(state) = self.direct_page_state(key)
     {
-      if state < PAGE_HASH_OWNED {
-        crate::index::prefetch(
-          &raw const self.direct_data.row(state as usize)
-            [key & DIRECT_PAGE_MASK],
-        );
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        crate::index::prefetch(unsafe { self.direct_u24.as_ptr().add(key) });
         return;
       }
-      if state == PAGE_UNALLOCATED {
-        return;
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
+          crate::index::prefetch(
+            &raw const self.direct_data.row(state as usize)
+              [key & DIRECT_PAGE_MASK],
+          );
+          return;
+        }
+        if state == PAGE_UNALLOCATED {
+          return;
+        }
       }
+    }
+    if let [k0, k1] = args
+      && !self.direct_u8_pair.is_empty()
+      && let (Ok(a), Ok(b)) =
+        (self.field.try_to_u64(*k0), self.field.try_to_u64(*k1))
+      && let Some(slot) = Self::direct_u8_pair_slot(a, b)
+    {
+      crate::index::prefetch(&raw const self.direct_u8_pair[slot]);
+      return;
     }
     self.index.prefetch(tag(hash_words(self.field, args)));
   }
@@ -2001,53 +3078,78 @@ impl<B: FieldBackend> QueryTable<B> {
     if let [key] = args
       && let Ok(key) = field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && let Some(state) = self.direct_page_state(key)
     {
-      if state < PAGE_HASH_OWNED {
+      if !self.direct_u24.is_empty() && key < DIRECT_U24_SLOTS {
         self.push_row_elements(args)?;
         self.meta.push_padded(&[], 0);
-        self.direct_data.row_mut(state as usize)[key & DIRECT_PAGE_MASK] =
-          entry;
+        // SAFETY: `direct_u24` has `DIRECT_U24_SLOTS` entries when non-empty.
+        unsafe {
+          *self.direct_u24.get_unchecked_mut(key) = entry;
+        }
         return Ok(row);
       }
-      if state == PAGE_UNALLOCATED {
-        let page = key >> DIRECT_PAGE_SHIFT;
-        if page >= self.direct_pages.len() {
-          let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
-          let extra = new_len - self.direct_pages.len();
-          self.budget.vector(&mut self.direct_pages, extra)?;
-          self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
-        }
-        if self.allow_new_direct_page(row) {
-          self.direct_data.reserve(&self.budget)?;
+      if let Some(state) = self.direct_page_state(key) {
+        if state < PAGE_HASH_OWNED {
           self.push_row_elements(args)?;
           self.meta.push_padded(&[], 0);
-          let slot = self.direct_data.len();
-          let page_slice = self.direct_data.push_row(u32::MAX);
-          page_slice[key & DIRECT_PAGE_MASK] = entry;
-          #[allow(clippy::cast_possible_truncation)]
-          {
-            self.direct_pages[page] = slot as u32;
-          }
+          self.direct_data.row_mut(state as usize)[key & DIRECT_PAGE_MASK] =
+            entry;
           return Ok(row);
         }
-        self.push_row_elements(args)?;
-        let replaced =
-          match self.budget.index(self.index.growth(), &mut self.index_bytes) {
-            Ok(replaced) => replaced,
-            Err(e) => {
-              self.pop_last_row();
-              return Err(e.into());
-            },
-          };
-        self.meta.push_padded(&[], 0);
-        self.direct_pages[page] = PAGE_HASH_OWNED;
-        // `lookup` returned `(0, None)` on `PAGE_UNALLOCATED` without hashing.
-        let actual_hash = hash_words(field, args);
-        self.index.insert(tag(actual_hash), entry);
-        drop(replaced);
-        return Ok(row);
+        if state == PAGE_UNALLOCATED {
+          let page = key >> DIRECT_PAGE_SHIFT;
+          if page >= self.direct_pages.len() {
+            let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+            let extra = new_len - self.direct_pages.len();
+            self.budget.vector(&mut self.direct_pages, extra)?;
+            self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
+          }
+          if self.allow_new_direct_page(row, page) {
+            self.direct_data.reserve(&self.budget)?;
+            self.push_row_elements(args)?;
+            self.meta.push_padded(&[], 0);
+            let slot = self.direct_data.len();
+            let page_slice = self.direct_data.push_row(u32::MAX);
+            page_slice[key & DIRECT_PAGE_MASK] = entry;
+            #[allow(clippy::cast_possible_truncation)]
+            {
+              self.direct_pages[page] = slot as u32;
+            }
+            return Ok(row);
+          }
+          self.push_row_elements(args)?;
+          let replaced =
+            match self.budget.index(self.index.growth(), &mut self.index_bytes)
+            {
+              Ok(replaced) => replaced,
+              Err(e) => {
+                self.pop_last_row();
+                return Err(e.into());
+              },
+            };
+          self.meta.push_padded(&[], 0);
+          self.direct_pages[page] = PAGE_HASH_OWNED;
+          // `lookup` returned `(0, None)` on `PAGE_UNALLOCATED` without hashing.
+          let actual_hash = hash_words(field, args);
+          self.index.insert(tag(actual_hash), entry);
+          drop(replaced);
+          return Ok(row);
+        }
       }
+    }
+    if let [k0, k1] = args
+      && !self.direct_u8_pair.is_empty()
+      && let (Ok(a), Ok(b)) = (field.try_to_u64(*k0), field.try_to_u64(*k1))
+      && let Some(slot) = Self::direct_u8_pair_slot(a, b)
+    {
+      self.push_row_elements(args)?;
+      self.meta.push_padded(&[], 0);
+      // SAFETY: `direct_u8_pair` always has `DIRECT_U8_PAIR_SLOTS` entries when non-empty.
+      unsafe {
+        *self.direct_u8_pair.get_unchecked_mut(slot) =
+          DirectU8PairSlot { row: entry, out0: u32::MAX };
+      }
+      return Ok(row);
     }
     self.push_row_elements(args)?;
     let replaced =
@@ -2061,6 +3163,14 @@ impl<B: FieldBackend> QueryTable<B> {
     self.meta.push_padded(&[], 0);
     self.index.insert(tag(hash), entry);
     drop(replaced);
+    if let [k0, k1] = args
+      && self.direct_u8_pair.is_empty()
+      && self.direct_u8_pair_small_rows != DIRECT_U8_PAIR_DISABLED
+      && let (Ok(a), Ok(b)) = (field.try_to_u64(*k0), field.try_to_u64(*k1))
+      && (a | b) < 256
+    {
+      self.maybe_promote_direct_u8_pair();
+    }
     Ok(row)
   }
   /// Size the index for `rows` rows, so growing to them does not rehash.
@@ -2158,6 +3268,26 @@ impl<B: FieldBackend> QueryTable<B> {
       self.budget.release(pages_bytes);
       freed += pages_bytes;
     }
+    let u24_bytes =
+      self.direct_u24.capacity().saturating_mul(size_of::<u32>());
+    if u24_bytes > 0 {
+      crate::index::advise_nohugepages_slice(&self.direct_u24);
+      self.direct_u24 = Vec::new();
+      self.budget.release(u24_bytes);
+      freed += u24_bytes;
+    }
+    self.direct_u24_checked = false;
+    let pair_bytes = self
+      .direct_u8_pair
+      .capacity()
+      .saturating_mul(size_of::<DirectU8PairSlot>());
+    if pair_bytes > 0 {
+      self.direct_u8_pair = Vec::new();
+      self.budget.release(pair_bytes);
+      freed += pair_bytes;
+    }
+    self.direct_u8_pair_small_rows = 0;
+    self.mru_row = [u32::MAX; 2];
     let index_bytes = std::mem::take(&mut self.index_bytes);
     self.index = RowIndex::default();
     if index_bytes > 0 {
@@ -2201,6 +3331,22 @@ impl<B: FieldBackend> QueryTable<B> {
       self.direct_pages.capacity().saturating_mul(size_of::<u32>());
     self.direct_pages = Vec::new();
     self.budget.release(pages_bytes);
+    let u24_bytes =
+      self.direct_u24.capacity().saturating_mul(size_of::<u32>());
+    if u24_bytes > 0 {
+      crate::index::advise_nohugepages_slice(&self.direct_u24);
+      self.direct_u24 = Vec::new();
+      self.budget.release(u24_bytes);
+    }
+    self.direct_u24_checked = false;
+    let pair_bytes = self
+      .direct_u8_pair
+      .capacity()
+      .saturating_mul(size_of::<DirectU8PairSlot>());
+    self.direct_u8_pair = Vec::new();
+    self.budget.release(pair_bytes);
+    self.direct_u8_pair_small_rows = 0;
+    self.mru_row = [u32::MAX; 2];
     let index_bytes = std::mem::take(&mut self.index_bytes);
     self.index = RowIndex::default();
     self.budget.release(index_bytes);
@@ -2218,6 +3364,8 @@ impl<B: FieldBackend> QueryTable<B> {
       + self.meta.capacity_bytes()
       + self.direct_data.capacity_bytes()
       + self.direct_pages.capacity() * size_of::<u32>()
+      + self.direct_u24.capacity() * size_of::<u32>()
+      + self.direct_u8_pair.capacity() * size_of::<DirectU8PairSlot>()
       + self.static_map.as_ref().map_or(0, |map| map.counts.len() * 8);
     (
       payload,
@@ -2971,5 +4119,211 @@ mod tests {
     }
     mixed_tbl.clear_storage();
     assert_eq!(reservation.bytes(), 0);
+  }
+
+  #[test]
+  fn flat_u8_pair_lut_promotes_serves_mixed_keys_and_tracks_budget() {
+    use crate::budget::{Budget, RecordPool};
+
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let pool = RecordPool::new(1 << 24, 4);
+    let reservation = pool.try_admit().unwrap().unwrap();
+
+    let mut table = QueryTable::wide(2, 1, field);
+    table.budget = Budget(Some(reservation.clone()));
+
+    // Insert 300 distinct (u8, u8) pairs (e.g. xorByte): promotes at threshold.
+    for i in 0..300u64 {
+      let a = (i * 7) & 0xff;
+      let b = (i * 13 + 3) & 0xff;
+      let args = [a, b];
+      let (h, found) = table.lookup(&args);
+      if found.is_none() {
+        let row = table.start(&args, 1, h).unwrap();
+        table.finish(row, &[a ^ b]).unwrap();
+      }
+    }
+    assert_eq!(table.direct_u8_pair.len(), DIRECT_U8_PAIR_SLOTS);
+    let index_len_after_small = table.hash_index_len();
+    assert!(index_len_after_small <= usize::from(DIRECT_U8_PAIR_THRESHOLD));
+
+    // Large keys `(a | b) >= 256` coexist cleanly in `self.index`.
+    for i in 0..32u64 {
+      let args = [1000 + i, i];
+      let (h, found) = table.lookup(&args);
+      assert_eq!(found, None);
+      let row = table.start(&args, 1, h).unwrap();
+      table.finish(row, &[args[0] ^ args[1]]).unwrap();
+    }
+    assert_eq!(table.hash_index_len(), index_len_after_small + 32);
+
+    // Every small and large key hits with exact output.
+    for i in 0..300u64 {
+      let a = (i * 7) & 0xff;
+      let b = (i * 13 + 3) & 0xff;
+      let row = table.lookup(&[a, b]).1.unwrap();
+      assert_eq!(*table.output(row).output, [a ^ b]);
+    }
+    for i in 0..32u64 {
+      let args = [1000 + i, i];
+      let row = table.lookup(&args).1.unwrap();
+      assert_eq!(*table.output(row).output, [args[0] ^ args[1]]);
+    }
+
+    // Exact budget parity before and after `drop_index` & `clear_storage`.
+    table.drop_prefetched();
+    let (_, vectors, index) = table.storage_usage();
+    assert_eq!(reservation.bytes(), vectors + index);
+    let freed = table.drop_index();
+    assert!(freed >= DIRECT_U8_PAIR_SLOTS * size_of::<DirectU8PairSlot>());
+    assert!(table.direct_u8_pair.is_empty());
+    // Lazy rebuild finds both small and large keys.
+    assert_eq!(
+      *table.output(table.lookup(&[0, 3]).1.unwrap()).output,
+      [3]
+    );
+    assert_eq!(
+      *table.output(table.lookup(&[1005, 5]).1.unwrap()).output,
+      [1005 ^ 5]
+    );
+    table.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
+
+    // Tight budget (< 256 KiB) skips promotion cleanly without failing inserts.
+    let tiny_pool = RecordPool::new(128 * 1024, 2);
+    let tiny_res = tiny_pool.try_admit().unwrap().unwrap();
+    let mut tiny = QueryTable::wide(2, 1, field);
+    tiny.budget = Budget(Some(tiny_res.clone()));
+    for a in 0..10u64 {
+      for b in 0..10u64 {
+        let args = [a, b];
+        let (h, found) = tiny.lookup(&args);
+        assert_eq!(found, None);
+        let row = tiny.start(&args, 1, h).unwrap();
+        tiny.finish(row, &[a ^ b]).unwrap();
+      }
+    }
+    assert!(tiny.direct_u8_pair.is_empty());
+    assert_eq!(tiny.direct_u8_pair_small_rows, DIRECT_U8_PAIR_DISABLED);
+    for a in 0..10u64 {
+      for b in 0..10u64 {
+        let row = tiny.lookup(&[a, b]).1.unwrap();
+        assert_eq!(*tiny.output(row).output, [a ^ b]);
+      }
+    }
+    tiny.clear_storage();
+    assert_eq!(tiny_res.bytes(), 0);
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn leaf_fused_insert_mru_and_inline_u8_pair_out0_match_exact_rows() {
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let mut leaf = QueryTable::wide(2, 1, field);
+    let mut ref_tbl = QueryTable::wide(2, 1, field);
+
+    // Exercise promotion into `direct_u8_pair`, inline `out0` cache hits, MRU
+    // hits (back-to-back identical keys), and large keys (`>= 256` in RowIndex).
+    let keys: Vec<(u64, u64)> = (0..120u64)
+      .map(|i| ((i * 11) & 0xff, (i * 19 + 5) & 0xff))
+      .chain([
+        (100_000, 4_294_967_296),
+        (100_000, 4_294_967_296),
+        (7, 9),
+        (7, 9),
+      ])
+      .collect();
+
+    for &(a, b) in &keys {
+      let args = [a, b];
+      let canon = [a, b];
+      let mut out_leaf = [0u64; 1];
+      match leaf
+        .lookup_or_prepare_leaf_fixed::<2, 1, true>(&canon, &mut out_leaf)
+        .unwrap()
+      {
+        LeafProbe::Hit(_) => {},
+        miss => {
+          out_leaf[0] = a ^ b;
+          leaf
+            .insert_completed_leaf_u64::<2, 1>(&canon, &args, &out_leaf, miss)
+            .unwrap();
+        },
+      }
+      let mut out_ref = [0u64; 1];
+      match ref_tbl.lookup_or_start_fixed::<2, 1>(&args, Some(&mut out_ref)) {
+        FixedStep::Cached(_, _) => {},
+        FixedStep::Started(row) => {
+          out_ref[0] = a ^ b;
+          ref_tbl.finish_with_depth_fixed::<1>(row, &out_ref, None).unwrap();
+        },
+        FixedStep::HitErr(e) => panic!("unexpected hit err: {e:?}"),
+        FixedStep::StorageErr(e) => panic!("unexpected storage err: {e:?}"),
+      }
+      assert_eq!(out_leaf, out_ref);
+    }
+
+    // Re-query every key (both small and large) and verify exact row, count,
+    // and output parity (including `out0` cached slots).
+    assert_eq!(leaf.direct_u8_pair.len(), DIRECT_U8_PAIR_SLOTS);
+    for &(a, b) in &keys {
+      let args = [a, b];
+      let canon = [a, b];
+      let mut o1 = [0u64; 1];
+      let mut o2 = [0u64; 1];
+      assert!(matches!(
+        leaf.lookup_or_prepare_leaf_fixed::<2, 1, true>(&canon, &mut o1).unwrap(),
+        LeafProbe::Hit(_)
+      ));
+      assert!(matches!(
+        ref_tbl.lookup_or_start_fixed::<2, 1>(&args, Some(&mut o2)),
+        FixedStep::Cached(_, _)
+      ));
+      assert_eq!(o1, o2);
+      assert_eq!(o1[0], a ^ b);
+    }
+    assert_eq!(leaf.len(), ref_tbl.len());
+    for row in 0..leaf.len() {
+      assert_eq!(leaf.input(row), ref_tbl.input(row));
+      assert_eq!(leaf.output(row), ref_tbl.output(row));
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn low_pages_never_banished_and_mru0_repeat_bump_matches() {
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let mut tbl = QueryTable::new(1, &[false, false], field);
+    // Exhaust `DIRECT_MIN_PAGES` with 20 spread-out high-page keys (`>= 65536`).
+    for i in 0..20u64 {
+      let k = 65_536 + i * 2048;
+      let mut out = [0u64; 1];
+      let probe = tbl
+        .lookup_or_prepare_leaf_fixed::<1, 1, true>(&[k], &mut out)
+        .unwrap();
+      out[0] = k + 1;
+      tbl
+        .insert_completed_leaf_u64::<1, 1>(&[k], &[k], &out, probe)
+        .unwrap();
+    }
+    // Keys in `0..16383` (pages `0..15`) must STILL allocate direct pages
+    // rather than being permanently marked `PAGE_HASH_OWNED`.
+    for k in [0u64, 255, 1024, 8_192, 16_383] {
+      let mut out = [0u64; 1];
+      let probe = tbl
+        .lookup_or_prepare_leaf_fixed::<1, 1, true>(&[k], &mut out)
+        .unwrap();
+      out[0] = k + 1;
+      let row = tbl
+        .insert_completed_leaf_u64::<1, 1>(&[k], &[k], &out, probe)
+        .unwrap();
+      let page = (k as usize) >> DIRECT_PAGE_SHIFT;
+      assert!(tbl.direct_pages[page] < PAGE_HASH_OWNED);
+      // Verify `bump_mru0_and_depth` targets the exact last row (`row`).
+      let (bumped_row, depth) = tbl.bump_mru0_and_depth().unwrap();
+      assert_eq!(bumped_row, row);
+      assert_eq!(depth, 0);
+      assert_eq!(tbl.count(row), 2);
+    }
   }
 }

@@ -32,7 +32,7 @@ use crate::field::FieldBackend;
 use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
-use crate::query::{DemandFixedStep, FixedStep, HitError};
+use crate::query::{DemandFixedStep, FixedStep, HitError, LeafProbe};
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -808,6 +808,19 @@ pub trait Kernel {
     args: &[B::Element],
     output: &mut Vec<B::Element>,
   ) -> Result<(), Failed>;
+
+  /// Demand-mode entry point monomorphized with `DEMAND = true` so sound
+  /// execution (`run`, `DEMAND = false`) pays zero demand branching or
+  /// bookkeeping overhead. Defaults to [`Self::run`] for legacy kernels.
+  fn run_demand<B: FieldBackend<Word = u64>>(
+    rt: &mut Runtime<'_, B>,
+    function: usize,
+    row: usize,
+    args: &[B::Element],
+    output: &mut Vec<B::Element>,
+  ) -> Result<(), Failed> {
+    Self::run(rt, function, row, args, output)
+  }
 }
 
 /// Stack reserved for the thread a native execution runs on. Pages are only
@@ -965,6 +978,24 @@ impl<const ROWS: usize> Tally<ROWS> {
     assert!(row < ROWS, "fixed-table row out of range");
     // SAFETY: `Runtime::tally` handed out this handle for arrays of `ROWS`
     // entries, which outlive every use its contract allows.
+    unsafe {
+      let narrow = self.narrow.as_ptr().add(row);
+      let count = (*narrow).wrapping_add(1);
+      *narrow = count;
+      if count == 0 {
+        *self.wraps.as_ptr().add(row) += 1;
+      }
+    }
+  }
+  /// Count one call that selected `row` without a bounds check.
+  ///
+  /// # Safety
+  ///
+  /// `row` must be strictly less than `ROWS`.
+  #[inline(always)]
+  unsafe fn bump_unchecked(self, row: usize) {
+    debug_assert!(row < ROWS);
+    // SAFETY: caller guarantees `row < ROWS`.
     unsafe {
       let narrow = self.narrow.as_ptr().add(row);
       let count = (*narrow).wrapping_add(1);
@@ -1207,7 +1238,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// pending one is an error; a new one is inserted before its body runs,
   /// exactly as the interpreter orders rows. Fixed widths let the key's
   /// hash, comparison and copy compile to straight-line code.
-  #[inline(never)]
+  #[inline(always)]
   pub fn begin<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1216,6 +1247,24 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     args: &[B::Element; N],
   ) -> Result<Begin, Failed> {
     if self.demand.is_some() {
+      self.begin_mode::<N, M, true>(caller, pc, function, args)
+    } else {
+      self.begin_mode::<N, M, false>(caller, pc, function, args)
+    }
+  }
+
+  /// Const-monomorphized [`Self::begin`]: `DEMAND = false` eliminates all
+  /// demand-mode branches and bookkeeping from the sound hot loop, and skips
+  /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
+  #[inline(never)]
+  pub fn begin_mode<const N: usize, const M: usize, const DEMAND: bool>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> Result<Begin, Failed> {
+    if DEMAND {
       return self.begin_demand::<N, M>(caller, pc, function, args);
     }
     let step = self.record.queries.tables[function]
@@ -1223,14 +1272,25 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match step {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
-          self.raise_cached(sccs, caller, function, height);
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC
+            && sccs[caller] == scc
+            && let Some(top) = self.heights.last_mut()
+          {
+            top.1 = top.1.max(height.saturating_add(1));
+          }
         }
-        self.note(caller, pc, row)?;
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
         Ok(Begin::Cached(row))
       },
       FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
         if let Some(plan) = self.refs {
           self.note(caller, pc, row)?;
@@ -1247,7 +1307,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// Like [`Self::begin`], but on a cache hit reads the cached output directly
   /// into `output` while `tables[function]` is already borrowed and returns
   /// `Ok(None)`; on a cache miss returns `Ok(Some(row))`.
-  #[inline(never)]
+  #[inline(always)]
   pub fn begin_or_read<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1257,6 +1317,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &mut [B::Element; M],
   ) -> Result<Option<usize>, Failed> {
     if self.demand.is_some() {
+      self.begin_or_read_mode::<N, M, true>(caller, pc, function, args, output)
+    } else {
+      self.begin_or_read_mode::<N, M, false>(caller, pc, function, args, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::begin_or_read`]: `DEMAND = false` compiles
+  /// strictly to the sound lookup/start path with zero demand checks and skips
+  /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
+  #[inline(never)]
+  pub fn begin_or_read_mode<
+    const N: usize,
+    const M: usize,
+    const DEMAND: bool,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    if DEMAND {
       return self
         .begin_or_read_demand::<N, M>(caller, pc, function, args, output);
     }
@@ -1265,14 +1348,25 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match step {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
-          self.raise_cached(sccs, caller, function, height);
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC
+            && sccs[caller] == scc
+            && let Some(top) = self.heights.last_mut()
+          {
+            top.1 = top.1.max(height.saturating_add(1));
+          }
         }
-        self.note(caller, pc, row)?;
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
         Ok(None)
       },
       FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
         if let Some(plan) = self.refs {
           self.note(caller, pc, row)?;
@@ -1284,6 +1378,479 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       FixedStep::HitErr(err) => Err(self.begin_hit_err(caller, pc, err)),
       FixedStep::StorageErr(err) => Err(self.storage_err(caller, pc, err)),
     }
+  }
+
+  /// Sound-mode [`Self::finish_mode`] specialized for functions whose result
+  /// type consists solely of `Type::Field` (skipping `output_needs_check` at
+  /// compile time while preserving exact `sccs` depth tracking under arbitrary
+  /// trace chip groupings).
+  #[inline(never)]
+  pub fn finish_unchecked<const M: usize>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    let depth = if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && let Some((popped_scc, height)) = self.heights.pop()
+      {
+        debug_assert_eq!(popped_scc, scc);
+        if let Some(parent) = self.heights.last_mut()
+          && parent.0 == scc
+        {
+          parent.1 = parent.1.max(height.saturating_add(1));
+        }
+        Some(height)
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+    let err = {
+      let table = &mut self.record.queries.tables[function];
+      match table.finish_with_depth_fixed::<M>(row, output, depth) {
+        Ok(()) => {
+          if self.refs.is_some()
+            && let Some((_, finished, mark)) = self.frames.pop()
+          {
+            debug_assert_eq!(finished, row);
+            if let Some(refs) = &mut table.refs {
+              let budget = &table.budget;
+              self
+                .pending
+                .take(mark, |pending| refs.finish(row, pending, budget))
+                .err()
+                .map(crate::budget::StorageError::Resource)
+            } else {
+              None
+            }
+          } else {
+            None
+          }
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(e) => Err(self.storage_err(function, pc, e)),
+    }
+  }
+
+  /// Whether `function`'s query table has promoted to the flat `512 KiB`
+  /// `(u8, u8)` L2 direct-LUT (used by generated wrappers to skip speculative
+  /// body prefetches on 99.99%-hit small-domain tables like `xorByte`).
+  #[inline(always)]
+  pub fn has_direct_u8_pair(&self, function: usize) -> bool {
+    self.record.queries.tables[function].has_direct_u8_pair()
+  }
+
+  /// Sound-mode fast path for an immediately repeated identical call to a
+  /// statically non-recursive `N <= 2` function whose outputs are already live
+  /// in the caller's registers/buffer: bumps multiplicity on `mru_row[0]` and
+  /// propagates depth / caller refs without re-hashing or re-reading outputs.
+  #[inline(always)]
+  pub fn repeat_mru0_hit(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+  ) -> Result<(), Failed> {
+    let (row, height) = match self.record.queries.tables[function]
+      .bump_mru0_and_depth()
+    {
+      Ok(hit) => hit,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && sccs[caller] == scc
+        && let Some(top) = self.heights.last_mut()
+      {
+        top.1 = top.1.max(height.saturating_add(1));
+      }
+    }
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Propagates a pure leaf's height (`0`) to `caller` when a trace artifact
+  /// places both into the same depth rank. For ungrouped leaves (`NO_SCC`),
+  /// this is a single predicted-not-taken branch.
+  #[inline(always)]
+  fn note_pure_leaf_depth(&mut self, caller: usize, function: usize) {
+    if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && sccs[caller] == scc
+        && let Some(top) = self.heights.last_mut()
+      {
+        top.1 = top.1.max(1);
+      }
+    }
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `check_u24` (`1 -> 0`):
+  /// canonicalizes `args[0]` once, probes/hits in L1 MRU / direct-pages /
+  /// `RowIndex`, bumps the `256×256` `range_map` tally twice without redundant
+  /// bounds checks, and commits the completed row in one write.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_check_u24<
+    F: FnOnce(&mut Self, &[B::Element; 1]) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let mut empty = [field.zero(); 0];
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<1, 0, false>(&canon, &mut empty)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 24)
+    {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((x & 0xff) << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked((((x >> 16) & 0xff) << 8) as usize);
+      }
+      self.count(total_ic)?;
+    } else {
+      fallback(self, args)?;
+    }
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 0>(&canon, args, &[], &empty, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `check_u56` (`1 -> 0`).
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_check_u56<
+    F: FnOnce(&mut Self, &[B::Element; 1]) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let mut empty = [field.zero(); 0];
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<1, 0, false>(&canon, &mut empty)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 56)
+    {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((x & 0xff) << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((x >> 16) & 0xff) << 8) | ((x >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((x >> 32) & 0xff) << 8) | ((x >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((x >> 48) & 0xff) << 8) as usize);
+      }
+      self.count(total_ic)?;
+    } else {
+      fallback(self, args)?;
+    }
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 0>(&canon, args, &[], &empty, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `divmod_256_56` (`1 -> 2`):
+  /// avoids double `to_u64` on both inputs and outputs.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_divmod_256_56<
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; 1],
+      &mut [B::Element; 2],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    output: &mut [B::Element; 2],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let fast_ok =
+      (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 56);
+    let probe = if fast_ok {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<1, 2, false>(&canon, output)
+    } else {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<1, 2, true>(&canon, output)
+    };
+    let probe = match probe {
+      Ok(LeafProbe::Hit(row)) => {
+        if fast_ok {
+          *output = [
+            field.from_canonical_u64(x >> 8),
+            field.from_canonical_u64(x & 0xff),
+          ];
+        }
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    let out_canon = if fast_ok {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      let b0 = x & 0xff;
+      unsafe {
+        t.bump_unchecked(((b0 << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((x >> 16) & 0xff) << 8) | ((x >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((x >> 32) & 0xff) << 8) | ((x >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((x >> 48) & 0xff) << 8) as usize);
+      }
+      let q = x >> 8;
+      *output = [field.from_canonical_u64(q), field.from_canonical_u64(b0)];
+      self.count(total_ic)?;
+      [q, b0]
+    } else {
+      fallback(self, args, output)?;
+      [field.to_u64(output[0]), field.to_u64(output[1])]
+    };
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 2>(
+        &canon, args, &out_canon, output, probe,
+      ) {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `sub_borrow_56` (`2 -> 2`):
+  /// avoids double `to_u64` on both inputs and outputs.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_sub_borrow_56<
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; 2],
+      &mut [B::Element; 2],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 2],
+    output: &mut [B::Element; 2],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    const U56: u64 = 1u64 << 56;
+    let field = self.program.field;
+    let a = field.to_u64(args[0]);
+    let b = field.to_u64(args[1]);
+    let canon = [a, b];
+    let fast_ok =
+      (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && (a | b) < U56;
+    let probe = if fast_ok {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<2, 2, false>(&canon, output)
+    } else {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<2, 2, true>(&canon, output)
+    };
+    let probe = match probe {
+      Ok(LeafProbe::Hit(row)) => {
+        if fast_ok {
+          let ge = a >= b;
+          *output = [
+            field.from_canonical_u64(if ge { a - b } else { 0 }),
+            field.from_canonical_u64(u64::from(ge)),
+          ];
+        }
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    let out_canon = if fast_ok {
+      let ge = a >= b;
+      let rem = if ge { a - b } else { U56 + a - b };
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((rem & 0xff) << 8) | ((rem >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((rem >> 16) & 0xff) << 8) | ((rem >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((rem >> 32) & 0xff) << 8) | ((rem >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((rem >> 48) & 0xff) << 8) as usize);
+      }
+      let out0 = if ge { rem } else { 0 };
+      let out1 = u64::from(ge);
+      *output = [field.from_canonical_u64(out0), field.from_canonical_u64(out1)];
+      self.count(total_ic)?;
+      [out0, out1]
+    } else {
+      fallback(self, args, output)?;
+      [field.to_u64(output[0]), field.to_u64(output[1])]
+    };
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<2, 2>(
+        &canon, args, &out_canon, output, probe,
+      ) {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure non-recursive leaf functions (zero
+  /// child `Call`s, zero `Load`/`Store`, `output_needs_check == false`).
+  ///
+  /// On a cache hit, bumps multiplicity, reads `output` (using L1 MRU / flat L2
+  /// LUT when available), propagates leaf depth if grouped, notes caller refs
+  /// if active, and returns immediately. On a cache miss, computes `output` via
+  /// `body` and commits the already-completed row (`count = 1`, `depth = 0`) in
+  /// one combined write at the already-probed slot, skipping `finish_mode` and
+  /// `frames` completely.
+  #[inline(always)]
+  pub fn call_pure_leaf<
+    const N: usize,
+    const M: usize,
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; N],
+      &mut [B::Element; M],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+    body: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let canon: [u64; N] = std::array::from_fn(|i| field.to_u64(args[i]));
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<N, M, true>(&canon, output)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    body(self, args, output)?;
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_u64::<N, M>(&canon, args, output, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
   }
 
   /// [`Self::begin`] for widths known only at run time.
@@ -1325,7 +1892,10 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match table.start(args, outputs, hash) {
       Ok(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
         if let Some(plan) = self.refs {
           self.note(caller, pc, row)?;
@@ -1407,7 +1977,23 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     row: usize,
     output: &mut [B::Element],
   ) {
-    if row == INTERCEPT_ROW
+    if self.demand.is_some() {
+      self.read_output_mode::<true>(function, row, output);
+    } else {
+      self.read_output_mode::<false>(function, row, output);
+    }
+  }
+
+  /// Const-monomorphized [`Self::read_output`].
+  #[inline(always)]
+  pub fn read_output_mode<const DEMAND: bool>(
+    &self,
+    function: usize,
+    row: usize,
+    output: &mut [B::Element],
+  ) {
+    if DEMAND
+      && row == INTERCEPT_ROW
       && let Some(demand) = self.demand.as_deref()
     {
       output.copy_from_slice(&demand.scratch.intercept_out[..output.len()]);
@@ -1984,7 +2570,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// Validate and record the result of `function`'s pending `row`, returned
   /// at `pc`. Generated code has already proven field and pointer shapes;
   /// only layouts with tags or padding are checked here.
-  #[inline(never)]
+  #[inline(always)]
   pub fn finish<const M: usize>(
     &mut self,
     function: usize,
@@ -1993,6 +2579,23 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &[B::Element; M],
   ) -> Result<(), Failed> {
     if self.demand.is_some() {
+      self.finish_mode::<M, true>(function, row, pc, output)
+    } else {
+      self.finish_mode::<M, false>(function, row, pc, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::finish`]: `DEMAND = false` eliminates all
+  /// demand checks and skips `heights` pop for non-SCC (`NO_SCC`) functions.
+  #[inline(never)]
+  pub fn finish_mode<const M: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    if DEMAND {
       return self.finish_demand(function, row, pc, output);
     }
     if self.program.output_needs_check[function]
@@ -2001,10 +2604,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
-    let depth = if self.sccs.is_some()
-      && let Some((scc, height)) = self.heights.pop()
-    {
-      if scc != crate::trace::depth::NO_SCC {
+    let depth = if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && let Some((popped_scc, height)) = self.heights.pop()
+      {
+        debug_assert_eq!(popped_scc, scc);
         if let Some(parent) = self.heights.last_mut()
           && parent.0 == scc
         {
@@ -2434,7 +3039,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     function: usize,
     args: &[B::Element; N],
   ) {
-    self.record.queries.tables[function].prefetch(args);
+    self.record.queries.tables[function].prefetch_fixed(args);
   }
 
   /// Start loading what [`Self::store`] of `values` reads first.
@@ -2455,7 +3060,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Store `values` at the ROM type of `function`/`pc`; returns its pointer.
-  #[inline(never)]
+  #[inline(always)]
   pub fn store<const N: usize>(
     &mut self,
     function: usize,
@@ -2463,6 +3068,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     values: &[B::Element; N],
   ) -> Result<B::Element, Failed> {
     if self.demand.is_some() {
+      self.store_mode::<N, true>(function, pc, values)
+    } else {
+      self.store_mode::<N, false>(function, pc, values)
+    }
+  }
+
+  /// Const-monomorphized [`Self::store`].
+  #[inline(never)]
+  pub fn store_mode<const N: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    values: &[B::Element; N],
+  ) -> Result<B::Element, Failed> {
+    if DEMAND {
       return self.store_demand::<N>(function, pc, values);
     }
     let program = self.program;
@@ -2485,7 +3105,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     let Ok(address_usize) = usize::try_from(address) else {
       return Err(self.fail(function, pc, "ROM address overflow"));
     };
-    self.note(function, pc, address_usize)?;
+    if self.refs.is_some() {
+      self.note(function, pc, address_usize)?;
+    }
     Ok(program.field.from_u64(address))
   }
 
@@ -2514,7 +3136,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Load the ROM cell at `pointer` with the type of `function`/`pc`.
-  #[inline(never)]
+  #[inline(always)]
   pub fn load<const N: usize>(
     &mut self,
     function: usize,
@@ -2523,6 +3145,22 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &mut [B::Element; N],
   ) -> Result<(), Failed> {
     if self.demand.is_some() {
+      self.load_mode::<N, true>(function, pc, pointer, output)
+    } else {
+      self.load_mode::<N, false>(function, pc, pointer, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::load`].
+  #[inline(never)]
+  pub fn load_mode<const N: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    if DEMAND {
       return self.load_demand::<N>(function, pc, pointer, output);
     }
     let program = self.program;
@@ -2535,7 +3173,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       Err(err) => return Err(self.load_err(function, pc, err)),
     };
     output.copy_from_slice(words);
-    self.note(function, pc, address)?;
+    if self.refs.is_some() {
+      self.note(function, pc, address)?;
+    }
     Ok(())
   }
 
@@ -2967,6 +3607,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     memory.budget = queries.budget.clone();
     let stream_bucket = memory.bucket_for_width(3);
     let addr_bucket = memory.bucket_for_width(32);
+    let addr64_bucket = memory.bucket_for_width(64);
 
     let num_functions = program.program.functions.len();
     let device_arenas = plan.resolve_io_read_arenas(&hints.bindings.sites);
@@ -3010,6 +3651,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
           program.field.zero(),
           stream_bucket,
           addr_bucket,
+          addr64_bucket,
         ),
         stats,
         profile,
@@ -3040,7 +3682,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       match rt.begin_demand_root(root, args, outputs, &mut output) {
         Ok(None) => {},
         Ok(Some(row)) => {
-          if K::run(&mut rt, root, row, args, &mut output).is_err() {
+          if K::run_demand(&mut rt, root, row, args, &mut output).is_err() {
             return Err(rt.take_failure());
           }
         },
@@ -4341,7 +4983,7 @@ mod tests {
         active: vec![0; num_fns],
         epochs: vec![0; num_fns],
         arenas: None,
-        scratch: DemandScratch::new(field.zero(), None, None),
+        scratch: DemandScratch::new(field.zero(), None, None, None),
         stats: DemandStats::default(),
         profile: false,
         depth: 0,
@@ -4555,7 +5197,7 @@ mod tests {
         active: vec![0; num_fns],
         epochs: vec![0; num_fns],
         arenas: None,
-        scratch: DemandScratch::new(field.zero(), None, None),
+        scratch: DemandScratch::new(field.zero(), None, None, None),
         stats: DemandStats::default(),
         profile: false,
         depth: 0,
@@ -4671,5 +5313,128 @@ mod tests {
       rt.finish::<1>(1, row, 0, &[f(0)]).unwrap();
     }
     assert_eq!(rt.demand.as_deref().unwrap().active[1], 0);
+  }
+
+  #[test]
+  fn const_demand_mode_and_no_scc_height_skip_preserve_exact_semantics() {
+    use crate::bytecode::{Entry, Function, Instruction, Program, Type, VERSION};
+    use crate::field::NativeField;
+    use crate::trace::depth::NO_SCC;
+    use crate::value::IoType;
+    use multi_stark::p3_goldilocks::Goldilocks;
+
+    // fn 0 (NO_SCC): leaf(x, y) -> x + y
+    // fn 1 (SCC 0): rec(n) -> if n == 0 then 0 else rec(n - 1) + leaf(n, 1)
+    let prog = Program {
+      version: VERSION,
+      modulus: 0xffff_ffff_0000_0001,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "leaf".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 3,
+          code: vec![
+            Instruction::Binary {
+              dest: 2,
+              operator: Binary::Add,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Ret { value: vec![2] },
+          ],
+        },
+        Function {
+          name: "rec".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 4,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![0] },
+            Instruction::Literal { dest: 1, value: 1 },
+            Instruction::Binary {
+              dest: 2,
+              operator: Binary::Sub,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Call { function: 1, args: vec![2], dest: vec![3] },
+            Instruction::Ret { value: vec![3] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "rec".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check_field::<Goldilocks>()
+    .unwrap();
+
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let (mut queries, memory) = hints.fresh_storage(None).unwrap();
+    let sccs = [NO_SCC, 0u32];
+    queries.track_depth(&sccs);
+
+    let mut rt = Runtime {
+      program: &prog,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: Some(&sccs),
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: None,
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // Start SCC function rec(2) -> pushes height (0, 0).
+    let mut out1 = [f(0)];
+    let r2 = rt.begin_or_read_mode::<1, 1, false>(1, 0, 1, &[f(2)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+
+    // Start NO_SCC function leaf(2, 1) -> heights stack MUST NOT grow!
+    let l0 = rt.begin_or_read_mode::<2, 1, false>(1, 0, 0, &[f(2), f(1)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+    rt.finish_mode::<1, false>(0, l0, 1, &[f(3)]).unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+    // Cache hit on NO_SCC leaf(2, 1) -> returns cached output without touching SCC height!
+    assert_eq!(
+      rt.begin_or_read_mode::<2, 1, false>(1, 0, 0, &[f(2), f(1)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1[0], f(3));
+    assert_eq!(rt.heights, vec![(0, 0)]);
+
+    // Nested SCC call rec(1) -> pushes (0, 0), finishes with height 0 -> bumps rec(2) height to 1!
+    let r1 = rt.begin_or_read_mode::<1, 1, false>(1, 0, 1, &[f(1)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0), (0, 0)]);
+    rt.finish_mode::<1, false>(1, r1, 1, &[f(10)]).unwrap();
+    assert_eq!(rt.heights, vec![(0, 1)]);
+    rt.finish_mode::<1, false>(1, r2, 1, &[f(20)]).unwrap();
+    assert!(rt.heights.is_empty());
+    assert_eq!(rt.record.queries.tables[1].depth(r1), 0);
+    assert_eq!(rt.record.queries.tables[1].depth(r2), 1);
+    assert_eq!(rt.record.queries.tables[0].depth(l0), 0);
   }
 }
