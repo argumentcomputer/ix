@@ -1,6 +1,6 @@
-import IxCCAiur.CompressionIntrinsics
+import IxCCAiur.CompressionIntrinsicsDefs
 import IxCCAiur.BigNatLower
-import IxCCAiur.ParamsEntrySound
+import IxCCAiur.ParamsEntryDefs
 import IxCCAiur.StructuredEntry
 import IxCC.Src.AutoHints
 

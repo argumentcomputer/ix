@@ -1,3 +1,4 @@
+import IxCCAiur.ArtifactKind
 import IxCCAiur.Progress
 import IxCCAiur.TypedClaim
 import IxCC.Ixon.Address
@@ -34,18 +35,6 @@ namespace IxCC.AiurBackend.CompiledCert
 open Aiur Aiur.Generic
 open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.AiurBackend.Lower IxCC.AiurBackend.Claim
-
-/-- Envelope format of an emitted `.ixa` artifact. -/
-inductive ArtifactKind where
-  /-- Reusable compiled program + trace plan (`IXAIURP\0`, `Aiur.Artifact.package`). -/
-  | program
-  /-- Single-invocation execution package (`IXAIURX\0`, `Aiur.Artifact.execution`). -/
-  | execution
-  deriving DecidableEq, Repr, Inhabited
-
-def ArtifactKind.label : ArtifactKind → String
-  | .program => "program"
-  | .execution => "execution"
 
 /-! ## Canonical Artifact Serialization Binding (`S8-05`) -/
 

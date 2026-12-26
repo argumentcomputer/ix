@@ -2,7 +2,7 @@ import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCCAiur.IxVM.EvalSound
 import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.VerifySemantics

@@ -1,7 +1,7 @@
 import IxCCAiur.MultiStarkForwardBridge
 import IxCCAiur.GroundedClaim
 import IxCCAiur.FibCert
-import IxCCAiur.GroundCompose
+import IxCCAiur.GroundComposeCore
 import IxCCAiur.CompiledCert
 import Aiur.MultiStarkBridgeExt
 import Aiur.Optimized.Depth.Completeness

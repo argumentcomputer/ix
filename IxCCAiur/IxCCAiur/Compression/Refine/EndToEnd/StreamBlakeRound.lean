@@ -126,7 +126,7 @@ private theorem project {x i : Nat} (hi : i < 16) (hx : ρ.get? x = some (block 
     List.getD, hl]
 
 open private IxCC.AiurBackend.BigNatWholeProof.evalRhs_natShl
-  IxCC.AiurBackend.BigNatWholeProof.evalRhs_natShr from IxCCAiur.BigNatWholeProof
+  IxCC.AiurBackend.BigNatWholeProof.evalRhs_natShr from IxCCAiur.BigNatWholePrim
 
 private theorem Registers.step (h : Registers ρ cb s m t r) (op : Step) (hv : op.valid t) :
     IxCC.Fir.evalRhs P ρ (op.rhs cb) = .ok (natVal (op.value s m r)) := by

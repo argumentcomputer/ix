@@ -1,5 +1,5 @@
 import IxCCAiur.TypedBackward
-import IxCCAiur.KernelPrimSpec
+import IxCCAiur.KernelPrimBaseWorld
 import IxCCAiur.BigNatLower
 
 set_option linter.unusedTactic false

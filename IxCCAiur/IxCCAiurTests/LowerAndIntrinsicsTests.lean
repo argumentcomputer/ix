@@ -1,6 +1,20 @@
 import LSpec
+import Batteries.Tactic.OpenPrivate
 import IxCCAiur.WitnessIO
 import IxCCAiur.BigNatLower
+import IxCCAiur.U32WorldSpecConstructive
+import IxCCAiur.CompressionIntrinsics
+import IxCCAiur.CompressionIntrinsicsStarkWireProof
+import IxCCAiur.NativeGlBytesProof
+import IxCCAiur.KernelPrimSpec
+import IxCCAiur.BytesPrimSpec
+import IxCCAiur.CodecPrimSpec
+import IxCCAiur.ContainerPrimSpec
+import IxCCAiur.BytesPrimLink
+import IxCCAiur.CodecPrimLink
+import IxCCAiur.ContainerPrimLink
+import IxCCAiur.BoundAdapters
+import IxCCAiur.BigNatGlAddProof
 
 /-! # Compiled LSpec Suite for `WitnessIO` and `BigNatLower`
 
@@ -522,8 +536,177 @@ def suite : LSpec.Spec := LSpec.describe "BigNatLower" do
 
 end BigNatLowerSection
 
+namespace MigratedSmokeAndGuardSection
+
+open IxCC.AiurBackend
+open IxCC.AiurBackend.Lower (Expr Pat Fn vE litE letE matchE callE)
+open private strObjSourceLayout from IxCCAiur.PrimLinkDefs
+open private blake3DigestTy from IxCCAiur.CompressionIntrinsicsDefs
+open private negCtrlSpecA negCtrlSpecB negCtrlFixpointRejected from IxCCAiur.ContainerPrimLink
+open private smokeCheckU32SpecPrepare from IxCCAiur.U32WorldSpecConstructive
+
+private def checkNativeGlBytesPrepareOk : Bool :=
+  let entryMod : Aiur.Modules.Program Nat :=
+    { modules := [{
+        name := "NativeGlSmoke"
+        body := .definitions { program := {
+          functions := [{
+            name := "entry"
+            params := [("v", .field)]
+            result := .field
+            isInline := false
+            body :=
+              letE "bs" (callE "Goldilocks::gl_to_bytes" [vE "v"]) <|
+              letE "u" (callE "UInt64::from_bytes" [vE "bs"]) <|
+              letE "bs2" (callE "UInt64::to_bytes" [vE "u"]) <|
+              callE "Goldilocks::gl_from_bytes" [vE "bs2"]
+          }]
+        }}
+      }] }
+  let prog : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
+    (((Aiur.Library.U64.source.append Aiur.Library.Field.declarations).append
+        Aiur.Library.Field.Goldilocks.declarations).append entryMod).toField _
+  match Aiur.Modules.prepare prog ["NativeGlSmoke::entry"] with
+  | .error _ => false
+  | .ok prep => NativeGlBytes.checkNativeGlBytes prep.environment.source
+
+private def testHintEnums : List Aiur.Generic.EnumDecl :=
+  [ { name := "D5", constructors :=
+        [{ name := "Nil", fields := [] }, { name := "Cons", fields := [.field, .ptr (.named "D5" [])] }] }
+  , { name := "Wrap", constructors := [{ name := "mk", fields := [.named "D5" []] }] }
+  , { name := "Outer", constructors := [{ name := "mk", fields := [.tuple [.field, .named "Wrap" []]] }] }
+  , { name := "Loop", constructors := [{ name := "mk", fields := [.named "Loop" []] }] }
+  , { name := "FlatDW", constructors := [{ name := "mk", fields := List.replicate 8 .field }] } ]
+
+private def testHintDesc : WitnessIO.DataByteListDesc :=
+  { enumName := "D5", nilCtor := "Nil", consCtor := "Cons" }
+
+private def kernelPrimLinkRegressionOk : Bool :=
+  let boolTy : Lower.Ty := .named "E_bool" []
+  let dInt : Lower.Ty := .named "D183" []
+  let ptrDInt : Lower.Ty := .ptr dInt
+  let enumsNoBN : List Aiur.Generic.EnumDecl :=
+    [ { name := "E_bool", constructors := [{ name := "C0", fields := [] }, { name := "C1", fields := [] }] }
+    , { name := "D183", constructors := [{ name := "C2", fields := [boolTy, Lower.objTy] }] }
+    , { name := "Obj", constructors := [{ name := "N", fields := [.field] }] } ]
+  let enumsBN : List Aiur.Generic.EnumDecl :=
+    [ { name := "E_bool", constructors := [{ name := "C0", fields := [] }, { name := "C1", fields := [] }] }
+    , { name := "D183", constructors := [{ name := "C2", fields := [boolTy, Lower.objTy] }] }
+    , { name := "D184", constructors := [{ name := "C2", fields := [boolTy, KernelPrimSpec.limbsTy] }] }
+    , { name := "Obj", constructors := [{ name := "N", fields := [.field] }, { name := "BN", fields := [KernelPrimSpec.limbsTy] }] } ]
+  let okUnboxed := (KernelPrimLink.kernelPrimOpBody .intNeg [("a", dInt)] dInt enumsNoBN).isSome
+  let okBoxedNoBN := (KernelPrimLink.kernelPrimOpBody .intNeg [("a", ptrDInt)] ptrDInt enumsNoBN).isSome
+  let okBoxedBN := (KernelPrimLink.kernelPrimOpBody .intNeg [("a", ptrDInt)] ptrDInt enumsBN).isSome
+  let okBoxedAdd := (KernelPrimLink.kernelPrimOpBody .intAdd [("a", ptrDInt), ("b", ptrDInt)] ptrDInt enumsBN).isSome
+  let okBoxedAbs := (KernelPrimLink.kernelPrimOpBody .intNatAbs [("a", ptrDInt)] Lower.objTy enumsBN).isSome
+  let okBoxedLimbs := (KernelPrimLink.kernelPrimOpBody .intNeg [("a", .ptr (.named "D184" []))] (.ptr (.named "D184" [])) enumsBN).isSome
+  let okStrFallback :=
+    strObjSourceLayout .strByteSize enumsBN [Lower.objTy] .field &&
+    strObjSourceLayout .strLastChar enumsBN [Lower.objTy] .field &&
+    strObjSourceLayout .strEq enumsBN [Lower.objTy, Lower.objTy] boolTy &&
+    strObjSourceLayout .strAppend enumsBN [Lower.objTy, Lower.objTy] Lower.objTy &&
+    strObjSourceLayout .strUtf8Encode enumsBN [.field, Lower.objTy] Lower.objTy &&
+    !strObjSourceLayout .strByteSize enumsBN [WitnessIO.byteStreamTy] .field &&
+    !strObjSourceLayout .intNeg enumsBN [Lower.objTy] Lower.objTy
+  okUnboxed && okBoxedNoBN && okBoxedBN && okBoxedAdd && okBoxedAbs && okBoxedLimbs && okStrFallback
+
+def suite : LSpec.Spec := LSpec.describe "MigratedSmokeAndGuards" do
+  LSpec.itCheck "u32_world_spec_prepare" (fun () =>
+    smokeCheckU32SpecPrepare == "ok")
+  LSpec.itCheck "native_gl_bytes_check_positive" (fun () =>
+    checkNativeGlBytesPrepareOk == true)
+  LSpec.itCheck "compression_zero_copy_byte_list" (fun () =>
+    CompressionIntrinsics.smokeCheckZeroCopyByteList == "ok")
+  LSpec.itCheck "compression_stark_wire_intrinsics" (fun () =>
+    CompressionIntrinsics.smokeCheckStarkWireIntrinsics == "ok")
+  LSpec.itCheck "compression_stark_wire_native_gl_bytes" (fun () =>
+    CompressionIntrinsicsStarkWireProof.smokeCheckNativeGlToBytesWorld == "ok")
+  LSpec.itCheck "compression_dropFirstParam_guards" (fun () =>
+    (CompressionIntrinsics.lowerCompressionCall
+      [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+      true "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"]
+      (some FieldLower.goldilocksModulus) ==
+      callE "addMod" [litE 97, vE "a", vE "b"]) &&
+    (CompressionIntrinsics.lowerCompressionCall
+      [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+      true "addMod" (some []) [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+      [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+      (some FieldLower.goldilocksModulus) ==
+      FieldLower.fieldAddE (vE "a") (vE "b")) &&
+    ((CompressionIntrinsics.lowerCompressionFn
+      [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+      true
+      { name := "addMod", params := [("m", .field), ("a", .field), ("b", .field)],
+        result := .field, body := vE "m" }
+      [] none false (some FieldLower.goldilocksModulus)).body == vE "m"))
+  LSpec.itCheck "compression_blake3_hash_return_ty" (fun () =>
+    (CompressionIntrinsics.compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+      WitnessIO.byteStreamTy [] none false == none) &&
+    (CompressionIntrinsics.compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+      blake3DigestTy [] none false == some (callE "Blake3::hash" [vE "bs"])) &&
+    (CompressionIntrinsics.compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+      WitnessIO.byteStreamTy [] none true ==
+      some (callE "IxVMIO::address_to_stream"
+        [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE "bs"]]])))
+  LSpec.itCheck "compression_hint_safe_transitive" (fun () =>
+    (CompressionIntrinsics.isHintSafeTyTransitive testHintEnums testHintDesc (.named "Wrap" []) == false) &&
+    (CompressionIntrinsics.isHintSafeTyTransitive testHintEnums testHintDesc (.named "Outer" []) == false) &&
+    (CompressionIntrinsics.isHintSafeTy testHintDesc (.named "Outer" []) testHintEnums == false) &&
+    (CompressionIntrinsics.isHintSafeTyTransitive testHintEnums testHintDesc (.named "Loop" []) == false) &&
+    (CompressionIntrinsics.isHintSafeTyTransitive testHintEnums testHintDesc (.named "FlatDW" []) == true) &&
+    (CompressionIntrinsics.isHintSafeTy testHintDesc (.named "FlatDW" []) testHintEnums == true))
+  LSpec.itCheck "kernel_prim_elab" (fun () =>
+    KernelPrimSpec.smokeCheckKernelPrimElab == "ok")
+  LSpec.itCheck "bytes_prim_elab" (fun () =>
+    BytesPrimSpec.smokeCheckBytesPrimElab == "ok")
+  LSpec.itCheck "codec_prim_elab" (fun () =>
+    CodecPrimSpec.smokeCheckCodecPrimElab == "ok")
+  LSpec.itCheck "container_prim_elab" (fun () =>
+    ContainerPrimSpec.smokeCheckContainerPrimElab == "ok")
+  LSpec.itCheck "kernel_prim_link_regression" (fun () =>
+    kernelPrimLinkRegressionOk == true)
+  LSpec.itCheck "bytes_prim_link_smoke" (fun () =>
+    BytesPrimLink.smokeCheckBytesPrimLink == "ok")
+  LSpec.itCheck "codec_prim_link_smoke" (fun () =>
+    CodecPrimLink.smokeCheckCodecPrimLink == "ok")
+  LSpec.itCheck "container_prim_link_smoke" (fun () =>
+    ContainerPrimLink.smokeCheckContainerPrimLink == "ok")
+  LSpec.itCheck "container_prim_opaque_neg_controls" (fun () =>
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA] (.load (vE "t")) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (matchE (.load (vE "t")) [(.wildcard, litE 0)]) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (matchE (.load (vE "t")) [(.bind "v", litE 0)]) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (letE "v" (.load (vE "t")) (matchE (vE "v") [(.wildcard, litE 0)])) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (.builtin .ptrEq [vE "t1", vE "t2"]) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (.builtin (.assertEq { message := some "eq" }) [.load (vE "t1"), .load (vE "t2")]) == false) &&
+    (ContainerPrimLink.exprOpaqueSafe [negCtrlSpecA]
+      (matchE (.load (vE "p"))
+        [(.construct (.named "Box" []) "Mk" [.bind "x"], vE "x")]) == true) &&
+    ((ContainerPrimLink.dedupTargetCoreEnums [negCtrlSpecA, negCtrlSpecB]).length == 1) &&
+    (negCtrlFixpointRejected == true))
+  LSpec.itCheck "bound_adapters_helpers_with_main0" (fun () =>
+    BoundAdapters.smokeCheckBoundHelpersWithMain0 == "ok")
+  LSpec.itCheck "bound_adapters_params_readers_world" (fun () =>
+    ParamsEntry.checkParamsReadersWorld BoundAdapters.smokeParamsReadersSource BoundAdapters.smokeParamsDesc == true &&
+    BoundLink.checkHelpersNoUserCalls BoundAdapters.smokeParamsReadersSource == true)
+  LSpec.itCheck "bound_adapters_witness_io_tables" (fun () =>
+    BoundAdapters.smokeCheckWitnessIOAndTableStructure == "ok")
+  LSpec.itCheck "bignat_gl_add_layout_guards" (fun () =>
+    (GoldilocksLimbMul.matchesAdd SelectedAddContract.sampleAddFun == true) &&
+    (GoldilocksLimbMul.matchesAdd SelectedAddContract.sampleMulFun == false) &&
+    ((BigNatGlAdd.layout? SelectedAddContract.sampleLoweredAddFn).isSome == true) &&
+    ((BigNatGlAdd.layout? { SelectedAddContract.sampleLoweredAddFn with
+        body := BigNatGlMul.boundBody "x" "y" "p" "r" }).isNone == true))
+
+end MigratedSmokeAndGuardSection
+
 def suite : LSpec.Spec := LSpec.describe "LowerAndIntrinsics" do
   WitnessIOSection.suite
   BigNatLowerSection.suite
+  MigratedSmokeAndGuardSection.suite
 
 end IxCCAiurTests.LowerAndIntrinsicsTests

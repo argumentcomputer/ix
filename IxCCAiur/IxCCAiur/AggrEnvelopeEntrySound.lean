@@ -1,6 +1,7 @@
 import IxCCAiur.AggrBoxedBytes
 import IxCCAiur.AggrRangeABISound
 import IxCCAiur.RecursiveEntrySound
+import IxCCAiur.CompressionIntrinsics
 
 /-! # Aggregation-envelope ingress for a typed byte list with an object spine -/
 

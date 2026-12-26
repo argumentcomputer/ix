@@ -1,10 +1,10 @@
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.BigNatBindingContracts
 import IxCCAiur.BigNatAcceptedCall
-import IxCCAiur.FirPassCompose
+import IxCCAiur.FirPassComposeDefs
 import IxCCAiur.StructuredEntryProof
 import IxCCAiur.GlMulChainAdapter
-import IxCCAiur.Compression.Refine.SysDes.GuardedGlMulChain
+import IxCCAiur.GuardedGlMulChain
 
 /-! # Bound-precompile and clock-bounded BigNat backward simulation (`BigNatBoundChain`)
 

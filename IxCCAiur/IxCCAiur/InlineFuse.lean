@@ -1,4 +1,4 @@
-import IxCCAiur.Peephole
+import IxCCAiur.PeepholeDefs
 import Std.Data.HashMap
 import Std.Data.HashSet
 

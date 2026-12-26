@@ -1,7 +1,7 @@
 import IxCCAiur.IxVM.ConditionalSound
 import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCK.Kernel.Model.PartitionCoherence
 import IxCCAiur.IxVM.CompositionalPrim
 import IxCK.Kernel.SetTheory.FiniteChain

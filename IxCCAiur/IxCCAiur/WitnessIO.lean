@@ -1,4 +1,4 @@
-import IxCCAiur.Blake3Spec
+import IxCCAiur.Blake3Core
 import IxCCAiur.Backward
 import Aiur.Library.U32
 import Aiur.Library.List

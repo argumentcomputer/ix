@@ -1,6 +1,6 @@
 import IxCCAiur.Fib
 import IxCCAiur.CompiledCert
-import IxCCAiur.MultiStarkForwardBridge
+import IxCCAiur.MultiStarkForwardCore
 import Aiur.Artifact
 import Aiur.Optimized.CheckedLayout
 import Aiur.Optimized.Physical

@@ -1,6 +1,6 @@
 import IxCCAiur.TypedRep
-import IxCCAiur.PtrEqReflect
-import IxCCAiur.Peephole
+import IxCCAiur.PtrEqReflectDefs
+import IxCCAiur.PeepholeDefs
 import Aiur.Library.U32
 
 /-! # Typed / Unboxed `Fir → Formal Aiur` Lowering (`IxCCAiur.TypedLower`)

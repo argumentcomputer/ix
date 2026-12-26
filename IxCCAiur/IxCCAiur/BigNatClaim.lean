@@ -1,7 +1,7 @@
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.TypedClaim
 import IxCCAiur.TypedClaimExt
-import IxCCAiur.GroundCompose
+import IxCCAiur.GroundComposeCore
 
 /-! # Certified End-to-End Claims for Arbitrary-Precision `BigNat` Lowering (`IxCCAiur.BigNatClaim`)
 

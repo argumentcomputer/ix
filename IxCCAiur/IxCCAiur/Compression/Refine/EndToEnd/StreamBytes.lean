@@ -13,7 +13,7 @@ namespace IxCC.AiurBackend.StreamBytes
 
 open IxCC.Fir (Program FunId Fun CtorInfo Val Code Arg Env)
 open CertifiedBindings23Concrete CodecBytesBoundSound
-open private IxCC.AiurBackend.BigNatWholeProof.evalRhs_w8_toNat from IxCCAiur.BigNatWholeProof
+open private IxCC.AiurBackend.BigNatWholeProof.evalRhs_w8_toNat from IxCCAiur.BigNatWholePrim
 
 def crumbsCode (out : CtorInfo) : Code :=
   .bind 1 (.prim (.word .w8 .toNat) [.var 0]) <|

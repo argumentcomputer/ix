@@ -1,4 +1,4 @@
-import IxCCAiur.BytesPrimLink
+import IxCCAiur.PrimLinkDefs
 import IxCCAiur.IxVM.WireLift
 import Batteries.Tactic.OpenPrivate
 
@@ -13,15 +13,15 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.BytesPrimLink
 
-open private gkeySourceCId? funAddress? digestSourceLayout keepDigestSource from IxCCAiur.BytesPrimLink
+open private BytesPrimLink.gkeySourceCId? BytesPrimLink.funAddress? BytesPrimLink.digestSourceLayout BytesPrimLink.keepDigestSource from IxCCAiur.PrimLinkDefs
 open IxCCAiur.IxVM.Wire
 open IxCCAiur.IxVM.WireLift
 
 /-- The guard used by `validateBytesPrimBindings` for a structured source fallback. -/
 abbrev acceptsDigestSource (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) (op : BytesPrimOp)
-    (f : Lower.Fn) (enums : List Aiur.Generic.EnumDecl) : Bool := keepDigestSource src fd op f enums
+    (f : Lower.Fn) (enums : List Aiur.Generic.EnumDecl) : Bool := BytesPrimLink.keepDigestSource src fd op f enums
 
-abbrev digestSourceId (fd : Fir.Fun) : Option Src.CId := gkeySourceCId? fd.key
+abbrev digestSourceId (fd : Fir.Fun) : Option Src.CId := BytesPrimLink.gkeySourceCId? fd.key
 
 /-- An accepted source address and operation pair in the compiled closure. -/
 def pinnedDigestOp (op : BytesPrimOp) (addr : String) : Prop :=
@@ -30,8 +30,8 @@ def pinnedDigestOp (op : BytesPrimOp) (addr : String) : Prop :=
 
 private theorem pin_of_layout {op : BytesPrimOp} {addr : String} {enums : List Aiur.Generic.EnumDecl}
     {args : List Lower.Ty} {result : Lower.Ty}
-    (h : digestSourceLayout op addr enums args result = true) : pinnedDigestOp op addr := by
-  unfold digestSourceLayout at h
+    (h : BytesPrimLink.digestSourceLayout op addr enums args result = true) : pinnedDigestOp op addr := by
+  unfold BytesPrimLink.digestSourceLayout at h
   split at h
   · simp only [Bool.and_eq_true, beq_iff_eq] at h
     exact Or.inl ⟨rfl, h.1.1⟩
@@ -49,9 +49,9 @@ theorem source_and_pin_of_accepts {src : Src.Program} {fd : Fir.Fun} {op : Bytes
       pinnedDigestOp op entry.addr.toHex := by
   have hbody : fd.body ≠ .trap := by
     intro ht
-    simp [acceptsDigestSource, keepDigestSource, ht] at h
+    simp [acceptsDigestSource, BytesPrimLink.keepDigestSource, ht] at h
   refine ⟨hbody, ?_⟩
-  unfold acceptsDigestSource keepDigestSource at h
+  unfold acceptsDigestSource BytesPrimLink.keepDigestSource at h
   split at h <;> try contradiction
   split at h <;> try contradiction
   split at h <;> try contradiction
@@ -67,7 +67,7 @@ theorem resolved_has_body {src : Src.Program} {P : Fir.Program} {sched : Schedul
       (bytesPrimOpBody b.op f.params f.result enums).isSome = true := by
   unfold resolveBytesPrimBindings at hb
   obtain ⟨⟨fid, fd⟩, _, pick⟩ := List.mem_filterMap.mp hb
-  cases hi : (sched.forFun fid (funAddress? src fd)).intrinsic with
+  cases hi : (sched.forFun fid (BytesPrimLink.funAddress? src fd)).intrinsic with
   | none => simp [hi] at pick
   | some name =>
     cases ho : BytesPrimOp.ofIntrinsicName? name with
