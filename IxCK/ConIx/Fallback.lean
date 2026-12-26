@@ -6,6 +6,7 @@ public import IxCK.ConIx.Mask
 public import IxCK.ConIx.Fast
 public import IxCK.Kernel.Checker.Native
 public import IxCK.Kernel.Checker.NativeABI
+public import IxCK.Kernel.Checker.Utf8Nat
 
 @[expose] public section
 
@@ -34,7 +35,7 @@ open Ix.Kernel (Key Role Level Expr HExpr HConstantVal HConstInfo HRecRule HRecR
   Evidences CachedCheckState DualArena LiftCache UnliftCache KeyTrie Env
   checkHDeclPairCached checkDeclNativeSeq hConstsResolveAtC annotateCached
   inferCached ensureSortCached hAllLevelParamsDefined hCtorInduct? hSlotsNever
-  hRecRulesIsK projTableName)
+  hRecRulesIsK projTableName utf8DecodeNatBytes)
 
 local instance (priority := high) instBEqU8Fallback : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) instBEqU32Fallback : BEq UInt32 := ⟨beqU32⟩
@@ -57,6 +58,56 @@ structure FallbackCheckRes where
   nativeCache  : CheckCache .anon
 
 /-! ## Pure Total `ConIxEnv` → `Ix.Kernel.FinalHEnv .anon` Projection -/
+
+def strLitBytesToListLoop (a : ConIxArena) (isScr : Bool) (off len : Nat) :
+    Nat → Nat → List UInt8 → List UInt8
+  | 0, _, acc => acc.reverse
+  | rem + 1, i, acc =>
+    if Nat.ble len i then acc.reverse
+    else strLitBytesToListLoop a isScr off len rem (i + 1) (a.strByteAt isScr (off + i) :: acc)
+
+def natListToCharsLoop : List Nat → List Char → List Char
+  | [], acc => acc.reverse
+  | cp :: rest, acc => natListToCharsLoop rest (Char.ofNat cp :: acc)
+
+/-- Decode raw UTF-8 `etagStrLit` bytes from `ConIxArena` into a Lean `String` without
+`String` literals or `USize`. -/
+def arenaStrLitToString (a : ConIxArena) (e : ExprId) : String :=
+  let h := a.exprArg0 e
+  let len := (a.exprArg1 e).toNat
+  let off := (a.strOffAt h).toNat
+  let bs := strLitBytesToListLoop a (isScratchHandle h) off len len 0 []
+  String.ofList (natListToCharsLoop (utf8DecodeNatBytes bs) [])
+
+/-- Complete `ConIxArena → HExpr .anon` decoder (extends `ConIxArena.toHExpr` with
+exact `etagStrLit` decoding). -/
+def arenaToHExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → HExpr .anon
+  | 0, _, _ => HExpr.mkSort .zero
+  | fuel + 1, a, e =>
+    let t := a.exprTag e
+    let a0 := a.exprArg0 e
+    let a1 := a.exprArg1 e
+    if t == etagBVar then HExpr.mkBVar a0.toNat
+    else if t == etagFVar then HExpr.mkFVar a0.toNat (arenaToHExpr lvlFuel fuel a a1)
+    else if t == etagSort then HExpr.mkSort (a.toLevel lvlFuel a0)
+    else if isConstTag t then HExpr.mkConst (a.env.keyOfCid a0) (a.toConstLevels lvlFuel e)
+    else if t == etagApp then HExpr.mkApp (arenaToHExpr lvlFuel fuel a a0) (arenaToHExpr lvlFuel fuel a a1)
+    else if t == etagLam then
+      HExpr.mkLam (arenaToHExpr lvlFuel fuel a a0) (arenaToHExpr lvlFuel fuel a a1)
+        { pw := decodePwCode8 (a.exprPwCode e) }
+    else if t == etagForallE then
+      HExpr.mkForallE (arenaToHExpr lvlFuel fuel a a0) (arenaToHExpr lvlFuel fuel a a1)
+        { pw := decodePwCode8 (a.exprPwCode e) }
+    else if t == etagLetE then
+      HExpr.mkLetE (arenaToHExpr lvlFuel fuel a a0)
+                   (arenaToHExpr lvlFuel fuel a (a.extra0At a1))
+                   (arenaToHExpr lvlFuel fuel a (a.extra1At a1))
+                   { nonDep := false }
+    else if isNatTag t then HExpr.mkLit (.natVal (a.exprNatVal e))
+    else if t == etagStrLit then HExpr.mkLit (.strVal (arenaStrLitToString a e))
+    else if t == etagProj then
+      HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat (arenaToHExpr lvlFuel fuel a (a.extra1At a1))
+    else HExpr.mkSort .zero
 
 def mkLvlParamListLoop : Nat → Nat → List Nat → List Nat
   | 0, _, acc => acc.reverse
@@ -86,7 +137,7 @@ def decodeRecRulesLoop (a : ConIxArena) (start count : Nat) :
       let fl := rr.flags.getD idx 0
       let fire : HRecRuleFire .anon :=
         if (fl &&& rflagInert) != (0 : UInt32) then .inert else .plain
-      let rhsH := a.toHExpr 256 4096 rhsId
+      let rhsH := arenaToHExpr 256 4096 a rhsId
       let rl : HRecRule .anon :=
         { ctor        := a.env.keyOfCid ctorCid
           nfields     := nfields
@@ -105,7 +156,7 @@ def decodeProjBodiesLoop (a : ConIxArena) (bStart nFields : Nat) :
     if Nat.ble nFields i then acc
     else
       let bid := a.env.projTbls.bodies.getD (bStart + i) nullHandle
-      decodeProjBodiesLoop a bStart nFields rem (i + 1) (acc.push (a.toHExpr 256 4096 bid))
+      decodeProjBodiesLoop a bStart nFields rem (i + 1) (acc.push (arenaToHExpr 256 4096 a bid))
 
 def decodeProjGuardsLoop (a : ConIxArena) (gStart nFields : Nat) :
     Nat → Nat → List Level → List Level
@@ -129,14 +180,14 @@ def constToHConstInfo (a : ConIxArena) (cid : ConstId) :
     else
       let key := a.env.keyOfCid cid
       let lps := mkLvlParamList (cmetaNumLvls m0).toNat
-      let tyH := a.toHExpr 256 4096 (cs.typeIdAt cid)
+      let tyH := arenaToHExpr 256 4096 a (cs.typeIdAt cid)
       let cvH : HConstantVal .anon := ⟨key, lps, tyH⟩
       if kind == ckindAxiom || kind == ckindOpaque then
         -- Opaque constants NEVER unfold (stored as `axiomInfo`, matching `IxCK.Kernel.Env`!)
         some (.axiomInfo cvH, none)
       else if kind == ckindDefn then
         let valId := cs.valAt cid
-        let valH := if valId == nullHandle then HExpr.mkBVar 0 else a.toHExpr 256 4096 valId
+        let valH := if valId == nullHandle then HExpr.mkBVar 0 else arenaToHExpr 256 4096 a valId
         let hint := decodeHintKind (cmetaHintKind m0) (cs.aux0At cid)
         some (.defnInfo cvH valH hint, none)
       else if kind == ckindThm then
@@ -230,21 +281,50 @@ def projectConIxEnvToFinalHEnv (env : ConIxEnv) (upToLimit capsSnap : UInt32) :
 
 /-! ## Per-Declaration Verified `IxCK.Native` Fallback Entry Points -/
 
+/-- Run verified `Ix.Kernel.checkHDeclPairCached` directly on pre-built `(tyH, valH)`. -/
+def checkValPairHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
+    (declLimit numLvls : Nat) (isThm : Bool) (tyH valH : HExpr .anon)
+    (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
+  let lps := mkLvlParamList numLvls
+  match checkHDeclPairCached fuel false isThm ctx declLimit lps tyH valH cache with
+  | .ok true c1  => (fallbackAccept, c1)
+  | .ok false c1 => (fallbackReject, c1)
+  | .err         => (fallbackReject, CheckCache.empty 8 8 8 8)
+
+/-- Run verified `IxCK.Native` type-only check directly on pre-built `tyH`. -/
+def checkTypeOnlyHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
+    (declLimit numLvls : Nat) (tyH : HExpr .anon)
+    (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
+  let lps := mkLvlParamList numLvls
+  let c0 := cache.bumpIntern
+  if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH then (fallbackReject, c0)
+  else
+    let ⟨tyOk, c1⟩ := hConstsResolveAtC ctx declLimit tyH c0
+    if !tyOk then (fallbackReject, c1)
+    else
+      match annotateCached fuel ctx false 0 tyH c1 with
+      | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+      | .ok tyA c2 =>
+        if !hAllLevelParamsDefined lps tyA then (fallbackReject, c2)
+        else
+          match inferCached fuel ctx 0 tyA c2 with
+          | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+          | .ok stype c3 =>
+            match ensureSortCached fuel ctx 0 stype c3 with
+            | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+            | .ok _ c4 => (fallbackAccept, c4)
+
 /-- Run verified `Ix.Kernel.checkHDeclPairCached` on a `(tyId, valId)` pair translated
-from `ConIxArena` via `ConIxArena.toHExpr`! -/
+from `ConIxArena` via `arenaToHExpr`! -/
 def checkValPairNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
     (a : ConIxArena) (declLimit numLvls : Nat) (isThm : Bool) (tyId valId : ExprId)
     (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
   if !isValidHandle32 tyId || !isValidHandle32 valId then
     (fallbackReject, cache)
   else
-    let tyH := a.toHExpr 256 4096 tyId
-    let valH := a.toHExpr 256 4096 valId
-    let lps := mkLvlParamList numLvls
-    match checkHDeclPairCached fuel false isThm ctx declLimit lps tyH valH cache with
-    | .ok true c1  => (fallbackAccept, c1)
-    | .ok false c1 => (fallbackReject, c1)
-    | .err         => (fallbackDecline, CheckCache.empty 8 8 8 8)
+    let tyH := arenaToHExpr 256 4096 a tyId
+    let valH := arenaToHExpr 256 4096 a valId
+    checkValPairHExprNative ctx cache declLimit numLvls isThm tyH valH fuel
 
 /-- Run verified `IxCK.Native` type-only check (for axioms / inductive type formers / quotients). -/
 def checkTypeOnlyNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
@@ -252,30 +332,13 @@ def checkTypeOnlyNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .ano
     (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
   if !isValidHandle32 tyId then (fallbackReject, cache)
   else
-    let tyH := a.toHExpr 256 4096 tyId
-    let lps := mkLvlParamList numLvls
-    let c0 := cache.bumpIntern
-    if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH then (fallbackReject, c0)
-    else
-      let ⟨tyOk, c1⟩ := hConstsResolveAtC ctx declLimit tyH c0
-      if !tyOk then (fallbackReject, c1)
-      else
-        match annotateCached fuel ctx false 0 tyH c1 with
-        | .err => (fallbackDecline, CheckCache.empty 8 8 8 8)
-        | .ok tyA c2 =>
-          if !hAllLevelParamsDefined lps tyA then (fallbackReject, c2)
-          else
-            match inferCached fuel ctx 0 tyA c2 with
-            | .err => (fallbackDecline, CheckCache.empty 8 8 8 8)
-            | .ok stype c3 =>
-              match ensureSortCached fuel ctx 0 stype c3 with
-              | .err => (fallbackDecline, CheckCache.empty 8 8 8 8)
-              | .ok _ c4 => (fallbackAccept, c4)
+    let tyH := arenaToHExpr 256 4096 a tyId
+    checkTypeOnlyHExprNative ctx cache declLimit numLvls tyH fuel
 
 /-- **Accept-Only Fast-Path + Verified `IxCK.Native` Per-Decl Fallback Bridge:**
 1. Attempts `ConIx-KHM` fast path (`checkValTaskFast` / `checkTypeFast`) unless `forceFallback`.
 2. If fast path returns `1` (`acceptVerdict32`), returns `fallbackAccept (0)` with zero Native cost!
-3. If fast path returns `0` (`fallbackVerdict32`), bridges via `ConIxArena.toHExpr` into
+3. If fast path returns `0` (`fallbackVerdict32`), bridges via `arenaToHExpr` into
    verified `IxCK.Kernel.Checker.Native` (`checkHDeclPairCached`) so every edge case,
    unannotated binder, or invalid declaration receives the exact ZFC-proved verdict! -/
 def checkTaskFastWithFallback (w : ConIxWorker) (nativeCache : CheckCache .anon)
@@ -295,6 +358,38 @@ def checkTaskFastWithFallback (w : ConIxWorker) (nativeCache : CheckCache .anon)
         checkValPairNativeFallback ctx nativeCache w1.arena declLimit.toNat numLvls isThm tyId valId nativeFuel
       else
         checkTypeOnlyNativeFallback ctx nativeCache w1.arena declLimit.toNat numLvls tyId nativeFuel
+    ⟨v, true, w1, nc1⟩
+
+/-- **O(1)-Setup Direct `FinalHEnv` + DAG-Shared `HExpr` Fallback Bridge (NDJSON `Export`):**
+Attempts `ConIx-KHM` fast path first (when handles are valid and `!forceFallback`); on
+`0 = FALLBACK`, runs verified `IxCK.Kernel.Checker.Native` directly against the Phase-A
+`baseCtx : FinalHEnv .anon` (with step-exact `capsSnap` flags) and DAG-shared `(tyH, valH)`,
+avoiding both `O(N)` `projectConIxEnvToFinalHEnv` rebuilds and unmemoized `toHExpr` blowups! -/
+def checkTaskFastWithNativeCtx (w : ConIxWorker) (nativeCache : CheckCache .anon)
+    (baseCtx : FinalHEnv .anon) (declLimit capsSnap : UInt32) (numLvls : Nat)
+    (isThm hasVal : Bool) (tyId valId : ExprId)
+    (tyH valH : HExpr .anon)
+    (fastFuel : Nat := 1024) (nativeFuel : Nat := 100000)
+    (forceFallback : Bool := false) : FallbackCheckRes :=
+  let canFast := !forceFallback && isValidHandle32 tyId && (!hasVal || isValidHandle32 valId)
+  let (w1, fastVerdict) :=
+    if !canFast then (w, fallbackVerdict32)
+    else if hasVal then checkValTaskFast w declLimit capsSnap isThm tyId valId fastFuel
+    else checkTypeFast w declLimit capsSnap tyId fastFuel
+  if fastVerdict == acceptVerdict32 then
+    ⟨fallbackAccept, false, w1, nativeCache⟩
+  else
+    let ctx : FinalHEnv .anon :=
+      { baseCtx with
+        hasNat   := capsHasNat capsSnap
+        hasStr   := capsHasStr capsSnap
+        hasPUnit := capsHasPUnit capsSnap
+        natOps   := (capsSnap &&& capBitNatOps) != (0 : UInt32) }
+    let (v, nc1) :=
+      if hasVal then
+        checkValPairHExprNative ctx nativeCache declLimit.toNat numLvls isThm tyH valH nativeFuel
+      else
+        checkTypeOnlyHExprNative ctx nativeCache declLimit.toNat numLvls tyH nativeFuel
     ⟨v, true, w1, nc1⟩
 
 /-- Full sequential `Declaration .anon` fallback via `Ix.Kernel.checkDeclNativeSeq`

@@ -1295,10 +1295,8 @@ def inferEnvBinderPwCode (env : ConIxEnv) (domId bodyId : ExprId) : UInt32 :=
   let bInf := env.exprs.infoAt bodyId
   let bTag := infoTag bInf
   if bTag == etagSort then
-    let u := (env.exprs.arg0At bodyId).toNat
-    if env.levels.isAlwaysZeroAt u then pwCodeAlways
-    else if env.levels.isNeverZeroAt u then pwCodeNever
-    else pwCodeUnknown
+    -- Type of `Sort u` is `Sort (u + 1)`, which is NEVER `Sort 0` (`Prop`)!
+    pwCodeNever
   else if bTag == etagForallE then
     let bpw := infoPwCode bInf
     if pwCodeValid bpw then bpw else pwCodeUnknown
@@ -1312,12 +1310,17 @@ def inferEnvBinderPwCode (env : ConIxEnv) (domId bodyId : ExprId) : UInt32 :=
     else pwCodeUnknown
   else if isAlwaysPropType env 16 bodyId then pwCodeAlways
   else
-    let (head, _) := unwindEnvAppLoop env.exprs 64 bodyId 0
+    let (head, nArgs) := unwindEnvAppLoop env.exprs 64 bodyId 0
     if isConstTag (infoTag (env.exprs.infoAt head)) then
       let cid := env.exprs.arg0At head
-      let pf := cmetaPropFlags (env.consts.meta0At cid)
-      if (pf &&& pflagTypeNeverZero) != (0 : UInt32) then pwCodeNever
-      else if (pf &&& pflagTypeAlwaysZero) != (0 : UInt32) then pwCodeAlways
+      let m0 := env.consts.meta0At cid
+      let pf := cmetaPropFlags m0
+      let ar := cmetaTypeArity m0
+      if ar != (0xFFFF : UInt32) && Nat.beq nArgs ar.toNat &&
+          Nat.beq (envConstLvlCount env.exprs head) (cmetaNumLvls m0).toNat then
+        if (pf &&& pflagTypeNeverZero) != (0 : UInt32) then pwCodeNever
+        else if (pf &&& pflagTypeAlwaysZero) != (0 : UInt32) then pwCodeAlways
+        else pwCodeUnknown
       else pwCodeUnknown
     else pwCodeUnknown
 
@@ -1337,7 +1340,9 @@ def inferEnvLamPwCode (env : ConIxEnv) (domId bodyId : ExprId) : UInt32 :=
 
 def inferScratchBinderPwCode (a : ConIxArena) (domId bodyId : ExprId) : UInt32 :=
   let bTag := a.exprTag bodyId
-  if bTag == etagSort then a.lvlZeronessPwCode (a.exprArg0 bodyId)
+  if bTag == etagSort then
+    -- Type of `Sort u` is `Sort (u + 1)`, which is NEVER `Sort 0` (`Prop`)!
+    pwCodeNever
   else if bTag == etagForallE then
     let bpw := a.exprPwCode bodyId
     if pwCodeValid bpw then bpw else pwCodeUnknown
@@ -1353,7 +1358,6 @@ def inferScratchLamPwCode (a : ConIxArena) (domId bodyId : ExprId) : UInt32 :=
   else if a.exprIsProofFast bodyId then pwCodeAlways
   else if bTag == etagBVar && a.exprArg0 bodyId == (0 : UInt32) then
     if a.exprTag domId == etagSort then pwCodeNever
-    else if a.exprTag domId == etagBVar then pwCodeAlways
     else pwCodeUnknown
   else if isNatTag bTag || bTag == etagStrLit || bTag == etagSort then pwCodeNever
   else pwCodeUnknown

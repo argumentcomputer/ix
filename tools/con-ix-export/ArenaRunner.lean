@@ -231,26 +231,29 @@ private def runSelfTest (caseId : Nat) : IO UInt32 := do
     IO.println s!"selftest {caseId}: got={got} expect={expect} {if got == expect then "PASS" else "FAIL"}"
     return if got == expect then 0 else 1
 
+private def checkBatchedLoop (env : ConIxPhaseAEnv) (total batch fuel : Nat) :
+    Nat → Nat → Nat → ConIxWorkerCache → Nat × Nat × Option Nat
+  | 0, _, checked, _ =>
+    if checked == total then (0, checked, none) else (1, checked, some checked)
+  | rem + 1, lo, checked, cache =>
+    if lo >= total then
+      if checked == total then (0, checked, none) else (1, checked, some checked)
+    else
+      let hi := min total (lo + batch)
+      let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+      if resVal >= conixCheckErrBit then
+        (1, checked, some (resVal - conixCheckErrBit))
+      else if resVal >= conixDeclineBit then
+        (2, checked, some (resVal - conixDeclineBit))
+      else
+        checkBatchedLoop env total batch fuel rem hi (checked + resVal) nextCache
+
 private def checkBatched (env : ConIxPhaseAEnv) (total batch fuel : Nat) :
-    Nat × Nat × Option Nat := Id.run do
-  let isSmall := if total <= 8 then 1 else 0
-  let mut cache := conix_worker_cache_empty isSmall
-  let mut lo := 0
-  let mut checked := 0
-  while lo < total do
-    let hi := min total (lo + batch)
-    let res := conix_check_batch_cached env cache lo hi fuel
-    cache := res.cache
-    if res.result >= conixDeclineBit then
-      return (2, checked, some (res.result - conixDeclineBit))
-    if res.result >= conixCheckErrBit then
-      return (1, checked, some (res.result - conixCheckErrBit))
-    checked := checked + res.result
-    lo := hi
-  if checked == total then
-    return (0, checked, none)
-  else
-    return (1, checked, some checked)
+    Nat × Nat × Option Nat :=
+  let isSmall := if total <= 256 then 1 else 0
+  let cache := conix_worker_cache_empty isSmall
+  let step := max 1 batch
+  checkBatchedLoop env total step fuel (total / step + 2) 0 0 cache
 
 def main (args : List String) : IO UInt32 := do
   let cfg ← match parseArgs args {} with
@@ -275,9 +278,9 @@ def main (args : List String) : IO UInt32 := do
   let t1 ← IO.monoNanosNow
 
   let tc := conix_env_task_count env
-  if env.failed || tc >= conixCheckErrBit then
+  if env.failed || tc >= conixDeclineBit then
     let code : UInt32 :=
-      if env.declined || tc >= conixDeclineBit then 2 else 1
+      if env.declined || (tc >= conixDeclineBit && tc < conixCheckErrBit) then 2 else 1
     let verdict := if code == 2 then "DECLINE" else "REJECT"
     if cfg.stats then
       let phaseAMs := (t1 - t0) / 1000000

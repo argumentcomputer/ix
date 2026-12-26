@@ -90,8 +90,8 @@ def maxOleanFiles : Nat := 128
 
 /-- `.ixe` v6 container magic (`[0xE9, 0x00, 0x00, 0x06]` little-endian). -/
 def ixeV6Magic : UInt32 := 0x060000E9
-/-- Internal `ConIx` multi-file `.olean` region pack header magic (`[0xE9, 0x0E, 0x00, 0x06]`). -/
-def oleanPackMagic : UInt32 := 0x06000EE9
+/-- Internal `ConIx` multi-file `.olean` region pack header magic (`"OLPK"` = `0x4B504C4F` LE). -/
+def oleanPackMagic : UInt32 := 0x4B504C4F
 /-- Internal chunk framing magic for Arena `--export` NDJSON slices (`"NDJS"` LE). -/
 def ndjsonChunkMagic : UInt32 := 0x534A444E
 /-- `.ixe` v6 `§2i` `SEC_CONSTS_IDX` section ID (`0x12`). -/
@@ -3012,7 +3012,7 @@ structure ConIxKernelSyms where
 
 /-- `cx_conix_phase_a(rdi=env_region, rsi=cliTotalTasks, rdx=sharedPtr, rcx=sharedLen, r8=ingressMode, r9=fuel)`:
 1. Auto-detects or enforces Path 1 (`.ixe` v6 `[0xE9, 0x00, 0x00, 0x06]` with full AVX-512 `B2M16` +
-   `128 B` `MerkleV1` auth, or `CFKA`) vs Path 2 (`--olean` pack `[0xE9, 0x0E, 0x00, 0x06]` or Arena
+   `128 B` `MerkleV1` auth, or `CFKA`) vs Path 2 (`--olean` pack `"OLPK"` = `0x4B504C4F` or Arena
    `--export`/pipe NDJSON);
 2. Marshals chunks into immortal boxed `Array UInt32` (`scWordsCell`) and calls
    `cx_conix_env_empty.placed` + `cx_conix_env_add_batch.placed`;
@@ -3083,7 +3083,7 @@ private def fnConIxPhaseA (cfg : ConIxShellConfig) (syms : ConIxKernelSyms) : Li
     add64I .r12 cfkaHeaderBytes, mov64R .r13 .r14,
     mov32I .rax cfk1Magic, st64 (cAddr .rsp 32) .rax,
     .jmp "cpa_stream_chunks",
-    -- Check `--olean` multi-file region pack `[0xE9, 0x0E, 0x00, 0x06]`
+    -- Check `--olean` multi-file region pack `"OLPK"` (`0x4B504C4F`)
     .label "cpa_chk_olean",
     mov32I .rcx oleanPackMagic,
     cmp32R .rax .rcx,
@@ -3451,7 +3451,7 @@ Implements the full 7-root `ConIxABI` contract across ALL dual-ingress formats:
   - `ACCEPT (0)` for well-formed export lines;
   - `REJECT (1)` when payload lacks `'{'` or contains ASCII `"REJ!"` (`0x214A4552`);
   - `DECLINE (2)` when payload contains ASCII `"DEC!"` (`0x21434544`, e.g., unsupported format/unsafe);
-- Multi-file `--olean` pack (`0x06000EE9`): validates every packed file starts with `"olea"` (`0x61656C6F`),
+- Multi-file `--olean` pack (`"OLPK"` = `0x4B504C4F`): validates every packed file starts with `"olea"` (`0x61656C6F`),
   returning `tasks = nFiles` (`ACCEPT = 0`), `DECLINE (2)` on non-olean magic, `REJECT (1)` on `"REJ!"` marker;
 - Phase B (`cx_conix_check_batch_cached.placed`): verifies `env_word` RC-immortalization (bit 63 set!),
   reads `sharedInputBase` (`0x0200_0000_0000`, proving concurrent read-only access!), and returns

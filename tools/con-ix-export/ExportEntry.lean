@@ -58,7 +58,7 @@ def conix_env_add_batch (env : Ix.ConIx.ConIxPhaseAEnv) (words : Array UInt32) (
 /-- Phase-B root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed
 `ConIxPhaseAEnv` with a fresh worker cache. Returns `hi - lo` on 100% accept,
 `conixCheckErrBit + idx` (`0x80000000 + idx`) on REJECT, or
-`conixDeclineBit + idx` (`0xC0000000 + idx`) on DECLINE.
+`conixDeclineBit + idx` (`0x40000000 + idx`) on DECLINE.
 Placed symbol: `cx_conix_check_batch.placed`. -/
 def conix_check_batch (env : Ix.ConIx.ConIxPhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
   Ix.ConIx.conix_check_batch env lo hi fuel
