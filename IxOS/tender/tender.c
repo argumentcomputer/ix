@@ -2590,6 +2590,7 @@ static bool actor_read_bytes_raw(const uint8_t *region,
                                  uint64_t ptr, uint8_t *buf, size_t cap,
                                  bool allow_trunc, size_t *out_len) {
     if (out_len) *out_len = 0;
+    if (ptr == 1ULL) return true; /* canonical IxCC empty Array/ByteArray/String immediate (ctor0 0) */
     uint64_t hi = actor_readable_hi(region, arenas, na, owned, no, ptr);
     if (hi == 0ULL || ptr + 24ULL > hi) return false;
     uint64_t hdr  = *(const uint64_t *)(uintptr_t)ptr;

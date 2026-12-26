@@ -242,6 +242,7 @@ static inline void ixos_ixcc_bytes_copy_out(const struct ixos_ixcc_bytes_ref *br
 
 static inline int ixos_ixcc_read_bytes_ref(uint64_t word, struct ixos_ixcc_bytes_ref *out) {
     out->len = 0; out->is_boxed = 0; out->boxed_words = 0; out->packed_data = 0;
+    if (word == 1ULL) return 1; /* canonical IxCC empty Array/ByteArray/String immediate (ctor0 0) */
     if (word == 0ULL || (word & 7ULL) != 0ULL) return 0;
     uint64_t hdr  = *(const uint64_t *)(uintptr_t)word;
     uint64_t scan = hdr & 0xFFULL;
