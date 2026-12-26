@@ -2,6 +2,8 @@ import IxOS.Types
 import IxOS.Format
 import IxOS.HeapAbi
 import IxOS.Fs
+import IxOS.NetPacket
+import IxOS.Net
 import IxOS.Abi
 import IxOS.Stream
 import IxOS.Shell
