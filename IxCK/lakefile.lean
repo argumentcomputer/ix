@@ -189,3 +189,10 @@ lean_lib IxCK.ConIx where
   srcDir := ".."
   roots := #[`IxCK.ConIx]
   globs := #[.andSubmodules `IxCK.ConIx]
+
+/-- Machine-checked ZFC soundness proofs and core capstone for `ConIx-KHM` (`Ix 0.6.0`). -/
+@[default_target]
+lean_lib IxCK.ConIxProofs where
+  srcDir := ".."
+  roots := #[`IxCK.ConIxProofs]
+  globs := #[.one `IxCK.ConIxProofs, .submodules `IxCK.ConIx.Verify, .submodules `IxCK.ConIx.Audit]

@@ -1133,15 +1133,17 @@ def mkSort (env : ConIxEnv) (u : LevelId) : ConIxEnv × ExprId :=
   env.internEnvExpr2 etagSort u (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
 
 def mkConst0 (env : ConIxEnv) (cid : ConstId) : ConIxEnv × ExprId :=
-  let pf := cmetaPropFlags (env.consts.meta0At cid)
-  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+  let m0 := env.consts.meta0At cid
+  let pf := cmetaPropFlags m0
+  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (0 : UInt32)
   let info := packInfo etagConst0 false false false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (11 : UInt32) cid
   env.internEnvExpr2 etagConst0 cid (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
 
 def mkConst1 (env : ConIxEnv) (cid : ConstId) (u : LevelId) : ConIxEnv × ExprId :=
-  let pf := cmetaPropFlags (env.consts.meta0At cid)
-  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+  let m0 := env.consts.meta0At cid
+  let pf := cmetaPropFlags m0
+  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (1 : UInt32)
   let hasLP := env.levels.hasParamAt u.toNat
   let info := packInfo etagConst1 false hasLP false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (13 : UInt32) (mixHash32 cid u)
@@ -1165,8 +1167,10 @@ def mkConst (env : ConIxEnv) (cid : ConstId) (us : Array LevelId) : ConIxEnv × 
         | rem + 1, i, acc =>
           if Nat.ble us.size i then acc
           else hashUs rem (i + 1) (mixHash32 acc (us.getD i (0 : UInt32)))
-      let pf := cmetaPropFlags (env1.consts.meta0At cid)
-      let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+      let m0 := env1.consts.meta0At cid
+      let pf := cmetaPropFlags m0
+      let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) &&
+        Nat.beq us.size (cmetaNumLvls m0).toNat
       let hasLP := anyLP us.size 0
       let info := packInfo etagConst false hasLP false isPrf pwCodeUnknown (0 : UInt32)
       let h := hashUs us.size 0 (mixHash32 (17 : UInt32) cid)
@@ -1194,7 +1198,9 @@ def mkLam (env : ConIxEnv) (domTy body : ExprId) (pwCode : UInt32 := pwCodeNever
   let hasFV := infoHasFVar di || infoHasFVar bi
   let hasLP := infoHasLP di || infoHasLP bi || u32Le pwCodeOneBase pwCode
   let hasLPj := infoHasLetProj di || infoHasLetProj bi
-  let isPrf := pwCode == pwCodeAlways
+  -- Unapplied `λ` prop-ness is checked directly on `etagLam && pwCode == pwCodeAlways`
+  -- so `mkApp` never propagates `isProofFast` through an applied `λ` (`PropRead.proofPW`).
+  let isPrf := false
   let bvb := u32Max (infoBVarBound di) (satPred16 (infoBVarBound bi))
   let (sLo, sHi) := shiftBinderMask32 (env.exprs.maskLoAt body) (env.exprs.maskHiAt body)
   let mLo := env.exprs.maskLoAt domTy ||| sLo
@@ -1773,15 +1779,17 @@ def mkSort (a : ConIxArena) (u epoch : UInt32) : ConIxArena × ExprId :=
   a.mkScratchExpr2 etagSort u (0 : UInt32) info h (0 : UInt32) (0 : UInt32) epoch
 
 def mkConst0 (a : ConIxArena) (cid epoch : UInt32) : ConIxArena × ExprId :=
-  let pf := cmetaPropFlags (a.env.consts.meta0At cid)
-  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+  let m0 := a.env.consts.meta0At cid
+  let pf := cmetaPropFlags m0
+  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (0 : UInt32)
   let info := packInfo etagConst0 false false false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (11 : UInt32) cid
   a.mkScratchExpr2 etagConst0 cid (0 : UInt32) info h (0 : UInt32) (0 : UInt32) epoch
 
 def mkConst1 (a : ConIxArena) (cid u epoch : UInt32) : ConIxArena × ExprId :=
-  let pf := cmetaPropFlags (a.env.consts.meta0At cid)
-  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+  let m0 := a.env.consts.meta0At cid
+  let pf := cmetaPropFlags m0
+  let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (1 : UInt32)
   let info := packInfo etagConst1 false (a.lvlHasParam u) false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (13 : UInt32) (mixHash32 cid u)
   a.mkScratchExpr2 etagConst1 cid u info h (0 : UInt32) (0 : UInt32) epoch
@@ -1807,8 +1815,10 @@ def mkConst (a : ConIxArena) (cid : ConstId) (us : Array LevelId) (epoch : UInt3
         | rem + 1, i, acc =>
           if Nat.ble us.size i then acc
           else hashUs rem (i + 1) (mixHash32 acc (us.getD i (0 : UInt32)))
-      let pf := cmetaPropFlags (a1.env.consts.meta0At cid)
-      let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32)
+      let m0 := a1.env.consts.meta0At cid
+      let pf := cmetaPropFlags m0
+      let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) &&
+        Nat.beq us.size (cmetaNumLvls m0).toNat
       let info := packInfo etagConst false (anyLP us.size 0) false isPrf pwCodeUnknown (0 : UInt32)
       let h := hashUs us.size 0 (mixHash32 (17 : UInt32) cid)
       let ⟨eb2, sl2, se2⟩ := a1
@@ -1835,7 +1845,9 @@ def mkLam (a : ConIxArena) (domTy body pwCode epoch : UInt32) : ConIxArena × Ex
   let hasFV := infoHasFVar di || infoHasFVar bi
   let hasLP := infoHasLP di || infoHasLP bi || u32Le pwCodeOneBase pwCode
   let hasLPj := infoHasLetProj di || infoHasLetProj bi
-  let isPrf := pwCode == pwCodeAlways
+  -- Unapplied `λ` prop-ness is checked directly on `etagLam && pwCode == pwCodeAlways`
+  -- so `mkApp` never propagates `isProofFast` through an applied `λ` (`PropRead.proofPW`).
+  let isPrf := false
   let bvb := u32Max (infoBVarBound di) (satPred16 (infoBVarBound bi))
   let (sLo, sHi) := shiftBinderMask32 (a.exprMaskLo body) (a.exprMaskHi body)
   let mLo := a.exprMaskLo domTy ||| sLo
@@ -1993,6 +2005,23 @@ def toConstLevels (lvlFuel : Nat) (a : ConIxArena) (e : ExprId) : List Level :=
   let n := a.exprConstLvlCount e
   toLevelListLoop lvlFuel a e n n 0 []
 
+/-- Spec-only UTF-8 string decoder for `etagStrLit` (never called in `IxCC` hot path). -/
+def strLitBytesLoop (a : ConIxArena) (isScr : Bool) (off len : Nat) :
+    Nat → Nat → ByteArray → ByteArray
+  | 0, _, acc => acc
+  | rem + 1, i, acc =>
+    if Nat.ble len i then acc
+    else strLitBytesLoop a isScr off len rem (i + 1) (acc.push (a.strByteAt isScr (off + i)))
+
+def strLitToString (a : ConIxArena) (e : ExprId) : String :=
+  let h := a.exprArg0 e
+  let len := (a.exprArg1 e).toNat
+  let off := (a.strOffAt h).toNat
+  let bs := strLitBytesLoop a (isScratchHandle h) off len len 0 ByteArray.empty
+  match String.fromUTF8? bs with
+  | some s => s
+  | none => ""
+
 /-- Decode an `ExprId` from `ConIxArena` into `Ix.Kernel.Expr .anon`. -/
 def toExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → Expr .anon
   | 0, _, _ => .sort .zero
@@ -2017,6 +2046,7 @@ def toExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → Expr .anon
             (toExpr lvlFuel fuel a (a.extra1At a1))
             { nonDep := false }
     else if isNatTag t then .lit (.natVal (a.exprNatVal e))
+    else if t == etagStrLit then .lit (.strVal (a.strLitToString e))
     else if t == etagProj then
       .proj (a.env.keyOfCid a0) (a.extra0At a1).toNat (toExpr lvlFuel fuel a (a.extra1At a1))
     else .sort .zero
@@ -2045,6 +2075,7 @@ def toHExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → HExpr .an
                    (toHExpr lvlFuel fuel a (a.extra1At a1))
                    { nonDep := false }
     else if isNatTag t then HExpr.mkLit (.natVal (a.exprNatVal e))
+    else if t == etagStrLit then HExpr.mkLit (.strVal (a.strLitToString e))
     else if t == etagProj then
       HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat (toHExpr lvlFuel fuel a (a.extra1At a1))
     else HExpr.mkSort .zero

@@ -209,14 +209,76 @@ def isAlwaysPropType (env : ConIxEnv) : Nat → ExprId → Bool
 @[inline] def isPropType (env : ConIxEnv) (e : ExprId) : Bool :=
   isAlwaysPropType env 64 e
 
+/-- Peel syntactic `etagForallE` binders whose `pwCode == pwCodeNever`, matching
+`Ix.Kernel.Expr.peelNeverPis` (`PropRead.lean:45`). -/
+def peelEnvNeverPisLoop (ea : EnvExprSoA) : Nat → ExprId → Nat → ExprId × Nat
+  | 0, e, n => (e, n)
+  | fuel + 1, e, n =>
+    let inf := ea.infoAt e
+    if infoTag inf == etagForallE && infoPwCode inf == pwCodeNever then
+      peelEnvNeverPisLoop ea fuel (ea.arg1At e) (n + 1)
+    else (e, n)
+
+/-- Exact syntactic `typeSortPW = some (.ifAllZero [])` test on `EnvExprSoA` (`PropRead.lean:94`). -/
+def isTypeSortPropEnv (env : ConIxEnv) (e : ExprId) : Bool :=
+  let inf := env.exprs.infoAt e
+  let t := infoTag inf
+  if t == etagForallE then infoPwCode inf == pwCodeAlways
+  else if t == etagSort then false
+  else
+    let (head, nArgs) := unwindEnvAppLoop env.exprs 256 e 0
+    let ht := infoTag (env.exprs.infoAt head)
+    if isConstTag ht then
+      let cid := env.exprs.arg0At head
+      if Nat.blt cid.toNat env.consts.size then
+        let m0 := env.consts.meta0At cid
+        let pf := cmetaPropFlags m0
+        let ar := cmetaTypeArity m0
+        (pf &&& pflagTypeAlwaysZero) != (0 : UInt32) &&
+          ar != (0xFFFF : UInt32) &&
+          Nat.beq nArgs ar.toNat &&
+          Nat.beq (envConstLvlCount env.exprs head) (cmetaNumLvls m0).toNat
+      else false
+    else false
+
+/-- Unwind syntactic `etagApp` spine in `ConIxArena`, returning `(headExpr, numArgs)`. -/
+def unwindArenaAppLoop (a : ConIxArena) : Nat → ExprId → Nat → ExprId × Nat
+  | 0, e, n => (e, n)
+  | fuel + 1, e, n =>
+    if a.exprTag e == etagApp then
+      unwindArenaAppLoop a fuel (a.exprArg0 e) (n + 1)
+    else (e, n)
+
+/-- Exact syntactic `typeSortPW = some (.ifAllZero [])` test on `ConIxArena` (`PropRead.lean:94`). -/
+def isTypeSortPropArena (a : ConIxArena) (e : ExprId) : Bool :=
+  let t := a.exprTag e
+  if t == etagForallE then a.exprPwCode e == pwCodeAlways
+  else if t == etagSort then false
+  else
+    let (head, nArgs) := unwindArenaAppLoop a 256 e 0
+    let ht := a.exprTag head
+    if isConstTag ht then
+      let cid := a.exprArg0 head
+      if Nat.blt cid.toNat a.env.consts.size then
+        let m0 := a.env.consts.meta0At cid
+        let pf := cmetaPropFlags m0
+        let ar := cmetaTypeArity m0
+        (pf &&& pflagTypeAlwaysZero) != (0 : UInt32) &&
+          ar != (0xFFFF : UInt32) &&
+          Nat.beq nArgs ar.toNat &&
+          Nat.beq (a.exprConstLvlCount head) (cmetaNumLvls m0).toNat
+      else false
+    else false
+
 /-- Compute Phase-A `(propFlags, typeArity)` for a constant of kind `kind` and closed
-type `typeId` (`resSort` is used for `ckindInd` when `typeId` is not a direct `Sort`-telescope). -/
+type `typeId` (`resSort` is used for `ckindInd` when `typeId` is not a direct `Sort`-telescope).
+Matches `Ix.Kernel.PropRead.{headTypePW,typeSortPW,headProofPW}` syntactically! -/
 def computePropFlagsForConst (env : ConIxEnv) (kind : UInt32) (typeId : ExprId)
     (resSort : LevelId := (0 : UInt32)) : UInt32 × UInt32 :=
   if kind == ckindEmpty then (0, 0xFFFF)
-  else if kind == ckindThm then (pflagAlwaysProp, 0xFFFF)
+  else if isTypeSortPropEnv env typeId then (pflagAlwaysProp, 0xFFFF)
   else
-    let (body, numPis) := peelEnvForallsLoop env.exprs 256 typeId 0
+    let (body, numPis) := peelEnvNeverPisLoop env.exprs 256 typeId 0
     if infoTag (env.exprs.infoAt body) == etagSort then
       let u := (env.exprs.arg0At body).toNat
       let ar := if Nat.blt numPis 65535 then UInt32.ofNat numPis else (0xFFFF : UInt32)
@@ -245,9 +307,7 @@ def computePropFlagsForConst (env : ConIxEnv) (kind : UInt32) (typeId : ExprId)
           if har != (0xFFFF : UInt32) &&
               Nat.beq nArgs har.toNat &&
               Nat.beq (envConstLvlCount env.exprs head) (cmetaNumLvls hm0).toNat then
-            if (hpf &&& pflagTypeAlwaysZero) != (0 : UInt32) then
-              (pflagAlwaysProp, 0xFFFF)
-            else if (hpf &&& pflagTypeNeverZero) != (0 : UInt32) then
+            if (hpf &&& pflagTypeNeverZero) != (0 : UInt32) then
               (pflagNeverProp, 0xFFFF)
             else (0, 0xFFFF)
           else (0, 0xFFFF)
@@ -309,9 +369,11 @@ Returns `true` unconditionally for `argIdx ≥ 63` (sticky bit 63). -/
 @[inline] def npMaskShouldCompare (npLo npHi : UInt32) (argIdx : Nat) : Bool :=
   maskTestBit npLo npHi argIdx
 
-/-- O(1) check whether `e` is definitely a proof (`blankHandle = 1` or `isProofFastBit = 1`). -/
+/-- O(1) check whether `e` is definitely a proof (`blankHandle = 1`, `isProofFastBit = 1`
+on `const`/`fvar`/`app`, or unapplied `λ` with `pwCodeAlways`), matching `Ix.Kernel.isProofFast`! -/
 @[inline] def isProofFastExpr (a : ConIxArena) (e : ExprId) : Bool :=
-  e == blankHandle || a.exprIsProofFast e
+  e == blankHandle || a.exprIsProofFast e ||
+    (a.exprTag e == etagLam && a.exprPwCode e == pwCodeAlways)
 
 /-- Canonicalize an argument at slot `argIdx` of a constant spine for proof-blanked
 memoization (`soulgem` `Val.blank = 1`): replaces `arg` with `blankHandle = 1` iff

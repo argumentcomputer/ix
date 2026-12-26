@@ -310,10 +310,18 @@ def findIMaxParam (a : ConIxArena) : Nat → LevelId → UInt32
         if p0 != notFound32 then p0 else findIMaxParam a fuel (a.lvlArg1 u)
       else notFound32
 
-/-- Pack a level-comparison cache key `(u, v, diffU8)` strictly `< 2^63`. -/
+/-- Whether `(u, v, ku, kv)` fits in the exact collision-free 63-bit level cache key
+(`u, v < 2^30`, `ku == 0 ∧ kv < 4` or `kv == 0 ∧ ku < 4`). -/
+@[inline] def lvlLeqCanCache (u v : LevelId) (ku kv : Nat) : Bool :=
+  u32Lt u (0x40000000 : UInt32) && u32Lt v (0x40000000 : UInt32) &&
+  ((Nat.beq ku 0 && Nat.blt kv 4) || (Nat.beq kv 0 && Nat.blt ku 4))
+
+/-- Exact, collision-free `< 2^63` level-comparison cache key (`3-bit tag 0..6 | u[30b] | v[30b]`). -/
 @[inline] def packLvlLeqKey (u v : LevelId) (ku kv : Nat) : UInt64 :=
-  let h0 := mix58 (packPair30 u v) (packPair31 (UInt32.ofNat ku) (UInt32.ofNat kv))
-  packTagHash58 (2 : UInt8) h0
+  let tag : UInt8 :=
+    if Nat.beq ku 0 then UInt8.ofNat kv
+    else UInt8.ofNat (3 + ku)
+  packTagPair30 tag u v
 
 /-! Pure total semantic level comparison `u + ku ≤ v + kv`, memoized in `st.lvlLeqC`
 (positive-only caching; zero `Int`, zero `Std.HashMap`). -/
@@ -360,8 +368,9 @@ def lvlLeqCore : Nat → WmState → LevelId → Nat → LevelId → Nat → WmS
     else if st.arena.lvlIsAlwaysZero u && Nat.ble ku kv then (st, true)
     else if st.arena.lvlIsAlwaysZero v && Nat.blt kv ku then (st, false)
     else
+      let canCache := lvlLeqCanCache u v ku kv
       let key := packLvlLeqKey u v ku kv
-      if st.lvlLeqC.getSessionRaw key st.curEpoch == acceptVerdict32 then
+      if canCache && st.lvlLeqC.getSessionRaw key st.curEpoch == acceptVerdict32 then
         (st, true)
       else
         let tu := st.arena.lvlTag u
@@ -438,7 +447,9 @@ def lvlLeqCore : Nat → WmState → LevelId → Nat → LevelId → Nat → WmS
             else (st, false)
           else (st, false)
         if ok then
-          ({ stRes with lvlLeqC := stRes.lvlLeqC.insertSession key acceptVerdict32 stRes.curEpoch }, true)
+          if canCache then
+            ({ stRes with lvlLeqC := stRes.lvlLeqC.insertSession key acceptVerdict32 stRes.curEpoch }, true)
+          else (stRes, true)
         else (stRes, false)
 termination_by structural fuel => fuel
 
@@ -543,7 +554,8 @@ def exprInstLevels (wm : WmArea) (lvlBase lvlLen epoch : UInt32) :
           if isSentinel32 b' then (ar2, b')
           else
             let pw' := pwCodeSubstFromBuf ar2 wm lvlBase lvlLen (a.exprPwCode e)
-            ar2.mkLam ty' b' pw' epoch
+            if !pwCodeValid pw' then (ar2, fallbackSentinel32)
+            else ar2.mkLam ty' b' pw' epoch
       else if t == etagForallE then
         let (ar1, ty') := exprInstLevels wm lvlBase lvlLen epoch fuel a a0
         if isSentinel32 ty' then (ar1, ty')
@@ -552,7 +564,8 @@ def exprInstLevels (wm : WmArea) (lvlBase lvlLen epoch : UInt32) :
           if isSentinel32 b' then (ar2, b')
           else
             let pw' := pwCodeSubstFromBuf ar2 wm lvlBase lvlLen (a.exprPwCode e)
-            ar2.mkForallE ty' b' pw' epoch
+            if !pwCodeValid pw' then (ar2, fallbackSentinel32)
+            else ar2.mkForallE ty' b' pw' epoch
       else if t == etagLetE then
         let v0 := a.extra0At a1
         let b0 := a.extra1At a1
@@ -763,7 +776,7 @@ inductive WmStepRes where
   | needIotaCert (recTy ctorTy : ExprId)
                  (recArgBase majorIdx rulePrefix : UInt32)
                  (majorArgBase ctorParams nfields : UInt32)
-                 (rhsApp : ExprId) (needParamsEq needIdxEq : Bool)
+                 (majPrep rhsApp : ExprId) (needParamsEq needIdxEq : Bool)
                  (outerArgBase outerProjBase : UInt32)
   | fallback
   deriving Inhabited
@@ -934,15 +947,46 @@ def applyStackSliceLoop (wm : WmArea) (topIdx : UInt32) (epoch : UInt32) :
     if isSentinel32 acc1 then (a1, acc1)
     else applyStackSliceLoop wm topIdx epoch rem (k + 1) a1 acc1
 
-/-- **`wmProj` (`Red.projArg` + `Red.proj`):**
-Attempts structural projection `proj_{structCid, fieldIdx} subWhnf`.
-Returns:
-* `.done fieldVal` if `FireSem` holds and all constructor binder slots are `.never` (`Certs.skip`),
-* `.needProjCert ...` if `FireSem` holds and a non-`.never` slot requires `Fast.lean` certification,
-* `.done nullHandle` (sentinel meaning stuck — caller rebuilds `.proj structCid fieldIdx subWhnf`),
-* `.fallback` on capacity/fuel error. -/
-def wmProj (st : WmState) (structCid fieldIdx subWhnf outerArgBase outerProjBase : UInt32) :
+/-- Post-`noteReadLim` core of `wmProj` (fuel-parametric proof hook; zero runtime overhead). -/
+@[inline] def wmProjAfterNote (fLvl fInst : Nat) (st1 : WmState) (cs : ConstSoA) (pt : ProjTableSoA)
+    (ti : Nat) (fieldIdx ctorCid numParams numLvls ctorArgBase cHead cArity outerArgBase outerProjBase : UInt32) :
     WmState × WmStepRes :=
+  -- Check `FireSem`: if `structSort` is `Prop`, guard level at `us` must be `AlwaysZero`!
+  let structSort := (pt.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let lvlBase := st1.wm.lvlSp
+  let (wm2, okLvls) := pushConstLvlsLoop st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm
+  if !okLvls then ({ st1 with wm := (wm2.setLvlSp lvlBase).setArgSp ctorArgBase }, .fallback)
+  else
+    let (a1, fireOk) :=
+      if !st1.arena.lvlIsAlwaysZero structSort then (st1.arena, true)
+      else
+        let gIdx := ((pt.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
+        let guardLvl := (pt.guards.getD gIdx (0 : UInt32)) ||| (0 : UInt32)
+        let (aG, instG) := lvlInstFromBufGo wm2 lvlBase numLvls st1.curEpoch fLvl st1.arena guardLvl
+        if isSentinel32 instG then (aG, false)
+        else (aG, aG.lvlIsAlwaysZero instG)
+    if !fireOk then
+      ({ st1 with arena := a1, wm := (wm2.setLvlSp lvlBase).setArgSp ctorArgBase }, .done nullHandle)
+    else
+      let (a2, ctorTyInst) := exprInstLevels wm2 lvlBase numLvls st1.curEpoch fInst a1 (cs.typeIdAt ctorCid)
+      let wm3 := wm2.setLvlSp lvlBase
+      if isSentinel32 ctorTyInst then
+        ({ st1 with arena := a2, wm := wm3.setArgSp ctorArgBase }, .fallback)
+      else
+        -- Extract `args[numParams + fieldIdx]` (top of ctorArg stack = arg 0!)
+        let fieldPos := numParams + fieldIdx
+        let fieldVal := wm3.argAt (wm3.argSp - (1 : UInt32) - fieldPos)
+        if telescopeSlotsAllNever a2 cArity.toNat ctorTyInst then
+          -- Fast path: `Certs.skip` discharges every slot with ZERO inference!
+          ({ st1 with arena := a2, wm := wm3.setArgSp ctorArgBase }, .done fieldVal)
+        else
+          -- Certified path: keep `ctorArgs` on stack for `Fast.lean`'s `checkCertsKhm`!
+          ({ st1 with arena := a2, wm := wm3 },
+           .needProjCert ctorTyInst ctorArgBase cArity fieldVal outerArgBase outerProjBase)
+
+/-- Fuel-parametric core of `wmProj` (`Red.projArg` + `Red.proj`). -/
+def wmProjCore (fUnw fLvl fInst : Nat) (st : WmState)
+    (structCid fieldIdx subWhnf outerArgBase outerProjBase : UInt32) : WmState × WmStepRes :=
   let cs := st.arena.env.consts
   if !cs.isVisibleAt structCid st.taskLimit then (st, .done nullHandle)
   else
@@ -959,7 +1003,7 @@ def wmProj (st : WmState) (structCid fieldIdx subWhnf outerArgBase outerProjBase
         let numParams := (pt.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)
         let numLvls := (pt.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)
         let ctorArgBase := st.wm.argSp
-        let (wm1, cHead, okUnw) := unwindAppToStackLoop st.arena 1024 st.wm subWhnf
+        let (wm1, cHead, okUnw) := unwindAppToStackLoop st.arena fUnw st.wm subWhnf
         if !okUnw then ({ st with wm := wm1.setArgSp ctorArgBase }, .fallback)
         else
           let cArity := wm1.argSp - ctorArgBase
@@ -972,39 +1016,155 @@ def wmProj (st : WmState) (structCid fieldIdx subWhnf outerArgBase outerProjBase
           else
             let st1 := ({ st with wm := wm1 }).noteReadLim
               (u32Max (cs.declLimitAt structCid + (1 : UInt32)) (cs.declLimitAt ctorCid + (1 : UInt32)))
-            -- Check `FireSem`: if `structSort` is `Prop`, guard level at `us` must be `AlwaysZero`!
-            let structSort := (pt.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)
-            let lvlBase := st1.wm.lvlSp
-            let (wm2, okLvls) := pushConstLvlsLoop st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm
-            if !okLvls then ({ st1 with wm := (wm2.setLvlSp lvlBase).setArgSp ctorArgBase }, .fallback)
+            wmProjAfterNote fLvl fInst st1 cs pt ti fieldIdx ctorCid numParams numLvls
+              ctorArgBase cHead cArity outerArgBase outerProjBase
+
+/-- **`wmProj` (`Red.projArg` + `Red.proj`):**
+Attempts structural projection `proj_{structCid, fieldIdx} subWhnf`.
+Returns:
+* `.done fieldVal` if `FireSem` holds and all constructor binder slots are `.never` (`Certs.skip`),
+* `.needProjCert ...` if `FireSem` holds and a non-`.never` slot requires `Fast.lean` certification,
+* `.done nullHandle` (sentinel meaning stuck — caller rebuilds `.proj structCid fieldIdx subWhnf`),
+* `.fallback` on capacity/fuel error. -/
+@[inline] def wmProj (st : WmState) (structCid fieldIdx subWhnf outerArgBase outerProjBase : UInt32) :
+    WmState × WmStepRes :=
+  wmProjCore 1024 64 512 st structCid fieldIdx subWhnf outerArgBase outerProjBase
+
+/-- Check pointwise semantic equivalence of constructor levels `cHead[0..ctorNumLvls)`
+against recursor levels `recHead[lvlOff..lvlOff + ctorNumLvls)` (`wmIota` helper). -/
+def wmIotaCheckLvls (cHead recHead : ExprId) (ctorNumLvls lvlOff : Nat) :
+    Nat → Nat → WmState → WmState × Bool
+  | 0, _, s => (s, true)
+  | rem + 1, i, s =>
+    if Nat.ble ctorNumLvls i then (s, true)
+    else
+      let uC := s.arena.exprConstLvlAt cHead i
+      let uR := s.arena.exprConstLvlAt recHead (lvlOff + i)
+      let (s1, ok) := lvlIsEquiv s uC uR 64
+      if !ok then (s1, false) else wmIotaCheckLvls cHead recHead ctorNumLvls lvlOff rem (i + 1) s1
+
+/-- Post-`ctorTy` continuation of `wmIota` (zero-overhead proof hook). -/
+@[inline] def wmIotaAfterCtorTy (st4 : WmState) (a3 : ConIxArena) (wm5 : WmArea)
+    (rhsInst recTyInst ctorTyInst majPrep majorIdx rulePrefix needArgs
+     recTop majArgBase majArity ctorParams nfields rFlags outerArgBase outerProjBase : UInt32) :
+    WmState × WmStepRes :=
+  let (a4, rhsWithPrefix) :=
+    applyStackSliceLoop wm5 recTop st4.curEpoch rulePrefix.toNat 0 a3 rhsInst
+  if isSentinel32 rhsWithPrefix then
+    ({ st4 with arena := a4, wm := wm5.setArgSp majArgBase }, .fallback)
+  else
+    let (a5, rhsApp) :=
+      applyStackSliceLoop wm5 (wm5.argSp - (1 : UInt32) - ctorParams) st4.curEpoch nfields.toNat 0 a4 rhsWithPrefix
+    if isSentinel32 rhsApp then
+      ({ st4 with arena := a5, wm := wm5.setArgSp majArgBase }, .fallback)
+    else
+      let needParamsEq := (rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)
+      let needIdxEq := majorIdx != rulePrefix
+      let allSkip :=
+        !needParamsEq && !needIdxEq &&
+        telescopeSlotsAllNever a5 needArgs.toNat recTyInst &&
+        telescopeSlotsAllNever a5 majArity.toNat ctorTyInst
+      if allSkip then
+        let wmDone := wm5.setArgSp (majArgBase - needArgs)
+        ({ st4 with arena := a5, wm := wmDone }, .done rhsApp)
+      else
+        ({ st4 with arena := a5, wm := wm5 },
+         .needIotaCert recTyInst ctorTyInst
+           (majArgBase - needArgs) majorIdx rulePrefix
+           majArgBase ctorParams nfields
+           majPrep rhsApp needParamsEq needIdxEq
+           outerArgBase outerProjBase)
+
+/-- Post-`recTy` continuation of `wmIota` (zero-overhead proof hook). -/
+@[inline] def wmIotaAfterRec (fInst : Nat) (st4 : WmState) (cs : ConstSoA) (a2 : ConIxArena) (wm3 : WmArea)
+    (cHead rhsInst recTyInst majPrep ctorCid majorIdx rulePrefix needArgs ctorNumLvls
+     recTop majArgBase majArity ctorParams nfields rFlags lvlBase outerArgBase outerProjBase : UInt32) :
+    WmState × WmStepRes :=
+  let (wm4, okCL) := pushConstLvlsLoop a2 cHead ctorNumLvls.toNat ctorNumLvls.toNat 0 wm3
+  if !okCL then ({ st4 with arena := a2, wm := (wm4.setLvlSp lvlBase).setArgSp majArgBase }, .fallback)
+  else
+    let (a3, ctorTyInst) :=
+      exprInstLevels wm4 lvlBase ctorNumLvls st4.curEpoch fInst a2 (cs.typeIdAt ctorCid)
+    if isSentinel32 ctorTyInst then
+      ({ st4 with arena := a3, wm := (wm4.setLvlSp lvlBase).setArgSp majArgBase }, .fallback)
+    else
+      wmIotaAfterCtorTy st4 a3 (wm4.setLvlSp lvlBase) rhsInst recTyInst ctorTyInst majPrep
+        majorIdx rulePrefix needArgs recTop majArgBase majArity ctorParams nfields rFlags
+        outerArgBase outerProjBase
+
+/-- Post-constructor-visibility continuation of `wmIota` (fuel-parametric proof hook; zero runtime overhead). -/
+@[inline] def wmIotaAfterCtor (fInst : Nat) (st3 : WmState) (cs : ConstSoA)
+    (recHead cHead majPrep recCid ctorCid majorIdx rulePrefix needArgs numLvls ctorNumLvls
+     recTop majArgBase majArity ctorParams nfields rFlags rhsRaw outerArgBase outerProjBase : UInt32)
+    (lvlOff : Nat) : WmState × WmStepRes :=
+  let (st4, lvlsOk) := wmIotaCheckLvls cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3
+  if !lvlsOk then
+    ({ st4 with wm := st4.wm.setArgSp majArgBase }, .done nullHandle)
+  else
+    let (wm2, okRL) := pushConstLvlsLoop st4.arena recHead numLvls.toNat numLvls.toNat 0 st4.wm
+    if !okRL then ({ st4 with wm := (wm2.setLvlSp st4.wm.lvlSp).setArgSp majArgBase }, .fallback)
+    else
+      let (a1, rhsInst) := exprInstLevels wm2 st4.wm.lvlSp numLvls st4.curEpoch fInst st4.arena rhsRaw
+      if isSentinel32 rhsInst then
+        ({ st4 with arena := a1, wm := (wm2.setLvlSp st4.wm.lvlSp).setArgSp majArgBase }, .fallback)
+      else
+        let (a2, recTyInst) := exprInstLevels wm2 st4.wm.lvlSp numLvls st4.curEpoch fInst a1 (cs.typeIdAt recCid)
+        if isSentinel32 recTyInst then
+          ({ st4 with arena := a2, wm := (wm2.setLvlSp st4.wm.lvlSp).setArgSp majArgBase }, .fallback)
+        else
+          wmIotaAfterRec fInst st4 cs a2 (wm2.setLvlSp st4.wm.lvlSp) cHead rhsInst recTyInst majPrep
+            ctorCid majorIdx rulePrefix needArgs ctorNumLvls recTop majArgBase majArity
+            ctorParams nfields rFlags st4.wm.lvlSp outerArgBase outerProjBase
+
+/-- Post-major-WHNF continuation of `wmIota` (non-recursive fuel-parametric proof hook). -/
+def wmIotaAfterMajor (fUnw fInst : Nat) (st1 : WmState) (cs : ConstSoA)
+    (recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase : UInt32) :
+    WmState × WmStepRes :=
+  let (st2, majPrep) := wmNatLitToCtor st1 majW
+  if isSentinel32 majPrep then (st2, .fallback)
+  else
+    let majArgBase := st2.wm.argSp
+    let (wm1, cHead, okUnw) := unwindAppToStackLoop st2.arena fUnw st2.wm majPrep
+    if !okUnw then ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
+    else
+      let majArity := wm1.argSp - majArgBase
+      let ht := st2.arena.exprTag cHead
+      if !isConstTag ht then
+        ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
+      else
+        let ctorCid := st2.arena.exprArg0 cHead
+        let rulesSlice := cs.aux1At recCid
+        let rStart := recRulesStart rulesSlice
+        let rCount := recRulesCount rulesSlice
+        let ruleIdx := findRecRuleLoop st2.arena.env.recRules ctorCid rCount rStart
+        if ruleIdx == notFound32 || !cs.isVisibleAt ctorCid st2.taskLimit then
+          ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
+        else
+          let rr := st2.arena.env.recRules
+          let ri := ruleIdx.toNat
+          let rFlags := (rr.flags.getD ri (0 : UInt32)) ||| (0 : UInt32)
+          let ctorParams := (rr.ctorParams.getD ri (0 : UInt32)) ||| (0 : UInt32)
+          let nfields := (rr.nfields.getD ri (0 : UInt32)) ||| (0 : UInt32)
+          let rhsRaw := (rr.rhs.getD ri nullHandle) ||| (0 : UInt32)
+          if (rFlags &&& rflagInert) != (0 : UInt32) || (rFlags &&& rflagPlain) == (0 : UInt32) then
+            ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
+          else if majArity != ctorParams + nfields then
+            ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
+          else
+            let ctorMeta := cs.meta0At ctorCid
+            let ctorNumLvls := cmetaNumLvls ctorMeta
+            if !Nat.beq (st2.arena.exprConstLvlCount cHead) ctorNumLvls.toNat ||
+                u32Lt numLvls ctorNumLvls then
+              ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
             else
-              let (a1, fireOk) :=
-                if !st1.arena.lvlIsAlwaysZero structSort then (st1.arena, true)
-                else
-                  let gIdx := ((pt.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
-                  let guardLvl := (pt.guards.getD gIdx (0 : UInt32)) ||| (0 : UInt32)
-                  let (aG, instG) := lvlInstFromBufGo wm2 lvlBase numLvls st1.curEpoch 64 st1.arena guardLvl
-                  if isSentinel32 instG then (aG, false)
-                  else (aG, aG.lvlIsAlwaysZero instG)
-              if !fireOk then
-                ({ st1 with arena := a1, wm := (wm2.setLvlSp lvlBase).setArgSp ctorArgBase }, .done nullHandle)
+              let lvlOff := numLvls.toNat - ctorNumLvls.toNat
+              if !Nat.ble lvlOff 1 then
+                ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
               else
-                let ctorRawTy := cs.typeIdAt ctorCid
-                let (a2, ctorTyInst) := exprInstLevels wm2 lvlBase numLvls st1.curEpoch 512 a1 ctorRawTy
-                let wm3 := wm2.setLvlSp lvlBase
-                if isSentinel32 ctorTyInst then
-                  ({ st1 with arena := a2, wm := wm3.setArgSp ctorArgBase }, .fallback)
-                else
-                  -- Extract `args[numParams + fieldIdx]` (top of ctorArg stack = arg 0!)
-                  let fieldPos := numParams + fieldIdx
-                  let fieldVal := wm3.argAt (wm3.argSp - (1 : UInt32) - fieldPos)
-                  if telescopeSlotsAllNever a2 cArity.toNat ctorTyInst then
-                    -- Fast path: `Certs.skip` discharges every slot with ZERO inference!
-                    ({ st1 with arena := a2, wm := wm3.setArgSp ctorArgBase }, .done fieldVal)
-                  else
-                    -- Certified path: keep `ctorArgs` on stack for `Fast.lean`'s `checkCertsKhm`!
-                    ({ st1 with arena := a2, wm := wm3 },
-                     .needProjCert ctorTyInst ctorArgBase cArity fieldVal outerArgBase outerProjBase)
+                let st3 := ({ st2 with wm := wm1 }).noteReadLim (cs.declLimitAt ctorCid + (1 : UInt32))
+                wmIotaAfterCtor fInst st3 cs recHead cHead majPrep recCid ctorCid majorIdx rulePrefix
+                  needArgs numLvls ctorNumLvls recTop majArgBase majArity ctorParams nfields rFlags rhsRaw
+                  outerArgBase outerProjBase lvlOff
 
 /-! ## Main Krivine Head Machine (`wmRunStep` + `wmIota` + `wmNatLit` + `wmRun`) -/
 
@@ -1022,26 +1182,28 @@ def wmNatLit (fuel : Nat) (st : WmState) (headExpr : ExprId) (nArgs : UInt32) :
     if st.arena.exprTag headExpr != etagConst0 then (st, notFound32)
     else
       let cid := st.arena.exprArg0 headExpr
+      let aSp0 := st.wm.argSp
+      let pSp0 := st.wm.projSp
       if cid == cidNatSucc && u32Le (1 : UInt32) nArgs && capsHasNat st.taskCaps then
-        let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
-        let (st1, r0) := wmRunLoop fuel' true false st arg0 st.wm.argSp st.wm.projSp
+        let arg0 := st.wm.argAt (aSp0 - (1 : UInt32))
+        let (st1, r0) := wmRunLoop fuel' true false st arg0 aSp0 pSp0
         match r0 with
         | .done w0 =>
           match wmRawNatLit? st1.arena w0 with
           | some n =>
             let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
             let (a1, res) := st2.arena.mkNatLit (n + 1) st2.curEpoch
-            let wmPop := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32))
-            ({ st2 with arena := a1, wm := wmPop }, res)
+            if isSentinel32 res then ({ st2 with arena := a1 }, fallbackSentinel32)
+            else ({ st2 with arena := a1, wm := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)) }, res)
           | none => (st1, notFound32)
-        | _ => (st1, notFound32)
+        | _ => ({ st1 with wm := (st1.wm.setArgSp aSp0).setProjSp pSp0 }, notFound32)
       else
         let opIdx := natOpIdxOfCid cid
         if opIdx == notFound32 || !capsHasNatOp st.taskCaps opIdx then (st, notFound32)
         else if !st.arena.env.consts.isVisibleAt cid st.taskLimit then (st, notFound32)
         else if cid == cidNatPred && u32Le (1 : UInt32) nArgs then
-          let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
-          let (st1, r0) := wmRunLoop fuel' true false st arg0 st.wm.argSp st.wm.projSp
+          let arg0 := st.wm.argAt (aSp0 - (1 : UInt32))
+          let (st1, r0) := wmRunLoop fuel' true false st arg0 aSp0 pSp0
           match r0 with
           | .done w0 =>
             match wmRawNatLit? st1.arena w0 with
@@ -1051,11 +1213,11 @@ def wmNatLit (fuel : Nat) (st : WmState) (headExpr : ExprId) (nArgs : UInt32) :
               if res == notFound32 || isSentinel32 res then (st3, res)
               else ({ st3 with wm := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)) }, res)
             | none => (st1, notFound32)
-          | _ => (st1, notFound32)
+          | _ => ({ st1 with wm := (st1.wm.setArgSp aSp0).setProjSp pSp0 }, notFound32)
         else if cid != cidNatPred && u32Le (2 : UInt32) nArgs then
-          let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
-          let arg1 := st.wm.argAt (st.wm.argSp - (2 : UInt32))
-          let (st1, r0) := wmRunLoop fuel' true false st arg0 st.wm.argSp st.wm.projSp
+          let arg0 := st.wm.argAt (aSp0 - (1 : UInt32))
+          let arg1 := st.wm.argAt (aSp0 - (2 : UInt32))
+          let (st1, r0) := wmRunLoop fuel' true false st arg0 aSp0 pSp0
           match r0 with
           | .done w0 =>
             match wmRawNatLit? st1.arena w0 with
@@ -1070,9 +1232,9 @@ def wmNatLit (fuel : Nat) (st : WmState) (headExpr : ExprId) (nArgs : UInt32) :
                   if res == notFound32 || isSentinel32 res then (st4, res)
                   else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
                 | none => (st2, notFound32)
-              | _ => (st2, notFound32)
+              | _ => ({ st2 with wm := (st2.wm.setArgSp aSp0).setProjSp pSp0 }, notFound32)
             | none => (st1, notFound32)
-          | _ => (st1, notFound32)
+          | _ => ({ st1 with wm := (st1.wm.setArgSp aSp0).setProjSp pSp0 }, notFound32)
         else (st, notFound32)
 termination_by structural fuel
 
@@ -1112,114 +1274,9 @@ def wmIota (fuel : Nat) (st : WmState) (recHead : ExprId) (nArgs outerArgBase ou
           let (st1, rMaj) := wmRunLoop fuel' true false st0 majorRaw st0.wm.argSp st0.wm.projSp
           match rMaj with
           | .done majW =>
-            let (st2, majPrep) := wmNatLitToCtor st1 majW
-            if isSentinel32 majPrep then (st2, .fallback)
-            else
-              let majArgBase := st2.wm.argSp
-              let (wm1, cHead, okUnw) := unwindAppToStackLoop st2.arena 1024 st2.wm majPrep
-              if !okUnw then ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
-              else
-                let majArity := wm1.argSp - majArgBase
-                let ht := st2.arena.exprTag cHead
-                if !isConstTag ht then
-                  ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
-                else
-                  let ctorCid := st2.arena.exprArg0 cHead
-                  let rulesSlice := cs.aux1At recCid
-                  let rStart := recRulesStart rulesSlice
-                  let rCount := recRulesCount rulesSlice
-                  let ruleIdx := findRecRuleLoop st2.arena.env.recRules ctorCid rCount rStart
-                  if ruleIdx == notFound32 || !cs.isVisibleAt ctorCid st2.taskLimit then
-                    ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
-                  else
-                    let rr := st2.arena.env.recRules
-                    let ri := ruleIdx.toNat
-                    let rFlags := (rr.flags.getD ri (0 : UInt32)) ||| (0 : UInt32)
-                    let ctorParams := (rr.ctorParams.getD ri (0 : UInt32)) ||| (0 : UInt32)
-                    let nfields := (rr.nfields.getD ri (0 : UInt32)) ||| (0 : UInt32)
-                    let rhsRaw := (rr.rhs.getD ri nullHandle) ||| (0 : UInt32)
-                    if (rFlags &&& rflagInert) != (0 : UInt32) || (rFlags &&& rflagPlain) == (0 : UInt32) then
-                      ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
-                    else if majArity != ctorParams + nfields then
-                      ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
-                    else
-                      let ctorMeta := cs.meta0At ctorCid
-                      let ctorNumLvls := cmetaNumLvls ctorMeta
-                      if !Nat.beq (st2.arena.exprConstLvlCount cHead) ctorNumLvls.toNat ||
-                          u32Lt numLvls ctorNumLvls then
-                        ({ st2 with wm := wm1.setArgSp majArgBase }, .done nullHandle)
-                      else
-                        let lvlOff := numLvls.toNat - ctorNumLvls.toNat
-                        if !Nat.ble lvlOff 1 then
-                          ({ st2 with wm := wm1.setArgSp majArgBase }, .fallback)
-                        else
-                        let st3 := ({ st2 with wm := wm1 }).noteReadLim (cs.declLimitAt ctorCid + (1 : UInt32))
-                        let rec checkLvls : Nat → Nat → WmState → WmState × Bool
-                          | 0, _, s => (s, true)
-                          | rem + 1, i, s =>
-                            if Nat.ble ctorNumLvls.toNat i then (s, true)
-                            else
-                              let uC := s.arena.exprConstLvlAt cHead i
-                              let uR := s.arena.exprConstLvlAt recHead (lvlOff + i)
-                              let (s1, ok) := lvlIsEquiv s uC uR 64
-                              if !ok then (s1, false) else checkLvls rem (i + 1) s1
-                        let (st4, lvlsOk) := checkLvls ctorNumLvls.toNat 0 st3
-                        if !lvlsOk then
-                          ({ st4 with wm := st4.wm.setArgSp majArgBase }, .done nullHandle)
-                        else
-                          -- Instantiate `rhs` and `recTy` at recursor levels `us`
-                          let lvlBase := st4.wm.lvlSp
-                          let (wm2, okRL) := pushConstLvlsLoop st4.arena recHead numLvls.toNat numLvls.toNat 0 st4.wm
-                          if !okRL then ({ st4 with wm := (wm2.setLvlSp lvlBase).setArgSp majArgBase }, .fallback)
-                          else
-                            let (a1, rhsInst) := exprInstLevels wm2 lvlBase numLvls st4.curEpoch 512 st4.arena rhsRaw
-                            let (a2, recTyInst) :=
-                              if isSentinel32 rhsInst then (a1, fallbackSentinel32)
-                              else exprInstLevels wm2 lvlBase numLvls st4.curEpoch 512 a1 (cs.typeIdAt recCid)
-                            let wm3 := wm2.setLvlSp lvlBase
-                            if isSentinel32 rhsInst || isSentinel32 recTyInst then
-                              ({ st4 with arena := a2, wm := wm3.setArgSp majArgBase }, .fallback)
-                            else
-                              -- Instantiate `ctorTy` at constructor levels `usj`
-                              let (wm4, okCL) := pushConstLvlsLoop a2 cHead ctorNumLvls.toNat ctorNumLvls.toNat 0 wm3
-                              if !okCL then ({ st4 with arena := a2, wm := (wm4.setLvlSp lvlBase).setArgSp majArgBase }, .fallback)
-                              else
-                                let (a3, ctorTyInst) :=
-                                  exprInstLevels wm4 lvlBase ctorNumLvls st4.curEpoch 512 a2 (cs.typeIdAt ctorCid)
-                                let wm5 := wm4.setLvlSp lvlBase
-                                if isSentinel32 ctorTyInst then
-                                  ({ st4 with arena := a3, wm := wm5.setArgSp majArgBase }, .fallback)
-                                else
-                                  -- Build `rhsApp = mkAppN rhsInst (recArgs[0..rulePrefix-1] ++ majorArgs[ctorParams..])`
-                                  let (a4, rhsWithPrefix) :=
-                                    applyStackSliceLoop wm5 recTop st4.curEpoch rulePrefix.toNat 0 a3 rhsInst
-                                  if isSentinel32 rhsWithPrefix then
-                                    ({ st4 with arena := a4, wm := wm5.setArgSp majArgBase }, .fallback)
-                                  else
-                                    let majFieldsTop := wm5.argSp - (1 : UInt32) - ctorParams
-                                    let (a5, rhsApp) :=
-                                      applyStackSliceLoop wm5 majFieldsTop st4.curEpoch nfields.toNat 0 a4 rhsWithPrefix
-                                    if isSentinel32 rhsApp then
-                                      ({ st4 with arena := a5, wm := wm5.setArgSp majArgBase }, .fallback)
-                                    else
-                                      let needParamsEq := (rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)
-                                      let needIdxEq := majorIdx != rulePrefix
-                                      let allSkip :=
-                                        !needParamsEq && !needIdxEq &&
-                                        telescopeSlotsAllNever a5 needArgs.toNat recTyInst &&
-                                        telescopeSlotsAllNever a5 majArity.toNat ctorTyInst
-                                      if allSkip then
-                                        -- Consume `majorIdx + 1` recursor args (pop majorArgs first, then recursor args!)
-                                        let wmDone := wm5.setArgSp (majArgBase - needArgs)
-                                        ({ st4 with arena := a5, wm := wmDone }, .done rhsApp)
-                                      else
-                                        ({ st4 with arena := a5, wm := wm5 },
-                                         .needIotaCert recTyInst ctorTyInst
-                                           (majArgBase - needArgs) majorIdx rulePrefix
-                                           majArgBase ctorParams nfields
-                                           rhsApp needParamsEq needIdxEq
-                                           outerArgBase outerProjBase)
-          | _ => (st1, .fallback)
+            wmIotaAfterMajor 1024 512 st1 cs recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop
+              outerArgBase outerProjBase
+          | _ => ({ st1 with wm := (st1.wm.setArgSp st0.wm.argSp).setProjSp st0.wm.projSp }, .fallback)
 termination_by structural fuel
 
 /-- Unwind stuck head `cur`: rebuilds pending arguments in `[argBase .. wm.argSp)` onto
@@ -1284,11 +1341,14 @@ def wmRunLoop (fuel : Nat) (doDelta allowZeta : Bool) (st : WmState) (cur : Expr
         let ex := st.arena.exprArg1 cur
         let fieldIdx := st.arena.extra0At ex
         let sub := st.arena.extra1At ex
-        let fieldEncoded := (fieldIdx &&& (0x7FFFFFFF : UInt32)) |||
-          (if doDelta then (0x80000000 : UInt32) else (0 : UInt32))
-        let (wm1, ok) := st.wm.pushProj structCid fieldEncoded argBase
-        if !ok then ({ st with wm := (wm1.setArgSp argBase).setProjSp projBase }, .fallback)
-        else wmRunLoop fuel' true allowZeta { st with wm := wm1 } sub wm1.argSp projBase
+        if !u32Lt fieldIdx (0x80000000 : UInt32) then
+          ({ st with wm := (st.wm.setArgSp argBase).setProjSp projBase }, .fallback)
+        else
+          let fieldEncoded := fieldIdx |||
+            (if doDelta then (0x80000000 : UInt32) else (0 : UInt32))
+          let (wm1, ok) := st.wm.pushProj structCid fieldEncoded argBase
+          if !ok then ({ st with wm := (wm1.setArgSp argBase).setProjSp projBase }, .fallback)
+          else wmRunLoop fuel' true allowZeta { st with wm := wm1 } sub wm1.argSp projBase
       else if t == etagLetE then
         let (st1, rZ) := wmZeta st cur allowZeta 1024
         match rZ with
