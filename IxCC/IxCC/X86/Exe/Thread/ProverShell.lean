@@ -239,12 +239,38 @@ def segments (cfg : ProverShellConfig) : List (Nat × Nat) :=
   (ctrlBase, cfg.ctrlArea) :: cfg.sliceSegments cfg.layout.maxThreads ++
     (if 0 < cfg.arenaArea then [(proverSharedArenaBase, cfg.arenaArea)] else [])
 
-/-- Admissibility check for `ProverShellConfig`. -/
+/-- Minimum deterministic KAT seed length (`32` bytes = 256 bits) enforced fail-closed (`P1-2`). -/
+def minDeterministicSeedBytes : Nat := 32
+
+/-- Whether the first 32 bytes of `s` contain at least one non-zero byte (`P1-2`, kernel-reducible). -/
+def seedPrefixNonZero (s : ByteArray) : Bool :=
+  (s.data.toList.take minDeterministicSeedBytes).any (· != 0)
+
+/-- Admissibility check for `ProverShellConfig`.
+Enforces `P1-2`: any deterministic KAT seed must have `size ≥ 32` and a non-zero 32-byte prefix. -/
 def check (cfg : ProverShellConfig) : Bool :=
   cfg.layout.check &&
   decide (1 ≤ cfg.numPhases) &&
   decide (cfg.ctrlArea + guardGap + cfg.layout.maxThreads * cfg.layout.sliceStride ≤ maxDataBytes) &&
-  decide (cfg.arenaArea ≤ maxProverSharedArenaBytes)
+  decide (cfg.arenaArea ≤ maxProverSharedArenaBytes) &&
+  match cfg.deterministicSeed? with
+  | none => true
+  | some s => decide (minDeterministicSeedBytes ≤ s.size) && seedPrefixNonZero s
+
+/-- **`P1-2` Fail-Closed Deterministic Seed Theorem (`check_seed_fail_closed`):**
+Any `ProverShellConfig` carrying a deterministic seed shorter than 32 bytes or with an all-zero
+32-byte prefix fails `ProverShellConfig.check` (`= false`). -/
+theorem check_seed_fail_closed (cfg : ProverShellConfig) (s : ByteArray)
+    (hSeed : cfg.deterministicSeed? = some s)
+    (hBad : s.size < minDeterministicSeedBytes ∨ seedPrefixNonZero s = false) :
+    cfg.check = false := by
+  unfold check
+  rw [hSeed]
+  rcases hBad with hlt | hz
+  · have hdec : decide (minDeterministicSeedBytes ≤ s.size) = false :=
+      decide_eq_false (by omega)
+    simp [hdec]
+  · simp [hz]
 
 theorem default_check : ({} : ProverShellConfig).check = true := by decide
 
@@ -292,7 +318,7 @@ theorem proverSharedArena_disjoint (cfg : ProverShellConfig) (hcfg : cfg.check =
     (∀ a, (proverSharedArenaSegment cfg).contains a → ¬ (sharedInputBase ≤ a ∧ a < sharedInputEnd)) ∧
     (∀ shSize, sharedInputApart shSize (proverSharedArenaBase, cfg.arenaArea) = true) := by
   simp only [ProverShellConfig.check, Bool.and_eq_true, decide_eq_true_eq] at hcfg
-  obtain ⟨⟨⟨hL, _⟩, htot⟩, harena⟩ := hcfg
+  obtain ⟨⟨⟨⟨hL, _⟩, htot⟩, harena⟩, _⟩ := hcfg
   have hL' := hL
   simp only [ThreadLayout.check, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hL'
   have hLtot := hL'.2
@@ -466,7 +492,7 @@ non-overlapping RW `PT_LOAD` segments below `2^47` (`segmentsOk cfg.segments = t
 theorem proverSegmentsOk_of_check (cfg : ProverShellConfig) (hcfg : cfg.check = true) :
     segmentsOk cfg.segments = true := by
   simp only [ProverShellConfig.check, Bool.and_eq_true, decide_eq_true_eq] at hcfg
-  obtain ⟨⟨⟨hL, _⟩, htot⟩, harena⟩ := hcfg
+  obtain ⟨⟨⟨⟨hL, _⟩, htot⟩, harena⟩, _⟩ := hcfg
   simp only [ThreadLayout.check, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hL
   obtain ⟨⟨⟨⟨⟨hminT, _⟩, _⟩, hs⟩, hr⟩, _⟩ := hL
   have hd : ctrlBase = 268435456 := rfl
@@ -1867,9 +1893,17 @@ theorem proverShell_valid_rawOs :
                    data := fileBase }).valid = true := by
   decide +kernel
 
+/-- 32-byte non-zero KAT test fixture seed (`P1-2` compliant). -/
+def proverShellKatTestSeed : ByteArray :=
+  "ix-prover-shell-kat-test-seed-32".toUTF8
+
+theorem proverShellKatTestSeed_ok :
+    ({ ProverShellConfig.compact with deterministicSeed? := some proverShellKatTestSeed }).check = true := by
+  decide
+
 theorem proverShell_valid_rawKat :
     (proverShell { arity := 2, root := "cx_worker",
-                   config := { ProverShellConfig.compact with deterministicSeed? := some ⟨#[1, 2, 3, 4]⟩ },
+                   config := { ProverShellConfig.compact with deterministicSeed? := some proverShellKatTestSeed },
                    data := fileBase }).valid = true := by
   decide +kernel
 
@@ -2365,5 +2399,18 @@ def writeChecked (input : ProverInput) : Except Error (Certified input) :=
       .error .layout
   else
     .error (.arity input.arity)
+
+/-- **`P1-2` Fail-Closed `writeChecked` Seed Rejection Theorem (`writeChecked_seed_fail_closed`):**
+Any `ProverInput` whose `deterministicSeed?` is shorter than 32 bytes or has an all-zero
+32-byte prefix fails closed in `ProverShell.writeChecked` with `.error .layout` (for valid arity). -/
+theorem writeChecked_seed_fail_closed (input : ProverInput) (s : ByteArray)
+    (ha : 2 ≤ input.arity ∧ input.arity ≤ 5)
+    (hSeed : input.config.deterministicSeed? = some s)
+    (hBad : s.size < ProverShellConfig.minDeterministicSeedBytes ∨ ProverShellConfig.seedPrefixNonZero s = false) :
+    writeChecked input = .error .layout := by
+  have hchk : input.config.check = false :=
+    ProverShellConfig.check_seed_fail_closed input.config s hSeed hBad
+  unfold writeChecked
+  simp [ha, hchk]
 
 end IxCC.X86.Exe.Thread.ProverShell

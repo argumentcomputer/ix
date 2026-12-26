@@ -58,7 +58,7 @@ private def popMemDisp (g : GPR) (d : Nat) : MemAddr :=
   { base := some g, displacement := UInt32.ofNat d }
 
 /-- Branchless 8-lane Goldilocks `(a - b) mod p` with borrow-`ε` correction (canonical `< p` on canonical inputs). -/
-private def popAvxSubWithBorrow (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx512Instr :=
+def popAvxSubWithBorrow (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx512Instr :=
   [ .vpsubq out a b,
     .vpxorq t0 a zOnes,
     .vpandq t1 t0 b,
@@ -70,7 +70,7 @@ private def popAvxSubWithBorrow (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx51
     .vpsubq out out t1 ]
 
 /-- Branchless 8-lane Goldilocks `(a + b) + carry * ε`. -/
-private def popAvxAddWithCarry (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx512Instr :=
+def popAvxAddWithCarry (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx512Instr :=
   [ .vpaddq out a b,
     .vpandq t0 a b,
     .vporq  t1 a b,
@@ -82,7 +82,7 @@ private def popAvxAddWithCarry (out a b t0 t1 t2 zEps zOnes : Zmm) : List Avx512
     .vpaddq out out t0 ]
 
 /-- Branchless 8-lane Goldilocks canonicalize `x < p ? x : x - p`. -/
-private def popAvxCanon (out x t0 t1 t2 t3 zZero zP zOnes : Zmm) : List Avx512Instr :=
+def popAvxCanon (out x t0 t1 t2 t3 zZero zP zOnes : Zmm) : List Avx512Instr :=
   [ .vpsubq t0 x zP,
     .vpxorq t1 x zOnes,
     .vpandq t2 t1 zP,
@@ -97,7 +97,7 @@ private def popAvxCanon (out x t0 t1 t2 t3 zZero zP zOnes : Zmm) : List Avx512In
 
 /-- Exact 8-lane 64×64 → 128-bit product `(lo=zmm10, hi=zmm11)` of `zmm1 * zmm2` + Goldilocks
 reduction into canonical `zmm1 < p` (`zmm28=0, zmm29=eps, zmm30=p, zmm31=allOnes`). -/
-private def popAvxMulCore : List Avx512Instr :=
+def popAvxMulCore : List Avx512Instr :=
   [ .vpandq .zmm3 .zmm1 .zmm29,
     .vpsrlqImm .zmm4 .zmm1 32,
     .vpandq .zmm5 .zmm2 .zmm29,
@@ -535,16 +535,16 @@ def encodePopRodata (plan : PopulatePlan) (inp : FrozenTraceInput) : ByteArray :
       buf := pushPopU64LE buf (IxMP.Field.Goldilocks.canonicalize ⟨v⟩).val
     let pad := inColStride - (buf.size - colStart)
     if pad > 0 then buf := buf ++ ByteArray.mk (Array.replicate pad 0)
-  -- 2. Row multiplicities (`inColStride` bytes, 64B aligned!)
+  -- 2. Row multiplicities (`inColStride` bytes, 64B aligned, canonicalized `< p`, P1-3!)
   buf := padZero64 buf
   let rowMultOff := buf.size
   let mStart := buf.size
   for r in [:numRows] do
     let m := inp.rowMults[r]?.getD 1
-    buf := pushPopU64LE buf m
+    buf := pushPopU64LE buf (IxMP.Field.Goldilocks.canonicalize ⟨m⟩).val
   let mPad := inColStride - (buf.size - mStart)
   if mPad > 0 then buf := buf ++ ByteArray.mk (Array.replicate mPad 0)
-  -- 3. Frozen Pass-1 QueryMap directory & rows
+  -- 3. Frozen Pass-1 QueryMap directory & rows (all field words canonicalized `< p`, P1-3!)
   buf := padZero8 buf
   let qDirOff := buf.size
   let mut qData := ByteArray.empty
@@ -555,10 +555,10 @@ def encodePopRodata (plan : PopulatePlan) (inp : FrozenTraceInput) : ByteArray :
     buf := pushPopU64LE buf (UInt64.ofNat qt.rows.size)
     buf := pushPopU64LE buf (UInt64.ofNat (qDataBase + qData.size))
     for (kArr, oArr) in qt.rows do
-      for w in kArr do qData := pushPopU64LE qData w
-      for w in oArr do qData := pushPopU64LE qData w
+      for w in kArr do qData := pushPopU64LE qData (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
+      for w in oArr do qData := pushPopU64LE qData (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
   buf := buf ++ qData
-  -- 4. Frozen Pass-1 interned ROM directory & rows
+  -- 4. Frozen Pass-1 interned ROM directory & rows (all field words canonicalized `< p`, P1-3!)
   buf := padZero8 buf
   let romDirOff := buf.size
   let mut romData := ByteArray.empty
@@ -569,21 +569,21 @@ def encodePopRodata (plan : PopulatePlan) (inp : FrozenTraceInput) : ByteArray :
     buf := pushPopU64LE buf (UInt64.ofNat (romDataBase + romData.size))
     buf := pushPopU64LE buf 0
     for row in rb.rows do
-      for w in row do romData := pushPopU64LE romData w
+      for w in row do romData := pushPopU64LE romData (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
   buf := buf ++ romData
-  -- 5. Frozen IOBuffer channel directory & words
+  -- 5. Frozen IOBuffer channel directory & words (all field words canonicalized `< p`, P1-3!)
   buf := padZero8 buf
   let ioDirOff := buf.size
   let mut ioData := ByteArray.empty
   let ioDataBase := ioDirOff + inp.ioChannels.size * 32
   for ch in inp.ioChannels do
-    buf := pushPopU64LE buf ch.channelId
+    buf := pushPopU64LE buf (IxMP.Field.Goldilocks.canonicalize ⟨ch.channelId⟩).val
     buf := pushPopU64LE buf (UInt64.ofNat ch.words.size)
     buf := pushPopU64LE buf (UInt64.ofNat (ioDataBase + ioData.size))
     buf := pushPopU64LE buf 0
-    for w in ch.words do ioData := pushPopU64LE ioData w
+    for w in ch.words do ioData := pushPopU64LE ioData (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
   buf := buf ++ ioData
-  -- 6. Frozen static hints
+  -- 6. Frozen static hints (all field words canonicalized `< p`, P1-3!)
   buf := padZero8 buf
   let hintsOff := buf.size
   buf := pushPopU64LE buf (UInt64.ofNat inp.staticHints.size)
@@ -591,8 +591,8 @@ def encodePopRodata (plan : PopulatePlan) (inp : FrozenTraceInput) : ByteArray :
     buf := pushPopU64LE buf (hashChannelName h.channel)
     buf := pushPopU64LE buf (UInt64.ofNat h.key.size)
     buf := pushPopU64LE buf (UInt64.ofNat h.output.size)
-    for w in h.key do buf := pushPopU64LE buf w
-    for w in h.output do buf := pushPopU64LE buf w
+    for w in h.key do buf := pushPopU64LE buf (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
+    for w in h.output do buf := pushPopU64LE buf (IxMP.Field.Goldilocks.canonicalize ⟨w⟩).val
   -- 7. Goldilocks AVX-512 constants `[eps, p, allOnes, 1]` (64B aligned)
   buf := padZero64 buf
   let glConstsOff := buf.size
@@ -1586,10 +1586,14 @@ def buildPopRunTileFunc (plan : PopulatePlan) : Func :=
     let rowMultBase ← fbAssign (.bin .add .w64 (.v ro) (.v rowMultOff))
     let rowBaseBytes ← fbAssign (.bin .shl .w64 (.v 0) (.imm 3))
     -- Compute source tile offset inside `.rodata`: `srcRowBase = rowBase % roNumRows`
-    -- (when `roNumRows > 0`, guaranteed aligned if `roNumRows` is a multiple of 256 or exact!)
+    -- P0-3 defense-in-depth: clamp `.rodata` copy length to `min tileCnt (roNumRows - srcRowBase)`
+    -- so zero OOB `.rodata` reads can ever occur even on partial/unaligned inputs!
     let safeRoRows ← fbAssign (.select .eq .w64 (.v roNumRows) (.imm 0) (.imm 1) (.v roNumRows))
     let srcRowBase ← fbAssign (.bin .urem .w64 (.v 0) (.v safeRoRows))
     let srcRowBytes ← fbAssign (.bin .shl .w64 (.v srcRowBase) (.imm 3))
+    let roRem ← fbAssign (.bin .sub .w64 (.v roNumRows) (.v srcRowBase))
+    let roCopyRaw ← fbAssign (.select .ugt .w64 (.v 1) (.v roRem) (.v roRem) (.v 1))
+    let roCopyCnt ← fbAssign (.select .eq .w64 (.v roNumRows) (.imm 0) (.imm 0) (.v roCopyRaw))
     -- 1. Initialize input columns `plan.inputCols` from `.rodata` SoA buffers via AVX-512 `vecCopy`!
     let mut errJumpLabels : Array Label := #[]
     for k in [:plan.inputCols.size] do
@@ -1598,7 +1602,7 @@ def buildPopRunTileFunc (plan : PopulatePlan) : Func :=
       let kOff ← fbAssign (.bin .mul .w64 (.v roInStride) (.imm (UInt64.ofNat k)))
       let srcColBase ← fbAssign (.bin .add .w64 (.v rowInBase) (.v kOff))
       let srcP ← fbAssign (.bin .add .w64 (.v srcColBase) (.v srcRowBytes))
-      let _ ← fbCall1 PopIds.vecCopy [.v dstP, .v srcP, .v 1]
+      let _ ← fbCall1 PopIds.vecCopy [.v dstP, .v srcP, .v roCopyCnt]
       -- If k == 0 and (modeFlags & 8) != 0 and rowBase > 0: add deterministic tile salt via AVX-512!
       if k == 0 then
         let saltBit ← fbAssign (.bin .and .w64 (.v modeFlags) (.imm (UInt64.ofNat PopMode.saltRows)))
@@ -1671,7 +1675,7 @@ def buildPopRunTileFunc (plan : PopulatePlan) : Func :=
             | .writeMult dstCol =>
                 let dP ← emitTileBufPtr matrixBase colStride rowBaseBytes tmpsBase (.col dstCol)
                 let srcP ← fbAssign (.bin .add .w64 (.v rowMultBase) (.v srcRowBytes))
-                let _ ← fbCall1 PopIds.vecCopy [.v dP, .v srcP, .v 1]
+                let _ ← fbCall1 PopIds.vecCopy [.v dP, .v srcP, .v roCopyCnt]
       | .scalarOp op =>
           -- Per-row loop across `localR = 0 .. count - 1`
           let bS ← fbClose (.jump { target := 0 })
@@ -1782,11 +1786,51 @@ def buildPopRunTileFunc (plan : PopulatePlan) : Func :=
       | _ => pure ()
   Func.splitCriticalEdges (pruneUnreachableLirBlocks raw)
 
-/-! ## 8. Multi-Threaded `ProverShell` Entry Wrapper (`pop_entry`, `FunId 1`) -/
+/-! ## 8. Multi-Threaded `ProverShell` Entry Wrapper (`pop_entry`, `FunId 1`) & Capacity Guards -/
+
+/-- Upper bound on `numRows` preventing 64-bit wraparound in `<< 3` and `colStride * numCols` (`P0-3`). -/
+def popMaxSafeRows : Nat := 1 <<< 30
+
+/-- Upper bound on `plan.numCols` ensuring `numCols * colStride < 2^54 << 2^64` (`P0-3`). -/
+def popMaxCols : Nat := 1 <<< 20
+
+/-- Fixed `PopThreadCtx.keyBuf` capacity (`+0x100..+0x4FF` = `128` u64 words, `P1-3`). -/
+def popMaxKeyWords : Nat := 128
+
+/-- Fixed `PopThreadCtx.outBuf` capacity (`+0x500..+0x7FF` = `96` u64 words, `P1-3`). -/
+def popMaxOutWords : Nat := 96
+
+/-- Fail-closed `P1-3` & `P0-3` capacity validation of `PopulatePlan` against `PopThreadCtx`
+scratch capacities (`keyWords ≤ 128`, `outWords ≤ 96`, `0x4000 + maxNumTmps * 2048 ≤ regionBytes`)
+and column count limits (`numCols ≤ popMaxCols`). -/
+def validatePopulateCapacity (plan : PopulatePlan) (regionBytes : Nat := 2 * 1024 * 1024)
+    (sharedArenaBytes : Nat := 32 * 1024 * 1024) : Except String Unit := do
+  unless plan.numCols ≤ popMaxCols do
+    throw s!"PopulatePlan `{plan.name}` exceeds max columns ({plan.numCols} > {popMaxCols})"
+  let maxKey := plan.maxKeyWords
+  unless maxKey ≤ popMaxKeyWords do
+    throw s!"PopulatePlan `{plan.name}` exceeds keyBuf capacity ({maxKey} > {popMaxKeyWords} words)"
+  let maxOut := plan.maxOutWords
+  unless maxOut ≤ popMaxOutWords do
+    throw s!"PopulatePlan `{plan.name}` exceeds outBuf capacity ({maxOut} > {popMaxOutWords} words)"
+  let maxTmps := plan.maxNumTmps
+  let neededRegion := PopCtxOff.tmpsStartOff.toNat + maxTmps * 2048
+  unless neededRegion ≤ regionBytes do
+    throw s!"PopulatePlan `{plan.name}` exceeds worker regionBytes ({neededRegion} = 0x4000 + {maxTmps} * 2048 > {regionBytes})"
+  unless 0x1000 ≤ sharedArenaBytes do
+    throw s!"PopulatePlan `{plan.name}` sharedArenaBytes too small ({sharedArenaBytes} < 0x1000)"
+  pure ()
 
 /-- `FunId 1`: `pop_entry(nThreads, tid, numRowsOverride, modeFlags, sliceRows) -> 1`
 (`.sysvExport "pop_entry"`).
 Executes across ALL `nThreads ∈ [1..32]` workers simultaneously:
+0. **Fail-Closed `P0-3` Pre-Phase-1 Bounds Guard** (embedded immediate `sharedArenaBytes`):
+   Every worker independently traps (`.trap`) BEFORE writing to `proverSharedArenaBase` or entering
+   Barrier 0 unless:
+   - `numRows > 0` and `roNumRows > 0`;
+   - `numRows ≤ popMaxSafeRows` (preventing 64-bit wraparound in `<< 3` & `colStride * numCols`);
+   - if `numRows > roNumRows`, `roNumRows % 256 == 0`;
+   - `0x1000 + numCols * colStride + numChunks * 64 + (if dumpSlice then 144 + numCols * effSlice * 8 else 0) ≤ sharedArenaBytes`!
 1. **Phase 1 (Parallel 256-Row Stripe Population)**:
    - `totalTiles = (numRows + 255) / 256`;
    - Worker `tid` owns strictly disjoint tiles `[tileStart, tileEnd)` (`0` false sharing!);
@@ -1802,16 +1846,58 @@ Executes across ALL `nThreads ∈ [1..32]` workers simultaneously:
    - Writes `AIURPOP1` header (magic, status, numRows, numCols, nThreads, modeFlags, sliceRows,
      batchInvRows, 64-byte `B2M16` digest, avx512Calls) + optional raw SoA slice (`modeFlags & 4`),
      publishes `(ptr, len)` to `[ctrlBase + proverOutPtrOff/LenOff]`, and returns `1`! -/
-def buildPopEntryFunc (plan : PopulatePlan) : Func :=
+def buildPopEntryFunc (plan : PopulatePlan) (sharedArenaBytes : Nat := 32 * 1024 * 1024) : Func :=
   let numCols := plan.numCols
   let raw := buildFunc "pop_entry" [0, 1, 2, 3, 4] 1 (.sysvExport "pop_entry") do
     let ro ← fbAssign (.arg (.imm rodataBaseU64))
     let roRows ← fbLoadMem ro 0x08
     let numRows ← fbAssign (.select .ne .w64 (.v 2) (.imm 0) (.v 2) (.v roRows))
+    -- P0-3 Fail-closed bounds checks BEFORE touching sharedArena or entering any barrier!
+    let mut trapJumps : Array Label := #[]
+    let bTrapZeroRows ← fbClose (.br .eq .w64 (.v numRows) (.imm 0) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bTrapZeroRows
+    fbBegin
+    let bTrapZeroRo ← fbClose (.br .eq .w64 (.v roRows) (.imm 0) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bTrapZeroRo
+    fbBegin
+    let bTrapMaxRows ← fbClose (.br .ugt .w64 (.v numRows) (.imm (UInt64.ofNat popMaxSafeRows)) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bTrapMaxRows
+    fbBegin
+    -- If numRows > roRows, require roRows % 256 == 0 (no partial wraparound read across `.rodata`!)
+    let bNeedMod256 ← fbClose (.br .ule .w64 (.v numRows) (.v roRows) { target := 0 } { target := 0 })
+    fbBegin
+    let roMod256 ← fbAssign (.bin .and .w64 (.v roRows) (.imm 255))
+    let bTrapRoMod ← fbClose (.br .ne .w64 (.v roMod256) (.imm 0) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bTrapRoMod
+    let bAfterRoCheck := (← get).blocks.size
+    fbBegin
+    -- Safe arithmetic (1 <= numRows <= 2^30, numCols <= 2^20 => all products < 2^55 << 2^64, zero overflow!)
     -- colStride = ((numRows * 8 + 63) / 64) * 64
     let rawBytes ← fbAssign (.bin .shl .w64 (.v numRows) (.imm 3))
     let rawPlus63 ← fbAssign (.bin .add .w64 (.v rawBytes) (.imm 63))
     let colStride ← fbAssign (.bin .and .w64 (.v rawPlus63) (.imm 0xFFFFFFFFFFFFFFC0))
+    let matrixBytes ← fbAssign (.bin .mul .w64 (.v colStride) (.imm (UInt64.ofNat numCols)))
+    -- numChunks = max(1, (matrixBytes + 16383) / 16384), dBytes = numChunks * 64
+    let mbP ← fbAssign (.bin .add .w64 (.v matrixBytes) (.imm 16383))
+    let ncRaw ← fbAssign (.bin .shr .w64 (.v mbP) (.imm 14))
+    let numChunks ← fbAssign (.select .eq .w64 (.v ncRaw) (.imm 0) (.imm 1) (.v ncRaw))
+    let dBytes ← fbAssign (.bin .shl .w64 (.v numChunks) (.imm 6))
+    -- Optional slice output footprint when (modeFlags & PopMode.dumpSlice) != 0
+    let wantDump ← fbAssign (.bin .and .w64 (.v 3) (.imm (UInt64.ofNat PopMode.dumpSlice)))
+    let clampedSlice ← fbAssign (.select .eq .w64 (.v 4) (.imm 0) (.v numRows) (.v 4))
+    let effSlice0 ← fbAssign (.select .ugt .w64 (.v clampedSlice) (.v numRows) (.v numRows) (.v clampedSlice))
+    let effSlice ← fbAssign (.select .eq .w64 (.v wantDump) (.imm 0) (.imm 0) (.v effSlice0))
+    let sliceColBytes ← fbAssign (.bin .shl .w64 (.v effSlice) (.imm 3))
+    let totSliceBytes ← fbAssign (.bin .mul .w64 (.v sliceColBytes) (.imm (UInt64.ofNat numCols)))
+    let fullSliceLen ← fbAssign (.bin .add .w64 (.v totSliceBytes) (.imm (UInt64.ofNat popOutHeaderBytes)))
+    let sliceExtra ← fbAssign (.select .eq .w64 (.v effSlice) (.imm 0) (.imm 0) (.v fullSliceLen))
+    -- Total shared arena footprint: 0x1000 + numCols * colStride + numChunks * 64 + sliceExtra <= sharedArenaBytes
+    let need0 ← fbAssign (.bin .add .w64 (.v matrixBytes) (.imm 0x1000))
+    let need1 ← fbAssign (.bin .add .w64 (.v need0) (.v dBytes))
+    let needTotal ← fbAssign (.bin .add .w64 (.v need1) (.v sliceExtra))
+    let bTrapArena ← fbClose (.br .ugt .w64 (.v needTotal) (.imm (UInt64.ofNat sharedArenaBytes)) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bTrapArena
+    fbBegin
     let matrixBase ← fbLoadCtx PopCtxOff.matrixBase
     fbStoreCtx PopCtxOff.numRows (.v numRows)
     fbStoreCtx PopCtxOff.colStride (.v colStride)
@@ -1853,16 +1939,12 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
     let _ ← fbCall1 PopIds.stubBarrier [.v 0, .imm 0]
     let globalErr ← fbLoadMem errFlagAddr 0
     let bGlobalErrChk ← fbClose (.br .ne .w64 (.v globalErr) (.imm 0) { target := 0 } { target := 0 })
+    trapJumps := trapJumps.push bGlobalErrChk
     fbBegin
-    -- Compute matrixBytes & digestBuf address
-    let matrixBytes ← fbAssign (.bin .mul .w64 (.v colStride) (.imm (UInt64.ofNat numCols)))
+    -- Compute digestBuf address (64B aligned directly after matrixBase + matrixBytes)
     let digestBufRaw ← fbAssign (.bin .add .w64 (.v matrixBase) (.v matrixBytes))
     let digestBufP63 ← fbAssign (.bin .add .w64 (.v digestBufRaw) (.imm 63))
     let digestBuf ← fbAssign (.bin .and .w64 (.v digestBufP63) (.imm 0xFFFFFFFFFFFFFFC0))
-    -- numChunks = max(1, (matrixBytes + 16383) / 16384)
-    let mbP ← fbAssign (.bin .add .w64 (.v matrixBytes) (.imm 16383))
-    let ncRaw ← fbAssign (.bin .shr .w64 (.v mbP) (.imm 14))
-    let numChunks ← fbAssign (.select .eq .w64 (.v ncRaw) (.imm 0) (.imm 1) (.v ncRaw))
     -- Check if Phase 2 B2M16 digest is requested (`modeFlags & 1 != 0`)
     let wantHash ← fbAssign (.bin .and .w64 (.v 3) (.imm (UInt64.ofNat PopMode.digestOnly)))
     let bHashChk ← fbClose (.br .eq .w64 (.v wantHash) (.imm 0) { target := 0 } { target := 0 })
@@ -1903,10 +1985,6 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
     let bOnlyTid0 ← fbClose (.br .ne .w64 (.v 1) (.imm 0) { target := 0 } { target := 0 })
     fbBegin
     let hdrBase ← fbAssign (.arg (.imm (UInt64.ofNat proverSharedArenaBase)))
-    let wantDump ← fbAssign (.bin .and .w64 (.v 3) (.imm (UInt64.ofNat PopMode.dumpSlice)))
-    let clampedSlice ← fbAssign (.select .eq .w64 (.v 4) (.imm 0) (.v numRows) (.v 4))
-    let effSlice0 ← fbAssign (.select .ugt .w64 (.v clampedSlice) (.v numRows) (.v numRows) (.v clampedSlice))
-    let effSlice ← fbAssign (.select .eq .w64 (.v wantDump) (.imm 0) (.imm 0) (.v effSlice0))
     let biRows ← fbLoadCtx PopCtxOff.batchInvRows
     let avxCnt ← fbLoadCtx PopCtxOff.avx512Calls
     -- Write AIURPOP1 header at proverSharedArenaBase (+0x40..+0x7F already has B2M16 digest or zeros!)
@@ -1924,7 +2002,6 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
     -- Stage header (144 B) + tight SoA slice (`numCols * effSlice * 8 B`) right after `digestBuf`!
     let bStageSlice := (← get).blocks.size
     fbBegin
-    let dBytes ← fbAssign (.bin .shl .w64 (.v numChunks) (.imm 6))
     let outRaw ← fbAssign (.bin .add .w64 (.v digestBuf) (.v dBytes))
     let outP63 ← fbAssign (.bin .add .w64 (.v outRaw) (.imm 63))
     let outStage ← fbAssign (.bin .and .w64 (.v outP63) (.imm 0xFFFFFFFFFFFFFFC0))
@@ -1933,7 +2010,6 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
       let hw ← fbLoadMem hdrBase (Int.ofNat (i * 8))
       fbStoreMem outStage (.v hw) (Int.ofNat (i * 8))
     let sliceDataBase ← fbAssign (.bin .add .w64 (.v outStage) (.imm (UInt64.ofNat popOutHeaderBytes)))
-    let sliceColBytes ← fbAssign (.bin .shl .w64 (.v effSlice) (.imm 3))
     -- Loop columns `c = 0 .. numCols - 1`
     let bColS ← fbClose (.jump { target := 0 })
     let vCol ← fbFresh
@@ -1949,11 +2025,9 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
     let _ ← fbClose (.jump { target := bColH, args := [.v col'] })
     let bPubSlice := (← get).blocks.size
     fbBegin
-    let totSliceBytes ← fbAssign (.bin .mul .w64 (.v sliceColBytes) (.imm (UInt64.ofNat numCols)))
-    let fullLen ← fbAssign (.bin .add .w64 (.v totSliceBytes) (.imm (UInt64.ofNat popOutHeaderBytes)))
     let ctrl1 ← fbAssign (.arg (.imm (UInt64.ofNat ctrlBase)))
     fbStoreMem ctrl1 (.v outStage) (Int.ofNat proverOutPtrOff)
-    fbStoreMem ctrl1 (.v fullLen) (Int.ofNat proverOutLenOff)
+    fbStoreMem ctrl1 (.v fullSliceLen) (Int.ofNat proverOutLenOff)
     let _ ← fbClose (.ret [.imm 1])
     -- Header-only publish (`144` bytes!)
     let bPubHdr := (← get).blocks.size
@@ -1971,11 +2045,15 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
     fbBegin [] true
     let _ ← fbClose .trap
     -- Patch all forward edges
+    fbPatchTerm bNeedMod256 (.br .ule .w64 (.v numRows) (.v roRows) { target := bAfterRoCheck } { target := bNeedMod256 + 1 })
+    for bTj in trapJumps do
+      match (← get).blocks[bTj]!.term with
+      | .br c w a b _ _ => fbPatchTerm bTj (.br c w a b { target := bTrap } { target := bTj + 1 })
+      | _ => pure ()
     fbPatchTerm bP1Start (.jump { target := bP1Head, args := [.v tileStart] })
     fbPatchTerm bP1Head (.br .uge .w64 (.v vT) (.v tileEnd) { target := bAfterP1 } { target := bP1Head + 1 })
     fbPatchTerm bTileErr (.br .ne .w64 (.v st) (.imm 0) { target := bMarkErr } { target := bTileErr + 1 })
     fbPatchTerm bErrToBar (.jump { target := bAfterP1 })
-    fbPatchTerm bGlobalErrChk (.br .ne .w64 (.v globalErr) (.imm 0) { target := bTrap } { target := bGlobalErrChk + 1 })
     fbPatchTerm bHashChk (.br .eq .w64 (.v wantHash) (.imm 0) { target := bPhase3 } { target := bHashStart })
     fbPatchTerm bChunkLoopS (.jump { target := bChunkLoopH, args := [.v cStart] })
     fbPatchTerm bChunkLoopH (.br .uge .w64 (.v vCh) (.v cEnd) { target := bAfterLeaves } { target := bChunkLoopH + 1 })
@@ -1988,10 +2066,13 @@ def buildPopEntryFunc (plan : PopulatePlan) : Func :=
   Func.splitCriticalEdges (pruneUnreachableLirBlocks raw)
 
 /-- Assemble the complete, checked, SSA-valid `IxCC.Lir.Program` for Stage-1 trace population! -/
-def lowerPopulateToLir (plan : PopulatePlan) : Except String Lir.Program := do
+def lowerPopulateToLir (plan : PopulatePlan)
+    (regionBytes : Nat := 2 * 1024 * 1024)
+    (sharedArenaBytes : Nat := 32 * 1024 * 1024) : Except String Lir.Program := do
+  validatePopulateCapacity plan regionBytes sharedArenaBytes
   let funcs : Array Func := #[
     buildPopCxInitFunc,
-    buildPopEntryFunc plan,
+    buildPopEntryFunc plan sharedArenaBytes,
     buildGlSqrNFunc,
     buildGlInvFunc PopIds.glSqrN,
     buildBatchInvFunc PopIds.glInv,
@@ -2183,7 +2264,18 @@ x86-64 `ProverShell` `ELF64 || E9 09 [0x00, 0x06]` executable with live AVX-512 
 writers and `ProverShell` sense-reversing `futex` barriers! -/
 def compilePopulateToElf (plan : PopulatePlan) (inp : FrozenTraceInput)
     (cfg : PopulateEmitConfig := {}) : Except String (Lir.Program × EmittedPopulateElf) := do
-  let lirProg ← lowerPopulateToLir plan
+  -- P1-3 fail-closed input table capacity validation against fixed PopThreadCtx keyBuf/outBuf
+  for qt in inp.queries do
+    unless qt.inWords ≤ popMaxKeyWords do
+      throw s!"FrozenQueryTable `{qt.calleeName}` exceeds keyBuf capacity ({qt.inWords} > {popMaxKeyWords})"
+    unless qt.outWords ≤ popMaxOutWords do
+      throw s!"FrozenQueryTable `{qt.calleeName}` exceeds outBuf capacity ({qt.outWords} > {popMaxOutWords})"
+  for h in inp.staticHints do
+    unless h.key.size ≤ popMaxKeyWords do
+      throw s!"FrozenHintEntry `{h.channel}` key exceeds keyBuf capacity ({h.key.size} > {popMaxKeyWords})"
+    unless h.output.size ≤ popMaxOutWords do
+      throw s!"FrozenHintEntry `{h.channel}` output exceeds outBuf capacity ({h.output.size} > {popMaxOutWords})"
+  let lirProg ← lowerPopulateToLir plan cfg.regionBytes cfg.sharedArenaBytes
   let repsFn : Lir.FunId → Option (List IxCC.Xv.Stacking.ArgRep) := fun fid =>
     if fid == PopIds.cxInit then some [.word, .word]
     else if fid == PopIds.popEntry then some [.word, .word, .word, .word, .word]

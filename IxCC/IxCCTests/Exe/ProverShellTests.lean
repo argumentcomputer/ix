@@ -91,6 +91,8 @@ example := @proverShell_postSeccomp_closed
 example := @proverShell_getrandom_strictly_pre_seccomp
 example := @proverShell_seedMix_pre_seccomp_and_auxv_fail_closed
 example := @proverShell_seed_zeroized_on_exit
+example := @ProverShellConfig.check_seed_fail_closed
+example := @writeChecked_seed_fail_closed
 
 /-! ## Helpers -/
 
@@ -796,7 +798,25 @@ def runAll : IO UInt32 := do
     (noAtOut.exitCode == 78 && !noAtOut.stderr.isEmpty)
     s!"expected exit=78, got exit={noAtOut.exitCode} stderr={noAtOut.stderr}"
 
-  let katSeed : ByteArray := "ix-v7zk-kat-test-seed-0.6".toUTF8
+  -- 5d. P1-2 Fail-Closed Deterministic Seed Validation (< 32B or all-zero 32B prefix rejected!)
+  for (lbl, badSeed) in ([
+      ("empty", ByteArray.empty),
+      ("4B", ⟨#[1, 2, 3, 4]⟩),
+      ("31B", ⟨Array.replicate 31 0xAA⟩),
+      ("zero32B", ⟨Array.replicate 32 0x00⟩),
+      ("zero32B_prefix_64B", ⟨Array.replicate 32 0x00 ++ Array.replicate 32 0xFF⟩)
+    ] : List (String × ByteArray)) do
+    let badCfg : ProverShellConfig :=
+      { ProverShellConfig.compact with deterministicSeed? := some badSeed }
+    checkCond failures s!"p1_2_config_check_rejects_{lbl}" (!badCfg.check)
+      s!"ProverShellConfig.check accepted invalid seed ({lbl})"
+    let badRes := Thread.ProverShell.writeChecked {
+      object := seedObj, root := "cx_worker", arity := 2, config := badCfg
+    }
+    checkCond failures s!"p1_2_writeChecked_rejects_{lbl}" (!badRes.isOk)
+      s!"ProverShell.writeChecked accepted invalid seed ({lbl})"
+
+  let katSeed : ByteArray := "ix-v7zk-kat-test-seed-0.6-32byte".toUTF8
   let expKatBytes := deriveProverSeedBytes (some katSeed) ByteArray.empty ByteArray.empty
   let katCert ← IO.ofExcept ((Thread.ProverShell.writeChecked {
     object := seedObj, root := "cx_worker", arity := 2,

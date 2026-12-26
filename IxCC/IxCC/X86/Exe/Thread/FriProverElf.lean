@@ -252,6 +252,22 @@ def friChalInitStateV7Zk : Digest64 :=
 
 /-! ### Pure-Lean Reference FRI Prover & Verifier (for Bit-Exact Parity vs Live Xeon Binary) -/
 
+/-- Minimum cryptographic ZK seed length (`32` bytes = 256 bits), matching `WhirProverElf` `P1-1.A`. -/
+def minFriZkSeedBytes : Nat := 32
+
+/-- Whether the first 32 bytes of `seed` contain at least one non-zero byte (`P1-2`, kernel-reducible). -/
+def friZkSeedPrefixNonZero (seed : ByteArray) : Bool :=
+  (seed.data.toList.take minFriZkSeedBytes).any (· != 0)
+
+/-- `P1-2` fail-closed ZK seed validation (`seed.size ≥ 32` AND non-zero 32-byte prefix). -/
+def validateFriZkSeed (seed : ByteArray) : Except String ByteArray :=
+  if seed.size < minFriZkSeedBytes then
+    .error s!"FriProverElf: .zk mode requires seed.size >= {minFriZkSeedBytes} (got {seed.size} bytes)"
+  else if !friZkSeedPrefixNonZero seed then
+    .error "FriProverElf: .zk mode rejects all-zero 32-byte seed prefix"
+  else
+    .ok seed
+
 structure RefCsprng where
   key : ByteArray
   streamId : UInt64 := 0
@@ -261,9 +277,13 @@ structure RefCsprng where
 
 namespace RefCsprng
 
-def init (seed64 : ByteArray) : RefCsprng :=
-  let k := if seed64.size == 0 then ByteArray.mk (Array.replicate 32 0) else seed64.extract 0 (min seed64.size 64)
-  { key := k }
+/-- Fail-closed `P1-2` CSPRNG initialization: returns `none` whenever `seed64.size < 32`
+or the 32-byte seed prefix is all-zero (never substitutes an all-zero key!). -/
+def init (seed64 : ByteArray) : Option RefCsprng :=
+  if seed64.size < minFriZkSeedBytes || !friZkSeedPrefixNonZero seed64 then
+    none
+  else
+    some { key := seed64.extract 0 (min seed64.size 64) }
 
 def refill (r : RefCsprng) : RefCsprng × Array UInt64 :=
   let msg := pushU64LE (pushU64LE ByteArray.empty r.streamId) r.counter
@@ -560,10 +580,10 @@ def proveFriRef (zk : Bool) (seed64 : ByteArray) : Option ByteArray := do
   let logH := logDeg + friLogBlowup
   let domN := 1 <<< logH
   let numRounds := logH - (friLogFinalPolyLen + friLogBlowup)
-  let rng0 := RefCsprng.init seed64
-  -- 1. Optional ZK degree-doubling polynomial blinding + input salt seed
-  let (polyCoeffs, inputSaltSeed?, rng1) ←
+  -- 1. Optional ZK degree-doubling polynomial blinding + input salt seed (`P1-2` fail-closed!)
+  let (polyCoeffs, inputSaltSeed?, rng1?) ←
     if zk then
+      let rng0 ← RefCsprng.init seed64
       let mut r := rng0
       let mut blinded : Array (Array UInt64) := #[]
       for c in [0:friWidth] do
@@ -571,9 +591,9 @@ def proveFriRef (zk : Bool) (seed64 : ByteArray) : Option ByteArray := do
         r := r'
         blinded := blinded.push (blindPolyCoeffsRef (friBasePolyCoeffs.getD c #[]) b friLogBaseDeg)
       let (r'', sd) := r.nextSeed32
-      some (blinded, some sd, r'')
+      some (blinded, some sd, some r'')
     else
-      some (friBasePolyCoeffs, none, rng0)
+      some (friBasePolyCoeffs, none, none)
   -- 2. Coset LDE & OOD evaluations
   let ldeCols := polyCoeffs.map fun cs => cosetLdeBitRevRef cs logH
   let vals0 := polyCoeffs.map fun cs => evalBasePolyAtFp5 cs friOpenZ0
@@ -613,7 +633,7 @@ def proveFriRef (zk : Bool) (seed64 : ByteArray) : Option ByteArray := do
     let t1 := Fp5.mul (Fp5.mul (openW.getD 1 Fp5.zero) (Fp5.sub cDot1 oDot)) (Fp5.inv (Fp5.sub friOpenZ1 xExt))
     Fp5.add t0 t1
   -- 5. FRI commit rounds
-  let mut rng := rng1
+  let mut rng? := rng1?
   let mut roundRoots : Array Digest64 := #[]
   let mut roundTrees : Array (Array (Array Digest64) × Array Digest64) := #[]
   let mut roundEvals : Array (Array Fp5) := #[]
@@ -621,9 +641,13 @@ def proveFriRef (zk : Bool) (seed64 : ByteArray) : Option ByteArray := do
     let curH := logH - rIdx
     let nextH := curH - 1
     let nextN := 1 <<< nextH
-    let (rSd?, rng') :=
-      if zk then let (r', sd) := rng.nextSeed32; (some sd, r') else (none, rng)
-    rng := rng'
+    let (rSd?, rng'?) ←
+      if zk then
+        let r ← rng?
+        let (r', sd) := r.nextSeed32
+        some (some sd, some r')
+      else some (none, rng?)
+    rng? := rng'?
     let curSnap := friCur
     roundEvals := roundEvals.push curSnap
     let rowB (row : Nat) : ByteArray :=
@@ -2695,6 +2719,13 @@ private def fnWorkerP1 : List AsmItem :=
     lea64 .rax (mkAddr .r15 roB2V7SqzOff),  st64 (mkAddr .rbp regSqzInitPtr) .rax,
     .jmp "wk_p0",
     .label "wk_cfg_zk",
+    -- P1-2 fail-closed check on ALL threads before first barrier:
+    -- require non-zero 32-byte seed prefix at [ctrlBase + proverSeedOff .. +32)!
+    mov64I .r9 (ctrlBase + proverSeedOff),
+    ld64 .r10 (mkAddr .r9 0), ld64 .r11 (mkAddr .r9 8), or64R .r10 .r11,
+    ld64 .r11 (mkAddr .r9 16), or64R .r10 .r11,
+    ld64 .r11 (mkAddr .r9 24), or64R .r10 .r11,
+    test64R .r10 .r10, .jcc ccE "wk_fail_closed",
     mov64I .rax 5, st64 (mkAddr .rbp regLogDeg) .rax,
     mov64I .rax 8, st64 (mkAddr .rbp regLogH) .rax,
     mov64I .rax 256, st64 (mkAddr .rbp regDomN) .rax,
@@ -2727,6 +2758,11 @@ private def fnWorkerP1 : List AsmItem :=
     add64I .rbx 1, .jmp "wk_p0_tcol",
     -- Hiding v7-zk: init Csprng(seed64), draw 4 × 16 Goldilocks blinding coeffs, blind polynomials, draw input saltSeed32
     .label "wk_p0_zk",
+    -- Defense-in-depth P1-2 check on copied 32-byte seed prefix at [r14 + arSeed64 .. +32)
+    ld64 .r10 (mkAddr .r14 arSeed64), ld64 .r11 (mkAddr .r14 (arSeed64 + 8)), or64R .r10 .r11,
+    ld64 .r11 (mkAddr .r14 (arSeed64 + 16)), or64R .r10 .r11,
+    ld64 .r11 (mkAddr .r14 (arSeed64 + 24)), or64R .r10 .r11,
+    test64R .r10 .r10, .jcc ccE "wk_fail_closed",
     .call "fn_csprngInit",
     xor32R .rbx .rbx,               -- c = 0..3
     .label "wk_p0_zcol",
@@ -3250,6 +3286,14 @@ private def fnWorkerP4 : List AsmItem :=
     popR .r15, popR .r14, popR .r13, popR .r12, popR .rbp, popR .rbx,
     xor32R .rax .rax,
     mov32I .rdx 1,
+    retI,
+
+    -- Fail-closed epilogue (P1-2 all-zero 32-byte ZK seed): return status 4 (ProverShell exit 68, 0 bytes stdout!)
+    .label "wk_fail_closed",
+    add64I .rsp 88,
+    popR .r15, popR .r14, popR .r13, popR .r12, popR .rbp, popR .rbx,
+    mov32I .rax 4,
+    mov32I .rdx 1,
     retI ]
 
 private def friProgramPrefix : List AsmItem :=
@@ -3447,7 +3491,7 @@ private theorem friHelperChunks_sum :
   decide +kernel
 
 private theorem friWorkerBodyChunks_sum :
-    (friWorkerBodyChunks.map chunkByteSum).sum = 3741 := by
+    (friWorkerBodyChunks.map chunkByteSum).sum = 3838 := by
   decide +kernel
 
 private theorem friDriverHelpers_byteLen_sum :
@@ -3455,7 +3499,7 @@ private theorem friDriverHelpers_byteLen_sum :
   rw [flatten_byteLen_sum, friHelperChunks_sum]
 
 private theorem friProgramDriver_byteLen_sum :
-    (friProgramDriver.map AsmItem.byteLen).sum = 9992 := by
+    (friProgramDriver.map AsmItem.byteLen).sum = 10089 := by
   unfold friProgramDriver
   rw [List.map_append, List.sum_append, List.map_cons, List.sum_cons,
     flatten_byteLen_sum, flatten_byteLen_sum, friHelperChunks_sum, friWorkerBodyChunks_sum]
@@ -3526,7 +3570,7 @@ private theorem friWorkerTextList_decomp :
     List.flatten_nil, List.append_nil, List.append_assoc]
   rfl
 
-theorem friWorkerTextList_length : friWorkerTextList.length = 19447 := by
+theorem friWorkerTextList_length : friWorkerTextList.length = 19544 := by
   unfold friWorkerTextList friAssembled assemble
   have hInv := (assembleStep_foldl_inv (collectLabels friProgramItems) friProgramItems 0 []).2
   rw [hInv]
@@ -3722,11 +3766,62 @@ def emitFriProverElf (katMode : Bool) : Except String (EmittedFriProverElf katMo
         e909Bytes, hE909Def := rfl, fullElfBytes, hTrailer := hTr
       }
 
+/-- Checked KAT emitter enforcing `P1-2` `zkSeed.size ≥ 32` AND non-zero 32-byte prefix
+fail-closed before emitting a custom-seeded standalone `cryptix-fri-prover` `ELF64 || E9 09` executable! -/
+def emitFriProverElfWithSeed (zkSeed : ByteArray) : Except String (ByteArray × ByteArray) := do
+  let validSeed ← validateFriZkSeed zkSeed
+  let cfg : ProverShellConfig :=
+    { friProverConfig true with deterministicSeed? := some validSeed }
+  let inp : ProverInput :=
+    { friProverInput true with config := cfg }
+  let proverCert ← (IxCC.X86.Exe.Thread.ProverShell.writeChecked inp).mapError Error.render
+  let coreBytes := proverCert.checked.bytes
+  let e909Bytes := encodeUnifiedV1 (mkFriUnifiedCert coreBytes)
+  match Exe.Cert.attachTrailer coreBytes e909Bytes with
+  | .error e => .error s!"attachTrailer failed: {e.render}"
+  | .ok fullElf => .ok (fullElf, deriveProverSeedBytes (some validSeed) ByteArray.empty ByteArray.empty)
+
 /-! ## Section 7: Machine-Checked Static Binary Certification Theorems
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`,
 strictly `⊆ [propext, Classical.choice, Quot.sound]`.
 -/
+
+/-- **`P1-2` Mandatory `zkSeed.size ≥ 32` & Non-Zero Prefix Fail-Closed Theorem (`friZkSeed_fail_closed`):**
+Any empty, `< 32`-byte, or all-zero-32B-prefix seed fails closed across
+`validateFriZkSeed`, `RefCsprng.init`, `proveFriRef true`, and `emitFriProverElfWithSeed`. -/
+theorem friZkSeed_fail_closed (s : ByteArray)
+    (hBad : s.size < minFriZkSeedBytes ∨ friZkSeedPrefixNonZero s = false) :
+    (validateFriZkSeed s).isOk = false ∧
+    RefCsprng.init s = none ∧
+    proveFriRef true s = none ∧
+    (emitFriProverElfWithSeed s).isOk = false := by
+  have hCond : (decide (s.size < minFriZkSeedBytes) || !friZkSeedPrefixNonZero s) = true := by
+    rcases hBad with hlt | hz
+    · simp [hlt]
+    · simp [hz]
+  have hInit : RefCsprng.init s = none := by
+    unfold RefCsprng.init
+    simp [hCond]
+  have hVal : (validateFriZkSeed s).isOk = false := by
+    unfold validateFriZkSeed
+    rcases hBad with hlt | hz
+    · simp [hlt, Except.isOk, Except.toBool]
+    · by_cases hlt : s.size < minFriZkSeedBytes
+      · simp [hlt, Except.isOk, Except.toBool]
+      · simp [hlt, hz, Except.isOk, Except.toBool]
+  have hValErr : ∃ e, validateFriZkSeed s = .error e := by
+    cases h : validateFriZkSeed s with
+    | error e => exact ⟨e, rfl⟩
+    | ok _ => rw [h] at hVal; cases hVal
+  refine ⟨hVal, hInit, ?_, ?_⟩
+  · dsimp only [proveFriRef]
+    rw [ite_eq_left rfl, hInit]
+    rfl
+  · obtain ⟨e, he⟩ := hValErr
+    dsimp only [emitFriProverElfWithSeed]
+    rw [he]
+    rfl
 
 private def mkFriWorkerObjParam (tx ro : List UInt8) : ELF.Input :=
   { encoded := {
@@ -3759,26 +3854,26 @@ private def friSkelNote : List UInt8 :=
   ELF.provenanceNoteK friWorkerProvenance
 
 private def friSkelSymtab : List UInt8 :=
-  match ELF.symbolBytesK 19447 0 "cx_init" [("cx_worker", 15706)]
+  match ELF.symbolBytesK 19544 0 "cx_init" [("cx_worker", 15706)]
       [{ name := "cryptix_fri_rodata", offset := 0, size := 8128 }] [] friSkelStrings with
   | .ok bs => bs
   | .error _ => []
 
-private def friSkelHdr : List UInt8 := ELF.elfHeaderK 28000 9 8
+private def friSkelHdr : List UInt8 := ELF.elfHeaderK 28096 9 8
 
 private def friSkelShdrs : List UInt8 :=
   ELF.zerosK 64 ++
-  ELF.sectionHeaderK { name := 1, sectionType := 1, flags := 0x6, offset := 64, size := 19447, alignment := 16 } ++
-  ELF.sectionHeaderK { name := 7, sectionType := 4, offset := 19512, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
-  ELF.sectionHeaderK { name := 18, sectionType := 7, offset := 19512, size := 116, alignment := 4 } ++
-  ELF.sectionHeaderK { name := 29, sectionType := 2, offset := 19632, size := 120, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
-  ELF.sectionHeaderK { name := 37, sectionType := 3, offset := 19752, size := 38, alignment := 1 } ++
-  ELF.sectionHeaderK { name := 45, sectionType := 1, offset := 19790, size := 0, alignment := 1 } ++
-  ELF.sectionHeaderK { name := 61, sectionType := 1, flags := 0x2, offset := 19792, size := 8128, alignment := 8 } ++
-  ELF.sectionHeaderK { name := 69, sectionType := 3, offset := 27920, size := 79, alignment := 1 }
+  ELF.sectionHeaderK { name := 1, sectionType := 1, flags := 0x6, offset := 64, size := 19544, alignment := 16 } ++
+  ELF.sectionHeaderK { name := 7, sectionType := 4, offset := 19608, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+  ELF.sectionHeaderK { name := 18, sectionType := 7, offset := 19608, size := 116, alignment := 4 } ++
+  ELF.sectionHeaderK { name := 29, sectionType := 2, offset := 19728, size := 120, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+  ELF.sectionHeaderK { name := 37, sectionType := 3, offset := 19848, size := 38, alignment := 1 } ++
+  ELF.sectionHeaderK { name := 45, sectionType := 1, offset := 19886, size := 0, alignment := 1 } ++
+  ELF.sectionHeaderK { name := 61, sectionType := 1, flags := 0x2, offset := 19888, size := 8128, alignment := 8 } ++
+  ELF.sectionHeaderK { name := 69, sectionType := 3, offset := 28016, size := 79, alignment := 1 }
 
 private def friSkelMid : List UInt8 :=
-  ELF.zerosK 1 ++ friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab ++ friSkelStrings.bytes ++ ELF.zerosK 2
+  friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab ++ friSkelStrings.bytes ++ ELF.zerosK 2
 
 private def friSkelTail : List UInt8 :=
   friSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ friSkelShdrs
@@ -3793,12 +3888,12 @@ private theorem friSkel_lengths :
     friSkelStrings.bytes.length = 38 ∧
     friSkelSectionStrings.bytes.length = 79 ∧
     friSkelShdrs.length = 576 ∧
-    friSkelMid.length = 281 ∧
+    friSkelMid.length = 280 ∧
     friSkelTail.length = 656 := by
   decide +kernel
 
 private theorem friSkel_symtab_ok :
-    ELF.symbolBytesK 19447 0 "cx_init" [("cx_worker", 15706)]
+    ELF.symbolBytesK 19544 0 "cx_init" [("cx_worker", 15706)]
       [{ name := "cryptix_fri_rodata", offset := 0, size := 8128 }] [] friSkelStrings =
       .ok friSkelSymtab := rfl
 
@@ -3813,7 +3908,7 @@ private theorem friSkel_shstr_offsets :
     ELF.requireOffsetK friSkelSectionStrings ".shstrtab" = .ok 69 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem friWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 19447) (hro : ro.length = 8128) :
+private theorem friWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 19544) (hro : ro.length = 8128) :
     ELF.writeK (mkFriWorkerObjParam tx ro) = .ok (friElfObjParam tx ro) := by
   have ⟨hHdr, hNote, hSym, hStr, hShstr, _, _, _⟩ := friSkel_lengths
   have ⟨ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8⟩ := friSkel_shstr_offsets
@@ -3828,20 +3923,20 @@ private theorem friWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 19447
     have hOff1 : ([0, 15706] : List Nat)[(1 : UInt32).toNat]? = some 15706 := rfl
     have hlt : ¬ (tx.length ≤ 15706) := by omega
     simp only [hv, hd, hOff1, hlt, Bool.false_eq_true, ↓reduceIte, ELF.concatMapK, List.append_nil]
-  have hRel : ELF.relocationBytesK 19447 5 [] [] = .ok [] := rfl
+  have hRel : ELF.relocationBytesK 19544 5 [] [] = .ok [] := rfl
   have hOff0 : ([0, 15706] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
   have hErase : ([] : List String).eraseDups = [] := rfl
   have hv0 : ELF.validNameK "cx_init" = true := by decide
   have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_worker", (1 : UInt32))] ++
       List.map (fun x : ELF.RodataSymbol => x.name) [{ name := "cryptix_fri_rodata", offset := 0, size := 8128 }]) =
       ["cx_init", "cx_worker", "cryptix_fri_rodata"] := rfl
-  have hlt0 : ¬ (19447 ≤ 0) := by decide
+  have hlt0 : ¬ (19544 ≤ 0) := by decide
   have hAl1 : ELF.alignUp 64 16 = 64 := rfl
-  have hAl2 : ELF.alignUp (64 + 19447) 8 = 19512 := rfl
-  have hAl3 : ELF.alignUp (19512 + 0) 4 = 19512 := rfl
-  have hAl4 : ELF.alignUp (19512 + 116) 8 = 19632 := rfl
-  have hAl5 : ELF.alignUp (19632 + 120 + 38) 8 = 19792 := rfl
-  have hAl6 : ELF.alignUp (19792 + 8128 + 79) 8 = 28000 := rfl
+  have hAl2 : ELF.alignUp (64 + 19544) 8 = 19608 := rfl
+  have hAl3 : ELF.alignUp (19608 + 0) 4 = 19608 := rfl
+  have hAl4 : ELF.alignUp (19608 + 116) 8 = 19728 := rfl
+  have hAl5 : ELF.alignUp (19728 + 120 + 38) 8 = 19888 := rfl
+  have hAl6 : ELF.alignUp (19888 + 8128 + 79) 8 = 28096 := rfl
   unfold ELF.writeK mkFriWorkerObjParam
   simp only [hv0, Bool.not_true, hOff0, htx, hro, hlt0, hErase, hNames, hExpOff, hCheckRo, hRel,
     show ELF.buildStringTableK (["cx_init", "cx_worker", "cryptix_fri_rodata"] ++ []) = friSkelStrings from rfl,
@@ -3863,24 +3958,24 @@ private theorem drop_take_seg (pre mid post : List UInt8) (n m : Nat)
     ((pre ++ mid ++ post).drop n).take m = mid := by
   rw [List.append_assoc, ← hn, List.drop_left, ← hm, List.take_left]
 
-private theorem friElfObjParam_len (tx ro : List UInt8) (htx : tx.length = 19447) (hro : ro.length = 8128) :
-    (friElfObjParam tx ro).length = 28576 := by
+private theorem friElfObjParam_len (tx ro : List UInt8) (htx : tx.length = 19544) (hro : ro.length = 8128) :
+    (friElfObjParam tx ro).length = 28672 := by
   have ⟨hHdr, _, _, _, _, _, hMid, hTail⟩ := friSkel_lengths
   simp only [friElfObjParam, List.length_append, hHdr, htx, hMid, hro, hTail]
 
-private theorem friElfObjParam_slices (tx ro : List UInt8) (htx : tx.length = 19447) (hro : ro.length = 8128) :
+private theorem friElfObjParam_slices (tx ro : List UInt8) (htx : tx.length = 19544) (hro : ro.length = 8128) :
     let L := friElfObjParam tx ro
     ELFRead.window L 0 64 = ⟨⟨friSkelHdr⟩⟩ ∧
-    L.drop 28000 = friSkelShdrs ∧
-    ELFRead.sliceL L 28576 0 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 28576 64 19447 = some ⟨⟨tx⟩⟩ ∧
-    ELFRead.sliceL L 28576 19512 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 28576 19512 116 = some ⟨⟨friSkelNote⟩⟩ ∧
-    ELFRead.sliceL L 28576 19632 120 = some ⟨⟨friSkelSymtab⟩⟩ ∧
-    ELFRead.sliceL L 28576 19752 38 = some ⟨⟨friSkelStrings.bytes⟩⟩ ∧
-    ELFRead.sliceL L 28576 19790 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 28576 19792 8128 = some ⟨⟨ro⟩⟩ ∧
-    ELFRead.sliceL L 28576 27920 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩ := by
+    L.drop 28096 = friSkelShdrs ∧
+    ELFRead.sliceL L 28672 0 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 28672 64 19544 = some ⟨⟨tx⟩⟩ ∧
+    ELFRead.sliceL L 28672 19608 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 28672 19608 116 = some ⟨⟨friSkelNote⟩⟩ ∧
+    ELFRead.sliceL L 28672 19728 120 = some ⟨⟨friSkelSymtab⟩⟩ ∧
+    ELFRead.sliceL L 28672 19848 38 = some ⟨⟨friSkelStrings.bytes⟩⟩ ∧
+    ELFRead.sliceL L 28672 19886 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 28672 19888 8128 = some ⟨⟨ro⟩⟩ ∧
+    ELFRead.sliceL L 28672 28016 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩ := by
   have ⟨hHdr, hNote, hSym, hStr, hShstr, _, hMid, _⟩ := friSkel_lengths
   have hz1 : (ELF.zerosK 1).length = 1 := rfl
   have hz2 : (ELF.zerosK 2).length = 2 := rfl
@@ -3891,7 +3986,7 @@ private theorem friElfObjParam_slices (tx ro : List UInt8) (htx : tx.length = 19
     have h1 := drop_take_seg [] friSkelHdr (tx ++ friSkelMid ++ ro ++ friSkelTail) 0 64 rfl hHdr
     simpa [List.append_assoc] using congrArg (fun l => (⟨⟨l⟩⟩ : ByteArray)) h1
   · unfold friElfObjParam friSkelTail
-    have hpre : (friSkelHdr ++ tx ++ friSkelMid ++ ro ++ friSkelSectionStrings.bytes ++ ELF.zerosK 1).length = 28000 := by
+    have hpre : (friSkelHdr ++ tx ++ friSkelMid ++ ro ++ friSkelSectionStrings.bytes ++ ELF.zerosK 1).length = 28096 := by
       simp only [List.length_append, hHdr, htx, hMid, hro, hShstr, hz1]
     have hassoc : friSkelHdr ++ tx ++ friSkelMid ++ ro ++ (friSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ friSkelShdrs) =
         (friSkelHdr ++ tx ++ friSkelMid ++ ro ++ friSkelSectionStrings.bytes ++ ELF.zerosK 1) ++ friSkelShdrs := by
@@ -3899,57 +3994,57 @@ private theorem friElfObjParam_slices (tx ro : List UInt8) (htx : tx.length = 19
     rw [hassoc, ← hpre, List.drop_left]
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL friElfObjParam
-    have h1 := drop_take_seg friSkelHdr tx (friSkelMid ++ ro ++ friSkelTail) 64 19447 hHdr htx
+    have h1 := drop_take_seg friSkelHdr tx (friSkelMid ++ ro ++ friSkelTail) 64 19544 hHdr htx
     simpa [List.append_assoc] using h1
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL friElfObjParam friSkelMid
-    have hpre : (friSkelHdr ++ tx ++ ELF.zerosK 1).length = 19512 := by
-      simp only [List.length_append, hHdr, htx, hz1]
-    have h1 := drop_take_seg (friSkelHdr ++ tx ++ ELF.zerosK 1) friSkelNote
-      (ELF.zerosK 4 ++ friSkelSymtab ++ friSkelStrings.bytes ++ ELF.zerosK 2 ++ ro ++ friSkelTail) 19512 116 hpre hNote
+    have hpre : (friSkelHdr ++ tx).length = 19608 := by
+      simp only [List.length_append, hHdr, htx]
+    have h1 := drop_take_seg (friSkelHdr ++ tx) friSkelNote
+      (ELF.zerosK 4 ++ friSkelSymtab ++ friSkelStrings.bytes ++ ELF.zerosK 2 ++ ro ++ friSkelTail) 19608 116 hpre hNote
     simpa [List.append_assoc] using h1
   · unfold ELFRead.sliceL friElfObjParam friSkelMid
-    have hpre : (friSkelHdr ++ tx ++ ELF.zerosK 1 ++ friSkelNote ++ ELF.zerosK 4).length = 19632 := by
-      simp only [List.length_append, hHdr, htx, hz1, hNote, hz4]
-    have h1 := drop_take_seg (friSkelHdr ++ tx ++ ELF.zerosK 1 ++ friSkelNote ++ ELF.zerosK 4) friSkelSymtab
-      (friSkelStrings.bytes ++ ELF.zerosK 2 ++ ro ++ friSkelTail) 19632 120 hpre hSym
+    have hpre : (friSkelHdr ++ tx ++ friSkelNote ++ ELF.zerosK 4).length = 19728 := by
+      simp only [List.length_append, hHdr, htx, hNote, hz4]
+    have h1 := drop_take_seg (friSkelHdr ++ tx ++ friSkelNote ++ ELF.zerosK 4) friSkelSymtab
+      (friSkelStrings.bytes ++ ELF.zerosK 2 ++ ro ++ friSkelTail) 19728 120 hpre hSym
     simpa [List.append_assoc] using h1
   · unfold ELFRead.sliceL friElfObjParam friSkelMid
-    have hpre : (friSkelHdr ++ tx ++ ELF.zerosK 1 ++ friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab).length = 19752 := by
-      simp only [List.length_append, hHdr, htx, hz1, hNote, hz4, hSym]
-    have h1 := drop_take_seg (friSkelHdr ++ tx ++ ELF.zerosK 1 ++ friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab)
-      friSkelStrings.bytes (ELF.zerosK 2 ++ ro ++ friSkelTail) 19752 38 hpre hStr
+    have hpre : (friSkelHdr ++ tx ++ friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab).length = 19848 := by
+      simp only [List.length_append, hHdr, htx, hNote, hz4, hSym]
+    have h1 := drop_take_seg (friSkelHdr ++ tx ++ friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab)
+      friSkelStrings.bytes (ELF.zerosK 2 ++ ro ++ friSkelTail) 19848 38 hpre hStr
     simpa [List.append_assoc] using h1
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL friElfObjParam
-    have hpre : (friSkelHdr ++ tx ++ friSkelMid).length = 19792 := by
+    have hpre : (friSkelHdr ++ tx ++ friSkelMid).length = 19888 := by
       simp only [List.length_append, hHdr, htx, hMid]
-    have h1 := drop_take_seg (friSkelHdr ++ tx ++ friSkelMid) ro friSkelTail 19792 8128 hpre hro
+    have h1 := drop_take_seg (friSkelHdr ++ tx ++ friSkelMid) ro friSkelTail 19888 8128 hpre hro
     simpa [List.append_assoc] using h1
   · unfold ELFRead.sliceL friElfObjParam friSkelTail
-    have hpre : (friSkelHdr ++ tx ++ friSkelMid ++ ro).length = 27920 := by
+    have hpre : (friSkelHdr ++ tx ++ friSkelMid ++ ro).length = 28016 := by
       simp only [List.length_append, hHdr, htx, hMid, hro]
     have h1 := drop_take_seg (friSkelHdr ++ tx ++ friSkelMid ++ ro) friSkelSectionStrings.bytes
-      (ELF.zerosK 1 ++ friSkelShdrs) 27920 79 hpre hShstr
+      (ELF.zerosK 1 ++ friSkelShdrs) 28016 79 hpre hShstr
     simpa [List.append_assoc] using h1
 
-private def friSkelHdrVal : ELFRead.Header := ELF.expectedHeader 28000 true
+private def friSkelHdrVal : ELFRead.Header := ELF.expectedHeader 28096 true
 
 private def friSkelSh0 : ELFRead.SectionHeader := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
-private def friSkelSh1 : ELFRead.SectionHeader := ⟨1, 1, 6, 0, 64, 19447, 0, 0, 16, 0⟩
-private def friSkelSh2 : ELFRead.SectionHeader := ⟨7, 4, 0, 0, 19512, 0, 4, 1, 8, 24⟩
-private def friSkelSh3 : ELFRead.SectionHeader := ⟨18, 7, 0, 0, 19512, 116, 0, 0, 4, 0⟩
-private def friSkelSh4 : ELFRead.SectionHeader := ⟨29, 2, 0, 0, 19632, 120, 5, 2, 8, 24⟩
-private def friSkelSh5 : ELFRead.SectionHeader := ⟨37, 3, 0, 0, 19752, 38, 0, 0, 1, 0⟩
-private def friSkelSh6 : ELFRead.SectionHeader := ⟨45, 1, 0, 0, 19790, 0, 0, 0, 1, 0⟩
-private def friSkelSh7 : ELFRead.SectionHeader := ⟨61, 1, 2, 0, 19792, 8128, 0, 0, 8, 0⟩
-private def friSkelSh8 : ELFRead.SectionHeader := ⟨69, 3, 0, 0, 27920, 79, 0, 0, 1, 0⟩
+private def friSkelSh1 : ELFRead.SectionHeader := ⟨1, 1, 6, 0, 64, 19544, 0, 0, 16, 0⟩
+private def friSkelSh2 : ELFRead.SectionHeader := ⟨7, 4, 0, 0, 19608, 0, 4, 1, 8, 24⟩
+private def friSkelSh3 : ELFRead.SectionHeader := ⟨18, 7, 0, 0, 19608, 116, 0, 0, 4, 0⟩
+private def friSkelSh4 : ELFRead.SectionHeader := ⟨29, 2, 0, 0, 19728, 120, 5, 2, 8, 24⟩
+private def friSkelSh5 : ELFRead.SectionHeader := ⟨37, 3, 0, 0, 19848, 38, 0, 0, 1, 0⟩
+private def friSkelSh6 : ELFRead.SectionHeader := ⟨45, 1, 0, 0, 19886, 0, 0, 0, 1, 0⟩
+private def friSkelSh7 : ELFRead.SectionHeader := ⟨61, 1, 2, 0, 19888, 8128, 0, 0, 8, 0⟩
+private def friSkelSh8 : ELFRead.SectionHeader := ⟨69, 3, 0, 0, 28016, 79, 0, 0, 1, 0⟩
 
 private def friSkelSymsVal : List ELFRead.Symbol :=
   [ ⟨0, ByteArray.empty, 0, 0, 0, 0, 0⟩,
     ⟨0, ByteArray.empty, 3, 0, 1, 0, 0⟩,
-    ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 19447⟩,
-    ⟨9, "cx_worker".toUTF8, 0x12, 0, 1, 15706, 19447 - 15706⟩,
+    ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 19544⟩,
+    ⟨9, "cx_worker".toUTF8, 0x12, 0, 1, 15706, 19544 - 15706⟩,
     ⟨19, "cryptix_fri_rodata".toUTF8, 0x11, 0, 7, 0, 8128⟩ ]
 
 private def friSkelNoteVal : ELFRead.Note :=
@@ -3999,17 +4094,17 @@ private theorem friArray_mk_toList {α : Type} (l : List α) :
 
 private theorem friParseL_of_slices (L tx ro : List UInt8)
     (hWin : ELFRead.window L 0 64 = ⟨⟨friSkelHdr⟩⟩)
-    (hDrop : L.drop 28000 = friSkelShdrs)
-    (hs0 : ELFRead.sliceL L 28576 0 0 = some ⟨⟨[]⟩⟩)
-    (hs1 : ELFRead.sliceL L 28576 64 19447 = some ⟨⟨tx⟩⟩)
-    (hs2 : ELFRead.sliceL L 28576 19512 0 = some ⟨⟨[]⟩⟩)
-    (hs3 : ELFRead.sliceL L 28576 19512 116 = some ⟨⟨friSkelNote⟩⟩)
-    (hs4 : ELFRead.sliceL L 28576 19632 120 = some ⟨⟨friSkelSymtab⟩⟩)
-    (hs5 : ELFRead.sliceL L 28576 19752 38 = some ⟨⟨friSkelStrings.bytes⟩⟩)
-    (hs6 : ELFRead.sliceL L 28576 19790 0 = some ⟨⟨[]⟩⟩)
-    (hs7 : ELFRead.sliceL L 28576 19792 8128 = some ⟨⟨ro⟩⟩)
-    (hs8 : ELFRead.sliceL L 28576 27920 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩) :
-    ELFRead.parseL L 28576 =
+    (hDrop : L.drop 28096 = friSkelShdrs)
+    (hs0 : ELFRead.sliceL L 28672 0 0 = some ⟨⟨[]⟩⟩)
+    (hs1 : ELFRead.sliceL L 28672 64 19544 = some ⟨⟨tx⟩⟩)
+    (hs2 : ELFRead.sliceL L 28672 19608 0 = some ⟨⟨[]⟩⟩)
+    (hs3 : ELFRead.sliceL L 28672 19608 116 = some ⟨⟨friSkelNote⟩⟩)
+    (hs4 : ELFRead.sliceL L 28672 19728 120 = some ⟨⟨friSkelSymtab⟩⟩)
+    (hs5 : ELFRead.sliceL L 28672 19848 38 = some ⟨⟨friSkelStrings.bytes⟩⟩)
+    (hs6 : ELFRead.sliceL L 28672 19886 0 = some ⟨⟨[]⟩⟩)
+    (hs7 : ELFRead.sliceL L 28672 19888 8128 = some ⟨⟨ro⟩⟩)
+    (hs8 : ELFRead.sliceL L 28672 28016 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩) :
+    ELFRead.parseL L 28672 =
       some ⟨friSkelHdrVal,
             #[⟨friSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩,
               ⟨friSkelSh1, ".text".toUTF8, ⟨⟨tx⟩⟩⟩,
@@ -4035,7 +4130,7 @@ private theorem friParseL_of_slices (L tx ro : List UInt8)
      ⟨friSkelSh8, ".shstrtab".toUTF8, ⟨⟨friSkelSectionStrings.bytes⟩⟩⟩]
   have hSecs : [friSkelSh0, friSkelSh1, friSkelSh2, friSkelSh3, friSkelSh4, friSkelSh5, friSkelSh6, friSkelSh7, friSkelSh8].mapM (fun sectionInfo => do
       return (⟨sectionInfo, ← ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ sectionInfo.nameOffset,
-        ← ELFRead.sliceL L 28576 sectionInfo.offset sectionInfo.size⟩ : ELFRead.Section)) =
+        ← ELFRead.sliceL L 28672 sectionInfo.offset sectionInfo.size⟩ : ELFRead.Section)) =
       some secsList := by
     simp only [secsList, List.mapM, List.mapM.loop, Bind.bind, Option.bind, Pure.pure,
       friSkelSh0, friSkelSh1, friSkelSh2, friSkelSh3, friSkelSh4, friSkelSh5, friSkelSh6, friSkelSh7, friSkelSh8,
@@ -4045,13 +4140,13 @@ private theorem friParseL_of_slices (L tx ro : List UInt8)
   have hHdrSC : friSkelHdrVal.sectionCount = 9 := rfl
   have hHdrSN : friSkelHdrVal.sectionNames = 8 := rfl
   have hHdrSE : friSkelHdrVal.sectionEntrySize = 64 := rfl
-  have hHdrSO : friSkelHdrVal.sectionOffset = 28000 := rfl
+  have hHdrSO : friSkelHdrVal.sectionOffset = 28096 := rfl
   have hHasRo : (9 == 9 && 8 == 8) = true := rfl
   have hReq1 : ELFRead.require ((9 == 8 && 8 == 7) || true) = some () := rfl
   have hReq2 : ELFRead.require (64 == 64) = some () := rfl
-  have hReq3 : ELFRead.require (decide (28000 + 9 * 64 ≤ 28576)) = some () := rfl
+  have hReq3 : ELFRead.require (decide (28096 + 9 * 64 ≤ 28672)) = some () := rfl
   have hNames : ([friSkelSh0, friSkelSh1, friSkelSh2, friSkelSh3, friSkelSh4, friSkelSh5, friSkelSh6, friSkelSh7, friSkelSh8].toArray)[8]? = some friSkelSh8 := rfl
-  have hSh8O : friSkelSh8.offset = 27920 := rfl
+  have hSh8O : friSkelSh8.offset = 28016 := rfl
   have hSh8S : friSkelSh8.size = 79 := rfl
   have hSec1 : secsList.toArray[1]? = some ⟨friSkelSh1, ".text".toUTF8, ⟨⟨tx⟩⟩⟩ := rfl
   have hSec2 : secsList.toArray[2]? = some ⟨friSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ := rfl
@@ -4089,18 +4184,18 @@ private theorem friParseL_of_slices (L tx ro : List UInt8)
   rfl
 
 private theorem friCheckK_of_slices (L tx ro : List UInt8)
-    (hLen : L.length = 28576) (htx : tx.length = 19447) (hro : ro.length = 8128)
+    (hLen : L.length = 28672) (htx : tx.length = 19544) (hro : ro.length = 8128)
     (hWin : ELFRead.window L 0 64 = ⟨⟨friSkelHdr⟩⟩)
-    (hDrop : L.drop 28000 = friSkelShdrs)
-    (hs0 : ELFRead.sliceL L 28576 0 0 = some ⟨⟨[]⟩⟩)
-    (hs1 : ELFRead.sliceL L 28576 64 19447 = some ⟨⟨tx⟩⟩)
-    (hs2 : ELFRead.sliceL L 28576 19512 0 = some ⟨⟨[]⟩⟩)
-    (hs3 : ELFRead.sliceL L 28576 19512 116 = some ⟨⟨friSkelNote⟩⟩)
-    (hs4 : ELFRead.sliceL L 28576 19632 120 = some ⟨⟨friSkelSymtab⟩⟩)
-    (hs5 : ELFRead.sliceL L 28576 19752 38 = some ⟨⟨friSkelStrings.bytes⟩⟩)
-    (hs6 : ELFRead.sliceL L 28576 19790 0 = some ⟨⟨[]⟩⟩)
-    (hs7 : ELFRead.sliceL L 28576 19792 8128 = some ⟨⟨ro⟩⟩)
-    (hs8 : ELFRead.sliceL L 28576 27920 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩) :
+    (hDrop : L.drop 28096 = friSkelShdrs)
+    (hs0 : ELFRead.sliceL L 28672 0 0 = some ⟨⟨[]⟩⟩)
+    (hs1 : ELFRead.sliceL L 28672 64 19544 = some ⟨⟨tx⟩⟩)
+    (hs2 : ELFRead.sliceL L 28672 19608 0 = some ⟨⟨[]⟩⟩)
+    (hs3 : ELFRead.sliceL L 28672 19608 116 = some ⟨⟨friSkelNote⟩⟩)
+    (hs4 : ELFRead.sliceL L 28672 19728 120 = some ⟨⟨friSkelSymtab⟩⟩)
+    (hs5 : ELFRead.sliceL L 28672 19848 38 = some ⟨⟨friSkelStrings.bytes⟩⟩)
+    (hs6 : ELFRead.sliceL L 28672 19886 0 = some ⟨⟨[]⟩⟩)
+    (hs7 : ELFRead.sliceL L 28672 19888 8128 = some ⟨⟨ro⟩⟩)
+    (hs8 : ELFRead.sliceL L 28672 28016 79 = some ⟨⟨friSkelSectionStrings.bytes⟩⟩) :
     ELF.checkK (mkFriWorkerObjParam tx ro) ⟨⟨L⟩⟩ = true := by
   have ⟨hS0, hS2, hS3, hS4, hS5, hS6, hS8, hT5, hT8, hNoteName, hNoteType⟩ := friSkel_meta_checks
   have hS1 : ELF.sectionShapeK true 1 ⟨friSkelSh1, ".text".toUTF8, ⟨⟨tx⟩⟩⟩ = true := by
@@ -4132,7 +4227,7 @@ private theorem friCheckK_of_slices (L tx ro : List UInt8)
   have hValidName : ELF.validNameK "cx_init" = true := by decide
   have hTxEq : ELF.bytesEq ⟨⟨tx⟩⟩ ⟨⟨tx⟩⟩ = true := by simp [ELF.bytesEq]
   have hRoEq : ELF.optBytesEq (some ⟨⟨ro⟩⟩) (some ⟨⟨ro⟩⟩) = true := by simp [ELF.optBytesEq, ELF.bytesEq]
-  have hTxSz : (⟨⟨tx⟩⟩ : ByteArray).size = 19447 := htx
+  have hTxSz : (⟨⟨tx⟩⟩ : ByteArray).size = 19544 := htx
   have hRoSz : (⟨⟨ro⟩⟩ : ByteArray).size = 8128 := hro
   have hNoteSz : (⟨⟨friSkelNote⟩⟩ : ByteArray).size = 116 := friSkel_lengths.2.1
   have hSymSz : (⟨⟨friSkelSymtab⟩⟩ : ByteArray).size = 120 := friSkel_lengths.2.2.1
@@ -4140,7 +4235,7 @@ private theorem friCheckK_of_slices (L tx ro : List UInt8)
   have hShstrSz : (⟨⟨friSkelSectionStrings.bytes⟩⟩ : ByteArray).size = 79 := friSkel_lengths.2.2.2.2.1
   have hNilSz : (⟨⟨[]⟩⟩ : ByteArray).size = 0 := rfl
   have hSymsSz : friSkelSymsVal.toArray.size = 5 := rfl
-  have hLayout : ELF.layoutK L 28576
+  have hLayout : ELF.layoutK L 28672
       ⟨friSkelHdrVal,
        #[⟨friSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩,
          ⟨friSkelSh1, ".text".toUTF8, ⟨⟨tx⟩⟩⟩,
@@ -4169,7 +4264,7 @@ private theorem friCheckK_of_slices (L tx ro : List UInt8)
       Option.map_some, beq_self_eq_true]
     repeat (first | apply And.intro | decide)
   have hMatch0 : (mkFriWorkerObjParam tx ro).encoded.blockOffsets[(mkFriWorkerObjParam tx ro).entryBlock.toNat]? = some 0 := rfl
-  have hSym2 : friSkelSymsVal.toArray[2]? = some ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 19447⟩ := rfl
+  have hSym2 : friSkelSymsVal.toArray[2]? = some ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 19544⟩ := rfl
   unfold ELF.checkViewK ELF.relocationBoundsK
   rw [hMatch0, hSym2]
   dsimp only
@@ -4182,7 +4277,7 @@ private theorem friCheckK_of_slices (L tx ro : List UInt8)
     friArray_mk_toList, beq_self_eq_true, Bool.true_and, Bool.and_true]
   decide
 
-private theorem friCheckK_param_eq (tx ro : List UInt8) (htx : tx.length = 19447) (hro : ro.length = 8128) :
+private theorem friCheckK_param_eq (tx ro : List UInt8) (htx : tx.length = 19544) (hro : ro.length = 8128) :
     ELF.checkK (mkFriWorkerObjParam tx ro) ⟨⟨friElfObjParam tx ro⟩⟩ = true := by
   have hLen := friElfObjParam_len tx ro htx hro
   have ⟨hWin, hDrop, hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7, hs8⟩ := friElfObjParam_slices tx ro htx hro

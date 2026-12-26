@@ -38,6 +38,11 @@ open IxCCAiurNative
 #print axioms IxCCAiurNative.populateElf_seccomp_confined
 #print axioms IxCCAiurNative.populateElf_trailer_integrity
 #print axioms IxCCAiurNative.populateAvx512Kernels_certified
+#print axioms IxCCAiurNative.popAvxSubWithBorrow_sound
+#print axioms IxCCAiurNative.popAvxAddWithCarry_sound
+#print axioms IxCCAiurNative.popAvxCanon_sound
+#print axioms IxCCAiurNative.popAvxAddCanon_sound
+#print axioms IxCCAiurNative.popAvxMulCore_sound
 
 /-! ## Circuit 1: Multi-Column Goldilocks Arithmetic + Conditional Witness Inversions (`0`-valued!) -/
 
@@ -491,6 +496,94 @@ def main : IO Unit := do
     unless rc != 0 do
       throw (IO.userError s!"SECURITY FAILURE: active div-by-zero exited 0 on {nT}T!")
     IO.println s!"  PASS | Active div-by-zero ({nT}T, row 300): trapped fail-closed rc={rc} ({err.trimAscii})"
+
+  -- ===========================================================================
+  -- TEST 4b: P0-3 Adversarial `<numRowsOverride>` 64-Bit Wraparound & OOB Controls
+  --          + P1-3 Capacity Guards & Non-Canonical `.rodata` Canonicalization!
+  -- ===========================================================================
+  IO.println "\n[4b/5] P0-3 Adversarial <numRowsOverride> Wraparound/OOB & P1-3 Capacity/Canon Controls..."
+  -- Compute adversarial wraparound numRowsOverride targeting ctrlBase (0x1000_0000) & worker 0 stack:
+  -- S = (target - (proverSharedArenaBase + 0x1000)) mod 2^64, numRowsOverride = S / 8
+  let matBaseU64 : UInt64 := UInt64.ofNat (IxCC.X86.Exe.Thread.ProverShell.proverSharedArenaBase + 0x1000)
+  let ctrlTargetU64 : UInt64 := UInt64.ofNat IxCC.X86.Exe.ThreadShell.ctrlBase
+  let stackTargetU64 : UInt64 := UInt64.ofNat (IxCC.X86.Exe.ThreadShell.ctrlBase + 0x4000)
+  let wrapCtrlRows : Nat := ((ctrlTargetU64 - matBaseU64) >>> 3).toNat
+  let wrapStackRows : Nat := ((stackTargetU64 - matBaseU64) >>> 3).toNat
+  let wrapShiftZero : Nat := 1 <<< 61 -- `numRows << 3` wraps to 0 mod 2^64!
+  let wrapMaxU64 : Nat := (UInt64.ofNat (2 ^ 64 - 1)).toNat -- `numRows + 255` wraps!
+  let overArenaRows : Nat := 2000000 -- > 16 MiB sharedArenaBytes of bin2 (cols * 16 MB > 16 MiB)
+  for (lbl, ovr) in [
+      ("wrap_ctrlBase", wrapCtrlRows),
+      ("wrap_workerStack", wrapStackRows),
+      ("wrap_shl3_zero", wrapShiftZero),
+      ("wrap_u64_max", wrapMaxU64),
+      ("exceeds_sharedArena", overArenaRows)
+    ] do
+    for nT in #[1, 4] do
+      let (rcAdv, outAdv, _, _) ← runNativeBinary bin2 #[toString nT, toString ovr, toString PopMode.digestOnly, "0"]
+      unless rcAdv != 0 && outAdv.isEmpty do
+        throw (IO.userError s!"SECURITY FAILURE P0-3 ({lbl}, {nT}T, ovr={ovr}): expected non-zero trap & 0B stdout, got rc={rcAdv} out={outAdv.size}B!")
+  -- Non-multiple-of-256 roNumRows (bin3 has 32 rows) with numRowsOverride > roNumRows MUST trap fail-closed!
+  for nT in #[1, 4] do
+    let (rcRo, outRo, _, _) ← runNativeBinary bin3 #[toString nT, "512", toString PopMode.digestOnly, "0"]
+    unless rcRo != 0 && outRo.isEmpty do
+      throw (IO.userError s!"SECURITY FAILURE P0-3 (roRows=32, override=512, {nT}T): expected trap, got rc={rcRo}!")
+  IO.println "  PASS | P0-3: ALL 6 adversarial <numRowsOverride> wraparound/OOB/rodata attacks trapped fail-closed (1T & 4T, 0B stdout, zero deadlock)!"
+
+  -- P1-3 Capacity guards: keyWords > 128, outWords > 96, and 0x4000 + maxNumTmps * 2048 > regionBytes MUST fail closed!
+  let badKeyPlan : PopulatePlan := {
+    name := "bad_key_129", numCols := 2, numWitnessCols := 2, inputCols := #[0], outputCols := #[1],
+    ops := #[.callLookup .always 0 "f" (List.replicate 129 (.col 0)) [1]],
+    stages := #[.scalarOp (.callLookup .always 0 "f" (List.replicate 129 (.col 0)) [1])]
+  }
+  match lowerPopulateToLir badKeyPlan with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE P1-3: accepted keyWords = 129 (> 128)!")
+  | .error _ => pure ()
+  let badOutPlan : PopulatePlan := {
+    name := "bad_out_97", numCols := 100, numWitnessCols := 100, inputCols := #[0], outputCols := #[1],
+    ops := #[.callLookup .always 0 "f" [.col 0] (List.range 97)],
+    stages := #[.scalarOp (.callLookup .always 0 "f" [.col 0] (List.range 97))]
+  }
+  match lowerPopulateToLir badOutPlan with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE P1-3: accepted outWords = 97 (> 96)!")
+  | .error _ => pure ()
+  let badTmpPlan : PopulatePlan := {
+    name := "bad_tmps_1020", numCols := 2, numWitnessCols := 2, inputCols := #[0], outputCols := #[1],
+    ops := #[],
+    stages := #[.vecTile #[.bcast (.tmp 1019) 1] 1020]
+  }
+  match lowerPopulateToLir badTmpPlan (2 * 1024 * 1024) with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE P1-3: accepted 0x4000 + 1020 * 2048 > 2 MiB regionBytes!")
+  | .error _ => pure ()
+  -- P1-3 `.rodata` canonicalization check: non-canonical `p` & `p + 7` in ALL FrozenTraceInput tables canonicalize to `0` & `7`!
+  let nonCanInp : FrozenTraceInput := {
+    rowInputs := #[#[glModU64, glModU64 + 7]]
+    rowMults := #[glModU64 + 5]
+    queries := #[{ calleeId := 0, calleeName := "q", inWords := 1, outWords := 1, rows := #[(#[glModU64], #[glModU64 + 9])] }]
+    roms := #[{ width := 1, rows := #[#[glModU64 + 11]] }]
+    ioChannels := #[{ channelId := glModU64, words := #[glModU64 + 13] }]
+    staticHints := #[{ channel := "h", key := #[glModU64], output := #[glModU64 + 17] }]
+  }
+  let roPlan : PopulatePlan := {
+    name := "ro_canon", numCols := 2, numWitnessCols := 2, inputCols := #[0, 1], outputCols := #[0], ops := #[], stages := #[]
+  }
+  let roBs := encodePopRodata roPlan nonCanInp
+  let readRoU64 (off : Nat) : UInt64 := (readU64LE? roBs off).getD 0xDEADBEEF
+  let multOff := (readRoU64 0x40).toNat
+  let qDirOff := (readRoU64 0x48).toNat
+  let qDataOff := (readRoU64 (qDirOff + 24)).toNat
+  let romDirOff := (readRoU64 0x50).toNat
+  let romDataOff := (readRoU64 (romDirOff + 16)).toNat
+  let ioDirOff := (readRoU64 0x58).toNat
+  let ioDataOff := (readRoU64 (ioDirOff + 16)).toNat
+  let hintsOff := (readRoU64 0x60).toNat
+  unless readRoU64 multOff == 5 &&
+         readRoU64 qDataOff == 0 && readRoU64 (qDataOff + 8) == 9 &&
+         readRoU64 romDataOff == 11 &&
+         readRoU64 ioDirOff == 0 && readRoU64 ioDataOff == 13 &&
+         readRoU64 (hintsOff + 32) == 0 && readRoU64 (hintsOff + 40) == 17 do
+    throw (IO.userError "SECURITY FAILURE P1-3: encodePopRodata did not canonicalize all field words mod p!")
+  IO.println "  PASS | P1-3: capacity guards (key>128, out>96, tmps>regionBytes) rejected & encodePopRodata canonicalized ALL tables mod p!"
 
   -- ===========================================================================
   -- TEST 5: LIVE Xeon 64-Column Throughput & Scaling Benchmark (1T / 4T / 16T / 32T)

@@ -142,6 +142,71 @@ private def buildStreamObject : Except String ByteArray := do
   }).mapError fun e => s!"ELF.write failed: {repr e}"
   pure obj
 
+/-- Build an adversarial uncertified `.o` object exercising `P2-1` `StreamShell` defense-in-depth
+pointer guards (`(r12 & 7) == 0`, `r12 ≥ regionStart`, `r12 + 24 + len ≤ segEnd`):
+- `cx_bad_align`: returns `rdi + 2` (even, passes `& 1 == 0`, fails 8-byte `& 7 == 0` -> exit 71).
+- `cx_bad_oob_lo`: returns `dataBase` (stack segment `< regionStart` -> exit 71).
+- `cx_bad_len_ovf`: writes valid DR3 header at `rdi + 256` with `len = cap = 0xFFFFFFFFFFFFFFF0`
+  (64-bit wraparound `r12 + 24 + len` -> exit 71).
+- `cx_bad_len_hi`: writes valid DR3 header at `rdi + 256` with `len = cap = 0x20000` (> 64 KiB
+  `regionArea` -> exit 71).
+- `cx_good_heap`: writes valid DR3 `ByteArray` `"OK"` at `rdi + 256` (8-aligned, in heap) -> exit 0. -/
+private def buildP21DefenseObject : Except String ByteArray := do
+  let prog : X86.Program := {
+    entry := 0
+    blocks := #[
+      -- 0: cx_init
+      { instructions := #[movI .rax 0], terminator := .ret },
+      -- 1: cx_bad_align -> rdx := rdi + 2
+      { instructions := #[
+          X86.Instr.lea .rdx (addr .rdi 2),
+          movI .rax 0],
+        terminator := .ret },
+      -- 2: cx_bad_oob_lo -> rdx := dataBase
+      { instructions := #[
+          movI .rdx dataBase,
+          movI .rax 0],
+        terminator := .ret },
+      -- 3: cx_bad_len_ovf -> header at rdi+256 with len = cap = 0xFFFFFFFFFFFFFFF0
+      { instructions := #[
+          X86.Instr.lea .rdx (addr .rdi 256),
+          movI .rcx immortalByteArrayHeader, st (addr .rdx 0) .rcx,
+          movI .rcx 0xFFFFFFFFFFFFFFF0, st (addr .rdx 8) .rcx, st (addr .rdx 16) .rcx,
+          movI .rax 0],
+        terminator := .ret },
+      -- 4: cx_bad_len_hi -> header at rdi+256 with len = cap = 0x20000 (> 64 KiB region)
+      { instructions := #[
+          X86.Instr.lea .rdx (addr .rdi 256),
+          movI .rcx immortalByteArrayHeader, st (addr .rdx 0) .rcx,
+          movI .rcx 0x20000, st (addr .rdx 8) .rcx, st (addr .rdx 16) .rcx,
+          movI .rax 0],
+        terminator := .ret },
+      -- 5: cx_good_heap -> valid DR3 ByteArray "OK" at rdi+256
+      { instructions := #[
+          X86.Instr.lea .rdx (addr .rdi 256),
+          movI .rcx immortalByteArrayHeader, st (addr .rdx 0) .rcx,
+          movI .rcx 2, st (addr .rdx 8) .rcx, st (addr .rdx 16) .rcx,
+          movI .rcx 0x4B4F, st (addr .rdx 24) .rcx,
+          movI .rax 0],
+        terminator := .ret }
+    ]
+  }
+  let encoded ← (X86.Encode.Program.encode prog).mapError fun e => s!"encode p21 failed: {repr e}"
+  let obj ← (ELF.write {
+    encoded
+    entryBlock := 0
+    exportName := "cx_init"
+    exports := [
+      ("cx_bad_align", 1),
+      ("cx_bad_oob_lo", 2),
+      ("cx_bad_len_ovf", 3),
+      ("cx_bad_len_hi", 4),
+      ("cx_good_heap", 5)
+    ]
+    provenance := dummyProvenance
+  }).mapError fun e => s!"ELF.write p21 failed: {repr e}"
+  pure obj
+
 private def flipByte (bs : ByteArray) (i : Nat) : ByteArray :=
   if h : i < bs.size then
     bs.set i (bs[i] ^^^ 0xFF)
@@ -293,7 +358,32 @@ def part : Part := fun a o work => do
     expect a (cg == 0 && eg == "") s!"live .rodata anchor verifier (match): expected 0, got {cg} err={repr eg}"
     let (cb, _, eb) ← runWithStdinBytes anchorPath badIn
     expect a (cb == 1 && eb == "") s!"live .rodata anchor verifier (tamper): expected 1, got {cb} err={repr eb}"
-    lines := lines.push "live Linux x86-64: .rodata PF_R read + SIGSEGV write guard + ByteArray streaming echo/overflow/anchor OK"
+
+    -- 3f. Live P2-1 StreamShell defense-in-depth pointer alignment & arena-range controls
+    let p21Obj ← IO.ofExcept buildP21DefenseObject
+    for (lbl, sym) in [
+        ("unaligned_ptr_mod8", "cx_bad_align"),
+        ("below_regionStart", "cx_bad_oob_lo"),
+        ("len_u64_wraparound", "cx_bad_len_ovf"),
+        ("len_past_regionEnd", "cx_bad_len_hi")
+      ] do
+      let ceBad ← match StreamShell.writeChecked smallLayout .byteArray sym p21Obj with
+        | .ok c => pure c
+        | .error e => throw (IO.userError s!"StreamShell.writeChecked({sym}) failed: {e.render}")
+      let badPath := work / s!"stream_p21_{lbl}"
+      IxCCTests.Exe.writeExe badPath ceBad.checked.bytes
+      let (rcBad, outBad, errBad) ← runWithStdinBytes badPath ByteArray.empty
+      expect a (rcBad == 71 && outBad.isEmpty && !errBad.isEmpty)
+        s!"live P2-1 {lbl}: expected exit 71 + 0B stdout, got code={rcBad} out={outBad.size}B err={repr errBad}"
+    let ceGoodHeap ← match StreamShell.writeChecked smallLayout .byteArray "cx_good_heap" p21Obj with
+      | .ok c => pure c
+      | .error e => throw (IO.userError s!"StreamShell.writeChecked(cx_good_heap) failed: {e.render}")
+    let goodHeapPath := work / "stream_p21_good_heap"
+    IxCCTests.Exe.writeExe goodHeapPath ceGoodHeap.checked.bytes
+    let (rcGh, outGh, errGh) ← runWithStdinBytes goodHeapPath ByteArray.empty
+    expect a (rcGh == 0 && outGh == "OK".toUTF8 && errGh == "")
+      s!"live P2-1 valid heap ByteArray: expected OK (rc=0), got code={rcGh} out={repr outGh} err={repr errGh}"
+    lines := lines.push "live Linux x86-64: .rodata PF_R read + SIGSEGV write guard + ByteArray streaming echo/overflow/anchor + P2-1 alignment/arena guards OK"
   else
     lines := lines.push "live Linux x86-64 skipped (pass --run)"
 

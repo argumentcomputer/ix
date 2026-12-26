@@ -237,6 +237,60 @@ structure PopulatePlan where
   calleeNames : Array String := #[]
   deriving Repr, BEq, Inhabited
 
+/-- Maximum `TileBuf.tmp` slot count required by `t` (`0` for `.col`, `t + 1` for `.tmp t`). -/
+def TileBuf.tmpBound : TileBuf → Nat
+  | .col _ => 0
+  | .tmp t => t + 1
+
+/-- Maximum `TileBuf.tmp` slot count referenced by a single `VecTileOp`. -/
+def VecTileOp.maxTmpBound : VecTileOp → Nat
+  | .bcast d _ => d.tmpBound
+  | .copy d s | .neg d s | .eqZero d s => max d.tmpBound s.tmpBound
+  | .add d a b | .sub d a b | .mul d a b => max d.tmpBound (max a.tmpBound b.tmpBound)
+  | .select d c t f => max (max d.tmpBound c.tmpBound) (max t.tmpBound f.tmpBound)
+  | .batchInv d s p? _ =>
+      max (max d.tmpBound s.tmpBound) (match p? with | none => 0 | some p => p.tmpBound)
+  | .writeMult _ => 0
+
+/-- Maximum `keyBuf` word width required by a `PopOp` (`P1-3`). -/
+def PopOp.keyWords : PopOp → Nat
+  | .callLookup _ _ _ args _ => args.length
+  | .romStoreLookup _ _ width vals _ => max width vals.length
+  | .hintEval _ _ key _ => key.length
+  | _ => 0
+
+/-- Maximum `outBuf` word width required by a `PopOp` (`P1-3`). -/
+def PopOp.outWords : PopOp → Nat
+  | .callLookup _ _ _ _ dests => dests.length
+  | .romLoadLookup _ _ width _ dests => max width dests.length
+  | .hintEval _ _ _ dests => dests.length
+  | _ => 0
+
+/-- Maximum `TileBuf.tmp` slots required across all `vecTile` stages of `plan` (`P1-3`). -/
+def PopulatePlan.maxNumTmps (plan : PopulatePlan) : Nat :=
+  plan.stages.foldl (init := 0) fun acc st =>
+    match st with
+    | .vecTile ops numTmps =>
+        let opMax := ops.foldl (init := numTmps) fun m op => max m op.maxTmpBound
+        max acc opMax
+    | .scalarOp _ => acc
+
+/-- Maximum `keyBuf` word count across all scalar ops of `plan` (`P1-3`). -/
+def PopulatePlan.maxKeyWords (plan : PopulatePlan) : Nat :=
+  let fromStages := plan.stages.foldl (init := 0) fun acc st =>
+    match st with
+    | .scalarOp op => max acc op.keyWords
+    | .vecTile _ _ => acc
+  plan.ops.foldl (init := fromStages) fun acc op => max acc op.keyWords
+
+/-- Maximum `outBuf` word count across all scalar ops of `plan` (`P1-3`). -/
+def PopulatePlan.maxOutWords (plan : PopulatePlan) : Nat :=
+  let fromStages := plan.stages.foldl (init := 0) fun acc st =>
+    match st with
+    | .scalarOp op => max acc op.outWords
+    | .vecTile _ _ => acc
+  plan.ops.foldl (init := fromStages) fun acc op => max acc op.outWords
+
 /-! ## Lowering `PopExpr` & `PopOp` into Fused `VecTileOp` Stages -/
 
 private structure TileBuild where
@@ -621,9 +675,11 @@ def FrozenTraceInput.ofCleanRoomExec (plan : PopulatePlan)
 `CleanRoomInterp.evalBuiltinHint` and `CleanRoomInterp.evalIoHint` bit-for-bit!). -/
 def evalPopHintRef (inp : FrozenTraceInput) (channel : String) (key : Array UInt64)
     (outWidth : Nat) : Except String (Array UInt64) := do
-  -- 1. Check frozen static hints
-  match inp.staticHints.find? (fun h => h.channel == channel && h.key == key && h.output.size == outWidth) with
-  | some h => return h.output
+  let canW (w : UInt64) : UInt64 := (Goldilocks.canonicalize ⟨w⟩).val
+  let canKey := key.map canW
+  -- 1. Check frozen static hints (canonicalizing field words to match `encodePopRodata`)
+  match inp.staticHints.find? (fun h => h.channel == channel && h.key.map canW == canKey && h.output.size == outWidth) with
+  | some h => return h.output.map canW
   | none =>
       let fpKey := key.map fun w => Aiur.Execution.CleanRoom.Fp.ofNat w.toNat
       -- 2. Check IOBuffer read hints (`io.read`, `ixvm.io.read`, `stark.io.read{1,8,64}`)
@@ -648,12 +704,13 @@ def evalPopulateRowRef (plan : PopulatePlan) (inp : FrozenTraceInput) (rowIdx : 
     Except String (Array UInt64) := do
   let some inVals := inp.rowInputs[rowIdx]?
     | throw s!"evalPopulateRowRef: rowIdx {rowIdx} out of bounds ({inp.rowInputs.size})"
+  let canW (w : UInt64) : UInt64 := (Goldilocks.canonicalize ⟨w⟩).val
   let mut row := Array.replicate plan.numCols (0 : UInt64)
   for k in [:min plan.inputCols.size inVals.size] do
     let c := plan.inputCols[k]!
     if c < row.size then
-      row := row.set! c (Goldilocks.canonicalize ⟨inVals[k]!⟩).val
-  let rowMult := inp.rowMults[rowIdx]?.getD 1
+      row := row.set! c (canW inVals[k]!)
+  let rowMult := canW (inp.rowMults[rowIdx]?.getD 1)
   for op in plan.ops do
     match op with
     | .assign pred dests vals =>
@@ -689,9 +746,9 @@ def evalPopulateRowRef (plan : PopulatePlan) (inp : FrozenTraceInput) (rowIdx : 
           let args := (argExprs.map (·.eval row)).toArray
           let some tbl := inp.queries[calleeId]?
             | throw s!"evalPopulateRowRef: missing query table {calleeId} (`{cname}`)"
-          match tbl.rows.find? (fun (k, _) => k == args) with
+          match tbl.rows.find? (fun (k, _) => k.map canW == args) with
           | some (_, outVals) =>
-              for (d, v) in dests.zip outVals.toList do
+              for (d, v) in dests.zip (outVals.map canW).toList do
                 if d < row.size then row := row.set! d v
           | none => throw s!"evalPopulateRowRef: missing query entry for `{cname}` at row {rowIdx}"
     | .romStoreLookup pred bucketIdx _width valExprs dest =>
@@ -699,7 +756,7 @@ def evalPopulateRowRef (plan : PopulatePlan) (inp : FrozenTraceInput) (rowIdx : 
           let vals := (valExprs.map (·.eval row)).toArray
           let some bkt := inp.roms[bucketIdx]?
             | throw s!"evalPopulateRowRef: missing ROM bucket {bucketIdx}"
-          match bkt.rows.findIdx? (· == vals) with
+          match bkt.rows.findIdx? (fun r => r.map canW == vals) with
           | some addr =>
               if dest < row.size then row := row.set! dest (UInt64.ofNat addr)
           | none => throw s!"evalPopulateRowRef: missing ROM cell in bucket {bucketIdx} at row {rowIdx}"
@@ -710,7 +767,7 @@ def evalPopulateRowRef (plan : PopulatePlan) (inp : FrozenTraceInput) (rowIdx : 
             | throw s!"evalPopulateRowRef: missing ROM bucket {bucketIdx}"
           let some vals := bkt.rows[addr]?
             | throw s!"evalPopulateRowRef: ROM load OOB addr={addr} in bucket {bucketIdx}"
-          for (d, v) in dests.zip vals.toList do
+          for (d, v) in dests.zip (vals.map canW).toList do
             if d < row.size then row := row.set! d v
     | .hintEval pred channel keyExprs dests =>
         if pred.isActive row then

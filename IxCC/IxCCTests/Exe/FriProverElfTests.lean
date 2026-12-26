@@ -83,7 +83,8 @@ private def requireStandardAxioms (names : List Name) : CommandElabM Unit := do
   `IxCC.X86.Exe.Thread.FriProverElf.friProverElf_valid,
   `IxCC.X86.Exe.Thread.FriProverElf.friProverElf_seccomp_and_zeroize,
   `IxCC.X86.Exe.Thread.FriProverElf.friProverElf_leafKernels_certified,
-  `IxCC.X86.Exe.Thread.FriProverElf.friProverElf_trailer_integrity
+  `IxCC.X86.Exe.Thread.FriProverElf.friProverElf_trailer_integrity,
+  `IxCC.X86.Exe.Thread.FriProverElf.friZkSeed_fail_closed
 ]
 
 end CompileTimeFences
@@ -139,6 +140,26 @@ private def buildMinimalWorkerObj : Except String ByteArray :=
     exports := [("cx_worker", 1)]
     provenance := friWorkerProvenance
   }).mapError fun _ => "ELF.write minimal worker failed"
+
+/-- Standalone `ProverShell` negative-control ELF linking the REAL `friWorkerObjBytes`
+whose startup zeroes `[ctrlBase + proverSeedOff .. +112)` before entering `cx_worker`.
+Under `P1-2`, invoking `zkFlag = 1` across `1T` and `4T` MUST fail closed with exit code `68`
+(`ProverMessage.trap.status`), `0` bytes `stdout`, and zero barrier deadlock! -/
+private def buildZeroSeedFriControlElf : Except String ByteArray := do
+  let cfg := friProverConfig true
+  let sh (dataAddr : Nat) : Shell.Program :=
+    let baseProg := proverShell { arity := 3, root := "cx_worker", config := cfg, data := dataAddr }
+    { blocks := baseProg.blocks.set! PB.seedKatCopy
+        { instructions := zeroizeSeedInstrs, terminator := .jump (UInt32.ofNat PB.prctl) } }
+  let fr : Frame := {
+    data := proverDataBytes 3 cfg.deterministicSeed?
+    code := sh
+    exports := [initSymbol, "cx_worker"]
+    segments := cfg.segments
+  }
+  let c ← (writeThreadForWith fr friWorkerObjBytes none).mapError fun e =>
+    s!"zero-seed FRI control failed: {e.render}"
+  return c.bytes
 
 /-- Standalone `ProverShell` negative-control ELF whose synthetic `auxv` omits `AT_RANDOM (25)`.
 Must fail closed with exit code `78` (`ProverMessage.seedErr.status`). -/
@@ -254,6 +275,24 @@ def runAll : IO UInt32 := do
   -- 2. Verify E9 09 [0x00, 0x06] trailer & core hash binding on BOTH KAT and OS-entropy ELFs
   checkEmittedCert failures "kat" eKat
   checkEmittedCert failures "os" eOs
+
+  -- 2b. P1-2 Lean API fail-closed negative controls (empty, < 32B, and all-zero 32B prefix rejected!)
+  for (lbl, badSeed) in ([
+      ("empty", ByteArray.empty),
+      ("4B", ⟨#[1, 2, 3, 4]⟩),
+      ("16B", ⟨Array.replicate 16 0xAA⟩),
+      ("31B", ⟨Array.replicate 31 0x5A⟩),
+      ("zero32B", ⟨Array.replicate 32 0x00⟩),
+      ("zero32B_prefix_64B", ⟨Array.replicate 32 0x00 ++ Array.replicate 32 0xFF⟩)
+    ] : List (String × ByteArray)) do
+    checkCond failures s!"p1_2_validate_{lbl}" (!(validateFriZkSeed badSeed).isOk)
+      s!"validateFriZkSeed accepted invalid seed ({lbl})"
+    checkCond failures s!"p1_2_csprng_init_{lbl}" ((RefCsprng.init badSeed).isNone)
+      s!"RefCsprng.init accepted invalid seed ({lbl})"
+    checkCond failures s!"p1_2_proveFriRef_zk_{lbl}" ((proveFriRef true badSeed).isNone)
+      s!"proveFriRef true accepted invalid seed ({lbl})"
+    checkCond failures s!"p1_2_emitWithSeed_{lbl}" (!(emitFriProverElfWithSeed badSeed).isOk)
+      s!"emitFriProverElfWithSeed accepted invalid seed ({lbl})"
 
   -- 3. Write binaries + worker .text to temp dir and inspect via file / readelf / objdump
   let workDir : FilePath := "/tmp/ixcc-fri-prover-elf-tests"
@@ -441,6 +480,22 @@ def runAll : IO UInt32 := do
   let wkOut ← IO.Process.output { cmd := allowWakeExe.toString, args := #[] }
   checkCond failures "ctrl_post_seccomp_futex_wake_ok" (wkOut.exitCode == 0)
     s!"expected exit=0, got exit={wkOut.exitCode} stderr={wkOut.stderr}"
+
+  -- 7g. LIVE Xeon runtime P1-2 all-zero 32B ZK seed fail-closed rejection (1T & 4T, zero barrier deadlock!)
+  let zeroSeedBytes ← IO.ofExcept buildZeroSeedFriControlElf
+  let zeroSeedExe := workDir / "neg_fri_zero_zk_seed"
+  IO.FS.writeBinFile zeroSeedExe zeroSeedBytes
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", zeroSeedExe.toString] }
+  for nt in ([1, 4] : List Nat) do
+    let (rcZ, outZ, errZ, _) ← runElfBin zeroSeedExe #[toString nt, "1"] outPath
+    checkCond failures s!"neg_live_zero_zkSeed_{nt}T"
+      (rcZ == 68 && outZ.size == 0 && !errZ.isEmpty)
+      s!"expected exit=68 & 0B stdout, got exit={rcZ} stdout={outZ.size} B stderr={errZ}"
+  -- Transparent mode (zkFlag = 0) with zero seed still succeeds cleanly
+  let (rcZt, outZt, errZt, _) ← runElfBin zeroSeedExe #["2", "0"] outPath
+  checkCond failures "ctrl_live_zero_seed_transparent_ok"
+    (rcZt == 0 && outZt == refV7)
+    s!"transparent mode failed with zero seed: rc={rcZt} err={errZt}"
 
   let nFail ← failures.get
   if nFail == 0 then
