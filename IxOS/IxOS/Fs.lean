@@ -388,11 +388,27 @@ termination_by fuel.toNat
 decreasing_by exact u64_sub_one_lt (by omega)
 
 /-- Split a `List UInt8` into chunks of at most `chunkCap` bytes (default `maxChunkBytes` = 4,093)
-as `List ByteArray`, ready for `FsAction.writeAll`. Uses a pure `UInt64` `maxChunks` counter so
-`IxCC` emits zero `NatLib` calls. -/
+as `List ByteArray`, ready for `FsAction.writeAll`. Uses a pure `UInt64` `maxChunks` counter
+(default `512`, up to ~2 MiB) so `IxCC` emits zero `NatLib` calls. -/
 def splitChunks (bs : List UInt8) (chunkCap : UInt64 := maxChunkBytes)
-    (maxChunks : UInt64 := 64) : List ByteArray :=
+    (maxChunks : UInt64 := 512) : List ByteArray :=
   splitChunksGo chunkCap maxChunks bs []
+
+/-- Repack a `PF_R` `ByteArray` chunk (`≤ maxChunkBytes`) into a fresh actor-owned `ByteArray`
+so the incoming `PF_R` arena can be dropped immediately at the next actor step boundary
+(`held_arenas ≤ 1` regardless of file size). Zero `NatLib`. -/
+def cloneBytes (bs : ByteArray) : ByteArray :=
+  ByteArray.mk bs.data.toList.toArray
+
+private def concatChunksRev (accRev : List UInt8) : List ByteArray → List UInt8
+  | [] => reverseAcc [] accRev
+  | c :: rest => concatChunksRev (reverseAcc accRev c.data.toList) rest
+
+/-- Flatten a list of `ByteArray` chunks (e.g. from `FsClientEvent.readBytesDone`) into a
+single `List UInt8` in `O(N)` time and `O(1)` stack with zero single-cell size cap and zero
+`NatLib` primitives. -/
+def concatChunksBytes (chunks : List ByteArray) : List UInt8 :=
+  concatChunksRev [] chunks
 
 /-- Measure a `ByteArray`'s length as `UInt64` via structural list traversal (zero `NatLib`). -/
 def byteArrayLenU64 (bs : ByteArray) : UInt64 :=
@@ -432,6 +448,7 @@ inductive FsClientEvent where
   | readStatsDone (totalSize chunks : UInt64) (stats : TextStats)
   | pureWord      (val : UInt64)
   | fsErr         (errno : UInt64)
+  | readBytesDone (totalSize chunks : UInt64) (data : List ByteArray)
 
 /-- High-level action returned by a user FS actor step function. -/
 inductive FsAction (S : Type) where
@@ -442,6 +459,7 @@ inductive FsAction (S : Type) where
   | writeAll     (cap : DirCap) (path : String) (chunks : List ByteArray) (next : S)
   | readStatsAll (cap : DirCap) (path : String) (next : S)
   | callPure     (slotIdx : UInt64) (resp : FsResp) (next : S)
+  | readBytesAll (cap : DirCap) (path : String) (next : S)
 
 /-- Driver state wrapping user state `S`. Constructor 0 (`init`) is nullary (`ctor0Word 0 = 1`),
 matching `ixos_actor_entry`'s startup state word! -/
@@ -459,6 +477,10 @@ inductive FsDriverState (S : Type) where
                  (stats : TextStats) (user : S)
   | streamResp   (cap : DirCap) (path : String) (offset chunks : UInt64)
                  (stats : TextStats) (user : S)
+  | bytesSend    (cap : DirCap) (path : String) (offset chunks : UInt64)
+                 (accRev : List ByteArray) (user : S)
+  | bytesResp    (cap : DirCap) (path : String) (offset chunks : UInt64)
+                 (accRev : List ByteArray) (user : S)
 
 /-- Dispatch one high-level `FsAction S` into the low-level `FsActorStep (FsDriverState S)`. -/
 def dispatchAction {S : Type} : FsAction S → FsActorStep (FsDriverState S)
@@ -488,6 +510,9 @@ def dispatchAction {S : Type} : FsAction S → FsActorStep (FsDriverState S)
       (FsDriverState.streamSend cap path 0 0 TextStats.empty next)
   | FsAction.callPure slotIdx resp next =>
     FsActorStep.callFrozen slotIdx resp 0 (FsDriverState.waitPure next)
+  | FsAction.readBytesAll cap path next =>
+    FsActorStep.sendFrozen cap.reqChan (DirCap.readReq path 0 maxChunkBytes)
+      (FsDriverState.bytesSend cap path 0 0 [] next)
 
 /-- Internal result of one first-order driver transition: either an immediate low-level
 `FsActorStep` (such as `recv` or the next multi-chunk read/write) or a high-level
@@ -566,6 +591,37 @@ private def stepDriver {S : Type} (initUser : S)
         DriverRes.deliver user (FsClientEvent.fsErr e)
       | _ => DriverRes.step (FsActorStep.exit 97)
     | _ => DriverRes.step (FsActorStep.exit 98)
+  | FsDriverState.bytesSend cap path off chunks accRev user =>
+    match ev with
+    | FsActorEvent.okWord _ =>
+      DriverRes.step (FsActorStep.recv cap.respChan
+        (FsDriverState.bytesResp cap path off chunks accRev user))
+    | _ => DriverRes.step (FsActorStep.exit 99)
+  | FsDriverState.bytesResp cap path off chunks accRev user =>
+    match ev with
+    | FsActorEvent.okReply r _ =>
+      match r with
+      | FsResp.okBytes totalSize _ data =>
+        let chunkLen := byteArrayLenU64 data
+        if u64Eq chunkLen 0 then
+          DriverRes.deliver user
+            (FsClientEvent.readBytesDone totalSize chunks (reverseAcc [] accRev))
+        else
+          let ownedChunk := cloneBytes data
+          let accRev'    := ownedChunk :: accRev
+          let off'       := off + chunkLen
+          let chunks'    := chunks + 1
+          if u64Lt off' totalSize then
+            DriverRes.step (FsActorStep.sendFrozen cap.reqChan
+              (DirCap.readReq path off' maxChunkBytes)
+              (FsDriverState.bytesSend cap path off' chunks' accRev' user))
+          else
+            DriverRes.deliver user
+              (FsClientEvent.readBytesDone totalSize chunks' (reverseAcc [] accRev'))
+      | FsResp.err e =>
+        DriverRes.deliver user (FsClientEvent.fsErr e)
+      | _ => DriverRes.step (FsActorStep.exit 100)
+    | _ => DriverRes.step (FsActorStep.exit 101)
 
 /-- Reusable driver turning a clean high-level `(S → FsClientEvent → FsAction S)` program into
 a native `EntryKind.actor` entrypoint runnable directly by `ixosd`. Handles:
