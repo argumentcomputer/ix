@@ -17,6 +17,7 @@ import IxOS.Util.Echo
 import IxOS.Util.Touch
 import IxOS.Util.Cp
 import IxOS.Util.Hexdump
+import IxOS.Util.Mkdirp
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -51,6 +52,7 @@ open IxOS.Util.Echo
 open IxOS.Util.Touch
 open IxOS.Util.Cp
 open IxOS.Util.Hexdump
+open IxOS.Util.Mkdirp
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -127,5 +129,9 @@ def cpStep (st : CpState) (ev : ConsoleFsEvent) : ConsoleFsStep CpState :=
 /-- `ix-hexdump`: O(1)-carry canonical 16-byte/line hex+ASCII stream transform (`capStreamXform`). -/
 def hexdumpStep (st : HexdumpState) (ev : StreamActorEvent) : StreamActorStep HexdumpState :=
   runStreamHexdump st ev
+
+/-- `ix-mkdirp`: capability-scoped nested directory creation actor (`capFsActorDyn`). -/
+def mkdirpStep (st : MkdirpState) (ev : ConsoleFsEvent) : ConsoleFsStep MkdirpState :=
+  runFsMkdirpDyn st ev
 
 end IxUtilMod

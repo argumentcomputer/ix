@@ -24,6 +24,7 @@ import IxOS.Util.Echo
 import IxOS.Util.Touch
 import IxOS.Util.Cp
 import IxOS.Util.Hexdump
+import IxOS.Util.Mkdirp
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM

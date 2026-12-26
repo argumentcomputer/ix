@@ -1126,6 +1126,7 @@ ix-echo|ix coreutils stream pipe src echo literal text|100% Ix zero-FS source: e
 ix-touch|ix coreutils fs actor touch create file dyn|100% Ix actor: creates empty <path> if missing without truncating existing (--rw)|ix_touch.ixsip
 ix-cp|ix coreutils fs actor cp copy file pair|100% Ix actor: multi-chunk file copy <src> <dst> via DirCap (--rw)|ix_cp.ixsip
 ix-hexdump|ix coreutils stream pipe xform hexdump hex binary inspect|100% Ix transform: canonical 16-byte/line hex + ASCII dump of Stream|ix_hexdump.ixsip
+ix-mkdirp|ix coreutils fs actor mkdirp mkdir dir create dyn|100% Ix actor: creates nested directory path <a/b/c> via DirCap (--rw)|ix_mkdirp.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1159,6 +1160,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capFsActorDyn, ixTouchAddr),
     (capFsActorPair, ixCpAddr),
     (capStreamXform, ixHexdumpAddr),
+    (capFsActorDyn, ixMkdirpAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
