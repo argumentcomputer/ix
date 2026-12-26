@@ -250,7 +250,7 @@ private def setByte (i : Nat) (v : UInt8) (b : ByteArray) : ByteArray :=
     fixed header (magic, version, flags, scope, two roots, the member count),
     then the member up to its last byte. -/
 private def firstPreimageTag (fatCat : Ix.Catalog.Catalog) : Nat :=
-  8 + 4 + 4 + 2 + 32 + 32 + 4 + (Ixon.runPut (Ix.Catalog.putMember fatCat.members[0]!)).size - 1
+  8 + 4 + 4 + 2 + 64 + 64 + 4 + (Ixon.runPut (Ix.Catalog.putMember fatCat.members[0]!)).size - 1
 
 /-- Malformed manifests, each with a phrase that both readers' refusals
     contain (an empty phrase: any refusal). -/

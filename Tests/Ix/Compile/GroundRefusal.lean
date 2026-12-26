@@ -124,7 +124,7 @@ def failClosedStatusTest : LSpec.Spec := do
       , ("one ungrounded entry", status.ungrounded.size == 1)
       , ("ungrounded names the bad axiom",
           status.ungrounded[0]?.map (·.1) == some statusBadName.toString)
-      , ("root is 64 hex chars", status.root.length == 64) ]
+      , ("root is 128 hex chars", status.root.length == 128) ]
     if let some (what, _) := checks.find? (!·.2) then
       fail s!"failed: {what}"
 

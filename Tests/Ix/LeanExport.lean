@@ -234,12 +234,14 @@ binds it at {atDefault}"
 
 def suite : LSpec.Spec := do
   readerTests
-  it "a 4.34.1 export compiles to exactly the native content, role binding included"
+  it s!"a {Lean.versionString} export compiles to exactly the native content, role binding included"
     fidelity
-  it "a 4.35.0 export binds its own Int.decLt, which the default role table refuses"
-    (foreignRoles "4.35.0" .intDecLt)
-  it "a 4.36.0 export binds its own Int.decLt, which the default role table refuses"
-    (foreignRoles "4.36.0" .intDecLt)
+  it "a 4.34.1 export binds its own Int.decLt, which the default role table refuses"
+    (foreignRoles "4.34.1" .intDecLt)
+  it "a 4.35.0 export binds its own Nat.lor, which the default role table refuses"
+    (foreignRoles "4.35.0" .natLor)
+  it "a 4.36.0 export binds its own Nat.lor, which the default role table refuses"
+    (foreignRoles "4.36.0" .natLor)
   it "a 4.33.1 export binds its own Nat.xor, which the default role table refuses"
     (foreignRoles "4.33.1" .natXor)
 

@@ -108,6 +108,45 @@ def arrayTheorems (names : List Name) : List Name :=
 def kinds (names : List Name) : List String :=
   (Ix.Compile.Equations.theorems names).toList.map (·.kind)
 
+/-- Synthetic kernel environment reproducing the pre-4.37 panic-formatter call
+graph (`panicWithPosWithDecl → mkPanicMessageWithDecl → List.toByteArray →
+ByteArray.push → Array.push / Array.emptyWithCapacity`) so the `deferFormatters`
+branch of `Ix.Compile.ArrayEquations.reachedOutsideTheorems` stays directly
+exercised on Lean 4.37.1+ where `String.ofList` switched to `List.utf8Encode`. -/
+def legacyFormatterEnv : IO Environment := do
+  let env ← Lean.mkEmptyEnvironment
+  let mut kenv := env.toKernelEnv
+  let u0 : Expr := .sort (.succ .zero)
+  let ty := u0
+  let mkDef (name : Name) (body : Expr) : Declaration :=
+    .defnDecl {
+      name, levelParams := [], type := ty, value := body,
+      hints := .opaque, safety := .safe, all := [name] }
+  let mkAx (name : Name) : Declaration :=
+    .axiomDecl { name, levelParams := [], type := ty, isUnsafe := false }
+  let app2 (a b : Name) : Expr :=
+    .app (.lam `x ty (.const b []) .default) (.const a [])
+  let decls : List Declaration := [
+    mkAx `Array.emptyWithCapacity,
+    mkAx `Array.push,
+    mkAx `Array.size,
+    mkDef `ByteArray.push (app2 `Array.emptyWithCapacity `Array.push),
+    mkDef `ByteArray.size (.const `Array.size []),
+    mkDef `mkPanicMessageWithDecl (.const `ByteArray.push []),
+    mkDef `mkPanicMessage (.const `ByteArray.push []),
+    mkDef `panicWithPosWithDecl (.const `mkPanicMessageWithDecl []),
+    mkDef `panicWithPos (.const `mkPanicMessage []),
+    mkDef `LegacyPanic.entry (.const `panicWithPosWithDecl []),
+    mkDef `LegacyPanic.positional (.const `panicWithPos []),
+    mkDef `LegacyPanic.format (.const `mkPanicMessageWithDecl []),
+    mkDef `LegacyPanic.formatPos (.const `mkPanicMessage []),
+    mkDef `LegacyPanic.mixed (app2 `ByteArray.size `panicWithPosWithDecl)]
+  for d in decls do
+    match kenv.addDecl {} d with
+    | .ok kenv' => kenv := kenv'
+    | .error _ => throw <| IO.userError "legacyFormatterEnv: decl rejected by kernel"
+  return Lean.Environment.ofKernelEnv kenv
+
 def suite : IO LSpec.Spec := do
   IO.FS.withTempDir fun dir => do
     let plain ← elaborate dir "Plain.lean" plainSource
@@ -133,9 +172,13 @@ def suite : IO LSpec.Spec := do
     let panicRoots := [`PanicFixture.entry, `PanicFixture.positional]
     let panicReached := panicWalk panicRoots
     let (_, panicClosed, _, _) ← Ix.Compile.Equations.close panicEnv panicRoots (words := true)
-    let direct := panicWalk [`PanicFixture.entry, `PanicFixture.format]
-    let directPos := panicWalk [`PanicFixture.formatPos, `PanicFixture.positional]
-    let mixed := panicWalk [`PanicFixture.mixed]
+    let mixedLive := panicWalk [`PanicFixture.mixed]
+    let legacyEnv ← legacyFormatterEnv
+    let legacyWalk := Ix.Compile.ArrayEquations.reachedOutsideTheorems legacyEnv
+    let legacyPanic := legacyWalk [`LegacyPanic.entry, `LegacyPanic.positional]
+    let direct := legacyWalk [`LegacyPanic.entry, `LegacyPanic.format]
+    let directPos := legacyWalk [`LegacyPanic.formatPos, `LegacyPanic.positional]
+    let mixed := legacyWalk [`LegacyPanic.mixed]
     let baEnv ← elaborate dir "ByteArray.lean" byteArraySource
     let baReached := Ix.Compile.ArrayEquations.reachedOutsideTheorems baEnv [`ByteArrayFixture.entry]
     let (_, baClosed, _, _) ← Ix.Compile.Equations.close baEnv [`ByteArrayFixture.entry] (words := true)
@@ -189,12 +232,14 @@ def suite : IO LSpec.Spec := do
           syntax is data for the elaborator, not run): {rangeReached.toList}"
         (rangeReached.isEmpty && (arrayTheorems (rangeClosed.map (·.1))).isEmpty)
       itBool s!"panic formatting alone adds no array equations or list helpers: {panicReached.toList}"
-        (panicReached.isEmpty && (arrayTheorems (panicClosed.map (·.1))).isEmpty)
+        (panicReached.isEmpty && legacyPanic.isEmpty &&
+          (arrayTheorems (panicClosed.map (·.1))).isEmpty)
       itBool "direct calls to either formatter still discover its array operations"
         ([direct, directPos].all fun ops => ops.contains `Array.emptyWithCapacity && ops.contains `Array.push)
       itBool s!"reading a byte array also includes the operations used only by its program's panic formatter: \
-          {mixed.toList}"
-        ([`Array.size, `Array.emptyWithCapacity, `Array.push].all mixed.contains)
+          {mixed.toList} (live: {mixedLive.toList})"
+        ([`Array.size, `Array.emptyWithCapacity, `Array.push].all mixed.contains &&
+          mixedLive.contains `Array.size)
       itBool s!"byte-array allocation, push, size, get! and set! reach the backing array operations \
           and propose their stored equations: {baProposals.map (·.subject)}"
         (baExpected.all fun (op, thm) => baReached.contains op &&

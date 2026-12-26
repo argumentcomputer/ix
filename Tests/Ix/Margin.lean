@@ -40,8 +40,8 @@ private def flipByte (bs : ByteArray) (idx : Nat) : ByteArray :=
 /-! ## Pure `Ix.Margin` unit & negative tamper tests -/
 
 private def sizingAndRoundtripUnits : LSpec.Spec := do
-  -- 256 constants: depth 8, exact wire size = 1 + 8*32 = 257 B <= 262 B
-  itBool "256-entry table builds with depth 8 and exact 257 B inclusion proofs (<= 262 B)" (Id.run do
+  -- 256 constants: depth 8, exact wire size = 1 + 8*64 = 513 B <= 524 B
+  itBool "256-entry table builds with depth 8 and exact 513 B inclusion proofs (<= 524 B)" (Id.run do
     let .ok tbl := MarginTable.build (mkEntries 256) | return false
     if tbl.entries.size != 256 || tbl.depth != 8 then return false
     for idx in #[0, 1, 7, 127, 128, 254, 255] do
@@ -49,7 +49,7 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
       let .ok proof := tbl.prove target | return false
       if proof.index.toNat != idx || proof.depth != 8 then return false
       let .ok wire := proof.ser | return false
-      if wire.size != 257 || wire.size > fermatMarginBudget then return false
+      if wire.size != 513 || wire.size > fermatMarginBudget then return false
       let .ok decoded := MarginProof.de wire | return false
       if decoded != proof then return false
       if !decoded.verify tbl.root target then return false
@@ -65,8 +65,8 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
     | .error _ => true
     | .ok _ => false)
 
-  itBool "1, 2, 3, 128, 255 leaf tables have exact wire sizes <= 262 B and verify all tested leaves" (Id.run do
-    for (n, expectedDepth, expectedSize) in #[(1, 0, 1), (2, 1, 33), (3, 2, 65), (128, 7, 225), (255, 8, 257)] do
+  itBool "1, 2, 3, 128, 255 leaf tables have exact wire sizes <= 524 B and verify all tested leaves" (Id.run do
+    for (n, expectedDepth, expectedSize) in #[(1, 0, 1), (2, 1, 65), (3, 2, 129), (128, 7, 449), (255, 8, 513)] do
       let .ok tbl := MarginTable.build (mkEntries n s!"sz{n}") | return false
       if tbl.depth != expectedDepth then return false
       for idx in #[0, tbl.entries.size / 2, tbl.entries.size - 1] do
@@ -78,19 +78,19 @@ private def sizingAndRoundtripUnits : LSpec.Spec := do
         if decoded != proof || !decoded.verify tbl.root target then return false
     return true)
 
-  itBool "128-entry embedded-leaf proof has exact 257 B wire size (<= 262 B) and verifies" (Id.run do
+  itBool "128-entry embedded-leaf proof has exact 513 B wire size (<= 524 B) and verifies" (Id.run do
     let .ok tbl := MarginTable.build (mkEntries 128 "emb") | return false
     for idx in #[0, 1, 63, 127] do
       let target := tbl.entries[idx]!.address
       let .ok proof := tbl.proveEmbedded target | return false
       let .ok wire := proof.ser | return false
-      if wire.size != 257 || wire.size > fermatMarginBudget then return false
+      if wire.size != 513 || wire.size > fermatMarginBudget then return false
       let .ok decoded := MarginEmbeddedProof.de wire | return false
       if decoded != proof || decoded.leaf != target then return false
       if !decoded.verify tbl.root then return false
     return true)
 
-  itBool "129-entry embedded-leaf proof is refused (would exceed 262 B budget)" (Id.run do
+  itBool "129-entry embedded-leaf proof is refused (would exceed 524 B budget)" (Id.run do
     let .ok tbl := MarginTable.build (mkEntries 129 "emb129") | return false
     match tbl.proveEmbedded tbl.entries[0]!.address with
     | .error _ => true
@@ -140,7 +140,7 @@ private def negativeTamperUnits : LSpec.Spec := do
     let .ok proof := tbl.prove target | return false
     let .ok wire := proof.ser | return false
     for level in [:8] do
-      let tampered := flipByte wire (1 + 32 * level + 13)
+      let tampered := flipByte wire (1 + 64 * level + 13)
       let .ok decoded := MarginProof.de tampered | return false
       if decoded.verify tbl.root target then return false
     return true)
@@ -156,10 +156,10 @@ private def negativeTamperUnits : LSpec.Spec := do
     let .ok tbl := MarginTable.build (mkEntries 256 "tamper-leaf") | return false
     let target := tbl.entries[88]!.address
     let .ok proof := tbl.prove target | return false
-    let wrongLeaf : Address := ⟨flipByte target.hash 31⟩
+    let wrongLeaf : Address := ⟨flipByte target.hash 63⟩
     return !proof.verify tbl.root wrongLeaf)
 
-  itBool "truncated, trailing-byte, empty, and over-deep (> 257 B) proofs are rejected" (Id.run do
+  itBool "truncated, trailing-byte, empty, and over-deep (> 513 B) proofs are rejected" (Id.run do
     let .ok tbl := MarginTable.build (mkEntries 256 "tamper-len") | return false
     let .ok proof := tbl.prove tbl.entries[0]!.address | return false
     let .ok wire := proof.ser | return false
@@ -182,8 +182,8 @@ private def negativeTamperUnits : LSpec.Spec := do
     if badIdx.verify tbl.root then return false
     -- Set unused bit 7 of index -> decoder refuses
     if (MarginEmbeddedProof.de (wire.set! 0 (wire[0]! ||| 0x80))).isOk then return false
-    -- Flip sibling byte
-    let .ok badSib := MarginEmbeddedProof.de (flipByte wire 40) | return false
+    -- Flip sibling byte (leaf occupies bytes 1..64, sibling 0 starts at 65)
+    let .ok badSib := MarginEmbeddedProof.de (flipByte wire 70) | return false
     if badSib.verify tbl.root then return false
     -- Wrong root
     if proof.verify (mkAddr "bad-root") then return false
@@ -292,21 +292,21 @@ public def runCli : IO UInt32 := do
     let tablePath := dir / "table256.ixon"
     let exp ← runIx #["margin", "export", "--leaves", ",".intercalate leaves256.toList,
       "--out", tablePath.toString]
-    ensure (exp.exitCode == 0 && exp.stdout.contains "256 constants" && exp.stdout.contains "257 B")
+    ensure (exp.exitCode == 0 && exp.stdout.contains "256 constants" && exp.stdout.contains "513 B")
       s!"margin export 256 failed:\n{exp.stdout}\n{exp.stderr}"
     let tblBytes ← IO.FS.readBinFile tablePath
     let tbl ← IO.ofExcept (Ix.Cli.MarginCmd.decodeMarginTableIxon tblBytes)
     ensure (tbl.entries.size == 256 && tbl.depth == 8) "exported table size/depth mismatch"
 
-    -- 2. Prove inclusion for entry 137 -> exact 257-byte binary file
+    -- 2. Prove inclusion for entry 137 -> exact 513-byte binary file
     let target := tbl.entries[137]!.address
     let proofPath := dir / "proof256.bin"
     let prv ← runIx #["margin", "prove", "--table", tablePath.toString,
       "--out", proofPath.toString, toString target]
-    ensure (prv.exitCode == 0 && prv.stdout.contains "257 B")
+    ensure (prv.exitCode == 0 && prv.stdout.contains "513 B")
       s!"margin prove 256 failed:\n{prv.stdout}\n{prv.stderr}"
     let raw ← IO.FS.readBinFile proofPath
-    ensure (raw.size == 257) s!"expected 257-byte margin proof, got {raw.size} B"
+    ensure (raw.size == 513) s!"expected 513-byte margin proof, got {raw.size} B"
 
     -- 3. Verify valid binary proof, hex proof, table-only, and --json against unverified root (exit 6)
     let ver ← runIx #["margin", "verify", "--root", toString tbl.root,
@@ -433,7 +433,7 @@ public def runCli : IO UInt32 := do
     let exp257 ← runIx #["margin", "export", "--leaves", ",".intercalate leaves257.toList]
     ensure (exp257.exitCode != 0) "margin export accepted 257 constants!"
 
-    -- 6. 128-entry embedded-leaf round-trip (exact 257 B)
+    -- 6. 128-entry embedded-leaf round-trip (exact 513 B)
     let leaves128 := leaves256.extract 0 128
     let table128Path := dir / "table128.ixon"
     let exp128 ← runIx #["margin", "export", "--max", "128",
@@ -446,7 +446,7 @@ public def runCli : IO UInt32 := do
       "--out", embPath.toString, toString target128]
     ensure (prvEmb.exitCode == 0) s!"margin prove --embed-leaf failed:\n{prvEmb.stderr}"
     let embRaw ← IO.FS.readBinFile embPath
-    ensure (embRaw.size == 257) s!"expected 257-byte embedded-leaf proof, got {embRaw.size} B"
+    ensure (embRaw.size == 513) s!"expected 513-byte embedded-leaf proof, got {embRaw.size} B"
     let verEmb ← runIx #["margin", "verify", "--embed-leaf", "--root", toString tbl128.root,
       embPath.toString]
     ensure (verEmb.exitCode == 6 &&
@@ -472,7 +472,7 @@ public def runCli : IO UInt32 := do
     let revBad ← runIx #["claim", "reveal", toString comm, "--info", badRevealPath.toString]
     ensure (revBad.exitCode != 0) "ix claim reveal accepted trailing byte in IxON E9 0F!"
 
-    IO.println "margin-cli: 256-entry (257 B), 128-entry embedded-leaf (257 B), tamper controls, and claim reveal passed"
+    IO.println "margin-cli: 256-entry (513 B), 128-entry embedded-leaf (513 B), tamper controls, and claim reveal passed"
     return 0
   finally
     if ← dir.pathExists then IO.FS.removeDirAll dir

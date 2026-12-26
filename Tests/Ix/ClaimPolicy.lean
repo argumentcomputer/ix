@@ -657,11 +657,12 @@ def compiledAggrTests : IO Spec := do
   let aggrKey := "synthetic-fixed-aggr-vk".toUTF8
   let pkgDigest := AddressV05.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
   let ixvmKeyDigest := Ix.Cli.FormalKeys.keyDigest ixvmKey
-  let ixvmKeyHash := (AddressV05.blake3 ixvmKey).hash
-  let wrongHash := (AddressV05.blake3 "wrong-ixvm-vk".toUTF8).hash
+  let ixvmKeyB2m16 := Ix.Cli.FormalKeys.keyDigestB2m16 ixvmKey
+  let ixvmKeyHash := (Address.b2m16 ixvmKey).hash
+  let wrongHash := (Address.b2m16 "wrong-ixvm-vk".toUTF8).hash
   let zeroHex := String.ofList (List.replicate 64 '0')
-  let expectedAllowed := Aggr.allowedOfDigests (AddressV05.blake3 ixvmKey).hash 0
-    (AddressV05.blake3 aggrKey).hash 0
+  let expectedAllowed := Aggr.allowedOfDigests (Address.b2m16 ixvmKey).hash 0
+    (Address.b2m16 aggrKey).hash 0
   let noCommittedCompiled := (← Ix.Cli.FormalKeys.pinned? Ix.Cli.FormalKeys.compiledIxvmProgram).isNone
 
   -- 1. `FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`: positive & fail-closed controls
@@ -695,7 +696,7 @@ def compiledAggrTests : IO Spec := do
       (artifactDigest? := some pkgDigest)
       (explicitPkgDigest? := some (toString pkgDigest))
       (committedPinOverride? := some none))
-    "pins IxVM VK digest"
+    "pins IxVM VK B2M16 digest"
   let fixedWrongEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
@@ -1540,12 +1541,13 @@ def compiledAggrTests : IO Spec := do
     (Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords (synthPreamble.extract 0 10)).isNone
 
   let aggrKeyDigest := Ix.Cli.FormalKeys.keyDigest aggrKey
+  let aggrKeyB2m16 := Ix.Cli.FormalKeys.keyDigestB2m16 aggrKey
   let synthIxvmPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.compiledIxvmProgram, identity := toString pkgDigest,
-      key := ixvmKeyDigest, entry := some 0 }
+      key := ixvmKeyDigest, keyB2m16 := some ixvmKeyB2m16, entry := some 0 }
   let synthAggrPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.compiledAggrProgram, identity := zeroHex,
-      key := aggrKeyDigest, entry := some 0 }
+      key := aggrKeyDigest, keyB2m16 := some aggrKeyB2m16, entry := some 0 }
   let aggrCParseOk :=
     (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest} 0\n").isOk &&
     !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest}\n").isOk
@@ -1581,10 +1583,10 @@ def compiledAggrTests : IO Spec := do
     aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail && fixedNoBleedOk
   let synthIxvmAPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.ixvmAProgram, identity := toString pkgDigest,
-      key := ixvmKeyDigest, entry := some 0 }
+      key := ixvmKeyDigest, keyB2m16 := some ixvmKeyB2m16, entry := some 0 }
   let synthAggrAPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.ixvmAFixedAggrProgram, identity := zeroHex,
-      key := aggrKeyDigest, entry := some 0 }
+      key := aggrKeyDigest, keyB2m16 := some aggrKeyB2m16, entry := some 0 }
   let aggrAParseOk :=
     (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest} 0\n").isOk &&
     !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest}\n").isOk
@@ -1611,7 +1613,7 @@ def compiledAggrTests : IO Spec := do
   let aggrAWrongBakedFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
       aggrKey 0 (some wrongHash) (some synthIxvmAPin) (some (some synthAggrAPin)))
-    "pins IxVM VK digest"
+    "pins IxVM VK B2M16 digest"
   let aggrAPinOk :=
     aggrAParseOk && aggrACommittedOk && aggrAVkOk &&
     aggrAWrongKeyFail && aggrAWrongEntryFail && aggrANoBakedFail && aggrAWrongBakedFail

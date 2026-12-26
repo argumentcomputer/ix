@@ -86,9 +86,10 @@ def expandExprBounded (maxDepth : Nat) (resolved : Array Ixon.Expr)
                  <*> expandExprBounded maxDepth resolved entry root fuel b
     | leaf => .ok leaf
 
-/-- Canonical unshared normalization (K16 sharing search retired): expands
-every backward sharing reference into the expression roots, drops `sharing`
-and `binders`, and checks `maxDepth` and `maxOutputBytes`. -/
+/-- Canonical DAG-shared normalization matching `Ix.CompileM.buildConstantWithSharing`:
+expands every backward sharing reference into the expression roots, applies
+`Ix.CompileM.dagShareRoots`, drops `binders`, and checks `maxDepth` and
+`maxOutputBytes`. -/
 def normalizedBody (c : Ixon.Constant) (limits : Ix.CompileM.Limits) :
     Except Error Ixon.Constant := do
   let mut resolved : Array Ixon.Expr := Array.mkEmpty c.sharing.size
@@ -102,9 +103,11 @@ def normalizedBody (c : Ixon.Constant) (limits : Ix.CompileM.Limits) :
     let e ← (expandExprBounded limits.maxDepth resolved none r (limits.maxDepth + 1)
       roots[r]).mapError fun e => .identity s!"v2 sharing normalization failed ({e})"
     expanded := expanded.push e
-  let info ← (Ix.CompileM.withRoots c.info expanded).mapError fun e =>
+  let some (sharing, shRoots) := Ix.CompileM.dagShareRoots expanded
+    | throw (.identity "v2 sharing normalization failed (share in expanded input)")
+  let info ← (Ix.CompileM.withRoots c.info shRoots).mapError fun e =>
     .identity s!"v2 sharing normalization failed ({e})"
-  let out : Ixon.Constant := { info, sharing := #[], refs := c.refs, univs := c.univs, binders := #[] }
+  let out : Ixon.Constant := { info, sharing, refs := c.refs, univs := c.univs, binders := #[] }
   let raw := Ixon.serConstant out
   if raw.size > limits.maxOutputBytes then
     throw (.identity s!"v2 sharing normalization failed (output {raw.size} > {limits.maxOutputBytes})")

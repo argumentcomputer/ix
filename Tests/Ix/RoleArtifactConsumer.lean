@@ -55,10 +55,71 @@ private def withBadCheat (env : Env) (falseAddress : Address) : Env × Address :
   let (env, address) := insert env bad
   (publish env "badCheat" address, address)
 
+/-- Synthesize canonical Ixon records for any compiler-trust roles
+(`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
+`Lean.ofReduceNat`) left unbound by Lean 4.37.1's `Init`, binding and publishing
+them so `--allow-user-axioms` satisfies `Ix.Kernel.Admission.admitAxiomPolicy`. -/
+private def withCompilerTrustRoles (env : Env) (table : _root_.Ix.Kernel.RoleTable) :
+    Except String (Env × _root_.Ix.Kernel.RoleTable) := do
+  let missing := _root_.Ix.Kernel.Admission.userAxiomRoles.filter fun r =>
+    (table.addressOf? r).isNone
+  if missing.isEmpty then
+    return (env, table)
+  let some trueAddr := table.addressOf? .true | throw "fixture has no True"
+  let some boolAddr := table.addressOf? .bool | throw "fixture has no Bool"
+  let some natAddr := table.addressOf? .nat | throw "fixture has no Nat"
+  let some eqAddr := table.addressOf? .eq | throw "fixture has no Eq"
+  let trustConst : Constant := {
+    info := .axio ⟨false, 0, .ref 0 #[]⟩
+    sharing := #[], refs := #[trueAddr], univs := #[], binders := #[] }
+  let mkReduce (tyAddr : Address) : Constant := {
+    info := .defn ⟨.opaq, .safe, {}, 0, .all (.ref 0 #[]) (.ref 0 #[]), .lam (.ref 0 #[]) (.var 0)⟩
+    sharing := #[], refs := #[tyAddr], univs := #[]
+    binders := #[⟨false, 0, 0, #[.never {}]⟩, ⟨false, 1, 0, #[.never {}]⟩] }
+  let mkOfReduce (tyAddr reduceAddr : Address) : Constant :=
+    let eqTy := Ixon.Expr.app (.ref 1 #[0]) (.ref 0 #[])
+    let typ :=
+      Ixon.Expr.all (.ref 0 #[]) <|
+      Ixon.Expr.all (.ref 0 #[]) <|
+      Ixon.Expr.all (.app (.app eqTy (.app (.ref 2 #[]) (.var 1))) (.var 0)) <|
+      .app (.app eqTy (.var 2)) (.var 1)
+    { info := .axio ⟨false, 0, typ⟩
+      sharing := #[], refs := #[tyAddr, eqAddr, reduceAddr], univs := #[.succ .zero]
+      binders := #[⟨false, 0, 0, #[.never {}, .never {}, .zero {}]⟩] }
+  let pubRole (e : Env) (r : _root_.Ix.Kernel.Role) (a : Address) : Env :=
+    let n := _root_.Ix.Name.fromLeanName (_root_.Ix.RoleEvidence.toLeanName
+      (_root_.Ix.Kernel.roleKey (md := .anon) r))
+    { e with named := e.named.insert n { addr := a }, names := RawEnv.addNameComponents e.names n }
+  let mut e := env
+  let mut extraBound : List (_root_.Ix.Kernel.Role × Address) := []
+  let (e1, trustAddr) := insert e trustConst
+  e := pubRole e1 .trustCompiler trustAddr
+  let (e2, reduceBoolAddr) := insert e (mkReduce boolAddr)
+  e := pubRole e2 .reduceBool reduceBoolAddr
+  let (e3, reduceNatAddr) := insert e (mkReduce natAddr)
+  e := pubRole e3 .reduceNat reduceNatAddr
+  let (e4, ofReduceBoolAddr) := insert e (mkOfReduce boolAddr reduceBoolAddr)
+  e := pubRole e4 .ofReduceBool ofReduceBoolAddr
+  let (e5, ofReduceNatAddr) := insert e (mkOfReduce natAddr reduceNatAddr)
+  e := pubRole e5 .ofReduceNat ofReduceNatAddr
+  for (r, a) in [(_root_.Ix.Kernel.Role.trustCompiler, trustAddr),
+      (.reduceBool, reduceBoolAddr), (.reduceNat, reduceNatAddr),
+      (.ofReduceBool, ofReduceBoolAddr), (.ofReduceNat, ofReduceNatAddr)] do
+    if (table.addressOf? r).isNone then
+      extraBound := extraBound ++ [(r, a)]
+  let fullTable := _root_.Ix.Kernel.RoleTable.ofEntries table.version
+    (table.bound.toList ++ extraBound) table.evidence.toList
+  fullTable.check
+  let tableBytes := fullTable.toBytes
+  e := { e with roleBinding := some ⟨Address.admissionHash tableBytes, tableBytes⟩ }
+  return (e, fullTable)
+
 private structure Fixture where
   env : Env
   tierEnv : Env
   badEnv : Env
+  axiomEnv : Env
+  tierAxiomEnv : Env
   cheatEnv : Env
   tierCheatEnv : Env
   badCheatEnv : Env
@@ -73,6 +134,8 @@ private structure Fixture where
   bytes : ByteArray
   tierBytes : ByteArray
   badBytes : ByteArray
+  axiomBytes : ByteArray
+  tierAxiomBytes : ByteArray
   cheatBytes : ByteArray
   badCheatBytes : ByteArray
   tierCheatBytes : ByteArray
@@ -97,17 +160,20 @@ private def buildFixture : IO Fixture := do
   let badProof := { proof with info := .defn { definition with value := .var 0 } }
   let (badEnv, _) := insert env badProof
   let some falseAddress := generated.table.addressOf? .false | throw (IO.userError "fixture has no False")
-  let (cheatEnv, cheatAddress, useAddress) := withCheat env falseAddress
-  let (tierCheatEnv, _, _) := withCheat tierEnv falseAddress
+  let (axiomEnv, axiomTable) ← IO.ofExcept (withCompilerTrustRoles env generated.table)
+  let (tierAxiomEnv, _) ← IO.ofExcept (withCompilerTrustRoles tierEnv generated.table)
+  let (cheatEnv, cheatAddress, useAddress) := withCheat axiomEnv falseAddress
+  let (tierCheatEnv, _, _) := withCheat tierAxiomEnv falseAddress
   let (badCheatEnv, badAddress) := withBadCheat cheatEnv falseAddress
-  let table := generated.table
   let noSorryTable : _root_.Ix.Kernel.RoleTable :=
-    { table with bound := table.bound.filter (·.1 != _root_.Ix.Kernel.Role.sorryAx) }
+    { axiomTable with bound := axiomTable.bound.filter (·.1 != _root_.Ix.Kernel.Role.sorryAx) }
   let noSorryBytes := noSorryTable.toBytes
   let noSorryEnv := { cheatEnv with roleBinding := some ⟨Address.admissionHash noSorryBytes, noSorryBytes⟩ }
   let bytes ← IO.ofExcept (serEnv env)
   let tierBytes ← IO.ofExcept (serEnv tierEnv)
   let badBytes ← IO.ofExcept (serEnv badEnv)
+  let axiomBytes ← IO.ofExcept (serEnv axiomEnv)
+  let tierAxiomBytes ← IO.ofExcept (serEnv tierAxiomEnv)
   let cheatBytes ← IO.ofExcept (serEnv cheatEnv)
   let badCheatBytes ← IO.ofExcept (serEnv badCheatEnv)
   let tierCheatBytes ← IO.ofExcept (serEnv tierCheatEnv)
@@ -128,11 +194,11 @@ private def buildFixture : IO Fixture := do
   IO.FS.writeBinFile cheatPath cheatBytes
   IO.FS.writeBinFile tierCheatPath tierCheatBytes
   IO.FS.writeBinFile noSorryPath noSorry
-  IO.FS.writeBinFile boundPath bytes
+  IO.FS.writeBinFile boundPath axiomBytes
   return {
-    env, tierEnv, badEnv, cheatEnv, tierCheatEnv, badCheatEnv, generated,
+    env, tierEnv, badEnv, axiomEnv, tierAxiomEnv, cheatEnv, tierCheatEnv, badCheatEnv, generated,
     proofAddress, proof, tierOwner, tierAddress, cheatAddress, useAddress, badAddress,
-    bytes, tierBytes, badBytes, cheatBytes, badCheatBytes, tierCheatBytes, noSorry,
+    bytes, tierBytes, badBytes, axiomBytes, tierAxiomBytes, cheatBytes, badCheatBytes, tierCheatBytes, noSorry,
     ix, kernel, dir, path, tierPath, badPath, cheatPath, tierCheatPath, noSorryPath, boundPath
   }
 
@@ -306,12 +372,17 @@ private def inProcessUserAxiomCheck (fx : Fixture) (anon : Bool) : IO Unit := do
   ensure (r.failures.isEmpty && r.userAxioms.isEmpty && runExit r false == exitPartial &&
     runStatus r false == "partial")
     "a selected run that reads no user axiom must exit partial without recording user axioms"
-  let strict ← checked (← runPrepared (← checked (← prepareInput fx.bytes anon)) cfg .all)
-  let p ← checked (← prepareInput fx.bytes anon (allowUserAxioms := true))
+  let strict ← checked (← runPrepared (← checked (← prepareInput fx.axiomBytes anon)) cfg .all)
+  let p ← checked (← prepareInput fx.axiomBytes anon (allowUserAxioms := true))
   let r ← checked (← runPrepared p cfg .all)
-  ensure (r.artifactAdmission == some (.logical fx.env.consts.size) && r.hostStatement.isSome &&
+  ensure (r.artifactAdmission == some (.logical fx.axiomEnv.consts.size) && r.hostStatement.isSome &&
     r.hostStatement == strict.hostStatement && r.artifactAdmission == strict.artifactAdmission &&
     runExit r true true == 0) "the flag replaced the certified entry on an artifact without user axioms"
+  if _root_.Ix.Kernel.Admission.userAxiomRoles.any fun r => (fx.generated.table.addressOf? r).isNone then
+    match ← prepareInput fx.bytes anon (allowUserAxioms := true) with
+    | .error (.artifact message) =>
+      ensure (message.contains "leaves Lean.trustCompiler unbound") s!"wrong compiler-trust refusal: {message}"
+    | _ => throw (IO.userError "a binding without Lean.trustCompiler admitted user axioms")
   match ← prepareInput fx.noSorry anon (allowUserAxioms := true) with
   | .error (.artifact message) =>
     ensure (message.contains "leaves sorryAx unbound") s!"wrong refusal: {message}"
@@ -323,9 +394,9 @@ private def inProcessTierUserAxiomChecks (fx : Fixture) : IO Unit := do
   let r ← checked (← runPrepared p cfg .all)
   ensure (r.artifactAdmission == some (.conditional fx.tierCheatEnv.consts.size (some 1) #[fx.cheatAddress]))
     s!"the tiered conditional entry did not run: {repr r.artifactAdmission}"
-  let strict ← checked (← runPrepared (← checked (← prepareInput fx.tierBytes true)) cfg .all)
-  let r ← checked (← runPrepared (← checked (← prepareInput fx.tierBytes true (allowUserAxioms := true))) cfg .all)
-  ensure (r.artifactAdmission == some (.tiered fx.tierEnv.consts.size 1) &&
+  let strict ← checked (← runPrepared (← checked (← prepareInput fx.tierAxiomBytes true)) cfg .all)
+  let r ← checked (← runPrepared (← checked (← prepareInput fx.tierAxiomBytes true (allowUserAxioms := true))) cfg .all)
+  ensure (r.artifactAdmission == some (.tiered fx.tierAxiomEnv.consts.size 1) &&
       r.artifactAdmission == strict.artifactAdmission && r.hostStatement.isSome &&
       r.hostStatement == strict.hostStatement)
     s!"the flag replaced the certified tiered entry: {repr r.artifactAdmission} vs {repr strict.artifactAdmission}"

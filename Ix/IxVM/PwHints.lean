@@ -258,7 +258,7 @@ structure View where
   models : Std.HashSet Address := {}
 
 private def addressOfKey (key : Array Aiur.G) : Option Address :=
-  if key.size == 32 then some ⟨⟨key.map (·.val.toUInt8)⟩⟩ else none
+  if key.size == 64 then some ⟨⟨key.map (·.val.toUInt8)⟩⟩ else none
 
 private def bytesOf (io : Aiur.IOBuffer) (ch : Aiur.G) (info : Aiur.IOKeyInfo) : ByteArray :=
   ⟨((io.data.getD ch #[]).extract info.idx (info.idx + info.len)).map (·.val.toUInt8)⟩

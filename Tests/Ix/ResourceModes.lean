@@ -1857,8 +1857,9 @@ def runAnnotatedCompileSuite : IO (Array String) := do
   match ← Ix.CompileM.compileAndFinalize senv posConsts 2 false
       (binderData := .post) (modeCheck := Ix.ModeCheck.checkArtifact) with
   | .ok (_, .failed e) =>
-    unless hasSubstr e "is not pinned to the committed default table" do
-      errs := errs.push s!"surface contracts (.post): expected the pinned-prelude refusal, got: {e}"
+    unless hasSubstr e "is not pinned to the committed default table" ||
+        hasSubstr e "a published role name is not at its role's address in the role table" do
+      errs := errs.push s!"surface contracts (.post): expected the pinned-prelude / role-binding refusal, got: {e}"
   | .ok (_, .done ..) =>
     errs := errs.push "surface contracts (.post): a re-addressed prelude was finalized and accepted"
   | .ok (out, .refused) =>

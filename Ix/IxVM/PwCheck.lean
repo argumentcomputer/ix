@@ -68,7 +68,7 @@ def tableOf (io : Aiur.IOBuffer) : Except String Table := do
   let mut t : Table := {}
   for ((ch, key), info) in io.map do
     unless ch.n == channel do continue
-    unless key.size == 32 do throw "a binder-data stream is not keyed by an address"
+    unless key.size == 64 do throw "a binder-data stream is not keyed by an address"
     let a : Address := ⟨⟨key.map (·.val.toUInt8)⟩⟩
     let vs := (io.data.getD ch #[]).extract info.idx (info.idx + info.len)
     for b in ← decode vs do

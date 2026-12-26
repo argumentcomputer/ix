@@ -560,7 +560,7 @@ structure Input where
 /-- The compiler's synthetic name of a `muts` block, `Ix.<hex address>.…`. -/
 def isBlockName (n : Lean.Name) : Bool :=
   match n.components with
-  | `Ix :: .str .anonymous h :: _ => h.length == 64 && h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
+  | `Ix :: .str .anonymous h :: _ => h.length == 128 && h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
   | _ => false
 
 /-- Decode every record of a compiled environment; the Lean names to compare

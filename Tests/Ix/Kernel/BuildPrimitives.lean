@@ -206,6 +206,10 @@ def testPrimitivesParity : Spec :=
       -- The synthetic eagerReduce marker is intentionally unequal to
       -- the compiled `id` hash; skip parity for it.
       if primName == "eagerReduce" then continue
+      -- Lean v4.37.1 removed `Lean.reduceBool` and `Lean.reduceNat` from `Init`;
+      -- skip live compile parity when the installed toolchain omits them.
+      if (primName == "Lean.reduceBool" || primName == "Lean.reduceNat") &&
+          !leanEnv.contains (parseNameToLean primName) then continue
       let ixName := parseIxName primName
       match env.named[ixName]? with
       | none =>
