@@ -601,6 +601,10 @@ pub(crate) fn put_type(w: &mut Writer, ty: &Type) {
       w.u8(3);
       w.str(name);
     },
+    Type::MutPtr { target } => {
+      w.u8(4);
+      put_type(w, target);
+    },
   }
 }
 
@@ -614,11 +618,12 @@ fn ty_depth(r: &mut Reader<'_>, depth: usize) -> Result<Type, String> {
   if depth > MAX_TYPE_DEPTH {
     return Err("type nesting exceeds maximum depth".into());
   }
-  Ok(match r.tag("type", 4)? {
+  Ok(match r.tag("type", 5)? {
     0 => Type::Field,
     1 => Type::Tuple { items: r.list(|r| ty_depth(r, depth + 1))? },
     2 => Type::Ptr { target: Box::new(ty_depth(r, depth + 1)?) },
-    _ => Type::Enum { name: r.string()? },
+    3 => Type::Enum { name: r.string()? },
+    _ => Type::MutPtr { target: Box::new(ty_depth(r, depth + 1)?) },
   })
 }
 
@@ -786,6 +791,30 @@ fn put_instruction<F: WireField>(w: &mut Writer, op: &Instruction<F>) {
       w.usize(*left);
       w.usize(*right);
     },
+    Instruction::Alloc { r#type, values, dest } => {
+      w.u8(15);
+      put_type(w, r#type);
+      w.usizes(values);
+      w.usize(*dest);
+    },
+    Instruction::Read { r#type, pointer, dest } => {
+      w.u8(16);
+      put_type(w, r#type);
+      w.usize(*pointer);
+      w.usizes(dest);
+    },
+    Instruction::Write { r#type, pointer, values } => {
+      w.u8(17);
+      put_type(w, r#type);
+      w.usize(*pointer);
+      w.usizes(values);
+    },
+    Instruction::MutPtrEq { dest, left, right } => {
+      w.u8(18);
+      w.usize(*dest);
+      w.usize(*left);
+      w.usize(*right);
+    },
   }
 }
 
@@ -794,7 +823,7 @@ fn instruction<F: WireField>(
   format: Version,
   modulus: Option<F>,
 ) -> Result<Instruction<F>, String> {
-  Ok(match r.tag("instruction", 15)? {
+  Ok(match r.tag("instruction", 19)? {
     0 => Instruction::Literal {
       dest: r.usize()?,
       value: field_value(r, format, modulus)?,
@@ -851,7 +880,27 @@ fn instruction<F: WireField>(
     },
     12 => Instruction::Ret { value: r.usizes()? },
     13 => Instruction::Fail { message: r.string()? },
-    _ => Instruction::PtrEq {
+    14 => Instruction::PtrEq {
+      dest: r.usize()?,
+      left: r.usize()?,
+      right: r.usize()?,
+    },
+    15 => Instruction::Alloc {
+      r#type: ty(r)?,
+      values: r.usizes()?,
+      dest: r.usize()?,
+    },
+    16 => Instruction::Read {
+      r#type: ty(r)?,
+      pointer: r.usize()?,
+      dest: r.usizes()?,
+    },
+    17 => Instruction::Write {
+      r#type: ty(r)?,
+      pointer: r.usize()?,
+      values: r.usizes()?,
+    },
+    _ => Instruction::MutPtrEq {
       dest: r.usize()?,
       left: r.usize()?,
       right: r.usize()?,
@@ -860,7 +909,9 @@ fn instruction<F: WireField>(
 }
 
 fn put_program<F: WireField>(w: &mut Writer, p: &Program<F>) {
-  w.nat(u64::from(p.version));
+  let has_flags = p.functions.iter().any(|f| f.is_mutable || f.no_memoize);
+  let version = if has_flags { p.version.max(3) } else { p.version };
+  w.nat(u64::from(version));
   p.modulus.put(w);
   w.list(&p.functions, |w, f| {
     w.str(&f.name);
@@ -868,6 +919,10 @@ fn put_program<F: WireField>(w: &mut Writer, p: &Program<F>) {
     put_type(w, &f.result);
     w.usize(f.registers);
     w.list(&f.code, put_instruction);
+    if version >= 3 {
+      let flags = u8::from(f.is_mutable) | (u8::from(f.no_memoize) << 1);
+      w.u8(flags);
+    }
   });
   w.list(&p.enums, |w, e| {
     w.str(&e.name);
@@ -908,8 +963,10 @@ fn put_program<F: WireField>(w: &mut Writer, p: &Program<F>) {
 /// (the version 1 `program` grammar). The encoding does not depend on how a
 /// file pools rows, so native-executor fingerprints hash it.
 pub fn program_bytes(p: &Program) -> Vec<u8> {
+  let has_flags = p.functions.iter().any(|f| f.is_mutable || f.no_memoize);
+  let version = if has_flags { p.version.max(3) } else { p.version };
   let mut w = Writer::new();
-  w.nat(u64::from(p.version));
+  w.nat(u64::from(version));
   w.nat(p.modulus);
   w.list(&p.functions, |w, f| {
     w.str(&f.name);
@@ -917,6 +974,10 @@ pub fn program_bytes(p: &Program) -> Vec<u8> {
     put_type(w, &f.result);
     w.usize(f.registers);
     w.list(&f.code, put_instruction);
+    if version >= 3 {
+      let flags = u8::from(f.is_mutable) | (u8::from(f.no_memoize) << 1);
+      w.u8(flags);
+    }
   });
   w.list(&p.enums, |w, e| {
     w.str(&e.name);
@@ -956,15 +1017,20 @@ fn program<F: WireField>(
     version,
     modulus,
     functions: r.list(|r| {
-      Ok(Function {
-        name: r.string()?,
-        params: r.list(ty)?,
-        result: ty(r)?,
-        registers: r.usize()?,
-        code: r.list(|r| {
-          instruction(r, format, (format == Version::V3).then_some(modulus))
-        })?,
-      })
+      let name = r.string()?;
+      let params = r.list(ty)?;
+      let result = ty(r)?;
+      let registers = r.usize()?;
+      let code = r.list(|r| {
+        instruction(r, format, (format == Version::V3).then_some(modulus))
+      })?;
+      let (is_mutable, no_memoize) = if version >= 3 {
+        let flags = r.tag("function flags", 4)?;
+        ((flags & 1) != 0, (flags & 2) != 0)
+      } else {
+        (false, false)
+      };
+      Ok(Function { name, params, result, registers, code, is_mutable, no_memoize })
     })?,
     enums: r.list(|r| {
       Ok(Enum {

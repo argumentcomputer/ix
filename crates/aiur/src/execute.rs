@@ -4,7 +4,8 @@ use crate::bytecode::{Binary as BinOp, CheckedProgram, Instruction, Type};
 use crate::field::{FieldBackend, PrimeField};
 use crate::hints::{BoundHints, HintEntry, HintSite, PreparedHints};
 use crate::memory::{InternBumpError, LoadError, Memory};
-use crate::query::QueryMap;
+use crate::query::{MutableQueryLog, QueryMap};
+use crate::ram::RamStore;
 use crate::value::Value;
 use serde::Serialize;
 use std::fmt;
@@ -43,6 +44,12 @@ pub struct Execution<B: FieldBackend = PrimeField> {
   pub queries: QueryMap<B>,
   /// Pointers are local to each payload width; record indices are separate.
   pub memory: Memory<B::Element>,
+  /// Append-only width-bucketed mutable RAM store and chronological access log.
+  pub ram: RamStore<B::Element>,
+  /// Append-only call records for mutable functions (zero hashing / memoization).
+  pub mutable_queries: MutableQueryLog<B::Element>,
+  /// Final logical clock value after execution (0 for pure entry points).
+  pub final_clock: u64,
   pub instructions: u64,
   /// Stack a generated native executor touched on its execution thread,
   /// including any heap segments at their full size; zero for the
@@ -281,6 +288,23 @@ enum FrameDest<'a> {
   Wide(&'a [usize]),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameKind {
+  /// Pure memoized function stored in `QueryMap`.
+  Memoized,
+  /// Pure `no_memoize` function stored in the append-only push log (no clock/RAM).
+  PushPure,
+  /// Mutable function stored in the append-only push log with logical clock & RAM.
+  Mutable,
+}
+
+impl FrameKind {
+  #[inline(always)]
+  fn uses_push_log(self) -> bool {
+    !matches!(self, Self::Memoized)
+  }
+}
+
 struct Frame<'a> {
   function: usize,
   query: usize,
@@ -295,6 +319,12 @@ struct Frame<'a> {
   refs: usize,
   // Its function's reference sites, when it records references.
   records: Option<&'a crate::refs::FunctionRefs>,
+  // Execution / recording mode for this frame.
+  kind: FrameKind,
+  // Mark into `Machine::pending_ram` for this mutable frame's direct RAM events.
+  ram_mark: usize,
+  // Mark into `Machine::pending_subcalls` for this push-log frame's direct push-log subcalls.
+  subcall_mark: usize,
 }
 struct Machine<'a, 'p, B: FieldBackend> {
   #[cfg(feature = "function-profile")]
@@ -313,6 +343,12 @@ struct Machine<'a, 'p, B: FieldBackend> {
   // Which functions record row references, when any do.
   refs: Option<&'a crate::refs::RefPlan>,
   pending: crate::refs::Pending,
+  // Monotonic logical clock threaded through mutable functions and RAM ops.
+  clock: u64,
+  // LIFO stack of direct RAM event indices for active mutable frames.
+  pending_ram: Vec<usize>,
+  // LIFO stack of direct mutable subcall `(callee, record_idx)` pairs.
+  pending_subcalls: Vec<(usize, usize)>,
 }
 
 enum Request {
@@ -551,6 +587,11 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     );
     queries.bind_maps_uncounted(&self.maps);
     let memory = Memory::from_layout(self.program.memory_layout.clone());
+    let ram = RamStore::with_widths(self.program.ram_widths.iter().copied());
+    let mutable_queries = MutableQueryLog::from_widths(
+      (0..self.program.program.functions.len())
+        .map(|i| (self.program.inputs[i].width(), self.program.outputs[i].width())),
+    );
     let mut machine = Machine {
       #[cfg(feature = "function-profile")]
       profile: None,
@@ -565,11 +606,17 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       sccs: None,
       refs: None,
       pending: crate::refs::Pending::default(),
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
       record: Execution {
         hints: self.bindings.clone(),
         output: vec![],
         queries,
         memory,
+        ram,
+        mutable_queries,
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -688,6 +735,11 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       .map_err(error)?;
     let root = QueryInput { function: selected.function, args };
     let (queries, memory) = self.fresh_storage(reservation)?;
+    let ram = RamStore::with_widths(self.program.ram_widths.iter().copied());
+    let mutable_queries = MutableQueryLog::from_widths(
+      (0..self.program.program.functions.len())
+        .map(|i| (self.program.inputs[i].width(), self.program.outputs[i].width())),
+    );
     let mut machine = Machine {
       #[cfg(feature = "function-profile")]
       profile,
@@ -702,11 +754,17 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       sccs: self.program.depth.as_deref(),
       refs: self.program.refs.as_deref(),
       pending: crate::refs::Pending::default(),
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
       record: Execution {
         hints: self.bindings.clone(),
         output: vec![],
         queries,
         memory,
+        ram,
+        mutable_queries,
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -749,17 +807,55 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       }
     } else {
       self.record.output = self.arguments.clone();
+      if frame.kind == FrameKind::Mutable {
+        self.record.final_clock = self.clock;
+      }
     }
-    let finished = self.record.queries.tables[frame.function]
-      .finish(frame.query, &self.arguments);
-    finished.map_err(|e| self.storage_error(&e))?;
-    let table = &mut self.record.queries.tables[frame.function];
-    table.set_depth(frame.query, frame.depth);
-    if let Some(refs) = &mut table.refs {
-      let budget = &table.budget;
-      self.pending.take(frame.refs, |pending| {
-        refs.finish(frame.query, pending, budget)
-      })?;
+    match frame.kind {
+      FrameKind::Mutable => {
+        let t_out = self.clock;
+        let ram_event_end = self.record.ram.log().len();
+        let direct_ram = &self.pending_ram[frame.ram_mark..];
+        let subcalls = &self.pending_subcalls[frame.subcall_mark..];
+        self
+          .record
+          .mutable_queries
+          .table_mut(frame.function)
+          .unwrap()
+          .finish(
+            frame.query,
+            t_out,
+            &self.arguments,
+            ram_event_end,
+            direct_ram,
+            subcalls,
+          );
+        self.pending_ram.truncate(frame.ram_mark);
+        self.pending_subcalls.truncate(frame.subcall_mark);
+      },
+      FrameKind::PushPure => {
+        let subcalls = &self.pending_subcalls[frame.subcall_mark..];
+        self
+          .record
+          .mutable_queries
+          .table_mut(frame.function)
+          .unwrap()
+          .finish(frame.query, 0, &self.arguments, 0, &[], subcalls);
+        self.pending_subcalls.truncate(frame.subcall_mark);
+      },
+      FrameKind::Memoized => {
+        let finished = self.record.queries.tables[frame.function]
+          .finish(frame.query, &self.arguments);
+        finished.map_err(|e| self.storage_error(&e))?;
+        let table = &mut self.record.queries.tables[frame.function];
+        table.set_depth(frame.query, frame.depth);
+        if let Some(refs) = &mut table.refs {
+          let budget = &table.budget;
+          self.pending.take(frame.refs, |pending| {
+            refs.finish(frame.query, pending, budget)
+          })?;
+        }
+      },
     }
     #[cfg(feature = "function-profile")]
     if let Some(profile) = &mut self.profile {
@@ -790,11 +886,23 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       } else {
         frame.pc.saturating_sub(1)
       };
-      let args: Vec<_> = self.record.queries.tables[frame.function]
-        .input(frame.query)
-        .iter()
-        .map(|v| self.program.field.to_word(*v))
-        .collect();
+      let args: Vec<_> = if frame.kind.uses_push_log() {
+        self
+          .record
+          .mutable_queries
+          .table(frame.function)
+          .and_then(|t| t.get(frame.query))
+          .map(|r| {
+            r.args.iter().map(|v| self.program.field.to_word(*v)).collect()
+          })
+          .unwrap_or_default()
+      } else {
+        self.record.queries.tables[frame.function]
+          .input(frame.query)
+          .iter()
+          .map(|v| self.program.field.to_word(*v))
+          .collect()
+      };
       eprintln!("  at {name} pc {pc} query {} args {args:?}", frame.query);
     }
   }
@@ -842,6 +950,14 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     #[cfg(feature = "function-profile")]
     if let Some(profile) = &mut self.profile {
       profile.enter(function_id);
+    }
+    if self.program.is_mutable[function_id] {
+      self.start_push_frame(function_id, FrameKind::Mutable, destination)?;
+      return Ok(Request::Started);
+    }
+    if self.program.no_memoize[function_id] {
+      self.start_push_frame(function_id, FrameKind::PushPure, destination)?;
+      return Ok(Request::Started);
     }
     let intra = self
       .frames
@@ -913,6 +1029,77 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       depth: 0,
       refs: self.pending.mark(),
       records: self.refs.and_then(|plan| plan.functions[function_id].as_ref()),
+      kind: FrameKind::Memoized,
+      ram_mark: 0,
+      subcall_mark: 0,
+    });
+    Ok(())
+  }
+
+  /// Start a push-log function frame (`FrameKind::Mutable` or `FrameKind::PushPure`):
+  /// bypasses `QueryMap` memoization completely and reserves an append-only slot
+  /// in `mutable_queries`. Mutable frames also record `t_in = clock` and perform
+  /// the mandatory entry bump (`clock += 1`); pure `no_memoize` frames leave
+  /// `clock` and RAM state completely untouched (`t_in = t_out = 0`).
+  #[inline(always)]
+  fn start_push_frame(
+    &mut self,
+    function_id: usize,
+    kind: FrameKind,
+    destination: FrameDest<'a>,
+  ) -> Result<(), ExecutionError> {
+    let (t_in, ram_event_start) = match kind {
+      FrameKind::Mutable => {
+        let t_in = self.clock;
+        self.clock = self
+          .clock
+          .checked_add(1)
+          .ok_or_else(|| self.error("logical clock overflow"))?;
+        (t_in, self.record.ram.log().len())
+      },
+      FrameKind::PushPure => (0, 0),
+      FrameKind::Memoized => unreachable!(),
+    };
+    let record_id = self
+      .record
+      .mutable_queries
+      .table_mut(function_id)
+      .unwrap()
+      .start(t_in, &self.arguments, self.program.field.zero(), ram_event_start);
+    if self.frames.last().is_some_and(|parent| parent.kind.uses_push_log()) {
+      self.pending_subcalls.push((function_id, record_id));
+    }
+    let ram_mark = self.pending_ram.len();
+    let subcall_mark = self.pending_subcalls.len();
+    let budget = &self.record.queries.budget;
+    let num_regs = self.program.function_registers[function_id];
+    let reg_base = self.frames.last().map_or(0, |f| f.reg_end);
+    let reg_end = reg_base + num_regs;
+    if reg_end > self.reg_stack.len() {
+      let extra = reg_end - self.reg_stack.len();
+      budget.vector(&mut self.reg_stack, extra)?;
+      self.reg_stack.resize(reg_end, self.program.field.zero());
+    }
+    let registers = &mut self.reg_stack[reg_base..reg_end];
+    for &(reg, value) in &self.program.initial_registers[function_id] {
+      registers[reg] = value;
+    }
+    registers[..self.arguments.len()].copy_from_slice(&self.arguments);
+    budget.vector(&mut self.frames, 1)?;
+    self.frames.push(Frame {
+      function: function_id,
+      query: record_id,
+      reg_base,
+      reg_end,
+      pc: 0,
+      cursor: 0,
+      destination,
+      depth: 0,
+      refs: self.pending.mark(),
+      records: None,
+      kind,
+      ram_mark,
+      subcall_mark,
     });
     Ok(())
   }
@@ -979,7 +1166,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     // `start_frame` and the bytecode ROM arms, so recording takes those
     // paths instead of the inline ones.
     let recording = self.refs.is_some();
-    let simple_memo = !recording;
+    let simple_memo = !recording && !self.program.has_push_log_functions;
     let program = self.program;
     let field = program.field;
     let dispatch_fns = &self.dispatch.functions;
@@ -989,13 +1176,20 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     let function_registers = &program.function_registers;
     let output_needs_check = &program.output_needs_check;
     let memory_needs_check = &program.memory_needs_check;
+    let ram_needs_check = &program.ram_needs_check;
     let sccs = self.sccs;
 
     enum StepExit<'a> {
       Done,
       Return,
       CallFull { callee: usize, dest: &'a [u32], pc: usize, next: usize },
-      Bytecode { pc: usize, next: usize, memory_type: usize, branch: usize },
+      Bytecode {
+        pc: usize,
+        next: usize,
+        memory_type: usize,
+        ram_type: usize,
+        branch: usize,
+      },
     }
 
     #[inline(always)]
@@ -1292,6 +1486,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   pc: step.pc,
                   next: step.next,
                   memory_type: *memory_type as usize,
+                  ram_type: usize::MAX,
                   branch: step.next,
                 };
               }
@@ -1350,6 +1545,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   pc: step.pc,
                   next: step.next,
                   memory_type,
+                  ram_type: usize::MAX,
                   branch: step.next,
                 };
               }
@@ -1568,6 +1764,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   depth: 0,
                   refs: 0,
                   records: None,
+                  kind: FrameKind::Memoized,
+                  ram_mark: 0,
+                  subcall_mark: 0,
                 });
                 frame_idx += 1;
                 cur_fn = callee;
@@ -1681,13 +1880,14 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               frames[frame_idx].cursor = cursor;
               break StepExit::Return;
             },
-            dispatch::Action::Bytecode { memory_type, branch } => {
+            dispatch::Action::Bytecode { memory_type, ram_type, branch } => {
               frames[frame_idx].pc = step.pc;
               frames[frame_idx].cursor = cursor;
               break StepExit::Bytecode {
                 pc: step.pc,
                 next: step.next,
                 memory_type: *memory_type,
+                ram_type: *ram_type,
                 branch: *branch,
               };
             },
@@ -1722,15 +1922,15 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             }
           }
         },
-        StepExit::Bytecode { pc, next, memory_type, branch } => {
+        StepExit::Bytecode { pc, next, memory_type, ram_type, branch } => {
           let frame_idx = self.frames.len() - 1;
           let cur_fn = self.frames[frame_idx].function;
           let reg_base = self.frames[frame_idx].reg_base;
           let reg_end = self.frames[frame_idx].reg_end;
           let instruction = &program.execution_functions[cur_fn].code[pc];
           use Instruction::{
-            AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
-            Literal, Load, Neg, PtrEq, Ret, Store,
+            Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint,
+            Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
           };
           #[cfg(feature = "function-profile-ops")]
           if let Some(profile) = &mut self.profile {
@@ -1755,11 +1955,15 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               Call { .. } => "call",
               Store { .. } => "store",
               Load { .. } => "load",
+              Alloc { .. } => "alloc",
+              Read { .. } => "read",
+              Write { .. } => "write",
               Hint { .. } => "hint",
               AssertEq { .. } => "assert_eq",
               Ret { .. } => "return",
               Fail { .. } => "fail",
               PtrEq { .. } => "ptr_eq",
+              MutPtrEq { .. } => "mut_ptr_eq",
             });
           }
           match instruction {
@@ -1961,10 +2165,98 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               continue;
             },
             Fail { message } => return Err(self.error(message)),
-            PtrEq { dest, left, right } => {
+            PtrEq { dest, left, right } | MutPtrEq { dest, left, right } => {
               let regs = &mut self.reg_stack[reg_base..reg_end];
               regs[*dest] =
                 field.from_u64(u64::from(regs[*left] == regs[*right]));
+            },
+            Alloc { values, dest, .. } => {
+              let regs = &self.reg_stack[reg_base..reg_end];
+              self.arguments.clear();
+              self.arguments.extend(values.iter().map(|r| regs[*r]));
+              if ram_needs_check[ram_type] {
+                program.ram_types[ram_type]
+                  .1
+                  .validate_registers(&self.arguments, field)
+                  .map_err(|e| self.error(e))?;
+              }
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_idx = self.record.ram.log().len();
+              let addr = self
+                .record
+                .ram
+                .try_alloc(width, &self.arguments, cur_ts)
+                .map_err(|e| self.error(e.to_string()))?;
+              let addr_u64 = u64::try_from(addr)
+                .map_err(|_err| self.error("RAM address overflow"))?;
+              if B::Word::from(addr_u64) >= field.modulus() {
+                return Err(self.error("RAM exceeds field capacity"));
+              }
+              self.pending_ram.push(ev_idx);
+              self.clock = self
+                .clock
+                .checked_add(1)
+                .ok_or_else(|| self.error("logical clock overflow"))?;
+              self.reg_stack[reg_base + *dest] = field.from_u64(addr_u64);
+            },
+            Read { pointer, dest, .. } => {
+              let addr = usize::try_from(
+                field
+                  .try_to_u64(self.reg_stack[reg_base + *pointer])
+                  .map_err(|error| {
+                    self.error(format!("RAM address overflow: {error}"))
+                  })?,
+              )
+              .ok()
+              .ok_or_else(|| self.error("RAM address overflow"))?;
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_idx = self.record.ram.log().len();
+              let (words, _prev_ts) =
+                match self.record.ram.read(width, addr, cur_ts) {
+                  Ok(res) => res,
+                  Err(e) => return Err(self.error(e.to_string())),
+                };
+              write_wide(&mut self.reg_stack[reg_base..reg_end], dest, words);
+              self.pending_ram.push(ev_idx);
+              self.clock = self
+                .clock
+                .checked_add(1)
+                .ok_or_else(|| self.error("logical clock overflow"))?;
+            },
+            Write { pointer, values, .. } => {
+              let addr = usize::try_from(
+                field
+                  .try_to_u64(self.reg_stack[reg_base + *pointer])
+                  .map_err(|error| {
+                    self.error(format!("RAM address overflow: {error}"))
+                  })?,
+              )
+              .ok()
+              .ok_or_else(|| self.error("RAM address overflow"))?;
+              let regs = &self.reg_stack[reg_base..reg_end];
+              self.arguments.clear();
+              self.arguments.extend(values.iter().map(|r| regs[*r]));
+              if ram_needs_check[ram_type] {
+                program.ram_types[ram_type]
+                  .1
+                  .validate_registers(&self.arguments, field)
+                  .map_err(|e| self.error(e))?;
+              }
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_idx = self.record.ram.log().len();
+              self
+                .record
+                .ram
+                .write_in_place(width, addr, &self.arguments, cur_ts)
+                .map_err(|e| self.error(e.to_string()))?;
+              self.pending_ram.push(ev_idx);
+              self.clock = self
+                .clock
+                .checked_add(1)
+                .ok_or_else(|| self.error("logical clock overflow"))?;
             },
           }
           self.frames[frame_idx].pc = pc + 1;
@@ -2006,6 +2298,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![0] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "check_default".into(),
@@ -2021,6 +2315,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![0] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -2078,6 +2374,8 @@ mod tests {
           },
           Instruction::Ret { value: vec![0] },
         ],
+        is_mutable: false,
+        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],

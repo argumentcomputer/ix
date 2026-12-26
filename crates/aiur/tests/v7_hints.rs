@@ -35,6 +35,8 @@ fn exercise_u64_adds<B: FieldBackend<Word = u64>>(field: B) {
           },
           Instruction::Ret { value: (width..width + 8).collect() },
         ],
+        is_mutable: false,
+        no_memoize: false,
       }],
       entries: vec![Entry {
         name: "sum64".into(),
@@ -93,6 +95,8 @@ fn exercise_ext5_inverse<B: FieldBackend<Word = u64>>(field: B) {
         },
         Instruction::Ret { value: (5..10).collect() },
       ],
+      is_mutable: false,
+      no_memoize: false,
     }],
     entries: vec![Entry {
       name: "inv5".into(),

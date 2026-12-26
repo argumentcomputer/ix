@@ -2379,6 +2379,8 @@ impl DemandPlan {
     for fn_id in 0..n {
       if is_retained[fn_id] {
         policies.push(CallPolicy::MemoRetained);
+      } else if program.no_memoize(fn_id) {
+        policies.push(CallPolicy::NoMemo);
       } else if reaches_retained[fn_id] {
         policies.push(CallPolicy::MemoKeep);
       } else if let Some(ic) = detect_intercept(program, fn_id, caps, io_sites)
@@ -7236,7 +7238,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               frames[frame_idx].cursor = cursor;
               break StepExit::Return;
             },
-            dispatch::Action::Bytecode { memory_type, branch } => {
+            dispatch::Action::Bytecode { memory_type, branch, .. } => {
               frames[frame_idx].pc = step.pc;
               frames[frame_idx].cursor = cursor;
               break StepExit::Bytecode {
@@ -7262,8 +7264,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
           let reg_end = self.frames[frame_idx].reg_end;
           let instruction = &program.execution_functions[cur_fn].code[pc];
           use Instruction::{
-            AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
-            Literal, Load, Neg, PtrEq, Ret, Store,
+            Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint,
+            Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
           };
           match instruction {
             Literal { dest, value } => {
@@ -7565,10 +7567,15 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               continue;
             },
             Fail { message } => return Err(self.error(message)),
-            PtrEq { dest, left, right } => {
+            PtrEq { dest, left, right } | MutPtrEq { dest, left, right } => {
               let regs = &mut self.reg_stack[reg_base..reg_end];
               regs[*dest] =
                 field.from_u64(u64::from(regs[*left] == regs[*right]));
+            },
+            Alloc { .. } | Read { .. } | Write { .. } => {
+              return Err(self.error(
+                "demand execution does not support mutable RAM instructions",
+              ));
             },
           }
           self.frames[frame_idx].pc = pc + 1;
@@ -7777,6 +7784,8 @@ mod tests {
         code: vec![Instruction::Fail {
           message: "blake3 compress direct fallback".into(),
         }],
+        is_mutable: false,
+        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -7846,6 +7855,8 @@ mod tests {
           result: w8.clone(),
           registers: 8,
           code: vec![Instruction::Fail { message: "leaf33 fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_node65".into(),
@@ -7853,6 +7864,8 @@ mod tests {
           result: w8.clone(),
           registers: 16,
           code: vec![Instruction::Fail { message: "node65 fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj38".into(),
@@ -7860,6 +7873,8 @@ mod tests {
           result: w8.clone(),
           registers: 10,
           code: vec![Instruction::Fail { message: "proj38 fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj39".into(),
@@ -7867,6 +7882,8 @@ mod tests {
           result: w8.clone(),
           registers: 11,
           code: vec![Instruction::Fail { message: "proj39 fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj".into(),
@@ -7880,6 +7897,8 @@ mod tests {
           result: w8.clone(),
           registers: 12,
           code: vec![Instruction::Fail { message: "proj fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -8104,6 +8123,8 @@ mod tests {
             },
             Instruction::Fail { message: "read_byte_stream fallback".into() },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "Blake3::hash_blocks".into(),
@@ -8119,6 +8140,8 @@ mod tests {
           code: vec![Instruction::Fail {
             message: "hash_blocks fallback".into(),
           }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "Blake3::compress_layer".into(),
@@ -8128,6 +8151,8 @@ mod tests {
           code: vec![Instruction::Fail {
             message: "compress_layer fallback".into(),
           }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -8135,6 +8160,8 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 32] },
           registers: 74,
           code: main_code,
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       tables: vec![],
@@ -8239,6 +8266,8 @@ mod tests {
             },
             Instruction::Fail { message: "write_tag0 fallback".into() },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 1: IxCodec::read_tag0
         Function {
@@ -8256,6 +8285,8 @@ mod tests {
           code: vec![Instruction::Fail {
             message: "read_tag0 fallback".into(),
           }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 2: IxCodec::write_tag4
         Function {
@@ -8266,6 +8297,8 @@ mod tests {
           code: vec![Instruction::Fail {
             message: "write_tag4 fallback".into(),
           }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 3: IxCodec::read_tag4
         Function {
@@ -8284,6 +8317,8 @@ mod tests {
           code: vec![Instruction::Fail {
             message: "read_tag4 fallback".into(),
           }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 4: BytesPrim::byte_crumbs4
         Function {
@@ -8292,6 +8327,8 @@ mod tests {
           result: w4.clone(),
           registers: 1,
           code: vec![Instruction::Fail { message: "crumbs fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 5: BytesPrim::digest_words_eq
         Function {
@@ -8300,6 +8337,8 @@ mod tests {
           result: Type::Field,
           registers: 16,
           code: vec![Instruction::Fail { message: "eq fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 6: UInt32::less_than_fields
         Function {
@@ -8308,6 +8347,8 @@ mod tests {
           result: Type::Field,
           registers: 2,
           code: vec![Instruction::Fail { message: "u32_lt fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 7: BytesPrim::digest_to_stream
         Function {
@@ -8316,6 +8357,8 @@ mod tests {
           result: stream_ptr.clone(),
           registers: 8,
           code: vec![Instruction::Fail { message: "d2s fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 8: IxCodec::read_addr32
         Function {
@@ -8326,6 +8369,8 @@ mod tests {
           },
           registers: 1,
           code: vec![Instruction::Fail { message: "addr32 fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 9: UInt64::add
         Function {
@@ -8334,6 +8379,8 @@ mod tests {
           result: Type::Tuple { items: vec![w8.clone(), Type::Field] },
           registers: 16,
           code: vec![Instruction::Fail { message: "u64_add fallback".into() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 10: tag0_roundtrip(v) -> (ok, lo, hi)
         Function {
@@ -8357,6 +8404,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![5, 6, 7] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 11: tag4_roundtrip(flag, v) -> (ok, flag, lo, hi)
         Function {
@@ -8384,6 +8433,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![6, 7, 8, 9] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         // 12: addr32_roundtrip(d0..d7) -> (ok, w0..w7)
         Function {
@@ -8404,6 +8455,8 @@ mod tests {
             },
             Instruction::Ret { value: (9..18).collect() },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       entries: vec![
@@ -8586,6 +8639,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![2] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "oneshot_fn".into(),
@@ -8602,6 +8657,8 @@ mod tests {
             },
             Instruction::Ret { value: vec![2] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -8636,6 +8693,8 @@ mod tests {
             Instruction::Call { function: 2, args: vec![8, 6], dest: vec![9] },
             Instruction::Ret { value: vec![9] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       entries: vec![Entry {
@@ -8712,6 +8771,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![Instruction::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "deep_countdown".into(),
@@ -8737,6 +8798,8 @@ mod tests {
             Instruction::Call { function: 1, args: vec![3, 4], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -8750,6 +8813,8 @@ mod tests {
             Instruction::Call { function: 0, args: vec![3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       entries: vec![Entry {
@@ -8804,6 +8869,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![Instruction::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "adaptive_dag".into(),
@@ -8858,6 +8925,8 @@ mod tests {
             Instruction::Call { function: 1, args: vec![0, 3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "unique_loop".into(),
@@ -8885,6 +8954,8 @@ mod tests {
             Instruction::Call { function: 2, args: vec![6, 4], dest: vec![7] },
             Instruction::Ret { value: vec![7] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -8913,6 +8984,8 @@ mod tests {
             Instruction::Call { function: 0, args: vec![10], dest: vec![11] },
             Instruction::Ret { value: vec![11] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       entries: vec![Entry {

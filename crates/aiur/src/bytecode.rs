@@ -20,6 +20,7 @@ pub enum Type {
   Field,
   Tuple { items: Vec<Type> },
   Ptr { target: Box<Type> },
+  MutPtr { target: Box<Type> },
   Enum { name: String },
 }
 
@@ -116,6 +117,26 @@ pub enum Instruction<F = u64> {
     left: usize,
     right: usize,
   },
+  Alloc {
+    r#type: Type,
+    values: Vec<usize>,
+    dest: usize,
+  },
+  Read {
+    r#type: Type,
+    pointer: usize,
+    dest: Vec<usize>,
+  },
+  Write {
+    r#type: Type,
+    pointer: usize,
+    values: Vec<usize>,
+  },
+  MutPtrEq {
+    dest: usize,
+    left: usize,
+    right: usize,
+  },
 }
 
 impl<W> Instruction<W> {
@@ -158,6 +179,18 @@ impl<W> Instruction<W> {
       Self::PtrEq { dest, left, right } => {
         Instruction::PtrEq { dest, left, right }
       },
+      Self::Alloc { r#type, values, dest } => {
+        Instruction::Alloc { r#type, values, dest }
+      },
+      Self::Read { r#type, pointer, dest } => {
+        Instruction::Read { r#type, pointer, dest }
+      },
+      Self::Write { r#type, pointer, values } => {
+        Instruction::Write { r#type, pointer, values }
+      },
+      Self::MutPtrEq { dest, left, right } => {
+        Instruction::MutPtrEq { dest, left, right }
+      },
     }
   }
 }
@@ -169,6 +202,10 @@ pub struct Function<F = u64> {
   pub result: Type,
   pub registers: usize,
   pub code: Vec<Instruction<F>>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub is_mutable: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub no_memoize: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table<F = u64> {
@@ -208,6 +245,7 @@ pub struct Program<F = u64> {
 pub(crate) enum Layout {
   Field,
   Pointer,
+  MutPointer,
   Tuple {
     items: Vec<Layout>,
     width: usize,
@@ -230,7 +268,7 @@ pub(crate) enum Layout {
 impl Layout {
   pub(crate) fn width(&self) -> usize {
     match self {
-      Self::Field | Self::Pointer => 1,
+      Self::Field | Self::Pointer | Self::MutPointer => 1,
       Self::Tuple { width, .. } => *width,
       Self::Enum { constructors, payload, .. } => {
         payload + usize::from(constructors.len() > 1)
@@ -240,21 +278,50 @@ impl Layout {
   pub(crate) fn pointer_free(&self) -> bool {
     match self {
       Self::Field => true,
-      Self::Pointer => false,
+      Self::Pointer | Self::MutPointer => false,
       Self::Tuple { items, .. } => items.iter().all(Self::pointer_free),
       Self::Enum { constructors, .. } => {
         constructors.iter().all(Self::pointer_free)
       },
     }
   }
+  /// Whether each word of a value of this layout may hold a mutable pointer
+  /// (`Type::MutPtr`), used by static validation to forbid `AssertEq` on
+  /// mutable pointers.
+  pub(crate) fn mut_ptr_words(&self, out: &mut Vec<bool>) {
+    match self {
+      Self::Field | Self::Pointer => out.push(false),
+      Self::MutPointer => out.push(true),
+      Self::Tuple { items, .. } => {
+        for item in items {
+          item.mut_ptr_words(out);
+        }
+      },
+      Self::Enum { constructors, payload, .. } => {
+        if constructors.len() > 1 {
+          out.push(false);
+        }
+        let start = out.len();
+        out.resize(start + payload, false);
+        let mut words = vec![];
+        for constructor in constructors {
+          words.clear();
+          constructor.mut_ptr_words(&mut words);
+          for (out, &is_mut_ptr) in out[start..].iter_mut().zip(&words) {
+            *out |= is_mut_ptr;
+          }
+        }
+      },
+    }
+  }
   /// Whether each word of a value of this layout is always below 2^32:
-  /// pointers (ROM addresses, below [`crate::budget::MAX_ROWS`]), enum tags,
+  /// pointers (ROM/RAM addresses, below [`crate::budget::MAX_ROWS`]), enum tags,
   /// and enum payload words that every constructor fills with one of those
   /// or pads with zero. Values breaking this are not values of the layout.
   pub(crate) fn narrow_words(&self, out: &mut Vec<bool>) {
     match self {
       Self::Field => out.push(false),
-      Self::Pointer => out.push(true),
+      Self::Pointer | Self::MutPointer => out.push(true),
       Self::Tuple { items, .. } => {
         for item in items {
           item.narrow_words(out);
@@ -280,7 +347,7 @@ impl Layout {
   #[inline]
   pub(crate) fn has_shape_checks(&self) -> bool {
     match self {
-      Self::Field | Self::Pointer => false,
+      Self::Field | Self::Pointer | Self::MutPointer => false,
       Self::Tuple { shape_checks, .. } | Self::Enum { shape_checks, .. } => {
         *shape_checks
       },
@@ -333,6 +400,7 @@ impl Layout {
     match self {
       Self::Field
       | Self::Pointer
+      | Self::MutPointer
       | Self::Tuple { shape_checks: false, .. }
       | Self::Enum { shape_checks: false, .. } => Ok(()),
       Self::Enum { flat_widths: Some(widths), .. } => {
@@ -402,6 +470,7 @@ impl Type {
     match self {
       Self::Field => Ok(Layout::Field),
       Self::Ptr { .. } => Ok(Layout::Pointer),
+      Self::MutPtr { .. } => Ok(Layout::MutPointer),
       Self::Tuple { items } => {
         let items = items
           .iter()
@@ -607,6 +676,13 @@ pub struct CheckedProgram<B: FieldBackend = PrimeField> {
   pub(crate) memory_types: Vec<(Type, Layout)>,
   pub(crate) memory_layout: std::sync::Arc<crate::memory::MemoryLayout>,
   pub(crate) memory_needs_check: Vec<bool>,
+  pub(crate) ram_types: Vec<(Type, Layout)>,
+  pub(crate) ram_needs_check: Vec<bool>,
+  pub(crate) ram_widths: Vec<usize>,
+  pub(crate) is_mutable: Vec<bool>,
+  pub(crate) no_memoize: Vec<bool>,
+  pub(crate) has_mutable_functions: bool,
+  pub(crate) has_push_log_functions: bool,
   pub(crate) output_needs_check: Vec<bool>,
   pub(crate) query_templates: Vec<crate::query::QueryTableTemplate>,
   pub(crate) function_registers: Vec<usize>,
@@ -714,17 +790,21 @@ fn link_registers<B: FieldBackend>(
   writes[..input].fill(1);
   for op in &function.code {
     use Instruction::{
-      Binary, Call, Copy, Hint, Literal, Load, Neg, PtrEq, Store,
+      Alloc, Binary, Call, Copy, Hint, Literal, Load, MutPtrEq, Neg, PtrEq,
+      Read, Store,
     };
     let dest: &[usize] = match op {
       Literal { dest, .. }
       | Neg { dest, .. }
       | Binary { dest, .. }
       | Store { dest, .. }
-      | PtrEq { dest, .. } => std::slice::from_ref(dest),
+      | PtrEq { dest, .. }
+      | Alloc { dest, .. }
+      | MutPtrEq { dest, .. } => std::slice::from_ref(dest),
       Copy { dest, .. }
       | Call { dest, .. }
       | Load { dest, .. }
+      | Read { dest, .. }
       | Hint { dest, .. } => dest,
       _ => &[],
     };
@@ -767,8 +847,8 @@ fn link_registers<B: FieldBackend>(
   };
   for op in &mut linked.code {
     use Instruction::{
-      AssertEq, Binary, Branch, Call, Copy, Guard, Hint, Load, Neg, PtrEq, Ret,
-      Store,
+      Alloc, AssertEq, Binary, Branch, Call, Copy, Guard, Hint, Load, MutPtrEq,
+      Neg, PtrEq, Read, Ret, Store, Write,
     };
     match op {
       Copy { dest, source } => {
@@ -776,7 +856,9 @@ fn link_registers<B: FieldBackend>(
         source.iter_mut().for_each(read);
       },
       Neg { source, .. } => read(source),
-      Binary { left, right, .. } | PtrEq { left, right, .. } => {
+      Binary { left, right, .. }
+      | PtrEq { left, right, .. }
+      | MutPtrEq { left, right, .. } => {
         read(left);
         read(right);
       },
@@ -787,7 +869,12 @@ fn link_registers<B: FieldBackend>(
       },
       Call { args, .. } => args.iter_mut().for_each(read),
       Store { value, .. } | Ret { value } => value.iter_mut().for_each(read),
-      Load { pointer, .. } => read(pointer),
+      Alloc { values, .. } => values.iter_mut().for_each(read),
+      Load { pointer, .. } | Read { pointer, .. } => read(pointer),
+      Write { pointer, values, .. } => {
+        read(pointer);
+        values.iter_mut().for_each(read);
+      },
       Hint { key, .. } => key.iter_mut().for_each(read),
       AssertEq { left, right, .. } => {
         left.iter_mut().for_each(read);
@@ -852,11 +939,13 @@ pub(crate) struct Step {
   pub(crate) pc: usize,
   pub(crate) skipped: u64,
   pub(crate) memory_type: usize,
+  pub(crate) ram_type: usize,
 }
 
 fn execution_steps<W: Word>(
   function: &Function<W>,
   memory_ids: &HashMap<Type, usize>,
+  ram_ids: &HashMap<Type, usize>,
   initial: &[(usize, W)],
 ) -> Vec<Step> {
   let mut steps: Vec<_> = (0..function.code.len())
@@ -867,6 +956,14 @@ fn execution_steps<W: Word>(
         Instruction::Store { r#type, .. }
         | Instruction::Load { r#type, .. } => {
           memory_ids.get(r#type).copied().unwrap_or(usize::MAX)
+        },
+        _ => usize::MAX,
+      },
+      ram_type: match &function.code[pc] {
+        Instruction::Alloc { r#type, .. }
+        | Instruction::Read { r#type, .. }
+        | Instruction::Write { r#type, .. } => {
+          ram_ids.get(r#type).copied().unwrap_or(usize::MAX)
         },
         _ => usize::MAX,
       },
@@ -896,6 +993,7 @@ fn execution_steps<W: Word>(
         pc: steps[next].pc,
         skipped: steps[next].skipped + 1,
         memory_type: steps[next].memory_type,
+        ram_type: steps[next].ram_type,
       };
     }
   }
@@ -962,6 +1060,42 @@ impl<B: FieldBackend> CheckedProgram<B> {
         .map(|m| m.name.as_str())
     }
   }
+  /// Whether function `id` is mutable (`is_mutable == true`). Static maps
+  /// and unknown IDs return `false`.
+  pub fn is_mutable(&self, id: usize) -> bool {
+    self.is_mutable.get(id).copied().unwrap_or(false)
+  }
+  /// Whether function `id` opts out of memoization (`no_memoize == true`),
+  /// recording each call in the append-only push log without `QueryMap` hashing.
+  pub fn no_memoize(&self, id: usize) -> bool {
+    self.no_memoize.get(id).copied().unwrap_or(false)
+  }
+  /// Whether function `id` uses the append-only push log instead of `QueryMap`
+  /// (`is_mutable(id) || no_memoize(id)`).
+  pub fn uses_push_log(&self, id: usize) -> bool {
+    self.is_mutable(id) || self.no_memoize(id)
+  }
+  /// Whether any function in the checked program is mutable.
+  pub fn has_mutable_functions(&self) -> bool {
+    self.has_mutable_functions
+  }
+  /// Whether any function in the checked program uses the append-only push log
+  /// (`is_mutable || no_memoize`).
+  pub fn has_push_log_functions(&self) -> bool {
+    self.has_push_log_functions
+  }
+  /// Sorted unique mutable RAM payload widths referenced by `Alloc`/`Read`/`Write`.
+  pub fn ram_widths(&self) -> &[usize] {
+    &self.ram_widths
+  }
+  /// Sorted unique immutable ROM payload widths referenced by `Store`/`Load`.
+  pub fn rom_widths(&self) -> Vec<usize> {
+    let mut widths: Vec<usize> =
+      self.memory_layouts.values().map(Layout::width).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    widths
+  }
 }
 
 fn unique<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), String> {
@@ -1020,9 +1154,9 @@ impl<W: Word> Program<W> {
     if self.modulus != backend.modulus() {
       return Err("execution package / field mismatch".into());
     }
-    // Version 1 has only the default channel. New exporters use version 2 so
-    // an old runtime cannot silently ignore named-channel metadata.
-    if self.version != 1 && self.version != VERSION {
+    // Version 1 has only the default channel. Version 2 adds named-channel
+    // metadata; version 3 adds per-function mutability flags.
+    if self.version != 1 && self.version != VERSION && self.version != 3 {
       return Err(format!(
         "unsupported execution bytecode version {}",
         self.version
@@ -1133,17 +1267,27 @@ impl<W: Word> Program<W> {
         ));
       }
     }
+    let is_mutable: Vec<bool> =
+      self.functions.iter().map(|f| f.is_mutable).collect();
+    let no_memoize: Vec<bool> =
+      self.functions.iter().map(|f| f.no_memoize).collect();
+    let has_mutable_functions = is_mutable.iter().any(|&m| m);
+    let has_push_log_functions =
+      has_mutable_functions || no_memoize.iter().any(|&nm| nm);
     let mut memory_layouts = HashMap::new();
+    let mut ram_layouts = HashMap::new();
     for (id, function) in self.functions.iter().enumerate() {
       check_function(
         function,
-        inputs[id].width(),
+        &inputs[id],
         outputs[id].width(),
         &inputs,
         &outputs,
+        &is_mutable,
         &self.enums,
         backend,
         &mut memory_layouts,
+        &mut ram_layouts,
       )
       .map_err(|e| format!("{}: {e}", function.name))?;
     }
@@ -1162,6 +1306,18 @@ impl<W: Word> Program<W> {
       .iter()
       .map(|(_, layout)| layout.has_shape_checks())
       .collect();
+    let ram_types: Vec<_> = ram_layouts
+      .iter()
+      .map(|(ty, layout)| (ty.clone(), layout.clone()))
+      .collect();
+    let ram_needs_check: Vec<bool> = ram_types
+      .iter()
+      .map(|(_, layout)| layout.has_shape_checks())
+      .collect();
+    let mut ram_widths: Vec<usize> =
+      ram_types.iter().map(|(_, layout)| layout.width()).collect();
+    ram_widths.sort_unstable();
+    ram_widths.dedup();
     let output_needs_check: Vec<bool> =
       outputs.iter().map(Layout::has_shape_checks).collect();
     let packable = backend.try_to_u64(backend.neg(backend.one())).is_ok();
@@ -1183,6 +1339,11 @@ impl<W: Word> Program<W> {
       .enumerate()
       .map(|(i, (ty, _))| (ty.clone(), i))
       .collect();
+    let ram_ids = ram_types
+      .iter()
+      .enumerate()
+      .map(|(i, (ty, _))| (ty.clone(), i))
+      .collect();
     let (execution_functions, initial_registers): (Vec<_>, Vec<_>) = self
       .functions
       .iter()
@@ -1197,7 +1358,7 @@ impl<W: Word> Program<W> {
     let steps = execution_functions
       .iter()
       .zip(&initial_registers)
-      .map(|(f, initial)| execution_steps(f, &memory_ids, initial))
+      .map(|(f, initial)| execution_steps(f, &memory_ids, &ram_ids, initial))
       .collect();
     let returns = execution_functions.iter().map(return_plans).collect();
     let initial_registers = initial_registers
@@ -1221,6 +1382,8 @@ impl<W: Word> Program<W> {
           .into_iter()
           .map(|op| op.map_constants(|v| backend.from_word(v)))
           .collect(),
+        is_mutable: f.is_mutable,
+        no_memoize: f.no_memoize,
       })
       .collect();
     Ok(CheckedProgram {
@@ -1232,6 +1395,13 @@ impl<W: Word> Program<W> {
       memory_types,
       memory_layout,
       memory_needs_check,
+      ram_types,
+      ram_needs_check,
+      ram_widths,
+      is_mutable,
+      no_memoize,
+      has_mutable_functions,
+      has_push_log_functions,
       output_needs_check,
       query_templates,
       function_registers,
@@ -1300,9 +1470,12 @@ fn constant_divisions<B: FieldBackend>(
       },
       Instruction::Neg { dest, .. }
       | Instruction::Store { dest, .. }
-      | Instruction::PtrEq { dest, .. } => writes.push((*dest, None)),
+      | Instruction::PtrEq { dest, .. }
+      | Instruction::Alloc { dest, .. }
+      | Instruction::MutPtrEq { dest, .. } => writes.push((*dest, None)),
       Instruction::Call { dest, .. }
       | Instruction::Load { dest, .. }
+      | Instruction::Read { dest, .. }
       | Instruction::Hint { dest, .. } => {
         writes.extend(dest.iter().map(|dest| (*dest, None)));
       },
@@ -1321,57 +1494,73 @@ fn constant_divisions<B: FieldBackend>(
 }
 
 // Intra-function control flow is forward-only; recursion uses an explicit VM
-// call stack. A forward dataflow pass checks initialization on every path.
+// call stack. A forward dataflow pass checks initialization, effect discipline
+// (pure vs. mutable), and mutable-pointer restrictions on every path.
 #[allow(clippy::too_many_arguments)]
 fn check_function<B: FieldBackend>(
   f: &Function<B::Word>,
-  input: usize,
+  input_layout: &Layout,
   output: usize,
   inputs: &[Layout],
   outputs: &[Layout],
+  is_mutable_fn: &[bool],
   enums: &[Enum],
   field: B,
   layouts: &mut HashMap<Type, Layout>,
+  ram_layouts: &mut HashMap<Type, Layout>,
 ) -> Result<(), String> {
+  let input = input_layout.width();
   if input > f.registers || f.code.is_empty() {
     return Err("missing input registers or empty code".into());
   }
   let mut states: Vec<Option<Vec<bool>>> = vec![None; f.code.len()];
+  let mut mut_states: Vec<Option<Vec<bool>>> = vec![None; f.code.len()];
   let mut initial = vec![false; f.registers];
   initial[..input].fill(true);
+  let mut initial_mut = vec![false; f.registers];
+  let mut input_mut_flags = Vec::with_capacity(input);
+  input_layout.mut_ptr_words(&mut input_mut_flags);
+  initial_mut[..input].copy_from_slice(&input_mut_flags);
   states[0] = Some(initial);
+  mut_states[0] = Some(initial_mut);
   for (pc, instruction) in f.code.iter().enumerate() {
     let Some(mut initialized) = states[pc].take() else {
       continue;
     };
+    let mut may_be_mut_ptr =
+      mut_states[pc].take().unwrap_or_else(|| vec![false; f.registers]);
     let mut reads = vec![];
-    let mut writes = vec![];
+    let mut writes: Vec<(usize, bool)> = vec![];
     let mut successors = vec![pc + 1];
     use Instruction::{
-      AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump, Literal,
-      Load, Neg, PtrEq, Ret, Store,
+      Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
+      Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
     };
     match instruction {
       Literal { dest, value } => {
         if !field.contains(*value) {
           return Err("noncanonical literal".into());
         }
-        writes.push(*dest);
+        writes.push((*dest, false));
       },
       Copy { dest, source } => {
         if dest.len() != source.len() {
           return Err("copy width mismatch".into());
         }
         reads.extend(source);
-        writes.extend(dest);
+        for (&d, &s) in dest.iter().zip(source) {
+          writes.push((d, may_be_mut_ptr.get(s).copied().unwrap_or(false)));
+        }
       },
       Neg { dest, source } => {
         reads.push(*source);
-        writes.push(*dest);
+        writes.push((*dest, false));
       },
-      Binary { dest, left, right, .. } | PtrEq { dest, left, right } => {
+      Binary { dest, left, right, .. }
+      | PtrEq { dest, left, right }
+      | MutPtrEq { dest, left, right } => {
         reads.extend([left, right]);
-        writes.push(*dest);
+        writes.push((*dest, false));
       },
       Guard { tests, .. } | Branch { tests, .. } => {
         for (reg, value) in tests {
@@ -1395,8 +1584,18 @@ fn check_function<B: FieldBackend>(
         {
           return Err("call interface mismatch".into());
         }
+        if !f.is_mutable
+          && *function < is_mutable_fn.len()
+          && is_mutable_fn[*function]
+        {
+          return Err("pure function cannot call mutable function".into());
+        }
         reads.extend(args);
-        writes.extend(dest);
+        let mut out_mut = Vec::with_capacity(dest.len());
+        outputs[*function].mut_ptr_words(&mut out_mut);
+        for (&d, &is_m) in dest.iter().zip(&out_mut) {
+          writes.push((d, is_m));
+        }
       },
       Store { r#type, value, dest } => {
         let layout = r#type.layout(enums, &mut vec![])?;
@@ -1405,16 +1604,60 @@ fn check_function<B: FieldBackend>(
         }
         layouts.insert(r#type.clone(), layout);
         reads.extend(value);
-        writes.push(*dest);
+        writes.push((*dest, false));
       },
       Load { r#type, pointer, dest } => {
         let layout = r#type.layout(enums, &mut vec![])?;
         if layout.width() != dest.len() {
           return Err("load width mismatch".into());
         }
+        let mut load_mut = Vec::with_capacity(dest.len());
+        layout.mut_ptr_words(&mut load_mut);
         layouts.insert(r#type.clone(), layout);
         reads.push(*pointer);
-        writes.extend(dest);
+        for (&d, &is_m) in dest.iter().zip(&load_mut) {
+          writes.push((d, is_m));
+        }
+      },
+      Alloc { r#type, values, dest } => {
+        if !f.is_mutable {
+          return Err("alloc is only allowed in mutable functions".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        if layout.width() != values.len() {
+          return Err("alloc width mismatch".into());
+        }
+        ram_layouts.insert(r#type.clone(), layout);
+        reads.extend(values);
+        writes.push((*dest, true));
+      },
+      Read { r#type, pointer, dest } => {
+        if !f.is_mutable {
+          return Err("read is only allowed in mutable functions".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        if layout.width() != dest.len() {
+          return Err("read width mismatch".into());
+        }
+        let mut read_mut = Vec::with_capacity(dest.len());
+        layout.mut_ptr_words(&mut read_mut);
+        ram_layouts.insert(r#type.clone(), layout);
+        reads.push(*pointer);
+        for (&d, &is_m) in dest.iter().zip(&read_mut) {
+          writes.push((d, is_m));
+        }
+      },
+      Write { r#type, pointer, values } => {
+        if !f.is_mutable {
+          return Err("write is only allowed in mutable functions".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        if layout.width() != values.len() {
+          return Err("write width mismatch".into());
+        }
+        ram_layouts.insert(r#type.clone(), layout);
+        reads.push(*pointer);
+        reads.extend(values);
       },
       Hint { r#type, key_type, key, dest, .. } => {
         let layout = r#type.layout(enums, &mut vec![])?;
@@ -1427,7 +1670,9 @@ fn check_function<B: FieldBackend>(
           return Err("invalid hint type or width".into());
         }
         reads.extend(key);
-        writes.extend(dest);
+        for &d in dest {
+          writes.push((d, false));
+        }
       },
       AssertEq { left, right, .. } => {
         if left.len() != right.len() {
@@ -1435,6 +1680,13 @@ fn check_function<B: FieldBackend>(
         }
         reads.extend(left);
         reads.extend(right);
+        if left
+          .iter()
+          .chain(right.iter())
+          .any(|&r| may_be_mut_ptr.get(r) == Some(&true))
+        {
+          return Err("assert_eq cannot compare mutable pointers".into());
+        }
       },
       Ret { value } => {
         if value.len() != output {
@@ -1452,10 +1704,11 @@ fn check_function<B: FieldBackend>(
         return Err(format!("instruction {pc} reads undefined register {reg}"));
       }
     }
-    for reg in writes {
+    for (reg, is_mut_ptr) in writes {
       *initialized
         .get_mut(reg)
         .ok_or("destination register out of bounds")? = true;
+      may_be_mut_ptr[reg] = is_mut_ptr;
     }
     for next in successors {
       if next <= pc || next >= f.code.len() {
@@ -1464,10 +1717,18 @@ fn check_function<B: FieldBackend>(
         ));
       }
       match &mut states[next] {
-        None => states[next] = Some(initialized.clone()),
+        None => {
+          states[next] = Some(initialized.clone());
+          mut_states[next] = Some(may_be_mut_ptr.clone());
+        },
         Some(state) => {
           for (old, new) in state.iter_mut().zip(&initialized) {
             *old &= new;
+          }
+          if let Some(mstate) = &mut mut_states[next] {
+            for (old, new) in mstate.iter_mut().zip(&may_be_mut_ptr) {
+              *old |= new;
+            }
           }
         },
       }

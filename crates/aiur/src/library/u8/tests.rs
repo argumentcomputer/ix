@@ -364,6 +364,8 @@ fn direct_byte_maps_and_word_hints_match_table_and_closure_execution() {
       result: Type::Tuple { items: vec![f.clone(); 59] },
       registers: 61,
       code,
+      is_mutable: false,
+      no_memoize: false,
     }],
     entries: vec![Entry {
       name: "all_ops".into(),

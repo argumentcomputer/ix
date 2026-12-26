@@ -45,8 +45,8 @@ pub(super) fn eliminate<W, F>(
   // liveness before processing each instruction, including both branch arms.
   for pc in (0..function.code.len()).rev() {
     use Instruction::{
-      AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump, Literal,
-      Load, Neg, PtrEq, Ret, Store,
+      Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
+      Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
     };
     let mut live = match &function.code[pc] {
       Ret { .. } | Fail { .. } => empty.clone(),
@@ -137,13 +137,25 @@ pub(super) fn eliminate<W, F>(
       },
       Ret { value } => reads(&mut live, value),
       Jump { .. } | Fail { .. } => {},
-      PtrEq { dest, left, right } => {
+      PtrEq { dest, left, right } | MutPtrEq { dest, left, right } => {
         if contains(&live, *dest) {
           set(&mut live, *dest, false);
           reads(&mut live, &[*left, *right]);
         } else {
           *op = nop();
         }
+      },
+      Alloc { values, dest, .. } => {
+        set(&mut live, *dest, false);
+        reads(&mut live, values);
+      },
+      Read { pointer, dest, .. } => {
+        writes(&mut live, dest);
+        set(&mut live, *pointer, true);
+      },
+      Write { pointer, values, .. } => {
+        set(&mut live, *pointer, true);
+        reads(&mut live, values);
       },
     }
     before[pc] = live;

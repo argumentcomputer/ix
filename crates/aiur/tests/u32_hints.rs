@@ -31,6 +31,8 @@ fn exercise<B: FieldBackend<Word = u64>>(field: B) {
           },
           Instruction::Ret { value: (width..width + 4).collect() },
         ],
+        is_mutable: false,
+        no_memoize: false,
       }],
       entries: vec![Entry {
         name: "sum".into(),

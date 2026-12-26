@@ -572,8 +572,15 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
             },
             I::Ret { value } => NativeOp::Return { values: value.clone() },
             I::Fail { message } => NativeOp::Fail { message: message.clone() },
-            I::PtrEq { dest, left, right } => {
+            I::PtrEq { dest, left, right }
+            | I::MutPtrEq { dest, left, right } => {
               NativeOp::PtrEq { dest: *dest, left: *left, right: *right }
+            },
+            I::Alloc { .. } | I::Read { .. } | I::Write { .. } => {
+              NativeOp::Fail {
+                message: "mutable RAM instructions are not supported by native codegen"
+                  .into(),
+              }
             },
           };
           let next = match op {
@@ -4083,6 +4090,9 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -4209,6 +4219,9 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -4424,6 +4437,8 @@ mod tests {
           I::Binary { dest: 1, operator: Binary::Add, left: 1, right: 2 },
           I::Ret { value: vec![1] },
         ],
+        is_mutable: false,
+        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -4622,6 +4637,8 @@ mod tests {
           },
           Instruction::Ret { value: (kw..kw + ow).collect() },
         ],
+        is_mutable: false,
+        no_memoize: false,
       });
       entries.push(Entry {
         name: name.into(),
@@ -4675,6 +4692,9 @@ mod tests {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -5115,6 +5135,8 @@ mod tests {
           },
           Instruction::Ret { value: (2..2 + ow).collect() },
         ],
+        is_mutable: false,
+        no_memoize: false,
       });
       entries.push(Entry {
         name: name.into(),
@@ -5359,6 +5381,9 @@ mod tests {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -5432,6 +5457,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 1: MemoKeep (calls fn 0)
         Function {
@@ -5443,6 +5470,8 @@ mod tests {
             I::Call { function: 0, args: vec![0], dest: vec![1] },
             I::Ret { value: vec![1] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 2: MemoAdaptive (does not reach retained)
         Function {
@@ -5451,6 +5480,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 3: Intercept M=1 (<= 8 -> begin_or_read)
         Function {
@@ -5459,6 +5490,8 @@ mod tests {
           result: Type::Field,
           registers: 2,
           code: vec![I::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 4: Intercept M=9 (> 8 -> begin + read_output INTERCEPT_ROW)
         Function {
@@ -5467,6 +5500,8 @@ mod tests {
           result: add_out,
           registers: 16,
           code: vec![I::Ret { value: (0..9).collect() }],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 5: ROM store + load
         Function {
@@ -5479,6 +5514,8 @@ mod tests {
             I::Load { r#type: pair, pointer: 2, dest: vec![3, 4] },
             I::Ret { value: vec![3, 4] },
           ],
+          is_mutable: false,
+          no_memoize: false,
         },
         // fn 6: second MemoAdaptive for mid-recursion active eviction test
         Function {
@@ -5487,6 +5524,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -5540,6 +5579,9 @@ mod tests {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
@@ -5696,6 +5738,8 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
+          is_mutable: false,
+          no_memoize: false,
         },
         Function {
           name: "adaptive_dag".into(),
@@ -5703,6 +5747,8 @@ mod tests {
           result: Type::Field,
           registers: 2,
           code: vec![I::Ret { value: vec![1] }],
+          is_mutable: false,
+          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -5754,6 +5800,9 @@ mod tests {
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),
