@@ -19,6 +19,7 @@ import IxOS.Util.Uniq
 import IxOS.Util.Cksum
 import IxOS.Util.Tree
 import IxOS.Util.Append
+import IxOS.Util.Concat
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM

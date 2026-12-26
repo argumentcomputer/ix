@@ -12,6 +12,7 @@ import IxOS.Util.Uniq
 import IxOS.Util.Cksum
 import IxOS.Util.Tree
 import IxOS.Util.Append
+import IxOS.Util.Concat
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -41,6 +42,7 @@ open IxOS.Util.Uniq
 open IxOS.Util.Cksum
 open IxOS.Util.Tree
 open IxOS.Util.Append
+open IxOS.Util.Concat
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -97,5 +99,9 @@ def treeStep (st : TreeState) (ev : ConsoleFsEvent) : ConsoleFsStep TreeState :=
 /-- `ix-append`: parameterized non-truncating file append sink (`capStreamSinkDyn`). -/
 def appendStep (st : AppendState) (ev : BridgeActorEvent) : BridgeActorStep AppendState :=
   runFsAppendDyn st ev
+
+/-- `ix-concat`: parameterized two-file concatenation stream source (`capStreamSrcPair`). -/
+def concatStep (st : ConcatState) (ev : BridgeActorEvent) : BridgeActorStep ConcatState :=
+  runFsConcatPair st ev
 
 end IxUtilMod
