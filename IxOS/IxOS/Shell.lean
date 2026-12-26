@@ -1135,6 +1135,7 @@ ix-diff|ix coreutils fs actor diff compare lines patch pair|100% Ix actor: bound
 ix-find|ix coreutils fs actor find search files dir recursive dyn|100% Ix actor: bounded deterministic filename search via DirCap or MockFS|ix_find.ixsip
 ix-rg|ix coreutils fs actor rg grep search recursive files dyn|100% Ix actor: bounded recursive multi-file grep via DirCap or MockFS|ix_rg.ixsip
 ix-dellines|ix coreutils stream pipe xform dellines edit delete range pair|100% Ix filter: deletes 1-indexed inclusive line range <start> <end>|ix_dellines.ixsip
+ix-tr|ix coreutils stream pipe xform tr translate replace chars pair|100% Ix transform: single-pass byte transliteration <from> <to>|ix_tr.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1177,6 +1178,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capFsActorDyn, ixFindAddr),
     (capFsActorDyn, ixRgAddr),
     (capStreamXformPair, ixDellinesAddr),
+    (capStreamXformPair, ixTrAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
