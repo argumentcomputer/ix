@@ -21,12 +21,13 @@ zero `bv_decide`, zero custom axioms).
 
 -- Gap 1a: Goldilocks field model & WellFormed
 /--
-info: Ix.Cert.MultiStark.goldilocksFieldModel : Cryptix.CertiFRI.Exec.FieldModel Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3
-  Ix.Cert.MultiStark.K
+info: Ix.Cert.MultiStark.goldilocksFieldModel : Cryptix.CertiFRI.Exec.FieldModel Cryptix.CertiFRI.P3.Goldilocks
+  Cryptix.CertiFRI.P3.GoldilocksExt3 Ix.Cert.MultiStark.K
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.goldilocksFieldModel
 /--
-info: Ix.Cert.MultiStark.goldilocksWellFormed : ∀ (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape),
+info: Ix.Cert.MultiStark.goldilocksWellFormed : ∀ (params : Cryptix.CertiFRI.FriParams)
+  (shape : Cryptix.CertiFRI.Fri.ClaimShape),
   Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32 →
     Cryptix.CertiFRI.Exec.WellFormed Ix.Cert.MultiStark.goldilocksFieldModel params shape
 -/
@@ -95,7 +96,8 @@ info: @Ix.Cert.MultiStark.settles_of_depends_on_digests : ∀ {Msg : Type} {Chal
         j < r →
           (∀ root ∈ digestsOf j m,
               ∀ (dims : Array Cryptix.CertiFRI.Dimensions) (index : ℕ) (rows : Array (Array T)),
-                Cryptix.CertiFRI.Oracle.Opens l₁ root dims index rows ↔ Cryptix.CertiFRI.Oracle.Opens l₂ root dims index rows) →
+                Cryptix.CertiFRI.Oracle.Opens l₁ root dims index rows ↔
+                  Cryptix.CertiFRI.Oracle.Opens l₂ root dims index rows) →
             interp l₁ j m = interp l₂ j m) →
       Cryptix.CertiFRI.Oracle.Settles interp (Cryptix.CertiFRI.Oracle.Hit digestsOf r)
 -/
@@ -108,14 +110,15 @@ info: @Ix.Cert.MultiStark.soundness_dynamic_rom : ∀ {Msg Msg₂ : Type} {Chal 
   (∀ (x : Cryptix.CertiFRI.Oracle.FSQuery Msg Chal (Cryptix.CertiFRI.Oracle.HashQuery T D)),
       (Cryptix.CertiFRI.Oracle.chalDigests digestsOf r x).length ≤ M) →
     ∀ {doomed : (i : ℕ) → Cryptix.CertiFRI.Oracle.Transcript Msg₂ Chal i → Prop}
-      {interp : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂} {ε : ℕ → ℝ}
-      {εmax : ℝ},
+      {interp : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂}
+      {ε : ℕ → ℝ} {εmax : ℝ},
       Cryptix.CertiFRI.Oracle.RbrSound r doomed ε →
         (∀ i < r, ε i ≤ εmax) →
           0 ≤ εmax →
             doomed 0 Cryptix.CertiFRI.Oracle.Transcript.nil →
               Cryptix.CertiFRI.Oracle.Settles interp (Cryptix.CertiFRI.Oracle.Hit digestsOf r) →
-                ∀ {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) α} {Q : ℕ},
+                ∀ {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) α}
+                  {Q : ℕ},
                   adv.QueryBound Q →
                     ∀ (msgs : α → ℕ → Msg)
                       {rest :
@@ -123,22 +126,27 @@ info: @Ix.Cert.MultiStark.soundness_dynamic_rom : ∀ {Msg Msg₂ : Type} {Chal 
                           Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) β}
                       {R : ℕ},
                       (∀ (out : α × Cryptix.CertiFRI.Oracle.Transcript Msg Chal r), (rest out).QueryBound R) →
-                        ∀ {E : β → Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → Prop},
+                        ∀
+                          {E :
+                            β → Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → Prop},
                           (∀ (out : α × Cryptix.CertiFRI.Oracle.Transcript Msg Chal r)
-                              (l : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.FSAnswer Chal fun x => D)) (b : β)
+                              (l : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.FSAnswer Chal fun x => D))
+                              (b : β)
                               (l' : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D)),
                               (Cryptix.CertiFRI.Oracle.fsExperiment r adv msgs).Outcome [] out l →
                                 (rest out).Outcome l b l' →
                                   E b l' →
                                     ¬Cryptix.CertiFRI.Oracle.HasBad (Cryptix.CertiFRI.Oracle.Hit digestsOf r) l' →
                                       ¬doomed r (Cryptix.CertiFRI.Oracle.Transcript.mapIdx (interp l') out.2)) →
-                            Cryptix.CertiFRI.Oracle.OracleComp.prob E ((Cryptix.CertiFRI.Oracle.fsExperiment r adv msgs).bind rest) [] ≤
+                            Cryptix.CertiFRI.Oracle.OracleComp.prob E
+                                ((Cryptix.CertiFRI.Oracle.fsExperiment r adv msgs).bind rest) [] ≤
                               (↑Q + ↑r + ↑R) * εmax + ↑(max M 3 + 3) * (↑Q + ↑r + ↑R) ^ 2 / (4 * ↑(Fintype.card D))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.soundness_dynamic_rom
 /--
 info: Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift : ∀ (D : Finset Ix.Cert.MultiStark.K) {g : Ix.Cert.MultiStark.K},
-  g ≠ 0 → Cryptix.CertiFRI.Oracle.FractionLE (fun ζ => ζ ∈ D ∨ ζ * g ∈ D) (2 * ↑D.card / ↑(Fintype.card Ix.Cert.MultiStark.K))
+  g ≠ 0 →
+    Cryptix.CertiFRI.Oracle.FractionLE (fun ζ => ζ ∈ D ∨ ζ * g ∈ D) (2 * ↑D.card / ↑(Fintype.card Ix.Cert.MultiStark.K))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift
 /--
@@ -192,11 +200,11 @@ info: @Ix.Cert.MultiStark.fractionLE_logup_pair : ∀ {α : Type u_1} [Decidable
 -- Gap 3: Unconditional ROM soundness for Plonky3 pruned MMCS
 /--
 info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type} [inst : Cryptix.CertiFRI.FieldOps F]
-  [inst_1 : Cryptix.CertiFRI.FieldOps EF] [inst_2 : Cryptix.CertiFRI.TwoAdicOps F] [inst_3 : Cryptix.CertiFRI.ExtensionOps F EF]
-  [inst_4 : Field K] [inst_5 : DecidableEq K] [inst_6 : DecidableEq D] [inst_7 : Inhabited D]
-  (m : Cryptix.CertiFRI.Exec.FieldModel F EF K) (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape)
-  (wf : Cryptix.CertiFRI.Exec.WellFormed m params shape) [inst_8 : DecidableEq F] [inst_9 : DecidableEq EF]
-  [inst_10 : Fintype K] [inst_11 : Fintype D],
+  [inst_1 : Cryptix.CertiFRI.FieldOps EF] [inst_2 : Cryptix.CertiFRI.TwoAdicOps F]
+  [inst_3 : Cryptix.CertiFRI.ExtensionOps F EF] [inst_4 : Field K] [inst_5 : DecidableEq K] [inst_6 : DecidableEq D]
+  [inst_7 : Inhabited D] (m : Cryptix.CertiFRI.Exec.FieldModel F EF K) (params : Cryptix.CertiFRI.FriParams)
+  (shape : Cryptix.CertiFRI.Fri.ClaimShape) (wf : Cryptix.CertiFRI.Exec.WellFormed m params shape)
+  [inst_8 : DecidableEq F] [inst_9 : DecidableEq EF] [inst_10 : Fintype K] [inst_11 : Fintype D],
   params.logFinalHeight ≤ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape →
     ∀ {δ : ℝ},
       0 ≤ δ →
@@ -210,7 +218,8 @@ info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type
                     2 ^ params.commitPowBits ≤
                   εmax →
                 (1 - δ) ^ params.numQueries / 2 ^ params.queryPowBits ≤ εmax →
-                  ∀ {A : Type u_1} {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Exec.OracleAnswer m params shape wf) A}
+                  ∀ {A : Type u_1}
+                    {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Exec.OracleAnswer m params shape wf) A}
                     {Q : ℕ},
                     adv.QueryBound Q →
                       ∀ (attempt : A → Ix.Cert.MultiStark.PrunedAttempt F EF D),
@@ -220,19 +229,22 @@ info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type
                                   (∀
                                       (x :
                                         Cryptix.CertiFRI.Oracle.FSQuery (Cryptix.CertiFRI.Exec.RawMsg F EF D)
-                                          (Cryptix.CertiFRI.PcsRbr.GrindChal (Cryptix.CertiFRI.Exec.powBits params shape)
-                                            (Cryptix.CertiFRI.PcsRbr.Chal (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
+                                          (Cryptix.CertiFRI.PcsRbr.GrindChal
+                                            (Cryptix.CertiFRI.Exec.powBits params shape)
+                                            (Cryptix.CertiFRI.PcsRbr.Chal
+                                              (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
                                               (Cryptix.CertiFRI.Exec.modelParams m params shape wf).queries))
                                           (Cryptix.CertiFRI.Oracle.HashQuery K D))
                                       (y : Cryptix.CertiFRI.Exec.OracleAnswer m params shape wf x),
                                       List.dlookup x l = some y → f x = y) ∧
                                     Ix.Cert.MultiStark.acceptsPruned m params shape wf f (attempt res.1) = true) ∧
-                                Cryptix.CertiFRI.PcsRbr.ClaimsFail (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
+                                Cryptix.CertiFRI.PcsRbr.ClaimsFail
+                                  (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
                                   (Cryptix.CertiFRI.Exec.modelParams m params shape wf).shift (1 - δ)
                                   ((Cryptix.CertiFRI.Exec.modelParams m params shape wf).claims
                                     (Cryptix.CertiFRI.Exec.view m params shape
-                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
-                                        (attempt res.1).values))
+                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments
+                                        (attempt res.1).points (attempt res.1).values))
                                     (Cryptix.CertiFRI.Oracle.committedRow l)))
                             (Ix.Cert.MultiStark.experimentPruned m params shape wf adv attempt) [] ≤
                           (↑Q + (↑(Cryptix.CertiFRI.Exec.modelParams m params shape wf).rounds + 2) +
@@ -250,8 +262,8 @@ info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding
 /--
-info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape)
-  (hlog : Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32),
+info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : Cryptix.CertiFRI.FriParams)
+  (shape : Cryptix.CertiFRI.Fri.ClaimShape) (hlog : Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32),
   params.logFinalHeight ≤ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape →
     ∀ {δ : ℝ},
       0 ≤ δ →
@@ -261,7 +273,8 @@ info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : Cryptix
                     ((1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape) /
                   ↑(Fintype.card Ix.Cert.MultiStark.K) ≤
                 εmax →
-              (1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape / ↑(Fintype.card Ix.Cert.MultiStark.K) /
+              (1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape /
+                      ↑(Fintype.card Ix.Cert.MultiStark.K) /
                     2 ^ params.commitPowBits ≤
                   εmax →
                 (1 - δ) ^ params.numQueries / 2 ^ params.queryPowBits ≤ εmax →
@@ -273,64 +286,69 @@ info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : Cryptix
                     adv.QueryBound Q →
                       ∀
                         (attempt :
-                          A → Ix.Cert.MultiStark.PrunedAttempt Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 D),
+                          A →
+                            Ix.Cert.MultiStark.PrunedAttempt Cryptix.CertiFRI.P3.Goldilocks
+                              Cryptix.CertiFRI.P3.GoldilocksExt3 D),
                         Cryptix.CertiFRI.Oracle.OracleComp.prob
                             (fun res l =>
                               (∃ f,
                                   (∀
                                       (x :
                                         Cryptix.CertiFRI.Oracle.FSQuery
-                                          (Cryptix.CertiFRI.Exec.RawMsg Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 D)
-                                          (Cryptix.CertiFRI.PcsRbr.GrindChal (Cryptix.CertiFRI.Exec.powBits params shape)
+                                          (Cryptix.CertiFRI.Exec.RawMsg Cryptix.CertiFRI.P3.Goldilocks
+                                            Cryptix.CertiFRI.P3.GoldilocksExt3 D)
+                                          (Cryptix.CertiFRI.PcsRbr.GrindChal
+                                            (Cryptix.CertiFRI.Exec.powBits params shape)
                                             (Cryptix.CertiFRI.PcsRbr.Chal
-                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
-                                                  shape ⋯).ldt
-                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
-                                                  shape ⋯).queries))
+                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel
+                                                  params shape ⋯).ldt
+                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel
+                                                  params shape ⋯).queries))
                                           (Cryptix.CertiFRI.Oracle.HashQuery Ix.Cert.MultiStark.K D))
                                       (y :
-                                        Cryptix.CertiFRI.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                          ⋯ x),
+                                        Cryptix.CertiFRI.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel
+                                          params shape ⋯ x),
                                       List.dlookup x l = some y → f x = y) ∧
                                     Ix.Cert.MultiStark.acceptsPruned Ix.Cert.MultiStark.goldilocksFieldModel params
                                         shape ⋯ f (attempt res.1) =
                                       true) ∧
                                 Cryptix.CertiFRI.PcsRbr.ClaimsFail
-                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯).ldt
-                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                      ⋯).shift
+                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                      shape ⋯).ldt
+                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                      shape ⋯).shift
                                   (1 - δ)
-                                  ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                        ⋯).claims
+                                  ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                        shape ⋯).claims
                                     (Cryptix.CertiFRI.Exec.view Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
-                                        (attempt res.1).values))
+                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments
+                                        (attempt res.1).points (attempt res.1).values))
                                     (Cryptix.CertiFRI.Oracle.committedRow l)))
                             (Ix.Cert.MultiStark.experimentPruned Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯
                               adv attempt)
                             [] ≤
                           (↑Q +
-                                  (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                          ⋯).rounds +
+                                  (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                          shape ⋯).rounds +
                                     2) +
                                 2 *
-                                  ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                        ⋯).verifierQueries) *
+                                  ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                        shape ⋯).verifierQueries) *
                               εmax +
                             ↑(max
-                                      ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                            ⋯).batches +
-                                        (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                            ⋯).rounds)
+                                      ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                            shape ⋯).batches +
+                                        (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel
+                                            params shape ⋯).rounds)
                                       3 +
                                     3) *
                                 (↑Q +
-                                      (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                              ⋯).rounds +
+                                      (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel
+                                              params shape ⋯).rounds +
                                         2) +
                                     2 *
-                                      ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                            ⋯).verifierQueries) ^
+                                      ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                            shape ⋯).verifierQueries) ^
                                   2 /
                               (4 * ↑(Fintype.card D))
 -/
@@ -727,11 +745,11 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 #guard_msgs in #print axioms Ix.Cert.MultiStark.fractionLE_logup_pair_or_zero_denom
 /-- info: 'Ix.Cert.MultiStark.vectorized_rom_widthROM_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.vectorized_rom_widthROM_valid
-/-- info: 'Ix.Cert.MultiStark.validatePreamble' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.validatePreamble' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.validatePreamble
-/-- info: 'Ix.Cert.MultiStark.verifyBatch' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatch
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
@@ -1551,11 +1569,11 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569 : ∀ 
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.checkSystem
 /-- info: @Ix.Cert.MultiStark.checkLookupsPlain_sound : ∀ {c : Ix.Cert.MultiStark.SysCircuit}, Ix.Cert.MultiStark.checkLookupsPlain c = true → c.LookupsPlain -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.checkLookupsPlain_sound
-/-- info: 'Ix.Cert.MultiStark.computeVkDigest' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.computeVkDigest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.computeVkDigest
-/-- info: 'Ix.Cert.MultiStark.checkLookupsPlain_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.checkLookupsPlain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.checkLookupsPlain_sound
-/-- info: 'Ix.Cert.MultiStark.lookup_eval_congr_of_checkLookupsPlain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.lookup_eval_congr_of_checkLookupsPlain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.lookup_eval_congr_of_checkLookupsPlain
 /-- info: 'Ix.Cert.MultiStark.respectsBlowupBudget_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.respectsBlowupBudget_iff
@@ -1678,7 +1696,7 @@ info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124
 
 -- Pinned-VK `--stark-zk` OuterZkSound & hiding `OuterTiling2Sound` axiom fences
 -- (NOTE: `#print axioms` only — no new `#check` commands so `StatementClosureManifest` remains intact)
-/-- info: 'Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStark.OuterCompact.zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk
 /-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk

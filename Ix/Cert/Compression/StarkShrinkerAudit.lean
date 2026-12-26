@@ -480,6 +480,7 @@ info: Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_prob_le : ↑
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_prob_le
+set_option maxRecDepth 2000 in
 /--
 info: Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_lt_two_neg_126 : 2 / ↑Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 <
   1 / 2 ^ 126
@@ -748,7 +749,7 @@ info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound' depends on axio
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound
 /--
-info: 'Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191' depends on axioms: [propext, Quot.sound]
+info: 'Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191
@@ -810,12 +811,12 @@ info: 'Ix.Cert.Compression.StarkShrinker.Blake3Domain.context_injective' does no
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinker.Blake3Domain.context_injective
 /--
-info: 'Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6_keyWords_ne_nonV6' depends on axioms: [propext]
+info: 'Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6_keyWords_ne_nonV6' depends on axioms: [propext, Classical.choice]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6_keyWords_ne_nonV6
 /--
-info: 'Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext]
+info: 'Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext, Classical.choice]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6Zk_keyWords_ne_nonZk
@@ -897,7 +898,7 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.v6Zk_preprocessed_salt_context_distin
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.v6Zk_preprocessed_salt_context_distinct
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.v6Zk_domains_disjoint_from_v6_and_plain' depends on axioms: [propext]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.v6Zk_domains_disjoint_from_v6_and_plain' depends on axioms: [propext, Classical.choice]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.v6Zk_domains_disjoint_from_v6_and_plain
@@ -930,7 +931,7 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.zk_blindedSlice_natDegree_lt' depends
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zk_blindedSlice_natDegree_lt
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_degree_lt' depends on axioms: [propext, Quot.sound]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_degree_lt' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_degree_lt
@@ -980,18 +981,19 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_fp3_tensor3_span_failure_g
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.negControl_fp3_tensor3_span_failure_ge
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_trace_height_ge' depends on axioms: [propext, Quot.sound]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_trace_height_ge' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_trace_height_ge
 /--
 info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_constraintDegree_le_blowup' depends on axioms: [propext,
+ Classical.choice,
  Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_constraintDegree_le_blowup
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_domains_disjoint_from_nonZk' depends on axioms: [propext]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_domains_disjoint_from_nonZk' depends on axioms: [propext, Classical.choice]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_domains_disjoint_from_nonZk
@@ -1023,7 +1025,7 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3' de
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace' depends on axioms: [propext, Quot.sound]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace
@@ -1033,7 +1035,7 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_degree5
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_degree5_lb2
 /--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_cross_mode_replay' depends on axioms: [propext]
+info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_cross_mode_replay' depends on axioms: [propext, Classical.choice]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_cross_mode_replay

@@ -879,11 +879,12 @@ theorem fp3_tensor4_span_failure_prob_le :
         div_le_div_of_nonneg_right hcast hp6
     _ = 2 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by field_simp [hp_pos.ne']
 
+set_option maxRecDepth 2000 in
 /-- Concrete numerical corollary: `2 / Goldilocks.order ^ 2 < 1 / 2 ^ 126`. -/
 theorem fp3_tensor4_span_failure_lt_two_neg_126 :
     (2 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 < 1 / (2 : ℝ) ^ 126 := by
   have hp_nat : 2 ^ 127 < Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 := by
-    have h1 : 2 ^ 63 + 2 ^ 62 < Cryptix.CertiFRI.P3.Goldilocks.order := by decide
+    have h1 : 2 ^ 63 + 2 ^ 62 < Cryptix.CertiFRI.P3.Goldilocks.order := by decide +kernel
     have h2 : (2 ^ 63 + 2 ^ 62) ^ 2 < Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 :=
       Nat.pow_lt_pow_left h1 (by decide)
     have h3 : (2 : ℕ) ^ 127 ≤ (2 ^ 63 + 2 ^ 62) ^ 2 := by
@@ -900,6 +901,7 @@ theorem fp3_tensor4_span_failure_lt_two_neg_126 :
     rw [mul_comm, ← pow_succ]
   linarith
 
+set_option maxRecDepth 2000 in
 /-- **Constructive Negative Control for `W_R = 3` (`≥ 1 / p > 1 / 2^64` tensor collision pitfall):**
 with only `W_R = 3` randomizer columns (`![1, r₀, r₁]`), whenever `r₁ ∈ GF(p) + GF(p) * r₀`
 (at least `p^5` pairs out of `p^6`), `![1, r₀, r₁]` fails to span `Fp3Model` over `GF(p)`,
@@ -1008,7 +1010,7 @@ theorem negControl_fp3_tensor3_span_failure_ge :
       _ ≤ (Nat.card Bad : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 :=
             div_le_div_of_nonneg_right hcast hp6
   · have hp_lt : (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) < (2 : ℝ) ^ 64 := by
-      exact_mod_cast (by decide : Cryptix.CertiFRI.P3.Goldilocks.order < 2 ^ 64)
+      exact_mod_cast (by decide +kernel : Cryptix.CertiFRI.P3.Goldilocks.order < 2 ^ 64)
     rw [div_lt_div_iff₀ (pow_pos (by norm_num) 64) hp_pos]
     linarith
 
@@ -1189,6 +1191,7 @@ structure StarkShrinkerZkPublicBinding (cfg : StarkShrinkerZkConfig)
 
 /-! ## 6. Constructive Negative Controls (All 4 ZK Guardrails + Zero-Leakage) -/
 
+set_option maxRecDepth 2000 in
 /-- **Negative Control 1 (`W_R = 3` tensor collision pitfall):**
 Rejects `randomizerWidth = 3` AND proves that `W_R = 3` has `Fp3Model` tensor span failure
 probability `≥ 1 / p > 1 / 2^64`. -/

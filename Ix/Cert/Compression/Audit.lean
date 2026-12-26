@@ -303,7 +303,7 @@ info: @Ix.Cert.Compression.OuterRelation.gnark_folded_pairing_sound : ∀
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.OuterRelation.gnark_folded_pairing_sound
 
-/-- info: 'Ix.Cert.Compression.OuterRelation.empty_program_digest_matches_rust_go' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Compression.OuterRelation.empty_program_digest_matches_rust_go' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Compression.OuterRelation.empty_program_digest_matches_rust_go
 /-- info: 'Ix.Cert.Compression.OuterRelation.allOps_golden_digest_matches_rust_go' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Compression.OuterRelation.allOps_golden_digest_matches_rust_go

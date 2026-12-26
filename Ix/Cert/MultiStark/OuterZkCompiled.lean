@@ -563,6 +563,74 @@ theorem pinnedMode03VkDigests_distinct :
     pinnedTiling2BalancedVkDigest ≠ pinnedTiling2ZkCompactVkDigest := by
   decide
 
+/-! ## 7. Pinned-VK-Discharged 4-Hop Soundness & `V7Zk` ROM HVZK Theorems (Only `hT` + `hRoot` Remain) -/
+
+/-- **Pinned-VK-discharged 124-bit soundness of `verifyEp1ClaimTiling2FastLb5Compiled`** (`R28`):
+discharges `outerKeyCheckPinnedVk "fast-lb5"`, `decodeKey`, `toSystem`, and `Blake3.hash`
+in-kernel on the committed `tools/ep1-tiling2/outer-stark-fast-lb5.vk` bytes, leaving ONLY
+`(T, hT, hRoot)` and the BLAKE3 collision disjunct. -/
+theorem verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged
+    (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2FastLb5Compiled bs = true)
+    (T : FixedKeygen.FixedTrace Goldilocks)
+    (hT : KeyChecks.fixedTraceOk pinnedTiling2FastLb5Sys T = true)
+    (hRoot : pinnedTiling2FastLb5Key.preprocessedCommit =
+      some #[FixedKeygen.fixedRoot pinnedTiling2FastLb5Sys T]) :
+    (Ep1ProfileSpec.ofProfile .fastLb5).meets128BitPq = true ∧
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
+        (ep1Tiling2OuterClaims claimBytes)
+        (digestBytes pinnedAggrCVkDigest)
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      ((vkBytes = pinnedTiling2FastLb5VkBytes ∧
+        ∃ P, outerProfileStrict false "fast-lb5" = some P ∧
+          P.verifyCompactSingleBytes pinnedTiling2FastLb5VkBytes
+            (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P pinnedTiling2FastLb5VkBytes
+            pinnedTiling2FastLb5Key pinnedTiling2FastLb5Sys T) ∨
+        (vkBytes ≠ pinnedTiling2FastLb5VkBytes ∧
+          Blake3.hash vkBytes = Blake3.hash pinnedTiling2FastLb5VkBytes)) := by
+  obtain ⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hpin, hcl, hclOk, hacc, -⟩ :=
+    verifyEp1ClaimTiling2_profile_closed_ep1 .fastLb5 bs h
+  have hdig : Blake3.hash vkBytes = pinnedTiling2FastLb5Digest := hpin pinnedTiling2FastLb5VkDigest rfl
+  exact ⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hcl, hclOk,
+    outerVerify_strict_sound_pinnedTiling2FastLb5_discharged hacc hdig T hT hRoot⟩
+
+/-- **Pinned-VK-discharged 123.7-bit soundness + `V7Zk` ROM HVZK of
+`verifyEp1ClaimTiling2ZkCompiled`** (`R30`): discharges `outerZkKeyCheckPinnedVk "compact-lb5"`,
+`decodeZkKey`, `toSystem`, and `Blake3.hash` in-kernel on the committed
+`tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk` bytes, paired directly with
+`V7ZkRomHvzkGuarantee`, leaving ONLY `(T, hT, hRoot)` and the BLAKE3 collision disjunct. -/
+theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
+    (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2ZkCompiled bs = true)
+    (T : FixedKeygen.FixedTrace Goldilocks)
+    (hT : Cryptix.CertiFRI.Exec.Stark.fixedTraceOkZk pinnedTiling2ZkCompactSys T = true)
+    (hRoot : pinnedTiling2ZkCompactKey.key.preprocessedCommit =
+      some #[KeygenZk.fixedRootZk pinnedTiling2ZkCompactSys T]) :
+    (Ep1ProfileSpec.ofProfile .zk).meets128BitPq = true ∧
+    V7ZkRomHvzkGuarantee ∧
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
+        (ep1Tiling2OuterClaims claimBytes)
+        (digestBytes pinnedAggrCVkDigest)
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      ((vkBytes = pinnedTiling2ZkCompactVkBytes ∧
+        ∃ P, outerProfileStrict true "compact-lb5" = some P ∧
+          P.verifyCompactZkBytes pinnedTiling2ZkCompactVkBytes
+            (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterZkSoundImportedBits (123.7 : ℝ) P pinnedTiling2ZkCompactVkBytes
+            pinnedTiling2ZkCompactKey pinnedTiling2ZkCompactSys T) ∨
+        (vkBytes ≠ pinnedTiling2ZkCompactVkBytes ∧
+          Blake3.hash vkBytes = Blake3.hash pinnedTiling2ZkCompactVkBytes)) := by
+  rw [verifyEp1ClaimTiling2ZkCompiled_eq] at h
+  exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .zk, v7ZkRomHvzkGuarantee_holds,
+    verifyEp1ClaimTiling2ZkCompactPinnedSpec_sound_pinnedVk_discharged bs h T hT hRoot⟩
+
 /-! ## Strict Axiom Fences -/
 
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyCompactFast32Strict_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -588,5 +656,13 @@ theorem pinnedMode03VkDigests_distinct :
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_wrong_vk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1ClaimTiling2Profile_rejects_wrong_vk
+
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged
+
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
 
 end Ix.Cert.MultiStark.OuterZkCompiled

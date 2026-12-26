@@ -330,7 +330,7 @@ info: 'Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_sameX_neY_imp_neg' depends
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_sameX_neY_imp_neg
-/-- info: 'Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_sound
 /--
@@ -583,6 +583,7 @@ info: @Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_folded_pairing_
 
 /--
 info: 'Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_empty_program_digest_matches_rust_go' depends on axioms: [propext,
+ Classical.choice,
  Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in

@@ -454,9 +454,16 @@ structure LedgerSummary where
     theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkBytes_outerKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2BalancedVkBytes_outerKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2FastLb5VkBytes_outerKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2Compact_discharged",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2Balanced_discharged",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2FastLb5_discharged",
+       "Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`outerVerify_strict_sound_pinnedVk_bits_124` and `TerminalOuterSoundBits124` leave `hRoot` / `outerKeyCheckPinnedVk` open; hops 1..3 & multi-hop QROM extractor bridge remain conditional."
+      "In-kernel proofs discharge `Blake3.hash`, `Blake3.Pure.hash`, `vkDigestOf`, `decodeKey`, `toSystem`, and `outerKeyCheckPinnedVk = true` on all 3 committed 4-hop transparent `tools/ep1-tiling2/outer-stark-{compact,balanced,fast}-lb5.vk` files; only fixed-trace commitment root `hT`/`hRoot` (`2^29` LDE leaves at `lb=5`) and multi-hop QROM extraction remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -472,10 +479,15 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkCompactVkBytes_outerZkKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkBalancedVkBytes_outerZkKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkFastLb5VkBytes_outerZkKeyCheckPinnedVk",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_zk_strict_sound_pinnedTiling2Compact_discharged",
+       "Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`outerVerify_zk_sound_pinnedVk_bits_123_7` takes open `hRoot : k.key.preprocessedCommit = some #[fixedRootZk sys T]` & `outerZkKeyCheckPinnedVk`; multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`) and Hop-4 WHIR multi-round soundness (`P0-1`) remain open."
+      "In-kernel proofs discharge `Blake3.hash`, `Blake3.Pure.hash`, `vkDigestOfZk`, `decodeZkKey`, `toSystem`, and `outerZkKeyCheckPinnedVk = true` on all 3 committed 4-hop hiding `tools/ep1-tiling2/outer-stark-zk-{compact,balanced,fast}-lb5.vk` files, paired with `V7ZkRomHvzkGuarantee`; only `hT`/`hRoot` (`fixedRootZk` on `2^29` LDE leaves), multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`), and Hop-4 WHIR multi-round soundness (`P0-1`) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and paired ZK outer verification with proved V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
@@ -876,9 +888,11 @@ structure LedgerSummary where
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1",
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_pinnedVk_discharged",
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_pinnedVk_discharged",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
       [.cryptoAssumptions, .setTheory, .x86Model, .openPinnedKeyCheck, .openQromExtractorBridge]
-      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional, but `TerminalOuterSoundBits124` takes open `outerKeyCheckPinnedVk`/`hRoot` premises and leaves multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`) & Hop-4 WHIR multi-round soundness (`P0-1`) open." },
+      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional and `outerKeyCheckPinnedVk`, `decodeKey`, `toSystem`, and `Blake3.hash` are proved in-kernel on the committed 4-hop `compact-lb5` and `balanced-lb5` `outer-*.vk` bytes; only `hT`/`hRoot` (`2^29` LDE leaves), multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`), and Hop-4 WHIR multi-round soundness (`P0-1`) remain open." },
   { id := "R81"
     group := .ep1Elf
     command := "raw EP1 ELF executed directly (stdout #1/#0, wrapped by Scripts/Ep1/Accept.lean)"
