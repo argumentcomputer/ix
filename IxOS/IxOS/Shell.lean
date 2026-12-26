@@ -1122,6 +1122,7 @@ ix-cksum|ix coreutils stream pipe sink cksum hash fnv checksum|100% Ix sink: str
 ix-tree|ix coreutils fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
 ix-append|ix coreutils stream pipe sink fs append write dyn|100% Ix dynamic sink: appends Stream to <path> without truncating (--rw)|ix_append.ixsip
 ix-concat|ix coreutils stream pipe src fs concat cat pair|100% Ix source: concatenates <fileA> then <fileB> into one Stream|ix_concat.ixsip
+ix-echo|ix coreutils stream pipe src echo literal text|100% Ix zero-FS source: emits unescaped <text> literal into Stream|ix_echo.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1151,6 +1152,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capFsActor, ixTreeAddr),
     (capStreamSinkDyn, ixAppendAddr),
     (capStreamSrcPair, ixConcatAddr),
+    (capStreamSrcLit, ixEchoAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
