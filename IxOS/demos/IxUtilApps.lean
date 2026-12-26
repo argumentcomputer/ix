@@ -11,6 +11,7 @@ import IxOS.Util.Cut
 import IxOS.Util.Uniq
 import IxOS.Util.Cksum
 import IxOS.Util.Tree
+import IxOS.Util.Append
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -39,6 +40,7 @@ open IxOS.Util.Cut
 open IxOS.Util.Uniq
 open IxOS.Util.Cksum
 open IxOS.Util.Tree
+open IxOS.Util.Append
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -91,5 +93,9 @@ def cksumStep (st : CksumState) (ev : StreamActorEvent) : ConsoleStreamStep Cksu
 /-- `ix-tree`: capability-scoped recursive directory tree actor (`capFsActor`). -/
 def treeStep (st : TreeState) (ev : ConsoleFsEvent) : ConsoleFsStep TreeState :=
   runFsTree st ev
+
+/-- `ix-append`: parameterized non-truncating file append sink (`capStreamSinkDyn`). -/
+def appendStep (st : AppendState) (ev : BridgeActorEvent) : BridgeActorStep AppendState :=
+  runFsAppendDyn st ev
 
 end IxUtilMod

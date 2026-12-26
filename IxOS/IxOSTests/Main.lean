@@ -12,6 +12,7 @@ import IxOSTests.Util.CutTest
 import IxOSTests.Util.UniqTest
 import IxOSTests.Util.CksumTest
 import IxOSTests.Util.TreeTest
+import IxOSTests.Util.AppendTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -987,3 +988,4 @@ def main : IO Unit := do
   IxOSTests.Util.UniqTest.runTests
   IxOSTests.Util.CksumTest.runTests
   IxOSTests.Util.TreeTest.runTests
+  IxOSTests.Util.AppendTest.runTests
