@@ -9,22 +9,29 @@ import IxCC.Crypto.B2M16
 import IxCC.Verifiers.ConIxVerify
 
 /-!
-# `IxCC.Bootstrap.VerifyExeMiniLir`: Full Cryptographic `B2M16` Stage-2 `MiniLir` Binary Verifier
+# `IxCC.Bootstrap.VerifyExeMiniLir`: Stage-2 Cryptographic `B2M16` Envelope & Pinned-Root `MiniLir` Verifier
 
-Extends `ConIxVerify.conIxStage2CheckProg` with **complete cryptographic `B2M16`
-provenance + `zeroShdr` + `E9 09 [0x00, 0x06]` certificate digest verification**
-directly inside `MiniLir` (compilable on bare-metal x86-64 by the kernel-`Eq.refl`-
-emitted `3,235 B` `a1.elf` with zero C/LLVM/Rust/glibc!).
+Extends `ConIxVerify.conIxStage2CheckProg` with **cryptographic `B2M16` envelope,
+`zeroShdr`, `PT_NOTE == 1`, `E9 09 [0x00, 0x06]` digest, and optional pinned
+`coreB2m16Root` verification** directly inside `MiniLir` (compilable on bare-metal
+x86-64 by the kernel-`Eq.refl`-emitted `3,235 B` `a1.elf` with zero C/LLVM/Rust/glibc!).
 
-Verifies **every single bit** of a candidate static Linux x86-64
+> **Scope note:** `verifyExeProg` (`verify-exe-stage2.elf`) verifies static W^X ELF64
+> framing, `0xCC` sled, `B2M16` `.ix.cert` cryptographic envelope integrity, `PT_NOTE == 1`,
+> and (when invoked with the 72-byte `"IXPIN01\0" || expectedCoreRoot(64 B)` stdin prefix)
+> pins `coreB2m16Root` against a kernel-admitted expected `B2M16` digest. It does **NOT**
+> execute Mode-`0x03` `Recheck` + `IxCK` + `Encode` replay or STARK verification (those are
+> performed by the full certified `verify-exe` / `VerifyExeGrounded`).
+
+Verifies a candidate static Linux x86-64
 `ELF64 || 0xCC-sled || .ix.cert(E9 09 [0x00, 0x06])` binary (`con-ix`,
 `IxckNativeElf`, `cryptix-whir-prover`, and argument-carrying `F9 00`/`F9 02` ELFs):
 1. Static Linux x86-64 `ET_EXEC` ELF64 header, zero `PT_INTERP`, zero `PT_DYNAMIC`,
    strict W^X across all `e_phnum` (`1..256`) program headers, RX `PT_LOAD[0]`,
    non-executable `PT_GNU_STACK` (`flags = 6`), and flush-EOF 3-entry section table;
-2. Mandatory `116 B` `PT_NOTE` (`"IXCC\0"`, `type = 0x43495801`,
-   `"ixcc/x86-object-provenance/1\0\x01"`) inside `[0 .. coreSz)` carrying the
-   64-byte `B2M16` `ELF.Provenance.ixir2` digest;
+2. Exactly ONE (`PT_NOTE == 1`; rejects `0` or `> 1` `PT_NOTE` PHDRs) `116 B` `PT_NOTE`
+   (`"IXCC\0"`, `type = 0x43495801`, `"ixcc/x86-object-provenance/1\0\x01"`) inside
+   `[0 .. coreSz)` carrying the 64-byte `B2M16` `ELF.Provenance.ixir2` digest;
 3. Strict `0xCC` (`INT3`) RX page-tail sled over `[coreSz .. alignUp(coreSz, 4096))`,
    exact 3-entry ELF64 section headers (`SHT_NULL`, non-alloc `.ix.cert`, `.shstrtab`),
    exact 20-byte `.shstrtab`, and strict zero alignment padding;
@@ -34,7 +41,11 @@ Verifies **every single bit** of a candidate static Linux x86-64
    `innerLen`, and `F9 00`/`F9 02` inner prefixes);
 5. **Cryptographic `B2M16` Check #1:** `B2M16(body) == header.bodyDigest` (64 B);
 6. **Cryptographic `B2M16` Check #2:** `PT_NOTE.ixir2 == body.publicPropertyClaim` (64 B);
-7. **Cryptographic `B2M16` Check #3:** `B2M16(zeroShdr(core)) == body.coreB2m16Root` (64 B).
+7. **Cryptographic `B2M16` Check #3:** `B2M16(zeroShdr(core)) == body.coreB2m16Root` (64 B);
+8. **Optional Cryptographic `B2M16` Check #4 (Pinned Mode):** When `stdin` begins with the
+   72-byte header `"IXPIN01\0" || expectedCoreRoot(64 B)` followed by the ELF image,
+   enforces `B2M16(zeroShdr(core)) == expectedCoreRoot` fail-closed and emits the distinct
+   banner `"VERIFY-EXE-STAGE2-B2M16-PINNED-OK\n"`.
 
 ### Machine-Checked Theorems (`⊆ [propext, Classical.choice, Quot.sound]`,
 ### ZERO `sorry` / `admit` / `axiom` / `native_decide` / `bv_decide`):
@@ -107,13 +118,32 @@ private def w64At (bs : ByteArray) (off : Nat) : UInt64 :=
 private def shstrtabRef : ByteArray := IxCC.X86.Exe.Cert.shstrtabBytes
 private def provDomainRef : ByteArray := "ixcc/x86-object-provenance/1".toUTF8
 
-/-- Expected stdout banner emitted on cryptographic verification pass (`27` bytes). -/
+/-- Upper-arena scratch buffer (`0x200300..0x200340`, 64 B) holding the optional
+pinned `expectedCoreRoot` parsed from an `"IXPIN01\0"` stdin prefix. -/
+def arenaExpectedRoot : UInt64 := 0x200300
+
+/-- 8-byte little-endian magic `"IXPIN01\0"` introducing a 72-byte pinned-root stdin header
+(`"IXPIN01\0"` || 64-byte raw expected `coreB2m16Root` || candidate ELF64 bytes). -/
+def pinPrefixMagic : UInt64 := 0x0031304E49505849
+
+/-- Exact 8-byte `"IXPIN01\0"` pinned-root stdin prefix bytes. -/
+def pinPrefixBytes : ByteArray := "IXPIN01".toUTF8.push 0
+
+/-- Construct a pinned-root stdin stream for `verify-exe-stage2.elf`:
+`"IXPIN01\0" || expectedCoreRoot(64 B) || elfBytes`. -/
+def mkPinnedStdin (expectedCoreRoot : ByteArray) (elfBytes : ByteArray) : ByteArray :=
+  pinPrefixBytes ++ expectedCoreRoot ++ elfBytes
+
+/-- Expected stdout banner emitted on unpinned cryptographic envelope pass (`27` bytes). -/
 def verifyExeOkBanner : String := "VERIFY-EXE-STAGE2-B2M16-OK\n"
+
+/-- Expected stdout banner emitted on pinned-`coreB2m16Root` cryptographic pass (`34` bytes). -/
+def verifyExePinnedOkBanner : String := "VERIFY-EXE-STAGE2-B2M16-PINNED-OK\n"
 
 /-- Main entry instructions of `verifyExeProg` (split from `b2m16LibSubroutines` so both
 halves verify cleanly under default kernel recursion depth). -/
 def verifyExeMainInsns : List Instr :=
-  -- Entry slots (label 0, 56 slots):
+  -- Entry slots (label 0, 60 slots):
   --   0=zero, 1=one, 2=fileLen, 3=readCap(0x1F0000), 4=chunkSz(65536), 5=nRead, 6=rem
   --   7=tmp0, 8=tmp1, 9=tmp2, 10=ePhoff, 11=eShoff, 12=ePhnum, 13=i, 14=phOff
   --   15=pType, 16=pFlags, 17=pOffset, 18=pFilesz, 19=pMemsz
@@ -123,7 +153,8 @@ def verifyExeMainInsns : List Instr :=
   --   36=const56, 37=const64, 38=const8, 39=const16, 40=const32, 41=const48
   --   42=mask32, 43=mask16, 44=const2, 45=const3, 46=const5, 47=const6
   --   48=constGnuStack, 49=const4, 50=const116, 51=const0xCC, 52=outBuf(0x1F8000), 53=wrRet
-  [ .func 0 56
+  --   54=hasPinnedRoot, 55=shiftSrc, 56=shiftDst, 57=shiftOldLen
+  [ .func 0 60
   , .const64 0 0
   , .const64 1 1
   , .const64 2 0
@@ -142,7 +173,7 @@ def verifyExeMainInsns : List Instr :=
   , .brCmp .ugt 99 5 6
   , .add64 2 2 5
   , .jmp 1
-  -- 2. Validate ELF64 header (fileLen >= 64)
+  -- 1b. Optional pinned-root header `"IXPIN01\0" || expectedCoreRoot(64 B) || ELF64`
   , .label 3
   , .const64 36 56
   , .const64 37 64
@@ -160,6 +191,49 @@ def verifyExeMainInsns : List Instr :=
   , .const64 49 4
   , .const64 50 116
   , .const64 51 0xCC
+  , .const64 54 0
+  , .brCmp .ult 99 2 38
+  , .load64 7 0
+  , .const64 8 pinPrefixMagic
+  , .brCmp .ne 74 7 8
+  -- Pinned-root mode: require >= 72 + 64 = 136 bytes, copy expectedCoreRoot to arenaExpectedRoot, shift ELF to 0
+  , .const64 8 136
+  , .brCmp .ult 99 2 8
+  , .const64 55 8
+  , .const64 56 arenaExpectedRoot
+  , .const64 57 72
+  , .label 70
+  , .brCmp .uge 71 55 57
+  , .load64 7 55
+  , .store64 56 7
+  , .add64 55 55 38
+  , .add64 56 56 38
+  , .jmp 70
+  , .label 71
+  , .const64 54 1
+  , .mov64 57 2
+  , .const64 8 72
+  , .sub64 2 2 8
+  , .const64 55 72
+  , .const64 56 0
+  , .const64 8 0xFFFFFFFFFFFFFFF8
+  , .and64 9 57 8
+  , .label 72
+  , .brCmp .uge 73 55 9
+  , .load64 7 55
+  , .store64 56 7
+  , .add64 55 55 38
+  , .add64 56 56 38
+  , .jmp 72
+  , .label 73
+  , .brCmp .uge 74 55 57
+  , .load8u 7 55
+  , .store8 56 7
+  , .add64 55 55 1
+  , .add64 56 56 1
+  , .jmp 73
+  -- 2. Validate ELF64 header (fileLen >= 64)
+  , .label 74
   , .brCmp .ult 99 2 37
   , .load64 7 0
   , .const64 8 0x00FFFFFFFFFFFFFF
@@ -248,6 +322,7 @@ def verifyExeMainInsns : List Instr :=
   , .jmp 15
   , .label 13
   , .brCmp .ne 15 15 49
+  , .brCmp .ne 99 23 0
   , .brCmp .ne 99 18 50
   , .mov64 24 17
   , .const64 23 1
@@ -505,7 +580,37 @@ def verifyExeMainInsns : List Instr :=
   , .const64 8 arenaOutRoot
   , .call2 7 8 30 lblMemEq64
   , .brCmp .ne 99 7 1
-  -- 10. All cryptographic & structural checks passed! Emit "VERIFY-EXE-STAGE2-B2M16-OK\n" & exit 0
+  -- 9b. CRYPTO CHECK #4 (Pinned Mode): B2M16(zeroShdr(core)) == expectedCoreRoot!
+  , .brCmp .eq 80 54 0
+  , .const64 8 arenaOutRoot
+  , .const64 9 arenaExpectedRoot
+  , .call2 7 8 9 lblMemEq64
+  , .brCmp .ne 99 7 1
+  -- Emit "VERIFY-EXE-STAGE2-B2M16-PINNED-OK\n" (34 bytes) & exit 0
+  , .const64 52 0x1F8000
+  , .const64 7 0x452D594649524556   -- "VERIFY-E"
+  , .store64 52 7
+  , .add64 9 52 38
+  , .const64 7 0x45474154532D4558   -- "XE-STAGE"
+  , .store64 9 7
+  , .add64 9 52 39
+  , .const64 7 0x2D36314D32422D32   -- "2-B2M16-"
+  , .store64 9 7
+  , .const64 8 24
+  , .add64 9 52 8
+  , .const64 7 0x4F2D44454E4E4950   -- "PINNED-O"
+  , .store64 9 7
+  , .add64 9 52 40
+  , .const64 7 0x4B                 -- 'K'
+  , .store8 9 7
+  , .add64 9 9 1
+  , .const64 7 0x0A                 -- '\n'
+  , .store8 9 7
+  , .const64 8 34
+  , .sysWrite 53 52 8
+  , .sysExit 0
+  -- 10. Unpinned envelope pass! Emit "VERIFY-EXE-STAGE2-B2M16-OK\n" (27 bytes) & exit 0
+  , .label 80
   , .const64 52 0x1F8000
   , .const64 7 0x452D594649524556   -- "VERIFY-E"
   , .store64 52 7

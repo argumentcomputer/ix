@@ -1280,7 +1280,7 @@ private def WorkerPool.shutdown (pool : WorkerPool) : IO Unit := do
     let _ ← IO.ofExcept (← IO.wait t)
 
 private def preAnnotWorkerLoop (feView : FEnv .anon) (core : CoreConfig)
-    (ds : Array (Declaration .anon)) (winEnd : Nat) (persist : Bool)
+    (ds : Array (Declaration .anon)) (winEnd : Nat)
     (nextRef : IO.Ref Nat) :
     Nat → Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]) →
     IO (Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]))
@@ -1295,18 +1295,12 @@ private def preAnnotWorkerLoop (feView : FEnv .anon) (core : CoreConfig)
       let mut acc := acc
       for k in [lo:hi] do
         if hds : k < ds.size then
-          let entry := preAnnotOne feView core ds[k]
+          let entry : PreAnnotEntry feView core ds[k] := preAnnotOne feView core ds[k]
           match entry with
           | .fallback => pure ()
           | e =>
-            if persist then
-              match e with
-              | .thm cvA _ _ _ => markPersistentAny cvA
-              | .defn cvA jv _ _ _ _ => markPersistentAny cvA; markPersistentAny jv
-              | .opaq cvA jv _ _ _ => markPersistentAny cvA; markPersistentAny jv
-              | .fallback => pure ()
             acc := acc.push ⟨⟨k, hds⟩, e⟩
-      preAnnotWorkerLoop feView core ds winEnd persist nextRef fuel acc
+      preAnnotWorkerLoop feView core ds winEnd nextRef fuel acc
     else
       pure acc
 
@@ -1605,7 +1599,7 @@ private def installSeqLoop (ev : Evidences .anon) (ds : Array (Declaration .anon
 termination_by i => ds.size - i
 
 private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
-    (core : CoreConfig) (pool : WorkerPool) (persist : Bool) (phaseLog : Bool) :
+    (core : CoreConfig) (pool : WorkerPool) (phaseLog : Bool) :
     (i : Nat) → (hi : i ≤ ds.size) →
     (st : PhaseAState ev ds core i) →
     (stats : WaveStats) →
@@ -1643,7 +1637,7 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
       let fuel := (winLen + 15) / 16 + 2
       pool.dispatch fun w => do
         if hw : w < resRefs.size then
-          let arr ← preAnnotWorkerLoop feView core ds winEnd persist nextRef fuel #[]
+          let arr ← preAnnotWorkerLoop feView core ds winEnd nextRef fuel #[]
           resRefs[w].set arr
       let mut winArr : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry feView core ds[idx])) :=
         Array.replicate winLen none
@@ -1665,7 +1659,7 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             commitNs := out.stats.commitNs + (tCom1 - tCom0)
             windows := out.stats.windows + 1 }
           else out.stats
-        installWavesIO ev ds core pool persist phaseLog winEnd hEnd out.state stats'
+        installWavesIO ev ds core pool phaseLog winEnd hEnd out.state stats'
     else
       have hfull : ds.toList.take i = ds.toList :=
         List.take_of_length_le (by simp; omega)
@@ -1700,10 +1694,14 @@ def installParIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
 ({ds.size} decls, {res.installed.pend.size} pend)"
       return .ok res
   else
+    -- Mark `ds` persistent single-threaded BEFORE starting the worker pool so
+    -- workers never call `Runtime.markPersistent` concurrently on shared DAG nodes.
+    if persist then
+      markPersistentAny ds
     let maxWaves := ds.size / 2048 + 64
     let pool ← WorkerPool.start workers maxWaves
     try
-      match ← installWavesIO ev ds core pool persist phaseLog 0 (Nat.zero_le _) initSt {} with
+      match ← installWavesIO ev ds core pool phaseLog 0 (Nat.zero_le _) initSt {} with
       | .error err => return .error err
       | .ok (res, st) =>
         if phaseLog then
@@ -2138,7 +2136,9 @@ def checkTierParIO (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe₀.env)
       seqFallback ()
     | some out =>
       let t1 ← IO.monoMsNow
-      if persist then markPersistentAny out.feEnd.idx
+      if persist then
+        markPersistentAny out.feEnd.idx
+        markPersistentAny out.tasks
       let t2 ← IO.monoMsNow
       let next ← IO.mkRef 0
       let nw := Nat.min workers out.tasks.size

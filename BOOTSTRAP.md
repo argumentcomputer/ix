@@ -31,8 +31,10 @@ An adversary trying to smuggle an unsound proof, a backdoored `con-ix` / `ixcc-g
 
 2. **Axis 2 — Independent ISAs & Silicon Vendors (`x86-64` Intel/AMD, `ARM64` Apple/Graviton, `RISC-V`, `WASM`):**
    - [IxCC/IxCC/Bootstrap/MiniLir.lean](IxCC/IxCC/Bootstrap/MiniLir.lean) is **ISA-neutral** (flat `UInt64` registers, linear memory, stdin/stdout byte streams).
-   - **Critical Cross-ISA Verification Property:** The binary verifiers (`verifyConIxElfBytes` and `verifyCellsExeBytesGrounded`) **never execute the candidate x86-64 ELF64 binary**. They are pure functions `ByteArray → Bool` that parse ELF headers, replay `IxCC`'s formal middle-end/back-end passes, check `IxCK` admission, and verify byte-exact x86-64 encoding (`IxCC.X86.Encode`) + `B2M16` provenance.
-   - Consequently, an honest **ARM64**, **RISC-V**, or **WASM** host running its own `~3–5 KiB` pure-`Eq.refl` `a1_<isa>`-bootstrapped verifier can **cross-verify an x86-64 Linux `con-ix` or `ixcc-gen1` binary** — defeating even an x86-64 Intel/AMD microcode or Linux-x86-64 kernel backdoor on the build box.
+   - **Critical Cross-ISA Verification Property:** The binary verifiers (`verifyCellsExeBytesGrounded`, `verifyConIxElfBytes`, and `verify-exe-stage2.elf`) **never execute the candidate x86-64 ELF64 binary**.
+     - The full certified replayer (`verifyCellsExeBytesGrounded` / `verify-exe`) parses ELF headers, replays `IxCC`'s formal middle-end/back-end passes, checks `IxCK` admission, and verifies byte-exact x86-64 encoding (`IxCC.X86.Encode`) + `B2M16` provenance.
+     - The bare-metal `MiniLir` Stage-2 verifier `verify-exe-stage2.elf` (`VerifyExeMiniLir`) and `ConIxVerify.verifyConIxElfBytes` are **envelope + digest-pin verifiers** (checking static W^X ELF64, `0xCC` sled, `PT_NOTE == 1`, `B2M16` `.ix.cert` cryptographic envelope integrity, and optional pinned `coreB2m16Root` — they do **NOT** execute Mode-`0x03` `Recheck` / `IxCK` / `Encode` replay or STARK verification themselves).
+   - Consequently, an honest **ARM64**, **RISC-V**, or **WASM** host running its own `~3–5 KiB` pure-`Eq.refl` `a1_<isa>`-bootstrapped verifier (or full cross-ISA `verify-exe`) can **cross-verify an x86-64 Linux `con-ix` or `ixcc-gen1` binary** — defeating even an x86-64 Intel/AMD microcode or Linux-x86-64 kernel backdoor on the build box.
 
 3. **Axis 3 — Independent Operating Systems (`Linux`, `FreeBSD`, `macOS`, bare-metal/WASI):**
    - `a1_<isa>_<os>` requires only 3 OS primitives (`read`, `write`, `exit`). Tiny pure-`Eq.refl` Mach-O / FreeBSD-ELF / WASI-WASM seed emitters let completely disjoint OS kernels run the exact same `verify_exe.mlir` verifier over the exact same candidate binary bytes.
@@ -52,12 +54,12 @@ To preserve strict `1-of-N`:
 flowchart TD
   S0["Stage 0: 1-of-N External Lean Kernels K_1..K_m\n(con-leche / con-ron / con-agua / soulgem / doppio / official)\nTypecheck pure-Lean proofs (⊆ {propext, choice, Quot.sound}):\n• bootstrap_ladder3_capstone (∅ axioms, Eq.refl)\n• conIx_has_model & checkDeclsNative_sound (ZFC SetModel)\n• cellsGrounded_shipped_sound_unconditional & soundOptCellsStream_byteArray\n• IxVM / AggregationV10 / FixedRootCircuit / CertiFRI / CertiWHIR QROM soundness"]
 
-  R1["Stage 1A: Extract Literal 3,235 B a1_<isa>_<os>\nscripts/extract_rung1.py on checked AST\n(0 compilers, 0 assemblers, 0 linkers; Eq.refl length = 3235)"]
-  R2["Stage 1B: Bootstrap Bare-Metal Verifier via a1\n./a1.elf < verify_con_ix.mlir > verify-con-ix-stage2.elf (2,875 B)\n./a1.elf < verify_exe.mlir    > verify-exe-stage2.elf"]
-  CONIX["Stage 1C: Certify Zero-C Static con-ix / IxCK\n./verify-con-ix-stage2.elf < con-ix  -> CONIX-STAGE2-OK\n(Static ELF64 || 0xCC || E9 09, PT_INTERP=0, PT_DYNAMIC=0,\n mprotect PROT_READ PhaseA, seccomp, 84.6 GiB/s AVX-512 B2M16)"]
+  R1["Stage 1A: Extract Literal 3,235 B a1_<isa>_<os>\nscripts/extract_rung1.py anchored to IxCC.Bootstrap.a1_elf_eq\n(structured Name tuples, §2 RHS extraction; 0 compilers, Eq.refl length = 3235)"]
+  R2["Stage 1B: Bootstrap Bare-Metal Stage-2 Envelope Verifiers via a1\n./a1.elf < verify_con_ix.mlir   > verify-con-ix-stage2.elf (2,875 B structural W^X/framing)\n./a1.elf < verify_exe_b2m16.mlir > verify-exe-stage2.elf (18,614 B B2M16 envelope + PT_NOTE==1 + IXPIN01 root pin)"]
+  CONIX["Stage 1C: Verify Zero-C Static con-ix Envelope & Pinned Digest\n./verify-con-ix-stage2.elf < con-ix   -> CONIX-STAGE2-OK (structural W^X/sled/E9 09)\n./verify-exe-stage2.elf < IXPIN01||root||con-ix -> VERIFY-EXE-STAGE2-B2M16-PINNED-OK\n(B2M16 envelope + pinned coreB2m16Root; full codegen replay via VerifyExeGrounded)"]
   LOOP1["Close Kernel Loop:\nCertified con-ix independently re-checks Stage 0 closure\n(agrees with K_1..K_m; now checks Mathlib in seconds!)"]
 
-  IXCC1["Stage 2A: Certify Candidate ixcc-gen1\nUntrusted Stage-0 builds ixcc-gen1 (DR3 StreamShell ELF64 || .ix.cert)\n1-of-N cross-ISA ./verify-exe-stage2.elf < ixcc-gen1 -> exit 0\n(Mode-0x03 Recheck + IxCK admission + x86-64 Encode replay;\n mathematically rules out Ken Thompson quine Trojans!)"]
+  IXCC1["Stage 2A: Certify Candidate ixcc-gen1\nUntrusted Stage-0 builds ixcc-gen1 (static ELF64 || .ix.cert)\n1) Bare-metal verify-exe-stage2.elf checks B2M16 envelope + pinned coreB2m16Root\n2) Full certified verify-exe (VerifyExeGrounded) replays Mode-0x03 Recheck +\n   IxCK admission + x86-64 Encode (this closes codegen trust & defeats quines!)"]
   IXCC2["Stage 2B: Self-Host Fixed Point & Cross-ISA DDC\n./ixcc-gen1 compile ixcc.ixe -> ixcc-gen2\nVerify B2M16(ixcc-gen1) == B2M16(ixcc-gen2)\n(+ cross-ISA DDC: gen2_x86 == gen2_arm64 == gen2_riscv)"]
 
   VK1["Stage 3A: Certified Native VK & Fixed-Root Derivators\nCertified ixcc-gen1 compiles pure-Lean FixedRootStream.B2b512,\nEp1ProfileSpec, cryptix-fri-prover, cryptix-whir-prover, Verifiers/*"]
@@ -102,14 +104,18 @@ Each honest kernel independently verifies:
    - `MiniLir.Program.decodeWire_encodeWire` & `MiniLir.eval_fuel_mono`: lossless 16-byte wire codec and operational semantics fuel monotonicity.
 2. **Kernel Soundness (`IxCK` & `IxCK.ConIxProofs`):**
    - `checkDeclsNative_sound` / `checkBytesFinal_has_model` (`IxCK/Kernel/Audit/NativeAudit.lean`) and `conIx_has_model` / `conIx_no_proof_of_False` (`IxCK/ConIx/Audit/`): any environment accepted by `IxCK.Native` or `ConIx-KHM` admits a ZFC `SetModel` and cannot prove `False` or `Empty`.
-3. **Zero-C Shell & Verifier Soundness ([IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean](IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean), [IxCC/IxCC/Verifiers/ConIxVerify.lean](IxCC/IxCC/Verifiers/ConIxVerify.lean)):**
+3. **Zero-C Shell & Verifier Soundness ([IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean](IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean), [IxCC/IxCC/Verifiers/ConIxVerify.lean](IxCC/IxCC/Verifiers/ConIxVerify.lean), [IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean](IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean)):**
    - `conIxNativeElf_valid`, `conIxNativeElf_seccomp_and_seal`, `conIxNativeElf_b2m16_certified`, `conIxNativeElf_trailer_integrity`, `conIxArenaExitCode_preserved`: static `ELF64 || 0xCC-sled || E9 09 [0x00, 0x06]`, `mprotect(0x0180_0000_0000, PROT_READ)` immutable `PhaseA` seal, `mprotect(0x0200_0000_0000, PROT_READ)` input seal, 29-insn `seccomp`, 1-insn `lock xadd` work-stealing, verbatim `8,880 B` AVX-512 `B2M16` + `128 B` `MerkleV1`.
-   - `verifyConIxElfBytes_ok_spec` and `conIxStage2CheckProg_wireWF`: pure-Lean and Stage-2 `MiniLir` certificate verification soundness.
+   - `verifyConIxElfBytes_ok_spec`, `verifyConIxElfBytes_rejects_multi_pt_note`, `verifyConIxElfBytes_rejects_core_root_mismatch`, `conIxStage2CheckProg_wireWF`, and `verifyExeMiniLir_valid_static_wx`:
+     - **`verify-con-ix-stage2.elf` (`2,875 B`, `ConIxVerify.conIxStage2CheckProg`):** bare-metal **structural** static W^X / `env_region` / `0xCC` sled / 5-byte `E9 09` trailer framing check (performs **zero** cryptographic hashing and inspects zero `.text` instructions).
+     - **`verify-exe-stage2.elf` (`18,614 B`, `VerifyExeMiniLir.verifyExeProg`):** bare-metal **`B2M16` cryptographic envelope + pinned-root verifier** checking static W^X ELF64, `0xCC` sled, `PT_NOTE == 1`, `B2M16(body) == bodyDigest`, `PT_NOTE.ixir2 == publicPropertyClaim`, `B2M16(zeroShdr(core)) == coreB2m16Root`, `seccompEnabled == 1`, `fpContract ∈ {0, 1}`, and (with the 72-byte `"IXPIN01\0" || expectedCoreRoot(64 B)` stdin prefix) pinning `coreB2m16Root` against a kernel-admitted expected `B2M16` digest. It does **NOT** execute Mode-`0x03` `Recheck` + `IxCK` + `Encode` replay or STARK verification.
+     - **`verify-con-ix` (`ConIxVerify.verifyConIxElfBytes`):** pure-Lean `B2M16` envelope verifier checking static W^X ELF64, `PT_NOTE == 1`, `env_region`, `0xCC` sled, `B2M16(zeroShdr(core)) == coreB2m16Root`, `lock xadd` / `ldmxcsr` RX stubs, `fpContract == 0`, `seccompEnabled == 1`, `allowedSyscallMask`, `publicPropertyClaim == conIxClaimRoot`, and optional pinned `expectedCoreRoot?`. Like `verify-exe-stage2.elf`, it verifies envelope integrity and pinned digest equality rather than replaying `.text` machine code from Lean semantics.
 
 ### 3.2 Stage 1A — Extracting Literal `3,235 B` `a1.elf` (Zero Compilers Trusted)
-Using [scripts/extract_rung1.py](scripts/extract_rung1.py) — a short, human-auditable AST byte-tree extractor — extract `A1Compiler.a1ElfBytes` directly from the exact export file just verified by $K_1, \dots, K_m$:
+Using [scripts/extract_rung1.py](scripts/extract_rung1.py) — a short, human-auditable, theorem-anchored AST byte-tree extractor using structured Lean `Name` component tuples (immune to guillemet-escaped `.` flattening collisions) — extract the RHS of the kernel-verified theorem `IxCC.Bootstrap.a1_elf_eq : B0Elf.emitStaticElf A1Compiler.a1Prog = A1Compiler.a1ElfBytes` directly from the exact export file just verified by $K_1, \dots, K_m$:
 
 ```bash
+python3 scripts/extract_rung1.py --self-test
 python3 scripts/extract_rung1.py --chmod-x a1_export.ndjson a1.elf
 wc -c a1.elf        # MUST be 3235 bytes (proved by `a1_elf_length := rfl`)
 sha256sum a1.elf    # Cross-check identical digest across all N kernels!
@@ -117,54 +123,65 @@ sha256sum a1.elf    # Cross-check identical digest across all N kernels!
 
 No C compiler, no assembler, no linker, and no Lean code generator touched `a1.elf`: its exact 3,235 bytes are mathematically forced by `a1_elf_eq := rfl` inside every honest seed kernel.
 
-### 3.3 Stage 1B & 1C — Bootstrapping the Verifier and Certifying `con-ix`
-Running full binary verification inside a Lean kernel's definitional reducer is $\sim 10^6\times$ too slow (`~800` ops/s). Executing `a1.elf` accelerates verification to native hardware speed (`~482M` ops/s, **`~603,000×` speedup**):
+### 3.3 Stage 1B & 1C — Bootstrapping the Stage-2 Envelope Verifiers & Checking `con-ix`
+Running binary verification inside a Lean kernel's definitional reducer is $\sim 10^6\times$ too slow (`~800` ops/s). Executing `a1.elf` compiles the `MiniLir` Stage-2 verifiers to native hardware speed (`~482M` ops/s, **`~603,000×` speedup**):
 
 ```bash
-# Automated end-to-end zero-TCB bootstrap for `con-ix` (Route A + Route B + tamper controls):
+# Automated end-to-end ladder-3 bootstrap check for `con-ix` (Route A + Route B + tamper controls):
 scripts/bootstrap-con-ix.sh --a1-ast a1_export.ndjson --candidate con-ix
 
-# What Route A executes under the hood:
-# 1. Compile the Stage-2 MiniLir verifier using bare-metal a1.elf (zero C/LLVM/glibc):
-./a1.elf < verify_con_ix.mlir > verify-con-ix-stage2.elf
-chmod +x verify-con-ix-stage2.elf    # 2,875 B static W^X ELF64
+# What Route A executes under the hood (zero C/LLVM/glibc):
+# 1. Structural Stage-2 verifier (2,875 B; static W^X / env_region / 0xCC sled / E9 09 prefix only):
+./a1.elf < verify_con_ix.mlir    > verify-con-ix-stage2.elf
+chmod +x verify-con-ix-stage2.elf
+./verify-con-ix-stage2.elf < con-ix  # -> CONIX-STAGE2-OK (structural framing only)
 
-# 2. Certify candidate `con-ix` (produced by ANY untrusted Stage-0 host):
-./verify-con-ix-stage2.elf < con-ix  # -> CONIX-STAGE2-OK (exit 0)
-
-# 3. Confirm fail-closed negative control (1-bit flip in E9 09 trailer):
-./verify-con-ix-stage2.elf < con-ix-tampered   # -> non-zero exit (REJECT)
+# 2. Cryptographic B2M16 envelope + pinned-root Stage-2 verifier (VerifyExeMiniLir):
+./a1.elf < verify_exe_b2m16.mlir > verify-exe-stage2.elf
+chmod +x verify-exe-stage2.elf
+# Unpinned cryptographic envelope integrity check (B2M16(body), PT_NOTE==1, B2M16(zeroShdr(core))):
+./verify-exe-stage2.elf < con-ix     # -> VERIFY-EXE-STAGE2-B2M16-OK
+# Pinned-root check against a kernel-admitted 64-byte expected coreB2m16Root:
+(printf 'IXPIN01\0'; cat expected_core_root.bin; cat con-ix) | ./verify-exe-stage2.elf
+# -> VERIFY-EXE-STAGE2-B2M16-PINNED-OK (fails closed on any 1-bit coreB2m16Root mismatch!)
 ```
 
-Once certified, **close the kernel trust loop**: run the freshly certified standalone static `con-ix` binary directly over the Stage-0 export (`con-ix --export export_bootstrap_closure.ndjson` or `con-ix --ixe bootstrap.ixe`) and confirm `exit 0` (`ACCEPT`). `con-ix` now corroborates `con-leche`/`con-ron`/`con-agua` at native speed (`< 1 s` `Init+Std`, `~1–6 s` `Mathlib`, `< 1 GiB` RSS, `84.6 GiB/s` `B2M16` auth).
+> **Trust boundary for Stage 1C:** An **unpinned** envelope check (`verify-con-ix-stage2.elf`, unpinned `verify-exe-stage2.elf`, or unpinned `verify-con-ix`) verifies structural static W^X layout and cryptographic self-consistency of the `.ix.cert` envelope, which detects corruption/tampering of a binary after emission — it does **NOT** by itself defeat a malicious Stage-0 host that forges a self-consistent `.ix.cert` over Trojaned `.text`. Defeating an untrusted Stage-0 producer requires **either** pinning `coreB2m16Root` (via `"IXPIN01\0"` in `verify-exe-stage2.elf` or `expectedCoreRoot?` in `ConIxVerify.verifyConIxElfBytes`) to a digest independently derived from a kernel-checked compilation theorem, **or** running full Mode-`0x03` `Recheck` + `IxCK` + `Encode` replay (`VerifyExeGrounded`, Stage 2 below).
+
+Once `con-ix` is verified against a trusted codegen replay or kernel-admitted pinned digest, **close the kernel trust loop**: run the standalone static `con-ix` binary directly over the Stage-0 export (`con-ix --export export_bootstrap_closure.ndjson` or `con-ix --ixe bootstrap.ixe`) and confirm `exit 0` (`ACCEPT`). `con-ix` now corroborates `con-leche`/`con-ron`/`con-agua` at native speed (`< 1 s` `Init+Std`, `~1–6 s` `Mathlib`, `< 1 GiB` RSS, `84.6 GiB/s` `B2M16` auth).
 
 ---
 
 ## 4. Stage 2: Gaining Trust in `IxCC` (Breaking Ken Thompson's Trusting-Trust Cycle)
 
-### 4.1 Why Naive Self-Hosting Fails — And How Mode-`0x03` Verification Breaks It
+### 4.1 Why Naive Self-Hosting Fails — And How Mode-`0x03` Replay + Fixed Point Breaks It
 Naive self-hosting (`Stage-0 ixcc → ixcc-gen1 → ixcc-gen2`, checking `B2M16(ixcc-gen1) == B2M16(ixcc-gen2)`) is **completely defeated** by a classic Ken Thompson fixed-point quine Trojan $f_T$ injected by compromised `lean`/`clang`/`glibc`: $f_T$ recognizes clean `IxCC` source and re-injects itself identically into both `ixcc-gen1` and `ixcc-gen2`.
 
-`Ix 0.6.0` defeats this attack because **`ixcc-gen1` must carry a Mode-`0x03` grounded `.ix.cert`** (`CellsGrounded` + DR3 `StreamShell` `ByteArray → ByteArray`, proved by `cellsGrounded_shipped_sound_unconditional` and `soundOptCellsStream_byteArray` in `IxCC/IxCC/Recheck/Rc/Proof/CellsStreamSound.lean`):
+Similarly, an unpinned `.ix.cert` envelope check alone (`verify-exe-stage2.elf` without a kernel-admitted pinned digest) cannot defeat a Stage-0 compiler quine because `verify-exe-stage2.elf` checks only the static W^X ELF + `0xCC` sled + `B2M16` `.ix.cert` envelope integrity (and optional pinned `coreB2m16Root`) — it does **not** replay Mode-`0x03` `Recheck` + `IxCK` + `Encode` or verify STARK proofs.
+
+Closing the codegen trust loop and defeating compiler quines requires combining **Stage-2 Envelope + Digest-Pin Verification** with **Full Mode-`0x03` `Recheck` + `IxCK` + `Encode` Replay** (`VerifyExeGrounded` / `verifyCellsExeBytesGrounded`, proved by `cellsGrounded_shipped_sound_unconditional` and `soundOptCellsStream_byteArray` in `IxCC/IxCC/Recheck/Rc/Proof/CellsStreamSound.lean`) and the **`ixcc-gen1 == ixcc-gen2` fixed-point check**:
 
 1. **Stage 2A — Untrusted `Stage-0` produces candidate `ixcc-gen1`:**
-   The untrusted host compiles `IxCC.Cli.compileCellsCertifiedCore` (`ixcc_compiler.ixe`, frozen with live R56 checks) using `ixcc compile --rc auto --opt --grounded --stream --packed-exports` → candidate static ELF64 **`ixcc-gen1`** (`PT_INTERP = 0`, `PT_DYNAMIC = 0`, `seccomp`-confined, `DR3 StreamShell`, carrying its Mode-`0x03` `.ix.cert`).
-2. **Stage 2B — Independent `1-of-N` Certification of `ixcc-gen1`:**
-   Every independent verifier tuple `(K_i, OS_j, ISA_k)` runs its `a1_<isa>_<os>`-bootstrapped verifier `verify-exe-stage2` (lowering `verifyCellsExeBytesGroundedBytes` to `MiniLir`, or running `verify-exe` directly inside certified `IxVM-A` on tiny boot verifier `V*`) over the raw bytes of **`ixcc-gen1`**:
-   - Re-checks `ixcc_compiler.ixe` admission (`IxCK`),
-   - Deterministically replays `IxCC`'s full certified middle-end (`Anf → Fir → Own → Cfg → NatCells → Lir → Xv → X86.Encode → ELF.write`),
-   - Confirms **byte-for-byte equality** between the replayed machine code and `ixcc-gen1`'s `.text` / `PHDR` bytes,
-   - Confirms `B2M16` provenance, `0xCC` sled, W^X, and `E9 09 [0x00, 0x06]` trailer integrity.
-   - **Result:** Any quine Trojan injected into `ixcc-gen1` causes an immediate **byte mismatch** against the clean Lean semantics of `IxCC.Cli.compileCellsCertifiedCore` — **rejected fail-closed!**
+   The untrusted host compiles `IxCC.Cli.compileCellsCertifiedCore` (`ixcc_compiler.ixe`, frozen with live R56 checks) into candidate static ELF64 **`ixcc-gen1`** (`PT_INTERP = 0`, `PT_DYNAMIC = 0`, `seccomp`-confined, carrying its Mode-`0x03` `.ix.cert` trailer; note `--grounded` on `--stream` fails closed until `StreamShell` `.ix.cert` trailer attachment + `Grounding` is wired).
+2. **Stage 2B — Independent `1-of-N` Certification of `ixcc-gen1` (`VerifyExeGrounded` Replay + `verify-exe-stage2.elf` Pin):**
+   - **Full Mode-`0x03` `Recheck` + `IxCK` + `Encode` Replay (`verify-exe` / `VerifyExeGrounded`):** Runs pure-Lean `verifyCellsExeBytesGrounded` (on any honest `(K_i, OS_j, ISA_k)` host or inside certified `IxVM-A`) over the raw bytes of **`ixcc-gen1`**:
+     - Re-checks `ixcc_compiler.ixe` admission (`IxCK`),
+     - Deterministically replays `IxCC`'s full certified middle-end (`Anf → Fir → Own → Cfg → NatCells → Lir → Xv → X86.Encode → ELF.write`),
+     - Confirms **byte-for-byte equality** between the replayed machine code and `ixcc-gen1`'s `.text` / `PHDR` bytes,
+     - Confirms `B2M16` provenance, `0xCC` sled, W^X, `PT_NOTE == 1`, and `E9 09 [0x00, 0x06]` trailer integrity.
+     - **Result:** Any quine Trojan injected into `ixcc-gen1` causes an immediate **byte mismatch** against the clean Lean semantics of `IxCC.Cli.compileCellsCertifiedCore` — **rejected fail-closed!**
+   - **Bare-Metal Stage-2 Digest Pin (`verify-exe-stage2.elf`):** Once `VerifyExeGrounded` admits `coreB2m16Root`, bare-metal `verify-exe-stage2.elf` (compiled by `a1.elf` with zero C/LLVM/glibc) independently verifies the ELF64 W^X + `0xCC` sled + `PT_NOTE == 1` + `B2M16` envelope and pins `coreB2m16Root` via the `"IXPIN01\0"` prefix (`VERIFY-EXE-STAGE2-B2M16-PINNED-OK`).
 3. **Stage 2C — Self-Hosting Fixed Point & Cross-ISA Diverse Double-Compilation (DDC):**
    Now execute the **certified** `ixcc-gen1` on the exact same `ixcc_compiler.ixe` to produce **`ixcc-gen2`**:
    ```bash
-   ./ixcc-gen1 compile ixcc_compiler.ixe --stream --packed-exports --grounded -o ixcc-gen2
-   ./verify-exe-stage2 < ixcc-gen2
+   ./ixcc-gen1 compile ixcc_compiler.ixe --rc auto --opt --grounded -o ixcc-gen2
+   # Full Mode-0x03 Recheck + IxCK + Encode replay (`verify-exe` / VerifyExeGrounded),
+   # plus bare-metal envelope + pinned-root check (`verify-exe-stage2.elf`):
+   (printf 'IXPIN01\0'; cat expected_ixcc_core_root.bin; cat ixcc-gen2) | ./verify-exe-stage2.elf
    # Fixed-point check (bit-for-bit identical 64-byte B2M16 digest):
    b2m16sum ixcc-gen1 ixcc-gen2
    ```
-   When cross-compiled from multiple honest `(OS, ISA)` hosts (e.g., `x86-64 Linux`, `ARM64 macOS`, `RISC-V Linux`), all hosts produce the **exact same `B2M16` digest** for the target `ixcc-gen2` binary. `IxCC` is now fully free of `lean`/`clang`/`gcc`/`rustc`/`glibc` trust.
+   When cross-compiled from multiple honest `(OS, ISA)` hosts (e.g., `x86-64 Linux`, `ARM64 macOS`, `RISC-V Linux`), all hosts produce the **exact same `B2M16` digest** for the target `ixcc-gen2` binary. Paired with Mode-`0x03` `VerifyExeGrounded` replay, `IxCC` is free of `lean`/`clang`/`gcc`/`rustc`/`glibc` trust.
 
 ---
 
@@ -232,7 +249,7 @@ Every pinned entry in [tools/formal-aiur.keys](tools/formal-aiur.keys), [tools/i
 | Milestone | Status in `Ix 0.6.0` | Artifact / Verification Anchor |
 | --- | :---: | --- |
 | **Ladder 3 Rung-1 `a1.elf` (`3,235 B`, pure `Eq.refl`, `∅` axioms)** | **Landed & Live-Verified** | [IxCC/IxCC/Bootstrap/Capstone.lean](IxCC/IxCC/Bootstrap/Capstone.lean), [scripts/extract_rung1.py](scripts/extract_rung1.py) (`290 ms` Lean / `651.5 ms` `IxCK`) |
-| **Zero-C Dual-Ingress `ConIxNativeElf` + `a1.elf` Stage-2 Verifier (`2,875 B`)** | **Landed & Live-Verified** | [IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean](IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean), [scripts/bootstrap-con-ix.sh](scripts/bootstrap-con-ix.sh) (`17/17` theorems, `SIGSEGV`/`SIGSYS`/tamper PASS) |
+| **Zero-C Dual-Ingress `ConIxNativeElf` + Stage-2 Structural (`2,875 B`) & `B2M16` Pinned-Root (`18,614 B`) Verifiers** | **Landed & Live-Verified** | [IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean](IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean), [IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean](IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean), [IxCC/IxCC/Verifiers/ConIxVerify.lean](IxCC/IxCC/Verifiers/ConIxVerify.lean), [scripts/bootstrap-con-ix.sh](scripts/bootstrap-con-ix.sh) (envelope + `PT_NOTE == 1` + pinned `coreB2m16Root` checks; full `.text` replay via `VerifyExeGrounded`) |
 | **`ConIx-KHM` Core Engine + Dual Ingress + ZFC Proofs** | **In Flight (`0.6.0`)** | Track 1 [IxCK/ConIx.lean](IxCK/ConIx.lean) landed (`6,703` LOC, `10/10` self-tests); Tracks 2 & 3 (`Ingress/ABI` & `ConIxProofs`) completing now |
 | **Full `IxCC` Self-Hosting (`ixcc-gen1 == ixcc-gen2`, DR3 `StreamShell`, Mode-`0x03` `V*`)** | **In Flight (`0.6.0`)** | DR3 `StreamShell` & `NatCells` unboxing landed (`12.4×` `B2M16`, `16.5×` lower RSS); `B1`–`B10` & `gen1==gen2` completing now |
 | **Zero-Rust Static `cryptix-fri-prover` (`37 KiB`) & `cryptix-whir-prover` (`78 KiB`)** | **Landed & Live-Verified** | [IxCC/IxCC/X86/Exe/Thread/FriProverElf.lean](IxCC/IxCC/X86/Exe/Thread/FriProverElf.lean), [IxCC/IxCC/X86/Exe/Thread/WhirProverElf.lean](IxCC/IxCC/X86/Exe/Thread/WhirProverElf.lean) |

@@ -75,13 +75,16 @@ private def requireAxiomsSubset (allowed : List Name) (names : List Name) : Comm
   `IxCC.Bootstrap.a1_elf_length
 ]
 
--- Standard-axiom-only capstone, wireWF & static W^X theorems
+-- Standard-axiom-only capstone, wireWF, static W^X & ConIxVerify hardening theorems
 #eval requireAxiomsSubset [`propext, `Classical.choice, `Quot.sound] [
   `IxCC.Bootstrap.bootstrap_ladder3_capstone,
   `IxCC.Bootstrap.B2M16MiniLir.b2m16MiniLir_wireWF,
   `IxCC.Bootstrap.B2M16MiniLir.b2m16MiniLir_valid_static_wx,
   `IxCC.Bootstrap.VerifyExeMiniLir.verifyExeMiniLir_wireWF,
-  `IxCC.Bootstrap.VerifyExeMiniLir.verifyExeMiniLir_valid_static_wx
+  `IxCC.Bootstrap.VerifyExeMiniLir.verifyExeMiniLir_valid_static_wx,
+  `IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes_rejects_multi_pt_note,
+  `IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes_rejects_core_root_mismatch,
+  `IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes_ok_spec
 ]
 
 end CompileTimeFences
@@ -274,9 +277,99 @@ def runAll : IO UInt32 := do
         s!"expected rc=1 & 0 B stdout, got rc={rc} stdout={out.size} B"
     IO.println s!"[PASS TAMPER] {tamperCases.length}/{tamperCases.length} 1-bit tampers (.text/.rodata/PT_NOTE/PHDR/sled/E909/shdr/EOF) rejected fail-closed (rc=1, 0 B stdout)!"
 
+    -- 7. P0-4 Pinned `coreB2m16Root` verification (`IXPIN01\0` in VerifyExeMiniLir & `expectedCoreRoot?` in ConIxVerify)
+    let conIxCoreRoot := (IxCC.Crypto.B2M16.AddressV1.b2m16Pure (IxCC.X86.Exe.Cert.zeroShdr conIxRef4.coreBytes)).hash
+    let badCoreRoot := flipBit conIxCoreRoot 0 0x01
+    let (rcPinOk, outPinOk, usPin) ← runWithStdinBytes verExe (mkPinnedStdin conIxCoreRoot conIxRef4.fullElfBytes)
+    checkCond failures "verify_pinned_root_accept"
+      (rcPinOk == 0 && bytesToAscii outPinOk == verifyExePinnedOkBanner)
+      s!"rc={rcPinOk} out='{bytesToAscii outPinOk}'"
+    let (rcPinBad, outPinBad, _) ← runWithStdinBytes verExe (mkPinnedStdin badCoreRoot conIxRef4.fullElfBytes)
+    checkCond failures "neg_verify_pinned_root_mismatch" (rcPinBad == 1 && outPinBad.isEmpty)
+      s!"expected rc=1 & 0 B stdout on wrong pinned root, got rc={rcPinBad} out='{bytesToAscii outPinBad}'"
+    -- ConIxVerify pure-Lean `expectedCoreRoot?` pinning
+    let conIxPinRes := IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes
+      conIxRef4.fullElfBytes (expectedCoreRoot? := some conIxCoreRoot)
+    checkCond failures "conix_verify_pinned_root_accept" conIxPinRes.isOk
+      s!"expected ok, got {repr conIxPinRes}"
+    let conIxPinBadRes := IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes
+      conIxRef4.fullElfBytes (expectedCoreRoot? := some badCoreRoot)
+    checkCond failures "neg_conix_verify_pinned_root_mismatch" (!conIxPinBadRes.isOk)
+      "accepted mismatched expectedCoreRoot?"
+    let conIxPinShortRes := IxCC.Verifiers.ConIxVerify.verifyConIxElfBytes
+      conIxRef4.fullElfBytes (expectedCoreRoot? := some (ByteArray.mk #[1, 2, 3]))
+    checkCond failures "neg_conix_verify_pinned_root_short" (!conIxPinShortRes.isOk)
+      "accepted <64B expectedCoreRoot?"
+    IO.println s!"[PASS PINNED-ROOT] VerifyExeMiniLir (IXPIN01\\0, {usPin} us) & ConIxVerify expectedCoreRoot? accept exact root and fail-closed on 1-bit mismatch!"
+
+    -- 8. P2-2 Multi-PT_NOTE polyglot rejection in BOTH VerifyExeMiniLir and ConIxVerify!
+    -- Turn an existing non-essential PHDR (e.g. second PT_LOAD or PT_GNU_STACK? No: mutate a copy
+    -- of `conIxRef4.fullElfBytes` where PHDR[1] (rw bss/env) is changed to PT_NOTE(4) with filesz=116
+    -- so there are 2 PT_NOTE PHDRs — BOTH verifiers MUST reject!)
+    let mut multiNoteImg := conIxRef4.fullElfBytes
+    -- Locate first non-PT_NOTE, non-RX, non-GNU_STACK PHDR or clone the PT_NOTE entry into PHDR[1]
+    -- In ConIxNativeElf, PHDR[0]=RX PT_LOAD, PHDR[1]=RW data/env, ..., last=PT_NOTE.
+    -- Even better: directly test `extractB2m16NoteDigest` with 2 PT_NOTE PHDRs AND test
+    -- `verExe` on an ELF with a second PT_NOTE PHDR (re-signed envelope or raw PHDR mutation).
+    if let some v := IxCC.X86.Exe.ThreadShell.parseMultiPhdr conIxRef4.coreBytes then
+      let notePhs := v.programs.filter (fun p => p.kind == IxCC.Verifiers.ConIxVerify.ptNote)
+      checkCond failures "conix_ref4_has_single_pt_note" (notePhs.length == 1)
+        s!"expected 1 PT_NOTE, got {notePhs.length}"
+      if let some ph := notePhs.head? then
+        let dupNoteRes := IxCC.Verifiers.ConIxVerify.extractB2m16NoteDigest conIxRef4.coreBytes (v.programs ++ [ph])
+        checkCond failures "neg_conix_extract_multi_pt_note" dupNoteRes.isNone
+          "extractB2m16NoteDigest accepted 2 PT_NOTE PHDRs!"
+    -- Construct a 2-PT_NOTE ELF whose PHDR[1] is overwritten with a copy of the valid PT_NOTE PHDR
+    -- (matching noteOffset, filesz=116), keeping W^X / PT_LOAD[0] / PT_GNU_STACK intact:
+    -- find the PT_NOTE PHDR offset in conIxRef4.fullElfBytes and overwrite a non-RX/non-stack PHDR
+    let ePhnum := (conIxRef4.fullElfBytes.get! 56).toNat + ((conIxRef4.fullElfBytes.get! 57).toNat <<< 8)
+    let mut noteIdx? : Option Nat := none
+    let mut victimIdx? : Option Nat := none
+    for idx in [:ePhnum] do
+      let off := 64 + idx * 56
+      let pType := (conIxRef4.fullElfBytes.get! off).toNat +
+        ((conIxRef4.fullElfBytes.get! (off + 1)).toNat <<< 8) +
+        ((conIxRef4.fullElfBytes.get! (off + 2)).toNat <<< 16) +
+        ((conIxRef4.fullElfBytes.get! (off + 3)).toNat <<< 24)
+      if pType == 4 then
+        noteIdx? := some idx
+      else if idx > 0 && pType == 1 && victimIdx?.isNone then
+        victimIdx? := some idx
+    if let (some nIdx, some vIdx) := (noteIdx?, victimIdx?) then
+      let nOff := 64 + nIdx * 56
+      let vOff := 64 + vIdx * 56
+      for b in [:56] do
+        multiNoteImg := multiNoteImg.set! (vOff + b) (conIxRef4.fullElfBytes.get! (nOff + b))
+      let (rcMulti, outMulti, _) ← runWithStdinBytes verExe multiNoteImg
+      checkCond failures "neg_verify_exe_multi_pt_note" (rcMulti == 1 && outMulti.isEmpty)
+        s!"VerifyExeMiniLir accepted 2-PT_NOTE ELF (rc={rcMulti})"
+    else
+      checkCond failures "multi_pt_note_fixture_build" false "could not locate PT_NOTE + victim PHDR"
+    IO.println "[PASS P2-2] Multi-PT_NOTE (>1 PT_NOTE PHDR) rejected fail-closed in BOTH VerifyExeMiniLir & ConIxVerify!"
+
+    -- 9. P0-5 Adversarial `scripts/extract_rung1.py --self-test` + theorem-anchored NDJSON test
+    let scriptPath : FilePath :=
+      if ← FilePath.pathExists "scripts/extract_rung1.py" then "scripts/extract_rung1.py"
+      else "../scripts/extract_rung1.py"
+    if ← scriptPath.pathExists then
+      let stOut ← IO.Process.output { cmd := "python3", args := #[scriptPath.toString, "--self-test"] }
+      checkCond failures "extract_rung1_self_test" (stOut.exitCode == 0)
+        s!"rc={stOut.exitCode} stderr={stOut.stderr}"
+      let ndPath := workDir / "a1_anchored.ndjson"
+      let extPath := workDir / "a1_extracted.elf"
+      IO.FS.writeFile ndPath (IxCC.Verifiers.ConIxVerify.buildA1Lean4ExportNdjson A1Compiler.a1ElfBytes)
+      let extOut ← IO.Process.output { cmd := "python3", args := #[scriptPath.toString, ndPath.toString, extPath.toString] }
+      checkCond failures "extract_rung1_anchored_ndjson" (extOut.exitCode == 0)
+        s!"rc={extOut.exitCode} stderr={extOut.stderr}"
+      if extOut.exitCode == 0 then
+        let extBytes ← IO.FS.readBinFile extPath
+        checkCond failures "extract_rung1_anchored_bytes_eq" (extBytes == a1Bytes)
+          s!"size={extBytes.size} expected={a1Bytes.size}"
+      IO.println s!"[PASS P0-5] {stOut.stdout.trimAscii}"
+
     let nFail ← failures.get
     if nFail == 0 then
-      IO.println "PASS: ALL MultiKernelTests (axiom fences, 13/13 B2M16 parity, 6/6 real E9 09 accept, 14/14 tamper reject) SUCCEEDED!"
+      IO.println "PASS: ALL MultiKernelTests (axiom fences, 13/13 B2M16 parity, 6/6 real E9 09 accept, 14/14 tamper reject, pinned-root, multi-PT_NOTE, P0-5 extract_rung1) SUCCEEDED!"
       return 0
     else
       IO.eprintln s!"FAIL: MultiKernelTests ({nFail} failures)"

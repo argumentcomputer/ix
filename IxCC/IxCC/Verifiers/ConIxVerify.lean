@@ -107,13 +107,13 @@ def containsSubBytes (haystack : ByteArray) (limit : Nat) (needle : ByteArray) :
           else go rem (off + 1)
     go nChecks 0
 
-/-- Extract and validate the 64-byte `B2M16` `ELF.Provenance.ixir2` digest from the `PT_NOTE`
-program header inside `core`. -/
+/-- Extract and validate the 64-byte `B2M16` `ELF.Provenance.ixir2` digest from the unique
+`PT_NOTE` program header inside `core`. Rejects both `0` and `> 1` `PT_NOTE` PHDRs to prevent
+first-vs-last polyglot ambiguity. -/
 def extractB2m16NoteDigest (core : ByteArray) (programs : List X86.Exe.Read.ProgramHeader) :
     Option Crypto.B2M16.AddressV1 :=
-  match programs.find? (fun p => p.kind == ptNote) with
-  | none => none
-  | some ph =>
+  match programs.filter (fun p => p.kind == ptNote) with
+  | [ph] =>
       match ELFRead.slice core ph.offset ph.fileSize with
       | none => none
       | some noteBytes =>
@@ -127,6 +127,19 @@ def extractB2m16NoteDigest (core : ByteArray) (programs : List X86.Exe.Read.Prog
                     if digest.size == 64 then some ⟨digest⟩ else none
                 | _ => none
               else none
+  | _ => none
+
+theorem extractB2m16NoteDigest_eq_some_unique {core : ByteArray}
+    {programs : List X86.Exe.Read.ProgramHeader} {root : Crypto.B2M16.AddressV1}
+    (h : extractB2m16NoteDigest core programs = some root) :
+    (programs.filter (fun p => p.kind == ptNote)).length = 1 := by
+  unfold extractB2m16NoteDigest at h
+  cases hf : programs.filter (fun p => p.kind == ptNote) with
+  | nil => rw [hf] at h; cases h
+  | cons ph rest =>
+    cases rest with
+    | nil => rfl
+    | cons _ _ => rw [hf] at h; cases h
 
 /-- Structural check of a `ConIxNativeElf` core ELF64 image:
 1. `ET_EXEC (2)` & `EM_X86_64 (62)`;
@@ -159,10 +172,19 @@ structure ConIxVerifySummary where
   hasLdmxcsrStub     : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
+/-- Check an optional pinned 64-byte `coreB2m16Root` digest fail-closed. -/
+def checkExpectedCoreRoot (actualCoreRoot : ByteArray) : Option ByteArray → Except String Unit
+  | none => .ok ()
+  | some expRoot =>
+      if expRoot.size != 64 then
+        .error s!"verify-con-ix: expectedCoreRoot must be 64 bytes, got {expRoot.size}"
+      else if actualCoreRoot != expRoot then
+        .error "verify-con-ix: coreB2m16Root does not match expected pinned core B2M16 digest"
+      else .ok ()
+
 /-- Pure-Lean verifier for a standalone static `con-ix` `ELF64 || 0xCC-sled || .ix.cert(E9 09 [0x00, 0x06])`
-executable. Fail-closed on any ELF, W^X, `PT_INTERP`/`PT_DYNAMIC`, `env_region`, `0xCC` sled,
-`B2M16` provenance note, RX stub, `E9 09` digest, `seccomp`, `fpContract`, or claim violation! -/
-def verifyConIxElfBytes (image : ByteArray)
+executable (envelope, `PT_NOTE == 1`, RX stubs, policy, and optional claim check). -/
+def verifyConIxElfBytesCore (image : ByteArray)
     (expectedClaim? : Option Crypto.B2M16.AddressV1 := some conIxClaimRoot) :
     Except String ConIxVerifySummary := do
   let (coreSz, certBytes) ← (extractTrailerMultiPhdr image).mapError fun e =>
@@ -173,7 +195,7 @@ def verifyConIxElfBytes (image : ByteArray)
   if !checkConIxElfLayout coreSz elfView then
     throw "verify-con-ix: ELF64 violates static W^X / zero-PT_INTERP / zero-PT_DYNAMIC / env_region layout"
   let some noteRoot := extractB2m16NoteDigest core elfView.programs
-    | throw "verify-con-ix: missing or invalid 64-byte B2M16 PT_NOTE provenance"
+    | throw "verify-con-ix: missing, duplicate (>1), or invalid 64-byte B2M16 PT_NOTE provenance"
   let some rxPh := elfView.programs.find? (isRxLoadSegment coreSz)
     | throw "verify-con-ix: missing RX PT_LOAD segment"
   let rxEnd := rxPh.offset + rxPh.fileSize
@@ -217,10 +239,23 @@ def verifyConIxElfBytes (image : ByteArray)
     hasLdmxcsrStub := true
   }
 
+/-- Pure-Lean verifier for a standalone static `con-ix` `ELF64 || 0xCC-sled || .ix.cert(E9 09 [0x00, 0x06])`
+executable. Fail-closed on any ELF, W^X, `PT_INTERP`/`PT_DYNAMIC`, multi-`PT_NOTE`, `env_region`,
+`0xCC` sled, `B2M16` provenance note, RX stub, `E9 09` digest, `seccomp`, `fpContract`, claim, or
+optional pinned `expectedCoreRoot?` violation! -/
+def verifyConIxElfBytes (image : ByteArray)
+    (expectedClaim? : Option Crypto.B2M16.AddressV1 := some conIxClaimRoot)
+    (expectedCoreRoot? : Option ByteArray := none) :
+    Except String ConIxVerifySummary := do
+  let sum ← verifyConIxElfBytesCore image expectedClaim?
+  checkExpectedCoreRoot sum.coreRoot.hash expectedCoreRoot?
+  pure sum
+
 /-- Deterministic exit code for standalone `verify-con-ix` (`0` = accepted, `1` = rejected). -/
 def verifyConIxExitCode (image : ByteArray)
-    (expectedClaim? : Option Crypto.B2M16.AddressV1 := some conIxClaimRoot) : UInt64 :=
-  match verifyConIxElfBytes image expectedClaim? with
+    (expectedClaim? : Option Crypto.B2M16.AddressV1 := some conIxClaimRoot)
+    (expectedCoreRoot? : Option ByteArray := none) : UInt64 :=
+  match verifyConIxElfBytes image expectedClaim? expectedCoreRoot? with
   | .ok _ => 0
   | .error _ => 1
 
@@ -242,16 +277,27 @@ theorem checkConIxElfLayout_no_interp_dynamic_wx {coreSz : Nat} {view : X86.Exe.
   have hp' := hall p hp
   exact ⟨hp'.1.1, hp'.1.2, hp'.2⟩
 
+private theorem verifyConIxElfBytes_of_core_err {image : ByteArray}
+    {expectedClaim? : Option Crypto.B2M16.AddressV1} {expectedCoreRoot? : Option ByteArray}
+    (herr : (verifyConIxElfBytesCore image expectedClaim?).isOk = false) :
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  unfold verifyConIxElfBytes
+  cases hc : verifyConIxElfBytesCore image expectedClaim? with
+  | error _ => rfl
+  | ok _ => simp [hc, Except.isOk, Except.toBool] at herr
+
 theorem verifyConIxElfBytes_rejects_interp_or_dynamic
     {image : ByteArray} {coreSz : Nat} {certBytes : ByteArray}
     {elfView : X86.Exe.Read.View} {p : X86.Exe.Read.ProgramHeader}
     {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray}
     (htr : extractTrailerMultiPhdr image = .ok (coreSz, certBytes))
     (helf : parseMultiPhdr (image.extract 0 coreSz) = some elfView)
     (hmem : p ∈ elfView.programs)
     (hbad : p.kind = ptDynamic ∨ p.kind = ptInterp) :
-    (verifyConIxElfBytes image expectedClaim?).isOk = false := by
-  unfold verifyConIxElfBytes
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  apply verifyConIxElfBytes_of_core_err
+  unfold verifyConIxElfBytesCore
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
     htr, Except.mapError, helf]
   have hfalse : checkConIxElfLayout coreSz elfView = false := by
@@ -268,12 +314,14 @@ theorem verifyConIxElfBytes_rejects_wx_violation
     {image : ByteArray} {coreSz : Nat} {certBytes : ByteArray}
     {elfView : X86.Exe.Read.View} {p : X86.Exe.Read.ProgramHeader}
     {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray}
     (htr : extractTrailerMultiPhdr image = .ok (coreSz, certBytes))
     (helf : parseMultiPhdr (image.extract 0 coreSz) = some elfView)
     (hmem : p ∈ elfView.programs)
     (hwx : (p.flags &&& 3) = 3) :
-    (verifyConIxElfBytes image expectedClaim?).isOk = false := by
-  unfold verifyConIxElfBytes
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  apply verifyConIxElfBytes_of_core_err
+  unfold verifyConIxElfBytesCore
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
     htr, Except.mapError, helf]
   have hfalse : checkConIxElfLayout coreSz elfView = false := by
@@ -287,11 +335,13 @@ theorem verifyConIxElfBytes_rejects_wx_violation
 theorem verifyConIxElfBytes_rejects_missing_env_region
     {image : ByteArray} {coreSz : Nat} {certBytes : ByteArray}
     {elfView : X86.Exe.Read.View} {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray}
     (htr : extractTrailerMultiPhdr image = .ok (coreSz, certBytes))
     (helf : parseMultiPhdr (image.extract 0 coreSz) = some elfView)
     (hno : ∀ p ∈ elfView.programs, isConIxEnvRegion p = false) :
-    (verifyConIxElfBytes image expectedClaim?).isOk = false := by
-  unfold verifyConIxElfBytes
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  apply verifyConIxElfBytes_of_core_err
+  unfold verifyConIxElfBytesCore
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
     htr, Except.mapError, helf]
   have hfalse : checkConIxElfLayout coreSz elfView = false := by
@@ -302,13 +352,37 @@ theorem verifyConIxElfBytes_rejects_missing_env_region
       rw [hno p hp] at his; exact Bool.noConfusion his
   simp [hfalse, Except.isOk, Except.toBool]
 
+theorem verifyConIxElfBytes_rejects_multi_pt_note
+    {image : ByteArray} {coreSz : Nat} {certBytes : ByteArray}
+    {elfView : X86.Exe.Read.View} {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray}
+    (htr : extractTrailerMultiPhdr image = .ok (coreSz, certBytes))
+    (helf : parseMultiPhdr (image.extract 0 coreSz) = some elfView)
+    (hne : (elfView.programs.filter (fun p => p.kind == ptNote)).length ≠ 1) :
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  apply verifyConIxElfBytes_of_core_err
+  unfold verifyConIxElfBytesCore
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+    htr, Except.mapError, helf]
+  cases checkConIxElfLayout coreSz elfView with
+  | false => simp [Except.isOk, Except.toBool]
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    have hnone : extractB2m16NoteDigest (image.extract 0 coreSz) elfView.programs = none := by
+      cases hn : extractB2m16NoteDigest (image.extract 0 coreSz) elfView.programs with
+      | none => rfl
+      | some r => exact absurd (extractB2m16NoteDigest_eq_some_unique hn) hne
+    simp [hnone, Except.isOk, Except.toBool]
+
 theorem verifyConIxElfBytes_rejects_core_or_sled_tamper
     {image : ByteArray} {coreSz : Nat} {certBytes : ByteArray}
-    {expectedClaim? : Option Crypto.B2M16.AddressV1} {err : String}
+    {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray} {err : String}
     (htr : extractTrailerMultiPhdr image = .ok (coreSz, certBytes))
     (hfail : verifyUnifiedCertAgainstElfV1 image coreSz certBytes = .error err) :
-    (verifyConIxElfBytes image expectedClaim?).isOk = false := by
-  unfold verifyConIxElfBytes
+    (verifyConIxElfBytes image expectedClaim? expectedCoreRoot?).isOk = false := by
+  apply verifyConIxElfBytes_of_core_err
+  unfold verifyConIxElfBytesCore
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
     htr, Except.mapError]
   cases parseMultiPhdr (image.extract 0 coreSz) with
@@ -336,13 +410,27 @@ theorem verifyConIxElfBytes_rejects_core_or_sled_tamper
             | true =>
               simp [hfail, Except.isOk, Except.toBool]
 
-theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
+private theorem checkExpectedCoreRoot_ok {actual : ByteArray} {exp? : Option ByteArray}
+    (h : checkExpectedCoreRoot actual exp? = .ok ()) :
+    ∀ expRoot, exp? = some expRoot → expRoot.size = 64 ∧ actual = expRoot := by
+  intro expRoot heq
+  subst heq
+  unfold checkExpectedCoreRoot at h
+  by_cases hsz : (expRoot.size != 64) = true
+  · simp [hsz] at h
+  simp only [hsz, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases heq' : (actual != expRoot) = true
+  · simp [heq'] at h
+  exact ⟨by simpa [bne_iff_ne] using hsz, by simpa [bne_iff_ne] using heq'⟩
+
+private theorem verifyConIxElfBytesCore_ok_spec {image : ByteArray}
     {expectedClaim? : Option Crypto.B2M16.AddressV1} {sum : ConIxVerifySummary}
-    (hok : verifyConIxElfBytes image expectedClaim? = .ok sum) :
+    (hok : verifyConIxElfBytesCore image expectedClaim? = .ok sum) :
     ∃ coreSz certBytes elfView cert,
       extractTrailerMultiPhdr image = .ok (coreSz, certBytes) ∧
       parseMultiPhdr (image.extract 0 coreSz) = some elfView ∧
       checkConIxElfLayout coreSz elfView = true ∧
+      (elfView.programs.filter (fun p => p.kind == ptNote)).length = 1 ∧
       verifyUnifiedCertAgainstElfV1 image coreSz certBytes = .ok cert ∧
       sum.coreSize = coreSz ∧
       sum.certSize = certBytes.size ∧
@@ -356,7 +444,7 @@ theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
       sum.hasLockXaddStub = true ∧
       sum.hasLdmxcsrStub = true ∧
       (∀ exp, expectedClaim? = some exp → sum.propertyClaim = exp) := by
-  unfold verifyConIxElfBytes at hok
+  unfold verifyConIxElfBytesCore at hok
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hok
   cases htr : extractTrailerMultiPhdr image with
   | error _ => simp [htr, Except.mapError] at hok
@@ -374,6 +462,8 @@ theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
         cases hnote : extractB2m16NoteDigest (image.extract 0 coreSz) elfView.programs with
         | none => simp [hnote] at hok
         | some noteRoot =>
+          have hNoteUniq : (elfView.programs.filter (fun p => p.kind == ptNote)).length = 1 :=
+            extractB2m16NoteDigest_eq_some_unique hnote
           simp only [hnote] at hok
           cases hrx : elfView.programs.find? (isRxLoadSegment coreSz) with
           | none => simp [hrx] at hok
@@ -431,7 +521,7 @@ theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
                         | none =>
                           simp only [hexp, pure, Except.pure, Except.ok.injEq] at hok
                           subst hok
-                          exact ⟨coreSz, certBytes, elfView, cert, rfl, helf, hlay, hvu,
+                          exact ⟨coreSz, certBytes, elfView, cert, rfl, helf, hlay, hNoteUniq, hvu,
                             rfl, rfl, rfl, rfl, hnrEq, hisaEq, hfpEq, rfl, hsysEq, rfl, rfl,
                             fun _ h => by cases h⟩
                         | some exp =>
@@ -442,9 +532,70 @@ theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
                           subst hok
                           have hclEq : cert.payload.publicPropertyClaim = exp := by
                             simpa [bne_iff_ne] using hcl
-                          exact ⟨coreSz, certBytes, elfView, cert, rfl, helf, hlay, hvu,
+                          exact ⟨coreSz, certBytes, elfView, cert, rfl, helf, hlay, hNoteUniq, hvu,
                             rfl, rfl, rfl, rfl, hnrEq, hisaEq, hfpEq, rfl, hsysEq, rfl, rfl,
                             fun _ h => by cases h; exact hclEq⟩
+
+theorem verifyConIxElfBytes_ok_spec {image : ByteArray}
+    {expectedClaim? : Option Crypto.B2M16.AddressV1}
+    {expectedCoreRoot? : Option ByteArray} {sum : ConIxVerifySummary}
+    (hok : verifyConIxElfBytes image expectedClaim? expectedCoreRoot? = .ok sum) :
+    ∃ coreSz certBytes elfView cert,
+      extractTrailerMultiPhdr image = .ok (coreSz, certBytes) ∧
+      parseMultiPhdr (image.extract 0 coreSz) = some elfView ∧
+      checkConIxElfLayout coreSz elfView = true ∧
+      (elfView.programs.filter (fun p => p.kind == ptNote)).length = 1 ∧
+      verifyUnifiedCertAgainstElfV1 image coreSz certBytes = .ok cert ∧
+      sum.coreSize = coreSz ∧
+      sum.certSize = certBytes.size ∧
+      sum.coreRoot = cert.payload.coreB2m16Root ∧
+      sum.propertyClaim = cert.payload.publicPropertyClaim ∧
+      sum.noteProvenanceRoot = cert.payload.publicPropertyClaim ∧
+      sum.isaFeatureMask = conIxIsaMask ∧
+      sum.fpContract = .noHwFp ∧
+      sum.seccompEnabled = true ∧
+      (sum.allowedSyscallMask &&& (~~~ixckAllowedSyscallMask)) = 0 ∧
+      sum.hasLockXaddStub = true ∧
+      sum.hasLdmxcsrStub = true ∧
+      (∀ exp, expectedClaim? = some exp → sum.propertyClaim = exp) ∧
+      (∀ expRoot, expectedCoreRoot? = some expRoot → expRoot.size = 64 ∧ sum.coreRoot.hash = expRoot) := by
+  unfold verifyConIxElfBytes at hok
+  simp only [bind, Except.bind, pure, Except.pure] at hok
+  cases hcore : verifyConIxElfBytesCore image expectedClaim? with
+  | error _ => simp [hcore] at hok
+  | ok s =>
+    simp only [hcore] at hok
+    cases hpin : checkExpectedCoreRoot s.coreRoot.hash expectedCoreRoot? with
+    | error _ => simp [hpin] at hok
+    | ok u =>
+      cases u
+      simp only [hpin, Except.ok.injEq] at hok
+      subst hok
+      obtain ⟨coreSz, certBytes, elfView, cert, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩ :=
+        verifyConIxElfBytesCore_ok_spec hcore
+      exact ⟨coreSz, certBytes, elfView, cert, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
+        checkExpectedCoreRoot_ok hpin⟩
+
+theorem verifyConIxElfBytes_rejects_core_root_mismatch {image : ByteArray}
+    {expectedClaim? : Option Crypto.B2M16.AddressV1} {expRoot : ByteArray}
+    (hmis : ∀ sum, verifyConIxElfBytes image expectedClaim? none = .ok sum →
+      expRoot.size ≠ 64 ∨ sum.coreRoot.hash ≠ expRoot) :
+    (verifyConIxElfBytes image expectedClaim? (some expRoot)).isOk = false := by
+  unfold verifyConIxElfBytes
+  simp only [bind, Except.bind, pure, Except.pure]
+  cases hcore : verifyConIxElfBytesCore image expectedClaim? with
+  | error _ => rfl
+  | ok s =>
+    have hnone : verifyConIxElfBytes image expectedClaim? none = .ok s := by
+      simp [verifyConIxElfBytes, hcore, checkExpectedCoreRoot, bind, Except.bind, pure, Except.pure]
+    cases hpin : checkExpectedCoreRoot s.coreRoot.hash (some expRoot) with
+    | error _ => simp [hpin, Except.isOk, Except.toBool]
+    | ok u =>
+      cases u
+      obtain ⟨hsz, hreq⟩ := checkExpectedCoreRoot_ok hpin expRoot rfl
+      rcases hmis s hnone with hbadSz | hbadEq
+      · exact absurd hsz hbadSz
+      · exact absurd hreq hbadEq
 
 /-! ## Section 3: Stage-2 `MiniLir` Verifier Program Compiled Directly by Ladder-3 `a1.elf` (`3,235 B`)
 
@@ -689,7 +840,9 @@ private def emitByteTreeExport (eBTEmpty eBTLeaf eBTNode eBLNil eBLCons eSBMk : 
     let ls4 := ls3.push s!"\{\"ie\":{n2},\"app\":\{\"fn\":{n1},\"arg\":{rE}}}"
     (ls4, n2, n2 + 1)
 
-/-- Emit a canonical `lean4export 3.1.0` NDJSON file defining `IxCC.Bootstrap.A1Compiler.a1ElfBytes`
+/-- Emit a canonical theorem-anchored `lean4export 3.1.0` NDJSON file defining
+`IxCC.Bootstrap.A1Compiler.a1ElfBytes` and `IxCC.Bootstrap.a1_elf_eq :
+Eq ByteTree (B0Elf.emitStaticElf A1Compiler.a1Prog) A1Compiler.a1ElfBytes`
 for zero-TCB Rung-1 extraction via `scripts/extract_rung1.py`. -/
 def buildA1Lean4ExportNdjson (t : ByteTree := A1Compiler.a1ElfBytes) : String :=
   let ls0 : Array String := #[
@@ -714,7 +867,15 @@ def buildA1Lean4ExportNdjson (t : ByteTree := A1Compiler.a1ElfBytes) : String :=
     (fun (ls, nn, idxs) h =>
       (ls.push s!"\{\"in\":{nn},\"str\":\{\"pre\":14,\"str\":\"x{h}\"}}", nn + 1, idxs.push nn))
     (ls0, 15, #[])
-  let ls2 := ls1
+  -- Names 31..36 for theorem-anchored `IxCC.Bootstrap.a1_elf_eq`
+  let ls1b := ls1
+    |>.push "{\"in\":31,\"str\":{\"pre\":0,\"str\":\"Eq\"}}"
+    |>.push "{\"in\":32,\"str\":{\"pre\":31,\"str\":\"refl\"}}"
+    |>.push "{\"in\":33,\"str\":{\"pre\":2,\"str\":\"B0Elf\"}}"
+    |>.push "{\"in\":34,\"str\":{\"pre\":33,\"str\":\"emitStaticElf\"}}"
+    |>.push "{\"in\":35,\"str\":{\"pre\":3,\"str\":\"a1Prog\"}}"
+    |>.push "{\"in\":36,\"str\":{\"pre\":2,\"str\":\"a1_elf_eq\"}}"
+  let ls2 := ls1b
     |>.push "{\"ie\":0,\"const\":{\"name\":5,\"us\":[]}}"
     |>.push "{\"ie\":1,\"const\":{\"name\":6,\"us\":[]}}"
     |>.push "{\"ie\":2,\"const\":{\"name\":7,\"us\":[]}}"
@@ -726,9 +887,32 @@ def buildA1Lean4ExportNdjson (t : ByteTree := A1Compiler.a1ElfBytes) : String :=
     (fun (ls, ne, idxs) nIdx =>
       (ls.push s!"\{\"ie\":{ne},\"const\":\{\"name\":{nIdx},\"us\":[]}}", ne + 1, idxs.push ne))
     (ls2, 7, #[])
-  let (ls4, rootE, _) := emitByteTreeExport 1 2 3 4 5 6 nibExprIdx t ls3 nextExpr
-  let lsFinal := ls4.push
-    s!"\{\"def\":\{\"name\":4,\"levelParams\":[],\"type\":0,\"value\":{rootE},\"hints\":\"opaque\",\"safety\":\"safe\",\"all\":[4]}}"
+  let (ls4, rootE, ne) := emitByteTreeExport 1 2 3 4 5 6 nibExprIdx t ls3 nextExpr
+  let eEq := ne
+  let eEqRefl := ne + 1
+  let eEmit := ne + 2
+  let eProg := ne + 3
+  let eA1Bytes := ne + 4
+  let eLhs := ne + 5
+  let eEq1 := ne + 6
+  let eEq2 := ne + 7
+  let eThmTyp := ne + 8
+  let eRefl1 := ne + 9
+  let eThmVal := ne + 10
+  let lsFinal := ls4
+    |>.push s!"\{\"ie\":{eEq},\"const\":\{\"name\":31,\"us\":[]}}"
+    |>.push s!"\{\"ie\":{eEqRefl},\"const\":\{\"name\":32,\"us\":[]}}"
+    |>.push s!"\{\"ie\":{eEmit},\"const\":\{\"name\":34,\"us\":[]}}"
+    |>.push s!"\{\"ie\":{eProg},\"const\":\{\"name\":35,\"us\":[]}}"
+    |>.push s!"\{\"ie\":{eA1Bytes},\"const\":\{\"name\":4,\"us\":[]}}"
+    |>.push s!"\{\"ie\":{eLhs},\"app\":\{\"fn\":{eEmit},\"arg\":{eProg}}}"
+    |>.push s!"\{\"ie\":{eEq1},\"app\":\{\"fn\":{eEq},\"arg\":0}}"
+    |>.push s!"\{\"ie\":{eEq2},\"app\":\{\"fn\":{eEq1},\"arg\":{eLhs}}}"
+    |>.push s!"\{\"ie\":{eThmTyp},\"app\":\{\"fn\":{eEq2},\"arg\":{eA1Bytes}}}"
+    |>.push s!"\{\"ie\":{eRefl1},\"app\":\{\"fn\":{eEqRefl},\"arg\":0}}"
+    |>.push s!"\{\"ie\":{eThmVal},\"app\":\{\"fn\":{eRefl1},\"arg\":{eA1Bytes}}}"
+    |>.push s!"\{\"def\":\{\"name\":4,\"levelParams\":[],\"type\":0,\"value\":{rootE},\"hints\":\"opaque\",\"safety\":\"safe\",\"all\":[4]}}"
+    |>.push s!"\{\"thm\":\{\"name\":36,\"levelParams\":[],\"type\":{eThmTyp},\"value\":{eThmVal},\"all\":[36]}}"
   String.intercalate "\n" lsFinal.toList ++ "\n"
 
 end IxCC.Verifiers.ConIxVerify

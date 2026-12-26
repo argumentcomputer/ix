@@ -734,7 +734,7 @@ private structure PreReadTable (cx : Ctx .anon) (records : Array (Address × Ixo
     | _ => True
 
 private def preReadSliceLoopIO (cx : Ctx .anon) (ic : InternCache .anon)
-    (records : Array (Address × Ixon.Constant)) (lo hi : Nat) (persist : Bool) :
+    (records : Array (Address × Ixon.Constant)) (lo hi : Nat) :
     (k : Nat) → (hk : lo ≤ k) →
     (lits : LitCache cx.blob) →
     (acc : Array (Option (Except ReadError (Read .anon)))) →
@@ -750,10 +750,7 @@ private def preReadSliceLoopIO (cx : Ctx .anon) (ic : InternCache .anon)
         let lits := LitCache.addConst cx.blob records[k].2 lits
         match preReadOne cx lits ic records[k].1 records[k].2 with
         | .ready r hEq =>
-          if persist then
-            if let .ok rd := r then
-              markPersistentAny rd
-          preReadSliceLoopIO cx ic records lo hi persist (k + 1) (by omega) lits
+          preReadSliceLoopIO cx ic records lo hi (k + 1) (by omega) lits
             (acc.push (some r)) (by simp [hSize]; omega) fun j hj hidx => by
               by_cases hltj : j < acc.size
               · rw [Array.getElem_push_lt hltj]; exact hAcc j hltj hidx
@@ -763,7 +760,7 @@ private def preReadSliceLoopIO (cx : Ctx .anon) (ic : InternCache .anon)
                 have hidx_eq : lo + acc.size = k := by omega
                 simpa [hidx_eq] using hEq
         | .fallback =>
-          preReadSliceLoopIO cx ic records lo hi persist (k + 1) (by omega) lits
+          preReadSliceLoopIO cx ic records lo hi (k + 1) (by omega) lits
             (acc.push none) (by simp [hSize]; omega) fun j hj hidx => by
               by_cases hltj : j < acc.size
               · rw [Array.getElem_push_lt hltj]; exact hAcc j hltj hidx
@@ -940,7 +937,7 @@ private theorem readRecordsCommitLoop_zero_eq (cx : Ctx .anon) (ic : InternCache
     cases readRecord cx __s.2.1 x.1.1 x.1.2 <;> rfl
 
 private def preReadWorkerLoopIO (cx : Ctx .anon) (ic : InternCache .anon)
-    (records : Array (Address × Ixon.Constant)) (chunkSize : Nat) (persist : Bool)
+    (records : Array (Address × Ixon.Constant)) (chunkSize : Nat)
     (nextRef : IO.Ref Nat) :
     Nat → LitCache cx.blob → Array (PreReadSlice cx records) →
     IO (Array (PreReadSlice cx records))
@@ -953,16 +950,18 @@ private def preReadWorkerLoopIO (cx : Ctx .anon) (ic : InternCache .anon)
         let hi := Nat.min total (cur + chunkSize)
         ((cur, hi), hi)
     if lo < hi then
-      let (sl, lits') ← preReadSliceLoopIO cx ic records lo hi persist lo (Nat.le_refl _) lits
+      let (sl, lits') ← preReadSliceLoopIO cx ic records lo hi lo (Nat.le_refl _) lits
         (Array.emptyWithCapacity (hi - lo)) (by simp) (fun _ h => nomatch h)
-      preReadWorkerLoopIO cx ic records chunkSize persist nextRef fuel lits' (acc.push sl)
+      preReadWorkerLoopIO cx ic records chunkSize nextRef fuel lits' (acc.push sl)
     else
       pure acc
 
 /-- Parallel `readRecords`: pre-reads all stateless records across `workers`
 dedicated work-stealing tasks (reusing warm per-worker `LitCache`s) with `cx`
-and `ic` marked persistent, then commits in exact record order, returning an
-erased proof of exact equality with `Ix.Kernel.Reader.readRecords`. -/
+and `ic` marked persistent single-threaded before spawning workers (zero
+concurrent `markPersistent` calls inside worker threads), then commits in exact
+record order, returning an erased proof of exact equality with
+`Ix.Kernel.Reader.readRecords`. -/
 def readRecordsParIO (cx : Ctx .anon) (st : State .anon)
     (records : Array (Address × Ixon.Constant)) (workers : Nat) (persist : Bool)
     (phaseLog : Bool := false) :
@@ -988,7 +987,7 @@ def readRecordsParIO (cx : Ctx .anon) (st : State .anon)
   let mut tasks := Array.emptyWithCapacity maxTasks
   for _ in [0:maxTasks] do
     let t ← IO.asTask (prio := .dedicated)
-      (preReadWorkerLoopIO cx ic records chunkSize persist nextRef fuel {} #[])
+      (preReadWorkerLoopIO cx ic records chunkSize nextRef fuel {} #[])
     tasks := tasks.push t
   let mut slices : Array (PreReadSlice cx records) := Array.emptyWithCapacity (targetChunks + 4)
   for t in tasks do
@@ -1093,7 +1092,7 @@ fast `markPersistent` on `e.fe.idx`, reverse-guided atomic work-stealing Phase B
 and `fullyChecked_checkDecls` assembling the kernel-checked equality proof. -/
 def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
     (cfg : Ix.Kernel.Cached.FoldConfig) (workers : Nat) (persist : Bool)
-    (phaseLog : Bool := false) :
+    (phaseLog : Bool := false) (onPhaseBStart : IO Unit := pure ()) :
     IO (Except (CheckError .anon × Nat) (CheckDeclsResult ev ds cfg)) := do
   let maxTasks := Nat.max 1 workers
   let parRes ← match ← Ix.KernelCheck.PhaseAPar.installParIO ev ds cfg.core maxTasks persist phaseLog with
@@ -1103,7 +1102,9 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
   let tMP0 ← IO.monoMsNow
   if persist && maxTasks > 1 && eRes.pend.size > 64 then
     markPersistentAny eRes.fe.idx
+    markPersistentAny eRes.pend
   let tMP := (← IO.monoMsNow) - tMP0
+  onPhaseBStart
   let tB0 ← IO.monoMsNow
   let (tab, minW, maxW) ← if maxTasks == 1 || eRes.pend.size ≤ 64 then do
       let mut tab : Array (Option (Ix.Kernel.Cached.RecordResult .verified eRes)) :=
@@ -1306,12 +1307,6 @@ def checkTieredFastIO (artifact : Ixon.Env) (limits : Limits)
       | some (a, dep) => return .error (.admission (.fence a dep))
       | none =>
         let t1 ← IO.monoMsNow
-        -- Spawn tier reading concurrently BEFORE `checkDeclsIO`: it depends only on
-        -- `fp.input.constants` / `tier`, never on `logicalEnv`, so it overlaps Phase A!
-        let tierReadTask := runPar workers fun _ =>
-          let tierCx := streamContext Address.admissionHash p.table p.pre
-            fp.input.constants p.blobs p.hints.lookup
-          readTier tierCx tier
         let ⟨readRes, hReadEq⟩ ← readStreamParIO p.table p.pre logical p.blobs p.hints.lookup
           workers persist phaseLog
         let t2 ← IO.monoMsNow
@@ -1367,18 +1362,37 @@ def checkTieredFastIO (artifact : Ixon.Env) (limits : Limits)
                         · simp [htb, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hpfB
                       if phaseLog then
                         IO.eprintln s!"[whole-fast] part+fence={t1 - t0}ms readStream={t2 - t1}ms ({decls.size} decls)"
-                      match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog with
-                      | .error (e, idx) => return .error (.admission (.entry (.kernel e idx)))
+                      -- Spawn tier reading only AFTER `checkDeclsIO` finishes Phase A
+                      -- and single-threaded `markPersistentAny eRes.fe.idx`/`eRes.pend`,
+                      -- overlapping Phase B without ever racing with `markPersistentAny`.
+                      let tierFn : Unit → Except (Nat × ReadError) (Array (Nat × Tier.TierDecl .anon)) :=
+                        fun _ =>
+                          let tierCx := streamContext Address.admissionHash p.table p.pre
+                            fp.input.constants p.blobs p.hints.lookup
+                          readTier tierCx tier
+                      let tierTaskRef : IO.Ref (Option
+                          { t : Task (Except (Nat × ReadError) (Array (Nat × Tier.TierDecl .anon))) //
+                            t.get = tierFn () }) ← IO.mkRef none
+                      let onPhaseBStart : IO Unit := do
+                        tierTaskRef.set (some ⟨runPar workers tierFn, runPar_get workers tierFn⟩)
+                      match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog onPhaseBStart with
+                      | .error (e, idx) =>
+                        if let some ⟨t, _⟩ ← tierTaskRef.get then
+                          let _ := t.get
+                        return .error (.admission (.entry (.kernel e idx)))
                       | .ok cRes =>
                         let logicalEnv := cRes.fe.env
                         let hDecls := cRes.hDecls
                         let t3 ← IO.monoMsNow
-                        match hrtTask : tierReadTask.get with
+                        let ⟨tierTask, hTierTask⟩ ← match ← tierTaskRef.get with
+                          | some pair => pure pair
+                          | none => pure ⟨runPar workers tierFn, runPar_get workers tierFn⟩
+                        match hrtTask : tierTask.get with
                         | .error (i, e) => return .error (.admission (.read i e))
                         | .ok tds =>
                           have hrt : readTier (streamContext Address.admissionHash p.table p.pre
-                              fp.input.constants p.blobs p.hints.lookup) tier = .ok tds := by
-                            rw [runPar_get] at hrtTask; exact hrtTask
+                              fp.input.constants p.blobs p.hints.lookup) tier = .ok tds :=
+                            hTierTask.symm.trans hrtTask
                           let t4 ← IO.monoMsNow
                           match ← Ix.KernelCheck.PhaseAPar.checkTierParIO cRes.fe cRes.hCanon
                               cRes.hNodup (tds.toList.map (·.2)) limits.fold.core workers persist phaseLog with
@@ -2109,23 +2123,37 @@ def certifyFastIO (artifact : Ixon.Env) (limits : Limits)
   match ← prepareRecordsFastIO artifact limits vcMap vbMap workers phaseLog with
   | .error e => return .error (.preparation e)
   | .ok fp =>
-    -- Free `vcMap`/`vbMap` on a background thread concurrently with Phase A!
-    let dropTask ← IO.asTask (prio := .default) do
-      let _ := vcMap.size + vbMap.size
-      pure ()
+    -- Quiescent single-owner phase: `vcMap`/`vbMap` are no longer live and no
+    -- background tasks inside `certifyFastIO` have been spawned yet. Mark
+    -- `fp.input.prepared` persistent once here so every `Address`/blob/table/prelude
+    -- object shared with `stmtPre`, `readStreamParIO`, and `tierReadTask` already
+    -- has `m_rc == 0` before any parallel task starts.
+    if persist && workers > 1 then
+      markPersistentAny fp.input.prepared
     if fp.input.hasTier then
-      -- Pre-spawn statement Merkle & uniqueness tasks BEFORE `checkTieredFastIO`
-      -- so all 250-350ms overlap with Phase A!
+      -- Pre-spawn statement Merkle & uniqueness tasks ONLY over already-persistent
+      -- address lists so they never race with `markPersistentAny` in `checkTieredFastIO`.
       let ptPre : { pt : List (Address × Ixon.Constant) × Array (Nat × Address × Ixon.Constant) //
           pt = partitionTier fp.input.constants } := ⟨partitionTier fp.input.constants, rfl⟩
-      let stmtPre := spawnTieredStmtPre
-        (fp.input.prepared.records.map (·.1))
-        (ptPre.1.1.map (·.1))
-        (ptPre.1.2.map fun (_, a, _) => a)
-        workers
+      let addrsPre := fp.input.prepared.records.map (·.1)
+      let logicalPre := ptPre.1.1.map (·.1)
+      let typedPre := ptPre.1.2.map fun (_, a, _) => a
+      if persist && workers > 1 then
+        markPersistentAny addrsPre
+        markPersistentAny logicalPre
+        markPersistentAny typedPre
+      let stmtPre := spawnTieredStmtPre addrsPre logicalPre typedPre workers
+      let joinStmtPre := fun () =>
+        let _ := stmtPre.allTask.get
+        let _ := stmtPre.partTask.get
+        let _ := stmtPre.rootTask.get
+        let _ := stmtPre.leftTask.get
+        let _ := stmtPre.rightTask.get
+        let _ := stmtPre.specTask.get
+        ()
       match ← checkTieredFastIO artifact limits fp pins workers persist phaseLog with
       | .error e =>
-        let _ ← IO.wait dropTask
+        let _ := joinStmtPre ()
         return .error (.tiered e)
       | .ok (⟨receipt, hPrepEq⟩, _pt) =>
         have hOrd' : AllVerified limits receipt.prepared.records fp.input.constants :=
@@ -2137,16 +2165,14 @@ def certifyFastIO (artifact : Ixon.Env) (limits : Limits)
         match ← statementOfTieredPreIO artifact limits receipt fp.input.constants hOrd'
             ptPre stmtPre' phaseLog with
         | .error e =>
-          let _ ← IO.wait dropTask
+          let _ := joinStmtPre ()
           return .error e
         | .ok ⟨statement, hStmt⟩ =>
           let (tierAxioms, tierMain) := tierNoticeOfPartition artifact.main ptPre.1.2
-          let _ ← IO.wait dropTask
           return .ok { statement, checked := ⟨.tiered receipt, hStmt⟩, tierAxioms, tierMain }
     else
       match ← checkLogicalFastIO artifact limits fp pins workers persist phaseLog with
       | .error e =>
-        let _ ← IO.wait dropTask
         return .error (.preparation e)
       | .ok ⟨receipt, hPrepEq⟩ =>
         have hOrd' : AllVerified limits (Ix.HostAdmission.Run.logical receipt).prepared.records fp.input.constants := by
@@ -2154,10 +2180,8 @@ def certifyFastIO (artifact : Ixon.Env) (limits : Limits)
         match ← statementOfFastIO artifact limits (.logical receipt) fp.input.constants hOrd'
             none workers phaseLog with
         | .error e =>
-          let _ ← IO.wait dropTask
           return .error e
         | .ok ⟨statement, hStmt⟩ =>
-          let _ ← IO.wait dropTask
           return .ok { statement, checked := ⟨.logical receipt, hStmt⟩, tierAxioms := #[], tierMain := none }
 
 end Ix.KernelCheck.WholeFast

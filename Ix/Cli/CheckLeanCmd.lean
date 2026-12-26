@@ -1907,8 +1907,21 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
   let splitLitFlags := split.litFlags
   let splitBacking := split.backing
   let splitCircuitMeta := split.circuitMeta
+  -- Mark prefix-derived `store`, `table`, `pre`, and `splitLitFlags` persistent
+  -- single-threaded BEFORE spawning `prepTask` and `certifyFastIO`. `split.metaTask`
+  -- touches only `bytes` and `constOrder` (whose `Address`es are already persistent
+  -- via `splitEnv`), so no other thread accesses these non-persistent objects here.
+  -- This ensures every `Ixon.Constant` skeleton (`refs`/`recr`/proj) shared between
+  -- `prepTask` (`store`) and `certifyFastIO` (`vcMap`) already has `m_rc == 0` before
+  -- concurrent execution begins, eliminating all `markPersistent` data races.
+  let _ ← unsafe Runtime.markPersistent store
+  let _ ← unsafe Runtime.markPersistent table
+  let _ ← unsafe Runtime.markPersistent pre
+  let _ ← unsafe Runtime.markPersistent splitLitFlags
   -- Chain §4/§5 completion + roleBinding + Setup + inventory + selectWholeFast in a
   -- background task so ALL reporting/selection preparation overlaps `certifyFastIO`!
+  -- Zero `Runtime.markPersistent` calls inside `prepTask`; post-join persistence
+  -- happens single-threaded after BOTH `certifyFastIO` and `prepTask` finish.
   let prepTask ← IO.asTask (prio := .dedicated) do
     let fm ← match ← awaitMeta with
       | .ok f => pure f
@@ -1931,18 +1944,6 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
       allowUserAxioms := false, pins, prepareMs := inputMs, settings := o.settings,
       verifiedCache := none
     }
-    -- Mark `prepTask`-private maps/arrays persistent in this background task
-    -- (which finishes ~5s before `certifyFastIO`, never racing with it) so
-    -- single-threaded process exit skips walking/RC-freeing ~1M heap objects.
-    let _ ← unsafe Runtime.markPersistent store
-    let _ ← unsafe Runtime.markPersistent fm.names
-    let _ ← unsafe Runtime.markPersistent fm.addrToName
-    let _ ← unsafe Runtime.markPersistent fm.namedRows
-    let _ ← unsafe Runtime.markPersistent fm.rowIdx
-    let _ ← unsafe Runtime.markPersistent inventory
-    let _ ← unsafe Runtime.markPersistent plan?
-    let _ ← unsafe Runtime.markPersistent setup
-    let _ ← unsafe Runtime.markPersistent hints
     let doneMs ← IO.monoMsNow
     return Except.ok (envFull, prepared, plan?, doneMs)
   -- Launch certified whole-artifact admission CONCURRENTLY with `prepTask` (§4/§5 + setup)!
@@ -1954,6 +1955,11 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
   let (envFull, prepared, plan?, prepDoneMs) ← match ← IO.ofExcept (← IO.wait prepTask) with
     | .ok x => pure x
     | .error e => return some (← refuse out e)
+  -- Single-threaded quiescent point: both `certifyFastIO` and `prepTask` have joined.
+  -- Mark `prepared` and `plan?` persistent now so process exit skips walking/RC-freeing
+  -- ~1M heap objects without ever racing with any concurrent worker thread.
+  let _ ← unsafe Runtime.markPersistent prepared
+  let _ ← unsafe Runtime.markPersistent plan?
   let tJoin ← IO.monoMsNow
   if phaseLog then
     IO.eprintln s!"[overlap] prepTaskDur={prepDoneMs - tWhole0}ms prepJoinWait={tJoin - tWhole1}ms"
