@@ -159,15 +159,18 @@ _Static_assert(sizeof(struct ixos_drm_get_cap) == 16,
 
 /* ===================== 4. Native `IxCC` `GpuReq` / `GpuResp` Wire ABI ===================== */
 
-/* Placeholder Ixon v5 type hashes (pinned from ix compile in Milestone 4). */
+/* Real α-invariant 256-bit Ixon v5 type hashes of `IxOS.Gpu.GpuReq` and `IxOS.Gpu.GpuResp`:
+ *   GpuReq  = 4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9
+ *   GpuResp = af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e
+ */
 static const uint64_t IXOS_GPU_REQ_TYPE[4] = {
-    0x0000000000006901ULL, 0x0000000000000000ULL,
-    0x0000000000000000ULL, 0x0000000000000001ULL /* pinned from ix compile in Milestone 4 */
+    0x4b35b31178411f5bULL, 0x33cfdb517d36dd35ULL,
+    0x419bb34fe23574e2ULL, 0x65767d0228fcc3b9ULL
 };
 
 static const uint64_t IXOS_GPU_RESP_TYPE[4] = {
-    0x0000000000006902ULL, 0x0000000000000000ULL,
-    0x0000000000000000ULL, 0x0000000000000002ULL /* pinned from ix compile in Milestone 4 */
+    0xaf47ec16685126acULL, 0x8fa58f5d6a46afe7ULL,
+    0x08cdf663a4d2ff3cULL, 0xb117bc54f2194f5eULL
 };
 
 /* Max single-slab `0x7F01` `ByteArray` chunk (`cls = 57` -> 4096 words -> 4093 elements). */

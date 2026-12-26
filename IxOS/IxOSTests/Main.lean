@@ -245,6 +245,90 @@ open IxOS
 /-- info: 'IxOS.Steward.runStewardClientActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Steward.runStewardClientActor
 
+/-- info: 'IxOS.MemPool.Slab.gpuDma_not_writable' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.MemPool.Slab.gpuDma_not_writable
+
+/-- info: 'IxOS.pinSlabForGpu_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.pinSlabForGpu_wellFormed
+
+/-- info: 'IxOS.unpinSlabFromGpu_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.unpinSlabFromGpu_wellFormed
+
+/-- info: 'IxOS.reclaimAllGpuDma_wellFormed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.reclaimAllGpuDma_wellFormed
+
+/-- info: 'IxOS.grantGpuDevice_unique' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.grantGpuDevice_unique
+
+/-- info: 'IxOS.gpuDevice_revoked_on_exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.gpuDevice_revoked_on_exit
+
+/-- info: 'IxOS.gpuDevice_revoked_on_kill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.gpuDevice_revoked_on_kill
+
+/-- info: 'IxOS.gpuDma_not_cpu_writable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.gpuDma_not_cpu_writable
+
+/-- info: 'IxOS.killSip_no_dma_uaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.killSip_no_dma_uaf
+
+/-- info: 'IxOS.unpinSlabFromGpu_reclaims_dead_owner' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.unpinSlabFromGpu_reclaims_dead_owner
+
+/-- info: 'IxOS.gpuHolder_exit_reclaims_all_dma' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.gpuHolder_exit_reclaims_all_dma
+
+/-- info: 'IxOS.GpuIR.encodeKernel_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.encodeKernel_size
+
+/-- info: 'IxOS.GpuIR.decodeKernel_encodeKernel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.decodeKernel_encodeKernel
+
+/-- info: 'IxOS.GpuIR.validateKernel_ro_immutable' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.validateKernel_ro_immutable
+
+/-- info: 'IxOS.GpuIR.execGrid_preserves_buf_count' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.execGrid_preserves_buf_count
+
+/-- info: 'IxOS.GpuIR.execGrid_preserves_buf_lengths' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.execGrid_preserves_buf_lengths
+
+/-- info: 'IxOS.GpuSpirv.emitSpirvWords_header' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuSpirv.emitSpirvWords_header
+
+/-- info: 'IxOS.GpuSpirv.emitSpirvBytes_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuSpirv.emitSpirvBytes_size
+
+/-- info: 'IxOS.GpuPtx.emitPtx_starts_with_version' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuPtx.emitPtx_starts_with_version
+
+/-- info: 'IxOS.GpuAmd.encodeAqlPacket_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuAmd.encodeAqlPacket_size
+
+/-- info: 'IxOS.GpuAmd.decodeAqlPacket_encodeAqlPacket' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuAmd.decodeAqlPacket_encodeAqlPacket
+
+/-- info: 'IxOS.GpuAmd.emitAmdgcnIr_has_triple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuAmd.emitAmdgcnIr_has_triple
+
+/-- info: 'IxOS.Gpu.vecAddBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.vecAddBytecode_eq
+
+/-- info: 'IxOS.Gpu.saxpyBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.saxpyBytecode_eq
+
+/-- info: 'IxOS.Gpu.babyBearAddBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.babyBearAddBytecode_eq
+
+/-- info: 'IxOS.Gpu.badRoWriteBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.badRoWriteBytecode_eq
+
+/-- info: 'IxOS.Gpu.decodeU32LeList_encodeU32LeList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Gpu.decodeU32LeList_encodeU32LeList
+
+/-- info: 'IxOS.Gpu.runGpuActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Gpu.runGpuActor
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -897,8 +981,253 @@ def runFsTests : IO Unit := do
     (gStreamed == gDirect && gDirect == gExpected &&
      Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
 
+private def strContains (haystack needle : String) : Bool :=
+  Stream.listContains needle.toByteArray.data.toList haystack.toByteArray.data.toList
+
+def runGpuTests : IO Unit := do
+  -- 1. Monitor GPU capability (`grantGpuDevice`, `pinSlabForGpu`, `unpinSlabFromGpu`) &
+  --    zero-DMA-UAF lifecycle under client kill and driver exit/kill.
+  let gpuAddr := Digest.ofNats 0x69 0x58 0x47 0x50
+  let gpuEntry : EntrySpec :=
+    { targetAddr := gpuAddr
+      textOffset := 0
+      kind := .actor
+      params := []
+      retType := typePacket }
+  let gpuMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0x69 0x58 0x01 0x02,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := gpuAddr,
+      codeBase := 0xFFFFFFFFC0004000, textSize := 4096,
+      ring0Admitted := true, entries := [gpuEntry] }
+  let totalSlabs : Nat := 8
+  let gSt0 := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 totalSlabs totalSlabs)
+  let (gSt1, rAdm) := gSt0.step (.admitCode gpuMod)
+  let (gSt2, rSp0) := gSt1.step (.spawnSip 0 1000 0xFFFF880000100000 4096) -- SIP 0: GPU driver
+  let (gSt3, rSp1) := gSt2.step (.spawnSip 0 1000 0xFFFF880000200000 4096) -- SIP 1: client A
+  let (gSt4, rSp2) := gSt3.step (.spawnSip 0 1000 0xFFFF880000300000 4096) -- SIP 2: rogue
+  check "GPU monitor setup: admit module and spawn driver (0), client A (1), rogue (2)"
+    (rAdm == .codeAdmitted 0 false &&
+     rSp0 == .sipSpawned 0 && rSp1 == .sipSpawned 1 && rSp2 == .sipSpawned 2 &&
+     gSt4.gpuHolder == none)
+
+  -- SIP 1 allocates slab 0, then attempts `pinSlabForGpu` BEFORE any `gpuHolder` is registered.
+  let (gSt5, rAlloc0) := gSt4.step (.allocSlab 1 4)
+  let (gSt5NoGpu, rPinNoGpu) := gSt5.step (.pinSlabForGpu 1 0 42)
+  check "pinSlabForGpu rejected fail-closed when no gpuHolder is registered"
+    (rAlloc0 == .slabAllocated 0 &&
+     rPinNoGpu == .rejected "sip not live or no gpu driver" &&
+     gSt5NoGpu == gSt5 &&
+     (gSt5.mem.findSlab? 0).map (·.owner) == some (.sipPrivate 1 4))
+
+  -- Unique `grantGpuDevice`: SIP 0 succeeds (`gpuHolder = some 0`), second grant to SIP 1 fails closed.
+  let (gSt6, rGrant0) := gSt5.step (.grantGpuDevice 0)
+  let (gSt6Dup, rGrant1) := gSt6.step (.grantGpuDevice 1)
+  check "grantGpuDevice unique: SIP 0 granted, second grantGpuDevice 1 rejected fail-closed"
+    (rGrant0 == .ok && gSt6.gpuHolder == some 0 &&
+     rGrant1 == .rejected "gpu device capability already held or sip not live" &&
+     gSt6Dup == gSt6)
+
+  -- SIP 1 pins slab 0 under job 42 -> `.gpuDma 1 4 42`, non-writable by SIP 1, SIP 0, and SIP 2.
+  let (gSt7, rPin0) := gSt6.step (.pinSlabForGpu 1 0 42)
+  let (gSt7Free, rFreePinned) := gSt7.step (.freeSlab 1 0)
+  let (gSt7Rogue, rRogueUnpin) := gSt7.step (.unpinSlabFromGpu 2 0 42)
+  let (gSt7BadJob, rBadJobUnpin) := gSt7.step (.unpinSlabFromGpu 0 0 99)
+  check "pinSlabForGpu -> .gpuDma 1 4 42 (non-writable by CPU); rogue & wrong-job unpins rejected"
+    (rPin0 == .ok &&
+     (gSt7.mem.findSlab? 0).map (·.owner) == some (.gpuDma 1 4 42) &&
+     (gSt7.mem.findSlab? 0).map (·.writableBy 1) == some false &&
+     (gSt7.mem.findSlab? 0).map (·.writableBy 0) == some false &&
+     (gSt7.mem.findSlab? 0).map (·.writableBy 2) == some false &&
+     rFreePinned == .rejected "slab not empty or not owned by sip" && gSt7Free == gSt7 &&
+     rRogueUnpin == .rejected "caller does not hold gpu device capability" && gSt7Rogue == gSt7 &&
+     rBadJobUnpin == .rejected "gpu dma job mismatch" && gSt7BadJob == gSt7)
+
+  -- Zero-DMA-UAF: kill SIP 1 while slab 0 is `.gpuDma 1 4 42` -> slab 0 MUST stay `.gpuDma 1 4 42`!
+  let (gSt8, rKill1) := gSt7.step (.killSip 1 .monitorKill)
+  check "killSip 1 preserves in-flight .gpuDma 1 4 42 slab (NOT .free; zero DMA UAF)"
+    (rKill1 == .ok && !gSt8.isLiveSip 1 &&
+     (gSt8.mem.findSlab? 0).map (·.owner) == some (.gpuDma 1 4 42) &&
+     (gSt8.mem.findSlab? 0).map (·.writableBy 0) == some false &&
+     (gSt8.mem.findSlab? 0).map (·.writableBy 1) == some false)
+
+  -- While slab 0 is still pinned by dead SIP 1, SIP 2 allocating gets slab 1 (never recycling slab 0!).
+  let (gSt9, rAlloc1) := gSt8.step (.allocSlab 2 6)
+  -- Driver calls `unpinSlabFromGpu 0 0 42` -> dead owner SIP 1 => slab 0 transitions straight to `.free`!
+  let (gSt10, rUnpin0) := gSt9.step (.unpinSlabFromGpu 0 0 42)
+  check "allocSlab 2 avoids pinned slab 0 (gets slab 1); driver unpin reclaims dead owner's slab 0 to .free"
+    (rAlloc1 == .slabAllocated 1 &&
+     rUnpin0 == .ok &&
+     (gSt10.mem.findSlab? 0).map (·.owner) == some .free)
+
+  -- SIP 2 pins slab 1 under job 77; verify live-owner unpin restores `.sipPrivate 2 6`, re-pin,
+  -- then driver exits (`exitSip 0 0`) -> `gpuHolder = none` AND slab 1 automatically returns to `.free`!
+  let (gSt11, rPin1a) := gSt10.step (.pinSlabForGpu 2 1 77)
+  let (gSt12, rUnpin1Live) := gSt11.step (.unpinSlabFromGpu 0 1 77)
+  let (gSt13, rPin1b) := gSt12.step (.pinSlabForGpu 2 1 77)
+  let (gSt14, rExitDrv) := gSt13.step (.exitSip 0 0)
+  check "driver exitSip revokes gpuHolder=none and reclaims SIP 2's pinned slab 1 to .free (100% conservation)"
+    (rPin1a == .ok && (gSt11.mem.findSlab? 1).map (·.owner) == some (.gpuDma 2 6 77) &&
+     rUnpin1Live == .ok && (gSt12.mem.findSlab? 1).map (·.owner) == some (.sipPrivate 2 6) &&
+     rPin1b == .ok && (gSt13.mem.findSlab? 1).map (·.owner) == some (.gpuDma 2 6 77) &&
+     rExitDrv == .ok && gSt14.gpuHolder == none &&
+     (gSt14.mem.findSlab? 1).map (·.owner) == some .free &&
+     gSt14.mem.freeSlabCount == totalSlabs && gSt14.mem.slabs.length == totalSlabs &&
+     gSt14.mem.arenas.isEmpty)
+
+  -- Also exercise `gpuDevice_revoked_on_kill`: re-grant to SIP 2, kill SIP 2 -> revoked + 100% slabs free.
+  let (gSt15, rGrant2) := gSt14.step (.grantGpuDevice 2)
+  let (gSt16, rKill2) := gSt15.step (.killSip 2 .monitorKill)
+  check "killSip on gpuHolder revokes gpuHolder=none with 100% slab conservation"
+    (rGrant2 == .ok && gSt15.gpuHolder == some 2 &&
+     rKill2 == .ok && gSt16.gpuHolder == none &&
+     gSt16.mem.freeSlabCount == totalSlabs && gSt16.mem.slabs.length == totalSlabs)
+
+  -- 2. `IxOS.GpuIR` codec, validator, & deterministic reference execution.
+  let encVec := GpuIR.encodeKernel GpuIR.vecAddKernel
+  let encSax := GpuIR.encodeKernel GpuIR.saxpyKernel
+  let encBb  := GpuIR.encodeKernel GpuIR.babyBearAddKernel
+  check "IxOS.GpuIR encodeKernel/decodeKernel lossless roundtrip for vecAdd, saxpy, babyBearAdd"
+    (encVec.size == 16 + 8 * GpuIR.vecAddKernel.instrs.length &&
+     encSax.size == 16 + 8 * GpuIR.saxpyKernel.instrs.length &&
+     encBb.size == 16 + 8 * GpuIR.babyBearAddKernel.instrs.length &&
+     GpuIR.decodeKernel encVec == some GpuIR.vecAddKernel &&
+     GpuIR.decodeKernel encSax == some GpuIR.saxpyKernel &&
+     GpuIR.decodeKernel encBb  == some GpuIR.babyBearAddKernel)
+
+  -- Adversarial `decodeKernel` fixtures: truncated, trailing, bad magic, bad version, bad opcode.
+  let truncHdr := encVec.extract 0 15
+  let truncBody := encVec.extract 0 (encVec.size - 1)
+  let trailing := encVec ++ ByteArray.mk #[0]
+  let badMagic := encVec.set! 0 0x00
+  let badVer   := encVec.set! 4 0x02
+  let badOp    := encVec.set! 16 0xFF
+  check "IxOS.GpuIR decodeKernel rejects truncated, trailing, bad-magic, bad-version, and bad-opcode bytes"
+    (GpuIR.decodeKernel truncHdr == none &&
+     GpuIR.decodeKernel truncBody == none &&
+     GpuIR.decodeKernel trailing == none &&
+     GpuIR.decodeKernel badMagic == none &&
+     GpuIR.decodeKernel badVer == none &&
+     GpuIR.decodeKernel badOp == none)
+
+  check "IxOS.GpuIR validateKernel accepts vecAdd/saxpy/babyBearAdd and rejects badRoWriteKernel"
+    (GpuIR.validateKernel GpuIR.vecAddKernel == true &&
+     GpuIR.validateKernel GpuIR.saxpyKernel == true &&
+     GpuIR.validateKernel GpuIR.babyBearAddKernel == true &&
+     GpuIR.validateKernel GpuIR.badRoWriteKernel == false)
+
+  -- Deterministic `execGrid`: vecAdd (including u32 wrap), saxpy, and babyBearAdd (including mod wrap),
+  -- asserting RO input buffers remain bit-identical.
+  let vaA : List UInt32 := [10, 20, 30, 0xFFFFFFFE]
+  let vaB : List UInt32 := [1, 2, 3, 5]
+  let vaOut0 : List UInt32 := [0, 0, 0, 0]
+  let vaMem := GpuIR.execGrid GpuIR.vecAddKernel 64 [4] [vaA, vaB, vaOut0]
+  check "IxOS.GpuIR execGrid vecAdd produces exact u32 output and preserves RO buffers"
+    (vaMem == [vaA, vaB, [11, 22, 33, 3]])
+
+  let sxX : List UInt32 := [1, 2, 3, 4]
+  let sxY : List UInt32 := [10, 20, 30, 40]
+  let sxOut0 : List UInt32 := [0, 0, 0, 0]
+  let sxMem := GpuIR.execGrid GpuIR.saxpyKernel 64 [4, 7] [sxX, sxY, sxOut0]
+  check "IxOS.GpuIR execGrid saxpy produces exact alpha*x+y output and preserves RO buffers"
+    (sxMem == [sxX, sxY, [17, 34, 51, 68]])
+
+  let bbA : List UInt32 := [0, 100, 0x78000000, 0x78000000]
+  let bbB : List UInt32 := [0, 200, 1, 0x78000000]
+  let bbOut0 : List UInt32 := [0, 0, 0, 0]
+  let bbMem := GpuIR.execGrid GpuIR.babyBearAddKernel 64 [4] [bbA, bbB, bbOut0]
+  check "IxOS.GpuIR execGrid babyBearAdd wraps 0x78000000 + 1 == 0 (mod 0x78000001) and preserves RO buffers"
+    (bbMem == [bbA, bbB, [0, 300, 0, 0x77FFFFFF]])
+
+  -- 3. Multi-vendor codegen (`IxOS.GpuSpirv`, `IxOS.GpuPtx`, `IxOS.GpuAmd`).
+  let kernels : List GpuIR.GpuKernel :=
+    [GpuIR.vecAddKernel, GpuIR.saxpyKernel, GpuIR.babyBearAddKernel]
+  check "IxOS.GpuSpirv emits valid SPIR-V 1.3 header [0x07230203, 0x00010300, 0x49584750] and exact 4*words size"
+    (kernels.all fun k =>
+      let ws := GpuSpirv.emitSpirvWords k
+      let bs := GpuSpirv.emitSpirvBytes k
+      ws.take 3 == [0x07230203, 0x00010300, 0x49584750] &&
+      bs.size == 4 * ws.length &&
+      bs.get! 0 == 0x03 && bs.get! 1 == 0x02 && bs.get! 2 == 0x23 && bs.get! 3 == 0x07)
+
+  check "IxOS.GpuPtx emits PTX 8.0 with .visible .entry ix_kernel, ld.global.u32, and st.global.u32"
+    (kernels.all fun k =>
+      let ptx := GpuPtx.emitPtx k
+      ptx.startsWith ".version 8.0\n" &&
+      strContains ptx ".visible .entry ix_kernel" &&
+      strContains ptx "ld.global.u32" &&
+      strContains ptx "st.global.u32")
+
+  let aqlPkt := GpuAmd.mkAqlDispatchPacket
+    (workgroupSizeX := 64)
+    (gridSizeX := 256)
+    (kernelObject := 0x00007F0012340000)
+    (kernargAddress := 0x00007F0056780000)
+    (completionSignal := 0x00007F009ABC0000)
+    (barrier := true)
+  let aqlBytes := GpuAmd.encodeAqlPacket aqlPkt
+  check "IxOS.GpuAmd encodeAqlPacket is exact 64 bytes, roundtrips, and rejects wrong-sized packets"
+    (aqlBytes.size == 64 &&
+     GpuAmd.decodeAqlPacket aqlBytes == some aqlPkt &&
+     GpuAmd.decodeAqlPacket (aqlBytes.extract 0 63) == none &&
+     GpuAmd.decodeAqlPacket (aqlBytes ++ ByteArray.mk #[0]) == none)
+
+  check "IxOS.GpuAmd emitAmdgcnIr starts with amdgcn-amd-amdhsa triple and defines @ix_kernel"
+    (kernels.all fun k =>
+      let ir := GpuAmd.emitAmdgcnIr k
+      ir.startsWith "target triple = \"amdgcn-amd-amdhsa\"\n" &&
+      strContains ir "define amdgpu_kernel void @ix_kernel")
+
+  -- 4. `IxOS.Gpu` pure-Ix client library codecs, bytecode parity, and `runGpuActor` driver.
+  let sampleU32s : List UInt64 := [0, 1, 42, 0x78000000, 0xFFFFFFFF]
+  let roundtripped := Gpu.decodeU32LeList (Gpu.encodeU32LeList sampleU32s)
+  check "IxOS.Gpu decodeU32LeList/encodeU32LeList exact roundtrip on edge u32 values"
+    (roundtripped == sampleU32s &&
+     Gpu.u32ListEq roundtripped sampleU32s &&
+     Gpu.decodeU32LeList (Gpu.encodeU32LeList []) == [])
+
+  check "IxOS.Gpu zero-NatLib prebuilt bytecodes match GpuIR.encodeKernel bit-for-bit"
+    (Gpu.vecAddBytecode == GpuIR.encodeKernel GpuIR.vecAddKernel &&
+     Gpu.saxpyBytecode == GpuIR.encodeKernel GpuIR.saxpyKernel &&
+     Gpu.babyBearAddBytecode == GpuIR.encodeKernel GpuIR.babyBearAddKernel &&
+     Gpu.badRoWriteBytecode == GpuIR.encodeKernel GpuIR.badRoWriteKernel)
+
+  -- Exercise `Gpu.runGpuActor` on both root (`sendFrozen`/`recv`) and sub-context (`sendChan`/`recvChan`).
+  let testHandler : Gpu.GpuCap → Gpu.GpuClientEvent → Gpu.GpuAction Gpu.GpuCap := fun cap ev =>
+    match ev with
+    | .start => .rpc cap Gpu.GpuCap.getInfoReq cap
+    | .reply (.okUnit v) _ => .exit v
+    | _ => .exit 99
+  let rootS1 := Gpu.runGpuActor Gpu.GpuCap.root testHandler .init .init
+  let rootOk :=
+    match rootS1 with
+    | .sendFrozen 0 _ st1 =>
+      match Gpu.runGpuActor Gpu.GpuCap.root testHandler st1 (.okWord 0) with
+      | .recv 1 st2 =>
+        match Gpu.runGpuActor Gpu.GpuCap.root testHandler st2 (.okReply (.okUnit 7) 0) with
+        | .exit 7 => true
+        | _ => false
+      | _ => false
+    | _ => false
+  let subCap := Gpu.GpuCap.ofSubCtx 5 6
+  let subS1 := Gpu.runGpuActor subCap testHandler .init .init
+  let subOk :=
+    match subS1 with
+    | .sendChan 5 _ _ st1 =>
+      match Gpu.runGpuActor subCap testHandler st1 (.okWord 0) with
+      | .recvChan 6 _ 4 st2 =>
+        match Gpu.runGpuActor subCap testHandler st2 (.okReply (.okUnit 11) 0) with
+        | .exit 11 => true
+        | _ => false
+      | _ => false
+    | _ => false
+  check "IxOS.Gpu runGpuActor drives root (sendFrozen/recv) and sub-context (sendChan/recvChan) RPCs"
+    (rootOk && subOk)
+
+  IO.println "ALL IXOS GPU TESTS PASSED!"
+
 end IxOSTests
 
 def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
+  IxOSTests.runGpuTests

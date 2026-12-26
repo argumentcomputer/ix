@@ -106,39 +106,37 @@ def capDrmTimeline : UInt64 := 16
 /-- Maximum single-slab `ByteArray` payload (4,093 bytes, matching `IXOS_GPU_MAX_DATA`). -/
 def maxDataBytes : UInt64 := 4093
 
-/-- Placeholder pinned α-invariant 256-bit Ixon v5 hash of `GpuReq` (`IxOS.Digest`), matching
-`IXOS_GPU_REQ_TYPE` in `IxOS/tender/ixos_gpu_abi.h`.
-TODO: update with the exact live `ix compile` hash once `IxOS.Gpu` is pinned. -/
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuReq`:
+`4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9`,
+matching `IXOS_GPU_REQ_TYPE` in `IxOS/tender/ixos_gpu_abi.h`. -/
 def gpuReqTypeHash : Digest :=
-  { w0 := 0x0000000000006901
-    w1 := 0x0000000000000000
-    w2 := 0x0000000000000000
-    w3 := 0x0000000000000001 }
+  { w0 := 0x4b35b31178411f5b
+    w1 := 0x33cfdb517d36dd35
+    w2 := 0x419bb34fe23574e2
+    w3 := 0x65767d0228fcc3b9 }
 
-/-- Placeholder pinned α-invariant 256-bit Ixon v5 hash of `GpuResp` (`IxOS.Digest`), matching
-`IXOS_GPU_RESP_TYPE` in `IxOS/tender/ixos_gpu_abi.h`.
-TODO: update with the exact live `ix compile` hash once `IxOS.Gpu` is pinned. -/
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuResp`:
+`af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e`,
+matching `IXOS_GPU_RESP_TYPE` in `IxOS/tender/ixos_gpu_abi.h`. -/
 def gpuRespTypeHash : Digest :=
-  { w0 := 0x0000000000006902
-    w1 := 0x0000000000000000
-    w2 := 0x0000000000000000
-    w3 := 0x0000000000000002 }
+  { w0 := 0xaf47ec16685126ac
+    w1 := 0x8fa58f5d6a46afe7
+    w2 := 0x08cdf663a4d2ff3c
+    w3 := 0xb117bc54f2194f5e }
 
-/-- Placeholder pinned immediate-safe `IxOS.Abi.Hash256` form of `gpuReqTypeHash` for `IxCC`
-`sendChan` / `recvChan`.
-TODO: update alongside `gpuReqTypeHash` with the exact live `ix compile` hash. -/
+/-- Pinned immediate-safe `IxOS.Abi.Hash256` form of `gpuReqTypeHash` for `IxCC`
+`sendChan` / `recvChan`. -/
 def gpuReqHash : Hash256 :=
   Hash256.mk8
-    0x00000000 0x00006901 0x00000000 0x00000000
-    0x00000000 0x00000000 0x00000000 0x00000001
+    0x4b35b311 0x78411f5b 0x33cfdb51 0x7d36dd35
+    0x419bb34f 0xe23574e2 0x65767d02 0x28fcc3b9
 
-/-- Placeholder pinned immediate-safe `IxOS.Abi.Hash256` form of `gpuRespTypeHash` for `IxCC`
-`sendChan` / `recvChan`.
-TODO: update alongside `gpuRespTypeHash` with the exact live `ix compile` hash. -/
+/-- Pinned immediate-safe `IxOS.Abi.Hash256` form of `gpuRespTypeHash` for `IxCC`
+`sendChan` / `recvChan`. -/
 def gpuRespHash : Hash256 :=
   Hash256.mk8
-    0x00000000 0x00006902 0x00000000 0x00000000
-    0x00000000 0x00000000 0x00000000 0x00000002
+    0xaf47ec16 0x685126ac 0x8fa58f5d 0x6a46afe7
+    0x08cdf663 0xa4d2ff3c 0xb117bc54 0xf2194f5e
 
 theorem gpuReqHash_toDigest : gpuReqHash.toDigest = gpuReqTypeHash := rfl
 

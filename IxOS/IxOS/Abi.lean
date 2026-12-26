@@ -201,6 +201,16 @@ def stewardReqHash : Hash256 :=
 def stewardRespHash : Hash256 :=
   Hash256.mk8 0x2577b377 0x34217710 0x16fb6255 0x38bbf867 0xc6742270 0xdadb11fc 0x7a659e5e 0xc5654af8
 
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuReq`:
+`4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9`. -/
+def gpuReqHash : Hash256 :=
+  Hash256.mk8 0x4b35b311 0x78411f5b 0x33cfdb51 0x7d36dd35 0x419bb34f 0xe23574e2 0x65767d02 0x28fcc3b9
+
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuResp`:
+`af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e`. -/
+def gpuRespHash : Hash256 :=
+  Hash256.mk8 0xaf47ec16 0x685126ac 0x8fa58f5d 0x6a46afe7 0x08cdf663 0xa4d2ff3c 0xb117bc54 0xf2194f5e
+
 def natWordHash : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f503 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
 
