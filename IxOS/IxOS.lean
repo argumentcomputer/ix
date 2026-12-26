@@ -21,6 +21,7 @@ import IxOS.Util.Tree
 import IxOS.Util.Append
 import IxOS.Util.Concat
 import IxOS.Util.Echo
+import IxOS.Util.Touch
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM
