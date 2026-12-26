@@ -28,6 +28,7 @@ import IxOS.Util.Rg
 import IxOS.Util.Dellines
 import IxOS.Util.Tr
 import IxOS.Util.Sort
+import IxOS.Util.Bytes
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -73,6 +74,7 @@ open IxOS.Util.Rg
 open IxOS.Util.Dellines
 open IxOS.Util.Tr
 open IxOS.Util.Sort
+open IxOS.Util.Bytes
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -193,5 +195,9 @@ def trStep (st : TrState) (ev : StreamActorEvent) : StreamActorStep TrState :=
 /-- `ix-sort`: bounded O(1)-stack lexicographical line sort transform (`capStreamXform`). -/
 def sortStep (st : SortState) (ev : StreamActorEvent) : StreamActorStep SortState :=
   runStreamSort st ev
+
+/-- `ix-bytes`: O(1)-state 0-indexed byte-range extractor (`capStreamXformPair`). -/
+def bytesStep (st : BytesState) (ev : StreamActorEvent) : StreamActorStep BytesState :=
+  runStreamBytesPair st ev
 
 end IxUtilMod

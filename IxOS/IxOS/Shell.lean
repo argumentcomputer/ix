@@ -1137,6 +1137,7 @@ ix-rg|ix coreutils fs actor rg grep search recursive files dyn|100% Ix actor: bo
 ix-dellines|ix coreutils stream pipe xform dellines edit delete range pair|100% Ix filter: deletes 1-indexed inclusive line range <start> <end>|ix_dellines.ixsip
 ix-tr|ix coreutils stream pipe xform tr translate replace chars pair|100% Ix transform: single-pass byte transliteration <from> <to>|ix_tr.ixsip
 ix-sort|ix coreutils stream pipe xform sort order lines merge|100% Ix transform: bounded O(1)-stack lexicographical line sort|ix_sort.ixsip
+ix-bytes|ix coreutils stream pipe xform bytes slice offset range pair|100% Ix filter: extracts 0-indexed byte range <offset> <len>|ix_bytes.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1181,6 +1182,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXformPair, ixDellinesAddr),
     (capStreamXformPair, ixTrAddr),
     (capStreamXform, ixSortAddr),
+    (capStreamXformPair, ixBytesAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
