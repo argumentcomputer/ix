@@ -27,6 +27,7 @@ import IxOS.Util.Hexdump
 import IxOS.Util.Mkdirp
 import IxOS.Util.Du
 import IxOS.Util.Count
+import IxOS.Util.Rmr
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM

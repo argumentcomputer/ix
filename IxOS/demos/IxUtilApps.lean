@@ -20,6 +20,7 @@ import IxOS.Util.Hexdump
 import IxOS.Util.Mkdirp
 import IxOS.Util.Du
 import IxOS.Util.Count
+import IxOS.Util.Rmr
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -57,6 +58,7 @@ open IxOS.Util.Hexdump
 open IxOS.Util.Mkdirp
 open IxOS.Util.Du
 open IxOS.Util.Count
+open IxOS.Util.Rmr
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -145,5 +147,9 @@ def duStep (st : DuState) (ev : ConsoleFsEvent) : ConsoleFsStep DuState :=
 /-- `ix-count`: zero-FS streaming lines/words/bytes stdout sink (`capStreamWc`). -/
 def countStep (st : CountState) (ev : StreamActorEvent) : ConsoleStreamStep CountState :=
   runStreamCount st ev
+
+/-- `ix-rmr`: capability-scoped bounded post-order recursive delete actor (`capFsActorDyn`). -/
+def rmrStep (st : RmrState) (ev : ConsoleFsEvent) : ConsoleFsStep RmrState :=
+  runFsRmrDyn st ev
 
 end IxUtilMod
