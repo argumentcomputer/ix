@@ -1101,6 +1101,7 @@ ix-head|ix stream pipe xform head lines slice dyn|100% Ix filter: emits first <N
 ix-tail|ix stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
 ix-grepn|ix stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
 ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
+ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1121,6 +1122,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXformDyn, ixTailAddr),
     (capStreamXformDyn, ixGrepnAddr),
     (capStreamXformDyn, ixGrepvAddr),
+    (capStreamXform, ixLowerAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
