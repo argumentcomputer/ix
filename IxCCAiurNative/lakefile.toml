@@ -15,6 +15,10 @@ path = "../IxCC"
 name = "aiur"
 path = "../Aiur"
 
+[[require]]
+name = "cryptix"
+path = "../../Cryptix"
+
 [[lean_lib]]
 name = "IxCCAiurNative"
 roots = ["IxCCAiurNative"]
@@ -28,4 +32,9 @@ leanOptions = { warningAsError = true }
 [[lean_exe]]
 name = "populate-exec-tests"
 root = "Tests.PopulateExecTests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zero-rust-e2e-tests"
+root = "Tests.ZeroRustE2ETests"
 leanOptions = { warningAsError = true }

@@ -9,6 +9,7 @@ import IxCCAiurNative.PopulateMir
 import IxCCAiurNative.BatchInvLir
 import IxCCAiurNative.LowerPopulate
 import IxCCAiurNative.TraceParity
+import IxCCAiurNative.ProverBridge
 
 /-!
 # `IxCCAiurNative`: Standalone Native `IxCC`-Compiled `Aiur` Execution & Stage-1 Trace Population
