@@ -63,11 +63,9 @@ mutual
       {ctor : String} {args : List (Value F)} {start index : Nat} {words : List F}
       (encoded : encodeConstructor constructors ctor args start = some (index, words)) :
       words.length ≤ payloadWidth constructors := by
-    cases constructors with
-    | nil => simp [encodeList, encodeConstructor] at encoded
-    | cons entry constructors =>
-        rcases hentry : entry with ⟨name, layout⟩
-        rw [hentry] at encoded
+    match constructors with
+    | [] => simp [encodeList, encodeConstructor] at encoded
+    | (name, layout) :: constructors =>
         simp only [encodeConstructor] at encoded
         split at encoded
         · obtain ⟨payload, run, finished⟩ := Option.bind_eq_some_iff.mp encoded
@@ -75,12 +73,9 @@ mutual
           rcases finished with ⟨rfl, rfl⟩
           rw [encode_length run, payloadWidth_cons]
           exact Nat.le_max_left _ _
-        · exact (encodeConstructor_length encoded).trans (Nat.le_max_right _ _)
+        · exact Nat.le_trans (encodeConstructor_length encoded) (Nat.le_max_right _ _)
   termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [Layout.enum.sizeOf_spec, Layout.tuple.sizeOf_spec,
-      List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  decreasing_by all_goals (simp_wf; omega)
 end
 
 mutual

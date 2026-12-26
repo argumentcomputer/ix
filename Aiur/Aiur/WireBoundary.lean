@@ -1,4 +1,5 @@
 import Aiur.WireCanonical
+import Aiur.WireRoundtrip
 import Aiur.ValueFormed
 
 namespace Aiur

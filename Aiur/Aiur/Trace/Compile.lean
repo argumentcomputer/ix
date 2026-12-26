@@ -1,4 +1,5 @@
 import Aiur.Optimized.Program
+import Aiur.Optimized.CompileFast
 import Aiur.Execution.Encode
 
 /-! Untrusted, executable witness advice. This module does not change the

@@ -122,11 +122,9 @@ mutual
       (encoded : encodeConstructor constructors ctor args start = some (index, payload))
       (padding : Nat) :
       decodeConstructor constructors (index : F) (payload ++ List.replicate padding 0) start = some (ctor, args) := by
-    cases constructors with
-    | nil => simp [encodeConstructor] at encoded
-    | cons pair rest =>
-        rcases hpair : pair with ⟨name, layout⟩
-        rw [hpair] at encoded safe tags
+    match constructors with
+    | [] => simp [encodeConstructor] at encoded
+    | (name, layout) :: rest =>
         simp only [encodeConstructor] at encoded
         split at encoded
         · rename_i same
@@ -147,9 +145,7 @@ mutual
           simp only [decodeConstructor, different, ↓reduceIte]
           exact decodeConstructor_encode tags.tail (fun p h => safe p (by simp [h])) encoded padding
   termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  decreasing_by all_goals (simp_wf; omega)
 end
 
 end Layout

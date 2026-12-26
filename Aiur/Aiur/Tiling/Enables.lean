@@ -1,5 +1,5 @@
 import Aiur.Tiling.Refinement
-import Aiur.Optimized.Grouping.Memo
+import Aiur.Optimized.Activation
 import Std.Data.HashSet.Lemmas
 import Std.Data.HashMap.Lemmas
 

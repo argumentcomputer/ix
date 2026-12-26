@@ -1,5 +1,6 @@
 import Aiur.Optimized.ValidationWitness
-import Aiur.Circuit.ExpressionWitness
+import Aiur.Circuit.EncodingWitness
+import Aiur.WireMemory
 
 namespace Aiur.Optimized.Compiler
 

@@ -171,12 +171,12 @@ private def obsRun (src : Aiur.Generic.Source F) (select : String → Bool) :
   return run
 
 /-- Declare what the path lemmas of a program share: its world `W` and the instance names
-they normalize (`Obs.Run.sharedText`), before any `deriveObs`: all of it, or one part of it,
+they normalize (`Obs.sharedText`), before any `deriveObs`: all of it, or one part of it,
 each part in a module of its own, the others importing the first. -/
 def deriveObsShared (src : Aiur.Generic.Source F) (part : Option (Nat × Nat) := none) :
     CommandElabM Unit := do
   checkPart part
-  elabText "path lemmas (shared names)" ((← obsRun src fun _ => true).sharedText F part)
+  elabText "path lemmas (shared names)" (Obs.sharedText src part)
 
 /-- Declare the path inductive `«f».Path` and the inversion theorem `«f».obs` of each selected
 function (`Derive.Obs`): of all of them, or of one part of them (`Obs.Run.part`), each part

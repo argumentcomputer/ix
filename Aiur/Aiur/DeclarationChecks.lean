@@ -1,5 +1,6 @@
 import Aiur.DeclarationFacts
 import Aiur.WireCanonical
+import Aiur.WireRoundtrip
 import Mathlib.Data.List.Nodup
 
 namespace Aiur

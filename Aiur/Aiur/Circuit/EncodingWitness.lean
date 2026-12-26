@@ -1,5 +1,7 @@
-import Aiur.Circuit.InactiveWitness
-import Aiur.Circuit.ExpressionCorrectness
+import Aiur.Circuit.ValueWitness
+import Aiur.WireRelation
+import Aiur.PatternTyping
+import Aiur.Semantics.WithCalls
 
 namespace Aiur
 
@@ -101,6 +103,18 @@ theorem constrainValue_decoded_complete [Field F] [DecidableEq F] {decls : Decla
     Extension rom calls before after assignment assignment :=
   constrainValue_complete compiled layout valid enableBound leftBound rightBound
     (Or.inr (WireValue.decode_injective checked leftDecode rightDecode))
+
+/-- Correct source calls supply the corresponding canonical circuit premises. -/
+def CallsComplete [Field F] [DecidableEq F] (decls : Declarations)
+    (sourceCalls : Aiur.CallRelation F) (calls : Circuit.CallRelation F) : Prop :=
+  ∀ name values value, sourceCalls name values value → ∀ args result,
+    DecodesValues decls args values → result.decode decls = some value → calls name args result
+
+theorem decoded_environment_types [Field F] [DecidableEq F] {decls : Declarations}
+    {locals : Locals F} {assignment : Var → F} {environment : Environment F}
+    (decoded : DecodesEnvironment decls (localsEnvironment locals assignment) environment) :
+    environmentTypes environment = locals.map (fun binding => (binding.1, binding.2.type)) := by
+  simpa [localsEnvironment, List.map_map, Function.comp_def] using decoded.types
 
 end Circuit.Compiler
 end Aiur
