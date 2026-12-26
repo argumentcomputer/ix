@@ -50,6 +50,9 @@ abbrev ArenaId := Nat
 /-- Unique identifier of a content-addressed typed IPC channel (`Chan a_T`). -/
 abbrev ChanId := Nat
 
+/-- Unique identifier of a NIC / network driver DMA ring. -/
+abbrev NetRingId := Nat
+
 /-- Worker core / OS thread index in the M:N cooperative scheduler. -/
 abbrev CoreId := Nat
 

@@ -10,14 +10,16 @@ Software-Isolated Processes (SIPs), solving cross-class and cross-SIP fragmentat
 1. **Single OS Slab Pool (`MemPool.slabs`)**:
    - Every slab has a fixed, pairwise-disjoint address interval `[base, base + byteSize)`
      with zero `2^64` wraparound.
-   - A slab is in one of four mutually exclusive ownership states (`SlabOwner`):
+   - A slab is in one of five mutually exclusive ownership states (`SlabOwner`):
      - `.free`: available in the global OS pool for *any* SIP and *any* valid size class `1..71`;
      - `.sipPrivate owner cls`: exclusively writable by `owner` for size class `cls`
        (Perceus RC + FBIP runs lock-free inside `owner`'s `ctx`; when `usedCells = 0`,
        `releasePrivateSlab` returns the slab immediately to `.free`);
      - `.inTransit cid`: uniquely owned (`!`) exchange slab currently queued inside channel `cid`
        (non-writable by both sender and receiver until received);
-     - `.frozenArena aid`: immutable read-only (`rc < 0`, `PF_R`) backing slab of arena `aid`.
+     - `.frozenArena aid`: immutable read-only (`rc < 0`, `PF_R`) backing slab of arena `aid`;
+     - `.netDma owner cls ring`: exclusively pinned for zero-race NIC TX/RX DMA under `ring`
+       (non-writable by every CPU SIP while pinned).
 2. **Frozen Immutable Arenas (`FrozenArena`)**:
    - Reference-counted by `ArenaRef` (`.sip sipId` handles held by live SIPs and
      `.inChannel cid` handles held by unread IPC messages in channel queues).
@@ -45,6 +47,9 @@ inductive SlabOwner where
   | inTransit (chan : ChanId)
   /-- Immutable read-only backing slab (`rc < 0`, `PF_R`) of frozen arena `arena`. -/
   | frozenArena (arena : ArenaId)
+  /-- Slab pinned for exclusive zero-race NIC TX/RX DMA under `ring`, originally owned by
+  `owner` under size class `cls` (non-writable by every CPU SIP while DMA is active). -/
+  | netDma (owner : SipId) (cls : Nat) (ring : NetRingId)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- A physical memory slab managed by the IxOS runtime. -/
@@ -316,6 +321,55 @@ def reclaimSip (pool : MemPool) (sip : SipId) : MemPool :=
     | _ => s
   { pool with slabs := finalSlabs, arenas := liveArenas }
 
+/-- Pin a private slab owned by `sip` for exclusive zero-race NIC TX/RX DMA under `ring`.
+Immediately revokes CPU write permission (`Slab.writableBy` becomes `false`) while preserving
+`owner`, `cls`, and `usedCells` so `unpinSlabFromNet` can restore exclusive ownership. -/
+def pinSlabForNet (pool : MemPool) (sip : SipId) (sid : SlabId) (ring : NetRingId) :
+    Option MemPool :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .sipPrivate owner cls =>
+      if owner == sip then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          { s with owner := .netDma owner cls ring }
+        some { pool with slabs := slabs' }
+      else none
+    | _ => none
+  | none => none
+
+/-- Unpin a `.netDma` slab from NIC ring `ring`: if `ownerLive = true`, restores exclusive
+`.sipPrivate owner cls` ownership (preserving `usedCells`); otherwise reclaims the slab to
+`.free` (`usedCells := 0`). Fails closed (`none`) on unknown slab, non-DMA state, or ring
+mismatch. -/
+def unpinSlabFromNet (pool : MemPool) (sid : SlabId) (ring : NetRingId) (ownerLive : Bool) :
+    Option (SipId × MemPool) :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .netDma owner cls ring' =>
+      if ring' == ring then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          if ownerLive then { s with owner := .sipPrivate owner cls }
+          else { s with owner := .free, usedCells := 0 }
+        some (owner, { pool with slabs := slabs' })
+      else none
+    | _ => none
+  | none => none
+
+/-- Reclaim all `.netDma` slabs when the network driver SIP exits or is killed:
+slabs whose original `owner` is still live (`isLive owner = true`) are restored to
+`.sipPrivate owner cls` (preserving `usedCells`); slabs whose original owner is dead are
+returned to `.free` (`usedCells := 0`). All other slabs are left unchanged. -/
+def reclaimNetDma (pool : MemPool) (isLive : SipId → Bool) : MemPool :=
+  let slabs' := pool.slabs.map fun s =>
+    match s.owner with
+    | .netDma owner cls _ =>
+      if isLive owner then { s with owner := .sipPrivate owner cls }
+      else { s with owner := .free, usedCells := 0 }
+    | _ => s
+  { pool with slabs := slabs' }
+
 /-! ## Structural & Isolation Invariants -/
 
 /-- Slab table geometry invariant: unique IDs, valid non-wrapping address ranges, and
@@ -328,7 +382,7 @@ structure SlabsGeometryOk (slabs : List Slab) : Prop where
 
 /-- Well-formedness of the unified OS memory pool:
 1. All physical slabs have unique IDs and pairwise disjoint non-wrapping address intervals;
-2. Every private slab carries a valid size class `1..71`;
+2. Every private or `.netDma`-pinned slab carries a valid size class `1..71`;
 3. Live frozen arenas have unique IDs `< nextArenaId` and non-empty `refs`;
 4. Exact bidirectional slab↔arena consistency: a slab is `.frozenArena aid` iff `aid` is a
    live arena listing that slab's ID (guaranteeing no frozen slab is writable and no two
@@ -336,6 +390,8 @@ structure SlabsGeometryOk (slabs : List Slab) : Prop where
 structure WellFormed (pool : MemPool) : Prop where
   geom : SlabsGeometryOk pool.slabs
   validPrivateCls : ∀ s ∈ pool.slabs, ∀ o cls, s.owner = .sipPrivate o cls →
+    isValidSizeClass cls = true
+  validNetDmaCls : ∀ s ∈ pool.slabs, ∀ o cls r, s.owner = .netDma o cls r →
     isValidSizeClass cls = true
   arenaIdsNodup : (pool.arenas.map (·.id)).Nodup
   arenaIdsLt : ∀ a ∈ pool.arenas, a.id < pool.nextArenaId
@@ -356,7 +412,7 @@ theorem Slab.exclusive_write {s : Slab} {sip₁ sip₂ : SipId}
     rw [h] at h₁ h₂
     simp only [beq_iff_eq] at h₁ h₂
     exact h₁.symm.trans h₂
-  | free | inTransit _ | frozenArena _ =>
+  | free | inTransit _ | frozenArena _ | netDma _ _ _ =>
     rw [h] at h₁; cases h₁
 
 /-- A frozen arena slab is strictly read-only: non-writable by every SIP. -/
@@ -368,6 +424,12 @@ theorem Slab.frozen_not_writable {s : Slab} {aid : ArenaId}
 /-- An in-transit exchange slab is non-writable by every SIP until received. -/
 theorem Slab.inTransit_not_writable {s : Slab} {cid : ChanId}
     (h : s.owner = .inTransit cid) (sip : SipId) :
+    s.writableBy sip = false := by
+  simp [Slab.writableBy, h]
+
+/-- A slab pinned for NIC TX/RX DMA is non-writable by every CPU SIP until unpinned. -/
+theorem Slab.netDma_not_writable {s : Slab} {owner : SipId} {cls : Nat} {ring : NetRingId}
+    (h : s.owner = .netDma owner cls ring) (sip : SipId) :
     s.writableBy sip = false := by
   simp [Slab.writableBy, h]
 

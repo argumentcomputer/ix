@@ -118,6 +118,11 @@ int socket(int domain, int type, int protocol) {
         ixos_sys3(SYS_socket, (long)domain, (long)type, (long)protocol));
 }
 
+int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys3(SYS_connect, (long)sockfd, (long)(uintptr_t)addr, (long)addrlen));
+}
+
 int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
     return (int)ixos_set_errno_ret(
         ixos_sys3(SYS_bind, (long)sockfd, (long)(uintptr_t)addr, (long)addrlen));
@@ -130,6 +135,52 @@ int listen(int sockfd, int backlog) {
 int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
     return (int)ixos_set_errno_ret(
         ixos_sys3(SYS_accept, (long)sockfd, (long)(uintptr_t)addr, (long)(uintptr_t)addrlen));
+}
+
+int accept4(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int flags) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys4(SYS_accept4, (long)sockfd, (long)(uintptr_t)addr,
+                  (long)(uintptr_t)addrlen, (long)flags));
+}
+
+ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
+               const struct sockaddr *dest_addr, socklen_t addrlen) {
+    return (ssize_t)ixos_set_errno_ret(
+        ixos_sys6(SYS_sendto, (long)sockfd, (long)(uintptr_t)buf, (long)len,
+                  (long)flags, (long)(uintptr_t)dest_addr, (long)addrlen));
+}
+
+ssize_t recvfrom(int sockfd, void *buf, size_t len, int flags,
+                 struct sockaddr *src_addr, socklen_t *addrlen) {
+    return (ssize_t)ixos_set_errno_ret(
+        ixos_sys6(SYS_recvfrom, (long)sockfd, (long)(uintptr_t)buf, (long)len,
+                  (long)flags, (long)(uintptr_t)src_addr, (long)(uintptr_t)addrlen));
+}
+
+int getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys3(SYS_getsockname, (long)sockfd, (long)(uintptr_t)addr,
+                  (long)(uintptr_t)addrlen));
+}
+
+int getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys3(SYS_getpeername, (long)sockfd, (long)(uintptr_t)addr,
+                  (long)(uintptr_t)addrlen));
+}
+
+int setsockopt(int sockfd, int level, int optname,
+               const void *optval, socklen_t optlen) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys5(SYS_setsockopt, (long)sockfd, (long)level, (long)optname,
+                  (long)(uintptr_t)optval, (long)optlen));
+}
+
+int getsockopt(int sockfd, int level, int optname,
+               void *optval, socklen_t *optlen) {
+    return (int)ixos_set_errno_ret(
+        ixos_sys5(SYS_getsockopt, (long)sockfd, (long)level, (long)optname,
+                  (long)(uintptr_t)optval, (long)(uintptr_t)optlen));
 }
 
 int shutdown(int sockfd, int how) {
@@ -629,9 +680,23 @@ char *strerror(int errnum) {
         case ENAMETOOLONG: msg = "File name too long"; break;
         case ENOSYS:       msg = "Function not implemented"; break;
         case ENOTEMPTY:    msg = "Directory not empty"; break;
-        case ELOOP:        msg = "Too many levels of symbolic links"; break;
-        case ECONNRESET:   msg = "Connection reset by peer"; break;
-        default:           msg = "unknown error"; break;
+        case ELOOP:         msg = "Too many levels of symbolic links"; break;
+        case EMSGSIZE:      msg = "Message too long"; break;
+        case EPROTOTYPE:    msg = "Protocol wrong type for socket"; break;
+        case ENOPROTOOPT:   msg = "Protocol not available"; break;
+        case EAFNOSUPPORT:  msg = "Address family not supported by protocol"; break;
+        case EADDRINUSE:    msg = "Address already in use"; break;
+        case EADDRNOTAVAIL: msg = "Cannot assign requested address"; break;
+        case ENETUNREACH:   msg = "Network is unreachable"; break;
+        case ECONNABORTED:  msg = "Software caused connection abort"; break;
+        case ECONNRESET:    msg = "Connection reset by peer"; break;
+        case ENOBUFS:       msg = "No buffer space available"; break;
+        case EISCONN:       msg = "Transport endpoint is already connected"; break;
+        case ENOTCONN:      msg = "Transport endpoint is not connected"; break;
+        case ETIMEDOUT:     msg = "Connection timed out"; break;
+        case ECONNREFUSED:  msg = "Connection refused"; break;
+        case EINPROGRESS:   msg = "Operation now in progress"; break;
+        default:            msg = "unknown error"; break;
     }
     return (char *)(uintptr_t)msg;
 }

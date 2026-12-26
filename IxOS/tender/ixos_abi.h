@@ -78,6 +78,21 @@ struct ixos_fs_io_req {
 #define IXOS_IO_DROP_CAPS     30ULL /* arg0 = dropMask -> returns remaining capMask (>=0) or <0 */
 #define IXOS_IO_MONITOR_STATS 31ULL /* returns packed (free<<32)|(live<<16)|mods (>=0) or -EPERM */
 
+/* Stage 1 Linux host-network I/O ops (callable ONLY by the unique Monitor `netHolder` SIP!). */
+#define IXOS_IO_NET_INFO         50ULL /* buf = struct ixos_net_host_info *, len = sizeof(...) */
+#define IXOS_IO_NET_TCP_LISTEN   51ULL /* fd = (uintptr_t)const struct ixos_net_addr_req *, buf = struct ixos_net_bind_out *, len = sizeof(...) */
+#define IXOS_IO_NET_TCP_ACCEPT   52ULL /* fd = sock_handle, buf = struct ixos_net_accept_out *, len = sizeof(...) */
+#define IXOS_IO_NET_TCP_CONNECT  53ULL /* fd = (uintptr_t)const struct ixos_net_addr_req *, buf = struct ixos_net_bind_out *, len = sizeof(...) */
+#define IXOS_IO_NET_SEND         54ULL /* fd = sock_handle, buf = const void *data, len = len */
+#define IXOS_IO_NET_RECV         55ULL /* fd = sock_handle, buf = void *dst, len = max_len */
+#define IXOS_IO_NET_UDP_BIND     56ULL /* fd = (uintptr_t)const struct ixos_net_addr_req *, buf = struct ixos_net_bind_out *, len = sizeof(...) */
+#define IXOS_IO_NET_UDP_SENDTO   57ULL /* fd = (uintptr_t)const struct ixos_net_dgram_req *, buf = const void *data, len = len */
+#define IXOS_IO_NET_UDP_RECVFROM 58ULL /* fd = (uintptr_t)struct ixos_net_dgram_req * (in: sock_handle; out: ip4, port), buf = void *dst, len = max_len */
+#define IXOS_IO_NET_POLL         59ULL /* fd = timeout_ms (clamped <= 25), buf = struct ixos_net_poll_entry *, len = count */
+#define IXOS_IO_NET_CLOSE        60ULL /* fd = sock_handle */
+#define IXOS_IO_NET_PIN_SLAB     61ULL /* Monitor-routed: fd = ring_id, buf = slab_base -> 0 or <0 */
+#define IXOS_IO_NET_UNPIN_SLAB   62ULL /* Monitor-routed: fd = ring_id, buf = slab_base -> 0 or <0 */
+
 #define IXOS_SPAWN_ARG_WORD      0ULL
 #define IXOS_SPAWN_ARG_FROZEN    1ULL
 #define IXOS_SPAWN_ARG_OWNED     2ULL

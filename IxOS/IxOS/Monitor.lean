@@ -45,6 +45,9 @@ structure MonitorState where
   /-- Unique Stage 1 host-mount filesystem driver SIP holding Linux `--mount` `IoCap`.
   All other SIPs are unconditionally refused host-FS `ixos_io` operations (`-EPERM`). -/
   fsMountHolder : Option SipId := none
+  /-- Unique Stage 1 host-network / Stage 3 NIC driver SIP holding the network `IoCap`.
+  All other SIPs are unconditionally refused network DMA pinning/unpinning operations. -/
+  netHolder     : Option SipId := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
@@ -124,6 +127,15 @@ inductive MonitorReq where
   | dropCaps (sip : SipId) (dropList : List SipCap)
   /-- Capability-checked read-only Monitor introspection (`SipCap.monitorView`). -/
   | queryMonitorStats (caller : SipId)
+  /-- Bootstrap-only grant of the unique Stage 1 host-network / Stage 3 NIC driver `IoCap`
+  (`netHolder`) to a live network driver SIP. Fails closed if already held or not live. -/
+  | grantNetDriver (sip : SipId)
+  /-- Pin a private slab owned by the network driver `caller` for exclusive zero-race NIC
+  TX/RX DMA under `ring`, revoking CPU write permission while DMA is active. -/
+  | pinSlabForNet (caller : SipId) (sid : SlabId) (ring : NetRingId)
+  /-- Unpin a `.netDma` slab from NIC ring `ring`, restoring `.sipPrivate` ownership if the
+  original owner is live or reclaiming to `.free` otherwise. -/
+  | unpinSlabFromNet (caller : SipId) (sid : SlabId) (ring : NetRingId)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
@@ -339,8 +351,8 @@ def allRecvOwned (ipc : ChannelTable) (receiver : SipId) (cids : List ChanId) : 
 
 /-- Cleanly exit `sip`, half-closing sender-only non-empty channels so still-live receivers
 can drain already-enqueued replies (e.g. `.pure` typed return values), closing receiver and
-empty channels, revoking any held `fsMountHolder` `IoCap`, and reclaiming all of `sip`'s
-private slabs and `.sip` arena refs. -/
+empty channels, revoking any held `fsMountHolder` or `netHolder` `IoCap` (reclaiming all
+`.netDma` slabs when the network driver exits), and reclaiming all private slabs and refs. -/
 def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip (.exited code) with
@@ -351,12 +363,21 @@ def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
     let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
-    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
+    let mem3 :=
+      if st.netHolder == some sip then
+        mem2.reclaimNetDma (fun o =>
+          match sched2.findSip? o with
+          | some r => !r.state.isTerminal
+          | none => false)
+      else mem2
+    let net' := if st.netHolder == some sip then none else st.netHolder
+    ({ st with sched := sched2, mem := mem3, ipc := ipc',
+               fsMountHolder := fs', netHolder := net' }, .ok)
 
 /-- Terminate `sip` into `finalState`, closing all its channels, revoking any held
-`fsMountHolder` `IoCap`, reclaiming every in-flight exchange slab and `.inChannel` arena
-ref on those channels, waking any peer SIPs blocked on those channels, and reclaiming all
-private slabs and `.sip` arena refs. -/
+`fsMountHolder` or `netHolder` `IoCap` (reclaiming all `.netDma` slabs when the network
+driver is killed), reclaiming every in-flight exchange slab and `.inChannel` arena ref on
+those channels, waking any blocked peers, and reclaiming all private slabs and arena refs. -/
 def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip finalState with
@@ -367,7 +388,16 @@ def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
     let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
-    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
+    let mem3 :=
+      if st.netHolder == some sip then
+        mem2.reclaimNetDma (fun o =>
+          match sched2.findSip? o with
+          | some r => !r.state.isTerminal
+          | none => false)
+      else mem2
+    let net' := if st.netHolder == some sip then none else st.netHolder
+    ({ st with sched := sched2, mem := mem3, ipc := ipc',
+               fsMountHolder := fs', netHolder := net' }, .ok)
 
 /-- Core Ring-0 code admission logic shared by `admitCode` and `admitCodeBy`. -/
 def admitCodeCore (st : MonitorState) (mod : CodeModule) : MonitorState × MonitorResp :=
@@ -702,6 +732,36 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
     else
       (st, .monitorStats st.computeStats)
 
+  | .grantNetDriver sip =>
+    if st.netHolder.isSome || !st.isLiveSip sip then
+      (st, .rejected "net driver capability already held or sip not live")
+    else
+      ({ st with netHolder := some sip }, .ok)
+
+  | .pinSlabForNet caller sid ring =>
+    if st.netHolder != some caller || !st.isLiveSip caller then
+      (st, .rejected "missing net driver capability")
+    else
+      match st.mem.pinSlabForNet caller sid ring with
+      | none => (st, .rejected "slab not owned by net driver")
+      | some mem' => ({ st with mem := mem' }, .ok)
+
+  | .unpinSlabFromNet caller sid ring =>
+    if st.netHolder != some caller || !st.isLiveSip caller then
+      (st, .rejected "missing net driver capability")
+    else
+      match st.mem.findSlab? sid with
+      | some s =>
+        match s.owner with
+        | .netDma owner _ ring' =>
+          if ring' != ring then (st, .rejected "net dma ring mismatch")
+          else
+            match st.mem.unpinSlabFromNet sid ring (st.isLiveSip owner) with
+            | none => (st, .rejected "slab not pinned for net dma")
+            | some (_, mem') => ({ st with mem := mem' }, .ok)
+        | _ => (st, .rejected "slab not pinned for net dma")
+      | none => (st, .rejected "slab not pinned for net dma")
+
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp
   | [] => (st, [])
@@ -744,7 +804,9 @@ def queuedOwnedCount (ch : Channel) (sid : SlabId) : Nat :=
      whose `typeAddr = ch.typeAddr` and whose `.inChannel ch.id` ref count matches
      `queuedFrozenCount ch aid`;
    - Conversely, every `.inChannel cid` reference on any arena is backed by a queued
-     `.frozen` message on an open channel `cid`. -/
+     `.frozen` message on an open channel `cid`.
+6. **Network DMA driver coherence:** no slab is in `.netDma` state when `netHolder = none`
+   (revoking or terminating the unique network driver immediately reclaims all DMA pins). -/
 structure WellFormed (st : MonitorState) : Prop where
   codeIdsNodup : (st.codeModules.map (·.id)).Nodup
   codeHashesNodup : (st.codeModules.map (·.elfHash)).Nodup
@@ -765,6 +827,7 @@ structure WellFormed (st : MonitorState) : Prop where
     countOf (.inChannel ch.id) a.refs = queuedFrozenCount ch a.id
   arenaChanRefExists : ∀ a ∈ st.mem.arenas, ∀ cid,
     .inChannel cid ∈ a.refs → ∃ ch ∈ st.ipc.channels, ch.id = cid
+  netDmaRequiresHolder : st.netHolder = none → ∀ s ∈ st.mem.slabs, ∀ o c r, s.owner ≠ .netDma o c r
 
 end MonitorState
 

@@ -48,10 +48,17 @@ typedef int32_t  pid_t;
 #define SYS_pread64           17
 #define SYS_pwrite64          18
 #define SYS_socket            41
+#define SYS_connect           42
 #define SYS_accept            43
+#define SYS_sendto            44
+#define SYS_recvfrom          45
 #define SYS_shutdown          48
 #define SYS_bind              49
 #define SYS_listen            50
+#define SYS_getsockname       51
+#define SYS_getpeername       52
+#define SYS_setsockopt        54
+#define SYS_getsockopt        55
 #define SYS_clone             56
 #define SYS_exit              60
 #define SYS_unlink            87
@@ -68,6 +75,7 @@ typedef int32_t  pid_t;
 #define SYS_newfstatat        262
 #define SYS_unlinkat          263
 #define SYS_renameat          264
+#define SYS_accept4           288
 #define SYS_openat2           437
 
 /* ===================== Raw x86-64 Syscall Helpers ===================== */
@@ -206,8 +214,22 @@ static inline long ixos_set_errno_ret(long r) {
 #define ENAMETOOLONG 36
 #define ENOSYS       38
 #define ENOTEMPTY    39
-#define ELOOP        40
-#define ECONNRESET   104
+#define ELOOP         40
+#define EMSGSIZE      90
+#define EPROTOTYPE    91
+#define ENOPROTOOPT   92
+#define EAFNOSUPPORT  97
+#define EADDRINUSE    98
+#define EADDRNOTAVAIL 99
+#define ENETUNREACH   101
+#define ECONNABORTED  103
+#define ECONNRESET    104
+#define ENOBUFS       105
+#define EISCONN       106
+#define ENOTCONN      107
+#define ETIMEDOUT     110
+#define ECONNREFUSED  111
+#define EINPROGRESS   115
 
 /* fcntl / open / openat2 */
 #define O_RDONLY    0x0
@@ -259,16 +281,34 @@ static inline long ixos_set_errno_ret(long r) {
 #define DT_LNK     10
 
 /* socket */
-#define AF_UNIX     1
-#define SOCK_STREAM 1
-#define SHUT_RD     0
-#define SHUT_WR     1
-#define SHUT_RDWR   2
+#define AF_UNIX         1
+#define AF_INET         2
+#define AF_INET6        10
+#define SOCK_STREAM     1
+#define SOCK_DGRAM      2
+#define SOCK_NONBLOCK   0x800
+#define SOCK_CLOEXEC    0x80000
+#define IPPROTO_TCP     6
+#define IPPROTO_UDP     17
+#define SOL_SOCKET      1
+#define SO_REUSEADDR    2
+#define SO_ERROR        4
+#define TCP_NODELAY     1
+#define MSG_DONTWAIT    0x40
+#define MSG_NOSIGNAL    0x4000
+#define SHUT_RD         0
+#define SHUT_WR         1
+#define SHUT_RDWR       2
+#define INADDR_ANY      0u
+#define INADDR_LOOPBACK 0x7f000001u
 
 /* poll / clock / signal / sysconf */
 #define POLLIN          0x0001
+#define POLLOUT         0x0004
 #define POLLERR         0x0008
 #define POLLHUP         0x0010
+#define POLLNVAL        0x0020
+#define POLLRDHUP       0x2000
 #define CLOCK_MONOTONIC 1
 
 #define SIGPIPE 13
@@ -351,6 +391,27 @@ struct sockaddr_un {
 };
 
 _Static_assert(sizeof(struct sockaddr_un) == 110, "struct sockaddr_un must be 110 bytes");
+
+typedef uint32_t in_addr_t;
+typedef uint16_t in_port_t;
+
+struct in_addr {
+    in_addr_t s_addr;
+};
+
+struct sockaddr_in {
+    sa_family_t    sin_family;
+    in_port_t      sin_port;
+    struct in_addr sin_addr;
+    uint8_t        sin_zero[8];
+};
+
+_Static_assert(sizeof(struct sockaddr_in) == 16, "struct sockaddr_in must be 16 bytes");
+
+static inline uint16_t htons(uint16_t x) { return __builtin_bswap16(x); }
+static inline uint16_t ntohs(uint16_t x) { return __builtin_bswap16(x); }
+static inline uint32_t htonl(uint32_t x) { return __builtin_bswap32(x); }
+static inline uint32_t ntohl(uint32_t x) { return __builtin_bswap32(x); }
 
 struct dirent {
     ino_t          d_ino;
@@ -445,9 +506,21 @@ int     munmap(void *addr, size_t length);
 int     mprotect(void *addr, size_t len, int prot);
 int     poll(struct pollfd *fds, nfds_t nfds, int timeout);
 int     socket(int domain, int type, int protocol);
+int     connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 int     bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 int     listen(int sockfd, int backlog);
 int     accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
+int     accept4(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int flags);
+ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
+               const struct sockaddr *dest_addr, socklen_t addrlen);
+ssize_t recvfrom(int sockfd, void *buf, size_t len, int flags,
+                 struct sockaddr *src_addr, socklen_t *addrlen);
+int     getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
+int     getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
+int     setsockopt(int sockfd, int level, int optname,
+                   const void *optval, socklen_t optlen);
+int     getsockopt(int sockfd, int level, int optname,
+                   void *optval, socklen_t *optlen);
 int     shutdown(int sockfd, int how);
 int     clock_gettime(clockid_t clk_id, struct timespec *tp);
 sighandler_t signal(int signum, sighandler_t handler);

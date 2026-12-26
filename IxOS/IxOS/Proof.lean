@@ -32,7 +32,14 @@ zero `native_decide`, zero custom axioms):
 8. **Fail-Closed Ring-0 Admission (`unadmitted_code_refused`)**:
    Any `CodeModule` with `ring0Admitted = false` is unconditionally rejected with zero
    state change.
-9. **Non-Vacuity Witness (`init_mkUniform_wellFormed`)**:
+9. **Unique Network Driver & Zero-Race NIC DMA Slab Pinning (`grantNetDriver_unique`,
+   `netDriver_revoked_on_exit`, `netDriver_revoked_on_kill`, `pinSlabForNet_non_holder_refused`,
+   `unpinSlabFromNet_non_holder_refused`, `pinSlabForNet_revokes_cpu_write`,
+   `unpinSlabFromNet_restores_owner`)**:
+   Enforces uniqueness and automatic exit/kill revocation of `netHolder`, refuses all DMA
+   pin/unpin operations by non-holders, revokes all CPU write access while a slab is pinned
+   for NIC DMA, and restores exclusive owner access on unpin.
+10. **Non-Vacuity Witness (`init_mkUniform_wellFormed`)**:
    Constructs a concrete well-formed initial `MonitorState` over a uniform slab pool.
 -/
 
@@ -400,6 +407,13 @@ theorem allocPrivateSlab_wellFormed {pool pool' : MemPool} {sip : SipId} {cls : 
             cases ho; exact hclsT
           · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
             exact hwf.validPrivateCls s hs o c ho
+        validNetDmaCls := by
+          intro s' hs' o c r ho
+          obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+          by_cases heq : s.id = fs.id
+          · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+          · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+            exact hwf.validNetDmaCls s hs o c r ho
         arenaIdsNodup := hwf.arenaIdsNodup
         arenaIdsLt := hwf.arenaIdsLt
         arenasLive := hwf.arenasLive
@@ -449,6 +463,14 @@ theorem setSlabUsedCells_wellFormed {pool pool' : MemPool} {sip : SipId} {sid : 
               exact hwf.validPrivateCls s hs o c ho
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := hwf.arenaIdsNodup
           arenaIdsLt := hwf.arenaIdsLt
           arenasLive := hwf.arenasLive
@@ -504,6 +526,13 @@ theorem releasePrivateSlab_wellFormed {pool pool' : MemPool} {sip : SipId} {sid 
             · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := hwf.arenaIdsNodup
           arenaIdsLt := hwf.arenaIdsLt
           arenasLive := hwf.arenasLive
@@ -562,6 +591,13 @@ theorem freezeSlabToArena_wellFormed {pool pool' : MemPool} {sip : SipId} {sid :
             · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := by
             simp only [List.map_cons, List.nodup_cons]
             refine ⟨fun hm => ?_, hwf.arenaIdsNodup⟩
@@ -624,6 +660,7 @@ theorem addArenaRef_wellFormed {pool pool' : MemPool} {aid : ArenaId} {ref : Are
     exact
       { geom := hwf.geom
         validPrivateCls := hwf.validPrivateCls
+        validNetDmaCls := hwf.validNetDmaCls
         arenaIdsNodup := nodup_map_map hwf.arenaIdsNodup (fun a _ => by split <;> rfl)
         arenaIdsLt := by
           intro a' ha'
@@ -667,6 +704,7 @@ theorem moveArenaRef_wellFormed {pool pool' : MemPool} {aid : ArenaId} {oldRef n
     exact
       { geom := hwf.geom
         validPrivateCls := hwf.validPrivateCls
+        validNetDmaCls := hwf.validNetDmaCls
         arenaIdsNodup := nodup_map_map hwf.arenaIdsNodup (fun a _ => by split <;> rfl)
         arenaIdsLt := by
           intro a' ha'
@@ -740,6 +778,13 @@ theorem releaseArenaRef_wellFormed {pool pool' : MemPool} {aid : ArenaId} {ref :
             · simp only [hfa, beq_self_eq_true, ↓reduceIte] at ho; cases ho
             · simp only [beq_false_of_ne hfa, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases hfa : s.owner = .frozenArena aid
+            · simp only [hfa, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne hfa, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := nodup_map_filter hwf.arenaIdsNodup
           arenaIdsLt := fun a ha => hwf.arenaIdsLt a (List.mem_filter.mp ha).1
           arenasLive := fun a ha => hwf.arenasLive a (List.mem_filter.mp ha).1
@@ -772,6 +817,7 @@ theorem releaseArenaRef_wellFormed {pool pool' : MemPool} {aid : ArenaId} {ref :
       exact
         { geom := hwf.geom
           validPrivateCls := hwf.validPrivateCls
+          validNetDmaCls := hwf.validNetDmaCls
           arenaIdsNodup := nodup_map_map hwf.arenaIdsNodup (fun a _ => by split <;> rfl)
           arenaIdsLt := by
             intro a' ha'
@@ -833,6 +879,13 @@ theorem detachForChannel_wellFormed {pool pool' : MemPool} {fromSip : SipId} {si
             · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := hwf.arenaIdsNodup
           arenaIdsLt := hwf.arenaIdsLt
           arenasLive := hwf.arenasLive
@@ -896,6 +949,13 @@ theorem attachFromChannel_wellFormed {pool pool' : MemPool} {toSip : SipId} {sid
             · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho; exact hclsT
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := hwf.arenaIdsNodup
           arenaIdsLt := hwf.arenaIdsLt
           arenasLive := hwf.arenasLive
@@ -958,6 +1018,13 @@ theorem transferPrivateSlab_wellFormed {pool pool' : MemPool} {fromSip toSip : S
             · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho; exact hclsT
             · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
               exact hwf.validPrivateCls s hs o c ho
+          validNetDmaCls := by
+            intro s' hs' o c r ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validNetDmaCls s hs o c r ho
           arenaIdsNodup := hwf.arenaIdsNodup
           arenaIdsLt := hwf.arenaIdsLt
           arenasLive := hwf.arenasLive
@@ -1048,6 +1115,31 @@ private theorem reclaimFilter_wellFormed {pool : MemPool}
             rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
           | inTransit _ =>
             rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+          | netDma _ _ _ =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+      validNetDmaCls := by
+        intro s₂ hs₂ o c r ho
+        obtain ⟨s₁, hs₁, rfl⟩ := List.mem_map.mp hs₂
+        obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs₁
+        by_cases hcl : clearPred s = true
+        · simp [hcl] at ho
+        · have hcf : clearPred s = false := by cases h : clearPred s <;> simp_all
+          simp only [hcf, Bool.false_eq_true, ↓reduceIte] at ho
+          cases hso : s.owner with
+          | netDma o' c' r' =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+            exact hwf.validNetDmaCls s hs o c r hso
+          | frozenArena aid =>
+            rw [hso] at ho; dsimp only at ho
+            split at ho
+            · cases ho
+            · rw [hso] at ho; cases ho
+          | free =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+          | sipPrivate _ _ =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+          | inTransit _ =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
       arenaIdsNodup := by
         have hu : (updatedArenas.map (·.id)).Nodup :=
           nodup_map_map hwf.arenaIdsNodup (fun _ _ => rfl)
@@ -1096,6 +1188,8 @@ private theorem reclaimFilter_wellFormed {pool : MemPool}
             rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
           | inTransit _ =>
             rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+          | netDma _ _ _ =>
+            rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
       arenaToSlab := by
         intro a ha sid hsid
         obtain ⟨haU, haNotEmpty⟩ := List.mem_filter.mp ha
@@ -1128,6 +1222,417 @@ theorem reclaimSip_wellFormed {pool : MemPool} (hwf : pool.WellFormed) (sip : Si
     (fun s _ hc aid ho => by
       have hnw := MemPool.Slab.frozen_not_writable ho sip
       rw [hc] at hnw; cases hnw) (.sip sip)
+
+theorem pinSlabForNet_wellFormed {pool pool' : MemPool} {sip : SipId} {sid : SlabId}
+    {ring : NetRingId}
+    (hwf : pool.WellFormed) (h : pool.pinSlabForNet sip sid ring = some pool') :
+    pool'.WellFormed ∧ pool'.slabs.length = pool.slabs.length ∧
+    pool'.arenas = pool.arenas ∧
+    (∃ cls,
+      (∃ s ∈ pool.slabs, s.id = sid ∧ s.owner = .sipPrivate sip cls) ∧
+      (∃ s ∈ pool'.slabs, s.id = sid ∧ s.owner = .netDma sip cls ring)) ∧
+    (∀ s ∈ pool.slabs, s.id ≠ sid → s ∈ pool'.slabs) := by
+  unfold MemPool.pinSlabForNet at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    cases hown : s0.owner with
+    | sipPrivate owner cls =>
+      rw [hown] at h; dsimp only at h
+      split at h
+      · rename_i hEqSip
+        cases h
+        obtain ⟨hs0Mem, hs0Id⟩ := mem_of_find?_eq_some hf
+        simp only [beq_iff_eq] at hs0Id hEqSip
+        subst hEqSip
+        have hclsT : isValidSizeClass cls = true :=
+          hwf.validPrivateCls s0 hs0Mem owner cls hown
+        have hgeom := updateSlab_preserves_geometry sid
+          (fun s => { s with owner := .netDma owner cls ring })
+          hwf.geom (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨?_, List.length_map _, rfl,
+          ⟨cls, ⟨s0, hs0Mem, hs0Id, hown⟩,
+            ⟨{ s0 with owner := .netDma owner cls ring },
+              List.mem_map.mpr ⟨s0, hs0Mem, by simp [hs0Id]⟩, hs0Id, rfl⟩⟩, ?_⟩
+        · exact
+          { geom := hgeom
+            validPrivateCls := by
+              intro s' hs' o c ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+                exact hwf.validPrivateCls s hs o c ho
+            validNetDmaCls := by
+              intro s' hs' o c r ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho; exact hclsT
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+                exact hwf.validNetDmaCls s hs o c r ho
+            arenaIdsNodup := hwf.arenaIdsNodup
+            arenaIdsLt := hwf.arenaIdsLt
+            arenasLive := hwf.arenasLive
+            slabToArena := by
+              intro s' hs' aid ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho ⊢
+                exact hwf.slabToArena s hs aid ho
+            arenaToSlab := by
+              intro a ha sid' hsid'
+              obtain ⟨s, hs, hsidEq, ho⟩ := hwf.arenaToSlab a ha sid' hsid'
+              have hne : s.id ≠ sid := by
+                intro heq
+                have hseq := findSlab_unique hwf hs hs0Mem (heq.trans hs0Id.symm)
+                rw [hseq, hown] at ho; cases ho
+              exact ⟨s, List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩, hsidEq, ho⟩ }
+        · intro s hs hne
+          exact List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩
+      · cases h
+    | free | inTransit _ | frozenArena _ | netDma _ _ _ =>
+      rw [hown] at h; cases h
+
+theorem unpinSlabFromNet_wellFormed {pool pool' : MemPool} {sid : SlabId} {ring : NetRingId}
+    {ownerLive : Bool} {owner : SipId}
+    (hwf : pool.WellFormed) (h : pool.unpinSlabFromNet sid ring ownerLive = some (owner, pool')) :
+    pool'.WellFormed ∧ pool'.slabs.length = pool.slabs.length ∧
+    pool'.arenas = pool.arenas ∧
+    (∃ cls,
+      (∃ s ∈ pool.slabs, s.id = sid ∧ s.owner = .netDma owner cls ring) ∧
+      (∃ s ∈ pool'.slabs, s.id = sid ∧
+        s.owner = if ownerLive then .sipPrivate owner cls else .free)) ∧
+    (∀ s ∈ pool.slabs, s.id ≠ sid → s ∈ pool'.slabs) := by
+  unfold MemPool.unpinSlabFromNet at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    cases hown : s0.owner with
+    | netDma owner0 cls ring' =>
+      rw [hown] at h; dsimp only at h
+      split at h
+      · rename_i hEqRing
+        cases h
+        obtain ⟨hs0Mem, hs0Id⟩ := mem_of_find?_eq_some hf
+        simp only [beq_iff_eq] at hs0Id hEqRing
+        subst hEqRing
+        have hclsT : isValidSizeClass cls = true :=
+          hwf.validNetDmaCls s0 hs0Mem owner cls ring' hown
+        have hgeom := updateSlab_preserves_geometry sid
+          (fun s => if ownerLive then { s with owner := .sipPrivate owner cls }
+                    else { s with owner := .free, usedCells := 0 })
+          hwf.geom
+          (fun _ _ => by cases ownerLive <;> rfl)
+          (fun _ _ => by cases ownerLive <;> rfl)
+          (fun _ _ => by cases ownerLive <;> rfl)
+        refine ⟨?_, List.length_map _, rfl,
+          ⟨cls, ⟨s0, hs0Mem, hs0Id, hown⟩,
+            ⟨if ownerLive then { s0 with owner := .sipPrivate owner cls }
+             else { s0 with owner := .free, usedCells := 0 },
+              List.mem_map.mpr ⟨s0, hs0Mem, by simp [hs0Id]⟩,
+              by cases ownerLive <;> exact hs0Id,
+              by cases ownerLive <;> rfl⟩⟩, ?_⟩
+        · exact
+          { geom := hgeom
+            validPrivateCls := by
+              intro s' hs' o c ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho
+                cases ownerLive
+                · simp at ho
+                · simp only [↓reduceIte] at ho; cases ho; exact hclsT
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+                exact hwf.validPrivateCls s hs o c ho
+            validNetDmaCls := by
+              intro s' hs' o c r ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho
+                cases ownerLive <;> simp at ho
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+                exact hwf.validNetDmaCls s hs o c r ho
+            arenaIdsNodup := hwf.arenaIdsNodup
+            arenaIdsLt := hwf.arenaIdsLt
+            arenasLive := hwf.arenasLive
+            slabToArena := by
+              intro s' hs' aid ho
+              obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+              by_cases heq : s.id = sid
+              · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho
+                cases ownerLive <;> simp at ho
+              · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho ⊢
+                exact hwf.slabToArena s hs aid ho
+            arenaToSlab := by
+              intro a ha sid' hsid'
+              obtain ⟨s, hs, hsidEq, ho⟩ := hwf.arenaToSlab a ha sid' hsid'
+              have hne : s.id ≠ sid := by
+                intro heq
+                have hseq := findSlab_unique hwf hs hs0Mem (heq.trans hs0Id.symm)
+                rw [hseq, hown] at ho; cases ho
+              exact ⟨s, List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩, hsidEq, ho⟩ }
+        · intro s hs hne
+          exact List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩
+      · cases h
+    | free | sipPrivate _ _ | inTransit _ | frozenArena _ =>
+      rw [hown] at h; cases h
+
+private theorem reclaimNetDma_no_netDma (pool : MemPool) (isLive : SipId → Bool) :
+    ∀ s ∈ (pool.reclaimNetDma isLive).slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  intro s' hs' o c r ho
+  obtain ⟨s, _, rfl⟩ := List.mem_map.mp hs'
+  cases hso : s.owner with
+  | netDma o' c' r' =>
+    rw [hso] at ho; dsimp only at ho
+    split at ho <;> cases ho
+  | free | sipPrivate _ _ | inTransit _ | frozenArena _ =>
+    rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+
+theorem reclaimNetDma_wellFormed {pool : MemPool} (hwf : pool.WellFormed)
+    (isLive : SipId → Bool) :
+    let pool' := pool.reclaimNetDma isLive
+    pool'.WellFormed ∧ pool'.slabs.length = pool.slabs.length ∧
+    pool'.arenas = pool.arenas ∧
+    (∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r) ∧
+    (∀ s ∈ pool.slabs, (∀ o c r, s.owner ≠ .netDma o c r) → s ∈ pool'.slabs) := by
+  have hgeom : MemPool.SlabsGeometryOk (pool.reclaimNetDma isLive).slabs :=
+    slabs_map_preserves_geometry hwf.geom
+      (fun s _ => by cases s.owner <;> dsimp <;> first | rfl | (split <;> rfl))
+      (fun s _ => by cases s.owner <;> dsimp <;> first | rfl | (split <;> rfl))
+      (fun s _ => by cases s.owner <;> dsimp <;> first | rfl | (split <;> rfl))
+  have hnoDma := reclaimNetDma_no_netDma pool isLive
+  refine ⟨?_, List.length_map _, rfl, hnoDma, ?_⟩
+  · exact
+    { geom := hgeom
+      validPrivateCls := by
+        intro s' hs' o c ho
+        obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+        cases hso : s.owner with
+        | netDma o' c' r' =>
+          rw [hso] at ho; dsimp only at ho
+          split at ho
+          · cases ho; exact hwf.validNetDmaCls s hs o c r' hso
+          · cases ho
+        | sipPrivate o' c' =>
+          rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+          exact hwf.validPrivateCls s hs o c hso
+        | free | inTransit _ | frozenArena _ =>
+          rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+      validNetDmaCls := by
+        intro s' hs' o c r ho
+        exact False.elim (hnoDma s' hs' o c r ho)
+      arenaIdsNodup := hwf.arenaIdsNodup
+      arenaIdsLt := hwf.arenaIdsLt
+      arenasLive := hwf.arenasLive
+      slabToArena := by
+        intro s' hs' aid ho
+        obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+        cases hso : s.owner with
+        | netDma o' c' r' =>
+          rw [hso] at ho; dsimp only at ho
+          split at ho <;> cases ho
+        | frozenArena aid' =>
+          simp only [hso] at ho ⊢; cases ho
+          exact hwf.slabToArena s hs aid hso
+        | free | sipPrivate _ _ | inTransit _ =>
+          rw [hso] at ho; dsimp only at ho; rw [hso] at ho; cases ho
+      arenaToSlab := by
+        intro a ha sid hsid
+        obtain ⟨s, hs, hsidEq, ho⟩ := hwf.arenaToSlab a ha sid hsid
+        refine ⟨s, List.mem_map.mpr ⟨s, hs, ?_⟩, hsidEq, ho⟩
+        rw [ho] }
+  · intro s hs hnotDma
+    refine List.mem_map.mpr ⟨s, hs, ?_⟩
+    cases hso : s.owner with
+    | netDma o c r => exact False.elim (hnotDma o c r hso)
+    | free | sipPrivate _ _ | inTransit _ | frozenArena _ => rfl
+
+private theorem reclaimNetDma_preserves_not_writable {pool : MemPool} {sip : SipId}
+    {isLive : SipId → Bool}
+    (hnw : ∀ s ∈ pool.slabs, s.writableBy sip = false)
+    (hdead : isLive sip = false) :
+    ∀ s ∈ (pool.reclaimNetDma isLive).slabs, s.writableBy sip = false := by
+  intro s' hs'
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+  cases hso : s.owner with
+  | netDma o c r =>
+    dsimp only
+    by_cases hl : isLive o = true
+    · simp only [hl, ↓reduceIte, Slab.writableBy]
+      have hne : o ≠ sip := by
+        intro hEq; subst hEq; rw [hdead] at hl; cases hl
+      exact beq_false_of_ne hne
+    · have hlf : isLive o = false := by cases hx : isLive o <;> simp_all
+      simp [hlf, Slab.writableBy]
+  | free | sipPrivate _ _ | inTransit _ | frozenArena _ =>
+    dsimp only; exact hnw s hs
+
+private theorem noNetDma_updateSlab {slabs : List Slab} {sid : SlabId} {f : Slab → Slab}
+    (hno : ∀ s ∈ slabs, ∀ o c r, s.owner ≠ .netDma o c r)
+    (hf : ∀ s ∈ slabs, ∀ o c r, (f s).owner ≠ .netDma o c r) :
+    ∀ s' ∈ MemPool.updateSlab slabs sid f, ∀ o c r, s'.owner ≠ .netDma o c r := by
+  intro s' hs' o c r
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+  split
+  · exact hf s hs o c r
+  · exact hno s hs o c r
+
+private theorem allocPrivateSlab_noNetDma {pool pool' : MemPool} {sip : SipId} {cls : Nat}
+    {sid : SlabId} (h : pool.allocPrivateSlab sip cls = some (sid, pool'))
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.allocPrivateSlab at h
+  split at h; · cases h
+  split at h; · cases h
+  cases hf : pool.slabs.find? (fun s => s.owner == .free) with
+  | none => rw [hf] at h; cases h
+  | some fs =>
+    rw [hf] at h; dsimp only at h; cases h
+    exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+
+private theorem setSlabUsedCells_noNetDma {pool pool' : MemPool} {sip : SipId} {sid : SlabId}
+    {used : Nat} (h : pool.setSlabUsedCells sip sid used = some pool')
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.setSlabUsedCells at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun s hs o c r => hno s hs o c r)
+    · cases h
+
+private theorem releasePrivateSlab_noNetDma {pool pool' : MemPool} {sip : SipId} {sid : SlabId}
+    (h : pool.releasePrivateSlab sip sid = some pool')
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.releasePrivateSlab at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+    · cases h
+
+private theorem freezeSlabToArena_noNetDma {pool pool' : MemPool} {sip : SipId} {sid : SlabId}
+    {ta : Digest} {aid : ArenaId} (h : pool.freezeSlabToArena sip sid ta = some (aid, pool'))
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.freezeSlabToArena at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+    · cases h
+
+private theorem detachForChannel_noNetDma {pool pool' : MemPool} {fromSip : SipId} {sid : SlabId}
+    {cid : ChanId} (h : pool.detachForChannel fromSip sid cid = some pool')
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.detachForChannel at h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+    · cases h
+
+private theorem attachFromChannel_noNetDma {pool pool' : MemPool} {toSip : SipId} {sid : SlabId}
+    {cid : ChanId} {cls : Nat} (h : pool.attachFromChannel toSip sid cid cls = some pool')
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.attachFromChannel at h
+  split at h; · cases h
+  split at h; · cases h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+    · cases h
+
+private theorem transferPrivateSlab_noNetDma {pool pool' : MemPool} {fromSip toSip : SipId}
+    {sid : SlabId} {cls : Nat} (h : pool.transferPrivateSlab fromSip toSip sid cls = some pool')
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ pool'.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  unfold MemPool.transferPrivateSlab at h
+  split at h; · cases h
+  split at h; · cases h
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · cases h; exact noNetDma_updateSlab hno (fun _ _ _ _ _ heq => by cases heq)
+    · cases h
+
+private theorem freeArenaSlabs_noNetDma {slabs : List Slab} {aid : ArenaId}
+    (hno : ∀ s ∈ slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ MemPool.freeArenaSlabs slabs aid, ∀ o c r, s.owner ≠ .netDma o c r := by
+  intro s' hs' o c r
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+  split
+  · intro heq; cases heq
+  · exact hno s hs o c r
+
+private theorem reclaimChannel_noNetDma {pool : MemPool} {cid : ChanId}
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ (pool.reclaimChannel cid).slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  intro s₂ hs₂ o c r
+  obtain ⟨s₁, hs₁, rfl⟩ := List.mem_map.mp hs₂
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs₁
+  by_cases hcl : (s.owner == .inTransit cid) = true
+  · simp [hcl]
+  · have hcf : (s.owner == .inTransit cid) = false := by
+      cases hx : (s.owner == .inTransit cid) <;> simp_all
+    simp only [hcf, Bool.false_eq_true, ↓reduceIte]
+    cases hso : s.owner with
+    | frozenArena aid =>
+      dsimp only
+      split
+      · intro heq; cases heq
+      · rw [hso]; intro heq; cases heq
+    | free | sipPrivate _ _ | inTransit _ | netDma _ _ _ =>
+      dsimp only; exact hno s hs o c r
+
+private theorem foldl_reclaimChannel_noNetDma (cids : List ChanId) :
+    ∀ {pool : MemPool},
+      (∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) →
+      ∀ s ∈ (cids.foldl MemPool.reclaimChannel pool).slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  induction cids with
+  | nil => intro pool hno; exact hno
+  | cons cid rest ih =>
+    intro pool hno
+    exact ih (reclaimChannel_noNetDma hno)
+
+private theorem reclaimSip_noNetDma {pool : MemPool} {sip : SipId}
+    (hno : ∀ s ∈ pool.slabs, ∀ o c r, s.owner ≠ .netDma o c r) :
+    ∀ s ∈ (pool.reclaimSip sip).slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  intro s₂ hs₂ o c r
+  obtain ⟨s₁, hs₁, rfl⟩ := List.mem_map.mp hs₂
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs₁
+  by_cases hwr : s.writableBy sip = true
+  · simp [hwr]
+  · have hwf : s.writableBy sip = false := by cases hx : s.writableBy sip <;> simp_all
+    simp only [hwf, Bool.false_eq_true, ↓reduceIte]
+    cases hso : s.owner with
+    | frozenArena aid =>
+      dsimp only
+      split
+      · intro heq; cases heq
+      · rw [hso]; intro heq; cases heq
+    | free | sipPrivate _ _ | inTransit _ | netDma _ _ _ =>
+      dsimp only; exact hno s hs o c r
+
 
 /-! ## 4. `ChannelTable` & `SchedState` Preservation Theorems -/
 
@@ -2143,7 +2648,7 @@ private theorem reclaimChannel_props {pool : MemPool} (hwf : pool.WellFormed) (c
     refine List.mem_map.mpr ⟨s, h1, ?_⟩
     cases hso : s.owner with
     | frozenArena aid => exact False.elim (hnotFr aid hso)
-    | free | sipPrivate _ _ | inTransit _ => rfl
+    | free | sipPrivate _ _ | inTransit _ | netDma _ _ _ => rfl
   · intro a' ha'
     obtain ⟨haU, _⟩ := List.mem_filter.mp ha'
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp haU
@@ -2182,7 +2687,7 @@ private theorem reclaimSip_props {pool : MemPool} (hwf : pool.WellFormed) (sip :
         split
         · simp [Slab.writableBy]
         · exact hwfF
-      | free | sipPrivate _ _ | inTransit _ =>
+      | free | sipPrivate _ _ | inTransit _ | netDma _ _ _ =>
         dsimp only; exact hwfF
   · intro a ha hm
     obtain ⟨haU, _⟩ := List.mem_filter.mp ha
@@ -2196,7 +2701,7 @@ private theorem reclaimSip_props {pool : MemPool} (hwf : pool.WellFormed) (sip :
     refine List.mem_map.mpr ⟨s, h1, ?_⟩
     cases hso : s.owner with
     | frozenArena aid => exact False.elim (hnotFr aid hso)
-    | free | sipPrivate _ _ | inTransit _ => rfl
+    | free | sipPrivate _ _ | inTransit _ | netDma _ _ _ => rfl
   · intro a' ha'
     obtain ⟨haU, _⟩ := List.mem_filter.mp ha'
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp haU
@@ -2278,9 +2783,33 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
     obtain ⟨hsc2, hcode2⟩ := foldl_wakeChannelClosed_wellFormed _ hsc1
     have hipc' := closeSipChannels_wellTyped st.ipc sip hwf.ipcOk
     let closedCids := (st.ipc.closeSipChannels sip).1
+    let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
+    let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
+    let mem2 := mem1.reclaimSip sip
+    let isLiveFn : SipId → Bool := fun o =>
+      match sched2.findSip? o with
+      | some r => !r.state.isTerminal
+      | none => false
+    let mem3 := if st.netHolder == some sip then mem2.reclaimNetDma isLiveFn else mem2
+    let net' := if st.netHolder == some sip then none else st.netHolder
     obtain ⟨hmem1, hlen1, hkeep1, hmap1, hex1⟩ :=
       foldl_reclaimChannel_props closedCids hwf.memOk
     obtain ⟨hmem2, hlen2, _, _, hkeep2, hmap2, hex2⟩ := reclaimSip_props hmem1 sip
+    have hmem3Props : mem3.WellFormed ∧ mem3.slabs.length = mem2.slabs.length ∧
+        mem3.arenas = mem2.arenas ∧
+        (∀ s ∈ mem2.slabs, (∀ o c r, s.owner ≠ .netDma o c r) → s ∈ mem3.slabs) ∧
+        (net' = none → ∀ s ∈ mem3.slabs, ∀ o c r, s.owner ≠ .netDma o c r) := by
+      by_cases hnet : (st.netHolder == some sip) = true
+      · simp only [mem3, net', hnet, ↓reduceIte]
+        obtain ⟨hw3, hl3, ha3, hno3, hk3⟩ := reclaimNetDma_wellFormed hmem2 isLiveFn
+        exact ⟨hw3, hl3, ha3, hk3, fun _ => hno3⟩
+      · have hnetf : (st.netHolder == some sip) = false := by
+          cases hx : (st.netHolder == some sip) <;> simp_all
+        simp only [mem3, net', hnetf, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hmem2, trivial, trivial, fun s hs _ => hs, fun hnone =>
+          reclaimSip_noNetDma (foldl_reclaimChannel_noNetDma closedCids
+            (hwf.netDmaRequiresHolder hnone))⟩
+    obtain ⟨hmem3, hlen3, harenas3, hkeep3, hnetDma3⟩ := hmem3Props
     have hcidMem : ∀ c ∈ st.ipc.channels,
         (c.sender == sip || c.receiver == sip) = true ↔ c.id ∈ closedCids := by
       intro c hc
@@ -2289,7 +2818,7 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
       · intro hcond; exact ⟨c, ⟨hc, hcond⟩, rfl⟩
       · rintro ⟨c₀, ⟨hc₀, hcond₀⟩, hEq⟩
         rw [findChan_unique hwf.ipcOk hc hc₀ hEq.symm]; exact hcond₀
-    refine ⟨?_, hlen2.trans hlen1⟩
+    refine ⟨?_, hlen3.trans (hlen2.trans hlen1)⟩
     exact
       { codeIdsNodup := hwf.codeIdsNodup
         codeHashesNodup := hwf.codeHashesNodup
@@ -2301,7 +2830,7 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
           obtain ⟨r₀, hr₀, _, hEq1⟩ := hcode1 r₁ hr₁
           rw [← hEq2, ← hEq1]; exact hwf.sipCodeAdmitted r₀ hr₀
         schedOk := hsc2
-        memOk := hmem2
+        memOk := hmem3
         ipcOk := hipc'
         ownedInTransit := by
           intro c' hc' sid off ta hp
@@ -2318,11 +2847,15 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
               intro cid hcid hEq; rw [ho] at hEq; cases hEq; exact hnotClosed hcid
             have hnotFr : ∀ aid, s.owner ≠ .frozenArena aid := by
               rw [ho]; intro aid hEq; cases hEq
+            have hnotDma : ∀ o c' r', s.owner ≠ .netDma o c' r' := by
+              rw [ho]; intro o c' r' hEq; cases hEq
             have hs1 := hkeep1 s hsM hnotTr hnotFr
             have hnw := MemPool.Slab.inTransit_not_writable ho sip
-            exact ⟨⟨s, hkeep2 s hs1 hnw hnotFr, hsid, ho⟩, hcnt⟩
+            exact ⟨⟨s, hkeep3 s (hkeep2 s hs1 hnw hnotFr) hnotDma, hsid, ho⟩, hcnt⟩
         frozenInQueueLive := by
           intro c' hc' aid off ta hp
+          change ∃ a ∈ mem3.arenas, a.id = aid ∧ a.typeAddr = ta
+          rw [harenas3]
           obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hc'
           by_cases hcl : (c.sender == sip || c.receiver == sip) = true
           · simp [hcl] at hp
@@ -2352,6 +2885,8 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
             exact ⟨a₂, ha₂, hid2.trans (hid1.trans ha₀id), hta2.trans (hta1.trans hta)⟩
         arenaChanRefBalance := by
           intro a₂ ha₂ c' hc'
+          change a₂ ∈ mem3.arenas at ha₂
+          rw [harenas3] at ha₂
           obtain ⟨a₁, ha₁, hid2, _, href2⟩ := hmap2 a₂ ha₂
           obtain ⟨a₀, ha₀, hid1, _, hcntOut1, hcntIn1, _⟩ := hmap1 a₁ ha₁
           obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hc'
@@ -2369,6 +2904,8 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
             exact hwf.arenaChanRefBalance a₀ ha₀ c hcM
         arenaChanRefExists := by
           intro a₂ ha₂ cid' hm
+          change a₂ ∈ mem3.arenas at ha₂
+          rw [harenas3] at ha₂
           obtain ⟨a₁, ha₁, _, _, href2⟩ := hmap2 a₂ ha₂
           obtain ⟨a₀, ha₀, _, _, _, _, hmem1⟩ := hmap1 a₁ ha₁
           rw [href2] at hm
@@ -2378,7 +2915,8 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
           exact ⟨if c.sender == sip || c.receiver == sip
                    then { c with closed := true, senderClosed := true, queue := [] } else c,
             List.mem_map.mpr ⟨c, hcM, rfl⟩,
-            by split <;> exact hcid'⟩ }
+            by split <;> exact hcid'⟩
+        netDmaRequiresHolder := hnetDma3 }
 
 private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
     {code : UInt8} {resp : MonitorResp}
@@ -2393,9 +2931,33 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
     obtain ⟨hsc2, hcode2⟩ := foldl_wakeChannelClosed_wellFormed _ hsc1
     have hipc' := halfCloseSipChannels_wellTyped st.ipc sip hwf.ipcOk
     let closedCids := (st.ipc.halfCloseSipChannels sip).1
+    let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
+    let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
+    let mem2 := mem1.reclaimSip sip
+    let isLiveFn : SipId → Bool := fun o =>
+      match sched2.findSip? o with
+      | some r => !r.state.isTerminal
+      | none => false
+    let mem3 := if st.netHolder == some sip then mem2.reclaimNetDma isLiveFn else mem2
+    let net' := if st.netHolder == some sip then none else st.netHolder
     obtain ⟨hmem1, hlen1, hkeep1, hmap1, hex1⟩ :=
       foldl_reclaimChannel_props closedCids hwf.memOk
     obtain ⟨hmem2, hlen2, _, _, hkeep2, hmap2, hex2⟩ := reclaimSip_props hmem1 sip
+    have hmem3Props : mem3.WellFormed ∧ mem3.slabs.length = mem2.slabs.length ∧
+        mem3.arenas = mem2.arenas ∧
+        (∀ s ∈ mem2.slabs, (∀ o c r, s.owner ≠ .netDma o c r) → s ∈ mem3.slabs) ∧
+        (net' = none → ∀ s ∈ mem3.slabs, ∀ o c r, s.owner ≠ .netDma o c r) := by
+      by_cases hnet : (st.netHolder == some sip) = true
+      · simp only [mem3, net', hnet, ↓reduceIte]
+        obtain ⟨hw3, hl3, ha3, hno3, hk3⟩ := reclaimNetDma_wellFormed hmem2 isLiveFn
+        exact ⟨hw3, hl3, ha3, hk3, fun _ => hno3⟩
+      · have hnetf : (st.netHolder == some sip) = false := by
+          cases hx : (st.netHolder == some sip) <;> simp_all
+        simp only [mem3, net', hnetf, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hmem2, trivial, trivial, fun s hs _ => hs, fun hnone =>
+          reclaimSip_noNetDma (foldl_reclaimChannel_noNetDma closedCids
+            (hwf.netDmaRequiresHolder hnone))⟩
+    obtain ⟨hmem3, hlen3, harenas3, hkeep3, hnetDma3⟩ := hmem3Props
     have hcidMem : ∀ c ∈ st.ipc.channels,
         (c.receiver == sip || (c.sender == sip && c.queue.isEmpty)) = true ↔ c.id ∈ closedCids := by
       intro c hc
@@ -2404,7 +2966,7 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
       · intro hcond; exact ⟨c, ⟨hc, hcond⟩, rfl⟩
       · rintro ⟨c₀, ⟨hc₀, hcond₀⟩, hEq⟩
         rw [findChan_unique hwf.ipcOk hc hc₀ hEq.symm]; exact hcond₀
-    refine ⟨?_, hlen2.trans hlen1⟩
+    refine ⟨?_, hlen3.trans (hlen2.trans hlen1)⟩
     exact
       { codeIdsNodup := hwf.codeIdsNodup
         codeHashesNodup := hwf.codeHashesNodup
@@ -2416,7 +2978,7 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
           obtain ⟨r₀, hr₀, _, hEq1⟩ := hcode1 r₁ hr₁
           rw [← hEq2, ← hEq1]; exact hwf.sipCodeAdmitted r₀ hr₀
         schedOk := hsc2
-        memOk := hmem2
+        memOk := hmem3
         ipcOk := hipc'
         ownedInTransit := by
           intro c' hc' sid off ta hp
@@ -2438,13 +3000,17 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
               intro cid hcid hEq; rw [ho] at hEq; cases hEq; exact hnotClosed hcid
             have hnotFr : ∀ aid, s.owner ≠ .frozenArena aid := by
               rw [ho]; intro aid hEq; cases hEq
+            have hnotDma : ∀ o c' r', s.owner ≠ .netDma o c' r' := by
+              rw [ho]; intro o c' r' hEq; cases hEq
             have hs1 := hkeep1 s hsM hnotTr hnotFr
             have hnw := MemPool.Slab.inTransit_not_writable ho sip
-            refine ⟨⟨s, hkeep2 s hs1 hnw hnotFr, hsid, by rw [hidEq]; exact ho⟩, ?_⟩
+            refine ⟨⟨s, hkeep3 s (hkeep2 s hs1 hnw hnotFr) hnotDma, hsid, by rw [hidEq]; exact ho⟩, ?_⟩
             unfold MonitorState.queuedOwnedCount
             rw [hqEq]; exact hcnt
         frozenInQueueLive := by
           intro c' hc' aid off ta hp
+          change ∃ a ∈ mem3.arenas, a.id = aid ∧ a.typeAddr = ta
+          rw [harenas3]
           obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hc'
           by_cases hcl : (c.receiver == sip || (c.sender == sip && c.queue.isEmpty)) = true
           · simp [hcl] at hp
@@ -2477,6 +3043,8 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
             exact ⟨a₂, ha₂, hid2.trans (hid1.trans ha₀id), hta2.trans (hta1.trans hta)⟩
         arenaChanRefBalance := by
           intro a₂ ha₂ c' hc'
+          change a₂ ∈ mem3.arenas at ha₂
+          rw [harenas3] at ha₂
           obtain ⟨a₁, ha₁, hid2, _, href2⟩ := hmap2 a₂ ha₂
           obtain ⟨a₀, ha₀, hid1, _, hcntOut1, hcntIn1, _⟩ := hmap1 a₁ ha₁
           obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hc'
@@ -2500,6 +3068,8 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
             exact hwf.arenaChanRefBalance a₀ ha₀ c hcM
         arenaChanRefExists := by
           intro a₂ ha₂ cid' hm
+          change a₂ ∈ mem3.arenas at ha₂
+          rw [harenas3] at ha₂
           obtain ⟨a₁, ha₁, _, _, href2⟩ := hmap2 a₂ ha₂
           obtain ⟨a₀, ha₀, _, _, _, _, hmem1⟩ := hmap1 a₁ ha₁
           rw [href2] at hm
@@ -2512,7 +3082,8 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
             List.mem_map.mpr ⟨c, hcM, rfl⟩,
             by split
                · exact hcid'
-               · split <;> exact hcid'⟩ }
+               · split <;> exact hcid'⟩
+        netDmaRequiresHolder := hnetDma3 }
 
 private theorem lookupEntry?_mem {st : MonitorState} {targetAddr : Digest}
     {mod : CodeModule} {entry : EntrySpec}
@@ -2612,7 +3183,8 @@ private theorem applySpawnArgs_wellFormed {caller? : Option SipId} {child : SipI
                         · cases hEq
                         · exact hwf.arenaChanRefExists ar har cid' ht
                       · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at hm
-                        exact hwf.arenaChanRefExists ar har cid' hm }
+                        exact hwf.arenaChanRefExists ar har cid' hm
+                    netDmaRequiresHolder := by rw [hslabs1]; exact hwf.netDmaRequiresHolder }
                 obtain ⟨hwf2, hlen2⟩ := ih hwf1 h
                 exact ⟨hwf2, hlen2.trans (by rw [hslabs1])⟩
         | inlineWord _ _ | owned _ _ _ _ | chanSend _ | chanRecv _ => cases h
@@ -2652,7 +3224,9 @@ private theorem applySpawnArgs_wellFormed {caller? : Option SipId} {child : SipI
                     exact ⟨⟨s, hkeep1 s hs hne, hsid', ho⟩, hcnt⟩
                   frozenInQueueLive := by rw [harenas1]; exact hwf.frozenInQueueLive
                   arenaChanRefBalance := by rw [harenas1]; exact hwf.arenaChanRefBalance
-                  arenaChanRefExists := by rw [harenas1]; exact hwf.arenaChanRefExists }
+                  arenaChanRefExists := by rw [harenas1]; exact hwf.arenaChanRefExists
+                  netDmaRequiresHolder := fun hnone =>
+                    transferPrivateSlab_noNetDma ht (hwf.netDmaRequiresHolder hnone) }
               obtain ⟨hwf2, hlen2⟩ := ih hwf1 h
               exact ⟨hwf2, hlen2.trans hlen1⟩
         | inlineWord _ _ | frozen _ _ _ | chanSend _ | chanRecv _ => cases h
@@ -2711,7 +3285,8 @@ private theorem applySpawnArgs_wellFormed {caller? : Option SipId} {child : SipI
                     obtain ⟨c, hcM, hcid'⟩ := hwf.arenaChanRefExists ar har cid' hm
                     exact ⟨if c.id == cid then { c with sender := child } else c,
                       by rw [hchans1]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩,
-                      by split <;> exact hcid'⟩ }
+                      by split <;> exact hcid'⟩
+                  netDmaRequiresHolder := hwf.netDmaRequiresHolder }
               exact ih (st := { st with ipc := ipc1 }) hwf1 h
           | none =>
             dsimp only at h
@@ -2778,7 +3353,8 @@ private theorem applySpawnArgs_wellFormed {caller? : Option SipId} {child : SipI
                     obtain ⟨c, hcM, hcid'⟩ := hwf.arenaChanRefExists ar har cid' hm
                     exact ⟨if c.id == cid then { c with receiver := child } else c,
                       by rw [hchans1]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩,
-                      by split <;> exact hcid'⟩ }
+                      by split <;> exact hcid'⟩
+                  netDmaRequiresHolder := hwf.netDmaRequiresHolder }
               exact ih (st := { st with ipc := ipc1 }) hwf1 h
           | none =>
             dsimp only at h
@@ -2850,7 +3426,8 @@ private theorem openChannel_state_wellFormed {st : MonitorState} {s r : SipId} {
       arenaChanRefExists := by
         intro a ha cid' hm
         obtain ⟨c, hc, hcid'⟩ := hwf.arenaChanRefExists a ha cid' hm
-        exact ⟨c, by rw [hchans]; exact List.mem_cons_of_mem _ hc, hcid'⟩ }
+        exact ⟨c, by rw [hchans]; exact List.mem_cons_of_mem _ hc, hcid'⟩
+      netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
 private theorem recvInline_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
     {val : UInt64} {ta : Digest} {ipc' : ChannelTable}
@@ -2909,7 +3486,8 @@ private theorem recvInline_state_wellFormed {st : MonitorState} {receiver : SipI
           by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
         by_cases hceq : c.id = cid
         · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+      netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
 private theorem recvFrozen_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
     {aid : ArenaId} {off : Nat} {ta : Digest} {ipc' : ChannelTable} {mem' : MemPool}
@@ -3005,7 +3583,8 @@ private theorem recvFrozen_state_wellFormed {st : MonitorState} {receiver : SipI
           by rw [hchans]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩, ?_⟩
         by_cases hceq : c.id = cid
         · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+      netDmaRequiresHolder := by rw [hslabs]; exact hwf.netDmaRequiresHolder }
 
 private theorem recvOwned_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
     {sid : SlabId} {off : Nat} {ta : Digest} {recvCls : Nat}
@@ -3091,7 +3670,9 @@ private theorem recvOwned_state_wellFormed {st : MonitorState} {receiver : SipId
           by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
         by_cases hceq : c.id = cid
         · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+      netDmaRequiresHolder := fun hnone =>
+        attachFromChannel_noNetDma ha (hwf.netDmaRequiresHolder hnone) }
 
 private theorem admitCodeCore_wellFormed {st st' : MonitorState} {mod : CodeModule}
     {resp : MonitorResp}
@@ -3146,7 +3727,8 @@ private theorem admitCodeCore_wellFormed {st st' : MonitorState} {mod : CodeModu
           ownedInTransit := hwf.ownedInTransit
           frozenInQueueLive := hwf.frozenInQueueLive
           arenaChanRefBalance := hwf.arenaChanRefBalance
-          arenaChanRefExists := hwf.arenaChanRefExists }
+          arenaChanRefExists := hwf.arenaChanRefExists
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
     | some existing =>
       rw [hf] at hstep; dsimp only at hstep; cases hstep; exact ⟨hwf, rfl⟩
 
@@ -3196,7 +3778,8 @@ private theorem spawnEntryWithCapsCore_wellFormed {st st' : MonitorState}
               ownedInTransit := hwf.ownedInTransit
               frozenInQueueLive := hwf.frozenInQueueLive
               arenaChanRefBalance := hwf.arenaChanRefBalance
-              arenaChanRefExists := hwf.arenaChanRefExists }
+              arenaChanRefExists := hwf.arenaChanRefExists
+              netDmaRequiresHolder := hwf.netDmaRequiresHolder }
           exact applySpawnArgs_wellFormed hwfSched ha
 
 /-- **Master Inductive Invariant (`step_preserves_wellFormed_and_slabs`)**:
@@ -3242,7 +3825,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             ownedInTransit := hwf.ownedInTransit
             frozenInQueueLive := hwf.frozenInQueueLive
             arenaChanRefBalance := hwf.arenaChanRefBalance
-            arenaChanRefExists := hwf.arenaChanRefExists }
+            arenaChanRefExists := hwf.arenaChanRefExists
+            netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | allocSlab sip cls =>
     simp only [MonitorState.step] at hstep
@@ -3275,7 +3859,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             exact ⟨⟨s, hkeep s hs hne, hsid', ho⟩, hcnt⟩
           frozenInQueueLive := by rw [harenas]; exact hwf.frozenInQueueLive
           arenaChanRefBalance := by rw [harenas]; exact hwf.arenaChanRefBalance
-          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists }
+          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists
+          netDmaRequiresHolder := fun hnone =>
+            allocPrivateSlab_noNetDma ha (hwf.netDmaRequiresHolder hnone) }
 
   | freeSlab sip sid =>
     simp only [MonitorState.step] at hstep
@@ -3308,7 +3894,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             exact ⟨⟨s, hkeep s hs hne, hsid', ho⟩, hcnt⟩
           frozenInQueueLive := by rw [harenas]; exact hwf.frozenInQueueLive
           arenaChanRefBalance := by rw [harenas]; exact hwf.arenaChanRefBalance
-          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists }
+          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists
+          netDmaRequiresHolder := fun hnone =>
+            releasePrivateSlab_noNetDma hr (hwf.netDmaRequiresHolder hnone) }
 
   | setSlabUsed sip sid used =>
     simp only [MonitorState.step] at hstep
@@ -3335,7 +3923,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             exact ⟨⟨s', hs', hsidEq.trans hsid', hoEq.trans ho⟩, hcnt⟩
           frozenInQueueLive := by rw [harenas]; exact hwf.frozenInQueueLive
           arenaChanRefBalance := by rw [harenas]; exact hwf.arenaChanRefBalance
-          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists }
+          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists
+          netDmaRequiresHolder := fun hnone =>
+            setSlabUsedCells_noNetDma hs (hwf.netDmaRequiresHolder hnone) }
 
   | freezeSlab sip sid ta =>
     simp only [MonitorState.step] at hstep
@@ -3391,7 +3981,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             rw [harenas] at ha
             rcases List.mem_cons.mp ha with rfl | ht
             · simp at hmem
-            · exact hwf.arenaChanRefExists a ht cid hmem }
+            · exact hwf.arenaChanRefExists a ht cid hmem
+          netDmaRequiresHolder := fun hnone =>
+            freezeSlabToArena_noNetDma hf (hwf.netDmaRequiresHolder hnone) }
 
   | dropArena sip aid =>
     simp only [MonitorState.step] at hstep
@@ -3449,7 +4041,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             arenaChanRefExists := by
               intro a ha cid hmem
               rw [harenas] at ha
-              exact hwf.arenaChanRefExists a (List.mem_filter.mp ha).1 cid hmem }
+              exact hwf.arenaChanRefExists a (List.mem_filter.mp ha).1 cid hmem
+            netDmaRequiresHolder := fun hnone => by
+              rw [hslabs]; exact freeArenaSlabs_noNetDma (hwf.netDmaRequiresHolder hnone) }
       · exact
           { codeIdsNodup := hwf.codeIdsNodup
             codeHashesNodup := hwf.codeHashesNodup
@@ -3485,7 +4079,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
               · simp only [heq, beq_self_eq_true, ↓reduceIte] at hmem
                 exact hwf.arenaChanRefExists a ha cid (mem_eraseFirst_subset hmem)
               · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at hmem
-                exact hwf.arenaChanRefExists a ha cid hmem }
+                exact hwf.arenaChanRefExists a ha cid hmem
+            netDmaRequiresHolder := by rw [hslabs]; exact hwf.netDmaRequiresHolder }
 
   | openChannel sender receiver ta cap =>
     simp only [MonitorState.step] at hstep
@@ -3533,7 +4128,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
           arenaChanRefExists := by
             intro a ha cid' hm
             obtain ⟨ch, hch, hchid⟩ := hwf.arenaChanRefExists a ha cid' hm
-            exact ⟨ch, by rw [hchans]; exact List.mem_cons_of_mem _ hch, hchid⟩ }
+            exact ⟨ch, by rw [hchans]; exact List.mem_cons_of_mem _ hch, hchid⟩
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | sendFrozen sender cid aid offset ta =>
     simp only [MonitorState.step] at hstep
@@ -3658,7 +4254,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                     by rw [hchans]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩, ?_⟩
                   by_cases hceq : c.id = cid
                   · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-                  · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+                  · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+              netDmaRequiresHolder := by rw [hslabs]; exact hwf.netDmaRequiresHolder }
 
   | sendOwned sender cid sid offset ta =>
     simp only [MonitorState.step] at hstep
@@ -3755,7 +4352,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                 by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
               by_cases hceq : c.id = cid
               · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-              · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+              · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+            netDmaRequiresHolder := fun hnone =>
+              detachForChannel_noNetDma hd (hwf.netDmaRequiresHolder hnone) }
 
   | sendWord sender cid val ta =>
     simp only [MonitorState.step] at hstep
@@ -3822,7 +4421,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
               by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
             by_cases hceq : c.id = cid
             · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-            · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+            · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | recvMsg receiver cid recvCls =>
     simp only [MonitorState.step] at hstep
@@ -3856,7 +4456,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
               ownedInTransit := hwf.ownedInTransit
               frozenInQueueLive := hwf.frozenInQueueLive
               arenaChanRefBalance := hwf.arenaChanRefBalance
-              arenaChanRefExists := hwf.arenaChanRefExists }
+              arenaChanRefExists := hwf.arenaChanRefExists
+              netDmaRequiresHolder := hwf.netDmaRequiresHolder }
     | msg payload ipc' =>
       rw [hdq] at hstep; dsimp only at hstep
       obtain ⟨hipc', ch, hchMem, rest, hchId, _, hqEq, _, hchans⟩ :=
@@ -3915,7 +4516,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                 by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
               by_cases hceq : c.id = cid
               · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-              · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+              · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+            netDmaRequiresHolder := hwf.netDmaRequiresHolder }
       | frozen aid off ta =>
         dsimp only at hstep
         cases hm : st.mem.moveArenaRef aid (.inChannel cid) (.sip receiver) with
@@ -4008,7 +4610,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                   by rw [hchans]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩, ?_⟩
                 by_cases hceq : c.id = cid
                 · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-                · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+                · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+              netDmaRequiresHolder := by rw [hslabs]; exact hwf.netDmaRequiresHolder }
       | owned sid off ta =>
         dsimp only at hstep
         cases ha : st.mem.attachFromChannel receiver sid cid recvCls with
@@ -4090,7 +4693,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                   by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
                 by_cases hceq : c.id = cid
                 · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
-                · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+                · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid'
+              netDmaRequiresHolder := fun hnone =>
+                attachFromChannel_noNetDma ha (hwf.netDmaRequiresHolder hnone) }
 
   | closeChannel cid =>
     simp only [MonitorState.step] at hstep
@@ -4164,7 +4769,9 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
             obtain ⟨c, hcM, hcid'⟩ := hwf.arenaChanRefExists a₀ ha₀ cid' (List.mem_filter.mp hm).1
             exact ⟨if c.id == cid then { c with closed := true, senderClosed := true, queue := [] } else c,
               by rw [hchans]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩,
-              by split <;> exact hcid'⟩ }
+              by split <;> exact hcid'⟩
+          netDmaRequiresHolder := fun hnone =>
+            reclaimChannel_noNetDma (hwf.netDmaRequiresHolder hnone) }
 
   | dispatch core =>
     simp only [MonitorState.step] at hstep
@@ -4190,7 +4797,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
           ownedInTransit := hwf.ownedInTransit
           frozenInQueueLive := hwf.frozenInQueueLive
           arenaChanRefBalance := hwf.arenaChanRefBalance
-          arenaChanRefExists := hwf.arenaChanRefExists }
+          arenaChanRefExists := hwf.arenaChanRefExists
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | yieldFuel core sip =>
     simp only [MonitorState.step] at hstep
@@ -4215,7 +4823,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
           ownedInTransit := hwf.ownedInTransit
           frozenInQueueLive := hwf.frozenInQueueLive
           arenaChanRefBalance := hwf.arenaChanRefBalance
-          arenaChanRefExists := hwf.arenaChanRefExists }
+          arenaChanRefExists := hwf.arenaChanRefExists
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | exitSip sip code =>
     simp only [MonitorState.step] at hstep
@@ -4241,7 +4850,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
          ownedInTransit := hwf.ownedInTransit
          frozenInQueueLive := hwf.frozenInQueueLive
          arenaChanRefBalance := hwf.arenaChanRefBalance
-         arenaChanRefExists := hwf.arenaChanRefExists }, rfl⟩
+         arenaChanRefExists := hwf.arenaChanRefExists
+         netDmaRequiresHolder := hwf.netDmaRequiresHolder }, rfl⟩
 
   | lookupEntry targetAddr =>
     simp only [MonitorState.step, MonitorState.lookupEntryCore] at hstep
@@ -4274,7 +4884,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
                ownedInTransit := hwf.ownedInTransit
                frozenInQueueLive := hwf.frozenInQueueLive
                arenaChanRefBalance := hwf.arenaChanRefBalance
-               arenaChanRefExists := hwf.arenaChanRefExists }, rfl⟩
+               arenaChanRefExists := hwf.arenaChanRefExists
+               netDmaRequiresHolder := hwf.netDmaRequiresHolder }, rfl⟩
 
   | openChanToPeer caller viaChan senderIsCaller ta cap =>
     simp only [MonitorState.step] at hstep
@@ -4329,7 +4940,8 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
               ownedInTransit := hwf.ownedInTransit
               frozenInQueueLive := hwf.frozenInQueueLive
               arenaChanRefBalance := hwf.arenaChanRefBalance
-              arenaChanRefExists := hwf.arenaChanRefExists }
+              arenaChanRefExists := hwf.arenaChanRefExists
+              netDmaRequiresHolder := hwf.netDmaRequiresHolder }
     | some triple =>
       rcases triple with ⟨cid, payload, ipc'⟩
       have hdq : st.ipc.dequeue receiver cid = .msg payload ipc' := by
@@ -4423,11 +5035,114 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
           ownedInTransit := hwf.ownedInTransit
           frozenInQueueLive := hwf.frozenInQueueLive
           arenaChanRefBalance := hwf.arenaChanRefBalance
-          arenaChanRefExists := hwf.arenaChanRefExists }
+          arenaChanRefExists := hwf.arenaChanRefExists
+          netDmaRequiresHolder := hwf.netDmaRequiresHolder }
 
   | queryMonitorStats caller =>
     simp only [MonitorState.step] at hstep
     split at hstep <;> (cases hstep; exact ⟨hwf, rfl⟩)
+
+  | grantNetDriver sip =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hstep
+      exact ⟨{ codeIdsNodup := hwf.codeIdsNodup
+               codeHashesNodup := hwf.codeHashesNodup
+               codeIdsLt := hwf.codeIdsLt
+               codeAdmitted := hwf.codeAdmitted
+               sipCodeAdmitted := hwf.sipCodeAdmitted
+               schedOk := hwf.schedOk
+               memOk := hwf.memOk
+               ipcOk := hwf.ipcOk
+               ownedInTransit := hwf.ownedInTransit
+               frozenInQueueLive := hwf.frozenInQueueLive
+               arenaChanRefBalance := hwf.arenaChanRefBalance
+               arenaChanRefExists := hwf.arenaChanRefExists
+               netDmaRequiresHolder := fun h => by cases h }, rfl⟩
+
+  | pinSlabForNet caller sid ring =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    rename_i hok
+    have hholder : st.netHolder = some caller := by
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hok
+      exact hok.1
+    cases hp : st.mem.pinSlabForNet caller sid ring with
+    | none => rw [hp] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+    | some mem' =>
+      rw [hp] at hstep; dsimp only at hstep; cases hstep
+      obtain ⟨hmem', hlen, harenas, ⟨cls, ⟨s0, hs0M, hs0Id, hs0Own⟩, _⟩, hkeep⟩ :=
+        pinSlabForNet_wellFormed hwf.memOk hp
+      refine ⟨?_, hlen⟩
+      exact
+        { codeIdsNodup := hwf.codeIdsNodup
+          codeHashesNodup := hwf.codeHashesNodup
+          codeIdsLt := hwf.codeIdsLt
+          codeAdmitted := hwf.codeAdmitted
+          sipCodeAdmitted := hwf.sipCodeAdmitted
+          schedOk := hwf.schedOk
+          memOk := hmem'
+          ipcOk := hwf.ipcOk
+          ownedInTransit := by
+            intro ch hch sid' off ta hq
+            obtain ⟨⟨s, hs, hsid', ho⟩, hcnt⟩ := hwf.ownedInTransit ch hch sid' off ta hq
+            have hne : s.id ≠ sid := by
+              intro hEq
+              have hseq := findSlab_unique hwf.memOk hs hs0M (hEq.trans hs0Id.symm)
+              rw [hseq, hs0Own] at ho; cases ho
+            exact ⟨⟨s, hkeep s hs hne, hsid', ho⟩, hcnt⟩
+          frozenInQueueLive := by rw [harenas]; exact hwf.frozenInQueueLive
+          arenaChanRefBalance := by rw [harenas]; exact hwf.arenaChanRefBalance
+          arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists
+          netDmaRequiresHolder := fun hnone => by rw [hholder] at hnone; cases hnone }
+
+  | unpinSlabFromNet caller sid ring =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    rename_i hok
+    have hholder : st.netHolder = some caller := by
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hok
+      exact hok.1
+    cases hf : st.mem.findSlab? sid with
+    | none => rw [hf] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+    | some s =>
+      rw [hf] at hstep; dsimp only at hstep
+      cases hso : s.owner with
+      | netDma owner cls ring' =>
+        rw [hso] at hstep; dsimp only at hstep
+        split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+        cases hu : st.mem.unpinSlabFromNet sid ring (st.isLiveSip owner) with
+        | none => rw [hu] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some pair =>
+          rcases pair with ⟨owner', mem'⟩
+          rw [hu] at hstep; dsimp only at hstep; cases hstep
+          obtain ⟨hmem', hlen, harenas, ⟨cls', ⟨s0, hs0M, hs0Id, hs0Own⟩, _⟩, hkeep⟩ :=
+            unpinSlabFromNet_wellFormed hwf.memOk hu
+          refine ⟨?_, hlen⟩
+          exact
+            { codeIdsNodup := hwf.codeIdsNodup
+              codeHashesNodup := hwf.codeHashesNodup
+              codeIdsLt := hwf.codeIdsLt
+              codeAdmitted := hwf.codeAdmitted
+              sipCodeAdmitted := hwf.sipCodeAdmitted
+              schedOk := hwf.schedOk
+              memOk := hmem'
+              ipcOk := hwf.ipcOk
+              ownedInTransit := by
+                intro ch hch sid' off ta hq
+                obtain ⟨⟨s', hs', hsid', ho⟩, hcnt⟩ := hwf.ownedInTransit ch hch sid' off ta hq
+                have hne : s'.id ≠ sid := by
+                  intro hEq
+                  have hseq := findSlab_unique hwf.memOk hs' hs0M (hEq.trans hs0Id.symm)
+                  rw [hseq, hs0Own] at ho; cases ho
+                exact ⟨⟨s', hkeep s' hs' hne, hsid', ho⟩, hcnt⟩
+              frozenInQueueLive := by rw [harenas]; exact hwf.frozenInQueueLive
+              arenaChanRefBalance := by rw [harenas]; exact hwf.arenaChanRefBalance
+              arenaChanRefExists := by rw [harenas]; exact hwf.arenaChanRefExists
+              netDmaRequiresHolder := fun hnone => by rw [hholder] at hnone; cases hnone }
+      | free | sipPrivate _ _ | inTransit _ | frozenArena _ =>
+        rw [hso] at hstep; dsimp only at hstep; cases hstep; exact ⟨hwf, rfl⟩
 
 /-- Corollary: `MonitorState.step` preserves `MonitorState.WellFormed`. -/
 theorem step_preserves_wellFormed {st st' : MonitorState} {req : MonitorReq} {resp : MonitorResp}
@@ -4629,6 +5344,60 @@ theorem account_slab_quota_enforced {st : MonitorState} {sip : SipId} {cls : Nat
     exact decide_eq_false (by omega)
   simp [MonitorState.step, hlive, hnot]
 
+private theorem find?_map_presId_sip (sips : List SipRecord) (x : SipId)
+    (g : SipRecord → SipRecord) (hid : ∀ r, (g r).id = r.id) :
+    (sips.map g).find? (fun s => s.id == x) = (sips.find? (fun s => s.id == x)).map g := by
+  induction sips with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.map_cons, List.find?_cons, hid r]
+    cases (r.id == x) with
+    | true => rfl
+    | false => exact ih
+
+private theorem terminateSip_terminal {sc sc' : SchedState} {sid : SipId}
+    {finalState : SipState} (h : sc.terminateSip sid finalState = some sc') :
+    ∃ rec, sc'.findSip? sid = some rec ∧ rec.state.isTerminal = true := by
+  unfold SchedState.terminateSip at h
+  split at h; · cases h
+  rename_i hterm
+  have htermT : finalState.isTerminal = true := by
+    cases hx : finalState.isTerminal <;> simp_all
+  cases hf : sc.findSip? sid with
+  | none => rw [hf] at h; cases h
+  | some rec =>
+    rw [hf] at h; dsimp only at h; cases h
+    have hrecId : rec.id = sid := by
+      have hsome := List.find?_some hf
+      simp only [beq_iff_eq] at hsome
+      exact hsome
+    refine ⟨{ rec with state := finalState, fuelRemaining := 0, caps := [] }, ?_, htermT⟩
+    unfold SchedState.findSip? SchedState.updateSip
+    dsimp only
+    rw [find?_map_presId_sip sc.sips sid _ (fun r => by split <;> rfl)]
+    change (sc.findSip? sid).map _ = _
+    rw [hf]
+    simp [hrecId]
+
+private theorem foldl_wakeChannelClosed_terminal (cids : List ChanId) (sid : SipId)
+    (rec : SipRecord) (hterm : rec.state.isTerminal = true) :
+    ∀ sc : SchedState, sc.findSip? sid = some rec →
+      (cids.foldl SchedState.wakeChannelClosed sc).findSip? sid = some rec := by
+  induction cids with
+  | nil => intro sc h; exact h
+  | cons cid rest ih =>
+    intro sc h
+    apply ih
+    unfold SchedState.wakeChannelClosed SchedState.findSip?
+    dsimp only
+    rw [find?_map_presId_sip sc.sips sid _ (fun r => by split <;> rfl)]
+    change (sc.findSip? sid).map _ = some rec
+    rw [h]
+    have hnotBlk : rec.state.isBlockedOnChan cid = false := by
+      cases hs : rec.state <;> rw [hs] at hterm <;>
+        simp [SipState.isTerminal, SipState.isBlockedOnChan] at hterm ⊢
+    simp [hnotBlk]
+
 /-- **Complete Isolated Teardown (`killSip_reclaims_all`)**:
 killing a SIP returns every private slab it held to `.free`, strips all of its frozen-arena
 references, and leaves every peer SIP's private slabs untouched. -/
@@ -4644,16 +5413,47 @@ theorem killSip_reclaims_all {st st' : MonitorState} {sip : SipId} {reason : Kil
   | some sched1 =>
     rw [ht] at hkill; dsimp only at hkill; cases hkill
     let closedCids := (st.ipc.closeSipChannels sip).1
+    let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
+    let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
+    let mem2 := mem1.reclaimSip sip
+    let isLiveFn : SipId → Bool := fun o =>
+      match sched2.findSip? o with
+      | some r => !r.state.isTerminal
+      | none => false
     obtain ⟨hmem1, _, hkeep1, _, _⟩ := foldl_reclaimChannel_props closedCids hwf.memOk
-    obtain ⟨_, _, hnoPriv, hnoArena, hkeep2, _, _⟩ := reclaimSip_props hmem1 sip
-    refine ⟨hnoPriv, hnoArena, ?_⟩
-    intro s hs peer cls hne ho
-    have hnotTr : ∀ cid ∈ closedCids, s.owner ≠ .inTransit cid := by rw [ho]; intro _ _ h; cases h
-    have hnotFr : ∀ aid, s.owner ≠ .frozenArena aid := by rw [ho]; intro _ h; cases h
-    have hs1 := hkeep1 s hs hnotTr hnotFr
-    have hnw : s.writableBy sip = false := by
-      simp [Slab.writableBy, ho, beq_false_of_ne hne]
-    exact hkeep2 s hs1 hnw hnotFr
+    obtain ⟨hmem2, _, hnoPriv, hnoArena, hkeep2, _, _⟩ := reclaimSip_props hmem1 sip
+    obtain ⟨rec, hfind1, hterm⟩ := terminateSip_terminal ht
+    have hfind2 := foldl_wakeChannelClosed_terminal closedCids sip rec hterm sched1 hfind1
+    have hdead : isLiveFn sip = false := by
+      dsimp only [isLiveFn, sched2]
+      rw [hfind2]
+      dsimp only
+      rw [hterm]
+      rfl
+    by_cases hnet : (st.netHolder == some sip) = true
+    · simp only [hnet, ↓reduceIte]
+      obtain ⟨_, _, harenas3, _, hkeep3⟩ := reclaimNetDma_wellFormed hmem2 isLiveFn
+      refine ⟨reclaimNetDma_preserves_not_writable hnoPriv hdead,
+        by change ∀ a ∈ (mem2.reclaimNetDma isLiveFn).arenas, _; rw [harenas3]; exact hnoArena, ?_⟩
+      intro s hs peer cls hne ho
+      have hnotTr : ∀ cid ∈ closedCids, s.owner ≠ .inTransit cid := by rw [ho]; intro _ _ h; cases h
+      have hnotFr : ∀ aid, s.owner ≠ .frozenArena aid := by rw [ho]; intro _ h; cases h
+      have hnotDma : ∀ o c r, s.owner ≠ .netDma o c r := by rw [ho]; intro _ _ _ h; cases h
+      have hs1 := hkeep1 s hs hnotTr hnotFr
+      have hnw : s.writableBy sip = false := by
+        simp [Slab.writableBy, ho, beq_false_of_ne hne]
+      exact hkeep3 s (hkeep2 s hs1 hnw hnotFr) hnotDma
+    · have hnetf : (st.netHolder == some sip) = false := by
+        cases hx : (st.netHolder == some sip) <;> simp_all
+      simp only [hnetf, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨hnoPriv, hnoArena, ?_⟩
+      intro s hs peer cls hne ho
+      have hnotTr : ∀ cid ∈ closedCids, s.owner ≠ .inTransit cid := by rw [ho]; intro _ _ h; cases h
+      have hnotFr : ∀ aid, s.owner ≠ .frozenArena aid := by rw [ho]; intro _ h; cases h
+      have hs1 := hkeep1 s hs hnotTr hnotFr
+      have hnw : s.writableBy sip = false := by
+        simp [Slab.writableBy, ho, beq_false_of_ne hne]
+      exact hkeep2 s hs1 hnw hnotFr
 
 /-- **Unique Host-Mount `IoCap` (`grantFsMount_unique`)**:
 at most one SIP can hold the Stage 1 Linux host-mount `IoCap` (`fsMountHolder`) at any time;
@@ -4687,6 +5487,127 @@ theorem fsMount_revoked_on_kill {st st' : MonitorState} {sip : SipId} {reason : 
   | some sched1 =>
     rw [ht] at hkill; dsimp only at hkill; cases hkill
     simp [hheld]
+
+/-- **Unique Network Driver `IoCap` (`grantNetDriver_unique`)**:
+at most one SIP can hold the Stage 1 host-network / Stage 3 NIC driver `IoCap` (`netHolder`)
+at any time; any attempt to grant it while already held fails closed with zero state change. -/
+theorem grantNetDriver_unique {st : MonitorState} {holder sip : SipId}
+    (hheld : st.netHolder = some holder) :
+    st.step (.grantNetDriver sip) =
+      (st, .rejected "net driver capability already held or sip not live") := by
+  simp [MonitorState.step, hheld]
+
+/-- **Automatic Network Driver `IoCap` & DMA Pin Revocation on Exit (`netDriver_revoked_on_exit`)**:
+when the SIP holding `netHolder` exits cleanly, the monitor unconditionally revokes `netHolder`
+back to `none` and reclaims every `.netDma`-pinned slab. -/
+theorem netDriver_revoked_on_exit {st st' : MonitorState} {sip : SipId} {code : UInt8}
+    (hheld : st.netHolder = some sip)
+    (hexit : st.step (.exitSip sip code) = (st', .ok)) :
+    st'.netHolder = none ∧ ∀ s ∈ st'.mem.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  simp only [MonitorState.step, MonitorState.exitAndReclaim] at hexit
+  cases ht : st.sched.terminateSip sip (.exited code) with
+  | none => rw [ht] at hexit; cases hexit
+  | some sched1 =>
+    rw [ht] at hexit; dsimp only at hexit; cases hexit
+    simp only [hheld, beq_self_eq_true, ↓reduceIte]
+    exact ⟨trivial, reclaimNetDma_no_netDma _ _⟩
+
+/-- **Automatic Network Driver `IoCap` & DMA Pin Revocation on Kill (`netDriver_revoked_on_kill`)**:
+when the SIP holding `netHolder` is forcibly killed, the monitor unconditionally revokes
+`netHolder` back to `none` and reclaims every `.netDma`-pinned slab. -/
+theorem netDriver_revoked_on_kill {st st' : MonitorState} {sip : SipId} {reason : KillReason}
+    (hheld : st.netHolder = some sip)
+    (hkill : st.step (.killSip sip reason) = (st', .ok)) :
+    st'.netHolder = none ∧ ∀ s ∈ st'.mem.slabs, ∀ o c r, s.owner ≠ .netDma o c r := by
+  simp only [MonitorState.step, MonitorState.terminateAndReclaim] at hkill
+  cases ht : st.sched.terminateSip sip (.killed reason) with
+  | none => rw [ht] at hkill; cases hkill
+  | some sched1 =>
+    rw [ht] at hkill; dsimp only at hkill; cases hkill
+    simp only [hheld, beq_self_eq_true, ↓reduceIte]
+    exact ⟨trivial, reclaimNetDma_no_netDma _ _⟩
+
+/-- **Fail-Closed NIC DMA Pinning (`pinSlabForNet_non_holder_refused`)**:
+any SIP other than the unique `netHolder` is unconditionally refused `pinSlabForNet` with
+zero state change. -/
+theorem pinSlabForNet_non_holder_refused {st : MonitorState} {caller : SipId}
+    {sid : SlabId} {ring : NetRingId}
+    (hnot : st.netHolder ≠ some caller) :
+    st.step (.pinSlabForNet caller sid ring) =
+      (st, .rejected "missing net driver capability") := by
+  have hbne : (st.netHolder != some caller) = true := by
+    simp [bne, beq_false_of_ne hnot]
+  simp [MonitorState.step, hbne]
+
+/-- **Fail-Closed NIC DMA Unpinning (`unpinSlabFromNet_non_holder_refused`)**:
+any SIP other than the unique `netHolder` is unconditionally refused `unpinSlabFromNet` with
+zero state change. -/
+theorem unpinSlabFromNet_non_holder_refused {st : MonitorState} {caller : SipId}
+    {sid : SlabId} {ring : NetRingId}
+    (hnot : st.netHolder ≠ some caller) :
+    st.step (.unpinSlabFromNet caller sid ring) =
+      (st, .rejected "missing net driver capability") := by
+  have hbne : (st.netHolder != some caller) = true := by
+    simp [bne, beq_false_of_ne hnot]
+  simp [MonitorState.step, hbne]
+
+/-- **Zero-Race DMA Pinning Revokes CPU Write Access (`pinSlabForNet_revokes_cpu_write`)**:
+whenever `pinSlabForNet caller sid ring` succeeds, slab `sid` transitions to
+`.netDma caller cls ring` (for some `cls`) and becomes strictly non-writable by every CPU SIP. -/
+theorem pinSlabForNet_revokes_cpu_write {st st' : MonitorState}
+    {caller : SipId} {sid : SlabId} {ring : NetRingId}
+    (hwf : st.WellFormed)
+    (hstep : st.step (.pinSlabForNet caller sid ring) = (st', .ok)) :
+    ∃ s ∈ st'.mem.slabs, s.id = sid ∧ (∀ anySip, s.writableBy anySip = false) ∧
+      ∃ cls, s.owner = .netDma caller cls ring := by
+  simp only [MonitorState.step] at hstep
+  split at hstep; · cases hstep
+  cases hp : st.mem.pinSlabForNet caller sid ring with
+  | none => rw [hp] at hstep; cases hstep
+  | some mem' =>
+    rw [hp] at hstep; dsimp only at hstep; cases hstep
+    obtain ⟨_, _, _, ⟨cls, _, ⟨s, hsM, hsId, hsOwn⟩⟩, _⟩ :=
+      pinSlabForNet_wellFormed hwf.memOk hp
+    exact ⟨s, hsM, hsId, fun anySip => MemPool.Slab.netDma_not_writable hsOwn anySip, cls, hsOwn⟩
+
+/-- **DMA Unpinning Restores Live Owner (`unpinSlabFromNet_restores_owner`)**:
+whenever slab `sid` is pinned in `.netDma owner cls ring` with `st.isLiveSip owner = true`
+and `unpinSlabFromNet caller sid ring` succeeds, slab `sid` is restored to
+`.sipPrivate owner cls`. -/
+theorem unpinSlabFromNet_restores_owner {st st' : MonitorState}
+    {caller owner : SipId} {sid : SlabId} {cls : Nat} {ring : NetRingId} {s : Slab}
+    (hwf : st.WellFormed)
+    (hs : s ∈ st.mem.slabs)
+    (hsid : s.id = sid)
+    (hown : s.owner = .netDma owner cls ring)
+    (hlive : st.isLiveSip owner = true)
+    (hstep : st.step (.unpinSlabFromNet caller sid ring) = (st', .ok)) :
+    ∃ s' ∈ st'.mem.slabs, s'.id = sid ∧ s'.owner = .sipPrivate owner cls := by
+  simp only [MonitorState.step] at hstep
+  split at hstep; · cases hstep
+  cases hf : st.mem.findSlab? sid with
+  | none => rw [hf] at hstep; cases hstep
+  | some s0 =>
+    rw [hf] at hstep; dsimp only at hstep
+    obtain ⟨hs0M, hs0Id⟩ := mem_of_find?_eq_some hf
+    simp only [beq_iff_eq] at hs0Id
+    have hsEq : s0 = s := findSlab_unique hwf.memOk hs0M hs (hs0Id.trans hsid.symm)
+    subst hsEq
+    rw [hown] at hstep
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hlive] at hstep
+    cases hu : st.mem.unpinSlabFromNet sid ring true with
+    | none => rw [hu] at hstep; cases hstep
+    | some pair =>
+      rcases pair with ⟨owner', mem'⟩
+      rw [hu] at hstep; dsimp only at hstep; cases hstep
+      obtain ⟨_, _, _, ⟨cls', ⟨s1, hs1M, hs1Id, hs1Own⟩, ⟨s', hs'M, hs'Id, hs'Own⟩⟩, _⟩ :=
+        unpinSlabFromNet_wellFormed hwf.memOk hu
+      have hs1Eq : s1 = s0 := findSlab_unique hwf.memOk hs1M hs0M (hs1Id.trans hs0Id.symm)
+      rw [hs1Eq, hown] at hs1Own
+      cases hs1Own
+      simp only [↓reduceIte] at hs'Own
+      exact ⟨s', hs'M, hs'Id, hs'Own⟩
+
 
 /-- **Fail-Closed Function Registry (`spawnEntry_unloaded_rejected`)**:
 spawning any `targetAddr` that has not been loaded into the living runtime's Function Registry
@@ -4789,6 +5710,10 @@ theorem init_mkUniform_wellFormed {baseAddr : UInt64} {slabBytes n sipQuota numC
             intro s hs o c ho
             simp only [MonitorState.init, MemPool.mkUniform, List.mem_map] at hs
             obtain ⟨_, _, rfl⟩ := hs; cases ho
+          validNetDmaCls := by
+            intro s hs o c r ho
+            simp only [MonitorState.init, MemPool.mkUniform, List.mem_map] at hs
+            obtain ⟨_, _, rfl⟩ := hs; cases ho
           arenaIdsNodup := by simp [MonitorState.init, MemPool.mkUniform]
           arenaIdsLt := by simp [MonitorState.init, MemPool.mkUniform]
           arenasLive := by simp [MonitorState.init, MemPool.mkUniform]
@@ -4807,6 +5732,10 @@ theorem init_mkUniform_wellFormed {baseAddr : UInt64} {slabBytes n sipQuota numC
       ownedInTransit := by simp [MonitorState.init, ChannelTable.empty]
       frozenInQueueLive := by simp [MonitorState.init, ChannelTable.empty]
       arenaChanRefBalance := by simp [MonitorState.init, MemPool.mkUniform]
-      arenaChanRefExists := by simp [MonitorState.init, MemPool.mkUniform] }
+      arenaChanRefExists := by simp [MonitorState.init, MemPool.mkUniform]
+      netDmaRequiresHolder := by
+        intro _ s hs o c r ho
+        simp only [MonitorState.init, MemPool.mkUniform, List.mem_map] at hs
+        obtain ⟨_, _, rfl⟩ := hs; cases ho }
 
 end IxOS
