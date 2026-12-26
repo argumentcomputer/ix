@@ -56,7 +56,8 @@ def suite : IO Spec := do
     | .ok s =>
       s.total == 84 &&
       s.releaseCount == 41 &&
-      s.provedReleaseCount == 41 &&
+      s.provedReleaseCount == 13 &&
+      s.partialProofReleaseCount == 28 &&
       s.pendingReleaseCount == 0 &&
       s.zkInProgressCount == 0 &&
       s.devCount > 0 &&

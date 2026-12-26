@@ -17,9 +17,15 @@ Kernel-checked, `sorry`-free, `native_decide`-free, standard-axiom-only companio
 non-vacuity witness theorems paired with all 16 audited `.release` capstones:
 
 1. **Constructive Positive Acceptance (`NonVacKind.positiveAccept`):**
-   - `checkDecls_nonvacuous`: proves `∃ ev ds env, checkDecls .verified ev ds = .ok env`
+   - `checkDecls_nonvacuous` / `checkDecls_cfg_nonvacuous`: prove
+     `∃ ev ds env, checkDecls .verified ev ds = .ok env`
      for `Ix.Kernel.model_exists` and `Ix.Kernel.model_exists_cfg`.
-2. **Companion Non-Triviality Witnesses (`NonVacKind.companionTheorem`):**
+2. **Structural / Rejection Companion Witnesses Marked `.pendingPositiveWitness` (`P1-3`):**
+   `NonVacKind.companionTheorem` now enforces genuine positive acceptance witnesses (rejecting
+   conditional `verifyFn ... = .ok _ → ...` premises and negative-only `= false` / `≠ .ok _`
+   conclusions). Policies whose heavy ELF/STARK/IO/partial-elaborator verifiers do not yet have
+   a pure-kernel accepting byte witness are honestly marked `.pendingPositiveWitness` in
+   `IxE2EAudit.Registry`, while retaining these structural/rejection companion theorems:
    - `v10_exe_argument_bundle_nonvacuous` (`IxCC.Argument.V10.verifyV10ExeArgumentBundle`),
    - `v10_exe_argument_capstone_nonvacuous` / `v10_conjunct3_e909_nonvacuous` / `v10_conjunct3_old_vacuous_on_ixnn_e909` (positive non-vacuity of conjunct `(3)` via `verifyCellsCoreGrounded` on repackaged `E9 09` binaries, `#581`),
    - `checkBytesStrict_companion_witness` (`Ix.Kernel.Admission.checkBytesStrict`),

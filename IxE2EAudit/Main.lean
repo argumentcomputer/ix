@@ -91,7 +91,12 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
     ("NC18-tampered-spec-hash-pin", `IxE2EAudit.Tests.good_mock_capstone, `IxE2EAudit.Tests.good_mock_nonvac, .specHashMismatch,
       #[{ declName := `IxE2EAudit.Tests.MockSound
           expectedSha256 := "0000000000000000000000000000000000000000000000000000000000000000" }]),
-    ("NC24-banned-V7DbExtractionWitness", `IxE2EAudit.Tests.bad_banned_v7_db_extraction, `IxE2EAudit.Tests.good_mock_nonvac, .bannedSymbol, #[])
+    ("NC24-banned-V7DbExtractionWitness", `IxE2EAudit.Tests.bad_banned_v7_db_extraction, `IxE2EAudit.Tests.good_mock_nonvac, .bannedSymbol, #[]),
+    ("NC26-P0-2-strict-lock-bypass-False-imp", `IxE2EAudit.Tests.strict_lock_bypass, `IxE2EAudit.Tests.good_mock_nonvac, .vacuousConclusion, #[]),
+    ("NC27-P0-2-conj-bypass-unwhitelisted-prop", `IxE2EAudit.Tests.bad_conj_bypass_unwhitelisted_prop, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC28-P0-2-conj-bypass-forbidden-Type", `IxE2EAudit.Tests.bad_conj_bypass_forbidden_type, `IxE2EAudit.Tests.good_mock_nonvac, .forbiddenTypeCarrier, #[]),
+    ("NC29-P0-2-conj-bypass-sneaky-def", `IxE2EAudit.Tests.bad_conj_bypass_sneaky_def, `IxE2EAudit.Tests.good_mock_nonvac, .vacuousConclusion, #[]),
+    ("NC31-P0-2-closed-ground-eq-guard", `IxE2EAudit.Tests.bad_conj_closed_eq_guard, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[])
   ]
   let mkPol (id : String) (thm : Name) (nv : Name) (pins : Array SpecHashPin) : PremisePolicy := {
     id := id
@@ -282,6 +287,79 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
     else
       fails := fails.push s!"NC22 failed:\n{rep22.render true}"
 
+    -- Negative control 30 (`P0-2`): disconnected universal conjunct / unanchored required anchor
+    let nc30Pol : PremisePolicy := {
+      mkPol "NC30-P0-2-disconnected-anchor" `IxE2EAudit.Tests.bad_conj_disconnected_anchor
+        `IxE2EAudit.Tests.good_mock_nonvac #[] with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor]
+    }
+    let (rep30, cache') ← auditCapstone .strictRelease nc30Pol cache
+    cache := cache'
+    if !rep30.ok && rep30.issues.any (·.kind == .unanchoredConclusion) then
+      passed := passed + 1
+      logs := logs.push "  [CAUGHT] NC30-P0-2-disconnected-forall-unanchored -> unanchoredConclusion"
+    else
+      fails := fails.push s!"NC30 failed:\n{rep30.render true}"
+
+    -- Negative controls 32 & 33 + Positive Control 7 (`P1-3`): tightened `.companionTheorem`
+    let nc32Pol : PremisePolicy := {
+      mkPol "NC32-P1-3-companion-conditional" `IxE2EAudit.Tests.good_mock_capstone
+        `IxE2EAudit.Tests.bad_companion_conditional_verify #[] with
+      nonVacKind := .companionTheorem
+    }
+    let (rep32, cache') ← auditCapstone .strictRelease nc32Pol cache
+    cache := cache'
+    if !rep32.ok && rep32.issues.any (·.kind == .invalidNonVacWitness) then
+      passed := passed + 1
+      logs := logs.push "  [CAUGHT] NC32-P1-3-companion-conditional-verify-premise -> invalidNonVacWitness"
+    else
+      fails := fails.push s!"NC32 failed:\n{rep32.render true}"
+
+    let nc33Pol : PremisePolicy := {
+      id := "NC33-P1-3-companion-negative-only"
+      thmName := `IxE2EAudit.Tests.good_mock_bool_capstone
+      verifyFn := `IxE2EAudit.Tests.mockVerifyBool
+      returnShape := .boolTrue
+      pinnedArgs := #[{ argIndex := 0, allowedConsts := #[`IxE2EAudit.Tests.pinnedMockVk] }]
+      allowTypeCarrier := false
+      allowedDataTypes := #[`ByteArray]
+      requireNonVac := `IxE2EAudit.Tests.bad_companion_negative_only
+      nonVacKind := .companionTheorem
+      phase := .strictProved
+    }
+    let (rep33, cache') ← auditCapstone .strictRelease nc33Pol cache
+    cache := cache'
+    if !rep33.ok && rep33.issues.any (·.kind == .invalidNonVacWitness) then
+      passed := passed + 1
+      logs := logs.push "  [CAUGHT] NC33-P1-3-companion-negative-only-false -> invalidNonVacWitness"
+    else
+      fails := fails.push s!"NC33 failed:\n{rep33.render true}"
+
+    let pc07Pol : PremisePolicy := {
+      mkPol "PC07-P1-3-companion-positive" `IxE2EAudit.Tests.good_mock_capstone
+        `IxE2EAudit.Tests.good_companion_accept_witness #[] with
+      nonVacKind := .companionTheorem
+    }
+    let (rep07, cache') ← auditCapstone .strictRelease pc07Pol cache
+    cache := cache'
+    if rep07.status == .passedStrict then
+      passed := passed + 1
+      logs := logs.push "  [PASS] PC07-P1-3-companion-positive-accept (strictRelease, nonVacKind=companionTheorem)"
+    else
+      fails := fails.push s!"PC07 failed:\n{rep07.render true}"
+
+    -- Negative control 34 (`P1-3`): fail-closed budget truncation
+    match curEnv.find? `IxE2EAudit.Tests.good_mock_capstone with
+    | some (.thmInfo gInfo) =>
+      let scanTrunc := scanBannedInExpr curEnv #[] gInfo.type 1
+      let normTrunc ← normalizePremise #[] {} gInfo.type false true 0
+      if scanTrunc.truncated && normTrunc.truncated then
+        passed := passed + 1
+        logs := logs.push "  [CAUGHT] NC34-P1-3-budget-truncation -> fail-closed truncated=true"
+      else
+        fails := fails.push s!"NC34 failed: scan={scanTrunc.truncated}, norm={normTrunc.truncated}"
+    | _ => fails := fails.push "NC34: missing good_mock_capstone"
+
     return (passed, fails, logs)
 
 def main (args : List String) : IO UInt32 := do
@@ -333,7 +411,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"FAIL: AcceptPaths.validateLedger failed: {err}"
       return 1
     | .ok ls =>
-      IO.println s!"Ledger: {ls.total} paths ({ls.releaseCount} release: {ls.provedReleaseCount} proved, {ls.pendingReleaseCount} pendingTracks, {ls.zkInProgressCount} zkInProgress; {ls.devCount} dev, {ls.relabelCount} relabel, {ls.removeCount} remove)"
+      IO.println s!"Ledger: {ls.total} paths ({ls.releaseCount} release: {ls.provedReleaseCount} proved, {ls.partialProofReleaseCount} partialProof, {ls.pendingReleaseCount} pendingTracks, {ls.zkInProgressCount} zkInProgress; {ls.devCount} dev, {ls.relabelCount} relabel, {ls.removeCount} remove)"
     -- 2. Load compiled kernel environment
     let env ← loadAuditEnvironment #[`IxE2EAudit.AuditEnv, `IxE2EAudit.Tests]
     -- 3. Run adversarial negative-control + positive-control self-tests
@@ -352,7 +430,8 @@ def main (args : List String) : IO UInt32 := do
     let nRatchet := summary.countStatus .passedBaselineRatchet
     let nPlanned := summary.countStatus .planned
     let nFailed := summary.countStatus .failed
-    IO.println s!"\nSummary ({modeLabel}): selfTests={stPassed}/{stPassed}, strictProved={nStrict}, baselineRatchet={nRatchet}, planned={nPlanned}, failed={nFailed}"
+    let nNonVacPending := summary.countNonVacPending
+    IO.println s!"\nSummary ({modeLabel}): selfTests={stPassed}/{stPassed}, strictProved={nStrict}, baselineRatchet={nRatchet}, planned={nPlanned}, failed={nFailed}, nonVacPending={nNonVacPending}/{summary.reports.size}"
     if summary.allPassed then
       IO.println s!"RESULT: PASS ({modeLabel})"
       return 0

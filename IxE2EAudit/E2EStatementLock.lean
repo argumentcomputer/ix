@@ -113,11 +113,19 @@ private def shouldTraverseBannedDeps (n : Name) : Bool :=
     s == "Array" || s == "Option" || s == "ByteArray" || s == "String" ||
     s == "Except" || s == "Prod" || s == "Sigma" || s == "Nonempty")
 
+/-- Result of scanning an `Expr` and its transitive `constDeps` for banned symbols,
+with explicit fail-closed `truncated` flag when `maxNodes` is hit (`P1-3`). -/
+structure BannedScanResult where
+  hardHits : Array (Name × String) := #[]
+  relHits : Array (Name × String) := #[]
+  truncated : Bool := false
+  deriving Repr, Inhabited
+
 /-- Scan `e` directly AND transitively through `ClosureManifest.constDeps` for any symbol
 in `hardBannedSymbols` or `releaseBannedSymbols ++ extraBanned`.
-Returns `(hardHits, releaseHits)` as `(bannedSym, tracePath)` pairs. -/
+Sets `truncated := true` if the BFS queue exceeds `maxNodes` (zero silent truncation, `P1-3`). -/
 def scanBannedInExpr (env : Environment) (extraBanned : Array Name) (e : Expr)
-    (maxNodes : Nat := 8000) : Array (Name × String) × Array (Name × String) := Id.run do
+    (maxNodes : Nat := 100000) : BannedScanResult := Id.run do
   let mut visited : Std.HashSet Name := {}
   let mut hardHits : Array (Name × String) := #[]
   let mut relHits : Array (Name × String) := #[]
@@ -146,59 +154,74 @@ def scanBannedInExpr (env : Environment) (extraBanned : Array Name) (e : Expr)
           if !visited.contains dep then
             visited := visited.insert dep
             queue := queue.push (dep, s!"{path} -> {dep}")
-  return (hardHits, relHits)
+  return { hardHits, relHits, truncated := idx < queue.size }
 
 /-! ## Section 3: Deep Premise & Telescope Normalization -/
 
-/-- State tracking any banned symbols discovered inside dropped `letE` values or
-`optParam`/`autoParam` default arguments during normalization. -/
+/-- State tracking any banned symbols or budget exhaustion discovered during normalization. -/
 private structure NormAcc where
   hardHits : Array (Name × String) := #[]
   relHits : Array (Name × String) := #[]
+  truncated : Bool := false
+
+/-- Result of normalizing a premise or conclusion expression. -/
+structure NormResult where
+  expr : Expr
+  hardHits : Array (Name × String) := #[]
+  relHits : Array (Name × String) := #[]
+  truncated : Bool := false
 
 private def recordExprBanned (env : Environment) (extraBanned : Array Name)
     (e : Expr) (acc : NormAcc) : NormAcc :=
-  let (h, r) := scanBannedInExpr env extraBanned e
-  { hardHits := acc.hardHits ++ h, relHits := acc.relHits ++ r }
+  let res := scanBannedInExpr env extraBanned e
+  { hardHits := acc.hardHits ++ res.hardHits
+    relHits := acc.relHits ++ res.relHits
+    truncated := acc.truncated || res.truncated }
 
 /-- Recursively unfold `mdata`, `optParam`, `autoParam`, `letE`, head-beta redexes,
-`abbrev`s, `Ix.Cert.*`/`IxCC.Argument.*`/`IxE2EAudit.*` `Prop` wrappers, and (when
-`exposeTelescope := true`) any transparent `Prop` definition whose unfolding exposes
-a `∀`/`letE`/`optParam`/`autoParam` telescope.
+`abbrev`s, `Ix.Cert.*`/`IxCC.Argument.*`/`IxE2EAudit.*` `Prop` wrappers (when
+`unfoldEagerPrefixes := true`), and (when `exposeTelescope := true`) any transparent
+`Prop` definition whose unfolding exposes a `∀`/`letE`/`optParam`/`autoParam` telescope.
 
 Stops before unfolding any constant in `stopConsts` or any banned symbol, so banned
-symbols are ALWAYS preserved and caught by name! -/
+symbols are ALWAYS preserved and caught by name! Sets `acc.truncated := true` if `fuel == 0`
+(zero silent truncation, `P1-3`). -/
 private partial def normalizePremiseCore
-    (extraBanned : Array Name) (stopConsts : NameSet) (exposeTelescope : Bool)
+    (extraBanned : Array Name) (stopConsts : NameSet)
+    (exposeTelescope : Bool) (unfoldEagerPrefixes : Bool)
     (seen : NameSet) (fuel : Nat) (e : Expr) : StateT NormAcc MetaM Expr := do
-  if fuel == 0 then return e
+  if fuel == 0 then
+    modify fun acc => { acc with truncated := true }
+    return e
   let e := e.consumeMData
   -- Unwrap `optParam α default` and `autoParam α tacName`, scanning the dropped argument first.
   if e.isAppOfArity ``optParam 2 || e.isAppOfArity ``autoParam 2 then
     let env ← getEnv
     let dropped := e.appArg!
     modify (recordExprBanned env extraBanned dropped)
-    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope seen (fuel - 1) e.appFn!.appArg!
+    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope unfoldEagerPrefixes
+      seen (fuel - 1) e.appFn!.appArg!
   -- Zeta-reduce `letE`, scanning both type and value for banned symbols before instantiating!
   match e with
   | .letE _ ty val body _ =>
     let env ← getEnv
     modify (recordExprBanned env extraBanned ty)
     modify (recordExprBanned env extraBanned val)
-    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope seen (fuel - 1)
-      (body.instantiate1 val)
+    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope unfoldEagerPrefixes
+      seen (fuel - 1) (body.instantiate1 val)
   | _ => pure ()
   if e.isHeadBetaTarget then
-    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope seen (fuel - 1) e.headBeta
+    return ← normalizePremiseCore extraBanned stopConsts exposeTelescope unfoldEagerPrefixes
+      seen (fuel - 1) e.headBeta
   if let some c := e.getAppFn.constName? then
     if !seen.contains c && !stopConsts.contains c && !isAnyBannedName extraBanned c then
       let env ← getEnv
       if let some (.defnInfo info) := env.find? c then
         let isPropE ← try isProp e catch _ => pure false
-        let eager := info.hints.isAbbrev || (isPropE && hasEagerPropPrefix c)
+        let eager := info.hints.isAbbrev || (unfoldEagerPrefixes && isPropE && hasEagerPropPrefix c)
         if eager then
           if let some unfolded ← unfoldDefinition? e then
-            return ← normalizePremiseCore extraBanned stopConsts exposeTelescope
+            return ← normalizePremiseCore extraBanned stopConsts exposeTelescope unfoldEagerPrefixes
               (seen.insert c) (fuel - 1) unfolded
         else if exposeTelescope && isPropE then
           if let some unfolded ← unfoldDefinition? e then
@@ -206,17 +229,20 @@ private partial def normalizePremiseCore
             let u := if u.isHeadBetaTarget then u.headBeta else u
             if u.isForall || u.isLet ||
                u.isAppOfArity ``optParam 2 || u.isAppOfArity ``autoParam 2 then
-              return ← normalizePremiseCore extraBanned stopConsts exposeTelescope
+              return ← normalizePremiseCore extraBanned stopConsts exposeTelescope unfoldEagerPrefixes
                 (seen.insert c) (fuel - 1) u
   return e
 
 /-- Normalize a binder domain or sub-expression (unfolding `optParam`, `autoParam`, `letE`,
-`abbrev`s, and `Ix.Cert.*`/`IxCC.Argument.*`/`IxE2EAudit.*` `Prop` definitions). -/
+`abbrev`s, and optionally `Ix.Cert.*`/`IxCC.Argument.*`/`IxE2EAudit.*` `Prop` definitions).
+Reports fail-closed `truncated := true` if fuel or `scanBannedInExpr` node budget is hit. -/
 def normalizePremise (extraBanned : Array Name) (stopConsts : NameSet)
-    (e : Expr) (exposeTelescope : Bool := false) :
-    MetaM (Expr × Array (Name × String) × Array (Name × String)) := do
-  let (e', acc) ← (normalizePremiseCore extraBanned stopConsts exposeTelescope {} 64 e).run {}
-  return (e', acc.hardHits, acc.relHits)
+    (e : Expr) (exposeTelescope : Bool := false)
+    (unfoldEagerPrefixes : Bool := true) (fuel : Nat := 128) :
+    MetaM NormResult := do
+  let (e', acc) ← (normalizePremiseCore extraBanned stopConsts exposeTelescope
+    unfoldEagerPrefixes {} fuel e).run {}
+  return { expr := e', hardHits := acc.hardHits, relHits := acc.relHits, truncated := acc.truncated }
 
 /-! ## Section 4: Closed `Sort u` Concrete Data-Type Whitelist -/
 
@@ -234,7 +260,9 @@ data types, and (only when `pol.allowPureDataArrows = true`) non-dependent pure 
 partial def isAllowedDataType (pol : PremisePolicy) (stopConsts : NameSet)
     (dataFVars : FVarIdSet) (dom : Expr) (fuel : Nat := 32) : MetaM Bool := do
   if fuel == 0 then return false
-  let (dom, _, _) ← normalizePremise pol.bannedSubexpr stopConsts dom false
+  let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false
+  if domRes.truncated then return false
+  let dom := domRes.expr
   match dom with
   | .sort _ | .fvar _ | .mvar _ | .bvar _ | .lit _ | .lam _ _ _ _ => return false
   | .forallE _ a b _ =>
@@ -255,7 +283,9 @@ partial def isAllowedDataType (pol : PremisePolicy) (stopConsts : NameSet)
     -- `Checked statement artifact limits`): type arguments must themselves be allowed data
     -- types, and value indices must be closed or already-whitelisted data fvars.
     args.allM fun a => do
-      let (a', _, _) ← normalizePremise pol.bannedSubexpr stopConsts a false
+      let aRes ← normalizePremise pol.bannedSubexpr stopConsts a false
+      if aRes.truncated then return false
+      let a' := aRes.expr
       let aIsType ← try isType a' catch _ => pure false
       if aIsType then
         isAllowedDataType pol stopConsts dataFVars a' (fuel - 1)
@@ -400,8 +430,16 @@ private def checkStrictVerifyEq (pol : PremisePolicy) (stopConsts : NameSet)
     (h : Expr) (dataFVars : FVarIdSet) : MetaM VerifyEqResult := do
   unless h.isAppOfArity ``Eq 3 do
     return .notVerifyEq
-  let (lhs, _, _) ← normalizePremise pol.bannedSubexpr stopConsts h.appFn!.appArg! false
-  let (rhs, _, _) ← normalizePremise pol.bannedSubexpr stopConsts h.appArg! false
+  let lhsRes ← normalizePremise pol.bannedSubexpr stopConsts h.appFn!.appArg! false
+  let rhsRes ← normalizePremise pol.bannedSubexpr stopConsts h.appArg! false
+  if lhsRes.truncated || rhsRes.truncated then
+    return .invalid {
+      kind := .budgetExceeded
+      symbol? := some pol.verifyFn
+      message := s!"normalization fuel/node budget exceeded while checking `{pol.verifyFn}` acceptance equation"
+    }
+  let lhs := lhsRes.expr
+  let rhs := rhsRes.expr
   -- Catch inverted/obfuscated forms like `(verifyFn ... == .error ...) = true`.
   if !lhs.getAppFn.isConstOf pol.verifyFn then
     if lhs.find? (fun s => s.isConstOf pol.verifyFn) |>.isSome then
@@ -423,7 +461,14 @@ private def checkStrictVerifyEq (pol : PremisePolicy) (stopConsts : NameSet)
   let mut seenInputs : FVarIdSet := {}
   for i in [0:args.size] do
     let aRaw := args[i]!
-    let (a, _, _) ← normalizePremise pol.bannedSubexpr stopConsts aRaw false
+    let aRes ← normalizePremise pol.bannedSubexpr stopConsts aRaw false
+    if aRes.truncated then
+      return .invalid {
+        kind := .budgetExceeded
+        symbol? := some pol.verifyFn
+        message := s!"normalization fuel/node budget exceeded on arg {i} of `{pol.verifyFn}`"
+      }
+    let a := aRes.expr
     if let some pin := pol.pinnedArgs.find? (·.argIndex == i) then
       if a.hasFVar then
         return .invalid {
@@ -468,35 +513,353 @@ private def checkStrictVerifyEq (pol : PremisePolicy) (stopConsts : NameSet)
   | .error iss => return .invalid iss
   | .ok (outFVars, mustUseOutFVars) => return .matched seenInputs outFVars mustUseOutFVars
 
-/-! ## Section 6: Vacuous Conclusion & Companion Non-Vacuity Verification -/
+/-! ## Section 6: Conjunction-Conclusion Bypass Lock (`P0-2`), Anchor Binding & Non-Vacuity (`P1-3`) -/
 
-/-- Check whether `concl` is vacuous (`False`, `True`, top-level `Not`, or contains any
-`Or _ False` / `Or False _` disjunct). -/
-private def checkConclusionNonVacuous (pol : PremisePolicy) (stopConsts : NameSet)
-    (concl : Expr) : MetaM (Option AuditIssue) := do
-  let (c, _, _) ← normalizePremise pol.bannedSubexpr stopConsts concl false
+/-- Check whether `e` is a literal zero (`0 : Nat` or `OfNat.ofNat ... 0`). -/
+private def isNatZeroLit (e : Expr) : Bool :=
+  let e := e.consumeMData
+  match e with
+  | .lit (.natVal 0) => true
+  | .const ``Nat.zero _ => true
+  | _ =>
+    if e.isAppOfArity ``OfNat.ofNat 3 then
+      match e.appFn!.appArg!.consumeMData with
+      | .lit (.natVal 0) => true
+      | _ => false
+    else false
+
+/-- Structural/index Prop expressions allowed as implication premises inside conclusions ONLY
+when they reference at least one bound variable (blocking ground contradictions like `0 = 1 → P`
+and vacuous bounds like `n < 0 → P`). Recognizes both un-unfolded heads (`Eq`, `Ne`, `LT.lt`,
+`LE.le`, `GT.gt`, `GE.ge`, `Membership.mem`, `Nat.lt`, `Nat.le`) and kernel `.proj` projections
+(`LT.1`, `LE.1`, `Membership.1`). -/
+private def isStructuralConclGuardExpr (e : Expr) : Bool :=
+  if !e.hasFVar then
+    false
+  else
+    let fn := e.getAppFn.consumeMData
+    let args := e.getAppArgs
+    match fn with
+    | .const head _ =>
+      if head == ``LT.lt || head == ``Nat.lt then
+        !(args.size >= 2 && isNatZeroLit args.back!)
+      else
+        head == ``Eq || head == ``Ne || head == ``Membership.mem ||
+        head == ``LE.le || head == ``GT.gt || head == ``GE.ge || head == ``Nat.le
+    | .proj s _ _ =>
+      if s == ``LT then
+        !(args.size >= 2 && isNatZeroLit args.back!)
+      else
+        s == ``LE || s == ``Membership
+    | _ => false
+
+/-- True iff `e` is a vacuous empty/false proposition or type (`False`, `Empty`, `PEmpty`). -/
+private def isVacuousDomain (e : Expr) : Bool :=
+  e.isConstOf ``False || e.isConstOf ``Empty || e.isConstOf ``PEmpty
+
+/-- True iff `e` contains any free variable in `fvs`. -/
+private def exprHasAnyFVar (fvs : FVarIdSet) (e : Expr) : Bool :=
+  (e.find? fun s =>
+    match s with
+    | .fvar fid => fvs.contains fid
+    | _ => false).isSome
+
+/-- Check whether `∀ (W : Type u), body` is an explicitly structured closed SetTheory model
+quantifier `∀ (W : Type u) [Ix.Kernel.SetTheory W], ...`. -/
+private def isClosedSetTheoryQuant (pol : PremisePolicy) (stopConsts : NameSet)
+    (n : Name) (dom' body : Expr) (bi : BinderInfo) : MetaM Bool := do
+  unless pol.allowTypeCarrier && pol.allowedInsts.contains `Ix.Kernel.SetTheory do
+    return false
+  withLocalDecl n bi dom' fun x => do
+    let bRes ← normalizePremise pol.bannedSubexpr stopConsts (body.instantiate1 x) false false
+    if bRes.truncated then return false
+    match bRes.expr with
+    | .forallE _ instDom _ .instImplicit =>
+      let iRes ← normalizePremise pol.bannedSubexpr stopConsts instDom false false
+      if iRes.truncated then return false
+      return iRes.expr.getAppFn.isConstOf `Ix.Kernel.SetTheory
+    | _ => return false
+
+/-- Peek one unfolding step on a transparent `Prop` definition inside a conclusion to detect
+sneaky vacuous wrappers (`def Sneaky := False → P`, `def SneakyTrue := True`,
+`def SneakyOrFalse := P ∨ False`) without unfolding legitimate specification predicates. -/
+private def unfoldVacuousWrapper? (pol : PremisePolicy) (stopConsts : NameSet)
+    (e : Expr) : MetaM (Option Expr) := do
+  let some c := e.getAppFn.constName? | return none
+  if stopConsts.contains c || isAnyBannedName pol.bannedSubexpr c then return none
+  let env ← getEnv
+  let some (.defnInfo _) := env.find? c | return none
+  let isPropE ← try isProp e catch _ => pure false
+  unless isPropE do return none
+  let some u ← unfoldDefinition? e | return none
+  let u := u.consumeMData
+  let u := if u.isHeadBetaTarget then u.headBeta else u
+  if u.isConstOf ``False || u.isConstOf ``True || u.isAppOf ``Not then
+    return some u
+  if u.isAppOfArity ``Or 2 &&
+     (u.appArg!.consumeMData.isConstOf ``False || u.appFn!.appArg!.consumeMData.isConstOf ``False) then
+    return some u
+  if let .forallE _ dom _ _ := u then
+    let dRes ← normalizePremise pol.bannedSubexpr stopConsts dom false false
+    if dRes.truncated || isVacuousDomain dRes.expr ||
+       !dRes.hardHits.isEmpty || !dRes.relHits.isEmpty then
+      return some u
+  return none
+
+/-- Recursively audit `concl` across `And`, `Or`, `Exists`, `letE`, and `.forallE` (`P0-2`),
+preventing conjunction-conclusion telescope bypasses (`BasicHeaderFact c ∧ (False → FullSoundness)`
+or smuggling `Type*` carriers / unwhitelisted `Prop` premises inside `concl`). -/
+private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : NameSet)
+    (outerDataFVars : FVarIdSet) (e : Expr)
+    (isRootConcl : Bool := true) (atTopConjunct : Bool := true) (fuel : Nat := 128) :
+    MetaM (Array AuditIssue) := do
+  if fuel == 0 then
+    return #[{ kind := .budgetExceeded, message := "conclusion inspection exceeded fuel limit" }]
+  let mut issues : Array AuditIssue := #[]
+  let nRes ← normalizePremise pol.bannedSubexpr stopConsts e false false
+  if nRes.truncated then
+    issues := issues.push { kind := .budgetExceeded, message := "normalization fuel/node budget exceeded inside conclusion" }
+  for (sym, path) in nRes.hardHits ++ nRes.relHits do
+    issues := issues.push {
+      kind := .bannedSymbol
+      symbol? := some sym
+      message := s!"banned symbol `{sym}` inside conclusion ({path})"
+    }
+  let mut c := nRes.expr
+  if let some u ← unfoldVacuousWrapper? pol stopConsts c then
+    c := u
   if c.isConstOf ``False then
-    return some { kind := .vacuousConclusion, message := "conclusion is `False`" }
+    return issues.push { kind := .vacuousConclusion, message := "conclusion conjunct is `False`" }
   if c.isConstOf ``True then
-    return some { kind := .vacuousConclusion, message := "conclusion is trivially `True`" }
+    return issues.push { kind := .vacuousConclusion, message := "conclusion conjunct is trivially `True`" }
   if c.isAppOf ``Not then
-    return some { kind := .vacuousConclusion, message := s!"top-level negated conclusion `{← ppExpr c}`" }
-  let hasFalseDisjunct := c.find? fun s =>
-    s.isAppOfArity ``Or 2 &&
-      (s.appArg!.consumeMData.isConstOf ``False || s.appFn!.appArg!.consumeMData.isConstOf ``False)
-  if hasFalseDisjunct.isSome then
-    return some { kind := .vacuousConclusion, message := "conclusion contains vacuous `∨ False` / `False ∨` disjunct" }
+    if isRootConcl then
+      return issues.push { kind := .vacuousConclusion, message := s!"top-level negated conclusion `{← ppExpr c}`" }
+    let innerRes ← normalizePremise pol.bannedSubexpr stopConsts c.appArg! false false
+    if innerRes.truncated then
+      issues := issues.push { kind := .budgetExceeded, message := "normalization budget exceeded inside negated conclusion conjunct" }
+    if innerRes.expr.isConstOf ``False || innerRes.expr.isConstOf ``True then
+      return issues.push { kind := .vacuousConclusion, message := s!"conclusion conjunct is trivially `{← ppExpr c}`" }
+  if isRootConcl && c.isAppOf ``Ne then
+    return issues.push { kind := .vacuousConclusion, message := s!"top-level negated conclusion `{← ppExpr c}`" }
+  if c.isAppOfArity ``And 2 then
+    let lIss ← checkConclusionExpr pol stopConsts outerDataFVars c.appFn!.appArg! false atTopConjunct (fuel - 1)
+    let rIss ← checkConclusionExpr pol stopConsts outerDataFVars c.appArg! false atTopConjunct (fuel - 1)
+    return issues ++ lIss ++ rIss
+  if c.isAppOfArity ``Or 2 then
+    let l := c.appFn!.appArg!.consumeMData
+    let r := c.appArg!.consumeMData
+    if l.isConstOf ``False || r.isConstOf ``False then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := "conclusion contains vacuous `∨ False` / `False ∨` disjunct"
+      }
+    let lIss ← checkConclusionExpr pol stopConsts outerDataFVars l false false (fuel - 1)
+    let rIss ← checkConclusionExpr pol stopConsts outerDataFVars r false false (fuel - 1)
+    return issues ++ lIss ++ rIss
+  if c.isAppOfArity ``Exists 2 then
+    let lam := c.appArg!.consumeMData
+    if let .lam n ty body bi := lam then
+      let tyRes ← normalizePremise pol.bannedSubexpr stopConsts ty false false
+      if tyRes.truncated then
+        issues := issues.push { kind := .budgetExceeded, message := s!"normalization exceeded budget on existential `{n}`" }
+      if isVacuousDomain tyRes.expr then
+        issues := issues.push { kind := .vacuousConclusion, message := s!"existential witness `{n}` has vacuous domain `{← ppExpr tyRes.expr}`" }
+      let bIss ← withLocalDecl n bi tyRes.expr fun x =>
+        checkConclusionExpr pol stopConsts outerDataFVars (body.instantiate1 x) false false (fuel - 1)
+      return issues ++ bIss
+    return issues
+  match c with
+  | .forallE n dom body bi =>
+    if atTopConjunct && !pol.allowDisconnectedConclForalls && !outerDataFVars.isEmpty &&
+       !exprHasAnyFVar outerDataFVars c then
+      issues := issues.push {
+        kind := .unanchoredConclusion
+        message := s!"disconnected universally quantified conclusion conjunct `{← ppExpr c}` references zero outer telescope variables"
+      }
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false false
+    if domRes.truncated then
+      issues := issues.push { kind := .budgetExceeded, message := s!"normalization exceeded budget on conclusion binder `{n}`" }
+    for (sym, path) in domRes.hardHits ++ domRes.relHits do
+      issues := issues.push {
+        kind := .bannedSymbol
+        symbol? := some sym
+        message := s!"banned symbol `{sym}` in conclusion binder `{n}` ({path})"
+      }
+    let dom' := domRes.expr
+    if dom'.isSort && !dom'.isProp then
+      let isSetTh ← isClosedSetTheoryQuant pol stopConsts n dom' body bi
+      if !isSetTh && !(pol.allowTypeCarrier && pol.allowConclDomainCarriers) then
+        issues := issues.push {
+          kind := .forbiddenTypeCarrier
+          message := s!"conclusion introduces forbidden `Sort/Type` carrier binder `{n} : {← ppExpr dom'}`"
+        }
+    else if bi == .instImplicit then
+      let head := dom'.getAppFn.constName?.getD .anonymous
+      unless pol.allowedInsts.contains head do
+        issues := issues.push {
+          kind := .unwhitelistedTypeclass
+          symbol? := some head
+          message := s!"conclusion introduces unwhitelisted typeclass binder `[{n} : {← ppExpr dom'}]` (head `{head}`)"
+        }
+    else if ← isProp dom' then
+      if isVacuousDomain dom' then
+        issues := issues.push {
+          kind := .vacuousConclusion
+          message := s!"conclusion contains vacuous `{← ppExpr dom'}` implication premise `{n}`"
+        }
+      else
+        let head := dom'.getAppFn.constName?.getD (if dom'.isForall then `Forall else .anonymous)
+        let allowedStructural := isStructuralConclGuardExpr dom'
+        let allowedExplicit := pol.allowedHyps.contains head || pol.allowedConclHyps.contains head
+        unless allowedStructural || allowedExplicit do
+          let domStr := (← ppExpr dom').pretty 160
+          issues := issues.push {
+            kind := .unwhitelistedPropHyp
+            symbol? := some head
+            message := s!"conclusion contains unwhitelisted Prop premise `{n} : {domStr}` (head `{head}`)"
+          }
+    else if isVacuousDomain dom' then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := s!"conclusion universally quantifies over empty domain `{n} : {← ppExpr dom'}`"
+      }
+    let bodyIss ← withLocalDecl n bi dom' fun x =>
+      checkConclusionExpr pol stopConsts outerDataFVars (body.instantiate1 x) false false (fuel - 1)
+    return issues ++ bodyIss
+  | _ =>
+    let hasFalseDisjunct := c.find? fun s =>
+      s.isAppOfArity ``Or 2 &&
+        (s.appArg!.consumeMData.isConstOf ``False || s.appFn!.appArg!.consumeMData.isConstOf ``False)
+    if hasFalseDisjunct.isSome then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := "conclusion contains vacuous `∨ False` / `False ∨` disjunct"
+      }
+    return issues
+
+/-- Check whether `concl` is non-vacuous and free of conjunction-conclusion telescope bypasses
+(`P0-2`). Returns all discovered issues (empty iff clean). -/
+private def checkConclusionNonVacuous (pol : PremisePolicy) (stopConsts : NameSet)
+    (outerDataFVars : FVarIdSet) (concl : Expr) : MetaM (Array AuditIssue) :=
+  checkConclusionExpr pol stopConsts outerDataFVars concl true true 128
+
+/-- Search `e` for an occurrence of `anchor` bound to `anchoredFVars` (outer telescope fvars
+or existential/let binders whose defining witness/body references `anchoredFVars`), refusing
+to count occurrences inside disconnected inner universal quantifications (`P0-2`). -/
+private partial def findAnchoredConst (pol : PremisePolicy) (stopConsts : NameSet)
+    (anchoredFVars : FVarIdSet) (anchor : Name) (e : Expr) (fuel : Nat := 128) : MetaM Bool := do
+  if fuel == 0 then return false
+  let nRes ← normalizePremise pol.bannedSubexpr stopConsts e false false
+  let c := nRes.expr
+  if c.isAppOfArity ``And 2 then
+    if ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appFn!.appArg! (fuel - 1) then
+      return true
+    return ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appArg! (fuel - 1)
+  if c.isAppOfArity ``Or 2 then
+    if ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appFn!.appArg! (fuel - 1) then
+      return true
+    return ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appArg! (fuel - 1)
+  if c.isAppOfArity ``Exists 2 then
+    if let .lam n ty body bi := c.appArg!.consumeMData then
+      let tyRes ← normalizePremise pol.bannedSubexpr stopConsts ty false false
+      let ty' := tyRes.expr
+      if ty'.getUsedConstants.contains anchor && exprHasAnyFVar anchoredFVars ty' then
+        return true
+      return ← withLocalDecl n bi ty' fun x => do
+        let b := body.instantiate1 x
+        let anchored' := if exprHasAnyFVar anchoredFVars ty' || exprHasAnyFVar anchoredFVars b
+          then anchoredFVars.insert x.fvarId! else anchoredFVars
+        findAnchoredConst pol stopConsts anchored' anchor b (fuel - 1)
+    return false
+  match c with
+  | .forallE n dom body bi =>
+    -- A disconnected universal conjunct with zero outer telescope fvars NEVER satisfies an anchor!
+    unless exprHasAnyFVar anchoredFVars c do
+      return false
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false false
+    let dom' := domRes.expr
+    if dom'.getUsedConstants.contains anchor && exprHasAnyFVar anchoredFVars dom' then
+      return true
+    return ← withLocalDecl n bi dom' fun x =>
+      findAnchoredConst pol stopConsts anchoredFVars anchor (body.instantiate1 x) (fuel - 1)
+  | _ =>
+    if c.getUsedConstants.contains anchor && exprHasAnyFVar anchoredFVars c then
+      return true
+    return false
+
+/-- Verify every `pol.requiredAnchors` constant appears in `concl` bound to outer telescope
+variables (`P0-2`), never solely inside disconnected free inner universally quantified props. -/
+private def checkRequiredAnchors (pol : PremisePolicy) (stopConsts : NameSet)
+    (outerDataFVars : FVarIdSet) (concl : Expr) : MetaM (Array AuditIssue) := do
+  let mut issues : Array AuditIssue := #[]
+  for anchor in pol.requiredAnchors do
+    unless ← findAnchoredConst pol stopConsts outerDataFVars anchor concl do
+      issues := issues.push {
+        kind := .unanchoredConclusion
+        symbol? := some anchor
+        message := s!"required anchor `{anchor}` does not appear bound to outer telescope variables in conclusion"
+      }
+  return issues
+
+/-- Check whether `e` is a genuine positive acceptance equation `pol.verifyFn ... = rhs`
+matching `pol.returnShape` (and optionally enforcing `pol.pinnedArgs`). -/
+private def checkAcceptanceEqAtom (pol : PremisePolicy) (stopConsts : NameSet)
+    (e : Expr) (enforcePins : Bool) : MetaM (Option String) := do
+  unless e.isAppOfArity ``Eq 3 do
+    return some s!"non-vacuity witness body is not an equality `verifyFn ... = ...`, got `{← ppExpr e}`"
+  let lhsRes ← normalizePremise pol.bannedSubexpr stopConsts e.appFn!.appArg! false
+  let rhsRes ← normalizePremise pol.bannedSubexpr stopConsts e.appArg! false
+  if lhsRes.truncated || rhsRes.truncated then
+    return some "normalization fuel/node budget exceeded in non-vacuity witness"
+  let lhs := lhsRes.expr
+  let rhs := rhsRes.expr
+  unless lhs.getAppFn.isConstOf pol.verifyFn do
+    return some s!"non-vacuity witness LHS head is not `{pol.verifyFn}`, got `{← ppExpr lhs}`"
+  if enforcePins then
+    let args := lhs.getAppArgs
+    for pin in pol.pinnedArgs do
+      unless pin.argIndex < args.size do
+        return some s!"non-vacuity witness pinned arg {pin.argIndex} out of bounds"
+      let aRes ← normalizePremise pol.bannedSubexpr stopConsts args[pin.argIndex]! false
+      if aRes.truncated then
+        return some s!"normalization budget exceeded on non-vacuity witness pinned arg {pin.argIndex}"
+      let a := aRes.expr
+      if a.hasFVar then
+        return some s!"non-vacuity witness pinned arg {pin.argIndex} is not closed: `{← ppExpr a}`"
+      let okPin ← pin.allowedConsts.anyM fun pk => do
+        try isDefEq a (← mkConstWithFreshMVarLevels pk) catch _ => pure false
+      unless okPin do
+        return some s!"non-vacuity witness pinned arg {pin.argIndex} disagrees with pinnedKeyConsts"
+  let rhsOk := match pol.returnShape with
+    | .boolTrue => rhs.isConstOf ``Bool.true
+    | .exceptOk => rhs.isAppOfArity ``Except.ok 3
+    | .exceptOkSigma2 => rhs.isAppOfArity ``Except.ok 3 && rhs.appArg!.consumeMData.isAppOfArity ``Sigma.mk 4
+    | .optionSome => rhs.isAppOfArity ``Option.some 2
+    | .ioExceptOkProdDone =>
+      rhs.isAppOfArity ``EST.Out.ok 5 &&
+        let exc := rhs.getAppArgs[3]!.consumeMData
+        exc.isAppOfArity ``Except.ok 3 &&
+          let pr := exc.appArg!.consumeMData
+          pr.isAppOfArity ``Prod.mk 4 &&
+            pr.appArg!.consumeMData.isAppOfArity `Ix.CompileM.Finalization.done 2
+  unless rhsOk do
+    return some s!"non-vacuity witness RHS `{← ppExpr rhs}` does not match accepting `{repr pol.returnShape}` (rejects negative-only `false`/`error`/`none` witnesses)"
   return none
 
 /-- Verify a `positiveAccept` non-vacuity witness body after unpacking top-level existentials. -/
 private partial def checkPositiveAcceptBody (pol : PremisePolicy) (stopConsts : NameSet)
     (e : Expr) (fuel : Nat := 32) : MetaM (Option String) := do
   if fuel == 0 then return some "exceeded existential unfolding depth in positive-accept witness"
-  let (e, _, _) ← normalizePremise pol.bannedSubexpr stopConsts e true
+  let eRes ← normalizePremise pol.bannedSubexpr stopConsts e true
+  if eRes.truncated then return some "normalization budget exceeded in positive-accept witness"
+  let e := eRes.expr
   -- Reject any `∀` Prop premise inside the witness (blocks `False → ∃ ...`).
   match e with
   | .forallE n dom body bi =>
-    let (dom', _, _) ← normalizePremise pol.bannedSubexpr stopConsts dom false
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false
+    if domRes.truncated then return some "normalization budget exceeded in positive-accept witness binder"
+    let dom' := domRes.expr
     if ← isProp dom' then
       return some s!"positive-accept non-vacuity witness carries Prop premise `{n} : {← ppExpr dom'}`"
     return ← withLocalDecl n bi dom' fun x =>
@@ -517,78 +880,109 @@ private partial def checkPositiveAcceptBody (pol : PremisePolicy) (stopConsts : 
     let r ← checkPositiveAcceptBody pol stopConsts e.appArg! (fuel - 1)
     if r.isNone then return none
     return l
-  -- Must be `Eq (pol.verifyFn ...) rhs` with pinned args matching `pol.pinnedArgs` and valid RHS shape.
-  unless e.isAppOfArity ``Eq 3 do
-    return some s!"positive-accept witness body is not an equality `verifyFn ... = ...`, got `{← ppExpr e}`"
-  let (lhs, _, _) ← normalizePremise pol.bannedSubexpr stopConsts e.appFn!.appArg! false
-  let (rhs, _, _) ← normalizePremise pol.bannedSubexpr stopConsts e.appArg! false
-  unless lhs.getAppFn.isConstOf pol.verifyFn do
-    return some s!"positive-accept witness LHS head is not `{pol.verifyFn}`, got `{← ppExpr lhs}`"
-  let args := lhs.getAppArgs
-  for pin in pol.pinnedArgs do
-    unless pin.argIndex < args.size do
-      return some s!"positive-accept witness pinned arg {pin.argIndex} out of bounds"
-    let (a, _, _) ← normalizePremise pol.bannedSubexpr stopConsts args[pin.argIndex]! false
-    if a.hasFVar then
-      return some s!"positive-accept witness pinned arg {pin.argIndex} is not closed: `{← ppExpr a}`"
-    let okPin ← pin.allowedConsts.anyM fun pk => do
-      try isDefEq a (← mkConstWithFreshMVarLevels pk) catch _ => pure false
-    unless okPin do
-      return some s!"positive-accept witness pinned arg {pin.argIndex} disagrees with pinnedKeyConsts"
-  let rhsOk := match pol.returnShape with
-    | .boolTrue => rhs.isConstOf ``Bool.true
-    | .exceptOk => rhs.isAppOfArity ``Except.ok 3
-    | .exceptOkSigma2 => rhs.isAppOfArity ``Except.ok 3 && rhs.appArg!.consumeMData.isAppOfArity ``Sigma.mk 4
-    | .optionSome => rhs.isAppOfArity ``Option.some 2
-    | .ioExceptOkProdDone =>
-      rhs.isAppOfArity ``EST.Out.ok 5 &&
-        let exc := rhs.getAppArgs[3]!.consumeMData
-        exc.isAppOfArity ``Except.ok 3 &&
-          let pr := exc.appArg!.consumeMData
-          pr.isAppOfArity ``Prod.mk 4 &&
-            pr.appArg!.consumeMData.isAppOfArity `Ix.CompileM.Finalization.done 2
-  unless rhsOk do
-    return some s!"positive-accept witness RHS `{← ppExpr rhs}` does not match `{repr pol.returnShape}`"
-  return none
+  checkAcceptanceEqAtom pol stopConsts e true
 
-/-- Verify a `companionTheorem` non-vacuity witness (no `False` premise, no banned symbols,
-nontrivial conclusion, references `pol.verifyFn`). -/
+/-- Search a companion non-vacuity witness conclusion (unpacking `Exists` and `And`) for a
+genuine positive acceptance equation matching `pol.verifyFn` and `pol.returnShape` (`P1-3`).
+Rejects negative-only witnesses (`verifyFn ... = false`, `≠ .ok _`, `= .error _`, `= none`). -/
+private partial def checkCompanionAcceptConcl (pol : PremisePolicy) (stopConsts : NameSet)
+    (e : Expr) (fuel : Nat := 32) : MetaM (Option String) := do
+  if fuel == 0 then return some "exceeded unfolding depth in companion witness conclusion"
+  let eRes ← normalizePremise pol.bannedSubexpr stopConsts e false false
+  if eRes.truncated then return some "normalization budget exceeded in companion witness conclusion"
+  let c := eRes.expr
+  if c.isConstOf ``True || c.isConstOf ``False then
+    return some s!"companion non-vacuity witness has trivial conclusion `{← ppExpr c}`"
+  if c.isAppOf ``Not then
+    return some s!"companion non-vacuity witness has negative-only conclusion `{← ppExpr c}` (must exhibit an accepted input)"
+  if c.isAppOfArity ``Exists 2 then
+    let lam := c.appArg!.consumeMData
+    if let .lam n ty body bi := lam then
+      return ← withLocalDecl n bi ty fun x =>
+        checkCompanionAcceptConcl pol stopConsts (body.instantiate1 x) (fuel - 1)
+    else
+      return some s!"non-lambda `Exists` predicate in companion witness: `{← ppExpr c}`"
+  if c.isAppOfArity ``And 2 then
+    let l ← checkCompanionAcceptConcl pol stopConsts c.appFn!.appArg! (fuel - 1)
+    if l.isNone then return none
+    let r ← checkCompanionAcceptConcl pol stopConsts c.appArg! (fuel - 1)
+    if r.isNone then return none
+    return l
+  checkAcceptanceEqAtom pol stopConsts c false
+
+/-- Verify a `companionTheorem` non-vacuity witness (`P1-3` hardened):
+- Zero `False` premises;
+- Zero implication premises mentioning `pol.verifyFn` (rejects `verifyFn ... = .ok b → ...`);
+- Genuine positive acceptance conclusion (`verifyFn ... = .ok _`, `= true`, `= some _`, or
+  `∃ ..., verifyFn ... = .ok _ ∧ ...`), rejecting negative-only `verifyFn ... = false` / `≠ .ok _`. -/
 private partial def checkCompanionNonVacType (pol : PremisePolicy) (stopConsts : NameSet)
     (e : Expr) (fuel : Nat := 32) : MetaM (Option String) := do
   if fuel == 0 then return some "exceeded unfolding depth in companion non-vacuity witness"
-  let (e, _, _) ← normalizePremise pol.bannedSubexpr stopConsts e true
+  let eRes ← normalizePremise pol.bannedSubexpr stopConsts e true
+  if eRes.truncated then return some "normalization budget exceeded in companion non-vacuity witness"
+  let e := eRes.expr
   match e with
   | .forallE n dom body bi =>
-    let (dom', _, _) ← normalizePremise pol.bannedSubexpr stopConsts dom false
-    if dom'.isConstOf ``False then
-      return some s!"companion non-vacuity witness has vacuous `False` premise `{n}`"
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false
+    if domRes.truncated then return some "normalization budget exceeded in companion witness binder"
+    let dom' := domRes.expr
+    if isVacuousDomain dom' then
+      return some s!"companion non-vacuity witness has vacuous `{← ppExpr dom'}` premise `{n}`"
+    if ← isProp dom' then
+      if dom.getUsedConstants.contains pol.verifyFn || dom'.getUsedConstants.contains pol.verifyFn then
+        return some s!"companion non-vacuity witness has conditional implication premise `{n}` mentioning `{pol.verifyFn}` (must exhibit a positive accepted input, not `verifyFn ... = .ok _ → ...`)"
     return ← withLocalDecl n bi dom' fun x =>
       checkCompanionNonVacType pol stopConsts (body.instantiate1 x) (fuel - 1)
   | concl =>
-    let (c, _, _) ← normalizePremise pol.bannedSubexpr stopConsts concl false
-    if c.isConstOf ``True || c.isConstOf ``False then
-      return some s!"companion non-vacuity witness has trivial conclusion `{← ppExpr c}`"
+    checkCompanionAcceptConcl pol stopConsts concl (fuel - 1)
+
+/-- Minimal structural check for `.pendingPositiveWitness`: ensures no `False` premise and
+non-trivial conclusion while the policy explicitly discloses that a concrete positive
+accepting input witness is not yet constructed in-kernel. -/
+private partial def checkPendingNonVacType (pol : PremisePolicy) (stopConsts : NameSet)
+    (e : Expr) (fuel : Nat := 32) : MetaM (Option String) := do
+  if fuel == 0 then return some "exceeded unfolding depth in pending non-vacuity witness"
+  let eRes ← normalizePremise pol.bannedSubexpr stopConsts e true
+  if eRes.truncated then return some "normalization budget exceeded in pending non-vacuity witness"
+  let e := eRes.expr
+  match e with
+  | .forallE n dom body bi =>
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false
+    if domRes.truncated then return some "normalization budget exceeded in pending witness binder"
+    let dom' := domRes.expr
+    if isVacuousDomain dom' then
+      return some s!"pending non-vacuity witness has vacuous `{← ppExpr dom'}` premise `{n}`"
+    return ← withLocalDecl n bi dom' fun x =>
+      checkPendingNonVacType pol stopConsts (body.instantiate1 x) (fuel - 1)
+  | concl =>
+    let cRes ← normalizePremise pol.bannedSubexpr stopConsts concl false
+    if cRes.truncated then return some "normalization budget exceeded in pending witness conclusion"
+    if cRes.expr.isConstOf ``True || cRes.expr.isConstOf ``False then
+      return some s!"pending non-vacuity witness has trivial conclusion `{← ppExpr cRes.expr}`"
     return none
 
 /-- Audit the companion non-vacuity witness `pol.requireNonVac` (existence, `.thmInfo`,
 standard axioms, zero banned symbols, and witness type shape). -/
 private def checkNonVacWitness (pol : PremisePolicy) (stopConsts : NameSet)
     (axCache : Ix.Kernel.Audit.Cache) :
-    MetaM (Array AuditIssue × Ix.Kernel.Audit.Cache) := do
+    MetaM (Array AuditIssue × Option String × Ix.Kernel.Audit.Cache) := do
   let env ← getEnv
   let mut issues : Array AuditIssue := #[]
   let mut cache := axCache
+  let pendingNote? : Option String := match pol.nonVacKind with
+    | .pendingPositiveWitness reason => some reason
+    | _ => none
   if pol.requireNonVac == .anonymous then
     return (#[{ kind := .missingNonVacWitness
-                message := s!"policy `{pol.id}` does not declare a companion `requireNonVac` witness" }], cache)
+                message := s!"policy `{pol.id}` does not declare a companion `requireNonVac` witness" }], pendingNote?, cache)
   let some ci := env.find? pol.requireNonVac
     | return (#[{ kind := .missingNonVacWitness
                   symbol? := some pol.requireNonVac
-                  message := s!"missing companion non-vacuity witness `{pol.requireNonVac}`" }], cache)
+                  message := s!"missing companion non-vacuity witness `{pol.requireNonVac}`" }], pendingNote?, cache)
   let .thmInfo info := ci
     | return (#[{ kind := .invalidNonVacWitness
                   symbol? := some pol.requireNonVac
-                  message := s!"companion non-vacuity witness `{pol.requireNonVac}` is not a theorem" }], cache)
+                  message := s!"companion non-vacuity witness `{pol.requireNonVac}` is not a theorem" }], pendingNote?, cache)
   -- Check axioms of the companion non-vacuity witness.
   match Ix.Kernel.Audit.collectCached env pol.requireNonVac cache with
   | .error e =>
@@ -619,9 +1013,15 @@ private def checkNonVacWitness (pol : PremisePolicy) (stopConsts : NameSet)
           symbol? := some n
           message := s!"non-vacuity witness `{pol.requireNonVac}` proof closure references hard-banned `{n}`"
         }
-  -- Check banned symbols in witness type.
-  let (hHits, rHits) := scanBannedInExpr env pol.bannedSubexpr info.type
-  for (sym, path) in hHits ++ rHits do
+  -- Check banned symbols in witness type (fail-closed on budget truncation!).
+  let scanRes := scanBannedInExpr env pol.bannedSubexpr info.type
+  if scanRes.truncated then
+    issues := issues.push {
+      kind := .budgetExceeded
+      symbol? := some pol.requireNonVac
+      message := s!"banned-symbol scan hit maxNodes on non-vacuity witness `{pol.requireNonVac}`"
+    }
+  for (sym, path) in scanRes.hardHits ++ scanRes.relHits do
     issues := issues.push {
       kind := .bannedSymbol
       symbol? := some sym
@@ -649,7 +1049,26 @@ private def checkNonVacWitness (pol : PremisePolicy) (stopConsts : NameSet)
         symbol? := some pol.requireNonVac
         message := s!"{pol.requireNonVac}: {err}"
       }
-  return (issues, cache)
+  | .pendingPositiveWitness reason =>
+    if reason.trimAscii.isEmpty then
+      issues := issues.push {
+        kind := .invalidNonVacWitness
+        symbol? := some pol.requireNonVac
+        message := s!"pendingPositiveWitness on `{pol.id}` must provide a non-empty reason"
+      }
+    unless info.type.getUsedConstants.contains pol.verifyFn do
+      issues := issues.push {
+        kind := .invalidNonVacWitness
+        symbol? := some pol.requireNonVac
+        message := s!"pending non-vacuity witness `{pol.requireNonVac}` does not reference verifier `{pol.verifyFn}`"
+      }
+    if let some err ← checkPendingNonVacType pol stopConsts info.type then
+      issues := issues.push {
+        kind := .invalidNonVacWitness
+        symbol? := some pol.requireNonVac
+        message := s!"{pol.requireNonVac}: {err}"
+      }
+  return (issues, pendingNote?, cache)
 
 /-! ## Section 7: Full Telescope Walk & Core Auditor Engine -/
 
@@ -663,30 +1082,43 @@ private structure WalkState where
   releaseBannedHits : Array (Name × String) := #[]
   issues : Array AuditIssue := #[]
 
-private def addHardHits (hits : Array (Name × String)) (st : WalkState) : WalkState :=
-  { st with hardBannedHits := st.hardBannedHits ++ hits }
+private def recordScan (label : String) (res : BannedScanResult) (st : WalkState) : WalkState :=
+  let st' := { st with
+    hardBannedHits := st.hardBannedHits ++ res.hardHits
+    releaseBannedHits := st.releaseBannedHits ++ res.relHits }
+  if res.truncated then
+    { st' with issues := st'.issues.push {
+        kind := .budgetExceeded
+        message := s!"banned-symbol scan hit maxNodes while auditing {label}" } }
+  else st'
 
-private def addRelHits (hits : Array (Name × String)) (st : WalkState) : WalkState :=
-  { st with releaseBannedHits := st.releaseBannedHits ++ hits }
+private def recordNorm (label : String) (res : NormResult) (st : WalkState) : WalkState :=
+  let st' := { st with
+    hardBannedHits := st.hardBannedHits ++ res.hardHits
+    releaseBannedHits := st.releaseBannedHits ++ res.relHits }
+  if res.truncated then
+    { st' with issues := st'.issues.push {
+        kind := .budgetExceeded
+        message := s!"normalization fuel/node budget exceeded while auditing {label}" } }
+  else st'
 
 private partial def walkTelescope (pol : PremisePolicy) (stopConsts : NameSet)
     (ty : Expr) (fuel : Nat := 256) : StateT WalkState MetaM Expr := do
   if fuel == 0 then
     modify fun st => { st with
-      issues := st.issues.push { kind := .invalidVerifyEq, message := "telescope unfolding exceeded fuel" } }
+      issues := st.issues.push { kind := .budgetExceeded, message := "telescope unfolding exceeded fuel" } }
     return ty
-  let (ty', hNorm, rNorm) ← normalizePremise pol.bannedSubexpr stopConsts ty true
-  modify (addHardHits hNorm ∘ addRelHits rNorm)
-  match ty' with
+  let tyRes ← normalizePremise pol.bannedSubexpr stopConsts ty true
+  modify (recordNorm "telescope head" tyRes)
+  match tyRes.expr with
   | .forallE n dom body bi =>
     let env ← getEnv
     -- Scan raw `dom` BEFORE unfolding so banned definitions are always caught by name!
-    let (hDomRaw, rDomRaw) := scanBannedInExpr env pol.bannedSubexpr dom
-    modify (addHardHits hDomRaw ∘ addRelHits rDomRaw)
-    let (dom', hDomNorm, rDomNorm) ← normalizePremise pol.bannedSubexpr stopConsts dom false
-    modify (addHardHits hDomNorm ∘ addRelHits rDomNorm)
-    let (hDomPost, rDomPost) := scanBannedInExpr env pol.bannedSubexpr dom'
-    modify (addHardHits hDomPost ∘ addRelHits rDomPost)
+    modify (recordScan s!"binder `{n}` (raw)" (scanBannedInExpr env pol.bannedSubexpr dom))
+    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false
+    modify (recordNorm s!"binder `{n}`" domRes)
+    let dom' := domRes.expr
+    modify (recordScan s!"binder `{n}` (normalized)" (scanBannedInExpr env pol.bannedSubexpr dom'))
     withLocalDecl n bi dom' fun x => do
       let fid := x.fvarId!
       if dom'.isSort && !dom'.isProp then
@@ -734,17 +1166,25 @@ private partial def walkTelescope (pol : PremisePolicy) (stopConsts : NameSet)
       walkTelescope pol stopConsts (body.instantiate1 x) (fuel - 1)
   | concl =>
     let env ← getEnv
-    let (hConcl, rConcl) := scanBannedInExpr env pol.bannedSubexpr concl
-    modify (addHardHits hConcl ∘ addRelHits rConcl)
+    modify (recordScan "conclusion" (scanBannedInExpr env pol.bannedSubexpr concl))
+    -- Audit conclusion inside the active local context (`P0-2` bypass lock + anchor binding)!
+    let outerDataFVars := (← get).dataFVars
+    let conclIssues ← checkConclusionNonVacuous pol stopConsts outerDataFVars concl
+    let anchorIssues ← checkRequiredAnchors pol stopConsts outerDataFVars concl
+    modify fun s => { s with issues := s.issues ++ conclIssues ++ anchorIssues }
     return concl
 
 /-- Build the `NameSet` of constants that `normalizePremise` must NOT unfold. -/
 private def buildStopConsts (pol : PremisePolicy) : NameSet := Id.run do
   let mut s : NameSet := {}
   s := s.insert pol.verifyFn
+  for c in #[``Eq, ``Ne, ``Membership.mem, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge] do
+    s := s.insert c
   for c in pol.allowedDataTypes do s := s.insert c
   for c in pol.allowedInsts do s := s.insert c
   for c in pol.allowedHyps do s := s.insert c
+  for c in pol.allowedConclHyps do s := s.insert c
+  for c in pol.requiredAnchors do s := s.insert c
   for p in pol.pinnedArgs do
     for c in p.allowedConsts do s := s.insert c
   for c in globalBannedSymbols ++ pol.bannedSubexpr do s := s.insert c
@@ -837,15 +1277,16 @@ def auditExprWithPolicy (mode : AuditMode) (pol : PremisePolicy) (thmType : Expr
           message := s!"pinned constant `{pc}` is not referenced in definitional closure of `{pol.verifyFn}`"
         }
 
-  -- 5. Non-vacuous conclusion.
-  if let some vacIss ← checkConclusionNonVacuous pol stopConsts concl then
-    issues := issues.push vacIss
+  -- 5. Conclusion non-vacuity, conjunction-conclusion bypass lock (`P0-2`), and anchor binding
+  --    are checked inside `walkTelescope` while all outer local fvars are still in scope!
 
   -- 6. Companion `requireNonVac` witness & `ClosureManifest.sha256Hex` spec pins.
   let mut specPinsChecked : Nat := 0
+  let mut nonVacPendingNote? : Option String := none
   if checkNonVacAndPins then
-    let (nvIssues, cache') ← checkNonVacWitness pol stopConsts cache
+    let (nvIssues, pendingNote?, cache') ← checkNonVacWitness pol stopConsts cache
     cache := cache'
+    nonVacPendingNote? := pendingNote?
     issues := issues ++ nvIssues
     for pin in pol.specHashPins do
       specPinsChecked := specPinsChecked + 1
@@ -961,6 +1402,7 @@ def auditExprWithPolicy (mode : AuditMode) (pol : PremisePolicy) (thmType : Expr
     axioms := thmAxioms.qsort Name.lt
     specPinsChecked
     nonVacWitness := pol.requireNonVac
+    nonVacPendingNote?
     ratchetNotes
     issues
   }, cache)

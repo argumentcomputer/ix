@@ -63,9 +63,17 @@ inductive NonVacKind where
   /-- Must be a closed existential acceptance proof (`∃ ..., verifyFn ... = .ok ...` /
       `= true` / `= some ...`) with ZERO `Prop` premises and matching `pinnedArgs`. -/
   | positiveAccept
-  /-- Must be a theorem referencing `verifyFn` with zero `False` premises, zero banned
-      symbols, non-trivial conclusion, and standard axioms only. -/
+  /-- Must exhibit a genuine acceptance conclusion (`verifyFn ... = .ok _`, `= true`,
+      `= some _`, `EST.Out.ok (.ok (_, .done _ _)) _`, or `∃ ..., verifyFn ... = .ok _ ∧ ...`)
+      with ZERO `False` premises, ZERO implication premises mentioning `verifyFn`, and
+      NO negative-only (`= false`, `= .error _`, `= none`, `≠ .ok _`) conclusion (`P1-3`). -/
   | companionTheorem
+  /-- Honestly marks a policy whose concrete pure-kernel accepting witness for a heavy
+      STARK / compiled-ELF / `IO` verifier is not yet constructed inside Lean's kernel.
+      Still audits that `requireNonVac` is a compiled `.thmInfo`, standard axioms only,
+      zero banned symbols, zero `False` premises, non-trivial conclusion, and references
+      `verifyFn`, while explicitly surfacing `nonVacPending` in reports and summaries. -/
+  | pendingPositiveWitness (reason : String)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Canonical SHA-256 kernel-AST pin (`Ix.Kernel.Audit.ClosureManifest.constBytes` +
@@ -121,6 +129,19 @@ structure PremisePolicy where
   allowedInsts : Array Name := #[]
   /-- Closed whitelist of allowed auxiliary `Prop` premise heads (empty for unconditional capstones). -/
   allowedHyps : Array Name := #[]
+  /-- Closed whitelist of concrete domain `Prop` predicate heads permitted as implication
+      premises inside `concl` (beyond `allowedHyps` and fvar-bound structural guards
+      `Eq`/`Membership.mem`/`LT`/`LE`/`GT`/`GE`/`Ne`). Never allows `False` or banned symbols. -/
+  allowedConclHyps : Array Name := #[]
+  /-- Narrow opt-in allowing domain state-type carriers inside `concl` when `allowTypeCarrier = true`
+      (disabled by default; closed `∀ (W : Type u) [Ix.Kernel.SetTheory W]` is allowed automatically). -/
+  allowConclDomainCarriers : Bool := false
+  /-- Narrow opt-in allowing disconnected universal conjuncts inside `concl` (disabled by default:
+      every top-level `And` conjunct that is a `∀` must bind at least one outer telescope fvar). -/
+  allowDisconnectedConclForalls : Bool := false
+  /-- Required conclusion anchor constants that MUST appear in `concl` bound to outer telescope
+      variables (not inside disconnected free inner universally quantified props, `P0-2`). -/
+  requiredAnchors : Array Name := #[]
   /-- Additional capstone-specific banned symbols beyond `globalBannedSymbols`. -/
   bannedSubexpr : Array Name := #[]
   /-- Companion non-vacuity witness theorem name (mandatory on all non-planned capstones). -/
@@ -156,7 +177,12 @@ def releaseBannedSymbols : Array Name := #[
   `IxCC.Argument.V10.V7KnowledgeSound128,
   `IxCC.Argument.V10.V7DbExtractionWitness,
   `Ix.Ledger.AcceptPaths.HypClass.offlineFact,
-  `Ix.Ledger.AcceptPaths.HypClass.unprovedGlue
+  `Ix.Ledger.AcceptPaths.HypClass.unprovedGlue,
+  `Ix.Ledger.AcceptPaths.HypClass.traceLevelOnly,
+  `Ix.Ledger.AcceptPaths.HypClass.openRecursiveLeafExtract,
+  `Ix.Ledger.AcceptPaths.HypClass.openTranslatorSim,
+  `Ix.Ledger.AcceptPaths.HypClass.openPinnedKeyCheck,
+  `Ix.Ledger.AcceptPaths.HypClass.openQromExtractorBridge
 ]
 
 /-- Combined global banned symbol catalog. -/
@@ -217,6 +243,8 @@ inductive AuditIssueKind where
   | dataBijectionMismatch
   | unusedOutputInConclusion
   | vacuousConclusion
+  | unanchoredConclusion
+  | budgetExceeded
   | missingNonVacWitness
   | invalidNonVacWitness
   | nonStandardAxiom
@@ -242,6 +270,8 @@ def AuditIssueKind.tag : AuditIssueKind → String
   | .dataBijectionMismatch => "dataBijectionMismatch"
   | .unusedOutputInConclusion => "unusedOutputInConclusion"
   | .vacuousConclusion => "vacuousConclusion"
+  | .unanchoredConclusion => "unanchoredConclusion"
+  | .budgetExceeded => "budgetExceeded"
   | .missingNonVacWitness => "missingNonVacWitness"
   | .invalidNonVacWitness => "invalidNonVacWitness"
   | .nonStandardAxiom => "nonStandardAxiom"
@@ -282,6 +312,7 @@ structure CapstoneAuditReport where
   axioms : Array Name := #[]
   specPinsChecked : Nat := 0
   nonVacWitness : Name := .anonymous
+  nonVacPendingNote? : Option String := none
   ratchetNotes : Array String := #[]
   issues : Array AuditIssue := #[]
   deriving BEq, Repr, Inhabited
@@ -301,6 +332,9 @@ def SuiteSummary.allPassed (s : SuiteSummary) : Bool :=
 def SuiteSummary.countStatus (s : SuiteSummary) (st : CapstoneStatus) : Nat :=
   (s.reports.filter (·.status == st)).size
 
+def SuiteSummary.countNonVacPending (s : SuiteSummary) : Nat :=
+  (s.reports.filter (·.nonVacPendingNote?.isSome)).size
+
 /-- Render a single capstone report as a concise multi-line human-readable block. -/
 def CapstoneAuditReport.render (r : CapstoneAuditReport) (verbose : Bool := false) : String := Id.run do
   let axStr := ", ".intercalate (r.axioms.toList.map toString)
@@ -312,6 +346,8 @@ def CapstoneAuditReport.render (r : CapstoneAuditReport) (verbose : Bool := fals
   ]
   if verbose && r.nonVacWitness != .anonymous then
     lines := lines.push s!"    nonVac: `{r.nonVacWitness}`"
+  if let some note := r.nonVacPendingNote? then
+    lines := lines.push s!"    nonVacPending: {note}"
   for note in r.ratchetNotes do
     lines := lines.push s!"    ratchet: {note}"
   for iss in r.issues do

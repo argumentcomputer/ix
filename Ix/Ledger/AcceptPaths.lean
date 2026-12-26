@@ -76,7 +76,7 @@ inductive PendingTrack where
 
 /-- Named assumption or gap class carried by a theorem statement. -/
 inductive HypClass where
-  /-- Named cryptographic assumptions (BLAKE3 collision resistance, ROM/QRO Fiat-Shamir). -/
+  /-- Named cryptographic assumptions (BLAKE3/BLAKE2b collision resistance, ROM/QRO Fiat-Shamir). -/
   | cryptoAssumptions
   /-- Set-theoretic model / Lean kernel consistency (`SetTheory V` / `OmegaUniverses`). -/
   | setTheory
@@ -84,15 +84,49 @@ inductive HypClass where
   | offlineFact
   /-- Unproved recursive child-extraction assumption (`ChildKnowledgeAfter`, Track A). -/
   | recursionAssumption
-  /-- Unchecked prover-input hypothesis (forbidden on `.proved` release paths). -/
+  /-- Unchecked prover-input hypothesis (forbidden on `.proved` and `.partialProof` release paths). -/
   | proverInput
-  /-- Unverified CLI/IO wrapper glue between the proved function and process exit. -/
+  /-- Strictly CLI dispatch, file IO, and exit-code wrapper glue between a proved byte-level
+      verifier theorem and process exit (NEVER used to mask missing cryptographic, trace,
+      translator, key-check, or recursive-extraction soundness bridges!). -/
   | unprovedGlue
   /-- x86-64 machine model agreement with real CPU/OS hardware. -/
   | x86Model
   /-- Lean compiler, runtime, and Rust FFI substrate (non-ELF host binaries). -/
   | hostCompilerRuntime
+  /-- Theorem begins at trace-level (`plan.checkMemo` / `AcceptedCircuitRun` / abstract
+      `AggrSemantics`) with zero byte-level STARK / FRI soundness bridge. -/
+  | traceLevelOnly
+  /-- Recursive STARK leaf knowledge extraction (`VmChildStatementWithCap`, `TreeClosed` on
+      abstract `StepMap`, or externally conjoined child runs) remains an unproved hypothesis. -/
+  | openRecursiveLeafExtract
+  /-- Operational translator-equivalence (`hRunTrans`) and/or unlinked compiled-IxVM artifact
+      build premises remain uninstantiated hypotheses. -/
+  | openTranslatorSim
+  /-- Outer/batch pinned-key fixed-root check (`outerKeyCheck`, `fixedTraceOk`,
+      `preprocessedCommit = some #[fixedRoot* sys T]`) remains an open premise rather than
+      discharged on committed pinned VK bytes. -/
+  | openPinnedKeyCheck
+  /-- Multi-hop QROM adaptive soundness / RBR-extractor / `hRootSound` / `OuterTiling2MixedLink`
+      bridge remains a conditional hypothesis rather than closed end-to-end. -/
+  | openQromExtractorBridge
   deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- True iff `h` represents an open non-glue soundness gap forbidden on `.proved` release rows. -/
+@[expose] def HypClass.isOpenSoundnessGap : HypClass → Bool
+  | .proverInput
+  | .recursionAssumption
+  | .offlineFact
+  | .traceLevelOnly
+  | .openRecursiveLeafExtract
+  | .openTranslatorSim
+  | .openPinnedKeyCheck
+  | .openQromExtractorBridge => true
+  | .cryptoAssumptions
+  | .setTheory
+  | .unprovedGlue
+  | .x86Model
+  | .hostCompilerRuntime => false
 
 instance : LawfulBEq HypClass where
   eq_of_beq := by intro a b h; cases a <;> cases b <;> first | rfl | cases h
@@ -107,9 +141,15 @@ inductive ExitZeroStatus where
 
 /-- Soundness theorem coverage status for an accept path. -/
 inductive TheoremStatus where
-  /-- Covered by compiled Lean theorem(s) over the executed verdict function with zero
-      `proverInput` or `recursionAssumption` hypotheses. -/
+  /-- Covered by compiled Lean theorem(s) over the executed verdict function with ZERO
+      open non-glue soundness hypotheses (`HypClass.isOpenSoundnessGap = false` for every
+      entry in `hyps`; at most `.unprovedGlue` for CLI/IO exit plumbing). -/
   | proved (theorems : List String) (hyps : List HypClass)
+  /-- Release accept path backed by compiled Lean theorem(s), but carrying explicit open
+      non-glue soundness hypotheses (`traceLevelOnly`, `openRecursiveLeafExtract`,
+      `openTranslatorSim`, `openPinnedKeyCheck`, `openQromExtractorBridge`) that MUST NOT
+      be misrepresented as `.proved` or pure CLI `.unprovedGlue`. -/
+  | partialProof (theorems : List String) (hyps : List HypClass) (note : String)
   /-- Release accept path whose end-to-end verdict theorem is tracked across explicit pending
       campaign tracks; flips to `.proved` as each track lands. Any `partialTheorems` listed
       here must still resolve to real compiled `.thmInfo` declarations in CI. -/
@@ -145,6 +185,7 @@ structure LedgerSummary where
   relabelCount : Nat
   removeCount : Nat
   provedReleaseCount : Nat
+  partialProofReleaseCount : Nat := 0
   pendingReleaseCount : Nat
   zkInProgressCount : Nat
   fixedExitZeroCount : Nat
@@ -168,71 +209,79 @@ structure LedgerSummary where
     command := "ix verify P (default ixvm-c, LRP + checkFixed, pinned keys)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans`, 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`, and `FixedRootProofWitness` in `hRoot_of_fixedRootProof`."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and IX_IXVM_COMPILED_PIN* env overrides (L4)." },
   { id := "R02"
     group := .ixVerifyDirect
     command := "ix verify P... --ixe E --ixes M (full sharded partition)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
   { id := "R03"
     group := .ixVerifyDirect
     command := "ix verify P --ixe E --ixes M --shard K (single shard, conditional)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
   { id := "R04"
     group := .ixVerifyDirect
     command := "ix verify P --binding-proof B (non-default role table)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
   { id := "R05"
     group := .ixVerifyDirect
     command := "ix verify --ixvm-vk VK P (compiled IxVM-C, pure-Lean zero-FFI)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
   { id := "R06"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a P (default binding, no --binding-proof)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
+      "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R07"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a --binding-proof B P"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
+      "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R08"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a --ixvm-vk VK P (pure-Lean)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
+      "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R09"
     group := .ixVerifyDirect
     command := "ix dev verify --rust-verifier P (diagnostic Rust-only)"
@@ -258,9 +307,10 @@ structure LedgerSummary where
     command := "ix verify --qrom64 P (direct non-recursive IXAIUR2)"
     verdictSite := "Ix/Cli/BatchVerifier.lean:checkBatchQrom64"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openTranslatorSim, .unprovedGlue, .hostCompilerRuntime]
+      "STARK-level 64-bit QROM batch theorem takes open `(hkey, hshape, hT)` key/fixed-trace checks and stops at `BatchStatementHoldsFieldPlainBase` (needs `IxVM-C` translator link for kernel model)." },
   { id := "R13"
     group := .ixVerifyDirect
     command := "ix verify --partition-only --ixe E --ixes M"
@@ -282,65 +332,73 @@ structure LedgerSummary where
     command := "ix verify --allow-eval-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxVM.Refinement.Endpoint.circuitComposed_eval_sound"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
+      "`circuitComposed_eval_sound` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI soundness bridge." },
   { id := "R16"
     group := .ixVerifyPolicy
     command := "ix verify --allow-reveal-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R17"
     group := .ixVerifyPolicy
     command := "ix verify --allow-contains-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R18"
     group := .ixVerifyPolicy
     command := "ix verify --allow-binding-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R19"
     group := .ixVerifyPolicy
     command := "ix verify --allow-axioms P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R20"
     group := .ixVerifyPolicy
     command := "ix verify --allow-assumptions P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxVM.Refinement.Endpoint.circuitShardedComposed"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
+      "`circuitShardedComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI soundness bridge." },
   { id := "R21"
     group := .ixVerifyPolicy
     command := "ix verify --allow-assumed-binding P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R22"
     group := .ixVerifyPolicy
     command := "ix verify --allow-custom-binding P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
+      "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R23"
     group := .ixVerifyPolicy
     command := "ix verify --allow-custom-literal-support --binding-proof B P"
@@ -381,22 +439,24 @@ structure LedgerSummary where
     command := "ix verify [--aggregate] P (1-hop compiled-trace-v1, transparent)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
        "Ix.Cert.MultiStark.OuterCompact.outerVerify_strict_sound",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
+      [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "Outer theorems take open `outerKeyCheck`/fixed-root premises (`hRoot`), and multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional` / `OuterTiling2MixedLink`) remains conditional."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only." },
   { id := "R28"
     group := .ixVerifyShrunk
     command := "ix verify [--aggregate] P (4-hop lean-tiling2-v1, bundled pins)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
+      [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`outerVerify_strict_sound_pinnedVk_bits_124` and `TerminalOuterSoundBits124` leave `hRoot` / `outerKeyCheckPinnedVk` open; hops 1..3 & multi-hop QROM extractor bridge remain conditional."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -410,11 +470,12 @@ structure LedgerSummary where
     command := "ix verify [--aggregate] P (stark-zk hiding outer envelope, v7-128-zk HVZK)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
-      [.cryptoAssumptions, .setTheory, .hostCompilerRuntime]
+      [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`outerVerify_zk_sound_pinnedVk_bits_123_7` takes open `hRoot : k.key.preprocessedCommit = some #[fixedRootZk sys T]` & `outerZkKeyCheckPinnedVk`; multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`) and Hop-4 WHIR multi-round soundness (`P0-1`) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and paired ZK outer verification with proved V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
@@ -445,37 +506,41 @@ structure LedgerSummary where
     command := "ix verify --aggregate --aggr-mode dynamic --ixe E [--ixes M] P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R35"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E P (canonical environment root)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R36"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R37"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (pure-Lean)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
+      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"
@@ -488,10 +553,11 @@ structure LedgerSummary where
     command := "ix verify --backend ixvm-a --aggregate --ixe E P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .openRecursiveLeafExtract, .openQromExtractorBridge, .hostCompilerRuntime]
+      "Takes abstract `sem : AggrSemantics` and externally conjoined trace-level `AcceptedCircuitRun`s `(runB, runA)` rather than extracting leaf runs from recursive STARK child proofs." },
   { id := "R40"
     group := .ixVerifyAggregate
     command := "ix dev verify --dynamic-claim C --dynamic-vk V --allow-dynamic-circuit ... P"
@@ -511,10 +577,11 @@ structure LedgerSummary where
     command := "ix verify --aggregate --ixc CAT P (raw or shrunk catalog root)"
     verdictSite := "Ix/Cli/CatalogAggregate.lean:verifyCatalog"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["Ix.Cert.Aggr.aggregated_root_catalog_sound",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
+      [.cryptoAssumptions, .setTheory, .traceLevelOnly, .openRecursiveLeafExtract, .openQromExtractorBridge, .hostCompilerRuntime]
+      "`aggregated_root_catalog_sound` assumes abstract `sem : AggrSemantics`, `hWf`, `hStep`, and an already-extracted `AcceptedAggrTree` with zero STARK or `IxVM` bridge." },
 
   -- =========================================================================
   -- Section 3.5: Legacy, other `ix`, `ixck`, `ixcc`, EP1, other exes (`R43`–`R84`)
@@ -610,7 +677,7 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R56"
     group := .ixOther
-    command := "ix compile F.lean [-o OUT] (and ix-compile)"
+    command := "ix compile F.lean [-o OUT] (and ix-compile; compileWritten_sound_live covers default flags: allowPartial = false, defaultRoles = true, binderData = .inline; --binder-data off/post and --allow-partial are outside compileWritten_sound_live)"
     verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .release
     theoremStatus := .proved
@@ -793,23 +860,25 @@ structure LedgerSummary where
     command := "EP1 claim-compact/claim-balanced Mode 0x03 ELF via MakeEp1Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
-      [.cryptoAssumptions, .setTheory, .x86Model] },
+      [.cryptoAssumptions, .setTheory, .x86Model, .openPinnedKeyCheck, .openQromExtractorBridge]
+      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional, but outer STARK soundness takes open `outerKeyCheck`/fixed-root premises and leaves the QROM/STARK-extraction bridge (`v10_exe_argument_capstone_qrom` / `verifyEp1ClaimTiling2_v7_qrom128_conditional`) conditional." },
   { id := "R80"
     group := .ep1Elf
     command := "EP1 claim-tiling2-compact/claim-tiling2-balanced Mode 0x03 ELF via MakeEp1Tiling2Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
-    theoremStatus := .proved
+    theoremStatus := .partialProof
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1",
        "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
-      [.cryptoAssumptions, .setTheory, .x86Model] },
+      [.cryptoAssumptions, .setTheory, .x86Model, .openPinnedKeyCheck, .openQromExtractorBridge]
+      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional, but `TerminalOuterSoundBits124` takes open `outerKeyCheckPinnedVk`/`hRoot` premises and leaves multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`) & Hop-4 WHIR multi-round soundness (`P0-1`) open." },
   { id := "R81"
     group := .ep1Elf
     command := "raw EP1 ELF executed directly (stdout #1/#0, wrapped by Scripts/Ep1/Accept.lean)"
@@ -842,13 +911,14 @@ structure LedgerSummary where
 @[expose] def findById? (id : String) : Option AcceptPathEntry :=
   acceptPaths.find? (·.id == id)
 
-/-- Collect every theorem name cited across `.proved`, `.pendingTracks`, and `.zkInProgress`
-entries (in ledger order, deduplicated). -/
+/-- Collect every theorem name cited across `.proved`, `.partialProof`, `.pendingTracks`,
+and `.zkInProgress` entries (in ledger order, deduplicated). -/
 def allCitedTheorems : Array String := Id.run do
   let mut out : Array String := #[]
   for entry in acceptPaths do
     let thms : List String := match entry.theoremStatus with
       | .proved ts _ => ts
+      | .partialProof ts _ _ => ts
       | .pendingTracks ts _ _ _ => ts
       | .zkInProgress ts _ => ts
       | .nonRelease _ => []
@@ -867,12 +937,15 @@ def pendingForTrack (track : PendingTrack) : Array AcceptPathEntry :=
 /-- Validate all structural and fail-closed soundness invariants of `acceptPaths`:
 1. Exact 84-path bijection `R01`..`R84` in canonical order (no duplicates, no gaps).
 2. Non-empty `command` and `verdictSite` on every entry.
-3. Every `.release` path carries `.proved`, `.pendingTracks`, or `.zkInProgress` (never `.nonRelease`).
+3. Every `.release` path carries `.proved`, `.partialProof`, `.pendingTracks`, or
+   `.zkInProgress` (never `.nonRelease`).
 4. Every non-release path (`.dev`, `.relabel`, `.remove`) carries `.nonRelease`.
-5. Every `.proved` entry cites at least one theorem and carries ZERO `proverInput` and ZERO
-   `recursionAssumption` hypotheses.
-6. Every `.pendingTracks` entry names at least one owning `PendingTrack` and a non-empty note.
-7. Every `.zkInProgress` entry cites at least one theorem and a non-empty disclosure note. -/
+5. Every `.proved` entry cites at least one theorem and carries ZERO open non-glue soundness
+   hypotheses (`HypClass.isOpenSoundnessGap = false` for all `hyps`).
+6. Every `.partialProof` entry cites at least one theorem, carries ZERO `.proverInput`,
+   names at least one explicit open soundness `HypClass` tag, and carries a non-empty note.
+7. Every `.pendingTracks` entry names at least one owning `PendingTrack` and a non-empty note.
+8. Every `.zkInProgress` entry cites at least one theorem and a non-empty disclosure note. -/
 def validateLedger : Except String LedgerSummary := do
   unless acceptPaths.size == expectedIds.size do
     throw s!"accept-path ledger must contain exactly {expectedIds.size} entries (R01..R84), found {acceptPaths.size}"
@@ -881,6 +954,7 @@ def validateLedger : Except String LedgerSummary := do
   let mut relabelCount := 0
   let mut removeCount := 0
   let mut provedReleaseCount := 0
+  let mut partialProofReleaseCount := 0
   let mut pendingReleaseCount := 0
   let mut zkInProgressCount := 0
   let mut fixedExitZeroCount := 0
@@ -901,13 +975,19 @@ def validateLedger : Except String LedgerSummary := do
       | .proved thms hyps =>
         if thms.isEmpty then
           throw s!"{entry.id}: .proved release path must cite at least one theorem"
-        if hyps.contains .proverInput then
-          throw s!"{entry.id}: .proved release path cannot retain HypClass.proverInput"
-        if hyps.contains .recursionAssumption then
-          throw s!"{entry.id}: .proved release path cannot retain HypClass.recursionAssumption"
-        if hyps.contains .offlineFact then
-          throw s!"{entry.id}: .proved release path cannot retain HypClass.offlineFact"
+        if hyps.any HypClass.isOpenSoundnessGap then
+          throw s!"{entry.id}: .proved release path cannot retain open soundness gap hypothesis"
         provedReleaseCount := provedReleaseCount + 1
+      | .partialProof thms hyps note =>
+        if thms.isEmpty then
+          throw s!"{entry.id}: .partialProof release path must cite at least one theorem"
+        if hyps.contains .proverInput then
+          throw s!"{entry.id}: .partialProof release path cannot retain HypClass.proverInput"
+        if !hyps.any HypClass.isOpenSoundnessGap then
+          throw s!"{entry.id}: .partialProof release path must name at least one explicit open soundness HypClass tag"
+        if note.trimAscii.isEmpty then
+          throw s!"{entry.id}: .partialProof release path must explain what soundness gap remains open"
+        partialProofReleaseCount := partialProofReleaseCount + 1
       | .pendingTracks _ tracks _ note =>
         if tracks.isEmpty then
           throw s!"{entry.id}: .pendingTracks release path must name at least one owning PendingTrack"
@@ -951,56 +1031,73 @@ def validateLedger : Except String LedgerSummary := do
     relabelCount
     removeCount
     provedReleaseCount
+    partialProofReleaseCount
     pendingReleaseCount
     zkInProgressCount
     fixedExitZeroCount
     pendingExitZeroCount
   }
 
-/-- Bool predicate ensuring no `.proved` ledger entry retains `.proverInput`,
-`.recursionAssumption`, or `.offlineFact`. -/
+/-- Bool predicate ensuring no `.proved` ledger entry retains ANY open non-glue soundness
+hypothesis (`proverInput`, `recursionAssumption`, `offlineFact`, `traceLevelOnly`,
+`openRecursiveLeafExtract`, `openTranslatorSim`, `openPinnedKeyCheck`,
+`openQromExtractorBridge`). -/
 @[expose] def noProvedForbiddenHyps : Bool :=
   acceptPaths.all fun e =>
     match e.theoremStatus with
-    | .proved _ hyps =>
-      !hyps.contains .proverInput &&
-      !hyps.contains .recursionAssumption &&
-      !hyps.contains .offlineFact
+    | .proved _ hyps => hyps.all (fun h => !h.isOpenSoundnessGap)
     | _ => true
 
 #guard noProvedForbiddenHyps
 
+/-- Machine-checked invariant: zero `.proved` ledger rows retain ANY open non-glue soundness
+hypothesis (`HypClass.isOpenSoundnessGap = false`). -/
+theorem proved_rows_no_open_soundness_hyps :
+    ∀ e ∈ acceptPaths, ∀ thms hyps,
+      e.theoremStatus = .proved thms hyps →
+      ∀ h ∈ hyps, h.isOpenSoundnessGap = false := by
+  have h : noProvedForbiddenHyps = true := by
+    unfold noProvedForbiddenHyps
+    rw [← Array.all_toList]
+    simp [acceptPaths, HypClass.isOpenSoundnessGap]
+  intro e he thms hyps hst hyp hmem
+  have hall := Array.all_eq_true.mp h
+  obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp he
+  have hrow := hall i hi
+  rw [hst] at hrow
+  have hnot := List.all_eq_true.mp hrow hyp hmem
+  cases hb : hyp.isOpenSoundnessGap
+  · rfl
+  · rw [hb] at hnot; cases hnot
+
 /-- Machine-checked invariant: zero `.proved` ledger rows retain `.offlineFact`
-(nor `.proverInput` or `.recursionAssumption`). -/
+(nor `.proverInput`, `.recursionAssumption`, or any open non-glue soundness gap). -/
 theorem proved_rows_no_offlineFact :
     ∀ e ∈ acceptPaths, ∀ thms hyps,
       e.theoremStatus = .proved thms hyps →
       .offlineFact ∉ hyps := by
-  have h : noProvedForbiddenHyps = true := by
-    unfold noProvedForbiddenHyps
-    rw [← Array.all_toList]
-    simp [acceptPaths]
-  intro e he thms hyps hst
-  have hall := Array.all_eq_true.mp h
-  obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp he
-  have hrow := hall i hi
-  simp only [hst, Bool.and_eq_true, Bool.not_eq_true'] at hrow
-  intro hmem
-  have : hyps.contains .offlineFact = true := List.contains_iff_mem.mpr hmem
-  rw [this] at hrow
-  cases hrow.2
+  intro e he thms hyps hst hmem
+  have hfalse := proved_rows_no_open_soundness_hyps e he thms hyps hst .offlineFact hmem
+  cases hfalse
 
 /-! ## Compile-time monotonic soundness ratchets
 
-Each `max*` constant below records the exact baseline ceiling at `4d56d7fa86` and may
-only stay equal or decrease as soundness tracks land (`Scripts/CheckLedgerMonotonic.lean`
-enforces monotonicity across diffs). -/
+Each `max*` constant below records an explicit honest baseline ceiling and may only stay
+equal or decrease as soundness tracks land (`Scripts/CheckLedgerMonotonic.lean` enforces
+monotonicity across diffs). -/
 
 /-- True iff an accept-path entry is a `.release` path whose soundness theorem is `.proved`. -/
 @[expose] def isProvedRelease (e : AcceptPathEntry) : Bool :=
   match e.disposition, e.theoremStatus with
   | .release, .proved _ _ => true
   | _, _ => false
+
+/-- Count of `.release` paths classified as honest `.partialProof`. -/
+@[expose] def countPartialProofRelease : Nat :=
+  (acceptPaths.filter fun e =>
+    e.disposition == .release && match e.theoremStatus with
+      | .partialProof _ _ _ => true
+      | _ => false).size
 
 /-- Count of `.release` paths still in `.pendingTracks`. -/
 @[expose] def countPendingRelease : Nat :=
@@ -1016,12 +1113,20 @@ enforces monotonicity across diffs). -/
       | .zkInProgress _ _ => true
       | _ => false).size
 
-/-- Count of `.proved` / `.pendingTracks` paths carrying hypothesis class `h`. -/
+/-- Count of `.proved` / `.partialProof` / `.pendingTracks` paths carrying hypothesis class `h`. -/
 @[expose] def countHyp (h : HypClass) : Nat :=
   (acceptPaths.filter fun e =>
     match e.theoremStatus with
     | .proved _ hyps => hyps.contains h
+    | .partialProof _ hyps _ => hyps.contains h
     | .pendingTracks _ _ hyps _ => hyps.contains h
+    | _ => false).size
+
+/-- Count of `.proved` release paths carrying hypothesis class `h`. -/
+@[expose] def countProvedHyp (h : HypClass) : Nat :=
+  (acceptPaths.filter fun e =>
+    match e.theoremStatus with
+    | .proved _ hyps => hyps.contains h
     | _ => false).size
 
 /-- Count of `.pendingTracks` paths waiting on track `t`. -/
@@ -1038,13 +1143,15 @@ enforces monotonicity across diffs). -/
     | .trackedPending t' _ => t' == t
     | _ => false).size
 
--- Monotonic ceilings tightened to zero pending / zero ZK-in-progress / zero recursion or
--- offline-fact debt (checked by `Scripts/CheckLedgerMonotonic.lean`).
+-- Monotonic ceilings (checked by `Scripts/CheckLedgerMonotonic.lean` and
+-- `Scripts/CheckAcceptLedger.lean`):
+-- - Legacy ceilings preserved/tightened (`maxHypUnprovedGlue`: 35 -> 29, strictly CLI/IO glue);
+-- - Explicit honest ceilings for `.partialProof` and all 5 open non-glue soundness `HypClass`es.
 def maxPendingRelease : Nat := 0
 def maxZkInProgress : Nat := 0
 def maxHypRecursion : Nat := 0
 def maxHypOffline : Nat := 0
-def maxHypUnprovedGlue : Nat := 35
+def maxHypUnprovedGlue : Nat := 29
 def maxTrackA : Nat := 0
 def maxTrackC : Nat := 0
 def maxTrackDPending : Nat := 0
@@ -1052,6 +1159,13 @@ def maxTrackDExitZero : Nat := 0
 def maxTrackE : Nat := 0
 def maxTrackLink1 : Nat := 0
 def maxTrackW9 : Nat := 0
+def maxPartialProofRelease : Nat := 28
+def maxProvedHypUnprovedGlue : Nat := 10
+def maxHypTraceLevelOnly : Nat := 7
+def maxHypOpenRecursiveLeafExtract : Nat := 6
+def maxHypOpenTranslatorSim : Nat := 12
+def maxHypOpenPinnedKeyCheck : Nat := 17
+def maxHypOpenQromExtractorBridge : Nat := 11
 
 #guard countPendingRelease ≤ maxPendingRelease
 #guard countZkInProgress ≤ maxZkInProgress
@@ -1065,6 +1179,18 @@ def maxTrackW9 : Nat := 0
 #guard countTrackPending .trackE_circuits ≤ maxTrackE
 #guard countTrackPending .link1_compileCorrect ≤ maxTrackLink1
 #guard countTrackPending .trackW9_kernelFidelity ≤ maxTrackW9
+#guard countPartialProofRelease ≤ maxPartialProofRelease
+#guard countProvedHyp .unprovedGlue ≤ maxProvedHypUnprovedGlue
+#guard countHyp .traceLevelOnly ≤ maxHypTraceLevelOnly
+#guard countHyp .openRecursiveLeafExtract ≤ maxHypOpenRecursiveLeafExtract
+#guard countHyp .openTranslatorSim ≤ maxHypOpenTranslatorSim
+#guard countHyp .openPinnedKeyCheck ≤ maxHypOpenPinnedKeyCheck
+#guard countHyp .openQromExtractorBridge ≤ maxHypOpenQromExtractorBridge
+#guard countProvedHyp .traceLevelOnly == 0
+#guard countProvedHyp .openRecursiveLeafExtract == 0
+#guard countProvedHyp .openTranslatorSim == 0
+#guard countProvedHyp .openPinnedKeyCheck == 0
+#guard countProvedHyp .openQromExtractorBridge == 0
 
 end Ix.Ledger.AcceptPaths
 

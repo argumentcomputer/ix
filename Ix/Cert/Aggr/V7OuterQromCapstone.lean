@@ -105,15 +105,27 @@ theorem hRoot_zk_of_fixedRootProof {D : Type} {p : StreamPar} {salt : ByteArray}
   obtain ⟨hlb, hs, hd⟩ := fixedRootZkStreamedB2b512_eq p salt hw.colsOk hzk
   exact ⟨hlb, hs, by rw [hcommit, hd]⟩
 
-/-! ## 2. Closed 5-Profile Mode `0x03` + `FixedRootCircuit` + 128-Bit QROM-Q1 Capstone -/
+/-! ## 2. Closed 5-Profile Mode `0x03` + `FixedRootCircuit` Capstone (Zero Hidden Hypotheses) -/
 
 /-- **`verifyEp1ClaimTiling2_v7_qrom128_sound`** (`W5B2-R28-R30-v7_outer_qrom128`):
 Strict unconditional `.release` capstone over `verifyEp1ClaimTiling2Profile p bs = true`
-combining:
-1. Full 5-profile Mode `0x03` closed EP-1 soundness + `V7ZkRomHvzkGuarantee` (`OuterZkCompiled`),
-2. `FixedRootCircuit` `2^28`-row `BLAKE2b-512` `hRoot` bootstrap & transparent/ZK soundness, and
-3. Zhandry compressed-oracle `128`-bit QROM-Q1 multi-hop adaptive soundness (`C1 = 16, C2 = 16`,
-   dynamic tree-resolve query budget `Q + bq.total ≤ 2^128`). -/
+claiming ONLY what is genuinely proved unconditionally from `verifyEp1ClaimTiling2Profile`
+and kernel-checked `FixedRootCircuit` bootstrap (`fixedRootVkOk_true`), with ZERO hidden
+`∀`/implication soundness hypotheses and ZERO inner `Type` carriers:
+1. Full 5-profile Mode `0x03` closed EP-1 soundness + `V7ZkRomHvzkGuarantee` (`OuterZkCompiled`)
+   directly bound to `(p, bs)`; and
+2. `FixedRootCircuit` `4,096 × 2^16 = 2^28`-row `CDHZ25` VK bootstrap facts (`fixedRootVkOk_true`).
+
+Note (`P0-2` honesty boundary):
+- The conditional `hRoot` discharge theorems (`hRoot_of_fixedRootProof`,
+  `hRoot_zk_of_fixedRootProof`) live directly above with their `FixedRootProofWitness`
+  hypotheses exposed in their top-level telescopes.
+- The conditional Zhandry compressed-oracle 128-bit QROM-Q1 multi-hop lift
+  (`v7_adaptive_multihop_qrom_128`, `C1 = 16, C2 = 16`, dynamic tree-resolve query budget
+  `Q + bq.total ≤ 2^128`) lives in `Ix.Cert.Aggr.RelativizedQrom` and in
+  `verifyEp1ClaimTiling2_v7_qrom128_conditional` below with all RBR-extractor hypotheses
+  honestly declared in its top-level telescope (NEVER smuggled inside this `.strictProved`
+  capstone's conjunction!). -/
 theorem verifyEp1ClaimTiling2_v7_qrom128_sound
     (p : Ep1Mode03Profile) (bs : ByteArray)
     (h : verifyEp1ClaimTiling2Profile p bs = true) :
@@ -130,93 +142,74 @@ theorem verifyEp1ClaimTiling2_v7_qrom128_sound
        outerAcceptsStrict p.isZk p.tiling2PresetName
          vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
        Ep1ProfileTerminalConclusion p vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes) ∧
-    -- (2) FixedRootCircuit 4,096 × 2^16 = 2^28-row in-kernel `hRoot` bootstrap & soundness
+    -- (2) FixedRootCircuit 4,096 × 2^16 = 2^28-row in-kernel VK bootstrap facts
     (fixedRootVkOk = true ∧
      MultiStark.FixedRootCircuit.fixedRootNumShards = 4096 ∧
      MultiStark.FixedRootCircuit.fixedRootShardRows = 2 ^ 16 ∧
      MultiStark.FixedRootCircuit.fixedRootTotalRows = 2 ^ 28 ∧
      MultiStark.FixedRootCircuit.fixedRootSlabCols = 16 ∧
-     Ix.Cert.V7.meetsCdhz25Floor Ix.Cert.V7.innerLb3Params = true ∧
-     (∀ {D : Type} {sp : Ix.Cert.ProgramBridge.FixedRootStream.StreamPar}
-        {sys : System Goldilocks D} {T : FixedKeygen.FixedTrace Goldilocks}
-        {logRows : Nat → Nat} {col : Nat → Nat → Array Goldilocks}
-        {commit : Option (Array Ix.Crypto.Blake2b512.Digest64)}
-        {rootOut : Ix.Crypto.Blake2b512.Digest64},
-        commit = some #[rootOut] →
-        FixedRootProofWitness ByteArray.empty sp sys T logRows col rootOut →
-        commit = some #[Ix.Cert.ProgramBridge.B2b512.fixedRootB2b512 sys T]) ∧
-     (∀ {D : Type} {sp : Ix.Cert.ProgramBridge.FixedRootStream.StreamPar} {salt : ByteArray}
-        {sys : System Goldilocks D} {T : FixedKeygen.FixedTrace Goldilocks}
-        {logRows : Nat → Nat} {col : Nat → Nat → Array Goldilocks}
-        {commit : Option (Array Ix.Crypto.Blake2b512.Digest64)}
-        {rootOut : Ix.Crypto.Blake2b512.Digest64},
-        commit = some #[rootOut] →
-        FixedRootProofWitness salt sp sys T logRows col rootOut →
-        Ix.Cert.ProgramBridge.FixedRootStream.B2b512.fixedRootZkStreamedB2b512 sp salt sys logRows col = .ok rootOut →
-        (sys.fri.logBlowup = 5 ∨ sys.fri.logBlowup = 6) ∧ salt.size = 16 ∧
-          commit = some #[Ix.Cert.ProgramBridge.B2b512.fixedRootZkB2b512 salt sys T])) ∧
-    -- (3) Zhandry compressed-oracle 128-bit QROM-Q1 adaptive multi-hop lift (`C1 = 16, C2 = 16`)
-    (∀ {Msg : Type} {Chal : ℕ → Type} [∀ i, Fintype (Chal i)]
-       {X W Y : Type} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
-       {Node Witness : Type}
-       {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
-       {ε : ℕ → ℝ} {ε_rbr : ℝ},
-       RbrSound r doomed ε →
-       (∀ i < r, ε i ≤ ε_rbr) →
-       0 ≤ ε_rbr →
-       ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261 →
-       doomed 0 .nil →
-       ∀ (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
-         (extractChal : ∀ i, Y → Chal i),
-         (∀ i (P : Chal i → Prop) (e : ℝ),
-           FractionLE P e → FractionLE (fun y => P (extractChal i y)) e) →
-         ∀ (obs : X → Y → Option Digest64),
-           (∀ (x : X) (z : Digest64),
-             FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ))) →
-           ∀ (targets : Finset Digest64) {m_hops : ℕ},
-             targets.card ≤ m_hops → m_hops ≤ 2 ^ 250 →
-             ∀ {VU : X → Y → QState W → QState W},
-               (∀ x u, IsUnitary (VU x u)) →
-               ∀ (alg : QQueryAlgorithm (X × W) X Y),
-                 (∀ k, alg.oracleU k = compressedOracle VU) →
-                 ∀ {Q : ℕ} (bq : V7VerifierQueryBudget),
-                   Q + bq.total ≤ 2 ^ 128 →
-                   ∀ (extractNode : (X → Option Y) → Node → Option Witness)
-                     (childrenOf : (X → Option Y) → Node → List Node)
-                     (queriesOf : Node → List (X × Y))
-                     (ValidW : Witness → Prop)
-                     (rootOf : COState (X × W) X Y → Node) (d : ℕ)
-                     (Accepts : COState (X × W) X Y → Prop),
-                     (∀ s, Accepts s → DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d) →
-                     (∀ D n, (∀ qp ∈ queriesOf n, D qp.1 = some qp.2) → (extractNode D n).isSome = true) →
-                     (∀ s, Accepts s → ∀ n w, extractNode s.2 n = some w →
-                       (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧
-                         DbSupports decodeChal extractChal s.2 t ∧ (doomed i t → ValidW w))) →
-                     ∀ [DecidablePred (fun s : COState (X × W) X Y =>
-                         Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
-                           extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
-                           t.AllValid ValidW)],
-                       measProb (fun s : COState (X × W) X Y =>
-                           Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
-                             extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
-                             t.AllValid ValidW)
-                           (runAlg alg (Q + bq.total)) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ∧
-                       measProb (fun s : COState (X × W) X Y =>
-                           Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
-                             extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
-                             t.AllValid ValidW)
-                           (runAlg alg (Q + bq.total)) < 1 ∧
-                       (∃ m : QromBcsLiftingModel Digest64, m.C1 = 16 ∧ m.C2 = 16)) := by
+     Ix.Cert.V7.meetsCdhz25Floor Ix.Cert.V7.innerLb3Params = true) := by
   have hEp1 := verifyEp1ClaimTiling2_profile_closed_ep1 p bs h
   have hFk := fixedRootVkOk_true
   have ⟨hSh, hSr, hTot, hSl, hCdhz⟩ := fixedRootVkOk_specs hFk
-  refine ⟨hEp1, ⟨hFk, hSh, hSr, hTot, hSl, hCdhz,
-    fun hcm hw => hRoot_of_fixedRootProof hcm hw,
-    fun hcm hw hzk => hRoot_zk_of_fixedRootProof hcm hw hzk⟩, ?_⟩
-  intro Msg Chal _ X W Y _ _ _ _ _ Node Witness r doomed ε ε_rbr
-    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
-    targets m_hops htarg hm_cap VU hVU alg hO Q bq hN
-    extractNode childrenOf queriesOf ValidW rootOf d Accepts hTreeAcc hex hval _
+  exact ⟨hEp1, ⟨hFk, hSh, hSr, hTot, hSl, hCdhz⟩⟩
+
+/-- Conditional Zhandry compressed-oracle `128`-bit QROM-Q1 multi-hop lift companion theorem
+(`C1 = 16, C2 = 16`), with all abstract RBR-soundness and straight-line DB tree-extractor
+hypotheses honestly declared in the top-level telescope (NOT hidden inside
+`verifyEp1ClaimTiling2_v7_qrom128_sound`). -/
+theorem verifyEp1ClaimTiling2_v7_qrom128_conditional
+    {Msg : Type} {Chal : ℕ → Type} [∀ i, Fintype (Chal i)]
+    {X W Y : Type} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    {Node Witness : Type}
+    {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
+    {ε : ℕ → ℝ} {ε_rbr : ℝ}
+    (hsound : RbrSound r doomed ε)
+    (hε : ∀ i < r, ε i ≤ ε_rbr)
+    (hε0 : 0 ≤ ε_rbr)
+    (hε_v7 : ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261)
+    (hnil : doomed 0 .nil)
+    (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
+    (extractChal : ∀ i, Y → Chal i)
+    (hExtract : ∀ i (P : Chal i → Prop) (e : ℝ),
+      FractionLE P e → FractionLE (fun y => P (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    (targets : Finset Digest64) {m_hops : ℕ}
+    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    {VU : X → Y → QState W → QState W}
+    (hVU : ∀ x u, IsUnitary (VU x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle VU)
+    {Q : ℕ} (bq : V7VerifierQueryBudget)
+    (hN : Q + bq.total ≤ 2 ^ 128)
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (rootOf : COState (X × W) X Y → Node) (d : ℕ)
+    (Accepts : COState (X × W) X Y → Prop)
+    (hTreeAcc : ∀ s, Accepts s → DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d)
+    (hex : ∀ D n, (∀ qp ∈ queriesOf n, D qp.1 = some qp.2) → (extractNode D n).isSome = true)
+    (hval : ∀ s, Accepts s → ∀ n w, extractNode s.2 n = some w →
+      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧
+        DbSupports decodeChal extractChal s.2 t ∧ (doomed i t → ValidW w)))
+    [DecidablePred (fun s : COState (X × W) X Y =>
+      Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
+        t.AllValid ValidW)] :
+    measProb (fun s : COState (X × W) X Y =>
+        Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
+          t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ∧
+    measProb (fun s : COState (X × W) X Y =>
+        Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
+          t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) < 1 ∧
+    (∃ m : QromBcsLiftingModel Digest64, m.C1 = 16 ∧ m.C2 = 16) := by
   obtain ⟨hle, hlt⟩ := v7_adaptive_multihop_qrom_128
     hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
     targets htarg hm_cap hVU alg hO bq hN
@@ -245,5 +238,9 @@ theorem verifyEp1ClaimTiling2_v7_qrom128_sound
 /-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_conditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_conditional
 
 end Ix.Cert.Aggr.RelativizedQrom

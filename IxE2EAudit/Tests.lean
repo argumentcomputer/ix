@@ -322,6 +322,77 @@ theorem bad_nonvac_wrong_fn :
     ∃ (x : ByteArray) (c : MockClaim), otherMockVerify pinnedMockVk x = .ok c :=
   ⟨ByteArray.empty, ⟨0⟩, rfl⟩
 
+/-! ## `P0-2` & `P1-3` Adversarial Bypass Controls (Conjunction-Conclusion & Companion Non-Vacuity) -/
+
+/-- Anchor predicate used to test outer-variable binding (`P0-2` `checkRequiredAnchors`). -/
+def MockAnchor (c : MockClaim) : Prop := c.tag > 0
+
+/-- Sneaky non-`abbrev` wrapper hiding `False → MockSound c` inside a conclusion conjunct. -/
+def SneakyFalseConjunct (c : MockClaim) : Prop := False → MockSound c
+
+-- Bad 26 (P0-2 exact Carbon `strict_lock_bypass`): `BasicHeaderFact c ∧ (False → FullSoundness)`
+theorem strict_lock_bypass (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (False → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, False.elim⟩
+
+-- Bad 27 (P0-2): Conjunction-conclusion bypass smuggling an unwhitelisted `Prop` premise
+theorem bad_conj_bypass_unwhitelisted_prop (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (MyHiddenHyp → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun _ => good_mock_capstone x c hv⟩
+
+-- Bad 28 (P0-2): Conjunction-conclusion bypass smuggling a forbidden `Type` carrier
+theorem bad_conj_bypass_forbidden_type (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (∀ (T : Type), T → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun _ _ => good_mock_capstone x c hv⟩
+
+-- Bad 29 (P0-2): Conjunction-conclusion bypass behind a sneaky `def` hiding `False → ...`
+theorem bad_conj_bypass_sneaky_def (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ SneakyFalseConjunct c :=
+  ⟨good_mock_capstone x c hv, False.elim⟩
+
+-- Bad 30 (P0-2): Disconnected universally quantified conjunct containing required anchor
+-- without binding any outer telescope variable (mirroring `V7OuterQromCapstone` Conjunct 3!)
+theorem bad_conj_disconnected_anchor (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (∀ (d : MockClaim), d.tag > 0 → MockAnchor d) :=
+  ⟨good_mock_capstone x c hv, fun _ hd => hd⟩
+
+-- Bad 31 (P0-2): Closed ground contradiction guard `0 = 1 → ...` inside conclusion
+theorem bad_conj_closed_eq_guard (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ ((0 : Nat) = 1 → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun h => absurd h (by decide)⟩
+
+-- Bad 32 (P1-3): Conditional `companionTheorem` taking `verifyFn ... = .ok c` as premise
+theorem bad_companion_conditional_verify (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) : MockSound c :=
+  good_mock_capstone x c hv
+
+-- Bad 33 (P1-3): Negative-only rejection `companionTheorem` proving `verifyFn ... = false`
+theorem bad_companion_negative_only :
+    mockVerifyBool pinnedMockVk ByteArray.empty = false := rfl
+
+-- Bad 35 (P0-2): Trivial `¬ False` conjunct inside conclusion
+theorem bad_conj_not_false (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ ¬ False :=
+  ⟨good_mock_capstone x c hv, id⟩
+
+-- Bad 36 (P0-2): Vacuous `< 0` Nat guard referencing outer variable `c` in body
+theorem bad_conj_lt_zero_guard (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (∀ (n : Nat), n < 0 → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+
+-- Positive Control 7 (P1-3): Tightened `companionTheorem` with genuine acceptance conclusion
+theorem good_companion_accept_witness :
+    ∃ (x : ByteArray) (c : MockClaim), mockVerify pinnedMockVk x = .ok c ∧ MockSound c :=
+  ⟨ByteArray.mk #[0x49, 0x78], ⟨2⟩, rfl, Nat.succ_pos 1⟩
+
 /-! ## Base Policy Template & Self-Test Runner -/
 
 /-- Strict baseline policy for the mock capstone family. -/
@@ -444,7 +515,51 @@ def negativeControlCases : Array NegativeControlCase := #[
       nonVacKind := .positiveAccept
       phase := .strictProved
     }
-    expectedKind := .unusedOutputInConclusion }
+    expectedKind := .unusedOutputInConclusion },
+  { label := "NC26-P0-2-strict-lock-bypass-False-imp"
+    policy := baseMockPolicy "NC26" `IxE2EAudit.Tests.strict_lock_bypass
+    expectedKind := .vacuousConclusion },
+  { label := "NC27-P0-2-conj-bypass-unwhitelisted-prop"
+    policy := baseMockPolicy "NC27" `IxE2EAudit.Tests.bad_conj_bypass_unwhitelisted_prop
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC28-P0-2-conj-bypass-forbidden-Type"
+    policy := baseMockPolicy "NC28" `IxE2EAudit.Tests.bad_conj_bypass_forbidden_type
+    expectedKind := .forbiddenTypeCarrier },
+  { label := "NC29-P0-2-conj-bypass-sneaky-def"
+    policy := baseMockPolicy "NC29" `IxE2EAudit.Tests.bad_conj_bypass_sneaky_def
+    expectedKind := .vacuousConclusion },
+  { label := "NC30-P0-2-disconnected-forall-unanchored"
+    policy := { baseMockPolicy "NC30" `IxE2EAudit.Tests.bad_conj_disconnected_anchor with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unanchoredConclusion },
+  { label := "NC31-P0-2-closed-ground-eq-guard"
+    policy := baseMockPolicy "NC31" `IxE2EAudit.Tests.bad_conj_closed_eq_guard
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC32-P1-3-companion-conditional-verify-premise"
+    policy := { baseMockPolicy "NC32" `IxE2EAudit.Tests.good_mock_capstone
+      (requireNonVac := `IxE2EAudit.Tests.bad_companion_conditional_verify) with
+      nonVacKind := .companionTheorem }
+    expectedKind := .invalidNonVacWitness },
+  { label := "NC33-P1-3-companion-negative-only-false"
+    policy := {
+      id := "NC33"
+      thmName := `IxE2EAudit.Tests.good_mock_bool_capstone
+      verifyFn := `IxE2EAudit.Tests.mockVerifyBool
+      returnShape := .boolTrue
+      pinnedArgs := #[{ argIndex := 0, allowedConsts := #[`IxE2EAudit.Tests.pinnedMockVk] }]
+      allowTypeCarrier := false
+      allowedDataTypes := #[`ByteArray]
+      requireNonVac := `IxE2EAudit.Tests.bad_companion_negative_only
+      nonVacKind := .companionTheorem
+      phase := .strictProved
+    }
+    expectedKind := .invalidNonVacWitness },
+  { label := "NC35-P0-2-conj-trivial-not-false"
+    policy := baseMockPolicy "NC35" `IxE2EAudit.Tests.bad_conj_not_false
+    expectedKind := .vacuousConclusion },
+  { label := "NC36-P0-2-conj-vacuous-lt-zero-guard"
+    policy := baseMockPolicy "NC36" `IxE2EAudit.Tests.bad_conj_lt_zero_guard
+    expectedKind := .unwhitelistedPropHyp }
 ]
 
 /-- Result of running the full positive + adversarial negative control self-test suite. -/
@@ -611,6 +726,29 @@ def runSelfTests : MetaM SelfTestResult := do
   else
     fails := fails.push s!"NC22: strictRelease failed to reject V7KnowledgeSound128:\n{rep22.render true}"
 
+  -- Positive Control 7 (`P1-3`): tightened `.companionTheorem` with genuine acceptance witness
+  let posCompPol : PremisePolicy := {
+    baseMockPolicy "PC07-good-companion-accept" `IxE2EAudit.Tests.good_mock_capstone
+      (requireNonVac := `IxE2EAudit.Tests.good_companion_accept_witness) with
+    nonVacKind := .companionTheorem
+  }
+  let (repComp, cache') ← auditCapstone .strictRelease posCompPol cache
+  cache := cache'
+  if repComp.status == .passedStrict then
+    passed := passed + 1
+    logs := logs.push "  [OK] PC07 (strictRelease): tightened `.companionTheorem` positive accept witness passed"
+  else
+    fails := fails.push s!"PC07 unexpectedly failed:\n{repComp.render true}"
+
+  -- Negative Control 34 (`P1-3`): fail-closed budget truncation on `scanBannedInExpr` & `normalizePremise`
+  let scanTrunc := scanBannedInExpr env #[] goodInfo.type 1
+  let normTrunc ← normalizePremise #[] {} goodInfo.type false true 0
+  if scanTrunc.truncated && normTrunc.truncated then
+    passed := passed + 1
+    logs := logs.push "  [CAUGHT] NC34-P1-3-budget-truncation -> fail-closed truncated=true (scanBannedInExpr & normalizePremise)"
+  else
+    fails := fails.push s!"NC34: expected truncated=true for both scanBannedInExpr (got {scanTrunc.truncated}) and normalizePremise (got {normTrunc.truncated})"
+
   return { passedCount := passed, failedMessages := fails, logLines := logs }
 
 /-- Construct a minimal `Init.Prelude` kernel environment extended with `e909WitnessEntry : Nat → Nat := fun n => n`
@@ -713,8 +851,8 @@ run_cmd do
   let res ← liftTermElabM runSelfTests
   unless res.failedMessages.isEmpty do
     throwError m!"IxE2EAudit.Tests self-test failures ({res.failedMessages.size}):\n{"\n".intercalate res.failedMessages.toList}"
-  unless res.passedCount ≥ 29 do
-    throwError m!"IxE2EAudit.Tests expected at least 29 verified controls, got {res.passedCount}"
+  unless res.passedCount ≥ 39 do
+    throwError m!"IxE2EAudit.Tests expected at least 39 verified controls, got {res.passedCount}"
   match ← verifyConcreteE909Conjunct3NonVacuity with
   | .ok _ => pure ()
   | .error err =>

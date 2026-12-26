@@ -127,6 +127,7 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Kernel.Model]
     requireNonVac := `IxE2EAudit.NonVacuity.checkDecls_nonvacuous
     nonVacKind := .positiveAccept
     specHashPins := kernelCoreSpecPins.push checkDeclsPin
@@ -153,6 +154,7 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Kernel.Model]
     requireNonVac := `IxE2EAudit.NonVacuity.checkDecls_cfg_nonvacuous
     nonVacKind := .positiveAccept
     specHashPins := kernelCoreSpecPins.push checkDeclsPin
@@ -178,8 +180,10 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[`Ix.Kernel.Denotes]
+    requiredAnchors := #[`Ix.Kernel.Model, `Ix.Kernel.Denotes]
     requireNonVac := `IxE2EAudit.NonVacuity.checkBytesStrict_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "checkBytesStrict unfolds committed preludeFor; rejection witness verified in-kernel while full positive-accept witness awaits fast committed-prelude proof"
     specHashPins := kernelCoreSpecPins.push checkBytesStrictPin
     phase := .strictProved },
 
@@ -203,8 +207,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Kernel.Model]
     requireNonVac := `IxE2EAudit.NonVacuity.checkBytesStrict_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "checkBytesStrict unfolds committed preludeFor; rejection witness verified in-kernel while full positive-accept witness awaits fast committed-prelude proof"
     specHashPins := kernelCoreSpecPins.push checkBytesStrictPin
     phase := .strictProved },
 
@@ -229,8 +234,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`IxCC.Correct.Admits, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGrounded_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "live Mode-0x03 ELF acceptance verified by PC06 (`verifyConcreteE909Conjunct3NonVacuity`); pure-kernel ByteArray acceptance witness not yet constructed"
     specHashPins := kernelCoreSpecPins.push verifyCellsGroundedPin
     phase := .strictProved },
 
@@ -252,8 +258,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`IxCC.Correct.Tier1Stdin, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGroundedStdin_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "compiled Mode-0x03 --stdin ELF pure-kernel acceptance witness not yet constructed"
     specHashPins := kernelCoreSpecPins.push verifyCellsGroundedBytesPin
     phase := .strictProved },
 
@@ -274,8 +281,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`IxCC.Correct.Tier1Stdin, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGroundedStdinV4_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "compiled Mode-0x04 --stdin ELF pure-kernel acceptance witness not yet constructed"
     specHashPins := kernelCoreSpecPins.push verifyCellsGroundedBytesV4Pin
     phase := .strictProved },
 
@@ -296,8 +304,14 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.X86.Exe.Process.ArgsOk,
+      `IxCC.Correct.LoadedFile,
+      `IxCC.Correct.FileTrace
+    ]
+    requiredAnchors := #[`IxCC.Correct.Tier2, `Ix.Kernel.Denotes]
     requireNonVac := `IxE2EAudit.NonVacuity.ep1BridgeCells_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "compiled EP1 Route-D ELF + theorem-closure pure-kernel acceptance witness not yet constructed"
     specHashPins := kernelCoreSpecPins.push ep1BridgeCellsVerifyPin
     phase := .strictProved },
 
@@ -326,8 +340,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.ExeArgPolicy.Satisfied]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed"
     specHashPins := v10BundleSpecPins
     phase := .strictProved },
 
@@ -353,8 +368,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded, `IxCC.Correct.Admits]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_capstone_nonvacuous
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "verifyCellsCoreGrounded positively witnessed on live E9 09 ELF in PC06 (`v10_conjunct3_e909_nonvacuous`); in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed"
     specHashPins := ((kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
@@ -405,8 +421,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Cert.WrittenBytesSpec, `Ix.Cert.IxonCommutesCovering]
     requireNonVac := `IxE2EAudit.NonVacuity.compileWritten_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "live compileAndFinalize execution verified by PC06; IO/Lean.Environment primitives are opaque to pure-kernel reduction"
     specHashPins := kernelCoreSpecPins.push compileAndFinalizePin
     phase := .strictProved },
 
@@ -436,8 +453,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Cert.Frontend.StandaloneElabSpec, `Ix.Cert.Frontend.PairedContextValid]
     requireNonVac := `IxE2EAudit.NonVacuity.verifyElabProof_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "live verifyPairedElabV1 acceptance verified by Tests/Ix/ElabPollackTests.lean; partial parser/elaborator definitions are opaque to pure-kernel reduction"
     specHashPins := verifyElabV1SpecPins
     phase := .strictProved },
 
@@ -460,8 +478,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
+    requiredAnchors := #[`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict, `Ix.Cert.MultiStark.OuterZkCompiled.Ep1ProfileTerminalConclusion]
     requireNonVac := `IxE2EAudit.NonVacuity.v7_outer_qrom128_companion_witness
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting 4-hop lean-tiling2-v1 Multi-STARK proof witness for verifyEp1ClaimTiling2Profile not yet constructed (wrong-VK rejection + fixedRootVkOk verified in-kernel)"
     specHashPins := v7OuterQromSpecPins
     phase := .strictProved },
 
@@ -490,8 +509,19 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxNN.WeightsShapeOk,
+      `IxCC.Sys.Thread.ParSystem.TerminatesIn,
+      `IxCC.Sys.Thread.ParSystem.Completes,
+      `IxCC.X86.Spec.TsoReadOnly.AllDrained,
+      `IxCC.Sys.Thread.MemAgreeOn,
+      `Forall
+    ]
+    allowConclDomainCarriers := true
+    allowDisconnectedConclForalls := true
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_batchThreadChunkInvariant_nonvacuous
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed (concrete 2-config forwardConfigured witness verified in-kernel)"
     specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
@@ -517,8 +547,15 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxNN.WeightsShapeOk,
+      `IxNN.CommittedWeightsValid,
+      `IxNN.FiniteBudget
+    ]
+    allowDisconnectedConclForalls := true
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_wholeNetFiniteNoNaN_nonvacuous
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed (concrete elfMiniWeights finiteness witness verified in-kernel)"
     specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
@@ -544,8 +581,13 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.X86.Spec.zen5Erratum1625Safe
+    ]
+    allowDisconnectedConclForalls := true
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_machineRefinesSpec_nonvacuous
-    nonVacKind := .companionTheorem
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed (concrete ixnnWorkerText / f32_fma_tree16_zmm witnesses verified in-kernel)"
     specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved }
 ]
