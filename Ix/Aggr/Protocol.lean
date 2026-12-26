@@ -11,25 +11,25 @@ namespace Aggr
 
 /-! ## Identity and public input -/
 
-/-- The 80-byte identity blob of the verifying-key digests `ixvmDigest`
+/-- The 144-byte identity blob of the 64-byte `B2M16` verifying-key digests `ixvmDigest`
 and `selfDigest`:
 
-`ixvmDigest ‖ verify_claim index as u64-LE ‖ selfDigest ‖ ix_aggr index as
+`ixvmDigest (64B) ‖ verify_claim index as u64-LE ‖ selfDigest (64B) ‖ ix_aggr index as
 u64-LE`. -/
 def allowedOfDigests (ixvmDigest : ByteArray) (verifyClaimIdx : Nat)
     (selfDigest : ByteArray) (aggrIdx : Nat) : ByteArray :=
   ⟨ixvmDigest.data ++ MultiStark.u64le verifyClaimIdx ++
     selfDigest.data ++ MultiStark.u64le aggrIdx⟩
 
-/-- The digest-bound identity blob of the verifying keys themselves:
-`allowedOfDigests (blake3 ixvm vk) … (blake3 self vk) …`. -/
+/-- The 144-byte digest-bound identity blob of the verifying keys themselves:
+`allowedOfDigests (B2M16 ixvm vk) … (B2M16 self vk) …`. -/
 def allowedBlob (ixvmVkBytes : ByteArray) (verifyClaimIdx : Nat)
     (selfVkBytes : ByteArray) (aggrIdx : Nat) : ByteArray :=
-  allowedOfDigests (Address.blake3 ixvmVkBytes).hash verifyClaimIdx
-    (Address.blake3 selfVkBytes).hash aggrIdx
+  allowedOfDigests (Address.b2m16 ixvmVkBytes).hash verifyClaimIdx
+    (Address.b2m16 selfVkBytes).hash aggrIdx
 
-/-- Public input of `ix_aggr`: the packed Blake3 digest of the identity blob
-followed by the packed digest of the output `CheckEnv` claim bytes. -/
+/-- Public input of `ix_aggr`: the packed `B2M16[..32]` digest of the 144-byte identity blob
+followed by the packed `B2M16[..32]` digest of the output claim bytes. -/
 def pubInput (allowed outClaimBytes : ByteArray) : Array Aiur.G :=
   MultiStark.digestGs allowed ++ MultiStark.digestGs outClaimBytes
 
@@ -97,10 +97,10 @@ def rangeStatementTag : UInt8 := 0x52
 
 /-- A range node's output statement:
 
-`0x52 ‖ blake3(preamble)(32) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual(24)`. -/
+`0x52 ‖ B2M16(preamble)(64) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual(24)`. -/
 def rangeStatement (preamble : ByteArray) (lo hi : Nat)
     (residual : ByteArray) : ByteArray :=
-  ⟨#[rangeStatementTag] ++ (Address.blake3 preamble).hash.data ++
+  ⟨#[rangeStatementTag] ++ (Address.b2m16 preamble).hash.data ++
     MultiStark.u64le lo ++ MultiStark.u64le hi ++ residual.data⟩
 
 /-! ## Advice framing -/
@@ -118,13 +118,12 @@ private def keyedBlobs
     out := out ++ key.data ++ u32le payload.size ++ payload.data
   return ⟨out⟩
 
-/-- Pack `CheckEnv` claim preimages. Each key is computed as Blake3(payload),
-matching IO channel 4's packed-digest lookup. -/
+/-- Pack `CheckEnv` claim preimages. Each key is computed as 64-byte `B2M16(payload)`. -/
 def preimagesBlob (preimages : Array ByteArray) : ByteArray :=
   keyedBlobs <| preimages.map fun bytes =>
-    ((Address.blake3 bytes).hash, bytes)
+    ((Address.b2m16 bytes).hash, bytes)
 
-/-- Pack serialized canonical trees. Channel 5 keys use the raw 32-byte tree root. -/
+/-- Pack serialized canonical trees. Channel 5 keys use the raw 64-byte `B2M16` tree root. -/
 def treesBlob (trees : Array Ix.AssumptionTree) : ByteArray :=
   keyedBlobs <| trees.map fun tree =>
     (tree.root.hash, Ix.AssumptionTree.ser tree)
@@ -158,7 +157,7 @@ def byteGs (bytes : ByteArray) : Array Aiur.G :=
 def extendPreimage (io : Aiur.IOBuffer) (bytes : ByteArray) : Aiur.IOBuffer :=
   io.extend 4 (MultiStark.digestGs bytes) (byteGs bytes)
 
-/-- Channel 5: one serialized canonical tree, keyed by its raw 32-byte root. -/
+/-- Channel 5: one serialized canonical tree, keyed by its raw 64-byte `B2M16` root. -/
 def extendTree (io : Aiur.IOBuffer) (tree : Ix.AssumptionTree) : Aiur.IOBuffer :=
   io.extend 5 (byteGs tree.root.hash) (byteGs (Ix.AssumptionTree.ser tree))
 
@@ -212,7 +211,7 @@ def extendAxiomMergeTrees (io : Aiur.IOBuffer)
     else extendTree (extendTree (extendTree io lt) rt) ot
   | _, _, _ => io
 
-/-- Pack a 32-byte Ixon `Address` into 8 little-endian `u32` values stored as
+/-- Pack the first 32 bytes of a 64-byte Ixon `Address` into 8 little-endian `u32` values stored as
 `UInt64` words (matching `Ix.DynamicLink.CodecTag.ixonAddrPair` and
 `Aggregation::aggr_assert_packed_addr_u64s`). -/
 def packAddressU64s (addr : Address) : Array UInt64 :=

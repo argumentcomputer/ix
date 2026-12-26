@@ -9,21 +9,22 @@ and `MultiStark.aggregateSource` (`MultiStark/MultiStark/Program.lean`) compose 
 
 namespace MultiStark.Source
 
+set_option maxRecDepth 16384 in
 def aggregation : Aiur.Modules.Program Nat := aiur⟦
 module Aggregation {
   enum AggrNextAssumption {
       Done,
-      More(Bytes::AddressRef, Field, Lists::List<Bytes::AddressRef>, Lists::List<Bytes::AddressRef>)
+      More(B2M16::Address64Ref, Field, Lists::List<B2M16::Address64Ref>, Lists::List<B2M16::Address64Ref>)
     }
 
   enum AggrOptBridge {
       NoBridge,
-      SomeBridge(Bytes::AddressRef, Bytes::AddressRef, Bytes::AddressRef, UInt64::U64, Bytes::AddressRef)
+      SomeBridge(B2M16::Address64Ref, B2M16::Address64Ref, B2M16::Address64Ref, UInt64::U64, B2M16::Address64Ref)
     }
 
   enum AggrOptCircuitRef {
       NoCircuitRef,
-      SomeCircuitRef(Bytes::AddressRef, UInt64::U64)
+      SomeCircuitRef(B2M16::Address64Ref, UInt64::U64)
     }
 
   fn aggr_read_byte(stream: Bytes::Stream) -> (UInt8::U8, Bytes::Stream) {
@@ -62,7 +63,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_read_address(stream: Bytes::Stream) -> (Bytes::AddressRef, Bytes::Stream) {
+  fn aggr_read_32(stream: Bytes::Stream) -> ([UInt8::U8; 32], Bytes::Stream) {
       let Lists::Node::Cons(b0, s) = (*(stream));
       let Lists::Node::Cons(b1, s) = (*(s));
       let Lists::Node::Cons(b2, s) = (*(s));
@@ -95,14 +96,26 @@ module Aggregation {
       let Lists::Node::Cons(b29, s) = (*(s));
       let Lists::Node::Cons(b30, s) = (*(s));
       let Lists::Node::Cons(b31, s) = (*(s));
-      ((&([b0, b1, b2, b3, b4, b5, b6, b7,
-              b8, b9, b10, b11, b12, b13, b14, b15,
-              b16, b17, b18, b19, b20, b21, b22, b23,
-              b24, b25, b26, b27, b28, b29, b30, b31])), s)
+      ([b0, b1, b2, b3, b4, b5, b6, b7,
+        b8, b9, b10, b11, b12, b13, b14, b15,
+        b16, b17, b18, b19, b20, b21, b22, b23,
+        b24, b25, b26, b27, b28, b29, b30, b31], s)
     }
 
-  fn aggr_put_address(addr: Bytes::AddressRef, rest: Bytes::Stream) -> Bytes::Stream {
-      let a = (*(addr));
+  fn aggr_read_address(stream: Bytes::Stream) -> (B2M16::Address64Ref, Bytes::Stream) {
+      let (lo, s1) = aggr_read_32(stream);
+      let (hi, s2) = aggr_read_32(s1);
+      ((&([lo[0], lo[1], lo[2], lo[3], lo[4], lo[5], lo[6], lo[7],
+           lo[8], lo[9], lo[10], lo[11], lo[12], lo[13], lo[14], lo[15],
+           lo[16], lo[17], lo[18], lo[19], lo[20], lo[21], lo[22], lo[23],
+           lo[24], lo[25], lo[26], lo[27], lo[28], lo[29], lo[30], lo[31],
+           hi[0], hi[1], hi[2], hi[3], hi[4], hi[5], hi[6], hi[7],
+           hi[8], hi[9], hi[10], hi[11], hi[12], hi[13], hi[14], hi[15],
+           hi[16], hi[17], hi[18], hi[19], hi[20], hi[21], hi[22], hi[23],
+           hi[24], hi[25], hi[26], hi[27], hi[28], hi[29], hi[30], hi[31]])), s2)
+    }
+
+  fn aggr_put_32(a: [UInt8::U8; 32], rest: Bytes::Stream) -> Bytes::Stream {
       let s31 = (&(Lists::Node::Cons(a[31], rest)));
       let s30 = (&(Lists::Node::Cons(a[30], s31)));
       let s29 = (&(Lists::Node::Cons(a[29], s30)));
@@ -137,27 +150,46 @@ module Aggregation {
       (&(Lists::Node::Cons(a[0], s1)))
     }
 
-  fn aggr_pack_address(addr: Bytes::AddressRef) -> [Field; 8] {
+  fn aggr_put_address(addr: B2M16::Address64Ref, rest: Bytes::Stream) -> Bytes::Stream {
       let a = (*(addr));
-      [Blake3::pack_word(UInt32::from_bytes([a[0], a[1], a[2], a[3]])),
-       Blake3::pack_word(UInt32::from_bytes([a[4], a[5], a[6], a[7]])),
-       Blake3::pack_word(UInt32::from_bytes([a[8], a[9], a[10], a[11]])),
-       Blake3::pack_word(UInt32::from_bytes([a[12], a[13], a[14], a[15]])),
-       Blake3::pack_word(UInt32::from_bytes([a[16], a[17], a[18], a[19]])),
-       Blake3::pack_word(UInt32::from_bytes([a[20], a[21], a[22], a[23]])),
-       Blake3::pack_word(UInt32::from_bytes([a[24], a[25], a[26], a[27]])),
-       Blake3::pack_word(UInt32::from_bytes([a[28], a[29], a[30], a[31]]))]
+      let hi = [a[32], a[33], a[34], a[35], a[36], a[37], a[38], a[39],
+                a[40], a[41], a[42], a[43], a[44], a[45], a[46], a[47],
+                a[48], a[49], a[50], a[51], a[52], a[53], a[54], a[55],
+                a[56], a[57], a[58], a[59], a[60], a[61], a[62], a[63]];
+      let lo = [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
+                a[16], a[17], a[18], a[19], a[20], a[21], a[22], a[23],
+                a[24], a[25], a[26], a[27], a[28], a[29], a[30], a[31]];
+      aggr_put_32(lo, aggr_put_32(hi, rest))
     }
 
-  fn aggr_node_hash(left: Bytes::AddressRef, right: Bytes::AddressRef) -> Bytes::AddressRef {
+  inline fn aggr_pack_le4(b0: UInt8::U8, b1: UInt8::U8, b2: UInt8::U8, b3: UInt8::U8) -> Field {
+      UInt8::to_field(b0) + 256 * UInt8::to_field(b1)
+        + 65536 * UInt8::to_field(b2) + 16777216 * UInt8::to_field(b3)
+    }
+
+  -- Pack bytes 0..31 of a 64-byte `B2M16` address as 8 LE `u32` fields (Channel 4 key).
+  fn aggr_pack_address(addr: B2M16::Address64Ref) -> [Field; 8] {
+      let a = (*(addr));
+      [aggr_pack_le4(a[0], a[1], a[2], a[3]),
+       aggr_pack_le4(a[4], a[5], a[6], a[7]),
+       aggr_pack_le4(a[8], a[9], a[10], a[11]),
+       aggr_pack_le4(a[12], a[13], a[14], a[15]),
+       aggr_pack_le4(a[16], a[17], a[18], a[19]),
+       aggr_pack_le4(a[20], a[21], a[22], a[23]),
+       aggr_pack_le4(a[24], a[25], a[26], a[27]),
+       aggr_pack_le4(a[28], a[29], a[30], a[31])]
+    }
+
+  fn aggr_node_hash(left: B2M16::Address64Ref, right: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let tail = aggr_put_address(left,
         aggr_put_address(right, (&(Lists::Node::Nil))));
-      Blake3::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_1, tail))))
+      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_1, tail))))
     }
 
-  fn aggr_leaf_hash(addr: Bytes::AddressRef) -> Bytes::AddressRef {
+  fn aggr_leaf_hash(addr: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let tail = aggr_put_address(addr, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_0, tail))))
+      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_0, tail))))
     }
 
   inline fn aggr_pack_be4(a: UInt8::U8, b: UInt8::U8, c: UInt8::U8, d: UInt8::U8) -> Field {
@@ -165,60 +197,85 @@ module Aggregation {
         + UInt8::to_field(d)
     }
 
-  fn aggr_address_order(a: Bytes::AddressRef, b: Bytes::AddressRef) -> Field {
-      let av = (*(a));
-      let bv = (*(b));
-      let aw0 = aggr_pack_be4(av[0], av[1], av[2], av[3]);
-      let bw0 = aggr_pack_be4(bv[0], bv[1], bv[2], bv[3]);
-      match aw0 - bw0 {
+  fn aggr_order_8w(aw: [Field; 8], bw: [Field; 8]) -> Field {
+      match aw[0] - bw[0] {
         0 => {
-          let aw1 = aggr_pack_be4(av[4], av[5], av[6], av[7]);
-          let bw1 = aggr_pack_be4(bv[4], bv[5], bv[6], bv[7]);
-          match aw1 - bw1 {
+          match aw[1] - bw[1] {
             0 => {
-              let aw2 = aggr_pack_be4(av[8], av[9], av[10], av[11]);
-              let bw2 = aggr_pack_be4(bv[8], bv[9], bv[10], bv[11]);
-              match aw2 - bw2 {
+              match aw[2] - bw[2] {
                 0 => {
-                  let aw3 = aggr_pack_be4(av[12], av[13], av[14], av[15]);
-                  let bw3 = aggr_pack_be4(bv[12], bv[13], bv[14], bv[15]);
-                  match aw3 - bw3 {
+                  match aw[3] - bw[3] {
                     0 => {
-                      let aw4 = aggr_pack_be4(av[16], av[17], av[18], av[19]);
-                      let bw4 = aggr_pack_be4(bv[16], bv[17], bv[18], bv[19]);
-                      match aw4 - bw4 {
+                      match aw[4] - bw[4] {
                         0 => {
-                          let aw5 = aggr_pack_be4(av[20], av[21], av[22], av[23]);
-                          let bw5 = aggr_pack_be4(bv[20], bv[21], bv[22], bv[23]);
-                          match aw5 - bw5 {
+                          match aw[5] - bw[5] {
                             0 => {
-                              let aw6 = aggr_pack_be4(av[24], av[25], av[26], av[27]);
-                              let bw6 = aggr_pack_be4(bv[24], bv[25], bv[26], bv[27]);
-                              match aw6 - bw6 {
+                              match aw[6] - bw[6] {
                                 0 => {
-                                  let aw7 = aggr_pack_be4(av[28], av[29], av[30], av[31]);
-                                  let bw7 = aggr_pack_be4(bv[28], bv[29], bv[30], bv[31]);
-                                  match aw7 - bw7 {
-                                    0 => {  1 } ,
-                                    _ => {  match UInt32::less_than_fields(aw7, bw7) { 1 => {  0 } , _ => {  2 } , } } ,
-                                  } } ,
-                                _ => {  match UInt32::less_than_fields(aw6, bw6) { 1 => {  0 } , _ => {  2 } , } } ,
-                              } } ,
-                            _ => {  match UInt32::less_than_fields(aw5, bw5) { 1 => {  0 } , _ => {  2 } , } } ,
-                          } } ,
-                        _ => {  match UInt32::less_than_fields(aw4, bw4) { 1 => {  0 } , _ => {  2 } , } } ,
-                      } } ,
-                    _ => {  match UInt32::less_than_fields(aw3, bw3) { 1 => {  0 } , _ => {  2 } , } } ,
-                  } } ,
-                _ => {  match UInt32::less_than_fields(aw2, bw2) { 1 => {  0 } , _ => {  2 } , } } ,
-              } } ,
-            _ => {  match UInt32::less_than_fields(aw1, bw1) { 1 => {  0 } , _ => {  2 } , } } ,
-          } } ,
-        _ => {  match UInt32::less_than_fields(aw0, bw0) { 1 => {  0 } , _ => {  2 } , } } ,
+                                  match aw[7] - bw[7] {
+                                    0 => { 1 },
+                                    _ => { match UInt32::less_than_fields(aw[7], bw[7]) { 1 => { 0 }, _ => { 2 }, } },
+                                  } },
+                                _ => { match UInt32::less_than_fields(aw[6], bw[6]) { 1 => { 0 }, _ => { 2 }, } },
+                              } },
+                            _ => { match UInt32::less_than_fields(aw[5], bw[5]) { 1 => { 0 }, _ => { 2 }, } },
+                          } },
+                        _ => { match UInt32::less_than_fields(aw[4], bw[4]) { 1 => { 0 }, _ => { 2 }, } },
+                      } },
+                    _ => { match UInt32::less_than_fields(aw[3], bw[3]) { 1 => { 0 }, _ => { 2 }, } },
+                  } },
+                _ => { match UInt32::less_than_fields(aw[2], bw[2]) { 1 => { 0 }, _ => { 2 }, } },
+              } },
+            _ => { match UInt32::less_than_fields(aw[1], bw[1]) { 1 => { 0 }, _ => { 2 }, } },
+          } },
+        _ => { match UInt32::less_than_fields(aw[0], bw[0]) { 1 => { 0 }, _ => { 2 }, } },
       }
     }
 
-  fn aggr_assert_strict_sorted(leaves: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_address_order(a: B2M16::Address64Ref, b: B2M16::Address64Ref) -> Field {
+      let av = (*(a));
+      let bv = (*(b));
+      let lo = aggr_order_8w(
+        [aggr_pack_be4(av[0], av[1], av[2], av[3]),
+         aggr_pack_be4(av[4], av[5], av[6], av[7]),
+         aggr_pack_be4(av[8], av[9], av[10], av[11]),
+         aggr_pack_be4(av[12], av[13], av[14], av[15]),
+         aggr_pack_be4(av[16], av[17], av[18], av[19]),
+         aggr_pack_be4(av[20], av[21], av[22], av[23]),
+         aggr_pack_be4(av[24], av[25], av[26], av[27]),
+         aggr_pack_be4(av[28], av[29], av[30], av[31])],
+        [aggr_pack_be4(bv[0], bv[1], bv[2], bv[3]),
+         aggr_pack_be4(bv[4], bv[5], bv[6], bv[7]),
+         aggr_pack_be4(bv[8], bv[9], bv[10], bv[11]),
+         aggr_pack_be4(bv[12], bv[13], bv[14], bv[15]),
+         aggr_pack_be4(bv[16], bv[17], bv[18], bv[19]),
+         aggr_pack_be4(bv[20], bv[21], bv[22], bv[23]),
+         aggr_pack_be4(bv[24], bv[25], bv[26], bv[27]),
+         aggr_pack_be4(bv[28], bv[29], bv[30], bv[31])]);
+      match lo {
+        1 => {
+          aggr_order_8w(
+            [aggr_pack_be4(av[32], av[33], av[34], av[35]),
+             aggr_pack_be4(av[36], av[37], av[38], av[39]),
+             aggr_pack_be4(av[40], av[41], av[42], av[43]),
+             aggr_pack_be4(av[44], av[45], av[46], av[47]),
+             aggr_pack_be4(av[48], av[49], av[50], av[51]),
+             aggr_pack_be4(av[52], av[53], av[54], av[55]),
+             aggr_pack_be4(av[56], av[57], av[58], av[59]),
+             aggr_pack_be4(av[60], av[61], av[62], av[63])],
+            [aggr_pack_be4(bv[32], bv[33], bv[34], bv[35]),
+             aggr_pack_be4(bv[36], bv[37], bv[38], bv[39]),
+             aggr_pack_be4(bv[40], bv[41], bv[42], bv[43]),
+             aggr_pack_be4(bv[44], bv[45], bv[46], bv[47]),
+             aggr_pack_be4(bv[48], bv[49], bv[50], bv[51]),
+             aggr_pack_be4(bv[52], bv[53], bv[54], bv[55]),
+             aggr_pack_be4(bv[56], bv[57], bv[58], bv[59]),
+             aggr_pack_be4(bv[60], bv[61], bv[62], bv[63])]) },
+        _ => { lo },
+      }
+    }
+
+  fn aggr_assert_strict_sorted(leaves: Lists::List<B2M16::Address64Ref>) -> () {
       match (*(leaves)) {
         Lists::Node::Nil => {  () } ,
         Lists::Node::Cons(a, rest) => {
@@ -232,7 +289,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_parse_tree_body(stream: Bytes::Stream) -> (Lists::List<Bytes::AddressRef>, Bytes::Stream) {
+  fn aggr_parse_tree_body(stream: Bytes::Stream) -> (Lists::List<B2M16::Address64Ref>, Bytes::Stream) {
       let (tag, rest) = aggr_read_byte(stream);
       match UInt8::to_field(tag) {
         0 => {
@@ -246,7 +303,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_leaf_hashes(leaves: Lists::List<Bytes::AddressRef>) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_leaf_hashes(leaves: Lists::List<B2M16::Address64Ref>) -> Lists::List<B2M16::Address64Ref> {
       match (*(leaves)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(addr, rest) => {
@@ -254,13 +311,13 @@ module Aggregation {
       }
     }
 
-  fn aggr_pair_hashes(nodes: Lists::List<Bytes::AddressRef>) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_pair_hashes(nodes: Lists::List<B2M16::Address64Ref>) -> Lists::List<B2M16::Address64Ref> {
       match (*(nodes)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(left, rest) => {
           match (*(rest)) {
             Lists::Node::Nil => {
-              let zero = (&([UInt8::BYTE_0; 32]));
+              let zero = (&([UInt8::BYTE_0; 64]));
               (&(Lists::Node::Cons(aggr_node_hash(left, zero), (&(Lists::Node::Nil))))) } ,
             Lists::Node::Cons(right, tail) => {
               (&(Lists::Node::Cons(aggr_node_hash(left, right), aggr_pair_hashes(tail)))) } ,
@@ -268,7 +325,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_reduce_hashes(nodes: Lists::List<Bytes::AddressRef>) -> Bytes::AddressRef {
+  fn aggr_reduce_hashes(nodes: Lists::List<B2M16::Address64Ref>) -> B2M16::Address64Ref {
       let Lists::Node::Cons(root, rest) = (*(nodes));
       match (*(rest)) {
         Lists::Node::Nil => {  root } ,
@@ -276,13 +333,13 @@ module Aggregation {
       }
     }
 
-  fn aggr_canonical_root(leaves: Lists::List<Bytes::AddressRef>) -> Bytes::AddressRef {
+  fn aggr_canonical_root(leaves: Lists::List<B2M16::Address64Ref>) -> B2M16::Address64Ref {
       aggr_reduce_hashes(aggr_leaf_hashes(leaves))
     }
 
-  fn aggr_load_canonical_tree(root: Bytes::AddressRef) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_load_canonical_tree(root: B2M16::Address64Ref) -> Lists::List<B2M16::Address64Ref> {
       let raw = (*(root));
-      let (idx, len) = hint::<(Field, Field)>("stark.io.address", (5, Blake3::address_to_fields(raw)));
+      let (idx, len) = hint::<(Field, Field)>("stark.io.address", (5, B2M16::address64_to_fields(raw)));
       let bytes = StarkIO::read_byte_stream(5, idx, len);
       let (tag, body) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag), 226, "aggr: tree has the wrong Ixon tag");
@@ -293,29 +350,29 @@ module Aggregation {
 
       aggr_assert_strict_sorted(leaves);
       let expected = aggr_canonical_root(leaves);
-      assert_eq!(Bytes::address_eq(expected, root), 1,
+      assert_eq!(B2M16::address64_eq(expected, root), 1,
         "aggr: tree leaves do not reproduce the canonical root");
       leaves
     }
 
-  fn aggr_load_optional_tree(root: Options::Option<Bytes::AddressRef>) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_load_optional_tree(root: Options::Option<B2M16::Address64Ref>) -> Lists::List<B2M16::Address64Ref> {
       match root {
         Options::Option::None => {  (&(Lists::Node::Nil)) } ,
         Options::Option::Some(addr) => {  aggr_load_canonical_tree(addr) } ,
       }
     }
 
-  fn aggr_assert_same_list(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_same_list(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>) -> () {
       match ((*(left)), (*(right))) {
         (Lists::Node::Nil, Lists::Node::Nil) => {  () } ,
         (Lists::Node::Cons(a, ar), Lists::Node::Cons(b, br)) => {
-          assert_eq!(Bytes::address_eq(a, b), 1, "aggr: set element mismatch");
+          assert_eq!(B2M16::address64_eq(a, b), 1, "aggr: set element mismatch");
           aggr_assert_same_list(ar, br) } ,
       }
     }
 
-  fn aggr_assert_union(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>,
-        output: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_union(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>,
+        output: Lists::List<B2M16::Address64Ref>) -> () {
       match ((*(left)), (*(right))) {
         (Lists::Node::Nil, _) => {  aggr_assert_same_list(right, output) } ,
         (_, Lists::Node::Nil) => {  aggr_assert_same_list(left, output) } ,
@@ -323,20 +380,20 @@ module Aggregation {
           let Lists::Node::Cons(o, or) = (*(output));
           match aggr_address_order(a, b) {
             0 => {
-              assert_eq!(Bytes::address_eq(a, o), 1, "aggr: subject union mismatch");
+              assert_eq!(B2M16::address64_eq(a, o), 1, "aggr: subject union mismatch");
               aggr_assert_union(ar, right, or) } ,
             1 => {
-              assert_eq!(Bytes::address_eq(a, o), 1, "aggr: subject union mismatch");
+              assert_eq!(B2M16::address64_eq(a, o), 1, "aggr: subject union mismatch");
               aggr_assert_union(ar, br, or) } ,
             _ => {
-              assert_eq!(Bytes::address_eq(b, o), 1, "aggr: subject union mismatch");
+              assert_eq!(B2M16::address64_eq(b, o), 1, "aggr: subject union mismatch");
               aggr_assert_union(left, br, or) } ,
           } } ,
       }
     }
 
-  fn aggr_assert_disjoint_union(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>,
-        output: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_disjoint_union(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>,
+        output: Lists::List<B2M16::Address64Ref>) -> () {
       match ((*(left)), (*(right))) {
         (Lists::Node::Nil, _) => {  aggr_assert_same_list(right, output) } ,
         (_, Lists::Node::Nil) => {  aggr_assert_same_list(left, output) } ,
@@ -344,19 +401,19 @@ module Aggregation {
           let Lists::Node::Cons(o, or) = (*(output));
           match aggr_address_order(a, b) {
             0 => {
-              assert_eq!(Bytes::address_eq(a, o), 1, "aggr: subject union mismatch");
+              assert_eq!(B2M16::address64_eq(a, o), 1, "aggr: subject union mismatch");
               aggr_assert_disjoint_union(ar, right, or) } ,
             1 => {
               assert_eq!(0, 1, "aggr: child subject sets overlap");
               () } ,
             _ => {
-              assert_eq!(Bytes::address_eq(b, o), 1, "aggr: subject union mismatch");
+              assert_eq!(B2M16::address64_eq(b, o), 1, "aggr: subject union mismatch");
               aggr_assert_disjoint_union(left, br, or) } ,
           } } ,
       }
     }
 
-  fn aggr_assert_disjoint(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_disjoint(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>) -> () {
       match ((*(left)), (*(right))) {
         (Lists::Node::Nil, _) => {  () } ,
         (_, Lists::Node::Nil) => {  () } ,
@@ -371,7 +428,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_next_assumption(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>)
+  fn aggr_next_assumption(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>)
         -> AggrNextAssumption {
       match ((*(left)), (*(right))) {
         (Lists::Node::Nil, Lists::Node::Nil) => {  AggrNextAssumption::Done } ,
@@ -388,8 +445,8 @@ module Aggregation {
       }
     }
 
-  fn aggr_seek_subject(target: Bytes::AddressRef, subjects: Lists::List<Bytes::AddressRef>)
-        -> (Field, Lists::List<Bytes::AddressRef>) {
+  fn aggr_seek_subject(target: B2M16::Address64Ref, subjects: Lists::List<B2M16::Address64Ref>)
+        -> (Field, Lists::List<B2M16::Address64Ref>) {
       match (*(subjects)) {
         Lists::Node::Nil => {  (0, subjects) } ,
         Lists::Node::Cons(subject, rest) => {
@@ -401,8 +458,8 @@ module Aggregation {
       }
     }
 
-  fn aggr_assert_difference(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>,
-        left_subjects: Lists::List<Bytes::AddressRef>, output: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_difference(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>,
+        left_subjects: Lists::List<B2M16::Address64Ref>, output: Lists::List<B2M16::Address64Ref>) -> () {
       match aggr_next_assumption(left, right) {
         AggrNextAssumption::Done => {
           let Lists::Node::Nil = (*(output));
@@ -415,21 +472,21 @@ module Aggregation {
                 1 => {  aggr_assert_difference(left_rest, right_rest, subject_rest, output) } ,
                 _ => {
                   let Lists::Node::Cons(actual, output_rest) = (*(output));
-                  assert_eq!(Bytes::address_eq(candidate, actual), 1,
+                  assert_eq!(B2M16::address64_eq(candidate, actual), 1,
                     "aggr: outstanding assumption mismatch");
                   aggr_assert_difference(left_rest, right_rest, subject_rest, output_rest) } ,
               } } ,
             _ => {
               let Lists::Node::Cons(actual, output_rest) = (*(output));
-              assert_eq!(Bytes::address_eq(candidate, actual), 1,
+              assert_eq!(B2M16::address64_eq(candidate, actual), 1,
                 "aggr: outstanding assumption mismatch");
               aggr_assert_difference(left_rest, right_rest, left_subjects, output_rest) } ,
           } } ,
       }
     }
 
-  fn aggr_fold_path(hash: Bytes::AddressRef, remaining: Field, stream: Bytes::Stream)
-        -> (Bytes::AddressRef, Bytes::Stream) {
+  fn aggr_fold_path(hash: B2M16::Address64Ref, remaining: Field, stream: Bytes::Stream)
+        -> (B2M16::Address64Ref, Bytes::Stream) {
       match remaining {
         0 => {  (hash, stream) } ,
         _ => {
@@ -445,9 +502,9 @@ module Aggregation {
       }
     }
 
-  fn aggr_discharge_choice(candidate: Bytes::AddressRef, source: Field,
-        left_root: Bytes::AddressRef, right_root: Bytes::AddressRef) -> Field {
-      let (idx, len) = hint::<(Field, Field)>("stark.io.address", (6, Blake3::address_to_fields((*(candidate)))));
+  fn aggr_discharge_choice(candidate: B2M16::Address64Ref, source: Field,
+        left_root: B2M16::Address64Ref, right_root: B2M16::Address64Ref) -> Field {
+      let (idx, len) = hint::<(Field, Field)>("stark.io.address", (6, B2M16::address64_to_fields((*(candidate)))));
       let bytes = StarkIO::read_byte_stream(6, idx, len);
       let (choice, rest) = aggr_read_byte(bytes);
       assert_eq!(UInt8::less_than(choice, UInt8::BYTE_2), 1,
@@ -471,16 +528,16 @@ module Aggregation {
             "aggr structural: only right-only assumptions may be discharged by left child");
           assert_eq!(UInt8::to_field(last_side), 1,
             "aggr structural: right assumption must be discharged by left child");
-          assert_eq!(Bytes::address_eq(last_sibling, right_root), 1,
+          assert_eq!(B2M16::address64_eq(last_sibling, right_root), 1,
             "aggr structural: final step sibling is not right subject root");
-          assert_eq!(Bytes::address_eq(child_actual, left_root), 1,
+          assert_eq!(B2M16::address64_eq(child_actual, left_root), 1,
             "aggr structural: assumption path does not reach left subject root");
           1 } ,
       }
     }
 
-  fn aggr_assert_structural_difference(left: Lists::List<Bytes::AddressRef>, right: Lists::List<Bytes::AddressRef>,
-        left_root: Bytes::AddressRef, right_root: Bytes::AddressRef, output: Lists::List<Bytes::AddressRef>) -> () {
+  fn aggr_assert_structural_difference(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>,
+        left_root: B2M16::Address64Ref, right_root: B2M16::Address64Ref, output: Lists::List<B2M16::Address64Ref>) -> () {
       match aggr_next_assumption(left, right) {
         AggrNextAssumption::Done => {
           let Lists::Node::Nil = (*(output));
@@ -491,7 +548,7 @@ module Aggregation {
               left_root, right_root, output) } ,
             _ => {
               let Lists::Node::Cons(actual, output_rest) = (*(output));
-              assert_eq!(Bytes::address_eq(candidate, actual), 1,
+              assert_eq!(B2M16::address64_eq(candidate, actual), 1,
                 "aggr structural: outstanding assumption mismatch");
               aggr_assert_structural_difference(left_rest, right_rest,
                 left_root, right_root, output_rest) } ,
@@ -499,7 +556,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_get_opt_address(stream: Bytes::Stream) -> (Options::Option<Bytes::AddressRef>, Bytes::Stream) {
+  fn aggr_get_opt_address(stream: Bytes::Stream) -> (Options::Option<B2M16::Address64Ref>, Bytes::Stream) {
       let (tag, rest) = aggr_read_byte(stream);
       match UInt8::to_field(tag) {
         0 => {  (Options::Option::None, rest) } ,
@@ -510,7 +567,7 @@ module Aggregation {
     }
 
   fn aggr_parse_check_env(bytes: Bytes::Stream)
-        -> ((Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field), Bytes::AddressRef, Options::Option<Bytes::AddressRef>) {
+        -> ((B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field), B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>) {
 
       let (tag, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag), 229, "aggr: claim is not CheckEnv");
@@ -529,7 +586,7 @@ module Aggregation {
       ((spec, binding, axioms, validator), root, assumptions)
     }
 
-  fn aggr_parse_binding(bytes: Bytes::Stream) -> (Bytes::AddressRef, Bytes::AddressRef) {
+  fn aggr_parse_binding(bytes: Bytes::Stream) -> (B2M16::Address64Ref, B2M16::Address64Ref) {
 
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr: claim is not Binding");
@@ -545,7 +602,7 @@ module Aggregation {
       (spec, binding)
     }
 
-  fn aggr_parse_catalog(bytes: Bytes::Stream) -> Bytes::AddressRef {
+  fn aggr_parse_catalog(bytes: Bytes::Stream) -> B2M16::Address64Ref {
 
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr: claim is not Catalog");
@@ -560,7 +617,7 @@ module Aggregation {
       members
     }
 
-  fn aggr_opt_address_eq(a: Options::Option<Bytes::AddressRef>, b: Options::Option<Bytes::AddressRef>) -> Field {
+  fn aggr_opt_address_eq(a: Options::Option<B2M16::Address64Ref>, b: Options::Option<B2M16::Address64Ref>) -> Field {
       match a {
         Options::Option::None => {
           match b {
@@ -570,27 +627,27 @@ module Aggregation {
         Options::Option::Some(x) => {
           match b {
             Options::Option::None => {  0 } ,
-            Options::Option::Some(y) => {  Bytes::address_eq(x, y) } ,
+            Options::Option::Some(y) => {  B2M16::address64_eq(x, y) } ,
           } } ,
       }
     }
 
-  fn aggr_assert_same_context_base(a: (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field),
-        b: (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field)) -> () {
+  fn aggr_assert_same_context_base(a: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field),
+        b: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field)) -> () {
       let (spec_a, binding_a, _axioms_a, validator_a) = a;
       let (spec_b, binding_b, _axioms_b, validator_b) = b;
-      assert_eq!(Bytes::address_eq(spec_a, spec_b), 1,
+      assert_eq!(B2M16::address64_eq(spec_a, spec_b), 1,
         "aggr: claims differ in specification digest");
-      assert_eq!(Bytes::address_eq(binding_a, binding_b), 1,
+      assert_eq!(B2M16::address64_eq(binding_a, binding_b), 1,
         "aggr: claims differ in binding hash");
       assert_eq!(validator_a, validator_b,
         "aggr: claims differ in whether they assume their binding");
       ()
     }
 
-  fn aggr_assert_axioms_merge(left: Options::Option<Bytes::AddressRef>,
-        right: Options::Option<Bytes::AddressRef>,
-        output: Options::Option<Bytes::AddressRef>) -> () {
+  fn aggr_assert_axioms_merge(left: Options::Option<B2M16::Address64Ref>,
+        right: Options::Option<B2M16::Address64Ref>,
+        output: Options::Option<B2M16::Address64Ref>) -> () {
       match left {
         Options::Option::None => {
           assert_eq!(aggr_opt_address_eq(right, output), 1,
@@ -603,7 +660,7 @@ module Aggregation {
                 "aggr: claims differ in axioms");
               () } ,
             Options::Option::Some(ra) => {
-              match Bytes::address_eq(la, ra) {
+              match B2M16::address64_eq(la, ra) {
                 1 => {
                   assert_eq!(aggr_opt_address_eq(left, output), 1,
                     "aggr: claims differ in axioms");
@@ -619,13 +676,13 @@ module Aggregation {
       }
     }
 
-  fn aggr_assert_same_context(a: (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field),
-        b: (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field)) -> () {
+  fn aggr_assert_same_context(a: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field),
+        b: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field)) -> () {
       let (spec_a, binding_a, axioms_a, validator_a) = a;
       let (spec_b, binding_b, axioms_b, validator_b) = b;
-      assert_eq!(Bytes::address_eq(spec_a, spec_b), 1,
+      assert_eq!(B2M16::address64_eq(spec_a, spec_b), 1,
         "aggr: claims differ in specification digest");
-      assert_eq!(Bytes::address_eq(binding_a, binding_b), 1,
+      assert_eq!(B2M16::address64_eq(binding_a, binding_b), 1,
         "aggr: claims differ in binding hash");
       assert_eq!(aggr_opt_address_eq(axioms_a, axioms_b), 1,
         "aggr: claims differ in axioms");
@@ -637,8 +694,16 @@ module Aggregation {
   fn aggr_load_preimage(digest: [Field; 8]) -> Bytes::Stream {
       let (idx, len) = hint::<(Field, Field)>("stark.io.digest", digest);
       let bytes = StarkIO::read_byte_stream(4, idx, len);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(bytes)), digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(bytes)), digest,
         "aggr: claim preimage digest mismatch");
+      bytes
+    }
+
+  fn aggr_load_preimage_addr(addr: B2M16::Address64Ref) -> Bytes::Stream {
+      let (idx, len) = hint::<(Field, Field)>("stark.io.digest", aggr_pack_address(addr));
+      let bytes = StarkIO::read_byte_stream(4, idx, len);
+      assert_eq!(B2M16::address64_eq(B2M16::bytes_to_addr(bytes), addr), 1,
+        "aggr: address preimage digest mismatch");
       bytes
     }
 
@@ -675,17 +740,21 @@ module Aggregation {
       claim
     }
 
-  fn aggr_load_sys(kind: Field, ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8])
+  fn aggr_load_sys(kind: Field, ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref)
         -> SystemDeserialize::Sys {
 
       let (sidx, slen) = hint::<(Field, Field)>("stark.io.info", (1, kind));
       let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
-      let digest = Blake3::pack_digest(Blake3::hash(sbytes));
+      let digest_addr = B2M16::bytes_to_addr(sbytes);
       match kind {
         0 => {
-          aggr_assert_digest(digest, ixvm_vk_digest) } ,
+          assert_eq!(B2M16::address64_eq(digest_addr, ixvm_vk_addr), 1,
+            "aggr: IxVM VK digest mismatch");
+          () } ,
         _ => {
-          aggr_assert_digest(digest, self_vk_digest) } ,
+          assert_eq!(B2M16::address64_eq(digest_addr, self_vk_addr), 1,
+            "aggr: self VK digest mismatch");
+          () } ,
       };
       let (sys, srest) = SystemDeserialize::read_system(sbytes);
       let Lists::Node::Nil = (*(srest));
@@ -703,9 +772,9 @@ module Aggregation {
     }
 
   fn aggr_child_check_env_digest(kind: Field, key: Field,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8]) -> [Field; 8] {
-      let sys = aggr_load_sys(kind, ixvm_vk_digest, self_vk_digest);
+      let sys = aggr_load_sys(kind, ixvm_vk_addr, self_vk_addr);
       let claim = aggr_only_claim(aggr_verify_child(sys, key));
       assert_eq!(aggr_claim_field(claim, 0), 1,
         "aggr: child has the wrong claim channel");
@@ -726,22 +795,22 @@ module Aggregation {
       }
     }
 
-  fn aggr_wrap(kind: Field, ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_wrap(kind: Field, ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let child = aggr_child_check_env_digest(kind, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       aggr_assert_digest(child, out_claim_digest)
     }
 
   fn aggr_pair(left_kind: Field, right_kind: Field,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let left_digest = aggr_child_check_env_digest(left_kind, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let right_digest = aggr_child_check_env_digest(right_kind, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (left_ctx, left_root, left_asm) =
         aggr_parse_check_env(aggr_load_preimage(left_digest));
       let (right_ctx, right_root, right_asm) =
@@ -749,7 +818,7 @@ module Aggregation {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -775,13 +844,13 @@ module Aggregation {
     }
 
   fn aggr_pair_structural(left_kind: Field, right_kind: Field,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let left_digest = aggr_child_check_env_digest(left_kind, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let right_digest = aggr_child_check_env_digest(right_kind, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (left_ctx, left_root, left_asm) =
         aggr_parse_check_env(aggr_load_preimage(left_digest));
       let (right_ctx, right_root, right_asm) =
@@ -789,7 +858,7 @@ module Aggregation {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr structural: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -799,10 +868,10 @@ module Aggregation {
       let (_os, _ob, output_axioms, _ov) = output_ctx;
       aggr_assert_axioms_merge(left_axioms, right_axioms, output_axioms);
 
-      assert_eq!(Bytes::address_eq(left_root, right_root), 0,
+      assert_eq!(B2M16::address64_eq(left_root, right_root), 0,
         "aggr structural: child subject roots must be distinct");
       let expected_root = aggr_node_hash(left_root, right_root);
-      assert_eq!(Bytes::address_eq(output_root, expected_root), 1,
+      assert_eq!(B2M16::address64_eq(output_root, expected_root), 1,
         "aggr structural: output subject root is not nodeHash(left, right)");
 
       let left_assumptions = aggr_load_optional_tree(left_asm);
@@ -814,13 +883,13 @@ module Aggregation {
     }
 
   fn aggr_discharge_binding(kind: Field,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let child_digest = aggr_child_check_env_digest(kind, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let binding_digest = aggr_child_check_env_digest(0, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (child_ctx, child_root, child_asm) =
         aggr_parse_check_env(aggr_load_preimage(child_digest));
       let (spec, binding, axioms, validator) = child_ctx;
@@ -828,18 +897,18 @@ module Aggregation {
         "aggr discharge: the claim does not assume its binding");
       let (bound_spec, bound_binding) =
         aggr_parse_binding(aggr_load_preimage(binding_digest));
-      assert_eq!(Bytes::address_eq(spec, bound_spec), 1,
+      assert_eq!(B2M16::address64_eq(spec, bound_spec), 1,
         "aggr discharge: the binding claim is for another specification digest");
-      assert_eq!(Bytes::address_eq(binding, bound_binding), 1,
+      assert_eq!(B2M16::address64_eq(binding, bound_binding), 1,
         "aggr discharge: the binding claim is for another binding");
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr discharge: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context((spec, binding, axioms, 3), output_ctx);
-      assert_eq!(Bytes::address_eq(child_root, output_root), 1,
+      assert_eq!(B2M16::address64_eq(child_root, output_root), 1,
         "aggr discharge: output subject root differs from the child's");
       assert_eq!(aggr_opt_address_eq(child_asm, output_asm), 1,
         "aggr discharge: output assumptions differ from the child's");
@@ -865,7 +934,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_class_walk(stream: Bytes::Stream, i: Field, remaining: Field) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_class_walk(stream: Bytes::Stream, i: Field, remaining: Field) -> Lists::List<B2M16::Address64Ref> {
       match remaining {
         0 => {  (&(Lists::Node::Nil)) } ,
         _ => {
@@ -881,7 +950,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_put_addresses(addrs: Lists::List<Bytes::AddressRef>, tail: Bytes::Stream) -> Bytes::Stream {
+  fn aggr_put_addresses(addrs: Lists::List<B2M16::Address64Ref>, tail: Bytes::Stream) -> Bytes::Stream {
       match (*(addrs)) {
         Lists::Node::Nil => {  tail } ,
         Lists::Node::Cons(a, rest) => {  aggr_put_address(a, aggr_put_addresses(rest, tail)) } ,
@@ -892,8 +961,8 @@ module Aggregation {
   -- kernel roles and the five inert compiler-trust roles (103-107), 108 in all (`Ix.Kernel.Role.all`,
   -- IxVM `KernelRoleSpec::role_count`). The literal class reads the class roles among them.
 
-  fn aggr_binding_class(binding: Bytes::AddressRef) -> Bytes::AddressRef {
-      let bytes = aggr_load_preimage(aggr_pack_address(binding));
+  fn aggr_binding_class(binding: B2M16::Address64Ref) -> B2M16::Address64Ref {
+      let bytes = aggr_load_preimage_addr(binding);
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr cross-binding: not a role binding section");
       let (tag1, s) = aggr_read_byte(s);
@@ -904,10 +973,10 @@ module Aggregation {
         "aggr cross-binding: the binding does not bind every role");
       let addrs = aggr_class_walk(s, 0, 108);
       let body = aggr_put_addresses(addrs, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232, (&(Lists::Node::Cons(UInt8::BYTE_4, body)))))))
+      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232, (&(Lists::Node::Cons(UInt8::BYTE_4, body)))))))
     }
 
-  fn aggr_context_class(ctx: (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field)) -> Bytes::AddressRef {
+  fn aggr_context_class(ctx: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field)) -> B2M16::Address64Ref {
       let (_spec, binding, _axioms, validator) = ctx;
       assert_eq!((validator - 3) * (validator - 5), 0,
         "aggr cross-binding: the claim assumes its binding");
@@ -917,27 +986,27 @@ module Aggregation {
       }
     }
 
-  fn aggr_cross_binding(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_cross_binding(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let left_digest = aggr_child_check_env_digest(1, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let right_digest = aggr_child_check_env_digest(1, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (left_ctx, left_root, left_asm) =
         aggr_parse_check_env(aggr_load_preimage(left_digest));
       let (right_ctx, right_root, right_asm) =
         aggr_parse_check_env(aggr_load_preimage(right_digest));
       let left_class = aggr_context_class(left_ctx);
       let right_class = aggr_context_class(right_ctx);
-      assert_eq!(Bytes::address_eq(left_class, right_class), 1,
+      assert_eq!(B2M16::address64_eq(left_class, right_class), 1,
         "aggr cross-binding: the bindings' literal classes differ");
       let (left_spec, _lb, left_axioms, _lv) = left_ctx;
       let (right_spec, _rb, right_axioms, _rv) = right_ctx;
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr cross-binding: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       let (_os, _ob, output_axioms, _ov) = output_ctx;
@@ -945,10 +1014,10 @@ module Aggregation {
       aggr_assert_same_context_base((right_spec, right_class, right_axioms, 5), output_ctx);
       aggr_assert_axioms_merge(left_axioms, right_axioms, output_axioms);
 
-      assert_eq!(Bytes::address_eq(left_root, right_root), 0,
+      assert_eq!(B2M16::address64_eq(left_root, right_root), 0,
         "aggr cross-binding: child subject roots must be distinct");
       let expected_root = aggr_node_hash(left_root, right_root);
-      assert_eq!(Bytes::address_eq(output_root, expected_root), 1,
+      assert_eq!(B2M16::address64_eq(output_root, expected_root), 1,
         "aggr cross-binding: output subject root is not nodeHash(left, right)");
       assert_eq!(aggr_opt_address_eq(left_asm, Options::Option::None), 1,
         "aggr cross-binding: left child must have no typing assumptions");
@@ -959,7 +1028,7 @@ module Aggregation {
       ()
     }
 
-  fn aggr_catalog_part(digest: [Field; 8]) -> Lists::List<Bytes::AddressRef> {
+  fn aggr_catalog_part(digest: [Field; 8]) -> Lists::List<B2M16::Address64Ref> {
       let bytes = aggr_load_preimage(digest);
       let (tag, _rest) = aggr_read_byte(bytes);
       match UInt8::to_field(tag) {
@@ -970,31 +1039,31 @@ module Aggregation {
             "aggr catalog: a member claim assumes its binding");
           assert_eq!(aggr_opt_address_eq(asm, Options::Option::None), 1,
             "aggr catalog: a member claim has assumptions");
-          (&(Lists::Node::Cons(Blake3::bytes_to_addr(bytes), (&(Lists::Node::Nil))))) } ,
+          (&(Lists::Node::Cons(B2M16::bytes_to_addr(bytes), (&(Lists::Node::Nil))))) } ,
         _ => {  aggr_load_canonical_tree(aggr_parse_catalog(bytes)) } ,
       }
     }
 
-  fn aggr_catalog_join(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_catalog_join(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let left_digest = aggr_child_check_env_digest(1, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let right_digest = aggr_child_check_env_digest(1, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let left = aggr_catalog_part(left_digest);
       let right = aggr_catalog_part(right_digest);
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr catalog: output claim digest mismatch");
       let output = aggr_load_canonical_tree(aggr_parse_catalog(output_bytes));
       aggr_assert_union(left, right, output);
       ()
     }
 
-  fn aggr_parse_range(bytes: Bytes::Stream) -> (Bytes::AddressRef, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
+  fn aggr_parse_range(bytes: Bytes::Stream) -> (B2M16::Address64Ref, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
       let (tag, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag), 82, "aggr range: statement has the wrong tag");
       let (d, s2) = aggr_read_address(s);
@@ -1135,11 +1204,11 @@ module Aggregation {
   -- What fixes the batch challenges (`stark_key::range::preamble_bytes`):
   -- the headers, the messages and, under stage-1 pinning, the claimed values
   -- at `z₀`, bound by their BLAKE3 digest.
-  fn aggr_load_preamble(key: Field, d: Bytes::AddressRef, pinning: Field)
+  fn aggr_load_preamble(key: Field, d: B2M16::Address64Ref, pinning: Field)
         -> (Lists::List<ProofDeserialize::ShardHeader>, Lists::List<ProofDeserialize::BatchMessage>, ProofDeserialize::OpenedRound) {
       let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, key));
       let bytes = StarkIO::read_byte_stream(0, idx, len);
-      assert_eq!(Bytes::address_eq(Blake3::bytes_to_addr(bytes), d), 1,
+      assert_eq!(B2M16::address64_eq(B2M16::bytes_to_addr(bytes), d), 1,
         "aggr range: preamble does not hash to the statement's batch digest");
       let (nh, s1) = ProofDeserialize::read_count(bytes);
       let (headers, s2) = aggr_read_headers_n(s1, nh);
@@ -1171,25 +1240,25 @@ module Aggregation {
       }
     }
 
-  fn aggr_output_range(out_claim_digest: [Field; 8]) -> (Bytes::AddressRef, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
+  fn aggr_output_range(out_claim_digest: [Field; 8]) -> (B2M16::Address64Ref, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr range: output statement digest mismatch");
       aggr_parse_range(output_bytes)
     }
 
-  fn aggr_child_range(key: Field, ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_child_range(key: Field, ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8])
-        -> (Bytes::AddressRef, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
+        -> (B2M16::Address64Ref, UInt64::U64, UInt64::U64, ProofDeserialize::Ext) {
       let digest = aggr_child_check_env_digest(1, key,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       aggr_parse_range(aggr_load_preimage(digest))
     }
 
-  fn aggr_range_leaf(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_range_leaf(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         out_claim_digest: [Field; 8]) -> () {
-      let sys = aggr_load_sys(0, ixvm_vk_digest, self_vk_digest);
+      let sys = aggr_load_sys(0, ixvm_vk_addr, self_vk_addr);
       let (d, lo_limb, hi_limb, r) = aggr_output_range(out_claim_digest);
       let pinning = StarkVerifier::sys_pinning(sys);
       let (headers, messages, pinned) = aggr_load_preamble(0, d, pinning);
@@ -1213,17 +1282,17 @@ module Aggregation {
       ()
     }
 
-  fn aggr_range_join(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_range_join(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let (ld, llo, lhi, lr) = aggr_child_range(0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (rd, rlo, rhi, rr) = aggr_child_range(1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (d, lo, hi, r) = aggr_output_range(out_claim_digest);
-      assert_eq!(Bytes::address_eq(ld, rd), 1,
+      assert_eq!(B2M16::address64_eq(ld, rd), 1,
         "aggr range: children verify different batches");
-      assert_eq!(Bytes::address_eq(d, ld), 1,
+      assert_eq!(B2M16::address64_eq(d, ld), 1,
         "aggr range: output names a different batch than the children");
       assert_eq!(UInt64::to_field(lhi), UInt64::to_field(rlo),
         "aggr range: children are not adjacent");
@@ -1236,12 +1305,12 @@ module Aggregation {
       ()
     }
 
-  fn aggr_range_root(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_range_root(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let (d, lo, hi, r) = aggr_child_range(0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
-      let sys = aggr_load_sys(0, ixvm_vk_digest, self_vk_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let sys = aggr_load_sys(0, ixvm_vk_addr, self_vk_addr);
       let (headers, messages, pinned) = aggr_load_preamble(1, d, StarkVerifier::sys_pinning(sys));
       let k = Lists::length(headers);
       assert_eq!(StarkVerifier::assert_shard_count_ok(k), 1);
@@ -1272,7 +1341,7 @@ module Aggregation {
   -- ── Shape 17: Dynamic Circuit Linking (`aggr_dynamic_link`, tag 0xE8 0x0D) ──
 
   fn aggr_parse_dynamic_link(bytes: Bytes::Stream)
-        -> (Bytes::AddressRef, UInt64::U64, Lists::List<UInt64::U64>, Lists::List<UInt64::U64>, AggrOptBridge) {
+        -> (B2M16::Address64Ref, UInt64::U64, Lists::List<UInt64::U64>, Lists::List<UInt64::U64>, AggrOptBridge) {
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr dynamic link: wrong tag byte 0");
       let (tag1, s) = aggr_read_byte(s);
@@ -1356,7 +1425,7 @@ module Aggregation {
     }
 
   fn aggr_parse_check(bytes: Bytes::Stream)
-        -> ((Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field), Bytes::AddressRef, Options::Option<Bytes::AddressRef>) {
+        -> ((B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field), B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>) {
       let (tag, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag), 228, "aggr: claim is not Check");
       let (format, s) = aggr_read_byte(s);
@@ -1408,9 +1477,9 @@ module Aggregation {
   -- `cert_const` is enforced by the Mode-3a verifier allowlist (`ClaimPolicy`) pinning the full
   -- `(vkDigest, entryIdx, codec = ixonAddrPair, targetConst, certConst, evalType)` tuple in
   -- `LinkedCircuitEntry` committed into validator `12`/`13` claims.
-  fn aggr_verify_bridge_cert(expected_spec: Bytes::AddressRef, expected_binding: Bytes::AddressRef,
-        cert_const: Bytes::AddressRef,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_verify_bridge_cert(expected_spec: B2M16::Address64Ref, expected_binding: B2M16::Address64Ref,
+        cert_const: B2M16::Address64Ref,
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8]) -> () {
       let (kidx, klen) = hint::<(Field, Field)>("stark.io.info", (6, 1));
       assert_eq!(klen, 1, "aggr dynamic link: bridge cert kind hint must be 1 byte");
@@ -1421,9 +1490,9 @@ module Aggregation {
       assert_eq!(cert_kind * (cert_kind - 1), 0,
         "aggr dynamic link: bridge cert kind must be 0 or 1");
       let cert_digest = aggr_child_check_env_digest(cert_kind, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let cert_bytes = aggr_load_preimage(cert_digest);
-      let cert_claim_addr = Blake3::bytes_to_addr(cert_bytes);
+      let cert_claim_addr = B2M16::bytes_to_addr(cert_bytes);
       let (tag, _rest) = aggr_read_byte(cert_bytes);
       match UInt8::to_field(tag) {
         228 => {
@@ -1431,16 +1500,16 @@ module Aggregation {
           let (spec, binding, axioms, validator) = ctx;
           assert_eq!(validator, 3,
             "aggr dynamic link: bridge cert check claim must validate its binding");
-          assert_eq!(Bytes::address_eq(spec, expected_spec), 1,
+          assert_eq!(B2M16::address64_eq(spec, expected_spec), 1,
             "aggr dynamic link: bridge cert specification digest mismatch");
-          assert_eq!(Bytes::address_eq(binding, expected_binding), 1,
+          assert_eq!(B2M16::address64_eq(binding, expected_binding), 1,
             "aggr dynamic link: bridge cert role binding mismatch");
           assert_eq!(aggr_opt_address_eq(axioms, Options::Option::None), 1,
             "aggr dynamic link: bridge cert must not depend on user axioms");
           assert_eq!(aggr_opt_address_eq(asm, Options::Option::None), 1,
             "aggr dynamic link: bridge cert must be unconditional");
-          let eq_claim = Bytes::address_eq(cert_claim_addr, cert_const);
-          let eq_const = Bytes::address_eq(checked_const, cert_const);
+          let eq_claim = B2M16::address64_eq(cert_claim_addr, cert_const);
+          let eq_const = B2M16::address64_eq(checked_const, cert_const);
           assert_eq!(Fields::is_zero((1 - eq_claim) * (1 - eq_const)), 1,
             "aggr dynamic link: bridge cert does not match certConst");
           () } ,
@@ -1449,26 +1518,26 @@ module Aggregation {
           let (spec, binding, axioms, validator) = ctx;
           assert_eq!(validator, 3,
             "aggr dynamic link: bridge cert checkEnv must validate its role binding");
-          assert_eq!(Bytes::address_eq(spec, expected_spec), 1,
+          assert_eq!(B2M16::address64_eq(spec, expected_spec), 1,
             "aggr dynamic link: bridge cert specification digest mismatch");
-          assert_eq!(Bytes::address_eq(binding, expected_binding), 1,
+          assert_eq!(B2M16::address64_eq(binding, expected_binding), 1,
             "aggr dynamic link: bridge cert role binding mismatch");
           assert_eq!(aggr_opt_address_eq(axioms, Options::Option::None), 1,
             "aggr dynamic link: bridge cert must not depend on user axioms");
           assert_eq!(aggr_opt_address_eq(asm, Options::Option::None), 1,
             "aggr dynamic link: bridge cert must be unconditional");
-          assert_eq!(Bytes::address_eq(cert_claim_addr, cert_const), 1,
+          assert_eq!(B2M16::address64_eq(cert_claim_addr, cert_const), 1,
             "aggr dynamic link: bridge cert claim digest does not match certConst");
           () } ,
       }
     }
 
-  fn aggr_dynamic_link(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_dynamic_link(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let (sidx, slen) = hint::<(Field, Field)>("stark.io.info", (1, 2));
       let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
-      let ext_vk_addr = Blake3::bytes_to_addr(sbytes);
+      let ext_vk_addr = B2M16::bytes_to_addr(sbytes);
       let (sys, srest) = SystemDeserialize::read_system(sbytes);
       let Lists::Node::Nil = (*(srest));
       aggr_assert_security_envelope(sys);
@@ -1477,11 +1546,11 @@ module Aggregation {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr dynamic link: output statement digest mismatch");
       let (vk_digest, entry_idx, pub_inputs, pub_outputs, bridge) =
         aggr_parse_dynamic_link(output_bytes);
-      assert_eq!(Bytes::address_eq(vk_digest, ext_vk_addr), 1,
+      assert_eq!(B2M16::address64_eq(vk_digest, ext_vk_addr), 1,
         "aggr dynamic link: statement vkDigest does not match external VK");
       let expected_claim = (&(Lists::Node::Cons(UInt64::ONE,
         (&(Lists::Node::Cons(entry_idx, Lists::concat(pub_inputs, pub_outputs)))))));
@@ -1492,7 +1561,7 @@ module Aggregation {
         AggrOptBridge::NoBridge => { () } ,
         AggrOptBridge::SomeBridge(b_spec, b_binding, _target_const, codec, cert_const) => {
           aggr_assert_codec_arity(codec, pub_inputs, pub_outputs);
-          aggr_verify_bridge_cert(b_spec, b_binding, cert_const, ixvm_vk_digest, self_vk_digest,
+          aggr_verify_bridge_cert(b_spec, b_binding, cert_const, ixvm_vk_addr, self_vk_addr,
             verify_idx, aggr_idx, allowed_digest) } ,
       }
     }
@@ -1500,7 +1569,7 @@ module Aggregation {
   -- ── Shape 18: Tier 2 Eval-Assumption Discharge (`aggr_discharge_eval`) ──
 
   fn aggr_parse_eval_assumption(bytes: Bytes::Stream)
-        -> (Bytes::AddressRef, Bytes::AddressRef, Bytes::AddressRef, AggrOptCircuitRef) {
+        -> (B2M16::Address64Ref, B2M16::Address64Ref, B2M16::Address64Ref, AggrOptCircuitRef) {
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr discharge eval: leaf wrong tag byte 0");
       let (tag1, s) = aggr_read_byte(s);
@@ -1534,10 +1603,10 @@ module Aggregation {
 
   -- Content address of a canonical `LinkedCircuitEntry` (`0xE8 0x0F`, variant 23 under `0xE`):
   -- `0xE8 || 0x0F || vkDigest || entryIdx || codec || targetConst || certConst || evalType || spec || binding`.
-  fn aggr_linked_entry_addr(vk_digest: Bytes::AddressRef, entry_idx: UInt64::U64,
-        codec: UInt64::U64, target_const: Bytes::AddressRef, cert_const: Bytes::AddressRef,
-        eval_type: Bytes::AddressRef,
-        spec: Bytes::AddressRef, binding: Bytes::AddressRef) -> Bytes::AddressRef {
+  fn aggr_linked_entry_addr(vk_digest: B2M16::Address64Ref, entry_idx: UInt64::U64,
+        codec: UInt64::U64, target_const: B2M16::Address64Ref, cert_const: B2M16::Address64Ref,
+        eval_type: B2M16::Address64Ref,
+        spec: B2M16::Address64Ref, binding: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let s7 = aggr_put_address(binding, (&(Lists::Node::Nil)));
       let s6 = aggr_put_address(spec, s7);
       let s5 = aggr_put_address(eval_type, s6);
@@ -1546,16 +1615,16 @@ module Aggregation {
       let s2 = aggr_put_u64(codec, s3);
       let s1 = aggr_put_u64(entry_idx, s2);
       let s0 = aggr_put_address(vk_digest, s1);
-      Blake3::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232,
+      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232,
         (&(Lists::Node::Cons(UInt8::BYTE_15, s0)))))))
     }
 
   -- Merge an optional prior sorted Merkle tree of `LinkedCircuitEntry` leaves (`prev_linked`)
   -- with an optional newly recorded entry address (`added_entry`), asserting `out_linked`
   -- commits to their exact sorted canonical union (mirroring `aggr_assert_axioms_merge`).
-  fn aggr_assert_linked_merge(prev_linked: Options::Option<Bytes::AddressRef>,
-        added_entry: Options::Option<Bytes::AddressRef>,
-        out_linked: Options::Option<Bytes::AddressRef>) -> () {
+  fn aggr_assert_linked_merge(prev_linked: Options::Option<B2M16::Address64Ref>,
+        added_entry: Options::Option<B2M16::Address64Ref>,
+        out_linked: Options::Option<B2M16::Address64Ref>) -> () {
       match added_entry {
         Options::Option::None => {
           assert_eq!(aggr_opt_address_eq(prev_linked, out_linked), 1,
@@ -1566,13 +1635,13 @@ module Aggregation {
           let single_root = aggr_leaf_hash(entry_addr);
           match prev_linked {
             Options::Option::None => {
-              assert_eq!(Bytes::address_eq(single_root, out_root), 1,
+              assert_eq!(B2M16::address64_eq(single_root, out_root), 1,
                 "aggr discharge eval: singleton linked circuits root mismatch");
               () } ,
             Options::Option::Some(prev_root) => {
-              match Bytes::address_eq(prev_root, single_root) {
+              match B2M16::address64_eq(prev_root, single_root) {
                 1 => {
-                  assert_eq!(Bytes::address_eq(prev_root, out_root), 1,
+                  assert_eq!(B2M16::address64_eq(prev_root, out_root), 1,
                     "aggr discharge eval: linked circuits root mismatch");
                   () } ,
                 _ => {
@@ -1586,9 +1655,9 @@ module Aggregation {
     }
 
   fn aggr_parse_eval_assumed(bytes: Bytes::Stream)
-        -> (Field, (Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field),
-            Bytes::AddressRef, Options::Option<Bytes::AddressRef>,
-            Bytes::AddressRef, Options::Option<Bytes::AddressRef>) {
+        -> (Field, (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field),
+            B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>,
+            B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>) {
       let (tag_byte, s) = aggr_read_byte(bytes);
       let tag = UInt8::to_field(tag_byte);
       assert_eq!((tag - 228) * (tag - 229), 0,
@@ -1641,9 +1710,9 @@ module Aggregation {
     }
 
   fn aggr_parse_eval_discharge_out(bytes: Bytes::Stream, expected_tag: Field, c0_validator: Field)
-        -> ((Bytes::AddressRef, Bytes::AddressRef, Options::Option<Bytes::AddressRef>, Field),
-            Bytes::AddressRef, Options::Option<Bytes::AddressRef>,
-            Options::Option<Bytes::AddressRef>, Options::Option<Bytes::AddressRef>) {
+        -> ((B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field),
+            B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>,
+            Options::Option<B2M16::Address64Ref>, Options::Option<B2M16::Address64Ref>) {
       let (tag_byte, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag_byte), expected_tag,
         "aggr discharge eval: output claim tag differs from child 0");
@@ -1696,15 +1765,15 @@ module Aggregation {
     }
 
   -- Extract the unique removed leaf `a` such that strictly sorted `before = after ∪ {a}` (`a ∉ after`).
-  fn aggr_extract_removed_leaf(before: Lists::List<Bytes::AddressRef>,
-        after: Lists::List<Bytes::AddressRef>) -> Bytes::AddressRef {
+  fn aggr_extract_removed_leaf(before: Lists::List<B2M16::Address64Ref>,
+        after: Lists::List<B2M16::Address64Ref>) -> B2M16::Address64Ref {
       let Lists::Node::Cons(a, ar) = (*(before));
       match (*(after)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(ar));
           a } ,
         Lists::Node::Cons(b, br) => {
-          match Bytes::address_eq(a, b) {
+          match B2M16::address64_eq(a, b) {
             1 => { aggr_extract_removed_leaf(ar, br) } ,
             _ => {
               aggr_assert_same_list(ar, after);
@@ -1713,7 +1782,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_assert_packed_addr_u64s(words: Lists::List<UInt64::U64>, addr: Bytes::AddressRef) -> () {
+  fn aggr_assert_packed_addr_u64s(words: Lists::List<UInt64::U64>, addr: B2M16::Address64Ref) -> () {
       let a = (*(addr));
       let Lists::Node::Cons(w0, r1) = (*(words));
       let Lists::Node::Cons(w1, r2) = (*(r1));
@@ -1865,7 +1934,7 @@ module Aggregation {
       }
     }
 
-  fn aggr_find_role_addr(stream: Bytes::Stream, remaining: Field, target_role: Field) -> Bytes::AddressRef {
+  fn aggr_find_role_addr(stream: Bytes::Stream, remaining: Field, target_role: Field) -> B2M16::Address64Ref {
       assert_eq!(Fields::is_zero(remaining), 0,
         "aggr discharge eval: role not found in binding section");
       let (role, s1) = aggr_read_byte(stream);
@@ -1876,8 +1945,8 @@ module Aggregation {
       }
     }
 
-  fn aggr_binding_eq_addr(binding: Bytes::AddressRef) -> Bytes::AddressRef {
-      let bytes = aggr_load_preimage(aggr_pack_address(binding));
+  fn aggr_binding_eq_addr(binding: B2M16::Address64Ref) -> B2M16::Address64Ref {
+      let bytes = aggr_load_preimage_addr(binding);
       let (tag0, s) = aggr_read_byte(bytes);
       assert_eq!(UInt8::to_field(tag0), 232, "aggr discharge eval: not a role binding section");
       let (tag1, s) = aggr_read_byte(s);
@@ -1889,10 +1958,10 @@ module Aggregation {
 
   -- Verify a `Claim.check` constant record is a safe, closed `defn`/`thm` whose type
   -- is `@Eq.{u} leaf.typ leaf.lhs leaf.rhs` with `refs[0..3] = [binding[Role.eq], typ, lhs, rhs]`.
-  fn aggr_verify_eq_check_record(const_addr: Bytes::AddressRef, binding: Bytes::AddressRef,
-        leaf_lhs: Bytes::AddressRef, leaf_rhs: Bytes::AddressRef, leaf_typ: Bytes::AddressRef) -> () {
+  fn aggr_verify_eq_check_record(const_addr: B2M16::Address64Ref, binding: B2M16::Address64Ref,
+        leaf_lhs: B2M16::Address64Ref, leaf_rhs: B2M16::Address64Ref, leaf_typ: B2M16::Address64Ref) -> () {
       let eq_addr = aggr_binding_eq_addr(binding);
-      let rec_bytes = aggr_load_preimage(aggr_pack_address(const_addr));
+      let rec_bytes = aggr_load_preimage_addr(const_addr);
       let (ctag, s) = aggr_read_byte(rec_bytes);
       assert_eq!(UInt8::to_field(ctag), 208,
         "aggr discharge eval: check witness must be a Definition/Theorem constant");
@@ -1934,18 +2003,18 @@ module Aggregation {
       let (r1, s) = aggr_read_address(s);
       let (r2, s) = aggr_read_address(s);
       let (r3, _s) = aggr_read_address(s);
-      assert_eq!(Bytes::address_eq(r0, eq_addr), 1,
+      assert_eq!(B2M16::address64_eq(r0, eq_addr), 1,
         "aggr discharge eval: check witness ref[0] is not Eq");
-      assert_eq!(Bytes::address_eq(r1, leaf_typ), 1,
+      assert_eq!(B2M16::address64_eq(r1, leaf_typ), 1,
         "aggr discharge eval: check witness ref[1] differs from leaf typ");
-      assert_eq!(Bytes::address_eq(r2, leaf_lhs), 1,
+      assert_eq!(B2M16::address64_eq(r2, leaf_lhs), 1,
         "aggr discharge eval: check witness ref[2] differs from leaf lhs");
-      assert_eq!(Bytes::address_eq(r3, leaf_rhs), 1,
+      assert_eq!(B2M16::address64_eq(r3, leaf_rhs), 1,
         "aggr discharge eval: check witness ref[3] differs from leaf rhs");
       ()
     }
 
-  fn aggr_discharge_eval(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_discharge_eval(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let (kidx, klen) = hint::<(Field, Field)>("stark.io.info", (6, 1));
@@ -1960,25 +2029,25 @@ module Aggregation {
       assert_eq!(kind1 * (kind1 - 1), 0, "aggr discharge eval: child 1 kind must be 0 or 1");
 
       let c0_digest = aggr_child_check_env_digest(kind0, 0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let c1_digest = aggr_child_check_env_digest(kind1, 1,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let (c0_tag, c0_ctx, c0_target, c0_asm, c0_eval_root, c0_linked_opt) =
         aggr_parse_eval_assumed(aggr_load_preimage(c0_digest));
       let (c0_spec, c0_binding, c0_axioms, c0_validator) = c0_ctx;
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(Blake3::pack_digest(Blake3::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
         "aggr discharge eval: output claim digest mismatch");
       let (out_ctx, out_target, out_asm, out_eval_opt, out_linked_opt) =
         aggr_parse_eval_discharge_out(output_bytes, c0_tag, c0_validator);
       let (out_spec, out_binding, out_axioms, _out_validator) = out_ctx;
-      assert_eq!(Bytes::address_eq(c0_spec, out_spec), 1,
+      assert_eq!(B2M16::address64_eq(c0_spec, out_spec), 1,
         "aggr discharge eval: output specification digest differs from child 0");
-      assert_eq!(Bytes::address_eq(c0_binding, out_binding), 1,
+      assert_eq!(B2M16::address64_eq(c0_binding, out_binding), 1,
         "aggr discharge eval: output binding differs from child 0");
-      assert_eq!(Bytes::address_eq(c0_target, out_target), 1,
+      assert_eq!(B2M16::address64_eq(c0_target, out_target), 1,
         "aggr discharge eval: output subject differs from child 0");
       assert_eq!(aggr_opt_address_eq(c0_asm, out_asm), 1,
         "aggr discharge eval: output typing assumptions differ from child 0");
@@ -1986,7 +2055,7 @@ module Aggregation {
       let c0_eval_leaves = aggr_load_canonical_tree(c0_eval_root);
       let out_eval_leaves = aggr_load_optional_tree(out_eval_opt);
       let removed_leaf_addr = aggr_extract_removed_leaf(c0_eval_leaves, out_eval_leaves);
-      let leaf_bytes = aggr_load_preimage(aggr_pack_address(removed_leaf_addr));
+      let leaf_bytes = aggr_load_preimage_addr(removed_leaf_addr);
       let (leaf_lhs, leaf_rhs, leaf_typ, leaf_circuit) = aggr_parse_eval_assumption(leaf_bytes);
 
       let c1_bytes = aggr_load_preimage(c1_digest);
@@ -2009,9 +2078,9 @@ module Aggregation {
           let (c1_spec, c1_binding, c1_axioms, c1_val) = c1_ctx;
           assert_eq!(c1_val, 3,
             "aggr discharge eval: check child must validate its binding");
-          assert_eq!(Bytes::address_eq(c0_spec, c1_spec), 1,
+          assert_eq!(B2M16::address64_eq(c0_spec, c1_spec), 1,
             "aggr discharge eval: check child has different specification digest");
-          assert_eq!(Bytes::address_eq(c0_binding, c1_binding), 1,
+          assert_eq!(B2M16::address64_eq(c0_binding, c1_binding), 1,
             "aggr discharge eval: check child has different binding");
           assert_eq!(aggr_opt_address_eq(c1_asm, Options::Option::None), 1,
             "aggr discharge eval: check child must be unconditional");
@@ -2023,14 +2092,14 @@ module Aggregation {
           let (dl_vk, dl_entry, dl_inputs, dl_outputs, dl_bridge) =
             aggr_parse_dynamic_link(c1_bytes);
           let AggrOptCircuitRef::SomeCircuitRef(leaf_vk, leaf_entry) = leaf_circuit;
-          assert_eq!(Bytes::address_eq(dl_vk, leaf_vk), 1,
+          assert_eq!(B2M16::address64_eq(dl_vk, leaf_vk), 1,
             "aggr discharge eval: DynamicLink vkDigest differs from leaf circuit");
           assert_eq!(UInt64::eq(dl_entry, leaf_entry), 1,
             "aggr discharge eval: DynamicLink entryIdx differs from leaf circuit");
           let AggrOptBridge::SomeBridge(dl_spec, dl_binding, target_const, codec, cert_const) = dl_bridge;
-          assert_eq!(Bytes::address_eq(dl_spec, c0_spec), 1,
+          assert_eq!(B2M16::address64_eq(dl_spec, c0_spec), 1,
             "aggr discharge eval: DynamicLink bridge spec differs from child 0");
-          assert_eq!(Bytes::address_eq(dl_binding, c0_binding), 1,
+          assert_eq!(B2M16::address64_eq(dl_binding, c0_binding), 1,
             "aggr discharge eval: DynamicLink bridge binding differs from child 0");
           assert_eq!(UInt64::eq(codec, UInt64::ONE), 1,
             "aggr discharge eval: DynamicLink codec must be ixonAddrPair (1)");

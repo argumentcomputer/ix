@@ -45,17 +45,37 @@ def parseProgramKeyPin (keysText program : String) : Option (String × Nat) :=
   | [p] => some p
   | _ => none
 
-/-- Check that `Ep1Claim`'s four compiled-in inner key pins match `keysText` (`tools/formal-aiur.keys`). -/
+/-- Extract `vk-b2m16 <program> <128-hex>` digest for `program` from `tools/formal-aiur.keys` text. -/
+def parseProgramVkB2m16Pin (keysText program : String) : Option String :=
+  let lines := (keysText.splitOn "\n").map (·.trimAscii.toString)
+    |>.filter fun l => !l.isEmpty && !l.startsWith "#"
+  let hits := lines.filterMap fun l =>
+    match (l.splitOn " ").filter (!·.isEmpty) with
+    | ["vk-b2m16", name, digHex] =>
+      if name == program then some digHex.toLower else none
+    | _ => none
+  match hits with
+  | [p] => some p
+  | _ => none
+
+/-- Check that `Ep1Claim`'s compiled-in inner key pins (both 32 B BLAKE3 for outer v6 and
+64 B `B2M16` for 144 B `ep1Allowed`) match `keysText` (`tools/formal-aiur.keys`). -/
 def checkInnerKeyPins (keysText : String) : Bool :=
-  match parseProgramKeyPin keysText "ixvm-c", parseProgramKeyPin keysText "aggregation-c" with
-  | some (ixvmHex, ixvmEntry), some (aggrHex, aggrEntry) =>
+  match parseProgramKeyPin keysText "ixvm-c",
+        parseProgramKeyPin keysText "aggregation-c",
+        parseProgramVkB2m16Pin keysText "ixvm-c",
+        parseProgramVkB2m16Pin keysText "aggregation-c" with
+  | some (ixvmHex, ixvmEntry), some (aggrHex, aggrEntry),
+    some ixvmB2mHex, some aggrB2mHex =>
     ixvmHex == pinnedIxvmCVkDigest.toHex &&
     ixvmEntry == pinnedIxvmCEntry &&
     aggrHex == pinnedAggrCVkDigest.toHex &&
     aggrEntry == pinnedAggrCEntry &&
-    ep1Allowed.size == 80 &&
-    ep1Allowed == ep1AllowedOf pinnedIxvmCVkDigest pinnedIxvmCEntry pinnedAggrCVkDigest pinnedAggrCEntry
-  | _, _ => false
+    ixvmB2mHex == pinnedIxvmCVkB2m16.toHex &&
+    aggrB2mHex == pinnedAggrCVkB2m16.toHex &&
+    ep1Allowed.size == 144 &&
+    ep1Allowed == ep1AllowedOf pinnedIxvmCVkB2m16 pinnedIxvmCEntry pinnedAggrCVkB2m16 pinnedAggrCEntry
+  | _, _, _, _ => false
 
 private def parseRequestTemplate? (j : Lean.Json) : Option (Array (Array Nat)) := do
   let rows ← j.getArr?.toOption
@@ -166,6 +186,13 @@ def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
 -- return `false`.
 #guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkDigest.toHex
   "0000000000000000000000000000000000000000000000000000000000000000")
+
+-- Negative control: mutating the `vk-b2m16` `ixvm-c` or `aggregation-c` digest in `keysText`
+-- makes `checkInnerKeyPins` return `false`.
+#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkB2m16.toHex
+  (String.ofList (List.replicate 128 '0')))
+#guard !checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedAggrCVkB2m16.toHex
+  (String.ofList (List.replicate 128 '0')))
 
 -- Negative control: mutating `hop_pins[0]` (`836727cf...`) in `outer-meta.json` fails
 -- `checkOuterMetaPins`.

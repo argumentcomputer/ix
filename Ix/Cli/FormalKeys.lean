@@ -29,13 +29,15 @@ the committed one. -/
 public section
 namespace Ix.Cli.FormalKeys
 
-/-- One pinned program, its digests as lowercase hex, and the entry function
-index its claims carry (pinned for the IxVM and aggregation programs). -/
+/-- One pinned program, its digests as lowercase hex, the entry function
+index its claims carry (pinned for the IxVM and aggregation programs), and
+its 64-byte `B2M16` verifying-key digest (`vk-b2m16 <program> <128-hex>`). -/
 structure Pin where
   program : String
   identity : String
   key : String
   entry : Option Nat := none
+  keyB2m16 : Option String := none
   deriving BEq, Inhabited
 
 /-- The `parameters` line: the STARK parameters the keys were derived under. -/
@@ -61,6 +63,7 @@ only and not returned; use `parseBinding`, `parseCompiledBinding`, and
 `parseCompiledPinDigest` to read those optional digests. -/
 def parse (text : String) : Except String (Array Pin) := do
   let mut pins : Array Pin := #[]
+  let mut vkB2m16s : Array (String × String) := #[]
   let mut parameters := false
   let mut seenBinding := false
   let mut seenCompiledBinding := false
@@ -77,6 +80,16 @@ def parse (text : String) : Except String (Array Pin) := do
         throw s!"the pins were derived under `{line}`, not `{parametersLine}`"
       parameters := true
       continue
+    if line.startsWith "vk-b2m16 " || line == "vk-b2m16" then
+      match line.splitOn " " with
+      | ["vk-b2m16", program, digest] =>
+        unless isLowerHex128 digest && (Address.fromString digest).isSome do
+          throw s!"malformed vk-b2m16 pin line `{line}`"
+        if vkB2m16s.any (·.1 == program) then
+          throw s!"vk-b2m16 for {program} is pinned twice"
+        vkB2m16s := vkB2m16s.push (program, digest)
+        continue
+      | _ => throw s!"malformed vk-b2m16 pin line `{line}`"
     if line.startsWith "shrinker " then
       let words := line.splitOn " "
       unless words.length == 6 && (words.getD 5 "").length == 64 do
@@ -138,6 +151,11 @@ def parse (text : String) : Except String (Array Pin) := do
     if pins.any (·.program == program) then throw s!"{program} is pinned twice"
     pins := pins.push { program, identity, key, entry }
   unless parameters do throw "the pins do not state their STARK parameters"
+  for (prog, b2m16Hex) in vkB2m16s do
+    unless pins.any (·.program == prog) do
+      throw s!"vk-b2m16 pins unknown program {prog}"
+    pins := pins.map fun p =>
+      if p.program == prog then { p with keyB2m16 := some b2m16Hex } else p
   return pins
 
 /-- Extract the optional pinned default-table binding proof digest for `IxVM-A`
@@ -286,12 +304,27 @@ as `tools/formal-aiur.keys` and `crates/ixvm/src/pin.rs` (`aiur::artifact::Diges
 def keyDigest (key : ByteArray) : String :=
   hexOfBytes (AddressV05.blake3 key).hash
 
-/-- The 80-byte `Aggr.allowedOfDigests` blob built from 32-byte plain BLAKE3 VK digests,
-matching `tools/formal-aiur.keys` and `Ep1Claim.ep1Allowed`. -/
-private def allowedBlobV05 (ixvmKey : ByteArray) (ixvmIndex : Nat)
-    (aggrKey : ByteArray) (aggrIndex : Nat) : ByteArray :=
-  Aggr.allowedOfDigests (AddressV05.blake3 ixvmKey).hash ixvmIndex
-    (AddressV05.blake3 aggrKey).hash aggrIndex
+/-- The 64-byte `B2M16` digest of verifying-key bytes (128 lowercase hex),
+matching `MultiStark::ix_aggr`, `Aggr.allowedBlob`, and `vk-b2m16` lines in
+`tools/formal-aiur.keys`. -/
+def keyDigestB2m16 (key : ByteArray) : String :=
+  toString (Address.b2m16 key)
+
+/-- Extract the required 64-byte `B2M16` verifying-key digest from a `Pin`. -/
+def requirePinB2m16 (pin : Pin) : IO Address := do
+  let some hex := pin.keyB2m16
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no vk-b2m16 digest for {pin.program}")
+  let some addr := Address.fromString hex
+    | throw (IO.userError s!"malformed {pin.program} vk-b2m16 pin")
+  return addr
+
+/-- Check the optional (mandatory when pinned) 64-byte `B2M16` digest of `key` against `pin`. -/
+private def checkPinB2m16 (pin : Pin) (key : ByteArray) : IO Unit := do
+  if let some want := pin.keyB2m16 then
+    let got := keyDigestB2m16 key
+    unless got == want do
+      throw (IO.userError s!"the {pin.program} verifying key B2M16 digest is not the pinned one: \
+        tools/formal-aiur.keys pins {want}, derived {got}")
 
 /-- The embedded certified-build provenance pin text (`tools/ixvm-c.pin.json`). -/
 def compiledIxvmPinText : String := Ix.FormalAiurKeys.ixvmCPinText
@@ -324,6 +357,7 @@ def checkCompiledIxvmPin (pin : Pin) (artifactDigest : AddressV05) (key : ByteAr
   unless derived == pin.key do
     throw (IO.userError s!"the {compiledIxvmProgram} verifying key is not the pinned one: \
       tools/formal-aiur.keys pins {pin.key}, loaded artifact derives {derived}")
+  checkPinB2m16 pin key
   let some entry := pin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledIxvmProgram}")
   unless index == entry do
@@ -615,7 +649,7 @@ def checkCompiledFrontendVk (program : String) (vkBytes : ByteArray) (entryIndex
   return authoritativePin
 
 /-- Require that `key`, derived from the loaded `program`, is the pinned
-verifying key. -/
+verifying key (checking both 32-byte BLAKE3 and, when pinned, 64-byte `B2M16`). -/
 def check (program : String) (key : ByteArray) : IO Unit := do
   let pin ← pinned program
   let derived := keyDigest key
@@ -623,6 +657,7 @@ def check (program : String) (key : ByteArray) : IO Unit := do
     throw (IO.userError s!"the {program} verifying key is not the pinned one: \
       tools/formal-aiur.keys pins {pin.key}, the loaded program derives {derived}. \
       Proofs are accepted only against the pinned circuits.")
+  checkPinB2m16 pin key
 
 /-- `check` for the key of `system`. -/
 def checkSystem (program : String) (system : FormalProver.System) : IO Unit := do
@@ -640,26 +675,24 @@ def checkEntry (program : String) (index : Nat) : IO Unit := do
       tools/formal-aiur.keys pins {entry}, the loaded program derives {index}. \
       Proofs are accepted only for the pinned entry function.")
 
-/-- The identity blob aggregate proofs commit to, built from the pinned
-IxVM and aggregation key digests and entry indices. The derived keys and
-entry indices must be the pinned ones, and the blob they give must equal it. -/
+/-- The 144-byte `B2M16` identity blob aggregate proofs commit to, built from the pinned
+IxVM and aggregation `vk-b2m16` digests and entry indices. The derived keys and
+entry indices must be the pinned ones, and the blob they give must equal `Aggr.allowedBlob`. -/
 def pinnedAllowed (ixvmKey : ByteArray) (ixvmIndex : Nat) (aggrKey : ByteArray)
     (aggrIndex : Nat) : IO ByteArray := do
   check ixvmAProgram ixvmKey
   check "aggregation" aggrKey
   checkEntry ixvmAProgram ixvmIndex
   checkEntry "aggregation" aggrIndex
-  let digest (program : String) : IO ByteArray := do
-    let some address := AddressV05.fromString (← pinned program).key
-      | throw (IO.userError s!"malformed {program} key pin")
-    return address.hash
-  let allowed := Aggr.allowedOfDigests (← digest ixvmAProgram) ixvmIndex (← digest "aggregation") aggrIndex
-  unless allowed == allowedBlobV05 ixvmKey ixvmIndex aggrKey aggrIndex do
+  let ixvmAddr ← requirePinB2m16 (← pinned ixvmAProgram)
+  let aggrAddr ← requirePinB2m16 (← pinned "aggregation")
+  let allowed := Aggr.allowedOfDigests ixvmAddr.hash ixvmIndex aggrAddr.hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the aggregate identity blob differs from the pinned keys'")
   return allowed
 
-/-- The identity blob aggregate proofs commit to, built from the pinned IxVM-A
-verifying-key digest and entry index in `tools/formal-aiur.keys` and the loaded
+/-- The 144-byte `B2M16` identity blob aggregate proofs commit to, built from the pinned IxVM-A
+`vk-b2m16` digest and entry index in `tools/formal-aiur.keys` and the loaded
 aggregation key and entry index (which are checked against their pins). Produces
 the exact same digest-bound identity blob as `pinnedAllowed` without loading or
 compiling the full IxVM-A STARK system. -/
@@ -669,13 +702,11 @@ def pinnedAllowedForAggr (aggrKey : ByteArray) (aggrIndex : Nat) : IO ByteArray 
   let ixvmPin ← pinned ixvmAProgram
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
-  let some aggrDigest := AddressV05.fromString (← pinned "aggregation").key
-    | throw (IO.userError "malformed aggregation key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let ixvmDigest ← requirePinB2m16 ixvmPin
+  let aggrDigest ← requirePinB2m16 (← pinned "aggregation")
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+    throw (IO.userError "the aggregation key B2M16 digest differs from the pinned key's")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
 
 /-- Explicit alias for the IxVM-A aggregate identity blob (`pinnedAllowed`). -/
@@ -688,29 +719,29 @@ def pinnedAllowedIxvmA (ixvmKey : ByteArray) (ixvmIndex : Nat) (aggrKey : ByteAr
 def pinnedAllowedForIxvmAAggr (aggrKey : ByteArray) (aggrIndex : Nat) : IO ByteArray :=
   pinnedAllowedForAggr aggrKey aggrIndex
 
-/-- The committed IxVM-A aggregate identity blob computed purely from
-`tools/formal-aiur.keys` (`ixvm` + `aggregation`), or `none` if either pin is absent. -/
+/-- The committed 144-byte `B2M16` IxVM-A aggregate identity blob computed purely from
+`tools/formal-aiur.keys` (`ixvm-a` + `aggregation`), or `none` if either pin is absent. -/
 def pinnedIxvmAAllowedBlob? : IO (Option ByteArray) := do
   let some ixvmPin ← pinned? ixvmAProgram | return none
   let some aggrPin ← pinned? "aggregation" | return none
   let some ixvmIndex := ixvmPin.entry | return none
   let some aggrIndex := aggrPin.entry | return none
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key | return none
-  let some aggrDigest := AddressV05.fromString aggrPin.key | return none
+  let some ixvmDigest := ixvmPin.keyB2m16 >>= Address.fromString | return none
+  let some aggrDigest := aggrPin.keyB2m16 >>= Address.fromString | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
-/-- The committed compiled-IxVM (`IxVM-C`) aggregate identity blob computed purely from
-`tools/formal-aiur.keys` (`ixvm-c` + `aggregation`), or `none` if either pin is absent. -/
+/-- The committed 144-byte `B2M16` compiled-IxVM (`IxVM-C`) aggregate identity blob computed purely
+from `tools/formal-aiur.keys` (`ixvm-c` + `aggregation`), or `none` if either pin is absent. -/
 def pinnedCompiledAllowedBlob? : IO (Option ByteArray) := do
   let some ixvmPin ← pinned? compiledIxvmProgram | return none
   let some aggrPin ← pinned? "aggregation" | return none
   let some ixvmIndex := ixvmPin.entry | return none
   let some aggrIndex := aggrPin.entry | return none
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key | return none
-  let some aggrDigest := AddressV05.fromString aggrPin.key | return none
+  let some ixvmDigest := ixvmPin.keyB2m16 >>= Address.fromString | return none
+  let some aggrDigest := aggrPin.keyB2m16 >>= Address.fromString | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
-/-- The committed compiled-IxVM (`IxVM-C`) fixed-`kind = 0` (`MultiStark.FixedIxvmKey`)
+/-- The committed 144-byte `B2M16` compiled-IxVM (`IxVM-C`) fixed-`kind = 0` (`MultiStark.FixedIxvmKey`)
 aggregate identity blob computed purely from `tools/formal-aiur.keys` (`ixvm-c` +
 `aggregation-c`), or `none` if either pin is absent. -/
 def pinnedCompiledFixedAllowedBlob? : IO (Option ByteArray) := do
@@ -718,11 +749,11 @@ def pinnedCompiledFixedAllowedBlob? : IO (Option ByteArray) := do
   let some aggrPin ← pinned? compiledAggrProgram | return none
   let some ixvmIndex := ixvmPin.entry | return none
   let some aggrIndex := aggrPin.entry | return none
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key | return none
-  let some aggrDigest := AddressV05.fromString aggrPin.key | return none
+  let some ixvmDigest := ixvmPin.keyB2m16 >>= Address.fromString | return none
+  let some aggrDigest := aggrPin.keyB2m16 >>= Address.fromString | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
-/-- The committed `IxVM-A` fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregate
+/-- The committed 144-byte `B2M16` `IxVM-A` fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregate
 identity blob computed purely from `tools/formal-aiur.keys` (`ixvm-a` +
 `aggregation-a`), or `none` if either pin is absent. -/
 def pinnedIxvmAFixedAllowedBlob? : IO (Option ByteArray) := do
@@ -730,8 +761,8 @@ def pinnedIxvmAFixedAllowedBlob? : IO (Option ByteArray) := do
   let some aggrPin ← pinned? ixvmAFixedAggrProgram | return none
   let some ixvmIndex := ixvmPin.entry | return none
   let some aggrIndex := aggrPin.entry | return none
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key | return none
-  let some aggrDigest := AddressV05.fromString aggrPin.key | return none
+  let some ixvmDigest := ixvmPin.keyB2m16 >>= Address.fromString | return none
+  let some aggrDigest := aggrPin.keyB2m16 >>= Address.fromString | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
 /-- Require that `(aggrKey, aggrIndex)` matches a pinned `aggregation-c` `Pin` record
@@ -744,6 +775,7 @@ def checkCompiledAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) : I
     throw (IO.userError s!"the {compiledAggrProgram} verifying key is not the pinned one: \
       tools/formal-aiur.keys pins {pin.key}, loaded artifact derives {derived}. \
       Proofs are accepted only against the pinned circuits.")
+  checkPinB2m16 pin aggrKey
   let some entry := pin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledAggrProgram}")
   unless aggrIndex == entry do
@@ -761,6 +793,7 @@ def checkIxvmAFixedAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) :
     throw (IO.userError s!"the {ixvmAFixedAggrProgram} verifying key is not the pinned one: \
       tools/formal-aiur.keys pins {pin.key}, loaded artifact derives {derived}. \
       Proofs are accepted only against the pinned circuits.")
+  checkPinB2m16 pin aggrKey
   let some entry := pin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAFixedAggrProgram}")
   unless aggrIndex == entry do
@@ -768,10 +801,10 @@ def checkIxvmAFixedAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) :
       tools/formal-aiur.keys pins {entry}, loaded artifact derives {aggrIndex}. \
       Proofs are accepted only for the pinned entry function.")
 
-/-- Verification-only identity blob for the committed default compiled IxVM (`ixvm-c`):
-reads the committed `ixvm-c` verifying-key digest and entry index from `tools/formal-aiur.keys`
-without loading or compiling the full compiled IxVM STARK system, and checks `(aggrKey, aggrIndex)`
-against the pinned `aggregation` entry. -/
+/-- Verification-only 144-byte `B2M16` identity blob for the committed default compiled IxVM
+(`ixvm-c`): reads the committed `ixvm-c` `vk-b2m16` digest and entry index from
+`tools/formal-aiur.keys` without loading or compiling the full compiled IxVM STARK system,
+and checks `(aggrKey, aggrIndex)` against the pinned `aggregation` entry. -/
 def pinnedAllowedForCommittedCompiledIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
     (committedPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
   check "aggregation" aggrKey
@@ -783,18 +816,16 @@ def pinnedAllowedForCommittedCompiledIxvmAggr (aggrKey : ByteArray) (aggrIndex :
     | none => pinned compiledIxvmProgram
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledIxvmProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {compiledIxvmProgram} key pin")
-  let some aggrDigest := AddressV05.fromString (← pinned "aggregation").key
-    | throw (IO.userError "malformed aggregation key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let ixvmDigest ← requirePinB2m16 ixvmPin
+  let aggrDigest ← requirePinB2m16 (← pinned "aggregation")
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+    throw (IO.userError "the aggregation key B2M16 digest differs from the pinned key's")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
 
-/-- Pure-Lean zero-FFI verification identity blob for the committed default compiled IxVM
-(`ixvm-c`) paired with a pinned `aggregation-c` (`MultiStark.FixedIxvmKey`) verifying key
-(`--aggr-vk` without `.ixa`): enforces both `ixvm-c` and `aggregation-c` pins in
+/-- Pure-Lean zero-FFI verification 144-byte `B2M16` identity blob for the committed default
+compiled IxVM (`ixvm-c`) paired with a pinned `aggregation-c` (`MultiStark.FixedIxvmKey`)
+verifying key (`--aggr-vk` without `.ixa`): enforces both `ixvm-c` and `aggregation-c` pins in
 `tools/formal-aiur.keys` fail-closed. -/
 def pinnedAllowedForCommittedCompiledFixedIxvmAggrVk (aggrKey : ByteArray) (aggrIndex : Nat)
     (committedPinOverride? : Option (Option Pin) := none)
@@ -812,20 +843,19 @@ def pinnedAllowedForCommittedCompiledFixedIxvmAggrVk (aggrKey : ByteArray) (aggr
   checkCompiledAggrPin aggrPin aggrKey aggrIndex
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledIxvmProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {compiledIxvmProgram} key pin")
-  let some aggrDigest := AddressV05.fromString aggrPin.key
-    | throw (IO.userError s!"malformed {compiledAggrProgram} key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let ixvmDigest ← requirePinB2m16 ixvmPin
+  let aggrDigest ← requirePinB2m16 aggrPin
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError s!"the {compiledAggrProgram} key digest differs from the pinned key's")
+    throw (IO.userError s!"the {compiledAggrProgram} key B2M16 digest differs from the pinned key's")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
 
-/-- Verification-only fixed-`kind = 0` identity blob for the committed default compiled IxVM
-(`ixvm-c`): reads the committed `ixvm-c` key digest and entry index from `tools/formal-aiur.keys`
-without loading the full compiled IxVM STARK system, requires `bakedIxvmDigest` to equal it, and
-(when `aggregation-c` is pinned in `tools/formal-aiur.keys`) enforces that `(aggrKey, aggrIndex)`
-matches the pinned `aggregation-c` key and entry index fail-closed. -/
+/-- Verification-only fixed-`kind = 0` 144-byte `B2M16` identity blob for the committed default
+compiled IxVM (`ixvm-c`): reads the committed `ixvm-c` `vk-b2m16` digest and entry index from
+`tools/formal-aiur.keys` without loading the full compiled IxVM STARK system, requires
+`bakedIxvmDigest` to equal it, and (when `aggregation-c` is pinned in `tools/formal-aiur.keys`)
+enforces that `(aggrKey, aggrIndex)` matches the pinned `aggregation-c` key and entry index
+fail-closed. -/
 def pinnedAllowedForCommittedCompiledFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
     (bakedIxvmDigest : Option ByteArray)
     (committedPinOverride? : Option (Option Pin) := none)
@@ -837,23 +867,22 @@ def pinnedAllowedForCommittedCompiledFixedIxvmAggr (aggrKey : ByteArray) (aggrIn
     | none => pinned compiledIxvmProgram
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledIxvmProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {compiledIxvmProgram} key pin")
+  let ixvmDigest ← requirePinB2m16 ixvmPin
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
   unless baked == ixvmDigest.hash do
-    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
-      but tools/formal-aiur.keys pins {compiledIxvmProgram} {ixvmPin.key}")
+    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK B2M16 digest {hexOfBytes baked}, \
+      but tools/formal-aiur.keys pins {compiledIxvmProgram} {ixvmDigest}")
   let aggrPin? ← match committedAggrPinOverride? with
     | some ov => pure ov
     | none => pinned? compiledAggrProgram
   if let some aggrPin := aggrPin? then
     checkCompiledAggrPin aggrPin aggrKey aggrIndex
-  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (AddressV05.blake3 aggrKey).hash aggrIndex
+  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.b2m16 aggrKey).hash aggrIndex
 
-/-- Pure-Lean zero-FFI verification identity blob for `IxVM-A` (`ixvm-a`) paired with a
-pinned `aggregation-a` (`MultiStark.FixedIxvmKey`) verifying key (`--aggr-vk` without `.ixa`):
-enforces both `ixvm-a` and `aggregation-a` pins in `tools/formal-aiur.keys` fail-closed. -/
+/-- Pure-Lean zero-FFI verification 144-byte `B2M16` identity blob for `IxVM-A` (`ixvm-a`) paired
+with a pinned `aggregation-a` (`MultiStark.FixedIxvmKey`) verifying key (`--aggr-vk` without
+`.ixa`): enforces both `ixvm-a` and `aggregation-a` pins in `tools/formal-aiur.keys` fail-closed. -/
 def pinnedAllowedForCommittedFixedIxvmAAggrVk (aggrKey : ByteArray) (aggrIndex : Nat)
     (committedPinOverride? : Option (Option Pin) := none)
     (committedAggrPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
@@ -870,20 +899,18 @@ def pinnedAllowedForCommittedFixedIxvmAAggrVk (aggrKey : ByteArray) (aggrIndex :
   checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
-  let some aggrDigest := AddressV05.fromString aggrPin.key
-    | throw (IO.userError s!"malformed {ixvmAFixedAggrProgram} key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let ixvmDigest ← requirePinB2m16 ixvmPin
+  let aggrDigest ← requirePinB2m16 aggrPin
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError s!"the {ixvmAFixedAggrProgram} key digest differs from the pinned key's")
+    throw (IO.userError s!"the {ixvmAFixedAggrProgram} key B2M16 digest differs from the pinned key's")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
 
-/-- The identity blob aggregate proofs commit to when using a fixed-`kind = 0`
+/-- The 144-byte `B2M16` identity blob aggregate proofs commit to when using a fixed-`kind = 0`
 IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`). Checks
 `ixvmKey` and `ixvmIndex` against `tools/formal-aiur.keys`, requires the
-loaded aggregation program's baked-in `FixedIxvmKey` digest (`bakedIxvmDigest`)
-to equal the pinned IxVM verifying-key digest, and (when `aggregation-a` is
+loaded aggregation program's baked-in `FixedIxvmKey` B2M16 digest (`bakedIxvmDigest`)
+to equal the pinned IxVM verifying-key B2M16 digest, and (when `aggregation-a` is
 pinned in `tools/formal-aiur.keys`) enforces that `(aggrKey, aggrIndex)` matches
 the pinned `aggregation-a` key and entry index (fail-closed). -/
 def pinnedAllowedFixedIxvm (ixvmKey : ByteArray) (ixvmIndex : Nat)
@@ -894,28 +921,27 @@ def pinnedAllowedFixedIxvm (ixvmKey : ByteArray) (ixvmIndex : Nat)
   checkEntry ixvmAProgram ixvmIndex
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
-  let ixvmActual := (AddressV05.blake3 ixvmKey).hash
+  let ixvmActual := (Address.b2m16 ixvmKey).hash
   unless baked == ixvmActual do
-    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
+    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK B2M16 digest {hexOfBytes baked}, \
       but the pinned IxVM verifying key derives {hexOfBytes ixvmActual}")
-  let some ixvmPinned := AddressV05.fromString (← pinned ixvmAProgram).key
-    | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
+  let ixvmPinned ← requirePinB2m16 (← pinned ixvmAProgram)
   unless ixvmPinned.hash == ixvmActual do
-    throw (IO.userError "the IxVM key digest differs from the pinned key's")
+    throw (IO.userError "the IxVM key B2M16 digest differs from the pinned key's")
   let aggrPin? ← match committedAggrPinOverride? with
     | some ov => pure ov
     | none => pinned? ixvmAFixedAggrProgram
   if let some aggrPin := aggrPin? then
     checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
-  let allowed := Aggr.allowedOfDigests ixvmPinned.hash ixvmIndex (AddressV05.blake3 aggrKey).hash aggrIndex
-  unless allowed == allowedBlobV05 ixvmKey ixvmIndex aggrKey aggrIndex do
+  let allowed := Aggr.allowedOfDigests ixvmPinned.hash ixvmIndex (Address.b2m16 aggrKey).hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the fixed-IxVM-VK aggregate identity blob differs from the derived keys'")
   return allowed
 
 /-- Verification-only counterpart of `pinnedAllowedFixedIxvm`: reads the pinned
-IxVM-A key digest and entry index from `tools/formal-aiur.keys` without loading
+IxVM-A `vk-b2m16` digest and entry index from `tools/formal-aiur.keys` without loading
 the full IxVM-A STARK system, requires `bakedIxvmDigest` to equal the pinned
-IxVM-A key digest, and (when `aggregation-a` is pinned in `tools/formal-aiur.keys`)
+IxVM-A `vk-b2m16` digest, and (when `aggregation-a` is pinned in `tools/formal-aiur.keys`)
 enforces that `(aggrKey, aggrIndex)` matches the pinned `aggregation-a` key and
 entry index (fail-closed). -/
 def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
@@ -929,21 +955,20 @@ def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
     | none => pinned ixvmAProgram
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAProgram}")
-  let some ixvmDigest := AddressV05.fromString ixvmPin.key
-    | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
+  let ixvmDigest ← requirePinB2m16 ixvmPin
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
   unless baked == ixvmDigest.hash do
-    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
-      but tools/formal-aiur.keys pins {ixvmPin.key}")
+    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK B2M16 digest {hexOfBytes baked}, \
+      but tools/formal-aiur.keys pins {ixvmDigest}")
   let aggrPin? ← match committedAggrPinOverride? with
     | some ov => pure ov
     | none => pinned? ixvmAFixedAggrProgram
   if let some aggrPin := aggrPin? then
     checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
-  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (AddressV05.blake3 aggrKey).hash aggrIndex
+  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.b2m16 aggrKey).hash aggrIndex
 
-/-- The identity blob compiled-IxVM aggregate proofs commit to, built from a
+/-- The 144-byte `B2M16` identity blob compiled-IxVM aggregate proofs commit to, built from a
 pin-checked compiled IxVM verifying key and entry index (`checkCompiledIxvm`)
 and the pinned `aggregation` verifying key and entry index in
 `tools/formal-aiur.keys` (`check "aggregation"`, `checkEntry "aggregation"`).
@@ -964,18 +989,17 @@ def pinnedAllowedCompiledIxvm (artifactDigest : AddressV05) (ixvmKey : ByteArray
     committedPinOverride?
   check "aggregation" aggrKey
   checkEntry "aggregation" aggrIndex
-  let some aggrDigest := AddressV05.fromString (← pinned "aggregation").key
-    | throw (IO.userError "malformed aggregation key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let aggrDigest ← requirePinB2m16 (← pinned "aggregation")
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError "the aggregation key digest differs from the pinned key's")
-  let ixvmActual := (AddressV05.blake3 ixvmKey).hash
+    throw (IO.userError "the aggregation key B2M16 digest differs from the pinned key's")
+  let ixvmActual := (Address.b2m16 ixvmKey).hash
   let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex aggrDigest.hash aggrIndex
-  unless allowed == allowedBlobV05 ixvmKey ixvmIndex aggrKey aggrIndex do
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the compiled-IxVM aggregate identity blob differs from the derived keys'")
   return allowed
 
-/-- Pure-Lean / verification-only compiled-IxVM aggregate identity blob: checks
+/-- Pure-Lean / verification-only 144-byte `B2M16` compiled-IxVM aggregate identity blob: checks
 raw compiled IxVM verifying-key bytes `(ixvmKey, ixvmIndex)` via
 `checkCompiledIxvmVk` (requiring a committed `ixvm-c` pin or explicit
 `--ixvm-compiled-vk-digest`, or `allowDevKeys = true`) and checks
@@ -997,24 +1021,23 @@ def pinnedAllowedForCompiledIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
     committedPinOverride? pinEntry? pinPackageDigest?
   check "aggregation" aggrKey
   checkEntry "aggregation" aggrIndex
-  let some aggrDigest := AddressV05.fromString (← pinned "aggregation").key
-    | throw (IO.userError "malformed aggregation key pin")
-  let aggrActual := (AddressV05.blake3 aggrKey).hash
+  let aggrDigest ← requirePinB2m16 (← pinned "aggregation")
+  let aggrActual := (Address.b2m16 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
-    throw (IO.userError "the aggregation key digest differs from the pinned key's")
-  let ixvmActual := (AddressV05.blake3 ixvmKey).hash
+    throw (IO.userError "the aggregation key B2M16 digest differs from the pinned key's")
+  let ixvmActual := (Address.b2m16 ixvmKey).hash
   let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex aggrDigest.hash aggrIndex
-  unless allowed == allowedBlobV05 ixvmKey ixvmIndex aggrKey aggrIndex do
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the compiled-IxVM aggregate identity blob differs from the derived keys'")
   return allowed
 
-/-- The identity blob aggregate proofs commit to when using a fixed-`kind = 0`
+/-- The 144-byte `B2M16` identity blob aggregate proofs commit to when using a fixed-`kind = 0`
 compiled-IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`).
 Checks the compiled IxVM verifying key and entry index via `checkCompiledIxvm`
 (when `artifactDigest? = some d`) or `checkCompiledIxvmVk` (when
 `artifactDigest? = none`), requires `bakedIxvmDigest` to be present and equal
-`(AddressV05.blake3 ixvmKey).hash` (`hexOfBytes baked == keyDigest ixvmKey`,
-fail-closed), and builds the 80-byte `allowedBlobV05`. -/
+`(Address.b2m16 ixvmKey).hash` (`hexOfBytes baked == keyDigestB2m16 ixvmKey`,
+fail-closed), and builds the 144-byte `Aggr.allowedBlob`. -/
 def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat)
     (aggrKey : ByteArray) (aggrIndex : Nat) (bakedIxvmDigest : Option ByteArray)
     (artifactDigest? : Option AddressV05 := none)
@@ -1039,10 +1062,10 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
       committedPinOverride? pinEntry? pinPackageDigest?
   let some baked := bakedIxvmDigest
     | throw (IO.userError "fixed-IxVM-VK mode requested, but the loaded aggregation artifact does not carry FixedIxvmKey")
-  let ixvmActual := (AddressV05.blake3 ixvmKey).hash
-  unless baked == ixvmActual && hexOfBytes baked == keyDigest ixvmKey do
-    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
-      but the compiled IxVM verifying key derives {keyDigest ixvmKey}")
+  let ixvmActual := (Address.b2m16 ixvmKey).hash
+  unless baked == ixvmActual && hexOfBytes baked == keyDigestB2m16 ixvmKey do
+    throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK B2M16 digest {hexOfBytes baked}, \
+      but the compiled IxVM verifying key derives {keyDigestB2m16 ixvmKey}")
   if !allowDevKeys then
     let committedPin? ← match committedPinOverride? with
       | some ov => pure ov
@@ -1054,8 +1077,8 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
           | none => pinned? compiledAggrProgram
         if let some aggrPin := aggrPin? then
           checkCompiledAggrPin aggrPin aggrKey aggrIndex
-  let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex (AddressV05.blake3 aggrKey).hash aggrIndex
-  unless allowed == allowedBlobV05 ixvmKey ixvmIndex aggrKey aggrIndex do
+  let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex (Address.b2m16 aggrKey).hash aggrIndex
+  unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the fixed-IxVM-VK compiled-IxVM aggregate identity blob differs from the derived keys'")
   return allowed
 
@@ -1090,6 +1113,8 @@ def render (pins : Array Pin) (shrinker : String := "") (binding : Option String
     match p.entry with
     | some entry => s!"{p.program} {p.identity} {p.key} {entry}"
     | none => s!"{p.program} {p.identity} {p.key}"
+  let b2m16Lines : List String := pins.toList.filterMap fun p =>
+    p.keyB2m16.map fun h => s!"vk-b2m16 {p.program} {h}"
   let bindingLine := match binding with
     | some digest => s!"binding {digest}\n"
     | none => ""
@@ -1099,7 +1124,7 @@ def render (pins : Array Pin) (shrinker : String := "") (binding : Option String
   let compiledPinLine := match compiledPinDigest with
     | some digest => s!"ixvm-c-pin {digest}\n"
     | none => ""
-  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker ++
+  "\n".intercalate (header ++ (pins.map line).toList ++ b2m16Lines) ++ "\n" ++ shrinker ++
     bindingLine ++ compiledBindingLine ++ compiledPinLine
 
 end Ix.Cli.FormalKeys

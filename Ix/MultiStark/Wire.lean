@@ -22,11 +22,10 @@ def serializeClaims (claims : Array (Array Aiur.G)) : ByteArray := Id.run do
       out := out ++ u64le g.val.toNat
   return ⟨out⟩
 
-/-- Assemble `verify_multi_stark_proof`'s public input from the serialized vk
-and claims (`serializeClaims`): vk digest ++ claims digest, each as 8
-packed-4-byte field elements (the entrypoint's format). -/
+/-- Pack the first 32 bytes of `B2M16(bytes)` (`Address.b2m16`) as eight little-endian
+`u32` Goldilocks elements, matching `B2M16::pack_digest` and `streams::digest_key`. -/
 def digestGs (bytes : ByteArray) : Array Aiur.G :=
-  let h := (Address.blake3 bytes).hash.data
+  let h := (Address.b2m16 bytes).hash.data
   (Array.range 8).map fun i =>
     .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
       + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)

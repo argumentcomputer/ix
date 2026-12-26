@@ -128,8 +128,11 @@ def hex (b : ByteArray) : String :=
     let s := String.ofList (Nat.toDigits 16 x.toNat)
     if s.length == 1 then "0" ++ s else s)
 
-/-- The BLAKE3 digest of key bytes, in hex, as `tools/formal-aiur.keys` states it. -/
-def keyDigest (bytes : ByteArray) : String := hex (Address.blake3Pure bytes).hash
+/-- The 32-byte BLAKE3 digest of key bytes, in hex, as `tools/formal-aiur.keys` states it. -/
+def keyDigest (bytes : ByteArray) : String := hex (AddressV05.blake3Pure bytes).hash
+
+/-- The 64-byte `B2M16` digest of key bytes, in 128-char hex (`vk-b2m16` lines). -/
+def keyDigestB2m16 (bytes : ByteArray) : String := hex (Address.b2m16Pure bytes).hash
 
 def timed (label : String) (x : IO α) : IO α := do
   let t0 ← IO.monoMsNow
@@ -157,6 +160,9 @@ def compare (names : Array String) (lean : Key) (rustBytes : ByteArray) : IO Boo
 
 private def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+private def isLowerHex128 (s : String) : Bool :=
+  s.length == 128 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
 /-- Parse and validate all `shrinker <mode> <profile> <hops> <lowering> <64-hex>` lines from a
 pin file (`tools/formal-aiur.keys`), rejecting malformed or duplicate entries (`IX-3`). -/
@@ -194,6 +200,17 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
     let line := raw.trimAscii.toString
     if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " ||
         line.startsWith "binding " then continue
+    if line.startsWith "vk-b2m16 " || line == "vk-b2m16" then
+      match line.splitOn " " with
+      | ["vk-b2m16", prog, digest] =>
+        unless isLowerHex128 digest do
+          throw s!"malformed vk-b2m16 pin line `{line}`"
+        let key := "vk-b2m16:" ++ prog
+        if seen.contains key then
+          throw s!"vk-b2m16 for {prog} is pinned twice"
+        seen := key :: seen
+        continue
+      | _ => throw s!"malformed vk-b2m16 pin line `{line}`"
     if line.startsWith "binding-c " || line == "binding-c" then
       match line.splitOn " " with
       | ["binding-c", digest] =>

@@ -1,5 +1,6 @@
 import Aiur.Modules.Frontend
 import Aiur.Library.Blake3.Goldilocks
+import Aiur.Library.Blake2b512
 import Aiur.Library.Option
 import Aiur.Library.Field.Goldilocks
 import Blake3.Rust
@@ -7,6 +8,7 @@ import MultiStark.Modules.ProofDeserialize
 import MultiStark.Modules.SystemDeserialize
 import MultiStark.Modules.VkDigest
 import MultiStark.Modules.Pcs
+import MultiStark.Modules.B2M16
 import MultiStark.Modules.Aggregation
 import MultiStark.Modules.StarkIO
 import MultiStark.Modules.StarkHash
@@ -43,22 +45,27 @@ def recursionSource : Modules.Program Nat :=
 
 /-- The aggregator's modules, in the order they are composed. -/
 def aggregateSource : Modules.Program Nat :=
-  [Source.proofDeserialize, Source.systemDeserialize, Source.vkDigest, Source.pcs, Source.aggregation,
-    Source.starkIO, Source.starkHash, Source.mmcs, Source.starkVerifier, Source.transcript,
-    Source.aggregate].foldl Modules.Program.append {}
+  [Source.proofDeserialize, Source.systemDeserialize, Source.vkDigest, Source.pcs,
+    Source.b2m16, Source.aggregation, Source.starkIO, Source.starkHash, Source.mmcs,
+    Source.starkVerifier, Source.transcript, Source.aggregate].foldl Modules.Program.append {}
 
 /-- The generic root verifier with a domain-separated compression statement. -/
 def compressWrapSource : Modules.Program Nat :=
   recursionSource.append Source.compressWrap
 
-/-- The library templates the modules use. -/
+/-- The library templates the recursive verifier and compression wrapper use. -/
 def libraries : Modules.Program Nat :=
   Library.Blake3.templates.append Library.Option.declarations
     |>.append Library.Field.Goldilocks.declarations
 
+/-- The library templates the aggregator uses (adding RFC 7693 `Blake2b512` for native
+64-byte `B2M16`, reusing 100% of `UInt8`'s fixed lookup tables with zero new tables). -/
+def aggregateLibraries : Modules.Program Nat :=
+  libraries.append Library.Blake2b512.declarations
+
 -- The modules check against the libraries when this file is built.
 #aiur_check libraries.append recursionSource
-#aiur_check libraries.append aggregateSource
+#aiur_check aggregateLibraries.append aggregateSource
 #aiur_check libraries.append compressWrapSource
 
 /-- `source` over Goldilocks, with the shared hash, option and extension-field
@@ -68,11 +75,18 @@ def withLibraries (source : Modules.Program Nat) : Modules.Program F :=
     |>.append Library.Field.Goldilocks.program
     |>.append (source.toField F)
 
+/-- `source` over Goldilocks, with the shared libraries plus `Blake2b512` for `B2M16`. -/
+def withAggregateLibraries (source : Modules.Program Nat) : Modules.Program F :=
+  Library.Blake3.Goldilocks.program.append (Library.Option.declarations.toField F)
+    |>.append Library.Field.Goldilocks.program
+    |>.append (Library.Blake2b512.declarations.toField F)
+    |>.append (source.toField F)
+
 /-- The recursive verifier, with entry point `MultiStark::verify_multi_stark_proof`. -/
 def recursionProgram : Modules.Program F := withLibraries recursionSource
 
 /-- The aggregator, with entry point `MultiStark::ix_aggr`. -/
-def aggregateProgram : Modules.Program F := withLibraries aggregateSource
+def aggregateProgram : Modules.Program F := withAggregateLibraries aggregateSource
 
 /-- A compression wrapper whose public prefix is independent of the root key. -/
 def compressWrapProgram : Modules.Program F := withLibraries compressWrapSource

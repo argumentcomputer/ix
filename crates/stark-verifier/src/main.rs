@@ -619,7 +619,7 @@ fn ranges(cli: &[String]) -> Result<(), Box<dyn Error>> {
   }
   std::fs::create_dir_all(out)?;
   let preamble = preamble_bytes(&proof)?;
-  let digest = blake3::hash(&preamble);
+  let digest = ix_common::address::Address::hash(&preamble);
   std::fs::write(out.join("preamble.bin"), preamble)?;
   let mut specs = Vec::new();
   let mut layer = Vec::new();

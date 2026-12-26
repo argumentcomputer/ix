@@ -40,8 +40,8 @@ pub const CROSS_BINDING_SHAPE: u8 = 15;
 /// literal classes, or of catalogs, into a `Catalog` claim.
 pub const CATALOG_SHAPE: u8 = 16;
 
-/// The packed Blake3 digest of `bytes`: eight little-endian `u32` words
-/// (`MultiStark.digestGs`).
+/// The packed `B2M16[..32]` digest of `bytes`: eight little-endian `u32` words
+/// (`MultiStark.digestGs`, `B2M16::pack_digest`).
 pub fn packed_digest(bytes: &[u8]) -> Vec<u64> {
   crate::streams::digest_key(bytes)
 }

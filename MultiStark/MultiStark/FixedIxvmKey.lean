@@ -5,6 +5,7 @@ import MultiStark.Modules.FixedIxvmKey
 import Aiur.Artifact
 import Aiur.Trace.Export
 import Blake3.Pure
+import Cryptix.B2M16
 
 /-! # Export-Time Fixed `IxVM` Verifying-Key Table Builder (`MultiStark.FixedIxvmKey`)
 
@@ -698,13 +699,14 @@ def digest32Limbs (d : ByteArray) : Array (Array Nat) :=
    , #[byteAt 16, byteAt 17, byteAt 18, byteAt 19, byteAt 20, byteAt 21, byteAt 22, byteAt 23]
    , #[byteAt 24, byteAt 25, byteAt 26, byteAt 27, byteAt 28, byteAt 29, byteAt 30, byteAt 31] ]
 
-/-- Eight little-endian `u32` words of a 32-byte digest (`Blake3::pack_digest`). -/
+/-- Sixteen little-endian `u32` words of a 64-byte `B2M16` digest (`FixedIxvmKey::assert_vk_digest`). -/
 def digestWords (d : ByteArray) : Array Nat :=
   let byteAt (k : Nat) : Nat := (d.data.getD k 0).toNat
   let wordAt (i : Nat) : Nat :=
     byteAt (4 * i) + 256 * byteAt (4 * i + 1) +
       65536 * byteAt (4 * i + 2) + 16777216 * byteAt (4 * i + 3)
-  #[wordAt 0, wordAt 1, wordAt 2, wordAt 3, wordAt 4, wordAt 5, wordAt 6, wordAt 7]
+  #[wordAt 0, wordAt 1, wordAt 2, wordAt 3, wordAt 4, wordAt 5, wordAt 6, wordAt 7,
+    wordAt 8, wordAt 9, wordAt 10, wordAt 11, wordAt 12, wordAt 13, wordAt 14, wordAt 15]
 
 /-- The 7 transcript shape limbs of one circuit, in exact `SystemDeserialize::read_sys_circuit` order:
 `[constraintCount, maxConstraintDegree, preprocessedHeight, preprocessedWidth, mainWidth, stage2Width, lookupGroupSize]`. -/
@@ -840,7 +842,7 @@ def aggregateSourceFixedTemplate : Modules.Program Nat :=
 
 -- Elaboration-time type checks of the template and node-constructor table.
 #aiur_check MultiStark.libraries.append (MultiStark.recursionSource.append Source.sysNodeTemplates)
-#aiur_check MultiStark.libraries.append aggregateSourceFixedTemplate
+#aiur_check MultiStark.aggregateLibraries.append aggregateSourceFixedTemplate
 
 /-- Instantiate one `SystemDeserialize::SysNode` constructor expression from the elaborated
 `Source.sysNodeTemplates` array. -/
@@ -887,11 +889,11 @@ def patchFixedIxvmModule (tables : List (Generic.Table Nat)) (consts : List (Str
       else m }
 
 /-- Populate `FixedIxvmKey`'s constants and tables inside `aggregateSourceFixedTemplate` from a
-Protocol `v6` `IxVM` verifying key and its 32-byte BLAKE3 digest. -/
+Protocol `v6` `IxVM` verifying key and its 64-byte `B2M16` digest. -/
 def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     Except String (Modules.Program Nat) := do
-  unless digestBytes.size == 32 do
-    .error s!"fixed ixvm vk: expected 32-byte digest, got {digestBytes.size}"
+  unless digestBytes.size == 64 do
+    .error s!"fixed ixvm vk: expected 64-byte B2M16 digest, got {digestBytes.size}"
   let pk ← parseIxvmKey vkBytes
   let tbl := FlatIxvmTables.ofParsed pk digestBytes
   unless tbl.nodes.size < 4294967296 && tbl.ids.size < 4294967296 &&
@@ -932,6 +934,10 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     ("DIGEST_2", d.getD 2 0), ("DIGEST_3", d.getD 3 0),
     ("DIGEST_4", d.getD 4 0), ("DIGEST_5", d.getD 5 0),
     ("DIGEST_6", d.getD 6 0), ("DIGEST_7", d.getD 7 0),
+    ("DIGEST_8", d.getD 8 0), ("DIGEST_9", d.getD 9 0),
+    ("DIGEST_10", d.getD 10 0), ("DIGEST_11", d.getD 11 0),
+    ("DIGEST_12", d.getD 12 0), ("DIGEST_13", d.getD 13 0),
+    ("DIGEST_14", d.getD 14 0), ("DIGEST_15", d.getD 15 0),
     ("PARAMS_0", tbl.params.logBlowup),
     ("PARAMS_1", tbl.params.capHeight),
     ("PARAMS_2", tbl.params.logFinalPolyLen),
@@ -946,32 +952,32 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     ("MSG_LEN", pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3)]
   pure (patchFixedIxvmModule tables consts aggregateSourceFixedTemplate)
 
-/-- Pure-Lean variant computing the BLAKE3 digest via `Blake3.Pure.hash` (for formal proofs). -/
+/-- Pure-Lean variant computing the 64-byte `B2M16` digest via `Cryptix.B2M16.root` (for formal proofs). -/
 def aggregateSourceWithIxvmKeyPure (vkBytes : ByteArray) : Except String (Modules.Program Nat) :=
-  aggregateSourceWithIxvmKeyFromDigest vkBytes (Blake3.Pure.hash vkBytes).val
+  aggregateSourceWithIxvmKeyFromDigest vkBytes (Cryptix.B2M16.root vkBytes).toBytes
 
-/-- Export-time variant computing the BLAKE3 digest via `Blake3.Pure.hash`. -/
+/-- Export-time variant computing the 64-byte `B2M16` digest via `Cryptix.B2M16.root`. -/
 def aggregateSourceWithIxvmKey (vkBytes : ByteArray) : Except String (Modules.Program Nat) :=
-  aggregateSourceWithIxvmKeyFromDigest vkBytes (Blake3.Pure.hash vkBytes).val
+  aggregateSourceWithIxvmKeyFromDigest vkBytes (Cryptix.B2M16.root vkBytes).toBytes
 
 /-- Goldilocks-instantiated aggregator program specialized to `(vkBytes, digestBytes)`. -/
 def aggregateProgramWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     Except String (Modules.Program MultiStark.F) := do
-  pure (MultiStark.withLibraries (← aggregateSourceWithIxvmKeyFromDigest vkBytes digestBytes))
+  pure (MultiStark.withAggregateLibraries (← aggregateSourceWithIxvmKeyFromDigest vkBytes digestBytes))
 
 /-- Pure-Lean Goldilocks aggregator program specialized to `vkBytes`. -/
 def aggregateProgramWithIxvmKeyPure (vkBytes : ByteArray) :
     Except String (Modules.Program MultiStark.F) := do
-  pure (MultiStark.withLibraries (← aggregateSourceWithIxvmKeyPure vkBytes))
+  pure (MultiStark.withAggregateLibraries (← aggregateSourceWithIxvmKeyPure vkBytes))
 
 /-- Export-time Goldilocks aggregator program specialized to `vkBytes`. -/
 def aggregateProgramWithIxvmKey (vkBytes : ByteArray) :
     Except String (Modules.Program MultiStark.F) := do
-  pure (MultiStark.withLibraries (← aggregateSourceWithIxvmKey vkBytes))
+  pure (MultiStark.withAggregateLibraries (← aggregateSourceWithIxvmKey vkBytes))
 
 /-- Source identity of the fixed-`IxVM`-VK aggregator template (computed at compile time). -/
 def fixedTemplateDigest : String :=
-  aiur_eval% MultiStark.hexDigest (reprStr (MultiStark.withLibraries aggregateSourceFixedTemplate))
+  aiur_eval% MultiStark.hexDigest (reprStr (MultiStark.withAggregateLibraries aggregateSourceFixedTemplate))
 
 /-- Lowercase hex BLAKE3 digest of raw bytes. -/
 private def bytesHexDigest (bytes : ByteArray) : String :=

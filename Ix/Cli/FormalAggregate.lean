@@ -1147,12 +1147,12 @@ def chainWideHop1Statement (hop1Vk : ByteArray) (entryChan entryFn : Nat)
   unless entryChan < goldilocksOrder && entryFn < goldilocksOrder do
     throw s!"wide Hop-1 header words ({entryChan}, {entryFn}) reach Goldilocks modulus"
   let preimage := "ix/compress-wrap/v1\x00".toUTF8 ++ innerVk ++ stmt
-  let stmtDigest := (Address.blake3 preimage).hash
+  let stmtDigest := (AddressV05.blake3 preimage).hash
   let args := List.replicate 8 0 ++ digestWordsLe32 stmtDigest
   let words := [entryChan, entryFn] ++ args
   let claimBytes := words.foldl (fun acc w => acc ++ u64LeBytes w)
     (u64LeBytes 1 ++ u64LeBytes words.length)
-  let hop1ClaimsDigest := (Address.blake3 claimBytes).hash
+  let hop1ClaimsDigest := (AddressV05.blake3 claimBytes).hash
   return (hop1Vk, hop1ClaimsDigest)
 
 /-- Parse the derived wide Hop-1 pin line (`  Hop-1 Pin : <64-hex> chan=<u64> fn=<u64>`)
@@ -1361,8 +1361,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     | none => verifyContext p
   let stmtBytes := vctx.statementBytesForRaw outClaimBytes
   let devKeys := p.hasFlag "dev-keys"
-  let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-  let expectedClaim := (Address.blake3 stmtBytes).hash
+  let expectedInnerVk := (AddressV05.blake3 vctx.aggr.key).hash
+  let expectedClaim := (AddressV05.blake3 stmtBytes).hash
   let (raw, tiling2Meta?, outerVkBytes?, usedBundledTiling2) ← match lowering with
     | .leanTiling2V1 => do
       let outerVkInput? := (p.flag? "outer-vk").map (·.as! String)

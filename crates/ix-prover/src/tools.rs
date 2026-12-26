@@ -149,7 +149,7 @@ pub fn ranges(
   }
   let proof = decode_proof(bytes)?;
   let preamble = preamble_bytes(&proof)?;
-  let digest = blake3::hash(&preamble);
+  let digest = Address::hash(&preamble);
   let mut nodes = Vec::new();
   let mut layer = Vec::new();
   for lo in (0..proof.proofs.len()).step_by(size) {

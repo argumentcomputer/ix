@@ -1901,7 +1901,7 @@ def aggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO
 
 /-- Load the fixed-`kind = 0` `IxVM` verifying-key aggregation program for `ixvmKey`
 into `registry`, verifying fail-closed that its baked-in `FixedIxvmKey` digest
-equals `blake3(ixvmKey)`. -/
+equals 64-byte `B2M16(ixvmKey)`. -/
 def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry)
     (ixvmKey : ByteArray) (vcfg : BatchVerifier.Config := {}) : IO Selected := do
   let path ← fixedIxvmAggregationArtifactPath p ixvmKey (vcfg := vcfg)
@@ -1909,9 +1909,9 @@ def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Regis
   checkFixedAggrExecutor selected
   let some baked ← selected.program.fixedIxvmKey
     | throw (IO.userError s!"{path} does not carry FixedIxvmKey")
-  let expected := (AddressV05.blake3 ixvmKey).hash
+  let expected := (Address.b2m16 ixvmKey).hash
   unless baked == expected do
-    throw (IO.userError s!"{path} pins IxVM VK digest {hexOfBytes baked}, expected {hexOfBytes expected}")
+    throw (IO.userError s!"{path} pins IxVM VK B2M16 digest {hexOfBytes baked}, expected {hexOfBytes expected}")
   return selected
 
 def verifierArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO Selected :=

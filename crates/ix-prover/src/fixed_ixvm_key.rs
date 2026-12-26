@@ -76,9 +76,9 @@ const DIGEST_MSG_SUFFIX: &str = " mismatch";
 /// Metadata extracted from a compiled `MultiStark.FixedIxvmKey` aggregation program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixedIxvmKeyInfo {
-  /// 32-byte BLAKE3 digest of the raw Protocol v6 `IxVM` verifying-key bytes,
-  /// decoded from `FixedIxvmKey::assert_vk_digest` (`DIGEST_0..7`).
-  pub vk_digest: [u8; 32],
+  /// 64-byte `B2M16` digest of the raw Protocol v6 `IxVM` verifying-key bytes,
+  /// decoded from `FixedIxvmKey::assert_vk_digest` (`DIGEST_0..15`).
+  pub vk_digest: [u8; 64],
   /// 32-byte internal Multi-STARK `system.vk_digest` baked into
   /// `FixedIxvmKey::tlimb_values[14..18]`.
   pub system_vk_digest: [u8; 32],
@@ -223,7 +223,7 @@ impl FixedIxvmKeyInfo {
       }
     }
 
-    let mut canonical_words: Option<[u32; 8]> = None;
+    let mut canonical_words: Option<[u32; 16]> = None;
     for caller in ASSERT_VK_DIGEST_CALLERS {
       let words = extract_asserted_digest_words(program, caller)?;
       match canonical_words {
@@ -255,16 +255,16 @@ impl FixedIxvmKeyInfo {
     }))
   }
 
-  /// Lowercase 64-character hex representation of [`Self::vk_digest`].
+  /// Lowercase 128-character hex representation of [`Self::vk_digest`].
   pub fn vk_digest_hex(&self) -> String {
     hex_bytes(&self.vk_digest)
   }
 
-  /// Require that `expected_digest` (a 32-byte BLAKE3 digest of an `IxVM` VK)
+  /// Require that `expected_digest` (a 64-byte `B2M16` digest of an `IxVM` VK)
   /// equals [`Self::vk_digest`].
   pub fn verify_digest(
     &self,
-    expected_digest: &[u8; 32],
+    expected_digest: &[u8; 64],
   ) -> Result<(), String> {
     if self.vk_digest != *expected_digest {
       return Err(format!(
@@ -288,7 +288,7 @@ impl FixedIxvmKeyInfo {
   /// agree with `circuit_values`, and the rows that do not depend on the key
   /// (0-3, 11, 12-13) to hold their fixed values.
   pub fn verify_against_vk(&self, ixvm_vk_bytes: &[u8]) -> Result<(), String> {
-    let actual_digest = *blake3::hash(ixvm_vk_bytes).as_bytes();
+    let actual_digest = *ix_common::address::Address::hash(ixvm_vk_bytes).as_bytes();
     if actual_digest != self.vk_digest {
       return Err(format!(
         "fixed-IxVM-VK aggregation artifact pins IxVM VK digest {}, but the loaded IxVM system derives {}",
@@ -507,13 +507,13 @@ fn parse_digest_word_message(msg: &str) -> Option<usize> {
   let middle =
     msg.strip_prefix(DIGEST_MSG_PREFIX)?.strip_suffix(DIGEST_MSG_SUFFIX)?;
   let idx = middle.parse::<usize>().ok()?;
-  (idx < 8).then_some(idx)
+  (idx < 16).then_some(idx)
 }
 
 fn extract_asserted_digest_words(
   program: &Program<u64>,
   func_name: &str,
-) -> Result<[u32; 8], String> {
+) -> Result<[u32; 16], String> {
   let func = program
     .functions
     .iter()
@@ -534,7 +534,7 @@ fn extract_asserted_digest_words(
   }
 
   let mut consts: HashMap<usize, u64> = HashMap::new();
-  let mut words: [Option<u32>; 8] = [None; 8];
+  let mut words: [Option<u32>; 16] = [None; 16];
 
   for (pc, instr) in func.code.iter().enumerate() {
     if merge_targets.contains(&pc) {
@@ -629,7 +629,7 @@ fn extract_asserted_digest_words(
     }
   }
 
-  let mut out = [0u32; 8];
+  let mut out = [0u32; 16];
   for (i, slot) in words.into_iter().enumerate() {
     out[i] = slot.ok_or_else(|| {
       format!("fixed ixvm vk: {func_name} is missing digest word {i} assertion")
@@ -638,8 +638,8 @@ fn extract_asserted_digest_words(
   Ok(out)
 }
 
-fn pack_digest_words(words: [u32; 8]) -> [u8; 32] {
-  let mut out = [0u8; 32];
+fn pack_digest_words(words: [u32; 16]) -> [u8; 64] {
+  let mut out = [0u8; 64];
   for (i, word) in words.into_iter().enumerate() {
     out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_le_bytes());
   }
@@ -681,18 +681,18 @@ mod tests {
       .collect()
   }
 
-  fn digest_words(bytes: &[u8; 32]) -> [u32; 8] {
-    let mut out = [0u32; 8];
+  fn digest_words(bytes: &[u8; 64]) -> [u32; 16] {
+    let mut out = [0u32; 16];
     for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
       out[i] = u32::from_le_bytes(*chunk);
     }
     out
   }
 
-  fn assert_digest_function(name: &str, words: [u32; 8]) -> Function<u64> {
-    let mut code = Vec::with_capacity(17);
+  fn assert_digest_function(name: &str, words: [u32; 16]) -> Function<u64> {
+    let mut code = Vec::with_capacity(33);
     for (i, &w) in words.iter().enumerate() {
-      let lit_reg = 8 + i;
+      let lit_reg = 16 + i;
       code.push(Instruction::Literal { dest: lit_reg, value: u64::from(w) });
       code.push(Instruction::AssertEq {
         left: vec![i],
@@ -704,9 +704,9 @@ mod tests {
     code.push(Instruction::Ret { value: vec![] });
     Function {
       name: name.to_owned(),
-      params: vec![Type::Tuple { items: vec![Type::Field; 8] }],
+      params: vec![Type::Tuple { items: vec![Type::Field; 16] }],
       result: Type::Tuple { items: vec![] },
-      registers: 16,
+      registers: 32,
       code,
     }
   }
@@ -714,7 +714,7 @@ mod tests {
   /// Build a synthetic `MultiStark.FixedIxvmKey`-shaped bytecode program whose
   /// tables, `tlimb_values`, and `assert_vk_digest` functions match `vk_bytes`.
   fn synthetic_fixed_program(vk_bytes: &[u8]) -> Program<u64> {
-    let vk_digest = *blake3::hash(vk_bytes).as_bytes();
+    let vk_digest = *ix_common::address::Address::hash(vk_bytes).as_bytes();
     let words = digest_words(&vk_digest);
     let (system, cp, fp) = stark_key::from_bytes(vk_bytes).unwrap();
 
@@ -990,7 +990,7 @@ mod tests {
         Entry {
           name: ASSERT_VK_DIGEST_CALLERS[0].into(),
           function: 0,
-          inputs: vec![IoType::Tuple { items: vec![IoType::Field; 8] }],
+          inputs: vec![IoType::Tuple { items: vec![IoType::Field; 16] }],
           output: Some(IoType::Tuple { items: vec![] }),
         },
         Entry {
@@ -1028,7 +1028,7 @@ mod tests {
     let (grouping_sys, _, _) = stark_key::from_bytes(grouping.key()).unwrap();
     let program = synthetic_fixed_program(grouping.key());
     let info = FixedIxvmKeyInfo::detect(&program).unwrap().unwrap();
-    let expected_digest = *blake3::hash(grouping.key()).as_bytes();
+    let expected_digest = *ix_common::address::Address::hash(grouping.key()).as_bytes();
     assert_eq!(info.vk_digest, expected_digest);
     assert_eq!(info.system_vk_digest, grouping_sys.vk_digest);
     assert_eq!(info.circuit_count, grouping_sys.circuits.len());

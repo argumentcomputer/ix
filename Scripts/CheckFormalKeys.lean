@@ -294,6 +294,63 @@ private def isLowerHexChar (c : Char) : Bool :=
 private def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.all isLowerHexChar
 
+private def isLowerHex128 (s : String) : Bool :=
+  s.length == 128 && s.all isLowerHexChar
+
+/-- Partition `text` into lines without `vk-b2m16 <program> <128-lower-hex>` pins and the
+validated `(program, digest128)` pairs. Refuses malformed or duplicate `vk-b2m16` lines. -/
+def splitOptionalVkB2m16Lines (text : String) : Except String (String × Array (String × String)) := do
+  let mut kept : Array String := #[]
+  let mut found : Array (String × String) := #[]
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "vk-b2m16 " || trimmed == "vk-b2m16" then
+      match trimmed.splitOn " " with
+      | ["vk-b2m16", program, digest] =>
+        if program.isEmpty then
+          throw s!"malformed `vk-b2m16` pin line `{trimmed}`"
+        unless isLowerHex128 digest do
+          throw s!"malformed `vk-b2m16` pin line `{trimmed}` (expected 128-char lowercase hex digest)"
+        if found.any (·.1 == program) then
+          throw s!"duplicate `vk-b2m16` pin line for `{program}` in tools/formal-aiur.keys"
+        found := found.push (program, digest)
+      | _ => throw s!"malformed `vk-b2m16` pin line `{trimmed}` (expected `vk-b2m16 <program> <128-hex>`)"
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found)
+
+/-- Merge freshly derived `vk-b2m16` digests over existing committed ones (fresh wins). -/
+def mergeVkB2m16Lines (actual existing : Array (String × String)) : Array (String × String) := Id.run do
+  let mut out := actual
+  for (prog, dig) in existing do
+    unless out.any (·.1 == prog) do
+      out := out.push (prog, dig)
+  return out
+
+/-- Re-insert `vk-b2m16 <program> <128-hex>` lines directly after each matching `<program> `
+line (matching `Ix.Cli.FormalKeys.render`), or at the end if the program line is absent. -/
+def withOptionalVkB2m16Lines (base : String) (entries : Array (String × String)) : String := Id.run do
+  if entries.isEmpty then return base
+  let mut out : Array String := #[]
+  let mut placed : Array String := #[]
+  for raw in base.splitOn "\n" do
+    out := out.push raw
+    let trimmed := raw.trimAscii.toString
+    let head := (trimmed.splitOn " ").headD ""
+    if let some (_, dig) := entries.find? (·.1 == head) then
+      unless placed.contains head do
+        out := out.push s!"vk-b2m16 {head} {dig}"
+        placed := placed.push head
+  let remaining := entries.filter fun (prog, _) => !placed.contains prog
+  if remaining.isEmpty then
+    return "\n".intercalate out.toList
+  let mut text := "\n".intercalate out.toList
+  unless text.endsWith "\n" do
+    text := text ++ "\n"
+  for (prog, dig) in remaining do
+    text := text ++ s!"vk-b2m16 {prog} {dig}\n"
+  return text
+
 /-- Parsed required `ixvm-c` pin entry from `tools/formal-aiur.keys`:
 `ixvm-c <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
 structure CompiledIxvmKeyPin where
@@ -1741,6 +1798,21 @@ def selfTest : IO Unit := do
     "splitCompiledBindingLine rejects malformed binding-c line"
   ensure ((splitCompiledBindingLine (withDualBind ++ s!"binding-c {hex64c}\n")).toOption.isNone)
     "splitCompiledBindingLine rejects duplicate binding-c lines"
+  let hex128a := String.ofList (List.replicate 128 'a')
+  let hex128b := String.ofList (List.replicate 128 'b')
+  let withB2m := withOptionalVkB2m16Lines "ixvm-a id vk 0\naggregation id2 vk2 0\n"
+    #[("ixvm-a", hex128a), ("aggregation", hex128b)]
+  match splitOptionalVkB2m16Lines withB2m with
+  | .ok (stripped, entries) =>
+    ensure (stripped == "ixvm-a id vk 0\naggregation id2 vk2 0\n")
+      "splitOptionalVkB2m16Lines strips vk-b2m16 lines cleanly"
+    ensure (entries == #[("ixvm-a", hex128a), ("aggregation", hex128b)])
+      "splitOptionalVkB2m16Lines preserves program/digest pairs"
+  | .error e => throw <| IO.userError s!"splitOptionalVkB2m16Lines failed: {e}"
+  ensure ((splitOptionalVkB2m16Lines "vk-b2m16 ixvm-a short\n").toOption.isNone)
+    "splitOptionalVkB2m16Lines rejects short digest"
+  ensure ((splitOptionalVkB2m16Lines s!"vk-b2m16 ixvm-a {hex128a}\nvk-b2m16 ixvm-a {hex128b}\n").toOption.isNone)
+    "splitOptionalVkB2m16Lines rejects duplicate program"
   let diff := formatLineDiff "a\nb\nc\n" "a\nB\nc\n"
   ensure (diff == "- (line 2) b\n+ (line 2) B") s!"unexpected diff output: {diff}"
   ensure (formatLineDiff "same\n" "same\n" == "") "identical inputs yield empty diff"
@@ -2913,7 +2985,12 @@ def run (opts : Options) : IO UInt32 := do
     IO.eprintln s!"[check-formal-keys] `lake exe formal-keys` failed with exit code {exeCode}"
     return exeCode
 
-  let (actualNoPinDigest, actualPinDigest?) ← match splitOptionalCompiledPinDigest actual with
+  let (actualNoVkB2m, actualVkB2m) ← match splitOptionalVkB2m16Lines actual with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid vk-b2m16 line: {e}"
+      return 1
+  let (actualNoPinDigest, actualPinDigest?) ← match splitOptionalCompiledPinDigest actualNoVkB2m with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c-pin line: {e}"
@@ -3098,20 +3175,32 @@ def run (opts : Options) : IO UInt32 := do
             IO.eprintln s!"[check-formal-keys] invalid binding-c line in {pinRelPath}: {e}"
             return 1
         else pure none
+    let existingVkB2m ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalVkB2m16Lines existing with
+        | .ok (_, b2m) => pure b2m
+        | .error e =>
+          IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
+          return 1
+      else pure #[]
+    let mergedVkB2m := mergeVkB2m16Lines actualVkB2m existingVkB2m
     let candidateText :=
-      withCompiledBindingLine
-        (withBindingLine
-          (withOptionalTiling2Pins
-            (withOptionalFrontendPins
-              (withOptionalCompiledAggrPin
-                (withOptionalIxvmAAggrPin
-                  (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
-                  aggrAPin?)
-                aggrCPin?)
-              updatedFrontendPins)
-            existingTiling2)
-          preservedBinding?)
-        preservedCompiledBinding?
+      withOptionalVkB2m16Lines
+        (withCompiledBindingLine
+          (withBindingLine
+            (withOptionalTiling2Pins
+              (withOptionalFrontendPins
+                (withOptionalCompiledAggrPin
+                  (withOptionalIxvmAAggrPin
+                    (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+                    aggrAPin?)
+                  aggrCPin?)
+                updatedFrontendPins)
+              existingTiling2)
+            preservedBinding?)
+          preservedCompiledBinding?)
+        mergedVkB2m
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
     -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
     let leanCode ← IO.FS.withTempDir fun dir => do
@@ -3148,7 +3237,12 @@ def run (opts : Options) : IO UInt32 := do
     return 1
 
   let committed ← IO.FS.readFile pinPath
-  let (committedNoPinDigest, committedPinDigest?) ← match splitOptionalCompiledPinDigest committed with
+  let (committedNoVkB2m, committedVkB2m) ← match splitOptionalVkB2m16Lines committed with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoPinDigest, committedPinDigest?) ← match splitOptionalCompiledPinDigest committedNoVkB2m with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
@@ -3234,6 +3328,11 @@ def run (opts : Options) : IO UInt32 := do
     unless gotDig == some derivedDig do
       IO.eprintln s!"FRONTEND PIN DIGEST MISMATCH: {pinRelPath} pins {gotDig}, \
         derived {derivedDig} for {program}-pin"
+      return 1
+  for (program, derivedB2m) in actualVkB2m do
+    let gotB2m := (committedVkB2m.find? (·.1 == program)).map (·.2)
+    unless gotB2m == some derivedB2m do
+      IO.eprintln s!"VK-B2M16 PIN MISMATCH for `{program}`: {pinRelPath} pins {gotB2m}, derived {derivedB2m}"
       return 1
   unless committedBody == actualBody do
     IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"

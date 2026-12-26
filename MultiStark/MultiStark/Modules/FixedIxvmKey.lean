@@ -4,8 +4,8 @@ import Aiur.Modules.Frontend
 
 Table-backed fixed verifying-key verifier for `kind = 0` (`IxVM`) children inside
 `MultiStark::ix_aggr`, preserving the exact `allowed_digest` ABI by asserting that the
-`ixvm_vk_digest` unpacked from the 80-byte `allowed` blob matches the baked-in BLAKE3
-digest words `DIGEST_0..7` of the fixed `IxVM` verifying key.
+64-byte `ixvm_vk_addr` unpacked from the 144-byte `allowed` blob matches the baked-in
+`B2M16` digest words `DIGEST_0..15` of the fixed `IxVM` verifying key.
 
 The generic `SystemDeserialize` and `StarkVerifier` modules remain untouched and continue
 to verify `kind = 1` (recursive `ix_aggr` children) and Shape 17 (`aggr_dynamic_link`).
@@ -41,7 +41,7 @@ module FixedIxvmKeyTemplates {
 populated by `MultiStark.FixedIxvmKey.withIxvmKeyFromDigest`. -/
 def fixedIxvmKey : Aiur.Modules.Program Nat := aiur⟦
 module FixedIxvmKey {
-  -- Replaced, with every table below, by `MultiStark.FixedIxvmKey.withIxvmKeyFromDigest`.
+  -- Replaced, with every table below, by `MultiStark.FixedIxvmKey.aggregateSourceWithIxvmKeyFromDigest`.
   const DIGEST_0: Field = 0;
   const DIGEST_1: Field = 0;
   const DIGEST_2: Field = 0;
@@ -50,6 +50,14 @@ module FixedIxvmKey {
   const DIGEST_5: Field = 0;
   const DIGEST_6: Field = 0;
   const DIGEST_7: Field = 0;
+  const DIGEST_8: Field = 0;
+  const DIGEST_9: Field = 0;
+  const DIGEST_10: Field = 0;
+  const DIGEST_11: Field = 0;
+  const DIGEST_12: Field = 0;
+  const DIGEST_13: Field = 0;
+  const DIGEST_14: Field = 0;
+  const DIGEST_15: Field = 0;
 
   const PARAMS_0: Field = 0;
   const PARAMS_1: Field = 0;
@@ -98,15 +106,29 @@ module FixedIxvmKey {
   table prep_cap_values: [Field; 8] {}
   map key_prep_cap(index: Field) -> [Field; 8] = prep_cap_inputs => prep_cap_values;
 
-  inline fn assert_vk_digest(actual: [Field; 8]) -> () {
-      assert_eq!(actual[0], DIGEST_0, "fixed ixvm vk: digest word 0 mismatch");
-      assert_eq!(actual[1], DIGEST_1, "fixed ixvm vk: digest word 1 mismatch");
-      assert_eq!(actual[2], DIGEST_2, "fixed ixvm vk: digest word 2 mismatch");
-      assert_eq!(actual[3], DIGEST_3, "fixed ixvm vk: digest word 3 mismatch");
-      assert_eq!(actual[4], DIGEST_4, "fixed ixvm vk: digest word 4 mismatch");
-      assert_eq!(actual[5], DIGEST_5, "fixed ixvm vk: digest word 5 mismatch");
-      assert_eq!(actual[6], DIGEST_6, "fixed ixvm vk: digest word 6 mismatch");
-      assert_eq!(actual[7], DIGEST_7, "fixed ixvm vk: digest word 7 mismatch");
+  inline fn pack_le4(b0: UInt8::U8, b1: UInt8::U8, b2: UInt8::U8, b3: UInt8::U8) -> Field {
+      UInt8::to_field(b0) + 256 * UInt8::to_field(b1)
+        + 65536 * UInt8::to_field(b2) + 16777216 * UInt8::to_field(b3)
+    }
+
+  inline fn assert_vk_digest(actual: B2M16::Address64Ref) -> () {
+      let a = (*(actual));
+      assert_eq!(pack_le4(a[0], a[1], a[2], a[3]), DIGEST_0, "fixed ixvm vk: digest word 0 mismatch");
+      assert_eq!(pack_le4(a[4], a[5], a[6], a[7]), DIGEST_1, "fixed ixvm vk: digest word 1 mismatch");
+      assert_eq!(pack_le4(a[8], a[9], a[10], a[11]), DIGEST_2, "fixed ixvm vk: digest word 2 mismatch");
+      assert_eq!(pack_le4(a[12], a[13], a[14], a[15]), DIGEST_3, "fixed ixvm vk: digest word 3 mismatch");
+      assert_eq!(pack_le4(a[16], a[17], a[18], a[19]), DIGEST_4, "fixed ixvm vk: digest word 4 mismatch");
+      assert_eq!(pack_le4(a[20], a[21], a[22], a[23]), DIGEST_5, "fixed ixvm vk: digest word 5 mismatch");
+      assert_eq!(pack_le4(a[24], a[25], a[26], a[27]), DIGEST_6, "fixed ixvm vk: digest word 6 mismatch");
+      assert_eq!(pack_le4(a[28], a[29], a[30], a[31]), DIGEST_7, "fixed ixvm vk: digest word 7 mismatch");
+      assert_eq!(pack_le4(a[32], a[33], a[34], a[35]), DIGEST_8, "fixed ixvm vk: digest word 8 mismatch");
+      assert_eq!(pack_le4(a[36], a[37], a[38], a[39]), DIGEST_9, "fixed ixvm vk: digest word 9 mismatch");
+      assert_eq!(pack_le4(a[40], a[41], a[42], a[43]), DIGEST_10, "fixed ixvm vk: digest word 10 mismatch");
+      assert_eq!(pack_le4(a[44], a[45], a[46], a[47]), DIGEST_11, "fixed ixvm vk: digest word 11 mismatch");
+      assert_eq!(pack_le4(a[48], a[49], a[50], a[51]), DIGEST_12, "fixed ixvm vk: digest word 12 mismatch");
+      assert_eq!(pack_le4(a[52], a[53], a[54], a[55]), DIGEST_13, "fixed ixvm vk: digest word 13 mismatch");
+      assert_eq!(pack_le4(a[56], a[57], a[58], a[59]), DIGEST_14, "fixed ixvm vk: digest word 14 mismatch");
+      assert_eq!(pack_le4(a[60], a[61], a[62], a[63]), DIGEST_15, "fixed ixvm vk: digest word 15 mismatch");
       ()
     }
 
@@ -961,9 +983,9 @@ dispatch `kind = 0` (`IxVM`) child verifications and Shapes 10/12 (`aggr_range_l
 generic `SystemDeserialize` / `StarkVerifier` path. -/
 def aggregationFixedOverrides : Aiur.Modules.Program Nat := aiur⟦
 module Aggregation {
-  fn aggr_verify_child_fixed(ixvm_vk_digest: [Field; 8], key: Field)
+  fn aggr_verify_child_fixed(ixvm_vk_addr: B2M16::Address64Ref, key: Field)
         -> Lists::List<Lists::List<UInt64::U64>> {
-      FixedIxvmKey::assert_vk_digest(ixvm_vk_digest);
+      FixedIxvmKey::assert_vk_digest(ixvm_vk_addr);
       let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, key));
       let (cidx, clen) = hint::<(Field, Field)>("stark.io.info", (2, key));
       let cbytes = StarkIO::read_byte_stream(2, cidx, clen);
@@ -974,12 +996,12 @@ module Aggregation {
     }
 
   fn aggr_child_check_env_digest(kind: Field, key: Field,
-        ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8]) -> [Field; 8] {
       let claim = match kind {
-        0 => { aggr_only_claim(aggr_verify_child_fixed(ixvm_vk_digest, key)) } ,
+        0 => { aggr_only_claim(aggr_verify_child_fixed(ixvm_vk_addr, key)) } ,
         _ => {
-          let sys = aggr_load_sys(kind, ixvm_vk_digest, self_vk_digest);
+          let sys = aggr_load_sys(kind, ixvm_vk_addr, self_vk_addr);
           aggr_only_claim(aggr_verify_child(sys, key)) } ,
       };
       assert_eq!(aggr_claim_field(claim, 0), 1,
@@ -1018,9 +1040,9 @@ module Aggregation {
       }
     }
 
-  fn aggr_range_leaf(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_range_leaf(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         out_claim_digest: [Field; 8]) -> () {
-      FixedIxvmKey::assert_vk_digest(ixvm_vk_digest);
+      FixedIxvmKey::assert_vk_digest(ixvm_vk_addr);
       let (d, lo_limb, hi_limb, r) = aggr_output_range(out_claim_digest);
       let (headers, messages, pinned) = aggr_load_preamble(0, d, 1);
       let (z0, lch, fch, input) = FixedIxvmKey::batch_challenges_fixed(headers, messages, pinned);
@@ -1039,12 +1061,12 @@ module Aggregation {
       ()
     }
 
-  fn aggr_range_root(ixvm_vk_digest: [Field; 8], self_vk_digest: [Field; 8],
+  fn aggr_range_root(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
         out_claim_digest: [Field; 8]) -> () {
       let (d, lo, hi, r) = aggr_child_range(0,
-        ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
-      FixedIxvmKey::assert_vk_digest(ixvm_vk_digest);
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      FixedIxvmKey::assert_vk_digest(ixvm_vk_addr);
       let (headers, messages, pinned) = aggr_load_preamble(1, d, 1);
       let k = Lists::length(headers);
       assert_eq!(StarkVerifier::assert_shard_count_ok(k), 1);

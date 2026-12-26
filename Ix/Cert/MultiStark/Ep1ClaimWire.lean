@@ -239,14 +239,14 @@ theorem allowedOfDigests_eq (ixvmDigest : ByteArray) (verifyClaimIdx : Nat)
   simp only [_root_.Aggr.allowedOfDigests, u64leBytes, _root_.MultiStark.u64le, hr,
     ByteArray.toList_data_append, Array.toList_append, List.append_assoc]
 
-/-- `Aggr.allowedOfDigests` on the pinned `ixvm-c` and `aggregation-c` verifying-key digests and
-entry indices (`0`, `0`) equals `Ep1Claim.ep1Allowed`. -/
+/-- `Aggr.allowedOfDigests` on the pinned 64-byte `B2M16` `ixvm-c` and `aggregation-c`
+verifying-key digests and entry indices (`0`, `0`) equals `Ep1Claim.ep1Allowed`. -/
 theorem allowedOfDigests_eq_ep1Allowed :
     _root_.Aggr.allowedOfDigests
-        (digestBytes pinnedIxvmCVkDigest) 0
-        (digestBytes pinnedAggrCVkDigest) 0 =
+        (digest64Bytes pinnedIxvmCVkB2m16) 0
+        (digest64Bytes pinnedAggrCVkB2m16) 0 =
       ep1Allowed :=
-  allowedOfDigests_eq (digestBytes pinnedIxvmCVkDigest) 0 (digestBytes pinnedAggrCVkDigest) 0
+  allowedOfDigests_eq (digest64Bytes pinnedIxvmCVkB2m16) 0 (digest64Bytes pinnedAggrCVkB2m16) 0
 
 /-! ## Section 2: Host `serializeClaims` / `buildClaim` / `pubInput` Equivalence -/
 
@@ -336,7 +336,7 @@ theorem statementBytesForRaw_addressBlake3_eq_ep1StatementWith
   statementBytesForRaw_eq_ep1StatementWith
     (fun bs => (_root_.Address.blake3 bs).hash) allowed outClaimBytes aggrIdx hIdx
 
-/-- Pinned specialization of `statementBytesForRaw_eq_ep1StatementWith` at the pinned
+/-- Pinned specialization of `statementBytesForRaw_eq_ep1StatementWith` at the pinned 144-byte
 `ixvm-c` / `aggregation-c` identity blob and aggregation entry index `0`, for any hash function
 `h : ByteArray → ByteArray`. -/
 theorem statementBytesForRaw_pinned_eq_ep1StatementWith
@@ -345,8 +345,8 @@ theorem statementBytesForRaw_pinned_eq_ep1StatementWith
         #[_root_.Aiur.buildClaim 0
             (digestGsWith h
                 (_root_.Aggr.allowedOfDigests
-                  (digestBytes pinnedIxvmCVkDigest) 0
-                  (digestBytes pinnedAggrCVkDigest) 0) ++
+                  (digest64Bytes pinnedIxvmCVkB2m16) 0
+                  (digest64Bytes pinnedAggrCVkB2m16) 0) ++
               digestGsWith h outClaimBytes)
             #[]] =
       ep1StatementWith h ep1Allowed pinnedAggrCEntry outClaimBytes := by
@@ -354,7 +354,7 @@ theorem statementBytesForRaw_pinned_eq_ep1StatementWith
   exact statementBytesForRaw_eq_ep1StatementWith h ep1Allowed outClaimBytes pinnedAggrCEntry
     zero_lt_order
 
-/-! ## Section 3: Pure-BLAKE3 Parity (`Blake3.Pure.hash` / `Address.blake3Pure`) -/
+/-! ## Section 3: Pure-`B2M16` & Pure-BLAKE3 Parity (`Address.b2m16Pure` / `Blake3.Pure.hash`) -/
 
 /-- `Cryptix.CertiFRI.P3.blake3` equals `(Blake3.Pure.hash bs).val` on every `ByteArray`. -/
 theorem blake3_eq_pure_hash_val (bs : ByteArray) :
@@ -375,54 +375,55 @@ theorem ep1StatementWith_blake3_eq_pure (allowed : ByteArray) (aggrIdx : Nat)
   ep1StatementWith_congr (blake3_eq_pure_hash_val allowed) (blake3_eq_pure_hash_val claimBytes)
 
 /-- `Ep1Claim.ep1Statement claimBytes` equals `ep1StatementWith` at
-`fun bs => (Blake3.Pure.hash bs).val` (via `Ix.Cert.MultiStark.blake3_eq_pure`). -/
+`fun bs => (Cryptix.B2M16.root bs).toBytes` (definitionally `Address.b2m16Pure`). -/
 theorem ep1Statement_pure_eq (claimBytes : ByteArray) :
     ep1Statement claimBytes =
-      ep1StatementWith (fun bs => (Blake3.Pure.hash bs).val) ep1Allowed pinnedAggrCEntry
+      ep1StatementWith (fun bs => (_root_.Address.b2m16Pure bs).hash) ep1Allowed pinnedAggrCEntry
         claimBytes :=
-  ep1StatementWith_blake3_eq_pure ep1Allowed pinnedAggrCEntry claimBytes
+  rfl
 
 /-- `Ep1Claim.ep1Statement claimBytes` equals `ep1StatementWith` at
-`fun bs => (AddressV05.blake3Pure bs).hash`. -/
+`fun bs => (Address.b2m16Pure bs).hash`. -/
 theorem ep1Statement_addressPure_eq (claimBytes : ByteArray) :
     ep1Statement claimBytes =
-      ep1StatementWith (fun bs => (_root_.AddressV05.blake3Pure bs).hash)
+      ep1StatementWith (fun bs => (_root_.Address.b2m16Pure bs).hash)
         ep1Allowed pinnedAggrCEntry claimBytes :=
-  ep1Statement_pure_eq claimBytes
+  rfl
 
 /-- The grounded-compile twin `Ep1Claim.ep1Statement32` equals `ep1StatementWith` at
-`fun bs => (Blake3.Pure.hash bs).val`. -/
+`fun bs => (Address.b2m16Pure bs).hash`. -/
 theorem ep1Statement32_pure_eq (claimBytes : ByteArray) :
     ep1Statement32 claimBytes =
-      ep1StatementWith (fun bs => (Blake3.Pure.hash bs).val) ep1Allowed pinnedAggrCEntry
+      ep1StatementWith (fun bs => (_root_.Address.b2m16Pure bs).hash) ep1Allowed pinnedAggrCEntry
         claimBytes := by
   rw [ep1Statement32_eq, ep1Statement_pure_eq]
 
-/-- Under agreement between `h` and `Blake3.Pure.hash` on `ep1Allowed` and `outClaimBytes`,
+/-- Under agreement between `h` and `Address.b2m16Pure` on `ep1Allowed` and `outClaimBytes`,
 the pinned host statement serialized with `h` equals `Ep1Claim.ep1Statement outClaimBytes`. -/
 theorem statementBytesForRaw_pinned_eq_ep1Statement_of_hash_eq
     (h : ByteArray → ByteArray) (outClaimBytes : ByteArray)
-    (hAllowed : h ep1Allowed = (Blake3.Pure.hash ep1Allowed).val)
-    (hClaim : h outClaimBytes = (Blake3.Pure.hash outClaimBytes).val) :
+    (hAllowed : h ep1Allowed = (_root_.Address.b2m16Pure ep1Allowed).hash)
+    (hClaim : h outClaimBytes = (_root_.Address.b2m16Pure outClaimBytes).hash) :
     _root_.MultiStark.serializeClaims
         #[_root_.Aiur.buildClaim 0
             (digestGsWith h
                 (_root_.Aggr.allowedOfDigests
-                  (digestBytes pinnedIxvmCVkDigest) 0
-                  (digestBytes pinnedAggrCVkDigest) 0) ++
+                  (digest64Bytes pinnedIxvmCVkB2m16) 0
+                  (digest64Bytes pinnedAggrCVkB2m16) 0) ++
               digestGsWith h outClaimBytes)
             #[]] =
       ep1Statement outClaimBytes := by
   rw [statementBytesForRaw_pinned_eq_ep1StatementWith, ep1Statement_pure_eq]
   exact ep1StatementWith_congr hAllowed hClaim
 
-/-- `Ep1Claim.ep1OuterClaims claimBytes` expressed solely in terms of `Blake3.Pure.hash`. -/
+/-- `Ep1Claim.ep1OuterClaims claimBytes` expressed solely in terms of `Blake3.Pure.hash` (outer v6
+`CompressWrap`) over the `B2M16` inner statement (`Address.b2m16Pure`). -/
 theorem ep1OuterClaims_pure_eq (claimBytes : ByteArray) :
     ep1OuterClaims claimBytes =
       serializeSingleClaimWords ([1, ep1RecursionEntryIndex]
         ++ digestWords (digestBytes pinnedAggrCVkDigest)
         ++ digestWords (Blake3.Pure.hash
-            (ep1StatementWith (fun bs => (Blake3.Pure.hash bs).val)
+            (ep1StatementWith (fun bs => (_root_.Address.b2m16Pure bs).hash)
               ep1Allowed pinnedAggrCEntry claimBytes)).val) := by
   unfold ep1OuterClaims
   rw [blake3_eq_pure_hash_val, ep1Statement_pure_eq]
@@ -624,13 +625,13 @@ theorem ep1OuterClaims_eq_outerCompact (claimBytes : ByteArray) :
         (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true :=
   (outerClaimOkWideWithEntry_iff_eq_ep1OuterClaims claimBytes (ep1OuterClaims claimBytes)).mpr rfl
 
-/-- Pure-BLAKE3 form of `ep1OuterClaims_eq_outerCompact`. -/
+/-- Pure-`B2M16` / outer-BLAKE3 form of `ep1OuterClaims_eq_outerCompact`. -/
 theorem ep1OuterClaims_outerClaimOkWideWithEntry_pure (claimBytes : ByteArray) :
     outerClaimOkWideWithEntry ep1RecursionEntryIndex
         (ep1OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
         (Blake3.Pure.hash
-          (ep1StatementWith (fun bs => (Blake3.Pure.hash bs).val)
+          (ep1StatementWith (fun bs => (_root_.Address.b2m16Pure bs).hash)
             ep1Allowed pinnedAggrCEntry claimBytes)).val = true := by
   have h := ep1OuterClaims_eq_outerCompact claimBytes
   rwa [blake3_eq_pure_hash_val, ep1Statement_pure_eq] at h

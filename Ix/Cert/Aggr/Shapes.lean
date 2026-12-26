@@ -47,8 +47,8 @@ def ixAggrEntry : String := "MultiStark::ix_aggr"
 /-- All 11 shape dispatch handlers invoked by `MultiStark::ix_aggr` across shapes `0..18`. -/
 def ixAggrRequiredCalls : List String :=
   [ "StarkIO::read_byte_stream"
-  , "Blake3::hash"
-  , "Blake3::pack_digest"
+  , "B2M16::hash"
+  , "B2M16::pack_digest"
   , "Aggregation::aggr_wrap"
   , "Aggregation::aggr_pair"
   , "Aggregation::aggr_pair_structural"
@@ -183,7 +183,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "566b513f293987a2f3e6ba5855fa6c0ec0a3463bad018c9a02f5526d0cb2c203"
+  "dc9f2604a29916c405135d093d6bd609f78a976dfe22d1b5f90720e3fa6bf0ea"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
@@ -219,7 +219,7 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
     ["UInt64::eq", "Lists::length"] 4 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_verify_bridge_cert"
-    ["aggr_parse_check", "aggr_parse_check_env", "Bytes::address_eq", "aggr_opt_address_eq"] 14 &&
+    ["aggr_parse_check", "aggr_parse_check_env", "B2M16::address64_eq", "aggr_opt_address_eq"] 14 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_dynamic_link"
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3 &&
@@ -240,42 +240,64 @@ theorem aggregateSource_ast_pinned :
     AggregateProgramAstPinned MultiStark.aggregateSource = true := by
   decide
 
-/-- None of `MultiStark`, `Aggregation`, or `StarkVerifier` appear in the library prefix. -/
+/-- None of `MultiStark`, `Aggregation`, `SystemDeserialize`, or `StarkVerifier` appear in the
+aggregator library prefix (including `Blake2b512`). -/
 theorem libraries_disjoint_aggregate :
     let libPrefix : Modules.Program Fp :=
-      (Aiur.Library.Blake3.Goldilocks.program.append
+      ((Aiur.Library.Blake3.Goldilocks.program.append
         (Aiur.Library.Option.declarations.toField Fp)).append
-        Aiur.Library.Field.Goldilocks.program
+        Aiur.Library.Field.Goldilocks.program).append
+        (Aiur.Library.Blake2b512.declarations.toField Fp)
     libPrefix.findModule? "MultiStark" = none ∧
     libPrefix.findModule? "Aggregation" = none ∧
-    libPrefix.findModule? "StarkVerifier" = none := by
+    libPrefix.findModule? "StarkVerifier" = none ∧
+    libPrefix.findModule? "SystemDeserialize" = none := by
   have hb1 : Aiur.Library.Blake3.Goldilocks.program.findModule? "MultiStark" = none := rfl
   have hb2 : Aiur.Library.Blake3.Goldilocks.program.findModule? "Aggregation" = none := rfl
   have hb3 : Aiur.Library.Blake3.Goldilocks.program.findModule? "StarkVerifier" = none := rfl
+  have hb4 : Aiur.Library.Blake3.Goldilocks.program.findModule? "SystemDeserialize" = none := rfl
   have ho : Aiur.Library.Option.declarations.findModule? "MultiStark" = none ∧
       Aiur.Library.Option.declarations.findModule? "Aggregation" = none ∧
-      Aiur.Library.Option.declarations.findModule? "StarkVerifier" = none := by
+      Aiur.Library.Option.declarations.findModule? "StarkVerifier" = none ∧
+      Aiur.Library.Option.declarations.findModule? "SystemDeserialize" = none := by
     decide
   have hf : Aiur.Library.Field.Goldilocks.declarations.findModule? "MultiStark" = none ∧
       Aiur.Library.Field.Goldilocks.declarations.findModule? "Aggregation" = none ∧
-      Aiur.Library.Field.Goldilocks.declarations.findModule? "StarkVerifier" = none := by
+      Aiur.Library.Field.Goldilocks.declarations.findModule? "StarkVerifier" = none ∧
+      Aiur.Library.Field.Goldilocks.declarations.findModule? "SystemDeserialize" = none := by
     decide
-  refine ⟨?_, ?_, ?_⟩
+  have hb2m : Aiur.Library.Blake2b512.declarations.findModule? "MultiStark" = none ∧
+      Aiur.Library.Blake2b512.declarations.findModule? "Aggregation" = none ∧
+      Aiur.Library.Blake2b512.declarations.findModule? "StarkVerifier" = none ∧
+      Aiur.Library.Blake2b512.declarations.findModule? "SystemDeserialize" = none := by
+    decide
+  refine ⟨?_, ?_, ?_, ?_⟩
   · apply findModule?_append_none
-    · exact findModule?_append_none _ _ _ hb1 (findModule?_map_none _ _ _ ho.1)
-    · exact findModule?_map_none _ _ _ hf.1
+    · apply findModule?_append_none
+      · exact findModule?_append_none _ _ _ hb1 (findModule?_map_none _ _ _ ho.1)
+      · exact findModule?_map_none _ _ _ hf.1
+    · exact findModule?_map_none _ _ _ hb2m.1
   · apply findModule?_append_none
-    · exact findModule?_append_none _ _ _ hb2 (findModule?_map_none _ _ _ ho.2.1)
-    · exact findModule?_map_none _ _ _ hf.2.1
+    · apply findModule?_append_none
+      · exact findModule?_append_none _ _ _ hb2 (findModule?_map_none _ _ _ ho.2.1)
+      · exact findModule?_map_none _ _ _ hf.2.1
+    · exact findModule?_map_none _ _ _ hb2m.2.1
   · apply findModule?_append_none
-    · exact findModule?_append_none _ _ _ hb3 (findModule?_map_none _ _ _ ho.2.2)
-    · exact findModule?_map_none _ _ _ hf.2.2
+    · apply findModule?_append_none
+      · exact findModule?_append_none _ _ _ hb3 (findModule?_map_none _ _ _ ho.2.2.1)
+      · exact findModule?_map_none _ _ _ hf.2.2.1
+    · exact findModule?_map_none _ _ _ hb2m.2.2.1
+  · apply findModule?_append_none
+    · apply findModule?_append_none
+      · exact findModule?_append_none _ _ _ hb4 (findModule?_map_none _ _ _ ho.2.2.2)
+      · exact findModule?_map_none _ _ _ hf.2.2.2
+    · exact findModule?_map_none _ _ _ hb2m.2.2.2
 
 /-- Kernel-checked AST pin lifted to the deployed Goldilocks `MultiStark.aggregateProgram`. -/
 theorem aggregateProgram_ast_pinned :
     AggregateProgramAstPinned MultiStark.aggregateProgram = true := by
   have hdisj := libraries_disjoint_aggregate
-  unfold MultiStark.aggregateProgram MultiStark.withLibraries AggregateProgramAstPinned
+  unfold MultiStark.aggregateProgram MultiStark.withAggregateLibraries AggregateProgramAstPinned
   unfold fnHasCallsAndAsserts hasModuleFunction
   rw [findModuleFunction?_append_right _ _ "MultiStark" _ hdisj.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
@@ -288,10 +310,10 @@ theorem aggregateProgram_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "Aggregation" _ hdisj.2.1]
-  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
-  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ libraries_disjoint_multistark.2.1]
-  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
-  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ hdisj.2.2.2]
+  rw [findModuleFunction?_append_right _ _ "SystemDeserialize" _ hdisj.2.2.2]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
   have hsrc := aggregateSource_ast_pinned
   unfold AggregateProgramAstPinned fnHasCallsAndAsserts hasModuleFunction at hsrc
   have h1 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
@@ -315,7 +337,7 @@ theorem aggregateProgram_ast_pinned :
     "Aggregation" "aggr_assert_codec_arity" ["UInt64::eq", "Lists::length"] 4
   have h6 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_verify_bridge_cert"
-    ["aggr_parse_check", "aggr_parse_check_env", "Bytes::address_eq", "aggr_opt_address_eq"] 14
+    ["aggr_parse_check", "aggr_parse_check_env", "B2M16::address64_eq", "aggr_opt_address_eq"] 14
   have h7 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_dynamic_link"
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",

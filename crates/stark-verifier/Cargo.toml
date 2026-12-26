@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 aiur = { workspace = true, features = ["stark"] }
+ix-common = { workspace = true }
 ixon = { workspace = true }
 multi-stark = { workspace = true }
 stark-key = { workspace = true }

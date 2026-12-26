@@ -78,7 +78,7 @@ def main (args : List String) : IO UInt32 := do
       let path := dir / name
       unless ← path.pathExists do
         throw (IO.userError s!"{manifestPath}: missing {label} file {path}")
-      let got := toString (Address.blake3 (← IO.FS.readBinFile path))
+      let got := FormalKeys.keyDigest (← IO.FS.readBinFile path)
       unless got == wantHex do
         throw (IO.userError s!"{path}: BLAKE3 mismatch ({got} != {wantHex})")
     let metaFile ← IO.ofExcept ((j.getObjValAs? String "meta_file").mapError fun e =>
@@ -203,6 +203,7 @@ def main (args : List String) : IO UInt32 := do
   let mut pins : Array FormalKeys.Pin := #[]
   for (target, s) in targets.zip selected do
     let system ← s.system
+    let keyBytes ← system.key
     let entry ← entryIndex target system
     let pinProgram := match target with
       | .ixvm => FormalKeys.ixvmAProgram
@@ -210,40 +211,47 @@ def main (args : List String) : IO UInt32 := do
     pins := pins.push {
       program := pinProgram
       identity := hexOfBytes (← s.program.identity)
-      key := FormalKeys.keyDigest (← system.key)
+      key := FormalKeys.keyDigest keyBytes
       entry
+      keyB2m16 := some (FormalKeys.keyDigestB2m16 keyBytes)
     }
     if target == .ixvm then
       if let some cs := ixvmCSelected? then
         let cSystem ← cs.system
+        let cKeyBytes ← cSystem.key
         let cEntry ← entryIndex .ixvm cSystem
         let rawBytes ← IO.FS.readBinFile cs.path
         pins := pins.push {
           program := FormalKeys.compiledIxvmProgram
-          identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← cSystem.key)
+          identity := FormalKeys.keyDigest rawBytes
+          key := FormalKeys.keyDigest cKeyBytes
           entry := cEntry
+          keyB2m16 := some (FormalKeys.keyDigestB2m16 cKeyBytes)
         }
     if target == .aggregation then
       if let some ags := aggrASelected? then
         let aSystem ← ags.system
+        let aKeyBytes ← aSystem.key
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
           program := FormalKeys.ixvmAFixedAggrProgram
-          identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← aSystem.key)
+          identity := FormalKeys.keyDigest rawBytes
+          key := FormalKeys.keyDigest aKeyBytes
           entry := aEntry
+          keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
         }
       if let some ags := aggrCSelected? then
         let aSystem ← ags.system
+        let aKeyBytes ← aSystem.key
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
           program := FormalKeys.compiledAggrProgram
-          identity := toString (Address.blake3 rawBytes)
-          key := FormalKeys.keyDigest (← aSystem.key)
+          identity := FormalKeys.keyDigest rawBytes
+          key := FormalKeys.keyDigest aKeyBytes
           entry := aEntry
+          keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
         }
   let some verifier := (targets.zip selected).find? (·.1 == .verifier)
     | throw (IO.userError "no verifier program selected")

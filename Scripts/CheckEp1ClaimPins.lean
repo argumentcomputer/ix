@@ -93,9 +93,10 @@ def expectedHops : Nat := OuterCompiled.ep1Tiling2HopPins.length + 1
 
 /-! ## Formal Keys & Identity Blob Checks -/
 
-private def checkProgramPin (label program pinName entryName : String)
-    (pins : Array FormalKeys.Pin) (expectedDigest : Digest) (expectedEntry : Nat) :
-    Except String (_root_.AddressV05 × Nat) := do
+private def checkProgramPin (label program pinName b2mPinName entryName : String)
+    (pins : Array FormalKeys.Pin) (expectedDigest : Digest)
+    (expectedB2m16 : Cryptix.CertiBlake2b.Digest64) (expectedEntry : Nat) :
+    Except String (_root_.Address × Nat) := do
   let some pin := pins.find? (·.program == program)
     | throw s!"{label}: missing `{program}` pin"
   let expectedHex := expectedDigest.toHex
@@ -107,29 +108,35 @@ private def checkProgramPin (label program pinName entryName : String)
       {pinName} has {expectedHex}{repin}"
   unless Digest.ofHex? pin.key == some expectedDigest do
     throw s!"{label}: `{program}` vk digest {pin.key} does not decode to {pinName}"
+  let some b2mHex := pin.keyB2m16
+    | throw s!"{label}: `{program}` pin is missing a `vk-b2m16` digest"
+  let expectedB2mHex := expectedB2m16.toHex
+  unless b2mHex == expectedB2mHex do
+    throw s!"{label}: `{program}` vk-b2m16 digest mismatch: file has {b2mHex}, \
+      {b2mPinName} has {expectedB2mHex}"
   let some entry := pin.entry
     | throw s!"{label}: `{program}` pin is missing an entry index"
   unless entry == 0 && entry == expectedEntry do
     throw s!"{label}: `{program}` entry index mismatch: file has {entry}, \
       expected 0 ({entryName} = {expectedEntry})"
-  let some addr := _root_.AddressV05.fromString pin.key
-    | throw s!"{label}: `{program}` vk digest `{pin.key}` is not a valid AddressV05"
+  let some addr := _root_.Address.fromString b2mHex
+    | throw s!"{label}: `{program}` vk-b2m16 digest `{b2mHex}` is not a valid 64-byte Address"
   return (addr, entry)
 
-/-- Validate `ixvm-c`, `aggregation-c`, entry indices `0`, and the `Aggr.allowedOfDigests` blob
-in `text` against `Ep1Claim`. -/
+/-- Validate `ixvm-c`, `aggregation-c`, `vk-b2m16` pins, entry indices `0`, and the 144-byte
+`Aggr.allowedOfDigests` blob in `text` against `Ep1Claim`. -/
 def checkKeysText (label text : String) : Except String Unit := do
   let pins ← (FormalKeys.parse text).mapError fun e =>
     s!"{label}: failed to parse keys file: {e}"
   let (ixvmAddr, ixvmEntry) ← checkProgramPin label FormalKeys.compiledIxvmProgram
-    "pinnedIxvmCVkDigest" "pinnedIxvmCEntry" pins
-    Ep1Claim.pinnedIxvmCVkDigest Ep1Claim.pinnedIxvmCEntry
+    "pinnedIxvmCVkDigest" "pinnedIxvmCVkB2m16" "pinnedIxvmCEntry" pins
+    Ep1Claim.pinnedIxvmCVkDigest Ep1Claim.pinnedIxvmCVkB2m16 Ep1Claim.pinnedIxvmCEntry
   let (aggrAddr, aggrEntry) ← checkProgramPin label FormalKeys.compiledAggrProgram
-    "pinnedAggrCVkDigest" "pinnedAggrCEntry" pins
-    Ep1Claim.pinnedAggrCVkDigest Ep1Claim.pinnedAggrCEntry
+    "pinnedAggrCVkDigest" "pinnedAggrCVkB2m16" "pinnedAggrCEntry" pins
+    Ep1Claim.pinnedAggrCVkDigest Ep1Claim.pinnedAggrCVkB2m16 Ep1Claim.pinnedAggrCEntry
   let allowed := _root_.Aggr.allowedOfDigests ixvmAddr.hash ixvmEntry aggrAddr.hash aggrEntry
-  unless allowed.size == 80 do
-    throw s!"{label}: allowed blob has size {allowed.size}, expected 80"
+  unless allowed.size == 144 do
+    throw s!"{label}: allowed blob has size {allowed.size}, expected 144"
   unless allowed == Ep1Claim.ep1Allowed do
     throw s!"{label}: allowed blob mismatch against Ep1Claim.ep1Allowed: \
       file gives {bytesToHex allowed}, Ep1Claim.ep1Allowed is {bytesToHex Ep1Claim.ep1Allowed}"

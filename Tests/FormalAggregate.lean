@@ -457,7 +457,7 @@ def main (args : List String) : IO Unit := do
       let io := extendChild io 1 (← IO.FS.readBinFile (dir / "li" / s!"range-{hi}.bin")) ByteArray.empty
       let io := extendOutputClaim io statement
       tests := tests.push (test ctx s!"range leaf {hi}" statement io)
-      let bad := statement.set! 49 (statement.data[49]! ^^^ 1)
+      let bad := statement.set! 81 (statement.data[81]! ^^^ 1)
       tests := tests.push (test ctx s!"range leaf {hi} rejects false residual" bad (extendOutputClaim io bad) false)
     -- Stand-in self proofs have exactly the public statement a range node emits.
     let _ ← FormalAiur.boundedMap 2
@@ -471,7 +471,7 @@ def main (args : List String) : IO Unit := do
     let io ← addRange (extendIdentity default ctx.allowed 11) 0 "empty" empty
     let io ← addRange io 1 "full" full
     tests := tests.push (test ctx "range join" full (extendOutputClaim io full))
-    let bad := full.set! 49 (full.data[49]! ^^^ 1)
+    let bad := full.set! 81 (full.data[81]! ^^^ 1)
     tests := tests.push (test ctx "range join rejects wrong sum" bad (extendOutputClaim io bad) false)
     let io ← addRange (extendIdentity default ctx.allowed 12) 0 "full" full
     let io := extendVk (extendChild io 1 preamble ByteArray.empty) .ixvm ctx.ixvm.key

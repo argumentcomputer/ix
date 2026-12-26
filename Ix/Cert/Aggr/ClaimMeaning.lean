@@ -701,27 +701,27 @@ theorem aggrClaimMeaning_cyclic_pair_sound {Env : Type u} {α β γ δ ι : Type
   · intro _ ha; exact ha
   · intro _ ha; exact ha
 
-/-! ## 2. 80-Byte `allowed` Blob Injectivity & Single-Backend Non-Mixing -/
+/-! ## 2. 144-Byte `allowed` Blob Injectivity & Single-Backend Non-Mixing -/
 
-/-- Decoded parameters of the 80-byte allowed-identity blob read by `MultiStark::ix_aggr`:
-`ixvmVkDigest (32B) ‖ verifyIdx (8B LE) ‖ selfVkDigest (32B) ‖ aggrIdx (8B LE)`. -/
+/-- Decoded parameters of the 144-byte allowed-identity blob read by `MultiStark::ix_aggr`:
+`ixvmVkDigest (64B B2M16) ‖ verifyIdx (8B LE) ‖ selfVkDigest (64B B2M16) ‖ aggrIdx (8B LE)`. -/
 structure AllowedParams where
-  /-- 32-byte BLAKE3 digest of the allowed `kind = 0` IxVM verifying key. -/
-  ixvmVkDigest : AddressV05
+  /-- 64-byte `B2M16` digest of the allowed `kind = 0` IxVM verifying key. -/
+  ixvmVkDigest : Address
   /-- Entrypoint index of `verify_claim` in the allowed IxVM system (`u64` LE). -/
   verifyIdx : UInt64
-  /-- 32-byte BLAKE3 digest of the allowed `kind = 1` recursive aggregator verifying key. -/
-  selfVkDigest : AddressV05
+  /-- 64-byte `B2M16` digest of the allowed `kind = 1` recursive aggregator verifying key. -/
+  selfVkDigest : Address
   /-- Entrypoint index of `ix_aggr` in the recursive aggregator system (`u64` LE). -/
   aggrIdx : UInt64
   deriving BEq, DecidableEq, Repr
 
-/-- Well-formedness of `AllowedParams`: both embedded BLAKE3 VK digests are 32 bytes long. -/
+/-- Well-formedness of `AllowedParams`: both embedded `B2M16` VK digests are 64 bytes long. -/
 def AllowedParams.WellFormed (p : AllowedParams) : Prop :=
-  p.ixvmVkDigest.hash.size = 32 ∧ p.selfVkDigest.hash.size = 32
+  p.ixvmVkDigest.hash.size = 64 ∧ p.selfVkDigest.hash.size = 64
 
-/-- Canonical 80-byte allowed-identity blob encoding, reusing `_root_.Aggr.allowedOfDigests`
-verbatim: `ixvmVkDigest (32B) ‖ verifyIdx (8B LE) ‖ selfVkDigest (32B) ‖ aggrIdx (8B LE)`. -/
+/-- Canonical 144-byte allowed-identity blob encoding, reusing `_root_.Aggr.allowedOfDigests`
+verbatim: `ixvmVkDigest (64B) ‖ verifyIdx (8B LE) ‖ selfVkDigest (64B) ‖ aggrIdx (8B LE)`. -/
 def encodeAllowed (p : AllowedParams) : ByteArray :=
   _root_.Aggr.allowedOfDigests p.ixvmVkDigest.hash p.verifyIdx.toNat
     p.selfVkDigest.hash p.aggrIdx.toNat
@@ -739,15 +739,15 @@ def readU64LE (b : ByteArray) (off : Nat) : UInt64 :=
       2 ^ 48 * byte 6 +
       2 ^ 56 * byte 7)
 
-/-- Decode the 80-byte allowed-identity blob matching `MultiStark::ix_aggr`, returning `none`
-when `b.size ≠ 80`. -/
+/-- Decode the 144-byte allowed-identity blob matching `MultiStark::ix_aggr`, returning `none`
+when `b.size ≠ 144`. -/
 def decodeAllowed (b : ByteArray) : Option AllowedParams :=
-  if b.size == 80 then
+  if b.size == 144 then
     some
-      { ixvmVkDigest := ⟨b.extract 0 32⟩
-        verifyIdx := readU64LE b 32
-        selfVkDigest := ⟨b.extract 40 72⟩
-        aggrIdx := readU64LE b 72 }
+      { ixvmVkDigest := ⟨b.extract 0 64⟩
+        verifyIdx := readU64LE b 64
+        selfVkDigest := ⟨b.extract 72 136⟩
+        aggrIdx := readU64LE b 136 }
   else
     none
 
@@ -805,40 +805,40 @@ private theorem u64le_injective {m n : Nat} (hm : m < 2 ^ 64) (hn : n < 2 ^ 64)
   rw [← u64le_reconstruct m hm, ← u64le_reconstruct n hn, h0, h1, h2, h3, h4, h5, h6, h7]
 
 private theorem allowedOfDigests_size_eq {ixvm self : ByteArray}
-    (hix : ixvm.size = 32) (hself : self.size = 32) (vIdx aIdx : Nat) :
-    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).size = 80 := by
+    (hix : ixvm.size = 64) (hself : self.size = 64) (vIdx aIdx : Nat) :
+    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).size = 144 := by
   change (ixvm.data ++ _root_.MultiStark.u64le vIdx ++
-    self.data ++ _root_.MultiStark.u64le aIdx).size = 80
-  change ixvm.data.size = 32 at hix
-  change self.data.size = 32 at hself
+    self.data ++ _root_.MultiStark.u64le aIdx).size = 144
+  change ixvm.data.size = 64 at hix
+  change self.data.size = 64 at hself
   simp [Array.size_append, u64le_size, hix, hself]
 
-/-- Any well-formed `_root_.Aggr.allowedOfDigests` blob has exact length `80`. -/
+/-- Any well-formed `_root_.Aggr.allowedOfDigests` blob has exact length `144`. -/
 theorem allowedOfDigests_size {ixvm self : ByteArray}
-    (hix : ixvm.size = 32) (hself : self.size = 32) (vIdx aIdx : Nat) :
-    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).size = 80 :=
+    (hix : ixvm.size = 64) (hself : self.size = 64) (vIdx aIdx : Nat) :
+    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).size = 144 :=
   allowedOfDigests_size_eq hix hself vIdx aIdx
 
 private theorem allowedOfDigests_byte {ixvm self : ByteArray}
-    (hix : ixvm.size = 32) (hself : self.size = 32) (vIdx aIdx : Nat) :
-    (∀ i (hi : i < 32),
+    (hix : ixvm.size = 64) (hself : self.size = 64) (vIdx aIdx : Nat) :
+    (∀ i (hi : i < 64),
       (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[i]'(by
         rw [byteArray_data_size, allowedOfDigests_size_eq hix hself]; omega) =
         ixvm.data[i]'(by rw [byteArray_data_size, hix]; exact hi)) ∧
     (∀ i (hi : i < 8),
-      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[32 + i]'(by
+      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[64 + i]'(by
         rw [byteArray_data_size, allowedOfDigests_size_eq hix hself]; omega) =
         (_root_.MultiStark.u64le vIdx)[i]'(by rw [u64le_size]; exact hi)) ∧
-    (∀ i (hi : i < 32),
-      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[40 + i]'(by
+    (∀ i (hi : i < 64),
+      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[72 + i]'(by
         rw [byteArray_data_size, allowedOfDigests_size_eq hix hself]; omega) =
         self.data[i]'(by rw [byteArray_data_size, hself]; exact hi)) ∧
     (∀ i (hi : i < 8),
-      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[72 + i]'(by
+      (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).data[136 + i]'(by
         rw [byteArray_data_size, allowedOfDigests_size_eq hix hself]; omega) =
         (_root_.MultiStark.u64le aIdx)[i]'(by rw [u64le_size]; exact hi)) := by
-  change ixvm.data.size = 32 at hix
-  change self.data.size = 32 at hself
+  change ixvm.data.size = 64 at hix
+  change self.data.size = 64 at hself
   have hv : (_root_.MultiStark.u64le vIdx).size = 8 := u64le_size vIdx
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro i hi
@@ -866,49 +866,49 @@ private theorem allowedOfDigests_byte {ixvm self : ByteArray}
     rw [Array.getElem_append_right (by simp [hix, hv, hself])]
     simp [hix, hv, hself]
 
-/-- Extracting bytes `0..32` of `_root_.Aggr.allowedOfDigests` recovers `ixvm`. -/
+/-- Extracting bytes `0..64` of `_root_.Aggr.allowedOfDigests` recovers `ixvm`. -/
 theorem allowedOfDigests_extract_ixvm {ixvm self : ByteArray}
-    (hix : ixvm.size = 32) (hself : self.size = 32) (vIdx aIdx : Nat) :
-    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 32 = ixvm := by
+    (hix : ixvm.size = 64) (hself : self.size = 64) (vIdx aIdx : Nat) :
+    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 64 = ixvm := by
   have hb := allowedOfDigests_byte hix hself vIdx aIdx
   have hs := allowedOfDigests_size_eq hix hself vIdx aIdx
   apply ByteArray.ext
   apply Array.ext
-  · change ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 32).size = ixvm.size
+  · change ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 64).size = ixvm.size
     rw [ByteArray.size_extract, hs, hix]
     rfl
   · intro i hi1 hi2
-    have hi32 : i < 32 := by change i < ixvm.size at hi2; omega
-    have hget : ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 32)[i]'hi1 =
+    have hi64 : i < 64 := by change i < ixvm.size at hi2; omega
+    have hget : ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 0 64)[i]'hi1 =
         (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx)[0 + i]'(by omega) :=
       ByteArray.getElem_extract ..
     simp only [Nat.zero_add] at hget
-    exact hget.trans (hb.1 i hi32)
+    exact hget.trans (hb.1 i hi64)
 
-/-- Extracting bytes `40..72` of `_root_.Aggr.allowedOfDigests` recovers `self`. -/
+/-- Extracting bytes `72..136` of `_root_.Aggr.allowedOfDigests` recovers `self`. -/
 theorem allowedOfDigests_extract_self {ixvm self : ByteArray}
-    (hix : ixvm.size = 32) (hself : self.size = 32) (vIdx aIdx : Nat) :
-    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 40 72 = self := by
+    (hix : ixvm.size = 64) (hself : self.size = 64) (vIdx aIdx : Nat) :
+    (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 72 136 = self := by
   have hb := allowedOfDigests_byte hix hself vIdx aIdx
   have hs := allowedOfDigests_size_eq hix hself vIdx aIdx
   apply ByteArray.ext
   apply Array.ext
-  · change ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 40 72).size = self.size
+  · change ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 72 136).size = self.size
     rw [ByteArray.size_extract, hs, hself]
     rfl
   · intro i hi1 hi2
-    have hi32 : i < 32 := by change i < self.size at hi2; omega
-    have hget : ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 40 72)[i]'hi1 =
-        (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx)[40 + i]'(by omega) :=
+    have hi64 : i < 64 := by change i < self.size at hi2; omega
+    have hget : ((_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx).extract 72 136)[i]'hi1 =
+        (_root_.Aggr.allowedOfDigests ixvm vIdx self aIdx)[72 + i]'(by omega) :=
       ByteArray.getElem_extract ..
-    exact hget.trans (hb.2.2.1 i hi32)
+    exact hget.trans (hb.2.2.1 i hi64)
 
 /-- `_root_.Aggr.allowedOfDigests` is injective on all four fields when both digests have length
-`32` and both entrypoint indices fit in `u64` (`< 2 ^ 64`). -/
+`64` and both entrypoint indices fit in `u64` (`< 2 ^ 64`). -/
 theorem allowedOfDigests_injective {ix1 self1 ix2 self2 : ByteArray}
     {v1 a1 v2 a2 : Nat}
-    (hix1 : ix1.size = 32) (hself1 : self1.size = 32)
-    (hix2 : ix2.size = 32) (hself2 : self2.size = 32)
+    (hix1 : ix1.size = 64) (hself1 : self1.size = 64)
+    (hix2 : ix2.size = 64) (hself2 : self2.size = 64)
     (hv1 : v1 < 2 ^ 64) (ha1 : a1 < 2 ^ 64)
     (hv2 : v2 < 2 ^ 64) (ha2 : a2 < 2 ^ 64)
     (h : _root_.Aggr.allowedOfDigests ix1 v1 self1 a1 =
@@ -919,10 +919,10 @@ theorem allowedOfDigests_injective {ix1 self1 ix2 self2 : ByteArray}
   have hs1 := allowedOfDigests_size_eq hix1 hself1 v1 a1
   have hs2 := allowedOfDigests_size_eq hix2 hself2 v2 a2
   have hixEq : ix1 = ix2 := by
-    have he := congrArg (fun b => b.extract 0 32) h
+    have he := congrArg (fun b => b.extract 0 64) h
     rwa [allowedOfDigests_extract_ixvm hix1 hself1, allowedOfDigests_extract_ixvm hix2 hself2] at he
   have hselfEq : self1 = self2 := by
-    have he := congrArg (fun b => b.extract 40 72) h
+    have he := congrArg (fun b => b.extract 72 136) h
     rwa [allowedOfDigests_extract_self hix1 hself1, allowedOfDigests_extract_self hix2 hself2] at he
   have hvEq : v1 = v2 := by
     apply u64le_injective hv1 hv2
@@ -930,9 +930,9 @@ theorem allowedOfDigests_injective {ix1 self1 ix2 self2 : ByteArray}
     · rw [u64le_size, u64le_size]
     · intro i hi1 _
       have hi8 : i < 8 := by rw [u64le_size] at hi1; exact hi1
-      have hdata : (_root_.Aggr.allowedOfDigests ix1 v1 self1 a1).data[32 + i]'(by
+      have hdata : (_root_.Aggr.allowedOfDigests ix1 v1 self1 a1).data[64 + i]'(by
           rw [byteArray_data_size, hs1]; omega) =
-        (_root_.Aggr.allowedOfDigests ix2 v2 self2 a2).data[32 + i]'(by
+        (_root_.Aggr.allowedOfDigests ix2 v2 self2 a2).data[64 + i]'(by
           rw [byteArray_data_size, hs2]; omega) := by
         simp [h]
       rw [← hb1.2.1 i hi8, ← hb2.2.1 i hi8]
@@ -943,28 +943,28 @@ theorem allowedOfDigests_injective {ix1 self1 ix2 self2 : ByteArray}
     · rw [u64le_size, u64le_size]
     · intro i hi1 _
       have hi8 : i < 8 := by rw [u64le_size] at hi1; exact hi1
-      have hdata : (_root_.Aggr.allowedOfDigests ix1 v1 self1 a1).data[72 + i]'(by
+      have hdata : (_root_.Aggr.allowedOfDigests ix1 v1 self1 a1).data[136 + i]'(by
           rw [byteArray_data_size, hs1]; omega) =
-        (_root_.Aggr.allowedOfDigests ix2 v2 self2 a2).data[72 + i]'(by
+        (_root_.Aggr.allowedOfDigests ix2 v2 self2 a2).data[136 + i]'(by
           rw [byteArray_data_size, hs2]; omega) := by
         simp [h]
       rw [← hb1.2.2.2 i hi8, ← hb2.2.2.2 i hi8]
       exact hdata
   exact ⟨hixEq, hvEq, hselfEq, haEq⟩
 
-/-- Every well-formed `encodeAllowed p` has exact length `80`. -/
+/-- Every well-formed `encodeAllowed p` has exact length `144`. -/
 theorem encodeAllowed_size {p : AllowedParams} (hp : p.WellFormed) :
-    (encodeAllowed p).size = 80 :=
+    (encodeAllowed p).size = 144 :=
   allowedOfDigests_size hp.1 hp.2 _ _
 
-/-- Extracting bytes `0..32` of `encodeAllowed p` recovers `p.ixvmVkDigest.hash`. -/
+/-- Extracting bytes `0..64` of `encodeAllowed p` recovers `p.ixvmVkDigest.hash`. -/
 theorem encodeAllowed_extract_ixvmVkDigest {p : AllowedParams} (hp : p.WellFormed) :
-    (encodeAllowed p).extract 0 32 = p.ixvmVkDigest.hash :=
+    (encodeAllowed p).extract 0 64 = p.ixvmVkDigest.hash :=
   allowedOfDigests_extract_ixvm hp.1 hp.2 _ _
 
-/-- Extracting bytes `40..72` of `encodeAllowed p` recovers `p.selfVkDigest.hash`. -/
+/-- Extracting bytes `72..136` of `encodeAllowed p` recovers `p.selfVkDigest.hash`. -/
 theorem encodeAllowed_extract_selfVkDigest {p : AllowedParams} (hp : p.WellFormed) :
-    (encodeAllowed p).extract 40 72 = p.selfVkDigest.hash :=
+    (encodeAllowed p).extract 72 136 = p.selfVkDigest.hash :=
   allowedOfDigests_extract_self hp.1 hp.2 _ _
 
 /-- `encodeAllowed` is injective on all well-formed `AllowedParams`. -/
@@ -1007,19 +1007,19 @@ theorem decodeAllowed_encodeAllowed {p : AllowedParams} (hp : p.WellFormed) :
   have hb := allowedOfDigests_byte hp.1 hp.2 p.verifyIdx.toNat p.aggrIdx.toNat
   unfold decodeAllowed
   simp only [hs, beq_self_eq_true, ↓reduceIte, Option.some.injEq]
-  have hix : (⟨(encodeAllowed p).extract 0 32⟩ : AddressV05) = p.ixvmVkDigest := by
+  have hix : (⟨(encodeAllowed p).extract 0 64⟩ : Address) = p.ixvmVkDigest := by
     rw [encodeAllowed_extract_ixvmVkDigest hp]
-  have hself : (⟨(encodeAllowed p).extract 40 72⟩ : AddressV05) = p.selfVkDigest := by
+  have hself : (⟨(encodeAllowed p).extract 72 136⟩ : Address) = p.selfVkDigest := by
     rw [encodeAllowed_extract_selfVkDigest hp]
-  have hv : readU64LE (encodeAllowed p) 32 = p.verifyIdx := by
+  have hv : readU64LE (encodeAllowed p) 64 = p.verifyIdx := by
     apply readU64LE_eq_of_bytes
     intro i hi
-    rw [array_getD_eq_getElem _ _ _ (by change 32 + i < (encodeAllowed p).size; omega)]
+    rw [array_getD_eq_getElem _ _ _ (by change 64 + i < (encodeAllowed p).size; omega)]
     exact hb.2.1 i hi
-  have ha : readU64LE (encodeAllowed p) 72 = p.aggrIdx := by
+  have ha : readU64LE (encodeAllowed p) 136 = p.aggrIdx := by
     apply readU64LE_eq_of_bytes
     intro i hi
-    rw [array_getD_eq_getElem _ _ _ (by change 72 + i < (encodeAllowed p).size; omega)]
+    rw [array_getD_eq_getElem _ _ _ (by change 136 + i < (encodeAllowed p).size; omega)]
     exact hb.2.2.2 i hi
   cases p
   dsimp only at hix hself hv ha
@@ -1052,7 +1052,7 @@ private theorem u64le_readU64LE_byte (b : ByteArray) (off : Nat) (hoff : off + 8
   have hcases : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by omega
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> omega
 
-/-- Right inverse: every accepted 80-byte blob decoded by `decodeAllowed` is well-formed and
+/-- Right inverse: every accepted 144-byte blob decoded by `decodeAllowed` is well-formed and
 round-trips byte-for-byte through `encodeAllowed`. -/
 theorem encodeAllowed_decodeAllowed {b : ByteArray} {p : AllowedParams}
     (h : decodeAllowed b = some p) :
@@ -1060,68 +1060,66 @@ theorem encodeAllowed_decodeAllowed {b : ByteArray} {p : AllowedParams}
   unfold decodeAllowed at h
   split at h
   · next hsz =>
-    have h80 : b.size = 80 := beq_iff_eq.mp hsz
+    have h144 : b.size = 144 := beq_iff_eq.mp hsz
     simp only [Option.some.injEq] at h
     subst h
-    have hix : (b.extract 0 32).size = 32 := by rw [ByteArray.size_extract, h80]; rfl
-    have hself : (b.extract 40 72).size = 32 := by rw [ByteArray.size_extract, h80]; rfl
+    have hix : (b.extract 0 64).size = 64 := by rw [ByteArray.size_extract, h144]; rfl
+    have hself : (b.extract 72 136).size = 64 := by rw [ByteArray.size_extract, h144]; rfl
     have hwf : AllowedParams.WellFormed
-        ⟨⟨b.extract 0 32⟩, readU64LE b 32, ⟨b.extract 40 72⟩, readU64LE b 72⟩ := ⟨hix, hself⟩
+        ⟨⟨b.extract 0 64⟩, readU64LE b 64, ⟨b.extract 72 136⟩, readU64LE b 136⟩ := ⟨hix, hself⟩
     refine ⟨?_, hwf⟩
-    have hb := allowedOfDigests_byte hix hself (readU64LE b 32).toNat (readU64LE b 72).toNat
+    have hb := allowedOfDigests_byte hix hself (readU64LE b 64).toNat (readU64LE b 136).toNat
     apply byteArray_ext_data
     apply Array.ext
     · change (encodeAllowed _).size = b.size
-      rw [encodeAllowed_size hwf, h80]
+      rw [encodeAllowed_size hwf, h144]
     · intro k hk1 _
-      have hk80 : k < 80 := by
+      have hk144 : k < 144 := by
         have hs := encodeAllowed_size hwf
         change k < (encodeAllowed _).size at hk1
         omega
-      by_cases h1 : k < 32
+      by_cases h1 : k < 64
       · have heq := hb.1 k h1
-        change (encodeAllowed _).data[k]'hk1 = (b.extract 0 32).data[k]'_ at heq
+        change (encodeAllowed _).data[k]'hk1 = (b.extract 0 64).data[k]'_ at heq
         rw [heq]
-        have hg : (b.extract 0 32)[k]'(by omega) = b[0 + k]'(by omega) :=
+        have hg : (b.extract 0 64)[k]'(by omega) = b[0 + k]'(by omega) :=
           ByteArray.getElem_extract ..
         simp [Nat.zero_add] at hg
         exact hg
-      · by_cases h2 : k < 40
-        · have hk' : k = 32 + (k - 32) := by omega
-          have heq := hb.2.1 (k - 32) (by omega)
-          have hru := u64le_readU64LE_byte b 32 (by omega) (k - 32) (by omega)
+      · by_cases h2 : k < 72
+        · have hk' : k = 64 + (k - 64) := by omega
+          have heq := hb.2.1 (k - 64) (by omega)
+          have hru := u64le_readU64LE_byte b 64 (by omega) (k - 64) (by omega)
           have hcomb := heq.trans hru
           simpa [encodeAllowed, hk'.symm] using hcomb
-        · by_cases h3 : k < 72
-          · have hk' : k = 40 + (k - 40) := by omega
-            have heq := hb.2.2.1 (k - 40) (by omega)
-            have hg : (b.extract 40 72)[k - 40]'(by omega) = b[40 + (k - 40)]'(by omega) :=
+        · by_cases h3 : k < 136
+          · have hk' : k = 72 + (k - 72) := by omega
+            have heq := hb.2.2.1 (k - 72) (by omega)
+            have hg : (b.extract 72 136)[k - 72]'(by omega) = b[72 + (k - 72)]'(by omega) :=
               ByteArray.getElem_extract ..
-            have hcomb : (encodeAllowed _).data[40 + (k - 40)]'(by
+            have hcomb : (encodeAllowed _).data[72 + (k - 72)]'(by
                 rw [byteArray_data_size, encodeAllowed_size hwf]; omega) =
-                b.data[40 + (k - 40)]'(by rw [byteArray_data_size, h80]; omega) :=
+                b.data[72 + (k - 72)]'(by rw [byteArray_data_size, h144]; omega) :=
               heq.trans hg
             simpa only [← hk'] using hcomb
-          · have hk' : k = 72 + (k - 72) := by omega
-            have heq := hb.2.2.2 (k - 72) (by omega)
-            have hru := u64le_readU64LE_byte b 72 (by omega) (k - 72) (by omega)
+          · have hk' : k = 136 + (k - 136) := by omega
+            have heq := hb.2.2.2 (k - 136) (by omega)
+            have hru := u64le_readU64LE_byte b 136 (by omega) (k - 136) (by omega)
             have hcomb := heq.trans hru
             simpa [encodeAllowed, hk'.symm] using hcomb
   · cases h
 
-/-- A concrete two-distinct-preimage collision on `Blake3.Pure.hash`. -/
-def IsBlake3Collision (b₁ b₂ : ByteArray) : Prop :=
-  b₁ ≠ b₂ ∧ Blake3.Pure.hash b₁ = Blake3.Pure.hash b₂
+/-- A concrete two-distinct-preimage collision on `Address.b2m16Pure` (64-byte `B2M16`). -/
+def IsB2m16Collision (b₁ b₂ : ByteArray) : Prop :=
+  b₁ ≠ b₂ ∧ Address.b2m16Pure b₁ = Address.b2m16Pure b₂
 
-/-- `IsBlake3Collision` is equivalent to distinct preimages with equal `AddressV05.blake3Pure`. -/
+/-- Compatibility alias (`IsBlake3Collision` now names a 64-byte `B2M16` collision). -/
+abbrev IsBlake3Collision := IsB2m16Collision
+
+/-- `IsB2m16Collision` is equivalent to distinct preimages with equal `Address.b2m16Pure`. -/
 theorem isBlake3Collision_iff_address {b₁ b₂ : ByteArray} :
-    IsBlake3Collision b₁ b₂ ↔ b₁ ≠ b₂ ∧ AddressV05.blake3Pure b₁ = AddressV05.blake3Pure b₂ := by
-  constructor
-  · rintro ⟨hne, heq⟩
-    exact ⟨hne, by simp [AddressV05.blake3Pure, heq]⟩
-  · rintro ⟨hne, heq⟩
-    refine ⟨hne, Subtype.ext ?_⟩
-    exact congrArg AddressV05.hash heq
+    IsBlake3Collision b₁ b₂ ↔ b₁ ≠ b₂ ∧ Address.b2m16Pure b₁ = Address.b2m16Pure b₂ :=
+  Iff.rfl
 
 /-- Finite aggregation derivation tree recording each `kind = 0` leaf's pinned IxVM verifying-key
 digest and each `kind = 1` `ix_aggr` node's public `allowedDigest`, witness `allowedBlob`, and
@@ -1130,20 +1128,20 @@ verified children (matching `MultiStark::ix_aggr`, `Aggregation::aggr_load_sys`,
 inductive AllowedAggrTree where
   /-- A `kind = 0` IxVM leaf (including Shape 10 `aggr_range_leaf` / Shape 12 `aggr_range_root`
   leaf-system loads) verified under `leafVkDigest`. -/
-  | leaf (leafVkDigest : AddressV05)
+  | leaf (leafVkDigest : Address)
   /-- A `kind = 1` recursive `ix_aggr` node parameterized by public `allowedDigest`, reading
   witness `allowedBlob` and verifying `children`. -/
-  | node (allowedDigest : AddressV05) (allowedBlob : ByteArray) (children : List AllowedAggrTree)
+  | node (allowedDigest : Address) (allowedBlob : ByteArray) (children : List AllowedAggrTree)
   deriving Repr
 
 mutual
   /-- Collect every `kind = 0` leaf verifying-key digest occurring in `t` (left-to-right). -/
-  def AllowedAggrTree.leafVkDigests : AllowedAggrTree → List AddressV05
+  def AllowedAggrTree.leafVkDigests : AllowedAggrTree → List Address
     | .leaf vk => [vk]
     | .node _ _ children => AllowedAggrTree.leafVkDigestsList children
 
   /-- Helper collecting `leafVkDigests` across a list of child trees. -/
-  def AllowedAggrTree.leafVkDigestsList : List AllowedAggrTree → List AddressV05
+  def AllowedAggrTree.leafVkDigestsList : List AllowedAggrTree → List Address
     | [] => []
     | c :: cs => c.leafVkDigests ++ AllowedAggrTree.leafVkDigestsList cs
 
@@ -1158,7 +1156,7 @@ mutual
     | c :: cs => c.allowedBlobs ++ AllowedAggrTree.allowedBlobsList cs
 
   /-- Node-level `allowedDigest` and `leafVkDigest` validity enforced by `MultiStark::ix_aggr`:
-  every `kind = 1` node holds a valid 80-byte `allowedBlob` hashing to `allowedDigest`, every
+  every `kind = 1` node holds a valid 144-byte `allowedBlob` hashing to `allowedDigest`, every
   `kind = 0` child is pinned to the decoded `ixvmVkDigest`, and every `kind = 1` child shares
   `allowedDigest` and is recursively valid. -/
   def AllowedAggrTree.Valid : AllowedAggrTree → Prop
@@ -1166,11 +1164,11 @@ mutual
     | .node allowedDigest allowedBlob children =>
         ∃ params : AllowedParams,
           decodeAllowed allowedBlob = some params ∧
-          AddressV05.blake3Pure allowedBlob = allowedDigest ∧
+          Address.b2m16Pure allowedBlob = allowedDigest ∧
           AllowedAggrTree.ValidChildren allowedDigest params.ixvmVkDigest children
 
   /-- Validity of a child list under parent digest `allowedDigest` and pinned `ixvmVkDigest`. -/
-  def AllowedAggrTree.ValidChildren (allowedDigest ixvmVkDigest : AddressV05) :
+  def AllowedAggrTree.ValidChildren (allowedDigest ixvmVkDigest : Address) :
       List AllowedAggrTree → Prop
     | [] => True
     | .leaf vk :: rest =>
@@ -1182,13 +1180,13 @@ mutual
 
   /-- Explicit, total, computable extractor returning the first `kind = 1` node witness blob
   `allowedBlob` in `t` that differs from `expectedBlob` while sharing the exact same
-  `Blake3.Pure.hash` digest, or `none` if no such node exists. -/
+  `Address.b2m16Pure` digest, or `none` if no such node exists. -/
   def findAllowedCollision (expectedBlob : ByteArray) :
       AllowedAggrTree → Option (ByteArray × ByteArray)
     | .leaf _ => none
     | .node _ allowedBlob children =>
         if allowedBlob ≠ expectedBlob ∧
-            (Blake3.Pure.hash allowedBlob).val = (Blake3.Pure.hash expectedBlob).val then
+            Address.b2m16Pure allowedBlob = Address.b2m16Pure expectedBlob then
           some (expectedBlob, allowedBlob)
         else
           findAllowedCollisionList expectedBlob children
@@ -1204,7 +1202,7 @@ mutual
 end
 
 /-- `AllowedAggrTree.ValidChildren` written as a universal quantification over list members. -/
-theorem validChildren_iff_forall (allowedDigest ixvmVkDigest : AddressV05)
+theorem validChildren_iff_forall (allowedDigest ixvmVkDigest : Address)
     (children : List AllowedAggrTree) :
     AllowedAggrTree.ValidChildren allowedDigest ixvmVkDigest children ↔
       ∀ c ∈ children,
@@ -1222,7 +1220,7 @@ theorem validChildren_iff_forall (allowedDigest ixvmVkDigest : AddressV05)
 
 mutual
   /-- **Extractor Soundness (unconditional):** whenever `findAllowedCollision expectedBlob t`
-  returns `some (b₁, b₂)`, `(b₁, b₂)` is a concrete `Blake3.Pure.hash` collision with
+  returns `some (b₁, b₂)`, `(b₁, b₂)` is a concrete `B2M16` collision with
   `b₁ = expectedBlob` and `b₂ ∈ t.allowedBlobs`. -/
   theorem findAllowedCollision_sound {expectedBlob b₁ b₂ : ByteArray} :
       ∀ (t : AllowedAggrTree),
@@ -1235,7 +1233,7 @@ mutual
       · next hcol =>
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         rcases h with ⟨rfl, rfl⟩
-        exact ⟨⟨hcol.1.symm, Subtype.ext hcol.2.symm⟩, rfl,
+        exact ⟨⟨hcol.1.symm, hcol.2.symm⟩, rfl,
           by simp [AllowedAggrTree.allowedBlobs]⟩
       · have ih := findAllowedCollisionList_sound children h
         exact ⟨ih.1, ih.2.1, List.mem_cons_of_mem blob ih.2.2⟩
@@ -1263,8 +1261,8 @@ end
 mutual
   private theorem findAllowedCollision_none_uniform_node
       {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed) :
-      ∀ (d : AddressV05) (blob : ByteArray) (children : List AllowedAggrTree),
-        d = AddressV05.blake3Pure (encodeAllowed rootAllowed) →
+      ∀ (d : Address) (blob : ByteArray) (children : List AllowedAggrTree),
+        d = Address.b2m16Pure (encodeAllowed rootAllowed) →
         (AllowedAggrTree.node d blob children).Valid →
         findAllowedCollision (encodeAllowed rootAllowed) (.node d blob children) = none →
         (∀ b ∈ (AllowedAggrTree.node d blob children).allowedBlobs,
@@ -1275,14 +1273,11 @@ mutual
       subst hd
       obtain ⟨params, hDec, hHash, hKids⟩ := hValid
       unfold findAllowedCollision at hNone
-      have hHashEq : (Blake3.Pure.hash blob).val =
-          (Blake3.Pure.hash (encodeAllowed rootAllowed)).val :=
-        congrArg AddressV05.hash hHash
       split at hNone
       · cases hNone
       · next hnot =>
         have hBlobEq : blob = encodeAllowed rootAllowed :=
-          Classical.byContradiction fun hne => hnot ⟨hne, hHashEq⟩
+          Classical.byContradiction fun hne => hnot ⟨hne, hHash⟩
         have hParamsEq : params = rootAllowed := by
           rw [hBlobEq, decodeAllowed_encodeAllowed hRootWf] at hDec
           exact (Option.some.inj hDec).symm
@@ -1299,7 +1294,7 @@ mutual
       {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed) :
       ∀ (cs : List AllowedAggrTree),
         AllowedAggrTree.ValidChildren
-          (AddressV05.blake3Pure (encodeAllowed rootAllowed)) rootAllowed.ixvmVkDigest cs →
+          (Address.b2m16Pure (encodeAllowed rootAllowed)) rootAllowed.ixvmVkDigest cs →
         findAllowedCollisionList (encodeAllowed rootAllowed) cs = none →
         (∀ b ∈ AllowedAggrTree.allowedBlobsList cs, b = encodeAllowed rootAllowed) ∧
         (∀ vk ∈ AllowedAggrTree.leafVkDigestsList cs, vk = rootAllowed.ixvmVkDigest)
@@ -1353,17 +1348,17 @@ def AllowedNonMixingOutcome (rootAllowed : AllowedParams) (t : AllowedAggrTree) 
       b₂ ∈ t.allowedBlobs
 
 /-- **Single-Backend Non-Mixing Theorem (`aggr_no_mixed_backends_of_allowed`):**
-In any valid aggregation derivation tree rooted at `rootDigest = blake3(encodeAllowed rootAllowed)`,
+In any valid aggregation derivation tree rooted at `rootDigest = b2m16(encodeAllowed rootAllowed)`,
 either `findAllowedCollision (encodeAllowed rootAllowed) t = none` — in which case every
-`kind = 1` node carries the exact 80-byte blob `encodeAllowed rootAllowed` and every `kind = 0`
+`kind = 1` node carries the exact 144-byte blob `encodeAllowed rootAllowed` and every `kind = 0`
 leaf is pinned to `rootAllowed.ixvmVkDigest` (so no tree mixes distinct leaf-backend verifying
 keys such as IxVM-A and IxVM-C) — or `findAllowedCollision` outputs a concrete two-distinct-preimage
-`Blake3.Pure.hash` collision `(b₁, b₂)` with `b₁ = encodeAllowed rootAllowed` and `b₂` appearing
+`B2M16` collision `(b₁, b₂)` with `b₁ = encodeAllowed rootAllowed` and `b₂` appearing
 in `t.allowedBlobs`. -/
 theorem aggr_no_mixed_backends_of_allowed
     {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed)
-    {rootDigest : AddressV05} {rootBlob : ByteArray} {children : List AllowedAggrTree}
-    (hRootDigest : rootDigest = AddressV05.blake3Pure (encodeAllowed rootAllowed))
+    {rootDigest : Address} {rootBlob : ByteArray} {children : List AllowedAggrTree}
+    (hRootDigest : rootDigest = Address.b2m16Pure (encodeAllowed rootAllowed))
     (hValid : (AllowedAggrTree.node rootDigest rootBlob children).Valid) :
     AllowedNonMixingOutcome rootAllowed (.node rootDigest rootBlob children) := by
   unfold AllowedNonMixingOutcome
@@ -1377,13 +1372,13 @@ theorem aggr_no_mixed_backends_of_allowed
 
 /-- If a valid aggregation tree rooted at `encodeAllowed rootAllowed` contains two leaves with
 distinct verifying-key digests `vk₁ ≠ vk₂` (e.g., an IxVM-A leaf and an IxVM-C leaf), then
-`findAllowedCollision` explicitly returns a concrete `Blake3.Pure.hash` collision pair. -/
+`findAllowedCollision` explicitly returns a concrete `B2M16` collision pair. -/
 theorem aggr_no_mixed_backends_of_distinct_leaves
     {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed)
-    {rootDigest : AddressV05} {rootBlob : ByteArray} {children : List AllowedAggrTree}
-    (hRootDigest : rootDigest = AddressV05.blake3Pure (encodeAllowed rootAllowed))
+    {rootDigest : Address} {rootBlob : ByteArray} {children : List AllowedAggrTree}
+    (hRootDigest : rootDigest = Address.b2m16Pure (encodeAllowed rootAllowed))
     (hValid : (AllowedAggrTree.node rootDigest rootBlob children).Valid)
-    {vk₁ vk₂ : AddressV05}
+    {vk₁ vk₂ : Address}
     (hMem₁ : vk₁ ∈ (AllowedAggrTree.node rootDigest rootBlob children).leafVkDigests)
     (hMem₂ : vk₂ ∈ (AllowedAggrTree.node rootDigest rootBlob children).leafVkDigests)
     (hNe : vk₁ ≠ vk₂) :
@@ -1536,16 +1531,16 @@ theorem finsetClaimSemantics_crossBinding_no_shared_binding :
 /-- Concrete non-vacuity witness for `aggr_no_mixed_backends_of_allowed` on a 2-level tree. -/
 theorem allowedNonMixing_nonVacuity_witness :
     let p : AllowedParams :=
-      { ixvmVkDigest := ⟨⟨Array.replicate 32 1⟩⟩
+      { ixvmVkDigest := ⟨⟨Array.replicate 64 1⟩⟩
         verifyIdx := 7
-        selfVkDigest := ⟨⟨Array.replicate 32 2⟩⟩
+        selfVkDigest := ⟨⟨Array.replicate 64 2⟩⟩
         aggrIdx := 13 }
     let blob := encodeAllowed p
-    let dig := AddressV05.blake3Pure blob
+    let dig := Address.b2m16Pure blob
     let t := AllowedAggrTree.node dig blob
       [.leaf p.ixvmVkDigest, AllowedAggrTree.node dig blob [.leaf p.ixvmVkDigest]]
     p.WellFormed ∧
-    blob.size = 80 ∧
+    blob.size = 144 ∧
     t.Valid ∧
     findAllowedCollision blob t = none ∧
     AllowedNonMixingOutcome p t := by

@@ -7,6 +7,8 @@ package multiStark where
 
 require aiur from "../Aiur"
 
+require cryptix from "../../Cryptix"
+
 /- Program digests (`programDigest`) hash with the same pinned BLAKE3 as the root package. -/
 require Blake3 from "../vendor/Blake3"
 

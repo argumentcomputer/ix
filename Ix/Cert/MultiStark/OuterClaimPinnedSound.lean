@@ -138,7 +138,7 @@ theorem verifyEp1ClaimBalancedPinned_sound_tight_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0] ++ digestWords pinnedAggrCVkDigest.toBytes ++
           digestWords (Cryptix.CertiFRI.P3.blake3
-            (ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed 0 claimBytes))) ∧
+            (ep1StatementWith (fun bs => (Cryptix.B2M16.root bs).toBytes) ep1Allowed 0 claimBytes))) ∧
       ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
         ∃ P, outerProfileStrict false "balanced" = some P ∧
           P.verifyCompactSingleBytes vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -164,7 +164,7 @@ theorem verifyEp1ClaimBalancedPinned_sound_bits_124_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0] ++ digestWords pinnedAggrCVkDigest.toBytes ++
           digestWords (Cryptix.CertiFRI.P3.blake3
-            (ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed 0 claimBytes))) ∧
+            (ep1StatementWith (fun bs => (Cryptix.B2M16.root bs).toBytes) ep1Allowed 0 claimBytes))) ∧
       ∀ fixed : ByteArray, outerKeyCheck false "balanced" vkBytes fixed = true →
         ∃ P, outerProfileStrict false "balanced" = some P ∧
           P.verifyCompactSingleBytes vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -250,7 +250,7 @@ theorem verifyEp1ClaimCompactPinned_sound_tight_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0] ++ digestWords pinnedAggrCVkDigest.toBytes ++
           digestWords (Cryptix.CertiFRI.P3.blake3
-            (ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed 0 claimBytes))) ∧
+            (ep1StatementWith (fun bs => (Cryptix.B2M16.root bs).toBytes) ep1Allowed 0 claimBytes))) ∧
       ∀ fixed : ByteArray, outerKeyCheck false "compact" vkBytes fixed = true →
         ∃ P, outerProfileStrict false "compact" = some P ∧
           P.verifyCompactSingleBytes vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -276,7 +276,7 @@ theorem verifyEp1ClaimCompactPinned_sound_bits_124_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0] ++ digestWords pinnedAggrCVkDigest.toBytes ++
           digestWords (Cryptix.CertiFRI.P3.blake3
-            (ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed 0 claimBytes))) ∧
+            (ep1StatementWith (fun bs => (Cryptix.B2M16.root bs).toBytes) ep1Allowed 0 claimBytes))) ∧
       ∀ fixed : ByteArray, outerKeyCheck false "compact" vkBytes fixed = true →
         ∃ P, outerProfileStrict false "compact" = some P ∧
           P.verifyCompactSingleBytes vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧

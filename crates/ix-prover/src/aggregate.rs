@@ -4130,7 +4130,7 @@ mod tests {
       }
     }
     let fixed = crate::fixed_ixvm_key::FixedIxvmKeyInfo {
-      vk_digest: *blake3::hash(grouping.key()).as_bytes(),
+      vk_digest: *Address::hash(grouping.key()).as_bytes(),
       system_vk_digest: sys.vk_digest,
       params: [
         u16::try_from(cp.log_blowup).unwrap(),
@@ -5516,5 +5516,376 @@ mod tests {
       crate::tools::execute(&ixvm_sys_bad, &req).is_err(),
       "tools::execute must still fail when full static scope also rejects"
     );
+  }
+
+  #[test]
+  fn aggr_b2m16_two_leaf_live_e2e_roundtrip() {
+    use aggregate_controller::{
+      protocol::{ChildKind, allowed_blob, packed_digest},
+      statement::{CanonicalTree, ShardSet, Statement, SubjectTree},
+      streams::{self, Child, Keys},
+    };
+    use ix_common::address::Address;
+    use ixon::ClaimContext;
+    use multi_stark::{
+      batch::ShardInput,
+      expr::Expr,
+      lookup::Lookup,
+      p3_field::PrimeCharacteristicRing,
+      p3_matrix::dense::RowMajorMatrix,
+      system::{CircuitInputs, System as StarkSystem, SystemWitness},
+      types::{GoldilocksBlake3V6Config, Val},
+    };
+    use rustc_hash::FxHashMap;
+    use std::path::{Path, PathBuf};
+
+    // 1. Build a real Protocol v6 (Parameters::DEFAULT, stage_1_pinning=true)
+    //    10-word `IxVM::verify_claim`-shaped leaf STARK system that can prove
+    //    arbitrary `B2M16(claim_bytes)[..32]` 8-word digests under one `ixvm_vk`.
+    let params = aiur::trace::stark::Parameters::DEFAULT;
+    let (cp, fp) = (params.commitment(), params.fri());
+    let sel = Expr::main(8);
+    let one = Expr::constant(Val::ONE);
+    let mut message = vec![one.clone(), Expr::constant(Val::ZERO)];
+    for col in 0..8 {
+      message.push(Expr::main(col));
+    }
+    let inputs = vec![CircuitInputs {
+      main_width: 9,
+      preprocessed: None,
+      constraints: vec![
+        sel.clone() * (sel.clone() - one.clone()),
+        Expr::IsFirstRow * (sel.clone() - one),
+        Expr::IsLastRow * sel.clone(),
+      ],
+      lookups: vec![Lookup::pull(sel, message)],
+      ..Default::default()
+    }];
+    let (leaf_sys, leaf_pk) = StarkSystem::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
+    let ixvm_vk = stark_key::to_bytes(&leaf_sys, cp, fp);
+
+    let prove_leaf = |claim_bytes: &[u8]| -> (Vec<u8>, Vec<u8>) {
+      let dig = packed_digest(claim_bytes);
+      assert_eq!(dig.len(), 8);
+      let mut claim = vec![Val::ONE, Val::ZERO];
+      claim.extend(dig.iter().map(|&w| Val::from_u64(w)));
+      let claims = vec![claim];
+      let mut row_vals = Vec::with_capacity(18);
+      row_vals.extend(dig.iter().map(|&w| Val::from_u64(w)));
+      row_vals.push(Val::ONE);
+      row_vals.extend(std::iter::repeat_n(Val::ZERO, 9));
+      let witness = SystemWitness::from_stage_1(
+        vec![RowMajorMatrix::new(row_vals, 9)],
+        &leaf_sys,
+      );
+      let proof = leaf_sys.prove_batch(
+        &leaf_pk,
+        vec![ShardInput { claims: claims.clone(), witness }],
+        vec![],
+      );
+      leaf_sys
+        .verify_batch(&proof)
+        .expect("leaf proof must verify natively");
+      (
+        proof.to_bytes().expect("serialize leaf proof"),
+        stark_verifier::claims_bytes(&claims),
+      )
+    };
+
+    // 2. Construct two real 64-byte B2M16 `CheckEnv` statements:
+    //    left owns `subj0` (no assumptions); right owns `subj1` and assumes `subj0`.
+    let spec = match std::env::var("IX_AGGR_B2M16_E2E_SPEC_HEX") {
+      Ok(hex) if !hex.is_empty() => {
+        Address::from_hex(&hex).expect("valid 128-hex IX_AGGR_B2M16_E2E_SPEC_HEX")
+      },
+      _ => ixon::proof::spec_digest(),
+    };
+    let binding = match std::env::var("IX_AGGR_B2M16_E2E_BINDING_HEX") {
+      Ok(hex) if !hex.is_empty() => {
+        Address::from_hex(&hex).expect("valid 128-hex IX_AGGR_B2M16_E2E_BINDING_HEX")
+      },
+      _ => Address::hash(b"ix/e2e/b2m16/binding"),
+    };
+    let a = Address::hash(b"ix/e2e/b2m16/subject-0");
+    let b = Address::hash(b"ix/e2e/b2m16/subject-1");
+    let (subj0, subj1) = if a < b { (a, b) } else { (b, a) };
+    assert!(subj0 < subj1);
+
+    let ctx = ClaimContext {
+      spec,
+      binding,
+      axioms: None,
+      binding_assumed: false,
+      literal_class: false,
+    };
+    let left_tree =
+      SubjectTree::canonical(vec![subj0.clone()], ShardSet::singleton(0, 2))
+        .unwrap();
+    let right_tree =
+      SubjectTree::canonical(vec![subj1.clone()], ShardSet::singleton(1, 2))
+        .unwrap();
+    let right_asm = CanonicalTree::from_sorted(vec![subj0.clone()]).unwrap();
+    let left_stmt = Statement::new(ctx.clone(), left_tree, None);
+    let right_stmt = Statement::new(ctx, right_tree, right_asm);
+
+    let mut owners = FxHashMap::default();
+    owners.insert(subj0.clone(), 0usize);
+    owners.insert(subj1.clone(), 1usize);
+
+    let flat_out =
+      Statement::join(&left_stmt, &right_stmt, false, &owners).unwrap();
+    assert!(
+      flat_out.assumptions.is_none(),
+      "left subject must discharge right assumption in flat 2-leaf join"
+    );
+    let struct_out =
+      Statement::join(&left_stmt, &right_stmt, true, &owners).unwrap();
+    assert!(
+      struct_out.assumptions.is_none(),
+      "left subject must discharge right assumption in structural 2-leaf join"
+    );
+
+    let (left_proof, left_claims) = prove_leaf(&left_stmt.claim_bytes);
+    let (right_proof, right_claims) = prove_leaf(&right_stmt.claim_bytes);
+
+    // 3. Locate compiled dynamic `MultiStark::ix_aggr` `.ixa` artifact if present.
+    let require_live = matches!(
+      std::env::var("IX_REQUIRE_AGGR_B2M16_E2E").ok().as_deref(),
+      Some("1" | "true" | "TRUE")
+    );
+    let explicit = std::env::var("IX_AGGR_B2M16_E2E_ARTIFACT")
+      .ok()
+      .filter(|s| !s.is_empty())
+      .map(PathBuf::from);
+    let aggr_artifact = if let Some(path) = explicit {
+      assert!(
+        path.is_file(),
+        "IX_AGGR_B2M16_E2E_ARTIFACT points to missing file: {}",
+        path.display()
+      );
+      Some(path)
+    } else {
+      let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+      let aiur_dir = workspace_root.join(".lake/aiur");
+      let mut found = None;
+      if let Ok(entries) = std::fs::read_dir(&aiur_dir) {
+        for entry in entries.flatten() {
+          let p = entry.path();
+          let name = entry.file_name();
+          let s = name.to_string_lossy();
+          if s.starts_with("stark-export-")
+            && !s.starts_with("stark-export-fixed-ixvm-")
+            && s.ends_with(".ixa")
+            && let Ok(loaded) = crate::load_program(&p)
+            && loaded.fixed_ixvm_key().is_none()
+            && loaded
+              .checked()
+              .program()
+              .entries
+              .iter()
+              .any(|e| e.name == AGGR_ENTRY)
+          {
+            found = Some(p);
+            break;
+          }
+        }
+      }
+      found
+    };
+
+    if aggr_artifact.is_none() {
+      assert!(
+        !require_live,
+        "IX_REQUIRE_AGGR_B2M16_E2E=1 set, but no dynamic MultiStark::ix_aggr .ixa artifact found"
+      );
+      // Even without a compiled `.ixa`, verify 144 B allowed_blob + Shape 2/6 stream layouts.
+      let dummy_aggr_vk = b"synthetic-aggr-vk-for-layout-check";
+      let allowed = allowed_blob(&ixvm_vk, 0, dummy_aggr_vk, 0);
+      assert_eq!(allowed.len(), 144);
+      let keys = Keys { allowed: &allowed, ixvm: &ixvm_vk, aggr: dummy_aggr_vk };
+      let c0 = Child {
+        kind: ChildKind::Ixvm,
+        statement: &left_stmt,
+        proof: &left_proof,
+        claims: &left_claims,
+      };
+      let c1 = Child {
+        kind: ChildKind::Ixvm,
+        statement: &right_stmt,
+        proof: &right_proof,
+        claims: &right_claims,
+      };
+      let s_flat =
+        streams::pair(keys, 2, c0, c1, &flat_out, false, &owners).unwrap();
+      let s_struct =
+        streams::pair(keys, 6, c0, c1, &struct_out, true, &owners).unwrap();
+      assert!(s_flat.entries().iter().any(|(ch, _, p)| *ch == 3 && p.len() == 144));
+      assert!(s_struct.entries().iter().any(|(ch, k, _)| *ch == 6 && k.len() == 64));
+      return;
+    }
+
+    // 4. Live execution + proving of BOTH Shape 2 (flat) and Shape 6 (structural)
+    //    2-leaf aggregation with 144 B B2M16 `allowed_blob` via `execute_aggr_streams`!
+    let aggr_path = aggr_artifact.unwrap();
+    let aggr_prog = crate::load_program(&aggr_path).unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+    let aggr_vk = aggr_sys.key().to_vec();
+
+    let allowed = allowed_blob(&ixvm_vk, 0, &aggr_vk, 0);
+    assert_eq!(allowed.len(), 144, "allowed_blob must be 144 B (B2M16)");
+    let keys = Keys { allowed: &allowed, ixvm: &ixvm_vk, aggr: &aggr_vk };
+    let c0 = Child {
+      kind: ChildKind::Ixvm,
+      statement: &left_stmt,
+      proof: &left_proof,
+      claims: &left_claims,
+    };
+    let c1 = Child {
+      kind: ChildKind::Ixvm,
+      statement: &right_stmt,
+      proof: &right_proof,
+      claims: &right_claims,
+    };
+
+    let make_pub = |allowed_bytes: &[u8], out_claim_bytes: &[u8]| -> Vec<u64> {
+      let mut args = packed_digest(allowed_bytes);
+      args.extend(packed_digest(out_claim_bytes));
+      args
+    };
+
+    let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+
+    // 4a. Execute Shape 6 (2-leaf structural pair with 64-field Channel-6 Merkle proof).
+    let struct_streams =
+      streams::pair(keys, 6, c0, c1, &struct_out, true, &owners).unwrap();
+    let struct_args = make_pub(&allowed, &struct_out.claim_bytes);
+    {
+      let res = pool.try_admit().unwrap().unwrap();
+      let _ = execute_aggr_streams(&aggr_sys, &struct_streams, &struct_args, &res)
+        .expect("Shape 6 structural 2-leaf B2M16 execute_aggr_streams must succeed");
+    }
+
+    // 4b. Negative control: 1-bit flip in 144 B allowed_blob must be rejected fail-closed.
+    {
+      let mut bad_allowed = allowed.clone();
+      bad_allowed[63] ^= 1;
+      let bad_keys =
+        Keys { allowed: &bad_allowed, ixvm: &ixvm_vk, aggr: &aggr_vk };
+      let bad_streams =
+        streams::pair(bad_keys, 2, c0, c1, &flat_out, false, &owners).unwrap();
+      let bad_args = make_pub(&bad_allowed, &flat_out.claim_bytes);
+      let res = pool.try_admit().unwrap().unwrap();
+      assert!(
+        execute_aggr_streams(&aggr_sys, &bad_streams, &bad_args, &res).is_err(),
+        "1-bit mutated 144 B allowed_blob must fail in-circuit B2M16 VK check"
+      );
+    }
+
+    // 4c. Execute AND PROVE Shape 2 (2-leaf flat pair discharging right assumption).
+    let flat_streams =
+      streams::pair(keys, 2, c0, c1, &flat_out, false, &owners).unwrap();
+    let flat_args = make_pub(&allowed, &flat_out.claim_bytes);
+    let res = pool.try_admit().unwrap().unwrap();
+    let (decoded_args, record) =
+      execute_aggr_streams(&aggr_sys, &flat_streams, &flat_args, &res)
+        .expect("Shape 2 flat 2-leaf B2M16 execute_aggr_streams must succeed");
+    let output = record.output.clone();
+    let aggr_prover = aggr_sys.prover(None).unwrap();
+    let prepared = prepare_host_deferred(
+      &aggr_prover,
+      record,
+      AGGR_ENTRY,
+      &decoded_args,
+      Some(&res),
+    )
+    .expect("prepare_host_deferred for 2-leaf B2M16 aggr");
+    let prove_opts =
+      Options { max_ram_bytes: Some(6 << 30), ..Options::default() };
+    let tpool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    let feed = ShardFeed::new(4).unwrap();
+    let batch_proof = prove_prepared_with(
+      &aggr_prover,
+      &tpool,
+      &feed,
+      "b2m16-2leaf-e2e",
+      &prepared,
+      &output,
+      &prove_opts,
+      true,
+      6 << 30,
+    )
+    .expect("proving 2-leaf B2M16 MultiStark::ix_aggr must succeed");
+    let raw_proof = batch_proof.to_bytes().expect("serialize 2-leaf aggr proof");
+
+    // 4d. Verify the resulting 2-leaf proof natively via Rust `System::verify`
+    //     + negative controls (wrong public args / tampered proof bytes).
+    let verified_shards = aggr_sys
+      .verify(AGGR_ENTRY, &flat_args, &raw_proof)
+      .expect("2-leaf B2M16 MultiStark::ix_aggr proof must verify natively");
+    assert_eq!(verified_shards, 1);
+    let mut bad_pub = flat_args.clone();
+    bad_pub[0] ^= 1;
+    assert!(
+      aggr_sys.verify(AGGR_ENTRY, &bad_pub, &raw_proof).is_err(),
+      "2-leaf proof must reject 1-bit mutated allowed_digest"
+    );
+    let mut bad_proof = raw_proof.clone();
+    bad_proof[raw_proof.len() / 2] ^= 1;
+    assert!(
+      aggr_sys.verify(AGGR_ENTRY, &flat_args, &bad_proof).is_err(),
+      "2-leaf proof must reject 1-bit mutated proof bytes"
+    );
+
+    // 4e. Optional dump for live Lean `PureStarkVerifier.verifyAggrRawProof` /
+    //     `FormalAggregate.verifyAggrRaw` / `ix verify --aggregate` verification!
+    if let Ok(dump_dir) = std::env::var("IX_AGGR_B2M16_E2E_DUMP_DIR")
+      && !dump_dir.is_empty()
+    {
+      let dir = Path::new(&dump_dir);
+      std::fs::create_dir_all(dir).unwrap();
+      std::fs::write(dir.join("aggr.vk"), &aggr_vk).unwrap();
+      std::fs::write(dir.join("ixvm.vk"), &ixvm_vk).unwrap();
+      std::fs::write(dir.join("allowed.bin"), &allowed).unwrap();
+      std::fs::write(dir.join("out_claim.bin"), &flat_out.claim_bytes).unwrap();
+      std::fs::write(dir.join("raw_proof.bin"), &raw_proof).unwrap();
+      let mut prefixed = Vec::with_capacity(8 + raw_proof.len());
+      prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      prefixed.extend_from_slice(&raw_proof);
+      std::fs::write(dir.join("aggr_proof.bin"), &prefixed).unwrap();
+
+      // Also persist the canonical `Ixon.Proof` wrapper (+ 1-bit tampered
+      // negative-control wrapper) into `<dump_dir>/store` under their 64-byte
+      // B2M16 content addresses for live `ix dev verify --aggregate` runs!
+      let store_put = |store: &Path, bytes: &[u8]| -> String {
+        let addr = Address::hash(bytes);
+        let hex = addr.hex();
+        let obj_dir = store.join(&hex[0..2]).join(&hex[2..4]).join(&hex[4..6]);
+        std::fs::create_dir_all(&obj_dir).unwrap();
+        std::fs::write(obj_dir.join(&hex[6..]), bytes).unwrap();
+        hex
+      };
+      let store = dir.join("store");
+      let claim = ixon::proof::Claim::get(&mut flat_out.claim_bytes.as_slice())
+        .expect("decode flat_out claim");
+      let mut good_buf = Vec::new();
+      ixon::proof::Proof::new(claim.clone(), prefixed).put(&mut good_buf);
+      let good_hex = store_put(&store, &good_buf);
+      std::fs::write(dir.join("ixon_proof.addr"), &good_hex).unwrap();
+
+      let mut bad_prefixed = Vec::with_capacity(8 + bad_proof.len());
+      bad_prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      bad_prefixed.extend_from_slice(&bad_proof);
+      let mut bad_buf = Vec::new();
+      ixon::proof::Proof::new(claim, bad_prefixed).put(&mut bad_buf);
+      let bad_hex = store_put(&store, &bad_buf);
+      std::fs::write(dir.join("bad_ixon_proof.addr"), &bad_hex).unwrap();
+    }
   }
 }

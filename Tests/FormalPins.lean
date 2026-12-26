@@ -63,7 +63,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
   -- When `aggregation-a` is committed in `tools/formal-aiur.keys`, verify fail-closed
   -- fixed IxVM-A key/entry/baked-digest checks (and live positive acceptance when cached).
   if let some aggrAPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
-    let ixvmADigest := (AddressV05.blake3 ixvmA.key).hash
+    let ixvmADigest := (Address.b2m16 ixvmA.key).hash
     let wrongDigest := ixvmADigest.set! 0 (ixvmADigest.get! 0 ^^^ 1)
     for (label, checkIo) in
         [("aggregation-a with dynamic aggregation key",
@@ -202,8 +202,8 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
   unless ← verifies allowed do
     throw (IO.userError "the root does not verify under the pinned identity blob")
   IO.println "the root verifies under the pinned identity blob"
-  for (label, offset) in [("IxVM key digest", 0), ("IxVM entry index", 32),
-      ("aggregation key digest", 40), ("aggregation entry index", 72)] do
+  for (label, offset) in [("IxVM key digest", 0), ("IxVM entry index", 64),
+      ("aggregation key digest", 72), ("aggregation entry index", 136)] do
     let forged := allowed.set! offset (allowed.get! offset ^^^ 1)
     if ← verifies forged then
       throw (IO.userError s!"the root verifies under a forged {label}")
