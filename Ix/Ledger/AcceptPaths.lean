@@ -110,6 +110,10 @@ inductive HypClass where
   /-- Multi-hop QROM adaptive soundness / RBR-extractor / `hRootSound` / `OuterTiling2MixedLink`
       bridge remains a conditional hypothesis rather than closed end-to-end. -/
   | openQromExtractorBridge
+  /-- Custom literal-support / policy role-table semantic bridge from kernel table admission
+      (`checkPinnedLiteralRoles`) to `IxVM.consistent` remains unproved (`ClaimPolicy.lean`
+      `theoremApplies := false`). -/
+  | openPolicyBridge
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- True iff `h` represents an open non-glue soundness gap forbidden on `.proved` release rows. -/
@@ -121,7 +125,8 @@ inductive HypClass where
   | .openRecursiveLeafExtract
   | .openTranslatorSim
   | .openPinnedKeyCheck
-  | .openQromExtractorBridge => true
+  | .openQromExtractorBridge
+  | .openPolicyBridge => true
   | .cryptoAssumptions
   | .setTheory
   | .unprovedGlue
@@ -404,9 +409,12 @@ structure LedgerSummary where
     command := "ix verify --allow-custom-literal-support --binding-proof B P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:checkPinnedLiteralRoles"
     disposition := .release
-    theoremStatus := .proved
-      ["Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
-      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
+    theoremStatus := .partialProof
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof",
+       "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
+      [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .openPolicyBridge, .unprovedGlue, .hostCompilerRuntime]
+      "Release STARK path (`ix verify --allow-custom-literal-support --binding-proof B P`): kernel role-table admission (`checkBytesStrict_no_empty_type`) holds, but the STARK proof carries the same open `hRunTrans` translator-equivalence and pinned-key/`FixedRootProofWitness` gaps as `R04`/`R16`–`R22`, and `ClaimPolicy.lean` marks `theoremApplies := false` because no theorem bridges custom literal-support role tables to `IxVM.consistent`."
     exitZeroBug := .fixedInTrackB "R23b fixed: missing role-table bytes under --allow-custom-literal-support now throws instead of skipping trust-anchor pins." },
   { id := "R24"
     group := .ixVerifyPolicy
@@ -1160,7 +1168,9 @@ monotonicity across diffs). -/
 -- Monotonic ceilings (checked by `Scripts/CheckLedgerMonotonic.lean` and
 -- `Scripts/CheckAcceptLedger.lean`):
 -- - Legacy ceilings preserved/tightened (`maxHypUnprovedGlue`: 35 -> 29, strictly CLI/IO glue);
--- - Explicit honest ceilings for `.partialProof` and all 5 open non-glue soundness `HypClass`es.
+-- - Explicit honest ceilings for `.partialProof` and all 6 open non-glue soundness `HypClass`es
+--   (Pass-4 `P1-2` honest reclassification of `R23` from `.proved` -> `.partialProof`:
+--    12/12 genuinely unconditional `.proved` release paths, 29 `.partialProof`, `maxProvedHypUnprovedGlue`: 10 -> 9).
 def maxPendingRelease : Nat := 0
 def maxZkInProgress : Nat := 0
 def maxHypRecursion : Nat := 0
@@ -1173,13 +1183,14 @@ def maxTrackDExitZero : Nat := 0
 def maxTrackE : Nat := 0
 def maxTrackLink1 : Nat := 0
 def maxTrackW9 : Nat := 0
-def maxPartialProofRelease : Nat := 28
-def maxProvedHypUnprovedGlue : Nat := 10
+def maxPartialProofRelease : Nat := 29
+def maxProvedHypUnprovedGlue : Nat := 9
 def maxHypTraceLevelOnly : Nat := 7
 def maxHypOpenRecursiveLeafExtract : Nat := 6
-def maxHypOpenTranslatorSim : Nat := 12
-def maxHypOpenPinnedKeyCheck : Nat := 17
+def maxHypOpenTranslatorSim : Nat := 13
+def maxHypOpenPinnedKeyCheck : Nat := 18
 def maxHypOpenQromExtractorBridge : Nat := 11
+def maxHypOpenPolicyBridge : Nat := 1
 
 #guard countPendingRelease ≤ maxPendingRelease
 #guard countZkInProgress ≤ maxZkInProgress
@@ -1200,11 +1211,13 @@ def maxHypOpenQromExtractorBridge : Nat := 11
 #guard countHyp .openTranslatorSim ≤ maxHypOpenTranslatorSim
 #guard countHyp .openPinnedKeyCheck ≤ maxHypOpenPinnedKeyCheck
 #guard countHyp .openQromExtractorBridge ≤ maxHypOpenQromExtractorBridge
+#guard countHyp .openPolicyBridge ≤ maxHypOpenPolicyBridge
 #guard countProvedHyp .traceLevelOnly == 0
 #guard countProvedHyp .openRecursiveLeafExtract == 0
 #guard countProvedHyp .openTranslatorSim == 0
 #guard countProvedHyp .openPinnedKeyCheck == 0
 #guard countProvedHyp .openQromExtractorBridge == 0
+#guard countProvedHyp .openPolicyBridge == 0
 
 end Ix.Ledger.AcceptPaths
 

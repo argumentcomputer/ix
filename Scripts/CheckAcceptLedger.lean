@@ -58,6 +58,19 @@ def main : IO UInt32 := do
       unless hasSubstr r56.command req do
         errs := errs.push s!"R56: missing default-flag scope documentation `{req}`"
 
+  -- Verify Pass-4 P1-2: R23 (`ix verify --allow-custom-literal-support --binding-proof B P`)
+  -- is honestly classified as `.partialProof` with `.openPolicyBridge` (never `.proved`).
+  match findById? "R23" with
+  | none => errs := errs.push "missing R23 entry"
+  | some r23 =>
+    match r23.theoremStatus with
+    | .partialProof _ hyps _ =>
+      unless hyps.contains .openPolicyBridge && hyps.contains .openTranslatorSim &&
+          hyps.contains .openPinnedKeyCheck do
+        errs := errs.push "R23: .partialProof must carry .openPolicyBridge, .openTranslatorSim, and .openPinnedKeyCheck"
+    | _ =>
+      errs := errs.push "R23: release STARK path must be classified as .partialProof (Pass-4 P1-2)"
+
   -- Verify all monotonic ceilings.
   let checks : Array (String × Nat × Nat) := #[
     ("pendingRelease", countPendingRelease, maxPendingRelease),
@@ -72,11 +85,13 @@ def main : IO UInt32 := do
     ("hyp.openTranslatorSim", countHyp .openTranslatorSim, maxHypOpenTranslatorSim),
     ("hyp.openPinnedKeyCheck", countHyp .openPinnedKeyCheck, maxHypOpenPinnedKeyCheck),
     ("hyp.openQromExtractorBridge", countHyp .openQromExtractorBridge, maxHypOpenQromExtractorBridge),
+    ("hyp.openPolicyBridge", countHyp .openPolicyBridge, maxHypOpenPolicyBridge),
     ("proved.traceLevelOnly", countProvedHyp .traceLevelOnly, 0),
     ("proved.openRecursiveLeafExtract", countProvedHyp .openRecursiveLeafExtract, 0),
     ("proved.openTranslatorSim", countProvedHyp .openTranslatorSim, 0),
     ("proved.openPinnedKeyCheck", countProvedHyp .openPinnedKeyCheck, 0),
-    ("proved.openQromExtractorBridge", countProvedHyp .openQromExtractorBridge, 0)
+    ("proved.openQromExtractorBridge", countProvedHyp .openQromExtractorBridge, 0),
+    ("proved.openPolicyBridge", countProvedHyp .openPolicyBridge, 0)
   ]
   for (label, actual, ceil) in checks do
     if actual > ceil then

@@ -96,7 +96,18 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
     ("NC27-P0-2-conj-bypass-unwhitelisted-prop", `IxE2EAudit.Tests.bad_conj_bypass_unwhitelisted_prop, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
     ("NC28-P0-2-conj-bypass-forbidden-Type", `IxE2EAudit.Tests.bad_conj_bypass_forbidden_type, `IxE2EAudit.Tests.good_mock_nonvac, .forbiddenTypeCarrier, #[]),
     ("NC29-P0-2-conj-bypass-sneaky-def", `IxE2EAudit.Tests.bad_conj_bypass_sneaky_def, `IxE2EAudit.Tests.good_mock_nonvac, .vacuousConclusion, #[]),
-    ("NC31-P0-2-closed-ground-eq-guard", `IxE2EAudit.Tests.bad_conj_closed_eq_guard, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[])
+    ("NC31-P0-2-closed-ground-eq-guard", `IxE2EAudit.Tests.bad_conj_closed_eq_guard, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC35-P0-2-conj-trivial-not-false", `IxE2EAudit.Tests.bad_conj_not_false, `IxE2EAudit.Tests.good_mock_nonvac, .vacuousConclusion, #[]),
+    ("NC36-P0-2-conj-vacuous-lt-zero-guard", `IxE2EAudit.Tests.bad_conj_lt_zero_guard, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC37-Pass4-V1-ne-self-guard", `IxE2EAudit.Tests.bad_pass4_v1_ne_self, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC38-Pass4-V1-lt-self-guard", `IxE2EAudit.Tests.bad_pass4_v1_lt_self, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC39-Pass4-V1-mem-nil-guard", `IxE2EAudit.Tests.bad_pass4_v1_mem_nil, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC40-Pass4-V1-unconstructed-extractor-eq", `IxE2EAudit.Tests.bad_pass4_v1_unconstructed_extractor, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC41-Pass4-V1-mul-zero-le-guard", `IxE2EAudit.Tests.bad_pass4_v1_mul_zero_le, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC42-Pass4-V2-or-refl-vacuous", `IxE2EAudit.Tests.bad_pass4_v2_or_refl, `IxE2EAudit.Tests.good_mock_nonvac, .vacuousConclusion, #[]),
+    ("NC48-Pass4-V4-exists-lt-self", `IxE2EAudit.Tests.bad_pass4_v4_exists_lt_self, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC49-Pass4-V4-exists-chosen-guard", `IxE2EAudit.Tests.bad_pass4_v4_exists_chosen_guard, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[]),
+    ("NC50-Pass4-V4-exists-empty-list-forall", `IxE2EAudit.Tests.bad_pass4_v4_exists_empty_list_forall, `IxE2EAudit.Tests.good_mock_nonvac, .unwhitelistedPropHyp, #[])
   ]
   let mkPol (id : String) (thm : Name) (nv : Name) (pins : Array SpecHashPin) : PremisePolicy := {
     id := id
@@ -347,6 +358,28 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
       logs := logs.push "  [PASS] PC07-P1-3-companion-positive-accept (strictRelease, nonVacKind=companionTheorem)"
     else
       fails := fails.push s!"PC07 failed:\n{rep07.render true}"
+
+    -- Pass-4 `P1-1` Vectors 2 & 3 anchored negative controls (NC43..NC47):
+    let pass4AnchoredCases : Array (String × Name × Name × AuditIssueKind) := #[
+      ("NC43-Pass4-V2-or-dead-anchor", `IxE2EAudit.Tests.bad_pass4_v2_or_dead_anchor, `IxE2EAudit.Tests.MockAnchor, .unanchoredConclusion),
+      ("NC44-Pass4-V3-sneaky-eq-def-stopConsts", `IxE2EAudit.Tests.bad_pass4_v3_sneaky_eq_def, `IxE2EAudit.Tests.SneakyEqGuard, .unwhitelistedPropHyp),
+      ("NC45-Pass4-V3-sneaky-conj-false-def-stopConsts", `IxE2EAudit.Tests.bad_pass4_v3_sneaky_conj_false_def, `IxE2EAudit.Tests.SneakyConjFalse, .vacuousConclusion),
+      ("NC46-Pass4-V3-sneaky-match-def-stopConsts", `IxE2EAudit.Tests.bad_pass4_v3_sneaky_match_def, `IxE2EAudit.Tests.SneakyMatchWrapper, .vacuousConclusion),
+      ("NC47-Pass4-V3-sneaky-prop-struct-stopConsts", `IxE2EAudit.Tests.bad_pass4_v3_sneaky_prop_struct, `IxE2EAudit.Tests.SneakyPropStruct, .vacuousConclusion),
+      ("NC51-Pass4-V3-sneaky-irreducible-def", `IxE2EAudit.Tests.bad_pass4_v3_sneaky_irred_def, `IxE2EAudit.Tests.SneakyIrredWrapper, .vacuousConclusion)
+    ]
+    for (label, thm, anchor, expKind) in pass4AnchoredCases do
+      let pol : PremisePolicy := {
+        mkPol label thm `IxE2EAudit.Tests.good_mock_nonvac #[] with
+        requiredAnchors := #[anchor]
+      }
+      let (rep, cache') ← auditCapstone .strictRelease pol cache
+      cache := cache'
+      if !rep.ok && rep.issues.any (·.kind == expKind) then
+        passed := passed + 1
+        logs := logs.push s!"  [CAUGHT] {label} -> {expKind.tag}"
+      else
+        fails := fails.push s!"{label}: expected `{expKind.tag}`, got:\n{rep.render true}"
 
     -- Negative control 34 (`P1-3`): fail-closed budget truncation
     match curEnv.find? `IxE2EAudit.Tests.good_mock_capstone with

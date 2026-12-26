@@ -182,7 +182,8 @@ def releaseBannedSymbols : Array Name := #[
   `Ix.Ledger.AcceptPaths.HypClass.openRecursiveLeafExtract,
   `Ix.Ledger.AcceptPaths.HypClass.openTranslatorSim,
   `Ix.Ledger.AcceptPaths.HypClass.openPinnedKeyCheck,
-  `Ix.Ledger.AcceptPaths.HypClass.openQromExtractorBridge
+  `Ix.Ledger.AcceptPaths.HypClass.openQromExtractorBridge,
+  `Ix.Ledger.AcceptPaths.HypClass.openPolicyBridge
 ]
 
 /-- Combined global banned symbol catalog. -/

@@ -27,6 +27,7 @@ and axioms strictly `⊆ [propext, Classical.choice, Quot.sound]`. -/
 namespace Ix.Cert.Aggr.RelativizedQrom
 
 open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Qrom
 open Ix.Cert.V7
 open Ix.Cert.MultiStark
@@ -111,12 +112,20 @@ theorem hRoot_zk_of_fixedRootProof {D : Type} {p : StreamPar} {salt : ByteArray}
 Strict unconditional `.release` capstone over `verifyEp1ClaimTiling2Profile p bs = true`
 claiming ONLY what is genuinely proved unconditionally from `verifyEp1ClaimTiling2Profile`
 and kernel-checked `FixedRootCircuit` bootstrap (`fixedRootVkOk_true`), with ZERO hidden
-`∀`/implication soundness hypotheses and ZERO inner `Type` carriers:
-1. Full 5-profile Mode `0x03` closed EP-1 soundness + `V7ZkRomHvzkGuarantee` (`OuterZkCompiled`)
-   directly bound to `(p, bs)`; and
+`∀`/implication soundness hypotheses, ZERO hidden `TerminalOuterSoundBits124` fixed-trace
+telescopes (Pass-4 `P1-1` Vector 3), and ZERO inner `Type` carriers:
+1. Full 5-profile Mode `0x03` 128-bit PQ floor, `decodeEp1Frame`, pinned VK `Blake3.hash`,
+   `ep1Tiling2OuterClaims?`, `outerClaimOkTiling2Checked`, and `outerAcceptsStrict` directly
+   bound to `(p, bs)`; and
 2. `FixedRootCircuit` `4,096 × 2^16 = 2^28`-row `CDHZ25` VK bootstrap facts (`fixedRootVkOk_true`).
 
-Note (`P0-2` honesty boundary):
+Note (`P0-2` / Pass-4 `P1-1` Vector 3 honesty boundary):
+- The conditional terminal outer ROM soundness (`TerminalOuterSoundBits124` /
+  `TerminalOuterZkSoundBits123_7`, which depends on open `outerKeyCheckPinnedVk` /
+  `KeyChecks.fixedTraceOk` / `preprocessedCommit = some #[fixedRoot]` premises) and
+  `V7ZkRomHvzkGuarantee` live separately in `verifyEp1ClaimTiling2_v7_qrom128_terminalSound`
+  below (with their open fixed-trace hypotheses honestly exposed in the top-level telescope,
+  NEVER hidden behind a `def` wrapper in this `.strictProved` capstone's conclusion!).
 - The conditional `hRoot` discharge theorems (`hRoot_of_fixedRootProof`,
   `hRoot_zk_of_fixedRootProof`) live directly above with their `FixedRootProofWitness`
   hypotheses exposed in their top-level telescopes.
@@ -124,12 +133,11 @@ Note (`P0-2` honesty boundary):
   (`v7_adaptive_multihop_qrom_128`, `C1 = 16, C2 = 16`, dynamic tree-resolve query budget
   `Q + bq.total ≤ 2^128`) lives in `Ix.Cert.Aggr.RelativizedQrom` and in
   `verifyEp1ClaimTiling2_v7_qrom128_conditional` below with all RBR-extractor hypotheses
-  honestly declared in its top-level telescope (NEVER smuggled inside this `.strictProved`
-  capstone's conjunction!). -/
+  honestly declared in its top-level telescope. -/
 theorem verifyEp1ClaimTiling2_v7_qrom128_sound
     (p : Ep1Mode03Profile) (bs : ByteArray)
     (h : verifyEp1ClaimTiling2Profile p bs = true) :
-    -- (1) Full 5-profile Mode 0x03 closed EP-1 soundness + V7Zk ROM HVZK (`OuterZkCompiled`)
+    -- (1) Unconditional 5-profile Mode 0x03 closed EP-1 verification guarantees (`OuterZkCompiled`)
     ((Ep1ProfileSpec.ofProfile p.toEp1Profile).meets128BitPq = true ∧
      ∃ vkBytes claimBytes compactBytes,
        decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
@@ -140,8 +148,7 @@ theorem verifyEp1ClaimTiling2_v7_qrom128_sound
          (digestBytes pinnedAggrCVkDigest)
          (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
        outerAcceptsStrict p.isZk p.tiling2PresetName
-         vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
-       Ep1ProfileTerminalConclusion p vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes) ∧
+         vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true) ∧
     -- (2) FixedRootCircuit 4,096 × 2^16 = 2^28-row in-kernel VK bootstrap facts
     (fixedRootVkOk = true ∧
      MultiStark.FixedRootCircuit.fixedRootNumShards = 4096 ∧
@@ -149,10 +156,61 @@ theorem verifyEp1ClaimTiling2_v7_qrom128_sound
      MultiStark.FixedRootCircuit.fixedRootTotalRows = 2 ^ 28 ∧
      MultiStark.FixedRootCircuit.fixedRootSlabCols = 16 ∧
      Ix.Cert.V7.meetsCdhz25Floor Ix.Cert.V7.innerLb3Params = true) := by
-  have hEp1 := verifyEp1ClaimTiling2_profile_closed_ep1 p bs h
+  obtain ⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hpin, hcl, hclOk, hacc, -⟩ :=
+    verifyEp1ClaimTiling2_profile_closed_ep1 p bs h
   have hFk := fixedRootVkOk_true
   have ⟨hSh, hSr, hTot, hSl, hCdhz⟩ := fixedRootVkOk_specs hFk
-  exact ⟨hEp1, ⟨hFk, hSh, hSr, hTot, hSl, hCdhz⟩⟩
+  exact ⟨⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hpin, hcl, hclOk, hacc⟩,
+    ⟨hFk, hSh, hSr, hTot, hSl, hCdhz⟩⟩
+
+/-- Explicit-premise terminal ROM soundness companion for transparent 4-hop Mode `0x03` profiles
+(separated from `verifyEp1ClaimTiling2_v7_qrom128_sound` per Pass-4 `P1-1` Vector 3 so the
+open `outerKeyCheckPinnedVk`/`decodeKey`/`toSystem`/`fixedTraceOk`/`fixedRoot` premises are
+honestly exposed in the top-level telescope). -/
+theorem verifyEp1ClaimTiling2_v7_qrom128_terminalSound_transparent
+    (p : Ep1Mode03Profile) (hp : p.isZk = false) (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2Profile p bs = true)
+    (vkBytes claimBytes compactBytes : ByteArray)
+    (hdec : decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes))
+    (hk : outerKeyCheckPinnedVk p.tiling2PresetName vkBytes = true)
+    (k : Key) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
+    (hkey : decodeKey vkBytes = some k) (hsys : k.toSystem = some sys)
+    (hT : KeyChecks.fixedTraceOk sys T = true)
+    (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
+    ∃ P, outerProfileStrict false p.tiling2PresetName = some P ∧
+      P.verifyCompactSingleBytes vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+      OuterSoundImportedBits124 P vkBytes k sys T := by
+  obtain ⟨_, vk', cl', cp', hdec', _, _, _, hacc, -⟩ :=
+    verifyEp1ClaimTiling2_profile_closed_ep1 p bs h
+  rw [hdec] at hdec'
+  injection hdec' with hpair
+  cases hpair
+  rw [hp] at hacc
+  exact outerVerify_strict_sound_pinnedVk_bits_124 hacc hk hkey hsys hT hRoot
+
+/-- Explicit-premise terminal ROM soundness + `V7ZkRomHvzkGuarantee` companion for the hiding
+`.zk` 4-hop Mode `0x03` profile (honestly exposing `outerZkKeyCheckPinnedVk`/`fixedTraceOkZk`/
+`fixedRootZk` in its top-level telescope per Pass-4 `P1-1` Vector 3). -/
+theorem verifyEp1ClaimTiling2_v7_qrom128_terminalSound_zk
+    (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2Profile .zk bs = true)
+    (vkBytes claimBytes compactBytes : ByteArray)
+    (hdec : decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes))
+    (hk : outerZkKeyCheckPinnedVk Ep1Mode03Profile.zk.tiling2PresetName vkBytes = true)
+    (k : ZkKey) (sys : System Goldilocks Digest) (T : FixedKeygen.FixedTrace Goldilocks)
+    (hkey : decodeZkKey vkBytes = some k) (hsys : k.toSystem = some sys)
+    (hT : Cryptix.CertiFRI.Exec.Stark.fixedTraceOkZk sys T = true)
+    (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
+    V7ZkRomHvzkGuarantee ∧
+    ∃ P, outerProfileStrict true Ep1Mode03Profile.zk.tiling2PresetName = some P ∧
+      P.verifyCompactZkBytes vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+      OuterZkSoundImportedBits (123.7 : ℝ) P vkBytes k sys T := by
+  obtain ⟨_, vk', cl', cp', hdec', _, _, _, -, hterm⟩ :=
+    verifyEp1ClaimTiling2_profile_closed_ep1 .zk bs h
+  rw [hdec] at hdec'
+  injection hdec' with hpair
+  cases hpair
+  exact ⟨hterm.2, hterm.1.1 hk k sys T hkey hsys hT hRoot⟩
 
 /-- Conditional Zhandry compressed-oracle `128`-bit QROM-Q1 multi-hop lift companion theorem
 (`C1 = 16, C2 = 16`), with all abstract RBR-soundness and straight-line DB tree-extractor
@@ -238,6 +296,14 @@ theorem verifyEp1ClaimTiling2_v7_qrom128_conditional
 /-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_terminalSound_transparent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_terminalSound_transparent
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_terminalSound_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_terminalSound_zk
 
 /-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_conditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

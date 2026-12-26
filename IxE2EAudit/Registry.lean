@@ -234,6 +234,15 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.Ixon.Address.blake3Pure,
+      `IxCC.X86.Exe.Process.ArgsOk,
+      `IxCC.Correct.LoadedFile,
+      `IxCC.Correct.FileTrace,
+      `IxCC.Correct.FileRun,
+      `IxCC.Correct.exitStatus,
+      `Not.IxCC.Correct.Writable
+    ]
     requiredAnchors := #[`IxCC.Correct.Admits, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGrounded_companion_witness
     nonVacKind := .pendingPositiveWitness "live Mode-0x03 ELF acceptance verified by PC06 (`verifyConcreteE909Conjunct3NonVacuity`); pure-kernel ByteArray acceptance witness not yet constructed"
@@ -258,6 +267,14 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.X86.Exe.Process.ArgsOk,
+      `IxCC.Correct.LoadedFile,
+      `IxCC.Correct.FileTrace,
+      `IxCC.Correct.FileRun,
+      `IxCC.Correct.exitStatus,
+      `Not.IxCC.Correct.Writable
+    ]
     requiredAnchors := #[`IxCC.Correct.Tier1Stdin, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGroundedStdin_companion_witness
     nonVacKind := .pendingPositiveWitness "compiled Mode-0x03 --stdin ELF pure-kernel acceptance witness not yet constructed"
@@ -281,6 +298,14 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.X86.Exe.Process.ArgsOk,
+      `IxCC.Correct.LoadedFile,
+      `IxCC.Correct.FileTrace,
+      `IxCC.Correct.FileRun,
+      `IxCC.Correct.exitStatus,
+      `Not.IxCC.Correct.Writable
+    ]
     requiredAnchors := #[`IxCC.Correct.Tier1Stdin, `IxCC.Correct.Tier2]
     requireNonVac := `IxE2EAudit.NonVacuity.cellsGroundedStdinV4_companion_witness
     nonVacKind := .pendingPositiveWitness "compiled Mode-0x04 --stdin ELF pure-kernel acceptance witness not yet constructed"
@@ -307,7 +332,11 @@ def releasePolicies : Array PremisePolicy := #[
     allowedConclHyps := #[
       `IxCC.X86.Exe.Process.ArgsOk,
       `IxCC.Correct.LoadedFile,
-      `IxCC.Correct.FileTrace
+      `IxCC.Correct.FileTrace,
+      `IxCC.Correct.FileRun,
+      `IxCC.Correct.exitStatus,
+      `IxCC.Correct.stdout,
+      `Not.IxCC.Correct.Writable
     ]
     requiredAnchors := #[`IxCC.Correct.Tier2, `Ix.Kernel.Denotes]
     requireNonVac := `IxE2EAudit.NonVacuity.ep1BridgeCells_companion_witness
@@ -340,6 +369,12 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `IxCC.Recheck.BinaryCert.UnifiedPayloadV1.ctVerified,
+      `IxCC.Argument.V10.ExeArgPolicy.requireSeccomp,
+      `IxCC.Argument.V10.ExeArgPolicy.requireCt,
+      `IxCC.Argument.V10.ExeArgPolicy.requireZk
+    ]
     requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.ExeArgPolicy.Satisfied]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
     nonVacKind := .pendingPositiveWitness "in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed"
@@ -358,7 +393,7 @@ def releasePolicies : Array PremisePolicy := #[
       `IxCC.Argument.V10.verifyV7StarkPayload,
       `Cryptix.CertiFRI.Stark.verifyTensor
     ]
-    allowTypeCarrier := true
+    allowTypeCarrier := false
     allowedDataTypes := #[
       `ByteArray,
       `Nat,
@@ -366,9 +401,15 @@ def releasePolicies : Array PremisePolicy := #[
       `IxCC.Recheck.BinaryCert.CtArtifact,
       `IxCC.Argument.V10.VerifiedV10Bundle
     ]
-    allowedInsts := #[`Ix.Kernel.SetTheory]
+    allowedInsts := #[]
     allowedHyps := #[]
-    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded, `IxCC.Correct.Admits]
+    allowedConclHyps := #[
+      `IxCC.Recheck.BinaryCert.UnifiedPayloadV1.ctVerified,
+      `IxCC.Argument.V10.ExeArgPolicy.requireSeccomp,
+      `IxCC.Argument.V10.ExeArgPolicy.requireCt,
+      `IxCC.Argument.V10.ExeArgPolicy.requireZk
+    ]
+    requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.ExeArgPolicy.Satisfied]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_capstone_nonvacuous
     nonVacKind := .pendingPositiveWitness "verifyCellsCoreGrounded positively witnessed on live E9 09 ELF in PC06 (`v10_conjunct3_e909_nonvacuous`); in-kernel accepting CertiFRI v7 Multi-STARK proof witness for verifyV10ExeArgumentBundle not yet constructed"
     specHashPins := ((kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin).push verifyCellsCoreGroundedPin
@@ -421,6 +462,29 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `Ix.Cert.AliasFiberCollapsed,
+      `Std.HashMap.get?,
+      `Std.HashMap.contains,
+      `Std.HashMap.isEmpty,
+      `Ix.Cert.recordAt,
+      `Ne.Ix.Cert.ownerOf,
+      `Array.contains,
+      `Ix.Cert.GroundEdge,
+      `GetElem?.getElem?,
+      `Option.isSome,
+      `Ix.LeanIngress.ingressName,
+      `Ix.RoleEvidence.quotientBundle,
+      `Ix.LeanIngress.QRepAt,
+      `Ix.LeanIngress.BundleOnly,
+      `Ix.LeanIngress.evAddr,
+      `Ix.Cert.readingAt,
+      `Ne.Ix.Cert.quotientKey,
+      `Ix.Kernel.Key.isCompilerTrust,
+      `Ixon.Env.roleBinding,
+      `Ix.CompileM.CertifiedOut.annotated,
+      `Ixon.CircuitGuessMeta.compAddr
+    ]
     requiredAnchors := #[`Ix.Cert.WrittenBytesSpec, `Ix.Cert.IxonCommutesCovering]
     requireNonVac := `IxE2EAudit.NonVacuity.compileWritten_companion_witness
     nonVacKind := .pendingPositiveWitness "live compileAndFinalize execution verified by PC06; IO/Lean.Environment primitives are opaque to pure-kernel reduction"
@@ -453,6 +517,12 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
+    allowedConclHyps := #[
+      `Ix.ClaimV1.ElabClaimV1.importsAddr,
+      `Ix.ClaimV1.ElabClaimV1.syntaxAddr,
+      `Ix.ClaimV1.ClaimContextV1.axioms,
+      `Ix.Frontend.VerifyElabV1.VerifiedElabV1.roleTableDigest?
+    ]
     requiredAnchors := #[`Ix.Cert.Frontend.StandaloneElabSpec, `Ix.Cert.Frontend.PairedContextValid]
     requireNonVac := `IxE2EAudit.NonVacuity.verifyElabProof_companion_witness
     nonVacKind := .pendingPositiveWitness "live verifyPairedElabV1 acceptance verified by Tests/Ix/ElabPollackTests.lean; partial parser/elaborator definitions are opaque to pure-kernel reduction"
@@ -478,7 +548,14 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[]
     allowedHyps := #[]
-    requiredAnchors := #[`Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict, `Ix.Cert.MultiStark.OuterZkCompiled.Ep1ProfileTerminalConclusion]
+    allowedConclHyps := #[
+      `Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile.pinnedVkDigest?
+    ]
+    requiredAnchors := #[
+      `Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame,
+      `Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked,
+      `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+    ]
     requireNonVac := `IxE2EAudit.NonVacuity.v7_outer_qrom128_companion_witness
     nonVacKind := .pendingPositiveWitness "in-kernel accepting 4-hop lean-tiling2-v1 Multi-STARK proof witness for verifyEp1ClaimTiling2Profile not yet constructed (wrong-VK rejection + fixedRootVkOk verified in-kernel)"
     specHashPins := v7OuterQromSpecPins
@@ -510,6 +587,11 @@ def releasePolicies : Array PremisePolicy := #[
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
     allowedConclHyps := #[
+      `IxCC.Argument.V10.ExeArgPolicy.requireSeccomp,
+      `IxCC.Argument.V10.ExeArgPolicy.requireCt,
+      `IxCC.Argument.V10.ExeArgPolicy.requireZk,
+      `IxCC.Recheck.BinaryCert.UnifiedPayloadV1.fpContract,
+      `IxCC.Argument.V10.verifyCellsCoreGrounded,
       `IxNN.WeightsShapeOk,
       `IxCC.Sys.Thread.ParSystem.TerminatesIn,
       `IxCC.Sys.Thread.ParSystem.Completes,
@@ -548,6 +630,11 @@ def releasePolicies : Array PremisePolicy := #[
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
     allowedConclHyps := #[
+      `IxCC.Argument.V10.ExeArgPolicy.requireSeccomp,
+      `IxCC.Argument.V10.ExeArgPolicy.requireCt,
+      `IxCC.Argument.V10.ExeArgPolicy.requireZk,
+      `IxCC.Recheck.BinaryCert.UnifiedPayloadV1.fpContract,
+      `IxCC.Argument.V10.verifyCellsCoreGrounded,
       `IxNN.WeightsShapeOk,
       `IxNN.CommittedWeightsValid,
       `IxNN.FiniteBudget
@@ -582,7 +669,27 @@ def releasePolicies : Array PremisePolicy := #[
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
     allowedConclHyps := #[
-      `IxCC.X86.Spec.zen5Erratum1625Safe
+      `IxCC.Argument.V10.ExeArgPolicy.requireSeccomp,
+      `IxCC.Argument.V10.ExeArgPolicy.requireCt,
+      `IxCC.Argument.V10.ExeArgPolicy.requireZk,
+      `IxCC.Recheck.BinaryCert.UnifiedPayloadV1.fpContract,
+      `IxCC.Argument.V10.verifyCellsCoreGrounded,
+      `IxCC.X86.ByteEval.FpState.mxcsr,
+      `IxCC.X86.ByteEval.run,
+      `Fin.val,
+      `IxCC.X86.Exe.Shell.Valid,
+      `IxCC.X86.Exe.ThreadShell.mxcsrInitSymbol,
+      `IxCC.X86.ELFRead.slice,
+      `IxCC.X86.ByteEval.State.rip,
+      `IxCC.X86.Memory.rangeAllowed,
+      `IxCC.X86.Memory.read64?,
+      `IxCC.X86.Memory.write64?,
+      `IxCC.X86.Memory.read?,
+      `IxCC.X86.Memory.write?,
+      `IxCC.X86.ELF.checkTextNoDeniedControl,
+      `IxCC.X86.Ct.absHasSecret,
+      `IxCC.X86.Spec.zen5Erratum1625Safe,
+      `IxCC.X86.Spec.isPageCrossing
     ]
     allowDisconnectedConclForalls := true
     requiredAnchors := #[`IxCC.Argument.V10.verifyV7StarkPayload, `IxCC.Argument.V10.verifyCellsCoreGrounded]

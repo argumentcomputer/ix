@@ -56,8 +56,8 @@ def suite : IO Spec := do
     | .ok s =>
       s.total == 84 &&
       s.releaseCount == 41 &&
-      s.provedReleaseCount == 13 &&
-      s.partialProofReleaseCount == 28 &&
+      s.provedReleaseCount == 12 &&
+      s.partialProofReleaseCount == 29 &&
       s.pendingReleaseCount == 0 &&
       s.zkInProgressCount == 0 &&
       s.devCount > 0 &&
@@ -66,6 +66,13 @@ def suite : IO Spec := do
       s.fixedExitZeroCount ≥ 17 &&
       s.pendingExitZeroCount == 0
     | .error _ => false
+  let r23PartialOk := match findById? "R23" with
+    | some e => match e.theoremStatus with
+      | .partialProof _ hyps _ =>
+        hyps.contains .openPolicyBridge && hyps.contains .openTranslatorSim &&
+        hyps.contains .openPinnedKeyCheck
+      | _ => false
+    | none => false
   let allIdsFound := expectedIds.all fun id => (findById? id).isSome
   let noProverInputOnProved := acceptPaths.all fun e =>
     match e.theoremStatus with
@@ -358,8 +365,8 @@ def suite : IO Spec := do
     pure (v2Def && v1Opt && conflictRefused && verifyHostFlags)
 
   return do
-    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection & counts)"
-      (ledgerOk && allIdsFound && noProverInputOnProved && citedNonEmpty)
+    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection, 12 proved / 29 partialProof, R23 honest)"
+      (ledgerOk && r23PartialOk && allIdsFound && noProverInputOnProved && citedNonEmpty)
     itBool "ZK in-progress disclosure appears on every hiding outer notice variant"
       zkNoticesOk
     itBool "release `ix verify` and `ix legacy verify` reject bypass, prover-chosen-key, and dead flags at parse time"

@@ -513,49 +513,57 @@ private def checkStrictVerifyEq (pol : PremisePolicy) (stopConsts : NameSet)
   | .error iss => return .invalid iss
   | .ok (outFVars, mustUseOutFVars) => return .matched seenInputs outFVars mustUseOutFVars
 
-/-! ## Section 6: Conjunction-Conclusion Bypass Lock (`P0-2`), Anchor Binding & Non-Vacuity (`P1-3`) -/
+/-! ## Section 6: Conjunction-Conclusion Bypass Lock (`P0-2` + Pass-4 `P1-1`), Anchor Binding & Non-Vacuity (`P1-3`) -/
+
+/-- Extract a concrete `Nat` literal from a Lean kernel `Expr` (`0`, `Nat.succ`, `OfNat.ofNat`). -/
+private partial def evalNatLit? (e : Expr) (fuel : Nat := 16) : Option Nat :=
+  if fuel == 0 then none else
+  let e := e.consumeMData
+  match e with
+  | .lit (.natVal n) => some n
+  | .const ``Nat.zero _ => some 0
+  | _ =>
+    if e.isAppOfArity ``Nat.succ 1 then
+      (evalNatLit? e.appArg! (fuel - 1)).map (· + 1)
+    else if e.isAppOfArity ``OfNat.ofNat 3 then
+      evalNatLit? e.appFn!.appArg! (fuel - 1)
+    else if e.isAppOfArity ``HPow.hPow 6 || e.isAppOfArity ``Nat.pow 2 then
+      let args := e.getAppArgs
+      match evalNatLit? args[args.size - 2]! (fuel - 1), evalNatLit? args[args.size - 1]! (fuel - 1) with
+      | some a, some b => if b ≤ 64 then some (a ^ b) else none
+      | _, _ => none
+    else none
 
 /-- Check whether `e` is a literal zero (`0 : Nat` or `OfNat.ofNat ... 0`). -/
 private def isNatZeroLit (e : Expr) : Bool :=
+  evalNatLit? e == some 0
+
+/-- True iff `e` is syntactically an empty collection literal (`[]`, `#[]`, `∅`, `Finset.empty`). -/
+private partial def isEmptyCollectionExpr (e : Expr) (fuel : Nat := 16) : Bool :=
+  if fuel == 0 then false else
   let e := e.consumeMData
-  match e with
-  | .lit (.natVal 0) => true
-  | .const ``Nat.zero _ => true
-  | _ =>
-    if e.isAppOfArity ``OfNat.ofNat 3 then
-      match e.appFn!.appArg!.consumeMData with
-      | .lit (.natVal 0) => true
-      | _ => false
-    else false
+  let fn := e.getAppFn.consumeMData
+  match fn with
+  | .const c _ =>
+    if c == ``List.nil || c == ``EmptyCollection.emptyCollection ||
+       c == ``Array.empty || c == ``Array.emptyWithCapacity ||
+       c == `Finset.empty || c == `Std.HashSet.emptyWithCapacity ||
+       c == `Std.TreeSet.empty then
+      true
+    else if (c == ``Array.mk || c == ``List.toArray) && e.getAppNumArgs ≥ 1 then
+      isEmptyCollectionExpr e.appArg! (fuel - 1)
+    else
+      false
+  | _ => false
 
-/-- Structural/index Prop expressions allowed as implication premises inside conclusions ONLY
-when they reference at least one bound variable (blocking ground contradictions like `0 = 1 → P`
-and vacuous bounds like `n < 0 → P`). Recognizes both un-unfolded heads (`Eq`, `Ne`, `LT.lt`,
-`LE.le`, `GT.gt`, `GE.ge`, `Membership.mem`, `Nat.lt`, `Nat.le`) and kernel `.proj` projections
-(`LT.1`, `LE.1`, `Membership.1`). -/
-private def isStructuralConclGuardExpr (e : Expr) : Bool :=
-  if !e.hasFVar then
-    false
-  else
-    let fn := e.getAppFn.consumeMData
-    let args := e.getAppArgs
-    match fn with
-    | .const head _ =>
-      if head == ``LT.lt || head == ``Nat.lt then
-        !(args.size >= 2 && isNatZeroLit args.back!)
-      else
-        head == ``Eq || head == ``Ne || head == ``Membership.mem ||
-        head == ``LE.le || head == ``GT.gt || head == ``GE.ge || head == ``Nat.le
-    | .proj s _ _ =>
-      if s == ``LT then
-        !(args.size >= 2 && isNatZeroLit args.back!)
-      else
-        s == ``LE || s == ``Membership
-    | _ => false
-
-/-- True iff `e` is a vacuous empty/false proposition or type (`False`, `Empty`, `PEmpty`). -/
-private def isVacuousDomain (e : Expr) : Bool :=
-  e.isConstOf ``False || e.isConstOf ``Empty || e.isConstOf ``PEmpty
+/-- True iff `e` contains arithmetic operators (`*`, `-`, `/`, `%`) forbidden in structural
+index guards (blocks vacuous bounds such as `1 ≤ 0 * n` or `n - n < 0`). -/
+private def hasForbiddenGuardOp (e : Expr) : Bool :=
+  let badOps : Array Name := #[
+    ``HMul.hMul, ``Nat.mul, ``HSub.hSub, ``Nat.sub,
+    ``HDiv.hDiv, ``Nat.div, ``HMod.hMod, ``Nat.mod
+  ]
+  e.getUsedConstants.any badOps.contains
 
 /-- True iff `e` contains any free variable in `fvs`. -/
 private def exprHasAnyFVar (fvs : FVarIdSet) (e : Expr) : Bool :=
@@ -563,6 +571,310 @@ private def exprHasAnyFVar (fvs : FVarIdSet) (e : Expr) : Bool :=
     match s with
     | .fvar fid => fvs.contains fid
     | _ => false).isSome
+
+/-- Strip a chain of struct field projections / `.size` / `.length` / `.toNat` wrappers
+(both kernel `.proj` and compiled projection functions via `env.isProjectionFn`)
+to recover a bare universally-quantified local variable `v ∈ univFVars` (NEVER an outer
+telescope variable and NEVER an existential witness). -/
+private partial def extractProjUnivFVar? (env : Environment) (univFVars : FVarIdSet) (e : Expr)
+    (fuel : Nat := 16) : Option FVarId :=
+  if fuel == 0 then none else
+  let e := e.consumeMData
+  match e with
+  | .fvar fid => if univFVars.contains fid then some fid else none
+  | .proj _ _ inner => extractProjUnivFVar? env univFVars inner (fuel - 1)
+  | _ =>
+    let fn := e.getAppFn.consumeMData
+    let args := e.getAppArgs
+    match fn with
+    | .const c _ =>
+      if (c == ``Array.size || c == ``List.length || c == ``ByteArray.size ||
+          c == ``String.length || c == ``UInt8.toNat || c == ``UInt16.toNat ||
+          c == ``UInt32.toNat || c == ``UInt64.toNat || c == ``USize.toNat ||
+          c == ``BitVec.toNat || c == ``Fin.val || env.isProjectionFn c) && args.size ≥ 1 then
+        extractProjUnivFVar? env univFVars args.back! (fuel - 1)
+      else
+        none
+    | _ => none
+
+/-- Extract `(v, constOffset?)` when `e` is a clean monotone index expression over a
+universally-quantified local variable `v ∈ univFVars`: either `v`, `v.size`/`v.toNat`/field
+projection of `v`, or `closedBase + proj(v)`. Rejects outer telescope fvars, existential
+witnesses, and non-monotone arithmetic. -/
+private def extractUnivIndexFVar? (env : Environment) (univFVars : FVarIdSet) (e : Expr) :
+    Option (FVarId × Option Nat) :=
+  let e := e.consumeMData
+  if let some v := extractProjUnivFVar? env univFVars e then
+    some (v, none)
+  else if e.isAppOfArity ``HAdd.hAdd 6 || e.isAppOfArity ``Nat.add 2 then
+    let args := e.getAppArgs
+    let a := args[args.size - 2]!.consumeMData
+    let b := args[args.size - 1]!.consumeMData
+    if !a.hasFVar then
+      match extractProjUnivFVar? env univFVars b with
+      | some v => some (v, some (evalNatLit? a |>.getD 1))
+      | none => none
+    else if !b.hasFVar then
+      match extractProjUnivFVar? env univFVars a with
+      | some v => some (v, some (evalNatLit? b |>.getD 1))
+      | none => none
+    else
+      none
+  else
+    none
+
+/-- Extract all universally-quantified pattern variables from a membership element `elem`
+(either a bare `.fvar v` with `v ∈ univFVars`, or a constructor application such as `(n, ci)`
+or `Sys.read fd b r` whose every free variable lies strictly in `univFVars \ existFVars`).
+Rejects outer telescope variables (`c ∈ []`) and existential witnesses (`∃ x, x ∈ xs → ...`). -/
+private partial def extractMemPatternUnivFVars? (env : Environment)
+    (univFVars existFVars : FVarIdSet) (e : Expr) (fuel : Nat := 16) : Option (Array FVarId) :=
+  Id.run do
+    if fuel == 0 then return none
+    let e := e.consumeMData
+    match e with
+    | .fvar v =>
+      return if univFVars.contains v && !existFVars.contains v then some #[v] else none
+    | _ =>
+      let fn := e.getAppFn.consumeMData
+      match fn with
+      | .const c _ =>
+        match env.find? c with
+        | some (.ctorInfo cv) =>
+          let args := e.getAppArgs
+          let mut out : Array FVarId := #[]
+          for i in [cv.numParams:args.size] do
+            match extractMemPatternUnivFVars? env univFVars existFVars args[i]! (fuel - 1) with
+            | some vs => out := out ++ vs
+            | none => return none
+          return if out.isEmpty then none else some out
+        | _ => return none
+      | _ => return none
+
+/-- Extract the semantic head constant of an expression (resolving kernel `.proj S idx _` to
+`S ++ fieldName` via `getStructureInfo?`, and resolving local-function application
+`f constKey` to `constKey` when `f` is a local fvar). -/
+private def exprSemanticHead? (env : Environment) (e : Expr) : Option Name :=
+  let e := e.consumeMData
+  let fn := e.getAppFn.consumeMData
+  match fn with
+  | .const c _ => some c
+  | .proj s idx _ =>
+    match getStructureInfo? env s with
+    | some info =>
+      if h : idx < info.fieldNames.size then
+        some (s ++ info.fieldNames[idx])
+      else some s
+    | none => some s
+  | .fvar _ =>
+    let args := e.getAppArgs
+    if args.size == 1 then args[0]!.consumeMData.getAppFn.constName? else none
+  | _ => none
+
+/-- Pure outer-`Option` parameter unpacking `∀ v, outerOptFVar = Option.some v → ...` where
+`outerOptFVar` is a bare outer telescope data fvar (ZERO function calls, ZERO constructors,
+ZERO extractor invocations on LHS) and `v ∈ univFVars` is a distinct universally-quantified
+local binder. -/
+private def isPureOuterOptionUnpack (outerDataFVars univFVars : FVarIdSet)
+    (lhs rhs : Expr) : Bool :=
+  match lhs.consumeMData with
+  | .fvar optId =>
+    if !outerDataFVars.contains optId then false
+    else
+      let rhs := rhs.consumeMData
+      if rhs.isAppOfArity ``Option.some 2 then
+        match rhs.appArg!.consumeMData with
+        | .fvar v => univFVars.contains v && v != optId
+        | _ => false
+      else false
+  | _ => false
+
+/-- Tightly locked structural/index Prop guard check inside conclusions (Pass-4 `P1-1` Vector 1 & 4):
+- **NEVER** exempts `Eq` or `Ne` (blocks `c ≠ c`, `c.tag + 1 = 0`, and unconstructed equational
+  extractors `unconstructedExtractor x = .ok w`);
+- **NEVER** allows outer telescope fvars (`c.tag < c.tag`, `c ∈ []`) or existential witnesses
+  (`∃ n, n < n → ...`, `∃ n, n < 1 → ...`, `∃ xs, ∀ a ∈ xs, ...`) to satisfy a structural guard;
+- **ONLY** allows:
+  1. Bounded universal indexing `i < bound`, `i ≤ bound`, `k ≤ i` where `i ∈ univFVars`,
+     `lhs` and `rhs` are non-defEq, `bound` does not contain `i` or any unconstrained
+     existential witness, no `*`/`-`/`/`/`%` appears, and `bound` is not `0` for `<`;
+  2. Non-empty universal collection membership `pat ∈ coll` where `pat` is a `univFVar` (or
+     constructor pattern over `univFVars`), `coll` does not contain `pat`'s variables or any
+     unconstrained existential witness, and `coll` is not an empty collection literal (`[]`, `#[]`, `∅`). -/
+private def isStructuralConclGuardExpr
+    (univFVars existFVars unconstrainedExistFVars : FVarIdSet)
+    (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let e := e.consumeMData
+  let fn := e.getAppFn.consumeMData
+  let args := e.getAppArgs
+  -- Form B: Universal non-empty collection membership `pat ∈ coll`.
+  let isMem := match fn with
+    | .const head _ => head == ``Membership.mem
+    | .proj s _ _ => s == ``Membership
+    | _ => false
+  if isMem then
+    unless args.size ≥ 2 do return false
+    let coll := args[args.size - 2]!.consumeMData
+    let elem := args[args.size - 1]!.consumeMData
+    let some patVars := extractMemPatternUnivFVars? env univFVars existFVars elem | return false
+    if isEmptyCollectionExpr coll then return false
+    if patVars.any coll.containsFVar then return false
+    if exprHasAnyFVar unconstrainedExistFVars coll then return false
+    return true
+  -- Form A: Bounded universal ordering (`<`, `≤`, `>`, `≥`).
+  let cmpInfo? : Option (Bool × Expr × Expr) :=
+    if args.size < 2 then none else
+    let a := args[args.size - 2]!.consumeMData
+    let b := args[args.size - 1]!.consumeMData
+    match fn with
+    | .const head _ =>
+      if head == ``LT.lt || head == ``Nat.lt then some (true, a, b)
+      else if head == ``LE.le || head == ``Nat.le then some (false, a, b)
+      else if head == ``GT.gt then some (true, b, a)
+      else if head == ``GE.ge then some (false, b, a)
+      else none
+    | .proj s _ _ =>
+      if s == ``LT then some (true, a, b)
+      else if s == ``LE then some (false, a, b)
+      else none
+    | _ => none
+  let some (isStrict, lhs, rhs) := cmpInfo? | return false
+  if hasForbiddenGuardOp lhs || hasForbiddenGuardOp rhs then return false
+  if lhs == rhs then return false
+  if (← try isDefEq lhs rhs catch _ => pure false) then return false
+  if isStrict then
+    if isNatZeroLit rhs then return false
+    let some (v, off?) := extractUnivIndexFVar? env univFVars lhs | return false
+    if existFVars.contains v then return false
+    if rhs.containsFVar v then return false
+    if exprHasAnyFVar unconstrainedExistFVars rhs then return false
+    if let (some k, some b) := (off?, evalNatLit? rhs) then
+      unless k < b do return false
+    return true
+  else
+    -- Upper bound: `v ≤ rhs`
+    if let some (v, off?) := extractUnivIndexFVar? env univFVars lhs then
+      if !existFVars.contains v && !rhs.containsFVar v &&
+         !exprHasAnyFVar unconstrainedExistFVars rhs then
+        let offsetOk : Bool := match off?, evalNatLit? rhs with
+          | some k, some b => decide (k ≤ b)
+          | some _, none => !isNatZeroLit rhs
+          | none, _ => true
+        if offsetOk then return true
+    -- Lower bound: `lhs ≤ v` (e.g. `b.toNat ≥ 2`)
+    if let some (v, none) := extractUnivIndexFVar? env univFVars rhs then
+      if !existFVars.contains v && !lhs.containsFVar v &&
+         !exprHasAnyFVar unconstrainedExistFVars lhs then
+        if rhs.isAppOf ``UInt8.toNat then
+          match evalNatLit? lhs with
+          | some k => return k < 256
+          | none => return false
+        else
+          return true
+    return false
+
+/-- True iff `e` is a vacuous empty/false proposition or type (`False`, `Empty`, `PEmpty`). -/
+private def isVacuousDomain (e : Expr) : Bool :=
+  e.isConstOf ``False || e.isConstOf ``Empty || e.isConstOf ``PEmpty
+
+/-- True iff `e` is trivially provable without any soundness work (`True`, `¬ False`,
+reflexive `a = a`, `a ≤ a`, `0 ≤ n` on `Nat`, conjunctions of trivial props, disjunctions
+with a trivial branch). Used to reject vacuous `Or` conclusions (Pass-4 `P1-1` Vector 2). -/
+private partial def isTriviallyTrueProp (e : Expr) (fuel : Nat := 16) : MetaM Bool := do
+  if fuel == 0 then return false
+  let e := e.consumeMData
+  if e.isConstOf ``True then return true
+  if e.isAppOfArity ``Not 1 then
+    return e.appArg!.consumeMData.isConstOf ``False
+  if e.isAppOfArity ``Eq 3 then
+    let a := e.appFn!.appArg!.consumeMData
+    let b := e.appArg!.consumeMData
+    if a == b then return true
+    return ← try isDefEq a b catch _ => pure false
+  let fn := e.getAppFn.consumeMData
+  let args := e.getAppArgs
+  if args.size ≥ 2 then
+    let a := args[args.size - 2]!.consumeMData
+    let b := args[args.size - 1]!.consumeMData
+    let lePair? : Option (Expr × Expr) := match fn with
+      | .const c _ =>
+        if c == ``LE.le || c == ``Nat.le then some (a, b)
+        else if c == ``GE.ge then some (b, a)
+        else none
+      | .proj s _ _ => if s == ``LE then some (a, b) else none
+      | _ => none
+    if let some (lo, hi) := lePair? then
+      if lo == hi then return true
+      if (← try isDefEq lo hi catch _ => pure false) then return true
+      if isNatZeroLit lo then
+        let loIsNat ← try isDefEq (← inferType lo) (Expr.const ``Nat []) catch _ => pure false
+        if loIsNat then return true
+  if e.isAppOfArity ``And 2 then
+    let l ← isTriviallyTrueProp e.appFn!.appArg! (fuel - 1)
+    if !l then return false
+    return ← isTriviallyTrueProp e.appArg! (fuel - 1)
+  if e.isAppOfArity ``Or 2 then
+    if ← isTriviallyTrueProp e.appFn!.appArg! (fuel - 1) then return true
+    return ← isTriviallyTrueProp e.appArg! (fuel - 1)
+  if e.isAppOfArity ``Exists 2 then
+    if let .lam n ty body bi := e.appArg!.consumeMData then
+      return ← withLocalDecl n bi ty fun x =>
+        isTriviallyTrueProp (body.instantiate1 x) (fuel - 1)
+  match e with
+  | .forallE n dom body bi =>
+    return ← withLocalDecl n bi dom fun x =>
+      isTriviallyTrueProp (body.instantiate1 x) (fuel - 1)
+  | _ => return false
+
+/-- True iff `(l, r)` is a tautological excluded-middle pair (`P ∨ ¬ P`, `a = b ∨ a ≠ b`). -/
+private def isExcludedMiddlePair (l r : Expr) : MetaM Bool := do
+  let l := l.consumeMData
+  let r := r.consumeMData
+  if l.isAppOfArity ``Not 1 then
+    if ← try isDefEq l.appArg! r catch _ => pure false then return true
+  if r.isAppOfArity ``Not 1 then
+    if ← try isDefEq r.appArg! l catch _ => pure false then return true
+  if l.isAppOfArity ``Eq 3 && r.isAppOfArity ``Ne 3 then
+    let eq1 ← try isDefEq l.appFn!.appArg! r.appFn!.appArg! catch _ => pure false
+    let eq2 ← try isDefEq l.appArg! r.appArg! catch _ => pure false
+    if eq1 && eq2 then return true
+  if r.isAppOfArity ``Eq 3 && l.isAppOfArity ``Ne 3 then
+    let eq1 ← try isDefEq r.appFn!.appArg! l.appFn!.appArg! catch _ => pure false
+    let eq2 ← try isDefEq r.appArg! l.appArg! catch _ => pure false
+    if eq1 && eq2 then return true
+  return false
+
+/-- True iff `e` is a conjunction containing at least one non-quantified conjunct referencing
+`fid` (used to distinguish genuinely constrained existentials like `∃ v, f x = some v ∧ ...`
+from unconstrained vacuous existentials like `∃ xs, ∀ a ∈ xs, Anchor c`). -/
+private partial def hasConstrainingConjunctFor (fid : FVarId) (e : Expr)
+    (fuel : Nat := 32) : Bool :=
+  if fuel == 0 then false else
+  let e := e.consumeMData
+  if e.isAppOfArity ``And 2 then
+    hasConstrainingConjunctFor fid e.appFn!.appArg! (fuel - 1) ||
+    hasConstrainingConjunctFor fid e.appArg! (fuel - 1)
+  else if e.isAppOfArity ``Exists 2 then
+    if let .lam _ _ body _ := e.appArg!.consumeMData then
+      hasConstrainingConjunctFor fid body (fuel - 1)
+    else false
+  else
+    match e with
+    | .forallE .. => false
+    | .letE _ _ val body _ => hasConstrainingConjunctFor fid (body.instantiate1 val) (fuel - 1)
+    | _ => e.containsFVar fid
+
+/-- Primitive/stdlib `Prop` heads that `checkConclusionExpr` treats as leaf relations rather
+than transparent project wrapper `def`s. -/
+private def isPrimitiveOrStdlibPropHead (c : Name) : Bool :=
+  let s := c.toString
+  s.startsWith "Init." || s.startsWith "Std." || s.startsWith "Lean." ||
+  c == ``Eq || c == ``Ne || c == ``And || c == ``Or || c == ``Not || c == ``Exists ||
+  c == ``False || c == ``True || c == ``Iff || c == ``Nonempty ||
+  c == ``LT.lt || c == ``LE.le || c == ``GT.gt || c == ``GE.ge ||
+  c == ``Nat.lt || c == ``Nat.le || c == ``Membership.mem ||
+  c == ``List.IsPrefix || c == ``List.Nodup || c == ``Decidable || c == ``HasSubset.Subset
 
 /-- Check whether `∀ (W : Type u), body` is an explicitly structured closed SetTheory model
 quantifier `∀ (W : Type u) [Ix.Kernel.SetTheory W], ...`. -/
@@ -580,43 +892,162 @@ private def isClosedSetTheoryQuant (pol : PremisePolicy) (stopConsts : NameSet)
       return iRes.expr.getAppFn.isConstOf `Ix.Kernel.SetTheory
     | _ => return false
 
-/-- Peek one unfolding step on a transparent `Prop` definition inside a conclusion to detect
-sneaky vacuous wrappers (`def Sneaky := False → P`, `def SneakyTrue := True`,
-`def SneakyOrFalse := P ∨ False`) without unfolding legitimate specification predicates. -/
-private def unfoldVacuousWrapper? (pol : PremisePolicy) (stopConsts : NameSet)
-    (e : Expr) : MetaM (Option Expr) := do
-  let some c := e.getAppFn.constName? | return none
-  if stopConsts.contains c || isAnyBannedName pol.bannedSubexpr c then return none
-  let env ← getEnv
-  let some (.defnInfo _) := env.find? c | return none
-  let isPropE ← try isProp e catch _ => pure false
-  unless isPropE do return none
-  let some u ← unfoldDefinition? e | return none
-  let u := u.consumeMData
-  let u := if u.isHeadBetaTarget then u.headBeta else u
-  if u.isConstOf ``False || u.isConstOf ``True || u.isAppOf ``Not then
-    return some u
-  if u.isAppOfArity ``Or 2 &&
-     (u.appArg!.consumeMData.isConstOf ``False || u.appFn!.appArg!.consumeMData.isConstOf ``False) then
-    return some u
-  if let .forallE _ dom _ _ := u then
-    let dRes ← normalizePremise pol.bannedSubexpr stopConsts dom false false
-    if dRes.truncated || isVacuousDomain dRes.expr ||
-       !dRes.hardHits.isEmpty || !dRes.relHits.isEmpty then
-      return some u
-  return none
+/-- Build the `NameSet` of constants that `checkConclusionExpr` does NOT unfold during
+normalization. Crucially **EXCLUDES** `pol.requiredAnchors` so required-anchor `def` wrappers
+(such as `Ep1ProfileTerminalConclusion` / `TerminalOuterSoundBits124` or `SneakyEqGuard`) are
+ALWAYS unfolded and audited for hidden soundness hypotheses (Pass-4 `P1-1` Vector 3)! -/
+private def buildConclStopConsts (pol : PremisePolicy) : NameSet := Id.run do
+  let mut s : NameSet := {}
+  s := s.insert pol.verifyFn
+  for c in #[``Eq, ``Ne, ``Membership.mem, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge] do
+    s := s.insert c
+  for c in pol.allowedDataTypes do s := s.insert c
+  for c in pol.allowedInsts do s := s.insert c
+  for c in pol.allowedHyps do s := s.insert c
+  for c in pol.allowedConclHyps do s := s.insert c
+  for p in pol.pinnedArgs do
+    for c in p.allowedConsts do s := s.insert c
+  for c in globalBannedSymbols ++ pol.bannedSubexpr do s := s.insert c
+  return s
 
-/-- Recursively audit `concl` across `And`, `Or`, `Exists`, `letE`, and `.forallE` (`P0-2`),
-preventing conjunction-conclusion telescope bypasses (`BasicHeaderFact c ∧ (False → FullSoundness)`
-or smuggling `Type*` carriers / unwhitelisted `Prop` premises inside `concl`). -/
-private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : NameSet)
-    (outerDataFVars : FVarIdSet) (e : Expr)
-    (isRootConcl : Bool := true) (atTopConjunct : Bool := true) (fuel : Nat := 128) :
+/-- Iteratively head-beta-reduce nested lambda applications (e.g. `(fun h => (fun _ => False) b) x`
+produced when unfolding `*.match_k` under `loadExts := false` into `dite`). -/
+private def headBetaStar (e : Expr) (fuel : Nat := 16) : Expr :=
+  match fuel with
+  | 0 => e.consumeMData
+  | fuel' + 1 =>
+    let e := e.consumeMData
+    if e.isHeadBetaTarget then headBetaStar e.headBeta fuel' else e
+
+/-- Iteratively flatten right/left-nested `And` conjunctions so deep conjunctions consume
+O(1) Lean recursion stack frames (staying well inside default `maxRecDepth = 512`). -/
+private def flattenAndConjuncts (e : Expr) : Array Expr := Id.run do
+  let mut out : Array Expr := #[]
+  let mut stack : Array Expr := #[e]
+  while !stack.isEmpty do
+    let cur := stack.back!.consumeMData
+    stack := stack.pop
+    if cur.isAppOfArity ``And 2 then
+      stack := stack.push cur.appArg!
+      stack := stack.push cur.appFn!.appArg!
+    else
+      out := out.push cur
+  return out
+
+/-- Audit a single `Prop` implication premise `dom'` inside a conclusion (supporting
+structured `Not.<pred>`, non-reflexive `Ne.<lhsHead>`, `Eq` LHS-head whitelisting, and
+disjunctive premises `P ∨ Q` where BOTH disjuncts must independently pass). -/
+private partial def checkConclPropPremise (pol : PremisePolicy)
+    (outerDataFVars univFVars existFVars unconstrainedExistFVars : FVarIdSet)
+    (binderName : Name) (dom' : Expr) (fuel : Nat := 16) : MetaM (Array AuditIssue) := do
+  if fuel == 0 then
+    return #[{ kind := .budgetExceeded, message := s!"premise check exceeded fuel on `{binderName}`" }]
+  let dom' := dom'.consumeMData
+  if isVacuousDomain dom' then
+    return #[{
+      kind := .vacuousConclusion
+      message := s!"conclusion contains vacuous `{← ppExpr dom'}` implication premise `{binderName}`"
+    }]
+  let env ← getEnv
+  -- Disjunctive premise `P ∨ Q → R`: BOTH disjuncts must independently pass!
+  if dom'.isAppOfArity ``Or 2 then
+    let lIss ← checkConclPropPremise pol outerDataFVars univFVars existFVars
+      unconstrainedExistFVars binderName dom'.appFn!.appArg! (fuel - 1)
+    let rIss ← checkConclPropPremise pol outerDataFVars univFVars existFVars
+      unconstrainedExistFVars binderName dom'.appArg! (fuel - 1)
+    return lIss ++ rIss
+  -- Negated premise `¬ P → R`: reject `¬ True` / `¬ (a = a)`; require explicit `Not.<head>`.
+  if dom'.isAppOfArity ``Not 1 then
+    let inner := dom'.appArg!.consumeMData
+    if ← isTriviallyTrueProp inner then
+      return #[{
+        kind := .vacuousConclusion
+        message := s!"conclusion contains vacuous negated premise `{binderName} : {← ppExpr dom'}`"
+      }]
+    let innerHead := exprSemanticHead? env inner |>.getD .anonymous
+    let negHead := `Not ++ innerHead
+    if pol.allowedHyps.contains negHead || pol.allowedConclHyps.contains negHead then
+      return #[]
+    let domStr := (← ppExpr dom').pretty 160
+    return #[{
+      kind := .unwhitelistedPropHyp
+      symbol? := some negHead
+      message := s!"conclusion contains unwhitelisted Prop premise `{binderName} : {domStr}` (head `{negHead}`)"
+    }]
+  -- Inequality premise `a ≠ b → R`: ALWAYS reject reflexive `a ≠ a` and closed ground `Ne`;
+  -- otherwise require explicit `Ne.<lhsHead>`.
+  if dom'.isAppOfArity ``Ne 3 then
+    let lhs := dom'.appFn!.appArg!.consumeMData
+    let rhs := dom'.appArg!.consumeMData
+    let isRefl := lhs == rhs || (← try isDefEq lhs rhs catch _ => pure false)
+    if isRefl || !dom'.hasFVar then
+      let domStr := (← ppExpr dom').pretty 160
+      return #[{
+        kind := .unwhitelistedPropHyp
+        symbol? := some ``Ne
+        message := s!"conclusion contains vacuous/unwhitelisted inequality premise `{binderName} : {domStr}` (head `Ne`)"
+      }]
+    let lhsHead := exprSemanticHead? env lhs |>.getD ``Ne
+    let neHead := `Ne ++ lhsHead
+    if pol.allowedHyps.contains neHead || pol.allowedConclHyps.contains neHead then
+      return #[]
+    let domStr := (← ppExpr dom').pretty 160
+    return #[{
+      kind := .unwhitelistedPropHyp
+      symbol? := some neHead
+      message := s!"conclusion contains unwhitelisted Prop premise `{binderName} : {domStr}` (head `{neHead}`)"
+    }]
+  -- Structural bounded universal index or non-empty membership guard.
+  if ← isStructuralConclGuardExpr univFVars existFVars unconstrainedExistFVars dom' then
+    return #[]
+  -- Equational premise `lhs = rhs → R`: reject closed ground `Eq`, permit pure outer-Option
+  -- parameter unpacking (`outerOptFVar = some freshUnivVar`), and otherwise require explicit
+  -- LHS semantic head whitelisting in `allowedHyps ∪ allowedConclHyps`.
+  if dom'.isAppOfArity ``Eq 3 then
+    let lhs := dom'.appFn!.appArg!.consumeMData
+    let rhs := dom'.appArg!.consumeMData
+    if !dom'.hasFVar then
+      let head := exprSemanticHead? env lhs |>.getD ``Eq
+      let domStr := (← ppExpr dom').pretty 160
+      return #[{
+        kind := .unwhitelistedPropHyp
+        symbol? := some head
+        message := s!"conclusion contains closed equational premise `{binderName} : {domStr}` (head `{head}`)"
+      }]
+    if isPureOuterOptionUnpack outerDataFVars univFVars lhs rhs then
+      return #[]
+    let head := exprSemanticHead? env lhs |>.getD ``Eq
+    if pol.allowedHyps.contains head || pol.allowedConclHyps.contains head then
+      return #[]
+    let domStr := (← ppExpr dom').pretty 160
+    return #[{
+      kind := .unwhitelistedPropHyp
+      symbol? := some head
+      message := s!"conclusion contains unwhitelisted equational premise `{binderName} : {domStr}` (head `{head}`)"
+    }]
+  -- Ordinary Prop predicate premise: must match `allowedHyps ∪ allowedConclHyps`.
+  let head := dom'.getAppFn.constName?.getD (if dom'.isForall then `Forall else .anonymous)
+  if pol.allowedHyps.contains head || pol.allowedConclHyps.contains head then
+    return #[]
+  let domStr := (← ppExpr dom').pretty 160
+  return #[{
+    kind := .unwhitelistedPropHyp
+    symbol? := some head
+    message := s!"conclusion contains unwhitelisted Prop premise `{binderName} : {domStr}` (head `{head}`)"
+  }]
+
+/-- Recursively audit `concl` across `And`, `Or`, `Exists`, `letE`, `.forallE`, `ite`/`dite`,
+`casesOn`, transparent project `Prop` `def`s (including `requiredAnchors`!), and 1-constructor
+non-recursive `Prop` structures (`P0-2` + Pass-4 `P1-1` Vectors 1–4). -/
+private partial def checkConclusionExpr (pol : PremisePolicy) (conclStopConsts : NameSet)
+    (outerDataFVars anchoredFVars univFVars existFVars unconstrainedExistFVars : FVarIdSet)
+    (seenDefs : NameSet) (e : Expr)
+    (isRootConcl : Bool := true) (atTopConjunct : Bool := true) (fuel : Nat := 256) :
     MetaM (Array AuditIssue) := do
   if fuel == 0 then
     return #[{ kind := .budgetExceeded, message := "conclusion inspection exceeded fuel limit" }]
   let mut issues : Array AuditIssue := #[]
-  let nRes ← normalizePremise pol.bannedSubexpr stopConsts e false false
+  let nRes ← normalizePremise pol.bannedSubexpr conclStopConsts e false false
   if nRes.truncated then
     issues := issues.push { kind := .budgetExceeded, message := "normalization fuel/node budget exceeded inside conclusion" }
   for (sym, path) in nRes.hardHits ++ nRes.relHits do
@@ -625,9 +1056,7 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
       symbol? := some sym
       message := s!"banned symbol `{sym}` inside conclusion ({path})"
     }
-  let mut c := nRes.expr
-  if let some u ← unfoldVacuousWrapper? pol stopConsts c then
-    c := u
+  let c := nRes.expr
   if c.isConstOf ``False then
     return issues.push { kind := .vacuousConclusion, message := "conclusion conjunct is `False`" }
   if c.isConstOf ``True then
@@ -635,17 +1064,20 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
   if c.isAppOf ``Not then
     if isRootConcl then
       return issues.push { kind := .vacuousConclusion, message := s!"top-level negated conclusion `{← ppExpr c}`" }
-    let innerRes ← normalizePremise pol.bannedSubexpr stopConsts c.appArg! false false
+    let innerRes ← normalizePremise pol.bannedSubexpr conclStopConsts c.appArg! false false
     if innerRes.truncated then
       issues := issues.push { kind := .budgetExceeded, message := "normalization budget exceeded inside negated conclusion conjunct" }
     if innerRes.expr.isConstOf ``False || innerRes.expr.isConstOf ``True then
       return issues.push { kind := .vacuousConclusion, message := s!"conclusion conjunct is trivially `{← ppExpr c}`" }
+    return issues
   if isRootConcl && c.isAppOf ``Ne then
     return issues.push { kind := .vacuousConclusion, message := s!"top-level negated conclusion `{← ppExpr c}`" }
   if c.isAppOfArity ``And 2 then
-    let lIss ← checkConclusionExpr pol stopConsts outerDataFVars c.appFn!.appArg! false atTopConjunct (fuel - 1)
-    let rIss ← checkConclusionExpr pol stopConsts outerDataFVars c.appArg! false atTopConjunct (fuel - 1)
-    return issues ++ lIss ++ rIss
+    for conj in flattenAndConjuncts c do
+      let cIss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+        existFVars unconstrainedExistFVars seenDefs conj false atTopConjunct (fuel - 1)
+      issues := issues ++ cIss
+    return issues
   if c.isAppOfArity ``Or 2 then
     let l := c.appFn!.appArg!.consumeMData
     let r := c.appArg!.consumeMData
@@ -654,30 +1086,92 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
         kind := .vacuousConclusion
         message := "conclusion contains vacuous `∨ False` / `False ∨` disjunct"
       }
-    let lIss ← checkConclusionExpr pol stopConsts outerDataFVars l false false (fuel - 1)
-    let rIss ← checkConclusionExpr pol stopConsts outerDataFVars r false false (fuel - 1)
+    if (← isTriviallyTrueProp l) || (← isTriviallyTrueProp r) then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := s!"conclusion disjunction `{← ppExpr c}` contains a trivially true disjunct"
+      }
+    if ← isExcludedMiddlePair l r then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := s!"conclusion disjunction `{← ppExpr c}` is a tautological excluded-middle pair"
+      }
+    if isRootConcl && pol.requiredAnchors.isEmpty then
+      issues := issues.push {
+        kind := .vacuousConclusion
+        message := s!"top-level `Or` conclusion `{← ppExpr c}` without required anchors on every disjunct is forbidden"
+      }
+    let lIss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+      existFVars unconstrainedExistFVars seenDefs l false false (fuel - 1)
+    let rIss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+      existFVars unconstrainedExistFVars seenDefs r false false (fuel - 1)
     return issues ++ lIss ++ rIss
   if c.isAppOfArity ``Exists 2 then
     let lam := c.appArg!.consumeMData
     if let .lam n ty body bi := lam then
-      let tyRes ← normalizePremise pol.bannedSubexpr stopConsts ty false false
+      let tyRes ← normalizePremise pol.bannedSubexpr conclStopConsts ty false false
       if tyRes.truncated then
         issues := issues.push { kind := .budgetExceeded, message := s!"normalization exceeded budget on existential `{n}`" }
       if isVacuousDomain tyRes.expr then
         issues := issues.push { kind := .vacuousConclusion, message := s!"existential witness `{n}` has vacuous domain `{← ppExpr tyRes.expr}`" }
-      let bIss ← withLocalDecl n bi tyRes.expr fun x =>
-        checkConclusionExpr pol stopConsts outerDataFVars (body.instantiate1 x) false false (fuel - 1)
+      let bIss ← withLocalDecl n bi tyRes.expr fun x => do
+        let xid := x.fvarId!
+        let b := body.instantiate1 x
+        let existFVars' := existFVars.insert xid
+        let isConstrained := hasConstrainingConjunctFor xid b
+        let unconstrained' :=
+          if isConstrained then unconstrainedExistFVars
+          else unconstrainedExistFVars.insert xid
+        let anchored' :=
+          if exprHasAnyFVar anchoredFVars tyRes.expr || (isConstrained && exprHasAnyFVar anchoredFVars b)
+          then anchoredFVars.insert xid else anchoredFVars
+        -- Preserve `atTopConjunct` through `Exists` so disconnected `∀`s cannot hide inside `∃` (Pass-4 Vector 4)!
+        checkConclusionExpr pol conclStopConsts outerDataFVars anchored' univFVars existFVars'
+          unconstrained' seenDefs b false atTopConjunct (fuel - 1)
       return issues ++ bIss
     return issues
+  -- Recurse into `ite` / `dite` returning `Prop` (matching `matchMatcherApp?` semantics so
+  -- `loadExts := false` CLI runs behave identically to compile-time `AuditEnv`).
+  if c.isAppOfArity ``ite 5 then
+    let args := c.getAppArgs
+    let tClean := headBetaStar args[3]!
+    let eClean := headBetaStar args[4]!
+    let tTriv := !isRootConcl && (tClean.isConstOf ``True || tClean.isConstOf ``False)
+    let eTriv := !isRootConcl && (eClean.isConstOf ``True || eClean.isConstOf ``False)
+    if tTriv && eTriv then
+      return issues.push { kind := .vacuousConclusion, message := "both branches of `Prop` `ite` are trivially `True`/`False`" }
+    let tIss ← if tTriv then pure #[] else
+      checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+        existFVars unconstrainedExistFVars seenDefs tClean isRootConcl false (fuel - 1)
+    let eIss ← if eTriv then pure #[] else
+      checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+        existFVars unconstrainedExistFVars seenDefs eClean isRootConcl false (fuel - 1)
+    return issues ++ tIss ++ eIss
+  if c.isAppOfArity ``dite 5 then
+    let args := c.getAppArgs
+    let cond := args[1]!
+    let (tIss, tTriv) ← withLocalDecl `h .default cond fun x => do
+      let applied := headBetaStar (mkApp args[3]!.consumeMData x)
+      if !isRootConcl && (applied.isConstOf ``True || applied.isConstOf ``False) then
+        pure (#[], true)
+      else
+        let iss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+          existFVars unconstrainedExistFVars seenDefs applied isRootConcl false (fuel - 1)
+        pure (iss, false)
+    let (eIss, eTriv) ← withLocalDecl `h .default (mkApp (Expr.const ``Not []) cond) fun x => do
+      let applied := headBetaStar (mkApp args[4]!.consumeMData x)
+      if !isRootConcl && (applied.isConstOf ``True || applied.isConstOf ``False) then
+        pure (#[], true)
+      else
+        let iss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+          existFVars unconstrainedExistFVars seenDefs applied isRootConcl false (fuel - 1)
+        pure (iss, false)
+    if tTriv && eTriv then
+      issues := issues.push { kind := .vacuousConclusion, message := "both branches of `Prop` `dite` are trivially `True`/`False`" }
+    return issues ++ tIss ++ eIss
   match c with
   | .forallE n dom body bi =>
-    if atTopConjunct && !pol.allowDisconnectedConclForalls && !outerDataFVars.isEmpty &&
-       !exprHasAnyFVar outerDataFVars c then
-      issues := issues.push {
-        kind := .unanchoredConclusion
-        message := s!"disconnected universally quantified conclusion conjunct `{← ppExpr c}` references zero outer telescope variables"
-      }
-    let domRes ← normalizePremise pol.bannedSubexpr stopConsts dom false false
+    let domRes ← normalizePremise pol.bannedSubexpr conclStopConsts dom false false
     if domRes.truncated then
       issues := issues.push { kind := .budgetExceeded, message := s!"normalization exceeded budget on conclusion binder `{n}`" }
     for (sym, path) in domRes.hardHits ++ domRes.relHits do
@@ -687,8 +1181,15 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
         message := s!"banned symbol `{sym}` in conclusion binder `{n}` ({path})"
       }
     let dom' := domRes.expr
+    let domIsProp ← try isProp dom' catch _ => pure false
+    if atTopConjunct && !pol.allowDisconnectedConclForalls && !anchoredFVars.isEmpty &&
+       !exprHasAnyFVar anchoredFVars c then
+      issues := issues.push {
+        kind := .unanchoredConclusion
+        message := s!"disconnected universally quantified conclusion conjunct `{← ppExpr c}` references zero outer telescope variables"
+      }
     if dom'.isSort && !dom'.isProp then
-      let isSetTh ← isClosedSetTheoryQuant pol stopConsts n dom' body bi
+      let isSetTh ← isClosedSetTheoryQuant pol conclStopConsts n dom' body bi
       if !isSetTh && !(pol.allowTypeCarrier && pol.allowConclDomainCarriers) then
         issues := issues.push {
           kind := .forbiddenTypeCarrier
@@ -702,32 +1203,145 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
           symbol? := some head
           message := s!"conclusion introduces unwhitelisted typeclass binder `[{n} : {← ppExpr dom'}]` (head `{head}`)"
         }
-    else if ← isProp dom' then
-      if isVacuousDomain dom' then
-        issues := issues.push {
-          kind := .vacuousConclusion
-          message := s!"conclusion contains vacuous `{← ppExpr dom'}` implication premise `{n}`"
-        }
-      else
-        let head := dom'.getAppFn.constName?.getD (if dom'.isForall then `Forall else .anonymous)
-        let allowedStructural := isStructuralConclGuardExpr dom'
-        let allowedExplicit := pol.allowedHyps.contains head || pol.allowedConclHyps.contains head
-        unless allowedStructural || allowedExplicit do
-          let domStr := (← ppExpr dom').pretty 160
-          issues := issues.push {
-            kind := .unwhitelistedPropHyp
-            symbol? := some head
-            message := s!"conclusion contains unwhitelisted Prop premise `{n} : {domStr}` (head `{head}`)"
-          }
+    else if domIsProp then
+      let pIss ← checkConclPropPremise pol outerDataFVars univFVars existFVars
+        unconstrainedExistFVars n dom'
+      issues := issues ++ pIss
     else if isVacuousDomain dom' then
       issues := issues.push {
         kind := .vacuousConclusion
         message := s!"conclusion universally quantifies over empty domain `{n} : {← ppExpr dom'}`"
       }
     let bodyIss ← withLocalDecl n bi dom' fun x =>
-      checkConclusionExpr pol stopConsts outerDataFVars (body.instantiate1 x) false false (fuel - 1)
+      let univFVars' := if !domIsProp && bi != .instImplicit && !(dom'.isSort && !dom'.isProp)
+        then univFVars.insert x.fvarId! else univFVars
+      checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars' existFVars
+        unconstrainedExistFVars seenDefs (body.instantiate1 x) false false (fuel - 1)
     return issues ++ bodyIss
   | _ =>
+    let env ← getEnv
+    -- Inspect every arm of a `Prop`-returning `match` (`*.match_k` matcher application)!
+    if let some ma ← matchMatcherApp? c then
+      let cIsProp ← try isProp c catch _ => pure false
+      if cIsProp then
+        let mut nonTrivialBranches : Nat := 0
+        for alt in ma.alts do
+          let (mIss, isBareTrue) ← lambdaTelescope alt fun xs body => do
+            let mut ufv := univFVars
+            for x in xs do
+              let decl ← x.fvarId!.getDecl
+              let isP ← try isProp decl.type catch _ => pure false
+              if !isP && decl.binderInfo != .instImplicit then
+                ufv := ufv.insert x.fvarId!
+            let bodyClean := headBetaStar body
+            if !isRootConcl && (bodyClean.isConstOf ``True || bodyClean.isConstOf ``False) then
+              pure (#[], true)
+            else
+              let iss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars
+                ufv existFVars unconstrainedExistFVars seenDefs bodyClean isRootConcl false (fuel - 1)
+              pure (iss, false)
+          if !isBareTrue then
+            nonTrivialBranches := nonTrivialBranches + 1
+          issues := issues ++ mIss
+        if !ma.alts.isEmpty && nonTrivialBranches == 0 then
+          issues := issues.push {
+            kind := .vacuousConclusion
+            message := s!"all branches of `Prop` match `{ma.matcherName}` are trivially `True`"
+          }
+        return issues
+    if let some headName := c.getAppFn.consumeMData.constName? then
+      -- Unfold `casesOn` / `recOn` wrappers into their kernel `.rec` eliminator so every
+      -- branch returning `Prop` is inspected (Pass-4 Vector 3)!
+      if isCasesOnRecursor env headName || isRecOnRecursor env headName then
+        if let some (.defnInfo info) := env.find? headName then
+          let lvls := c.getAppFn.consumeMData.constLevels!
+          let u := ((info.value.instantiateLevelParams info.levelParams lvls).beta c.getAppArgs).consumeMData
+          let u := if u.isHeadBetaTarget then u.headBeta else u
+          return issues ++ (← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars
+            univFVars existFVars unconstrainedExistFVars (seenDefs.insert headName) u
+            isRootConcl atTopConjunct (fuel - 1))
+      -- Recurse into every minor branch of a `Prop`-returning kernel `.rec` eliminator!
+      if let some (.recInfo rv) := env.find? headName then
+        let cIsProp ← try isProp c catch _ => pure false
+        if cIsProp then
+          let args := c.getAppArgs
+          let firstMinor := rv.getFirstMinorIdx
+          let mut nonTrivialBranches : Nat := 0
+          for i in [0:rv.numMinors] do
+            if firstMinor + i < args.size then
+              let minor := args[firstMinor + i]!
+              let (mIss, isBareTrue) ← lambdaTelescope minor fun xs body => do
+                let mut ufv := univFVars
+                for x in xs do
+                  let decl ← x.fvarId!.getDecl
+                  let isP ← try isProp decl.type catch _ => pure false
+                  if !isP && decl.binderInfo != .instImplicit then
+                    ufv := ufv.insert x.fvarId!
+                let bodyClean := headBetaStar body
+                if !isRootConcl && (bodyClean.isConstOf ``True || bodyClean.isConstOf ``False) then
+                  pure (#[], true)
+                else
+                  let iss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars
+                    ufv existFVars unconstrainedExistFVars seenDefs bodyClean isRootConcl false (fuel - 1)
+                  pure (iss, false)
+              if !isBareTrue then
+                nonTrivialBranches := nonTrivialBranches + 1
+              issues := issues ++ mIss
+          if rv.numMinors > 0 && nonTrivialBranches == 0 then
+            issues := issues.push {
+              kind := .vacuousConclusion
+              message := s!"all branches of `Prop` eliminator `{headName}` are trivially `True`"
+            }
+          return issues
+      -- Unfold transparent AND `@[irreducible]` non-stdlib `Prop` `def`s EVEN IF they appear
+      -- in `pol.requiredAnchors`!
+      if !seenDefs.contains headName && !isAnyBannedName pol.bannedSubexpr headName &&
+         !isPrimitiveOrStdlibPropHead headName then
+        let cIsProp ← try isProp c catch _ => pure false
+        if cIsProp then
+          match env.find? headName with
+          | some (.defnInfo info) =>
+            let unfolded? ← unfoldDefinition? c
+            let uRaw := match unfolded? with
+              | some u => u
+              | none =>
+                let lvls := c.getAppFn.consumeMData.constLevels!
+                (info.value.instantiateLevelParams info.levelParams lvls).beta c.getAppArgs
+            let u := uRaw.consumeMData
+            let u := if u.isHeadBetaTarget then u.headBeta else u
+            let uIss ← checkConclusionExpr pol conclStopConsts outerDataFVars anchoredFVars univFVars
+              existFVars unconstrainedExistFVars (seenDefs.insert headName) u isRootConcl
+              atTopConjunct (fuel - 1)
+            return issues ++ uIss
+          | some (.inductInfo iv) =>
+            -- Also inspect fields of non-recursive 1-constructor `Prop` structures so
+            -- `structure Sneaky : Prop where pf : False → Anchor` cannot bypass the lock!
+            if !iv.isRec && iv.ctors.length == 1 then
+              if let some (.ctorInfo cv) := env.find? iv.ctors.head! then
+                let args := c.getAppArgs
+                if iv.numParams ≤ args.size then
+                  let instTy := cv.type.instantiateLevelParams cv.levelParams
+                    c.getAppFn.consumeMData.constLevels!
+                  let mut curTy := instTy
+                  let mut okParams := true
+                  for i in [0:iv.numParams] do
+                    match curTy with
+                    | .forallE _ _ b _ => curTy := b.instantiate1 args[i]!
+                    | _ => okParams := false
+                  if okParams then
+                    let sIss ← forallTelescope curTy fun xs _ => do
+                      let mut acc : Array AuditIssue := #[]
+                      for x in xs do
+                        let d ← x.fvarId!.getDecl
+                        let isP ← try isProp d.type catch _ => pure false
+                        if isP then
+                          let fIss ← checkConclusionExpr pol conclStopConsts outerDataFVars
+                            anchoredFVars univFVars existFVars unconstrainedExistFVars
+                            (seenDefs.insert headName) d.type false false (fuel - 1)
+                          acc := acc ++ fIss
+                      return acc
+                    return issues ++ sIss
+          | _ => pure ()
     let hasFalseDisjunct := c.find? fun s =>
       s.isAppOfArity ``Or 2 &&
         (s.appArg!.consumeMData.isConstOf ``False || s.appFn!.appArg!.consumeMData.isConstOf ``False)
@@ -739,14 +1353,15 @@ private partial def checkConclusionExpr (pol : PremisePolicy) (stopConsts : Name
     return issues
 
 /-- Check whether `concl` is non-vacuous and free of conjunction-conclusion telescope bypasses
-(`P0-2`). Returns all discovered issues (empty iff clean). -/
-private def checkConclusionNonVacuous (pol : PremisePolicy) (stopConsts : NameSet)
+(`P0-2` + Pass-4 `P1-1` Vectors 1–4). Returns all discovered issues (empty iff clean). -/
+private def checkConclusionNonVacuous (pol : PremisePolicy)
     (outerDataFVars : FVarIdSet) (concl : Expr) : MetaM (Array AuditIssue) :=
-  checkConclusionExpr pol stopConsts outerDataFVars concl true true 128
+  checkConclusionExpr pol (buildConclStopConsts pol) outerDataFVars outerDataFVars {} {} {} {} concl true true 256
 
 /-- Search `e` for an occurrence of `anchor` bound to `anchoredFVars` (outer telescope fvars
 or existential/let binders whose defining witness/body references `anchoredFVars`), refusing
-to count occurrences inside disconnected inner universal quantifications (`P0-2`). -/
+to count occurrences inside disconnected inner universal quantifications (`P0-2`) or inside
+only ONE disjunct of an `Or` (Pass-4 `P1-1` Vector 2). -/
 private partial def findAnchoredConst (pol : PremisePolicy) (stopConsts : NameSet)
     (anchoredFVars : FVarIdSet) (anchor : Name) (e : Expr) (fuel : Nat := 128) : MetaM Bool := do
   if fuel == 0 then return false
@@ -757,8 +1372,10 @@ private partial def findAnchoredConst (pol : PremisePolicy) (stopConsts : NameSe
       return true
     return ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appArg! (fuel - 1)
   if c.isAppOfArity ``Or 2 then
-    if ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appFn!.appArg! (fuel - 1) then
-      return true
+    -- Pass-4 `P1-1` Vector 2: an `Or` conclusion ONLY establishes `anchor` when BOTH disjuncts
+    -- independently contain `anchor` bound to outer telescope variables!
+    let lOk ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appFn!.appArg! (fuel - 1)
+    if !lOk then return false
     return ← findAnchoredConst pol stopConsts anchoredFVars anchor c.appArg! (fuel - 1)
   if c.isAppOfArity ``Exists 2 then
     if let .lam n ty body bi := c.appArg!.consumeMData then
@@ -1167,9 +1784,9 @@ private partial def walkTelescope (pol : PremisePolicy) (stopConsts : NameSet)
   | concl =>
     let env ← getEnv
     modify (recordScan "conclusion" (scanBannedInExpr env pol.bannedSubexpr concl))
-    -- Audit conclusion inside the active local context (`P0-2` bypass lock + anchor binding)!
+    -- Audit conclusion inside the active local context (`P0-2` + Pass-4 `P1-1` bypass lock + anchor binding)!
     let outerDataFVars := (← get).dataFVars
-    let conclIssues ← checkConclusionNonVacuous pol stopConsts outerDataFVars concl
+    let conclIssues ← checkConclusionNonVacuous pol outerDataFVars concl
     let anchorIssues ← checkRequiredAnchors pol stopConsts outerDataFVars concl
     modify fun s => { s with issues := s.issues ++ conclIssues ++ anchorIssues }
     return concl
@@ -1195,7 +1812,8 @@ synthetic-`Expr` negative controls such as injected `sorryAx`/`Lean.ofReduceBool
 def auditExprWithPolicy (mode : AuditMode) (pol : PremisePolicy) (thmType : Expr)
     (thmAxioms : Array Name) (proofClosureNames : Array Name) (sorryOrigins : Array Name)
     (axCache : Ix.Kernel.Audit.Cache) (checkNonVacAndPins : Bool := true) :
-    MetaM (CapstoneAuditReport × Ix.Kernel.Audit.Cache) := do
+    MetaM (CapstoneAuditReport × Ix.Kernel.Audit.Cache) :=
+  withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 4096 }) do
   let env ← getEnv
   let stopConsts := buildStopConsts pol
   let (concl, wst) ← (walkTelescope pol stopConsts thmType).run {}
@@ -1499,6 +2117,7 @@ def runMetaInEnv {α : Type} (env : Environment) (action : MetaM α) : IO α := 
     fileName := "<e2e-statement-lock>"
     fileMap := default
     maxHeartbeats := 0
+    maxRecDepth := 4096
   }
   let (res, _) ← (action.run' {} {}).toIO ctx { env }
   return res

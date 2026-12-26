@@ -388,6 +388,124 @@ theorem bad_conj_lt_zero_guard (x : ByteArray) (c : MockClaim)
     MockSound c ∧ (∀ (n : Nat), n < 0 → MockAnchor c) :=
   ⟨good_mock_capstone x c hv, fun _ h => absurd h (Nat.not_lt_zero _)⟩
 
+/-! ## Pass-4 `P1-1` Adversarial Conclusion-Lock Bypass Controls (Vectors 1–4) -/
+
+/-- Unconstructed mock extractor returning `.error` (tests equational extractor smuggling). -/
+def mockUnconstructedExtractor (_x : ByteArray) : Except String Nat := .error "unconstructed"
+
+/-- Vector 3 sneaky `def` hiding a closed equational contradiction `(0 = 1 → MockAnchor c)`. -/
+def SneakyEqGuard (c : MockClaim) : Prop := ((0 : Nat) = 1 → MockAnchor c)
+
+/-- Vector 3 sneaky `def` hiding a conjunction with `False → MockAnchor c`. -/
+def SneakyConjFalse (c : MockClaim) : Prop := c.tag = c.tag ∧ (False → MockAnchor c)
+
+/-- Vector 3 sneaky `def` hiding a `match` branch with `False → MockAnchor c`. -/
+def SneakyMatchWrapper (c : MockClaim) : Prop :=
+  match c.tag with
+  | 0 => False → MockAnchor c
+  | _ => MockAnchor c
+
+/-- Vector 3 sneaky 1-constructor `Prop` structure hiding `False → MockAnchor c`. -/
+structure SneakyPropStruct (c : MockClaim) : Prop where
+  pf : False → MockAnchor c
+
+-- Bad 37 (Pass-4 Vector 1): FVar-tainted `c ≠ c → MockAnchor c`
+theorem bad_pass4_v1_ne_self (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (c ≠ c → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun h => absurd rfl h⟩
+
+-- Bad 38 (Pass-4 Vector 1): FVar-tainted `c.tag < c.tag → MockAnchor c`
+theorem bad_pass4_v1_lt_self (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (c.tag < c.tag → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun h => absurd h (Nat.lt_irrefl _)⟩
+
+-- Bad 39 (Pass-4 Vector 1): FVar-tainted `c ∈ [] → MockAnchor c`
+theorem bad_pass4_v1_mem_nil (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (c ∈ ([] : List MockClaim) → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun h => nomatch h⟩
+
+-- Bad 40 (Pass-4 Vector 1): Unconstructed equational extractor smuggling
+theorem bad_pass4_v1_unconstructed_extractor (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (∀ (w : Nat), mockUnconstructedExtractor x = .ok w → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun _ h => by cases h⟩
+
+-- Bad 41 (Pass-4 Vector 1): Arithmetic vacuous guard `∀ n, 1 ≤ 0 * n → MockAnchor c`
+theorem bad_pass4_v1_mul_zero_le (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∧ (∀ (n : Nat), 1 ≤ 0 * n → MockAnchor c) :=
+  ⟨good_mock_capstone x c hv, fun _ h => by simp at h⟩
+
+-- Bad 42 (Pass-4 Vector 2): Vacuous `Or` with trivially-true reflexive disjunct `c.tag = c.tag ∨ MockAnchor c`
+theorem bad_pass4_v2_or_refl (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    c.tag = c.tag ∨ MockAnchor c :=
+  Or.inl rfl
+
+-- Bad 43 (Pass-4 Vector 2): `Or` where left disjunct fails to establish required `MockAnchor`
+theorem bad_pass4_v2_or_dead_anchor (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    MockSound c ∨ MockAnchor c :=
+  Or.inl (good_mock_capstone x c hv)
+
+-- Bad 44 (Pass-4 Vector 3): Non-`abbrev` `def` wrapper hiding `(0 = 1 → MockAnchor c)` (even if in `requiredAnchors`!)
+theorem bad_pass4_v3_sneaky_eq_def (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    SneakyEqGuard c :=
+  fun h => absurd h (by decide)
+
+-- Bad 45 (Pass-4 Vector 3): Non-`abbrev` `def` wrapper hiding `c.tag = c.tag ∧ (False → MockAnchor c)` (even if in `requiredAnchors`!)
+theorem bad_pass4_v3_sneaky_conj_false_def (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    SneakyConjFalse c :=
+  ⟨rfl, False.elim⟩
+
+-- Bad 46 (Pass-4 Vector 3): Non-`abbrev` `match` wrapper hiding `False → MockAnchor c`
+theorem bad_pass4_v3_sneaky_match_def (x : ByteArray) (c : MockClaim)
+    (hv : mockVerify pinnedMockVk x = .ok c) :
+    SneakyMatchWrapper c := by
+  unfold SneakyMatchWrapper
+  cases htag : c.tag with
+  | zero => exact False.elim
+  | succ _ => exact good_mock_capstone x c hv
+
+-- Bad 47 (Pass-4 Vector 3): 1-constructor `Prop` structure hiding `False → MockAnchor c`
+theorem bad_pass4_v3_sneaky_prop_struct (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    SneakyPropStruct c :=
+  ⟨False.elim⟩
+
+-- Bad 48 (Pass-4 Vector 4): Nested existential vacuous guard `∃ n, (n < n → MockAnchor c)`
+theorem bad_pass4_v4_exists_lt_self (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    ∃ (n : Nat), (n < n → MockAnchor c) :=
+  ⟨0, fun h => absurd h (Nat.lt_irrefl 0)⟩
+
+-- Bad 49 (Pass-4 Vector 4): Nested existential prover-chosen falsifiable guard `∃ n, (n < 1 → MockAnchor c)`
+theorem bad_pass4_v4_exists_chosen_guard (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    ∃ (n : Nat), (n < 1 → MockAnchor c) :=
+  ⟨1, fun h => absurd h (by decide)⟩
+
+-- Bad 50 (Pass-4 Vector 4): Unconstrained existential empty-list universal `∃ xs, ∀ a ∈ xs, MockAnchor c`
+theorem bad_pass4_v4_exists_empty_list_forall (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    ∃ (xs : List Nat), (∀ a ∈ xs, MockAnchor c) :=
+  ⟨[], fun _ h => nomatch h⟩
+
+/-- Vector 3 sneaky `@[irreducible]` `def` hiding `False → MockAnchor c`. -/
+@[irreducible] def SneakyIrredWrapper (c : MockClaim) : Prop := False → MockAnchor c
+
+-- Bad 51 (Pass-4 Vector 3): `@[irreducible]` `def` wrapper hiding `False → MockAnchor c`
+theorem bad_pass4_v3_sneaky_irred_def (x : ByteArray) (c : MockClaim)
+    (_hv : mockVerify pinnedMockVk x = .ok c) :
+    SneakyIrredWrapper c := by
+  unfold SneakyIrredWrapper
+  exact False.elim
+
 -- Positive Control 7 (P1-3): Tightened `companionTheorem` with genuine acceptance conclusion
 theorem good_companion_accept_witness :
     ∃ (x : ByteArray) (c : MockClaim), mockVerify pinnedMockVk x = .ok c ∧ MockSound c :=
@@ -559,7 +677,67 @@ def negativeControlCases : Array NegativeControlCase := #[
     expectedKind := .vacuousConclusion },
   { label := "NC36-P0-2-conj-vacuous-lt-zero-guard"
     policy := baseMockPolicy "NC36" `IxE2EAudit.Tests.bad_conj_lt_zero_guard
-    expectedKind := .unwhitelistedPropHyp }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC37-Pass4-V1-ne-self-guard"
+    policy := { baseMockPolicy "NC37" `IxE2EAudit.Tests.bad_pass4_v1_ne_self with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC38-Pass4-V1-lt-self-guard"
+    policy := { baseMockPolicy "NC38" `IxE2EAudit.Tests.bad_pass4_v1_lt_self with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC39-Pass4-V1-mem-nil-guard"
+    policy := { baseMockPolicy "NC39" `IxE2EAudit.Tests.bad_pass4_v1_mem_nil with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC40-Pass4-V1-unconstructed-extractor-eq"
+    policy := { baseMockPolicy "NC40" `IxE2EAudit.Tests.bad_pass4_v1_unconstructed_extractor with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC41-Pass4-V1-mul-zero-le-guard"
+    policy := { baseMockPolicy "NC41" `IxE2EAudit.Tests.bad_pass4_v1_mul_zero_le with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC42-Pass4-V2-or-refl-vacuous"
+    policy := { baseMockPolicy "NC42" `IxE2EAudit.Tests.bad_pass4_v2_or_refl with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .vacuousConclusion },
+  { label := "NC43-Pass4-V2-or-dead-anchor"
+    policy := { baseMockPolicy "NC43" `IxE2EAudit.Tests.bad_pass4_v2_or_dead_anchor with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unanchoredConclusion },
+  { label := "NC44-Pass4-V3-sneaky-eq-def-stopConsts"
+    policy := { baseMockPolicy "NC44" `IxE2EAudit.Tests.bad_pass4_v3_sneaky_eq_def with
+      requiredAnchors := #[`IxE2EAudit.Tests.SneakyEqGuard] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC45-Pass4-V3-sneaky-conj-false-def-stopConsts"
+    policy := { baseMockPolicy "NC45" `IxE2EAudit.Tests.bad_pass4_v3_sneaky_conj_false_def with
+      requiredAnchors := #[`IxE2EAudit.Tests.SneakyConjFalse] }
+    expectedKind := .vacuousConclusion },
+  { label := "NC46-Pass4-V3-sneaky-match-def-stopConsts"
+    policy := { baseMockPolicy "NC46" `IxE2EAudit.Tests.bad_pass4_v3_sneaky_match_def with
+      requiredAnchors := #[`IxE2EAudit.Tests.SneakyMatchWrapper] }
+    expectedKind := .vacuousConclusion },
+  { label := "NC47-Pass4-V3-sneaky-prop-struct-stopConsts"
+    policy := { baseMockPolicy "NC47" `IxE2EAudit.Tests.bad_pass4_v3_sneaky_prop_struct with
+      requiredAnchors := #[`IxE2EAudit.Tests.SneakyPropStruct] }
+    expectedKind := .vacuousConclusion },
+  { label := "NC48-Pass4-V4-exists-lt-self"
+    policy := { baseMockPolicy "NC48" `IxE2EAudit.Tests.bad_pass4_v4_exists_lt_self with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC49-Pass4-V4-exists-chosen-guard"
+    policy := { baseMockPolicy "NC49" `IxE2EAudit.Tests.bad_pass4_v4_exists_chosen_guard with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC50-Pass4-V4-exists-empty-list-forall"
+    policy := { baseMockPolicy "NC50" `IxE2EAudit.Tests.bad_pass4_v4_exists_empty_list_forall with
+      requiredAnchors := #[`IxE2EAudit.Tests.MockAnchor] }
+    expectedKind := .unwhitelistedPropHyp },
+  { label := "NC51-Pass4-V3-sneaky-irreducible-def"
+    policy := { baseMockPolicy "NC51" `IxE2EAudit.Tests.bad_pass4_v3_sneaky_irred_def with
+      requiredAnchors := #[`IxE2EAudit.Tests.SneakyIrredWrapper] }
+    expectedKind := .vacuousConclusion }
 ]
 
 /-- Result of running the full positive + adversarial negative control self-test suite. -/
@@ -851,8 +1029,8 @@ run_cmd do
   let res ← liftTermElabM runSelfTests
   unless res.failedMessages.isEmpty do
     throwError m!"IxE2EAudit.Tests self-test failures ({res.failedMessages.size}):\n{"\n".intercalate res.failedMessages.toList}"
-  unless res.passedCount ≥ 39 do
-    throwError m!"IxE2EAudit.Tests expected at least 39 verified controls, got {res.passedCount}"
+  unless res.passedCount ≥ 54 do
+    throwError m!"IxE2EAudit.Tests expected at least 54 verified controls, got {res.passedCount}"
   match ← verifyConcreteE909Conjunct3NonVacuity with
   | .ok _ => pure ()
   | .error err =>

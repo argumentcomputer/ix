@@ -1743,27 +1743,27 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
 /-- **`v10_exe_argument_capstone`** (strict `.release` zero-waiver capstone):
 Claims ONLY what is genuinely proved unconditionally from
 `verifyV10ExeArgumentBundle ... = .ok b`, with ZERO hidden `∀`/implication soundness
-hypotheses, ZERO inner `Type` carriers, and ZERO `V7KnowledgeSound128`:
-1. Full `verifyV10ExeArgumentBundle_ok_spec` ELF64 core root (`B2M16(zeroShdr(coreExe))`),
-   `0xCC` RX sled, pinned `expectedShrinkerVkDigest64`, full `CertiFRI v7` Multi-STARK
-   verification (`verifyV7StarkPayload = .ok ()`), `meetsCdhz25Floor`, bijective
-   `F9 00`/`F9 02`, `CompileClaimV1`, `ExeArgPolicy.Satisfied`, and `@[ct]` RX segment +
-   `checkInvariants`; and
-2. Non-vacuous Mode-`0x03` grounded core soundness bridge (`verifyCellsCoreGrounded`) on
-   `coreExe := image.extract 0 coreSz` proving `zeroShdr coreExe = ce.checked.bytes`,
-   `b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root`, and full `IxCC.Correct`
-   soundness (`Admits`, `CellsGroundedParityFacts`, `LayoutIs`, `CellsTrailedFacts`,
-   `CellsCoreSafety`, `CellsFileTier1`, `Tier2`) (`#581`).
+hypotheses, ZERO unconstructed equational extractor guards (Pass-4 `P1-1` Vector 1),
+ZERO inner `Type` carriers, and ZERO `V7KnowledgeSound128`:
+- Full `verifyV10ExeArgumentBundle_ok_spec` ELF64 core root (`B2M16(zeroShdr(coreExe))`),
+  `0xCC` RX sled, pinned `expectedShrinkerVkDigest64`, full `CertiFRI v7` Multi-STARK
+  verification (`verifyV7StarkPayload = .ok ()`), `meetsCdhz25Floor`, bijective
+  `F9 00`/`F9 02`, `CompileClaimV1`, `ExeArgPolicy.Satisfied`, and `@[ct]` RX segment +
+  `checkInvariants`.
 
-Note (`P0-2` honesty boundary):
+Note (`P0-2` / Pass-4 `P1-1` honesty boundary):
+- The combined Mode-`0x03` core-grounding bridge (`v10_exe_argument_capstone_coreGrounded`)
+  lives directly below with its `verifyCellsCoreGrounded ... = .ok vg` premise honestly
+  exposed in its top-level telescope (NEVER hidden inside this `.strictProved` capstone's
+  conclusion!).
 - Standalone in-TCB x86-64 bisimulation (`run_bisim`), NoStuck A1–A49 (`noStuckA1A49_run`),
   and multi-core TSO SC (`tso_readOnly_lift_soundness`) live in `IxCC.X86.Spec.*` and in
   `v10_exe_argument_capstone_qrom`.
 - The conditional Zhandry compressed-oracle QROM-Q1 multi-hop lift (which still takes open
   RBR-extractor and STARK-witness-to-`verifyCellsCoreGrounded` `hRootSound` premises) lives
   separately in `v10_exe_argument_capstone_qrom` above with all hypotheses exposed in its
-  top-level telescope, NEVER hidden inside this `.strictProved` capstone's conjunction! -/
-theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+  top-level telescope. -/
+theorem v10_exe_argument_capstone
     {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
@@ -1773,60 +1773,76 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
       X86.Exe.Cert.certPageSize
     let coreExe := image.extract 0 coreSz
-    -- (1) ELF64 core root, 0xCC RX sled, pinned VK, STARK verification, bijective F9 00/02 & policy
-    (64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
-      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr coreExe) = b.cert.payload.coreB2m16Root ∧
-      X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
-      meetsCdhz25Floor b.v7Header.params = true ∧
-      ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
-       (b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧ b.v7Header.fixedOuterShape = true ∧
-        b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8)) ∧
-      b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
-      b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
-      b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
-      b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
-      v7HeaderLen < b.cert.payload.innerPayload.size ∧
-      verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
-        b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok () ∧
-      policy.Satisfied b.cert ∧
-      (b.cert.payload.ctVerified = true →
-        arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
-        ∃ elfView, X86.Exe.Read.parse coreExe = some elfView ∧
-          ∀ art ∈ arts,
-            (∃ ph ∈ elfView.programs,
-              ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
-              image.extract (ph.offset + (art.textBase.toNat - ph.address))
-                (ph.offset + (art.textBase.toNat - ph.address) + art.text.size) = art.text) ∧
-            X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true)) ∧
-    -- (2) Non-vacuous Mode-`0x03` grounded core soundness bridge on `coreExe` (`#581`)
-    (∀ (payloadBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
-       (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
-       (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-       verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg →
-       let zeroed := X86.Exe.Cert.zeroShdr coreExe
-       let trailed := cellsGroundedTrailed coreExe payloadBytes
-       IxCC.Correct.coreOf trailed = some zeroed ∧
-       ∃ (roleTable : Ixon.Address) (envBytes : ByteArray)
-         (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
-         vg.claim.roleTable = some roleTable ∧
-         X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
-         zeroed = ce.checked.bytes ∧
-         IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
-         let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
-         IxCC.Correct.Admits.{u} claim envBytes acc ∧
-         IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-         IxCC.Correct.LayoutIs claim zeroed ∧
-         IxCC.Correct.LayoutIs claim trailed ∧
-         IxCC.Correct.CellsTrailedFacts claim vg.input trailed ∧
-         IxCC.Correct.CellsCoreSafety claim trailed ∧
-         IxCC.Correct.CellsFileTier1.{u} claim acc
-           (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) trailed ∧
-         IxCC.Correct.Tier2 claim trailed) := by
-  have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, hbij, _, hcm, helf, hcl,
+    decodeUnifiedV1 certBytes = .ok b.cert ∧
+    64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
+    IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr coreExe) = b.cert.payload.coreB2m16Root ∧
+    X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
+    b.cert.kind ≠ .recheckCert ∧
+    V7Header.decode b.cert.payload.innerPayload = .ok b.v7Header ∧
+    meetsCdhz25Floor b.v7Header.params = true ∧
+    ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
+     (b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧ b.v7Header.fixedOuterShape = true ∧
+      b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8)) ∧
+    CompileClaimV1.ofClaimBytes claimBytes = some b.compileClaim ∧
+    b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
+    b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
+    b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+    b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    v7HeaderLen < b.cert.payload.innerPayload.size ∧
+    verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
+      b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok () ∧
+    policy.Satisfied b.cert ∧
+    (b.cert.payload.ctVerified = true →
+      arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
+      ∃ elfView, X86.Exe.Read.parse coreExe = some elfView ∧
+        ∀ art ∈ arts,
+          (∃ ph ∈ elfView.programs,
+            ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
+            image.extract (ph.offset + (art.textBase.toNat - ph.address))
+              (ph.offset + (art.textBase.toNat - ph.address) + art.text.size) = art.text) ∧
+          X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true) := by
+  have ⟨hdec, h64, hcle, hple, hroot, hsled, hnotRec, hv7Dec, hcdhz, hbij, hcc, hcm, helf, hcl,
     ⟨_, hvkEq, hlenGt, hstark⟩, hpolSat, hctImp⟩ := verifyV10ExeArgumentBundle_ok_spec hver
-  refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hbij, hcm, helf, hcl, hvkEq, hlenGt, hstark,
-    hpolSat, hctImp⟩, ?_⟩
-  intro payloadBytes extEnv? extEq? limits ll vg hvg
+  exact ⟨hdec, h64, hcle, hple, hroot, hsled, hnotRec, hv7Dec, hcdhz, hbij, hcc, hcm, helf, hcl,
+    hvkEq, hlenGt, hstark, hpolSat, hctImp⟩
+
+/-- **Explicit-premise Mode-`0x03` core-grounding bridge (`v10_exe_argument_capstone_coreGrounded`)**:
+honestly exposes `hvg : verifyCellsCoreGrounded (image.extract 0 coreSz) payloadBytes ... = .ok vg`
+in its top-level telescope (separated from `v10_exe_argument_capstone` per Pass-4 `P1-1` Vector 1)
+and connects `coreB2m16Root` directly to `IxCC.Correct.{Admits, CellsGroundedParityFacts, LayoutIs,
+CellsTrailedFacts, CellsCoreSafety, CellsFileTier1, Tier2}`. -/
+theorem v10_exe_argument_capstone_coreGrounded.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    {payloadBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded}
+    (hver : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b)
+    (hvg : verifyCellsCoreGrounded (image.extract 0 coreSz) payloadBytes extEnv? extEq? limits ll = .ok vg) :
+    let coreExe := image.extract 0 coreSz
+    let zeroed := X86.Exe.Cert.zeroShdr coreExe
+    let trailed := cellsGroundedTrailed coreExe payloadBytes
+    IxCC.Correct.coreOf trailed = some zeroed ∧
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray)
+      (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
+      zeroed = ce.checked.bytes ∧
+      IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
+      let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
+      IxCC.Correct.Admits.{u} claim envBytes acc ∧
+      IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+      IxCC.Correct.LayoutIs claim zeroed ∧
+      IxCC.Correct.LayoutIs claim trailed ∧
+      IxCC.Correct.CellsTrailedFacts claim vg.input trailed ∧
+      IxCC.Correct.CellsCoreSafety claim trailed ∧
+      IxCC.Correct.CellsFileTier1.{u} claim acc
+        (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) trailed ∧
+      IxCC.Correct.Tier2 claim trailed := by
+  have ⟨_, _, _, _, hroot, _⟩ := verifyV10ExeArgumentBundle_ok_spec hver
   obtain ⟨_, _, hcoreOf, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
     hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
     verifyCellsCoreGrounded_sound_unconditional V hvg
