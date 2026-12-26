@@ -158,8 +158,8 @@ private theorem natMap_entriesAux_mem_acc {α : Type} :
       kv ∈ acc → kv ∈ m.entriesAux base w acc
   | .leaf, _, _, _, _, hp => hp
   | .node v z o, base, w, acc, kv, hp => by
-    have h1 := natMap_entriesAux_mem_acc o (base + w) (2 * w) acc kv hp
-    have h2 := natMap_entriesAux_mem_acc z base (2 * w) _ kv h1
+    have h1 := natMap_entriesAux_mem_acc o (base + w) (w + w) acc kv hp
+    have h2 := natMap_entriesAux_mem_acc z base (w + w) _ kv h1
     cases v <;> simp [NatMap.entriesAux, h2]
 
 private theorem natMap_entriesAux_of_get? {α : Type} :
@@ -167,7 +167,7 @@ private theorem natMap_entriesAux_of_get? {α : Type} :
       m.get? k = some x → (base + w * k, x) ∈ m.entriesAux base w acc
   | .leaf, _, _, _, _, _, h => by simp [NatMap.get?] at h
   | .node v z o, k, base, w, acc, x, h => by
-    simp only [NatMap.get?] at h
+    simp only [NatMap.get?_node_eq] at h
     by_cases hk0 : k = 0
     · subst hk0
       simp only [BEq.rfl, ↓reduceIte] at h
@@ -175,31 +175,33 @@ private theorem natMap_entriesAux_of_get? {α : Type} :
       simp [NatMap.entriesAux]
     · have hk0b : (k == 0) = false := beq_false_of_ne hk0
       simp only [hk0b, Bool.false_eq_true, ↓reduceIte] at h
+      have hw2 : w + w = 2 * w := by omega
       by_cases he : k % 2 = 0
       · have heb : (k % 2 == 0) = true := decide_eq_true he
         simp only [heb, ↓reduceIte] at h
-        have hz := natMap_entriesAux_of_get? z (k / 2) base (2 * w)
-          (o.entriesAux (base + w) (2 * w) acc) x h
-        have hkey : base + 2 * w * (k / 2) = base + w * k := by
+        have hz := natMap_entriesAux_of_get? z (k / 2) base (w + w)
+          (o.entriesAux (base + w) (w + w) acc) x h
+        have hkey : base + (w + w) * (k / 2) = base + w * k := by
           have hdiv : 2 * (k / 2) = k := by omega
-          calc base + 2 * w * (k / 2) = base + w * (2 * (k / 2)) := by
+          calc base + (w + w) * (k / 2) = base + 2 * w * (k / 2) := by rw [hw2]
+            _ = base + w * (2 * (k / 2)) := by
                 rw [Nat.mul_comm 2 w, Nat.mul_assoc]
             _ = base + w * k := by rw [hdiv]
         rw [hkey] at hz
         cases v <;> simp [NatMap.entriesAux, hz]
       · have heb : (k % 2 == 0) = false := decide_eq_false he
         simp only [heb, Bool.false_eq_true, ↓reduceIte] at h
-        have ho := natMap_entriesAux_of_get? o (k / 2) (base + w) (2 * w) acc x h
-        have hkey : base + w + 2 * w * (k / 2) = base + w * k := by
+        have ho := natMap_entriesAux_of_get? o (k / 2) (base + w) (w + w) acc x h
+        have hkey : base + w + (w + w) * (k / 2) = base + w * k := by
           have hdiv : 2 * (k / 2) + 1 = k := by omega
-          calc base + w + 2 * w * (k / 2)
-              = base + (w * (2 * (k / 2)) + w * 1) := by
+          calc base + w + (w + w) * (k / 2) = base + w + 2 * w * (k / 2) := by rw [hw2]
+            _ = base + (w * (2 * (k / 2)) + w * 1) := by
                 rw [Nat.mul_one, Nat.mul_comm 2 w, Nat.mul_assoc, Nat.add_assoc, Nat.add_comm w]
             _ = base + w * (2 * (k / 2) + 1) := by rw [← Nat.mul_add]
             _ = base + w * k := by rw [hdiv]
         rw [hkey] at ho
-        have hz := natMap_entriesAux_mem_acc z base (2 * w)
-          (o.entriesAux (base + w) (2 * w) acc) _ ho
+        have hz := natMap_entriesAux_mem_acc z base (w + w)
+          (o.entriesAux (base + w) (w + w) acc) _ ho
         cases v <;> simp [NatMap.entriesAux, hz]
 
 theorem natMap_mem_toList_of_get? {α : Type} {m : NatMap α} {k : Nat} {x : α}

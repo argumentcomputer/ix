@@ -513,7 +513,7 @@ def compile (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) : Ex
 /-! ## HOOK (a) (shape decision) and HOOK (b) (parametric grounding hook) -/
 
 /-- Default cap on instances proposed by the untrusted shape producer (`SrcShape.Produce`). -/
-def maxShapeInsts : Nat := 4000
+def maxShapeInsts : Nat := 32768
 
 /-- Untrusted shape certificate proposed for all roots of a checked source program.
 Nothing is proved of the producer; soundness rests solely on `SrcShape.certOk` and

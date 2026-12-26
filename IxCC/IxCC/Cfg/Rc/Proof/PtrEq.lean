@@ -2477,7 +2477,7 @@ theorem natMap_get?_map {α β : Type} (g : α → β) :
     ∀ (m : Src.NatMap α) (k : Nat), (m.map g).get? k = (m.get? k).map g
   | .leaf, _ => rfl
   | .node v z o, k => by
-    unfold Src.NatMap.map Src.NatMap.get?
+    simp only [Src.NatMap.map, Src.NatMap.get?_node_eq]
     by_cases h0 : (k == 0) = true
     · simp [h0]
     · simp only [h0, Bool.false_eq_true, ↓reduceIte]

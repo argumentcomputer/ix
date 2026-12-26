@@ -365,6 +365,25 @@ private def ownUnfoldingC? (p : Src.Program) (index : Src.AddrMap Src.CId)
           (if res.isOk then some (c, ty) else none, cache')
     | _ => (none, cache)
 
+/-- Whether an `.eqn` proposal states a fixed-width word decision equation
+(`UInt{8,16,32,64}.dec{Eq,Lt,Le} = @Decidable.intro _ (Nat.beq/ble (toNat _) (toNat _)) _`):
+kept even when the `Nat` library reaches the decision constant so word comparisons inside
+`IxMP` do not unfold through `BitVec.toNat` → `Fin.val (2^w)` → `Nat.pow`. -/
+private def isWordDecProp (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (prop : Src.Proposal) : Bool :=
+  match prop.theorem?.bind index.get? with
+  | none => false
+  | some t =>
+    match p.decl? t with
+    | some (.thm _ 0 ty _) =>
+      match Src.Table.eqApp? p ty.pis.2 with
+      | some (_, _, rhs) =>
+        Src.Width.all.any fun w =>
+          [Src.WordOp.decEq, .decLt, .decLe].any fun op =>
+            (Src.Table.matchDecWordRhs p w op rhs).isSome
+      | none => false
+    | _ => false
+
 /-- **The proposals a counted-cells compile keeps** of `props`, for the library `L` of `p`
 (`libraryOf`). A proposal that is no unfolding (`.eqn`), or whose subject is not in `L`, is kept.
 An unfolding proposal about a function `c` of `L` is kept only when it is `c`'s own unfolding
@@ -391,7 +410,9 @@ def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Propo
     Array Src.Proposal :=
   let index := Src.Table.addrIndex p
   let about (prop : Src.Proposal) : Option Src.CId :=
-    if prop.kind == .eqn then (index.get? prop.subject).filter L.contains else none
+    if prop.kind == .eqn && !isWordDecProp p index prop then
+      (index.get? prop.subject).filter L.contains
+    else none
   let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
     fun (acc, cache) prop =>
       match about prop with

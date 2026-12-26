@@ -67,14 +67,44 @@ inductive Error where
   | symbols (symbol : String)
   deriving Repr, Inhabited
 
+private def renderValidationError : X86.ValidationError → String
+  | .malformedControl => "malformedControl"
+  | .malformedInstruction => "malformedInstruction"
+
+private def renderEncodeError : X86.Encode.Error → String
+  | .malformedControl => "malformedControl"
+  | .missingBlock target => s!"missingBlock {target}"
+  | .displacementOutOfRange src tgt => s!"displacementOutOfRange {src} {tgt}"
+  | .invalidPatch off sz => s!"invalidPatch {off} {sz}"
+
+private def renderStreamError : X86.Stream.Error → String
+  | .encoder e => s!"encoder ({renderEncodeError e})"
+  | .invalidStream => "invalidStream"
+
+private def renderElfWriteError : X86.ELF.Error → String
+  | .invalidExportName => "invalidExportName"
+  | .missingEntryBlock b => s!"missingEntryBlock {b}"
+  | .invalidEntryOffset off sz => s!"invalidEntryOffset {off} {sz}"
+  | .invalidRelocation off sz => s!"invalidRelocation {off} {sz}"
+  | .invalidRelocationAddend off addend => s!"invalidRelocationAddend {off} {addend}"
+  | .duplicateSymbol name => s!"duplicateSymbol {name}"
+  | .missingString name => s!"missingString {name}"
+  | .missingSymbol name => s!"missingSymbol {name}"
+  | .rodataSymbolWithoutSection name => s!"rodataSymbolWithoutSection {name}"
+  | .invalidRodataSymbol name off sz rsz => s!"invalidRodataSymbol {name} {off} {sz} {rsz}"
+
+private def renderElfCheckedError : X86.ELF.CheckedError → String
+  | .writer e => s!"writer ({renderElfWriteError e})"
+  | .invalidObject => "invalidObject"
+
 def Error.toString : Error → String
   | .select why => s!"selection: {why}"
   | .alloc why => s!"allocation: {why}"
   | .stacking e => e.toString
   | .layout why => why
-  | .check e => s!"x86 validation: {repr e}"
-  | .stream e => s!"stream: {repr e}"
-  | .elf e => s!"ELF: {repr e}"
+  | .check e => s!"x86 validation: {renderValidationError e}"
+  | .stream e => s!"stream: {renderStreamError e}"
+  | .elf e => s!"ELF: {renderElfCheckedError e}"
   | .symbols s => s!"stacking: two exports share the symbol {s}"
 
 instance : ToString Error := ⟨Error.toString⟩

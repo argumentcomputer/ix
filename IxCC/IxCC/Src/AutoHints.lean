@@ -360,11 +360,16 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
-  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, `Nat.sub`, and `cond` addresses for `Table.statementWordOps`. -/
+  /-- The `toNat` operation of each width (for recognizing `WordOp.decEq/decLt/decLe` equations). -/
+  wordToNat : List (Width × Ixon.Address)
+  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, `Nat.sub`, `Nat.beq`, `Nat.ble`, `Nat.succ`, and `cond` addresses. -/
   u64Type? : Option Ixon.Address
   natDiv? : Option Ixon.Address
   natMod? : Option Ixon.Address
   natSub? : Option Ixon.Address
+  natBeq? : Option Ixon.Address
+  natBle? : Option Ixon.Address
+  natSucc? : Option Ixon.Address
   conds : List Ixon.Address
   /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
@@ -382,10 +387,15 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
+  let wordToNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
+    fun m ((w, op), n) => if op == .toNat then (w, Pinned.addrOfNat n) :: m else m
   let u64Type? := (pins.wordTypes.lookup .w64).map Pinned.addrOfNat
   let natDiv? := (pins.prims.lookup .div).map Pinned.addrOfNat
   let natMod? := (pins.prims.lookup .mod).map Pinned.addrOfNat
   let natSub? := (pins.prims.lookup .sub).map Pinned.addrOfNat
+  let natBeq? := (pins.prims.lookup .beq).map Pinned.addrOfNat
+  let natBle? := (pins.prims.lookup .ble).map Pinned.addrOfNat
+  let natSucc? := pins.natSucc.map Pinned.addrOfNat
   let conds :=
     [ Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0,
       Pinned.addrOfNat 0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9 ]
@@ -404,8 +414,8 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
   let natRepOfs :=
     [Table.ArrayPins.fixed.arrayOp? .ofLimbs, Table.ArrayPins.v437B2M16.arrayOp? .ofLimbs].filterMap
       (·.map Pinned.addrOfNat)
-  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, conds, limbOps,
-    arrayOps, arrayToLists, natRepTo, natRepOfs }
+  { eqAddr?, wordOps, wordOfNat, wordToNat, u64Type?, natDiv?, natMod?, natSub?,
+    natBeq?, natBle?, natSucc?, conds, limbOps, arrayOps, arrayToLists, natRepTo, natRepOfs }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
 left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
@@ -545,6 +555,52 @@ private def pinnedStringEqns : List (Ixon.Address × Ixon.Address) :=
 private def isPinnedStringEqn (subject thm : Ixon.Address) : Bool :=
   pinnedStringEqns.any fun (s, t) => s == subject && t == thm
 
+/-- Check whether `e` is `toNat_w (.var idx)` for a pinned width's `toNat`. -/
+private def isToNatVar (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (toNatAddr : Ixon.Address)
+    (e : _root_.Ixon.Expr) (idx : Nat) : Bool :=
+  match spineUnshared resolve 64 e [] with
+  | (.ref rIdx us, args) =>
+    us.isEmpty && args.size == 1 &&
+      refAt rIdx == some toNatAddr && isVar resolve (args[0]!) idx
+  | _ => false
+
+/-- Check whether `e` is `Nat.beq (toNat #1) (toNat #0)`, `Nat.ble (Nat.succ (toNat #1)) (toNat #0)`,
+or `Nat.ble (toNat #1) (toNat #0)` for one of the pinned widths' `toNat`. -/
+private def isWordDecBoolExpr (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (e : _root_.Ixon.Expr) : Bool :=
+  match spineUnshared resolve 64 e [] with
+  | (.ref opIdx opUs, args) =>
+    if !opUs.isEmpty || args.size != 2 then false
+    else
+      let lhs := args[0]!
+      let rhs := args[1]!
+      let opAddr? := refAt opIdx
+      pidx.wordToNat.any fun (_, toNatAddr) =>
+        if !isToNatVar resolve refAt toNatAddr rhs 0 then false
+        else if (opAddr? == pidx.natBeq? || opAddr? == pidx.natBle?) &&
+            isToNatVar resolve refAt toNatAddr lhs 1 then true
+        else if opAddr? == pidx.natBle? then
+          match spineUnshared resolve 64 lhs [] with
+          | (.ref sIdx sUs, sArgs) =>
+            sUs.isEmpty && sArgs.size == 1 && refAt sIdx == pidx.natSucc? &&
+              isToNatVar resolve refAt toNatAddr (sArgs[0]!) 1
+          | _ => false
+        else false
+  | _ => false
+
+/-- Check whether `rhs` has the `@Decidable.intro _ boolExpr _` shape of a fixed-width word
+decision equation (`IxWordEquations.UInt{8,16,32,64}_dec{Eq,Lt,Le}`). Untrusted pre-filter:
+`Table.checkEqn` still validates every emitted `.eqn` proposal term-for-term. -/
+private def isWordDecRhs (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (rhs : _root_.Ixon.Expr) : Bool :=
+  match spineUnshared resolve 64 (stripLetBody resolve 64 rhs) [] with
+  | (.ref _ us, args) =>
+    us.isEmpty && args.size == 3 && isWordDecBoolExpr pidx resolve refAt (args[1]!)
+  | _ => false
+
 /-- One classified theorem record: either a direct proposal (`.word`, `.limb`, `.array`) or a
 candidate `.eqn` unfolding proposal paired with the constant addresses referenced in its RHS. -/
 private inductive Discovered where
@@ -682,6 +738,8 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
   guard varsOk
   guard (isSafeDefnWithLvls env fAddr lvls)
   guard (!isUnguardedSelfRhs resolve refAt blockAddr? fAddr rhs)
+  if lvls == 0 && k == 2 && isWordDecRhs pidx resolve refAt rhs then
+    return .direct { kind := .eqn, subject := fAddr, theorem? := some thmAddr }
   let rhsRefs := collectRhsRefs resolve refAt blockAddr? numSharing numRefs fuel rhs
   let selfRef := rhsRefs.contains fAddr
   return .eqn { kind := .eqn, subject := fAddr, theorem? := some thmAddr } selfRef rhsRefs

@@ -126,8 +126,12 @@ def opaqueByValueRows : List (String × String) :=
 /-- Additional safe opaque-by-value pins outside `src-tables.tsv`:
 - `String.Internal.append`, whose kernel value is `fun _ _ => ""` and which every
   `panic!` / `mkPanicMessageWithDecl` closure reaches in Lean 4.34.1.
-- `mixHash`, `String.hash`, and `System.Platform.getNumBits`, safe Lean `Init` opaques
-  reached by `Std.HashSet` (e.g., `Ix.Kernel.evidenceLocal`). -/
+- `String.Internal.length`, `String.Internal.isEmpty`, and `String.Internal.foldl`
+  (Lean `v4.37.1` 64-byte `B2M16`), safe level-monomorphic `Init` opaques whose kernel
+  values are `Inhabited.default` (matching `String.Internal.append`).
+- `mixHash`, `String.hash`, `System.Platform.getNumBits`, and `Lean.opaqueId`
+  (pure total polymorphic identity `fun {α} a => a`, reached by `Init` well-founded
+  termination proofs such as `Array.qsort` / `List.merge`). -/
 def dr4OpaqueByValuePins : List Nat :=
   [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append (v4.34.1)
     0xb22039bbf290cf94f4e556b4f5c5b4c3f3e4038b1620bf198ed972af93a7304a, -- String.Internal.append (v4.37.1)
@@ -137,9 +141,13 @@ def dr4OpaqueByValuePins : List Nat :=
     0xb3c02a5df202bf12ec14c66273d99d5f208966053305a20d8a6efae5a117271b, -- String.hash (v4.37.1)
     0xe8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054, -- System.Platform.getNumBits
     0x0b72afff01acab451f840f0e93396f85924a961296cc8bbad6214b9b0f2b8b6c56dd131e5c7f640bec974d0cfc3b7ebc89de5b136d90aae284e8d49d91a213c1, -- String.Internal.append (v4.37.1 B2M16)
+    0xde11e317b2ebe5672928f65914cc4349d45b10843228208719dbe43c1c57826713d7f8f5032af7c133d431981872d83efd75c036e628bbdbfc762947341f70f, -- String.Internal.length (v4.37.1 B2M16)
+    0xc2d1e36e1fa227bb720ef34a2d3b032c7a064ac709d47582c3f2828054e4b19f55f5358f17a9c380a493a0e2aa45538e433641d07794756f8356ee1143931a6, -- String.Internal.isEmpty (v4.37.1 B2M16)
+    0x4bac9733ac22cb92a40766ac23a9adffd684edd3280f5b27862adbf58c1aa490995d1086bfa523aaed77de1d684c9cc64fa0e734bb6a991fea39c3a5d88f3c1f, -- String.Internal.foldl (v4.37.1 B2M16)
     0xd0aa9e0d140fbf727354ef9fdec720e12b72e31ee4682027db883ca00392ad62d8be46dc8bd430d75471145e9b2f21775e1a234db2e8bc9e554488cde92247c6, -- mixHash (v4.37.1 B2M16)
     0x15ae467357746b1c5a42170c0718bf30d6e0ce62afe59ec1752a6e4ebc568cb7018bf94bb246057c1d146467ef352b5cc0c5ea70c74c1c7c723cb9f3f242fe88, -- String.hash (v4.37.1 B2M16)
-    0x65c896c249bb727b19d85e87f1ef0a369ec80a374aaaec40f050706edd9b96ec2e8e6363f8dcada83d8458ad3d2e44da21f1dc77a262f70ad35752bd96cca1f0 ] -- System.Platform.getNumBits (v4.37.1 B2M16)
+    0x65c896c249bb727b19d85e87f1ef0a369ec80a374aaaec40f050706edd9b96ec2e8e6363f8dcada83d8458ad3d2e44da21f1dc77a262f70ad35752bd96cca1f0, -- System.Platform.getNumBits (v4.37.1 B2M16)
+    0x6d34811628ccc98896bfb8f0338b8920c7f7324299d7e45ba7947e87cb8ef16e13d6bda182e3ee8cbce962101134c409f6c04050b77afd6956cf915e8e386f43 ] -- Lean.opaqueId (v4.37.1 B2M16)
 
 /-- `word-type`, `word-ctor`, `word-part` and `word` rows of `src-tables.tsv` (stage W1): kind,
 name and address. The words' constants have no kernel role, so ingress always takes these. -/

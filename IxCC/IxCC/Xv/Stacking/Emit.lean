@@ -170,9 +170,21 @@ def cell (c : FnCtx) : Loc → Except String X86.MemAddr
 
 end FnCtx
 
+private def renderGpr : X86.GPR → String
+  | .rax => "rax" | .rcx => "rcx" | .rdx => "rdx" | .rbx => "rbx"
+  | .rsp => "rsp" | .rbp => "rbp" | .rsi => "rsi" | .rdi => "rdi"
+  | .r8 => "r8" | .r9 => "r9" | .r10 => "r10" | .r11 => "r11"
+  | .r12 => "r12" | .r13 => "r13" | .r14 => "r14" | .r15 => "r15"
+
+private def renderWidth : X86.Width → String
+  | .w8 => "w8" | .w16 => "w16" | .w32 => "w32" | .w64 => "w64"
+
+private def renderOp (o : X86.Op) : String :=
+  s!"op({renderWidth o.w}/{renderWidth o.src})"
+
 /-- A register location that Xl operands may name. -/
 def gpr : Loc → Except String X86.GPR
-  | .reg r => if Xl.reserved r then throw s!"reserved register {repr r}" else pure r
+  | .reg r => if Xl.reserved r then throw s!"reserved register {renderGpr r}" else pure r
   | _ => throw "a stack cell where a register is required"
 
 /-- A machine address; address registers are registers, `ctx` is `r15`. -/
@@ -209,7 +221,7 @@ def rowArgs (c : FnCtx) (bs : List (Bound Loc)) : Except String (List X86.Arg) :
 def bind (o : X86.Op) (defs : List Loc) (args : List (XArg Loc)) : Except String (List (Bound Loc)) :=
   match bindRow o defs args with
   | some bs => pure bs
-  | none => throw s!"operands do not bind to {repr o}"
+  | none => throw s!"operands do not bind to {renderOp o}"
 
 end FnCtx
 
@@ -282,7 +294,7 @@ def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
       let bs ← bind o defs args
       let xs ← c.rowArgs bs
       unless o.linear && (X86.desc o).stack == .none && o.argsOk xs && rowShape o bs xs false do
-        throw s!"{repr o} is not a stack-free linear row on these operands"
+        throw s!"{renderOp o} is not a stack-free linear row on these operands"
       pure [.op o xs]
   | .fused p pargs q defs cargs => do
       let pb ← bind p [] pargs

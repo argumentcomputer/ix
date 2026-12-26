@@ -4207,7 +4207,7 @@ private theorem checkEmptyFunsMap_get? (ep : Src.NatMap (List (Nat × Nat))) :
     obtain ⟨⟨hv, hz⟩, ho⟩ := hchk
     cases n with
     | zero =>
-      simp only [Src.NatMap.get?, beq_self_eq_true, ↓reduceIte] at hget
+      simp only [Src.NatMap.get?_node_eq, beq_self_eq_true, ↓reduceIte] at hget
       simp only [Nat.mul_zero, Nat.add_zero]
       rw [hget] at hv
       simp only [Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, List.all_eq_true,
@@ -4215,7 +4215,7 @@ private theorem checkEmptyFunsMap_get? (ep : Src.NatMap (List (Nat × Nat))) :
       exact hv
     | succ n' =>
       have hne0 : (n' + 1 == 0) = false := by simp
-      simp only [Src.NatMap.get?, hne0, Bool.false_eq_true, ↓reduceIte] at hget
+      simp only [Src.NatMap.get?_node_eq, hne0, Bool.false_eq_true, ↓reduceIte] at hget
       by_cases hmod : (n' + 1) % 2 = 0
       · have hmodb : ((n' + 1) % 2 == 0) = true := beq_iff_eq.mpr hmod
         simp only [hmodb, ↓reduceIte] at hget

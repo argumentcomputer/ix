@@ -115,20 +115,17 @@ private theorem natMap_get?_setF {α : Type} :
           rw [nat_beq_zero_succ]
           simp only [Bool.false_eq_true, ↓reduceIte]
           cases (j1 + 1) % 2 <;> rfl
-      | node v z o => rfl
-    rw [hparts m k']
-    unfold NatMap.setF
+      | node v z o => exact NatMap.get?_node_eq v z o j
+    rw [hparts m k', NatMap.setF_succ_eq]
     obtain ⟨v, z, o⟩ := m.parts
     dsimp only
     cases k with
     | zero =>
       rw [nat_beq_zero_zero]
-      simp only [↓reduceIte]
+      simp only [↓reduceIte, NatMap.get?_node_eq]
       cases k' with
       | zero => rfl
       | succ k'1 =>
-        change (if (k'1 + 1 == 0) = true then x else if ((k'1 + 1) % 2 == 0) = true then z.get? ((k'1 + 1) / 2)
-          else o.get? ((k'1 + 1) / 2)) = _
         rw [nat_beq_zero_succ]
         simp only [Bool.false_eq_true, Nat.succ_ne_zero k'1, ↓reduceIte]
     | succ k1 =>
@@ -145,13 +142,11 @@ private theorem natMap_get?_setF {α : Type} :
       cases hm : (k1 + 1) % 2 with
       | zero =>
         rw [hk0, nat_beq_zero_zero]
-        simp only [Bool.false_eq_true, ↓reduceIte]
+        simp only [Bool.false_eq_true, ↓reduceIte, NatMap.get?_node_eq]
         cases k' with
         | zero =>
           simp only [Ne.symm (Nat.succ_ne_zero k1), ↓reduceIte]; rfl
         | succ k'1 =>
-          change (if (k'1 + 1 == 0) = true then v else if ((k'1 + 1) % 2 == 0) = true then
-            (NatMap.setF fuel z ((k1 + 1) / 2) x).get? ((k'1 + 1) / 2) else o.get? ((k'1 + 1) / 2)) = _
           rw [nat_beq_zero_succ]
           simp only [Bool.false_eq_true, ↓reduceIte]
           cases hm' : (k'1 + 1) % 2 with
@@ -173,13 +168,11 @@ private theorem natMap_get?_setF {α : Type} :
           | 0, hm, _ => hm
           | _ + 1, hm, hlt => absurd (hm ▸ hlt) (Nat.not_lt.mpr (Nat.le_add_left 2 _))
         rw [hk0, nat_beq_zero_succ]
-        simp only [Bool.false_eq_true, ↓reduceIte]
+        simp only [Bool.false_eq_true, ↓reduceIte, NatMap.get?_node_eq]
         cases k' with
         | zero =>
           simp only [Ne.symm (Nat.succ_ne_zero k1), ↓reduceIte]; rfl
         | succ k'1 =>
-          change (if (k'1 + 1 == 0) = true then v else if ((k'1 + 1) % 2 == 0) = true then
-            z.get? ((k'1 + 1) / 2) else (NatMap.setF fuel o ((k1 + 1) / 2) x).get? ((k'1 + 1) / 2)) = _
           rw [nat_beq_zero_succ]
           simp only [Bool.false_eq_true, ↓reduceIte]
           cases hm' : (k'1 + 1) % 2 with

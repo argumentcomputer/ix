@@ -69,26 +69,36 @@ def leafHash (address : Address) : Address := leafHashV1 address
 
 def nodeHash (left right : Address) : Address := nodeHashV1 left right
 
-private def reduceLevel (node : Address → Address → Address)
-    (level : Array Address) : Array Address := Id.run do
-  let mut next := #[]
-  let mut index := 0
-  while index < level.size do
-    let left := level[index]!
-    let right := if index + 1 < level.size then
-      level[index + 1]!
+private def reduceLevelAux (node : Address → Address → Address)
+    (level : Array Address) : Nat → Nat → Array Address → Array Address
+  | 0, _, next => next
+  | fuel + 1, index, next =>
+    if index < level.size then
+      let left := level[index]!
+      let right := if index + 1 < level.size then
+        level[index + 1]!
+      else
+        zeroAddress
+      reduceLevelAux node level fuel (index + 2) (next.push (node left right))
     else
-      zeroAddress
-    next := next.push (node left right)
-    index := index + 2
-  return next
+      next
+
+private def reduceLevel (node : Address → Address → Address)
+    (level : Array Address) : Array Address :=
+  reduceLevelAux node level level.size 0 #[]
+
+private def buildTreeAux (node : Address → Address → Address) :
+    Nat → Array Address → Address
+  | 0, level => level[0]!
+  | fuel + 1, level =>
+    if level.size > 1 then
+      buildTreeAux node fuel (reduceLevel node level)
+    else
+      level[0]!
 
 private def buildTree (node : Address → Address → Address)
-    (initial : Array Address) : Address := Id.run do
-  let mut level := initial
-  while level.size > 1 do
-    level := reduceLevel node level
-  return level[0]!
+    (initial : Array Address) : Address :=
+  buildTreeAux node initial.size initial
 
 /-- Canonical root over a set of addresses with a generic hash function. -/
 def rootCanonicalBy (hash : ByteArray → Address) (addresses : Array Address) : Address :=

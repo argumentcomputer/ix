@@ -648,6 +648,7 @@ private theorem natMap_get?_parts {α : Type} (m : Src.NatMap α) (k : Nat) :
   cases m with
   | node v z o => rfl
   | leaf =>
+    rw [Src.NatMap.get?_node_eq]
     show none = (if k == 0 then none else if k % 2 == 0 then Src.NatMap.leaf.get? (k / 2)
       else Src.NatMap.leaf.get? (k / 2))
     cases k == 0 <;> cases k % 2 == 0 <;> rfl
@@ -671,22 +672,22 @@ private theorem natMap_setF_get?_self {α : Type} :
       (Src.NatMap.setF fuel m k x).get? k = x
   | 0, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, h => by
-    unfold Src.NatMap.setF
+    rw [Src.NatMap.setF_succ_eq]
     generalize m.parts = p
     obtain ⟨v, z, o⟩ := p
     dsimp only
     cases hk0 : k == 0 with
-    | true => simp only [Src.NatMap.get?, hk0, ↓reduceIte]
+    | true => simp only [Src.NatMap.get?_node_eq, hk0, ↓reduceIte]
     | false =>
       have hlt : k / 2 < fuel := Nat.lt_of_lt_of_le
         (Nat.div_lt_self (Nat.pos_of_ne_zero (ne_zero_of_beq hk0)) (by decide))
         (Nat.le_of_lt_succ h)
       cases he : k % 2 == 0 with
       | true =>
-        simp only [Src.NatMap.get?, hk0, he, Bool.false_eq_true, ↓reduceIte]
+        simp only [Src.NatMap.get?_node_eq, hk0, he, Bool.false_eq_true, ↓reduceIte]
         exact natMap_setF_get?_self fuel z (k / 2) x hlt
       | false =>
-        simp only [Src.NatMap.get?, hk0, he, Bool.false_eq_true, ↓reduceIte]
+        simp only [Src.NatMap.get?_node_eq, hk0, he, Bool.false_eq_true, ↓reduceIte]
         exact natMap_setF_get?_self fuel o (k / 2) x hlt
 
 private theorem natMap_setF_get?_ne {α : Type} :
@@ -694,8 +695,7 @@ private theorem natMap_setF_get?_ne {α : Type} :
       (Src.NatMap.setF fuel m k x).get? k' = m.get? k'
   | 0, _, _, _, _, h, _ => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, k', h, hne => by
-    rw [natMap_get?_parts m k']
-    unfold Src.NatMap.setF
+    rw [natMap_get?_parts m k', Src.NatMap.setF_succ_eq]
     generalize m.parts = p
     obtain ⟨v, z, o⟩ := p
     dsimp only
@@ -703,7 +703,7 @@ private theorem natMap_setF_get?_ne {α : Type} :
     | true =>
       cases hk'0 : k' == 0 with
       | true => exact absurd ((of_decide_eq_true hk'0).trans (of_decide_eq_true hk0).symm) hne
-      | false => simp only [Src.NatMap.get?, hk'0, Bool.false_eq_true, ↓reduceIte]
+      | false => simp only [Src.NatMap.get?_node_eq, hk'0, Bool.false_eq_true, ↓reduceIte]
     | false =>
       have hlt : k / 2 < fuel := Nat.lt_of_lt_of_le
         (Nat.div_lt_self (Nat.pos_of_ne_zero (ne_zero_of_beq hk0)) (by decide))
@@ -712,22 +712,22 @@ private theorem natMap_setF_get?_ne {α : Type} :
       cases hk'0 : k' == 0 with
       | true =>
         cases k % 2 == 0 with
-        | true => simp only [Src.NatMap.get?, hk'0, ↓reduceIte]
-        | false => simp only [Src.NatMap.get?, hk'0, Bool.false_eq_true, ↓reduceIte]
+        | true => simp only [Src.NatMap.get?_node_eq, hk'0, ↓reduceIte]
+        | false => simp only [Src.NatMap.get?_node_eq, hk'0, Bool.false_eq_true, ↓reduceIte]
       | false =>
         cases he : k % 2 == 0 with
         | true =>
           cases he' : k' % 2 == 0 with
           | true =>
-            simp only [Src.NatMap.get?, hk'0, he', Bool.false_eq_true, ↓reduceIte]
+            simp only [Src.NatMap.get?_node_eq, hk'0, he', Bool.false_eq_true, ↓reduceIte]
             refine natMap_setF_get?_ne fuel z (k / 2) x (k' / 2) hlt fun hd => hne ?_
             exact eq_of_halves hd ((of_decide_eq_true he').trans (of_decide_eq_true he).symm)
-          | false => simp only [Src.NatMap.get?, hk'0, he', Bool.false_eq_true, ↓reduceIte]
+          | false => simp only [Src.NatMap.get?_node_eq, hk'0, he', Bool.false_eq_true, ↓reduceIte]
         | false =>
           cases he' : k' % 2 == 0 with
-          | true => simp only [Src.NatMap.get?, hk'0, he', Bool.false_eq_true, ↓reduceIte]
+          | true => simp only [Src.NatMap.get?_node_eq, hk'0, he', Bool.false_eq_true, ↓reduceIte]
           | false =>
-            simp only [Src.NatMap.get?, hk'0, he', Bool.false_eq_true, ↓reduceIte]
+            simp only [Src.NatMap.get?_node_eq, hk'0, he', Bool.false_eq_true, ↓reduceIte]
             refine natMap_setF_get?_ne fuel o (k / 2) x (k' / 2) hlt fun hd => hne ?_
             exact eq_of_halves hd ((mod_two_eq_one he').trans (mod_two_eq_one he).symm)
 

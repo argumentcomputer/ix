@@ -186,6 +186,7 @@ theorem read_parse_trailer {core payload shipped : ByteArray}
     rw [byteArray_getElem?_eq_data, byteArray_getElem?_eq_data]
     exact checkTrailer_bytes_eq h hi hk
   unfold Read.parse at hp
+  simp only [Read.mul56_eq] at hp
   obtain ⟨hdr, hhdr, hp⟩ := option_bind_eq_some hp
   obtain ⟨_, hreq, hp⟩ := option_bind_eq_some hp
   obtain ⟨progs, hprogs, hp⟩ := option_bind_eq_some hp
@@ -316,6 +317,7 @@ theorem read_parse_trailer {core payload shipped : ByteArray}
       rw [hc]; rfl
     refine ⟨⟨hdr', progs⟩, ?_, rfl, rfl, rfl, hv11Eq, rfl, rfl⟩
     unfold Read.parse
+    simp only [Read.mul56_eq]
     rw [option_bind_eq hhdr', option_bind_eq hreq']
     change ((List.range v10).mapM fun i => Read.programHeader shipped (v5 + 56 * i)) >>= _ = _
     rw [option_bind_eq hprogs']; rfl
@@ -463,6 +465,7 @@ private theorem extractTrailer_of_fields {shipped payload : ByteArray} {view : R
       shstrOff == shstrOff && shstrtabBytes.size == shstrtabBytes.size && (0 : Nat) == 0 && (0 : Nat) == 0 &&
       (1 : Nat) == 1 && (0 : Nat) == 0) = true := by simp
   unfold extractTrailer
+  simp only [alignUp4096_eq, alignUp8_eq]
   rw [hpShip]; dsimp only
   rw [hshoff, hshent, hshcnt, hshstr, hflush]
   simp only [show (shdrEntrySize == shdrEntrySize) = true by simp,
@@ -527,7 +530,7 @@ theorem extractTrailer_of_checked {f : Frame} {object : ByteArray} (c : Checked 
     intro k hk
     rw [himgEq, byteArray_getElem?_eq_data]
     unfold attachTrailerRaw
-    dsimp only
+    simp only [alignUp4096_eq, alignUp8_eq]
     let pre := patchShdr c.bytes shoff ++
       ByteArray.mk (Array.replicate (pageEnd - c.bytes.size) trapByte) ++
       payload ++ shstrtabBytes ++
@@ -589,7 +592,7 @@ theorem extractTrailer_of_checked {f : Frame} {object : ByteArray} (c : Checked 
   have hshstrEq : shipped.extract shstrOff shstrEnd = shstrtabBytes := by
     rw [himgEq]
     unfold attachTrailerRaw
-    dsimp only
+    simp only [alignUp4096_eq, alignUp8_eq]
     let p := patchShdr c.bytes shoff
     let sled := ByteArray.mk (Array.replicate (pageEnd - c.bytes.size) trapByte)
     let pad := ByteArray.mk (Array.replicate (shoff - shstrEnd) 0)
@@ -614,7 +617,7 @@ theorem extractTrailer_of_checked {f : Frame} {object : ByteArray} (c : Checked 
     have hget : shipped[shstrEnd + k]? = some 0 := by
       rw [himgEq, byteArray_getElem?_eq_data]
       unfold attachTrailerRaw
-      dsimp only
+      simp only [alignUp4096_eq, alignUp8_eq]
       let p := patchShdr c.bytes shoff
       let sled := ByteArray.mk (Array.replicate (pageEnd - c.bytes.size) trapByte)
       let pad := ByteArray.mk (Array.replicate (shoff - shstrEnd) 0)

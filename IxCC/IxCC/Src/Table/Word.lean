@@ -87,7 +87,11 @@ def wordEqnType (p : Program) (w : Width) (op : WordOp) : Option Term := do
     let k ← wordOpId p w .toNat
     let xm ← nop .mod x m
     pure (pi1 (eqT eqC natT (app (.const k []) ofNx) xm))
-  | .decEq | .decLt | .decLe => none
+  | .decEq | .decLt | .decLe =>
+    -- Word decisions (`UIntN.dec{Eq,Lt,Le}`) lower to `.eqn` entries via `decWordBoolRhs`,
+    -- `decWordBody`, and `checkDecWord` below (avoiding `BitVec.toNat` → `Fin.val (2^w)` → `natPow`
+    -- while keeping the 68 Stage-W1 primitive `.word` entries and downstream proofs intact).
+    none
   | _ => do
     let k ← wordOpId p w op
     let xm ← nop .mod x m
@@ -114,6 +118,88 @@ def wordEqnType (p : Program) (w : Width) (op : WordOp) : Option Term := do
     let lhs := if bin then app2 (.const k []) ofNx (app (.const ofN []) y) else app (.const k []) ofNx
     let body := eqT eqC (.const tyC' []) lhs (app (.const ofN' []) rhs)
     pure (if bin then pi1 (pi1 body) else pi1 body)
+
+/-! ## Fixed-width word decisions (`WordOp.decEq`, `decLt`, `decLe`)
+
+In Lean `v4.37.1`, `UIntN.decEq`, `UIntN.decLt`, and `UIntN.decLe` unfold through `BitVec.toNat`,
+which applies `Fin.val (2 ^ w)` and pulls `Nat.pow` (`natPow`) into every program comparing words.
+Lowering these 12 decisions through verified `.eqn` entries (`∀ a b : UIntN, UIntN.decOp a b =
+@Decidable.intro _ (boolRhs a b) _`, where `boolRhs` compares `UIntN.toNat a` and `UIntN.toNat b`
+via `Nat.beq` / `Nat.ble` / `Nat.succ`) eliminates `natPow` completely while preserving the 68
+Stage-W1 `.word` primitives and all downstream erasure/recheck/grounding invariants.
+See `IxCC.Src.Proof.WordDec` for the full `SrcEval` refinement soundness proof. -/
+
+/-- The pure `Nat`-comparison `Bool` term for a fixed-width word decision under two `UIntN`
+binders (`a = .var 1`, `b = .var 0`), using only `UIntN.toNat`, `Nat.beq`, `Nat.ble`, and
+`Nat.succ` (never `Nat.pow`, `Nat.mul`, `Nat.div`, or `Nat.mod`):
+* `.decEq` → `Nat.beq (toNat #1) (toNat #0)`
+* `.decLt` → `Nat.ble (Nat.succ (toNat #1)) (toNat #0)`
+* `.decLe` → `Nat.ble (toNat #1) (toNat #0)` -/
+def decWordBoolRhs (p : Program) (w : Width) (op : WordOp) : Option Term := do
+  let toNatC ← wordOpId p w .toNat
+  let a : Term := .app (.const toNatC []) (.var 1) .strict .rel
+  let b : Term := .app (.const toNatC []) (.var 0) .strict .rel
+  match op with
+  | .decEq =>
+    let beqC ← natOpId p .beq
+    pure (.app (.app (.const beqC []) a .strict .rel) b .strict .rel)
+  | .decLt =>
+    let bleC ← natOpId p .ble
+    let succC ← p.known.natSucc
+    pure (.app (.app (.const bleC []) (.app (.const succC []) a .strict .rel) .strict .rel) b .strict .rel)
+  | .decLe =>
+    let bleC ← natOpId p .ble
+    pure (.app (.app (.const bleC []) a .strict .rel) b .strict .rel)
+  | _ => none
+
+/-- The lowered `.eqn` body for a fixed-width word decision:
+`fun (a b : UIntN) => @Decidable.intro propTerm (decWordBoolRhs p w op) proofTerm`,
+with `.type` relevance on `propTerm` and `.prf` relevance on `proofTerm`. -/
+def decWordBody (p : Program) (w : Width) (op : WordOp) (decIntro : CId)
+    (propTerm proofTerm : Term) : Option Term := do
+  let tyC ← pinnedId p (p.known.pins.wordTypes.lookup w)
+  let tyT : Term := .const tyC []
+  let boolRhs ← decWordBoolRhs p w op
+  let rhs :=
+    Term.app
+      (Term.app
+        (Term.app (.const decIntro []) propTerm .strict .type)
+        boolRhs .strict .rel)
+      proofTerm .strict .prf
+  pure (.lam {} tyT (.lam {} tyT rhs))
+
+/-- Match a lowered decision RHS `@Decidable.intro propTerm boolTerm proofTerm` against
+`decWordBoolRhs p w op`, verifying that `decIntro` is a level-0 constructor with 1 parameter
+and 2 fields (`Decidable.intro`) and that `boolTerm` is syntactically equivalent (`Term.eqv`)
+to `decWordBoolRhs p w op`. -/
+def matchDecWordRhs (p : Program) (w : Width) (op : WordOp) (rhs : Term) :
+    Option (CId × Term × Term) := do
+  let expectedBool ← decWordBoolRhs p w op
+  match rhs.spine with
+  | (.const decIntro [], [(propTerm, _, _), (boolTerm, _, _), (proofTerm, _, _)]) =>
+    match p.table.resolveOf decIntro, p.decl? decIntro with
+    | none, some (.ctor true 0 _ 0 1 2 _) =>
+      if boolTerm.eqv expectedBool then some (decIntro, propTerm, proofTerm) else none
+    | _, _ => none
+  | _ => none
+
+/-- Check a fixed-width word decision equation `f a b = @Decidable.intro _ (boolRhs a b) _`
+for `op ∈ [.decEq, .decLt, .decLe]` at width `w`: runs `checkEqn p f thm` (verifying `f`, `thm`,
+axiom closure, binder domains, result type, and acyclicity) and confirms that the lowered body's
+RHS matches `matchDecWordRhs p w op`. -/
+def checkDecWord (p : Program) (f : CId) (w : Width) (op : WordOp) (thm : CId) :
+    Except String Resolve := do
+  unless op.isDecision do
+    throw s!"word-dec: {op.leanName w} is not a word decision operation"
+  let entry ← checkEqn p f thm
+  match entry with
+  | .eqn _ body =>
+    match peelLams 2 body with
+    | some (_, rhs) =>
+      if (matchDecWordRhs p w op rhs).isSome then pure entry
+      else throw s!"word-dec: body of {op.leanName w} does not match expected Nat.beq/ble decision form"
+    | none => throw s!"word-dec: body of {op.leanName w} does not have 2 leading binders"
+  | _ => throw "word-dec: checkEqn did not produce an eqn entry"
 
 /-! ## Limb components pinned by their statement (IxMP, stage W-a)
 

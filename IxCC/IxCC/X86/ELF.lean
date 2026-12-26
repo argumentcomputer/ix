@@ -36,11 +36,43 @@ def alignUp (value alignment : Nat) : Nat :=
   if alignment == 0 then value
   else ((value + alignment - 1) / alignment) * alignment
 
+/-- Power-of-2 alignments via pure `Nat.add`/`Nat.sub`/`Nat.land` (avoids `Nat.div`/`Nat.mul`). -/
+def alignUp4 (n : Nat) : Nat := let m := n + 3; m - (m &&& 3)
+def alignUp8 (n : Nat) : Nat := let m := n + 7; m - (m &&& 7)
+def alignUp16 (n : Nat) : Nat := let m := n + 15; m - (m &&& 15)
+
+theorem alignUp4_eq (n : Nat) : alignUp4 n = alignUp n 4 := by
+  unfold alignUp4 alignUp; dsimp only
+  simp only [show (4 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  have h : (n + 3) &&& 3 = (n + 3) % 4 := by
+    simpa using Nat.and_two_pow_sub_one_eq_mod (n + 3) 2
+  rw [h]; omega
+
+theorem alignUp8_eq (n : Nat) : alignUp8 n = alignUp n 8 := by
+  unfold alignUp8 alignUp; dsimp only
+  simp only [show (8 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  have h : (n + 7) &&& 7 = (n + 7) % 8 := by
+    simpa using Nat.and_two_pow_sub_one_eq_mod (n + 7) 3
+  rw [h]; omega
+
+theorem alignUp16_eq (n : Nat) : alignUp16 n = alignUp n 16 := by
+  unfold alignUp16 alignUp; dsimp only
+  simp only [show (16 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  have h : (n + 15) &&& 15 = (n + 15) % 16 := by
+    simpa using Nat.and_two_pow_sub_one_eq_mod (n + 15) 4
+  rw [h]; omega
+
 def padTo (input : ByteArray) (size : Nat) : ByteArray :=
   input ++ zeros (size - input.size)
 
 def padAlignment (input : ByteArray) (alignment : Nat) : ByteArray :=
   padTo input (alignUp input.size alignment)
+
+def padAlignment4 (input : ByteArray) : ByteArray :=
+  padTo input (alignUp4 input.size)
+
+theorem padAlignment4_eq (input : ByteArray) : padAlignment4 input = padAlignment input 4 := by
+  simp only [padAlignment4, padAlignment, alignUp4_eq]
 
 inductive RootKind where
   /-- IxIR₁ root plus deterministic lowering/pass policy versions. -/
@@ -84,7 +116,7 @@ def noteName : ByteArray := "IXCC".toUTF8 ++ byte 0
 def provenanceNote (provenance : Provenance) : ByteArray :=
   let description := provenance.bytes
   u32 noteName.size ++ u32 description.size ++ u32 0x43495801 ++
-    padAlignment noteName 4 ++ padAlignment description 4
+    padAlignment4 noteName ++ padAlignment4 description
 
 /-- A named global read-only object exported from `.rodata` (e.g., an immortal
 static string, `ByteArray`, `BigNat` limb cell, or closed constructor tree). -/
@@ -304,14 +336,14 @@ def write (input : Input) : Except Error ByteArray := do
       let note := provenanceNote input.provenance
       let sectionStrings := buildStringTable sectionNames
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + input.encoded.text.size) 8
-      let noteOffset := alignUp (relocationOffset + relocations.size) 4
-      let symbolOffset := alignUp (noteOffset + note.size) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + input.encoded.text.size)
+      let noteOffset := alignUp4 (relocationOffset + relocations.size)
+      let symbolOffset := alignUp8 (noteOffset + note.size)
       let stringOffset := symbolOffset + symbolTable.size
       let sectionStringOffset := stringOffset + strings.bytes.size
-      let sectionHeadersOffset := alignUp
-        (sectionStringOffset + sectionStrings.bytes.size) 8
+      let sectionHeadersOffset := alignUp8
+        (sectionStringOffset + sectionStrings.bytes.size)
 
       let textName ← requireOffset sectionStrings ".text"
       let relocationName ← requireOffset sectionStrings ".rela.text"
@@ -374,16 +406,16 @@ def write (input : Input) : Except Error ByteArray := do
       let note := provenanceNote input.provenance
       let sectionStrings := buildStringTable sectionNamesWithRodata
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + input.encoded.text.size) 8
-      let noteOffset := alignUp (relocationOffset + relocations.size) 4
-      let symbolOffset := alignUp (noteOffset + note.size) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + input.encoded.text.size)
+      let noteOffset := alignUp4 (relocationOffset + relocations.size)
+      let symbolOffset := alignUp8 (noteOffset + note.size)
       let stringOffset := symbolOffset + symbolTable.size
       let stackNoteOffset := stringOffset + strings.bytes.size
-      let rodataOffset := alignUp stackNoteOffset 8
+      let rodataOffset := alignUp8 stackNoteOffset
       let sectionStringOffset := rodataOffset + rodata.size
-      let sectionHeadersOffset := alignUp
-        (sectionStringOffset + sectionStrings.bytes.size) 8
+      let sectionHeadersOffset := alignUp8
+        (sectionStringOffset + sectionStrings.bytes.size)
 
       let textName ← requireOffset sectionStrings ".text"
       let relocationName ← requireOffset sectionStrings ".rela.text"

@@ -66,7 +66,23 @@ def shstrtabBytes : ByteArray :=
 /-- ELF64 section header entry size (64 bytes), count (3), and table size (192 bytes). -/
 def shdrEntrySize : Nat := 64
 def shdrCount : Nat := 3
-def shdrTableSize : Nat := shdrCount * shdrEntrySize
+def shdrTableSize : Nat := 192
+
+/-- Power-of-2 alignments via pure `Nat.add`/`Nat.sub`/`Nat.land` (avoids `Nat.div`/`Nat.mul`). -/
+def alignUp4096 (n : Nat) : Nat := let m := n + 4095; m - (m &&& 4095)
+def alignUp8 (n : Nat) : Nat := let m := n + 7; m - (m &&& 7)
+
+theorem alignUp4096_eq (n : Nat) : alignUp4096 n = alignUp n certPageSize := by
+  unfold alignUp4096 alignUp certPageSize; dsimp only
+  have h : (n + 4095) &&& 4095 = (n + 4095) % 4096 := by
+    simpa using Nat.and_two_pow_sub_one_eq_mod (n + 4095) 12
+  rw [h]; omega
+
+theorem alignUp8_eq (n : Nat) : alignUp8 n = alignUp n 8 := by
+  unfold alignUp8 alignUp; dsimp only
+  have h : (n + 7) &&& 7 = (n + 7) % 8 := by
+    simpa using Nat.and_two_pow_sub_one_eq_mod (n + 7) 3
+  rw [h]; omega
 
 /-- Errors produced when attaching, extracting, or validating `.ix.cert` v1 trailers. -/
 inductive CertError where
@@ -148,11 +164,11 @@ def sectionTableBytes (pageEnd payloadSize shstrOff : Nat) : ByteArray :=
 `core` and `payload`. -/
 def attachTrailerRaw (core payload : ByteArray) : ByteArray :=
   let coreSz := core.size
-  let pageEnd := alignUp coreSz certPageSize
+  let pageEnd := alignUp4096 coreSz
   let sled := ByteArray.mk (Array.replicate (pageEnd - coreSz) trapByte)
   let shstrOff := pageEnd + payload.size
   let shstrEnd := shstrOff + shstrtabBytes.size
-  let shoff := alignUp shstrEnd 8
+  let shoff := alignUp8 shstrEnd
   let shPad := ByteArray.mk (Array.replicate (shoff - shstrEnd) 0)
   let sht := sectionTableBytes pageEnd payload.size shstrOff
   patchShdr core shoff ++ sled ++ payload ++ shstrtabBytes ++ shPad ++ sht
@@ -162,8 +178,8 @@ def attachTrailer (core payload : ByteArray) : Except CertError ByteArray := do
   unless 64 ≤ core.size do throw .coreTooSmall
   unless zeroShdr core == core do throw .coreHasShdr
   unless ELFRead.natural core 58 2 == some shdrEntrySize do throw .badShentsize
-  unless core.size < 2 ^ 40 do throw .coreTooLarge
-  unless payload.size < 2 ^ 32 do throw .payloadTooLarge
+  unless core.size < 1099511627776 do throw .coreTooLarge
+  unless payload.size < 4294967296 do throw .payloadTooLarge
   pure (attachTrailerRaw core payload)
 
 /-- Check that every byte in `bytes[lo .. hi)` equals `b`. -/
@@ -193,7 +209,7 @@ def extractTrailer (image : ByteArray) : Except CertError (Nat × ByteArray) := 
   let coreSz := ph0.fileSize
   unless 64 ≤ coreSz && coreSz ≤ image.size do
     throw (.badElf "PT_LOAD[0] fileSize out of range")
-  let pageEnd := alignUp coreSz certPageSize
+  let pageEnd := alignUp4096 coreSz
   unless pageEnd ≤ h.sectionOffset do
     throw (.badElf "section table starts before pageEnd")
   let some s0 := ELFRead.sectionHeader image h.sectionOffset
@@ -217,7 +233,7 @@ def extractTrailer (image : ByteArray) : Except CertError (Nat × ByteArray) := 
       s2.alignment == 1 && s2.entrySize == 0 do
     throw (.badElf "section header 2 (.shstrtab) violates exact v1 layout")
   let shstrEnd := certEnd + shstrtabBytes.size
-  unless h.sectionOffset == alignUp shstrEnd 8 do
+  unless h.sectionOffset == alignUp8 shstrEnd do
     throw (.badElf "e_shoff is not 8-byte aligned immediately after .shstrtab")
   unless allByteInRange image coreSz pageEnd trapByte do
     throw .badSled
@@ -379,10 +395,10 @@ private theorem size_shdrBytes (a b c d e f g h i j : Nat) :
 
 theorem size_sectionTableBytes (pageEnd payloadSize shstrOff : Nat) :
     (sectionTableBytes pageEnd payloadSize shstrOff).size = shdrTableSize := by
-  unfold sectionTableBytes shdrTableSize shdrCount shdrEntrySize
+  unfold sectionTableBytes shdrTableSize
   show (shdrBytes 0 0 0 0 0 0 0 0 0 0 ++
     shdrBytes 1 1 0 0 pageEnd payloadSize 0 0 8 0 ++
-    shdrBytes 10 3 0 0 shstrOff shstrtabBytes.size 0 0 1 0).toArray.size = 3 * 64
+    shdrBytes 10 3 0 0 shstrOff shstrtabBytes.size 0 0 1 0).toArray.size = 192
   simp only [List.size_toArray, List.length_append, size_shdrBytes]
 
 private theorem byteArray_size_append (a b : ByteArray) : (a ++ b).size = a.size + b.size :=
@@ -630,7 +646,7 @@ theorem checkTrailer_core_eq {core payload img : ByteArray}
     zeroShdr (img.extract 0 core.size) = core := by
   obtain ⟨h64, hz, _, _, _, rfl⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
   unfold attachTrailerRaw
-  dsimp only
+  simp only [alignUp4096_eq, alignUp8_eq]
   let shoff := alignUp (alignUp core.size certPageSize + payload.size + shstrtabBytes.size) 8
   let p := patchShdr core shoff
   have hpSz : p.size = core.size := size_patchShdr h64 shoff
@@ -658,7 +674,7 @@ theorem checkTrailer_sled_int3 {core payload img : ByteArray}
   obtain ⟨h64, _, _, _, _, rfl⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
   intro i hlo hhi
   unfold attachTrailerRaw
-  dsimp only
+  simp only [alignUp4096_eq, alignUp8_eq]
   let pageEnd := alignUp core.size certPageSize
   let shoff := alignUp (pageEnd + payload.size + shstrtabBytes.size) 8
   let p := patchShdr core shoff
@@ -690,7 +706,7 @@ theorem checkTrailer_payload_eq {core payload img : ByteArray}
     simp only [alignUp, certPageSize]; omega
   refine ⟨hpe_ge, hpe_mod, ?_⟩
   unfold attachTrailerRaw
-  dsimp only
+  simp only [alignUp4096_eq, alignUp8_eq]
   let pageEnd := alignUp core.size certPageSize
   let shoff := alignUp (pageEnd + payload.size + shstrtabBytes.size) 8
   let p := patchShdr core shoff
@@ -720,7 +736,7 @@ theorem checkTrailer_flush_eof {core payload img : ByteArray}
     img.size = shoff + shdrTableSize := by
   obtain ⟨h64, _, _, _, _, rfl⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
   unfold attachTrailerRaw
-  dsimp only
+  simp only [alignUp4096_eq, alignUp8_eq]
   let pageEnd := alignUp core.size certPageSize
   let shstrEnd := pageEnd + payload.size + shstrtabBytes.size
   let shoff := alignUp shstrEnd 8
@@ -799,7 +815,7 @@ theorem checkTrailer_getElem?_core {core payload img : ByteArray}
     img.data[i]? = (patchShdr core shoff).data[i]? := by
   obtain ⟨h64, _, _, _, _, rfl⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
   unfold attachTrailerRaw
-  dsimp only
+  simp only [alignUp4096_eq, alignUp8_eq]
   let pageEnd := alignUp core.size certPageSize
   let shoff := alignUp (pageEnd + payload.size + shstrtabBytes.size) 8
   let p := patchShdr core shoff
@@ -964,6 +980,7 @@ private theorem m02_read_parse_trailer {core payload shipped : ByteArray}
     rw [m02_getElem?_eq_data, m02_getElem?_eq_data]
     exact checkTrailer_bytes_eq h hi hk
   unfold Read.parse at hp
+  simp only [Read.mul56_eq] at hp
   obtain ⟨hdr, hhdr, hp⟩ := m02_option_bind_eq_some hp
   obtain ⟨_, hreq, hp⟩ := m02_option_bind_eq_some hp
   obtain ⟨progs, hprogs, hp⟩ := m02_option_bind_eq_some hp
@@ -1093,6 +1110,7 @@ private theorem m02_read_parse_trailer {core payload shipped : ByteArray}
       rw [hc]; rfl
     refine ⟨⟨hdr', progs⟩, ?_, rfl, rfl, rfl, hv11Eq, rfl, rfl⟩
     unfold Read.parse
+    simp only [Read.mul56_eq]
     rw [m02_option_bind_eq hhdr', m02_option_bind_eq hreq']
     change ((List.range v10).mapM fun i => Read.programHeader shipped (v5 + 56 * i)) >>= _ = _
     rw [m02_option_bind_eq hprogs']; rfl
@@ -1242,6 +1260,7 @@ private theorem m02_extractTrailer_of_fields {shipped payload : ByteArray} {view
       shstrOff == shstrOff && shstrtabBytes.size == shstrtabBytes.size && (0 : Nat) == 0 && (0 : Nat) == 0 &&
       (1 : Nat) == 1 && (0 : Nat) == 0) = true := by simp
   unfold extractTrailer
+  simp only [alignUp4096_eq, alignUp8_eq]
   rw [hpShip]; dsimp only
   rw [hshoff, hshent, hshcnt, hshstr, hflush]
   simp only [show (shdrEntrySize == shdrEntrySize) = true by simp,
@@ -1293,7 +1312,7 @@ theorem extractTrailer_of_coreElfHeaderOk {core payload shipped : ByteArray}
     intro k hk
     rw [himgEq, m02_getElem?_eq_data]
     unfold attachTrailerRaw
-    dsimp only
+    simp only [alignUp4096_eq, alignUp8_eq]
     let pre := patchShdr core shoff ++
       ByteArray.mk (Array.replicate (pageEnd - core.size) trapByte) ++
       payload ++ shstrtabBytes ++
@@ -1351,7 +1370,7 @@ theorem extractTrailer_of_coreElfHeaderOk {core payload shipped : ByteArray}
   have hshstrEq : shipped.extract shstrOff shstrEnd = shstrtabBytes := by
     rw [himgEq]
     unfold attachTrailerRaw
-    dsimp only
+    simp only [alignUp4096_eq, alignUp8_eq]
     let p := patchShdr core shoff
     let sled := ByteArray.mk (Array.replicate (pageEnd - core.size) trapByte)
     let pad := ByteArray.mk (Array.replicate (shoff - shstrEnd) 0)
@@ -1374,7 +1393,7 @@ theorem extractTrailer_of_coreElfHeaderOk {core payload shipped : ByteArray}
     have hget : shipped[shstrEnd + k]? = some 0 := by
       rw [himgEq, m02_getElem?_eq_data]
       unfold attachTrailerRaw
-      dsimp only
+      simp only [alignUp4096_eq, alignUp8_eq]
       let p := patchShdr core shoff
       let sled := ByteArray.mk (Array.replicate (pageEnd - core.size) trapByte)
       let pad := ByteArray.mk (Array.replicate (shoff - shstrEnd) 0)

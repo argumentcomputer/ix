@@ -29,7 +29,7 @@ theorem natMap_setF_get? {α : Type} : ∀ (fuel : Nat) (m : Src.NatMap α) (k :
     have node : ∀ (w : Option α) (z o : Src.NatMap α), (Src.NatMap.node w z o).get? y =
         if y = 0 then w else if y % 2 = 0 then z.get? (y / 2) else o.get? (y / 2) := by
       intro w z o
-      simp only [Src.NatMap.get?, beq_iff_eq]
+      simp only [Src.NatMap.get?_node_eq, beq_iff_eq]
     have parts : ∃ w z o, Src.NatMap.parts m = (w, z, o) ∧ m.get? y =
         if y = 0 then w else if y % 2 = 0 then z.get? (y / 2) else o.get? (y / 2) := by
       cases m with
@@ -39,8 +39,8 @@ theorem natMap_setF_get? {α : Type} : ∀ (fuel : Nat) (m : Src.NatMap α) (k :
         split <;> (try split) <;> rfl
       | node w z o => exact ⟨w, z, o, rfl, node w z o⟩
     obtain ⟨w, z, o, hp, hm⟩ := parts
-    rw [hm]
-    simp only [Src.NatMap.setF, hp, beq_iff_eq]
+    rw [hm, Src.NatMap.setF_succ_eq]
+    simp only [hp, beq_iff_eq]
     by_cases hk : k = 0
     · subst hk
       by_cases hy : y = 0

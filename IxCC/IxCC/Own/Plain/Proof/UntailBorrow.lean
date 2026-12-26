@@ -28,7 +28,7 @@ private theorem mapWithKeyAux_get? {α β : Type} (fn : Nat → α → β) :
       (mapWithKeyAux fn k w m).get? x = (m.get? x).map (fn (k + x * w))
   | .leaf, _, _, _ => rfl
   | .node v z o, k, w, x => by
-    simp only [mapWithKeyAux, Src.NatMap.get?]
+    simp only [mapWithKeyAux, Src.NatMap.get?_node_eq]
     by_cases hx0 : x == 0
     · have hx : x = 0 := beq_iff_eq.mp hx0
       subst hx

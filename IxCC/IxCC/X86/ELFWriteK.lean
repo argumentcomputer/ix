@@ -38,6 +38,9 @@ def padToK (input : List UInt8) (size : Nat) : List UInt8 :=
 def padAlignmentK (input : List UInt8) (alignment : Nat) : List UInt8 :=
   padToK input (alignUp input.length alignment)
 
+def padAlignment4K (input : List UInt8) : List UInt8 :=
+  padToK input (alignUp4 input.length)
+
 /-- A string's UTF-8 bytes. -/
 def utf8 (s : String) : List UInt8 := s.toUTF8.data.toList
 
@@ -55,7 +58,7 @@ def noteNameK : List UInt8 := utf8 "IXCC" ++ [0]
 def provenanceNoteK (provenance : Provenance) : List UInt8 :=
   let description := provenance.bytesK
   u32K noteNameK.length ++ u32K description.length ++ u32K 0x43495801 ++
-    padAlignmentK noteNameK 4 ++ padAlignmentK description 4
+    padAlignment4K noteNameK ++ padAlignment4K description
 
 structure StringTableK where
   bytes : List UInt8
@@ -223,13 +226,13 @@ def writeK (input : Input) : Except Error (List UInt8) := do
       let note := provenanceNoteK input.provenance
       let sectionStrings := buildStringTableK sectionNamesK
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + text.length) 8
-      let noteOffset := alignUp (relocationOffset + relocations.length) 4
-      let symbolOffset := alignUp (noteOffset + note.length) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + text.length)
+      let noteOffset := alignUp4 (relocationOffset + relocations.length)
+      let symbolOffset := alignUp8 (noteOffset + note.length)
       let stringOffset := symbolOffset + symbolTable.length
       let sectionStringOffset := stringOffset + strings.bytes.length
-      let sectionHeadersOffset := alignUp (sectionStringOffset + sectionStrings.bytes.length) 8
+      let sectionHeadersOffset := alignUp8 (sectionStringOffset + sectionStrings.bytes.length)
 
       let textName ← requireOffsetK sectionStrings ".text"
       let relocationName ← requireOffsetK sectionStrings ".rela.text"
@@ -282,15 +285,15 @@ def writeK (input : Input) : Except Error (List UInt8) := do
       let note := provenanceNoteK input.provenance
       let sectionStrings := buildStringTableK sectionNamesWithRodataK
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + text.length) 8
-      let noteOffset := alignUp (relocationOffset + relocations.length) 4
-      let symbolOffset := alignUp (noteOffset + note.length) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + text.length)
+      let noteOffset := alignUp4 (relocationOffset + relocations.length)
+      let symbolOffset := alignUp8 (noteOffset + note.length)
       let stringOffset := symbolOffset + symbolTable.length
       let stackNoteOffset := stringOffset + strings.bytes.length
-      let rodataOffset := alignUp stackNoteOffset 8
+      let rodataOffset := alignUp8 stackNoteOffset
       let sectionStringOffset := rodataOffset + rodata.length
-      let sectionHeadersOffset := alignUp (sectionStringOffset + sectionStrings.bytes.length) 8
+      let sectionHeadersOffset := alignUp8 (sectionStringOffset + sectionStrings.bytes.length)
 
       let textName ← requireOffsetK sectionStrings ".text"
       let relocationName ← requireOffsetK sectionStrings ".rela.text"
@@ -354,6 +357,10 @@ theorem padAlignment_toList (input : ByteArray) (alignment : Nat) :
     (padAlignment input alignment).data.toList = padAlignmentK input.data.toList alignment := by
   simp only [padAlignment, padAlignmentK, padTo_toList, size_eq_length]
 
+theorem padAlignment4_toList (input : ByteArray) :
+    (padAlignment4 input).data.toList = padAlignment4K input.data.toList := by
+  simp only [padAlignment4, padAlignment4K, padTo_toList, size_eq_length]
+
 theorem provenance_bytes_toList (provenance : Provenance) :
     provenance.bytes.data.toList = provenance.bytesK := by
   cases provenance <;> simp only [Provenance.bytes, Provenance.bytesK, provenanceDomain, provenanceDomainK,
@@ -361,7 +368,7 @@ theorem provenance_bytes_toList (provenance : Provenance) :
 
 theorem provenanceNote_toList (provenance : Provenance) :
     (provenanceNote provenance).data.toList = provenanceNoteK provenance := by
-  simp only [provenanceNote, provenanceNoteK, ByteArray.toList_data_append, padAlignment_toList,
+  simp only [provenanceNote, provenanceNoteK, ByteArray.toList_data_append, padAlignment4_toList,
     provenance_bytes_toList, size_eq_length]
   rfl
 

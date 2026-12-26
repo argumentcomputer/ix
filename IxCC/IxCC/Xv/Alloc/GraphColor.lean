@@ -987,7 +987,7 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
           locs := locs.set! j (some (.reg r))
           if o.kind == .use then
             match (← get).fixedUse[ix r]! with
-            | some w => if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {repr r}"
+            | some w => if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {gprName r}"
             | none => modify fun p => { p with fixedUse := p.fixedUse.set! (ix r) (some o.v) }
           else modify fun p => { p with blocked := p.blocked.set! (ix r) true }
           modify fun p => { p with fixedReg := p.fixedReg.set! (ix r) true }

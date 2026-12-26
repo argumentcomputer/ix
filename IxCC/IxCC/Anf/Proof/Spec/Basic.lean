@@ -496,7 +496,9 @@ end
 private theorem natMap_get?_parts_eq {α : Type} (m : Src.NatMap α) (k : Nat) :
     m.get? k = if k == 0 then m.parts.1 else if k % 2 == 0 then m.parts.2.1.get? (k / 2)
       else m.parts.2.2.get? (k / 2) := by
-  cases m <;> simp [Src.NatMap.get?, Src.NatMap.parts]
+  cases m with
+  | leaf => simp [Src.NatMap.get?, Src.NatMap.parts]
+  | node v z o => exact Src.NatMap.get?_node_eq v z o k
 
 private theorem natMap_get?_setF_some :
     ∀ (fuel : Nat) (m : Src.NatMap Unit) (k k' : Nat),
@@ -505,7 +507,7 @@ private theorem natMap_get?_setF_some :
       k' = k ∨ (m.get? k').isSome = true
   | 0, _, _, _, h, _ => False.elim (Nat.not_lt_zero _ h)
   | fuel + 1, m, k, k', h, hs => by
-    unfold Src.NatMap.setF at hs
+    rw [Src.NatMap.setF_succ_eq] at hs
     rw [natMap_get?_parts_eq m k']
     generalize m.parts = p at hs ⊢
     rcases p with ⟨v, z, o⟩
@@ -514,7 +516,7 @@ private theorem natMap_get?_setF_some :
     · have hk0 : k ≠ 0 := by intro e; rw [e] at hk; cases hk
       cases he : (k % 2 == 0)
       · have hko : k % 2 ≠ 0 := by intro e; rw [e] at he; cases he
-        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?] at hs
+        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq] at hs
         cases hk' : (k' == 0)
         · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
           cases he' : (k' % 2 == 0)
@@ -528,7 +530,7 @@ private theorem natMap_get?_setF_some :
         · simp only [hk', ↓reduceIte] at hs ⊢
           exact .inr hs
       · have hke : k % 2 = 0 := beq_iff_eq.1 he
-        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?] at hs
+        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq] at hs
         cases hk' : (k' == 0)
         · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
           cases he' : (k' % 2 == 0)
@@ -542,7 +544,7 @@ private theorem natMap_get?_setF_some :
         · simp only [hk', ↓reduceIte] at hs ⊢
           exact .inr hs
     · have hk0 : k = 0 := beq_iff_eq.1 hk
-      simp only [hk, ↓reduceIte, Src.NatMap.get?] at hs
+      simp only [hk, ↓reduceIte, Src.NatMap.get?_node_eq] at hs
       cases hk' : (k' == 0)
       · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
         exact .inr hs

@@ -263,12 +263,12 @@ private def collectVRegs (env : Xl.Env) (f : Func VReg) : Except String (Array V
               throw s!"block {b} instruction {i}: a stack operand outside call arguments"
         | .fixed r =>
             if Xl.reserved r || (!env.allowRbp && r == .rbp) then
-              throw s!"block {b} instruction {i}: reserved fixed register {repr r}"
+              throw s!"block {b} instruction {i}: reserved fixed register {gprName r}"
             if o.kind == .use then
               let ri := gprIndex r
               match fixedSeen[ri]! with
               | some w =>
-                  if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {repr r}"
+                  if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {gprName r}"
               | none => fixedSeen := fixedSeen.set! ri (some o.v)
         | _ => pure ()
     for e in block.term.edges do

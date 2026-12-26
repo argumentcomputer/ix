@@ -1,4 +1,5 @@
 import IxCC.Src.Proof.Unfold
+import IxCC.Src.Proof.WordDec
 import IxCC.Sem.Agrees
 
 /-! # SrcEval: clock monotonicity

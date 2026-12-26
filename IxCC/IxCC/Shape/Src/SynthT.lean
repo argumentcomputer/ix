@@ -82,12 +82,23 @@ def wantsT (words : List (Width × Nat × Nat × Nat)) : Exp → Shape → Bool
   | .after _ _, _ => false
   | _, _ => true
 
+/-- Deduplicate and drop shapes already subsumed by another entry via `partsT`
+(e.g. `.data d` when `.word w` is present, or `.nat` when `.natLt b` is present),
+eliminating exponential branching on `let`-chains of words and ranged naturals. -/
+def letShapesT (words : List (Width × Nat × Nat × Nat)) (xs : List Shape) : List Shape :=
+  let u := dedupShapes xs
+  u.filter fun σ => !(u.any fun τ => τ != σ && (partsT words τ).contains σ)
+
+theorem mem_letShapesT {words : List (Width × Nat × Nat × Nat)} {xs : List Shape} {σ : Shape}
+    (h : σ ∈ letShapesT words xs) : σ ∈ xs :=
+  mem_of_mem_dedupShapes (List.mem_filter.1 h).1
+
 /-- `appStep` over `partsT`. -/
 @[noinline] def appStepT (words : List (Width × Nat × Nat × Nat)) (irrArg readsE lamA : Bool)
     (full : Exp → List Shape) (asN : List Shape) (e : Exp) (fs : List Shape) : List Shape :=
-  ((fs.filter (wantsT words e)).flatMap fun s =>
+  dedupShapes (((dedupShapes (fs.filter (wantsT words e))).flatMap fun s =>
     appRes irrArg (fun σ => if readsE then chkWith full lamA σ else chkWith (fun _ => asN) false σ)
-      s).flatMap (partsT words)
+      s).flatMap (partsT words))
 
 /-- `proj s i` of an array of elements of shape `e`: at field 0, the entry the certificate's array
 lists name for `(s, e)`. -/
@@ -125,14 +136,16 @@ def synthT (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (lets
   | _, .pi _ _ _, _ => [.irr]
   | _, .const c us, _ => (instsOf insts c (us.map (evalUniv ls))).flatMap (partsT words)
   | Γ, .app f a _ r, e =>
-    let asN := synthT insts datas lets words str arrs ls Γ a .none
-    appStepT words (r.irrAt ls) (readsExp a) (isLam a)
+    let irr := r.irrAt ls
+    let re := readsExp a
+    let beta := isBetaLam f
+    let asN := if irr || (re && !beta) then [] else synthT insts datas lets words str arrs ls Γ a .none
+    appStepT words irr re (isLam a)
       (fun e => synthT insts datas lets words str arrs ls Γ a e) asN e
-      (match f with
-      | .lam _ _ _ =>
-        (if r.irrAt ls then [Shape.irr] else asN).flatMap fun σ =>
-          synthT insts datas lets words str arrs ls Γ f (.dom σ)
-      | _ => synthT insts datas lets words str arrs ls Γ f (fnExp e))
+      (if beta then
+        (if irr then [Shape.irr] else asN).flatMap fun σ =>
+          synthT insts datas lets words str arrs ls Γ f (.dom σ e)
+      else synthT insts datas lets words str arrs ls Γ f (fnExp e))
   | Γ, .lam b _ body, e =>
     match e with
     | .full (.fn σ τ) =>
@@ -142,21 +155,32 @@ def synthT (insts : List (CId × Levels × Shape)) (datas : List DataDecl) (lets
           [.fn σ τ]
         else []
       else []
-    | .dom σ =>
+    | .dom σ rest =>
       if b.propWhen.allowsBeta ls then
-        (synthT insts datas lets words str arrs ls (σ :: Γ) body .none).map fun τ => .fn σ τ
+        (synthT insts datas lets words str arrs ls (σ :: Γ) body rest).map fun τ => .fn σ τ
       else []
     | _ => []
   | Γ, .letE _ _ r _ v body, e =>
     if r.irrAt ls then synthT insts datas lets words str arrs ls (.irr :: Γ) body e
-    else (synthT insts datas lets words str arrs ls Γ v .none ++
-        (if isLam v then
-          lets.filter fun σ =>
-            chkWith (fun e => synthT insts datas lets words str arrs ls Γ v e) true σ
-        else [])).flatMap fun σ => synthT insts datas lets words str arrs ls (σ :: Γ) body e
+    else
+      let direct := (letShapesT words (synthT insts datas lets words str arrs ls Γ v .none)).flatMap
+        fun σ => synthT insts datas lets words str arrs ls (σ :: Γ) body e
+      let fromLets := if isLam v then
+          if hasLetLam v then
+            lets.flatMap fun σ =>
+              let bs := synthT insts datas lets words str arrs ls (σ :: Γ) body e
+              if bs.isEmpty then []
+              else if chkWith (fun e => synthT insts datas lets words str arrs ls Γ v e) true σ then bs
+              else []
+          else
+            (letShapesT words (lets.filter fun σ =>
+              chkWith (fun e => synthT insts datas lets words str arrs ls Γ v e) true σ)).flatMap
+              fun σ => synthT insts datas lets words str arrs ls (σ :: Γ) body e
+        else []
+      dedupShapes (direct ++ fromLets)
   | Γ, .proj s i e', _ =>
-    ((synthT insts datas lets words str arrs ls Γ e' .none).flatMap fun σ =>
-      projRes datas s i σ ++ projArrRes arrs s i σ).flatMap (partsT words)
+    dedupShapes (((synthT insts datas lets words str arrs ls Γ e' .none).flatMap fun σ =>
+      projRes datas s i σ ++ projArrRes arrs s i σ).flatMap (partsT words))
 
 /-- A shape `synthT` gives is a derivation. -/
 theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Shape) (e : Exp)
@@ -183,37 +207,32 @@ theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Sha
   | app f a m r ihf iha =>
     intro Γ e σ h
     simp only [synthT, appStepT] at h
+    have h := mem_of_mem_dedupShapes h
     obtain ⟨τ₀, h, hp⟩ := List.mem_flatMap.1 h
     refine hasShape_partsT _ _ hp ?_
     obtain ⟨s, hs, hτ⟩ := List.mem_flatMap.1 h
-    have hs := (List.mem_filter.1 hs).1
+    have hs := (List.mem_filter.1 (mem_of_mem_dedupShapes hs)).1
     have hf : HasShape cert.sig ls Γ f s := by
-      cases f with
-      | lam b d body =>
-        obtain ⟨σ₀, -, hs'⟩ := List.mem_flatMap.1 hs
+      split at hs
+      · obtain ⟨σ₀, -, hs'⟩ := List.mem_flatMap.1 hs
         exact ihf _ _ _ hs'
-      | var _ => exact ihf _ _ _ hs
-      | sort _ => exact ihf _ _ _ hs
-      | const _ _ => exact ihf _ _ _ hs
-      | app _ _ _ _ => exact ihf _ _ _ hs
-      | pi _ _ _ => exact ihf _ _ _ hs
-      | letE _ _ _ _ _ _ => exact ihf _ _ _ hs
-      | proj _ _ _ => exact ihf _ _ _ hs
-      | natLit _ => exact ihf _ _ _ hs
-      | strLit _ => exact ihf _ _ _ hs
+      · exact ihf _ _ _ hs
     obtain ⟨σ', rfl, hc⟩ := mem_appRes hτ
     rcases hc with ⟨hr, rfl⟩ | ⟨hr, ha⟩
     · exact .appIrr hr hf
     · split at ha
       · exact .app hr hf (chkWith_sound _ (fun e σ h => iha _ _ _ h) _ isLam_eq _ ha)
-      · exact .app hr hf (chkWith_sound _ (fun _ σ h => iha _ _ _ h) false
+      · rename_i hre
+        have hreF : readsExp a = false := by cases h' : readsExp a <;> simp_all
+        simp only [hr, hreF, Bool.false_and, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at ha
+        exact .app hr hf (chkWith_sound _ (fun _ σ h => iha _ _ _ h) false
           (fun h => absurd h Bool.false_ne_true) _ ha)
   | lam b d body _ ihb =>
     intro Γ e σ h
     cases e with
     | none => simp [synthT] at h
     | after _ _ => simp [synthT] at h
-    | dom σ' =>
+    | dom σ' rest =>
       simp only [synthT] at h
       split at h
       · rename_i hb
@@ -254,18 +273,32 @@ theorem synthT_sound (cert : Cert) (ls : Levels) : ∀ (t : Term) (Γ : List Sha
     · rename_i hr
       exact .letIrr hr (ihb _ _ _ h)
     · rename_i hr
-      obtain ⟨σ', hv, hb⟩ := List.mem_flatMap.1 h
-      refine .letE (by simpa using hr) ?_ (ihb _ _ _ hb)
-      rcases List.mem_append.1 hv with hv | hv
-      · exact ihv _ _ _ hv
-      · split at hv
+      have h := mem_of_mem_dedupShapes h
+      rcases List.mem_append.1 h with hdir | hlet
+      · obtain ⟨σ', hv, hb⟩ := List.mem_flatMap.1 hdir
+        exact .letE (by simpa using hr) (ihv _ _ _ (mem_letShapesT hv)) (ihb _ _ _ hb)
+      · split at hlet
         · rename_i hl
-          exact chkWith_sound _ (fun e σ h => ihv _ _ _ h) true (fun _ => isLam_eq hl) _
-            (List.mem_filter.1 hv).2
-        · simp at hv
+          split at hlet
+          · obtain ⟨σ', -, hbr⟩ := List.mem_flatMap.1 hlet
+            split at hbr
+            · cases hbr
+            · split at hbr
+              · rename_i hchk
+                exact .letE (by simpa using hr)
+                  (chkWith_sound _ (fun e σ h => ihv _ _ _ h) true (fun _ => isLam_eq hl) _ hchk)
+                  (ihb _ _ _ hbr)
+              · cases hbr
+          · obtain ⟨σ', hv, hb⟩ := List.mem_flatMap.1 hlet
+            have hv := (List.mem_filter.1 (mem_letShapesT hv)).2
+            exact .letE (by simpa using hr)
+              (chkWith_sound _ (fun e σ h => ihv _ _ _ h) true (fun _ => isLam_eq hl) _ hv)
+              (ihb _ _ _ hb)
+        · cases hlet
   | proj s i e' ihe =>
     intro Γ e σ h
     simp only [synthT] at h
+    have h := mem_of_mem_dedupShapes h
     obtain ⟨τ₀, h, hp⟩ := List.mem_flatMap.1 h
     refine hasShape_partsT _ _ hp ?_
     obtain ⟨σ', hs, hτ⟩ := List.mem_flatMap.1 h

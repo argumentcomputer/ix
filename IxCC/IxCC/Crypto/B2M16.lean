@@ -205,12 +205,13 @@ structure State where
   let b := rotR64 (b ^^^ c) 63
   (a, b, c, d)
 
-/-- RFC 7693 §2.7 message word permutation `SIGMA[r mod 10]`. -/
+/-- RFC 7693 §2.7 message word permutation `SIGMA[r mod 10]` for rounds `0..11`
+(direct 12-arm match avoids pulling `Nat.mod` into the `B2M16` closure). -/
 def sigmaBlock (r : Nat) (m : Block) : Block :=
-  match r % 10 with
-  | 0 => m
-  | 1 => ⟨m.m14, m.m10, m.m4, m.m8, m.m9, m.m15, m.m13, m.m6,
-          m.m1, m.m12, m.m0, m.m2, m.m11, m.m7, m.m5, m.m3⟩
+  match r with
+  | 0 | 10 => m
+  | 1 | 11 => ⟨m.m14, m.m10, m.m4, m.m8, m.m9, m.m15, m.m13, m.m6,
+               m.m1, m.m12, m.m0, m.m2, m.m11, m.m7, m.m5, m.m3⟩
   | 2 => ⟨m.m11, m.m8, m.m12, m.m0, m.m5, m.m2, m.m15, m.m13,
           m.m10, m.m14, m.m3, m.m6, m.m7, m.m1, m.m9, m.m4⟩
   | 3 => ⟨m.m7, m.m9, m.m3, m.m1, m.m13, m.m12, m.m11, m.m14,
@@ -321,14 +322,14 @@ def hashBlocksFrom (h : Digest64) (tLo tHi : UInt64) (totalLen : Nat)
   if totalLen = 0 then
     compress h Block.zero tLo tHi true
   else
-    let numFull := (totalLen - 1) / 128
-    let finalLen := totalLen - 128 * numFull
-    let (hPre, tLoPre, tHiPre) := chainBlocks h blockAt tLo tHi 0 numFull
-    let (tLoF, tHiF) := addCounter tLoPre tHiPre finalLen.toUInt64
-    compress hPre (blockAt numFull) tLoF tHiF true
+    let numFull := ((totalLen - 1).toUInt64 >>> 7).toNat
+    let finalLen := totalLen - (numFull.toUInt64 <<< 7).toNat
+    let pre := chainBlocks h blockAt tLo tHi 0 numFull
+    let fin := addCounter pre.2.1 pre.2.2 finalLen.toUInt64
+    compress pre.1 (blockAt numFull) fin.1 fin.2 true
 
 def hashWithInit (h : Digest64) (bytes : ByteArray) : Digest64 :=
-  hashBlocksFrom h 0 0 bytes.size (fun i => bytesBlock bytes (128 * i))
+  hashBlocksFrom h 0 0 bytes.size (fun i => bytesBlock bytes (i.toUInt64 <<< 7).toNat)
 
 /-- Unkeyed RFC 7693 `BLAKE2b-512` with `salt[0..16]` and `personal[0..16]`. -/
 def hashWithSaltPersonal (salt personal bytes : ByteArray) : Digest64 :=
@@ -376,13 +377,13 @@ def chunkSize : Nat := 16384
 
 /-- Number of leaf chunks for a message of length `byteLen` (`>= 1`). -/
 def chunkCount (byteLen : Nat) : Nat :=
-  if byteLen = 0 then 1 else (byteLen + chunkSize - 1) / chunkSize
+  if byteLen = 0 then 1 else ((byteLen + 16383).toUInt64 >>> 14).toNat
 
 /-- Exact expected byte length of chunk `idx` within a message of length `byteLen`. -/
 def chunkLen (byteLen idx : Nat) : Nat :=
   if byteLen = 0 then 0
   else
-    let start := idx * chunkSize
+    let start := (idx.toUInt64 <<< 14).toNat
     if start + chunkSize ≤ byteLen then chunkSize
     else if start < byteLen then byteLen - start
     else 0
@@ -391,7 +392,7 @@ def largestPow2LtAux (fuel p n : Nat) : Nat :=
   match fuel with
   | 0 => p
   | fuel + 1 =>
-    if p * 2 < n then largestPow2LtAux fuel (p * 2) n else p
+    if p + p < n then largestPow2LtAux fuel (p + p) n else p
 
 /-- Largest power of 2 strictly less than `n` (`n >= 2`). -/
 def leftSplit (n : Nat) : Nat :=
@@ -423,7 +424,7 @@ def hashSubtree (bytes : ByteArray) (startChunk count : Nat) (isRoot : Bool)
   | 0 => Digest64.zero
   | fuel + 1 =>
     if count ≤ 1 then
-      let start := startChunk * chunkSize
+      let start := (startChunk.toUInt64 <<< 14).toNat
       let len := chunkLen bytes.size startChunk
       let chunk := bytes.extract start (start + len)
       hashLeaf chunk startChunk.toUInt64 isRoot

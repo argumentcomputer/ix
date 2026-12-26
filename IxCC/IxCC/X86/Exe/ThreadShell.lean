@@ -1171,6 +1171,7 @@ def parseMultiPhdr (bytes : ByteArray) : Option Read.View := do
 theorem parseMultiPhdr_of_parse {bytes : ByteArray} {view : Read.View}
     (h : Read.parse bytes = some view) : parseMultiPhdr bytes = some view := by
   unfold Read.parse at h
+  simp only [Read.mul56_eq] at h
   unfold parseMultiPhdr
   cases hhdr : ELFRead.header bytes with
   | none =>

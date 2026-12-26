@@ -57,6 +57,15 @@ inductive Error where
   | arity (fn : FunId)
   deriving DecidableEq, Repr, Inhabited
 
+private def renderGprName : X86.GPR → String
+  | .rax => "rax" | .rcx => "rcx" | .rdx => "rdx" | .rbx => "rbx"
+  | .rsp => "rsp" | .rbp => "rbp" | .rsi => "rsi" | .rdi => "rdi"
+  | .r8 => "r8" | .r9 => "r9" | .r10 => "r10" | .r11 => "r11"
+  | .r12 => "r12" | .r13 => "r13" | .r14 => "r14" | .r15 => "r15"
+
+private def renderGprList (rs : List X86.GPR) : String :=
+  "[" ++ ", ".intercalate (rs.map renderGprName) ++ "]"
+
 def Error.toString : Error → String
   | .layouts e g => s!"stacking: {g} frame layouts for {e} functions"
   | .layout fn => s!"stacking: the frame layout of function {fn} fails its check"
@@ -64,7 +73,7 @@ def Error.toString : Error → String
   | .export fn why => s!"stacking: the wrapper of function {fn}: {why}"
   | .noEntry => "stacking: main is not a SysV export"
   | .tooLarge n => s!"stacking: {n} blocks"
-  | .clobbers fn extra => s!"stacking: function {fn} changes {repr extra} beyond its declared clobbers"
+  | .clobbers fn extra => s!"stacking: function {fn} changes {renderGprList extra} beyond its declared clobbers"
   | .malformed => "stacking: the emitted program is not well formed"
   | .arity fn => s!"stacking: function {fn} calls, returns or tail-calls with a result count its callee or itself does not declare"
 

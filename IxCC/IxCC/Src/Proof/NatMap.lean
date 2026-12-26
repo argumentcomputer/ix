@@ -11,26 +11,25 @@ theorem get?_parts (m : NatMap α) (k : Nat) :
       else m.parts.2.2.get? (k / 2) := by
   cases m with
   | leaf => simp [get?, parts]
-  | node v z o => rfl
+  | node v z o => exact get?_node_eq v z o k
 
 theorem get?_setF : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α) (k' : Nat),
     k < fuel → (setF fuel m k x).get? k' = if k' = k then x else m.get? k'
   | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, k', h => by
-    rw [get?_parts m k']
-    unfold setF
+    rw [get?_parts m k', setF_succ_eq]
     obtain ⟨v, z, o⟩ := m.parts
     dsimp only
     by_cases hk : k = 0
     · subst hk
-      simp only [BEq.rfl, ↓reduceIte, get?]
+      simp only [BEq.rfl, ↓reduceIte, get?_node_eq]
       by_cases hk' : k' = 0
       · simp [hk']
       · simp [hk']
     · have hk0 : (k == 0) = false := by simpa using hk
       by_cases he : k % 2 = 0
       · have he' : (k % 2 == 0) = true := by simpa using he
-        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?]
+        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?_node_eq]
         rw [get?_setF fuel z (k / 2) x (k' / 2) (by omega)]
         by_cases hk' : k' = 0
         · simp [hk', Ne.symm hk]
@@ -40,7 +39,7 @@ theorem get?_setF : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α) (
           · have : k' ≠ k := by omega
             simp [hk', he2, this]
       · have he' : (k % 2 == 0) = false := by simpa using he
-        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?]
+        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?_node_eq]
         rw [get?_setF fuel o (k / 2) x (k' / 2) (by omega)]
         by_cases hk' : k' = 0
         · simp [hk', Ne.symm hk]
@@ -68,8 +67,8 @@ theorem mem_entriesAux_of_acc : ∀ (m : NatMap α) (k w : Nat) (acc : List (Nat
   | .leaf, _, _, _, _, h => h
   | .node v z o, k, w, acc, x, h => by
     unfold entriesAux
-    have h' := mem_entriesAux_of_acc z k (2 * w) _ x
-      (mem_entriesAux_of_acc o (k + w) (2 * w) acc x h)
+    have h' := mem_entriesAux_of_acc z k (w + w) _ x
+      (mem_entriesAux_of_acc o (k + w) (w + w) acc x h)
     cases v with
     | none => exact h'
     | some y => exact List.mem_cons_of_mem _ h'
@@ -79,7 +78,7 @@ theorem mem_entriesAux : ∀ (m : NatMap α) (j k w : Nat) (acc : List (Nat × �
   | .leaf, _, _, _, _, _, h => by simp [get?] at h
   | .node v z o, j, k, w, acc, x, h => by
     unfold entriesAux
-    simp only [get?] at h
+    simp only [get?_node_eq] at h
     by_cases hj : j = 0
     · subst hj
       simp only [BEq.rfl, ↓reduceIte] at h
@@ -90,25 +89,27 @@ theorem mem_entriesAux : ∀ (m : NatMap α) (j k w : Nat) (acc : List (Nat × �
       by_cases he : j % 2 = 0
       · have he' : (j % 2 == 0) = true := by simpa using he
         simp only [he', ↓reduceIte] at h
-        have hmem := mem_entriesAux z (j / 2) k (2 * w) (entriesAux o (k + w) (2 * w) acc) x h
-        have hk : k + 2 * w * (j / 2) = k + w * j := by
+        have hmem := mem_entriesAux z (j / 2) k (w + w) (entriesAux o (k + w) (w + w) acc) x h
+        have hk : k + (w + w) * (j / 2) = k + w * j := by
           generalize hq : j / 2 = q at *
           have hjq : j = 2 * q := by omega
           subst hjq
-          rw [Nat.mul_assoc, Nat.mul_left_comm]
+          have hw2 : w + w = 2 * w := by omega
+          rw [hw2, Nat.mul_assoc, Nat.mul_left_comm]
         rw [hk] at hmem
         cases v with
         | none => exact hmem
         | some y => exact List.mem_cons_of_mem _ hmem
       · have he' : (j % 2 == 0) = false := by simpa using he
         simp only [he', Bool.false_eq_true, ↓reduceIte] at h
-        have hmem := mem_entriesAux_of_acc z k (2 * w) _ _
-          (mem_entriesAux o (j / 2) (k + w) (2 * w) acc x h)
-        have hk : k + w + 2 * w * (j / 2) = k + w * j := by
+        have hmem := mem_entriesAux_of_acc z k (w + w) _ _
+          (mem_entriesAux o (j / 2) (k + w) (w + w) acc x h)
+        have hk : k + w + (w + w) * (j / 2) = k + w * j := by
           generalize hq : j / 2 = q at *
           have hjq : j = 2 * q + 1 := by omega
           subst hjq
-          rw [Nat.mul_add, Nat.mul_one, Nat.mul_assoc, Nat.mul_left_comm w 2 q]
+          have hw2 : w + w = 2 * w := by omega
+          rw [hw2, Nat.mul_add, Nat.mul_one, Nat.mul_assoc, Nat.mul_left_comm w 2 q]
           omega
         rw [hk] at hmem
         cases v with
@@ -152,8 +153,10 @@ theorem rootFree_parts {m : NatMap α} (h : Inv m) :
 theorem setF_succ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α) :
     setF (fuel + 1) m k x =
       if k == 0 then .node x m.parts.2.1 m.parts.2.2
-      else if k % 2 == 0 then .node m.parts.1 (setF fuel m.parts.2.1 (k / 2) x) m.parts.2.2
-      else .node m.parts.1 m.parts.2.1 (setF fuel m.parts.2.2 (k / 2) x) := by
+      else
+        let half := k >>> 1
+        if half + half == k then .node m.parts.1 (setF fuel m.parts.2.1 half x) m.parts.2.2
+        else .node m.parts.1 m.parts.2.1 (setF fuel m.parts.2.2 half x) := by
   cases m <;> rfl
 
 theorem rootFree_setF : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α),
@@ -179,6 +182,8 @@ theorem inv_setF : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α),
   | fuel + 1, m, k, x, hlt, hm => by
     obtain ⟨hz, hiz, hio⟩ := rootFree_parts hm
     rw [setF_succ]
+    dsimp only
+    simp only [shiftRight_one_eq_div_two, double_div_two_beq_eq_mod_two]
     by_cases hk : k = 0
     · have hk0 : (k == 0) = true := (beq_iff_eq).2 hk
       simp only [hk0, ↓reduceIte]
@@ -211,39 +216,40 @@ theorem get?_of_mem_entriesAux : ∀ (m : NatMap α) (k w : Nat) (acc : List (Na
   | .node v z o, k, w, acc, j, x, hm, h => by
     have hm' : RootFree z ∧ Inv z ∧ Inv o := hm
     obtain ⟨hz, hiz, hio⟩ := hm'
-    have inner : (j, x) ∈ entriesAux z k (2 * w) (entriesAux o (k + w) (2 * w) acc) →
+    have hw2 : w + w = 2 * w := by omega
+    have inner : (j, x) ∈ entriesAux z k (w + w) (entriesAux o (k + w) (w + w) acc) →
         (∃ i, j = k + w * i ∧ (NatMap.node v z o).get? i = some x) ∨ (j, x) ∈ acc := by
       intro hin
-      rcases get?_of_mem_entriesAux z k (2 * w) _ j x hiz hin with ⟨i, hj, hi⟩ | hin
+      rcases get?_of_mem_entriesAux z k (w + w) _ j x hiz hin with ⟨i, hj, hi⟩ | hin
       · have hi0 : i ≠ 0 := by
           rintro rfl
           rw [get?_zero_of_rootFree hz] at hi
           cases hi
         refine .inl ⟨2 * i, ?_, ?_⟩
-        · rw [hj, Nat.mul_assoc, Nat.mul_left_comm w 2 i]
+        · rw [hj, hw2, Nat.mul_assoc, Nat.mul_left_comm w 2 i]
         · have h1 : (2 * i == 0) = false := (beq_eq_false_iff_ne).2 (by omega)
           have h2 : (2 * i % 2 == 0) = true := (beq_iff_eq).2 (by omega)
-          simp only [get?, h1, h2, Bool.false_eq_true, ↓reduceIte]
+          simp only [get?_node_eq, h1, h2, Bool.false_eq_true, ↓reduceIte]
           rwa [Nat.mul_div_cancel_left i (by decide : 0 < 2)]
-      · rcases get?_of_mem_entriesAux o (k + w) (2 * w) acc j x hio hin with ⟨i, hj, hi⟩ | hin
+      · rcases get?_of_mem_entriesAux o (k + w) (w + w) acc j x hio hin with ⟨i, hj, hi⟩ | hin
         · refine .inl ⟨2 * i + 1, ?_, ?_⟩
-          · rw [hj, Nat.mul_add, Nat.mul_one, Nat.mul_assoc, Nat.mul_left_comm w 2 i]
+          · rw [hj, hw2, Nat.mul_add, Nat.mul_one, Nat.mul_assoc, Nat.mul_left_comm w 2 i]
             omega
           · have h1 : (2 * i + 1 == 0) = false := (beq_eq_false_iff_ne).2 (by omega)
             have h2 : ((2 * i + 1) % 2 == 0) = false := (beq_eq_false_iff_ne).2 (by omega)
-            simp only [get?, h1, h2, Bool.false_eq_true, ↓reduceIte]
+            simp only [get?_node_eq, h1, h2, Bool.false_eq_true, ↓reduceIte]
             have : (2 * i + 1) / 2 = i := by omega
             rwa [this]
         · exact .inr hin
     cases v with
     | none =>
       have hdef : entriesAux (.node none z o) k w acc =
-          entriesAux z k (2 * w) (entriesAux o (k + w) (2 * w) acc) := rfl
+          entriesAux z k (w + w) (entriesAux o (k + w) (w + w) acc) := rfl
       rw [hdef] at h
       exact inner h
     | some y =>
       have hdef : entriesAux (.node (some y) z o) k w acc =
-          (k, y) :: entriesAux z k (2 * w) (entriesAux o (k + w) (2 * w) acc) := rfl
+          (k, y) :: entriesAux z k (w + w) (entriesAux o (k + w) (w + w) acc) := rfl
       rw [hdef] at h
       rcases List.mem_cons.1 h with e | hin
       · cases e

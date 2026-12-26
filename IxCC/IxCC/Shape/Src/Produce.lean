@@ -86,7 +86,7 @@ structure St where
   /-- instances whose bodies are still to be walked, with the type arguments of the use -/
   todo : List (CId × Levels × Shape × List TV) := []
   /-- type-evaluation steps left: when they run out, every type is unknown -/
-  gas : Nat := 400000
+  gas : Nat := 4000000
   /-- fields whose shape is taken from their uses: entry and field -/
   polys : List (Nat × Nat) := []
   /-- the uses of such a field: entry, field, the shape and the type arguments of the use -/
@@ -110,6 +110,7 @@ abbrev M := StateM St
 
 def finalSort : Term → Option Ixon.Univ
   | .pi _ _ t => finalSort t
+  | .letE _ _ _ _ _ t => finalSort t
   | .sort u => some u
   | _ => none
 
@@ -117,11 +118,13 @@ def finalSort : Term → Option Ixon.Univ
 def sortish : Term → Bool
   | .sort _ => true
   | .pi _ _ c => sortish c
+  | .letE _ _ _ _ _ c => sortish c
   | _ => false
 
 /-- Does the type quantify over types among its leading binders? -/
 def polyTy : Term → Bool
   | .pi _ d c => sortish d || polyTy c
+  | .letE _ _ _ _ _ c => polyTy c
   | _ => false
 
 /-- Which of an inductive's first `n` binders are predicates (their type ends in `Prop`). A
@@ -133,6 +136,7 @@ def predParams (ls : Levels) : Nat → Term → List Bool
     (sortish d && (match finalSort d with
       | some u => evalUniv ls u == 0
       | none => false)) :: predParams ls n c
+  | n + 1, .letE _ _ _ _ _ c => predParams ls (n + 1) c
   | _, _ => []
 
 /-- The width whose pinned `UIntN.ofBitVec` is the inductive's one constructor. -/
@@ -196,7 +200,11 @@ def tyEval (p : Program) : Nat → Levels → List TV → Term → M TV
       match cv with
       | .prop => pure .prop
       | .sh .irr => pure (.sh .irr)
+      | .opaque => pure .opaque
       | _ => pure (.sh (.fn dv.shape cv.shape))
+    | .letE _ _ _ ty v body => do
+      let vv ← if sortish ty then tyEval p fuel ls env v else pure .opaque
+      tyEval p fuel ls (vv :: env) body
     | _ => do
       let (h, args) := t.spine
       let argTVs ← args.mapM fun a => tyEval p fuel ls env a.1
@@ -204,6 +212,9 @@ def tyEval (p : Program) : Nat → Levels → List TV → Term → M TV
       | .var i => tyApply p fuel (env.getD i .opaque) argTVs
       | .lam _ _ _ => tyApply p fuel (.clo ls env h) argTVs
       | .const c us => tyConst p fuel (us.map (evalUniv ls)) c argTVs
+      | .letE _ _ _ _ _ _ => do
+        let hv ← tyEval p fuel ls env h
+        tyApply p fuel hv argTVs
       | _ => pure .opaque
 
 /-- Apply a type-level value to arguments. -/
@@ -287,6 +298,9 @@ with whether its type quantifies over types. -/
 def fieldShapes (p : Program) :
     Nat → Levels → List TV → List TV → Nat → Term → M (List (Shape × Bool))
   | 0, _, _, _, _, _ => pure []
+  | fuel + 1, ls, env, params, nf, .letE _ _ _ ty v c => do
+    let vv ← if sortish ty then tyEval p fuel ls env v else pure .opaque
+    fieldShapes p fuel ls (vv :: env) params nf c
   | fuel + 1, ls, env, pv :: params, nf, .pi _ _ c =>
     fieldShapes p fuel ls (pv :: env) params nf c
   | fuel + 1, ls, env, [], nf + 1, .pi _ d c => do
@@ -302,6 +316,9 @@ supplied argument bound to the argument's type-level value, an argument's domain
 where the use passes it irrelevantly (`none`: as the binder says). -/
 def piShape (p : Program) : Nat → Levels → List TV → List (Option Bool × TV) → Term → M Shape
   | 0, _, _, _, _ => pure .irr
+  | fuel + 1, ls, env, args, .letE _ _ _ ty v c => do
+    let vv ← if sortish ty then tyEval p fuel ls env v else pure .opaque
+    piShape p fuel ls (vv :: env) args c
   | fuel + 1, ls, env, args, .pi b d c => do
     let dv ← tyEval p fuel ls env d
     let isPropSort := match d with

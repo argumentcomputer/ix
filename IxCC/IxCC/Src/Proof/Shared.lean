@@ -20,23 +20,23 @@ theorem get?_setF_some {α : Type} {x : α} :
     unfold setF at h
     generalize m.parts = p at h ⊢
     obtain ⟨v, z, o⟩ := p
-    simp only [get?] at h ⊢
+    simp only [get?_node_eq] at h ⊢
     split at h
     · exact Or.inl (Option.some.inj h).symm
     · next hj => exact Or.inr (by simp only [hj, Bool.false_eq_true, ↓reduceIte]; exact h)
   | fuel + 1, m, k, j, w, h => by
     rw [get?_parts m j]
-    unfold setF at h
+    rw [setF_succ_eq] at h
     generalize m.parts = p at h ⊢
     obtain ⟨v, z, o⟩ := p
     dsimp only at h ⊢
     split at h
-    · simp only [get?] at h
+    · simp only [get?_node_eq] at h
       split at h
       · exact Or.inl (Option.some.inj h).symm
       · next hj => exact Or.inr (by simp only [hj, Bool.false_eq_true, ↓reduceIte]; exact h)
     · split at h
-      · simp only [get?] at h
+      · simp only [get?_node_eq] at h
         split at h
         · next hj => exact Or.inr (by simp only [hj, ↓reduceIte]; exact h)
         · next hj =>
@@ -46,7 +46,7 @@ theorem get?_setF_some {α : Type} {x : α} :
             · exact Or.inl h'
             · exact Or.inr (by simp only [hj, he, Bool.false_eq_true, ↓reduceIte]; exact h')
           · next he => exact Or.inr (by simp only [hj, he, Bool.false_eq_true, ↓reduceIte]; exact h)
-      · simp only [get?] at h
+      · simp only [get?_node_eq] at h
         split at h
         · next hj => exact Or.inr (by simp only [hj, ↓reduceIte]; exact h)
         · next hj =>

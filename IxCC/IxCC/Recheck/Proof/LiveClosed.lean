@@ -1280,7 +1280,7 @@ theorem natMapAll_get? {α : Type} {f : Nat → α → Bool} :
   | .leaf, _, _, _, _, _, h => by simp [NatMap.get?] at h
   | .node v z o, base, w, k, x, ha, hg => by
     simp only [natMapAll, Bool.and_eq_true] at ha
-    simp only [NatMap.get?] at hg
+    simp only [NatMap.get?_node_eq] at hg
     split at hg
     · rename_i hk0
       have hk : k = 0 := beq_iff_eq.1 hk0

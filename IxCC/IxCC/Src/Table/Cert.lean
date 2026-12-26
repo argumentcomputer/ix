@@ -206,25 +206,24 @@ private theorem natMap_get?_parts {α : Type} (m : NatMap α) (k : Nat) :
       else m.parts.2.2.get? (k / 2) := by
   cases m with
   | leaf => simp [NatMap.get?, NatMap.parts]
-  | node v z o => rfl
+  | node v z o => exact NatMap.get?_node_eq v z o k
 
 private theorem natMap_get?_setF {α : Type} :
     ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option α) (k' : Nat),
       k < fuel → (NatMap.setF fuel m k x).get? k' = if k' = k then x else m.get? k'
   | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, k', h => by
-    rw [natMap_get?_parts m k']
-    unfold NatMap.setF
+    rw [natMap_get?_parts m k', NatMap.setF_succ_eq]
     obtain ⟨v, z, o⟩ := m.parts
     dsimp only
     by_cases hk : k = 0
     · subst hk
-      simp only [BEq.rfl, ↓reduceIte, NatMap.get?]
+      simp only [BEq.rfl, ↓reduceIte, NatMap.get?_node_eq]
       by_cases hk' : k' = 0 <;> simp [hk']
     · have hk0 : (k == 0) = false := by simpa using hk
       by_cases he : k % 2 = 0
       · have he' : (k % 2 == 0) = true := by simpa using he
-        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?]
+        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?_node_eq]
         rw [natMap_get?_setF fuel z (k / 2) x (k' / 2) (by omega)]
         by_cases hk' : k' = 0
         · simp [hk', Ne.symm hk]
@@ -234,7 +233,7 @@ private theorem natMap_get?_setF {α : Type} :
           · have : k' ≠ k := by omega
             simp [hk', he2, this]
       · have he' : (k % 2 == 0) = false := by simpa using he
-        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?]
+        simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, NatMap.get?_node_eq]
         rw [natMap_get?_setF fuel o (k / 2) x (k' / 2) (by omega)]
         by_cases hk' : k' = 0
         · simp [hk', Ne.symm hk]

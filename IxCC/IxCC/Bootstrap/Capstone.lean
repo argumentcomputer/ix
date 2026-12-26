@@ -494,6 +494,7 @@ theorem parse_b0_static_elf (fileSz : Word32) (tail : List UInt8) :
                  fileSize := 0, memorySize := 0, alignment := 16 }] },
           ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   unfold Read.parse
+  simp only [Read.mul56_eq]
   change (do
     let h ← ELFRead.header ba
     ELFRead.require (h.programEntrySize == 56 && decide (h.programCount ≤ 16) &&

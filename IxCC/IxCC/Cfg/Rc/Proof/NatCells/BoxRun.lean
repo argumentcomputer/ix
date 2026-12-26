@@ -379,7 +379,7 @@ theorem mapWithKeyAux_get? {α β : Type} (f : Nat → α → β) :
       (Own.Plain.AlphaRename.mapWithKeyAux f base step m).get? k = (m.get? k).map (f (base + k * step))
   | .leaf, _, _, _ => rfl
   | .node v z o, base, step, k => by
-    simp only [Own.Plain.AlphaRename.mapWithKeyAux, Src.NatMap.get?]
+    simp only [Own.Plain.AlphaRename.mapWithKeyAux, Src.NatMap.get?_node_eq]
     split
     · next hk =>
       have hk0 : k = 0 := beq_iff_eq.mp hk

@@ -722,7 +722,8 @@ fixed addresses. -/
 def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
   let pin := fun (r : Ix.Kernel.Role) => (t.addressOf? r).map addrNatK
   let isV437B2M16 := pin .decidableIsTrue == Pins.v437B2M16.decIsTrue ||
-    pin .decidableIsFalse == Pins.v437B2M16.decIsFalse
+    pin .decidableIsFalse == Pins.v437B2M16.decIsFalse ||
+    (pin .nat).any (· > (1 <<< 256))
   let isV437 := pin .decidableIsTrue == Pins.v437.decIsTrue ||
     pin .decidableIsFalse == Pins.v437.decIsFalse
   let aux := if isV437B2M16 then Pins.v437B2M16 else if isV437 then Pins.v437 else Pins.fixed
