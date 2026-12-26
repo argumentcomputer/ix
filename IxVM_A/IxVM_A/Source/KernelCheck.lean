@@ -1613,7 +1613,7 @@ def flat_member_at := aiur_fn⟦
   fn flat_member_at(flat: Lists::List<(Bytes::AddressRef, Field, Lists::List<KernelTypes::KExpr>, Lists::List<KernelTypes::KLevel>)>,
                            pos: Field) -> (Bytes::AddressRef, Field, Lists::List<KernelTypes::KExpr>, Lists::List<KernelTypes::KLevel>) {
       match (*(flat)) {
-        Lists::Node::Nil => {  ((&([UInt8::BYTE_0; 32])), 0, (&(Lists::Node::Nil)),
+        Lists::Node::Nil => {  ((&([UInt8::BYTE_0; 64])), 0, (&(Lists::Node::Nil)),
                          (&(Lists::Node::Nil))) } ,
         Lists::Node::Cons(m, rest) => {
           match pos {
@@ -2990,7 +2990,7 @@ def apply_ihs_full := aiur_fn⟦
         Lists::Node::Cons(field_idx, rest) => {
           let mem_idx = Lists::lookup_or_default(rec_member_idxs, k, 0);
           let target_rec = Lists::lookup_or_default(peer_recs, mem_idx,
-            (&([UInt8::BYTE_0; 32])));
+            (&([UInt8::BYTE_0; 64])));
           let target_n_params = Lists::lookup_or_default(flat_own_params,
             mem_idx, 0);
           let body_depth = ((n_params + n_motives) + n_minors) + n_fields;
@@ -3190,7 +3190,7 @@ def projection_addr_ctor := aiur_fn⟦
       let proj_c = Ixon::Constant::Mk(info,
         (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)));
       let bytes = IxonSerialize::put_constant(proj_c, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 

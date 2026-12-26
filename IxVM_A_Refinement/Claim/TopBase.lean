@@ -567,13 +567,13 @@ assumed (`v = 4`). The table is loaded by `load_role_table`, with its evidence c
 basis pin (`load_role_table_spec`). -/
 theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
     {x_binding x_v r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hb : BaseSeams.addr h x_binding b.address)
     (ev : ObsFn W "KernelRoles::load_role_ctx"
       [x_binding, x_v,
-       .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []] h r h' calls) :
+       .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
       ((x_v = .field 3 ∧ RCLimRep t b.address (some 77) h' r) ∨
@@ -612,7 +612,7 @@ theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
 /-- `KernelRoles::role_ctx_for_validator(binding, v)`: `load_role_ctx_lim_spec`. -/
 theorem role_ctx_for_validator_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
     {x_binding x_v r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hb : BaseSeams.addr h x_binding b.address)
@@ -824,8 +824,8 @@ def RefAllowedIn (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (bAddr : _roo
 
 /-- **The walk loaded the record at `b` and found no block record** (`assert_not_block_ref`). -/
 def NotBlockIn (calls : List (Call F)) (b : _root_.Address) : Prop :=
-  ∃ (raw : ByteArray) (c : Ixon.Constant), Hashed calls raw ∧ IxVM.V05.blake3 raw = b ∧
-    IxVM.V05.Ixon.deConstant raw = .ok c ∧ ∀ ms, c.info ≠ .muts ms
+  ∃ (raw : ByteArray) (c : Ixon.Constant), Hashed calls raw ∧ Address.blake3Pure raw = b ∧
+    Ixon.deConstant raw = .ok c ∧ ∀ ms, c.info ≠ .muts ms
 
 theorem RefAllowedIn.mono {cs₁ cs₂ : List (Call F)} {t : Ix.Kernel.RoleTable}
     {bAddr b : _root_.Address} {lim : Option Nat} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂)
@@ -880,9 +880,9 @@ structure TopRec (calls : List (Call F)) (bAddr : _root_.Address) (t : Ix.Kernel
   depth : Nat
   hsz : rawBytes.size < 4294967296
   hhashed : Hashed calls rawBytes
-  hblake : IxVM.V05.blake3 rawBytes = addr
-  hde : IxVM.V05.Ixon.deConstant rawBytes = .ok c
-  hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c
+  hblake : Address.blake3Pure rawBytes = addr
+  hde : Ixon.deConstant rawBytes = .ok c
+  hdeExact : Ixon.deConstantExact rawBytes = .ok c
   hchecked :
     (∃ ms, c.info = .muts ms ∧
       ∀ (k : Nat), k < ms.size → MemberCheckedLimAt calls bAddr t addr ms k lim) ∨

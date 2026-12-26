@@ -3,7 +3,7 @@ import IxVM_A_Refinement.Core.Certs
 import IxVM_A_Refinement.Core.RomBound
 import IxVM_A_Refinement.Lib.Words
 import IxVM_A_Refinement.Lib.WordHints
-import IxVM_A.Obs.Blake3
+import IxVM_A.Obs.B2M16
 import IxVM_A_Refinement.Ingress.HashedBlock
 import IxCK.Kernel.Verify.InstLevels
 import IxCK.Kernel.Verify.PropWhen
@@ -56,7 +56,7 @@ private theorem repKLevel_store_zero (h : Heap F) :
 
 /-- A `Proj` cell of a represented address and term, stored at the end of the heap. -/
 private theorem tm_store_proj {c : ScopedCtx} {d : Nat} {Γ : Nat → KExpr} {h : Heap F} {k : Nat}
-    {a : Bytes.Address} [Resolved (c.κ (ixAddr a))] [ProjPermitted c.κ (ixAddr a)] {i : F} {E : KExpr}
+    {a : Address64} [Resolved (c.κ (ixAddr a))] [ProjPermitted c.κ (ixAddr a)] {i : F} {E : KExpr}
     {ap ep : SourceValue F}
     (ha : RepAddr h a ap)
     (hE : c.tmk d Γ k h E ep) :
@@ -64,7 +64,7 @@ private theorem tm_store_proj {c : ScopedCtx} {d : Nat} {Γ : Nat → KExpr} {h 
       (.proj (c.κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) h.length) := by
   have ext : Heap.Extends h (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) :=
     Heap.Extends.snoc h _
-  exact Tm.proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ha) (Tm.mono ext hE)
+  exact Tm.proj (by simp) (repAddress64Ref_heapMono₂ addrTy ext ha) (Tm.mono ext hE)
 
 /-- `Lists::lookup` on a list of top-level terms: the term at the index; no allocation. -/
 private theorem tml_lookup {c : ScopedCtx} {d : Nat} {Γ : Nat → KExpr} {As : List KExpr}
@@ -222,7 +222,7 @@ private theorem ciRep_induct_inv {κ : _root_.Address → KKey} {h : Heap F}
     ∃ cv caps, ci = .indInfo cv caps ∧ ValRep κ h nl ty cv ∧
       (∃ nP nI nC : Nat, np = .field (nP : F) ∧ ni = .field (nI : F) ∧ nc = .field (nC : F) ∧
         nP < 72057594037927936 ∧ nI < 72057594037927936 ∧ nC < 72057594037927936) ∧
-      (∃ (b : Bytes.Address) (i : F), RepAddr h b blk ∧ idx = .field i ∧
+      (∃ (b : Address64) (i : F), RepAddr h b blk ∧ idx = .field i ∧
         cv.name = κ (iprjAddr (ixAddr b) (ZMod.val i))) := by
   generalize hv : (Value.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx] :
     SourceValue F) = v at r
@@ -240,7 +240,7 @@ private theorem ciRep_ctor_inv {κ : _root_.Address → KKey} {h : Heap F}
     (r : CIRep κ h (.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u]) ci) :
     ∃ cv nP nF, ci = .ctorInfo cv nP nF ∧ ValRep κ h nl ty cv ∧ np = .field (nP : F) ∧
       nf = .field (nF : F) ∧ nP < 72057594037927936 ∧ nF < 72057594037927936 ∧
-      ∃ (b : Bytes.Address) (i j : F), RepAddr h b blk ∧ ind = .field i ∧ cidx = .field j ∧
+      ∃ (b : Address64) (i j : F), RepAddr h b blk ∧ ind = .field i ∧ cidx = .field j ∧
         cv.name = κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j)) := by
   generalize hv : (Value.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u] :
     SourceValue F) = v at r
@@ -264,20 +264,32 @@ private theorem bytes_mk_toList (x : ByteArray) :
   cases x
   simp
 
-/-- **A run of `bytes_to_addr` hashed its input** (its `Blake3::hash` call on the byte
+/-- **A run of `bytes_to_addr` hashed its input** (its `B2M16::hash` call on the byte
 stream). -/
 private theorem hashed_of_bytes_to_addr {calls cs : List (Call F)} {bp r : SourceValue F}
     {h h' : Heap F} {bytes : List UInt8}
-    (ev : ObsFn W "Blake3::bytes_to_addr" [bp] h r h' cs) (hsub : ∀ x ∈ cs, x ∈ calls)
+    (ev : ObsFn W "B2M16::bytes_to_addr" [bp] h r h' cs) (hsub : ∀ x ∈ cs, x ∈ calls)
     (hb : RepBytes h bytes bp) : Hashed calls ⟨bytes.toArray⟩ := by
-  obtain ⟨v1, m2, cs12, v23, m24, cs31, ev14, he27, hm26, ev33, hc42⟩ :=
-    Obs.«Blake3::bytes_to_addr».obs ev
-  subst hc42
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.bytes_to_addr.lookup
+    (by simp [IxVM_A.B2M16.bytes_to_addr, ControlLower.hasControl]) ev
+  simp only [IxVM_A.B2M16.bytes_to_addr, List.map, List.zip, List.zipWith] at d0
+  obtain ⟨vs, m, c1, c2, args, _, hc⟩ := d0.call_inv
+  obtain ⟨v, vs2, m2, c3, c4, rfl, dv, a2, hc2⟩ := args.cons_inv
+  obtain ⟨vs3, m3, c5, c6, args3, _, hc3⟩ := dv.call_inv
+  rw [instanceName_plain_some] at hc3
+  obtain ⟨v3, vs4, m4, c7, c8, rfl, dv3, a4, hc4⟩ := args3.cons_inv
+  obtain ⟨l3, hm4, rfl⟩ := dv3.var_inv
+  have hv3 : v3 = bp := (Prod.mk.inj (Option.some.inj l3)).2.symm
+  subst v3
+  subst m4
+  obtain ⟨rfl, hm3, rfl⟩ := a4.nil_inv
+  subst m3
   unfold Hashed
-  refine ⟨⟨"Blake3::hash", [bp], h⟩, hsub _ (by simp), rfl, bp, rfl, ?_⟩
-  have e : (byteStreamEnum : String) = byteListEnum := rfl
-  rw [e]
-  simpa using hb
+  refine ⟨⟨"B2M16::hash", [bp], h⟩, hsub _ ?_, rfl, bp, rfl, ?_⟩
+  · rw [hc, hc2, hc3]; simp
+  · have e : (byteStreamEnum : String) = byteListEnum := rfl
+    rw [e]
+    simpa using hb
 
 end IxVM.Refinement.Core.DefEqAux
 
@@ -542,7 +554,7 @@ theorem compare_struct_fields_step (c : ScopedCtx) {args : List (SourceValue F)}
     have E := e0.trans (ObsFn.heap_extends ev123)
     have hrec := ih.get (.defEq .compare_struct_fields) (by lt_calls) ev172 rc sp _ _ t sargs _
       types rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono E hrc) sa p n (i + 1)
-      (Bytes.repAddressRef_heapMono₂ addrTy E hsa) hres hperm rfl rfl rfl (by omega) d Γ
+      (repAddress64Ref_heapMono₂ addrTy E hsa) hres hperm rfl rfl rfl (by omega) d Γ
       (types_mono E htypes) T Ss (Tm.mono E hT) (tml_mono E hSs) hr
     intro j hij hjn
     rcases Nat.eq_or_lt_of_le hij with rfl | hj
@@ -643,7 +655,7 @@ theorem compute_iprj_addr_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : L
       (.construct "Ixon::ConstantInfo" "IPrj"
         [.construct "Ixon::InductiveProj" "Mk" [TagN.u64Value n, bp]]) := by
     simp only [Specs.Callees.ProjInfoRep]
-    exact ⟨TagN.u64Value n, bp, b, rfl, hrep, Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+    exact ⟨TagN.u64Value n, bp, b, rfl, hrep, repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
   have hbytes := ih.get (.callees .put_constant) (by lt_calls) ev148 _ _
     (.iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩) [] rfl
     (by
@@ -668,9 +680,9 @@ theorem compute_iprj_addr_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : L
     have hraw := load_escape hlc good.1 _
       (hashed_of_bytes_to_addr ev176 (fun x hx => by simp [hx]) hbytes) haddr.symm
     rw [bytes_mk_toList] at hraw
-    have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨.iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩, #[], #[], #[], #[]⟩ :
-        Ixon.Constant) :=
-      ⟨by show b.toArray.size = 32; exact b.size_toArray,
+    have hwf : (⟨.iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩, #[], #[], #[], #[]⟩ :
+        Ixon.Constant).wireWF :=
+      ⟨by show b.toArray.size = 64; exact b.size_toArray,
         by change 0 < UInt64.size; decide, by simp,
         by change 0 < UInt64.size; decide, by simp,
         by change 0 < UInt64.size; decide, by simp,
@@ -845,7 +857,7 @@ theorem is_unit_like_type_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : L
     have hnC' : nC = 1 :=
       natCast_inj_small (b := 1) (by omega) (by omega) (by rw [Nat.cast_one]; exact hnC1)
     subst hnC'
-    have hb152 : RepAddr m152 b x_block := Bytes.repAddressRef_heapMono₂ addrTy e174 hb
+    have hb152 : RepAddr m152 b x_block := repAddress64Ref_heapMono₂ addrTy e174 hb
     have zeroCtor : ZeroFieldCtorLoad c b i :=
       { bp := x_block
         ptr := p217
@@ -865,7 +877,7 @@ theorem is_unit_like_type_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : L
         observed := ev340
         allowed := good.allowedTop (by simp)
         good := (good.sub fun x hx => by simp [hx]).raw
-        parentRep := Bytes.repAddressRef_heapMono₂ addrTy (e85.trans (e174.trans e225)) ha }
+        parentRep := repAddress64Ref_heapMono₂ addrTy (e85.trans (e174.trans e225)) ha }
     -- the parameters
     have E327 : Heap.Extends m70 m327 := e174.trans (e225.trans e340)
     have E2 : Heap.Extends m2 m327 := e85.trans E327
@@ -1020,7 +1032,7 @@ theorem try_eta_struct_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
     have hSlen : Ss.length = cnP + cnF :=
       natCast_inj_small (lt_of_lt_2_39 hb39) (by omega) hlenF
     -- the loaded inductive
-    have hb165 : RepAddr m165 b x_ind_block_addr := Bytes.repAddressRef_heapMono₂ addrTy e176 hb
+    have hb165 : RepAddr m165 b x_ind_block_addr := repAddress64Ref_heapMono₂ addrTy e176 hb
     obtain ⟨ciT, hfindT, vT, hvT, hrepT⟩ := ih.get (.callees .get_ci_iprj) (by lt_calls) ev215
       x_ind_block_addr i b rfl (good.allowedTop (by simp_all))
       (ScopedCtx.famAt_of_ctor hfindC hcname) (good.sub fun x hx => by simp [hx]) hb165
@@ -1079,7 +1091,7 @@ theorem try_eta_struct_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
     -- the structure's projection record
     obtain ⟨sa, hsa, hsaddr, -⟩ := ih.get (.defEq .compute_iprj_addr) (by lt_calls) ev481
       x_ind_block_addr _ rfl (good.sub fun x hx => by simp [hx]) b i
-      (Bytes.repAddressRef_heapMono₂ addrTy E165_293 hb165) rfl
+      (repAddress64Ref_heapMono₂ addrTy E165_293 hb165) rfl
     -- the parameters
     obtain ⟨-, hTake⟩ := tml_take ev600 (tml_mono E70_499 hSs70)
     obtain ⟨-, hlenU, hcerts⟩ := ih.get (.defEq .family_params) (by lt_calls) ev546 rc _
@@ -1107,7 +1119,7 @@ theorem try_eta_struct_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
     have hflds := ih.get (.defEq .compare_struct_fields) (by lt_calls) ev774 rc v468 _ _ t
       x_s_args _ types rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono E712 hrc) sa
       (cnP : F) (cnF : F) 0
-      (Bytes.repAddressRef_heapMono₂ addrTy
+      (repAddress64Ref_heapMono₂ addrTy
         (e512.trans (e600.trans (e546.trans (e648.trans (e686.trans e725))))) hsa)
       (by rw [hsaddr]; exact hc.res_of_find hfindT)
       (by rw [hsaddr]; exact hc.perm_of_ctor hfindT (stored_name_of_find hfindT) hfindC hcname hbhR)
@@ -1119,7 +1131,7 @@ theorem try_eta_struct_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
       x_ind_block_addr p207 _ _ _ _ _ _ m165 m200 cs213 hfindC hcname hnf0 ev215
       (good.sub fun x hx => by simp [hx]).raw hb165 ld209 hfindT
       ⟨x_ind_block_addr, m310, m368, cs376, ev378, (good.sub fun x hx => by simp [hx]).raw,
-        Bytes.repAddressRef_heapMono₂ addrTy (e215.trans E310) hb165⟩
+        repAddress64Ref_heapMono₂ addrTy (e215.trans E310) hb165⟩
       hpi hnz
       ⟨v468, v498, m469, m499, cs510, ev512, hne528, (good.sub fun x hx => by simp [hx]).raw, hsa⟩
       hsaddr

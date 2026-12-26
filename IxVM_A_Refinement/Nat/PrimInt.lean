@@ -424,12 +424,12 @@ theorem intPrimOp_group_ge46 {ro : Ix.Kernel.Role} {o : Nat}
     (h : Specs.Nat.intPrimOp ro = some o) : 46 ≤ Ix.SpecDigest.groupOf ro := by
   cases ro <;> simp [Specs.Nat.intPrimOp] at h <;> decide
 
-theorem primEqn_of_intOpAt {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Bytes.Address} {o : Nat}
+theorem primEqn_of_intOpAt {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Address64} {o : Nat}
     (hop : Specs.Nat.IntOpAt c a o) : PrimEqnEnv c.env := by
   obtain ⟨ro, hro, _, hforce⟩ := hop
   exact hc.env.primEqn ⟨ro, intPrimOp_group_ge46 hro, hforce⟩
 
-theorem intOpAt_key_eq {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Bytes.Address} {o : Nat}
+theorem intOpAt_key_eq {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Address64} {o : Nat}
     {ro : Ix.Kernel.Role} (hro : Specs.Nat.intPrimOp ro = some o)
     (haddr : c.t.addressOf? ro = some (ixAddr a)) (hforce : c.inForce ro) :
     c.κ (ixAddr a) = .role ro := by
@@ -559,7 +559,7 @@ theorem try_extract_int_prim_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     subst hv_rns hm4
     have ⟨hb_ns, _⟩ := ih.get (.roles .role_is) (by nat_lt_calls) ev_ris2 rc x_caddr a .intNegSucc rfl
       (good.sub fun x hx => by simp [hx]) (RCRep.mono e3 hrc)
-      (Bytes.repAddressRef_heapMono₂ addrTy e3 ha_addr) field_one_ne_zero
+      (repAddress64Ref_heapMono₂ addrTy e3 ha_addr) field_one_ne_zero
     have e5 := e3.trans (ObsFn.heap_extends ev_ris2)
     obtain ⟨n, hlim, hredA⟩ := ih.get (.nat .try_extract_nat_or_whnf) (by nat_lt_calls) ev_nat
       rc x_a types rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono e5 hrc) d Γ
@@ -656,7 +656,7 @@ theorem mk_int_prim_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       have hres : c.κ (ixAddr a) ≠ unresolvedKey :=
         hc.loads.storedRes (ixAddr a) ci (by rw [keyOf_of_addressOf hc.env.tableWf hb_ns]; exact hci)
       have hconst := PrimStrAux.tmc_role_const_nil hc
-        (Bytes.repAddressRef_heapMono₂ addrTy e34 ha_m3) hb_ns hres hm_nil hm_const
+        (repAddress64Ref_heapMono₂ addrTy e34 ha_m3) hb_ns hres hm_nil hm_const
       have e_mc := (PrimStrAux.ext_of_eq_snoc hm_nil).trans (PrimStrAux.ext_of_eq_snoc hm_const)
       have hlit := ih.get (.nat .mk_nat_lit) (by nat_lt_calls) ev_lit v_arg rfl
         (good.sub fun x hx => by simp [hx]) (m - 1) (repLimbsC_mono e_mc harg)

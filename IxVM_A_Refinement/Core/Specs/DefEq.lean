@@ -363,7 +363,7 @@ definitionally equal to the argument of `s_args` at `nparams + j`** (`S` the key
 `nfields` (the caller starts at `0`). -/
 def compare_struct_fields : SpecFn := fun c args h r _ calls =>
   ∀ rc sp np nf t sargs ip types, args = [rc, sp, np, nf, t, sargs, ip, types] → CoreGood c calls →
-    c.rc h rc → ∀ (sa : Bytes.Address) (p n i : F), RepAddr h sa sp →
+    c.rc h rc → ∀ (sa : Address64) (p n i : F), RepAddr h sa sp →
     c.κ (ixAddr sa) ≠ unresolvedKey → ProjPermitted c.κ (ixAddr sa) → np = .field p →
     nf = .field n → ip = .field i → ZMod.val i ≤ ZMod.val n →
     ∀ d Γ, c.types Γ h d types → ∀ T Ss, c.tm d Γ h T t → c.tml d Γ h Ss sargs → r ≠ .field 0 →
@@ -377,7 +377,7 @@ member `idx` of the block** (`iprjAddr`), computed by serializing the record and
 that inductive projection: the run hashed its serialization, so a held record there has those raw
 bytes (`CoreGood`, `load_escape`), and its decoding is then that record (`LoadFacts.canonical`). -/
 def compute_iprj_addr : SpecFn := fun c args h r h' calls =>
-  ∀ bp ip, args = [bp, ip] → CoreGood c calls → ∀ (b : Bytes.Address) (i : F), RepAddr h b bp →
+  ∀ bp ip, args = [bp, ip] → CoreGood c calls → ∀ (b : Address64) (i : F), RepAddr h b bp →
     ip = .field i → ∃ a, RepAddr h' a r ∧ ixAddr a = iprjAddr (ixAddr b) (ZMod.val i) ∧
       ∀ cm, Ix.Cert.recordAt c.E (ixAddr a) = some cm →
         cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩
@@ -428,7 +428,7 @@ def de_binder : SpecFn := fun c args h r _ calls =>
 one field, equal scrutinees. **Answer `1` is `DefEq` of the two projections** (`DefEq.proj`). -/
 def de_proj : SpecFn := fun c args h r _ calls =>
   ∀ rc sa ia ea sb ib eb types, args = [rc, sa, ia, ea, sb, ib, eb, types] → CoreGood c calls →
-    c.rc h rc → ∀ (a b : Bytes.Address) (i j : F), RepAddr h a sa → RepAddr h b sb →
+    c.rc h rc → ∀ (a b : Address64) (i j : F), RepAddr h a sa → RepAddr h b sb →
     ia = .field i → ib = .field j →
     ∀ d Γ, c.types Γ h d types → ∀ EA EB, c.tm d Γ h EA ea → c.tm d Γ h EB eb → r ≠ .field 0 →
       Ix.Kernel.Rules.DefEq c.env d (.proj (c.κ (ixAddr a)) (ZMod.val i) EA)
@@ -535,7 +535,7 @@ at `addr`**: the image is that constant applied to a spine. Tag `0` returns the 
 def head_addr : SpecFn := fun c args h r h' calls =>
   ∀ e, args = [e] → CoreGood c calls → ∀ p tag, r = .tuple [p, tag] → tag ≠ .field 0 →
     ∀ d Γ E, c.tm d Γ h E e →
-      ∃ (ad : Bytes.Address) (us : List KLevel) (As : List KExpr), RepAddr h' ad p ∧
+      ∃ (ad : Address64) (us : List KLevel) (As : List KExpr), RepAddr h' ad p ∧
         E = Ix.Kernel.Expr.mkAppN (.const (c.κ (ixAddr ad)) us) As
 
 /-- `try_unfold_head(rc, e, ci, types) -> (tag, e')`: at a definition or theorem `ci`, one δ step

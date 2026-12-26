@@ -9,7 +9,7 @@ Provides the Phase-2 store infrastructure backing `WalkedBareBridgeRole`:
   proven exports (`fallbackHashed`, `preludeFor_of_readerTable`,
   `literalSupportBound_of_readerTable`, `fallback_record_agree`, `fallback_blob_agree`,
   `fallback_not_padding`, `prelude_in_bindingSeeds`);
-* `TableAdmittedAt` unpacking: authentic bytes, `IxVM.V05.Ixon.deConstantExact`, `recordAt E_role` on
+* `TableAdmittedAt` unpacking: authentic bytes, `Ixon.deConstantExact`, `recordAt E_role` on
   `order_role`, `pre.records ⊆ order_role`, and `UsedRecordRef` → `idxOf` decrease on `order_role`;
 * `ClosedSubwalk`, `WkAll`, `rankAll`, `SeedReach`, and `closedSubwalk_of_recsClosed`: combines
   `WalkedClaim`'s seed closure with `Claim.RecsClosed` sub-walks;
@@ -28,47 +28,47 @@ open IxVM_A (F)
 proven exports of `RoleVal/{CommittedData,CommittedPrelude,ReaderTable}.lean` with zero cross-lane
 imports and zero kernel hex expansion. -/
 structure RolePreludeInputs : Prop where
-  fallbackHashed : IxVM.V05.FallbackHashed
+  fallbackHashed : Ix.Cert.RoleClosure.FallbackHashed
   preludeFor_of_readerTable :
     ∀ {clm : Ix.Claim} {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
       {t : Ix.Kernel.RoleTable},
       IxVM.Consistency.ReaderTable clm V b →
-      IxVM.V05.admitBinding b = .ok t →
-      ∃ pre, IxVM.V05.preludeFor (md := .anon) t = .ok pre
+      Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t →
+      ∃ pre, Ix.Kernel.Reader.preludeFor (md := .anon) t = .ok pre
   literalSupportBound_of_readerTable :
     ∀ {clm : Ix.Claim} {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
       {t : Ix.Kernel.RoleTable},
       IxVM.Consistency.ReaderTable clm V b →
-      IxVM.V05.admitBinding b = .ok t →
+      Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t →
       IxVM.Refinement.LiteralSupportBound t
   fallback_record_agree :
     ∀ {V : IxVM.Refinement.View} {extra : List ByteArray} {calls : List (Call F)} {E₀ : Ixon.Env},
       (∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra) →
       IxVM.Consistency.LoadedBy calls E₀ →
       ∀ {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon},
-        IxVM.V05.preludeFor t = .ok pre →
+        Ix.Kernel.Reader.preludeFor t = .ok pre →
         ∀ {a : _root_.Address} {c : Ixon.Constant}, (a, c) ∈ pre.records ++ pre.evidence →
         ∀ {lc : Ixon.LazyConstant}, E₀.consts.get? a = some lc →
-        V.HashedCollision extra calls ∨ (lc.rawBytes = Ixon.serConstant c ∧ IxVM.V05.Ixon.Constant.wireWF c)
+        V.HashedCollision extra calls ∨ (lc.rawBytes = Ixon.serConstant c ∧ c.wireWF)
   fallback_blob_agree :
     ∀ {V : IxVM.Refinement.View} {extra : List ByteArray} {calls : List (Call F)} {E₀ : Ixon.Env},
       (∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra) →
       IxVM.Consistency.LoadedBy calls E₀ →
       ∀ {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon},
-        IxVM.V05.preludeFor t = .ok pre →
+        Ix.Kernel.Reader.preludeFor t = .ok pre →
         ∀ {a : _root_.Address} {blob raw : ByteArray}, (a, blob) ∈ pre.blobs →
         E₀.blobs.get? a = some raw →
         V.HashedCollision extra calls ∨ raw = blob
   fallback_not_padding :
     ∀ {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon},
-      IxVM.V05.preludeFor t = .ok pre →
+      Ix.Kernel.Reader.preludeFor t = .ok pre →
       ∀ {a : _root_.Address} {c : Ixon.Constant}, (a, c) ∈ pre.records ++ pre.evidence →
-        a ≠ IxVM.V05.Merkle.padding
+        a ≠ Ix.HostAdmission.Merkle.padding
   prelude_in_bindingSeeds :
     ∀ {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
       {pre : Ix.Kernel.Reader.Prelude .anon},
-      IxVM.V05.admitBinding b = .ok t →
-      IxVM.V05.preludeFor t = .ok pre →
+      Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t →
+      Ix.Kernel.Reader.preludeFor t = .ok pre →
       ∀ {a : _root_.Address} {c : Ixon.Constant}, (a, c) ∈ pre.records →
         IxVM.Refinement.BindingSeeds t a ∨
         ∃ a' c', (a', c') ∈ pre.records ∧
@@ -76,34 +76,35 @@ structure RolePreludeInputs : Prop where
           Ix.Cert.ownerOf a' c' = a ∧ a ≠ a'
 
 /-- Every record `(a, c)` in `pre.records ++ pre.evidence` has `Ixon.serConstant c` in
-`committedImages`, pure BLAKE3 digest `a`, wire well-formedness `IxVM.V05.Ixon.Constant.wireWF c`, and non-padding address
-`a ≠ IxVM.V05.Merkle.padding`. -/
+`committedImages`, pure BLAKE3 digest `a`, wire well-formedness `c.wireWF`, and non-padding address
+`a ≠ Ix.HostAdmission.Merkle.padding`. -/
 theorem RolePreludeInputs.serConstant_mem_committedImages (hRP : RolePreludeInputs)
     {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon}
-    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records ++ pre.evidence) :
     Ixon.serConstant c ∈ IxVM.Consistency.committedImages ∧
-      IxVM.V05.blake3 (Ixon.serConstant c) = a ∧
-      IxVM.V05.Ixon.Constant.wireWF c ∧
-      a ≠ IxVM.V05.Merkle.padding := by
-  obtain ⟨hauth, hwf⟩ := IxVM.V05.fallback_authentic hRP.fallbackHashed hpre hmem
-  obtain ⟨hr, he⟩ := IxVM.V05.preludeFor_records hpre
-  have hrow : ∃ row ∈ (IxVM.V05.RoleData.prelude ++
-      IxVM.V05.RoleData.evidence).toList,
+      _root_.Address.blake3Pure (Ixon.serConstant c) = a ∧
+      c.wireWF ∧
+      a ≠ Ix.HostAdmission.Merkle.padding := by
+  obtain ⟨hauth, hwf⟩ := Ix.Cert.FallbackStore.fallback_authentic hRP.fallbackHashed hpre hmem
+  rw [_root_.Address.admissionHash_eq] at hauth
+  obtain ⟨hr, he⟩ := Ix.Cert.ReaderFallback.preludeFor_records hpre
+  have hrow : ∃ row ∈ (Ix.Kernel.Reader.RoleData.prelude ++
+      Ix.Kernel.Reader.RoleData.evidence).toList,
       Ix.Kernel.Reader.addressOfHex row.1 = some a ∧
       ∃ raw, bytesOfHex row.2 = some raw ∧
-        IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+        Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
           Ix.Kernel.Reader.preludeMaxUnivNodes raw = .ok c := by
     rcases Array.mem_append.mp hmem with h1 | h2
-    · obtain ⟨row, hrow, hrest⟩ := IxVM.V05.decoded_rows "prelude"
-        IxVM.V05.RoleData.prelude hr (a, c) (Array.mem_toList_iff.mpr h1)
+    · obtain ⟨row, hrow, hrest⟩ := Ix.Cert.FallbackStore.decoded_rows "prelude"
+        Ix.Kernel.Reader.RoleData.prelude hr (a, c) (Array.mem_toList_iff.mpr h1)
       exact ⟨row, by simp [Array.toList_append, hrow], hrest⟩
-    · obtain ⟨row, hrow, hrest⟩ := IxVM.V05.decoded_rows "evidence"
-        IxVM.V05.RoleData.evidence he (a, c) (Array.mem_toList_iff.mpr h2)
+    · obtain ⟨row, hrow, hrest⟩ := Ix.Cert.FallbackStore.decoded_rows "evidence"
+        Ix.Kernel.Reader.RoleData.evidence he (a, c) (Array.mem_toList_iff.mpr h2)
       exact ⟨row, by simp [Array.toList_append, hrow], hrest⟩
   obtain ⟨row, hrow_mem, _, raw, hraw_hex, hde_can⟩ := hrow
-  obtain ⟨-, -, hser⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ hde_can
+  obtain ⟨-, -, hser⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ hde_can
   have himg : Ixon.serConstant c ∈ IxVM.Consistency.committedImages := by
     rw [hser]
     unfold IxVM.Consistency.committedImages
@@ -122,18 +123,18 @@ theorem RolePreludeInputs.fallback_recordAt_agree (hRP : RolePreludeInputs)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
     (hnoCol : ¬ V.HashedCollision extra calls)
     {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon}
-    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records ++ pre.evidence)
     {lc : Ixon.LazyConstant} (hget : E₀.consts.get? a = some lc) :
-    lc.rawBytes = Ixon.serConstant c ∧ IxVM.V05.Ixon.Constant.wireWF c ∧ Ix.Cert.recordAt E₀ a = some c := by
+    lc.rawBytes = Ixon.serConstant c ∧ c.wireWF ∧ Ix.Cert.recordAt E₀ a = some c := by
   rcases hRP.fallback_record_agree hcomm_extra hload hpre hmem hget with hcol | ⟨hraw, hwf⟩
   · exact absurd hcol hnoCol
   · obtain ⟨c', hlc_c', hex⟩ := hexact₀ a lc hget
-    rw [hraw, IxVM.V05.Ixon.deConstantExact_serConstant c hwf] at hex
+    rw [hraw, Ixon.Verify.deConstantExact_serConstant c hwf] at hex
     injection hex with hce
     subst hce
     refine ⟨hraw, hwf, ?_⟩
@@ -145,17 +146,17 @@ theorem RolePreludeInputs.fallback_recordAt_agree (hRP : RolePreludeInputs)
 
 private theorem recordsRead_mem_spec {limits : Ix.Kernel.Admission.Limits}
     {records : Ix.Kernel.Admission.Records} {constants : Ix.Kernel.Ingress.Constants}
-    (h : IxVM.V05.RecordsRead limits records constants) :
+    (h : Ix.Kernel.Admission.RecordsRead limits records constants) :
     ∀ {a : _root_.Address} {raw : ByteArray}, (a, raw) ∈ records →
-      ∃ c, (a, c) ∈ constants ∧ Ixon.serConstant c = raw ∧ IxVM.V05.Ixon.Constant.wireWF c ∧
-        IxVM.V05.Ixon.deConstantExact raw = .ok c := by
+      ∃ c, (a, c) ∈ constants ∧ Ixon.serConstant c = raw ∧ c.wireWF ∧
+        Ixon.deConstantExact raw = .ok c := by
   induction h with
   | nil => intro _ _ hm; nomatch hm
   | cons reads _ ih =>
     intro a raw hm
     rcases List.mem_cons.mp hm with heq | htl
     · cases heq
-      have hex := IxVM.V05.Ixon.deConstantExact_serConstant _ reads.wire
+      have hex := Ixon.Verify.deConstantExact_serConstant _ reads.wire
       rw [reads.encoded] at hex
       exact ⟨_, List.mem_cons_self, reads.encoded, reads.wire, hex⟩
     · obtain ⟨c, hc, hser, hwf, hex⟩ := ih htl
@@ -171,12 +172,12 @@ theorem TableAdmittedAt.prepareWith_unpack
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role) :
     Ix.Kernel.Admission.UniqueKeys (Ix.Cert.recordsOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) ∧
-    Ix.Kernel.Admission.Authentic IxVM.V05.blake3
+    Ix.Kernel.Admission.Authentic _root_.Address.admissionHash
       (Ix.Cert.recordsOf E_role order_role) (Ix.Cert.blobsOf E_role order_role) ∧
-    ∃ constants, IxVM.V05.RecordsRead limits
+    ∃ constants, Ix.Kernel.Admission.RecordsRead limits
       (Ix.Cert.recordsOf E_role order_role) constants := by
   have h := hadm.prepareWith
-  unfold IxVM.V05.prepareWith at h
+  unfold Ix.Kernel.Admission.prepareWith at h
   cases hf : Ix.Kernel.Admission.preflight limits (Ix.Cert.recordsOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) with
   | error e => simp [hf, Except.mapError, bind, Except.bind] at h
@@ -185,21 +186,21 @@ theorem TableAdmittedAt.prepareWith_unpack
         (Ix.Cert.blobsOf E_role order_role) with
     | error e => simp [hf, hu, Except.mapError, bind, Except.bind] at h
     | ok _ =>
-      cases ha : Ix.Kernel.Admission.authenticate IxVM.V05.blake3
+      cases ha : Ix.Kernel.Admission.authenticate _root_.Address.admissionHash
           (Ix.Cert.recordsOf E_role order_role) (Ix.Cert.blobsOf E_role order_role) with
       | error e => simp [hf, hu, ha, Except.mapError, bind, Except.bind] at h
       | ok _ =>
-        cases hb : IxVM.V05.admitBinding b with
+        cases hb : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b with
         | error e => simp [hf, hu, ha, hb, Except.mapError, bind, Except.bind] at h
         | ok _ =>
-          cases hd : IxVM.V05.decodeWithin limits
+          cases hd : Ix.Kernel.Admission.decodeWithin limits
               (Ix.Cert.recordsOf E_role order_role) with
           | error e => simp [hf, hu, ha, hb, hd, Except.mapError, bind, Except.bind] at h
           | ok constants =>
             exact ⟨(Ix.Kernel.Admission.uniqueKeys_ok_iff _ _).mp hu,
               (Ix.Kernel.Admission.authenticate_ok_iff _ _ _).mp ha,
-              constants, (IxVM.V05.decodeRecords_ok_iff _ _ _).mp
-                (IxVM.V05.decodeWithin_decodeRecords hd)⟩
+              constants, (Ix.Kernel.Admission.decodeRecords_ok_iff _ _ _).mp
+                (Ix.Kernel.Admission.decodeWithin_decodeRecords hd)⟩
 
 /-- Every `a ∈ order_role` is stored in `E_role.consts` with pure-BLAKE3 authenticated `rawBytes`,
 canonical encoding `serConstant c = lc.rawBytes`, wire-WF `c`, exact decoding
@@ -215,11 +216,11 @@ theorem TableAdmittedAt.order_record_spec
     ∃ lc c, E_role.consts.get? a = some lc ∧
       lc.get? = some c ∧
       Ix.Cert.recordAt E_role a = some c ∧
-      IxVM.V05.blake3 lc.rawBytes = a ∧
+      _root_.Address.blake3Pure lc.rawBytes = a ∧
       Ixon.serConstant c = lc.rawBytes ∧
-      IxVM.V05.Ixon.Constant.wireWF c ∧
-      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c ∧
-      IxVM.V05.View.Preimage V a lc.rawBytes := by
+      c.wireWF ∧
+      Ixon.deConstantExact lc.rawBytes = .ok c ∧
+      V.Preimage a lc.rawBytes := by
   obtain ⟨_, hauth, constants, hread⟩ := hadm.prepareWith_unpack
   have hcont := hadm.orderStored a ha
   rw [Std.HashMap.contains_eq_isSome_getElem?, ← Std.HashMap.get?_eq_getElem?] at hcont
@@ -227,8 +228,9 @@ theorem TableAdmittedAt.order_record_spec
   have hmem_rec : (a, lc.rawBytes) ∈ Ix.Cert.recordsOf E_role order_role := by
     unfold Ix.Cert.recordsOf
     exact List.mem_filterMap.mpr ⟨a, ha, by rw [hget]; rfl⟩
-  have hblk : IxVM.V05.blake3 lc.rawBytes = a := by
+  have hblk : _root_.Address.blake3Pure lc.rawBytes = a := by
     have h1 := hauth.1 (a, lc.rawBytes) hmem_rec
+    rw [_root_.Address.admissionHash_eq] at h1
     exact h1.symm
   obtain ⟨c, _, hser, hwf, hex⟩ := recordsRead_mem_spec hread hmem_rec
   obtain ⟨⟨lcV, hgetV, hrawV⟩, hlc_get⟩ := hadm.viewConsts a ha lc hget
@@ -250,14 +252,15 @@ theorem TableAdmittedAt.blobs_spec
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role) :
     ((Ix.Cert.blobsOf E_role order_role).map Prod.fst).Nodup ∧
       ∀ a bytes, (a, bytes) ∈ Ix.Cert.blobsOf E_role order_role →
-        IxVM.V05.blake3 bytes = a ∧
+        _root_.Address.blake3Pure bytes = a ∧
         E_role.blobs.get? a = some bytes ∧
         V.env.blobs.get? a = some bytes ∧
-        IxVM.V05.View.Preimage V a bytes := by
+        V.Preimage a bytes := by
   obtain ⟨huniq, hauth, _⟩ := hadm.prepareWith_unpack
   refine ⟨huniq.2, fun a bytes hm => ?_⟩
-  have hblk : IxVM.V05.blake3 bytes = a := by
+  have hblk : _root_.Address.blake3Pure bytes = a := by
     have h1 := hauth.2 (a, bytes) hm
+    rw [_root_.Address.admissionHash_eq] at h1
     exact h1.symm
   unfold Ix.Cert.blobsOf at hm
   obtain ⟨hm_list, _⟩ := List.mem_filter.mp hm
@@ -282,7 +285,7 @@ theorem TableAdmittedAt.order_agrees_with_fallback (hRP : RolePreludeInputs)
   obtain ⟨lc, c, hget, _, hrecAt, _, _, _, hex_lc, _⟩ := hadm.order_record_spec ha
   obtain ⟨_, _, hwf_pre, _⟩ := hRP.serConstant_mem_committedImages hadm.preludeFor hmem
   have hraw_eq := hadm.fallbackRecordsAgree a ha lc hget c_pre hmem
-  rw [hraw_eq, IxVM.V05.Ixon.deConstantExact_serConstant c_pre hwf_pre] at hex_lc
+  rw [hraw_eq, Ixon.Verify.deConstantExact_serConstant c_pre hwf_pre] at hex_lc
   injection hex_lc with hceq
   subst hceq
   exact hrecAt
@@ -460,9 +463,9 @@ def recsRank {calls : List (Call F)} {bAddr : _root_.Address} {t : Ix.Kernel.Rol
 theorem closedSubwalk_of_recsClosed {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
     (hconsts_complete : ∀ bytes c, IxVM.Refinement.Hashed calls bytes →
-      bytes.size < 4294967296 → IxVM.V05.Ixon.deConstant bytes = .ok c →
-      IxVM.V05.Ixon.deConstantExact bytes = .ok c →
-      ∃ lc, E₀.consts.get? (IxVM.V05.blake3 bytes) = some lc ∧
+      bytes.size < 4294967296 → Ixon.deConstant bytes = .ok c →
+      Ixon.deConstantExact bytes = .ok c →
+      ∃ lc, E₀.consts.get? (_root_.Address.blake3Pure bytes) = some lc ∧
         lc.rawBytes = bytes ∧ lc.get? = some c)
     (recs : List (Claim.WalkedRec calls bAddr t))
     (hcl : Claim.RecsClosed recs) :
@@ -714,15 +717,15 @@ theorem subEnvRole_authentic_exact {calls : List (Call F)} {E₀ : Ixon.Env}
     {roleBlobs : List (_root_.Address × ByteArray)}
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c)
-    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → IxVM.V05.blake3 bytes = a) :
+      _root_.Address.blake3Pure raw = a ∧ Ixon.deConstantExact raw = .ok c)
+    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → _root_.Address.blake3Pure bytes = a) :
     (∀ a lc, (subEnvRole E₀ Keep supp roleBlobs).consts.get? a = some lc →
-      IxVM.V05.blake3 lc.rawBytes = a ∧
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) ∧
+      _root_.Address.blake3Pure lc.rawBytes = a ∧
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) ∧
     (∀ a bytes, (subEnvRole E₀ Keep supp roleBlobs).blobs.get? a = some bytes →
-      IxVM.V05.blake3 bytes = a) := by
+      _root_.Address.blake3Pure bytes = a) := by
   refine ⟨fun a lc hget => subEnv_consts_authentic_exact hload hexact₀ hsupp hget,
     fun a bytes hblob => ?_⟩
   rcases addBlobSupplements_get?_some_inv E₀.blobs roleBlobs hblob with hget₀ | ⟨_, hm⟩
@@ -741,7 +744,7 @@ theorem subEnvRole_agrees_on_role
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
     (hnoCol : ¬ V.HashedCollision extra calls)
     {Keep : _root_.Address → Prop} (hkeep_role : ∀ a ∈ order_role, Keep a)
     (extraRec : List SuppEntry) :
@@ -858,7 +861,7 @@ theorem subEnvRole_usedClosureOrderAt
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (Keep : _root_.Address → Prop) (S : _root_.Address → Prop)
     {Wk : _root_.Address → Prop} {rank : _root_.Address → Nat}
@@ -1022,9 +1025,9 @@ def fallbackSupp (pre : Ix.Kernel.Reader.Prelude .anon) : List SuppEntry :=
   (pre.records ++ pre.evidence).toList.map fun (a, c) => (a, Ixon.serConstant c, c)
 
 theorem fallbackSupp_nodup {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon}
-    (hpre : IxVM.V05.preludeFor t = .ok pre) :
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre) :
     ((fallbackSupp pre).map (·.1)).Nodup := by
-  have hkeys := IxVM.V05.preludeFor_keys hpre
+  have hkeys := Ix.Cert.ReaderFallback.preludeFor_keys hpre
   unfold fallbackSupp
   rwa [List.map_map, show ((fun x : SuppEntry => x.1) ∘
     fun (p : _root_.Address × Ixon.Constant) => (p.1, Ixon.serConstant p.2, p.2)) = Prod.fst from rfl]
@@ -1045,16 +1048,16 @@ theorem subEnvRole_preimage_to_view {V : IxVM.Refinement.View} {extra : List Byt
     {supp : List SuppEntry} {roleBlobs : List (_root_.Address × ByteArray)}
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
-    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → IxVM.V05.View.Preimage V a bytes)
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
+    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → V.Preimage a bytes)
     {x : _root_.Address} {held : ByteArray}
-    (hpre : IxVM.V05.View.Preimage { env := subEnvRole E₀ Keep supp roleBlobs } x held) :
-    IxVM.V05.View.Preimage V x held ∨
-      (IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∨
-      (held ∈ extra ∧ IxVM.V05.blake3 held = x ∧
-        x ≠ IxVM.V05.Merkle.padding) := by
+    (hpre : ({ env := subEnvRole E₀ Keep supp roleBlobs } : IxVM.Refinement.View).Preimage x held) :
+    V.Preimage x held ∨
+      (IxVM.Refinement.Hashed calls held ∧ _root_.Address.blake3Pure held = x) ∨
+      (held ∈ extra ∧ _root_.Address.blake3Pure held = x ∧
+        x ≠ Ix.HostAdmission.Merkle.padding) := by
   rcases hpre with ⟨lc, hget, rfl⟩ | hblob | ⟨rb, hrb, -, -⟩ | ⟨t, ht, -, -⟩
   · rcases subEnv_get?_some_inv E₀ Keep supp hget with ⟨_, hget₀⟩ | ⟨_, raw, c, hm, rfl⟩
     · exact Or.inr (Or.inl (hload.1 x lc hget₀))
@@ -1077,16 +1080,17 @@ theorem good_subEnvRole_of_noCollision {V : IxVM.Refinement.View} {extra : List 
     (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) (lim : Option Nat)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
-    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → IxVM.V05.View.Preimage V a bytes)
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
+    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → V.Preimage a bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hbound : IxVM.Consistency.Bounded calls) :
     Core.Good ⟨subEnvRole E₀ Keep supp roleBlobs, env, t, lim⟩ calls := by
   refine ⟨fun hcol => hnoCol ?_, hbound⟩
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · refine Or.inl ⟨x, held, bytes, ?_, hh, hne, hblk⟩
     rcases hsrc with hpre | ⟨hmem, -⟩ | hh_held
     · rcases subEnvRole_preimage_to_view hload hsupp hblobs hpre with
@@ -1107,10 +1111,14 @@ theorem good_subEnvRole_of_noCollision {V : IxVM.Refinement.View} {extra : List 
     · exact Or.inr (Or.inr hh_held)
   · rcases hsrc with hpre | hh
     · rcases subEnvRole_preimage_to_view hload hsupp hblobs hpre with hv | ⟨hh', -⟩ | ⟨-, -, hne⟩
-      · exact Or.inr (Or.inr ⟨bytes, Or.inl hv, hpad⟩)
-      · exact Or.inr (Or.inr ⟨bytes, Or.inr hh', hpad⟩)
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inl hv, hpad⟩))
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh', hpad⟩))
       · exact absurd rfl hne
-    · exact Or.inr (Or.inr ⟨bytes, Or.inr hh, hpad⟩)
+    · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hpad⟩))
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, ?_, hh, hne, hpk⟩))
+    rcases hsrc with hmem | hh_held
+    · cases hmem
+    · exact Or.inr hh_held
 
 /-- **`Core.Good` on `coreEnvRole E₀ Keep supp roleBlobs pre`** from `RolePreludeInputs` and
 `¬ V.HashedCollision extra calls`. -/
@@ -1122,12 +1130,12 @@ theorem coreEnvRole_good (hRP : RolePreludeInputs)
     (env : Ix.Kernel.Env .anon) (lim : Option Nat)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
-    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
-    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → IxVM.V05.View.Preimage V a bytes)
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
+    (hblobs : ∀ a bytes, (a, bytes) ∈ roleBlobs → V.Preimage a bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hbound : IxVM.Consistency.Bounded calls) :
     Core.Good ⟨coreEnvRole E₀ Keep supp roleBlobs pre, env, t, lim⟩ calls := by
@@ -1151,8 +1159,8 @@ theorem coreEnvRole_envDecoded (hRP : RolePreludeInputs)
     {roleBlobs : List (_root_.Address × ByteArray)}
     {pre : Ix.Kernel.Reader.Prelude .anon}
     (hwalk : Claim.WalkedClaim calls t E₀ seeds)
-    (hpre : IxVM.V05.preludeFor t = .ok pre)
-    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → IxVM.V05.Ixon.deConstantExact raw = .ok c) :
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
+    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → Ixon.deConstantExact raw = .ok c) :
     Ingress.EnvDecoded (coreEnvRole E₀ Keep supp roleBlobs pre) := by
   apply subEnv_envDecoded_of_walkedClaim _ hwalk
   intro a raw c hm
@@ -1165,7 +1173,7 @@ theorem coreEnvRole_envDecoded (hRP : RolePreludeInputs)
     subst ha; subst hraw; subst hc
     obtain ⟨_, _, hwf, _⟩ :=
       hRP.serConstant_mem_committedImages hpre (Array.mem_toList_iff.mp hmem)
-    exact IxVM.V05.Ixon.deConstantExact_serConstant c' hwf
+    exact Ixon.Verify.deConstantExact_serConstant c' hwf
 
 /-- Every record in `subEnvRole E₀ Keep supp roleBlobs` (when `(supp.map (·.1)).Nodup`) is also
 stored identically in `coreEnvRole E₀ Keep supp roleBlobs pre`. -/
@@ -1194,9 +1202,9 @@ theorem recordAt_coreEnvRole_of_fallback (hRP : RolePreludeInputs)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
     (hnoCol : ¬ V.HashedCollision extra calls)
-    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
     (hsupp_compat : ∀ a raw c' c, (a, raw, c') ∈ supp →
       (a, c) ∈ pre.records ++ pre.evidence → c' = c)
     {a : _root_.Address} {c : Ixon.Constant}

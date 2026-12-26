@@ -31,13 +31,13 @@ modes). -/
 theorem claimPhase_typing_walk
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn W verifyClaim [digestValue d] [] value heap calls)
-    {bytes : ByteArray} {c : Ix.Claim} (hde : IxVM.V05.Claim.de bytes = .ok c)
-    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
+    {bytes : ByteArray} {c : Ix.Claim} (hde : Ix.Claim.de bytes = .ok c)
+    (hpack : packDigest (Address.blake3Pure bytes) = d)
     (hscope : InScopeTyping c)
     {V : View} {seeds : List _root_.Address} (hseeds : ClaimSeeds c V seeds)
     {ctx : Ix.ClaimContext} (hctx : c.context? = some ctx) {tb : ByteArray}
     {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t) :
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
     ∃ (lim : Option Nat) (E₀ : Ixon.Env) (Top : _root_.Address → Prop)
       (rank : _root_.Address → Nat), TopWalkCore calls ctx.binding t seeds E₀ lim Top rank := by

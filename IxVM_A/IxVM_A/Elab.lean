@@ -1,9 +1,15 @@
 import Aiur.Modules.Emit
 import IxVM_A.Field
-import Aiur.Library.Blake3.Goldilocks
+import Aiur.Library.U32.Goldilocks
+import Aiur.Library.U64
+import Aiur.Library.List
+import Aiur.Library.Field
+import Aiur.Library.Blake2b512
 import Aiur.Library.List.Word
 import Aiur.Library.Option
 import Blake3.Rust
+import IxVM_A.Source.Bytes
+import IxVM_A.Source.B2M16
 import IxVM_A.Source.RBTreeMap
 import IxVM_A.Source.Ixon
 import IxVM_A.Source.KernelTypes
@@ -39,6 +45,7 @@ open Aiur
 
 /-- Explicit composition order, stable across import ordering. -/
 def moduleNames : List Name := [
+  `IxVM_A.Bytes, `IxVM_A.B2M16,
   `IxVM_A.RBTreeMap, `IxVM_A.Ixon, `IxVM_A.KernelTypes, `IxVM_A.KernelLevels, `IxVM_A.KernelRoles,
   `IxVM_A.KernelInfer, `IxVM_A.KernelGuard, `IxVM_A.KernelClaim, `IxVM_A.IxByteStream, `IxVM_A.IxonSerialize,
   `IxVM_A.IxonDeserialize, `IxVM_A.KernelKlimbs, `IxVM_A.KernelNatPrim, `IxVM_A.Convert,
@@ -46,13 +53,26 @@ def moduleNames : List Name := [
   `IxVM_A.KernelInferOnly, `IxVM_A.KernelDefEq, `IxVM_A.KernelCheck, `IxVM_A.KernelModeled, `IxVM_A.IxVMCompat,
   `IxVM_A.KernelEval, `IxVM_A.Entry]
 
+theorem u64_compatible : Library.U64.Compatible F :=
+  Library.U64.compatible_of_charP F Library.U32.Goldilocks.modulus (by decide)
+
 /-- Reconstruct compiler input from imported declaration metadata. -/
 def moduleProgram (env : Lean.Environment) : Except String (Modules.Program F) := do
   let source ← Modules.declaredModules env moduleNames
-  let libraries := Library.Blake3.templates.append Library.List.Word.declarations
+  let libraries := Library.U32.templates
+    |>.append Library.U64.declarations
+    |>.append Library.List.declarations
+    |>.append Library.Field.declarations
+    |>.append Library.Blake2b512.declarations
+    |>.append Library.List.Word.declarations
     |>.append Library.Option.declarations
   Modules.checkTemplates (libraries.append source)
-  return Library.Blake3.Goldilocks.program.append (Library.List.Word.declarations.toField F)
+  return Library.U32.Goldilocks.program
+    |>.append (Library.U64.specialize F u64_compatible)
+    |>.append (Library.List.declarations.toField F)
+    |>.append (Library.Field.declarations.toField F)
+    |>.append (Library.Blake2b512.declarations.toField F)
+    |>.append (Library.List.Word.declarations.toField F)
     |>.append (Library.Option.declarations.toField F)
     |>.append (source.toField F)
 

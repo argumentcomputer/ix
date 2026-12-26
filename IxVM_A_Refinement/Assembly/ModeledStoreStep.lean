@@ -91,10 +91,10 @@ theorem canonRules_k_false {src : Ixon.Constant} {ps : List Ix.Kernel.LevelParam
 /-- At a block of two or more inductives no good run answers `block_is_multi = 0`. -/
 theorem multi_not_zero_core {C : Core.Ctx} (core : Core.ScopedCoreFacts (Core.Ctx.stored C))
     {B : _root_.Address} (hm : MultiAt C.E B) {bq : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {bb : Bytes.Address}
+    {cs : List (Call F)} {bb : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_multi" [bq] h (.field 0) h' cs)
     (hnc : ¬ View.HashedCollision { env := C.E } [] cs) (hbd : Bounded cs)
-    (hrep : Bytes.RepAddressRef Core.addrTy h bb bq) (hB : Core.ixAddr bb = B) : False := by
+    (hrep : RepAddress64Ref Core.addrTy h bb bq) (hB : Core.ixAddr bb = B) : False := by
   obtain ⟨cb, ms, hrec, hms, h2⟩ := hm
   have hspec := Core.Registry.spec _ (Core.scoped_steps _ core) _ _ _ _ _ _ ev
     (.callees .block_is_multi) rfl
@@ -289,9 +289,9 @@ structure ModeledBlockLoadCtx (C : Core.Ctx) (new : List (ConstantInfo .anon))
   ms_u64 : ms.size < UInt64.size
   indcs : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind
   members : ∀ i m, ms[i]? = some m →
-    recordOf C.E (IxVM.V05.memberAddr A i m) = some (memberProjection A i m)
+    recordOf C.E (memberAddr A i m) = some (memberProjection A i m)
   ctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-    recordOf C.E (IxVM.V05.ctorAddr A i j) = some (constructorProjection A i j)
+    recordOf C.E (ctorAddr A i j) = some (constructorProjection A i j)
   record : recordOf C.E A = some cb
   route : ModeledAt C.E A
   routeTrue : Route.blockRoute C.E A = some true
@@ -307,10 +307,10 @@ structure ModeledBlockLoadCtx (C : Core.Ctx) (new : List (ConstantInfo .anon))
       (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.cprjAddr A i j)) =
         some (.ctorInfo cv nP nF) →
       ConstantInfo.ctorInfo cv nP nF ∈ new
-  projEligible : ∀ {pos : Nat} {b₂ : Bytes.Address} {bp₂ : SourceValue F}
+  projEligible : ∀ {pos : Nat} {b₂ : Address64} {bp₂ : SourceValue F}
       {h₂ h₂' : Heap F} {cs₂ : List (Call F)},
     pos < ms.size →
-    Bytes.RepAddressRef Core.addrTy h₂ b₂ bp₂ → Core.ixAddr b₂ = A →
+    RepAddress64Ref Core.addrTy h₂ b₂ bp₂ → Core.ixAddr b₂ = A →
     ¬ View.HashedCollision { env := C.E } [] cs₂ → Bounded cs₂ →
     ObsFn Core.W "KernelModeled::modeled_proj_eligible"
       [bp₂, .field (pos : F)] h₂ (.field 1) h₂' cs₂ →
@@ -440,8 +440,8 @@ private theorem ModeledBlockLoadCtx.famNew_block (hL : ModeledBlockLoadCtx C new
 
 private theorem ModeledBlockLoadCtx.block_eq (hL : ModeledBlockLoadCtx C new A cb ms)
     {cs : List (Call F)} (hnc : ¬ View.HashedCollision { env := C.E } [] cs)
-    {blkBytes : ByteArray} (hh : Hashed cs blkBytes) (ha : IxVM.V05.blake3 blkBytes = A)
-    {cb' : Ixon.Constant} (hex : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb') : cb' = cb := by
+    {blkBytes : ByteArray} (hh : Hashed cs blkBytes) (ha : Address.blake3Pure blkBytes = A)
+    {cb' : Ixon.Constant} (hex : Ixon.deConstantExact blkBytes = .ok cb') : cb' = cb := by
   obtain ⟨lcB, hgetB, hdecB⟩ := LoadedReads.recordOf_inv hL.record
   have hbB : blkBytes = lcB.rawBytes := Core.load_escape hgetB hnc blkBytes hh ha
   rw [hbB, hdecB] at hex
@@ -473,13 +473,13 @@ private theorem ModeledBlockLoadCtx.one_of_few (hL : ModeledBlockLoadCtx C new A
   rw [e]
 
 private theorem ModeledBlockLoadCtx.member_of_load (hL : ModeledBlockLoadCtx C new A cb ms)
-    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a b : Bytes.Address}
+    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a b : Address64}
     {nl ty np ni nc u blk : SourceValue F} {i : F}
     (ev : ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : RepAddress64Ref Core.addrTy h a ap)
     (hld : loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, np, ni, nc, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef Core.addrTy h' b blk)
+    (hb : RepAddress64Ref Core.addrTy h' b blk)
     (hnew : (∃ cvT caps, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) =
         some (.indInfo cvT caps) ∧ ConstantInfo.indInfo cvT caps ∈ new) ∨
       (∃ cvC nPc nF, (appCtx C new).env.find? ((appCtx C new).stored.κ
@@ -513,10 +513,10 @@ private theorem ModeledBlockLoadCtx.member_of_load (hL : ModeledBlockLoadCtx C n
 
 private theorem ModeledBlockLoadCtx.member_counts (hL : ModeledBlockLoadCtx C new A cb ms)
     {ind : Ixon.Inductive} (hms : ms = #[.indc ind])
-    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     {nl ty u blk : SourceValue F} {p m n i : F}
     (ev : ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : RepAddress64Ref Core.addrTy h a ap)
     (hld : loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field p, .field m, .field n, u, blk, .field i]))
     (hxa : Core.ixAddr a = Core.iprjAddr A 0) :
@@ -533,9 +533,9 @@ private theorem ModeledBlockLoadCtx.member_counts (hL : ModeledBlockLoadCtx C ne
   exact ⟨field_count_eq hi56 hni, field_count_eq hc56 hnc⟩
 
 private theorem ModeledBlockLoadCtx.proj_allowed_at_elim (hL : ModeledBlockLoadCtx C new A cb ms)
-    {bp : SourceValue F} {i : F} {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
+    {bp : SourceValue F} {i : F} {h h' : Heap F} {cs : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs)
-    (good : Core.Good (appCtx C new) cs) (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (good : Core.Good (appCtx C new) cs) (hb : RepAddress64Ref Core.addrTy h b bp)
     (hbA : Core.ixAddr b = A) (hi_lt : ZMod.val i < ms.size) :
     ModeledBlockProjEntry C.t (appCtx C new).env A ms (ZMod.val i) := by
   cases Obs.«KernelModeled::proj_allowed_at».obs ev with
@@ -545,8 +545,8 @@ private theorem ModeledBlockLoadCtx.proj_allowed_at_elim (hL : ModeledBlockLoadC
       hL.route
   | other _ m_r _ cs_e ev_mod _ ev_elig hc =>
     have hg_e : Core.Good (appCtx C new) cs_e := good.sub fun cl hcl => by simp [hc, hcl]
-    have hb_m : Bytes.RepAddressRef Core.addrTy m_r b bp :=
-      Bytes.repAddressRef_heapMono₂ Core.addrTy ev_mod.heap_extends hb
+    have hb_m : RepAddress64Ref Core.addrTy m_r b bp :=
+      repAddress64Ref_heapMono₂ Core.addrTy ev_mod.heap_extends hb
     exact hL.projEligible hi_lt hb_m hbA hg_e.1 hg_e.2 (by rwa [ZMod.natCast_zmod_val])
 
 private theorem ModeledBlockLoadCtx.cprj_addr_eq_zero (hL : ModeledBlockLoadCtx C new A cb ms)
@@ -581,7 +581,7 @@ private theorem ModeledBlockLoadCtx.cprj_addr_eq_zero (hL : ModeledBlockLoadCtx 
     exact hxy.trans hxeq
 
 private theorem ModeledBlockLoadCtx.table_at_eligible (hL : ModeledBlockLoadCtx C new A cb ms)
-    {b : Bytes.Address} {i : F} {j : Nat} {cvC : ConstantVal .anon} {nP nF : Nat}
+    {b : Address64} {i : F} {j : Nat} {cvC : ConstantVal .anon} {nP nF : Nat}
     (hbA : Core.ixAddr b = A) (hbh : Core.HashedBlockAt C.E A)
     (hi_lt : ZMod.val i < ms.size)
     (hentry : ModeledBlockProjEntry C.t (appCtx C new).env A ms (ZMod.val i))
@@ -633,10 +633,10 @@ private theorem ModeledBlockLoadCtx.table_at_eligible (hL : ModeledBlockLoadCtx 
   rfl
 
 private theorem ModeledBlockLoadCtx.getCI_iprj (hL : ModeledBlockLoadCtx C new A cb ms)
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i : Nat} {ind : Ixon.Inductive}
-    (hget : ms[i]? = some (.indc ind)) (hx : Core.ixAddr a = IxVM.V05.memberAddr A i (.indc ind)) :
+    (ha : RepAddress64Ref Core.addrTy h a addr) {i : Nat} {ind : Ixon.Inductive}
+    (hget : ms[i]? = some (.indc ind)) (hx : Core.ixAddr a = memberAddr A i (.indc ind)) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (memberProjection A i (.indc ind)) := by
@@ -668,11 +668,11 @@ private theorem ModeledBlockLoadCtx.getCI_iprj (hL : ModeledBlockLoadCtx C new A
   exact ⟨_, hfind, hrep⟩
 
 private theorem ModeledBlockLoadCtx.getCI_cprj (hL : ModeledBlockLoadCtx C new A cb ms)
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i j : Nat} {ind : Ixon.Inductive}
+    (ha : RepAddress64Ref Core.addrTy h a addr) {i j : Nat} {ind : Ixon.Inductive}
     (hget : ms[i]? = some (.indc ind)) (hj : j < ind.ctors.size)
-    (hx : Core.ixAddr a = IxVM.V05.ctorAddr A i j) :
+    (hx : Core.ixAddr a = ctorAddr A i j) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (constructorProjection A i j) := by
@@ -796,8 +796,8 @@ theorem ModeledBlockLoadCtx.newLoads (hL : ModeledBlockLoadCtx C new A cb ms) :
     subst heq_a
     have good_a : Core.Good (appCtx C new) cs_a := good.sub fun cl hcl => by rw [hc_c]; simp [hcl]
     have good_c : Core.Good (appCtx C new) cs_c := good.sub fun cl hcl => by rw [hc_c]; simp [hcl]
-    have hb_a : Bytes.RepAddressRef Core.addrTy m_a b bp :=
-      Bytes.repAddressRef_heapMono₂ Core.addrTy ev_a.heap_extends hb
+    have hb_a : RepAddress64Ref Core.addrTy m_a b bp :=
+      repAddress64Ref_heapMono₂ Core.addrTy ev_a.heap_extends hb
     obtain ⟨-, -, -, blkBytes, cb', ms', ind, ct, _, _, hhB, haB, hexB, -, hcb', hms', hct',
       -, -, -⟩ := Ingress.get_ci_cprj_spec good_c.2 hb_a ev_c
     have e1 : cb' = cb := hL.block_eq good_c.1 hhB haB hexB
@@ -956,7 +956,7 @@ theorem ModeledBlockLoadCtx.newLoads (hL : ModeledBlockLoadCtx C new A cb ms) :
       have hbA : Core.ixAddr b = A := (hL.iprj_block_idx hbh hx (hia.symm.trans hax)).1
       obtain ⟨rawBytes, blkBytes, cm, cb', xs, ind, b', i', -, -, -, -, hhb, hab, hdeb, -, hb',
         hidx, -, -, hcb', hxs⟩ := Ingress.inductRecord_raw_of_get_ci ev good.2 ha hld
-      have hbb : b' = b := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb' hb
+      have hbb : b' = b := repAddress64Ref_inj hb' hb
       rw [hbb] at hab
       have hii : i' = i := by injection hidx with e; exact e.symm
       rw [hii] at hxs
@@ -1077,7 +1077,7 @@ theorem FoldClauseWith.modeledBlockStep {L : Env .anon → NativeFam .anon → P
         tbl.structName = Core.keyOf t (Core.iprjAddr A pos) ∧
         ∃ ciT, (⟨new ++ env.consts⟩ : Env .anon).find? (Core.keyOf t (Core.iprjAddr A pos)) =
           some ciT))
-    (hsz : ∀ x, ConstAddrOf A cb x → x.hash.size = 32)
+    (hsz : ∀ x, ConstAddrOf A cb x → x.hash.size = 64)
     (hmod : ∀ x, ConstAddrOf A cb x → ∀ (cm : Ixon.Constant) (ip : Ixon.InductiveProj),
       Ix.Cert.recordAt E x = some cm → cm.info = .iPrj ip → ¬ NativeAt E ip.block)
     (hmodCtor : ∀ x, ConstAddrOf A cb x → ∀ (cm : Ixon.Constant) (cp : Ixon.ConstructorProj),
@@ -1226,7 +1226,7 @@ structure ModeledRecsLoadCtx (C : Core.Ctx) (new : List (ConstantInfo .anon))
   rmuts : crb.info = .muts rs
   recrs : ∀ m ∈ rs.toList, ∃ r, m = .recr r
   rmembers : ∀ i m, rs[i]? = some m →
-    recordOf C.E (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m)
+    recordOf C.E (memberAddr rb i m) = some (memberProjection rb i m)
   rrecord : recordOf C.E rb = some crb
   newRec : ∀ cn ∈ new,
     (∃ cv mI rP rls, cn = .recInfo cv mI rP rls) ∧
@@ -1288,10 +1288,10 @@ private theorem ModeledRecsLoadCtx.noFamNew (hL : ModeledRecsLoadCtx C new rb cr
   · exact hL.noCtor hm
 
 private theorem ModeledRecsLoadCtx.getCI_rprj (hL : ModeledRecsLoadCtx C new rb crb rs)
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i : Nat} {r : Ixon.Recursor}
-    (hget : rs[i]? = some (.recr r)) (hx : Core.ixAddr a = IxVM.V05.memberAddr rb i (.recr r)) :
+    (ha : RepAddress64Ref Core.addrTy h a addr) {i : Nat} {r : Ixon.Recursor}
+    (hget : rs[i]? = some (.recr r)) (hx : Core.ixAddr a = memberAddr rb i (.recr r)) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (memberProjection rb i (.recr r)) := by
@@ -1452,7 +1452,7 @@ theorem FoldClauseWith.modeledRecsStep {L : Env .anon → NativeFam .anon → Pr
     (hnewRec : ∀ cn ∈ new,
       (∃ cv mI rP rls, cn = .recInfo cv mI rP rls) ∧
       ∃ x, ConstAddrOf rb crb x ∧ cn.name = Core.keyOf t x)
-    (hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 32)
+    (hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 64)
     (hrecs : ∀ cv mI rP rls, ConstantInfo.recInfo cv mI rP rls ∈ new →
       ModeledRecCompanionFacts ⟨E, ⟨new ++ env.consts⟩, t, lim⟩ cv mI rP rls)
     (hloads : NewLoads (appCtx ⟨E, env, t, lim⟩ new).stored new) :

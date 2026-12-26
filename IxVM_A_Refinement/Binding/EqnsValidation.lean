@@ -283,10 +283,10 @@ private theorem assert_type_meets_defEq {Ec : Ixon.Env} {t : Ix.Kernel.RoleTable
 private theorem notMuts_of_get_ci {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun}
     {Rs : Nat → Ixon.Env} (hrun : BindingRun calls t ρ Rs)
     {R R' : Ixon.Env} {g : Nat} (hadm : Admits ρ t g R R')
-    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     {c : Ixon.Constant}
     (hsub : ∀ cl ∈ cs, cl ∈ calls)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
+    (ha : RepAddress64Ref addrTy h a ap)
     (ev : ObsFn W "Ingress::get_ci" [ap] h ptr h' cs)
     (hrec : recordOf R' (ixAddr a) = some c) :
     ∀ ms, c.info ≠ .muts ms := by
@@ -313,9 +313,9 @@ private theorem stored_get_ci {calls : List (Call F)} {t : Ix.Kernel.RoleTable} 
     (hgoodAll : CoreGood (Ctx.stored ⟨Ec, env₁, t, some (valLimit g)⟩) calls)
     (hrec : ∀ x c, recordOf R' x = some c → (∀ ms, c.info ≠ .muts ms) →
       (env₁.find? (Core.keyOf t x)).isSome = true)
-    {ap ptr v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {ap ptr v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     (hsub : ∀ cl ∈ cs, cl ∈ calls)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
+    (ha : RepAddress64Ref addrTy h a ap)
     (ev : ObsFn W "Ingress::get_ci" [ap] h ptr h' cs)
     (hld : loadValue h' ptr = .ok v)
     (hinR' : (recordOf R' (ixAddr a)).isSome = true) :
@@ -601,7 +601,7 @@ private theorem validate_eqns_equations_valid {calls : List (Call F)} {t : Ix.Ke
           have hsub373 : ∀ cl ∈ cs373, cl ∈ calls :=
             fun cl hm => hsub435 cl (by rw [hc429]; simp [hm])
           obtain ⟨a_thm, ha_thm, hev_pf⟩ :
-              ∃ a_thm : Bytes.Address, Bytes.RepAddressRef addrTy h a_thm x_thm ∧
+              ∃ a_thm : Address64, RepAddress64Ref addrTy h a_thm x_thm ∧
                 ev0 = .proof (ixAddr a_thm) := by
             rcases hev0 with ⟨_, hdef⟩ | ⟨a_thm, p, hpf, hv_p, ha_p⟩
             · rw [hdef] at hv244

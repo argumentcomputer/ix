@@ -140,9 +140,9 @@ theorem topRec_block_members {calls : List (Call F)} {E₀ : Ixon.Env}
     {bAddr : _root_.Address} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
     (r : Claim.TopRec calls bAddr t lim) {ms : Array Ixon.MutConst}
     (hms : r.c.info = .muts ms) {i : Nat} {m : Ixon.MutConst} (hm : ms[i]? = some m) :
-    recordOf E₀ (IxVM.V05.memberAddr r.addr i m) = some (memberProjection r.addr i m) ∧
+    recordOf E₀ (memberAddr r.addr i m) = some (memberProjection r.addr i m) ∧
       ∀ ind j, m = .indc ind → j < ind.ctors.size →
-        recordOf E₀ (IxVM.V05.ctorAddr r.addr i j) = some (constructorProjection r.addr i j) :=
+        recordOf E₀ (ctorAddr r.addr i j) = some (constructorProjection r.addr i j) :=
   Claim.member_records hS hH (topRec_recordOf hH r) hms hm
     (topRec_block_checked hS hH r hms i (Array.getElem?_eq_some_iff.mp hm).1)
 

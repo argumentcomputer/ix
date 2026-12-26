@@ -19,7 +19,7 @@ open IxVM.Refinement.KernelLevels (RepKLevel)
 
 /-- Complete actual metadata at a particular semantic declaration prefix. -/
 noncomputable def nativeOriginCtx {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
+    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     (trace : Ixon.Env) (env : Ix.Kernel.Env .anon) (lim : Option Nat) : Core.Ctx :=
   ⟨admittedCore witness trace (fun _ => True), env, witness.table, lim⟩
 
@@ -28,7 +28,7 @@ native constructors. The remaining semantic load premise is restricted to the pr
 finite typing scope; external reader/store correspondence is not assumed here. -/
 theorem admitted_native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
+    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {rootCalls : List (Call F)} {trace : Ixon.Env} {seeds : List _root_.Address}
     (walked : Claim.WalkedClaim rootCalls witness.table trace seeds)
     (loaded : IxVM.Consistency.LoadedBy rootCalls trace)
@@ -36,7 +36,7 @@ theorem admitted_native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     (env : Ix.Kernel.Env .anon) (lim : Option Nat) (claimBytes : ByteArray)
     (noCollision : ¬ V.HashedCollision
       (claimBytes :: binding.bytes :: IxVM.Consistency.readerImages V) rootCalls)
-    {block : Bytes.Address} {i : F} {T : KKey}
+    {block : Address64} {i : F} {T : KKey}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.ixAddr block))
     (former : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)))
     (formerShape : former.value.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr block⟩)
@@ -55,7 +55,7 @@ theorem admitted_native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     {formerBlockArg formerPtr : SourceValue F} {formerHeap formerAfter : Heap F}
     {formerCalls : List (Call F)}
     (formerSubset : ∀ call ∈ formerCalls, call ∈ rootCalls)
-    (formerBlockRep : Bytes.RepAddressRef Core.addrTy formerHeap block formerBlockArg)
+    (formerBlockRep : RepAddress64Ref Core.addrTy formerHeap block formerBlockArg)
     (formerLoad : ObsFn Core.W "Ingress::get_ci_iprj" [formerBlockArg, .field i]
       formerHeap formerPtr formerAfter formerCalls)
     (sortEq : Core.LvEq resSort indLevel)
@@ -71,7 +71,7 @@ theorem admitted_native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     (subset : ∀ call ∈ calls, call ∈ rootCalls)
     (roleContext : Core.RCRep (nativeOriginCtx witness trace env lim).t (nativeOriginCtx witness trace env lim).lim h rc)
     (formerRep : Core.Tm (nativeOriginCtx witness trace env lim).κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (sortRep : RepKLevel h indLevel pind)
     (observed : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),

@@ -65,7 +65,7 @@ theorem walked_envDecoded {calls : List (Call F)} {table : Ix.Kernel.RoleTable}
 
 /-- Every actual trace record is retained by the complete admitted metadata overlay. -/
 theorem admittedCore_trace_recordAt {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
+    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {address : _root_.Address} {value : Ixon.Constant}
     (record : Ix.Cert.recordAt trace address = some value) :
     Ix.Cert.recordAt (admittedCore witness trace (fun _ => True)) address = some value := by
@@ -74,7 +74,7 @@ theorem admittedCore_trace_recordAt {V : IxVM.Refinement.View} {binding : Ix.Ker
 
 /-- Keeping the actual trace in the admitted overlay preserves complete raw hash coverage. -/
 theorem admitted_canonicalHashCoverage {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
+    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {calls : List (Call F)} {table : Ix.Kernel.RoleTable} {trace : Ixon.Env}
     {seeds : List _root_.Address} (walked : Claim.WalkedClaim calls table trace seeds) :
     Ingress.CanonicalHashCoverage (admittedCore witness trace (fun _ => True)) calls := by
@@ -86,7 +86,7 @@ theorem admitted_canonicalHashCoverage {V : IxVM.Refinement.View} {binding : Ix.
 /-- Construct raw query facts from the actual root observation, claim-phase witness and
 admitted reader data. Only the public collision alternative and existing memory bound are used. -/
 theorem admitted_trace_raw_records {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
+    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {calls : List (Call F)} {trace : Ixon.Env} {seeds : List _root_.Address}
     (walked : Claim.WalkedClaim calls witness.table trace seeds)
     (loaded : IxVM.Consistency.LoadedBy calls trace)

@@ -38,7 +38,8 @@ theorem collision_mono {V : View} {calls₁ calls₂ : List (Call F)}
     (hsub : ∀ x ∈ calls₁, x ∈ calls₂) (h : V.HashedCollision [] calls₁) :
     V.HashedCollision [] calls₂ := by
   rcases h with ⟨x, held, bytes, hpre, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hpre, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hpre, hx⟩
+    ⟨x, held, image, blk, cb, ms, hpre, hb, hex, hms, himg, hne, hx⟩ |
+    ⟨bytes, hpre, hx⟩ | ⟨held, bytes, hpre, hh, hne, hpk⟩
   · refine .inl ⟨x, held, bytes, ?_, hashed_mono hsub hh, hne, hx⟩
     rcases hpre with hp | hp | ⟨hh', hx'⟩
     · exact .inl hp
@@ -50,7 +51,11 @@ theorem collision_mono {V : View} {calls₁ calls₂ : List (Call F)}
     · exact .inl hp
     · exact .inr (.inl hp)
     · exact .inr (.inr ⟨hashed_mono hsub hh', hx'⟩)
-  · refine .inr (.inr ⟨bytes, ?_, hx⟩)
+  · refine .inr (.inr (.inl ⟨bytes, ?_, hx⟩))
+    rcases hpre with hp | hp
+    · exact .inl hp
+    · exact .inr (hashed_mono hsub hp)
+  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed_mono hsub hh, hne, hpk⟩))
     rcases hpre with hp | hp
     · exact .inl hp
     · exact .inr (hashed_mono hsub hp)
@@ -70,7 +75,7 @@ stored address is the records' data at that address. -/
 theorem load_escape {E : Ixon.Env} {calls : List (Call F)} {x : _root_.Address}
     {lc : Ixon.LazyConstant} (hst : E.consts.get? x = some lc)
     (nc : ¬ View.HashedCollision { env := E } [] calls) :
-    ∀ bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = x → bytes = lc.rawBytes := by
+    ∀ bytes, Hashed calls bytes → Address.blake3Pure bytes = x → bytes = lc.rawBytes := by
   intro bytes hh hx
   by_cases heq : bytes = lc.rawBytes
   · exact heq
@@ -151,47 +156,47 @@ has its projection table (`projTables`).
 This is the historical unrestricted contract. Actual scoped runs keep raw declaration loading
 separate from installed-environment lookup through `ScopedLoadFacts`. -/
 structure LoadFacts (c : Ctx) : Prop where
-  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
       ∃ ci, c.env.find? (c.κ (ixAddr a)) = some ci ∧ CIPtrRep c.κ h' ptr ci
   getCprj : ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
       ∃ ci, c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j))) = some ci ∧
         CIPtrRep c.κ h' ptr ci
   getIprj : ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
       ∃ ci, c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some ci ∧ CIPtrRep c.κ h' ptr ci
   /-- **An inductive projection record loads as its member**: `get_ci` at an address whose
   record in `c.E` is the inductive projection `p` of a block member `ind` returns an inductive
   whose counts are `ind`'s and whose block and index fields are `p`'s. -/
-  indRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
+  indRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
       (cm cb : Ixon.Constant) (p : Ixon.InductiveProj) (xs : Array Ixon.MutConst)
       (ind : Ixon.Inductive),
-    ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs → Bytes.RepAddressRef addrTy h a addr →
+    ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs → RepAddress64Ref addrTy h a addr →
     Ix.Cert.recordAt c.E (ixAddr a) = some cm → cm.info = .iPrj p →
     Ix.Cert.recordAt c.E p.block = some cb → cb.info = .muts xs →
     xs[p.idx.toNat]? = some (.indc ind) →
-    ∃ (nl ty u blk : SourceValue F) (b : Bytes.Address),
+    ∃ (nl ty u blk : SourceValue F) (b : Address64),
       loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, .field (ind.params.toNat : F),
         .field (ind.indices.toNat : F), .field (ind.ctors.size : F), u, blk,
         .field (p.idx.toNat : F)]) ∧
-      Bytes.RepAddressRef addrTy h' b blk ∧ ixAddr b = p.block ∧
+      RepAddress64Ref addrTy h' b blk ∧ ixAddr b = p.block ∧
       p.idx.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56
   /-- (Ingress, Assembly) **A loaded inductive comes from its projection record**: an inductive `get_ci`
   returns at `a` is read from the record at `a` in `c.E`, the inductive projection of member
   `idx` of the block `blk` (the converse of `indRecord`; the loader converts only that record
   shape to an inductive). -/
   inductRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F),
-    ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs → Bytes.RepAddressRef addrTy h a addr →
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F),
+    ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs → RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ Bytes.RepAddressRef addrTy h' b blk ∧
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ RepAddress64Ref addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩
   /-- **A native structure's projection table**, for `Red.proj` and `Infer.proj`: a good
   derivation of `KernelModeled::proj_ctor(block, idx)` (which asserts that IxVM does not model the
@@ -215,9 +220,9 @@ structure LoadFacts (c : Ctx) : Prop where
   `tableBodies_declsRunJ`). Still owed by the declaration layer: that the guards' `sorts` are the
   fields' sorts. -/
   projTables : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp → ip = .field i →
+    RepAddress64Ref addrTy h b bp → ip = .field i →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
       ∃ tbl : Ix.Kernel.ProjTable .anon,
@@ -241,14 +246,14 @@ structure LoadFacts (c : Ctx) : Prop where
   counts read (`red_proj` tests the block and loads the constructor itself; `k_infer_proj` and the io projection arm go through `proj_ctor`). Owed as
   `projTables`. -/
   projTablesAt : ∀ (bp sap ptr nl ty np u blk : SourceValue F) (h h' h1 h2 : Heap F)
-      (cs cs1 : List (Call F)) (b s : Bytes.Address) (i : F),
+      (cs cs1 : List (Call F)) (b s : Address64) (i : F),
     ObsFn W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
     ObsFn W "Ingress::get_ci" [sap] h1 ptr h2 cs1 → Good c cs1 →
-    Bytes.RepAddressRef addrTy h1 s sap →
+    RepAddress64Ref addrTy h1 s sap →
     loadValue h2 ptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
       ∃ tbl : Ix.Kernel.ProjTable .anon,
@@ -272,14 +277,14 @@ structure LoadFacts (c : Ctx) : Prop where
   basis key it is the pinned `PUnit` (no parameter, `isUnitLikeTy`). Owed by the declaration
   layer: the native install's capabilities (`nativeCapsAt`: `unitlike`, `unitParams`) and the
   pinned basis. -/
-  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
       (cvC : Ix.Kernel.ConstantVal .anon) (nPc : Nat),
-    ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c cs → Bytes.RepAddressRef addrTy h a ap →
+    ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c cs → RepAddress64Ref addrTy h a ap →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     c.env.find? (c.κ (ixAddr a)) = some (.indInfo cvT caps) →
     FewInductives c (ixAddr b) →
     c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some (.ctorInfo cvC nPc 0) →
@@ -295,25 +300,25 @@ structure LoadFacts (c : Ctx) : Prop where
   declaration layer (`nativeCapsAt`: `eta`, `etaCtor`, `etaFields`, `etaParams`) and, for the level
   parameters, by the reader (a block's members share its level parameters). With `EnvFacts.recEta`
   this gives the η rescue's `rl.eta = true` at the recursor IxVM fires. -/
-  eta : ∀ (ac b sa : Bytes.Address) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
+  eta : ∀ (ac b sa : Address64) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel)
       (bp ptr nl ty np u blk idx : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F)),
     c.env.find? (c.κ (ixAddr ac)) = some (.ctorInfo cvc cnP cnF) →
     cvc.name = c.κ (cprjAddr (ixAddr b) (ZMod.val i) j) → 0 < cnF →
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h1 ptr h2 cs1 → Good c cs1 →
-    Bytes.RepAddressRef addrTy h1 b bp →
+    RepAddress64Ref addrTy h1 b bp →
     loadValue h2 ptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, idx]) →
     c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_modeled" [bq] h3 (.field 0) h4 cs3 ∧ Good c cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     piSortAt cnP (posOf cvT.levelParams cvT.type) = some l →
     ¬ (∀ φ : Ix.Kernel.LevelParam → Nat,
       Ix.Kernel.Level.eval φ (Ix.Kernel.Level.subst (List.range us.length) us l) = 0) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good c cs5 ∧
-        Bytes.RepAddressRef addrTy h5 sa sp) →
+        RepAddress64Ref addrTy h5 sa sp) →
     ixAddr sa = iprjAddr (ixAddr b) (ZMod.val i) →
     caps.eta = true ∧ caps.etaCtor = some (c.κ (ixAddr ac)) ∧ caps.etaFields = cnF ∧
       caps.etaParams = cnP ∧ cvc.levelParams = cvT.levelParams
@@ -329,21 +334,21 @@ structure LoadFacts (c : Ctx) : Prop where
   loader for the loaded parameter count being the record's (`cnP = ZMod.val m`, which needs the
   record's count below the field's size). -/
   etaIota : ∀ (pp ptr nl ty u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (pa b : Bytes.Address) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+      (pa b : Address64) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel),
     ObsFn W "Ingress::get_ci" [pp] h1 ptr h2 cs1 → Good c cs1 →
-    Bytes.RepAddressRef addrTy h1 pa pp →
+    RepAddress64Ref addrTy h1 pa pp →
     loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field m, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     c.env.find? (c.κ (ixAddr pa)) = some (.indInfo cvT caps) →
     c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some (.ctorInfo cvc cnP cnF) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧ Good c cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good c cs5 ∧
-        Bytes.RepAddressRef addrTy h5 pa sp) →
+        RepAddress64Ref addrTy h5 pa sp) →
     piSortAt (ZMod.val m) (posOf cvT.levelParams cvT.type) = some l →
     (Ix.Kernel.Level.subst (List.range us.length) us l).isNeverZero = true →
     caps.eta = true ∧
@@ -353,19 +358,19 @@ structure LoadFacts (c : Ctx) : Prop where
   whose record in `c.E` is `cst` returns an `Ixon::Constant` matching `cst`'s constructor and
   block-member kinds (`Specs.Callees.ConstShapeRep`). -/
   recordShape : ∀ (ap r : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (cst : Ixon.Constant),
+      (a : Address64) (cst : Ixon.Constant),
     ObsFn W "Ingress::load_verified_constant" [ap] h r h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a ap →
+    RepAddress64Ref addrTy h a ap →
     Ix.Cert.recordAt c.E (ixAddr a) = some cst →
     Specs.Callees.ConstShapeRep h' cst r
   /-- (Ingress, Claim, Assembly) **A loaded inductive's parent block**: the block `blk` named by an inductive
   `get_ci` returns is stored in `c.E` as a mutual block whose member `i` is an inductive. -/
   inductBlock : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a b : Bytes.Address) (nl ty np ni nc u blk : SourceValue F) (i : F),
+      (a b : Address64) (nl ty np ni nc u blk : SourceValue F) (i : F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt c.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind)
@@ -376,9 +381,9 @@ structure LoadFacts (c : Ctx) : Prop where
   `KernelInfer::proj_guard`'s computed positional guard level `g` instantiated at `us` to the
   table entry's `fieldSort` instantiated at `us`. -/
   projTablesGuard : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp → ip = .field i →
+    RepAddress64Ref addrTy h b bp → ip = .field i →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat)
       (tbl : Ix.Kernel.ProjTable .anon),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
@@ -390,7 +395,7 @@ structure LoadFacts (c : Ctx) : Prop where
           (g : KLevel) (us : List KLevel),
           ZMod.val f < nF → us.length = tbl.levelParams.length →
           ObsFn W "KernelInfer::proj_guard" [rc, bp', .field i, .field f] hg rg hg' csg →
-          Good c csg → RCRep c.t c.lim hg rc → Bytes.RepAddressRef addrTy hg b bp' →
+          Good c csg → RCRep c.t c.lim hg rc → RepAddress64Ref addrTy hg b bp' →
           IxVM.Refinement.KernelLevels.RepKLevel hg' g rg →
           (∀ φ, Ix.Kernel.Level.eval φ
             (Ix.Kernel.Level.subst (List.range us.length) us g) = 0) →
@@ -403,7 +408,7 @@ structure LoadFacts (c : Ctx) : Prop where
   byte window, which the loader layer builds by decoding those bytes: the claim's canonical store
   (`Ix.Cert.Stream.StoredCanonical`) and `serConstant`'s injectivity on wire-valid constants. -/
   canonical : ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
+    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
     c.E.consts.get? x = some lc → lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
       ∀ cm, lc.get? = some cm → cm.info = info
 

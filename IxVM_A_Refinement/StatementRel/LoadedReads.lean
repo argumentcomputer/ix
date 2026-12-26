@@ -62,20 +62,20 @@ theorem keyOf_eq (t : Ix.Kernel.RoleTable) (a : _root_.Address) :
 /-- A block member's constant address is the address the circuit computes for its
 projection record. -/
 theorem memberAddr_eq_projAddr (B : _root_.Address) (i : Nat) (m : Ixon.MutConst) :
-    IxVM.V05.memberAddr B i m = Core.projAddr (Core.Specs.Callees.memberProjInfo B i m) := by
+    memberAddr B i m = Core.projAddr (Core.Specs.Callees.memberProjInfo B i m) := by
   cases m <;> rfl
 
 theorem memberAddr_defn (B : _root_.Address) (i : Nat) (d : Ixon.Definition) :
-    IxVM.V05.memberAddr B i (.defn d) = Core.dprjAddr B i := rfl
+    memberAddr B i (.defn d) = Core.dprjAddr B i := rfl
 
 theorem memberAddr_indc (B : _root_.Address) (i : Nat) (ind : Ixon.Inductive) :
-    IxVM.V05.memberAddr B i (.indc ind) = Core.iprjAddr B i := rfl
+    memberAddr B i (.indc ind) = Core.iprjAddr B i := rfl
 
 theorem memberAddr_recr (B : _root_.Address) (i : Nat) (rc : Ixon.Recursor) :
-    IxVM.V05.memberAddr B i (.recr rc) = Core.rprjAddr B i := rfl
+    memberAddr B i (.recr rc) = Core.rprjAddr B i := rfl
 
 theorem ctorAddr_eq_cprjAddr (B : _root_.Address) (i j : Nat) :
-    IxVM.V05.ctorAddr B i j = Core.cprjAddr B i j := rfl
+    ctorAddr B i j = Core.cprjAddr B i j := rfl
 
 private theorem toUInt64_toNat {n : Nat} (hn : n < UInt64.size) : n.toUInt64.toNat = n := by
   change (UInt64.ofNat n).toNat = n
@@ -86,7 +86,7 @@ private theorem toUInt64_toNat {n : Nat} (hn : n < UInt64.size) : n.toUInt64.toN
 constant address. -/
 theorem blockRecurAddrs_get {B : _root_.Address} {ms : Array Ixon.MutConst} {i : Nat}
     {x : _root_.Address} (h : (Ingress.blockRecurAddrs B ms.toList)[i]? = some x) :
-    ∃ m, ms[i]? = some m ∧ x = IxVM.V05.memberAddr B i m := by
+    ∃ m, ms[i]? = some m ∧ x = memberAddr B i m := by
   rw [Ingress.blockRecurAddrs_eq_mapIdx, List.getElem?_mapIdx] at h
   cases hm : ms.toList[i]? with
   | none =>
@@ -105,7 +105,7 @@ theorem blockSelf_ok (t : Ix.Kernel.RoleTable) (B : _root_.Address) (ms : Array 
       ∃ m k, blockSelf t B ms i = some m ∧ m = .ok k := by
   intro i x hx
   obtain ⟨m₀, hm₀, -⟩ := blockRecurAddrs_get hx
-  refine ⟨.ok (keyOf t (IxVM.V05.memberAddr B i m₀)), keyOf t (IxVM.V05.memberAddr B i m₀), ?_, rfl⟩
+  refine ⟨.ok (keyOf t (memberAddr B i m₀)), keyOf t (memberAddr B i m₀), ?_, rfl⟩
   unfold blockSelf
   rw [hm₀]
   rfl
@@ -119,7 +119,7 @@ theorem blockSelf_key (t : Ix.Kernel.RoleTable) (B : _root_.Address) (ms : Array
   obtain ⟨m₀, hm₀, rfl⟩ := blockRecurAddrs_get hx
   unfold blockSelf at hs
   rw [hm₀] at hs
-  have h2 : (Except.ok (keyOf t (IxVM.V05.memberAddr B i m₀)) :
+  have h2 : (Except.ok (keyOf t (memberAddr B i m₀)) :
       Ix.Kernel.Reader.ReadM (Ix.Kernel.Key .anon)) = m := Option.some.inj hs
   rw [hm] at h2
   exact (Except.ok.inj h2).symm
@@ -143,8 +143,8 @@ been split off where such a store exists. The claim phase's store is one
 structure RunStore (calls : List (Call F)) (E : Ixon.Env) : Prop where
   loaded : LoadedBy calls E
   decoded : ∀ a lc, E.consts.get? a = some lc →
-    ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c
-  blobs : ∀ bytes, Hashed calls bytes → E.blobs.get? (IxVM.V05.blake3 bytes) = some bytes
+    ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c
+  blobs : ∀ bytes, Hashed calls bytes → E.blobs.get? (Address.blake3Pure bytes) = some bytes
 
 /-- The claim phase's store is a run store. -/
 theorem RunStore.of_walkedClaim {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
@@ -162,7 +162,7 @@ variable {calls : List (Call F)} {E : Ixon.Env}
 /-- **Two byte strings the run hashed under one address are equal.** -/
 theorem RunStore.hashed_inj (hS : RunStore calls E) {b₁ b₂ : ByteArray}
     (h₁ : Hashed calls b₁) (h₂ : Hashed calls b₂)
-    (he : IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂) : b₁ = b₂ := by
+    (he : Address.blake3Pure b₁ = Address.blake3Pure b₂) : b₁ = b₂ := by
   have e₁ := hS.blobs b₁ h₁
   have e₂ := hS.blobs b₂ h₂
   rw [he] at e₁
@@ -184,7 +184,7 @@ theorem RunStore.recordOf_eq_recordAt (hS : RunStore calls E) (a : _root_.Addres
   | none => rfl
   | some lc =>
     obtain ⟨c, hc, hce⟩ := hS.decoded a lc hget
-    show (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
+    show (Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
     rw [hce, hc]
     rfl
 
@@ -197,7 +197,7 @@ theorem RunStore.recordOf_of_recordAt (hS : RunStore calls E) {a : _root_.Addres
 store holds decode to the stored record. -/
 theorem RunStore.record_eq (hS : RunStore calls E) {a : _root_.Address} {c c' : Ixon.Constant}
     {bytes : ByteArray} (hrec : Ix.Cert.recordAt E a = some c) (hh : Hashed calls bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c') :
+    (ha : Address.blake3Pure bytes = a) (hde : Ixon.deConstantExact bytes = .ok c') :
     c' = c := by
   unfold Ix.Cert.recordAt at hrec
   cases hget : E.consts.get? a with
@@ -264,7 +264,7 @@ theorem proj_record_eq {c : Ixon.Constant} (htv : Ingress.ConstantTablesValid c)
 
 /-- The bytes of a loaded projection record are its canonical serialization. -/
 theorem proj_bytes_eq {bytes : ByteArray} {c : Ixon.Constant}
-    (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c) (htv : Ingress.ConstantTablesValid c)
+    (hde : Ixon.deConstantExact bytes = .ok c) (htv : Ingress.ConstantTablesValid c)
     (hproj : Assembly.IsProjInfo c.info) :
     bytes = Ixon.serConstant ⟨c.info, #[], #[], #[], #[]⟩ := by
   have hc := proj_record_eq htv hproj
@@ -278,10 +278,10 @@ theorem proj_bytes_eq {bytes : ByteArray} {c : Ixon.Constant}
 /-- **A loaded inductive projection record is the member's projection record, at the
 member's constant address.** -/
 theorem iprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.InductiveProj}
-    (ind : Ixon.Inductive) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c)
+    (ind : Ixon.Inductive) (hde : Ixon.deConstantExact bytes = .ok c)
     (htv : Ingress.ConstantTablesValid c) (hinfo : c.info = .iPrj p) :
     c = memberProjection p.block p.idx.toNat (.indc ind) ∧
-      IxVM.V05.blake3 bytes = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) := by
+      Address.blake3Pure bytes = memberAddr p.block p.idx.toNat (.indc ind) := by
   have hproj : Assembly.IsProjInfo c.info := by rw [hinfo]; trivial
   have hc := proj_record_eq htv hproj
   have hb := proj_bytes_eq hde htv hproj
@@ -291,16 +291,16 @@ theorem iprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.Inducti
     exact congrArg
       (fun x => (⟨.iPrj ⟨x, p.block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)) hu
   refine ⟨hc.trans hmp.symm, ?_⟩
-  unfold IxVM.V05.memberAddr
+  unfold memberAddr
   rw [hmp, ← hb]
 
 /-- A loaded definition projection record is the member's projection record, at the member's
 constant address. -/
 theorem dprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.DefinitionProj}
-    (d : Ixon.Definition) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c)
+    (d : Ixon.Definition) (hde : Ixon.deConstantExact bytes = .ok c)
     (htv : Ingress.ConstantTablesValid c) (hinfo : c.info = .dPrj p) :
     c = memberProjection p.block p.idx.toNat (.defn d) ∧
-      IxVM.V05.blake3 bytes = IxVM.V05.memberAddr p.block p.idx.toNat (.defn d) := by
+      Address.blake3Pure bytes = memberAddr p.block p.idx.toNat (.defn d) := by
   have hproj : Assembly.IsProjInfo c.info := by rw [hinfo]; trivial
   have hc := proj_record_eq htv hproj
   have hb := proj_bytes_eq hde htv hproj
@@ -310,16 +310,16 @@ theorem dprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.Definit
     exact congrArg
       (fun x => (⟨.dPrj ⟨x, p.block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)) hu
   refine ⟨hc.trans hmp.symm, ?_⟩
-  unfold IxVM.V05.memberAddr
+  unfold memberAddr
   rw [hmp, ← hb]
 
 /-- A loaded recursor projection record is the member's projection record, at the member's
 constant address. -/
 theorem rprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.RecursorProj}
-    (rc : Ixon.Recursor) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c)
+    (rc : Ixon.Recursor) (hde : Ixon.deConstantExact bytes = .ok c)
     (htv : Ingress.ConstantTablesValid c) (hinfo : c.info = .rPrj p) :
     c = memberProjection p.block p.idx.toNat (.recr rc) ∧
-      IxVM.V05.blake3 bytes = IxVM.V05.memberAddr p.block p.idx.toNat (.recr rc) := by
+      Address.blake3Pure bytes = memberAddr p.block p.idx.toNat (.recr rc) := by
   have hproj : Assembly.IsProjInfo c.info := by rw [hinfo]; trivial
   have hc := proj_record_eq htv hproj
   have hb := proj_bytes_eq hde htv hproj
@@ -329,16 +329,16 @@ theorem rprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.Recurso
     exact congrArg
       (fun x => (⟨.rPrj ⟨x, p.block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)) hu
   refine ⟨hc.trans hmp.symm, ?_⟩
-  unfold IxVM.V05.memberAddr
+  unfold memberAddr
   rw [hmp, ← hb]
 
 /-- A loaded constructor projection record is the constructor's projection record, at the
 constructor's constant address. -/
 theorem cprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.ConstructorProj}
-    (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c) (htv : Ingress.ConstantTablesValid c)
+    (hde : Ixon.deConstantExact bytes = .ok c) (htv : Ingress.ConstantTablesValid c)
     (hinfo : c.info = .cPrj p) :
     c = constructorProjection p.block p.idx.toNat p.cidx.toNat ∧
-      IxVM.V05.blake3 bytes = IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat := by
+      Address.blake3Pure bytes = ctorAddr p.block p.idx.toNat p.cidx.toNat := by
   have hproj : Assembly.IsProjInfo c.info := by rw [hinfo]; trivial
   have hc := proj_record_eq htv hproj
   have hb := proj_bytes_eq hde htv hproj
@@ -352,7 +352,7 @@ theorem cprj_canonical {bytes : ByteArray} {c : Ixon.Constant} {p : Ixon.Constru
         Ixon.Constant)) hu).trans
       (congrArg (fun y => (⟨.cPrj ⟨p.idx, y, p.block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)) hv)
   refine ⟨hc.trans hmp.symm, ?_⟩
-  unfold IxVM.V05.ctorAddr
+  unfold ctorAddr
   rw [hmp, ← hb]
 
 /-! ## The circuit converted it, so the reader reads it -/
@@ -490,17 +490,17 @@ theorem readsIn_of_dprj {B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ix
     {i : Nat} {d : Ixon.Definition} {ci₀ : Ix.Kernel.ConstantInfo .anon}
     (hi : i < UInt64.size) (hs : store B = some cb) (hinfo : cb.info = .muts ms)
     (hm : ms[i]? = some (.defn d)) (hl : InLogic cb)
-    (hp : store (IxVM.V05.memberAddr B i (.defn d)) = some (memberProjection B i (.defn d)))
+    (hp : store (memberAddr B i (.defn d)) = some (memberProjection B i (.defn d)))
     (hr : DefnReads (exprReader t blob cb id (blockSelf t B ms))
-      (keyOf t (IxVM.V05.memberAddr B i (.defn d))) d ci₀) :
-    ReadsIn t store blob (IxVM.V05.memberAddr B i (.defn d)) ci₀ := by
+      (keyOf t (memberAddr B i (.defn d))) d ci₀) :
+    ReadsIn t store blob (memberAddr B i (.defn d)) ci₀ := by
   unfold ReadsIn
   refine ⟨memberProjection B i (.defn d), hp, ?_⟩
   show ∃ cb' ms' d',
-    MemberAt store (IxVM.V05.memberAddr B i (.defn d)) (memberProjection B i (.defn d)) B cb' ms'
+    MemberAt store (memberAddr B i (.defn d)) (memberProjection B i (.defn d)) B cb' ms'
       i.toUInt64.toNat (.defn d') ∧
     DefnReads (exprReader t blob cb' id (blockSelf t B ms'))
-      (keyOf t (IxVM.V05.memberAddr B i (.defn d))) d' ci₀
+      (keyOf t (memberAddr B i (.defn d))) d' ci₀
   rw [toUInt64_toNat hi]
   exact ⟨cb, ms, d,
     And.intro hs (And.intro hinfo (And.intro hm (And.intro rfl (And.intro rfl hl)))), hr⟩
@@ -512,7 +512,7 @@ theorem dprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i : Nat}
     {blobs : List (_root_.Address × ByteArray)} {h : Heap F} {v : SourceValue F}
     (hi : i < UInt64.size) (hblock : store B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[i]? = some (.defn d)) (hlogic : InLogic cb)
-    (hproj : store (IxVM.V05.memberAddr B i (.defn d)) = some (memberProjection B i (.defn d)))
+    (hproj : store (memberAddr B i (.defn d)) = some (memberProjection B i (.defn d)))
     (hblob : ∀ x bs, (x, bs) ∈ blobs → blob x = some bs)
     (raw : Ingress.RawDefnValRep cb.refs.toList (Ingress.defnMemberRecurAddrs d B ms.toList)
       cb.univs.toList cb.sharing.toList blobs h d v) :
@@ -520,16 +520,16 @@ theorem dprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i : Nat}
     ∃ ty₀ val₀ : Ix.Kernel.Expr .anon,
       (exprReader t blob cb id (blockSelf t B ms)).read d.typ = .ok ty₀ ∧
       (exprReader t blob cb id (blockSelf t B ms)).read d.value = .ok val₀ ∧
-      (∀ hn, ReadsIn t store blob (IxVM.V05.memberAddr B i (.defn d))
+      (∀ hn, ReadsIn t store blob (memberAddr B i (.defn d))
         (defnConst d.kind
-          ⟨keyOf t (IxVM.V05.memberAddr B i (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)) ∧
+          ⟨keyOf t (memberAddr B i (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)) ∧
       (ty₀.looseBVarsBounded 0 = true →
         ty₀.allLevelParamsDefined (List.range d.lvls.toNat) = true →
         val₀.looseBVarsBounded 0 = true →
         val₀.allLevelParamsDefined (List.range d.lvls.toNat) = true →
         ∀ hn, ∃ ci,
           StoredAs ci (defnConst d.kind
-            ⟨keyOf t (IxVM.V05.memberAddr B i (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
+            ⟨keyOf t (memberAddr B i (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
           Core.CIRep (Core.keyOf t) h v ci) := by
   have hsafe : Ix.Kernel.Reader.safetyDecline d = none := by
     have hl := hlogic
@@ -544,7 +544,7 @@ theorem dprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i : Nat}
   rw [hrec] at raw
   obtain ⟨ty₀, val₀, hty, hval, hreads, hrep⟩ :=
     defnPayload_reading (blob := blob) (self := blockSelf t B ms)
-      (name := keyOf t (IxVM.V05.memberAddr B i (.defn d))) ht hblob raw
+      (name := keyOf t (memberAddr B i (.defn d))) ht hblob raw
   exact ⟨raw, ty₀, val₀, hty, hval,
     fun hn => readsIn_of_dprj hi hblock hmuts hmem hlogic hproj (hreads hn), hrep⟩
 
@@ -602,19 +602,19 @@ theorem ind_reading (ht : t.check = .ok ()) {B : _root_.Address} {i : Nat}
     {blobs : List (_root_.Address × ByteArray)} {h : Heap F} {v : SourceValue F}
     (hi : i < UInt64.size) (hblock : store B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[i]? = some (.indc ind)) (hlogic : InLogic cb)
-    (hproj : store (IxVM.V05.memberAddr B i (.indc ind)) = some (memberProjection B i (.indc ind)))
+    (hproj : store (memberAddr B i (.indc ind)) = some (memberProjection B i (.indc ind)))
     (hblob : ∀ x bs, (x, bs) ∈ blobs → blob x = some bs)
     (raw : Ingress.RawInductValRep cb.refs.toList (Ingress.blockRecurAddrs B ms.toList) cb.univs.toList
       cb.sharing.toList blobs h ind B i v) :
     ∃ ty₀ : Ix.Kernel.Expr .anon,
       (exprReader t blob cb id (blockSelf t B ms)).read ind.typ = .ok ty₀ ∧
-      (∀ caps, ReadsIn t store blob (IxVM.V05.memberAddr B i (.indc ind))
-        (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B i (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps)) ∧
+      (∀ caps, ReadsIn t store blob (memberAddr B i (.indc ind))
+        (.indInfo ⟨keyOf t (memberAddr B i (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps)) ∧
       (ty₀.looseBVarsBounded 0 = true →
         ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true →
         ∀ caps, ∃ ci,
           StoredAs ci (.indInfo
-            ⟨keyOf t (IxVM.V05.memberAddr B i (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps) ∧
+            ⟨keyOf t (memberAddr B i (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps) ∧
           Decl.CIRepExact (Core.keyOf t) h v ci) := by
   have raw0 := raw
   obtain ⟨-, -, -, -, -, tyPtr, blkPtr, b, -, -, -, rty⟩ := raw0
@@ -628,7 +628,7 @@ theorem ind_reading (ht : t.check = .ok ()) {B : _root_.Address} {i : Nat}
       .ok ty₀ := by
     rw [Assembly.recParam_range]
     exact hty
-  exact raw.toCIRepExact (name := Core.keyOf t (IxVM.V05.memberAddr B i (.indc ind)))
+  exact raw.toCIRepExact (name := Core.keyOf t (memberAddr B i (.indc ind)))
     (congrArg (Core.keyOf t) (memberAddr_indc B i ind)) (by simp) (by simp)
     (readCtx_keyAt_inv ht blob) (blockSelf_key t B ms) hblob caps hty' hty_lbb hty_def
 
@@ -643,19 +643,19 @@ theorem ctor_reading (ht : t.check = .ok ()) {B : _root_.Address} {i j : Nat}
     (hblock : store B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[i]? = some (.indc ind)) (hct : ind.ctors[j]? = some ct)
     (hcidx : ct.cidx.toNat = j) (hlogic : InLogic cb)
-    (hproj : store (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
+    (hproj : store (ctorAddr B i j) = some (constructorProjection B i j))
     (hblob : ∀ x bs, (x, bs) ∈ blobs → blob x = some bs)
     (raw : Ingress.RawCtorValRep cb.refs.toList (Ingress.blockRecurAddrs B ms.toList) cb.univs.toList
       cb.sharing.toList blobs h ct B i v) :
     ∃ ty₀ : Ix.Kernel.Expr .anon,
       (exprReader t blob cb id (blockSelf t B ms)).read ct.typ = .ok ty₀ ∧
-      ReadsIn t store blob (IxVM.V05.ctorAddr B i j)
-        (.ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B i j), List.range ct.lvls.toNat, ty₀⟩ ct.params.toNat
+      ReadsIn t store blob (ctorAddr B i j)
+        (.ctorInfo ⟨keyOf t (ctorAddr B i j), List.range ct.lvls.toNat, ty₀⟩ ct.params.toNat
           ct.fields.toNat) ∧
       (ty₀.looseBVarsBounded 0 = true →
         ty₀.allLevelParamsDefined (List.range ct.lvls.toNat) = true →
         ∃ ci,
-          StoredAs ci (.ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B i j), List.range ct.lvls.toNat, ty₀⟩
+          StoredAs ci (.ctorInfo ⟨keyOf t (ctorAddr B i j), List.range ct.lvls.toNat, ty₀⟩
             ct.params.toNat ct.fields.toNat) ∧
           Decl.CIRepExact (Core.keyOf t) h v ci) := by
   have raw0 := raw
@@ -670,11 +670,11 @@ theorem ctor_reading (ht : t.check = .ok ()) {B : _root_.Address} {i j : Nat}
       .ok ty₀ := by
     rw [Assembly.recParam_range]
     exact hty
-  have hname : Core.keyOf t (IxVM.V05.ctorAddr B i j) =
+  have hname : Core.keyOf t (ctorAddr B i j) =
       Core.keyOf t (Core.cprjAddr B i ct.cidx.toNat) := by
     rw [hcidx]
     exact congrArg (Core.keyOf t) (ctorAddr_eq_cprjAddr B i j)
-  exact raw.toCIRepExact (name := Core.keyOf t (IxVM.V05.ctorAddr B i j)) hname (by simp) (by simp)
+  exact raw.toCIRepExact (name := Core.keyOf t (ctorAddr B i j)) hname (by simp) (by simp)
     (readCtx_keyAt_inv ht blob) (blockSelf_key t B ms) hblob hty' hty_lbb hty_def
 
 /-! ### Recursors -/
@@ -700,7 +700,7 @@ theorem rules_reading (ht : t.check = .ok ()) {src : Ixon.Constant}
     obtain ⟨rules, h1, h2⟩ := ih
     obtain ⟨-, rhsPtr, -, rrhs⟩ := hr
     obtain ⟨rhs, hrhs⟩ := exprReader_read_ok ht (param := param) (self := self) rrhs hself hblob
-    refine ⟨Ix.Kernel.RecRule.mk (keyOf t (IxVM.V05.ctorAddr Bm im j)) ru.fields.toNat 0 .inert rhs
+    refine ⟨Ix.Kernel.RecRule.mk (keyOf t (ctorAddr Bm im j)) ru.fields.toNat 0 .inert rhs
       false false false :: rules, ?_, ?_⟩
     · show List.Forall₂ (RuleReads t (exprReader t blob src param self) Bm im)
         ((ru, j) :: rus.zipIdx (j + 1)) _
@@ -880,7 +880,7 @@ theorem rprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i₀ : Nat}
     {blobs : List (_root_.Address × ByteArray)} {h : Heap F} {v : SourceValue F}
     (hi : i₀ < UInt64.size) (hblock : store B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[i₀]? = some (.recr rc)) (hlogic : InLogic cb)
-    (hproj : store (IxVM.V05.memberAddr B i₀ (.recr rc)) = some (memberProjection B i₀ (.recr rc)))
+    (hproj : store (memberAddr B i₀ (.recr rc)) = some (memberProjection B i₀ (.recr rc)))
     (hblob : ∀ x bs, (x, bs) ∈ blobs → blob x = some bs)
     (raw : Ingress.RawRecrValRep cb.refs.toList (Ingress.blockRecurAddrs B ms.toList) cb.univs.toList
       cb.sharing.toList blobs h rc B i₀ v) :
@@ -892,8 +892,8 @@ theorem rprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i₀ : Nat}
         majorKey rc tyP = some kM → IndKeyAt t store kM Bm im indM →
         rc.rules.size = indM.ctors.size →
         ∃ (ty₀ : Ix.Kernel.Expr .anon) (rules₀ : List (Ix.Kernel.RecRule .anon)),
-          ReadsIn t store blob (IxVM.V05.memberAddr B i₀ (.recr rc))
-            (.recInfo ⟨keyOf t (IxVM.V05.memberAddr B i₀ (.recr rc)), recPs rc ind, ty₀⟩
+          ReadsIn t store blob (memberAddr B i₀ (.recr rc))
+            (.recInfo ⟨keyOf t (memberAddr B i₀ (.recr rc)), recPs rc ind, ty₀⟩
               (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
               (rc.params.toNat + rc.motives.toNat + rc.minors.toNat) rules₀) ∧
           (exprReader t blob cb (Ix.Kernel.Reader.recParam (recPs rc ind))
@@ -903,7 +903,7 @@ theorem rprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i₀ : Nat}
               (blockSelf t B ms)).read ru.rhs = .ok rl₀.rhs) rc.rules.toList rules₀ := by
   obtain ⟨tyP, htyP, hrest⟩ :=
     recrPayload_reading (store := store) (blob := blob) (self := blockSelf t B ms) ht
-      (keyOf t (IxVM.V05.memberAddr B i₀ (.recr rc))) (blockSelf_ok t B ms) hblob raw
+      (keyOf t (memberAddr B i₀ (.recr rc))) (blockSelf_ok t B ms) hblob raw
   refine ⟨tyP, htyP, ?_⟩
   intro kF kM Bf Bm i im ind indM hF hIF hM hIM hcount
   obtain ⟨ty₀, rules₀, hrr, hty₀, hr2⟩ := hrest kF kM Bf Bm i im ind indM hF hIF hM hIM hcount
@@ -911,9 +911,9 @@ theorem rprj_reading (ht : t.check = .ok ()) {B : _root_.Address} {i₀ : Nat}
   unfold ReadsIn
   refine ⟨memberProjection B i₀ (.recr rc), hproj, ?_⟩
   show ∃ cb' ms' rc',
-    MemberAt store (IxVM.V05.memberAddr B i₀ (.recr rc)) (memberProjection B i₀ (.recr rc)) B cb' ms'
+    MemberAt store (memberAddr B i₀ (.recr rc)) (memberProjection B i₀ (.recr rc)) B cb' ms'
       i₀.toUInt64.toNat (.recr rc') ∧
-    RecReads t store blob cb' (blockSelf t B ms') (keyOf t (IxVM.V05.memberAddr B i₀ (.recr rc))) rc' _
+    RecReads t store blob cb' (blockSelf t B ms') (keyOf t (memberAddr B i₀ (.recr rc))) rc' _
   rw [toUInt64_toNat hi]
   exact ⟨cb, ms, rc,
     And.intro hblock (And.intro hmuts (And.intro hmem (And.intro rfl (And.intro rfl hlogic)))),
@@ -1011,9 +1011,9 @@ variable {t : Ix.Kernel.RoleTable} {calls : List (Call F)} {E : Ixon.Env}
 theorem loadedRecords_record (hS : RunStore calls E) {cs_ld : List (Call F)} {E_ld : Ixon.Env}
     {h : Heap F} {ptr : SourceValue F} {bytes : ByteArray} {a : _root_.Address}
     {c : Ixon.Constant} (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) :
-    IxVM.V05.Ixon.deConstantExact bytes = .ok c ∧ Ingress.ConstantTablesValid c ∧
+    Ixon.deConstantExact bytes = .ok c ∧ Ingress.ConstantTablesValid c ∧
       Ingress.RawCIPtrRep E_ld h ptr a c := by
   obtain ⟨c', hex, -, htv, hptr⟩ := hl
   have hc : c' = c := hS.record_eq hrec (Core.hashed_mono hsub hh) ha hex
@@ -1029,7 +1029,7 @@ theorem loadedRecords_defn_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} {h : Heap F} {ptr : SourceValue F}
     {bytes : ByteArray} {a : _root_.Address} {c : Ixon.Constant} {d : Ixon.Definition}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) (hinfo : c.info = .defn d) (hlogic : InLogic c) :
     ∃ ty₀ val₀ : Ix.Kernel.Expr .anon,
       (exprReader t (fun x => E.blobs.get? x) c id (soloSelf t a)).read d.typ = .ok ty₀ ∧
@@ -1059,7 +1059,7 @@ theorem loadedRecords_axio_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} {h : Heap F} {ptr : SourceValue F}
     {bytes : ByteArray} {a : _root_.Address} {c : Ixon.Constant} {ax : Ixon.Axiom}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) (hinfo : c.info = .axio ax) (hlogic : InLogic c)
     (hinert : ¬ InertAt t a) :
     ∃ ty₀ : Ix.Kernel.Expr .anon,
@@ -1088,12 +1088,12 @@ theorem loadedRecords_dprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} {h : Heap F} {ptr : SourceValue F}
     {bytes : ByteArray} {a : _root_.Address} {c cb : Ixon.Constant} {p : Ixon.DefinitionProj}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) (hinfo : c.info = .dPrj p)
     (hrecB : Ix.Cert.recordAt E p.block = some cb) (hlogic : InLogic cb) :
     ∃ (ms : Array Ixon.MutConst) (d : Ixon.Definition) (ty₀ val₀ : Ix.Kernel.Expr .anon),
       cb.info = .muts ms ∧ ms[p.idx.toNat]? = some (.defn d) ∧
-      a = IxVM.V05.memberAddr p.block p.idx.toNat (.defn d) ∧
+      a = memberAddr p.block p.idx.toNat (.defn d) ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t p.block ms)).read d.typ =
         .ok ty₀ ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t p.block ms)).read d.value =
@@ -1123,7 +1123,7 @@ theorem loadedRecords_dprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
   have hi : p.idx.toNat < UInt64.size := by
     show p.idx.toNat < 18446744073709551616
     omega
-  have hproj : recordOf E (IxVM.V05.memberAddr p.block p.idx.toNat (.defn d)) =
+  have hproj : recordOf E (memberAddr p.block p.idx.toNat (.defn d)) =
       some (memberProjection p.block p.idx.toNat (.defn d)) := by
     rw [← hc_eq]
     exact hS.recordOf_of_recordAt hrec
@@ -1140,12 +1140,12 @@ theorem loadedRecords_ind_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} {h : Heap F} {ptr : SourceValue F}
     {bytes : ByteArray} {a : _root_.Address} {c cb : Ixon.Constant} {p : Ixon.InductiveProj}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) (hinfo : c.info = .iPrj p)
     (hrecB : Ix.Cert.recordAt E p.block = some cb) (hlogic : InLogic cb) :
     ∃ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ty₀ : Ix.Kernel.Expr .anon),
       cb.info = .muts ms ∧ ms[p.idx.toNat]? = some (.indc ind) ∧
-      a = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) ∧
+      a = memberAddr p.block p.idx.toNat (.indc ind) ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t p.block ms)).read ind.typ =
         .ok ty₀ ∧
       (∀ caps, Reads t E a (.indInfo ⟨keyOf t a, List.range ind.lvls.toNat, ty₀⟩ caps)) ∧
@@ -1171,7 +1171,7 @@ theorem loadedRecords_ind_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
   have hi : p.idx.toNat < UInt64.size := by
     show p.idx.toNat < 18446744073709551616
     omega
-  have hproj : recordOf E (IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind)) =
+  have hproj : recordOf E (memberAddr p.block p.idx.toNat (.indc ind)) =
       some (memberProjection p.block p.idx.toNat (.indc ind)) := by
     rw [← hc_eq]
     exact hS.recordOf_of_recordAt hrec
@@ -1189,7 +1189,7 @@ theorem loadedRecords_ctor_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} {h : Heap F} {ptr : SourceValue F}
     {bytes : ByteArray} {a : _root_.Address} {c cb : Ixon.Constant} {p : Ixon.ConstructorProj}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) (hh : Hashed cs_ld bytes)
-    (ha : IxVM.V05.blake3 bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
+    (ha : Address.blake3Pure bytes = a) (hl : Ingress.LoadedRecords E_ld h ptr bytes)
     (hrec : Ix.Cert.recordAt E a = some c) (hinfo : c.info = .cPrj p)
     (hrecB : Ix.Cert.recordAt E p.block = some cb) (hlogic : InLogic cb)
     (hcidx : ∀ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ct : Ixon.Constructor),
@@ -1199,7 +1199,7 @@ theorem loadedRecords_ctor_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
       (ty₀ : Ix.Kernel.Expr .anon),
       cb.info = .muts ms ∧ ms[p.idx.toNat]? = some (.indc ind) ∧
       ind.ctors[p.cidx.toNat]? = some ct ∧
-      a = IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
+      a = ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t p.block ms)).read ct.typ =
         .ok ty₀ ∧
       Reads t E a (.ctorInfo ⟨keyOf t a, List.range ct.lvls.toNat, ty₀⟩ ct.params.toNat
@@ -1234,7 +1234,7 @@ theorem loadedRecords_ctor_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
   have hj : p.cidx.toNat < UInt64.size := by
     show p.cidx.toNat < 18446744073709551616
     omega
-  have hproj : recordOf E (IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat) =
+  have hproj : recordOf E (ctorAddr p.block p.idx.toNat p.cidx.toNat) =
       some (constructorProjection p.block p.idx.toNat p.cidx.toNat) := by
     rw [← hc_eq]
     exact hS.recordOf_of_recordAt hrec

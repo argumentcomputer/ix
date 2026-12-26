@@ -316,14 +316,14 @@ theorem modeledCtor_trees {calls : List (Call F)} {c : Core.Ctx} (hg : Core.Good
       ⟨uarg, mcb, mca, mcr, mccs, hu, ctorsRun, hextC, hsubC⟩
   · have hgN : Core.Good c mcs := hg_chk.sub hsubN
     exact absurd (show NativeAt c.E B from ⟨blkPtr, mb, ma, mcs, b, modeRun, hgN.1, hgN.2,
-      Bytes.repAddressRef_heapMono₂ Core.addrTy hextN hb_rep, hbB'⟩) hmod
+      repAddress64Ref_heapMono₂ Core.addrTy hextN hb_rep, hbB'⟩) hmod
   obtain ⟨s, rfl⟩ : ∃ s : F, uarg = .field s := by
     rcases hu with rfl | rfl
     · exact ⟨0, rfl⟩
     · exact ⟨_, rfl⟩
   have hsubC' : ∀ cl ∈ mccs, cl ∈ calls := fun cl hcl => hsub_chk cl (hsubC cl hcl)
   obtain ⟨st⟩ := modeled_ctor_runs (b := b) (start := mcb) hc56 ind.ctors.size 0 (by omega)
-    (Heap.Extends.refl _) hsubC' (Bytes.repAddressRef_heapMono₂ Core.addrTy hextC hb_rep)
+    (Heap.Extends.refl _) hsubC' (repAddress64Ref_heapMono₂ Core.addrTy hextC hb_rep)
     ctorsRun j (Nat.zero_le _) hj
   -- the slot's record
   have hval_j : ZMod.val ((j : Nat) : F) = j :=

@@ -126,7 +126,7 @@ private theorem role_bound_addr_roles_step (c : ScopedCtx) {args h r h' calls}
     · injection hsome with hvr
       subst hvr
       obtain ⟨a, ha, haddr⟩ := hbound
-      exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, haddr⟩
+      exact ⟨a, repAddress64Ref_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, haddr⟩
     · cases hnone
   | none =>
     rcases hres₂ with hsome | ⟨_, ha_zero⟩
@@ -243,7 +243,7 @@ private theorem role_is_roles_step (c : ScopedCtx) (hwf : c.t.wf = true) {args h
     have good2 : CoreGood c cs65 := good.sub (by rw [hc97]; intro x hx; simp [hx])
     have hof :=
       ih.get .role_of (by rw [hc97]; roles_lt_calls) ev67
-        rc ap a rfl good2 (hrc.mono ext1) (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha)
+        rc ap a rfl good2 (hrc.mono ext1) (repAddress64Ref_heapMono₂ addrTy ext1 ha)
     rcases hof with hv0 | ⟨ro₂, _, haddr₂, hinForce₂⟩
     · exact absurd hv0 hne91
     · have hkey₁ := keyOf_of_addressOf hwf haddr
@@ -287,7 +287,7 @@ private theorem role_addr_roles_step (c : ScopedCtx) {args h r h' calls}
         rw [hlim] at hm
         injection hm with hnm
         omega⟩
-      exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy ext_tail ha_m98, haddr, hinForce⟩
+      exact ⟨a, repAddress64Ref_heapMono₂ addrTy ext_tail ha_m98, haddr, hinForce⟩
     · exact (RolesAux.ok_construct_ctor_ne (by decide) ld12).elim
   | .Assumed x_tbl w181 cs195 ld12 ev197 hc214 =>
     rw [hload] at ld12
@@ -319,7 +319,7 @@ private theorem role_used_implicitly_roles_step (c : ScopedCtx) {args h r h' cal
   have good1 : CoreGood c cs12 := good.sub (by rw [hc64]; intro x hx; simp [hx])
   obtain ⟨a, ha_m2, haddr, hinForce⟩ :=
     ih.get .role_addr (by rw [hc64]; roles_lt_calls) ev14 rc ro rfl good1 hrc
-  exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy ev44.heap_extends ha_m2, haddr, hinForce⟩
+  exact ⟨a, repAddress64Ref_heapMono₂ addrTy ev44.heap_extends ha_m2, haddr, hinForce⟩
 
 private theorem roles_only_step (c : ScopedCtx) (hwf : c.t.wf = true) :
     ∀ (f : Specs.Roles.Fn) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)

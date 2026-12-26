@@ -17,8 +17,8 @@ open IxVM.Refinement.Core (Ctx ScopedCtx RawRecordFacts)
 /-- Every bounded canonical record hashed by this trace has its exact decoded source. -/
 def CanonicalHashCoverage (env : Ixon.Env) (calls : List (Call F)) : Prop :=
   ∀ (bytes : ByteArray) (value : Ixon.Constant), Hashed calls bytes →
-    bytes.size < 4294967296 → IxVM.V05.Ixon.deConstantExact bytes = .ok value →
-    ∃ source : CanonicalRecordAt env (IxVM.V05.blake3 bytes), source.value = value
+    bytes.size < 4294967296 → Ixon.deConstantExact bytes = .ok value →
+    ∃ source : CanonicalRecordAt env (Address.blake3Pure bytes), source.value = value
 
 /-- The constant loader's actual first verified read, preserving its exact input heap. -/
 theorem get_ci_verified_subcall {addr ptr : SourceValue F} {h h' : Heap F}
@@ -61,8 +61,8 @@ theorem get_ci_iprj_verified_subcall {bp ptr : SourceValue F} {i : F} {h h' : He
 /-- Actual root hash coverage supplies a canonical source for a represented verified read. -/
 theorem canonicalRecordAt_of_verified {env : Ixon.Env} {rootCalls calls : List (Call F)}
     (coverage : CanonicalHashCoverage env rootCalls)
-    {address : Bytes.Address} {addr value : SourceValue F} {h h' : Heap F}
-    (represented : Bytes.RepAddressRef Core.addrTy h address addr)
+    {address : Address64} {addr value : SourceValue F} {h h' : Heap F}
+    (represented : RepAddress64Ref Core.addrTy h address addr)
     (observed : ObsFn Core.W "Ingress::load_verified_constant" [addr] h value h' calls)
     (subset : ∀ call ∈ calls, call ∈ rootCalls) :
     Nonempty (CanonicalRecordAt env (Core.ixAddr address)) := by

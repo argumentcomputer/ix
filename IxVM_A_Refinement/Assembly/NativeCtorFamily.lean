@@ -14,7 +14,7 @@ open IxVM_A (F)
 
 /-- The constructor rows of one native family have a complete indexed load contract. All
 annotations and raw types are chosen from the actual guarded reads produced by the loop. -/
-theorem native_ctor_load_family_of_blobAgreement {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem native_ctor_load_family_of_blobAgreement {base : Core.Ctx} {block : Address64} {i : F}
     {params indices levels : Nat} {rootCalls loopCalls : List (Call F)}
     {rc former bp sortLevel result : SourceValue F} {h h' : Heap F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
@@ -23,7 +23,7 @@ theorem native_ctor_load_family_of_blobAgreement {base : Core.Ctx} {block : Byte
     (memberAt : members.toList[ZMod.val i]? = some (.indc ind))
     (countBound : ind.ctors.size < 549755813888)
     (paramsBound : params < 72057594037927936) (levelsBound : levels < 4294967296)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (subset : ∀ call ∈ loopCalls, call ∈ rootCalls)
     (loop : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, former, .field (params : F), .field (indices : F), .field (ind.ctors.size : F),
@@ -54,13 +54,13 @@ theorem native_ctor_load_family_of_blobAgreement {base : Core.Ctx} {block : Byte
         IxVM.Consistency.ValStored cv rows[index.val].1 ∧
         rows[index.val].2.1 = params ∧ rows[index.val].1.levelParams = List.range levels ∧
         ∀ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)),
-          (∀ call ∈ cs, call ∈ rootCalls) → Bytes.RepAddressRef Core.addrTy h block bp →
+          (∀ call ∈ cs, call ∈ rootCalls) → RepAddress64Ref Core.addrTy h block bp →
           ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field (index.val : F)] h ptr h' cs →
-          ∃ (ty parentPtr : SourceValue F) (parent : Bytes.Address),
+          ∃ (ty parentPtr : SourceValue F) (parent : Address64),
             loadValue h' ptr = .ok (.construct Core.kciEnum "Ctor"
               [.field (levels : F), ty, parentPtr, .field i, .field (index.val : F),
                 .field (params : F), .field (rows[index.val].2.2 : F), .field 0]) ∧
-            Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
+            RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
             (∀ d Γ, Decl.RawTmExact base.κ d Γ h' 0 rawSyntax
               (Core.posOf cv.levelParams cv.type) ty) ∧
             Decl.CIRepExact base.κ h' (.construct Core.kciEnum "Ctor"
@@ -115,7 +115,7 @@ theorem native_ctor_load_family_of_blobAgreement {base : Core.Ctx} {block : Byte
     exact ⟨(contract ⟨j, bound⟩).2.1, (contract ⟨j, bound⟩).2.2.1⟩
 
 /-- Compatibility with full observed-blob membership. -/
-theorem native_ctor_load_family {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem native_ctor_load_family {base : Core.Ctx} {block : Address64} {i : F}
     {params indices levels : Nat} {rootCalls loopCalls : List (Call F)}
     {rc former bp sortLevel result : SourceValue F} {h h' : Heap F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
@@ -124,7 +124,7 @@ theorem native_ctor_load_family {base : Core.Ctx} {block : Bytes.Address} {i : F
     (memberAt : members.toList[ZMod.val i]? = some (.indc ind))
     (countBound : ind.ctors.size < 549755813888)
     (paramsBound : params < 72057594037927936) (levelsBound : levels < 4294967296)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (subset : ∀ call ∈ loopCalls, call ∈ rootCalls)
     (loop : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, former, .field (params : F), .field (indices : F), .field (ind.ctors.size : F),
@@ -143,7 +143,7 @@ theorem native_ctor_load_family {base : Core.Ctx} {block : Bytes.Address} {i : F
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed rootCalls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed rootCalls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : List (Ix.Kernel.ConstantVal .anon × Nat)) (rawTypes : List Core.KExpr),
       Decl.CtorLoadAtIndex base.t block params i rootCalls

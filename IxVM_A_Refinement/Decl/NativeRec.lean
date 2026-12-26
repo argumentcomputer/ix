@@ -2033,7 +2033,7 @@ private theorem wrap_rel_family {c : Ctx} (hlf : LoadFacts c) :
           subst hc691
           obtain ⟨sa, fa, Ea, rfl, rfl, hsa, hEa⟩ := hG.proj_of_load ld192
           obtain ⟨sb, fb, Eb, rfl, rfl, hsb, hEb⟩ := hD.proj_of_load ld580
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev625 hsa hsb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev625 hsa hsb
           obtain ⟨hiz, rfl⟩ := Lib.is_zero_spec ev647
           have hs_eq : sa = sb := by
             by_cases hab : sa = sb
@@ -4462,10 +4462,10 @@ inductive RawTm (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) (h
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [lp]))
       (rl : RepKLevel h l lp) (eq : LvEq u l) :
       RawTm κ d Γ h k (.sort u) (.sort u) (.ptr (.enum kexprEnum) addr)
-  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address} {ls us : List KLevel}
+  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Address64} {ls us : List KLevel}
       [res : Resolved (κ (ixAddr a))]
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (rls : RepKLevelList h ls lsp)
+      (ra : RepAddress64Ref addrTy h a ap) (rls : RepKLevelList h ls lsp)
       (eq : LvEqList us ls) :
       RawTm κ d Γ h k (.const (κ (ixAddr a)) us) (.const (κ (ixAddr a)) us)
         (.ptr (.enum kexprEnum) addr)
@@ -4504,10 +4504,10 @@ inductive RawTm (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) (h
         [.construct klitEnum "Str" [bp]]))
       (rb : Bytes.RepByteStream byteListEnum h bytes bp) (hs : StrBytes s bytes) :
       RawTm κ d Γ h k (.lit (.strVal s)) (.lit (.strVal s)) (.ptr (.enum kexprEnum) addr)
-  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {Re E : KExpr}
+  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {Re E : KExpr}
       [res : Resolved (κ (ixAddr a))] [perm : ProjPermitted κ (ixAddr a)]
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (re : RawTm κ d Γ h k Re E ep) :
+      (ra : RepAddress64Ref addrTy h a ap) (re : RawTm κ d Γ h k Re E ep) :
       RawTm κ d Γ h k (.proj (κ (ixAddr a)) (ZMod.val i) Re)
         (.proj (κ (ixAddr a)) (ZMod.val i) E)
         (.ptr (.enum kexprEnum) addr)
@@ -4552,7 +4552,7 @@ theorem RawTm.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
   | bvarFree cell hsm hge hd => exact .bvarFree (ext.getElem?_eq cell) hsm hge hd
   | sort cell rl eq => exact .sort (ext.getElem?_eq cell) (repKLevel_heapMono₂ ext rl) eq
   | const cell ra rls eq =>
-    exact .const (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .const (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
       (rls.mono ext) eq
   | app cell _ _ ihf iha => exact .app (ext.getElem?_eq cell) ihf iha
   | lam cell _ _ rl iht ihb =>
@@ -4567,7 +4567,7 @@ theorem RawTm.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
     exact .litStr (ext.getElem?_eq cell)
       (Bytes.repByteStream_heapMono₂ byteListEnum ext rb) hs
   | proj cell ra _ ihe =>
-    exact .proj (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) ihe
+    exact .proj (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra) ihe
 
 theorem RawTm.load {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
     {h : Heap F} {k : Nat} {R E : KExpr} {p v : SourceValue F}
@@ -4854,7 +4854,7 @@ theorem expr_inst_levels_rawTm_aux (κ : _root_.Address → KKey) :
         obtain ⟨-, rls'', ext⟩ := IxVM.Refinement.Levels.levelListInst_obs e1
           (RomBound.bounded_mono bd (fun x hx => List.mem_cons_of_mem _ hx)) rls hls
         exact .const (by simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy (ext.trans (Heap.Extends.snoc _ _)) ra)
+          (repAddress64Ref_heapMono₂ addrTy (ext.trans (Heap.Extends.snoc _ _)) ra)
           (rls''.mono (Heap.Extends.snoc _ _))
           (SubstAux.lvEqList_subst eq hul)
       | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ _ | app cell _ _
@@ -4989,7 +4989,7 @@ theorem expr_inst_levels_rawTm_aux (κ : _root_.Address → KKey) :
           have se := expr_inst_levels_rawTm_aux κ n' false (by simp at hlen; omega)
             (RomBound.bounded_mono bd (fun x hx => by simp [hx])) e1 re ⟨ls, hls, hul⟩
           exact .proj (by simp)
-            (Bytes.repAddressRef_heapMono₂ addrTy
+            (repAddress64Ref_heapMono₂ addrTy
               (e1.heap_extends.trans (Heap.Extends.snoc _ _)) ra)
             (se.mono (Heap.Extends.snoc _ _))
       | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ _ | const cell _ _ _
@@ -5348,14 +5348,14 @@ theorem build_rec_lvls_list_spec {total : Nat} {r : SourceValue F}
   simpa using build_rec_lvls_list_go total 0 (by omega) ev'
 
 /-- Standalone `KernelCheck::projection_addr_ctor` specification under `Good`. -/
-theorem projection_addr_ctor_spec {c : Ctx} {bp r : SourceValue F} {b : Bytes.Address}
+theorem projection_addr_ctor_spec {c : Ctx} {bp r : SourceValue F} {b : Address64}
     {idx cidx : Nat} {h h' : Heap F} {cs : List (Call F)}
     (hidx : idx < 4294967296) (hcidx : cidx < 4294967296)
-    (hb : Bytes.RepAddressRef addrTy h b bp)
+    (hb : RepAddress64Ref addrTy h b bp)
     (hgood : Good c cs)
     (ev : ObsFn W "KernelCheck::projection_addr_ctor"
       [.field (idx : F), .field (cidx : F), bp] h r h' cs) :
-    ∃ a : Bytes.Address, Bytes.RepAddressRef addrTy h' a r ∧
+    ∃ a : Address64, RepAddress64Ref addrTy h' a r ∧
       ixAddr a = cprjAddr (ixAddr b) idx cidx := by
   obtain ⟨v1, m2, cs12, v23, m24, cs34, m114, m127, m140, m153, v165, m166, cs176, m189, cs204,
     ev14, ev36, hm122, hm135, hm148, hm161, hm197, ev178, ev206, hc215⟩ :=
@@ -5405,7 +5405,7 @@ theorem projection_addr_ctor_spec {c : Ctx} {bp r : SourceValue F} {b : Bytes.Ad
         [.construct "Ixon::ConstructorProj" "Mk" [TagN.u64Value n1, TagN.u64Value n2, bp]]) := by
     simp only [Specs.Callees.ProjInfoRep]
     exact ⟨TagN.u64Value n1, TagN.u64Value n2, bp, b, rfl, hrep1, hrep2,
-      Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+      repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
   have hbytes := put_constant_step (ScopedCtx.unrestricted c) ev178 _ _
     (.cPrj ⟨idx.toUInt64, cidx.toUInt64, ixAddr b⟩) [] rfl
     ⟨_, _, _, _, _, rfl, hinfo, RepLinkedList.nil c1, RepLinkedList.nil c2,
@@ -5542,19 +5542,19 @@ private theorem mentionsConst_mkAppN_of_head {T : KKey} :
     mentionsConst_mkAppN_of_head as (by simp [Ix.Kernel.Expr.mentionsConst, hf])
 
 /-- `KernelCheck::nat_mentions` always returns `.field 0` or `.field 1` without modifying the heap. -/
-theorem nat_mentions_ret_bit {κ : _root_.Address → KKey} {bT : Bytes.Address} :
+theorem nat_mentions_ret_bit {κ : _root_.Address → KKey} {bT : Address64} :
     ∀ (n : Nat) {d : Nat} {Γ : Nat → KExpr} {k : Nat} {E : KExpr} {pe pt r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ n →
       Tm κ d Γ h k E pe →
-      Bytes.RepAddressRef addrTy h bT pt →
+      RepAddress64Ref addrTy h bT pt →
       ObsFn W "KernelCheck::nat_mentions" [pe, pt] h r h' cs →
       (r = .field 0 ∨ r = .field 1) ∧ h' = h
   | n, d, Γ, k, E, pe, pt, r, h, h', cs, hlen, hE, hpt, ev => by
     match Obs.«KernelCheck::nat_mentions».obs ev with
     | .Const (ld12 := ld) (ev36 := ev_eq) .. =>
       obtain ⟨a, _, _, ra, _, _, _⟩ := hE.const_of_load ld
-      obtain ⟨hr, rfl⟩ := Lib.address_eq_spec ev_eq ra hpt
+      obtain ⟨hr, rfl⟩ := Lib.address_eq64_spec ev_eq ra hpt
       refine ⟨?_, rfl⟩
       by_cases hab : a = bT
       · exact Or.inr (by simp [hr, hab])
@@ -5651,13 +5651,13 @@ private theorem field0_of_bit_ne1 {v : SourceValue F}
   · exact absurd rfl hne
 
 /-- `KernelCheck::nat_mentions(e, t) = .field 0` certifies `E.mentionsConst T = false`. -/
-theorem nat_mentions_zero_spec {κ : _root_.Address → KKey} {T : KKey} {bT : Bytes.Address}
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT) :
+theorem nat_mentions_zero_spec {κ : _root_.Address → KKey} {T : KKey} {bT : Address64}
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT) :
     ∀ (n : Nat) {d : Nat} {Γ : Nat → KExpr} {k : Nat} {E : KExpr} {pe pt : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ n →
       Tm κ d Γ h k E pe →
-      Bytes.RepAddressRef addrTy h bT pt →
+      RepAddress64Ref addrTy h bT pt →
       noProjAt T E = true →
       (∀ i < d, (Γ i).mentionsConst T = false) →
       ObsFn W "KernelCheck::nat_mentions" [pe, pt] h (.field 0) h' cs →
@@ -5668,7 +5668,7 @@ theorem nat_mentions_zero_spec {κ : _root_.Address → KKey} {T : KKey} {bT : B
     match Obs.«KernelCheck::nat_mentions».obs ev with
     | .Const (ld12 := ld) (ev36 := ev_eq) .. =>
       obtain ⟨a, us, rfl, ra, _, _, _⟩ := hE.const_of_load ld
-      obtain ⟨hr, rfl⟩ := Lib.address_eq_spec ev_eq ra hpt
+      obtain ⟨hr, rfl⟩ := Lib.address_eq64_spec ev_eq ra hpt
       have hne_a : a ≠ bT := by
         intro hab
         subst hab
@@ -5778,14 +5778,14 @@ theorem nat_mentions_zero_spec {κ : _root_.Address → KKey} {T : KKey} {bT : B
 
 /-- Whenever `KernelCheck::nat_positivity` returns `r ≠ .field 3`, it returns `.field 1` or `.field 2`
 (hence `r ≠ .field 0`) and `E` mentions `T`. -/
-theorem nat_positivity_ok_spec {κ : _root_.Address → KKey} {T : KKey} {bT : Bytes.Address}
+theorem nat_positivity_ok_spec {κ : _root_.Address → KKey} {T : KKey} {bT : Address64}
     (hT : κ (ixAddr bT) = T) :
     ∀ (n : Nat) {d : Nat} {Γ : Nat → KExpr} {k : Nat} {R E : KExpr}
       {pe pt plps pnp pni po pk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ n →
       r ≠ .field 3 →
       RawTm κ d Γ h k R E pe →
-      Bytes.RepAddressRef addrTy h bT pt →
+      RepAddress64Ref addrTy h bT pt →
       ObsFn W "KernelCheck::nat_positivity" [pe, pt, plps, pnp, pni, po, pk] h r h' cs →
       (r = .field 1 ∨ r = .field 2) ∧ E.mentionsConst T = true
   | n, d, Γ, k, R, E, pe, pt, plps, pnp, pni, po, pk, r, h, h', cs, hlen, hr3, hRE, hpt, ev => by
@@ -5806,8 +5806,8 @@ theorem nat_positivity_ok_spec {κ : _root_.Address → KKey} {T : KKey} {bT : B
       obtain ⟨hd, _, _, Eh, _, Eas, htup, hH, _, _, _, hE_eq, _⟩ := collect_spine_rawTm_spec hRE ev_sp
       injection htup with hl; injection hl with h1 _; subst h1
       obtain ⟨a, us, hEh, ra, _, _, _⟩ := hH.toTm.const_of_load ld_h
-      have hpt' := Bytes.repAddressRef_heapMono₂ addrTy ev_sp.heap_extends hpt
-      obtain ⟨hx233, _⟩ := Lib.address_eq_spec ev_eq ra hpt'
+      have hpt' := repAddress64Ref_heapMono₂ addrTy ev_sp.heap_extends hpt
+      obtain ⟨hx233, _⟩ := Lib.address_eq64_spec ev_eq ra hpt'
       have hab : a = bT := by
         by_cases h_eq : a = bT
         · exact h_eq
@@ -5827,8 +5827,8 @@ theorem nat_positivity_ok_spec {κ : _root_.Address → KKey} {T : KKey} {bT : B
       obtain ⟨hd, _, _, Eh, _, Eas, htup, hH, _, _, _, hE_eq, _⟩ := collect_spine_rawTm_spec hRE ev_sp
       injection htup with hl; injection hl with h1 _; subst h1
       obtain ⟨a, us, hEh, ra, _, _, _⟩ := hH.toTm.const_of_load ld_h
-      have hpt' := Bytes.repAddressRef_heapMono₂ addrTy ev_sp.heap_extends hpt
-      obtain ⟨hx233, _⟩ := Lib.address_eq_spec ev_eq ra hpt'
+      have hpt' := repAddress64Ref_heapMono₂ addrTy ev_sp.heap_extends hpt
+      obtain ⟨hx233, _⟩ := Lib.address_eq64_spec ev_eq ra hpt'
       have hab : a = bT := by
         by_cases h_eq : a = bT
         · exact h_eq
@@ -7078,7 +7078,7 @@ theorem posOf_structMinorTyR (rlps : List LevelParam) (C : KKey) (lps : List Lev
 
 /-- `KernelCheck::nat_minor_ty` builds `cMinorTy C clvls nP nF o ℓ.zeronessOf Ecty recIdx`. -/
 theorem nat_minor_ty_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)] {Γ₀ : Nat → KExpr}
-    {T C : KKey} {bC : Bytes.Address} {clvls : List KLevel} {nP nF o : Nat} {ℓ : KLevel}
+    {T C : KKey} {bC : Address64} {clvls : List KLevel} {nP nF o : Nat} {ℓ : KLevel}
     {Rcty Ecty : KExpr} {rus eus : List KLevel} {rargs eargs : List KExpr}
     {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)} {recIdx : List Nat}
     {pcprj plps ppw pcty prec r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -7091,7 +7091,7 @@ theorem nat_minor_ty_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)
       nP + o + nF + recIdx.length + (Ix.Kernel.structFieldTeleOf Ecty nP nF i).length < 4294967296)
     (hlt_base : nP + o + nF + recIdx.length < 4294967296)
     (hbnd : IxVM.Consistency.Bounded cs)
-    (hcprj : Bytes.RepAddressRef addrTy h bC pcprj)
+    (hcprj : RepAddress64Ref addrTy h bC pcprj)
     (hlps : RepKLevelList h clvls plps)
     (hpw : RepKLevel h ℓ ppw)
     (hRaw : RawTm κ 0 Γ₀ h 0 Rcty Ecty pcty)
@@ -7150,7 +7150,7 @@ theorem nat_minor_ty_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)
       (.ptr (.enum kexprEnum) m32.length) := by
     rw [hm105, ← hC]
     exact .const (by simp)
-      (Bytes.repAddressRef_heapMono₂ addrTy (ev44.heap_extends.trans (Heap.Extends.snoc _ _)) hcprj)
+      (repAddress64Ref_heapMono₂ addrTy (ev44.heap_extends.trans (Heap.Extends.snoc _ _)) hcprj)
       (hlps.mono (ev44.heap_extends.trans (Heap.Extends.snoc _ _))) (LvEqList.refl clvls)
   rw [evalBinOp_add_nat o nF op174] at ev158
   have hps1 := nat_ps_at_spec (κ := κ) (d := 0) (Γ := Γ₀) nP (o + nF) (nP + o + nF) (by omega) (by omega) ev158

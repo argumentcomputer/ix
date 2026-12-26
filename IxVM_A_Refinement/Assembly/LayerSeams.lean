@@ -43,13 +43,13 @@ def mkSeams
 
 /-! ## Unconditional default role-table admission -/
 
-/-- `IxVM.V05.defaultTableBytes` unfolds via `Ix.Kernel.Reader.defaultTableBytesOf` to
-`Claim.defaultTableBytesOf IxVM.V05.RoleData.table` without reducing `bytesOfHex IxVM.V05.RoleData.table`. -/
+/-- `Ix.Kernel.Reader.defaultTableBytes` unfolds via `Ix.Kernel.Reader.defaultTableBytesOf` to
+`Claim.defaultTableBytesOf RoleData.table` without reducing `bytesOfHex RoleData.table`. -/
 theorem defaultTableBytesUnfolds : Claim.DefaultTableBytesUnfolds :=
   Claim.defaultTableBytesUnfolds_of_fn Ix.Kernel.Reader.defaultTableBytesOf (fun _ => rfl) rfl
 
-/-- The committed default role table admits under `IxVM.V05.blake3`. -/
-theorem defaultAdmits : IxVM.V05.DefaultAdmits :=
+/-- The committed default role table admits under `Address.admissionHash`. -/
+theorem defaultAdmits : Ix.Cert.RoleClosure.DefaultAdmits :=
   Claim.defaultAdmits_of_unfolds defaultTableBytesUnfolds
 
 /-! ## Layer obligations at `mkSeams Checked` -/
@@ -164,7 +164,7 @@ theorem checkedAtFull_loadedRecords
       Core.BaseSeams.addr h_pre ap a ∧
       Core.BaseSeams.addr m_chk ap a ∧
       Hashed cs_load bytes ∧
-      IxVM.V05.blake3 bytes = a ∧
+      Address.blake3Pure bytes = a ∧
       IxVM.Consistency.LoadedBy cs_load E_ld ∧
       Ingress.LoadedRecords E_ld m_chk ptr bytes ∧
       (∀ cl ∈ cs_load, cl ∈ calls) ∧

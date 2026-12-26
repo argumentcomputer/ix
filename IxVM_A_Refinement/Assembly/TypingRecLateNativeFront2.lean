@@ -330,14 +330,14 @@ def RecFrontAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon.En
     (ind : Ixon.Inductive) : Prop :=
   ∃ (rcv apv parentV tyPtr rulesPtr blkPtr tyPtrP unsP blkPtrP pointer result scopeResult
       sortResult : SourceValue F)
-    (bA bR bT bP : Bytes.Address) (blobs : List (_root_.Address × ByteArray))
+    (bA bR bT bP : Address64) (blobs : List (_root_.Address × ByteArray))
     (tree : Ingress.BinderTreeData) (planT : List Core.KLevel)
     (ldHeap scopeBefore scopeAfter sortAfter memberHeap scanHeap loadedHeap canonHeap
       final : Heap F)
     (ldCalls scopeCalls sortCalls scanCalls loadCalls canonCalls : List (Call F)),
     Core.RCRep t lim ldHeap rcv ∧
-    Bytes.RepAddressRef Core.addrTy ldHeap bA apv ∧ Core.ixAddr bA = A ∧
-    Bytes.RepAddressRef Core.addrTy ldHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
+    RepAddress64Ref Core.addrTy ldHeap bA apv ∧ Core.ixAddr bA = A ∧
+    RepAddress64Ref Core.addrTy ldHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
     Ingress.HashedPairs ldCalls blobs ∧ (∀ cl ∈ ldCalls, cl ∈ calls) ∧
     (∀ x bs, (x, bs) ∈ blobs → E₀.blobs.get? x = some bs) ∧
     Ingress.BinderTreeBuilt (Ingress.binderLeavesData c.binders.toList) tree ∧
@@ -369,8 +369,8 @@ def RecFrontAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon.En
         .field (rc.minors.toNat : F), .field (rc.indices.toNat : F)]
       memberHeap parentV scanHeap scanCalls ∧
     (∀ cl ∈ scanCalls, cl ∈ calls) ∧
-    Bytes.RepAddressRef Core.addrTy scanHeap bT parentV ∧ Core.ixAddr bT = P ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
+    RepAddress64Ref Core.addrTy scanHeap bT parentV ∧ Core.ixAddr bT = P ∧
+    RepAddress64Ref Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
     Heap.Extends scanHeap loadedHeap ∧
     ObsFn Obs.W "Ingress::get_ci" [parentV] scanHeap pointer loadedHeap loadCalls ∧
     (∀ cl ∈ loadCalls, cl ∈ calls) ∧
@@ -443,7 +443,7 @@ theorem rec_front_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E 
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -543,7 +543,7 @@ theorem rec_front_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E 
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, a', bR, a, bP, blobs, tree, planT,
     m_chk, sB, sA, sortAfter, mH, scanHeap, loadedHeap, canonHeap, canonFinal,
     cs_load, sCs, sortCs, scanCalls, loadCalls, canonCalls,
-    hrcM, Bytes.repAddressRef_heapMono₂ Core.addrTy ev_ld.heap_extends ha'_ref, rfl,
+    hrcM, repAddress64Ref_heapMono₂ Core.addrTy ev_ld.heap_extends ha'_ref, rfl,
     hblkR, hbR, hhp, hsub_ld, hblob, built, rty, hpT, hlT, hrulesTr,
     hrules_lt, hidxP, hlvls, hp56, hi56, hm56, hmi56, hlvlsP, hpP, hiP, hcP56,
     hextS, evS, hsub_chk _ hmemS, evSort, fun x hx => hsub_chk x (hsubSort x hx), hextSM,
@@ -727,10 +727,10 @@ theorem front_parent_former {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     (hlps : fam.cvS.levelParams = fam.p.cvT.levelParams) {P : _root_.Address}
     (hname : fam.p.cvT.name = keyOf t P) {k : Nat}
     (hk : fam.p.cvT.levelParams = List.range k)
-    {parentV pointer : SourceValue F} {bT : Bytes.Address} (hbT' : Core.ixAddr bT = P)
+    {parentV pointer : SourceValue F} {bT : Address64} (hbT' : Core.ixAddr bT = P)
     {scanHeap loadedHeap : Heap F} {loadCalls : List (Call F)}
     (hgL : Core.Good ⟨E, env, t, lim⟩ loadCalls)
-    (hbT : Bytes.RepAddressRef Core.addrTy scanHeap bT parentV)
+    (hbT : RepAddress64Ref Core.addrTy scanHeap bT parentV)
     (evLoad : ObsFn Obs.W "Ingress::get_ci" [parentV] scanHeap pointer loadedHeap loadCalls)
     {nl tyPtrP np ni nc u blk idx : SourceValue F}
     (hldP : loadValue loadedHeap pointer = .ok (.construct "KernelTypes::KConstantInfo" "Induct"
@@ -772,7 +772,7 @@ theorem front_ctor_loads_count {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     (hcS : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     {fam : NativeFam .anon} (hfam : NativeFamStored env fam) {k : Nat}
     (hk : fam.p.cvT.levelParams = List.range k)
-    {bP : Bytes.Address} {idx : Nat} (hidx : idx < 72057594037927936)
+    {bP : Address64} {idx : Nat} (hidx : idx < 72057594037927936)
     (hlen : fam.ctorsA.length < 72057594037927936)
     (hnames : ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
       cA.1.name = keyOf t (Core.cprjAddr (Core.ixAddr bP) idx j))

@@ -241,8 +241,8 @@ def ProjGuardUseReading : Prop :=
     {x_rc x_block r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {i f : F}
     (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
     (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, .field i, .field f] h r h' calls)
-    {b : Bytes.Address} (hrc : c.rc h x_rc)
-    (hb : Bytes.RepAddressRef addrTy h b x_block)
+    {b : Address64} (hrc : c.rc h x_rc)
+    (hb : RepAddress64Ref addrTy h b x_block)
     (hres : c.FamAt (ixAddr b) (ZMod.val i))
     {cvC : Ix.Kernel.ConstantVal .anon} {nP nF : Nat} {tbl : Ix.Kernel.ProjTable .anon}
     (hctor : c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) =
@@ -274,10 +274,10 @@ def CheckedFieldsReading : Prop :=
     (represented : RepKLevel h u level) (zero : ∀ φ, Ix.Kernel.Level.eval φ u = 0)
     (ev : ObsFn W "KernelGuard::check_prop_fields"
       [rc, level, .field 1, .field 0, p, .field np, .field nf] h r h' cs)
-    {b : Bytes.Address} {i : F} {bp ptr w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
+    {b : Address64} {i : F} {bp ptr w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
     {h₀ m : Heap F} {cs₀ : List (Call F)}
     (load : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field 0] h₀ ptr m cs₀)
-    (good₀ : CoreGood c cs₀) (hb : Bytes.RepAddressRef addrTy h₀ b bp)
+    (good₀ : CoreGood c cs₀) (hb : RepAddress64Ref addrTy h₀ b bp)
     (ld : loadValue m ptr = .ok (.construct kciEnum "Ctor" [w₁, p, w₃, w₄, w₅, w₆, w₇, w₈]))
     (hext : Heap.Extends m h),
     Ingress.EnvInternalCollision c.E ∨

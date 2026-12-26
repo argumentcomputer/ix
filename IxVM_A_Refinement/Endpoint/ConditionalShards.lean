@@ -360,9 +360,9 @@ private theorem repAddrSet_of_iff {h : Heap F} {S₁ S₂ : List _root_.Address}
   obtain ⟨es, hbst, hval, hmem⟩ := hs
   exact ⟨es, hbst, hval, fun b => (hmem b).trans (hiff (ixAddr b))⟩
 
-private theorem addr_set_member_iff_spec {S : List _root_.Address} {b : Bytes.Address}
+private theorem addr_set_member_iff_spec {S : List _root_.Address} {b : Address64}
     {x_b tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (hb : Bytes.RepAddressRef addrTy h b x_b) (hs : Claim.RepAddrSet h S tree)
+    (hb : RepAddress64Ref addrTy h b x_b) (hs : Claim.RepAddrSet h S tree)
     (ev : ObsFn Obs.W "KernelClaim::addr_set_member" [x_b, tree] h r h' calls) :
     r = .field (if ixAddr b ∈ S then 1 else 0) ∧ h' = h := by
   obtain ⟨_, ev6, _⟩ := Obs.«KernelClaim::addr_set_member».obs ev
@@ -398,9 +398,9 @@ private theorem RecordRefsUnderIn.of_recordRefsIn {calls : List (Call F)} {t : I
     fun cl hcl => hs cl (by rw [hcalls]; simp [hcl])⟩
 
 private theorem refs_small_of_decoded_cond {bytes : ByteArray} {c : Ixon.Constant}
-    (hsz : bytes.size < 4294967296) (he : IxVM.V05.Ixon.deConstantExact bytes = .ok c) :
+    (hsz : bytes.size < 4294967296) (he : Ixon.deConstantExact bytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound bytes c he
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound bytes c he
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -443,7 +443,7 @@ private theorem RecordRefsUnderIn.safe {calls : List (Call F)} {E₀ : Ixon.Env}
     have hrefsSmall := refs_small_of_decoded_cond hsz he
     have extBefore := ev15.heap_extends.trans (ev55.heap_extends.trans ev42.heap_extends)
     obtain ⟨extIdx, hidx⟩ := Claim.const_idxs_of_spec (hcp.mono extBefore) ev157
-    have hRefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem idxHeap
+    have hRefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem idxHeap
         c.refs.toList refsPtr := by
       obtain ⟨_, _, rp, _, _, heq, _, _, hrf, _, _⟩ := hcp
       have heq' := heq.symm.trans hv90
@@ -476,9 +476,9 @@ private structure CondTopRec (calls : List (Call F)) (bAddr : _root_.Address)
   depth : Nat
   hsz : rawBytes.size < 4294967296
   hhashed : Hashed calls rawBytes
-  hblake : IxVM.V05.blake3 rawBytes = addr
-  hde : IxVM.V05.Ixon.deConstant rawBytes = .ok c
-  hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c
+  hblake : Address.blake3Pure rawBytes = addr
+  hde : Ixon.deConstant rawBytes = .ok c
+  hdeExact : Ixon.deConstantExact rawBytes = .ok c
   hchecked :
     (∃ ms, c.info = .muts ms ∧
       ∀ (k : Nat), k < ms.size → Claim.MemberCheckedLimAt calls bAddr t addr ms k lim) ∨
@@ -681,13 +681,8 @@ private theorem cond_membersRep_of_repMutConstList {h : Heap F}
   | cons cell rh _ ih => exact .cons cell (cond_mutShape_of_repMutConst rh) ih
 
 private theorem cond_blake3Pure_hash_size (b : ByteArray) :
-    (IxVM.V05.blake3 b).hash.size = 32 := by
-  cases b with
-  | mk arr =>
-    have h := Ingress.blake3Pure_eq arr.toList
-    simp only [Array.toArray_toList] at h
-    rw [h]
-    exact (Blake3.Pure.digest arr.toList).size_toArray
+    (Address.blake3Pure b).hash.size = 64 :=
+  Cryptix.CertiBlake2b.Digest64.toBytes_size _
 
 private theorem cond_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat}
     {fmt valByte : UInt8}
@@ -742,10 +737,10 @@ private theorem cond_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : N
 
 private theorem cond_getPayload_variant {variant : UInt64} {valByte : UInt8}
     {s : Ixon.GetState} {c : Ix.Claim} {st : Ixon.GetState} {assumed : Bool}
-    (hok : IxVM.V05.Claim.getPayload variant valByte s = .ok c st)
+    (hok : Ix.Claim.getPayload variant valByte s = .ok c st)
     (hscope : InScopeConditionalTyping assumed c) :
     variant = 4 ∨ variant = 5 := by
-  unfold IxVM.V05.Claim.getPayload at hok
+  unfold Ix.Claim.getPayload at hok
   by_cases hv3 : (variant == Ix.Claim.VARIANT_EVAL_CLAIM) = true
   · simp only [hv3, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure] at hok
     rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
@@ -863,10 +858,10 @@ private theorem cond_role_ctx_axioms_lim_spec {t : Ix.Kernel.RoleTable} {bAddr :
 /-! ### 4a. `assert_leaves_claimable` -/
 
 private theorem assert_leaves_claimable_lim_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
-    {lim : Option Nat} (as : List Bytes.Address) :
+    {lim : Option Nat} (as : List Address64) :
     ∀ {x_rc x_leaves r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
       Claim.RCLimRep t bAddr lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves →
       ObsFn Obs.W "KernelClaim::assert_leaves_claimable" [x_rc, x_leaves] h r h' calls →
       Heap.Extends h h' ∧ ∀ a ∈ as.map ixAddr, Claim.ClaimableSeed calls t a := by
   induction as with
@@ -934,7 +929,7 @@ private theorem assert_leaves_claimable_lim_spec {t : Ix.Kernel.RoleTable} {bAdd
       obtain ⟨rfl, rfl, rfl⟩ := a_tl2.nil_inv
       obtain ⟨ext1, hseed_hd⟩ := Claim.assert_claimable_lim_spec hrc ⟨aB, ha_ref, rfl⟩ ev_ac
       obtain ⟨ext2, hseed_tl⟩ := ih (hrc.mono ext1)
-        (RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext1 hrest) ev_tl
+        (RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) ext1 hrest) ev_tl
       refine ⟨ext1.trans ext2, fun a ha_mem => ?_⟩
       simp only [List.map_cons, List.mem_cons] at ha_mem
       rcases ha_mem with rfl | htl
@@ -964,7 +959,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          Claim.RCLimRep t bAddr lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
          Claim.RepSortedIdxFrom h idxs i x_consts →
          Claim.RepAddrSet h asms x_asm →
          ObsFn Obs.W "KernelClaim::env_walk_refs"
@@ -1054,7 +1049,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
         obtain ⟨rfl, hm_l1, rfl⟩ := a_l1.nil_inv; subst m_largs
         obtain rfl := matchPattern_bind_inv mt_load
         have ha_ns : BaseSeams.addr m_ns x_addr addr :=
-          ⟨aB, Bytes.repAddressRef_heapMono₂ addrTy ext_ns ha_ref, ha_ix⟩
+          ⟨aB, repAddress64Ref_heapMono₂ addrTy ext_ns ha_ref, ha_ix⟩
         obtain ⟨ext_load, rawBytes, c, hsz, hh_load, hblk, hde, hdeExact, hrep, _⟩ :=
           Claim.load_verified_constant_de ha_ns ev_load
         -- `match c { Ixon::Constant::Mk(info, _, refs, _, _) => ... }`
@@ -1077,7 +1072,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
         obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_mk5
         -- Extract `info` and `refs` from `hrep : Claim.RepConstant m_load c x_c`
         have hinfo_refs : Claim.RepConstantInfo m_load c.info x_info ∧
-            RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem m_load
+            RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem m_load
               c.refs.toList x_refs := by
           obtain ⟨infoVal, _, refsPtr, _, _, hv_rep, hinfo, _, hr_list, _, _⟩ := hrep
           have heq := hv_rep.symm.trans hv_mk
@@ -1511,7 +1506,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
           Claim.const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev_idx
         have ext_to_ewr : Heap.Extends m_load m_idx := ext_seg.trans (ext_guard.trans ext_idx)
         have hrefs_rep :
-            RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem m_idx
+            RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem m_idx
               c.refs.toList x_refs :=
           repList_heapMono₂ _ Claim.repAddrElem_heapMono₂ ext_to_ewr hr_list
         have hlt_r_calls : cs_ewr.length < calls.length := by
@@ -1736,7 +1731,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
               obtain ⟨aB, ha_ref, ha_ix⟩ := ha_head
               have ext_rcov := ext_ra.trans ext_cov
               have ha_rcov : BaseSeams.addr m_cov x_a a :=
-                ⟨aB, Bytes.repAddressRef_heapMono₂ addrTy ext_rcov ha_ref, ha_ix⟩
+                ⟨aB, repAddress64Ref_heapMono₂ addrTy ext_rcov ha_ref, ha_ix⟩
               obtain ⟨ext_nb, hnb⟩ := Claim.assert_not_block_ref_notBlock ha_rcov ev_nb
               have ext_pre := ext_rcov.trans ext_nb
               obtain ⟨ext_wc, hwc⟩ :=
@@ -1858,10 +1853,10 @@ private theorem env_walk_cond_lim_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_
 /-! ### 4c. `env_walk_leaves` & `run_check_env` (Both `asm = none` and `asm = some r`) -/
 
 private theorem env_walk_leaves_cond_lim_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
-    {lim : Option Nat} {asms : List _root_.Address} (as : List Bytes.Address) :
+    {lim : Option Nat} {asms : List _root_.Address} (as : List Address64) :
     ∀ {x_rc x_leaves x_owned x_asm r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
       Claim.RCLimRep t bAddr lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves →
       Claim.RepAddrSet h asms x_asm →
       ObsFn Obs.W "KernelClaim::env_walk_leaves" [x_rc, x_leaves, x_owned, x_asm] h r h' calls →
       Heap.Extends h h' ∧
@@ -1973,7 +1968,7 @@ private theorem env_walk_leaves_cond_lim_spec {t : Ix.Kernel.RoleTable} {bAddr :
         · exact hm
         · exact absurd hin ha_notin
       obtain ⟨ext2, recs₂, hmem₂, hcl₂, hdep₂⟩ := ih (hrc.mono ext1)
-        (RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext1 hrest)
+        (RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) ext1 hrest)
         (hasm.mono ext1) ev_tl
       have hsub₁ : ∀ cl ∈ cs_ew, cl ∈ calls := fun cl hcl => by rw [hcalls]; simp [hcl]
       have hsub₂ : ∀ cl ∈ cs_tl, cl ∈ calls := fun cl hcl => by rw [hcalls]; simp [hcl]
@@ -1997,14 +1992,14 @@ private theorem env_walk_leaves_cond_lim_spec {t : Ix.Kernel.RoleTable} {bAddr :
 
 private theorem run_check_env_none_cond_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {tOwned : Ix.AssumptionTree} (htOwned : tOwned ∈ V.trees)
     {x_rc x_env_root r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hrc : Claim.RCLimRep t b.address lim h x_rc)
-    (hroot : BaseSeams.addr h x_env_root (IxVM.V05.treeRoot tOwned))
+    (hroot : BaseSeams.addr h x_env_root (treeRoot tOwned))
     (ev : ObsFn Obs.W "KernelClaim::run_check_env"
-      [x_rc, x_env_root, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
+      [x_rc, x_env_root, .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []]
       h r h' calls) :
     V.HashedCollision extra calls ∨
     CondShardWalk calls b.address t lim (treeLeaves tOwned) [] := by
@@ -2066,10 +2061,10 @@ private theorem run_check_env_some_cond_lim_spec {V : View} {extra : List ByteAr
     {tOwned tAsm : Ix.AssumptionTree} (htOwned : tOwned ∈ V.trees) (htAsm : tAsm ∈ V.trees)
     {x_rc x_env_root x_asm_root r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hrc : Claim.RCLimRep t bAddr lim h x_rc)
-    (hroot : BaseSeams.addr h x_env_root (IxVM.V05.treeRoot tOwned))
-    (hasmRoot : BaseSeams.addr h x_asm_root (IxVM.V05.treeRoot tAsm))
+    (hroot : BaseSeams.addr h x_env_root (treeRoot tOwned))
+    (hasmRoot : BaseSeams.addr h x_asm_root (treeRoot tAsm))
     (ev : ObsFn Obs.W "KernelClaim::run_check_env"
-      [x_rc, x_env_root, .construct Obs.Names.«Options::Option<&[Field; 32]>» "Some" [x_asm_root]]
+      [x_rc, x_env_root, .construct Obs.Names.«Options::Option<&[Field; 64]>» "Some" [x_asm_root]]
       h r h' calls) :
     V.HashedCollision extra calls ∨
     CondShardWalk calls bAddr t lim (treeLeaves tOwned) (treeLeaves tAsm) := by
@@ -2153,7 +2148,7 @@ private theorem run_check_env_some_cond_lim_spec {V : View} {extra : List ByteAr
   have ext_to_alc := ext_own.trans ext_ne
   obtain ⟨ext_alc, hclaimable⟩ := assert_leaves_claimable_lim_spec asOwned
     (hrc.mono ext_to_alc)
-    (RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext_ne hlOwned) ev_alc
+    (RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) ext_ne hlOwned) ev_alc
   have ext_to_la := ext_to_alc.trans (ext_alc.trans ext_os)
   -- Discharge `load_assumption_tree(r)`
   rcases Claim.load_assumption_tree_spec (V := V) (extra := extra) htAsm
@@ -2175,7 +2170,7 @@ private theorem run_check_env_some_cond_lim_spec {V : View} {extra : List ByteAr
   have ext_own_to_ewl := ext_ne.trans (ext_alc.trans (ext_os.trans (ext_la.trans ext_as)))
   obtain ⟨_, recs, hmem, hcl, hdep⟩ := env_walk_leaves_cond_lim_spec asOwned
     (hrc.mono ext_to_ewl)
-    (RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext_own_to_ewl hlOwned)
+    (RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) ext_own_to_ewl hlOwned)
     hset ev_ewl
   have hsub_alc : ∀ cl ∈ cs_alc, cl ∈ calls := fun cl hcl => by rw [hcalls]; simp [hcl]
   have hsub_ewl : ∀ cl ∈ cs_ewl, cl ∈ calls := fun cl hcl => by rw [hcalls]; simp [hcl]
@@ -2196,15 +2191,15 @@ private theorem run_check_env_some_cond_lim_spec {V : View} {extra : List ByteAr
 private theorem verify_claim_conditional_walk_spec
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
-    {bytes : ByteArray} {c : Ix.Claim} (hde : IxVM.V05.Claim.de bytes = .ok c)
-    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
+    {bytes : ByteArray} {c : Ix.Claim} (hde : Ix.Claim.de bytes = .ok c)
+    (hpack : packDigest (Address.blake3Pure bytes) = d)
     {assumed : Bool} (hscope : InScopeConditionalTyping assumed c)
     {V : View} {seeds asms : List _root_.Address}
-    (hseeds : IxVM.V05.ShardClaimSeeds c V seeds)
-    (hasms : IxVM.V05.ShardClaimAssumptions c V asms)
+    (hseeds : ShardClaimSeeds c V seeds)
+    (hasms : ShardClaimAssumptions c V asms)
     {ctx : Ix.ClaimContext} (hctx : c.context? = some ctx) {tb : ByteArray}
     {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t) :
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
     CondShardWalk calls ctx.binding t (if assumed then none else some 77) seeds asms := by
   obtain ⟨cs_run, ev_run, hc_top⟩ := Obs.«IxVM::verify_claim».obs ev
@@ -2243,11 +2238,10 @@ private theorem verify_claim_conditional_walk_spec
   obtain ⟨l_h0, rfl, rfl⟩ := d_h0.var_inv; simp at l_h0; subst l_h0
   obtain ⟨rfl, rfl, rfl⟩ := a_hash1.nil_inv
   obtain rfl := matchPattern_bind_inv mt_hash
-  obtain ⟨ext_hash, rfl, hcv_raw⟩ :=
-    Ingress.hash_digest_spec hst_raw (Ingress.native_of_lt hraw_lt) ev_hash
+  obtain ⟨ext_hash, rfl⟩ := Ingress.b2m16_hash_spec hst_raw (by omega) ev_hash
   have hhashed_raw : Hashed calls ⟨rawBytes.toArray⟩ :=
     Ingress.hashed_of_call (hsub_run _ (by simp [instanceName_plain_some])) hst_raw
-  -- 4. `assert_eq!(Blake3::pack_digest(h), digest, ...);`
+  -- 4. `assert_eq!(B2M16::pack_digest(h), digest, ...);`
   obtain ⟨_, m_eq1, bs_eq1, c_eq1, c4, d_eq1, mt_eq1, d4, rfl⟩ := d3.letValue_inv
   obtain ⟨_, a_eq1, ap_eq1⟩ := d_eq1.builtin_inv
   obtain ⟨v_pd, _, m_pd, _, _, rfl, d_pd, a_eq1', rfl⟩ := a_eq1.cons_inv
@@ -2261,22 +2255,21 @@ private theorem verify_claim_conditional_walk_spec
   obtain ⟨rfl, rfl, rfl⟩ := a_eq1''.nil_inv
   obtain ⟨heq_pd, rfl⟩ := Builtin.assertEq_inv ap_eq1
   obtain rfl := matchPattern_wildcard_inv mt_eq1
-  obtain ⟨hv_pd, rfl⟩ := Claim.pack_digest_spec ev_pd
-  rw [hv_pd, hcv_raw] at heq_pd
-  have hblk_eq : IxVM.V05.blake3 ⟨rawBytes.toArray⟩ = IxVM.V05.blake3 bytes := by
-    apply Claim.packDigest_inj (cond_blake3Pure_hash_size _) (cond_blake3Pure_hash_size _)
+  obtain ⟨hv_pd, rfl⟩ := Ingress.b2m16_pack_digest_spec ev_pd
+  rw [hv_pd] at heq_pd
+  have hpk_eq : packDigest (Address.blake3Pure ⟨rawBytes.toArray⟩) =
+      packDigest (Address.blake3Pure bytes) := by
     have hp := Claim.digestValue_inj heq_pd
     rw [← hpack] at hp
-    rw [Ingress.blake3Pure_eq]
     exact hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inl ⟨IxVM.V05.blake3 bytes, bytes, ⟨rawBytes.toArray⟩,
-      .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, hblk_eq⟩)
+    exact .inl (.inr (.inr (.inr ⟨bytes, ⟨rawBytes.toArray⟩,
+      .inl (by simp), hhashed_raw, heq_bytes, hpk_eq⟩)))
   rw [← heq_bytes] at hde
-  have hget_top : ∃ st_end, IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
-    unfold IxVM.V05.Claim.de Ixon.runGetExact EStateM.run at hde
-    cases hres : IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
+  have hget_top : ∃ st_end, Ix.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
+    unfold Ix.Claim.de Ixon.runGetExact EStateM.run at hde
+    cases hres : Ix.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
     | error e s => simp [hres] at hde
     | ok c' s =>
       simp only [hres] at hde
@@ -2403,7 +2396,7 @@ private theorem verify_claim_conditional_walk_spec
   rw [← hdrop_val] at hs_val
   rw [Nat.add_assoc] at hu8_val hs_val
   -- Align `Ix.Claim.get` through `getTagN 4` and `getScope`
-  unfold IxVM.V05.Claim.get at hget_claim
+  unfold Ix.Claim.get at hget_claim
   simp only [bind, EStateM.bind, pure, EStateM.pure, hok_tag] at hget_claim
   by_cases hflag_ne : (tag.flag != Ix.Claim.FLAG_CLAIM) = true
   · simp [hflag_ne, bind, EStateM.bind, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hget_claim
@@ -2564,7 +2557,7 @@ private theorem verify_claim_conditional_walk_spec
       Claim.get_opt_addr_spec hs_tgt ev_asm
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_asm
     obtain ⟨rfl, rfl⟩ := htup_asm
-    unfold IxVM.V05.Claim.getPayload at hok_payload
+    unfold Ix.Claim.getPayload at hok_payload
     have hv3_f : (4 == Ix.Claim.VARIANT_EVAL_CLAIM) = false := rfl
     have hv4_t : (4 == Ix.Claim.VARIANT_CHECK_CLAIM) = true := rfl
     simp only [hv3_f, hv4_t, Bool.false_eq_true, ↓reduceIte, bind, EStateM.bind, pure,
@@ -2584,7 +2577,7 @@ private theorem verify_claim_conditional_walk_spec
         (fun cl hcl => hsub_varm cl (by simp [instanceName_plain_some, hcl])) hcoll)
     have hrc_rep := rcLim_of_assumed hctx_ass hok_rc
     have ha_tgt_asm : BaseSeams.addr m_asm x_target (ixAddr (Deserialize.takeAddress _ hlen_tgt)) :=
-      ⟨_, Bytes.repAddressRef_heapMono₂ addrTy ext_asm haddr_tgt, rfl⟩
+      ⟨_, repAddress64Ref_heapMono₂ addrTy ext_asm haddr_tgt, rfl⟩
     obtain ⟨ext_ac, hseed_tgt⟩ :=
       Claim.assert_claimable_lim_spec (hrc_rep.mono (ext_tgt.trans ext_asm)) ha_tgt_asm ev_ac
     have hseeds_eq : seeds = [ixAddr (Deserialize.takeAddress _ hlen_tgt)] := hseeds
@@ -2690,7 +2683,7 @@ private theorem verify_claim_conditional_walk_spec
       obtain ⟨rfl, hm_e4, rfl⟩ := d_e4.literal_inv; subst m_e4
       obtain ⟨rfl, hm_e5, rfl⟩ := a_e5.nil_inv; subst m_ewargs
       -- Discharge `load_assumption_tree(r)`
-      have hroot_asm : BaseSeams.addr m_ac addrPtr (IxVM.V05.treeRoot tAsm) := by
+      have hroot_asm : BaseSeams.addr m_ac addrPtr (treeRoot tAsm) := by
         rw [hrootAsm]
         exact BaseSeams.addr_mono ext_ac haddr_asm
       rcases Claim.load_assumption_tree_spec (V := V)
@@ -2866,7 +2859,7 @@ private theorem verify_claim_conditional_walk_spec
       Claim.get_opt_addr_spec hs_rt ev_asm
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_asm
     obtain ⟨rfl, rfl⟩ := htup_asm
-    unfold IxVM.V05.Claim.getPayload at hok_payload
+    unfold Ix.Claim.getPayload at hok_payload
     have hv3_f : (5 == Ix.Claim.VARIANT_EVAL_CLAIM) = false := rfl
     have hv4_f : (5 == Ix.Claim.VARIANT_CHECK_CLAIM) = false := rfl
     have hv5_t : (5 == Ix.Claim.VARIANT_CHECK_ENV_CLAIM) = true := rfl
@@ -2887,8 +2880,8 @@ private theorem verify_claim_conditional_walk_spec
         (fun cl hcl => hsub_varm cl (by simp [instanceName_plain_some, hcl])) hcoll)
     have hrc_rep := rcLim_of_assumed hctx_ass hok_rc
     obtain ⟨tOwned, htOwned, hrootOwned, hseeds_eq⟩ := hseeds
-    have hroot_addr : BaseSeams.addr m_asm x_root (IxVM.V05.treeRoot tOwned) :=
-      ⟨_, Bytes.repAddressRef_heapMono₂ addrTy ext_asm haddr_rt, hrootOwned.symm⟩
+    have hroot_addr : BaseSeams.addr m_asm x_root (treeRoot tOwned) :=
+      ⟨_, repAddress64Ref_heapMono₂ addrTy ext_asm haddr_rt, hrootOwned.symm⟩
     have hsub_rce : ∀ cl ∈ cs_rce, cl ∈ calls :=
       fun cl hcl => hsub_varm cl (by simp [instanceName_plain_some, hcl])
     have hle_rce : cs_rce.length ≤ calls.length := by
@@ -2921,7 +2914,7 @@ private theorem verify_claim_conditional_walk_spec
       obtain ⟨tAsm, htAsm, hrootAsm, hasms_eq⟩ := hasms
       subst hseeds_eq
       subst hasms_eq
-      have hroot_asm : BaseSeams.addr m_asm addrPtr (IxVM.V05.treeRoot tAsm) := by
+      have hroot_asm : BaseSeams.addr m_asm addrPtr (treeRoot tAsm) := by
         rw [hrootAsm]; exact haddr_asm
       rcases run_check_env_some_cond_lim_spec (V := V)
           (extra := bytes :: tb :: committedFootprint)
@@ -2982,7 +2975,7 @@ private theorem shardCalls_length_le_flatten {shardCalls : List (List (Call F))}
 private theorem topWalkCore_of_closedPartition
     {shardCalls : List (List (Call F))}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {entries : List ShardClaimEntry} (hLen : entries.length = shardCalls.length)
     (hDag : ∀ (k : Nat) (hk : k < entries.length),
@@ -2992,7 +2985,7 @@ private theorem topWalkCore_of_closedPartition
       CondShardWalk (shardCalls[k]'(hLen ▸ hk)) b.address t lim entries[k].seeds entries[k].asms)
     (hnoColl : ∀ b₁ b₂ : ByteArray,
       Hashed shardCalls.flatten b₁ → Hashed shardCalls.flatten b₂ →
-      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂) :
+      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂) :
     ∃ (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
       Claim.TopWalkCore shardCalls.flatten b.address t (ShardClaimEntry.allSeeds entries)
         (Claim.runEnv b (t := t) shardCalls.flatten) lim Top rank := by
@@ -3239,7 +3232,7 @@ private theorem topWalkCore_of_closedPartition
       | some lcx =>
         rw [hgetx] at hcx
         simp only [Option.bind_some] at hcx
-        cases hdex : IxVM.V05.Ixon.deConstantExact lcx.rawBytes with
+        cases hdex : Ixon.deConstantExact lcx.rawBytes with
         | error e => rw [hdex] at hcx; cases hcx
         | ok cx' =>
           rw [hdex] at hcx
@@ -3292,7 +3285,7 @@ private theorem collisionWith_to_combined_hashedCollision
       · exact Or.inl (List.mem_append_right _ (List.mem_cons_of_mem _ hx3))
   have hR : ∀ {x : _root_.Address} {held : ByteArray},
       ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) →
-      Hashed callsB held ∧ IxVM.V05.blake3 held = x := by
+      Hashed callsB held ∧ Address.blake3Pure held = x := by
     intro x held hheld
     obtain ⟨hrec, hblob⟩ := hloadB
     rcases hheld with ⟨lc, hl, hlc⟩ | hbl
@@ -3340,7 +3333,7 @@ theorem sourceShardedComposed
   · refine Or.inr ⟨tb, t, R, envT, htb, ht, hall, hloadB, hW.shape, ?_⟩
     have hnoVCol : ¬ V.HashedCollision extraAll allCalls := fun hc => hnc (Or.inl hc)
     have hnoColl : ∀ b₁ b₂ : ByteArray, Hashed allCalls b₁ → Hashed allCalls b₂ →
-        IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂ := by
+        Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂ := by
       rcases Claim.noColl_or_hashedCollision V extraAll allCalls with hc | hok
       · exact (hnoVCol hc).elim
       · exact hok
@@ -3360,7 +3353,7 @@ theorem sourceShardedComposed
       obtain ⟨vk, hk_heap, ev_k⟩ := hobs_k
       have hval_k := hPart.valid k hk
       obtain ⟨hde_k, hd_k, hscope_k, hctx_k, hba_k, hseeds_k, hasms_k⟩ := hval_k
-      have ht_k : IxVM.V05.admitBinding ⟨entries[k].ctx.binding, tb⟩ = .ok t := by
+      have ht_k : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨entries[k].ctx.binding, tb⟩ = .ok t := by
         rw [hba_k]; exact ht
       rcases verify_claim_conditional_walk_spec ev_k hde_k hd_k hscope_k hseeds_k hasms_k hctx_k ht_k with
         hcol_k | hwalk_k
@@ -3383,7 +3376,7 @@ theorem sourceShardedComposed
       ⟨a, hCore.restrictReach, hCore.reach_graph hCore.safeRefs⟩
     -- 5. Apply the checked-route typing skeleton over `FoldExtraUse` to reach `ConsistentReadOver`
     have ht_ok : t.check = .ok () :=
-      ((IxVM.V05.admitBinding_ok_iff _ t).mp ht).wellFormed
+      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp ht).wellFormed
     have hextra : ∀ x ∈ committedFootprint, x ∈ extraAll :=
       fun x hx => List.mem_append_right _ (List.mem_cons_of_mem _ hx)
     have hF : BoundaryFacts t (fun _ => True) R envT := hW.facts.1.1
@@ -3507,8 +3500,8 @@ theorem circuitShardedComposed_no_False (W : Type u) [Ix.Kernel.SetTheory W] :
               CallsInROM (run.2.compiled.traceROM run.2.rom) calls)
             shardRuns shardCalls ∧
           ∀ (bytesB : ByteArray) (spec a : _root_.Address),
-            IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
-            packDigest (IxVM.V05.blake3 bytesB) = dB →
+            Ix.Claim.de bytesB = .ok (.binding spec a) →
+            packDigest (Address.blake3Pure bytesB) = dB →
             ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
               ClosedShardPartition (shardRuns.map (·.1)) a assumed V entries →
               SelfHashed V →
@@ -3539,8 +3532,8 @@ theorem circuitShardedComposed_seeds_inhabited :
               CallsInROM (run.2.compiled.traceROM run.2.rom) calls)
             shardRuns shardCalls ∧
           ∀ (bytesB : ByteArray) (spec a : _root_.Address),
-            IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
-            packDigest (IxVM.V05.blake3 bytesB) = dB →
+            Ix.Claim.de bytesB = .ok (.binding spec a) →
+            packDigest (Address.blake3Pure bytesB) = dB →
             ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
               ClosedShardPartition (shardRuns.map (·.1)) a assumed V entries →
               SelfHashed V →
@@ -3574,8 +3567,8 @@ theorem aggregated_root_sharded_checkEnv_model_unconditional (W : Type u) [Ix.Ke
     {b : _root_.Address} {S : _root_.Address → Prop}
     {dB : Digest} (runB : AcceptedCircuitRun dB)
     {bytesB : ByteArray} {spec : _root_.Address}
-    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
+    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
     (shardRuns : List (Sigma AcceptedCircuitRun))
     (hSumRom : (shardRuns.map fun r => r.2.rom.entries.length).sum ≤ 2 ^ 39)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}

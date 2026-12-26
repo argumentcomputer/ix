@@ -303,7 +303,7 @@ theorem whnf_struct_core_proj_step (c : ScopedCtx) {args : List (SourceValue F)}
     have e0 := ObsFn.heap_extends ev14
     obtain ⟨E, hE, hredp⟩ := ih.get (.whnf .red_proj) (by lt_calls) ev53 rc sa (.field i) v1 types
       rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono e0 hrc) d Γ (types_mono e0 htypes) s i
-      S' (Bytes.repAddressRef_heapMono₂ addrTy e0 hs) rfl (by resolve_key) hS' x_field rfl
+      S' (repAddress64Ref_heapMono₂ addrTy e0 hs) rfl (by resolve_key) hS' x_field rfl
     have ext := e0.trans (ObsFn.heap_extends ev53)
     obtain ⟨E', hE', hred'⟩ := ih.get (.whnf .whnf_struct_core_spine) (by lt_calls) ev117 rc
       x_field sp types rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono ext hrc) d Γ
@@ -347,7 +347,7 @@ theorem proj_head_step (c : ScopedCtx) (norm cont : Specs.Whnf.Fn)
         cs12.length < calls.length ∧ cs50.length < calls.length ∧ cs234.length < calls.length ∧
         (∀ x ∈ cs12, x ∈ calls) ∧ (∀ x ∈ cs50, x ∈ calls) ∧ (∀ x ∈ cs234, x ∈ calls)))
     (hrc : c.rc h rc) {d : Nat} {Γ : Nat → KExpr} (htypes : c.types Γ h d types)
-    {s : Bytes.Address} {S : KExpr} {As : List KExpr} (hs : RepAddr h s sa)
+    {s : Address64} {S : KExpr} {As : List KExpr} (hs : RepAddr h s sa)
     (hres : c.κ (ixAddr s) ≠ unresolvedKey) (hperm : ProjPermitted c.κ (ixAddr s))
     (hS : c.tm d Γ h S inner) (hAs : c.tml d Γ h As sp) :
     ∃ E', c.tm d Γ h' E' r ∧
@@ -369,7 +369,7 @@ theorem proj_head_step (c : ScopedCtx) (norm cont : Specs.Whnf.Fn)
     have ext := e0.trans (ObsFn.heap_extends ev52)
     obtain ⟨E, hE, hredp⟩ := ih.get (.whnf .red_proj) l3 ev91 rc sa (.field i) v39 types rfl
       (good.sub s3) (RCRep.mono ext hrc) d Γ (types_mono ext htypes) s i S2
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hs) rfl hres hS2 x_field rfl
+      (repAddress64Ref_heapMono₂ addrTy ext hs) rfl hres hS2 x_field rfl
     have ext' := ext.trans (ObsFn.heap_extends ev91)
     have hk : Specs.Whnf.SpineSpec c [rc, x_field, sp, types] m78 r h' cs153 := by
       have := ih.get (.whnf cont) l4 ev155
@@ -387,7 +387,7 @@ theorem proj_head_step (c : ScopedCtx) (norm cont : Specs.Whnf.Fn)
     have esn := Heap.Extends.snoc m78 (.construct kexprEnum "Proj" [sa, .field i, v1])
     have hcell : Tm c.κ d Γ (m78 ++ [.construct kexprEnum "Proj" [sa, .field i, v1]]) 0
         (.proj (c.κ (ixAddr s)) (ZMod.val i) S1) (.ptr (.enum kexprEnum) m78.length) :=
-      .proj List.getElem?_concat_length (Bytes.repAddressRef_heapMono₂ addrTy (ext.trans esn) hs)
+      .proj List.getElem?_concat_length (repAddress64Ref_heapMono₂ addrTy (ext.trans esn) hs)
         (Tm.mono (e1.trans esn) hS1)
     exact ⟨_, ih.get (.whnf .apply_spine) l3 ev236 _ sp rfl (good.sub s3) d Γ 0 _ As hcell
       (tml_mono (ext.trans esn) hAs), red_mkAppN As (.projArg hred1)⟩

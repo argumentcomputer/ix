@@ -3,7 +3,7 @@ import IxVM_A_Refinement.Levels.Spec
 import IxVM_A_Refinement.Nat.Levels
 import IxVM_A_Refinement.Nat.Basic
 import IxVM_A_Refinement.Nat.Utf8
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelCheck
 
 /-! # Zeta-transparent heads, telescopes, spines, and exact structural equality
@@ -98,8 +98,8 @@ theorem TmOExact.sort_of_load {κ : _root_.Address → KKey} {h : Heap F} {E : K
 theorem TmOExact.const_of_load {κ : _root_.Address → KKey} {h : Heap F} {E : KExpr}
     {p xa xls : SourceValue F} (hp : TmOExact κ h E p)
     (ld : loadValue h p = .ok (.construct kexprEnum "Const" [xa, xls])) :
-    ∃ (a : Bytes.Address) (ls : List KLevel),
-      E = .const (κ (ixAddr a)) ls ∧ Bytes.RepAddressRef addrTy h a xa ∧ RepKLevelList h ls xls := by
+    ∃ (a : Address64) (ls : List KLevel),
+      E = .const (κ (ixAddr a)) ls ∧ RepAddress64Ref addrTy h a xa ∧ RepKLevelList h ls xls := by
   obtain ⟨k, rep⟩ := hp
   exact rep.const_of_load ld
 
@@ -141,9 +141,9 @@ theorem TmOExact.letE_of_load {κ : _root_.Address → KKey} {h : Heap F} {E : K
 theorem TmOExact.proj_of_load {κ : _root_.Address → KKey} {h : Heap F} {E : KExpr}
     {p xa xi xe : SourceValue F} (hp : TmOExact κ h E p)
     (ld : loadValue h p = .ok (.construct kexprEnum "Proj" [xa, xi, xe])) :
-    ∃ (a : Bytes.Address) (i : F) (Es : KExpr),
+    ∃ (a : Address64) (i : F) (Es : KExpr),
       xi = .field i ∧ E = .proj (κ (ixAddr a)) (ZMod.val i) Es ∧
-      Bytes.RepAddressRef addrTy h a xa ∧ TmOExact κ h Es xe := by
+      RepAddress64Ref addrTy h a xa ∧ TmOExact κ h Es xe := by
   obtain ⟨k, rep⟩ := hp
   obtain ⟨a, i, Es, rfl, rfl, ra, he⟩ := rep.proj_of_load ld
   exact ⟨a, i, Es, rfl, rfl, ra, ⟨k, he⟩⟩
@@ -927,7 +927,7 @@ private theorem zeta_struct_eq_bundle {κ : _root_.Address → KKey} (hinj : Fun
             (sub fun c hc' => by rw [hc]; simp [hc']) e2
           obtain ⟨aa, lsa, rfl, raa, rlsa⟩ := TmOExact.const_of_load (hva.mono e2.heap_extends) ld1
           obtain ⟨ab, lsb, rfl, rab, rlsb⟩ := TmOExact.const_of_load hvb ld2
-          obtain ⟨heq, rfl⟩ := Lib.address_eq_spec e3 raa rab
+          obtain ⟨heq, rfl⟩ := Lib.address_eq64_spec e3 raa rab
           have hab : aa = ab := by
             by_contra hne; rw [ite_eq_right hne] at heq
             exact absurd (Value.field.inj heq) (by decide)
@@ -945,7 +945,7 @@ private theorem zeta_struct_eq_bundle {κ : _root_.Address → KKey} (hinj : Fun
             (sub fun c hc' => by rw [hc]; simp [hc']) e2
           obtain ⟨aa, lsa, rfl, raa, -⟩ := TmOExact.const_of_load (hva.mono e2.heap_extends) ld1
           obtain ⟨ab, lsb, rfl, rab, -⟩ := TmOExact.const_of_load hvb ld2
-          obtain ⟨heq, -⟩ := Lib.address_eq_spec e3 raa rab
+          obtain ⟨heq, -⟩ := Lib.address_eq64_spec e3 raa rab
           have hab : aa ≠ ab := fun h => by subst h; rw [ite_eq_left rfl] at heq; exact hne heq
           rw [ite_eq_right (fun h => hab (ixAddr_inj (hinj (Expr.const.inj h).1)))]
         | .Const_other (v_yahvaeuc := va) (m_rasepwbe := m1) (cs_gjslryle := cs1)
@@ -1125,7 +1125,7 @@ private theorem zeta_struct_eq_bundle {κ : _root_.Address → KKey} (hinj : Fun
           obtain ⟨aa, ia, Ea, rfl, rfl, raa, hea⟩ :=
             TmOExact.proj_of_load (hva.mono e2.heap_extends) ld1
           obtain ⟨ab, ib, Eb, rfl, rfl, rab, heb⟩ := TmOExact.proj_of_load hvb ld2
-          obtain ⟨heq, rfl⟩ := Lib.address_eq_spec e3 raa rab
+          obtain ⟨heq, rfl⟩ := Lib.address_eq64_spec e3 raa rab
           have hab : aa = ab := by
             by_contra hne; rw [ite_eq_right hne] at heq
             exact absurd (Value.field.inj heq) (by decide)
@@ -1162,7 +1162,7 @@ private theorem zeta_struct_eq_bundle {κ : _root_.Address → KKey} (hinj : Fun
           obtain ⟨aa, ia, Ea, rfl, rfl, raa, -⟩ :=
             TmOExact.proj_of_load (hva.mono e2.heap_extends) ld1
           obtain ⟨ab, ib, Eb, rfl, rfl, rab, -⟩ := TmOExact.proj_of_load hvb ld2
-          obtain ⟨heq, -⟩ := Lib.address_eq_spec e3 raa rab
+          obtain ⟨heq, -⟩ := Lib.address_eq64_spec e3 raa rab
           have hab : aa ≠ ab := fun h => by subst h; rw [ite_eq_left rfl] at heq; exact hne heq
           rw [ite_eq_right (fun h => hab (ixAddr_inj (hinj (Expr.proj.inj h).1)))]
         | .Proj_other (v_yahvaeuc := va) (m_rasepwbe := m1) (cs_gjslryle := cs1)

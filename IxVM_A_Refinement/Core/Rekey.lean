@@ -18,52 +18,52 @@ open Aiur.Library Aiur.Library.List
 
 /-- **An address occurs in a heap term**: it is the address of a `Const` or `Proj` cell reachable
 from the pointer through term cells. -/
-inductive AddrIn (h : Heap F) : SourceValue F → Bytes.Address → Prop where
-  | const {addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address}
+inductive AddrIn (h : Heap F) : SourceValue F → Address64 → Prop where
+  | const {addr : Nat} {ap lsp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) :
+      (ra : RepAddress64Ref addrTy h a ap) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | projHead {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Bytes.Address}
+  | projHead {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) :
+      (ra : RepAddress64Ref addrTy h a ap) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | projArg {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Bytes.Address}
+  | projArg {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
       (sub : AddrIn h ep a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | appFn {addr : Nat} {fp ap : SourceValue F} {a : Bytes.Address}
+  | appFn {addr : Nat} {fp ap : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
       (sub : AddrIn h fp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | appArg {addr : Nat} {fp ap : SourceValue F} {a : Bytes.Address}
+  | appArg {addr : Nat} {fp ap : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
       (sub : AddrIn h ap a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | lamTy {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | lamTy {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
       (sub : AddrIn h tp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | lamBody {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | lamBody {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
       (sub : AddrIn h bp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | forallTy {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | forallTy {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
       (sub : AddrIn h tp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | forallBody {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | forallBody {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
       (sub : AddrIn h bp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | letTy {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letTy {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : AddrIn h tp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | letVal {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letVal {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : AddrIn h vp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
-  | letBody {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letBody {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : AddrIn h bp a) :
       AddrIn h (.ptr (.enum kexprEnum) addr) a
@@ -71,54 +71,54 @@ inductive AddrIn (h : Heap F) : SourceValue F → Bytes.Address → Prop where
 
 /-- **An address heads a projection of a heap term**: it is the address of a `Proj` cell
 reachable from the pointer through term cells. -/
-inductive ProjIn (h : Heap F) : SourceValue F → Bytes.Address → Prop where
-  | head {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Bytes.Address}
+inductive ProjIn (h : Heap F) : SourceValue F → Address64 → Prop where
+  | head {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) :
+      (ra : RepAddress64Ref addrTy h a ap) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | projArg {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Bytes.Address}
+  | projArg {addr : Nat} {ap ep : SourceValue F} {i : F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
       (sub : ProjIn h ep a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | appFn {addr : Nat} {fp ap : SourceValue F} {a : Bytes.Address}
+  | appFn {addr : Nat} {fp ap : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
       (sub : ProjIn h fp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | appArg {addr : Nat} {fp ap : SourceValue F} {a : Bytes.Address}
+  | appArg {addr : Nat} {fp ap : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
       (sub : ProjIn h ap a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | lamTy {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | lamTy {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
       (sub : ProjIn h tp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | lamBody {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | lamBody {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
       (sub : ProjIn h bp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | forallTy {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | forallTy {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
       (sub : ProjIn h tp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | forallBody {addr : Nat} {tp bp lp : SourceValue F} {a : Bytes.Address}
+  | forallBody {addr : Nat} {tp bp lp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
       (sub : ProjIn h bp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | letTy {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letTy {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : ProjIn h tp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | letVal {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letVal {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : ProjIn h vp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
-  | letBody {addr : Nat} {tp vp bp : SourceValue F} {a : Bytes.Address}
+  | letBody {addr : Nat} {tp vp bp : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
       (sub : ProjIn h bp a) :
       ProjIn h (.ptr (.enum kexprEnum) addr) a
 
 /-- The head of a projection of a term is an address of the term. -/
-theorem ProjIn.addrIn {h : Heap F} {p : SourceValue F} {a : Bytes.Address} (m : ProjIn h p a) :
+theorem ProjIn.addrIn {h : Heap F} {p : SourceValue F} {a : Address64} (m : ProjIn h p a) :
     AddrIn h p a := by
   induction m with
   | head cell ra => exact .projHead cell ra
@@ -196,13 +196,13 @@ theorem ValRep.rekey {κ₁ κ₂ : _root_.Address → KKey} {h : Heap F} {nl ty
   ⟨rep.1, rep.2.1, rep.2.2.1, TmC.rekey rep.2.2.2 agree perm⟩
 
 /-- **An address occurs in a rule list**: in the right-hand side of one of its rules. -/
-inductive RulesAddrIn (h : Heap F) : SourceValue F → Bytes.Address → Prop where
-  | head {addr : Nat} {cidx nf rhs rest : SourceValue F} {a : Bytes.Address}
+inductive RulesAddrIn (h : Heap F) : SourceValue F → Address64 → Prop where
+  | head {addr : Nat} {cidx nf rhs rest : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct krrListEnum "Cons"
         [.construct krrEnum "Mk" [cidx, nf, rhs], rest]))
       (sub : AddrIn h rhs a) :
       RulesAddrIn h (.ptr (.enum krrListEnum) addr) a
-  | tail {addr : Nat} {v rest : SourceValue F} {a : Bytes.Address}
+  | tail {addr : Nat} {v rest : SourceValue F} {a : Address64}
       (cell : h[addr]? = some (.construct krrListEnum "Cons" [v, rest]))
       (sub : RulesAddrIn h rest a) :
       RulesAddrIn h (.ptr (.enum krrListEnum) addr) a
@@ -225,29 +225,29 @@ theorem RulesRep.rekey {κ₁ κ₂ : _root_.Address → KKey} {h : Heap F}
 
 /-- **An address occurs in a loaded constant**: in its type, its value or a rule's right-hand
 side. -/
-inductive CIAddrIn (h : Heap F) : SourceValue F → Bytes.Address → Prop where
-  | axio {nl ty u : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+inductive CIAddrIn (h : Heap F) : SourceValue F → Address64 → Prop where
+  | axio {nl ty u : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Axiom" [nl, ty, u]) a
-  | opaq {nl ty val u : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | opaq {nl ty val u : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Opaque" [nl, ty, val, u]) a
-  | defnTy {nl ty val sf hint : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | defnTy {nl ty val sf hint : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Defn" [nl, ty, val, sf, hint]) a
-  | defnVal {nl ty val sf hint : SourceValue F} {a : Bytes.Address} (sub : AddrIn h val a) :
+  | defnVal {nl ty val sf hint : SourceValue F} {a : Address64} (sub : AddrIn h val a) :
       CIAddrIn h (.construct kciEnum "Defn" [nl, ty, val, sf, hint]) a
-  | thmTy {nl ty val : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | thmTy {nl ty val : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Thm" [nl, ty, val]) a
-  | thmVal {nl ty val : SourceValue F} {a : Bytes.Address} (sub : AddrIn h val a) :
+  | thmVal {nl ty val : SourceValue F} {a : Address64} (sub : AddrIn h val a) :
       CIAddrIn h (.construct kciEnum "Thm" [nl, ty, val]) a
-  | quot {nl ty kind : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | quot {nl ty kind : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Quot" [nl, ty, kind]) a
-  | induct {nl ty np ni nc u blk idx : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | induct {nl ty np ni nc u blk idx : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) a
-  | ctor {nl ty blk ind cidx np nf u : SourceValue F} {a : Bytes.Address} (sub : AddrIn h ty a) :
+  | ctor {nl ty blk ind cidx np nf u : SourceValue F} {a : Address64} (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u]) a
-  | recTy {nl ty np ni nm nmi rules k u blk idx : SourceValue F} {a : Bytes.Address}
+  | recTy {nl ty np ni nm nmi rules k u blk idx : SourceValue F} {a : Address64}
       (sub : AddrIn h ty a) :
       CIAddrIn h (.construct kciEnum "Rec" [nl, ty, np, ni, nm, nmi, rules, k, u, blk, idx]) a
-  | recRule {nl ty np ni nm nmi rules k u blk idx : SourceValue F} {a : Bytes.Address}
+  | recRule {nl ty np ni nm nmi rules k u blk idx : SourceValue F} {a : Address64}
       (sub : RulesAddrIn h rules a) :
       CIAddrIn h (.construct kciEnum "Rec" [nl, ty, np, ni, nm, nmi, rules, k, u, blk, idx]) a
 
@@ -260,7 +260,7 @@ theorem CIRep.rekey {κ₁ κ₂ : _root_.Address → KKey} {h : Heap F} {v : So
     (agree : ∀ a, CIAddrIn h v a → κ₂ (ixAddr a) = κ₁ (ixAddr a))
     (perm : ∀ a, ProjPermitted κ₁ (ixAddr a) → ProjPermitted κ₂ (ixAddr a)) :
     CIRep κ₂ h v ci := by
-  have pm : ∀ {p : SourceValue F} (a : Bytes.Address), ProjIn h p a →
+  have pm : ∀ {p : SourceValue F} (a : Address64), ProjIn h p a →
       ProjPermitted κ₁ (ixAddr a) → ProjPermitted κ₂ (ixAddr a) := fun a _ => perm a
   cases rep with
   | axio hv => exact .axio (hv.rekey (fun a m => agree a (.axio m)) pm)

@@ -52,8 +52,8 @@ that hash no collision with the store. -/
 theorem record_escape {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) {x : _root_.Address}
     {cm₀ cm : Ixon.Constant} (hrec : Ix.Cert.recordAt E x = some cm₀) {raw : ByteArray}
-    (hh : Hashed cs raw) (ha : IxVM.V05.blake3 raw = x)
-    (hex : IxVM.V05.Ixon.deConstantExact raw = .ok cm) : cm = cm₀ := by
+    (hh : Hashed cs raw) (ha : Address.blake3Pure raw = x)
+    (hex : Ixon.deConstantExact raw = .ok cm) : cm = cm₀ := by
   have hrec' : (E.consts.get? x).bind (·.get?) = some cm₀ := hrec
   cases hg : E.consts.get? x with
   | none =>
@@ -135,34 +135,34 @@ theorem decoded_loads {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Option
     (fun _ => False) (Decl.ScopeResolved.of_no_loads fun _ h => h.elim)
 
 theorem basis_indRecord {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Option Nat) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
       (cm cb : Ixon.Constant) (p : Ixon.InductiveProj) (xs : Array Ixon.MutConst)
       (ind : Ixon.Inductive),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good (bctx E lim).stored.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     Ix.Cert.recordAt (bctx E lim).stored.E (ixAddr a) = some cm → cm.info = .iPrj p →
     Ix.Cert.recordAt (bctx E lim).stored.E p.block = some cb → cb.info = .muts xs →
     xs[p.idx.toNat]? = some (.indc ind) →
-    ∃ (nl ty u blk : SourceValue F) (b : Bytes.Address),
+    ∃ (nl ty u blk : SourceValue F) (b : Address64),
       loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, .field (ind.params.toNat : F),
         .field (ind.indices.toNat : F), .field (ind.ctors.size : F), u, blk,
         .field (p.idx.toNat : F)]) ∧
-      Bytes.RepAddressRef addrTy h' b blk ∧ ixAddr b = p.block ∧
+      RepAddress64Ref addrTy h' b blk ∧ ixAddr b = p.block ∧
       p.idx.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56 :=
   (decoded_loads hdec lim).indRecord
 
 theorem basis_recordShape {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Option Nat) :
     ∀ (ap r : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (cst : Ixon.Constant),
+      (a : Address64) (cst : Ixon.Constant),
     ObsFn W "Ingress::load_verified_constant" [ap] h r h' cs → Good (bctx E lim).stored.toCtx cs →
-    Bytes.RepAddressRef addrTy h a ap →
+    RepAddress64Ref addrTy h a ap →
     Ix.Cert.recordAt (bctx E lim).stored.E (ixAddr a) = some cst →
     Specs.Callees.ConstShapeRep h' cst r :=
   (decoded_loads hdec lim).recordShape
 
 theorem basis_canonical {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Option Nat) :
     ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
+    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
     (bctx E lim).stored.E.consts.get? x = some lc →
     lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
       ∀ cm, lc.get? = some cm → cm.info = info :=
@@ -180,9 +180,9 @@ theorem basisEnv_noTable {k : Ix.Kernel.Key .anon} {tbl : Ix.Kernel.ProjTable .a
 
 theorem basis_projCtorTele (E : Ixon.Env) (lim : Option Nat) :
     ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Good (bctx E lim).stored.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp → ip = .field i →
+    RepAddress64Ref addrTy h b bp → ip = .field i →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat)
       (tbl : Ix.Kernel.ProjTable .anon),
       (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) =
@@ -204,15 +204,15 @@ theorem basis_projFire (E : Ixon.Env) (lim : Option Nat) :
 theorem basis_inductRecord {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E)
     (lim : Option Nat) :
     ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F),
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → Good (bctx E lim).stored.toCtx cs →
-      Bytes.RepAddressRef addrTy h a addr →
+      RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
       Ix.Cert.recordAt (bctx E lim).stored.E (ixAddr a) = some cm ∧
-      Bytes.RepAddressRef addrTy h' b blk ∧
+      RepAddress64Ref addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩ := by
   intro addr ptr h h' cs a nl ty np ni nc u blk idx ev _ hres hg ha hld
   obtain ⟨cm₀, -, hrec₀⟩ := stored_row hE hres (ixAddr_not_marker a)
@@ -225,13 +225,13 @@ theorem basis_inductRecord {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisSto
 theorem basis_inductBlock {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E)
     (lim : Option Nat) :
     ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a b : Bytes.Address) (nl ty np ni nc u blk : SourceValue F) (i : F),
+      (a b : Address64) (nl ty np ni nc u blk : SourceValue F) (i : F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → Good (bctx E lim).stored.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt (bctx E lim).stored.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind) := by
@@ -268,7 +268,7 @@ its canonical bytes. -/
 theorem proj_stored {p : Ixon.Constant}
     (hp : p ∈ RowReader.expectedProjsOf StoreInhabit.basisRows)
     (hnm : StoreInhabit.isMutsInfo p.info = false) {x : _root_.Address}
-    (hx : x = IxVM.V05.blake3 (Ixon.serConstant p)) :
+    (hx : x = Address.blake3Pure (Ixon.serConstant p)) :
     (basisEnv.find? (IxVM.Consistency.keyOf ctab x)).isSome = true := by
   subst hx
   rw [← LoadedReads.keyOf_eq]

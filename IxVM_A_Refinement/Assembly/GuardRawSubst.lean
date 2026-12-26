@@ -356,7 +356,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
         shiftBound ⟨_, inner⟩ child
       subst result heap
       exact ⟨_, .proj (by simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+        (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
         (hi.mono (Heap.Extends.snoc _ _))⟩
     | .other_n1_other (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
         (hne_nctsiiom := n1) (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4)
@@ -575,7 +575,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
         shiftBound ⟨_, inner⟩ child
       subst result heap
       exact ⟨_, .proj (by simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+        (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
         (hi.mono (Heap.Extends.snoc _ _))⟩
     | .other_n1_other (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
         (hne_nctsiiom := n1) (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4)

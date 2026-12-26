@@ -24,8 +24,8 @@ set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 
 theorem ctor_zero_ok_head_go {κ : _root_.Address → KKey} {Γ : Nat → KExpr}
-    {t_addr : Bytes.Address} {T : KKey} {ℓ_res : KLevel} {us₀ : List KLevel}
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → ixAddr a = ixAddr t_addr) :
+    {t_addr : Address64} {T : KKey} {ℓ_res : KLevel} {us₀ : List KLevel}
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → ixAddr a = ixAddr t_addr) :
     ∀ (n : Nat) {k : Nat} {R E : KExpr} {rbs ebs : List (KExpr × Ix.Kernel.BinderMeta)}
       {rargs eargs : List KExpr} {pe pt pres r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
@@ -35,7 +35,7 @@ theorem ctor_zero_ok_head_go {κ : _root_.Address → KKey} {Γ : Nat → KExpr}
         famHead T (ebs.getD idx default).1 = false ∨
         RawRecSpine T (rbs.getD idx default).1 (ebs.getD idx default).1) →
       RawTmExact κ 0 Γ h k R E pe →
-      Bytes.RepAddressRef addrTy h t_addr pt →
+      RepAddress64Ref addrTy h t_addr pt →
       RepKLevel h ℓ_res pres →
       ObsFn W "KernelCheck::ctor_zero_ok" [pe, pt, pres] h r h' cs →
       ctorZeroOk T ℓ_res.zeronessOf E = true
@@ -112,8 +112,8 @@ theorem ctor_zero_ok_head_go {κ : _root_.Address → KKey} {Γ : Nat → KExpr}
                 injection hR_c with hc_eq _
                 have ha_eq : a_c = t_addr := ixAddr_inj (hκ_inj a_c hc_eq.symm)
                 subst ha_eq
-                obtain ⟨hv_eq, _⟩ := Lib.address_eq_spec ev_eq ha_c
-                  (Bytes.repAddressRef_heapMono₂ addrTy ext123 hpt)
+                obtain ⟨hv_eq, _⟩ := Lib.address_eq64_spec ev_eq ha_c
+                  (repAddress64Ref_heapMono₂ addrTy ext123 hpt)
                 simp at hv_eq
                 exact (hne_eq hv_eq).elim
               | other _ ld_h hne_c _ _ _ =>
@@ -138,12 +138,12 @@ theorem ctor_zero_ok_head_go {κ : _root_.Address → KKey} {Γ : Nat → KExpr}
             have h := hdoms (idx + 1) (by omega)
             simpa [List.getD_cons_succ] using h
           have hrec := ctor_zero_ok_head_go hκ_inj m hstR₁ hstE₁ hdoms' (hbo.mono ext_all)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_all hpt) (hres.mono ext_all) ev_rec
+            (repAddress64Ref_heapMono₂ addrTy ext_all hpt) (hres.mono ext_all) ev_rec
           simp [ctorZeroOk, bmeta, hpw, hfam_dom, hrec]
     | _ => simp [Expr.stripPis] at hstR
 
 theorem ctor_zero_all_bounded_head {t : Ix.Kernel.RoleTable}
-    {b₀ a_t : Bytes.Address} {T : KKey} {nP : Nat} {ind_lvl : KLevel}
+    {b₀ a_t : Address64} {T : KKey} {nP : Nat} {ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     (hwf : t.wf = true)
@@ -165,8 +165,8 @@ theorem ctor_zero_all_bounded_head {t : Ix.Kernel.RoleTable}
     ∀ (m j : Nat) {bp pt pind r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       m + j = ctors.length →
       (∀ x ∈ cs, x ∈ cs_root) →
-      Bytes.RepAddressRef addrTy h b₀ bp →
-      Bytes.RepAddressRef addrTy h a_t pt →
+      RepAddress64Ref addrTy h b₀ bp →
+      RepAddress64Ref addrTy h a_t pt →
       RepKLevel h ind_lvl pind →
       ObsFn W "KernelCheck::ctor_zero_all"
         [bp, .field 0, .field (ctors.length : F), .field (j : F), pt, pind] h r h' cs →
@@ -210,24 +210,24 @@ theorem ctor_zero_all_bounded_head {t : Ix.Kernel.RoleTable}
           rwa [hlps_cj, posOf_range] at h0
         obtain ⟨rcbs, rargs, cbs, eargs, us₀, hstR, hstE, hdoms⟩ :=
           hctor_sp k (by omega) c_j cvCa₀ hc_j hcA_j
-        have hκ_inj : ∀ a : Bytes.Address, keyOf t (ixAddr a) = T → ixAddr a = ixAddr a_t := by
+        have hκ_inj : ∀ a : Address64, keyOf t (ixAddr a) = T → ixAddr a = ixAddr a_t := by
           intro a ha
           rw [hT_eq] at ha
           exact nat_keyOf_injective hwf ha
         exact ctor_zero_ok_head_go hκ_inj (nP + c_j.2) hstR hstE hdoms (hcty_raw.mono ev_params.heap_extends)
-          (Bytes.repAddressRef_heapMono₂ addrTy e1 hpt)
+          (repAddress64Ref_heapMono₂ addrTy e1 hpt)
           (repKLevel_heapMono₂ e1 hpind) ev_cz
       · have hv171 : v208 = .field ((j + 1 : Nat) : F) := evalBinOp_add_nat j 1 op_add
         rw [hv171] at ev_rec
         exact ctor_zero_all_bounded_head hwf hlps_ctors hT_eq hcload hctor_sp hnCtors_lt
           m (j + 1) (by omega) hsub_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hbp)
-          (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hpt)
+          (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hbp)
+          (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hpt)
           (repKLevel_heapMono₂ (e1.trans e2) hpind) ev_rec
           k (by omega) hkt cA hcA
 
 theorem former_decl_ok_bounded_head {c : Ctx}
-    {b₀ : Bytes.Address} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
+    {b₀ : Address64} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     {pty bp pind r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -251,7 +251,7 @@ theorem former_decl_ok_bounded_head {c : Ctx}
     (hsub : ∀ x ∈ cs, x ∈ cs_root)
     (hgood : Good c cs)
     (hty : TmExact c.κ 0 (fun _ => default) h 0 ty pty)
-    (hbp : Bytes.RepAddressRef addrTy h b₀ bp)
+    (hbp : RepAddress64Ref addrTy h b₀ bp)
     (hpind : RepKLevel h ind_lvl pind)
     (ev : ObsFn W "KernelCheck::former_decl_ok"
       [pty, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),
@@ -280,14 +280,14 @@ theorem former_decl_ok_bounded_head {c : Ctx}
     have hg_ip : Good c cs_ip := hgood.sub (fun x hx => by simp [hc, hx])
     obtain ⟨a_t, ha_t, hix_t⟩ :=
       compute_iprj_addr_spec (idx := 0) (by omega)
-        (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hbp) hg_ip ev_iprj
+        (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hbp) hg_ip ev_iprj
     have e3 := ev_iprj.heap_extends
     have hT_at : T = keyOf c.t (ixAddr a_t) := by
       rw [hT_iprj, hix_t]
     have hsub_cz : ∀ x ∈ cs_cz, x ∈ cs_root := fun x hx => hsub x (by simp [hc, hx])
     have hcz := ctor_zero_all_bounded_head hwf hlps_ctors hT_at hcload hctor_sp hnCtors_lt
       ctors.length 0 (by omega) hsub_cz
-      (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans (e2.trans e3)) hbp)
+      (repAddress64Ref_heapMono₂ addrTy (e1.trans (e2.trans e3)) hbp)
       ha_t
       (repKLevel_heapMono₂ (e1.trans (e2.trans e3)) hpind) ev_cz
     exact Or.inr ⟨hnIdx_ne, fun k hk cA hcA =>

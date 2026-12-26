@@ -327,14 +327,14 @@ private theorem tmExact_store_letE {κ : _root_.Address → KKey} {d : Nat} {Γ 
   .letE (by simp) (rt.mono ext) (rv.mono ext) (rb.mono ext)
 
 private theorem tmExact_store_proj {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
-    {h : Heap F} {k : Nat} {a : Bytes.Address} [Resolved (κ (ixAddr a))]
+    {h : Heap F} {k : Nat} {a : Address64} [Resolved (κ (ixAddr a))]
     [ProjPermitted κ (ixAddr a)] {i : F} {E : KExpr} {ap ep : SourceValue F}
-    (ra : Bytes.RepAddressRef addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
+    (ra : RepAddress64Ref addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
     TmExact κ d Γ (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) k
       (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) h.length) :=
   let ext : Heap.Extends h (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) :=
     Heap.Extends.snoc _ _
-  .proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (re.mono ext)
+  .proj (by simp) (repAddress64Ref_heapMono₂ addrTy ext ra) (re.mono ext)
 
 private theorem tmExact_copy_sort {κ : _root_.Address → KKey} {d d' : Nat} {Γ Γ' : Nat → KExpr}
     {h : Heap F} {k k' : Nat} {E : KExpr} {e lp : SourceValue F}
@@ -353,7 +353,7 @@ private theorem tmExact_copy_const {κ : _root_.Address → KKey} {d d' : Nat} {
   obtain ⟨a, ls, rfl, ra, rls⟩ := hE.const_of_load ld
   have : Resolved _ := ⟨hE.toTm.const_key_ne⟩
   have ext : Heap.Extends h (h ++ [.construct kexprEnum "Const" [ap, lsp]]) := Heap.Extends.snoc _ _
-  exact .const (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (rls.mono ext)
+  exact .const (by simp) (repAddress64Ref_heapMono₂ addrTy ext ra) (rls.mono ext)
 
 private theorem tmExact_copy_lit {κ : _root_.Address → KKey} {d d' : Nat} {Γ Γ' : Nat → KExpr}
     {h : Heap F} {k k' : Nat} {E : KExpr} {e lp : SourceValue F}
@@ -557,7 +557,7 @@ private theorem subst_exact_bundle (κ : _root_.Address → KKey) :
         obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
         have : Resolved _ := ⟨hE.toTm.proj_key_ne⟩
         have : ProjPermitted _ _ := hE.toTm.proj_permitted ld ra
-        exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+        exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
           ((ih _ _ _ _ _ _ rsubst_lt_calls e3 (bounded_sub rsubst_sub_calls bd)).1
             rfl _ s c rfl hs s₁ s₂ hsum d Γ Es hes)
       | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
@@ -714,7 +714,7 @@ private theorem subst_exact_bundle (κ : _root_.Address → KKey) :
         obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
         have : Resolved _ := ⟨hE.toTm.proj_key_ne⟩
         have : ProjPermitted _ _ := hE.toTm.proj_permitted ld ra
-        exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+        exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
           ((ih _ _ _ _ _ _ rsubst_lt_calls e3 (bounded_sub rsubst_sub_calls bd)).2.2.1
             rfl _ s c rfl s₁ s₂ hsum hs₁ d Γ Es hs₂ hes (SubstAux.idxAll_proj_inv hn ld))
       | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
@@ -882,7 +882,7 @@ private theorem subst_exact_bundle (κ : _root_.Address → KKey) :
         obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hB.proj_of_load ld
         have : Resolved _ := ⟨hB.toTm.proj_key_ne⟩
         have : ProjPermitted _ _ := hB.toTm.proj_permitted ld ra
-        exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+        exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
           ((ih _ _ _ _ _ _ rsubst_lt_calls e3 (bounded_sub rsubst_sub_calls bd)).2.2.2.2.1
             rfl _ arg j rfl d Γ Es A hes hA)
       | .n1_n1_other (ev14 := e1) (ev37 := e2) (sg_nijhquyq := sg) (ld_cazaqiwm := ld)

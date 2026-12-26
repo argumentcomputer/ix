@@ -67,12 +67,12 @@ theorem storeNoCollision_of_view {calls : List (Call F)} {E₀ : Ixon.Env}
     {V : View} {extra : List ByteArray}
     (hload : LoadedBy calls E₀)
     (hrb : ∀ rb, E₀.roleBinding = some rb →
-      Hashed calls rb.bytes ∧ IxVM.V05.blake3 rb.bytes = rb.address)
+      Hashed calls rb.bytes ∧ Address.blake3Pure rb.bytes = rb.address)
     (hno : ¬ V.HashedCollision extra calls) :
     ¬ View.HashedCollision { env := E₀ } [] calls := by
   have hpre : ∀ {x : _root_.Address} {held : ByteArray},
-      IxVM.V05.View.Preimage { env := E₀ } x held →
-      Hashed calls held ∧ IxVM.V05.blake3 held = x := by
+      ({ env := E₀ } : View).Preimage x held →
+      Hashed calls held ∧ Address.blake3Pure held = x := by
     intro x held hp
     rcases hp with ⟨lc, hget, rfl⟩ | hblob | ⟨rb, hr, rfl, rfl⟩ | ⟨tr, htr, -, -⟩
     · exact hload.1 x lc hget
@@ -80,10 +80,10 @@ theorem storeNoCollision_of_view {calls : List (Call F)} {E₀ : Ixon.Env}
     · exact hrb rb hr
     · cases htr
   have hanchor : ∀ {x : _root_.Address} {held : ByteArray},
-      (IxVM.V05.View.Preimage { env := E₀ } x held ∨
-        (held ∈ ([] : List ByteArray) ∧ IxVM.V05.blake3 held = x) ∨
-        (Hashed calls held ∧ IxVM.V05.blake3 held = x)) →
-      Hashed calls held ∧ IxVM.V05.blake3 held = x := by
+      (({ env := E₀ } : View).Preimage x held ∨
+        (held ∈ ([] : List ByteArray) ∧ Address.blake3Pure held = x) ∨
+        (Hashed calls held ∧ Address.blake3Pure held = x)) →
+      Hashed calls held ∧ Address.blake3Pure held = x := by
     intro x held hsrc
     rcases hsrc with hp | ⟨hm, -⟩ | hh
     · exact hpre hp
@@ -92,20 +92,25 @@ theorem storeNoCollision_of_view {calls : List (Call F)} {E₀ : Ixon.Env}
   intro hcol
   apply hno
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · exact Or.inl ⟨x, held, bytes, Or.inr (Or.inr (hanchor hsrc)), hh, hne, hblk⟩
   · exact Or.inr (Or.inl ⟨x, held, image, blk, cb, ms, Or.inr (Or.inr (hanchor hsrc)), hb, hdec,
       hms, himg, hne, hblk⟩)
-  · refine Or.inr (Or.inr ⟨bytes, Or.inr ?_, hpad⟩)
+  · refine Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr ?_, hpad⟩))
     rcases hsrc with hp | hh
     · exact (hpre hp).1
     · exact hh
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, Or.inr ?_, hh, hne, hpk⟩))
+    rcases hsrc with hm | hh0
+    · cases hm
+    · exact hh0
 
 /-- **A binding run that hashes no collision with a view hashes none with its store.** -/
 theorem storeNoCollision_of_binding {calls : List (Call F)} {V : View} {extra : List ByteArray}
     {a : _root_.Address} {tb : ByteArray} {t : Ix.Kernel.RoleTable}
     (htb : Hashed calls tb)
-    (hadm : IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t)
     (hno : ¬ V.HashedCollision extra calls) :
     ¬ View.HashedCollision { env := Claim.runEnv ⟨a, tb⟩ (t := t) calls } [] calls := by
   refine storeNoCollision_of_view
@@ -113,7 +118,7 @@ theorem storeNoCollision_of_binding {calls : List (Call F)} {V : View} {extra : 
   intro rb hrb
   have e : rb = { address := a, bytes := tb } := (Option.some.inj hrb).symm
   subst e
-  have hauth := ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).authentic
+  have hauth := ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).authentic
   exact ⟨htb, hauth⟩
 
 /-! ## Plain closure facts at `noPayload` -/
@@ -387,22 +392,22 @@ private theorem literals_of_run {calls : List (Call F)} {bAddr : _root_.Address}
     ∀ A c ind, New (groupStore t E₀ Pay g) (groupStore t E₀ Pay (g + 1)) A →
       recordOf (groupStore t E₀ Pay (g + 1)) A = some c →
       c.info = .muts #[.indc ind] →
-      keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-      keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-      keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-      keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName := by
+      keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+      keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+      keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+      keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName := by
   intro A c ind _ hc hmuts
-  have hmemR' : recordOf (groupStore t E₀ Pay (g + 1)) (IxVM.V05.memberAddr A 0 (.indc ind)) =
+  have hmemR' : recordOf (groupStore t E₀ Pay (g + 1)) (memberAddr A 0 (.indc ind)) =
       some (memberProjection A 0 (.indc ind)) :=
     (hcl.2 A c #[.indc ind] hc hmuts 0 (.indc ind) rfl).1
-  have hmemE : recordOf E₀ (IxVM.V05.memberAddr A 0 (.indc ind)) =
+  have hmemE : recordOf E₀ (memberAddr A 0 (.indc ind)) =
       some (memberProjection A 0 (.indc ind)) :=
     ((groupStore_recordOf hb (Nat.le_succ_of_le hg6)).mp hmemR').2
   have hne : ∀ r : Ix.Kernel.Role,
       (r = .stringOfList ∨ r = .listNil ∨ r = .listCons ∨ r = .charOfNat) →
-      keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.roleKey r := by
+      keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.roleKey r := by
     intro r hr hk
-    have had : t.addressOf? r = some (IxVM.V05.memberAddr A 0 (.indc ind)) :=
+    have had : t.addressOf? r = some (memberAddr A 0 (.indc ind)) :=
       Core.addressOf_of_keyOf (wf_of_check hcheck) (by rw [LoadedReads.keyOf_eq]; exact hk)
     exact validateRole_literal_not_iPrj hC.runStore hr
       (hvalAll _ r (role_mem_roleGroup r)) had hmemE rfl
@@ -421,7 +426,7 @@ theorem groupStoresOfRun_closed (calls : List (Call F)) :
   · exact Or.inl hcol
   right
   have hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂ := by
+      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂ := by
     rcases Claim.noColl_or_hashedCollision V extra calls with h | h
     · exact absurd h hcol
     · exact h
@@ -438,7 +443,7 @@ theorem groupStoresOfRun_closed (calls : List (Call F)) :
   have hax := axiomRoles_of_run hC hval
   have hbr : BasisRolesStored t := basisRolesStored_of_pinned hpin
   have hcheck : t.check = .ok () :=
-    ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
+    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
   have hroots : RootsSafe t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) :=
     RootsSafe.of_run hC hval (rootsAndTheoremsSafe_of_run hC hval)
   have hvalAll : ∀ g, ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r := by

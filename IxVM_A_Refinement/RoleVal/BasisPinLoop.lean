@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.RoleVal.TableParse
 import IxVM_A_Refinement.RoleVal.BasisPins
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import Ix.IxVM_A.Consistency.TableValid
 
 /-! # The basis pin loop of `KernelRoles::load_role_table`
@@ -36,25 +36,25 @@ set_option linter.unnecessarySimpa false
 pairs `lb` as entries, roles ascending; its address index holds exactly one entry per pair, at
 the pair's address, the role's number plus one. -/
 def ParsedBindings (h : Heap F) (tbl : SourceValue F)
-    (lb : List (Ix.Kernel.Role × Bytes.Address)) : Prop :=
+    (lb : List (Ix.Kernel.Role × Address64)) : Prop :=
   lb.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
   ∃ (bp byRole byAddr ev : SourceValue F) (ents : List (Nat × SourceValue F))
-    (es : List (Bytes.Address × SourceValue F)),
+    (es : List (Address64 × SourceValue F)),
     loadValue h tbl = .ok (.construct rtEnum "Mk" [bp, byRole, byAddr, ev]) ∧
     RoleMapEntries roleAddrMapEnum h ents byRole ∧ BoundEntriesOf h lb ents ∧
     Claim.RBTreeBST .field h es byAddr ∧ IndexEntriesOf [] lb es
 
 theorem ParsedBindings.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) {tbl : SourceValue F}
-    {lb : List (Ix.Kernel.Role × Bytes.Address)} (hp : ParsedBindings h₁ tbl lb) :
+    {lb : List (Ix.Kernel.Role × Address64)} (hp : ParsedBindings h₁ tbl lb) :
     ParsedBindings h₂ tbl lb := by
   obtain ⟨hasc, bp, byRole, byAddr, ev, ents, es, hl, hent, hbnd, hbst, hidx⟩ := hp
   exact ⟨hasc, bp, byRole, byAddr, ev, ents, es, ext.loadValue_eq hl, hent.mono ext,
     hbnd.mono ext, hbst.mono ext, hidx⟩
 
 /-- The keys of entries paired with ascending roles are ascending and small. -/
-theorem keys_of_forall₂ {R : (Ix.Kernel.Role × Bytes.Address) → (Nat × SourceValue F) → Prop}
+theorem keys_of_forall₂ {R : (Ix.Kernel.Role × Address64) → (Nat × SourceValue F) → Prop}
     (hR : ∀ p q, R p q → q.1 = p.1.idx) :
-    ∀ {lb : List (Ix.Kernel.Role × Bytes.Address)} {ents : List (Nat × SourceValue F)},
+    ∀ {lb : List (Ix.Kernel.Role × Address64)} {ents : List (Nat × SourceValue F)},
       List.Forall₂ R lb ents → lb.Pairwise (fun p q => p.1.idx < q.1.idx) →
       ents.Pairwise (fun p q => p.1 < q.1) ∧ ∀ p ∈ ents, p.1 < 4294967296
   | [], [], .nil, _ => ⟨.nil, by simp⟩
@@ -75,11 +75,11 @@ theorem keys_of_forall₂ {R : (Ix.Kernel.Role × Bytes.Address) → (Nat × Sou
 
 /-- **`role_bound_addr_or_zero` at a role read** returns the role's address. -/
 theorem role_bound_addr_or_zero_parsed {h : Heap F} {tbl : SourceValue F}
-    {lb : List (Ix.Kernel.Role × Bytes.Address)} (hp : ParsedBindings h tbl lb)
-    {ro : Ix.Kernel.Role} {a : Bytes.Address} (hm : (ro, a) ∈ lb)
+    {lb : List (Ix.Kernel.Role × Address64)} (hp : ParsedBindings h tbl lb)
+    {ro : Ix.Kernel.Role} {a : Address64} (hm : (ro, a) ∈ lb)
     {r : SourceValue F} {h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "KernelRoles::role_bound_addr_or_zero" [tbl, .field (roleNum ro)] h r h' cs) :
-    Bytes.RepAddressRef addrTy h' a r := by
+    RepAddress64Ref addrTy h' a r := by
   obtain ⟨hasc, bp, byRole, byAddr, evm, ents, es, hl, hent, hbnd, -, -⟩ := hp
   let c₀ : Ctx := { E := default, env := default, t := default, lim := none }
   obtain ⟨res, hs, hres⟩ :=
@@ -94,13 +94,13 @@ theorem role_bound_addr_or_zero_parsed {h : Heap F} {tbl : SourceValue F}
   rcases hres with hsome | ⟨hnone, _⟩
   · injection hsome with hr
     subst hr
-    exact Bytes.repAddressRef_heapMono₂ addrTy ev.heap_extends hrep
+    exact repAddress64Ref_heapMono₂ addrTy ev.heap_extends hrep
   · cases hnone
 
 /-- **`role_is_bound` answers 1 at a role read.** -/
 theorem role_is_bound_parsed {h : Heap F} {tbl : SourceValue F}
-    {lb : List (Ix.Kernel.Role × Bytes.Address)} (hp : ParsedBindings h tbl lb)
-    {ro : Ix.Kernel.Role} {a : Bytes.Address} (hm : (ro, a) ∈ lb)
+    {lb : List (Ix.Kernel.Role × Address64)} (hp : ParsedBindings h tbl lb)
+    {ro : Ix.Kernel.Role} {a : Address64} (hm : (ro, a) ∈ lb)
     {r : SourceValue F} {h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "KernelRoles::role_is_bound" [tbl, .field (roleNum ro)] h r h' cs) :
     r = .field 1 := by
@@ -152,7 +152,7 @@ private theorem seg1_extends {p w t x r : SourceValue F} {h h' : Heap F} {cs : L
 /-- **`KernelRoles::assert_basis_pinned(tbl, k)` on the parsed table**: every prelude role from
 `k` on that the table binds is bound at the committed default table's address. -/
 theorem assert_basis_pinned_loop {h₀ : Heap F} {tbl : SourceValue F}
-    {lb : List (Ix.Kernel.Role × Bytes.Address)} (hp : ParsedBindings h₀ tbl lb) :
+    {lb : List (Ix.Kernel.Role × Address64)} (hp : ParsedBindings h₀ tbl lb) :
     ∀ (n k : Nat), k + n = 37 →
       ∀ {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}, Heap.Extends h₀ h →
         ObsFn W "KernelRoles::assert_basis_pinned" [tbl, .field (k : F)] h r h' calls →
@@ -192,9 +192,9 @@ theorem assert_basis_pinned_loop {h₀ : Heap F} {tbl : SourceValue F}
         | n1 m82 y91 cs102 v136 m139 cs147 v150 m153 cs161 ev104 op97 ev163 ev149 heq193 _ _ _ =>
           have hrep := role_bound_addr_or_zero_parsed
             (hp.mono (ext47.trans ev104.heap_extends)) hm ev163
-          have hb₀' := Bytes.repAddressRef_heapMono₂ addrTy
+          have hb₀' := repAddress64Ref_heapMono₂ addrTy
             (ev104.heap_extends.trans ev163.heap_extends) hb₀
-          obtain ⟨hv, -⟩ := Lib.address_eq_spec ev149 hrep hb₀'
+          obtain ⟨hv, -⟩ := Lib.address_eq64_spec ev149 hrep hb₀'
           rw [heq193] at hv
           by_cases hab : a = b₀
           · rw [ha₀, ← hix, hab]
@@ -217,7 +217,7 @@ exactly (`ParsedBindings`). -/
 theorem load_role_table_bindings {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "KernelRoles::load_role_table" [x_a] h x_tbl h₁ cs) :
-    ∃ (hP : Heap F) (lb : List (Ix.Kernel.Role × Bytes.Address)) (v : SourceValue F)
+    ∃ (hP : Heap F) (lb : List (Ix.Kernel.Role × Address64)) (v : SourceValue F)
       (cs' : List (Call F)),
       ParsedBindings hP x_tbl lb ∧
       ObsFn W "KernelRoles::assert_basis_pinned" [x_tbl, .field 0] hP v h₁ cs' := by

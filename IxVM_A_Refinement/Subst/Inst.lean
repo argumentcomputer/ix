@@ -288,7 +288,7 @@ theorem g_expr_inst1 (κ : _root_.Address → KKey) {args : List (SourceValue F)
     obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := Tm.proj_of_load hB ld
     have : Resolved _ := ⟨hB.proj_key_ne⟩
     have : ProjPermitted _ _ := hB.proj_permitted ld ra
-    exact tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+    exact tm_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
       (ih.get .expr_inst1 lt_calls e3 _ _ _ rfl (bounded_sub sub_calls bd) d Γ Es A hes hA)
   | .n1_n1_other (ev14 := e1) (ev37 := e2) (sg_nijhquyq := sg) (ld_cazaqiwm := ld)
       (hne_mrzdkzct := n1) (hne_oicewdsa := n2) (hne_vdmlyytd := n3) (hne_wsfwgpgb := n4)
@@ -508,7 +508,7 @@ theorem g_expr_inst_many_n (κ : _root_.Address → KKey) {args : List (SourceVa
     have : Resolved _ := ⟨hB.proj_key_ne⟩
     have : ProjPermitted _ _ := hB.proj_permitted ld ra
     rw [iL_proj]
-    exact tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+    exact tm_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
       (ih.get .expr_inst_many_n lt_calls e3 _ _ _ _ rfl (bounded_sub sub_calls bd)
         d Γ Es As rfl hlen hes hAs)
   | .n1_n1_other (ev_qozyctmr := e1) (ev_xotwiaot := e2) (sg_nijhquyq := sg) (ld_cazaqiwm := ld)

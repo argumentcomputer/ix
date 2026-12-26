@@ -546,42 +546,42 @@ private theorem repList_length_lt_of_obs {en : String} {α : Type*}
 
 /-- The Aiur type of a flattened-family entry tuple. -/
 abbrev flatEntryTy : Generic.Ty :=
-  .tuple [(.ptr (.array .field 32)), .field,
+  .tuple [(.ptr (.array .field 64)), .field,
     (.ptr (.named "Lists::Node" [(.ptr (.named "KernelTypes::KExprNode" []))])),
     (.ptr (.named "Lists::Node" [(.ptr (.named "KernelTypes::KLevelNode" []))]))]
 
 theorem flat_length_spec {κ : _root_.Address → KKey} {es : List FlatEntry}
     {l r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W Obs.Names.«Lists::length<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
+    (ev : ObsFn W Obs.Names.«Lists::length<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
       [l] h r h' cs)
     (hl : RepList flatListEnum (FlatEntryRepExact κ) h es l) :
     r = .field (es.length : F) ∧ h' = h := by
   exact Lib.Lists.length_spec (t := flatEntryTy)
-    (by rw [Obs.Names.«Lists::length<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
-    (by rw [Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
+    (by rw [Obs.Names.«Lists::length<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
+    (by rw [Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
 
 theorem flat_lookup_spec {κ : _root_.Address → KKey} {es : List FlatEntry}
     {l r : SourceValue F} {i : F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W Obs.Names.«Lists::lookup<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
+    (ev : ObsFn W Obs.Names.«Lists::lookup<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
       [l, .field i] h r h' cs)
     (hl : RepList flatListEnum (FlatEntryRepExact κ) h es l) :
     (∃ e, es[i.val]? = some e ∧ FlatEntryRepExact κ h e r) ∧ h' = h := by
   exact Lib.Lists.lookup_spec (t := flatEntryTy)
-    (by rw [Obs.Names.«Lists::lookup<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
-    (by rw [Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
+    (by rw [Obs.Names.«Lists::lookup<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
+    (by rw [Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
 
 theorem flat_snoc_spec {κ : _root_.Address → KKey} {es : List FlatEntry} {e : FlatEntry}
     {l v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W Obs.Names.«Lists::snoc<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
+    (ev : ObsFn W Obs.Names.«Lists::snoc<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
       [l, v] h r h' cs)
     (hl : RepList flatListEnum (FlatEntryRepExact κ) h es l)
     (he : FlatEntryRepExact κ h e v) :
     RepList flatListEnum (FlatEntryRepExact κ) h' (es ++ [e]) r := by
   have h1 := Lib.Lists.snoc_spec (t := flatEntryTy) (flatEntryRepExact_heapMono₂ (κ := κ))
-    (by rw [Obs.Names.«Lists::snoc<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
-    (by rw [Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
+    (by rw [Obs.Names.«Lists::snoc<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact ev)
+    (by rw [Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol]; exact hl)
     he
-  rwa [Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol] at h1
+  rwa [Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>».symbol] at h1
 
 theorem kexpr_length_spec {κ : _root_.Address → KKey} {xs : List KExpr}
     {l r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -809,7 +809,7 @@ private theorem record_eq_of_hashed_flat {rootCalls cs : List (Call F)} {E₀ : 
     (hS : LoadedReads.RunStore rootCalls E₀) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     {a : _root_.Address} {c c' : Ixon.Constant} {raw : ByteArray}
     (hrec : recordOf E₀ a = some c) (hh : Hashed cs raw)
-    (ha : IxVM.V05.blake3 raw = a) (hde : IxVM.V05.Ixon.deConstantExact raw = .ok c') :
+    (ha : Address.blake3Pure raw = a) (hde : Ixon.deConstantExact raw = .ok c') :
     c' = c := by
   rw [hS.recordOf_eq_recordAt] at hrec
   exact hS.record_eq hrec (Core.hashed_mono hsub hh) ha hde
@@ -830,10 +830,12 @@ theorem tag0Bytes_size_le9 (v : UInt64) :
   repeat' split
   all_goals omega
 
-theorem serConstant_iprj_size_lt (i : UInt64) (b : Bytes.Address) :
+theorem serConstant_iprj_size_lt (i : UInt64) (b : Address64) :
     (Ixon.serConstant ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩).size < 4294967296 := by
-  have hb : IxVM.V05.Ixon.AddressWireWF (Core.ixAddr b) := b.size_toArray
-  have hcwf : IxVM.V05.Ixon.NonrecursiveConstantWireWF ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
+  open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
+  have hb : AddressWireWF (Core.ixAddr b) := b.size_toArray
+  open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
+  have hcwf : NonrecursiveConstantWireWF ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
     { info := .iPrj hb
       sharingCount := by show (#[] : Array Ixon.Expr).size < UInt64.size; decide
       sharingEntries := by simp
@@ -846,7 +848,7 @@ theorem serConstant_iprj_size_lt (i : UInt64) (b : Bytes.Address) :
   have hser : Ixon.serConstant ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       nonrecursiveConstantBytes ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ := by
     unfold Ixon.serConstant
-    exact (IxVM.V05.Ixon.putConstant_writes_nonrecursive _ hcwf).runPut
+    exact (putConstant_writes_nonrecursive _ hcwf).runPut
   open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
   have hbytes : nonrecursiveConstantBytes ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       tag4Bytes Ixon.Constant.FLAG Ixon.ConstantInfo.CONST_IPRJ ++
@@ -859,17 +861,17 @@ theorem serConstant_iprj_size_lt (i : UInt64) (b : Bytes.Address) :
     decide
   have ht0 : (Ixon.Verify.Codec.tag0Bytes 0).size = 1 := by decide
   have hbd0 : (Ixon.Verify.Codec.ConstantTables.bindersBytes #[]).size = 1 := by decide
-  have hh : (Core.ixAddr b).hash.size = 32 := hb
+  have hh : (Core.ixAddr b).hash.size = 64 := hb
   simp only [ByteArray.size_append, ByteArray.size_empty]
   omega
 
 /-- Helper: decoding `Ingress::load_verified_constant` at a `Muts` block address in `E₀`. -/
 theorem load_verified_muts_of_record {rootCalls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    {ba : Bytes.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {ba : Address64} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {xba val : SourceValue F} {h h' : Heap F}
     (hcbE : recordOf E₀ (ixAddr ba) = some cb) (hmuts : cb.info = .muts ms)
-    (rba : Bytes.RepAddressRef addrTy h ba xba)
+    (rba : RepAddress64Ref addrTy h ba xba)
     (ev : ObsFn W "Ingress::load_verified_constant" [xba] h val h' cs) :
     ∃ x_members w1 w2 w3 w4,
       val = .construct "Ixon::Constant" "Mk"
@@ -889,39 +891,39 @@ theorem load_verified_muts_of_record {rootCalls cs : List (Call F)} {E₀ : Ixon
 /-- **`KernelCheck::addr_list_contains`** decides membership of `target` in `xs` with no
 allocation. -/
 theorem addr_list_contains_spec :
-    ∀ (xs : List Bytes.Address) {target : Bytes.Address}
+    ∀ (xs : List Address64) {target : Address64}
       {xxs xtarget r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ObsFn W "KernelCheck::addr_list_contains" [xxs, xtarget] h r h' cs →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h xs xxs →
-      Bytes.RepAddressRef addrTy h target xtarget →
+      RepList addrListEnum (RepAddress64Ref addrTy) h xs xxs →
+      RepAddress64Ref addrTy h target xtarget →
       r = .field (if xs.any (fun a => a == target) then 1 else 0) ∧ h' = h := by
   intro xs
   induction xs with
   | nil =>
     intro target xxs xtarget r h h' cs ev hxs _
     match Obs.«KernelCheck::addr_list_contains».obs ev with
-    | .Nil (he20 := hr) (he21 := hh) .. => cases hr; cases hh; exact ⟨rfl, rfl⟩
-    | .Cons_n1 (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr hh _ => cases hr; cases hh; exact ⟨rfl, rfl⟩
+    | .Cons_n1 _ _ _ _ ld _ _ _ _ | .Cons_other _ _ _ _ _ _ ld _ _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hxs ld
       cases hcons
   | cons a rest ih =>
     intro target xxs xtarget r h h' cs ev hxs rtarget
     match Obs.«KernelCheck::addr_list_contains».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hxs ld
-    | .Cons_n1 (ld12 := ld) (ev54 := evaeq) (he75 := hr) (he76 := hh) .. =>
+    | .Nil ld _ _ _ => cases IxVM.Refinement.Core.RepList.nil_of_load hxs ld
+    | .Cons_n1 _ _ _ _ ld evaeq hr hh _ =>
       cases hr; cases hh
       obtain ⟨a', rest', h1, ha', -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hxs ld
       injection h1 with h1a h1r; subst h1a h1r
-      obtain ⟨hv, rfl⟩ := Lib.address_eq_spec evaeq ha' rtarget
+      obtain ⟨hv, rfl⟩ := Lib.address_eq64_spec evaeq ha' rtarget
       have heq : a = target := by
         by_contra hne; rw [ite_eq_right hne] at hv
         exact absurd (Value.field.inj hv) (by decide)
       subst heq
       exact ⟨by simp, rfl⟩
-    | .Cons_other (ld12 := ld) (ev54 := evaeq) (hne78 := hne) (ev87 := evrec) .. =>
+    | .Cons_other _ _ _ _ _ _ ld evaeq hne evrec _ =>
       obtain ⟨a', rest', h1, ha', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hxs ld
       injection h1 with h1a h1r; subst h1a h1r
-      obtain ⟨hv, rfl⟩ := Lib.address_eq_spec evaeq ha' rtarget
+      obtain ⟨hv, rfl⟩ := Lib.address_eq64_spec evaeq ha' rtarget
       have hdiff : a ≠ target := fun h => by rw [ite_eq_left h] at hv; exact hne hv
       obtain ⟨hr, hh⟩ := ih evrec hrest rtarget
       have hbf : (a == target) = false := beq_eq_false_iff_ne.mpr hdiff
@@ -934,10 +936,10 @@ theorem caddr_is_peer_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
-    {a ba : Bytes.Address} {xa xblks r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a ba : Address64} {xa xblks r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : Held R (ixAddr a))
-    (ra : Bytes.RepAddressRef addrTy h a xa)
-    (rblks : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [ba] xblks)
+    (ra : RepAddress64Ref addrTy h a xa)
+    (rblks : RepList addrListEnum (RepAddress64Ref addrTy) h [ba] xblks)
     (ev : ObsFn W "KernelCheck::caddr_is_peer" [xa, xblks] h r h' cs) :
     ∃ b : Bool,
       peer (FlatView.ofStore t E₀) (ixAddr ba) (Core.keyOf t (ixAddr a)) = some b ∧
@@ -951,7 +953,7 @@ theorem caddr_is_peer_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨hInd, -⟩ := indInfo_of_get_ci hS hH hbd hRagree hcl hsub1 hSa ra evci ldci
     obtain ⟨info, iba, hinfo, -, -, -, -, -, -, -, -, hiba, riba, -⟩ :=
       hInd _ _ _ _ _ _ _ _ rfl
-    have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       evci.heap_extends rblks
     obtain ⟨hr, -⟩ := addr_list_contains_spec [ba] evin rblks' riba
     have hbeq : (ba == iba) = (info.blk == ixAddr ba) := by
@@ -978,11 +980,11 @@ theorem occ_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleT
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
-    {ba : Bytes.Address} {E : KExpr} {xe xblks r : SourceValue F}
+    {ba : Address64} {E : KExpr} {xe xblks r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hE : TmOExact (Core.keyOf t) h E xe) (hEin : AddrIn (Held R) (Core.keyOf t) E)
-    (rblks : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [ba] xblks)
+    (rblks : RepList addrListEnum (RepAddress64Ref addrTy) h [ba] xblks)
     (ev : ObsFn W "KernelModeled::occ_mentions_block" [xe, xblks] h r h' cs) :
     ∃ b : Bool,
       mentions (FlatView.ofStore t E₀) (ixAddr ba) E = some b ∧
@@ -1028,7 +1030,7 @@ theorem occ_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleT
     cases b1 with
     | true => exact (hne hr1).elim
     | false =>
-      have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         evf.heap_extends rblks
       obtain ⟨b2, hb2, hr2⟩ := occ_mentions_block_spec hwf hS hH hbd hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (hEa.mono evf.heap_extends) hEin.2 rblks' eva
@@ -1055,7 +1057,7 @@ theorem occ_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleT
     cases b1 with
     | true => exact (hne hr1).elim
     | false =>
-      have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         evt.heap_extends rblks
       obtain ⟨b2, hb2, hr2⟩ := occ_mentions_block_spec hwf hS hH hbd hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (hB.mono evt.heap_extends) hEin.2 rblks' evb
@@ -1082,7 +1084,7 @@ theorem occ_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleT
     cases b1 with
     | true => exact (hne hr1).elim
     | false =>
-      have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         evt.heap_extends rblks
       obtain ⟨b2, hb2, hr2⟩ := occ_mentions_block_spec hwf hS hH hbd hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (hB.mono evt.heap_extends) hEin.2 rblks' evb
@@ -1093,7 +1095,7 @@ theorem occ_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleT
     have hv' := expr_inst1_tmOExact (bnd_sub fun c hc' => by rw [hc]; simp [hc']) hB hV evi
     have hlt : cs2.length < cs.length := by
       rw [hc]; simp only [List.length_cons, List.length_append]; omega
-    have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       evi.heap_extends rblks
     exact occ_mentions_block_spec hwf hS hH hbd hRagree hcl
       (sub fun c hc' => by rw [hc]; simp [hc']) hv' hEin rblks' evrec
@@ -1121,12 +1123,12 @@ theorem occ_any_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.R
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
-    {ba : Bytes.Address} :
+    {ba : Address64} :
     ∀ (es : List KExpr) {xes xblks r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       (∀ c ∈ cs, c ∈ rootCalls) →
       RepList kexprListEnum (TmOExact (Core.keyOf t)) h es xes →
       (∀ E ∈ es, AddrIn (Held R) (Core.keyOf t) E) →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h [ba] xblks →
+      RepList addrListEnum (RepAddress64Ref addrTy) h [ba] xblks →
       ObsFn W "KernelModeled::occ_any_mentions_block" [xes, xblks] h r h' cs →
       ∃ b : Bool,
         mentionsList (FlatView.ofStore t E₀) (ixAddr ba) es = some b ∧
@@ -1166,7 +1168,7 @@ theorem occ_any_mentions_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.R
       cases b1 with
       | true => exact (hne hr1).elim
       | false =>
-        have rblks' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        have rblks' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           ev1.heap_extends rblks
         obtain ⟨b2, hb2, hr2⟩ := ih (fun c hc' => hsub c (by rw [hc]; simp [hc']))
           (tmOExactList_mono ev1.heap_extends hrest)
@@ -1238,7 +1240,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
-    {ba : Bytes.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {ba : Address64} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {off : Nat} (hoff : off ≤ 1)
     (hSb : Held R (ixAddr ba)) (hcbE : recordOf E₀ (ixAddr ba) = some cb)
     (hmuts : cb.info = .muts ms) :
@@ -1249,7 +1251,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
       (∀ i m, cur[i]? = some m → ms[pos + i]? = some m) →
       Core.Specs.Callees.MembersRep h ms.toList xall →
       Core.Specs.Callees.MembersRep h cur xcur →
-      Bytes.RepAddressRef addrTy h ba xba →
+      RepAddress64Ref addrTy h ba xba →
       ObsFn W "KernelCheck::flat_originals_walk"
         [xall, xcur, xba, .field (off : F), .field (pos : F)] h r h' cs →
       ∃ os : List FlatEntry,
@@ -1258,7 +1260,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
         os.map (·.addr) = indcAddrs (ixAddr ba) pos cur ∧
         (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
           ∃ idx ind, ms[idx]? = some (.indc ind) ∧
-            e.addr = IxVM.V05.memberAddr (ixAddr ba) idx (.indc ind)) := by
+            e.addr = memberAddr (ixAddr ba) idx (.indc ind)) := by
   intro cur
   induction cur with
   | nil =>
@@ -1298,7 +1300,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
           have hsz : pos < ms.size := (Array.getElem?_eq_some_iff.mp hm_at).1
           have hbd2 : Bounded cs2 := RomBound.bounded_mono hbd (fun c hc' => hsub c (by rw [hc]; simp [hc']))
           obtain ⟨-, -, blkBytes, cb', _, _, _, _, hhB, haB, hexB, -, -, -, -, -, -⟩ :=
-            Ingress.get_ci_iprj_spec hbd2 (Bytes.repAddressRef_heapMono₂ addrTy ext1 rba) eviprj
+            Ingress.get_ci_iprj_spec hbd2 (repAddress64Ref_heapMono₂ addrTy ext1 rba) eviprj
           have hcb_eq : cb' = cb :=
             record_eq_of_hashed_flat hS (fun c hc' => hsub c (by rw [hc]; simp [hc']))
               hcbE hhB haB hexB
@@ -1310,7 +1312,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
             have hsz' : blkBytes.size = blkBytes.data.toList.length := by
               simp only [ByteArray.size, Array.length_toList]
             omega
-          have := IxVM.V05.Ixon.deConstantExact_resource_bound blkBytes cb hexB
+          have := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound blkBytes cb hexB
           have := Claim.muts_size_le hmuts
           exact fval_natCast (by omega)
         rw [hpos_val] at hmc hpos56 hma hh_proj
@@ -1320,7 +1322,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
         have hbd2 : Bounded cs2 := RomBound.bounded_mono hbd (fun c hc' => hsub c (by rw [hc]; simp [hc']))
         obtain ⟨ext2, -, blkBytes, cb', ms', ind', blobs, vci', hhB, haB, hexB, -, hcb', hms',
           -, hld', hrawI⟩ :=
-          Ingress.get_ci_iprj_spec hbd2 (Bytes.repAddressRef_heapMono₂ addrTy ext1 rba) eviprj
+          Ingress.get_ci_iprj_spec hbd2 (repAddress64Ref_heapMono₂ addrTy ext1 rba) eviprj
         rw [hpos_val] at hms' hrawI
         rw [hld'] at ldci; injection ldci with hv; subst hv
         have hcb_eq : cb' = cb :=
@@ -1357,13 +1359,13 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
           (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (by simp at hlen; omega) hidx'
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext15 hall)
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext15 hrest)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext15 rba) evrec
+          (repAddress64Ref_heapMono₂ addrTy ext15 rba) evrec
         have hcbR : recordOf R (ixAddr ba) = some cb := held_of_agree_flat hRagree hSb hcbE
         have hprojR := (hcl.2 (ixAddr ba) cb ms hcbR hmuts pos (.indc ind) hm_at).1
-        have hprojE : recordOf E₀ (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
+        have hprojE : recordOf E₀ (memberAddr (ixAddr ba) pos (.indc ind)) =
             some (memberProjection (ixAddr ba) pos (.indc ind)) := by
           have hwf_p := Ingress.projConstant_wireWF_iPrj pos.toUInt64 ba
-          have hex_p := IxVM.V05.Ixon.deConstantExact_serConstant _ hwf_p
+          have hex_p := Ixon.Verify.deConstantExact_serConstant _ hwf_p
           have hsz_p := serConstant_iprj_size_lt pos.toUInt64 ba
           have hh_p : Hashed rootCalls (Ixon.serConstant (memberProjection (ixAddr ba) pos (.indc ind))) :=
             Core.hashed_mono (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hh_proj
@@ -1373,27 +1375,27 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
           rw [UInt64.toNat_ofNat']
           have h64 : UInt64.size = 18446744073709551616 := rfl
           exact Nat.mod_eq_of_lt (by omega)
-        have hinfo_at : indInfoAt E₀ (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
+        have hinfo_at : indInfoAt E₀ (memberAddr (ixAddr ba) pos (.indc ind)) =
             some (some ⟨ind.lvls.toNat, ind.params.toNat, ind.ctors.size, ixAddr ba, pos⟩) := by
           unfold indInfoAt
           simp only [hprojE, memberProjection, hcbE, hmuts, hpos64, hm_at]
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr ba) pos (.indc ind) := hma
         have hnil_e : RepList kexprListEnum (TmOExact (Core.keyOf t))
             (m4 ++ [.construct kexprListEnum "Nil" []]) [] (.ptr (.enum kexprListEnum) m4.length) :=
           Lib.rep_store_nil m4
         have ext_m4_m6 := ext45.trans evrec.heap_extends
         have hentry : FlatEntryRepExact (Core.keyOf t) m6
-            ⟨IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind), false, [],
+            ⟨memberAddr (ixAddr ba) pos (.indc ind), false, [],
               (List.range ind.lvls.toNat).map fun j => .param (off + j)⟩
             (.tuple [xpaddr, .field 0, .ptr (.enum kexprListEnum) m4.length, vlvls]) :=
           ⟨xpaddr, .ptr (.enum kexprListEnum) m4.length, vlvls, ma, rfl,
-            Bytes.repAddressRef_heapMono₂ addrTy
+            repAddress64Ref_heapMono₂ addrTy
               (ext2.trans (evlvls.heap_extends.trans ext_m4_m6)) rma,
             hma_eq, tmOExactList_mono evrec.heap_extends hnil_e, hlvls.mono ext_m4_m6⟩
-        refine ⟨⟨IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind), false, [],
+        refine ⟨⟨memberAddr (ixAddr ba) pos (.indc ind), false, [],
             (List.range ind.lvls.toNat).map fun j => .param (off + j)⟩ :: os, ?_, ?_, ?_, ?_⟩
         · simp only [indcAddrs, originals]
-          rw [show (FlatView.ofStore t E₀).ci (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
+          rw [show (FlatView.ofStore t E₀).ci (memberAddr (ixAddr ba) pos (.indc ind)) =
             some (some ⟨ind.lvls.toNat, ind.params.toNat, ind.ctors.size, ixAddr ba, pos⟩) from hinfo_at,
             hos]
         · exact Lib.rep_store_cons flatEntryRepExact_heapMono₂ hentry hrep_os
@@ -1424,12 +1426,12 @@ theorem build_flat_originals_muts_spec {rootCalls : List (Call F)} {t : Ix.Kerne
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
-    {ba : Bytes.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
+    {ba : Address64} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {off : Nat} {xba r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hoff : off ≤ 1) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hSb : Held R (ixAddr ba)) (hcbE : recordOf E₀ (ixAddr ba) = some cb)
     (hmuts : cb.info = .muts ms)
-    (rba : Bytes.RepAddressRef addrTy h ba xba)
+    (rba : RepAddress64Ref addrTy h ba xba)
     (ev : ObsFn W "KernelCheck::build_flat_originals" [xba, .field (off : F)] h r h' cs) :
     ∃ os : List FlatEntry,
       originals (FlatView.ofStore t E₀) off (indcAddrs (ixAddr ba) 0 ms.toList) = some os ∧
@@ -1437,7 +1439,7 @@ theorem build_flat_originals_muts_spec {rootCalls : List (Call F)} {t : Ix.Kerne
       os.map (·.addr) = indcAddrs (ixAddr ba) 0 ms.toList ∧
       (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
         ∃ idx ind, ms[idx]? = some (.indc ind) ∧
-          e.addr = IxVM.V05.memberAddr (ixAddr ba) idx (.indc ind)) := by
+          e.addr = memberAddr (ixAddr ba) idx (.indc ind)) := by
   match Obs.«KernelCheck::build_flat_originals».obs ev with
   | .Muts (m2 := m2) (cs12 := cs1) (x_members := xmem) (cs92 := cs2) (ev14 := evld)
       (ev94 := evwalk) (hc134 := hc) .. =>
@@ -1451,7 +1453,7 @@ theorem build_flat_originals_muts_spec {rootCalls : List (Call F)} {t : Ix.Kerne
     exact flat_originals_walk_spec hS hH hbd hRagree hcl hoff hSb hcbE hmuts ms.toList 0
       (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (by simp)
       (fun i m hm => by simpa [← Array.getElem?_toList] using hm)
-      hms hms (Bytes.repAddressRef_heapMono₂ addrTy evld.heap_extends rba) evwalk'
+      hms hms (repAddress64Ref_heapMono₂ addrTy evld.heap_extends rba) evwalk'
   | .other_Induct (cs12 := cs1) (ev14 := evld) (hne135 := hne) (hc332 := hc) ..
   | .other_other (cs12 := cs1) (ev14 := evld) (hne135 := hne) (hc345 := hc) .. =>
     obtain ⟨xm, _, _, _, _, hv, -⟩ := load_verified_muts_of_record hS
@@ -1527,12 +1529,12 @@ private theorem field_mul_bool_flat2 {b₁ b₂ : Bool} {v : SourceValue F}
 /-- **`KernelModeled::aux_entry_in`** decides `auxEntryIn acc (ixAddr a) sp us` on
 `FlatEntryRepExact`. -/
 theorem aux_entry_in_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ) :
-    ∀ (acc : List FlatEntry) {a : Bytes.Address} {sp : List KExpr} {us : List KLevel}
+    ∀ (acc : List FlatEntry) {a : Address64} {sp : List KExpr} {us : List KLevel}
       {xflat xa xsp xus r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ObsFn W "KernelModeled::aux_entry_in" [xflat, xa, xsp, xus] h r h' cs →
       Bounded cs →
       RepList flatListEnum (FlatEntryRepExact κ) h acc xflat →
-      Bytes.RepAddressRef addrTy h a xa →
+      RepAddress64Ref addrTy h a xa →
       RepList kexprListEnum (TmOExact κ) h sp xsp →
       RepKLevelList h us xus →
       r = .field (if auxEntryIn acc (ixAddr a) sp us then 1 else 0) := by
@@ -1541,9 +1543,10 @@ theorem aux_entry_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inject
   | nil =>
     intro a sp us xflat xa xsp xus r h h' cs ev _ hacc _ _ _
     match Obs.«KernelModeled::aux_entry_in».obs ev with
-    | .Nil (he20 := hr0) .. => cases hr0; rfl
-    | .Cons_n1_n1 (ld12 := ld) .. | .Cons_n1_other (ld12 := ld) ..
-    | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr0 _ _ => cases hr0; rfl
+    | .Cons_n1_n1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _ _
+    | .Cons_n1_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _ _
+    | .Cons_other _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       cases hcons
   | cons e rest ih =>
@@ -1551,17 +1554,15 @@ theorem aux_entry_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inject
     have bnd : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → Bounded cs' :=
       fun hs => RomBound.bounded_mono hbnd hs
     match Obs.«KernelModeled::aux_entry_in».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hacc ld
-    | .Cons_n1_n1 (x_a := xea) (x_is_aux := xaux) (x_s := xes) (x_u := xeu)
-        (ld12 := ld) (ev99 := evaeq) (op92 := op1) (ev_caflkvhk := evsp)
-        (ev164 := evus) (op136 := op2) (he185 := hr0) (hc187 := hc) .. =>
+    | .Nil ld _ _ _ => cases IxVM.Refinement.Core.RepList.nil_of_load hacc ld
+    | .Cons_n1_n1 _ xea xaux xes xeu _ _ _ _ _ _ _ _ _ ld evaeq op1 evsp evus op2 hr0 _ hc =>
       cases hr0
       obtain ⟨e', rest', h1, he', -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       obtain ⟨xea', xes', xeu', ae, htup, rae, hae, hspe, huse⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4; subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have haux_t : e.aux = true ∧ ae = a := by
         rw [hv1] at op1
         cases h1 : e.aux <;> by_cases h2 : ae = a <;>
@@ -1579,15 +1580,13 @@ theorem aux_entry_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inject
           rw [hsp_eq, hus_eq] at op2
           simp [h1, h2, evalBinOp] at op2
       simp [auxEntryIn, haux, hae, hsu.1, hsu.2]
-    | .Cons_n1_other (x_a := xea) (x_is_aux := xaux) (x_s := xes) (x_u := xeu)
-        (ld12 := ld) (ev99 := evaeq) (op92 := op1) (ev_caflkvhk := evsp)
-        (ev164 := evus) (op136 := op2) (hne188 := hne) (ev197 := evrec) (hc230 := hc) .. =>
+    | .Cons_n1_other _ xea xaux xes xeu _ _ _ _ _ _ _ _ _ _ _ ld evaeq op1 evsp evus op2 hne evrec hc =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       obtain ⟨xea', xes', xeu', ae, htup, rae, hae, hspe, huse⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4; subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have haux_t : e.aux = true ∧ ae = a := by
         rw [hv1] at op1
         cases h1 : e.aux <;> by_cases h2 : ae = a <;>
@@ -1606,18 +1605,16 @@ theorem aux_entry_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inject
         · simp [beq_eq_false_iff_ne.mpr h1]
       have ext := evsp.heap_extends
       have hrec := ih evrec (bnd fun c hc' => by rw [hc]; simp [hc'])
-        (flatList_mono ext hrest) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+        (flatList_mono ext hrest) (repAddress64Ref_heapMono₂ addrTy ext ra)
         (tmOExactList_mono ext hsp) (hus.mono ext)
       rw [hrec]; simp [auxEntryIn, haux, hae, hne_su]
-    | .Cons_other (x_a := xea) (x_is_aux := xaux) (x_s := xes) (x_u := xeu)
-        (ld12 := ld) (ev99 := evaeq) (op92 := op1) (hne231 := hne) (ev240 := evrec)
-        (hc273 := hc) .. =>
+    | .Cons_other _ xea xaux xes xeu _ _ _ _ _ ld evaeq op1 hne evrec hc =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       obtain ⟨xea', xes', xeu', ae, htup, rae, hae, -, -⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4; subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have hfail : (e.aux && e.addr == ixAddr a) = false := by
         cases h1 : e.aux
         · rfl
@@ -1654,8 +1651,8 @@ theorem add_block_members_spec {S : _root_.Address → Prop} {κ : _root_.Addres
   | nil =>
     intro acc sp us xm xsp xus xacc r h h' cs ev _ hms _ _ hacc _ _ haccS
     match Obs.«KernelModeled::add_block_members».obs ev with
-    | .Nil (he21 := hr0) (he22 := hh0) .. => cases hr0; cases hh0; exact ⟨hacc, Nat.le_refl _, haccS⟩
-    | .Cons (ld12 := ld) .. =>
+    | .Nil _ hr0 hh0 _ => cases hr0; cases hh0; exact ⟨hacc, Nat.le_refl _, haccS⟩
+    | .Cons _ _ _ _ _ _ _ _ _ ld _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hms ld
       cases hcons
   | cons m rest ih =>
@@ -1663,10 +1660,8 @@ theorem add_block_members_spec {S : _root_.Address → Prop} {κ : _root_.Addres
     have bnd : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → Bounded cs' :=
       fun hs => RomBound.bounded_mono hbnd hs
     match Obs.«KernelModeled::add_block_members».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hms ld
-    | .Cons (x_rest := xrest) (x_maddr := xmaddr) (v194 := vacc') (m195 := m1)
-        (cs197 := cs1) (cs206 := cs2) (ld12 := ld) (sg202 := sg) (ev208 := evrec)
-        (hc241 := hc) .. =>
+    | .Nil ld _ _ _ => cases IxVM.Refinement.Core.RepList.nil_of_load hms ld
+    | .Cons xrest xmaddr _ _ _ vacc' m1 cs1 cs2 ld sg evrec hc =>
       obtain ⟨m', rest', h1, hm', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hms ld
       injection h1 with h1m h1r; subst h1m h1r
       obtain ⟨xmaddr', _, _, ma, htup, rma, hma, -, -⟩ := hm'
@@ -1692,7 +1687,7 @@ theorem add_block_members_spec {S : _root_.Address → Prop} {κ : _root_.Addres
           · have ext1 := evin.heap_extends
             have hentry : FlatEntryRepExact κ m81 ⟨m.addr, true, sp, us⟩
                 (.tuple [xmaddr, .field 1, xsp, xus]) :=
-              ⟨xmaddr, xsp, xus, ma, rfl, Bytes.repAddressRef_heapMono₂ addrTy ext1 rma, hma,
+              ⟨xmaddr, xsp, xus, ma, rfl, repAddress64Ref_heapMono₂ addrTy ext1 rma, hma,
                 tmOExactList_mono ext1 hsp, hus.mono ext1⟩
             have hsn := flat_snoc_spec evsn (flatList_mono ext1 hacc) hentry
             exact ⟨ext1.trans evsn.heap_extends, hsn⟩
@@ -1779,13 +1774,13 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls) (hvalid : rom.Valid) (hbound : ROMAddressesAtMost rom (2 ^ 39))
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
-    {ba : Bytes.Address} {E : KExpr} {d : Nat} {acc : List FlatEntry}
+    {ba : Address64} {E : KExpr} {d : Nat} {acc : List FlatEntry}
     {seen : List (F × Nat)}
     {xblk xe xacc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hcar : CallsInROM rom cs)
     (hrep : ∃ w, Represents rom h xe w) (hseen : OccSeen rom (Core.keyOf t) E seen)
     (hd_eq : seen.length = d)
-    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (rba : RepAddress64Ref addrTy h ba xblk)
     (hE : TmOExact (Core.keyOf t) h E xe) (hEin : AddrIn (Held R) (Core.keyOf t) E)
     (hacc : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h acc xacc)
     (haccS : ∀ e ∈ acc, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p)
@@ -1808,7 +1803,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       m26 = h ++ [.construct addrListEnum "Nil" []] →
       m2 = m26 ++ [.construct addrListEnum "Cons" [xblk, .ptr (.enum addrListEnum) h.length]] →
       Heap.Extends h m2 ∧
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) m2 [ba]
+      RepList addrListEnum (RepAddress64Ref addrTy) m2 [ba]
         (.ptr (.enum addrListEnum) m26.length) := by
     intro m26 m2 hm26 hm2
     subst hm26 hm2
@@ -1817,12 +1812,12 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         ((h ++ [.construct addrListEnum "Nil" []]) ++
           [.construct addrListEnum "Cons" [xblk, .ptr (.enum addrListEnum) h.length]]) :=
       Heap.Extends.snoc _ _
-    have hnil : RepList addrListEnum (Bytes.RepAddressRef addrTy)
+    have hnil : RepList addrListEnum (RepAddress64Ref addrTy)
         (h ++ [.construct addrListEnum "Nil" []]) [] (.ptr (.enum addrListEnum) h.length) :=
       Lib.rep_store_nil h
     exact ⟨ext1.trans ext2,
-      Lib.rep_store_cons (Bytes.repAddressRef_heapMono₂ addrTy)
-        (Bytes.repAddressRef_heapMono₂ addrTy ext1 rba) hnil⟩
+      Lib.rep_store_cons (repAddress64Ref_heapMono₂ addrTy)
+        (repAddress64Ref_heapMono₂ addrTy ext1 rba) hnil⟩
   match Obs.«KernelModeled::occ_scan».obs ev with
   | .n0 (m2 := m2) (m26 := m26) (cs_ejheattv := cs1) (hm12 := hm12) (hm34 := hm34)
       (ev_yanxknqt := evm) (he74 := hr0) (he75 := hh0) (hc76 := hc) .. =>
@@ -1869,8 +1864,8 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       subst hnpEq
       have ext04 := ext03.trans evsp.heap_extends
       have ext05 := ext04.trans evci.heap_extends
-      have rba5 := Bytes.repAddressRef_heapMono₂ addrTy ext05 rba
-      have rblks5 := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have rba5 := repAddress64Ref_heapMono₂ addrTy ext05 rba
+      have rblks5 := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         (evm.heap_extends.trans (evsp.heap_extends.trans evci.heap_extends)) rblks
       have hargs5 := tmOExactList_mono evci.heap_extends hargs
       -- Analyze `sg : Seg1` returning `1`: must be `other_other` with `nestedAt = some true`!
@@ -1881,7 +1876,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         | other_n1 _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ => exact absurd (Value.field.inj hr) (by decide)
         | other_other v254 m255 cs266 v296 m297 cs308 v311 m314 cs322 cs_am vq m360 cs368
             evaeq hne1 evlen evlt hne2 evtk evam hcs =>
-          obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq rcba rba5
+          obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq rcba rba5
           have hblk_ne : info.blk ≠ ixAddr ba := fun h => by
             have : cba = ba := ixAddr_inj (hcba.trans h)
             rw [ite_eq_left this] at hveq; exact hne1 hveq
@@ -1895,7 +1890,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
             exact hne2 (hlt_iff.mpr h1)
           obtain ⟨-, htk⟩ := kexpr_take_spec evtk hargs5
           rw [fval_natCast (by omega)] at htk
-          have rblks_tk := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+          have rblks_tk := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
             evtk.heap_extends rblks5
           obtain ⟨bam, hbam, hram⟩ := occ_any_mentions_block_spec hwf hS hH hbd hRagree hcl _
             (sub fun c hc' => by rw [hc, hcs]; simp [hc']) htk
@@ -1940,7 +1935,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       obtain ⟨os, -, hrep_os, hos_addrs, hos_props⟩ := build_flat_originals_muts_spec hS hH hbd
         hRagree hcl (by decide) (sub fun c hc' => by rw [hc]; simp [hc'])
         (hcba.symm ▸ hSblk) (hcba.symm ▸ hcbE) hcbMuts
-        (Bytes.repAddressRef_heapMono₂ addrTy ext56 rcba) evorig'
+        (repAddress64Ref_heapMono₂ addrTy ext56 rcba) evorig'
       have hargs7 := tmOExactList_mono (ext56.trans evorig.heap_extends) hargs5
       obtain ⟨-, htk⟩ := kexpr_take_spec evtake hargs7
       rw [fval_natCast (by omega)] at htk
@@ -2015,8 +2010,8 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       subst hnpEq
       have ext04 := ext03.trans evsp.heap_extends
       have ext05 := ext04.trans evci.heap_extends
-      have rba5 := Bytes.repAddressRef_heapMono₂ addrTy ext05 rba
-      have rblks5 := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have rba5 := repAddress64Ref_heapMono₂ addrTy ext05 rba
+      have rblks5 := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         (evm.heap_extends.trans (evsp.heap_extends.trans evci.heap_extends)) rblks
       have hargs5 := tmOExactList_mono evci.heap_extends hargs
       have hnotnest : nestedAt (FlatView.ofStore t E₀) (ixAddr ba) info E.getAppArgs = some false ∧
@@ -2024,7 +2019,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         cases sg with
         | n1 m255 cs266 evaeq hr hh _ =>
           subst hh
-          obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq rcba rba5
+          obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq rcba rba5
           have hblk_eq : info.blk = ixAddr ba := by
             by_contra hne'
             have : cba ≠ ba := fun h => hne' (hcba.symm.trans (congrArg ixAddr h))
@@ -2032,7 +2027,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
           exact ⟨by simp [nestedAt, hblk_eq], Heap.Extends.refl _⟩
         | other_n1 v254 m255 cs266 m297 cs308 v311 m314 cs322 evaeq hne' evlen evlt hr hh hcs =>
           subst hh
-          obtain ⟨-, rfl⟩ := Lib.address_eq_spec evaeq rcba rba5
+          obtain ⟨-, rfl⟩ := Lib.address_eq64_spec evaeq rcba rba5
           obtain ⟨rfl, rfl⟩ := kexpr_length_spec evlen hargs5
           have hlen_lt : E.getAppArgs.length < 2 ^ 39 :=
             repList_length_lt_of_obs hbd hsub evlen (by rw [hc, hcs]; simp) (by simp) hargs5
@@ -2043,7 +2038,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
           exact ⟨by simp [nestedAt, hlt_np], Heap.Extends.refl _⟩
         | other_other v254 m255 cs266 v296 m297 cs308 v311 m314 cs322 cs_am vq m360 cs368
             evaeq hne' evlen evlt hne2 evtk evam hcs =>
-          obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq rcba rba5
+          obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq rcba rba5
           have hblk_ne : info.blk ≠ ixAddr ba := fun h => by
             have : cba = ba := ixAddr_inj (hcba.trans h)
             rw [ite_eq_left this] at hveq; exact hne' hveq
@@ -2057,7 +2052,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
             exact hne2 (hlt_iff.mpr h1)
           obtain ⟨-, htk⟩ := kexpr_take_spec evtk hargs5
           rw [fval_natCast (by omega)] at htk
-          have rblks_tk := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+          have rblks_tk := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
             evtk.heap_extends rblks5
           obtain ⟨bam, hbam, hram⟩ := occ_any_mentions_block_spec hwf hS hH hbd hRagree hcl _
             (sub fun c hc' => by rw [hc, hcs]; simp [hc']) htk
@@ -2076,7 +2071,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         hbound hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         (fun x hx => occSeen_lt hseen (exprSize_getAppArgs_lt E x hx)) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext06 rba)
+        (repAddress64Ref_heapMono₂ addrTy ext06 rba)
         (tmOExactList_mono ext56 hargs5) hargsIn (flatList_mono ext06 hacc) haccS evlist
       have hka : keyAddr t (Core.keyOf t (ixAddr ca)) = some (ixAddr ca) :=
         addrOf_ofStore (E₀ := E₀) hwf (ixAddr ca)
@@ -2135,7 +2130,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         hbound hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         (fun x hx => occSeen_lt hseen (exprSize_getAppArgs_lt E x hx)) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext05 rba)
+        (repAddress64Ref_heapMono₂ addrTy ext05 rba)
         (tmOExactList_mono evci.heap_extends hargs) hargsIn
         (flatList_mono ext05 hacc) haccS evlist
       have hka : keyAddr t (Core.keyOf t (ixAddr ca)) = some (ixAddr ca) :=
@@ -2178,13 +2173,13 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       obtain ⟨a1, ha1, hrep1, hlen1, ha1S⟩ := occ_scan_aux hwf hS hH hbd hvalid hbound hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (car fun c hc' => by rw [hc]; simp [hc'])
         hrep_hd (occSeen_lt hseen hfn_lt) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext04 rba) hfn (addrIn_getAppFn hEin)
+        (repAddress64Ref_heapMono₂ addrTy ext04 rba) hfn (addrIn_getAppFn hEin)
         (flatList_mono ext04 hacc) haccS evhd
       obtain ⟨res, hres, hrep_res, hlen_res, hresS⟩ := occ_scan_list_aux hwf hS hH hbd hvalid
         hbound hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         (fun x hx => occSeen_lt hseen (exprSize_getAppArgs_lt E x hx)) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy (ext04.trans evhd.heap_extends) rba)
+        (repAddress64Ref_heapMono₂ addrTy (ext04.trans evhd.heap_extends) rba)
         (tmOExactList_mono evhd.heap_extends hargs) (addrIn_getAppArgs hEin) hrep1 ha1S evlist
       refine ⟨res, fun fuel hfl => ?_, hrep_res, hlen1.trans hlen_res, hresS⟩
       obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
@@ -2221,13 +2216,13 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       obtain ⟨a1, ha1, hrep1, hlen1, ha1S⟩ := occ_scan_aux hwf hS hH hbd hvalid hbound hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (car fun c hc' => by rw [hc]; simp [hc'])
         hrep_t (occSeen_lt hseen hlt_t) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext03 rba) hT hEin.1
+        (repAddress64Ref_heapMono₂ addrTy ext03 rba) hT hEin.1
         (flatList_mono ext03 hacc) haccS evt
       obtain ⟨res, hres, hrep_res, hlen_res, hresS⟩ := occ_scan_aux hwf hS hH hbd hvalid hbound
         hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         hrep_b hseen_b (by simp [hd_eq])
-        (Bytes.repAddressRef_heapMono₂ addrTy (ext03.trans evt.heap_extends) rba)
+        (repAddress64Ref_heapMono₂ addrTy (ext03.trans evt.heap_extends) rba)
         (hB.mono evt.heap_extends) hEin.2 hrep1 ha1S evb
       refine ⟨res, fun fuel hfl => ?_, hrep_res, hlen1.trans hlen_res, hresS⟩
       obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
@@ -2261,13 +2256,13 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
       obtain ⟨a1, ha1, hrep1, hlen1, ha1S⟩ := occ_scan_aux hwf hS hH hbd hvalid hbound hRagree hcl
         (sub fun c hc' => by rw [hc]; simp [hc']) (car fun c hc' => by rw [hc]; simp [hc'])
         hrep_t (occSeen_lt hseen hlt_t) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext03 rba) hT hEin.1
+        (repAddress64Ref_heapMono₂ addrTy ext03 rba) hT hEin.1
         (flatList_mono ext03 hacc) haccS evt
       obtain ⟨res, hres, hrep_res, hlen_res, hresS⟩ := occ_scan_aux hwf hS hH hbd hvalid hbound
         hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         hrep_b hseen_b (by simp [hd_eq])
-        (Bytes.repAddressRef_heapMono₂ addrTy (ext03.trans evt.heap_extends) rba)
+        (repAddress64Ref_heapMono₂ addrTy (ext03.trans evt.heap_extends) rba)
         (hB.mono evt.heap_extends) hEin.2 hrep1 ha1S evb
       refine ⟨res, fun fuel hfl => ?_, hrep_res, hlen1.trans hlen_res, hresS⟩
       obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
@@ -2287,7 +2282,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
     exact occ_scan_aux hwf hS hH hbd hvalid hbound hRagree hcl
       (sub fun c hc' => by rw [hc]; simp [hc']) (car fun c hc' => by rw [hc]; simp [hc'])
       hrep' hseen hd_eq
-      (Bytes.repAddressRef_heapMono₂ addrTy (ext03.trans evi.heap_extends) rba) hv' hEin
+      (repAddress64Ref_heapMono₂ addrTy (ext03.trans evi.heap_extends) rba) hv' hEin
       (flatList_mono (ext03.trans evi.heap_extends) hacc) haccS evrec
   | .other_Proj (m2 := m2) (m26 := m26) (m39 := m3) (cs_ejheattv := cs1)
       (x_x := xx) (cs1069 := cs2) (hm12 := hm12) (hm34 := hm34) (ev_yanxknqt := evm)
@@ -2311,7 +2306,7 @@ private theorem occ_scan_aux {rootCalls : List (Call F)} {rom : ROM F}
         hRagree hcl (sub fun c hc' => by rw [hc]; simp [hc'])
         (car fun c hc' => by rw [hc]; simp [hc'])
         hrep1 (occSeen_lt hseen hlt_p) hd_eq
-        (Bytes.repAddressRef_heapMono₂ addrTy ext03 rba) hE1 hEin.2
+        (repAddress64Ref_heapMono₂ addrTy ext03 rba) hE1 hEin.2
         (flatList_mono ext03 hacc) haccS evrec
       refine ⟨res, fun fuel hfl => ?_, hrep_res, hlen_res, hresS⟩
       obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
@@ -2349,12 +2344,12 @@ private theorem occ_scan_list_aux {rootCalls : List (Call F)} {rom : ROM F}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hbd : Bounded rootCalls) (hvalid : rom.Valid) (hbound : ROMAddressesAtMost rom (2 ^ 39))
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
-    {ba : Bytes.Address} {es : List KExpr} {d : Nat} {acc : List FlatEntry}
+    {ba : Address64} {es : List KExpr} {d : Nat} {acc : List FlatEntry}
     {seen : List (F × Nat)}
     {xblk xes xacc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hcar : CallsInROM rom cs)
     (hseen : ∀ x ∈ es, OccSeen rom (Core.keyOf t) x seen) (hd_eq : seen.length = d)
-    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (rba : RepAddress64Ref addrTy h ba xblk)
     (hes : RepList kexprListEnum (TmOExact (Core.keyOf t)) h es xes)
     (hIn : ∀ x ∈ es, AddrIn (Held R) (Core.keyOf t) x)
     (hacc : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h acc xacc)
@@ -2390,7 +2385,7 @@ private theorem occ_scan_list_aux {rootCalls : List (Call F)} {rom : ROM F}
       hbound hRagree hcl (fun c hc' => hsub c (by rw [hc]; simp [hc']))
       (fun c hc' => hcar c (by rw [hc]; simp [hc']))
       (fun y hy => hseen y (List.mem_cons_of_mem _ hy)) hd_eq
-      (Bytes.repAddressRef_heapMono₂ addrTy ev1.heap_extends rba)
+      (repAddress64Ref_heapMono₂ addrTy ev1.heap_extends rba)
       (tmOExactList_mono ev1.heap_extends hrest)
       (fun y hy => hIn y (List.mem_cons_of_mem _ hy)) hrep1 ha1S ev2
     refine ⟨res, fun fuel hfl => ?_, hrep_res, hlen1.trans hlen_res, hresS⟩
@@ -2445,7 +2440,7 @@ theorem ctors_scan_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {ba mba : Bytes.Address} {info : IndInfo} {aux : Bool} {sp : List KExpr} {us : List KLevel}
+    {ba mba : Address64} {info : IndInfo} {aux : Bool} {sp : List KExpr} {us : List KLevel}
     (hmba : ixAddr mba = info.blk) (hSmblk : Held R info.blk)
     (hnp : info.np < 72057594037927936) (hnct : info.nctors < 72057594037927936)
     (hidx : info.idx < 72057594037927936) (hspIn : ∀ p ∈ sp, AddrIn (Held R) (Core.keyOf t) p) :
@@ -2453,8 +2448,8 @@ theorem ctors_scan_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
       {xblk xmblk xsp xus xacc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       c + k = info.nctors →
       (∀ c' ∈ cs, c' ∈ rootCalls) →
-      Bytes.RepAddressRef addrTy h ba xblk →
-      Bytes.RepAddressRef addrTy h mba xmblk →
+      RepAddress64Ref addrTy h ba xblk →
+      RepAddress64Ref addrTy h mba xmblk →
       RepList kexprListEnum (TmOExact (Core.keyOf t)) h sp xsp →
       RepKLevelList h us xus →
       RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h acc xacc →
@@ -2546,14 +2541,14 @@ theorem ctors_scan_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
         (sub fun c' hc' => by rw [hc]; simp [hc'])
         (fun c' hc' => hcarried c' (hsub c' (by rw [hc]; simp [hc'])))
         hrep_body (by simp [OccSeen])
-        rfl (Bytes.repAddressRef_heapMono₂ addrTy ext03 rba) hbtm hbodyIn
+        rfl (repAddress64Ref_heapMono₂ addrTy ext03 rba) hbtm hbodyIn
         (flatList_mono ext03 hacc) haccS evocc'
       obtain rfl := binop_add_one_nat opc1
       have ext04 := ext03.trans evocc.heap_extends
       obtain ⟨res, hres, hrep_res, hlen_res, hresS⟩ := ih (c + 1) (by omega)
         (sub fun c' hc' => by rw [hc]; simp [hc'])
-        (Bytes.repAddressRef_heapMono₂ addrTy ext04 rba)
-        (Bytes.repAddressRef_heapMono₂ addrTy ext04 rmba)
+        (repAddress64Ref_heapMono₂ addrTy ext04 rba)
+        (repAddress64Ref_heapMono₂ addrTy ext04 rmba)
         (tmOExactList_mono ext04 hsp) (hus.mono ext04) hrep1 hacc1S evrec
       have hdrop : (List.range info.nctors).drop c = c :: (List.range info.nctors).drop (c + 1) := by
         have hlt : c < (List.range info.nctors).length := by simp; omega
@@ -2584,10 +2579,10 @@ theorem nested_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {ba : Bytes.Address} {acc : List FlatEntry} {i : Nat}
+    {ba : Address64} {acc : List FlatEntry} {i : Nat}
     {xblk xacc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hi_le : i ≤ acc.length) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (rba : RepAddress64Ref addrTy h ba xblk)
     (hacc : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h acc xacc)
     (haccS : ∀ e ∈ acc, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p)
     (ev : ObsFn W "KernelModeled::nested_walk" [xblk, xacc, .field (i : F)] h r h' cs) :
@@ -2645,7 +2640,7 @@ theorem nested_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨acc1, hct, hrep1, hlen1, hacc1S⟩ := ctors_scan_spec ht hwf hS hH hbd hRagree hcl hlv
       hmba hSblk hnp56 hnct56 hidx56 hSe.2 info.nctors 0 (by omega)
       (sub fun c hc' => by rw [hc]; simp [hc'])
-      (Bytes.repAddressRef_heapMono₂ addrTy ext03 rba) rmba
+      (repAddress64Ref_heapMono₂ addrTy ext03 rba) rmba
       (tmOExactList_mono ext03 hsp) (hus.mono ext03) (flatList_mono ext03 hacc) haccS evct'
     simp only [List.drop_zero] at hct
     obtain rfl := binop_add_one_nat opi1
@@ -2653,7 +2648,7 @@ theorem nested_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
       rw [hc]; simp only [List.length_cons, List.length_append]; omega
     obtain ⟨n, res, hnw, hrep_res⟩ := nested_walk_spec ht hwf hS hH hbd hRagree hcl hlv
       (by omega : i + 1 ≤ acc1.length) (sub fun c hc' => by rw [hc]; simp [hc'])
-      (Bytes.repAddressRef_heapMono₂ addrTy (ext03.trans evct.heap_extends) rba)
+      (repAddress64Ref_heapMono₂ addrTy (ext03.trans evct.heap_extends) rba)
       hrep1 hacc1S evrec
     refine ⟨n + 1, res, ?_, hrep_res⟩
     simp only [nestedWalk, he_at]
@@ -2679,15 +2674,15 @@ theorem flat_reals_spec {κ : _root_.Address → KKey} :
   | nil =>
     intro xflat r h h' cs ev hes
     match Obs.«KernelModeled::flat_reals».obs ev with
-    | .Nil (he24 := hr0) (hm23 := hm0) .. => cases hr0; cases hm0; exact Lib.rep_store_nil h
-    | .Cons_n0 (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr0 hm0 _ => cases hr0; cases hm0; exact Lib.rep_store_nil h
+    | .Cons_n0 _ _ _ _ _ _ _ ld _ _ _ _ | .Cons_other _ _ _ _ _ _ ld _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       cases hcons
   | cons e rest ih =>
     intro xflat r h h' cs ev hes
     match Obs.«KernelModeled::flat_reals».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hes ld
-    | .Cons_n0 (ld12 := ld) (he103 := hr0) (hm102 := hm0) (ev127 := evrec) .. =>
+    | .Nil ld _ _ _ => cases IxVM.Refinement.Core.RepList.nil_of_load hes ld
+    | .Cons_n0 _ _ _ _ _ _ _ ld hr0 hm0 evrec _ =>
       cases hr0; cases hm0
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with h1e h1r; subst h1e h1r
@@ -2699,7 +2694,7 @@ theorem flat_reals_spec {κ : _root_.Address → KKey} :
       simp only [List.filter_cons, hf, Bool.not_false, ↓reduceIte]
       exact Lib.rep_store_cons flatEntryRepExact_heapMono₂
         (flatEntryRepExact_heapMono₂ evrec.heap_extends he') hrec
-    | .Cons_other (x_is_aux := xaux) (ld12 := ld) (hne137 := hne) (ev146 := evrec) .. =>
+    | .Cons_other _ _ xaux _ _ _ ld hne evrec _ =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with h1e h1r; subst h1e h1r
       have hcopy := he'
@@ -2726,11 +2721,12 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
   | nil =>
     intro flat xd xf h h' cs ev _ hd hf
     match Obs.«KernelModeled::aux_all_in».obs ev with
-    | .Nil_Nil (ld_neljdsge := ld2) .. =>
+    | .Nil_Nil _ ld2 _ _ _ =>
       exact (IxVM.Refinement.Core.RepList.nil_of_load hf ld2).symm
-    | .Nil_other (he_bwthzoys := hr) .. => exact absurd (Value.field.inj hr) (by decide)
-    | .Cons_Nil (ld12 := ld1) .. | .Cons_Cons_n1 (ld12 := ld1) ..
-    | .Cons_Cons_other (ld12 := ld1) .. =>
+    | .Nil_other _ _ _ _ hr _ _ => exact absurd (Value.field.inj hr) (by decide)
+    | .Cons_Nil _ _ ld1 _ _ _ _
+    | .Cons_Cons_n1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld1 _ _ _ _ _ _ _ _ _ _
+    | .Cons_Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld1 _ _ _ _ _ _ _ _ _ _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hd ld1
       cases hcons
   | cons d dr ih =>
@@ -2738,14 +2734,13 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
     have bnd : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → Bounded cs' :=
       fun hs => RomBound.bounded_mono hbnd hs
     match Obs.«KernelModeled::aux_all_in».obs ev with
-    | .Nil_Nil (ld12 := ld1) .. | .Nil_other (ld12 := ld1) .. =>
+    | .Nil_Nil ld1 _ _ _ _ | .Nil_other _ ld1 _ _ _ _ _ =>
       cases IxVM.Refinement.Core.RepList.nil_of_load hd ld1
-    | .Cons_Nil (he_igwiafed := hr) .. => exact absurd (Value.field.inj hr) (by decide)
-    | .Cons_Cons_other (he_cjmqmowm := hr) .. => exact absurd (Value.field.inj hr) (by decide)
-    | .Cons_Cons_n1 (ld12 := ld1) (ld_uplwbryy := ld2) (sg_ifmfdpfc := sg)
-        (ev_woqiuyxz := evaeq) (op_wetvvjfd := op1) (ev_dfliojir := evsp) (op_yjodglud := op2)
-        (ev_wxxbloog := evus) (op_hcqhjrdx := op3) (ev_zzxrtlvt := evrec)
-        (hc_llamfqbn := hc) .. =>
+    | .Cons_Nil _ _ _ _ hr _ _ => exact absurd (Value.field.inj hr) (by decide)
+    | .Cons_Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ =>
+      exact absurd (Value.field.inj hr) (by decide)
+    | .Cons_Cons_n1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        ld1 ld2 sg evaeq op1 evsp op2 evus op3 evrec hc =>
       obtain ⟨d', dr', h1, hd', hdr⟩ := IxVM.Refinement.Core.RepList.cons_of_load hd ld1
       injection h1 with h1d h1r; subst h1d h1r
       obtain ⟨f, fr, rfl, hf', hfr⟩ := IxVM.Refinement.Core.RepList.cons_of_load hf ld2
@@ -2760,7 +2755,7 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
         subst hr hh
         have haux_eq : d.aux = f.aux := by
           cases h1 : d.aux <;> cases h2 : f.aux <;> simp [auxVal, h1, h2, evalBinOp] at ops <;> rfl
-        obtain ⟨hva, rfl⟩ := Lib.address_eq_spec evaeq ra1 ra2
+        obtain ⟨hva, rfl⟩ := Lib.address_eq64_spec evaeq ra1 ra2
         have hsp_eq := spec_params_zeta_eq_exact hinj hsp1 hsp2
           (bnd fun c hc' => by rw [hc]; simp [hc']) evsp
         obtain ⟨hus_eq, rfl⟩ := level_list_struct_eq_exact
@@ -2786,7 +2781,7 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
         rw [hd_eq, hrest_eq]
       | other _ _ _ hr hh _ =>
         subst hr hh
-        obtain ⟨hva, rfl⟩ := Lib.address_eq_spec evaeq ra1 ra2
+        obtain ⟨hva, rfl⟩ := Lib.address_eq64_spec evaeq ra1 ra2
         have hsp_eq := spec_params_zeta_eq_exact hinj hsp1 hsp2
           (bnd fun c hc' => by rw [hc]; simp [hc']) evsp
         obtain ⟨hus_eq, rfl⟩ := level_list_struct_eq_exact
@@ -2811,13 +2806,13 @@ theorem check_nested_aux_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {ba : Bytes.Address} {flat os : List FlatEntry} {ms : List _root_.Address} {off : Nat}
+    {ba : Address64} {flat os : List FlatEntry} {ms : List _root_.Address} {off : Nat}
     {xblk xflat r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hmemAt : membersAt E₀ (ixAddr ba) = some ms)
     (horig : originals (FlatView.ofStore t E₀) off ms = some os)
     (hfilt : flat.filter (fun e => !e.aux) = os)
-    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (rba : RepAddress64Ref addrTy h ba xblk)
     (hflat : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h flat xflat)
     (hflatS : ∀ e ∈ flat, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p)
     (ev : ObsFn W "KernelModeled::check_nested_aux" [xblk, xflat] h r h' cs) :
@@ -2838,7 +2833,7 @@ theorem check_nested_aux_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
         [xblk, vreals, .field ((0 : Nat) : F)] m1 vder m2 cs2 := by simpa using evnw
     obtain ⟨n, derived, hnw, hrep_der⟩ := nested_walk_spec ht hwf hS hH hbd hRagree hcl hlv
       (Nat.zero_le _) (sub fun c hc' => by rw [hc]; simp [hc'])
-      (Bytes.repAddressRef_heapMono₂ addrTy evreals.heap_extends rba) hreals hosS evnw'
+      (repAddress64Ref_heapMono₂ addrTy evreals.heap_extends rba) hreals hosS evnw'
     have ext_m2_m4 := evc1.heap_extends.trans evc2.heap_extends
     have ext_0_m4 := evreals.heap_extends.trans (evnw.heap_extends.trans ext_m2_m4)
     have evall' : ObsFn W "KernelModeled::aux_all_in" [vder, xflat] m4 (.field 1) m5 cs5 := by
@@ -2872,10 +2867,10 @@ def MajorSpineIsConst (h : Heap F) (xty : SourceValue F) (n : Nat) : Prop :=
 /-- **`KernelCheck::is_muts_block`** returns `1` on a `Muts` record in `E₀`, `0` otherwise. -/
 theorem is_muts_block_spec {rootCalls : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀)
-    {ba : Bytes.Address} {cb : Ixon.Constant} {xba r : SourceValue F}
+    {ba : Address64} {cb : Ixon.Constant} {xba r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hcbE : recordOf E₀ (ixAddr ba) = some cb)
-    (rba : Bytes.RepAddressRef addrTy h ba xba)
+    (rba : RepAddress64Ref addrTy h ba xba)
     (ev : ObsFn W "KernelCheck::is_muts_block" [xba] h r h' cs) :
     r = .field (match cb.info with | .muts _ => 1 | _ => 0) := by
   match Obs.«KernelCheck::is_muts_block».obs ev with
@@ -2921,10 +2916,10 @@ theorem rec_to_parent_addr_spec {κ : _root_.Address → KKey}
     (hTy : TmOExact κ h ty xty)
     (ev : ObsFn W "KernelCheck::rec_to_parent_addr"
       [xty, .field (np : F), .field (nmot : F), .field (nmin : F), .field (ni : F)] h r h' cs) :
-    ∃ (d : KExpr) (pa : Bytes.Address) (us : List KLevel),
+    ∃ (d : KExpr) (pa : Address64) (us : List KLevel),
       binderDomAfter (np + nmot + nmin + ni) ty = some d ∧
       d.getAppFn = .const (κ (ixAddr pa)) us ∧
-      Bytes.RepAddressRef addrTy h' pa r ∧
+      RepAddress64Ref addrTy h' pa r ∧
       MajorSpineIsConst h' xty (np + nmot + nmin + ni) := by
   match Obs.«KernelCheck::rec_to_parent_addr».obs ev with
   | .run (v1 := vsum) (x9 := x9) (x17 := x17) (v37 := vpeel) (m38 := m1)
@@ -3108,7 +3103,7 @@ theorem extract_aux_occ_us_spec {κ : _root_.Address → KKey}
       [.construct kciEnum "Rec"
         [w1, xty, .field (np : F), .field (ni : F), .field (nmot : F), .field (nmin : F),
           w2, w3, w4, w5, w6]] h r h' cs) :
-    ∃ (d : KExpr) (pa : Bytes.Address) (us : List KLevel),
+    ∃ (d : KExpr) (pa : Address64) (us : List KLevel),
       binderDomAfter (np + nmot + nmin + ni) ty = some d ∧
       d.getAppFn = .const (κ (ixAddr pa)) us ∧
       RepKLevelList h' us r := by
@@ -3176,12 +3171,12 @@ theorem extract_aux_occ_us_spec {κ : _root_.Address → KKey}
 /-- **`KernelCheck::aux_already_in`** decides `auxEntryIn acc (ixAddr a) sp us` on
 `FlatEntryRepExact`. -/
 theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ) :
-    ∀ (acc : List FlatEntry) {a : Bytes.Address} {sp : List KExpr} {us : List KLevel}
+    ∀ (acc : List FlatEntry) {a : Address64} {sp : List KExpr} {us : List KLevel}
       {xflat xa xsp xus r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ObsFn W "KernelCheck::aux_already_in" [xflat, xa, xsp, xus] h r h' cs →
       Bounded cs →
       RepList flatListEnum (FlatEntryRepExact κ) h acc xflat →
-      Bytes.RepAddressRef addrTy h a xa →
+      RepAddress64Ref addrTy h a xa →
       RepList kexprListEnum (TmOExact κ) h sp xsp →
       RepKLevelList h us xus →
       r = .field (if auxEntryIn acc (ixAddr a) sp us then 1 else 0) := by
@@ -3190,9 +3185,11 @@ theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inje
   | nil =>
     intro a sp us xflat xa xsp xus r h h' cs ev _ hacc _ _ _
     match Obs.«KernelCheck::aux_already_in».obs ev with
-    | .Nil (he20 := hr0) .. => cases hr0; rfl
-    | .Cons_n1_n1_n1 (ld12 := ld) .. | .Cons_n1_n1_other (ld12 := ld) ..
-    | .Cons_n1_other (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr0 _ _ => cases hr0; rfl
+    | .Cons_n1_n1_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _
+    | .Cons_n1_n1_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _
+    | .Cons_n1_other _ _ _ _ _ _ _ _ ld _ _ _ _
+    | .Cons_other _ _ _ _ _ _ ld _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       cases hcons
   | cons e rest ih =>
@@ -3200,9 +3197,8 @@ theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inje
     have bnd : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → Bounded cs' :=
       fun hs => RomBound.bounded_mono hbnd hs
     match Obs.«KernelCheck::aux_already_in».obs ev with
-    | .Nil (ld12 := ld) .. => cases IxVM.Refinement.Core.RepList.nil_of_load hacc ld
-    | .Cons_n1_n1_n1 (ld12 := ld) (ev104 := evaeq) (ev_bdqzbgud := evsp) (ev_purmzcuq := evus)
-        (op_irtiosum := op2) (he160 := hr0) (hc162 := hc) .. =>
+    | .Nil ld _ _ _ => cases IxVM.Refinement.Core.RepList.nil_of_load hacc ld
+    | .Cons_n1_n1_n1 _ _ _ _ _ _ _ _ _ _ _ _ ld evaeq evsp evus op2 hr0 _ hc =>
       cases hr0
       obtain ⟨e', rest', h1, he', -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
@@ -3210,7 +3206,7 @@ theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inje
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4; subst h1 h3 h4
       have haux : e.aux = true := auxVal_eq_one.mp h2.symm
-      obtain ⟨hva, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hva, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have haeq : ae = a := by
         by_contra hne; rw [ite_eq_right hne] at hva; exact absurd (Value.field.inj hva) (by decide)
       subst haeq
@@ -3225,15 +3221,14 @@ theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inje
           rw [hsp_eq, hus_eq] at op2
           simp [h1, h2, evalBinOp] at op2
       simp [auxEntryIn, haux, hae, hsu.1, hsu.2]
-    | .Cons_n1_n1_other (ld12 := ld) (ev104 := evaeq) (ev_bdqzbgud := evsp) (ev_purmzcuq := evus)
-        (op_irtiosum := op2) (hne163 := hne) (ev172 := evrec) (hc197 := hc) .. =>
+    | .Cons_n1_n1_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld evaeq evsp evus op2 hne evrec hc =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       obtain ⟨xea', xes', xeu', ae, htup, rae, hae, hspe, huse⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4; subst h1 h3 h4
       have haux : e.aux = true := auxVal_eq_one.mp h2.symm
-      obtain ⟨hva, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hva, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have haeq : ae = a := by
         by_contra hne'; rw [ite_eq_right hne'] at hva
         exact absurd (Value.field.inj hva) (by decide)
@@ -3250,24 +3245,22 @@ theorem aux_already_in_spec {κ : _root_.Address → KKey} (hinj : Function.Inje
         · simp [beq_eq_false_iff_ne.mpr h1]
       have ext := evsp.heap_extends
       have hrec := ih evrec (bnd fun c hc' => by rw [hc]; simp [hc'])
-        (flatList_mono ext hrest) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+        (flatList_mono ext hrest) (repAddress64Ref_heapMono₂ addrTy ext ra)
         (tmOExactList_mono ext hsp) (hus.mono ext)
       rw [hrec]; simp [auxEntryIn, haux, hae, hne_su]
-    | .Cons_n1_other (ld12 := ld) (ev104 := evaeq) (hne198 := hne) (ev207 := evrec)
-        (hc232 := hc) .. =>
+    | .Cons_n1_other _ _ _ _ _ _ _ _ ld evaeq hne evrec hc =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       obtain ⟨xea', xes', xeu', ae, htup, rae, hae, -, -⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 _
       subst h1
-      obtain ⟨hva, rfl⟩ := Lib.address_eq_spec evaeq rae ra
+      obtain ⟨hva, rfl⟩ := Lib.address_eq64_spec evaeq rae ra
       have hdiff : e.addr ≠ ixAddr a := by
         rw [← hae]; intro he; have hsame := ixAddr_inj he
         rw [ite_eq_left hsame] at hva; exact hne hva
       have hrec := ih evrec (bnd fun c hc' => by rw [hc]; simp [hc']) hrest ra hsp hus
       rw [hrec]; simp [auxEntryIn, beq_eq_false_iff_ne.mpr hdiff]
-    | .Cons_other (x_is_aux := xaux) (ld12 := ld) (hne233 := hne) (ev242 := evrec)
-        (hc267 := hc) .. =>
+    | .Cons_other _ _ xaux _ _ _ ld hne evrec hc =>
       obtain ⟨e', rest', h1, he', hrest⟩ := IxVM.Refinement.Core.RepList.cons_of_load hacc ld
       injection h1 with h1e h1r; subst h1e h1r
       have hcopy := he'
@@ -3497,7 +3490,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {rba fba : Bytes.Address} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
+    {rba fba : Address64} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
     (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
     (hmuts : crb.info = .muts rs)
     (hSfb : Held R (ixAddr fba)) (hfbE : recordOf E₀ (ixAddr fba) = some cbF)
@@ -3509,13 +3502,13 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
       (∀ i m, cur[i]? = some m → rs[pos + i]? = some m) →
       Core.Specs.Callees.MembersRep h rs.toList xall →
       Core.Specs.Callees.MembersRep h cur xcur →
-      Bytes.RepAddressRef addrTy h rba xrba →
-      Bytes.RepAddressRef addrTy h fba xfba →
+      RepAddress64Ref addrTy h rba xrba →
+      RepAddress64Ref addrTy h fba xfba →
       ObsFn W "KernelCheck::first_recr_parent_block"
         [xall, xcur, xrba, .field (pos : F), xfba] h r h' cs →
-      ∃ (pba : Bytes.Address) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst),
+      ∃ (pba : Address64) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst),
         firstRecrParentBlock t E₀ (ixAddr rba) crb rs (ixAddr fba) pos cur = some (ixAddr pba) ∧
-        Bytes.RepAddressRef addrTy h' pba r ∧
+        RepAddress64Ref addrTy h' pba r ∧
         Held R (ixAddr pba) ∧
         recordOf E₀ (ixAddr pba) = some cprim ∧ cprim.info = .muts msp := by
   intro cur
@@ -3563,7 +3556,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3637,7 +3630,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3660,7 +3653,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have ext := ext1.trans (evci1.heap_extends.trans (evpar.heap_extends.trans evci2.heap_extends))
         exact ⟨fba, cbF, msF,
           by simp only [firstRecrParentBlock, hloaded, hd_at, hfn, hka, hinfo],
-          Bytes.repAddressRef_heapMono₂ addrTy ext rfba, hSfb, hfbE, hfbMuts⟩
+          repAddress64Ref_heapMono₂ addrTy ext rfba, hSfb, hfbE, hfbMuts⟩
     | .Cons_Recr_other (v63 := vp) (m64 := m1) (cs74 := cs1) (m102 := m2) (p109 := pci1)
         (cs115 := cs2) (ld12 := ld) (ev76 := evpa) (ev117 := evci1) (ld111 := ldci1)
         (hne357 := hneR) (hc364 := hc) .. =>
@@ -3679,7 +3672,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨_, _, _, _, _, hshape, -⟩ := recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
           (hsub' fun c hc' => by rw [hc]; simp [hc']) hSrb hcrbE hmuts hm_at hma_eq rma
           evci1 ldci1
@@ -3708,19 +3701,19 @@ theorem primary_parent_block_of_spec {rootCalls : List (Call F)} {t : Ix.Kernel.
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {rba fba : Bytes.Address} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
+    {rba fba : Address64} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
     {xrba xfba r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
     (hmuts : crb.info = .muts rs)
     (hSfb : Held R (ixAddr fba)) (hfbE : recordOf E₀ (ixAddr fba) = some cbF)
     (hfbMuts : cbF.info = .muts msF)
-    (rrba : Bytes.RepAddressRef addrTy h rba xrba)
-    (rfba : Bytes.RepAddressRef addrTy h fba xfba)
+    (rrba : RepAddress64Ref addrTy h rba xrba)
+    (rfba : RepAddress64Ref addrTy h fba xfba)
     (ev : ObsFn W "KernelCheck::primary_parent_block_of" [xrba, xfba] h r h' cs) :
-    ∃ (pba : Bytes.Address) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst),
+    ∃ (pba : Address64) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst),
       firstRecrParentBlock t E₀ (ixAddr rba) crb rs (ixAddr fba) 0 rs.toList = some (ixAddr pba) ∧
-      Bytes.RepAddressRef addrTy h' pba r ∧
+      RepAddress64Ref addrTy h' pba r ∧
       Held R (ixAddr pba) ∧
       recordOf E₀ (ixAddr pba) = some cprim ∧ cprim.info = .muts msp := by
   match Obs.«KernelCheck::primary_parent_block_of».obs ev with
@@ -3736,8 +3729,8 @@ theorem primary_parent_block_of_spec {rootCalls : List (Call F)} {t : Ix.Kernel.
       hSrb hcrbE hmuts hSfb hfbE hfbMuts rs.toList 0
       (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (by simp)
       (fun i m hm => by simpa [← Array.getElem?_toList] using hm)
-      hms hms (Bytes.repAddressRef_heapMono₂ addrTy evld.heap_extends rrba)
-      (Bytes.repAddressRef_heapMono₂ addrTy evld.heap_extends rfba) evfirst'
+      hms hms (repAddress64Ref_heapMono₂ addrTy evld.heap_extends rrba)
+      (repAddress64Ref_heapMono₂ addrTy evld.heap_extends rfba) evfirst'
   | .other (cs12 := cs1) (ev14 := evld) (hne135 := hne) (hc142 := hc) .. =>
     obtain ⟨xm, _, _, _, _, hv, -⟩ := load_verified_muts_of_record hS
       (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hcrbE hmuts rrba evld
@@ -3751,7 +3744,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {rba pba : Bytes.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst} {off : Nat}
+    {rba pba : Address64} {crb : Ixon.Constant} {rs : Array Ixon.MutConst} {off : Nat}
     (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
     (hmuts : crb.info = .muts rs) :
     ∀ (cur : List Ixon.MutConst) (pos : Nat) (acc : List FlatEntry)
@@ -3761,8 +3754,8 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
       (∀ i m, cur[i]? = some m → rs[pos + i]? = some m) →
       Core.Specs.Callees.MembersRep h rs.toList xall →
       Core.Specs.Callees.MembersRep h cur xcur →
-      Bytes.RepAddressRef addrTy h rba xrba →
-      Bytes.RepAddressRef addrTy h pba xpba →
+      RepAddress64Ref addrTy h rba xrba →
+      RepAddress64Ref addrTy h pba xpba →
       RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h acc xacc →
       (∀ e ∈ acc, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p) →
       ObsFn W "KernelCheck::aux_from_recrs_walk_ex"
@@ -3814,7 +3807,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3843,8 +3836,8 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
             obtain ⟨info, iba, hinfo, -, -, -, -, -, -, -, -, hiba, riba, -⟩ :=
               hInd _ _ _ _ _ _ _ _ rfl
             have ext23 := evpar.heap_extends.trans evci2.heap_extends
-            obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq riba
-              (Bytes.repAddressRef_heapMono₂ addrTy (ext02.trans ext23) rpba)
+            obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq riba
+              (repAddress64Ref_heapMono₂ addrTy (ext02.trans ext23) rpba)
             have hbeq : iba = pba := by
               by_contra hne; rw [ite_eq_right hne] at hveq
               exact absurd (Value.field.inj hveq) (by decide)
@@ -3875,8 +3868,8 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
           (sub fun c hc' => by rw [hc]; simp [hc']) (by simp at hlen; omega) hidx'
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext03 hall)
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext03 hrest)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext03 rrba)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext03 rpba)
+          (repAddress64Ref_heapMono₂ addrTy ext03 rrba)
+          (repAddress64Ref_heapMono₂ addrTy ext03 rpba)
           (flatList_mono ext03 hacc) haccS evrec
         have hka : keyAddr t (Core.keyOf t (ixAddr pa)) = some (ixAddr pa) :=
           addrOf_ofStore (E₀ := E₀) hwf (ixAddr pa)
@@ -3908,20 +3901,20 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
             (sub fun c hc' => by rw [hc]; simp [hc']) hSrb hcrbE hmuts hm_at hma_eq rma evci ldci
         have ext02 := ext1.trans evci.heap_extends
         -- Analyze `sg`: must be `Rec_Induct_other` since `hnt` rules out `0`!
-        have haux_arm : ∃ (d : KExpr) (pa : Bytes.Address) (us : List KLevel) (info : IndInfo)
+        have haux_arm : ∃ (d : KExpr) (pa : Address64) (us : List KLevel) (info : IndInfo)
             (h_par : Heap F),
             Heap.Extends m2 h_par ∧ Heap.Extends h_par m3 ∧
             binderDomAfter (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
               ty = some d ∧
             d.getAppFn = .const (Core.keyOf t (ixAddr pa)) us ∧
-            Bytes.RepAddressRef addrTy m3 pa xpa ∧ Held R (ixAddr pa) ∧
+            RepAddress64Ref addrTy m3 pa xpa ∧ Held R (ixAddr pa) ∧
             indInfoAt E₀ (ixAddr pa) = some (some info) ∧ info.blk ≠ ixAddr pba ∧
             info.np < 72057594037927936 ∧ xpnp = .field (info.np : F) ∧
             MajorSpineIsConst h_par tyPtr
@@ -3950,13 +3943,13 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
             obtain ⟨info, iba, hinfo, -, hnp56, -, -, -, -, hnpEq, -, hiba, riba, -⟩ :=
               hInd _ _ _ _ _ _ _ _ rfl
             have ext23 := evpar.heap_extends.trans evci2.heap_extends
-            obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq riba
-              (Bytes.repAddressRef_heapMono₂ addrTy (ext02.trans ext23) rpba)
+            obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq riba
+              (repAddress64Ref_heapMono₂ addrTy (ext02.trans ext23) rpba)
             have hne_blk : info.blk ≠ ixAddr pba := fun h => by
               have : iba = pba := ixAddr_inj (hiba.trans h)
               rw [ite_eq_left this] at hveq; exact hne1 hveq
             exact ⟨d, pa, us, info, m_par, evpar.heap_extends, evci2.heap_extends,
-              hd_at, hfn, Bytes.repAddressRef_heapMono₂ addrTy evci2.heap_extends rpa,
+              hd_at, hfn, repAddress64Ref_heapMono₂ addrTy evci2.heap_extends rpa,
               hSpa, hinfo, hne_blk, hnp56, hnpEq, hmaj⟩
         obtain ⟨d, pa, us, info, h_par, ext2p, extp3, hd_at, hfn, rpa3, hSpa, hinfo, hne_blk,
           hnp56, rfl, hmaj⟩ := haux_arm
@@ -3978,7 +3971,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hin := aux_already_in_spec hinj acc evin
           (RomBound.bounded_mono hbd (sub fun c hc' => by rw [hc]; simp [hc']))
           (flatList_mono ext05 hacc)
-          (Bytes.repAddressRef_heapMono₂ addrTy (evsp.heap_extends.trans evus.heap_extends) rpa3)
+          (repAddress64Ref_heapMono₂ addrTy (evsp.heap_extends.trans evus.heap_extends) rpa3)
           (tmOExactList_mono evus.heap_extends hrep_sp) hrep_us
         set sp := (d.getAppArgs.take info.np).map
           (Ix.Kernel.Expr.lowerBVars (rc.motives.toNat + rc.minors.toNat + rc.indices.toNat) 0)
@@ -3992,8 +3985,8 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
           (sub fun c hc' => by rw [hc]; simp [hc']) (by simp at hlen; omega) hidx'
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext06 hall)
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext06 hrest)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext06 rrba)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext06 rpba)
+          (repAddress64Ref_heapMono₂ addrTy ext06 rrba)
+          (repAddress64Ref_heapMono₂ addrTy ext06 rpba)
           (flatList_mono ext06 hacc) haccS evrec
         have hka : keyAddr t (Core.keyOf t (ixAddr pa)) = some (ixAddr pa) :=
           addrOf_ofStore (E₀ := E₀) hwf (ixAddr pa)
@@ -4028,19 +4021,19 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
             (sub fun c hc' => by rw [hc]; simp [hc']) hSrb hcrbE hmuts hm_at hma_eq rma evci ldci
         have ext02 := ext1.trans evci.heap_extends
-        have haux_arm : ∃ (d : KExpr) (pa : Bytes.Address) (us : List KLevel) (info : IndInfo)
+        have haux_arm : ∃ (d : KExpr) (pa : Address64) (us : List KLevel) (info : IndInfo)
             (h_par : Heap F),
             Heap.Extends m2 h_par ∧ Heap.Extends h_par m3 ∧
             binderDomAfter (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
               ty = some d ∧
             d.getAppFn = .const (Core.keyOf t (ixAddr pa)) us ∧
-            Bytes.RepAddressRef addrTy m3 pa xpa ∧ Held R (ixAddr pa) ∧
+            RepAddress64Ref addrTy m3 pa xpa ∧ Held R (ixAddr pa) ∧
             indInfoAt E₀ (ixAddr pa) = some (some info) ∧ info.blk ≠ ixAddr pba ∧
             info.np < 72057594037927936 ∧ xpnp = .field (info.np : F) ∧
             MajorSpineIsConst h_par tyPtr
@@ -4069,13 +4062,13 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
             obtain ⟨info, iba, hinfo, -, hnp56, -, -, -, -, hnpEq, -, hiba, riba, -⟩ :=
               hInd _ _ _ _ _ _ _ _ rfl
             have ext23 := evpar.heap_extends.trans evci2.heap_extends
-            obtain ⟨hveq, rfl⟩ := Lib.address_eq_spec evaeq riba
-              (Bytes.repAddressRef_heapMono₂ addrTy (ext02.trans ext23) rpba)
+            obtain ⟨hveq, rfl⟩ := Lib.address_eq64_spec evaeq riba
+              (repAddress64Ref_heapMono₂ addrTy (ext02.trans ext23) rpba)
             have hne_blk : info.blk ≠ ixAddr pba := fun h => by
               have : iba = pba := ixAddr_inj (hiba.trans h)
               rw [ite_eq_left this] at hveq; exact hne1 hveq
             exact ⟨d, pa, us, info, m_par, evpar.heap_extends, evci2.heap_extends,
-              hd_at, hfn, Bytes.repAddressRef_heapMono₂ addrTy evci2.heap_extends rpa,
+              hd_at, hfn, repAddress64Ref_heapMono₂ addrTy evci2.heap_extends rpa,
               hSpa, hinfo, hne_blk, hnp56, hnpEq, hmaj⟩
         obtain ⟨d, pa, us, info, h_par, ext2p, extp3, hd_at, hfn, rpa3, hSpa, hinfo, hne_blk,
           hnp56, rfl, hmaj⟩ := haux_arm
@@ -4098,7 +4091,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hin := aux_already_in_spec hinj acc evin
           (RomBound.bounded_mono hbd (sub fun c hc' => by rw [hc]; simp [hc']))
           (flatList_mono ext05 hacc)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext35 rpa3)
+          (repAddress64Ref_heapMono₂ addrTy ext35 rpa3)
           (tmOExactList_mono evus.heap_extends hrep_sp) hrep_us
         set sp := (d.getAppArgs.take info.np).map
           (Ix.Kernel.Expr.lowerBVars (rc.motives.toNat + rc.minors.toNat + rc.indices.toNat) 0)
@@ -4110,7 +4103,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hentry : FlatEntryRepExact (Core.keyOf t) m6 ⟨ixAddr pa, true, sp, us⟩
             (.tuple [xpa, .field 1, vsp, vus]) :=
           ⟨xpa, vsp, vus, pa, rfl,
-            Bytes.repAddressRef_heapMono₂ addrTy (ext35.trans evin.heap_extends) rpa3, rfl,
+            repAddress64Ref_heapMono₂ addrTy (ext35.trans evin.heap_extends) rpa3, rfl,
             tmOExactList_mono (evus.heap_extends.trans evin.heap_extends) hrep_sp,
             hrep_us.mono evin.heap_extends⟩
         have hsn := flat_snoc_spec evsn (flatList_mono ext06 hacc) hentry
@@ -4127,8 +4120,8 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
           (sub fun c hc' => by rw [hc]; simp [hc']) (by simp at hlen; omega) hidx'
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext07 hall)
           (repList_heapMono₂ _ (fun _ _ _ _ _ h => h) ext07 hrest)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext07 rrba)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext07 rpba) hsn hacc'S evrec
+          (repAddress64Ref_heapMono₂ addrTy ext07 rrba)
+          (repAddress64Ref_heapMono₂ addrTy ext07 rpba) hsn hacc'S evrec
         have hka : keyAddr t (Core.keyOf t (ixAddr pa)) = some (ixAddr pa) :=
           addrOf_ofStore (E₀ := E₀) hwf (ixAddr pa)
         refine ⟨res, ?_, hrep_res, hresS⟩
@@ -4160,14 +4153,14 @@ theorem detect_aux_from_recrs_ex_spec {rootCalls : List (Call F)} {t : Ix.Kernel
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {rba pba : Bytes.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst}
+    {rba pba : Address64} {crb : Ixon.Constant} {rs : Array Ixon.MutConst}
     {off : Nat} {orig : List FlatEntry}
     {xrba xpba xorig r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
     (hmuts : crb.info = .muts rs)
-    (rrba : Bytes.RepAddressRef addrTy h rba xrba)
-    (rpba : Bytes.RepAddressRef addrTy h pba xpba)
+    (rrba : RepAddress64Ref addrTy h rba xrba)
+    (rpba : RepAddress64Ref addrTy h pba xpba)
     (horig : RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h orig xorig)
     (horigS : ∀ e ∈ orig, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p)
     (ev : ObsFn W "KernelCheck::detect_aux_from_recrs_ex"
@@ -4189,8 +4182,8 @@ theorem detect_aux_from_recrs_ex_spec {rootCalls : List (Call F)} {t : Ix.Kernel
     exact aux_from_recrs_walk_ex_spec ht hwf hS hH hbd hRagree hcl hlv hSrb hcrbE hmuts
       rs.toList 0 orig (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (by simp)
       (fun i m hm => by simpa [← Array.getElem?_toList] using hm) hms hms
-      (Bytes.repAddressRef_heapMono₂ addrTy evld.heap_extends rrba)
-      (Bytes.repAddressRef_heapMono₂ addrTy evld.heap_extends rpba)
+      (repAddress64Ref_heapMono₂ addrTy evld.heap_extends rrba)
+      (repAddress64Ref_heapMono₂ addrTy evld.heap_extends rpba)
       (flatList_mono evld.heap_extends horig) horigS evwalk'
   | .other (cs12 := cs1) (ev14 := evld) (hne151 := hne) (hc158 := hc) .. =>
     obtain ⟨xm, _, _, _, _, hv, -⟩ := load_verified_muts_of_record hS
@@ -4208,15 +4201,15 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c') (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {rba fba : Bytes.Address} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
+    {rba fba : Address64} {crb cbF : Ixon.Constant} {rs msF : Array Ixon.MutConst}
     {off : Nat} {xrba xfba r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hoff : off ≤ 1) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     (hSrb : Held R (ixAddr rba)) (hcrbE : recordOf E₀ (ixAddr rba) = some crb)
     (hmuts : crb.info = .muts rs)
     (hSfb : Held R (ixAddr fba)) (hfbE : recordOf E₀ (ixAddr fba) = some cbF)
     (hfbMuts : cbF.info = .muts msF)
-    (rrba : Bytes.RepAddressRef addrTy h rba xrba)
-    (rfba : Bytes.RepAddressRef addrTy h fba xfba)
+    (rrba : RepAddress64Ref addrTy h rba xrba)
+    (rfba : RepAddress64Ref addrTy h fba xfba)
     (ev : ObsFn W "KernelCheck::build_flat_block" [xrba, xfba, .field (off : F)] h r h' cs) :
     ∃ (prim : _root_.Address) (cprim : Ixon.Constant) (msp : Array Ixon.MutConst)
       (os flat : List FlatEntry),
@@ -4226,7 +4219,7 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
       buildFlatAuxStep t E₀ (ixAddr rba) crb rs prim 0 rs.toList os = some flat ∧
       flat.filter (fun e => !e.aux) = os ∧
       (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
-        ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = IxVM.V05.memberAddr prim idx (.indc ind)) ∧
+        ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = memberAddr prim idx (.indc ind)) ∧
       RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h' flat r ∧
       (∀ e ∈ flat, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p) := by
   have sub : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → ∀ c ∈ cs', c ∈ rootCalls :=
@@ -4236,7 +4229,7 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
       (ev14 := evprim) (ev44 := evorig) (ev75 := evmut) (hc91 := hc) .. =>
     have ext02 := evprim.heap_extends.trans evorig.heap_extends
     have hm := is_muts_block_spec hS (sub fun c hc' => by rw [hc]; simp [hc']) hcrbE
-      (Bytes.repAddressRef_heapMono₂ addrTy ext02 rrba) evmut
+      (repAddress64Ref_heapMono₂ addrTy ext02 rrba) evmut
     rw [hmuts] at hm; simp only at hm
     exact absurd (Value.field.inj hm) (by decide)
   | .other (v1 := xprim) (m2 := m1) (cs12 := cs1) (v31 := xorig) (m32 := m2) (cs42 := cs2)
@@ -4255,8 +4248,8 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
     have ext03 := evprim.heap_extends.trans (evorig.heap_extends.trans evmut.heap_extends)
     obtain ⟨flat, hflat, hrep_flat, hflatS⟩ := detect_aux_from_recrs_ex_spec ht hwf hS hH hbd
       hRagree hcl hlv (sub fun c hc' => by rw [hc]; simp [hc']) hSrb hcrbE hmuts
-      (Bytes.repAddressRef_heapMono₂ addrTy ext03 rrba)
-      (Bytes.repAddressRef_heapMono₂ addrTy (evorig.heap_extends.trans evmut.heap_extends) rpba)
+      (repAddress64Ref_heapMono₂ addrTy ext03 rrba)
+      (repAddress64Ref_heapMono₂ addrTy (evorig.heap_extends.trans evmut.heap_extends) rpba)
       (flatList_mono evmut.heap_extends hrep_os) hosS evdet
     have hfilt : flat.filter (fun e => !e.aux) = os := by
       rw [buildFlatAuxStep_filter_nonAux hflat]

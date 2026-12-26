@@ -129,11 +129,11 @@ def BlockStored (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon) (B : _root
 /-- A member's constant address is in the block's table of `recur` addresses. -/
 theorem memberAddr_mem_blockRecurAddrs {B : _root_.Address} {ms : Array Ixon.MutConst}
     {k : Nat} {m : Ixon.MutConst} (hm : ms[k]? = some m) :
-    IxVM.V05.memberAddr B k m ∈ Ingress.blockRecurAddrs B ms.toList := by
+    memberAddr B k m ∈ Ingress.blockRecurAddrs B ms.toList := by
   have h1 : ms.toList[k]? = some m := by
     rw [Array.getElem?_toList]
     exact hm
-  have h2 : (Ingress.blockRecurAddrs B ms.toList)[k]? = some (IxVM.V05.memberAddr B k m) := by
+  have h2 : (Ingress.blockRecurAddrs B ms.toList)[k]? = some (memberAddr B k m) := by
     rw [Ingress.blockRecurAddrs_eq_mapIdx, List.getElem?_mapIdx, h1, memberAddr_eq_projAddr]
     rfl
   exact List.mem_of_getElem? h2
@@ -142,7 +142,7 @@ theorem memberAddr_mem_blockRecurAddrs {B : _root_.Address} {ms : Array Ixon.Mut
 stored. -/
 theorem blockStored_of_members {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
     {B : _root_.Address} {ms : Array Ixon.MutConst}
-    (h : ∀ k m, ms[k]? = some m → ∃ ci, env.find? (Core.keyOf t (IxVM.V05.memberAddr B k m)) = some ci) :
+    (h : ∀ k m, ms[k]? = some m → ∃ ci, env.find? (Core.keyOf t (memberAddr B k m)) = some ci) :
     BlockStored t env B ms := by
   intro x hx
   obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hx
@@ -165,9 +165,9 @@ condition is empty. -/
 theorem blockStored_cons_member {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
     {B : _root_.Address} {ms : Array Ixon.MutConst} {k : Nat} {m₀ : Ixon.MutConst}
     {cn : Ix.Kernel.ConstantInfo .anon} (hm₀ : ms[k]? = some m₀)
-    (hname : cn.name = Core.keyOf t (IxVM.V05.memberAddr B k m₀))
+    (hname : cn.name = Core.keyOf t (memberAddr B k m₀))
     (hothers : ∀ j m, ms[j]? = some m → j ≠ k →
-      ∃ ci, env.find? (Core.keyOf t (IxVM.V05.memberAddr B j m)) = some ci) :
+      ∃ ci, env.find? (Core.keyOf t (memberAddr B j m)) = some ci) :
     BlockStored t ⟨cn :: env.consts⟩ B ms := by
   apply blockStored_of_members
   intro j m hm
@@ -177,7 +177,7 @@ theorem blockStored_cons_member {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .
     subst hmm
     exact ⟨cn, by rw [Ix.Kernel.Env.find?_cons, ite_eq_left hname]⟩
   · obtain ⟨ci, hci⟩ := hothers j m hm hjk
-    by_cases hc : cn.name = Core.keyOf t (IxVM.V05.memberAddr B j m)
+    by_cases hc : cn.name = Core.keyOf t (memberAddr B j m)
     · exact ⟨cn, by rw [Ix.Kernel.Env.find?_cons, ite_eq_left hc]⟩
     · exact ⟨ci, by rw [Ix.Kernel.Env.find?_cons, ite_eq_right hc]; exact hci⟩
 
@@ -304,8 +304,8 @@ theorem ind_value_canon (ht : t.check = .ok ()) {blob : _root_.Address → Optio
       hty_lbb hty_def
   have hkey : ∀ κ : _root_.Address → Core.KKey,
       κ (Core.iprjAddr B k) = Core.keyOf t (Core.iprjAddr B k) →
-      ∃ (b' : Aiur.Library.Bytes.Address) (i : F),
-        Aiur.Library.Bytes.RepAddressRef Core.addrTy h b' blkPtr ∧
+      ∃ (b' : IxVM.Refinement.Address64) (i : F),
+        IxVM.Refinement.RepAddress64Ref Core.addrTy h b' blkPtr ∧
         (Value.field ((k : Nat) : F) : SourceValue F) = .field i ∧
         Core.keyOf t (Core.iprjAddr B k) = κ (Core.iprjAddr (Core.ixAddr b') (ZMod.val i)) := by
     intro κ hκ
@@ -344,8 +344,8 @@ and under the keying of any prefix that stores the references the block uses and
 members. -/
 theorem get_ci_iprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.InductiveProj} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .iPrj p)
@@ -355,7 +355,7 @@ theorem get_ci_iprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
       (blockSelf t p.block ms)).read ind.typ = .ok ty₀)
     (hty_lbb : ty₀.looseBVarsBounded 0 = true)
     (hty_def : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true) :
-    Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) ∧
+    Core.ixAddr a = memberAddr p.block p.idx.toNat (.indc ind) ∧
     ∃ ty' : Ix.Kernel.Expr .anon,
       canonAnn cb (List.range ind.lvls.toNat)
         ((Ingress.mutsRootOffset ms.toList p.idx.toNat : Nat) : F) ind.typ ty₀ = some ty' ∧
@@ -373,7 +373,7 @@ theorem get_ci_iprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
     rw [hb, hdec] at hex
     exact Except.ok.inj hex
   subst hc
-  have haddr' : Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) :=
+  have haddr' : Core.ixAddr a = memberAddr p.block p.idx.toNat (.indc ind) :=
     haddr.symm.trans (iprj_canonical ind hex htv hinfo).2
   have hkey : keyOf t (Core.ixAddr a) = Core.keyOf t (Core.iprjAddr p.block p.idx.toNat) := by
     rw [haddr', memberAddr_indc, keyOf_eq]
@@ -407,8 +407,8 @@ that hash no collision with a store `E` holding the block (exact decoding), wher
 the inductive `ind` whose type reads as `ty₀` over `E`'s blobs, well scoped. -/
 theorem get_ci_iprj_load_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_iprj" [blkArg, .field i] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts ms)
@@ -489,7 +489,7 @@ at `B`, and at least the blobs of a store `E` over which the member's type reads
 theorem reloadsAs_ind_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     {env : Ix.Kernel.Env .anon} {B : _root_.Address} {k : Nat} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} (hk64 : k < UInt64.size)
-    (hproj : recordOf E' (IxVM.V05.memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
+    (hproj : recordOf E' (memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
     (hblock : recordOf E' B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[k]? = some (.indc ind))
     (hblobs : ∀ x b, E.blobs.get? x = some b → E'.blobs.get? x = some b)
@@ -501,7 +501,7 @@ theorem reloadsAs_ind_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     (hstored : Decl.UsedRefsStored t env cb)
     {caps : Ix.Kernel.IndCaps .anon} {cn : Ix.Kernel.ConstantInfo .anon}
     (hblk : BlockStored t ⟨cn :: env.consts⟩ B ms)
-    (hcn : canonInd (keyOf t (IxVM.V05.memberAddr B k (.indc ind))) cb
+    (hcn : canonInd (keyOf t (memberAddr B k (.indc ind))) cb
       ((Ingress.mutsRootOffset ms.toList k : Nat) : F) ind ty₀ caps = some cn) :
     Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   have hkk : k.toUInt64.toNat = k := toUInt64_toNat_i hk64
@@ -510,10 +510,10 @@ theorem reloadsAs_ind_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     show ms[k.toUInt64.toNat]? = some (.indc ind)
     rw [hkk]
     exact hmem
-  have hcn' : canonInd (keyOf t (IxVM.V05.memberAddr B k (.indc ind))) cb
+  have hcn' : canonInd (keyOf t (memberAddr B k (.indc ind))) cb
       ((Ingress.mutsRootOffset ms.toList (⟨k.toUInt64, B⟩ : Ixon.InductiveProj).idx.toNat : Nat) : F)
       ind ty₀ caps = some cn := by
-    show canonInd (keyOf t (IxVM.V05.memberAddr B k (.indc ind))) cb
+    show canonInd (keyOf t (memberAddr B k (.indc ind))) cb
       ((Ingress.mutsRootOffset ms.toList k.toUInt64.toNat : Nat) : F) ind ty₀ caps = some cn
     rw [hkk]
     exact hcn

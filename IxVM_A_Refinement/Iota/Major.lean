@@ -150,7 +150,7 @@ theorem try_quot_iota_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' :
     have ext := ObsFn.heap_extends ev15
     exact ih.get (.whnf .red_quot) (by lt_calls) ev54 rc _ addr lvls sp types rfl
       (good.sub fun z hz => by simp [hz]) (RCRep.mono ext hrc) d Γ (types_mono ext htypes) a us As
-      (.inl ⟨rfl, haddr, hin⟩) (Bytes.repAddressRef_heapMono₂ addrTy ext ha)
+      (.inl ⟨rfl, haddr, hin⟩) (repAddress64Ref_heapMono₂ addrTy ext ha)
       (LvListRep.mono ext hus) (tml_mono ext hAs) x hr
   · subst hc208
     obtain ⟨rfl, rfl⟩ := ih.get (.roles .role_quot_lift) (by lt_calls) ev44 rfl
@@ -158,11 +158,11 @@ theorem try_quot_iota_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' :
     obtain ⟨rfl, rfl⟩ := ih.get (.roles .role_quot_ind) (by lt_calls) ev150 rfl
     obtain ⟨haddr, hin⟩ := ih.get (.roles .role_is) (by lt_calls) ev121 rc addr a .quotInd rfl
       (good.sub fun z hz => by simp [hz]) (RCRep.mono e1 hrc)
-      (Bytes.repAddressRef_heapMono₂ addrTy e1 ha) NatAux.field_one_ne_zero
+      (repAddress64Ref_heapMono₂ addrTy e1 ha) NatAux.field_one_ne_zero
     have ext := e1.trans (ObsFn.heap_extends ev121)
     exact ih.get (.whnf .red_quot) (by lt_calls) ev160 rc _ addr lvls sp types rfl
       (good.sub fun z hz => by simp [hz]) (RCRep.mono ext hrc) d Γ (types_mono ext htypes) a us As
-      (.inr ⟨rfl, haddr, hin⟩) (Bytes.repAddressRef_heapMono₂ addrTy ext ha)
+      (.inr ⟨rfl, haddr, hin⟩) (repAddress64Ref_heapMono₂ addrTy ext ha)
       (LvListRep.mono ext hus) (tml_mono ext hAs) x hr
   · exact (tag_zero_ne_one (he217.symm.trans hr)).elim
 
@@ -244,7 +244,7 @@ theorem try_iota_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : Heap
       ni rules rp v259 types rfl (good.sub fun z hz => by simp [hz]) (RCRep.mono ext hrc) d Γ
       (types_mono ext htypes) k us nl kf cv mI rP rls p As M
       (RecRedHyps.mono ext ⟨⟨hfind, ⟨u, blk, idx, hci⟩, hhead⟩, hus⟩) hlen
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hp) hmh (tml_mono ext hAs) hM
+      (repAddress64Ref_heapMono₂ addrTy ext hp) hmh (tml_mono ext hAs) hM
       (by rw [hget]; exact .trans hr1 (.trans hr2 (.trans hr3 hr4))) x rfl
     exact ⟨E, Tm.mono (ObsFn.heap_extends ev432) hE, hred⟩
   · -- no rule fired: the application itself

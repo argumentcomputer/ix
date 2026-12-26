@@ -228,7 +228,7 @@ is covered. -/
 def ClaimSeeds : Claim → View → List Address → Prop
   | .check _ a _, V, seeds => V.trees = [] ∧ seeds = [a]
   | .checkEnv _ root _, V, seeds =>
-    ∃ t, V.trees = [t] ∧ IxVM.V05.treeRoot t = root ∧ seeds = treeLeaves t
+    ∃ t, V.trees = [t] ∧ treeRoot t = root ∧ seeds = treeLeaves t
   | _, _, _ => False
 
 /-- **The role table the reader reads a claim under**: a binding `b` at the
@@ -237,11 +237,11 @@ from the reader's view, with every selected record held there. The same witness 
 applies to the default table. -/
 def ReaderTable (c : Claim) (V : View) (b : Binding) : Prop :=
   (∃ ctx, c.context? = some ctx ∧ b.address = ctx.binding) ∧
-    Nonempty (IxVM.V05.ReaderAdmissionWitness V b)
+    Nonempty (ReaderAdmissionWitness V b)
 
 /-- Every coherent reader admission is also an abstract table admission. -/
 theorem ReaderTable.tableAdmitted {c : Claim} {V : View} {b : Binding}
-    (h : ReaderTable c V b) : IxVM.V05.TableAdmitted V b :=
+    (h : ReaderTable c V b) : TableAdmitted V b :=
   h.2.elim fun w => w.tableAdmitted
 
 /-! ## The environment read from the records the run loaded -/
@@ -250,8 +250,8 @@ theorem ReaderTable.tableAdmitted {c : Claim} {V : View} {b : Binding}
 the derivation hashed (`Hashed`), stored under its pure BLAKE3 address. -/
 def LoadedBy (calls : List (Call IxVM_A.F)) (E : Ixon.Env) : Prop :=
   (∀ a lc, E.consts.get? a = some lc →
-    Hashed calls lc.rawBytes ∧ IxVM.V05.blake3 lc.rawBytes = a) ∧
-  (∀ a bytes, E.blobs.get? a = some bytes → Hashed calls bytes ∧ IxVM.V05.blake3 bytes = a)
+    Hashed calls lc.rawBytes ∧ Address.blake3Pure lc.rawBytes = a) ∧
+  (∀ a bytes, E.blobs.get? a = some bytes → Hashed calls bytes ∧ Address.blake3Pure bytes = a)
 
 /-- The reference-table indices an expression names as constants (`KernelClaim::const_idxs_expr`):
 those of `ref` and `prj` nodes; literal indices name blobs and `share` nodes are read through the
@@ -328,11 +328,11 @@ def ReadIn (b : Binding) (E : Ixon.Env) (seeds : Address → Prop)
     (ev : Ix.Kernel.Evidences .anon) (ds : Array (Ix.Kernel.Declaration .anon)) : Prop :=
   ∃ (t : Ix.Kernel.RoleTable) (order : List Address) (pre : Ix.Kernel.Reader.Prelude .anon)
     (limits : Ix.Kernel.Admission.Limits),
-    IxVM.V05.admitBinding b = .ok t ∧
+    Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t ∧
     UsedClosureOrderAt t E
       (fun a => seeds a ∨ ∃ e ∈ t.evidence.toList, Ix.Kernel.Evidence.proof a ∈ e.2.toList) order ∧
-    IxVM.V05.preludeFor t = .ok pre ∧
-    IxVM.V05.prepareBare b pre limits (Ix.Cert.recordsOf E order)
+    Ix.Kernel.Reader.preludeFor t = .ok pre ∧
+    Ix.Kernel.Admission.prepareBare Address.admissionHash b pre limits (Ix.Cert.recordsOf E order)
       (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E) = .ok (ev, ds)
 
 /-- **`t'` is an annotation of `t`**: the same term up to binder metadata (the
@@ -472,7 +472,7 @@ reader's), and `env` stores that key as `ci₀` (`StoredAs`). -/
 def SeedStored (b : Binding) (ds : Array (Ix.Kernel.Declaration .anon)) (env : Ix.Kernel.Env .anon)
     (a : Address) : Prop :=
   ∃ (k : Ix.Kernel.Key .anon) (ci₀ ci : Ix.Kernel.ConstantInfo .anon),
-    IxVM.V05.AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
+    AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
     env.find? k = some ci ∧ StoredAs ci ci₀
 
 /-- A block member in Lean's logic, by the reader's safety policy
@@ -572,13 +572,13 @@ prelude, the default table's evidence records and their blobs). The run loads th
 by address, so a different byte string it hashes at one of their addresses is a
 collision with them (`View.HashedCollision`). -/
 def committedImages : List ByteArray :=
-  ((IxVM.V05.RoleData.prelude ++ IxVM.V05.RoleData.evidence ++
-      IxVM.V05.RoleData.blobs).toList.map (·.2)).filterMap bytesOfHex
+  ((Ix.Kernel.Reader.RoleData.prelude ++ Ix.Kernel.Reader.RoleData.evidence ++
+      Ix.Kernel.Reader.RoleData.blobs).toList.map (·.2)).filterMap bytesOfHex
 
 /-- The fixed images backing a reader: committed bytes, and projection wrappers derived
 from exact raw decoding of the view's records and the committed records. -/
 def readerImages (V : View) : List ByteArray :=
-  committedImages ++ IxVM.V05.derivedProjImages V ++ IxVM.V05.committedProjImages
+  committedImages ++ derivedProjImages V ++ committedProjImages
 
 /-- **What a verify_claim derivation establishes**: for every claim byte string
 whose digest packs to `d` and decodes to an in-scope claim, every reader's view of
@@ -587,8 +587,8 @@ hashed a collision (with the claim's bytes, the table's, the view's data or the
 committed images and reconstructed projection images the reading uses, `readerImages V`),
 or `ConsistentRead`. -/
 def ConsistencySpec (calls : List (Call IxVM_A.F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (c : Claim), IxVM.V05.Claim.de bytes = .ok c →
-    packDigest (IxVM.V05.blake3 bytes) = d → InScope c →
+  ∀ (bytes : ByteArray) (c : Claim), Claim.de bytes = .ok c →
+    packDigest (Address.blake3Pure bytes) = d → InScope c →
       ∀ (V : View) (seeds : List Address) (b : Binding), ClaimSeeds c V seeds →
         ReaderTable c V b →
         V.HashedCollision (bytes :: b.bytes :: readerImages V) calls ∨
@@ -610,7 +610,7 @@ theorem ConsistentRead.seeds_not_false (V : Type u) [Ix.Kernel.SetTheory V]
       (env : Ix.Kernel.Env .anon), Ix.Kernel.Consistent (claimedEnv env) ∧
       ∀ a ∈ seeds, IsBlockAt E a ∨
         ∃ (k : Ix.Kernel.Key .anon) (ci₀ ci : Ix.Kernel.ConstantInfo .anon),
-          IxVM.V05.AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
+          AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
           env.find? k = some ci ∧
           ci₀.toConstantVal.type ≠ .const Ix.Kernel.falseName [] ∧
           ci.toConstantVal.type ≠ .const Ix.Kernel.falseName [] := by
@@ -639,8 +639,8 @@ theorem ConsistentRead.seeds_not_false (V : Type u) [Ix.Kernel.SetTheory V]
 /-- The corollary for every derivation the statement covers. -/
 theorem ConsistencySpec.no_false (V : Type u) [Ix.Kernel.SetTheory V]
     {calls : List (Call IxVM_A.F)} {d : Digest} (h : ConsistencySpec.{u} calls d)
-    {bytes : ByteArray} {c : Claim} (hde : IxVM.V05.Claim.de bytes = .ok c)
-    (hd : packDigest (IxVM.V05.blake3 bytes) = d) (hc : InScope c)
+    {bytes : ByteArray} {c : Claim} (hde : Claim.de bytes = .ok c)
+    (hd : packDigest (Address.blake3Pure bytes) = d) (hc : InScope c)
     {W : View} {seeds : List Address} {b : Binding} (hs : ClaimSeeds c W seeds)
     (hb : ReaderTable c W b) :
     W.HashedCollision (bytes :: b.bytes :: readerImages W) calls ∨
@@ -648,7 +648,7 @@ theorem ConsistencySpec.no_false (V : Type u) [Ix.Kernel.SetTheory V]
         (env : Ix.Kernel.Env .anon), Ix.Kernel.Consistent (claimedEnv env) ∧
         ∀ a ∈ seeds, IsBlockAt E a ∨
           ∃ (k : Ix.Kernel.Key .anon) (ci₀ ci : Ix.Kernel.ConstantInfo .anon),
-            IxVM.V05.AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
+            AddressKey b a k ∧ ci₀.name = k ∧ (∃ d ∈ ds.toList, ci₀ ∈ installs d) ∧
             env.find? k = some ci ∧
             ci₀.toConstantVal.type ≠ .const Ix.Kernel.falseName [] ∧
             ci.toConstantVal.type ≠ .const Ix.Kernel.falseName [] :=
@@ -735,7 +735,7 @@ def Records : Prop :=
     (ptr : Aiur.SourceValue IxVM_A.F) (cs : List (Call IxVM_A.F)),
     ObsFn IxVM_A.source.world "Ingress::get_ci" args heap ptr after cs → Bounded cs →
     ∀ (v : Aiur.SourceValue IxVM_A.F) (a : Address), args = [v] → S.addr heap v a →
-      ∃ (bytes : ByteArray) (E₀ : Ixon.Env), Hashed cs bytes ∧ IxVM.V05.blake3 bytes = a ∧
+      ∃ (bytes : ByteArray) (E₀ : Ixon.Env), Hashed cs bytes ∧ Address.blake3Pure bytes = a ∧
         LoadedBy cs E₀ ∧ S.loaded E₀ after ptr bytes
 
 /-- **Record-ingress obligation** (bytes to records). -/
@@ -889,13 +889,13 @@ def ClaimPhase : Prop :=
   ∀ (d : Digest) (value : Aiur.SourceValue IxVM_A.F) (heap : Aiur.Heap IxVM_A.F)
     (calls : List (Call IxVM_A.F)),
     ObsFn IxVM_A.source.world verifyClaim [digestValue d] [] value heap calls → Bounded calls →
-    ∀ (bytes : ByteArray) (c : Claim), IxVM.V05.Claim.de bytes = .ok c →
-      packDigest (IxVM.V05.blake3 bytes) = d → InScope c →
+    ∀ (bytes : ByteArray) (c : Claim), Claim.de bytes = .ok c →
+      packDigest (Address.blake3Pure bytes) = d → InScope c →
       ∀ (V : View) (seeds : List Address) (b : Binding), ClaimSeeds c V seeds →
         ReaderTable c V b →
         V.HashedCollision (bytes :: b.bytes :: committedImages) calls ∨
         ∃ (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env),
-          IxVM.V05.admitBinding b = .ok t ∧
+          Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t ∧
           LoadedBy calls E₀ ∧ (∀ a ∈ seeds, ¬ OutsideLogicAt E₀ a ∧ ¬ InertAt t a) ∧
           S.Walked calls t E₀ seeds
 

@@ -62,14 +62,14 @@ def RecCanonAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon.En
     (rc : Ixon.Recursor) (P : _root_.Address) (ip : Ixon.InductiveProj)
     (ind : Ixon.Inductive) : Prop :=
   ∃ (rcv apv parentV tyPtr rulesPtr blkPtr tyPtrP unsP blkPtrP kTarget result : SourceValue F)
-    (bA bR bT bP : Bytes.Address) (blobs : List (_root_.Address × ByteArray))
+    (bA bR bT bP : Address64) (blobs : List (_root_.Address × ByteArray))
     (tree : Ingress.BinderTreeData) (loadedHeap kHeap kAfter canonHeap final : Heap F)
     (kCalls canonCalls : List (Call F)),
     Core.RCRep t lim loadedHeap rcv ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bA apv ∧ Core.ixAddr bA = A ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bT parentV ∧ Core.ixAddr bT = P ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
+    RepAddress64Ref Core.addrTy loadedHeap bA apv ∧ Core.ixAddr bA = A ∧
+    RepAddress64Ref Core.addrTy loadedHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
+    RepAddress64Ref Core.addrTy loadedHeap bT parentV ∧ Core.ixAddr bT = P ∧
+    RepAddress64Ref Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
     (∀ x bs, (x, bs) ∈ blobs → E₀.blobs.get? x = some bs) ∧
     Ingress.RawConvExpr c.refs.toList [] c.univs.toList c.sharing.toList blobs loadedHeap 4294967295
       rc.typ tyPtr ∧
@@ -150,7 +150,7 @@ theorem rec_canon_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -253,9 +253,9 @@ theorem rec_canon_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, a', bR, a, bP, blobs, tree,
     loadedHeap, kHeap, kAfter, canonHeap, canonFinal, kCalls, canonCalls,
     hrcM.mono extL,
-    Bytes.repAddressRef_heapMono₂ Core.addrTy extA ha'_ref, rfl,
-    Bytes.repAddressRef_heapMono₂ Core.addrTy extL hblkR, hbR,
-    Bytes.repAddressRef_heapMono₂ Core.addrTy evLoad.heap_extends ha, rfl,
+    repAddress64Ref_heapMono₂ Core.addrTy extA ha'_ref, rfl,
+    repAddress64Ref_heapMono₂ Core.addrTy extL hblkR, hbR,
+    repAddress64Ref_heapMono₂ Core.addrTy evLoad.heap_extends ha, rfl,
     hblkP, hbPa, hblob, rty.mono extL (fun q hq => hq), hrulesTr.mono extL (fun q hq => hq),
     hrules_lt, hidxP, eK, evK, fun x hx => hsub_chk x (hsubM x (hsK x hx)), hkEq, eC, evCanon,
     fun x hx => hsub_chk x (hsubM x (hsCanon x hx))⟩
@@ -417,7 +417,7 @@ theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c
     (hall : ∀ cl, c.allowed cl)
     {refs recurAddrs : List _root_.Address} {univs : List Ixon.Univ} {sharing : List Ixon.Expr}
     {blobs : List (_root_.Address × ByteArray)} {tree : Ingress.BinderTreeData}
-    {b : Bytes.Address} {bp : SourceValue F} {i : F}
+    {b : Address64} {bp : SourceValue F} {i : F}
     {x_t x_lps x_np x_ni x_pw x_n x_uo x_tty x_mty x_rec x_rlvls : SourceValue F} :
     ∀ (rus : List Ixon.RecursorRule) {j : Nat} {root : F} {p r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
@@ -426,7 +426,7 @@ theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c
       ObsFn Obs.W "KernelCheck::nat_check_rules"
         [p, bp, .field i, x_t, x_lps, x_np, x_ni, x_pw, x_n, x_uo, x_tty, x_mty, x_rec, x_rlvls,
           .field (j : F)] h r h' cs →
-      Core.Good c.toCtx cs → Bytes.RepAddressRef Core.addrTy h b bp →
+      Core.Good c.toCtx cs → RepAddress64Ref Core.addrTy h b bp →
       ∀ (k : Nat) (ru : Ixon.RecursorRule) (cv : ConstantVal .anon) (nP nF : Nat),
         rus[k]? = some ru →
         c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) (j + k))) =
@@ -494,7 +494,7 @@ theorem nat_check_rules_fields {c : Core.ScopedCtx} (hc : Core.ScopedCoreFacts c
             rw [show j + 1 + k = j + (k + 1) by omega]
             exact hfind
           exact @ih (j + 1) (root + 1) _ _ _ _ _ (rs.mono ext (fun q hq => hq)) hlen' evRec
-            (hgood.sub hsubR) (Bytes.repAddressRef_heapMono₂ Core.addrTy ext hb) k ru cv nP nF
+            (hgood.sub hsubR) (repAddress64Ref_heapMono₂ Core.addrTy ext hb) k ru cv nP nF
             hk' hfind''
 
 /-- **The record's rule `j` has the field count of the family's constructor `j`**, at a step's
@@ -557,7 +557,7 @@ theorem rec_rule_fields_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     omega
   exact nat_check_rules_fields hcS (fun _ => trivial) rc.rules.toList
     (hrulesTr.mono ext (fun q hq => hq)) hlen evRules' hgood
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy ext hbP) j ru cA.1 fam.p.nP cA.2 hru hfind
+    (repAddress64Ref_heapMono₂ Core.addrTy ext hbP) j ru cA.1 fam.p.nP cA.2 hru hfind
 
 /-! ## The pins -/
 
@@ -570,7 +570,7 @@ theorem ruleReads_at {t : Ix.Kernel.RoleTable} {mr : Ix.Kernel.Reader.MemberRead
       List.Forall₂ (RuleReads t mr B i) (rus.zipIdx k) rules →
       rules.length = rus.length ∧
       ∀ (j : Nat) (r : Ix.Kernel.RecRule .anon), rules[j]? = some r →
-        ∃ ru, rus[j]? = some ru ∧ r.ctor = keyOf t (IxVM.V05.ctorAddr B i (k + j)) ∧
+        ∃ ru, rus[j]? = some ru ∧ r.ctor = keyOf t (ctorAddr B i (k + j)) ∧
           r.nfields = ru.fields.toNat
   | [], k, rules, h => by
     have h' : List.Forall₂ (RuleReads t mr B i) [] rules := h

@@ -5,7 +5,7 @@ import IxVM_A_Refinement.Decl.NativeRec
 import IxVM_A_Refinement.Decl.NativeRecCheck
 import IxVM_A_Refinement.Decl.NativeFront
 import IxVM_A_Refinement.Decl.Common
-import IxVM_A_Refinement.Ingress.Stream
+import IxVM_A_Refinement.Ingress.ByteStream
 
 /-! # The projection guard's checked walk at a use, read inside the registry's induction
 
@@ -546,7 +546,7 @@ theorem proj_guard_traced_ih (rawKey : _root_.Address → KKey) [∀ a, Resolved
     have hm'eq : nP = m' := by
       by_contra hne
       obtain ⟨vv, hldv', hnf⟩ := hstop (by omega)
-      have hl := Ingress.loadValue_extend (eRest.trans e187) hldv'
+      have hl := Ingress.loadValue_extend_ix (eRest.trans e187) hldv'
       rw [hl] at hldF
       injection hldF with hvv
       exact hnf [xa, ya, za] rfl hvv

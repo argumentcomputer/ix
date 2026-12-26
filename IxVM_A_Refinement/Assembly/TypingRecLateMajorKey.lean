@@ -396,7 +396,7 @@ theorem rec_to_parent_addr_rawTm_major {κ : _root_.Address → Core.KKey} {d : 
     (ev : ObsFn Obs.W "KernelCheck::rec_to_parent_addr"
       [x_ty, .field p, .field m, .field mi, .field i] h r h' calls) :
     ∃ (rbs : List (Core.KExpr × Ix.Kernel.BinderMeta)) (Rd Rb : Core.KExpr)
-      (mR : Ix.Kernel.BinderMeta) (a : Bytes.Address) (us : List Core.KLevel),
+      (mR : Ix.Kernel.BinderMeta) (a : Address64) (us : List Core.KLevel),
       R.stripPis (ZMod.val (p + m + mi + i)) = some (rbs, .forallE Rd Rb mR) ∧
       Rd.getAppFn = .const (κ (Core.ixAddr a)) us := by
   obtain ⟨v1, x9, x17, v37, m38, cs48, x_major_ty, w86, w87, m104, cs115, x_head, w132, x_caddr,
@@ -472,7 +472,7 @@ theorem rec_major_key_reading {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun

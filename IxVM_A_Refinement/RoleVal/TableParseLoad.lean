@@ -24,7 +24,7 @@ set_option linter.unnecessarySimpa false
 
 /-- **The table the load parses**: its version, the pairs read (at their addresses), the
 evidence read. -/
-def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Bytes.Address))
+def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Address64))
     (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))) :
     Ix.Kernel.RoleTable :=
   ⟨ver, (lb.map fun p => (p.1, ixAddr p.2)).toArray, (le.map fun p => (p.1, p.2.toArray)).toArray⟩
@@ -33,10 +33,10 @@ def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Bytes.Address))
 map with exactly the pairs `lb`, its address index with exactly one entry per pair, its evidence
 map with exactly the entries `le`. -/
 def LoadedNode (h : Heap F) (tbl : SourceValue F) (a : _root_.Address)
-    (lb : List (Ix.Kernel.Role × Bytes.Address))
+    (lb : List (Ix.Kernel.Role × Address64))
     (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))) : Prop :=
   ∃ (bp byRole byAddr ev : SourceValue F) (ents : List (Nat × SourceValue F))
-    (es : List (Bytes.Address × SourceValue F)) (evEnts : List (Nat × SourceValue F)),
+    (es : List (Address64 × SourceValue F)) (evEnts : List (Nat × SourceValue F)),
     loadValue h tbl = .ok (.construct rtEnum "Mk" [bp, byRole, byAddr, ev]) ∧
     BaseSeams.addr h bp a ∧
     RoleMapEntries roleAddrMapEnum h ents byRole ∧ BoundEntriesOf h lb ents ∧
@@ -44,7 +44,7 @@ def LoadedNode (h : Heap F) (tbl : SourceValue F) (a : _root_.Address)
     RoleMapEntries roleEvMapEnum h evEnts ev ∧ EvidenceEntriesOf h le evEnts
 
 theorem LoadedNode.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) {tbl : SourceValue F}
-    {a : _root_.Address} {lb : List (Ix.Kernel.Role × Bytes.Address)}
+    {a : _root_.Address} {lb : List (Ix.Kernel.Role × Address64)}
     {le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))}
     (hn : LoadedNode h₁ tbl a lb le) : LoadedNode h₂ tbl a lb le := by
   obtain ⟨bp, byRole, byAddr, ev, ents, es, evEnts, hl, hbp, hent, hbnd, hbst, hidx, hevm,
@@ -72,12 +72,12 @@ theorem ascending_of_pairwise {α : Type} :
 theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
     {cs : List (Call F)} {a : _root_.Address} (ha : BaseSeams.addr h x_a a)
     (ev : ObsFn W "KernelRoles::load_role_table" [x_a] h x_tbl h₁ cs) :
-    ∃ (bytes : List UInt8) (lb : List (Ix.Kernel.Role × Bytes.Address))
+    ∃ (bytes : List UInt8) (lb : List (Ix.Kernel.Role × Address64))
       (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address)))
       (hE : Heap F) (evMap v : SourceValue F) (hE' : Heap F) (csE : List (Call F))
       (evEnts : List (Nat × SourceValue F)),
-      Hashed cs ⟨bytes.toArray⟩ ∧ IxVM.V05.blake3 ⟨bytes.toArray⟩ = a ∧
-      IxVM.V05.RoleTable.wireWF (parsedTable Ix.Kernel.specVersion lb le) = true ∧
+      Hashed cs ⟨bytes.toArray⟩ ∧ Address.blake3Pure ⟨bytes.toArray⟩ = a ∧
+      (parsedTable Ix.Kernel.specVersion lb le).wireWF = true ∧
       (parsedTable Ix.Kernel.specVersion lb le).encode = bytes ∧
       lb.Pairwise (fun p q => p.1.idx < q.1.idx) ∧ le.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
       LoadedNode h₁ x_tbl a lb le ∧
@@ -101,7 +101,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
-  have hblk : IxVM.V05.blake3 ⟨bytes.toArray⟩ = a := by
+  have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = a := by
     rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
     exact hix_b
   have hst0 : Ingress.Stream m93 bytes v55 := hst.mono ext2
@@ -178,7 +178,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
         [x_a, x_by_role, x_by_addr, x_evidence]),
       ha₁, hent.mono extBn, hbnd.mono extBn, hbst.mono extBn, hidx, hentE.mono extEv,
       hevE.mono extEv⟩, extEv, hentE, hevE, ev594⟩
-  · rw [IxVM.V05.RoleTable.wireWF_iff]
+  · rw [Ix.Kernel.RoleTable.wireWF_iff]
     refine ⟨show Ix.Kernel.specVersion < 256 by decide, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simp only [parsedTable, List.size_toArray, List.length_map, hlenB]
       exact UInt8.toNat_lt b3

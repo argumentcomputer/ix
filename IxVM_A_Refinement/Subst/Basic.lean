@@ -735,28 +735,28 @@ theorem tm_store_letE {h : Heap F} {k : Nat} {T V B : KExpr} {tp vp bp : SourceV
   have ext := Heap.Extends.snoc h (.construct kexprEnum "Let" [tp, vp, bp])
   exact .letE store_get (rt.mono ext) (rv.mono ext) (rb.mono ext)
 
-theorem tm_store_proj {h : Heap F} {k : Nat} {a : Bytes.Address} [Resolved (κ (ixAddr a))]
+theorem tm_store_proj {h : Heap F} {k : Nat} {a : Address64} [Resolved (κ (ixAddr a))]
     [ProjPermitted κ (ixAddr a)] {i : F}
     {E : KExpr}
-    {ap ep : SourceValue F} (ra : Bytes.RepAddressRef addrTy h a ap) (re : Tm κ d Γ h k E ep) :
+    {ap ep : SourceValue F} (ra : RepAddress64Ref addrTy h a ap) (re : Tm κ d Γ h k E ep) :
     Tm κ d Γ (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) k
       (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) h.length) := by
   have ext := Heap.Extends.snoc h (.construct kexprEnum "Proj" [ap, .field i, ep])
-  exact .proj store_get (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (re.mono ext)
+  exact .proj store_get (repAddress64Ref_heapMono₂ addrTy ext ra) (re.mono ext)
 
 theorem tm_store_sort {h : Heap F} {k : Nat} {u l : KLevel} {lp : SourceValue F}
     (rl : RepKLevel h l lp) (hu : LvEq u l) :
     Tm κ d Γ (h ++ [.construct kexprEnum "Srt" [lp]]) k (.sort u) (.ptr (.enum kexprEnum) h.length) :=
   .sort store_get (rl.mono (Heap.Extends.snoc _ _)) hu
 
-theorem tm_store_const {h : Heap F} {k : Nat} {a : Bytes.Address} [Resolved (κ (ixAddr a))]
+theorem tm_store_const {h : Heap F} {k : Nat} {a : Address64} [Resolved (κ (ixAddr a))]
     {ls us : List KLevel}
-    {ap lsp : SourceValue F} (ra : Bytes.RepAddressRef addrTy h a ap)
+    {ap lsp : SourceValue F} (ra : RepAddress64Ref addrTy h a ap)
     (rls : RepKLevelList h ls lsp) (hus : LvEqList us ls) :
     Tm κ d Γ (h ++ [.construct kexprEnum "Const" [ap, lsp]]) k (.const (κ (ixAddr a)) us)
       (.ptr (.enum kexprEnum) h.length) := by
   have ext := Heap.Extends.snoc h (.construct kexprEnum "Const" [ap, lsp])
-  exact .const store_get (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (rls.mono ext) hus
+  exact .const store_get (repAddress64Ref_heapMono₂ addrTy ext ra) (rls.mono ext) hus
 
 /-- A copied `Srt` node is represented at every reading. -/
 theorem tm_copy_sort {d' : Nat} {Γ' : Nat → KExpr} {h m : Heap F} {k k' : Nat} {E : KExpr}
@@ -774,7 +774,7 @@ theorem tm_copy_const {d' : Nat} {Γ' : Nat → KExpr} {h m : Heap F} {k k' : Na
       (.ptr (.enum kexprEnum) m.length) := by
   obtain ⟨a, us, rfl, ra, ls, rls, hus⟩ := Tm.const_of_load rep ld
   have : Resolved (κ (ixAddr a)) := ⟨rep.const_key_ne⟩
-  exact tm_store_const (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (rls.mono ext) hus
+  exact tm_store_const (repAddress64Ref_heapMono₂ addrTy ext ra) (rls.mono ext) hus
 
 /-- A copied `Lit` node is represented at every reading. -/
 theorem tm_copy_lit {d' : Nat} {Γ' : Nat → KExpr} {h m : Heap F} {k k' : Nat} {E : KExpr}

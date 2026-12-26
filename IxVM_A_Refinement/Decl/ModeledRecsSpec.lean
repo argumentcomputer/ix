@@ -7346,7 +7346,7 @@ theorem hashKeyed_consRecs {t : Ix.Kernel.RoleTable} (htwf : t.wf = true)
     {env : Env .anon} {recs : List (UniformRecSpec .anon)}
     (h : Typing.HashKeyed t env)
     (hnew : ∀ r ∈ recs,
-      (∃ x : _root_.Address, r.cv.name = Core.keyOf t x ∧ x.hash.size = 32) ∨
+      (∃ x : _root_.Address, r.cv.name = Core.keyOf t x ∧ x.hash.size = 64) ∨
       ∀ y : _root_.Address, r.cv.name ≠ Core.keyOf t y) :
     Typing.HashKeyed t (consRecs recs env) := by
   rw [consRecs_eq_append]
@@ -7528,9 +7528,9 @@ theorem scopedLoadFacts_consRecs :
         ∀ (env' : Env .anon), EnvExt c.env env' → env'.find? r.cv.name = none →
         let c' : Ctx := ⟨c.E, env', c.t, c.lim⟩
         ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-          (a : Aiur.Library.Bytes.Address),
+          (a : IxVM.Refinement.Address64),
           ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c' cs →
-          Aiur.Library.Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = r.cv.name →
+          IxVM.Refinement.RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = r.cv.name →
           CIPtrRep (consCtx c' (UniformBlockSpec.recInfo r)).stored.κ h' ptr
             (UniformBlockSpec.recInfo r)) →
       ScopedLoadFacts (⟨c.E, consRecs recs c.env, c.t, c.lim⟩ : Ctx).stored

@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Core.Steps.Whnf
 import IxVM_A_Refinement.Core.Det
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelDefEq
 
 /-! # Step lemmas of `KernelDefEq`, on the registry: the ordered tiers' entry and spine
@@ -152,7 +152,7 @@ theorem try_def_eq_app_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' 
     obtain ⟨rfl, rfl⟩ := he2
     obtain ⟨a1, us, rfl, ha1, hus⟩ := (Tm.mono e1 hH).const_of_load ld90
     obtain ⟨a2, us', rfl, ha2, hus'⟩ := hHb.const_of_load ld231
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev271 ha1 ha2
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev271 ha1 ha2
     obtain ⟨o, y', ho, hy', h0⟩ := evalBinOp_sub_inv' op265
     injection ho with ho
     subst hy'

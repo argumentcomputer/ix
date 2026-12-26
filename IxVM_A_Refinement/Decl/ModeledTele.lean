@@ -1149,15 +1149,15 @@ private theorem tmExact_store_letE {κ : _root_.Address → KKey} {d : Nat} {Γ 
   .letE (by simp) (rt.mono ext) (rv.mono ext) (rb.mono ext)
 
 private theorem tmExact_store_proj {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
-    {h : Heap F} {k : Nat} {a : Bytes.Address} [Resolved (κ (ixAddr a))]
+    {h : Heap F} {k : Nat} {a : Address64} [Resolved (κ (ixAddr a))]
     [ProjPermitted κ (ixAddr a)] {i : F} {E : KExpr}
     {ap ep : SourceValue F}
-    (ra : Bytes.RepAddressRef addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
+    (ra : RepAddress64Ref addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
     TmExact κ d Γ (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) k
       (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) h.length) :=
   let ext : Heap.Extends h (h ++ [.construct kexprEnum "Proj" [ap, .field i, ep]]) :=
     Heap.Extends.snoc _ _
-  .proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (re.mono ext)
+  .proj (by simp) (repAddress64Ref_heapMono₂ addrTy ext ra) (re.mono ext)
 
 private theorem tmExact_copy_sort {κ : _root_.Address → KKey} {d d' : Nat} {Γ Γ' : Nat → KExpr}
     {h : Heap F} {k k' : Nat} {E : KExpr} {e lp : SourceValue F}
@@ -1176,7 +1176,7 @@ private theorem tmExact_copy_const {κ : _root_.Address → KKey} {d d' : Nat} {
   obtain ⟨a, ls, rfl, ra, rls⟩ := hE.const_of_load ld
   have : Resolved _ := ⟨hE.toTm.const_key_ne⟩
   have ext : Heap.Extends h (h ++ [.construct kexprEnum "Const" [ap, lsp]]) := Heap.Extends.snoc _ _
-  exact .const (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (rls.mono ext)
+  exact .const (by simp) (repAddress64Ref_heapMono₂ addrTy ext ra) (rls.mono ext)
 
 private theorem tmExact_copy_lit {κ : _root_.Address → KKey} {d d' : Nat} {Γ Γ' : Nat → KExpr}
     {h : Heap F} {k k' : Nat} {E : KExpr} {e lp : SourceValue F}
@@ -1431,7 +1431,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
           have : Resolved _ := ⟨hE.toTm.proj_key_ne⟩
           have : ProjPermitted _ _ := hE.toTm.proj_permitted ld ra
-          exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+          exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
             ((ih _ _ _ _ _ _ tele_lt_calls e3 (bounded_sub tele_sub_calls bd)).1
               rfl _ s c d Γ Es rfl hs hes)
         | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
@@ -1770,7 +1770,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
           obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
           have : Resolved _ := ⟨hE.toTm.proj_key_ne⟩
           have : ProjPermitted _ _ := hE.toTm.proj_permitted ld ra
-          exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+          exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
             ((ih _ _ _ _ _ _ tele_lt_calls e3 (bounded_sub tele_sub_calls bd)).1
               rfl _ s c Es rfl hes (SubstAux.idxAll_proj_inv hn ld))
         | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
@@ -2901,7 +2901,7 @@ theorem rec_major_pins_spec {κ : _root_.Address → KKey} {Γ : Nat → KExpr} 
     (hE : TmExact κ 0 Γ h 0 E ty_ptr) :
     ∃ iaddr ilvls_ptr pins_ptr a_ind, ∃ (inp : F), ∃ bs dom body m_maj lvls_pos As,
       r = .tuple [iaddr, ilvls_ptr, pins_ptr] ∧
-      Bytes.RepAddressRef addrTy h' a_ind iaddr ∧
+      RepAddress64Ref addrTy h' a_ind iaddr ∧
       RepKLevelList h' lvls_pos ilvls_ptr ∧
       E.stripPis (ZMod.val rp + ZMod.val ni) = some (bs, .forallE dom body m_maj) ∧
       dom.getAppFn = .const (κ (ixAddr a_ind)) lvls_pos ∧
@@ -2967,7 +2967,7 @@ theorem rec_major_pins_spec {κ : _root_.Address → KKey} {Γ : Nat → KExpr} 
       have ext_sp_end := ext_ci.trans ext_tail
       exact ⟨iaddr, ilvls_ptr, pins_ptr, a_ind, inp, bs, dom, body, bmeta ℓ_maj, lvls_pos, As,
         rfl,
-        Bytes.repAddressRef_heapMono₂ addrTy ext_sp_end ra_ind,
+        repAddress64Ref_heapMono₂ addrTy ext_sp_end ra_ind,
         rlvls.mono ext_sp_end,
         hstrip, hfn_dom, hargs_dom, hinp_le, hlen_f, hdrop_eq, hno_take, hpins, hAs_len,
         ⟨_, _, _, _, _, _, _, _, _, _, ev_sp.heap_extends, ext_tail, ev_ci, ld_ind⟩⟩

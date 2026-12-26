@@ -628,11 +628,11 @@ def projection_definition_info := aiur_fn⟦
             KernelTypes::KExprNode::BVar(i) => {
               match UInt32::less_than_fields(i, arity) {
                 1 => {  (1, arity, struct_addr, field, (arity - 1) - i) } ,
-                _ => {  (0, 0, (&([UInt8::BYTE_0; 32])), 0, 0) } ,
+                _ => {  (0, 0, (&([UInt8::BYTE_0; 64])), 0, 0) } ,
               } } ,
-            _ => {  (0, 0, (&([UInt8::BYTE_0; 32])), 0, 0) } ,
+            _ => {  (0, 0, (&([UInt8::BYTE_0; 64])), 0, 0) } ,
           } } ,
-        _ => {  (0, 0, (&([UInt8::BYTE_0; 32])), 0, 0) } ,
+        _ => {  (0, 0, (&([UInt8::BYTE_0; 64])), 0, 0) } ,
       }
     }
 ⟧
@@ -1184,15 +1184,15 @@ def se_parent_addr := aiur_fn⟦
                 (h, _) => {
                   match (*(h)) {
                     KernelTypes::KExprNode::Const(a, _) => {  (1, a) } ,
-                    _ => {  (0, (&([UInt8::BYTE_0; 32]))) } ,
+                    _ => {  (0, (&([UInt8::BYTE_0; 64]))) } ,
                   } } ,
               } } ,
-            _ => {  (0, (&([UInt8::BYTE_0; 32]))) } ,
+            _ => {  (0, (&([UInt8::BYTE_0; 64]))) } ,
           } } ,
         _ => {
           match (*(rec_ty)) {
             KernelTypes::KExprNode::Forall(_, body, _) => {  se_parent_addr(body, skip - 1) } ,
-            _ => {  (0, (&([UInt8::BYTE_0; 32]))) } ,
+            _ => {  (0, (&([UInt8::BYTE_0; 64]))) } ,
           } } ,
       }
     }

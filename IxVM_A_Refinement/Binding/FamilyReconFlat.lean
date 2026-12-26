@@ -31,7 +31,7 @@ set_option linter.unusedSimpArgs false
 
 /-- The list enum of a flattened family's entries. -/
 abbrev flatListEnum : String :=
-  Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
+  Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
 
 /-- The list enum of field-encoded naturals (`Lists::Node<Field>`). -/
 abbrev fieldListEnum : String := Obs.Names.«Lists::Node<Field>»
@@ -51,15 +51,15 @@ theorem fieldList_mono {h₁ h₂ : Heap F} {ns : List Nat} {p : SourceValue F}
 /-- **A flattened family's entry as the circuit holds it, with exact terms and exact levels.** -/
 def FlatEntryRepExact (κ : _root_.Address → KKey) (h : Heap F) (e : FlatEntry)
     (p : SourceValue F) : Prop :=
-  ∃ (xa xps xls : SourceValue F) (a : Bytes.Address), p = .tuple [xa, auxVal e.aux, xps, xls] ∧
-    Bytes.RepAddressRef addrTy h a xa ∧ ixAddr a = e.addr ∧
+  ∃ (xa xps xls : SourceValue F) (a : Address64), p = .tuple [xa, auxVal e.aux, xps, xls] ∧
+    RepAddress64Ref addrTy h a xa ∧ ixAddr a = e.addr ∧
     RepList kexprListEnum (TmOExact κ) h e.params xps ∧ RepKLevelList h e.levels xls
 
 theorem FlatEntryRepExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {e : FlatEntry}
     {p : SourceValue F} (ext : Heap.Extends h₁ h₂) (h : FlatEntryRepExact κ h₁ e p) :
     FlatEntryRepExact κ h₂ e p := by
   obtain ⟨xa, xps, xls, a, rfl, ra, ha, hps, hls⟩ := h
-  exact ⟨xa, xps, xls, a, rfl, Bytes.repAddressRef_heapMono₂ addrTy ext ra, ha,
+  exact ⟨xa, xps, xls, a, rfl, repAddress64Ref_heapMono₂ addrTy ext ra, ha,
     tmOExactList_mono ext hps, hls.mono ext⟩
 
 theorem flatEntryRepExact_heapMono₂ {κ : _root_.Address → KKey} :
@@ -191,13 +191,13 @@ bidirectionally on `FlatEntryRepExact` when `κ` is injective. -/
 theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ)
     {liftBy : Nat} (hlift : liftBy < 4611686018427387904) :
     ∀ (es : List FlatEntry) (pos : Nat)
-      {a : Bytes.Address} {us : List KLevel} {args : List KExpr}
+      {a : Address64} {us : List KLevel} {args : List KExpr}
       {xflat xca xus xargs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ObsFn W "KernelCheck::flat_find_matching"
         [xflat, xca, xus, xargs, .field (liftBy : F), .field (pos : F)] h r h' cs →
       IxVM.Consistency.Bounded cs →
       RepList flatListEnum (FlatEntryRepExact κ) h es xflat →
-      Bytes.RepAddressRef addrTy h a xca →
+      RepAddress64Ref addrTy h a xca →
       RepKLevelList h us xus →
       RepList kexprListEnum (TmOExact κ) h args xargs →
       match flatFindMatching es (ixAddr a) us args liftBy with
@@ -208,8 +208,9 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
   | nil =>
     intro pos a us args xflat xca xus xargs r h h' cs ev _ hes _ _ _
     match Obs.«KernelCheck::flat_find_matching».obs ev with
-    | .Nil (he24 := hr) .. => rw [hr]; rfl
-    | .Cons_n1 (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr _ _ => rw [hr]; rfl
+    | .Cons_n1 _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _
+    | .Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       cases hcons
   | cons e es ih =>
@@ -220,12 +221,9 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         ∀ {xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 vout : SourceValue F → Prop},
           True := fun {_ _ _ _ _ _ _ _ _ _ _ _} => trivial
     match Obs.«KernelCheck::flat_find_matching».obs ev with
-    | .Nil (ld12 := ld) .. =>
+    | .Nil ld _ _ _ =>
       cases IxVM.Refinement.Core.RepList.nil_of_load hes ld
-    | .Cons_n1 (x_rest := xrest) (x_member_addr := xm) (x_is_aux := xaux) (x_sp := xsp)
-        (x_ou := xou) (v93 := v1) (m94 := m1) (cs104 := cs1) (v175 := v2) (m176 := m2)
-        (cs178 := cs2) (ld12 := ld) (ev106 := evaeq) (sg183 := sg) (op200 := opm)
-        (he211 := hr) (hc226 := hc) .. =>
+    | .Cons_n1 xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 ld evaeq sg opm hr _ hc =>
       subst hr
       obtain ⟨e', es', h1, he', hes'⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with he1 hes1; subst he1 hes1
@@ -233,7 +231,7 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4
       subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae rca
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae rca
       have haddr_eq : (if ae = a then (1 : F) else 0) = if e.addr == ixAddr a then 1 else 0 := by
         rw [← hae]
         by_cases h : ae = a
@@ -275,18 +273,15 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         · rfl
       unfold flatFindMatching
       simp [List.findIdx?_cons, hpred]
-    | .Cons_other (x_rest := xrest) (x_member_addr := xm) (x_is_aux := xaux) (x_sp := xsp)
-        (x_ou := xou) (v93 := v1) (m94 := m1) (cs104 := cs1) (v175 := v2) (m176 := m2)
-        (cs178 := cs2) (v184 := vout) (cs234 := cs3) (v_zlvrmwlu := vpos1)
-        (ld12 := ld) (ev106 := evaeq) (sg183 := sg) (op200 := opm) (hne227 := hne1)
-        (op_epyjxidj := op1) (ev236 := evrec) (hc285 := hc) .. =>
+    | .Cons_other xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 vout cs3 vpos1
+        ld evaeq sg opm hne1 op1 evrec hc =>
       obtain ⟨e', es', h1, he', hes'⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with he1 hes1; subst he1 hes1
       obtain ⟨xm', xsp', xou', ae, htup, rae, hae, hsp, hou⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4
       subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae rca
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae rca
       have haddr_eq : (if ae = a then (1 : F) else 0) = if e.addr == ixAddr a then 1 else 0 := by
         rw [← hae]
         by_cases h : ae = a
@@ -330,7 +325,7 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         · rw [hp] at hmul; exact (hne1 hmul).elim
       obtain rfl := binop_add_one_nat op1
       have hrec := ih (pos + 1) evrec (sub fun c hc' => by rw [hc]; simp [hc'])
-        (flatList_mono ext2 hes') (Bytes.repAddressRef_heapMono₂ addrTy ext2 rca)
+        (flatList_mono ext2 hes') (repAddress64Ref_heapMono₂ addrTy ext2 rca)
         (rus.mono ext2) (tmOExactList_mono ext2 rargs)
       unfold flatFindMatching at hrec ⊢
       simp only [List.findIdx?_cons, hpred]

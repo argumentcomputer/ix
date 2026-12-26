@@ -62,7 +62,7 @@ theorem blockSelf_nonAux (t : Ix.Kernel.RoleTable) (B : _root_.Address)
     ∀ i m k, blockSelf t B ms i = some m → m = .ok k → Assembly.NonAuxKey k := by
   intro i m k hs hm
   have hs' : ((ms[i]?).map fun m₀ =>
-      (Except.ok (keyOf t (IxVM.V05.memberAddr B i m₀)) :
+      (Except.ok (keyOf t (memberAddr B i m₀)) :
         Ix.Kernel.Reader.ReadM (Ix.Kernel.Key .anon))) = some m := hs
   obtain ⟨m₀, -, h1⟩ := Option.map_eq_some_iff.mp hs'
   rw [hm] at h1

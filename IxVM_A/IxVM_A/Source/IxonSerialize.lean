@@ -225,41 +225,34 @@ def put_all_telescope := aiur_fn⟦
     }
 ⟧
 
+def put_bytes16 := aiur_fn⟦
+  fn put_bytes16(bs: [UInt8::U8; 16], rest: Bytes::Stream) -> Bytes::Stream {
+      let list15 = (&(Lists::Node::Cons(bs[15], rest)));
+      let list14 = (&(Lists::Node::Cons(bs[14], list15)));
+      let list13 = (&(Lists::Node::Cons(bs[13], list14)));
+      let list12 = (&(Lists::Node::Cons(bs[12], list13)));
+      let list11 = (&(Lists::Node::Cons(bs[11], list12)));
+      let list10 = (&(Lists::Node::Cons(bs[10], list11)));
+      let list9 = (&(Lists::Node::Cons(bs[9], list10)));
+      let list8 = (&(Lists::Node::Cons(bs[8], list9)));
+      let list7 = (&(Lists::Node::Cons(bs[7], list8)));
+      let list6 = (&(Lists::Node::Cons(bs[6], list7)));
+      let list5 = (&(Lists::Node::Cons(bs[5], list6)));
+      let list4 = (&(Lists::Node::Cons(bs[4], list5)));
+      let list3 = (&(Lists::Node::Cons(bs[3], list4)));
+      let list2 = (&(Lists::Node::Cons(bs[2], list3)));
+      let list1 = (&(Lists::Node::Cons(bs[1], list2)));
+      (&(Lists::Node::Cons(bs[0], list1)))
+    }
+⟧
+
 def put_address := aiur_fn⟦
   fn put_address(a: Bytes::AddressRef, rest: Bytes::Stream) -> Bytes::Stream {
       let arr = (*(a));
-      let list31 = (&(Lists::Node::Cons(arr[31], rest)));
-      let list30 = (&(Lists::Node::Cons(arr[30], list31)));
-      let list29 = (&(Lists::Node::Cons(arr[29], list30)));
-      let list28 = (&(Lists::Node::Cons(arr[28], list29)));
-      let list27 = (&(Lists::Node::Cons(arr[27], list28)));
-      let list26 = (&(Lists::Node::Cons(arr[26], list27)));
-      let list25 = (&(Lists::Node::Cons(arr[25], list26)));
-      let list24 = (&(Lists::Node::Cons(arr[24], list25)));
-      let list23 = (&(Lists::Node::Cons(arr[23], list24)));
-      let list22 = (&(Lists::Node::Cons(arr[22], list23)));
-      let list21 = (&(Lists::Node::Cons(arr[21], list22)));
-      let list20 = (&(Lists::Node::Cons(arr[20], list21)));
-      let list19 = (&(Lists::Node::Cons(arr[19], list20)));
-      let list18 = (&(Lists::Node::Cons(arr[18], list19)));
-      let list17 = (&(Lists::Node::Cons(arr[17], list18)));
-      let list16 = (&(Lists::Node::Cons(arr[16], list17)));
-      let list15 = (&(Lists::Node::Cons(arr[15], list16)));
-      let list14 = (&(Lists::Node::Cons(arr[14], list15)));
-      let list13 = (&(Lists::Node::Cons(arr[13], list14)));
-      let list12 = (&(Lists::Node::Cons(arr[12], list13)));
-      let list11 = (&(Lists::Node::Cons(arr[11], list12)));
-      let list10 = (&(Lists::Node::Cons(arr[10], list11)));
-      let list9 = (&(Lists::Node::Cons(arr[9], list10)));
-      let list8 = (&(Lists::Node::Cons(arr[8], list9)));
-      let list7 = (&(Lists::Node::Cons(arr[7], list8)));
-      let list6 = (&(Lists::Node::Cons(arr[6], list7)));
-      let list5 = (&(Lists::Node::Cons(arr[5], list6)));
-      let list4 = (&(Lists::Node::Cons(arr[4], list5)));
-      let list3 = (&(Lists::Node::Cons(arr[3], list4)));
-      let list2 = (&(Lists::Node::Cons(arr[2], list3)));
-      let list1 = (&(Lists::Node::Cons(arr[1], list2)));
-      (&(Lists::Node::Cons(arr[0], list1)))
+      let s3 = put_bytes16([arr[48], arr[49], arr[50], arr[51], arr[52], arr[53], arr[54], arr[55], arr[56], arr[57], arr[58], arr[59], arr[60], arr[61], arr[62], arr[63]], rest);
+      let s2 = put_bytes16([arr[32], arr[33], arr[34], arr[35], arr[36], arr[37], arr[38], arr[39], arr[40], arr[41], arr[42], arr[43], arr[44], arr[45], arr[46], arr[47]], s3);
+      let s1 = put_bytes16([arr[16], arr[17], arr[18], arr[19], arr[20], arr[21], arr[22], arr[23], arr[24], arr[25], arr[26], arr[27], arr[28], arr[29], arr[30], arr[31]], s2);
+      put_bytes16([arr[0], arr[1], arr[2], arr[3], arr[4], arr[5], arr[6], arr[7], arr[8], arr[9], arr[10], arr[11], arr[12], arr[13], arr[14], arr[15]], s1)
     }
 ⟧
 

@@ -116,16 +116,16 @@ theorem modeledBlock_step_core {L : Env .anon → NativeFam .anon → Prop}
     (hrec : recordOf E B = some cb) (hmuts : cb.info = .muts ms)
     (hinds : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind)
     (hmems : ∀ i m, ms[i]? = some m →
-      recordOf E (IxVM.V05.memberAddr B i m) = some (memberProjection B i m))
+      recordOf E (memberAddr B i m) = some (memberProjection B i m))
     (hctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
+      recordOf E (ctorAddr B i j) = some (constructorProjection B i j))
     (hfresh_mems : ∀ i < ms.size, env.find? (Core.keyOf t (Core.iprjAddr B i)) = none)
     (hused₀ : Decl.UsedRefsStored t env cb)
     (hC : FoldClauseWith.{u} L t E lim env Reg) :
     FoldClauseWith.{u} L t E lim ⟨P.new ++ env.consts⟩ Reg := by
   have hnotNat : ¬ NativeAt E B :=
     modeledAt_of_blockRoute_true (FamilyRecon.blockRoute_grow hR_E true P.hroute_R)
-  have hsz : ∀ x, ConstAddrOf B cb x → x.hash.size = 32 := by
+  have hsz : ∀ x, ConstAddrOf B cb x → x.hash.size = 64 := by
     intro x hx
     rcases constAddrOf_indBlock_cases hmuts hinds hx with ⟨i, _, _, rfl⟩ | ⟨i, _, j, _, _, rfl⟩
     · exact Core.projAddr_size _
@@ -251,10 +251,10 @@ theorem modeledBlockOverStep_of_run :
     fun y b hb => hE.2.2.1 y b (hblobs y b hb)
   have hrecE : recordOf E A = some c := hR₁_E A c hc₁
   have hmemsE : ∀ i m, ms[i]? = some m →
-      recordOf E (IxVM.V05.memberAddr A i m) = some (memberProjection A i m) :=
+      recordOf E (memberAddr A i m) = some (memberProjection A i m) :=
     fun i m hm => hR₁_E _ _ (hC.closed.2 A c ms hc₁ hfbr.muts i m hm).1
   have hctorsE : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (IxVM.V05.ctorAddr A i j) = some (constructorProjection A i j) :=
+      recordOf E (ctorAddr A i j) = some (constructorProjection A i j) :=
     fun i ind j hm hj => hR₁_E _ _ ((hC.closed.2 A c ms hc₁ hfbr.muts i (.indc ind) hm).2 ind rfl j hj)
   exact modeledBlock_step_core linkLaws_formerOpenTrace P ht htwf hE.1 hU_E hU_E_blob hE₀_E_blob
     hrecE hfbr.muts hfbr.indcs hmemsE hctorsE hfresh_mems hused₀ (hcl E hE lim hcl' hll')

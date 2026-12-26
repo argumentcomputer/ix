@@ -65,13 +65,13 @@ theorem last_binder_dom_spec (c : ScopedCtx) :
       exact ⟨rfl, 0, T0, rfl, by simpa using hT0⟩
 
 theorem rec_family_block_spec (c : ScopedCtx) (hc : ScopedCoreBase c) {x_rec_addr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} {a : Bytes.Address} {cv : Ix.Kernel.ConstantVal .anon}
+    {calls : List (Call F)} {a : Address64} {cv : Ix.Kernel.ConstantVal .anon}
     {mI rP : Nat} {rls : List (Ix.Kernel.RecRule .anon)}
     (ev : ObsFn W "KernelModeled::rec_family_block" [x_rec_addr] h r h' calls)
     (good : CoreGood c calls) (ih : IH c calls)
     (ha : RepAddr h a x_rec_addr)
     (hfind : c.env.find? (c.κ (ixAddr a)) = some (.recInfo cv mI rP rls)) :
-    ∃ (b : Bytes.Address) (np k : Nat) (mdom dom : KExpr) (i : Nat) (us : List KLevel),
+    ∃ (b : Address64) (np k : Nat) (mdom dom : KExpr) (i : Nat) (us : List KLevel),
       RepAddr h' b r ∧
       piDomAt np cv.type = some mdom ∧
       piDomAt k mdom = some dom ∧
@@ -435,7 +435,7 @@ theorem rec_major_pins_spec (c : ScopedCtx) {ps : List Ix.Kernel.LevelParam}
     by rw [hpins_len]; exact hnP_lt, hnested, hlsPos.mono ext_all, hpins_375⟩
 
 theorem rec_comparands_spec (c : ScopedCtx) (hc : ScopedCoreBase c) {x_raddr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} {a : Bytes.Address} {cv : Ix.Kernel.ConstantVal .anon}
+    {calls : List (Call F)} {a : Address64} {cv : Ix.Kernel.ConstantVal .anon}
     {mI rP : Nat} {rls : List (Ix.Kernel.RecRule .anon)}
     (ev : ObsFn W "KernelModeled::rec_comparands" [x_raddr] h r h' calls)
     (good : CoreGood c calls) (ih : IH c calls)
@@ -663,7 +663,7 @@ theorem fire_compare_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (
         hnested, hilvls_79, hpins_79⟩ :=
       FireCompareAux.rec_comparands_spec c hc ev91 hgood_rc
         (ih.mono (by rw [hc414]; callees_lt))
-        (Bytes.repAddressRef_heapMono₂ addrTy ext_32 ha) hfind
+        (repAddress64Ref_heapMono₂ addrTy ext_32 ha) hfind
     injection htuple_rc with h1
     simp only [List.cons.injEq, and_true] at h1
     rcases h1 with ⟨rfl, rfl, rfl, rfl⟩

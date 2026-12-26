@@ -150,9 +150,9 @@ inductive TreeAt (h : Heap F) : SourceValue F → ScanTree → Prop where
       loadValue h p = .ok (.construct "KernelTypes::KExprNode" "Srt" xs) → TreeAt h p .atom
   | lit {p : SourceValue F} {xs : List (SourceValue F)} :
       loadValue h p = .ok (.construct "KernelTypes::KExprNode" "Lit" xs) → TreeAt h p .atom
-  | const {p ap lp : SourceValue F} {a : Bytes.Address} :
+  | const {p ap lp : SourceValue F} {a : Address64} :
       loadValue h p = .ok (.construct "KernelTypes::KExprNode" "Const" [ap, lp]) →
-      Bytes.RepAddressRef addrTy h a ap → TreeAt h p (.const (ixAddr a))
+      RepAddress64Ref addrTy h a ap → TreeAt h p (.const (ixAddr a))
   | app {p x y : SourceValue F} {Tx Ty : ScanTree} :
       loadValue h p = .ok (.construct "KernelTypes::KExprNode" "App" [x, y]) →
       TreeAt h x Tx → TreeAt h y Ty → TreeAt h p (.app Tx Ty)
@@ -176,7 +176,7 @@ theorem TreeAt.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) {p : Sou
   | srt hl => exact .srt (ext.loadValue_eq hl)
   | lit hl => exact .lit (ext.loadValue_eq hl)
   | const hl ha =>
-    exact .const (ext.loadValue_eq hl) (Bytes.repAddressRef_heapMono₂ addrTy ext ha)
+    exact .const (ext.loadValue_eq hl) (repAddress64Ref_heapMono₂ addrTy ext ha)
   | app hl _ _ ihx ihy => exact .app (ext.loadValue_eq hl) ihx ihy
   | lam hl _ _ ihx ihy => exact .lam (ext.loadValue_eq hl) ihx ihy
   | all hl _ _ ihx ihy => exact .all (ext.loadValue_eq hl) ihx ihy
@@ -293,7 +293,7 @@ theorem TreeAt.proj_inv {h : Heap F} {p ap i e : SourceValue F} {T : ScanTree}
 theorem TreeAt.const_inv {h : Heap F} {p ap lp : SourceValue F} {T : ScanTree}
     (ht : TreeAt h p T)
     (ld : loadValue h p = .ok (.construct "KernelTypes::KExprNode" "Const" [ap, lp])) :
-    ∃ a : Bytes.Address, T = .const (ixAddr a) ∧ Bytes.RepAddressRef addrTy h a ap := by
+    ∃ a : Address64, T = .const (ixAddr a) ∧ RepAddress64Ref addrTy h a ap := by
   cases ht with
   | const hl ha =>
     rw [hl] at ld
@@ -429,9 +429,9 @@ def ScanTree.mentions (M : List _root_.Address) : ScanTree → Bool
 
 /-- **`se_addr_in` is exact**: membership of the address among the members' addresses. -/
 theorem se_addr_in_exact :
-    ∀ {ms : List Bytes.Address} {ap xs r : SourceValue F} {h h' : Heap F}
-      {cs : List (Call F)} {a : Bytes.Address},
-      Bytes.RepAddressRef addrTy h a ap → RepList addrListEnum RepAddr h ms xs →
+    ∀ {ms : List Address64} {ap xs r : SourceValue F} {h h' : Heap F}
+      {cs : List (Call F)} {a : Address64},
+      RepAddress64Ref addrTy h a ap → RepList addrListEnum RepAddr h ms xs →
       ObsFn Obs.W "KernelWhnf::se_addr_in" [ap, xs] h r h' cs →
       r = bit (memB (ms.map ixAddr) (ixAddr a)) ∧ h' = h := by
   intro ms
@@ -459,7 +459,7 @@ theorem se_addr_in_exact :
     · obtain ⟨z, zs, hcons, hb, -⟩ := RepList.cons_of_load hms ld12
       injection hcons with e1 e2
       subst e1 e2
-      obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+      obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
       have hab : a = b := by
         by_contra hne
         rw [ite_eq_right hne] at hr1
@@ -470,7 +470,7 @@ theorem se_addr_in_exact :
     · obtain ⟨z, zs, hcons, hb, hms'⟩ := RepList.cons_of_load hms ld12
       injection hcons with e1 e2
       subst e1 e2
-      obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+      obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
       have hab : a ≠ b := by
         intro e
         rw [ite_eq_left e] at hr1
@@ -481,7 +481,7 @@ theorem se_addr_in_exact :
       rw [hr, List.map_cons, memB_cons_ne hne]
 
 /-- **`se_mentions` is exact**: the answer is `1` exactly where the term mentions a member. -/
-theorem se_mentions_exact {ms : List Bytes.Address} :
+theorem se_mentions_exact {ms : List Address64} :
     ∀ (n : Nat) {T : ScanTree} {e xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       T.size ≤ n → TreeAt h e T → RepList addrListEnum RepAddr h ms xs →
       ObsFn Obs.W "KernelWhnf::se_mentions" [e, xs] h r h' cs →
@@ -596,7 +596,7 @@ theorem se_mentions_exact {ms : List Bytes.Address} :
       · exact (hne54 [_, _] rfl hv).elim
 
 /-- **`nested_mentions` is exact**: some argument mentions a member. -/
-theorem nested_mentions_exact {ms : List Bytes.Address} :
+theorem nested_mentions_exact {ms : List Address64} :
     ∀ {As : List ScanTree} {es xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       RepList kexprListEnum (fun h₀ X p₀ => TreeAt h₀ p₀ X) h As es →
       RepList addrListEnum RepAddr h ms xs →
@@ -790,9 +790,9 @@ theorem sub_good {E : Ixon.Env} {cs cs' : List (Call F)} (hsub : ∀ z ∈ cs', 
 theorem hashed_inj_of_noCollision {V : View} {calls : List (Call F)}
     (hnc : ¬ V.HashedCollision [] calls) {b₁ b₂ : ByteArray}
     (h₁ : Hashed calls b₁) (h₂ : Hashed calls b₂)
-    (he : IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂) : b₁ = b₂ := by
+    (he : Address.blake3Pure b₁ = Address.blake3Pure b₂) : b₁ = b₂ := by
   by_contra hne
-  exact hnc (.inl ⟨IxVM.V05.blake3 b₂, b₂, b₁, .inr (.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
+  exact hnc (.inl ⟨Address.blake3Pure b₂, b₂, b₁, .inr (.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
 
 /-! ## The head test -/
 
@@ -906,15 +906,15 @@ theorem getCIRaw_isInduct {calls : List (Call F)} {blobs : List (_root_.Address 
 /-- **`addr_is_inductive` against the store**: the answer is whether the record at the address
 is an inductive projection record, where the store holds it; a store that covers the run
 holds it. -/
-theorem addr_is_inductive_agrees {E : Ixon.Env} {a : Bytes.Address} {ap r : SourceValue F}
+theorem addr_is_inductive_agrees {E : Ixon.Env} {a : Address64} {ap r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbd : Bounded cs)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
+    (ha : RepAddress64Ref addrTy h a ap)
     (ev : ObsFn Obs.W "KernelModeled::addr_is_inductive" [ap] h r h' cs) :
     Agrees (Ingress.CanonicalHashCoverage E cs) (isIndAt E (ixAddr a)) r := by
   -- the record the run loaded at the address, and the answer on it
   have key : ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      IxVM.V05.blake3 raw = ixAddr a ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
+      Address.blake3Pure raw = ixAddr a ∧ Ixon.deConstantExact raw = .ok c ∧
       r = bit (isIPrj c) := by
     rcases Obs.«KernelModeled::addr_is_inductive».obs ev with
       ⟨m2, p10, cs16, w33, w34, w35, w36, w37, w38, w39, w40, ev18, ld12, he81, he82, hc83⟩ |
@@ -969,7 +969,7 @@ theorem addr_is_inductive_agrees {E : Ixon.Env} {a : Bytes.Address} {ap r : Sour
       exact hr
   · intro hcov
     obtain ⟨⟨lc, c', hlc, hcached, hce⟩, hval⟩ := hcov raw c hh hsz hx
-    have hrec : recordOf E (IxVM.V05.blake3 raw) = some c' := by
+    have hrec : recordOf E (Address.blake3Pure raw) = some c' := by
       unfold recordOf
       rw [hlc]
       simp [hce, Except.toOption]
@@ -1017,7 +1017,7 @@ def nestedN (isInd : _root_.Address → Option Bool) (M : List _root_.Address) :
       (((ScanTree.app f x).args.map (nestedN isInd M n)).foldr orElse (some false))
 
 /-- **The specification of `nested_scan` at trees of at most `n` nodes.** -/
-def ScanSpec (E : Ixon.Env) (ms : List Bytes.Address) (n : Nat) : Prop :=
+def ScanSpec (E : Ixon.Env) (ms : List Address64) (n : Nat) : Prop :=
   ∀ {T : ScanTree} {e xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     T.size ≤ n → TreeAt h e T → RepList addrListEnum RepAddr h ms xs →
     ¬ View.HashedCollision { env := E } [] cs → Bounded cs →
@@ -1025,7 +1025,7 @@ def ScanSpec (E : Ixon.Env) (ms : List Bytes.Address) (n : Nat) : Prop :=
     Agrees (Ingress.CanonicalHashCoverage E cs) (nestedN (isIndAt E) (ms.map ixAddr) n T) r
 
 /-- **`nested_scan_list` against the fold of the scan over the arguments.** -/
-theorem nested_scan_list_agrees {E : Ixon.Env} {ms : List Bytes.Address} (n : Nat)
+theorem nested_scan_list_agrees {E : Ixon.Env} {ms : List Address64} (n : Nat)
     (ihn : ScanSpec E ms n) :
     ∀ {As : List ScanTree} {es xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       (∀ A ∈ As, A.size ≤ n) →
@@ -1080,7 +1080,7 @@ theorem nested_scan_list_agrees {E : Ixon.Env} {ms : List Bytes.Address} (n : Na
 
 /-- **The answer at the head of a spine** (the `let`-bound match of `nested_scan`), given the
 scan's specification at the head. -/
-theorem nested_here_agrees {E : Ixon.Env} {ms : List Bytes.Address} {H : ScanTree}
+theorem nested_here_agrees {E : Ixon.Env} {ms : List Address64} {H : ScanTree}
     {As : List ScanTree} {w : Option Bool} {hd args e xs r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (hH : TreeAt h hd H)
@@ -1121,7 +1121,7 @@ theorem nested_here_agrees {E : Ixon.Env} {ms : List Bytes.Address} {H : ScanTre
     have ext2 := ev153.heap_extends
     obtain ⟨n3, b3, c3⟩ := sub_good (cs' := cs177) (fun z hz => by simp [hz]) hnc hbd
     have a3 := (addr_is_inductive_agrees n3 b3
-      (Bytes.repAddressRef_heapMono₂ addrTy ext2 ha) ev179).weaken c3
+      (repAddress64Ref_heapMono₂ addrTy ext2 ha) ev179).weaken c3
     refine ⟨?_, ext2.trans ev179.heap_extends⟩
     show Agrees _ (hereConst (isIndAt E) (ixAddr a) (memB (ms.map ixAddr) (ixAddr a)) _) r
     rw [hm, hany]
@@ -1146,7 +1146,7 @@ theorem nested_here_agrees {E : Ixon.Env} {ms : List Bytes.Address} {H : ScanTre
     exact (ihH n1 b1 ev205).weaken c1
 
 /-- **`nested_scan` against `nestedN`**, at every tree of at most `n` nodes. -/
-theorem nested_scan_agrees {E : Ixon.Env} {ms : List Bytes.Address} :
+theorem nested_scan_agrees {E : Ixon.Env} {ms : List Address64} :
     ∀ n : Nat, ScanSpec E ms n := by
   intro n
   induction n with

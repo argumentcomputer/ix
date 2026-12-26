@@ -324,7 +324,7 @@ private theorem constAddrOf_recBlock_cases {rb : _root_.Address} {crb : Ixon.Con
     {rs : Array Ixon.MutConst} (hmuts : crb.info = .muts rs)
     (hrecrs : ∀ m ∈ rs.toList, ∃ rc, m = .recr rc)
     {x : _root_.Address} (hx : ConstAddrOf rb crb x) :
-    ∃ k rc, rs[k]? = some (.recr rc) ∧ x = IxVM.V05.memberAddr rb k (.recr rc) := by
+    ∃ k rc, rs[k]? = some (.recr rc) ∧ x = memberAddr rb k (.recr rc) := by
   rcases hx with ⟨-, hst⟩ | ⟨rs', k, m, hmuts', hget, hxm⟩
   · exact (standalone_not_block hst ⟨rs, hmuts⟩).elim
   · have he : rs' = rs := Ixon.ConstantInfo.muts.inj (hmuts'.symm.trans hmuts)
@@ -488,9 +488,9 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
     obtain ⟨r', hr', hcv', -⟩ := G.hrec_at k rc hrc
     have heq : r' = r := Option.some.inj (hr'.symm.trans hr); subst r'
     refine ⟨⟨r.cv, r.majorIdx, r.numRecParams, r.rules, rfl⟩,
-      IxVM.V05.memberAddr rb k (.recr rc),
+      memberAddr rb k (.recr rc),
       Or.inr ⟨rs, k, .recr rc, hfr.muts, hrc, Or.inl rfl⟩, ?_⟩
-    show r.cv.name = Core.keyOf t (IxVM.V05.memberAddr rb k (.recr rc))
+    show r.cv.name = Core.keyOf t (memberAddr rb k (.recr rc))
     rw [hcv']
   have hnotOp : ∀ ci ∈ new, ci.name ∉ RoleOps.opNames := by
     intro ci hci
@@ -817,7 +817,7 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
         have := (List.getElem?_eq_some_iff.mp hc_p).1
         simpa [recAddrs] using this
       obtain ⟨rc_p, hrc_p⟩ := hrc_of_lt c_p hc_lt
-      have hp_eq : p = IxVM.V05.memberAddr rb c_p (.recr rc_p) := by
+      have hp_eq : p = memberAddr rb c_p (.recr rc_p) := by
         simp only [recAddrs, List.getElem?_map, List.getElem?_zipIdx, Array.getElem?_toList, hrc_p,
           Option.map_some, Nat.zero_add, Option.some.injEq] at hc_p
         exact hc_p.symm
@@ -890,12 +890,12 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
           (exprReader t (fun x => E₀.blobs.get? x) crb (Ix.Kernel.Reader.recParam lpsR)
             (blockSelf t rb rs)).read ru.rhs = .ok rl₀.rhs) rc.rules.toList rules₀ ∧
         ModeledRecMemberLoaded crb rs p rc lpsR ty₀ rules₀ r.cv r.rules ∧
-        Reads t E₀ (IxVM.V05.memberAddr rb k (.recr rc))
-          (.recInfo ⟨keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), lpsR, ty₀⟩
+        Reads t E₀ (memberAddr rb k (.recr rc))
+          (.recInfo ⟨keyOf t (memberAddr rb k (.recr rc)), lpsR, ty₀⟩
             (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
             (rc.params.toNat + rc.motives.toNat + rc.minors.toNat) rules₀_rd) ∧
         StoredAs (UniformBlockSpec.recInfo r)
-          (.recInfo ⟨keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), lpsR, ty₀⟩
+          (.recInfo ⟨keyOf t (memberAddr rb k (.recr rc)), lpsR, ty₀⟩
             (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
             (rc.params.toNat + rc.motives.toNat + rc.minors.toNat) rules₀_rd) := by
     intro k rc hrc
@@ -950,7 +950,7 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
     let rhss : List Core.KExpr := List.ofFn fun j : Fin rc.rules.size =>
       (T.hrule_typed j.1 (rc.rules[j.1]'j.2) (Array.getElem?_eq_getElem j.2)).rhs
     let ctors : List (Key .anon) := List.ofFn fun j : Fin rc.rules.size =>
-      keyOf t (IxVM.V05.ctorAddr T.e.pInfo.blk T.e.pInfo.idx j.1)
+      keyOf t (ctorAddr T.e.pInfo.blk T.e.pInfo.idx j.1)
     have hrhss_get : ∀ (j : Nat) (ru : Ixon.RecursorRule) (hru : rc.rules[j]? = some ru),
         rhss[j]? = some (T.hrule_typed j ru hru).rhs := by
       intro j ru hru
@@ -1048,7 +1048,7 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
       have h1' := (forall₂_iff_getElem_mrh.mp hfa_read).2 j (by simpa using hj) hj_r
       have h2' := (forall₂_iff_getElem_mrh.mp hfa_ctors).2 j (by simp [ctors, hj]) hj_r
       have hzip : (rc.rules.toList.zipIdx)[j]'h1 = (rc.rules[j]'hj, j) := by simp [hj]
-      have hct_j : ctors[j]'(by simp [ctors, hj]) = keyOf t (IxVM.V05.ctorAddr T.e.pInfo.blk T.e.pInfo.idx j) := by
+      have hct_j : ctors[j]'(by simp [ctors, hj]) = keyOf t (ctorAddr T.e.pInfo.blk T.e.pInfo.idx j) := by
         simp [ctors, hj]
       rw [hzip]
       refine ⟨(rules₀[j]'hj_r).rhs, h1'.2, ?_⟩
@@ -1063,7 +1063,7 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
       have hget_r : r.rules[j]'h1 = rl_r := Option.some.inj ((List.getElem?_eq_getElem h1).symm.trans hrl_r)
       have h1' := (forall₂_iff_getElem_mrh.mp hfa_read).2 j (by simpa using hj) hj_r
       have h2' := (forall₂_iff_getElem_mrh.mp hfa_ctors).2 j (by simp [ctors, hj]) hj_r
-      have hct_j : ctors[j]'(by simp [ctors, hj]) = keyOf t (IxVM.V05.ctorAddr T.e.pInfo.blk T.e.pInfo.idx j) := by
+      have hct_j : ctors[j]'(by simp [ctors, hj]) = keyOf t (ctorAddr T.e.pInfo.blk T.e.pInfo.idx j) := by
         simp [ctors, hj]
       set R := T.hrule_typed j _ hru
       obtain ⟨rhs₀, hrhs₀_rd, _, _, _, hrhs₀_ann⟩ :=
@@ -1078,13 +1078,13 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
         Core.WhnfAux.name_of_find R.hfindC
       refine ⟨?_, by rw [R.hnFj_eq, R.hru_nf], hrhs_eq ▸ hrhs₀_ann⟩
       rw [hnmC, LoadedReads.ctorAddr_eq_cprjAddr, LoadedReads.keyOf_eq]
-    have hreads_k : Reads t E₀ (IxVM.V05.memberAddr rb k (.recr rc))
-        (.recInfo ⟨keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), lpsR, ty₀⟩
+    have hreads_k : Reads t E₀ (memberAddr rb k (.recr rc))
+        (.recInfo ⟨keyOf t (memberAddr rb k (.recr rc)), lpsR, ty₀⟩
           (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
           (rc.params.toNat + rc.motives.toNat + rc.minors.toNat) rules₀_rd) := by
       refine ⟨memberProjection rb k (.recr rc), hfr.members k _ hrc,
         crb, rs, rc, ⟨hfr.record, hfr.muts, by simpa [hk_u64] using hrc,
-          by simp [memberProjection, hk_u64], by simp [IxVM.V05.memberAddr, hk_u64], hfr.logic⟩,
+          by simp [memberProjection, hk_u64], by simp [memberAddr, hk_u64], hfr.logic⟩,
         tyP, ty₀, Core.keyOf t (Core.iprjAddr B.ib 0), Core.keyOf t T.e.paddr,
         B.ib, T.e.pInfo.blk, 0, T.e.pInfo.idx, ind0, T.indM, lpsR, rules₀_rd,
         htyP, hfamKey, hInd0, hmajKey, hIndM, ?_, hty₀_rd, T.e.rules_len.trans T.hpInfo_nctors,
@@ -1092,11 +1092,11 @@ theorem modeledRecs_prepare {L : Env .anon → NativeFam .anon → Prop}
       rw [T.e.lvls_eq, hbnl_ind0]
       exact (recLps_eq_recLevelParams B.obs.off_le).symm
     have hstored_k : StoredAs (UniformBlockSpec.recInfo r)
-        (.recInfo ⟨keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), lpsR, ty₀⟩
+        (.recInfo ⟨keyOf t (memberAddr rb k (.recr rc)), lpsR, ty₀⟩
           (rc.params.toNat + rc.motives.toNat + rc.minors.toNat + rc.indices.toNat)
           (rc.params.toNat + rc.motives.toNat + rc.minors.toNat) rules₀_rd) := by
       refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_, hfa_ruleStored⟩
-      · show r.cv.name = keyOf t (IxVM.V05.memberAddr rb k (.recr rc))
+      · show r.cv.name = keyOf t (memberAddr rb k (.recr rc))
         rw [hcv, LoadedReads.keyOf_eq]
       · show r.cv.levelParams = lpsR
         rw [hcv]
@@ -1319,7 +1319,7 @@ theorem ModeledRecsPrepared.loadCtx {t : Ix.Kernel.RoleTable} {E₀ R_use E : Ix
     (hrec : recordOf E rb = some crb) (hmuts : crb.info = .muts rs)
     (hrecrs : ∀ m ∈ rs.toList, ∃ rc, m = .recr rc)
     (hrmems : ∀ i m, rs[i]? = some m →
-      recordOf E (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m))
+      recordOf E (memberAddr rb i m) = some (memberProjection rb i m))
     (hused₀ : Decl.UsedRefsStored t env crb) :
     ModeledRecsLoadCtx ⟨E, env, t, lim⟩ P.new rb crb rs where
   wf := htwf

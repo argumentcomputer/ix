@@ -74,10 +74,10 @@ theorem peer_zero_not_member {ms : Array Ixon.MutConst} {k : Nat} {ind : Ixon.In
     (hblock : recordOf c.E B = some cb) (hmuts : cb.info = .muts ms)
     (hk : k < UInt64.size) (hmem : ms[k]? = some (.indc ind))
     (hproj : recordOf c.E (Core.iprjAddr B k) = some (memberProjection B k (.indc ind)))
-    {b₀ : Bytes.Address} (hb₀ : Core.ixAddr b₀ = B)
-    {a : Bytes.Address} {ca bas : SourceValue F} {m m' : Heap F} {cs : List (Call F)}
-    (ha : Bytes.RepAddressRef Core.addrTy m a ca)
-    (hbas : RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) m [b₀] bas)
+    {b₀ : Address64} (hb₀ : Core.ixAddr b₀ = B)
+    {a : Address64} {ca bas : SourceValue F} {m m' : Heap F} {cs : List (Call F)}
+    (ha : RepAddress64Ref Core.addrTy m a ca)
+    (hbas : RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) m [b₀] bas)
     (ev : ObsFn Core.W "KernelCheck::caddr_is_peer" [ca, bas] m (.field 0) m' cs)
     (hg : Core.Good c cs) : Core.ixAddr a ≠ Core.iprjAddr B k := by
   intro hx
@@ -85,7 +85,7 @@ theorem peer_zero_not_member {ms : Array Ixon.MutConst} {k : Nat} {ind : Ixon.In
     rw [hx]
     exact recordAt_of_recordOf hdec hproj
   have hdecA : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
-      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B k (.indc ind)) := by
+      Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B k (.indc ind)) := by
     rw [hx]
     exact decoded_at_of_recordOf hproj
   have hk' : (⟨k.toUInt64, B⟩ : Ixon.InductiveProj).idx.toNat = k := toUInt64_toNat_pf hk
@@ -106,7 +106,7 @@ theorem peer_zero_not_member {ms : Array Ixon.MutConst} {k : Nat} {ind : Ixon.In
     simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at same
     obtain ⟨-, -, -, -, -, -, hblkEq, -⟩ := same
     rw [← hblkEq] at ev_in
-    have hbas' := repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+    have hbas' := repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
       ev_ci.heap_extends hbas
     obtain ⟨-, hres⟩ := Decl.addr_list_contains_singleton_spec hbas' hb' ev_in
     rcases hres with ⟨hr1, -⟩ | ⟨-, hne⟩
@@ -127,16 +127,16 @@ theorem peer_zero_not_member {ms : Array Ixon.MutConst} {k : Nat} {ind : Ixon.In
 /-- **A cell of a term the scan answers `0` for is not `X`, or heads a projection**, wherever
 the peer test answering `0` excludes `X`. The scan runs on the heap term (every `let`'s type,
 value and body). -/
-theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
-    (hpeer : ∀ {a : Bytes.Address} {ca bas : SourceValue F} {m m' : Heap F} {cs : List (Call F)},
-      Bytes.RepAddressRef Core.addrTy m a ca →
-      RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) m [b₀] bas →
+theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Address64}
+    (hpeer : ∀ {a : Address64} {ca bas : SourceValue F} {m m' : Heap F} {cs : List (Call F)},
+      RepAddress64Ref Core.addrTy m a ca →
+      RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) m [b₀] bas →
       ObsFn Core.W "KernelCheck::caddr_is_peer" [ca, bas] m (.field 0) m' cs →
       Core.Good c cs → Core.ixAddr a ≠ X)
     {h : Heap F} :
-    ∀ {pe : SourceValue F} {a : Bytes.Address}, Core.AddrIn h pe a →
+    ∀ {pe : SourceValue F} {a : Address64}, Core.AddrIn h pe a →
     ∀ {m m' : Heap F} {bas : SourceValue F} {cs : List (Call F)},
-      Heap.Extends h m → RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) m [b₀] bas →
+      Heap.Extends h m → RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) m [b₀] bas →
       ObsFn Core.W "KernelCheck::expr_mentions_block" [pe, bas] m (.field 0) m' cs →
       Core.Good c cs → Core.ProjIn h pe a ∨ Core.ixAddr a ≠ X := by
   intro pe a hin
@@ -149,7 +149,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       obtain ⟨-, hargs⟩ := Core.load_cell cellm ld
       injection hargs with hap _
       subst hap
-      exact Or.inr (hpeer (Bytes.repAddressRef_heapMono₂ Core.addrTy ext ra) hbas ev_peer
+      exact Or.inr (hpeer (repAddress64Ref_heapMono₂ Core.addrTy ext ra) hbas ev_peer
         (hg.sub (fun x hx => by simp [hc, hx])))
     | .BVar (ld12 := ld) .. | .Srt (ld12 := ld) .. | .Lit (ld12 := ld) ..
     | .App_n1 (ld12 := ld) .. | .App_other (ld12 := ld) .. | .Lam_n1 (ld12 := ld) ..
@@ -203,7 +203,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       simp only [List.cons.injEq, and_true] at hargs
       obtain ⟨-, rfl⟩ := hargs
       have hbas2 := repList_heapMono₂ Core.addrListEnum
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy) ev1.heap_extends hbas
+        (repAddress64Ref_heapMono₂ Core.addrTy) ev1.heap_extends hbas
       rcases ih (ext.trans ev1.heap_extends) hbas2 ev2 (hg.sub (fun x hx => by simp [hc, hx]))
         with hp | hne
       · exact Or.inl (.appArg cell hp)
@@ -241,7 +241,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       simp only [List.cons.injEq, and_true] at hargs
       obtain ⟨-, rfl, -⟩ := hargs
       have hbas2 := repList_heapMono₂ Core.addrListEnum
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy) ev1.heap_extends hbas
+        (repAddress64Ref_heapMono₂ Core.addrTy) ev1.heap_extends hbas
       rcases ih (ext.trans ev1.heap_extends) hbas2 ev2 (hg.sub (fun x hx => by simp [hc, hx]))
         with hp | hne
       · exact Or.inl (.lamBody cell hp)
@@ -281,7 +281,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       simp only [List.cons.injEq, and_true] at hargs
       obtain ⟨-, rfl, -⟩ := hargs
       have hbas2 := repList_heapMono₂ Core.addrListEnum
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy) ev1.heap_extends hbas
+        (repAddress64Ref_heapMono₂ Core.addrTy) ev1.heap_extends hbas
       rcases ih (ext.trans ev1.heap_extends) hbas2 ev2 (hg.sub (fun x hx => by simp [hc, hx]))
         with hp | hne
       · exact Or.inl (.forallBody cell hp)
@@ -322,7 +322,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       obtain ⟨-, rfl, -⟩ := hargs
       rw [(Decl.expr_mentions_block_ret_bit ev2).resolve_right hne2] at ev2
       have hbas2 := repList_heapMono₂ Core.addrListEnum
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy) ev1.heap_extends hbas
+        (repAddress64Ref_heapMono₂ Core.addrTy) ev1.heap_extends hbas
       rcases ih (ext.trans ev1.heap_extends) hbas2 ev2 (hg.sub (fun x hx => by simp [hc, hx]))
         with hp | hne
       · exact Or.inl (.letVal cell hp)
@@ -344,7 +344,7 @@ theorem mentions_block_cells_of {X : _root_.Address} {b₀ : Bytes.Address}
       obtain ⟨-, -, rfl⟩ := hargs
       have ext12 := ev1.heap_extends.trans ev2.heap_extends
       have hbas3 := repList_heapMono₂ Core.addrListEnum
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy) ext12 hbas
+        (repAddress64Ref_heapMono₂ Core.addrTy) ext12 hbas
       rcases ih (ext.trans ext12) hbas3 ev3 (hg.sub (fun x hx => by simp [hc, hx]))
         with hp | hne
       · exact Or.inl (.letBody cell hp)
@@ -631,7 +631,7 @@ theorem pointFormer_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
       ⟨tb, ta, tcs, teleRun, hextT⟩
   · have hgN : Core.Good ⟨E, env, t, some n⟩ mcs := hg_chk.sub hsubN
     exact absurd (show NativeAt E B from ⟨blkPtr, mb, ma, mcs, b, modeRun, hgN.1, hgN.2,
-      Bytes.repAddressRef_heapMono₂ Core.addrTy hextN hb_rep, hb_eq⟩) hmod
+      repAddress64Ref_heapMono₂ Core.addrTy hextN hb_rep, hb_eq⟩) hmod
   · obtain ⟨-, bs, s, hstrip, hlen⟩ := Decl.former_is_tele_one_bounded_spec
       (ind.params.toNat + ind.indices.toNat) (by omega) ((htmT 0 (fun _ => default)).mono hextT)
       teleRun

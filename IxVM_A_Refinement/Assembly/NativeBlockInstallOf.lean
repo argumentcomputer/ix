@@ -260,7 +260,7 @@ theorem member_bounds {t : Ix.Kernel.RoleTable} {calls : List (Call F)} {E₀ : 
   obtain ⟨_, _, m_chk, _, rc, ap, ptr, v, r_chk, cs_ld, cs_chk, bytes, E_ld,
     _, _, _, _, hhash, hblake, hload_ld, hL1, hsub_ld, hld, ev_chk, _, hsub_chk⟩ :=
     Assembly.checkedAtFull_loadedRecords hbound ⟨n, hchkA⟩
-  have hrecP : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B 0 (.indc ind)) =
+  have hrecP : Ix.Cert.recordAt E₀ (memberAddr B 0 (.indc ind)) =
       some (memberProjection B 0 (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrec.former
   have hrecB : Ix.Cert.recordAt E₀ B = some cb :=
@@ -396,7 +396,7 @@ theorem nativeInstallOut_of_member_checked {calls : List (Call F)} {t : Ix.Kerne
   have hlenA' : ctorsA.length = ind.ctors.size := hlenA.trans hlenP
   have hfreshT : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none :=
     hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
-  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (IxVM.V05.ctorAddr B 0 j)) = none :=
+  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (ctorAddr B 0 j)) = none :=
     fun j hj => hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
   have hbaseT : (Core.keyOf t (Core.iprjAddr B 0)).base = Core.keyOf t (Core.iprjAddr B 0) :=
     Decl.base_of_isBaseKey (Decl.isBaseKey_keyOf t _)
@@ -405,9 +405,9 @@ theorem nativeInstallOut_of_member_checked {calls : List (Call F)} {t : Ix.Kerne
       show env.find? (Core.keyOf t (Core.iprjAddr B 0)).base = none
       rw [hbaseT]; exact hfreshT)
   have hTC : ∀ j < ind.ctors.size,
-      keyOf t (IxVM.V05.ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
+      keyOf t (ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
     intro j hj e
-    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -450,7 +450,7 @@ theorem nativeInstallOut_of_member_checked {calls : List (Call F)} {t : Ix.Kerne
     subst hA'
     exact ⟨j, c, cty', hj, hc, hA, rfl⟩
   have hrevName : ∀ ci ∈ (ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse,
-      ∃ j < ind.ctors.size, ci.name = keyOf t (IxVM.V05.ctorAddr B 0 j) := by
+      ∃ j < ind.ctors.size, ci.name = keyOf t (ctorAddr B 0 j) := by
     intro ci hci
     obtain ⟨j, c, cty', hj, hc, -, rfl⟩ := hrevMem ci hci
     obtain ⟨ct, cty'', -, -, -, -, hcn, -⟩ := hper j c hc
@@ -666,10 +666,10 @@ theorem nativeInstallOut_of_member_checked {calls : List (Call F)} {t : Ix.Kerne
         exact Or.inr ⟨tbl.structName, .projTable, rfl⟩
     · rcases List.mem_append.mp hci with hci | hci
       · obtain ⟨j, hj, hn⟩ := hrevName ci hci
-        exact Or.inl ⟨IxVM.V05.ctorAddr B 0 j,
+        exact Or.inl ⟨ctorAddr B 0 j,
           Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩, hn⟩
       · rw [List.mem_singleton.mp hci]
-        exact Or.inl ⟨IxVM.V05.memberAddr B 0 (.indc ind),
+        exact Or.inl ⟨memberAddr B 0 (.indc ind),
           Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩, rfl⟩
   · intro j hj
     obtain ⟨c, hc⟩ := hcOf j hj

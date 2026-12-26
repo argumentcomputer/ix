@@ -195,7 +195,7 @@ private theorem toUInt64_toNat_c {n : Nat} (hn : n < UInt64.size) : n.toUInt64.t
 /-- A store that holds a record at an address holds bytes there that decode exactly to it. -/
 theorem recordOf_inv {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
     (h : recordOf E a = some c) :
-    ∃ lc, E.consts.get? a = some lc ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
+    ∃ lc, E.consts.get? a = some lc ∧ Ixon.deConstantExact lc.rawBytes = .ok c := by
   unfold recordOf at h
   cases hget : E.consts.get? a with
   | none =>
@@ -205,8 +205,8 @@ theorem recordOf_inv {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
   | some lc =>
     rw [hget] at h
     refine ⟨lc, rfl, ?_⟩
-    have h' : (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = some c := h
-    cases hd : IxVM.V05.Ixon.deConstantExact lc.rawBytes with
+    have h' : (Ixon.deConstantExact lc.rawBytes).toOption = some c := h
+    cases hd : Ixon.deConstantExact lc.rawBytes with
     | error err =>
       rw [hd] at h'
       have h'' : (none : Option Ixon.Constant) = some c := h'
@@ -274,9 +274,9 @@ canonical annotations of the readings are defined and the returned pointer repre
 canonical constant, under every hint: under the table's keying, and under the keying of any
 prefix that stores the references the record uses. -/
 theorem get_ci_defn_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {d : Ixon.Definition} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .defn d) (hlogic : InLogic c) {ty₀ val₀ : Ix.Kernel.Expr .anon}
@@ -422,9 +422,9 @@ canonical annotations (at the member's root offset in the block) are defined and
 pointer represents the canonical constant, under every hint: under the table's keying, and
 under the keying of any prefix that stores the references the block uses. -/
 theorem get_ci_dprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.DefinitionProj} {ms : Array Ixon.MutConst} {d : Ixon.Definition}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .dPrj p)
@@ -556,7 +556,7 @@ member reads as `ty₀`, `val₀`. -/
 theorem reloadsAs_member_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     {env : Ix.Kernel.Env .anon} {B : _root_.Address} {k : Nat} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {d : Ixon.Definition} (hk64 : k < UInt64.size)
-    (hproj : recordOf E' (IxVM.V05.memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)))
+    (hproj : recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)))
     (hblock : recordOf E' B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
     (hblobs : ∀ x b, E.blobs.get? x = some b → E'.blobs.get? x = some b)
@@ -571,7 +571,7 @@ theorem reloadsAs_member_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     (hval_def : val₀.allLevelParamsDefined (List.range d.lvls.toNat) = true)
     (hstored : Decl.UsedRefsStored t env cb)
     {hn : Ix.Kernel.ReducibilityHint} {cn : Ix.Kernel.ConstantInfo .anon}
-    (hcn : canonDefn (keyOf t (IxVM.V05.memberAddr B k (.defn d))) cb
+    (hcn : canonDefn (keyOf t (memberAddr B k (.defn d))) cb
       ((Ingress.mutsRootOffset ms.toList k : Nat) : F) d ty₀ val₀ hn = some cn) :
     Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   have hkk : k.toUInt64.toNat = k := toUInt64_toNat_c hk64
@@ -580,10 +580,10 @@ theorem reloadsAs_member_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     show ms[k.toUInt64.toNat]? = some (.defn d)
     rw [hkk]
     exact hmem
-  have hcn' : canonDefn (keyOf t (IxVM.V05.memberAddr B k (.defn d))) cb
+  have hcn' : canonDefn (keyOf t (memberAddr B k (.defn d))) cb
       ((Ingress.mutsRootOffset ms.toList (⟨k.toUInt64, B⟩ : Ixon.DefinitionProj).idx.toNat : Nat) : F)
       d ty₀ val₀ hn = some cn := by
-    show canonDefn (keyOf t (IxVM.V05.memberAddr B k (.defn d))) cb
+    show canonDefn (keyOf t (memberAddr B k (.defn d))) cb
       ((Ingress.mutsRootOffset ms.toList k.toUInt64.toNat : Nat) : F) d ty₀ val₀ hn = some cn
     rw [hkk]
     exact hcn
@@ -609,9 +609,9 @@ calls that hash no collision with `E`, the canonical annotation of the reading (
 is defined and the returned pointer represents the axiom of that type: under the table's
 keying, and under the keying of any prefix that stores the references the record uses. -/
 theorem get_ci_axio_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {ax : Ixon.Axiom} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .axio ax) {ty₀ : Ix.Kernel.Expr .anon}

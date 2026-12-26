@@ -352,8 +352,8 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
     {b : _root_.Address} {S : _root_.Address → Prop}
     {dB : IxVM.Refinement.Digest} (runB : AcceptedCircuitRun dB)
     {bytesB : ByteArray} {spec : _root_.Address}
-    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB)
+    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : IxVM.Refinement.packDigest (_root_.Address.blake3Pure bytesB) = dB)
     (shardRuns : List (Sigma AcceptedCircuitRun))
     (hSumRom : (shardRuns.map fun r => r.2.rom.entries.length).sum ≤ 2 ^ 39)
     {assumed : Bool} {V : IxVM.Refinement.View} {entries : List ShardClaimEntry}
@@ -422,11 +422,11 @@ theorem acceptedAggrTree_singleRun_yields_kernel_model (W : Type u) [Ix.Kernel.S
     {dB dA : IxVM.Refinement.Digest}
     (runB : AcceptedCircuitRun dB) (runA : AcceptedCircuitRun dA)
     {bytesB : ByteArray} {spec : _root_.Address}
-    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB)
+    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : IxVM.Refinement.packDigest (_root_.Address.blake3Pure bytesB) = dB)
     {bytesA : ByteArray} {cA : Ix.Claim}
-    (hdeA : IxVM.V05.Claim.de bytesA = .ok cA)
-    (hdA : IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesA) = dA)
+    (hdeA : Ix.Claim.de bytesA = .ok cA)
+    (hdA : IxVM.Refinement.packDigest (_root_.Address.blake3Pure bytesA) = dA)
     (hsc : InScopeTyping cA)
     {ctx : Ix.ClaimContext} (hctx : cA.context? = some ctx) (hba : ctx.binding = b)
     {V : IxVM.Refinement.View} {seeds : List _root_.Address} (hseeds : ClaimSeeds cA V seeds)

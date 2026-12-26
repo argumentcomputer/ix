@@ -101,9 +101,9 @@ def RecrTraceRep (refs recurAddrs : List _root_.Address) (univs : List Ixon.Univ
   rc.motives.toNat < 72057594037927936 ∧
   rc.minors.toNat < 72057594037927936 ∧
   recIdx < 72057594037927936 ∧
-  ∃ (tyPtr rulesPtr blkPtr : SourceValue F) (b : Bytes.Address) (planT : List Core.KLevel),
+  ∃ (tyPtr rulesPtr blkPtr : SourceValue F) (b : Address64) (planT : List Core.KLevel),
     Core.ixAddr b = blkAddr ∧
-    Bytes.RepAddressRef Core.addrTy h b blkPtr ∧
+    RepAddress64Ref Core.addrTy h b blkPtr ∧
     v = .construct Core.kciEnum "Rec"
       [.field (rc.lvls.toNat : F), tyPtr,
        .field (rc.params.toNat : F), .field (rc.indices.toNat : F),
@@ -258,7 +258,7 @@ theorem convert_recursor_trace_spec {rc : Ixon.Recursor} {blkAddr : _root_.Addre
   have hm105' : m105 = h ++ [.construct addressListEnum "Nil" []] := by
     rw [addressListEnum_eq]; exact hm113
   have hnil_rec : RepList addressListEnum RepIxonAddressRef m105 []
-      (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») h.length) := by
+      (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») h.length) := by
     rw [hm105', ← addressListEnum_eq]
     exact Lib.rep_store_nil h
   obtain ⟨ext1, blobs1, hhp1, hraw_ty, planT, plannedT, levelsT⟩ :=
@@ -310,18 +310,18 @@ theorem convert_recursor_trace_spec {rc : Ixon.Recursor} {blkAddr : _root_.Addre
 /-- **`Ingress::get_ci_rprj` with the binder plans of the member's roots.** The parent block
 `cb` at `ixAddr b` is loaded, member `idx` is a recursor `rc`, and `rc` is converted in the
 binder tree built from the block's binder blocks, at the member's root offset in the block. -/
-theorem get_ci_rprj_trace_spec {b : Bytes.Address} {idx : F}
+theorem get_ci_rprj_trace_spec {b : Address64} {idx : F}
     {x_block_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbounded : IxVM.Consistency.Bounded calls)
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn W "Ingress::get_ci_rprj" [x_block_addr, .field idx] h r h' calls) :
     Heap.Extends h h' ∧ idx.val < 72057594037927936 ∧
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (rc : Ixon.Recursor) (blobs : List (_root_.Address × ByteArray)) (tree : BinderTreeData)
         (v : SourceValue F),
         Hashed calls blkBytes ∧
-        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
-        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        Address.blake3Pure blkBytes = Core.ixAddr b ∧
+        Ixon.deConstantExact blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.recr rc) ∧
         HashedPairs calls blobs ∧
@@ -360,7 +360,7 @@ theorem get_ci_rprj_trace_spec {b : Bytes.Address} {idx : F}
     | defn _ => obtain ⟨dv, hdv, _⟩ := hmc_rep; simp at hdv
     | indc _ => obtain ⟨iv, hiv, _⟩ := hmc_rep; simp at hiv
   obtain ⟨rc, rfl, hrc_rep⟩ := hrecr
-  have hb2 := Bytes.repAddressRef_heapMono₂ Core.addrTy ext1 hb
+  have hb2 := repAddress64Ref_heapMono₂ Core.addrTy ext1 hb
   obtain ⟨ext2, hrecs⟩ := build_recur_addrs_ixon_spec hms hb2 ev149
   obtain ⟨ext3, tree, built, represented, _, htbl⟩ :=
     binder_table_data_bounded_spec (hbd.mono repBinderBlock_heapMono₂ ext2) hbd32 ev246

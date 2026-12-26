@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Whnf.Delta
 import IxVM_A_Refinement.Core.Certs
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 
 /-! # Step lemma of `KernelWhnf::red_proj`: the structural projection
 
@@ -32,7 +32,7 @@ theorem ctor_inv {κ : _root_.Address → KKey} {h : Heap F}
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (nP nF : Nat), ci = .ctorInfo cv nP nF ∧
       ValRep κ h nl ty cv ∧ np = .field (nP : F) ∧ nf = .field (nF : F) ∧
       nP < 72057594037927936 ∧ nF < 72057594037927936 ∧
-      ∃ (b : Bytes.Address) (i j : F), Bytes.RepAddressRef addrTy h b blk ∧ ind = .field i ∧
+      ∃ (b : Address64) (i j : F), RepAddress64Ref addrTy h b blk ∧ ind = .field i ∧
         cidx = .field j ∧ cv.name = κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j)) := by
   generalize hv : (Value.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u] :
     SourceValue F) = v at r
@@ -52,7 +52,7 @@ theorem ind_inv {κ : _root_.Address → KKey} {h : Heap F}
       ci = .indInfo cv caps ∧ ValRep κ h nl ty cv ∧ np = .field (nP : F) ∧
       ni = .field (nI : F) ∧ nc = .field (nC : F) ∧ nP < 72057594037927936 ∧
       nI < 72057594037927936 ∧ nC < 72057594037927936 ∧
-      ∃ (b : Bytes.Address) (i : F), Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i ∧
+      ∃ (b : Address64) (i : F), RepAddress64Ref addrTy h b blk ∧ idx = .field i ∧
         cv.name = κ (iprjAddr (ixAddr b) (ZMod.val i)) := by
   generalize hv : (Value.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx] :
     SourceValue F) = v at r
@@ -185,7 +185,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     have ext70 := e15.trans e86
     -- the structure
     obtain ⟨ciS, hfindS, vS, hldS, hciS⟩ := ih.get (.callees .get_ci) (by lt_calls) ev161 sa s
-      rfl (good.allowedTop (by simp_all)) (by resolve_key) (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs)
+      rfl (good.allowedTop (by simp_all)) (by resolve_key) (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy ext70 hs)
     rw [ld155] at hldS
     injection hldS with hvS
     subst hvS
@@ -194,7 +194,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     subst hsnl
     have e161 := ObsFn.heap_extends ev161
     -- the circuit's tests
-    obtain ⟨rfl, -⟩ := Lib.address_eq_spec ev246 (Bytes.repAddressRef_heapMono₂ addrTy e161 hbC)
+    obtain ⟨rfl, -⟩ := Lib.address_eq64_spec ev246 (repAddress64Ref_heapMono₂ addrTy e161 hbC)
       hbS
     obtain rfl := NatAux.sub_ok op283
     obtain ⟨rfl, -⟩ := Lib.is_zero_field ev268
@@ -288,8 +288,8 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     obtain ⟨tbl, htbl, hsn, hctor, hnPt, hnFt, hlpt, -, hent, -, -, bsC, bodyC, hstripC, hbm⟩ :=
       hc.loads.projTablesAt x_sblock sa p153 _ x_sty _ w176 x_sblock m490 m552 m70 m145 cs563
         cs159 bS s iS ev565 (good.sub fun x hx => by simp [hx]).raw
-        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) ev161
-        (good.sub fun x hx => by simp [hx]).raw (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs) ld155
+        (repAddress64Ref_heapMono₂ addrTy ext490' hbS) ev161
+        (good.sub fun x hx => by simp [hx]).raw (repAddress64Ref_heapMono₂ addrTy ext70 hs) ld155
         hbS (ZMod.val jC) cvC nP nF hfindC' (Nat.lt_of_le_of_lt (Nat.zero_le _) hltF)
     obtain ⟨hfp, -, -, -, ⟨cvT, capsT, hT, hlT, bsT, hsT⟩, -⟩ := hent (ZMod.val fi) hltF
     have hT' := hT
@@ -407,7 +407,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     -- the structure
     obtain ⟨ciS, hfindS, vS, hldS, hciS⟩ := ih.get (.callees .get_ci) (by lt_calls) ev161 sa s
       rfl (good.allowedTop (by simp_all)) (by resolve_key) (good.sub fun x hx => by simp [hx])
-      (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs)
+      (repAddress64Ref_heapMono₂ addrTy ext70 hs)
     rw [ld155] at hldS
     injection hldS with hvS
     subst hvS
@@ -416,7 +416,7 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     subst hsnl
     have e161 := ObsFn.heap_extends ev161
     -- the circuit's tests
-    obtain ⟨rfl, -⟩ := Lib.address_eq_spec ev246 (Bytes.repAddressRef_heapMono₂ addrTy e161 hbC)
+    obtain ⟨rfl, -⟩ := Lib.address_eq64_spec ev246 (repAddress64Ref_heapMono₂ addrTy e161 hbC)
       hbS
     obtain rfl := NatAux.sub_ok op283
     obtain ⟨rfl, -⟩ := Lib.is_zero_field ev268
@@ -510,8 +510,8 @@ theorem red_proj_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     obtain ⟨tbl, htbl, hsn, hctor, hnPt, hnFt, hlpt, -, hent, -, -, bsC, bodyC, hstripC, hbm⟩ :=
       hc.loads.projTablesAt x_sblock sa p153 _ x_sty _ w176 x_sblock m490 m552 m70 m145 cs563
         cs159 bS s iS ev565 (good.sub fun x hx => by simp [hx]).raw
-        (Bytes.repAddressRef_heapMono₂ addrTy ext490' hbS) ev161
-        (good.sub fun x hx => by simp [hx]).raw (Bytes.repAddressRef_heapMono₂ addrTy ext70 hs) ld155
+        (repAddress64Ref_heapMono₂ addrTy ext490' hbS) ev161
+        (good.sub fun x hx => by simp [hx]).raw (repAddress64Ref_heapMono₂ addrTy ext70 hs) ld155
         hbS (ZMod.val jC) cvC nP nF hfindC' (Nat.lt_of_le_of_lt (Nat.zero_le _) hltF)
     obtain ⟨hfp, -, -, -, ⟨cvT, capsT, hT, hlT, bsT, hsT⟩, -⟩ := hent (ZMod.val fi) hltF
     have hT' := hT

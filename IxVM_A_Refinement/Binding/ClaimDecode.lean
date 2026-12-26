@@ -35,13 +35,8 @@ set_option linter.unnecessarySimpa false
 /-! ## Helpers -/
 
 private theorem bd_blake3Pure_hash_size (b : ByteArray) :
-    (IxVM.V05.blake3 b).hash.size = 32 := by
-  cases b with
-  | mk arr =>
-    have h := Ingress.blake3Pure_eq arr.toList
-    simp only [Array.toArray_toList] at h
-    rw [h]
-    exact (Blake3.Pure.digest arr.toList).size_toArray
+    (Address.blake3Pure b).hash.size = 64 :=
+  Cryptix.CertiBlake2b.Digest64.toBytes_size _
 
 private theorem bd_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat}
     {fmt valByte : UInt8}
@@ -94,9 +89,9 @@ private theorem bd_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat
 /-- A `binding` claim's payload is read at variant `10`. -/
 private theorem bd_getPayload_binding_variant {variant : UInt64} {valByte : UInt8}
     {s : Ixon.GetState} {spec a : _root_.Address} {st : Ixon.GetState}
-    (hok : IxVM.V05.Claim.getPayload variant valByte s = .ok (Claim.binding spec a) st) :
+    (hok : Claim.getPayload variant valByte s = .ok (Claim.binding spec a) st) :
     variant = 10 := by
-  unfold IxVM.V05.Claim.getPayload at hok
+  unfold Claim.getPayload at hok
   by_cases hv3 : (variant == Claim.VARIANT_EVAL_CLAIM) = true
   · simp only [hv3, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure] at hok
     rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
@@ -166,8 +161,8 @@ claim's bytes, or it called `KernelRoles::validate_binding` on the address `a`. 
 theorem verify_claim_decode_binding_spec
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn W verifyClaim [digestValue d] [] value heap calls)
-    {bytes : ByteArray} {c : Claim} (hde : IxVM.V05.Claim.de bytes = .ok c)
-    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
+    {bytes : ByteArray} {c : Claim} (hde : Claim.de bytes = .ok c)
+    (hpack : packDigest (Address.blake3Pure bytes) = d)
     {spec a : _root_.Address} (hcb : c = Claim.binding spec a) (V : View) :
     V.HashedCollision (bytes :: IxVM.Consistency.committedFootprint) calls ∨
       RoleVal.ValidateBindingIn calls a := by
@@ -199,7 +194,7 @@ theorem verify_claim_decode_binding_spec
   obtain ⟨rfl, rfl, rfl⟩ := a_read3.nil_inv
   obtain rfl := matchPattern_bind_inv mt_read
   obtain ⟨_, rawBytes, hraw_lt, -, hst_raw⟩ := Ingress.read_finite_byte_stream_spec ev_read
-  -- 3. `let h = Blake3::hash(bytes);`
+  -- 3. `let h = B2M16::hash(bytes);`
   obtain ⟨x_h, m_hash, bs_hash, c_hash, c3, d_hash, mt_hash, d3, rfl⟩ := d2.letValue_inv
   obtain ⟨_, _, _, cs_hash, a_hash, ev_hash, rfl⟩ := d_hash.call_inv
   rw [instanceName_plain_some] at ev_hash
@@ -207,11 +202,10 @@ theorem verify_claim_decode_binding_spec
   obtain ⟨l_h0, rfl, rfl⟩ := d_h0.var_inv; simp at l_h0; subst l_h0
   obtain ⟨rfl, rfl, rfl⟩ := a_hash1.nil_inv
   obtain rfl := matchPattern_bind_inv mt_hash
-  obtain ⟨ext_hash, rfl, hcv_raw⟩ :=
-    Ingress.hash_digest_spec hst_raw (Ingress.native_of_lt hraw_lt) ev_hash
+  obtain ⟨ext_hash, rfl⟩ := Ingress.b2m16_hash_spec hst_raw (by omega) ev_hash
   have hhashed_raw : Hashed calls ⟨rawBytes.toArray⟩ :=
     Ingress.hashed_of_call (hsub_run _ (by simp [instanceName_plain_some])) hst_raw
-  -- 4. `assert_eq!(Blake3::pack_digest(h), digest, ...);`
+  -- 4. `assert_eq!(B2M16::pack_digest(h), digest, ...);`
   obtain ⟨_, m_eq1, bs_eq1, c_eq1, c4, d_eq1, mt_eq1, d4, rfl⟩ := d3.letValue_inv
   obtain ⟨_, a_eq1, ap_eq1⟩ := d_eq1.builtin_inv
   obtain ⟨v_pd, _, m_pd, _, _, rfl, d_pd, a_eq1', rfl⟩ := a_eq1.cons_inv
@@ -225,24 +219,23 @@ theorem verify_claim_decode_binding_spec
   obtain ⟨rfl, rfl, rfl⟩ := a_eq1''.nil_inv
   obtain ⟨heq_pd, rfl⟩ := Builtin.assertEq_inv ap_eq1
   obtain rfl := matchPattern_wildcard_inv mt_eq1
-  obtain ⟨hv_pd, rfl⟩ := pack_digest_spec ev_pd
-  rw [hv_pd, hcv_raw] at heq_pd
-  have hblk_eq : IxVM.V05.blake3 ⟨rawBytes.toArray⟩ = IxVM.V05.blake3 bytes := by
-    apply packDigest_inj (bd_blake3Pure_hash_size _) (bd_blake3Pure_hash_size _)
+  obtain ⟨hv_pd, rfl⟩ := Ingress.b2m16_pack_digest_spec ev_pd
+  rw [hv_pd] at heq_pd
+  have hpk_eq : packDigest (Address.blake3Pure ⟨rawBytes.toArray⟩) =
+      packDigest (Address.blake3Pure bytes) := by
     have hp := digestValue_inj heq_pd
     rw [← hpack] at hp
-    rw [Ingress.blake3Pure_eq]
     exact hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inl ⟨IxVM.V05.blake3 bytes, bytes, ⟨rawBytes.toArray⟩,
-      .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, hblk_eq⟩)
+    exact .inl (.inr (.inr (.inr ⟨bytes, ⟨rawBytes.toArray⟩,
+      .inl (by simp), hhashed_raw, heq_bytes, hpk_eq⟩)))
   -- No collision on the claim's bytes: `⟨rawBytes.toArray⟩ = bytes`
   rw [← heq_bytes] at hde
   -- Unpack `Claim.de ⟨rawBytes.toArray⟩ = .ok c`
-  have hget_top : ∃ st_end, IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
-    unfold IxVM.V05.Claim.de Ixon.runGetExact EStateM.run at hde
-    cases hres : IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
+  have hget_top : ∃ st_end, Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
+    unfold Claim.de Ixon.runGetExact EStateM.run at hde
+    cases hres : Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
     | error e s => simp [hres] at hde
     | ok c' s =>
       simp only [hres] at hde
@@ -369,7 +362,7 @@ theorem verify_claim_decode_binding_spec
   rw [← hdrop_val] at hs_val
   rw [Nat.add_assoc] at hu8_val hs_val
   -- Align `Claim.get` through `getTagN 4` and `getScope`
-  unfold IxVM.V05.Claim.get at hget_claim
+  unfold Claim.get at hget_claim
   simp only [bind, EStateM.bind, pure, EStateM.pure, hok_tag] at hget_claim
   by_cases hflag_ne : (tag.flag != Claim.FLAG_CLAIM) = true
   · simp [hflag_ne, bind, EStateM.bind, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hget_claim
@@ -489,7 +482,7 @@ theorem verify_claim_decode_binding_spec
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_bd
   obtain ⟨rfl, rfl⟩ := htup_bd
   have hget_bd := getAddress_of_drop hlen_bd
-  unfold IxVM.V05.Claim.getPayload at hok_payload
+  unfold Claim.getPayload at hok_payload
   have hv3_f : (10 == Claim.VARIANT_EVAL_CLAIM) = false := rfl
   have hv4_f : (10 == Claim.VARIANT_CHECK_CLAIM) = false := rfl
   have hv5_f : (10 == Claim.VARIANT_CHECK_ENV_CLAIM) = false := rfl

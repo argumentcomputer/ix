@@ -161,7 +161,7 @@ def AliasGuardAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E : Ixon.Env
     (rawTypes : List (Ix.Kernel.Expr .anon)) (s : Ix.Kernel.Level) : Prop :=
   ValStored cvS p₀.cvT ∧ p₀.nP + p₀.nIdx < 18446744069414584321 ∧
   p₀.ctors.length < 549755813888 ∧
-  ∃ (b : Bytes.Address) (root guardCalls : List (Call F)) (h h' : Heap F)
+  ∃ (b : Address64) (root guardCalls : List (Call F)) (h h' : Heap F)
     (tyPtr blkPtr levelPtr result : SourceValue F) (level : Ix.Kernel.Level),
     Core.ixAddr b = B ∧ p₀.cvT.name = Core.keyOf t (Core.iprjAddr B 0) ∧
     Decl.StagedCtorLoads (Core.keyOf t) t b p₀.nP 0 root p₀.ctors ctorsA rawTypes ∧
@@ -169,7 +169,7 @@ def AliasGuardAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E : Ixon.Env
     (∀ cl ∈ root, cl ∈ calls) ∧ Core.Good ⟨E, env, t, lim⟩ root ∧
     (∀ cl ∈ guardCalls, cl ∈ root) ∧
     Decl.TmExact (Core.keyOf t) 0 (fun _ => default) h 0 cvS.type tyPtr ∧
-    Bytes.RepAddressRef Core.addrTy h b blkPtr ∧ KernelLevels.RepKLevel h level levelPtr ∧
+    RepAddress64Ref Core.addrTy h b blkPtr ∧ KernelLevels.RepKLevel h level levelPtr ∧
     Core.LvEq s level ∧
     ObsFn Core.W "KernelCheck::former_decl_ok"
       [tyPtr, .field (p₀.nP : F), .field (p₀.nIdx : F), .field (p₀.ctors.length : F),
@@ -247,7 +247,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -291,7 +291,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
   have hctor : ∀ j c, p₀.ctors[j]? = some c → ∃ ct : Ixon.Constructor,
       ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.lvls.toNat = ind.lvls.toNat ∧
       ct.params.toNat = ind.params.toNat ∧
-      c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
+      c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
       c.2 = ct.fields.toNat ∧
       (exprReader t (fun x => E₀.blobs.get? x) cb id
         (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type := by
@@ -443,7 +443,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   -- one inversion of the shape stage, read by both typed stages
   obtain ⟨shape, teleResult, teleCalls, teleRun, hteleSub⟩ :=
@@ -452,8 +452,8 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -679,9 +679,9 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       exact hfreshT)
   -- the constructors' keys
   have hT_ctor : ∀ j, j < ind.ctors.size →
-      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (IxVM.V05.ctorAddr B 0 j) := by
+      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (ctorAddr B 0 j) := by
     intro j hj e
-    have ha' : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
+    have ha' : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
     have h1 := hrec.ctors j hj
     rw [ha', hrec.former] at h1
     have hinfo' := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -885,7 +885,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       shape.sortLevel, shape.guardResult, ℓ, hb_eq, hTname, hcloadT, ?_, hsub_chk,
       hg_chk, shape.guardSubset,
       htmGuard.mono (native.initialToShape.trans shape.initial_to_guard),
-      Bytes.repAddressRef_heapMono₂ Core.addrTy
+      repAddress64Ref_heapMono₂ Core.addrTy
         (native.initialToShape.trans shape.initial_to_guard) hb_rep,
       hℓ, hlevel, by simpa only [hnP, hnIdx, hlenP] using hguard⟩
     intro c hc
@@ -937,7 +937,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
         (fun c hc => by rw [(hlps_ctors c hc).1, hcvT]; simp)
         hcloadT hfields shape.guardSubset (hg_chk.sub shape.guardSubset)
         (htmGuard.mono (native.initialToShape.trans shape.initial_to_guard))
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy
+        (repAddress64Ref_heapMono₂ Core.addrTy
           (native.initialToShape.trans shape.initial_to_guard) hb_rep)
         hℓ (by simpa only [hnP, hnIdx, hlenP] using shape.guardRun)
       rcases hguard with ⟨firstAfter, firstCalls, firstTest⟩ | ⟨-, hzeros⟩
@@ -957,7 +957,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
       ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -1064,7 +1064,7 @@ theorem aliasOuts_of_member_traced {calls : List (Call F)} {t : Ix.Kernel.RoleTa
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, lim⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 

@@ -449,7 +449,7 @@ theorem try_unfold_proj_app_step (c : ScopedCtx) {args : List (SourceValue F)} {
     have hP : Tm c.κ d Γ
         (m190 ++ [.construct kexprEnum "Proj" [x_struct_addr, .field i, x_inner2]]) 0
         (.proj (c.κ (ixAddr a)) (ZMod.val i) Es2) (.ptr (.enum kexprEnum) m190.length) :=
-      .proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy ext ha) (Tm.mono e4 hEs2)
+      .proj (by simp) (repAddress64Ref_heapMono₂ addrTy ext ha) (Tm.mono e4 hEs2)
     exact ⟨_, ih.get (.whnf .apply_spine) (by lt_calls) ev291 _ x_spine rfl
       (good.sub fun x hx => by simp [hx]) d Γ 0 _ As hP (tml_mono ext hAs),
       red_mkAppN_fn As (.projArg hred)⟩

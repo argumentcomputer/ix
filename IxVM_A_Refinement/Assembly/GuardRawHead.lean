@@ -20,13 +20,13 @@ open Ix.Kernel (Expr ConstantVal ReducibilityHint BinderMeta)
 fixed even when the scoped keying that licenses the load changes with the prefix. -/
 def RawDeltaAt (c : ScopedCtx) (κ : _root_.Address → KKey) (rootCalls : List (Call F))
     (key : KKey) (parameters : List KLevel) (output : KExpr) : Prop :=
-  ∃ (address : Bytes.Address) (cv : ConstantVal .anon) (body raw : KExpr)
+  ∃ (address : Address64) (cv : ConstantVal .anon) (body raw : KExpr)
     (hint : ReducibilityHint) (ap ptr levels ty value safety hintPtr : SourceValue F)
     (before loaded : Heap F) (loadCalls : List (Call F)),
     key = κ (ixAddr address) ∧
     c.env.find? (c.κ (ixAddr address)) = some (.defnInfo cv body hint) ∧
     parameters.length = cv.levelParams.length ∧
-    Bytes.RepAddressRef addrTy before address ap ∧
+    RepAddress64Ref addrTy before address ap ∧
     ObsFn W "Ingress::get_ci" [ap] before ptr loaded loadCalls ∧
     (⟨"Ingress::get_ci", [ap], before⟩ : Call F) ∈ rootCalls ∧
     loadValue loaded ptr = .ok (.construct kciEnum "Defn" [levels, ty, value, safety, hintPtr]) ∧

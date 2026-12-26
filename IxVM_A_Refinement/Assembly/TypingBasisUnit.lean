@@ -59,13 +59,13 @@ private theorem toUInt64_toNat_u {n : Nat} (hn : n < UInt64.size) : n.toUInt64.t
 reads `PUnit`'s row**: the address is `PUnit`'s, the parameter count is `0`, and the first
 constructor of the loaded block's member is keyed as `PUnit.unit`. -/
 theorem unit_load {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E) {lim : Option Nat}
-    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
-    {nl ty u blk : SourceValue F} {p i : F} {b : Bytes.Address}
+    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
+    {nl ty u blk : SourceValue F} {p i : F} {b : Address64}
     (ev : ObsFn W "Ingress::get_ci" [ap] h ptr h' cs) (hg : Good (bctx E lim).stored.toCtx cs)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
+    (ha : RepAddress64Ref addrTy h a ap)
     (hld : loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef addrTy h' b blk)
+    (hb : RepAddress64Ref addrTy h' b blk)
     (hres : (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey) :
     keyOf ctab (ixAddr a) = Ix.Kernel.Key.role .punit ∧ p = 0 ∧
       keyOf ctab (cprjAddr (ixAddr b) (ZMod.val i) 0) = Ix.Kernel.Key.role .punitUnit := by
@@ -148,7 +148,7 @@ theorem basisEnv_find_punitUnit :
     (TableInhabit.basisEnv_pins .punitK _ (List.mem_cons_of_mem _ List.mem_cons_self))
 
 /-- The unit-like conclusion, at `PUnit`. -/
-theorem punit_unit_concl {E : Ixon.Env} {lim : Option Nat} {a : Bytes.Address} {p : F}
+theorem punit_unit_concl {E : Ixon.Env} {lim : Option Nat} {a : Address64} {p : F}
     {cvT : Ix.Kernel.ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon}
     (hk : keyOf ctab (ixAddr a) = Ix.Kernel.Key.role .punit) (hp : p = 0)
     (hres : (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey)
@@ -173,15 +173,15 @@ variable {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E) (lim : Optio
 include hE
 
 theorem basis_unitLike :
-    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
       (cvC : Ix.Kernel.ConstantVal .anon) (nPc : Nat),
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good (bctx E lim).stored.toCtx cs →
-    Bytes.RepAddressRef addrTy h a ap →
+    RepAddress64Ref addrTy h a ap →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) =
       some (.indInfo cvT caps) →
     FewInductives (bctx E lim).stored.toCtx (ixAddr b) →
@@ -198,15 +198,15 @@ theorem basis_unitLike :
 
 theorem basis_unitLikeRaw :
     ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+      (a : Address64) (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon),
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs →
     (bctx E lim).stored.allowedTop "Ingress::get_ci" [ap] h →
     (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey →
-    Good (bctx E lim).stored.toCtx cs → Bytes.RepAddressRef addrTy h a ap →
+    Good (bctx E lim).stored.toCtx cs → RepAddress64Ref addrTy h a ap →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) =
       some (.indInfo cvT caps) →
     FewInductives (bctx E lim).stored.toCtx (ixAddr b) →
@@ -221,23 +221,23 @@ theorem basis_unitLikeRaw :
 
 theorem basis_etaIota :
     ∀ (pp ptr nl ty u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (pa b : Bytes.Address) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+      (pa b : Address64) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel),
     ObsFn W "Ingress::get_ci" [pp] h1 ptr h2 cs1 → Good (bctx E lim).stored.toCtx cs1 →
-    Bytes.RepAddressRef addrTy h1 pa pp →
+    RepAddress64Ref addrTy h1 pa pp →
     loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field m, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr pa)) =
       some (.indInfo cvT caps) →
     (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) =
       some (.ctorInfo cvc cnP cnF) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧
-        Good (bctx E lim).stored.toCtx cs3 ∧ Bytes.RepAddressRef addrTy h3 b bq) →
+        Good (bctx E lim).stored.toCtx cs3 ∧ RepAddress64Ref addrTy h3 b bq) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧
-        Good (bctx E lim).stored.toCtx cs5 ∧ Bytes.RepAddressRef addrTy h5 pa sp) →
+        Good (bctx E lim).stored.toCtx cs5 ∧ RepAddress64Ref addrTy h5 pa sp) →
     piSortAt (ZMod.val m) (posOf cvT.levelParams cvT.type) = some l →
     (Ix.Kernel.Level.subst (List.range us.length) us l).isNeverZero = true →
     (caps.eta = true ∧

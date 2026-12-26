@@ -1,5 +1,4 @@
 import Ix.IxVM.Refinement.Claim
-import Ix.IxVM_A.V05
 import Ix.Cert.IxVMBridge.Digest
 import Aiur.Generic.Observe
 import IxVM_A
@@ -105,12 +104,12 @@ def verifyClaim : String := "IxVM::verify_claim"
 
 /-! ## The escape: what the derivation hashed -/
 
-/-- **The program's BLAKE3**: `Blake3::hash(input: ByteStream)`. Every hash
-the program computes is a call to it: `Blake3::verify_bytes_against`
-(records, blobs, the role table), `Blake3::bytes_to_addr` (assumption-tree
+/-- **The program's content hash**: `B2M16::hash(input: Bytes::Stream)`. Every hash
+the program computes is a call to it: `B2M16::verify_bytes_against`
+(records, blobs, the role table), `B2M16::bytes_to_addr` (assumption-tree
 nodes, revealed expressions and binder-data sections) and
 `KernelClaim::run_claim` (the claim's bytes). -/
-def blake3Hash : String := "Blake3::hash"
+def blake3Hash : String := "B2M16::hash"
 
 /-- **The byte-stream enum** of the prepared program: the instance symbol of
 `Lists::Node<UInt8::U8>` (`UInt8::U8` is an opaque `Field`), the enum
@@ -141,32 +140,36 @@ hashed by the derivation whose pure BLAKE3 hash is
 `Ix.HostAdmission.Merkle.padding` (the zero address). -/
 def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call IxVM_A.F)) : Prop :=
   (∃ (x : Address) (held bytes : ByteArray),
-    (IxVM.V05.View.Preimage V x held ∨ (held ∈ extra ∧ IxVM.V05.blake3 held = x) ∨
-      (Hashed calls held ∧ IxVM.V05.blake3 held = x)) ∧
-      Hashed calls bytes ∧ bytes ≠ held ∧ IxVM.V05.blake3 bytes = x) ∨
+    (V.Preimage x held ∨ (held ∈ extra ∧ Address.blake3Pure held = x) ∨
+      (Hashed calls held ∧ Address.blake3Pure held = x)) ∧
+      Hashed calls bytes ∧ bytes ≠ held ∧ Address.blake3Pure bytes = x) ∨
   (∃ (x : Address) (held image blk : ByteArray) (cb : Ixon.Constant)
       (ms : Array Ixon.MutConst),
-    (IxVM.V05.View.Preimage V x held ∨ (held ∈ extra ∧ IxVM.V05.blake3 held = x) ∨
-      (Hashed calls held ∧ IxVM.V05.blake3 held = x)) ∧
-      Hashed calls blk ∧ IxVM.V05.Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
+    (V.Preimage x held ∨ (held ∈ extra ∧ Address.blake3Pure held = x) ∨
+      (Hashed calls held ∧ Address.blake3Pure held = x)) ∧
+      Hashed calls blk ∧ Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
       ((∃ i : UInt64,
-          image = Ixon.serConstant ⟨.iPrj ⟨i, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩) ∨
+          image = Ixon.serConstant ⟨.iPrj ⟨i, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩) ∨
         ∃ i j : UInt64,
-          image = Ixon.serConstant ⟨.cPrj ⟨i, j, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩) ∧
-      image ≠ held ∧ IxVM.V05.blake3 image = x) ∨
-  ∃ bytes, (IxVM.V05.View.Preimage V IxVM.V05.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-    IxVM.V05.blake3 bytes = IxVM.V05.Merkle.padding
+          image = Ixon.serConstant ⟨.cPrj ⟨i, j, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩) ∧
+      image ≠ held ∧ Address.blake3Pure image = x) ∨
+  (∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
+    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
+  ∃ held bytes : ByteArray,
+    (held ∈ extra ∨ Hashed calls held) ∧
+    Hashed calls bytes ∧ bytes ≠ held ∧
+    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
 
 /-! ## What acceptance means -/
 
 /-- **`verify_claim` accepting `d`, with the calls `calls`, for every reader**:
 for every byte string whose pure BLAKE3 digest packs to `d` and that decodes
-(`IxVM.V05.Claim.de`) to a claim `c`, and every authentic view that covers `c`: the
+(`Ix.Claim.de`) to a claim `c`, and every authentic view that covers `c`: the
 claim holds in the view, or the calls hashed a second preimage of those bytes
 or of the view's data. -/
 def IxVMClaimSpecIn (calls : List (Call IxVM_A.F)) (d : Digest) : Prop :=
   ∀ (bytes : ByteArray) (c : Claim) (V : View),
-    IxVM.V05.Claim.de bytes = .ok c → packDigest (IxVM.V05.blake3 bytes) = d →
+    Claim.de bytes = .ok c → packDigest (Address.blake3Pure bytes) = d →
       V.Authentic → c.Covers V → c.HoldsIn V ∨ V.HashedCollision [bytes] calls
 
 

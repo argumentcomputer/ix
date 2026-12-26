@@ -182,9 +182,9 @@ private theorem membersRep_of_repMutConstList_ord {h : Heap F}
 
 private theorem refs_size_lt_bound_ord {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -252,7 +252,7 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCLimRep t bAddr lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::walk_refs_transitive"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -451,7 +451,7 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
       have ext_guard : Heap.Extends m540 m_quot := ev561.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev621
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m611 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m611 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -538,15 +538,13 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
           · exact Nat.le_of_lt (hdep_r_lt r hr_r)
     · intro i refs idxs x_rc x_refs x_consts r h h' calls hfuel hbound hrc hrefs hidxs ev
       match Obs.«KernelClaim::walk_refs_transitive».obs ev with
-      | .Nil (ld12 := ld12) (he23 := he23) .. =>
+      | .Nil ld12 _ he23 _ =>
         obtain rfl := Lib.rep_nil_of_load hrefs ld12
         subst he23
         exact ⟨Heap.Extends.refl _, [], fun _ hj => absurd hj (Nat.not_lt_zero _),
           fun _ hj => absurd hj (Nat.not_lt_zero _), by simp [TopRecsClosed], topRecsOrdered_nil,
           by simp⟩
-      | .Cons (x_a := x_a) (x_rest := x_rest) (m_sszfdvej := m227) (cs_bixmeype := cs229)
-          (cs238 := cs238) (ld12 := ld12) (ev_fibarwuo := evPop) (sg_opqpxwys := sg234)
-          (op279 := op279) (ev240 := ev240) (hc281 := hc281) .. =>
+      | .Cons x_a x_rest _ _ _ _ _ m227 cs229 cs238 _ ld12 evPop sg234 op279 ev240 hc281 =>
         obtain ⟨a, rest, rfl, ha_head, hrest_rep⟩ := Lib.rep_cons_of_load hrefs ld12
         have hi_lt56 : i < 72057594037927936 := by simp at hbound; omega
         obtain ⟨rfl, hiff_pop, hidxs_next⟩ := sorted_pop_spec idxs hi_lt56 hidxs evPop
@@ -559,10 +557,7 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
               TopRecsOrdered recs₁ ∧
               (∀ r ∈ recs₁, r.depth ≤ calls.length) := by
           match sg234 with
-          | .n1_n0 (cs_qutgqozh := cs88) (cs_jhnvxttf := cs153) (cs_aflnesla := cs167)
-              (v_vibiepaa := v170) (ev_icqlvczq := ev90) (ev_qjsortre := ev121)
-              (ev_uzqslaue := ev155) (ev_zvmflyhp := ev183) (ev_fjnopckc := ev169)
-              (hc_ywmagcss := hc207) .. =>
+          | .n1_n0 _ _ cs88 _ _ _ _ cs153 cs167 v170 _ _ _ ev90 ev121 ev155 ev183 ev169 hc207 =>
             have ext_ra := ev90.heap_extends
             have ext_cov := ev121.heap_extends
             obtain ⟨ext_nb, hnb⟩ :=
@@ -599,8 +594,7 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
             · exact ⟨ext_pre.trans (ext_wc.trans ev169.heap_extends), [],
                 fun _ => ⟨hal, .inr hcov⟩, fun _ => .inr hcov, by simp [TopRecsClosed],
                 topRecsOrdered_nil, by simp⟩
-          | .n1_other (cs_qutgqozh := cs88) (ev_icqlvczq := ev90) (ev_qjsortre := ev121)
-              (hne_kcxluxmw := hne208) (he_vvdjdbjt := he215) (hc_rftbjjug := hc216) .. =>
+          | .n1_other _ _ cs88 _ _ _ _ ev90 ev121 hne208 _ he215 hc216 =>
             have ext_ra := ev90.heap_extends
             have ext_cov := ev121.heap_extends
             obtain ⟨-, hv⟩ :=
@@ -613,7 +607,7 @@ private theorem run_check_transitive_lim_ordered_aux {t : Ix.Kernel.RoleTable}
                 ⟨_, _, _, _, _, _, hrc, ha_head, ev90, hsub_ra⟩
               refine ⟨by rw [he215]; exact ext_ra.trans ext_cov, [], fun _ => ⟨hal, .inr hcov⟩,
                 fun _ => .inr hcov, by simp [TopRecsClosed], topRecsOrdered_nil, by simp⟩
-          | .other (hne_yeueqpng := hne217) (he_eemargwo := he224) .. =>
+          | .other hne217 _ he224 _ =>
             refine ⟨by subst he224; exact Heap.Extends.refl _, [],
               fun hi_in => absurd (hiff_pop.mpr hi_in) hne217,
               fun hi_in => absurd (hiff_pop.mpr hi_in) hne217, by simp [TopRecsClosed], topRecsOrdered_nil,
@@ -702,7 +696,7 @@ theorem walk_refs_transitive_lim_ordered {t : Ix.Kernel.RoleTable} {bAddr : _roo
     {x_rc x_refs x_consts r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbound : i + refs.length < 8589934592)
     (hrc : RCLimRep t bAddr lim h x_rc)
-    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs)
+    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs)
     (hidxs : RepSortedIdxFrom h idxs i x_consts)
     (ev : ObsFn Obs.W "KernelClaim::walk_refs_transitive"
       [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls) :

@@ -48,9 +48,9 @@ returned pointer represents the constant with type `ty'` and value `val'`, under
 hint. -/
 theorem get_ci_defn_rep {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {E : Ixon.Env}
     (hdec : Ingress.EnvDecoded E) {cs : List (Call F)} (hbound : Bounded cs)
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {d : Ixon.Definition} (hrec : Ix.Cert.recordAt E (Core.ixAddr a) = some c)
     (hinfo : c.info = .defn d) (hlogic : InLogic c) {ty₀ val₀ : Ix.Kernel.Expr .anon}

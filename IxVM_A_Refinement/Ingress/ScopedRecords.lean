@@ -22,7 +22,7 @@ structure CanonicalRecordAt (E : Ixon.Env) (a : _root_.Address) where
   value : Ixon.Constant
   stored : E.consts.get? a = some entry
   cached : entry.get? = some value
-  decoded : IxVM.V05.Ixon.deConstantExact entry.rawBytes = .ok value
+  decoded : Ixon.deConstantExact entry.rawBytes = .ok value
 
 theorem CanonicalRecordAt.recordAt {E : Ixon.Env} {a : _root_.Address}
     (r : CanonicalRecordAt E a) : Ix.Cert.recordAt E a = some r.value := by
@@ -41,7 +41,7 @@ def CanonicalRecordAt.reindex {E : Ixon.Env} {a b : _root_.Address}
 
 theorem CanonicalRecordAt.ofStoredCanonical {E : Ixon.Env} {order : List _root_.Address}
     {a : _root_.Address} {value : Ixon.Constant}
-    (canonical : IxVM.V05.StoredCanonical E order) (member : a ∈ order)
+    (canonical : Ix.Cert.Stream.StoredCanonical E order) (member : a ∈ order)
     (record : Ix.Cert.recordAt E a = some value) : Nonempty (CanonicalRecordAt E a) := by
   unfold Ix.Cert.recordAt at record
   cases stored : E.consts.get? a with
@@ -52,10 +52,10 @@ theorem CanonicalRecordAt.ofStoredCanonical {E : Ixon.Env} {order : List _root_.
       deConstantExact_of_storedCanonical canonical member stored record⟩⟩
 
 /-- Collision freedom fixes a verified load to its known canonical record. -/
-theorem load_verified_constant_of_record {base : Ctx} {address : Bytes.Address}
+theorem load_verified_constant_of_record {base : Ctx} {address : Address64}
     (source : CanonicalRecordAt base.E (Core.ixAddr address))
     {h h' : Heap F} {addr value : SourceValue F} {calls : List (Call F)}
-    (addressRep : Bytes.RepAddressRef Core.addrTy h address addr)
+    (addressRep : RepAddress64Ref Core.addrTy h address addr)
     (good : Core.Good base calls)
     (loaded : ObsFn Core.W "Ingress::load_verified_constant" [addr] h value h' calls) :
     Heap.Extends h h' ∧ RepConstant h' source.value value := by
@@ -69,16 +69,16 @@ theorem load_verified_constant_of_record {base : Ctx} {address : Bytes.Address}
 
 /-- An actual load of a known inductive-projection record contains the corresponding direct
 former load, including its exact input heap and child-call coverage. -/
-theorem get_ci_iPrj_subcall {base : Ctx} {address : Bytes.Address}
+theorem get_ci_iPrj_subcall {base : Ctx} {address : Address64}
     (source : CanonicalRecordAt base.E (Core.ixAddr address))
     {projection : Ixon.InductiveProj} (shape : source.value.info = .iPrj projection)
     {h h' : Heap F} {addr result : SourceValue F} {calls : List (Call F)}
-    (addressRep : Bytes.RepAddressRef Core.addrTy h address addr)
+    (addressRep : RepAddress64Ref Core.addrTy h address addr)
     (good : Core.Good base calls)
     (loaded : ObsFn Core.W "Ingress::get_ci" [addr] h result h' calls) :
-    ∃ (parent : Bytes.Address) (blockArg : SourceValue F) (middle : Heap F) (inner : List (Call F)),
+    ∃ (parent : Address64) (blockArg : SourceValue F) (middle : Heap F) (inner : List (Call F)),
       Core.ixAddr parent = projection.block ∧ projection.idx.toNat < 72057594037927936 ∧
-      Bytes.RepAddressRef Core.addrTy middle parent blockArg ∧
+      RepAddress64Ref Core.addrTy middle parent blockArg ∧
       ObsFn Core.W "Ingress::get_ci_iprj" [blockArg, .field (projection.idx.toNat : F)]
         middle result h' inner ∧
       (∀ call ∈ inner, call ∈ calls) ∧
@@ -143,9 +143,9 @@ structure RawRecordQuery (E : Ixon.Env) where
   before : Heap F
   after : Heap F
   calls : List (Call F)
-  address : Bytes.Address
+  address : Address64
   observed : ObsFn Core.W "Ingress::get_ci" [addr] before result after calls
-  addressRep : Bytes.RepAddressRef Core.addrTy before address addr
+  addressRep : RepAddress64Ref Core.addrTy before address addr
   source : CanonicalRecordAt E (Core.ixAddr address)
   parents : ∀ p, source.value.info = .iPrj p → Nonempty (CanonicalRecordAt E p.block)
 
@@ -174,9 +174,9 @@ theorem RawRecordQuery.inductiveRead {base : Ctx} (q : RawRecordQuery base.E)
     (loaded : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])) :
     ∃ (cm cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
       Ix.Cert.recordAt base.E (Core.ixAddr q.address) = some cm ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧ idx = .field i ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧ idx = .field i ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ ∧
       Ix.Cert.recordAt base.E (Core.ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind) := by
@@ -207,18 +207,18 @@ theorem rawRecordFacts_of_queries (base : Ctx) (queries : List (RawRecordQuery b
     have addrEq : addr = q.addr := (List.cons.inj argsEq).1
     subst h addr
     have addressEq : a = q.address :=
-      Bytes.repAddressRef_inj U32.Goldilocks.compatible ha q.addressRep
+      repAddress64Ref_inj ha q.addressRep
     subst a
     exact q.inductiveRead observed good loaded
 
 /-- An observed query of a known inductive projection and its canonical parent constructs
 a nonempty selected-query scope, even when both semantic names are still fresh. -/
 theorem rawRecordFacts_singleton {base : Ctx} {order : List _root_.Address}
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
     (observed : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs)
-    (addressRep : Bytes.RepAddressRef Core.addrTy h a addr)
-    (canonical : IxVM.V05.StoredCanonical base.E order)
+    (addressRep : RepAddress64Ref Core.addrTy h a addr)
+    (canonical : Ix.Cert.Stream.StoredCanonical base.E order)
     (member : Core.ixAddr a ∈ order) (parentMember : p.block ∈ order)
     (record : Ix.Cert.recordAt base.E (Core.ixAddr a) = some cm)
     (projection : cm.info = .iPrj p) (parent : Ix.Cert.recordAt base.E p.block = some cb) :
@@ -241,8 +241,8 @@ theorem rawRecordFacts_singleton {base : Ctx} {order : List _root_.Address}
 source records, and their serialized projection parents. -/
 def CanonicalQueryCoverage (E : Ixon.Env) (calls : List (Call F)) : Prop :=
   ∀ addr heap, (⟨"Ingress::get_ci", [addr], heap⟩ : Call F) ∈ calls →
-    ∃ (a : Bytes.Address) (source : CanonicalRecordAt E (Core.ixAddr a)),
-      Bytes.RepAddressRef Core.addrTy heap a addr ∧
+    ∃ (a : Address64) (source : CanonicalRecordAt E (Core.ixAddr a)),
+      RepAddress64Ref Core.addrTy heap a addr ∧
       ∀ p, source.value.info = .iPrj p → Nonempty (CanonicalRecordAt E p.block)
 
 private theorem queryList_of_cover (base : Ctx) :

@@ -115,7 +115,7 @@ theorem natPrimOp_fabricated {r : Ix.Kernel.Role} {o : Nat}
   cases r <;> first | rfl | (simp [Specs.Nat.natPrimOp] at h)
 
 /-- The address of a `Nat` operation in force resolves. -/
-theorem natOpAt_res {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Bytes.Address} {o : Nat}
+theorem natOpAt_res {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Address64} {o : Nat}
     (h : Specs.Nat.NatOpAt c a o) : c.κ (ixAddr a) ≠ unresolvedKey := by
   obtain ⟨r, hr, hb, hf⟩ := h
   exact hc.res_of_role hb hf (natPrimOp_fabricated hr)
@@ -220,7 +220,7 @@ theorem kl_length {c : ScopedCtx} {d : Nat} {Γ : Nat → KExpr} {As : List KExp
 
 /-- **A `Const` node over a fresh empty level list**, at a represented address. -/
 theorem tm_const_nil {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} {h : Heap F}
-    {a : Bytes.Address} {ap : SourceValue F} (ra : RepAddr h a ap)
+    {a : Address64} {ap : SourceValue F} (ra : RepAddr h a ap)
     (hres : κ (ixAddr a) ≠ unresolvedKey) :
     Tm κ d Γ ((h ++ [.construct Obs.Names.«Lists::Node<&KernelTypes::KLevelNode>» "Nil" []]) ++
         [.construct "KernelTypes::KExprNode" "Const"
@@ -238,7 +238,7 @@ theorem tm_const_nil {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExp
       [ap, .ptr (.enum Obs.Names.«Lists::Node<&KernelTypes::KLevelNode>») h.length])
   refine Tm.const (ls := []) (ap := ap)
     (lsp := .ptr (.enum Obs.Names.«Lists::Node<&KernelTypes::KLevelNode>») h.length) (by simp)
-    (Bytes.repAddressRef_heapMono₂ addrTy ext2 ra) ?_ (LvEqList.refl [])
+    (repAddress64Ref_heapMono₂ addrTy ext2 ra) ?_ (LvEqList.refl [])
   rw [e]
   exact .nil (by simp)
 
@@ -1263,7 +1263,7 @@ theorem try_nat_offset_dispatch_step (c : ScopedCtx) (hc : ScopedCoreBase c) {ar
     have e2 : (A₀ :: A₁ :: Ps).drop (ZMod.val (2 : F)) = Ps := by rw [val_two]; rfl
     rw [e2] at hpost
     have hstk := ih.get (.nat .mk_nat_binop_stuck) hlt evb ap a0 nb post rfl (good.sub hsub)
-      a d Γ A₀ n Ps (Bytes.repAddressRef_heapMono₂ addrTy ext ha) (natOpAt_res hc hop)
+      a d Γ A₀ n Ps (repAddress64Ref_heapMono₂ addrTy ext ha) (natOpAt_res hc hop)
       (Tm.mono ext hA₀)
       (repLimbsC_mono ext hn) (TmL.mono ext hpost)
     rw [hr'] at hr
@@ -1348,7 +1348,7 @@ theorem try_nat_binop_dispatch_step (c : ScopedCtx) (hc : ScopedCoreBase c) {arg
     have eE := (e0.trans e1).trans e2
     exact ih.get (.nat .try_nat_offset_dispatch) (by nat_lt_calls) ev492 rc ap o v72 x_nb sp rfl
       (good.sub fun x hx => by simp [hx]) (RCRep.mono eE hrc) a
-      (Bytes.repAddressRef_heapMono₂ addrTy eE ha) hop d Γ A₀ A₁ Ps n₂ (TmL.mono eE hAs)
+      (repAddress64Ref_heapMono₂ addrTy eE ha) hop d Γ A₀ A₁ Ps n₂ (TmL.mono eE hAs)
       (Tm.mono (e1.trans e2) rA₀) hn₂ hred₂ t x hr ht
   · exact absurd (tag_eq_zero (hr.symm.trans hr')) ht
 

@@ -147,14 +147,14 @@ def RecArmAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env)
     (ind : Ixon.Inductive) : Prop :=
   ∃ (rcv apv parentV tyPtr rulesPtr blkPtr tyPtrP unsP blkPtrP kTarget result pointer :
       SourceValue F)
-    (bA bR bT bP : Bytes.Address) (blobs : List (_root_.Address × ByteArray))
+    (bA bR bT bP : Address64) (blobs : List (_root_.Address × ByteArray))
     (tree : Ingress.BinderTreeData) (scanHeap loadedHeap kHeap kAfter canonHeap final : Heap F)
     (loadCalls kCalls canonCalls : List (Call F)),
     Core.RCRep t lim loadedHeap rcv ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bA apv ∧ Core.ixAddr bA = A ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
-    Bytes.RepAddressRef Core.addrTy scanHeap bT parentV ∧ Core.ixAddr bT = P ∧
-    Bytes.RepAddressRef Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
+    RepAddress64Ref Core.addrTy loadedHeap bA apv ∧ Core.ixAddr bA = A ∧
+    RepAddress64Ref Core.addrTy loadedHeap bR blkPtr ∧ Core.ixAddr bR = A ∧
+    RepAddress64Ref Core.addrTy scanHeap bT parentV ∧ Core.ixAddr bT = P ∧
+    RepAddress64Ref Core.addrTy loadedHeap bP blkPtrP ∧ Core.ixAddr bP = ip.block ∧
     (∀ x bs, (x, bs) ∈ blobs → E₀.blobs.get? x = some bs) ∧
     Ingress.RawConvExpr c.refs.toList [] c.univs.toList c.sharing.toList blobs loadedHeap 4294967295
       rc.typ tyPtr ∧
@@ -243,7 +243,7 @@ theorem rec_arm_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -342,8 +342,8 @@ theorem rec_arm_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, a', bR, a, bP, blobs, tree,
     scanHeap, loadedHeap, kHeap, kAfter, canonHeap, canonFinal, loadCalls, kCalls, canonCalls,
     hrcM.mono extL,
-    Bytes.repAddressRef_heapMono₂ Core.addrTy extA ha'_ref, rfl,
-    Bytes.repAddressRef_heapMono₂ Core.addrTy extL hblkR, hbR,
+    repAddress64Ref_heapMono₂ Core.addrTy extA ha'_ref, rfl,
+    repAddress64Ref_heapMono₂ Core.addrTy extL hblkR, hbR,
     ha, rfl,
     hblkP, hbPa, hblob, rty.mono extL (fun q hq => hq), hrulesTr.mono extL (fun q hq => hq),
     hrules_lt, hidxP, hlvls, hlvlsP, hpP, hiP, hcP56, evLoad.heap_extends, evLoad, hsLoad',

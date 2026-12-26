@@ -224,8 +224,8 @@ structure Admits (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat) (R R' : Ixon.En
   hashed : EnvSelfHashed R'
   usedClosed : UsedClosed R'
   committed : AgreesCommitted R'
-  zeroFree : R'.consts.get? IxVM.V05.Merkle.padding = none ∧
-    R'.blobs.get? IxVM.V05.Merkle.padding = none
+  zeroFree : R'.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+    R'.blobs.get? Ix.HostAdmission.Merkle.padding = none
   /-- A reference a new record uses is new at a smaller rank, or held by `R`. -/
   rankUsed : ∀ a x, New R R' a → UsedRef R' a x →
     (New R R' x ∧ ρ.rank g x < ρ.rank g a) ∨ (recordOf R x).isSome = true

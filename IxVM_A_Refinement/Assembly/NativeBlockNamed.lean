@@ -444,12 +444,12 @@ theorem nativeNoRecFacts_of_outs_named_with {calls : List (Call F)} {t : Ix.Kern
   obtain ⟨caps₀, hshape, -, -, -, -, -, -⟩ := Decl.nativePartsNoRec?_inv hp₀
   injection hshape with hhead hcs_eq
   injection hhead with hcv _
-  have hTname : p₀.cvT.name = keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) := by
+  have hTname : p₀.cvT.name = keyOf t (memberAddr B 0 (.indc ind)) := by
     rw [← hcv]
   -- each constructor of the recognised block is a constructor reading at its address
   have hctor : ∀ c ∈ p₀.ctors, ∃ j, j < ind.ctors.size ∧
       ∃ (ct : Ixon.Constructor) (tyj : Ix.Kernel.Expr .anon),
-        c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
+        c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
           ct.typ = .ok tyj := by
     intro c hc
@@ -482,7 +482,7 @@ theorem nativeNoRecFacts_of_outs_named_with {calls : List (Call F)} {t : Ix.Kern
     intro c hc e
     obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
     rw [hc1, hTname] at e
-    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)

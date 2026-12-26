@@ -1,5 +1,5 @@
 import IxVM_A_Refinement.Core.Rekey
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelSubst
 
 /-! # Projection heads inspected by constant substitution
@@ -17,14 +17,14 @@ open IxVM_A (F)
 open IxVM.Refinement.Core
 
 /-- One step of a projection witness after loading its root cell. -/
-private def ProjectingCell (H : Heap F) (b : Bytes.Address) : SourceValue F → Prop
-  | .construct _ "Proj" [s, _, x] => Bytes.RepAddressRef addrTy H b s ∨ ProjIn H x b
+private def ProjectingCell (H : Heap F) (b : Address64) : SourceValue F → Prop
+  | .construct _ "Proj" [s, _, x] => RepAddress64Ref addrTy H b s ∨ ProjIn H x b
   | .construct _ "App" [f, x] => ProjIn H f b ∨ ProjIn H x b
   | .construct _ "Lam" [t, x, _] | .construct _ "Forall" [t, x, _] => ProjIn H t b ∨ ProjIn H x b
   | .construct _ "Let" [t, x, y] => ProjIn H t b ∨ ProjIn H x b ∨ ProjIn H y b
   | _ => False
 
-private theorem projectingCell_of_load {H : Heap F} {e node : SourceValue F} {b : Bytes.Address}
+private theorem projectingCell_of_load {H : Heap F} {e node : SourceValue F} {b : Address64}
     (pr : ProjIn H e b) (ld : loadValue H e = .ok node) : ProjectingCell H b node := by
   cases pr with
   | head cell rep => rw [loadValue_enum_cell cell] at ld; cases ld; exact Or.inl rep
@@ -36,7 +36,7 @@ private theorem projectingCell_of_load {H : Heap F} {e node : SourceValue F} {b 
   | letVal cell sub => rw [loadValue_enum_cell cell] at ld; cases ld; exact Or.inr (Or.inl sub)
   | letBody cell sub => rw [loadValue_enum_cell cell] at ld; cases ld; exact Or.inr (Or.inr sub)
 
-private theorem noProjectionAtOther {H : Heap F} {e node : SourceValue F} {b : Bytes.Address}
+private theorem noProjectionAtOther {H : Heap F} {e node : SourceValue F} {b : Address64}
     (ld : loadValue H e = .ok node)
     (app : ∀ xs : List (SourceValue F), xs.length = 2 → node ≠ .construct kexprEnum "App" xs)
     (lam : ∀ xs : List (SourceValue F), xs.length = 3 → node ≠ .construct kexprEnum "Lam" xs)
@@ -58,9 +58,9 @@ private theorem noProjectionAtOther {H : Heap F} {e node : SourceValue F} {b : B
     exact letE _ rfl (Except.ok.inj (ld.symm.trans (loadValue_enum_cell cell)))
 
 /-- An address represented in a later heap was already represented when its pointer loaded. -/
-private theorem address_before_load {h H : Heap F} {p val : SourceValue F} {b : Bytes.Address}
+private theorem address_before_load {h H : Heap F} {p val : SourceValue F} {b : Address64}
     (ext : Heap.Extends h H) (ld : loadValue h p = .ok val)
-    (rep : Bytes.RepAddressRef addrTy H b p) : Bytes.RepAddressRef addrTy h b p := by
+    (rep : RepAddress64Ref addrTy H b p) : RepAddress64Ref addrTy h b p := by
   obtain ⟨i, cell, rfl, hH, hr⟩ := rep
   cases hh : h[i]? with
   | none => simp [loadValue, hh] at ld
@@ -70,15 +70,11 @@ private theorem address_before_load {h H : Heap F} {p val : SourceValue F} {b : 
     exact ⟨i, cell, rfl, hh, hr⟩
 
 private theorem address_eq_zero_separates {h h' H : Heap F} {cs : List (Call F)}
-    {s a q : SourceValue F} {b : Bytes.Address} (ext : Heap.Extends h H)
+    {s a q : SourceValue F} {b : Address64} (ext : Heap.Extends h H)
     (ev : ObsFn W "Bytes::address_eq" [s, a] h q h' cs) (zero : q = .field 0)
-    (rs : Bytes.RepAddressRef addrTy H b s) (ra : Bytes.RepAddressRef addrTy H b a) : False := by
-  have loads : ∃ x y, loadValue h s = .ok x ∧ loadValue h a = .ok y := by
-    match Obs.«Bytes::address_eq».obs ev with
-    | .n0 (ld11 := ls) (ld23 := la) .. | .other (ld11 := ls) (ld23 := la) .. =>
-      exact ⟨_, _, ls, la⟩
-  obtain ⟨_, _, ls, la⟩ := loads
-  have eq := (Lib.address_eq_spec ev (address_before_load ext ls rs) (address_before_load ext la ra)).1
+    (rs : RepAddress64Ref addrTy H b s) (ra : RepAddress64Ref addrTy H b a) : False := by
+  obtain ⟨_, _, ls, la⟩ := Lib.address_eq64_loads ev
+  have eq := (Lib.address_eq64_spec ev (address_before_load ext ls rs) (address_before_load ext la ra)).1
   rw [ite_eq_left (rfl : b = b)] at eq
   exact zero_ne_one (Value.field.inj (zero.symm.trans eq))
 
@@ -86,8 +82,8 @@ private theorem address_eq_zero_separates {h h' H : Heap F} {cs : List (Call F)}
 heads.** The input pointer and both address representations can be inspected at any extension
 of the path's output heap. -/
 theorem subst_const_path_noProj {e a v r : SourceValue F} {h h' H : Heap F} {cs : List (Call F)}
-    {b : Bytes.Address} (path : Obs.«KernelSubst::subst_const».Path e a v h r h' cs)
-    (ext : Heap.Extends h' H) (ra : Bytes.RepAddressRef addrTy H b a) : ¬ ProjIn H e b := by
+    {b : Address64} (path : Obs.«KernelSubst::subst_const».Path e a v h r h' cs)
+    (ext : Heap.Extends h' H) (ra : RepAddress64Ref addrTy H b a) : ¬ ProjIn H e b := by
   intro pr
   have atLoad {m : Heap F} {node : SourceValue F} (hm : Heap.Extends h m)
       (hmH : Heap.Extends m H) (ld : loadValue h e = .ok node) :=
@@ -145,7 +141,7 @@ theorem subst_const_path_noProj {e a v r : SourceValue F} {h h' H : Heap F} {cs 
     have endH := (Heap.Extends.snoc _ _).trans ext
     have compareH := child.heap_extends.trans endH
     have branches := atLoad eq.heap_extends compareH ld
-    change Bytes.RepAddressRef addrTy H b _ ∨ ProjIn H _ b at branches
+    change RepAddress64Ref addrTy H b _ ∨ ProjIn H _ b at branches
     rcases branches with rs | sub
     · exact address_eq_zero_separates (eq.heap_extends.trans compareH) eq zero rs ra
     · exact subst_const_path_noProj (Obs.«KernelSubst::subst_const».obs child) endH ra sub
@@ -163,10 +159,10 @@ decreasing_by
 /-- The certificate consumer observes the substitution and knows the operation's address before
 it starts. Every projection reachable through its input pointer at the output heap is unequal. -/
 theorem subst_const_proj_ne {e a v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {b x : Bytes.Address} (ev : ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs)
-    (ra : Bytes.RepAddressRef addrTy h b a) (pr : ProjIn h' e x) : x ≠ b := by
+    {b x : Address64} (ev : ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs)
+    (ra : RepAddress64Ref addrTy h b a) (pr : ProjIn h' e x) : x ≠ b := by
   rintro rfl
   exact subst_const_path_noProj (Obs.«KernelSubst::subst_const».obs ev) (Heap.Extends.refl _)
-    (Bytes.repAddressRef_heapMono₂ addrTy ev.heap_extends ra) pr
+    (repAddress64Ref_heapMono₂ addrTy ev.heap_extends ra) pr
 
 end IxVM.Refinement.Binding

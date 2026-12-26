@@ -44,9 +44,9 @@ structure FamBlockRecord (E₀ : Ixon.Env) (B : _root_.Address) (cb : Ixon.Const
   indcs : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind
   logic : InLogic cb
   members : ∀ i m, ms[i]? = some m →
-    recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m)
+    recordOf E₀ (memberAddr B i m) = some (memberProjection B i m)
   ctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-    recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
+    recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j)
 
 /-- **A family record**: a block of recursors at `rb`, in Lean's logic, whose member projection
 records the run's store holds. -/
@@ -57,7 +57,7 @@ structure FamRecRecord (E₀ : Ixon.Env) (rb : _root_.Address) (crb : Ixon.Const
   recrs : ∀ m ∈ rs.toList, ∃ r, m = .recr r
   logic : InLogic crb
   members : ∀ i m, rs[i]? = some m →
-    recordOf E₀ (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m)
+    recordOf E₀ (memberAddr rb i m) = some (memberProjection rb i m)
 
 /-- **A constant address of the family record holds a projection record of it.** -/
 theorem FamRecRecord.constAddr {E₀ : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant}
@@ -81,9 +81,9 @@ theorem FamRecRecord.constAddr {E₀ : Ixon.Env} {rb : _root_.Address} {crb : Ix
 /-- **The modeled case**: every observation of the circuit's dispatch on the block in the run
 answers non-zero (mutual or nested). -/
 def ModeledRouteAt (calls : List (Call F)) (B : _root_.Address) : Prop :=
-  ∀ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+  ∀ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
     ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs →
-    (∀ cl ∈ cs, cl ∈ calls) → Bytes.RepAddressRef Core.addrTy h b bp →
+    (∀ cl ∈ cs, cl ∈ calls) → RepAddress64Ref Core.addrTy h b bp →
     Core.ixAddr b = B → r ≠ .field 0
 
 /-- **The standalone checked-route block check of the block at `B`**, under a role context at
@@ -151,7 +151,7 @@ role context at `lim`, with its calls in the run. -/
 theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
     (hrecB : recordOf E₀ B = some cb) (hmuts : cb.info = .muts ms) (hlogic : InLogic cb)
     (hk : ms[k]? = some (.indc ind))
-    (hrecP : recordOf E₀ (IxVM.V05.memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
+    (hrecP : recordOf E₀ (memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B ms k lim)
     (hmod : ModeledRouteAt calls B) :
     ∃ cs, ModeledBlockCallAtLim calls bAddr t B lim cs := by
@@ -163,7 +163,7 @@ theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.Ru
   obtain ⟨-, bytes, E_ld, hhash, hblake, hload_ld, hL1⟩ :=
     Ingress.get_ci_loadedRecords_spec hbound_ld ha'_ref ev_ld
   rw [ha'_eq] at hblake
-  have hrecP' : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B k (.indc ind)) =
+  have hrecP' : Ix.Cert.recordAt E₀ (memberAddr B k (.indc ind)) =
       some (memberProjection B k (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrecP
   have hrecB' : Ix.Cert.recordAt E₀ B = some cb :=
@@ -220,7 +220,7 @@ theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.Ru
         (e_1376.trans (e_1354.trans (ev_emb.heap_extends.trans
           (e_1427.trans (ev_es.heap_extends.trans (ev_saf.heap_extends.trans
             ev_mk.heap_extends)))))))
-    have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_1470 hbp_m
+    have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to_1470 hbp_m
     exact absurd rfl (hmod _ _ _ _ _ b ev_mod
       (fun cl hcl => hsub_chk cl (by rw [hc]; simp [hcl])) hbp hb_eq)
   | .Induct_other_other (hv1240 := hv_ind) (hne1975 := hne_u) .. =>
@@ -265,7 +265,7 @@ theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.Ru
       check_modeled_block_info_of_block ev_mb
     refine ⟨cs_info, m1806, _, rc, blkPtr, ta, np, bnl, uo,
       Claim.RCLimRep.mono e_to_1806 hrc_m,
-      ⟨b, Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_1806 hbp_m, hb_eq⟩,
+      ⟨b, repAddress64Ref_heapMono₂ Core.addrTy e_to_1806 hbp_m, hb_eq⟩,
       ev_info, hsub_mb _ hcl_info, fun cl hcl => hsub_mb cl (hsub_info cl hcl)⟩
 
 end Arm

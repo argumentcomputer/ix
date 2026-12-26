@@ -117,7 +117,7 @@ private theorem block_eq {calls : List (Call F)} {E : Ixon.Env} (hS : LoadedRead
     {cs_ld : List (Call F)} {E_ld : Ixon.Env} (hload : IxVM.Consistency.LoadedBy cs_ld E_ld)
     (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) {B : _root_.Address} {lcB : Ixon.LazyConstant}
     {cb' cb : Ixon.Constant} (hgetB : E_ld.consts.get? B = some lcB)
-    (hexB : IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb')
+    (hexB : Ixon.deConstantExact lcB.rawBytes = .ok cb')
     (hB : IxVM.Consistency.recordOf E B = some cb) : cb' = cb := by
   obtain ⟨hhB, haB⟩ := hload.1 B lcB hgetB
   have hrecB : Ix.Cert.recordAt E B = some cb := by

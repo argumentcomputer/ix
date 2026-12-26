@@ -61,12 +61,11 @@ open Ix.Kernel.Reader (Ctx ECx MemberReader ReadM Store State Read convUniv conv
   readRecord readRecordBare)
 open IxVM.Consistency (InLogic ReadsIn Reads ReadsRecord DefnReads AxiomReads QuotReads IndReads
   CtorReads RecReads RuleReads MemberAt IndKeyAt SameReading keyOf keyOf_cases keyOf_inj
-  readCtx exprReader soloSelf blockSelf constructorProjection
-  familyKey majorKey binderDom lastBinderDom headKey inertKey quotSlot
-  readCtx_keyAt recordOf storeOver blobOver LoadedBy
+  readCtx exprReader soloSelf blockSelf constructorProjection memberAddr
+  ctorAddr familyKey majorKey binderDom lastBinderDom headKey inertKey quotSlot
+  readCtx_keyAt roles_nodup_of_admitBinding recordOf storeOver blobOver LoadedBy
   CircuitComposed ComposedWith ConsistentReadOver TableShape AllBound InScopeTyping ClaimSeeds
   committedFootprint SelfHashed GenuineCollision hashed_mono circuitSound_mono)
-open IxVM.V05 (memberAddr ctorAddr)
 open IxVM.Refinement (View Digest packDigest Hashed CircuitSound)
 open Ix.Compile.BinderData (rewriteRecord renameTable stripSection)
 open Aiur.Generic.SourceSemantics (Call)
@@ -1466,27 +1465,28 @@ private theorem noCollision_sectioned_agrees {V : View} {extra : List ByteArray}
     (hNoCol : ¬ GenuineCollision V extra (callsA ++ callsB))
     (hLoadA : LoadedBy callsA E₀) (hLoadB : LoadedBy callsB R)
     (hHashedTb : Hashed callsB tb)
-    (hAdmitTb : IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t')
+    (hAdmitTb : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t')
     (hViewBind : V.env.roleBinding = some ⟨binding.address, binding.bytes⟩)
     (hBindAddr : binding.address = a)
-    (hAdmitBind : IxVM.V05.admitBinding binding = .ok t) :
+    (hAdmitBind : Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t) :
     tb = binding.bytes ∧ t' = t ∧
       (∀ x c₁ c₂, storeOver E₀ R x = some c₁ → recordOf V.env x = some c₂ → c₁ = c₂) ∧
       (∀ x b₁ b₂, blobOver E₀ R x = some b₁ → V.env.blobs.get? x = some b₂ → b₁ = b₂) := by
   have hcA : ∀ c ∈ callsA, c ∈ callsA ++ callsB := fun c h => List.mem_append.mpr (Or.inl h)
   have hcB : ∀ c ∈ callsB, c ∈ callsA ++ callsB := fun c h => List.mem_append.mpr (Or.inr h)
   have hBytesEq : ∀ {held bytes : ByteArray},
-      IxVM.V05.View.Preimage V (IxVM.V05.blake3 held) held →
+      V.Preimage (Address.blake3Pure held) held →
       Hashed (callsA ++ callsB) bytes →
-      IxVM.V05.blake3 bytes = IxVM.V05.blake3 held →
+      Address.blake3Pure bytes = Address.blake3Pure held →
       bytes = held := fun {held bytes} hpre hh heq =>
     Classical.byContradiction fun hne =>
       hNoCol (Or.inl ⟨held, bytes, Or.inl hpre, hh, hne, heq⟩)
-  have hHashBind : IxVM.V05.blake3 binding.bytes = a :=
+  have hHashBind : Address.blake3Pure binding.bytes = a :=
     (hV.2.2 ⟨binding.address, binding.bytes⟩ hViewBind).trans hBindAddr
-  have hHashTb : IxVM.V05.blake3 tb = a :=
-    ((IxVM.V05.admitBinding_ok_iff _ _).mp hAdmitTb).authentic
-  have hPreBind : IxVM.V05.View.Preimage V (IxVM.V05.blake3 binding.bytes) binding.bytes :=
+  have hHashTb : Address.blake3Pure tb = a := by
+    have ha := ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ _).mp hAdmitTb).authentic
+    simpa [Address.admissionHash_eq] using ha
+  have hPreBind : V.Preimage (Address.blake3Pure binding.bytes) binding.bytes :=
     Or.inr (Or.inr (Or.inl ⟨⟨binding.address, binding.bytes⟩, hViewBind,
       (hV.2.2 ⟨binding.address, binding.bytes⟩ hViewBind).symm, rfl⟩))
   have hTbEq : tb = binding.bytes :=
@@ -1512,7 +1512,7 @@ private theorem noCollision_sectioned_agrees {V : View} {extra : List ByteArray}
         simp only [hVe, Option.bind_some] at h2
         have hHash1 := hLoad.1 x lc₁ hE
         have hHash2 := hV.1 x lc₂ hVe
-        have hPre : IxVM.V05.View.Preimage V (IxVM.V05.blake3 lc₂.rawBytes) lc₂.rawBytes :=
+        have hPre : V.Preimage (Address.blake3Pure lc₂.rawBytes) lc₂.rawBytes :=
           Or.inl ⟨lc₂, hHash2.symm ▸ hVe, rfl⟩
         have hRawEq : lc₁.rawBytes = lc₂.rawBytes :=
           hBytesEq hPre hHash1.1 (hHash1.2.trans hHash2.symm)
@@ -1523,7 +1523,7 @@ private theorem noCollision_sectioned_agrees {V : View} {extra : List ByteArray}
     intro E hLoad x b₁ b₂ h1 h2
     have hHash1 := hLoad.2 x b₁ h1
     have hHash2 := hV.2.1 x b₂ h2
-    have hPre : IxVM.V05.View.Preimage V (IxVM.V05.blake3 b₂) b₂ :=
+    have hPre : V.Preimage (Address.blake3Pure b₂) b₂ :=
       Or.inr (Or.inl (hHash2.symm ▸ h2))
     exact hBytesEq hPre hHash1.1 (hHash1.2.trans hHash2.symm)
   have hLoadA' : LoadedBy (callsA ++ callsB) E₀ :=
@@ -1585,15 +1585,15 @@ theorem compileCorrect_sectioned_circuitComposed_bridge
     (hroleEv : Ix.Cert.RoleClosure.RoleEvidenceChecks)
     (hsec : SectionedStore rename (recordOf ixe) (recordOf ixeSec)
       (fun x => ixe.blobs.get? x) (fun x => ixeSec.blobs.get? x))
-    (hAdmitSec : IxVM.V05.admitBinding bindingSec =
+    (hAdmitSec : Ix.Kernel.Admission.admitBinding Address.admissionHash bindingSec =
       .ok (renameTable rename t)) :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
         ∀ (bytesB : ByteArray) (spec : Address),
-          IxVM.V05.Claim.de bytesB = .ok (.binding spec bindingSec.address) →
-          packDigest (IxVM.V05.blake3 bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Ix.Claim), IxVM.V05.Claim.de bytesA = .ok cA →
-            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
+          Ix.Claim.de bytesB = .ok (.binding spec bindingSec.address) →
+          packDigest (Address.blake3Pure bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Ix.Claim), Ix.Claim.de bytesA = .ok cA →
+            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = bindingSec.address →
               ∀ (trees : List Ix.AssumptionTree) (seeds : List Address),
                 let V : View :=

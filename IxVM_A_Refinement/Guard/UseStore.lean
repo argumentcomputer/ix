@@ -28,7 +28,7 @@ open Ix.Kernel (Expr Level ProjTable ProjGuardCert ProjGuardUse)
 /-- **A run store for a run without a collision among what it hashed.** -/
 theorem exists_runStore {calls : List (Call F)}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂) :
+      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂) :
     ∃ E : Ixon.Env, LoadedReads.RunStore calls E ∧ LoadedReads.HashedRecordsStored calls E := by
   let E : Ixon.Env := { consts := Claim.buildAllConsts calls, blobs := Claim.buildBlobs calls }
   refine ⟨E, ⟨⟨fun a lc hget => ?_, fun a bytes hget => ?_⟩, fun a lc hget => ?_,

@@ -477,7 +477,7 @@ private theorem expr_inst_levels_exact_aux (κ : _root_.Address → KKey) :
           obtain ⟨-, rls', ext⟩ :=
             IxVM.Refinement.Levels.levelListInst_obs e1 (sub fun c hc' => by simp [hc']) rls hus
           exact .const (by simp)
-            (Bytes.repAddressRef_heapMono₂ addrTy (ext.trans (Heap.Extends.snoc _ _)) ra)
+            (repAddress64Ref_heapMono₂ addrTy (ext.trans (Heap.Extends.snoc _ _)) ra)
             (rls'.mono (Heap.Extends.snoc _ _))
         | .App (ld12 := ld) (he176 := hr) (hm175 := hm) (ev193 := e1) (ev221 := e2)
             (hc238 := hc) .. =>
@@ -565,7 +565,7 @@ private theorem expr_inst_levels_exact_aux (κ : _root_.Address → KKey) :
             (sub fun c hc' => by simp [hc'])).1 rfl _ _ Γ k Es us rfl hes hus
           rw [exprInstLevels_of_ne_nil hne] at se
           exact .proj (by simp)
-            (Bytes.repAddressRef_heapMono₂ addrTy (e1.heap_extends.trans (Heap.Extends.snoc _ _)) ra)
+            (repAddress64Ref_heapMono₂ addrTy (e1.heap_extends.trans (Heap.Extends.snoc _ _)) ra)
             (se.mono (Heap.Extends.snoc _ _)))
 
 /-- **`KernelLevels::expr_inst_levels(e, us)`** on an exact term at opening depth `0` produces

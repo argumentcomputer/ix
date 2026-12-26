@@ -27,7 +27,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 namespace IxVM.Refinement.Ingress
 
 open IxVM_A (F)
-open IxVM.Refinement.Obs
+open IxVM.Refinement.Blake3Obs
 open Blake3.Pure (CV)
 open Aiur.Library.Blake3 (compressLayer hashModel hashBlocks)
 

@@ -54,15 +54,15 @@ set_option linter.unnecessarySimpa false
 /-- `Ingress::load_verified_constant` on a represented address returning a constant whose info
 has the constructor `tag`: the run hashed the bytes at the address, which decode exactly to a
 record, and a record whose info is a recursor has the tag `Recr`. -/
-private theorem lvc_tag {a : Bytes.Address} {x_addr : SourceValue F} {tag : String}
+private theorem lvc_tag {a : Address64} {x_addr : SourceValue F} {tag : String}
     {args : List (SourceValue F)} {x_sh x_rf x_un x_bd : SourceValue F} {h m : Heap F}
-    {cs calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+    {cs calls : List (Call F)} (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::load_verified_constant" [x_addr] h
       (.construct "Ixon::Constant" "Mk"
         [.construct "Ixon::ConstantInfo" tag args, x_sh, x_rf, x_un, x_bd]) m cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = Core.ixAddr a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ rc : Ixon.Recursor, c.info = .recr rc → tag = "Recr" := by
   obtain ⟨-, bytes, c, -, hh, haddr, hexact, -, -, -, -, -, -, cRep⟩ :=
     Ingress.load_verified_constant_decode_bounded ha ev
@@ -80,7 +80,7 @@ that decode exactly to a record the returned value represents. -/
 private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn Obs.W "Ingress::load_verified_constant" [a] h r h' cs) :
     ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      IxVM.V05.Ixon.deConstantExact raw = .ok c ∧ Ingress.RepConstant h' c r := by
+      Ixon.deConstantExact raw = .ok c ∧ Ingress.RepConstant h' c r := by
   obtain ⟨v1, m14, cs24, x_idx, x_len, v55, m56, cs66, v92, m93, cs103, m123, cs133, x_constant,
     x_rest, ld11, -⟩ := Obs.«Ingress::load_verified_constant».obs ev
   obtain ⟨bytes, inp, rest, m, cs', length, -, hst, hashed, -, hget, hrest, -⟩ :=
@@ -96,15 +96,15 @@ private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List 
   subst cVal restPtr
   have hdrop_nil : bytes.drop n = [] := Ingress.repList_nil_of_load hdropRep hrest
   have hlen_le : bytes.length ≤ n := List.drop_eq_nil_iff.mp hdrop_nil
-  have hspan := IxVM.V05.Ixon.getConstant_bound
+  have hspan := Ixon.Verify.ConstantBounds.getConstant_bound
     { idx := 0, bytes := ⟨bytes.toArray⟩ } { idx := n, bytes := ⟨bytes.toArray⟩ } c
     (Nat.zero_le _) hok
   have hn_le : n ≤ bytes.length := by simpa [ByteArray.size] using hspan.within
   have hn_eq : n = (⟨bytes.toArray⟩ : ByteArray).size := by
     simp only [ByteArray.size, List.size_toArray]
     omega
-  have hexact : IxVM.V05.Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
-    unfold IxVM.V05.Ixon.deConstantExact Ixon.runGetExact EStateM.run
+  have hexact : Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
+    unfold Ixon.deConstantExact Ixon.runGetExact EStateM.run
     rw [hok]
     simp [hn_eq]
   exact ⟨⟨bytes.toArray⟩, c, by simpa only [ByteArray.size, List.size_toArray] using length,
@@ -115,11 +115,11 @@ private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List 
 /-- **`Ingress::get_ci` at a recursor record returns a `Rec` value**: the run hashed the bytes
 at the address, which decode exactly to a record, and when the record is a recursor the
 returned pointer holds the `Rec` value `Convert::convert_recursor` built. -/
-theorem get_ci_recr_value {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+theorem get_ci_recr_value {a : Address64} {x_addr r : SourceValue F} {h h' : Heap F}
+    {calls : List (Call F)} (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = Core.ixAddr a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ rc : Ixon.Recursor, c.info = .recr rc →
         ∃ (levels type parameters indices motives minors rules k unsafeFlag block position :
           SourceValue F),
@@ -228,10 +228,10 @@ theorem get_ci_induct_head {x_addr r : SourceValue F} {h h' : Heap F} {calls : L
     {nl ty np ni nc u x_blk idx : SourceValue F}
     (hld : loadValue h' r = .ok (.construct "KernelTypes::KConstantInfo" "Induct"
       [nl, ty, np, ni, nc, u, x_blk, idx])) :
-    ∃ (b : Bytes.Address) (raw : ByteArray) (c : Ixon.Constant) (ip : Ixon.InductiveProj)
+    ∃ (b : Address64) (raw : ByteArray) (c : Ixon.Constant) (ip : Ixon.InductiveProj)
       (cb : Ixon.Constant) (ms : Array Ixon.MutConst) (ind : Ixon.Inductive),
-      Bytes.RepAddressRef Core.addrTy h' b x_blk ∧
-      raw.size < 4294967296 ∧ Hashed calls raw ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
+      RepAddress64Ref Core.addrTy h' b x_blk ∧
+      raw.size < 4294967296 ∧ Hashed calls raw ∧ Ixon.deConstantExact raw = .ok c ∧
       c.info = .iPrj ip ∧ ip.block = Core.ixAddr b ∧
       BlockLoad calls (Core.ixAddr b) cb ms ∧ ms.toList[ip.idx.toNat]? = some (.indc ind) := by
   match Obs.«Ingress::get_ci».obs ev with
@@ -296,7 +296,7 @@ theorem get_ci_induct_head {x_addr r : SourceValue F} {h h' : Heap F} {calls : L
     have hsubi : ∀ x ∈ csi, x ∈ calls := by rw [hc]; intro x hx; simp [hx]
     have hsub12 : ∀ x ∈ cs12, x ∈ calls := by rw [hc]; intro x hx; simp [hx]
     exact ⟨b, raw, c₀, ⟨idx', blk⟩, cb, ms, ind,
-      Bytes.repAddressRef_heapMono₂ Core.addrTy ev720.heap_extends hb_rep, hsz,
+      repAddress64Ref_heapMono₂ Core.addrTy ev720.heap_extends hb_rep, hsz,
       Core.hashed_mono hsub12 hh, hx, hci, hb_eq'.symm, hbl.mono hsubi, hmem⟩
 
 /-! ## The dispatch on a block of one inductive -/
@@ -322,10 +322,10 @@ block's address (the run store makes them unique), answers `1` at two or more in
 and `0` at none; the count is read below `2^39` (a loaded record has fewer than `2^32`
 bytes). -/
 theorem block_is_modeled_zero_count {fb : SourceValue F} {h h' : Heap F}
-    {cs calls : List (Call F)} {E₀ : Ixon.Env} {b : Bytes.Address} {cb : Ixon.Constant}
+    {cs calls : List (Call F)} {E₀ : Ixon.Env} {b : Address64} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {i : Nat} {ind : Ixon.Inductive}
     (hS : LoadedReads.RunStore calls E₀) (hsub : ∀ cl ∈ cs, cl ∈ calls)
-    (hb : Bytes.RepAddressRef Core.addrTy h b fb)
+    (hb : RepAddress64Ref Core.addrTy h b fb)
     (ev : ObsFn Obs.W "KernelModeled::block_is_modeled" [fb] h (.field 0) h' cs)
     (hbl : BlockLoad calls (Core.ixAddr b) cb ms) (hi : ms.toList[i]? = some (.indc ind)) :
     (ms.toList.filter Specs.Callees.isIndc).length = 1 := by
@@ -359,7 +359,7 @@ theorem block_is_modeled_zero_count {fb : SourceValue F} {h h' : Heap F}
     subst hl1
     exact membersRep_of_repMutConstList_rec hms
   -- the count is small and positive
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound bytes₀ cb hx₀
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound bytes₀ cb hx₀
   have hsize := muts_size_le hinfo₀
   have hfle := List.length_filter_le Specs.Callees.isIndc ms.toList
   have hlen : ms.toList.length = ms.size := Array.length_toList
@@ -398,9 +398,9 @@ theorem block_is_modeled_zero_count {fb : SourceValue F} {h h' : Heap F}
 /-- **One observation of the dispatch on `B` answered native**: one instance of what
 `Typing.NativeRouteAt calls B` quantifies over. -/
 def NativeObsAt (calls : List (Call F)) (B : _root_.Address) : Prop :=
-  ∃ (bp : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+  ∃ (bp : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
     ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h (.field 0) h' cs ∧
-    (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧ Core.ixAddr b = B
+    (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧ Core.ixAddr b = B
 
 /-- At a step's context (the run good for it), the observation is the tree's `NativeAt`. -/
 theorem NativeObsAt.nativeAt {calls : List (Call F)} {B : _root_.Address} {c : Core.Ctx}
@@ -412,11 +412,11 @@ theorem NativeObsAt.nativeAt {calls : List (Call F)} {B : _root_.Address} {c : C
 `KernelModeled::rec_family_block` on a pointer to `A` returned a pointer to `B`, and
 `KernelModeled::block_is_modeled` on that pointer answered `0`, each within the run. -/
 def RecFamilyNativeObs (calls : List (Call F)) (A B : _root_.Address) : Prop :=
-  ∃ (h₁ h₂ : Heap F) (ap fb : SourceValue F) (cs₁ : List (Call F)) (b : Bytes.Address),
+  ∃ (h₁ h₂ : Heap F) (ap fb : SourceValue F) (cs₁ : List (Call F)) (b : Address64),
     BaseSeams.addr h₁ ap A ∧
     ObsFn Obs.W "KernelModeled::rec_family_block" [ap] h₁ fb h₂ cs₁ ∧
     (∀ cl ∈ cs₁, cl ∈ calls) ∧
-    Bytes.RepAddressRef Core.addrTy h₂ b fb ∧ Core.ixAddr b = B ∧
+    RepAddress64Ref Core.addrTy h₂ b fb ∧ Core.ixAddr b = B ∧
     ∃ (h₃ : Heap F) (cs₂ : List (Call F)),
       ObsFn Obs.W "KernelModeled::block_is_modeled" [fb] h₂ (.field 0) h₃ cs₂ ∧
       (∀ cl ∈ cs₂, cl ∈ calls)
@@ -581,7 +581,7 @@ theorem TopWalkCore.recFamilyNative {lim : Option Nat}
       exact ⟨Core.ixAddr b, cb, ms,
         ⟨_, _, ap, _, famCalls, b, BaseSeams.addr_mono hext ha_m, familyRun, hsubF, hbrep, rfl,
           _, modCalls, modeledRun, hsubM⟩,
-        hrecB, hcbi, hcount, IxVM.V05.blake3 raw, c₀, ip,
+        hrecB, hcbi, hcount, Address.blake3Pure raw, c₀, ip,
         recordOf_of_hashed hW.hashedStored (Core.hashed_mono hsubH hh) hsz hx, hci, hblk,
         ind, hmem⟩
 

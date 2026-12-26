@@ -1,5 +1,5 @@
 import IxVM_A_Refinement.Subst.Steps
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelCheck
 import IxCK.Kernel.Semantics.Inductives.DeclNativeJ
 
@@ -39,11 +39,11 @@ private theorem famHead_instantiate_fvar (T : KKey) (d : Nat) (A : KExpr) :
   | _ => intro k; rfl
 
 private theorem alias_parameter_head_go (κ : _root_.Address → KKey) (T : KKey)
-    (target : Bytes.Address) (hinj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = target) :
+    (target : Address64) (hinj : ∀ a : Address64, κ (ixAddr a) = T → a = target) :
     ∀ (fuel : Nat) {d : Nat} {Γ : Nat → KExpr} {E : KExpr}
       {p pt r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ fuel → IxVM.Consistency.Bounded cs → Tm κ d Γ h 0 E p →
-      Bytes.RepAddressRef addrTy h target pt →
+      RepAddress64Ref addrTy h target pt →
       ObsFn W "KernelCheck::assert_alias_parameter_head" [p, pt] h r h' cs →
       famHead T E = false := by
   intro fuel
@@ -77,12 +77,12 @@ private theorem alias_parameter_head_go (κ : _root_.Address → KKey) (T : KKey
         (bounded_sub hisub hbound) d Γ B V (by simpa only [ZMod.val_zero, Nat.zero_add] using hB) hV
       simp only [ZMod.val_zero] at hi
       have hr := ih children.length hlt (Nat.le_refl _) (bounded_sub hsub hbound)
-        hi (Bytes.repAddressRef_heapMono₂ addrTy inst.heap_extends ht) child
+        hi (repAddress64Ref_heapMono₂ addrTy inst.heap_extends ht) child
       rw [instShift_eq_instantiate1 hV.looseBVarsBounded 0 B]
       exact hr
     | .Const (ld12 := ld) (ev217 := eqRun) (heq240 := eqZero) .. =>
       obtain ⟨a, us, rfl, ha, -⟩ := hE.const_of_load ld
-      obtain ⟨heq, -⟩ := Lib.address_eq_spec eqRun ha ht
+      obtain ⟨heq, -⟩ := Lib.address_eq64_spec eqRun ha ht
       rw [eqZero] at heq
       have hne : a ≠ target := by
         intro he
@@ -104,11 +104,11 @@ private theorem alias_parameter_head_go (κ : _root_.Address → KKey) (T : KKey
 
 /-- An accepted actual head check excludes the family head from the read expression. -/
 theorem alias_parameter_head_spec {κ : _root_.Address → KKey} {T : KKey}
-    {target : Bytes.Address} {d : Nat} {Γ : Nat → KExpr} {E : KExpr}
+    {target : Address64} {d : Nat} {Γ : Nat → KExpr} {E : KExpr}
     {p pt r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hinj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = target)
+    (hinj : ∀ a : Address64, κ (ixAddr a) = T → a = target)
     (hbound : IxVM.Consistency.Bounded cs) (hE : Tm κ d Γ h 0 E p)
-    (ht : Bytes.RepAddressRef addrTy h target pt)
+    (ht : RepAddress64Ref addrTy h target pt)
     (ev : ObsFn W "KernelCheck::assert_alias_parameter_head" [p, pt] h r h' cs) :
     famHead T E = false :=
   alias_parameter_head_go κ T target hinj cs.length (Nat.le_refl _) hbound hE ht ev
@@ -154,11 +154,11 @@ private theorem alias_count_pred (n : Nat) {v : SourceValue F}
 
 /-- The actual parameter-loop check supplies every parameter's head condition. -/
 theorem alias_parameter_heads_spec {κ : _root_.Address → KKey} {T : KKey}
-    {target : Bytes.Address} (hinj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = target) :
+    {target : Address64} (hinj : ∀ a : Address64, κ (ixAddr a) = T → a = target) :
     ∀ (n : Nat) {d : Nat} {Γ : Nat → KExpr} {E : KExpr}
       {p pt r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       n < 18446744069414584321 → IxVM.Consistency.Bounded cs → Tm κ d Γ h 0 E p →
-      Bytes.RepAddressRef addrTy h target pt →
+      RepAddress64Ref addrTy h target pt →
       ObsFn W "KernelCheck::assert_alias_parameter_heads" [p, .field (n : F), pt] h r h' cs →
       ParamHeadsFree T n E
   | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
@@ -175,7 +175,7 @@ theorem alias_parameter_heads_spec {κ : _root_.Address → KKey} {T : KKey}
         hcheck.heap_extends
       rw [alias_count_pred n op] at hrest
       have htail := alias_parameter_heads_spec hinj n (by omega) (bounded_sub hr hbound) hb
-        (Bytes.repAddressRef_heapMono₂ addrTy hcheck.heap_extends ht) hrest
+        (repAddress64Ref_heapMono₂ addrTy hcheck.heap_extends ht) hrest
       exact ⟨hd, paramHeadsFree_of_instantiate_fvar T d D n B 0 htail⟩
 
 /-- The generated parameter predicate supplies the indexed domain facts consumed by the

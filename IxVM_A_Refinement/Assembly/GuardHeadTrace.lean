@@ -55,9 +55,9 @@ definition whose level-parameter count is the length of the level list, and the 
 represents its value instantiated at its own level parameters by any list `us` pointwise
 semantically equal to the represented list. -/
 theorem definition_value_unfold {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {us ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {us ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (hus : LvEqList us ps)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
@@ -109,9 +109,9 @@ level parameters as the level list has levels, and the result represents its dec
 instantiated at its own level parameters by any list `us` pointwise semantically equal to the
 represented list. -/
 theorem declared_type_inst {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {us ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {us ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (hus : LvEqList us ps)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :

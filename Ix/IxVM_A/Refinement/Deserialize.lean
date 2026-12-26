@@ -1,5 +1,6 @@
 import IxVM_A.Mirrors.Deserialize
 import Ix.IxVM_A.Refinement.TagNWide
+import Ix.IxVM_A.Refinement.Address64
 
 /-! # The Deserialize slice: `UInt64` and `IxonDeserialize` primitives
 
@@ -1153,90 +1154,250 @@ theorem readStreamBytes_short :
       have hread := readStreamBytes_short n tailRep hlt
       simp [readStreamBytes_succ, loadValue_cell cell, node_ctor, hread]
 
-/-- Canonical `Aiur.Ty` of a 32-byte `Bytes::Address` cell (`[UInt8::U8; 32]`). -/
-abbrev addressTy : Aiur.Ty := .tuple (List.replicate 32 .field)
+/-- Canonical `Aiur.Ty` of a 64-byte `Bytes::Address` cell (`[UInt8::U8; 64]`). -/
+abbrev addressTy : Aiur.Ty := IxVM.Refinement.addrTy64
 
-/-- Extract the 32-byte `Aiur.Library.Bytes.Address` (`Vector UInt8 32`) prefix
-from a byte list of length `≥ 32`. -/
-def takeAddress (bytes : List UInt8) (hlen : 32 ≤ bytes.length) : Aiur.Library.Bytes.Address :=
-  ⟨(bytes.take 32).toArray, by simp [Nat.min_eq_left hlen]⟩
+/-- Extract the 64-byte `IxVM.Refinement.Address64` (`Vector UInt8 64`) prefix
+from a byte list of length `≥ 64`. -/
+def takeAddress (bytes : List UInt8) (hlen : 64 ≤ bytes.length) : IxVM.Refinement.Address64 :=
+  ⟨(bytes.take 64).toArray, by simp [Nat.min_eq_left hlen]⟩
 
-/-- **`IxonDeserialize::get_address` on a byte stream of length `≥ 32`** reads
-the first 32 bytes into a newly heap-allocated `Address` cell (`RepAddressRef`)
-and advances the stream by 32 bytes. -/
-theorem getAddress_run {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
+/-- **`IxonDeserialize::get_bytes16` on a byte stream of length `≥ 16`** returns
+the first 16 bytes as a 16-tuple of field values and advances the stream by 16
+bytes without allocating. -/
+theorem getBytes16_run {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
-    (hlen : 32 ≤ bytes.length) :
-    ∃ addrPtr restPtr h',
-      Heap.Extends h h' ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress bytes hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop 32) restPtr ∧
-      ∀ k, Mirrors.«IxonDeserialize::get_address» (k + 1) h stream =
-        some (.tuple [addrPtr, restPtr], h') := by
-  obtain ⟨restPtr, dropRep, hread⟩ := readStreamBytes_run 32 rep hlen
-  let v : SourceValue F := .tuple ((bytes.take 32).map (fun b => (.field (b.toNat : F) : SourceValue F)))
-  have ext : Heap.Extends h (h ++ [v]) := Heap.Extends.snoc h v
-  have hlen32 : (bytes.take 32).length = 32 := by simp [Nat.min_eq_left hlen]
-  have htype : v.type = addressTy := by
-    dsimp only [v]
-    rw [Value.type]
-    have hfield : (fun x : UInt8 => Value.type (Value.field (x.toNat : F) : SourceValue F)) = fun _ => .field := by
-      funext x; rw [Value.type]
-    rw [List.map_map, Function.comp_def, hfield, List.map_const', hlen32]
-  have hrepAddr : Aiur.Library.Bytes.RepAddressRef addressTy (h ++ [v]) (takeAddress bytes hlen) (.ptr v.type h.length) := by
-    refine ⟨h.length, v, congrArg (Value.ptr · h.length) htype, by simp, ?_⟩
-    simp [Aiur.Library.Bytes.RepAddress, takeAddress, v]
-  exact ⟨.ptr v.type h.length, restPtr, h ++ [v], ext, hrepAddr,
-    Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext dropRep,
-    fun k => by rw [Mirrors.«IxonDeserialize::get_address», hread]; rfl⟩
+    (hlen : 16 ≤ bytes.length) :
+    ∃ restPtr,
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop 16) restPtr ∧
+      ∀ k, Mirrors.«IxonDeserialize::get_bytes16» (k + 1) h stream =
+        some (.tuple [.tuple ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F))),
+          restPtr], h) := by
+  obtain ⟨restPtr, dropRep, hread⟩ := readStreamBytes_run 16 rep hlen
+  exact ⟨restPtr, dropRep, fun k => by rw [Mirrors.«IxonDeserialize::get_bytes16», hread]; rfl⟩
 
-/-- **`IxonDeserialize::get_address` on a byte stream of length `< 32`** fails (`none`). -/
-theorem getAddress_short {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
+/-- **`IxonDeserialize::get_bytes16` on a byte stream of length `< 16`** fails (`none`). -/
+theorem getBytes16_short {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
-    (hlt : bytes.length < 32) (k : Nat) :
-    Mirrors.«IxonDeserialize::get_address» k h stream = none := by
+    (hlt : bytes.length < 16) (k : Nat) :
+    Mirrors.«IxonDeserialize::get_bytes16» k h stream = none := by
   cases k with
   | zero => rfl
   | succ k =>
-    rw [Mirrors.«IxonDeserialize::get_address», readStreamBytes_short 32 rep hlt]
+    rw [Mirrors.«IxonDeserialize::get_bytes16», readStreamBytes_short 16 rep hlt]
     rfl
 
+/-- **Every terminating derivation of `IxonDeserialize::get_bytes16`** requires
+`16 ≤ bytes.length`, leaves the heap unchanged, and returns the 16-byte tuple
+and stream pointer to `bytes.drop 16`. -/
+theorem getBytes16_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
+    (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
+    (ev : EvalFn W "IxonDeserialize::get_bytes16" [stream] h r h') :
+    h' = h ∧
+    ∃ (_hlen : 16 ≤ bytes.length) (restPtr : SourceValue F),
+      r = .tuple [.tuple ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F))),
+        restPtr] ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop 16) restPtr := by
+  obtain ⟨k0, hk0⟩ := Mirrors.«IxonDeserialize::get_bytes16».of_eval ev
+  have run := hk0 (k0 + 1) (by omega)
+  by_cases hlen : 16 ≤ bytes.length
+  · obtain ⟨restPtr, dropRep, hrun⟩ := getBytes16_run rep hlen
+    rw [hrun k0] at run
+    simp only [Option.some.injEq, Prod.mk.injEq] at run
+    rcases run with ⟨rfl, rfl⟩
+    exact ⟨rfl, hlen, restPtr, rfl, dropRep⟩
+  · rw [getBytes16_short rep (by omega) (k0 + 1)] at run
+    cases run
+
+private theorem evalIdx16_step {locals : Environment F Nat} {var : String}
+    {xs : List UInt8} (h16 : 16 ≤ xs.length) (j : Nat) (hj : j < 16)
+    (hl : locals.find? (·.1 == var) =
+      some (var, .tuple ((xs.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)))))
+    {r : SourceValue F} {h h' : Heap F}
+    (d : EvalExpr W [] locals (.index (.var var) j) h r h') :
+    r = .field ((xs[j]'(by omega)).toNat : F) ∧ h' = h := by
+  obtain ⟨inp, dv, hpr⟩ := d.index_inv
+  obtain ⟨l, hh⟩ := dv.var_inv
+  have hin : inp = .tuple ((xs.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F))) :=
+    ((Prod.mk.inj (Option.some.inj (hl.symm.trans l))).2).symm
+  subst hin
+  have hlen : j < ((xs.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F))).length := by
+    simp [Nat.min_eq_left h16, hj]
+  simp only [projectValue, List.getElem?_eq_getElem hlen, List.getElem_map, List.getElem_take] at hpr
+  exact ⟨(Except.ok.inj hpr).symm, hh⟩
+
+private theorem evalIdx16_chunk {locals : Environment F Nat} {var : String}
+    {xs : List UInt8} (h16 : 16 ≤ xs.length)
+    (hl : locals.find? (·.1 == var) =
+      some (var, .tuple ((xs.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)))))
+    {restEs : List (Generic.Expr F)} {vs : List (SourceValue F)} {h h' : Heap F}
+    (d : EvalArgs W [] locals
+      ((List.range' 0 16).map (fun j => Generic.Expr.index (.var var) j) ++ restEs) h vs h') :
+    ∃ vs', vs = ((xs.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F))) ++ vs' ∧
+      EvalArgs W [] locals restEs h vs' h' := by
+  suffices ∀ (k : Nat) (hk : k ≤ 16) {vs : List (SourceValue F)} {h h' : Heap F},
+      EvalArgs W [] locals
+        ((List.range' (16 - k) k).map (fun j => Generic.Expr.index (.var var) j) ++ restEs) h vs h' →
+      ∃ vs', vs = (((xs.drop (16 - k)).take k).map
+          (fun b => (.field (b.toNat : F) : SourceValue F))) ++ vs' ∧
+        EvalArgs W [] locals restEs h vs' h' by
+    simpa using this 16 (Nat.le_refl 16) d
+  intro k
+  induction k with
+  | zero =>
+    intro _ vs h h' d0
+    exact ⟨vs, rfl, d0⟩
+  | succ k ih =>
+    intro hk vs h h' ds
+    have hstep : 16 - (k + 1) + 1 = 16 - k := by omega
+    rw [List.range'_succ, List.map_cons, List.cons_append] at ds
+    obtain ⟨v, vs1, m1, rfl, dv, dtail⟩ := ds.cons_inv
+    obtain ⟨rfl, rfl⟩ := evalIdx16_step h16 (16 - (k + 1)) (by omega) hl dv
+    rw [hstep] at dtail
+    obtain ⟨vs', rfl, drest⟩ := ih (by omega) dtail
+    refine ⟨vs', ?_, drest⟩
+    have hdrop : (xs.drop (16 - (k + 1))).take (k + 1) =
+        xs[16 - (k + 1)]'(by omega) :: (xs.drop (16 - k)).take k := by
+      rw [List.drop_eq_getElem_cons (by omega), List.take_succ_cons, hstep]
+    rw [hdrop, List.map_cons, List.cons_append]
+
+private theorem take64_split4 (bytes : List UInt8) :
+    bytes.take 16 ++ (bytes.drop 16).take 16 ++ (bytes.drop 32).take 16 ++
+      (bytes.drop 48).take 16 = bytes.take 64 := by
+  rw [List.append_assoc, List.append_assoc,
+      show bytes.drop 48 = (bytes.drop 32).drop 16 by rw [List.drop_drop],
+      ← List.take_add,
+      show bytes.drop 32 = (bytes.drop 16).drop 16 by rw [List.drop_drop],
+      ← List.take_add, ← List.take_add]
+
 /-- **Every terminating derivation of `IxonDeserialize::get_address` on a
-valid byte stream** requires `32 ≤ bytes.length`, extends the heap with a
-32-byte `RepAddressRef` cell for `takeAddress bytes`, and returns a stream pointer
-to `bytes.drop 32`. -/
+valid byte stream** requires `64 ≤ bytes.length`, extends the heap with a
+64-byte `RepAddress64Ref` cell for `takeAddress bytes`, and returns a stream pointer
+to `bytes.drop 64`. -/
 theorem getAddress_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_address" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (hlen : 32 ≤ bytes.length) (addrPtr restPtr : SourceValue F),
+    ∃ (hlen : 64 ≤ bytes.length) (addrPtr restPtr : SourceValue F),
       r = .tuple [addrPtr, restPtr] ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress bytes hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop 32) restPtr := by
-  obtain ⟨k0, hk0⟩ := Mirrors.«IxonDeserialize::get_address».of_eval ev
-  have run := hk0 (k0 + 1) (by omega)
-  by_cases hlen : 32 ≤ bytes.length
-  · obtain ⟨addrPtr, restPtr, h1, ext, addrRep, dropRep, hrun⟩ := getAddress_run rep hlen
-    rw [hrun k0] at run
-    simp only [Option.some.injEq, Prod.mk.injEq] at run
-    rcases run with ⟨rfl, rfl⟩
-    exact ⟨ext, hlen, addrPtr, restPtr, rfl, addrRep, dropRep⟩
-  · rw [getAddress_short rep (by omega) (k0 + 1)] at run
-    cases run
+      IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress bytes hlen) addrPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop 64) restPtr := by
+  have body := ev.function_inv IxVM_A.IxonDeserialize.get_address.lookup
+    (by simp [IxVM_A.IxonDeserialize.get_address, ControlLower.hasControl])
+  simp only [IxVM_A.IxonDeserialize.get_address] at body
+  obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
+  obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
+  obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
+  obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
+  obtain ⟨rfl, rfl⟩ := args14.nil_inv
+  rw [instanceName_plain_some] at callee9
+  obtain ⟨rfl, h16_0, s1, rfl, hrep1⟩ := getBytes16_refines rep callee9
+  obtain ⟨ys18, hp19, hl20, ml21⟩ := matchPattern_tuple_inv mt4
+  rcases ys18 with _ | ⟨y22, _ | ⟨y23, _ | ⟨_, _⟩⟩⟩ <;> simp at hl20
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp19
+  rcases hp19 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml21
+  subst ml21
+  obtain ⟨v24, m25, bs26, d27, mt28, d29⟩ := d5.letValue_inv
+  obtain ⟨vs30, m31, args32, callee33⟩ := d27.call_inv
+  obtain ⟨v34, vs35, m36, rfl, d37, args38⟩ := args32.cons_inv
+  obtain ⟨l39, rfl⟩ := d37.var_inv; simp at l39; subst l39
+  obtain ⟨rfl, rfl⟩ := args38.nil_inv
+  rw [instanceName_plain_some] at callee33
+  obtain ⟨rfl, h16_1, s2, rfl, hrep2⟩ := getBytes16_refines hrep1 callee33
+  obtain ⟨ys42, hp43, hl44, ml45⟩ := matchPattern_tuple_inv mt28
+  rcases ys42 with _ | ⟨y46, _ | ⟨y47, _ | ⟨_, _⟩⟩⟩ <;> simp at hl44
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp43
+  rcases hp43 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml45
+  subst ml45
+  rw [List.drop_drop, show 16 + 16 = 32 from rfl] at hrep2
+  obtain ⟨v48, m49, bs50, d51, mt52, d53⟩ := d29.letValue_inv
+  obtain ⟨vs54, m55, args56, callee57⟩ := d51.call_inv
+  obtain ⟨v58, vs59, m60, rfl, d61, args62⟩ := args56.cons_inv
+  obtain ⟨l63, rfl⟩ := d61.var_inv; simp at l63; subst l63
+  obtain ⟨rfl, rfl⟩ := args62.nil_inv
+  rw [instanceName_plain_some] at callee57
+  obtain ⟨rfl, h16_2, s3, rfl, hrep3⟩ := getBytes16_refines hrep2 callee57
+  obtain ⟨ys66, hp67, hl68, ml69⟩ := matchPattern_tuple_inv mt52
+  rcases ys66 with _ | ⟨y70, _ | ⟨y71, _ | ⟨_, _⟩⟩⟩ <;> simp at hl68
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp67
+  rcases hp67 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml69
+  subst ml69
+  rw [List.drop_drop, show 32 + 16 = 48 from rfl] at hrep3
+  obtain ⟨v72, m73, bs74, d75, mt76, d77⟩ := d53.letValue_inv
+  obtain ⟨vs78, m79, args80, callee81⟩ := d75.call_inv
+  obtain ⟨v82, vs83, m84, rfl, d85, args86⟩ := args80.cons_inv
+  obtain ⟨l87, rfl⟩ := d85.var_inv; simp at l87; subst l87
+  obtain ⟨rfl, rfl⟩ := args86.nil_inv
+  rw [instanceName_plain_some] at callee81
+  obtain ⟨rfl, h16_3, s4, rfl, hrep4⟩ := getBytes16_refines hrep3 callee81
+  obtain ⟨ys90, hp91, hl92, ml93⟩ := matchPattern_tuple_inv mt76
+  rcases ys90 with _ | ⟨y94, _ | ⟨y95, _ | ⟨_, _⟩⟩⟩ <;> simp at hl92
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp91
+  rcases hp91 with ⟨rfl, rfl⟩
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml93
+  subst ml93
+  rw [List.drop_drop, show 48 + 16 = 64 from rfl] at hrep4
+  have hlen : 64 ≤ bytes.length := by
+    simp only [List.length_drop] at h16_3
+    omega
+  obtain ⟨vs96, args97, rfl⟩ := d77.tuple_inv
+  obtain ⟨v98, vs99, m100, rfl, d101, args102⟩ := args97.cons_inv
+  obtain ⟨v103, m104, d105, rfl, rfl⟩ := d101.store_inv
+  obtain ⟨vs106, args107, rfl⟩ := d105.array_inv
+  obtain ⟨vs108, rfl, args109⟩ := evalIdx16_chunk h16_0 (by simp [List.map_take]) args107
+  obtain ⟨vs110, rfl, args111⟩ := evalIdx16_chunk h16_1 (by simp [List.map_take, List.map_drop]) args109
+  obtain ⟨vs112, rfl, args113⟩ := evalIdx16_chunk h16_2 (by simp [List.map_take, List.map_drop]) args111
+  obtain ⟨vs114, rfl, args115⟩ := evalIdx16_chunk h16_3 (by simp [List.map_take, List.map_drop]) args113
+  obtain ⟨rfl, rfl⟩ := args115.nil_inv
+  obtain ⟨v116, vs117, m118, rfl, d119, args120⟩ := args102.cons_inv
+  obtain ⟨l121, rfl⟩ := d119.var_inv; simp at l121; subst l121
+  obtain ⟨rfl, rfl⟩ := args120.nil_inv
+  have hbytes :
+      ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+       ((bytes.drop 16).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+       ((bytes.drop 32).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+       ((bytes.drop 48).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++ []) =
+      (bytes.take 64).map (fun b => (.field (b.toNat : F) : SourceValue F)) := by
+    simp only [List.append_nil, ← List.map_append, ← List.append_assoc, take64_split4 bytes]
+  have hcell_eq :
+      (Value.tuple
+        ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+         (((bytes.drop 16).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+          (((bytes.drop 32).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
+           (((bytes.drop 48).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++ [])))) : SourceValue F) =
+      Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) := by
+    simp only [← List.append_assoc, hbytes, IxVM.Refinement.addrCell64, takeAddress,
+      Vector.toList_mk, List.toList_toArray]
+  rw [hcell_eq]
+  have ext : Heap.Extends m104 (m104 ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))]) :=
+    Heap.Extends.snoc m104 _
+  have htype : (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) : SourceValue F).type =
+      addressTy := IxVM.Refinement.addrCell64_type (takeAddress bytes hlen)
+  have hrepAddr : IxVM.Refinement.RepAddress64Ref addressTy
+      (m104 ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))])
+      (takeAddress bytes hlen)
+      (.ptr (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))).type m104.length) := by
+    refine ⟨m104.length, .tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)),
+      congrArg (Value.ptr · m104.length) htype, by simp, rfl⟩
+  exact ⟨ext, hlen, _, s4, rfl, hrepAddr,
+    Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext hrep4⟩
 
 /-- **Every terminating derivation of `IxonDeserialize::get_definition_proj` on
-a valid byte stream** reads a TagN0 index `t` followed by a 32-byte block
+a valid byte stream** reads a TagN0 index `t` followed by a 64-byte block
 address and returns `Ixon::DefinitionProj::Mk(u64Value t.value.toNat, addrPtr)`
 with the remaining stream. -/
 theorem getDefinitionProj_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_definition_proj" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 32 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
+    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 64 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
       Ixon.getTagN 0 (start bytes) = .ok t { idx := n, bytes := ⟨bytes.toArray⟩ } ∧
       t.flag = 0 ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 32) restPtr ∧
+      IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 64) restPtr ∧
       r = .tuple [.construct "Ixon::DefinitionProj" "Mk" [u64Value t.value.toNat, addrPtr], restPtr] := by
   have body := ev.function_inv IxVM_A.IxonDeserialize.get_definition_proj.lookup
     (by simp [IxVM_A.IxonDeserialize.get_definition_proj, ControlLower.hasControl])
@@ -1281,18 +1442,18 @@ theorem getDefinitionProj_refines {bytes : List UInt8} {stream r : SourceValue F
   exact ⟨ext, t, n, hlen, addrPtr, restPtr2, hok, hflag, addrRep, dropRep, rfl⟩
 
 /-- **Every terminating derivation of `IxonDeserialize::get_inductive_proj` on
-a valid byte stream** reads a TagN0 index `t` followed by a 32-byte block
+a valid byte stream** reads a TagN0 index `t` followed by a 64-byte block
 address and returns `Ixon::InductiveProj::Mk(u64Value t.value.toNat, addrPtr)`
 with the remaining stream. -/
 theorem getInductiveProj_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_inductive_proj" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 32 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
+    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 64 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
       Ixon.getTagN 0 (start bytes) = .ok t { idx := n, bytes := ⟨bytes.toArray⟩ } ∧
       t.flag = 0 ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 32) restPtr ∧
+      IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 64) restPtr ∧
       r = .tuple [.construct "Ixon::InductiveProj" "Mk" [u64Value t.value.toNat, addrPtr], restPtr] := by
   have body := ev.function_inv IxVM_A.IxonDeserialize.get_inductive_proj.lookup
     (by simp [IxVM_A.IxonDeserialize.get_inductive_proj, ControlLower.hasControl])
@@ -1337,18 +1498,18 @@ theorem getInductiveProj_refines {bytes : List UInt8} {stream r : SourceValue F}
   exact ⟨ext, t, n, hlen, addrPtr, restPtr2, hok, hflag, addrRep, dropRep, rfl⟩
 
 /-- **Every terminating derivation of `IxonDeserialize::get_recursor_proj` on
-a valid byte stream** reads a TagN0 index `t` followed by a 32-byte block
+a valid byte stream** reads a TagN0 index `t` followed by a 64-byte block
 address and returns `Ixon::RecursorProj::Mk(u64Value t.value.toNat, addrPtr)`
 with the remaining stream. -/
 theorem getRecursorProj_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_recursor_proj" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 32 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
+    ∃ (t : Ixon.TagN) (n : Nat) (hlen : 64 ≤ (bytes.drop n).length) (addrPtr restPtr : SourceValue F),
       Ixon.getTagN 0 (start bytes) = .ok t { idx := n, bytes := ⟨bytes.toArray⟩ } ∧
       t.flag = 0 ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 32) restPtr ∧
+      IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress (bytes.drop n) hlen) addrPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop 64) restPtr ∧
       r = .tuple [.construct "Ixon::RecursorProj" "Mk" [u64Value t.value.toNat, addrPtr], restPtr] := by
   have body := ev.function_inv IxVM_A.IxonDeserialize.get_recursor_proj.lookup
     (by simp [IxVM_A.IxonDeserialize.get_recursor_proj, ControlLower.hasControl])
@@ -1393,7 +1554,7 @@ theorem getRecursorProj_refines {bytes : List UInt8} {stream r : SourceValue F} 
   exact ⟨ext, t, n, hlen, addrPtr, restPtr2, hok, hflag, addrRep, dropRep, rfl⟩
 
 /-- **Every terminating derivation of `IxonDeserialize::get_constructor_proj` on
-a valid byte stream** reads two TagN0 indices `t1`, `t2` followed by a 32-byte
+a valid byte stream** reads two TagN0 indices `t1`, `t2` followed by a 64-byte
 block address and returns
 `Ixon::ConstructorProj::Mk(u64Value t1.value.toNat, u64Value t2.value.toNat, addrPtr)`
 with the remaining stream. -/
@@ -1401,14 +1562,14 @@ theorem getConstructorProj_refines {bytes : List UInt8} {stream r : SourceValue 
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_constructor_proj" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (t1 t2 : Ixon.TagN) (n1 n2 : Nat) (hlen : 32 ≤ ((bytes.drop n1).drop n2).length) (addrPtr restPtr : SourceValue F),
+    ∃ (t1 t2 : Ixon.TagN) (n1 n2 : Nat) (hlen : 64 ≤ ((bytes.drop n1).drop n2).length) (addrPtr restPtr : SourceValue F),
       Ixon.getTagN 0 (start bytes) = .ok t1 { idx := n1, bytes := ⟨bytes.toArray⟩ } ∧
       t1.flag = 0 ∧
       Ixon.getTagN 0 (start (bytes.drop n1)) =
         .ok t2 { idx := n2, bytes := ⟨(bytes.drop n1).toArray⟩ } ∧
       t2.flag = 0 ∧
-      Aiur.Library.Bytes.RepAddressRef addressTy h' (takeAddress ((bytes.drop n1).drop n2) hlen) addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (((bytes.drop n1).drop n2).drop 32) restPtr ∧
+      IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress ((bytes.drop n1).drop n2) hlen) addrPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (((bytes.drop n1).drop n2).drop 64) restPtr ∧
       r = .tuple [
         .construct "Ixon::ConstructorProj" "Mk"
           [u64Value t1.value.toNat, u64Value t2.value.toNat, addrPtr],
@@ -1503,7 +1664,7 @@ abbrev u64ListEnum : String :=
 
 /-- The prepared enum symbol for `Lists::Node<&Bytes::Address>`. -/
 abbrev addressListEnum : String :=
-  instanceName [] "Lists::Node" (some [(.ptr (.array .field 32))])
+  instanceName [] "Lists::Node" (some [(.ptr (.array .field 64))])
 
 /-- **Every terminating derivation of `IxonDeserialize::get_u64_list` at reader
 offset `i`** refines `Ixon.getTagN0Values count` at `i`, allocating a
@@ -1648,21 +1809,21 @@ theorem getU64List_refines (count : Nat) (hcount : count < 18446744073709551616)
   simpa [start] using getU64List_refines_at count hcount (i := 0) (by simpa using rep) ev
 
 /-- **Every terminating derivation of `IxonDeserialize::get_address_list` on a
-valid byte stream** requires `32 * count ≤ bytes.length`, allocates a
-`RepList addressListEnum (RepAddressRef addressTy)` of `count` 32-byte
-addresses, and advances the stream by `32 * count` bytes. -/
+valid byte stream** requires `64 * count ≤ bytes.length`, allocates a
+`RepList addressListEnum (RepAddress64Ref addressTy)` of `count` 64-byte
+addresses, and advances the stream by `64 * count` bytes. -/
 theorem getAddressList_refines (count : Nat) (hcount : count < 18446744073709551616)
     {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_address_list" [stream, u64Value count] h r h') :
     Heap.Extends h h' ∧
-    32 * count ≤ bytes.length ∧
-    ∃ (addrs : List Aiur.Library.Bytes.Address) (listPtr restPtr : SourceValue F),
+    64 * count ≤ bytes.length ∧
+    ∃ (addrs : List IxVM.Refinement.Address64) (listPtr restPtr : SourceValue F),
       addrs.length = count ∧
       r = .tuple [listPtr, restPtr] ∧
       Aiur.Library.List.RepList addressListEnum
-        (Aiur.Library.Bytes.RepAddressRef addressTy) h' addrs listPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (32 * count)) restPtr := by
+        (IxVM.Refinement.RepAddress64Ref addressTy) h' addrs listPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (64 * count)) restPtr := by
   induction count generalizing bytes stream r h h' with
   | zero =>
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_address_list.lookup
@@ -1693,7 +1854,7 @@ theorem getAddressList_refines (count : Nat) (hcount : count < 18446744073709551
       have ext := Aiur.Library.List.allocNil_extends addressListEnum m36
       refine ⟨ext, by omega, [], (Aiur.Library.List.allocNil addressListEnum m36).1, stream,
         rfl, rfl,
-        Aiur.Library.List.allocNil_rep addressListEnum (Aiur.Library.Bytes.RepAddressRef addressTy) m36,
+        Aiur.Library.List.allocNil_rep addressListEnum (IxVM.Refinement.RepAddress64Ref addressTy) m36,
         Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext rep⟩
     · exact (hc26 rfl).elim
   | succ count ih =>
@@ -1764,37 +1925,37 @@ theorem getAddressList_refines (count : Nat) (hcount : count < 18446744073709551
         obtain ⟨rfl, rfl⟩ := args123.nil_inv
         rw [value_type_construct]
         have ext3 := Aiur.Library.List.allocCons_extends addressListEnum addrPtr tailListPtr m103
-        have addrRep61 := Aiur.Library.Bytes.repAddressRef_heapMono₂ addressTy ext2 addrRep
-        have hlenTotal : 32 * (count + 1) ≤ bytes.length := by
+        have addrRep61 := IxVM.Refinement.repAddress64Ref_heapMono₂ addressTy ext2 addrRep
+        have hlenTotal : 64 * (count + 1) ≤ bytes.length := by
           simp only [List.length_drop] at hlen2
           omega
-        have hdropTotal : (bytes.drop 32).drop (32 * count) = bytes.drop (32 * (count + 1)) := by
-          rw [List.drop_drop, show 32 + 32 * count = 32 * (count + 1) by omega]
+        have hdropTotal : (bytes.drop 64).drop (64 * count) = bytes.drop (64 * (count + 1)) := by
+          rw [List.drop_drop, show 64 + 64 * count = 64 * (count + 1) by omega]
         rw [hdropTotal] at hrep2
         exact ⟨(ext1.trans ext2).trans ext3, hlenTotal, takeAddress bytes hlen1 :: tailAddrs,
           (Aiur.Library.List.allocCons addressListEnum addrPtr tailListPtr m103).1, restPtr2,
           by simp [hlenAddrs], rfl,
           Aiur.Library.List.allocCons_rep addressListEnum
-            (Aiur.Library.Bytes.repAddressRef_heapMono₂ addressTy) addrRep61 tailListRep,
+            (IxVM.Refinement.repAddress64Ref_heapMono₂ addressTy) addrRep61 tailListRep,
           Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext3 hrep2⟩
       · exact (hc28 rfl).elim
 
 /-- **Every terminating derivation of `IxonDeserialize::get_refs` on a valid
-byte stream** reads a TagN0 count `t` followed by `t.value.toNat` 32-byte
-addresses into a `RepList addressListEnum (RepAddressRef addressTy)`. -/
+byte stream** reads a TagN0 count `t` followed by `t.value.toNat` 64-byte
+addresses into a `RepList addressListEnum (RepAddress64Ref addressTy)`. -/
 theorem getRefs_refines {bytes : List UInt8} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
     (ev : EvalFn W "IxonDeserialize::get_refs" [stream] h r h') :
     Heap.Extends h h' ∧
-    ∃ (t : Ixon.TagN) (n : Nat) (addrs : List Aiur.Library.Bytes.Address) (listPtr restPtr : SourceValue F),
+    ∃ (t : Ixon.TagN) (n : Nat) (addrs : List IxVM.Refinement.Address64) (listPtr restPtr : SourceValue F),
       Ixon.getTagN 0 (start bytes) = .ok t { idx := n, bytes := ⟨bytes.toArray⟩ } ∧
       t.flag = 0 ∧
-      32 * t.value.toNat ≤ (bytes.drop n).length ∧
+      64 * t.value.toNat ≤ (bytes.drop n).length ∧
       addrs.length = t.value.toNat ∧
       r = .tuple [listPtr, restPtr] ∧
       Aiur.Library.List.RepList addressListEnum
-        (Aiur.Library.Bytes.RepAddressRef addressTy) h' addrs listPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop (32 * t.value.toNat)) restPtr := by
+        (IxVM.Refinement.RepAddress64Ref addressTy) h' addrs listPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' ((bytes.drop n).drop (64 * t.value.toNat)) restPtr := by
   have body := ev.function_inv IxVM_A.IxonDeserialize.get_refs.lookup
     (by simp [IxVM_A.IxonDeserialize.get_refs, ControlLower.hasControl])
   simp only [IxVM_A.IxonDeserialize.get_refs] at body

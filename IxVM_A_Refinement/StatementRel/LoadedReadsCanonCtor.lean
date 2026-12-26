@@ -132,8 +132,8 @@ theorem ctor_value_canon (ht : t.check = .ok ()) {blob : _root_.Address → Opti
       hty_lbb hty_def
   have hkey : ∀ κ : _root_.Address → Core.KKey,
       κ (Core.cprjAddr B k j) = Core.keyOf t (Core.cprjAddr B k j) →
-      ∃ (b' : Aiur.Library.Bytes.Address) (i j' : F),
-        Aiur.Library.Bytes.RepAddressRef Core.addrTy h b' blkPtr ∧
+      ∃ (b' : IxVM.Refinement.Address64) (i j' : F),
+        IxVM.Refinement.RepAddress64Ref Core.addrTy h b' blkPtr ∧
         (Value.field ((k : Nat) : F) : SourceValue F) = .field i ∧
         (Value.field ((ct.cidx.toNat : Nat) : F) : SourceValue F) = .field j' ∧
         Core.keyOf t (Core.cprjAddr B k j) =
@@ -171,8 +171,8 @@ constant: under the table's keying, and under the keying of any prefix that stor
 references the block uses, the block's members and the constructor's key. -/
 theorem get_ci_cprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.ConstructorProj} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     {ct : Ixon.Constructor}
@@ -184,7 +184,7 @@ theorem get_ci_cprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
       (blockSelf t p.block ms)).read ct.typ = .ok ty₀)
     (hty_lbb : ty₀.looseBVarsBounded 0 = true)
     (hty_def : ty₀.allLevelParamsDefined (List.range ct.lvls.toNat) = true) :
-    Core.ixAddr a = IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
+    Core.ixAddr a = ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
     ∃ ty' : Ix.Kernel.Expr .anon,
       canonAnn cb (List.range ct.lvls.toNat)
         (((Ingress.mutsRootOffset ms.toList p.idx.toNat : Nat) : F) + 1 + ((p.cidx.toNat : Nat) : F))
@@ -206,7 +206,7 @@ theorem get_ci_cprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
     rw [hb, hdec] at hex
     exact Except.ok.inj hex
   subst hc
-  have haddr' : Core.ixAddr a = IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat :=
+  have haddr' : Core.ixAddr a = ctorAddr p.block p.idx.toNat p.cidx.toNat :=
     haddr.symm.trans (cprj_canonical hex htv hinfo).2
   have hkey : keyOf t (Core.ixAddr a) =
       Core.keyOf t (Core.cprjAddr p.block p.idx.toNat p.cidx.toNat) := by
@@ -249,8 +249,8 @@ constructor `j` is `ct` with stored index `j`, and `ct`'s type reads as `ty₀` 
 well scoped. -/
 theorem get_ci_cprj_load_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [blkArg, .field i, .field j] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     {ct : Ixon.Constructor}
@@ -348,7 +348,7 @@ theorem reloadsAs_ctor_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     {env : Ix.Kernel.Env .anon} {B : _root_.Address} {k j : Nat} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} {ct : Ixon.Constructor}
     (hk64 : k < UInt64.size) (hj64 : j < UInt64.size)
-    (hproj : recordOf E' (IxVM.V05.ctorAddr B k j) = some (constructorProjection B k j))
+    (hproj : recordOf E' (ctorAddr B k j) = some (constructorProjection B k j))
     (hblock : recordOf E' B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[k]? = some (.indc ind)) (hct : ind.ctors[j]? = some ct)
     (hcidx : ct.cidx.toNat = j)
@@ -360,7 +360,7 @@ theorem reloadsAs_ctor_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     (hty_def : ty₀.allLevelParamsDefined (List.range ct.lvls.toNat) = true)
     (hstored : Decl.UsedRefsStored t env cb) (hblk : BlockStored t env B ms)
     {cn : Ix.Kernel.ConstantInfo .anon}
-    (hcn : canonCtor (keyOf t (IxVM.V05.ctorAddr B k j)) cb
+    (hcn : canonCtor (keyOf t (ctorAddr B k j)) cb
       (((Ingress.mutsRootOffset ms.toList k : Nat) : F) + 1 + ((j : Nat) : F)) ct ty₀ = some cn) :
     Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   have hkk : k.toUInt64.toNat = k := toUInt64_toNat_k hk64
@@ -380,17 +380,17 @@ theorem reloadsAs_ctor_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     show ct.cidx.toNat = j.toUInt64.toNat
     rw [hjj]
     exact hcidx
-  have hcn' : canonCtor (keyOf t (IxVM.V05.ctorAddr B k j)) cb
+  have hcn' : canonCtor (keyOf t (ctorAddr B k j)) cb
       (((Ingress.mutsRootOffset ms.toList
         (⟨k.toUInt64, j.toUInt64, B⟩ : Ixon.ConstructorProj).idx.toNat : Nat) : F) + 1 +
         (((⟨k.toUInt64, j.toUInt64, B⟩ : Ixon.ConstructorProj).cidx.toNat : Nat) : F))
       ct ty₀ = some cn := by
-    show canonCtor (keyOf t (IxVM.V05.ctorAddr B k j)) cb
+    show canonCtor (keyOf t (ctorAddr B k j)) cb
       (((Ingress.mutsRootOffset ms.toList k.toUInt64.toNat : Nat) : F) + 1 +
         ((j.toUInt64.toNat : Nat) : F)) ct ty₀ = some cn
     rw [hkk, hjj]
     exact hcn
-  have hname : cn.name = Core.keyOf t (IxVM.V05.ctorAddr B k j) := by
+  have hname : cn.name = Core.keyOf t (ctorAddr B k j) := by
     obtain ⟨ty', -, hcneq⟩ := canonCtor_inv hcn
     subst hcneq
     rfl

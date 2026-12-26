@@ -126,7 +126,7 @@ theorem memberCheckedLim_checkedLim {t : Ix.Kernel.RoleTable} {calls : List (Cal
     (hbound : Bounded calls) {bAddr B : _root_.Address}
     {ms : Array Ixon.MutConst} {k : Nat} {mc : Ixon.MutConst} {lim : Option Nat}
     (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lim) (hk : ms[k]? = some mc) :
-    Claim.CheckedLimAt calls bAddr t (IxVM.V05.memberAddr B k mc) lim := by
+    Claim.CheckedLimAt calls bAddr t (memberAddr B k mc) lim := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, hcl_pa, hsub_pa,
     hrc_pre, hrc_m, ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩ := hm
@@ -144,7 +144,7 @@ theorem memberCheckedLim_checkedLim {t : Ix.Kernel.RoleTable} {calls : List (Cal
   have hget_list : ms.toList[k]? = some mc := by simpa using hk
   rw [hget_list] at hget'
   cases hget'
-  have haddr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
+  have haddr : Core.BaseSeams.addr h_pre ap (memberAddr (Core.ixAddr b') k mc) :=
     ⟨a', ha', hproj.trans (LoadedReads.memberAddr_eq_projAddr _ k mc).symm⟩
   exact ⟨h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
     hrc_pre, hrc_m, haddr, Core.BaseSeams.addr_mono ev_ld.heap_extends haddr,
@@ -298,7 +298,7 @@ theorem formerTele_length {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have hgS : Core.CoreGood (Core.Ctx.stored ⟨E, env, t, lim⟩) shape.sortCalls :=

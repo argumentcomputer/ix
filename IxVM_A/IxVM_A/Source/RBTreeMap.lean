@@ -159,8 +159,32 @@ def canon_addr_cmp_tail := aiur_fn⟦
                                               UInt8::to_field(ya[20]), UInt8::to_field(ya[21]), UInt8::to_field(ya[22]), UInt8::to_field(ya[23])),
                 canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[24]), UInt8::to_field(xa[25]), UInt8::to_field(xa[26]), UInt8::to_field(xa[27]),
                                                 UInt8::to_field(ya[24]), UInt8::to_field(ya[25]), UInt8::to_field(ya[26]), UInt8::to_field(ya[27])),
-                               canon_addr_chunk(UInt8::to_field(xa[28]), UInt8::to_field(xa[29]), UInt8::to_field(xa[30]), UInt8::to_field(xa[31]),
-                                                UInt8::to_field(ya[28]), UInt8::to_field(ya[29]), UInt8::to_field(ya[30]), UInt8::to_field(ya[31]))))))))
+                  canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[28]), UInt8::to_field(xa[29]), UInt8::to_field(xa[30]), UInt8::to_field(xa[31]),
+                                                  UInt8::to_field(ya[28]), UInt8::to_field(ya[29]), UInt8::to_field(ya[30]), UInt8::to_field(ya[31])),
+                                 canon_addr_cmp_tail2(x, y))))))))
+    }
+⟧
+
+def canon_addr_cmp_tail2 := aiur_fn⟦
+  fn canon_addr_cmp_tail2(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+      let xa = (*(x));
+      let ya = (*(y));
+      canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[32]), UInt8::to_field(xa[33]), UInt8::to_field(xa[34]), UInt8::to_field(xa[35]),
+                                      UInt8::to_field(ya[32]), UInt8::to_field(ya[33]), UInt8::to_field(ya[34]), UInt8::to_field(ya[35])),
+        canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[36]), UInt8::to_field(xa[37]), UInt8::to_field(xa[38]), UInt8::to_field(xa[39]),
+                                        UInt8::to_field(ya[36]), UInt8::to_field(ya[37]), UInt8::to_field(ya[38]), UInt8::to_field(ya[39])),
+          canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[40]), UInt8::to_field(xa[41]), UInt8::to_field(xa[42]), UInt8::to_field(xa[43]),
+                                          UInt8::to_field(ya[40]), UInt8::to_field(ya[41]), UInt8::to_field(ya[42]), UInt8::to_field(ya[43])),
+            canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[44]), UInt8::to_field(xa[45]), UInt8::to_field(xa[46]), UInt8::to_field(xa[47]),
+                                            UInt8::to_field(ya[44]), UInt8::to_field(ya[45]), UInt8::to_field(ya[46]), UInt8::to_field(ya[47])),
+              canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[48]), UInt8::to_field(xa[49]), UInt8::to_field(xa[50]), UInt8::to_field(xa[51]),
+                                              UInt8::to_field(ya[48]), UInt8::to_field(ya[49]), UInt8::to_field(ya[50]), UInt8::to_field(ya[51])),
+                canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[52]), UInt8::to_field(xa[53]), UInt8::to_field(xa[54]), UInt8::to_field(xa[55]),
+                                                UInt8::to_field(ya[52]), UInt8::to_field(ya[53]), UInt8::to_field(ya[54]), UInt8::to_field(ya[55])),
+                  canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[56]), UInt8::to_field(xa[57]), UInt8::to_field(xa[58]), UInt8::to_field(xa[59]),
+                                                  UInt8::to_field(ya[56]), UInt8::to_field(ya[57]), UInt8::to_field(ya[58]), UInt8::to_field(ya[59])),
+                                 canon_addr_chunk(UInt8::to_field(xa[60]), UInt8::to_field(xa[61]), UInt8::to_field(xa[62]), UInt8::to_field(xa[63]),
+                                                  UInt8::to_field(ya[60]), UInt8::to_field(ya[61]), UInt8::to_field(ya[62]), UInt8::to_field(ya[63])))))))))
     }
 ⟧
 

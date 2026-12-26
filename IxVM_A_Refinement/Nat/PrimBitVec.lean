@@ -27,7 +27,7 @@ theorem bvPrimOp_eq_of_val {ro : Ix.Kernel.Role} {o : Nat}
     (o = 1 → ro = .bitVecToNat) ∧ (o = 2 → ro = .bitVecUlt) := by
   cases ro <;> simp [Specs.Nat.bvPrimOp] at h <;> subst h <;> decide
 
-theorem bvOpAt_key_and_prim {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Bytes.Address} {o : Nat}
+theorem bvOpAt_key_and_prim {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Address64} {o : Nat}
     {ro : Ix.Kernel.Role} (hro : Specs.Nat.bvPrimOp ro = some o)
     (haddr : c.t.addressOf? ro = some (ixAddr a)) (hforce : c.inForce ro) :
     PrimEqnEnv c.env ∧ c.κ (ixAddr a) = .role ro := by

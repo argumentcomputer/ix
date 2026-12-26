@@ -18,31 +18,31 @@ open Aiur.Generic.SourceSemantics (Call)
 
 universe u
 
-abbrev HeldReaderAdmissionWitness := IxVM.V05.ReaderAdmissionWitness
+abbrev HeldReaderAdmissionWitness := ReaderAdmissionWitness
 
-def rebaseView {V : View} {b : Admission.Binding} (w : IxVM.V05.ReaderAdmissionData V b) : View :=
+def rebaseView {V : View} {b : Admission.Binding} (w : ReaderAdmissionData V b) : View :=
   { V with env := w.env }
 
 /-- A coherent accepted run can be made explicit in its reader view. No record-byte
 agreement with the original view is inferred by this construction. -/
-def rebase {V : View} {b : Admission.Binding} (w : IxVM.V05.ReaderAdmissionData V b) :
-    IxVM.V05.ReaderAdmissionWitness (rebaseView w) b where
+def rebase {V : View} {b : Admission.Binding} (w : ReaderAdmissionData V b) :
+    ReaderAdmissionWitness (rebaseView w) b where
   toReaderAdmissionData := { w with
     draws := ⟨fun _ lc hget => .inl ⟨lc, hget, rfl⟩, fun _ _ hget => hget⟩ }
   selectedRecordsInView := fun _ _ lc hget => ⟨lc, hget, rfl⟩
 
 @[simp] theorem rebaseView_trees {V : View} {b : Admission.Binding}
-    (w : IxVM.V05.ReaderAdmissionData V b) : (rebaseView w).trees = V.trees := rfl
+    (w : ReaderAdmissionData V b) : (rebaseView w).trees = V.trees := rfl
 
 theorem rebaseView_claimSeeds {V : View} {b : Admission.Binding}
-    (w : IxVM.V05.ReaderAdmissionData V b) (claim : Ix.Claim) (seeds : List _root_.Address) :
+    (w : ReaderAdmissionData V b) (claim : Ix.Claim) (seeds : List _root_.Address) :
     ClaimSeeds claim (rebaseView w) seeds ↔ ClaimSeeds claim V seeds := by
   cases claim <;> rfl
 
 /-- The admission-data contract before selected-record provenance is required. -/
 def DataReaderTable (claim : Ix.Claim) (V : View) (b : Admission.Binding) : Prop :=
   (∃ ctx, claim.context? = some ctx ∧ b.address = ctx.binding) ∧
-    Nonempty (IxVM.V05.ReaderAdmissionData V b)
+    Nonempty (ReaderAdmissionData V b)
 
 theorem dataReaderTable_of {claim : Ix.Claim} {V : View} {b : Admission.Binding}
     (h : ReaderTable claim V b) : DataReaderTable claim V b :=
@@ -114,17 +114,17 @@ theorem written_constructor_covered {owner : _root_.Address} {constant : Ixon.Co
 
 theorem derivedProjImages_mem {V : View} {owner : _root_.Address} {lc : Ixon.LazyConstant}
     (hget : V.env.consts.get? owner = some lc) {constant : Ixon.Constant}
-    (hdecode : IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok constant) {bytes : ByteArray}
-    (hbytes : bytes ∈ recordProjectionImages owner constant) : bytes ∈ IxVM.V05.derivedProjImages V := by
+    (hdecode : Ixon.deConstantExact lc.rawBytes = .ok constant) {bytes : ByteArray}
+    (hbytes : bytes ∈ recordProjectionImages owner constant) : bytes ∈ derivedProjImages V := by
   apply List.mem_flatMap.mpr
   refine ⟨(owner, lc), ?_, ?_⟩
   · exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hget
-  · simpa only [IxVM.V05.rawProjectionImages, hdecode] using hbytes
+  · simpa only [rawProjectionImages, hdecode] using hbytes
 
-theorem coherent_recordAt_exact {E : Ixon.Env} (hcoherent : IxVM.V05.ReaderCacheCoherent E)
+theorem coherent_recordAt_exact {E : Ixon.Env} (hcoherent : ReaderCacheCoherent E)
     {owner : _root_.Address} {constant : Ixon.Constant}
     (hrecord : Ix.Cert.recordAt E owner = some constant) :
-    ∃ lc, E.consts.get? owner = some lc ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok constant := by
+    ∃ lc, E.consts.get? owner = some lc ∧ Ixon.deConstantExact lc.rawBytes = .ok constant := by
   unfold Ix.Cert.recordAt at hrecord
   change (E.consts.get? owner).bind (fun lc => lc.get?) = some constant at hrecord
   cases hget : E.consts.get? owner with
@@ -133,7 +133,7 @@ theorem coherent_recordAt_exact {E : Ixon.Env} (hcoherent : IxVM.V05.ReaderCache
     simp only [hget, Option.bind_some] at hrecord
     have hcache := hcoherent owner lc hget
     rw [hrecord] at hcache
-    cases hdecode : IxVM.V05.Ixon.deConstantExact lc.rawBytes with
+    cases hdecode : Ixon.deConstantExact lc.rawBytes with
     | error reason => rw [hdecode] at hcache; cases hcache
     | ok decoded =>
       simp only [hdecode, Except.toOption, Option.some.injEq] at hcache
@@ -144,43 +144,43 @@ theorem selected_projection_covered {V : View} {b : Admission.Binding}
     (w : HeldReaderAdmissionWitness V b) {owner : _root_.Address} (howner : owner ∈ w.order)
     {constant : Ixon.Constant} (hrecord : Ix.Cert.recordAt w.env owner = some constant)
     {bytes : ByteArray} (hbytes : bytes ∈ recordProjectionImages owner constant) :
-    bytes ∈ IxVM.V05.derivedProjImages V := by
+    bytes ∈ derivedProjImages V := by
   obtain ⟨lc, hget, hdecode⟩ := coherent_recordAt_exact w.coherent hrecord
   obtain ⟨lcV, hview, hraw⟩ := w.selectedRecordsInView owner howner lc hget
   exact derivedProjImages_mem hview (by rw [hraw]; exact hdecode) hbytes
 
 theorem committed_projection_covered {table : RoleTable} {pre : Prelude .anon}
-    (hpre : IxVM.V05.preludeFor table = .ok pre) {owner : _root_.Address} {constant : Ixon.Constant}
+    (hpre : preludeFor table = .ok pre) {owner : _root_.Address} {constant : Ixon.Constant}
     (hrecord : (owner, constant) ∈ pre.records ++ pre.evidence)
     {bytes : ByteArray} (hbytes : bytes ∈ recordProjectionImages owner constant) :
-    bytes ∈ IxVM.V05.committedProjImages := by
-  obtain ⟨hrecords, hevidence⟩ := IxVM.V05.preludeFor_records hpre
-  have source : ∃ row ∈ (IxVM.V05.RoleData.prelude ++ IxVM.V05.RoleData.evidence).toList,
+    bytes ∈ committedProjImages := by
+  obtain ⟨hrecords, hevidence⟩ := Ix.Cert.ReaderFallback.preludeFor_records hpre
+  have source : ∃ row ∈ (RoleData.prelude ++ RoleData.evidence).toList,
       addressOfHex row.1 = some owner ∧ ∃ raw, bytesOfHex row.2 = some raw ∧
-        IxVM.V05.Ixon.deConstantExact raw = .ok constant := by
+        Ixon.deConstantExact raw = .ok constant := by
     rcases Array.mem_append.mp hrecord with hrecord | hrecord
     · obtain ⟨row, hrow, haddress, raw, hraw, hdecode⟩ :=
-        IxVM.V05.decoded_rows "prelude" IxVM.V05.RoleData.prelude hrecords
+        Ix.Cert.FallbackStore.decoded_rows "prelude" RoleData.prelude hrecords
           (owner, constant) (Array.mem_toList_iff.mpr hrecord)
-      obtain ⟨_, hwire, hencoded⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ hdecode
+      obtain ⟨_, hwire, hencoded⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ hdecode
       exact ⟨row, by simp [Array.toList_append, hrow], haddress, raw, hraw,
-        by rw [← hencoded]; exact IxVM.V05.Ixon.deConstantExact_serConstant constant hwire⟩
+        by rw [← hencoded]; exact Ixon.Verify.deConstantExact_serConstant constant hwire⟩
     · obtain ⟨row, hrow, haddress, raw, hraw, hdecode⟩ :=
-        IxVM.V05.decoded_rows "evidence" IxVM.V05.RoleData.evidence hevidence
+        Ix.Cert.FallbackStore.decoded_rows "evidence" RoleData.evidence hevidence
           (owner, constant) (Array.mem_toList_iff.mpr hrecord)
-      obtain ⟨_, hwire, hencoded⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ hdecode
+      obtain ⟨_, hwire, hencoded⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ hdecode
       exact ⟨row, by simp [Array.toList_append, hrow], haddress, raw, hraw,
-        by rw [← hencoded]; exact IxVM.V05.Ixon.deConstantExact_serConstant constant hwire⟩
+        by rw [← hencoded]; exact Ixon.Verify.deConstantExact_serConstant constant hwire⟩
   obtain ⟨row, hrow, haddress, raw, hraw, hdecode⟩ := source
   apply List.mem_flatMap.mpr
-  exact ⟨row, hrow, by simpa only [haddress, hraw, IxVM.V05.rawProjectionImages, hdecode] using hbytes⟩
+  exact ⟨row, hrow, by simpa only [haddress, hraw, rawProjectionImages, hdecode] using hbytes⟩
 
 theorem selected_record_agrees {V : View} {b : Admission.Binding}
     (w : HeldReaderAdmissionWitness V b) {extra : List ByteArray} {calls : List (Call IxVM_A.F)}
     (hno : ¬ V.HashedCollision extra calls) {owner : _root_.Address} (howner : owner ∈ w.order)
     {lc : Ixon.LazyConstant} (hget : w.env.consts.get? owner = some lc)
     {bytes : ByteArray} (hbytes : IxVM.Refinement.Hashed calls bytes)
-    (hhash : IxVM.V05.blake3 bytes = owner) : bytes = lc.rawBytes := by
+    (hhash : _root_.Address.blake3Pure bytes = owner) : bytes = lc.rawBytes := by
   obtain ⟨lcV, hview, hraw⟩ := w.selectedRecordsInView owner howner lc hget
   by_contra hne
   exact hno (.inl ⟨owner, lc.rawBytes, bytes, .inl (.inl ⟨lcV, hview, hraw⟩), hbytes, hne, hhash⟩)
@@ -188,7 +188,7 @@ theorem selected_record_agrees {V : View} {b : Admission.Binding}
 theorem held_image_agrees {V : View} {extra : List ByteArray} {calls : List (Call IxVM_A.F)}
     (hno : ¬ V.HashedCollision extra calls) {held bytes : ByteArray}
     (hheld : held ∈ extra) (hbytes : IxVM.Refinement.Hashed calls bytes)
-    (hhash : IxVM.V05.blake3 bytes = IxVM.V05.blake3 held) : bytes = held := by
+    (hhash : _root_.Address.blake3Pure bytes = _root_.Address.blake3Pure held) : bytes = held := by
   by_contra hne
   exact hno (.inl ⟨_, held, bytes, .inr (.inl ⟨hheld, rfl⟩), hbytes, hne, hhash⟩)
 
@@ -197,7 +197,7 @@ theorem collision_extra_mono {V : View} {small large : List ByteArray} {calls : 
     V.HashedCollision large calls := by
   rcases h with ⟨address, held, bytes, hheld, hashed, different, same⟩ |
     ⟨address, held, image, blk, cb, ms, hheld, hashed, decoded, block, isImage, different,
-      same⟩ | padding
+      same⟩ | padding | ⟨held, bytes, hheld, hashed, different, same⟩
   · refine .inl ⟨address, held, bytes, ?_, hashed, different, same⟩
     rcases hheld with view | ⟨member, hash⟩ | traced
     · exact .inl view
@@ -209,7 +209,11 @@ theorem collision_extra_mono {V : View} {small large : List ByteArray} {calls : 
     · exact .inl view
     · exact .inr (.inl ⟨hsub held member, hash⟩)
     · exact .inr (.inr traced)
-  · exact .inr (.inr padding)
+  · exact .inr (.inr (.inl padding))
+  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed, different, same⟩))
+    rcases hheld with member | traced
+    · exact .inl (hsub held member)
+    · exact .inr traced
 
 theorem collision_into_readerImages {V : View} {claimBytes bindingBytes : ByteArray}
     {calls : List (Call IxVM_A.F)}
@@ -224,8 +228,8 @@ theorem collision_into_readerImages {V : View} {claimBytes bindingBytes : ByteAr
   · exact .inr (.inr (by simp [readerImages, member]))
 
 def DataConsistencySpec (calls : List (Call IxVM_A.F)) (digest : IxVM.Refinement.Digest) : Prop :=
-  ∀ (bytes : ByteArray) (claim : Ix.Claim), IxVM.V05.Claim.de bytes = .ok claim →
-    IxVM.Refinement.packDigest (IxVM.V05.blake3 bytes) = digest → InScope claim →
+  ∀ (bytes : ByteArray) (claim : Ix.Claim), Ix.Claim.de bytes = .ok claim →
+    IxVM.Refinement.packDigest (_root_.Address.blake3Pure bytes) = digest → InScope claim →
       ∀ (V : View) (seeds : List _root_.Address) (b : Admission.Binding),
         ClaimSeeds claim V seeds → DataReaderTable claim V b →
         V.HashedCollision (bytes :: b.bytes :: committedImages) calls ∨
@@ -248,7 +252,7 @@ theorem check_eq (binding : Admission.Binding) (env : Ixon.Env) :
     check binding env = IxVM.Refinement.Assembly.ReaderAdmission.check binding env := rfl
 
 theorem check_sound (W : Type u) [SetTheory W] {V : View} {b : Admission.Binding}
-    (h : check b V.env = true) : Nonempty (IxVM.V05.ReaderAdmissionWitness V b) :=
+    (h : check b V.env = true) : Nonempty (ReaderAdmissionWitness V b) :=
   IxVM.Refinement.Assembly.ReaderAdmission.check_sound W h
 
 end IxVM.Refinement.Assembly.ReaderFootprint

@@ -77,7 +77,7 @@ def OpValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
         RoleOps.OpChecked env₁ (.role r) ty₀ val₀ ty val ∧
         Annotates ty tyD ∧ Annotates val valD ∧
         Reads t R' a (.defnInfo ⟨.role r, [], tyD⟩ valD hint) ∧
-        (∃ c d, recordOf R' a = some c ∧ c.info = .defn d) ∧ a.hash.size = 32 ∧
+        (∃ c d, recordOf R' a = some c ∧ c.info = .defn d) ∧ a.hash.size = 64 ∧
         ∀ E, RecordsFor R' E →
           Decl.ReloadsAs E t (RoleOps.installed env₁ (.role r) ty val hint)
             (.defnInfo ⟨.role r, [], ty⟩ val hint)
@@ -98,7 +98,7 @@ def OpValidationFactsW (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
         RoleOps.OpChecked env₁ (.role r) ty₀ val₀ ty val ∧
         Annotates ty tyD ∧ Annotates val valD ∧
         Reads t R' a (.defnInfo ⟨.role r, [], tyD⟩ valD hint) ∧
-        (∃ c d, recordOf R' a = some c ∧ c.info = .defn d) ∧ a.hash.size = 32 ∧
+        (∃ c d, recordOf R' a = some c ∧ c.info = .defn d) ∧ a.hash.size = 64 ∧
         ∀ E, RecordsFor R' E →
           Decl.ReloadsAs E t (RoleOps.installed env₁ (.role r) ty val hint)
             (.defnInfo ⟨.role r, [], ty⟩ val hint)

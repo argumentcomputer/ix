@@ -1094,9 +1094,9 @@ theorem CheckedConstOriginAt.rekey {κ₁ κ₂ : _root_.Address → Core.KKey} 
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     {E_core : Ixon.Env} {order_role : List _root_.Address} {d d' : Declaration .anon}
     (h : CheckedConstOriginAt κ₁ lim calls t bAddr E_core order_role d d')
-    (agree : ∀ (hp : Heap F) (p : SourceValue F) (a : Bytes.Address), RunTerm calls hp p →
+    (agree : ∀ (hp : Heap F) (p : SourceValue F) (a : Address64), RunTerm calls hp p →
       AddrIn hp p a → κ₂ (ixAddr a) = κ₁ (ixAddr a))
-    (perm : ∀ (hp : Heap F) (p : SourceValue F) (a : Bytes.Address), RunTerm calls hp p →
+    (perm : ∀ (hp : Heap F) (p : SourceValue F) (a : Address64), RunTerm calls hp p →
       ProjIn hp p a → ProjPermitted κ₂ (ixAddr a)) :
     CheckedConstOriginAt κ₂ lim calls t bAddr E_core order_role d d' := by
   cases h with
@@ -1127,7 +1127,7 @@ theorem CheckedConstOriginAt.stored_of_table {calls : List (Call F)} {t : Ix.Ker
     {bAddr : _root_.Address} {E_core : Ixon.Env} {order_role : List _root_.Address}
     {env : Env .anon} {d : Declaration .anon}
     (h : Assembly.CheckedConstOrigin calls t bAddr E_core order_role d)
-    (hcells : ∀ (hp : Heap F) (p : SourceValue F) (a : Bytes.Address), RunTerm calls hp p →
+    (hcells : ∀ (hp : Heap F) (p : SourceValue F) (a : Address64), RunTerm calls hp p →
       AddrIn hp p a → ∃ ci, env.find? (keyOf t (ixAddr a)) = some ci) :
     ∃ lim d', CheckedConstOriginAt (Ctx.stored ⟨E_core, env, t, some lim⟩).κ lim calls t bAddr
       E_core order_role d d' := by

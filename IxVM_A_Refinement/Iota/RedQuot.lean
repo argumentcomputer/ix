@@ -255,7 +255,7 @@ theorem quotLift_substPW (u0 u1 : KLevel) :
 
 /-- **`Quot.lift`'s ι**: `Red.iota` at the stored `Quot.lift`, then the right-hand side's six
 `β`s. -/
-theorem quot_lift_red (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {a b : Bytes.Address}
+theorem quot_lift_red (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {a b : Address64}
     {us mus : List KLevel} {As QA : List KExpr} {a3 q2 : KExpr}
     (haddr : c.t.addressOf? .quotLift = some (ixAddr a)) (hin : c.inForce .quotLift)
     (hmk : c.t.addressOf? .quotMk = some (ixAddr b))
@@ -372,7 +372,7 @@ theorem quot_lift_red (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {a b : B
 
 /-- **`Quot.ind`'s ι**: `Red.iota` at the stored `Quot.ind`, then the right-hand side's five
 `β`s. -/
-theorem quot_ind_red (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {a b : Bytes.Address}
+theorem quot_ind_red (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {a b : Address64}
     {us mus : List KLevel} {As QA : List KExpr} {a3 q2 : KExpr}
     (haddr : c.t.addressOf? .quotInd = some (ixAddr a)) (hin : c.inForce .quotInd)
     (hmk : c.t.addressOf? .quotMk = some (ixAddr b))
@@ -651,7 +651,7 @@ theorem red_quot_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     have hmuslen : mus.length = 1 := (quot_lvEqList_length hmuseq).trans hmlslen
     obtain ⟨hmkaddr, hmkin⟩ := ih.get (.roles .role_is) (by lt_calls) ev274 rc x_mk_addr b .quotMk
       rfl (good.sub fun z hz => by simp [hz]) (RCRep.mono (H178.trans e303) hrc)
-      (Bytes.repAddressRef_heapMono₂ addrTy e303 hb) (fun e => hs0 (Value.field.inj e))
+      (repAddress64Ref_heapMono₂ addrTy e303 hb) (fun e => hs0 (Value.field.inj e))
     -- the levels compared
     have hmls246 : RepList klevelListEnum RepKLevel m246 mls x_mk_lvls := by
       rw [klevelListEnum_eq]; exact KernelLevels.RepKLevelList.mono hmls F246
@@ -713,9 +713,9 @@ theorem red_quot_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     obtain ⟨hcT, hcM, hlast⟩ := ih.get (.whnf .quot_certs) (by lt_calls) ev477 rc
       (.field (n : F)) addr lvls v482 x_mk_addr x_mk_lvls x_qargs types rfl
       (good.sub fun z hz => by simp [hz]) (RCRep.mono H516 hrc) d Γ (types_mono H516 htypes)
-      a b us mus _ QA (Bytes.repAddressRef_heapMono₂ addrTy H516 ha)
+      a b us mus _ QA (repAddress64Ref_heapMono₂ addrTy H516 ha)
       ⟨ls, KernelLevels.RepKLevelList.mono hls H516, hlseq⟩ hRA
-      (Bytes.repAddressRef_heapMono₂ addrTy F516 hb)
+      (repAddress64Ref_heapMono₂ addrTy F516 hb)
       ⟨mls, KernelLevels.RepKLevelList.mono hmls F516, hmuseq⟩
       (tml_mono F516 hQA0) hroleQ hmkaddr hmkin hQA3
       NatAux.field_one_ne_zero
@@ -905,7 +905,7 @@ private theorem quot_certs_seg2 (c : ScopedCtx) (hc : ScopedCoreBase c) {calls c
     (ih : IH c calls) (good : CoreGood c calls) (hsub : ∀ z ∈ cs320, z ∈ calls)
     (hle : cs320.length ≤ calls.length)
     {v57 rc il addr lvls ra mk mklvls ma types : SourceValue F} {m58 m318 : Heap F}
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {us : List KLevel} {RA MA : List KExpr}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {us : List KLevel} {RA MA : List KExpr}
     (sg : Obs.«KernelWhnf::quot_certs».Seg2 v57 rc il addr lvls ra mk mklvls ma types m58
       (.field 1) m318 cs320)
     (hsg1 : v57 = .field 1 → il = .field 1 ∧ ∃ v, us[1]? = some v ∧ v.isNeverZero = true)
@@ -1057,7 +1057,7 @@ theorem quot_certs_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (So
     obtain ⟨e1, hsg1⟩ := quot_certs_seg1 ih (by simp only [List.length_append]; omega) sg65 hus
     obtain ⟨e2, hcT, hlast⟩ := quot_certs_seg2 c hc ih good (fun z hz => by simp [hz])
       (by simp only [List.length_append]; omega) sg325 hsg1 (RCRep.mono e1 hrc)
-      (types_mono e1 htypes) (Bytes.repAddressRef_heapMono₂ addrTy e1 ha) (LvListRep.mono e1 hus)
+      (types_mono e1 htypes) (repAddress64Ref_heapMono₂ addrTy e1 ha) (LvListRep.mono e1 hus)
       (tml_mono e1 hRA) (tml_mono e1 hMA) hrole hMA3
     have E318 := e1.trans e2
     obtain ⟨mls, hmls, hmuseq⟩ := hmus
@@ -1085,7 +1085,7 @@ theorem quot_certs_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (So
     obtain ⟨e1, hsg1⟩ := quot_certs_seg1 ih (by simp only [List.length_append]; omega) sg65 hus
     obtain ⟨e2, hcT, hlast⟩ := quot_certs_seg2 c hc ih good (fun z hz => by simp [hz])
       (by simp only [List.length_append]; omega) sg325 hsg1 (RCRep.mono e1 hrc)
-      (types_mono e1 htypes) (Bytes.repAddressRef_heapMono₂ addrTy e1 ha) (LvListRep.mono e1 hus)
+      (types_mono e1 htypes) (repAddress64Ref_heapMono₂ addrTy e1 ha) (LvListRep.mono e1 hus)
       (tml_mono e1 hRA) (tml_mono e1 hMA) hrole hMA3
     have E318 := e1.trans e2
     have e367 := ObsFn.heap_extends ev367
@@ -1110,7 +1110,7 @@ theorem quot_certs_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (So
     · have hm0eq : m0' = m0 := by simpa using hm0
       subst hm0eq
       obtain ⟨ciM, hfindM, vM, hvM, hrepM⟩ := ih.get (.callees .get_ci) (by lt_calls) ev453 mk b rfl (good.allowedTop (by simp_all)) (by resolve_key)
-        (good.sub fun z hz => by simp [hz]) (Bytes.repAddressRef_heapMono₂ addrTy E341 hb)
+        (good.sub fun z hz => by simp [hz]) (repAddress64Ref_heapMono₂ addrTy E341 hb)
       rw [ld447] at hvM
       injection hvM with hvM
       subst hvM

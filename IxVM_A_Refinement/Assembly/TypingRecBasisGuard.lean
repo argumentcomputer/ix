@@ -69,7 +69,7 @@ theorem basis_rec_pair_spec {fam rcr : Ix.Kernel.Role} {f g : F}
     obtain ⟨-, aR, haR, r', hr', hrR⟩ := RoleVal.basis_pin_prelude hrcr pinRec
     obtain ⟨a', ha', haA⟩ := Core.BaseSeams.addr_mono
       (pinFam.heap_extends.trans (eqFam.heap_extends.trans pinRec.heap_extends)) hA
-    obtain ⟨hv, -⟩ := Lib.address_eq_spec eqRec ha' hr'
+    obtain ⟨hv, -⟩ := Lib.address_eq64_spec eqRec ha' hr'
     have hsame : a' = r' := by
       by_cases hs : a' = r'
       · exact hs
@@ -80,7 +80,7 @@ theorem basis_rec_pair_spec {fam rcr : Ix.Kernel.Role} {f g : F}
   | .other (ev14 := pinFam) (ev51 := eqFam) (hne161 := differs) .. =>
     obtain ⟨-, aF, haF, f', hf', hfF⟩ := RoleVal.basis_pin_prelude hfam pinFam
     obtain ⟨p', hp', hpP⟩ := Core.BaseSeams.addr_mono pinFam.heap_extends hP
-    obtain ⟨hv, -⟩ := Lib.address_eq_spec eqFam hp' hf'
+    obtain ⟨hv, -⟩ := Lib.address_eq64_spec eqFam hp' hf'
     have hPF : P = aF := Option.some.inj (hbound.symm.trans haF)
     have hsame : p' = f' := Claim.ixAddr_injective (hpP.trans (hPF.trans hfF.symm))
     rw [ite_eq_left hsame] at hv
@@ -190,8 +190,8 @@ theorem recScanned_of_route {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Opti
     (ev₁ : ObsFn Core.W "KernelCheck::rec_to_parent_addr"
       [ty, .field p, .field m, .field mi, .field i] h₁ parent h₂ cs₁)
     (hs₁ : ∀ x ∈ cs₁, x ∈ calls) :
-    ∃ (a : Bytes.Address) (dom : Core.KExpr) (us : List Core.KLevel),
-      Bytes.RepAddressRef Core.addrTy h₂ a parent ∧
+    ∃ (a : Address64) (dom : Core.KExpr) (us : List Core.KLevel),
+      RepAddress64Ref Core.addrTy h₂ a parent ∧
       Core.piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
       dom.getAppFn = .const (keyOf t (Core.ixAddr a)) us := by
   let c : Core.ScopedCtx := Core.Ctx.stored ⟨E, env, t, lim⟩
@@ -220,7 +220,7 @@ theorem recGuard_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hnat : RecArmRun calls t A lim) (hinert : InertClause t c)
     (hcover : ∀ env, HandedRefs t envT E₀ A c env → CoverAt t env c)
     (env : Ix.Kernel.Env .anon) (hstep : StepAt.{u} t envT E₀ E lim A c env) :
-    ∃ (a : Bytes.Address) (parent addr result : SourceValue F) (guardHeap final : Heap F)
+    ∃ (a : Address64) (parent addr result : SourceValue F) (guardHeap final : Heap F)
       (guardCalls : List (Call F)),
       RecMajorTie t E₀ A c rc (Core.ixAddr a) ∧
       Core.BaseSeams.addr guardHeap parent (Core.ixAddr a) ∧ Core.BaseSeams.addr guardHeap addr A ∧
@@ -255,7 +255,7 @@ theorem recGuard_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -289,7 +289,7 @@ theorem recGuard_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (htmS.mono hextM) evScan (fun x hx => hsub_chk x (hsubM x (hsScan x hx)))
   exact ⟨a, parent, ap, r_chk, guardHeap, h'_chk, guardCalls,
     ⟨tyP, E', htyP, hann, majorKey_of_piDomAt (by rw [← hsum]; exact hpi) hhead⟩,
-    ⟨a, Bytes.repAddressRef_heapMono₂ Core.addrTy hextG ha, rfl⟩,
+    ⟨a, repAddress64Ref_heapMono₂ Core.addrTy hextG ha, rfl⟩,
     Core.BaseSeams.addr_mono (hextM.trans (evScan.heap_extends.trans hextG)) ha_m, evGuard⟩
 
 end IxVM.Refinement.Typing

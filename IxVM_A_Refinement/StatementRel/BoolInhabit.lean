@@ -102,6 +102,8 @@ theorem boolRun :
     boolParts_eq]
   exact Ix.Kernel.Semantics.declNativeRun_of boolCheck
 
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 100000 in
 /-- **The environment carries the kernel's fold invariant**: the basis environment's, and one
 step for the block. -/
 theorem boolEnv_ok (W : Type u) [SetTheory W] :
@@ -191,7 +193,7 @@ theorem bool_refs :
   decide +kernel
 
 /-- The zero address is not the address of a row (decided). -/
-theorem bool_zero : hasKeyIn boolRows IxVM.V05.Merkle.padding = false := by
+theorem bool_zero : hasKeyIn boolRows Ix.HostAdmission.Merkle.padding = false := by
   decide +kernel
 
 /-- An axiom row sits at the address of a standard axiom's role. -/

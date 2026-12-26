@@ -376,7 +376,7 @@ theorem validated_native_ctor_input {κ : _root_.Address → KKey} [∀ a, Core.
 /-- The observed constructor load and scope check produce their exact input using only the recursive-reference names reached by this constructor type. -/
 theorem observed_native_ctor_input_raw_origin_of_selfReads {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -388,7 +388,7 @@ theorem observed_native_ctor_input_raw_origin_of_selfReads {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -468,7 +468,7 @@ produce the annotated constructor input for that invocation. Hash coverage is re
 this actual load's trace. -/
 theorem observed_native_ctor_input_raw_origin_of_blobAgreement {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -480,7 +480,7 @@ theorem observed_native_ctor_input_raw_origin_of_blobAgreement {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -522,7 +522,7 @@ theorem observed_native_ctor_input_raw_origin_of_blobAgreement {base : Core.Ctx}
 /-- Compatibility with full observed-blob membership. -/
 theorem observed_native_ctor_input_raw_origin {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -534,7 +534,7 @@ theorem observed_native_ctor_input_raw_origin {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -549,7 +549,7 @@ theorem observed_native_ctor_input_raw_origin {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -575,7 +575,7 @@ theorem observed_native_ctor_input_raw_origin {base : Core.Ctx}
 /-- The constructor annotation origin, with its additional raw-syntax image omitted. -/
 theorem observed_native_ctor_input_origin_of_blobAgreement {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -587,7 +587,7 @@ theorem observed_native_ctor_input_origin_of_blobAgreement {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -629,7 +629,7 @@ theorem observed_native_ctor_input_origin_of_blobAgreement {base : Core.Ctx}
 /-- Compatibility with full observed-blob membership. -/
 theorem observed_native_ctor_input_origin {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -641,7 +641,7 @@ theorem observed_native_ctor_input_origin {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -656,7 +656,7 @@ theorem observed_native_ctor_input_origin {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -679,7 +679,7 @@ theorem observed_native_ctor_input_origin {base : Core.Ctx}
 /-- The original per-read constructor interface, omitting its retained annotation origin. -/
 theorem observed_native_ctor_input_of_blobAgreement {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -691,7 +691,7 @@ theorem observed_native_ctor_input_of_blobAgreement {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -725,7 +725,7 @@ theorem observed_native_ctor_input_of_blobAgreement {base : Core.Ctx}
 /-- Compatibility with full observed-blob membership. -/
 theorem observed_native_ctor_input {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -737,7 +737,7 @@ theorem observed_native_ctor_input {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (indexChecked : ctorIdx = .field j)
@@ -752,7 +752,7 @@ theorem observed_native_ctor_input {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -767,7 +767,7 @@ theorem observed_native_ctor_input {base : Core.Ctx}
 
 /-- A later raw constructor query agrees with the annotation constructed by its actual
 scope-checked load, whether or not that constructor is installed in the semantic stage. -/
-theorem native_ctor_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_reload_of_blobAgreement {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -792,7 +792,7 @@ theorem native_ctor_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes.Add
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
@@ -842,7 +842,7 @@ theorem native_ctor_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes.Add
   exact ⟨_, valueAt, represented⟩
 
 /-- Compatibility with full observed-blob membership. -/
-theorem native_ctor_reload {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_reload {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -867,18 +867,18 @@ theorem native_ctor_reload {base : Core.Ctx} {block : Bytes.Address} {i j : F}
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     Decl.CIPtrRepExact base.κ h' ptr (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) := by
   exact native_ctor_reload_of_blobAgreement source blockShape memberAt ctorAt ctorIndex stored built planned image read varsBounded levelsDefined loaded goodLoad blockRep keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)
 
 /-- Repeated constructor loads also retain the same raw syntax, including let cells. -/
-theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -906,7 +906,7 @@ theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {bl
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
@@ -918,11 +918,11 @@ theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {bl
         value = .construct Core.kciEnum "Ctor" [nl, ty, parent, member, ctorIndex, params, fields, safety] →
         ∀ d Γ, Decl.RawTmExact base.κ d Γ h' 0 rawSyntax cv.type ty) ∧
       ctor.params.toNat < 72057594037927936 ∧ ctor.fields.toNat < 72057594037927936 ∧
-      ∃ (typePtr parentPtr : SourceValue F) (parent : Bytes.Address),
+      ∃ (typePtr parentPtr : SourceValue F) (parent : Address64),
         value = .construct Core.kciEnum "Ctor"
           [.field (ctor.lvls.toNat : F), typePtr, parentPtr, .field i, .field j,
             .field (ctor.params.toNat : F), .field (ctor.fields.toNat : F), Ingress.repBoolField ctor.isUnsafe] ∧
-        Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
+        RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
   obtain ⟨_, _, _, bytes, src, ms, member, ct, blobs, value, hashed, address, decoded, _,
     srcShape, memberAt', ctorAt', hashedBlobs, valueAt, raw, tree', plan', built', planned', levels⟩ :=
     Ingress.get_ci_cprj_origin_spec goodLoad.2 blockRep loaded
@@ -942,11 +942,11 @@ theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {bl
   subst ct
   have metadata : ctor.params.toNat < 72057594037927936 ∧
       ctor.fields.toNat < 72057594037927936 ∧
-      ∃ (typePtr parentPtr : SourceValue F) (parent : Bytes.Address),
+      ∃ (typePtr parentPtr : SourceValue F) (parent : Address64),
         value = .construct Core.kciEnum "Ctor"
           [.field (ctor.lvls.toNat : F), typePtr, parentPtr, .field i, .field j,
             .field (ctor.params.toNat : F), .field (ctor.fields.toNat : F), Ingress.repBoolField ctor.isUnsafe] ∧
-        Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
+        RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
     obtain ⟨_, _, paramsBound, fieldsBound, _, typePtr, parentPtr, parent,
       parentEq, parentRep, valueShape, _⟩ := raw
     exact ⟨paramsBound, fieldsBound, typePtr, parentPtr, parent,
@@ -980,7 +980,7 @@ theorem native_ctor_raw_reload_with_shape_of_blobAgreement {base : Core.Ctx} {bl
   exact ⟨_, valueAt, represented, rawAt, metadata⟩
 
 /-- Compatibility with full observed-blob membership. -/
-theorem native_ctor_raw_reload_with_shape {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_raw_reload_with_shape {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -1008,12 +1008,12 @@ theorem native_ctor_raw_reload_with_shape {base : Core.Ctx} {block : Bytes.Addre
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ value, loadValue h' ptr = .ok value ∧
       Decl.CIRepExact base.κ h' value (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) ∧
@@ -1021,15 +1021,15 @@ theorem native_ctor_raw_reload_with_shape {base : Core.Ctx} {block : Bytes.Addre
         value = .construct Core.kciEnum "Ctor" [nl, ty, parent, member, ctorIndex, params, fields, safety] →
         ∀ d Γ, Decl.RawTmExact base.κ d Γ h' 0 rawSyntax cv.type ty) ∧
       ctor.params.toNat < 72057594037927936 ∧ ctor.fields.toNat < 72057594037927936 ∧
-      ∃ (typePtr parentPtr : SourceValue F) (parent : Bytes.Address),
+      ∃ (typePtr parentPtr : SourceValue F) (parent : Address64),
         value = .construct Core.kciEnum "Ctor"
           [.field (ctor.lvls.toNat : F), typePtr, parentPtr, .field i, .field j,
             .field (ctor.params.toNat : F), .field (ctor.fields.toNat : F), Ingress.repBoolField ctor.isUnsafe] ∧
-        Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
+        RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block := by
   exact native_ctor_raw_reload_with_shape_of_blobAgreement source blockShape memberAt ctorAt ctorIndex stored built planned image rawImage read varsBounded levelsDefined loaded goodLoad blockRep keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)
 
 /-- The paired constructor reload interface, omitting the retained metadata shape. -/
-theorem native_ctor_raw_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_raw_reload_of_blobAgreement {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -1057,7 +1057,7 @@ theorem native_ctor_raw_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
@@ -1074,7 +1074,7 @@ theorem native_ctor_raw_reload_of_blobAgreement {base : Core.Ctx} {block : Bytes
   exact ⟨value, loadedValue, represented, rawAt⟩
 
 /-- Compatibility with full observed-blob membership. -/
-theorem native_ctor_raw_reload {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem native_ctor_raw_reload {base : Core.Ctx} {block : Address64} {i j : F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
     (blockShape : source.value.info = .muts members)
@@ -1102,12 +1102,12 @@ theorem native_ctor_raw_reload {base : Core.Ctx} {block : Bytes.Address} {i j : 
     {h h' : Heap F} {blockArg ptr : SourceValue F} {calls : List (Call F)}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j] h ptr h' calls)
     (goodLoad : Core.Good base calls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h block blockArg)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = base.κ a)
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
       cx.blob a = some bytes) :
     ∃ value, loadValue h' ptr = .ok value ∧
       Decl.CIRepExact base.κ h' value (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) ∧

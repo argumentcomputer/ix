@@ -22,7 +22,7 @@ open Ix.Kernel (ConstantInfo ConstantVal IndCaps)
 universe u
 
 /-- The committed table binds every role to a 32-byte address. -/
-theorem ctab_bound_size : ∀ p ∈ ctab.bound.toList, p.2.hash.size = 32 := by
+theorem ctab_bound_size : ∀ p ∈ ctab.bound.toList, p.2.hash.size = 64 := by
   decide +kernel
 
 /-- **The store-key clause at the environment of the pins**, under the committed table. -/

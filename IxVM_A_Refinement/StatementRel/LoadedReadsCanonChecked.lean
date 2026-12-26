@@ -364,7 +364,7 @@ theorem checkedAtFull_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -416,7 +416,7 @@ theorem mutsMember_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls)
     {order_role : List _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {k : Nat} {d : Ixon.Definition} (hrecB : Ix.Cert.recordAt E B = some cb)
     (hmuts : cb.info = .muts ms) (hk : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
-    (hnot_role : IxVM.V05.memberAddr B k (.defn d) ∉ order_role)
+    (hnot_role : memberAddr B k (.defn d) ∉ order_role)
     (hm : Claim.MutsMemberCheckedAtFull calls bAddr t B ms k)
     {env : Ix.Kernel.Env .anon} (hstored : Decl.UsedRefsStored t env cb) :
     ∃ (lim : Nat) (ty₀ val₀ ty' val' : Ix.Kernel.Expr .anon),
@@ -435,12 +435,12 @@ theorem mutsMember_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls)
         Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨E, env, t, some lim⟩).κ lim calls t bAddr
           E order_role
           (defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
           (defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
-        Reads t E (IxVM.V05.memberAddr B k (.defn d))
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
+        Reads t E (memberAddr B k (.defn d))
           (defnConst d.kind
-            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) := by
+            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) := by
   obtain ⟨hk64, hchk, hrec⟩ := mutsMember_record hbound hS hcov hm hk
   have hmem' : Ixon.MutConst.defn d ∈ ms.toList :=
     List.mem_of_getElem? (by rw [Array.getElem?_toList]; exact hk)
@@ -483,7 +483,7 @@ theorem mutsMember_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls)
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -493,7 +493,7 @@ theorem mutsMember_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls)
       htr'.toRaw
   obtain ⟨h1, h2, h3, h4, -⟩ :=
     checkedDefn_core (E := E) (order_role := order_role)
-      (decl_addr := IxVM.V05.memberAddr B k (.defn d)) ht hbound hnot_role hsafe hrc_m hblob raw' hty
+      (decl_addr := memberAddr B k (.defn d)) ht hbound hnot_role hsafe hrc_m hblob raw' hty
       hval ev_chk hsub_chk
   have hrecur : Ingress.defnMemberRecurAddrs d B ms.toList = [] := by
     have hf := (Ingress.defnIsUnsafeCI_eq_false_iff d).mpr hsafe
@@ -518,7 +518,7 @@ theorem mutsMember_defn_canon (ht : t.check = .ok ()) (hbound : Bounded calls)
     (fun i hi => hused i (List.mem_append_right _ hi)) hstored htmV
   exact ⟨lim, ty₀, val₀, ty', val', hty, hval, h1, h2, h3, h4, hcT, hcV, fun hn =>
     ⟨checkedDefn_at (E := E) (order_role := order_role)
-      (decl_addr := IxVM.V05.memberAddr B k (.defn d)) hnot_role hsafe hrc_m hnlvls h1 h2 h3 h4
+      (decl_addr := memberAddr B k (.defn d)) hnot_role hsafe hrc_m hnlvls h1 h2 h3 h4
       hannT hannV htmT' htmV' ev_chk hsub_chk hn, hreads hn⟩⟩
 
 /-! ## The two inputs of a step, together -/
@@ -576,7 +576,7 @@ theorem mutsMember_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     {order_role : List _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {k : Nat} {d : Ixon.Definition} (hrecB : Ix.Cert.recordAt E B = some cb)
     (hmuts : cb.info = .muts ms) (hk : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
-    (hnot_role : IxVM.V05.memberAddr B k (.defn d) ∉ order_role)
+    (hnot_role : memberAddr B k (.defn d) ∉ order_role)
     (hm : Claim.MutsMemberCheckedAtFull calls bAddr t B ms k)
     {env : Ix.Kernel.Env .anon} (hstored : Decl.UsedRefsStored t env cb) :
     ∃ (lim : Nat) (ty₀ val₀ ty' val' : Ix.Kernel.Expr .anon),
@@ -584,19 +584,19 @@ theorem mutsMember_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
         Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨E, env, t, some lim⟩).κ lim calls t bAddr
           E order_role
           (defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
           (defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
-        Reads t E (IxVM.V05.memberAddr B k (.defn d))
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
+        Reads t E (memberAddr B k (.defn d))
           (defnConst d.kind
-            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
+            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
         ∀ E' : Ixon.Env,
-          recordOf E' (IxVM.V05.memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
+          recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
           recordOf E' B = some cb →
           (∀ x b, E.blobs.get? x = some b → E'.blobs.get? x = some b) →
           ∀ cn ∈ IxVM.Consistency.installs
               (defnDecl d.kind
-                ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+                ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
                 hn),
             Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   obtain ⟨hk64, -, -⟩ := mutsMember_record hbound hS hcov hm hk
@@ -606,7 +606,7 @@ theorem mutsMember_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     ⟨(hall hn).1, (hall hn).2, fun E' hproj' hblock' hblobs cn hcn => ?_⟩⟩
   rw [installs_defnDecl] at hcn
   have hcn' : cn = defnConst d.kind
-      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
     List.mem_singleton.mp hcn
   subst hcn'
   exact reloadsAs_member_cons ht hk64 hproj' hblock' hmuts hk hlogic hblobs hty hval h1 h2

@@ -135,13 +135,13 @@ theorem streamReadBare_filter_full {md : Mode} {cx : Ctx md} (hrk : RolesKeyed c
 /-- The approved coherent admission witness supplies an actual, separately constructed
 bare role stream. Its declarations are the generated-declaration filter of the checked stream. -/
 theorem admitted_streamReadBare {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
-    (w : IxVM.V05.ReaderAdmissionWitness V b) :
-    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 w.table w.prelude
+    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
+    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash w.table w.prelude
       (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env)
     ∃ final decls, StreamReadBare cx w.prelude.state (Ix.Cert.Stream.decodedOf w.env w.order)
       final decls ∧ w.fullDecls.toList.filter (fun d => !d.isGenerated) = decls.toList := by
   dsimp only
-  have hrk := streamContext_rolesKeyed IxVM.V05.blake3 w.table w.prelude
+  have hrk := streamContext_rolesKeyed _root_.Address.admissionHash w.table w.prelude
     (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env)
   have hstream := readRecords_spec w.read
   have hheight : ∀ k : CName .anon, NonAuxKey k → w.prelude.state.heights[k]? = w.prelude.state.heights[k]? :=

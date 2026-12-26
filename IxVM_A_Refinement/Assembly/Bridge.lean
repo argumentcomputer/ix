@@ -58,11 +58,11 @@ structure DeclOriginAt
   usedClosureOrder :
     IxVM.Consistency.UsedClosureOrderAt t E
       (fun a => a ∈ seeds ∨ IxVM.Refinement.BindingSeeds t a) order
-  authentic_consts : ∀ a lc, E.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a
-  authentic_blobs : ∀ a bytes, E.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a
+  authentic_consts : ∀ a lc, E.consts.get? a = some lc → _root_.Address.blake3Pure lc.rawBytes = a
+  authentic_blobs : ∀ a bytes, E.blobs.get? a = some bytes → _root_.Address.blake3Pure bytes = a
   exact_order :
     ∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c
   good_core : Core.Good ⟨E_core, env_pre, t, none⟩ calls
   envDecoded_core : Ingress.EnvDecoded E_core
   noInternalCollision_core : ¬ Ingress.EnvInternalCollision E_core
@@ -73,7 +73,7 @@ structure DeclOriginAt
   blobs_core : E_core.blobs = E.blobs
   streamReadBare :
     StreamReadBare
-      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
+      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
       pre.state (Ix.Cert.Stream.decodedOf E order) st' decls
   keepsPrelude : Ix.Kernel.Reader.State.keepsPrelude pre.state st' = true
@@ -161,7 +161,7 @@ theorem consistentReadRole_of_rolePrelude_declsStrong
     (hseeds_clm : IxVM.Consistency.ClaimSeeds clm V seeds)
     (hrt : IxVM.Consistency.ReaderTable clm V b)
     (hadmV : TableAdmittedComplete V b)
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hseedOk : ∀ a ∈ seeds, ¬ IxVM.Consistency.OutsideLogicAt E₀ a ∧ ¬ IxVM.Consistency.InertAt t a)
     (hwalk : Claim.WalkedClaim calls t E₀ seeds)

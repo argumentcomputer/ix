@@ -97,8 +97,8 @@ reference is `Ok` (the scan stopped there) or entered. -/
 def ScanEntry (calls : List (Call F)) (Ok : _root_.Address → Prop)
     (within : List _root_.Address) (x : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = x ∧
-    IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = x ∧
+    Ixon.deConstant rawBytes = .ok c ∧ Ixon.deConstantExact rawBytes = .ok c ∧
     (Ok (Ix.Cert.ownerOf x c) ∨ Ix.Cert.ownerOf x c ∈ within) ∧
     ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
       Ok c.refs.toList[j] ∨ c.refs.toList[j] ∈ within
@@ -159,9 +159,9 @@ def ScanSeam (x_tbl x_lim x_needs : SourceValue F) (h₀ : Heap F)
 
 private theorem refs_size_lt_bound_scan {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -178,7 +178,7 @@ private theorem scan_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : Heap
          {x_refs x_used r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel → Heap.Extends h₀ h →
          i + refs.length < 8589934592 →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
          Claim.RepSortedIdxFrom h idxs i x_used →
          ObsFn W "KernelRoles::op_order_scan_list"
            [x_tbl, x_lim, x_needs, x_refs, x_used, .field (i : F)] h r h' calls →
@@ -342,7 +342,7 @@ private theorem scan_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : Heap
       obtain ⟨ext_seg, entered₁, hcl₁, hown⟩ := hseg
       obtain ⟨ext_idx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono ext_seg) ev467
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem m457 c.refs.toList
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem m457 c.refs.toList
             x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
@@ -460,7 +460,7 @@ theorem op_order_scan_list_spec {x_tbl x_lim x_needs : SourceValue F} {h₀ : He
     {i : Nat} {refs : List _root_.Address} {idxs : List Nat}
     {x_refs x_used r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbase : Heap.Extends h₀ h) (hbound : i + refs.length < 8589934592)
-    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs)
+    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs)
     (hidxs : Claim.RepSortedIdxFrom h idxs i x_used)
     (ev : ObsFn W "KernelRoles::op_order_scan_list"
       [x_tbl, x_lim, x_needs, x_refs, x_used, .field (i : F)] h r h' calls) :

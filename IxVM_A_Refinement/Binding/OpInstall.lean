@@ -63,7 +63,7 @@ theorem recordsFor_exists {R : Ixon.Env} (hcomm : AgreesCommitted R) : ∃ E, Re
   have hnh : ∀ b, ¬ Hashed ([] : List (Call F)) b := by
     rintro b ⟨c, hc, -⟩
     cases hc
-  have hnp : ∀ x b, ¬ IxVM.V05.View.Preimage ⟨{}, []⟩ x b := by
+  have hnp : ∀ x b, ¬ IxVM.Refinement.View.Preimage ⟨{}, []⟩ x b := by
     rintro x b (⟨lc, hlc, -⟩ | hb | ⟨rb, hrb, -⟩ | ⟨tr, htr, -⟩)
     · have h' : ({} : Ixon.Env).consts.get? x = some lc := hlc
       rw [TableInhabit.emptyStore_consts] at h'
@@ -83,11 +83,12 @@ theorem recordsFor_exists {R : Ixon.Env} (hcomm : AgreesCommitted R) : ∃ E, Re
   · rw [TableInhabit.emptyStore_consts] at h
     cases h
   · rintro ((⟨x, held, bytes, -, hh, -⟩ | ⟨x, held, image, blk, cb, ms, -, hh, -⟩ |
-        ⟨bytes, hpre | hh, -⟩) | ⟨x, held, bytes, -, hh, -⟩ |
+        ⟨bytes, hpre | hh, -⟩ | ⟨held, bytes, -, hh, -⟩) | ⟨x, held, bytes, -, hh, -⟩ |
         ⟨x, held, image, -, ⟨blk, cb, ms, hh, -⟩, -⟩)
     · exact hnh _ hh
     · exact hnh _ hh
     · exact hnp _ _ hpre
+    · exact hnh _ hh
     · exact hnh _ hh
     · exact hnh _ hh
     · exact hnh _ hh
@@ -497,7 +498,7 @@ theorem roleOp_step {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} (hL :
     (hty : Annotates ty tyD) (hval : Annotates val valD)
     (hreads : Reads t R' a (.defnInfo ⟨.role r, [], tyD⟩ valD hint))
     (hsolo : ∃ c d, recordOf R' a = some c ∧ c.info = .defn d)
-    (hsize : a.hash.size = 32)
+    (hsize : a.hash.size = 64)
     (hreload : ∀ E, RecordsFor R' E →
       Decl.ReloadsAs E t (RoleOps.installed env₁ (.role r) ty val hint)
         (.defnInfo ⟨.role r, [], ty⟩ val hint)) :

@@ -1,7 +1,7 @@
 import IxVM_A_Refinement.Core.Steps.Whnf
 import IxVM_A_Refinement.Core.Certs
 import IxVM_A_Refinement.Core.Det
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A_Refinement.Nat.Basic
 
 /-! # Step lemmas of `KernelWhnf`'s ι helpers: rule lookup, telescope peeling, the parent scan
@@ -191,7 +191,7 @@ theorem se_addr_in_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : He
   · obtain rfl := RepList.nil_of_load hms ld12
     exact ⟨by simp [he20], he21⟩
   · obtain ⟨b, ms', rfl, hb, -⟩ := RepList.cons_of_load hms ld12
-    obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+    obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
     have hab : a = b := by
       by_contra hne
       rw [ite_eq_right hne] at hr1
@@ -199,7 +199,7 @@ theorem se_addr_in_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : He
     subst hab
     exact ⟨by simp [he75], he76⟩
   · obtain ⟨b, ms', rfl, hb, hms'⟩ := RepList.cons_of_load hms ld12
-    obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+    obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
     have hab : a ≠ b := by
       intro e
       rw [ite_eq_left e] at hr1

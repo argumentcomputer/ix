@@ -190,7 +190,7 @@ def ctorOfAt (E : Ixon.Env) (a : _root_.Address) : Option (Option CtorData) :=
 /-- **The readings of the store `E`** under the role table `t`; whether a block is on the modeled
 route is the dispatch's answer (`Route.blockRoute`, the model of `block_is_modeled`). -/
 noncomputable def ReconView.ofStore (t : Ix.Kernel.RoleTable) (E : Ixon.Env) : ReconView :=
-  ⟨indDataAt t E, ctorAt t E, IxVM.V05.ctorAddr, keyOf t, keyAddr t, unfoldAt t E,
+  ⟨indDataAt t E, ctorAt t E, IxVM.Consistency.ctorAddr, keyOf t, keyAddr t, unfoldAt t E,
     ctorOfAt E, Route.blockRoute E⟩
 
 /-! ## The record-level form -/
@@ -201,7 +201,7 @@ is the first recursor of the record whose major premise names the entry's addres
 auxiliary also its parameters and levels; `RecordFlat` ties recursor `k` to entry `k` with its
 parameters and levels, so over entries that differ the peer of entry `k` is recursor `k`. -/
 def recAddrs (rb : _root_.Address) (rs : Array Ixon.MutConst) : List _root_.Address :=
-  rs.toList.zipIdx.map fun p => IxVM.V05.memberAddr rb p.2 p.1
+  rs.toList.zipIdx.map fun p => memberAddr rb p.2 p.1
 
 /-- **A recursor of the record `rb` against the reconstruction at its position `k`**: its type,
 in the canonical reading over the record's tables at the member's root (`loadedAt`, positional

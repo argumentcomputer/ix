@@ -30,42 +30,42 @@ theorem RawRecordCoverage.unrestricted (c : Ctx) (calls : List (Call F)) :
 /-- Canonical record identities at selected successful inductive metadata queries. -/
 structure RawRecordFacts (c : ScopedCtx) : Prop where
   inductiveRead : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F),
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
     c.allowedTop "Ingress::get_ci" [addr] h → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
     ∃ (cm cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
       Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧
-      Bytes.RepAddressRef addrTy h' b blk ∧ idx = .field i ∧
+      RepAddress64Ref addrTy h' b blk ∧ idx = .field i ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩ ∧
       Ix.Cert.recordAt c.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind)
 
 theorem RawRecordFacts.inductRecord {c : ScopedCtx} (facts : RawRecordFacts c)
-    (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
+    (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
     (nl ty np ni nc u blk idx : SourceValue F)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (allowed : c.allowedTop "Ingress::get_ci" [addr] h) (good : Good c.toCtx cs)
-    (ha : Bytes.RepAddressRef addrTy h a addr)
+    (ha : RepAddress64Ref addrTy h a addr)
     (loaded : loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])) :
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ Bytes.RepAddressRef addrTy h' b blk ∧
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ RepAddress64Ref addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩ := by
   obtain ⟨cm, _, _, _, b, i, hcm, hb, hi, hp, _⟩ :=
     facts.inductiveRead addr ptr h h' cs a nl ty np ni nc u blk idx ev allowed good ha loaded
   exact ⟨cm, b, i, hcm, hb, hi, hp⟩
 
 theorem RawRecordFacts.inductBlock {c : ScopedCtx} (facts : RawRecordFacts c)
-    (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a b : Bytes.Address)
+    (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a b : Address64)
     (nl ty np ni nc u blk : SourceValue F) (i : F)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (allowed : c.allowedTop "Ingress::get_ci" [addr] h) (good : Good c.toCtx cs)
-    (ha : Bytes.RepAddressRef addrTy h a addr)
+    (ha : RepAddress64Ref addrTy h a addr)
     (loaded : loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, np, ni, nc, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef addrTy h' b blk) :
+    (hb : RepAddress64Ref addrTy h' b blk) :
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt c.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind) := by

@@ -35,9 +35,9 @@ local macro "rec_lt_calls" : tactic =>
 answers the constant `find?` stores at that key, or a value that is not a definition. -/
 def WrapLoads (c : Ctx) (κ : _root_.Address → KKey)
     (find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)) : Prop :=
-  ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr → κ (ixAddr a) ≠ unresolvedKey →
+    RepAddress64Ref addrTy h a addr → κ (ixAddr a) ≠ unresolvedKey →
       (∃ ci, find? (κ (ixAddr a)) = some ci ∧ CIPtrRep κ h' ptr ci) ∨
       (∀ v, loadValue h' ptr = .ok v → ∀ xs, v ≠ .construct kciEnum "Defn" xs)
 
@@ -440,7 +440,7 @@ private theorem wrapL_rel_family {c : Ctx} {κ : _root_.Address → KKey}
           subst hc691
           obtain ⟨sa, fa, Ea, rfl, rfl, hsa, hEa⟩ := hG.proj_of_load ld192
           obtain ⟨sb, fb, Eb, rfl, rfl, hsb, hEb⟩ := hD.proj_of_load ld580
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev625 hsa hsb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev625 hsa hsb
           obtain ⟨hiz, rfl⟩ := Lib.is_zero_spec ev647
           have hs_eq : sa = sb := by
             by_cases hab : sa = sb
@@ -547,7 +547,7 @@ private theorem wrapL_getAppFn_mkAppN_eq : ∀ (As : List KExpr) (f : KExpr),
 
 /-- `KernelCheck::wrap_rel` returning `.field 1` on two application spines over literal constant
 heads compares the heads' level lists literally. -/
-theorem wrapL_rel_appHeadConstLvls {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel} :
+theorem wrapL_rel_appHeadConstLvls {a_g a_d : Address64} {ls_g ls_d : List KLevel} :
     ∀ {xg xd : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       AppHeadConstLvls h a_g ls_g xg →
       AppHeadConstLvls h a_d ls_d xd →
@@ -661,7 +661,7 @@ compares the two domains' head level lists literally: the domain of `T` is not c
 wrapper, since `T` is stored as an inductive, not a definition. -/
 theorem wrapL_rel_forallDomHeadLvls
     {c : Ctx} {κ : _root_.Address → KKey} {find? : KKey → Option (Ix.Kernel.ConstantInfo .anon)}
-    {T : KKey} {a_g a_d : Bytes.Address} {ls_g ls_d : List KLevel}
+    {T : KKey} {a_g a_d : Address64} {ls_g ls_d : List KLevel}
     (hlf : WrapLoads c κ find?)
     (hT_ind : ∃ cv caps, find? T = some (.indInfo cv caps)) :
     ∀ (m : Nat) {k : Nat} {xg xd : SourceValue F} {h h' : Heap F} {cs : List (Call F)},

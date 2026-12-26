@@ -50,10 +50,10 @@ inductive TmR (κ : _root_.Address → KKey) (h : Heap F) : KExpr → SourceValu
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [lp]))
       (rl : Ingress.RawKLevel h l lp) :
       TmR κ h (.sort l) (.ptr (.enum kexprEnum) addr)
-  | const {addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address} {ls : List KLevel}
+  | const {addr : Nat} {ap lsp : SourceValue F} {a : Address64} {ls : List KLevel}
       [res : Resolved (κ (ixAddr a))]
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (rls : Ingress.RawKLevelList h ls lsp) :
+      (ra : RepAddress64Ref addrTy h a ap) (rls : Ingress.RawKLevelList h ls lsp) :
       TmR κ h (.const (κ (ixAddr a)) ls) (.ptr (.enum kexprEnum) addr)
   | app {addr : Nat} {fp ap : SourceValue F} {Ef Ea : KExpr}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
@@ -79,10 +79,10 @@ inductive TmR (κ : _root_.Address → KKey) (h : Heap F) : KExpr → SourceValu
       (cell : h[addr]? = some (.construct kexprEnum "Lit" [.construct klitEnum "Str" [bp]]))
       (rb : Bytes.RepByteStream byteListEnum h bytes bp) (hs : StrBytes s bytes) :
       TmR κ h (.lit (.strVal s)) (.ptr (.enum kexprEnum) addr)
-  | proj {addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {E : KExpr}
+  | proj {addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {E : KExpr}
       [res : Resolved (κ (ixAddr a))] [perm : ProjPermitted κ (ixAddr a)]
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (re : TmR κ h E ep) :
+      (ra : RepAddress64Ref addrTy h a ap) (re : TmR κ h E ep) :
       TmR κ h (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) addr)
 
 theorem TmR.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {E : KExpr} {p : SourceValue F}
@@ -91,7 +91,7 @@ theorem TmR.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {E : KExpr}
   | bvar cell hs => exact .bvar (ext.getElem?_eq cell) hs
   | sort cell rl => exact .sort (ext.getElem?_eq cell) (rl.mono ext)
   | const cell ra rls =>
-    exact .const (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .const (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
       (rls.mono ext)
   | app cell _ _ ihf iha => exact .app (ext.getElem?_eq cell) ihf iha
   | lam cell _ _ rl iht ihb => exact .lam (ext.getElem?_eq cell) iht ihb (rl.mono ext)
@@ -102,7 +102,7 @@ theorem TmR.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {E : KExpr}
   | litStr cell rb hs =>
     exact .litStr (ext.getElem?_eq cell) (Bytes.repByteStream_heapMono₂ _ ext rb) hs
   | proj cell ra _ ihe =>
-    exact .proj (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) ihe
+    exact .proj (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra) ihe
 
 /-! ## Inversions -/
 
@@ -134,7 +134,7 @@ theorem TmR.cell_of_load {v : SourceValue F} (rep : TmR κ h E p) (hl : loadValu
 
 theorem TmR.const_of_load {ap lsp : SourceValue F} (rep : TmR κ h E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Const" [ap, lsp])) :
-    ∃ a ls, E = .const (κ (ixAddr a)) ls ∧ Bytes.RepAddressRef addrTy h a ap ∧
+    ∃ a ls, E = .const (κ (ixAddr a)) ls ∧ RepAddress64Ref addrTy h a ap ∧
       Ingress.RawKLevelList h ls lsp := by
   cases rep with
   | const cell ra rls =>
@@ -200,9 +200,9 @@ theorem TmR.letE_of_load {tp vp bp : SourceValue F} (rep : TmR κ h E p)
 
 theorem TmR.proj_of_load {ap fp ep : SourceValue F} (rep : TmR κ h E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Proj" [ap, fp, ep])) :
-    ∃ (a : Bytes.Address) (i : F) (E₁ : KExpr),
+    ∃ (a : Address64) (i : F) (E₁ : KExpr),
       fp = .field i ∧ E = .proj (κ (ixAddr a)) (ZMod.val i) E₁ ∧
-      Bytes.RepAddressRef addrTy h a ap ∧ TmR κ h E₁ ep ∧
+      RepAddress64Ref addrTy h a ap ∧ TmR κ h E₁ ep ∧
       Resolved (κ (ixAddr a)) ∧ ProjPermitted κ (ixAddr a) := by
   cases rep with
   | @proj addr ap' ep' a i E₁ res perm cell ra re =>
@@ -303,19 +303,19 @@ private theorem cert_snoc_cell {h : Heap F} {x : SourceValue F} :
   simp
 
 private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : SourceValue F)
-    (b : Bytes.Address) (val : KExpr) (hvc : val.looseBVarsBounded 0 = true)
+    (b : Address64) (val : KExpr) (hvc : val.looseBVarsBounded 0 = true)
     (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b) :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)), ObsFn W fname args h r h' cs →
       fname = "KernelSubst::subst_const" → ∀ (e : SourceValue F) (X : KExpr),
-        args = [e, a, v] → TmR κ h X e → Bytes.RepAddressRef addrTy h b a → TmR κ h val v →
+        args = [e, a, v] → TmR κ h X e → RepAddress64Ref addrTy h b a → TmR κ h val v →
         TmR κ h' (Expr.substConstAll (κ (ixAddr b)) val X) r ∧
           ∀ h₂, Heap.Extends h' h₂ → ∀ x, AddrIn h₂ r x →
             AddrIn h₂ v x ∨ (AddrIn h₂ e x ∧ x ≠ b) ∨ ProjIn h₂ e x :=
   ObsFn.strong_induction (world := W)
     (fun fname args h r h' cs => fname = "KernelSubst::subst_const" →
       ∀ (e : SourceValue F) (X : KExpr),
-        args = [e, a, v] → TmR κ h X e → Bytes.RepAddressRef addrTy h b a → TmR κ h val v →
+        args = [e, a, v] → TmR κ h X e → RepAddress64Ref addrTy h b a → TmR κ h val v →
         TmR κ h' (Expr.substConstAll (κ (ixAddr b)) val X) r ∧
           ∀ h₂, Heap.Extends h' h₂ → ∀ x, AddrIn h₂ r x →
             AddrIn h₂ v x ∨ (AddrIn h₂ e x ∧ x ≠ b) ∨ ProjIn h₂ e x)
@@ -326,7 +326,7 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         subst hr hh
         obtain ⟨a', us, hXe, ra, rls⟩ := hX.const_of_load ld
         subst hXe
-        obtain ⟨h1, hm⟩ := Lib.address_eq_spec aeq ra ha
+        obtain ⟨h1, hm⟩ := Lib.address_eq64_spec aeq ra ha
         subst hm
         by_cases hab : a' = b
         · have hls : us = [] := Core.RepList.nil_of_load rls ldn
@@ -340,7 +340,7 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
       | .Const_other (ld12 := ld) (ev44 := aeq) (hne138 := hne) (he143 := hr) (he144 := hh) .. =>
         subst hr hh
         obtain ⟨a', us, hXe, ra, -⟩ := hX.const_of_load ld
-        obtain ⟨h1, hm⟩ := Lib.address_eq_spec aeq ra ha
+        obtain ⟨h1, hm⟩ := Lib.address_eq64_spec aeq ra ha
         subst hm h1
         have hab : a' ≠ b := fun hab => hne (by rw [ite_eq_left hab])
         obtain ⟨addr, he, hcell⟩ := hX.cell_of_load ld
@@ -349,8 +349,8 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         refine ⟨hX, fun h₂ ext x hin => Or.inr (Or.inl ⟨hin, ?_⟩)⟩
         subst he
         have hxr := addrIn_const_inv (ext.getElem?_eq hcell) hin
-        have e' : a' = x := Bytes.repAddressRef_inj U32.Goldilocks.compatible
-          (Bytes.repAddressRef_heapMono₂ addrTy ext ra) hxr
+        have e' : a' = x := repAddress64Ref_inj
+          (repAddress64Ref_heapMono₂ addrTy ext ra) hxr
         rw [← e']
         exact hab
       | .App (m210 := m₂) (v171 := r₁) (v172 := r₂) (ld12 := ld) (he167 := hr) (hm166 := hm)
@@ -364,7 +364,7 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         subst hXe he
         obtain ⟨t1, c1⟩ := ih _ _ _ _ _ _ cert_lt_calls e1 rfl _ Ef rfl hf ha hv
         obtain ⟨t2, c2⟩ := ih _ _ _ _ _ _ cert_lt_calls e2 rfl _ Ea rfl (hx.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         refine ⟨?_, fun h₂ ext x hin => ?_⟩
         · show TmR κ _ (.app (Expr.substConstAll (κ (ixAddr b)) val Ef)
             (Expr.substConstAll (κ (ixAddr b)) val Ea)) _
@@ -392,7 +392,7 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         subst hXe he
         obtain ⟨t1, c1⟩ := ih _ _ _ _ _ _ cert_lt_calls e1 rfl _ T rfl ht ha hv
         obtain ⟨t2, c2⟩ := ih _ _ _ _ _ _ cert_lt_calls e2 rfl _ B rfl (hb.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         refine ⟨?_, fun h₂ ext x hin => ?_⟩
         · show TmR κ _ (.lam (Expr.substConstAll (κ (ixAddr b)) val T)
             (Expr.substConstAll (κ (ixAddr b)) val B) (bmeta ℓ)) _
@@ -421,7 +421,7 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         subst hXe he
         obtain ⟨t1, c1⟩ := ih _ _ _ _ _ _ cert_lt_calls e1 rfl _ T rfl ht ha hv
         obtain ⟨t2, c2⟩ := ih _ _ _ _ _ _ cert_lt_calls e2 rfl _ B rfl (hb.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         refine ⟨?_, fun h₂ ext x hin => ?_⟩
         · show TmR κ _ (.forallE (Expr.substConstAll (κ (ixAddr b)) val T)
             (Expr.substConstAll (κ (ixAddr b)) val B) (bmeta ℓ)) _
@@ -451,9 +451,9 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         subst hXe he
         obtain ⟨t1, c1⟩ := ih _ _ _ _ _ _ cert_lt_calls e1 rfl _ T rfl ht ha hv
         obtain ⟨t2, c2⟩ := ih _ _ _ _ _ _ cert_lt_calls e2 rfl _ V rfl (hvv.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         obtain ⟨t3, c3⟩ := ih _ _ _ _ _ _ cert_lt_calls e3 rfl _ B rfl (hb.mono (ext1.trans ext2))
-          (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ha)
+          (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ha)
           (hv.mono (ext1.trans ext2))
         refine ⟨?_, fun h₂ ext x hin => ?_⟩
         · rw [OpOpen.substConstAll_instShift hvc]
@@ -486,18 +486,18 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
         obtain ⟨addr, he, hcell⟩ := hX.cell_of_load ld
         subst hxi hXe he
         obtain ⟨t1, c1⟩ := ih _ _ _ _ _ _ cert_lt_calls e1 rfl _ Es rfl (hes.mono ext0)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext0 ha) (hv.mono ext0)
+          (repAddress64Ref_heapMono₂ addrTy ext0 ha) (hv.mono ext0)
         refine ⟨?_, fun h₂ ext x hin => ?_⟩
         · show TmR κ _ (.proj (κ (ixAddr s)) (ZMod.val i)
             (Expr.substConstAll (κ (ixAddr b)) val Es)) _
-          exact .proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ra)
+          exact .proj (by simp) (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ra)
             (t1.mono ext2)
         · have hnew := ext.getElem?_eq (cert_snoc_cell (h := m₂)
             (x := .construct "KernelTypes::KExprNode" "Proj" [xs, .field i, r₁]))
           have hc₂ := (ext1.trans (ext2.trans ext)).getElem?_eq hcell
-          have ra₂ := Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans (ext2.trans ext)) ra
+          have ra₂ := repAddress64Ref_heapMono₂ addrTy (ext1.trans (ext2.trans ext)) ra
           rcases addrIn_proj_inv hnew hin with h1 | h1
-          · have e' : s = x := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra₂ h1
+          · have e' : s = x := repAddress64Ref_inj ra₂ h1
             subst e'
             exact Or.inr (Or.inr (.head hc₂ ra₂))
           · rcases c1 h₂ (ext2.trans ext) x h1 with hv' | ⟨hf', hne⟩ | hp
@@ -538,9 +538,9 @@ private theorem subst_const_raw_aux (κ : _root_.Address → KKey) (a v : Source
 `val`, when no other address has that key; and a cell of the result, at any later heap, is a
 cell of `v`, a cell of `e` other than `b`, or the head of a projection cell of `e`. -/
 theorem subst_const_raw {κ : _root_.Address → KKey} {h h' : Heap F} {X val : KExpr}
-    {e a v r : SourceValue F} {b : Bytes.Address} {cs : List (Call F)}
+    {e a v r : SourceValue F} {b : Address64} {cs : List (Call F)}
     (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b) (hvc : val.looseBVarsBounded 0 = true)
-    (ha : Bytes.RepAddressRef addrTy h b a) (hv : TmR κ h val v) (hX : TmR κ h X e)
+    (ha : RepAddress64Ref addrTy h b a) (hv : TmR κ h val v) (hX : TmR κ h X e)
     (ev : ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs) :
     TmR κ h' (Expr.substConstAll (κ (ixAddr b)) val X) r ∧ Heap.Extends h h' ∧
       ∀ h₂, Heap.Extends h' h₂ → ∀ x, AddrIn h₂ r x →

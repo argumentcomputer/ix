@@ -23,9 +23,9 @@ set_option maxHeartbeats 2400000
 /-- Actual definition loading and structural substitution return a represented expression, from
 the facts stated before the registry. -/
 theorem definition_value_rep_base {c : ScopedCtx} (hc : ScopedCoreBase c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (hr : c.κ (ixAddr a) ≠ unresolvedKey) (hp : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
     ∃ E, Tm c.κ d Γ h' 0 E r := by
@@ -63,9 +63,9 @@ private theorem const_type_rep {κ : _root_.Address → KKey} {ci : Ix.Kernel.Co
 
 /-- Actual definition loading and structural substitution return a represented expression. -/
 theorem definition_value_rep {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (hr : c.κ (ixAddr a) ≠ unresolvedKey) (hp : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
     ∃ E, Tm c.κ d Γ h' 0 E r :=
@@ -74,9 +74,9 @@ theorem definition_value_rep {c : ScopedCtx} (hc : ScopedCoreFacts c)
 /-- The declared-type branch has the same weak representation guarantee, from the facts stated
 before the registry. -/
 theorem declared_type_rep_base {c : ScopedCtx} (hc : ScopedCoreBase c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (hr : c.κ (ixAddr a) ≠ unresolvedKey) (hp : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :
     ∃ E, Tm c.κ d Γ h' 0 E r := by
@@ -98,9 +98,9 @@ theorem declared_type_rep_base {c : ScopedCtx} (hc : ScopedCoreBase c)
 
 /-- The declared-type branch has the same weak representation guarantee. -/
 theorem declared_type_rep {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {d : Nat} {Γ : Nat → KExpr} {a : Bytes.Address} {ps : List KLevel}
+    {d : Nat} {Γ : Nat → KExpr} {a : Address64} {ps : List KLevel}
     {ap params r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (hr : c.κ (ixAddr a) ≠ unresolvedKey) (hp : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :
     ∃ E, Tm c.κ d Γ h' 0 E r :=

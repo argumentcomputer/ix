@@ -127,10 +127,10 @@ theorem struct_is_rec_doms {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hstored : Decl.UsedRefsStored t env cb)
     (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
-    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {sa : Bytes.Address}
+    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {sa : Address64}
     (ev : ObsFn Core.W "KernelWhnf::struct_is_rec" [sp] h v h' cs) (hv : v ≠ .field 1)
     (good : Core.Good ⟨E, env, t, lim⟩ cs)
-    (hsa : Bytes.RepAddressRef Core.addrTy h sa sp) (hsaB : Core.ixAddr sa = Core.iprjAddr B 0)
+    (hsa : RepAddress64Ref Core.addrTy h sa sp) (hsaB : Core.ixAddr sa = Core.iprjAddr B 0)
     {j : Nat} {ct : Ixon.Constructor} {cty cty' : Ix.Kernel.Expr .anon}
     (hct : ind.ctors[j]? = some ct) (hcidx : ct.cidx.toNat = j)
     (hty : (exprReader t (fun x => E.blobs.get? x) cb id
@@ -197,7 +197,7 @@ theorem struct_is_rec_doms {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     rw [Nat.cast_zero, zero_add] at evc
     exact evc
   have gc := good.sub (fun x hx => hs149 x (hs3 x (hsc x hx)))
-  have hb'1 : Bytes.RepAddressRef Core.addrTy h1' b' blkPtr := Core.se_addrRep_mono eh1 hb'2
+  have hb'1 : RepAddress64Ref Core.addrTy h1' b' blkPtr := Core.se_addrRep_mono eh1 hb'2
   have hblock' : recordOf E (Core.ixAddr b') = some cb := by
     rw [hb'B]
     exact hblock
@@ -254,7 +254,7 @@ theorem struct_is_rec_doms {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
       (fun _ => .sort .zero) h3 0 (Core.posOf (List.range ct.lvls.toNat) ty'') tyPtr :=
     Core.Tm.mono eh2 (htmS 0 _).toTm
   -- a constant at the former's key is the member; no projection is permitted there
-  have hxk : ∀ a : Bytes.Address,
+  have hxk : ∀ a : Address64,
       (Decl.ctorStage ⟨E, env, t, lim⟩ cvF ({} : IndCaps .anon)).κ (Core.ixAddr a) =
         Core.keyOf t (Core.iprjAddr B 0) → Core.ixAddr a = Core.iprjAddr B 0 := by
     intro a ha
@@ -264,13 +264,13 @@ theorem struct_is_rec_doms {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
       exact Core.Resolved.ne
     have hk := (Decl.ctorStage ⟨E, env, t, lim⟩ cvF ({} : IndCaps .anon)).key_eq hne
     exact Core.keyOf_inj htwf (hk.symm.trans ha)
-  have hc : ∀ a : Bytes.Address,
+  have hc : ∀ a : Address64,
       (Decl.ctorStage ⟨E, env, t, lim⟩ cvF ({} : IndCaps .anon)).κ (Core.ixAddr a) =
         Core.keyOf t (Core.iprjAddr B 0) → a ∈ xs := by
     intro a ha
     rw [Decl.ixAddr_inj ((hxk a ha).trans hxa₀.symm)]
     exact ha₀
-  have hp : ∀ a : Bytes.Address,
+  have hp : ∀ a : Address64,
       (Decl.ctorStage ⟨E, env, t, lim⟩ cvF ({} : IndCaps .anon)).κ (Core.ixAddr a) =
         Core.keyOf t (Core.iprjAddr B 0) →
       ¬ Core.ProjPermitted (Decl.ctorStage ⟨E, env, t, lim⟩ cvF ({} : IndCaps .anon)).κ
@@ -316,10 +316,10 @@ theorem nativeIsRec_false_of_struct_is_rec {t : Ix.Kernel.RoleTable} (ht : t.che
     (hproj : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hstored : Decl.UsedRefsStored t env cb)
     (hfresh : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none)
-    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {sa : Bytes.Address}
+    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {sa : Address64}
     (ev : ObsFn Core.W "KernelWhnf::struct_is_rec" [sp] h v h' cs) (hv : v ≠ .field 1)
     (good : Core.Good ⟨E, env, t, lim⟩ cs)
-    (hsa : Bytes.RepAddressRef Core.addrTy h sa sp) (hsaB : Core.ixAddr sa = Core.iprjAddr B 0)
+    (hsa : RepAddress64Ref Core.addrTy h sa sp) (hsaB : Core.ixAddr sa = Core.iprjAddr B 0)
     {T : Core.KKey} (hT : T = Core.keyOf t (Core.iprjAddr B 0)) {lps : List Ix.Kernel.LevelParam}
     {nP nIdx : Nat} (hnP : nP = ind.params.toNat) {ctorsA : List (ConstantVal .anon × Nat)}
     {kinds : List (List Ix.Kernel.RecFieldKind)}

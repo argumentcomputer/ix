@@ -1,7 +1,7 @@
 import IxVM_A_Refinement.Nat.Basic
 import IxVM_A_Refinement.Nat.Utf8
 import IxVM_A_Refinement.Core.Steps.Whnf
-import IxVM_A_Refinement.Ingress.Prim
+import IxVM_A_Refinement.Lib.WordHints
 
 /-! # `KernelNatPrim`: constructions, the `u32` split, and the string-literal expansion
 
@@ -93,7 +93,7 @@ theorem repKLevelList_zero_of {h m2 m41 m17 : Heap F}
 /-- **A role's constant**, stored as a `Const` node of the address a role lookup returned: closed,
 keyed by the role (the address is bound to it, and the table binds no address twice). -/
 theorem tmc_role_const {c : ScopedCtx} (hc : ScopedCoreBase c) {ro : Ix.Kernel.Role} {m h₂ : Heap F}
-    {ap lsp : SourceValue F} {a : Bytes.Address} {ls : List KLevel}
+    {ap lsp : SourceValue F} {a : Address64} {ls : List KLevel}
     (ra : RepAddr m a ap) (hb : c.t.addressOf? ro = some (ixAddr a))
     (hres : c.κ (ixAddr a) ≠ unresolvedKey)
     (rls : RepKLevelList m ls lsp)
@@ -105,19 +105,19 @@ theorem tmc_role_const {c : ScopedCtx} (hc : ScopedCoreBase c) {ro : Ix.Kernel.R
   have hk : c.κ (ixAddr a) = .role ro := (c.key_eq (by resolve_key)).trans (keyOf_of_addressOf hc.env.tableWf hb)
   rw [← hk]
   have : Resolved (c.κ (ixAddr a)) := ⟨hres⟩
-  exact .const List.getElem?_concat_length (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+  exact .const List.getElem?_concat_length (repAddress64Ref_heapMono₂ addrTy ext ra)
     (rls.mono ext) (LvEqList.refl ls)
 
 /-- **A role's constant at the empty level list**: a stored `Nil` level list, then the `Const`
 node. -/
 theorem tmc_role_const_nil {c : ScopedCtx} (hc : ScopedCoreBase c) {ro : Ix.Kernel.Role} {m m₁ h₂ : Heap F}
-    {ap : SourceValue F} {a : Bytes.Address}
+    {ap : SourceValue F} {a : Address64}
     (ra : RepAddr m a ap) (hb : c.t.addressOf? ro = some (ixAddr a))
     (hres : c.κ (ixAddr a) ≠ unresolvedKey)
     (hm₁ : m₁ = m ++ [.construct klevelListEnum "Nil" []])
     (hm₂ : h₂ = m₁ ++ [.construct kexprEnum "Const" [ap, .ptr (.enum klevelListEnum) m.length]]) :
     c.tmc h₂ (.const (.role ro) []) (.ptr (.enum kexprEnum) m₁.length) :=
-  tmc_role_const hc (Bytes.repAddressRef_heapMono₂ addrTy (ext_of_eq_snoc hm₁) ra) hb hres
+  tmc_role_const hc (repAddress64Ref_heapMono₂ addrTy (ext_of_eq_snoc hm₁) ra) hb hres
     (repKLevelList_nil_of hm₁) hm₂
 
 /-! ## Fields and words -/
@@ -176,7 +176,7 @@ and `String.ofList L` unfolds to the value applied to `L`. -/
 theorem delta_prefix (c : ScopedCtx) {calls : List (Call F)} (ih : IH c calls)
     (hsup : Ix.Kernel.strLitSupported c.env = true)
     {h m61 m154 m131 : Heap F} {ap p68 x_value v130 w101 w102 w103 w104 : SourceValue F}
-    {a : Bytes.Address} {cs74 cs141 : List (Call F)}
+    {a : Address64} {cs74 cs141 : List (Call F)}
     (hlt1 : cs74.length < calls.length) (hlt2 : cs141.length < calls.length)
     (g1 : CoreGood c cs74) (g2 : CoreGood c cs141)
     (allowed : c.allowedTop "Ingress::get_ci" [ap] h) (res : c.κ (ixAddr a) ≠ unresolvedKey)
@@ -365,15 +365,12 @@ theorem klimbs_from_g_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' :
   obtain ⟨m1, cs1, v_u32, m2, cs2, x_b0, x_b1, x_b2, x_b3, cs272, m277, m360,
     ev_ff, ev_tb, hm285, hm368, ev274, hc372⟩ := Obs.«KernelNatPrim::klimbs_from_g».obs ev
   subst hc372
-  obtain ⟨c0, c1, c2, c3, rfl, rfl, hval, hlt⟩ := Ingress.u32_fromField ev_ff
-  obtain ⟨hbytes, rfl⟩ := Ingress.u32_toBytes ev_tb
-  simp only [Ingress.w4, Ingress.bv, Value.tuple.injEq, List.cons.injEq, and_true] at hbytes
+  obtain ⟨c0, c1, c2, c3, rfl, rfl, hval, hlt⟩ := Lib.u32_from_field_spec ev_ff
+  obtain ⟨hbytes, rfl⟩ := Lib.u32_to_bytes_spec ev_tb
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hbytes
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hbytes
   have hpack : ZMod.val x =
-      c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) := by
-    rw [hval, Aiur.Library.Blake3.wordOfBytes_toNat]
-    simp only [Aiur.Library.U32.pack]
-    omega
+      c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) := hval
   have hc0 := c0.toNat_lt
   have hc1 := c1.toNat_lt
   have hc2 := c2.toNat_lt

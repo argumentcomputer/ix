@@ -16,14 +16,14 @@ universe u
 
 /-- Use the admission check's per-record byte and universe-expansion limits before caching. -/
 def decodeReaderConstant (bytes : ByteArray) : Except String Ixon.Constant :=
-  IxVM.V05.Ixon.Canonical.deConstant Ix.Cert.TableAdmission.admissionLimits.maxRecordBytes
+  Ixon.Canonical.deConstant Ix.Cert.TableAdmission.admissionLimits.maxRecordBytes
     Ix.Cert.TableAdmission.admissionLimits.maxRecordUnivNodes bytes
 
 theorem decodeReaderConstant_exact {bytes : ByteArray} {c : Ixon.Constant}
-    (h : decodeReaderConstant bytes = .ok c) : IxVM.V05.Ixon.deConstantExact bytes = .ok c := by
-  obtain ⟨_, hwire, hencoded⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ h
+    (h : decodeReaderConstant bytes = .ok c) : Ixon.deConstantExact bytes = .ok c := by
+  obtain ⟨_, hwire, hencoded⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ h
   rw [← hencoded]
-  exact IxVM.V05.Ixon.deConstantExact_serConstant c hwire
+  exact Ixon.Verify.deConstantExact_serConstant c hwire
 
 /-- Retain the records whose byte windows pass bounded canonical decoding, caching the decoded value. -/
 def decodeReaderConsts : List (_root_.Address × Ixon.LazyConstant) →
@@ -70,13 +70,13 @@ def decodeReaderEnv (E : Ixon.Env) : Ixon.Env :=
 
 theorem decodeReaderEnv_exact (E : Ixon.Env) {a : _root_.Address} {lc : Ixon.LazyConstant}
     (hget : (decodeReaderEnv E).consts.get? a = some lc) :
-    ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
+    ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c := by
   obtain ⟨old, c, _, hdec, rfl⟩ := decodeReaderConsts_get?_inv E.consts.toList hget
   exact ⟨c, Ingress.mkLazyConst_get? _ _, by simpa only [Ingress.mkLazyConst_rawBytes] using decodeReaderConstant_exact hdec⟩
 
 theorem decodeReaderEnv_coherent (E : Ixon.Env) {a : _root_.Address} {lc : Ixon.LazyConstant}
     (hget : (decodeReaderEnv E).consts.get? a = some lc) :
-    lc.get? = (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption := by
+    lc.get? = (Ixon.deConstantExact lc.rawBytes).toOption := by
   obtain ⟨c, hcache, hdec⟩ := decodeReaderEnv_exact E hget
   rw [hcache, hdec]
   rfl

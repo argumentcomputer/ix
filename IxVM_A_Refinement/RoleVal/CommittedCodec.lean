@@ -1,18 +1,17 @@
 import Ix.Cert.RoleClosure
 import Ix.IxVM.Refinement.Claim
+import Ix.Address.Admission
 import IxCK.Ixon.Verify.Canonical
 import IxCK.Ixon.Verify.ConstantTables
 import IxCK.Kernel.Ixon.RoleTableInj
 import IxVM_A_Refinement.Claim.HexDecode
-import IxVM_A_Refinement.Ingress.AddressHash
-import Aiur.Library.Blake3.BlockLoop
+import Mathlib.Data.List.Forall2
 
 /-! # Base evaluators and default table admission for `RoleData`
 
 Provides:
-* `committedDefaultRoleTable`, `defaultBinding_eq`, `admitBinding_committedDefault`,
-  `committedDefaultRoleTable_literalSupportBound`;
-* strict `Nat`-word BLAKE3 tree hashing (`checkHashChunks`, `row_hashed_of_checkHashChunks`);
+* strict `Nat`-word 64-byte `B2M16` (`BLAKE2b-512` 16 KiB leaf) hashing (`checkHashChunks`,
+  `admissionHash_of_checkHashChunks`, `row_hashed_of_checkHashChunks`);
 * proof-free structural `wireWF` checker (`validConstantFast`) and fuel-indexed pure Ixon
   serializer (`encConstantFuel`), avoiding kernel unfolding of `WellFounded.fix` or dependent
   proof-carrying summaries (`Ixon.WireCheck.ExprSummary`). -/
@@ -24,22 +23,20 @@ namespace IxVM.Refinement.RoleVal
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
-set_option linter.unusedTactic false
-set_option linter.unreachableTactic false
 set_option linter.unnecessarySimpa false
 
 def mkAddr (bs : List UInt8) : _root_.Address := ⟨⟨bs.toArray⟩⟩
 
 
-/-! ## Strict `Nat`-word BLAKE3 tree hashing for arbitrary chunk lists -/
+/-! ## Strict `Nat`-word 64-byte `B2M16` (`BLAKE2b-512`) hashing for single-chunk (`≤ 16,384` B) inputs -/
 
-private inductive CV8 where
-  | mk : Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → CV8
+private inductive D8 where
+  | mk : Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → D8
   deriving DecidableEq
 
-private inductive W16 where
+private inductive S16 where
   | mk : Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat →
-         Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → W16
+         Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → S16
   deriving DecidableEq
 
 private def letN {α : Type} (x : Nat) (k : Nat → α) : α :=
@@ -48,673 +45,789 @@ private def letN {α : Type} (x : Nat) (k : Nat → α) : α :=
 private theorem letN_eq {α : Type} (x : Nat) (k : Nat → α) : letN x k = k x := by
   cases x <;> rfl
 
-private def bindW16 {α : Type} (s : W16) (k : W16 → α) : α :=
-  W16.casesOn (motive := fun _ => α) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    k (.mk w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15)
+private def bindD8 {α : Type} (d : D8) (k : D8 → α) : α :=
+  D8.casesOn (motive := fun _ => α) d fun w0 w1 w2 w3 w4 w5 w6 w7 =>
+    k (.mk w0 w1 w2 w3 w4 w5 w6 w7)
 
-private theorem bindW16_eq {α : Type} (s : W16) (k : W16 → α) : bindW16 s k = k s := by
+private theorem bindD8_eq {α : Type} (d : D8) (k : D8 → α) : bindD8 d k = k d := by
+  cases d; rfl
+
+private def bindS16 {α : Type} (s : S16) (k : S16 → α) : α :=
+  S16.casesOn (motive := fun _ => α) s fun v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 =>
+    k (.mk v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15)
+
+private theorem bindS16_eq {α : Type} (s : S16) (k : S16 → α) : bindS16 s k = k s := by
   cases s; rfl
 
-private def bindCV8 {α : Type} (c : CV8) (k : CV8 → α) : α :=
-  CV8.casesOn (motive := fun _ => α) c fun c0 c1 c2 c3 c4 c5 c6 c7 =>
-    k (.mk c0 c1 c2 c3 c4 c5 c6 c7)
+private def D8.ofDigest (d : Cryptix.CertiBlake2b.Digest64) : D8 :=
+  .mk d.w0.toNat d.w1.toNat d.w2.toNat d.w3.toNat
+      d.w4.toNat d.w5.toNat d.w6.toNat d.w7.toNat
 
-private theorem bindCV8_eq {α : Type} (c : CV8) (k : CV8 → α) : bindCV8 c k = k c := by
-  cases c; rfl
+private def S16.ofState (s : Cryptix.CertiBlake2b.State) : S16 :=
+  .mk s.v0.toNat s.v1.toNat s.v2.toNat s.v3.toNat
+      s.v4.toNat s.v5.toNat s.v6.toNat s.v7.toNat
+      s.v8.toNat s.v9.toNat s.v10.toNat s.v11.toNat
+      s.v12.toNat s.v13.toNat s.v14.toNat s.v15.toNat
 
-private def CV8.ofCV (cv : Blake3.Pure.CV) : CV8 :=
-  .mk cv[0].toNat cv[1].toNat cv[2].toNat cv[3].toNat
-      cv[4].toNat cv[5].toNat cv[6].toNat cv[7].toNat
+private def S16.ofBlock (m : Cryptix.CertiBlake2b.Block) : S16 :=
+  .mk m.m0.toNat m.m1.toNat m.m2.toNat m.m3.toNat
+      m.m4.toNat m.m5.toNat m.m6.toNat m.m7.toNat
+      m.m8.toNat m.m9.toNat m.m10.toNat m.m11.toNat
+      m.m12.toNat m.m13.toNat m.m14.toNat m.m15.toNat
 
-private def CV8.toCV (c : CV8) : Blake3.Pure.CV :=
-  CV8.casesOn (motive := fun _ => Blake3.Pure.CV) c fun c0 c1 c2 c3 c4 c5 c6 c7 =>
-    #v[UInt32.ofNat c0, UInt32.ofNat c1, UInt32.ofNat c2, UInt32.ofNat c3,
-       UInt32.ofNat c4, UInt32.ofNat c5, UInt32.ofNat c6, UInt32.ofNat c7]
+private abbrev mod64 : Nat := 18446744073709551616
 
-private def W16.ofBlock (b : Blake3.Pure.Block) : W16 :=
-  .mk b[0].toNat b[1].toNat b[2].toNat b[3].toNat
-      b[4].toNat b[5].toNat b[6].toNat b[7].toNat
-      b[8].toNat b[9].toNat b[10].toNat b[11].toNat
-      b[12].toNat b[13].toNat b[14].toNat b[15].toNat
+private def add2Mod64 (a b : Nat) : Nat := (a + b) % mod64
+private def add3Mod64 (a b c : Nat) : Nat := (a + b + c) % mod64
+private def rotr64N (w r : Nat) : Nat := (w >>> r) ||| ((w <<< (64 - r)) % mod64)
 
-private theorem uint32_ofNat_toNat (x : UInt32) : UInt32.ofNat x.toNat = x := by
-  apply UInt32.toNat_inj.mp
-  rw [UInt32.toNat_ofNat']
-  exact Nat.mod_eq_of_lt x.toNat_lt
+private theorem add2Mod64_toNat (a b : UInt64) :
+    add2Mod64 a.toNat b.toNat = (a + b).toNat := by
+  rw [UInt64.toNat_add]; rfl
 
-private theorem toCV_ofCV (cv : Blake3.Pure.CV) : (CV8.ofCV cv).toCV = cv := by
-  ext i hi
-  rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7) with
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp [CV8.ofCV, CV8.toCV, uint32_ofNat_toNat]
-
-private def add2Mod32 (a b : Nat) : Nat := (a + b) % 4294967296
-private def add3Mod32 (a b c : Nat) : Nat := (a + b + c) % 4294967296
-private def rotrN (w r : Nat) : Nat := (w >>> r) ||| ((w <<< (32 - r)) % 4294967296)
-
-private theorem add2Mod32_toNat (a b : UInt32) :
-    add2Mod32 a.toNat b.toNat = (a + b).toNat := by
-  rw [UInt32.toNat_add]; rfl
-
-private theorem add3Mod32_toNat (a b c : UInt32) :
-    add3Mod32 a.toNat b.toNat c.toNat = (a + b + c).toNat := by
-  rw [UInt32.toNat_add, UInt32.toNat_add]
-  unfold add3Mod32
-  change (a.toNat + b.toNat + c.toNat) % 4294967296 =
-    ((a.toNat + b.toNat) % 4294967296 + c.toNat) % 4294967296
+private theorem add3Mod64_toNat (a b c : UInt64) :
+    add3Mod64 a.toNat b.toNat c.toNat = (a + b + c).toNat := by
+  rw [UInt64.toNat_add, UInt64.toNat_add]
+  unfold add3Mod64 mod64
+  change (a.toNat + b.toNat + c.toNat) % 18446744073709551616 =
+    ((a.toNat + b.toNat) % 18446744073709551616 + c.toNat) % 18446744073709551616
   rw [Nat.mod_add_mod]
 
-private theorem toNat_xor_symm (a b : UInt32) : a.toNat ^^^ b.toNat = (a ^^^ b).toNat :=
-  (UInt32.toNat_xor a b).symm
+private theorem toNat_xor64_symm (a b : UInt64) : a.toNat ^^^ b.toNat = (a ^^^ b).toNat :=
+  (UInt64.toNat_xor a b).symm
 
-private theorem rotrN_toNat (w : UInt32) (r : Nat)
-    (hr1 : (UInt32.ofNat r).toNat % 32 = r)
-    (hr2 : (32 - UInt32.ofNat r).toNat % 32 = 32 - r) :
-    rotrN w.toNat r = (Blake3.Pure.rotateRight w (UInt32.ofNat r)).toNat := by
-  unfold Blake3.Pure.rotateRight rotrN
-  rw [UInt32.toNat_or, UInt32.toNat_shiftRight, hr1, UInt32.toNat_shiftLeft, hr2]
+private theorem rotr64N_toNat (w : UInt64) (r : Nat)
+    (hr1 : (UInt64.ofNat r).toNat % 64 = r)
+    (hr2 : (64 - UInt64.ofNat r).toNat % 64 = 64 - r) :
+    rotr64N w.toNat r = (Cryptix.CertiBlake2b.rotR64 w (UInt64.ofNat r)).toNat := by
+  unfold Cryptix.CertiBlake2b.rotR64 rotr64N mod64
+  rw [UInt64.toNat_or, UInt64.toNat_shiftRight, hr1, UInt64.toNat_shiftLeft, hr2]
 
-private theorem rotrN_16 (w : UInt32) :
-    rotrN w.toNat 16 = (Blake3.Pure.rotateRight w 16).toNat :=
-  rotrN_toNat w 16 (by decide) (by decide)
+private theorem rotr64N_32 (w : UInt64) :
+    rotr64N w.toNat 32 = (Cryptix.CertiBlake2b.rotR64 w 32).toNat :=
+  rotr64N_toNat w 32 (by decide) (by decide)
 
-private theorem rotrN_12 (w : UInt32) :
-    rotrN w.toNat 12 = (Blake3.Pure.rotateRight w 12).toNat :=
-  rotrN_toNat w 12 (by decide) (by decide)
+private theorem rotr64N_24 (w : UInt64) :
+    rotr64N w.toNat 24 = (Cryptix.CertiBlake2b.rotR64 w 24).toNat :=
+  rotr64N_toNat w 24 (by decide) (by decide)
 
-private theorem rotrN_8 (w : UInt32) :
-    rotrN w.toNat 8 = (Blake3.Pure.rotateRight w 8).toNat :=
-  rotrN_toNat w 8 (by decide) (by decide)
+private theorem rotr64N_16 (w : UInt64) :
+    rotr64N w.toNat 16 = (Cryptix.CertiBlake2b.rotR64 w 16).toNat :=
+  rotr64N_toNat w 16 (by decide) (by decide)
 
-private theorem rotrN_7 (w : UInt32) :
-    rotrN w.toNat 7 = (Blake3.Pure.rotateRight w 7).toNat :=
-  rotrN_toNat w 7 (by decide) (by decide)
+private theorem rotr64N_63 (w : UInt64) :
+    rotr64N w.toNat 63 = (Cryptix.CertiBlake2b.rotR64 w 63).toNat :=
+  rotr64N_toNat w 63 (by decide) (by decide)
 
-private def mixN {α : Type} (a b c d x y : Nat) (k : Nat → Nat → Nat → Nat → α) : α :=
-  letN (add3Mod32 a b x) fun a1 =>
-  letN (rotrN (d ^^^ a1) 16) fun d1 =>
-  letN (add2Mod32 c d1) fun c1 =>
-  letN (rotrN (b ^^^ c1) 12) fun b1 =>
-  letN (add3Mod32 a1 b1 y) fun a2 =>
-  letN (rotrN (d1 ^^^ a2) 8) fun d2 =>
-  letN (add2Mod32 c1 d2) fun c2 =>
-  letN (rotrN (b1 ^^^ c2) 7) fun b2 =>
+private def mix64N {α : Type} (a b c d x y : Nat) (k : Nat → Nat → Nat → Nat → α) : α :=
+  letN (add3Mod64 a b x) fun a1 =>
+  letN (rotr64N (d ^^^ a1) 32) fun d1 =>
+  letN (add2Mod64 c d1) fun c1 =>
+  letN (rotr64N (b ^^^ c1) 24) fun b1 =>
+  letN (add3Mod64 a1 b1 y) fun a2 =>
+  letN (rotr64N (d1 ^^^ a2) 16) fun d2 =>
+  letN (add2Mod64 c1 d2) fun c2 =>
+  letN (rotr64N (b1 ^^^ c2) 63) fun b2 =>
   k a2 b2 c2 d2
 
-private theorem mixN_spec {α : Type} (a b c d x y : UInt32) (k : Nat → Nat → Nat → Nat → α) :
-    mixN a.toNat b.toNat c.toNat d.toNat x.toNat y.toNat k =
-      k (Blake3.Pure.mix a b c d x y)[0].toNat
-        (Blake3.Pure.mix a b c d x y)[1].toNat
-        (Blake3.Pure.mix a b c d x y)[2].toNat
-        (Blake3.Pure.mix a b c d x y)[3].toNat := by
-  unfold mixN
-  simp only [letN_eq, add3Mod32_toNat, add2Mod32_toNat, toNat_xor_symm,
-    rotrN_16, rotrN_12, rotrN_8, rotrN_7]
+private theorem mix64N_spec {α : Type} (a b c d x y : UInt64) (k : Nat → Nat → Nat → Nat → α) :
+    mix64N a.toNat b.toNat c.toNat d.toNat x.toNat y.toNat k =
+      match Cryptix.CertiBlake2b.mix a b c d x y with
+      | (a', b', c', d') => k a'.toNat b'.toNat c'.toNat d'.toNat := by
+  unfold mix64N Cryptix.CertiBlake2b.mix
+  simp only [letN_eq, add3Mod64_toNat, add2Mod64_toNat, toNat_xor64_symm,
+    rotr64N_32, rotr64N_24, rotr64N_16, rotr64N_63]
+
+private def roundColN (s pm : S16) : S16 :=
+  S16.casesOn (motive := fun _ => S16) s
+    fun v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 =>
+  S16.casesOn (motive := fun _ => S16) pm
+    fun m0 m1 m2 m3 m4 m5 m6 m7 _ _ _ _ _ _ _ _ =>
+    mix64N v0 v4 v8 v12 m0 m1 fun a0 a4 a8 a12 =>
+    mix64N v1 v5 v9 v13 m2 m3 fun a1 a5 a9 a13 =>
+    mix64N v2 v6 v10 v14 m4 m5 fun a2 a6 a10 a14 =>
+    mix64N v3 v7 v11 v15 m6 m7 fun a3 a7 a11 a15 =>
+    .mk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
+
+private theorem roundColN_spec (s : Cryptix.CertiBlake2b.State) (pm : Cryptix.CertiBlake2b.Block) :
+    roundColN (S16.ofState s) (S16.ofBlock pm) =
+      S16.ofState (Cryptix.CertiBlake2b.roundCol s pm) := by
+  unfold roundColN S16.ofState S16.ofBlock Cryptix.CertiBlake2b.roundCol
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v0 s.v4 s.v8 s.v12 pm.m0 pm.m1 with ⟨a0, a4, a8, a12⟩
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v1 s.v5 s.v9 s.v13 pm.m2 pm.m3 with ⟨a1, a5, a9, a13⟩
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v2 s.v6 s.v10 s.v14 pm.m4 pm.m5 with ⟨a2, a6, a10, a14⟩
+  dsimp only
+  rw [mix64N_spec]
+
+private def roundDiagN (s pm : S16) : S16 :=
+  S16.casesOn (motive := fun _ => S16) s
+    fun v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 =>
+  S16.casesOn (motive := fun _ => S16) pm
+    fun _ _ _ _ _ _ _ _ m8 m9 m10 m11 m12 m13 m14 m15 =>
+    mix64N v0 v5 v10 v15 m8 m9 fun a0 a5 a10 a15 =>
+    mix64N v1 v6 v11 v12 m10 m11 fun a1 a6 a11 a12 =>
+    mix64N v2 v7 v8 v13 m12 m13 fun a2 a7 a8 a13 =>
+    mix64N v3 v4 v9 v14 m14 m15 fun a3 a4 a9 a14 =>
+    .mk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
+
+private theorem roundDiagN_spec (s : Cryptix.CertiBlake2b.State) (pm : Cryptix.CertiBlake2b.Block) :
+    roundDiagN (S16.ofState s) (S16.ofBlock pm) =
+      S16.ofState (Cryptix.CertiBlake2b.roundDiag s pm) := by
+  unfold roundDiagN S16.ofState S16.ofBlock Cryptix.CertiBlake2b.roundDiag
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v0 s.v5 s.v10 s.v15 pm.m8 pm.m9 with ⟨a0, a5, a10, a15⟩
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v1 s.v6 s.v11 s.v12 pm.m10 pm.m11 with ⟨a1, a6, a11, a12⟩
+  dsimp only
+  rw [mix64N_spec]
+  rcases Cryptix.CertiBlake2b.mix s.v2 s.v7 s.v8 s.v13 pm.m12 pm.m13 with ⟨a2, a7, a8, a13⟩
+  dsimp only
+  rw [mix64N_spec]
+
+private def sigmaBlockN (r : Nat) (m : S16) : S16 :=
+  S16.casesOn (motive := fun _ => S16) m
+    fun m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 =>
+    match r % 10 with
+    | 0 => .mk m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15
+    | 1 => .mk m14 m10 m4 m8 m9 m15 m13 m6 m1 m12 m0 m2 m11 m7 m5 m3
+    | 2 => .mk m11 m8 m12 m0 m5 m2 m15 m13 m10 m14 m3 m6 m7 m1 m9 m4
+    | 3 => .mk m7 m9 m3 m1 m13 m12 m11 m14 m2 m6 m5 m10 m4 m0 m15 m8
+    | 4 => .mk m9 m0 m5 m7 m2 m4 m10 m15 m14 m1 m11 m12 m6 m8 m3 m13
+    | 5 => .mk m2 m12 m6 m10 m0 m11 m8 m3 m4 m13 m7 m5 m15 m14 m1 m9
+    | 6 => .mk m12 m5 m1 m15 m14 m13 m4 m10 m0 m7 m6 m3 m9 m2 m8 m11
+    | 7 => .mk m13 m11 m7 m14 m12 m1 m3 m9 m5 m0 m15 m4 m8 m6 m2 m10
+    | 8 => .mk m6 m15 m14 m9 m11 m3 m0 m8 m12 m2 m13 m7 m1 m4 m10 m5
+    | _ => .mk m10 m2 m8 m4 m7 m6 m1 m5 m15 m11 m9 m14 m3 m12 m13 m0
+
+private theorem sigmaBlockN_eq (r : Nat) (m : Cryptix.CertiBlake2b.Block) :
+    sigmaBlockN r (S16.ofBlock m) = S16.ofBlock (Cryptix.CertiBlake2b.sigmaBlock r m) := by
+  unfold sigmaBlockN Cryptix.CertiBlake2b.sigmaBlock S16.ofBlock
+  dsimp only
+  rcases (by omega : r % 10 = 0 ∨ r % 10 = 1 ∨ r % 10 = 2 ∨ r % 10 = 3 ∨ r % 10 = 4 ∨
+      r % 10 = 5 ∨ r % 10 = 6 ∨ r % 10 = 7 ∨ r % 10 = 8 ∨ r % 10 = 9) with
+    h | h | h | h | h | h | h | h | h | h <;> simp only [h]
+
+private def roundN (r : Nat) (s m : S16) : S16 :=
+  bindS16 (sigmaBlockN r m) fun pm =>
+  bindS16 (roundColN s pm) fun sc =>
+  roundDiagN sc pm
+
+private theorem roundN_spec (r : Nat) (s : Cryptix.CertiBlake2b.State)
+    (m : Cryptix.CertiBlake2b.Block) :
+    roundN r (S16.ofState s) (S16.ofBlock m) = S16.ofState (Cryptix.CertiBlake2b.round r s m) := by
+  unfold roundN Cryptix.CertiBlake2b.round
+  simp only [bindS16_eq, sigmaBlockN_eq, roundColN_spec, roundDiagN_spec]
+
+private def rounds12N (s m : S16) : S16 :=
+  bindS16 (roundN 0 s m) fun s0 =>
+  bindS16 (roundN 1 s0 m) fun s1 =>
+  bindS16 (roundN 2 s1 m) fun s2 =>
+  bindS16 (roundN 3 s2 m) fun s3 =>
+  bindS16 (roundN 4 s3 m) fun s4 =>
+  bindS16 (roundN 5 s4 m) fun s5 =>
+  bindS16 (roundN 6 s5 m) fun s6 =>
+  bindS16 (roundN 7 s6 m) fun s7 =>
+  bindS16 (roundN 8 s7 m) fun s8 =>
+  bindS16 (roundN 9 s8 m) fun s9 =>
+  bindS16 (roundN 10 s9 m) fun s10 =>
+  roundN 11 s10 m
+
+private theorem rounds12N_spec (s : Cryptix.CertiBlake2b.State) (m : Cryptix.CertiBlake2b.Block) :
+    rounds12N (S16.ofState s) (S16.ofBlock m) =
+      S16.ofState (Cryptix.CertiBlake2b.rounds12 s m) := by
+  unfold rounds12N Cryptix.CertiBlake2b.rounds12
+  simp only [bindS16_eq, roundN_spec]
   rfl
 
-private def g0 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w0 w4 w8 w12 x y fun a b c d => .mk a w1 w2 w3 b w5 w6 w7 c w9 w10 w11 d w13 w14 w15
+private def iv0N : Nat := 0x6a09e667f3bcc908
+private def iv1N : Nat := 0xbb67ae8584caa73b
+private def iv2N : Nat := 0x3c6ef372fe94f82b
+private def iv3N : Nat := 0xa54ff53a5f1d36f1
+private def iv4N : Nat := 0x510e527fade682d1
+private def iv5N : Nat := 0x9b05688c2b3e6c1f
+private def iv6N : Nat := 0x1f83d9abfb41bd6b
+private def iv7N : Nat := 0x5be0cd19137e2179
+private def iv6LastN : Nat := 0xe07c265404be4294
 
-private def g1 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w1 w5 w9 w13 x y fun a b c d => .mk w0 a w2 w3 w4 b w6 w7 w8 c w10 w11 w12 d w14 w15
+private theorem hiv0N : iv0N = Cryptix.CertiBlake2b.iv.w0.toNat := by decide
+private theorem hiv1N : iv1N = Cryptix.CertiBlake2b.iv.w1.toNat := by decide
+private theorem hiv2N : iv2N = Cryptix.CertiBlake2b.iv.w2.toNat := by decide
+private theorem hiv3N : iv3N = Cryptix.CertiBlake2b.iv.w3.toNat := by decide
+private theorem hiv4N : iv4N = Cryptix.CertiBlake2b.iv.w4.toNat := by decide
+private theorem hiv5N : iv5N = Cryptix.CertiBlake2b.iv.w5.toNat := by decide
+private theorem hiv7N : iv7N = Cryptix.CertiBlake2b.iv.w7.toNat := by decide
+private theorem hiv6NotLast :
+    iv6N = Cryptix.CertiBlake2b.iv.w6.toNat ^^^ (0 : UInt64).toNat := by decide
+private theorem hiv6Last :
+    iv6LastN = Cryptix.CertiBlake2b.iv.w6.toNat ^^^ (0xffffffffffffffff : UInt64).toNat := by decide
 
-private def g2 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w2 w6 w10 w14 x y fun a b c d => .mk w0 w1 a w3 w4 w5 b w7 w8 w9 c w11 w12 w13 d w15
+private def initCompressStateN (h : D8) (tLo tHi : Nat) (isLast : Bool) : S16 :=
+  D8.casesOn (motive := fun _ => S16) h fun w0 w1 w2 w3 w4 w5 w6 w7 =>
+    letN (iv4N ^^^ tLo) fun v12 =>
+    letN (iv5N ^^^ tHi) fun v13 =>
+    .mk w0 w1 w2 w3 w4 w5 w6 w7 iv0N iv1N iv2N iv3N v12 v13 (if isLast then iv6LastN else iv6N) iv7N
 
-private def g3 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w3 w7 w11 w15 x y fun a b c d => .mk w0 w1 w2 a w4 w5 w6 b w8 w9 w10 c w12 w13 w14 d
+private theorem initCompressStateN_spec (h : Cryptix.CertiBlake2b.Digest64)
+    (tLo tHi : UInt64) (isLast : Bool) :
+    initCompressStateN (D8.ofDigest h) tLo.toNat tHi.toNat isLast =
+      S16.ofState (Cryptix.CertiBlake2b.initCompressState h tLo tHi isLast) := by
+  unfold initCompressStateN D8.ofDigest S16.ofState Cryptix.CertiBlake2b.initCompressState
+  simp only [letN_eq, UInt64.toNat_xor, hiv0N, hiv1N, hiv2N, hiv3N, hiv4N, hiv5N, hiv7N]
+  cases isLast <;> simp only [↓reduceIte, Bool.false_eq_true, hiv6Last, hiv6NotLast]
 
-private def g4 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w0 w5 w10 w15 x y fun a b c d => .mk a w1 w2 w3 w4 b w6 w7 w8 w9 c w11 w12 w13 w14 d
+private def finalizeCompressN (h : D8) (v : S16) : D8 :=
+  D8.casesOn (motive := fun _ => D8) h fun w0 w1 w2 w3 w4 w5 w6 w7 =>
+  S16.casesOn (motive := fun _ => D8) v
+    fun v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 =>
+    letN (w0 ^^^ v0 ^^^ v8) fun r0 =>
+    letN (w1 ^^^ v1 ^^^ v9) fun r1 =>
+    letN (w2 ^^^ v2 ^^^ v10) fun r2 =>
+    letN (w3 ^^^ v3 ^^^ v11) fun r3 =>
+    letN (w4 ^^^ v4 ^^^ v12) fun r4 =>
+    letN (w5 ^^^ v5 ^^^ v13) fun r5 =>
+    letN (w6 ^^^ v6 ^^^ v14) fun r6 =>
+    letN (w7 ^^^ v7 ^^^ v15) fun r7 =>
+    .mk r0 r1 r2 r3 r4 r5 r6 r7
 
-private def g5 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w1 w6 w11 w12 x y fun a b c d => .mk w0 a w2 w3 w4 w5 b w7 w8 w9 w10 c d w13 w14 w15
+private theorem finalizeCompressN_spec (h : Cryptix.CertiBlake2b.Digest64)
+    (v : Cryptix.CertiBlake2b.State) :
+    finalizeCompressN (D8.ofDigest h) (S16.ofState v) =
+      D8.ofDigest (Cryptix.CertiBlake2b.finalizeCompress h v) := by
+  unfold finalizeCompressN D8.ofDigest S16.ofState Cryptix.CertiBlake2b.finalizeCompress
+  simp only [letN_eq, UInt64.toNat_xor]
 
-private def g6 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w2 w7 w8 w13 x y fun a b c d => .mk w0 w1 a w3 w4 w5 w6 b c w9 w10 w11 w12 d w14 w15
+private def compressN (h : D8) (m : S16) (tLo tHi : Nat) (isLast : Bool) : D8 :=
+  bindS16 (initCompressStateN h tLo tHi isLast) fun st0 =>
+  bindS16 (rounds12N st0 m) fun st1 =>
+  finalizeCompressN h st1
 
-private def g7 (s : W16) (x y : Nat) : W16 :=
-  W16.casesOn (motive := fun _ => W16) s fun w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
-    mixN w3 w4 w9 w14 x y fun a b c d => .mk w0 w1 w2 a b w5 w6 w7 w8 c w10 w11 w12 w13 d w15
+private theorem compressN_spec (h : Cryptix.CertiBlake2b.Digest64)
+    (m : Cryptix.CertiBlake2b.Block) (tLo tHi : UInt64) (isLast : Bool) :
+    compressN (D8.ofDigest h) (S16.ofBlock m) tLo.toNat tHi.toNat isLast =
+      D8.ofDigest (Cryptix.CertiBlake2b.compress h m tLo tHi isLast) := by
+  unfold compressN Cryptix.CertiBlake2b.compress
+  rw [initCompressStateN_spec, bindS16_eq, rounds12N_spec, bindS16_eq, finalizeCompressN_spec]
 
-private theorem g0_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g0 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 0 4 8 12 x y) := by
-  unfold g0 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g1_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g1 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 1 5 9 13 x y) := by
-  unfold g1 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g2_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g2 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 2 6 10 14 x y) := by
-  unfold g2 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g3_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g3 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 3 7 11 15 x y) := by
-  unfold g3 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g4_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g4 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 0 5 10 15 x y) := by
-  unfold g4 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g5_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g5 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 1 6 11 12 x y) := by
-  unfold g5 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g6_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g6 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 2 7 8 13 x y) := by
-  unfold g6 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private theorem g7_ofBlock (s : Blake3.Pure.Block) (x y : UInt32) :
-    g7 (W16.ofBlock s) x.toNat y.toNat = W16.ofBlock (Blake3.Pure.g s 3 4 9 14 x y) := by
-  unfold g7 W16.ofBlock; dsimp only; rw [mixN_spec]; unfold Blake3.Pure.g
-  simp [Fin.getElem_fin, Vector.getElem_set]
-
-private def roundN (s m : W16) : W16 :=
-  W16.casesOn (motive := fun _ => W16) m fun m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 =>
-    g7 (g6 (g5 (g4 (g3 (g2 (g1 (g0 s m0 m1) m2 m3) m4 m5) m6 m7) m8 m9) m10 m11) m12 m13) m14 m15
-
-private theorem roundN_expand (s : W16) (m : Blake3.Pure.Block) :
-    roundN s (W16.ofBlock m) =
-      g7 (g6 (g5 (g4 (g3 (g2 (g1 (g0 s m[0].toNat m[1].toNat)
-        m[2].toNat m[3].toNat) m[4].toNat m[5].toNat) m[6].toNat m[7].toNat)
-        m[8].toNat m[9].toNat) m[10].toNat m[11].toNat) m[12].toNat m[13].toNat)
-        m[14].toNat m[15].toNat := rfl
-
-private theorem roundN_ofBlock (s m : Blake3.Pure.Block) :
-    roundN (W16.ofBlock s) (W16.ofBlock m) =
-      W16.ofBlock (Aiur.Library.Blake3.compressInnerJ s m) := by
-  rw [roundN_expand, g0_ofBlock, g1_ofBlock, g2_ofBlock, g3_ofBlock,
-      g4_ofBlock, g5_ofBlock, g6_ofBlock, g7_ofBlock]
-  rfl
-
-private def permuteN (m : W16) : W16 :=
-  W16.casesOn (motive := fun _ => W16) m fun m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 =>
-    .mk m2 m6 m3 m10 m7 m0 m4 m13 m1 m11 m12 m5 m9 m14 m15 m8
-
-private theorem permuteN_ofBlock (m : Blake3.Pure.Block) :
-    permuteN (W16.ofBlock m) = W16.ofBlock (Aiur.Library.Blake3.permute m) := rfl
-
-private def compressInnerIN (s m : W16) : W16 :=
-  bindW16 (roundN s m) fun s0 =>
-  bindW16 (permuteN m) fun m1 =>
-  bindW16 (roundN s0 m1) fun s1 =>
-  bindW16 (permuteN m1) fun m2 =>
-  bindW16 (roundN s1 m2) fun s2 =>
-  bindW16 (permuteN m2) fun m3 =>
-  bindW16 (roundN s2 m3) fun s3 =>
-  bindW16 (permuteN m3) fun m4 =>
-  bindW16 (roundN s3 m4) fun s4 =>
-  bindW16 (permuteN m4) fun m5 =>
-  bindW16 (roundN s4 m5) fun s5 =>
-  bindW16 (permuteN m5) fun m6 =>
-  roundN s5 m6
-
-private theorem compressInnerIN_ofBlock (s m : Blake3.Pure.Block) :
-    compressInnerIN (W16.ofBlock s) (W16.ofBlock m) =
-      W16.ofBlock (Aiur.Library.Blake3.compressInnerI s m) := by
-  unfold compressInnerIN Aiur.Library.Blake3.compressInnerI
-  simp only [bindW16_eq, roundN_ofBlock, permuteN_ofBlock]
-
-private def ivN : CV8 :=
-  .mk 0x6A09E667 0xBB67AE85 0x3C6EF372 0xA54FF53A
-      0x510E527F 0x9B05688C 0x1F83D9AB 0x5BE0CD19
-
-private theorem ivN_eq : ivN = CV8.ofCV Blake3.Pure.iv := by decide
-
-private def initialWordsN (cv : CV8) (counter blockLen flags : Nat) : W16 :=
-  CV8.casesOn (motive := fun _ => W16) cv fun c0 c1 c2 c3 c4 c5 c6 c7 =>
-    letN (counter % 4294967296) fun ctrLo =>
-    letN ((counter >>> 32) % 4294967296) fun ctrHi =>
-    .mk c0 c1 c2 c3 c4 c5 c6 c7
-        0x6A09E667 0xBB67AE85 0x3C6EF372 0xA54FF53A
-        ctrLo ctrHi blockLen flags
-
-private theorem hiv0 : (0x6A09E667 : Nat) = Blake3.Pure.iv[0].toNat := by decide
-private theorem hiv1 : (0xBB67AE85 : Nat) = Blake3.Pure.iv[1].toNat := by decide
-private theorem hiv2 : (0x3C6EF372 : Nat) = Blake3.Pure.iv[2].toNat := by decide
-private theorem hiv3 : (0xA54FF53A : Nat) = Blake3.Pure.iv[3].toNat := by decide
-
-private theorem initialWordsN_eq (cv : Blake3.Pure.CV) (counter : UInt64)
-    (blockLen flags : UInt32) :
-    initialWordsN (CV8.ofCV cv) counter.toNat blockLen.toNat flags.toNat =
-      W16.ofBlock (Blake3.Pure.initialWords cv counter blockLen flags) := by
-  have hlo : counter.toNat % 4294967296 = counter.toUInt32.toNat := by
-    rw [UInt64.toNat_toUInt32]
-  have hhi : (counter.toNat >>> 32) % 4294967296 = (counter >>> 32).toUInt32.toNat := by
-    rw [UInt64.toNat_toUInt32, UInt64.toNat_shiftRight]
-    have hs : (32 : UInt64).toNat % 64 = 32 := by decide +revert
-    rw [hs]
-  simp only [initialWordsN, CV8.ofCV, letN_eq, hlo, hhi, hiv0, hiv1, hiv2, hiv3,
-    Blake3.Pure.initialWords, W16.ofBlock]
-  rfl
-
-private def finalizeStateN (s : W16) : CV8 :=
-  W16.casesOn (motive := fun _ => CV8) s fun s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 =>
-    letN (s0 ^^^ s8) fun c0 =>
-    letN (s1 ^^^ s9) fun c1 =>
-    letN (s2 ^^^ s10) fun c2 =>
-    letN (s3 ^^^ s11) fun c3 =>
-    letN (s4 ^^^ s12) fun c4 =>
-    letN (s5 ^^^ s13) fun c5 =>
-    letN (s6 ^^^ s14) fun c6 =>
-    letN (s7 ^^^ s15) fun c7 =>
-    .mk c0 c1 c2 c3 c4 c5 c6 c7
-
-private theorem finalizeStateN_eq (s : Blake3.Pure.Block) :
-    finalizeStateN (W16.ofBlock s) = CV8.ofCV (Aiur.Library.Blake3.finalizeState s) := by
-  simp only [finalizeStateN, W16.ofBlock, letN_eq, CV8.ofCV,
-    Aiur.Library.Blake3.finalizeState, Vector.getElem_ofFn, UInt32.toNat_xor]
-
-private def compressN (cv : CV8) (m : W16) (counter blockLen flags : Nat) : CV8 :=
-  finalizeStateN (compressInnerIN (initialWordsN cv counter blockLen flags) m)
-
-private theorem compressN_eq (cv : Blake3.Pure.CV) (m : Blake3.Pure.Block)
-    (counter : UInt64) (blockLen flags : UInt32) :
-    compressN (CV8.ofCV cv) (W16.ofBlock m) counter.toNat blockLen.toNat flags.toNat =
-      CV8.ofCV (Blake3.Pure.compress cv m counter blockLen flags) := by
-  unfold compressN
-  rw [initialWordsN_eq, compressInnerIN_ofBlock, finalizeStateN_eq,
-      Aiur.Library.Blake3.compress_spec]
-
-private def byteAtN (bs : List UInt8) (i : Nat) : Nat := (bs[i]?.getD 0).toNat
-
-private def wordAtN (bs : List UInt8) (w : Nat) : Nat :=
-  Aiur.Library.U32.pack (byteAtN bs (w * 4)) (byteAtN bs (w * 4 + 1))
-    (byteAtN bs (w * 4 + 2)) (byteAtN bs (w * 4 + 3))
-
-private def blockWordsN (bs : List UInt8) : W16 :=
-  letN (wordAtN bs 0) fun w0 => letN (wordAtN bs 1) fun w1 =>
-  letN (wordAtN bs 2) fun w2 => letN (wordAtN bs 3) fun w3 =>
-  letN (wordAtN bs 4) fun w4 => letN (wordAtN bs 5) fun w5 =>
-  letN (wordAtN bs 6) fun w6 => letN (wordAtN bs 7) fun w7 =>
-  letN (wordAtN bs 8) fun w8 => letN (wordAtN bs 9) fun w9 =>
-  letN (wordAtN bs 10) fun w10 => letN (wordAtN bs 11) fun w11 =>
-  letN (wordAtN bs 12) fun w12 => letN (wordAtN bs 13) fun w13 =>
-  letN (wordAtN bs 14) fun w14 => letN (wordAtN bs 15) fun w15 =>
-  .mk w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15
-
-private theorem blockWords_getElem_toNat (bs : List UInt8) (i : Nat) (hi : i < 16) :
-    (Blake3.Pure.blockWords bs)[i].toNat = wordAtN bs i := by
-  unfold Blake3.Pure.blockWords wordAtN byteAtN
-  simp only [Vector.getElem_ofFn, List.getElem?_toArray]
-  have hv : (Vector.ofFn fun byte : Fin 4 => bs[i * 4 + byte.val]?.getD 0) =
-      #v[bs[i * 4]?.getD 0, bs[i * 4 + 1]?.getD 0, bs[i * 4 + 2]?.getD 0, bs[i * 4 + 3]?.getD 0] := by
-    ext j hj
-    rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl <;> simp
-  rw [hv, Aiur.Library.Blake3.bytesWord_eq_wordOfBytes, Aiur.Library.Blake3.wordOfBytes_toNat]
-
-private theorem blockWordsN_eq (bs : List UInt8) :
-    blockWordsN bs = W16.ofBlock (Blake3.Pure.blockWords bs) := by
-  simp only [blockWordsN, letN_eq, W16.ofBlock, blockWords_getElem_toNat]
-
-private def chunkLoopCVN : Nat → Nat → CV8 → Bool → List UInt8 → CV8
-  | 0, counter, cv, start, input =>
-    compressN cv (blockWordsN input) counter (input.length % 4294967296)
-      ((if start then 1 else 0) ||| 2)
-  | fuel + 1, counter, cv, start, input =>
-    if input.length ≤ 64 then
-      compressN cv (blockWordsN input) counter (input.length % 4294967296)
-        ((if start then 1 else 0) ||| 2)
-    else
-      bindCV8 (compressN cv (blockWordsN (input.take 64)) counter 64 (if start then 1 else 0))
-        fun next => chunkLoopCVN fuel counter next false (input.drop 64)
-
-private def chunkLoopRootCVN : Nat → CV8 → Bool → List UInt8 → CV8
-  | 0, cv, start, input =>
-    compressN cv (blockWordsN input) 0 (input.length % 4294967296)
-      ((if start then 1 else 0) ||| 10)
-  | fuel + 1, cv, start, input =>
-    if input.length ≤ 64 then
-      compressN cv (blockWordsN input) 0 (input.length % 4294967296)
-        ((if start then 1 else 0) ||| 10)
-    else
-      bindCV8 (compressN cv (blockWordsN (input.take 64)) 0 64 (if start then 1 else 0))
-        fun next => chunkLoopRootCVN fuel next false (input.drop 64)
-
-private theorem chunkLoopCVN_eq :
-    ∀ (fuel : Nat) (counter : UInt64) (cv : Blake3.Pure.CV) (start : Bool) (input : List UInt8),
-      input.length ≤ 64 * (fuel + 1) →
-      chunkLoopCVN fuel counter.toNat (CV8.ofCV cv) start input =
-        CV8.ofCV (Blake3.Pure.chunkLoop counter cv start input).chainingValue
-  | 0, counter, cv, start, input, hlen => by
-    have hle : input.length ≤ 64 := by omega
-    have hblen : input.length % 4294967296 = input.length.toUInt32.toNat := by
-      change input.length % 4294967296 = (UInt32.ofNat input.length).toNat
-      rw [UInt32.toNat_ofNat']
-    have hfl : ((if start then 1 else 0) ||| 2) =
-        (((if start then (1 : UInt32) else 0) ||| 2)).toNat := by cases start <;> decide
-    rw [Blake3.Pure.chunkLoop_of_le counter cv start input hle]
-    unfold chunkLoopCVN Blake3.Pure.Output.chainingValue
-    rw [blockWordsN_eq, hblen, hfl, compressN_eq]
-  | fuel + 1, counter, cv, start, input, hlen => by
-    by_cases hle : input.length ≤ 64
-    · have hblen : input.length % 4294967296 = input.length.toUInt32.toNat := by
-        change input.length % 4294967296 = (UInt32.ofNat input.length).toNat
-        rw [UInt32.toNat_ofNat']
-      have hfl : ((if start then 1 else 0) ||| 2) =
-          (((if start then (1 : UInt32) else 0) ||| 2)).toNat := by cases start <;> decide
-      rw [Blake3.Pure.chunkLoop_of_le counter cv start input hle, chunkLoopCVN, ite_eq_left hle]
-      unfold Blake3.Pure.Output.chainingValue
-      rw [blockWordsN_eq, hblen, hfl, compressN_eq]
-    · have hgt : 64 < input.length := by omega
-      have hfl : (if start then 1 else 0) = (if start then (1 : UInt32) else 0).toNat := by
-        cases start <;> decide
-      have hstep :
-          compressN (CV8.ofCV cv) (blockWordsN (input.take 64)) counter.toNat 64
-              (if start then 1 else 0) =
-            CV8.ofCV (Blake3.Pure.compress cv (Blake3.Pure.blockWords (input.take 64)) counter 64
-              (if start then 1 else 0)) := by
-        rw [blockWordsN_eq, hfl]
-        exact compressN_eq cv (Blake3.Pure.blockWords (input.take 64)) counter 64
-          (if start then 1 else 0)
-      rw [Blake3.Pure.chunkLoop_of_gt counter cv start input hgt, chunkLoopCVN, ite_eq_right hle,
-          bindCV8_eq, hstep]
-      exact chunkLoopCVN_eq fuel counter _ false (input.drop 64) (by rw [List.length_drop]; omega)
-
-private theorem chunkLoopRootCVN_eq :
-    ∀ (fuel : Nat) (cv : Blake3.Pure.CV) (start : Bool) (input : List UInt8),
-      input.length ≤ 64 * (fuel + 1) →
-      Blake3.Pure.cvBytes (chunkLoopRootCVN fuel (CV8.ofCV cv) start input).toCV =
-        (Blake3.Pure.chunkLoop 0 cv start input).rootHash
-  | 0, cv, start, input, hlen => by
-    have hle : input.length ≤ 64 := by omega
-    have hblen : input.length % 4294967296 = input.length.toUInt32.toNat := by
-      change input.length % 4294967296 = (UInt32.ofNat input.length).toNat
-      rw [UInt32.toNat_ofNat']
-    have hfl : ((if start then 1 else 0) ||| 10) =
-        ((((if start then (1 : UInt32) else 0) ||| 2) ||| 8)).toNat := by cases start <;> decide
-    have hc := congrArg (fun x => Blake3.Pure.cvBytes x.toCV)
-      (compressN_eq cv (Blake3.Pure.blockWords input) 0 input.length.toUInt32
-        (((if start then (1 : UInt32) else 0) ||| 2) ||| 8))
-    rw [toCV_ofCV] at hc
-    rw [Blake3.Pure.chunkLoop_of_le 0 cv start input hle]
-    unfold chunkLoopRootCVN Blake3.Pure.Output.rootHash
-    dsimp only
-    rw [blockWordsN_eq, hblen, hfl]
-    exact hc
-  | fuel + 1, cv, start, input, hlen => by
-    by_cases hle : input.length ≤ 64
-    · have hblen : input.length % 4294967296 = input.length.toUInt32.toNat := by
-        change input.length % 4294967296 = (UInt32.ofNat input.length).toNat
-        rw [UInt32.toNat_ofNat']
-      have hfl : ((if start then 1 else 0) ||| 10) =
-          ((((if start then (1 : UInt32) else 0) ||| 2) ||| 8)).toNat := by cases start <;> decide
-      have hc := congrArg (fun x => Blake3.Pure.cvBytes x.toCV)
-        (compressN_eq cv (Blake3.Pure.blockWords input) 0 input.length.toUInt32
-          (((if start then (1 : UInt32) else 0) ||| 2) ||| 8))
-      rw [toCV_ofCV] at hc
-      rw [Blake3.Pure.chunkLoop_of_le 0 cv start input hle, chunkLoopRootCVN, ite_eq_left hle]
-      unfold Blake3.Pure.Output.rootHash
-      dsimp only
-      rw [blockWordsN_eq, hblen, hfl]
-      exact hc
-    · have hgt : 64 < input.length := by omega
-      have hfl : (if start then 1 else 0) = (if start then (1 : UInt32) else 0).toNat := by
-        cases start <;> decide
-      have hstep :
-          compressN (CV8.ofCV cv) (blockWordsN (input.take 64)) 0 64
-              (if start then 1 else 0) =
-            CV8.ofCV (Blake3.Pure.compress cv (Blake3.Pure.blockWords (input.take 64)) 0 64
-              (if start then 1 else 0)) := by
-        rw [blockWordsN_eq, hfl]
-        exact compressN_eq cv (Blake3.Pure.blockWords (input.take 64)) 0 64
-          (if start then 1 else 0)
-      rw [Blake3.Pure.chunkLoop_of_gt 0 cv start input hgt, chunkLoopRootCVN, ite_eq_right hle,
-          bindCV8_eq, hstep]
-      exact chunkLoopRootCVN_eq fuel _ false (input.drop 64)
-        (by rw [List.length_drop]; omega)
-
-private theorem single_chunk_digest_eq_gen (fuel : Nat) (input : List UInt8)
-    (hfuel : input.length ≤ 64 * (fuel + 1)) (hlen : input.length ≤ 1024) :
-    Blake3.Pure.cvBytes (chunkLoopRootCVN fuel ivN true input).toCV =
-      Blake3.Pure.digest input := by
-  rw [ivN_eq, chunkLoopRootCVN_eq fuel Blake3.Pure.iv true input hfuel]
-  exact Aiur.Library.Blake3.chunk_single_root_spec input hlen
-
-private theorem single_chunk_digest_eq (input : List UInt8) (hlen : input.length ≤ 1024) :
-    Blake3.Pure.cvBytes (chunkLoopRootCVN 15 ivN true input).toCV =
-      Blake3.Pure.digest input :=
-  single_chunk_digest_eq_gen 15 input (by omega) hlen
-
-private theorem cv_toList_eight (v : Vector UInt32 8) :
-    v.toList = [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]] := by
-  apply List.ext_getElem (by simp)
-  intro i h1 h2
-  rcases (by simp at h1; omega :
-      i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7)
-    with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
-
-private theorem block_toList_sixteen (v : Vector UInt32 16) :
-    v.toList = [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
-                v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]] := by
-  apply List.ext_getElem (by simp)
-  intro i h1 h2
-  rcases (by simp at h1; omega :
-      i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 ∨
-      i = 8 ∨ i = 9 ∨ i = 10 ∨ i = 11 ∨ i = 12 ∨ i = 13 ∨ i = 14 ∨ i = 15)
-    with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-         rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
-
-private def concatCV8 (l r : CV8) : W16 :=
-  CV8.casesOn (motive := fun _ => W16) l fun l0 l1 l2 l3 l4 l5 l6 l7 =>
-    CV8.casesOn (motive := fun _ => W16) r fun r0 r1 r2 r3 r4 r5 r6 r7 =>
-      .mk l0 l1 l2 l3 l4 l5 l6 l7 r0 r1 r2 r3 r4 r5 r6 r7
-
-private theorem concatCV8_eq (l r : Blake3.Pure.CV) :
-    concatCV8 (CV8.ofCV l) (CV8.ofCV r) = W16.ofBlock (l ++ r) := by
-  have hl : (l ++ r : Blake3.Pure.Block).toList =
-      [l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7],
-       r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]] := by
-    show (l ++ r).toList = _
-    rw [Vector.toList_append, cv_toList_eight l, cv_toList_eight r]
-    rfl
-  rw [block_toList_sixteen (l ++ r)] at hl
-  simp only [List.cons.injEq, and_true] at hl
-  obtain ⟨e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15⟩ := hl
-  simp only [concatCV8, CV8.ofCV, W16.ofBlock,
-    e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15]
-
-private def parentCVN (l r : CV8) : CV8 := compressN ivN (concatCV8 l r) 0 64 4
-private def parentRootCVN (l r : CV8) : CV8 := compressN ivN (concatCV8 l r) 0 64 12
-
-private theorem parentCVN_eq (l r : Blake3.Pure.CV) :
-    parentCVN (CV8.ofCV l) (CV8.ofCV r) =
-      CV8.ofCV (Blake3.Pure.parentOutput l r).chainingValue := by
-  unfold parentCVN Blake3.Pure.parentOutput Blake3.Pure.Output.chainingValue
-  rw [ivN_eq, concatCV8_eq]
-  exact compressN_eq Blake3.Pure.iv (l ++ r) 0 64 4
-
-private theorem parentRootCVN_toCV_eq (l r : Blake3.Pure.CV) :
-    (parentRootCVN (CV8.ofCV l) (CV8.ofCV r)).toCV =
-      Aiur.Library.Blake3.compressLayer [l, r] := by
-  unfold parentRootCVN
-  rw [ivN_eq, concatCV8_eq, Aiur.Library.Blake3.compressLayer]
-  have hc := congrArg CV8.toCV (compressN_eq Blake3.Pure.iv (l ++ r) 0 64 12)
-  have h0 : (0 : UInt64).toNat = 0 := rfl
-  have h64 : (64 : UInt32).toNat = 64 := rfl
-  have h12 : (12 : UInt32).toNat = 12 := rfl
-  rw [toCV_ofCV, h0, h64, h12] at hc
-  exact hc
-
-private def nextLayerCV8 : List CV8 → List CV8
-  | [] => []
-  | [c] => [c]
-  | l :: r :: rest => parentCVN l r :: nextLayerCV8 rest
-
-private theorem nextLayerCV8_eq :
-    ∀ (cvs : List Blake3.Pure.CV),
-      nextLayerCV8 (cvs.map CV8.ofCV) = (Aiur.Library.Blake3.nextLayer cvs).map CV8.ofCV
-  | [] => rfl
-  | [_] => rfl
-  | l :: r :: rest => by
-    simp only [List.map_cons, nextLayerCV8, Aiur.Library.Blake3.nextLayer,
-      parentCVN_eq, nextLayerCV8_eq rest]
-
-private def mergeRootCV8 : Nat → List CV8 → CV8
-  | _, [] => ivN
-  | _, [c] => c
-  | _, [l, r] => parentRootCVN l r
-  | 0, l :: r :: _ :: _ => parentRootCVN l r
-  | fuel + 1, l :: r :: c :: rest => mergeRootCV8 fuel (nextLayerCV8 (l :: r :: c :: rest))
-
-private theorem mergeRootCV8_eq :
-    ∀ (fuel : Nat) (cvs : List Blake3.Pure.CV),
-      cvs.length ≤ fuel + 2 →
-      2 ≤ cvs.length →
-      (mergeRootCV8 fuel (cvs.map CV8.ofCV)).toCV = Aiur.Library.Blake3.compressLayer cvs
-  | _, [], _, h2 => absurd h2 (by simp)
-  | _, [_], _, h2 => absurd h2 (by simp)
-  | fuel, [l, r], _, _ => by
-    cases fuel <;> exact parentRootCVN_toCV_eq l r
-  | 0, _ :: _ :: _ :: _, hle, _ => by simp at hle
-  | fuel + 1, l :: r :: c :: rest, hle, _ => by
-    have hlt := Aiur.Library.Blake3.next_layer_length_lt (cvs := l :: r :: c :: rest) (by simp)
-    have h2' : 2 ≤ (Aiur.Library.Blake3.nextLayer (l :: r :: c :: rest)).length := by
-      rcases rest with _ | ⟨d, ds⟩ <;> simp [Aiur.Library.Blake3.nextLayer]
-    simp only [List.map_cons, mergeRootCV8]
-    change (mergeRootCV8 fuel (nextLayerCV8 ((l :: r :: c :: rest).map CV8.ofCV))).toCV = _
-    rw [nextLayerCV8_eq, Aiur.Library.Blake3.compress_layer_step_spec]
-    exact mergeRootCV8_eq fuel _ (by simp only [List.length_cons] at hle hlt; omega) h2'
-
-private def chunksCV8 : Nat → List (List UInt8) → List CV8
-  | _, [] => []
-  | ctr, c :: cs =>
-    bindCV8 (chunkLoopCVN 15 ctr ivN true c) fun cv =>
-      cv :: chunksCV8 (ctr + 1) cs
-
-private def validChunksBool : List (List UInt8) → Bool
-  | [] => false
-  | [c] => decide (c.length ≤ 1024)
-  | c :: d :: cs => decide (c.length = 1024) && decide (0 < d.length) && validChunksBool (d :: cs)
-
-private theorem chunks_flatten_pos :
-    ∀ {c : List UInt8} {cs : List (List UInt8)}, 0 < c.length → 0 < (c :: cs).flatten.length
-  | c, cs, hc => by simp only [List.flatten_cons, List.length_append]; omega
-
-private theorem chunkLoopCVN_iv_eq_gen (fuel ctr : Nat) (c : List UInt8)
-    (hctr : ctr < 18446744073709551616) (hfuel : c.length ≤ 64 * (fuel + 1)) :
-    chunkLoopCVN fuel ctr ivN true c =
-      CV8.ofCV (Blake3.Pure.chunkOutput ctr.toUInt64 c).chainingValue := by
-  have hto : ctr.toUInt64.toNat = ctr := by
-    change (UInt64.ofNat ctr).toNat = ctr
+private theorem u8_shl_toNat (b : UInt8) (s : Nat) (hs : s ≤ 56) :
+    (b.toUInt64 <<< UInt64.ofNat s).toNat = b.toNat <<< s := by
+  rw [UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64]
+  have hsm : (UInt64.ofNat s).toNat % 64 = s := by
     rw [UInt64.toNat_ofNat']
-    exact Nat.mod_eq_of_lt hctr
-  unfold Blake3.Pure.chunkOutput
-  have heq := chunkLoopCVN_eq fuel ctr.toUInt64 Blake3.Pure.iv true c hfuel
-  rw [hto, ← ivN_eq] at heq
-  exact heq
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  rw [hsm, Nat.shiftLeft_eq]
+  have hb := b.toNat_lt
+  have hpow : 2 ^ s ≤ 2 ^ 56 := Nat.pow_le_pow_right (by omega) hs
+  have hlt : b.toNat * 2 ^ s < 2 ^ 64 := by
+    have h1 : b.toNat * 2 ^ s ≤ 255 * 2 ^ 56 := Nat.mul_le_mul (by omega) hpow
+    omega
+  exact Nat.mod_eq_of_lt hlt
 
-private theorem chunkLoopCVN_iv_eq (ctr : Nat) (c : List UInt8)
-    (hctr : ctr < 18446744073709551616) (hc : c.length ≤ 1024) :
-    chunkLoopCVN 15 ctr ivN true c =
-      CV8.ofCV (Blake3.Pure.chunkOutput ctr.toUInt64 c).chainingValue :=
-  chunkLoopCVN_iv_eq_gen 15 ctr c hctr (by omega)
+private theorem word64_toNat_eq (bytes : ByteArray) (off : Nat) :
+    (Cryptix.CertiBlake2b.word64 bytes off).toNat =
+      (Cryptix.CertiBlake2b.byteOrZero bytes off).toNat
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 1)).toNat <<< 8)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 2)).toNat <<< 16)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 3)).toNat <<< 24)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 4)).toNat <<< 32)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 5)).toNat <<< 40)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 6)).toNat <<< 48)
+        ||| ((Cryptix.CertiBlake2b.byteOrZero bytes (off + 7)).toNat <<< 56) := by
+  have hs8 : ∀ b : UInt8, (b.toUInt64 <<< 8).toNat = b.toNat <<< 8 := fun b => u8_shl_toNat b 8 (by omega)
+  have hs16 : ∀ b : UInt8, (b.toUInt64 <<< 16).toNat = b.toNat <<< 16 := fun b => u8_shl_toNat b 16 (by omega)
+  have hs24 : ∀ b : UInt8, (b.toUInt64 <<< 24).toNat = b.toNat <<< 24 := fun b => u8_shl_toNat b 24 (by omega)
+  have hs32 : ∀ b : UInt8, (b.toUInt64 <<< 32).toNat = b.toNat <<< 32 := fun b => u8_shl_toNat b 32 (by omega)
+  have hs40 : ∀ b : UInt8, (b.toUInt64 <<< 40).toNat = b.toNat <<< 40 := fun b => u8_shl_toNat b 40 (by omega)
+  have hs48 : ∀ b : UInt8, (b.toUInt64 <<< 48).toNat = b.toNat <<< 48 := fun b => u8_shl_toNat b 48 (by omega)
+  have hs56 : ∀ b : UInt8, (b.toUInt64 <<< 56).toNat = b.toNat <<< 56 := fun b => u8_shl_toNat b 56 (by omega)
+  unfold Cryptix.CertiBlake2b.word64
+  simp only [UInt64.toNat_or, UInt8.toNat_toUInt64, hs8, hs16, hs24, hs32, hs40, hs48, hs56]
 
-private theorem chunksCV8_eq :
-    ∀ (chunks : List (List UInt8)) (ctr : Nat),
-      validChunksBool chunks = true →
-      ctr + chunks.length < 18446744073709551616 →
-      chunksCV8 ctr chunks =
-        ((Blake3.Pure.chunkOutputs ctr chunks.flatten).map Blake3.Pure.Output.chainingValue).map
-          CV8.ofCV
-  | [], _, hv, _ => by cases hv
-  | [c], ctr, hv, hctr => by
-    have hc : c.length ≤ 1024 := of_decide_eq_true hv
-    have hflat : [c].flatten = c := List.append_nil c
-    rw [hflat, Blake3.Pure.chunkOutputs_small ctr c hc]
-    simp only [chunksCV8, bindCV8_eq, List.map_cons, List.map_nil]
-    exact congrArg (· :: [])
-      (chunkLoopCVN_iv_eq ctr c (by simp only [List.length_cons, List.length_nil] at hctr; omega) hc)
-  | c :: d :: cs, ctr, hv, hctr => by
-    simp only [validChunksBool, Bool.and_eq_true, decide_eq_true_eq] at hv
-    obtain ⟨⟨hclen, hdpos⟩, htail⟩ := hv
-    have hpos : 0 < (d :: cs).flatten.length := chunks_flatten_pos hdpos
-    rw [List.flatten_cons,
-        Blake3.Pure.chunkOutputs_append ctr 1 c (d :: cs).flatten (by omega) (by omega) hpos,
-        Blake3.Pure.chunkOutputs_small ctr c (by omega)]
-    simp only [chunksCV8, bindCV8_eq, List.singleton_append, List.map_cons]
-    exact congrArg₂ List.cons
-      (chunkLoopCVN_iv_eq ctr c (by simp only [List.length_cons] at hctr; omega) (by omega))
-      (chunksCV8_eq (d :: cs) (ctr + 1) htail (by simp only [List.length_cons] at hctr ⊢; omega))
+private theorem byteOrZero_of_list (bs : List UInt8) (i : Nat) :
+    Cryptix.CertiBlake2b.byteOrZero ⟨bs.toArray⟩ i = bs[i]?.getD 0 := by
+  unfold Cryptix.CertiBlake2b.byteOrZero
+  by_cases h : i < bs.length
+  · have hsz : i < (ByteArray.mk bs.toArray).size := by simpa [ByteArray.size] using h
+    simp only [hsz, ↓reduceDIte, List.getElem?_eq_getElem h, Option.getD_some]
+    rfl
+  · have hsz : ¬ i < (ByteArray.mk bs.toArray).size := by simpa [ByteArray.size] using h
+    simp only [hsz, ↓reduceDIte, List.getElem?_eq_none (Nat.le_of_not_lt h), Option.getD_none]
 
-private def digestCV8 : List (List UInt8) → CV8
-  | [] => ivN
-  | [c] => chunkLoopRootCVN 15 ivN true c
-  | c0 :: c1 :: cs =>
-    let cvs := chunksCV8 0 (c0 :: c1 :: cs)
-    mergeRootCV8 cvs.length cvs
+private def takeByte (bs : List UInt8) : Nat × List UInt8 :=
+  match bs with
+  | [] => (0, [])
+  | b :: rest => (b.toNat, rest)
 
-private theorem chunksCV8_length (ctr : Nat) :
-    ∀ chunks : List (List UInt8), (chunksCV8 ctr chunks).length = chunks.length
-  | [] => rfl
-  | c :: cs => by simp only [chunksCV8, bindCV8_eq, List.length_cons, chunksCV8_length (ctr + 1) cs]
-
-private theorem digestCV8_spec (chunks : List (List UInt8))
-    (hv : validChunksBool chunks = true)
-    (hctr : chunks.length < 18446744073709551616) :
-    Blake3.Pure.cvBytes (digestCV8 chunks).toCV = Blake3.Pure.digest chunks.flatten := by
-  match chunks with
-  | [] => cases hv
-  | [c] =>
-    have hc : c.length ≤ 1024 := of_decide_eq_true hv
-    unfold digestCV8
-    rw [show [c].flatten = c from List.append_nil c]
-    exact single_chunk_digest_eq c hc
-  | c0 :: c1 :: cs =>
-    have hcveq := chunksCV8_eq (c0 :: c1 :: cs) 0 hv (by omega)
-    have hlen_out :
-        ((Blake3.Pure.chunkOutputs 0 (c0 :: c1 :: cs).flatten).map
-          Blake3.Pure.Output.chainingValue).length = (c0 :: c1 :: cs).length := by
-      have h1 := congrArg List.length hcveq
-      rw [chunksCV8_length, List.length_map] at h1
-      exact h1.symm
-    have hlen_map :
-        2 ≤ ((Blake3.Pure.chunkOutputs 0 (c0 :: c1 :: cs).flatten).map
-          Blake3.Pure.Output.chainingValue).length := by
-      rw [hlen_out]
-      simp only [List.length_cons]
+private theorem takeByte_drop (bs : List UInt8) (off : Nat) :
+    takeByte (bs.drop off) = ((bs[off]?.getD 0).toNat, bs.drop (off + 1)) := by
+  cases hd : bs.drop off with
+  | nil =>
+    have hge : bs.length ≤ off := by
+      have hlen := congrArg List.length hd
+      simp only [List.length_drop, List.length_nil] at hlen
       omega
-    have hlen_raw : 2 ≤ (Blake3.Pure.chunkOutputs 0 (c0 :: c1 :: cs).flatten).length := by
-      simpa only [List.length_map] using hlen_map
-    show Blake3.Pure.cvBytes
-      (mergeRootCV8 (chunksCV8 0 (c0 :: c1 :: cs)).length (chunksCV8 0 (c0 :: c1 :: cs))).toCV = _
-    rw [chunksCV8_length, hcveq,
-        mergeRootCV8_eq _ _ (by rw [hlen_out]; omega) hlen_map,
-        Aiur.Library.Blake3.compress_layer_spec _ hlen_raw,
-        ← Blake3.Pure.digest_eq_mergeLevels]
+    rw [List.getElem?_eq_none hge, List.drop_eq_nil_of_le (by omega)]
+    rfl
+  | cons b rest =>
+    have hlt : off < bs.length := by
+      have hlen := congrArg List.length hd
+      simp only [List.length_drop, List.length_cons] at hlen
+      omega
+    have hb : bs[off]?.getD 0 = b := by
+      have h0 := congrArg (fun l => l[0]?) hd
+      simp only [List.getElem?_drop, Nat.add_zero, List.getElem?_cons_zero] at h0
+      rw [h0]; rfl
+    have hr : bs.drop (off + 1) = rest := by
+      have h1 := congrArg (List.drop 1) hd
+      simpa only [List.drop_drop, List.drop_succ_cons, List.drop_zero] using h1
+    rw [hb, hr]; rfl
+
+private def takeWord64N {α : Type} (bs : List UInt8) (k : Nat → List UInt8 → α) : α :=
+  let (b0, r0) := takeByte bs
+  let (b1, r1) := takeByte r0
+  let (b2, r2) := takeByte r1
+  let (b3, r3) := takeByte r2
+  let (b4, r4) := takeByte r3
+  let (b5, r5) := takeByte r4
+  let (b6, r6) := takeByte r5
+  let (b7, r7) := takeByte r6
+  letN (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24) |||
+        (b4 <<< 32) ||| (b5 <<< 40) ||| (b6 <<< 48) ||| (b7 <<< 56)) fun w =>
+    k w r7
+
+private theorem takeWord64N_drop {α : Type} (bs : List UInt8) (off : Nat)
+    (k : Nat → List UInt8 → α) :
+    takeWord64N (bs.drop off) k =
+      k (Cryptix.CertiBlake2b.word64 ⟨bs.toArray⟩ off).toNat (bs.drop (off + 8)) := by
+  unfold takeWord64N
+  simp only [takeByte_drop, Nat.add_assoc, letN_eq, word64_toNat_eq, byteOrZero_of_list]
+
+private def takeBlock128N {α : Type} (bs : List UInt8) (k : S16 → List UInt8 → α) : α :=
+  takeWord64N bs fun m0 r0 =>
+  takeWord64N r0 fun m1 r1 =>
+  takeWord64N r1 fun m2 r2 =>
+  takeWord64N r2 fun m3 r3 =>
+  takeWord64N r3 fun m4 r4 =>
+  takeWord64N r4 fun m5 r5 =>
+  takeWord64N r5 fun m6 r6 =>
+  takeWord64N r6 fun m7 r7 =>
+  takeWord64N r7 fun m8 r8 =>
+  takeWord64N r8 fun m9 r9 =>
+  takeWord64N r9 fun m10 r10 =>
+  takeWord64N r10 fun m11 r11 =>
+  takeWord64N r11 fun m12 r12 =>
+  takeWord64N r12 fun m13 r13 =>
+  takeWord64N r13 fun m14 r14 =>
+  takeWord64N r14 fun m15 r15 =>
+  k (.mk m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15) r15
+
+private theorem takeBlock128N_drop {α : Type} (bs : List UInt8) (off : Nat)
+    (k : S16 → List UInt8 → α) :
+    takeBlock128N (bs.drop off) k =
+      k (S16.ofBlock (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ off)) (bs.drop (off + 128)) := by
+  unfold takeBlock128N S16.ofBlock Cryptix.CertiBlake2b.bytesBlock
+  simp only [takeWord64N_drop, Nat.add_assoc]
+
+private def chainBlocksN (h : D8) (tLo : Nat) (bs : List UInt8) : Nat → D8 × Nat × List UInt8
+  | 0 => (h, tLo, bs)
+  | n + 1 =>
+    takeBlock128N bs fun blk rest =>
+      letN (tLo + 128) fun tLo' =>
+      bindD8 (compressN h blk tLo' 0 false) fun h' =>
+        chainBlocksN h' tLo' rest n
+
+private theorem addCounter_no_carry {tLo delta : Nat} (h : tLo + delta < mod64) :
+    Cryptix.CertiBlake2b.addCounter tLo.toUInt64 0 delta.toUInt64 =
+      ((tLo + delta).toUInt64, 0) := by
+  unfold Cryptix.CertiBlake2b.addCounter
+  have ht : tLo.toUInt64.toNat = tLo := by
+    change (UInt64.ofNat tLo).toNat = tLo
+    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by unfold mod64 at h; omega)
+  have hd : delta.toUInt64.toNat = delta := by
+    change (UInt64.ofNat delta).toNat = delta
+    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by unfold mod64 at h; omega)
+  have hsum : tLo.toUInt64 + delta.toUInt64 = (tLo + delta).toUInt64 := by
+    apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_add, ht, hd]
+    change (tLo + delta) % mod64 = (UInt64.ofNat (tLo + delta)).toNat
+    rw [UInt64.toNat_ofNat']
+  have hnotlt : ¬ ((tLo + delta).toUInt64 < tLo.toUInt64) := by
+    rw [UInt64.lt_iff_toNat_lt, ht]
+    change ¬ ((UInt64.ofNat (tLo + delta)).toNat < tLo)
+    rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by unfold mod64 at h; omega)]
+    omega
+  dsimp only
+  simp only [hsum, hnotlt, ↓reduceIte]
+
+private theorem chainBlocksN_spec (bs : List UInt8) :
+    ∀ (n : Nat) (h : Cryptix.CertiBlake2b.Digest64) (tLo startIdx : Nat),
+      tLo + 128 * n < mod64 →
+      let rN := chainBlocksN (D8.ofDigest h) tLo (bs.drop (128 * startIdx)) n
+      let rC := Cryptix.CertiBlake2b.chainBlocks h
+        (fun i => Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * i))
+        tLo.toUInt64 0 startIdx n
+      rN.1 = D8.ofDigest rC.1 ∧ rN.2.1 = tLo + 128 * n ∧
+      rC.2.1 = (tLo + 128 * n).toUInt64 ∧ rC.2.2 = 0 ∧
+      rN.2.2 = bs.drop (128 * (startIdx + n))
+  | 0, h, tLo, startIdx, _ => by
+    simp [chainBlocksN, Cryptix.CertiBlake2b.chainBlocks]
+  | n + 1, h, tLo, startIdx, hlt => by
+    have hlt1 : tLo + 128 < mod64 := by unfold mod64 at hlt ⊢; omega
+    have hto : (tLo + 128).toUInt64.toNat = tLo + 128 := by
+      change (UInt64.ofNat (tLo + 128)).toNat = tLo + 128
+      rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt hlt1
+    have hadd : Cryptix.CertiBlake2b.addCounter tLo.toUInt64 0 128 = ((tLo + 128).toUInt64, 0) :=
+      addCounter_no_carry (delta := 128) hlt1
+    have hstep :
+        compressN (D8.ofDigest h)
+            (S16.ofBlock (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx)))
+            (tLo + 128) 0 false =
+          D8.ofDigest (Cryptix.CertiBlake2b.compress h
+            (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx))
+            (tLo + 128).toUInt64 0 false) := by
+      have hc := compressN_spec h
+        (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx))
+        (tLo + 128).toUInt64 0 false
+      rw [hto] at hc
+      exact hc
+    have hmul : 128 * startIdx + 128 = 128 * (startIdx + 1) := by omega
+    have hmul2 : tLo + 128 + 128 * n = tLo + 128 * (n + 1) := by omega
+    have hmul3 : startIdx + 1 + n = startIdx + (n + 1) := by omega
+    have hrN :
+        chainBlocksN (D8.ofDigest h) tLo (bs.drop (128 * startIdx)) (n + 1) =
+          chainBlocksN
+            (D8.ofDigest (Cryptix.CertiBlake2b.compress h
+              (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx))
+              (tLo + 128).toUInt64 0 false))
+            (tLo + 128) (bs.drop (128 * (startIdx + 1))) n := by
+      conv_lhs => unfold chainBlocksN
+      simp only [takeBlock128N_drop, letN_eq, hstep, bindD8_eq, hmul]
+    have hrC :
+        Cryptix.CertiBlake2b.chainBlocks h
+            (fun i => Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * i))
+            tLo.toUInt64 0 startIdx (n + 1) =
+          Cryptix.CertiBlake2b.chainBlocks
+            (Cryptix.CertiBlake2b.compress h
+              (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx))
+              (tLo + 128).toUInt64 0 false)
+            (fun i => Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * i))
+            (tLo + 128).toUInt64 0 (startIdx + 1) n := by
+      conv_lhs => unfold Cryptix.CertiBlake2b.chainBlocks
+      simp only [hadd]
+    have ih := chainBlocksN_spec bs n
+      (Cryptix.CertiBlake2b.compress h
+        (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * startIdx))
+        (tLo + 128).toUInt64 0 false)
+      (tLo + 128) (startIdx + 1) (by omega)
+    dsimp only at ih ⊢
+    rw [hrN, hrC]
+    rw [hmul2, hmul3] at ih
+    exact ih
+
+private def hashWithInitN (h : D8) (bs : List UInt8) : D8 :=
+  let len := bs.length
+  if len = 0 then
+    compressN h (.mk 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0) 0 0 true
+  else
+    let numFull := (len - 1) / 128
+    let finalLen := len - 128 * numFull
+    let (hPre, tLoPre, rest) := chainBlocksN h 0 bs numFull
+    takeBlock128N rest fun blk _ =>
+      letN (tLoPre + finalLen) fun tLoF =>
+        compressN hPre blk tLoF 0 true
+
+private theorem hashWithInitN_spec (h : Cryptix.CertiBlake2b.Digest64) (bs : List UInt8)
+    (hlen : bs.length < mod64) :
+    hashWithInitN (D8.ofDigest h) bs =
+      D8.ofDigest (Cryptix.CertiBlake2b.hashWithInit h ⟨bs.toArray⟩) := by
+  unfold hashWithInitN Cryptix.CertiBlake2b.hashWithInit Cryptix.CertiBlake2b.hashBlocksFrom
+  have hsz : (ByteArray.mk bs.toArray).size = bs.length := by simp [ByteArray.size]
+  rw [hsz]
+  by_cases h0 : bs.length = 0
+  · simp only [h0, ↓reduceIte]
+    exact compressN_spec h Cryptix.CertiBlake2b.Block.zero 0 0 true
+  · simp only [h0, ↓reduceIte]
+    generalize hnf : (bs.length - 1) / 128 = numFull
+    generalize hfl : bs.length - 128 * numFull = finalLen
+    have hmul : 128 * numFull ≤ bs.length := by
+      have h1 : 128 * ((bs.length - 1) / 128) ≤ bs.length - 1 := Nat.mul_div_le (bs.length - 1) 128
+      omega
+    have hchain := chainBlocksN_spec bs numFull h 0 0 (by unfold mod64 at hlen ⊢; omega)
+    have hz64 : (0 : Nat).toUInt64 = 0 := rfl
+    simp only [Nat.mul_zero, List.drop_zero, Nat.zero_add, hz64] at hchain
+    cases hN : chainBlocksN (D8.ofDigest h) 0 bs numFull with
+    | mk hPreN pN =>
+      rcases pN with ⟨tLoPreN, restN⟩
+      cases hC : Cryptix.CertiBlake2b.chainBlocks h
+          (fun i => Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * i)) 0 0 0 numFull with
+      | mk hPreC pC =>
+        rcases pC with ⟨tLoPreC, tHiPreC⟩
+        rw [hN, hC] at hchain
+        dsimp only at hchain ⊢
+        rcases hchain with ⟨hh, htloN, htloC, hthiC, hrest⟩
+        subst hh htloN htloC hthiC hrest
+        have htot : 128 * numFull + finalLen = bs.length := by omega
+        have hadd := addCounter_no_carry (tLo := 128 * numFull) (delta := finalLen) (by unfold mod64 at hlen ⊢; omega)
+        rw [takeBlock128N_drop, letN_eq, hadd]
+        dsimp only
+        have hto : (128 * numFull + finalLen).toUInt64.toNat = 128 * numFull + finalLen := by
+          change (UInt64.ofNat (128 * numFull + finalLen)).toNat = 128 * numFull + finalLen
+          rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by unfold mod64 at hlen; omega)
+        have hc := compressN_spec hPreC
+          (Cryptix.CertiBlake2b.bytesBlock ⟨bs.toArray⟩ (128 * numFull))
+          (128 * numFull + finalLen).toUInt64 0 true
+        rw [hto] at hc
+        exact hc
+
+private def leafW0N : Nat := 0x6a09e667f2bdc948
+private def leafW6N : Nat := 0x73acb499996ec502
+private def leafW7N : Nat := 0x5be0fc6f3c18401c
+
+private theorem hleafW0N :
+    leafW0N =
+      (Cryptix.CertiBlake2b.iv.w0 ^^^
+        ((0x01010000 : UInt64) ||| ((0 : UInt8).toUInt64 <<< 8) ||| (64 : UInt8).toUInt64)).toNat := by
+  decide
+
+private theorem hleafW6N :
+    leafW6N =
+      (Cryptix.CertiBlake2b.iv.w6 ^^^
+        Cryptix.CertiBlake2b.word64 Cryptix.CertiBlake2b.DomainTag.ixB2mLeaf.personal 0).toNat := by
+  decide
+
+private theorem hleafW7N :
+    leafW7N =
+      (Cryptix.CertiBlake2b.iv.w7 ^^^
+        Cryptix.CertiBlake2b.word64 Cryptix.CertiBlake2b.DomainTag.ixB2mLeaf.personal 8).toNat := by
+  decide
+
+private def leafP5N (len : Nat) : Nat :=
+  (len % 256) ||| (((len >>> 8) % 256) <<< 8) ||| (1 <<< 32)
+
+private def leafInitD8 (len : Nat) : D8 :=
+  letN (iv5N ^^^ leafP5N len) fun w5 =>
+    .mk leafW0N iv1N iv2N iv3N iv4N w5 leafW6N leafW7N
+
+private theorem leafSalt_eq (len : UInt32) :
+    Cryptix.B2M16.leafSalt 0 len true =
+      ⟨#[0, 0, 0, 0, 0, 0, 0, 0,
+         len.toUInt8, (len >>> 8).toUInt8, (len >>> 16).toUInt8, (len >>> 24).toUInt8,
+         1, 0, 0, 0]⟩ := by
+  have hz0 : (0 : UInt64).toUInt8 = 0 := by decide
+  have hz8 : ((0 : UInt64) >>> 8).toUInt8 = 0 := by decide
+  have hz16 : ((0 : UInt64) >>> 16).toUInt8 = 0 := by decide
+  have hz24 : ((0 : UInt64) >>> 24).toUInt8 = 0 := by decide
+  have hz32 : ((0 : UInt64) >>> 32).toUInt8 = 0 := by decide
+  have hz40 : ((0 : UInt64) >>> 40).toUInt8 = 0 := by decide
+  have hz48 : ((0 : UInt64) >>> 48).toUInt8 = 0 := by decide
+  have hz56 : ((0 : UInt64) >>> 56).toUInt8 = 0 := by decide
+  have h1 : (1 : UInt32).toUInt8 = 1 := by decide
+  have h2 : ((1 : UInt32) >>> 8).toUInt8 = 0 := by decide
+  have h3 : ((1 : UInt32) >>> 16).toUInt8 = 0 := by decide
+  have h4 : ((1 : UInt32) >>> 24).toUInt8 = 0 := by decide
+  have hemp16 : (ByteArray.emptyWithCapacity 16).data.toList = [] := rfl
+  apply ByteArray.ext
+  apply Array.toList_inj.mp
+  simp [Cryptix.B2M16.leafSalt, Cryptix.CertiBlake2b.pushWord64, Cryptix.CertiBlake2b.pushWord32,
+    ByteArray.push, hemp16, hz0, hz8, hz16, hz24, hz32, hz40, hz48, hz56, h1, h2, h3, h4]
+
+private theorem leafSalt_word64_0 (len : UInt32) :
+    (Cryptix.CertiBlake2b.word64 (Cryptix.B2M16.leafSalt 0 len true) 0).toNat = 0 := by
+  rw [word64_toNat_eq, leafSalt_eq]
+  have hsz : ∀ k < 16, k < (ByteArray.mk #[0, 0, 0, 0, 0, 0, 0, 0,
+      len.toUInt8, (len >>> 8).toUInt8, (len >>> 16).toUInt8, (len >>> 24).toUInt8,
+      1, 0, 0, 0]).size := fun k hk => hk
+  simp only [Cryptix.CertiBlake2b.byteOrZero,
+    hsz 0 (by decide), hsz (0 + 1) (by decide),
+    hsz (0 + 2) (by decide), hsz (0 + 3) (by decide),
+    hsz (0 + 4) (by decide), hsz (0 + 5) (by decide),
+    hsz (0 + 6) (by decide), hsz (0 + 7) (by decide), ↓reduceDIte]
+  change (0 : UInt8).toNat
+      ||| ((0 : UInt8).toNat <<< 8)
+      ||| ((0 : UInt8).toNat <<< 16)
+      ||| ((0 : UInt8).toNat <<< 24)
+      ||| ((0 : UInt8).toNat <<< 32)
+      ||| ((0 : UInt8).toNat <<< 40)
+      ||| ((0 : UInt8).toNat <<< 48)
+      ||| ((0 : UInt8).toNat <<< 56) = 0
+  decide
+
+private theorem leafSalt_word64_8 (n : Nat) (hn : n ≤ 16384) :
+    (Cryptix.CertiBlake2b.word64 (Cryptix.B2M16.leafSalt 0 n.toUInt32 true) 8).toNat =
+      leafP5N n := by
+  have hto : n.toUInt32.toNat = n := by
+    change (UInt32.ofNat n).toNat = n
+    rw [UInt32.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+  have hb8 : n.toUInt32.toUInt8.toNat = n % 256 := by
+    rw [UInt32.toNat_toUInt8, hto]
+  have hb9 : (n.toUInt32 >>> 8).toUInt8.toNat = (n >>> 8) % 256 := by
+    rw [UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, hto]
+    have h8 : (8 : UInt32).toNat % 32 = 8 := by decide
+    rw [h8]
+  have hb10 : (n.toUInt32 >>> 16).toUInt8.toNat = 0 := by
+    rw [UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, hto]
+    have h16 : (16 : UInt32).toNat % 32 = 16 := by decide
+    rw [h16, Nat.shiftRight_eq_div_pow]
+    omega
+  have hb11 : (n.toUInt32 >>> 24).toUInt8.toNat = 0 := by
+    rw [UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, hto]
+    have h24 : (24 : UInt32).toNat % 32 = 24 := by decide
+    rw [h24, Nat.shiftRight_eq_div_pow]
+    omega
+  rw [word64_toNat_eq, leafSalt_eq]
+  have hsz : ∀ k < 16, k < (ByteArray.mk #[0, 0, 0, 0, 0, 0, 0, 0,
+      n.toUInt32.toUInt8, (n.toUInt32 >>> 8).toUInt8,
+      (n.toUInt32 >>> 16).toUInt8, (n.toUInt32 >>> 24).toUInt8,
+      1, 0, 0, 0]).size := fun k hk => hk
+  simp only [Cryptix.CertiBlake2b.byteOrZero,
+    hsz 8 (by decide), hsz (8 + 1) (by decide),
+    hsz (8 + 2) (by decide), hsz (8 + 3) (by decide),
+    hsz (8 + 4) (by decide), hsz (8 + 5) (by decide),
+    hsz (8 + 6) (by decide), hsz (8 + 7) (by decide), ↓reduceDIte]
+  change n.toUInt32.toUInt8.toNat
+      ||| ((n.toUInt32 >>> 8).toUInt8.toNat <<< 8)
+      ||| ((n.toUInt32 >>> 16).toUInt8.toNat <<< 16)
+      ||| ((n.toUInt32 >>> 24).toUInt8.toNat <<< 24)
+      ||| ((1 : UInt8).toNat <<< 32)
+      ||| ((0 : UInt8).toNat <<< 40)
+      ||| ((0 : UInt8).toNat <<< 48)
+      ||| ((0 : UInt8).toNat <<< 56) = leafP5N n
+  rw [hb8, hb9, hb10, hb11]
+  unfold leafP5N
+  change (n % 256) ||| (((n >>> 8) % 256) <<< 8) ||| 0 ||| 0 ||| (1 <<< 32) ||| 0 ||| 0 ||| 0 =
+    (n % 256) ||| (((n >>> 8) % 256) <<< 8) ||| (1 <<< 32)
+  simp only [Nat.or_zero]
+
+private theorem leafInitD8_eq (n : Nat) (hn : n ≤ 16384) :
+    D8.ofDigest (Cryptix.CertiBlake2b.initState512
+      (Cryptix.B2M16.leafSalt 0 n.toUInt32 true)
+      Cryptix.CertiBlake2b.DomainTag.ixB2mLeaf.personal) = leafInitD8 n := by
+  unfold D8.ofDigest Cryptix.CertiBlake2b.initState512 Cryptix.CertiBlake2b.initState leafInitD8
+  dsimp only
+  rw [letN_eq, ← hleafW0N, ← hiv1N, ← hiv2N, ← hiv3N, ← hleafW6N, ← hleafW7N,
+    UInt64.toNat_xor, UInt64.toNat_xor, leafSalt_word64_0, leafSalt_word64_8 n hn,
+    ← hiv4N, ← hiv5N, Nat.xor_zero]
+
+private def word64BytesN (w : Nat) : List UInt8 :=
+  [UInt8.ofNat (w % 256),
+   UInt8.ofNat ((w >>> 8) % 256),
+   UInt8.ofNat ((w >>> 16) % 256),
+   UInt8.ofNat ((w >>> 24) % 256),
+   UInt8.ofNat ((w >>> 32) % 256),
+   UInt8.ofNat ((w >>> 40) % 256),
+   UInt8.ofNat ((w >>> 48) % 256),
+   UInt8.ofNat ((w >>> 56) % 256)]
+
+private def D8.toBytesList (d : D8) : List UInt8 :=
+  D8.casesOn (motive := fun _ => List UInt8) d fun w0 w1 w2 w3 w4 w5 w6 w7 =>
+    word64BytesN w0 ++ word64BytesN w1 ++ word64BytesN w2 ++ word64BytesN w3 ++
+    word64BytesN w4 ++ word64BytesN w5 ++ word64BytesN w6 ++ word64BytesN w7
+
+private theorem pushWord64_data_toList (acc : ByteArray) (w : UInt64) :
+    (Cryptix.CertiBlake2b.pushWord64 acc w).data.toList =
+      acc.data.toList ++ word64BytesN w.toNat := by
+  have hb : ∀ (k : Nat), k < 64 →
+      (w >>> UInt64.ofNat k).toUInt8 = UInt8.ofNat ((w.toNat >>> k) % 256) := by
+    intro k hk
+    apply UInt8.toNat_inj.mp
+    rw [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, UInt8.toNat_ofNat']
+    have hkm : (UInt64.ofNat k).toNat % 64 = k := by
+      rw [UInt64.toNat_ofNat']
+      rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+    rw [hkm]
+    change (w.toNat >>> k) % 256 = (w.toNat >>> k) % 256 % 256
+    rw [Nat.mod_mod]
+  have hb0 : w.toUInt8 = UInt8.ofNat (w.toNat % 256) := by
+    apply UInt8.toNat_inj.mp
+    rw [UInt64.toNat_toUInt8, UInt8.toNat_ofNat']
+    change w.toNat % 256 = w.toNat % 256 % 256
+    rw [Nat.mod_mod]
+  have hb8 : (w >>> 8).toUInt8 = UInt8.ofNat ((w.toNat >>> 8) % 256) := hb 8 (by omega)
+  have hb16 : (w >>> 16).toUInt8 = UInt8.ofNat ((w.toNat >>> 16) % 256) := hb 16 (by omega)
+  have hb24 : (w >>> 24).toUInt8 = UInt8.ofNat ((w.toNat >>> 24) % 256) := hb 24 (by omega)
+  have hb32 : (w >>> 32).toUInt8 = UInt8.ofNat ((w.toNat >>> 32) % 256) := hb 32 (by omega)
+  have hb40 : (w >>> 40).toUInt8 = UInt8.ofNat ((w.toNat >>> 40) % 256) := hb 40 (by omega)
+  have hb48 : (w >>> 48).toUInt8 = UInt8.ofNat ((w.toNat >>> 48) % 256) := hb 48 (by omega)
+  have hb56 : (w >>> 56).toUInt8 = UInt8.ofNat ((w.toNat >>> 56) % 256) := hb 56 (by omega)
+  simp only [Cryptix.CertiBlake2b.pushWord64, word64BytesN, ByteArray.push,
+    Array.toList_push, List.append_assoc, List.cons_append, List.nil_append,
+    hb0, hb8, hb16, hb24, hb32, hb40, hb48, hb56]
+
+private theorem D8.toBytesList_ofDigest (d : Cryptix.CertiBlake2b.Digest64) :
+    d.toBytes = ⟨(D8.ofDigest d).toBytesList.toArray⟩ := by
+  have hl : d.toBytes.data.toList = (D8.ofDigest d).toBytesList := by
+    unfold Cryptix.CertiBlake2b.Digest64.toBytes D8.ofDigest D8.toBytesList
+    simp only [List.foldl_cons, List.foldl_nil, pushWord64_data_toList]
+    have hemp : (ByteArray.emptyWithCapacity 64).data.toList = [] := rfl
+    rw [hemp, List.nil_append]
+  cases h : d.toBytes with
+  | mk arr =>
+    rw [h] at hl
+    dsimp only at hl
+    rw [← hl, Array.toArray_toList]
+
+private theorem chunkCount_of_le {n : Nat} (h : n ≤ 16384) :
+    Cryptix.B2M16.chunkCount n = 1 := by
+  unfold Cryptix.B2M16.chunkCount Cryptix.B2M16.chunkSize
+  split <;> omega
+
+private theorem chunkLen_zero_of_le {n : Nat} (h : n ≤ 16384) :
+    Cryptix.B2M16.chunkLen n 0 = n := by
+  unfold Cryptix.B2M16.chunkLen Cryptix.B2M16.chunkSize
+  split
+  · omega
+  · dsimp only
+    split
+    · omega
+    · split <;> omega
+
+private theorem root_of_le_chunkSize (bytes : ByteArray) (h : bytes.size ≤ 16384) :
+    Cryptix.B2M16.root bytes = Cryptix.B2M16.hashLeaf bytes 0 true := by
+  unfold Cryptix.B2M16.root Cryptix.B2M16.hashAndOutboard
+  rw [chunkCount_of_le h]
+  unfold Cryptix.B2M16.hashSubtree
+  simp only [Nat.le_refl, ↓reduceIte, Nat.zero_mul, Nat.zero_add,
+    chunkLen_zero_of_le h, ByteArray.extract_zero_size]
+  rfl
+
+private def hashSingleChunkN (bs : List UInt8) : D8 :=
+  bindD8 (leafInitD8 bs.length) fun h0 =>
+    hashWithInitN h0 bs
 
 def checkHashChunks (chunks : List (List UInt8)) (addrBytes : List UInt8) : Bool :=
-  validChunksBool chunks &&
-  decide (chunks.length < 18446744073709551616) &&
-  ((Blake3.Pure.cvBytes (digestCV8 chunks).toCV).toList == addrBytes)
-
-private theorem ixAddr_eq_mkAddr_toList (d : Vector UInt8 32) :
-    Ingress.ixAddr d = mkAddr d.toList := by
-  rcases d with ⟨arr, _⟩
-  simp [Ingress.ixAddr, mkAddr]
+  let bs := chunks.flatten
+  decide (bs.length ≤ 16384) &&
+  ((hashSingleChunkN bs).toBytesList == addrBytes)
 
 theorem admissionHash_of_checkHashChunks {chunks : List (List UInt8)} {addrBytes : List UInt8}
     (h : checkHashChunks chunks addrBytes = true) :
-    IxVM.V05.blake3 ⟨chunks.flatten.toArray⟩ = mkAddr addrBytes := by
+    Address.admissionHash ⟨chunks.flatten.toArray⟩ = mkAddr addrBytes := by
   simp only [checkHashChunks, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨hv, hctr⟩, hbytes⟩ := h
-  rw [Ingress.blake3Pure_eq, ← digestCV8_spec chunks hv hctr,
-      ixAddr_eq_mkAddr_toList, hbytes]
+  obtain ⟨hle, hbytes⟩ := h
+  change (⟨(Cryptix.B2M16.root ⟨chunks.flatten.toArray⟩).toBytes⟩ : _root_.Address) = mkAddr addrBytes
+  rw [root_of_le_chunkSize ⟨chunks.flatten.toArray⟩ (by simpa [ByteArray.size] using hle)]
+  unfold Cryptix.B2M16.hashLeaf Cryptix.CertiBlake2b.hashWithSaltPersonal
+  rw [D8.toBytesList_ofDigest]
+  have hdig : D8.ofDigest
+      (Cryptix.CertiBlake2b.hashWithInit
+        (Cryptix.CertiBlake2b.initState512
+          (Cryptix.B2M16.leafSalt 0 (ByteArray.mk chunks.flatten.toArray).size.toUInt32 true)
+          Cryptix.CertiBlake2b.DomainTag.ixB2mLeaf.personal)
+        ⟨chunks.flatten.toArray⟩) = hashSingleChunkN chunks.flatten := by
+    unfold hashSingleChunkN
+    rw [bindD8_eq, ← hashWithInitN_spec _ chunks.flatten (by unfold mod64; omega)]
+    have hsz : (ByteArray.mk chunks.flatten.toArray).size = chunks.flatten.length := by
+      simp [ByteArray.size]
+    rw [hsz, leafInitD8_eq chunks.flatten.length hle]
+  rw [hdig, hbytes]
+  rfl
 
 /-! ## Proof-free structural `wireWF` checker (`validConstantFast`) -/
 
@@ -960,10 +1073,10 @@ private def validInfoFast : Ixon.ConstantInfo → Bool
   | .recr r => validRecFast r
   | .axio a => validExprFast a.typ
   | .quot q => validExprFast q.typ
-  | .cPrj p => p.block.hash.size == 32
-  | .rPrj p => p.block.hash.size == 32
-  | .iPrj p => p.block.hash.size == 32
-  | .dPrj p => p.block.hash.size == 32
+  | .cPrj p => p.block.hash.size == 64
+  | .rPrj p => p.block.hash.size == 64
+  | .iPrj p => p.block.hash.size == 64
+  | .dPrj p => p.block.hash.size == 64
   | .muts ms => validArrayFast ms validMutFast
 
 private def validBinderNodeFast : Ixon.BinderNode → Bool
@@ -976,7 +1089,7 @@ private def validBinderBlockFast (b : Ixon.BinderBlock) : Bool :=
 private def validConstantFast (c : Ixon.Constant) : Bool :=
   validInfoFast c.info &&
   validArrayFast c.sharing validExprFast &&
-  validArrayFast c.refs (fun a => a.hash.size == 32) &&
+  validArrayFast c.refs (fun a => a.hash.size == 64) &&
   validArrayFast c.univs validUnivFast &&
   validArrayFast c.binders validBinderBlockFast
 
@@ -994,7 +1107,7 @@ private theorem validMutFast_ok : ∀ {m : Ixon.MutConst}, validMutFast m = true
     exact ⟨validExprFast_ok h.1, hsz, hrl⟩
 
 private theorem validInfoFast_ok :
-    ∀ {ci : Ixon.ConstantInfo}, validInfoFast ci = true → IxVM.V05.Ixon.ConstantInfo.wireWF ci
+    ∀ {ci : Ixon.ConstantInfo}, validInfoFast ci = true → Ixon.ConstantInfo.wireWF ci
   | .defn d, h => validMutFast_ok (m := .defn d) h
   | .recr r, h => validMutFast_ok (m := .recr r) h
   | .axio a, h => validExprFast_ok h
@@ -1006,7 +1119,7 @@ private theorem validInfoFast_ok :
   | .muts ms, h => validArrayFast_ok (fun _ hm => validMutFast_ok hm) h
 
 private theorem validConstantFast_ok {c : Ixon.Constant} (h : validConstantFast c = true) :
-    IxVM.V05.Ixon.Constant.wireWF c := by
+    Ixon.Constant.wireWF c := by
   simp only [validConstantFast, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨hinfo, hsh⟩, hrefs⟩, hunivs⟩, hbind⟩ := h
   obtain ⟨hsh_sz, hsh_wf⟩ := validArrayFast_ok (fun _ he => validExprFast_ok he) hsh
@@ -1588,14 +1701,14 @@ private def packBools2Fast (b0 b1 : Bool) : UInt8 :=
 
 private theorem packBools2Fast_eq (b0 b1 : Bool) :
     packBools2Fast b0 b1 = Ixon.packBools [b0, b1] := by
-  cases b0 <;> cases b1 <;> (simp [packBools2Fast, Ixon.packBools]; try decide)
+  cases b0 <;> cases b1 <;> decide
 
 private def packBool1Fast (b0 : Bool) : UInt8 :=
   if b0 then 1 else 0
 
 private theorem packBool1Fast_eq (b0 : Bool) :
     packBool1Fast b0 = Ixon.packBools [b0] := by
-  cases b0 <;> (simp [packBool1Fast, Ixon.packBools]; try decide)
+  cases b0 <;> decide
 
 private def encRecFuel (fuel : Nat) (r : Ixon.Recursor) (k : List UInt8) : Option (List UInt8) :=
   match encManyOpt (encRecRuleFuel fuel) r.rules.toList k with
@@ -2169,18 +2282,18 @@ def checkConstBytesFast (c : Ixon.Constant) (bs : List UInt8) : Bool :=
 
 theorem deConstant_of_checkConstBytesFast {c : Ixon.Constant} {bs : List UInt8}
     (h : checkConstBytesFast c bs = true) :
-    IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+    Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
       Ix.Kernel.Reader.preludeMaxUnivNodes ⟨bs.toArray⟩ = .ok c := by
   simp only [checkConstBytesFast, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨hval, henc⟩, hbytes⟩, huniv⟩, hbind⟩, hmodes⟩ := h
   rw [univNodesFast_eq] at huniv
   rw [bindersCanonicalFast_eq] at hbind
   rw [modesCanonicalFast_eq] at hmodes
-  rw [IxVM.V05.Ixon.Canonical.deConstant_ok_iff]
+  rw [Ixon.Verify.Canonical.deConstant_ok_iff]
   refine ⟨validConstantFast_ok hval, serConstant_of_encConstantFuel henc, ?_, huniv, hbind, hmodes⟩
   simpa [ByteArray.size] using hbytes
 
-/-! ## Pure `defn`-only witness decoder for `IxVM.V05.RoleData.evidence` -/
+/-! ## Pure `defn`-only witness decoder for `Ix.Kernel.Reader.RoleData.evidence` -/
 
 private def deU8 : List UInt8 → Option (UInt8 × List UInt8)
   | b :: bs => some (b, bs)
@@ -2342,7 +2455,9 @@ def listDeDefnConstant (bs : List UInt8) : Option Ixon.Constant := do
   let ((fl, val), bs) ← deTagN 4 bs
   guard (fl == 0xD && val == 0)
   let (dfl, bs) ← deU8 bs
-  let asserts ← Ixon.DefAsserts.ofCode? (dfl >>> 4)
+  let hi := dfl >>> 4
+  let (ext, bs) ← if hi &&& 8 == 8 then deU8 bs else pure (0, bs)
+  let asserts ← Ixon.DefAsserts.ofCodes? hi ext
   let (kind, safety) := unpackDefKindSafetyFast (dfl &&& 15)
   let (lvls, bs) ← deTagN0Val bs
   let (typ, bs) ← deExprFuel fuel bs
@@ -2350,7 +2465,7 @@ def listDeDefnConstant (bs : List UInt8) : Option Ixon.Constant := do
   let (nsh, bs) ← deTagN0Val bs
   let (sh, bs) ← deMany (deExprFuel fuel) nsh.toNat bs
   let (nrefs, bs) ← deTagN0Val bs
-  let (refs, bs) ← deMany (fun s => do let (ab, s) ← deBytes 32 s; pure (mkAddr ab, s)) nrefs.toNat bs
+  let (refs, bs) ← deMany (fun s => do let (ab, s) ← deBytes 64 s; pure (mkAddr ab, s)) nrefs.toNat bs
   let (nunivs, bs) ← deTagN0Val bs
   let (univs, bs) ← deMany (deUnivFuel fuel) nunivs.toNat bs
   let (nbinders, bs) ← deTagN0Val bs
@@ -2373,7 +2488,7 @@ def hexRowOfChunks (addrBytes : List UInt8) (chunks : List (List UInt8)) :
 
 theorem row_hashed_of_checkHashChunks {addrBytes : List UInt8} {chunks : List (List UInt8)}
     (h : checkHashChunks chunks addrBytes = true) :
-    (bytesOfHex (hexRowOfChunks addrBytes chunks).2).map IxVM.V05.blake3 =
+    (bytesOfHex (hexRowOfChunks addrBytes chunks).2).map Address.admissionHash =
       Ix.Kernel.Reader.addressOfHex (hexRowOfChunks addrBytes chunks).1 := by
   unfold hexRowOfChunks Ix.Kernel.Reader.addressOfHex
   rw [Claim.bytesOfHex_ofList_hexChars, Claim.bytesOfHex_ofList_hexChars]
@@ -2398,11 +2513,11 @@ def checkEvRow (ab : List UInt8) (chunks : List (List UInt8)) : Bool :=
 theorem preRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
     {a : _root_.Address} {c : Ixon.Constant}
     (h : checkPreRow ab chunks a c = true) :
-    (bytesOfHex (hexRowOfChunks ab chunks).2).map IxVM.V05.blake3 =
+    (bytesOfHex (hexRowOfChunks ab chunks).2).map Address.admissionHash =
       Ix.Kernel.Reader.addressOfHex (hexRowOfChunks ab chunks).1 ∧
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks ab chunks).1 = some a ∧
     ∃ b, bytesOfHex (hexRowOfChunks ab chunks).2 = some b ∧
-      IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+      Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
         Ix.Kernel.Reader.preludeMaxUnivNodes b = .ok c := by
   simp only [checkPreRow, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hhash, rfl⟩, hconst⟩ := h
@@ -2414,12 +2529,12 @@ theorem preRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
     exact Claim.bytesOfHex_ofList_hexChars chunks.flatten
 
 def EvRowSpec (raw : List UInt8 × List (List UInt8)) : Prop :=
-  (bytesOfHex (hexRowOfChunks raw.1 raw.2).2).map IxVM.V05.blake3 =
+  (bytesOfHex (hexRowOfChunks raw.1 raw.2).2).map Address.admissionHash =
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks raw.1 raw.2).1 ∧
   ∃ c, (∃ d, c.info = .defn d) ∧
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks raw.1 raw.2).1 = some (mkAddr raw.1) ∧
     ∃ b, bytesOfHex (hexRowOfChunks raw.1 raw.2).2 = some b ∧
-      IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+      Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
         Ix.Kernel.Reader.preludeMaxUnivNodes b = .ok c
 
 theorem evRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
@@ -2478,11 +2593,11 @@ theorem decodeCommitted_of_forall₂ (what : String) :
       List.Forall₂ (fun row p =>
         Ix.Kernel.Reader.addressOfHex row.1 = some p.1 ∧
         ∃ b, bytesOfHex row.2 = some b ∧
-          IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+          Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
             Ix.Kernel.Reader.preludeMaxUnivNodes b = Except.ok p.2) rows out →
-      IxVM.V05.decodeCommitted what rows.toArray = Except.ok out.toArray := by
+      Ix.Kernel.Reader.decodeCommitted what rows.toArray = Except.ok out.toArray := by
   intro rows out hf
-  unfold IxVM.V05.decodeCommitted
+  unfold Ix.Kernel.Reader.decodeCommitted
   rw [Array.mapM_eq_mapM_toList, List.toList_toArray]
   rw [except_mapM_forall₂ (fun row p ⟨ha, b, hb, hc⟩ => by
     simp [ha, hb, hc, Except.mapError, bind, Except.bind, pure, Except.pure]) hf]
@@ -2491,12 +2606,12 @@ theorem decodeCommitted_of_forall₂ (what : String) :
 theorem evRows_spec_of_forall {rows : List (List UInt8 × List (List UInt8))}
     (hall : ∀ r ∈ rows, EvRowSpec r) :
     (∀ row ∈ rows.map (fun p => hexRowOfChunks p.1 p.2),
-      (bytesOfHex row.2).map IxVM.V05.blake3 = Ix.Kernel.Reader.addressOfHex row.1) ∧
+      (bytesOfHex row.2).map Address.admissionHash = Ix.Kernel.Reader.addressOfHex row.1) ∧
     ∃ out : List (_root_.Address × Ixon.Constant),
       List.Forall₂ (fun row p =>
         Ix.Kernel.Reader.addressOfHex row.1 = some p.1 ∧
         ∃ b, bytesOfHex row.2 = some b ∧
-          IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+          Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
             Ix.Kernel.Reader.preludeMaxUnivNodes b = Except.ok p.2)
         (rows.map fun p => hexRowOfChunks p.1 p.2) out ∧
       out.map Prod.fst = rows.map (fun p => mkAddr p.1) ∧

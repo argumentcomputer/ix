@@ -639,7 +639,7 @@ theorem memberCheckedLimAt_record (hbound : Bounded calls) (hS : RunStore calls 
     {ms : Array Ixon.MutConst} {k : Nat} {mc : Ixon.MutConst} {lim : Option Nat}
     (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lim) (hk : ms[k]? = some mc) :
     k < UInt64.size ∧
-      Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B k mc) = some (memberProjection B k mc) := by
+      Ix.Cert.recordAt E₀ (memberAddr B k mc) = some (memberProjection B k mc) := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, hcl_pa, hsub_pa,
     hrc_pre, hrc_m, ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩ := hm
@@ -657,15 +657,15 @@ theorem memberCheckedLimAt_record (hbound : Bounded calls) (hS : RunStore calls 
   have hget_list : ms.toList[k]? = some mc := by simpa using hk
   rw [hget_list] at hget'
   cases hget'
-  have haddr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
+  have haddr : Core.BaseSeams.addr h_pre ap (memberAddr (Core.ixAddr b') k mc) :=
     ⟨a', ha', hproj.trans (memberAddr_eq_projAddr _ k mc).symm⟩
   obtain ⟨c, hrec⟩ := recordAt_of_get_ci hcov haddr ev_ld hsub_ld
-  have hwf : IxVM.V05.Ixon.Constant.wireWF (memberProjection (Core.ixAddr b') k mc) := by
+  have hwf : (memberProjection (Core.ixAddr b') k mc).wireWF := by
     cases mc with
     | defn d => exact Ingress.projConstant_wireWF_dPrj k.toUInt64 b'
     | indc ind => exact Ingress.projConstant_wireWF_iPrj k.toUInt64 b'
     | recr rc => exact Ingress.projConstant_wireWF_rPrj k.toUInt64 b'
-  have hdx := IxVM.V05.Ixon.deConstantExact_serConstant _ hwf
+  have hdx := Ixon.Verify.deConstantExact_serConstant _ hwf
   have hhashed' : Hashed calls (Ixon.serConstant (memberProjection (Core.ixAddr b') k mc)) := by
     have hrun := Core.hashed_mono hsub_pa hhashed
     cases mc <;> exact hrun
@@ -696,7 +696,7 @@ limit**, at either kind of role context. -/
 theorem memberCheckedLimAt_checkedLimAt (hbound : Bounded calls) {bAddr B : _root_.Address}
     {ms : Array Ixon.MutConst} {k : Nat} {mc : Ixon.MutConst} {lim : Option Nat}
     (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lim) (hk : ms[k]? = some mc) :
-    Claim.CheckedLimAt calls bAddr t (IxVM.V05.memberAddr B k mc) lim := by
+    Claim.CheckedLimAt calls bAddr t (memberAddr B k mc) lim := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, hcl_pa, hsub_pa,
     hrc_pre, hrc_m, ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩ := hm
@@ -714,7 +714,7 @@ theorem memberCheckedLimAt_checkedLimAt (hbound : Bounded calls) {bAddr B : _roo
   have hget_list : ms.toList[k]? = some mc := by simpa using hk
   rw [hget_list] at hget'
   cases hget'
-  have haddr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
+  have haddr : Core.BaseSeams.addr h_pre ap (memberAddr (Core.ixAddr b') k mc) :=
     ⟨a', ha', hproj.trans (LoadedReads.memberAddr_eq_projAddr _ k mc).symm⟩
   exact ⟨h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
     hrc_pre, hrc_m, haddr, Core.BaseSeams.addr_mono ev_ld.heap_extends haddr,
@@ -767,7 +767,7 @@ theorem checkedLimAt_value_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -822,7 +822,7 @@ theorem memberCheckedLimAt_value_step (ht : t.check = .ok ()) (hbound : Bounded 
     {ms : Array Ixon.MutConst} {k : Nat} {d : Ixon.Definition}
     (hrecB : Ix.Cert.recordAt E₀ B = some cb) (hmuts : cb.info = .muts ms)
     (hk : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
-    (hnot_role : IxVM.V05.memberAddr B k (.defn d) ∉ order_role) {lim : Option Nat}
+    (hnot_role : memberAddr B k (.defn d) ∉ order_role) {lim : Option Nat}
     (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lim)
     (Ecore : Ixon.Env) {env : Ix.Kernel.Env .anon} (hstored : Decl.UsedRefsStored t env cb) :
     ∃ (ty₀ val₀ ty' val' : Ix.Kernel.Expr .anon),
@@ -831,19 +831,19 @@ theorem memberCheckedLimAt_value_step (ht : t.check = .ok ()) (hbound : Bounded 
         Decl.CheckedValueAtLim (Core.Ctx.stored ⟨Ecore, env, t, lim⟩).κ lim calls t
           bAddr Ecore order_role
           (LoadedReads.defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
           (LoadedReads.defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
-        Reads t E₀ (IxVM.V05.memberAddr B k (.defn d))
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
+        Reads t E₀ (memberAddr B k (.defn d))
           (LoadedReads.defnConst d.kind
-            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
+            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
         ∀ E' : Ixon.Env,
-          recordOf E' (IxVM.V05.memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
+          recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
           recordOf E' B = some cb →
           (∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b) →
           ∀ cn ∈ IxVM.Consistency.installs
               (LoadedReads.defnDecl d.kind
-                ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+                ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
                 hn),
             Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   obtain ⟨hk64, hrec⟩ := LoadedReads.memberCheckedLimAt_record hbound hS hcov hm hk
@@ -889,7 +889,7 @@ theorem memberCheckedLimAt_value_step (ht : t.check = .ok ()) (hbound : Bounded 
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -922,12 +922,12 @@ theorem memberCheckedLimAt_value_step (ht : t.check = .ok ()) (hbound : Bounded 
     (fun i hi => hused i (List.mem_append_right _ hi)) hstored htmV
   refine ⟨ty₀, val₀, ty', val', hannT, hannV, fun hn => ⟨?_, hreads hn, ?_⟩⟩
   · exact LoadedReads.checkedValue_at_lim (E := Ecore) (order_role := order_role)
-      (decl_addr := IxVM.V05.memberAddr B k (.defn d)) hnot_role hsafe hrc_m.toRCRep hnlvls h1 h2 h3 h4
+      (decl_addr := memberAddr B k (.defn d)) hnot_role hsafe hrc_m.toRCRep hnlvls h1 h2 h3 h4
       hannT hannV htmT' htmV' ev_chk hsub_chk hn
   · intro E' hproj' hblock' hblobs cn hcn
     rw [LoadedReads.installs_defnDecl] at hcn
     have hcn' : cn = LoadedReads.defnConst d.kind
-        ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
+        ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
       List.mem_singleton.mp hcn
     subst hcn'
     exact LoadedReads.reloadsAs_member_cons ht hk64 hproj' hblock' hmuts hk hlogic hblobs hty

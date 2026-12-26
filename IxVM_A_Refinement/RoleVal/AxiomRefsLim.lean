@@ -32,9 +32,9 @@ set_option linter.unnecessarySimpa false
 
 private theorem refs_size_lt_bound_axiom {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -54,8 +54,8 @@ theorem validate_role_axiom_refs {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant)
       (recs : List (Claim.TopRec calls bAddr t (some (groupValLimit g)))),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ Claim.TopRecsClosed recs ∧
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧ Claim.TopRecsClosed recs ∧
       ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
         Claim.RefAllowedIn calls t bAddr (some (groupValLimit g)) c.refs.toList[j] ∧
         ((Claim.NotBlockIn calls c.refs.toList[j] ∧ c.refs.toList[j] ∈ recs.map (·.addr)) ∨
@@ -116,7 +116,7 @@ theorem validate_role_axiom_refs {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addre
       subst hm_sh
       obtain ⟨ext_idx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono ext_b) e373
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem b363 c.refs.toList
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem b363 c.refs.toList
             x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
@@ -158,8 +158,8 @@ theorem ValidateRoleIn.axiom_refs {calls : List (Call F)} {bAddr : _root_.Addres
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant)
       (recs : List (Claim.TopRec calls bAddr t (some (groupValLimit g)))),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ Claim.TopRecsClosed recs ∧
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧ Claim.TopRecsClosed recs ∧
       ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
         Claim.RefAllowedIn calls t bAddr (some (groupValLimit g)) c.refs.toList[j] ∧
         ((Claim.NotBlockIn calls c.refs.toList[j] ∧ c.refs.toList[j] ∈ recs.map (·.addr)) ∨

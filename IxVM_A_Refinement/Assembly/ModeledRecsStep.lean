@@ -76,11 +76,11 @@ theorem modeledRecs_step_core {L : Env .anon → NativeFam .anon → Prop}
     (hrec : recordOf E rb = some crb) (hmuts : crb.info = .muts rs)
     (hrecrs : ∀ m ∈ rs.toList, ∃ rc, m = .recr rc)
     (hrmems : ∀ i m, rs[i]? = some m →
-      recordOf E (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m))
+      recordOf E (memberAddr rb i m) = some (memberProjection rb i m))
     (hused₀ : Decl.UsedRefsStored t env crb)
     (hC : FoldClauseWith.{u} L t E lim env Reg) :
     FoldClauseWith.{u} L t E lim ⟨P.new ++ env.consts⟩ Reg := by
-  have hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 32 := by
+  have hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 64 := by
     intro x hx
     obtain ⟨k, _, _, rfl⟩ := constAddrOf_recBlock_cases_step hmuts hrecrs hx
     exact Core.projAddr_size _
@@ -171,7 +171,7 @@ theorem modeledRecsOverStep_of_run :
     fun y b hb => hE.2.2.1 y b (hblobs y b hb)
   have hrecE : recordOf E A = some c := hR₁_E A c hc₁
   have hrmemsE : ∀ i m, rs[i]? = some m →
-      recordOf E (IxVM.V05.memberAddr A i m) = some (memberProjection A i m) :=
+      recordOf E (memberAddr A i m) = some (memberProjection A i m) :=
     fun i m hm => hR₁_E _ _ (hC.closed.2 A c rs hc₁ hfr.muts i m hm).1
   exact modeledRecs_step_core linkLaws_formerOpenTrace P ht htwf hE.1 hU_E hE₀_E_blob
     hrecE hfr.muts hfr.recrs hrmemsE hused₀ (hcl E hE lim hcl' hll')
@@ -264,9 +264,9 @@ theorem plainTypingUseStore_storeLevelsOk_at_E
       (Top a ∧ Claim.SourceSafe E₀ a) ∨
       (∃ D cD ms, Top D ∧ Claim.SourceSafe E₀ D ∧ recordOf E₀ D = some cD ∧ cD.info = .muts ms ∧
         ∃ i m, ms[i]? = some m ∧
-          ((a = IxVM.V05.memberAddr D i m ∧ c = memberProjection D i m) ∨
+          ((a = memberAddr D i m ∧ c = memberProjection D i m) ∨
            ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧
-             a = IxVM.V05.ctorAddr D i j ∧ c = constructorProjection D i j)) := by
+             a = ctorAddr D i j ∧ c = constructorProjection D i j)) := by
     intro a c ha hcE
     obtain ⟨cU, hcU⟩ := Option.isSome_iff_exists.mp ha
     obtain ⟨hSa, hcU_E⟩ := (Binding.recordOf_restrict (fun _ => Binding.recordsAt_consts) cU).mp hcU

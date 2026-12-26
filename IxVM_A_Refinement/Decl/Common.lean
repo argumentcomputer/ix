@@ -6,7 +6,7 @@ import IxVM_A_Refinement.Infer.Close
 import IxVM_A_Refinement.Nat.Levels
 import IxVM_A_Refinement.Infer.Leaves
 import IxVM_A.Obs.KernelCheck
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxCK.Kernel.Model.JudgeRules
 import IxCK.Kernel.Model.StoreCompanions
 import IxCK.Kernel.Model.StoreRecShape
@@ -2392,7 +2392,7 @@ private theorem kexpr_struct_eq_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
         · exact absurd (Value.field.inj he152) one_ne_zero
         · obtain ⟨aa, lsa, rfl, hra, hrlsa⟩ := ha.const_of_load ld12
           obtain ⟨ab, lsb, rfl, hrb, hrlsb⟩ := hb.const_of_load ld183
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev215 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev215 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab
@@ -2470,7 +2470,7 @@ private theorem kexpr_struct_eq_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
         · obtain ⟨aa, fa, Ea₁, rfl, rfl, hra, hEa₁⟩ := ha.proj_of_load ld12
           obtain ⟨ab, fb, Eb₁, rfl, rfl, hrb, hEb₁⟩ := hb.proj_of_load ld896
           subst hc999
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev933 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev933 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab

@@ -245,7 +245,7 @@ theorem roleAxiom_step {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} (h
     (hty : Annotates ty tyD)
     (hreads : Reads t R' a (.axiomInfo ⟨.role r, lps, tyD⟩))
     (hsolo : ∃ c ax, recordOf R' a = some c ∧ c.info = .axio ax)
-    (hsize : a.hash.size = 32)
+    (hsize : a.hash.size = 64)
     (hreload : ∀ E, RecordsFor R' E →
       Decl.ReloadsAs E t (axInstalled env₁ r lps ty) (.axiomInfo ⟨.role r, lps, ty⟩)) :
     BeforeRaise.{u} L t g R' (axInstalled env₁ r lps ty) := by
@@ -594,7 +594,7 @@ def AxiomValidationFacts (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
             ⟨.role r, lps, tyD⟩ ty ∧
           Ix.Kernel.ConstantVal.matchesPin ⟨.role r, lps, ty⟩ (stdAxiomPin r) = true ∧
           tyD.RefsIn Decl.NonAuxKey ∧ Annotates ty tyD ∧
-          Reads t R' a (.axiomInfo ⟨.role r, lps, tyD⟩) ∧ a.hash.size = 32 ∧
+          Reads t R' a (.axiomInfo ⟨.role r, lps, tyD⟩) ∧ a.hash.size = 64 ∧
           ∀ E, RecordsFor R' E →
             Decl.ReloadsAs E t (axInstalled env₁ r lps ty) (.axiomInfo ⟨.role r, lps, ty⟩))
 

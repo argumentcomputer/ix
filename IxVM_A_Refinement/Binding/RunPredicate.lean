@@ -49,7 +49,7 @@ structure BindingRun (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (ρ : BRu
   bounded : Bounded calls
   /-- The run record is the observed one, at the binding address the table admits at. -/
   observed : ∃ (bAddr : _root_.Address) (tb : ByteArray), Hashed calls tb ∧
-    IxVM.V05.admitBinding ⟨bAddr, tb⟩ = .ok t ∧
+    Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨bAddr, tb⟩ = .ok t ∧
     ρ = observedRun calls bAddr t ρ.E₀ ρ.rank
   /-- The run's records are one store. -/
   runStore : LoadedReads.RunStore calls ρ.E₀

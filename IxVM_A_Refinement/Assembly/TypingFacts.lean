@@ -50,9 +50,9 @@ constructor's address is stored. -/
 def BlockStored (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon) (B : _root_.Address)
     (ms : Array Ixon.MutConst) : Prop :=
   ∀ i m, ms[i]? = some m →
-    (env.find? (keyOf t (IxVM.V05.memberAddr B i m))).isSome = true ∧
+    (env.find? (keyOf t (memberAddr B i m))).isSome = true ∧
     ∀ ind j, m = .indc ind → j < ind.ctors.size →
-      (env.find? (keyOf t (IxVM.V05.ctorAddr B i j))).isSome = true
+      (env.find? (keyOf t (ctorAddr B i j))).isSome = true
 
 /-- **What the typing statement's proof continues from** (module docstring). -/
 structure Facts (t : Ix.Kernel.RoleTable) (G : Nat → Prop) (R : Ixon.Env)

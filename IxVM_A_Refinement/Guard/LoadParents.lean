@@ -161,11 +161,11 @@ theorem loadParentsHeld_of_runStore {calls : List (Call F)} {E₀ : Ixon.Env}
       ⟨value, mid, after, children, ext, verified, childSub⟩
     obtain ⟨-, bytes', cb, size, hashed', address', exact', decoded', -⟩ :=
       Ingress.load_verified_constant_decode_bounded
-        (Bytes.repAddressRef_heapMono₂ _ ext represented) verified
+        (repAddress64Ref_heapMono₂ _ ext represented) verified
     obtain ⟨lc, storedBlock, -, -⟩ := hcov ⟨bytes'.toArray⟩ cb
       (Core.hashed_mono (fun cl member => hsub cl (childSub cl member)) hashed')
       (by simpa only [ByteArray.size, List.size_toArray] using size) decoded' exact'
-    have sameAddress : IxVM.V05.blake3 ⟨bytes'.toArray⟩ = B := by
+    have sameAddress : Address.blake3Pure ⟨bytes'.toArray⟩ = B := by
       rw [parentAddress]; exact address'
     rw [← sameAddress, storedBlock]
     rfl

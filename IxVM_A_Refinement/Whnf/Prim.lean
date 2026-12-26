@@ -166,7 +166,7 @@ theorem prim_family_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (S
       have e0 := ObsFn.heap_extends ev14
       rcases ih.get (.roles .role_of) (by lt_calls) ev164 rc ap a rfl
           (good.sub fun x hx => by simp [hx]) (RCRep.mono e0 hrc)
-          (Bytes.repAddressRef_heapMono₂ addrTy e0 ha) with h0 | ⟨ro', rfl, hb', hf'⟩
+          (repAddress64Ref_heapMono₂ addrTy e0 ha) with h0 | ⟨ro', rfl, hb', hf'⟩
       · exact (hne204 h0).elim
       have hro : Ix.Kernel.Role.charUtf8Size = ro' := by
         have e := (keyOf_of_addressOf hc.env.tableWf hb).symm.trans
@@ -191,7 +191,7 @@ theorem prim_family_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (S
       have e0 := ObsFn.heap_extends ev14
       rcases ih.get (.roles .role_of) (by lt_calls) ev164 rc ap a rfl
           (good.sub fun x hx => by simp [hx]) (RCRep.mono e0 hrc)
-          (Bytes.repAddressRef_heapMono₂ addrTy e0 ha) with h0 | ⟨ro', rfl, hb', hf'⟩
+          (repAddress64Ref_heapMono₂ addrTy e0 ha) with h0 | ⟨ro', rfl, hb', hf'⟩
       · exact (hne204 h0).elim
       have hro : ro = ro' := by
         have e := (keyOf_of_addressOf hc.env.tableWf hb).symm.trans
@@ -250,7 +250,7 @@ theorem try_nat_dispatch_prewhnf_step (c : ScopedCtx) {args : List (SourceValue 
   have e0 := ObsFn.heap_extends ev14
   obtain ⟨E', hE', hred⟩ := ih.get (.nat .try_nat_dispatch) (by lt_calls) ev44 rc ha o v1 types
     rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono e0 hrc) a
-    (Bytes.repAddressRef_heapMono₂ addrTy e0 hha)
+    (repAddress64Ref_heapMono₂ addrTy e0 hha)
     ⟨role, WhnfAux.natPrimOp_of_natOpOf hnat, haddr, hforce⟩ d Γ (types_mono e0 htypes) Bs hBs t
     x hr (WhnfAux.tag12_ne_zero ht)
   exact ⟨E', hE', .trans (WhnfAux.red_mkAppN_args hreds _) hred⟩

@@ -61,7 +61,7 @@ facts, the store keys (`HashKeyed.append` at the record's 32-byte address), the 
 theorem unitStep_recLate_xr {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
     {envT : Ix.Kernel.Env .anon} {lim : Option Nat} {A : _root_.Address} {c : Ixon.Constant}
     {rc : Ixon.Recursor} (Q : _root_.Address → Prop)
-    (ht : t.check = .ok ()) (hinfo : c.info = .recr rc) (hsz : A.hash.size = 32)
+    (ht : t.check = .ok ()) (hinfo : c.info = .recr rc) (hsz : A.hash.size = 64)
     (hparent : ∀ env, StepAt.{u} t envT E₀ E lim A c env →
       ∃ P ip, RecParent t E env P ip ∧ Q P)
     (hout : ∀ env P ip fam, StepAt.{u} t envT E₀ E lim A c env → LvClauses env →

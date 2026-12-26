@@ -44,11 +44,11 @@ set_option linter.unnecessarySimpa false
 
 private theorem addrVal_of_load_env {h : Heap F} {p v : SourceValue F} {a : _root_.Address}
     (ha : BaseSeams.addr h p a) (hl : loadValue h p = .ok v) :
-    ∃ d : Bytes.Address, v = Ingress.digestV d ∧ ixAddr d = a := by
+    ∃ d : Address64, v = Ingress.digestV d ∧ ixAddr d = a := by
   obtain ⟨d, hd, hix⟩ := ha
   exact ⟨d, Ingress.load_repAddressRef hd hl, hix⟩
 
-private theorem addr_of_snoc_env {h : Heap F} {d : Bytes.Address} {a : _root_.Address}
+private theorem addr_of_snoc_env {h : Heap F} {d : Address64} {a : _root_.Address}
     (hix : ixAddr d = a) :
     BaseSeams.addr (h ++ [Ingress.digestV d]) (.ptr (Ingress.digestV d).type h.length) a :=
   ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc h (Ingress.digestV d)), hix⟩
@@ -70,9 +70,9 @@ private theorem membersRep_of_repMutConstList_env {h : Heap F}
 
 private theorem refs_size_lt_bound_env {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -163,10 +163,10 @@ private theorem rcLim_of_validator {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
 
 private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none) :
     ∀ (fuel : Nat),
-      (∀ {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
+      (∀ {d_b d_a : Address64} {x_v r : SourceValue F} {addr : _root_.Address}
          {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel →
          ixAddr d_b = b.address →
@@ -199,7 +199,7 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCLimRep t b.address lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::env_walk_refs_all"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -466,7 +466,7 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
       have ext_guard : Heap.Extends m700 m_quot := ev721.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev781
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m771 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m771 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -543,14 +543,12 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
     -- `env_walk_refs_all`
     · intro i refs idxs x_rc x_refs x_consts r h h' calls hfuel hbound hrc hrefs hidxs ev
       match Obs.«KernelClaim::env_walk_refs_all».obs ev with
-      | .Nil (ld12 := ld12) (he23 := he23) .. =>
+      | .Nil ld12 _ he23 _ =>
         obtain rfl := Lib.rep_nil_of_load hrefs ld12
         subst he23
         exact .inr ⟨Heap.Extends.refl _, [], fun _ hj => absurd hj (Nat.not_lt_zero _),
           by simp [TopRecsClosed], by simp⟩
-      | .Cons (x_a := x_a) (x_rest := x_rest) (m_sszfdvej := m352) (cs_bixmeype := cs354)
-          (cs363 := cs363) (ld12 := ld12) (ev_fibarwuo := evPop) (sg_opqpxwys := sg359)
-          (op404 := op404) (ev365 := ev365) (hc406 := hc406) .. =>
+      | .Cons x_a x_rest _ _ _ _ _ m352 cs354 cs363 _ ld12 evPop sg359 op404 ev365 hc406 =>
         obtain ⟨a, rest, rfl, ha_head, hrest_rep⟩ := Lib.rep_cons_of_load hrefs ld12
         have hi_lt56 : i < 72057594037927936 := by simp at hbound; omega
         obtain ⟨rfl, hiff_pop, hidxs_next⟩ := sorted_pop_spec idxs hi_lt56 hidxs evPop
@@ -562,11 +560,8 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
                TopRecsClosed recs₁ ∧
                (∀ r ∈ recs₁, r.depth ≤ calls.length)) := by
           match sg359 with
-          | .n1_n0_n0 (cs_qutgqozh := cs88) (cs_jhnvxttf := cs153) (cs_ziuzjvtk := cs246)
-              (ev_icqlvczq := ev90) (ev_qjsortre := ev121) (ev_uzqslaue := ev155)
-              (ev_ycpkbnlw := ev177) (ev_qnhmodbg := ev216) (ev_avalyevs := ev230)
-              (ev_ondlztqg := ev266) (ld_kxhlyuje := ld260) (ev_syoaqeyu := ev286)
-              (ld_dpfinybr := ld303) (ev_iecuttfo := ev248) (hc_deognqoh := hc305) .. =>
+          | .n1_n0_n0 _ _ cs88 _ _ _ _ cs153 _ _ _ _ _ _ _ _ _ cs246 _ _ _ _ _ _ _ _ _
+              ev90 ev121 ev155 ev177 ev216 ev230 _ ev266 ld260 ev286 ld303 ev248 hc305 =>
             -- `walk_ctx` kept the context's limit: the reference is walked by `check_owned`
             have ext_ra := ev90.heap_extends
             have ext_cov := ev121.heap_extends
@@ -602,10 +597,8 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
             refine ⟨hal, .inl ⟨hnb.mono hsub_nb, ?_⟩⟩
             rw [map_addr_topRec_mono]
             exact hmem_s
-          | .n1_n0_other (cs_qutgqozh := cs88) (ev_icqlvczq := ev90) (ev_qjsortre := ev121)
-              (ev_uzqslaue := ev155) (ev_ycpkbnlw := ev177) (ev_qnhmodbg := ev216)
-              (ev_avalyevs := ev230) (op_susgienm := op210) (hne_jolytbqc := hne306)
-              (ev_lrepvcdw := ev315) (hc_fxpxruvy := hc332) .. =>
+          | .n1_n0_other _ _ cs88 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+              ev90 ev121 ev155 ev177 ev216 ev230 op210 hne306 ev315 hc332 =>
             -- `walk_ctx` changed the limit: the reference is covered at the limit
             have ext_ra := ev90.heap_extends
             have ext_cov := ev121.heap_extends
@@ -629,8 +622,7 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
               exact .inr ⟨ext_pre.trans (ext_wc.trans (ext_l1.trans (ext_l2.trans
                   ev315.heap_extends))), [],
                 fun _ => ⟨hal, .inr hcov⟩, by simp [TopRecsClosed], by simp⟩
-          | .n1_other (cs_qutgqozh := cs88) (ev_icqlvczq := ev90) (ev_qjsortre := ev121)
-              (hne_kcxluxmw := hne333) (he_vvdjdbjt := he340) (hc_rftbjjug := hc341) .. =>
+          | .n1_other _ _ cs88 _ _ _ _ ev90 ev121 hne333 _ he340 hc341 =>
             -- `walk_covered` skipped the reference: it is covered at the limit
             have ext_ra := ev90.heap_extends
             have ext_cov := ev121.heap_extends
@@ -644,7 +636,7 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
                 ⟨_, _, _, _, _, _, hrc, ha_head, ev90, hsub_ra⟩
               exact .inr ⟨by rw [he340]; exact ext_ra.trans ext_cov, [],
                 fun _ => ⟨hal, .inr hcov⟩, by simp [TopRecsClosed], by simp⟩
-          | .other (hne_yeueqpng := hne342) (he_eemargwo := he349) .. =>
+          | .other hne342 _ he349 _ =>
             -- the reference is not used
             exact .inr ⟨by subst he349; exact Heap.Extends.refl _, [],
               fun hi_in => absurd (hiff_pop.mpr hi_in) hne342, by simp [TopRecsClosed], by simp⟩
@@ -705,9 +697,9 @@ hashed a collision with `extra`, `a` is claimable and is a record of a closed li
 walked at the limit. The validator is the one `role_ctx_validator` gives a context at `lim`. -/
 theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
-    {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
+    {d_b d_a : Address64} {x_v r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
     (hix_b : ixAddr d_b = b.address) (hix_a : ixAddr d_a = addr)
     (hv : ((∃ n, lim = some n) ∧ x_v = .field 3) ∨ (lim = none ∧ x_v = .field 4))
@@ -723,7 +715,7 @@ theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
 collision with `extra`, `a` is a record of a closed list of records walked at the limit. -/
 theorem env_walk_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {x_rc x_addr r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
@@ -742,13 +734,13 @@ and is a walked record that is no block record or is covered at the limit; the w
 are closed. -/
 theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {i : Nat} {refs : List _root_.Address} {idxs : List Nat}
     {x_rc x_refs x_consts r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbound : i + refs.length < 8589934592)
     (hrc : RCLimRep t b.address lim h x_rc)
-    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs)
+    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs)
     (hidxs : RepSortedIdxFrom h idxs i x_consts)
     (ev : ObsFn W "KernelClaim::env_walk_refs_all"
       [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls) :
@@ -768,12 +760,12 @@ theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
 
 private theorem walk_leaves_owned_lim_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
-    (as : List Bytes.Address) :
+    (as : List Address64) :
     ∀ {x_rc x_leaves r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
       RCLimRep t b.address lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves →
       ObsFn W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h r h' calls →
       V.HashedCollision extra calls ∨
       (Heap.Extends h h' ∧ (∀ a ∈ as.map ixAddr, ClaimableSeed calls t a) ∧
@@ -784,18 +776,17 @@ private theorem walk_leaves_owned_lim_aux {V : View} {extra : List ByteArray}
   | nil =>
     intro x_rc x_leaves r h h' calls hrc hl ev
     match Obs.«KernelClaim::walk_leaves_owned».obs ev with
-    | .Nil (he23 := he23) .. =>
+    | .Nil _ _ he23 _ =>
       subst he23
       exact .inr ⟨Heap.Extends.refl _, by simp, [], by simp, by simp [TopRecsClosed], by simp⟩
-    | .Cons (ld12 := ld12) .. =>
+    | .Cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld12 _ _ _ _ _ _ _ =>
       obtain ⟨_, _, hbad, -⟩ := Lib.rep_cons_of_load hl ld12
       cases hbad
   | cons aB rest ih =>
     intro x_rc x_leaves r h h' calls hrc hl ev
     match Obs.«KernelClaim::walk_leaves_owned».obs ev with
-    | .Nil (ld12 := ld12) .. => cases Lib.rep_nil_of_load hl ld12
-    | .Cons (cs53 := cs53) (cs115 := cs115) (ld12 := ld12) (ev73 := ev73) (ld67 := ld67)
-        (ev93 := ev93) (ld110 := ld110) (ev55 := ev55) (ev117 := ev117) (hc134 := hc134) .. =>
+    | .Nil ld12 _ _ _ => cases Lib.rep_nil_of_load hl ld12
+    | .Cons _ _ _ _ cs53 _ _ _ _ _ _ _ _ cs115 ld12 ev73 ld67 ev93 ld110 ev55 ev117 hc134 =>
       obtain ⟨aB', rest', heq, ha_ref, hrest⟩ := Lib.rep_cons_of_load hl ld12
       injection heq with he1 he2
       subst he1 he2
@@ -808,7 +799,7 @@ private theorem walk_leaves_owned_lim_aux {V : View} {extra : List ByteArray}
         hcoll | ⟨ext1, hseed_hd, recs₁, hmem₁, hcl₁, hdep₁⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       rcases ih (hrc.mono ext1)
-          (repList_heapMono₂ _ (Bytes.repAddressRef_heapMono₂ addrTy) ext1 hrest) ev117 with
+          (repList_heapMono₂ _ (repAddress64Ref_heapMono₂ addrTy) ext1 hrest) ev117 with
         hcoll | ⟨ext2, hseed_tl, recs₂, hmem₂, hcl₂, hdep₂⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       have hsub₁ : ∀ cl ∈ cs53, cl ∈ calls := fun cl hcl => by rw [hc134]; simp [hcl]
@@ -839,12 +830,12 @@ walk): unless the run hashed a collision with `extra`, every leaf is claimable a
 of a closed list of records walked at the limit. -/
 theorem walk_leaves_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
-    (as : List Bytes.Address) {x_rc x_leaves r : SourceValue F} {h h' : Heap F}
+    (as : List Address64) {x_rc x_leaves r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
     (hrc : RCLimRep t b.address lim h x_rc)
-    (hl : RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves)
+    (hl : RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves)
     (ev : ObsFn W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧ (∀ a ∈ as.map ixAddr, ClaimableSeed calls t a) ∧

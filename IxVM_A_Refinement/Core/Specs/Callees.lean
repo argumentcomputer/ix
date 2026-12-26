@@ -50,16 +50,16 @@ def memberProjInfo (b : _root_.Address) (i : Nat) : Ixon.MutConst → Ixon.Const
 /-- **A projection record's info, as IxVM builds it** (`Ixon::ConstantInfo::CPrj(Mk(idx, cidx,
 &block))` and the three others; the indices are `UInt64::U64` values). -/
 def ProjInfoRep (h : Heap F) : Ixon.ConstantInfo → SourceValue F → Prop
-  | .cPrj p, v => ∃ (vi vj bp : SourceValue F) (b : Bytes.Address),
+  | .cPrj p, v => ∃ (vi vj bp : SourceValue F) (b : Address64),
       v = .construct ixInfoEnum "CPrj" [.construct "Ixon::ConstructorProj" "Mk" [vi, vj, bp]] ∧
       RepU64 h p.idx vi ∧ RepU64 h p.cidx vj ∧ RepAddr h b bp ∧ ixAddr b = p.block
-  | .iPrj p, v => ∃ (vi bp : SourceValue F) (b : Bytes.Address),
+  | .iPrj p, v => ∃ (vi bp : SourceValue F) (b : Address64),
       v = .construct ixInfoEnum "IPrj" [.construct "Ixon::InductiveProj" "Mk" [vi, bp]] ∧
       RepU64 h p.idx vi ∧ RepAddr h b bp ∧ ixAddr b = p.block
-  | .rPrj p, v => ∃ (vi bp : SourceValue F) (b : Bytes.Address),
+  | .rPrj p, v => ∃ (vi bp : SourceValue F) (b : Address64),
       v = .construct ixInfoEnum "RPrj" [.construct "Ixon::RecursorProj" "Mk" [vi, bp]] ∧
       RepU64 h p.idx vi ∧ RepAddr h b bp ∧ ixAddr b = p.block
-  | .dPrj p, v => ∃ (vi bp : SourceValue F) (b : Bytes.Address),
+  | .dPrj p, v => ∃ (vi bp : SourceValue F) (b : Address64),
       v = .construct ixInfoEnum "DPrj" [.construct "Ixon::DefinitionProj" "Mk" [vi, bp]] ∧
       RepU64 h p.idx vi ∧ RepAddr h b bp ∧ ixAddr b = p.block
   | _, _ => False
@@ -104,7 +104,7 @@ def FireCompared (c : ScopedCtx) (d : Nat) (cv : Ix.Kernel.ConstantVal .anon) (m
 
 /-- `Ingress::get_ci(addr)`: the constant at the address's key (`LoadFacts.getCI`). -/
 def get_ci : SpecFn := fun c args h r h' calls =>
-  ∀ ap (a : Bytes.Address), args = [ap] →
+  ∀ ap (a : Address64), args = [ap] →
     c.allowedTop "Ingress::get_ci" [ap] h → c.κ (ixAddr a) ≠ unresolvedKey → CoreGood c calls →
     RepAddr h a ap →
     ∃ ci, c.env.find? (c.κ (ixAddr a)) = some ci ∧ CIPtrRep c.κ h' r ci
@@ -112,7 +112,7 @@ def get_ci : SpecFn := fun c args h r h' calls =>
 /-- A constructor metadata load represents a decoded constant. If that constructor is
 already installed, the same pointer also represents its installed entry. -/
 def get_ci_cprj : SpecFn := fun c args h r h' calls =>
-  ∀ bp (i j : F) (b : Bytes.Address), args = [bp, .field i, .field j] →
+  ∀ bp (i j : F) (b : Address64), args = [bp, .field i, .field j] →
     c.allowedTop "Ingress::get_ci_cprj" [bp, .field i, .field j] h →
     c.FamAt (ixAddr b) (ZMod.val i) → CoreGood c calls →
     RepAddr h b bp →
@@ -123,7 +123,7 @@ def get_ci_cprj : SpecFn := fun c args h r h' calls =>
 /-- `Ingress::get_ci_iprj(block, i)`: the constant at the key of the inductive projection record
 `(i, block)` (`LoadFacts.getIprj`). -/
 def get_ci_iprj : SpecFn := fun c args h r h' calls =>
-  ∀ bp (i : F) (b : Bytes.Address), args = [bp, .field i] →
+  ∀ bp (i : F) (b : Address64), args = [bp, .field i] →
     c.allowedTop "Ingress::get_ci_iprj" [bp, .field i] h →
     c.FamAt (ixAddr b) (ZMod.val i) → CoreGood c calls → RepAddr h b bp →
     ∃ ci, c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some ci ∧ CIPtrRep c.κ h' r ci
@@ -132,17 +132,17 @@ def get_ci_iprj : SpecFn := fun c args h r h' calls =>
 the address (whether or not `c.E` holds a record there: the loader verifies the hint against the
 address), and the result is the record of `c.E` at the address, decoded, shallowly. -/
 def load_verified_constant : SpecFn := fun c args h r h' calls =>
-  ∀ ap (a : Bytes.Address), args = [ap] → CoreGood c calls → RepAddr h a ap →
+  ∀ ap (a : Address64), args = [ap] → CoreGood c calls → RepAddr h a ap →
     (∃ bytes : List UInt8, Hashed calls ⟨bytes.toArray⟩ ∧
-      IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr a) ∧
+      Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr a) ∧
     ∀ cst, Ix.Cert.recordAt c.E (ixAddr a) = some cst → ConstShapeRep h' cst r
 
 /-- `Ingress::build_recur_addrs(members, block)`: the projection-record addresses of the block's
 members, in order. -/
 def build_recur_addrs : SpecFn := fun c args h r h' calls =>
-  ∀ lp bp (ms : List Ixon.MutConst) (b : Bytes.Address), args = [lp, bp] → CoreGood c calls →
+  ∀ lp bp (ms : List Ixon.MutConst) (b : Address64), args = [lp, bp] → CoreGood c calls →
     MembersRep h ms lp → RepAddr h b bp →
-      ∃ as : List Bytes.Address, RepList addrListEnum RepAddr h' as r ∧
+      ∃ as : List Address64, RepList addrListEnum RepAddr h' as r ∧
         as.map ixAddr = ms.mapIdx fun i m => projAddr (memberProjInfo (ixAddr b) i m)
 
 /-! ## Projection addresses and parents -/
@@ -153,16 +153,16 @@ the address of the constant heading its major premise's type (the binder after t
 def rec_to_parent_addr : SpecFn := fun c args h r h' calls =>
   ∀ ty (p m mi i : F), args = [ty, .field p, .field m, .field mi, .field i] → CoreGood c calls →
     ∀ T, c.tmc h T ty →
-      ∃ (a : Bytes.Address) (dom : KExpr) (us : List KLevel), RepAddr h' a r ∧
+      ∃ (a : Address64) (dom : KExpr) (us : List KLevel), RepAddr h' a r ∧
         piDomAt (ZMod.val (p + m + mi + i)) T = some dom ∧
         dom.getAppFn = .const (c.κ (ixAddr a)) us
 
 /-- `KernelCheck::projection_addr_ctor(i, j, block)`: the address of the constructor projection
 record `(i, j, block)`. -/
 def projection_addr_ctor : SpecFn := fun c args h r h' calls =>
-  ∀ (i j : F) bp (b : Bytes.Address), args = [.field i, .field j, bp] → CoreGood c calls →
+  ∀ (i j : F) bp (b : Address64), args = [.field i, .field j, bp] → CoreGood c calls →
     RepAddr h b bp →
-      ∃ a : Bytes.Address, RepAddr h' a r ∧
+      ∃ a : Address64, RepAddr h' a r ∧
         ixAddr a = cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j)
 
 /-- `IxonSerialize::put_constant(c, rest)` at a projection record with empty tables (the form
@@ -173,10 +173,10 @@ def put_constant : SpecFn := fun c args h r h' calls =>
     ProjConstRep h info cv → RepBytes h rest tl →
       RepBytes h' ((Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩).data.toList ++ rest) r
 
-/-- `Blake3::bytes_to_addr(bytes)`: the BLAKE3 address of the bytes (`IxVM.V05.blake3`). -/
+/-- `Blake3::bytes_to_addr(bytes)`: the BLAKE3 address of the bytes (`Address.blake3Pure`). -/
 def bytes_to_addr : SpecFn := fun c args h r h' calls =>
   ∀ bp (bytes : List UInt8), args = [bp] → CoreGood c calls → RepBytes h bytes bp →
-    ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩
+    ∃ a : Address64, RepAddr h' a r ∧ ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩
 
 /-! ## The modeled route's gates -/
 
@@ -184,7 +184,7 @@ def bytes_to_addr : SpecFn := fun c args h r h' calls =>
 count), and for a record of `c.E` at the block address it is exact: `1` exactly when the record is
 a block of two or more inductives (`FewInductives` at `0`). -/
 def block_is_multi : SpecFn := fun c args h r h' calls =>
-  ∀ bp (b : Bytes.Address), args = [bp] → CoreGood c calls → RepAddr h b bp →
+  ∀ bp (b : Address64), args = [bp] → CoreGood c calls → RepAddr h b bp →
     (r = .field 0 ∨ r = .field 1) ∧
       ∀ cst, Ix.Cert.recordAt c.E (ixAddr b) = some cst →
         (r = .field 1 ↔ ∃ ms, cst.info = .muts ms ∧ 2 ≤ (ms.toList.filter isIndc).length)
@@ -195,7 +195,7 @@ no block). So an answer `0` gives `FewInductives`. At a block of exactly one ind
 is the circuit's scan of its constructors for a nested occurrence, which is not described here
 (nothing is claimed for either answer there). -/
 def block_is_modeled : SpecFn := fun c args h r h' calls =>
-  ∀ bp (b : Bytes.Address), args = [bp] → CoreGood c calls → RepAddr h b bp →
+  ∀ bp (b : Address64), args = [bp] → CoreGood c calls → RepAddr h b bp →
     ∀ cst, Ix.Cert.recordAt c.E (ixAddr b) = some cst →
       ((∃ ms, cst.info = .muts ms ∧ 2 ≤ (ms.toList.filter isIndc).length) → r = .field 1) ∧
       ((∀ ms, cst.info = .muts ms → (ms.toList.filter isIndc).length = 0) → r = .field 0)
@@ -203,7 +203,7 @@ def block_is_modeled : SpecFn := fun c args h r h' calls =>
 /-- `KernelModeled::proj_ctor(block, i)` (it asserts `proj_allowed_at(block, i) = 1`): the result
 is the constant at the key of the constructor projection record `(i, 0, block)`. -/
 def proj_ctor : SpecFn := fun c args h r h' calls =>
-  ∀ bp (i : F) (b : Bytes.Address), args = [bp, .field i] →
+  ∀ bp (i : F) (b : Address64), args = [bp, .field i] →
     c.allowedTop "KernelModeled::proj_ctor" [bp, .field i] h →
     c.FamAt (ixAddr b) (ZMod.val i) → ProjPermitted c.κ (iprjAddr (ixAddr b) (ZMod.val i)) →
     CoreGood c calls → RepAddr h b bp →
@@ -225,7 +225,7 @@ is claimed for `0`. -/
 def fire_compare : SpecFn := fun c args h r h' calls =>
   ∀ rc head us spine major types, args = [rc, head, us, spine, major, types] → CoreGood c calls →
     c.rc h rc → ∀ ap lp, loadValue h head = .ok (.construct kexprEnum "Const" [ap, lp]) →
-    ∀ (a : Bytes.Address) cv mI rP rls, RepAddr h a ap →
+    ∀ (a : Address64) cv mI rP rls, RepAddr h a ap →
       c.env.find? (c.κ (ixAddr a)) = some (.recInfo cv mI rP rls) →
     ∀ usK, LvListRep h usK us → usK.length = cv.levelParams.length →
     ∀ d Γ, c.types Γ h d types → ∀ As M, c.tml d Γ h As spine → c.tm d Γ h M major →
@@ -238,7 +238,7 @@ Nothing is claimed for `0`. -/
 def fire_ok : SpecFn := fun c args h r h' calls =>
   ∀ rc nmot head us spine major types, args = [rc, nmot, head, us, spine, major, types] →
     CoreGood c calls → c.rc h rc → ∀ ap lp, loadValue h head = .ok (.construct kexprEnum "Const" [ap, lp]) →
-    ∀ (a : Bytes.Address) cv mI rP rls, RepAddr h a ap →
+    ∀ (a : Address64) cv mI rP rls, RepAddr h a ap →
       c.env.find? (c.κ (ixAddr a)) = some (.recInfo cv mI rP rls) →
     ∀ usK, LvListRep h usK us → usK.length = cv.levelParams.length →
     ∀ d Γ, c.types Γ h d types → ∀ As M, c.tml d Γ h As spine → c.tm d Γ h M major →
@@ -275,7 +275,7 @@ def Fn.name : Fn → String
   | .rec_to_parent_addr => "KernelCheck::rec_to_parent_addr"
   | .projection_addr_ctor => "KernelCheck::projection_addr_ctor"
   | .put_constant => "IxonSerialize::put_constant"
-  | .bytes_to_addr => "Blake3::bytes_to_addr"
+  | .bytes_to_addr => "B2M16::bytes_to_addr"
   | .block_is_multi => "KernelModeled::block_is_multi"
   | .block_is_modeled => "KernelModeled::block_is_modeled"
   | .proj_ctor => "KernelModeled::proj_ctor"

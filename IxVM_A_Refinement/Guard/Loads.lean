@@ -26,9 +26,9 @@ private theorem level_list_length {ps : List KLevel} {params r : SourceValue F}
 /-- A definition-value invocation supplies its exact physical raw value and arity, together
 with the actual load and universe-substitution subcalls that produced the result. -/
 theorem definition_value_raw_origin {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (V R : KExpr) (hint : Ix.Kernel.ReducibilityHint)
@@ -79,9 +79,9 @@ theorem definition_value_raw_origin {c : ScopedCtx} (hc : ScopedCoreFacts c)
 /-- Declared-type classification retains the actual root pointer and exact positional universe
 substitution for every loaded constant kind. -/
 theorem declared_type_raw_origin {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :
     ∃ (ci : Ix.Kernel.ConstantInfo .anon) (R : KExpr)

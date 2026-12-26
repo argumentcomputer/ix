@@ -14,7 +14,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open Aiur.Library
 open IxVM_A (F)
 
-abbrev NativeFormerRunInput.NativeCall {base : Core.Ctx} {block : Bytes.Address} {i : F}
+abbrev NativeFormerRunInput.NativeCall {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls) :=
@@ -22,7 +22,7 @@ abbrev NativeFormerRunInput.NativeCall {base : Core.Ctx} {block : Bytes.Address}
     ind.params.toNat ind.indices.toNat ind.ctors.size ind.lvls.toNat input.heap calls
 
 /-- The constructed input exposes its actual route and native shape-stage calls. -/
-theorem NativeFormerRunInput.dispatch {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.dispatch {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls) :
@@ -39,7 +39,7 @@ theorem NativeFormerRunInput.dispatch {base : Core.Ctx} {block : Bytes.Address} 
       input.checkSubset _ member, fun call inside => input.checkSubset call (included call inside)⟩
 
 /-- The actual native verdict identifies the input's unique indexed family. -/
-theorem NativeFormerRunInput.oneFamily {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.oneFamily {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)
@@ -47,11 +47,11 @@ theorem NativeFormerRunInput.oneFamily {base : Core.Ctx} {block : Bytes.Address}
     Ix.CompileCert.ReaderIndex.inductives members = #[(ZMod.val i, ind)] := by
   have few := native_block_inductive_count (base := base) source input.blockShape
     (good.sub native.modeSubset)
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy native.initialToMode input.blockRep) native.modeRun
+    (repAddress64Ref_heapMono₂ Core.addrTy native.initialToMode input.blockRep) native.modeRun
   exact native_inductives_singleton few (by simpa only [Array.getElem?_toList] using input.memberAt)
 
 /-- The exact type representation uses the input's declared positional level parameters. -/
-theorem NativeFormerRunInput.exactType {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.exactType {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls) :
@@ -62,7 +62,7 @@ theorem NativeFormerRunInput.exactType {base : Core.Ctx} {block : Bytes.Address}
 
 /-- The actual native input and root trace construct the former's no-self conclusion.
 Its sort check uses only the prelude's selected semantic loads. -/
-theorem NativeFormerRunInput.noSelf {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.noSelf {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)
@@ -91,7 +91,7 @@ theorem NativeFormerRunInput.noSelf {base : Core.Ctx} {block : Bytes.Address} {i
     input.exactType noProj input.blockRep
 
 /-- The actual constant check supplies the closedness and resolution properties used by StoreInv. -/
-theorem NativeFormerRunInput.typeProperties {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.typeProperties {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)
@@ -113,7 +113,7 @@ theorem NativeFormerRunInput.typeProperties {base : Core.Ctx} {block : Bytes.Add
     exact resolved
 
 /-- The semantic constructor stage keeps the actual role limit and supplied native caps. -/
-abbrev NativeFormerRunInput.stageCtx {base : Core.Ctx} {block : Bytes.Address} {i : F}
+abbrev NativeFormerRunInput.stageCtx {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)
@@ -123,7 +123,7 @@ abbrev NativeFormerRunInput.stageCtx {base : Core.Ctx} {block : Bytes.Address} {
 
 /-- The actual former check and native shape guard construct the stage invariants. No raw
 former telescope or independent type-property certificate is supplied by the caller. -/
-theorem NativeFormerRunInput.stageFacts {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.stageFacts {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)

@@ -35,15 +35,15 @@ open IxVM_A (F)
 first iteration asserts `nmot = n_recs` and `1 < nmot`. -/
 theorem check_recs_single_refused
     {x_rc x_ta x_blk x_recs x_k x_np x_uo x_bnl x_fam x_form
-      r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
-    {bs : List Bytes.Address}
-    (hrep : RepList addrListEnum (Bytes.RepAddressRef addrTy) h (b :: bs) x_recs)
+      r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {b : Address64}
+    {bs : List Address64}
+    (hrep : RepList addrListEnum (RepAddress64Ref addrTy) h (b :: bs) x_recs)
     (ev : ObsFn Obs.W "KernelModeled::check_recs"
       [x_rc, x_ta, x_blk, x_recs, .field 1, x_k, x_np, x_uo,
         x_bnl, x_fam, x_form] h r h' cs) : False := by
   match Obs.«KernelModeled::check_recs».obs ev with
   | .Nil (ld12 := ld12) .. => exact absurd (Lib.rep_nil_of_load hrep ld12) (by simp)
-  | .Cons (heq273 := hmot) (ev298 := evlt) (heq320 := hlt) .. =>
+  | .Cons (heq_gvtheutl := hmot) (ev_nnmegwbe := evlt) (heq_lcrrfnwn := hlt) .. =>
     subst hmot hlt
     obtain ⟨-, -, hiff, -, -⟩ := Lib.less_than_fields_field evlt
     exact absurd (hiff.mp rfl) (lt_irrefl _)
@@ -53,8 +53,8 @@ fails** (module docstring): `family_recs` answers the record alone, and `check_r
 family of one recursor. -/
 theorem check_family_standalone_refused {calls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore calls E₀)
-    {x_rc x_b x_rb r : SourceValue F} {h h' : Heap F} {ab : Bytes.Address}
-    (hrb : Bytes.RepAddressRef addrTy h ab x_rb)
+    {x_rc x_b x_rb r : SourceValue F} {h h' : Heap F} {ab : Address64}
+    (hrb : RepAddress64Ref addrTy h ab x_rb)
     (ev : ObsFn Obs.W "KernelModeled::check_family" [x_rc, x_b, x_rb] h r h' cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls)
     {c : Ixon.Constant} {rcr : Ixon.Recursor}
@@ -70,10 +70,10 @@ theorem check_family_standalone_refused {calls cs : List (Call F)} {E₀ : Ixon.
       (ev_fstnpxip := evRecs) (hc1474 := hc1474) .. =>
     have eBlk : Heap.Extends h mBlk :=
       evStrip.heap_extends.trans (evOrd.heap_extends.trans evBlk.heap_extends)
-    have hrbBlk : Bytes.RepAddressRef addrTy mBlk ab x_rb :=
-      Bytes.repAddressRef_heapMono₂ addrTy eBlk hrb
+    have hrbBlk : RepAddress64Ref addrTy mBlk ab x_rb :=
+      repAddress64Ref_heapMono₂ addrTy eBlk hrb
     -- `family_recs` answers the record alone: the record it loads is the stored recursor
-    have hlist : RepList addrListEnum (Bytes.RepAddressRef addrTy) m840 [ab] v839 := by
+    have hlist : RepList addrListEnum (RepAddress64Ref addrTy) m840 [ab] v839 := by
       match Obs.«KernelModeled::family_recs».obs ev852 with
       | .Muts (cs12 := cs12) (ev14 := ev14) (hc165 := hcf) .. =>
         exfalso
@@ -94,22 +94,22 @@ theorem check_family_standalone_refused {calls cs : List (Call F)} {E₀ : Ixon.
         subst hm205
         subst he183
         subst hm182
-        have hb' : Bytes.RepAddressRef addrTy
-            (m2 ++ [.construct Obs.Names.«Lists::Node<&[Field; 32]>» "Nil" []]) ab x_rb :=
-          Bytes.repAddressRef_heapMono₂ addrTy
+        have hb' : RepAddress64Ref addrTy
+            (m2 ++ [.construct Obs.Names.«Lists::Node<&[Field; 64]>» "Nil" []]) ab x_rb :=
+          repAddress64Ref_heapMono₂ addrTy
             (ev14.heap_extends.trans (Heap.Extends.snoc m2 _)) hrbBlk
-        exact Lib.rep_store_cons (Bytes.repAddressRef_heapMono₂ addrTy) hb'
+        exact Lib.rep_store_cons (repAddress64Ref_heapMono₂ addrTy) hb'
           (Lib.rep_store_nil m2)
     -- its length is one
-    have ev874' : ObsFn Obs.W (Instance.mk "Lists::length" [.ptr (.array .field 32)]).symbol
+    have ev874' : ObsFn Obs.W (Instance.mk "Lists::length" [.ptr (.array .field 64)]).symbol
         [v839] mNoRole v861 m862 cs872 := by
-      rw [Obs.Names.«Lists::length<&[Field; 32]>».symbol]; exact ev874
-    have hlR : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol
-        (Bytes.RepAddressRef addrTy) mNoRole [ab] v839 := by
-      rw [Obs.Names.«Lists::Node<&[Field; 32]>».symbol]
-      exact RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) evNoRole.heap_extends hlist
+      rw [Obs.Names.«Lists::length<&[Field; 64]>».symbol]; exact ev874
+    have hlR : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol
+        (RepAddress64Ref addrTy) mNoRole [ab] v839 := by
+      rw [Obs.Names.«Lists::Node<&[Field; 64]>».symbol]
+      exact RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) evNoRole.heap_extends hlist
     obtain ⟨hv861, -⟩ := Lib.Lists.length_spec ev874' hlR
-    have h1 : ((([ab] : List Bytes.Address).length : Nat) : F) = 1 := by simp
+    have h1 : ((([ab] : List Address64).length : Nat) : F) = 1 := by simp
     rw [hv861, h1] at evRecs
     -- `check_recs` refuses a family of one recursor
     have eLenF : Heap.Extends m840 mLenF :=
@@ -117,7 +117,7 @@ theorem check_family_standalone_refused {calls cs : List (Call F)} {E₀ : Ixon.
         (ev874.heap_extends.trans
           (evFlat.heap_extends.trans (evAux.heap_extends.trans evLenF.heap_extends)))
     exact check_recs_single_refused
-      (RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) eLenF hlist) evRecs
+      (RepLinkedList.mono (repAddress64Ref_heapMono₂ addrTy) eLenF hlist) evRecs
 
 /-! ## The check of a standalone recursor record -/
 
@@ -131,9 +131,9 @@ def FamilyCheckRefused (rc block : SourceValue F) (h : Heap F) (cs : List (Call 
 
 /-- The load of a record that is a recursor in the run's store has the tag `Recr`. -/
 private theorem load_recr_tag {calls cs : List (Call F)} {E₀ : Ixon.Env}
-    (hS : LoadedReads.RunStore calls E₀) {ab : Bytes.Address} {x_addr : SourceValue F}
+    (hS : LoadedReads.RunStore calls E₀) {ab : Address64} {x_addr : SourceValue F}
     {tag : String} {args : List (SourceValue F)} {x_sh x_rf x_un x_bd : SourceValue F}
-    {h m : Heap F} (ha : Bytes.RepAddressRef addrTy h ab x_addr)
+    {h m : Heap F} (ha : RepAddress64Ref addrTy h ab x_addr)
     (ev : ObsFn Obs.W "Ingress::load_verified_constant" [x_addr] h
       (.construct "Ixon::Constant" "Mk"
         [.construct "Ixon::ConstantInfo" tag args, x_sh, x_rf, x_un, x_bd]) m cs)
@@ -156,8 +156,8 @@ private theorem load_recr_tag {calls cs : List (Call F)} {E₀ : Ixon.Env}
 is the address it was given**: its `Recr` arm passes the address to `Convert::convert_recursor`
 as the block. -/
 theorem get_ci_recr_block {calls cs : List (Call F)} {E₀ : Ixon.Env}
-    (hS : LoadedReads.RunStore calls E₀) {ab : Bytes.Address} {x_addr ptr : SourceValue F}
-    {h h' : Heap F} (ha : Bytes.RepAddressRef addrTy h ab x_addr)
+    (hS : LoadedReads.RunStore calls E₀) {ab : Address64} {x_addr ptr : SourceValue F}
+    {h h' : Heap F} (ha : RepAddress64Ref addrTy h ab x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h ptr h' cs) (hsub : ∀ cl ∈ cs, cl ∈ calls)
     {c : Ixon.Constant} {rcr : Ixon.Recursor}
     (hc : IxVM.Consistency.recordOf E₀ (ixAddr ab) = some c) (hinfo : c.info = .recr rcr)
@@ -204,7 +204,7 @@ theorem familyCheckRefused_of_recr {calls cs_load cs_chk : List (Call F)} {E₀ 
   subst hblock
   intro fb r h₀ h₀' cs₀ hext hsub₀ evf
   exact check_family_standalone_refused hS
-    (Bytes.repAddressRef_heapMono₂ addrTy (ev_ld.heap_extends.trans hext) hab) evf
+    (repAddress64Ref_heapMono₂ addrTy (ev_ld.heap_extends.trans hext) hab) evf
     (fun cl hcl => hsub_chk cl (hsub₀ cl hcl)) hc hinfo
 
 end IxVM.Refinement.Claim

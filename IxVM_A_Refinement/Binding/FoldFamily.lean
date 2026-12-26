@@ -95,10 +95,10 @@ structure PlainClosureFacts (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat)
     ¬ RoleUnitAt t g A → UsedRef ρ.E₀ A x → NeedOk ρ.E₀ x
   /-- The member of a new single-inductive block is none of the four literal-support anchors. -/
   literals : ∀ A c ind, New R R' A → recordOf R' A = some c → c.info = .muts #[.indc ind] →
-    keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-    keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-    keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-    keyOf t (IxVM.V05.memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName
+    keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+    keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+    keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+    keyOf t (memberAddr A 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName
 
 /-- **Plain closure facts across every group from 6 to 76.** -/
 def PlainClosureFactsChain (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop) : Prop :=
@@ -431,7 +431,7 @@ theorem binding_skeleton_overWLP {L : Ix.Kernel.Env .anon → NativeFam .anon �
     hcol | ⟨tb, t, htb, hadmt, hall, E₀, rank, Rs, hload, hrun⟩
   · exact Or.inl hcol
   · have ht : t.check = .ok () :=
-      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadmt).wellFormed
+      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadmt).wellFormed
     have htwf : t.wf = true := wf_of_check ht
     obtain ⟨env₆, hb6⟩ := basisGroups t _ Rs hrun hall ht
     obtain ⟨env, -, hb⟩ :=

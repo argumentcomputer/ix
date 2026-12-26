@@ -6,7 +6,7 @@ import IxVM_A_Refinement.Ingress.Hashed
 Step lemmas for the four record-load functions of `Specs.Callees.Fn`.
 * `get_ci`, `get_ci_cprj`, `get_ci_iprj`: discharged directly from `hc.loads` (`LoadFacts`).
 * `load_verified_constant`: combines `Ingress.load_verified_constant_addr` (giving `Hashed` and the
-  `IxVM.V05.blake3` identity) with `LoadFacts.recordShape` (the shallow decoded record shape
+  `Address.blake3Pure` identity) with `LoadFacts.recordShape` (the shallow decoded record shape
   `ConstShapeRep` at `Ix.Cert.recordAt c.E`). -/
 
 namespace IxVM.Refinement.Core

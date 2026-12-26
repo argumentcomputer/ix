@@ -81,7 +81,7 @@ private theorem kexpr_cell_contra {h₀ h : Heap F} (ext : Heap.Extends h₀ h)
   tag_contra (loadValue_ptr_eq_cell ext hc hl) hne
 
 theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
-    {B : _root_.Address} {b₀ : Bytes.Address} {memberNames : List Core.KKey} {nl nP : Nat}
+    {B : _root_.Address} {b₀ : Address64} {memberNames : List Core.KKey} {nl nP : Nat}
     {memberNIdxs memberNCtors : List Nat}
     {pe bas : SourceValue F} {h₀ h h' : Heap F} {cs : List (Call F)}
     (hb₀ : Core.ixAddr b₀ = B)
@@ -91,9 +91,9 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
     (hscope : Core.RawRecordCoverage c cs)
     (ext₀ : Heap.Extends h₀ h)
     (hproj : ∀ a, Core.ProjIn h₀ pe a → memberNames.contains (c.κ (Core.ixAddr a)) = false)
-    (hbas : RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) h [b₀] bas)
+    (hbas : RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) h [b₀] bas)
     (ev : ObsFn Core.W "KernelCheck::expr_mentions_block" [pe, bas] h (.field 0) h' cs)
-    {a : Bytes.Address} (hin : Core.AddrIn h₀ pe a) :
+    {a : Address64} (hin : Core.AddrIn h₀ pe a) :
     memberNames.contains (c.κ (Core.ixAddr a)) = false := by
   match Obs.«KernelCheck::expr_mentions_block».obs ev with
   | .BVar (ld12 := ld) .. =>
@@ -124,7 +124,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
       subst hap
       have hg1 : Core.Good c.toCtx cs66 := hgood.sub (fun x hx => by simp [hx])
       have hs1 : Core.RawRecordCoverage c cs66 := hscope.sub (fun x hx => by simp [hx])
-      have ra_h := Bytes.repAddressRef_heapMono₂ Core.addrTy ext₀ ra
+      have ra_h := repAddress64Ref_heapMono₂ Core.addrTy ext₀ ra
       rcases Decl.caddr_is_peer_block_spec hb₀ hpeer hlf hg1 hs1 ra_h hbas ev_peer with
         ⟨h01, _⟩ | ⟨_, hne⟩
       · exact nomatch h01
@@ -155,7 +155,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
         injection heq with _ _ hargs; injection hargs with _ hargs; injection hargs with ha _; subst ha
         exact expr_mentions_block_zero_addrIn_spec hb₀ hpeer hlf hg2 hs2 (ext₀.trans ev1.heap_extends)
           (fun x hx => hproj x (.appArg cell hx))
-          (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+          (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
             ev1.heap_extends hbas) ev2 sub
       | const cell _ | projHead cell _ | projArg cell _ | lamTy cell _ | lamBody cell _
       | forallTy cell _ | forallBody cell _ | letTy cell _ | letVal cell _ | letBody cell _ =>
@@ -180,7 +180,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
         injection heq with _ _ hargs; injection hargs with _ hargs; injection hargs with hb _; subst hb
         exact expr_mentions_block_zero_addrIn_spec hb₀ hpeer hlf hg2 hs2 (ext₀.trans ev1.heap_extends)
           (fun x hx => hproj x (.lamBody cell hx))
-          (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+          (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
             ev1.heap_extends hbas) ev2 sub
       | const cell _ | projHead cell _ | projArg cell _ | appFn cell _ | appArg cell _
       | forallTy cell _ | forallBody cell _ | letTy cell _ | letVal cell _ | letBody cell _ =>
@@ -205,7 +205,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
         injection heq with _ _ hargs; injection hargs with _ hargs; injection hargs with hb _; subst hb
         exact expr_mentions_block_zero_addrIn_spec hb₀ hpeer hlf hg2 hs2 (ext₀.trans ev1.heap_extends)
           (fun x hx => hproj x (.forallBody cell hx))
-          (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+          (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
             ev1.heap_extends hbas) ev2 sub
       | const cell _ | projHead cell _ | projArg cell _ | appFn cell _ | appArg cell _
       | lamTy cell _ | lamBody cell _ | letTy cell _ | letVal cell _ | letBody cell _ =>
@@ -236,7 +236,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
           injection heq with _ _ hargs; injection hargs with _ hargs; injection hargs with hv _; subst hv
           exact expr_mentions_block_zero_addrIn_spec hb₀ hpeer hlf hg2 hs2 (ext₀.trans ev1.heap_extends)
             (fun x hx => hproj x (.letVal cell hx))
-            (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+            (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
               ev1.heap_extends hbas) ev2 sub
         | letBody cell sub =>
           have heq := loadValue_ptr_eq_cell ext₀ cell ld
@@ -244,7 +244,7 @@ theorem expr_mentions_block_zero_addrIn_spec {c : Core.ScopedCtx} [c.TableKeyed]
           injection hargs with _ hargs; injection hargs with hb _; subst hb
           exact expr_mentions_block_zero_addrIn_spec hb₀ hpeer hlf hg3 hs3 (ext₀.trans ext12)
             (fun x hx => hproj x (.letBody cell hx))
-            (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+            (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
               ext12 hbas) ev3 sub
         | const cell _ | projHead cell _ | projArg cell _ | appFn cell _ | appArg cell _
         | lamTy cell _ | lamBody cell _ | forallTy cell _ | forallBody cell _ =>
@@ -286,8 +286,8 @@ raw image `R'`, `RawTmExact` under `keyOf t`, and `TmCExact` under any keying ag
 theorem ind_load_canon {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {E : Ixon.Env}
     {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs)
     {B : _root_.Address} {mIdx : Nat} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {ind : Ixon.Inductive}
@@ -300,12 +300,12 @@ theorem ind_load_canon {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {E : Ix
     (hty : (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t B ms)).read ind.typ = .ok ty₀)
     (hlbb : ty₀.looseBVarsBounded 0 = true)
     (hdef : ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true) :
-    ∃ (tyPtr blkPtr : SourceValue F) (b' : Bytes.Address) (ty' R' : Ix.Kernel.Expr .anon),
+    ∃ (tyPtr blkPtr : SourceValue F) (b' : Address64) (ty' R' : Ix.Kernel.Expr .anon),
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [.field (ind.lvls.toNat : F), tyPtr, .field (ind.params.toNat : F),
           .field (ind.indices.toNat : F), .field (ind.ctors.size : F),
           Ingress.repBoolField ind.isUnsafe, blkPtr, .field (mIdx : F)]) ∧
-      Bytes.RepAddressRef Core.addrTy h' b' blkPtr ∧
+      RepAddress64Ref Core.addrTy h' b' blkPtr ∧
       Core.ixAddr b' = B ∧
       ind.lvls.toNat < 4294967296 ∧ ind.params.toNat < 72057594037927936 ∧
       ind.indices.toNat < 72057594037927936 ∧ ind.ctors.size < 72057594037927936 ∧
@@ -455,7 +455,7 @@ theorem blockPeerReads_of_muts {cR : Core.ScopedCtx} [cR.TableKeyed]
     have hrecA : Ix.Cert.recordAt cR.E (Core.ixAddr a) = some (memberProjection B mIdx (.indc ind)) := by
       rw [hxa]; exact recordAt_of_recordOf hdec hproj
     have hdecA : ∀ lc, cR.E.consts.get? (Core.ixAddr a) = some lc →
-        IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B mIdx (.indc ind)) := by
+        Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B mIdx (.indc ind)) := by
       rw [hxa]; exact decoded_at_of_recordOf hproj
     have hmIdx_u64 : mIdx < UInt64.size :=
       Nat.lt_trans (Nat.lt_trans hm_lt hms_lt) (by decide)
@@ -491,7 +491,7 @@ theorem blockPeerReads_of_muts {cR : Core.ScopedCtx} [cR.TableKeyed]
   · intro addr ptr h h' cs a nl' ty np ni nc u blk idx b ev _ good ha hld hb hbB
     obtain ⟨rawBytes, blkBytes, cm, cb', xs, ind', b', i', hhA, haA, hexA, -, hhB, haB, hexB, -,
       hbrep, hidx, -, hinfo, hcb, hxs⟩ := Ingress.inductRecord_raw_of_get_ci ev good.2 ha hld
-    have hbb : b = b' := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb hbrep
+    have hbb : b = b' := repAddress64Ref_inj hb hbrep
     subst hbb
     have hrecB : Ix.Cert.recordAt cR.E (Core.ixAddr b) = some cb := by
       rw [hbB]; exact recordAt_of_recordOf hdec hrec.record
@@ -518,7 +518,7 @@ private theorem rawConvExpr_addrIn_transfer {refs recurAddrs : List _root_.Addre
     {bound : Nat} {e : Ixon.Expr} {p₁ p₂ : SourceValue F}
     (r₁ : Ingress.RawConvExpr refs recurAddrs univs sharing blobs₁ h₁ bound e p₁)
     (r₂ : Ingress.RawConvExpr refs recurAddrs univs sharing blobs₂ h₂ bound e p₂)
-    {x₁ : Bytes.Address} (hx : Core.AddrIn h₁ p₁ x₁) :
+    {x₁ : Address64} (hx : Core.AddrIn h₁ p₁ x₁) :
     ∃ x₂, Core.AddrIn h₂ p₂ x₂ ∧ Core.ixAddr x₂ = Core.ixAddr x₁ := by
   induction r₁ generalizing p₂ with
   | var _ cell =>
@@ -548,7 +548,7 @@ private theorem rawConvExpr_addrIn_transfer {refs recurAddrs : List _root_.Addre
       | const c ra =>
         rw [cell₁] at c; injection c with hv; injection hv with _ _ ha; injection ha with hap _
         subst hap
-        have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra₁
+        have hxd := repAddress64Ref_inj ra ra₁
         subst hxd
         have haeq := Option.some.inj (href₂.symm.trans href₁)
         exact ⟨_, .const cell₂ ra₂, hd₂.trans (haeq.trans hd₁.symm)⟩
@@ -562,7 +562,7 @@ private theorem rawConvExpr_addrIn_transfer {refs recurAddrs : List _root_.Addre
       | const c ra =>
         rw [cell₁] at c; injection c with hv; injection hv with _ _ ha; injection ha with hap _
         subst hap
-        have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra₁
+        have hxd := repAddress64Ref_inj ra ra₁
         subst hxd
         have haeq := Option.some.inj (hrec₂.symm.trans hrec₁)
         exact ⟨_, .const cell₂ ra₂, hd₂.trans (haeq.trans hd₁.symm)⟩
@@ -576,7 +576,7 @@ private theorem rawConvExpr_addrIn_transfer {refs recurAddrs : List _root_.Addre
       | projHead c ra =>
         rw [cell₁] at c; injection c with hv; injection hv with _ _ ha; injection ha with hap _
         subst hap
-        have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra₁
+        have hxd := repAddress64Ref_inj ra ra₁
         subst hxd
         have haeq := Option.some.inj (href₂.symm.trans href₁)
         exact ⟨_, .projHead cell₂ ra₂, hd₂.trans (haeq.trans hd₁.symm)⟩
@@ -722,16 +722,16 @@ structure PreStageMember (t : Ix.Kernel.RoleTable) (E₀ E : Ixon.Env) (env : En
   addr_free : ∀ {h : Heap F} {tyPtr : SourceValue F} {blobs : List (_root_.Address × ByteArray)},
     Ingress.RawConvExpr cb.refs.toList (Ingress.blockRecurAddrs B ms.toList) cb.univs.toList
       cb.sharing.toList blobs h 4294967295 ind.typ tyPtr → True
-  no_member_addr : ∀ {a : Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
+  no_member_addr : ∀ {a : Address64} {addr ptr : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)},
     ¬ View.HashedCollision { env := E } [] cs → Bounded cs →
-    Bytes.RepAddressRef Core.addrTy h a addr → Core.ixAddr a = Core.iprjAddr B mIdx →
+    RepAddress64Ref Core.addrTy h a addr → Core.ixAddr a = Core.iprjAddr B mIdx →
     ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs →
-    ∃ (tyPtr blkPtr : SourceValue F) (b' : Bytes.Address),
+    ∃ (tyPtr blkPtr : SourceValue F) (b' : Address64),
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [.field (bnl : F), tyPtr, .field (nP : F), .field (ind.indices.toNat : F),
           .field (ind.ctors.size : F), .field 0, blkPtr, .field (mIdx : F)]) ∧
-      Bytes.RepAddressRef Core.addrTy h' b' blkPtr ∧ Core.ixAddr b' = B ∧
+      RepAddress64Ref Core.addrTy h' b' blkPtr ∧ Core.ixAddr b' = B ∧
       (∀ d Γ, Decl.RawTmExact (Core.keyOf t) d Γ h' 0
         (Core.posOf (List.range bnl) R') (Core.posOf (List.range bnl) ty') tyPtr) ∧
       ∀ κ : _root_.Address → Core.KKey,
@@ -748,17 +748,17 @@ structure PreStageMember (t : Ix.Kernel.RoleTable) (E₀ E : Ixon.Env) (env : En
 for every member in `as_suf` (needed to construct `BlockPeerReads cR`). -/
 private theorem peers_meta_passA {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     {B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
-    {b₀ : Bytes.Address} {bnl nP : Nat} {calls : List (Call F)}
+    {b₀ : Address64} {bnl nP : Nat} {calls : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
     (hrec : FamBlockRecord E B cb ms)
     (hb₀ : Core.ixAddr b₀ = B)
     (hbnl_lt : bnl < 4294967296) (hnP_lt : nP < 72057594037927936) (hms_lt : ms.size < 72057594037927936) :
-    ∀ (as_suf : List Bytes.Address) (mIdx : Nat)
+    ∀ (as_suf : List Address64) (mIdx : Nat)
       {rc adv_rc bp tas plvl0 pty0 r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       mIdx + as_suf.length = ms.size →
       (∀ t_idx a, as_suf[t_idx]? = some a → Core.ixAddr a = Core.iprjAddr B (mIdx + t_idx)) →
       (∀ cl ∈ cs, cl ∈ calls) →
-      RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) h as_suf tas →
+      RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) h as_suf tas →
       ObsFn Core.W "KernelModeled::peers_agree_shapes"
         [rc, adv_rc, bp, tas, .field (bnl : F), plvl0, pty0, .field (nP : F)] h r h' cs →
       ∀ t_idx < as_suf.length, ∃ ind,
@@ -857,7 +857,7 @@ private theorem peers_meta_passA {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
             have h0 := haddr (k + 1) a hk
             rwa [show mIdx + (k + 1) = mIdx + 1 + k by omega] at h0)
           (fun cl hcl => hsub cl (by simp [hc, hcl]))
-          (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy) e_all htl_rep)
+          (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy) e_all htl_rep)
           ev_rec t' (by simp at ht; omega)
         rwa [show mIdx + (t' + 1) = mIdx + 1 + t' by omega]
 
@@ -865,7 +865,7 @@ private theorem peers_meta_passA {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
 private theorem preStageCtors_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
     {env : Env .anon} {lim : Option Nat} {bAddr B : _root_.Address}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
-    {b₀ : Bytes.Address} {bnl nP mIdx : Nat} {calls : List (Call F)}
+    {b₀ : Address64} {bnl nP mIdx : Nat} {calls : List (Call F)}
     (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
     (hblobE : ∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b)
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
@@ -877,7 +877,7 @@ private theorem preStageCtors_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.En
       m + j = ind.ctors.size →
       (∀ cl ∈ cs, cl ∈ calls) →
       Claim.RCLimRep t bAddr lim h rc →
-      Bytes.RepAddressRef Core.addrTy h b₀ bp →
+      RepAddress64Ref Core.addrTy h b₀ bp →
       ObsFn Core.W "KernelModeled::check_modeled_ctor_shapes"
         [rc, adv_rc, bp, .field (mIdx : F), .field (ind.ctors.size : F), .field (j : F),
           .field (bnl : F), .field (nP : F), .field (ind.indices.toNat : F), ind_ty, lvl0]
@@ -987,7 +987,7 @@ private theorem preStageCtors_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.En
             RomBound.bounded_mono hbd hsub_pa⟩ (fun _ _ => trivial)
         obtain ⟨a_c, ha_c, hix_c⟩ :=
           Core.projection_addr_ctor_step cTmp ev_pa_ctor (mIdx : F) (j : F) bp b₀ rfl hcg_pa
-            (Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_saf hbp)
+            (repAddress64Ref_heapMono₂ Core.addrTy e_to_saf hbp)
         have hix_c' : Core.ixAddr a_c = Core.cprjAddr B mIdx j := by
           rw [hix_c, hb₀, hm_val, hj_val]
         obtain ⟨_, hri_res⟩ := Claim.role_index_of_lim_spec (hrc.mono e_to_ri)
@@ -1011,7 +1011,7 @@ private theorem preStageCtors_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.En
                   (ev_g2.heap_extends.trans ev_fu.heap_extends))))))))))
         rw [Decl.evalBinOp_add_one j op_inc] at ev_rec
         exact ih (j + 1) (by omega) (fun cl hcl => hsub cl (by simp [hc, hcl]))
-          (hrc.mono e_all) (Bytes.repAddressRef_heapMono₂ Core.addrTy e_all hbp) ev_rec k
+          (hrc.mono e_all) (repAddress64Ref_heapMono₂ Core.addrTy e_all hbp) ev_rec k
           (by omega) hk
 
 /-- Full Pass B on `peers_agree_shapes` using ONLY `cS₀` and `cR` (no `cS₁` needed): produces
@@ -1019,7 +1019,7 @@ private theorem preStageCtors_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.En
 private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
     {env : Env .anon} {lim : Option Nat} {bAddr B : _root_.Address}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
-    {b₀ : Bytes.Address} {bnl nP : Nat} {memberNIdxs memberNCtors : List Nat}
+    {b₀ : Address64} {bnl nP : Nat} {memberNIdxs memberNCtors : List Nat}
     {calls : List (Call F)} {cR : Core.ScopedCtx} [cR.TableKeyed]
     (ht : t.check = .ok ()) (htR : cR.t = t) (hER : cR.E = E)
     (hS : LoadedReads.RunStore calls E₀)
@@ -1036,7 +1036,7 @@ private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.
       ((List.range ms.size).map fun i => Core.keyOf t (Core.iprjAddr B i))
       bnl nP memberNIdxs memberNCtors)
     (hraw : Core.RawRecordFacts cR) :
-    ∀ (as_suf : List Bytes.Address) (mIdx : Nat)
+    ∀ (as_suf : List Address64) (mIdx : Nat)
       {rc adv_rc bp tas plvl0 pty0 r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       mIdx + as_suf.length = ms.size →
       (∀ t_idx a, as_suf[t_idx]? = some a → Core.ixAddr a = Core.iprjAddr B (mIdx + t_idx)) →
@@ -1044,8 +1044,8 @@ private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.
       Core.RawRecordCoverage cR cs →
       Claim.RCLimRep t bAddr lim h rc →
       Core.RCRep t lim h adv_rc →
-      Bytes.RepAddressRef Core.addrTy h b₀ bp →
-      RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) h as_suf tas →
+      RepAddress64Ref Core.addrTy h b₀ bp →
+      RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) h as_suf tas →
       ObsFn Core.W "KernelModeled::peers_agree_shapes"
         [rc, adv_rc, bp, tas, .field (bnl : F), plvl0, pty0, .field (nP : F)] h r h' cs →
       ∀ t_idx < as_suf.length,
@@ -1194,13 +1194,13 @@ private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.
           have hk_sz : k < ms.size := List.mem_range.mp hk_lt
           rw [← hk_eq, hfresh_mems k hk_sz] at hci
           cases hci
-        have hnil_bas : RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) m_cons []
+        have hnil_bas : RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) m_cons []
             (.ptr (.enum Core.addrListEnum) m_ws.length) :=
           RepLinkedList.nil (e_cons.getElem?_eq (by rw [hm_nil]; simp))
-        have hbas_cons : RepList Core.addrListEnum (Bytes.RepAddressRef Core.addrTy) m_cons [b₀]
+        have hbas_cons : RepList Core.addrListEnum (RepAddress64Ref Core.addrTy) m_cons [b₀]
             (.ptr (.enum Core.addrListEnum) m_nil.length) :=
           RepLinkedList.cons (by rw [hm_cons]; simp)
-            (Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_cons hbp) hnil_bas
+            (repAddress64Ref_heapMono₂ Core.addrTy e_to_cons hbp) hnil_bas
         have hsub_mb : ∀ cl ∈ cs_mb, cl ∈ calls := fun cl hcl => hsub cl (by simp [hc, hcl])
         have hgR_mb : Core.Good cR.toCtx cs_mb :=
           ⟨by rw [hER]; exact fun hcol => hnc (Core.collision_mono hsub_mb hcol),
@@ -1293,15 +1293,15 @@ private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.
           hrun_chk.2.2.2.2.2.2.2.2.1
         -- Also extract `b' = b₀` for `ev_ctors`
         have hb'_b₀ : b' = b₀ := by
-          obtain ⟨hv_eq, _⟩ := Lib.address_eq_spec ev_aeq hb'_rep
-            (Bytes.repAddressRef_heapMono₂ Core.addrTy e_ci hbp)
+          obtain ⟨hv_eq, _⟩ := Lib.address_eq64_spec ev_aeq hb'_rep
+            (repAddress64Ref_heapMono₂ Core.addrTy e_ci hbp)
           rw [hv_aeq] at hv_eq
           by_cases he : b' = b₀
           · exact he
           · simp [he] at hv_eq
         subst b'
-        have hbm_ev : Bytes.RepAddressRef Core.addrTy m_leq b₀ blkPtr :=
-          Bytes.repAddressRef_heapMono₂ Core.addrTy
+        have hbm_ev : RepAddress64Ref Core.addrTy m_leq b₀ blkPtr :=
+          repAddress64Ref_heapMono₂ Core.addrTy
             (e_aeq.trans (e_ws.trans (e_nil.trans (e_cons.trans (e_mb.trans (e_nil2.trans
               (e_es.trans (e_saf.trans (e_hnf.trans (e_ft.trans (e_pa.trans
                 (e_nil3.trans (e_grs.trans e_leq))))))))))))) hb'_rep
@@ -1412,8 +1412,8 @@ private theorem preStageMembers_of_obs {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.
           (fun cl hcl => hsub cl (by simp [hc, hcl]))
           (hscope.sub (fun cl hcl => by simp [hc, hcl]))
           (hrc.mono e_to_rec) (hadv.mono e_to_rec)
-          (Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_rec hbp)
-          (repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy) e_to_rec htl_rep)
+          (repAddress64Ref_heapMono₂ Core.addrTy e_to_rec hbp)
+          (repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy) e_to_rec htl_rep)
           ev_rec t' (by simp at ht_idx; omega)
         rwa [show mIdx + (t' + 1) = mIdx + 1 + t' by omega]
 
@@ -1522,58 +1522,58 @@ theorem coreEnvFacts_append_formers {c : Core.Ctx} {new : List (ConstantInfo .an
 /-- Multi-former load facts at the staged formers `new` (with vacuous `unitLikeRaw`, since
 modeled blocks never satisfy `FewInductives ∧ ZeroFieldCtorLoad`). -/
 structure FormersLoads (c : Core.Ctx) (new : List (ConstantInfo .anon)) : Prop where
-  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
+  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
       (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
+    RepAddress64Ref Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
     Core.CIPtrRep ((Core.Ctx.mk c.E ⟨new ++ c.env.consts⟩ c.t c.lim).stagedOver c.env).κ h' ptr
       (.indInfo cvF caps)
   getIprj : ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (cvF : ConstantVal .anon) (caps : IndCaps .anon),
+      (b : Address64) (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp →
+    RepAddress64Ref Core.addrTy h b bp →
     Core.keyOf c.t (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) = cvF.name →
     Core.CIPtrRep ((Core.Ctx.mk c.E ⟨new ++ c.env.consts⟩ c.t c.lim).stagedOver c.env).κ h' ptr
       (.indInfo cvF caps)
   getCprj : ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (cvF : ConstantVal .anon) (caps : IndCaps .anon),
+      (b : Address64) (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp →
+    RepAddress64Ref Core.addrTy h b bp →
     Core.keyOf c.t (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) = cvF.name →
     ∃ ci₀, Core.CIPtrRep ((Core.Ctx.mk c.E ⟨new ++ c.env.consts⟩ c.t c.lim).stagedOver c.env).κ h' ptr ci₀
   inductRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F)
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F)
       (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
+    RepAddress64Ref Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-      Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧ Bytes.RepAddressRef Core.addrTy h' b blk ∧
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+      Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧ RepAddress64Ref Core.addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩
   inductBlock : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a b : Bytes.Address) (nl ty np ni nc u blk : SourceValue F) (i : F)
+      (a b : Address64) (nl ty np ni nc u blk : SourceValue F) (i : F)
       (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
+    RepAddress64Ref Core.addrTy h a addr → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-    Bytes.RepAddressRef Core.addrTy h' b blk →
+    RepAddress64Ref Core.addrTy h' b blk →
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind)
   unitLikeRaw_false : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+      (a : Address64) (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvF : ConstantVal .anon) (caps : IndCaps .anon),
     ConstantInfo.indInfo cvF caps ∈ new →
     ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a ap → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
+    RepAddress64Ref Core.addrTy h a ap → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef Core.addrTy h' b blk → Core.FewInductives c (Core.ixAddr b) →
+    RepAddress64Ref Core.addrTy h' b blk → Core.FewInductives c (Core.ixAddr b) →
     Core.ZeroFieldCtorLoad ((Core.Ctx.mk c.E ⟨new ++ c.env.consts⟩ c.t c.lim).stagedOver c.env) b i →
     False
 
@@ -1587,7 +1587,7 @@ theorem stagedLoads_append_formers {c : Core.Ctx} {new : List (ConstantInfo .ano
     (hnd : (new.map ConstantInfo.name).Nodup)
     (hfresh : ∀ ci ∈ new, c.env.find? ci.name = none)
     (honlyInd : ∀ ci ∈ new, ∃ cv caps f, ci = .indInfo cv caps ∧ cv.name = Core.keyOf c.t f ∧
-      f.hash.size = 32)
+      f.hash.size = 64)
     (hformers : FormersLoads c new) :
     Core.ScopedLoadFacts ((Core.Ctx.mk c.E ⟨new ++ c.env.consts⟩ c.t c.lim).stagedOver c.env) := by
   let c₁ : Core.Ctx := ⟨c.E, ⟨new ++ c.env.consts⟩, c.t, c.lim⟩
@@ -1657,14 +1657,14 @@ theorem stagedLoads_append_formers {c : Core.Ctx} {new : List (ConstantInfo .ano
     obtain ⟨ci₀, hci₀⟩ := Core.Ctx.stored_key_ne hr hm
     rw [e, hfresh ci hci] at hci₀; cases hci₀
   have newMember : ∀ {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-      {a : Bytes.Address} {nl ty np ni nc u blk : SourceValue F} {b : Bytes.Address} {i : F}
+      {a : Address64} {nl ty np ni nc u blk : SourceValue F} {b : Address64} {i : F}
       {cvF : ConstantVal .anon} {caps : IndCaps .anon},
       ConstantInfo.indInfo cvF caps ∈ new →
       ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs → Core.Good c cs →
-      Bytes.RepAddressRef Core.addrTy h a ap → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
+      RepAddress64Ref Core.addrTy h a ap → Core.keyOf c.t (Core.ixAddr a) = cvF.name →
       loadValue h' ptr =
         .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-      Bytes.RepAddressRef Core.addrTy h' b blk →
+      RepAddress64Ref Core.addrTy h' b blk →
       Core.keyOf c.t (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) = cvF.name := by
     intro ap ptr h h' cs a nl ty np ni nc u blk b i cvF caps hm ev good ha hnew hld hb
     obtain ⟨v, hv, hci⟩ := hformers.getCI ap ptr h h' cs a cvF caps hm ev good ha hnew
@@ -1672,7 +1672,7 @@ theorem stagedLoads_append_formers {c : Core.Ctx} {new : List (ConstantInfo .ano
     obtain ⟨cv, caps', nP, nI, nC, e, -, -, -, -, -, -, -, b', i', hb', hidx, hn⟩ :=
       Core.WhnfAux.ind_inv hci
     have e1 : cvF = cv := (ConstantInfo.indInfo.inj e).1
-    have hbb : b' = b := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb' hb
+    have hbb : b' = b := repAddress64Ref_inj hb' hb
     have hii : i = i' := Value.field.inj hidx
     rw [hbb, ← hii, ← e1] at hn
     have hr : S.κ (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) ≠ Core.unresolvedKey := by
@@ -1935,7 +1935,7 @@ theorem stagedLoads_append_formers {c : Core.Ctx} {new : List (ConstantInfo .ano
 structure ModeledBlockStageOut (t : Ix.Kernel.RoleTable) (E₀ E : Ixon.Env) (env : Env .anon)
     (lim : Option Nat) (bAddr B : _root_.Address) (cb : Ixon.Constant)
     (ms : Array Ixon.MutConst) (calls cs : List (Call F)) : Type where
-  b₀ : Bytes.Address
+  b₀ : Address64
   bnl : Nat
   nP : Nat
   members : List Decl.ModeledMemberData
@@ -2125,7 +2125,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
       simp at h1; omega
     -- build_recur_addrs + assert_no_type_role
     have e_ld := ev_ld.heap_extends
-    have hb₀_ld := Bytes.repAddressRef_heapMono₂ Core.addrTy e_ld hb₀_rep
+    have hb₀_ld := repAddress64Ref_heapMono₂ Core.addrTy e_ld hb₀_rep
     obtain ⟨e_bra, as_t, has_t, hmap⟩ := Ingress.build_recur_addrs_spec hmem_rep hb₀_ld ev_bra
     have hlen_t : as_t.length = ms.size := by
       have := congrArg List.length hmap; simpa using this
@@ -2196,9 +2196,9 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
           (ev_gsl.heap_extends.trans (ev_lnz.heap_extends.trans
             ((by rw [hm_ms]; exact Heap.Extends.snoc _ _ : Heap.Extends m_uo m_ms).trans
               ev_pt.heap_extends))))
-    have hta_pa := repList_heapMono₂ Core.addrListEnum (Bytes.repAddressRef_heapMono₂ Core.addrTy)
+    have hta_pa := repList_heapMono₂ Core.addrListEnum (repAddress64Ref_heapMono₂ Core.addrTy)
       e_to_pa has_t
-    have hbp_pa := Bytes.repAddressRef_heapMono₂ Core.addrTy (e_bra.trans e_to_pa) hb₀_ld
+    have hbp_pa := repAddress64Ref_heapMono₂ Core.addrTy (e_bra.trans e_to_pa) hb₀_ld
     have hsub_pa : ∀ cl ∈ cs_pa, cl ∈ calls := fun cl hcl => hsub_cs cl (by rw [hc]; simp [hcl])
     -- Pass A: extract metadata bounds for every member
     have hpassA := peers_meta_passA (t := t) hnc hbd hrec hb₀ hbnl_lt hnP_lt hms_lt
@@ -2373,7 +2373,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         obtain ⟨i, hi, he⟩ := hnew_onlyInd _ hm
         obtain ⟨rfl, rfl⟩ := ConstantInfo.indInfo.inj he
         exact ⟨i, hi, rfl, rfl⟩
-      have memberBlock : ∀ {b : Bytes.Address} {idxF : F} {i : Nat}, i < ms.size →
+      have memberBlock : ∀ {b : Address64} {idxF : F} {i : Nat}, i < ms.size →
           Core.HashedBlockAt E (Core.ixAddr b) →
           Core.keyOf t (Core.iprjAddr (Core.ixAddr b) (ZMod.val idxF)) =
             Core.keyOf t (Core.iprjAddr B i) →
@@ -2470,7 +2470,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         have hxa : Core.ixAddr a = Core.iprjAddr B i := Core.keyOf_inj hC.tableWf hkey
         obtain ⟨rawBytes, blkBytes, cm, cb', xs, ind', b', i', hhA, haA, hexA, -, hhB, haB, hexB, -,
           hbrep, hidx, -, hinfo, hcb, hxs⟩ := Ingress.inductRecord_raw_of_get_ci ev good.2 ha hld
-        have hbb : b = b' := Bytes.repAddressRef_inj U32.Goldilocks.compatible hblk hbrep; subst hbb
+        have hbb : b = b' := repAddress64Ref_inj hblk hbrep; subst hbb
         have hii : idxF = i' := Value.field.inj hidx; subst hii
         have hrecA : Ix.Cert.recordAt E (Core.ixAddr a) = some (memberProjection B i (.indc pm.ind)) := by
           rw [hxa]; exact recordAt_of_recordOf hdec (hrec.members i (.indc pm.ind) pm.get)
@@ -2491,7 +2491,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         have hrecA : Ix.Cert.recordAt E (Core.ixAddr a) = some (memberProjection B i (.indc pm.ind)) := by
           rw [hxa]; exact recordAt_of_recordOf hdec (hrec.members i (.indc pm.ind) pm.get)
         have hdecA : ∀ lc, E.consts.get? (Core.ixAddr a) = some lc →
-            IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B i (.indc pm.ind)) := by
+            Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B i (.indc pm.ind)) := by
           rw [hxa]; exact decoded_at_of_recordOf (hrec.members i (.indc pm.ind) pm.get)
         have hi_nat : i.toUInt64.toNat = i :=
           toUInt64_toNat_ms (Nat.lt_trans (Nat.lt_trans hi hms_lt) (by decide))
@@ -2504,7 +2504,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at same
         obtain ⟨-, -, -, hiEq, hcEq, -, hblkEq, hidxEq⟩ := same
         rw [hblkEq] at hb'
-        have hbb : b = b' := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb hb'; subst hbb
+        have hbb : b = b' := repAddress64Ref_inj hb hb'; subst hbb
         have hrecB_b : recordOf E (Core.ixAddr b) = some cb := by rw [hbB']; exact hrec.record
         have hfew_len : (List.filter Core.isIndc ms.toList).length ≤ 1 :=
           hfew cb ms (recordAt_of_recordOf hdec hrecB_b) hrec.muts
@@ -2545,14 +2545,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         hnew_nodup hnew_fresh
         (fun ci hci => by
           obtain ⟨i, hi, rfl⟩ := hnew_onlyInd ci hci
-          exact ⟨_, _, Core.iprjAddr B i, rfl, rfl, by
-            unfold Core.iprjAddr Core.projAddr
-            cases hba : Ixon.serConstant ⟨Ixon.ConstantInfo.iPrj ⟨i.toUInt64, B⟩, #[], #[], #[], #[]⟩ with
-            | mk arr =>
-              have h := Ingress.blake3Pure_eq arr.toList
-              simp only [Array.toArray_toList] at h
-              rw [h]
-              exact (Blake3.Pure.digest arr.toList).size_toArray⟩)
+          exact ⟨_, _, Core.iprjAddr B i, rfl, rfl, Core.projAddr_size _⟩)
         hfloads
     -- `ModeledMemberLoadAt cS₀.κ cS₁.κ t b₀ nP calls_mb members`
     have hmload : Decl.ModeledMemberLoadAt cS₀.κ cS₁.κ t b₀ nP calls_mb members := by

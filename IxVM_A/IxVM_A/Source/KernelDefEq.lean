@@ -754,7 +754,7 @@ def compute_iprj_addr := aiur_fn⟦
                                 (&(Lists::Node::Nil)),
                                 (&(Lists::Node::Nil)));
       let bytes = IxonSerialize::put_constant(proj_c, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 
@@ -1458,7 +1458,7 @@ def head_addr := aiur_fn⟦
         (head, _) => {
           match (*(head)) {
             KernelTypes::KExprNode::Const(addr, _) => {  (addr, 1) } ,
-            _ => {  ((&([UInt8::BYTE_0; 32])), 0) } ,
+            _ => {  ((&([UInt8::BYTE_0; 64])), 0) } ,
           } } ,
       }
     }

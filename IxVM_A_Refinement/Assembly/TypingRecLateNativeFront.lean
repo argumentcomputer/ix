@@ -259,7 +259,7 @@ theorem rec_native_front {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
     Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) hformer
   have hT : (Core.Ctx.stored ⟨E, env, t, lim⟩).κ (Core.ixAddr bT) = fam.p.cvT.name := by
     rw [hbT', hκP, LoadedReads.keyOf_eq, hname]
-  have hκ₂_inj : ∀ a : Bytes.Address,
+  have hκ₂_inj : ∀ a : Address64,
       lateRuleKey ⟨E, env, t, lim⟩ A (Core.ixAddr a) = fam.p.cvT.name → a = bT := by
     intro a ha
     have hsp : lateRuleKey ⟨E, env, t, lim⟩ A (Core.ixAddr a) = Core.keyOf t (Core.ixAddr a) ∨
@@ -340,10 +340,10 @@ theorem rec_native_front {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
     (lateCtorsInfo_wf hat henv hL1 hnoProj (decide (rc.lvls.toNat = ind.lvls.toNat + 1)))
     hrls_len hload hretHead (Core.CoreGood.ofRaw (hgood.sub hsN) (fun _ _ => trivial))
     (hrc.mono eLN)
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (eC.trans eN) hbP)
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy eLN hbR)
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy eScN hbT)
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy eLN hbA)
+    (repAddress64Ref_heapMono₂ Core.addrTy (eC.trans eN) hbP)
+    (repAddress64Ref_heapMono₂ Core.addrTy eLN hbR)
+    (repAddress64Ref_heapMono₂ Core.addrTy eScN hbT)
+    (repAddress64Ref_heapMono₂ Core.addrTy eLN hbA)
     ((hpty.mono (eC.trans eN)) 0 (fun _ => default))
     (Ix.Kernel.HeadDeltaBeta.DefnLevelsClosed.of_envWF henv) hat.link.binders
     (by rw [← hpsE]; exact ((htmT 0 (fun _ => default)).mono eLN).toTm)

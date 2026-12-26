@@ -17,7 +17,7 @@ open Aiur.Library
 open IxVM_A (F)
 
 /-- The actual load, header guards, and scope check for one constructor slot. -/
-structure CtorScopeRead (block : Bytes.Address) (indIndex ctorIndex safety : F)
+structure CtorScopeRead (block : Address64) (indIndex ctorIndex safety : F)
     (params levels : Nat) (calls : List (Call F)) where
   blockArg : SourceValue F
   ptr : SourceValue F
@@ -38,7 +38,7 @@ structure CtorScopeRead (block : Bytes.Address) (indIndex ctorIndex safety : F)
   unsafeFlag : SourceValue F
   loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field indIndex, .field ctorIndex]
     before ptr after loadCalls
-  blockRep : Bytes.RepAddressRef Core.addrTy before block blockArg
+  blockRep : RepAddress64Ref Core.addrTy before block blockArg
   tag : loadValue after ptr = .ok (.construct Core.kciEnum "Ctor"
     [nl, ty, parent, member, slot, numParams, numFields, unsafeFlag])
   memberChecked : member = .field indIndex
@@ -54,13 +54,13 @@ structure CtorScopeRead (block : Bytes.Address) (indIndex ctorIndex safety : F)
 
 /-- Every slot covered by a successful native constructor loop has an actual guarded load
 and scope check. The natural index is kept below the checked constructor-count bound. -/
-theorem native_ctor_scope_reads {block : Bytes.Address} {indIndex safety : F}
+theorem native_ctor_scope_reads {block : Address64} {indIndex safety : F}
     {params indices count levels : Nat} (countBound : count < 549755813888)
     {rootCalls : List (Call F)} :
     ∀ (remaining start : Nat) {rc former blockArg sortLevel result : SourceValue F}
       {h h' : Heap F} {calls : List (Call F)},
       remaining + start = count →
-      Bytes.RepAddressRef Core.addrTy h block blockArg →
+      RepAddress64Ref Core.addrTy h block blockArg →
       (∀ call ∈ calls, call ∈ rootCalls) →
       ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
         [rc, former, .field (params : F), .field (indices : F), .field (count : F),
@@ -98,7 +98,7 @@ theorem native_ctor_scope_reads {block : Bytes.Address} {indIndex safety : F}
             .field ((start + 1 : Nat) : F)], nextHeap⟩ : Call F) ∈ calls := by
         rw [allCalls]
         simp
-      have nextBlock := Bytes.repAddressRef_heapMono₂ Core.addrTy
+      have nextBlock := repAddress64Ref_heapMono₂ Core.addrTy
         (evaluated.call_heap_bounds nextMember).1 blockRep
       have rest := native_ctor_scope_reads countBound remaining (start + 1) (by omega)
         nextBlock (fun call member => subset call (by rw [allCalls]; simp [member])) nextRun
@@ -127,11 +127,11 @@ theorem native_ctor_scope_reads {block : Bytes.Address} {indIndex safety : F}
 /-- Every constructor-loop slot hashes its canonical projection bytes. This uses the actual
 serialization call and needs no installed-load facts or call permissions. -/
 theorem native_ctor_projection_hashes (context : Core.ScopedCtx)
-    {block : Bytes.Address} {indIndex safety : F} {params indices count levels : Nat}
+    {block : Address64} {indIndex safety : F} {params indices count levels : Nat}
     (countBound : count < 549755813888) {rootCalls : List (Call F)} :
     ∀ (remaining start : Nat) {rc former blockArg sortLevel result : SourceValue F}
       {h h' : Heap F} {calls : List (Call F)},
-      remaining + start = count → Bytes.RepAddressRef Core.addrTy h block blockArg →
+      remaining + start = count → RepAddress64Ref Core.addrTy h block blockArg →
       (∀ call ∈ calls, call ∈ rootCalls) →
       ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
         [rc, former, .field (params : F), .field (indices : F), .field (count : F),
@@ -155,7 +155,7 @@ theorem native_ctor_projection_hashes (context : Core.ScopedCtx)
       have hashMember : (⟨"KernelCheck::projection_addr_ctor",
           [.field indIndex, .field (start : F), blockArg], hashHeap⟩ : Call F) ∈ calls := by
         rw [allCalls]; simp
-      have hashBlock := Bytes.repAddressRef_heapMono₂ Core.addrTy
+      have hashBlock := repAddress64Ref_heapMono₂ Core.addrTy
         (evaluated.call_heap_bounds hashMember).1 blockRep
       have actualHash := Core.projection_addr_ctor_hashed context hashed hashBlock
       have hashSubset : ∀ call ∈ hashCalls, call ∈ rootCalls :=
@@ -174,7 +174,7 @@ theorem native_ctor_projection_hashes (context : Core.ScopedCtx)
             .field (levels : F), blockArg, .field indIndex, sortLevel, .field safety,
             .field ((start + 1 : Nat) : F)], nextHeap⟩ : Call F) ∈ calls := by
         rw [allCalls]; simp
-      have nextBlock := Bytes.repAddressRef_heapMono₂ Core.addrTy
+      have nextBlock := repAddress64Ref_heapMono₂ Core.addrTy
         (evaluated.call_heap_bounds nextMember).1 blockRep
       have rest := native_ctor_projection_hashes context countBound remaining (start + 1) (by omega)
         nextBlock (fun call member => subset call (by rw [allCalls]; simp [member])) nextRun
@@ -186,13 +186,13 @@ theorem native_ctor_projection_hashes (context : Core.ScopedCtx)
 
 /-- Every constructor's field count satisfies the converter's actual wire bound. The
 successful loop supplies a positive load at each family slot. -/
-theorem native_ctor_field_bounds {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem native_ctor_field_bounds {base : Core.Ctx} {block : Address64} {i : F}
     {params indices levels : Nat} {rootCalls : List (Call F)}
     {ctors ctorsA : List (Decl.KConstantVal × Nat)} {rawTypes : List Core.KExpr}
     (family : Decl.CtorLoadAtIndex base.t block params i rootCalls ctors ctorsA rawTypes)
     (countBound : ctors.length < 549755813888)
     {rc former bp sortLevel result : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (subset : ∀ call ∈ calls, call ∈ rootCalls)
     (observed : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, former, .field (params : F), .field (indices : F), .field (ctors.length : F),
@@ -215,7 +215,7 @@ theorem native_ctor_field_bounds {base : Core.Ctx} {block : Bytes.Address} {i : 
 
 /-- A produced Source observation and the actual reader row construct one constructor's
 reload contract. The declared member name is fixed by the reader context's key agreement. -/
-theorem CtorScopeRead.load_contract_of_blobAgreement {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem CtorScopeRead.load_contract_of_blobAgreement {base : Core.Ctx} {block : Address64} {i j : F}
     {params levels : Nat} {calls : List (Call F)}
     (checked : CtorScopeRead block i j 0 params levels calls)
     (paramsBound : params < 72057594037927936) (levelsBound : levels < 4294967296)
@@ -239,13 +239,13 @@ theorem CtorScopeRead.load_contract_of_blobAgreement {base : Core.Ctx} {block : 
       IxVM.Consistency.ValStored annotated row.1 ∧
       row.2.1 = params ∧ row.1.levelParams = List.range levels ∧
       ∀ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)),
-        (∀ call ∈ cs, call ∈ calls) → Bytes.RepAddressRef Core.addrTy h block bp →
+        (∀ call ∈ cs, call ∈ calls) → RepAddress64Ref Core.addrTy h block bp →
         ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs →
-        ∃ (ty parentPtr : SourceValue F) (parent : Bytes.Address),
+        ∃ (ty parentPtr : SourceValue F) (parent : Address64),
           loadValue h' ptr = .ok (.construct Core.kciEnum "Ctor"
             [.field (levels : F), ty, parentPtr, .field i, .field j,
               .field (params : F), .field (row.2.2 : F), .field 0]) ∧
-          Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
+          RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
           (∀ d Γ, Decl.RawTmExact base.κ d Γ h' 0 rawSyntax
             (Core.posOf annotated.levelParams annotated.type) ty) ∧
           Decl.CIRepExact base.κ h' (.construct Core.kciEnum "Ctor"
@@ -300,7 +300,7 @@ theorem CtorScopeRead.load_contract_of_blobAgreement {base : Core.Ctx} {block : 
   · simpa only [shape, paramCount, fieldsCount] using represented
 
 /-- Compatibility with full observed-blob membership. -/
-theorem CtorScopeRead.load_contract {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem CtorScopeRead.load_contract {base : Core.Ctx} {block : Address64} {i j : F}
     {params levels : Nat} {calls : List (Call F)}
     (checked : CtorScopeRead block i j 0 params levels calls)
     (paramsBound : params < 72057594037927936) (levelsBound : levels < 4294967296)
@@ -319,18 +319,18 @@ theorem CtorScopeRead.load_contract {base : Core.Ctx} {block : Bytes.Address} {i
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a → cx.blob a = some bytes) :
+    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a → cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated row.1 ∧
       row.2.1 = params ∧ row.1.levelParams = List.range levels ∧
       ∀ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)),
-        (∀ call ∈ cs, call ∈ calls) → Bytes.RepAddressRef Core.addrTy h block bp →
+        (∀ call ∈ cs, call ∈ calls) → RepAddress64Ref Core.addrTy h block bp →
         ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs →
-        ∃ (ty parentPtr : SourceValue F) (parent : Bytes.Address),
+        ∃ (ty parentPtr : SourceValue F) (parent : Address64),
           loadValue h' ptr = .ok (.construct Core.kciEnum "Ctor"
             [.field (levels : F), ty, parentPtr, .field i, .field j,
               .field (params : F), .field (row.2.2 : F), .field 0]) ∧
-          Bytes.RepAddressRef Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
+          RepAddress64Ref Core.addrTy h' parent parentPtr ∧ Core.ixAddr parent = Core.ixAddr block ∧
           (∀ d Γ, Decl.RawTmExact base.κ d Γ h' 0 rawSyntax
             (Core.posOf annotated.levelParams annotated.type) ty) ∧
           Decl.CIRepExact base.κ h' (.construct Core.kciEnum "Ctor"

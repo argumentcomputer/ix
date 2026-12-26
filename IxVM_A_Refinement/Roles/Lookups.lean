@@ -10,7 +10,7 @@ import Mathlib.Tactic.IntervalCases
 /-! # `KernelRoles` and `RBTreeMap`: role-map and address-map lookups, table and context queries
 
 Step lemmas for the fourteen lookup functions of `Specs.Roles.Fn`:
-* `role_map_lookup_or_default` (at `&[Field; 32]` and `&Lists::Node<KernelRoles::RoleEvidence>`):
+* `role_map_lookup_or_default` (at `&[Field; 64]` and `&Lists::Node<KernelRoles::RoleEvidence>`):
   functional search in a field-keyed red-black tree (`RoleMapSearch`);
 * `rbtree_map_lookup_or_default<Field>`: address-keyed red-black tree lookup (`canon_addr_cmp`
   answers `1` only on equal 32-byte addresses);
@@ -342,17 +342,17 @@ theorem role_map_lookup_generic (t_V : Generic.Ty) :
 /-! ## Zero-address allocation -/
 
 theorem repAddr_zeroAddr_snoc (h : Heap F) :
-    RepAddr (h ++ [.tuple (List.replicate 32 (.field 0))]) Specs.Roles.zeroAddr
-      (.ptr (.tuple (List.map Value.type (List.replicate 32 ((.field 0) : SourceValue F)))) h.length) := by
-  have hty : (List.map Value.type (List.replicate 32 ((.field 0) : SourceValue F))) =
-      List.replicate 32 .field := by simp [Value.type]
+    RepAddr (h ++ [.tuple (List.replicate 64 (.field 0))]) Specs.Roles.zeroAddr
+      (.ptr (.tuple (List.map Value.type (List.replicate 64 ((.field 0) : SourceValue F)))) h.length) := by
+  have hty : (List.map Value.type (List.replicate 64 ((.field 0) : SourceValue F))) =
+      List.replicate 64 .field := by simp [Value.type]
   rw [hty]
-  refine ⟨h.length, .tuple (List.replicate 32 (.field 0)), rfl, by simp, ?_⟩
-  unfold Bytes.RepAddress Specs.Roles.zeroAddr
+  refine ⟨h.length, .tuple (List.replicate 64 (.field 0)), rfl, by simp, ?_⟩
+  unfold RepAddress64 Specs.Roles.zeroAddr
   apply congrArg Value.tuple
   apply List.ext_getElem (by simp only [List.length_replicate, List.length_map, Vector.length_toList])
   intro i h1 h2
-  have hi : i < 32 := by rw [List.length_replicate] at h1; exact h1
+  have hi : i < 64 := by rw [List.length_replicate] at h1; exact h1
   rw [List.getElem_replicate]
   simp [Vector.getElem_toList, hi]
 
@@ -428,7 +428,7 @@ theorem canon_addr_chunk_spec {b0 b1 b2 b3 c0 c1 c2 c3 : UInt8}
   exact ⟨u8_eq_of_toNat (by omega), u8_eq_of_toNat (by omega),
     u8_eq_of_toNat (by omega), u8_eq_of_toNat (by omega)⟩
 
-theorem loadValue_of_repAddr {h : Heap F} {a : Bytes.Address} {p : SourceValue F}
+theorem loadValue_of_repAddr {h : Heap F} {a : Address64} {p : SourceValue F}
     (ha : RepAddr h a p) :
     loadValue h p = .ok (.tuple (a.toList.map fun b => .field (b.toNat : F))) := by
   obtain ⟨addr, v, rfl, hcell, rfl⟩ := ha
@@ -437,13 +437,13 @@ theorem loadValue_of_repAddr {h : Heap F} {a : Bytes.Address} {p : SourceValue F
     simp [Value.type, addrTy, Function.comp_def]
   simp [loadValue, hcell, hty, bind, Except.bind, pure, Except.pure]
 
-theorem proj_addrTuple (a : Bytes.Address) (i : Nat) (hi : i < 32) :
+theorem proj_addrTuple (a : Address64) (i : Nat) (hi : i < 64) :
     projectValue (.tuple (a.toList.map fun b => (Value.field (b.toNat : F) : SourceValue F))) i =
       .ok (.field (a[i].toNat : F)) := by
   have hl : i < a.toList.length := by simpa using hi
   simp [projectValue, List.getElem?_eq_getElem hl, bind, Except.bind, pure, Except.pure]
 
-theorem proj_addrTuple_eq {a : Bytes.Address} {v : SourceValue F} (i : Nat) (hi : i < 32)
+theorem proj_addrTuple_eq {a : Address64} {v : SourceValue F} (i : Nat) (hi : i < 64)
     (hp : projectValue (.tuple (a.toList.map fun b => (Value.field (b.toNat : F) : SourceValue F))) i =
       .ok v) :
     v = .field (a[i].toNat : F) := by
@@ -452,7 +452,7 @@ theorem proj_addrTuple_eq {a : Bytes.Address} {v : SourceValue F} (i : Nat) (hi 
 
 /-- **`RBTreeMap::canon_addr_cmp(x, y)`** on two represented addresses leaves the heap unchanged,
 and answers `1` only when the addresses are equal. -/
-theorem canon_addr_cmp_spec {a₁ a₂ : Bytes.Address} {px py r : SourceValue F}
+theorem canon_addr_cmp_spec {a₁ a₂ : Address64} {px py r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
     (ha₁ : RepAddr h a₁ px) (ha₂ : RepAddr h a₂ py)
     (ev : ObsFn W "RBTreeMap::canon_addr_cmp" [px, py] h r h' calls) :
@@ -467,13 +467,13 @@ theorem canon_addr_cmp_spec {a₁ a₂ : Bytes.Address} {px py r : SourceValue F
 
 theorem rbtree_map_lookup_generic :
     ∀ {kp tree dflt r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {a : Bytes.Address} {P : Heap F → Bytes.Address → SourceValue F → Prop},
+      {a : Address64} {P : Heap F → Address64 → SourceValue F → Prop},
       RepAddr h a kp →
       AddrMapAll addrMapEnum P h tree →
       ObsFn W Obs.Names.«RBTreeMap::rbtree_map_lookup_or_default<Field>» [kp, tree, dflt] h r h' calls →
       h' = h ∧ (r = dflt ∨ P h a r) := by
   have go : ∀ (N : Nat) {kp tree dflt r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {a : Bytes.Address} {P : Heap F → Bytes.Address → SourceValue F → Prop},
+      {a : Address64} {P : Heap F → Address64 → SourceValue F → Prop},
       calls.length ≤ N →
       RepAddr h a kp →
       AddrMapAll addrMapEnum P h tree →
@@ -561,13 +561,13 @@ end RolesAux
 /-! ## Exported step lemmas for `Specs.Roles` -/
 
 theorem role_map_lookup_or_default_addr_step (c : ScopedCtx) {args h r h' calls}
-    (ev : ObsFn W Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 32]>» args h r h' calls) :
+    (ev : ObsFn W Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 64]>» args h r h' calls) :
     Specs.Roles.role_map_lookup_or_default_addr c args h r h' calls := by
   intro kv tree dflt hargs k hk
   subst hk hargs
-  rw [← Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 32]>».symbol] at ev
-  obtain ⟨-, res, hs, hr⟩ := RolesAux.role_map_lookup_generic (.ptr (.array .field 32)) ev
-  rw [Obs.Names.«KernelRoles::RoleMap<&[Field; 32]>».symbol] at hs
+  rw [← Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 64]>».symbol] at ev
+  obtain ⟨-, res, hs, hr⟩ := RolesAux.role_map_lookup_generic (.ptr (.array .field 64)) ev
+  rw [Obs.Names.«KernelRoles::RoleMap<&[Field; 64]>».symbol] at hs
   exact ⟨res, hs, hr⟩
 
 theorem role_map_lookup_or_default_evidence_step (c : ScopedCtx) {args h r h' calls}
@@ -654,9 +654,9 @@ theorem role_bound_addr_or_zero_step (c : ScopedCtx) {args h r h' calls}
   injection hxs with _ hxs1
   injection hxs1 with hbr
   subst hbr hm75
-  rw [← Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 32]>».symbol] at ev48
-  obtain ⟨rfl, res, hs_ext, hr⟩ := RolesAux.role_map_lookup_generic (.ptr (.array .field 32)) ev48
-  rw [Obs.Names.«KernelRoles::RoleMap<&[Field; 32]>».symbol] at hs_ext
+  rw [← Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 64]>».symbol] at ev48
+  obtain ⟨rfl, res, hs_ext, hr⟩ := RolesAux.role_map_lookup_generic (.ptr (.array .field 64)) ev48
+  rw [Obs.Names.«KernelRoles::RoleMap<&[Field; 64]>».symbol] at hs_ext
   have hs : Specs.Roles.RoleMapSearch roleAddrMapEnum h k byRole res :=
     RolesAux.roleMapSearch_unextend_snoc (fun _ _ e => by cases e) hs_ext
   cases res with
@@ -748,7 +748,7 @@ theorem role_bound_addr_step (c : ScopedCtx) {args h r h' calls}
     · injection hsome with hvr
       subst hvr
       obtain ⟨a, ha, haddr⟩ := hbound
-      exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, haddr⟩
+      exact ⟨a, repAddress64Ref_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, haddr⟩
     · cases hnone
   | none =>
     rcases hres₂ with hsome | ⟨_, ha_zero⟩
@@ -865,7 +865,7 @@ theorem role_is_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args h r h' calls}
     have good2 : CoreGood c cs65 := good.sub (by rw [hc97]; intro x hx; simp [hx])
     have hof :=
       ih.get (.roles .role_of) (by rw [hc97]; roles_lt_calls) ev67
-        rc ap a rfl good2 (hrc.mono ext1) (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha)
+        rc ap a rfl good2 (hrc.mono ext1) (repAddress64Ref_heapMono₂ addrTy ext1 ha)
     rcases hof with hv0 | ⟨ro₂, _, haddr₂, hinForce₂⟩
     · exact absurd hv0 hne91
     · have hkey₁ := keyOf_of_addressOf hc.env.tableWf haddr
@@ -909,7 +909,7 @@ theorem role_addr_step (c : ScopedCtx) {args h r h' calls}
         rw [hlim] at hm
         injection hm with hnm
         omega⟩
-      exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy ext_tail ha_m98, haddr, hinForce⟩
+      exact ⟨a, repAddress64Ref_heapMono₂ addrTy ext_tail ha_m98, haddr, hinForce⟩
     · exact (RolesAux.ok_construct_ctor_ne (by decide) ld12).elim
   | .Assumed x_tbl w181 cs195 ld12 ev197 hc214 =>
     rw [hload] at ld12
@@ -941,7 +941,7 @@ theorem role_used_implicitly_step (c : ScopedCtx) {args h r h' calls}
   have good1 : CoreGood c cs12 := good.sub (by rw [hc64]; intro x hx; simp [hx])
   obtain ⟨a, ha_m2, haddr, hinForce⟩ :=
     ih.get (.roles .role_addr) (by rw [hc64]; roles_lt_calls) ev14 rc ro rfl good1 hrc
-  exact ⟨a, Bytes.repAddressRef_heapMono₂ addrTy ev44.heap_extends ha_m2, haddr, hinForce⟩
+  exact ⟨a, repAddress64Ref_heapMono₂ addrTy ev44.heap_extends ha_m2, haddr, hinForce⟩
 
 theorem role_evidence_step (c : ScopedCtx) {args h r h' calls}
     (ev : ObsFn W "KernelRoles::role_evidence" args h r h' calls) :

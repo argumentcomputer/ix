@@ -63,9 +63,9 @@ def parseRow (row : String × String) : Option (_root_.Address × ByteArray) :=
 its canonical bytes.** -/
 theorem decoded_rows_eq (what : String) (raw : Array (String × String))
     {out : Array (_root_.Address × Ixon.Constant)}
-    (h : IxVM.V05.decodeCommitted what raw = .ok out) :
+    (h : Ix.Kernel.Reader.decodeCommitted what raw = .ok out) :
     raw.toList.filterMap parseRow = out.toList.map fun e => (e.1, Ixon.serConstant e.2) := by
-  unfold IxVM.V05.decodeCommitted at h
+  unfold Ix.Kernel.Reader.decodeCommitted at h
   rw [Array.mapM_eq_mapM_toList] at h
   simp only [Functor.map, Except.map] at h
   split at h
@@ -84,12 +84,12 @@ theorem decoded_rows_eq (what : String) (raw : Array (String × String))
         simp only [ha, hb] at step
         obtain ⟨c, decoded, done⟩ := Ix.CompileCert.Loop.except_bind_ok.mp step
         cases done
-        cases hd : IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+        cases hd : Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
             Ix.Kernel.Reader.preludeMaxUnivNodes bytes with
         | error err => simp [hd, Except.mapError] at decoded
         | ok c' =>
           simp only [hd, Except.mapError, Except.ok.injEq] at decoded
-          obtain ⟨-, -, encoded⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ hd
+          obtain ⟨-, -, encoded⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ hd
           have e1 : bytes = Ixon.serConstant c := by
             rw [← decoded]
             exact encoded.symm
@@ -102,7 +102,7 @@ theorem decoded_rows_eq (what : String) (raw : Array (String × String))
 its canonical bytes.** -/
 theorem committedRows_eq :
     committedRows = committedPreludeList.map fun e => (e.1, Ixon.serConstant e.2) :=
-  decoded_rows_eq "prelude" IxVM.V05.RoleData.prelude preludeRecords_eq
+  decoded_rows_eq "prelude" Ix.Kernel.Reader.RoleData.prelude preludeRecords_eq
 
 /-! ## The store -/
 
@@ -161,15 +161,15 @@ theorem store_get?_inv {a : _root_.Address} {lc : Ixon.LazyConstant}
 
 theorem store_record_of_mem {a : _root_.Address} {c : Ixon.Constant}
     (h : (a, c) ∈ basisRows) : recordOf basisStore a = some c := by
-  have hdec : IxVM.V05.Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
+  have hdec : Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
     (committedPrelude_rows (a, c) (basisRows_sub (a, c) h)).2
   have h1 : recordOf basisStore a =
-      (IxVM.V05.Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes).toOption :=
+      (Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes).toOption :=
     (congrArg (fun (o : Option Ixon.LazyConstant) =>
-      o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) (store_get?_of_mem h)).trans
+      o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) (store_get?_of_mem h)).trans
       rfl
-  have h2 : IxVM.V05.Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes = .ok c :=
-    (congrArg IxVM.V05.Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans hdec
+  have h2 : Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes = .ok c :=
+    (congrArg Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans hdec
   exact h1.trans ((congrArg Except.toOption h2).trans rfl)
 
 theorem store_record_inv {a : _root_.Address} {c : Ixon.Constant}
@@ -178,7 +178,7 @@ theorem store_record_inv {a : _root_.Address} {c : Ixon.Constant}
   | none =>
     have hn : recordOf basisStore a = none :=
       (congrArg (fun (o : Option Ixon.LazyConstant) =>
-        o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) hg).trans rfl
+        o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) hg).trans rfl
     rw [hn] at h
     cases h
   | some lc =>
@@ -256,7 +256,7 @@ theorem projs_found :
   rfl
 
 theorem record_of_proj {p : Ixon.Constant} (h : p ∈ expectedProjs) :
-    recordOf basisStore (IxVM.V05.blake3 (Ixon.serConstant p)) = some p := by
+    recordOf basisStore (Address.blake3Pure (Ixon.serConstant p)) = some p := by
   have hfound : (findProj p).map (·.2) = some p := map_eq_pointwise projs_found p h
   cases hf : findProj p with
   | none =>
@@ -268,7 +268,7 @@ theorem record_of_proj {p : Ixon.Constant} (h : p ∈ expectedProjs) :
     have e : some e'.2 = some p := hfound
     have e2 : e'.2 = p := Option.some.inj e
     have he' : e' ∈ basisRows := List.mem_of_find?_eq_some hf
-    have hh : IxVM.V05.blake3 (Ixon.serConstant e'.2) = e'.1 :=
+    have hh : Address.blake3Pure (Ixon.serConstant e'.2) = e'.1 :=
       committedRows_hashed (e'.1, Ixon.serConstant e'.2)
         (committedPrelude_rows e' (basisRows_sub e' he')).1
     rw [← e2, hh]
@@ -356,17 +356,17 @@ theorem store_hashed : EnvSelfHashed basisStore := by
 
 /-- The zero address is not an address of the store (decided). -/
 theorem zero_absent :
-    (basisEntries.map Prod.fst).contains IxVM.V05.Merkle.padding = false := by
+    (basisEntries.map Prod.fst).contains Ix.HostAdmission.Merkle.padding = false := by
   decide +kernel
 
 theorem store_zeroFree :
-    basisStore.consts.get? IxVM.V05.Merkle.padding = none ∧
-      basisStore.blobs.get? IxVM.V05.Merkle.padding = none := by
+    basisStore.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+      basisStore.blobs.get? Ix.HostAdmission.Merkle.padding = none := by
   constructor
-  · show (Std.HashMap.ofList basisEntries).get? IxVM.V05.Merkle.padding = none
+  · show (Std.HashMap.ofList basisEntries).get? Ix.HostAdmission.Merkle.padding = none
     rw [Std.HashMap.get?_eq_getElem?]
     exact Std.HashMap.getElem?_ofList_of_contains_eq_false zero_absent
-  · exact emptyMap_get? IxVM.V05.Merkle.padding
+  · exact emptyMap_get? Ix.HostAdmission.Merkle.padding
 
 theorem store_committed : AgreesCommitted basisStore := by
   unfold AgreesCommitted

@@ -72,7 +72,7 @@ theorem RawConvExpr.projIn_prj {refs recurAddrs : List _root_.Address} {univs : 
     {sharing : List Ixon.Expr} {blobs : List (_root_.Address × ByteArray)} {h : Heap F}
     {bound : Nat} {e : Ixon.Expr} {p : SourceValue F}
     (raw : RawConvExpr refs recurAddrs univs sharing blobs h bound e p) :
-    ∀ a : Bytes.Address, ProjIn h p a → PrjUsed refs sharing e (Core.ixAddr a) := by
+    ∀ a : Address64, ProjIn h p a → PrjUsed refs sharing e (Core.ixAddr a) := by
   induction raw with
   | var hidx cell =>
     intro a hin
@@ -97,7 +97,7 @@ theorem RawConvExpr.projIn_prj {refs recurAddrs : List _root_.Address} {univs : 
       obtain ⟨-, hargs⟩ := cert_cell_args cell c'
       injection hargs with h1 _
       rw [← h1] at ra'
-      have hda : d = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra'
+      have hda : d = a := repAddress64Ref_inj ra ra'
       refine ⟨tIdx.toNat, Or.inl (List.mem_cons.mpr (Or.inl rfl)), ?_⟩
       rw [← hda, hd]
       exact href
@@ -243,7 +243,7 @@ theorem walk_refs_except_notBlock {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root
       {h h' : Heap F} {calls : List (Call F)},
       i + refs.length < 8589934592 →
       RCRep t (some n) h x_rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
       Claim.RepSortedIdxFrom h idxs i x_used →
       BaseSeams.addr h x_a a →
       ObsFn W "KernelRoles::walk_refs_except" [x_rc, x_refs, x_used, .field (i : F), x_a]
@@ -275,7 +275,7 @@ theorem walk_refs_except_notBlock {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root
         cases sg272 with
         | n1_n0 m43 y52 y82 cs92 v115 m116 cs126 m146 cs157 v180 m181 cs191
             cs205 v208 m211 cs219 ev94 _ _ ev128 ev159 ev193 ev221 ev207 hc245 =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           have e1 : Heap.Extends h m146 := ev128.heap_extends.trans ev159.heap_extends
@@ -284,13 +284,13 @@ theorem walk_refs_except_notBlock {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root
             fun _ _ => hnb.mono (fun cl hm => by rw [hc245]; simp [hm])⟩
         | n1_other m43 y52 y82 cs92 v115 m116 cs126 v145 m146 cs157
             ev94 _ _ ev128 ev159 hne246 _ _ _ =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           obtain ⟨hv, _⟩ := walk_covered_mk' (hrc.mono ev128.heap_extends) ev159
           exact absurd hv hne246
         | other v42 m43 y52 y82 cs92 ev94 op88 op58 hne255 _ he262 _ =>
-          obtain ⟨hy, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨hy, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           refine ⟨by rw [he262], fun hin hne => ?_⟩
@@ -335,9 +335,9 @@ private theorem claimInfo_defn' {h : Heap F} {info : Ixon.ConstantInfo} {dv : So
 
 private theorem refs_size_lt_bound_cert {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -346,11 +346,11 @@ private theorem refs_size_lt_bound_cert {rawBytes : ByteArray} {c : Ixon.Constan
 /-- **The references a certificate's proof uses are stored**, other than the operation's at `b`,
 once the walk found their records to be no block. -/
 def CertRefsStoredAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
-    (env : Ix.Kernel.Env .anon) (b : Bytes.Address) (thm : _root_.Address) : Prop :=
+    (env : Ix.Kernel.Env .anon) (b : Address64) (thm : _root_.Address) : Prop :=
   ∀ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes →
-    rawBytes.size < 4294967296 → IxVM.V05.blake3 rawBytes = thm →
-    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c →
-    ∀ i ∈ IxVM.Consistency.usedRefIdxs c, ∀ x : Bytes.Address,
+    rawBytes.size < 4294967296 → Address.blake3Pure rawBytes = thm →
+    Ixon.deConstantExact rawBytes = .ok c →
+    ∀ i ∈ IxVM.Consistency.usedRefIdxs c, ∀ x : Address64,
       c.refs.toList[i]? = some (ixAddr x) → x ≠ b → Claim.NotBlockIn calls (ixAddr x) →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci
 
@@ -358,10 +358,10 @@ def CertRefsStoredAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
 address `b`**: a call of `KernelSubst::subst_const` in the run, on a conversion `p` of the
 certificate's value with the operation's address as its second argument, reaches (`ProjIn`, at
 the call's output heap) no projection whose structure is at `b`. -/
-def CertProjFreeAt (calls : List (Call F)) (b : Bytes.Address) (thm : _root_.Address) : Prop :=
+def CertProjFreeAt (calls : List (Call F)) (b : Address64) (thm : _root_.Address) : Prop :=
   ∀ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes →
-    rawBytes.size < 4294967296 → IxVM.V05.blake3 rawBytes = thm →
-    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c →
+    rawBytes.size < 4294967296 → Address.blake3Pure rawBytes = thm →
+    Ixon.deConstantExact rawBytes = .ok c →
     ∀ d : Ixon.Definition, c.info = .defn d →
     ∀ (recurAddrs : List _root_.Address) (univs : List Ixon.Univ)
       (blobs : List (_root_.Address × ByteArray)) (bound : Nat) (h : Heap F) (p : SourceValue F),
@@ -369,8 +369,8 @@ def CertProjFreeAt (calls : List (Call F)) (b : Bytes.Address) (thm : _root_.Add
     ∀ (x_a x_v res : SourceValue F) (h' : Heap F) (cs : List (Call F)),
       (⟨"KernelSubst::subst_const", [p, x_a, x_v], h⟩ : Call F) ∈ calls →
       ObsFn W "KernelSubst::subst_const" [p, x_a, x_v] h res h' cs →
-      Bytes.RepAddressRef addrTy h b x_a →
-    ∀ x : Bytes.Address, ProjIn h' p x → x ≠ b
+      RepAddress64Ref addrTy h b x_a →
+    ∀ x : Address64, ProjIn h' p x → x ≠ b
 
 set_option maxHeartbeats 6400000 in
 /-- **One certificate, from the check `validate_op_equations` makes at its index**: at a
@@ -385,13 +385,13 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
       (roleNum r) = some 1)
     {calls : List (Call F)} {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
     {Ec : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Nat} {val : KExpr}
-    {x_rc x_tbl x_a x_val : SourceValue F} {b : Bytes.Address} {h₀ : Heap F}
+    {x_rc x_tbl x_a x_val : SourceValue F} {b : Address64} {h₀ : Heap F}
     (hrc : RCRep t (some lim) h₀ x_rc) (htbl : TableRep t h₀ x_tbl)
-    (hb : Bytes.RepAddressRef addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
+    (hb : RepAddress64Ref addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
     (hv : Decl.TmCExact (keyOf t) h₀ val x_val)
     (hvcells : ∀ h₂, Heap.Extends h₀ h₂ → ∀ x, AddrIn h₂ x_val x →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
-    (hnamed : ∀ x : Bytes.Address, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+    (hnamed : ∀ x : Address64, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
     {ev0 : Ix.Kernel.Evidence _root_.Address}
     (hcert : ∀ thm : _root_.Address, ev0 = .proof thm → CertRefsStoredAt calls t env b thm)
@@ -434,8 +434,8 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
     have hm43' := hm43.symm
     subst hm43'
     -- the certificate's address
-    obtain ⟨thmB, hev0, hthB⟩ : ∃ thm : Bytes.Address, ev0 = .proof (ixAddr thm) ∧
-        Bytes.RepAddressRef addrTy h thm xthm := by
+    obtain ⟨thmB, hev0, hthB⟩ : ∃ thm : Address64, ev0 = .proof (ixAddr thm) ∧
+        RepAddress64Ref addrTy h thm xthm := by
       rcases he with ⟨_, hvd⟩ | ⟨a', p, hprf, hvp, hap⟩
       · rw [hv442] at hvd
         injection hvd with _ hc' _
@@ -471,7 +471,7 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
     rw [← hargs_c.2.2.1] at hr_list
     obtain ⟨d, hinfo'⟩ := claimInfo_defn' hinfo
     obtain ⟨rawBytes, c, hh, haddr, hex, hres⟩ :=
-      Ingress.get_ci_trace_spec (Bytes.repAddressRef_heapMono₂ addrTy e462 hthB) ev631
+      Ingress.get_ci_trace_spec (repAddress64Ref_heapMono₂ addrTy e462 hthB) ev631
     have hraw : rawBytes = rawBytes' := hS.hashed_inj (Claim.hashed_mono hsub629 hh)
       (Claim.hashed_mono hsub460 hh') (haddr.trans hbl'.symm)
     subst hraw
@@ -507,11 +507,11 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
     have hvc : val.looseBVarsBounded 0 = true :=
       Tm.looseBVarsBounded ((hv 0 (fun _ => .sort .zero)).toTm)
     obtain ⟨hPR, -, hcells⟩ :=
-      subst_const_raw hinj hvc (Bytes.repAddressRef_heapMono₂ addrTy ext615 hb) hvR hX ev702
+      subst_const_raw hinj hvc (repAddress64Ref_heapMono₂ addrTy ext615 hb) hvR hX ev702
     rw [hkb] at hPR
     obtain ⟨hPC, hPlv⟩ := hPR.closed_of_scope (Heap.Extends.refl _) ev740
     -- the references the proof uses: no block, stored
-    have hrefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem _
+    have hrefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem _
         c.refs.toList w496 :=
       repList_heapMono₂ _ Claim.repAddrElem_heapMono₂
         (e631.trans (e702.trans (e740.trans (e821.trans e843)))) hr_list
@@ -527,8 +527,8 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
       ext0.trans (e462.trans (e631.trans (e702.trans (e740.trans (e821.trans e843)))))
     obtain ⟨-, hwalk⟩ := walk_refs_except_notBlock c.refs.toList hbound (hrc.mono ext831)
       hrefs (hidxs.mono e843)
-      ⟨b, Bytes.repAddressRef_heapMono₂ addrTy ext831 hb, rfl⟩ ev889'
-    have hused : ∀ i, i ∈ IxVM.Consistency.usedRefIdxs c → ∀ x : Bytes.Address,
+      ⟨b, repAddress64Ref_heapMono₂ addrTy ext831 hb, rfl⟩ ev889'
+    have hused : ∀ i, i ∈ IxVM.Consistency.usedRefIdxs c → ∀ x : Address64,
         c.refs.toList[i]? = some (ixAddr x) → x ≠ b →
         ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci := by
       intro i hu x hx hne
@@ -539,7 +539,7 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
       rw [hxe] at hnb
       exact hcert (ixAddr thmB) hev0 rawBytes c (Claim.hashed_mono hsub629 hh) hsz' haddr hex i
         hu x hx hne (hnb.mono hsub887)
-    have huse_of : ∀ x : Bytes.Address,
+    have huse_of : ∀ x : Address64,
         (∃ i, (i ∈ IxVM.Consistency.exprRefIdxs d.value ∨
           ∃ s ∈ c.sharing.toList, i ∈ IxVM.Consistency.exprRefIdxs s) ∧
           c.refs.toList[i]? = some (ixAddr x)) → x ≠ b →
@@ -563,7 +563,7 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
       · -- a projection the substitution meets: read off its own call
         have hne : x ≠ b := hnoproj (ixAddr thmB) hev0 rawBytes c (Claim.hashed_mono hsub629 hh)
           hsz' haddr hex d hinfo' _ _ _ _ _ _ rval _ _ _ _ _ hcallS ev702
-          (Bytes.repAddressRef_heapMono₂ addrTy ext615 hb) x h1
+          (repAddress64Ref_heapMono₂ addrTy ext615 hb) x h1
         exact huse_of x (Ingress.RawConvExpr.projIn_used rval690 x h1) hne
     -- the proof term at the closure's keying
     have hPs : TmC cx.stored.κ m690 (Expr.substConstAll (.role r) val X) v689 :=
@@ -610,13 +610,13 @@ theorem certObs_of_evidence {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r
       (roleNum r) = some 1)
     {calls : List (Call F)} {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
     {Ec : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Nat} {val : KExpr}
-    {x_rc x_tbl x_a x_val : SourceValue F} {b : Bytes.Address} {h₀ : Heap F}
+    {x_rc x_tbl x_a x_val : SourceValue F} {b : Address64} {h₀ : Heap F}
     (hrc : RCRep t (some lim) h₀ x_rc) (htbl : TableRep t h₀ x_tbl)
-    (hb : Bytes.RepAddressRef addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
+    (hb : RepAddress64Ref addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
     (hv : Decl.TmCExact (keyOf t) h₀ val x_val)
     (hvcells : ∀ h₂, Heap.Extends h₀ h₂ → ∀ x, AddrIn h₂ x_val x →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
-    (hnamed : ∀ x : Bytes.Address, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+    (hnamed : ∀ x : Address64, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci) :
     ∀ {es : List (Ix.Kernel.Evidence _root_.Address)} (k : Nat) {x_ev res : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
@@ -692,8 +692,8 @@ def CertProjFree (calls : List (Call F)) : Prop :=
     ∀ (x_a x_v res : SourceValue F) (h' : Heap F) (cs : List (Call F)),
       (⟨"KernelSubst::subst_const", [p, x_a, x_v], h⟩ : Call F) ∈ calls →
       ObsFn W "KernelSubst::subst_const" [p, x_a, x_v] h res h' cs →
-    ∀ b : Bytes.Address, ixAddr b = a → Bytes.RepAddressRef addrTy h b x_a →
-    ∀ x : Bytes.Address, ProjIn h' p x → x ≠ b
+    ∀ b : Address64, ixAddr b = a → RepAddress64Ref addrTy h b x_a →
+    ∀ x : Address64, ProjIn h' p x → x ≠ b
 
 /-- **`CertProjFree` from the substitution's own refusal**: if every successful
 `KernelSubst::subst_const(e, a, v)` reaches, at its output heap, no projection whose structure
@@ -702,8 +702,8 @@ the projection arm's refusal of a projection at the substituted address gives, r
 substitution's observation. -/
 theorem certProjFree_of_subst
     (hsub : ∀ (e a v r : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b x : Bytes.Address), ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs →
-      Bytes.RepAddressRef addrTy h b a → ProjIn h' e x → x ≠ b) :
+      (b x : Address64), ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs →
+      RepAddress64Ref addrTy h b a → ProjIn h' e x → x ≠ b) :
     ∀ calls : List (Call F), CertProjFree calls := by
   intro calls t ρ Rs hrun r a hr ha arr thm harr hthm c d hc hd recurAddrs univs blobs bound h p
     rp x_a x_v res h' cs _ ev b _ hb x hx
@@ -897,7 +897,7 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
             · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨s, hs, his⟩)
           exact hstored i hu (ixAddr x) hr
         · cases hr
-      have hnamed : ∀ x : Bytes.Address, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+      have hnamed : ∀ x : Address64, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
           ∃ ci, env₁.find? (keyOf t (ixAddr x)) = some ci := by
         intro x hn hne
         cases hk : keyOf t (ixAddr x) with
@@ -1015,7 +1015,7 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
         ht hmem hp1 hrun.runStore
         (Claim.RCFullRep.toRCRep (hrc.mono (exth_111.trans ext111_463)))
         (htblR.mono (exth_111.trans ext111_463))
-        (Bytes.repAddressRef_heapMono₂ addrTy (ev47.heap_extends.trans ext32_463) hbr)
+        (repAddress64Ref_heapMono₂ addrTy (ev47.heap_extends.trans ext32_463) hbr)
         hkb (htmV.mono ext32_463) hvcells hnamed (es := es) 0 (Heap.Extends.refl _) hlist463
         hcertD hnoprojD
         (by rw [← hxval] at ev488; simpa using ev488) hsub486 (hgood.sub hsub486)

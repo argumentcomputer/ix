@@ -44,13 +44,13 @@ theorem convert_inductive_header_bounds {ind : Ixon.Inductive}
 
 /-- The actual former projection load provides all native header bounds for its canonical
 member; no separately supplied count certificate is needed. -/
-theorem get_ci_iprj_header_bounds {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem get_ci_iprj_header_bounds {base : Core.Ctx} {block : Address64} {i : F}
     (source : CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (shape : source.value.info = .muts members)
     (memberAt : members.toList[ZMod.val i]? = some (.indc ind))
     {bp ptr : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (good : Core.Good base calls) (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (good : Core.Good base calls) (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (loaded : ObsFn Core.W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' calls) :
     ind.lvls.toNat < 4294967296 ∧ ind.params.toNat < 72057594037927936 ∧
       ind.indices.toNat < 72057594037927936 ∧ ind.ctors.size < 549755813888 := by

@@ -347,7 +347,7 @@ def leaf_hash := aiur_fn⟦
   fn leaf_hash(addr: Bytes::AddressRef) -> Bytes::AddressRef {
       let tail = IxonSerialize::put_address(addr, (&(Lists::Node::Nil)));
       let bytes = (&(Lists::Node::Cons(UInt8::BYTE_0, tail)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 
@@ -355,7 +355,7 @@ def node_hash := aiur_fn⟦
   fn node_hash(l: Bytes::AddressRef, r: Bytes::AddressRef) -> Bytes::AddressRef {
       let tail = IxonSerialize::put_address(l, IxonSerialize::put_address(r, (&(Lists::Node::Nil))));
       let bytes = (&(Lists::Node::Cons(UInt8::BYTE_1, tail)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 
@@ -368,7 +368,7 @@ def parse_atree_body := aiur_fn⟦
           let h = leaf_hash(addr);
           (h, (&(Lists::Node::Cons(addr, (&(Lists::Node::Nil))))), s2) } ,
         1 => {
-          ((&([UInt8::BYTE_0; 32])), (&(Lists::Node::Nil)), s) } ,
+          ((&([UInt8::BYTE_0; 64])), (&(Lists::Node::Nil)), s) } ,
         2 => {
           let (lh, ll, s2) = parse_atree_body(s);
           let (rh, rl, s3) = parse_atree_body(s2);
@@ -391,7 +391,7 @@ def load_assumption_tree := aiur_fn⟦
       let Lists::Node::Nil = (*(rest));
       let computed_arr = (*(computed_root));
 
-      assert_eq!(Blake3::address_to_fields(computed_arr), Blake3::address_to_fields(raw),
+      assert_eq!(B2M16::address_to_fields(computed_arr), B2M16::address_to_fields(raw),
         "assumption tree: recomputed merkle root != requested root");
       leaves
     }
@@ -1339,14 +1339,14 @@ def get_reveal_info := aiur_fn⟦
 def expr_addr := aiur_fn⟦
   fn expr_addr(e_ref: &Ixon::Expr) -> Bytes::AddressRef {
       let bytes = IxonSerialize::put_expr((*(e_ref)), (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 
 def section_addr := aiur_fn⟦
   fn section_addr(binders: Lists::List<Ixon::BinderBlock>) -> Bytes::AddressRef {
       let bytes = IxonSerialize::put_binders(binders, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 
@@ -1862,8 +1862,8 @@ def run_claim := aiur_fn⟦
       let (idx, len) = hint::<(Field, Field)>("ixvm.io.claim", digest);
       let bytes = IxByteStream::read_finite_byte_stream(0, idx, len);
 
-      let h = Blake3::hash(bytes);
-      assert_eq!(Blake3::pack_digest(h), digest,
+      let h = B2M16::hash(bytes);
+      assert_eq!(B2M16::pack_digest(h), digest,
         "claim: bytes do not hash to the public claim digest");
 
       let (tag, s) = IxonDeserialize::get_tagn4(bytes);

@@ -9,7 +9,7 @@ import IxCK.Kernel.Model.StoreCompanions
 
 /-! # Pure kernel role-fact bridges (`TableAdmitted` → `Core.EnvFacts` role fields)
 
-Connects `IxVM.V05.TableAdmitted` (`admitBinding`, `LiteralSupportBound`,
+Connects `IxVM.Refinement.TableAdmitted` (`admitBinding`, `LiteralSupportBound`,
 `AcceptsIn`, and `BindingSpecs`) and prefix/stored declaration environments to the
 role-table-dependent fields of `IxVM.Refinement.Core.EnvFacts`:
 
@@ -39,17 +39,17 @@ set_option linter.unnecessarySimpa false
 
 /-! ## Section 1: Role-table admission and `TableAdmitted` unpacking -/
 
-/-- `IxVM.V05.admitBinding` succeeds only on a well-formed `RoleTable`
+/-- `Ix.Kernel.Admission.admitBinding` succeeds only on a well-formed `RoleTable`
 (`t.wf = true`). -/
-theorem tableWf_of_admitBinding
+theorem tableWf_of_admitBinding {hash : ByteArray → _root_.Address}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (h : IxVM.V05.admitBinding b = .ok t) :
+    (h : Ix.Kernel.Admission.admitBinding hash b = .ok t) :
     t.wf = true := by
-  unfold IxVM.V05.admitBinding at h
-  by_cases hh : IxVM.V05.blake3 b.bytes = b.address
+  unfold Ix.Kernel.Admission.admitBinding at h
+  by_cases hh : hash b.bytes = b.address
   · simp only [hh, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       pure, Except.pure, Bind.bind, Except.bind, Functor.map, Except.map, Except.mapError] at h
-    cases hob : IxVM.V05.RoleTable.ofBytes b.bytes with
+    cases hob : Ix.Kernel.RoleTable.ofBytes b.bytes with
     | none =>
       rw [hob] at h
       cases h
@@ -71,13 +71,13 @@ theorem tableWf_of_admitBinding
 `AcceptsRef` on `ds_role.map thmToOpaqueDefn`, `TheoremsInProp`, `anchorMismatch? = none`,
 `AnchorsTyped`, and per-role `eqnsCheck` witnesses. -/
 theorem TableAdmitted.unpack {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
-    (h : IxVM.V05.TableAdmitted V b) :
+    (h : IxVM.Refinement.TableAdmitted V b) :
     ∃ (t : Ix.Kernel.RoleTable)
       (evA : Ix.Kernel.Evidences .anon)
       (ds_role : List (Ix.Kernel.Declaration .anon))
       (envA : Ix.Kernel.Env .anon)
       (ev_eqns : Ix.Kernel.Evidences .anon),
-      IxVM.V05.admitBinding b = .ok t ∧
+      Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t ∧
       t.wf = true ∧
       IxVM.Refinement.LiteralSupportBound t ∧
       Ix.Kernel.Cached.AcceptsRef .verified evA

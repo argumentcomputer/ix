@@ -37,7 +37,7 @@ universe u
 canonical annotation of the record at the constructor's root. -/
 theorem stagedCtorLoads_of_block_named {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {c : Core.Ctx} {cs_root : List (Call F)} (hgood : Core.Good c cs_root)
-    {b₀ : Bytes.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {b₀ : Address64} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hblock : recordOf c.E (Core.ixAddr b₀) = some cb) (hmuts : cb.info = .muts #[.indc ind])
     (hsafe : ∀ ct ∈ ind.ctors.toList, ct.isUnsafe = false)
     (hcount : ind.ctors.size < 72057594037927936)
@@ -53,7 +53,7 @@ theorem stagedCtorLoads_of_block_named {t : Ix.Kernel.RoleTable} (ht : t.check =
     (hslots : ∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F)
       (cs : List (Call F)),
       ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
-      (∀ cl ∈ cs, cl ∈ cs_root) ∧ Bytes.RepAddressRef Core.addrTy h b₀ bp) :
+      (∀ cl ∈ cs, cl ∈ cs_root) ∧ RepAddress64Ref Core.addrTy h b₀ bp) :
     ∃ (ctorsA : List (Ix.Kernel.ConstantVal .anon × Nat))
       (rawTypes : List (Ix.Kernel.Expr .anon)),
       (∀ j cv, ctors[j]? = some cv → ∃ (ct : Ixon.Constructor) (ty' : Ix.Kernel.Expr .anon),
@@ -215,7 +215,7 @@ def StageSortsChecked (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E : Ixo
     (isRec : Bool) (sortss : List (List Ix.Kernel.Level)) : Prop :=
   p₀.ctors.length = 1 → p₀.nIdx = 0 →
   (∀ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ p₀.resSort = 0) →
-  ∃ (b : Bytes.Address) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
+  ∃ (b : Address64) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
     (sorts : List Ix.Kernel.Level),
     Core.ixAddr b = B ∧ ctorsA = [cA] ∧ sortss = [sorts] ∧
     Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, some n⟩ cvS
@@ -261,7 +261,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -324,7 +324,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
   have hctor : ∀ j c, p₀.ctors[j]? = some c → ∃ ct : Ixon.Constructor,
       ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.lvls.toNat = ind.lvls.toNat ∧
       ct.params.toNat = ind.params.toNat ∧
-      c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
+      c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
       c.2 = ct.fields.toNat ∧
       (exprReader t (fun x => E₀.blobs.get? x) cb id
         (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type := by
@@ -428,15 +428,15 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have e_sort : Heap.Extends m_chk native.before := native.initialToShape
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -546,9 +546,9 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       exact hfreshT)
   -- the constructors' keys
   have hT_ctor : ∀ j, j < ind.ctors.size →
-      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (IxVM.V05.ctorAddr B 0 j) := by
+      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (ctorAddr B 0 j) := by
     intro j hj e
-    have ha' : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
+    have ha' : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
     have h1 := hrec.ctors j hj
     rw [ha', hrec.former] at h1
     have hinfo' := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -754,7 +754,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -833,7 +833,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, some n⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 /-- **The constructor stage of a native block, from its walked check, with the stored constants
@@ -872,7 +872,7 @@ theorem ctorOuts_of_member_named {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
       (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧

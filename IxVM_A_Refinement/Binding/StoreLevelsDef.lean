@@ -279,12 +279,12 @@ theorem StoreLevelsParams.extend {t : Ix.Kernel.RoleTable} {R R₁ : Ixon.Env}
       have ecb : cb₀ = cb := Option.some.inj ((hsub p.block cb₀ hRb).symm.trans hcb₁)
       subst ecb
       have hmR := (hclR.2 p.block cb₀ ms hRb hms p.idx.toNat (.defn d) hi).1
-      have hmE : recordOf E (IxVM.V05.memberAddr p.block p.idx.toNat (.defn d)) =
+      have hmE : recordOf E (memberAddr p.block p.idx.toNat (.defn d)) =
           some (memberProjection p.block p.idx.toNat (.defn d)) :=
         hRE _ _ (hsub _ _ hmR)
       have hidx_eq : p.idx.toNat.toUInt64.toNat = p.idx.toNat := by
         rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (UInt64.toNat_lt_size p.idx)]
-      exact hlvR.dPrjVal (IxVM.V05.memberAddr p.block p.idx.toNat (.defn d))
+      exact hlvR.dPrjVal (memberAddr p.block p.idx.toNat (.defn d))
         (memberProjection p.block p.idx.toNat (.defn d)) ⟨p.idx.toNat.toUInt64, p.block⟩ cb₀ ms d
         (by simp [FamilyFlat.Held, hmR]) hmE rfl hcbE hms (by rwa [hidx_eq]) hdk
     | none =>
@@ -300,12 +300,12 @@ theorem StoreLevelsParams.extend {t : Ix.Kernel.RoleTable} {R R₁ : Ixon.Env}
       have ecb : cb₀ = cb := Option.some.inj ((hsub p.block cb₀ hRb).symm.trans hcb₁)
       subst ecb
       have hmR := (hclR.2 p.block cb₀ ms hRb hms p.idx.toNat (.indc ind) hi).1
-      have hmE : recordOf E (IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind)) =
+      have hmE : recordOf E (memberAddr p.block p.idx.toNat (.indc ind)) =
           some (memberProjection p.block p.idx.toNat (.indc ind)) :=
         hRE _ _ (hsub _ _ hmR)
       have hidx_eq : p.idx.toNat.toUInt64.toNat = p.idx.toNat := by
         rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (UInt64.toNat_lt_size p.idx)]
-      exact hlvR.indTy (IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind))
+      exact hlvR.indTy (memberAddr p.block p.idx.toNat (.indc ind))
         (memberProjection p.block p.idx.toNat (.indc ind)) ⟨p.idx.toNat.toUInt64, p.block⟩ cb₀ ms ind
         (by simp [FamilyFlat.Held, hmR]) hmE rfl hcbE hms (by rwa [hidx_eq])
     | none =>
@@ -341,12 +341,12 @@ theorem StoreLevelsParams.extend {t : Ix.Kernel.RoleTable} {R R₁ : Ixon.Env}
       have ecb : cb₀ = cb := Option.some.inj ((hsub p.block cb₀ hRb).symm.trans hcb₁)
       subst ecb
       have hmR := (hclR.2 p.block cb₀ ms hRb hms p.idx.toNat (.defn d) hi).1
-      have hmE : recordOf E (IxVM.V05.memberAddr p.block p.idx.toNat (.defn d)) =
+      have hmE : recordOf E (memberAddr p.block p.idx.toNat (.defn d)) =
           some (memberProjection p.block p.idx.toNat (.defn d)) :=
         hRE _ _ (hsub _ _ hmR)
       have hidx_eq : p.idx.toNat.toUInt64.toNat = p.idx.toNat := by
         rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (UInt64.toNat_lt_size p.idx)]
-      exact hlvR.dPrjValLoaded (IxVM.V05.memberAddr p.block p.idx.toNat (.defn d))
+      exact hlvR.dPrjValLoaded (memberAddr p.block p.idx.toNat (.defn d))
         (memberProjection p.block p.idx.toNat (.defn d)) ⟨p.idx.toNat.toUInt64, p.block⟩ cb₀ ms d w
         (by simp [FamilyFlat.Held, hmR]) hmE rfl hcbE hms (by rwa [hidx_eq]) hdk
         (by rwa [hidx_eq])

@@ -63,7 +63,7 @@ def natPrimOp : Ix.Kernel.Role → Option Nat
 /-- **The address `a` is bound to the `Nat` operation with code `o`, a role in force**, by the
 run's table (what `KernelWhnf::prim_family` reads before it dispatches: `role_index_of`'s binding
 and `role_of`'s group test). -/
-def NatOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def NatOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, natPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `Int` primitive a role is**: its operation code in `KernelRoleSpec::role_prim_family`
@@ -82,7 +82,7 @@ def intPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `Int` operation with code `o`, a role in force.** -/
-def IntOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def IntOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, intPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `String`/`Char` primitive a role is**: its operation code in family `2`, by role. -/
@@ -97,7 +97,7 @@ def strPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `String`/`Char` operation with code `o`, a role in force.** -/
-def StrOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def StrOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, strPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `BitVec` primitive a role is**: its operation code in family `3`, by role. -/
@@ -107,7 +107,7 @@ def bvPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `BitVec` operation with code `o`, a role in force.** -/
-def BvOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def BvOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, bvPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- The signed integer represented by a sign bit `s ∈ {0, 1}` and magnitude `m : Nat`:

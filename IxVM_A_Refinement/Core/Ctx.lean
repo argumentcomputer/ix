@@ -319,7 +319,7 @@ theorem Ctx.stored_projPermitted_iff {c : Ctx} {a : _root_.Address}
 
 abbrev rcEnum : String := "KernelRoles::RoleCtxNode"
 abbrev rtEnum : String := "KernelRoles::RoleTableNode"
-abbrev roleAddrMapEnum : String := Obs.Names.«KernelRoles::RoleMap<&[Field; 32]>»
+abbrev roleAddrMapEnum : String := Obs.Names.«KernelRoles::RoleMap<&[Field; 64]>»
 abbrev roleEvMapEnum : String :=
   Obs.Names.«KernelRoles::RoleMap<&Lists::Node<KernelRoles::RoleEvidence>>»
 abbrev addrMapEnum : String := Obs.Names.«RBTreeMap::RBTreeMap<Field>»
@@ -339,11 +339,11 @@ inductive RoleMapAll (en : String) (P : Heap F → F → SourceValue F → Prop)
 
 /-- **Every entry of an address-keyed map satisfies `P`** (`RBTreeMap::RBTreeMap<V>`, held by
 value, `Node(color, &key, value, &left, &right)`), as `RoleMapAll`. -/
-inductive AddrMapAll (en : String) (P : Heap F → Bytes.Address → SourceValue F → Prop)
+inductive AddrMapAll (en : String) (P : Heap F → Address64 → SourceValue F → Prop)
     (h : Heap F) : SourceValue F → Prop where
   | nil : AddrMapAll en P h (.construct en "Nil" [])
-  | node {c : F} {kp v lp rp lv rv : SourceValue F} {a : Bytes.Address}
-      (hk : Bytes.RepAddressRef addrTy h a kp) (hP : P h a v)
+  | node {c : F} {kp v lp rp lv rv : SourceValue F} {a : Address64}
+      (hk : RepAddress64Ref addrTy h a kp) (hP : P h a v)
       (hl : loadValue h lp = .ok lv) (hr : loadValue h rp = .ok rv)
       (rl : AddrMapAll en P h lv) (rr : AddrMapAll en P h rv) :
       AddrMapAll en P h (.construct en "Node" [.field c, kp, v, lp, rp])
@@ -353,19 +353,19 @@ abbrev roleNum (r : Ix.Kernel.Role) : F := (r.idx : F)
 
 /-- An entry of the role → address map: `t` binds the role to the address. -/
 def BoundEntry (t : Ix.Kernel.RoleTable) (h : Heap F) (key : F) (v : SourceValue F) : Prop :=
-  ∃ (r : Ix.Kernel.Role) (a : Bytes.Address), key = roleNum r ∧
-    Bytes.RepAddressRef addrTy h a v ∧ t.addressOf? r = some (ixAddr a)
+  ∃ (r : Ix.Kernel.Role) (a : Address64), key = roleNum r ∧
+    RepAddress64Ref addrTy h a v ∧ t.addressOf? r = some (ixAddr a)
 
 /-- An entry of the address → role map: the role's number plus one, and `t` binds it there. -/
-def IndexEntry (t : Ix.Kernel.RoleTable) (h : Heap F) (a : Bytes.Address) (v : SourceValue F) :
+def IndexEntry (t : Ix.Kernel.RoleTable) (h : Heap F) (a : Address64) (v : SourceValue F) :
     Prop :=
   ∃ r : Ix.Kernel.Role, v = .field (roleNum r + 1) ∧ t.addressOf? r = some (ixAddr a)
 
 /-- One evidence entry (`KernelRoles::RoleEvidence`). -/
 def EvRep (h : Heap F) (e : Ix.Kernel.Evidence _root_.Address) (v : SourceValue F) : Prop :=
   (e = .defeq ∧ v = .construct evEnum "Defeq" []) ∨
-    ∃ (a : Bytes.Address) (p : SourceValue F), e = .proof (ixAddr a) ∧
-      v = .construct evEnum "Proof" [p] ∧ Bytes.RepAddressRef addrTy h a p
+    ∃ (a : Address64) (p : SourceValue F), e = .proof (ixAddr a) ∧
+      v = .construct evEnum "Proof" [p] ∧ RepAddress64Ref addrTy h a p
 
 /-- An entry of the role → evidence map: the table's evidence of the role, one for one. -/
 def EvidenceEntry (t : Ix.Kernel.RoleTable) (h : Heap F) (key : F) (v : SourceValue F) : Prop :=
@@ -449,8 +449,8 @@ def RecNotKAt (E : Ixon.Env) (k : KKey) : Prop :=
   ∃ (a : _root_.Address) (lc0 lcb : Ixon.LazyConstant) (c0 cb : Ixon.Constant)
       (p : Ixon.RecursorProj) (rs : Array Ixon.MutConst) (rc : Ixon.Recursor),
     k = .id a ∧
-    E.consts.get? a = some lc0 ∧ IxVM.V05.Ixon.deConstantExact lc0.rawBytes = .ok c0 ∧ c0.info = .rPrj p ∧
-    E.consts.get? p.block = some lcb ∧ IxVM.V05.Ixon.deConstantExact lcb.rawBytes = .ok cb ∧
+    E.consts.get? a = some lc0 ∧ Ixon.deConstantExact lc0.rawBytes = .ok c0 ∧ c0.info = .rPrj p ∧
+    E.consts.get? p.block = some lcb ∧ Ixon.deConstantExact lcb.rawBytes = .ok cb ∧
       cb.info = .muts rs ∧ rs[p.idx.toNat]? = some (.recr rc) ∧ rc.k = false
 
 /-- **Either a recursor's rules' constructors build its major inductive, or the recursor is
@@ -742,21 +742,21 @@ theorem RoleMapAll.mono {en : String} {P : Heap F → F → SourceValue F → Pr
   | nil => exact .nil
   | node hp hl hr _ _ ihl ihr => exact .node (hP _ _ _ _ ext hp) (ext.loadValue_eq hl) (ext.loadValue_eq hr) ihl ihr
 
-theorem AddrMapAll.mono {en : String} {P : Heap F → Bytes.Address → SourceValue F → Prop}
+theorem AddrMapAll.mono {en : String} {P : Heap F → Address64 → SourceValue F → Prop}
     (hP : ∀ h₁ h₂ k v, Heap.Extends h₁ h₂ → P h₁ k v → P h₂ k v) {h₁ h₂ : Heap F}
     {v : SourceValue F} (ext : Heap.Extends h₁ h₂) (r : AddrMapAll en P h₁ v) :
     AddrMapAll en P h₂ v := by
   induction r with
   | nil => exact .nil
   | node hk hp hl hr _ _ ihl ihr =>
-    exact .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk) (hP _ _ _ _ ext hp) (ext.loadValue_eq hl)
+    exact .node (repAddress64Ref_heapMono₂ addrTy ext hk) (hP _ _ _ _ ext hp) (ext.loadValue_eq hl)
       (ext.loadValue_eq hr) ihl ihr
 
 theorem evRep_heapMono₂ : HeapMono₂ EvRep := by
   intro h₁ h₂ e v ext r
   rcases r with h0 | ⟨a, p, he, hv, ha⟩
   · exact .inl h0
-  · exact .inr ⟨a, p, he, hv, Bytes.repAddressRef_heapMono₂ addrTy ext ha⟩
+  · exact .inr ⟨a, p, he, hv, repAddress64Ref_heapMono₂ addrTy ext ha⟩
 
 theorem TableRep.mono {t : Ix.Kernel.RoleTable} {h₁ h₂ : Heap F} {tbl : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (r : TableRep t h₁ tbl) : TableRep t h₂ tbl := by
@@ -765,7 +765,7 @@ theorem TableRep.mono {t : Ix.Kernel.RoleTable} {h₁ h₂ : Heap F} {tbl : Sour
   · refine RoleMapAll.mono ?_ ext h1
     intro _ _ _ _ ext' hb
     obtain ⟨r, a, hk, ha, hb⟩ := hb
-    exact ⟨r, a, hk, Bytes.repAddressRef_heapMono₂ addrTy ext' ha, hb⟩
+    exact ⟨r, a, hk, repAddress64Ref_heapMono₂ addrTy ext' ha, hb⟩
   · exact AddrMapAll.mono (fun _ _ _ _ _ hx => hx) ext h2
   · refine RoleMapAll.mono ?_ ext h3
     intro _ _ _ _ ext' he

@@ -106,10 +106,10 @@ theorem evidenceAllowed_isEmpty_eq' (ro : Ix.Kernel.Role) :
   cases ro <;> decide
 
 theorem admitBinding_of {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hh : IxVM.V05.blake3 b.bytes = b.address)
-    (hof : IxVM.V05.RoleTable.ofBytes b.bytes = some t) (hchk : t.check = .ok ()) :
-    IxVM.V05.admitBinding b = .ok t := by
-  unfold IxVM.V05.admitBinding
+    (hh : Address.admissionHash b.bytes = b.address)
+    (hof : Ix.Kernel.RoleTable.ofBytes b.bytes = some t) (hchk : t.check = .ok ()) :
+    Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t := by
+  unfold Ix.Kernel.Admission.admitBinding
   simp only [hh, decide_true, ↓reduceIte, hof, hchk] <;> rfl
 
 /-! ## The theorem -/
@@ -186,7 +186,7 @@ theorem loadedTableAdmits_of (hval : ValidationsCheckEvidence)
       exact Nat.lt_irrefl _ hlt))
   -- the evidence clauses
   have hsz : ∀ p ∈ t.evidence.toList, p.2.size < 256 := fun p hp =>
-    (((IxVM.V05.RoleTable.wireWF_iff t).mp hwire).2.2.2.2.1 p hp).1
+    (((Ix.Kernel.RoleTable.wireWF_iff t).mp hwire).2.2.2.2.1 p hp).1
   obtain ⟨hvA, hvB⟩ := hval t x_tbl v r h₁ h₂ h' cs₂ cs₃ htrep hend hsz hallb ev_bound ev_admit
   have hheq := hhas le evEnts evMap vE hE hE' csE hentE hevE ev_eq
   have hevc : ∀ p ∈ t.evidence.toList,
@@ -220,8 +220,8 @@ theorem loadedTableAdmits_of (hval : ValidationsCheckEvidence)
     rfl
   refine ⟨⟨bytes.toArray⟩, t, hhashed, ?_, hwf, bp, byRole, byAddr, evm, hl, hbp, hBound,
     ⟨es, hbst, hIndex, ?_⟩, hEvid⟩
-  · refine admitBinding_of ( hblk) ?_ hchk
-    refine (IxVM.V05.RoleTable.ofBytes_eq_some_iff _ _).mpr ⟨hwire, ?_⟩
+  · refine admitBinding_of (by rw [Address.admissionHash_eq]; exact hblk) ?_ hchk
+    refine (Ix.Kernel.RoleTable.ofBytes_eq_some_iff _ _).mpr ⟨hwire, ?_⟩
     unfold Ix.Kernel.RoleTable.toBytes
     rw [henc]
   · intro ro a' hm

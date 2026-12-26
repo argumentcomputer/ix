@@ -29,7 +29,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 namespace IxVM.Refinement.Ingress
 
 open IxVM_A (F)
-open IxVM.Refinement.Obs
+open IxVM.Refinement.Blake3Obs
 open IxVM.Refinement (byteStreamEnum)
 open Aiur.Library.Blake3 (wordOfBytes wordOfBytes_toNat)
 
@@ -393,7 +393,7 @@ def tbFrom : List String → String → Aiur.Generic.Expr F
   | b :: bs, scr => .matchValue (.load (.var scr))
       [(nilPat, .construct "Blake3::BlockRead" (some []) "Short" []), (consPat b "l", tbFrom bs "l")]
 
-theorem take_block_body : IxVM_A.Blake3.take_block.body = tbFrom bNames "input" := rfl
+theorem take_block_body : IxVM_A_Refinement.Blake3World.Blake3.take_block.body = tbFrom bNames "input" := rfl
 
 theorem tbLevel_inv {locals : Environment F Nat} {scr b : String} {bs : List String}
     {ptr : SourceValue F} {bytes : List UInt8} {h h' : Heap F} {r : SourceValue F}
@@ -502,7 +502,7 @@ theorem take_block_spec {inp r : SourceValue F} {bytes : List UInt8} {h h' : Hea
         r = .construct "Blake3::BlockRead" "Full"
           [vecV (Blake3.Pure.blockWords (bytes.take 64)), tail] ∧
         Stream h (bytes.drop 64) tail)) := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.take_block.lookup
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.take_block.lookup
     (by
       rw [take_block_body]
       have hnc : ∀ bs scr, ControlLower.hasControl (tbFrom bs scr) = false := by
@@ -513,7 +513,7 @@ theorem take_block_spec {inp r : SourceValue F} {bytes : List UInt8} {h h' : Hea
       exact hnc bNames "input") ev
   rw [take_block_body] at d0
   obtain ⟨rfl, hres⟩ := tbFrom_inv bNames [] [] (by rfl) (by simp [bNames]) .nil
-    (by first | rfl | simp [IxVM_A.Blake3.take_block]) hs d0
+    (by first | rfl | simp [IxVM_A_Refinement.Blake3World.Blake3.take_block]) hs d0
   refine ⟨rfl, ?_⟩
   rw [bNames_length] at hres
   rcases hres with ⟨hlt, rfl⟩ | ⟨hle, tl, rfl, htl⟩
@@ -533,7 +533,7 @@ def bbFrom : List String → String → Aiur.Generic.Expr F
     | [] => .letValue (conswPat b) (.load (.var scr)) (.array (fbCalls bNames))
     | _ :: _ => .letValue (consPat b "l") (.load (.var scr)) (bbFrom bs "l")
 
-theorem bytes_to_block_body : IxVM_A.Blake3.bytes_to_block.body = bbFrom bNamesRev "byte_acc" := rfl
+theorem bytes_to_block_body : IxVM_A_Refinement.Blake3World.Blake3.bytes_to_block.body = bbFrom bNamesRev "byte_acc" := rfl
 
 theorem bNames_eq_rev : bNamesRev.reverse = bNames := by
   first | rfl | decide | (simp [bNames, bNamesRev]; done)
@@ -627,11 +627,11 @@ theorem bytes_to_block_spec {acc r : SourceValue F} {bytes : List UInt8} {h h' :
     {cs : List (Call F)} (hs : Stream h bytes acc)
     (ev : ObsFn W "Blake3::bytes_to_block" [acc] h r h' cs) :
     h' = h ∧ 64 ≤ bytes.length ∧ r = vecV (Blake3.Pure.blockWords (bytes.take 64).reverse) := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.bytes_to_block.lookup
-    (by first | rfl | decide | simp [IxVM_A.Blake3.bytes_to_block, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.bytes_to_block.lookup
+    (by first | rfl | decide | simp [IxVM_A_Refinement.Blake3World.Blake3.bytes_to_block, ControlLower.hasControl]) ev
   rw [bytes_to_block_body] at d0
   obtain ⟨rfl, hle, rfl⟩ := bbFrom_inv bNamesRev [] [] (by simp [bNamesRev]) (by rfl) .nil
-    (by first | rfl | simp [IxVM_A.Blake3.bytes_to_block]) hs d0
+    (by first | rfl | simp [IxVM_A_Refinement.Blake3World.Blake3.bytes_to_block]) hs d0
   have hlen : bNamesRev.length = 64 := rfl
   rw [hlen] at hle
   refine ⟨rfl, hle, ?_⟩

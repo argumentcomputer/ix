@@ -290,10 +290,10 @@ theorem closureStore_committed (hadm : Admits ρ t g R R') :
   fun p hp lc h => hadm.committed p hp lc (closureStore_le.1 _ lc h)
 
 theorem closureStore_zeroFree (hadm : Admits ρ t g R R') :
-    (closureStore t g R R').consts.get? IxVM.V05.Merkle.padding = none ∧
-      (closureStore t g R R').blobs.get? IxVM.V05.Merkle.padding = none := by
+    (closureStore t g R R').consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+      (closureStore t g R R').blobs.get? Ix.HostAdmission.Merkle.padding = none := by
   refine ⟨?_, ?_⟩
-  · cases h : (closureStore t g R R').consts.get? IxVM.V05.Merkle.padding with
+  · cases h : (closureStore t g R R').consts.get? Ix.HostAdmission.Merkle.padding with
     | none => rfl
     | some lc =>
       have h' := closureStore_le.1 _ lc h

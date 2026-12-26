@@ -21,7 +21,7 @@ set_option linter.unusedVariables false
 
 /-- The stored-type load witness at member `idx` under a keying that keeps every key the first
 resolves, when the member's constructor projections resolve under the first. -/
-theorem NatCtorLoadT.rekey_mono {κ₁ κ₂ : _root_.Address → KKey} {b₀ : Bytes.Address}
+theorem NatCtorLoadT.rekey_mono {κ₁ κ₂ : _root_.Address → KKey} {b₀ : Address64}
     {idx k : Nat} {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     {x_block : SourceValue F} {cs : List (Call F)}
     (hload : NatCtorLoadT κ₁ b₀ idx k ctors_info x_block cs)

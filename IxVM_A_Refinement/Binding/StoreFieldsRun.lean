@@ -61,7 +61,7 @@ bytes.** -/
 theorem buildAllConsts_get?_mkLazy (calls : List (Call F)) {a : _root_.Address}
     {lc : Ixon.LazyConstant} (h : (Claim.buildAllConsts calls).get? a = some lc) :
     ∃ (bytes : ByteArray) (c : Ixon.Constant), lc = Claim.mkLazy bytes c ∧
-      Hashed calls bytes ∧ IxVM.V05.blake3 bytes = a ∧ Claim.IsCanonicalConst bytes c := by
+      Hashed calls bytes ∧ Address.blake3Pure bytes = a ∧ Claim.IsCanonicalConst bytes c := by
   induction calls with
   | nil =>
     simp only [Claim.buildAllConsts, Std.HashMap.get?_eq_getElem?,
@@ -107,7 +107,7 @@ theorem basisRows_of_run {b : Ix.Kernel.Admission.Binding}
   -- bytes the run hashed at a basis row's address are the row's, and decode to its record
   have hrow_eq : ∀ {a : _root_.Address} {c : Ixon.Constant}, (a, c) ∈ StoreInhabit.basisRows →
       ∀ {bytes : ByteArray} {c' : Ixon.Constant}, Hashed calls bytes →
-      IxVM.V05.blake3 bytes = a → IxVM.V05.Ixon.deConstantExact bytes = .ok c' →
+      Address.blake3Pure bytes = a → Ixon.deConstantExact bytes = .ok c' →
       bytes = Ixon.serConstant c ∧ c' = c := by
     intro a c hrow bytes c' hh hbl hx
     obtain ⟨hcr, hdec⟩ :=
@@ -119,7 +119,7 @@ theorem basisRows_of_run {b : Ix.Kernel.Admission.Binding}
   -- the run hashed canonical bytes at the address of every basis row
   have hloaded : ∀ a c, (a, c) ∈ StoreInhabit.basisRows →
       ∃ (bytes : ByteArray) (c' : Ixon.Constant), Hashed calls bytes ∧
-        IxVM.V05.blake3 bytes = a ∧ Claim.IsCanonicalConst bytes c' := by
+        Address.blake3Pure bytes = a ∧ Claim.IsCanonicalConst bytes c' := by
     intro a c hrow
     have hd := List.all_eq_true.mp basisRows_bound_or_block (a, c) hrow
     simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hd

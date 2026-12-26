@@ -130,12 +130,12 @@ theorem memberStepJ (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E�
     (hrecB : Ix.Cert.recordAt E₀ B = some cb) (hmuts : cb.info = .muts ms)
     (hlogic : InLogic cb) {k : Nat} {d : Ixon.Definition} (hk : ms[k]? = some (.defn d))
     (hm : MutsMemberCheckedAtFullAt calls bAddr t B ms k n)
-    (hkey : Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B k (.defn d)))) (hX : KeepsValuesJ X)
+    (hkey : Decl.KeyFree (keyOf t (memberAddr B k (.defn d)))) (hX : KeepsValuesJ X)
     {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} E t (some n) env) (hXe : X env)
     (hstored : Decl.UsedRefsStored t env cb)
-    (hfresh : env.find? (keyOf t (IxVM.V05.memberAddr B k (.defn d))) = none) :
-    ∃ cn ci₀ : ConstantInfo .anon, cn.name = keyOf t (IxVM.V05.memberAddr B k (.defn d)) ∧
-      Reads t E₀ (IxVM.V05.memberAddr B k (.defn d)) ci₀ ∧ StoredAs cn ci₀ ∧
+    (hfresh : env.find? (keyOf t (memberAddr B k (.defn d))) = none) :
+    ∃ cn ci₀ : ConstantInfo .anon, cn.name = keyOf t (memberAddr B k (.defn d)) ∧
+      Reads t E₀ (memberAddr B k (.defn d)) ci₀ ∧ StoredAs cn ci₀ ∧
       Decl.PrefixInv.{u} E t (some n) ⟨cn :: env.consts⟩ ∧ X ⟨cn :: env.consts⟩ := by
   have hbound : Bounded calls := (hst.good env none).2
   obtain ⟨hk64, -, hrecM⟩ := LoadedReads.mutsMember_record hbound hS hcov
@@ -145,27 +145,27 @@ theorem memberStepJ (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E�
       List.not_mem_nil hm E hstored
   obtain ⟨hev, hreads, hreload⟩ := hall (.regular 0)
   have hfreshD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
-      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
       (.regular 0)), env.find? ci₀.name = none := by
     intro ci₀ hci
     rw [LoadedReads.installs_defnDecl] at hci
     rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
     exact hfresh
   have hkeyD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
-      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
       (.regular 0)), Decl.KeyFree ci₀.name := by
     intro ci₀ hci
     rw [LoadedReads.installs_defnDecl] at hci
     rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
     exact hkey
   have hskip : ∀ cv, LoadedReads.defnDecl d.kind
-      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
       (.regular 0) = .axiomDecl cv →
       cv.name = Ix.Kernel.quotSoundName ∨ IxVM.Consistency.inertKey cv.name = true :=
     fun cv h => absurd h (LoadedReads.defnDecl_ne_axiomDecl _ _ _ _ cv)
   obtain ⟨-, htrans⟩ := Decl.walkedConst_step hinv hev (hst.good env none) hfreshD hkeyD hskip
   have hrun := Decl.walkedConst_declRunJ hinv hev (hst.good env none) hfreshD hkeyD hskip
-  have hprojE : recordOf E (IxVM.V05.memberAddr B k (.defn d)) =
+  have hprojE : recordOf E (memberAddr B k (.defn d)) =
       some (memberProjection B k (.defn d)) :=
     hst.held (hS.recordOf_of_recordAt hrecM)
   have hblockE : recordOf E B = some cb := hst.held (hS.recordOf_of_recordAt hrecB)
@@ -173,27 +173,27 @@ theorem memberStepJ (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E�
   rw [LoadedReads.installs_defnDecl] at hinv'
   rw [LoadedReads.installs_defnDecl] at hrun
   have hname : (LoadedReads.defnConst d.kind
-      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
-      (.regular 0)).name = keyOf t (IxVM.V05.memberAddr B k (.defn d)) :=
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+      (.regular 0)).name = keyOf t (memberAddr B k (.defn d)) :=
     LoadedReads.defnConst_name _ _ _ _
   obtain ⟨d₀, hd₀⟩ : ∃ d₀ : Ix.Kernel.Declaration .anon,
       DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d₀
         ⟨LoadedReads.defnConst d.kind
-          ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+          ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
           (.regular 0) :: env.consts⟩ := by
     rcases hrun with h0 | ⟨d₀, hd₀⟩
     · cases h0
     · exact ⟨d₀, hd₀⟩
   refine ⟨LoadedReads.defnConst d.kind
-      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0),
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0),
     LoadedReads.defnConst d.kind
-      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
     hname, hreads, storedAs_defnConst _ _ _ _ hannT hannV, hinv', ?_⟩
   refine hX env (LoadedReads.defnConst d.kind
-      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0)) d₀
+      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0)) d₀
     hXe (by rw [hname]; exact hfresh) (isValueConst_defnConst _ _ _ _) (fun T => ?_) hd₀
   rw [hname]
-  exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t (IxVM.V05.memberAddr B k (.defn d)))
+  exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t (memberAddr B k (.defn d)))
 
 /-- **`UnitStep` for a block of definitions, for a clause kept along the declaration step**
 (`KeepsValuesJ X`), at a validating role context: the members are installed in index order by
@@ -205,7 +205,7 @@ theorem unitStep_defnBlockJ {envT : Ix.Kernel.Env .anon} {lim : Option Nat}
     (hdefs : DefnBlock ms)
     (hchk : ∀ k, k < ms.size → MutsMemberCheckedAtFullAt calls bAddr t B ms k n)
     (hlim : lim = some n)
-    (hkey : ∀ i m, ms[i]? = some m → Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B i m)))
+    (hkey : ∀ i m, ms[i]? = some m → Decl.KeyFree (keyOf t (memberAddr B i m)))
     (hinert : InertClause t cb)
     (hcover : ∀ env, HandedRefs t envT E₀ B cb env → CoverAt t env cb)
     (hX : KeepsValuesJ X) :
@@ -218,15 +218,15 @@ theorem unitStep_defnBlockJ {envT : Ix.Kernel.Env .anon} {lim : Option Nat}
   have hstored : Decl.UsedRefsStored t env cb :=
     usedRefsStored_of_cover (hcover env ⟨hext, href, hfresh⟩) hinert
   have hmem : ∀ i mi, ms[i]? = some mi → i < UInt64.size ∧
-      Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi) := by
+      Ix.Cert.recordAt E₀ (memberAddr B i mi) = some (memberProjection B i mi) := by
     intro i mi h
     obtain ⟨h1, -, h3⟩ := LoadedReads.mutsMember_record hbound hS hcov
       (mutsMemberCheckedAtFull_iff.mpr ⟨n, hchk i (Array.getElem?_eq_some_iff.mp h).1⟩) h
     exact ⟨h1, h3⟩
-  have hfreshM : ∀ i mi, ms[i]? = some mi → env.find? (keyOf t (IxVM.V05.memberAddr B i mi)) = none :=
+  have hfreshM : ∀ i mi, ms[i]? = some mi → env.find? (keyOf t (memberAddr B i mi)) = none :=
     fun i mi h => hfresh _ (Or.inr ⟨ms, i, mi, hmuts, h, Or.inl rfl⟩)
   have hdistinct : ∀ i j mi mj, ms[i]? = some mi → ms[j]? = some mj →
-      keyOf t (IxVM.V05.memberAddr B i mi) = keyOf t (IxVM.V05.memberAddr B j mj) → i = j := by
+      keyOf t (memberAddr B i mi) = keyOf t (memberAddr B j mj) → i = j := by
     intro i j mi mj hi hj hk
     obtain ⟨di, rfl⟩ := hdefs i mi hi
     obtain ⟨dj, rfl⟩ := hdefs j mj hj
@@ -246,20 +246,20 @@ theorem unitStep_defnBlockJ {envT : Ix.Kernel.Env .anon} {lim : Option Nat}
       have hlt : m < ms.size := by omega
       obtain ⟨mi, hmi⟩ : ∃ mi, ms[m]? = some mi := ⟨ms[m], Array.getElem?_eq_getElem hlt⟩
       obtain ⟨d, rfl⟩ := hdefs m mi hmi
-      have hnotacc : ∀ ci ∈ acc, ci.name ≠ keyOf t (IxVM.V05.memberAddr B m (.defn d)) := by
+      have hnotacc : ∀ ci ∈ acc, ci.name ≠ keyOf t (memberAddr B m (.defn d)) := by
         intro ci hci he
         obtain ⟨i, mj, hi, hmj, hn⟩ := hacc.named ci hci
         have hieq := hdistinct i m mj (.defn d) hmj hmi (hn.symm.trans he)
         omega
       have hfreshCur : (⟨acc ++ env.consts⟩ : Ix.Kernel.Env .anon).find?
-          (keyOf t (IxVM.V05.memberAddr B m (.defn d))) = none := by
+          (keyOf t (memberAddr B m (.defn d))) = none := by
         apply find_none_of_not_storedAt
         rintro ⟨ci, hci, hn⟩
         have hci' : ci ∈ acc ++ env.consts := hci
         rcases List.mem_append.mp hci' with hca | hce
         · exact hnotacc ci hca hn
         · have hs := find_isSome_of_storedAt (t := t) (env := env)
-            (x := IxVM.V05.memberAddr B m (.defn d)) ⟨ci, hce, hn⟩
+            (x := memberAddr B m (.defn d)) ⟨ci, hce, hn⟩
           rw [hfreshM m _ hmi] at hs
           simp at hs
       obtain ⟨cn, ci₀, hname, hreads, hsto, hinv', hX'⟩ :=
@@ -306,7 +306,7 @@ theorem unitStep_defnBlockJ {envT : Ix.Kernel.Env .anon} {lim : Option Nat}
         cases hind
   · intro ci hci
     obtain ⟨i, mi, -, hmi, hn⟩ := hacc.named ci hci
-    exact Or.inl ⟨IxVM.V05.memberAddr B i mi, Or.inr ⟨ms, i, mi, hmuts, hmi, Or.inl rfl⟩, hn⟩
+    exact Or.inl ⟨memberAddr B i mi, Or.inr ⟨ms, i, mi, hmuts, hmi, Or.inl rfl⟩, hn⟩
 
 end Block
 

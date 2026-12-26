@@ -19,7 +19,7 @@ open IxVM_A (F)
 
 /-- The actual walked member projection hashes the canonical inductive wrapper. -/
 theorem native_member_projection_hashed {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     {calls : List (Call F)}
     (checked : Claim.MutsMemberCheckedAtFull calls bindingAddr base.t (Core.ixAddr block) members slot)
     (memberAt : members[slot]? = some (.indc ind)) (bounded : IxVM.Consistency.Bounded calls) :
@@ -49,7 +49,7 @@ theorem native_member_projection_hashed {base : Core.Ctx} {bindingAddr : _root_.
 /-- The actual member check supplies both a checked projection invocation and its canonical
 source record in the trace-backed metadata store. -/
 theorem native_member_checked_source {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     {calls : List (Call F)}
     (checked : Claim.MutsMemberCheckedAtFull calls bindingAddr base.t (Core.ixAddr block) members slot)
     (memberAt : members[slot]? = some (.indc ind)) (good : Core.Good base calls)
@@ -76,13 +76,13 @@ theorem native_member_checked_source {base : Core.Ctx} {bindingAddr : _root_.Add
     (Ixon.serConstant ⟨.iPrj ⟨slot.toUInt64, Core.ixAddr block⟩, #[], #[], #[], #[]⟩) hashed rfl
   have decoded := projection.decoded
   rw [← bytesEq] at decoded
-  have canonical := IxVM.V05.Ixon.deConstantExact_serConstant
+  have canonical := Ixon.Verify.deConstantExact_serConstant
     (⟨.iPrj ⟨slot.toUInt64, Core.ixAddr block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)
     (Ingress.projConstant_wireWF_iPrj slot.toUInt64 block)
   exact ⟨projection, Except.ok.inj (decoded.symm.trans canonical), fullProof⟩
 
 /-- Reindex the exact projection evidence at the field encoding of its natural member slot. -/
-theorem canonicalProjection_at_field {env : Ixon.Env} {block : Bytes.Address}
+theorem canonicalProjection_at_field {env : Ixon.Env} {block : Address64}
     {slot : Nat} {index : UInt64} {i : F}
     (projection : Ingress.CanonicalRecordAt env (Core.iprjAddr (Core.ixAddr block) slot))
     (shape : projection.value.info = .iPrj ⟨index, Core.ixAddr block⟩)
@@ -98,7 +98,7 @@ theorem canonicalProjection_at_field {env : Ixon.Env} {block : Bytes.Address}
   exact ⟨projection, shape.trans infoEq.symm⟩
 
 /-- A former value and its actual check prelude, retaining the annotation's conversion origin. -/
-structure NativeFormerRunInput (base : Core.Ctx) (block : Bytes.Address) (i : F)
+structure NativeFormerRunInput (base : Core.Ctx) (block : Address64) (i : F)
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (members : Array Ixon.MutConst) (ind : Ixon.Inductive) (rawType : Core.KExpr)
     (calls : List (Call F)) where
@@ -134,7 +134,7 @@ structure NativeFormerRunInput (base : Core.Ctx) (block : Bytes.Address) (i : F)
   checkSubset : ∀ call ∈ checkCalls, call ∈ calls
   prelude : Decl.NativePreludeCalls rc (.field (ind.lvls.toNat : F)) typePtr blockPtr heap calls
   roles : Core.RCRep base.t (some limit) heap rc
-  blockRep : Bytes.RepAddressRef Core.addrTy heap block blockPtr
+  blockRep : RepAddress64Ref Core.addrTy heap block blockPtr
   stored : IxVM.Consistency.ValStored annotated
     ⟨base.κ (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)), List.range ind.lvls.toNat, rawType⟩
   represented : Decl.ValRepExact base.κ heap (.field (ind.lvls.toNat : F)) typePtr annotated
@@ -153,7 +153,7 @@ structure NativeFormerRunInput (base : Core.Ctx) (block : Bytes.Address) (i : F)
 /-- The paired actual load/check witness constructs the former's annotation and prelude.
 Capability data is passed through the representation proof; no stage capability is inferred. -/
 theorem native_former_input_of_checked_at_of_blobAgreement {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {index : UInt64} {slot : Nat} {calls : List (Call F)}
+    {block : Address64} {index : UInt64} {slot : Nat} {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (projection : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) slot))
     (projectionShape : projection.value.info = .iPrj ⟨index, Core.ixAddr block⟩)
@@ -228,7 +228,7 @@ theorem native_former_input_of_checked_at_of_blobAgreement {base : Core.Ctx} {bi
 
 /-- Compatibility with full observed-blob membership. -/
 theorem native_former_input_of_checked_at {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {index : UInt64} {slot : Nat} {calls : List (Call F)}
+    {block : Address64} {index : UInt64} {slot : Nat} {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (projection : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) slot))
     (projectionShape : projection.value.info = .iPrj ⟨index, Core.ixAddr block⟩)
@@ -247,7 +247,7 @@ theorem native_former_input_of_checked_at {base : Core.Ctx} {bindingAddr : _root
     (selfKeyed : ∀ slot address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[slot]? = some address →
       self slot = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (slot : F) source members ind rawType calls) := by
   exact native_former_input_of_checked_at_of_blobAgreement source projection projectionShape indexToSlot
@@ -256,7 +256,7 @@ theorem native_former_input_of_checked_at {base : Core.Ctx} {bindingAddr : _root
 
 /-- Compatibility at the decoded recursor-independent UInt64 member index. -/
 theorem native_former_input_of_checked_of_blobAgreement {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {index : UInt64} {calls : List (Call F)}
+    {block : Address64} {index : UInt64} {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (projection : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) index.toNat))
     (projectionShape : projection.value.info = .iPrj ⟨index, Core.ixAddr block⟩)
@@ -281,7 +281,7 @@ theorem native_former_input_of_checked_of_blobAgreement {base : Core.Ctx} {bindi
 
 /-- Compatibility with full observed-blob membership. -/
 theorem native_former_input_of_checked {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {index : UInt64} {calls : List (Call F)}
+    {block : Address64} {index : UInt64} {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (projection : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) index.toNat))
     (projectionShape : projection.value.info = .iPrj ⟨index, Core.ixAddr block⟩)
@@ -299,7 +299,7 @@ theorem native_former_input_of_checked {base : Core.Ctx} {bindingAddr : _root_.A
     (selfKeyed : ∀ slot address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[slot]? = some address →
       self slot = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (index.toNat : F) source members ind rawType calls) := by
   exact native_former_input_of_checked_of_blobAgreement source projection projectionShape blockShape
@@ -307,7 +307,7 @@ theorem native_former_input_of_checked {base : Core.Ctx} {bindingAddr : _root_.A
 
 /-- The walked member's actual list representation bounds its natural slot. -/
 theorem native_member_slot_bound {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     {calls : List (Call F)}
     (checked : Claim.MutsMemberCheckedAtFull calls bindingAddr base.t (Core.ixAddr block) members slot)
     (memberAt : members[slot]? = some (.indc ind)) (bounded : IxVM.Consistency.Bounded calls) :
@@ -322,7 +322,7 @@ theorem native_member_slot_bound {base : Core.Ctx} {bindingAddr : _root_.Address
 /-- The actual walked inductive member constructs its former input without a supplied
 projection source, header representation, annotation or prelude witness. -/
 theorem native_former_input_of_member_of_blobAgreement {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (blockShape : source.value.info = .muts members)
@@ -351,7 +351,7 @@ theorem native_former_input_of_member_of_blobAgreement {base : Core.Ctx} {bindin
 
 /-- Compatibility with full observed-blob membership. -/
 theorem native_former_input_of_member {base : Core.Ctx} {bindingAddr : _root_.Address}
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     {calls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (blockShape : source.value.info = .muts members)
@@ -366,14 +366,14 @@ theorem native_former_input_of_member {base : Core.Ctx} {bindingAddr : _root_.Ad
     (selfKeyed : ∀ index address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[index]? = some address →
       self index = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (slot : F) source members ind rawType calls) := by
   exact native_former_input_of_member_of_blobAgreement source blockShape memberAt checked good coverage
     caps read keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)
 
 /-- The constructed input checks the former at the actual role limit of its observed run. -/
-theorem NativeFormerRunInput.checked {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.checked {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)

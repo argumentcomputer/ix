@@ -116,7 +116,7 @@ private theorem expr_tm_go (κ : _root_.Address → KKey) :
         obtain ⟨-, hls''⟩ := Guard.levels_inst_raw_spec child hls' hp
         subst hr hh
         exact SubstAux.tm_store_const
-          (Bytes.repAddressRef_heapMono₂ addrTy child.heap_extends ha) hls''
+          (repAddress64Ref_heapMono₂ addrTy child.heap_extends ha) hls''
           (lvEqList_subst_raw hus' hul)
       | .App (cs179 := first) (cs207 := second) (ld12 := ld) (he164 := hr) (hm163 := hh)
           (ev181 := e1) (ev209 := e2) (hc226 := hc) .. =>
@@ -199,7 +199,7 @@ private theorem expr_tm_go (κ : _root_.Address → KKey) :
         have se := ih children.length hlt false (Nat.le_refl _) hE' hp hul child
         subst hr hh
         exact SubstAux.tm_store_proj
-          (Bytes.repAddressRef_heapMono₂ addrTy child.heap_extends ha) se
+          (repAddress64Ref_heapMono₂ addrTy child.heap_extends ha) se
 
 /-- **`expr_inst_raw` is positional level instantiation at the term seam.** If `p` represents
 `E` at opening depth `0` and `params` represents a level list that `us` is pointwise

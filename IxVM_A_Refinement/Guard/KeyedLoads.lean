@@ -78,9 +78,9 @@ private theorem level_list_length {ps : List KLevel} {params r : SourceValue F}
 with the actual load and universe-substitution subcalls that produced the result. -/
 theorem definition_value_keyed_raw_origin_base (rawKey : _root_.Address → KKey)
     [∀ a, Resolved (rawKey a)] {c : ScopedCtx} (hc : ScopedCoreBase c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (V R : KExpr) (hint : Ix.Kernel.ReducibilityHint)
@@ -134,9 +134,9 @@ theorem definition_value_keyed_raw_origin_base (rawKey : _root_.Address → KKey
 substitution for every loaded constant kind. -/
 theorem declared_type_keyed_raw_origin_base (rawKey : _root_.Address → KKey)
     [∀ a, Resolved (rawKey a)] {c : ScopedCtx} (hc : ScopedCoreBase c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :
     ∃ (ci : Ix.Kernel.ConstantInfo .anon) (R : KExpr)
@@ -203,9 +203,9 @@ theorem declared_type_keyed_raw_origin_base (rawKey : _root_.Address → KKey)
 /-- `definition_value_keyed_raw_origin_base` from the facts a prefix carries. -/
 theorem definition_value_keyed_raw_origin (rawKey : _root_.Address → KKey)
     [∀ a, Resolved (rawKey a)] {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::definition_value" [ap, params] h r h' cs) :
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (V R : KExpr) (hint : Ix.Kernel.ReducibilityHint)
@@ -226,9 +226,9 @@ theorem definition_value_keyed_raw_origin (rawKey : _root_.Address → KKey)
 /-- `declared_type_keyed_raw_origin_base` from the facts a prefix carries. -/
 theorem declared_type_keyed_raw_origin (rawKey : _root_.Address → KKey)
     [∀ a, Resolved (rawKey a)] {c : ScopedCtx} (hc : ScopedCoreFacts c)
-    {a : Bytes.Address} {ps : List KLevel} {ap params r : SourceValue F}
+    {a : Address64} {ps : List KLevel} {ap params r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hg : CoreGood c cs) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hg : CoreGood c cs) (ha : RepAddress64Ref addrTy h a ap)
     (resolved : c.κ (ixAddr a) ≠ unresolvedKey) (parameters : RepKLevelList h ps params)
     (ev : ObsFn W "KernelGuard::declared_type" [ap, params] h r h' cs) :
     ∃ (ci : Ix.Kernel.ConstantInfo .anon) (R : KExpr)

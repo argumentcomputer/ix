@@ -73,7 +73,7 @@ theorem nativeCtorCoreCtx_child_subset {base : Ctx} {rootCalls calls : List (Cal
 
 /-- A fresh constructor read in the actual typed scope is supplied by the produced raw
 family. Both the permitted top invocation and coverage of its children remain explicit. -/
-theorem CtorLoadAtIndex.scoped_fresh_read {base : Ctx} {block : Bytes.Address}
+theorem CtorLoadAtIndex.scoped_fresh_read {base : Ctx} {block : Address64}
     {indIndex : F} {params slot : Nat} {rootCalls : List (Call F)}
     {runs : List (NativeCtorCoreRun rootCalls)}
     {ctors ctorsA : List (KConstantVal × Nat)} {rawTypes : List KExpr}
@@ -83,7 +83,7 @@ theorem CtorLoadAtIndex.scoped_fresh_read {base : Ctx} {block : Bytes.Address}
     (_allowed : (nativeCtorCoreCtx base runs).allowedTop "Ingress::get_ci_cprj"
       [bp, .field indIndex, .field (slot : F)] h)
     (good : CoreGood (nativeCtorCoreCtx base runs) calls)
-    (blockRep : Bytes.RepAddressRef addrTy h block bp)
+    (blockRep : RepAddress64Ref addrTy h block bp)
     (observed : ObsFn W "Ingress::get_ci_cprj" [bp, .field indIndex, .field (slot : F)]
       h ptr h' calls)
     (fresh : base.env.find? (base.κ
@@ -100,7 +100,7 @@ remaining load premise is explicitly restricted to that scope by the caller; bas
 facts and raw metadata facts retain their separate obligations. -/
 theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
     {cR : ScopedCtx} [cR.TableKeyed] {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {lps : List LevelParam}
+    {b₀ : Address64} {T : KKey} {lps : List LevelParam}
     {nP nIdx : Nat} {ta : KExpr} {resSort ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
@@ -130,7 +130,7 @@ theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
       RawRecordCoverage cR cs →
       RCRep cR.t cR.lim h rc →
       Tm cR.κ 0 (fun _ => default) h 0 ta pta →
-      Bytes.RepAddressRef addrTy h b₀ bp →
+      RepAddress64Ref addrTy h b₀ bp →
       RepKLevel h ind_lvl pind →
       ObsFn W "KernelCheck::check_inductive_shape_ctors"
         [rc, pta, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),
@@ -193,7 +193,7 @@ theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
           m (j + 1) (by omega) (fun x hx => hsub x (by simp [hc, hx])) hg_rec
           (rawCovered.sub (fun x hx => by simp [hc, hx]))
           (hrc.mono e_to_rec) (hta.mono e_to_rec)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_rec hbp)
+          (repAddress64Ref_heapMono₂ addrTy e_to_rec hbp)
           (repKLevel_heapMono₂ e_to_rec hpind) ev_rec
       let sortRun : NativeCtorCoreRun cs_root := {
         name := _, args := _, before := _, result := _, after := _, calls := cs_es
@@ -298,7 +298,7 @@ theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
           check_ctor_return_type_observed_spec hlps hlps_lt (by omega) (by omega) hpeer₁ rawFacts hg_rt
             (rawCovered.sub (fun x hx => by simp [hc, hx]))
             (hcty_raw_m34.mono e_from_m34_to_m430) hnp_ca
-            (Bytes.repAddressRef_heapMono₂ addrTy e_to_rt hbp) ev_rt
+            (repAddress64Ref_heapMono₂ addrTy e_to_rt hbp) ev_rt
         obtain ⟨fvsP, crest, xFvs, idxArgs, hopP, hopF, hopAll, hidx_len⟩ :=
           ctor_openPis_residual hstrip_c hes_len
         have hres_ca : cvCa₀.type.constsResolve cR.env = true := by
@@ -340,7 +340,7 @@ theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
             exact ⟨check_positivity_observed_spec hlps hlps_lt (by omega) (by omega) hpeer₁ rawFacts hg_pos
               (rawCovered.sub (fun x hx => by simp [hc, hc_sg, hx]))
               (hcty_raw_m34.mono e_from_m34_to_m546) hnp_ca hstR_c hstrip_c
-              (Bytes.repAddressRef_heapMono₂ addrTy e_to_pos hbp) ev_pos,
+              (repAddress64Ref_heapMono₂ addrTy e_to_pos hbp) ev_pos,
               ev_pos.heap_extends⟩
         refine ⟨sorts_j :: sortss_rest, by simp [hlen_rest], fun t_idx ht => ?_⟩
         cases t_idx with
@@ -367,7 +367,7 @@ theorem native_ctor_scoped_runs (hLevels : IxVM.Consistency.Levels)
 coverage predicate or unrestricted load contract is needed. -/
 theorem native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     {cR : ScopedCtx} [cR.TableKeyed] {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {lps : List LevelParam}
+    {b₀ : Address64} {T : KKey} {lps : List LevelParam}
     {nP nIdx : Nat} {ta : KExpr} {resSort ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
@@ -395,7 +395,7 @@ theorem native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     (good : Good cR.toCtx cs) (rawCovered : RawRecordCoverage cR cs)
     (roleContext : RCRep cR.t cR.lim h rc)
     (formerRep : Tm cR.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef addrTy h b₀ bp)
+    (blockRep : RepAddress64Ref addrTy h b₀ bp)
     (sortRep : RepKLevel h ind_lvl pind)
     (observed : ObsFn W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),

@@ -22,7 +22,7 @@ set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 
 theorem ctor_zero_all_from_fields {t : Ix.Kernel.RoleTable}
-    {b₀ a_t : Bytes.Address} {T : KKey} {nP : Nat} {ind_lvl : KLevel}
+    {b₀ a_t : Address64} {T : KKey} {nP : Nat} {ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     (hwf : t.wf = true)
@@ -46,8 +46,8 @@ theorem ctor_zero_all_from_fields {t : Ix.Kernel.RoleTable}
     ∀ (m j : Nat) {bp pt pind r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       m + j = ctors.length →
       (∀ x ∈ cs, x ∈ cs_root) →
-      Bytes.RepAddressRef addrTy h b₀ bp →
-      Bytes.RepAddressRef addrTy h a_t pt →
+      RepAddress64Ref addrTy h b₀ bp →
+      RepAddress64Ref addrTy h a_t pt →
       RepKLevel h ind_lvl pind →
       ObsFn W "KernelCheck::ctor_zero_all"
         [bp, .field 0, .field (ctors.length : F), .field (j : F), pt, pind] h r h' cs →
@@ -93,14 +93,14 @@ theorem ctor_zero_all_from_fields {t : Ix.Kernel.RoleTable}
           rwa [hlps_cj, posOf_range] at h0
         obtain ⟨rcbs, rargs, cbs, eargs, us₀, hstR, hstE, hfields⟩ :=
           hctor_sp k (by omega) c_j cvCa₀ hc_j hcA_j
-        have hκ_inj : ∀ a : Bytes.Address, keyOf t (ixAddr a) = T → ixAddr a = ixAddr a_t := by
+        have hκ_inj : ∀ a : Address64, keyOf t (ixAddr a) = T → ixAddr a = ixAddr a_t := by
           intro a ha
           rw [hT_eq] at ha
           exact nat_keyOf_injective hwf ha
         have hparams := alias_parameter_heads_spec
           (fun a ha => ixAddr_inj (hκ_inj a ha)) nP hnP_lt
           (bounded_sub (fun cl hx => hsub cl (by simp [hc, hx])) hroot)
-          hcty_raw.toTmExact.toTm (Bytes.repAddressRef_heapMono₂ addrTy ev_cprj.heap_extends hpt) ev_params
+          hcty_raw.toTmExact.toTm (repAddress64Ref_heapMono₂ addrTy ev_cprj.heap_extends hpt) ev_params
         obtain ⟨cbsP, cbodyP, cbsF, hstP, -, happ, hlenP⟩ := stripPis_split nP c_j.2 hstE
         have hdoms : ∀ idx < nP + c_j.2,
             famHead T (cbs.getD idx default).1 = false ∨
@@ -114,19 +114,19 @@ theorem ctor_zero_all_from_fields {t : Ix.Kernel.RoleTable}
             exact hparams.domains hstP idx hp
           · exact hfields idx (by omega) hi
         exact ctor_zero_ok_head_go hκ_inj (nP + c_j.2) hstR hstE hdoms (hcty_raw.mono ev_params.heap_extends)
-          (Bytes.repAddressRef_heapMono₂ addrTy e1 hpt)
+          (repAddress64Ref_heapMono₂ addrTy e1 hpt)
           (repKLevel_heapMono₂ e1 hpind) ev_cz
       · have hv171 : v208 = .field ((j + 1 : Nat) : F) := evalBinOp_add_nat j 1 op_add
         rw [hv171] at ev_rec
         exact ctor_zero_all_from_fields hwf hlps_ctors hT_eq hcload hctor_sp hnP_lt hroot hnCtors_lt
           m (j + 1) (by omega) hsub_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hbp)
-          (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hpt)
+          (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hbp)
+          (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hpt)
           (repKLevel_heapMono₂ (e1.trans e2) hpind) ev_rec
           k (by omega) hkt cA hcA
 
 theorem former_decl_ok_observed_from_fields {c : Ctx}
-    {b₀ : Bytes.Address} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
+    {b₀ : Address64} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     {pty bp pind r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -151,7 +151,7 @@ theorem former_decl_ok_observed_from_fields {c : Ctx}
     (hsub : ∀ x ∈ cs, x ∈ cs_root)
     (hgood : Good c cs)
     (hty : TmExact c.κ 0 (fun _ => default) h 0 ty pty)
-    (hbp : Bytes.RepAddressRef addrTy h b₀ bp)
+    (hbp : RepAddress64Ref addrTy h b₀ bp)
     (hpind : RepKLevel h ind_lvl pind)
     (ev : ObsFn W "KernelCheck::former_decl_ok"
       [pty, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),
@@ -180,14 +180,14 @@ theorem former_decl_ok_observed_from_fields {c : Ctx}
     have hg_ip : Good c cs_ip := hgood.sub (fun x hx => by simp [hc, hx])
     obtain ⟨a_t, ha_t, hix_t⟩ :=
       compute_iprj_addr_spec (idx := 0) (by omega)
-        (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans e2) hbp) hg_ip ev_iprj
+        (repAddress64Ref_heapMono₂ addrTy (e1.trans e2) hbp) hg_ip ev_iprj
     have e3 := ev_iprj.heap_extends
     have hT_at : T = keyOf c.t (ixAddr a_t) := by
       rw [hT_iprj, hix_t]
     have hsub_cz : ∀ x ∈ cs_cz, x ∈ cs_root := fun x hx => hsub x (by simp [hc, hx])
     have hcz := ctor_zero_all_from_fields hwf hlps_ctors hT_at hcload hctor_sp (by omega) hroot hnCtors_lt
       ctors.length 0 (by omega) hsub_cz
-      (Bytes.repAddressRef_heapMono₂ addrTy (e1.trans (e2.trans e3)) hbp)
+      (repAddress64Ref_heapMono₂ addrTy (e1.trans (e2.trans e3)) hbp)
       ha_t
       (repKLevel_heapMono₂ (e1.trans (e2.trans e3)) hpind) ev_cz
     exact Or.inr ⟨hnIdx_ne, fun k hk cA hcA =>
@@ -197,7 +197,7 @@ theorem former_decl_ok_observed_from_fields {c : Ctx}
 
 /-- The semantic shape-or-zero result follows from the actual guard alternative. -/
 theorem former_decl_ok_from_fields {c : Ctx}
-    {b₀ : Bytes.Address} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
+    {b₀ : Address64} {T : KKey} {nP nIdx : Nat} {ty : KExpr} {ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     {pty bp pind r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -222,7 +222,7 @@ theorem former_decl_ok_from_fields {c : Ctx}
     (hsub : ∀ x ∈ cs, x ∈ cs_root)
     (hgood : Good c cs)
     (hty : TmExact c.κ 0 (fun _ => default) h 0 ty pty)
-    (hbp : Bytes.RepAddressRef addrTy h b₀ bp)
+    (hbp : RepAddress64Ref addrTy h b₀ bp)
     (hpind : RepKLevel h ind_lvl pind)
     (ev : ObsFn W "KernelCheck::former_decl_ok"
       [pty, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),

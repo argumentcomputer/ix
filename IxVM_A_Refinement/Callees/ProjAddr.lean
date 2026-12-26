@@ -1,13 +1,13 @@
 import IxVM_A_Refinement.Callees.PutConstant
 import IxVM_A_Refinement.Core.RomBound
-import IxVM_A_Refinement.Ingress.Blake3
+import IxVM_A_Refinement.Ingress.B2M16
 import IxVM_A.Obs.Ingress
 import IxVM_A.Obs.KernelCheck
 /-! # Projection-record addresses and BLAKE3 hashing
 
 Step lemmas for:
 * `Blake3::bytes_to_addr`: hashes a represented byte stream (`RepBytes`) under `CoreGood` and stores
-  its 32-byte BLAKE3 digest (`IxVM.V05.blake3`);
+  its 32-byte BLAKE3 digest (`Address.blake3Pure`);
 * `KernelCheck::projection_addr_ctor`: builds, serializes, and hashes the constructor-projection
   record `(i, j, block)` (`cprjAddr`);
 * `Ingress::build_recur_addrs`: builds, serializes, and hashes the member-projection records of a
@@ -22,70 +22,50 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 100000
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
-set_option linter.unusedTactic false
-set_option linter.unreachableTactic false
 
-namespace ProjAddrAux
-
-theorem blake3Pure_eq_ixAddr (bytes : List UInt8) :
-    IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr (Blake3.Pure.digest bytes) := by
-  first
-  | rfl
-  | (simp [IxVM.V05.blake3, Blake3.Pure.hash, ixAddr]; done)
-  | (unfold IxVM.V05.blake3 Blake3.Pure.hash ixAddr; simp)
-
-end ProjAddrAux
-
-/-- `Blake3::bytes_to_addr`: hashes a represented byte list under `CoreGood` and returns a pointer
-to its 32-byte BLAKE3 digest. -/
+/-- `B2M16::bytes_to_addr`: hashes a represented byte list under `CoreGood` and returns a pointer
+to its 64-byte `B2M16` digest. -/
 theorem bytes_to_addr_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} {calls : List (Call F)}
-    (ev : ObsFn W "Blake3::bytes_to_addr" args h r h' calls) :
+    (ev : ObsFn W "B2M16::bytes_to_addr" args h r h' calls) :
     ∀ bp (bytes : List UInt8), args = [bp] → CoreGood c calls → RepBytes h bytes bp →
-      ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩ := by
+      ∃ a : Address64, RepAddr h' a r ∧ ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
   intro bp bytes hargs good hbytes
   subst hargs
-  have hstream : Ingress.Stream h bytes bp := by
+  have hstream : Ingress.Stream64 h bytes bp := by
     change Bytes.RepByteStream IxVM.Refinement.byteStreamEnum h bytes bp
     have e : (IxVM.Refinement.byteStreamEnum : String) = byteListEnum := rfl
     rw [e]
     exact hbytes
-  obtain ⟨v1, m2, cs12, v23, m24, cs31, ev14, he27, hm26, ev33, hc42⟩ :=
-    Obs.«Blake3::bytes_to_addr».obs ev
-  obtain ⟨-, rfl⟩ := Ingress.hash_spec hstream ev14
-  obtain ⟨rfl, hm24⟩ := Ingress.digest_bytes_spec ev33
-  subst m24
-  have hcall : (⟨"Blake3::hash", [bp], h⟩ : Call F) ∈ calls := by
-    rw [hc42]; simp
+  have hcall : (⟨"B2M16::hash", [bp], h⟩ : Call F) ∈ calls := by
+    have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.bytes_to_addr.lookup
+      (by simp [IxVM_A.B2M16.bytes_to_addr, ControlLower.hasControl]) ev
+    simp only [IxVM_A.B2M16.bytes_to_addr, List.map, List.zip, List.zipWith] at d0
+    obtain ⟨_, _, _, _, args1, evtoa, rfl⟩ := d0.call_inv
+    obtain ⟨_, _, _, _, _, rfl, dhash, a1, rfl⟩ := args1.cons_inv
+    obtain ⟨rfl, rfl, rfl⟩ := a1.nil_inv
+    obtain ⟨_, _, _, _, args2, evhash, rfl⟩ := dhash.call_inv
+    rw [instanceName_plain_some] at evhash
+    obtain ⟨_, _, _, _, _, rfl, dinp, a2, rfl⟩ := args2.cons_inv
+    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    obtain ⟨rfl, rfl, rfl⟩ := Ingress.obsVar_ix Ingress.obs_find_head_ix dinp
+    simp [instanceName_plain_some]
   have hlen : bytes.length < 2 ^ 39 :=
     RomBound.bounded_length_lt good.2 hcall (by simp) hbytes
-  have hnat : Blake3.Pure.NativeInput bytes := by
-    show bytes.length < 2 ^ 64
-    exact Nat.lt_trans hlen (by decide)
-  let d : Bytes.Address := Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)
-  have hd_eq : d = Blake3.Pure.digest bytes :=
-    Aiur.Library.Blake3.hash_model_spec bytes hnat
-  have hty : (Ingress.digestV d).type = addrTy := by
-    have hf : (Value.type ∘ Ingress.bv : UInt8 → Aiur.Ty) = fun _ => .field :=
-      funext fun b => by rw [Function.comp_apply, Ingress.bv, Value.type]
-    rw [Ingress.digestV, Ingress.type_tuple, List.map_map, hf, List.map_const', Vector.length_toList]
-  refine ⟨d, ?_, ?_⟩
-  · refine ⟨m2.length, Ingress.digestV d, ?_, ?_, ?_⟩
-    · rw [he27]; exact congrArg (fun t => Value.ptr t m2.length) hty
-    · rw [hm26, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
-    · exact Ingress.repAddress_iff.mpr rfl
-  · rw [hd_eq, ProjAddrAux.blake3Pure_eq_ixAddr]
+  obtain ⟨_, hrep, _⟩ := Ingress.b2m16_bytes_to_addr_spec hstream (by omega) ev
+  exact ⟨Ingress.digest64ToVec (Cryptix.B2M16.root ⟨bytes.toArray⟩), hrep,
+    (Ingress.blake3Pure_eq bytes).symm⟩
 
 /-- The constructor-address operation serializes the exact wrapper before hashing it. -/
 private theorem projection_addr_ctor_bytes (c : ScopedCtx) {i j : F}
-    {bp r : SourceValue F} {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)}
+    {bp r : SourceValue F} {b : Address64} {h h' : Heap F} {calls : List (Call F)}
     (ev : ObsFn W "KernelCheck::projection_addr_ctor" [.field i, .field j, bp] h r h' calls)
     (hb : RepAddr h b bp) :
     ∃ (hashPtr : SourceValue F) (hashHeap : Heap F) (hashCalls : List (Call F)),
       RepBytes hashHeap
         (Ixon.serConstant ⟨.cPrj ⟨(ZMod.val i).toUInt64, (ZMod.val j).toUInt64, ixAddr b⟩,
           #[], #[], #[], #[]⟩).data.toList hashPtr ∧
-      ObsFn W "Blake3::bytes_to_addr" [hashPtr] hashHeap r h' hashCalls ∧
+      ObsFn W "B2M16::bytes_to_addr" [hashPtr] hashHeap r h' hashCalls ∧
       ∀ cl ∈ hashCalls, cl ∈ calls := by
   obtain ⟨v1, m2, cs12, v23, m24, cs34, m114, m127, m140, m153, v165, m166, cs176, m189, cs204,
     ev14, ev36, hm122, hm135, hm148, hm161, hm197, ev178, ev206, hc215⟩ :=
@@ -130,7 +110,7 @@ private theorem projection_addr_ctor_bytes (c : ScopedCtx) {i j : F}
         [.construct "Ixon::ConstructorProj" "Mk" [TagN.u64Value ni, TagN.u64Value nj, bp]]) := by
     simp only [Specs.Callees.ProjInfoRep]
     exact ⟨TagN.u64Value ni, TagN.u64Value nj, bp, b, rfl, hrepi, hrepj,
-      Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+      repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
   have hbytes := put_constant_step c ev178 _ _
     (.cPrj ⟨(ZMod.val i).toUInt64, (ZMod.val j).toUInt64, ixAddr b⟩) [] rfl
     ⟨_, _, _, _, _, rfl, hinfo, RepLinkedList.nil c1, RepLinkedList.nil c2,
@@ -157,15 +137,27 @@ theorem projection_addr_ctor_step (c : ScopedCtx) {args : List (SourceValue F)} 
 /-- The exact constructor wrapper is part of the actual hash trace, independently of
 semantic load facts or permissions for installed constants. -/
 theorem projection_addr_ctor_hashed (c : ScopedCtx) {i j : F}
-    {bp r : SourceValue F} {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)}
+    {bp r : SourceValue F} {b : Address64} {h h' : Heap F} {calls : List (Call F)}
     (ev : ObsFn W "KernelCheck::projection_addr_ctor" [.field i, .field j, bp] h r h' calls)
     (hb : RepAddr h b bp) :
     Hashed calls (Ixon.serConstant
       ⟨.cPrj ⟨(ZMod.val i).toUInt64, (ZMod.val j).toUInt64, ixAddr b⟩, #[], #[], #[], #[]⟩) := by
   obtain ⟨hashPtr, hashHeap, hashCalls, hbytes, hhash, hsub⟩ :=
     projection_addr_ctor_bytes c ev hb
-  have hstream : Ingress.Stream hashHeap _ hashPtr := hbytes
-  have hcall := (Ingress.bytes_to_addr_spec hstream hhash).2.2
+  have hstream : Ingress.Stream64 hashHeap _ hashPtr := hbytes
+  have hcall : (⟨"B2M16::hash", [hashPtr], hashHeap⟩ : Call F) ∈ hashCalls := by
+    have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.bytes_to_addr.lookup
+      (by simp [IxVM_A.B2M16.bytes_to_addr, ControlLower.hasControl]) hhash
+    simp only [IxVM_A.B2M16.bytes_to_addr, List.map, List.zip, List.zipWith] at d0
+    obtain ⟨_, _, _, _, args1, evtoa, rfl⟩ := d0.call_inv
+    obtain ⟨_, _, _, _, _, rfl, dhash, a1, rfl⟩ := args1.cons_inv
+    obtain ⟨rfl, rfl, rfl⟩ := a1.nil_inv
+    obtain ⟨_, _, _, _, args2, evhash, rfl⟩ := dhash.call_inv
+    rw [instanceName_plain_some] at evhash
+    obtain ⟨_, _, _, _, _, rfl, dinp, a2, rfl⟩ := args2.cons_inv
+    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    obtain ⟨rfl, rfl, rfl⟩ := Ingress.obsVar_ix Ingress.obs_find_head_ix dinp
+    simp [instanceName_plain_some]
   exact ⟨_, hsub _ hcall, rfl, hashPtr, rfl, hstream⟩
 
 namespace ProjAddrAux
@@ -207,14 +199,14 @@ theorem muts_member_at_spec :
       simp only [List.length_cons] at hk hlen
       exact ih (Nat.lt_of_succ_lt_succ hk) (Nat.lt_trans (Nat.lt_succ_self _) hlen) hzs ev57
 
-theorem projection_addr_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Bytes.Address}
+theorem projection_addr_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Address64}
     {i : Nat} {lp bp r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hi : i < ms.length) (hlen : ms.length < 2 ^ 39)
     (good : CoreGood c calls)
     (hms : Specs.Callees.MembersRep h ms lp)
     (hb : RepAddr h b bp)
     (ev : ObsFn W "Ingress::projection_addr" [lp, bp, .field (i : F)] h r h' calls) :
-    ∃ a : Bytes.Address, RepAddr h' a r ∧
+    ∃ a : Address64, RepAddr h' a r ∧
       ixAddr a = projAddr (Specs.Callees.memberProjInfo (ixAddr b) i ms[i]) := by
   obtain ⟨v1, m2, cs12, v31, m32, cs42, v198, m199, cs201, m231, m244, m257, m270, v282, m283,
     cs293, m306, cs321, ev14, ev44, sg206, hm239, hm252, hm265, hm278, hm314, ev295, ev323,
@@ -263,7 +255,7 @@ theorem projection_addr_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Byte
         refine ⟨hm1, ?_⟩
         rw [hv1]
         simp only [Specs.Callees.memberProjInfo, Specs.Callees.ProjInfoRep]
-        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
       | Indc _ _ hv _ _ _ =>
         rw [hmc] at hv; injection hv with _ hc _; exact absurd hc (by decide)
       | Recr _ _ _ hv _ _ _ =>
@@ -280,7 +272,7 @@ theorem projection_addr_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Byte
         refine ⟨hm1, ?_⟩
         rw [hv1]
         simp only [Specs.Callees.memberProjInfo, Specs.Callees.ProjInfoRep]
-        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
       | Recr _ _ _ hv _ _ _ =>
         rw [hmc] at hv; injection hv with _ hc _; exact absurd hc (by decide)
     | recr d =>
@@ -297,7 +289,7 @@ theorem projection_addr_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Byte
         refine ⟨hm1, ?_⟩
         rw [hv1]
         simp only [Specs.Callees.memberProjInfo, Specs.Callees.ProjInfoRep]
-        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, Bytes.repAddressRef_heapMono₂ addrTy E hb, rfl⟩
+        exact ⟨TagN.u64Value i, bp, b, rfl, hrepi, repAddress64Ref_heapMono₂ addrTy E hb, rfl⟩
   have hbytes := put_constant_step c ev295 _ _
     (Specs.Callees.memberProjInfo (ixAddr b) i ms[i]) [] rfl
     ⟨_, _, _, _, _, rfl, hseg.2, RepLinkedList.nil c1, RepLinkedList.nil c2,
@@ -339,7 +331,7 @@ theorem mapIdx_cons_eq {α β : Type} (f : Nat → α → β) (x : α) (xs : Lis
   | zero => simp [List.getElem?_mapIdx]
   | succ k => simp [List.getElem?_mapIdx]
 
-theorem build_recur_addrs_walk_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Bytes.Address}
+theorem build_recur_addrs_walk_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b : Address64}
     {lp bp : SourceValue F} (hlen : ms.length < 2 ^ 39) :
     ∀ (cur : List Ixon.MutConst) {i : Nat} {cur_p r : SourceValue F} {h h' : Heap F}
       {calls : List (Call F)},
@@ -349,7 +341,7 @@ theorem build_recur_addrs_walk_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b
       RepAddr h b bp →
       Specs.Callees.MembersRep h cur cur_p →
       ObsFn W "Ingress::build_recur_addrs_walk" [lp, bp, cur_p, .field (i : F)] h r h' calls →
-      ∃ as : List Bytes.Address, RepList addrListEnum RepAddr h' as r ∧
+      ∃ as : List Address64, RepList addrListEnum RepAddr h' as r ∧
         as.map ixAddr =
           cur.mapIdx fun k m => projAddr (Specs.Callees.memberProjInfo (ixAddr b) (i + k) m) := by
   intro cur
@@ -380,7 +372,7 @@ theorem build_recur_addrs_walk_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b
       have ext1 := ev68.heap_extends
       have hms' : Specs.Callees.MembersRep m58 ms lp :=
         RepLinkedList.mono (fun _ _ _ _ _ hx => hx) ext1 hms
-      have hb' : RepAddr m58 b bp := Bytes.repAddressRef_heapMono₂ addrTy ext1 hb
+      have hb' : RepAddr m58 b bp := repAddress64Ref_heapMono₂ addrTy ext1 hb
       have hrest_rep' : Specs.Callees.MembersRep m58 rest x_rest :=
         RepLinkedList.mono (fun _ _ _ _ _ hx => hx) ext1 hrest_rep
       have hv108 : v108 = .field ((i + 1 : Nat) : F) := by
@@ -390,10 +382,10 @@ theorem build_recur_addrs_walk_spec (c : ScopedCtx) {ms : List Ixon.MutConst} {b
       rw [hv108] at ev104
       obtain ⟨as_tail, has_tail, hmap_tail⟩ :=
         ih hdrop' hgood2 hms' hb' hrest_rep' ev104
-      have ha' : RepAddr m94 a v55 := Bytes.repAddressRef_heapMono₂ addrTy ev104.heap_extends ha
+      have ha' : RepAddr m94 a v55 := repAddress64Ref_heapMono₂ addrTy ev104.heap_extends ha
       subst he51 hm50
       refine ⟨a :: as_tail,
-        Lib.rep_store_cons (Bytes.repAddressRef_heapMono₂ addrTy) ha' has_tail, ?_⟩
+        Lib.rep_store_cons (repAddress64Ref_heapMono₂ addrTy) ha' has_tail, ?_⟩
       have hfn :
           (fun k y => projAddr (Specs.Callees.memberProjInfo (ixAddr b) (i + 1 + k) y)) =
           (fun k y => projAddr (Specs.Callees.memberProjInfo (ixAddr b) (i + (k + 1)) y)) := by

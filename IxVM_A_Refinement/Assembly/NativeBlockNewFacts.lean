@@ -42,16 +42,16 @@ the record the circuit loaded hashes to the address and decodes exactly with val
 projection record with empty tables is the canonical serialization of its info, at the member's
 projection address. -/
 theorem get_ci_induct_addr {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a b : Bytes.Address} {nl ty np ni nc u blk : SourceValue F} {i : F}
+    {a b : Address64} {nl ty np ni nc u blk : SourceValue F} {i : F}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (hbound : Bounded cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef Core.addrTy h' b blk) :
+    (hb : RepAddress64Ref Core.addrTy h' b blk) :
     Core.ixAddr a = Core.iprjAddr (Core.ixAddr b) (ZMod.val i) := by
   obtain ⟨rawBytes, blkBytes, cm, cb, xs, ind, b', i', -, haddr, hde, -, -, -, -, -, hb', hidx, -,
     hinfo, -, -, htv⟩ := Ingress.inductRecord_raw_tables_of_get_ci ev hbound ha hld
-  have hbb : b' = b := IxVMRep.repAddressRef_det U32.Goldilocks.compatible hb' hb
+  have hbb : b' = b := repAddress64Ref_inj hb' hb
   rw [hbb] at hinfo
   have hii : i = i' := by
     injection hidx
@@ -70,7 +70,7 @@ is that constructor's**: the twin of `iprj_key_block` (the store holds the const
 projection at its address; the projections a hashed block's addresses hold are its own). -/
 theorem cprj_key_block {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) {E : Ixon.Env}
     (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) {B b : _root_.Address}
-    {j' : Nat} (hproj : recordOf E (IxVM.V05.ctorAddr B 0 j') = some (constructorProjection B 0 j'))
+    {j' : Nat} (hproj : recordOf E (ctorAddr B 0 j') = some (constructorProjection B 0 j'))
     (hbh : Core.HashedBlockAt E b) {i j : Nat}
     (hkey : Core.keyOf t (Core.cprjAddr b i j) = Core.keyOf t (Core.cprjAddr B 0 j')) :
     b = B ∧ i.toUInt64 = (0 : Nat).toUInt64 ∧ j.toUInt64 = j'.toUInt64 := by
@@ -124,7 +124,7 @@ structure BlockInstall (c : Core.Ctx) (new : List (ConstantInfo .anon)) (B : _ro
   muts : cb.info = .muts #[.indc ind]
   formerRec : recordOf c.E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind))
   ctorRec : ∀ j < ind.ctors.size,
-    recordOf c.E (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j)
+    recordOf c.E (ctorAddr B 0 j) = some (constructorProjection B 0 j)
   bounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56
   used : Decl.UsedRefsStored c.t (appCtx c new).env cb
   former : ∃ ty₀ ty' : Ix.Kernel.Expr .anon,
@@ -280,9 +280,9 @@ end
 /-- **A load of the former's projection record**: its value is the record's inductive with the
 record's counts, member index `0`. -/
 theorem former_get_ci_value {E : Ixon.Env} {addr ptr : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {a : Bytes.Address}
+    {cs : List (Call F)} {a : Address64}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {B : _root_.Address}
     {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hrecA : recordOf E (Core.ixAddr a) = some (memberProjection B 0 (.indc ind)))
@@ -328,15 +328,15 @@ theorem former_get_ci_value {E : Ixon.Env} {addr ptr : SourceValue F} {h h' : He
 /-- **The record a loaded inductive's address holds is the loaded one**, with the block the
 load named. -/
 theorem get_ci_induct_record {E : Ixon.Env} {addr ptr : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {a : Bytes.Address} {nl ty np ni nc u blk idx : SourceValue F}
+    {cs : List (Call F)} {a : Address64} {nl ty np ni nc u blk idx : SourceValue F}
     (hdec : Ingress.EnvDecoded E) (hnc : ¬ View.HashedCollision { env := E } [] cs)
     (hbound : Bounded cs) (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]))
     {c₀ : Ixon.Constant} (hrec : recordOf E (Core.ixAddr a) = some c₀) :
-    ∃ (b : Bytes.Address) (i : F), Ix.Cert.recordAt E (Core.ixAddr a) = some c₀ ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧ idx = .field i ∧
+    ∃ (b : Address64) (i : F), Ix.Cert.recordAt E (Core.ixAddr a) = some c₀ ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧ idx = .field i ∧
       c₀.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ := by
   obtain ⟨rawBytes, blkBytes, cm, cb', xs, ind', b, i, hh, haddr, hde, -, -, -, -, -, hb, hidx,
     -, hinfo, -, -⟩ := Ingress.inductRecord_raw_of_get_ci ev hbound ha hld
@@ -354,9 +354,9 @@ variable {c : Core.Ctx} {new : List (ConstantInfo .anon)} {B : _root_.Address}
 
 /-- **`NewLoads.getCI`.** -/
 theorem BlockInstall.newGetCI (hI : BlockInstall c new B cb ind caps) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
       ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs → Core.Good (appCtx c new) cs →
-      Bytes.RepAddressRef Core.addrTy h a addr →
+      RepAddress64Ref Core.addrTy h a addr →
       (∃ cn ∈ new, cn.name = Core.keyOf c.t (Core.ixAddr a)) →
         ∃ ci, (appCtx c new).env.find? ((appCtx c new).stored.κ (Core.ixAddr a)) = some ci ∧
           Core.CIPtrRep (appCtx c new).stored.κ h' ptr ci := by
@@ -426,10 +426,10 @@ theorem BlockInstall.newGetCI (hI : BlockInstall c new B cb ind caps) :
 
 /-- **`NewLoads.getIprj`.** -/
 theorem BlockInstall.newGetIprj (hI : BlockInstall c new B cb ind caps) :
-    ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs →
       FamNew (appCtx c new).stored new (Core.ixAddr b) (ZMod.val i) →
-      Core.Good (appCtx c new) cs → Bytes.RepAddressRef Core.addrTy h b bp →
+      Core.Good (appCtx c new) cs → RepAddress64Ref Core.addrTy h b bp →
         ∃ ci, (appCtx c new).env.find?
             ((appCtx c new).stored.κ (Core.iprjAddr (Core.ixAddr b) (ZMod.val i))) = some ci ∧
           Core.CIPtrRep (appCtx c new).stored.κ h' ptr ci := by
@@ -469,10 +469,10 @@ theorem BlockInstall.newGetIprj (hI : BlockInstall c new B cb ind caps) :
 
 /-- **`NewLoads.getCprj`.** -/
 theorem BlockInstall.newGetCprj (hI : BlockInstall c new B cb ind caps) :
-    ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs →
       FamNew (appCtx c new).stored new (Core.ixAddr b) (ZMod.val i) →
-      Core.Good (appCtx c new) cs → Bytes.RepAddressRef Core.addrTy h b bp →
+      Core.Good (appCtx c new) cs → RepAddress64Ref Core.addrTy h b bp →
         (∃ ci₀, Core.CIPtrRep (appCtx c new).stored.κ h' ptr ci₀) ∧
         ∀ cv nP nF, (appCtx c new).env.find? ((appCtx c new).stored.κ
             (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j))) =
@@ -538,14 +538,14 @@ theorem BlockInstall.newGetCprj (hI : BlockInstall c new B cb ind caps) :
 
 /-- **`NewLoads.inductRecord`.** -/
 theorem BlockInstall.newInductRecord (hI : BlockInstall c new B cb ind caps) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
       (nl ty np ni nc u blk idx : SourceValue F),
       ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs →
       (∃ cn ∈ new, cn.name = Core.keyOf c.t (Core.ixAddr a)) → Core.Good (appCtx c new) cs →
-      Bytes.RepAddressRef Core.addrTy h a addr →
+      RepAddress64Ref Core.addrTy h a addr →
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-      ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-        Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧ Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+        Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧ RepAddress64Ref Core.addrTy h' b blk ∧
         idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ := by
   intro addr ptr h h' cs a nl ty np ni nc u blk idx ev hn good ha hld
   obtain ⟨c₀, hrec⟩ : ∃ c₀, recordOf c.E (Core.ixAddr a) = some c₀ := by
@@ -558,14 +558,14 @@ theorem BlockInstall.newInductRecord (hI : BlockInstall c new B cb ind caps) :
 
 /-- **`NewLoads.inductBlock`.** -/
 theorem BlockInstall.newInductBlock (hI : BlockInstall c new B cb ind caps) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a b : Bytes.Address)
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a b : Address64)
       (nl ty np ni nc u blk : SourceValue F) (i : F),
       ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs →
       (∃ cn ∈ new, cn.name = Core.keyOf c.t (Core.ixAddr a)) → Core.Good (appCtx c new) cs →
-      Bytes.RepAddressRef Core.addrTy h a addr →
+      RepAddress64Ref Core.addrTy h a addr →
       loadValue h' ptr =
         .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-      Bytes.RepAddressRef Core.addrTy h' b blk →
+      RepAddress64Ref Core.addrTy h' b blk →
       ∃ (cb' : Ixon.Constant) (xs : Array Ixon.MutConst) (ind' : Ixon.Inductive),
         Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb' ∧ cb'.info = .muts xs ∧
         xs[ZMod.val i]? = some (.indc ind') := by
@@ -614,10 +614,10 @@ theorem field_count_eq {n : Nat} {x : F} (hn : n < 72057594037927936)
 /-- **The loaded inductive is the new former, with the record's counts**, where its member is the
 new block's member `0`. -/
 theorem BlockInstall.formerLoad (hI : BlockInstall c new B cb ind caps)
-    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     {nl ty u blk : SourceValue F} {p m i : F}
     (ev : ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs) (good : Core.Good (appCtx c new) cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : RepAddress64Ref Core.addrTy h a ap)
     (hld : loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field p, .field m, .field 1, u, blk, .field i]))
     (hxa : Core.ixAddr a = Core.iprjAddr B 0) :
@@ -635,14 +635,14 @@ theorem BlockInstall.formerLoad (hI : BlockInstall c new B cb ind caps)
 
 /-- **`NewLoads.unitLike`.** -/
 theorem BlockInstall.newUnitLike (hI : BlockInstall c new B cb ind caps) :
-    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : ConstantVal .anon) (caps' : IndCaps .anon) (cvC : ConstantVal .anon) (nPc : Nat),
       ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs → Core.Good (appCtx c new) cs →
-      Bytes.RepAddressRef Core.addrTy h a ap →
+      RepAddress64Ref Core.addrTy h a ap →
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-      Bytes.RepAddressRef Core.addrTy h' b blk →
+      RepAddress64Ref Core.addrTy h' b blk →
       (appCtx c new).env.find? ((appCtx c new).stored.κ (Core.ixAddr a)) =
         some (.indInfo cvT caps') →
       Core.FewInductives (appCtx c new) (Core.ixAddr b) →
@@ -693,14 +693,14 @@ theorem BlockInstall.newUnitLike (hI : BlockInstall c new B cb ind caps) :
 
 /-- **`NewLoads.unitLikeRaw`.** -/
 theorem BlockInstall.newUnitLikeRaw (hI : BlockInstall c new B cb ind caps) :
-    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+    ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : ConstantVal .anon) (caps' : IndCaps .anon),
       ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' cs → Core.Good (appCtx c new) cs →
-      Bytes.RepAddressRef Core.addrTy h a ap →
+      RepAddress64Ref Core.addrTy h a ap →
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-      Bytes.RepAddressRef Core.addrTy h' b blk →
+      RepAddress64Ref Core.addrTy h' b blk →
       (appCtx c new).env.find? ((appCtx c new).stored.κ (Core.ixAddr a)) =
         some (.indInfo cvT caps') →
       ConstantInfo.indInfo cvT caps' ∈ new → Core.FewInductives (appCtx c new) (Core.ixAddr b) →

@@ -92,12 +92,12 @@ theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.
   obtain ⟨caps₀, hshape, -, -, -, -, -, -⟩ := Decl.nativePartsNoRec?_inv hp₀
   injection hshape with hhead hcs_eq
   injection hhead with hcv _
-  have hTname : p₀.cvT.name = keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) := by
+  have hTname : p₀.cvT.name = keyOf t (memberAddr B 0 (.indc ind)) := by
     rw [← hcv]
   -- each constructor of the recognised block is a constructor reading at its address
   have hctor : ∀ c ∈ p₀.ctors, ∃ j, j < ind.ctors.size ∧
       ∃ (ct : Ixon.Constructor) (tyj : Ix.Kernel.Expr .anon),
-        c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
+        c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
           ct.typ = .ok tyj := by
     intro c hc
@@ -130,7 +130,7 @@ theorem nativeNoRecFacts_of_outs_named_with_lim {calls : List (Call F)} {t : Ix.
     intro c hc e
     obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
     rw [hc1, hTname] at e
-    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -223,7 +223,7 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
   have hlenA' : ctorsA.length = ind.ctors.size := hlenA.trans hlenP
   have hfreshT : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none :=
     hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
-  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (IxVM.V05.ctorAddr B 0 j)) = none :=
+  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (ctorAddr B 0 j)) = none :=
     fun j hj => hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
   have hbaseT : (Core.keyOf t (Core.iprjAddr B 0)).base = Core.keyOf t (Core.iprjAddr B 0) :=
     Decl.base_of_isBaseKey (Decl.isBaseKey_keyOf t _)
@@ -232,9 +232,9 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
       show env.find? (Core.keyOf t (Core.iprjAddr B 0)).base = none
       rw [hbaseT]; exact hfreshT)
   have hTC : ∀ j < ind.ctors.size,
-      keyOf t (IxVM.V05.ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
+      keyOf t (ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
     intro j hj e
-    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -277,7 +277,7 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
     subst hA'
     exact ⟨j, c, cty', hj, hc, hA, rfl⟩
   have hrevName : ∀ ci ∈ (ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse,
-      ∃ j < ind.ctors.size, ci.name = keyOf t (IxVM.V05.ctorAddr B 0 j) := by
+      ∃ j < ind.ctors.size, ci.name = keyOf t (ctorAddr B 0 j) := by
     intro ci hci
     obtain ⟨j, c, cty', hj, hc, -, rfl⟩ := hrevMem ci hci
     obtain ⟨ct, cty'', -, -, -, -, hcn, -⟩ := hper j c hc
@@ -493,10 +493,10 @@ theorem nativeInstallOut_of_member_checked_lim {calls : List (Call F)} {t : Ix.K
         exact Or.inr ⟨tbl.structName, .projTable, rfl⟩
     · rcases List.mem_append.mp hci with hci | hci
       · obtain ⟨j, hj, hn⟩ := hrevName ci hci
-        exact Or.inl ⟨IxVM.V05.ctorAddr B 0 j,
+        exact Or.inl ⟨ctorAddr B 0 j,
           Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩, hn⟩
       · rw [List.mem_singleton.mp hci]
-        exact Or.inl ⟨IxVM.V05.memberAddr B 0 (.indc ind),
+        exact Or.inl ⟨memberAddr B 0 (.indc ind),
           Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩, rfl⟩
   · intro j hj
     obtain ⟨c, hc⟩ := hcOf j hj

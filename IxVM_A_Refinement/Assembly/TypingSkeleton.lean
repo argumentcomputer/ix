@@ -148,7 +148,7 @@ projection record has none: its address is a constant address of its block. -/
 def ConstAddrOf (A : _root_.Address) (c : Ixon.Constant) (x : _root_.Address) : Prop :=
   (x = A ∧ Standalone c) ∨
   ∃ ms i m, c.info = .muts ms ∧ ms[i]? = some m ∧
-    (x = IxVM.V05.memberAddr A i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ x = IxVM.V05.ctorAddr A i j)
+    (x = memberAddr A i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ x = ctorAddr A i j)
 
 /-- **A reference a step has to find stored**: the run's store holds a record at `x` that is
 no block and is in Lean's logic, with its block. -/
@@ -177,9 +177,9 @@ structure TopGraph (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (seeds : List _ro
   /-- A top-walked block's member and constructor projection records are in the store. -/
   members : ∀ B c ms, Top B → recordOf E₀ B = some c → c.info = .muts ms →
     ∀ i m, ms[i]? = some m →
-      recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
+      recordOf E₀ (memberAddr B i m) = some (memberProjection B i m) ∧
       ∀ ind j, m = .indc ind → j < ind.ctors.size →
-        recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
+        recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j)
   /-- A top-walked projection record is at a member's or a constructor's address of its
   block. -/
   projMember : ∀ a c, Top a → recordOf E₀ a = some c → IsProj c →
@@ -315,7 +315,7 @@ theorem TopGraph.block_record (hG : TopGraph t E₀ seeds Top rank) {A : _root_.
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} (hT : Top A) (hc : recordOf E₀ A = some c)
     (hms : c.info = .muts ms) {i : Nat} {m : Ixon.MutConst} (hm : ms[i]? = some m)
     {x : _root_.Address}
-    (hx : x = IxVM.V05.memberAddr A i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ x = IxVM.V05.ctorAddr A i j) :
+    (hx : x = memberAddr A i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ x = ctorAddr A i j) :
     ∃ P, recordOf E₀ x = some P ∧ IsProj P ∧ Ix.Cert.ownerOf x P = A := by
   obtain ⟨hmem, hctor⟩ := hG.members A c ms hT hc hms i m hm
   rcases hx with hx | ⟨ind, j, hind, hj, hx⟩
@@ -797,11 +797,11 @@ def ClaimExport
     (Walk : Ix.Kernel.RoleTable → List _root_.Address → Ixon.Env → Option Nat →
       (_root_.Address → Prop) → (_root_.Address → Nat) → Prop)
     (calls : List (Call F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (c : Ix.Claim), IxVM.V05.Claim.de bytes = .ok c →
-    packDigest (IxVM.V05.blake3 bytes) = d → InScopeTyping c →
+  ∀ (bytes : ByteArray) (c : Ix.Claim), Ix.Claim.de bytes = .ok c →
+    packDigest (Address.blake3Pure bytes) = d → InScopeTyping c →
       ∀ (V : View) (seeds : List _root_.Address), ClaimSeeds c V seeds →
         ∀ ctx, c.context? = some ctx → ∀ (tb : ByteArray) (t : Ix.Kernel.RoleTable),
-          IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t →
+          Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t →
           V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
             ∃ (E₀ : Ixon.Env) (lim : Option Nat) (Top : _root_.Address → Prop)
               (rank : _root_.Address → Nat),
@@ -829,7 +829,7 @@ theorem typing_skeleton
   · exact Or.inl hnc
   · refine Or.inr ?_
     have ht : t.check = .ok () :=
-      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
+      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
     have hextra : ∀ x ∈ committedFootprint, x ∈ bytes :: tb :: committedFootprint :=
       fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)
     rcases hclaim bytes c hde hdig hscope V seeds hseeds ctx hctx tb t hadm with
@@ -856,7 +856,7 @@ theorem typing_def_instance (calls : List (Call F))
     obtain ⟨b₀, t₀, hdef, hadm, -⟩ := StoreInhabit.preludePinned_default
     have ht₀ : t₀ = committedDefaultRoleTable := admitBinding_committedDefault hdef hadm
     rw [← ht₀]
-    exact IxVM.V05.roles_nodup_of_admitBinding hadm
+    exact roles_nodup_of_admitBinding hadm
   refine consistentReadOver_of_stored (E₀ := {}) (tableShape_def.{u} hall) hroles ⟨?_, ?_⟩ ?_ ?_ ?_
   · intro a lc h
     rw [TableInhabit.emptyStore_consts] at h

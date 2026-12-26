@@ -50,8 +50,8 @@ def ProjGuardRunReading : Prop :=
     {x_rc x_block r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {i f : F}
     (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
     (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, .field i, .field f] h r h' calls)
-    {b : Bytes.Address} (hrc : c.rc h x_rc)
-    (hb : Bytes.RepAddressRef addrTy h b x_block)
+    {b : Address64} (hrc : c.rc h x_rc)
+    (hb : RepAddress64Ref addrTy h b x_block)
     (hres : c.FamAt (ixAddr b) (ZMod.val i))
     {cvC : Ix.Kernel.ConstantVal .anon} {nP nF : Nat} {tbl : Ix.Kernel.ProjTable .anon}
     (hctor : c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) =
@@ -88,7 +88,7 @@ private theorem recordOf_eq_recordAt_decoded {E : Ixon.Env} (hd : Ingress.EnvDec
   | none => rfl
   | some lc =>
     obtain ⟨c, hc, hdec⟩ := hd a lc hget
-    change (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
+    change (Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
     rw [hdec, hc]
     rfl
 

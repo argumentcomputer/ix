@@ -206,8 +206,8 @@ represents the canonical constant under every keying that agrees with the table'
 references the block uses and on the block's member addresses. -/
 theorem get_ci_iprj_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.InductiveProj} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .iPrj p)
@@ -233,7 +233,7 @@ theorem get_ci_iprj_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F
     rw [hb, hdec] at hex
     exact Except.ok.inj hex
   subst hc
-  have haddr' : Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) :=
+  have haddr' : Core.ixAddr a = memberAddr p.block p.idx.toNat (.indc ind) :=
     haddr.symm.trans (iprj_canonical ind hex htv hinfo).2
   have hkey : keyOf t (Core.ixAddr a) = Core.keyOf t (Core.iprjAddr p.block p.idx.toNat) := by
     rw [haddr', memberAddr_indc, keyOf_eq]
@@ -263,8 +263,8 @@ theorem get_ci_iprj_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F
 /-- **`get_ci_iprj_load_canon` at any keying**: a direct member load on a held block. -/
 theorem get_ci_iprj_load_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_iprj" [blkArg, .field i] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts ms)
@@ -309,8 +309,8 @@ addresses, where every constructor of the member has its position as stored inde
 of its type. The constructor named by the load is in the record. -/
 theorem get_ci_cprj_load_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [blkArg, .field i, .field j] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts ms)
@@ -373,7 +373,7 @@ of 32 bytes.** Role keys are keys of the table's addresses; an `.id` key is the 
 address itself. The fold stores constants only at the keys of record addresses (hashes) and at
 derived keys, so the clause is a fact about the fold's store, not about any one prefix. -/
 def HashKeyed (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon) : Prop :=
-  ∀ ci ∈ env.consts, ∀ y : _root_.Address, ci.name = Core.keyOf t y → y.hash.size = 32
+  ∀ ci ∈ env.consts, ∀ y : _root_.Address, ci.name = Core.keyOf t y → y.hash.size = 64
 
 /-- The marker input of the constructor stage, from the store clause. -/
 theorem HashKeyed.marker_none {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .anon}
@@ -385,7 +385,7 @@ theorem HashKeyed.marker_none {t : Ix.Kernel.RoleTable} {env : Ix.Kernel.Env .an
 address.** -/
 theorem HashKeyed.append {t : Ix.Kernel.RoleTable} (htwf : t.wf = true)
     {env : Ix.Kernel.Env .anon} (h : HashKeyed t env) {new : List (Ix.Kernel.ConstantInfo .anon)}
-    (hnew : ∀ ci ∈ new, (∃ x : _root_.Address, ci.name = Core.keyOf t x ∧ x.hash.size = 32) ∨
+    (hnew : ∀ ci ∈ new, (∃ x : _root_.Address, ci.name = Core.keyOf t x ∧ x.hash.size = 64) ∨
       ∀ y : _root_.Address, ci.name ≠ Core.keyOf t y) :
     HashKeyed t ⟨new ++ env.consts⟩ := by
   intro ci hci y hy
@@ -414,7 +414,7 @@ theorem recordAt_of_recordOf {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) {a : _
 /-- The exact decoding at an address of the store, in the form the ingress record lemmas take. -/
 theorem decoded_at_of_recordOf {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
     (h : recordOf E a = some c) :
-    ∀ lc, E.consts.get? a = some lc → IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
+    ∀ lc, E.consts.get? a = some lc → Ixon.deConstantExact lc.rawBytes = .ok c := by
   intro lc hlc
   obtain ⟨lc₀, hlc₀, hex⟩ := LoadedReads.recordOf_inv h
   rw [hlc₀] at hlc
@@ -560,8 +560,8 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
     rfl
   -- a load at the former's projection record
   have formerLoad : ∀ {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-      {a : Bytes.Address}, ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs →
-      Core.Good ⟨E, env, t, lim⟩ cs → Bytes.RepAddressRef Core.addrTy h a addr →
+      {a : Address64}, ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs →
+      Core.Good ⟨E, env, t, lim⟩ cs → RepAddress64Ref Core.addrTy h a addr →
       Core.keyOf t (Core.ixAddr a) = Core.keyOf t (Core.iprjAddr B 0) →
       Core.ixAddr a = Core.iprjAddr B 0 ∧
         Core.CIPtrRep κS h' ptr
@@ -581,7 +581,7 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
     rw [hk] at hr
     exact ⟨hx, hr⟩
   -- the block of a member load whose member key is the former's
-  have memberBlock : ∀ {b : Bytes.Address} {i : F}, Core.HashedBlockAt E (Core.ixAddr b) →
+  have memberBlock : ∀ {b : Address64} {i : F}, Core.HashedBlockAt E (Core.ixAddr b) →
       Core.keyOf t (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) =
         Core.keyOf t (Core.iprjAddr B 0) →
       Core.ixAddr b = B ∧ ZMod.val i = 0 :=
@@ -660,7 +660,7 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
     have hx : Core.ixAddr a = Core.iprjAddr B 0 := Core.keyOf_inj htwf hkey
     obtain ⟨rawBytes, blkBytes, cm, cb', xs, ind', b', i', hhA, haA, hexA, -, hhB, haB, hexB, -,
       hbrep, hidx, -, hinfo, hcb, hxs⟩ := Ingress.inductRecord_raw_of_get_ci ev good.2 ha hld
-    have hbb : b = b' := Bytes.repAddressRef_inj U32.Goldilocks.compatible hblk hbrep
+    have hbb : b = b' := repAddress64Ref_inj hblk hbrep
     subst hbb
     have hii : i = i' := Value.field.inj hidx
     subst hii
@@ -685,7 +685,7 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
       rw [hx]
       exact recordAt_of_recordOf hdec hproj
     have hdecA : ∀ lc, E.consts.get? (Core.ixAddr a) = some lc →
-        IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
+        Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
       rw [hx]
       exact decoded_at_of_recordOf hproj
     obtain ⟨nl', ty'', u', blk', b', hld', hb', hbB', -, -⟩ :=
@@ -711,7 +711,7 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
       simp only [h0, h0', Nat.cast_zero, ZMod.val_zero] at fieldValues
       exact fieldValues.symm
     rw [hblkEq] at hb'
-    have hbb : b = b' := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb hb'
+    have hbb : b = b' := repAddress64Ref_inj hb hb'
     subst hbb
     have hblock' : recordOf E (Core.ixAddr b) = some cb := by
       rw [hbB']

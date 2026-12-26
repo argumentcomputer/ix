@@ -26,7 +26,7 @@ set_option linter.unusedVariables false
 
 /-! ## Helpers -/
 
-private theorem ixAddr_inj {a b : Bytes.Address} (h : ixAddr a = ixAddr b) : a = b := by
+private theorem ixAddr_inj {a b : Address64} (h : ixAddr a = ixAddr b) : a = b := by
   rcases a with ⟨arrA, _⟩
   rcases b with ⟨arrB, _⟩
   injection h with h1
@@ -316,7 +316,7 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨rfl, rfl⟩ := tuple2_inj he1
     obtain ⟨taddr, ust, rfl, hta, hust⟩ := hHT.const_of_load ld118
     -- address, parameter-arity, and level-arity tests
-    obtain ⟨rfl, -⟩ := Lib.address_eq_spec ev166 hta (Bytes.repAddressRef_heapMono₂ addrTy X69 hp)
+    obtain ⟨rfl, -⟩ := Lib.address_eq64_spec ev166 hta (repAddress64Ref_heapMono₂ addrTy X69 hp)
     obtain ⟨rfl, -⟩ := PrimNat.kl_length ev209 (tml_mono e166 hTA)
     have hlenTA_lt : TA.length < 2 ^ 39 := RomBound.bounded_length_lt good.2
       (c := ⟨Obs.Names.«Lists::length<&KernelTypes::KExprNode>», [x_targs], m155⟩) (by simp)
@@ -378,7 +378,7 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have hctorLoad := ih.get (.callees .get_ci_cprj) (by lt_calls) ev405
       blk i 0 b rfl (good.allowedTop (by simp_all)) (ScopedCtx.famAt_of_ind hfindI hnameT)
       (good.sub fun z hz => by simp [hz])
-      (Bytes.repAddressRef_heapMono₂ addrTy X303 hb)
+      (repAddress64Ref_heapMono₂ addrTy X303 hb)
     have hstored := hcj
     rw [hctor] at hstored
     obtain ⟨vC, hldC, hciC⟩ := hctorLoad.2 cvj cnP cnF
@@ -391,7 +391,7 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨rfl, rfl, rfl⟩ := Ix.Kernel.ConstantInfo.ctorInfo.inj hctor_inj
     obtain ⟨cpa, hcpa, hcpaa⟩ := ih.get (.callees .projection_addr_ctor) (by lt_calls) ev494
       i 0 blk b rfl (good.sub fun z hz => by simp [hz])
-      (Bytes.repAddressRef_heapMono₂ addrTy X389 hb)
+      (repAddress64Ref_heapMono₂ addrTy X389 hb)
     have hκ : rl.ctor = c.κ (ixAddr cpa) := by rw [hctor, hcpaa, ZMod.val_zero]
     have hrescpa : c.κ (ixAddr cpa) ≠ unresolvedKey := by
       rw [hcpaa, ZMod.val_zero]; exact hc.res_of_find hstored
@@ -403,7 +403,7 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       obtain ⟨ls', hls', hlseq'⟩ := LvListRep.mono Y535 hust
       have : Resolved (c.κ (ixAddr cpa)) := ⟨hrescpa⟩
       rw [hκ]
-      exact .const hcell535 (Bytes.repAddressRef_heapMono₂ addrTy e535 hcpa) hls' hlseq'
+      exact .const hcell535 (repAddress64Ref_heapMono₂ addrTy e535 hcpa) hls' hlseq'
     have hs535 : SpineHead m535 (.ptr (.enum kexprEnum) m482.length)
         (.ptr (.enum kexprEnum) m482.length) :=
       .head (loadValue_enum_cell hcell535) (by decide)
@@ -413,11 +413,11 @@ theorem eta_iota_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have hs519 := apply_spine_head cs529.length (Nat.le_refl _) ev531 hs535
     obtain ⟨m, hm_eq, hFAB0⟩ := ih.get (.whnf .apply_n_projs) (by lt_calls) ev583
       v518 par major (.field (cnF : F)) (.field 0) rfl (good.sub fun z hz => by simp [hz])
-      d Γ _ p M (cnF : F) 0 happTA (Bytes.repAddressRef_heapMono₂ addrTy X519 hp)
+      d Γ _ p M (cnF : F) 0 happTA (repAddress64Ref_heapMono₂ addrTy X519 hp)
       (hc.res_of_find hfindI)
       (hc.loads.ctorIndPerm _ _ _ _ _ _ _ _ _
         (Ingress.hashedBlockAt_of_get_ci_cprj (good.sub fun z hz => by simp [hz]).raw
-          (Bytes.repAddressRef_heapMono₂ addrTy X303 hb) ev405) hfindI hnameT hstored)
+          (repAddress64Ref_heapMono₂ addrTy X303 hb) ev405) hfindI hnameT hstored)
       (Tm.mono X519 hM) rfl rfl
     have hs571 := apply_n_projs_head cs581.length (Nat.le_refl _) ev583 hs519
     obtain ⟨hdF, spF, HF, FAs, heF, hHF, hFAs, hFAB_eq⟩ := ih.get (.subst .collect_spine)
@@ -670,7 +670,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have ih420 : IH c cs420 := ih.mono (by simp only [List.length_cons, List.length_append]; omega)
     have hbm_few : (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
         ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧ CoreGood c cs3 ∧
-          Bytes.RepAddressRef addrTy h3 b bq) ∧ FewInductives c (ixAddr b) := by
+          RepAddress64Ref addrTy h3 b bq) ∧ FewInductives c (ixAddr b) := by
       match Obs.«KernelWhnf::struct_is_rec».obs ev422 with
       | .Induct_other (he173 := he1) .. => exact (NatAux.field_one_ne_zero he1.symm).elim
       | .other (he180 := he1) .. => exact (NatAux.field_one_ne_zero he1.symm).elim
@@ -681,7 +681,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
         obtain ⟨cm_sr, b_sr, _, hcm_sr, hb_sr, -, hinfo_sr⟩ := hc.loads.inductRecord
           x_parent p9_sr m352 m2_sr cs15_sr p w42 w43 w44 w45 w46 w47 x_block_sr w48
           ev17_sr (hgood420.allowedTop (by rw [hc168_sr]; simp)) (by resolve_key) hgood15.raw
-          (Bytes.repAddressRef_heapMono₂ addrTy Y352 hp) ld11_sr
+          (repAddress64Ref_heapMono₂ addrTy Y352 hp) ld11_sr
         rw [hcm] at hcm_sr
         injection hcm_sr with hcm_eq
         subst hcm_eq
@@ -768,7 +768,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
         exact ⟨bq, h3, h4, cs3, ev3, hg3.raw, hb3⟩)
       ⟨x_parent, .field 0, m352, m409, cs420, ev422_keep,
         fun h01 => NatAux.field_one_ne_zero h01.symm, hgood420.raw,
-        Bytes.repAddressRef_heapMono₂ addrTy Y352 hp⟩
+        repAddress64Ref_heapMono₂ addrTy Y352 hp⟩
       hl_f hnz_f
     obtain ⟨tus, htus⟩ := hetaUse.ctorHead cvj hcj_cprj
     have hetaCtor_rl : caps.etaCtor = some rl.ctor := by
@@ -788,7 +788,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       hgood575 (RCRep.mono X466 hrc) d Γ (types_mono X466 htypes)
       k nl rt np ni nm nmi rules kf cv mI rP rl p (.indInfo cvT caps) (.field (nIT : F))
       (.field (nCT : F)) w310 A (RecRedHyps.mono X466 hrr').1 hrleta
-      (Bytes.repAddressRef_heapMono₂ addrTy (e295.trans Y466) hp) hmh hfindI
+      (repAddress64Ref_heapMono₂ addrTy (e295.trans Y466) hp) hmh hfindI
       (CIRep.mono Y466 hciI')
       (fun b' nPT' i' cvT' cvc' caps' cnP' cnF' hici hinp hnPT' hidx hb' hcj' => by
         obtain ⟨rfl, rfl⟩ := Ix.Kernel.ConstantInfo.indInfo.inj hici
@@ -798,7 +798,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
         subst nPT'
         have hi'_eq : i' = i := (NatAux.field_inj hidx).symm
         subst i'
-        have hb'_eq : b' = b := addr_det hb' (Bytes.repAddressRef_heapMono₂ addrTy Y466 hb)
+        have hb'_eq : b' = b := addr_det hb' (repAddress64Ref_heapMono₂ addrTy Y466 hb)
         subst b'
         rw [hcj] at hcj'
         obtain ⟨rfl, rfl, rfl⟩ := Ix.Kernel.ConstantInfo.ctorInfo.inj (Option.some.inj hcj')
@@ -823,7 +823,7 @@ theorem try_struct_eta_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       rc rt lvls sp np nm nmi ni rules x_parent x_fab types rfl
       (good.sub fun z hz => by simp [hz]) (RCRep.mono X564 hrc) d Γ (types_mono X564 htypes)
       k us nl kf cv mI rP [rl] p As FAB (RecRedHyps.mono X564 hrr') hlen
-      (Bytes.repAddressRef_heapMono₂ addrTy (e295.trans (Y466.trans e577)) hp) hmh
+      (repAddress64Ref_heapMono₂ addrTy (e295.trans (Y466.trans e577)) hp) hmh
       (tml_mono X564 hAs) hFAB (by rw [hget]; exact hredM) x hr
 
 /-! ## `red_rec` -/
@@ -864,7 +864,7 @@ theorem red_rec_step (c : ScopedCtx)
       ObsFn W "KernelCheck::rec_to_parent_addr" [rt, np, nm, nmi, ni] m286 v370 m449 cs457 →
       cs457.length < calls.length →
       CoreGood c cs457 →
-      ∃ p : Bytes.Address, RepAddr m449 p v370 ∧ Specs.Whnf.MajorHead c cv mI p := by
+      ∃ p : Address64, RepAddr m449 p v370 ∧ Specs.Whnf.MajorHead c cv mI p := by
     intro m286 m449 v370 cs457 ext286 ev459 hlt457 hgood457
     obtain ⟨p, dom, us_p, hp, hdom, hfn⟩ := ih.get (.callees .rec_to_parent_addr) hlt457 ev459
       rt p' m' mi' i' (by rw [hnp, hnm, hnmi, hni]) hgood457 _

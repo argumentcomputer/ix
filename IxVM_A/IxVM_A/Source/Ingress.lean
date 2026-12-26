@@ -15,7 +15,7 @@ def load_verified_constant := aiur_fn⟦
       let raw = (*(addr));
       let (idx, len) = IxVMCompat::io_get_info(2, raw);
       let bytes = IxByteStream::read_finite_byte_stream(2, idx, len);
-      Blake3::verify_bytes_against(bytes, raw);
+      B2M16::verify_bytes_against(bytes, raw);
       let (constant, rest) = IxonDeserialize::get_constant(bytes);
       let Lists::Node::Nil = (*(rest));
       constant
@@ -39,7 +39,7 @@ def definition_hint := aiur_fn⟦
 
 def load_constant_hint := aiur_fn⟦
   fn load_constant_hint(addr: Bytes::AddressRef) -> Field {
-      hint::<Field>("ixvm.io.tag", (3, Blake3::address_to_fields((*(addr)))))
+      hint::<Field>("ixvm.io.tag", (3, B2M16::address_to_fields((*(addr)))))
     }
 ⟧
 
@@ -48,7 +48,7 @@ def load_verified_blob := aiur_fn⟦
       let raw = (*(addr));
       let (idx, len) = IxVMCompat::io_get_info(4, raw);
       let bytes = IxByteStream::read_finite_byte_stream(4, idx, len);
-      Blake3::verify_bytes_against(bytes, raw);
+      B2M16::verify_bytes_against(bytes, raw);
       bytes
     }
 ⟧
@@ -257,7 +257,7 @@ def projection_addr := aiur_fn⟦
                                 (&(Lists::Node::Nil)),
                                 (&(Lists::Node::Nil)));
       let bytes = IxonSerialize::put_constant(proj_c, (&(Lists::Node::Nil)));
-      Blake3::bytes_to_addr(bytes)
+      B2M16::bytes_to_addr(bytes)
     }
 ⟧
 

@@ -148,9 +148,9 @@ structure WalkedRec (calls : List (Call F)) (bAddr : _root_.Address)
   depth : Nat
   hsz : rawBytes.size < 4294967296
   hhashed : Hashed calls rawBytes
-  hblake : IxVM.V05.blake3 rawBytes = addr
-  hde : IxVM.V05.Ixon.deConstant rawBytes = .ok c
-  hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c
+  hblake : Address.blake3Pure rawBytes = addr
+  hde : Ixon.deConstant rawBytes = .ok c
+  hdeExact : Ixon.deConstantExact rawBytes = .ok c
   hchecked :
     (∃ ms, c.info = .muts ms ∧
       ∀ (k : Nat), k < ms.size → MutsMemberCheckedAtFull calls bAddr t addr ms k) ∨
@@ -271,15 +271,15 @@ structure ClaimableSeed (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     (a : _root_.Address) : Prop where
   notInert : ¬ IxVM.Consistency.InertAt t a
   selfSafe : ∃ raw₁ c₁,
-    Hashed calls raw₁ ∧ IxVM.V05.blake3 raw₁ = a ∧
-    IxVM.V05.Ixon.deConstant raw₁ = .ok c₁ ∧ IxVM.Consistency.InLogic c₁
+    Hashed calls raw₁ ∧ Address.blake3Pure raw₁ = a ∧
+    Ixon.deConstant raw₁ = .ok c₁ ∧ IxVM.Consistency.InLogic c₁
   ownerCase : ∃ raw₀ c₀,
-    Hashed calls raw₀ ∧ IxVM.V05.blake3 raw₀ = a ∧
-    IxVM.V05.Ixon.deConstant raw₀ = .ok c₀ ∧
+    Hashed calls raw₀ ∧ Address.blake3Pure raw₀ = a ∧
+    Ixon.deConstant raw₀ = .ok c₀ ∧
     (Ix.Cert.ownerOf a c₀ = a ∨
       ∃ rawB cb, Hashed calls rawB ∧
-        IxVM.V05.blake3 rawB = Ix.Cert.ownerOf a c₀ ∧
-        IxVM.V05.Ixon.deConstant rawB = .ok cb ∧ IxVM.Consistency.InLogic cb)
+        Address.blake3Pure rawB = Ix.Cert.ownerOf a c₀ ∧
+        Ixon.deConstant rawB = .ok cb ∧ IxVM.Consistency.InLogic cb)
 
 theorem ClaimableSeed.mono {cs₁ cs₂ : List (Call F)} {t : Ix.Kernel.RoleTable} {a : _root_.Address}
     (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂) (hs : ClaimableSeed cs₁ t a) :
@@ -1367,8 +1367,8 @@ theorem record_unsafe_zero_spec {x_addr : SourceValue F} {addr : _root_.Address}
     Heap.Extends h h' ∧
     ∃ rawBytes c,
       Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = addr ∧
-      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = addr ∧
+      Ixon.deConstant rawBytes = .ok c ∧
       IxVM.Consistency.InLogic c := by
   rcases Obs.«KernelClaim::record_unsafe».obs ev with
     ⟨m2, cs12, _, _, _, _, x_kind, x_safety, _, _, _, _, cs142, ev14, ev144, hc161⟩ |
@@ -1756,10 +1756,10 @@ private theorem list_length_le_mutConst_resourceSum :
 
 theorem muts_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c)
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c)
     (hms : c.info = .muts ms) :
     ms.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hlen := list_length_le_mutConst_resourceSum ms.toList
   rw [Array.length_toList] at hlen
   have hinfo : ms.size ≤ c.resourceSize := by
@@ -1771,9 +1771,9 @@ theorem muts_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant} {ms : Arra
 
 private theorem refs_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -1798,7 +1798,7 @@ private theorem run_check_transitive_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr :
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCFullRep t bAddr lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::walk_refs_transitive"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -1985,7 +1985,7 @@ private theorem run_check_transitive_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr :
       have ext_guard : Heap.Extends m540 m_quot := ev561.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev621
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m611 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m611 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -2146,21 +2146,21 @@ theorem run_check_transitive_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
 
 private theorem addrVal_of_load {h : Heap F} {p v : SourceValue F} {a : _root_.Address}
     (ha : BaseSeams.addr h p a) (hl : loadValue h p = .ok v) :
-    ∃ d : Bytes.Address, v = Ingress.digestV d ∧ ixAddr d = a := by
+    ∃ d : Address64, v = Ingress.digestV d ∧ ixAddr d = a := by
   obtain ⟨d, hd, hix⟩ := ha
   exact ⟨d, Ingress.load_repAddressRef hd hl, hix⟩
 
-private theorem addr_of_snoc {h : Heap F} {d : Bytes.Address} {a : _root_.Address}
+private theorem addr_of_snoc {h : Heap F} {d : Address64} {a : _root_.Address}
     (hix : ixAddr d = a) :
     BaseSeams.addr (h ++ [Ingress.digestV d]) (.ptr (Ingress.digestV d).type h.length) a :=
   ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc h (Ingress.digestV d)), hix⟩
 
 private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) :
     ∀ (fuel : Nat),
-      (∀ {d_b d_a : Bytes.Address} {addr : _root_.Address}
+      (∀ {d_b d_a : Address64} {addr : _root_.Address}
          {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel →
          ixAddr d_b = b.address →
@@ -2192,7 +2192,7 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCFullRep t b.address lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::env_walk_refs_all"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -2433,7 +2433,7 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
       have ext_guard : Heap.Extends m700 m_quot := ev721.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev781
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m771 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m771 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -2618,9 +2618,9 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
 
 theorem check_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
-    {d_b d_a : Bytes.Address} {addr : _root_.Address}
+    {d_b d_a : Address64} {addr : _root_.Address}
     {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hix_b : ixAddr d_b = b.address)
     (hix_a : ixAddr d_a = addr)
@@ -2637,13 +2637,13 @@ theorem check_owned_spec {V : View} {extra : List ByteArray}
 
 theorem walk_leaves_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
-    (as : List Bytes.Address) :
+    (as : List Address64) :
     ∀ {lim : Nat} {x_rc x_leaves r : SourceValue F}
       {h h' : Heap F} {calls : List (Call F)},
       RCFullRep t b.address lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves →
       ObsFn Obs.W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h r h' calls →
       V.HashedCollision extra calls ∨
       (Heap.Extends h h' ∧
@@ -2679,7 +2679,7 @@ theorem walk_leaves_owned_spec {V : View} {extra : List ByteArray}
         hcoll | ⟨ext1, hseed_hd, recs₁, hmem₁, hcl₁, hdep₁⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       rcases ih (hrc.mono ext1)
-          (repList_heapMono₂ _ (Bytes.repAddressRef_heapMono₂ addrTy) ext1 hrest) ev117 with
+          (repList_heapMono₂ _ (repAddress64Ref_heapMono₂ addrTy) ext1 hrest) ev117 with
         hcoll | ⟨ext2, hseed_tl, recs₂, hmem₂, hcl₂, hdep₂⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       have hsub₁ : ∀ cl ∈ cs53, cl ∈ calls := fun cl hcl => by rw [hc134]; simp [hcl]

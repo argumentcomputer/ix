@@ -54,7 +54,7 @@ theorem overUnitStep_recLate_tied {L : Ix.Kernel.Env .anon → NativeFam .anon �
     (hL : LinkLaws L) {t : Ix.Kernel.RoleTable} {G : Nat → Prop} {R E₀ Ec : Ixon.Env}
     {envT : Ix.Kernel.Env .anon} {lim₀ : Option Nat} {A : _root_.Address} {c : Ixon.Constant}
     {rc : Ixon.Recursor} (Q : _root_.Address → Prop) (ht : t.check = .ok ())
-    (hinfo : c.info = .recr rc) (hsz : A.hash.size = 32) (hRc : RecordsFor R Ec)
+    (hinfo : c.info = .recr rc) (hsz : A.hash.size = 64) (hRc : RecordsFor R Ec)
     (hc₀ : Carried lim₀) (hl₀ : LimWithin G t lim₀) (hop : keyOf t A ∉ RoleOps.opNames)
     (hparent : ∀ env, StepAt.{u} t envT E₀ Ec lim₀ A c env →
       ∃ P ip, RecParent t Ec env P ip ∧ (recordOf R P).isSome = true ∧ Q P)

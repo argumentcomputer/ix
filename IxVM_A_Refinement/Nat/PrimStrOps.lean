@@ -52,7 +52,8 @@ theorem utf8EncodeChar_prefix_inj {c₁ c₂ : Char} {t₁ t₂ : List UInt8}
   have hbyte : ∀ {a b : Nat}, a < 256 → b < 256 → UInt8.ofNat a = UInt8.ofNat b → a = b := by
     intro a b ha hb heq
     have := congrArg UInt8.toNat heq
-    rwa [Ingress.toNat_ofNat_lt ha, Ingress.toNat_ofNat_lt hb] at this
+    simp only [UInt8.toNat_ofNat', Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this
+    exact this
   rw [Utf8Aux.utf8EncodeChar_eq, Utf8Aux.utf8EncodeChar_eq] at h
   by_cases h1a : c₁.toNat ≤ 127 <;> by_cases h2a : c₂.toNat ≤ 127
   · simp only [h1a, h2a, ↓reduceIte, List.cons_append, List.nil_append, List.cons.injEq] at h
@@ -315,7 +316,7 @@ theorem stringOfList_stored_of_strLit {env : Ix.Kernel.Env .anon}
   | some ci => exact ⟨ci, rfl⟩
 
 theorem key_res_of_stored {c : ScopedCtx} (hc : ScopedCoreBase c) {ro : Ix.Kernel.Role}
-    {a : Bytes.Address} (hb : c.t.addressOf? ro = some (ixAddr a))
+    {a : Address64} (hb : c.t.addressOf? ro = some (ixAddr a))
     (hst : ∃ ci, c.env.find? (.role ro) = some ci) :
     c.κ (ixAddr a) ≠ unresolvedKey := by
   obtain ⟨ci, hci⟩ := hst
@@ -344,7 +345,7 @@ theorem strPrimOp_mem_stored {ro : Ix.Kernel.Role} {o : Nat}
   · exact absurd rfl hne
   all_goals decide
 
-theorem strOpAt_key_and_prim {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Bytes.Address} {o : Nat}
+theorem strOpAt_key_and_prim {c : ScopedCtx} (hc : ScopedCoreBase c) {a : Address64} {o : Nat}
     {ro : Ix.Kernel.Role} (hro : Specs.Nat.strPrimOp ro = some o) (hne : ro ≠ .stringOfList)
     (haddr : c.t.addressOf? ro = some (ixAddr a)) (hforce : c.inForce ro) :
     PrimEqnEnv c.env ∧ c.κ (ixAddr a) = .role ro := by
@@ -419,24 +420,26 @@ theorem u32_fromField_4x {n : Nat} {v_mul v_u32 w0 w1 w2 w3 : SourceValue F}
       4 * n = c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) := by
   have hm := PrimInt.field_mul_eq op_mul
   subst hm
-  obtain ⟨c0, c1, c2, c3, rfl, rfl, hval, _⟩ := Ingress.u32_fromField ev_ff
-  obtain ⟨hbytes, rfl⟩ := Ingress.u32_toBytes ev_tb
-  simp only [Ingress.w4, Ingress.bv, Value.tuple.injEq, List.cons.injEq, and_true] at hbytes
+  obtain ⟨c0, c1, c2, c3, rfl, rfl, hval, _⟩ := Lib.u32_from_field_spec ev_ff
+  obtain ⟨hbytes, rfl⟩ := Lib.u32_to_bytes_spec ev_tb
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hbytes
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hbytes
   have hcast : ((n : F) * (4 : F)) = ((4 * n : Nat) : F) := by push_cast; ring
-  rw [hcast, NatAux.val_natCast (by show _ < 18446744069414584321; omega), Aiur.Library.Blake3.wordOfBytes_toNat] at hval
-  simp only [Aiur.Library.U32.pack] at hval
-  exact ⟨c0, c1, c2, c3, rfl, rfl, rfl, rfl, rfl, rfl, by omega⟩
+  rw [hcast, NatAux.val_natCast (by show _ < 18446744069414584321; omega)] at hval
+  exact ⟨c0, c1, c2, c3, rfl, rfl, rfl, rfl, rfl, rfl, hval⟩
 
 theorem u8_fromField_nat {k : Nat} {v : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hk : k < 256) (ev : ObsFn W "UInt8::from_field" [.field (k : F)] h v h' cs) :
     v = .field ((UInt8.ofNat k).toNat : F) ∧ RepU8 h (UInt8.ofNat k) v ∧ h' = h := by
-  obtain ⟨b, hbv, rfl, rfl⟩ := Ingress.u8_fromField ev
+  obtain ⟨rfl, rfl, b, hb⟩ := Lib.u8_from_field_spec ev
+  unfold Aiur.Library.RepU8 at hb
   have hbk : b.toNat = k :=
-    Ingress.natCast_byte_inj (Ingress.byte_lt b) hk (Value.field.inj hbv.symm)
-  have hbe : b = UInt8.ofNat k := UInt8.ext (by rw [hbk, Ingress.toNat_ofNat_lt hk])
+    Aiur.Library.U32.Goldilocks.compatible (by have := b.toNat_lt; change _ < 3 * 4294967296; omega)
+      (by change _ < 3 * 4294967296; omega) (Value.field.inj hb.symm)
+  have hbe : b = UInt8.ofNat k :=
+    UInt8.ext (by simp [hbk, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hk])
   subst hbe
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨hb, hb, rfl⟩
 
 theorem cast_sub_mul64 {n q : Nat} (hq : 64 * q ≤ n) :
     (n : F) - (64 : F) * (q : F) = ((n - 64 * q : Nat) : F) := by

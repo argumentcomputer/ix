@@ -43,7 +43,7 @@ theorem read_evidence_entries_parse :
         ∃ (es : List (Ix.Kernel.Evidence _root_.Address)) (rest : List UInt8)
           (entriesPtr restPtr : SourceValue F),
           r = .tuple [entriesPtr, restPtr] ∧ es.length = k ∧
-          (∀ e ∈ es, IxVM.V05.RoleTable.Evidence.wide e = true) ∧
+          (∀ e ∈ es, Ix.Kernel.RoleTable.Evidence.wide e = true) ∧
           bs = es.flatMap Ix.Kernel.RoleTable.encEvidence ++ rest ∧
           RepList evListEnum EvRep h' es entriesPtr ∧ Ingress.Stream h' rest restPtr := by
   intro k
@@ -123,16 +123,16 @@ theorem read_evidence_entries_parse :
         by simp [hlen], ?_, ?_, ?_, hs'.mono ext2⟩
       · intro e he
         rcases List.mem_cons.mp he with rfl | he
-        · simp [IxVM.V05.RoleTable.Evidence.wide, ixAddr, ByteArray.size]
+        · simp [Ix.Kernel.RoleTable.Evidence.wide, ixAddr, ByteArray.size]
         · exact hwide e he
-      · have hb1 : bs1 = a'.toList ++ bs1.drop 32 := by
+      · have hb1 : bs1 = a'.toList ++ bs1.drop 64 := by
           rw [← ha', takeAddress_toList hlen_a, List.take_append_drop]
         rw [hb, hb1, hbs]
         simp only [List.flatMap_cons, Ix.Kernel.RoleTable.encEvidence, encAddr_ixAddr,
           List.cons_append, List.append_assoc]
         rfl
       · exact .cons List.getElem?_concat_length (.inr ⟨a', x_a, rfl, rfl,
-          Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) haddr_rep⟩)
+          repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) haddr_rep⟩)
           (repList_heapMono₂ evListEnum evRep_heapMono₂ ext2 hrep)
 
 /-- The evidence map's entries are the entries read, in order, each representing its list. -/
@@ -166,7 +166,7 @@ theorem read_role_evidence_parse :
         Ingress.Stream h' rest restPtr ∧
         le.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
         nxt ≤ nxt' ∧ nxt' ≤ 108 ∧ (∀ p ∈ le, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
-        (∀ p ∈ le, p.2.length < 256 ∧ ∀ e ∈ p.2, IxVM.V05.RoleTable.Evidence.wide e = true) ∧
+        (∀ p ∈ le, p.2.length < 256 ∧ ∀ e ∈ p.2, Ix.Kernel.RoleTable.Evidence.wide e = true) ∧
         RoleMapEntries roleEvMapEnum h' ents evMap ∧ EvidenceEntriesOf h' le ents := by
   intro n
   induction n using Nat.strongRecOn with

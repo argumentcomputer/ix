@@ -34,20 +34,20 @@ call's type arguments). -/
 def blake3Names : List String :=
   multistark_closure% "Blake3::hash" ++ [instanceName [] "Lists::is_empty" (some [.field])]
 
-/-- **The aggregator's world and IxVM's agree on the BLAKE3 library.** -/
-theorem blake3_agree : Agree W IxVM_A.source.world (· ∈ blake3Names) :=
+/-- **The aggregator's world and the standalone BLAKE3 world agree on the BLAKE3 library.** -/
+theorem blake3_agree : Agree W IxVM_A_Refinement.Blake3World.source.world (· ∈ blake3Names) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
-/-- A derivation in `W` of a BLAKE3 library function is one in IxVM's world. -/
+/-- A derivation in `W` of a BLAKE3 library function is one in the standalone BLAKE3 world. -/
 theorem toIxVM {name : String} {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} (hn : name ∈ blake3Names) (ev : EvalFn W name args h r h') :
-    EvalFn IxVM_A.source.world name args h r h' :=
+    EvalFn IxVM_A_Refinement.Blake3World.source.world name args h r h' :=
   EvalFn.transfer blake3_agree ev hn
 
-/-- A derivation in `W` of a BLAKE3 library function is an observed one in IxVM's world. -/
+/-- A derivation in `W` of a BLAKE3 library function is an observed one in the standalone BLAKE3 world. -/
 theorem toIxVMObs {name : String} {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} (hn : name ∈ blake3Names) (ev : EvalFn W name args h r h') :
-    ∃ cs, ObsFn IxVM_A.source.world name args h r h' cs :=
+    ∃ cs, ObsFn IxVM_A_Refinement.Blake3World.source.world name args h r h' cs :=
   (toIxVM hn ev).observe
 
 /-- **`Blake3::hash`** on a byte stream holding `bytes` returns the model

@@ -2855,10 +2855,10 @@ theorem off_one_implies_resSort_ne_zero {calls : List (Call F)} {t : Ix.Kernel.R
       env.find? k = some (.indInfo cv caps) → cv.levelParams = List.range cv.levelParams.length)
     (cert : ModeledBlockCertData t Ec env B msB)
     (hcbi : ∃ (h_cbi h_cbi' : Heap F) (xrc_cbi xb_cbi x_ta_cbi : SourceValue F)
-        (bB_cbi : Bytes.Address) (cs_cbi : List (Call F)),
+        (bB_cbi : Address64) (cs_cbi : List (Call F)),
       (∀ cl ∈ cs_cbi, cl ∈ calls) ∧
       RCRep t lim h_cbi xrc_cbi ∧
-      Bytes.RepAddressRef addrTy h_cbi bB_cbi xb_cbi ∧
+      RepAddress64Ref addrTy h_cbi bB_cbi xb_cbi ∧
       ixAddr bB_cbi = B ∧
       ObsFn W "KernelModeled::check_modeled_block_info" [xrc_cbi, xb_cbi] h_cbi
         (.tuple [x_ta_cbi, .field (np : F), .field (bnl : F), .field (off : F)]) h_cbi' cs_cbi)
@@ -2890,7 +2890,7 @@ theorem off_one_implies_resSort_ne_zero {calls : List (Call F)} {t : Ix.Kernel.R
     have hsub_gsl : ∀ cl ∈ cs_lvl0, cl ∈ calls := hsub fun cl hcl => by rw [hc]; simp [hcl]
     have hrc_adv : RCRep t lim m_rc v_adv := rcRep_without_axioms hrc_cbi ev_rc
     obtain ⟨cb', msB', hbl, hrep⟩ := Claim.load_block_head
-      (Bytes.repAddressRef_heapMono₂ addrTy ev_rc.heap_extends hbB_cbi) ev_ld
+      (repAddress64Ref_heapMono₂ addrTy ev_rc.heap_extends hbB_cbi) ev_ld
     obtain ⟨hcbE', hmuts'⟩ := (hbl.mono hsub_ld).stored hH
     rw [hB_eq] at hcbE'
     have hcb_eq : cb' = cb := Option.some.inj (hcbE'.symm.trans hcb); subst cb'
@@ -2901,11 +2901,11 @@ theorem off_one_implies_resSort_ne_zero {calls : List (Call F)} {t : Ix.Kernel.R
         (ev_sf.heap_extends.trans ev_np.heap_extends))
     have hmem_np : Core.Specs.Callees.MembersRep m_np msB.toList x_members :=
       Route.membersRep_of_repMutConstList (RepLinkedList.mono Ingress.repMutConst_heapMono₂ ext_ld_np hrep)
-    have hbB_np : Bytes.RepAddressRef addrTy m_np bB_cbi xb_cbi :=
-      Bytes.repAddressRef_heapMono₂ addrTy (ev_rc.heap_extends.trans (ev_ld.heap_extends.trans ext_ld_np)) hbB_cbi
+    have hbB_np : RepAddress64Ref addrTy m_np bB_cbi xb_cbi :=
+      repAddress64Ref_heapMono₂ addrTy (ev_rc.heap_extends.trans (ev_ld.heap_extends.trans ext_ld_np)) hbB_cbi
     obtain ⟨_, as_t, has_t, hmap⟩ := Ingress.build_recur_addrs_spec hmem_np hbB_np ev_bra
     have has_t_nr := Aiur.Library.List.repList_heapMono₂ addrListEnum
-      (Bytes.repAddressRef_heapMono₂ addrTy) ev_nr.heap_extends has_t
+      (repAddress64Ref_heapMono₂ addrTy) ev_nr.heap_extends has_t
     obtain ⟨t0, trest, ht0_cons, rt0, -⟩ := Lib.rep_cons_of_load has_t_nr ld_ta
     have ht0_addr : ixAddr t0 = Core.iprjAddr B 0 := by
       have hm0 := congrArg (fun l => l[0]?) hmap
@@ -3738,7 +3738,7 @@ theorem rec_raw_scoped_and_keys_of_header_lets {calls : List (Call F)} {t : Ix.K
     (ht : t.check = .ok ())
     (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
     (hcrb : recordOf E₀ rb = some crb) (hrs_muts : crb.info = .muts rs)
-    (hr_mem : recordOf E₀ (IxVM.V05.memberAddr rb k (.recr rc)) = some (memberProjection rb k (.recr rc)))
+    (hr_mem : recordOf E₀ (memberAddr rb k (.recr rc)) = some (memberProjection rb k (.recr rc)))
     (hrk : rs[k]? = some (.recr rc))
     (hgt1 : 1 < rs.size) (hnp_lt : np < 72057594037927936)
     (hrs_lt : rs.size < 2 ^ 39) (htot_lt : tot < 2 ^ 39)

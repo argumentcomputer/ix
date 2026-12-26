@@ -38,9 +38,9 @@ conversion of the record's value with no recursion address, and represents, exac
 table's keying, the canonical annotation of the value's reading. -/
 theorem get_ci_defn_value_exact {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {d : Ixon.Definition} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .defn d) (hlogic : InLogic c) {val₀ : Ix.Kernel.Expr .anon}
@@ -102,7 +102,7 @@ addresses `κ` keys as `Nat` as `Nat`. -/
 theorem open_two_lams_nat {κ κ' : _root_.Address → KKey} {h h' : Heap F}
     {e r : SourceValue F} {cs : List (Call F)} {L : KExpr} {m₁ m₂ : Ix.Kernel.BinderMeta}
     (hE : TmC κ h (.lam OpOpen.natTy (.lam OpOpen.natTy L m₂) m₁) e) (hp : LetProjFree h e)
-    (hnat : ∀ x : Bytes.Address, κ (ixAddr x) = (Ix.Kernel.natName : KKey) →
+    (hnat : ∀ x : Address64, κ (ixAddr x) = (Ix.Kernel.natName : KKey) →
       κ' (ixAddr x) = (Ix.Kernel.natName : KKey))
     (ev : ObsFn W "KernelRoles::open_two_lams" [e] h r h' cs) :
     ∃ body types, r = .tuple [body, types] ∧
@@ -312,13 +312,13 @@ theorem eqObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Role
       (roleNum r) = some 0)
     (hnatOk : sideNamedOk r (Ix.Kernel.natName : KKey) = true)
     {Ec : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Nat} {val : KExpr}
-    {x_rc x_tbl x_a x_val : SourceValue F} {b : Bytes.Address} {h₀ : Heap F}
+    {x_rc x_tbl x_a x_val : SourceValue F} {b : Address64} {h₀ : Heap F}
     (hrc : RCRep t (some lim) h₀ x_rc) (htbl : TableRep t h₀ x_tbl)
-    (hb : Bytes.RepAddressRef addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
+    (hb : RepAddress64Ref addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
     (hv : TmC (keyOf t) h₀ val x_val)
     (hvcells : ∀ h₂, Heap.Extends h₀ h₂ → ∀ x, AddrIn h₂ x_val x →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
-    (hside : ∀ x : Bytes.Address, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+    (hside : ∀ x : Address64, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
     {e rest x_ev : SourceValue F} {k : Nat} {h : Heap F} {res : SourceValue F} {h' : Heap F}
     {cs : List (Call F)} (ext0 : Heap.Extends h₀ h)
@@ -336,7 +336,7 @@ theorem eqObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Role
   let Γ : Nat → KExpr := fun _ => OpOpen.natTy
   have hinj : ∀ b', keyOf t (ixAddr b') = keyOf t (ixAddr b) → b' = b :=
     fun b' hk => Claim.ixAddr_injective (Core.keyOf_inj htwf hk)
-  have hnat : ∀ x : Bytes.Address, keyOf t (ixAddr x) = (Ix.Kernel.natName : KKey) →
+  have hnat : ∀ x : Address64, keyOf t (ixAddr x) = (Ix.Kernel.natName : KKey) →
       cx.stored.κ (ixAddr x) = (Ix.Kernel.natName : KKey) := by
     intro x hx
     have hne : x ≠ b := by
@@ -377,8 +377,8 @@ theorem eqObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Role
     have hXR : Tm (keyOf t) 2 Γ m251 0 eq.2 xr := by
       have := hbodyR.mono x261
       rwa [hLR] at this
-    have hb150 := Bytes.repAddressRef_heapMono₂ addrTy e150 hb
-    have hb251 := Bytes.repAddressRef_heapMono₂ addrTy (e150.trans x261) hb
+    have hb150 := repAddress64Ref_heapMono₂ addrTy e150 hb
+    have hb251 := repAddress64Ref_heapMono₂ addrTy (e150.trans x261) hb
     obtain ⟨hrL, -⟩ := OpOpen.subst_const_spec hinj hb150 (hv.mono e150) hXL ev261
     obtain ⟨hrR, -⟩ := OpOpen.subst_const_spec hinj hb251 (hv.mono (e150.trans x261)) hXR ev297
     rw [hkb, (OpOpen.substConstAll_eq_substConst0_of_natOpEquations (n := .role r) (r := val)
@@ -442,13 +442,13 @@ theorem eqObs_of_evidence {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r :
       (roleNum r) = some 0)
     (hnatOk : sideNamedOk r (Ix.Kernel.natName : KKey) = true)
     {Ec : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Nat} {val : KExpr}
-    {x_rc x_tbl x_a x_val : SourceValue F} {b : Bytes.Address} {h₀ : Heap F}
+    {x_rc x_tbl x_a x_val : SourceValue F} {b : Address64} {h₀ : Heap F}
     (hrc : RCRep t (some lim) h₀ x_rc) (htbl : TableRep t h₀ x_tbl)
-    (hb : Bytes.RepAddressRef addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
+    (hb : RepAddress64Ref addrTy h₀ b x_a) (hkb : keyOf t (ixAddr b) = .role r)
     (hv : TmC (keyOf t) h₀ val x_val)
     (hvcells : ∀ h₂, Heap.Extends h₀ h₂ → ∀ x, AddrIn h₂ x_val x →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
-    (hside : ∀ x : Bytes.Address, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+    (hside : ∀ x : Address64, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci) :
     ∀ {es : List (Ix.Kernel.Evidence _root_.Address)} (k : Nat) {x_ev res : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
@@ -646,7 +646,7 @@ theorem opEquationFacts_struct {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
             · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨s, hs, his⟩)
           exact hstored i hu (ixAddr x) hr
         · cases hr
-      have hside : ∀ x : Bytes.Address, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+      have hside : ∀ x : Address64, sideNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
           ∃ ci, env₁.find? (keyOf t (ixAddr x)) = some ci := by
         intro x hn hne
         cases hk : keyOf t (ixAddr x) with
@@ -673,7 +673,7 @@ theorem opEquationFacts_struct {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
         ht hmem hpz hnatOk
         (Claim.RCFullRep.toRCRep (hrc.mono (exth_111.trans ext111_463)))
         (htblR.mono (exth_111.trans ext111_463))
-        (Bytes.repAddressRef_heapMono₂ addrTy (ev47.heap_extends.trans ext32_463) hbr)
+        (repAddress64Ref_heapMono₂ addrTy (ev47.heap_extends.trans ext32_463) hbr)
         hkb hv463 hvcells hside (es := es) 0 (Heap.Extends.refl _) hlist463
         (by rw [← hxval] at ev488; simpa using ev488) (hgood.sub hsub486)
       obtain ⟨i, hgi⟩ := List.mem_iff_getElem?.mp heq

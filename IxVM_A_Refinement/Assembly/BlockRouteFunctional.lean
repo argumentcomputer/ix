@@ -54,9 +54,9 @@ dispatch on the block. -/
 theorem modeledAt_of_modeledRoute (hg : Core.Good c calls)
     (hcov : Ingress.CanonicalHashCoverage c.E calls) {B : _root_.Address}
     (hroute : ModeledRouteAt calls B)
-    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs ∧
-      (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧
+      (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧
       Core.ixAddr b = B) : ModeledAt c.E B :=
   modeledAt_of_route (blockRouteFunctional c.E) hg hcov hroute hobs
 

@@ -57,10 +57,12 @@ def defBytes : List UInt8 :=
   [208, 1, 0, 32, 0, 32, 1, 0, 2] ++ natAddr.hash.data.toList ++ zeroAddr.hash.data.toList ++
     [0, 0]
 
-/-- The BLAKE3 hash of the record's bytes. -/
+/-- The 64-byte `B2M16` hash of the record's bytes. -/
 def defAddrBytes : List UInt8 :=
-  [152, 12, 1, 57, 249, 159, 232, 66, 238, 178, 208, 163, 128, 212, 71, 251, 245, 147, 236,
-   169, 172, 28, 73, 166, 87, 231, 184, 143, 238, 90, 235, 21]
+  [72, 136, 222, 9, 213, 154, 104, 92, 67, 124, 6, 178, 250, 109, 167, 235,
+   18, 219, 179, 231, 5, 97, 84, 237, 48, 235, 224, 247, 208, 219, 22, 111,
+   71, 73, 225, 40, 31, 21, 171, 111, 55, 145, 78, 2, 14, 179, 50, 136,
+   25, 12, 166, 242, 151, 146, 154, 25, 93, 69, 93, 211, 212, 140, 104, 88]
 
 /-- **The record's address.** -/
 def defAddr : _root_.Address := mkAddr defAddrBytes
@@ -72,21 +74,23 @@ theorem defBytes_ok : checkConstBytesFast defRecord defBytes = true := by decide
 theorem defHash_ok : checkHashChunks [defBytes] defAddrBytes = true := by decide +kernel
 
 theorem defRecord_ser :
-    Ixon.serConstant defRecord = ⟨defBytes.toArray⟩ ∧ IxVM.V05.Ixon.Constant.wireWF defRecord := by
+    Ixon.serConstant defRecord = ⟨defBytes.toArray⟩ ∧ defRecord.wireWF := by
   obtain ⟨-, wire, encoded⟩ :=
-    IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ (deConstant_of_checkConstBytesFast defBytes_ok)
+    Ixon.Verify.Canonical.deConstant_spec _ _ _ _ (deConstant_of_checkConstBytesFast defBytes_ok)
   exact ⟨encoded, wire⟩
 
 /-- **The record is stored under the BLAKE3 hash of its canonical bytes.** -/
-theorem defAddr_hash : IxVM.V05.blake3 (Ixon.serConstant defRecord) = defAddr := by
+theorem defAddr_hash : Address.blake3Pure (Ixon.serConstant defRecord) = defAddr := by
   have h := admissionHash_of_checkHashChunks defHash_ok
   have hf : [defBytes].flatten = defBytes := by simp
   rw [hf] at h
   rw [defRecord_ser.1]
+  change Address.b2m16Pure ⟨defBytes.toArray⟩ = defAddr
+  rw [← Address.admissionHash_eq]
   exact h
 
-theorem defRecord_exact : IxVM.V05.Ixon.deConstantExact (Ixon.serConstant defRecord) = .ok defRecord :=
-  IxVM.V05.Ixon.deConstantExact_serConstant defRecord defRecord_ser.2
+theorem defRecord_exact : Ixon.deConstantExact (Ixon.serConstant defRecord) = .ok defRecord :=
+  Ixon.Verify.deConstantExact_serConstant defRecord defRecord_ser.2
 
 /-- The address is not an address of the basis store (decided). -/
 theorem defAddr_fresh : hasKey defAddr = false := by decide +kernel
@@ -96,7 +100,7 @@ theorem defAddr_notCommitted :
     committedPreludeList.any (fun e => e.1 == defAddr) = false := by decide +kernel
 
 /-- The address is not the zero address (decided). -/
-theorem defAddr_ne_padding : (defAddr == IxVM.V05.Merkle.padding) = false := by
+theorem defAddr_ne_padding : (defAddr == Ix.HostAdmission.Merkle.padding) = false := by
   decide +kernel
 
 /-- The default table binds no role to the address (decided). -/
@@ -133,17 +137,17 @@ theorem defStore_get?_ne {a : _root_.Address} (h : a ≠ defAddr) :
   rw [Std.HashMap.getElem?_insert, ite_eq_right hne]
 
 theorem defStore_record_self : recordOf defStore defAddr = some defRecord := by
-  have h1 : recordOf defStore defAddr = (IxVM.V05.Ixon.deConstantExact defLazy.rawBytes).toOption :=
+  have h1 : recordOf defStore defAddr = (Ixon.deConstantExact defLazy.rawBytes).toOption :=
     (congrArg (fun (o : Option Ixon.LazyConstant) =>
-      o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) defStore_get?_self).trans rfl
-  have h2 : IxVM.V05.Ixon.deConstantExact defLazy.rawBytes = .ok defRecord :=
-    (congrArg IxVM.V05.Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans defRecord_exact
+      o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) defStore_get?_self).trans rfl
+  have h2 : Ixon.deConstantExact defLazy.rawBytes = .ok defRecord :=
+    (congrArg Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans defRecord_exact
   exact h1.trans ((congrArg Except.toOption h2).trans rfl)
 
 theorem defStore_record_ne {a : _root_.Address} (h : a ≠ defAddr) :
     recordOf defStore a = recordOf basisStore a :=
   congrArg (fun (o : Option Ixon.LazyConstant) =>
-    o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) (defStore_get?_ne h)
+    o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) (defStore_get?_ne h)
 
 theorem ne_defAddr_of_record {y : _root_.Address} {v : Ixon.Constant}
     (h : recordOf basisStore y = some v) : y ≠ defAddr := by
@@ -340,7 +344,7 @@ theorem def_hashed : EnvSelfHashed defStore := by
       rw [defStore_get?_self] at h
       have e : defLazy = lc := Option.some.inj h
       rw [← e]
-      show IxVM.V05.blake3 (mkLazy (Ixon.serConstant defRecord) defRecord).rawBytes = defAddr
+      show Address.blake3Pure (mkLazy (Ixon.serConstant defRecord) defRecord).rawBytes = defAddr
       rw [mkLazy_rawBytes]
       exact defAddr_hash
     · rw [defStore_get?_ne ha] at h
@@ -366,16 +370,16 @@ theorem def_committed : AgreesCommitted defStore := by
     exact store_committed p hp lc h
 
 theorem def_zeroFree :
-    defStore.consts.get? IxVM.V05.Merkle.padding = none ∧
-      defStore.blobs.get? IxVM.V05.Merkle.padding = none := by
-  have hne : IxVM.V05.Merkle.padding ≠ defAddr := fun e => by
-    have hb : (defAddr == IxVM.V05.Merkle.padding) = true := beq_iff_eq.mpr e.symm
+    defStore.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+      defStore.blobs.get? Ix.HostAdmission.Merkle.padding = none := by
+  have hne : Ix.HostAdmission.Merkle.padding ≠ defAddr := fun e => by
+    have hb : (defAddr == Ix.HostAdmission.Merkle.padding) = true := beq_iff_eq.mpr e.symm
     rw [defAddr_ne_padding] at hb
     cases hb
   constructor
   · rw [defStore_get?_ne hne]
     exact store_zeroFree.1
-  · exact emptyMap_get? IxVM.V05.Merkle.padding
+  · exact emptyMap_get? Ix.HostAdmission.Merkle.padding
 
 theorem def_usedClosed : UsedClosed defStore := by
   unfold UsedClosed

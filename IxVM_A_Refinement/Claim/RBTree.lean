@@ -1,5 +1,5 @@
 import IxVM_A.Obs.RBTreeMap
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A_Refinement.Lib.Words
 import IxVM_A_Refinement.Core.Ctx
 
@@ -8,8 +8,8 @@ import IxVM_A_Refinement.Core.Ctx
 `RBTreeMap::RBTreeMap<V>` is a search tree keyed by 32-byte `Bytes::AddressRef` pointers and
 ordered lexicographically across all eight big-endian 32-bit chunks (`canon_addr_cmp`).
 
-We map each 32-byte `Bytes.Address` injectively to its 256-bit big-endian natural rank
-`addrRank : Bytes.Address → Nat`, so strict key comparison reduces to `Nat` `<`. Separating the
+We map each 32-byte `Address64` injectively to its 256-bit big-endian natural rank
+`addrRank : Address64 → Nat`, so strict key comparison reduces to `Nat` `<`. Separating the
 structural in-order entry list (`RBTreeEntries`) from pairwise key sorting (`RBTreeBST`) makes
 all four rotation arms of `rbtree_map_balance_fix` preserve the entry list up to `List.append_assoc`
 with zero ordering casework. -/
@@ -268,8 +268,8 @@ theorem cmpChunks_eq_packChunks : ∀ {xs ys : List Nat},
     exact thenCmp_packChunks (by simp) hlen'
       (fun z hz => hx z (by simp [hz])) (fun z hz => hy z (by simp [hz]))
 
-/-- The eight 32-bit chunks of a 32-byte address. -/
-def addrChunks (a : Bytes.Address) : List Nat :=
+/-- The sixteen 32-bit chunks of a 64-byte address. -/
+def addrChunks (a : Address64) : List Nat :=
   [packChunk a[0] a[1] a[2] a[3],
    packChunk a[4] a[5] a[6] a[7],
    packChunk a[8] a[9] a[10] a[11],
@@ -277,10 +277,18 @@ def addrChunks (a : Bytes.Address) : List Nat :=
    packChunk a[16] a[17] a[18] a[19],
    packChunk a[20] a[21] a[22] a[23],
    packChunk a[24] a[25] a[26] a[27],
-   packChunk a[28] a[29] a[30] a[31]]
+   packChunk a[28] a[29] a[30] a[31],
+   packChunk a[32] a[33] a[34] a[35],
+   packChunk a[36] a[37] a[38] a[39],
+   packChunk a[40] a[41] a[42] a[43],
+   packChunk a[44] a[45] a[46] a[47],
+   packChunk a[48] a[49] a[50] a[51],
+   packChunk a[52] a[53] a[54] a[55],
+   packChunk a[56] a[57] a[58] a[59],
+   packChunk a[60] a[61] a[62] a[63]]
 
-/-- The 256-bit big-endian rank of an address. -/
-def addrRank (a : Bytes.Address) : Nat :=
+/-- The 512-bit big-endian rank of an address. -/
+def addrRank (a : Address64) : Nat :=
   packChunks (addrChunks a)
 
 theorem addrRank_injective : Function.Injective addrRank := by
@@ -289,14 +297,16 @@ theorem addrRank_injective : Function.Injective addrRank := by
   have ha : ∀ c ∈ addrChunks a, c < 4294967296 := by
     intro c hc
     simp only [addrChunks, List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
   have hb : ∀ c ∈ addrChunks b, c < 4294967296 := by
     intro c hc
     simp only [addrChunks, List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
   have hcs := packChunks_inj (by simp [addrChunks]) ha hb h
   simp only [addrChunks, List.cons.injEq, and_true] at hcs
-  obtain ⟨c0, c1, c2, c3, c4, c5, c6, c7⟩ := hcs
+  obtain ⟨c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15⟩ := hcs
   obtain ⟨e0, e1, e2, e3⟩ := packChunk_inj c0
   obtain ⟨e4, e5, e6, e7⟩ := packChunk_inj c1
   obtain ⟨e8, e9, e10, e11⟩ := packChunk_inj c2
@@ -305,11 +315,17 @@ theorem addrRank_injective : Function.Injective addrRank := by
   obtain ⟨e20, e21, e22, e23⟩ := packChunk_inj c5
   obtain ⟨e24, e25, e26, e27⟩ := packChunk_inj c6
   obtain ⟨e28, e29, e30, e31⟩ := packChunk_inj c7
-  have hlist : a.toList = b.toList := by
-    rw [Lib.vec32_toList a, Lib.vec32_toList b]
-    simp [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15,
-      e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31]
-  exact Vector.toList_inj.mp hlist
+  obtain ⟨e32, e33, e34, e35⟩ := packChunk_inj c8
+  obtain ⟨e36, e37, e38, e39⟩ := packChunk_inj c9
+  obtain ⟨e40, e41, e42, e43⟩ := packChunk_inj c10
+  obtain ⟨e44, e45, e46, e47⟩ := packChunk_inj c11
+  obtain ⟨e48, e49, e50, e51⟩ := packChunk_inj c12
+  obtain ⟨e52, e53, e54, e55⟩ := packChunk_inj c13
+  obtain ⟨e56, e57, e58, e59⟩ := packChunk_inj c14
+  obtain ⟨e60, e61, e62, e63⟩ := packChunk_inj c15
+  apply Vector.ext
+  intro i hi
+  interval_cases i <;> assumption
 
 /-! ## Specifications of `canon_ord_cmp_g`, `canon_ord_then`, `canon_addr_chunk`, `canon_addr_cmp` -/
 
@@ -393,71 +409,25 @@ theorem canon_addr_chunk_spec {a0 a1 a2 a3 b0 b1 b2 b3 : UInt8}
 
 section CanonAddrCmp
 
-private theorem computes_let_load {h : Heap F} {locals : List (String × SourceValue F)}
-    {p bname : String} {ptr val : SourceValue F} {rest : Generic.Expr F} {w : F}
-    (hp : locals.find? (·.1 == p) = some (p, ptr))
-    (hl : ∀ v, loadValue h ptr = .ok v → v = val)
-    (hrest : Lib.ComputesAt h ((bname, val) :: locals) rest w) :
-    Lib.ComputesAt h locals (.letValue (.bind bname) (.load (.var p)) rest) w := by
-  intro r h' cs d
-  obtain ⟨input, m, bs, c1, c2, dv, mt, db, -⟩ := d.letValue_inv
-  obtain ⟨q, dq, ld⟩ := dv.load_inv
-  obtain ⟨lq, hm, -⟩ := dq.var_inv
-  subst hm
-  have hq : q = ptr := (Prod.mk.inj (Option.some.inj (lq.symm.trans hp))).2
-  subst hq
-  have hin := hl _ ld
-  subst hin
-  have hbs := matchPattern_bind_inv mt
-  subst hbs
-  simpa only [List.cons_append, List.nil_append] using hrest _ _ _ db
-
-private theorem projectValue_getElem {vs : List (SourceValue F)} {i : Nat} {r : SourceValue F}
-    (hi : i < vs.length) (hp : projectValue (.tuple vs) i = .ok r) : r = vs[i] := by
-  have e : projectValue (Value.tuple vs : SourceValue F) i = .ok vs[i] := by
-    simp [projectValue, List.getElem?_eq_getElem hi, bind, Except.bind, pure, Except.pure]
-  rw [e] at hp
-  exact (Except.ok.inj hp).symm
-
-private theorem addrCell_getElem (a : Bytes.Address) (i : Nat) (hi : i < 32) :
-    (Lib.addrCell F a)[i]'(by simp [Lib.addrCell]; exact hi) = .field (a[i].toNat : F) := by
-  have hlist : Lib.addrCell F a = a.toList.map (fun c => Value.field (c.toNat : F)) := by
-    rw [Lib.vec32_toList a]; rfl
-  simp [hlist]
-
 private theorem computes_idx_byte {h : Heap F} {locals : List (String × SourceValue F)}
-    {n : String} {a : Bytes.Address} {i : Nat} (hi : i < 32)
-    (hn : locals.find? (·.1 == n) = some (n, .tuple (Lib.addrCell F a))) :
-    Lib.ComputesAt h locals
-      (.call "UInt8::to_field" (some []) [.index (.var n) i]) (a[i].toNat : F) := by
-  intro r h' cs d
-  obtain ⟨vs, m, c1, c2, args, ev, -⟩ := d.call_inv
-  rw [instanceName_plain_some] at ev
-  obtain ⟨v, vs2, m2, c3, c4, rfl, dv, args2, -⟩ := args.cons_inv
-  obtain ⟨rfl, rfl, -⟩ := args2.nil_inv
-  obtain ⟨tup, dtup, pr⟩ := dv.index_inv
-  obtain ⟨ltup, rfl, -⟩ := dtup.var_inv
-  have htup : tup = .tuple (Lib.addrCell F a) :=
-    (Prod.mk.inj (Option.some.inj (ltup.symm.trans hn))).2
-  subst htup
-  have hlen : i < (Lib.addrCell F a).length := by simp [Lib.addrCell]; exact hi
-  have hv : v = .field (a[i].toNat : F) :=
-    (projectValue_getElem hlen pr).trans (addrCell_getElem a i hi)
-  subst hv
-  exact Lib.u8_to_field_spec ev
+    {n : String} {a : Address64} {i : Nat} (hi : i < 64)
+    (hn : locals.find? (·.1 == n) = some (n, .tuple (Lib.addrCell64 a))) :
+    Lib.Computes64 h locals
+      (.call "UInt8::to_field" (some []) [.index (.var n) i]) (a[i].toNat : F) :=
+  Lib.c64_toField (Lib.c64_idx i hi hn)
 
 private theorem computes_chunk {h : Heap F} {locals : List (String × SourceValue F)}
     {e0 e1 e2 e3 f0 f1 f2 f3 : Generic.Expr F}
     {a0 a1 a2 a3 b0 b1 b2 b3 : UInt8}
-    (ha0 : Lib.ComputesAt h locals e0 (a0.toNat : F))
-    (ha1 : Lib.ComputesAt h locals e1 (a1.toNat : F))
-    (ha2 : Lib.ComputesAt h locals e2 (a2.toNat : F))
-    (ha3 : Lib.ComputesAt h locals e3 (a3.toNat : F))
-    (hb0 : Lib.ComputesAt h locals f0 (b0.toNat : F))
-    (hb1 : Lib.ComputesAt h locals f1 (b1.toNat : F))
-    (hb2 : Lib.ComputesAt h locals f2 (b2.toNat : F))
-    (hb3 : Lib.ComputesAt h locals f3 (b3.toNat : F)) :
-    Lib.ComputesAt h locals
+    (ha0 : Lib.Computes64 h locals e0 (a0.toNat : F))
+    (ha1 : Lib.Computes64 h locals e1 (a1.toNat : F))
+    (ha2 : Lib.Computes64 h locals e2 (a2.toNat : F))
+    (ha3 : Lib.Computes64 h locals e3 (a3.toNat : F))
+    (hb0 : Lib.Computes64 h locals f0 (b0.toNat : F))
+    (hb1 : Lib.Computes64 h locals f1 (b1.toNat : F))
+    (hb2 : Lib.Computes64 h locals f2 (b2.toNat : F))
+    (hb3 : Lib.Computes64 h locals f3 (b3.toNat : F)) :
+    Lib.Computes64 h locals
       (.call "RBTreeMap::canon_addr_chunk" (some []) [e0, e1, e2, e3, f0, f1, f2, f3])
       (cmpNat (packChunk a0 a1 a2 a3) (packChunk b0 b1 b2 b3) : F) := by
   intro r h' cs d
@@ -485,9 +455,9 @@ private theorem computes_chunk {h : Heap F} {locals : List (String × SourceValu
 private theorem computes_then {h : Heap F} {locals : List (String × SourceValue F)}
     {e1 e2 : Generic.Expr F} {c1 c2 : Nat}
     (hc1 : c1 = 0 ∨ c1 = 1 ∨ c1 = 2)
-    (h1 : Lib.ComputesAt h locals e1 (c1 : F))
-    (h2 : Lib.ComputesAt h locals e2 (c2 : F)) :
-    Lib.ComputesAt h locals
+    (h1 : Lib.Computes64 h locals e1 (c1 : F))
+    (h2 : Lib.Computes64 h locals e2 (c2 : F)) :
+    Lib.Computes64 h locals
       (.call "RBTreeMap::canon_ord_then" (some []) [e1, e2])
       (thenCmp c1 c2 : F) := by
   intro r h' cs d
@@ -501,7 +471,7 @@ private theorem computes_then {h : Heap F} {locals : List (String × SourceValue
   exact canon_ord_then_spec hc1 ev
 
 local macro "rbtree_lookup" : tactic =>
-  `(tactic| repeat (first | exact Lib.find_here | refine Lib.find_skip (by decide) ?_))
+  `(tactic| repeat (first | exact Lib.find_here64 | refine Lib.find_skip64 (by decide) ?_ _))
 
 local macro "rbtree_chunk" : tactic =>
   `(tactic| refine computes_chunk
@@ -515,9 +485,9 @@ local macro "rbtree_chunk" : tactic =>
       (computes_idx_byte (by decide) (by rbtree_lookup)))
 
 private theorem computes_pack4 {h : Heap F} {locals : List (String × SourceValue F)}
-    {n : String} {a : Bytes.Address}
-    (hn : locals.find? (·.1 == n) = some (n, .tuple (Lib.addrCell F a))) :
-    Lib.ComputesAt h locals
+    {n : String} {a : Address64}
+    (hn : locals.find? (·.1 == n) = some (n, .tuple (Lib.addrCell64 a))) :
+    Lib.Computes64 h locals
       (.binary .add
         (.binary .add
           (.binary .add
@@ -532,45 +502,49 @@ private theorem computes_pack4 {h : Heap F} {locals : List (String × SourceValu
       (packChunk a[0] a[1] a[2] a[3] : F) := by
     unfold packChunk; push_cast; ring
   rw [← hcast]
-  exact Lib.computes_add
-    (Lib.computes_add
-      (Lib.computes_add
-        (Lib.computes_mul (computes_idx_byte (by decide) hn) (Lib.computes_lit _))
-        (Lib.computes_mul (computes_idx_byte (by decide) hn) (Lib.computes_lit _)))
-      (Lib.computes_mul (computes_idx_byte (by decide) hn) (Lib.computes_lit _)))
+  exact Lib.c64_add
+    (Lib.c64_add
+      (Lib.c64_add
+        (Lib.c64_mul (computes_idx_byte (by decide) hn) (Lib.c64_lit _))
+        (Lib.c64_mul (computes_idx_byte (by decide) hn) (Lib.c64_lit _)))
+      (Lib.c64_mul (computes_idx_byte (by decide) hn) (Lib.c64_lit _)))
     (computes_idx_byte (by decide) hn)
 
-private theorem cmpChunks_addrChunks (a b : Bytes.Address) :
+private theorem cmpChunks_addrChunks (a b : Address64) :
     thenCmp (cmpNat (packChunk a[0] a[1] a[2] a[3]) (packChunk b[0] b[1] b[2] b[3]))
       (cmpChunks (addrChunks a).tail (addrChunks b).tail) =
     cmpNat (addrRank a) (addrRank b) := by
   have ha : ∀ z ∈ addrChunks a, z < 4294967296 := by
     intro z hz
     simp only [addrChunks, List.mem_cons, List.not_mem_nil, or_false] at hz
-    rcases hz with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
+    rcases hz with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
   have hb : ∀ z ∈ addrChunks b, z < 4294967296 := by
     intro z hz
     simp only [addrChunks, List.mem_cons, List.not_mem_nil, or_false] at hz
-    rcases hz with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
+    rcases hz with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact packChunk_lt _ _ _ _
   exact cmpChunks_eq_packChunks (xs := addrChunks a) (ys := addrChunks b)
     (by simp [addrChunks]) (by simp [addrChunks]) ha hb
 
 set_option maxHeartbeats 2000000 in
-/-- **`RBTreeMap::canon_addr_cmp_tail`**: compares bytes 4..31 of two represented addresses as
-`cmpChunks (addrChunks a).tail (addrChunks b).tail`, without allocating. -/
-theorem canon_addr_cmp_tail_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a b : Bytes.Address}
-    (hx : Bytes.RepAddressRef addrTy h a x) (hy : Bytes.RepAddressRef addrTy h b y)
-    (ev : ObsFn W "RBTreeMap::canon_addr_cmp_tail" [x, y] h r h' cs) :
-    r = .field (cmpChunks (addrChunks a).tail (addrChunks b).tail : F) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp_tail.lookup
-    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp_tail, ControlLower.hasControl]) ev
-  simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail, List.map, List.zip, List.zipWith] at d0
-  have comp : Lib.ComputesAt h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp_tail.body
-      (cmpChunks (addrChunks a).tail (addrChunks b).tail : F) := by
-    simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail, addrChunks, List.tail_cons, cmpChunks]
-    refine computes_let_load (by rbtree_lookup) (Lib.load_addr hx) ?_
-    refine computes_let_load (by rbtree_lookup) (Lib.load_addr hy) ?_
+/-- **`RBTreeMap::canon_addr_cmp_tail2`**: compares bytes 32..63 of two represented addresses as
+`cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8)`, without allocating. -/
+theorem canon_addr_cmp_tail2_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
+    (ev : ObsFn W "RBTreeMap::canon_addr_cmp_tail2" [x, y] h r h' cs) :
+    r = .field (cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8) : F) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp_tail2.lookup
+    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp_tail2, ControlLower.hasControl]) ev
+  simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail2, List.map, List.zip, List.zipWith] at d0
+  have comp : Lib.Computes64 h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp_tail2.body
+      (cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8) : F) := by
+    simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail2, addrChunks, List.drop_succ_cons, List.drop_zero,
+      cmpChunks]
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hx) ?_
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hy) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
     refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
     refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
     refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
@@ -580,12 +554,77 @@ theorem canon_addr_cmp_tail_spec {x y r : SourceValue F} {h h' : Heap F} {cs : L
     rbtree_chunk
   exact comp r h' cs d0
 
-private theorem computes_call_tail {h : Heap F} {locals : List (String × SourceValue F)}
-    {x y : SourceValue F} {a b : Bytes.Address}
-    (hx : Bytes.RepAddressRef addrTy h a x) (hy : Bytes.RepAddressRef addrTy h b y)
+private theorem computes_call_tail2 {h : Heap F} {locals : List (String × SourceValue F)}
+    {x y : SourceValue F} {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
     (lx : locals.find? (·.1 == "x") = some ("x", x))
     (ly : locals.find? (·.1 == "y") = some ("y", y)) :
-    Lib.ComputesAt h locals
+    Lib.Computes64 h locals
+      (.call "RBTreeMap::canon_addr_cmp_tail2" (some []) [.var "x", .var "y"])
+      (cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8) : F) := by
+  intro r h' cs d
+  obtain ⟨vs, m, _, _, args0, ev, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at ev
+  obtain ⟨vx, vs1, m1, _, _, rfl, dx, args1, -⟩ := args0.cons_inv
+  obtain ⟨lx', rfl, -⟩ := dx.var_inv
+  have hvx : vx = x := (Prod.mk.inj (Option.some.inj (lx'.symm.trans lx))).2
+  subst hvx
+  obtain ⟨vy, vs2, m2, _, _, rfl, dy, args2, -⟩ := args1.cons_inv
+  obtain ⟨ly', rfl, -⟩ := dy.var_inv
+  have hvy : vy = y := (Prod.mk.inj (Option.some.inj (ly'.symm.trans ly))).2
+  subst hvy
+  obtain ⟨rfl, rfl, -⟩ := args2.nil_inv
+  exact canon_addr_cmp_tail2_spec hx hy ev
+
+set_option maxHeartbeats 2000000 in
+/-- **`RBTreeMap::canon_addr_cmp_tail`**: compares bytes 4..63 of two represented addresses as
+`cmpChunks (addrChunks a).tail (addrChunks b).tail`, without allocating. -/
+theorem canon_addr_cmp_tail_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
+    (ev : ObsFn W "RBTreeMap::canon_addr_cmp_tail" [x, y] h r h' cs) :
+    r = .field (cmpChunks (addrChunks a).tail (addrChunks b).tail : F) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp_tail.lookup
+    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp_tail, ControlLower.hasControl]) ev
+  simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail, List.map, List.zip, List.zipWith] at d0
+  have hsplit : cmpChunks (addrChunks a).tail (addrChunks b).tail =
+      thenCmp (cmpNat (packChunk a[4] a[5] a[6] a[7]) (packChunk b[4] b[5] b[6] b[7]))
+        (thenCmp (cmpNat (packChunk a[8] a[9] a[10] a[11]) (packChunk b[8] b[9] b[10] b[11]))
+          (thenCmp (cmpNat (packChunk a[12] a[13] a[14] a[15]) (packChunk b[12] b[13] b[14] b[15]))
+            (thenCmp (cmpNat (packChunk a[16] a[17] a[18] a[19]) (packChunk b[16] b[17] b[18] b[19]))
+              (thenCmp (cmpNat (packChunk a[20] a[21] a[22] a[23]) (packChunk b[20] b[21] b[22] b[23]))
+                (thenCmp (cmpNat (packChunk a[24] a[25] a[26] a[27]) (packChunk b[24] b[25] b[26] b[27]))
+                  (thenCmp (cmpNat (packChunk a[28] a[29] a[30] a[31]) (packChunk b[28] b[29] b[30] b[31]))
+                    (cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8)))))))) := rfl
+  rw [hsplit]
+  have comp : Lib.Computes64 h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp_tail.body
+      (thenCmp (cmpNat (packChunk a[4] a[5] a[6] a[7]) (packChunk b[4] b[5] b[6] b[7]))
+        (thenCmp (cmpNat (packChunk a[8] a[9] a[10] a[11]) (packChunk b[8] b[9] b[10] b[11]))
+          (thenCmp (cmpNat (packChunk a[12] a[13] a[14] a[15]) (packChunk b[12] b[13] b[14] b[15]))
+            (thenCmp (cmpNat (packChunk a[16] a[17] a[18] a[19]) (packChunk b[16] b[17] b[18] b[19]))
+              (thenCmp (cmpNat (packChunk a[20] a[21] a[22] a[23]) (packChunk b[20] b[21] b[22] b[23]))
+                (thenCmp (cmpNat (packChunk a[24] a[25] a[26] a[27]) (packChunk b[24] b[25] b[26] b[27]))
+                  (thenCmp (cmpNat (packChunk a[28] a[29] a[30] a[31]) (packChunk b[28] b[29] b[30] b[31]))
+                    (cmpChunks ((addrChunks a).drop 8) ((addrChunks b).drop 8)))))))) : F) := by
+    simp only [IxVM_A.RBTreeMap.canon_addr_cmp_tail]
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hx) ?_
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hy) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    refine computes_then (cmpNat_values _ _) (by rbtree_chunk) ?_
+    exact computes_call_tail2 hx hy (by rbtree_lookup) (by rbtree_lookup)
+  exact comp r h' cs d0
+
+private theorem computes_call_tail {h : Heap F} {locals : List (String × SourceValue F)}
+    {x y : SourceValue F} {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
+    (lx : locals.find? (·.1 == "x") = some ("x", x))
+    (ly : locals.find? (·.1 == "y") = some ("y", y)) :
+    Lib.Computes64 h locals
       (.call "RBTreeMap::canon_addr_cmp_tail" (some []) [.var "x", .var "y"])
       (cmpChunks (addrChunks a).tail (addrChunks b).tail : F) := by
   intro r h' cs d
@@ -603,12 +642,12 @@ private theorem computes_call_tail {h : Heap F} {locals : List (String × Source
   exact canon_addr_cmp_tail_spec hx hy ev
 
 private theorem computes_match_eq_tail {h : Heap F} {locals : List (String × SourceValue F)}
-    {x y : SourceValue F} {a b : Bytes.Address}
-    (hx : Bytes.RepAddressRef addrTy h a x) (hy : Bytes.RepAddressRef addrTy h b y)
+    {x y : SourceValue F} {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
     (hc0 : packChunk a[0] a[1] a[2] a[3] = packChunk b[0] b[1] b[2] b[3])
     (lx : locals.find? (·.1 == "x") = some ("x", x))
     (ly : locals.find? (·.1 == "y") = some ("y", y)) :
-    Lib.ComputesAt h locals
+    Lib.Computes64 h locals
       (.matchValue (.call "Bytes::address_eq_tail" (some []) [.var "x", .var "y"])
         [(Generic.Pattern.literal 1, .literal 1),
          (Generic.Pattern.wildcard, .call "RBTreeMap::canon_addr_cmp_tail" (some []) [.var "x", .var "y"])])
@@ -626,7 +665,7 @@ private theorem computes_match_eq_tail {h : Heap F} {locals : List (String × So
   have hvy : vy = y := (Prod.mk.inj (Option.some.inj (ly'.symm.trans ly))).2
   subst hvy
   obtain ⟨rfl, rfl, -⟩ := args2.nil_inv
-  obtain ⟨hin, hm⟩ := Lib.tail_eval (Lib.load_addr hx) (Lib.load_addr hy) ev_eq
+  obtain ⟨hin, hm⟩ := Lib.address_eq_tail64_spec (Lib.load_addr64 hx) (Lib.load_addr64 hy) ev_eq
   subst hm
   rw [hin] at sel
   rcases selectArm_cons_inv sel with ⟨mt, hbody⟩ | ⟨nm, sel2⟩
@@ -635,13 +674,7 @@ private theorem computes_match_eq_tail {h : Heap F} {locals : List (String × So
     subst hbs
     obtain ⟨hr, hh, -⟩ := db.literal_inv
     have hb0 : a[0] = b[0] := (packChunk_inj hc0).1
-    have h0sub : (a[0].toNat : F) - (b[0].toNat : F) = 0 := by rw [hb0, sub_self]
-    have haddrEq : Bytes.addressEq F a b = 1 := by
-      unfold Bytes.addressEq
-      rw [ite_eq_left h0sub]
-      exact Value.field.inj hv
-    have hab : a = b :=
-      (Bytes.address_eq_one_iff Aiur.Library.U64.Goldilocks.compatible a b).mp haddrEq
+    have hab : a = b := Lib.eq_of_byte0_and_tail64 hb0 (Value.field.inj hv)
     have h1 : cmpNat (addrRank a) (addrRank b) = 1 :=
       cmpNat_eq_one_iff.mpr (congrArg addrRank hab)
     exact ⟨hr.trans (by rw [h1, Nat.cast_one]), hh⟩
@@ -659,11 +692,11 @@ private theorem computes_match_eq_tail {h : Heap F} {locals : List (String × So
     · exact (matchPattern_wildcard_none nm2).elim
 
 private theorem computes_match_lt0 {h : Heap F} {locals : List (String × SourceValue F)}
-    {a b : Bytes.Address}
+    {a b : Address64}
     (hne : packChunk a[0] a[1] a[2] a[3] ≠ packChunk b[0] b[1] b[2] b[3])
     (lxv : locals.find? (·.1 == "xv") = some ("xv", .field (packChunk a[0] a[1] a[2] a[3] : F)))
     (lyv : locals.find? (·.1 == "yv") = some ("yv", .field (packChunk b[0] b[1] b[2] b[3] : F))) :
-    Lib.ComputesAt h locals
+    Lib.Computes64 h locals
       (.matchValue (.call "UInt32::less_than_fields" (some []) [.var "xv", .var "yv"])
         [(Generic.Pattern.literal 1, .literal 0),
          (Generic.Pattern.literal 0, .literal 2)])
@@ -721,31 +754,31 @@ private theorem computes_match_lt0 {h : Heap F} {locals : List (String × Source
       · exact (MatchesConst.none_inv (MatchesConst.literal 1) nm h1).elim
 
 set_option maxHeartbeats 2000000 in
-/-- **`RBTreeMap::canon_addr_cmp`**: compares all 32 bytes of two represented addresses as
+/-- **`RBTreeMap::canon_addr_cmp`**: compares all 64 bytes of two represented addresses as
 `cmpNat (addrRank a) (addrRank b)` (`0` if `<`, `1` if `=`, `2` if `>`), without allocating. -/
 theorem canon_addr_cmp_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a b : Bytes.Address}
-    (hx : Bytes.RepAddressRef addrTy h a x) (hy : Bytes.RepAddressRef addrTy h b y)
+    {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
     (ev : ObsFn W "RBTreeMap::canon_addr_cmp" [x, y] h r h' cs) :
     r = .field (cmpNat (addrRank a) (addrRank b) : F) ∧ h' = h := by
   have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp.lookup
     (by simp [IxVM_A.RBTreeMap.canon_addr_cmp, ControlLower.hasControl]) ev
   simp only [IxVM_A.RBTreeMap.canon_addr_cmp, List.map, List.zip, List.zipWith] at d0
-  have comp : Lib.ComputesAt h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp.body
+  have comp : Lib.Computes64 h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp.body
       (cmpNat (addrRank a) (addrRank b) : F) := by
     simp only [IxVM_A.RBTreeMap.canon_addr_cmp]
-    refine computes_let_load (by rbtree_lookup) (Lib.load_addr hx) ?_
-    refine computes_let_load (by rbtree_lookup) (Lib.load_addr hy) ?_
-    refine Lib.computes_let (computes_pack4 (by rbtree_lookup)) ?_
-    refine Lib.computes_let (computes_pack4 (by rbtree_lookup)) ?_
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hx) ?_
+    refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hy) ?_
+    refine Lib.c64_let (computes_pack4 (by rbtree_lookup)) ?_
+    refine Lib.c64_let (computes_pack4 (by rbtree_lookup)) ?_
     have hite :
         (if ((packChunk a[0] a[1] a[2] a[3] : F) - (packChunk b[0] b[1] b[2] b[3] : F)) = 0
          then (cmpNat (addrRank a) (addrRank b) : F)
          else (cmpNat (addrRank a) (addrRank b) : F)) =
         (cmpNat (addrRank a) (addrRank b) : F) := ite_self _
     rw [← hite]
-    refine Lib.computes_match0
-      (Lib.computes_sub (Lib.computes_var (by rbtree_lookup)) (Lib.computes_var (by rbtree_lookup)))
+    refine Lib.c64_match0
+      (Lib.c64_sub (Lib.c64_var (by rbtree_lookup)) (Lib.c64_var (by rbtree_lookup)))
       (fun h0 => ?_) (fun hne => ?_)
     · have hc0 : packChunk a[0] a[1] a[2] a[3] = packChunk b[0] b[1] b[2] b[3] :=
         natCast_inj_of_lt_u32 (packChunk_lt _ _ _ _) (packChunk_lt _ _ _ _) (sub_eq_zero.mp h0)
@@ -768,28 +801,28 @@ abbrev rbtreeEnum (t_V : Generic.Ty) : String :=
 /-- Structural relation pairing an `RBTreeMap<t_V>` value with its in-order list of
 `(address, value)` entries. -/
 inductive RBTreeEntries (t_V : Generic.Ty) (h : Heap F) :
-    List (Bytes.Address × SourceValue F) → SourceValue F → Prop where
+    List (Address64 × SourceValue F) → SourceValue F → Prop where
   | nil : RBTreeEntries t_V h [] (.construct (rbtreeEnum t_V) "Nil" [])
-  | node {c : F} {kp v lp rp lv rv : SourceValue F} {a : Bytes.Address}
-      {ls rs : List (Bytes.Address × SourceValue F)}
-      (hk : Bytes.RepAddressRef addrTy h a kp)
+  | node {c : F} {kp v lp rp lv rv : SourceValue F} {a : Address64}
+      {ls rs : List (Address64 × SourceValue F)}
+      (hk : RepAddress64Ref addrTy h a kp)
       (hl : loadValue h lp = .ok lv) (hr : loadValue h rp = .ok rv)
       (rl : RBTreeEntries t_V h ls lv) (rr : RBTreeEntries t_V h rs rv) :
       RBTreeEntries t_V h (ls ++ [(a, v)] ++ rs)
         (.construct (rbtreeEnum t_V) "Node" [.field c, kp, v, lp, rp])
 
 theorem RBTreeEntries.mono {t_V : Generic.Ty} {h₁ h₂ : Heap F}
-    {es : List (Bytes.Address × SourceValue F)} {tree : SourceValue F}
+    {es : List (Address64 × SourceValue F)} {tree : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (ht : RBTreeEntries t_V h₁ es tree) :
     RBTreeEntries t_V h₂ es tree := by
   induction ht with
   | nil => exact .nil
   | node hk hl hr _ _ ihl ihr =>
-    exact .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+    exact .node (repAddress64Ref_heapMono₂ addrTy ext hk)
       (ext.loadValue_eq hl) (ext.loadValue_eq hr) ihl ihr
 
 theorem RBTreeEntries.nil_inv {t_V : Generic.Ty} {h : Heap F}
-    {es : List (Bytes.Address × SourceValue F)}
+    {es : List (Address64 × SourceValue F)}
     (ht : RBTreeEntries t_V h es (.construct (rbtreeEnum t_V) "Nil" [])) : es = [] := by
   generalize hv : (Value.construct (rbtreeEnum t_V) "Nil" [] : SourceValue F) = tree at ht
   cases ht with
@@ -797,13 +830,13 @@ theorem RBTreeEntries.nil_inv {t_V : Generic.Ty} {h : Heap F}
   | node _ _ _ _ _ => simp at hv
 
 theorem RBTreeEntries.node_inv {t_V : Generic.Ty} {h : Heap F}
-    {es : List (Bytes.Address × SourceValue F)}
+    {es : List (Address64 × SourceValue F)}
     {cv kp v lp rp : SourceValue F}
     (ht : RBTreeEntries t_V h es (.construct (rbtreeEnum t_V) "Node" [cv, kp, v, lp, rp])) :
-    ∃ (c : F) (a : Bytes.Address) (lv rv : SourceValue F)
-      (ls rs : List (Bytes.Address × SourceValue F)),
+    ∃ (c : F) (a : Address64) (lv rv : SourceValue F)
+      (ls rs : List (Address64 × SourceValue F)),
       cv = .field c ∧ es = ls ++ [(a, v)] ++ rs ∧
-      Bytes.RepAddressRef addrTy h a kp ∧
+      RepAddress64Ref addrTy h a kp ∧
       loadValue h lp = .ok lv ∧ loadValue h rp = .ok rv ∧
       RBTreeEntries t_V h ls lv ∧ RBTreeEntries t_V h rs rv := by
   generalize hv :
@@ -817,8 +850,8 @@ theorem RBTreeEntries.node_inv {t_V : Generic.Ty} {h : Heap F}
     exact ⟨_, _, _, _, _, _, rfl, rfl, hk, hl, hr, rl, rr⟩
 
 /-- Every `RBTreeEntries .field` whose entries satisfy `P` yields `Core.AddrMapAll`. -/
-theorem RBTreeEntries.toAddrMapAll {h : Heap F} {es : List (Bytes.Address × SourceValue F)}
-    {tree : SourceValue F} {P : Heap F → Bytes.Address → SourceValue F → Prop}
+theorem RBTreeEntries.toAddrMapAll {h : Heap F} {es : List (Address64 × SourceValue F)}
+    {tree : SourceValue F} {P : Heap F → Address64 → SourceValue F → Prop}
     (ht : RBTreeEntries .field h es tree) (hP : ∀ p ∈ es, P h p.1 p.2) :
     AddrMapAll addrMapEnum P h tree := by
   induction ht with
@@ -833,11 +866,11 @@ theorem RBTreeEntries.toAddrMapAll {h : Heap F} {es : List (Bytes.Address × Sou
 
 /-- BST-ordered `RBTreeMap<t_V>`: structural `RBTreeEntries` with strictly increasing `addrRank`. -/
 def RBTreeBST (t_V : Generic.Ty) (h : Heap F)
-    (es : List (Bytes.Address × SourceValue F)) (tree : SourceValue F) : Prop :=
+    (es : List (Address64 × SourceValue F)) (tree : SourceValue F) : Prop :=
   RBTreeEntries t_V h es tree ∧ es.Pairwise (fun p q => addrRank p.1 < addrRank q.1)
 
 theorem RBTreeBST.mono {t_V : Generic.Ty} {h₁ h₂ : Heap F}
-    {es : List (Bytes.Address × SourceValue F)} {tree : SourceValue F}
+    {es : List (Address64 × SourceValue F)} {tree : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (hb : RBTreeBST t_V h₁ es tree) :
     RBTreeBST t_V h₂ es tree :=
   ⟨hb.1.mono ext, hb.2⟩
@@ -849,23 +882,23 @@ theorem RBTreeBST.nil (t_V : Generic.Ty) (h : Heap F) :
 /-! ## Pure model operations on sorted entry lists (`lookupEntries` and `insSorted`) -/
 
 /-- Pure lookup in a sorted `(address, value)` association list. -/
-def lookupEntries (a : Bytes.Address)
-    (es : List (Bytes.Address × SourceValue F)) (dflt : SourceValue F) : SourceValue F :=
+def lookupEntries (a : Address64)
+    (es : List (Address64 × SourceValue F)) (dflt : SourceValue F) : SourceValue F :=
   match es.find? (fun p => decide (p.1 = a)) with
   | some (_, v) => v
   | none => dflt
 
 /-- Pure insertion/overwrite into a sorted `(address, value)` association list. -/
-def insSorted (a : Bytes.Address) (v : SourceValue F) :
-    List (Bytes.Address × SourceValue F) → List (Bytes.Address × SourceValue F)
+def insSorted (a : Address64) (v : SourceValue F) :
+    List (Address64 × SourceValue F) → List (Address64 × SourceValue F)
   | [] => [(a, v)]
   | (k, w) :: es =>
     if addrRank a < addrRank k then (a, v) :: (k, w) :: es
     else if a = k then (a, v) :: es
     else (k, w) :: insSorted a v es
 
-theorem mem_insSorted {a : Bytes.Address} {v : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)} {p : Bytes.Address × SourceValue F} :
+theorem mem_insSorted {a : Address64} {v : SourceValue F}
+    {es : List (Address64 × SourceValue F)} {p : Address64 × SourceValue F} :
     p ∈ insSorted a v es → p = (a, v) ∨ p ∈ es := by
   induction es with
   | nil =>
@@ -898,8 +931,8 @@ theorem mem_insSorted {a : Bytes.Address} {v : SourceValue F}
           · exact .inl rfl
           · exact .inr (by simp [hmem'])
 
-theorem mem_insSorted_self (a : Bytes.Address) (v : SourceValue F)
-    (es : List (Bytes.Address × SourceValue F)) : (a, v) ∈ insSorted a v es := by
+theorem mem_insSorted_self (a : Address64) (v : SourceValue F)
+    (es : List (Address64 × SourceValue F)) : (a, v) ∈ insSorted a v es := by
   induction es with
   | nil => simp [insSorted]
   | cons kw rest ih =>
@@ -912,8 +945,8 @@ theorem mem_insSorted_self (a : Bytes.Address) (v : SourceValue F)
       · rw [ite_eq_left heq]; simp
       · rw [ite_eq_right heq]; simp [ih]
 
-theorem mem_fst_insSorted_iff {a k : Bytes.Address} {v : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)} :
+theorem mem_fst_insSorted_iff {a k : Address64} {v : SourceValue F}
+    {es : List (Address64 × SourceValue F)} :
     (∃ w, (k, w) ∈ insSorted a v es) ↔ (k = a ∨ ∃ w, (k, w) ∈ es) := by
   constructor
   · rintro ⟨w, hw⟩
@@ -946,8 +979,8 @@ theorem mem_fst_insSorted_iff {a k : Bytes.Address} {v : SourceValue F}
             · obtain ⟨w', hw'⟩ := ih hrest
               exact ⟨w', by simp [hw']⟩
 
-theorem insSorted_pairwise {a : Bytes.Address} {v : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)}
+theorem insSorted_pairwise {a : Address64} {v : SourceValue F}
+    {es : List (Address64 × SourceValue F)}
     (hpw : es.Pairwise (fun p q => addrRank p.1 < addrRank q.1)) :
     (insSorted a v es).Pairwise (fun p q => addrRank p.1 < addrRank q.1) := by
   induction es with
@@ -979,8 +1012,8 @@ theorem insSorted_pairwise {a : Bytes.Address} {v : SourceValue F}
         · exact hklt
         · exact hhead q hq'
 
-theorem pairwise_split {ls rs : List (Bytes.Address × SourceValue F)}
-    {ak : Bytes.Address} {vk : SourceValue F}
+theorem pairwise_split {ls rs : List (Address64 × SourceValue F)}
+    {ak : Address64} {vk : SourceValue F}
     (hpw : (ls ++ [(ak, vk)] ++ rs).Pairwise (fun p q => addrRank p.1 < addrRank q.1)) :
     ls.Pairwise (fun p q => addrRank p.1 < addrRank q.1) ∧
     rs.Pairwise (fun p q => addrRank p.1 < addrRank q.1) ∧
@@ -1017,8 +1050,8 @@ theorem find_append_right_of_not {α : Type} {p : α → Bool} {xs ys : List α}
     · exact ih
     · rfl
 
-theorem lookupEntries_split_lt {a ak : Bytes.Address} {vk dflt : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem lookupEntries_split_lt {a ak : Address64} {vk dflt : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hpw : (ls ++ [(ak, vk)] ++ rs).Pairwise (fun p q => addrRank p.1 < addrRank q.1))
     (hlt : addrRank a < addrRank ak) :
     lookupEntries a (ls ++ [(ak, vk)] ++ rs) dflt = lookupEntries a ls dflt := by
@@ -1034,8 +1067,8 @@ theorem lookupEntries_split_lt {a ak : Bytes.Address} {vk dflt : SourceValue F}
   · dsimp only at *; omega
   · have := hR q hq; omega
 
-theorem lookupEntries_split_eq {ak : Bytes.Address} {vk dflt : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem lookupEntries_split_eq {ak : Address64} {vk dflt : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hpw : (ls ++ [(ak, vk)] ++ rs).Pairwise (fun p q => addrRank p.1 < addrRank q.1)) :
     lookupEntries ak (ls ++ [(ak, vk)] ++ rs) dflt = vk := by
   obtain ⟨_, _, hL, _⟩ := pairwise_split hpw
@@ -1049,8 +1082,8 @@ theorem lookupEntries_split_eq {ak : Bytes.Address} {vk dflt : SourceValue F}
     rw [heq] at this
     omega
 
-theorem lookupEntries_split_gt {a ak : Bytes.Address} {vk dflt : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem lookupEntries_split_gt {a ak : Address64} {vk dflt : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hpw : (ls ++ [(ak, vk)] ++ rs).Pairwise (fun p q => addrRank p.1 < addrRank q.1))
     (hgt : addrRank ak < addrRank a) :
     lookupEntries a (ls ++ [(ak, vk)] ++ rs) dflt = lookupEntries a rs dflt := by
@@ -1066,8 +1099,8 @@ theorem lookupEntries_split_gt {a ak : Bytes.Address} {vk dflt : SourceValue F}
   · have := hL p hp; omega
   · dsimp only at *; omega
 
-theorem lookupEntries_eq_of_mem {a : Bytes.Address} {v dflt : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)}
+theorem lookupEntries_eq_of_mem {a : Address64} {v dflt : SourceValue F}
+    {es : List (Address64 × SourceValue F)}
     (hpw : es.Pairwise (fun p q => addrRank p.1 < addrRank q.1))
     (hmem : (a, v) ∈ es) : lookupEntries a es dflt = v := by
   obtain ⟨ls, rs, rfl⟩ := List.append_of_mem hmem
@@ -1075,8 +1108,8 @@ theorem lookupEntries_eq_of_mem {a : Bytes.Address} {v dflt : SourceValue F}
     simpa [List.append_assoc] using hpw
   simpa [List.append_assoc] using lookupEntries_split_eq (dflt := dflt) hpw'
 
-theorem lookupEntries_eq_dflt_of_not_mem {a : Bytes.Address} {dflt : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)}
+theorem lookupEntries_eq_dflt_of_not_mem {a : Address64} {dflt : SourceValue F}
+    {es : List (Address64 × SourceValue F)}
     (hno : ∀ v, (a, v) ∉ es) : lookupEntries a es dflt = dflt := by
   unfold lookupEntries
   have hf : es.find? (fun p => decide (p.1 = a)) = none := by
@@ -1089,8 +1122,8 @@ theorem lookupEntries_eq_dflt_of_not_mem {a : Bytes.Address} {dflt : SourceValue
       exact hno p.2 hp
   rw [hf]
 
-theorem insSorted_split_lt_aux {a ak : Bytes.Address} {v vk : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem insSorted_split_lt_aux {a ak : Address64} {v vk : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hlt : addrRank a < addrRank ak) :
     insSorted a v (ls ++ [(ak, vk)] ++ rs) = insSorted a v ls ++ [(ak, vk)] ++ rs := by
   induction ls with
@@ -1109,8 +1142,8 @@ theorem insSorted_split_lt_aux {a ak : Bytes.Address} {v vk : SourceValue F}
         simp only [List.cons_append] at ih ⊢
         rw [ih]
 
-theorem insSorted_split_eq_aux {ak : Bytes.Address} {v vk : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem insSorted_split_eq_aux {ak : Address64} {v vk : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hL : ∀ p ∈ ls, addrRank p.1 < addrRank ak) :
     insSorted ak v (ls ++ [(ak, vk)] ++ rs) = ls ++ [(ak, v)] ++ rs := by
   induction ls with
@@ -1124,8 +1157,8 @@ theorem insSorted_split_eq_aux {ak : Bytes.Address} {v vk : SourceValue F}
     simp only [List.cons_append, insSorted, ite_eq_right nlt, ite_eq_right neq]
     rw [ih (fun p hp => hL p (by simp [hp]))]
 
-theorem insSorted_append_prefix {a : Bytes.Address} {v : SourceValue F}
-    {xs ys : List (Bytes.Address × SourceValue F)}
+theorem insSorted_append_prefix {a : Address64} {v : SourceValue F}
+    {xs ys : List (Address64 × SourceValue F)}
     (hxs : ∀ p ∈ xs, addrRank p.1 < addrRank a) :
     insSorted a v (xs ++ ys) = xs ++ insSorted a v ys := by
   induction xs with
@@ -1138,8 +1171,8 @@ theorem insSorted_append_prefix {a : Bytes.Address} {v : SourceValue F}
     simp only [List.cons_append, insSorted, ite_eq_right nlt, ite_eq_right neq]
     rw [ih (fun p hp => hxs p (by simp [hp]))]
 
-theorem insSorted_split_gt_aux {a ak : Bytes.Address} {v vk : SourceValue F}
-    {ls rs : List (Bytes.Address × SourceValue F)}
+theorem insSorted_split_gt_aux {a ak : Address64} {v vk : SourceValue F}
+    {ls rs : List (Address64 × SourceValue F)}
     (hL : ∀ p ∈ ls, addrRank p.1 < addrRank ak)
     (hgt : addrRank ak < addrRank a) :
     insSorted a v (ls ++ [(ak, vk)] ++ rs) = ls ++ [(ak, vk)] ++ insSorted a v rs := by
@@ -1153,9 +1186,9 @@ theorem insSorted_split_gt_aux {a ak : Bytes.Address} {v vk : SourceValue F}
 /-! ## Branch-decoding helpers for `canon_addr_cmp` in `lookup_or_default` and `ins` -/
 
 private theorem cmp_branch_lt {x_key x_k : SourceValue F} {h m1 : Heap F}
-    {cs1 : List (Call F)} {a ak : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
-    (hk_node : Bytes.RepAddressRef addrTy h ak x_k)
+    {cs1 : List (Call F)} {a ak : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
+    (hk_node : RepAddress64Ref addrTy h ak x_k)
     (ev_cmp : ObsFn W "RBTreeMap::canon_addr_cmp" [x_key, x_k] h (.field 0) m1 cs1) :
     m1 = h ∧ addrRank a < addrRank ak := by
   obtain ⟨hr, rfl⟩ := canon_addr_cmp_spec hk hk_node ev_cmp
@@ -1165,9 +1198,9 @@ private theorem cmp_branch_lt {x_key x_k : SourceValue F} {h m1 : Heap F}
   exact ⟨rfl, cmpNat_eq_zero_iff.mp hc_eq⟩
 
 private theorem cmp_branch_eq {x_key x_k : SourceValue F}
-    {h m1 : Heap F} {cs1 : List (Call F)} {a ak : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
-    (hk_node : Bytes.RepAddressRef addrTy h ak x_k)
+    {h m1 : Heap F} {cs1 : List (Call F)} {a ak : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
+    (hk_node : RepAddress64Ref addrTy h ak x_k)
     (ev_cmp : ObsFn W "RBTreeMap::canon_addr_cmp" [x_key, x_k] h (.field 1) m1 cs1) :
     m1 = h ∧ a = ak := by
   obtain ⟨hr, rfl⟩ := canon_addr_cmp_spec hk hk_node ev_cmp
@@ -1177,9 +1210,9 @@ private theorem cmp_branch_eq {x_key x_k : SourceValue F}
   exact ⟨rfl, addrRank_injective (cmpNat_eq_one_iff.mp hc_eq)⟩
 
 private theorem cmp_branch_gt {x_key x_k v_cmp : SourceValue F}
-    {h m1 : Heap F} {cs1 : List (Call F)} {a ak : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
-    (hk_node : Bytes.RepAddressRef addrTy h ak x_k)
+    {h m1 : Heap F} {cs1 : List (Call F)} {a ak : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
+    (hk_node : RepAddress64Ref addrTy h ak x_k)
     (ev_cmp : ObsFn W "RBTreeMap::canon_addr_cmp" [x_key, x_k] h v_cmp m1 cs1)
     (hne0 : v_cmp ≠ .field 0)
     (hne1 : v_cmp ≠ .field 1) :
@@ -1199,8 +1232,8 @@ private theorem cmp_branch_gt {x_key x_k v_cmp : SourceValue F}
 
 theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     {x_key x_value x_left x_right r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {a : Bytes.Address} {ls rs : List (Bytes.Address × SourceValue F)}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
+    {a : Address64} {ls rs : List (Address64 × SourceValue F)}
+    (hk : RepAddress64Ref addrTy h a x_key)
     (hl : RBTreeEntries t_V h ls x_left)
     (hr : RBTreeEntries t_V h rs x_right)
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_balance_fix" [t_V]).symbol
@@ -1238,13 +1271,13 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
       loadValue_snoc_construct m2 _ _ _
     have tL : RBTreeEntries t_V m3 (la ++ [(ax, x_xv)] ++ lb) nL :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hxk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hxk)
         (ext.loadValue_eq hl_a) (ext.loadValue_eq hl_b) (rl_a.mono ext) (rl_b.mono ext)
     have tR : RBTreeEntries t_V m3 (lc ++ [(a, x_value)] ++ rs) nR :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
         (ext.loadValue_eq hl_c) ld_d (rl_c.mono ext) (hr.mono ext)
     have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
     exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
   · -- Arm 2: `(Node(0, xk, xv, a, &Node(0, yk, yv, b, c)), d)`
     subst hv252 hm357 hm454 hm409
@@ -1267,13 +1300,13 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
       loadValue_snoc_construct m2 _ _ _
     have tL : RBTreeEntries t_V m3 (la ++ [(ax, x_xv)] ++ lb) nL :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hxk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hxk)
         (ext.loadValue_eq hl_a) (ext.loadValue_eq hl_b) (rl_a.mono ext) (rl_b.mono ext)
     have tR : RBTreeEntries t_V m3 (lc ++ [(a, x_value)] ++ rs) nR :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
         (ext.loadValue_eq hl_c) ld_d (rl_c.mono ext) (hr.mono ext)
     have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
     exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
   · -- Arm 3: `(a, Node(0, zk, zv, &Node(0, yk, yv, b, c), d))`
     subst hv471 hm610 hm572 hm628
@@ -1296,13 +1329,13 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
       loadValue_snoc_construct m2 _ _ _
     have tL : RBTreeEntries t_V m3 (ls ++ [(a, x_value)] ++ lb) nL :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
         ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
     have tR : RBTreeEntries t_V m3 (lc ++ [(az, x_zv)] ++ ld) nR :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hzk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
         (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
     have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
     exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
   · -- Arm 4: `(a, Node(0, yk, yv, b, &Node(0, zk, zv, c, d)))`
     subst hv686 hm825 hm787 hm843
@@ -1325,13 +1358,13 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
       loadValue_snoc_construct m2 _ _ _
     have tL : RBTreeEntries t_V m3 (ls ++ [(a, x_value)] ++ lb) nL :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
         ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
     have tR : RBTreeEntries t_V m3 (lc ++ [(az, x_zv)] ++ ld) nR :=
-      .node (Bytes.repAddressRef_heapMono₂ addrTy ext hzk)
+      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
         (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
     have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
     exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
   · -- Arm 5 (`other`): `Node(1, key, value, &left, &right)`
     subst hm929 hm940
@@ -1342,13 +1375,13 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
       e12.loadValue_eq (loadValue_snoc_self h x_left)
     have ldR : loadValue m2 (.ptr x_right.type m1.length) = .ok x_right :=
       loadValue_snoc_self m1 x_right
-    exact ⟨ext, .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+    exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk)
       ldL ldR (hl.mono ext) (hr.mono ext)⟩
 
 theorem rbtree_map_balance_entries {t_V : Generic.Ty} {c : F}
     {x_key x_value x_left x_right r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {a : Bytes.Address} {ls rs : List (Bytes.Address × SourceValue F)}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
+    {a : Address64} {ls rs : List (Address64 × SourceValue F)}
+    (hk : RepAddress64Ref addrTy h a x_key)
     (hl : RBTreeEntries t_V h ls x_left)
     (hr : RBTreeEntries t_V h rs x_right)
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_balance" [t_V]).symbol
@@ -1367,16 +1400,16 @@ theorem rbtree_map_balance_entries {t_V : Generic.Ty} {c : F}
     have ldR : loadValue ((h ++ [x_left]) ++ [x_right])
         (.ptr x_right.type (h ++ [x_left]).length) = .ok x_right :=
       loadValue_snoc_self (h ++ [x_left]) x_right
-    exact ⟨ext, .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk)
+    exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk)
       ldL ldR (hl.mono ext) (hr.mono ext)⟩
 
 /-- **`RBTreeMap::rbtree_map_lookup_or_default`**: returns `lookupEntries a es x_default`
 without allocating. -/
 theorem rbtree_map_lookup_or_default_spec {t_V : Generic.Ty}
-    {es : List (Bytes.Address × SourceValue F)} :
+    {es : List (Address64 × SourceValue F)} :
     ∀ {x_key x_tree x_default r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {a : Bytes.Address},
-      Bytes.RepAddressRef addrTy h a x_key →
+      {a : Address64},
+      RepAddress64Ref addrTy h a x_key →
       RBTreeBST t_V h es x_tree →
       ObsFn W (Instance.mk "RBTreeMap::rbtree_map_lookup_or_default" [t_V]).symbol
         [x_key, x_tree, x_default] h r h' calls →
@@ -1424,10 +1457,10 @@ theorem rbtree_map_lookup_or_default_spec {t_V : Generic.Ty}
 /-- **`RBTreeMap::rbtree_map_ins`**: inserts/overwrites `(a, x_value)` in `es` while preserving
 the structural entries invariant. -/
 theorem rbtree_map_ins_entries {t_V : Generic.Ty}
-    {es : List (Bytes.Address × SourceValue F)} :
+    {es : List (Address64 × SourceValue F)} :
     ∀ {x_key x_value x_tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {a : Bytes.Address},
-      Bytes.RepAddressRef addrTy h a x_key →
+      {a : Address64},
+      RepAddress64Ref addrTy h a x_key →
       RBTreeBST t_V h es x_tree →
       ObsFn W (Instance.mk "RBTreeMap::rbtree_map_ins" [t_V]).symbol
         [x_key, x_value, x_tree] h r h' calls →
@@ -1447,7 +1480,7 @@ theorem rbtree_map_ins_entries {t_V : Generic.Ty}
         e12.loadValue_eq (loadValue_snoc_construct h _ _ _)
       have ldR : loadValue m2 (.ptr (.enum (rbtreeEnum t_V)) m1.length) = .ok nilVal :=
         loadValue_snoc_construct m1 _ _ _
-      exact ⟨ext, .node (Bytes.repAddressRef_heapMono₂ addrTy ext hk) ldL ldR .nil .nil⟩
+      exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk) ldL ldR .nil .nil⟩
     | .Node_n0 (hv_yxogouup := hv79) .. => simp at hv79
     | .Node_n1 (hv_yxogouup := hv79) .. => simp at hv79
     | .Node_other (hv_yxogouup := hv79) .. => simp at hv79
@@ -1466,7 +1499,7 @@ theorem rbtree_map_ins_entries {t_V : Generic.Ty}
       obtain ⟨ext1, rl'⟩ := ihl hpwL ev_ins
       obtain rfl := loadValue_eq_inj ld_r (ext1.loadValue_eq hr)
       obtain ⟨ext2, rbal⟩ := rbtree_map_balance_entries
-        (Bytes.repAddressRef_heapMono₂ addrTy ext1 hk_node) rl' (rr.mono ext1) ev_bal
+        (repAddress64Ref_heapMono₂ addrTy ext1 hk_node) rl' (rr.mono ext1) ev_bal
       rw [insSorted_split_lt_aux hlt]
       exact ⟨ext1.trans ext2, rbal⟩
     | .Node_n1 (hv_yxogouup := hv79) (ev_khiwzwox := ev_cmp) (he_pjwpkiht := hr_eq)
@@ -1491,17 +1524,17 @@ theorem rbtree_map_ins_entries {t_V : Generic.Ty}
       obtain rfl := loadValue_eq_inj ld_r hr
       obtain ⟨ext1, rr'⟩ := ihr hpwR ev_ins
       obtain ⟨ext2, rbal⟩ := rbtree_map_balance_entries
-        (Bytes.repAddressRef_heapMono₂ addrTy ext1 hk_node) (rl.mono ext1) rr' ev_bal
+        (repAddress64Ref_heapMono₂ addrTy ext1 hk_node) (rl.mono ext1) rr' ev_bal
       rw [insSorted_split_gt_aux hL hgt]
       exact ⟨ext1.trans ext2, rbal⟩
 
 /-- **`RBTreeMap::rbtree_map_insert`**: inserts/overwrites `(a, x_value)` in a `RBTreeBST`,
 preserving the `RBTreeBST` invariant. -/
 theorem rbtree_map_insert_spec {t_V : Generic.Ty}
-    {es : List (Bytes.Address × SourceValue F)}
+    {es : List (Address64 × SourceValue F)}
     {x_key x_value x_tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {a : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
+    {a : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
     (hbst : RBTreeBST t_V h es x_tree)
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_insert" [t_V]).symbol
       [x_key, x_value, x_tree] h r h' calls) :
@@ -1521,7 +1554,7 @@ key maps to `.field 1`, and a key is present iff its `ixAddr` lies in `S`. -/
 def RepAddrSet (h : Heap F) (S : List _root_.Address) (tree : SourceValue F) : Prop :=
   ∃ es, RBTreeBST .field h es tree ∧
     (∀ p ∈ es, p.2 = .field 1) ∧
-    (∀ b : Bytes.Address, (∃ v, (b, v) ∈ es) ↔ ixAddr b ∈ S)
+    (∀ b : Address64, (∃ v, (b, v) ∈ es) ↔ ixAddr b ∈ S)
 
 theorem RepAddrSet.nil (h : Heap F) :
     RepAddrSet h [] (.construct addrMapEnum "Nil" []) := by
@@ -1536,8 +1569,8 @@ theorem RepAddrSet.mono {h₁ h₂ : Heap F} {S : List _root_.Address} {tree : S
 
 theorem rbtree_set_insert_spec {S : List _root_.Address}
     {x_key x_tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {a : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
+    {a : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
     (hs : RepAddrSet h S x_tree)
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_insert" [.field]).symbol
       [x_key, .field 1, x_tree] h r h' calls) :
@@ -1561,8 +1594,8 @@ theorem rbtree_set_insert_spec {S : List _root_.Address}
 
 theorem rbtree_set_lookup_spec {S : List _root_.Address}
     {x_key x_tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {a : Bytes.Address}
-    (hk : Bytes.RepAddressRef addrTy h a x_key)
+    {a : Address64}
+    (hk : RepAddress64Ref addrTy h a x_key)
     (hs : RepAddrSet h S x_tree)
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_lookup_or_default" [.field]).symbol
       [x_key, x_tree, .field 0] h r h' calls) :

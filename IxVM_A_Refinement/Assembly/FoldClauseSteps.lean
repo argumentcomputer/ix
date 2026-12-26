@@ -106,7 +106,7 @@ theorem foldExtra_cons_thm {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     (h : FoldExtra.{u} L t E env) (hfresh : env.find? cv.name = none)
     (hnt : ∀ T : Key .anon, cv.name ≠ Ix.Kernel.projTableName T)
     (hd : DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d ⟨.thmInfo cv v :: env.consts⟩)
-    (hkey : ∃ x : _root_.Address, cv.name = keyOf t x ∧ x.hash.size = 32) :
+    (hkey : ∃ x : _root_.Address, cv.name = keyOf t x ∧ x.hash.size = 64) :
     FoldExtra.{u} L t E ⟨.thmInfo cv v :: env.consts⟩ :=
   keepsValuesKeyed_foldExtra hL htwf E env (.thmInfo cv v) d h hfresh
     (Or.inr (Or.inl ⟨cv, v, rfl⟩)) hnt hd hkey
@@ -631,7 +631,7 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
           Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
           Ix.Kernel.Semantics.FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
             (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts)
-    (hname : cn.name = Core.keyOf t a₀) (hsz : a₀.hash.size = 32)
+    (hname : cn.name = Core.keyOf t a₀) (hsz : a₀.hash.size = 64)
     (hcomp : Decl.CoreCompanions ⟨E, ⟨cn :: env.consts⟩, t, lim⟩)
     (hreload : Decl.ReloadsAs E t ⟨cn :: env.consts⟩ cn) :
     FoldClauseWith.{u} L t E lim ⟨cn :: env.consts⟩ Reg := by
@@ -723,7 +723,7 @@ theorem unitStep_recLate_foldExtra {L : Ix.Kernel.Env .anon → NativeFam .anon 
     (hL : LinkLaws L) {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env}
     {envT : Ix.Kernel.Env .anon} {lim : Option Nat} {A : _root_.Address} {c : Ixon.Constant}
     {rc : Ixon.Recursor} (Q : _root_.Address → Prop)
-    (ht : t.check = .ok ()) (hinfo : c.info = .recr rc) (hsz : A.hash.size = 32)
+    (ht : t.check = .ok ()) (hinfo : c.info = .recr rc) (hsz : A.hash.size = 64)
     (hparent : ∀ env, StepAt.{u} t envT E₀ E lim A c env →
       ∃ P ip, RecParent t E env P ip ∧ Q P)
     (hout : ∀ env P ip fam, StepAt.{u} t envT E₀ E lim A c env → LvClauses env →

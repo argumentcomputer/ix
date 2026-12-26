@@ -48,9 +48,9 @@ value is the record's level count and that annotation and whose kind is the reco
 the table's keying, and under the keying of any prefix that stores the references the record
 uses. -/
 theorem get_ci_quot_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {q : Ixon.Quotient} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .quot q) {ty₀ : Ix.Kernel.Expr .anon}

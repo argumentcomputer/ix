@@ -15,11 +15,11 @@ open Aiur.Library
 open IxVM_A (F)
 
 /-- The native route's actual answer bounds the decoded block's inductive count. -/
-theorem native_block_inductive_count {base : Core.Ctx} {block : Bytes.Address}
+theorem native_block_inductive_count {base : Core.Ctx} {block : Address64}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)) {members : Array Ixon.MutConst}
     (shape : source.value.info = .muts members)
     {bp : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (good : Core.Good base calls) (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (good : Core.Good base calls) (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (observed : ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h (.field 0) h' calls) :
     (members.toList.filter Core.isIndc).length ≤ 1 := by
   have loadedShape : ∀ {value : SourceValue F} {middle : Heap F} {cs : List (Call F)},

@@ -119,7 +119,7 @@ structure FamilyOfBlock (E : Ixon.Env) (B : _root_.Address) (cb : Ixon.Constant)
   covers : flat.length = rs.size
   /-- The flattened family's first entries are the block's types, in order. -/
   originals : ∀ (i : Nat) (m : Ixon.MutConst), ms[i]? = some m →
-    flat[i]? = some (IxVM.V05.memberAddr B i m)
+    flat[i]? = some (memberAddr B i m)
   /-- One complete family: each recursor has one motive per entry. -/
   motives : ∀ (k : Nat) (r : Ixon.Recursor), rs[k]? = some (Ixon.MutConst.recr r) →
     r.motives.toNat = flat.length
@@ -177,7 +177,7 @@ theorem FamilyOfBlock.constAddr_of_nonempty {E : Ixon.Env} {B rb : _root_.Addres
     (h : FamilyOfBlock E B cb ms rb crb rs flat) (hne : 0 < ms.size) :
     ∃ x, Typing.ConstAddrOf rb crb x := by
   have hr0 : 0 < rs.size := Nat.lt_of_lt_of_le hne h.types_le
-  exact ⟨IxVM.V05.memberAddr rb 0 rs[0], Or.inr ⟨rs, 0, rs[0], h.record.muts,
+  exact ⟨memberAddr rb 0 rs[0], Or.inr ⟨rs, 0, rs[0], h.record.muts,
     Array.getElem?_eq_getElem hr0, Or.inl rfl⟩⟩
 
 /-! ## The readers' fuel

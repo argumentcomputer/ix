@@ -534,13 +534,13 @@ theorem peel_field_loop_step (c : ScopedCtx) {args : List (SourceValue F)} {h h'
     have ext := e1.trans (ObsFn.heap_extends ev119)
     have hP : Tm c.κ d Γ (h ++ [.construct "KernelTypes::KExprNode" "Proj" [sa, .field c0, val]])
         0 (.proj (c.κ (ixAddr a)) (ZMod.val c0) PE) (.ptr (.enum kexprEnum) h.length) :=
-      Tm.proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy e1 ha) (Tm.mono e1 hPE)
+      Tm.proj (by simp) (repAddress64Ref_heapMono₂ addrTy e1 ha) (Tm.mono e1 hPE)
     have hinst := ih.get (.subst .expr_inst1) (by lt_calls) ev119 _ _ 0 rfl
       (good.sub fun x hx => by simp [hx]) d Γ B _ (by simpa using Tm.mono e1 hB) hP
     simp only [ZMod.val_zero] at hinst
     obtain ⟨n, FT, hn, hFT, hfield⟩ := ih.get (.infer .peel_field_loop) (by lt_calls) ev148
       _ _ _ _ _ rfl (good.sub fun x hx => by simp [hx]) t0 (c0 + 1) rfl rfl (by omega) d Γ _ a
-      PE hinst (Bytes.repAddressRef_heapMono₂ addrTy ext ha) hres hperm (Tm.mono ext hPE)
+      PE hinst (repAddress64Ref_heapMono₂ addrTy ext ha) hres hperm (Tm.mono ext hPE)
     rw [hc1] at hfield
     refine ⟨n + 1, FT, by omega, hFT, ?_⟩
     exact hfield
@@ -598,14 +598,14 @@ theorem lv_snoc {ls : List KLevel} {l : KLevel} {lp vp r : SourceValue F} {h h' 
 
 theorem ind_params_eq (c : ScopedCtx) (hc : ScopedCoreBase c)
     {addr ptr nl ty ni nc u blk : SourceValue F} {h1 h2 : Heap F} {cs : List (Call F)}
-    {s b : Bytes.Address} {nPS nP : Nat} {i : F}
+    {s b : Address64} {nPS nP : Nat} {i : F}
     (ev : ObsFn W "Ingress::get_ci" [addr] h1 ptr h2 cs)
     (allowed : c.allowedTop "Ingress::get_ci" [addr] h1) (res : c.κ (ixAddr s) ≠ unresolvedKey)
     (good : CoreGood c cs)
-    (hs : Bytes.RepAddressRef addrTy h1 s addr)
+    (hs : RepAddress64Ref addrTy h1 s addr)
     (ld : loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field (nPS : F), ni, nc, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef addrTy h2 b blk)
+    (hb : RepAddress64Ref addrTy h2 b blk)
     (hnPS : nPS < 72057594037927936) (hnP : nP < 72057594037927936)
     (hnP_ind : ∀ cb xs ind, Ix.Cert.recordAt c.E (ixAddr b) = some cb → cb.info = .muts xs →
       xs[ZMod.val i]? = some (.indc ind) → nP = ind.params.toNat) :
@@ -615,7 +615,7 @@ theorem ind_params_eq (c : ScopedCtx) (hc : ScopedCoreBase c)
       ev allowed res good.raw hs ld
   have hi_eq : i' = i := (NatAux.field_inj hi').symm
   subst i'
-  have hb_eq : b' = b := IxVMRep.repAddressRef_det U32.Goldilocks.compatible hb' hb
+  have hb_eq : b' = b := repAddress64Ref_inj hb' hb
   subst b'
   obtain ⟨cb, xs, ind, hcb, hmuts, hindc⟩ :=
     hc.loads.inductBlock addr ptr h1 h2 cs s b nl ty (.field (nPS : F)) ni nc u blk i
@@ -638,14 +638,14 @@ load names**: the member index and the block the `Induct` value carries are thos
 inductive projection record the store holds at the address. -/
 theorem ind_member_record (c : ScopedCtx) (hc : ScopedCoreBase c)
     {addr ptr nl ty np ni nc u blk : SourceValue F} {h1 h2 : Heap F} {cs : List (Call F)}
-    {s b : Bytes.Address} {i : F}
+    {s b : Address64} {i : F}
     (ev : ObsFn W "Ingress::get_ci" [addr] h1 ptr h2 cs)
     (allowed : c.allowedTop "Ingress::get_ci" [addr] h1) (res : c.κ (ixAddr s) ≠ unresolvedKey)
     (good : CoreGood c cs)
-    (hs : Bytes.RepAddressRef addrTy h1 s addr)
+    (hs : RepAddress64Ref addrTy h1 s addr)
     (ld : loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, np, ni, nc, u, blk, .field i]))
-    (hb : Bytes.RepAddressRef addrTy h2 b blk) :
+    (hb : RepAddress64Ref addrTy h2 b blk) :
     ∃ cm : Ixon.Constant, Ix.Cert.recordAt c.E (ixAddr s) = some cm ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩ := by
   obtain ⟨cm, b', i', hcm, hb', hi', hinfo⟩ :=
@@ -653,7 +653,7 @@ theorem ind_member_record (c : ScopedCtx) (hc : ScopedCoreBase c)
       ev allowed res good.raw hs ld
   have hi_eq : i' = i := (NatAux.field_inj hi').symm
   subst i'
-  have hb_eq : b' = b := IxVMRep.repAddressRef_det U32.Goldilocks.compatible hb' hb
+  have hb_eq : b' = b := repAddress64Ref_inj hb' hb
   subst b'
   exact ⟨cm, hcm, hinfo⟩
 
@@ -869,8 +869,8 @@ theorem proj_guard_rep (c : ScopedCtx) {calls0 : List (Call F)} (ih : IH c calls
     {x_rc x_block x_idx x_fidx r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
     (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, x_idx, x_fidx] h r h' calls)
-    {b : Bytes.Address} {i f : F} (hrc : c.rc h x_rc)
-    (hb : Bytes.RepAddressRef addrTy h b x_block) (hi : x_idx = .field i)
+    {b : Address64} {i f : F} (hrc : c.rc h x_rc)
+    (hb : RepAddress64Ref addrTy h b x_block) (hi : x_idx = .field i)
     (hf : x_fidx = .field f)
     (hres : c.FamAt (ixAddr b) (ZMod.val i)) :
     ∃ g : KLevel, RepKLevel h' g r := by
@@ -981,9 +981,9 @@ end ProjAux
 theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjGuardFires c)
     {g : Ix.Kernel.Rules.Grade} {calls : List (Call F)} (ih : IH c calls) (good : CoreGood c calls)
     {x_rc x_struct_addr x_fidx x_e1 x_types r : SourceValue F} {h h' : Heap F}
-    {d : Nat} {Γ : Nat → KExpr} {s : Bytes.Address} {fi : F} {PE : KExpr}
+    {d : Nat} {Γ : Nat → KExpr} {s : Address64} {fi : F} {PE : KExpr}
     (hrc : c.rc h x_rc) (hfi : x_fidx = .field fi) (htypes : c.types Γ h d x_types)
-    (hs : Bytes.RepAddressRef addrTy h s x_struct_addr)
+    (hs : RepAddress64Ref addrTy h s x_struct_addr)
     (hperm : ProjPermitted c.κ (ixAddr s)) (hPE : c.tm d Γ h PE x_e1)
     {c0 c_peel : Call F}
     {v1 : SourceValue F} {m2 : Heap F} {cs12 : List (Call F)}
@@ -1063,7 +1063,7 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
   have E78 : Heap.Extends h m78 := e14.trans (e52.trans e91)
   obtain ⟨ha_addr, us, rfl, hha, ls, hls, hEq⟩ := hH.const_of_load ld127
   -- 2. Match head constant address against projected structure address
-  obtain ⟨hae, -⟩ := Lib.address_eq_spec ev169 hha (Bytes.repAddressRef_heapMono₂ addrTy E78 hs)
+  obtain ⟨hae, -⟩ := Lib.address_eq64_spec ev169 hha (repAddress64Ref_heapMono₂ addrTy E78 hs)
   have hha_s : ha_addr = s := by
     by_contra hne
     rw [ite_eq_right hne] at hae
@@ -1072,8 +1072,8 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
   have e169 := ObsFn.heap_extends ev169
   -- 3. Load the structure inductive
   have g207 : CoreGood c cs207 := good.sub fun x hx => by simp [hx]
-  have hs159 : Bytes.RepAddressRef addrTy m159 s x_head_addr :=
-    Bytes.repAddressRef_heapMono₂ addrTy e169 hha
+  have hs159 : RepAddress64Ref addrTy m159 s x_head_addr :=
+    repAddress64Ref_heapMono₂ addrTy e169 hha
   obtain ⟨ciS, hfindS, vS, hldS, hciS⟩ := ih.get (.callees .get_ci) (by lt_calls) ev209
     x_head_addr s rfl (good.allowedTop (by simp_all)) (by resolve_key) g207 hs159
   rw [ld203] at hldS
@@ -1152,7 +1152,7 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
   obtain ⟨nf_step, FT, hnf_step, hFT, hfield⟩ := ih.get (.infer .peel_field_loop) (by lt_calls)
     ev560 v509 (.field fi) (.field 0) x_struct_addr x_e1 rfl
     (good.sub fun x hx => by simp [hx]) fi 0 rfl rfl (by rw [ZMod.val_zero]; exact Nat.zero_le _)
-    d Γ T_after s PE hT_after (Bytes.repAddressRef_heapMono₂ addrTy E510 hs) (by resolve_key) hperm
+    d Γ T_after s PE hT_after (repAddress64Ref_heapMono₂ addrTy E510 hs) (by resolve_key) hperm
     (Tm.mono E510 hPE)
   rw [ZMod.val_zero, Nat.zero_add] at hnf_step
   subst nf_step
@@ -1207,8 +1207,8 @@ theorem infer_proj_common (c : ScopedCtx) (hc : ScopedCoreBase c) (hfire : ProjG
   have e194_548 : Heap.Extends m194 m548 := e372.trans (e492.trans (e522.trans e560))
   have g626 : CoreGood c cs626 := good.sub fun x hx => by simp [hx]
   have hrc548 : c.rc m548 x_rc := RCRep.mono E548 hrc
-  have hbS548 : Bytes.RepAddressRef addrTy m548 bS x_block_addr :=
-    Bytes.repAddressRef_heapMono₂ addrTy e194_548 hbS
+  have hbS548 : RepAddress64Ref addrTy m548 bS x_block_addr :=
+    repAddress64Ref_heapMono₂ addrTy e194_548 hbS
   obtain ⟨g_lvl, hg_lvl⟩ := ProjAux.proj_guard_rep c ih (by lt_calls) g626 ev628
     hrc548 hbS548 hidx_eq rfl (ScopedCtx.famAt_of_ind hfindS hnameS)
   have e628 := ObsFn.heap_extends ev628

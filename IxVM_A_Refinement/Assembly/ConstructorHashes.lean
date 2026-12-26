@@ -16,7 +16,7 @@ private theorem small_field_val {n : Nat} (hn : n < 72057594037927936) : (n : F)
 /-- Every constructor reached by the native block loop has its actual projection wrapper
 hashed, including constructors not mentioned by any expression or recursor. -/
 theorem native_constructor_hashed (ctx : Core.ScopedCtx)
-    {n i j : Nat} {block : Aiur.Library.Bytes.Address}
+    {n i j : Nat} {block : IxVM.Refinement.Address64}
     (hn : n < 72057594037927936) (hi : i < 72057594037927936) (hj : j < n) :
     ∀ m k : Nat,
       ∀ {rc ty np ni nl bp level safety result : SourceValue F}
@@ -54,7 +54,7 @@ theorem native_constructor_hashed (ctx : Core.ScopedCtx)
               hashHeap⟩ : Call F) ∈ calls := by rw [events]; simp
         have hext := (ev.call_heap_bounds hmem).1
         have hhash := Core.projection_addr_ctor_hashed ctx hashRun
-          (Aiur.Library.Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb)
+          (IxVM.Refinement.repAddress64Ref_heapMono₂ Core.addrTy hext hb)
         have hsub : ∀ cl ∈ hashCalls, cl ∈ calls := by rw [events]; intro cl hc; simp [hc]
         have result := Core.hashed_mono hsub hhash
         simpa only [IxVM.Consistency.constructorProjection, hiv, hkv] using result
@@ -68,7 +68,7 @@ theorem native_constructor_hashed (ctx : Core.ScopedCtx)
           simpa only [Nat.cast_add, Nat.cast_one] using add.symm
         rw [hnext] at nextRun
         have hrest := ih (k + 1) (by omega) (by omega)
-          (Aiur.Library.Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb) nextRun
+          (IxVM.Refinement.repAddress64Ref_heapMono₂ Core.addrTy hext hb) nextRun
         apply Core.hashed_mono _ hrest
         rw [events]
         intro cl hc
@@ -76,7 +76,7 @@ theorem native_constructor_hashed (ctx : Core.ScopedCtx)
 
 /-- The modeled block loop commits the same constructor projection bytes. -/
 theorem modeled_constructor_hashed (ctx : Core.ScopedCtx)
-    {n i j : Nat} {block : Aiur.Library.Bytes.Address}
+    {n i j : Nat} {block : IxVM.Refinement.Address64}
     (hn : n < 72057594037927936) (hi : i < 72057594037927936) (hj : j < n) :
     ∀ m k : Nat,
       ∀ {rc np ni nl bp safety result : SourceValue F}
@@ -114,7 +114,7 @@ theorem modeled_constructor_hashed (ctx : Core.ScopedCtx)
               hashHeap⟩ : Call F) ∈ calls := by rw [events]; simp
         have hext := (ev.call_heap_bounds hmem).1
         have hhash := Core.projection_addr_ctor_hashed ctx hashRun
-          (Aiur.Library.Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb)
+          (IxVM.Refinement.repAddress64Ref_heapMono₂ Core.addrTy hext hb)
         have hsub : ∀ cl ∈ hashCalls, cl ∈ calls := by rw [events]; intro cl hc; simp [hc]
         have result := Core.hashed_mono hsub hhash
         simpa only [IxVM.Consistency.constructorProjection, hiv, hkv] using result
@@ -128,7 +128,7 @@ theorem modeled_constructor_hashed (ctx : Core.ScopedCtx)
           simpa only [Nat.cast_add, Nat.cast_one] using add.symm
         rw [hnext] at nextRun
         have hrest := ih (k + 1) (by omega) (by omega)
-          (Aiur.Library.Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb) nextRun
+          (IxVM.Refinement.repAddress64Ref_heapMono₂ Core.addrTy hext hb) nextRun
         apply Core.hashed_mono _ hrest
         rw [events]
         intro cl hc

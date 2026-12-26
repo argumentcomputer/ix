@@ -92,7 +92,7 @@ theorem RawTmExact.raw_const_view {κ : _root_.Address → KKey} {d : Nat} {Γ :
     ∃ a ls,
       R = .const (κ (ixAddr a)) ls ∧
       E = .const (κ (ixAddr a)) ls ∧
-      Bytes.RepAddressRef addrTy h a ap ∧
+      RepAddress64Ref addrTy h a ap ∧
       RepKLevelList h ls lsp := by
   cases rep with
   | const cell ra rls =>
@@ -158,9 +158,9 @@ theorem RawTmExact.raw_proj_view {κ : _root_.Address → KKey} {d : Nat} {Γ : 
     {h : Heap F} {k : Nat} {R E : KExpr} {p ap i inner : SourceValue F}
     (rep : RawTmExact κ d Γ h k R E p)
     (loaded : loadValue h p = .ok (.construct kexprEnum "Proj" [ap, i, inner])) :
-    ∃ (a : Bytes.Address) (index : F) (RI I : KExpr), R = .proj (κ (ixAddr a)) index.val RI ∧
+    ∃ (a : Address64) (index : F) (RI I : KExpr), R = .proj (κ (ixAddr a)) index.val RI ∧
       E = .proj (κ (ixAddr a)) index.val I ∧ i = .field index ∧
-      Bytes.RepAddressRef addrTy h a ap ∧ RawTmExact κ d Γ h k RI I inner := by
+      RepAddress64Ref addrTy h a ap ∧ RawTmExact κ d Γ h k RI I inner := by
   cases rep with
   | proj cell address represented =>
     obtain ⟨_, fields⟩ := load_cell cell loaded
@@ -244,7 +244,7 @@ private theorem raw_expr_go (κ : _root_.Address → KKey) :
         rw [substitution] at exactLevels
         subst hr hh
         exact .const (by simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+          (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
           (exactLevels.mono (Heap.Extends.snoc _ _))
       | .App (cs179 := first) (cs207 := second) (ld12 := loaded) (he164 := hr) (hm163 := hh)
           (ev181 := e1) (ev209 := e2) (hc226 := hc) .. =>
@@ -313,7 +313,7 @@ private theorem raw_expr_go (κ : _root_.Address → KKey) :
         have sub := ih children.length hlt false (Nat.le_refl _) inner hp child
         subst hr hh
         exact .proj (by simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+          (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
           (sub.mono (Heap.Extends.snoc _ _))
 
 /-- The actual raw universe-instantiation operation preserves the complete raw syntax and its

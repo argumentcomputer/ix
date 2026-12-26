@@ -29,24 +29,24 @@ set_option linter.unusedVariables false
 
 /-- **The two η fields of `NewLoads` at the new family** (module docstring). -/
 structure BlockEta (c : Ctx) (new : List (ConstantInfo .anon)) : Prop where
-  eta : ∀ (ac b sa : Bytes.Address) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
+  eta : ∀ (ac b sa : Address64) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel)
       (bp ptr nl ty np u blk idx : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F)),
     (appCtx c new).env.find? ((appCtx c new).stored.κ (ixAddr ac)) = some (.ctorInfo cvc cnP cnF) →
     cvc.name = (appCtx c new).stored.κ (cprjAddr (ixAddr b) (ZMod.val i) j) → 0 < cnF →
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h1 ptr h2 cs1 → Good (appCtx c new) cs1 →
-    Bytes.RepAddressRef addrTy h1 b bp →
+    RepAddress64Ref addrTy h1 b bp →
     loadValue h2 ptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, idx]) →
     (appCtx c new).env.find? ((appCtx c new).stored.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_modeled" [bq] h3 (.field 0) h4 cs3 ∧ Good (appCtx c new) cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     piSortAt cnP (posOf cvT.levelParams cvT.type) = some l →
     (¬ ∀ φ, Ix.Kernel.Level.eval φ (Ix.Kernel.Level.subst (List.range us.length) us l) = 0) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good (appCtx c new) cs5 ∧
-        Bytes.RepAddressRef addrTy h5 sa sp) →
+        RepAddress64Ref addrTy h5 sa sp) →
     ixAddr sa = iprjAddr (ixAddr b) (ZMod.val i) →
     (ConstantInfo.ctorInfo cvc cnP cnF ∈ new ∨ ConstantInfo.indInfo cvT caps ∈ new) →
     (caps.eta = true ∧ caps.etaCtor = some ((appCtx c new).stored.κ (ixAddr ac)) ∧ caps.etaFields = cnF ∧
@@ -54,21 +54,21 @@ structure BlockEta (c : Ctx) (new : List (ConstantInfo .anon)) : Prop where
       EtaUseFacts (appCtx c new).env ((appCtx c new).stored.κ (iprjAddr (ixAddr b) (ZMod.val i)))
       ((appCtx c new).stored.κ (ixAddr ac)) cvT caps cnP cnF
   etaIota : ∀ (pp ptr nl ty u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (pa b : Bytes.Address) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+      (pa b : Address64) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel),
     ObsFn W "Ingress::get_ci" [pp] h1 ptr h2 cs1 → Good (appCtx c new) cs1 →
-    Bytes.RepAddressRef addrTy h1 pa pp →
+    RepAddress64Ref addrTy h1 pa pp →
     loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field m, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     (appCtx c new).env.find? ((appCtx c new).stored.κ (ixAddr pa)) = some (.indInfo cvT caps) →
     (appCtx c new).env.find? ((appCtx c new).stored.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some (.ctorInfo cvc cnP cnF) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧ Good (appCtx c new) cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good (appCtx c new) cs5 ∧
-        Bytes.RepAddressRef addrTy h5 pa sp) →
+        RepAddress64Ref addrTy h5 pa sp) →
     piSortAt (ZMod.val m) (posOf cvT.levelParams cvT.type) = some l →
     (Ix.Kernel.Level.subst (List.range us.length) us l).isNeverZero = true →
     (ConstantInfo.indInfo cvT caps ∈ new ∨ ConstantInfo.ctorInfo cvc cnP cnF ∈ new) →

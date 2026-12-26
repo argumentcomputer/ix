@@ -36,10 +36,10 @@ theorem nativeAtFacts_of_alias_outs_keys {calls : List (Call F)} {t : Ix.Kernel.
     (hnd : (p₀.ctors.map (·.1.name)).Nodup)
     (hindexed : p₀.nIdx ≠ 0)
     {env : Ix.Kernel.Env .anon}
-    (hliterals : Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
+    (hliterals : Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
     (hinv : Decl.PrefixInv.{u} E t lim env)
     (hfresh : ∀ x, ConstAddrOf B cb x → env.find? (keyOf t x) = none)
     (haux : Decl.AuxRootSynced env)
@@ -77,12 +77,12 @@ theorem nativeAtFacts_of_alias_outs_keys {calls : List (Call F)} {t : Ix.Kernel.
   obtain ⟨caps₀, hshape, -, -, -, -, -⟩ := nativePartsAt?_inv hp₀
   injection hshape with hhead hcs_eq
   injection hhead with hcv _
-  have hTname : p₀.cvT.name = keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) := by
+  have hTname : p₀.cvT.name = keyOf t (memberAddr B 0 (.indc ind)) := by
     rw [← hcv]
   -- each constructor of the recognised block is a constructor reading at its address
   have hctor : ∀ c ∈ p₀.ctors, ∃ j, j < ind.ctors.size ∧
       ∃ (ct : Ixon.Constructor) (tyj : Ix.Kernel.Expr .anon),
-        c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
+        c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩ ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
           ct.typ = .ok tyj := by
     intro c hc
@@ -115,7 +115,7 @@ theorem nativeAtFacts_of_alias_outs_keys {calls : List (Call F)} {t : Ix.Kernel.
     intro c hc e
     obtain ⟨j, hj, ct, tyj, hc1, -⟩ := hctor c hc
     rw [hc1, hTname] at e
-    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -193,7 +193,7 @@ theorem nativeAtFacts_of_alias_outs {calls : List (Call F)} {t : Ix.Kernel.RoleT
     ∃ env₂ p, NativeAtFacts env env₂ blk ind.params.toNat ind.indices.toNat p₀
       ⟨p, cvS, cvTa, ctorsA⟩ :=
   nativeAtFacts_of_alias_outs_keys ht hS hst hrec hchk hblk hp₀ hnd hindexed
-    (alias_literal_keys_distinct (address := IxVM.V05.memberAddr B 0 (.indc ind)) hinv.tableWf shape
+    (alias_literal_keys_distinct (address := memberAddr B 0 (.indc ind)) hinv.tableWf shape
       prefixExtension distinct
       (hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)))
     hinv hfresh haux hcheckT htele hparam hformerRead hnameS hlenA hout hunused

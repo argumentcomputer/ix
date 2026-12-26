@@ -4,7 +4,8 @@ import IxVM_A.Obs.UInt64
 import IxVM_A.Obs.Lists
 import IxVM_A.Obs.Fields
 import IxVM_A.Obs.Bytes
-import IxVM_A.Obs.Blake3
+import IxVM_A.Obs.Blake2b512
+import IxVM_A.Obs.B2M16
 import IxVM_A.Obs.WordLists
 import IxVM_A.Obs.RBTreeMap
 import IxVM_A.Obs.KernelTypes

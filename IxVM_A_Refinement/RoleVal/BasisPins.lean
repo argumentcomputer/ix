@@ -10,19 +10,21 @@ set_option maxHeartbeats 4000000
 
 namespace IxVM.Refinement.RoleVal
 
+set_option linter.unusedSimpArgs false
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open Aiur.Library
 open IxVM_A (F)
 open IxVM.Refinement.Core
 
-private theorem addr_snoc (h : Heap F) (bs : List UInt8) (hlen : bs.length = 32) :
+private theorem addr_snoc (h : Heap F) (bs : List UInt8) (hlen : bs.length = 64) :
     BaseSeams.addr (h ++ [.tuple (bs.map fun b => .field (b.toNat : F))])
       (.ptr addrTy h.length) (mkAddr bs) := by
-  let a : Bytes.Address := ⟨bs.toArray, by simpa using hlen⟩
+  let a : Address64 := ⟨bs.toArray, by simpa using hlen⟩
   refine ⟨a, ?_, ?_⟩
   · refine ⟨h.length, .tuple (bs.map fun b => .field (b.toNat : F)), rfl, ?_, ?_⟩
     · simp
-    · simp [Bytes.RepAddress, a]
+    · simp [RepAddress64, a]
   · simp [ixAddr, mkAddr, a]
 
 /-- If a role lookup returns the pinned flag, its address is the committed table's address. -/
@@ -36,13 +38,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .nat := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [238, 93, 66, 79, 111, 187, 84, 16,
-       206, 130, 164, 101, 124, 88, 110, 216,
-       220, 87, 235, 37, 136, 148, 117, 120,
-       99, 102, 118, 228, 46, 208, 7, 43]
+      [119, 238, 44, 44, 174, 173, 226, 96,
+       165, 203, 232, 181, 186, 211, 209, 5,
+       163, 168, 244, 99, 19, 11, 20, 137,
+       212, 205, 167, 186, 85, 197, 235, 230,
+       81, 85, 213, 59, 31, 28, 68, 218,
+       68, 206, 188, 27, 31, 196, 57, 122,
+       219, 119, 212, 47, 103, 92, 154, 175,
+       25, 47, 192, 213, 165, 92, 34, 0]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -50,13 +56,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .natZero := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [9, 133, 26, 4, 34, 161, 136, 34,
-       68, 125, 151, 133, 18, 59, 70, 190,
-       29, 83, 241, 162, 208, 19, 121, 146,
-       254, 22, 174, 105, 60, 179, 240, 125]
+      [30, 154, 79, 238, 65, 6, 154, 72,
+       78, 51, 98, 194, 178, 57, 69, 47,
+       130, 196, 204, 193, 223, 143, 31, 39,
+       207, 246, 149, 10, 37, 117, 93, 156,
+       43, 137, 142, 208, 152, 235, 4, 158,
+       38, 165, 5, 147, 83, 9, 172, 221,
+       38, 131, 104, 201, 22, 243, 119, 117,
+       160, 162, 12, 81, 149, 200, 154, 150]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -64,13 +74,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .natSucc := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [117, 124, 169, 221, 187, 253, 252, 185,
-       57, 164, 44, 22, 76, 67, 93, 237,
-       230, 214, 210, 52, 39, 159, 137, 225,
-       209, 54, 104, 243, 239, 77, 137, 29]
+      [78, 98, 176, 101, 72, 242, 159, 173,
+       168, 181, 87, 201, 197, 142, 113, 45,
+       89, 40, 140, 64, 11, 206, 40, 71,
+       149, 101, 64, 70, 100, 30, 207, 110,
+       104, 204, 204, 125, 114, 228, 93, 55,
+       45, 89, 5, 135, 177, 129, 93, 210,
+       11, 135, 157, 76, 91, 48, 192, 45,
+       74, 60, 189, 174, 117, 148, 76, 87]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -78,13 +92,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .natRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [163, 125, 40, 162, 42, 2, 205, 51,
-       179, 200, 115, 128, 244, 92, 137, 144,
-       201, 92, 206, 83, 241, 84, 173, 51,
-       42, 156, 181, 249, 177, 99, 135, 83]
+      [230, 24, 217, 173, 231, 33, 242, 78,
+       161, 78, 23, 7, 246, 242, 21, 222,
+       7, 6, 31, 218, 0, 150, 0, 160,
+       79, 104, 122, 18, 118, 24, 16, 100,
+       160, 105, 234, 185, 70, 14, 252, 56,
+       123, 166, 104, 151, 8, 216, 179, 238,
+       72, 107, 164, 121, 190, 99, 124, 227,
+       138, 45, 14, 32, 229, 227, 107, 228]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -92,13 +110,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .bool := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [119, 219, 130, 215, 5, 42, 96, 110,
-       170, 243, 36, 137, 49, 97, 214, 152,
-       144, 73, 239, 78, 15, 57, 62, 47,
-       233, 237, 175, 82, 244, 34, 94, 216]
+      [108, 23, 148, 76, 150, 62, 182, 112,
+       235, 98, 124, 196, 126, 114, 148, 175,
+       16, 229, 41, 7, 234, 217, 58, 63,
+       170, 130, 52, 181, 215, 85, 142, 88,
+       209, 245, 130, 209, 30, 62, 216, 129,
+       38, 215, 28, 201, 42, 17, 124, 70,
+       166, 44, 238, 155, 208, 137, 254, 193,
+       65, 133, 248, 103, 112, 245, 122, 116]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -106,13 +128,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .boolFalse := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [165, 252, 133, 109, 230, 53, 207, 196,
-       10, 183, 3, 238, 165, 28, 183, 4,
-       220, 230, 152, 95, 215, 222, 146, 31,
-       148, 184, 214, 53, 233, 211, 102, 127]
+      [176, 226, 112, 113, 125, 211, 78, 211,
+       185, 44, 120, 87, 245, 39, 46, 70,
+       132, 44, 120, 0, 148, 170, 66, 167,
+       30, 76, 194, 175, 239, 136, 22, 101,
+       231, 212, 146, 27, 157, 61, 234, 6,
+       245, 18, 139, 135, 253, 142, 93, 157,
+       150, 191, 45, 69, 219, 246, 222, 86,
+       57, 212, 75, 101, 232, 79, 143, 96]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -120,13 +146,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .boolTrue := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [239, 21, 100, 99, 165, 39, 191, 210,
-       54, 71, 46, 96, 107, 44, 205, 223,
-       115, 244, 88, 81, 149, 227, 101, 224,
-       67, 14, 227, 194, 9, 33, 216, 204]
+      [102, 149, 255, 46, 220, 149, 27, 186,
+       82, 161, 68, 187, 110, 75, 16, 173,
+       219, 235, 129, 24, 65, 13, 121, 153,
+       47, 239, 180, 190, 183, 149, 189, 199,
+       112, 236, 162, 145, 187, 37, 195, 217,
+       174, 172, 184, 191, 189, 121, 214, 178,
+       35, 149, 220, 2, 250, 207, 80, 101,
+       79, 43, 174, 123, 21, 103, 44, 254]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -134,13 +164,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .boolRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [105, 227, 8, 65, 57, 249, 243, 250,
-       1, 156, 179, 44, 24, 138, 218, 4,
-       211, 81, 151, 146, 93, 220, 117, 105,
-       96, 210, 5, 213, 12, 84, 42, 232]
+      [43, 25, 199, 217, 140, 113, 51, 104,
+       235, 18, 245, 63, 212, 119, 39, 179,
+       182, 8, 34, 250, 230, 197, 43, 119,
+       176, 222, 129, 122, 187, 135, 158, 243,
+       64, 219, 46, 214, 244, 97, 219, 234,
+       62, 143, 164, 184, 211, 192, 27, 178,
+       177, 7, 119, 130, 158, 83, 202, 66,
+       225, 235, 55, 207, 108, 198, 138, 122]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -148,13 +182,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .eq := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [157, 60, 123, 207, 204, 143, 31, 22,
-       97, 188, 232, 125, 55, 26, 93, 160,
-       213, 24, 140, 27, 192, 93, 239, 33,
-       212, 170, 23, 97, 56, 201, 27, 16]
+      [15, 66, 39, 251, 176, 169, 120, 61,
+       66, 10, 58, 190, 37, 165, 82, 158,
+       75, 80, 127, 59, 126, 197, 141, 224,
+       126, 153, 193, 242, 145, 253, 254, 232,
+       227, 234, 139, 99, 209, 181, 63, 89,
+       155, 152, 109, 211, 130, 140, 19, 136,
+       93, 213, 224, 55, 185, 95, 95, 116,
+       206, 140, 239, 192, 131, 91, 231, 131]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -162,13 +200,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .eqRefl := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [84, 176, 61, 237, 207, 208, 182, 145,
-       14, 4, 235, 6, 228, 2, 238, 40,
-       90, 218, 207, 207, 56, 139, 44, 249,
-       36, 171, 227, 178, 8, 224, 123, 72]
+      [126, 246, 78, 40, 75, 163, 97, 230,
+       249, 40, 253, 12, 246, 69, 191, 207,
+       68, 104, 10, 108, 22, 204, 142, 7,
+       237, 150, 143, 57, 75, 30, 217, 114,
+       145, 64, 73, 58, 123, 144, 78, 94,
+       211, 0, 226, 230, 188, 170, 6, 93,
+       43, 240, 157, 152, 217, 176, 121, 21,
+       197, 106, 107, 51, 175, 119, 245, 207]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -176,13 +218,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .eqRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [11, 185, 20, 221, 56, 223, 206, 142,
-       218, 164, 35, 44, 84, 144, 92, 161,
-       94, 163, 132, 193, 4, 35, 226, 129,
-       206, 110, 93, 243, 84, 210, 150, 92]
+      [207, 154, 65, 122, 196, 38, 240, 236,
+       206, 145, 223, 177, 67, 68, 212, 237,
+       73, 233, 11, 242, 65, 104, 241, 252,
+       165, 46, 204, 11, 96, 170, 166, 225,
+       228, 78, 183, 108, 45, 139, 83, 191,
+       178, 249, 187, 65, 104, 17, 23, 154,
+       200, 29, 65, 17, 15, 128, 24, 51,
+       167, 139, 246, 86, 174, 1, 48, 48]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -190,13 +236,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .punit := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [31, 36, 179, 69, 4, 94, 131, 3,
-       61, 197, 115, 66, 205, 211, 189, 40,
-       66, 209, 195, 162, 192, 75, 25, 60,
-       64, 152, 115, 190, 203, 117, 180, 20]
+      [158, 192, 91, 51, 126, 101, 67, 16,
+       220, 160, 104, 38, 240, 42, 44, 89,
+       51, 190, 20, 104, 66, 133, 251, 173,
+       70, 245, 134, 147, 157, 59, 28, 120,
+       85, 147, 14, 168, 105, 175, 204, 189,
+       87, 116, 228, 226, 41, 150, 226, 95,
+       40, 236, 73, 144, 157, 100, 57, 188,
+       8, 90, 234, 61, 106, 66, 222, 201]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -204,13 +254,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .punitUnit := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [165, 137, 154, 97, 138, 94, 199, 185,
-       223, 6, 178, 217, 209, 13, 236, 115,
-       250, 96, 253, 212, 189, 170, 89, 32,
-       77, 138, 76, 107, 19, 234, 34, 114]
+      [100, 189, 217, 86, 169, 177, 2, 248,
+       67, 76, 47, 9, 220, 53, 206, 243,
+       255, 79, 63, 107, 172, 189, 228, 190,
+       77, 66, 67, 179, 154, 76, 23, 21,
+       28, 208, 136, 84, 201, 141, 48, 172,
+       194, 108, 52, 18, 60, 212, 118, 207,
+       252, 242, 185, 20, 108, 1, 189, 214,
+       48, 22, 232, 192, 115, 222, 63, 53]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -218,13 +272,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .punitRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [87, 47, 254, 188, 254, 189, 72, 56,
-       51, 201, 149, 128, 54, 93, 108, 173,
-       90, 250, 184, 223, 112, 92, 21, 17,
-       238, 40, 132, 68, 173, 198, 118, 185]
+      [10, 18, 90, 140, 25, 220, 149, 16,
+       38, 129, 204, 55, 124, 124, 223, 142,
+       0, 77, 83, 52, 135, 162, 123, 184,
+       80, 26, 176, 121, 241, 54, 52, 47,
+       154, 96, 222, 123, 97, 224, 59, 191,
+       249, 124, 181, 105, 213, 247, 208, 156,
+       219, 20, 22, 189, 205, 87, 99, 164,
+       251, 89, 9, 229, 234, 180, 8, 67]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -232,13 +290,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .empty := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [200, 113, 200, 114, 197, 245, 219, 243,
-       3, 43, 90, 178, 28, 85, 22, 57,
-       207, 18, 171, 217, 210, 225, 77, 69,
-       114, 78, 185, 122, 89, 117, 251, 147]
+      [33, 68, 118, 144, 47, 76, 41, 19,
+       28, 249, 16, 227, 108, 241, 167, 82,
+       203, 199, 207, 9, 61, 22, 226, 81,
+       140, 255, 49, 117, 1, 32, 48, 38,
+       112, 1, 107, 56, 222, 32, 226, 126,
+       119, 154, 162, 41, 70, 157, 208, 139,
+       210, 50, 87, 246, 254, 97, 60, 226,
+       118, 224, 51, 40, 159, 244, 227, 143]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -246,13 +308,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .emptyRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [57, 63, 142, 173, 104, 3, 131, 19,
-       190, 209, 138, 152, 17, 87, 178, 136,
-       107, 194, 182, 227, 228, 243, 172, 224,
-       55, 218, 36, 125, 73, 53, 42, 76]
+      [216, 150, 166, 138, 183, 134, 134, 84,
+       216, 86, 192, 247, 191, 80, 98, 11,
+       25, 1, 88, 246, 194, 103, 128, 114,
+       182, 191, 65, 35, 29, 39, 18, 206,
+       183, 100, 230, 170, 232, 135, 15, 61,
+       64, 202, 28, 83, 198, 245, 120, 183,
+       72, 146, 57, 47, 154, 255, 80, 92,
+       227, 205, 171, 131, 147, 47, 232, 102]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -260,13 +326,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .false := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [206, 119, 72, 125, 84, 147, 216, 231,
-       36, 239, 3, 103, 125, 170, 235, 93,
-       68, 4, 9, 15, 124, 18, 184, 239,
-       203, 85, 124, 147, 163, 107, 207, 82]
+      [93, 68, 72, 97, 47, 90, 252, 161,
+       190, 58, 16, 255, 177, 216, 160, 119,
+       132, 203, 189, 161, 198, 138, 199, 139,
+       219, 226, 49, 108, 190, 98, 253, 93,
+       50, 48, 214, 76, 48, 116, 248, 126,
+       38, 102, 33, 11, 237, 166, 149, 137,
+       190, 158, 18, 39, 161, 236, 67, 168,
+       78, 169, 186, 201, 141, 11, 173, 234]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -274,13 +344,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .falseRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [12, 157, 146, 76, 234, 173, 212, 107,
-       126, 17, 75, 35, 40, 118, 116, 246,
-       227, 27, 176, 15, 223, 134, 180, 250,
-       183, 250, 183, 104, 40, 4, 200, 178]
+      [10, 143, 100, 173, 82, 183, 204, 74,
+       27, 48, 239, 196, 214, 16, 146, 180,
+       118, 125, 118, 7, 77, 88, 119, 89,
+       14, 91, 58, 5, 70, 44, 132, 15,
+       70, 176, 29, 204, 234, 107, 179, 240,
+       26, 242, 78, 18, 3, 37, 233, 49,
+       70, 55, 204, 230, 249, 6, 195, 73,
+       183, 81, 159, 192, 64, 165, 145, 49]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -288,13 +362,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .and := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [79, 73, 42, 148, 176, 248, 146, 206,
-       220, 196, 157, 44, 13, 99, 43, 181,
-       15, 235, 246, 253, 120, 231, 192, 166,
-       136, 97, 1, 152, 204, 20, 142, 49]
+      [53, 107, 33, 80, 232, 203, 59, 95,
+       169, 94, 99, 162, 125, 173, 17, 233,
+       221, 187, 66, 127, 69, 57, 125, 59,
+       26, 116, 132, 200, 67, 215, 198, 174,
+       209, 247, 245, 123, 46, 152, 146, 254,
+       97, 194, 223, 38, 101, 239, 180, 189,
+       231, 209, 140, 171, 5, 150, 180, 233,
+       167, 64, 2, 3, 37, 31, 10, 44]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -302,13 +380,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .andIntro := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [151, 147, 60, 16, 155, 196, 138, 178,
-       82, 58, 77, 177, 251, 237, 119, 99,
-       199, 144, 50, 83, 95, 255, 228, 135,
-       178, 205, 121, 139, 40, 161, 234, 95]
+      [177, 21, 75, 105, 4, 199, 159, 25,
+       249, 109, 243, 142, 12, 106, 59, 249,
+       134, 170, 153, 160, 74, 34, 17, 76,
+       112, 89, 252, 89, 42, 161, 26, 45,
+       23, 57, 189, 147, 220, 71, 33, 123,
+       86, 206, 184, 3, 211, 197, 195, 100,
+       133, 151, 143, 77, 94, 227, 78, 48,
+       223, 105, 129, 37, 249, 244, 250, 214]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -316,13 +398,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .andRec := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [244, 229, 147, 204, 38, 9, 152, 78,
-       207, 107, 4, 110, 217, 122, 66, 240,
-       236, 218, 251, 48, 24, 221, 169, 240,
-       209, 155, 178, 125, 218, 110, 223, 3]
+      [136, 188, 27, 233, 61, 171, 237, 228,
+       96, 159, 240, 109, 135, 104, 228, 136,
+       75, 80, 59, 235, 244, 2, 250, 98,
+       153, 75, 16, 219, 193, 88, 130, 42,
+       57, 77, 140, 45, 60, 101, 117, 250,
+       42, 141, 93, 38, 147, 168, 52, 194,
+       48, 130, 98, 40, 33, 192, 157, 173,
+       37, 229, 93, 149, 255, 116, 59, 39]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -330,13 +416,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .quot := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [200, 123, 41, 147, 28, 228, 224, 2,
-       66, 95, 133, 102, 209, 203, 240, 18,
-       203, 149, 56, 63, 126, 124, 195, 83,
-       63, 87, 99, 214, 59, 63, 32, 96]
+      [25, 64, 160, 63, 19, 135, 246, 41,
+       87, 39, 169, 113, 148, 36, 105, 142,
+       85, 238, 91, 48, 106, 143, 24, 119,
+       223, 47, 247, 247, 187, 13, 22, 114,
+       141, 5, 160, 132, 202, 100, 227, 211,
+       142, 175, 198, 243, 133, 153, 68, 137,
+       67, 145, 222, 235, 8, 51, 86, 206,
+       106, 28, 55, 72, 37, 237, 223, 97]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -344,13 +434,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .quotMk := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [179, 142, 110, 198, 61, 58, 198, 202,
-       164, 86, 175, 105, 143, 250, 248, 102,
-       225, 146, 189, 62, 132, 216, 9, 42,
-       132, 21, 183, 147, 167, 171, 181, 152]
+      [155, 63, 119, 60, 56, 75, 90, 201,
+       240, 195, 233, 194, 213, 196, 185, 90,
+       57, 63, 214, 195, 37, 69, 78, 6,
+       177, 86, 102, 143, 0, 236, 22, 254,
+       104, 220, 221, 72, 240, 160, 58, 162,
+       83, 43, 11, 86, 62, 253, 145, 100,
+       206, 246, 131, 180, 5, 113, 242, 19,
+       176, 80, 75, 84, 49, 45, 137, 107]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -358,13 +452,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .quotLift := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [171, 187, 156, 7, 178, 196, 102, 237,
-       99, 0, 135, 132, 40, 68, 234, 4,
-       100, 185, 92, 160, 33, 139, 42, 30,
-       230, 121, 7, 84, 45, 68, 48, 132]
+      [143, 65, 5, 100, 46, 84, 174, 206,
+       139, 30, 72, 233, 173, 158, 30, 135,
+       189, 255, 18, 237, 38, 81, 35, 58,
+       168, 34, 85, 200, 16, 193, 163, 208,
+       169, 239, 67, 163, 206, 19, 244, 6,
+       50, 133, 251, 95, 64, 185, 56, 123,
+       14, 231, 199, 60, 129, 0, 162, 222,
+       238, 149, 244, 221, 60, 117, 13, 78]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -372,13 +470,17 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .quotInd := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [44, 5, 242, 131, 164, 80, 160, 87,
-       187, 103, 160, 180, 66, 37, 244, 120,
-       194, 208, 15, 187, 253, 151, 40, 180,
-       248, 206, 246, 192, 243, 85, 60, 253]
+      [149, 121, 100, 53, 163, 128, 200, 119,
+       53, 53, 74, 180, 19, 87, 88, 188,
+       164, 26, 185, 11, 78, 119, 221, 147,
+       110, 166, 171, 163, 168, 67, 229, 38,
+       208, 178, 63, 189, 233, 61, 60, 102,
+       69, 145, 159, 253, 213, 56, 56, 142,
+       208, 53, 34, 188, 179, 26, 146, 141,
+       227, 111, 31, 221, 52, 9, 172, 53]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
@@ -386,20 +488,23 @@ theorem basis_pin_bound {ro : Ix.Kernel.Role} {ptr : SourceValue F}
     have hr : ro = .quotSound := RolesAux.roleNum_inj (Value.field.inj hi)
     subst ro
     have hp' : ptr = .ptr addrTy h.length := by
-      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, List.replicate_succ, List.replicate_zero] using hp
+      simpa only [Value.tuple.injEq, List.cons.injEq, and_true, true_and, Core.addrTy, IxVM.Refinement.addrTy64, List.replicate_succ, List.replicate_zero] using hp
     subst ptr
     let bs : List UInt8 :=
-      [132, 246, 186, 212, 18, 241, 180, 234,
-       67, 150, 160, 196, 209, 94, 239, 194,
-       141, 48, 120, 82, 27, 240, 6, 33,
-       207, 187, 250, 91, 47, 228, 57, 207]
+      [60, 222, 216, 79, 165, 45, 15, 154,
+       187, 39, 173, 66, 60, 204, 171, 40,
+       222, 166, 217, 253, 115, 198, 8, 203,
+       93, 192, 221, 165, 113, 165, 174, 46,
+       151, 63, 121, 182, 189, 85, 134, 172,
+       3, 42, 30, 149, 102, 29, 47, 80,
+       45, 67, 102, 120, 165, 170, 228, 70,
+       106, 141, 55, 160, 40, 147, 236, 54]
     refine ⟨mkAddr bs, by decide, ?_⟩
     rw [hh, hm]
     exact addr_snoc h bs (by decide)
   | .other (he6622 := hp) .. =>
     have hbad : (1 : F) = 0 := Value.field.inj (List.cons.inj (Value.tuple.inj hp)).1
     exact (one_ne_zero hbad).elim
-
 
 /-- Select the tail of a tuple whose leading literal is the pinned flag. -/
 private def pinFlagArm (k : Nat) :

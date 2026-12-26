@@ -1,31 +1,37 @@
-import Ix.IxVM_A.V05
+import Ix.Address.Pure
+import Ix.IxVM_A.Refinement.Address64
 
-/-! # Legacy v0.5 32-byte BLAKE3 addresses for `IxVM_A_Refinement.Ingress`
+/-! # Native 64-byte `B2M16` addresses for `IxVM_A_Refinement.Ingress`
 
-`ixAddr` reads 32 bytes (`Vector UInt8 32`) as a legacy v0.5 `Address`;
-`blake3Pure_eq` relates `IxVM.V05.blake3` to `Blake3.Pure.digest` without depending on any
-circuit program. -/
+`ixAddr` reads 64 bytes (`Vector UInt8 64`) as a live `Address`;
+`blake3Pure_eq` relates `Address.blake3Pure` (`= Address.b2m16Pure`) to
+`Cryptix.B2M16.root` without depending on any circuit program. -/
 
 namespace IxVM.Refinement.Ingress
 
-/-- The legacy v0.5 32-byte address with these bytes. -/
-def ixAddr (d : Vector UInt8 32) : Address := ⟨⟨d.toArray⟩⟩
+/-- The 64-byte `B2M16` address with these bytes. -/
+def ixAddr (d : Vector UInt8 64) : Address := ⟨⟨d.toArray⟩⟩
 
-/-- Every `ixAddr` carries exact width 32 bytes. -/
-theorem ixAddr_size (d : Vector UInt8 32) : (ixAddr d).hash.size = 32 :=
+/-- Every `ixAddr` carries exact width 64 bytes. -/
+theorem ixAddr_size (d : Vector UInt8 64) : (ixAddr d).hash.size = 64 :=
   d.size_toArray
 
-/-- `ixAddr` is injective on 32-byte vectors. -/
-theorem ixAddr_inj {a b : Vector UInt8 32} (h : ixAddr a = ixAddr b) : a = b := by
+/-- `ixAddr` is injective on 64-byte vectors. -/
+theorem ixAddr_inj {a b : Vector UInt8 64} (h : ixAddr a = ixAddr b) : a = b := by
   cases a with | mk da ha =>
   cases b with | mk db hb =>
   have harr : da = db := congrArg (fun x => x.hash.data) h
   subst harr
   rfl
 
-/-- `IxVM.V05.blake3` is `ixAddr` of the pure 32-byte BLAKE3 digest. -/
+/-- Convert a `Cryptix.CertiBlake2b.Digest64` into its 64-byte vector. -/
+def digest64ToVec (d : Cryptix.CertiBlake2b.Digest64) : Vector UInt8 64 :=
+  ⟨d.toBytes.data, d.toBytes_size⟩
+
+/-- `Address.blake3Pure` (`= Address.b2m16Pure`) is `ixAddr` of the pure 64-byte `B2M16` digest. -/
 theorem blake3Pure_eq (bytes : List UInt8) :
-    IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr (Blake3.Pure.digest bytes) := by
-  simp [IxVM.V05.blake3, Blake3.Pure.hash, ixAddr]
+    Address.blake3Pure ⟨bytes.toArray⟩ =
+      ixAddr (digest64ToVec (Cryptix.B2M16.root ⟨bytes.toArray⟩)) :=
+  rfl
 
 end IxVM.Refinement.Ingress

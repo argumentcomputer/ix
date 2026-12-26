@@ -290,8 +290,8 @@ def get_univ := aiur_fn⟦
     }
 ⟧
 
-def get_address := aiur_fn⟦
-  fn get_address(stream: Bytes::Stream) -> (Bytes::AddressRef, Bytes::Stream) {
+def get_bytes16 := aiur_fn⟦
+  fn get_bytes16(stream: Bytes::Stream) -> ([UInt8::U8; 16], Bytes::Stream) {
       let Lists::Node::Cons(b0, s) = (*(stream));
       let Lists::Node::Cons(b1, s) = (*(s));
       let Lists::Node::Cons(b2, s) = (*(s));
@@ -308,33 +308,24 @@ def get_address := aiur_fn⟦
       let Lists::Node::Cons(b13, s) = (*(s));
       let Lists::Node::Cons(b14, s) = (*(s));
       let Lists::Node::Cons(b15, s) = (*(s));
-      let Lists::Node::Cons(b16, s) = (*(s));
-      let Lists::Node::Cons(b17, s) = (*(s));
-      let Lists::Node::Cons(b18, s) = (*(s));
-      let Lists::Node::Cons(b19, s) = (*(s));
-      let Lists::Node::Cons(b20, s) = (*(s));
-      let Lists::Node::Cons(b21, s) = (*(s));
-      let Lists::Node::Cons(b22, s) = (*(s));
-      let Lists::Node::Cons(b23, s) = (*(s));
-      let Lists::Node::Cons(b24, s) = (*(s));
-      let Lists::Node::Cons(b25, s) = (*(s));
-      let Lists::Node::Cons(b26, s) = (*(s));
-      let Lists::Node::Cons(b27, s) = (*(s));
-      let Lists::Node::Cons(b28, s) = (*(s));
-      let Lists::Node::Cons(b29, s) = (*(s));
-      let Lists::Node::Cons(b30, s) = (*(s));
-      let Lists::Node::Cons(b31, s) = (*(s));
-      ((&([b0, b1, b2,
-        b3, b4, b5,
-        b6, b7, b8,
-        b9, b10, b11,
-        b12, b13, b14,
-        b15, b16, b17,
-        b18, b19, b20,
-        b21, b22, b23,
-        b24, b25, b26,
-        b27, b28, b29,
-        b30, b31])), s)
+      ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15], s)
+    }
+⟧
+
+def get_address := aiur_fn⟦
+  fn get_address(stream: Bytes::Stream) -> (Bytes::AddressRef, Bytes::Stream) {
+      let (q0, s) = get_bytes16(stream);
+      let (q1, s) = get_bytes16(s);
+      let (q2, s) = get_bytes16(s);
+      let (q3, s) = get_bytes16(s);
+      ((&([q0[0], q0[1], q0[2], q0[3], q0[4], q0[5], q0[6], q0[7],
+           q0[8], q0[9], q0[10], q0[11], q0[12], q0[13], q0[14], q0[15],
+           q1[0], q1[1], q1[2], q1[3], q1[4], q1[5], q1[6], q1[7],
+           q1[8], q1[9], q1[10], q1[11], q1[12], q1[13], q1[14], q1[15],
+           q2[0], q2[1], q2[2], q2[3], q2[4], q2[5], q2[6], q2[7],
+           q2[8], q2[9], q2[10], q2[11], q2[12], q2[13], q2[14], q2[15],
+           q3[0], q3[1], q3[2], q3[3], q3[4], q3[5], q3[6], q3[7],
+           q3[8], q3[9], q3[10], q3[11], q3[12], q3[13], q3[14], q3[15]])), s)
     }
 ⟧
 

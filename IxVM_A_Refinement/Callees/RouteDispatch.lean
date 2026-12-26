@@ -253,19 +253,19 @@ def ctorAnswer (isInd : _root_.Address → Option Bool) (M : List _root_.Address
 /-- **One constructor of the loop**: the load of constructor `cidx` of member `p` of the block,
 the peeled parameters and the scan of the body. The block's record is the one the run hashed
 at the block's address (`raw`, decoding to `c`). -/
-theorem ctor_scan_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
+theorem ctor_scan_agrees {E : Ixon.Env} {b : Address64} {raw : ByteArray}
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} {p : Nat} {ind : Ixon.Inductive}
-    {mems : List Bytes.Address} {calls : List (Call F)}
+    {mems : List Address64} {calls : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
-    (hraw : Hashed calls raw) (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c)
-    (haddr : IxVM.V05.blake3 raw = ixAddr b) (hinfo : c.info = .muts ms)
+    (hraw : Hashed calls raw) (hx : Ixon.deConstantExact raw = .ok c)
+    (haddr : Address.blake3Pure raw = ixAddr b) (hinfo : c.info = .muts ms)
     (hp : ms.toList[p]? = some (.indc ind)) (hplt : p < 549755813888)
     (hmems : mems.map ixAddr = Ingress.blockRecurAddrs (ixAddr b) ms.toList)
     {cidx : Nat} (hcidx : cidx < 549755813888)
     {bp xs p39 w88 x_cty w89 w90 w91 x_np w92 w93 v134 rseg nc : SourceValue F}
     {h m32 m135 m230 : Heap F} {cs45 cs145 cs232 : List (Call F)}
     (hs45 : ∀ z ∈ cs45, z ∈ calls) (hs232 : ∀ z ∈ cs232, z ∈ calls)
-    (hbp : Bytes.RepAddressRef addrTy h b bp) (hxs : RepList addrListEnum RepAddr h mems xs)
+    (hbp : RepAddress64Ref addrTy h b bp) (hxs : RepList addrListEnum RepAddr h mems xs)
     (ev47 : ObsFn Obs.W "Ingress::get_ci_cprj" [bp, .field (p : F), .field (cidx : F)] h p39
       m32 cs45)
     (ld41 : loadValue m32 p39 = .ok (.construct "KernelTypes::KConstantInfo" "Ctor"
@@ -344,18 +344,18 @@ theorem ctor_scan_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
 
 /-- **The loop over the constructors**, from constructor `cidx`: the fold of the constructors'
 answers in order, stopping at the first `1`. -/
-theorem ctors_nested_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
+theorem ctors_nested_agrees {E : Ixon.Env} {b : Address64} {raw : ByteArray}
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} {p : Nat} {ind : Ixon.Inductive}
-    {mems : List Bytes.Address} {calls : List (Call F)}
+    {mems : List Address64} {calls : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
-    (hraw : Hashed calls raw) (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c)
-    (haddr : IxVM.V05.blake3 raw = ixAddr b) (hinfo : c.info = .muts ms)
+    (hraw : Hashed calls raw) (hx : Ixon.deConstantExact raw = .ok c)
+    (haddr : Address.blake3Pure raw = ixAddr b) (hinfo : c.info = .muts ms)
     (hp : ms.toList[p]? = some (.indc ind)) (hplt : p < 549755813888)
     (hn : ind.ctors.toList.length < 549755813888)
     (hmems : mems.map ixAddr = Ingress.blockRecurAddrs (ixAddr b) ms.toList) :
     ∀ (k cidx : Nat) {bp xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cidx + k = ind.ctors.toList.length → (∀ z ∈ cs, z ∈ calls) →
-      Bytes.RepAddressRef addrTy h b bp → RepList addrListEnum RepAddr h mems xs →
+      RepAddress64Ref addrTy h b bp → RepList addrListEnum RepAddr h mems xs →
       ObsFn Obs.W "KernelModeled::ctors_nested"
         [bp, .field (p : F), .field (ind.ctors.toList.length : F), xs, .field (cidx : F)]
         h r h' cs →
@@ -419,7 +419,7 @@ theorem ctors_nested_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
       have hv := Decl.evalBinOp_add_nat cidx 1 op311
       subst hv
       have aR := ih (cidx + 1) (by omega) (fun z hz => hsub z (by simp [hz]))
-        (Bytes.repAddressRef_heapMono₂ addrTy ext hbp) (se_addrs_mono ext hxs) ev264
+        (repAddress64Ref_heapMono₂ addrTy ext hbp) (se_addrs_mono ext hxs) ev264
       rw [drop_eq_cons_of_getElem? _ _ _ hct]
       simp only [List.map_cons, List.foldr_cons]
       exact aC.orElse_other hne255 aR
@@ -607,13 +607,13 @@ theorem recordRoute_of_not_muts {E : Ixon.Env} {B : _root_.Address} {cb : Ixon.C
 
 /-- **The dispatch against the record it loaded**: the run hashed bytes at the block's address
 that decode to a record `c`, and the answer agrees with `recordRoute E B c`. -/
-theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceValue F}
+theorem record_route_agrees {E : Ixon.Env} {b : Address64} {bp r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbd : Bounded cs)
-    (hb : Bytes.RepAddressRef addrTy h b bp)
+    (hb : RepAddress64Ref addrTy h b bp)
     (ev : ObsFn Obs.W "KernelModeled::block_is_modeled" [bp] h r h' cs) :
     ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
+      Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
       Agrees (Ingress.CanonicalHashCoverage E cs) (recordRoute E (ixAddr b) c) r := by
   -- the dispatch's load of the record
   have hload : ∀ {x_info w39 w40 w41 w42 : SourceValue F} {m2 : Heap F} {cs12 : List (Call F)},
@@ -621,7 +621,7 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
         (.construct "Ixon::Constant" "Mk" [x_info, w39, w40, w41, w42]) m2 cs12 →
       (∀ z ∈ cs12, z ∈ cs) →
       ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-        IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
+        Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
         Ingress.RepConstantInfo m2 c.info x_info := by
     intro x_info w39 w40 w41 w42 m2 cs12 ev14 hs12
     obtain ⟨-, bytes, c, hlen, hh, haddr, hexact, -, -, -, -, -, -, cRep⟩ :=
@@ -641,13 +641,13 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
       (∀ z ∈ cs12, z ∈ cs) →
       ∃ (raw : ByteArray) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
         raw.size < 4294967296 ∧ Hashed cs raw ∧
-        IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
+        Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
         c.info = .muts ms ∧ RepList Ingress.mutConstListEnum Ingress.RepMutConst m2 ms.toList x_members ∧
         ms.size < 549755813888 := by
     intro x_members w39 w40 w41 w42 m2 cs12 ev14 hs12
     obtain ⟨raw, c, hsz, hh, haddr, hx, hrep⟩ := hload ev14 hs12
     obtain ⟨ms, hinfo, hmsRep⟩ := Ingress.repConstantInfo_muts_inv hrep
-    have hres := IxVM.V05.Ixon.deConstantExact_resource_bound raw c hx
+    have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound raw c hx
     have hsize := Claim.muts_size_le hinfo
     exact ⟨raw, c, ms, hsz, hh, haddr, hx, hinfo, hmsRep, by omega⟩
   rcases Obs.«KernelModeled::block_is_modeled».obs ev with
@@ -707,14 +707,14 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
     -- the members' addresses
     have ext2 := ev14.heap_extends
     obtain ⟨ext3, mems, hmemsRep, hmap⟩ := Ingress.build_recur_addrs_spec
-      (membersRep_of_repMutConstList hmsRep) (Bytes.repAddressRef_heapMono₂ addrTy ext2 hb) ev179
+      (membersRep_of_repMutConstList hmsRep) (repAddress64Ref_heapMono₂ addrTy ext2 hb) ev179
     rw [← Ingress.blockRecurAddrs_eq_mapIdx] at hmap
     have ev201' : ObsFn Obs.W "KernelModeled::ctors_nested"
         [bp, .field (p : F), .field (ind.ctors.toList.length : F), v166,
           .field ((0 : Nat) : F)] m167 r h' cs199 := ev201
     have aC := ctors_nested_agrees (E := E) hnc hbd hh hx haddr hinfo hmj hplt (by omega) hmap
       ind.ctors.toList.length 0 (by omega) (fun z hz => by simp [hz])
-      (Bytes.repAddressRef_heapMono₂ addrTy (ext2.trans ext3) hb) hmemsRep ev201'
+      (repAddress64Ref_heapMono₂ addrTy (ext2.trans ext3) hb) hmemsRep ev201'
     simp only [List.drop_zero] at aC
     simp only [recordRoute, hinfo, mutsRoute, hk1, oneRoute, hfirst]
     exact aC
@@ -749,10 +749,10 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
 `KernelModeled::block_is_modeled` that is bounded and hashes no collision with the store `E`,
 the answer is `blockRoute E B` where that is known, and it is known where `E` holds every
 canonical record the observation hashed. -/
-theorem block_is_modeled_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceValue F}
+theorem block_is_modeled_agrees {E : Ixon.Env} {b : Address64} {bp r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbd : Bounded cs)
-    (hb : Bytes.RepAddressRef addrTy h b bp)
+    (hb : RepAddress64Ref addrTy h b bp)
     (ev : ObsFn Obs.W "KernelModeled::block_is_modeled" [bp] h r h' cs) :
     Agrees (Ingress.CanonicalHashCoverage E cs) (blockRoute E (ixAddr b)) r := by
   obtain ⟨raw, c, hsz, hh, haddr, hx, ha⟩ := record_route_agrees hnc hbd hb ev

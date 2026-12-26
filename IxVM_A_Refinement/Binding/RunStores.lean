@@ -252,9 +252,9 @@ structure CollisionFreeRun (calls : List (Call F)) (E₀ : Ixon.Env) : Prop wher
   runStore : LoadedReads.RunStore calls E₀
   hashedStored : LoadedReads.HashedRecordsStored calls E₀
   committed : ∀ p ∈ committedRows, ∀ bytes, Hashed calls bytes →
-    IxVM.V05.blake3 bytes = p.1 → bytes = p.2
+    Address.blake3Pure bytes = p.1 → bytes = p.2
   noPadding : ∀ bytes, Hashed calls bytes →
-    IxVM.V05.blake3 bytes ≠ IxVM.V05.Merkle.padding
+    Address.blake3Pure bytes ≠ Ix.HostAdmission.Merkle.padding
 
 /-- **A run that hashed no collision with the committed footprint has a collision-free
 store.** -/
@@ -273,7 +273,7 @@ theorem collisionFreeRun_of_no_collision {V : View} {extra : List ByteArray}
         ClosedFacts.committedRows_hashed p hp⟩), hh, hne, hbl⟩)
   noPadding := by
     intro bytes hh hbl
-    exact hno (Or.inr (Or.inr ⟨bytes, Or.inr hh, hbl⟩))
+    exact hno (Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hbl⟩)))
 
 section Store
 
@@ -438,17 +438,17 @@ theorem groupStore_committed {calls : List (Call F)} (hC : CollisionFreeRun call
 /-- **`Admits.zeroFree`**: a store of the sequence holds nothing at the zero address. -/
 theorem groupStore_zeroFree {calls : List (Call F)} (hC : CollisionFreeRun calls E₀)
     (hb : BasisRowsLoaded E₀) {g : Nat} (hg : 6 < g) :
-    (groupStore t E₀ Pay g).consts.get? IxVM.V05.Merkle.padding = none ∧
-      (groupStore t E₀ Pay g).blobs.get? IxVM.V05.Merkle.padding = none := by
+    (groupStore t E₀ Pay g).consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+      (groupStore t E₀ Pay g).blobs.get? Ix.HostAdmission.Merkle.padding = none := by
   constructor
-  · cases h : (groupStore t E₀ Pay g).consts.get? IxVM.V05.Merkle.padding with
+  · cases h : (groupStore t E₀ Pay g).consts.get? Ix.HostAdmission.Merkle.padding with
     | none => rfl
     | some lc =>
       obtain ⟨hh, hbl⟩ := hC.runStore.loaded.1 _ lc
         (groupStore_loaded hb (Nat.le_of_lt hg) _ lc h)
       exact absurd hbl (hC.noPadding _ hh)
   · rw [groupStore_blobs hg]
-    cases h : E₀.blobs.get? IxVM.V05.Merkle.padding with
+    cases h : E₀.blobs.get? Ix.HostAdmission.Merkle.padding with
     | none => rfl
     | some bytes =>
       obtain ⟨hh, hbl⟩ := hC.runStore.loaded.2 _ bytes h

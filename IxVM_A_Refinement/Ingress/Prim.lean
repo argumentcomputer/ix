@@ -1,8 +1,4 @@
-import IxVM_A.Obs.UInt8
-import IxVM_A.Obs.UInt32
-import IxVM_A.Obs.UInt64
-import IxVM_A.Obs.Fields
-import IxVM_A.Obs.Lists
+import IxVM_A_Refinement.Ingress.Blake3World
 import Aiur.Library.Blake3.BlockLoop
 
 /-! # Bytes and words at source level
@@ -38,7 +34,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 namespace IxVM.Refinement.Ingress
 
 open IxVM_A (F)
-open IxVM.Refinement.Obs
+open IxVM.Refinement.Blake3Obs
 
 /-! ## Bytes and words -/
 
@@ -169,33 +165,33 @@ def rawXorSplit4Map : Aiur.MapDecl := IxVM_A.coreTables.maps[7]'(by decide)
 /-- The static map `UInt8::raw_xor_split7`. -/
 def rawXorSplit7Map : Aiur.MapDecl := IxVM_A.coreTables.maps[8]'(by decide)
 
-theorem fromField_none : IxVM_A.source.program.sourceFunction? "UInt8::from_field" = none :=
+theorem fromField_none : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? "UInt8::from_field" = none :=
   Program.sourceFunction?_of_key
-    (IxVM_A.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A.maps) (n := 0) (by decide)))
+    (IxVM_A_Refinement.Blake3World.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A_Refinement.Blake3World.maps) (n := 0) (by decide)))
     (head_ne_of_bytes (by decide +kernel))
 
-theorem rangePair_none : IxVM_A.source.program.sourceFunction? "UInt8::range_pair" = none :=
+theorem rangePair_none : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? "UInt8::range_pair" = none :=
   Program.sourceFunction?_of_key
-    (IxVM_A.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A.maps) (n := 2) (by decide)))
+    (IxVM_A_Refinement.Blake3World.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A_Refinement.Blake3World.maps) (n := 2) (by decide)))
     (head_ne_of_bytes (by decide +kernel))
 
-theorem rawXor_none : IxVM_A.source.program.sourceFunction? "UInt8::raw_xor" = none :=
+theorem rawXor_none : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? "UInt8::raw_xor" = none :=
   Program.sourceFunction?_of_key
-    (IxVM_A.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A.maps) (n := 3) (by decide)))
+    (IxVM_A_Refinement.Blake3World.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A_Refinement.Blake3World.maps) (n := 3) (by decide)))
     (head_ne_of_bytes (by decide +kernel))
 
-theorem rawXorSplit4_none : IxVM_A.source.program.sourceFunction? "UInt8::raw_xor_split4" = none :=
+theorem rawXorSplit4_none : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? "UInt8::raw_xor_split4" = none :=
   Program.sourceFunction?_of_key
-    (IxVM_A.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A.maps) (n := 7) (by decide)))
+    (IxVM_A_Refinement.Blake3World.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A_Refinement.Blake3World.maps) (n := 7) (by decide)))
     (head_ne_of_bytes (by decide +kernel))
 
-theorem rawXorSplit7_none : IxVM_A.source.program.sourceFunction? "UInt8::raw_xor_split7" = none :=
+theorem rawXorSplit7_none : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? "UInt8::raw_xor_split7" = none :=
   Program.sourceFunction?_of_key
-    (IxVM_A.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A.maps) (n := 8) (by decide)))
+    (IxVM_A_Refinement.Blake3World.mapKeys_fresh _ (List.getElem_mem (l := IxVM_A_Refinement.Blake3World.maps) (n := 8) (by decide)))
     (head_ne_of_bytes (by decide +kernel))
 
 theorem rawXor_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
-    lookupMap IxVM_A.source.tables "UInt8::raw_xor" ([.field (a : F), .field (b : F)] : List (SourceValue F)) =
+    lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor" ([.field (a : F), .field (b : F)] : List (SourceValue F)) =
       .ok (.field ((Nat.xor a b : Nat) : F)) := by
   have member : rawXorMap ∈ IxVM_A.coreTables.maps := List.getElem_mem _
   have rows : IxVM_A.coreTables.mapRows rawXorMap =
@@ -212,10 +208,10 @@ theorem rawXor_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
     simp [IxVM_A.coreRow, IxVM_A.coreLeaf]
   have looked := Aiur.lookupMap_of_entry (A := Nat) IxVM_A.tablesChecked member row
   simpa [Constant.toValue, Value.mapAddress, show rawXorMap.name = "UInt8::raw_xor" from rfl,
-    IxVM_A.source] using looked
+    IxVM_A_Refinement.Blake3World.source] using looked
 
 theorem rawXorSplit4_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
-    lookupMap IxVM_A.source.tables "UInt8::raw_xor_split4"
+    lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split4"
         ([.field (a : F), .field (b : F)] : List (SourceValue F)) =
       .ok (.tuple [.field ((Nat.xor a b / 16 : Nat) : F),
         .field (((Nat.xor a b % 16) * 16 : Nat) : F)]) := by
@@ -235,10 +231,10 @@ theorem rawXorSplit4_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
     simp [IxVM_A.coreRow, IxVM_A.coreLeaf]
   have looked := Aiur.lookupMap_of_entry (A := Nat) IxVM_A.tablesChecked member row
   simpa [Constant.toValue, Value.mapAddress,
-    show rawXorSplit4Map.name = "UInt8::raw_xor_split4" from rfl, IxVM_A.source] using looked
+    show rawXorSplit4Map.name = "UInt8::raw_xor_split4" from rfl, IxVM_A_Refinement.Blake3World.source] using looked
 
 theorem rawXorSplit7_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
-    lookupMap IxVM_A.source.tables "UInt8::raw_xor_split7"
+    lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split7"
         ([.field (a : F), .field (b : F)] : List (SourceValue F)) =
       .ok (.tuple [.field ((Nat.xor a b / 128 : Nat) : F),
         .field (((Nat.xor a b % 128) * 2 : Nat) : F)]) := by
@@ -258,7 +254,7 @@ theorem rawXorSplit7_row {a b : Nat} (ha : a < 256) (hb : b < 256) :
     simp [IxVM_A.coreRow, IxVM_A.coreLeaf]
   have looked := Aiur.lookupMap_of_entry (A := Nat) IxVM_A.tablesChecked member row
   simpa [Constant.toValue, Value.mapAddress,
-    show rawXorSplit7Map.name = "UInt8::raw_xor_split7" from rfl, IxVM_A.source] using looked
+    show rawXorSplit7Map.name = "UInt8::raw_xor_split7" from rfl, IxVM_A_Refinement.Blake3World.source] using looked
 
 theorem find_fromFieldMap :
     IxVM_A.coreTables.findMap? "UInt8::from_field" = some fromFieldMap := by
@@ -282,10 +278,10 @@ theorem find_rawXorSplit7Map :
 
 /-- **Any successful `UInt8::from_field` lookup** returns its input, and the input is a byte. -/
 theorem fromField_mapCall_inv {v w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM_A.source.tables "UInt8::from_field" [v] h = some (w, h')) :
+    (hm : mapCall IxVM_A_Refinement.Blake3World.source.tables "UInt8::from_field" [v] h = some (w, h')) :
     w = v ∧ h' = h ∧ ∃ x : Nat, x < 256 ∧ v = .field (x : F) := by
   unfold mapCall at hm
-  cases looked : lookupMap IxVM_A.source.tables "UInt8::from_field" [v] with
+  cases looked : lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::from_field" [v] with
   | error _ => simp [looked] at hm
   | ok row =>
     simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
@@ -316,11 +312,11 @@ theorem fromField_mapCall_inv {v w : SourceValue F} {h h' : Heap F}
 /-- **Any successful `UInt8::range_pair` lookup** returns `()` and witnesses that both inputs are
 bytes. -/
 theorem rangePair_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM_A.source.tables "UInt8::range_pair" [v1, v2] h = some (w, h')) :
+    (hm : mapCall IxVM_A_Refinement.Blake3World.source.tables "UInt8::range_pair" [v1, v2] h = some (w, h')) :
     w = .tuple [] ∧ h' = h ∧
       ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) := by
   unfold mapCall at hm
-  cases looked : lookupMap IxVM_A.source.tables "UInt8::range_pair" [v1, v2] with
+  cases looked : lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::range_pair" [v1, v2] with
   | error _ => simp [looked] at hm
   | ok row =>
     simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
@@ -355,11 +351,11 @@ theorem rangePair_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
 /-- **Any successful `UInt8::raw_xor` lookup** witnesses that both inputs are bytes and returns
 their XOR. -/
 theorem rawXor_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM_A.source.tables "UInt8::raw_xor" [v1, v2] h = some (w, h')) :
+    (hm : mapCall IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor" [v1, v2] h = some (w, h')) :
     h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
       w = .field ((Nat.xor a b : Nat) : F) := by
   unfold mapCall at hm
-  cases looked : lookupMap IxVM_A.source.tables "UInt8::raw_xor" [v1, v2] with
+  cases looked : lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor" [v1, v2] with
   | error _ => simp [looked] at hm
   | ok row =>
     simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
@@ -394,12 +390,12 @@ theorem rawXor_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
 /-- **Any successful `UInt8::raw_xor_split4` lookup** witnesses that both inputs are bytes and
 returns the XOR split into its high nibble and shifted low nibble. -/
 theorem rawXorSplit4_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM_A.source.tables "UInt8::raw_xor_split4" [v1, v2] h = some (w, h')) :
+    (hm : mapCall IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split4" [v1, v2] h = some (w, h')) :
     h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
       w = .tuple [.field ((Nat.xor a b / 16 : Nat) : F),
                   .field (((Nat.xor a b % 16) * 16 : Nat) : F)] := by
   unfold mapCall at hm
-  cases looked : lookupMap IxVM_A.source.tables "UInt8::raw_xor_split4" [v1, v2] with
+  cases looked : lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split4" [v1, v2] with
   | error _ => simp [looked] at hm
   | ok row =>
     simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
@@ -434,12 +430,12 @@ theorem rawXorSplit4_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
 /-- **Any successful `UInt8::raw_xor_split7` lookup** witnesses that both inputs are bytes and
 returns the XOR split into its top bit and shifted low seven bits. -/
 theorem rawXorSplit7_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
-    (hm : mapCall IxVM_A.source.tables "UInt8::raw_xor_split7" [v1, v2] h = some (w, h')) :
+    (hm : mapCall IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split7" [v1, v2] h = some (w, h')) :
     h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
       w = .tuple [.field ((Nat.xor a b / 128 : Nat) : F),
                   .field (((Nat.xor a b % 128) * 2 : Nat) : F)] := by
   unfold mapCall at hm
-  cases looked : lookupMap IxVM_A.source.tables "UInt8::raw_xor_split7" [v1, v2] with
+  cases looked : lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::raw_xor_split7" [v1, v2] with
   | error _ => simp [looked] at hm
   | ok row =>
     simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
@@ -472,7 +468,7 @@ theorem rawXorSplit7_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
     exact ⟨rfl, a, b, ha, hb, rfl, rfl, by simp [Constant.toValue, Value.mapAddress]⟩
 
 theorem fromField_row {x : Nat} (hx : x < 256) :
-    lookupMap IxVM_A.source.tables "UInt8::from_field" ([.field (x : F)] : List (SourceValue F)) =
+    lookupMap IxVM_A_Refinement.Blake3World.source.tables "UInt8::from_field" ([.field (x : F)] : List (SourceValue F)) =
       .ok (.field (x : F)) := by
   have member : fromFieldMap ∈ IxVM_A.coreTables.maps := List.getElem_mem _
   have rows : IxVM_A.coreTables.mapRows fromFieldMap =
@@ -489,19 +485,19 @@ theorem fromField_row {x : Nat} (hx : x < 256) :
     simp [IxVM_A.coreRow, IxVM_A.coreLeaf]
   have looked := Aiur.lookupMap_of_entry (A := Nat) IxVM_A.tablesChecked member row
   simpa [Constant.toValue, Value.mapAddress, show fromFieldMap.name = "UInt8::from_field" from rfl,
-    IxVM_A.source] using looked
+    IxVM_A_Refinement.Blake3World.source] using looked
 
 /-! ## Map calls in an observed derivation -/
 
 /-- An observed call of a map is the map's row for its arguments. -/
-theorem obs_map {name : String} (hfn : IxVM_A.source.program.sourceFunction? name = none)
+theorem obs_map {name : String} (hfn : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? name = none)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (ev : ObsFn W name args h r h' cs) : mapCall IxVM_A.source.tables name args h = some (r, h') :=
+    (ev : ObsFn W name args h r h' cs) : mapCall IxVM_A_Refinement.Blake3World.source.tables name args h = some (r, h') :=
   EvalFn.map_row hfn ev.erase
 
-theorem obs_map_row {name : String} (hfn : IxVM_A.source.program.sourceFunction? name = none)
+theorem obs_map_row {name : String} (hfn : IxVM_A_Refinement.Blake3World.source.program.sourceFunction? name = none)
     {args : List (SourceValue F)} {row : Constant F}
-    (hrow : lookupMap IxVM_A.source.tables name args = .ok row)
+    (hrow : lookupMap IxVM_A_Refinement.Blake3World.source.tables name args = .ok row)
     {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
     (ev : ObsFn W name args h r h' cs) : r = row.toValue ∧ h' = h := by
   have hm := obs_map hfn ev
@@ -770,8 +766,8 @@ theorem obsArray4_vars_inv {locals : Environment F Nat}
 theorem u8_xorCheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "UInt8::xor_check_right" [bv a, x] h r h' cs) :
     ∃ b : UInt8, x = bv b ∧ r = .tuple [bv (a ^^^ b), bv b] ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt8.xor_check_right.lookup
-    (by simp [IxVM_A.UInt8.xor_check_right, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt8.xor_check_right.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt8.xor_check_right, ControlLower.hasControl]) ev
   change ObsExpr W [] [("a", bv a), ("b", x)]
     (.tuple [.call "UInt8::raw_xor" (some []) [.var "a", .var "b"], .var "b"]) h r h' cs at d0
   obtain ⟨vs, dargs, rfl⟩ := d0.tuple_inv
@@ -799,8 +795,8 @@ theorem u8_xorSplit4CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
       r = .tuple [.tuple [.field (((a ^^^ b).toNat / 16 : Nat) : F),
                           .field ((((a ^^^ b).toNat % 16) * 16 : Nat) : F)], bv b] ∧
       h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt8.xor_split4_check_right.lookup
-    (by simp [IxVM_A.UInt8.xor_split4_check_right, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt8.xor_split4_check_right.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt8.xor_split4_check_right, ControlLower.hasControl]) ev
   change ObsExpr W [] [("a", bv a), ("b", x)]
     (.tuple [.call "UInt8::raw_xor_split4" (some []) [.var "a", .var "b"], .var "b"])
     h r h' cs at d0
@@ -830,8 +826,8 @@ theorem u8_xorSplit7CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
       r = .tuple [.tuple [.field (((a ^^^ b).toNat / 128 : Nat) : F),
                           .field ((((a ^^^ b).toNat % 128) * 2 : Nat) : F)], bv b] ∧
       h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt8.xor_split7_check_right.lookup
-    (by simp [IxVM_A.UInt8.xor_split7_check_right, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt8.xor_split7_check_right.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt8.xor_split7_check_right, ControlLower.hasControl]) ev
   change ObsExpr W [] [("a", bv a), ("b", x)]
     (.tuple [.call "UInt8::raw_xor_split7" (some []) [.var "a", .var "b"], .var "b"])
     h r h' cs at d0
@@ -1338,8 +1334,8 @@ theorem u32_add3_xor_rotr16 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap 
     (ev : ObsFn W "UInt32::add3_xor_rotr16" [wv a, wv b, wv c, wv d] h r h' cs) :
     r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16)] ∧
       h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt32.add3_xor_rotr16.lookup
-    (by simp [IxVM_A.UInt32.add3_xor_rotr16, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt32.add3_xor_rotr16.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt32.add3_xor_rotr16, ControlLower.hasControl]) ev
   change ObsExpr W [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
     (u32Add3XorRotrBody "x2" "x3" "x0" "x1") h r h' cs at d0
   obtain ⟨r0, r1, r2, r3, v2, _, _, _, hw, rfl, darr⟩ := obsExpr_u32Add3XorRotr_inv d0
@@ -1357,8 +1353,8 @@ theorem u32_add3_xor_rotr8 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F
     (ev : ObsFn W "UInt32::add3_xor_rotr8" [wv a, wv b, wv c, wv d] h r h' cs) :
     r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8)] ∧
       h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt32.add3_xor_rotr8.lookup
-    (by simp [IxVM_A.UInt32.add3_xor_rotr8, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt32.add3_xor_rotr8.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt32.add3_xor_rotr8, ControlLower.hasControl]) ev
   change ObsExpr W [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
     (u32Add3XorRotrBody "x1" "x2" "x3" "x0") h r h' cs at d0
   obtain ⟨r0, r1, r2, r3, v2, _, _, _, hw, rfl, darr⟩ := obsExpr_u32Add3XorRotr_inv d0
@@ -1558,8 +1554,8 @@ theorem u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "UInt32::add_xor_rotr12" [wv c, wv d, wv b] h r h' cs) :
     r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 12)] ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt32.add_xor_rotr12.lookup
-    (by simp [IxVM_A.UInt32.add_xor_rotr12, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt32.add_xor_rotr12.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt32.add_xor_rotr12, ControlLower.hasControl]) ev
   change ObsExpr W [] [("c", wv c), ("d", wv d), ("b", wv b)] u32AddXorRotr12Body h r h' cs at d0
   unfold u32AddXorRotr12Body at d0
   obtain ⟨rawV, h1, _, _, dhint, d1⟩ := obsLetBind_inv d0
@@ -1616,8 +1612,8 @@ theorem u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "UInt32::add_xor_rotr7" [wv c, wv d, wv b] h r h' cs) :
     r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 7)] ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.UInt32.add_xor_rotr7.lookup
-    (by simp [IxVM_A.UInt32.add_xor_rotr7, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.UInt32.add_xor_rotr7.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.UInt32.add_xor_rotr7, ControlLower.hasControl]) ev
   change ObsExpr W [] [("c", wv c), ("d", wv d), ("b", wv b)] u32AddXorRotr7Body h r h' cs at d0
   unfold u32AddXorRotr7Body at d0
   obtain ⟨rawV, h1, _, _, dhint, d1⟩ := obsLetBind_inv d0

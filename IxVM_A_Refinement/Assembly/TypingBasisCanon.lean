@@ -640,7 +640,7 @@ theorem recordOf_of_row {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore 
     obtain ⟨c', hget, hex⟩ := hE.1 a lc hg
     rw [hlc] at hget
     have e : c = c' := Option.some.inj hget
-    show (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = some c
+    show (Ixon.deConstantExact lc.rawBytes).toOption = some c
     rw [hex, e]
     rfl
 
@@ -667,7 +667,7 @@ theorem row_blockStored {B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ix
   have hp := RowReader.mem_expected hB hms hm _ List.mem_cons_self
   have hnm : StoreInhabit.isMutsInfo (IxVM.Consistency.memberProjection B k m).info = false := by
     cases m <;> rfl
-  have h := proj_stored (x := IxVM.V05.memberAddr B k m) hp hnm rfl
+  have h := proj_stored (x := IxVM.Consistency.memberAddr B k m) hp hnm rfl
   rw [← LoadedReads.keyOf_eq] at h
   exact Option.isSome_iff_exists.mp h
 
@@ -976,11 +976,11 @@ theorem basis_getCI_of_quot {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisSt
     (lim : Option Nat)
     (hq : ∀ r ∈ quotRoles, ∀ pin, basisEnv.find? (Key.role r) = some pin →
       Decl.ReloadsAs E ctab basisEnv pin) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → CoreGood (bctx E lim).stored cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
       ∃ ci, (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) = some ci ∧
         CIPtrRep (bctx E lim).stored.κ h' ptr ci := by
   intro addr ptr h h' cs a ev _ hres hg ha
@@ -1077,11 +1077,11 @@ open IxVM.Refinement.Core
 stored key represents the pin stored there. -/
 theorem basis_getCI {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E)
     (lim : Option Nat) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → CoreGood (bctx E lim).stored cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
       ∃ ci, (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) = some ci ∧
         CIPtrRep (bctx E lim).stored.κ h' ptr ci :=
   basis_getCI_of_quot hE lim fun r hr _ hpin =>

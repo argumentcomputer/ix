@@ -49,8 +49,8 @@ annotation under every keying that agrees with the table's on the references the
 (with the projection permission there) and on the block's member addresses. -/
 theorem ctor_load_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i j : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [blkArg, .field i, .field j] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} {ct : Ixon.Constructor}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts ms)
@@ -60,13 +60,13 @@ theorem ctor_load_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call 
       (blockSelf t (Core.ixAddr b) ms)).read ct.typ = .ok cty)
     (hlbb : cty.looseBVarsBounded 0 = true)
     (hdef : cty.allLevelParamsDefined (List.range ct.lvls.toNat) = true) :
-    ∃ (tyPtr blkPtr : SourceValue F) (b' : Aiur.Library.Bytes.Address)
+    ∃ (tyPtr blkPtr : SourceValue F) (b' : IxVM.Refinement.Address64)
       (ty' R' : Ix.Kernel.Expr .anon),
       loadValue h' ptr = .ok (.construct Core.kciEnum "Ctor"
         [.field (ct.lvls.toNat : F), tyPtr, blkPtr, .field i, .field j,
           .field (ct.params.toNat : F), .field (ct.fields.toNat : F),
           Ingress.repBoolField ct.isUnsafe]) ∧
-      Aiur.Library.Bytes.RepAddressRef Core.addrTy h' b' blkPtr ∧
+      IxVM.Refinement.RepAddress64Ref Core.addrTy h' b' blkPtr ∧
       Core.ixAddr b' = Core.ixAddr b ∧
       ct.lvls.toNat < 4294967296 ∧ ct.params.toNat < 72057594037927936 ∧
       ct.fields.toNat < 72057594037927936 ∧
@@ -180,7 +180,7 @@ the slot and validates the scope of its type (`validate_expr_well_scoped` at the
 count), so the reading of the type has no loose variable and only the declared level
 parameters. -/
 theorem ctor_scope_closed (ht : t.check = .ok ()) {c : Core.Ctx} {cs_root : List (Call F)}
-    (hgood : Core.Good c cs_root) {block : Aiur.Library.Bytes.Address} {i j safety : F}
+    (hgood : Core.Good c cs_root) {block : IxVM.Refinement.Address64} {i j safety : F}
     {params levels : Nat}
     (checked : Assembly.CtorScopeRead block i j safety params levels cs_root)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} {ct : Ixon.Constructor}
@@ -246,7 +246,7 @@ record; the family holds at every keying that resolves the references the block 
 projection permission) and the block's member addresses as the table does. -/
 theorem stagedCtorLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {c : Core.Ctx} {cs_root : List (Call F)} (hgood : Core.Good c cs_root)
-    {b₀ : Bytes.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {b₀ : Address64} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hblock : recordOf c.E (Core.ixAddr b₀) = some cb) (hmuts : cb.info = .muts #[.indc ind])
     (hsafe : ∀ ct ∈ ind.ctors.toList, ct.isUnsafe = false)
     (hcount : ind.ctors.size < 72057594037927936)
@@ -262,7 +262,7 @@ theorem stagedCtorLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok (
     (hslots : ∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F)
       (cs : List (Call F)),
       ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
-      (∀ cl ∈ cs, cl ∈ cs_root) ∧ Bytes.RepAddressRef Core.addrTy h b₀ bp) :
+      (∀ cl ∈ cs, cl ∈ cs_root) ∧ RepAddress64Ref Core.addrTy h b₀ bp) :
     ∃ (ctorsA : List (Ix.Kernel.ConstantVal .anon × Nat))
       (rawTypes : List (Ix.Kernel.Expr .anon)),
       ∀ κ : _root_.Address → Core.KKey,

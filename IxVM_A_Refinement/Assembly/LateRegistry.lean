@@ -65,10 +65,10 @@ open IxVM.Refinement.TableInhabit (basisEnv)
 the block at `b` as one ordinary inductive family. The run is bounded and hashes no collision
 with the store `E`. -/
 def NativeAt (E : Ixon.Env) (b : _root_.Address) : Prop :=
-  ∃ (bq : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (bb : Bytes.Address),
+  ∃ (bq : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (bb : Address64),
     ObsFn Core.W "KernelModeled::block_is_modeled" [bq] h (.field 0) h' cs ∧
     ¬ View.HashedCollision { env := E } [] cs ∧ Bounded cs ∧
-    Bytes.RepAddressRef Core.addrTy h bb bq ∧ Core.ixAddr bb = b
+    RepAddress64Ref Core.addrTy h bb bq ∧ Core.ixAddr bb = b
 
 /-- **A registered family as the store `E` and the table `t` read it.** The family is stored
 (`NativeFamStored`); the telescope constant is the stored former; the former's level

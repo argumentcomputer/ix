@@ -21,14 +21,14 @@ set_option linter.unusedVariables false
 
 /-! ## Helpers -/
 
-theorem se_addrRep_mono {h₁ h₂ : Heap F} {a : Bytes.Address} {p : SourceValue F}
+theorem se_addrRep_mono {h₁ h₂ : Heap F} {a : Address64} {p : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (r : RepAddr h₁ a p) : RepAddr h₂ a p :=
-  Bytes.repAddressRef_heapMono₂ addrTy ext r
+  repAddress64Ref_heapMono₂ addrTy ext r
 
-theorem se_addrs_mono {h₁ h₂ : Heap F} {ms : List Bytes.Address} {p : SourceValue F}
+theorem se_addrs_mono {h₁ h₂ : Heap F} {ms : List Address64} {p : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (r : RepList addrListEnum RepAddr h₁ ms p) :
     RepList addrListEnum RepAddr h₂ ms p :=
-  r.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext
+  r.mono (repAddress64Ref_heapMono₂ addrTy) ext
 
 theorem se_val_natCast_le (x : Nat) : ZMod.val (x : F) ≤ x := by
   rw [ZMod.val_natCast]
@@ -86,7 +86,7 @@ theorem ci_ctor_ty {κ : _root_.Address → KKey} {h : Heap F} {w nl ty : Source
 theorem ci_induct_blk {κ : _root_.Address → KKey} {h : Heap F}
     {w nl ty np ni nc u blk idx : SourceValue F} {ci : Ix.Kernel.ConstantInfo .anon}
     (r : CIRep κ h w ci) (hw : w = .construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) :
-    ∃ b : Bytes.Address, RepAddr h b blk := by
+    ∃ b : Address64, RepAddr h b blk := by
   cases r with
   | induct _ _ hkey =>
     injection hw with _ _ hxs
@@ -101,7 +101,7 @@ theorem ci_induct_blk {κ : _root_.Address → KKey} {h : Heap F}
 
 /-! ## Heap syntax: monotonicity -/
 
-theorem heapClean_mono {P : Bytes.Address → Prop} {h₁ h₂ : Heap F} {p : SourceValue F}
+theorem heapClean_mono {P : Address64 → Prop} {h₁ h₂ : Heap F} {p : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (hc : HeapClean P h₁ p) : HeapClean P h₂ p := by
   induction hc with
   | bvar hl => exact .bvar (ext.loadValue_eq hl)
@@ -130,14 +130,14 @@ theorem chainEnd_mono {h₁ h₂ : Heap F} {q : SourceValue F} (ext : Heap.Exten
   obtain ⟨ctor, xs, hl, hne1, hne2⟩ := n
   exact ⟨ctor, xs, ext.loadValue_eq hl, hne1, hne2⟩
 
-theorem fieldsClean_mono {h₁ h₂ : Heap F} {p : Nat} {ms : List Bytes.Address}
+theorem fieldsClean_mono {h₁ h₂ : Heap F} {p : Nat} {ms : List Address64}
     {ty : SourceValue F} (ext : Heap.Extends h₁ h₂) (fc : FieldsClean h₁ p ms ty) :
     FieldsClean h₂ p ms ty := by
   obtain ⟨ds, q, hch, hq, hcl⟩ := fc
   exact ⟨ds, q, forallChain_mono ext hch, chainEnd_mono ext hq,
     fun dp hdp => heapClean_mono ext (hcl dp hdp)⟩
 
-theorem membersClean_mono {c : ScopedCtx} {h₁ h₂ : Heap F} {ms membs : List Bytes.Address}
+theorem membersClean_mono {c : ScopedCtx} {h₁ h₂ : Heap F} {ms membs : List Address64}
     (ext : Heap.Extends h₁ h₂) (mc : MembersClean c h₁ ms membs) : MembersClean c h₂ ms membs := by
   intro m hm cm cb p xs ind h1 h2 h3 h4 h5 h6 t ht
   obtain ⟨cicon, w, nl, ty, rest, hf, hci, hw, hfc⟩ := mc m hm cm cb p xs ind h1 h2 h3 h4 h5 h6 t ht
@@ -145,7 +145,7 @@ theorem membersClean_mono {c : ScopedCtx} {h₁ h₂ : Heap F} {ms membs : List 
     CIRep.mono ext hci, hw, fieldsClean_mono ext hfc⟩
 
 /-- Skipping more binders keeps the fields clean. -/
-theorem fieldsClean_le {h : Heap F} {p p' : Nat} {ms : List Bytes.Address} {ty : SourceValue F}
+theorem fieldsClean_le {h : Heap F} {p p' : Nat} {ms : List Address64} {ty : SourceValue F}
     (hle : p ≤ p') (fc : FieldsClean h p ms ty) : FieldsClean h p' ms ty := by
   obtain ⟨ds, q, hch, hq, hcl⟩ := fc
   exact ⟨ds, q, hch, hq, fun dp hdp => hcl dp (se_mem_drop_of_le hle hdp)⟩
@@ -174,7 +174,7 @@ theorem tm_forallChain {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KE
 /-- **A mention-free reading at a later heap is one at the heap of the representation**: every
 node of a represented term is a cell of `h`, which loads the same at `m`, and a constant's address
 is the same address there (`addr_det`). -/
-theorem heapClean_of_extends {P : Bytes.Address → Prop} {κ : _root_.Address → KKey} {d : Nat}
+theorem heapClean_of_extends {P : Address64 → Prop} {κ : _root_.Address → KKey} {d : Nat}
     {Γ : Nat → KExpr} {h m : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
     (ext : Heap.Extends h m) (rep : Tm κ d Γ h k E p) (hc : HeapClean P m p) :
     HeapClean P h p := by
@@ -594,7 +594,7 @@ theorem struct_block_member_addrs_step (c : ScopedCtx) {args : List (SourceValue
     injection hv with _ _ hv
     injection hv with hi _
     subst hi
-    refine ⟨[p], Lib.rep_store_cons (Bytes.repAddressRef_heapMono₂ addrTy)
+    refine ⟨[p], Lib.rep_store_cons (repAddress64Ref_heapMono₂ addrTy)
       (se_addrRep_mono (e1.trans (Heap.Extends.snoc _ _)) hp) (Lib.rep_store_nil m2), ?_,
       fun _ => rfl⟩
     intro ms hms i ind hi
@@ -722,7 +722,7 @@ theorem se_peel_tol_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : H
 
 /-- A clean `∀`-chain of a represented term at an extended heap is one at the heap of the
 representation. -/
-theorem forallChain_of_extends {P : Bytes.Address → Prop} {κ : _root_.Address → KKey} {d : Nat}
+theorem forallChain_of_extends {P : Address64 → Prop} {κ : _root_.Address → KKey} {d : Nat}
     {Γ : Nat → KExpr} {h m : Heap F} {ds : List (SourceValue F)} {p q : SourceValue F}
     (ext : Heap.Extends h m) (fc : ForallChain m p ds q) (hq : ChainEnd m q)
     (hcl : ∀ dp ∈ ds, HeapClean P m dp) :

@@ -166,7 +166,7 @@ theorem overUnitStep_defn {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t A)
   have hkeyx : ∃ x : _root_.Address, (LoadedReads.defnConst d.kind
       ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val' (.regular 0)).name = keyOf t x ∧
-        x.hash.size = 32 :=
+        x.hash.size = 64 :=
     ⟨A, hname, address_size_of_record hS hc⟩
   have hextE : Ix.Kernel.EnvExt env ⟨LoadedReads.defnConst d.kind
       ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val' (.regular 0) :: env.consts⟩ :=

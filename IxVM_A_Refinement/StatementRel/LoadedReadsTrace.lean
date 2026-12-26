@@ -326,20 +326,20 @@ theorem convert_quotient_trace_spec {q : Ixon.Quotient} {sharing : List Ixon.Exp
 /-- **`Ingress::get_ci_dprj` with the binder plans of the member's roots.** The parent block
 `cb` at `ixAddr b` is loaded, member `idx` is a definition `d`, and `d` is converted in the
 binder tree built from the block's binder blocks, at the member's root offset in the block. -/
-theorem get_ci_dprj_trace_spec {b : Bytes.Address} {idx : Nat}
+theorem get_ci_dprj_trace_spec {b : Address64} {idx : Nat}
     {x_dprj_addr x_idx x_block_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
     (hidx_lt : idx < 18446744073709551616)
     (hx_idx : x_idx = u64Value idx)
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn W "Ingress::get_ci_dprj" [x_dprj_addr, x_idx, x_block_addr] h r h' calls) :
     Heap.Extends h h' ∧ idx < 72057594037927936 ∧
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (d : Ixon.Definition) (blobs : List (_root_.Address × ByteArray))
         (tree : BinderTreeData) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
-        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        Address.blake3Pure blkBytes = Core.ixAddr b ∧
+        Ixon.deConstantExact blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx]? = some (.defn d) ∧
         HashedPairs calls blobs ∧
@@ -355,7 +355,7 @@ theorem get_ci_dprj_trace_spec {b : Bytes.Address} {idx : Nat}
       ev14, ev36, ev120, ev171, ev201, he230, hm229, ev298, ev339, ev318, ev236, hc348⟩ :=
     «Ingress::get_ci_dprj».obs ev
   have ext0 := ev14.heap_extends
-  have hb2 := Bytes.repAddressRef_heapMono₂ Core.addrTy ext0 hb
+  have hb2 := repAddress64Ref_heapMono₂ Core.addrTy ext0 hb
   obtain ⟨ext1, blkList, cb, hhash_blk, haddr_blk, hexact_blk, hde_blk,
       _, _, _, hbd32, _, cRep⟩ :=
     load_verified_constant_decode hb2 ev36
@@ -381,7 +381,7 @@ theorem get_ci_dprj_trace_spec {b : Bytes.Address} {idx : Nat}
     | recr _ => obtain ⟨rv, hrv, _⟩ := hmc_rep; simp at hrv
   obtain ⟨d, rfl, hd_rep⟩ := hdefn
   have ext2 := ev171.heap_extends
-  have hb159 := Bytes.repAddressRef_heapMono₂ Core.addrTy (ext0.trans (ext1.trans ext2)) hb
+  have hb159 := repAddress64Ref_heapMono₂ Core.addrTy (ext0.trans (ext1.trans ext2)) hb
   obtain ⟨ext3, hrecs⟩ :=
     defn_member_recur_addrs_spec (hd_rep.mono ext2) (hms.mono repMutConst_heapMono₂ ext2)
       hb159 ev201
@@ -443,8 +443,8 @@ def GetCITraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Address)
       (d : Ixon.Definition) (blobs : List (_root_.Address × ByteArray))
       (tree : BinderTreeData) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      IxVM.V05.blake3 blkBytes = p.block ∧
-      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      Address.blake3Pure blkBytes = p.block ∧
+      Ixon.deConstantExact blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.defn d) ∧
       HashedPairs calls blobs ∧
@@ -469,14 +469,14 @@ def GetCITraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Address)
 `rawBytes` at `ixAddr a` that decode exactly to a record `c`, and for a definition, axiom or
 definition-projection record the returned pointer holds the converted value together with the
 binder plans of its roots (`GetCITraceResult`). -/
-theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
+theorem get_ci_trace_spec {a : Address64} {x_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
-    (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+    (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = Core.ixAddr a ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧
       GetCITraceResult calls h' (Core.ixAddr a) c r := by
   rcases «Ingress::get_ci».obs ev with
     ⟨m2, cs12, x_sharing, x_refs, x_univs, x_binders, v85, m86, cs96, m116,
@@ -528,7 +528,7 @@ theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     have ext3 : Heap.Extends m86 m116 := by rw [hm211]; exact Heap.Extends.snoc m86 _
     have hrecs : RepList addressListEnum RepIxonAddressRef m116
         (defnRecurAddrs d (Core.ixAddr a))
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m86.length) := by
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m86.length) := by
       simp only [defnRecurAddrs, hfalse, Bool.false_eq_true, ↓reduceIte]
       rw [hm211, addressListEnum_eq]
       exact Lib.rep_store_nil m86
@@ -578,14 +578,14 @@ theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     have ext3a : Heap.Extends m86 m324 := by rw [hm332]; exact Heap.Extends.snoc m86 _
     have ext3b : Heap.Extends m324 m116 := by rw [hm310]; exact Heap.Extends.snoc m324 _
     have ext3 := ext3a.trans ext3b
-    have hnil324 : RepList Names.«Lists::Node<&[Field; 32]>» RepIxonAddressRef m324 []
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m86.length) := by
+    have hnil324 : RepList Names.«Lists::Node<&[Field; 64]>» RepIxonAddressRef m324 []
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m86.length) := by
       rw [hm332]; exact Lib.rep_store_nil m86
     have ha324 : RepIxonAddressRef m324 (Core.ixAddr a) x_addr :=
       (core_to_repIxonAddressRef ha).mono ((ext1.trans ext2).trans ext3a)
     have hrecs : RepList addressListEnum RepIxonAddressRef m116
         (defnRecurAddrs d (Core.ixAddr a))
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m324.length) := by
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m324.length) := by
       simp only [defnRecurAddrs, htrue, ↓reduceIte]
       rw [hm310, addressListEnum_eq]
       exact Lib.rep_store_cons repIxonAddressRef_heapMono₂ ha324 hnil324
@@ -619,7 +619,7 @@ theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     obtain ⟨ax, hc_info, hax_rep⟩ := repConstantInfo_axio_inv hinfo
     have ext2 : Heap.Extends m2 m476 := by rw [hm484]; exact Heap.Extends.snoc m2 _
     have hrecs : RepList addressListEnum RepIxonAddressRef m476 []
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m2.length) := by
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m2.length) := by
       rw [hm484, addressListEnum_eq]
       exact Lib.rep_store_nil m2
     obtain ⟨ext3, tree, built, represented, _, htbl⟩ :=
@@ -651,7 +651,7 @@ theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     obtain ⟨q, hc_info, hq_rep⟩ := repConstantInfo_quot_inv hinfo
     have ext2 : Heap.Extends m2 m567 := by rw [hm575]; exact Heap.Extends.snoc m2 _
     have hrecs : RepList addressListEnum RepIxonAddressRef m567 []
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m2.length) := by
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m2.length) := by
       rw [hm575, addressListEnum_eq]
       exact Lib.rep_store_nil m2
     obtain ⟨ext3, tree, built, represented, _, htbl⟩ :=

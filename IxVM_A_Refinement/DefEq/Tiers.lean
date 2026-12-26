@@ -243,7 +243,7 @@ theorem de_proj_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : Heap 
     ⟨m2, cs13, v36, ev15, op52, hne98, he102, he103, hc104⟩ |
     ⟨v1, m2, cs13, ev15, hne105, he109, he110, hc111⟩
   · subst hc97
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev15 ha hb
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev15 ha hb
     obtain rfl : a = b := of_ite_field_ne_zero hy field_one_ne_zero
     obtain ⟨k, hik, hjk⟩ := eq_of_sub_field op52
     injection hik with hik
@@ -509,7 +509,7 @@ theorem k_is_def_eq_struct_go_step (c : ScopedCtx) {args : List (SourceValue F)}
   · subst hc258
     obtain ⟨a1, us, rfl, ha1, hus⟩ := hA.const_of_load ld12
     obtain ⟨a2, vs, rfl, ha2, hvs⟩ := hB.const_of_load ld183
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev215 ha1 ha2
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev215 ha1 ha2
     obtain rfl : a1 = a2 := of_ite_field_ne_zero hy field_one_ne_zero
     have e0 := ObsFn.heap_extends ev215
     exact .const (ih.get (.defEq .level_list_eq) (by lt_calls) ev241 x_lvls_a x_lvls_b rfl
@@ -610,7 +610,7 @@ theorem expr_eq_fast_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
     subst hc
     obtain ⟨a1, us, rfl, ha1, hus⟩ := hA.const_of_load ldA
     obtain ⟨a2, vs, rfl, ha2, hvs⟩ := hB.const_of_load ldB
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev1 ha1 ha2
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev1 ha1 ha2
     obtain rfl : a1 = a2 := of_ite_field_ne_zero hy field_one_ne_zero
     have e0 := ObsFn.heap_extends ev1
     exact .const (ih.get (.defEq .level_list_eq) (by lt_calls) ev2 x_la x_lb rfl
@@ -668,7 +668,7 @@ theorem expr_eq_fast_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
     subst hc
     obtain ⟨a1, i, EA, rfl, rfl, ha1, hEA⟩ := hA.proj_of_load ldA
     obtain ⟨b1, j, EB, rfl, rfl, hb1, hEB⟩ := hB.proj_of_load ldB
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev_aeq ha1 hb1
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev_aeq ha1 hb1
     obtain rfl : a1 = b1 := of_ite_field_ne_zero hy field_one_ne_zero
     obtain ⟨k, hik, hjk⟩ := eq_of_sub_field op
     injection hik with hik
@@ -811,7 +811,7 @@ theorem k_is_def_eq_struct_bounded_step (c : ScopedCtx) {args : List (SourceValu
     have ef := ObsFn.heap_extends ev_fast
     obtain ⟨a1, i, EA, rfl, rfl, ha1, hEA⟩ := (Tm.mono ef hA).proj_of_load ldA
     obtain ⟨b1, j, EB, rfl, rfl, hb1, hEB⟩ := (Tm.mono ef hB).proj_of_load ldB
-    obtain ⟨hy, -⟩ := Lib.address_eq_spec ev_aeq ha1 hb1
+    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev_aeq ha1 hb1
     obtain rfl : a1 = b1 := of_ite_field_ne_zero hy field_one_ne_zero
     obtain ⟨k, hik, hjk⟩ := eq_of_sub_field op
     injection hik with hik

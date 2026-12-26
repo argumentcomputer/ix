@@ -93,15 +93,15 @@ private theorem convert_inductive_ne_axiom {a₁ a₂ a₃ a₄ a₅ a₆ a₇ a
 /-- **`Ingress::get_ci` returning an axiom value loaded an axiom record**: the run hashed fewer
 than `2^32` bytes at the address, which decode exactly to a record whose info is an axiom, and
 the safety field of the returned value is the axiom's unsafe flag. -/
-theorem get_ci_axiom_record {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+theorem get_ci_axiom_record {a : Address64} {x_addr r : SourceValue F} {h h' : Heap F}
+    {calls : List (Call F)} (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls)
     {nl ty u : SourceValue F}
     (hld : loadValue h' r = .ok (.construct "KernelTypes::KConstantInfo" "Axiom" [nl, ty, u])) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant) (ax : Ixon.Axiom),
       rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
-      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = Core.ixAddr a ∧
+      Ixon.deConstant rawBytes = .ok c ∧ Ixon.deConstantExact rawBytes = .ok c ∧
       c.info = .axio ax ∧ u = Ingress.repBoolField ax.isUnsafe := by
   match Obs.«Ingress::get_ci».obs ev with
   | .Defn_n0 (he219 := hr) (hm218 := hh) (ev225 := conv) .. =>
@@ -181,8 +181,8 @@ theorem validate_role_axiom_record {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
     (hk : roleSpecKindNat ro = 3) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant) (ax : Ixon.Axiom),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
   cases Obs.«KernelRoles::validate_role».obs ev with
   | n0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
@@ -230,8 +230,8 @@ theorem ValidateRoleIn.axiom_record {calls : List (Call F)} {bAddr : _root_.Addr
     (hv : ValidateRoleIn calls bAddr t g ro) (hk : roleSpecKindNat ro = 3) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant) (ax : Ixon.Axiom),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
   obtain ⟨h, h', x_rc, x_tbl, res, cs, hrc, htbl, ev, hsub⟩ := hv
   obtain ⟨a, rawBytes, c, ax, had, hsz, hh, hblk, hde, hdeE, hinfo, hsafe⟩ :=
     validate_role_axiom_record htbl ev hk
@@ -250,8 +250,8 @@ theorem validate_role_axiom_guard {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
     (hk : roleSpecKindNat ro = 3) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧
       Claim.RecordRefsIn calls t bAddr (some (groupValLimit g)) a c := by
   cases Obs.«KernelRoles::validate_role».obs ev with
   | n0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
@@ -322,8 +322,8 @@ theorem ValidateRoleIn.axiom_guard {calls : List (Call F)} {bAddr : _root_.Addre
     (hv : ValidateRoleIn calls bAddr t g ro) (hk : roleSpecKindNat ro = 3) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
-      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
+      Ixon.deConstantExact rawBytes = .ok c ∧
       Claim.RecordRefsIn calls t bAddr (some (groupValLimit g)) a c := by
   obtain ⟨h, h', x_rc, x_tbl, res, cs, hrc, htbl, ev, hsub⟩ := hv
   obtain ⟨a, rawBytes, c, had, hsz, hh, hblk, hde, hdeE, hg⟩ :=

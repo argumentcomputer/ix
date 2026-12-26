@@ -129,8 +129,8 @@ theorem plainClosureFacts_observed_of_checked {calls : List (Call F)} {bAddr : _
 bytes or the committed footprint, or it holds the observed `KernelRoles::validate_binding` call
 on the claim's binding address. -/
 def BindingClaimDecodes (calls : List (Call F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (spec a : _root_.Address), IxVM.V05.Claim.de bytes = .ok (.binding spec a) →
-    packDigest (IxVM.V05.blake3 bytes) = d → ∀ V : View,
+  ∀ (bytes : ByteArray) (spec a : _root_.Address), Ix.Claim.de bytes = .ok (.binding spec a) →
+    packDigest (Address.blake3Pure bytes) = d → ∀ V : View,
       V.HashedCollision (bytes :: committedFootprint) calls ∨ RoleVal.ValidateBindingIn calls a
 
 /-- **The table a binding run loads is the admitted table of bytes the run hashed**: for the
@@ -150,7 +150,7 @@ def LoadedTableAdmits : Prop :=
     ObsFn Core.W "KernelRoles::assert_all_roles_bound" [x_tbl, .field 0] h₁ v h₂ cs₂ →
     ObsFn Core.W "KernelRoles::admit_all_groups" [x_tbl, .field 0] h₂ r h' cs₃ →
     ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable), Hashed cs₁ tb ∧
-      IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
+      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
       Claim.TableFullRep t a h₁ x_tbl
 
 /-- **A loaded table that binds every role pins the prelude.**
@@ -209,7 +209,7 @@ def GroupStoresOfRun (calls : List (Call F)) : Prop :=
   Bounded calls →
   ∀ (V : View) (extra : List ByteArray), (∀ x ∈ committedFootprint, x ∈ extra) →
     ∀ (a : _root_.Address) (tb : ByteArray) (t : Ix.Kernel.RoleTable), Hashed calls tb →
-      IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t →
+      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t →
       AllBound t → PreludePinned t →
       (∀ g, g < 77 → ∀ r ∈ roleGroup g, RoleValidationIn calls a t g r) →
       V.HashedCollision extra calls ∨
@@ -235,7 +235,7 @@ theorem validated_of_validateBinding {calls : List (Call F)} {a : _root_.Address
     ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (x_a x_tbl : SourceValue F) (h h₁ : Heap F)
       (cs₁ : List (Call F)),
       Hashed calls tb ∧
-      IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
+      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
       ObsFn Core.W "KernelRoles::load_role_table" [x_a] h x_tbl h₁ cs₁ ∧
       Claim.TableFullRep t a h₁ x_tbl ∧
       AllBound t ∧

@@ -34,7 +34,7 @@ theorem holdsBlock_of_recordsFor {R E₀ E : Ixon.Env} {B : _root_.Address} {cb 
     {ind : Ixon.Inductive} (hE : RecordsFor R E) (hblock : recordOf R B = some cb)
     (hformer : recordOf R (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hctors : ∀ j < ind.ctors.size,
-      recordOf R (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j))
+      recordOf R (ctorAddr B 0 j) = some (constructorProjection B 0 j))
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b) :
     HoldsBlock E₀ E B cb ind where
   decoded := hE.1
@@ -88,15 +88,15 @@ theorem overUnitStep_nativeBlockAlias {calls : List (Aiur.Generic.SourceSemantic
     (hRblock : recordOf R B = some cb)
     (hRformer : recordOf R (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hRctors : ∀ j < ind.ctors.size,
-      recordOf R (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j))
+      recordOf R (ctorAddr B 0 j) = some (constructorProjection B 0 j))
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hcn : Carried lim) (hln : LimWithin G t lim)
     (hnat : NativeRouteAt calls B) (halias : FormerAtAlias t E₀ B cb ind)
-    (hliterals : Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
+    (hliterals : Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
     (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
     (hinert : InertClause t cb)
     (hcover : ∀ env, HandedRefs t envT E₀ B cb env → CoverAt t env cb)

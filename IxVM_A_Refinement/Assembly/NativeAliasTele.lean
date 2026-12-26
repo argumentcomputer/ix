@@ -236,7 +236,7 @@ theorem formerAliasTeleC_of_member {env : Ix.Kernel.Env .anon} (hconv : FormerTe
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   have hgS : ∀ cs', (∀ x ∈ cs', x ∈ native.calls) → Core.CoreGood cP cs' := fun cs' hs =>
     Core.CoreGood.ofRaw (hg_chk.sub (fun x hx => native.subset x (hs x hx))) (fun _ _ => trivial)

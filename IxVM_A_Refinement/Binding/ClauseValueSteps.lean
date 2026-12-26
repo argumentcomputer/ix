@@ -106,7 +106,7 @@ theorem overUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon → 
     (hcov : LoadedReads.HashedRecordsStored calls E₀)
     (hRc : RecordsFor R Ec) (hst : StepStore calls t E₀ Ec)
     (hR : recordOf R B = some cb)
-    (hRm : ∀ i mi, ms[i]? = some mi → (recordOf R (IxVM.V05.memberAddr B i mi)).isSome = true)
+    (hRm : ∀ i mi, ms[i]? = some mi → (recordOf R (memberAddr B i mi)).isSome = true)
     (hloaded : ∀ a lr, R.consts.get? a = some lr → E₀.consts.get? a = some lr)
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b)
     (hmuts : cb.info = .muts ms) (hlogic : InLogic cb) (hdefs : DefnBlock ms)
@@ -118,7 +118,7 @@ theorem overUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon → 
     OverUnitStep.{u} L t G R envT E₀ B cb := by
   have hbound : Bounded calls := (hst.good envT none).2
   have hRm' : ∀ i mi, ms[i]? = some mi →
-      recordOf R (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi) := by
+      recordOf R (memberAddr B i mi) = some (memberProjection B i mi) := by
     intro i mi h
     obtain ⟨c', hc'⟩ := Option.isSome_iff_exists.mp (hRm i mi h)
     have h1 := recordOf_of_loaded hloaded hc'
@@ -127,7 +127,7 @@ theorem overUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon → 
     exact hc'.trans h1.symm
   have hheld : ∀ E, RecordsFor R E → recordOf E B = some cb ∧
       (∀ i mi, ms[i]? = some mi →
-        recordOf E (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi)) ∧
+        recordOf E (memberAddr B i mi) = some (memberProjection B i mi)) ∧
       ∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b :=
     fun E hE => ⟨recordOf_of_recordsFor hE hR,
       fun i mi h => recordOf_of_recordsFor hE (hRm' i mi h), blob_of_recordsFor hE hblobs⟩

@@ -122,7 +122,7 @@ theorem CIRep.ctor_fields {κ : _root_.Address → KKey} {h : Heap F}
     (r : CIRep κ h (.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u]) ci) :
     ∃ cv nP nF, ci = .ctorInfo cv nP nF ∧ ValRep κ h nl ty cv ∧ np = .field (nP : F) ∧
       nf = .field (nF : F) ∧ (nP < 72057594037927936 ∧ nF < 72057594037927936) ∧
-      ∃ (b : Bytes.Address) (i j : F), Bytes.RepAddressRef addrTy h b blk ∧ ind = .field i ∧
+      ∃ (b : Address64) (i j : F), RepAddress64Ref addrTy h b blk ∧ ind = .field i ∧
         cidx = .field j ∧ cv.name = κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j)) := by
   generalize hv : (Value.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u] :
     SourceValue F) = v at r
@@ -416,8 +416,8 @@ theorem red_iota_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List (Sour
     -- the guard: the constructor's inductive projection is the major premise's head
     obtain ⟨a', ha', haeq, hrec⟩ := ih.get (.defEq .compute_iprj_addr) (by lt_calls) ev180 x_cblock
       (.field i) rfl (good.sub fun z hz => by simp [hz]) b i hb rfl
-    obtain ⟨hae, -⟩ := Lib.address_eq_spec ev166 ha'
-      (Bytes.repAddressRef_heapMono₂ addrTy (X70.trans e180) hp)
+    obtain ⟨hae, -⟩ := Lib.address_eq64_spec ev166 ha'
+      (repAddress64Ref_heapMono₂ addrTy (X70.trans e180) hp)
     have hap : a' = p := by
       by_contra hne
       rw [heq210, ite_eq_right hne] at hae

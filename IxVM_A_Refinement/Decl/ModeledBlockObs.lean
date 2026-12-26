@@ -989,9 +989,9 @@ theorem block_nparams_spec {ms : List Ixon.MutConst} {xm r : SourceValue F}
 in `t` and leaves the heap unchanged. -/
 theorem assert_no_type_role_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     {lim : Option Nat} {x_rc : SourceValue F} :
-    ∀ {as : List Bytes.Address} {xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    ∀ {as : List Address64} {xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       Claim.RCLimRep t bAddr lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as xs →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as xs →
       ObsFn W "KernelModeled::assert_no_type_role" [x_rc, xs] h r h' cs →
       h' = h ∧ ∀ a ∈ as, ∀ ro : Ix.Kernel.Role, t.addressOf? ro ≠ some (ixAddr a)
   | [], xs, r, h, h', cs, _, hxs, ev => by
@@ -1186,34 +1186,34 @@ structure BlockPeerReads (c : ScopedCtx) (B : _root_.Address)
   member_key : ∀ i < memberNames.length,
     memberNames[i]? = some (c.κ (iprjAddr B i))
   member_ind : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (mIdx : Nat) (T : KKey),
+      (a : Address64) (mIdx : Nat) (T : KKey),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
     Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     memberNames[mIdx]? = some T →
     c.κ (ixAddr a) = T →
-    ∃ (ty u blk : SourceValue F) (b' : Bytes.Address) (nIdx nCtors : Nat),
+    ∃ (ty u blk : SourceValue F) (b' : Address64) (nIdx nCtors : Nat),
       memberNIdxs[mIdx]? = some nIdx ∧
       memberNCtors[mIdx]? = some nCtors ∧
       loadValue h' ptr = .ok (.construct kciEnum "Induct"
         [.field (nl : F), ty, .field (nP : F), .field (nIdx : F), .field (nCtors : F),
           u, blk, .field (mIdx : F)]) ∧
-      Bytes.RepAddressRef addrTy h' b' blk ∧
+      RepAddress64Ref addrTy h' b' blk ∧
       ixAddr b' = B
   peer_only_member : ∀ {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-      {a : Bytes.Address} {nl' ty np ni nc u blk idx : SourceValue F} {b : Bytes.Address},
+      {a : Address64} {nl' ty np ni nc u blk idx : SourceValue F} {b : Address64},
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
     c.allowedTop "Ingress::get_ci" [addr] h → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl', ty, np, ni, nc, u, blk, idx]) →
-    Bytes.RepAddressRef addrTy h' b blk → ixAddr b = B →
+    RepAddress64Ref addrTy h' b blk → ixAddr b = B →
     ∃ mIdx T, mIdx < memberNames.length ∧
       memberNames[mIdx]? = some T ∧
       idx = .field (mIdx : F) ∧
       c.κ (ixAddr a) = T
 
 theorem caddr_is_peer_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ a : Bytes.Address} {memberNames : List KKey} {nl nP : Nat}
+    {b₀ a : Address64} {memberNames : List KKey} {nl nP : Nat}
     {memberNIdxs memberNCtors : List Nat}
     {ca bas r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hb₀ : ixAddr b₀ = B)
@@ -1221,8 +1221,8 @@ theorem caddr_is_peer_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Addr
     (hlf : RawRecordFacts c)
     (hgood : Good c.toCtx cs)
     (hscope : RawRecordCoverage c cs)
-    (hca : Bytes.RepAddressRef addrTy h a ca)
-    (hbas : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas)
+    (hca : RepAddress64Ref addrTy h a ca)
+    (hbas : RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas)
     (ev : ObsFn W "KernelCheck::caddr_is_peer" [ca, bas] h r h' cs) :
     (r = .field 1 ∧ memberNames.contains (c.κ (ixAddr a)) = true) ∨
     (r = .field 0 ∧ memberNames.contains (c.κ (ixAddr a)) = false) := by
@@ -1233,7 +1233,7 @@ theorem caddr_is_peer_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Addr
     have hg1 : Good c.toCtx cs15 := hgood.sub (fun x hx => by simp [hx])
     obtain ⟨cm, cb, xs, ind, b', idx, hcm, hb', rfl, hinfo, hcb, hxs, hind⟩ :=
       hlf.inductiveRead ca p9 h m2 cs15 a _ _ _ _ _ _ _ _ ev_ci (hscope _ _ (by simp)) hg1 hca ld
-    have hbas' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       ev_ci.heap_extends hbas
     obtain ⟨_, hres⟩ := addr_list_contains_singleton_spec hbas' hb' ev_in
     rcases hres with ⟨hr1, heq⟩ | ⟨hr0, hne⟩
@@ -1274,7 +1274,7 @@ theorem caddr_is_peer_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Addr
       exact hne_ind [_, ty', _, _, _, u', blk', _] rfl hv1
 
 theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {nl nP : Nat}
+    {b₀ : Address64} {memberNames : List KKey} {nl nP : Nat}
     {memberNIdxs memberNCtors : List Nat} {d : Nat} {Γ : Nat → KExpr}
     {k : Nat} {E : KExpr} {pe bas : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hb₀ : ixAddr b₀ = B)
@@ -1284,7 +1284,7 @@ theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : 
     (hscope : RawRecordCoverage c cs)
     (hE : TmExact c.κ d Γ h k E pe)
     (hnp : NoProjIn memberNames E = true)
-    (hbas : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas)
+    (hbas : RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas)
     (ev : ObsFn W "KernelCheck::expr_mentions_block" [pe, bas] h (.field 0) h' cs) :
     exprMemberFree memberNames E = true := by
   match Obs.«KernelCheck::expr_mentions_block».obs ev with
@@ -1320,7 +1320,7 @@ theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : 
       have hs2 : RawRecordCoverage c cs2 := hscope.sub (fun x hx => by simp [hc, hx])
       have hmf := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg1 hs1 hf hnp.1 hbas ev1
       have hma := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg2 hs2 (ha.mono ev1.heap_extends)
-        hnp.2 (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        hnp.2 (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           ev1.heap_extends hbas) ev2
       simp [exprMemberFree, hmf, hma]
     · exact absurd hv1 hne1
@@ -1336,7 +1336,7 @@ theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : 
       have hs2 : RawRecordCoverage c cs2 := hscope.sub (fun x hx => by simp [hc, hx])
       have hmt := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg1 hs1 ht hnp.1 hbas ev1
       have hmb := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg2 hs2 (hb.mono ev1.heap_extends)
-        hnp.2 (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        hnp.2 (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           ev1.heap_extends hbas) ev2
       simp [exprMemberFree, hmt, hmb]
     · exact absurd hv1 hne1
@@ -1352,7 +1352,7 @@ theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : 
       have hs2 : RawRecordCoverage c cs2 := hscope.sub (fun x hx => by simp [hc, hx])
       have hmt := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg1 hs1 ht hnp.1 hbas ev1
       have hmb := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg2 hs2 (hb.mono ev1.heap_extends)
-        hnp.2 (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        hnp.2 (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           ev1.heap_extends hbas) ev2
       simp [exprMemberFree, hmt, hmb]
     · exact absurd hv1 hne1
@@ -1367,9 +1367,9 @@ theorem expr_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : 
       have hg3 : Good c.toCtx cs3 := hgood.sub (fun x hx => by simp [hc, hx])
       have hs3 : RawRecordCoverage c cs3 := hscope.sub (fun x hx => by simp [hc, hx])
       have ext12 := ev1.heap_extends.trans ev2.heap_extends
-      have hbas1 := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas1 := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev1.heap_extends hbas
-      have hbas2 := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas2 := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ext12 hbas
       have hmb := expr_mentions_block_zero_block_spec hb₀ hpeer hlf hg3 hs3 (hb.mono ext12) hnp_b hbas2 ev3
       exact exprMemberFree_instantiate1Lift_true hmb fun hloose =>
@@ -1390,7 +1390,7 @@ decreasing_by
     omega
 
 theorem list_any_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {nl nP : Nat}
+    {b₀ : Address64} {memberNames : List KKey} {nl nP : Nat}
     {memberNIdxs memberNCtors : List Nat} {d : Nat} {Γ : Nat → KExpr} {k : Nat} :
     ∀ {Es : List KExpr} {pes bas : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ixAddr b₀ = B →
@@ -1400,7 +1400,7 @@ theorem list_any_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {
       RawRecordCoverage c cs →
       RepList kexprListEnum (fun h₀ X p₀ => TmExact c.κ d Γ h₀ k X p₀) h Es pes →
       (∀ e ∈ Es, NoProjIn memberNames e = true) →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas →
+      RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas →
       ObsFn W "KernelCheck::list_any_mentions_block" [pes, bas] h (.field 0) h' cs →
       ∀ e ∈ Es, exprMemberFree memberNames e = true
   | _, _, _, _, _, _, _, _, _, _, _, .nil cell, _, _, ev => fun _ hm => nomatch hm
@@ -1424,7 +1424,7 @@ theorem list_any_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {
         have hm_tl := list_any_mentions_block_zero_block_spec hb₀ hpeer hlf hg2 hs2
           (repList_heapMono₂ kexprListEnum tmExact_heapMono₂ ev1.heap_extends hes)
           (fun x hx => hnp x (List.mem_cons_of_mem _ hx))
-          (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+          (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
             ev1.heap_extends hbas) ev2
         intro x hx
         rcases List.mem_cons.mp hx with rfl | hxtl
@@ -1436,7 +1436,7 @@ theorem list_any_mentions_block_zero_block_spec {c : ScopedCtx} [c.TableKeyed] {
 `B`, yielding `NoTopLetSpine (nP + nF)`, exact constructor residual shape (`structCtorResidOk`),
 and block-member-free index arguments (`∀ a ∈ es, exprMemberFree memberNames a = true`). -/
 theorem check_ctor_return_type_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {mIdx : Nat} {T : KKey}
+    {b₀ : Address64} {memberNames : List KKey} {mIdx : Nat} {T : KKey}
     {lps : List LevelParam} {nP nIdx nF : Nat}
     {memberNIdxs memberNCtors : List Nat} {Γ : Nat → KExpr} {raw_cty cty : KExpr}
     {pcty pblk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -1453,7 +1453,7 @@ theorem check_ctor_return_type_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _r
     (hscope : RawRecordCoverage c cs)
     (hcty : RawTmExact c.κ 0 Γ h 0 raw_cty cty pcty)
     (hnp : NoProjIn memberNames cty = true)
-    (hblk : Bytes.RepAddressRef addrTy h b₀ pblk)
+    (hblk : RepAddress64Ref addrTy h b₀ pblk)
     (ev : ObsFn W "KernelCheck::check_ctor_return_type"
       [pcty, .field (nP : F), .field (nIdx : F), .field (nF : F),
         .field (lps.length : F), pblk, .field (mIdx : F)] h r h' cs) :
@@ -1497,7 +1497,7 @@ theorem check_ctor_return_type_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _r
     obtain ⟨a_hd, us_hd, rfl, rfl, ha_hd, hus_hd⟩ := hH.const_of_load ld_hd
     have hg_par : Good c.toCtx cs_par := hgood.sub (fun x hx => by simp [hx])
     have hs_par : RawRecordCoverage c cs_par := hscope.sub (fun x hx => by simp [hx])
-    have hblk_41 := Bytes.repAddressRef_heapMono₂ addrTy ext_sp hblk
+    have hblk_41 := repAddress64Ref_heapMono₂ addrTy ext_sp hblk
     have hpar_T : c.κ (ixAddr a_hd) = T := by
       match Obs.«KernelCheck::assert_return_head_is_parent».obs ev_par with
       | .run (m2 := mp2) (p9 := p9) (cs15 := csp1) (x_ii := xii)
@@ -1507,8 +1507,8 @@ theorem check_ctor_return_type_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _r
         have hgp1 : Good c.toCtx csp1 := hg_par.sub (fun x hx => by simp [hx])
         obtain ⟨cm, cb, xs, ind, b', idx, hcm, hb', hidx_eq, hinfo, hcb, hxs, hind⟩ :=
           hlf.inductiveRead xhda p9 m41 mp2 csp1 a_hd _ _ _ _ _ _ _ _ ev_ci (hs_par _ _ (by simp)) hgp1 ha_hd ld_ind
-        obtain ⟨hv_eq, _⟩ := Lib.address_eq_spec ev_aeq hb'
-          (Bytes.repAddressRef_heapMono₂ addrTy ev_ci.heap_extends hblk_41)
+        obtain ⟨hv_eq, _⟩ := Lib.address_eq64_spec ev_aeq hb'
+          (repAddress64Ref_heapMono₂ addrTy ev_ci.heap_extends hblk_41)
         rw [heq1] at hv_eq
         by_cases hb_eq : b' = b₀
         · subst hb_eq
@@ -1558,9 +1558,9 @@ theorem check_ctor_return_type_block_spec {c : ScopedCtx} [c.TableKeyed] {B : _r
         m309[m333.length]? =
           some (.construct addrListEnum "Cons" [pblk, .ptr (.enum addrListEnum) m109.length]) := by
       rw [hm309]; simp
-    have hblk_309 := Bytes.repAddressRef_heapMono₂ addrTy
+    have hblk_309 := repAddress64Ref_heapMono₂ addrTy
       (ext_sp.trans (ext_par.trans ext_bas)) hblk
-    have hbas_309 : RepList addrListEnum (Bytes.RepAddressRef addrTy) m309 [b₀]
+    have hbas_309 : RepList addrListEnum (RepAddress64Ref addrTy) m309 [b₀]
         (.ptr (.enum addrListEnum) m333.length) :=
       RepLinkedList.cons hcons_cell hblk_309 (RepLinkedList.nil hnil_cell)
     have hnp_body : NoProjIn memberNames (Expr.mkAppN (.const (c.κ (ixAddr a_hd)) us_hd) As) = true :=
@@ -1765,7 +1765,7 @@ private theorem repList_imp {en : String} {α : Type} {R₁ R₂ : Heap F → α
 mutual
 
 private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
+    {b₀ : Address64} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
     {memberNIdxs memberNCtors : List Nat} {h₀ : Heap F}
     (hb₀ : ixAddr b₀ = B)
     (hlps : lps = List.range lps.length)
@@ -1780,7 +1780,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
     (hscope : RawRecordCoverage c cs)
     (hE : TmExact c.κ nP (fun _ => .sort .zero) h₀ k E pe)
     (hnp : NoProjIn memberNames E = true)
-    (hbas : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas)
+    (hbas : RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas)
     (ev : ObsFn W "KernelModeled::check_uniform_ind_occs"
       [pe, bas, .field (lps.length : F), .field (nP : F), .field ((nP + k : Nat) : F)] h r h' cs) :
     uNestOcc memberNames 0 0 (uReplaceApps (uNestCanonSub memberNames (lps.map .param) nP) 0 nP E) =
@@ -1808,7 +1808,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
     obtain ⟨a, us, rfl, ha, hus⟩ := (hE.mono ext₁).const_of_load ld_c
     have hg_peer : Good c.toCtx cs_peer := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_peer : RawRecordCoverage c cs_peer := hscope.sub (fun x hx => by simp [hc, hx])
-    have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       ev_mb.heap_extends hbas
     rcases caddr_is_peer_block_spec hb₀ hpeer hlf hg_peer hs_peer ha hbas₁ ev_peer with
       ⟨_, hmem⟩ | ⟨h10, _⟩
@@ -1832,7 +1832,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
     obtain ⟨a, us, rfl, ha, _⟩ := (hE.mono ext₁).const_of_load ld_c
     have hg_peer : Good c.toCtx cs_peer := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_peer : RawRecordCoverage c cs_peer := hscope.sub (fun x hx => by simp [hc, hx])
-    have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       ev_mb.heap_extends hbas
     rcases caddr_is_peer_block_spec hb₀ hpeer hlf hg_peer hs_peer ha hbas₁ ev_peer with
       ⟨hr1, _⟩ | ⟨_, hnot⟩
@@ -1849,7 +1849,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
     obtain ⟨a, us, rfl, ha, hus⟩ := (hH.mono ext₂).const_of_load ld_hd
     have hg_peer : Good c.toCtx cs_peer := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_peer : RawRecordCoverage c cs_peer := hscope.sub (fun x hx => by simp [hc, hx])
-    have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       (ev_mb.heap_extends.trans ev_sp.heap_extends) hbas
     rcases caddr_is_peer_block_spec hb₀ hpeer hlf hg_peer hs_peer ha hbas₂ ev_peer with
       ⟨_, hmem⟩ | ⟨h10, _⟩
@@ -1877,7 +1877,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
       obtain ⟨_, hAs_drop, hm8⟩ := repList_drop_const (by omega) ev_drop hAs_5_const
       rw [hm8] at ev_list
       have ext_5 : Heap.Extends h₀ m5 := ext₂.trans ext_2_to_5
-      have hbas_5 := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas_5 := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ext_2_to_5 hbas₂
       have hg_list : Good c.toCtx cs_list := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_list : RawRecordCoverage c cs_list := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1897,7 +1897,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
     obtain ⟨a, us, rfl, ha, _⟩ := (hH.mono ext₂).const_of_load ld_hd
     have hg_peer : Good c.toCtx cs_peer := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_peer : RawRecordCoverage c cs_peer := hscope.sub (fun x hx => by simp [hc, hx])
-    have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       (ev_mb.heap_extends.trans ev_sp.heap_extends) hbas
     rcases caddr_is_peer_block_spec hb₀ hpeer hlf hg_peer hs_peer ha hbas₂ ev_peer with
       ⟨hr1, _⟩ | ⟨_, hnot⟩
@@ -1908,7 +1908,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
         uNestOcc_uReplaceApps_of_memberFree (by simp only [exprMemberFree, hnot, Bool.not_false])
       have ext₃ := ext₂.trans ev_peer.heap_extends
       have hAs₃ := repList_heapMono₂ kexprListEnum (fun _ _ _ _ _ h => h) ev_peer.heap_extends hAs
-      have hbas₃ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₃ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_peer.heap_extends hbas₂
       have hg_list : Good c.toCtx cs_list := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_list : RawRecordCoverage c cs_list := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1922,7 +1922,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
       collect_spine_exact_descent_noProj ext₁ hE hnp hhd ev_sp
     injection htup with hl; injection hl with h1 hl; injection hl with h2; subst h1 h2
     have ext₂ := ext₁.trans ev_sp.heap_extends
-    have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       (ev_mb.heap_extends.trans ev_sp.heap_extends) hbas
     have hg_hd : Good c.toCtx cs_hd := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_hd : RawRecordCoverage c cs_hd := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1930,7 +1930,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
       ext₂ hH_d hg_hd hs_hd hH hH_np hbas₂ ev_hd
     have ext₃ := ext₂.trans ev_hd.heap_extends
     have hAs₃ := repList_heapMono₂ kexprListEnum (fun _ _ _ _ _ h => h) ev_hd.heap_extends hAs
-    have hbas₃ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₃ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       ev_hd.heap_extends hbas₂
     have hg_list : Good c.toCtx cs_list := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_list : RawRecordCoverage c cs_list := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1952,7 +1952,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
           nP + (k + 1) + n < 9223372036854775808 := fun n dstep => by
         have := hhd (n + 1) (.down cell₀ (by simp [Value.type]) (by simp [RomBound.cellArgs]) dstep)
         omega
-      have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_mb.heap_extends hbas
       have hg_t : Good c.toCtx cs_t := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_t : RawRecordCoverage c cs_t := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1960,7 +1960,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
         ext₁ hhd_t hg_t hs_t hT hnp.1 hbas₁ ev_t
       rw [evalBinOp_add_one (nP + k) op_inc, show nP + k + 1 = nP + (k + 1) by omega] at ev_b
       have ext₂ := ext₁.trans ev_t.heap_extends
-      have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_t.heap_extends hbas₁
       have hg_b : Good c.toCtx cs_b := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_b : RawRecordCoverage c cs_b := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1986,7 +1986,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
           nP + (k + 1) + n < 9223372036854775808 := fun n dstep => by
         have := hhd (n + 1) (.down cell₀ (by simp [Value.type]) (by simp [RomBound.cellArgs]) dstep)
         omega
-      have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_mb.heap_extends hbas
       have hg_t : Good c.toCtx cs_t := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_t : RawRecordCoverage c cs_t := hscope.sub (fun x hx => by simp [hc, hx])
@@ -1994,7 +1994,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
         ext₁ hhd_t hg_t hs_t hT hnp.1 hbas₁ ev_t
       rw [evalBinOp_add_one (nP + k) op_inc, show nP + k + 1 = nP + (k + 1) by omega] at ev_b
       have ext₂ := ext₁.trans ev_t.heap_extends
-      have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_t.heap_extends hbas₁
       have hg_b : Good c.toCtx cs_b := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_b : RawRecordCoverage c cs_b := hscope.sub (fun x hx => by simp [hc, hx])
@@ -2024,9 +2024,9 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
         omega
       have ext₂ := ext₁.trans ev_t.heap_extends
       have ext₃ := ext₂.trans ev_v.heap_extends
-      have hbas₂ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₂ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         (ev_mb.heap_extends.trans ev_t.heap_extends) hbas
-      have hbas₃ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₃ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_v.heap_extends hbas₂
       have hg_v : Good c.toCtx cs_v := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_v : RawRecordCoverage c cs_v := hscope.sub (fun x hx => by simp [hc, hx])
@@ -2054,7 +2054,7 @@ private theorem check_uniform_ind_occs_go {c : ScopedCtx} [c.TableKeyed] {B : _r
           nP + k + n < 9223372036854775808 := fun n dstep => by
         have := hhd (n + 1) (.down cell₀ (by simp [Value.type]) (by simp [RomBound.cellArgs]) dstep)
         omega
-      have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         ev_mb.heap_extends hbas
       have hg_e1 : Good c.toCtx cs_e1 := hgood.sub (fun x hx => by simp [hc, hx])
       have hs_e1 : RawRecordCoverage c cs_e1 := hscope.sub (fun x hx => by simp [hc, hx])
@@ -2094,7 +2094,7 @@ decreasing_by
     omega
 
 private theorem check_uniform_ind_occs_list_go {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
+    {b₀ : Address64} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
     {memberNIdxs memberNCtors : List Nat} {h₀ : Heap F}
     (hb₀ : ixAddr b₀ = B)
     (hlps : lps = List.range lps.length)
@@ -2111,7 +2111,7 @@ private theorem check_uniform_ind_occs_list_go {c : ScopedCtx} [c.TableKeyed] {B
       NoProjIn memberNames X = true ∧
       (∀ n, RomBound.HeapDescent h₀ (.enum kexprEnum) p₀ n → nP + k + n < 9223372036854775808))
       h Es pes)
-    (hbas : RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas)
+    (hbas : RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas)
     (ev : ObsFn W "KernelModeled::check_uniform_ind_occs_list"
       [pes, bas, .field (lps.length : F), .field (nP : F), .field ((nP + k : Nat) : F)] h r h' cs) :
     ∀ e ∈ Es,
@@ -2129,7 +2129,7 @@ private theorem check_uniform_ind_occs_list_go {c : ScopedCtx} [c.TableKeyed] {B
       ext₀ hhd_e hg_hd hs_hd he hnp_e hbas ev_hd
     have ext₁ := ext₀.trans ev_hd.heap_extends
     have hes₁ := repList_heapMono₂ kexprListEnum (fun _ _ _ _ _ h => h) ev_hd.heap_extends hes
-    have hbas₁ := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+    have hbas₁ := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
       ev_hd.heap_extends hbas
     have hg_tl : Good c.toCtx cs_tl := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_tl : RawRecordCoverage c cs_tl := hscope.sub (fun x hx => by simp [hc, hx])
@@ -2152,7 +2152,7 @@ inside a constructor body (after peeling `nP` parameter binders) is applied unif
 `lps.map .param` and the `nP` parameter variables, so `uNestCanonCrest` succeeds and contains
 no residual block-member occurrences (`uNestOcc memberNames 0 0 canon = false`). -/
 theorem check_ctor_uniform_occs_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.Address}
-    {b₀ : Bytes.Address} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
+    {b₀ : Address64} {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
     {memberNIdxs memberNCtors : List Nat} {cty : KExpr}
     {pcty pblk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hb₀ : ixAddr b₀ = B)
@@ -2165,7 +2165,7 @@ theorem check_ctor_uniform_occs_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.
     (hscope : RawRecordCoverage c cs)
     (hcty : TmExact c.κ 0 (fun _ => .sort .zero) h 0 cty pcty)
     (hnp : NoProjIn memberNames cty = true)
-    (hblk : Bytes.RepAddressRef addrTy h b₀ pblk)
+    (hblk : RepAddress64Ref addrTy h b₀ pblk)
     (ev : ObsFn W "KernelModeled::check_ctor_uniform_occs"
       [pcty, .field (lps.length : F), .field (nP : F), pblk] h r h' cs) :
     ∃ canon : KExpr,
@@ -2182,10 +2182,10 @@ theorem check_ctor_uniform_occs_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.
         m_cons[m_nil.length]? =
           some (.construct addrListEnum "Cons" [pblk, .ptr (.enum addrListEnum) h.length]) := by
       rw [hm_cons]; simp
-    have hbas_cons : RepList addrListEnum (Bytes.RepAddressRef addrTy) m_cons [b₀]
+    have hbas_cons : RepList addrListEnum (RepAddress64Ref addrTy) m_cons [b₀]
         (.ptr (.enum addrListEnum) m_nil.length) :=
       RepLinkedList.cons hcons_cell
-        (Bytes.repAddressRef_heapMono₂ addrTy ext_bas hblk)
+        (repAddress64Ref_heapMono₂ addrTy ext_bas hblk)
         (RepLinkedList.nil hnil_cell)
     have hhd_cty : ∀ m, RomBound.HeapDescent m_cons (.enum kexprEnum) pcty m →
         0 + m < 9223372036854775808 := fun m dstep => by
@@ -2217,7 +2217,7 @@ theorem check_ctor_uniform_occs_spec {c : ScopedCtx} [c.TableKeyed] {B : _root_.
 /-- Staged constructor-load witness for member `mIdx` of block `b₀` under typing keying `κ`
 (with raw scans under `keyOf t`). -/
 def ModeledCtorLoadAt (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable)
-    (b₀ : Bytes.Address) (nP mIdx : Nat) (cs_root : List (Call F))
+    (b₀ : Address64) (nP mIdx : Nat) (cs_root : List (Call F))
     (ctors ctorsA : List (KConstantVal × Nat)) (ctorRawTypes : List KExpr) : Prop :=
   ctorsA.length = ctors.length ∧
   ∀ j < ctors.length, ∃ c cvCa₀,
@@ -2226,12 +2226,12 @@ def ModeledCtorLoadAt (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable)
     IxVM.Consistency.ValStored cvCa₀ c.1 ∧
     ∀ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)),
       (∀ x ∈ cs, x ∈ cs_root) →
-      Bytes.RepAddressRef addrTy h b₀ bp →
+      RepAddress64Ref addrTy h b₀ bp →
       ObsFn W "Ingress::get_ci_cprj" [bp, .field (mIdx : F), .field (j : F)] h ptr h' cs →
-      ∃ (nl cty cblk cnp cnf : SourceValue F) (b_c : Bytes.Address),
+      ∃ (nl cty cblk cnp cnf : SourceValue F) (b_c : Address64),
         loadValue h' ptr = .ok (.construct kciEnum "Ctor"
           [nl, cty, cblk, .field (mIdx : F), .field (j : F), cnp, cnf, .field 0]) ∧
-        Bytes.RepAddressRef addrTy h' b_c cblk ∧
+        RepAddress64Ref addrTy h' b_c cblk ∧
         ixAddr b_c = ixAddr b₀ ∧
         (∀ d Γ, RawTmExact (keyOf t) d Γ h' 0
           (ctorRawTypes.getD j default) (posOf cvCa₀.levelParams cvCa₀.type) cty) ∧
@@ -2239,7 +2239,7 @@ def ModeledCtorLoadAt (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable)
         cnp = .field (nP : F) ∧
         cnf = .field (c.2 : F)
 
-theorem CtorLoadAtIndex.toModeledCtorLoadAt {t : Ix.Kernel.RoleTable} {b₀ : Bytes.Address}
+theorem CtorLoadAtIndex.toModeledCtorLoadAt {t : Ix.Kernel.RoleTable} {b₀ : Address64}
     {nP mIdx : Nat} {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     (h : CtorLoadAtIndex t b₀ nP (mIdx : F) cs_root ctors ctorsA ctorRawTypes) :
@@ -2265,21 +2265,21 @@ structure ModeledMemberData where
 /-- Staged per-member loader for a `k`-member inductive block at `b₀`, with former typing under
 `κ₀`, constructor typing under `κ₁`, and raw scans under `keyOf t`. -/
 def ModeledMemberLoadAt (κ₀ κ₁ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable)
-    (b₀ : Bytes.Address) (nP : Nat) (cs_root : List (Call F))
+    (b₀ : Address64) (nP : Nat) (cs_root : List (Call F))
     (members : List ModeledMemberData) : Prop :=
   ∀ mIdx < members.length, ∃ M,
     members[mIdx]? = some M ∧
     IxVM.Consistency.ValStored M.cvA M.cv ∧
     ModeledCtorLoadAt κ₁ t b₀ nP mIdx cs_root M.ctors M.ctorsA M.ctorRawTypes ∧
-    ∀ (ta_ptr ptr : SourceValue F) (a_m : Bytes.Address) (h h' : Heap F) (cs : List (Call F)),
+    ∀ (ta_ptr ptr : SourceValue F) (a_m : Address64) (h h' : Heap F) (cs : List (Call F)),
       (∀ x ∈ cs, x ∈ cs_root) →
-      Bytes.RepAddressRef addrTy h a_m ta_ptr →
+      RepAddress64Ref addrTy h a_m ta_ptr →
       ixAddr a_m = iprjAddr (ixAddr b₀) mIdx →
       ObsFn W "Ingress::get_ci" [ta_ptr] h ptr h' cs →
-      ∃ (nl ty np ni nctors mblk : SourceValue F) (b_m : Bytes.Address),
+      ∃ (nl ty np ni nctors mblk : SourceValue F) (b_m : Address64),
         loadValue h' ptr = .ok (.construct kciEnum "Induct"
           [nl, ty, np, ni, nctors, .field 0, mblk, .field (mIdx : F)]) ∧
-        Bytes.RepAddressRef addrTy h' b_m mblk ∧
+        RepAddress64Ref addrTy h' b_m mblk ∧
         ixAddr b_m = ixAddr b₀ ∧
         (∀ d Γ, RawTmExact (keyOf t) d Γ h' 0
           M.rawType (posOf M.cvA.levelParams M.cvA.type) ty) ∧
@@ -2363,7 +2363,7 @@ scans at table-keyed record context `cR`. -/
 theorem check_modeled_ctor_shapes_go {cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hall₁ : ∀ cl, cS₁.allowed cl)
     (ht_eq : cR.t = cS₁.t) (hE_eq : cR.E = cS₁.E)
-    {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Bytes.Address}
+    {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Address64}
     {memberNames : List KKey} {mIdx : Nat} {T : KKey}
     {lps : List LevelParam} {nP nIdx : Nat}
     {memberNIdxs memberNCtors : List Nat}
@@ -2400,7 +2400,7 @@ theorem check_modeled_ctor_shapes_go {cS₁ cR : ScopedCtx} [cR.TableKeyed]
       Claim.RCLimRep cS₁.t bAddr cS₁.lim h rc →
       RCRep cS₁.t cS₁.lim h adv_rc →
       Tm cS₁.κ 0 (fun _ => default) h 0 ta pta →
-      Bytes.RepAddressRef addrTy h b₀ bp →
+      RepAddress64Ref addrTy h b₀ bp →
       RepKLevel h ind_lvl pind →
       ObsFn W "KernelModeled::check_modeled_ctor_shapes"
         [rc, adv_rc, bp, .field (mIdx : F), .field (ctors.length : F), .field (j : F),
@@ -2510,7 +2510,7 @@ theorem check_modeled_ctor_shapes_go {cS₁ cR : ScopedCtx} [cR.TableKeyed]
       have hno_role : ∀ ro, cS₁.t.addressOf? ro ≠ some (cprjAddr B mIdx j) := by
         obtain ⟨a_c, ha_c, hix_c⟩ :=
           projection_addr_ctor_step cS₁ ev_pa_ctor (mIdx : F) (j : F) bp b₀ rfl hcg_pa_ctor
-            (Bytes.repAddressRef_heapMono₂ addrTy e_to_saf hbp)
+            (repAddress64Ref_heapMono₂ addrTy e_to_saf hbp)
         have hix_c' : ixAddr a_c = cprjAddr B mIdx j := by
           rw [hix_c, hb₀,
             ZMod.val_natCast_of_lt (Nat.lt_trans (by have := hpeer.len_lt; omega : mIdx < 9223372036854775808) (by decide)),
@@ -2543,13 +2543,13 @@ theorem check_modeled_ctor_shapes_go {cS₁ cR : ScopedCtx} [cR.TableKeyed]
           hpeer hraw hgR_rt hsR_rt
           (hcty_raw_cR.mono (e_aeq.trans (e_ws.trans (e_nil.trans
             (e_es.trans (e_saf.trans (e_pa_ctor.trans (e_ri.trans e_pa))))))))
-          hnp_ca (Bytes.repAddressRef_heapMono₂ addrTy e_to_rt hbp) ev_rt
+          hnp_ca (repAddress64Ref_heapMono₂ addrTy e_to_rt hbp) ev_rt
       -- 5. Gate G2 uniform occurrences (raw scan at cR)
       obtain ⟨canon, hcanon, hocc⟩ :=
         check_ctor_uniform_occs_spec hb₀ hlps hlps_lt hnP_lt hpeer hraw hgR_g2 hsR_g2
           (hcty_raw_cR.toTmExact.mono (e_aeq.trans (e_ws.trans (e_nil.trans
             (e_es.trans (e_saf.trans (e_pa_ctor.trans (e_ri.trans (e_pa.trans e_rt)))))))))
-          hnp_ca (Bytes.repAddressRef_heapMono₂ addrTy e_to_g2 hbp) ev_g2
+          hnp_ca (repAddress64Ref_heapMono₂ addrTy e_to_g2 hbp) ev_g2
       -- 6. Constructor field sorts via check_field_universes
       obtain ⟨fvsP, crest, xFvs, idxArgs, hopP, hopF, hopAll, hidx_len⟩ :=
         ctor_openPis_residual hstrip hes_len
@@ -2571,7 +2571,7 @@ theorem check_modeled_ctor_shapes_go {cS₁ cR : ScopedCtx} [cR.TableKeyed]
           (hgood.sub (fun x hx => by simp [hc, hx]))
           (hscope.sub (fun x hx => by simp [hc, hx]))
           (hrc.mono e_to_rec) (hadv.mono e_to_rec) (hta.mono e_to_rec)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_rec hbp)
+          (repAddress64Ref_heapMono₂ addrTy e_to_rec hbp)
           (repKLevel_heapMono₂ e_to_rec hpind) ev_rec
       refine ⟨sorts_j :: sortss_rest, by simp [hlen_rest], fun t_idx ht_idx => ?_⟩
       cases t_idx with
@@ -2596,7 +2596,7 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (ht₁ : cS₁.t = cS₀.t) (hlim₁ : cS₁.lim = cS₀.lim) (hE₁ : cS₁.E = cS₀.E)
     (htR : cR.t = cS₀.t) (hER : cR.E = cS₀.E)
     (hExt : EnvExt cS₀.env cS₁.env)
-    {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Bytes.Address}
+    {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Address64}
     {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
     {memberNIdxs memberNCtors : List Nat}
     {ta0 : KExpr} {resSort : KLevel}
@@ -2628,7 +2628,7 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hef₁ : CoreEnvFacts cS₁.toCtx) (hlf₁ : ScopedLoadFacts cS₁)
     (hraw : RawRecordFacts cR)
     (hpeer : BlockPeerReads cR B memberNames lps.length nP memberNIdxs memberNCtors) :
-    ∀ (as_suf : List Bytes.Address) (mIdx : Nat)
+    ∀ (as_suf : List Address64) (mIdx : Nat)
       {rc adv_rc bp tas plvl0 pty0 r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       mIdx + as_suf.length = members.length →
       (∀ t_idx a, as_suf[t_idx]? = some a → ixAddr a = iprjAddr B (mIdx + t_idx)) →
@@ -2637,8 +2637,8 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       RawRecordCoverage cR cs →
       Claim.RCLimRep cS₀.t bAddr cS₀.lim h rc →
       RCRep cS₀.t cS₀.lim h adv_rc →
-      Bytes.RepAddressRef addrTy h b₀ bp →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as_suf tas →
+      RepAddress64Ref addrTy h b₀ bp →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as_suf tas →
       RepKLevel h resSort plvl0 →
       Tm cS₀.κ 0 (fun _ => default) h 0 ta0 pty0 →
       ObsFn W "KernelModeled::peers_agree_shapes"
@@ -2733,8 +2733,8 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       have e_to_rec := e_to_ctors.trans e_ctors
       -- b_m = b₀ from address_eq = 1
       have hbm_b₀ : b_m = b₀ := by
-        obtain ⟨hv_eq, _⟩ := Lib.address_eq_spec ev_aeq hb_m
-          (Bytes.repAddressRef_heapMono₂ addrTy e_ci hbp)
+        obtain ⟨hv_eq, _⟩ := Lib.address_eq64_spec ev_aeq hb_m
+          (repAddress64Ref_heapMono₂ addrTy e_ci hbp)
         rw [hv_aeq] at hv_eq
         by_cases he : b_m = b₀
         · exact he
@@ -2767,13 +2767,13 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
         rw [ScopedCtx.κ_eq cR, htR]
         have h0 := hraw_M 0 (fun _ => default)
         rwa [hlps_M, posOf_range] at h0
-      have hnil_bas : RepList addrListEnum (Bytes.RepAddressRef addrTy) m_cons []
+      have hnil_bas : RepList addrListEnum (RepAddress64Ref addrTy) m_cons []
           (.ptr (.enum addrListEnum) m_ws.length) :=
         RepLinkedList.nil (e_cons.getElem?_eq (by rw [hm_nil]; simp))
-      have hbas_cons : RepList addrListEnum (Bytes.RepAddressRef addrTy) m_cons [b₀]
+      have hbas_cons : RepList addrListEnum (RepAddress64Ref addrTy) m_cons [b₀]
           (.ptr (.enum addrListEnum) m_nil.length) :=
         RepLinkedList.cons (by rw [hm_cons]; simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_cons hbp) hnil_bas
+          (repAddress64Ref_heapMono₂ addrTy e_to_cons hbp) hnil_bas
       have hgoodR : Good cR.toCtx cs := ⟨by rw [hER]; exact hgood.1, hgood.2⟩
       have hmf_M : exprMemberFree memberNames M.cvA.type = true :=
         expr_mentions_block_zero_block_spec hb₀ hpeer hraw
@@ -2869,7 +2869,7 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
             (e_cons.trans (e_mb.trans (e_nil2.trans (e_es.trans
               (e_saf.trans (e_hnf.trans (e_ft.trans (e_pa.trans
                 (e_nil3.trans (e_grs.trans e_leq)))))))))))))).toTm
-          (Bytes.repAddressRef_heapMono₂ addrTy (e_aeq.trans (e_ws.trans (e_nil.trans
+          (repAddress64Ref_heapMono₂ addrTy (e_aeq.trans (e_ws.trans (e_nil.trans
             (e_cons.trans (e_mb.trans (e_nil2.trans (e_es.trans
               (e_saf.trans (e_hnf.trans (e_ft.trans (e_pa.trans
                 (e_nil3.trans (e_grs.trans e_leq))))))))))))) hb_m)
@@ -2885,8 +2885,8 @@ theorem peers_agree_shapes_go {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
           (hgood.sub (fun x hx => by simp [hc, hx]))
           (hscope.sub (fun x hx => by simp [hc, hx]))
           (hrc.mono e_to_rec) (hadv.mono e_to_rec)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_rec hbp)
-          (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_to_rec htl_rep)
+          (repAddress64Ref_heapMono₂ addrTy e_to_rec hbp)
+          (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy) e_to_rec htl_rep)
           (repKLevel_heapMono₂ e_to_rec hplvl0) (hpty0.mono e_to_rec) ev_rec
       refine ⟨isorts_M :: isortss_tl, sortss_M :: sortsss_tl,
         by simp [hi_len], by simp [hs_len], fun t_idx ht_idx => ?_⟩
@@ -3073,7 +3073,7 @@ theorem type_sort_never_one_spec {κ : _root_.Address → KKey} {Γ : Nat → KE
 zero indices (`nIdx = 0`), single constructor (`nCtors = 1`), positive field count (`nF > 0`),
 matching constructor level/param counts, never-zero inductive result sort (`∀ φ, eval φ s ≠ 0`),
 and `block_has_neg_occ = 0`. -/
-theorem modeled_proj_eligible_one_spec {κ : _root_.Address → KKey} {b₀ : Bytes.Address}
+theorem modeled_proj_eligible_one_spec {κ : _root_.Address → KKey} {b₀ : Address64}
     {mIdx nl nP nIdx nCtors cnl cnp nF : Nat} {ty : KExpr}
     {x_blk : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hnl_lt : nl < 4294967296)
@@ -3082,7 +3082,7 @@ theorem modeled_proj_eligible_one_spec {κ : _root_.Address → KKey} {b₀ : By
     (hnCtors_lt : nCtors < 72057594037927936)
     (hnF_lt : nF < 72057594037927936)
     (hbd : IxVM.Consistency.Bounded cs)
-    (hblk : Bytes.RepAddressRef addrTy h b₀ x_blk)
+    (hblk : RepAddress64Ref addrTy h b₀ x_blk)
     (hiprj : ∀ (ptr : SourceValue F) (h₁ : Heap F) (cs₁ : List (Call F)),
       (∀ cl ∈ cs₁, cl ∈ cs) →
       ObsFn W "Ingress::get_ci_iprj" [x_blk, .field (mIdx : F)] h ptr h₁ cs₁ →
@@ -3349,7 +3349,7 @@ structure ModeledBlockInfoOut (env₀ env₁ : Env .anon) (t : Ix.Kernel.RoleTab
     (κ₀ : _root_.Address → KKey) (lim : Option Nat)
     (xrc xb : SourceValue F) (h h' : Heap F) (cs : List (Call F))
     (cb : Ixon.Constant) (msB : Array Ixon.MutConst) (ind₀ : Ixon.Inductive)
-    (as_t : List Bytes.Address) (resSort : KLevel) (off : Nat)
+    (as_t : List Address64) (resSort : KLevel) (off : Nat)
     (isortss : List (List KLevel)) (sortsss : List (List (List KLevel))) : Prop where
   all_indc_safe : ∀ m ∈ msB.toList, ∃ ind, m = .indc ind ∧ ind.isUnsafe = false ∧ ind.params.toNat = nP
   ms_nonempty : msB[0]? = some (.indc ind₀)
@@ -3392,8 +3392,8 @@ structure ModeledBlockInfoOut (env₀ env₁ : Env .anon) (t : Ix.Kernel.RoleTab
     (∀ cl ∈ cs_pc, cl ∈ cs) ∧
     (∀ cl ∈ cs_au, cl ∈ cs) ∧
     RCRep t lim m_nw xrc ∧
-    (∃ b, ixAddr b = B ∧ Bytes.RepAddressRef addrTy m_pa b xb) ∧
-    RepList addrListEnum (Bytes.RepAddressRef addrTy) m_nw as_t x_ta ∧
+    (∃ b, ixAddr b = B ∧ RepAddress64Ref addrTy m_pa b xb) ∧
+    RepList addrListEnum (RepAddress64Ref addrTy) m_nw as_t x_ta ∧
     RepKLevel m_nw resSort x_lvl0 ∧
     RepKLevelList m_pl (lps.map .param) x_param_lvls ∧
     m_n1 = m_pl ++ [.construct Obs.Names.«Lists::Node<Field>» "Nil" []] ∧
@@ -3424,7 +3424,7 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (ht₁ : cS₁.t = cS₀.t) (hlim₁ : cS₁.lim = cS₀.lim) (hE₁ : cS₁.E = cS₀.E)
     (htR : cR.t = cS₀.t) (hER : cR.E = cS₀.E)
     (hExt : EnvExt cS₀.env cS₁.env)
-    {calls : List (Call F)} {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Bytes.Address}
+    {calls : List (Call F)} {bAddr : _root_.Address} {B : _root_.Address} {b₀ : Address64}
     {memberNames : List KKey} {lps : List LevelParam} {nP : Nat}
     {memberNIdxs memberNCtors : List Nat}
     {members : List ModeledMemberData} {cs : List (Call F)}
@@ -3459,11 +3459,11 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hscope_calls : RawRecordCoverage cR calls)
     (hcall : Typing.ModeledBlockCallAtLim calls bAddr cS₀.t B cS₀.lim cs)
     (hblock_len : ∀ bytes cb ms,
-      Hashed cs bytes → IxVM.V05.blake3 bytes = B →
-      IxVM.V05.Ixon.deConstantExact bytes = .ok cb → cb.info = .muts ms → ms.size = members.length) :
+      Hashed cs bytes → Address.blake3Pure bytes = B →
+      Ixon.deConstantExact bytes = .ok cb → cb.info = .muts ms → ms.size = members.length) :
     ∃ (h h' : Heap F) (xrc xb : SourceValue F)
         (cb : Ixon.Constant) (msB : Array Ixon.MutConst) (ind₀ : Ixon.Inductive)
-        (as_t : List Bytes.Address) (resSort : KLevel) (off : Nat)
+        (as_t : List Address64) (resSort : KLevel) (off : Nat)
         (isortss : List (List KLevel)) (sortsss : List (List (List KLevel))),
       ModeledBlockInfoOut cS₀.env cS₁.env cS₀.t B memberNames lps nP members
         cS₀.κ cS₀.lim xrc xb h h' cs
@@ -3536,7 +3536,7 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     obtain ⟨ind₀, hms0⟩ := hms0_ex
     -- 4. build_recur_addrs + assert_no_type_role
     have e_ld := ev_ld.heap_extends
-    have hbB_ld := Bytes.repAddressRef_heapMono₂ addrTy e_ld hbB
+    have hbB_ld := repAddress64Ref_heapMono₂ addrTy e_ld hbB
     obtain ⟨e_bra, as_t, has_t, hmap⟩ := Ingress.build_recur_addrs_spec hmem_rep hbB_ld ev_bra
     have hlen_t : as_t.length = msB.size := by
       have := congrArg List.length hmap; simpa using this
@@ -3621,13 +3621,13 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
       rw [hnl_val] at h0
       have hlps_map : (List.range lps.length).map Level.param = lps.map Level.param := by rw [← hlps]
       rwa [hlps_map] at h0
-    have evlen_ta' : ObsFn W (Instance.mk "Lists::length" [.ptr (.array .field 32)]).symbol
+    have evlen_ta' : ObsFn W (Instance.mk "Lists::length" [.ptr (.array .field 64)]).symbol
         [x_ta] m_brh v_nmems m_lenta cs_lenta := by
-      rw [Obs.Names.«Lists::length<&[Field; 32]>».symbol]; exact ev_lenta
-    have hta_brh : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol
-        (Bytes.RepAddressRef addrTy) m_brh as_t x_ta := by
-      rw [Obs.Names.«Lists::Node<&[Field; 32]>».symbol]
-      exact repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+      rw [Obs.Names.«Lists::length<&[Field; 64]>».symbol]; exact ev_lenta
+    have hta_brh : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol
+        (RepAddress64Ref addrTy) m_brh as_t x_ta := by
+      rw [Obs.Names.«Lists::Node<&[Field; 64]>».symbol]
+      exact repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
         (e_ci.trans (e_op.trans (e_gsl.trans (e_lnz.trans (e_ms.trans
           (e_pt.trans (e_pa.trans (e_bo.trans (e_nw.trans
             (e_pl.trans (e_n1.trans (e_n2.trans e_brh)))))))))))) has_t
@@ -3669,8 +3669,8 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
         (hgood.sub (fun cl hcl => by simp [hc, hcl]))
         (hscope.sub (fun cl hcl => by simp [hc, hcl]))
         (hrc.mono e_to_pt) (hadv.mono e_to_pt)
-        (Bytes.repAddressRef_heapMono₂ addrTy e_to_pt hbB)
-        (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        (repAddress64Ref_heapMono₂ addrTy e_to_pt hbB)
+        (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           (e_ci.trans (e_op.trans (e_gsl.trans (e_lnz.trans (e_ms.trans e_pt))))) has_t)
         (repKLevel_heapMono₂ (e_lnz.trans (e_ms.trans e_pt)) hres_rep)
         (hty0_exact_cS₀.mono (e_op.trans (e_gsl.trans (e_lnz.trans (e_ms.trans e_pt))))).toTm
@@ -3713,8 +3713,8 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
         (fun cl hcl => by simp [hc, hcl]),
         (fun cl hcl => by simp [hc, hcl]),
         hadv.mono e_to_nw,
-        ⟨b₀, hb₀, Bytes.repAddressRef_heapMono₂ addrTy e_to_pa hbB⟩,
-        repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy)
+        ⟨b₀, hb₀, repAddress64Ref_heapMono₂ addrTy e_to_pa hbB⟩,
+        repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy)
           (e_ci.trans (e_op.trans (e_gsl.trans (e_lnz.trans (e_ms.trans
             (e_pt.trans (e_pa.trans (e_bo.trans e_nw)))))))) has_t,
         repKLevel_heapMono₂ (e_lnz.trans (e_ms.trans (e_pt.trans (e_pa.trans (e_bo.trans e_nw))))) hres_rep,

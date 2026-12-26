@@ -20,7 +20,7 @@ function.
    inputs are represented: `∀ d Γ, c.types Γ h d types → ∀ E, c.tm d Γ h E e → …`.
 3. Terms: `c.tm d Γ h E e` (local depth `0`), `c.tmk d Γ k h E e` under `k` local binders,
    `c.tml d Γ h Es l` for term lists, `c.tmc h E e` for closed terms. Levels: `LvRep h u p`,
-   `LvListRep h us p` (up to semantic equality). Addresses: `Bytes.RepAddressRef addrTy h a p`
+   `LvListRep h us p` (up to semantic equality). Addresses: `RepAddress64Ref addrTy h a p`
    (the kernel key of the constant there is `c.κ (ixAddr a)`). Loaded constants:
    `CIRep c.κ h v ci` (the value), `CIPtrRep c.κ h p ci` (the pointer).
 4. A result term is existential: `∃ E', c.tm d Γ h' E' r ∧ <rule> E E'`, with the kernel's rules
@@ -109,8 +109,8 @@ abbrev ScopedCtx.ci (c : ScopedCtx) (h : Heap F) (v : SourceValue F)
     (ci : Ix.Kernel.ConstantInfo .anon) : Prop := CIRep c.κ h v ci
 
 /-- An address. -/
-abbrev RepAddr (h : Heap F) (a : Bytes.Address) (p : SourceValue F) : Prop :=
-  Bytes.RepAddressRef addrTy h a p
+abbrev RepAddr (h : Heap F) (a : Address64) (p : SourceValue F) : Prop :=
+  RepAddress64Ref addrTy h a p
 
 /-- A `KernelTypes::KLimbs` limb list read as its value. -/
 def RepLimbs (h : Heap F) (n : Nat) (p : SourceValue F) : Prop :=

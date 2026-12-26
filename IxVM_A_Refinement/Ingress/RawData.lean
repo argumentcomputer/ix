@@ -43,9 +43,9 @@ inductive RawDataExpr (κ : _root_.Address → KKey) (h : Heap F) : KExpr → So
   | sort {addr : Nat} {p : SourceValue F} {u : KLevel}
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [p])) (level : RawKLevel h u p) :
       RawDataExpr κ h (.sort u) (.ptr (.enum kexprEnum) addr)
-  | const {addr : Nat} {ap params : SourceValue F} {a : Bytes.Address} {us : List KLevel}
+  | const {addr : Nat} {ap params : SourceValue F} {a : Address64} {us : List KLevel}
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, params]))
-      (address : Bytes.RepAddressRef addrTy h a ap) (levels : RawKLevelList h us params) :
+      (address : RepAddress64Ref addrTy h a ap) (levels : RawKLevelList h us params) :
       RawDataExpr κ h (.const (κ (ixAddr a)) us) (.ptr (.enum kexprEnum) addr)
   | app {addr : Nat} {fp ap : SourceValue F} {f a : KExpr}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
@@ -71,9 +71,9 @@ inductive RawDataExpr (κ : _root_.Address → KKey) (h : Heap F) : KExpr → So
       (cell : h[addr]? = some (.construct kexprEnum "Lit" [.construct klitEnum "Str" [bp]]))
       (represented : Bytes.RepByteStream byteListEnum h bytes bp) (string : StrBytes s bytes) :
       RawDataExpr κ h (.lit (.strVal s)) (.ptr (.enum kexprEnum) addr)
-  | proj {addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {E : KExpr}
+  | proj {addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {E : KExpr}
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (address : Bytes.RepAddressRef addrTy h a ap) (inner : RawDataExpr κ h E ep) :
+      (address : RepAddress64Ref addrTy h a ap) (inner : RawDataExpr κ h E ep) :
       RawDataExpr κ h (.proj (κ (ixAddr a)) i.val E) (.ptr (.enum kexprEnum) addr)
 
 /-- The retained exact physical representation projects to the scope-free reader data. -/

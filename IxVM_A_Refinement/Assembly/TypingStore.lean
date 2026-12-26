@@ -47,7 +47,7 @@ theorem toOption_eq_some {ε α : Type} {x : Except ε α} {a : α} (h : x.toOpt
 /-- A record a store holds is the exact decoding of bytes it stores. -/
 theorem recordOf_some {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
     (h : recordOf E a = some c) :
-    ∃ lc, E.consts.get? a = some lc ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
+    ∃ lc, E.consts.get? a = some lc ∧ Ixon.deConstantExact lc.rawBytes = .ok c := by
   unfold recordOf at h
   cases hl : E.consts.get? a with
   | none =>
@@ -55,15 +55,15 @@ theorem recordOf_some {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
     simp at h
   | some lc =>
     rw [hl] at h
-    have h' : (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = some c := h
+    have h' : (Ixon.deConstantExact lc.rawBytes).toOption = some c := h
     exact ⟨lc, rfl, toOption_eq_some h'⟩
 
 theorem recordOf_of_get {E : Ixon.Env} {a : _root_.Address} {lc : Ixon.LazyConstant}
     {c : Ixon.Constant} (hl : E.consts.get? a = some lc)
-    (hd : IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) : recordOf E a = some c := by
+    (hd : Ixon.deConstantExact lc.rawBytes = .ok c) : recordOf E a = some c := by
   unfold recordOf
   rw [hl]
-  show (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = some c
+  show (Ixon.deConstantExact lc.rawBytes).toOption = some c
   rw [hd]
   rfl
 
@@ -96,7 +96,7 @@ theorem committedPrelude_distinct :
 /-- No committed prelude record is at the zero address (decided). -/
 theorem committedPrelude_nonzero :
     RoleVal.committedPreludeList.all
-      (fun e => !(e.1 == IxVM.V05.Merkle.padding)) = true := by
+      (fun e => !(e.1 == Ix.HostAdmission.Merkle.padding)) = true := by
   decide +kernel
 
 private theorem eq_of_pairwise_fst {β : Type} :
@@ -125,7 +125,7 @@ private theorem eq_of_pairwise_fst {β : Type} :
 
 /-- **A committed row's bytes decode.** -/
 theorem committedRows_decoded {p : _root_.Address × ByteArray} (hp : p ∈ committedRows) :
-    ∃ c, IxVM.V05.Ixon.deConstantExact p.2 = .ok c := by
+    ∃ c, Ixon.deConstantExact p.2 = .ok c := by
   rw [StoreInhabit.committedRows_eq] at hp
   obtain ⟨e, he, hpe⟩ := List.mem_map.mp hp
   have hp2 : p.2 = Ixon.serConstant e.2 := congrArg Prod.snd hpe.symm
@@ -149,14 +149,14 @@ theorem committedRows_functional {p q : _root_.Address × ByteArray} (hp : p ∈
 
 /-- **No committed row is at the zero address.** -/
 theorem committedRows_ne_padding {p : _root_.Address × ByteArray} (hp : p ∈ committedRows) :
-    p.1 ≠ IxVM.V05.Merkle.padding := by
+    p.1 ≠ Ix.HostAdmission.Merkle.padding := by
   rw [StoreInhabit.committedRows_eq] at hp
   obtain ⟨e, he, hpe⟩ := List.mem_map.mp hp
   have hp1 : p.1 = e.1 := congrArg Prod.fst hpe.symm
-  have hb : (!(e.1 == IxVM.V05.Merkle.padding)) = true :=
+  have hb : (!(e.1 == Ix.HostAdmission.Merkle.padding)) = true :=
     List.all_eq_true.mp committedPrelude_nonzero e he
   intro hz
-  have ht : (e.1 == IxVM.V05.Merkle.padding) = true :=
+  have ht : (e.1 == Ix.HostAdmission.Merkle.padding) = true :=
     beq_iff_eq.mpr (hp1.symm.trans hz)
   rw [ht] at hb
   exact absurd hb (by decide)
@@ -166,8 +166,8 @@ statement compares with. -/
 theorem committedRows_footprint {p : _root_.Address × ByteArray} (hp : p ∈ committedRows) :
     p.2 ∈ committedFootprint := by
   obtain ⟨row, hrow, -, hb⟩ := ClosedFacts.committedRows_inv hp
-  have hmem : row ∈ (IxVM.V05.RoleData.prelude ++ IxVM.V05.RoleData.evidence ++
-      IxVM.V05.RoleData.blobs).toList := by
+  have hmem : row ∈ (Ix.Kernel.Reader.RoleData.prelude ++ Ix.Kernel.Reader.RoleData.evidence ++
+      Ix.Kernel.Reader.RoleData.blobs).toList := by
     simp only [Array.toList_append, List.mem_append]
     exact Or.inl (Or.inl hrow)
   have himg : p.2 ∈ committedImages :=
@@ -239,7 +239,7 @@ theorem overlay_isSome_of_mem {β : Type} (base : Std.HashMap _root_.Address β)
 /-- A record of the witness store that decodes, with its bytes and its exact decoding. -/
 def witEntry (e : _root_.Address × Ixon.LazyConstant) :
     Option (_root_.Address × Ixon.LazyConstant) :=
-  (IxVM.V05.Ixon.deConstantExact e.2.rawBytes).toOption.map fun c => (e.1, mkLazy e.2.rawBytes c)
+  (Ixon.deConstantExact e.2.rawBytes).toOption.map fun c => (e.1, mkLazy e.2.rawBytes c)
 
 /-- The witness store's records that decode. -/
 def witEntries (R : Ixon.Env) : List (_root_.Address × Ixon.LazyConstant) :=
@@ -251,10 +251,10 @@ def commEntries : List (_root_.Address × Ixon.LazyConstant) :=
 
 theorem mem_witEntries {R : Ixon.Env} {a : _root_.Address} {lc : Ixon.LazyConstant}
     (h : (a, lc) ∈ witEntries R) :
-    ∃ lcR c, R.consts.get? a = some lcR ∧ IxVM.V05.Ixon.deConstantExact lcR.rawBytes = .ok c ∧
+    ∃ lcR c, R.consts.get? a = some lcR ∧ Ixon.deConstantExact lcR.rawBytes = .ok c ∧
       lc = mkLazy lcR.rawBytes c := by
   obtain ⟨e, he, hf⟩ := List.mem_filterMap.mp h
-  have hf' : ((IxVM.V05.Ixon.deConstantExact e.2.rawBytes).toOption.map
+  have hf' : ((Ixon.deConstantExact e.2.rawBytes).toOption.map
       fun c => (e.1, mkLazy e.2.rawBytes c)) = some (a, lc) := hf
   obtain ⟨c, hc, hpair⟩ := Option.map_eq_some_iff.mp hf'
   have ha : e.1 = a := congrArg Prod.fst hpair
@@ -268,21 +268,21 @@ theorem mem_witEntries {R : Ixon.Env} {a : _root_.Address} {lc : Ixon.LazyConsta
 
 theorem witEntries_of_get {R : Ixon.Env} {a : _root_.Address} {lcR : Ixon.LazyConstant}
     {c : Ixon.Constant} (h : R.consts.get? a = some lcR)
-    (hd : IxVM.V05.Ixon.deConstantExact lcR.rawBytes = .ok c) :
+    (hd : Ixon.deConstantExact lcR.rawBytes = .ok c) :
     (a, mkLazy lcR.rawBytes c) ∈ witEntries R := by
   have hmem : (a, lcR) ∈ R.consts.toList := by
     refine Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ?_
     rw [← Std.HashMap.get?_eq_getElem?]
     exact h
   refine List.mem_filterMap.mpr ⟨(a, lcR), hmem, ?_⟩
-  show ((IxVM.V05.Ixon.deConstantExact lcR.rawBytes).toOption.map
+  show ((Ixon.deConstantExact lcR.rawBytes).toOption.map
     fun c => (a, mkLazy lcR.rawBytes c)) = some (a, mkLazy lcR.rawBytes c)
   rw [hd]
   rfl
 
 theorem mem_commEntries {a : _root_.Address} {lc : Ixon.LazyConstant}
     (h : (a, lc) ∈ commEntries) :
-    ∃ p c, p ∈ committedRows ∧ p.1 = a ∧ IxVM.V05.Ixon.deConstantExact p.2 = .ok c ∧
+    ∃ p c, p ∈ committedRows ∧ p.1 = a ∧ Ixon.deConstantExact p.2 = .ok c ∧
       lc.rawBytes = p.2 ∧ lc.get? = some c := by
   obtain ⟨e, he, hpe⟩ := List.mem_map.mp h
   have ha : e.1 = a := congrArg Prod.fst hpe
@@ -311,12 +311,12 @@ has no role binding. -/
 structure Merged (E₀ R E : Ixon.Env) : Prop where
   src : ∀ a lc, E.consts.get? a = some lc →
     E₀.consts.get? a = some lc ∨
-    (∃ lcR c, R.consts.get? a = some lcR ∧ IxVM.V05.Ixon.deConstantExact lcR.rawBytes = .ok c ∧
+    (∃ lcR c, R.consts.get? a = some lcR ∧ Ixon.deConstantExact lcR.rawBytes = .ok c ∧
       lc.rawBytes = lcR.rawBytes ∧ lc.get? = some c) ∨
-    ∃ p c, p ∈ committedRows ∧ p.1 = a ∧ IxVM.V05.Ixon.deConstantExact p.2 = .ok c ∧
+    ∃ p c, p ∈ committedRows ∧ p.1 = a ∧ Ixon.deConstantExact p.2 = .ok c ∧
       lc.rawBytes = p.2 ∧ lc.get? = some c
   run : ∀ a lc, E₀.consts.get? a = some lc → (E.consts.get? a).isSome = true
-  wit : ∀ a lcR c, R.consts.get? a = some lcR → IxVM.V05.Ixon.deConstantExact lcR.rawBytes = .ok c →
+  wit : ∀ a lcR c, R.consts.get? a = some lcR → Ixon.deConstantExact lcR.rawBytes = .ok c →
     (E.consts.get? a).isSome = true
   comm : ∀ p ∈ committedRows, (E.consts.get? p.1).isSome = true
   blobSrc : ∀ a b, E.blobs.get? a = some b →
@@ -385,34 +385,34 @@ variable {calls : List (Call F)} {V : View} {extra : List ByteArray} {R : Ixon.E
 
 /-- Two different byte strings the run hashed at one address are a collision. -/
 theorem collision_of_run {b₁ b₂ : ByteArray} (h₁ : Hashed calls b₁) (h₂ : Hashed calls b₂)
-    (hne : b₁ ≠ b₂) (he : IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂) :
+    (hne : b₁ ≠ b₂) (he : Address.blake3Pure b₁ = Address.blake3Pure b₂) :
     CollisionWith V extra R calls := by
   unfold CollisionWith View.HashedCollision
-  exact Or.inl (Or.inl ⟨IxVM.V05.blake3 b₂, b₂, b₁, Or.inr (Or.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
+  exact Or.inl (Or.inl ⟨Address.blake3Pure b₂, b₂, b₁, Or.inr (Or.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
 
 /-- A byte string the run hashed at the address of a different compared byte string is a
 collision. -/
 theorem collision_of_extra {held bytes : ByteArray} (hmem : held ∈ extra)
     (hh : Hashed calls bytes) (hne : bytes ≠ held)
-    (he : IxVM.V05.blake3 bytes = IxVM.V05.blake3 held) :
+    (he : Address.blake3Pure bytes = Address.blake3Pure held) :
     CollisionWith V extra R calls := by
   unfold CollisionWith View.HashedCollision
-  exact Or.inl (Or.inl ⟨IxVM.V05.blake3 held, held, bytes, Or.inr (Or.inl ⟨hmem, rfl⟩), hh,
+  exact Or.inl (Or.inl ⟨Address.blake3Pure held, held, bytes, Or.inr (Or.inl ⟨hmem, rfl⟩), hh,
     hne, he⟩)
 
 /-- A byte string the run hashed at the zero address is a collision. -/
 theorem collision_of_zero {bytes : ByteArray} (hh : Hashed calls bytes)
-    (hz : IxVM.V05.blake3 bytes = IxVM.V05.Merkle.padding) :
+    (hz : Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) :
     CollisionWith V extra R calls := by
   unfold CollisionWith View.HashedCollision
-  exact Or.inl (Or.inr (Or.inr ⟨bytes, Or.inr hh, hz⟩))
+  exact Or.inl (Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hz⟩)))
 
 /-- A byte string the run hashed at an address where the witness store holds other bytes is
 a collision. -/
 theorem collision_of_store {x : _root_.Address} {held bytes : ByteArray}
     (hheld : (∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨
       R.blobs.get? x = some held)
-    (hh : Hashed calls bytes) (hne : bytes ≠ held) (hx : IxVM.V05.blake3 bytes = x) :
+    (hh : Hashed calls bytes) (hne : bytes ≠ held) (hx : Address.blake3Pure bytes = x) :
     CollisionWith V extra R calls := by
   unfold CollisionWith
   exact Or.inr (Or.inl ⟨x, held, bytes, hheld, hh, hne, hx⟩)
@@ -423,7 +423,7 @@ theorem collision_of_store_image {x : _root_.Address} {held image : ByteArray}
     (hheld : (∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨
       R.blobs.get? x = some held)
     (himg : HashedBlockProjImage calls image) (hne : image ≠ held)
-    (hx : IxVM.V05.blake3 image = x) :
+    (hx : Address.blake3Pure image = x) :
     CollisionWith V extra R calls := by
   unfold CollisionWith
   exact Or.inr (Or.inr ⟨x, held, image, hheld, himg, hne, hx⟩)
@@ -431,10 +431,10 @@ theorem collision_of_store_image {x : _root_.Address} {held image : ByteArray}
 /-- A projection image of a block the run hashed, at the address of a different byte string in
 hand (held by the view, one of `extra`, or hashed by the run), is a collision. -/
 theorem collision_of_image {x : _root_.Address} {held image : ByteArray}
-    (hheld : IxVM.V05.View.Preimage V x held ∨ (held ∈ extra ∧ IxVM.V05.blake3 held = x) ∨
-      (Hashed calls held ∧ IxVM.V05.blake3 held = x))
+    (hheld : V.Preimage x held ∨ (held ∈ extra ∧ Address.blake3Pure held = x) ∨
+      (Hashed calls held ∧ Address.blake3Pure held = x))
     (himg : HashedBlockProjImage calls image) (hne : image ≠ held)
-    (hx : IxVM.V05.blake3 image = x) :
+    (hx : Address.blake3Pure image = x) :
     CollisionWith V extra R calls := by
   obtain ⟨blk, cb, ms, hb, hdec, hms, hi⟩ := himg
   unfold CollisionWith View.HashedCollision
@@ -483,8 +483,8 @@ theorem Merged.decoded (hM : Merged E₀ R E) (hdec : Ingress.EnvDecoded E₀) :
 /-- **What a merged store holds at an address**: bytes the run hashed there, bytes the
 witness store holds there, or a committed row's. -/
 theorem Merged.preimage (hM : Merged E₀ R E) (hload : LoadedBy calls E₀) {x : _root_.Address}
-    {held : ByteArray} (h : IxVM.V05.View.Preimage { env := E } x held) :
-    (Hashed calls held ∧ IxVM.V05.blake3 held = x) ∨
+    {held : ByteArray} (h : View.Preimage { env := E } x held) :
+    (Hashed calls held ∧ Address.blake3Pure held = x) ∨
       ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) ∨
       ∃ p, p ∈ committedRows ∧ p.1 = x ∧ p.2 = held := by
   rcases h with ⟨lc, hl, hraw⟩ | hbl | ⟨rb, hrb, -, -⟩ | ⟨tr, htr, -⟩
@@ -508,19 +508,20 @@ theorem Merged.preimage (hM : Merged E₀ R E) (hload : LoadedBy calls E₀) {x 
 statement, compared with the committed images, and a witness store that holds nothing at the
 zero address. -/
 theorem Merged.good (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
-    (hzero : R.consts.get? IxVM.V05.Merkle.padding = none ∧
-      R.blobs.get? IxVM.V05.Merkle.padding = none)
+    (hzero : R.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
+      R.blobs.get? Ix.HostAdmission.Merkle.padding = none)
     (hextra : ∀ x ∈ committedFootprint, x ∈ extra) (hnc : ¬ CollisionWith V extra R calls)
     (hb : Bounded calls) (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable)
     (lim : Option Nat) : Core.Good ⟨E, env, t, lim⟩ calls := by
   refine ⟨fun hcol => hnc ?_, hb⟩
   rcases hcol with ⟨x, held, bytes, hpre, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hpre, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hpre, hz⟩
+    ⟨x, held, image, blk, cb, ms, hpre, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hpre, hz⟩ |
+    ⟨held, bytes, hpre, hh, hne, hpk⟩
   · rcases hpre with hp | ⟨hmem, -⟩ | ⟨hh', hx'⟩
     · rcases hM.preimage hload hp with ⟨hh', hx'⟩ | hR | ⟨p, hp, hp1, hp2⟩
       · exact collision_of_run hh hh' hne (hx.trans hx'.symm)
       · exact collision_of_store hR hh hne hx
-      · have hhash : IxVM.V05.blake3 p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
+      · have hhash : Address.blake3Pure p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
         rw [← hp2] at hne
         exact collision_of_extra (hextra _ (committedRows_footprint hp)) hh hne
           (hx.trans (hp1.symm.trans hhash.symm))
@@ -531,11 +532,11 @@ theorem Merged.good (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
     · rcases hM.preimage hload hp with hrun | hR | ⟨p, hp, hp1, hp2⟩
       · exact collision_of_image (Or.inr (Or.inr hrun)) himg' hne hx
       · exact collision_of_store_image hR himg' hne hx
-      · have hhash : IxVM.V05.blake3 p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
+      · have hhash : Address.blake3Pure p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
         have hmem : held ∈ extra := by
           rw [← hp2]
           exact hextra _ (committedRows_footprint hp)
-        have hheld_x : IxVM.V05.blake3 held = x := by
+        have hheld_x : Address.blake3Pure held = x := by
           rw [← hp2, hhash, hp1]
         exact collision_of_image (Or.inr (Or.inl ⟨hmem, hheld_x⟩)) himg' hne hx
     · exact absurd hmem List.not_mem_nil
@@ -550,6 +551,9 @@ theorem Merged.good (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
           cases hbl
       · exact absurd hp1 (committedRows_ne_padding hp)
     · exact collision_of_zero hh hz
+  · rcases hpre with hmem | hh'
+    · exact absurd hmem List.not_mem_nil
+    · exact Or.inl (Or.inr (Or.inr (Or.inr ⟨held, bytes, Or.inr hh', hh, hne, hpk⟩)))
 
 /-- **A merged store is a record store for the witness store.** -/
 theorem Merged.recordsFor (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
@@ -598,7 +602,7 @@ theorem Merged.recordsFor (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
     refine ⟨lc, hlc, ?_⟩
     rcases hM.src p.1 lc hlc with h0 | ⟨lcR, c, hR, -, hraw, -⟩ | ⟨q, c, hq, hq1, -, hraw, -⟩
     · obtain ⟨hh, hx⟩ := hload.1 p.1 lc h0
-      have hhash : IxVM.V05.blake3 p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
+      have hhash : Address.blake3Pure p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
       by_cases hne : lc.rawBytes = p.2
       · exact hne
       · exact absurd (collision_of_extra (hextra _ (committedRows_footprint hp)) hh hne
@@ -631,7 +635,7 @@ theorem Merged.run_record (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
     have hcc : c' = c := Except.ok.inj hd0
     rw [← hcc]
     exact recordAt_of_get hlc hget
-  · have hhash : IxVM.V05.blake3 p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
+  · have hhash : Address.blake3Pure p.2 = p.1 := ClosedFacts.committedRows_hashed p hp
     have hb : lc0.rawBytes = p.2 := by
       by_cases hne : lc0.rawBytes = p.2
       · exact hne

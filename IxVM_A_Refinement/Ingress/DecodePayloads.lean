@@ -52,7 +52,7 @@ abbrev constructorListEnum : String := Names.«Lists::Node<Ixon::Constructor>»
 abbrev mutConstListEnum : String := Names.«Lists::Node<Ixon::MutConst>»
 abbrev fieldModeListEnum : String := Names.«Lists::Node<Field>»
 
-theorem addressListEnum_eq : addressListEnum = Names.«Lists::Node<&[Field; 32]>» := by decide +kernel
+theorem addressListEnum_eq : addressListEnum = Names.«Lists::Node<&[Field; 64]>» := by decide +kernel
 theorem u64ListEnum_eq : u64ListEnum = Names.«Lists::Node<[Field; 8]>» := by decide +kernel
 theorem univListEnum_eq : univListEnum = Names.«Lists::Node<&Ixon::Univ>» := by decide +kernel
 theorem exprListEnum_eq : exprListEnum = Names.«Lists::Node<&Ixon::Expr>» := by decide +kernel
@@ -84,9 +84,9 @@ def repQuotKindVal : Ix.QuotKind → SourceValue F
   | .lift => .construct "Ixon::QuotKind" "Lift" []
   | .ind => .construct "Ixon::QuotKind" "Ind" []
 
-/-- Heap reference to a 32-byte `Address` cell. -/
+/-- Heap reference to a 64-byte `Address` cell. -/
 def RepIxonAddressRef (h : Heap F) (a : Address) (ptr : SourceValue F) : Prop :=
-  ∃ d : Vector UInt8 32, a = ixAddr d ∧ Aiur.Library.Bytes.RepAddressRef addressTy h d ptr
+  ∃ d : Vector UInt8 64, a = ixAddr d ∧ IxVM.Refinement.RepAddress64Ref addressTy h d ptr
 
 theorem RepIxonAddressRef.mono {h₁ h₂ : Heap F} {a : Address} {ptr : SourceValue F}
     (ext : Heap.Extends h₁ h₂) (rep : RepIxonAddressRef h₁ a ptr) :
@@ -395,23 +395,23 @@ theorem getAddress_codec_at {bytes : List UInt8} {i : Nat}
     (ev : EvalFn W "IxonDeserialize::get_address" [stream] h r h') :
     Heap.Extends h h' ∧
     ∃ (a : Address) (addrPtr restPtr : SourceValue F),
-      IxVM.V05.Ixon.getAddress { idx := i, bytes := ⟨bytes.toArray⟩ } =
-        .ok a { idx := i + 32, bytes := ⟨bytes.toArray⟩ } ∧
+      (Ixon.Serialize.get : Ixon.GetM Address) { idx := i, bytes := ⟨bytes.toArray⟩ } =
+        .ok a { idx := i + 64, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [addrPtr, restPtr] ∧
       RepIxonAddressRef h' a addrPtr ∧
-      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + 32)) restPtr := by
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + 64)) restPtr := by
   obtain ⟨ext, hlen, addrPtr, restPtr, rfl, addrRep, dropRep⟩ := getAddress_refines rep ev
   rw [List.drop_drop] at dropRep
   let b1 : ByteArray := ⟨(bytes.take i).toArray⟩
-  let b2 : ByteArray := ⟨((bytes.drop i).take 32).toArray⟩
-  let b3 : ByteArray := ⟨((bytes.drop i).drop 32).toArray⟩
+  let b2 : ByteArray := ⟨((bytes.drop i).take 64).toArray⟩
+  let b3 : ByteArray := ⟨((bytes.drop i).drop 64).toArray⟩
   have hi_le : i ≤ bytes.length := by
     rw [List.length_drop] at hlen; omega
-  have hlen_sub : 32 ≤ bytes.length - i := by
+  have hlen_sub : 64 ≤ bytes.length - i := by
     simpa [List.length_drop] using hlen
   have hb1_sz : b1.size = i := by
     simp [b1, ByteArray.size, Nat.min_eq_left hi_le]
-  have hb2_sz : b2.size = 32 := by
+  have hb2_sz : b2.size = 64 := by
     simp [b2, ByteArray.size, Nat.min_eq_left hlen_sub]
   have happ : b1 ++ b2 ++ b3 = ⟨bytes.toArray⟩ := by
     apply ByteArray.ext
@@ -422,7 +422,7 @@ theorem getAddress_codec_at {bytes : List UInt8} {i : Nat}
   rw [hb2_sz, hb1_sz, happ] at hread
   refine ⟨ext, ixAddr (takeAddress (bytes.drop i) hlen), addrPtr, restPtr, ?_, rfl,
     ⟨takeAddress (bytes.drop i) hlen, rfl, addrRep⟩, dropRep⟩
-  change (Address.mk <$> Ixon.getBytes 32) { idx := i, bytes := ⟨bytes.toArray⟩ } = _
+  change (Address.mk <$> Ixon.getBytes 64) { idx := i, bytes := ⟨bytes.toArray⟩ } = _
   simp only [Functor.map, EStateM.map, hread]
   rfl
 
@@ -434,22 +434,22 @@ theorem getAddressList_codec_at (count : Nat) (hcount : count < 1844674407370955
     (ev : ObsFn W "IxonDeserialize::get_address_list" [stream, u64Value count] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (addrs : Array Address) (n : Nat) (listPtr restPtr : SourceValue F),
-      Ixon.getArray IxVM.V05.Ixon.getAddress count
+      Ixon.getArray (Ixon.Serialize.get : Ixon.GetM Address) count
         { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok addrs { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [listPtr, restPtr] ∧
       Aiur.Library.List.RepList addressListEnum RepIxonAddressRef h' addrs.toList listPtr ∧
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + n)) restPtr := by
-  have had_sym : addressListEnum = Names.«Lists::Node<&[Field; 32]>» := addressListEnum_eq
+  have had_sym : addressListEnum = Names.«Lists::Node<&[Field; 64]>» := addressListEnum_eq
   induction count generalizing i stream r h h' cs with
   | zero =>
     cases «IxonDeserialize::get_address_list».obs ev with
     | n1 m2 cs12 m43 ev14 he41 hm51 he62 _ =>
       obtain ⟨_, hm2⟩ := u64IsZero_refines hcount ev14.erase
       subst m2 he62 hm51 he41
-      have ext : Heap.Extends h (h ++ [.construct Names.«Lists::Node<&[Field; 32]>» "Nil" []]) :=
+      have ext : Heap.Extends h (h ++ [.construct Names.«Lists::Node<&[Field; 64]>» "Nil" []]) :=
         Heap.Extends.snoc h _
-      refine ⟨ext, #[], 0, .ptr (.enum Names.«Lists::Node<&[Field; 32]>») h.length, stream,
+      refine ⟨ext, #[], 0, .ptr (.enum Names.«Lists::Node<&[Field; 64]>») h.length, stream,
         by simp [Ixon.Verify.BoundedConstant.getArray_zero, pure, EStateM.pure], rfl,
         by rw [had_sym]; exact Lib.rep_store_nil h,
         Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext rep⟩
@@ -475,10 +475,10 @@ theorem getAddressList_codec_at (count : Nat) (hcount : count < 1844674407370955
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
       obtain ⟨_, _⟩ := heq2; subst x_rest x_s2
       subst he201 hm174 he164
-      have ext3 : Heap.Extends m105 (m105 ++ [.construct Names.«Lists::Node<&[Field; 32]>» "Cons" [addrPtr, tailPtr]]) :=
+      have ext3 : Heap.Extends m105 (m105 ++ [.construct Names.«Lists::Node<&[Field; 64]>» "Cons" [addrPtr, tailPtr]]) :=
         Heap.Extends.snoc m105 _
-      refine ⟨(ext1.trans ext2).trans ext3, #[a] ++ tailAddrs, 32 + n2,
-        .ptr (.enum Names.«Lists::Node<&[Field; 32]>») m105.length, restPtr2,
+      refine ⟨(ext1.trans ext2).trans ext3, #[a] ++ tailAddrs, 64 + n2,
+        .ptr (.enum Names.«Lists::Node<&[Field; 64]>») m105.length, restPtr2,
         ?_, rfl,
         by rw [had_sym] at tailRep ⊢; simpa using Lib.rep_store_cons repIxonAddressRef_heapMono₂ (aRep.mono ext2) tailRep,
         by simp only [Nat.add_assoc] at hrep2 ⊢; exact Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext3 hrep2⟩
@@ -495,7 +495,7 @@ theorem getRefs_codec_at {bytes : List UInt8} {i : Nat}
     ∃ (refs : Array Address) (n : Nat) (listPtr restPtr : SourceValue F),
       (do
         let numRefs := (← Ixon.getTagN 0).value.toNat
-        Ixon.getArray IxVM.V05.Ixon.getAddress numRefs : Ixon.GetM (Array Address))
+        Ixon.getArray Ixon.Serialize.get numRefs : Ixon.GetM (Array Address))
         { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok refs { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [listPtr, restPtr] ∧
@@ -563,14 +563,14 @@ theorem getUnivs_codec_at {bytes : List UInt8} {i : Nat}
       by rw [← Nat.add_assoc]; exact dropRep⟩
     simp [bind, EStateM.bind, hok1, harr, Nat.add_assoc]
 
-/-- `IxonDeserialize::get_definition_proj` at offset `i` refines `IxVM.V05.Ixon.getDefinitionProj`. -/
+/-- `IxonDeserialize::get_definition_proj` at offset `i` refines `Ixon.getDefinitionProj`. -/
 theorem getDefinitionProj_codec_at {bytes : List UInt8} {i : Nat}
     {stream r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
     (ev : ObsFn W "IxonDeserialize::get_definition_proj" [stream] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.DefinitionProj) (n : Nat) (prjVal restPtr : SourceValue F),
-      IxVM.V05.Ixon.getDefinitionProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      Ixon.getDefinitionProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [prjVal, restPtr] ∧
       RepDefinitionProj h' p prjVal ∧
@@ -586,19 +586,19 @@ theorem getDefinitionProj_codec_at {bytes : List UInt8} {i : Nat}
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
     obtain ⟨_, _⟩ := heq2; subst x_block x_s2
     subst he108 he75
-    refine ⟨ext2, ⟨t.value, a⟩, n1 + 32, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
+    refine ⟨ext2, ⟨t.value, a⟩, n1 + 64, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
       by rw [← Nat.add_assoc]; exact hrep2⟩
-    unfold IxVM.V05.Ixon.getDefinitionProj
+    unfold Ixon.getDefinitionProj
     simp [bind, EStateM.bind, hok1, hok2, pure, EStateM.pure, Nat.add_assoc]
 
-/-- `IxonDeserialize::get_inductive_proj` at offset `i` refines `IxVM.V05.Ixon.getInductiveProj`. -/
+/-- `IxonDeserialize::get_inductive_proj` at offset `i` refines `Ixon.getInductiveProj`. -/
 theorem getInductiveProj_codec_at {bytes : List UInt8} {i : Nat}
     {stream r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
     (ev : ObsFn W "IxonDeserialize::get_inductive_proj" [stream] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.InductiveProj) (n : Nat) (prjVal restPtr : SourceValue F),
-      IxVM.V05.Ixon.getInductiveProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      Ixon.getInductiveProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [prjVal, restPtr] ∧
       RepInductiveProj h' p prjVal ∧
@@ -614,19 +614,19 @@ theorem getInductiveProj_codec_at {bytes : List UInt8} {i : Nat}
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
     obtain ⟨_, _⟩ := heq2; subst x_block x_s2
     subst he108 he75
-    refine ⟨ext2, ⟨t.value, a⟩, n1 + 32, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
+    refine ⟨ext2, ⟨t.value, a⟩, n1 + 64, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
       by rw [← Nat.add_assoc]; exact hrep2⟩
-    unfold IxVM.V05.Ixon.getInductiveProj
+    unfold Ixon.getInductiveProj
     simp [bind, EStateM.bind, hok1, hok2, pure, EStateM.pure, Nat.add_assoc]
 
-/-- `IxonDeserialize::get_recursor_proj` at offset `i` refines `IxVM.V05.Ixon.getRecursorProj`. -/
+/-- `IxonDeserialize::get_recursor_proj` at offset `i` refines `Ixon.getRecursorProj`. -/
 theorem getRecursorProj_codec_at {bytes : List UInt8} {i : Nat}
     {stream r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
     (ev : ObsFn W "IxonDeserialize::get_recursor_proj" [stream] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.RecursorProj) (n : Nat) (prjVal restPtr : SourceValue F),
-      IxVM.V05.Ixon.getRecursorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      Ixon.getRecursorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [prjVal, restPtr] ∧
       RepRecursorProj h' p prjVal ∧
@@ -642,19 +642,19 @@ theorem getRecursorProj_codec_at {bytes : List UInt8} {i : Nat}
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
     obtain ⟨_, _⟩ := heq2; subst x_block x_s2
     subst he108 he75
-    refine ⟨ext2, ⟨t.value, a⟩, n1 + 32, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
+    refine ⟨ext2, ⟨t.value, a⟩, n1 + 64, _, restPtr2, ?_, rfl, ⟨addrPtr, rfl, aRep⟩,
       by rw [← Nat.add_assoc]; exact hrep2⟩
-    unfold IxVM.V05.Ixon.getRecursorProj
+    unfold Ixon.getRecursorProj
     simp [bind, EStateM.bind, hok1, hok2, pure, EStateM.pure, Nat.add_assoc]
 
-/-- `IxonDeserialize::get_constructor_proj` at offset `i` refines `IxVM.V05.Ixon.getConstructorProj`. -/
+/-- `IxonDeserialize::get_constructor_proj` at offset `i` refines `Ixon.getConstructorProj`. -/
 theorem getConstructorProj_codec_at {bytes : List UInt8} {i : Nat}
     {stream r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
     (ev : ObsFn W "IxonDeserialize::get_constructor_proj" [stream] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.ConstructorProj) (n : Nat) (prjVal restPtr : SourceValue F),
-      IxVM.V05.Ixon.getConstructorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      Ixon.getConstructorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [prjVal, restPtr] ∧
       RepConstructorProj h' p prjVal ∧
@@ -674,9 +674,9 @@ theorem getConstructorProj_codec_at {bytes : List UInt8} {i : Nat}
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq3
     obtain ⟨_, _⟩ := heq3; subst x_block x_s3
     subst he151 he110
-    refine ⟨ext3, ⟨t1.value, t2.value, a⟩, n1 + n2 + 32, _, restPtr3, ?_, rfl,
+    refine ⟨ext3, ⟨t1.value, t2.value, a⟩, n1 + n2 + 64, _, restPtr3, ?_, rfl,
       ⟨addrPtr, rfl, aRep⟩, by simp only [Nat.add_assoc] at hrep3 ⊢; exact hrep3⟩
-    unfold IxVM.V05.Ixon.getConstructorProj
+    unfold Ixon.getConstructorProj
     simp only [bind, EStateM.bind, hok1, hok2, hok3, pure, EStateM.pure]
     simp only [Nat.add_assoc]
 

@@ -304,7 +304,7 @@ private theorem raw_inst_go (κ : _root_.Address → KKey) :
         ⟨_, inner⟩ argument child
       subst result heap
       exact ⟨_, .proj (by simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+        (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
         (hi.mono (Heap.Extends.snoc _ _))⟩
     | .n1_n1_other (ev14 := scan) (ev37 := compare) (sg_nijhquyq := sg) (ld_cazaqiwm := loaded)
         (hne_mrzdkzct := n1) (hne_oicewdsa := n2) (hne_vdmlyytd := n3) (hne_wsfwgpgb := n4)

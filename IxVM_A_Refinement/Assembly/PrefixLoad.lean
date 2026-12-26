@@ -34,15 +34,15 @@ theorem subEnv_preimage_to_view {V : IxVM.Refinement.View} {extra : List ByteArr
     {supp : List SuppEntry}
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
     {x : _root_.Address} {held : ByteArray}
-    (hpre : IxVM.V05.View.Preimage { env := subEnv E₀ Keep supp } x held) :
-    IxVM.V05.View.Preimage V x held ∨
-      (IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∨
-      (held ∈ extra ∧ IxVM.V05.blake3 held = x ∧
-        x ≠ IxVM.V05.Merkle.padding) := by
+    (hpre : ({ env := subEnv E₀ Keep supp } : IxVM.Refinement.View).Preimage x held) :
+    V.Preimage x held ∨
+      (IxVM.Refinement.Hashed calls held ∧ _root_.Address.blake3Pure held = x) ∨
+      (held ∈ extra ∧ _root_.Address.blake3Pure held = x ∧
+        x ≠ Ix.HostAdmission.Merkle.padding) := by
   rcases hpre with ⟨lc, hget, rfl⟩ | hblob | ⟨rb, hrb, -, -⟩ | ⟨t, ht, -, -⟩
   · rcases subEnv_get?_some_inv E₀ Keep supp hget with ⟨_, hget₀⟩ | ⟨_, raw, c, hm, rfl⟩
     · exact Or.inr (Or.inl (hload.1 x lc hget₀))
@@ -63,13 +63,14 @@ theorem hashedCollision_subEnv_to_view {V : IxVM.Refinement.View} {extra : List 
     {supp : List SuppEntry}
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
     (hcol : IxVM.Refinement.View.HashedCollision { env := subEnv E₀ Keep supp } [] calls) :
     V.HashedCollision extra calls := by
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · refine Or.inl ⟨x, held, bytes, ?_, hh, hne, hblk⟩
     rcases hsrc with hpre | ⟨hmem, -⟩ | hh_held
     · rcases subEnv_preimage_to_view hload hsupp hpre with hv | hh' | ⟨hex, hblk_held, -⟩
@@ -88,10 +89,14 @@ theorem hashedCollision_subEnv_to_view {V : IxVM.Refinement.View} {extra : List 
     · exact Or.inr (Or.inr hh_held)
   · rcases hsrc with hpre | hh
     · rcases subEnv_preimage_to_view hload hsupp hpre with hv | ⟨hh', -⟩ | ⟨-, -, hne⟩
-      · exact Or.inr (Or.inr ⟨bytes, Or.inl hv, hpad⟩)
-      · exact Or.inr (Or.inr ⟨bytes, Or.inr hh', hpad⟩)
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inl hv, hpad⟩))
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh', hpad⟩))
       · exact absurd rfl hne
-    · exact Or.inr (Or.inr ⟨bytes, Or.inr hh, hpad⟩)
+    · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hpad⟩))
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, ?_, hh, hne, hpk⟩))
+    rcases hsrc with hmem | hh_held
+    · cases hmem
+    · exact Or.inr hh_held
 
 /-- **`Core.Good` on `subEnv E₀ Keep supp`** from `¬ V.HashedCollision extra calls` and
 `Bounded calls`. -/
@@ -101,9 +106,9 @@ theorem good_subEnv_of_noCollision {V : IxVM.Refinement.View} {extra : List Byte
     (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) (lim : Option Nat)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧
-      (IxVM.V05.View.Preimage V a raw ∨ IxVM.Refinement.Hashed calls raw ∨
-        (raw ∈ extra ∧ a ≠ IxVM.V05.Merkle.padding)))
+      _root_.Address.blake3Pure raw = a ∧
+      (V.Preimage a raw ∨ IxVM.Refinement.Hashed calls raw ∨
+        (raw ∈ extra ∧ a ≠ Ix.HostAdmission.Merkle.padding)))
     (hno : ¬ V.HashedCollision extra calls)
     (hbound : IxVM.Consistency.Bounded calls) :
     Core.Good ⟨subEnv E₀ Keep supp, env, t, lim⟩ calls :=
@@ -116,7 +121,7 @@ theorem good_subEnv_of_hashed_supp {V : IxVM.Refinement.View} {extra : List Byte
     (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) (lim : Option Nat)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      IxVM.V05.blake3 raw = a ∧ IxVM.Refinement.Hashed calls raw)
+      _root_.Address.blake3Pure raw = a ∧ IxVM.Refinement.Hashed calls raw)
     (hno : ¬ V.HashedCollision extra calls)
     (hbound : IxVM.Consistency.Bounded calls) :
     Core.Good ⟨subEnv E₀ Keep supp, env, t, lim⟩ calls :=
@@ -142,8 +147,8 @@ theorem good_walkedSubEnv_of_noCollision {V : IxVM.Refinement.View} {extra : Lis
 theorem subEnv_envDecoded {E₀ : Ixon.Env} {Keep : _root_.Address → Prop}
     {supp : List SuppEntry}
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
-    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → IxVM.V05.Ixon.deConstantExact raw = .ok c) :
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
+    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → Ixon.deConstantExact raw = .ok c) :
     Ingress.EnvDecoded (subEnv E₀ Keep supp) := by
   intro x lc hget
   rcases subEnv_get?_some_inv E₀ Keep supp hget with ⟨_, hget₀⟩ | ⟨_, raw, c, hm, rfl⟩
@@ -155,12 +160,12 @@ for a wire-well-formed constant `c`. -/
 theorem subEnv_envDecoded_of_serConstant {E₀ : Ixon.Env} {Keep : _root_.Address → Prop}
     {supp : List SuppEntry}
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
-    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → raw = Ixon.serConstant c ∧ IxVM.V05.Ixon.Constant.wireWF c) :
+      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
+    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → raw = Ixon.serConstant c ∧ c.wireWF) :
     Ingress.EnvDecoded (subEnv E₀ Keep supp) :=
   subEnv_envDecoded hexact₀ fun a raw c hm => by
     obtain ⟨rfl, hwf⟩ := hsupp a raw c hm
-    exact IxVM.V05.Ixon.deConstantExact_serConstant c hwf
+    exact Ixon.Verify.deConstantExact_serConstant c hwf
 
 /-- **`Ingress.EnvDecoded (subEnv E₀ Keep supp)`** directly from `Claim.WalkedClaim` and exact-decoded
 supplements. -/
@@ -168,7 +173,7 @@ theorem subEnv_envDecoded_of_walkedClaim {calls : List (Call F)} {t : Ix.Kernel.
     {E₀ : Ixon.Env} {seeds : List _root_.Address}
     (Keep : _root_.Address → Prop) {supp : List SuppEntry}
     (hwalk : Claim.WalkedClaim calls t E₀ seeds)
-    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → IxVM.V05.Ixon.deConstantExact raw = .ok c) :
+    (hsupp : ∀ a raw c, (a, raw, c) ∈ supp → Ixon.deConstantExact raw = .ok c) :
     Ingress.EnvDecoded (subEnv E₀ Keep supp) := by
   obtain ⟨_, _, _, hdec₀, _, _, _, _, _, _, _⟩ := hwalk
   exact subEnv_envDecoded

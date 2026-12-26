@@ -37,7 +37,7 @@ Three guards keep the statement about the deployed object:
   proof). -/
 
 example : IxVM.Refinement.verifyClaim = "IxVM::verify_claim" := rfl
-example : IxVM.Refinement.blake3Hash = "Blake3::hash" := rfl
+example : IxVM.Refinement.blake3Hash = "B2M16::hash" := rfl
 example : IxVM.Refinement.byteStreamEnum = "${\"name\":\"Lists::Node\",\"types\":[\"field\"]}" := rfl
 example : IxVM_A.entry = IxVM.Refinement.verifyClaim := rfl
 
@@ -61,8 +61,8 @@ run_meta do
       ``IxVM.Refinement.AnchorsTyped, ``Ix.Kernel.eqnsCheck]),
     (``IxVM.Refinement.TypingIn, [``IxVM.Refinement.AxiomScopeIn, ``IxVM.Refinement.LeavesInstalled,
       ``IxVM.Refinement.AssumedIn]),
-    (``IxVM.Refinement.IxVMClaimSpecIn, [``IxVM.Refinement.packDigest, ``IxVM.V05.blake3,
-      ``IxVM.V05.Claim.de, ``Ix.Claim.HoldsIn, ``IxVM.Refinement.View.HashedCollision]),
+    (``IxVM.Refinement.IxVMClaimSpecIn, [``IxVM.Refinement.packDigest, ``Address.blake3Pure,
+      ``Ix.Claim.de, ``Ix.Claim.HoldsIn, ``IxVM.Refinement.View.HashedCollision]),
     (``IxVM.Refinement.Hashed, [``IxVM.Refinement.blake3Hash, ``IxVM.Refinement.byteStreamEnum]),
     (``IxVM.Refinement.EvalValues, [``Ix.Kernel.annotateCore, ``Ix.Kernel.isDefEqCore,
       ``Ix.Kernel.Expr.eraseMeta])]
@@ -259,8 +259,8 @@ info: def IxVM.Refinement.IxVMClaimSpecIn : List (Aiur.Generic.SourceSemantics.C
   IxVM.Refinement.Digest → Prop :=
 fun calls d =>
   ∀ (bytes : ByteArray) (c : Ix.Claim) (V : IxVM.Refinement.View),
-    IxVM.V05.Claim.de bytes = Except.ok c →
-      IxVM.Refinement.packDigest (IxVM.V05.blake3 bytes) = d →
+    Ix.Claim.de bytes = Except.ok c →
+      IxVM.Refinement.packDigest (Address.blake3Pure bytes) = d →
         V.Authentic → Ix.Claim.Covers V c → Ix.Claim.HoldsIn V c ∨ V.HashedCollision [bytes] calls
 -/
 #guard_msgs in
@@ -271,29 +271,37 @@ info: def IxVM.Refinement.View.HashedCollision : IxVM.Refinement.View →
   List ByteArray → List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Prop :=
 fun V extra calls =>
   (∃ x held bytes,
-      (IxVM.V05.View.Preimage V x held ∨
-          held ∈ extra ∧ IxVM.V05.blake3 held = x ∨ IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∧
-        IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ IxVM.V05.blake3 bytes = x) ∨
+      (V.Preimage x held ∨
+          held ∈ extra ∧ Address.blake3Pure held = x ∨
+            IxVM.Refinement.Hashed calls held ∧ Address.blake3Pure held = x) ∧
+        IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ Address.blake3Pure bytes = x) ∨
     (∃ x held image blk cb ms,
-        (IxVM.V05.View.Preimage V x held ∨
-            held ∈ extra ∧ IxVM.V05.blake3 held = x ∨ IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∧
+        (V.Preimage x held ∨
+            held ∈ extra ∧ Address.blake3Pure held = x ∨
+              IxVM.Refinement.Hashed calls held ∧ Address.blake3Pure held = x) ∧
           IxVM.Refinement.Hashed calls blk ∧
-            IxVM.V05.Ixon.deConstantExact blk = Except.ok cb ∧
+            Ixon.deConstantExact blk = Except.ok cb ∧
               cb.info = Ixon.ConstantInfo.muts ms ∧
                 ((∃ i,
                       image =
                         Ixon.serConstant
-                          { info := Ixon.ConstantInfo.iPrj { idx := i, block := IxVM.V05.blake3 blk }, sharing := #[],
-                            refs := #[], univs := #[] }) ∨
+                          { info := Ixon.ConstantInfo.iPrj { idx := i, block := Address.blake3Pure blk },
+                            sharing := #[], refs := #[], univs := #[] }) ∨
                     ∃ i j,
                       image =
                         Ixon.serConstant
-                          { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := IxVM.V05.blake3 blk },
+                          { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := Address.blake3Pure blk },
                             sharing := #[], refs := #[], univs := #[] }) ∧
-                  image ≠ held ∧ IxVM.V05.blake3 image = x) ∨
-      ∃ bytes,
-        (IxVM.V05.View.Preimage V IxVM.V05.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
-          IxVM.V05.blake3 bytes = IxVM.V05.Merkle.padding
+                  image ≠ held ∧ Address.blake3Pure image = x) ∨
+      (∃ bytes,
+          (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
+            Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
+        ∃ held bytes,
+          (held ∈ extra ∨ IxVM.Refinement.Hashed calls held) ∧
+            IxVM.Refinement.Hashed calls bytes ∧
+              bytes ≠ held ∧
+                IxVM.Refinement.packDigest (Address.blake3Pure bytes) =
+                  IxVM.Refinement.packDigest (Address.blake3Pure held)
 -/
 #guard_msgs in
 #print IxVM.Refinement.View.HashedCollision
@@ -312,7 +320,7 @@ fun calls bytes =>
 
 /--
 info: def IxVM.Refinement.blake3Hash : String :=
-"Blake3::hash"
+"B2M16::hash"
 -/
 #guard_msgs in
 #print IxVM.Refinement.blake3Hash

@@ -103,7 +103,7 @@ variable {t : Ix.Kernel.RoleTable} {calls : List (Call F)}
 theorem mutsMemberAt_checkedAt (hbound : Bounded calls) {bAddr B : _root_.Address}
     {ms : Array Ixon.MutConst} {k : Nat} {mc : Ixon.MutConst} {lim : Nat}
     (hm : MutsMemberCheckedAtFullAt calls bAddr t B ms k lim) (hk : ms[k]? = some mc) :
-    CheckedAtFullAt calls bAddr t (IxVM.V05.memberAddr B k mc) lim := by
+    CheckedAtFullAt calls bAddr t (memberAddr B k mc) lim := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, hcl_pa, hsub_pa,
     hrc_pre, hrc_m, ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩ := hm
@@ -121,7 +121,7 @@ theorem mutsMemberAt_checkedAt (hbound : Bounded calls) {bAddr B : _root_.Addres
   have hget_list : ms.toList[k]? = some mc := by simpa using hk
   rw [hget_list] at hget'
   cases hget'
-  have haddr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
+  have haddr : Core.BaseSeams.addr h_pre ap (memberAddr (Core.ixAddr b') k mc) :=
     ⟨a', ha', hproj.trans (LoadedReads.memberAddr_eq_projAddr _ k mc).symm⟩
   exact ⟨h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
     hrc_pre, hrc_m, haddr, Core.BaseSeams.addr_mono ev_ld.heap_extends haddr,
@@ -177,7 +177,7 @@ theorem checkedAtFullAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded call
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -236,7 +236,7 @@ theorem mutsMemberAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     {ms : Array Ixon.MutConst} {k : Nat} {d : Ixon.Definition}
     (hrecB : Ix.Cert.recordAt E₀ B = some cb) (hmuts : cb.info = .muts ms)
     (hk : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
-    (hnot_role : IxVM.V05.memberAddr B k (.defn d) ∉ order_role) {lim : Nat}
+    (hnot_role : memberAddr B k (.defn d) ∉ order_role) {lim : Nat}
     (hm : MutsMemberCheckedAtFullAt calls bAddr t B ms k lim)
     (Ecore : Ixon.Env) {env : Ix.Kernel.Env .anon} (hstored : Decl.UsedRefsStored t env cb) :
     ∃ (ty₀ val₀ ty' val' : Ix.Kernel.Expr .anon),
@@ -245,19 +245,19 @@ theorem mutsMemberAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
         Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨Ecore, env, t, some lim⟩).κ lim calls t
           bAddr Ecore order_role
           (LoadedReads.defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn)
           (LoadedReads.defnDecl d.kind
-            ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
-        Reads t E₀ (IxVM.V05.memberAddr B k (.defn d))
+            ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn) ∧
+        Reads t E₀ (memberAddr B k (.defn d))
           (LoadedReads.defnConst d.kind
-            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
+            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) ∧
         ∀ E' : Ixon.Env,
-          recordOf E' (IxVM.V05.memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
+          recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
           recordOf E' B = some cb →
           (∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b) →
           ∀ cn ∈ IxVM.Consistency.installs
               (LoadedReads.defnDecl d.kind
-                ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+                ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
                 hn),
             Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   obtain ⟨hk64, -, hrec⟩ :=
@@ -304,7 +304,7 @@ theorem mutsMemberAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : IxVM.V05.blake3 bs = x := hxa
+    have hxa' : Address.blake3Pure bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -314,7 +314,7 @@ theorem mutsMemberAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
       htr'.toRaw
   obtain ⟨h1, h2, h3, h4, -⟩ :=
     LoadedReads.checkedDefn_core (E := Ecore) (order_role := order_role)
-      (decl_addr := IxVM.V05.memberAddr B k (.defn d)) ht hbound hnot_role hsafe hrc_m hblob raw' hty
+      (decl_addr := memberAddr B k (.defn d)) ht hbound hnot_role hsafe hrc_m hblob raw' hty
       hval ev_chk hsub_chk
   have hrecur : Ingress.defnMemberRecurAddrs d B ms.toList = [] := by
     have hf := (Ingress.defnIsUnsafeCI_eq_false_iff d).mpr hsafe
@@ -339,12 +339,12 @@ theorem mutsMemberAt_defn_step (ht : t.check = .ok ()) (hbound : Bounded calls)
     (fun i hi => hused i (List.mem_append_right _ hi)) hstored htmV
   refine ⟨ty₀, val₀, ty', val', hannT, hannV, fun hn => ⟨?_, hreads hn, ?_⟩⟩
   · exact LoadedReads.checkedDefn_at (E := Ecore) (order_role := order_role)
-      (decl_addr := IxVM.V05.memberAddr B k (.defn d)) hnot_role hsafe hrc_m hnlvls h1 h2 h3 h4
+      (decl_addr := memberAddr B k (.defn d)) hnot_role hsafe hrc_m hnlvls h1 h2 h3 h4
       hannT hannV htmT' htmV' ev_chk hsub_chk hn
   · intro E' hproj' hblock' hblobs cn hcn
     rw [LoadedReads.installs_defnDecl] at hcn
     have hcn' : cn = LoadedReads.defnConst d.kind
-        ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
+        ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' hn :=
       List.mem_singleton.mp hcn
     subst hcn'
     exact LoadedReads.reloadsAs_member_cons ht hk64 hproj' hblock' hmuts hk hlogic hblobs hty

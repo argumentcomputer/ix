@@ -915,8 +915,8 @@ theorem role_is_bound_uncond {t : Ix.Kernel.RoleTable} {ro : Ix.Kernel.Role}
     ∃ res : Option (SourceValue F),
       Specs.Roles.RoleMapSearch roleAddrMapEnum h (roleNum ro) byRole res ∧
       match res with
-      | some v => ∃ a : Bytes.Address,
-          Bytes.RepAddressRef addrTy h a v ∧ t.addressOf? ro = some (ixAddr a)
+      | some v => ∃ a : Address64,
+          RepAddress64Ref addrTy h a v ∧ t.addressOf? ro = some (ixAddr a)
       | none => t.addressOf? ro = some (ixAddr Specs.Roles.zeroAddr) := by
   let c₀ : Ctx := { E := default, env := default, t := t, lim := none }
   cases Obs.«KernelRoles::role_is_bound».obs ev with
@@ -988,7 +988,7 @@ theorem role_bound_addr_uncond {t : Ix.Kernel.RoleTable} {ro : Ix.Kernel.Role}
       subst hvr
       obtain ⟨a, ha, haddr⟩ := hbound
       exact ⟨ixAddr a,
-        ⟨a, Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, rfl⟩, haddr⟩
+        ⟨a, repAddress64Ref_heapMono₂ addrTy (ext1.trans ev54.heap_extends) ha, rfl⟩, haddr⟩
     · cases hnone
   | none =>
     rcases hres₂ with hsome | ⟨_, ha_zero⟩
@@ -1074,7 +1074,7 @@ theorem record itself is not walked (`KernelRoles::walk_refs_except`). -/
 def RefsWalkedExceptIn (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     (thm a : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    IxVM.V05.blake3 rawBytes = thm ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+    Address.blake3Pure rawBytes = thm ∧ Ixon.deConstantExact rawBytes = .ok c ∧
     ∀ j : Nat, (hj : j < c.refs.size) → j ∈ BaseSeams.usedRefIdxs c → c.refs[j] ≠ a →
       ∃ lim' : Option Nat, RunCheckIn calls t lim' c.refs[j]
 
@@ -1088,7 +1088,7 @@ theorem RefsWalkedExceptIn.mono {cs₁ cs₂ : List (Call F)} {t : Ix.Kernel.Rol
 /-- The same, the walked records' addresses being `walked`. -/
 def RefsWalkedExcept (thm a : _root_.Address) (walked : List _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    IxVM.V05.blake3 rawBytes = thm ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+    Address.blake3Pure rawBytes = thm ∧ Ixon.deConstantExact rawBytes = .ok c ∧
     ∀ j : Nat, (hj : j < c.refs.size) → j ∈ BaseSeams.usedRefIdxs c → c.refs[j] ≠ a → c.refs[j] ∈ walked
 
 theorem RefsWalkedExcept.mono {thm a : _root_.Address} {w₁ w₂ : List _root_.Address}
@@ -1143,9 +1143,9 @@ theorem RoleValidatedAt.mono {t : Ix.Kernel.RoleTable} {cs₁ cs₂ : List (Call
 
 private theorem refs_size_lt_bound' {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -1231,7 +1231,7 @@ theorem walk_refs_except_walks {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root_.A
       {h h' : Heap F} {calls : List (Call F)},
       i + refs.length < 8589934592 →
       RCRep t (some n) h x_rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
       Claim.RepSortedIdxFrom h idxs i x_used →
       BaseSeams.addr h x_a a →
       ObsFn W "KernelRoles::walk_refs_except" [x_rc, x_refs, x_used, .field (i : F), x_a]
@@ -1264,7 +1264,7 @@ theorem walk_refs_except_walks {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root_.A
         cases sg272 with
         | n1_n0 m43 y52 y82 cs92 v115 m116 cs126 m146 cs157 v180 m181 cs191
             cs205 v208 m211 cs219 ev94 _ _ ev128 ev159 ev193 ev221 ev207 hc245 =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           have e1 : Heap.Extends h m181 :=
@@ -1276,13 +1276,13 @@ theorem walk_refs_except_walks {t : Ix.Kernel.RoleTable} {n : Nat} {a : _root_.A
               by rw [hc245]; simp, fun cl hm => by rw [hc245]; simp [hm]⟩⟩
         | n1_other m43 y52 y82 cs92 v115 m116 cs126 v145 m146 cs157
             ev94 _ _ ev128 ev159 hne246 _ _ _ =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           obtain ⟨hv, _⟩ := walk_covered_mk (hrc.mono ev128.heap_extends) ev159
           exact absurd hv hne246
         | other v42 m43 y52 y82 cs92 ev94 op88 op58 hne255 _ he262 _ =>
-          obtain ⟨hy, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨hy, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           refine ⟨by rw [he262], fun hin hne => ?_⟩
@@ -1321,7 +1321,7 @@ theorem walk_refs_except_full_walks {t : Ix.Kernel.RoleTable} {bAddr : _root_.Ad
       {h h' : Heap F} {calls : List (Call F)},
       i + refs.length < 8589934592 →
       Claim.RCFullRep t bAddr n h x_rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
       Claim.RepSortedIdxFrom h idxs i x_used →
       BaseSeams.addr h x_a a →
       ObsFn W "KernelRoles::walk_refs_except" [x_rc, x_refs, x_used, .field (i : F), x_a]
@@ -1358,7 +1358,7 @@ theorem walk_refs_except_full_walks {t : Ix.Kernel.RoleTable} {bAddr : _root_.Ad
         cases sg272 with
         | n1_n0 m43 y52 y82 cs92 v115 m116 cs126 m146 cs157 v180 m181 cs191
             cs205 v208 m211 cs219 ev94 _ _ ev128 ev159 ev193 ev221 ev207 hc245 =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           have e1 : Heap.Extends h m181 :=
@@ -1373,13 +1373,13 @@ theorem walk_refs_except_full_walks {t : Ix.Kernel.RoleTable} {bAddr : _root_.Ad
           exact hmem_w
         | n1_other m43 y52 y82 cs92 v115 m116 cs126 v145 m146 cs157
             ev94 _ _ ev128 ev159 hne246 _ _ _ =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           obtain ⟨hv, _⟩ := Claim.walk_covered_spec (hrc.mono ev128.heap_extends) ev159
           exact absurd hv hne246
         | other v42 m43 y52 y82 cs92 ev94 op88 op58 hne255 _ he262 _ =>
-          obtain ⟨hy, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨hy, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           refine ⟨by rw [he262], [], by simp [Claim.RecsClosed], fun hin hne => ?_⟩
@@ -1497,7 +1497,7 @@ private theorem validate_op_equations_walks {t : Ix.Kernel.RoleTable} {n : Nat}
           obtain ⟨extIdx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono extToScope) idxRun
           have extRawWalk : Heap.Extends rawHeap walkHeap :=
             extToScope.trans (extIdx.trans guardRun.heap_extends)
-          have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem walkHeap
+          have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem walkHeap
               c.refs.toList refsPtr := by
             obtain ⟨_, _, refsVal, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
             injection hv_c with _ _ hargs_c
@@ -1598,7 +1598,7 @@ private theorem validate_op_equations_full_walks {t : Ix.Kernel.RoleTable}
             obtain ⟨extIdx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono extToScope) idxRun
             have extRawWalk : Heap.Extends rawHeap walkHeap :=
               extToScope.trans (extIdx.trans guardRun.heap_extends)
-            have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem walkHeap
+            have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem walkHeap
                 c.refs.toList refsPtr := by
               obtain ⟨_, _, refsVal, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
               injection hv_c with _ _ hargs_c
@@ -3398,7 +3398,7 @@ def CertRefsGuardedIn (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (n : Nat) (a : _root_.Address) (c : Ixon.Constant) : Prop :=
   ∃ (h h' : Heap F) (x_rc x_refs x_used x_a r : SourceValue F) (cs : List (Call F)),
     Claim.RCFullRep t bAddr n h x_rc ∧
-    RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h c.refs.toList x_refs ∧
+    RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h c.refs.toList x_refs ∧
     Claim.RepSortedIdx h (BaseSeams.usedRefIdxs c) x_used ∧
     BaseSeams.addr h x_a a ∧
     ObsFn W "KernelClaim::assert_safe_refs_except" [x_rc, x_refs, x_used, x_a] h r h' cs ∧
@@ -3420,8 +3420,8 @@ record is not walked. -/
 def CertRefsWalkedIn (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (n : Nat) (thm a : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = thm ∧
-    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = thm ∧
+    Ixon.deConstantExact rawBytes = .ok c ∧
     CertRefsGuardedIn calls bAddr t n a c ∧
     ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
       c.refs.toList[j] ≠ a → RefWalkedUnderCtxIn calls bAddr t n c.refs.toList[j]
@@ -3440,7 +3440,7 @@ private theorem walk_refs_except_observed {t : Ix.Kernel.RoleTable} {bAddr : _ro
       {h h' : Heap F} {calls : List (Call F)},
       i + refs.length < 8589934592 →
       Claim.RCFullRep t bAddr n h x_rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
       Claim.RepSortedIdxFrom h idxs i x_used →
       BaseSeams.addr h x_a a →
       ObsFn W "KernelRoles::walk_refs_except" [x_rc, x_refs, x_used, .field (i : F), x_a]
@@ -3473,7 +3473,7 @@ private theorem walk_refs_except_observed {t : Ix.Kernel.RoleTable} {bAddr : _ro
         cases sg272 with
         | n1_n0 m43 y52 y82 cs92 v115 m116 cs126 m146 cs157 v180 m181 cs191
             cs205 v208 m211 cs219 ev94 _ _ ev128 ev159 ev193 ev221 ev207 hc245 =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           have e1 : Heap.Extends h m181 :=
@@ -3486,13 +3486,13 @@ private theorem walk_refs_except_observed {t : Ix.Kernel.RoleTable} {bAddr : _ro
               hsub_w⟩⟩
         | n1_other m43 y52 y82 cs92 v115 m116 cs126 v145 m146 cs157
             ev94 _ _ ev128 ev159 hne246 _ _ _ =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           obtain ⟨hv, _⟩ := Claim.walk_covered_spec (hrc.mono ev128.heap_extends) ev159
           exact absurd hv hne246
         | other v42 m43 y52 y82 cs92 ev94 op88 op58 hne255 _ he262 _ =>
-          obtain ⟨hy, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨hy, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm
           subst hh43'
           refine ⟨by rw [he262], fun hin hne => ?_⟩
@@ -3587,7 +3587,7 @@ private theorem validate_op_equations_observed {t : Ix.Kernel.RoleTable}
               Claim.load_verified_constant_de ha_raw rawRun
             obtain ⟨extIdx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono extToScope) idxRun
             have extRawIdx : Heap.Extends rawHeap idxHeap := extToScope.trans extIdx
-            have hrefs_idx : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem idxHeap
+            have hrefs_idx : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem idxHeap
                 c.refs.toList refsPtr := by
               obtain ⟨_, _, refsVal, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
               injection hv_c with _ _ hargs_c
@@ -3597,7 +3597,7 @@ private theorem validate_op_equations_observed {t : Ix.Kernel.RoleTable}
             have extIdxH : Heap.Extends h idxHeap := extRole.trans (extRaw.trans extRawIdx)
             have extRawWalk : Heap.Extends rawHeap walkHeap :=
               extToScope.trans (extIdx.trans guardRun.heap_extends)
-            have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem walkHeap
+            have hrefs_rep : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem walkHeap
                 c.refs.toList refsPtr := by
               obtain ⟨_, _, refsVal, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
               injection hv_c with _ _ hargs_c

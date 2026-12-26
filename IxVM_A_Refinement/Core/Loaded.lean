@@ -1,5 +1,4 @@
 import IxVM_A_Refinement.Core.Rep
-import Ix.IxVM_A.V05
 import IxCK.Ixon.Codec
 
 /-! # Loaded constants: IxVM's `KConstantInfo` and the kernel's `ConstantInfo`
@@ -36,7 +35,7 @@ open Aiur.Library Aiur.Library.List
 these (`Ingress::projection_addr`, `KernelDefEq::compute_iprj_addr`,
 `KernelCheck::projection_addr_ctor`) by serializing and hashing the record. -/
 def projAddr (info : Ixon.ConstantInfo) : _root_.Address :=
-  IxVM.V05.blake3 (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
+  Address.blake3Pure (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
 
 /-- The inductive-projection record of member `i` of the block `b`. -/
 def iprjAddr (b : _root_.Address) (i : Nat) : _root_.Address :=
@@ -54,9 +53,9 @@ def rprjAddr (b : _root_.Address) (i : Nat) : _root_.Address :=
 def dprjAddr (b : _root_.Address) (i : Nat) : _root_.Address :=
   projAddr (.dPrj ⟨i.toUInt64, b⟩)
 
-/-- The address of a projection record has 32 bytes: it is a hash. -/
-theorem projAddr_size (info : Ixon.ConstantInfo) : (projAddr info).hash.size = 32 :=
-  IxVM.V05.blake3_size _
+/-- The address of a projection record has 64 bytes: it is a hash. -/
+theorem projAddr_size (info : Ixon.ConstantInfo) : (projAddr info).hash.size = 64 :=
+  Cryptix.CertiBlake2b.Digest64.toBytes_size _
 
 /-- The address of a projection record is no marker. -/
 theorem projAddr_not_marker (info : Ixon.ConstantInfo) : ¬ IsProjMarker (projAddr info) :=
@@ -150,14 +149,14 @@ inductive CIRep (κ : _root_.Address → KKey) (h : Heap F) :
       (hv : ValRep κ h nl ty cv)
       (hcounts : ∃ nP nI nC : Nat, np = .field (nP : F) ∧ ni = .field (nI : F) ∧ nc = .field (nC : F) ∧
         nP < 72057594037927936 ∧ nI < 72057594037927936 ∧ nC < 72057594037927936)
-      (hkey : ∃ (b : Bytes.Address) (i : F), Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i ∧
+      (hkey : ∃ (b : Address64) (i : F), RepAddress64Ref addrTy h b blk ∧ idx = .field i ∧
         cv.name = κ (iprjAddr (ixAddr b) (ZMod.val i))) :
       CIRep κ h (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) (.indInfo cv caps)
   | ctor {nl ty blk ind cidx np nf u : SourceValue F} {cv : Ix.Kernel.ConstantVal .anon}
       {nP nF : Nat}
       (hv : ValRep κ h nl ty cv) (hnp : np = .field (nP : F)) (hnf : nf = .field (nF : F))
       (hcounts : nP < 72057594037927936 ∧ nF < 72057594037927936)
-      (hkey : ∃ (b : Bytes.Address) (i j : F), Bytes.RepAddressRef addrTy h b blk ∧ ind = .field i ∧
+      (hkey : ∃ (b : Address64) (i j : F), RepAddress64Ref addrTy h b blk ∧ ind = .field i ∧
         cidx = .field j ∧ cv.name = κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j))) :
       CIRep κ h (.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u]) (.ctorInfo cv nP nF)
   | recr {nl ty np ni nm nmi rules k u blk idx : SourceValue F}
@@ -168,7 +167,7 @@ inductive CIRep (κ : _root_.Address → KKey) (h : Heap F) :
       (hcounts : rP ≤ mI ∧ mI < 288230376151711744)
       (hrules : RulesRep κ h cv.levelParams 0 rules rls)
       (hk : k = .field 1 → ∃ rl, rls = [rl] ∧ rl.k = true ∧ rl.ctorParams = ZMod.val p)
-      (hkey : ∃ (b : Bytes.Address) (i : F), Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i ∧
+      (hkey : ∃ (b : Address64) (i : F), RepAddress64Ref addrTy h b blk ∧ idx = .field i ∧
         (cv.name = κ (ixAddr b) ∨ cv.name = κ (rprjAddr (ixAddr b) (ZMod.val i)))) :
       CIRep κ h (.construct kciEnum "Rec" [nl, ty, np, ni, nm, nmi, rules, k, u, blk, idx])
         (.recInfo cv mI rP rls)
@@ -206,14 +205,14 @@ theorem CIRep.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {v : Sour
   | quot hv hk => exact .quot (hv.mono ext) hk
   | induct hv hcounts hkey =>
     obtain ⟨b, i, hb, hi, hn⟩ := hkey
-    exact .induct (hv.mono ext) hcounts ⟨b, i, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hn⟩
+    exact .induct (hv.mono ext) hcounts ⟨b, i, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hn⟩
   | ctor hv hnp hnf hcounts hkey =>
     obtain ⟨b, i, j, hb, hi, hj, hn⟩ := hkey
-    exact .ctor (hv.mono ext) hnp hnf hcounts ⟨b, i, j, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hj, hn⟩
+    exact .ctor (hv.mono ext) hnp hnf hcounts ⟨b, i, j, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hj, hn⟩
   | recr hv hnp hni hnm hnmi hrP hmI hcounts hrules hk hkey =>
     obtain ⟨b, i, hb, hi, hn⟩ := hkey
     exact .recr (hv.mono ext) hnp hni hnm hnmi hrP hmI hcounts (hrules.mono ext) hk
-      ⟨b, i, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hn⟩
+      ⟨b, i, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hn⟩
 
 theorem CIPtrRep.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {p : SourceValue F}
     {ci : Ix.Kernel.ConstantInfo .anon} (ext : Heap.Extends h₁ h₂) (r : CIPtrRep κ h₁ p ci) :

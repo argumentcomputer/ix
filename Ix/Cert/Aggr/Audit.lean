@@ -224,11 +224,11 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {dA dB : IxVM.Refinement.Digest},
   IxVM.Consistency.ComposedSpec callsA callsB dA dB →
     ∀ {bytesB : ByteArray} {spec a : Address},
-      IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
-        IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
+      Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
+        IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {bytesA : ByteArray} {cA : Ix.Claim},
-            IxVM.V05.Claim.de bytesA = Except.ok cA →
-              IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesA) = dA →
+            Ix.Claim.de bytesA = Except.ok cA →
+              IxVM.Refinement.packDigest (Address.blake3Pure bytesA) = dA →
                 IxVM.Consistency.InScopeTyping cA →
                   ∀ {ctx : Ix.ClaimContext},
                     cA.context? = some ctx →
@@ -428,11 +428,11 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   {dA dB : IxVM.Refinement.Digest},
   IxVM.Consistency.ComposedSpec callsA callsB dA dB →
     ∀ {bytesB : ByteArray} {spec : Address},
-      IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
-        IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
+      Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
+        IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {bytesA : ByteArray} {cA : Ix.Claim},
-            IxVM.V05.Claim.de bytesA = Except.ok cA →
-              IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesA) = dA →
+            Ix.Claim.de bytesA = Except.ok cA →
+              IxVM.Refinement.packDigest (Address.blake3Pure bytesA) = dA →
                 IxVM.Consistency.InScopeTyping cA →
                   ∀ {ctx : Ix.ClaimContext},
                     cA.context? = some ctx →
@@ -603,8 +603,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec a : Address},
-      IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
-        IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
+      Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
+        IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds a assumed V entries →
               Ix.Cert.Aggr.ShardedModelConclusion shardCalls.flatten callsB
@@ -668,8 +668,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec : Address},
-      IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
-        IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
+      Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
+        IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds b assumed V entries →
               (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →
@@ -707,8 +707,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
   {dB : IxVM.Refinement.Digest},
   Ix.Cert.Aggr.ShardedComposedSpec shardCalls callsB ds dB →
     ∀ {bytesB : ByteArray} {spec : Address},
-      IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
-        IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
+      Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec b) →
+        IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
           ∀ {assumed : Bool} {V : IxVM.Refinement.View} {entries : List Ix.Cert.Aggr.ShardClaimEntry},
             Ix.Cert.Aggr.ClosedShardPartition ds b assumed V entries →
               (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) →

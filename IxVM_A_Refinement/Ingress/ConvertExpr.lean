@@ -1312,7 +1312,7 @@ inductive ConvertAnnotatedPath
       (m1 m2 m3 m4 : Heap F) (cs1 cs2 cs3 cs4 : List (Call F))
       (ld_e : loadValue h x_e = .ok (.construct "Ixon::Expr" "Prj" [x_tidx, x_fidx, x_inner]))
       (ev_tf : ObsFn W "UInt64::to_field" [x_tidx] h v_tidx m1 cs1)
-      (ev_lk : ObsFn W Names.«Lists::lookup<&[Field; 32]>» [x_refs, v_tidx] m1 x_taddr m2 cs2)
+      (ev_lk : ObsFn W Names.«Lists::lookup<&[Field; 64]>» [x_refs, v_tidx] m1 x_taddr m2 cs2)
       (ev_in : ObsFn W "Convert::convert_annotated"
         [x_inner, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes]
         m2 (.tuple [x_ki, x_n1]) m3 cs3)
@@ -1321,7 +1321,7 @@ inductive ConvertAnnotatedPath
       (hh' : h' = m4 ++ [.construct Core.kexprEnum "Proj" [x_taddr, v_fidx, x_ki]])
       (hcs : calls =
         (⟨"UInt64::to_field", [x_tidx], h⟩ : Call F) :: cs1 ++
-        ((⟨Names.«Lists::lookup<&[Field; 32]>», [x_refs, v_tidx], m1⟩ : Call F) :: cs2) ++
+        ((⟨Names.«Lists::lookup<&[Field; 64]>», [x_refs, v_tidx], m1⟩ : Call F) :: cs2) ++
         ((⟨"Convert::convert_annotated",
             [x_inner, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes], m2⟩ :
             Call F) :: cs3) ++
@@ -1613,7 +1613,7 @@ theorem convert_annotated_obs
     -- `let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));`
     obtain ⟨x_taddr, _, _, _, _, d_lk, mt_lk, d1, rfl⟩ := d_arm.letValue_inv
     obtain ⟨_, _, _, cs2, a_lk0, ev_lk, rfl⟩ := d_lk.call_inv
-    rw [Names.n16119986092388975791] at ev_lk
+    rw [Names.n1601991582551719342] at ev_lk
     ca_arg_var a_lk0 a_lk1
     obtain ⟨v_tidx, _, _, _, _, rfl, d_tf, a_lk2, rfl⟩ := a_lk1.cons_inv
     obtain ⟨_, _, _, cs1, a_tf0, ev_tf, rfl⟩ := d_tf.call_inv
@@ -1655,7 +1655,7 @@ theorem convert_annotated_obs
     exact ConvertAnnotatedPath.Prj _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ _ ld_e ev_tf ev_lk ev_in ev_ff (by simp [Value.type]) hm_st
       (by simp only [List.append_assoc, List.cons_append, List.nil_append, List.append_nil,
-        instanceName_plain_some, Names.n16119986092388975791])
+        instanceName_plain_some, Names.n1601991582551719342])
   -- Arm 6: Share(idx)
   rcases selectArm_cons_inv sel5 with ⟨mt5, rfl⟩ | ⟨_, sel6⟩
   · obtain ⟨_, hv5, -, ml5⟩ := matchPattern_construct_inv mt5
@@ -1748,7 +1748,7 @@ end AnnotObsMacros
 
 /-- Every `(addr, bytes)` pair in `pairs` was hashed in `cs` and hashes to `addr`. -/
 def HashedPairs (cs : List (Call F)) (pairs : List (_root_.Address × ByteArray)) : Prop :=
-  ∀ p ∈ pairs, Hashed cs p.2 ∧ IxVM.V05.blake3 p.2 = p.1
+  ∀ p ∈ pairs, Hashed cs p.2 ∧ Address.blake3Pure p.2 = p.1
 
 theorem HashedPairs.nil {cs : List (Call F)} : HashedPairs cs [] :=
   fun _ hp => nomatch hp
@@ -1805,11 +1805,11 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.sort uIdx)
         (.ptr (.enum Core.kexprEnum) addr)
   | ref {bound addr : Nat} {rIdx : UInt64} {uIdxs : Array UInt64}
-      {a : _root_.Address} {d : Bytes.Address} {ap lsp : SourceValue F} {ls : List Core.KLevel}
+      {a : _root_.Address} {d : Address64} {ap lsp : SourceValue F} {ls : List Core.KLevel}
       (hrIdx : rIdx.toNat < 72057594037927936)
       (href : refs[rIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (hls : uIdxs.toList.mapM (fun i => univs[i.toNat]?.map (Ix.Kernel.Reader.convUniv id)) =
         some ls)
       (rls : RawKLevelList h ls lsp)
@@ -1817,11 +1817,11 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.ref rIdx uIdxs)
         (.ptr (.enum Core.kexprEnum) addr)
   | recur {bound addr : Nat} {rIdx : UInt64} {uIdxs : Array UInt64}
-      {a : _root_.Address} {d : Bytes.Address} {ap lsp : SourceValue F} {ls : List Core.KLevel}
+      {a : _root_.Address} {d : Address64} {ap lsp : SourceValue F} {ls : List Core.KLevel}
       (hrIdx : rIdx.toNat < 72057594037927936)
       (hrec : recurAddrs[rIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (hls : uIdxs.toList.mapM (fun i => univs[i.toNat]?.map (Ix.Kernel.Reader.convUniv id)) =
         some ls)
       (rls : RawKLevelList h ls lsp)
@@ -1829,12 +1829,12 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.recur rIdx uIdxs)
         (.ptr (.enum Core.kexprEnum) addr)
   | prj {bound addr : Nat} {tIdx fIdx : UInt64} {inner : Ixon.Expr}
-      {a : _root_.Address} {d : Bytes.Address} {ap ip : SourceValue F}
+      {a : _root_.Address} {d : Address64} {ap ip : SourceValue F}
       (htIdx : tIdx.toNat < 72057594037927936)
       (hfIdx : fIdx.toNat < 72057594037927936)
       (href : refs[tIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (rin : RawConvExpr refs recurAddrs univs sharing blobs h bound inner ip)
       (cell : h[addr]? = some (.construct Core.kexprEnum "Proj"
         [ap, .field (fIdx.toNat : F), ip])) :
@@ -1909,13 +1909,13 @@ theorem RawConvExpr.mono {refs recurAddrs : List _root_.Address} {univs : List I
   | var hidx cell => exact .var hidx (ext.getElem?_eq cell)
   | sort huIdx hu rl cell => exact .sort huIdx hu (rl.mono ext) (ext.getElem?_eq cell)
   | ref hrIdx href hd ra hls rls cell =>
-    exact .ref hrIdx href hd (Bytes.repAddressRef_heapMono₂ _ ext ra) hls (rls.mono ext)
+    exact .ref hrIdx href hd (repAddress64Ref_heapMono₂ _ ext ra) hls (rls.mono ext)
       (ext.getElem?_eq cell)
   | recur hrIdx hrec hd ra hls rls cell =>
-    exact .recur hrIdx hrec hd (Bytes.repAddressRef_heapMono₂ _ ext ra) hls (rls.mono ext)
+    exact .recur hrIdx hrec hd (repAddress64Ref_heapMono₂ _ ext ra) hls (rls.mono ext)
       (ext.getElem?_eq cell)
   | prj htIdx hfIdx href hd ra _ cell ih =>
-    exact .prj htIdx hfIdx href hd (Bytes.repAddressRef_heapMono₂ _ ext ra) ih
+    exact .prj htIdx hfIdx href hd (repAddress64Ref_heapMono₂ _ ext ra) ih
       (ext.getElem?_eq cell)
   | str hbIdx href hmem rbs hs cell =>
     exact .str hbIdx href (hsub _ hmem) (Bytes.repByteStream_heapMono₂ _ ext rbs) hs
@@ -1932,12 +1932,12 @@ theorem RawConvExpr.mono {refs recurAddrs : List _root_.Address} {univs : List I
 /-! ## Operational proofs for `convert_expr`, `convert_annotated`, `convert_block`, `convert_root` -/
 
 private theorem addrList_inst_eq :
-    (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol = addressListEnum := by
+    (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol = addressListEnum := by
   decide +kernel
 
 private theorem addrLookup_inst_eq :
-    (Instance.mk "Lists::lookup" [.ptr (.array .field 32)]).symbol =
-      Names.«Lists::lookup<&[Field; 32]>» := by
+    (Instance.mk "Lists::lookup" [.ptr (.array .field 64)]).symbol =
+      Names.«Lists::lookup<&[Field; 64]>» := by
   decide +kernel
 
 private theorem exprList_inst_eq :
@@ -1953,11 +1953,11 @@ private theorem lookup_addr_spec {addrs : List _root_.Address} {listPtr r : Sour
     {idx : UInt64} {h h' : Heap F} {cs : List (Call F)}
     (hidx : idx.toNat < 72057594037927936)
     (hlist : RepList addressListEnum RepIxonAddressRef h addrs listPtr)
-    (ev : ObsFn W Names.«Lists::lookup<&[Field; 32]>» [listPtr, .field (idx.toNat : F)] h r h' cs) :
-    h' = h ∧ ∃ (a : _root_.Address) (d : Bytes.Address),
-      addrs[idx.toNat]? = some a ∧ Core.ixAddr d = a ∧ Bytes.RepAddressRef Core.addrTy h d r := by
+    (ev : ObsFn W Names.«Lists::lookup<&[Field; 64]>» [listPtr, .field (idx.toNat : F)] h r h' cs) :
+    h' = h ∧ ∃ (a : _root_.Address) (d : Address64),
+      addrs[idx.toNat]? = some a ∧ Core.ixAddr d = a ∧ RepAddress64Ref Core.addrTy h d r := by
   rw [← addrLookup_inst_eq] at ev
-  have hlist' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol
+  have hlist' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol
       RepIxonAddressRef h addrs listPtr := by
     rwa [addrList_inst_eq]
   obtain ⟨⟨a, hget, d, rfl, hd⟩, hh'⟩ := Lib.Lists.lookup_spec ev hlist'
@@ -2110,7 +2110,7 @@ private theorem convert_expr_go (fuel : Nat) :
         have ext_fin := Heap.Extends.snoc m235 (.construct Core.kexprEnum "Const" [v191, v234])
         exact ⟨ext1.trans ext_fin, .ref, _, 0, [], .inl rfl, rfl, .nil,
           (by simp [needsBinderAt, binderFlag]), .const (by simp <;> repeat' constructor), fun _ => .ref hlt href_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
+            (repAddress64Ref_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
             hls (rls.mono ext_fin) (by simp)⟩
       | sort cell | var cell | recur cell _ | prj cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
@@ -2129,7 +2129,7 @@ private theorem convert_expr_go (fuel : Nat) :
         have ext_fin := Heap.Extends.snoc m367 (.construct Core.kexprEnum "Const" [v323, v366])
         exact ⟨ext1.trans ext_fin, .recur, _, 0, [], .inl rfl, rfl, .nil,
           (by simp [needsBinderAt, binderFlag]), .const (by simp <;> repeat' constructor), fun _ => .recur hlt hrec_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
+            (repAddress64Ref_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
             hls (rls.mono ext_fin) (by simp)⟩
       | sort cell | var cell | ref cell _ | prj cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
@@ -2167,7 +2167,7 @@ private theorem convert_expr_go (fuel : Nat) :
         exact ⟨ext1.trans ext_fin, .prj hpre_in, _, 0, blobs_in, .inl rfl, rfl, hhp',
           (by simpa only [needsBinderAt] using hb0.symm.trans hneed_in),
           .proj (by simp <;> repeat' constructor) (HeapBinderLevels.mono ext_fin hlevels_in), fun _ => .prj ht_lt hf_lt href_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ ext_fin ha_rep)
+            (repAddress64Ref_heapMono₂ _ ext_fin ha_rep)
             ((hraw_in hb0).mono ext_fin (fun _ h => h)) (by simp)⟩
       | sort cell | var cell | ref cell _ | recur cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
@@ -2203,8 +2203,7 @@ private theorem convert_expr_go (fuel : Nat) :
         obtain ⟨hm692, a, d, href_get, hd_eq, ha_rep⟩ := lookup_addr_spec hb_lt hrefs ev704
         subst m692
         obtain ⟨ext_blob, bs, hst, hhashed, hblake⟩ := load_verified_blob_addr ha_rep ev747
-        have hst' : Bytes.RepByteStream Core.byteListEnum m735 bs v734 := by
-          simpa [Stream, byteStreamEnum_eq] using hst
+        have hst' : Bytes.RepByteStream Core.byteListEnum m735 bs v734 := hst
         obtain ⟨hm757, s, hs⟩ := utf8_validate_spec hst' ev769
         subst m757; subst m784; subst r h'
         have ext_fin := Heap.Extends.snoc m735
@@ -2233,8 +2232,7 @@ private theorem convert_expr_go (fuel : Nat) :
         obtain ⟨hm835, a, d, href_get, hd_eq, ha_rep⟩ := lookup_addr_spec hb_lt hrefs ev847
         subst m835
         obtain ⟨ext_blob, bs, hst, hhashed, hblake⟩ := load_verified_blob_addr ha_rep ev890
-        have hst' : Bytes.RepByteStream Core.byteListEnum m878 bs v877 := by
-          simpa [Stream, byteStreamEnum_eq] using hst
+        have hst' : Bytes.RepByteStream Core.byteListEnum m878 bs v877 := hst
         obtain ⟨hcanon, hm900⟩ := assert_nat_blob_canonical_spec hst' ev912
         subst m900
         obtain ⟨ext_limbs, limbs, rlimbs, hlast, hval⟩ := bytes_to_limbs_spec hst' ev934
@@ -3007,7 +3005,7 @@ private theorem convert_annotated_go (fuel : Nat) :
             repList_heapMono₂ _ repBinderNode_heapMono₂ ext_fin hns1, hplt1,
             hhp_in.sub (by rw [hcs]; intro c hc; simp [hc]),
             .prj ht_lt hf_lt href_get hd_eq
-              (Bytes.repAddressRef_heapMono₂ _ (ext3.trans ext_fin) ha_rep)
+              (repAddress64Ref_heapMono₂ _ (ext3.trans ext_fin) ha_rep)
               (hraw_in.mono ext_fin (fun _ hm => hm)) (by simp), ?_⟩
           intro tree represented
           obtain ⟨plan, planned, levels⟩ := trace_in tree represented

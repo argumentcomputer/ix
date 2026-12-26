@@ -22,7 +22,7 @@ open IxVM.Refinement.KernelLevels (RepKLevel)
 record and peer packages are constructed here; the base semantic facts and scoped semantic
 loads remain explicit. -/
 theorem native_ctor_scoped_of_records (hLevels : IxVM.Consistency.Levels)
-    {base : Core.Ctx} {block : Bytes.Address} {i : F} {T : KKey}
+    {base : Core.Ctx} {block : Address64} {i : F} {T : KKey}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (former : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)))
     (formerShape : former.value.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr block⟩)
@@ -56,7 +56,7 @@ theorem native_ctor_scoped_of_records (hLevels : IxVM.Consistency.Levels)
     (known : Ingress.CanonicalQueryCoverage base.E calls)
     (roleContext : Core.RCRep base.t base.lim h rc)
     (formerRep : Core.Tm base.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (sortRep : RepKLevel h indLevel pind)
     (observed : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
@@ -89,7 +89,7 @@ theorem native_ctor_scoped_of_records (hLevels : IxVM.Consistency.Levels)
 /-- Actual former and constructor loads supply every numeric count bound needed by the
 scoped constructor proof. -/
 theorem native_ctor_scoped_of_observed_bounds (hLevels : IxVM.Consistency.Levels)
-    {base : Core.Ctx} {block : Bytes.Address} {i : F} {T : KKey}
+    {base : Core.Ctx} {block : Address64} {i : F} {T : KKey}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (former : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)))
     (formerShape : former.value.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr block⟩)
@@ -106,7 +106,7 @@ theorem native_ctor_scoped_of_observed_bounds (hLevels : IxVM.Consistency.Levels
     {formerBlockArg formerPtr : SourceValue F} {formerHeap formerAfter : Heap F}
     {formerCalls : List (Call F)}
     (formerGood : Core.Good base formerCalls)
-    (formerBlockRep : Bytes.RepAddressRef Core.addrTy formerHeap block formerBlockArg)
+    (formerBlockRep : RepAddress64Ref Core.addrTy formerHeap block formerBlockArg)
     (formerLoad : ObsFn Core.W "Ingress::get_ci_iprj" [formerBlockArg, .field i]
       formerHeap formerPtr formerAfter formerCalls)
     (sortEq : Core.LvEq resSort indLevel)
@@ -124,7 +124,7 @@ theorem native_ctor_scoped_of_observed_bounds (hLevels : IxVM.Consistency.Levels
     (known : Ingress.CanonicalQueryCoverage base.E calls)
     (roleContext : Core.RCRep base.t base.lim h rc)
     (formerRep : Core.Tm base.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (sortRep : RepKLevel h indLevel pind)
     (observed : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
@@ -154,7 +154,7 @@ theorem native_ctor_scoped_of_observed_bounds (hLevels : IxVM.Consistency.Levels
 /-- The successful root trace supplies raw query facts and every count bound for the native
 constructor pass. Canonical hash coverage is supplied by the actual claim-phase witness. -/
 theorem native_ctor_scoped_of_root (hLevels : IxVM.Consistency.Levels)
-    {base : Core.Ctx} {block : Bytes.Address} {i : F} {T : KKey}
+    {base : Core.Ctx} {block : Address64} {i : F} {T : KKey}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     (former : Ingress.CanonicalRecordAt base.E (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)))
     (formerShape : former.value.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr block⟩)
@@ -175,7 +175,7 @@ theorem native_ctor_scoped_of_root (hLevels : IxVM.Consistency.Levels)
     {formerBlockArg formerPtr : SourceValue F} {formerHeap formerAfter : Heap F}
     {formerCalls : List (Call F)}
     (formerSubset : ∀ call ∈ formerCalls, call ∈ rootCalls)
-    (formerBlockRep : Bytes.RepAddressRef Core.addrTy formerHeap block formerBlockArg)
+    (formerBlockRep : RepAddress64Ref Core.addrTy formerHeap block formerBlockArg)
     (formerLoad : ObsFn Core.W "Ingress::get_ci_iprj" [formerBlockArg, .field i]
       formerHeap formerPtr formerAfter formerCalls)
     (sortEq : Core.LvEq resSort indLevel)
@@ -191,7 +191,7 @@ theorem native_ctor_scoped_of_root (hLevels : IxVM.Consistency.Levels)
     (subset : ∀ call ∈ calls, call ∈ rootCalls)
     (roleContext : Core.RCRep base.t base.lim h rc)
     (formerRep : Core.Tm base.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (sortRep : RepKLevel h indLevel pind)
     (observed : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
