@@ -151,7 +151,12 @@ def parse (text : String) : Except String (Array Pin) := do
     if pins.any (·.program == program) then throw s!"{program} is pinned twice"
     pins := pins.push { program, identity, key, entry }
   unless parameters do throw "the pins do not state their STARK parameters"
+  let v7StandaloneVkB2m16 : Array String := #[
+    "aggregation-v7", "aggregation-v7-vk64", "aggregation-v7-zk-vk64"
+  ]
   for (prog, b2m16Hex) in vkB2m16s do
+    if v7StandaloneVkB2m16.contains prog then
+      continue
     unless pins.any (·.program == prog) do
       throw s!"vk-b2m16 pins unknown program {prog}"
     pins := pins.map fun p =>
@@ -252,6 +257,59 @@ def compiledAggrProgram : String := "aggregation-c"
 aggregation circuit (`MultiStark.FixedIxvmKey`,
 `aggregation-a <package_blake3> <vk_blake3> <entry_index>`) in `tools/formal-aiur.keys`. -/
 def ixvmAFixedAggrProgram : String := "aggregation-a"
+
+/-- Program name of the Protocol `v7` (`Fp^5` + `BLAKE2b-512` + `B2M16`, `CDHZ25`
+`lb=3, q=187, qpow=28`) in-circuit recursive aggregator `MultiStark::ix_aggr_v7`. -/
+def aggrV7Program : String := "aggregation-v7"
+
+/-- Pinned Protocol `v7` & `v7-zk` verifying-key digests of `MultiStark::ix_aggr_v7`
+(`vk-b2m16 aggregation-v7`, `vk-b2m16 aggregation-v7-vk64`,
+`vk-b2m16 aggregation-v7-zk-vk64` in `tools/formal-aiur.keys`). -/
+structure V7AggrPin where
+  entry : Nat := 0
+  vkB2m16 : String
+  vkDigest64 : String
+  zkVkDigest64 : String
+  deriving BEq, Inhabited
+
+/-- Extract the optional pinned Protocol `v7` aggregator digests from `tools/formal-aiur.keys`
+text, after validating the whole file via `parse`. -/
+def parseV7AggrPin (text : String) : Except String (Option V7AggrPin) := do
+  let _ ← parse text
+  let mut vkB2m16? : Option String := none
+  let mut vkDigest64? : Option String := none
+  let mut zkVkDigest64? : Option String := none
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.startsWith "vk-b2m16 " then
+      match line.splitOn " " with
+      | ["vk-b2m16", "aggregation-v7", digest] => vkB2m16? := some digest
+      | ["vk-b2m16", "aggregation-v7-vk64", digest] => vkDigest64? := some digest
+      | ["vk-b2m16", "aggregation-v7-zk-vk64", digest] => zkVkDigest64? := some digest
+      | _ => pure ()
+  match vkB2m16?, vkDigest64?, zkVkDigest64? with
+  | some b2m, some vk64, some zk64 =>
+    return some { entry := 0, vkB2m16 := b2m, vkDigest64 := vk64, zkVkDigest64 := zk64 }
+  | none, none, none => return none
+  | _, _, _ =>
+    throw "incomplete Protocol v7 aggregation-v7 pin set in tools/formal-aiur.keys"
+
+/-- The committed Protocol `v7` recursive aggregator pin from `tools/formal-aiur.keys`. -/
+def pinnedAggregationV7 : IO V7AggrPin := do
+  let some pin ← IO.ofExcept ((parseV7AggrPin Ix.FormalAiurKeys.text).mapError
+      fun e => s!"tools/formal-aiur.keys: {e}")
+    | throw (IO.userError "tools/formal-aiur.keys pins no Protocol v7 aggregation-v7 digests")
+  return pin
+
+/-- Check that dense Protocol `v7` verifying-key bytes (`layout 8`) match the committed
+`aggregation-v7` `B2M16` digest in `tools/formal-aiur.keys`. -/
+def checkAggregationV7Vk (vkBytes : ByteArray) : IO V7AggrPin := do
+  let pin ← pinnedAggregationV7
+  let got := toString (Address.b2m16 vkBytes)
+  unless got == pin.vkB2m16 do
+    throw (IO.userError s!"the {aggrV7Program} verifying key B2M16 digest is not the pinned one: \
+      tools/formal-aiur.keys pins {pin.vkB2m16}, derived {got}")
+  return pin
 
 /-- Program names of the four certified `VerifyParams`-ABI frontend circuits in `tools/formal-aiur.keys`. -/
 def frontendParseProgram : String := "frontend-parse"

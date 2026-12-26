@@ -1,17 +1,19 @@
 module
 
 public import Ix.Cert.MultiStark.StarkKey
+public import Ix.Cert.V7.Envelope
 public import Ix.MultiStark.Wire
 public import Ix.Aiur.Protocol
 public import Ix.Aggr.Protocol
 public import Ix.Claim
 public import Ix.IxVM.ClaimHarness
 
-/-! # Pure-Lean Protocol `v6` STARK Verifier Bridge (`Ix.Cli.PureStarkVerifier`)
+/-! # Pure-Lean Protocol `v6` & `v7` STARK Verifier Bridge (`Ix.Cli.PureStarkVerifier`)
 
 The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-vk`
 (`Ix.Cli.BatchVerifier.checkProduction`): zero-FFI verification built on
-`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`.
+`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` (Protocol `v6`) and
+`MultiStark.V7.PureVerifierV7` (Protocol `v7` `F9 00` and hiding `v7-zk` `F9 02`).
 
 1. **Inner binary `v6` (`IXAIUR2` / `IXAGGR2`, also `--dynamic-claim`, `--aggregate --ixc`):**
    verifying-key validation (`Ix.Cert.MultiStark.StarkKey.validateV6`), then
@@ -24,6 +26,9 @@ The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-
    verifiers (`OuterCompact.outerAcceptsStrict`); no `ix verify` path calls this function (see
    `Ep1PureVerifier`). The Plonkish and standalone v1 forms were removed with those shrinkers.
    Hiding `--mode stark-zk` (`v6-zk`) is not read here.
+3. **Protocol `v7` (`F9 00`) & `v7-zk` (`F9 02`) pure-Lean bridge** (`V7Backend`,
+   `verifyProtocolV7Envelope`, `verifyProtocolV7ZkEnvelope`): fail-closed 141-byte `Ix.Cert.V7.V7Header`
+   validation paired with a zero-FFI `Cryptix.CertiFRI` `v7`/`v7-zk` verification backend.
 -/
 
 public section
@@ -55,6 +60,12 @@ structure Backend where
   verifyEp1AiurV3 :
     ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
     Nat → Nat → Nat → Except String Ep1VerifiedSummary
+
+/-- Executable pure-Lean Protocol `v7` (`F9 00`) & `v7-zk` (`F9 02`) verifier backend
+(implemented by `MultiStark.V7.PureVerifierV7` on `Cryptix.CertiFRI`; zero mutable state). -/
+structure V7Backend where
+  verifyV7Bytes : ByteArray → ByteArray → ByteArray → Bool
+  verifyV7ZkBytes : ByteArray → ByteArray → ByteArray → Bool
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8
@@ -92,6 +103,40 @@ def verifyProtocolV6 (vkBytes claimsBytes rawProofBytes : ByteArray)
         (thread Ix.Cli.PureStarkVerifierKernel.backend)")
   unless backend.verifyBatchBytes vkBytes claimsBytes rawProofBytes do
     throw (IO.userError "Protocol v6 STARK batch proof verification failed")
+
+/-- Pure-Lean Protocol `v7` (`F9 00`) envelope verification: validates the 141-byte
+`Ix.Cert.V7.V7Header` (`CDHZ25` floor, transparent `F9 00`, `saltBytes = 0`) and verifies the
+STARK batch body via `backend?` (failing closed when `none`). -/
+def verifyProtocolV7Envelope (vkBytes claimsBytes envelope : ByteArray)
+    (backend? : Option V7Backend := none) : IO Ix.Cert.V7.V7Header := do
+  let hdr ← IO.ofExcept <|
+    (Ix.Cert.V7.V7Header.decode envelope).mapError fun e =>
+      s!"Protocol v7 envelope header validation failed: {reprStr e}"
+  if hdr.zk then
+    throw (IO.userError "Protocol v7 verifier expected transparent F9 00 envelope, got F9 02")
+  let some backend := backend?
+    | throw (IO.userError "pure-Lean Protocol v7 STARK verifier backend is not provided")
+  let body := envelope.extract Ix.Cert.V7.v7HeaderLen envelope.size
+  unless backend.verifyV7Bytes vkBytes claimsBytes body do
+    throw (IO.userError "Protocol v7 STARK batch proof verification failed")
+  return hdr
+
+/-- Pure-Lean Protocol `v7-zk` (`F9 02`) envelope verification: validates the 141-byte
+`Ix.Cert.V7.V7Header` (`CDHZ25` floor, hiding `F9 02`, `fixedOuterShape = true`, `saltBytes = 64`)
+and verifies the STARK batch body via `backend?` (failing closed when `none`). -/
+def verifyProtocolV7ZkEnvelope (vkBytes claimsBytes envelope : ByteArray)
+    (backend? : Option V7Backend := none) : IO Ix.Cert.V7.V7Header := do
+  let hdr ← IO.ofExcept <|
+    (Ix.Cert.V7.V7Header.decode envelope).mapError fun e =>
+      s!"Protocol v7-zk envelope header validation failed: {reprStr e}"
+  if !hdr.zk then
+    throw (IO.userError "Protocol v7-zk verifier expected hiding F9 02 envelope, got F9 00")
+  let some backend := backend?
+    | throw (IO.userError "pure-Lean Protocol v7-zk STARK verifier backend is not provided")
+  let body := envelope.extract Ix.Cert.V7.v7HeaderLen envelope.size
+  unless backend.verifyV7ZkBytes vkBytes claimsBytes body do
+    throw (IO.userError "Protocol v7-zk STARK batch proof verification failed")
+  return hdr
 
 /-- Verify a direct `IXAIUR2` IxVM `Ixon.Proof` wrapper purely in Lean. -/
 def verifyIxvmProof (vkBytes : ByteArray) (ixvmEntry : Nat) (wrapper : Ixon.Proof)

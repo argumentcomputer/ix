@@ -1,6 +1,8 @@
 import MultiStark
 import MultiStark.FunctionGroups
 import MultiStark.Package
+import MultiStark.Modules.V7.AggregateV7Package
+import MultiStark.Modules.V7.PureVerifierV7
 import MultiStark.FixedIxvmKey
 import MultiStark.CompressGL
 import MultiStark.CompressGLBLS
@@ -74,37 +76,102 @@ def readOutputArg (args : List String) : Option String :=
   go (args.drop 1)
 
 unsafe def main (args : List String) : IO Unit := do
+  let mode := args.headD "check"
+  if mode == "verify-v7" then
+    let rest := args.drop 1
+    let isZk := rest.contains "--zk"
+    let tamperTest := rest.contains "--tamper-test"
+    let positional := rest.filter fun a => !a.startsWith "--"
+    match positional with
+    | [vkPath, claimsPath, envPath] =>
+      let vk ← IO.FS.readBinFile vkPath
+      let claims ← IO.FS.readBinFile claimsPath
+      let env ← IO.FS.readBinFile envPath
+      let t0 ← IO.monoNanosNow
+      match MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytes isZk vk claims env with
+      | .ok () =>
+        let dtMs := ((← IO.monoNanosNow) - t0) / 1000000
+        IO.println s!"ACCEPT (zk={isZk}, {dtMs} ms, env={env.size} B)"
+      | .error e =>
+        throw (IO.userError s!"REJECT (zk={isZk}): {e}")
+      if tamperTest then
+        let flipBit (bs : ByteArray) (idx : Nat) : ByteArray :=
+          bs.set! idx ((bs.get! idx) ^^^ 1)
+        let expectReject (tag : String) (zk' : Bool) (c' e' : ByteArray) : IO Unit := do
+          match MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytes zk' vk c' e' with
+          | .ok () => throw (IO.userError s!"TAMPER UNEXPECTED ACCEPT: {tag}")
+          | .error _ => pure ()
+        expectReject "header-1bit" isZk claims (flipBit env 20)
+        expectReject "body-1bit" isZk claims (flipBit env (141 + (env.size - 141) / 2))
+        expectReject "claim-1bit" isZk (flipBit claims (claims.size - 1)) env
+        expectReject "cross-mode" (!isZk) claims env
+        IO.println "TAMPER-SUITE: 4/4 REJECT (header-1bit, body-1bit, claim-1bit, cross-mode)"
+      return
+    | _ =>
+      throw (IO.userError "usage: stark-export verify-v7 [--zk] [--tamper-test] <vk.bin> <claims.bin> <envelope.bin>")
   let ixvmVkPath? ← readIxvmVkArg args
   let fixedHopPath? ← readFixedHopArg args
   let starkShrinkNarrow := args.contains "--stark-shrink-narrow"
+  let aggregateV7 := args.contains "--aggregate-v7"
   let defaultGroups := if starkShrinkNarrow || fixedHopPath?.isSome then
       []
+    else if aggregateV7 then
+      MultiStark.aggregateV7FunctionGroups
     else if ixvmVkPath?.isSome then
       MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups
     else MultiStark.functionGroups
   let groups ← readGroups args defaultGroups
   let curve ← readCurveArg args
-  let mode := args.headD "check"
-  unless ["check", "digest", "export", "export-trace", "grouping-snapshot"].contains mode do
-    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--compress-wrap|--stark-shrink|--stark-shrink-narrow|--fixed-hop FILE|--compress-gl|--compress-gl-bls12-381] [--ixvm-vk FILE] [--curve bn254|bls12-381] [--ungrouped|--groups FILE]")
+  unless ["check", "digest", "export", "export-trace", "grouping-snapshot", "verify-v7"].contains mode do
+    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--aggregate-v7|--compress-wrap|--stark-shrink|--stark-shrink-narrow|--fixed-hop FILE|--compress-gl|--compress-gl-bls12-381] [--ixvm-vk FILE] [--curve bn254|bls12-381] [--ungrouped|--groups FILE]")
   let aggregate := args.contains "--aggregate"
   let compressWrap := args.contains "--compress-wrap"
   let starkShrink := args.contains "--stark-shrink"
   let compressGLFlag := args.contains "--compress-gl"
   let compressGLBLSFlag := args.contains "--compress-gl-bls12-381"
   let selectedCount :=
-    (if aggregate then 1 else 0) + (if compressWrap then 1 else 0) +
+    (if aggregate then 1 else 0) + (if aggregateV7 then 1 else 0) + (if compressWrap then 1 else 0) +
     (if starkShrink then 1 else 0) + (if starkShrinkNarrow then 1 else 0) +
     (if fixedHopPath?.isSome then 1 else 0) +
     (if compressGLFlag then 1 else 0) + (if compressGLBLSFlag then 1 else 0)
   if selectedCount > 1 then
-    throw (IO.userError "--aggregate, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop, --compress-gl and --compress-gl-bls12-381 select different programs")
+    throw (IO.userError "--aggregate, --aggregate-v7, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop, --compress-gl and --compress-gl-bls12-381 select different programs")
   if ixvmVkPath?.isSome && !aggregate then
     throw (IO.userError "--ixvm-vk requires --aggregate")
   if compressGLBLSFlag && curve == some "bn254" then
     throw (IO.userError "--compress-gl-bls12-381 conflicts with --curve bn254")
   if !compressGLFlag && !compressGLBLSFlag && curve.isSome then
     throw (IO.userError "--curve is only supported with --compress-gl or --compress-gl-bls12-381")
+  if aggregateV7 then
+    if mode == "digest" then
+      IO.println MultiStark.aggregateV7Digest
+      return
+    IO.eprintln s!"MultiStark aggregate-v7 program {MultiStark.aggregateV7Digest}"
+    if mode == "export" || mode == "export-trace" then
+      let trace := mode == "export-trace"
+      IO.eprintln (if trace
+        then "Compiling Protocol v7 recursive aggregator bytecode, circuits and witness population plans..."
+        else "Compiling Protocol v7 recursive aggregator bytecode...")
+      let package ← MultiStark.V7.compileAggregateV7Package groups trace
+      let path := (readOutputArg args).getD "/tmp/ix-aggr-v7.ixa"
+      Artifact.write path package
+      IO.eprintln s!"Wrote {path}"
+      return
+    let prepared ← IO.ofExcept (Modules.prepare MultiStark.aggregateV7Program [MultiStark.aggregateV7Entry])
+    IO.eprintln "Compiling Protocol v7 recursive aggregator bytecode..."
+    let exported ← IO.ofExcept prepared.exportExecution
+    IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
+    if mode == "check" then return
+    let compiled ← IO.ofExcept (prepared.compileOptimized {})
+    let physical ← IO.ofExcept (Optimized.Physical.prepare compiled.circuit.artifact)
+    let (cfg, _) ← IO.ofExcept
+      (Trace.depthConfig MultiStark.modulus compiled.circuit.inlined.program physical)
+    let snapshot := Optimized.Grouping.Snapshot.capture compiled.circuit.artifact physical cfg
+      (exported.bytecode.functions.map (·.name) ++ exported.bytecode.maps.map (·.name)) groups
+    let path := (readOutputArg args).getD "/tmp/aggregate-v7-grouping.json"
+    IO.FS.writeFile path (toJson snapshot).compress
+    IO.eprintln s!"Wrote grouping snapshot {path}"
+    return
   if let some vkPath := fixedHopPath? then
     let vkBytes ← IO.FS.readBinFile vkPath
     let program := MultiStark.StarkShrinkNarrow.FixedHopKey.program vkBytes

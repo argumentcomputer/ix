@@ -78,6 +78,62 @@ pub fn allowed_blob(
 /// The version of the aggregate cache-key layout.
 pub const CACHE_VERSION: u64 = 2;
 
+/// Byte length of a Protocol `v7` (`Ext5` = 40 B) shard-range statement
+/// (`tag(1) || vk_b2m16(64) || count(4) || start(4) || end(4) || ext5(40) || active(4)`).
+pub const V7_RANGE_STATEMENT_LEN: usize = 121;
+
+/// Domain-separated cache-key FRI parameter encoding for Protocol `v7`
+/// (`MultiStark::ix_aggr_v7`), distinct from Protocol `v6` so cache entries
+/// never collide across protocols.
+pub fn v7_fri_parameter_bytes(
+  log_blowup: usize,
+  cap_height: usize,
+  log_final_poly_len: usize,
+  max_log_arity: usize,
+  num_queries: usize,
+  commit_pow_bits: usize,
+  query_pow_bits: usize,
+) -> Vec<u8> {
+  let mut out = Vec::with_capacity(4 + 7 * 8);
+  out.extend_from_slice(b"v7\0\0");
+  for v in [
+    log_blowup,
+    cap_height,
+    log_final_poly_len,
+    max_log_arity,
+    num_queries,
+    commit_pow_bits,
+    query_pow_bits,
+  ] {
+    out.extend_from_slice(&(v as u64).to_le_bytes());
+  }
+  out
+}
+
+/// Encode a canonical 121-byte Protocol `v7` shard-range statement matching
+/// `AggregationV7::aggr_parse_range_v7` / `aggr_output_range_v7`.
+pub fn encode_v7_range_statement(
+  vk_b2m16: &[u8; 64],
+  count: u32,
+  start: u32,
+  end: u32,
+  residual_ext5: [u64; 5],
+  active_count: u32,
+) -> Vec<u8> {
+  let mut out = Vec::with_capacity(V7_RANGE_STATEMENT_LEN);
+  out.push(0xE8);
+  out.extend_from_slice(vk_b2m16);
+  out.extend_from_slice(&count.to_le_bytes());
+  out.extend_from_slice(&start.to_le_bytes());
+  out.extend_from_slice(&end.to_le_bytes());
+  for limb in residual_ext5 {
+    out.extend_from_slice(&limb.to_le_bytes());
+  }
+  out.extend_from_slice(&active_count.to_le_bytes());
+  debug_assert_eq!(out.len(), V7_RANGE_STATEMENT_LEN);
+  out
+}
+
 /// The claims and cache keys of a proof system whose claims are canonical
 /// field words: the call channel, the entry index, then the packed digest
 /// of the claim (IxVM) or of the identity blob and the claim (`ix_aggr`).

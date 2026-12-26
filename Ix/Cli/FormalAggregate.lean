@@ -1,5 +1,6 @@
 module
 public import Ix.Cli.FormalAiur
+public import Ix.Cli.PureStarkVerifier
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.AiurCompression
@@ -1677,6 +1678,30 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
       IO.println s!"ok: aggregate {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
       IO.println statement
   return if devSrsAccepted then Ix.Cli.Options.exitPartial else 0
+
+/-- Verify a transparent Protocol `v7` (`F9 00`) `MultiStark::ix_aggr_v7` envelope purely
+in Lean against the committed `aggregation-v7` pin in `tools/formal-aiur.keys`. -/
+def verifyAggrV7Envelope (vkBytes allowed outClaimBytes envelope : ByteArray)
+    (backend? : Option PureStarkVerifier.V7Backend := none) : IO Ix.Cert.V7.V7Header := do
+  let pin ← FormalKeys.checkAggregationV7Vk vkBytes
+  let claimsBytes := PureStarkVerifier.aggrClaimsBytes allowed pin.entry outClaimBytes
+  let hdr ← PureStarkVerifier.verifyProtocolV7Envelope vkBytes claimsBytes envelope backend?
+  let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
+  unless hdrVkHex == pin.vkDigest64 do
+    throw (IO.userError s!"Protocol v7 envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.vkDigest64}")
+  return hdr
+
+/-- Verify a hiding Protocol `v7-zk` (`F9 02`) `MultiStark::ix_aggr_v7` envelope purely
+in Lean against the committed `aggregation-v7-zk-vk64` pin in `tools/formal-aiur.keys`. -/
+def verifyAggrV7ZkEnvelope (zkVkBytes allowed outClaimBytes envelope : ByteArray)
+    (backend? : Option PureStarkVerifier.V7Backend := none) : IO Ix.Cert.V7.V7Header := do
+  let pin ← FormalKeys.pinnedAggregationV7
+  let claimsBytes := PureStarkVerifier.aggrClaimsBytes allowed pin.entry outClaimBytes
+  let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes envelope backend?
+  let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
+  unless hdrVkHex == pin.zkVkDigest64 do
+    throw (IO.userError s!"Protocol v7-zk envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.zkVkDigest64}")
+  return hdr
 
 end Ix.Cli.FormalAggregate
 end
