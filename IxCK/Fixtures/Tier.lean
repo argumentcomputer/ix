@@ -1,5 +1,6 @@
 import IxCK.Kernel.Tier.Check
 import IxCK.Kernel.Cached.Installed
+import IxCK.Fixtures.Check
 
 /-! # The typing tier on hand-built declarations
 
@@ -65,13 +66,11 @@ def declinedAt (ds : List (TierDecl .source)) (i : Nat) (msg : String → Bool :
   | .ok _ => false
   | .error (e, j) => i == j && msg (toString e)
 
-/-! ## Typed -/
+/-! ## Fixture declarations -/
 
 /-- `loop : Sort 1 → Sort 1 := fun x => loop x`. -/
 def loopD : TierDecl .source :=
   .defs .part [(cv "loop" (arrow (ty 1) (ty 1)), lam (ty 1) (.app (const "loop") (.bvar 0)))]
-
-#guard typedNames [loopD] == some ["loop"]
 
 /-- A mutual block of three, each calling the next. -/
 def mutD : TierDecl .source :=
@@ -80,22 +79,9 @@ def mutD : TierDecl .source :=
     (cv "b" (arrow (ty 1) (ty 1)), lam (ty 1) (.app (const "c") (.bvar 0))),
     (cv "c" (arrow (ty 1) (ty 1)), lam (ty 1) (.app (const "a") (.bvar 0)))]
 
-#guard typedNames [mutD] == some ["c", "b", "a"]
-
 /-- `bad : ∀ p : Prop, p := fun p => bad p`. -/
 def badD : TierDecl .source :=
   .defs .part [(cv "bad" (.forallE (ty 0) (.bvar 0) bm), lam (ty 0) (.app (const "bad") (.bvar 0)))]
-
-#guard typedNames [loopD, badD] == some ["bad", "loop"]
-
-/- The fence: the logical fold refuses a safe declaration that names `bad`,
-which the logical environment never holds. -/
-#guard match Cached.checkDecls .verified [] #[.defnDecl (cv "useBad" (.forallE (ty 0) (.bvar 0) bm))
-    (const "bad") .opaque] with
-  | .ok _ => false
-  | .error (e, _) => ((toString e).splitOn "unknown constant").length > 1
-
-/-! ## Declined -/
 
 /-- `T : Sort 2 → Sort 2 := fun x => x` and `useT : T (Sort 1) := Sort 0`:
 typed only by unfolding `T`, which the tier keeps opaque. -/
@@ -104,45 +90,11 @@ def tD : TierDecl .source :=
 def useTD : TierDecl .source :=
   .defs .part [(cv "useT" (.app (const "T") (ty 1)), ty 0)]
 
-#guard typedNames [tD] == some ["T"]
-#guard declinedAt [tD, useTD] 1 (· == "invalid: type mismatch in definition useT")
-
-/- A value that names a constant the tier has not installed. -/
-#guard declinedAt [.defs .part [(cv "p" (ty 1), const "unsafeThing")]] 0
-
-/- The block's shape. -/
-#guard declinedAt [.defs .part []] 0
-#guard declinedAt [.defs .part [(cv "d" (ty 1), ty 0), (cv "d" (ty 1), ty 0)]] 0
-#guard declinedAt [.defs .part [(cv "e" (ty 1), ty 0), (cv "f" (ty 1) [0], ty 0)]] 0
-#guard declinedAt [.defs .part [(⟨.role .nat, [], ty 1⟩, ty 0)]] 0
-
-/-! ## The unsafe stage -/
-
 /-- `u : Sort 1 := Sort 0`, unsafe. -/
 def uD : TierDecl .source := .defs .unsaf [(cv "u" (ty 1), ty 0)]
 
-#guard typedNames [uD] == some ["u"]
-
-/- Unsafe code sees the partial constants: `w := fun x => loop x`, given
-before `loop`, is checked after it. -/
-#guard typedNames [.defs .unsaf [(cv "w" (arrow (ty 1) (ty 1)), lam (ty 1) (.app (const "loop") (.bvar 0)))],
-  loopD] == some ["w", "loop"]
-
-/- A partial block never sees an unsafe constant, even one given before it:
-the partial blocks are checked first, so `p := u` names nothing installed;
-the failure is reported at `p`'s input position. -/
-#guard declinedAt [uD, .defs .part [(cv "p" (ty 1), const "u")]] 1
-
-/- An unsafe opaque, typed in Lean's safe mode: it sees no tier constant. -/
+/-- An unsafe opaque, typed in Lean's safe mode: it sees no tier constant. -/
 def oD : TierDecl .source := .unsafeOpaque (cv "o" (ty 1)) (ty 0)
-#guard typedNames [loopD, oD] == some ["o", "loop"]
-#guard declinedAt [loopD, .unsafeOpaque (cv "o" (arrow (ty 1) (ty 1))) (const "loop")] 1
-#guard declinedAt [uD, .unsafeOpaque (cv "o" (ty 1)) (const "u")] 1
-/- nor may it take a tier constant's key -/
-#guard declinedAt [loopD, .unsafeOpaque (cv "loop" (ty 1)) (ty 0)] 1
-  (·.endsWith "duplicate declaration loop")
-/- unsafe code after it sees it -/
-#guard typedNames [oD, .defs .unsaf [(cv "v" (ty 1), const "o")]] == some ["v", "o"]
 
 /-- `lcProof : ∀ p : Prop, p`, an unsafe axiom (its header only). -/
 def lcProofD : TierDecl .source := .unsafeAxiom (cv "lcProof" (.forallE (ty 0) (.bvar 0) bm))
@@ -151,20 +103,78 @@ shape, a false statement proved by an unsafe axiom. -/
 def falseEqD : TierDecl .source :=
   .defs .unsaf [(cv "falseEq" (.forallE (ty 0) (.bvar 0) bm), lam (ty 0) (.app (const "lcProof") (.bvar 0)))]
 
-#guard typedNames [lcProofD] == some ["lcProof"]
-#guard typedNames [lcProofD, falseEqD] == some ["falseEq", "lcProof"]
-/- ... and never a constant of the logical environment: the logical fold
-refuses a safe declaration that names it. -/
-#guard match Cached.checkDecls .verified [] #[.defnDecl (cv "useFalseEq" (.forallE (ty 0) (.bvar 0) bm))
-    (const "falseEq") .opaque] with
-  | .ok _ => false
-  | .error (e, _) => ((toString e).splitOn "unknown constant").length > 1
+/-! ## Runtime checks -/
 
-/- Declined: an unsafe definition that types only by unfolding another (the
-tier keeps `T` opaque at every safety), and an axiom whose type is not a
-sort. -/
-#guard declinedAt [.defs .unsaf [(cv "T" (arrow (ty 2) (ty 2)), lam (ty 2) (.bvar 0))],
-  .defs .unsaf [(cv "useT" (.app (const "T") (ty 1)), ty 0)]] 1
-#guard declinedAt [.unsafeAxiom (cv "notAType" (lam (ty 0) (.bvar 0)))] 0
+set_option compiler.extract_closed false in
+def runChecks : IO (Nat × Nat) := do
+  let r ← Tests.Ix.Kernel.Fixtures.Runner.new "Tier"
+  -- Typed
+  r.check "typed_loop" (typedNames [loopD] == some ["loop"])
+  r.check "typed_mut3" (typedNames [mutD] == some ["c", "b", "a"])
+  r.check "typed_loop_bad" (typedNames [loopD, badD] == some ["bad", "loop"])
+  -- The fence: the logical fold refuses a safe declaration that names `bad`,
+  -- which the logical environment never holds.
+  r.check "logical_fence_bad" <|
+    match Cached.checkDecls .verified [] #[.defnDecl (cv "useBad" (.forallE (ty 0) (.bvar 0) bm))
+        (const "bad") .opaque] with
+    | .ok _ => false
+    | .error (e, _) => ((toString e).splitOn "unknown constant").length > 1
+  -- Declined
+  r.check "typed_tD" (typedNames [tD] == some ["T"])
+  r.check "declined_unfold_T"
+    (declinedAt [tD, useTD] 1 (· == "invalid: type mismatch in definition useT"))
+  -- A value that names a constant the tier has not installed.
+  r.check "declined_unknown_tier_const"
+    (declinedAt [.defs .part [(cv "p" (ty 1), const "unsafeThing")]] 0)
+  -- The block's shape.
+  r.check "declined_empty_block" (declinedAt [.defs .part []] 0)
+  r.check "declined_dup_name"
+    (declinedAt [.defs .part [(cv "d" (ty 1), ty 0), (cv "d" (ty 1), ty 0)]] 0)
+  r.check "declined_mismatched_lps"
+    (declinedAt [.defs .part [(cv "e" (ty 1), ty 0), (cv "f" (ty 1) [0], ty 0)]] 0)
+  r.check "declined_role_key"
+    (declinedAt [.defs .part [(⟨.role .nat, [], ty 1⟩, ty 0)]] 0)
+  -- The unsafe stage
+  r.check "typed_unsafe_u" (typedNames [uD] == some ["u"])
+  -- Unsafe code sees the partial constants: `w := fun x => loop x`, given
+  -- before `loop`, is checked after it.
+  r.check "typed_unsafe_sees_partial"
+    (typedNames [.defs .unsaf [(cv "w" (arrow (ty 1) (ty 1)), lam (ty 1) (.app (const "loop") (.bvar 0)))],
+      loopD] == some ["w", "loop"])
+  -- A partial block never sees an unsafe constant, even one given before it:
+  -- the partial blocks are checked first, so `p := u` names nothing installed;
+  -- the failure is reported at `p`'s input position.
+  r.check "declined_partial_sees_unsafe"
+    (declinedAt [uD, .defs .part [(cv "p" (ty 1), const "u")]] 1)
+  -- An unsafe opaque, typed in Lean's safe mode: it sees no tier constant.
+  r.check "typed_unsafeOpaque" (typedNames [loopD, oD] == some ["o", "loop"])
+  r.check "declined_unsafeOpaque_sees_partial"
+    (declinedAt [loopD, .unsafeOpaque (cv "o" (arrow (ty 1) (ty 1))) (const "loop")] 1)
+  r.check "declined_unsafeOpaque_sees_unsafe"
+    (declinedAt [uD, .unsafeOpaque (cv "o" (ty 1)) (const "u")] 1)
+  -- nor may it take a tier constant's key
+  r.check "declined_unsafeOpaque_dup_key"
+    (declinedAt [loopD, .unsafeOpaque (cv "loop" (ty 1)) (ty 0)] 1
+      (·.endsWith "duplicate declaration loop"))
+  -- unsafe code after it sees it
+  r.check "typed_unsafe_sees_unsafeOpaque"
+    (typedNames [oD, .defs .unsaf [(cv "v" (ty 1), const "o")]] == some ["v", "o"])
+  r.check "typed_lcProof" (typedNames [lcProofD] == some ["lcProof"])
+  r.check "typed_lcProof_falseEq" (typedNames [lcProofD, falseEqD] == some ["falseEq", "lcProof"])
+  -- ... and never a constant of the logical environment: the logical fold
+  -- refuses a safe declaration that names it.
+  r.check "logical_fence_falseEq" <|
+    match Cached.checkDecls .verified [] #[.defnDecl (cv "useFalseEq" (.forallE (ty 0) (.bvar 0) bm))
+        (const "falseEq") .opaque] with
+    | .ok _ => false
+    | .error (e, _) => ((toString e).splitOn "unknown constant").length > 1
+  -- Declined: an unsafe definition that types only by unfolding another (the
+  -- tier keeps `T` opaque at every safety), and an axiom whose type is not a sort.
+  r.check "declined_unsafe_unfold_T"
+    (declinedAt [.defs .unsaf [(cv "T" (arrow (ty 2) (ty 2)), lam (ty 2) (.bvar 0))],
+      .defs .unsaf [(cv "useT" (.app (const "T") (ty 1)), ty 0)]] 1)
+  r.check "declined_unsafeAxiom_not_sort"
+    (declinedAt [.unsafeAxiom (cv "notAType" (lam (ty 0) (.bvar 0)))] 0)
+  r.finish
 
 end Tests.Ix.Kernel.TierFixtures

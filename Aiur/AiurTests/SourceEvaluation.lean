@@ -19,58 +19,6 @@ fn read() -> Field { let &x = &9; x }
 fn key() -> Field { hint::<Field>(*(&3)) }
 "
 
-#guard program.aliases.length == 1 && program.consts.length == 1
-#guard (program.findFunction? "referenced").map (·.body) ==
-  some (.global "zeros" (some (.array .field 4)))
-#guard (program.findFunction? "repeated").any fun f => match f.body with
-  | .repeat (.literal 0) 4 => true
-  | _ => false
-#guard (program.findFunction? "pattern").any fun f => match f.body with
-  | .matchValue _ ((.repeat (.literal 0) 4, _) :: _) => true
-  | _ => false
-#guard (program.findFunction? "slice").any fun f => match f.body with
-  | .slice (.array _) 1 (some 3) => true
-  | _ => false
-#guard (program.findFunction? "read").any fun f => match f.body with
-  | .letValue (.load (.bind "x")) (.store _) (.var "x") => true
-  | _ => false
-
--- These fuel bounds distinguish native source execution from desugared code.
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  s.run "repeated" [] 2) == .ok (.tuple [0, 0, 0, 0], [])
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  s.coreRun "repeated" [] 2) == .error (reprStr EvalError.outOfFuel)
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  s.run "slice" [] 3) == .ok (.tuple [2, 3], [])
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  s.run "stored" [] 3) == .ok (.tuple [], [7])
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  s.run "read" [] 3) == .ok (9, [9])
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  let q ← Generic.specialize s ["repeated", "slice", "stored", "read"]
-  q.run "repeated" [] 2) == .ok (.tuple [0, 0, 0, 0], [])
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  let q ← Generic.specialize s ["repeated"]
-  return q.instances.any fun (name, f) => name == "repeated" && f.any fun (f : Generic.SourceFunction Rat) => match f.body with
-    | .repeat (.literal 0) 4 => true
-    | _ => false) == .ok true
-
--- A hint's key is executed ordinarily; only the supplied witness is nondeterministic.
-#guard (do
-  let s ← Generic.prepare (program.toField Rat)
-  let q ← Generic.specialize s ["key"]
-  let provider := s.checkedHints fun _ key => match key with
-    | .field 3 => .ok (.field 12)
-    | _ => .error .unavailable
-  q.run "key" [] (hints := provider)) == .ok (12, [3])
-
 -- The predicate exposes the native operation, including the zero-repeat heap.
 example (world : Generic.SourceSemantics.World Rat) :
     Generic.SourceSemantics.EvalExpr world [] []
@@ -153,12 +101,6 @@ example [Field F] [DecidableEq F] {s : Generic.Source F}
 #guard_msgs in
 #print axioms Generic.Compiled.checkMemo_acyclic_sound
 
--- Lowered empty projections alone would accept a scalar. The compiler's
--- source-scope certificate still requires an array operand and valid bounds.
-#guard (Generic.Expr.slice (.literal (0 : Rat)) 0 (some 0)).checkLowerTypes { functions := [] } [] [] == none
-#guard (Generic.Expr.slice (.array ([] : List (Generic.Expr Rat))) 0 (some 0)).checkLowerTypes { functions := [] } [] [] == some (.tuple [])
-#guard (Generic.Expr.slice (.array ([] : List (Generic.Expr Rat))) 1 (some 1)).checkLowerTypes { functions := [] } [] [] == none
-
 -- Const expansion is a compiler operation with a proof on the independent
 -- native predicate, including the exact resulting heap.
 example [Field F] [DecidableEq F] (s : Generic.Source F)
@@ -167,5 +109,64 @@ example [Field F] [DecidableEq F] (s : Generic.Source F)
       Generic.SourceSemantics.EvalExpr s.world [] locals prepared before value after :=
   Generic.SourceSemantics.expression_preparation_iff s.program s.world
     (fun _ _ => rfl) rfl depth types expr expanded locals before value after
+
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"source-evaluation check failed: {label}")
+
+def run : IO Unit := do
+  let checks : List (String × Bool) := [
+    ("aliases and consts", program.aliases.length == 1 && program.consts.length == 1),
+    ("referenced body", (program.findFunction? "referenced").map (·.body) ==
+      some (.global "zeros" (some (.array .field 4)))),
+    ("repeated body", (program.findFunction? "repeated").any fun f => match f.body with
+      | .repeat (.literal 0) 4 => true
+      | _ => false),
+    ("pattern body", (program.findFunction? "pattern").any fun f => match f.body with
+      | .matchValue _ ((.repeat (.literal 0) 4, _) :: _) => true
+      | _ => false),
+    ("slice body", (program.findFunction? "slice").any fun f => match f.body with
+      | .slice (.array _) 1 (some 3) => true
+      | _ => false),
+    ("read body", (program.findFunction? "read").any fun f => match f.body with
+      | .letValue (.load (.bind "x")) (.store _) (.var "x") => true
+      | _ => false),
+    ("repeated fuel 2", (do
+      let s ← Generic.prepare (program.toField Rat)
+      s.run "repeated" [] 2) == .ok (.tuple [0, 0, 0, 0], [])),
+    ("coreRun repeated fuel 2 outOfFuel", (do
+      let s ← Generic.prepare (program.toField Rat)
+      s.coreRun "repeated" [] 2) == .error (reprStr EvalError.outOfFuel)),
+    ("slice fuel 3", (do
+      let s ← Generic.prepare (program.toField Rat)
+      s.run "slice" [] 3) == .ok (.tuple [2, 3], [])),
+    ("stored fuel 3", (do
+      let s ← Generic.prepare (program.toField Rat)
+      s.run "stored" [] 3) == .ok (.tuple [], [7])),
+    ("read fuel 3", (do
+      let s ← Generic.prepare (program.toField Rat)
+      s.run "read" [] 3) == .ok (9, [9])),
+    ("specialized repeated fuel 2", (do
+      let s ← Generic.prepare (program.toField Rat)
+      let q ← Generic.specialize s ["repeated", "slice", "stored", "read"]
+      q.run "repeated" [] 2) == .ok (.tuple [0, 0, 0, 0], [])),
+    ("specialized repeated native AST", (do
+      let s ← Generic.prepare (program.toField Rat)
+      let q ← Generic.specialize s ["repeated"]
+      return q.instances.any fun (name, f) => name == "repeated" && f.any fun (f : Generic.SourceFunction Rat) => match f.body with
+        | .repeat (.literal 0) 4 => true
+        | _ => false) == .ok true),
+    ("hint key evaluated", (do
+      let s ← Generic.prepare (program.toField Rat)
+      let q ← Generic.specialize s ["key"]
+      let provider := s.checkedHints fun _ key => match key with
+        | .field 3 => .ok (.field 12)
+        | _ => .error .unavailable
+      q.run "key" [] (hints := provider)) == .ok (12, [3])),
+    ("slice scalar rejected", (Generic.Expr.slice (.literal (0 : Rat)) 0 (some 0)).checkLowerTypes { functions := [] } [] [] == none),
+    ("slice empty ok", (Generic.Expr.slice (.array ([] : List (Generic.Expr Rat))) 0 (some 0)).checkLowerTypes { functions := [] } [] [] == some (.tuple [])),
+    ("slice oob rejected", (Generic.Expr.slice (.array ([] : List (Generic.Expr Rat))) 1 (some 1)).checkLowerTypes { functions := [] } [] [] == none)
+  ]
+  for (label, ok) in checks do expect label ok
+  IO.println s!"Passed {checks.length} source-evaluation checks."
 
 end AiurSourceEvaluationTests

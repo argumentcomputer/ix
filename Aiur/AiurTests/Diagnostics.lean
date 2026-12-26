@@ -34,10 +34,6 @@ fn failure() -> Field { failing() }
 fn forever() -> Field { debug!(\"loop\"); forever() }
 "
 
-#guard (source.findFunction? "identity").any fun f => match f.body with
-  | .letValue _ (.builtin (.ascribe _) [_]) (.builtin (.ascribe _) [_]) => true
-  | _ => false
-
 def checks : List (String × Except String (SourceValue Rat × Heap Rat)) := [
   ("annotated", .ok (7, [3])),
   ("logged", .ok (9, [1, 2])),
@@ -69,6 +65,10 @@ run_cmd do
     | .ok _ => throwError "unexpectedly accepted: {text}"
 
 def run : IO Unit := do
+  unless (source.findFunction? "identity").any fun f => match f.body with
+      | .letValue _ (.builtin (.ascribe _) [_]) (.builtin (.ascribe _) [_]) => true
+      | _ => false do
+    throw (IO.userError "identity ascribe AST mismatch")
   let .ok s := Generic.prepare (source.toField Rat) | throw (IO.userError "diagnostic source failed to check")
   for (name, expected) in checks do
     let actual := s.run name []

@@ -2,9 +2,8 @@ import Lake
 open Lake DSL
 
 /-! The mode lane's tests, kernel package only (see README.md): the differential
-tester `difftest` (engineer MT's, with MU's recognisers), built against this
-tree's `IxCK` package. The driver `Main.lean` and `Findings.lean` are run
-interpreted and are not targets of this package. -/
+tester `difftest` and the compiled unit/finding suite `mode-repair-tests`, built
+against this tree's `IxCK` package. -/
 
 package «mode-repair-tests»
 
@@ -16,3 +15,7 @@ lean_lib DiffTest where
 @[default_target]
 lean_exe difftest where
   root := `DiffTest.Main
+
+@[default_target]
+lean_exe «mode-repair-tests» where
+  root := `Main

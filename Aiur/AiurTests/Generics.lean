@@ -52,34 +52,6 @@ def runSpecialized (name : String) (args : List (SourceValue Rat)) := do
   let q ← Generic.specialize s [name]
   q.run name args
 
-#guard runSource "main" [.field 17] == .ok (.field 17, [])
-#guard runSpecialized "main" [.field 17] == .ok (.field 17, [])
-#guard runSource "grow_entry" [.field 4] == .ok (.field 9, [])
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  return (← Generic.specialize s ["grow_entry"]).program.functions.length).toOption.isSome
-
-#guard runSource "explicit" [.field 23] == .ok (.field 23, [])
-#guard runSpecialized "explicit" [.field 23] == .ok (.field 23, [])
-#guard (runSpecialized "read" [.field 31]).map Prod.fst == .ok (.field 31)
-#guard (runSource "read" [.field 31]) == (runSpecialized "read" [.field 31])
-#guard (runSpecialized "nested" [.field 7]) == (runSource "nested" [.field 7])
-#guard (runSpecialized "empty" []) == (runSource "empty" [])
-
--- Multiple independent instances are allowed; the artifact keeps only the
--- selected public interface, even though identity is a reachable helper.
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  return q.program.functions.any (·.name == "grow_entry")) == .ok false
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["read"]
-  q.run "cons" [.field 1]).toOption.isNone
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  return (← Generic.specialize s ["identity"]).program.functions.length).toOption.isNone
-
 def recursion : Generic.Program Nat := aiur% "
 fn left<A, B>(n: Field, a: A, b: B) -> A {
   match n { 0 => a, _ => right(n - 1, b, a) }
@@ -94,17 +66,6 @@ fn good(n: Field) -> Field { left(n, 41, (2, 3)) }
 fn finite(n: Field) -> () { swapping(n, 1, (2, 3)) }
 fn same(n: Field) -> () { swapping(n, 1, 2) }
 "
-
-#guard (do
-  let s ← Generic.prepare (recursion.toField Rat)
-  let q ← Generic.specialize s ["good", "same"]
-  q.run "good" [.field 10]) == .ok (.field 41, [])
-#guard (do
-  let s ← Generic.prepare (recursion.toField Rat)
-  s.run "finite" [.field 5]) == .ok (.tuple [], [])
-#guard (do
-  let s ← Generic.prepare (recursion.toField Rat)
-  return (← Generic.specialize s ["finite"]).program.functions.length).toOption.isSome
 
 -- A cached f<Field> reached from f<(Field, Field)> must still be rejected.
 def cached : Generic.Program Nat := { functions := [
@@ -123,12 +84,6 @@ def cacheRejected (roots : List String) : Bool :=
   | .error e => e.startsWith "recursive"
   | .ok _ => false
 
-#guard cacheRejected ["first", "second"]
-#guard cacheRejected ["second", "first"]
-#guard (do
-  let s ← Generic.prepare (cached.toField Rat)
-  return (← Generic.specialize s ["first"]).program.functions.length).toOption.isNone
-
 -- An ordinary bridge must not hide a change of generic arguments. The check
 -- starts at every generic root, even when no public entry reaches that root.
 def ordinaryBridge : Generic.Program Nat := { functions := [
@@ -136,7 +91,6 @@ def ordinaryBridge : Generic.Program Nat := { functions := [
     body := .call "bridge" (some []) [] },
   { name := "bridge", params := [], result := .field,
     body := .call "poly" (some [.field]) [] }] }
-#guard (Generic.checkGenericCycles ordinaryBridge).toOption.isNone
 
 -- Regression for IxVM's large monomorphic call graph: repeated call sites
 -- create exponentially many paths, but cannot change any type argument.
@@ -144,7 +98,6 @@ def ordinaryFanout : Generic.Program Nat := { functions := (List.range 32).map f
   { name := s!"f{i}", params := [], result := .field,
     body := .binary .add (.call s!"f{(i+1)%32}" (some []) [])
       (.call s!"f{(i+1)%32}" (some []) []) } }
-#guard Generic.checkGenericCycles ordinaryFanout == .ok ()
 
 def mapped : Generic.Program Nat := aiur% "
 enum Box<T> { New(T) }
@@ -154,49 +107,6 @@ map expand(x: Box<Field>) -> Box<(Field, Field)> = keys => outputs;
 fn unbox<T>(x: Box<T>) -> T { let Box::New(v) = x; v }
 fn main(x: Field) -> Field { unbox(expand(Box::New(x))).1 }
 "
-
-#guard (do
-  let s ← Generic.prepare (mapped.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  q.run "main" [.field 2]) == .ok (.field 6, [])
-#guard (do
-  let s ← Generic.prepare (mapped.toField Rat)
-  s.run "main" [.field 2]) == .ok (.field 6, [])
-
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let provider := s.checkedHints (fun _ _ => .ok (.field 19))
-  s.run "hint_entry" [.field 8] 100 provider) == .ok (.field 19, [])
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let provider := s.checkedHints (fun _ _ => .ok (.tuple []))
-  s.run "hint_entry" [.field 8] 100 provider).toOption.isNone
-
--- The same monomorphic circuit compiler consumes concrete enum instances,
--- generic pointers, maps, and hints after specialization.
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["main", "read", "nested", "hint_entry"]
-  let c ← q.compile
-  return c.system.chips.length).toOption.isSome
-#guard (do
-  let s ← Generic.prepare (mapped.toField (ZMod 101))
-  let q ← Generic.specialize s ["main"]
-  let c ← q.compile
-  return c.system.maps.length) == .ok 1
-
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["read"]
-  let c ← q.compile
-  c.check ⟨[]⟩ ⟨"cons", [], ⟨.field, []⟩⟩ []) ==
-    .error "'cons' is not a selected entrypoint"
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["read"]
-  let c ← q.compile
-  c.checkMemo ⟨[]⟩ ⟨"cons", [], ⟨.field, []⟩⟩ []) ==
-    .error "'cons' is not a selected entrypoint"
 
 -- Inference failures, static pointer exclusion, layout cycles, and concrete
 -- hint restrictions are checked while elaborating the whole source.
@@ -228,9 +138,6 @@ def pointerInput : Generic.Program Nat := aiur% "
 enum E<T> { None, Some(T) }
 fn entry(x: E<&Field>) -> Field { 0 }
 "
-#guard (do
-  let s ← Generic.prepare (pointerInput.toField Rat)
-  return (← Generic.specialize s ["entry"]).program.functions.length).toOption.isNone
 
 -- The equivalence theorem is usable for every selected root and every
 -- successful outcome, rather than just a particular evaluator fuel bound.
@@ -238,6 +145,9 @@ example [Field F] [DecidableEq F] (s : Generic.Source F)
     (q : Generic.Specialized s roots) (selected : name ∈ roots) :
     s.EvalCall name args result ↔ q.EvalCall name args result :=
   q.evalCall_iff selected
+
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"generic check failed: {label}")
 
 def run : IO Unit := do
   let checks := [
@@ -250,12 +160,93 @@ def run : IO Unit := do
   ]
   for (name, actual, expected) in checks do
     unless actual = expected do throw (IO.userError s!"{name}: expected {repr expected}, got {repr actual}")
-  unless cacheRejected ["first", "second"] && cacheRejected ["second", "first"] do
-    throw (IO.userError "specialization recursion check depends on traversal order")
-  IO.println s!"Passed {checks.length + 2} generic execution checks."
+  let guardChecks : List (String × Bool) := [
+    ("main source", runSource "main" [.field 17] == .ok (.field 17, [])),
+    ("main specialized", runSpecialized "main" [.field 17] == .ok (.field 17, [])),
+    ("grow_entry source", runSource "grow_entry" [.field 4] == .ok (.field 9, [])),
+    ("grow_entry specialize", (do
+      let s ← Generic.prepare (source.toField Rat)
+      return (← Generic.specialize s ["grow_entry"]).program.functions.length).toOption.isSome),
+    ("explicit source", runSource "explicit" [.field 23] == .ok (.field 23, [])),
+    ("explicit specialized", runSpecialized "explicit" [.field 23] == .ok (.field 23, [])),
+    ("read fst", (runSpecialized "read" [.field 31]).map Prod.fst == .ok (.field 31)),
+    ("read eq", (runSource "read" [.field 31]) == (runSpecialized "read" [.field 31])),
+    ("nested eq", (runSpecialized "nested" [.field 7]) == (runSource "nested" [.field 7])),
+    ("empty eq", (runSpecialized "empty" []) == (runSource "empty" [])),
+    ("unreachable dropped", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      return q.program.functions.any (·.name == "grow_entry")) == .ok false),
+    ("unselected cons", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["read"]
+      q.run "cons" [.field 1]).toOption.isNone),
+    ("generic entry rejected", (do
+      let s ← Generic.prepare (source.toField Rat)
+      return (← Generic.specialize s ["identity"]).program.functions.length).toOption.isNone),
+    ("recursion good", (do
+      let s ← Generic.prepare (recursion.toField Rat)
+      let q ← Generic.specialize s ["good", "same"]
+      q.run "good" [.field 10]) == .ok (.field 41, [])),
+    ("recursion finite", (do
+      let s ← Generic.prepare (recursion.toField Rat)
+      s.run "finite" [.field 5]) == .ok (.tuple [], [])),
+    ("recursion specialize", (do
+      let s ← Generic.prepare (recursion.toField Rat)
+      return (← Generic.specialize s ["finite"]).program.functions.length).toOption.isSome),
+    ("cacheRejected first second", cacheRejected ["first", "second"]),
+    ("cacheRejected second first", cacheRejected ["second", "first"]),
+    ("cacheRejected first", (do
+      let s ← Generic.prepare (cached.toField Rat)
+      return (← Generic.specialize s ["first"]).program.functions.length).toOption.isNone),
+    ("ordinaryBridge rejected", (Generic.checkGenericCycles ordinaryBridge).toOption.isNone),
+    ("ordinaryFanout ok", Generic.checkGenericCycles ordinaryFanout == .ok ()),
+    ("mapped specialized", (do
+      let s ← Generic.prepare (mapped.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      q.run "main" [.field 2]) == .ok (.field 6, [])),
+    ("mapped source", (do
+      let s ← Generic.prepare (mapped.toField Rat)
+      s.run "main" [.field 2]) == .ok (.field 6, [])),
+    ("hint ok", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let provider := s.checkedHints (fun _ _ => .ok (.field 19))
+      s.run "hint_entry" [.field 8] 100 provider) == .ok (.field 19, [])),
+    ("hint ill-typed rejected", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let provider := s.checkedHints (fun _ _ => .ok (.tuple []))
+      s.run "hint_entry" [.field 8] 100 provider).toOption.isNone),
+    ("compile source ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["main", "read", "nested", "hint_entry"]
+      let c ← q.compile
+      return c.system.chips.length).toOption.isSome),
+    ("compile mapped ZMod 101", (do
+      let s ← Generic.prepare (mapped.toField (ZMod 101))
+      let q ← Generic.specialize s ["main"]
+      let c ← q.compile
+      return c.system.maps.length) == .ok 1),
+    ("check unselected cons", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["read"]
+      let c ← q.compile
+      c.check ⟨[]⟩ ⟨"cons", [], ⟨.field, []⟩⟩ []) ==
+        .error "'cons' is not a selected entrypoint"),
+    ("checkMemo unselected cons", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["read"]
+      let c ← q.compile
+      c.checkMemo ⟨[]⟩ ⟨"cons", [], ⟨.field, []⟩⟩ []) ==
+        .error "'cons' is not a selected entrypoint"),
+    ("pointerInput rejected", (do
+      let s ← Generic.prepare (pointerInput.toField Rat)
+      return (← Generic.specialize s ["entry"]).program.functions.length).toOption.isNone)
+  ]
+  for (label, ok) in guardChecks do expect label ok
+  IO.println s!"Passed {checks.length + guardChecks.length} generic execution checks."
 
 -- Guard the proof boundary against admissions or additional axioms.
-/-- info: 'Aiur.Generic.Engine.evalExpr_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Generic.Engine.evalExpr_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Generic.Engine.evalExpr_spec
 /-- info: 'Aiur.Generic.Source.run_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/

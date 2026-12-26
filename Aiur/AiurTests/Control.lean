@@ -71,10 +71,6 @@ fn branch_calls(x: Field) -> Field {
 }
 "
 
-#guard (source.findFunction? "callee").map (·.body) ==
-  some (.control (.exit .function) (.literal 4))
-#guard (source.findFunction? "shadow").any fun definition => Generic.ControlLower.hasControl definition.body
-
 abbrev Result := Except String (SourceValue Rat × Heap Rat)
 
 def checks : List (String × List (SourceValue Rat) × Result) := [
@@ -107,25 +103,6 @@ def checkExecutions : Except String Unit := do
       if actual != expected then throw s!"{name} ({mode}): expected {repr expected}, got {repr actual}"
     let _ ← q.compile
 
-#guard checkExecutions == .ok ()
-
--- The dynamic hint key retains ordinary allocations; an earlier return skips it.
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["hinted"]
-  let provider : HintDispatcher Rat := fun _ key => match key with
-    | .field 3 => .ok (.field (29 : Rat))
-    | _ => .error HintError.unavailable
-  let direct := s.checkedHints provider
-  let core := HintProvider.checked q.program.enums provider
-  return [s.run "hinted" [1] (hints := direct), q.run "hinted" [1] (hints := direct),
-    q.coreRun "hinted" [1] (hints := core), q.coreRun "hinted" [0]]) =
-      .ok [.ok (29, [3]), .ok (29, [3]), .ok (29, [3]), .ok (7, [])]
-
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  s.run "callee" [] 0) == .error (reprStr EvalError.outOfFuel)
-
 -- A concrete row on the return arm requires no callee proof. Its inactive
 -- call output is arbitrary. On the other arm the lookup must be discharged.
 def circuitSource : Generic.Program Nat := aiur% "
@@ -150,14 +127,7 @@ def checkRows : Except String Unit := do
   if (c.check {} ⟨"main", [2], .field (5/2)⟩ [resumed]).isOk then throw "missing active call accepted"
   if (c.check {} ⟨"main", [0], 8⟩ [returned]).isOk then throw "incorrect return accepted"
 
-#guard checkRows == .ok ()
-
 instance : Fact (Nat.Prime 101) := ⟨by decide⟩
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["chosen", "loop", "generic", "pointer", "branch_calls"]
-  let _ ← q.compile
-  q.coreRun "chosen" [0]) == .ok (8, [])
 
 -- Ill-scoped exits are rejected before specialization, including unused code.
 run_cmd do
@@ -186,9 +156,37 @@ run_cmd do
 #guard_msgs in
 #print axioms Generic.SourceSemantics.evalFunction_spec
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"control-flow check failed: {label}")
+
 def run : IO Unit := do
+  let guardChecks : List (String × Bool) := [
+    ("callee exit AST", (source.findFunction? "callee").map (·.body) ==
+      some (.control (.exit .function) (.literal 4))),
+    ("shadow hasControl", (source.findFunction? "shadow").any fun definition => Generic.ControlLower.hasControl definition.body),
+    ("hinted dynamic key", decide ((do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["hinted"]
+      let provider : HintDispatcher Rat := fun _ key => match key with
+        | .field 3 => .ok (.field (29 : Rat))
+        | _ => .error HintError.unavailable
+      let direct := s.checkedHints provider
+      let core := HintProvider.checked q.program.enums provider
+      return [s.run "hinted" [1] (hints := direct), q.run "hinted" [1] (hints := direct),
+        q.coreRun "hinted" [1] (hints := core), q.coreRun "hinted" [0]]) =
+          .ok [.ok (29, [3]), .ok (29, [3]), .ok (29, [3]), .ok (7, [])])),
+    ("callee zero fuel", (do
+      let s ← Generic.prepare (source.toField Rat)
+      s.run "callee" [] 0) == .error (reprStr EvalError.outOfFuel)),
+    ("compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["chosen", "loop", "generic", "pointer", "branch_calls"]
+      let _ ← q.compile
+      q.coreRun "chosen" [0]) == .ok (8, []))
+  ]
+  for (label, ok) in guardChecks do expect label ok
   match checkExecutions *> checkRows with
-  | .ok () => IO.println s!"Passed {3 * checks.length} control-flow execution checks and {checks.length} compilations."
+  | .ok () => IO.println s!"Passed {3 * checks.length + guardChecks.length} control-flow execution checks and {checks.length} compilations."
   | .error e => throw (IO.userError e)
 
 end AiurControlTests

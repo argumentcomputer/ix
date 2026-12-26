@@ -9,11 +9,12 @@ import IxCK.Kernel.Basis.PUnit
 import IxCK.Kernel.Basis.Empty
 import IxCK.Kernel.Basis.False
 import IxCK.Kernel.Basis.Quot
+import IxCK.Fixtures.Check
 
 /-! # Certified-kernel fixtures for `§7.10` and `h-nested-binder` (`M8`)
 
-Two self-contained checks run at elaboration time through `Ix.Kernel.Cached.checkDecls`
-and `Ix.Kernel.Frontend.InModel.generate`:
+Two self-contained checks compiled into `ixck-fixture-tests` through
+`Ix.Kernel.Cached.checkDecls` and `Ix.Kernel.Frontend.InModel.generate`:
 
 1. **`§7.10` (inert compiler-trust constants):** the five compiler-trust roles
    (`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
@@ -156,43 +157,6 @@ private def ctDecls : Array (Declaration .source) :=
 private def cleanThmDecl : Declaration .source :=
   .thmDecl ⟨key "cleanThm", [], cnst trueName⟩ (cnst trueIntroName)
 
--- 1a. All 5 compiler-trust declarations + clean theorem are accepted, and NONE of the 5 is installed.
-#guard match Cached.checkDecls .verified [] (preludeStream ++ ctDecls.push cleanThmDecl) with
-  | .ok env =>
-    (env.find? (key "cleanThm")).isSome &&
-    compilerTrustKeys.all fun k => (env.find? k).isNone
-  | .error _ => false
-
--- 1b. Every spoofed specification declines with `.notImplemented`.
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨.role .trustCompiler, [], cnst falseName⟩))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst natName) (cnst natName)⟩ (lm "n" (cnst natName) (bv 0))))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.opaqueDecl ⟨.role .reduceNat, [], piA (cnst boolName) (cnst boolName)⟩ (lm "b" (cnst boolName) (bv 0))))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨.role .ofReduceBool, [], cnst falseName⟩))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨.role .ofReduceNat, [], cnst falseName⟩))
-
--- 1c. Every use of any of the 5 declines with `.notImplemented` (never `.invalid`, never `.ok`).
-#guard isDeclined <| Cached.checkDecls .verified []
-  ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useTrust", [], cnst trueName⟩ (cnst (.role .trustCompiler))))
-#guard isDeclined <| Cached.checkDecls .verified []
-  ((preludeStream ++ ctDecls).push (.defnDecl ⟨key "useRB", [], cnst boolName⟩ (.app (cnst (.role .reduceBool)) (cnst boolTrueName)) .opaque))
-#guard isDeclined <| Cached.checkDecls .verified []
-  ((preludeStream ++ ctDecls).push (.defnDecl ⟨key "useRN", [], cnst natName⟩ (.app (cnst (.role .reduceNat)) (cnst natZeroName)) .opaque))
-#guard isDeclined <| Cached.checkDecls .verified []
-  ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useORB", [], cnst trueName⟩
-    (.letE (cnst trueName) (cnst (.role .ofReduceBool)) (cnst trueIntroName) {})))
-#guard isDeclined <| Cached.checkDecls .verified []
-  ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useORN", [], cnst trueName⟩
-    (.letE (cnst trueName) (cnst (.role .ofReduceNat)) (cnst trueIntroName) {})))
-
--- 1d (`HIGH-5`): Auto-derived axiom-role lists cover compiler-trust axioms under `--allow-user-axioms`.
-#guard [Role.propext, .choice, .sorryAx, .trustCompiler, .ofReduceBool, .ofReduceNat].all
-  Ix.Kernel.Admission.userAxiomRoles.contains
-
 private def dummyAddr (b : UInt8) : Address := ⟨ByteArray.mk (Array.replicate 64 b)⟩
 
 private def tableWithRoles (rs : List Role) : RoleTable :=
@@ -200,81 +164,9 @@ private def tableWithRoles (rs : List Role) : RoleTable :=
     bound := rs.toArray.map fun r => (r, dummyAddr r.idx.toUInt8)
     evidence := #[] }
 
--- Admission accepts a table binding all `userAxiomRoles`, and refuses any table omitting
--- `trustCompiler`, `ofReduceBool`, or `ofReduceNat` under `.allowUser`.
-#guard match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
-    (tableWithRoles Ix.Kernel.Admission.userAxiomRoles) with
-  | .ok () => true
-  | .error _ => false
-#guard match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
-    (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .trustCompiler))) with
-  | .error (.axiomRoleUnbound .trustCompiler) => true
-  | _ => false
-#guard match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
-    (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .ofReduceBool))) with
-  | .error (.axiomRoleUnbound .ofReduceBool) => true
-  | _ => false
-#guard match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
-    (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .ofReduceNat))) with
-  | .error (.axiomRoleUnbound .ofReduceNat) => true
-  | _ => false
-
--- `axiomRoleSpecHit?` detects unbound `.id` axioms restating compiler-trust specs.
-#guard Cached.axiomRoleSpecHit? (md := .source) ⟨key "unboundTrust", [], cnst trueName⟩ == some .trustCompiler
-#guard match ofReduceBoolDecl with
-  | .axiomDecl cv =>
-    Cached.axiomRoleSpecHit? (md := .source) { cv with name := key "unboundORB" } == some .ofReduceBool
-  | _ => false
-#guard match ofReduceNatDecl with
-  | .axiomDecl cv =>
-    Cached.axiomRoleSpecHit? (md := .source) { cv with name := key "unboundORN" } == some .ofReduceNat
-  | _ => false
-
--- Under `checkDeclsWithUserAxioms`, an unbound `.id` restating `trustCompiler` is declined,
--- while a genuine user axiom (`customAx : False`) is accepted (and declined under strict `checkDecls`).
-#guard isDeclined <| Cached.checkDeclsWithUserAxioms .verified []
-  (preludeStream.push (.axiomDecl ⟨key "unboundTrust", [], cnst trueName⟩))
-#guard match Cached.checkDeclsWithUserAxioms .verified []
-    (preludeStream.push (.axiomDecl ⟨key "customAx", [], cnst falseName⟩)) with
-  | .ok env => (env.find? (key "customAx")).isSome
-  | .error _ => false
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨key "customAx", [], cnst falseName⟩))
-
--- 1e (`MED-3`): Kind exclusivity and value closedness for `§7.10` declarations.
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.defnDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName) .opaque))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.thmDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.opaqueDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.defnDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (lm "b" (cnst boolName) (bv 0)) .opaque))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.thmDecl ⟨.role .reduceBool, [], cnst trueName⟩ (cnst trueIntroName)))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩))
-#guard isDeclined <| Cached.checkDecls .verified []
-  (preludeStream.push (.axiomDecl ⟨.role .reduceNat, [], piA (cnst natName) (cnst natName)⟩))
-#guard isInvalid <| Cached.checkDecls .verified []
-  (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (bv 0)))
-#guard isInvalid <| Cached.checkDecls .verified []
-  (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (.fvar 0 (cnst trueName))))
-
--- 1f (`MED-8`): Typing-tier `opaqueC` and `axiomC` decline `.role _` and `.aux _` keys.
 private def tierIsDeclined {α : Type} : Except (CheckError .source) α → Bool
   | .error (.notImplemented _) => true
   | _ => false
-
-#guard match Cached.checkDecls .verified [] preludeStream with
-  | .ok env =>
-    let fe := mkFEnv env
-    tierIsDeclined (Tier.opaqueC fe fe ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)) &&
-    tierIsDeclined (Tier.opaqueC fe fe ⟨.aux (key "x") .recursor, [], cnst trueName⟩ (cnst trueIntroName)) &&
-    tierIsDeclined (Tier.axiomC fe ⟨.role .propext, [], cnst trueName⟩) &&
-    tierIsDeclined (Tier.axiomC fe ⟨.role .trustCompiler, [], cnst trueName⟩) &&
-    tierIsDeclined (Tier.axiomC fe ⟨.aux (key "x") .recursor, [], cnst trueName⟩)
-  | .error _ => false
 
 /-! ## Task 2 (`h-nested-binder` / `M8`): `inductive NB | mk (f : Nat → List NB)` -/
 
@@ -347,16 +239,155 @@ private def inModelCtx (b : BlockRec .source) : Ctx .source :=
      else none,
    fun _ => none⟩
 
--- `NB`: single-constructor nested-under-binder (`mk (f : Nat → List NB)`) exercises
--- both the reflexive-mimic isomorphism + iota proof AND Step 10 (`proj_0` + `proj_0.iota`).
-#guard
-  let (b, d) := mkNestedBinderBlock "NB"
-  match generate (inModelCtx b) b with
-  | .error _ => false
-  | .ok gen =>
-    let hasProj := gen.any fun dec => dec.names.contains (projModelName (key "NB") 0)
-    match Cached.checkDecls .verified [] (preludeStream ++ gen.toArray.push d) with
-    | .ok env => hasProj && (env.find? (key "NB")).isSome && (env.find? (key2 "NB" "rec")).isSome
+/-! ## Runtime checks -/
+
+set_option compiler.extract_closed false in
+def runChecks : IO (Nat × Nat) := do
+  let r ← Tests.Ix.Kernel.Fixtures.Runner.new "CompilerTrustAndNestedBinder"
+  -- 1a. All 5 compiler-trust declarations + clean theorem are accepted, and NONE of the 5 is installed.
+  r.check "1a_ct_decls_inert" <|
+    match Cached.checkDecls .verified [] (preludeStream ++ ctDecls.push cleanThmDecl) with
+    | .ok env =>
+      (env.find? (key "cleanThm")).isSome &&
+      compilerTrustKeys.all fun k => (env.find? k).isNone
     | .error _ => false
+  -- 1b. Every spoofed specification declines with `.notImplemented`.
+  r.check "1b_spoof_trustCompiler" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨.role .trustCompiler, [], cnst falseName⟩))
+  r.check "1b_spoof_reduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst natName) (cnst natName)⟩ (lm "n" (cnst natName) (bv 0))))
+  r.check "1b_spoof_reduceNat" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.opaqueDecl ⟨.role .reduceNat, [], piA (cnst boolName) (cnst boolName)⟩ (lm "b" (cnst boolName) (bv 0))))
+  r.check "1b_spoof_ofReduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨.role .ofReduceBool, [], cnst falseName⟩))
+  r.check "1b_spoof_ofReduceNat" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨.role .ofReduceNat, [], cnst falseName⟩))
+  -- 1c. Every use of any of the 5 declines with `.notImplemented` (never `.invalid`, never `.ok`).
+  r.check "1c_use_trustCompiler" <|
+    isDeclined <| Cached.checkDecls .verified []
+      ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useTrust", [], cnst trueName⟩ (cnst (.role .trustCompiler))))
+  r.check "1c_use_reduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      ((preludeStream ++ ctDecls).push (.defnDecl ⟨key "useRB", [], cnst boolName⟩ (.app (cnst (.role .reduceBool)) (cnst boolTrueName)) .opaque))
+  r.check "1c_use_reduceNat" <|
+    isDeclined <| Cached.checkDecls .verified []
+      ((preludeStream ++ ctDecls).push (.defnDecl ⟨key "useRN", [], cnst natName⟩ (.app (cnst (.role .reduceNat)) (cnst natZeroName)) .opaque))
+  r.check "1c_use_ofReduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useORB", [], cnst trueName⟩
+        (.letE (cnst trueName) (cnst (.role .ofReduceBool)) (cnst trueIntroName) {})))
+  r.check "1c_use_ofReduceNat" <|
+    isDeclined <| Cached.checkDecls .verified []
+      ((preludeStream ++ ctDecls).push (.thmDecl ⟨key "useORN", [], cnst trueName⟩
+        (.letE (cnst trueName) (cnst (.role .ofReduceNat)) (cnst trueIntroName) {})))
+  -- 1d (`HIGH-5`): Auto-derived axiom-role lists cover compiler-trust axioms under `--allow-user-axioms`.
+  r.check "1d_userAxiomRoles_contains" <|
+    [Role.propext, .choice, .sorryAx, .trustCompiler, .ofReduceBool, .ofReduceNat].all
+      Ix.Kernel.Admission.userAxiomRoles.contains
+  -- Admission accepts a table binding all `userAxiomRoles`, and refuses any table omitting
+  -- `trustCompiler`, `ofReduceBool`, or `ofReduceNat` under `.allowUser`.
+  r.check "1d_admitAxiomPolicy_full" <|
+    match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
+        (tableWithRoles Ix.Kernel.Admission.userAxiomRoles) with
+    | .ok () => true
+    | .error _ => false
+  r.check "1d_admitAxiomPolicy_missing_trustCompiler" <|
+    match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
+        (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .trustCompiler))) with
+    | .error (.axiomRoleUnbound .trustCompiler) => true
+    | _ => false
+  r.check "1d_admitAxiomPolicy_missing_ofReduceBool" <|
+    match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
+        (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .ofReduceBool))) with
+    | .error (.axiomRoleUnbound .ofReduceBool) => true
+    | _ => false
+  r.check "1d_admitAxiomPolicy_missing_ofReduceNat" <|
+    match Ix.Kernel.Admission.admitAxiomPolicy .allowUser
+        (tableWithRoles (Ix.Kernel.Admission.userAxiomRoles.filter (· != .ofReduceNat))) with
+    | .error (.axiomRoleUnbound .ofReduceNat) => true
+    | _ => false
+  -- `axiomRoleSpecHit?` detects unbound `.id` axioms restating compiler-trust specs.
+  r.check "1d_specHit_trustCompiler" <|
+    (Cached.axiomRoleSpecHit? (md := .source) ⟨key "unboundTrust", [], cnst trueName⟩ == some .trustCompiler)
+  r.check "1d_specHit_ofReduceBool" <|
+    match ofReduceBoolDecl with
+    | .axiomDecl cv =>
+      Cached.axiomRoleSpecHit? (md := .source) { cv with name := key "unboundORB" } == some .ofReduceBool
+    | _ => false
+  r.check "1d_specHit_ofReduceNat" <|
+    match ofReduceNatDecl with
+    | .axiomDecl cv =>
+      Cached.axiomRoleSpecHit? (md := .source) { cv with name := key "unboundORN" } == some .ofReduceNat
+    | _ => false
+  -- Under `checkDeclsWithUserAxioms`, an unbound `.id` restating `trustCompiler` is declined,
+  -- while a genuine user axiom (`customAx : False`) is accepted (and declined under strict `checkDecls`).
+  r.check "1d_userAxioms_declines_unboundTrust" <|
+    isDeclined <| Cached.checkDeclsWithUserAxioms .verified []
+      (preludeStream.push (.axiomDecl ⟨key "unboundTrust", [], cnst trueName⟩))
+  r.check "1d_userAxioms_accepts_customAx" <|
+    match Cached.checkDeclsWithUserAxioms .verified []
+        (preludeStream.push (.axiomDecl ⟨key "customAx", [], cnst falseName⟩)) with
+    | .ok env => (env.find? (key "customAx")).isSome
+    | .error _ => false
+  r.check "1d_strict_declines_customAx" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨key "customAx", [], cnst falseName⟩))
+  -- 1e (`MED-3`): Kind exclusivity and value closedness for `§7.10` declarations.
+  r.check "1e_defn_trustCompiler" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.defnDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName) .opaque))
+  r.check "1e_thm_trustCompiler" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.thmDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)))
+  r.check "1e_opaque_trustCompiler" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.opaqueDecl ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)))
+  r.check "1e_defn_reduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.defnDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (lm "b" (cnst boolName) (bv 0)) .opaque))
+  r.check "1e_thm_reduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.thmDecl ⟨.role .reduceBool, [], cnst trueName⟩ (cnst trueIntroName)))
+  r.check "1e_axiom_reduceBool" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩))
+  r.check "1e_axiom_reduceNat" <|
+    isDeclined <| Cached.checkDecls .verified []
+      (preludeStream.push (.axiomDecl ⟨.role .reduceNat, [], piA (cnst natName) (cnst natName)⟩))
+  r.check "1e_open_bvar_reduceBool" <|
+    isInvalid <| Cached.checkDecls .verified []
+      (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (bv 0)))
+  r.check "1e_open_fvar_reduceBool" <|
+    isInvalid <| Cached.checkDecls .verified []
+      (preludeStream.push (.opaqueDecl ⟨.role .reduceBool, [], piA (cnst boolName) (cnst boolName)⟩ (.fvar 0 (cnst trueName))))
+  -- 1f (`MED-8`): Typing-tier `opaqueC` and `axiomC` decline `.role _` and `.aux _` keys.
+  r.check "1f_tier_declines_role_and_aux" <|
+    match Cached.checkDecls .verified [] preludeStream with
+    | .ok env =>
+      let fe := mkFEnv env
+      tierIsDeclined (Tier.opaqueC fe fe ⟨.role .trustCompiler, [], cnst trueName⟩ (cnst trueIntroName)) &&
+      tierIsDeclined (Tier.opaqueC fe fe ⟨.aux (key "x") .recursor, [], cnst trueName⟩ (cnst trueIntroName)) &&
+      tierIsDeclined (Tier.axiomC fe ⟨.role .propext, [], cnst trueName⟩) &&
+      tierIsDeclined (Tier.axiomC fe ⟨.role .trustCompiler, [], cnst trueName⟩) &&
+      tierIsDeclined (Tier.axiomC fe ⟨.aux (key "x") .recursor, [], cnst trueName⟩)
+    | .error _ => false
+  -- Task 2 (`h-nested-binder` / `M8`): `NB`: single-constructor nested-under-binder
+  -- (`mk (f : Nat → List NB)`) exercises both the reflexive-mimic isomorphism + iota
+  -- proof AND Step 10 (`proj_0` + `proj_0.iota`).
+  r.check "2_nested_binder_NB" <|
+    let (b, d) := mkNestedBinderBlock "NB"
+    match generate (inModelCtx b) b with
+    | .error _ => false
+    | .ok gen =>
+      let hasProj := gen.any fun dec => dec.names.contains (projModelName (key "NB") 0)
+      match Cached.checkDecls .verified [] (preludeStream ++ gen.toArray.push d) with
+      | .ok env => hasProj && (env.find? (key "NB")).isSome && (env.find? (key2 "NB" "rec")).isSome
+      | .error _ => false
+  r.finish
 
 end Tests.Ix.Kernel.CompilerTrustAndNestedBinder

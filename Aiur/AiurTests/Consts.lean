@@ -45,10 +45,6 @@ fn generic<T>(x: Option<T>) -> Field { match x { ::empty => 41, _ => 43 } }
 fn generic_entry() -> Field { generic(Option::<Field>::None) }
 "
 
-#guard source.consts.length == 10
-#guard source.aliases.length == 1
-#guard (source.findFunction? "make").map (·.body) == some (.global "ptr" (some (.ptr (.tuple [.field]))))
-
 def runSource (name : String) (args : List (SourceValue Rat) := []) := do
   let s ← Generic.prepare (source.toField Rat)
   s.run name args
@@ -57,33 +53,6 @@ def runSpecialized (name : String) (args : List (SourceValue Rat) := []) := do
   let s ← Generic.prepare (source.toField Rat)
   let q ← Generic.specialize s [name]
   q.run name args
-
-#guard runSource "scalar" == .ok (.field 1, [])
-#guard runSource "shadow" [.field 5] == .ok (.field 6, [])
-#guard runSource "before_binding" == .ok (.field 2, [])
-#guard runSource "closed_template" [.field 99] == .ok (.field 1, [])
-#guard runSource "upper" == .ok (.field 7, [])
-#guard runSource "lower" [.field 0] == .ok (.field 17, [])
-#guard runSource "lower" [.field 3] == .ok (.field 3, [])
-#guard runSource "branch_scope" [.field 0] == .ok (.field 9, [])
-#guard runSource "branch_scope" [.field 4] == .ok (.field 5, [])
-#guard runSource "repeated" == .ok
-  (.tuple [.ptr (.tuple [.field]) 0, .ptr (.tuple [.field]) 1], [.tuple [.field 0], .tuple [.field 0]])
-#guard runSpecialized "main" [.field 0] == .ok (.field 7, [.tuple [.field 0]])
-#guard runSpecialized "main" [.field 1] == .ok (.field 9, [.tuple [.field 1]])
-#guard runSource "let_match" [.field 0] == .ok (.field 11, [.tuple [.field 0]])
-#guard runSource "let_match" [.field 1] == .error (reprStr EvalError.patternMismatch)
-#guard (runSpecialized "deep").map Prod.fst == .ok (.field 13)
-#guard runSpecialized "inferred" == runSource "inferred"
-#guard (runSpecialized "enum_match").map Prod.fst == .ok (.field 23)
-#guard runSource "call_unit" == .ok (.field 31, [])
-#guard runSource "lazy" == .ok (.field 37, [])
-#guard runSource "generic_entry" == .ok (.field 41, [])
-
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["main", "repeated", "deep", "enum_match", "lazy", "generic_entry", "let_match"]
-  return (← q.compile).system.chips.length).toOption.isSome
 
 def tables : Generic.Program Nat := aiur% "
 const a = 1;
@@ -94,27 +63,18 @@ table outputs: Field { b }
 map lookup(x: Field, y: Field) -> Field = keys => outputs;
 fn main() -> Field { lookup(a, b) }
 "
-#guard (do
-  let s ← Generic.prepare (tables.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  q.run "main" []) == .ok (.field 2, [])
 
 def fieldCollision : Generic.Program Nat := aiur% "
 const a = &1;
 const b = &102;
 fn test(p: &Field) -> Field { match p { ::a => 1, ::b => 2, _ => 3 } }
 "
-#guard (Generic.prepare (fieldCollision.toField (ZMod 101))).toOption.isNone
 
 def literalCollision : Generic.Program Nat := aiur% "
 const a = 1;
 const b = 102;
 fn main(x: Field) -> Field { match x { ::a => 7, ::b => 8, _ => 9 } }
 "
-#guard (do
-  let s ← Generic.prepare (literalCollision.toField (ZMod 101))
-  let q ← Generic.specialize s ["main"]
-  return (← q.compile).system.chips.length).toOption.isNone
 
 def tableCollision : Generic.Program Nat := aiur% "
 const a = 1;
@@ -123,7 +83,6 @@ table inputs: (Field,) { (a,), (b,) }
 table outputs: Field { 0, 1 }
 map lookup(x: Field) -> Field = inputs => outputs;
 "
-#guard (Generic.prepare (tableCollision.toField (ZMod 101))).toOption.isNone
 
 def handBuilt : Generic.Program Nat := {
   consts := [⟨"zero", .literal 0⟩, ⟨"cell", .load (.global "zero")⟩]
@@ -132,11 +91,6 @@ def handBuilt : Generic.Program Nat := {
     body := .letValue (.global "cell") (.global "cell") (.literal 7)
   }]
 }
-#guard (do
-  let s ← Generic.prepare (handBuilt.toField Rat)
-  s.run "main" []) == .ok (.field 7, [.field 0])
-#guard (Generic.prepare (({ handBuilt with consts := [⟨"bad", .bind "x"⟩] }).toField Rat)).toOption.isNone
-#guard (Generic.prepare (({ handBuilt with consts := [⟨"bad", .wildcard⟩] }).toField Rat)).toOption.isNone
 
 run_cmd do
   for code in [
@@ -174,6 +128,9 @@ run_cmd do
   | .error _ => pure ()
   | .ok _ => throwError "legacy frontend discarded a const declaration"
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"const check failed: {label}")
+
 def run : IO Unit := do
   let checks := [
     ("const expression", runSource "scalar", .ok (.field 1, [])),
@@ -185,7 +142,53 @@ def run : IO Unit := do
   ]
   for (name, actual, expected) in checks do
     unless actual = expected do throw (IO.userError s!"{name}: expected {repr expected}, got {repr actual}")
-  IO.println s!"Passed {checks.length} const execution checks."
+  let guardChecks : List (String × Bool) := [
+    ("consts length", source.consts.length == 10),
+    ("aliases length", source.aliases.length == 1),
+    ("make body", (source.findFunction? "make").map (·.body) == some (.global "ptr" (some (.ptr (.tuple [.field]))))),
+    ("scalar", runSource "scalar" == .ok (.field 1, [])),
+    ("shadow", runSource "shadow" [.field 5] == .ok (.field 6, [])),
+    ("before_binding", runSource "before_binding" == .ok (.field 2, [])),
+    ("closed_template", runSource "closed_template" [.field 99] == .ok (.field 1, [])),
+    ("upper", runSource "upper" == .ok (.field 7, [])),
+    ("lower 0", runSource "lower" [.field 0] == .ok (.field 17, [])),
+    ("lower 3", runSource "lower" [.field 3] == .ok (.field 3, [])),
+    ("branch_scope 0", runSource "branch_scope" [.field 0] == .ok (.field 9, [])),
+    ("branch_scope 4", runSource "branch_scope" [.field 4] == .ok (.field 5, [])),
+    ("repeated", runSource "repeated" == .ok
+      (.tuple [.ptr (.tuple [.field]) 0, .ptr (.tuple [.field]) 1], [.tuple [.field 0], .tuple [.field 0]])),
+    ("main 0", runSpecialized "main" [.field 0] == .ok (.field 7, [.tuple [.field 0]])),
+    ("main 1", runSpecialized "main" [.field 1] == .ok (.field 9, [.tuple [.field 1]])),
+    ("let_match 0", runSource "let_match" [.field 0] == .ok (.field 11, [.tuple [.field 0]])),
+    ("let_match 1", runSource "let_match" [.field 1] == .error (reprStr EvalError.patternMismatch)),
+    ("deep", (runSpecialized "deep").map Prod.fst == .ok (.field 13)),
+    ("inferred", runSpecialized "inferred" == runSource "inferred"),
+    ("enum_match", (runSpecialized "enum_match").map Prod.fst == .ok (.field 23)),
+    ("call_unit", runSource "call_unit" == .ok (.field 31, [])),
+    ("lazy", runSource "lazy" == .ok (.field 37, [])),
+    ("generic_entry", runSource "generic_entry" == .ok (.field 41, [])),
+    ("compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["main", "repeated", "deep", "enum_match", "lazy", "generic_entry", "let_match"]
+      return (← q.compile).system.chips.length).toOption.isSome),
+    ("tables", (do
+      let s ← Generic.prepare (tables.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      q.run "main" []) == .ok (.field 2, [])),
+    ("fieldCollision", (Generic.prepare (fieldCollision.toField (ZMod 101))).toOption.isNone),
+    ("literalCollision", (do
+      let s ← Generic.prepare (literalCollision.toField (ZMod 101))
+      let q ← Generic.specialize s ["main"]
+      return (← q.compile).system.chips.length).toOption.isNone),
+    ("tableCollision", (Generic.prepare (tableCollision.toField (ZMod 101))).toOption.isNone),
+    ("handBuilt", (do
+      let s ← Generic.prepare (handBuilt.toField Rat)
+      s.run "main" []) == .ok (.field 7, [.field 0])),
+    ("handBuilt bad bind", (Generic.prepare (({ handBuilt with consts := [⟨"bad", .bind "x"⟩] }).toField Rat)).toOption.isNone),
+    ("handBuilt bad wildcard", (Generic.prepare (({ handBuilt with consts := [⟨"bad", .wildcard⟩] }).toField Rat)).toOption.isNone)
+  ]
+  for (label, ok) in guardChecks do expect label ok
+  IO.println s!"Passed {checks.length + guardChecks.length} const execution checks."
 
 example (p : Generic.Program Nat) (F : Type) [NatCast F] :
     Generic.expandConsts (p.toField F) = (Generic.expandConsts p).map (fun q => q.toField F) :=

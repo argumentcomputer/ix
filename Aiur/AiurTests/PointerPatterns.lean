@@ -66,42 +66,6 @@ def runCore (name : String) (args : List (SourceValue Rat)) := do
   let q ← Generic.specialize s [name]
   q.coreRun name args
 
--- Check the independent implementations around ordered loads and bindings.
-#guard ([
-  ("simple", [.field 13]), ("nested", [.field 5]), ("tuple", [.field 5]),
-  ("dispatch", [.field 0]), ("dispatch", [.field 1]), ("dispatch", [.field 2]),
-  ("fallback", [.field 42]), ("overlap", [.field 0, .field 0]),
-  ("overlap", [.field 1, .field 0]), ("let_fail", []), ("match_fail", [])
-] : List (String × List (SourceValue Rat))).all fun (name, args) =>
-  runSource name args == runCore name args
-
--- The basic spelling lowers to precisely the explicit load, without a helper call.
-#guard (source.findFunction? "simple").map (fun d => d.body.lower []) ==
-  (source.findFunction? "explicit").map (fun d => d.body.lower [])
-
-#guard runSource "simple" [.field 13] == .ok (.field 13, [.field 13])
-#guard runSource "simple" [.field 13] == runSource "explicit" [.field 13]
-#guard runSpecialized "call" [.field 13] == .ok (.field 13, [.field 13])
-#guard (runSource "nested" [.field 5]).map Prod.fst == .ok (.field 5)
-#guard (runSource "tuple" [.field 5]).map Prod.fst == .ok (.field 15)
-#guard (runSpecialized "aliased" [.field 5]).map Prod.fst == .ok (.field 8)
-#guard runSource "once" [] == .ok (.field 5, [.tuple [.field 2, .field 3]])
-#guard runSource "match_once" [.field 4] == .ok (.field 9, [.tuple [.field 4, .field 5]])
-#guard (runSpecialized "dispatch" [.field 0]).map Prod.fst == .ok (.field 7)
-#guard (runSpecialized "dispatch" [.field 1]).map Prod.fst == .ok (.field 8)
-#guard (runSpecialized "dispatch" [.field 2]).map Prod.fst == .ok (.field 12)
-#guard runSource "let_fail" [] == .error (reprStr EvalError.patternMismatch)
-#guard runSource "match_fail" [] == .error (reprStr EvalError.noMatchingArm)
-#guard (runSource "fallback" [.field 42]).map Prod.fst == .ok (.field 42)
-#guard runSource "inactive" [] == .ok (.field 17, [])
-#guard (runSource "ignored" [.field 1]).map Prod.fst == .ok (.field 23)
-#guard (runSource "unreachable" []).map Prod.fst == .ok (.field 29)
-#guard (runSource "overlap" [.field 0, .field 0]).map Prod.fst == .ok (.field 31)
-#guard (runSource "overlap" [.field 1, .field 0]).map Prod.fst == .ok (.field 37)
-#guard (runSource "overlap" [.field 1, .field 1]).map Prod.fst == .ok (.field 41)
-#guard runSpecialized "singleton" [.field 5] == .ok (.field 5, [.tuple [.field 5]])
-#guard runSpecialized "unit" [] == .ok (.tuple [], [.tuple []])
-
 -- Probe an internal call with a deliberately dangling pointer. An earlier
 -- failed field test skips the read; `&_` itself always performs a read.
 def runInternal (name : String) (args : List (SourceValue Rat)) := do
@@ -109,31 +73,10 @@ def runInternal (name : String) (args : List (SourceValue Rat)) := do
   let (types, locals, body) ← (s.world.prepare name args).mapError reprStr
   (Generic.SourceSemantics.evalExprWith s.world Generic.SourceSemantics.unavailable types locals 100 body []).mapError reprStr
 
-#guard runInternal "guarded" [.tuple [.field 1, .ptr .field 99]] == .ok (.field 19, [])
-#guard (runInternal "guarded" [.tuple [.field 0, .ptr .field 99]]).toOption.isNone
-#guard (runInternal "ignore" [.ptr .field 99]).toOption.isNone
-
--- Compilation uses the existing guarded ROM loads and keeps all call
--- dependencies visible, independently of native source execution.
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["simple", "call", "nested", "tuple", "aliased", "match_once",
-    "dispatch", "fallback", "inactive", "ignored", "unreachable", "overlap", "singleton", "unit",
-    "let_fail", "match_fail"]
-  return (← q.compile).system.chips.length).toOption.isSome
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  return (← Generic.specialize s ["read"]).program.functions.length).toOption.isNone
-#guard (runSource "inspect" [.ptr .field 0]).toOption.isNone
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  return (← Generic.specialize s ["ignore"]).program.functions.length).toOption.isNone
-
 def collision : Generic.Program Nat := aiur% "
 fn inspect(p: &Field) -> Field { match p { &1 => 0, &102 => 1, _ => 2 } }
 fn main(x: Field) -> Field { inspect(&x) }
 "
-#guard (Generic.prepare (collision.toField (ZMod 101))).toOption.isNone
 
 -- Generated temporaries also avoid names in hand-built ASTs, not just names
 -- which can be written as Rust-like identifiers.
@@ -146,13 +89,6 @@ def handBuilt : Generic.Program Nat := {
       (.wildcard, .var unusualName)]
   }]
 }
-#guard (do
-  let s ← Generic.prepare (handBuilt.toField Rat)
-  s.run "main" [.field 42]) == .ok (.field 42, [.field 5])
-#guard (do
-  let s ← Generic.prepare (handBuilt.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  q.coreRun "main" [.field 42]) == .ok (.field 42, [.field 5])
 
 -- Keep all original arm dependencies visible to conservative specialization,
 -- even though the first arm makes the growing call unreachable at runtime.
@@ -177,6 +113,9 @@ run_cmd do
     | .error _ => pure ()
     | .ok _ => throwError "unexpectedly accepted: {code}"
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"pointer-pattern check failed: {label}")
+
 def run : IO Unit := do
   let checks := [
     ("pointer let", runSource "simple" [.field 13], .ok (.field 13, [.field 13])),
@@ -186,7 +125,65 @@ def run : IO Unit := do
   ]
   for (name, actual, expected) in checks do
     unless actual = expected do throw (IO.userError s!"{name}: expected {repr expected}, got {repr actual}")
-  IO.println s!"Passed {checks.length} pointer-pattern execution checks."
+  let guardChecks : List (String × Bool) := [
+    ("source/core agreement", ([
+      ("simple", [.field 13]), ("nested", [.field 5]), ("tuple", [.field 5]),
+      ("dispatch", [.field 0]), ("dispatch", [.field 1]), ("dispatch", [.field 2]),
+      ("fallback", [.field 42]), ("overlap", [.field 0, .field 0]),
+      ("overlap", [.field 1, .field 0]), ("let_fail", []), ("match_fail", [])
+    ] : List (String × List (SourceValue Rat))).all fun (name, args) =>
+      runSource name args == runCore name args),
+    ("simple lowers to explicit", (source.findFunction? "simple").map (fun d => d.body.lower []) ==
+      (source.findFunction? "explicit").map (fun d => d.body.lower [])),
+    ("simple", runSource "simple" [.field 13] == .ok (.field 13, [.field 13])),
+    ("simple == explicit", runSource "simple" [.field 13] == runSource "explicit" [.field 13]),
+    ("call", runSpecialized "call" [.field 13] == .ok (.field 13, [.field 13])),
+    ("nested", (runSource "nested" [.field 5]).map Prod.fst == .ok (.field 5)),
+    ("tuple", (runSource "tuple" [.field 5]).map Prod.fst == .ok (.field 15)),
+    ("aliased", (runSpecialized "aliased" [.field 5]).map Prod.fst == .ok (.field 8)),
+    ("once", runSource "once" [] == .ok (.field 5, [.tuple [.field 2, .field 3]])),
+    ("match_once", runSource "match_once" [.field 4] == .ok (.field 9, [.tuple [.field 4, .field 5]])),
+    ("dispatch 0", (runSpecialized "dispatch" [.field 0]).map Prod.fst == .ok (.field 7)),
+    ("dispatch 1", (runSpecialized "dispatch" [.field 1]).map Prod.fst == .ok (.field 8)),
+    ("dispatch 2", (runSpecialized "dispatch" [.field 2]).map Prod.fst == .ok (.field 12)),
+    ("let_fail", runSource "let_fail" [] == .error (reprStr EvalError.patternMismatch)),
+    ("match_fail", runSource "match_fail" [] == .error (reprStr EvalError.noMatchingArm)),
+    ("fallback", (runSource "fallback" [.field 42]).map Prod.fst == .ok (.field 42)),
+    ("inactive", runSource "inactive" [] == .ok (.field 17, [])),
+    ("ignored", (runSource "ignored" [.field 1]).map Prod.fst == .ok (.field 23)),
+    ("unreachable", (runSource "unreachable" []).map Prod.fst == .ok (.field 29)),
+    ("overlap 0 0", (runSource "overlap" [.field 0, .field 0]).map Prod.fst == .ok (.field 31)),
+    ("overlap 1 0", (runSource "overlap" [.field 1, .field 0]).map Prod.fst == .ok (.field 37)),
+    ("overlap 1 1", (runSource "overlap" [.field 1, .field 1]).map Prod.fst == .ok (.field 41)),
+    ("singleton", runSpecialized "singleton" [.field 5] == .ok (.field 5, [.tuple [.field 5]])),
+    ("unit", runSpecialized "unit" [] == .ok (.tuple [], [.tuple []])),
+    ("guarded skip", runInternal "guarded" [.tuple [.field 1, .ptr .field 99]] == .ok (.field 19, [])),
+    ("guarded read", (runInternal "guarded" [.tuple [.field 0, .ptr .field 99]]).toOption.isNone),
+    ("ignore read", (runInternal "ignore" [.ptr .field 99]).toOption.isNone),
+    ("compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["simple", "call", "nested", "tuple", "aliased", "match_once",
+        "dispatch", "fallback", "inactive", "ignored", "unreachable", "overlap", "singleton", "unit",
+        "let_fail", "match_fail"]
+      return (← q.compile).system.chips.length).toOption.isSome),
+    ("reject generic read entry", (do
+      let s ← Generic.prepare (source.toField Rat)
+      return (← Generic.specialize s ["read"]).program.functions.length).toOption.isNone),
+    ("reject ptr entry inspect", (runSource "inspect" [.ptr .field 0]).toOption.isNone),
+    ("reject ptr entry ignore", (do
+      let s ← Generic.prepare (source.toField Rat)
+      return (← Generic.specialize s ["ignore"]).program.functions.length).toOption.isNone),
+    ("collision ZMod 101", (Generic.prepare (collision.toField (ZMod 101))).toOption.isNone),
+    ("handBuilt source", (do
+      let s ← Generic.prepare (handBuilt.toField Rat)
+      s.run "main" [.field 42]) == .ok (.field 42, [.field 5])),
+    ("handBuilt core", (do
+      let s ← Generic.prepare (handBuilt.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      q.coreRun "main" [.field 42]) == .ok (.field 42, [.field 5]))
+  ]
+  for (label, ok) in guardChecks do expect label ok
+  IO.println s!"Passed {checks.length + guardChecks.length} pointer-pattern execution checks."
 
 /-- info: 'Aiur.Generic.PatternLowering.load_bind_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

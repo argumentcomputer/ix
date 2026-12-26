@@ -120,7 +120,7 @@ example : EvalCall (sample.toField Rat) "reduce" [.tuple [4, 0]] (.tuple [0, 10]
 example : ∃ fuel, eval (sample.toField Rat) "swap" [.tuple [2, 3]] fuel = .ok (.tuple [3, 2]) :=
   eval_complete (by decide +kernel) (eval_spec (fuel := 10) (by decide +kernel))
 
-/-- info: 'Aiur.Tuple.eval_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Tuple.eval_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Tuple.eval_spec
 

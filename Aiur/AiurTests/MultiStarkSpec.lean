@@ -63,8 +63,6 @@ private def checkMixedDegreeRetune : Bool :=
   c3.lookupGroupSize == 4 && c3.quotientDegree == 4 && c3.stage2Width == 21 &&
     c3.constraintCount == 21 && c3.maxConstraintDegree == 5
 
-#guard checkMixedDegreeRetune
-
 /-- Same source program as `Aiur/Examples/Depth.lean` (`crates/aiur/tests/fixtures/depth.ixa`):
 its recursions double their argument toward a target, which is neither structural nor a
 countdown, so no SCC is exempt from the depth word. -/
@@ -411,6 +409,8 @@ def testVectorizedRom : IO Unit := do
   IO.println s!"MultiStarkSpec: vectorized ROM [1,3,5,13] matches spec, <ROM:3> cells/8-entries {scalarCells8}→{vecCells8} (-3 max_log)"
 
 def run : IO Unit := do
+  unless checkMixedDegreeRetune do
+    throw (IO.userError "AiurMultiStarkSpecTests.checkMixedDegreeRetune failed")
   testC7AndC2
   testVectorizedRom
   testExemptRecursion

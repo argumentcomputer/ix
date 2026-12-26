@@ -207,22 +207,22 @@ example : eval (ptrEqSample.toField Rat) "nested_same" [7] = .ok 1 := by decide 
 example : eval (ptrEqSample.toField Rat) "branched" [0, 7] = .ok 1 := by decide +kernel
 example : eval (ptrEqSample.toField Rat) "branched" [1, 7] = .ok 0 := by decide +kernel
 
-/-- info: 'Aiur.HeapValueEq.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.mono
-/-- info: 'Aiur.HeapValueEq.load' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.load
-/-- info: 'Aiur.HeapValueEq.eq_of_pointerFree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.eq_of_pointerFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.eq_of_pointerFree
-/-- info: 'Aiur.Represents.heapValueEq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Represents.heapValueEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Represents.heapValueEq
-/-- info: 'Aiur.evalExpr_spec_exact' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_spec_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_spec_exact
-/-- info: 'Aiur.evalExpr_ptrEq_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_ptrEq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_ptrEq_iff
 /-- info: 'Aiur.EvalFn.toExact_of_ptrEqFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/

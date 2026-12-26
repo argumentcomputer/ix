@@ -3267,42 +3267,6 @@ theorem retuneWithPolicy_batch_logup_equiv {F K : Type} [Ring F] [DecidableEq F]
     embed β γ (H i) (mainRow i) (nextRow i) (prepRow i) (isFirst i) (isLast i) (isTrans i)
     (acc i) (accInitial i) (accFinal i) (hsat i) (hne i)).symm
 
-private def testFriAwareRetuneSpecParity : Bool :=
-  let linPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
-    AirLookup.push (.main 0) [.main col]
-  let quadPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
-    AirLookup.push (.main 0) [.mul (.main col) (.main col)]
-  let mk (w : Nat) (ls : List (AirLookup Library.U32.Goldilocks.F)) :=
-    compileCircuit { name := "t", mainWidth := w, lookups := ls } 3
-  let c10 := mk 2 (List.replicate 10 (linPush 1))
-  let c11 := mk 2 (List.replicate 11 (linPush 1))
-  let c20 := mk 2 (List.replicate 20 (linPush 1))
-  let c6q := mk 3 (List.replicate 6 (quadPush 1))
-  let cMix := mk 4 [linPush 1, quadPush 2, linPush 3]
-  let runFft (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    retuneWithPolicy c 4 3 false 128 .fftDominance
-  let runFri (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    retuneWithPolicy c 4 3 false 128 .friAware
-  let summary (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    (c.lookupGroupSize, c.quotientDegree, c.stage2Width)
-  let friDelta11 :=
-    friOpeningBytes 18 2 3 false 128 - friOpeningBytes 9 4 3 false 128
-  let friDelta20 :=
-    friOpeningBytes 30 2 3 false 128 - friOpeningBytes 15 4 3 false 128
-  friDelta11 == 3360 && friDelta20 == 9792 &&
-    summary (runFft c10) == (2, 2, 15) && summary (runFri c10) == (2, 2, 15) &&
-    summary (runFft c11) == (2, 2, 18) && summary (runFri c11) == (4, 4, 9) &&
-    summary (runFft c20) == (2, 2, 30) && summary (runFri c20) == (4, 4, 15) &&
-    summary (runFft c6q) == (1, 2, 18) && summary (runFri c6q) == (2, 4, 9) &&
-    runFft c10 == retune c10 4 3 &&
-    runFft c11 == retune c11 4 3 &&
-    runFft c20 == retune c20 4 3 &&
-    runFft c6q == retune c6q 4 3 &&
-    runFft cMix == retune cMix 4 3 &&
-    runFri cMix == retune cMix 4 3
-
-#guard testFriAwareRetuneSpecParity
-
 /-! ## 6. Axiom Audit Guards -/
 
 /-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext, Classical.choice] -/

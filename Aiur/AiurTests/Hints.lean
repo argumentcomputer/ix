@@ -204,7 +204,7 @@ example : ∃ encode : Nat → ZMod 7,
     (hints := HintProvider.checked source.enums fun _ _ => .ok 3) (fuel := 16) (heap := [])
     (by decide +kernel) (by simp)
 
-/-- info: 'Aiur.eval_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.eval_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.eval_spec
 

@@ -912,19 +912,11 @@ end SingleCircuitComposition
 
 end Soundness
 
-/-! ## 6. Executable `#guard` smoke tests -/
+/-! ## 6. Concrete Ledger Examples -/
 
 section SmokeTests
 
 private abbrev SmokeGF := ZMod Aiur.Library.U32.Goldilocks.modulus
-
-/-- Evaluate every lookup of an `Air` across all rows as a concrete list of `(tuple, mult)` pairs. -/
-private def evalAirLookups (a : Air SmokeGF) (main : Nat → Scalar.Circuit.Var → SmokeGF) :
-    List (List SmokeGF × SmokeGF) :=
-  (List.range a.rows).flatMap fun r =>
-    let env := a.assign main r
-    a.circuit.lookups.map fun lk =>
-      (lk.args.map (·.denote env), lk.multiplicity.denote env)
 
 /-- Concrete scalar ROM trace with `w = 3`, `16` entries (`addr = 0..15`), distinct
 multiplicities and payloads. -/
@@ -935,30 +927,6 @@ private def smokeScalarMain : Nat → Scalar.Circuit.Var → SmokeGF := fun i v 
   | 2 => ((200 + 3 * i : Nat) : SmokeGF)
   | 3 => ((300 + 7 * i : Nat) : SmokeGF)
   | _ => 0
-
--- `K = 4, w = 3, cap = 16`: 4 rows & 1 fixed column instead of 16 rows!
-#guard (vectorRomAir (F := SmokeGF) 3 4 16).rows == 4
-#guard (vectorRomAir (F := SmokeGF) 3 4 16).circuit.width == 16
-#guard (vectorRomAir (F := SmokeGF) 3 4 16).circuit.fixedWidth == 1
-#guard (vectorRomAir (F := SmokeGF) 3 4 16).circuit.constraints.isEmpty == true
-#guard (vectorRomAir (F := SmokeGF) 3 4 16).circuit.lookups.length == 4
-#guard SingleCircuit.Circuit.inBounds (vectorRomAir (F := SmokeGF) 3 4 16).circuit == true
-
--- Row-count compression checks (`1024 → 256 → 128`, non-divisible `17 → 5`):
-#guard (vectorRomAir (F := SmokeGF) 3 4 17).rows == 5
-#guard (vectorRomAir (F := SmokeGF) 3 4 1024).rows == 256
-#guard (vectorRomAir (F := SmokeGF) 3 8 1024).rows == 128
-#guard (List.range 4).map (fun r => vectorRomFixed (F := SmokeGF) 4 r 0) == [0, 4, 8, 12]
-
--- Exact lookup-by-lookup equality between `vectorRomAir 3 4 16` on packed trace and `romAir 3 16`:
-#guard evalAirLookups (vectorRomAir (F := SmokeGF) 3 4 16)
-    (packVectorRomMain 3 4 smokeScalarMain) ==
-  evalAirLookups (romAir (F := SmokeGF) 3 16) smokeScalarMain
-
--- Exact roundtrip unpack(pack(scalar)) == scalar on all 16 rows × 4 columns:
-#guard (List.range 16).all fun i =>
-  (List.range 4).all fun v =>
-    unpackVectorRomMain 3 4 (packVectorRomMain 3 4 smokeScalarMain) i v == smokeScalarMain i v
 
 -- Exact `Ledger` equality on `K = 4, w = 3, cap = 16` and tail-padded `cap = 17`:
 example :

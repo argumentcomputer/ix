@@ -65,12 +65,6 @@ fn hinted() -> [Field; 2] { hint::<[Field; 2]>(*&1) with { [1] = hint::<Field>(\
 fn unchanged_hint() -> [Field; 2] { hint::<[Field; 2]>(()) with { [0] = 3, [1] = 4 } }
 "
 
-#guard (source.findFunction? "point").any fun f => match f.body with
-  | .update [[.member y], [.member x]] [.global "origin" _, .literal 8, .literal 7] => y.name == "y" && x.name == "x"
-  | _ => false
-#guard (source.toField Rat).findFunction? "point" |>.any fun f => match f.body with
-  | .update _ _ => true | _ => false
-
 def point (x y : Rat) : SourceValue Rat := .construct "Point" Generic.structConstructor [.field x, .field y]
 def ptrs (x y : Nat) : SourceValue Rat := .construct "Ptrs" Generic.structConstructor [.ptr .field x, .ptr .field y]
 abbrev Result := Except String (SourceValue Rat × Heap Rat)
@@ -117,8 +111,6 @@ def checkExecutions : Except String Unit := do
   -- Overwriting every component still evaluates the base hint.
   if (s.run "unchanged_hint" []).isOk || (q.coreRun "unchanged_hint" []).isOk then throw "base hint skipped"
 
-#guard checkExecutions == .ok ()
-
 run_cmd do
   let env ← Lean.getEnv
   for code in [
@@ -148,11 +140,6 @@ run_cmd do
 instance : Fact (Nat.Prime 2) := ⟨by decide⟩
 -- The static index 2 remains 2 even over a field where the literal 2 is zero.
 def smallField : Generic.Program Nat := aiur% "fn f() -> [Field; 3] { [0; 3] with { [2] = 1 } }"
-#guard (do
-  let s ← Generic.prepare (smallField.toField (ZMod 2))
-  let q ← Generic.specialize s ["f"]
-  let _ ← q.compile
-  q.coreRun "f" []) == .ok (.tuple [0, 0, 1], [])
 
 def rowSource : Generic.Program Nat := aiur% "
 fn edit(a: [Field; 3]) -> [Field; 3] { a with { [1] = a[0] + 7 } }
@@ -177,15 +164,29 @@ def checkRows : Except String Unit := do
     if (c.check {} ⟨"edit", [input], wrong⟩ [bad]).isOk then throw "wrong array update accepted"
     if (c.checkMemo {} ⟨"edit", [input], wrong⟩ [⟨bad, 1⟩]).isOk then throw "wrong memoized array update accepted"
 
-#guard checkRows == .ok ()
-
 /-- info: 'Aiur.Generic.UpdateLowering.expression_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Generic.UpdateLowering.expression_iff
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"update check failed: {label}")
+
 def run : IO Unit := do
+  let guardChecks : List (String × Bool) := [
+    ("point update AST", (source.findFunction? "point").any fun f => match f.body with
+      | .update [[.member y], [.member x]] [.global "origin" _, .literal 8, .literal 7] => y.name == "y" && x.name == "x"
+      | _ => false),
+    ("toField update AST", (source.toField Rat).findFunction? "point" |>.any fun f => match f.body with
+      | .update _ _ => true | _ => false),
+    ("smallField ZMod 2", (do
+      let s ← Generic.prepare (smallField.toField (ZMod 2))
+      let q ← Generic.specialize s ["f"]
+      let _ ← q.compile
+      q.coreRun "f" []) == .ok (.tuple [0, 0, 1], []))
+  ]
+  for (label, ok) in guardChecks do expect label ok
   match checkExecutions *> checkRows with
-  | .ok () => IO.println s!"Passed {3 * checks.length} update execution checks and {checks.length} compilations."
+  | .ok () => IO.println s!"Passed {3 * checks.length + guardChecks.length} update execution checks and {checks.length} compilations."
   | .error e => throw (IO.userError e)
 
 end AiurUpdateTests

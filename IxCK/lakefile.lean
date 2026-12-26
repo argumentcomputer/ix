@@ -167,6 +167,12 @@ lean_lib IxCK.Fixtures where
   roots := #[`IxCK.Fixtures]
   globs := #[.submodules `IxCK.Fixtures]
 
+/-- Compiled native runner for all `IxCK.Fixtures.*` runtime checks. -/
+lean_exe «ixck-fixture-tests» where
+  srcDir := ".."
+  root := `IxCK.Fixtures.Main
+  moreLinkArgs := if System.Platform.isLinux then #["-Wl,--gc-sections"] else #[]
+
 /-- Experimental, unproved x86-64 arena-indexed checker prototype and unmodified
 kernel bridges (`IxCK/Experimental/X86`). Explicitly outside the certified
 `IxCK.Kernel` library tree and not a default certified target: no certified

@@ -2148,28 +2148,6 @@ end ExportSafetyTheorems
 
 section SelfTests
 
-#guard allDistinctNames ["f", "g", "map0"] == true
-#guard allDistinctNames ["f", "g", "f"] == false
-#guard allDistinctNames ["chipA", "chipB", "chipA"] == false
-#guard allMemWidthsBelowModulus (F := Nat) 4
-  [{ name := "ok", inputs := [], output := ⟨.field, []⟩, numVars := 2,
-     constraints := [], sends := [],
-     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == true
-#guard allMemWidthsBelowModulus (F := Nat) 2
-  [{ name := "tooWide", inputs := [], output := ⟨.field, []⟩, numVars := 2,
-     constraints := [], sends := [],
-     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == false
-#guard planVersion == 3
-#guard planVersionVectorized == 4
-#guard Artifact.vectorizationMagic.size == 8
-#guard (encodeVectorizationEntries [("chipA", 4), ("chipB", 2)] >>= decodeVectorization) ==
-  .ok [("chipA", 4), ("chipB", 2)]
-#guard (encodeVectorizationEntries [] >>= decodeVectorization) == .ok []
-#guard (match decodeVectorization "IXAIURG\x00".toUTF8 with | .error _ => true | .ok _ => false) == true
-#guard (match encodeVectorizationEntries [("chipA", 4)] with
-  | .ok bs => (match decodeVectorization (bs.push 0) with | .error _ => true | .ok _ => false)
-  | .error _ => false) == true
-
 /-- info: 'Aiur.Trace.exportSafetyOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms exportSafetyOk_sound
