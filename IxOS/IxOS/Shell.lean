@@ -1095,6 +1095,7 @@ ix-cat|ix stream pipe src fs cat dyn|100% Ix dynamic source: streams any <path> 
 ix-grep|ix stream pipe xform filter grep dyn|100% Ix dynamic filter: keeps lines matching <pattern>|ix_streams.ixsip
 ix-save-to|ix stream pipe sink fs write dyn|100% Ix dynamic sink: writes Stream -> any <path> (--rw)|ix_streams.ixsip
 ix-tee|ix stream pipe tee fanout zero-copy|100% Ix fan-out: zero-copy PF_R tee to 2 downstream sinks|ix_streams.ixsip
+ix-print|ix stream pipe sink print stdout console cat|100% Ix sink: prints Stream to console stdout|ix_print.ixsip
 ix-head|ix stream pipe xform head lines slice dyn|100% Ix filter: emits first <N> lines of Stream|ix_head.ixsip
 ix-tail|ix stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
@@ -1111,6 +1112,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamWc, ixWcAddr), (capStreamFsSink, ixSaveAddr),
     (capStreamSrcDyn, ixCatAddr), (capStreamXformDyn, ixGrepAddr),
     (capStreamSinkDyn, ixSaveToAddr), (capStreamTee, ixTeeAddr),
+    (capStreamWc, ixPrintAddr),
     (capStreamXformDyn, ixHeadAddr),
     (capStreamXformDyn, ixTailAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),

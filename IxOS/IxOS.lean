@@ -5,6 +5,7 @@ import IxOS.Fs
 import IxOS.Abi
 import IxOS.Stream
 import IxOS.Util.Common
+import IxOS.Util.Print
 import IxOS.Util.Head
 import IxOS.Util.Tail
 import IxOS.Shell

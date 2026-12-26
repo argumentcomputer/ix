@@ -1,4 +1,5 @@
 import IxOS
+import IxOSTests.Util.PrintTest
 import IxOSTests.Util.HeadTest
 import IxOSTests.Util.TailTest
 
@@ -933,5 +934,6 @@ end IxOSTests
 def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
+  IxOSTests.Util.PrintTest.runTests
   IxOSTests.Util.HeadTest.runTests
   IxOSTests.Util.TailTest.runTests
