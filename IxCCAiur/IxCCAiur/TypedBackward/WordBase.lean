@@ -1,4 +1,4 @@
-import IxCCAiur.TypedBackward.Peephole
+import IxCCAiur.TypedBackward
 
 set_option autoImplicit false
 

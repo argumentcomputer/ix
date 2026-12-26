@@ -2,7 +2,7 @@ import IxCCAiur.TypedForward.Coerce
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.BigNatProof
 import IxCCAiur.BigNatLower
-import IxCCAiur.KernelPrimSpec
+import IxCCAiur.KernelPrimCore
 
 set_option linter.unusedTactic false
 

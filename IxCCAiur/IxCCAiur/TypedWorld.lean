@@ -1,5 +1,5 @@
 import IxCCAiur.TypedLower
-import IxCCAiur.World
+import IxCCAiur.WorldCheck
 import Aiur.Library.U32.Correctness
 import Aiur.Library.U8Facts
 

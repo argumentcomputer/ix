@@ -1,5 +1,5 @@
 import IxCCAiur.TypedBackward
-import IxCCAiur.InlineFuseDriverBridge
+import IxCCAiur.WorldMask
 import IxCCAiur.Blake3Spec
 import IxCCAiur.WitnessIO
 import IxCC.Recheck.Proof.StructuredFront

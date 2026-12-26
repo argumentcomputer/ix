@@ -1,6 +1,6 @@
 import IxCCAiur.BigNatLower
 import IxCCAiur.TypedBackward
-import IxCCAiur.KernelPrimSpec
+import IxCCAiur.KernelPrimCore
 
 /-! # BigNat binding contracts
 

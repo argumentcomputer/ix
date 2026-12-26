@@ -4,6 +4,8 @@ import IxCCAiur.IxVM.CompositionalPrim
 import IxCCAiur.IxVM.VerifySemantics
 import IxCK.Kernel.Model.PartitionCoherence
 import IxCK.Kernel.Verify.Cached.FinalRef
+import Mathlib.Data.List.Forall2
+import Mathlib.Tactic.Tauto
 
 set_option linter.unusedTactic false
 

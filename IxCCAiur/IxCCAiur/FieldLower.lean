@@ -2,7 +2,9 @@ import IxCCAiur.FieldIntrinsic
 import IxCCAiur.InlineFuse
 import IxCCAiur.TypedLower
 import IxCCAiur.TypedWorld
-import IxCCAiur.CompiledCert
+import IxCCAiur.ArtifactKind
+import IxCC.Ixon.PureHash
+import Aiur.Trace.Export
 import IxCCAiur.Hints
 import IxCCAiur.ScheduleJson
 import Aiur.Library.Field

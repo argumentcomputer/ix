@@ -1,4 +1,6 @@
 import IxCCAiur.Driver
+import IxCCAiur.CodecPrimLink
+import Batteries.Tactic.OpenPrivate
 
 /-! # Byte-list adapter semantics for a checked typed world
 
@@ -13,7 +15,7 @@ namespace IxCC.AiurBackend.CodecAdapterWorld
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open CodecPrimLink
-open private CodecPrimLink.adapterTemplates? from IxCCAiur.CodecPrimLink
+open private CodecPrimLink.adapterTemplates? from IxCCAiur.PrimLinkDefs
 open Lower (Fn qualified qualifyExprF hasDoubleColon)
 open WitnessIO (ByteStreamRel DataByteListRel)
 

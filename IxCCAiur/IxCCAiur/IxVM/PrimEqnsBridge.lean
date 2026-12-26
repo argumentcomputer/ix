@@ -1,6 +1,6 @@
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Rules.Inversion
 import IxCK.Kernel.Verify.Circuit
@@ -3963,14 +3963,16 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
   | true =>
     rw [hval] at h; dsimp only at h
     have hvalEq : validator = 3 := Nat.eq_of_beq_eq_true hval
-    set pSpec := parseAddr64 payload with hpSpec
+    let pSpec := parseAddr64 payload
+    have hpSpec : pSpec = parseAddr64 payload := rfl
     cases hsp : pSpec.ok && addr64Eq pSpec.addr specDigest64 with
     | false => rw [hsp] at h; exact nomatch h
     | true =>
       rw [hsp] at h; dsimp only at h
       obtain ⟨hSpecOk, hSpecEq⟩ := (Bool.and_eq_true _ _).mp hsp
       have hSpecAddr : pSpec.addr = specDigest64 := addr64Eq_eq_true hSpecEq
-      set pBind := parseAddr64 pSpec.rest with hpBind
+      let pBind := parseAddr64 pSpec.rest
+      have hpBind : pBind = parseAddr64 pSpec.rest := rfl
       cases hbo : pBind.ok with
       | false => rw [hbo] at h; exact nomatch h
       | true =>
@@ -4046,7 +4048,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
                               primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
                                 hm hfa hwfT hfind hwf hrc hnop hprim hprimND hstr hall hmin hstrict
                             exact ⟨hvalEq, pSpec, pBind, rt, st, ds, ev, preOk, ctx, env,
-                              hpSpec.symm, hSpecOk, hSpecAddr, hpBind.symm, hbo, hbr, hrt, hallB,
+                              hpSpec, hSpecOk, hSpecAddr, hpBind, hbo, hbr, hrt, hallB,
                               hallR, hall, hcol, hbd, hrun, htinv, hwfT, hprimNone, hfa, hfind,
                               hwf, hsc, hrc, hnop, hm, hprim,
                               ⟨hchkFO, hstr, hshFO, hstrict, hmin⟩, hseeds,

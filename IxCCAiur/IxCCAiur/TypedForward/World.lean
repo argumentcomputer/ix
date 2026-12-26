@@ -1,5 +1,5 @@
-import IxCCAiur.TypedBackward
-import IxCCAiur.InlineFuseDriverBridge
+import IxCCAiur.TypedBackwardCore
+import IxCCAiur.U32WorldSpecConstructive
 import IxCCAiur.Hints
 
 /-! # Constructive Whole-Program Forward Simulation (`IxCC.Fir → Formal Aiur`, `IxCCAiur.TypedForward`)

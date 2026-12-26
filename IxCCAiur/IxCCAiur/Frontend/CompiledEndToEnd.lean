@@ -2589,8 +2589,12 @@ def LeavesOk (t : CanonATree) : Prop :=
 
 theorem hashOk : ∀ t : CanonATree, IxCCAiur.IxVM.WireLift.Addr64Ok t.hash
   | .empty => IxCCAiur.IxVM.WireLift.addr64Ok_zero
-  | .leaf _ => IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
-  | .node _ _ => IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
+  | .leaf a => by
+      unfold hash IxCCAiur.IxVM.hashLeaf65Pure
+      exact IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
+  | .node l r => by
+      unfold hash IxCCAiur.IxVM.hashNode129Pure
+      exact IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
 
 private theorem addr_blake3_merkleLeaf (a : Addr64) :
     _root_.Address.blake3Pure (merkleLeafBytes65 a) =

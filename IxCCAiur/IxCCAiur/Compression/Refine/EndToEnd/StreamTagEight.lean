@@ -14,7 +14,7 @@ open IxCC.Fir (Program CtorInfo Val Code Arg Env)
 open StreamElimStageB CodecBytesBoundSound CertifiedBindings23Concrete StreamAddrCalls
 open CodecPrimSpec (tagR2 tagR3 tagR4 tagR5 u64Limit)
 open private IxCC.AiurBackend.StreamElimStageB.decodeTagNWideNat_3_short
-  from IxCCAiur.StreamElimStageB
+  from IxCCAiur.StreamElimStageBBwd
 
 variable {P : Program} {d : Layout} {cw : CtorInfo}
 

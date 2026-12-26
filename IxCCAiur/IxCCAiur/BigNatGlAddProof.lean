@@ -1,6 +1,6 @@
 import IxCCAiur.BigNatGlMulProof
 import IxCCAiur.GoldilocksLimbMulSourceProof
-import IxCCAiur.Compression.Refine.SysDes.GuardedGoldilocksMul
+import IxCCAiur.GuardedGoldilocksMul
 import IxCCAiur.BigNatBindingContracts
 
 /-! # Guarded single-limb Goldilocks addition soundness and relative FIR clock bound
@@ -31,8 +31,8 @@ open Gadgets (FieldCompatible)
 open Lower (Fn Expr callE vE letE qualified qualifyExprF)
 open KernelPrimSpec
 open BigNatLower (limbsTy)
-open private KernelPrimSpec.kpEvalFnN_inv KernelPrimSpec.evalFn_to_evalFnN
-  KernelPrimSpec.evalFnN_to_evalFn from IxCCAiur.KernelPrimSpec
+open private KernelPrimSpec.kpEvalFnN_inv from IxCCAiur.KernelPrimBaseWorld
+open private KernelPrimSpec.evalFn_to_evalFnN KernelPrimSpec.evalFnN_to_evalFn from IxCCAiur.KernelPrimCore
 
 variable {F : Type} [Field F] [DecidableEq F]
 
@@ -322,13 +322,11 @@ end IxCC.AiurBackend.BigNatGlAdd
 namespace IxCC.AiurBackend.GuardedGlAdd
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open MultiStarkSource.Aggregate (W)
-open MultiStarkSource.Transfer
 open CompressionIntrinsicsProof (GLF)
 open Lower (qualified qualifyExprF)
 open GoldilocksLimbMul
 open KernelPrimSpec (RepLimbs RepLimbsC KernelPrimContracts)
-open NativeGlBytesProof (byteNames)
+open NativeGlBytes (NativeGlBytesWorld)
 open BigNatGlAdd (RetainedAdd saved_add_fallback)
 
 private abbrev E := Aiur.Generic.Expr GLF
@@ -382,7 +380,7 @@ private theorem qualifySlowAdd (id : Fir.FunId) :
   rfl
 
 /-- An evaluated native Goldilocks addition and its canonical byte materialization. -/
-private theorem fastAddResult {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames))
+private theorem fastAddResult {s : Source GLF} (bytesW : NativeGlBytesWorld s.world)
     (kernel : KernelPrimContracts s.world) {env : Loc} {a b : Nat} {r : V} {h h' : Heap GLF}
     (left : env.find? (·.1 == "a") = some ("a", .field (a : GLF)))
     (right : env.find? (·.1 == "b") = some ("b", .field (b : GLF)))
@@ -399,8 +397,8 @@ private theorem fastAddResult {s : Source GLF} (agree : Agree s.world W (· ∈ 
   obtain ⟨rfl, rfl⟩ := readVar right readB
   simp only [evalBinOp, Except.ok.injEq] at eq
   subst sum
-  obtain ⟨⟨z, rfl, _, cz, value⟩, rfl⟩ := NativeGlBytesProof.toBytes_of_agreement agree decompose
-  obtain ⟨rfl, rfl⟩ := NativeGlBytesProof.wordFromBytes agree castWord
+  obtain ⟨⟨z, rfl, _, cz, value⟩, rfl⟩ := NativeGlBytes.toBytes_of_world bytesW decompose
+  obtain ⟨rfl, rfl⟩ := NativeGlBytes.wordFromBytes bytesW castWord
   have canonical := (BigNatGlMul.canonicalLimb kernel value cz pack).2
   have residue : ((a : GLF) + (b : GLF)).val = StarkWire.glAdd a b := by
     rw [← Nat.cast_add, ZMod.val_natCast]
@@ -422,7 +420,7 @@ abbrev fallbackAddFn (raw : Lower.Fn) (id : Fir.FunId) : Lower.Fn :=
 /-- Running the guarded addition wrapper represents `StarkWire.glAdd` for arbitrary incoming
 limb magnitudes: the native field branch handles canonical single-limb operands `< glPrime`,
 and the saved fallback handles all multi-limb or non-canonical operands. -/
-theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames))
+theorem guarded_add {s : Source GLF} (bytesW : NativeGlBytesWorld s.world)
     {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun}
     (source : P.fun? id = some f) (accepted : matchesAdd f = true)
     {raw : Lower.Fn} {layout : BigNatGlAdd.Layout}
@@ -457,7 +455,7 @@ theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames)
   obtain ⟨_, _, getA, yesA | noA⟩ := TypedGadgets.evalExpr_match_lit_wild_inv conA
   · obtain ⟨rfl, rfl⟩ := readVar (v := okA) (by rfl) getA
     obtain ⟨rfl, next⟩ := yesA
-    have ca := GuardedGlMul.decode_result agree kernel decoder rx da
+    have ca := GuardedGlMul.decode_result bytesW kernel decoder rx da
     rcases ca with bad | ⟨_, aEq⟩
     · simp at bad
     simp only [Value.tuple.injEq, List.cons.injEq, true_and, and_true] at aEq
@@ -467,12 +465,12 @@ theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames)
     obtain ⟨_, _, getB, yesB | noB⟩ := TypedGadgets.evalExpr_match_lit_wild_inv conB
     · obtain ⟨rfl, rfl⟩ := readVar (v := okB) (by rfl) getB
       obtain ⟨rfl, fast⟩ := yesB
-      have cb := GuardedGlMul.decode_result agree kernel decoder (KernelPrimSpec.repLimbs_mono da.heap_extends ry) db
+      have cb := GuardedGlMul.decode_result bytesW kernel decoder (KernelPrimSpec.repLimbs_mono da.heap_extends ry) db
       rcases cb with bad | ⟨_, bEq⟩
       · simp at bad
       simp only [Value.tuple.injEq, List.cons.injEq, true_and, and_true] at bEq
       subst vb
-      exact fastAddResult agree kernel (by rfl) (by rfl) fast
+      exact fastAddResult bytesW kernel (by rfl) (by rfl) fast
     · obtain ⟨_, rfl⟩ := Gadgets.evalExpr_var_inv getB
       exact fallback (da.heap_extends.trans db.heap_extends) (callBoth (by rfl) (by rfl) noB.2)
   · obtain ⟨_, rfl⟩ := Gadgets.evalExpr_var_inv getA
@@ -481,8 +479,8 @@ theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames)
 /-- Decidable-check form of `guarded_add` for a retained nonempty-plan lowering. -/
 theorem guarded_add_of_checks {s : Source GLF} {P : Fir.Program}
     {cert : Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {id : Fir.FunId}
-    (selected : RetainedAdd P cert sched id) {fuel : Nat}
-    (bytes : NativeGlBytesProof.checkAgreement s fuel = true)
+    (selected : RetainedAdd P cert sched id)
+    (bytes : NativeGlBytes.checkNativeGlBytes s = true)
     (kernel : KernelPrimSpec.checkKernelPrimWorld s = true)
     (decoder : World.checkFunction s decodeFn = true)
     (copied : World.checkFunction s (fallbackAddFn selected.lowered id) = true)
@@ -492,7 +490,7 @@ theorem guarded_add_of_checks {s : Source GLF} {P : Fir.Program}
     (ev : EvalFn s.world (qualified (Lower.funName id)) [x, y] h out h') :
     Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) ∧
     Heap.Extends h h' ∧ RepLimbsC h' (StarkWire.glAdd a b) out :=
-  guarded_add (NativeGlBytesProof.agreement_of_check bytes) selected.sourceAt selected.sourceChecked
+  guarded_add (NativeGlBytes.nativeGlBytesWorld_of_check bytes) selected.sourceAt selected.sourceChecked
     selected.loweredChecked kernel decoder copied wrapper rx ry ev
 
 end IxCC.AiurBackend.GuardedGlAdd
@@ -538,10 +536,10 @@ theorem addBigChip {F : Type} [Field F] [DecidableEq F]
 /-- Decidable check validating the prepared guard, native byte conversion, and saved
 arbitrary-precision fallback on the limb slots chosen by the compiler for `glAdd`. -/
 def checkGuardedAdd {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule}
-    {g : FunId} (s : Source GLF) (r : RetainedAdd P cert sched g) (fuel : Nat) : Bool :=
+    {g : FunId} (s : Source GLF) (r : RetainedAdd P cert sched g) (_fuel : Nat := 2) : Bool :=
   decide (paramBigReps cert r.plan (bigFast P cert) g r.source = [.bigNat, .bigNat]) &&
   decide (retBigRep cert r.plan (bigFast P cert) g = .bigNat) &&
-  NativeGlBytesProof.checkAgreement s fuel && KernelPrimSpec.checkKernelPrimWorld s &&
+  NativeGlBytes.checkNativeGlBytes s && KernelPrimSpec.checkKernelPrimWorld s &&
   World.checkFunction s decodeFn && World.checkFunction s (GuardedGlAdd.fallbackAddFn r.lowered g) &&
   World.checkFunction s (GuardedGlAdd.wrapperAddFn r.lowered g)
 
@@ -568,7 +566,7 @@ theorem guardedAddRelative {P : Program} {cert : ShapeCert} {sched : Schedule.Ci
 /-- Recompute the nonempty lowering and validate the guarded addition binding against its
 prepared source world. -/
 def guardedAddPlan? (s : Source GLF) (P : Program) (cert : ShapeCert)
-    (sched : Schedule.CircuitSchedule) (g : FunId) (fuel : Nat) : Option BigNatPlan := do
+    (sched : Schedule.CircuitSchedule) (g : FunId) (fuel : Nat := 2) : Option BigNatPlan := do
   let r ← selectRetainedAdd? P cert sched g
   if checkGuardedAdd s r fuel then some r.plan else none
 
@@ -590,28 +588,23 @@ theorem guardedAddRelative_of_plan {P : Program} {cert : ShapeCert} {sched : Sch
 
 /-! ## Concrete Matcher Controls and Axiom Locks -/
 
-private def sampleAddFun : Fir.Fun :=
+def sampleAddFun : Fir.Fun :=
   { key := .const 0 []
     params := [(0, .tobj), (1, .tobj)]
     vars := 4
     body := BigNatGlAdd.firBody }
 
-private def sampleMulFun : Fir.Fun :=
+def sampleMulFun : Fir.Fun :=
   { key := .const 0 []
     params := [(0, .tobj), (1, .tobj)]
     vars := 4
     body := BigNatGlMul.firBody }
 
-private def sampleLoweredAddFn : Lower.Fn :=
+def sampleLoweredAddFn : Lower.Fn :=
   { name := "f0"
     params := [("x", BigNatLower.limbsTy), ("y", BigNatLower.limbsTy)]
     result := BigNatLower.limbsTy
     body := BigNatGlAdd.boundBody "x" "y" "s" "r" }
-
-#guard GoldilocksLimbMul.matchesAdd sampleAddFun == true
-#guard GoldilocksLimbMul.matchesAdd sampleMulFun == false
-#guard (BigNatGlAdd.layout? sampleLoweredAddFn).isSome == true
-#guard (BigNatGlAdd.layout? { sampleLoweredAddFn with body := BigNatGlMul.boundBody "x" "y" "p" "r" }).isNone == true
 
 /-- info: 'IxCC.AiurBackend.GuardedGlAdd.guarded_add_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

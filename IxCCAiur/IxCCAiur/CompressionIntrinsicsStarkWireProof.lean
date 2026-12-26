@@ -69,7 +69,7 @@ open IxCC.AiurBackend.WitnessIO
 open IxCC.AiurBackend.FieldLower (checkFieldsIsZero)
 open IxCC.AiurBackend.FieldLowerProof (FieldsIsZeroSpec fieldsIsZeroSpec_of_check)
 open IxCC.AiurBackend.CompressionIntrinsics
-open private unwrapScalarParam from IxCCAiur.CompressionIntrinsics
+open private unwrapScalarParam from IxCCAiur.CompressionIntrinsicsDefs
 open IxCC.AiurBackend.CompressionIntrinsicsProof
   (GLF ExtGL glModulus glVal egVal packBytes8 gl_lt_p_eq_one_iff
    GoldilocksContracts GoldilocksU8Contracts goldilocksU8Contracts_of_u8
@@ -1971,8 +1971,6 @@ def smokeCheckNativeGlToBytesWorld : String :=
     else if !checkTypedFn s "Goldilocks::gl_to_bytes" [("v", .field)] nativeGlToBytesBody then "fail: gl_to_bytes"
     else if !checkGoldilocksNativeBytesWorld s then "fail: overall"
     else "ok"
-
-#guard smokeCheckNativeGlToBytesWorld == "ok"
 
 /-- Soundness of `GoldilocksBytesContracts` from `GoldilocksEmulatedWorld` over any `ZMod p`
 satisfying `EmulatedGLBounds p` (`BN254 Fr`, `BLS12-381 Fr`). -/

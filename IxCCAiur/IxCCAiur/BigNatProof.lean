@@ -1,7 +1,7 @@
 import IxCCAiur.BigNatLower
 import IxCCAiur.TypedBackward
 import IxCCAiur.KernelPrimSpec
-import IxCCAiur.KernelPrimLink
+import IxCCAiur.KernelPrimWorldCheck
 
 /-! # Zero-TCB Operational Soundness for Arbitrary-Precision `BigNat` Lowering (`IxCCAiur.BigNatProof`)
 

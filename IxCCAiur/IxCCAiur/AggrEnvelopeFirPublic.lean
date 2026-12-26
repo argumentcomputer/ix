@@ -1,5 +1,6 @@
 import IxCCAiur.AggrEnvelopeFirInput
 import IxCCAiur.RecursiveFirFront
+import IxCCAiur.KernelPrimSpec
 
 /-! # Checked public entry of the aggregation envelope over FIR inputs -/
 

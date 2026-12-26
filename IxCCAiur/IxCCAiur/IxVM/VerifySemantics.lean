@@ -2,12 +2,14 @@ import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCCAiur.IxVM.EvalSound
 import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
 import IxCK.Kernel.Units
 import IxCK.Kernel.Verify.Inductives.StructWF
+import Mathlib.Tactic.Set
+import Mathlib.Basic.IsEmpty.Defs
 
 set_option linter.unusedTactic false
 
@@ -2620,7 +2622,9 @@ private theorem mem_listRevPrependDecl {xs acc : List (Declaration .anon)} {d : 
     unfold listRevPrependDecl
     rw [ih]
     simp only [List.mem_cons]
-    tauto
+    constructor
+    · intro h; rcases h with h | rfl | h; exact Or.inl (Or.inr h); exact Or.inl (Or.inl rfl); exact Or.inr h
+    · intro h; rcases h with (rfl | h) | h; exact Or.inr (Or.inl rfl); exact Or.inl h; exact Or.inr (Or.inr h)
 
 private theorem mem_listReverseDecl {xs : List (Declaration .anon)} {d : Declaration .anon} :
     d ∈ listReverseDecl xs ↔ d ∈ xs := by
