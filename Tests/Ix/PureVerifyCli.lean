@@ -4,7 +4,7 @@ import Ix.Cli.VerifyCmd
 import Ix.Cli.PureStarkVerifierKernel
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.OuterCompact
-import Ix.Cert.ProgramBridge.OuterTiling2Key
+import Ix.Cert.ProgramBridge.OuterTiling2Digest
 import Ix.IxVM.RecordSections
 import IxCK.Kernel.Ixon.Prelude
 
@@ -212,6 +212,580 @@ def verifyEp1Fixtures : IO Unit := do
       throw (IO.userError s!"pure-verify-cli(ep1): standalone verifyBytesPinnedProduction accepted {lbl}")
 
   IO.println "pure-verify-cli(ep1): PASSED (pinned ep1Fast rejected; balanced L=8 admitted; all key-admission, codec, and stage_1_pinning=0 controls verified)"
+
+section Move2DifferentialParity
+
+open Ix.Cert.MultiStark
+
+private def checkMove2 (label : String) (ok : Bool) : IO Unit :=
+  unless ok do
+    throw (IO.userError s!"pure-verify-cli(move2): FAILED: {label}")
+
+private def m2ScalarRom1 (selfCancelMemseg : Bool := false) (dropZero? : Option Nat := none) :
+    StarkKey.SysCircuit :=
+  let allZeros : Array Nat := #[14, 16, 18, 21]
+  let zeros := match dropZero? with
+    | none => allZeros
+    | some idx => allZeros.eraseIdxIfInBounds idx
+  let memsegPullAddr := if selfCancelMemseg then 5 else 9
+  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 10,
+    nodes := #[
+      .const 2, .const 1, .const 16,
+      .var .main .current 0, -- 3: count
+      .var .main .current 1, -- 4: active
+      .var .main .current 2, -- 5: addr
+      .var .main .current 3, -- 6: payload_0
+      .neg 3,                -- 7: -count
+      .neg 4,                -- 8: -active
+      .add 5 1,              -- 9: addr + 1
+      .var .main .next 1,    -- 10: active'
+      .var .main .next 2,    -- 11: addr'
+      .isTransition,         -- 12: IsTransition
+      .sub 4 1,              -- 13: active - 1
+      .mul 4 13,             -- 14: active*(active-1)
+      .sub 1 4,              -- 15: 1 - active
+      .mul 3 15,             -- 16: count*(1-active)
+      .mul 12 10,            -- 17: IsTransition*active'
+      .mul 17 13,            -- 18: IsTransition*active'*(active-1)
+      .sub 11 5,             -- 19: addr' - addr
+      .sub 19 1,             -- 20: addr' - addr - 1
+      .mul 17 20             -- 21: IsTransition*active'*(addr'-addr-1)
+    ],
+    zeros,
+    lookups := #[
+      { multiplicity := 7, args := #[0, 1, 5, 6] },
+      { multiplicity := 4, args := #[2, 1, 5] },
+      { multiplicity := 8, args := #[2, 1, memsegPullAddr] }
+    ] }
+
+private def m2VecRom1 (dropPrefixZero : Bool := false) : StarkKey.SysCircuit := Id.run do
+  let k := AdmissionSpec.romLanes 1 -- 8
+  let stride := 3
+  let mainW := 1 + k * stride
+  let mut nodes : Array StarkKey.GraphNode := #[
+    .const 2, .const 1, .const 16, .const 1, .const (UInt64.ofNat k),
+    .var .main .current 0, -- 5: base_addr
+    .var .main .next 0,    -- 6: base_addr'
+    .isTransition          -- 7: IsTransition
+  ]
+  let mut lookups := #[]
+  let mut zeros : Array Nat := #[]
+  let mut activeIds : Array Nat := #[]
+  let mut endAddrId : Nat := 5
+  for l in [0:k] do
+    let cCol := 1 + l * stride
+    let aCol := cCol + 1
+    let cId := nodes.size; nodes := nodes.push (.var .main .current cCol)
+    let aId := nodes.size; nodes := nodes.push (.var .main .current aCol)
+    activeIds := activeIds.push aId
+    let ncId := nodes.size; nodes := nodes.push (.neg cId)
+    let laneAddrId ←
+      if l == 0 then pure 5
+      else
+        let lConst := nodes.size; nodes := nodes.push (.const (UInt64.ofNat l))
+        let la := nodes.size; nodes := nodes.push (.add 5 lConst)
+        pure la
+    let pId := nodes.size; nodes := nodes.push (.var .main .current (aCol + 1))
+    lookups := lookups.push { multiplicity := ncId, args := #[0, 1, laneAddrId, pId] }
+    let nextEnd := nodes.size; nodes := nodes.push (.add endAddrId aId)
+    endAddrId := nextEnd
+    let aSub1 := nodes.size; nodes := nodes.push (.sub aId 3)
+    let zBool := nodes.size; nodes := nodes.push (.mul aId aSub1)
+    let oneSubA := nodes.size; nodes := nodes.push (.sub 3 aId)
+    let zCnt := nodes.size; nodes := nodes.push (.mul cId oneSubA)
+    zeros := zeros.push zBool |>.push zCnt
+  let a0 := activeIds[0]!
+  let na0 := nodes.size; nodes := nodes.push (.neg a0)
+  lookups := lookups.push { multiplicity := a0, args := #[2, 1, 5] }
+  lookups := lookups.push { multiplicity := na0, args := #[2, 1, endAddrId] }
+  for l in [0:(k - 1)] do
+    let oneSubCur := nodes.size; nodes := nodes.push (.sub 3 activeIds[l]!)
+    let zPref := nodes.size; nodes := nodes.push (.mul activeIds[l + 1]! oneSubCur)
+    if !(dropPrefixZero && l == 0) then
+      zeros := zeros.push zPref
+  let a0Next := nodes.size; nodes := nodes.push (.var .main .next 2)
+  let trA0Next := nodes.size; nodes := nodes.push (.mul 7 a0Next)
+  let lastSub1 := nodes.size; nodes := nodes.push (.sub activeIds[k - 1]! 3)
+  let zCont := nodes.size; nodes := nodes.push (.mul trA0Next lastSub1)
+  let baseDiff := nodes.size; nodes := nodes.push (.sub 6 5)
+  let baseStep := nodes.size; nodes := nodes.push (.sub baseDiff 4)
+  let zStep := nodes.size; nodes := nodes.push (.mul trA0Next baseStep)
+  zeros := zeros.push zCont |>.push zStep
+  return {
+    mainWidth := mainW
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 2
+    lookupGroupSize := 1
+    lookupPrefixLen := nodes.size
+    nodes, zeros, lookups
+  }
+
+/-- Wave 17 Finding 30 & Wave 18 Move 2 Rust↔Lean differential admission parity suite
+(83 compiled runtime checks mirroring `crates/aiur/src/trace/stark/batch.rs::move2_admission_differential_parity_vectors`). -/
+def runMove2AndAdmissionParityChecks : IO Unit := do
+  -- Wave 17 Finding 30 controls on `StarkKey.validateV6` and `StarkKey.validateExternalDynamicVkV6` (8 checks)
+  let f30PublicInZerosCircuit : StarkKey.SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
+      zeros := #[2], lookups := #[] }
+  let f30UnusedPublicBeforeZeroCircuit : StarkKey.SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[.publicInput 0, .var .main .current 0],
+      zeros := #[1], lookups := #[] }
+  let f30UnusedStage2BeforeZeroCircuit : StarkKey.SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[.var .stage2 .current 0, .var .main .current 0],
+      zeros := #[1], lookups := #[] }
+  let f30PlainZeroTrailingPublicCircuit : StarkKey.SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
+      nodes := #[.var .main .current 0, .publicInput 0],
+      zeros := #[0], lookups := #[] }
+
+  checkMove2 "F30 validateV6 rejects publicInput in zeros"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false)
+  checkMove2 "F30 validateExternalDynamicVkV6 rejects publicInput in zeros"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false)
+  checkMove2 "F30 validateV6 rejects unused publicInput before zero"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false)
+  checkMove2 "F30 validateExternalDynamicVkV6 rejects unused publicInput before zero"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false)
+  checkMove2 "F30 validateV6 rejects unused stage2 before zero"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false)
+  checkMove2 "F30 validateExternalDynamicVkV6 rejects unused stage2 before zero"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false)
+  checkMove2 "F30 validateV6 accepts plain zero with trailing publicInput"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true)
+  checkMove2 "F30 validateExternalDynamicVkV6 accepts plain zero with trailing publicInput"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true)
+
+  -- V1 (Positive): Honest canonical scalar segmented `<ROM:1>`
+  let m2V1 := m2ScalarRom1 false none
+  checkMove2 "V1 circuitMemsegWidth? == some 1" (AdmissionSpec.circuitMemsegWidth? m2V1.toAdmissionView == some 1)
+  checkMove2 "V1 circuitRomWidth? == some 1" (AdmissionSpec.circuitRomWidth? m2V1.toAdmissionView == some 1)
+  checkMove2 "V1 circuitHasUnsegmentedRomPull == false" (StarkKey.circuitHasUnsegmentedRomPull m2V1 == false)
+  checkMove2 "V1 circuitRowWeight == 1" (AdmissionSpec.circuitRowWeight m2V1.toAdmissionView == 1)
+  checkMove2 "V1 validateExternalDynamicVkV6 ok"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V1)).isOk == true)
+
+  -- V2 (Negative, F34 V1): Self-cancelling `MEMSEG` (`addr` vs `addr`)
+  let m2V2 := m2ScalarRom1 true none
+  checkMove2 "V2 circuitMemsegWidth? == none" (AdmissionSpec.circuitMemsegWidth? m2V2.toAdmissionView == none)
+  checkMove2 "V2 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V2 == true)
+  checkMove2 "V2 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V2)).isOk == false)
+
+  -- V3a..V3d (Negative, F34 V1): Dropping ANY single canonical `rom.rs` zero
+  checkMove2 "V3a drop zero 0 circuitMemsegWidth? == none"
+    (AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 0)).toAdmissionView == none)
+  checkMove2 "V3a drop zero 0 unsegmented pull"
+    (StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 0)) == true)
+  checkMove2 "V3b drop zero 1 circuitMemsegWidth? == none"
+    (AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 1)).toAdmissionView == none)
+  checkMove2 "V3b drop zero 1 unsegmented pull"
+    (StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 1)) == true)
+  checkMove2 "V3c drop zero 2 circuitMemsegWidth? == none"
+    (AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 2)).toAdmissionView == none)
+  checkMove2 "V3c drop zero 2 unsegmented pull"
+    (StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 2)) == true)
+  checkMove2 "V3d drop zero 3 circuitMemsegWidth? == none"
+    (AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 3)).toAdmissionView == none)
+  checkMove2 "V3d drop zero 3 unsegmented pull"
+    (StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 3)) == true)
+
+  -- V4 (Positive): Honest canonical vectorized segmented `<ROM:1>` (`K=8`)
+  let m2V4 := m2VecRom1 false
+  checkMove2 "V4 circuitMemsegWidth? == some 1" (AdmissionSpec.circuitMemsegWidth? m2V4.toAdmissionView == some 1)
+  checkMove2 "V4 circuitRomWidth? == some 1" (AdmissionSpec.circuitRomWidth? m2V4.toAdmissionView == some 1)
+  checkMove2 "V4 circuitHasUnsegmentedRomPull == false" (StarkKey.circuitHasUnsegmentedRomPull m2V4 == false)
+  checkMove2 "V4 circuitRowWeight == 8" (AdmissionSpec.circuitRowWeight m2V4.toAdmissionView == 8)
+
+  -- V4b (Negative, F34 V1): Vectorized `<ROM:1>` missing prefix-contiguity zero
+  let m2V4b := m2VecRom1 true
+  checkMove2 "V4b circuitMemsegWidth? == none" (AdmissionSpec.circuitMemsegWidth? m2V4b.toAdmissionView == none)
+  checkMove2 "V4b circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V4b == true)
+  checkMove2 "V4b circuitRowWeight == 8" (AdmissionSpec.circuitRowWeight m2V4b.toAdmissionView == 8)
+
+  -- V5 (Negative, F34 V2): Dynamic channel tag `Add(Const(2), Var(z))`
+  let m2V5 : StarkKey.SysCircuit :=
+    { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+      nodes := #[
+        .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+        .var .main .current 2, .var .main .current 3, .neg 2, .add 0 3
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 6, args := #[7, 1, 4, 5] }] }
+  checkMove2 "V5 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V5 == true)
+  checkMove2 "V5 circuitRowWeight == 1" (AdmissionSpec.circuitRowWeight m2V5.toAdmissionView == 1)
+  checkMove2 "V5 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V5)).isOk == false)
+
+  -- V5b (Negative, F34 V2 + F40): 4-lane dynamic-tag pulls -> weight MUST be 4
+  let m2V5b : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[.const 1, .const 0]
+    let mut lookups := #[]
+    for l in [0:4] do
+      let c := nodes.size; nodes := nodes.push (.var .main .current l)
+      let z := nodes.size; nodes := nodes.push (.var .main .current (4 + l))
+      let nc := nodes.size; nodes := nodes.push (.neg c)
+      let tag := nodes.size; nodes := nodes.push (.add 0 z)
+      lookups := lookups.push { multiplicity := nc, args := #[tag, 1] }
+    return {
+      mainWidth := 8, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := nodes.size,
+      nodes, zeros := #[], lookups
+    }
+  checkMove2 "V5b circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V5b == true)
+  checkMove2 "V5b circuitRowWeight == 4" (AdmissionSpec.circuitRowWeight m2V5b.toAdmissionView == 4)
+
+  -- V6 (Negative, F34 V3a): `Sub(Var(z), Var(count))` on `ROM=2`
+  let m2V6 : StarkKey.SysCircuit :=
+    { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 7,
+      nodes := #[
+        .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+        .var .main .current 2, .var .main .current 3, .sub 3 2
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 6, args := #[0, 1, 4, 5] }] }
+  checkMove2 "V6 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V6 == true)
+
+  -- V7 (Negative, F34 V3a): `1 - (1 + count)` on `ROM=2`
+  let m2V7 : StarkKey.SysCircuit :=
+    { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+      nodes := #[
+        .const 2, .const 1, .var .main .current 0, .var .main .current 2,
+        .var .main .current 3, .add 1 2, .sub 1 5
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 6, args := #[0, 1, 3, 4] }] }
+  checkMove2 "V7 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V7 == true)
+
+  -- V8 (Negative, F34 V3b): Positive-syntax unconstrained `Var(Main, 0)` on `ROM=2`
+  let m2V8 : StarkKey.SysCircuit :=
+    { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+      nodes := #[
+        .const 2, .const 1, .var .main .current 0,
+        .var .main .current 2, .var .main .current 3
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 2, args := #[0, 1, 3, 4] }] }
+  checkMove2 "V8 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V8 == true)
+  checkMove2 "V8 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V8)).isOk == false)
+
+  -- V9 (Negative, `#437` Exploit A): `Mul`-squaring `Const(1)` to `2^64 - 2^32 = p - 1` times boolean `b`
+  let m2V9 : StarkKey.SysCircuit :=
+    { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 23,
+      nodes := #[
+        .const 2,              -- 0: ROM
+        .const 1,              -- 1: p0 = 1
+        .var .main .current 0, -- 2: b
+        .var .main .current 2, -- 3: addr
+        .var .main .current 3, -- 4: val
+        .add 1 1,              -- 5: p1 = 2
+        .mul 5 5,              -- 6: p2 = 4
+        .mul 6 6,              -- 7: p4 = 16
+        .mul 7 7,              -- 8: p8 = 256
+        .mul 8 8,              -- 9: p16 = 65536
+        .mul 9 9,              -- 10: p32 = 2^32
+        .add 5 1,              -- 11: a1 = 3
+        .add 6 1,              -- 12: a2 = 5
+        .add 7 1,              -- 13: a4 = 17
+        .add 8 1,              -- 14: a8 = 257
+        .add 9 1,              -- 15: a16 = 65537
+        .mul 11 12,            -- 16: m1
+        .mul 16 13,            -- 17: m2
+        .mul 17 14,            -- 18: m3
+        .mul 18 15,            -- 19: m4 = 2^32 - 1
+        .mul 19 10,            -- 20: neg_one = 2^64 - 2^32 = p - 1
+        .mul 20 2,             -- 21: (p - 1) * b
+        .sub 2 1,              -- 22: b - 1
+        .mul 2 22              -- 23: b*(b-1) = 0
+      ],
+      zeros := #[23], lookups := #[{ multiplicity := 21, args := #[0, 1, 3, 4] }] }
+  checkMove2 "V9 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V9 == true)
+
+  -- V10 (Negative, `#437` Exploit B): Pure `Add` doubling chain of boolean `b` to `2^31 * b` (> `2^30`)
+  let m2V10 : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
+    ]
+    let mut cur : Nat := 2
+    for _ in [0:31] do
+      let nxt := nodes.size; nodes := nodes.push (.add cur cur)
+      cur := nxt
+    let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
+    let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
+    return {
+      mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
+      nodes, zeros := #[zBool], lookups := #[{ multiplicity := cur, args := #[0, 1, 3, 4] }]
+    }
+  checkMove2 "V10 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V10 == true)
+
+  -- V11 (Negative, F40 Part C): Preprocessed witness-valued 4-lane `VectorRom` (`prepH > 0`, `Main` in `args`)
+  let m2V11 : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[.const 2, .const 1, .var .preprocessed .current 0]
+    let mut lookups := #[]
+    for l in [0:4] do
+      let c := nodes.size; nodes := nodes.push (.var .main .current l)
+      let v := nodes.size; nodes := nodes.push (.var .main .current (4 + l))
+      let nc := nodes.size; nodes := nodes.push (.neg c)
+      lookups := lookups.push { multiplicity := nc, args := #[0, 1, 2, v] }
+    return {
+      mainWidth := 8, preprocessedWidth := 1, preprocessedHeight := 8,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := nodes.size,
+      nodes, zeros := #[], lookups
+    }
+  checkMove2 "V11 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V11 == true)
+  checkMove2 "V11 circuitRowWeight == 4" (AdmissionSpec.circuitRowWeight m2V11.toAdmissionView == 4)
+
+  -- V12 (Positive): Read-only preprocessed fixed table (`prepH > 0`, no `Main` in `args`)
+  let m2V12 : StarkKey.SysCircuit :=
+    { mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+      nodes := #[
+        .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
+        .var .main .current 0, .neg 3
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }] }
+  checkMove2 "V12 circuitHasUnsegmentedRomPull == false" (StarkKey.circuitHasUnsegmentedRomPull m2V12 == false)
+  checkMove2 "V12 circuitRowWeight == 1" (AdmissionSpec.circuitRowWeight m2V12.toAdmissionView == 1)
+
+  -- V13 (Positive): Honest grouped function circuit with dynamic receive tag `sel_1 + sel_2`
+  let m2V13 : StarkKey.SysCircuit :=
+    { mainWidth := 5, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 10,
+      nodes := #[
+        .const 2,              -- 0: ROM
+        .const 1,              -- 1: 1
+        .var .main .current 0, -- 2: count
+        .var .main .current 1, -- 3: sel_1
+        .var .main .current 2, -- 4: sel_2
+        .var .main .current 3, -- 5: addr
+        .var .main .current 4, -- 6: val
+        .neg 2,                -- 7: -count
+        .add 3 4,              -- 8: sel_1 + sel_2
+        .sub 3 1,              -- 9: sel_1 - 1
+        .mul 3 9,              -- 10: sel_1*(sel_1-1)
+        .sub 4 1,              -- 11: sel_2 - 1
+        .mul 4 11,             -- 12: sel_2*(sel_2-1)
+        .mul 3 4               -- 13: sel_1*sel_2
+      ],
+      zeros := #[10, 12, 13],
+      lookups := #[
+        { multiplicity := 7, args := #[8, 5] },
+        { multiplicity := 8, args := #[0, 1, 5, 6] }
+      ] }
+  checkMove2 "V13 circuitHasUnsegmentedRomPull == false" (StarkKey.circuitHasUnsegmentedRomPull m2V13 == false)
+  checkMove2 "V13 circuitRowWeight == 1" (AdmissionSpec.circuitRowWeight m2V13.toAdmissionView == 1)
+
+  -- Finding 17B controls on `StarkKey.circuitHasUnsegmentedRomPull`
+  checkMove2 "F17B unsegmented ROM pull without memseg" (StarkKey.circuitHasUnsegmentedRomPull {
+      mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+      nodes := #[
+        .const 2, .const 1, .var .main .current 0, .var .main .current 1,
+        .var .main .current 2, .neg 4
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
+    } == true)
+  checkMove2 "F17B preprocessed witness-valued pull" (StarkKey.circuitHasUnsegmentedRomPull {
+      mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
+      nodes := #[
+        .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
+        .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
+        .mul 1 4, .sub 0 6
+      ],
+      zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
+    } == true)
+
+  -- V14 (Negative, Beta-31 Vector 1): Non-canonical circuit emitting `MEMSEG = 16` lookups
+  let m2V14 : StarkKey.SysCircuit :=
+    { mainWidth := 3, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+      nodes := #[
+        .const 16, .const 1, .var .main .current 0,
+        .var .main .current 1, .var .main .current 2, .neg 2
+      ],
+      zeros := #[],
+      lookups := #[
+        { multiplicity := 5, args := #[0, 1, 3] },
+        { multiplicity := 2, args := #[0, 1, 4] }
+      ] }
+  checkMove2 "V14 AdmissionSpec.circuitHasForbiddenMemseg == true"
+    (AdmissionSpec.circuitHasForbiddenMemseg m2V14.toAdmissionView == true)
+  checkMove2 "V14 StarkKey.circuitHasForbiddenMemseg == true" (StarkKey.circuitHasForbiddenMemseg m2V14 == true)
+  checkMove2 "V14 circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V14 == true)
+  checkMove2 "V14 validateV6 rejected"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk m2V14)).isOk == false)
+  checkMove2 "V14 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V14)).isOk == false)
+
+  -- V15a (Negative, Beta-31 Vector 2): Single lookup `2^30 * b` (> `MAX_ROW_SEND_SUM = 2^24`)
+  let m2V15a : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
+    ]
+    let mut cur : Nat := 2
+    for _ in [0:30] do
+      let nxt := nodes.size; nodes := nodes.push (.add cur cur)
+      cur := nxt
+    let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
+    let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
+    return {
+      mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
+      nodes, zeros := #[zBool], lookups := #[{ multiplicity := cur, args := #[0, 1, 3, 4] }]
+    }
+  checkMove2 "V15a circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V15a == true)
+  checkMove2 "V15a validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V15a)).isOk == false)
+
+  -- V15b (Negative, Beta-31 Vector 2): Two lookups `2^24 * b` + `Const(1)` (per-row sum `2^24 + 1 > 2^24`)
+  let m2V15b : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[
+      .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
+    ]
+    let mut cur : Nat := 2
+    for _ in [0:24] do
+      let nxt := nodes.size; nodes := nodes.push (.add cur cur)
+      cur := nxt
+    let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
+    let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
+    return {
+      mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
+      nodes, zeros := #[zBool],
+      lookups := #[
+        { multiplicity := cur, args := #[0, 1, 3, 4] },
+        { multiplicity := 1, args := #[0, 1, 3, 4] }
+      ]
+    }
+  checkMove2 "V15b circuitHasUnsegmentedRomPull == true" (StarkKey.circuitHasUnsegmentedRomPull m2V15b == true)
+  checkMove2 "V15b validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V15b)).isOk == false)
+
+  -- V16 (Positive, Beta-31 Vector 3): Canonical scalar `<ROM:1>` with `Neg(...)` wrapped transition zero
+  let m2V16 : StarkKey.SysCircuit :=
+    let base := m2ScalarRom1 false none
+    let negZeroIdx := base.nodes.size
+    { base with
+      nodes := base.nodes.push (.neg 21)
+      zeros := #[14, 16, 18, negZeroIdx] }
+  checkMove2 "V16 circuitMemsegWidth? == some 1" (AdmissionSpec.circuitMemsegWidth? m2V16.toAdmissionView == some 1)
+  checkMove2 "V16 circuitHasForbiddenMemseg == false" (StarkKey.circuitHasForbiddenMemseg m2V16 == false)
+  checkMove2 "V16 circuitHasUnsegmentedRomPull == false" (StarkKey.circuitHasUnsegmentedRomPull m2V16 == false)
+
+  -- V14b (Negative, Finding 58 V1 / #457): `mConst = 1` on `MEMSEG = 16` MUST also be rejected!
+  let m2V14b : StarkKey.SysCircuit :=
+    { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 3,
+      nodes := #[.const 16, .const 1, .var .main .current 0],
+      zeros := #[], lookups := #[{ multiplicity := 1, args := #[0, 1, 2] }] }
+  checkMove2 "V14b circuitHasExplicitForbiddenMemseg == true"
+    (AdmissionSpec.circuitHasExplicitForbiddenMemseg m2V14b.toAdmissionView == true)
+  checkMove2 "V14b circuitHasForbiddenMemseg == true"
+    (AdmissionSpec.circuitHasForbiddenMemseg m2V14b.toAdmissionView == true)
+  checkMove2 "V14b validateV6 rejected"
+    ((StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false)
+  checkMove2 "V14b validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false)
+  -- Finding 59 V3a: `PinnedVerifier.keyAdmissionOkRuntime` & `Pinned.keyOk` reject rogue `MEMSEG = 16`!
+  checkMove2 "V14b PinnedVerifier.keyAdmissionOkRuntime and Pinned.keyOk reject rogue MEMSEG=16" (
+    match Cryptix.CertiFRI.P3.Wire.decodeKey (StarkKey.encodeSingleCircuitV6Vk m2V14b) with
+    | some k => !PinnedVerifier.keyAdmissionOkRuntime k false && !Pinned.keyOk k
+    | none => false)
+
+  -- V17 (Negative, Finding 59 V1): Two `CALL = 1` lookups each with `2^24 * b`
+  let m2V17 : StarkKey.SysCircuit := Id.run do
+    let mut nodes : Array StarkKey.GraphNode := #[.const 1, .const 0, .var .main .current 0]
+    let mut cur : Nat := 2
+    for _ in [0:24] do
+      let nxt := nodes.size; nodes := nodes.push (.add cur cur)
+      cur := nxt
+    let bSub1 := nodes.size; nodes := nodes.push (.sub 2 0)
+    let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
+    return {
+      mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
+      nodes, zeros := #[zBool],
+      lookups := #[
+        { multiplicity := cur, args := #[0, 1] },
+        { multiplicity := cur, args := #[0, 1] }
+      ]
+    }
+  checkMove2 "V17 circuitRowWeight >= 2" (decide (AdmissionSpec.circuitRowWeight m2V17.toAdmissionView ≥ 2))
+
+  -- V18 (Negative, Finding 59 V2): Preprocessed circuit with 4 `CALL = 1` pulls
+  let m2V18 : StarkKey.SysCircuit :=
+    { mainWidth := 2, preprocessedWidth := 2, preprocessedHeight := 4,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
+      nodes := #[
+        .const 1, .const 0, .var .preprocessed .current 0, .var .preprocessed .current 1,
+        .var .main .current 1, .neg 4
+      ],
+      zeros := #[],
+      lookups := Array.replicate 4 { multiplicity := 5, args := #[0, 1, 2, 3] } }
+  checkMove2 "V18 circuitRowWeight == 4" (AdmissionSpec.circuitRowWeight m2V18.toAdmissionView == 4)
+
+  -- V19 (Negative & Positive, Finding 61 Vectors 1 & 3 + Finding 62)
+  let m2V18Over16 : StarkKey.SysCircuit :=
+    { m2V18 with lookups := Array.replicate 17 { multiplicity := 5, args := #[0, 1, 2, 3] } }
+  let m2V19SubCall : StarkKey.SysCircuit :=
+    { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 4,
+      nodes := #[.const 1, .const 0, .var .main .current 0, .sub 1 2],
+      zeros := #[], lookups := #[{ multiplicity := 3, args := #[0, 1] }] }
+  let m2V19AddCall : StarkKey.SysCircuit :=
+    { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
+      nodes := #[.const 0, .const 1, .add 0 1, .var .main .current 0, .neg 3],
+      zeros := #[], lookups := #[{ multiplicity := 4, args := #[2, 0] }] }
+  let m2V19InertMemseg : StarkKey.SysCircuit :=
+    { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 4,
+      nodes := #[.const 0, .const 16, .const 13, .const 0],
+      zeros := #[], lookups := #[{ multiplicity := 0, args := #[1, 2, 3] }] }
+  checkMove2 "V19 m2V17 unsafe weight == true"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V17.toAdmissionView == true)
+  checkMove2 "V19 m2V18 unsafe weight == false"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V18.toAdmissionView == false)
+  checkMove2 "V19 m2V18Over16 unsafe weight == true"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V18Over16.toAdmissionView == true)
+  checkMove2 "V19 m2V19SubCall unsafe weight == true"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19SubCall.toAdmissionView == true)
+  checkMove2 "V19 m2V19AddCall unsafe weight == true"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19AddCall.toAdmissionView == true)
+  checkMove2 "V19 m2V19InertMemseg unsafe weight == true"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19InertMemseg.toAdmissionView == true)
+  checkMove2 "V19 m2V1 unsafe weight == false"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V1.toAdmissionView == false)
+  checkMove2 "V19 m2V4 unsafe weight == false"
+    (AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V4.toAdmissionView == false)
+  checkMove2 "V19 m2V17 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V17)).isOk == false)
+  checkMove2 "V19 m2V18Over16 validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V18Over16)).isOk == false)
+  checkMove2 "V19 m2V19SubCall validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19SubCall)).isOk == false)
+  checkMove2 "V19 m2V19AddCall validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19AddCall)).isOk == false)
+  checkMove2 "V19 m2V19InertMemseg validateExternalDynamicVkV6 rejected"
+    ((StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19InertMemseg)).isOk == false)
+  checkMove2 "V19 m2V14b validateV6PinnedEp1 rejected"
+    ((StarkKey.validateV6PinnedEp1 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false)
+
+  IO.println "pure-verify-cli(move2): PASSED (83 Finding-30 and Move-2 differential admission parity controls verified)"
+
+end Move2DifferentialParity
 
 /-- Fast deterministic unit & negative-control suite (runs in `IxTests` `.primary` tier). -/
 def run : IO UInt32 := do
@@ -640,6 +1214,7 @@ def run : IO UInt32 := do
 
     IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls, F30/F32 controls)"
     verifyEp1Fixtures
+    runMove2AndAdmissionParityChecks
     return 0
   catch e =>
     IO.eprintln s!"pure-verify-cli: {e}"
@@ -810,552 +1385,3 @@ def runLive : IO UInt32 := do
     return 1
 
 end Tests.Ix.PureVerifyCli
-
--- Wave 17 Finding 30 executable `#guard` controls on `StarkKey.validateV6` and
--- `StarkKey.validateExternalDynamicVkV6` (non-`module` file so BLAKE3 IR executes cleanly).
-private def f30PublicInZerosCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
-    zeros := #[2], lookups := #[] }
-
-private def f30UnusedPublicBeforeZeroCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.publicInput 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30UnusedStage2BeforeZeroCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .stage2 .current 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
-
-private def f30PlainZeroTrailingPublicCircuit : Ix.Cert.MultiStark.StarkKey.SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-    nodes := #[.var .main .current 0, .publicInput 0],
-    zeros := #[0], lookups := #[] }
-
-#guard (Ix.Cert.MultiStark.StarkKey.validateV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PublicInZerosCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedPublicBeforeZeroCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30UnusedStage2BeforeZeroCircuit)).isOk == false
-#guard (Ix.Cert.MultiStark.StarkKey.validateV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true
-#guard (Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6
-  (Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk f30PlainZeroTrailingPublicCircuit)).isOk == true
-
-/-! ## Wave 18 Move 2 Rust↔Lean Differential Admission Parity Suite
-
-Mirrors `crates/aiur/src/trace/stark/batch.rs::move2_admission_differential_parity_vectors`
-1-for-1 across every adversarial vector (F31, F34 V1/V2/V3a/V3b, F40 Part C, `#437` Exploit A/B)
-and honest canonical `rom.rs` scalar & vectorized segmented ROMs, grouped circuits, and fixed tables,
-verifying exact accept/reject + row-weight parity across `AdmissionSpec`, `StarkKey`, and
-`StarkKey.validateExternalDynamicVkV6`. -/
-section Move2DifferentialParity
-
-open Ix.Cert.MultiStark
-
-private def m2ScalarRom1 (selfCancelMemseg : Bool := false) (dropZero? : Option Nat := none) :
-    StarkKey.SysCircuit :=
-  let allZeros : Array Nat := #[14, 16, 18, 21]
-  let zeros := match dropZero? with
-    | none => allZeros
-    | some idx => allZeros.eraseIdxIfInBounds idx
-  let memsegPullAddr := if selfCancelMemseg then 5 else 9
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 10,
-    nodes := #[
-      .const 2, .const 1, .const 16,
-      .var .main .current 0, -- 3: count
-      .var .main .current 1, -- 4: active
-      .var .main .current 2, -- 5: addr
-      .var .main .current 3, -- 6: payload_0
-      .neg 3,                -- 7: -count
-      .neg 4,                -- 8: -active
-      .add 5 1,              -- 9: addr + 1
-      .var .main .next 1,    -- 10: active'
-      .var .main .next 2,    -- 11: addr'
-      .isTransition,         -- 12: IsTransition
-      .sub 4 1,              -- 13: active - 1
-      .mul 4 13,             -- 14: active*(active-1)
-      .sub 1 4,              -- 15: 1 - active
-      .mul 3 15,             -- 16: count*(1-active)
-      .mul 12 10,            -- 17: IsTransition*active'
-      .mul 17 13,            -- 18: IsTransition*active'*(active-1)
-      .sub 11 5,             -- 19: addr' - addr
-      .sub 19 1,             -- 20: addr' - addr - 1
-      .mul 17 20             -- 21: IsTransition*active'*(addr'-addr-1)
-    ],
-    zeros,
-    lookups := #[
-      { multiplicity := 7, args := #[0, 1, 5, 6] },
-      { multiplicity := 4, args := #[2, 1, 5] },
-      { multiplicity := 8, args := #[2, 1, memsegPullAddr] }
-    ] }
-
-private def m2VecRom1 (dropPrefixZero : Bool := false) : StarkKey.SysCircuit := Id.run do
-  let k := AdmissionSpec.romLanes 1 -- 8
-  let stride := 3
-  let mainW := 1 + k * stride
-  let mut nodes : Array StarkKey.GraphNode := #[
-    .const 2, .const 1, .const 16, .const 1, .const (UInt64.ofNat k),
-    .var .main .current 0, -- 5: base_addr
-    .var .main .next 0,    -- 6: base_addr'
-    .isTransition          -- 7: IsTransition
-  ]
-  let mut lookups := #[]
-  let mut zeros : Array Nat := #[]
-  let mut activeIds : Array Nat := #[]
-  let mut endAddrId : Nat := 5
-  for l in [0:k] do
-    let cCol := 1 + l * stride
-    let aCol := cCol + 1
-    let cId := nodes.size; nodes := nodes.push (.var .main .current cCol)
-    let aId := nodes.size; nodes := nodes.push (.var .main .current aCol)
-    activeIds := activeIds.push aId
-    let ncId := nodes.size; nodes := nodes.push (.neg cId)
-    let laneAddrId ←
-      if l == 0 then pure 5
-      else
-        let lConst := nodes.size; nodes := nodes.push (.const (UInt64.ofNat l))
-        let la := nodes.size; nodes := nodes.push (.add 5 lConst)
-        pure la
-    let pId := nodes.size; nodes := nodes.push (.var .main .current (aCol + 1))
-    lookups := lookups.push { multiplicity := ncId, args := #[0, 1, laneAddrId, pId] }
-    let nextEnd := nodes.size; nodes := nodes.push (.add endAddrId aId)
-    endAddrId := nextEnd
-    let aSub1 := nodes.size; nodes := nodes.push (.sub aId 3)
-    let zBool := nodes.size; nodes := nodes.push (.mul aId aSub1)
-    let oneSubA := nodes.size; nodes := nodes.push (.sub 3 aId)
-    let zCnt := nodes.size; nodes := nodes.push (.mul cId oneSubA)
-    zeros := zeros.push zBool |>.push zCnt
-  let a0 := activeIds[0]!
-  let na0 := nodes.size; nodes := nodes.push (.neg a0)
-  lookups := lookups.push { multiplicity := a0, args := #[2, 1, 5] }
-  lookups := lookups.push { multiplicity := na0, args := #[2, 1, endAddrId] }
-  for l in [0:(k - 1)] do
-    let oneSubCur := nodes.size; nodes := nodes.push (.sub 3 activeIds[l]!)
-    let zPref := nodes.size; nodes := nodes.push (.mul activeIds[l + 1]! oneSubCur)
-    if !(dropPrefixZero && l == 0) then
-      zeros := zeros.push zPref
-  let a0Next := nodes.size; nodes := nodes.push (.var .main .next 2)
-  let trA0Next := nodes.size; nodes := nodes.push (.mul 7 a0Next)
-  let lastSub1 := nodes.size; nodes := nodes.push (.sub activeIds[k - 1]! 3)
-  let zCont := nodes.size; nodes := nodes.push (.mul trA0Next lastSub1)
-  let baseDiff := nodes.size; nodes := nodes.push (.sub 6 5)
-  let baseStep := nodes.size; nodes := nodes.push (.sub baseDiff 4)
-  let zStep := nodes.size; nodes := nodes.push (.mul trA0Next baseStep)
-  zeros := zeros.push zCont |>.push zStep
-  return {
-    mainWidth := mainW
-    preprocessedWidth := 0
-    preprocessedHeight := 0
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := nodes.size
-    nodes, zeros, lookups
-  }
-
--- V1 (Positive): Honest canonical scalar segmented `<ROM:1>`
-private def m2V1 := m2ScalarRom1 false none
-#guard AdmissionSpec.circuitMemsegWidth? m2V1.toAdmissionView == some 1
-#guard AdmissionSpec.circuitRomWidth? m2V1.toAdmissionView == some 1
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V1 == false
-#guard AdmissionSpec.circuitRowWeight m2V1.toAdmissionView == 1
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V1)).isOk == true
-
--- V2 (Negative, F34 V1): Self-cancelling `MEMSEG` (`addr` vs `addr`)
-private def m2V2 := m2ScalarRom1 true none
-#guard AdmissionSpec.circuitMemsegWidth? m2V2.toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V2 == true
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V2)).isOk == false
-
--- V3a..V3d (Negative, F34 V1): Dropping ANY single canonical `rom.rs` zero
-#guard AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 0)).toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 0)) == true
-#guard AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 1)).toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 1)) == true
-#guard AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 2)).toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 2)) == true
-#guard AdmissionSpec.circuitMemsegWidth? (m2ScalarRom1 false (some 3)).toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull (m2ScalarRom1 false (some 3)) == true
-
--- V4 (Positive): Honest canonical vectorized segmented `<ROM:1>` (`K=8`)
-private def m2V4 := m2VecRom1 false
-#guard AdmissionSpec.circuitMemsegWidth? m2V4.toAdmissionView == some 1
-#guard AdmissionSpec.circuitRomWidth? m2V4.toAdmissionView == some 1
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V4 == false
-#guard AdmissionSpec.circuitRowWeight m2V4.toAdmissionView == 8
-
--- V4b (Negative, F34 V1): Vectorized `<ROM:1>` missing prefix-contiguity zero
-private def m2V4b := m2VecRom1 true
-#guard AdmissionSpec.circuitMemsegWidth? m2V4b.toAdmissionView == none
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V4b == true
-#guard AdmissionSpec.circuitRowWeight m2V4b.toAdmissionView == 8
-
--- V5 (Negative, F34 V2): Dynamic channel tag `Add(Const(2), Var(z))`
-private def m2V5 : StarkKey.SysCircuit :=
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
-      .var .main .current 2, .var .main .current 3, .neg 2, .add 0 3
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 6, args := #[7, 1, 4, 5] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V5 == true
-#guard AdmissionSpec.circuitRowWeight m2V5.toAdmissionView == 1
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V5)).isOk == false
-
--- V5b (Negative, F34 V2 + F40): 4-lane dynamic-tag pulls -> weight MUST be 4
-private def m2V5b : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[.const 1, .const 0]
-  let mut lookups := #[]
-  for l in [0:4] do
-    let c := nodes.size; nodes := nodes.push (.var .main .current l)
-    let z := nodes.size; nodes := nodes.push (.var .main .current (4 + l))
-    let nc := nodes.size; nodes := nodes.push (.neg c)
-    let tag := nodes.size; nodes := nodes.push (.add 0 z)
-    lookups := lookups.push { multiplicity := nc, args := #[tag, 1] }
-  return {
-    mainWidth := 8, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := nodes.size,
-    nodes, zeros := #[], lookups
-  }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V5b == true
-#guard AdmissionSpec.circuitRowWeight m2V5b.toAdmissionView == 4
-
--- V6 (Negative, F34 V3a): `Sub(Var(z), Var(count))` on `ROM=2`
-private def m2V6 : StarkKey.SysCircuit :=
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 7,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
-      .var .main .current 2, .var .main .current 3, .sub 3 2
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 6, args := #[0, 1, 4, 5] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V6 == true
-
--- V7 (Negative, F34 V3a): `1 - (1 + count)` on `ROM=2`
-private def m2V7 : StarkKey.SysCircuit :=
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0, .var .main .current 2,
-      .var .main .current 3, .add 1 2, .sub 1 5
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 6, args := #[0, 1, 3, 4] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V7 == true
-
--- V8 (Negative, F34 V3b): Positive-syntax unconstrained `Var(Main, 0)` on `ROM=2`
-private def m2V8 : StarkKey.SysCircuit :=
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0,
-      .var .main .current 2, .var .main .current 3
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 2, args := #[0, 1, 3, 4] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V8 == true
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V8)).isOk == false
-
--- V9 (Negative, `#437` Exploit A): `Mul`-squaring `Const(1)` to `2^64 - 2^32 = p - 1` times boolean `b`
-private def m2V9 : StarkKey.SysCircuit :=
-  { mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 23,
-    nodes := #[
-      .const 2,              -- 0: ROM
-      .const 1,              -- 1: p0 = 1
-      .var .main .current 0, -- 2: b
-      .var .main .current 2, -- 3: addr
-      .var .main .current 3, -- 4: val
-      .add 1 1,              -- 5: p1 = 2
-      .mul 5 5,              -- 6: p2 = 4
-      .mul 6 6,              -- 7: p4 = 16
-      .mul 7 7,              -- 8: p8 = 256
-      .mul 8 8,              -- 9: p16 = 65536
-      .mul 9 9,              -- 10: p32 = 2^32
-      .add 5 1,              -- 11: a1 = 3
-      .add 6 1,              -- 12: a2 = 5
-      .add 7 1,              -- 13: a4 = 17
-      .add 8 1,              -- 14: a8 = 257
-      .add 9 1,              -- 15: a16 = 65537
-      .mul 11 12,            -- 16: m1
-      .mul 16 13,            -- 17: m2
-      .mul 17 14,            -- 18: m3
-      .mul 18 15,            -- 19: m4 = 2^32 - 1
-      .mul 19 10,            -- 20: neg_one = 2^64 - 2^32 = p - 1
-      .mul 20 2,             -- 21: (p - 1) * b
-      .sub 2 1,              -- 22: b - 1
-      .mul 2 22              -- 23: b*(b-1) = 0
-    ],
-    zeros := #[23], lookups := #[{ multiplicity := 21, args := #[0, 1, 3, 4] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V9 == true
-
--- V10 (Negative, `#437` Exploit B): Pure `Add` doubling chain of boolean `b` to `2^31 * b` (> `2^30`)
-private def m2V10 : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[
-    .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
-  ]
-  let mut cur : Nat := 2
-  for _ in [0:31] do
-    let nxt := nodes.size; nodes := nodes.push (.add cur cur)
-    cur := nxt
-  let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
-  let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
-  return {
-    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
-    nodes, zeros := #[zBool], lookups := #[{ multiplicity := cur, args := #[0, 1, 3, 4] }]
-  }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V10 == true
-
--- V11 (Negative, F40 Part C): Preprocessed witness-valued 4-lane `VectorRom` (`prepH > 0`, `Main` in `args`)
-private def m2V11 : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[.const 2, .const 1, .var .preprocessed .current 0]
-  let mut lookups := #[]
-  for l in [0:4] do
-    let c := nodes.size; nodes := nodes.push (.var .main .current l)
-    let v := nodes.size; nodes := nodes.push (.var .main .current (4 + l))
-    let nc := nodes.size; nodes := nodes.push (.neg c)
-    lookups := lookups.push { multiplicity := nc, args := #[0, 1, 2, v] }
-  return {
-    mainWidth := 8, preprocessedWidth := 1, preprocessedHeight := 8,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := nodes.size,
-    nodes, zeros := #[], lookups
-  }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V11 == true
-#guard AdmissionSpec.circuitRowWeight m2V11.toAdmissionView == 4
-
--- V12 (Positive): Read-only preprocessed fixed table (`prepH > 0`, no `Main` in `args`)
-private def m2V12 : StarkKey.SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
-    nodes := #[
-      .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
-      .var .main .current 0, .neg 3
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V12 == false
-#guard AdmissionSpec.circuitRowWeight m2V12.toAdmissionView == 1
-
--- V13 (Positive): Honest grouped function circuit with dynamic receive tag `sel_1 + sel_2`
--- (`sel_1, sel_2` disjoint bools) and boolean-constrained `ROM = 2` push
-private def m2V13 : StarkKey.SysCircuit :=
-  { mainWidth := 5, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 10,
-    nodes := #[
-      .const 2,              -- 0: ROM
-      .const 1,              -- 1: 1
-      .var .main .current 0, -- 2: count
-      .var .main .current 1, -- 3: sel_1
-      .var .main .current 2, -- 4: sel_2
-      .var .main .current 3, -- 5: addr
-      .var .main .current 4, -- 6: val
-      .neg 2,                -- 7: -count
-      .add 3 4,              -- 8: sel_1 + sel_2
-      .sub 3 1,              -- 9: sel_1 - 1
-      .mul 3 9,              -- 10: sel_1*(sel_1-1)
-      .sub 4 1,              -- 11: sel_2 - 1
-      .mul 4 11,             -- 12: sel_2*(sel_2-1)
-      .mul 3 4               -- 13: sel_1*sel_2
-    ],
-    zeros := #[10, 12, 13],
-    lookups := #[
-      { multiplicity := 7, args := #[8, 5] },
-      { multiplicity := 8, args := #[0, 1, 5, 6] }
-    ] }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V13 == false
-#guard AdmissionSpec.circuitRowWeight m2V13.toAdmissionView == 1
-
--- Finding 17B controls on `StarkKey.circuitHasUnsegmentedRomPull`
-#guard StarkKey.circuitHasUnsegmentedRomPull {
-    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
-    nodes := #[
-      .const 2, .const 1, .var .main .current 0, .var .main .current 1,
-      .var .main .current 2, .neg 4
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
-  } == true
-#guard StarkKey.circuitHasUnsegmentedRomPull {
-    mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
-    nodes := #[
-      .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
-      .var .preprocessed .current 3, .var .main .current 0, .var .main .current 1,
-      .mul 1 4, .sub 0 6
-    ],
-    zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
-  } == true
-
--- V14 (Negative, Beta-31 Vector 1): Non-canonical circuit emitting `MEMSEG = 16` lookups
--- MUST be rejected UNCONDITIONALLY by `circuitHasForbiddenMemseg`, `validateV6`, and
--- `validateExternalDynamicVkV6` (even on single-shard batches!).
-private def m2V14 : StarkKey.SysCircuit :=
-  { mainWidth := 3, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
-    nodes := #[
-      .const 16, .const 1, .var .main .current 0,
-      .var .main .current 1, .var .main .current 2, .neg 2
-    ],
-    zeros := #[],
-    lookups := #[
-      { multiplicity := 5, args := #[0, 1, 3] },
-      { multiplicity := 2, args := #[0, 1, 4] }
-    ] }
-#guard AdmissionSpec.circuitHasForbiddenMemseg m2V14.toAdmissionView == true
-#guard StarkKey.circuitHasForbiddenMemseg m2V14 == true
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V14 == true
-#guard (StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk m2V14)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V14)).isOk == false
-
--- V15a (Negative, Beta-31 Vector 2): Single lookup `2^30 * b` (> `MAX_ROW_SEND_SUM = 2^24`)
-private def m2V15a : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[
-    .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
-  ]
-  let mut cur : Nat := 2
-  for _ in [0:30] do
-    let nxt := nodes.size; nodes := nodes.push (.add cur cur)
-    cur := nxt
-  let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
-  let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
-  return {
-    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
-    nodes, zeros := #[zBool], lookups := #[{ multiplicity := cur, args := #[0, 1, 3, 4] }]
-  }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V15a == true
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V15a)).isOk == false
-
--- V15b (Negative, Beta-31 Vector 2): Two lookups `2^24 * b` + `Const(1)` (per-row sum `2^24 + 1 > 2^24`)
-private def m2V15b : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[
-    .const 2, .const 1, .var .main .current 0, .var .main .current 2, .var .main .current 3
-  ]
-  let mut cur : Nat := 2
-  for _ in [0:24] do
-    let nxt := nodes.size; nodes := nodes.push (.add cur cur)
-    cur := nxt
-  let bSub1 := nodes.size; nodes := nodes.push (.sub 2 1)
-  let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
-  return {
-    mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
-    nodes, zeros := #[zBool],
-    lookups := #[
-      { multiplicity := cur, args := #[0, 1, 3, 4] },
-      { multiplicity := 1, args := #[0, 1, 3, 4] }
-    ]
-  }
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V15b == true
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V15b)).isOk == false
-
--- V16 (Positive, Beta-31 Vector 3): Canonical scalar `<ROM:1>` with `Neg(...)` wrapped
--- transition zero matches Rust `collect_mul_factors_ext` 1-for-1 (`circuitMemsegWidth? == some 1`)
-private def m2V16 : StarkKey.SysCircuit :=
-  let base := m2ScalarRom1 false none
-  let negZeroIdx := base.nodes.size
-  { base with
-    nodes := base.nodes.push (.neg 21)
-    zeros := #[14, 16, 18, negZeroIdx] }
-#guard AdmissionSpec.circuitMemsegWidth? m2V16.toAdmissionView == some 1
-#guard StarkKey.circuitHasForbiddenMemseg m2V16 == false
-#guard StarkKey.circuitHasUnsegmentedRomPull m2V16 == false
-
--- V14b (Negative, Finding 58 V1 / #457): `mConst = 1` on `MEMSEG = 16` MUST also be rejected!
-private def m2V14b : StarkKey.SysCircuit :=
-  { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 3,
-    nodes := #[.const 16, .const 1, .var .main .current 0],
-    zeros := #[], lookups := #[{ multiplicity := 1, args := #[0, 1, 2] }] }
-#guard AdmissionSpec.circuitHasExplicitForbiddenMemseg m2V14b.toAdmissionView == true
-#guard AdmissionSpec.circuitHasForbiddenMemseg m2V14b.toAdmissionView == true
-#guard (StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false
--- Finding 59 V3a: `PinnedVerifier.keyAdmissionOkRuntime` & `Pinned.keyOk` reject rogue `MEMSEG = 16`!
-#guard (match Cryptix.CertiFRI.P3.Wire.decodeKey (StarkKey.encodeSingleCircuitV6Vk m2V14b) with
-  | some k => !PinnedVerifier.keyAdmissionOkRuntime k false && !Pinned.keyOk k
-  | none => false) == true
-
--- V17 (Negative, Finding 59 V1): Two `CALL = 1` lookups each with `2^24 * b`
--- (`rowSendSum = 2^25 > 2^24`) MUST receive `circuitRowWeight ≥ 2` (NOT `1`)!
-private def m2V17 : StarkKey.SysCircuit := Id.run do
-  let mut nodes : Array StarkKey.GraphNode := #[.const 1, .const 0, .var .main .current 0]
-  let mut cur : Nat := 2
-  for _ in [0:24] do
-    let nxt := nodes.size; nodes := nodes.push (.add cur cur)
-    cur := nxt
-  let bSub1 := nodes.size; nodes := nodes.push (.sub 2 0)
-  let zBool := nodes.size; nodes := nodes.push (.mul 2 bSub1)
-  return {
-    mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := cur + 1,
-    nodes, zeros := #[zBool],
-    lookups := #[
-      { multiplicity := cur, args := #[0, 1] },
-      { multiplicity := cur, args := #[0, 1] }
-    ]
-  }
-#guard (AdmissionSpec.circuitRowWeight m2V17.toAdmissionView ≥ 2) == true
-
--- V18 (Negative, Finding 59 V2): Preprocessed circuit with 4 `CALL = 1` pulls
--- (zero `Main` in `args`) MUST receive `circuitRowWeight == 4` (NOT `1`)!
-private def m2V18 : StarkKey.SysCircuit :=
-  { mainWidth := 2, preprocessedWidth := 2, preprocessedHeight := 4,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
-    nodes := #[
-      .const 1, .const 0, .var .preprocessed .current 0, .var .preprocessed .current 1,
-      .var .main .current 1, .neg 4
-    ],
-    zeros := #[],
-    lookups := Array.replicate 4 { multiplicity := 5, args := #[0, 1, 2, 3] } }
-#guard AdmissionSpec.circuitRowWeight m2V18.toAdmissionView == 4
-
--- V19 (Negative & Positive, Finding 61 Vectors 1 & 3 + Finding 62):
--- Honest read-only fixed tables (ph <= 65536, wt <= 16, zero Main args like V18) PASS `--dynamic-vk`,
--- while V17 (rowSendSum > 2^24), 17-lane preprocessed CALL (V18over16), `Sub(0, Var)` on CALL,
--- non-literal `Add(Const 0, Const 1)` channel (F62 1B), and inert `[Const 16, 13, 0]` (F62 1D) FAIL!
-private def m2V18Over16 : StarkKey.SysCircuit :=
-  { m2V18 with lookups := Array.replicate 17 { multiplicity := 5, args := #[0, 1, 2, 3] } }
-private def m2V19SubCall : StarkKey.SysCircuit :=
-  { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 4,
-    nodes := #[.const 1, .const 0, .var .main .current 0, .sub 1 2],
-    zeros := #[], lookups := #[{ multiplicity := 3, args := #[0, 1] }] }
-private def m2V19AddCall : StarkKey.SysCircuit :=
-  { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
-    nodes := #[.const 0, .const 1, .add 0 1, .var .main .current 0, .neg 3],
-    zeros := #[], lookups := #[{ multiplicity := 4, args := #[2, 0] }] }
-private def m2V19InertMemseg : StarkKey.SysCircuit :=
-  { mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 4,
-    nodes := #[.const 0, .const 16, .const 13, .const 0],
-    zeros := #[], lookups := #[{ multiplicity := 0, args := #[1, 2, 3] }] }
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V17.toAdmissionView == true
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V18.toAdmissionView == false
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V18Over16.toAdmissionView == true
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19SubCall.toAdmissionView == true
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19AddCall.toAdmissionView == true
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V19InertMemseg.toAdmissionView == true
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V1.toAdmissionView == false
-#guard AdmissionSpec.circuitHasDynamicVkUnsafeWeight m2V4.toAdmissionView == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V17)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V18Over16)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19SubCall)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19AddCall)).isOk == false
-#guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V19InertMemseg)).isOk == false
-#guard (StarkKey.validateV6PinnedEp1 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false
-
-end Move2DifferentialParity

@@ -721,56 +721,5 @@ def VerifyReport.formatText (r : VerifyReport) : String := Id.run do
       lines := lines.push s!"    hint: {hint}"
   return "\n".intercalate lines.toList
 
-/-! ## Compile-Time Round-Trip & Cap Guards -/
-
-private def sampleReport : VerifyReport :=
-  VerifyReport.mkCapped .rejected 2 "ix verify" "proof.bin" (some "deadbeef")
-    "theorem: none" #[
-      Diagnostic.mkCapped .error .envOverrideRejected "IX_TILING2_OUTER_DIR"
-        "forbidden env var set" (some "remove IX_TILING2_OUTER_DIR"),
-      Diagnostic.mkCapped .warning .uncertifiedArtifact "custom.ixa"
-        "development only" none
-    ]
-
-#guard toolReportHeader == ⟨#[0xE9, 0x0F, 0x00, 0x06]⟩
-#guard benchReportHeader == ⟨#[0xE9, 0x10, 0x00, 0x06]⟩
-#guard isToolReportHeader sampleReport.encode
-#guard peekToolReportKind? sampleReport.encode == some .verifyReport
-#guard match VerifyReport.decode sampleReport.encode with
-  | .ok r => r == sampleReport
-  | .error _ => false
-#guard (VerifyReport.decode (sampleReport.encode.push 0x00)).isOk == false
-#guard (VerifyReport.decode (⟨#[0xE9, 0x0E, 0x00, 0x06]⟩)).isOk == false
--- Cross-variant byte-4 negative guards: VerifyReport must reject every other ToolReportKind and legacy tags.
-#guard ([0x01, 0x02, 0x03, 0x04, 0x4D, 0x52, 0xFF] : List UInt8).all (fun k =>
-  (VerifyReport.decode (sampleReport.encode.set! 4 k)).isOk == false)
--- Legacy RevealConstantInfo (0x52) and MarginTable (0x4D) are not valid ToolReportKind values.
-#guard ToolReportKind.ofTag? 0x4D == none
-#guard ToolReportKind.ofTag? 0x52 == none
--- Unified E9 10 BenchReportKind round-trip and cross-variant negative guards.
-private def sampleBench : CryptoMicroBenchReport :=
-  { mode := 0x04, iters := 1024, totalBytes := 131072, elapsedNs := 1000000,
-    mibPerSec := 125, checksum := ByteArray.mk (Array.replicate 64 0x42) }
-#guard match CryptoMicroBenchReport.encode sampleBench with
-  | .ok bs =>
-    bs.size == 102 &&
-    match CryptoMicroBenchReport.decode bs with
-    | .ok r => r == sampleBench
-    | .error _ => false
-  | .error _ => false
-#guard match CryptoMicroBenchReport.encode sampleBench with
-  | .ok bs =>
-    ([0x00, 0x02, 0x04, 0x0D, 0xFF] : List UInt8).all (fun k =>
-      (CryptoMicroBenchReport.decode (bs.set! 4 k)).isOk == false) &&
-    (CryptoMicroBenchReport.decode (bs.push 0x00)).isOk == false
-  | .error _ => false
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 5000 'a')) SHOWN_CAP).2 == true
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 5000 'a')) SHOWN_CAP).1.toUTF8.size == SHOWN_CAP
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 70000 'b')) GOAL_CAP).2 == true
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 70000 'b')) GOAL_CAP).1.toUTF8.size == GOAL_CAP
--- Multibyte UTF-8 boundary check: 2-byte 'é' (C3 A9) must never be split mid-codepoint.
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 2050 'é')) SHOWN_CAP).1.toUTF8.size == SHOWN_CAP
-#guard (truncateUtf8Bytes (String.ofList (List.replicate 2050 'é')) (SHOWN_CAP - 1)).1.toUTF8.size == SHOWN_CAP - 2
-
 end Ix.Diagnostics
 end

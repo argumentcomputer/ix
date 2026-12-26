@@ -1,3 +1,4 @@
+import LSpec
 import IxCK.Kernel.Expr
 import IxCK.Kernel.Checker.NativeTypes
 import IxCK.Ixon.V6.Types
@@ -68,14 +69,6 @@ private def countDistinctLitHashes (n : Nat) : Nat := Id.run do
     seen := seen.insert (Hashable.hash lit)
   return seen.size
 
--- All 10,000 distinct `k * 2^64 + 42` literals must NOT collapse mod 2^64.
-#guard countDistinctLitHashes 10000 ≥ 9990
-
--- Verify `hHashNat` distinguishes integers far beyond the old 4,032-bit (64 * 63) cap.
-#guard Ix.Kernel.hHashNat ((1 <<< 5000) + 1) != Ix.Kernel.hHashNat ((1 <<< 6000) + 1)
-#guard Ix.Kernel.hHashNat ((1 <<< 5000) + 1) != Ix.Kernel.hHashNat ((1 <<< 10000) + 1)
-#guard Ix.Kernel.hHashNat ((1 <<< 4096) + 7) != Ix.Kernel.hHashNat ((1 <<< 8192) + 7)
-
 /-! ## 2. `BigNatV6` Round-Trip & Negative Bijectivity Guards -/
 
 private def roundTripBigNat (n : Nat) : Bool :=
@@ -83,94 +76,12 @@ private def roundTripBigNat (n : Nat) : Bool :=
   | .ok bs => isOkEq (deBigNatV6 bs) n
   | .error _ => false
 
-#guard roundTripBigNat twoPow64
-#guard roundTripBigNat (twoPow64 + 1)
-#guard roundTripBigNat ((1 <<< 128) + 123456789)
-#guard roundTripBigNat ((1 <<< 1024) + 1)
-#guard roundTripBigNat (1 <<< 4096)
-
--- RLE64 shrinks 2^4096 (513 raw bytes) down to ~19 bytes!
-#guard match serBigNatV6 (1 <<< 4096) with
-  | .ok bs => bs[0]! == TAG_RLE64 && bs.size < 32
-  | .error _ => false
-
--- Negative BigNatV6 guards:
-#guard isErr (serBigNatV6 0)
-#guard isErr (serBigNatV6 (twoPow64 - 1))
-#guard isErr (deBigNatV6 ByteArray.empty)
-#guard isErr (deBigNatV6 (ByteArray.mk #[0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9]))
-#guard isErr (deBigNatV6 (ByteArray.mk #[0x03, 1, 2, 3, 4, 5, 6, 7, 8, 9]))
--- RAW shorter than 9 bytes
-#guard isErr (deBigNatV6 (ByteArray.mk #[0x01, 1, 2, 3, 4, 5, 6, 7, 8]))
--- RAW with trailing zero byte
-#guard isErr (deBigNatV6 (ByteArray.mk #[0x01, 1, 0, 0, 0, 0, 0, 0, 0, 0]))
--- RLE64 with adjacent RAW tokens (two 1-limb RAW tokens: 0x00 + 8B, 0x00 + 8B)
-#guard isErr (deBigNatV6 (ByteArray.mk (
-  #[0x02, 0x00] ++ Array.replicate 8 1 ++ #[0x00] ++ Array.replicate 8 2)))
--- RLE64 with RAW containing 3 identical consecutive limbs (RAW len=3: 0x02 + 24B of 1s)
-#guard isErr (deBigNatV6 (ByteArray.mk (
-  #[0x02, 0x02] ++ Array.replicate 24 1)))
--- RLE64 not strictly shorter than RAW (1x REPEAT(3, 1) = 9B + 1 tag vs 25B raw OK,
--- but 1x RAW(2, [1, 1]) = 17B + 1 > 17B raw!)
-#guard isErr (deBigNatV6 (ByteArray.mk (
-  #[0x02, 0x01] ++ Array.replicate 8 1 ++ Array.replicate 8 2)))
-
 /-! ## 3. `NodeV6` Round-Trip & Negative Bijectivity Guards -/
 
 private def rtNode (n : NodeV6) : Bool :=
   match serNodeV6 n with
   | .ok bs => isOkEq (deNodeV6 bs) n
   | .error _ => false
-
-#guard rtNode (.sort 0)
-#guard rtNode (.sort 200)
-#guard rtNode (.var 3)
-#guard rtNode (.var 19)
-#guard rtNode (.ref 0 #[])
-#guard rtNode (.ref 5 #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
-#guard rtNode (.recur 2 #[0, 1])
-#guard rtNode (.prj 0 0 .implicit)
-#guard rtNode (.prj 1 5 (.explicit 2))
-#guard rtNode (.str 0)
-#guard rtNode (.str 33)
-#guard rtNode (.natImm 0)
-#guard rtNode (.natImm 11)
-#guard rtNode (.natImm 12)
-#guard rtNode (.natImm 255)
-#guard rtNode (.natImm 256)
-#guard rtNode (.natImm 65535)
-#guard rtNode (.natImm 65536)
-#guard rtNode (.natImm 0xFFFFFFFF)
-#guard rtNode (.natImm 0x100000000)
-#guard rtNode (.natBlob 0)
-#guard rtNode (.natBlob 42)
-#guard rtNode (.app #[.implicit, .implicit])
-#guard rtNode (.app #[.implicit, .explicit 0])
-#guard rtNode (.app (Array.replicate 14 .implicit))
-#guard rtNode (.app (#[.explicit 3] ++ Array.replicate 13 .implicit))
-#guard rtNode (.lam #[.implicit, .implicit])
-#guard rtNode (.all #[.implicit, .implicit, .implicit])
-#guard rtNode (.letE true .implicit .implicit .implicit)
-#guard rtNode (.letModed false .borrow .implicit .implicit .implicit)
-#guard rtNode (.lamModed #[.implicit, .implicit] #[{ input := .unique }])
-#guard rtNode (.allModed #[.implicit, .implicit] #[{ result := .borrowed }])
-
--- Negative NodeV6 guards:
-#guard isErr (deNodeV6 (ByteArray.mk #[0xF0]))                         -- reserved 0xF
-#guard isErr (deNodeV6 (ByteArray.mk #[0x2F, 0x00]))                   -- REF aux=15
-#guard isErr (deNodeV6 (ByteArray.mk #[0x3F, 0x00]))                   -- RECUR aux=15
-#guard isErr (deNodeV6 (ByteArray.mk #[0x44, 0x00]))                   -- PRJ reserved bit2
-#guard isErr (deNodeV6 (ByteArray.mk #[0x6C, 11]))                     -- NAT_IMM non-minimal u8
-#guard isErr (deNodeV6 (ByteArray.mk #[0x6D, 0xFF, 0x00]))             -- NAT_IMM non-minimal u16
-#guard isErr (deNodeV6 (ByteArray.mk #[0x6E, 0xFF, 0xFF, 0x00, 0x00])) -- NAT_IMM non-minimal u32
-#guard isErr (deNodeV6 (ByteArray.mk #[0x6F, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0])) -- u64
-#guard isErr (deNodeV6 (ByteArray.mk #[0x84, 0x07]))                   -- APP aux=4 all-1s mask
-#guard isErr (deNodeV6 (ByteArray.mk #[0x84, 0x80]))                   -- APP aux=4 nonzero pad bit
-#guard isErr (deNodeV6 (ByteArray.mk #[0x8E, 0x00, 0xFF, 0x1F]))       -- APP aux=14 all-1s mask
-#guard isErr (deNodeV6 (ByteArray.mk #[0xC7, 0x00]))                   -- LET_MODED mode 0
-#guard isErr (deNodeV6 (ByteArray.mk #[0xD3, 0x00]))                   -- LAM_MODED all default
-#guard isErr (deNodeV6 (ByteArray.mk #[0xE3, 0x00]))                   -- ALL_MODED all default
-#guard isErr (deNodeV6 (ByteArray.mk #[0x00, 0x00]))                   -- trailing byte
 
 /-! ## 4. `ConstantV6` / `encodeDagV6` / `WireCheckV6` Bijectivity Guards -/
 
@@ -187,66 +98,18 @@ private def sampleDefn : ConstantV6 :=
       .app (.app (.ref 0 #[0]) (.var 0)) (.app (.ref 1 #[]) (.var 0))
     ]
 
-#guard match encodeConstantV6 sampleDefn with
-  | .ok bs =>
-    match decodeConstantV6Checked bs with
-    | .ok c => c == sampleDefn && (expandDagV6 c).isOk
-    | .error _ => false
-  | .error _ => false
-
 -- Repeated inline leaves `App(Var 0, Var 0)` produce both implicit slots and pass WireCheckV6!
 private def sampleDupInline : ConstantV6 :=
   buildConstantV6 (.axio false 0) #[] #[] #[] #[] #[.app (.var 0) (.var 0)]
-
-#guard match encodeConstantV6 sampleDupInline with
-  | .ok bs => (decodeConstantV6Checked bs).isOk
-  | .error _ => false
 
 -- Shared compound sub-DAG `App(x, x)` where `x = App(Ref 0 #[0], Ref 1 #[])`.
 private def sampleSharedCompound : ConstantV6 :=
   let x : V6Expr := .app (.ref 0 #[0]) (.ref 1 #[])
   buildConstantV6 (.axio false 1) #[a0, a1] #[] #[] #[.zero] #[.app x x]
 
-#guard match encodeConstantV6 sampleSharedCompound with
-  | .ok bs => (decodeConstantV6Checked bs).isOk
-  | .error _ => false
-
 -- Projection constant carries 0 tables/nodes/roots.
 private def sampleCPrj : ConstantV6 :=
   buildConstantV6 (.cPrj 0 2 a0) #[] #[] #[] #[] #[]
-
-#guard match encodeConstantV6 sampleCPrj with
-  | .ok bs => (decodeConstantV6Checked bs).isOk
-  | .error _ => false
-
--- Negative WireCheckV6 guards:
--- 1. Explicit slot targeting `top - 1`
-#guard isErr (checkConstantV6 {
-  hdr := .axio false 0, constRefs := #[a0, a1], natBlobs := #[], strBlobs := #[], univs := #[.zero],
-  nodes := #[.ref 0 #[0], .ref 1 #[0], .app #[.implicit, .explicit 0]], roots := #[0] })
--- 2. Explicit delta `d >= i`
-#guard isErr (checkConstantV6 {
-  hdr := .axio false 0, constRefs := #[a0, a1], natBlobs := #[], strBlobs := #[], univs := #[.zero],
-  nodes := #[.ref 0 #[0], .app #[.explicit 5, .implicit]], roots := #[0] })
--- 3. Explicit ref targeting inline leaf (`Var 0`)
-#guard isErr (checkConstantV6 {
-  hdr := .axio false 0, constRefs := #[], natBlobs := #[], strBlobs := #[], univs := #[],
-  nodes := #[.var 0, .var 1, .app #[.explicit 1, .implicit]], roots := #[0] })
--- 4. Moded opcode on `.thm`
-#guard isErr (checkConstantV6 (buildConstantV6
-  (.defn .thm .safe {} 0) #[] #[] #[] #[.zero]
-  #[.sort 0, .lam { input := .unique } (.sort 0) (.var 0)]))
--- 5. Unused table entry
-#guard isErr (checkConstantV6 {
-  hdr := .axio false 0, constRefs := #[a0], natBlobs := #[], strBlobs := #[], univs := #[.zero],
-  nodes := #[.sort 0], roots := #[0] })
--- 6. Unsorted `constRefs`
-#guard isErr (checkConstantV6 {
-  hdr := .axio false 0, constRefs := #[a1, a0], natBlobs := #[], strBlobs := #[], univs := #[],
-  nodes := #[.ref 0 #[], .ref 1 #[], .app #[.implicit, .implicit]], roots := #[0] })
--- 7. Theorem with non-empty DefAsserts
-#guard isErr (checkConstantV6 (buildConstantV6
-  (.defn .thm .safe { boundedStack := true } 0) #[] #[] #[] #[.zero] #[.sort 0, .sort 0]))
 
 /-! ## 5. `RoleTableV6` (`E8 0C`, 112-slot Sparse Union) Guards -/
 
@@ -258,32 +121,6 @@ private def rtCoreOnly : RoleTableV6 :=
 
 private def rtWithStr : RoleTableV6 :=
   { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ tier1ASlots), evidence := #[] }
-
-#guard match RoleTableV6.encode rtCoreOnly with
-  | .ok bs => bs[0]! == 0xE8 && bs[1]! == 0x0C && bs[2]! == 0x00 && bs[3]! == 0x06 &&
-    isOkEq (RoleTableV6.decode bs) rtCoreOnly &&
-    isErr (RoleTableV6.decode (bs.set! 2 0x01)) &&
-    isErr (RoleTableV6.decode (bs.set! 3 0x05)) &&
-    isErr (RoleTableV6.decode (bs.set! 3 0x07)) &&
-    isErr (RoleTableV6.decode (bs.set! 2 0xFF)) &&
-    isErr rtCoreOnly.requireStrLit
-  | .error _ => false
-
-#guard match RoleTableV6.encode rtWithStr with
-  | .ok bs => isOkEq (RoleTableV6.decode bs) rtWithStr &&
-    rtWithStr.requireStrLit.isOk
-  | .error _ => false
-
--- Reject missing Tier 0 role, partial Tier 1A, partial Tier 1B, unknown roleIdx 112, wrong version, wrong tag.
-#guard isErr (RoleTableV6.check { version := ⟨0x00, 0x05⟩, bound := mkBoundRange tier0Slots, evidence := #[] })
-#guard isErr (RoleTableV6.check { version := ⟨0x01, 0x00⟩, bound := mkBoundRange tier0Slots, evidence := #[] })
-#guard isErr (RoleTableV6.check { version := ⟨0xFF, 0x00⟩, bound := mkBoundRange tier0Slots, evidence := #[] })
-#guard isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots.drop 1), evidence := #[] })
-#guard isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [31]), evidence := #[] })
-#guard isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [39]), evidence := #[] })
-#guard isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [112]), evidence := #[] })
-#guard isErr (RoleTableV6.decode (ByteArray.mk #[0xE8, 0x03, 0x00, 0x06, 0x00, 0x00]))
-#guard isErr (RoleTableV6.decode (ByteArray.mk #[0xE8, 0x04, 0x00, 0x06, 0x00, 0x00]))
 
 /-! ## 6. `IxeContainerV6` (`E9 00 00 06`) Guards -/
 
@@ -311,25 +148,6 @@ private def sampleContainer : IxeContainerV6 :=
     mainRank := 1
   }
 
-#guard match Ix.IxonV6.IxeContainerV6.encode sampleContainer with
-  | .ok bs =>
-    bs.extract 0 4 == ByteArray.mk #[0xE9, 0x00, 0x00, 0x06] &&
-    match verifyAndReadHeader bs with
-    | .ok (flags, _, entries) =>
-      flags == (FLAG_HAS_CIRCUIT_META ||| FLAG_HAS_COST_INDEX ||| FLAG_ROLE_BOUND) &&
-      entries.any (·.id == SEC_COST_INDEX) &&
-      entries.any (·.id == SEC_COMMS) &&
-      entries.any (fun e => e.id == SEC_COMMS && e.len == 192)
-    | .error _ => false
-  | .error _ => false
-
--- Flipping a byte in the footer must fail closed.
-#guard match Ix.IxonV6.IxeContainerV6.encode sampleContainer with
-  | .ok bs =>
-    let bad := bs.set! (bs.size - 10) (bs[bs.size - 10]! ^^^ 0xFF)
-    isErr (verifyAndReadHeader bad)
-  | .error _ => false
-
 /-! ## 7. `SidecarsV6` (`.ixh` `E9 15 00 06` & `.ixsplit` `E9 16 00 06`) Guards -/
 
 private def sampleIxh : IxhSidecar := {
@@ -341,16 +159,6 @@ private def sampleIxh : IxhSidecar := {
     ]
   }]
 }
-
-#guard match encodeIxh sampleIxh with
-  | .ok bs =>
-    bs.extract 0 4 == ByteArray.mk #[0xE9, 0x15, 0x00, 0x06] &&
-    isOkEq (decodeIxh bs) sampleIxh &&
-    isErr (decodeIxh (bs.set! 2 0x01)) && -- reject [0x01, *]
-    isErr (decodeIxh (bs.set! 3 0x05)) && -- reject [0x00, 0x05]
-    isErr (decodeIxh (bs.set! 3 0x07)) && -- reject [0x00, 0x07]
-    isErr (decodeIxh (bs.set! 2 0xFF)) -- reject dev 0xFF.* version
-  | .error _ => false
 
 private def sampleIxsplit : IxsplitSidecar :=
   let s0 := mkAddr64Tag 0x01 1
@@ -364,29 +172,227 @@ private def sampleIxsplit : IxsplitSidecar :=
     ]
   }
 
-#guard match encodeIxsplit sampleIxsplit with
-  | .ok bs =>
-    bs.extract 0 4 == ByteArray.mk #[0xE9, 0x16, 0x00, 0x06] &&
-    isOkEq (decodeIxsplit bs) sampleIxsplit &&
-    isErr (decodeIxsplit (bs.set! 2 0x01)) &&
-    isErr (decodeIxsplit (bs.set! 3 0x05)) &&
-    isErr (decodeIxsplit (bs.set! 3 0x07)) &&
-    isErr (decodeIxsplit (bs.set! 2 0xFF))
-  | .error _ => false
+/-! ## Runtime LSpec Suite (95 checks) -/
 
--- Reject unsorted `.ixsplit` targets (`a1 > a2`).
-#guard isErr (encodeIxsplit { entries := #[
-  { target := a1, plan := .a1Hoist #[{ nodeId := 0, auxAddr := a0 }] },
-  { target := a2, plan := .a1Hoist #[{ nodeId := 0, auxAddr := a0 }] }
-] })
+def suite : LSpec.Spec := do
+  LSpec.describe "Phase-0 GMP Literal.hash and uncapped hHashNat" do
+    -- All 10,000 distinct `k * 2^64 + 42` literals must NOT collapse mod 2^64.
+    itBool "countDistinctLitHashes 10000 >= 9990" (decide (countDistinctLitHashes 10000 ≥ 9990))
+    -- Verify `hHashNat` distinguishes integers far beyond the old 4,032-bit (64 * 63) cap.
+    itBool "hHashNat distinguishes 2^5000+1 vs 2^6000+1"
+      (Ix.Kernel.hHashNat ((1 <<< 5000) + 1) != Ix.Kernel.hHashNat ((1 <<< 6000) + 1))
+    itBool "hHashNat distinguishes 2^5000+1 vs 2^10000+1"
+      (Ix.Kernel.hHashNat ((1 <<< 5000) + 1) != Ix.Kernel.hHashNat ((1 <<< 10000) + 1))
+    itBool "hHashNat distinguishes 2^4096+7 vs 2^8192+7"
+      (Ix.Kernel.hHashNat ((1 <<< 4096) + 7) != Ix.Kernel.hHashNat ((1 <<< 8192) + 7))
 
--- Reject broken Eq.trans chain in A2.
-#guard isErr (encodeIxsplit { entries := #[
-  { target := a0, plan := .a2EqTrace a0 a2 a2 #[
-      { lhsAddr := a0, rhsAddr := a1, stepProofAddr := a0 },
-      { lhsAddr := a0, rhsAddr := a2, stepProofAddr := a1 }
-    ] }
-] })
+  LSpec.describe "BigNatV6 round-trip and negative bijectivity" do
+    itBool "roundTripBigNat 2^64" (roundTripBigNat twoPow64)
+    itBool "roundTripBigNat (2^64 + 1)" (roundTripBigNat (twoPow64 + 1))
+    itBool "roundTripBigNat (2^128 + 123456789)" (roundTripBigNat ((1 <<< 128) + 123456789))
+    itBool "roundTripBigNat (2^1024 + 1)" (roundTripBigNat ((1 <<< 1024) + 1))
+    itBool "roundTripBigNat 2^4096" (roundTripBigNat (1 <<< 4096))
+    -- RLE64 shrinks 2^4096 (513 raw bytes) down to ~19 bytes!
+    itBool "RLE64 shrinks 2^4096 under 32 bytes" (
+      match serBigNatV6 (1 <<< 4096) with
+      | .ok bs => bs[0]! == TAG_RLE64 && decide (bs.size < 32)
+      | .error _ => false)
+    itBool "serBigNatV6 rejects 0" (isErr (serBigNatV6 0))
+    itBool "serBigNatV6 rejects 2^64 - 1" (isErr (serBigNatV6 (twoPow64 - 1)))
+    itBool "deBigNatV6 rejects empty" (isErr (deBigNatV6 ByteArray.empty))
+    itBool "deBigNatV6 rejects tag 0x00" (isErr (deBigNatV6 (ByteArray.mk #[0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9])))
+    itBool "deBigNatV6 rejects tag 0x03" (isErr (deBigNatV6 (ByteArray.mk #[0x03, 1, 2, 3, 4, 5, 6, 7, 8, 9])))
+    itBool "deBigNatV6 rejects RAW shorter than 9 bytes"
+      (isErr (deBigNatV6 (ByteArray.mk #[0x01, 1, 2, 3, 4, 5, 6, 7, 8])))
+    itBool "deBigNatV6 rejects RAW with trailing zero byte"
+      (isErr (deBigNatV6 (ByteArray.mk #[0x01, 1, 0, 0, 0, 0, 0, 0, 0, 0])))
+    itBool "deBigNatV6 rejects RLE64 with adjacent RAW tokens"
+      (isErr (deBigNatV6 (ByteArray.mk (#[0x02, 0x00] ++ Array.replicate 8 1 ++ #[0x00] ++ Array.replicate 8 2))))
+    itBool "deBigNatV6 rejects RLE64 with RAW containing 3 identical consecutive limbs"
+      (isErr (deBigNatV6 (ByteArray.mk (#[0x02, 0x02] ++ Array.replicate 24 1))))
+    itBool "deBigNatV6 rejects RLE64 not strictly shorter than RAW"
+      (isErr (deBigNatV6 (ByteArray.mk (#[0x02, 0x01] ++ Array.replicate 8 1 ++ Array.replicate 8 2))))
+
+  LSpec.describe "NodeV6 round-trip and negative bijectivity" do
+    itBool "rtNode (.sort 0)" (rtNode (.sort 0))
+    itBool "rtNode (.sort 200)" (rtNode (.sort 200))
+    itBool "rtNode (.var 3)" (rtNode (.var 3))
+    itBool "rtNode (.var 19)" (rtNode (.var 19))
+    itBool "rtNode (.ref 0 #[])" (rtNode (.ref 0 #[]))
+    itBool "rtNode (.ref 5 #[0..14])" (rtNode (.ref 5 #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]))
+    itBool "rtNode (.recur 2 #[0, 1])" (rtNode (.recur 2 #[0, 1]))
+    itBool "rtNode (.prj 0 0 .implicit)" (rtNode (.prj 0 0 .implicit))
+    itBool "rtNode (.prj 1 5 (.explicit 2))" (rtNode (.prj 1 5 (.explicit 2)))
+    itBool "rtNode (.str 0)" (rtNode (.str 0))
+    itBool "rtNode (.str 33)" (rtNode (.str 33))
+    itBool "rtNode (.natImm 0)" (rtNode (.natImm 0))
+    itBool "rtNode (.natImm 11)" (rtNode (.natImm 11))
+    itBool "rtNode (.natImm 12)" (rtNode (.natImm 12))
+    itBool "rtNode (.natImm 255)" (rtNode (.natImm 255))
+    itBool "rtNode (.natImm 256)" (rtNode (.natImm 256))
+    itBool "rtNode (.natImm 65535)" (rtNode (.natImm 65535))
+    itBool "rtNode (.natImm 65536)" (rtNode (.natImm 65536))
+    itBool "rtNode (.natImm 0xFFFFFFFF)" (rtNode (.natImm 0xFFFFFFFF))
+    itBool "rtNode (.natImm 0x100000000)" (rtNode (.natImm 0x100000000))
+    itBool "rtNode (.natBlob 0)" (rtNode (.natBlob 0))
+    itBool "rtNode (.natBlob 42)" (rtNode (.natBlob 42))
+    itBool "rtNode (.app #[.implicit, .implicit])" (rtNode (.app #[.implicit, .implicit]))
+    itBool "rtNode (.app #[.implicit, .explicit 0])" (rtNode (.app #[.implicit, .explicit 0]))
+    itBool "rtNode (.app 14 implicit)" (rtNode (.app (Array.replicate 14 .implicit)))
+    itBool "rtNode (.app explicit 3 + 13 implicit)"
+      (rtNode (.app (#[.explicit 3] ++ Array.replicate 13 .implicit)))
+    itBool "rtNode (.lam #[.implicit, .implicit])" (rtNode (.lam #[.implicit, .implicit]))
+    itBool "rtNode (.all #[.implicit, .implicit, .implicit])" (rtNode (.all #[.implicit, .implicit, .implicit]))
+    itBool "rtNode (.letE true)" (rtNode (.letE true .implicit .implicit .implicit))
+    itBool "rtNode (.letModed false .borrow)" (rtNode (.letModed false .borrow .implicit .implicit .implicit))
+    itBool "rtNode (.lamModed unique)" (rtNode (.lamModed #[.implicit, .implicit] #[{ input := .unique }]))
+    itBool "rtNode (.allModed borrowed)" (rtNode (.allModed #[.implicit, .implicit] #[{ result := .borrowed }]))
+    -- Negative NodeV6 guards
+    itBool "deNodeV6 rejects reserved 0xF" (isErr (deNodeV6 (ByteArray.mk #[0xF0])))
+    itBool "deNodeV6 rejects REF aux=15" (isErr (deNodeV6 (ByteArray.mk #[0x2F, 0x00])))
+    itBool "deNodeV6 rejects RECUR aux=15" (isErr (deNodeV6 (ByteArray.mk #[0x3F, 0x00])))
+    itBool "deNodeV6 rejects PRJ reserved bit2" (isErr (deNodeV6 (ByteArray.mk #[0x44, 0x00])))
+    itBool "deNodeV6 rejects NAT_IMM non-minimal u8" (isErr (deNodeV6 (ByteArray.mk #[0x6C, 11])))
+    itBool "deNodeV6 rejects NAT_IMM non-minimal u16" (isErr (deNodeV6 (ByteArray.mk #[0x6D, 0xFF, 0x00])))
+    itBool "deNodeV6 rejects NAT_IMM non-minimal u32" (isErr (deNodeV6 (ByteArray.mk #[0x6E, 0xFF, 0xFF, 0x00, 0x00])))
+    itBool "deNodeV6 rejects NAT_IMM non-minimal u64"
+      (isErr (deNodeV6 (ByteArray.mk #[0x6F, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0])))
+    itBool "deNodeV6 rejects APP aux=4 all-1s mask" (isErr (deNodeV6 (ByteArray.mk #[0x84, 0x07])))
+    itBool "deNodeV6 rejects APP aux=4 nonzero pad bit" (isErr (deNodeV6 (ByteArray.mk #[0x84, 0x80])))
+    itBool "deNodeV6 rejects APP aux=14 all-1s mask" (isErr (deNodeV6 (ByteArray.mk #[0x8E, 0x00, 0xFF, 0x1F])))
+    itBool "deNodeV6 rejects LET_MODED mode 0" (isErr (deNodeV6 (ByteArray.mk #[0xC7, 0x00])))
+    itBool "deNodeV6 rejects LAM_MODED all default" (isErr (deNodeV6 (ByteArray.mk #[0xD3, 0x00])))
+    itBool "deNodeV6 rejects ALL_MODED all default" (isErr (deNodeV6 (ByteArray.mk #[0xE3, 0x00])))
+    itBool "deNodeV6 rejects trailing byte" (isErr (deNodeV6 (ByteArray.mk #[0x00, 0x00])))
+
+  LSpec.describe "ConstantV6 / encodeDagV6 / WireCheckV6 bijectivity" do
+    itBool "sampleDefn round-trips and expands" (
+      match encodeConstantV6 sampleDefn with
+      | .ok bs =>
+        match decodeConstantV6Checked bs with
+        | .ok c => c == sampleDefn && (expandDagV6 c).isOk
+        | .error _ => false
+      | .error _ => false)
+    itBool "sampleDupInline passes WireCheckV6" (
+      match encodeConstantV6 sampleDupInline with
+      | .ok bs => (decodeConstantV6Checked bs).isOk
+      | .error _ => false)
+    itBool "sampleSharedCompound passes WireCheckV6" (
+      match encodeConstantV6 sampleSharedCompound with
+      | .ok bs => (decodeConstantV6Checked bs).isOk
+      | .error _ => false)
+    itBool "sampleCPrj passes WireCheckV6" (
+      match encodeConstantV6 sampleCPrj with
+      | .ok bs => (decodeConstantV6Checked bs).isOk
+      | .error _ => false)
+    -- Negative WireCheckV6 guards
+    itBool "checkConstantV6 rejects explicit slot targeting top - 1" (isErr (checkConstantV6 {
+      hdr := .axio false 0, constRefs := #[a0, a1], natBlobs := #[], strBlobs := #[], univs := #[.zero],
+      nodes := #[.ref 0 #[0], .ref 1 #[0], .app #[.implicit, .explicit 0]], roots := #[0] }))
+    itBool "checkConstantV6 rejects explicit delta d >= i" (isErr (checkConstantV6 {
+      hdr := .axio false 0, constRefs := #[a0, a1], natBlobs := #[], strBlobs := #[], univs := #[.zero],
+      nodes := #[.ref 0 #[0], .app #[.explicit 5, .implicit]], roots := #[0] }))
+    itBool "checkConstantV6 rejects explicit ref targeting inline leaf" (isErr (checkConstantV6 {
+      hdr := .axio false 0, constRefs := #[], natBlobs := #[], strBlobs := #[], univs := #[],
+      nodes := #[.var 0, .var 1, .app #[.explicit 1, .implicit]], roots := #[0] }))
+    itBool "checkConstantV6 rejects moded opcode on .thm" (isErr (checkConstantV6 (buildConstantV6
+      (.defn .thm .safe {} 0) #[] #[] #[] #[.zero]
+      #[.sort 0, .lam { input := .unique } (.sort 0) (.var 0)])))
+    itBool "checkConstantV6 rejects unused table entry" (isErr (checkConstantV6 {
+      hdr := .axio false 0, constRefs := #[a0], natBlobs := #[], strBlobs := #[], univs := #[.zero],
+      nodes := #[.sort 0], roots := #[0] }))
+    itBool "checkConstantV6 rejects unsorted constRefs" (isErr (checkConstantV6 {
+      hdr := .axio false 0, constRefs := #[a1, a0], natBlobs := #[], strBlobs := #[], univs := #[],
+      nodes := #[.ref 0 #[], .ref 1 #[], .app #[.implicit, .implicit]], roots := #[0] }))
+    itBool "checkConstantV6 rejects theorem with non-empty DefAsserts" (isErr (checkConstantV6 (buildConstantV6
+      (.defn .thm .safe { boundedStack := true } 0) #[] #[] #[] #[.zero] #[.sort 0, .sort 0])))
+
+  LSpec.describe "RoleTableV6 (E8 0C, 112-slot sparse union)" do
+    itBool "rtCoreOnly encodes, decodes, rejects bad versions, fails requireStrLit" (
+      match RoleTableV6.encode rtCoreOnly with
+      | .ok bs => bs[0]! == 0xE8 && bs[1]! == 0x0C && bs[2]! == 0x00 && bs[3]! == 0x06 &&
+        isOkEq (RoleTableV6.decode bs) rtCoreOnly &&
+        isErr (RoleTableV6.decode (bs.set! 2 0x01)) &&
+        isErr (RoleTableV6.decode (bs.set! 3 0x05)) &&
+        isErr (RoleTableV6.decode (bs.set! 3 0x07)) &&
+        isErr (RoleTableV6.decode (bs.set! 2 0xFF)) &&
+        isErr rtCoreOnly.requireStrLit
+      | .error _ => false)
+    itBool "rtWithStr encodes, decodes, and passes requireStrLit" (
+      match RoleTableV6.encode rtWithStr with
+      | .ok bs => isOkEq (RoleTableV6.decode bs) rtWithStr &&
+        rtWithStr.requireStrLit.isOk
+      | .error _ => false)
+    itBool "RoleTableV6.check rejects version 0.5"
+      (isErr (RoleTableV6.check { version := ⟨0x00, 0x05⟩, bound := mkBoundRange tier0Slots, evidence := #[] }))
+    itBool "RoleTableV6.check rejects version 1.0"
+      (isErr (RoleTableV6.check { version := ⟨0x01, 0x00⟩, bound := mkBoundRange tier0Slots, evidence := #[] }))
+    itBool "RoleTableV6.check rejects dev version 0xFF.0"
+      (isErr (RoleTableV6.check { version := ⟨0xFF, 0x00⟩, bound := mkBoundRange tier0Slots, evidence := #[] }))
+    itBool "RoleTableV6.check rejects missing Tier 0 role"
+      (isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots.drop 1), evidence := #[] }))
+    itBool "RoleTableV6.check rejects partial Tier 1A"
+      (isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [31]), evidence := #[] }))
+    itBool "RoleTableV6.check rejects partial Tier 1B"
+      (isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [39]), evidence := #[] }))
+    itBool "RoleTableV6.check rejects unknown roleIdx 112"
+      (isErr (RoleTableV6.check { version := Ix.IxVersion.current, bound := mkBoundRange (tier0Slots ++ [112]), evidence := #[] }))
+    itBool "RoleTableV6.decode rejects legacy E8 03 tag"
+      (isErr (RoleTableV6.decode (ByteArray.mk #[0xE8, 0x03, 0x00, 0x06, 0x00, 0x00])))
+    itBool "RoleTableV6.decode rejects E8 04 tag"
+      (isErr (RoleTableV6.decode (ByteArray.mk #[0xE8, 0x04, 0x00, 0x06, 0x00, 0x00])))
+
+  LSpec.describe "IxeContainerV6 (E9 00 00 06)" do
+    itBool "sampleContainer encodes and verifies header flags and sections" (
+      match Ix.IxonV6.IxeContainerV6.encode sampleContainer with
+      | .ok bs =>
+        bs.extract 0 4 == ByteArray.mk #[0xE9, 0x00, 0x00, 0x06] &&
+        match verifyAndReadHeader bs with
+        | .ok (flags, _, entries) =>
+          flags == (FLAG_HAS_CIRCUIT_META ||| FLAG_HAS_COST_INDEX ||| FLAG_ROLE_BOUND) &&
+          entries.any (·.id == SEC_COST_INDEX) &&
+          entries.any (·.id == SEC_COMMS) &&
+          entries.any (fun e => e.id == SEC_COMMS && e.len == 192)
+        | .error _ => false
+      | .error _ => false)
+    itBool "flipping footer byte fails closed" (
+      match Ix.IxonV6.IxeContainerV6.encode sampleContainer with
+      | .ok bs =>
+        let bad := bs.set! (bs.size - 10) (bs[bs.size - 10]! ^^^ 0xFF)
+        isErr (verifyAndReadHeader bad)
+      | .error _ => false)
+
+  LSpec.describe "SidecarsV6 (.ixh E9 15 00 06 and .ixsplit E9 16 00 06)" do
+    itBool "sampleIxh round-trips and rejects bad versions" (
+      match encodeIxh sampleIxh with
+      | .ok bs =>
+        bs.extract 0 4 == ByteArray.mk #[0xE9, 0x15, 0x00, 0x06] &&
+        isOkEq (decodeIxh bs) sampleIxh &&
+        isErr (decodeIxh (bs.set! 2 0x01)) &&
+        isErr (decodeIxh (bs.set! 3 0x05)) &&
+        isErr (decodeIxh (bs.set! 3 0x07)) &&
+        isErr (decodeIxh (bs.set! 2 0xFF))
+      | .error _ => false)
+    itBool "sampleIxsplit round-trips and rejects bad versions" (
+      match encodeIxsplit sampleIxsplit with
+      | .ok bs =>
+        bs.extract 0 4 == ByteArray.mk #[0xE9, 0x16, 0x00, 0x06] &&
+        isOkEq (decodeIxsplit bs) sampleIxsplit &&
+        isErr (decodeIxsplit (bs.set! 2 0x01)) &&
+        isErr (decodeIxsplit (bs.set! 3 0x05)) &&
+        isErr (decodeIxsplit (bs.set! 3 0x07)) &&
+        isErr (decodeIxsplit (bs.set! 2 0xFF))
+      | .error _ => false)
+    itBool "encodeIxsplit rejects unsorted targets" (isErr (encodeIxsplit { entries := #[
+      { target := a1, plan := .a1Hoist #[{ nodeId := 0, auxAddr := a0 }] },
+      { target := a2, plan := .a1Hoist #[{ nodeId := 0, auxAddr := a0 }] }
+    ] }))
+    itBool "encodeIxsplit rejects broken Eq.trans chain in A2" (isErr (encodeIxsplit { entries := #[
+      { target := a0, plan := .a2EqTrace a0 a2 a2 #[
+          { lhsAddr := a0, rhsAddr := a1, stepProofAddr := a0 },
+          { lhsAddr := a0, rhsAddr := a2, stepProofAddr := a1 }
+        ] }
+    ] }))
 
 /-! ## 8. Axiom Hygiene Checks (Strictly `[propext, Classical.choice, Quot.sound]`) -/
 

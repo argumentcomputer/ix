@@ -105,11 +105,6 @@ namespace AcceptPathId
 @[expose] def isProvedRelease (id : AcceptPathId) : Bool :=
   AcceptPaths.isProvedRelease id.entry
 
-#guard all.size == 84
-#guard all.map toString == AcceptPaths.expectedIds
-#guard all.all fun id => ofString? id.toString == some id
-#guard AcceptPaths.expectedIds.map ofString? == all.map some
-
 end AcceptPathId
 
 /-- Immutable bundle of the three core executable verifier backends threaded directly into CLI
@@ -208,23 +203,6 @@ QROM-64, partition-only, or dev routes to `.R01`). -/
   else if isRootOnly then .R36
   else .R35
 
-#guard AcceptPathId.ofVerifyRoute .legacyL3 == .R43
-#guard AcceptPathId.ofVerifyRoute .legacyAiurCompression == .R44
-#guard AcceptPathId.ofVerifyRoute .shrunkZkInProgress == .R30
-#guard AcceptPathId.forNonAggregateVerify true false false false false false false false false false false == .R44
-#guard AcceptPathId.forNonAggregateVerify false false true true false false false false false false false == .R30
-#guard AcceptPathId.forNonAggregateVerify false false false true false false false false false false false == .R27
-#guard AcceptPathId.forNonAggregateVerify false false false false true false false false false false false == .R02
-#guard AcceptPathId.forNonAggregateVerify false false false false false true false false false false false == .R06
-#guard AcceptPathId.forNonAggregateVerify false false false false false false true false false false false == .R07
-#guard AcceptPathId.forNonAggregateVerify false false false false false false false true false false false == .R03
-#guard AcceptPathId.forNonAggregateVerify false false false false false false false false false false false == .R01
-#guard AcceptPathId.forAggregateVerify false true false false false == .R42
-#guard AcceptPathId.forAggregateVerify false false true true false == .R30
-#guard AcceptPathId.forAggregateVerify false false false true false == .R28
-#guard AcceptPathId.forAggregateVerify false false false false true == .R36
-#guard AcceptPathId.forAggregateVerify false false false false false == .R35
-
 /-- Exit code with a private constructor so exit `0` can only be produced through
 `runProved` (for a compile-time-verified `.proved` `.release` row) or `runPending`
 (explicitly carrying its `AcceptPathId` in `pathId?` rather than discarding it).
@@ -283,20 +261,6 @@ theorem runProved_pathId (id : AcceptPathId) (h : id.isProvedRelease = true)
 theorem runPending_pathId (id : AcceptPathId) (ok : Bool) (errCode : UInt32) :
     (runPending id ok errCode).pathId? = some id := by
   cases ok <;> rfl
-
-#guard (nonZero 0).toUInt32 == 1
-#guard (nonZero 2).toUInt32 == 2
-#guard (runProved .R61 (by decide) true).toUInt32 == 0
-#guard (runProved .R61 (by decide) true).pathId? == some .R61
-#guard (runProved .R61 (by decide) false 4).toUInt32 == 4
-#guard (runPending .R01 true).toUInt32 == 0
-#guard (runPending .R30 true).pathId? == some .R30
-#guard (runPending .R01 false 0).toUInt32 == 1
-#guard (runRoute .shrunkZkInProgress false 0).toUInt32 == 1
-#guard (runRoute .shrunkZkInProgress true).pathId? == some .R30
-#guard !VerifierBundle.rejectAll.verifyPureStark .empty .empty .empty
-#guard !VerifierBundle.rejectAll.verifyBatch .empty .empty .empty
-#guard !VerifierBundle.rejectAll.admitRoleTable .empty .empty .empty
 
 end VerifiedExitCode
 

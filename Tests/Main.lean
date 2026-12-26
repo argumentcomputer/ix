@@ -1,4 +1,6 @@
 import Tests.Ix.Ixon
+import Tests.Ix.IxonV6Tests
+import Tests.Ix.TagRegistry
 import Tests.Ix.IxonRejectParity
 import Tests.Ix.IxonRustParity
 import Tests.Ix.IxonSyntax
@@ -38,6 +40,14 @@ import Tests.Ix.AiurStatistics
 import Tests.Ix.IxVM.Differential
 import Tests.Ix.IxVM.PwHints
 import Tests.Ix.Kernel.ReaderCoverage
+import Tests.Ix.Kernel.Reader
+import Tests.Ix.Kernel.CertifiedEntry
+import Tests.Ix.Kernel.Projection
+import Tests.Ix.Kernel.Authentication
+import Tests.Ix.Kernel.Contracts
+import Tests.Ix.Kernel.BlockOrder
+import Tests.Ix.Kernel.Erasure
+import Tests.Ix.Kernel.AddressPure
 import Tests.Ix.IOIngress
 import Tests.Ix.Kernel.ReaderRoundtrip
 import Tests.Ix.Kernel.FidelityAccess
@@ -89,6 +99,7 @@ import Tests.Ix.ClaimPolicyNegative
 import Tests.Ix.KeyCheckCache
 import Tests.Ix.AcceptLedger
 import Tests.Ix.Frontend
+import Tests.Ix.ProdGuards
 import Ix.Common
 import Ix.Meta
 import Ix.Cli.FormalAiur
@@ -112,6 +123,7 @@ entries run with no arguments; the others are named, or selected by tier
 (`--tier ci:<job>`, `landing`). -/
 def registry : List Entry := [
   -- primary suites
+  .suite "registry-self-test" .primary Tests.Registry.selfTestSuite,
   .suite "ffi" .primary Tests.FFI.suite,
   .suite "meta-env" .primary Tests.Ix.MetaEnv.suite,
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
@@ -125,6 +137,8 @@ def registry : List Entry := [
   .runner "key-check-cache" .primary Tests.Ix.KeyCheckCache.run,
   -- Track B 84-accept-path theorem ledger & fail-closed CLI unit tests
   .suiteIO "accept-ledger" .primary Tests.Ix.AcceptLedger.suite,
+  -- Migrated runtime regression & sanity guards from strict host production Ix modules
+  .suite "ix-prod-guards" .primary Tests.Ix.ProdGuards.suite,
   -- the pure-Lean production verifier (`ix verify --ixvm-vk`, `--aggr-vk`), on the committed fixtures
   .runner "pure-verify-cli" .primary Tests.Ix.PureVerifyCli.run,
   .runner "pure-verify-live" (.manual "live Protocol v6 ix prove and default, Rust and pure-Lean verification with tamper controls") Tests.Ix.PureVerifyCli.runLive,
@@ -133,6 +147,8 @@ def registry : List Entry := [
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
   .suite "truthmines-spec" .primary Tests.Ix.TruthMinesRecords.suite,
   .suite "ixon" .primary (do Tests.Ixon.suite; Tests.Ix.IxonUniverse.suite),
+  .suite "ixon-v6" .primary Ix.Tests.IxonV6.suite,
+  .suite "tag-registry" .primary Tests.Ix.TagRegistry.suite,
   .suiteIO "ixon-reject-parity" .primary Tests.Ix.IxonRejectParity.suite,
   .suiteIO "ixon-rust-parity" .primary Tests.Ix.IxonRustParity.suite,
   .suite "role-equations" .primary Tests.Ix.RoleEquations.suite,
@@ -171,6 +187,14 @@ def registry : List Entry := [
   -- Rust's codec is tested against, are IxCK's codec's
   .runner "role-table-wire" .primary Tests.RoleTableWire.run,
   -- the Ixon reader against a direct translation of compiled Lean constants
+  .suite "kernel-reader" .primary Tests.Ix.Kernel.Reader.suite,
+  .suite "kernel-certified-entry" .primary Tests.Ix.Kernel.CertifiedEntry.suite,
+  .suite "kernel-projection" .primary Tests.Ix.Kernel.Projection.suite,
+  .suite "kernel-authentication" .primary Tests.Ix.Kernel.Authentication.suite,
+  .suite "kernel-contracts" .primary Tests.Ix.Kernel.Contracts.suite,
+  .suite "kernel-block-order" .primary Tests.Ix.Kernel.BlockOrder.suite,
+  .suite "kernel-erasure" .primary Tests.Ix.Kernel.Erasure.suite,
+  .suite "kernel-address-pure" .primary Tests.Ix.Kernel.AddressPure.suite,
   .suite "kernel-reader-roundtrip" .primary Tests.Ix.Kernel.ReaderRoundtrip.suite,
   .suite "kernel-fidelity-access" .primary Tests.Ix.Kernel.FidelityAccess.suite,
   .suite "kernel-prelude-fidelity" .primary Tests.Ix.Kernel.PreludeFidelity.suite,
@@ -301,6 +325,18 @@ compiler and the proof system's claims rest on. Moving one to the
 manual tier, or deleting it, fails `ixtests-registry`; so does a CI tier
 with no required entry. -/
 def required : List (String × String) := [
+  ("registry-self-test", "primary"),
+  ("ixon-v6", "primary"),
+  ("tag-registry", "primary"),
+  ("ix-prod-guards", "primary"),
+  ("kernel-reader", "primary"),
+  ("kernel-certified-entry", "primary"),
+  ("kernel-projection", "primary"),
+  ("kernel-authentication", "primary"),
+  ("kernel-contracts", "primary"),
+  ("kernel-block-order", "primary"),
+  ("kernel-erasure", "primary"),
+  ("kernel-address-pure", "primary"),
   ("cert-statement", "primary"),
   ("ix-aggr", "primary"),
   ("lean-export", "primary"),

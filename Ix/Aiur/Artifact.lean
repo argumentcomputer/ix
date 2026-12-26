@@ -3,8 +3,6 @@ public import Aiur.Ixon
 import FormalAiurKeys
 public import Ix.Address
 public import IxCK.Ixon.Codec
-meta import IxCK.Ixon.Codec
-meta import Aiur.Ixon
 
 /-! Content addressing of compiled Aiur artifacts (review item F3).
 
@@ -20,16 +18,6 @@ its digest fails closed on both sides. -/
 
 public section
 namespace Ix.AiurArtifact
-
-/-- The Aiur package carries its own copy of Ixon's TagN integer code; it must
-write exactly the bytes `Ixon.putTagN 0 0` writes. -/
-private def tagNSamples : List UInt64 :=
-  [0, 1, 127, 128, 129, 16511, 16512, 16513, 82047, 82048, 82049, 16859263,
-   16859264, 16859265, 4311826559, 4311826560, 4311826561, 0xFFFFFFFFFFFFFFFE,
-   0xFFFFFFFFFFFFFFFF]
-
-#guard tagNSamples.all fun v =>
-  (Aiur.Ixon.tagN0 .empty v).data == (Ixon.runPut (Ixon.putTagN 0 0 v)).data
 
 def packageMagic : ByteArray := "IXAIURP\x00".toUTF8
 def extension : String := "ixa"

@@ -1,3 +1,4 @@
+import LSpec
 import Ix.Ixon.BlockOrder.Theorems
 import Tests.Ix.Kernel.Projection
 
@@ -44,26 +45,43 @@ def recordCheck (source : Ixon.Constant) : Except Error Unit := checkRecord owne
 def motiveOrdered : Ixon.Constant := record #[motive 0, motive 1]
 def motiveSwapped : Ixon.Constant := record #[motive 1, motive 0]
 
-#guard recursorMotive motiveOrdered (match motive 1 with | .recr r => r | _ => default) == some 1
-#guard recordCheck motiveOrdered == .ok ()
-#guard recordCheck motiveSwapped == .error (.motiveOrder owner 0 (some 1))
-#guard recordCheck (record #[motive 0 3, motive 1 3, motive 2 3]) == .ok ()
-#guard recordCheck (record #[motive 0 3, motive 2 3, motive 1 3]) == .error (.motiveOrder owner 1 (some 2))
--- a repeated motive, a missing recursor, a motive count that is not the block's
-#guard recordCheck (record #[motive 0, motive 0]) == .error (.motiveOrder owner 1 (some 0))
-#guard recordCheck (record #[motive 0]) == .error (.motiveOrder owner 0 (some 0))
-#guard recordCheck (record #[motive 0 1]) == .ok ()
--- a type whose result is not a motive
-#guard recordCheck (record #[.recr ⟨false, false, 0, 0, 0, 1, 0, .sort 0, #[]⟩]) ==
-  .error (.motiveOrder owner 0 none)
--- inductive, definition and mixed blocks are accepted in any member order
-#guard recordCheck (record #[indc 0, indc 1, indc 2]) == .ok ()
-#guard recordCheck (record #[indc 2, indc 1, indc 0]) == .ok ()
-#guard recordCheck (record #[indc 0, indc 0]) == .ok ()
-#guard recordCheck (record #[defn (.recur 1 #[]), defn (.recur 0 #[])]) == .ok ()
-#guard recordCheck (record #[motive 0, indc 0]) == .ok ()
-#guard recordCheck (record #[indc 0, motive 0]) == .ok ()
--- a record that is not a block is unconstrained
-#guard recordCheck ⟨.defn ⟨.defn, .safe, {}, 0, .sort 0, .sort 0⟩, #[], #[], #[], #[]⟩ == .ok ()
+def suite : LSpec.Spec := do
+  itBool "recursorMotive identifies motive 1"
+    (recursorMotive motiveOrdered (match motive 1 with | .recr r => r | _ => default) == some 1)
+  itBool "2-motive ordered recursor block accepted"
+    (recordCheck motiveOrdered == .ok ())
+  itBool "2-motive swapped recursor block rejected"
+    (recordCheck motiveSwapped == .error (.motiveOrder owner 0 (some 1)))
+  itBool "3-motive ordered recursor block accepted"
+    (recordCheck (record #[motive 0 3, motive 1 3, motive 2 3]) == .ok ())
+  itBool "3-motive swapped recursor block rejected"
+    (recordCheck (record #[motive 0 3, motive 2 3, motive 1 3]) == .error (.motiveOrder owner 1 (some 2)))
+  -- a repeated motive, a missing recursor, a motive count that is not the block's
+  itBool "repeated motive rejected"
+    (recordCheck (record #[motive 0, motive 0]) == .error (.motiveOrder owner 1 (some 0)))
+  itBool "motive count mismatch rejected"
+    (recordCheck (record #[motive 0]) == .error (.motiveOrder owner 0 (some 0)))
+  itBool "1-motive recursor block accepted"
+    (recordCheck (record #[motive 0 1]) == .ok ())
+  -- a type whose result is not a motive
+  itBool "non-motive result type rejected"
+    (recordCheck (record #[.recr ⟨false, false, 0, 0, 0, 1, 0, .sort 0, #[]⟩]) ==
+      .error (.motiveOrder owner 0 none))
+  -- inductive, definition and mixed blocks are accepted in any member order
+  itBool "inductive block ascending order accepted"
+    (recordCheck (record #[indc 0, indc 1, indc 2]) == .ok ())
+  itBool "inductive block descending order accepted"
+    (recordCheck (record #[indc 2, indc 1, indc 0]) == .ok ())
+  itBool "inductive block duplicate params accepted"
+    (recordCheck (record #[indc 0, indc 0]) == .ok ())
+  itBool "definition block accepted in any order"
+    (recordCheck (record #[defn (.recur 1 #[]), defn (.recur 0 #[])]) == .ok ())
+  itBool "mixed recursor-then-inductive block accepted"
+    (recordCheck (record #[motive 0, indc 0]) == .ok ())
+  itBool "mixed inductive-then-recursor block accepted"
+    (recordCheck (record #[indc 0, motive 0]) == .ok ())
+  -- a record that is not a block is unconstrained
+  itBool "non-block definition record unconstrained"
+    (recordCheck ⟨.defn ⟨.defn, .safe, {}, 0, .sort 0, .sort 0⟩, #[], #[], #[], #[]⟩ == .ok ())
 
 end Tests.Ix.Kernel.BlockOrder

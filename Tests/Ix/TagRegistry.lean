@@ -13,6 +13,7 @@
 
 module
 
+public import LSpec
 public import Ix.Version
 public import Ix.TagRegistry
 
@@ -25,75 +26,10 @@ namespace Tests.Ix.TagRegistry
 open _root_.Ix
 open _root_.Ix.TagRegistry
 
--- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 23 + 16 + 7 + 11 + 8 = 89).
-example : ObjectTag.all.length = 89 := by decide
-example : (ObjectTag.all.filter (!·.isTestOnly)).length = 88 := by decide
-example : (ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length = 88 := by decide
-example : (ObjectTag.all.filter (·.isProductionAllowed)).length = 87 := by decide
-
--- Current version and alpha-stage exact-match compatibility (post-1.0 rules deferred).
-example : IxVersion.current = ⟨0x00, 0x06⟩ := rfl
-example : IxVersion.isCompatibleSemver ⟨0x00, 0x06⟩ ⟨0x00, 0x06⟩ = true := by decide
-example : IxVersion.isCompatibleSemver ⟨0x00, 0x06⟩ ⟨0x00, 0x07⟩ = false := by decide
-example : IxVersion.isCompatibleSemver ⟨0x00, 0x05⟩ ⟨0x00, 0x06⟩ = false := by decide
-example : IxVersion.isCompatibleMinorBump ⟨0x01, 0x00⟩ ⟨0x01, 0x01⟩ = false := by decide
-example : IxVersion.isCompatibleMinorBump ⟨0x01, 0x01⟩ ⟨0x01, 0x00⟩ = false := by decide
-example : IxVersion.isCompatibleMinorBump ⟨0x02, 0x00⟩ ⟨0x02, 0x01⟩ = false := by decide
-example : IxVersion.isCompatibleSemver ⟨0x01, 0x00⟩ ⟨0x02, 0x00⟩ = false := by decide
-example : IxVersion.isCompatibleSemver ⟨0xFF, 0x00⟩ ⟨0xFF, 0x00⟩ = false := by decide
-
--- Fail-closed reject matrix for versions.
-example : IxVersion.validateProduction ⟨0xFF, 0x00⟩ = .error (.devVersionRejected ⟨0xFF, 0x00⟩) := rfl
-example : IxVersion.validateProduction ⟨0xFF, 0xFF⟩ = .error (.devVersionRejected ⟨0xFF, 0xFF⟩) := rfl
-example : IxVersion.validateProduction ⟨0x01, 0x00⟩ = .error (.unsupportedMajor ⟨0x01, 0x00⟩) := rfl
-example : IxVersion.validateProduction ⟨0x02, 0x00⟩ = .error (.unsupportedMajor ⟨0x02, 0x00⟩) := rfl
-example : IxVersion.validateProduction ⟨0x04, 0x00⟩ = .error (.unsupportedMajor ⟨0x04, 0x00⟩) := rfl
-example : IxVersion.validateProduction ⟨0x00, 0x05⟩ = .error (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩) := rfl
-example : IxVersion.validateProduction ⟨0x00, 0x07⟩ = .error (.versionMismatch IxVersion.current ⟨0x00, 0x07⟩) := rfl
-example : IxVersion.validateSupported ⟨0x00, 0x05⟩ 0x06 = .error (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩) := rfl
-example : IxVersion.validateSupported ⟨0x00, 0x07⟩ 0x06 = .error (.unsupportedMinor ⟨0x00, 0x07⟩ 0x06) := rfl
-
--- Fail-closed reject matrix for headers (retired, legacy, core nibbles, dev, unallocated, truncated).
-example : peekHeader (ByteArray.mk #[]) = .error .emptyInput := rfl
-example : peekHeader (ByteArray.mk #[0xE9]) = .error (.truncated 2 1) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x00, 0x00]) = .error (.versionError (.truncated 1)) := rfl
-example : peekHeader (ByteArray.mk #[0xE8, 0x01]) = .error (.retiredTag 0xE8 (some 0x01)) := rfl
-example : peekHeader (ByteArray.mk #[0xF6]) = .error (.retiredTag 0xF6 none) := rfl
-example : peekHeader (ByteArray.mk #[0xE8, 0x06]) = .error (.legacyContainerSlot 0x06) := rfl
-example : peekHeader (ByteArray.mk #[0xE8, 0x0C]) = .ok ⟨.roleTableV6, none, 2, none⟩ := rfl
-example : peekHeaderProduction (ByteArray.mk #[0xE8, 0x03]) = .error (.deprecatedMigrationOnlyTag .roleTable) := rfl
-example : peekHeader (ByteArray.mk #[0xE8, 0x03]) = .ok ⟨.roleTable, none, 2, none⟩ := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x14, 0x00, 0x06]) = .ok ⟨.tensorBlob, some ⟨0x00, 0x06⟩, 4, none⟩ := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x15, 0x00, 0x06]) = .ok ⟨.ixhBinderHints, some ⟨0x00, 0x06⟩, 4, none⟩ := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x16, 0x00, 0x06]) = .ok ⟨.ixsplitPlan, some ⟨0x00, 0x06⟩, 4, none⟩ := rfl
-example : peekHeader (ByteArray.mk #[0xE0]) = .error (.unallocatedTag 0xE0 none) := rfl
-example : peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06]) = .error (.testOnlyTagRejected .legacyAkitaCat1) := rfl
-example : peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06]) (allowTestOnly := true) =
-  .ok ⟨.legacyAkitaCat1, some ⟨0x00, 0x06⟩, 4, some .legacyAkitaCat1⟩ := rfl
-example : peekHeader (ByteArray.mk #[0xF9, 0x23, 0x00, 0x06]) = .error (.unallocatedTag 0xF9 (some 0x23)) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x08, 0x00, 0x05]) = .error (.versionError (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩)) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x08, 0x00, 0x07]) = .error (.versionError (.versionMismatch IxVersion.current ⟨0x00, 0x07⟩)) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x08, 0x01, 0x00]) = .error (.versionError (.unsupportedMajor ⟨0x01, 0x00⟩)) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x08, 0xFF, 0x00]) = .error (.versionError (.devVersionRejected ⟨0xFF, 0x00⟩)) := rfl
-example : peekHeader (ByteArray.mk #[0xE9, 0x08, 0x02, 0x00]) = .error (.versionError (.unsupportedMajor ⟨0x02, 0x00⟩)) := rfl
-example : peekHeader (ByteArray.mk #[0xC0]) = .error (.notTopLevelTag 0xC0) := rfl
-example : peekHeader (ByteArray.mk #[0xD0]) = .error (.notTopLevelTag 0xD0) := rfl
-
--- Active vs retired/reserved validator IDs.
-example : ([0, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17] : List UInt8).all
-  (fun v => (validateValidatorId v).isOk) = true := by decide
-example : ([1, 2, 6, 7, 8, 9, 18, 255] : List UInt8).all
-  (fun v => !(validateValidatorId v).isOk) = true := by decide
-
--- SecurityLevel codes & production-allowed guard.
-example : SecurityLevel.qrom128HashOnly.code = 0x80 := rfl
-example : SecurityLevel.qrom100HashOnly.code = 0x64 := rfl
-example : SecurityLevel.conjecturedQrom128Lattice.code = 0x70 := rfl
-example : SecurityLevel.cat5LatticeSig.code = 0x71 := rfl
-example : SecurityLevel.legacyAkitaCat1.code = 0x21 := rfl
-example : SecurityLevel.legacyAkitaCat1.isProductionAllowed = false := rfl
-example : SecurityLevel.qrom128HashOnly.isProductionAllowed = true := rfl
-example : SecurityLevel.conjecturedQrom128Lattice.isProductionAllowed = true := rfl
+private def eqExcept {ε α : Type} [BEq ε] [BEq α] : Except ε α → Except ε α → Bool
+  | .ok a, .ok b => a == b
+  | .error a, .error b => a == b
+  | _, _ => false
 
 -- Executable parity runner (can be invoked via `lake env lean --run` or imported).
 def runAll : IO Unit := do
@@ -136,6 +72,115 @@ def runAll : IO Unit := do
   | other =>
     throw <| IO.userError s!"TagRegistry: failed to reject 1.0: {repr other}"
   IO.println s!"OK Tests.Ix.TagRegistry: {ObjectTag.all.length} tags verified"
+
+/-- Compiled LSpec suite covering all 55 concrete TagRegistry/IxVersion checks plus `runAll`. -/
+def suite : LSpec.Spec := do
+  LSpec.describe "ObjectTag counts" do
+    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 23 + 16 + 7 + 11 + 8 = 89).
+    itBool "ObjectTag.all.length == 89" (ObjectTag.all.length == 89)
+    itBool "non-test-only count == 88" ((ObjectTag.all.filter (!·.isTestOnly)).length == 88)
+    itBool "non-deprecated count == 88" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 88)
+    itBool "production-allowed count == 87" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 87)
+
+  LSpec.describe "IxVersion compatibility" do
+    itBool "IxVersion.current == 0.6" (IxVersion.current == ⟨0x00, 0x06⟩)
+    itBool "isCompatibleSemver 0.6 0.6" (IxVersion.isCompatibleSemver ⟨0x00, 0x06⟩ ⟨0x00, 0x06⟩ == true)
+    itBool "isCompatibleSemver 0.6 0.7 is false" (IxVersion.isCompatibleSemver ⟨0x00, 0x06⟩ ⟨0x00, 0x07⟩ == false)
+    itBool "isCompatibleSemver 0.5 0.6 is false" (IxVersion.isCompatibleSemver ⟨0x00, 0x05⟩ ⟨0x00, 0x06⟩ == false)
+    itBool "isCompatibleMinorBump 1.0 1.1 is false" (IxVersion.isCompatibleMinorBump ⟨0x01, 0x00⟩ ⟨0x01, 0x01⟩ == false)
+    itBool "isCompatibleMinorBump 1.1 1.0 is false" (IxVersion.isCompatibleMinorBump ⟨0x01, 0x01⟩ ⟨0x01, 0x00⟩ == false)
+    itBool "isCompatibleMinorBump 2.0 2.1 is false" (IxVersion.isCompatibleMinorBump ⟨0x02, 0x00⟩ ⟨0x02, 0x01⟩ == false)
+    itBool "isCompatibleSemver 1.0 2.0 is false" (IxVersion.isCompatibleSemver ⟨0x01, 0x00⟩ ⟨0x02, 0x00⟩ == false)
+    itBool "isCompatibleSemver 0xFF.0 0xFF.0 is false" (IxVersion.isCompatibleSemver ⟨0xFF, 0x00⟩ ⟨0xFF, 0x00⟩ == false)
+
+  LSpec.describe "IxVersion fail-closed reject matrix" do
+    itBool "validateProduction rejects 0xFF.00"
+      (eqExcept (IxVersion.validateProduction ⟨0xFF, 0x00⟩) (.error (.devVersionRejected ⟨0xFF, 0x00⟩)))
+    itBool "validateProduction rejects 0xFF.FF"
+      (eqExcept (IxVersion.validateProduction ⟨0xFF, 0xFF⟩) (.error (.devVersionRejected ⟨0xFF, 0xFF⟩)))
+    itBool "validateProduction rejects 1.0"
+      (eqExcept (IxVersion.validateProduction ⟨0x01, 0x00⟩) (.error (.unsupportedMajor ⟨0x01, 0x00⟩)))
+    itBool "validateProduction rejects 2.0"
+      (eqExcept (IxVersion.validateProduction ⟨0x02, 0x00⟩) (.error (.unsupportedMajor ⟨0x02, 0x00⟩)))
+    itBool "validateProduction rejects 4.0"
+      (eqExcept (IxVersion.validateProduction ⟨0x04, 0x00⟩) (.error (.unsupportedMajor ⟨0x04, 0x00⟩)))
+    itBool "validateProduction rejects 0.5"
+      (eqExcept (IxVersion.validateProduction ⟨0x00, 0x05⟩) (.error (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩)))
+    itBool "validateProduction rejects 0.7"
+      (eqExcept (IxVersion.validateProduction ⟨0x00, 0x07⟩) (.error (.versionMismatch IxVersion.current ⟨0x00, 0x07⟩)))
+    itBool "validateSupported 0.5 max 6 rejects versionMismatch"
+      (eqExcept (IxVersion.validateSupported ⟨0x00, 0x05⟩ 0x06) (.error (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩)))
+    itBool "validateSupported 0.7 max 6 rejects unsupportedMinor"
+      (eqExcept (IxVersion.validateSupported ⟨0x00, 0x07⟩ 0x06) (.error (.unsupportedMinor ⟨0x00, 0x07⟩ 0x06)))
+
+  LSpec.describe "peekHeader fail-closed reject matrix" do
+    itBool "empty input" (eqExcept (peekHeader (ByteArray.mk #[])) (.error .emptyInput))
+    itBool "truncated 0xE9" (eqExcept (peekHeader (ByteArray.mk #[0xE9])) (.error (.truncated 2 1)))
+    itBool "truncated version on E9 00 00"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x00, 0x00])) (.error (.versionError (.truncated 1))))
+    itBool "retired E8 01" (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x01])) (.error (.retiredTag 0xE8 (some 0x01))))
+    itBool "retired F6" (eqExcept (peekHeader (ByteArray.mk #[0xF6])) (.error (.retiredTag 0xF6 none)))
+    itBool "legacy container slot E8 06"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x06])) (.error (.legacyContainerSlot 0x06)))
+    itBool "E8 0C roleTableV6"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x0C])) (.ok ⟨.roleTableV6, none, 2, none⟩))
+    itBool "peekHeaderProduction rejects deprecated E8 03"
+      (eqExcept (peekHeaderProduction (ByteArray.mk #[0xE8, 0x03])) (.error (.deprecatedMigrationOnlyTag .roleTable)))
+    itBool "peekHeader accepts migration-only E8 03"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x03])) (.ok ⟨.roleTable, none, 2, none⟩))
+    itBool "E9 14 00 06 tensorBlob"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x14, 0x00, 0x06])) (.ok ⟨.tensorBlob, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 15 00 06 ixhBinderHints"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x15, 0x00, 0x06])) (.ok ⟨.ixhBinderHints, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 16 00 06 ixsplitPlan"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x16, 0x00, 0x06])) (.ok ⟨.ixsplitPlan, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "unallocated E0" (eqExcept (peekHeader (ByteArray.mk #[0xE0])) (.error (.unallocatedTag 0xE0 none)))
+    itBool "test-only F9 11 rejected by default"
+      (eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06])) (.error (.testOnlyTagRejected .legacyAkitaCat1)))
+    itBool "test-only F9 11 accepted with allowTestOnly := true"
+      (eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06]) (allowTestOnly := true))
+        (.ok ⟨.legacyAkitaCat1, some ⟨0x00, 0x06⟩, 4, some .legacyAkitaCat1⟩))
+    itBool "unallocated F9 23"
+      (eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x23, 0x00, 0x06])) (.error (.unallocatedTag 0xF9 (some 0x23))))
+    itBool "E9 08 00 05 rejected versionMismatch"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x08, 0x00, 0x05]))
+        (.error (.versionError (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩))))
+    itBool "E9 08 00 07 rejected versionMismatch"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x08, 0x00, 0x07]))
+        (.error (.versionError (.versionMismatch IxVersion.current ⟨0x00, 0x07⟩))))
+    itBool "E9 08 01 00 rejected unsupportedMajor"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x08, 0x01, 0x00]))
+        (.error (.versionError (.unsupportedMajor ⟨0x01, 0x00⟩))))
+    itBool "E9 08 FF 00 rejected devVersionRejected"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x08, 0xFF, 0x00]))
+        (.error (.versionError (.devVersionRejected ⟨0xFF, 0x00⟩))))
+    itBool "E9 08 02 00 rejected unsupportedMajor"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x08, 0x02, 0x00]))
+        (.error (.versionError (.unsupportedMajor ⟨0x02, 0x00⟩))))
+    itBool "core nibble C0 not top-level"
+      (eqExcept (peekHeader (ByteArray.mk #[0xC0])) (.error (.notTopLevelTag 0xC0)))
+    itBool "core nibble D0 not top-level"
+      (eqExcept (peekHeader (ByteArray.mk #[0xD0])) (.error (.notTopLevelTag 0xD0)))
+
+  LSpec.describe "validator IDs and SecurityLevel" do
+    itBool "active validator IDs accepted"
+      (([0, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17] : List UInt8).all fun v => (validateValidatorId v).isOk)
+    itBool "retired and reserved validator IDs rejected"
+      (([1, 2, 6, 7, 8, 9, 18, 255] : List UInt8).all fun v => !(validateValidatorId v).isOk)
+    itBool "SecurityLevel.qrom128HashOnly.code == 0x80" (SecurityLevel.qrom128HashOnly.code == 0x80)
+    itBool "SecurityLevel.qrom100HashOnly.code == 0x64" (SecurityLevel.qrom100HashOnly.code == 0x64)
+    itBool "SecurityLevel.conjecturedQrom128Lattice.code == 0x70" (SecurityLevel.conjecturedQrom128Lattice.code == 0x70)
+    itBool "SecurityLevel.cat5LatticeSig.code == 0x71" (SecurityLevel.cat5LatticeSig.code == 0x71)
+    itBool "SecurityLevel.legacyAkitaCat1.code == 0x21" (SecurityLevel.legacyAkitaCat1.code == 0x21)
+    itBool "SecurityLevel.legacyAkitaCat1.isProductionAllowed == false"
+      (SecurityLevel.legacyAkitaCat1.isProductionAllowed == false)
+    itBool "SecurityLevel.qrom128HashOnly.isProductionAllowed == true"
+      (SecurityLevel.qrom128HashOnly.isProductionAllowed == true)
+    itBool "SecurityLevel.conjecturedQrom128Lattice.isProductionAllowed == true"
+      (SecurityLevel.conjecturedQrom128Lattice.isProductionAllowed == true)
+
+  LSpec.itThunk "runAll: all 89 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
+    fun () => liftM (m := IO) runAll
 
 end Tests.Ix.TagRegistry
 

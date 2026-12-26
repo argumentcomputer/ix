@@ -1,3 +1,4 @@
+import LSpec
 import IxCK.Kernel.Admission
 import IxCK.Kernel.Cached.Installed
 import Ix.Address.Pure
@@ -63,11 +64,18 @@ def check (wrapped shared : Bool) (badK unsafeFlag : Bool := false) : Except Str
 -- installer; synthetic `let`-wrapped results still pass bare and full reading (proving the
 -- reader consumes result lets before indexing the motive), while the uniform installer's
 -- `ClassRead` intentionally enforces canonical generated recursor syntax (no `let` wrappers).
-#guard (check false false).toOption == some (true, true, true)
-#guard (check true false).toOption == some (true, true, false)
-#guard (check false true).toOption == some (true, true, true)
-#guard (check true true).toOption == some (true, true, false)
-#guard (check true false true).toOption == some (false, false, false)
-#guard (check true false false true).toOption == some (false, false, false)
+def suite : LSpec.Spec := do
+  itBool "unwrapped unshared result passes bare, full, and checkDecls"
+    ((check false false).toOption == some (true, true, true))
+  itBool "wrapped unshared result passes bare and full, fails ClassRead"
+    ((check true false).toOption == some (true, true, false))
+  itBool "unwrapped shared result passes bare, full, and checkDecls"
+    ((check false true).toOption == some (true, true, true))
+  itBool "wrapped shared result passes bare and full, fails ClassRead"
+    ((check true true).toOption == some (true, true, false))
+  itBool "wrapped unshared badK fails bare, full, and checkDecls"
+    ((check true false true).toOption == some (false, false, false))
+  itBool "wrapped unshared unsafeFlag fails bare, full, and checkDecls"
+    ((check true false false true).toOption == some (false, false, false))
 
 end Tests.Ix.Kernel.ReaderResultLet

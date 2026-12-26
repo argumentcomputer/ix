@@ -1,3 +1,4 @@
+import LSpec
 import IxCK.Kernel.Admission.Theorems
 import Ix.Ixon.Authenticated.Theorems
 import Tests.Ix.Kernel.Reader
@@ -76,13 +77,6 @@ def plainTerms : Option (Ix.Kernel.Expr .anon × Ix.Kernel.Expr .anon) :=
 
 /-! ## The reader does not read modes -/
 
-#guard allModes.length == 28
-#guard plainTerms.isSome
--- with the default modes in the section
-#guard defnTerms (installed [(address 10, idNatWith {} {})] (address 10)) == plainTerms
--- every mode in the section, on the type and on the value
-#guard allModes.all fun m =>
-  defnTerms (installed [(address 10, idNatWith m m)] (address 10)) == plainTerms
 -- a `let` with a mode in its header (`borrow`) is read like an ordinary one
 def borrowLet : Ixon.Constant :=
   defn .defn (all (ref 0) (ref 0))
@@ -90,18 +84,8 @@ def borrowLet : Ixon.Constant :=
 def valueLet : Ixon.Constant :=
   defn .defn (all (ref 0) (ref 0))
     (lam (ref 0) (.letE false (.value .many) (ref 0) (var 0) (var 0))) [nat]
-#guard outcomeOf [(address 10, borrowLet)] == none
-#guard (defnTerms (installed [(address 10, valueLet)] (address 10))).isSome
-#guard defnTerms (installed [(address 10, borrowLet)] (address 10))
-  == defnTerms (installed [(address 10, valueLet)] (address 10))
 
 /-! ## Modes do not change a verdict -/
-
--- the identity is accepted at every mode, and with its type's and value's
--- modes apart
-#guard allModes.all fun m => outcomeOf [(address 10, idNatWith m m)] == none
-#guard allModes.all fun m =>
-  outcomeOf [(address 10, idNatWith m {})] == none && outcomeOf [(address 10, idNatWith {} m)] == none
 
 def natPi : E := all (ref 2) (ref 2)
 def idLam : E := lam (ref 2) (var 0)
@@ -112,11 +96,6 @@ def zeroLam : E := lam (ref 2) (ref 3)
 def falseLamEq : Ixon.Constant :=
   defn .thm (apps (ref 0 [0]) [natPi, idLam, zeroLam])
     (apps (ref 1 [0]) [natPi, idLam]) [eq, eqRefl, nat, natZero] [one]
-
--- a false equation is declined, whatever the modes of its binders
-#guard outcomeOf [(address 10, falseLamEq)] == some .declined
-#guard [({} : Ixon.AllMode), ⟨.erased, .unique⟩, ⟨.once, .borrowed⟩].all fun m =>
-  outcomeOf [(address 10, withModes falseLamEq [[m, m, m], [m, m]])] == some .declined
 
 /-! ## Pinned shapes forgive the `pw` datum -/
 
@@ -141,13 +120,6 @@ def foldOutcome (ds : Array (Ix.Kernel.Declaration .anon)) : Option String :=
   | .error (.invalid msg, _) => some (Ix.Kernel.Msg.render toString msg)
   | .error _ => some "other"
 
--- the prelude as it is installs every basis block, and the `pw` datum is forgiven
-#guard foldOutcome (preludeWithEq id) == none
-#guard foldOutcome (preludeWithEq (withFirstPw (.ifAllZero []))) == none
-#guard Ix.Kernel.ConstantVal.matchesPin (md := .anon) Ix.Kernel.propextA Ix.Kernel.propextA
-#guard Ix.Kernel.ConstantVal.matchesPin
-  { Ix.Kernel.propextA with type := withFirstPw (.ifAllZero []) Ix.Kernel.propextA.type } Ix.Kernel.propextA
-
 /-! ## `quickDefEq` binder `pw` discipline -/
 
 private def stubCoreFns : Ix.Kernel.CoreFns .source (Ix.Kernel.CheckM .source) where
@@ -164,25 +136,65 @@ private def pwForall (pw : Ix.Kernel.PropWhen) : Ix.Kernel.Expr .source :=
 private def pwLam (pw : Ix.Kernel.PropWhen) : Ix.Kernel.Expr .source :=
   .lam (.sort .zero) (.bvar 0) { pw }
 
--- Inequivalent binder `pw` annotations on otherwise defeq `∀`s decline at `.verified` …
-#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
-    (pwForall (.ifAllZero [])) (pwForall .never)
-  matches .error (.notImplemented _)
--- … and pass at `.trusted`.
-#guard Ix.Kernel.quickDefEq .trusted stubCoreFns 0
-    (pwForall (.ifAllZero [])) (pwForall .never)
-  matches .ok (some true)
--- Equivalent `PropWhen` annotations (duplicate parameter indices deduplicated) pass at `.verified`.
-#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
-    (pwForall (.ifAllZero [0, 0]))
-    (pwForall (.ifAllZero [0]))
-  matches .ok (some true)
--- Same discipline on `λ` congruence.
-#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
-    (pwLam (.ifAllZero [])) (pwLam .never)
-  matches .error (.notImplemented _)
-#guard Ix.Kernel.quickDefEq .trusted stubCoreFns 0
-    (pwLam (.ifAllZero [])) (pwLam .never)
-  matches .ok (some true)
+def suite : LSpec.Spec := do
+  LSpec.describe "reader ignores modes" do
+    itBool "allModes has 28 combinations" (allModes.length == 28)
+    itBool "plainTerms isSome" (plainTerms.isSome)
+    itBool "default modes in section yield plainTerms"
+      (defnTerms (installed [(address 10, idNatWith {} {})] (address 10)) == plainTerms)
+    itBool "every mode in section yields plainTerms"
+      (allModes.all fun m => defnTerms (installed [(address 10, idNatWith m m)] (address 10)) == plainTerms)
+    itBool "borrowLet accepted" (outcomeOf [(address 10, borrowLet)] == none)
+    itBool "valueLet installs defnTerms" ((defnTerms (installed [(address 10, valueLet)] (address 10))).isSome)
+    itBool "borrowLet and valueLet install identical terms"
+      (defnTerms (installed [(address 10, borrowLet)] (address 10)) ==
+        defnTerms (installed [(address 10, valueLet)] (address 10)))
+
+  LSpec.describe "modes do not change verdicts" do
+    itBool "idNat accepted at every matched mode"
+      (allModes.all fun m => outcomeOf [(address 10, idNatWith m m)] == none)
+    itBool "idNat accepted with type/value modes apart"
+      (allModes.all fun m =>
+        outcomeOf [(address 10, idNatWith m {})] == none &&
+          outcomeOf [(address 10, idNatWith {} m)] == none)
+    itBool "falseLamEq declined without modes"
+      (outcomeOf [(address 10, falseLamEq)] == some .declined)
+    itBool "falseLamEq declined with binder modes"
+      ([({} : Ixon.AllMode), ⟨.erased, .unique⟩, ⟨.once, .borrowed⟩].all fun m =>
+        outcomeOf [(address 10, withModes falseLamEq [[m, m, m], [m, m]])] == some .declined)
+
+  LSpec.describe "pinned shapes forgive pw datum" do
+    itBool "prelude with identity Eq rewrite passes fold"
+      (foldOutcome (preludeWithEq id) == none)
+    itBool "prelude with modified Eq pw passes fold"
+      (foldOutcome (preludeWithEq (withFirstPw (.ifAllZero []))) == none)
+    itBool "propextA matchesPin itself"
+      (Ix.Kernel.ConstantVal.matchesPin (md := .anon) Ix.Kernel.propextA Ix.Kernel.propextA)
+    itBool "propextA with modified pw matchesPin propextA"
+      (Ix.Kernel.ConstantVal.matchesPin
+        { Ix.Kernel.propextA with type := withFirstPw (.ifAllZero []) Ix.Kernel.propextA.type }
+        Ix.Kernel.propextA)
+
+  LSpec.describe "quickDefEq binder pw discipline" do
+    itBool "inequivalent forall pw declines at .verified"
+      (Ix.Kernel.quickDefEq .verified stubCoreFns 0
+        (pwForall (.ifAllZero [])) (pwForall .never)
+        matches .error (.notImplemented _))
+    itBool "inequivalent forall pw passes at .trusted"
+      (Ix.Kernel.quickDefEq .trusted stubCoreFns 0
+        (pwForall (.ifAllZero [])) (pwForall .never)
+        matches .ok (some true))
+    itBool "equivalent deduplicated forall pw passes at .verified"
+      (Ix.Kernel.quickDefEq .verified stubCoreFns 0
+        (pwForall (.ifAllZero [0, 0])) (pwForall (.ifAllZero [0]))
+        matches .ok (some true))
+    itBool "inequivalent lam pw declines at .verified"
+      (Ix.Kernel.quickDefEq .verified stubCoreFns 0
+        (pwLam (.ifAllZero [])) (pwLam .never)
+        matches .error (.notImplemented _))
+    itBool "inequivalent lam pw passes at .trusted"
+      (Ix.Kernel.quickDefEq .trusted stubCoreFns 0
+        (pwLam (.ifAllZero [])) (pwLam .never)
+        matches .ok (some true))
 
 end Tests.Ix.Kernel.Contracts

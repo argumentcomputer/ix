@@ -549,7 +549,7 @@ def runManual (registry : List Entry) (loadEnv : IO Lean.Environment)
   runEntries registry loadEnv (if args.isEmpty then ["--list"] else args)
 
 
-/-! Selection, checked at elaboration on a small registry. -/
+/-! Selection, coverage, comment-stripping, and GitHub annotation self-tests (compiled LSpec suite). -/
 
 private def demo : List Entry :=
   [.runner "a" .primary (pure 0), .runner "b" .primary (pure 0),
@@ -561,58 +561,6 @@ private def picks (args : List String) : List String :=
   | .ok es => es.map (·.name)
   | .error e => ["error: " ++ e]
 
-#guard picks [] == ["a", "b"]
-#guard picks ["b"] == ["b"]
--- exact names: `x` no longer selects `x-y`
-#guard picks ["x"] == ["x"]
-#guard picks ["--ignored", "x"] == ["x"]
-#guard picks ["g"] == ["g"]
-#guard picks ["--ignored"] == ["x", "x-y", "g", "m"]
-#guard picks ["--ignored", "--exclude=m"] == ["x", "x-y", "g"]
-#guard picks ["--include-ignored"] == ["a", "b", "x", "x-y", "g", "m"]
-#guard picks ["--include-ignored", "g"] == ["a", "b", "g"]
-#guard picks ["--tier", "ci:misc"] == ["x", "x-y"]
-#guard picks ["--ignored", "--tier", "landing", "a"] == ["a", "g"]
-#guard picks ["nope"] == ["error: no test entry named 'nope'"]
-#guard picks ["--tier", "ci:nope"] == ["error: unknown tier 'ci:nope' (primary, landing, manual, ci:<job>)"]
-#guard picks ["--tier", "ci:tc"] == ["error: unknown tier 'ci:tc' (primary, landing, manual, ci:<job>)"]
-#guard picks ["--tier", "ci:compiler-closures"] == ["error: a --tier selects no entry"]
-#guard picks ["--ignored", "--exclude=x,x-y,g,m"] == ["error: nothing selected"]
-#guard (problems demo [("w", "--tier ci:misc")]).length == CiJob.all.length - 2 + (CiJob.all.length - 1)
-
-#guard coverageProblems demo [("a", "primary"), ("x", "ci:misc")] == []
-#guard coverageProblems demo [("missing", "ci:misc")] ==
-  ["required entry missing is registered 0 times"]
-#guard coverageProblems (demo ++ demo) [("a", "primary")] ==
-  ["required entry a is registered 2 times"]
-#guard coverageProblems demo [("g", "ci:compiler-closures")] ==
-  ["required entry g runs in ci:landing-initstd-cli, expected ci:compiler-closures"]
-
--- removing a required entry, or moving it to the manual tier, fails the coverage check
-#guard (coverageProblems (demo.filter (·.name != "x")) [("x", "ci:misc")]) ==
-  ["required entry x is registered 0 times"]
-#guard (coverageProblems (demo.map fun e => if e.name == "x" then { e with tier := .manual "x" } else e)
-  [("x", "ci:misc")]) == ["required entry x runs in manual, expected ci:misc"]
-#guard mutationProblems demo [("a", "primary"), ("x", "ci:misc")] == []
-
--- the required list names every tier that runs in CI, and only those
-#guard (requiredProblems []).length == ciTierKeys.length
-#guard requiredProblems (ciTierKeys.map ("a", ·)) == []
-#guard requiredProblems (("m", "manual") :: ciTierKeys.map ("a", ·)) ==
-  ["required entry m names manual, which is not a tier that runs in CI"]
-
--- a commented-out step does not run a tier; a `#` inside a word is kept
-#guard stripComment "  # run: lake test -- --tier ci:misc" == "  "
-#guard stripComment "run: lake test -- --tier ci:misc  # the misc tier" ==
-  "run: lake test -- --tier ci:misc  "
-#guard stripComment "echo a#b" == "echo a#b"
-#guard (problems demo [("w", "#--tier ci:misc\n  # --tier ci:landing-initstd-cli")]).length ==
-  CiJob.all.length - 2 + CiJob.all.length
--- a longer key that a job's key is a prefix of does not run that job
-#guard (problems demo [("w", "--tier ci:misc-extra")]).contains
-  "no workflow runs '--tier ci:misc'"
-
--- GitHub Actions failure annotation formatting and sub-line extraction
 private def sampleRunnerFailure : LSpec.ReportTree :=
   .leaf {
     name := "kernel-depth"
@@ -641,15 +589,89 @@ private def sampleSuiteFailure : LSpec.ReportTree :=
     }
   ]
 
-#guard escapeGithubAnnotation "100% ok\r\nline2" == "100%25 ok%0D%0Aline2"
-#guard githubErrorAnnotation "kernel-depth" "nested0 32000: 1500 ms (bound 1000 ms)  FAILED" ==
-  "::error::[ixtests] kernel-depth: FAILED — nested0 32000: 1500 ms (bound 1000 ms)  FAILED"
-#guard firstFailureLineInOutput
-  "  delta 150000: declined: internal error: fuel exhausted\n  nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED\nkernel-depth: 1 cases failed" ==
-  some "nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED"
-#guard firstFailureSubline "kernel-depth" sampleRunnerFailure ==
-  "walk-spine 16384: 900 ms (bound 500 ms)  FAILED"
-#guard firstFailureSubline "claim-policy" sampleSuiteFailure ==
-  "claim-policy/fail-case: expected true, got false"
+/-- Compiled self-test suite for registry selection, coverage, comment-stripping,
+and GitHub Actions failure annotation formatting (37 checks). -/
+def selfTestSuite : LSpec.Spec := do
+  LSpec.describe "selection" do
+    itBool "no args selects primary entries" (picks [] == ["a", "b"])
+    itBool "single primary name" (picks ["b"] == ["b"])
+    -- exact names: `x` no longer selects `x-y`
+    itBool "exact name x does not select x-y" (picks ["x"] == ["x"])
+    itBool "--ignored with explicit name" (picks ["--ignored", "x"] == ["x"])
+    itBool "named landing entry" (picks ["g"] == ["g"])
+    itBool "--ignored selects all non-primary" (picks ["--ignored"] == ["x", "x-y", "g", "m"])
+    itBool "--ignored with --exclude=m" (picks ["--ignored", "--exclude=m"] == ["x", "x-y", "g"])
+    itBool "--include-ignored selects all entries" (picks ["--include-ignored"] == ["a", "b", "x", "x-y", "g", "m"])
+    itBool "--include-ignored with explicit name" (picks ["--include-ignored", "g"] == ["a", "b", "g"])
+    itBool "--tier ci:misc" (picks ["--tier", "ci:misc"] == ["x", "x-y"])
+    itBool "--ignored --tier landing a" (picks ["--ignored", "--tier", "landing", "a"] == ["a", "g"])
+    itBool "unknown entry name errors" (picks ["nope"] == ["error: no test entry named 'nope'"])
+    itBool "unknown ci:nope tier errors"
+      (picks ["--tier", "ci:nope"] == ["error: unknown tier 'ci:nope' (primary, landing, manual, ci:<job>)"])
+    itBool "unknown ci:tc tier errors"
+      (picks ["--tier", "ci:tc"] == ["error: unknown tier 'ci:tc' (primary, landing, manual, ci:<job>)"])
+    itBool "empty --tier errors"
+      (picks ["--tier", "ci:compiler-closures"] == ["error: a --tier selects no entry"])
+    itBool "all entries excluded errors"
+      (picks ["--ignored", "--exclude=x,x-y,g,m"] == ["error: nothing selected"])
+
+  LSpec.describe "problems, coverage, mutation, and required" do
+    itBool "problems counts missing jobs and workflows"
+      ((problems demo [("w", "--tier ci:misc")]).length == CiJob.all.length - 2 + (CiJob.all.length - 1))
+    itBool "coverageProblems accepts valid required entries"
+      (coverageProblems demo [("a", "primary"), ("x", "ci:misc")] == [])
+    itBool "coverageProblems flags missing required entry"
+      (coverageProblems demo [("missing", "ci:misc")] == ["required entry missing is registered 0 times"])
+    itBool "coverageProblems flags duplicate required entry"
+      (coverageProblems (demo ++ demo) [("a", "primary")] == ["required entry a is registered 2 times"])
+    itBool "coverageProblems flags wrong tier"
+      (coverageProblems demo [("g", "ci:compiler-closures")] ==
+        ["required entry g runs in ci:landing-initstd-cli, expected ci:compiler-closures"])
+    itBool "removing required entry fails coverageProblems"
+      ((coverageProblems (demo.filter (·.name != "x")) [("x", "ci:misc")]) ==
+        ["required entry x is registered 0 times"])
+    itBool "moving required entry to manual fails coverageProblems"
+      ((coverageProblems (demo.map fun e => if e.name == "x" then { e with tier := .manual "x" } else e)
+        [("x", "ci:misc")]) == ["required entry x runs in manual, expected ci:misc"])
+    itBool "mutationProblems accepts valid required entries"
+      (mutationProblems demo [("a", "primary"), ("x", "ci:misc")] == [])
+    itBool "requiredProblems on empty list flags every CI tier"
+      ((requiredProblems []).length == ciTierKeys.length)
+    itBool "requiredProblems accepts complete CI tier list"
+      (requiredProblems (ciTierKeys.map ("a", ·)) == [])
+    itBool "requiredProblems rejects manual tier"
+      (requiredProblems (("m", "manual") :: ciTierKeys.map ("a", ·)) ==
+        ["required entry m names manual, which is not a tier that runs in CI"])
+
+  LSpec.describe "YAML comment stripping and workflow prefix isolation" do
+    itBool "stripComment strips leading comment"
+      (stripComment "  # run: lake test -- --tier ci:misc" == "  ")
+    itBool "stripComment strips trailing comment"
+      (stripComment "run: lake test -- --tier ci:misc  # the misc tier" ==
+        "run: lake test -- --tier ci:misc  ")
+    itBool "stripComment keeps # inside word"
+      (stripComment "echo a#b" == "echo a#b")
+    itBool "commented workflow lines do not satisfy CI jobs"
+      ((problems demo [("w", "#--tier ci:misc\n  # --tier ci:landing-initstd-cli")]).length ==
+        CiJob.all.length - 2 + CiJob.all.length)
+    itBool "longer ci key prefix does not match shorter job"
+      ((problems demo [("w", "--tier ci:misc-extra")]).contains "no workflow runs '--tier ci:misc'")
+
+  LSpec.describe "GitHub Actions annotations and failure sublines" do
+    itBool "escapeGithubAnnotation escapes %, CR, LF"
+      (escapeGithubAnnotation "100% ok\r\nline2" == "100%25 ok%0D%0Aline2")
+    itBool "githubErrorAnnotation formats ::error:: line"
+      (githubErrorAnnotation "kernel-depth" "nested0 32000: 1500 ms (bound 1000 ms)  FAILED" ==
+        "::error::[ixtests] kernel-depth: FAILED — nested0 32000: 1500 ms (bound 1000 ms)  FAILED")
+    itBool "firstFailureLineInOutput prefers explicit FAILED marker over earlier error text"
+      (firstFailureLineInOutput
+        "  delta 150000: declined: internal error: fuel exhausted\n  nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED\nkernel-depth: 1 cases failed" ==
+        some "nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED")
+    itBool "firstFailureSubline extracts captured runner failure line"
+      (firstFailureSubline "kernel-depth" sampleRunnerFailure ==
+        "walk-spine 16384: 900 ms (bound 500 ms)  FAILED")
+    itBool "firstFailureSubline extracts nested suite leaf failure"
+      (firstFailureSubline "claim-policy" sampleSuiteFailure ==
+        "claim-policy/fail-case: expected true, got false")
 
 end Tests.Registry

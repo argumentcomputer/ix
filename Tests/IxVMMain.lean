@@ -20,6 +20,7 @@ import Tests.Ix.IxVM.SafeReferences
 import Tests.Ix.IxVM.RecursorParentRoute
 import Tests.Ix.IxVM.ShapeGuards
 import Tests.Ix.IxVM.PwHints
+import Tests.Ix.IxVM.PwHintsFixture
 import Tests.Ix.IxVM.ModeledProj
 import Tests.Ix.IxVM.FieldReduction
 import Tests.Ix.IxVM.SyntheticRegressions
