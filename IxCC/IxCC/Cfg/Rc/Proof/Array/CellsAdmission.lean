@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsHeapRel
 import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
 import IxCC.Cfg.Rc.Proof.Array.CellsEntry
+import IxCC.Cfg.Rc.Proof.Array.Inline
 import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Rt.Rc.Proof.Readback.Initial

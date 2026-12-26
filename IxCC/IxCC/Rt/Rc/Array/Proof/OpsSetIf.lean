@@ -1,4 +1,5 @@
-import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
+import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsInPlace
 
 /-! # `setIfInBounds`, specified
 

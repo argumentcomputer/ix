@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Emit
+import IxCC.Xv.Stacking.ArgRep
 
 /-!
 # The SysV export wrapper and the exit group
@@ -36,15 +37,6 @@ tagged `2n+1`; a `word` argument passes unchanged. -/
 namespace IxCC.Xv.Stacking
 
 open IxCC.Lir (FunId)
-
-/-- How an export passes an argument. -/
-inductive ArgRep where
-  /-- A `Nat` below 2^63, tagged `2n+1`; a larger one fails with
-  status 3 (natOverflow). -/
-  | nat
-  /-- An untagged word, passed as is. -/
-  | word
-  deriving DecidableEq, Repr, Inhabited
 
 /-- The SysV argument registers after the region pointer in `rdi`. -/
 def sysvArgs : List X86.GPR := [.rsi, .rdx, .rcx, .r8, .r9]

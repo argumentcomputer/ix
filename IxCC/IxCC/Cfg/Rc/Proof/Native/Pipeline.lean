@@ -1,4 +1,3 @@
-import IxCC.Rt.Proof.Program
 import IxCC.Cfg.Rc.Check
 import IxCC.Cfg.Rc.Inline
 import IxCC.Cfg.Rc.Public

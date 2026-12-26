@@ -1,4 +1,6 @@
 import IxCC.Rt.Proof.LayoutFun
+import IxCC.Rt.Proof.Term
+import IxCC.Rt.Proof.Fused
 import IxCC.Cfg.Semantics
 
 /-!
@@ -50,14 +52,6 @@ def PosAt (P : Cfg.Program) (lp : Lir.Program) (fr : Cfg.Frame) (lfr : Lir.Frame
     (restAct fr.fn (tables P) (useCounts fd) fr.blk b fr.rest).run st = .ok ((), stF) ∧ Ext C stF ∧
     Labels st ∧ Open st ∧ supOf fd ≤ st.fresh ∧ (∃ pre, pre ++ fr.rest = b.body) ∧
     lfr.fn = fr.fn ∧ lfr.label = off + st.cur ∧ lfr.pos = st.acc.length
-
-/-- In a fused block past its comparison: Cfg's comparison of the operands
-is the scrutinee's value. -/
-def FusedDone (T : Tables) (fd : Cfg.Fun) (b : Cfg.Block) (fr : Cfg.Frame) : Prop :=
-  ∀ init c a a', fusable T (useCounts fd) b = some (init, c, a, a') → fr.rest = [] →
-    ∃ x op va vb v, b.body = init ++ [.bind x (.fir (.prim op [a, a']))] ∧
-      Own.evalArgs fr.env [a, a'] = some [va, vb] ∧ Own.primResult (ownTables T) op [va, vb] = .ok v ∧
-      fr.env.get? x = some v
 
 /-- A running frame. -/
 def RunAt (P : Cfg.Program) (lp : Lir.Program) (Pw : List Word) (fr : Cfg.Frame) (lfr : Lir.Frame) : Prop :=

@@ -1,3 +1,6 @@
+import IxCC.Rt.Rc.Array.Proof.OpsGrow
+import IxCC.Rt.Rc.Array.Proof.OpsShared
+import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 
 /-! # The copying paths on a shared boxed array, specified

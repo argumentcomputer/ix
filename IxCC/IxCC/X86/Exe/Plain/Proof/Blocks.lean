@@ -1,5 +1,5 @@
 import IxCC.X86.Exe.Plain.Proof.Spec
-import IxCC.X86.Exe.Machine.Proof.Paths
+import IxCC.X86.Exe.Machine.Proof.WordMem
 
 /-! # The Plain Shell's Blocks, Layout Facts & Extra Instruction Effects
 

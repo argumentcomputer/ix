@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Proof.Machine
+import IxCC.X86.VecRegProof
 
 /-!
 # Body instructions, step by step

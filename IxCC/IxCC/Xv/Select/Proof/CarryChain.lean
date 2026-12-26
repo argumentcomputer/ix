@@ -1,5 +1,5 @@
 import IxCC.Xv.Select.CarryChain
-import IxCC.Xv.Select.Proof.XvSteps
+import IxCC.Xv.Select.Proof.Pending
 import IxCC.Xv.Select.Proof.Place
 import IxCC.Xv.Validate.Proof.Seq
 import IxCC.Xv.Validate.Proof.RowSim

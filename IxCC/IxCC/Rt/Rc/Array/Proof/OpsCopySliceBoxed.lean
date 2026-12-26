@@ -1,4 +1,5 @@
-import IxCC.Rt.Rc.Array.Proof.OpsToList
+import IxCC.Rt.Rc.Array.Proof.OpsCopySlice
+import IxCC.Rt.Rc.Array.Proof.OpsIncs
 
 /-! # `copySlice` of boxed arrays, specified
 

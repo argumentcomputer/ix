@@ -103,10 +103,6 @@ theorem unless_run {c : Bool} {a : M Unit} {st st' : St} (h : (unless c do a).ru
     rw [e] at h
     exact absurd (by rw [h]; rfl) (ha st)
 
-theorem throw_not_ok {α : Type} (e : Error) (s : St) : ¬ ((throw e : M α).run s).isOk := by
-  simp [throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run, Except.isOk,
-    Except.toBool]
-
 theorem ListRel.exists_left {α β : Type} {R : α → β → Prop} :
     ∀ {as : List α} {bs : List β}, ListRel R as bs → ∀ {b : β}, b ∈ bs → ∃ a ∈ as, R a b
   | [], [], .nil, _, h => nomatch h

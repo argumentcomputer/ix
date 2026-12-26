@@ -1,7 +1,8 @@
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarRaw
-import IxCC.Rt.Proof.Program
-import IxCC.Rt.Proof.StepInstr
-import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
+import IxCC.Rt.Proof.Fused
+import IxCC.Rt.Proof.Prune
+import IxCC.Lir.Proof.Split
+import IxCC.Rt.Rc.Array.Proof.ArrKinds
 import IxCC.Fir.Proof.Shape
 import IxCC.Own.Proof.Heap
 

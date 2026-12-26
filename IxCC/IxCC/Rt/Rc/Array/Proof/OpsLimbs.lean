@@ -2,7 +2,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
 import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Rt.NatCells.LeafCell
-import IxCC.Nat.Proof.Entry
+import IxCC.Nat.Proof.Adapter
 
 /-! # `natToLimbs`, specified
 

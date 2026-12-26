@@ -1,3 +1,4 @@
+import IxCC.Rt.Rc.Array.Proof.OpsShared
 import IxCC.Rt.Rc.Array.Proof.OpsGrow
 
 /-! # The copying paths of `push` and `pop` on a shared packed array, specified

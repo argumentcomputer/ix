@@ -8,8 +8,7 @@ import IxCC.Bootstrap.MiniLir
 import IxCC.Crypto.B2M16
 import IxCC.Recheck.BinaryCert
 import IxCC.X86.Exe.Cert
-import IxCC.X86.Exe.Thread.IxckShell
-import IxCC.X86.Exe.Thread.IxckNativeElf
+import IxCC.X86.Exe.Thread.IxckShellDefs
 
 /-!
 # `IxCC.Verifiers.ConIxVerify`: Zero-TCB Pure-Lean Certificate & Binary Verifier for `con-ix`
@@ -51,7 +50,6 @@ open IxCC.X86
 open IxCC.X86.Exe
 open IxCC.X86.Exe.ThreadShell
 open IxCC.X86.Exe.Thread.IxckShell
-open IxCC.X86.Exe.Thread.IxckNativeElf
 
 /-! ## Section 0: Shared `ConIxNativeElf` Cryptographic Provenance & ISA Constants -/
 

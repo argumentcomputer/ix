@@ -1,4 +1,6 @@
-import IxCC.Rt.Rc.Array.Proof.OpsCopying
+import IxCC.Rt.Rc.Array.Proof.OpsShared
+import IxCC.Rt.Rc.Array.Proof.OpsFresh
+import IxCC.Rt.Rc.Array.Proof.OpsInPlace
 import IxCC.Src.ArraySpec
 
 /-! # `extract`, specified

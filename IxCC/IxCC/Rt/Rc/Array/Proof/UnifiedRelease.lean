@@ -1639,7 +1639,7 @@ private theorem unified_step_ctor_detach {P : Program} {fn : FunId} (hfn : P.fun
       rw [read?_ok (fun j hj => by
         have hj4 : j < 4 := by simp [X86.Width.bytes] at hj; omega
         rw [hmf.readable, cell_offset4]; exact hgc.readable (4 + j) (by omega))]
-      have hrw := Lir.Opt.read_write_same m1 .w32 (slot.address + 4) (UInt64.ofNat (body.ctor.nobj - 1))
+      have hrw := X86.MemWord.read_write_same m1 .w32 (slot.address + 4) (UInt64.ofNat (body.ctor.nobj - 1))
       simp only [m2, hrw, truncate_of_lt (show (UInt64.ofNat (body.ctor.nobj - 1)).toNat < 2 ^ X86.Width.w32.bits by
         rw [u64_toNat_ofNat_lt (by unfold Rt.maxFields at hnle; omega)]
         change _ < 2 ^ 32; unfold Rt.maxFields at hnle; omega)]
@@ -1791,7 +1791,7 @@ private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.fu
       rw [read?_ok (fun j hj => by
         have hj4 : j < 4 := by simp [X86.Width.bytes] at hj; omega
         rw [hmf.readable, cell_offset4]; exact (hs.access (4 + j) (by omega)).1)]
-      have hrw := Lir.Opt.read_write_same m1 .w32 (slot.address + 4) (UInt64.ofNat n)
+      have hrw := X86.MemWord.read_write_same m1 .w32 (slot.address + 4) (UInt64.ofNat n)
       simp only [m2, hrw, truncate_of_lt (show (UInt64.ofNat n).toNat < 2 ^ X86.Width.w32.bits by
         rw [u64_toNat_ofNat_lt (by omega)]; change _ < 2 ^ 32; omega)]
     · have hlink1 : WordAt m1 (slot.address + 8) (unifiedCursorHead frames) :=
@@ -2134,7 +2134,7 @@ private theorem unified_step_ctor_next {P : Program} {fn : FunId} (hfn : P.funcs
         rw [read?_ok (fun j hj => by
           have hj4 : j < 4 := by simp [X86.Width.bytes] at hj; omega
           rw [hmf.readable, cell_offset4]; exact (hacc (4 + j) (by omega)).1)]
-        have hrw := Lir.Opt.read_write_same mem .w32 (f.address + 4) (UInt64.ofNat newRem)
+        have hrw := X86.MemWord.read_write_same mem .w32 (f.address + 4) (UInt64.ofNat newRem)
         simp only [m1, hrw, truncate_of_lt (show (UInt64.ofNat newRem).toNat < 2 ^ X86.Width.w32.bits by
           rw [u64_toNat_ofNat_lt (by unfold Rt.maxFields at hnle; omega)]
           change _ < 2 ^ 32; unfold Rt.maxFields at hnle; omega)]
@@ -2256,7 +2256,7 @@ private theorem unified_step_array_next {P : Program} {fn : FunId} (hfn : P.func
         rw [read?_ok (fun j hj => by
           have hj4 : j < 4 := by simp [X86.Width.bytes] at hj; omega
           rw [hmf.readable, cell_offset4]; exact (hacc (4 + j) (by omega)).1)]
-        have hrw := Lir.Opt.read_write_same mem .w32 (f.address + 4) (UInt64.ofNat r)
+        have hrw := X86.MemWord.read_write_same mem .w32 (f.address + 4) (UInt64.ofNat r)
         simp only [m1, hrw, truncate_of_lt (show (UInt64.ofNat r).toNat < 2 ^ X86.Width.w32.bits by
           rw [u64_toNat_ofNat_lt (by omega)]; change _ < 2 ^ 32; omega)]
       · have h8a : (f.address + 8).toNat = f.address.toNat + 8 := by

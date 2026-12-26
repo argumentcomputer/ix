@@ -35,7 +35,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Xl.Regs.size_set' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Xl.Regs.size_set
 
-/-- info: 'IxCC.Xv.bindSlots_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Xv.bindSlots_regs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.bindSlots_regs
 
 /-- info: 'IxCC.Xv.Inst.substitute_consumed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -737,7 +737,7 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Xv.Validate.usesOf_pairs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Validate.usesOf_pairs
 
-/-- info: 'IxCC.Xv.Validate.conOk_readCon' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Xv.Validate.conOk_readCon' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Validate.conOk_readCon
 
 /-- info: 'IxCC.Xv.Validate.boundUses_flat' depends on axioms: [propext, Classical.choice, Quot.sound] -/

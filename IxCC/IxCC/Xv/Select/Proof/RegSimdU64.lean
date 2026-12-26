@@ -1,5 +1,6 @@
 import IxCC.Xv.Select.RegSimdU64
-import IxCC.Xv.Select.Proof.RegSimdMultiVal
+import IxCC.Xv.Select.Proof.RegSimdCommon
+import IxCC.X86.MemWord
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.Fuel
 
@@ -1722,8 +1723,8 @@ private theorem scalarInv_write_dst {L : LayoutU64} {dead : List VReg} {ρ₀ ρ
   refine { hinv with
     dstMemSz := by rw [setRow2Mem_size, hinv.dstMemSz]
     dstWriteSz := by rw [markMask2_size, hinv.dstWriteSz]
-    perms := ⟨by simpa [Memory.write64, Memory.write] using hinv.perms.1,
-              by simpa [Memory.write64, Memory.write] using hinv.perms.2⟩
+    perms := ⟨by simp only [Memory.write64, Memory.write]; rw [X86.MemWord.writeLittle_readable]; exact hinv.perms.1,
+              by simp only [Memory.write64, Memory.write]; rw [X86.MemWord.writeLittle_writable]; exact hinv.perms.2⟩
     dstMemVal := fun r' hr' l' => by
       rw [setRow2Mem_get st.dstMem r r' lane id (by omega)]
       by_cases hrr : r = r'

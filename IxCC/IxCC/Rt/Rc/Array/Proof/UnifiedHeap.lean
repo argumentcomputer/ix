@@ -418,7 +418,7 @@ theorem withCount (h : UnifiedLiveCell (nc := nc) addresses mem addr refs cls bo
         omega
       have hwr : (storeCount mem addr (UInt64.ofNat (refs' - 1))).read .w32 (addr + 4) =
           Width.truncate .w32 (UInt64.ofNat (refs' - 1)) := by
-        simpa [storeCount] using Lir.Opt.read_write_same mem .w32 (addr + 4) (UInt64.ofNat (refs' - 1))
+        simpa [storeCount] using X86.MemWord.read_write_same mem .w32 (addr + 4) (UInt64.ofNat (refs' - 1))
       rw [hwr, truncate_of_lt hrc']
     · intro j v hj
       obtain ⟨w, hvw, hat⟩ := hc.fields j v hj

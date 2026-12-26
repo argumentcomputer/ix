@@ -27,56 +27,7 @@ open IxCC.Src (NatMap)
 
 /-! ## Runs of `mapM` -/
 
-/-- A run of `l.mapM g` from `st` to `st'` with results `r`, action by
-action. -/
-inductive MapRun {α β : Type} (g : α → M β) : List α → St → List β → St → Prop
-  | nil {st : St} : MapRun g [] st [] st
-  | cons {a : α} {l : List α} {st st₁ st' : St} {b : β} {r : List β} :
-    (g a).run st = .ok (b, st₁) → MapRun g l st₁ r st' → MapRun g (a :: l) st (b :: r) st'
-
-theorem mapM_run {α β : Type} {g : α → M β} :
-    ∀ {l : List α} {st st' : St} {r : List β}, (l.mapM g).run st = .ok (r, st') → MapRun g l st r st'
-  | [], st, st', r, h => by
-    simp only [List.mapM_nil, StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact .nil
-  | a :: l, st, st', r, h => by
-    simp only [List.mapM_cons, StateT.run, bind, StateT.bind, Except.bind] at h
-    cases hg : g a st with
-    | error e => simp [hg] at h
-    | ok p =>
-      obtain ⟨b, st₁⟩ := p
-      simp only [hg] at h
-      cases hl : List.mapM g l st₁ with
-      | error e => simp [hl] at h
-      | ok q =>
-        obtain ⟨r', st₂⟩ := q
-        simp only [hl, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact .cons hg (mapM_run hl)
-
 /-! ## The alternatives -/
-
-theorem switchAlt_run {f : Fir.FunId} {T : Tables} {src : Nat} {ke : Key.CtorKey × Cfg.Edge}
-    {kp : KeyKind × PEdge} {st st' : St} (h : (switchAlt f T src ke).run st = .ok (kp, st')) :
-    keyKind T ke.1 = some kp.1 ∧ (edge f T src ke.2).run st = .ok (kp.2, st') := by
-  unfold switchAlt at h
-  cases hk : keyKind T ke.1 with
-  | none =>
-    simp [hk, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at h
-  | some kind =>
-    simp only [hk, StateT.run, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
-    cases he : edge f T src ke.2 st with
-    | error e => simp [he] at h
-    | ok p =>
-      simp only [he, Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, by rw [StateT.run, he]⟩
-
-/-- What a lowered alternative is in the final chunk. -/
-def AltRel (C : List PBlock) (f : Fir.FunId) (T : Tables) (src : Nat) (ke : Key.CtorKey × Cfg.Edge)
-    (kp : KeyKind × PEdge) : Prop :=
-  keyKind T ke.1 = some kp.1 ∧ EdgeOk C f T ke.2 kp.2 ∧ ke.2.back = decide (ke.2.target ≤ src)
 
 /-- What the edges of a switch leave: the block still open with its code,
 the cold blocks added, and each alternative's lowered edge. -/
@@ -93,31 +44,6 @@ theorem alts_run {f : Fir.FunId} {T : Tables} {src : Nat} :
     obtain ⟨hg₂, hl₂, hc₂, ha₂, hp₂, hf₂, ho₂, hrel⟩ := alts_run hrest hl₁
     refine ⟨hg₁.trans hg₂, hl₂, hc₂.trans hc₁, ha₂.trans ha₁, hp₂.trans hp₁, hf₂.trans hf₁, ho₂ ∘ ho₁,
       fun hg hC => .cons ⟨hk, hok (hg₂.trans hg) hC, hb⟩ (hrel hg hC)⟩
-
-/-- The default's lowered edge. -/
-theorem dflt_run {f : Fir.FunId} {T : Tables} {src : Nat} {d : Option Cfg.Edge} {st st' : St} {dd : Option PEdge}
-    (h : (d.mapM (edge f T src)).run st = .ok (dd, st')) (hl : Labels st) :
-    Grows st st' ∧ Labels st' ∧ st'.cur = st.cur ∧ st'.acc = st.acc ∧ st'.params = st.params ∧
-      st'.fresh = st.fresh ∧ (Open st → Open st') ∧
-      ∀ {C : List PBlock} {stF : St}, Grows st' stF → Ext C stF →
-        ((d = none ∧ dd = none) ∨
-         ∃ e pe, d = some e ∧ dd = some pe ∧ EdgeOk C f T e pe ∧ e.back = decide (e.target ≤ src)) := by
-  cases d with
-  | none =>
-    simp only [Option.mapM_none, StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨Grows.refl _, hl, rfl, rfl, rfl, rfl, id, fun _ _ => .inl ⟨rfl, rfl⟩⟩
-  | some e =>
-    simp only [Option.mapM_some, StateT.run, Functor.map, StateT.map, bind, Except.bind, pure,
-      Except.pure] at h
-    cases he : edge f T src e st with
-    | error err => simp [he] at h
-    | ok p =>
-      obtain ⟨pe, st₁⟩ := p
-      simp only [he, Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨hb, hg, hl', hc, ha, hp, hf, ho, hok⟩ := edge_facts (st' := st₁) (by rw [StateT.run, he]) hl
-      exact ⟨hg, hl', hc, ha, hp, hf, ho, fun hg' hC => .inr ⟨e, pe, rfl, rfl, hok hg' hC, hb⟩⟩
 
 /-! ## Closing with a branch -/
 
@@ -176,11 +102,6 @@ def pick3 (a b c : Option PEdge) : Option PEdge :=
 `trap`. -/
 def natPick (wx : Word) (z s dd : Option PEdge) : Option PEdge :=
   if wx = 1 then pick3 z dd s else pick3 s dd z
-
-theorem natSwitch_grows {x : Nat} {es : List (KeyKind × PEdge)} {dd : Option PEdge} {st st' : St}
-    (h : (natSwitch x es dd).run st = .ok ((), st')) : ∃ t, st' = closeSt st t := by
-  unfold natSwitch at h
-  split at h <;> (rw [close_run] at h; simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at h; exact ⟨_, h.symm⟩)
 
 /-- **A `Nat` switch takes `natPick`'s edge.** -/
 theorem natSwitch_reaches {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func} {off : Nat}

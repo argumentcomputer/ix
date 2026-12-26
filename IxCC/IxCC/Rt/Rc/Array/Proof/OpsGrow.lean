@@ -1,4 +1,5 @@
-import IxCC.Rt.Rc.Array.Proof.OpsShared
+import IxCC.Rt.Rc.Array.Proof.OpsFresh
+import IxCC.Rt.Rc.Array.Proof.OpsInPlace
 
 /-! # Growth and the copying paths of `push` and `pop`, specified
 

@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Plain.Proof.Blocks
+import IxCC.X86.Exe.Machine.Proof.Report
 
 /-! # Plain Shell: `write`, `exit`, Failure Reports, Fail Dispatch & Decimal Rendering
 

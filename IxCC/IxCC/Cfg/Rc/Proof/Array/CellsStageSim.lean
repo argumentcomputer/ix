@@ -1,4 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsStage
+import IxCC.Cfg.Rc.Proof.Array.ReuseInline
+import IxCC.Cfg.Rc.Proof.FastDecArr
 
 /-! # The lowered cells program simulates its stage (`cells_inlined_eval_sim`) -/
 

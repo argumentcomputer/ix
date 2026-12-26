@@ -1,4 +1,5 @@
 import IxCC.Rt.Proof.OpsAlloc
+import IxCC.Rt.Proof.LowerUnfold
 
 /-!
 # Projections and copies
@@ -64,38 +65,6 @@ theorem cell_notNat {T : Tables} {P : List Word} {H : Own.Heap} {ctx : Word} {m 
   have hn := hc.ctor.notNat
   simp only [isNatKey, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hn
   exact ⟨hn.1, hn.2, hc⟩
-
-/-! ## The lowering's side -/
-
-theorem proj_run {f : Fir.FunId} {T : Tables} {x y : Nat} {c : Key.CtorKey} {i : Nat} {st st' : St}
-    (h : (Lower.proj f T x y c i).run st = .ok ((), st')) :
-    (T.known.natSucc = some c ∧ i = 0 ∧
-      st' = { st with acc := [.assign x (.bin .sub .w64 (.v y) (.imm 2))].reverse ++ st.acc, fresh := st.fresh }) ∨
-    (T.known.natSucc ≠ some c ∧ T.known.natZero ≠ some c ∧ ∃ info, Fir.CtorInfo.ofKey T.ctors c = some info ∧
-      i < info.arity ∧
-      st' = { st with
-        acc := [.assign x (.load .w64 .zero (mem y (fieldOffset i)))].reverse ++ st.acc, fresh := st.fresh }) := by
-  cases h1 : (T.known.natSucc == some c)
-  · cases h2 : (T.known.natZero == some c)
-    · cases hk : Fir.CtorInfo.ofKey T.ctors c with
-      | none => simp only [Lower.proj, h1, h2, hk, Bool.false_eq_true, ↓reduceIte, StateT.run] at h; throw_absurd at h
-      | some info =>
-        by_cases hi : i < info.arity
-        · simp only [Lower.proj, h1, h2, hk, hi, Bool.false_eq_true, ↓reduceIte] at h
-          have := (assign_run st x (.load .w64 .zero (mem y (fieldOffset i)))).symm.trans h
-          simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at this
-          exact .inr ⟨by simpa using h1, by simpa using h2, info, rfl, hi, this.symm⟩
-        · simp only [Lower.proj, h1, h2, hk, hi, Bool.false_eq_true, ↓reduceIte, StateT.run] at h
-          throw_absurd at h
-    · simp only [Lower.proj, h1, h2, Bool.false_eq_true, ↓reduceIte, StateT.run] at h; throw_absurd at h
-  · by_cases hi : i = 0
-    · subst hi
-      simp only [Lower.proj, h1, ↓reduceIte, BEq.rfl] at h
-      have := (assign_run st x (.bin .sub .w64 (.v y) (.imm 2))).symm.trans h
-      simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at this
-      exact .inl ⟨by simpa using h1, rfl, this.symm⟩
-    · have hi' : (i == 0) = false := by simpa using hi
-      simp only [Lower.proj, h1, hi', Bool.false_eq_true, ↓reduceIte, StateT.run] at h; throw_absurd at h
 
 /-! ## The simulations -/
 

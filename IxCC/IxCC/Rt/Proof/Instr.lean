@@ -25,62 +25,6 @@ open IxCC.Src (NatMap)
 
 /-! ## Operands -/
 
-/-- The state after closing the open block with `t`. -/
-def closeSt (st : St) (t : PTerm) : St :=
-  { st with done := st.done.insert st.cur { params := st.params, body := st.acc.reverse, term := t },
-            params := [], acc := [] }
-
-theorem withOperands_run {f : Fir.FunId} {as : List Fir.Arg} {k : List Lir.Arg → M Unit} {st st' : St} {b : Bool}
-    (h : (withOperands f as k).run st = .ok (b, st')) :
-    (∃ las, operands f as = .ok (some las) ∧ b = true ∧ (k las).run st = .ok ((), st')) ∨
-    (operands f as = .ok none ∧ b = false ∧ st' = closeSt st (.fail .natOverflow)) := by
-  unfold withOperands at h
-  cases hop : operands f as with
-  | error e =>
-    simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind] at h
-  | ok o =>
-    cases o with
-    | none =>
-      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind,
-        close, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, pure, StateT.pure,
-        Except.pure] at h
-      exact .inr ⟨rfl, h.1, h.2.symm⟩
-    | some las =>
-      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind,
-        pure, StateT.pure, Except.pure] at h
-      cases hk : k las st with
-      | error e => simp [hk] at h
-      | ok v =>
-        simp only [hk, Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact .inl ⟨las, rfl, rfl, by rw [StateT.run, hk]⟩
-
-theorem withOperandsAt_run {f : Fir.FunId} {raw : List Bool} {as : List Fir.Arg} {k : List Lir.Arg → M Unit}
-    {st st' : St} {b : Bool}
-    (h : (withOperandsAt f raw as k).run st = .ok (b, st')) :
-    (∃ las, operandsAt f raw as = .ok (some las) ∧ b = true ∧ (k las).run st = .ok ((), st')) ∨
-    (operandsAt f raw as = .ok none ∧ b = false ∧ st' = closeSt st (.fail .natOverflow)) := by
-  unfold withOperandsAt at h
-  cases hop : operandsAt f raw as with
-  | error e =>
-    simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind] at h
-  | ok o =>
-    cases o with
-    | none =>
-      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind,
-        close, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, pure, StateT.pure,
-        Except.pure] at h
-      exact .inr ⟨rfl, h.1, h.2.symm⟩
-    | some las =>
-      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind,
-        pure, StateT.pure, Except.pure] at h
-      cases hk : k las st with
-      | error e => simp [hk] at h
-      | ok v =>
-        simp only [hk, Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact .inl ⟨las, rfl, rfl, by rw [StateT.run, hk]⟩
-
 /-- At a tagged position an operand is today's. -/
 theorem operandAt_false (f : Fir.FunId) (a : Fir.Arg) : operandAt f false a = operand f a := by
   cases a <;> rfl
@@ -100,19 +44,6 @@ theorem operandsAt_tagged {f : Fir.FunId} :
       | nil => simp at hr
       | cons r' rs => exact h r (by simp_all)
     rw [operandsAt.eq_2, operands.eq_2, head, operandAt_false, operandsAt_tagged tail]
-
-theorem operandsAt_one {f : Fir.FunId} {raw : List Bool} {a : Fir.Arg} {las : List Lir.Arg}
-    (h : operandsAt f raw [a] = .ok (some las)) :
-    ∃ la, las = [la] ∧ operandAt f (raw.headD false) a = .ok (some la) := by
-  rw [operandsAt.eq_2] at h
-  generalize operandAt f (raw.headD false) a = r at h ⊢
-  simp only [operandsAt, bind, Except.bind, pure, Except.pure] at h
-  cases r with
-  | error e => simp at h
-  | ok o =>
-    cases o with
-    | none => simp at h
-    | some la => simp only [Except.ok.injEq, Option.some.injEq] at h; exact ⟨la, h.symm, rfl⟩
 
 theorem operandsAt_noRaw {T : Tables} (hR : NoRaw T) (f g : Fir.FunId) (b : Nat) (as : List Fir.Arg) :
     operandsAt f (T.rawParams g b) as = operands f as :=
@@ -176,12 +107,6 @@ theorem instr_prim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (
     (as : List Fir.Arg) :
     instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primitive f T x op) := by
   simp only [instr, rawPrim_noRaw hR, Bool.false_eq_true, ↓reduceIte]
-
-/-- A primitive binding off the raw path is today's. -/
-theorem instr_prim_tagged {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
-    (h : rawPrim T f x op as = false) :
-    instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primitive f T x op) := by
-  simp only [instr, h, Bool.false_eq_true, ↓reduceIte]
 
 theorem operands_one {f : Fir.FunId} {a : Fir.Arg} {las : List Lir.Arg} (h : operands f [a] = .ok (some las)) :
     ∃ la, las = [la] ∧ operand f a = .ok (some la) := by
@@ -297,62 +222,6 @@ theorem instr_sim {T : Tables} (hT : BoolsOk T) (hR : NoRaw T) {f : Fir.FunId} {
       | error e => simp
       | ok v => intro hrun; simp only [Except.ok.injEq, Prod.mk.injEq] at hrun; rw [StateT.run, h, ← hrun.2]
     exact proj_sim hF hH hrun' hC ho hx (hlive y (by simp [Cfg.Check.rhsVars]))
-
-/-- An instruction whose lowering ended the block closed it with `fail
-natOverflow`. -/
-theorem instr_prim_raw {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
-    (h : rawPrim T f x op as = true) :
-    instr f T (.bind x (.fir (.prim op as))) = rawPrimCode f T x op as := by
-  simp only [instr, h, ↓reduceIte]
-
-/-- The raw path, where it ends the block, ends it with `fail natOverflow`. -/
-theorem rawPrimCode_false {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
-    {st st' : St} (hrun : (rawPrimCode f T x op as).run st = .ok (false, st')) :
-    st' = closeSt st (.fail .natOverflow) := by
-  unfold rawPrimCode at hrun
-  split at hrun
-  · unfold rawWord at hrun
-    rcases withOperandsAt_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-    · cases h
-    · exact h
-  · rcases withOperands_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-    · cases h
-    · exact h
-
-theorem instr_false {T : Tables} {f : Fir.FunId} {st st' : St} {i : Cfg.Instr}
-    (hrun : (instr f T i).run st = .ok (false, st')) : st' = closeSt st (.fail .natOverflow) := by
-  match i, hrun with
-  | .bind x (.fir (.arg a)), hrun =>
-    rcases withOperandsAt_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-    · cases h
-    · exact h
-  | .bind x (.fir (.prim op as)), hrun =>
-    cases hr : rawPrim T f x op as
-    · rw [instr_prim_tagged hr] at hrun
-      rcases withOperands_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-      · cases h
-      · exact h
-    · rw [instr_prim_raw hr] at hrun
-      exact rawPrimCode_false hrun
-  | .bind x (.fir (.call g as)), hrun =>
-    rcases withOperandsAt_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-    · cases h
-    · exact h
-  | .bind x (.alloc c as κ), hrun =>
-    rcases withOperands_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
-    · cases h
-    · exact h
-  | .bind x (.fir (.ctor ..)), hrun =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run]
-      at hrun
-  | .bind x (.fir (.proj ..)), hrun =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run]
-      at hrun
-  | .bind x (.proj y c i), hrun =>
-    exfalso
-    simp only [instr, bind, StateT.bind, StateT.run, pure, StateT.pure, Except.bind, Except.pure] at hrun
-    revert hrun
-    cases Lower.proj f T x y c i st <;> simp
 
 /-- An instruction whose lowering ended the block leaves Lir at its
 `fail natOverflow`. -/

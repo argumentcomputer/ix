@@ -40,7 +40,7 @@ theorem mem_ext {m1 m2 : X86.Memory}
   funext a
   exact hb a
 
-theorem width_bytes_le_8 (w : Width) : w.bytes ≤ 8 := by cases w <;> decide
+theorem width_bytes_le_8 (w : Width) : w.bytes ≤ 8 := X86.MemWord.width_bytes_le_8 w
 
 /-- `dispWord d + ofNat i` modulo 2^64 represents `d + i` uniquely for `i32` displacements
 and offsets `i < 8`. -/
@@ -87,28 +87,8 @@ theorem BytesDisjoint.symm {a1 a2 : Word} {n1 n2 : Nat} (h : BytesDisjoint a1 n1
 
 /-- Reading `w` bytes immediately after writing `w` bytes at the same address returns `w.truncate v`. -/
 theorem read_write_same (mem : X86.Memory) (w : Width) (addr v : Word) :
-    (mem.write w addr v).read w addr = w.truncate v := by
-  apply UInt64.toBitVec_inj.mp
-  apply BitVec.eq_of_getLsbD_eq
-  intro i hi
-  have hle := width_bytes_le_8 w
-  rw [X86.Memory.read, X86.Memory.write, Xv.Select.Proof.readLittle_bit _ _ _ _ hle,
-    X86.Encode.truncate_bits, BitVec.getLsbD_setWidth, BitVec.getLsbD_setWidth,
-    Xv.Select.Proof.width_bytes_bits]
-  by_cases hlt : i < 8 * w.bytes
-  · simp only [hlt, decide_true, Bool.true_and, hi]
-    have hdiv : i / 8 < w.bytes := by omega
-    rw [X86.Memory.writeLittle_bytes _ _ _ hle hdiv]
-    simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_shiftRight,
-      BitVec.getLsbD_setWidth, show i % 8 < 8 from Nat.mod_lt _ (by decide), decide_true,
-      Bool.true_and, BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight]
-    have hshift : ((UInt64.ofNat (8 * (i / 8))).toBitVec % 64).toNat = 8 * (i / 8) := by
-      rw [BitVec.toNat_umod]
-      change (UInt64.ofNat (8 * (i / 8))).toNat % 64 = 8 * (i / 8)
-      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (show 8 * (i / 8) < UInt64.size by simp [UInt64.size]; omega),
-        Nat.mod_eq_of_lt (by omega : 8 * (i / 8) < 64)]
-    rw [hshift, show 8 * (i / 8) + i % 8 = i by omega]
-  · simp [hlt]
+    (mem.write w addr v).read w addr = w.truncate v :=
+  X86.MemWord.read_write_same mem w addr v
 
 /-- Store-to-load forwarding for `loadWord` when `forwardVal w e` succeeds. -/
 theorem forwardVal_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
@@ -188,20 +168,8 @@ theorem write_write_comm (mem : X86.Memory) {w1 w2 : Width} {a1 a2 v1 v2 : Word}
 
 /-- An overwriting store of the same width at the same address completely shadows an earlier store. -/
 theorem write_write_overwrite (mem : X86.Memory) (w : Width) (addr v1 v2 : Word) :
-    (mem.write w addr v1).write w addr v2 = mem.write w addr v2 := by
-  have hb := width_bytes_le_8 w
-  apply mem_ext
-  · intro x
-    simp only [X86.Memory.write]
-    by_cases h : ∃ i < w.bytes, x = addr + UInt64.ofNat i
-    · obtain ⟨i, hi, rfl⟩ := h
-      rw [X86.Memory.writeLittle_bytes _ _ _ hb hi, X86.Memory.writeLittle_bytes _ _ _ hb hi]
-    · have hout : ∀ i < w.bytes, x ≠ addr + UInt64.ofNat i := fun i hi heq => h ⟨i, hi, heq⟩
-      rw [X86.Memory.writeLittle_bytes_outside _ _ _ _ _ hout,
-          X86.Memory.writeLittle_bytes_outside _ _ _ _ _ hout,
-          X86.Memory.writeLittle_bytes_outside _ _ _ _ _ hout]
-  · simp [X86.Memory.write]
-  · simp [X86.Memory.write]
+    (mem.write w addr v1).write w addr v2 = mem.write w addr v2 :=
+  X86.MemWord.write_write_overwrite mem w addr v1 v2
 
 /-- Writing back the exact word just zero-extended-loaded from `(w, addr)` leaves `X86.Memory`
 completely unchanged. -/
@@ -237,7 +205,7 @@ theorem write_load_self {mem : X86.Memory} {w : Width} {addr v : Word}
           Nat.mod_eq_of_lt (by omega : 8 * i < 64)]
       rw [hshift]
       have hlt8w : 8 * i + j < 8 * w.bytes := by omega
-      rw [Xv.Select.Proof.readLittle_bit _ _ _ _ hb]
+      rw [X86.MemWord.readLittle_bit _ _ _ _ hb]
       simp only [hlt8w, decide_true, Bool.true_and,
         show (8 * i + j) / 8 = i by omega,
         show (8 * i + j) % 8 = j by omega]
@@ -1359,7 +1327,7 @@ theorem write_read_self {mem : X86.Memory} {w : Width} {addr v : Word}
           Nat.mod_eq_of_lt (by omega : 8 * i < 64)]
       rw [hshift]
       have hlt8w : 8 * i + j < 8 * w.bytes := by omega
-      rw [Xv.Select.Proof.readLittle_bit _ _ _ _ hb]
+      rw [X86.MemWord.readLittle_bit _ _ _ _ hb]
       simp only [hlt8w, decide_true, Bool.true_and,
         show (8 * i + j) / 8 = i by omega,
         show (8 * i + j) % 8 = j by omega]
@@ -1509,7 +1477,7 @@ def MatchesBytes (mem : X86.Memory) (va : Word) (mask : Nat) (v : Word) : Prop :
 private theorem matchesBytes_byte0 (mem : X86.Memory) (va : Word) :
     MatchesBytes mem va 1 (mem.read .w8 va) := by
   intro j hj
-  rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+  rw [X86.Memory.read, X86.MemWord.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
   by_cases hj8 : j < 8
   · have hd : j / 8 = 0 := by omega
     simp [X86.Width.bytes, hj8, hd]
@@ -1537,7 +1505,7 @@ private theorem matchesBytes_shl (mem : X86.Memory) (va : Word) {k : Nat} (hk : 
       rw [hband, Nat.testBit_shiftLeft]
       simp
     rw [htb, Bool.true_and, hband]
-    rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+    rw [X86.Memory.read, X86.MemWord.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
     simp [hj, hge, X86.Width.bytes, hlt8, show (j - 8 * k) / 8 = 0 by omega, show (j - 8 * k) % 8 = j % 8 by omega]
   · have htb : (1 <<< k).testBit (j / 8) = false := by
       rw [Nat.testBit_shiftLeft]
@@ -1551,7 +1519,7 @@ private theorem matchesBytes_shl (mem : X86.Memory) (va : Word) {k : Nat} (hk : 
     by_cases hge : 8 * k ≤ j
     · have hge8 : ¬(j - 8 * k < 8) := by omega
       simp only [hj, decide_true, Bool.true_and]
-      rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+      rw [X86.Memory.read, X86.MemWord.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
       simp [X86.Width.bytes, hge8]
     · simp [hge]
 
@@ -1598,7 +1566,7 @@ private theorem matchesBytes_full_eq_read {mem : X86.Memory} {va v : Word} {w : 
   apply UInt64.toBitVec_inj.mp
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  rw [h j hj, X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 w),
+  rw [h j hj, X86.Memory.read, X86.MemWord.readLittle_bit _ _ _ _ (width_bytes_le_8 w),
     Nat.shiftLeft_eq, Nat.one_mul, Nat.testBit_two_pow_sub_one]
   by_cases hlt : j < 8 * w.bytes
   · have hdiv : j / 8 < w.bytes := by omega
@@ -1616,7 +1584,7 @@ private theorem stripByteMask_load8_eval {ρ : Env} {ctx : Word} {snaps : MemSna
     apply BitVec.eq_of_getLsbD_eq
     intro j hj
     rw [UInt64.toBitVec_and, BitVec.getLsbD_and, X86.Memory.read,
-      Xv.Select.Proof.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
+      X86.MemWord.readLittle_bit _ _ _ _ (width_bytes_le_8 .w8)]
     by_cases hj8 : j < 8
     · have hff : (0xff : Word).toBitVec.getLsbD j = true := by
         change (255 : Nat).testBit j = true

@@ -1,4 +1,5 @@
 import IxCC.Rt.Proof.StepFrame
+import IxCC.Rt.Proof.Fused
 
 /-!
 # Instruction steps
@@ -35,52 +36,6 @@ theorem instr_def_lt {fd : Cfg.Fun} {i : Nat} {b : Cfg.Block} (hb : fd.blocks[i]
   simp only [Cfg.Check.blockDefs, Cfg.Check.instrDefs, List.mem_append, List.mem_map]
   right
   exact ⟨.bind x r, by rw [← hpre]; simp, rfl⟩
-
-/-- An instruction's operands are live. -/
-theorem instr_live {T : Tables} {fd : Cfg.Fun} {i : Nat} {b : Cfg.Block} (hb : fd.blocks[i]? = some b)
-    {pre is : List Cfg.Instr} {x : Nat} {r : Own.Rhs} (hpre : pre ++ Cfg.Instr.bind x r :: is = b.body) :
-    ∀ y ∈ Cfg.Check.rhsVars r, ¬ Fused T fd y := by
-  intro y hy hD
-  apply (fused_once hD hb).1
-  simp only [otherUses, List.mem_append, List.mem_flatMap]
-  left
-  exact ⟨.bind x r, by rw [← hpre]; simp, hy⟩
-
-/-- The body's last instruction of a fused block is its comparison. -/
-theorem fused_last {T : Tables} {uses : NatMap Nat} {b : Cfg.Block} {init : List Cfg.Instr} {c : Lir.Cond}
-    {a a' : Fir.Arg} (hf : fusable T uses b = some (init, c, a, a')) {pre : List Cfg.Instr} {i : Cfg.Instr}
-    (hpre : pre ++ [i] = b.body) :
-    ∃ x op alts d, i = .bind x (.fir (.prim op [a, a'])) ∧ pre = init ∧ compareOf op = some c ∧
-      b.term = .switch x alts d := by
-  obtain ⟨x, op, alts, d, hbody, hc, ht, -⟩ := fusable_some hf
-  rw [hbody] at hpre
-  obtain ⟨h1, h2⟩ := List.append_inj' hpre rfl
-  simp only [List.cons.injEq, and_true] at h2
-  exact ⟨x, op, alts, d, h2, h1, hc, ht⟩
-
-theorem evalArg_insert_irrel {ρ : Own.Env} {x : Nat} {v : Own.RVal} {a : Fir.Arg}
-    (h : ∀ y ∈ Cfg.Check.argVars [a], y ≠ x) : Own.evalArg (ρ.insert x v) a = Own.evalArg ρ a := by
-  cases a with
-  | var y =>
-    simp only [Own.evalArg, NatMap.get?_insert]
-    rw [ite_eq_right (h y (by simp [Cfg.Check.argVars]))]
-  | lit l => rfl
-  | erased => rfl
-
-theorem evalArgs_insert_irrel {ρ : Own.Env} {x : Nat} {v : Own.RVal} :
-    ∀ {as : List Fir.Arg}, (∀ y ∈ Cfg.Check.argVars as, y ≠ x) →
-      Own.evalArgs (ρ.insert x v) as = Own.evalArgs ρ as
-  | [], _ => rfl
-  | a :: as, h => by
-    simp only [Own.evalArgs]
-    rw [evalArg_insert_irrel (fun y hy => h y ?_), evalArgs_insert_irrel (fun y hy => h y ?_)]
-    · cases a <;> simp_all [Cfg.Check.argVars]
-    · cases a <;> simp_all [Cfg.Check.argVars]
-
-theorem evalArgs_two {ρ : Own.Env} {a a' : Fir.Arg} {vs : List Own.RVal} (h : Own.evalArgs ρ [a, a'] = some vs) :
-    ∃ va vb, vs = [va, vb] := by
-  cases ha : Own.evalArg ρ a <;> cases hb : Own.evalArg ρ a' <;> simp [Own.evalArgs, ha, hb] at h
-  exact ⟨_, _, h.symm⟩
 
 /-- **An instruction other than a call simulates Cfg's.** -/
 theorem step_instr {P : Cfg.Program} {lp : Lir.Program} {ctx : Word} (ht : Target P lp) {fr : Cfg.Frame}

@@ -74,6 +74,24 @@ def padAlignment4 (input : ByteArray) : ByteArray :=
 theorem padAlignment4_eq (input : ByteArray) : padAlignment4 input = padAlignment input 4 := by
   simp only [padAlignment4, padAlignment, alignUp4_eq]
 
+def zerosK (count : Nat) : List UInt8 := List.replicate count 0
+
+def naturalBytesK (count value : Nat) : List UInt8 := le count (UInt64.ofNat value)
+
+def u16K (value : Nat) : List UInt8 := naturalBytesK 2 value
+def u32K (value : Nat) : List UInt8 := naturalBytesK 4 value
+def u64K (value : Nat) : List UInt8 := naturalBytesK 8 value
+def word64K (value : UInt64) : List UInt8 := le 8 value
+
+def padToK (input : List UInt8) (size : Nat) : List UInt8 :=
+  input ++ zerosK (size - input.length)
+
+def padAlignmentK (input : List UInt8) (alignment : Nat) : List UInt8 :=
+  padToK input (alignUp input.length alignment)
+
+def padAlignment4K (input : List UInt8) : List UInt8 :=
+  padToK input (alignUp4 input.length)
+
 inductive RootKind where
   /-- IxIR₁ root plus deterministic lowering/pass policy versions. -/
   | ixir1Policy

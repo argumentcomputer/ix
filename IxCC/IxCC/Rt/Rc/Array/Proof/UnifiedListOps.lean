@@ -37,10 +37,6 @@ open Ops
 
 /-! ## Section 1: `ListLayout` & Constructor Layout Lemmas -/
 
-theorem ListLayout.ok_bounds {ll : ListLayout} (h : ll.ok = true) :
-    ll.nilTag ≤ Rt.maxTag ∧ ll.consTag ≤ Rt.maxTag := by
-  simpa [ListLayout.ok] using h
-
 theorem ListLayout.nilWord_odd {ll : ListLayout} (h : ll.ok = true) :
     Cond.holds .tnz .w64 ll.nilWord 1 = true := by
   have htag := (ListLayout.ok_bounds h).1
@@ -138,13 +134,6 @@ abbrev allocListStep {nc : Bool} := @Own.Plain.allocListStep nc
 /-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
 `allocListStep` over `xs.reverse`). Aliased directly to `Own.Plain.allocList`. -/
 abbrev allocList {nc : Bool} := @Own.Plain.allocList nc
-
-/-- Compatibility predicate between the pinned `(nilC, consC)` constructors and `ListLayout`. -/
-def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : Prop :=
-  ∀ nilC consC, lc = some (nilC, consC) →
-    nilC.nobj = 0 ∧ nilC.nscalar = 0 ∧ nilC.tag = ll.nilTag ∧
-    consC.key ≠ .arr ∧ consC.nobj = 2 ∧ consC.nscalar = 0 ∧
-    consC.tag = ll.consTag ∧ consC.fieldKinds = [.shared, .shared]
 
 /-- Under `HeapOk H`, `RVal.asListAux` always corresponds to a dynamic `ListInHeap`. -/
 theorem listInHeap_of_asListAux {H : Heap nc} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo} :

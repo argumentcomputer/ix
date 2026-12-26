@@ -1,6 +1,6 @@
 import IxCC.Xv.Stacking.Proof.Shape
 import IxCC.Xv.Stacking.Proof.Steps
-import IxCC.X86.SafeStepsObject
+import IxCC.X86.StreamSafeDefs
 
 /-!
 # The failure exit

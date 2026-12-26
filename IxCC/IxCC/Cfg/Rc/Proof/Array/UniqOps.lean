@@ -1,4 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.Activation
+import IxCC.Rt.Rc.Array.Proof.UnifiedLimbs
+import IxCC.Rt.Rc.Array.Proof.PushUniq
 
 /-! # Certified Specifications of Pillar 3 Static Uniqueness Wrappers (`wrapSetUniq`, `wrapEnsureUniq`)
 

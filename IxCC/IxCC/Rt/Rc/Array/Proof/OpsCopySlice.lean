@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.OpsStatic
+import IxCC.Rt.Rc.Array.Proof.OpsShared
 
 /-! # `copySlice` of packed arrays, specified
 

@@ -1,5 +1,5 @@
 import IxCC.X86.Exe.Process.Syscall
-import IxCC.X86.Exe.Layout
+import IxCC.X86.Exe.LayoutBase
 
 /-!
 # The processor (a specification)

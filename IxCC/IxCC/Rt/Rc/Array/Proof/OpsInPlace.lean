@@ -1,4 +1,4 @@
-import IxCC.Rt.Rc.Array.Proof.OpsCopy
+import IxCC.Rt.Rc.Array.Proof.OpsAlloc
 
 /-! # The array operations' paths that need no allocation, specified
 

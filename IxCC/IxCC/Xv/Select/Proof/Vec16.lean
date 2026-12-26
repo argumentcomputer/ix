@@ -75,10 +75,8 @@ private theorem byte64_eq_shift (v : Word) {i : Nat} (hi : i < 8) :
 
 theorem writeLittle_perms (mem : Memory) (a v : Word) (count : Nat) :
     (mem.writeLittle a v count).readable = mem.readable ∧
-    (mem.writeLittle a v count).writable = mem.writable := by
-  induction count with
-  | zero => exact ⟨rfl, rfl⟩
-  | succ n _ => simp [Memory.writeLittle, Memory.writeByte]
+    (mem.writeLittle a v count).writable = mem.writable :=
+  ⟨X86.MemWord.writeLittle_readable mem a v count, X86.MemWord.writeLittle_writable mem a v count⟩
 
 theorem writeLittle_bytes_inside (mem : Memory) (a v : Word) :
     ∀ (count : Nat), count ≤ 8 → ∀ {i : Nat}, i < count →

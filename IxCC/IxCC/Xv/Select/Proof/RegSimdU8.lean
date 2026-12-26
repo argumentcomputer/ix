@@ -1,5 +1,5 @@
 import IxCC.Xv.Select.RegSimdU8
-import IxCC.Xv.Select.Proof.RegSimdMultiVal
+import IxCC.Xv.Select.Proof.RegSimdCommon
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.Fuel
 

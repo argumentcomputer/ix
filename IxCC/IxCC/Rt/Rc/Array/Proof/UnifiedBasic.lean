@@ -1,5 +1,7 @@
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsCopying
+import IxCC.Rt.Rc.Array.Proof.OpsToList
 import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
 import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Own.Plain.Semantics

@@ -1,6 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsRoot
 import IxCC.Cfg.Rc.Proof.Array.CellsUniq
-import IxCC.Nat.Proof.Entry
+import IxCC.Nat.Proof.Adapter
 
 /-! # The limbs of a counted leaf cell (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 

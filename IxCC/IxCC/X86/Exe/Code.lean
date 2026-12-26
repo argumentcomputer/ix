@@ -1,5 +1,5 @@
 import IxCC.X86.Exe.Shell
-import IxCC.X86.Exe.Layout
+import IxCC.X86.Exe.LayoutBase
 
 /-!
 # The shell of a standalone executable

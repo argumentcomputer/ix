@@ -2199,4 +2199,16 @@ theorem crypto_ntt_leafKernels_zero_hwfp :
     goldilocks_butterfly_8way_zmm.fpSeq = [] := by
   decide +kernel
 
+/-- Exact emitted byte length of `blake2b512_compress_8way_zmm` (`8,880 B`), proved once here
+and reused across `FriProverElf`, `WhirProverElf`, `IxckNativeElf`, and `ConIxNativeElf`. -/
+theorem blake2b512_compress_8way_zmm_emitList_length :
+    blake2b512_compress_8way_zmm.emitList.length = 8880 := by
+  decide +kernel
+
+/-- Exact emitted byte length of `goldilocks_butterfly_8way_zmm` (`572 B`), proved once here
+and reused across `FriProverElf` and `WhirProverElf`. -/
+theorem goldilocks_butterfly_8way_zmm_emitList_length :
+    goldilocks_butterfly_8way_zmm.emitList.length = 572 := by
+  decide +kernel
+
 end IxCC.X86.Avx2.Avx512.LeafKernel

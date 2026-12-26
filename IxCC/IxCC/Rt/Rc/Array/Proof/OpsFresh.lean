@@ -1,4 +1,4 @@
-import IxCC.Rt.Rc.Array.Proof.OpsInPlace
+import IxCC.Rt.Rc.Array.Proof.OpsCopy
 
 /-! # A fresh copy of a run of elements
 

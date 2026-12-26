@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCompare
+import IxCC.Rt.Proof.Switch
 
 /-! # Comparisons read raw beside a possibly wide operand (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 

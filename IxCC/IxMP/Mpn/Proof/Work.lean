@@ -1922,4 +1922,76 @@ theorem mulBaseW_spec (w : Array UInt64) (d a na b nb : Nat) (hnb : 0 < nb)
     rw [Nat.zero_add] at h
     exact h
 
+/-! ## Exact in-place helpers and window splits -/
+
+/-- The absolute difference of two naturals. -/
+def adiff (x y : Nat) : Nat := if x < y then y - x else x - y
+
+/-- A product of windows is below the product of their bounds. -/
+theorem mul_lt_pow (x y p q : Nat) (hx : x < (2 ^ 64) ^ p) (hy : y < (2 ^ 64) ^ q) :
+    x * y < (2 ^ 64) ^ (p + q) := by
+  rw [Nat.pow_add]
+  have hq : 0 < (2 ^ 64) ^ q := Nat.lt_of_le_of_lt (Nat.zero_le y) hy
+  calc x * y ≤ x * (2 ^ 64) ^ q := Nat.mul_le_mul_left x (Nat.le_of_lt hy)
+    _ < (2 ^ 64) ^ p * (2 ^ 64) ^ q := Nat.mul_lt_mul_of_pos_right hx hq
+
+/-- A window whose value is below `(2^64)^k` has only zero limbs from `k` on, so its low `k` limbs
+are the whole value. -/
+theorem natOfWindow_low_of_lt (w : Array UInt64) (off k len : Nat) (hk : k ≤ len)
+    (h : natOfWindow w off len < (2 ^ 64) ^ k) :
+    natOfWindow w off k = natOfWindow w off len := by
+  have hs := natOfWindow_add w off k (len - k)
+  have e1 : k + (len - k) = len := by somega
+  rw [e1] at hs
+  by_cases hz : natOfWindow w (off + k) (len - k) = 0
+  · rw [hz, Nat.mul_zero, Nat.add_zero] at hs
+    exact hs.symm
+  · have hP : (2 ^ 64) ^ k ≤ (2 ^ 64) ^ k * natOfWindow w (off + k) (len - k) :=
+      Nat.le_mul_of_pos_right _ (Nat.pos_of_ne_zero hz)
+    somega
+
+/-- `addInW` when the sum fits the window: size, frame and value. -/
+theorem addInW_exact (n : Nat) (w : Array UInt64) (d b e f m : Nat) (he : e = b + n)
+    (hf : f = d + m) (hnm : n ≤ m) (hfw : f ≤ w.size) (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
+    (hlt : natOfWindow w d m + natOfWindow w b n < (2 ^ 64) ^ m) :
+    (addInW w d b e f 0).size = w.size ∧
+    (∀ j, j < d ∨ d + m ≤ j → limbAt (addInW w d b e f 0) j = limbAt w j) ∧
+    natOfWindow (addInW w d b e f 0) d m = natOfWindow w d m + natOfWindow w b n := by
+  obtain ⟨s1, f1, _⟩ := addInW_spec n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
+  have v1 := natOfWindow_addInW n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
+    (by rw [UInt64.toNat_zero, Nat.add_zero]; exact hlt)
+  rw [UInt64.toNat_zero, Nat.add_zero] at v1
+  exact ⟨s1, f1, v1⟩
+
+/-- `subInW` when the subtrahend is at most the window: size, frame and value. -/
+theorem subInW_exact (n : Nat) (w : Array UInt64) (d b e f m : Nat) (he : e = b + n)
+    (hf : f = d + m) (hnm : n ≤ m) (hfw : f ≤ w.size) (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
+    (hle : natOfWindow w b n ≤ natOfWindow w d m) :
+    (subInW w d b e f 0).size = w.size ∧
+    (∀ j, j < d ∨ d + m ≤ j → limbAt (subInW w d b e f 0) j = limbAt w j) ∧
+    natOfWindow (subInW w d b e f 0) d m = natOfWindow w d m - natOfWindow w b n := by
+  obtain ⟨s1, f1, _⟩ := subInW_spec n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
+  have v1 := natOfWindow_subInW n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
+    (by rw [UInt64.toNat_zero, Nat.add_zero]; exact hle)
+  rw [UInt64.toNat_zero, Nat.sub_zero] at v1
+  exact ⟨s1, f1, v1⟩
+
+/-- A three-part split of a window: `w[a, n) = x₀ + X x₁ + X² x₂` with `X = B^k`, `n = 2k + l`. -/
+theorem natOfWindow_three (w : Array UInt64) (a k l : Nat) :
+    natOfWindow w a (2 * k + l) = natOfWindow w a k + (2 ^ 64) ^ k * natOfWindow w (a + k) k +
+      (2 ^ 64) ^ k * (2 ^ 64) ^ k * natOfWindow w (a + 2 * k) l := by
+  have h1 := natOfWindow_add w a k (k + l)
+  have h2 := natOfWindow_add w (a + k) k l
+  have e1 : k + (k + l) = 2 * k + l := by somega
+  have e2 : a + k + k = a + 2 * k := by somega
+  rw [e1] at h1
+  rw [e2] at h2
+  rw [h1, h2, Nat.mul_add, Nat.mul_assoc]
+  somega
+
+theorem mul_lt_sq (x y X : Nat) (hx : x < X) (hy : y < X) : x * y < X * X := by
+  have hX : 0 < X := Nat.lt_of_le_of_lt (Nat.zero_le _) hx
+  calc x * y ≤ x * X := Nat.mul_le_mul_left x (Nat.le_of_lt hy)
+    _ < X * X := Nat.mul_lt_mul_of_pos_right hx hX
+
 end IxMP.Mpn

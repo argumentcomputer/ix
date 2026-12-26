@@ -1,4 +1,6 @@
-import IxCC.Rt.Rc.Array.Proof.OpsSetIf
+import IxCC.Rt.Rc.Array.Proof.OpsStatic
+import IxCC.Rt.Rc.Array.Proof.OpsBoxed
+import IxCC.Rt.Rc.Array.Proof.OpsShared
 
 /-! # `swap`, specified
 

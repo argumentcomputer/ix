@@ -73,9 +73,6 @@ local macro "somega" : tactic =>
 
 /-! ## Arithmetic -/
 
-/-- The absolute difference of two naturals. -/
-def adiff (x y : Nat) : Nat := if x < y then y - x else x - y
-
 /-- **The subtractive Karatsuba identity**, by the signs of `x₀ - x₁` and `y₀ - y₁`. -/
 theorem kara_ident (x0 x1 y0 y1 : Nat) :
     ((x0 < x1 ↔ y0 < y1) → x0 * y0 + x1 * y1 = x0 * y1 + x1 * y0 + adiff x0 x1 * adiff y0 y1) ∧
@@ -135,29 +132,6 @@ theorem add_two_parts (W1 c1 N2 c2 z0lo z0hi z2 P Q : Nat) (h1 : W1 + c1 * P = z
   rw [Nat.mul_add, Nat.mul_comm Q c2]
   rw [Nat.mul_comm c1 P] at h1
   somega
-
-/-- A product of windows is below the product of their bounds. -/
-theorem mul_lt_pow (x y p q : Nat) (hx : x < (2 ^ 64) ^ p) (hy : y < (2 ^ 64) ^ q) :
-    x * y < (2 ^ 64) ^ (p + q) := by
-  rw [Nat.pow_add]
-  have hq : 0 < (2 ^ 64) ^ q := Nat.lt_of_le_of_lt (Nat.zero_le y) hy
-  calc x * y ≤ x * (2 ^ 64) ^ q := Nat.mul_le_mul_left x (Nat.le_of_lt hy)
-    _ < (2 ^ 64) ^ p * (2 ^ 64) ^ q := Nat.mul_lt_mul_of_pos_right hx hq
-
-/-- A window whose value is below `(2^64)^k` has only zero limbs from `k` on, so its low `k` limbs
-are the whole value. -/
-theorem natOfWindow_low_of_lt (w : Array UInt64) (off k len : Nat) (hk : k ≤ len)
-    (h : natOfWindow w off len < (2 ^ 64) ^ k) :
-    natOfWindow w off k = natOfWindow w off len := by
-  have hs := natOfWindow_add w off k (len - k)
-  have e1 : k + (len - k) = len := by somega
-  rw [e1] at hs
-  by_cases hz : natOfWindow w (off + k) (len - k) = 0
-  · rw [hz, Nat.mul_zero, Nat.add_zero] at hs
-    exact hs.symm
-  · have hP : (2 ^ 64) ^ k ≤ (2 ^ 64) ^ k * natOfWindow w (off + k) (len - k) :=
-      Nat.le_mul_of_pos_right _ (Nat.pos_of_ne_zero hz)
-    somega
 
 /-! ## The specification -/
 
