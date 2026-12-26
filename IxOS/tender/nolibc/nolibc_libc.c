@@ -108,6 +108,15 @@ int mprotect(void *addr, size_t len, int prot) {
         ixos_sys3(SYS_mprotect, (long)(uintptr_t)addr, (long)len, (long)prot));
 }
 
+int ioctl(int fd, unsigned long request, ...) {
+    va_list ap;
+    va_start(ap, request);
+    unsigned long arg = va_arg(ap, unsigned long);
+    va_end(ap);
+    return (int)ixos_set_errno_ret(
+        ixos_sys3(SYS_ioctl, (long)fd, (long)request, (long)arg));
+}
+
 int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
     return (int)ixos_set_errno_ret(
         ixos_sys3(SYS_poll, (long)(uintptr_t)fds, (long)nfds, (long)timeout));

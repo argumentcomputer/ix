@@ -45,6 +45,7 @@ typedef int32_t  pid_t;
 #define SYS_mprotect          10
 #define SYS_munmap            11
 #define SYS_rt_sigaction      13
+#define SYS_ioctl             16
 #define SYS_pread64           17
 #define SYS_pwrite64          18
 #define SYS_socket            41
@@ -238,6 +239,7 @@ static inline long ixos_set_errno_ret(long r) {
 #define PROT_WRITE 0x2
 #define PROT_EXEC  0x4
 
+#define MAP_SHARED    0x01
 #define MAP_PRIVATE   0x02
 #define MAP_ANONYMOUS 0x20
 #define MAP_NORESERVE 0x4000
@@ -443,6 +445,7 @@ int     renameat(int olddirfd, const char *oldpath, int newdirfd, const char *ne
 void   *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
 int     munmap(void *addr, size_t length);
 int     mprotect(void *addr, size_t len, int prot);
+int     ioctl(int fd, unsigned long request, ...);
 int     poll(struct pollfd *fds, nfds_t nfds, int timeout);
 int     socket(int domain, int type, int protocol);
 int     bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen);

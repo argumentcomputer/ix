@@ -45,6 +45,9 @@ structure MonitorState where
   /-- Unique Stage 1 host-mount filesystem driver SIP holding Linux `--mount` `IoCap`.
   All other SIPs are unconditionally refused host-FS `ixos_io` operations (`-EPERM`). -/
   fsMountHolder : Option SipId := none
+  /-- Unique GPU hardware device driver SIP holding the GPU hardware device capability.
+  All other SIPs are unconditionally refused GPU DMA unpin and hardware driver operations. -/
+  gpuHolder     : Option SipId := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
@@ -124,6 +127,16 @@ inductive MonitorReq where
   | dropCaps (sip : SipId) (dropList : List SipCap)
   /-- Capability-checked read-only Monitor introspection (`SipCap.monitorView`). -/
   | queryMonitorStats (caller : SipId)
+  /-- Bootstrap-only grant of the unique GPU hardware device capability (`gpuHolder`) to a
+  live GPU driver SIP. Fails closed if already held or if `sip` is not live. -/
+  | grantGpuDevice (sip : SipId)
+  /-- Pin a private slab owned by `sip` into `.gpuDma` for zero-race CPU↔GPU DMA under `job`.
+  Immediately revokes CPU write permission while DMA is in flight; requires a live `gpuHolder`. -/
+  | pinSlabForGpu (sip : SipId) (sid : SlabId) (job : GpuJobId)
+  /-- Unpin a `.gpuDma` slab upon DMA completion (callable exclusively by the live `gpuHolder`).
+  Restores exclusive CPU write ownership if the original SIP is still live, or reclaims to
+  `.free` if the original SIP exited or was killed during DMA. -/
+  | unpinSlabFromGpu (driver : SipId) (sid : SlabId) (job : GpuJobId)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
@@ -339,8 +352,9 @@ def allRecvOwned (ipc : ChannelTable) (receiver : SipId) (cids : List ChanId) : 
 
 /-- Cleanly exit `sip`, half-closing sender-only non-empty channels so still-live receivers
 can drain already-enqueued replies (e.g. `.pure` typed return values), closing receiver and
-empty channels, revoking any held `fsMountHolder` `IoCap`, and reclaiming all of `sip`'s
-private slabs and `.sip` arena refs. -/
+empty channels, revoking any held `fsMountHolder` or `gpuHolder` capability (reclaiming all
+`.gpuDma` slabs if `sip` is the GPU driver), and reclaiming all of `sip`'s private slabs and
+`.sip` arena refs. -/
 def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip (.exited code) with
@@ -350,13 +364,18 @@ def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
+    let isGpu := st.gpuHolder == some sip
+    let mem3 := if isGpu then mem2.reclaimAllGpuDma else mem2
     let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
-    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
+    let gpu' := if isGpu then none else st.gpuHolder
+    ({ st with sched := sched2, mem := mem3, ipc := ipc',
+               fsMountHolder := fs', gpuHolder := gpu' }, .ok)
 
 /-- Terminate `sip` into `finalState`, closing all its channels, revoking any held
-`fsMountHolder` `IoCap`, reclaiming every in-flight exchange slab and `.inChannel` arena
-ref on those channels, waking any peer SIPs blocked on those channels, and reclaiming all
-private slabs and `.sip` arena refs. -/
+`fsMountHolder` or `gpuHolder` capability (reclaiming all `.gpuDma` slabs if `sip` is the
+GPU driver), reclaiming every in-flight exchange slab and `.inChannel` arena ref on those
+channels, waking any peer SIPs blocked on those channels, and reclaiming all private slabs
+and `.sip` arena refs. -/
 def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip finalState with
@@ -366,8 +385,12 @@ def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState
     let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
+    let isGpu := st.gpuHolder == some sip
+    let mem3 := if isGpu then mem2.reclaimAllGpuDma else mem2
     let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
-    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
+    let gpu' := if isGpu then none else st.gpuHolder
+    ({ st with sched := sched2, mem := mem3, ipc := ipc',
+               fsMountHolder := fs', gpuHolder := gpu' }, .ok)
 
 /-- Core Ring-0 code admission logic shared by `admitCode` and `admitCodeBy`. -/
 def admitCodeCore (st : MonitorState) (mod : CodeModule) : MonitorState × MonitorResp :=
@@ -702,6 +725,37 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
     else
       (st, .monitorStats st.computeStats)
 
+  | .grantGpuDevice sip =>
+    if st.gpuHolder.isSome || !st.isLiveSip sip then
+      (st, .rejected "gpu device capability already held or sip not live")
+    else
+      ({ st with gpuHolder := some sip }, .ok)
+
+  | .pinSlabForGpu sip sid job =>
+    if !st.isLiveSip sip || st.gpuHolder.isNone then
+      (st, .rejected "sip not live or no gpu driver")
+    else
+      match st.mem.pinSlabForGpu sip sid job with
+      | none => (st, .rejected "slab not exclusively owned by sip")
+      | some mem' => ({ st with mem := mem' }, .ok)
+
+  | .unpinSlabFromGpu driver sid job =>
+    if st.gpuHolder != some driver || !st.isLiveSip driver then
+      (st, .rejected "caller does not hold gpu device capability")
+    else
+      match st.mem.findSlab? sid with
+      | none => (st, .rejected "unknown slab")
+      | some s =>
+        match s.owner with
+        | .gpuDma owner _ job' =>
+          if job' != job then
+            (st, .rejected "gpu dma job mismatch")
+          else
+            match st.mem.unpinSlabFromGpu sid job (st.isLiveSip owner) with
+            | none => (st, .rejected "slab not pinned for gpu dma")
+            | some (_, mem') => ({ st with mem := mem' }, .ok)
+        | _ => (st, .rejected "slab not pinned for gpu dma")
+
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp
   | [] => (st, [])
@@ -765,6 +819,7 @@ structure WellFormed (st : MonitorState) : Prop where
     countOf (.inChannel ch.id) a.refs = queuedFrozenCount ch a.id
   arenaChanRefExists : ∀ a ∈ st.mem.arenas, ∀ cid,
     .inChannel cid ∈ a.refs → ∃ ch ∈ st.ipc.channels, ch.id = cid
+  gpuDmaRequiresHolder : st.gpuHolder = none → ∀ s ∈ st.mem.slabs, ∀ o c j, s.owner ≠ .gpuDma o c j
 
 end MonitorState
 

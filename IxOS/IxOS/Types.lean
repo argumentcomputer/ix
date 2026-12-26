@@ -60,6 +60,12 @@ abbrev PrincipalId := Nat
 /-- Hierarchical resource-accounting scope (slab quota, fuel weight, teardown subtree). -/
 abbrev AccountId := Nat
 
+/-- Unique identifier of an in-flight GPU compute job submitted to the GPU driver SIP. -/
+abbrev GpuJobId := Nat
+
+/-- Unique identifier of a GPU device buffer allocation tracked by the GPU driver SIP. -/
+abbrev GpuBufId := Nat
+
 /-! ## 71-Class Size Table (Matching `IxCC.Rt.Rc.Classes`) -/
 
 /-- Maximum size class in `IxCC`'s verified RC runtime (`1..71`). -/

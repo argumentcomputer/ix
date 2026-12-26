@@ -406,14 +406,14 @@ theorem exitSip_revokes_caps {st st' : MonitorState} {sip : SipId} {code : UInt8
     obtain ⟨rec, hfind1, hterm, hcaps⟩ := terminateSip_clears_caps ht
     have hfind2 := foldl_wakeChannelClosed_terminal
       (st.ipc.halfCloseSipChannels sip).1 sip rec hterm sched1 hfind1
-    have hstCaps : ({ st with
-        sched := (st.ipc.halfCloseSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1
-        mem := ((st.ipc.halfCloseSipChannels sip).1.foldl MemPool.reclaimChannel st.mem).reclaimSip sip
-        ipc := (st.ipc.halfCloseSipChannels sip).2
-        fsMountHolder := if st.fsMountHolder == some sip then none else st.fsMountHolder } :
-        MonitorState).sipCaps sip = [] := by
-      simp [MonitorState.sipCaps, hfind2, hcaps]
-    exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    have hgoal : ∀ (stFinal : MonitorState),
+        stFinal.sched = (st.ipc.halfCloseSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1 →
+        stFinal.sipCaps sip = [] ∧ ∀ cap, stFinal.sipHasCap sip cap = false := by
+      intro stFinal hsc
+      have hstCaps : stFinal.sipCaps sip = [] := by
+        simp [MonitorState.sipCaps, hsc, hfind2, hcaps]
+      exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    exact hgoal _ rfl
 
 /-- Forcible SIP kill immediately revokes all control-plane capabilities of the killed SIP. -/
 theorem killSip_revokes_caps {st st' : MonitorState} {sip : SipId} {reason : KillReason}
@@ -427,13 +427,13 @@ theorem killSip_revokes_caps {st st' : MonitorState} {sip : SipId} {reason : Kil
     obtain ⟨rec, hfind1, hterm, hcaps⟩ := terminateSip_clears_caps ht
     have hfind2 := foldl_wakeChannelClosed_terminal
       (st.ipc.closeSipChannels sip).1 sip rec hterm sched1 hfind1
-    have hstCaps : ({ st with
-        sched := (st.ipc.closeSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1
-        mem := ((st.ipc.closeSipChannels sip).1.foldl MemPool.reclaimChannel st.mem).reclaimSip sip
-        ipc := (st.ipc.closeSipChannels sip).2
-        fsMountHolder := if st.fsMountHolder == some sip then none else st.fsMountHolder } :
-        MonitorState).sipCaps sip = [] := by
-      simp [MonitorState.sipCaps, hfind2, hcaps]
-    exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    have hgoal : ∀ (stFinal : MonitorState),
+        stFinal.sched = (st.ipc.closeSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1 →
+        stFinal.sipCaps sip = [] ∧ ∀ cap, stFinal.sipHasCap sip cap = false := by
+      intro stFinal hsc
+      have hstCaps : stFinal.sipCaps sip = [] := by
+        simp [MonitorState.sipCaps, hsc, hfind2, hcaps]
+      exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    exact hgoal _ rfl
 
 end IxOS
