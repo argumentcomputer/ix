@@ -5369,7 +5369,7 @@ theorem arrLayoutOkWith_parts {expParams : Cfg.Rc.Raw.ExportParamShapes} {F : Fi
     ArrLayoutOkPartsWith expParams F L := by
   unfold Cfg.Rc.Raw.arrLayoutOkWith at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨hchk, hflows⟩, hfuns⟩, hexps⟩ := h
+  obtain ⟨⟨⟨⟨hchk, hflows⟩, hfuns⟩, hexps⟩, _⟩ := h
   unfold Fir.ShapeInfer.flowsOkArr at hflows
   simp only [Bool.and_eq_true, List.all_eq_true] at hflows
   obtain ⟨hallBox, hflowsFuns⟩ := hflows

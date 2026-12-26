@@ -6,6 +6,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsStatic
 import IxCC.Rt.Rc.Proof.StreamCells
 import IxCC.Recheck.Rc.Proof.CellsStreamSound
 import IxCC.Recheck.NatCells
+import IxCC.Cli
 
 /-! # Packed Arrays, Scalar Unboxing & DR3 `StreamShell` Tests (`IxCCTests.PackedCellsTests`)
 
@@ -126,6 +127,183 @@ private def multiRootTblProg : Fir.Program :=
     L.arrKind 0 1 == .packed .w8 &&
     L.arrKind 1 2 == .packed .w8 &&
     L.arrKind 1 3 == .packed .w8
+
+/-! ## 2b. Adversarial `P0-1` multi-export width & boxing regression tests -/
+
+private def advTblLamCtor : Lam.CtorInfo :=
+  { key := .src 2, tag := 0, arity := 1 }
+
+private def advTblCtor : Fir.CtorInfo :=
+  { key := .src 2, tag := 0, nobj := 1, fieldKinds := [.shared] }
+
+/-- Carbon `P0-1` exact trigger:
+* export 0 (`mkBig`): `Table.mk (Array.replicate 16 (2^40))` (`.packed .w64`)
+* export 1 (`mkZero n`): `Table.mk (Array.replicate n 0)` (Pass 1 infers `.packed .w8`)
+* export 2 (`writeTbl t i`): projects `arr := t.0`, writes `2^40` at `i`, returns `arr[i]`.
+Under first-export-wins, `mkZero` stayed `.packed .w8` while `writeTbl` lowered to 8-byte `.w64`
+stores (8× heap OOB write). With global unification + `Raw.exportReturnsAgreeWith`, ALL THREE
+exports unify to one global `.packed .w64` `DataId` (zero width confusion). -/
+private def adversarialWidthTblProg : Fir.Program :=
+  let bigVal : Nat := 2 ^ 40
+  let mkBig : Fir.Fun :=
+    { key := .const 0 []
+      params := []
+      body :=
+        .bind 0 (.prim (.arr .replicate) [.lit (.nat 16), .lit (.nat bigVal)])
+          (.bind 1 (.ctor advTblCtor [.var 0])
+            (.ret (.var 1)))
+      vars := 2
+      joins := 0 }
+  let mkZero : Fir.Fun :=
+    { key := .const 1 []
+      params := [(0, .tobj)]
+      body :=
+        .bind 1 (.prim (.arr .replicate) [.var 0, .lit (.nat 0)])
+          (.bind 2 (.ctor advTblCtor [.var 1])
+            (.ret (.var 2)))
+      vars := 3
+      joins := 0 }
+  let writeTbl : Fir.Fun :=
+    { key := .const 2 []
+      params := [(0, .tobj), (1, .tobj)]
+      body :=
+        .bind 2 (.proj 0 advTblCtor.key 0)
+          (.bind 3 (.prim (.arr .set) [.var 2, .var 1, .lit (.nat bigVal)])
+            (.bind 4 (.prim (.arr .get) [.var 3, .var 1])
+              (.ret (.var 4))))
+      vars := 5
+      joins := 0 }
+  { funs := ((Src.NatMap.leaf.insert 0 mkBig).insert 1 mkZero).insert 2 writeTbl
+    size := 3
+    exports := [0, 1, 2]
+    ctors := [advTblLamCtor]
+    known := {} }
+
+-- `inferPackedExportParams` + `verifiedArrLayoutCellsWith` unify `mkBig`, `mkZero`, and `writeTbl`
+-- onto ONE single global `.packed .w64` `DataId` passing `Raw.arrLayoutOkWith`!
+#guard
+  let (rootParams, seedDynDatas) := Fir.ShapeInfer.inferPackedExportParams adversarialWidthTblProg
+  let expParams := Cfg.Rc.Raw.exportParamsOfMap rootParams
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDynDatas
+    adversarialWidthTblProg
+  Cfg.Rc.Raw.arrLayoutOkWith expParams adversarialWidthTblProg L &&
+    (L.cert.fn 0).ret == (L.cert.fn 1).ret &&
+    L.arrKind 0 0 == .packed .w64 &&
+    L.arrKind 1 1 == .packed .w64 &&
+    L.arrKind 2 2 == .packed .w64 &&
+    L.arrKind 2 3 == .packed .w64
+
+-- Fail-closed gate check: a forged layout where `mkBig` returns `.w64` and `mkZero` returns `.w8`
+-- (different `DataId`s for `Table.mk`) MUST be rejected by `Raw.arrLayoutOkWith`!
+#guard
+  let (certUnunified, ok) := Fir.ShapeInfer.runCells adversarialWidthTblProg
+  let Lforged := Cfg.Rc.Raw.demote adversarialWidthTblProg
+    (Cfg.Rc.Raw.layoutOfCert adversarialWidthTblProg certUnunified)
+  ok &&
+    Lforged.arrKind 0 0 == .packed .w64 &&
+    Lforged.arrKind 1 1 == .packed .w8 &&
+    !(Cfg.Rc.Raw.arrLayoutOkWith Cfg.Rc.Raw.allAnyExportParams adversarialWidthTblProg Lforged)
+
+/-- Adversarial mixed boxed + packed producer test:
+* export 0 (`mkBig`): `Table.mk (Array.replicate 16 (2^40))` (`.packed .w64`)
+* export 1 (`mkBoxed n x`): `Table.mk (Array.replicate n x)` (`.boxed` because `x : .any`)
+* export 2 (`writeTbl t i`): mutates `t.0` with `2^40`.
+Because `mkBoxed` produces a boxed `Table.mk`, `Table.mk` MUST be poisoned (NOT seeded packed) and
+ALL exports (including `mkBig`) MUST stay `.boxed` with zero tag confusion! -/
+private def adversarialBoxedTblProg : Fir.Program :=
+  let bigVal : Nat := 2 ^ 40
+  let mkBig : Fir.Fun :=
+    { key := .const 0 []
+      params := []
+      body :=
+        .bind 0 (.prim (.arr .replicate) [.lit (.nat 16), .lit (.nat bigVal)])
+          (.bind 1 (.ctor advTblCtor [.var 0])
+            (.ret (.var 1)))
+      vars := 2
+      joins := 0 }
+  let mkBoxed : Fir.Fun :=
+    { key := .const 1 []
+      params := [(0, .tobj), (1, .tobj)]
+      body :=
+        .bind 2 (.prim (.arr .replicate) [.var 0, .var 1])
+          (.bind 3 (.ctor advTblCtor [.var 2])
+            (.ret (.var 3)))
+      vars := 4
+      joins := 0 }
+  let writeTbl : Fir.Fun :=
+    { key := .const 2 []
+      params := [(0, .tobj), (1, .tobj)]
+      body :=
+        .bind 2 (.proj 0 advTblCtor.key 0)
+          (.bind 3 (.prim (.arr .set) [.var 2, .var 1, .lit (.nat bigVal)])
+            (.bind 4 (.prim (.arr .get) [.var 3, .var 1])
+              (.ret (.var 4))))
+      vars := 5
+      joins := 0 }
+  { funs := ((Src.NatMap.leaf.insert 0 mkBig).insert 1 mkBoxed).insert 2 writeTbl
+    size := 3
+    exports := [0, 1, 2]
+    ctors := [advTblLamCtor]
+    known := {} }
+
+#guard
+  let (rootParams, seedDynDatas) := Fir.ShapeInfer.inferPackedExportParams adversarialBoxedTblProg
+  let expParams := Cfg.Rc.Raw.exportParamsOfMap rootParams
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDynDatas
+    adversarialBoxedTblProg
+  rootParams.toList.isEmpty &&
+    seedDynDatas.isEmpty &&
+    Cfg.Rc.Raw.arrLayoutOkWith expParams adversarialBoxedTblProg L &&
+    L.arrKind 0 0 == .boxed &&
+    L.arrKind 1 2 == .boxed &&
+    L.arrKind 2 2 == .boxed &&
+    L.arrKind 2 3 == .boxed
+
+-- Fail-closed gate check: un-demoted `runCells` layout where `mkBig` still returns `.packed .w64`
+-- while `mkBoxed`/`writeTbl` use `.boxed` MUST be rejected by `Raw.arrLayoutOkWith`!
+#guard
+  let (certRaw, ok) := Fir.ShapeInfer.runCells adversarialBoxedTblProg
+  let Lraw := Cfg.Rc.Raw.demote adversarialBoxedTblProg
+    (Cfg.Rc.Raw.layoutOfCert adversarialBoxedTblProg certRaw)
+  ok &&
+    Lraw.arrKind 0 0 == .packed .w64 &&
+    !(Cfg.Rc.Raw.arrLayoutOkWith Cfg.Rc.Raw.allAnyExportParams adversarialBoxedTblProg Lraw)
+
+/-! ## 2c. `P0-2` CLI fail-closed validation guards (`--grounded --stream`, `--packed-exports`) -/
+
+private def cliParseIsErr (args : List String) : Bool :=
+  match Cli.parse args with
+  | .ok _ => false
+  | .error _ => true
+
+private def cliParseIsOk (args : List String) : Bool :=
+  match Cli.parse args with
+  | .ok _ => true
+  | .error _ => false
+
+-- `--stream` MUST fail closed under `--grounded`, `--certified`, default (grounded), or `--embed-cert`.
+#guard cliParseIsErr ["compile", "foo.ixe", "--grounded", "--stream", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--certified", "--stream", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--stream", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--replay-only", "--stream", "--embed-cert", "--exe", "foo"]
+-- `--stream` under explicit `--replay-only` / `--uncertified` succeeds.
+#guard cliParseIsOk ["compile", "foo.ixe", "--replay-only", "--stream", "--exe", "foo"]
+#guard cliParseIsOk ["compile", "foo.ixe", "--uncertified", "--stream", "--exe", "foo"]
+-- `--packed-exports` MUST fail closed whenever it would be ignored (without `--uncertified`/
+-- `--replay-only`, or with `--no-opt`, `--stream`, `--stdin`, `--cert`, `--emit-cert`,
+-- `--exe` without `--no-embed-cert`, or `check-cert`).
+#guard cliParseIsErr ["compile", "foo.ixe", "--packed-exports", "-o", "foo.o"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--grounded", "--packed-exports", "-o", "foo.o"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--no-opt", "-o", "foo.o"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--stream", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--stdin", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--exe", "foo"]
+#guard cliParseIsErr ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--emit-cert", "foo.cert", "-o", "foo.o"]
+#guard cliParseIsErr ["check-cert", "foo.ixe", "--packed-exports", "--cert", "foo.cert"]
+-- `--packed-exports` on the uncertified staging route succeeds.
+#guard cliParseIsOk ["compile", "foo.ixe", "--uncertified", "--packed-exports", "-o", "foo.o"]
+#guard cliParseIsOk ["compile", "foo.ixe", "--replay-only", "--packed-exports", "-o", "foo.o"]
+#guard cliParseIsOk ["compile", "foo.ixe", "--uncertified", "--packed-exports", "--exe", "foo", "--no-embed-cert"]
 
 /-! ## 3. DR3 `StreamShell` seeding (`seedStreamFir` + `streamInputShapeOk`) -/
 

@@ -295,6 +295,8 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.embedCert && o.noEmbedCert then throw "cannot combine --embed-cert with --no-embed-cert"
   if (o.embedCert || o.noEmbedCert) && (cmd != .compile || o.exe.isNone) then
     throw "--embed-cert and --no-embed-cert apply to compile --exe"
+  if o.stream && o.embedCert then
+    throw "--stream does not yet support --embed-cert (.ix.cert trailer)"
   let o := { o with embedCert := cmd == .compile && o.exe.isSome && !o.noEmbedCert && !o.stream }
   if o.optExplicit && cmd == .checkCert then throw "--opt and --no-opt apply only to compile"
   if o.optExplicit && o.cert.isSome then throw "cannot combine --opt/--no-opt with --cert"
@@ -302,9 +304,28 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw "--certified, --grounded, --replay-only, and --uncertified apply to compile and verify-exe"
   let lvl := o.effectiveCertLevel
   if cmd == .compile then
-    if lvl == .grounded && o.exe.isSome && !o.embedCert && !o.stream then
+    if o.stream && lvl == .grounded then
+      throw "--stream does not yet support --grounded / .ix.cert trailers \
+        (pass --replay-only for a certified stream replay executable, or omit --stream for a grounded executable)"
+    if lvl == .grounded && o.exe.isSome && !o.embedCert then
       throw "grounded executables require --embed-cert (.ix.cert trailer; \
         pass --replay-only for a bare executable)"
+  if o.packedExports then
+    if cmd != .compile then
+      throw "--packed-exports applies only to compile"
+    if lvl != .replayOnly then
+      throw "--packed-exports requires --uncertified (or --replay-only); certified/grounded \
+        routes do not support packed multi-root export boundaries"
+    if o.stream then
+      throw "cannot combine --packed-exports with --stream"
+    if o.stdin then
+      throw "cannot combine --packed-exports with --stdin"
+    if !o.opt then
+      throw "--packed-exports requires --opt (incompatible with --no-opt)"
+    if o.cert.isSome || o.emitCert.isSome then
+      throw "cannot combine --packed-exports with --cert or --emit-cert"
+    if o.exe.isSome && !o.noEmbedCert then
+      throw "--packed-exports with --exe requires --no-embed-cert"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
   if o.cert.isSome && o.rcExplicit then throw "cannot combine --rc with --cert"
@@ -1032,6 +1053,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     let isFastStreamUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
       o.opt && o.cert.isNone && o.emitCert.isNone && o.noEmbedCert
     if isFastStreamUncert then
+      unless (inp.kernel.rd.assertsMap inp.program).toList.isEmpty do
+        failure .declined { stage := .rt, code := "assert.route",
+                            message := "uncertified DR3 stream staging route checks no definition \
+            assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
+            to run certified stream replay with assertion checking" }
       let (art, rootFn) ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
         RcReplay.produceCellsStreamUncert cfg inp)
       let mut outputs : Array Output := #[]
@@ -1055,23 +1081,27 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           | some .cells =>
             let c ← RcReplay.CellsCert.ofBytes cb
             let (art, rootFn) ← RcReplay.runCellsStreamPrepared cfg' lib c
+            Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd art c
             pure (false, art, rootFn)
           | some .cellsOpt =>
             let c ← RcReplay.CellsOptCert.ofBytes cb
             let (art, rootFn) ← RcReplay.runOptCellsStreamPrepared cfg' lib c
+            Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd art c
             pure (true, art, rootFn)
           | none => throw { stage := .cert, code := "cert.parse",
                             message := "not a counted-cells certificate file" }
         pure (cb, art, rootFn, isOpt)
       | none =>
         if o.opt then
-          let (_, c, art, rootFn) ← withRetry cfg fun cfg =>
-            RcReplay.produceOptCellsStreamPrepared cfg inp
-          pure (c.toBytes, art, rootFn, true)
+          withRetry cfg fun cfgAttempt => do
+            let (lib, c, art, rootFn) ← RcReplay.produceOptCellsStreamPrepared cfgAttempt inp
+            Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd art c
+            pure (c.toBytes, art, rootFn, true)
         else
-          let (_, c, art, rootFn) ← withRetry cfg fun cfg =>
-            RcReplay.produceCellsStreamPrepared cfg inp
-          pure (c.toBytes, art, rootFn, false))
+          withRetry cfg fun cfgAttempt => do
+            let (lib, c, art, rootFn) ← RcReplay.produceCellsStreamPrepared cfgAttempt inp
+            Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd art c
+            pure (c.toBytes, art, rootFn, false))
     let mut outputs : Array Output := #[]
     if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
     if let some f := o.out then outputs := outputs.push { path := f, bytes := art.object }

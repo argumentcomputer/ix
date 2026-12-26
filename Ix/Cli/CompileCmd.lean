@@ -336,9 +336,11 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       let _ ← IO.wait t
   let (leanEnv, constList, unfoldings) ← try
     let (leanEnv, units1, constList, unfoldings) ← if equations then do
+        let eqnWordRoots :=
+          Ix.Compile.WordEquations.expandEqnRoots leanEnv (roots ++ guessWordRoots)
         let (env, units', closed, found, failed) ←
           Ix.Compile.Equations.closeWithUnits leanEnv units0 (constList.map (·.1))
-            (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
+            (words := !p.hasFlag "no-word-equations") (roots := eqnWordRoots)
             (initClosed? := some constList)
         let (closed, postAdded) :=
           if includeCircuitGuesses then closeCircuitGuesses env units' closed else (closed, 0)

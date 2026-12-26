@@ -170,6 +170,38 @@ def statementStop (env : Lean.Environment) (n : Lean.Name) : Bool :=
 def statementTheoremsFor (env : Lean.Environment) (ops : Lean.NameSet) : List Lean.Name :=
   statementPinned.filterMap fun (f, thm) => if ops.contains f && env.contains thm then some thm else none
 
+/-- Extract the runnable LHS definition head `f` from a theorem root whose statement is an
+equality `∀ xs, @Eq T (f ...) rhs` (e.g. `IxCC.NatEntry.*_eqn`). Applied only to the explicit
+root list so `reachedOutsideTheorems` walks the runnable entry functions named by equation-theorem
+roots without ever entering theorem proof bodies. -/
+def rootEqnTarget? (env : Lean.Environment) (n : Lean.Name) : Option Lean.Name :=
+  match env.find? n with
+  | some (.thmInfo v) =>
+    let rec peel : Lean.Expr → Lean.Expr
+      | .forallE _ _ b _ => peel b
+      | .mdata _ b => peel b
+      | e => e
+    let body := peel v.type
+    if body.isAppOfArity ``Eq 3 then
+      match body.appFn!.appArg!.consumeMData.getAppFn.consumeMData with
+      | .const f _ =>
+        match env.find? f with
+        | some (.defnInfo _) | some (.opaqueInfo _) => some f
+        | _ => none
+      | _ => none
+    else none
+  | _ => none
+
+/-- Expand an explicit root list with the runnable LHS definition targets of any equality-theorem
+roots (`rootEqnTarget?`), preserving order and avoiding duplicates. -/
+def expandEqnRoots (env : Lean.Environment) (roots : List Lean.Name) : List Lean.Name :=
+  let seen : Std.HashSet Lean.Name := roots.foldl (·.insert ·) {}
+  let (_, extraRev) := roots.foldl (init := (seen, ([] : List Lean.Name))) fun (s, acc) r =>
+    match rootEqnTarget? env r with
+    | some f => if s.contains f then (s, acc) else (s.insert f, f :: acc)
+    | none => (s, acc)
+  roots ++ extraRev.reverse
+
 /-- **The word operations reached outside theorems**: a dependency walk from `roots` over the
 values of definitions and opaques and the rules of recursors, the terms that can run, that enters
 no theorem (a theorem's statement and proof never run, and Lean puts the proofs nested in a
@@ -179,12 +211,14 @@ word operation (a consumer that takes the operation as a primitive does not run 
 dependency walk, not a consumer's relevance analysis: it can hold an operation that occurs only in
 a binder's type or an irrelevant argument of a value (an equation too many, harmless), and it misses
 one that runs only through a theorem (the target of a `csimp` redirect), for which IxCC's hint
-names the operation. -/
+names the operation. Equality-theorem roots (such as `IxCC.NatEntry.*_eqn`) expand to their
+runnable LHS definitions via `expandEqnRoots` so `IxWordEquations.UInt64_*` and `IxMP.Word.*_eqn`
+are always discovered when freezing closures seeded by `*_eqn` theorems alone. -/
 partial def reachedOutsideTheorems (env : Lean.Environment) (roots : List Lean.Name) :
     Lean.NameSet := Id.run do
   let mut seen : Std.HashSet Lean.Name := Std.HashSet.emptyWithCapacity 1024
   let mut found : Lean.NameSet := {}
-  let mut stack : Array Lean.Name := roots.toArray.reverse
+  let mut stack : Array Lean.Name := (expandEqnRoots env roots).toArray.reverse
   while !stack.isEmpty do
     let n := stack.back!
     stack := stack.pop

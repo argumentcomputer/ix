@@ -407,9 +407,99 @@ def exportParamsOfMap (m : Src.NatMap (List Shape.Shape)) : ExportParamShapes :=
 def exportParamShapeOkWith (expParams : ExportParamShapes) (f idx : Nat) (σ : Shape.Shape) : Bool :=
   σ == expParams f idx
 
+/-- Kernel-reducible multi-export representation consistency check: verifies that EVERY export's
+return shape and parameter shape agrees on one single global representation for every constructor
+and array crossing the export boundary (zero width/boxing confusion across multi-root exports). -/
+def exportReturnsAgreeWith (expParams : ExportParamShapes) (F : Fir.Program) (L : ArrLayout) :
+    Bool :=
+  let cert := L.cert
+  let tbl := Fir.ShapeInfer.allBoxedTable cert
+  let fuel := cert.datas.length + 1
+  let expDatas : List Nat := F.exports.foldl (init := []) fun acc f =>
+    let acc1 := Fir.ShapeInfer.collectShapeDatas cert fuel (cert.fn f).ret acc
+    match F.fun? f with
+    | none => acc1
+    | some fd =>
+      (fd.params.zipIdx).foldl (init := acc1) fun a (_, idx) =>
+        Fir.ShapeInfer.collectShapeDatas cert fuel (expParams f idx) a
+  let packedDatas := expDatas.filter fun d => !(tbl.getD d false)
+  let anyRetReach : List Fir.FunId := F.exports.foldl (init := []) fun acc f =>
+    if Fir.ShapeInfer.shapeHasAny cert fuel [] (cert.fn f).ret then
+      (Fir.ShapeInfer.reachFromFuns F (F.size + 1) [f]).foldl (init := acc) fun a g =>
+        if a.contains g then a else g :: a
+    else acc
+  let ctorsOk : Bool := packedDatas.all fun d =>
+    match cert.data? d with
+    | none => false
+    | some D =>
+      D.ctors.all fun (k, _) =>
+        -- No other export-reachable DataDecl may list constructor `k` with a different `DataId`.
+        expDatas.all (fun d' =>
+          d' == d || match cert.data? d' with
+          | some D' => !(D'.ctors.any (·.1 == k))
+          | none => true) &&
+        -- No export returning a shape containing `.any` may reach a `.ctor k` allocation of a
+        -- different (boxed/width-mismatched/any) shape.
+        anyRetReach.all (fun g =>
+          match F.fun? g with
+          | some gd => !(Fir.ShapeInfer.codeCtorAllocsMismatch k d (cert.fn g) gd.body)
+          | none => true) &&
+        -- No export parameter projecting `k` may assume a shape other than `.data d`.
+        F.exports.all (fun g =>
+          match F.fun? g with
+          | none => true
+          | some gd =>
+            (gd.params.zipIdx).all fun (p, idx) =>
+              !(Fir.ShapeInfer.exportParamProjKeys F 6 p.1 gd.body []).contains k ||
+                expParams g idx == .data d)
+  let expRetArrs : List (Fir.FunId × Shape.Shape) := F.exports.filterMap fun f =>
+    match (cert.fn f).ret with
+    | .arr e _ => some (f, e)
+    | _ => none
+  let expParamArrs : List (Fir.FunId × Nat × Shape.Shape) :=
+    F.exports.foldl (init := []) fun acc g =>
+      match F.fun? g with
+      | none => acc
+      | some gd =>
+        (gd.params.zipIdx).foldl (init := acc) fun a (_, idx) =>
+          match expParams g idx with
+          | .arr e _ => (g, idx, e) :: a
+          | _ => a
+  let hasAnyArrParam : Bool := F.exports.any fun g =>
+    match F.fun? g with
+    | none => false
+    | some gd =>
+      (gd.params.zipIdx).any fun (p, idx) =>
+        expParams g idx == .any && Fir.ShapeInfer.exportParamArrUse F 6 p.1 gd.body
+  let arrsOk : Bool :=
+    if !hasAnyArrParam && expParamArrs.isEmpty then true
+    else
+      let allElems := expRetArrs.map (·.2) ++ expParamArrs.map (·.2.2)
+      let anyPacked := allElems.any fun e => e.elemKind != .boxed
+      if !anyPacked then true
+      else
+        let kindsOk := match allElems with
+          | [] => true
+          | e0 :: rest => rest.all fun e =>
+              e.elemKind == e0.elemKind &&
+                Fir.ShapeInfer.flowOkRep tbl e e0 &&
+                Fir.ShapeInfer.flowOkRep tbl e0 e
+        let paramOk := expRetArrs.all fun (_, er) =>
+          expParamArrs.all fun (_, _, ep) =>
+            er.le ep && Fir.ShapeInfer.flowOkRep tbl er ep
+        let noAnyBoxedRet := F.exports.all fun f =>
+          (cert.fn f).ret != .any ||
+            (Fir.ShapeInfer.reachFromFuns F (F.size + 1) [f]).all fun g =>
+              match F.fun? g with
+              | some gd => !(Fir.ShapeInfer.codeHasBoxedArrAlloc tbl (cert.fn g) gd.body)
+              | none => true
+        !hasAnyArrParam && kindsOk && paramOk && noAnyBoxedRet
+  ctorsOk && arrsOk
+
 /-- Kernel-reducible soundness check for an `ArrLayout` over `F` parameterized by per-export
-parameter shapes `expParams` (identical to `arrLayoutOk` when `expParams = allAnyExportParams`,
-still requiring tagged SysV scalar ABI at every export parameter and return). -/
+parameter shapes `expParams` (identical to `arrLayoutOk` when `expParams = allAnyExportParams`
+and all exports agree, still requiring tagged SysV scalar ABI at every export parameter and
+return, and enforcing global constructor/array agreement across all export returns and params). -/
 def arrLayoutOkWith (expParams : ExportParamShapes) (F : Fir.Program) (L : ArrLayout) : Bool :=
   Fir.Shape.check F L.cert &&
   Fir.ShapeInfer.flowsOkArr F L.cert &&
@@ -424,14 +514,15 @@ def arrLayoutOkWith (expParams : ExportParamShapes) (F : Fir.Program) (L : ArrLa
       | some w => !F.exports.contains f && natFitOk fs.ret w
     let shapeVarsOk := fs.vars.toList.all fun (x, _) => decide (x < fd.vars)
     varsOk && retOk && shapeVarsOk && arrCodeConsistent F L.cert fs fd.body) &&
-  F.exports.all fun f =>
+  F.exports.all (fun f =>
     match F.fun? f with
     | none => true
     | some fd =>
       let fs := L.cert.fn f
       (L.retWidth f).isNone &&
         (fd.params.zipIdx).all fun (p, idx) =>
-          (L.varWidth f p.1).isNone && exportParamShapeOkWith expParams f idx (fs.var p.1)
+          (L.varWidth f p.1).isNone && exportParamShapeOkWith expParams f idx (fs.var p.1)) &&
+  exportReturnsAgreeWith expParams F L
 
 /-- Kernel-reducible soundness check for an `ArrLayout` over `F`:
 1. `Fir.Shape.check F L.cert = true` (every variable/param/join/ret obeys `ValOk`);
