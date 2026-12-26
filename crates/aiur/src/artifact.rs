@@ -1030,7 +1030,15 @@ fn program<F: WireField>(
       } else {
         (false, false)
       };
-      Ok(Function { name, params, result, registers, code, is_mutable, no_memoize })
+      Ok(Function {
+        name,
+        params,
+        result,
+        registers,
+        code,
+        is_mutable,
+        no_memoize,
+      })
     })?,
     enums: r.list(|r| {
       Ok(Enum {

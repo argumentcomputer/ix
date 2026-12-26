@@ -589,8 +589,9 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     let memory = Memory::from_layout(self.program.memory_layout.clone());
     let ram = RamStore::with_widths(self.program.ram_widths.iter().copied());
     let mutable_queries = MutableQueryLog::from_widths(
-      (0..self.program.program.functions.len())
-        .map(|i| (self.program.inputs[i].width(), self.program.outputs[i].width())),
+      (0..self.program.program.functions.len()).map(|i| {
+        (self.program.inputs[i].width(), self.program.outputs[i].width())
+      }),
     );
     let mut machine = Machine {
       #[cfg(feature = "function-profile")]
@@ -737,8 +738,9 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     let (queries, memory) = self.fresh_storage(reservation)?;
     let ram = RamStore::with_widths(self.program.ram_widths.iter().copied());
     let mutable_queries = MutableQueryLog::from_widths(
-      (0..self.program.program.functions.len())
-        .map(|i| (self.program.inputs[i].width(), self.program.outputs[i].width())),
+      (0..self.program.program.functions.len()).map(|i| {
+        (self.program.inputs[i].width(), self.program.outputs[i].width())
+      }),
     );
     let mut machine = Machine {
       #[cfg(feature = "function-profile")]
@@ -817,30 +819,27 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
         let ram_event_end = self.record.ram.log().len();
         let direct_ram = &self.pending_ram[frame.ram_mark..];
         let subcalls = &self.pending_subcalls[frame.subcall_mark..];
-        self
-          .record
-          .mutable_queries
-          .table_mut(frame.function)
-          .unwrap()
-          .finish(
-            frame.query,
-            t_out,
-            &self.arguments,
-            ram_event_end,
-            direct_ram,
-            subcalls,
-          );
+        self.record.mutable_queries.table_mut(frame.function).unwrap().finish(
+          frame.query,
+          t_out,
+          &self.arguments,
+          ram_event_end,
+          direct_ram,
+          subcalls,
+        );
         self.pending_ram.truncate(frame.ram_mark);
         self.pending_subcalls.truncate(frame.subcall_mark);
       },
       FrameKind::PushPure => {
         let subcalls = &self.pending_subcalls[frame.subcall_mark..];
-        self
-          .record
-          .mutable_queries
-          .table_mut(frame.function)
-          .unwrap()
-          .finish(frame.query, 0, &self.arguments, 0, &[], subcalls);
+        self.record.mutable_queries.table_mut(frame.function).unwrap().finish(
+          frame.query,
+          0,
+          &self.arguments,
+          0,
+          &[],
+          subcalls,
+        );
         self.pending_subcalls.truncate(frame.subcall_mark);
       },
       FrameKind::Memoized => {
@@ -1182,7 +1181,12 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     enum StepExit<'a> {
       Done,
       Return,
-      CallFull { callee: usize, dest: &'a [u32], pc: usize, next: usize },
+      CallFull {
+        callee: usize,
+        dest: &'a [u32],
+        pc: usize,
+        next: usize,
+      },
       Bytecode {
         pc: usize,
         next: usize,
@@ -2202,11 +2206,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             },
             Read { pointer, dest, .. } => {
               let addr = usize::try_from(
-                field
-                  .try_to_u64(self.reg_stack[reg_base + *pointer])
-                  .map_err(|error| {
-                    self.error(format!("RAM address overflow: {error}"))
-                  })?,
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
+                  |error| self.error(format!("RAM address overflow: {error}")),
+                )?,
               )
               .ok()
               .ok_or_else(|| self.error("RAM address overflow"))?;
@@ -2227,11 +2229,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             },
             Write { pointer, values, .. } => {
               let addr = usize::try_from(
-                field
-                  .try_to_u64(self.reg_stack[reg_base + *pointer])
-                  .map_err(|error| {
-                    self.error(format!("RAM address overflow: {error}"))
-                  })?,
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
+                  |error| self.error(format!("RAM address overflow: {error}")),
+                )?,
               )
               .ok()
               .ok_or_else(|| self.error("RAM address overflow"))?;

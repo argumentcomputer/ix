@@ -1310,10 +1310,8 @@ impl<W: Word> Program<W> {
       .iter()
       .map(|(ty, layout)| (ty.clone(), layout.clone()))
       .collect();
-    let ram_needs_check: Vec<bool> = ram_types
-      .iter()
-      .map(|(_, layout)| layout.has_shape_checks())
-      .collect();
+    let ram_needs_check: Vec<bool> =
+      ram_types.iter().map(|(_, layout)| layout.has_shape_checks()).collect();
     let mut ram_widths: Vec<usize> =
       ram_types.iter().map(|(_, layout)| layout.width()).collect();
     ram_widths.sort_unstable();

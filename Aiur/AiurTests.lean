@@ -4,6 +4,7 @@ import AiurTests.Semantics
 import AiurTests.Memo
 import AiurTests.Depth
 import AiurTests.MultiStarkSpec
+import AiurTests.Mutable
 import AiurTests.Observed
 import AiurTests.TupleRuntime
 import AiurTests.Enums
@@ -247,3 +248,4 @@ def main : IO Unit := do
   AiurDepthTests.run
   AiurFunctionTests.run
   AiurProdGuardTests.run
+  AiurMutableTests.run

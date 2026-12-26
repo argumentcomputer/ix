@@ -344,8 +344,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
 
     // 2. Fixed table circuits (for any static `Map`s in the program).
     let fixed_table_offset = circuits.len();
-    let fixed_tables =
-      build_fixed_tables(program, &mut circuits, &mut names)?;
+    let fixed_tables = build_fixed_tables(program, &mut circuits, &mut names)?;
 
     // 3. Immutable `<ROM:w>` scalar circuits.
     let rom_widths = program.rom_widths();
@@ -431,19 +430,11 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
   }
 
   pub fn rom_circuit_index(&self, width: usize) -> Option<usize> {
-    self
-      .rom_widths
-      .binary_search(&width)
-      .ok()
-      .map(|i| self.rom_offset + i)
+    self.rom_widths.binary_search(&width).ok().map(|i| self.rom_offset + i)
   }
 
   pub fn alloc_circuit_index(&self, width: usize) -> Option<usize> {
-    self
-      .ram_widths
-      .binary_search(&width)
-      .ok()
-      .map(|i| self.alloc_offset + i)
+    self.ram_widths.binary_search(&width).ok().map(|i| self.alloc_offset + i)
   }
 
   pub fn ram_final_circuit_index(&self, width: usize) -> Option<usize> {
@@ -475,8 +466,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       if final_clock >= MAX_TS_DELTA_EXCLUSIVE {
         return Err("final_clock exceeds 48-bit timestamp bound".into());
       }
-      let mut claim =
-        Vec::with_capacity(4 + args.len() + output.len());
+      let mut claim = Vec::with_capacity(4 + args.len() + output.len());
       claim.push(Val::from_u64(CALL));
       claim.push(Val::from_usize(fn_id));
       claim.push(Val::ZERO); // t_in = 0
@@ -513,8 +503,10 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     // 1. Function traces.
     // Lazily populated only if a memoized pure function calls a `no_memoize`
     // pure helper (zero work otherwise).
-    let mut no_memo_lookup_cache: FxHashMap<usize, FxHashMap<Vec<u64>, Vec<Val>>> =
-      FxHashMap::default();
+    let mut no_memo_lookup_cache: FxHashMap<
+      usize,
+      FxHashMap<Vec<u64>, Vec<Val>>,
+    > = FxHashMap::default();
     for compiled in &self.functions {
       let matrix = if compiled.layout.is_mutable {
         populate_mutable_function_trace(
@@ -552,7 +544,10 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       }
       traces.push(RowMajorMatrix::new(values, table.maps.len()));
     }
-    debug_assert_eq!(traces.len(), self.fixed_table_offset + self.fixed_tables.len());
+    debug_assert_eq!(
+      traces.len(),
+      self.fixed_table_offset + self.fixed_tables.len()
+    );
 
     // 3. Immutable `<ROM:w>` traces.
     for &w in &self.rom_widths {
@@ -668,7 +663,9 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
 // ---------------------------------------------------------------------------
 // Auxiliary circuit builders: <ROM:w>, <ALLOC:w>, <RAM_FINAL:w>, <RANGE16>, fixed tables
 
-fn build_rom_circuit(payload_width: usize) -> Result<CircuitInputs<Val>, String> {
+fn build_rom_circuit(
+  payload_width: usize,
+) -> Result<CircuitInputs<Val>, String> {
   // Scalar layout: [count, active, addr, payload_0..payload_{w-1}].
   let width = payload_width
     .checked_add(3)
@@ -730,7 +727,12 @@ fn build_ram_final_circuit(
   args.extend((3..width).map(main_var));
   let constraints = vec![active.clone() * (active.clone() - constant(1))];
   let lookups = vec![Lookup::pull(active, args)];
-  Ok(CircuitInputs { main_width: width, constraints, lookups, ..Default::default() })
+  Ok(CircuitInputs {
+    main_width: width,
+    constraints,
+    lookups,
+    ..Default::default()
+  })
 }
 
 fn build_range16_circuit() -> CircuitInputs<Val> {
@@ -770,7 +772,8 @@ fn build_fixed_tables<B: WitnessField>(
   for (input_id, maps) in groups {
     let input = &program.tables[input_id];
     let real_height = input.rows.len();
-    let height = if real_height == 0 { 0 } else { real_height.next_power_of_two() };
+    let height =
+      if real_height == 0 { 0 } else { real_height.next_power_of_two() };
     let mut width = 1usize;
     let mut columns: Vec<(usize, usize, usize)> = vec![];
     let mut lookups = vec![];
@@ -789,7 +792,8 @@ fn build_fixed_tables<B: WitnessField>(
           *start
         } else {
           let start = width;
-          width = width.checked_add(size).ok_or("fixed table width overflow")?;
+          width =
+            width.checked_add(size).ok_or("fixed table width overflow")?;
           columns.push((table, start, size));
           start
         };
@@ -801,7 +805,8 @@ fn build_fixed_tables<B: WitnessField>(
         constraints.push(main_var(col));
       } else {
         for (start, len) in [(offsets[0], in_w), (offsets[1], out_w)] {
-          let s = u32::try_from(start).map_err(|_e| "fixed table col overflow")?;
+          let s =
+            u32::try_from(start).map_err(|_e| "fixed table col overflow")?;
           let e = u32::try_from(start + len)
             .map_err(|_e| "fixed table col overflow")?;
           args.extend((s..e).map(Expr::preprocessed));
@@ -1027,7 +1032,8 @@ fn compile_function_chip<B: WitnessField>(
   let mut alloc_sites = Vec::new();
   let mut read_sites = Vec::new();
   let mut write_sites = Vec::new();
-  let mut return_terms: Vec<(usize, Vec<RegExpr>, Option<RegExpr>)> = Vec::new();
+  let mut return_terms: Vec<(usize, Vec<RegExpr>, Option<RegExpr>)> =
+    Vec::new();
 
   let pow2_16 = constant(1u64 << 16);
   let pow2_32 = constant(1u64 << 32);
@@ -1241,7 +1247,8 @@ fn compile_function_chip<B: WitnessField>(
           let cur_ts = ts_cur.expect("mutable function clock");
           // ts_next = sel * (cur_ts + 1): equals cur_ts + 1 when active, 0 when inactive.
           constraints.push(
-            main_var(ts_next_col) - sel.clone() * (cur_ts.to_expr() + constant(1)),
+            main_var(ts_next_col)
+              - sel.clone() * (cur_ts.to_expr() + constant(1)),
           );
           lookups.push(Lookup::pull(
             sel.clone(),
@@ -1277,7 +1284,8 @@ fn compile_function_chip<B: WitnessField>(
           let cur_ts = ts_cur.expect("mutable function clock");
           // Clock bump: ts_next = sel * (cur_ts + 1).
           constraints.push(
-            main_var(ts_next_col) - sel.clone() * (cur_ts.to_expr() + constant(1)),
+            main_var(ts_next_col)
+              - sel.clone() * (cur_ts.to_expr() + constant(1)),
           );
           // 48-bit strict timestamp ordering: cur_ts - t_prev - 1 = l0 + 2^16*l1 + 2^32*l2.
           let limbs_sum = main_var(l0)
@@ -1285,7 +1293,10 @@ fn compile_function_chip<B: WitnessField>(
             + pow2_32.clone() * main_var(l2);
           constraints.push(
             sel.clone()
-              * (cur_ts.to_expr() - main_var(t_prev_col) - constant(1) - limbs_sum),
+              * (cur_ts.to_expr()
+                - main_var(t_prev_col)
+                - constant(1)
+                - limbs_sum),
           );
           lookups.push(Lookup::push(
             sel.clone(),
@@ -1350,7 +1361,8 @@ fn compile_function_chip<B: WitnessField>(
           let cur_ts = ts_cur.expect("mutable function clock");
           // Clock bump: ts_next = sel * (cur_ts + 1).
           constraints.push(
-            main_var(ts_next_col) - sel.clone() * (cur_ts.to_expr() + constant(1)),
+            main_var(ts_next_col)
+              - sel.clone() * (cur_ts.to_expr() + constant(1)),
           );
           // 48-bit strict timestamp ordering.
           let limbs_sum = main_var(l0)
@@ -1358,7 +1370,10 @@ fn compile_function_chip<B: WitnessField>(
             + pow2_32.clone() * main_var(l2);
           constraints.push(
             sel.clone()
-              * (cur_ts.to_expr() - main_var(t_prev_col) - constant(1) - limbs_sum),
+              * (cur_ts.to_expr()
+                - main_var(t_prev_col)
+                - constant(1)
+                - limbs_sum),
           );
           lookups.push(Lookup::push(
             sel.clone(),
@@ -1614,12 +1629,8 @@ fn compile_function_chip<B: WitnessField>(
     read_sites,
     write_sites,
   };
-  let circuit = CircuitInputs {
-    main_width,
-    constraints,
-    lookups,
-    ..Default::default()
-  };
+  let circuit =
+    CircuitInputs { main_width, constraints, lookups, ..Default::default() };
   Ok((CompiledFunction { layout, blocks: compiled_blocks }, circuit))
 }
 
@@ -1649,42 +1660,47 @@ fn populate_pure_function_trace<B: WitnessField>(
   let mut out_buf = Vec::new();
   let mut row_idx = 0usize;
   let mut result = Ok(());
-  record.queries.for_each_row_in(fn_id, &mut in_buf, &mut out_buf, |args, out, mult| {
-    if result.is_err() {
-      return;
-    }
-    let row = &mut values[row_idx * width..(row_idx + 1) * width];
-    row[compiled.layout.active_col] = Val::ONE;
-    row[compiled.layout.mult_col.unwrap()] = Val::from_u64(mult);
-    for (&col, &v) in compiled.layout.arg_cols.iter().zip(args) {
-      row[col] = B::into_stark(v);
-    }
-    let mut dummy_range = Vec::new();
-    if let Err(e) = populate_function_row(
-      checked,
-      compiled,
-      record,
-      row,
-      None,
-      &[],
-      &[],
-      &mut dummy_range,
-      Some(no_memo_cache),
-    ) {
-      result = Err(e);
-      return;
-    }
-    for (&col, &expected) in compiled.layout.out_cols.iter().zip(out) {
-      if row[col] != B::into_stark(expected) {
-        result = Err(format!(
-          "{}: witness output mismatch at row {row_idx}",
-          compiled.layout.name
-        ));
+  record.queries.for_each_row_in(
+    fn_id,
+    &mut in_buf,
+    &mut out_buf,
+    |args, out, mult| {
+      if result.is_err() {
         return;
       }
-    }
-    row_idx += 1;
-  });
+      let row = &mut values[row_idx * width..(row_idx + 1) * width];
+      row[compiled.layout.active_col] = Val::ONE;
+      row[compiled.layout.mult_col.unwrap()] = Val::from_u64(mult);
+      for (&col, &v) in compiled.layout.arg_cols.iter().zip(args) {
+        row[col] = B::into_stark(v);
+      }
+      let mut dummy_range = Vec::new();
+      if let Err(e) = populate_function_row(
+        checked,
+        compiled,
+        record,
+        row,
+        None,
+        &[],
+        &[],
+        &mut dummy_range,
+        Some(no_memo_cache),
+      ) {
+        result = Err(e);
+        return;
+      }
+      for (&col, &expected) in compiled.layout.out_cols.iter().zip(out) {
+        if row[col] != B::into_stark(expected) {
+          result = Err(format!(
+            "{}: witness output mismatch at row {row_idx}",
+            compiled.layout.name
+          ));
+          return;
+        }
+      }
+      row_idx += 1;
+    },
+  );
   result?;
   Ok(RowMajorMatrix::new(values, width))
 }
@@ -1878,10 +1894,9 @@ fn populate_function_row<B: WitnessField>(
             .iter()
             .map(|v| field.from_u64(v.eval(row).as_canonical_u64()))
             .collect();
-          let addr = record
-            .memory
-            .address_of(&words)
-            .ok_or_else(|| "missing ROM cell during witness population".to_owned())?;
+          let addr = record.memory.address_of(&words).ok_or_else(|| {
+            "missing ROM cell during witness population".to_owned()
+          })?;
           row[*addr_col] = Val::from_usize(addr);
         },
         CompiledOp::Load { width, pointer, dest_cols } => {
@@ -1889,7 +1904,9 @@ fn populate_function_row<B: WitnessField>(
             .map_err(|_e| "ROM address overflow")?;
           let mut buf = vec![checked.field.zero(); *width];
           if !record.memory.read_words_by_width(*width, addr, &mut buf) {
-            return Err("dangling ROM pointer during witness population".into());
+            return Err(
+              "dangling ROM pointer during witness population".into(),
+            );
           }
           for (&col, &val) in dest_cols.iter().zip(&buf) {
             row[col] = B::into_stark(val);
@@ -1906,7 +1923,9 @@ fn populate_function_row<B: WitnessField>(
             .get(ev_idx)
             .ok_or("RAM log index out of bounds")?;
           let ts = cur_ts.expect("mutable clock");
-          if ev.kind != RamOpKind::Alloc || ev.width != *width || ev.cur_ts != ts
+          if ev.kind != RamOpKind::Alloc
+            || ev.width != *width
+            || ev.cur_ts != ts
           {
             return Err("RAM log mismatch at Alloc".into());
           }
@@ -1963,7 +1982,9 @@ fn populate_function_row<B: WitnessField>(
             .get(ev_idx)
             .ok_or("RAM log index out of bounds")?;
           let ts = cur_ts.expect("mutable clock");
-          if ev.kind != RamOpKind::Write || ev.width != *width || ev.cur_ts != ts
+          if ev.kind != RamOpKind::Write
+            || ev.width != *width
+            || ev.cur_ts != ts
           {
             return Err("RAM log mismatch at Write".into());
           }
@@ -2004,7 +2025,9 @@ fn populate_function_row<B: WitnessField>(
               m
             });
             let out = map.get(&key_u64).ok_or_else(|| {
-              format!("missing no_memoize pure call record for callable {callee}")
+              format!(
+                "missing no_memoize pure call record for callable {callee}"
+              )
             })?;
             for (&col, &val) in dest_cols.iter().zip(out.iter()) {
               row[col] = val;
@@ -2138,7 +2161,9 @@ fn populate_function_row<B: WitnessField>(
   }
 
   if ram_cursor != direct_ram_events.len() {
-    return Err("unconsumed direct RAM events during witness population".into());
+    return Err(
+      "unconsumed direct RAM events during witness population".into(),
+    );
   }
   if subcall_cursor != mutable_subcalls.len() {
     return Err("unconsumed mutable subcalls during witness population".into());

@@ -2,6 +2,8 @@
 //! real Multi-STARK offline-RAM proving/verifying, and adversarial witness-
 //! tampering negative controls for mutable pointers (`MutPtr<T>`) and mutable
 //! functions (`is_mutable: true`).
+#[cfg(feature = "stark")]
+use aiur::trace::stark::{MutableStarkBackend, Parameters};
 use aiur::{
   QueryInput,
   artifact::Package,
@@ -12,8 +14,6 @@ use aiur::{
   ram::RamOpKind,
   value::IoType,
 };
-#[cfg(feature = "stark")]
-use aiur::trace::stark::{MutableStarkBackend, Parameters};
 #[cfg(feature = "stark")]
 use multi_stark::{
   p3_field::PrimeCharacteristicRing,
@@ -155,14 +155,18 @@ fn stark_counter_proves_verifies_and_rejects_wrong_claims() {
   let rec = checked.execute("counter", vec![41]).unwrap();
   let proof = backend.prove("counter", &[41], &rec).unwrap();
 
-  backend.verify("counter", &[41], &rec.output, rec.final_clock, &proof).unwrap();
+  backend
+    .verify("counter", &[41], &rec.output, rec.final_clock, &proof)
+    .unwrap();
   // Wrong output rejected.
   assert!(
     backend.verify("counter", &[41], &[41], rec.final_clock, &proof).is_err()
   );
   // Wrong final_clock rejected.
   assert!(
-    backend.verify("counter", &[41], &[42], rec.final_clock + 1, &proof).is_err()
+    backend
+      .verify("counter", &[41], &[42], rec.final_clock + 1, &proof)
+      .is_err()
   );
   // Wrong input rejected.
   assert!(
@@ -174,7 +178,8 @@ fn stark_counter_proves_verifies_and_rejects_wrong_claims() {
 #[test]
 fn stark_counter_passes_production_default_security_parameters() {
   let checked = counter_program().check().unwrap();
-  let backend = MutableStarkBackend::new(&checked, Parameters::DEFAULT).unwrap();
+  let backend =
+    MutableStarkBackend::new(&checked, Parameters::DEFAULT).unwrap();
   let rec = checked.execute("counter", vec![7]).unwrap();
   assert_eq!(rec.output, vec![8]);
   let proof = backend.prove("counter", &[7], &rec).unwrap();
@@ -727,10 +732,7 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
       registers: 2,
       is_mutable: true,
       no_memoize: false,
-      code: vec![
-        Op::Literal { dest: 1, value: 0 },
-        Op::Ret { value: vec![1] },
-      ],
+      code: vec![Op::Literal { dest: 1, value: 0 }, Op::Ret { value: vec![1] }],
     }],
     vec![Entry {
       name: "bad_entry".into(),
@@ -742,10 +744,9 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
   assert!(p_entry.check().unwrap_err().contains("pointer"));
 
   // Hint producing or keyed by MutPtr -> rejected.
-  for (r#type, key_type) in [
-    (mut_ptr(Type::Field), Type::Field),
-    (Type::Field, mut_ptr(Type::Field)),
-  ] {
+  for (r#type, key_type) in
+    [(mut_ptr(Type::Field), Type::Field), (Type::Field, mut_ptr(Type::Field))]
+  {
     let p_hint = make_program(
       vec![Function {
         name: "bad_hint".into(),
@@ -965,7 +966,9 @@ fn adversarial_stale_read_is_rejected_by_multi_stark() {
     .prove_traces("stale_target", &[], &[10], rec.final_clock, tampered)
     .unwrap();
   assert!(
-    backend.verify("stale_target", &[], &[10], rec.final_clock, &forged).is_err(),
+    backend
+      .verify("stale_target", &[], &[10], rec.final_clock, &forged)
+      .is_err(),
     "multi-stark MUST reject stale Read returning older (t_prev=1, val=10)"
   );
 
@@ -1040,9 +1043,7 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
   assert_eq!(rec.final_clock, 4);
 
   let honest = backend.prove("main", &[], &rec).unwrap();
-  backend
-    .verify("main", &[], &rec.output, rec.final_clock, &honest)
-    .unwrap();
+  backend.verify("main", &[], &rec.output, rec.final_clock, &honest).unwrap();
 
   // Inject an uncalled stealth ghost write row (`active = 1`) into `set_val` (fn 0)
   // that overwrites addr=0 from (ts=3, val=6) to (ts=6, val=106) at t_in=5, t0=6, t_out=7!
@@ -1084,9 +1085,7 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
     .prove_traces("main", &[], &rec.output, rec.final_clock, tampered)
     .unwrap();
   assert!(
-    backend
-      .verify("main", &[], &rec.output, rec.final_clock, &forged)
-      .is_err(),
+    backend.verify("main", &[], &rec.output, rec.final_clock, &forged).is_err(),
     "multi-stark MUST reject stealth uncalled ghost write row in mutable chip"
   );
 }
@@ -1321,7 +1320,8 @@ fn stark_pure_no_memoize_helper_proves_verifies_and_rejects_tamper() {
   // leaves an unmatched CALL pull of -1, so multi-stark MUST reject!
   let mut ghost = backend.build_traces(&rec).unwrap();
   let row0 = ghost[helper_layout.circuit_index].values[0..w].to_vec();
-  ghost[helper_layout.circuit_index].values[3 * w..4 * w].copy_from_slice(&row0);
+  ghost[helper_layout.circuit_index].values[3 * w..4 * w]
+    .copy_from_slice(&row0);
   let forged_ghost = backend
     .prove_traces("mut_caller", &[3], &rec.output, rec.final_clock, ghost)
     .unwrap();
@@ -1433,7 +1433,9 @@ fn stark_pure_no_memoize_entry_and_pure_memoized_caller_prove_and_verify() {
   assert_eq!(rec2.mutable_queries.table(0).unwrap().len(), 2);
   let proof2 = backend.prove("entry_memo_caller", &[7], &rec2).unwrap();
   backend.verify("entry_memo_caller", &[7], &[38], 0, &proof2).unwrap();
-  assert!(backend.verify("entry_memo_caller", &[7], &[37], 0, &proof2).is_err());
+  assert!(
+    backend.verify("entry_memo_caller", &[7], &[37], 0, &proof2).is_err()
+  );
 }
 
 #[test]
@@ -1526,7 +1528,8 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
 }
 
 #[test]
-fn no_memoize_roundtrips_through_v3_binary_artifact_and_json_and_preserves_v2() {
+fn no_memoize_roundtrips_through_v3_binary_artifact_and_json_and_preserves_v2()
+{
   // 1. Pure memoized program stays version 2 and omits both flags in JSON.
   let pure_v2 = make_program(
     vec![Function {
@@ -1623,4 +1626,56 @@ fn no_memoize_roundtrips_through_v3_binary_artifact_and_json_and_preserves_v2() 
   bad_bytes[pos + 4] = 4;
   let err = Package::decode(&bad_bytes).unwrap_err();
   assert!(err.contains("function flags tag 4"), "{err}");
+}
+
+#[test]
+fn lean_exported_mutable_and_no_memoize_decodes_and_executes() {
+  let ixa_bytes = include_bytes!("fixtures/lean_mutable_cross.ixa");
+  let json_str = include_str!("fixtures/lean_mutable_cross.json");
+
+  let pkg = Package::decode(ixa_bytes).expect("decode Lean-exported v3 .ixa");
+  let from_json: Program =
+    serde_json::from_str(json_str).expect("decode Lean-exported JSON");
+  assert_eq!(pkg.program, from_json);
+  assert_eq!(pkg.program.version, 3);
+  assert!(!pkg.program.functions[0].is_mutable);
+  assert!(pkg.program.functions[0].no_memoize);
+  assert!(pkg.program.functions[1].is_mutable);
+  assert!(!pkg.program.functions[1].no_memoize);
+
+  let checked = pkg.program.check().expect("check Lean-exported program");
+  let rec = checked.execute("cross_demo", vec![3, 7]).unwrap();
+  // swap + bump_val(+10): (7 + 10, 3 + 10) = (17, 13)
+  assert_eq!(rec.output, vec![17, 13]);
+  // ZERO hashmap queries (both functions use append-only push log)!
+  assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.mutable_queries.table(0).unwrap().len(), 2);
+  assert_eq!(rec.mutable_queries.table(1).unwrap().len(), 1);
+  // 1 entry bump + 2 alloc + 4 read + 2 write = 9 clock ticks
+  assert_eq!(rec.final_clock, 9);
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn stark_lean_exported_mutable_and_no_memoize_proves_and_verifies() {
+  let ixa_bytes = include_bytes!("fixtures/lean_mutable_cross.ixa");
+  let pkg = Package::decode(ixa_bytes).expect("decode Lean-exported v3 .ixa");
+  let checked = pkg.program.check().expect("check Lean-exported program");
+  let rec = checked.execute("cross_demo", vec![11, 29]).unwrap();
+  assert_eq!(rec.output, vec![39, 21]);
+  assert_eq!(rec.queries.len(), 0);
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .unwrap();
+  let proof = backend.prove("cross_demo", &[11, 29], &rec).unwrap();
+  backend
+    .verify("cross_demo", &[11, 29], &[39, 21], rec.final_clock, &proof)
+    .unwrap();
+  // Wrong output rejected!
+  assert!(
+    backend
+      .verify("cross_demo", &[11, 29], &[39, 22], rec.final_clock, &proof)
+      .is_err()
+  );
 }
