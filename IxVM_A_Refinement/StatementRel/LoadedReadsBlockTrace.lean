@@ -353,6 +353,6 @@ theorem get_ci_block_trace_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, htables, ?_⟩
     simp only [GetCIBlockTraceResult, hc_info]
     exact ⟨blobs, tree, v977, hhp.sub (by rw [hc1071]; intro x hx; simp [hx]), built,
-      loadValue_snoc m978 v977, htrace.mono ext_snoc (fun _ hm => hm)⟩
+      loadValue_snoc_ix m978 v977, htrace.mono ext_snoc (fun _ hm => hm)⟩
 
 end IxVM.Refinement.Ingress

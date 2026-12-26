@@ -73,31 +73,31 @@ theorem hashedBlockAt_of_get_ci_ctor {c : Core.Ctx} {cs : List (Call F)} (hg : C
   | defn d =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld'.symm.trans hld)) (defnValShape_ne_ctor d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld'.symm.trans hld)) (defnValShape_ne_ctor d _ _ _ _ _ _ _ _ _ _ _)
   | axio _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld'.symm.trans hld)
+    have heq := ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | quot _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld'.symm.trans hld)
+    have heq := ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | recr _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld'.symm.trans hld)
+    have heq := ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | dPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, d, _, _, _, _, _, _, _, hld', _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld'.symm.trans hld)) (defnValShape_ne_ctor d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld'.symm.trans hld)) (defnValShape_ne_ctor d _ _ _ _ _ _ _ _ _ _ _)
   | rPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hld',
       _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld'.symm.trans hld)
+    have heq := ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | muts _ =>
     rw [hinfo] at hres
@@ -106,13 +106,13 @@ theorem hashedBlockAt_of_get_ci_ctor {c : Core.Ctx} {cs : List (Call F)} (hg : C
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hld',
       _, _, _, _, _, _, _, _, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld'.symm.trans hld)
+    have heq := ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | cPrj p =>
     rw [hinfo] at hres
     obtain ⟨_, _, blkBytes, cb, ms, _, _, _, hh, ha', hex, _, hms, _, _, hld',
       _, _, _, _, _, _, blkPtr, b', hb_eq, hb', rfl, _⟩ := hres
-    have hv := ok_inj (hld'.symm.trans hld)
+    have hv := ok_inj_ix (hld'.symm.trans hld)
     injection hv with _ _ hl
     injection hl with _ hl
     injection hl with _ hl

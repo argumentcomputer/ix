@@ -97,14 +97,14 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
     ev286, ev333, ev353, heq354, ev368, ev427, ev404, ev488, ev546, ev524,
     ev594, ld613, hm629, ev678, rfl, rfl, hc636⟩ := Obs.«KernelRoles::load_role_table».obs ev
   obtain ⟨ab, hab, hix_b⟩ := ha
-  have hv1 : v1 = Ingress.digestV ab := Ingress.load_repAddressRef hab ld11
+  have hv1 : v1 = Ingress.digestV64 ab := Ingress.load_repAddressRef hab ld11
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
   have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = a := by
-    rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
+    rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj hv1 hproj]
     exact hix_b
-  have hst0 : Ingress.Stream m93 bytes v55 := hst.mono ext2
+  have hst0 : Ingress.Stream64 m93 bytes v55 := hst.mono ext2
   -- the header
   obtain ⟨rfl, b0, r0, p0, rfl, hs0, ht0⟩ := Deserialize.readByte_refines hst0 ev135.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht0
@@ -156,7 +156,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
   obtain ⟨rfl, -, rfl⟩ := htupE
   subst hbsE
   -- the end of the stream
-  rcases Ingress.stream_inv (hsE.mono ev594.heap_extends) ld613 with ⟨rfl, -⟩ | ⟨x, xs, tl, -, hv, -⟩
+  rcases Ingress.stream64_inv (hsE.mono ev594.heap_extends) ld613 with ⟨rfl, -⟩ | ⟨x, xs, tl, -, hv, -⟩
   swap
   · injection hv with _ hc _
     exact absurd hc (by decide)

@@ -44,14 +44,14 @@ set_option linter.unnecessarySimpa false
 
 private theorem addrVal_of_load_env {h : Heap F} {p v : SourceValue F} {a : _root_.Address}
     (ha : BaseSeams.addr h p a) (hl : loadValue h p = .ok v) :
-    ∃ d : Address64, v = Ingress.digestV d ∧ ixAddr d = a := by
+    ∃ d : Address64, v = Ingress.digestV64 d ∧ ixAddr d = a := by
   obtain ⟨d, hd, hix⟩ := ha
   exact ⟨d, Ingress.load_repAddressRef hd hl, hix⟩
 
 private theorem addr_of_snoc_env {h : Heap F} {d : Address64} {a : _root_.Address}
     (hix : ixAddr d = a) :
-    BaseSeams.addr (h ++ [Ingress.digestV d]) (.ptr (Ingress.digestV d).type h.length) a :=
-  ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc h (Ingress.digestV d)), hix⟩
+    BaseSeams.addr (h ++ [Ingress.digestV64 d]) (.ptr (Ingress.digestV64 d).type h.length) a :=
+  ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc_ix h (Ingress.digestV64 d)), hix⟩
 
 private theorem mutShape_of_repMutConst_env {h : Heap F} {m : Ixon.MutConst}
     {v : SourceValue F} (hr : RepMutConst h m v) : Specs.Callees.MutShape h m v := by
@@ -173,7 +173,7 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
          ixAddr d_a = addr →
          (((∃ n, lim = some n) ∧ x_v = .field 3) ∨ (lim = none ∧ x_v = .field 4)) →
          ObsFn Obs.W "IxVMCompat::check_owned"
-           [Ingress.digestV d_b, x_v, Ingress.digestV d_a] h r h' calls →
+           [Ingress.digestV64 d_b, x_v, Ingress.digestV64 d_a] h r h' calls →
          V.HashedCollision extra calls ∨
          (Heap.Extends h h' ∧
           ClaimableSeed calls t addr ∧
@@ -220,16 +220,16 @@ private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
     · intro d_b d_a x_v r addr h h' calls hfuel hix_b hix_a hv ev
       obtain ⟨v1, m2, cs12, m18, v35, m36, cs46, m59, cs72, m85,
         rfl, ev14, rfl, ev48, rfl, ev74, hc95⟩ := Obs.«IxVMCompat::check_owned».obs ev
-      have ext_s1 := Heap.Extends.snoc h (Ingress.digestV d_b)
+      have ext_s1 := Heap.Extends.snoc h (Ingress.digestV64 d_b)
       rcases role_ctx_for_validator_lim_spec (V := V) hadm hb_extra (addr_of_snoc_env hix_b)
           ev14 with
         hcoll | ⟨ext_rc, hrc_v⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc95]; simp [hcl]) hcoll)
       have hrc := rcLim_of_validator hlim hv hrc_v
-      have ext_s2 := Heap.Extends.snoc m2 (Ingress.digestV d_a)
+      have ext_s2 := Heap.Extends.snoc m2 (Ingress.digestV64 d_a)
       obtain ⟨ext_ac, hseed⟩ :=
         assert_claimable_lim_spec (hrc.mono ext_s2) (addr_of_snoc_env hix_a) ev48
-      have ext_s3 := Heap.Extends.snoc m36 (Ingress.digestV d_a)
+      have ext_s3 := Heap.Extends.snoc m36 (Ingress.digestV64 d_a)
       have hlt_ewa_calls : cs72.length < calls.length := by
         rw [hc95]
         simp only [List.length_cons, List.length_append]
@@ -703,7 +703,7 @@ theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
     {h h' : Heap F} {calls : List (Call F)}
     (hix_b : ixAddr d_b = b.address) (hix_a : ixAddr d_a = addr)
     (hv : ((∃ n, lim = some n) ∧ x_v = .field 3) ∨ (lim = none ∧ x_v = .field 4))
-    (ev : ObsFn W "IxVMCompat::check_owned" [Ingress.digestV d_b, x_v, Ingress.digestV d_a] h r h' calls) :
+    (ev : ObsFn W "IxVMCompat::check_owned" [Ingress.digestV64 d_b, x_v, Ingress.digestV64 d_a] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧ ClaimableSeed calls t addr ∧
       ∃ recs : List (TopRec calls b.address t lim),

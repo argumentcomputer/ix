@@ -578,7 +578,7 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
       u32_fromField_4x (by omega) op_m1 ev_ff1 ev_tb1
     have hc0 := c0.toNat_lt; have hc1 := c1.toNat_lt; have hc2 := c2.toNat_lt; have hc3 := c3.toNat_lt
     have hq_eq : c1.toNat = ch.toNat / 64 := by omega
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_x1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_x1
     have hm64 := PrimInt.field_mul_eq op_64q; subst hm64
     have hrem := PrimInt.field_sub_eq op_rem; subst hrem
     rw [cast_sub_mul64 (by omega)] at op_a1
@@ -603,8 +603,8 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
     obtain ⟨c0, c1, c2, c3, rfl, rfl, rfl, rfl, rfl, rfl, hpack1⟩ :=
       u32_fromField_4x (by omega) op_m1 ev_ff1 ev_tb1
     have hc0 := c0.toNat_lt; have hc1 := c1.toNat_lt; have hc2 := c2.toNat_lt; have hc3 := c3.toNat_lt
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_x1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_x2
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_x1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_x2
     have hm256 := PrimInt.field_mul_eq op_256x2; subst hm256
     have hq1_f := PrimInt.field_add_eq op_q1; subst hq1_f
     have hq1_cast : (c1.toNat : F) + 256 * (c2.toNat : F) = ((c1.toNat + 256 * c2.toNat : Nat) : F) := by
@@ -618,7 +618,7 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
       u32_fromField_4x (by omega) op_m2 ev_ff2 ev_tb2
     have hd0 := d0.toNat_lt; have hd1 := d1.toNat_lt; have hd2 := d2.toNat_lt; have hd3 := d3.toNat_lt
     have hq2_val : d1.toNat = ch.toNat / 4096 := by omega
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_y1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_y1
     have hm64_2 := PrimInt.field_mul_eq op_64q2; subst hm64_2
     have hr1 := PrimInt.field_sub_eq op_r1; subst hr1
     rw [cast_sub_mul64 (by omega)] at op_a1
@@ -653,8 +653,8 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
     obtain ⟨c0, c1, c2, c3, rfl, rfl, rfl, rfl, rfl, rfl, hpack1⟩ :=
       u32_fromField_4x (by omega) op_m1 ev_ff1 ev_tb1
     have hc0 := c0.toNat_lt; have hc1 := c1.toNat_lt; have hc2 := c2.toNat_lt; have hc3 := c3.toNat_lt
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_x1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_x2
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_x1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_x2
     have hm256 := PrimInt.field_mul_eq op_256x2; subst hm256
     have hq1_f := PrimInt.field_add_eq op_q1; subst hq1_f
     have hq1_cast : (c1.toNat : F) + 256 * (c2.toNat : F) = ((c1.toNat + 256 * c2.toNat : Nat) : F) := by
@@ -668,8 +668,8 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
     obtain ⟨d0, d1, d2, d3, rfl, rfl, rfl, rfl, rfl, rfl, hpack2⟩ :=
       u32_fromField_4x (by omega) op_m2 ev_ff2 ev_tb2
     have hd0 := d0.toNat_lt; have hd1 := d1.toNat_lt; have hd2 := d2.toNat_lt; have hd3 := d3.toNat_lt
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_y1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_y2
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_y1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_y2
     have hm256_2 := PrimInt.field_mul_eq op_256y2; subst hm256_2
     have hq2_f := PrimInt.field_add_eq op_q2; subst hq2_f
     have hq2_cast : (d1.toNat : F) + 256 * (d2.toNat : F) = ((d1.toNat + 256 * d2.toNat : Nat) : F) := by
@@ -684,7 +684,7 @@ theorem utf8_encode_prepend_step (c : ScopedCtx)
       u32_fromField_4x (by omega) op_m3 ev_ff3 ev_tb3
     have he0 := e0.toNat_lt; have he1 := e1.toNat_lt; have he2 := e2.toNat_lt; have he3 := e3.toNat_lt
     have hq3_val : e1.toNat = ch.toNat / 262144 := by omega
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_z1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_z1
     have hm64_3 := PrimInt.field_mul_eq op_64q3; subst hm64_3
     have hr2 := PrimInt.field_sub_eq op_r2; subst hr2
     rw [cast_sub_mul64 (by omega)] at op_a1
@@ -761,14 +761,14 @@ theorem klimbs_scalar_value_step (c : ScopedCtx)
         TagN.u64Value w.toNat := Lib.repU64_eq hw
     simp only [TagN.u64Value, Value.tuple.injEq, List.cons.injEq, and_true] at hwu
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hwu
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b3
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b4
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b3
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b4
     have hh1 := PrimInt.field_add_eq op_h1; subst hh1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b5
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b5
     have hh2 := PrimInt.field_add_eq op_h2; subst hh2
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b6
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b6
     have hh3 := PrimInt.field_add_eq op_h3; subst hh3
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b7
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b7
     have hh4 := PrimInt.field_add_eq op_h4; subst hh4
     obtain ⟨hiz_r, rfl⟩ := Lib.is_zero_field ev_iz
     have hhi_zero :
@@ -791,11 +791,11 @@ theorem klimbs_scalar_value_step (c : ScopedCtx)
         simpa [Nat.cast_add] using hhi_zero
       exact (NatAux.natCast_inj (by show _ < 18446744069414584321; omega) (by show _ < 18446744069414584321; omega)).mp hcast
     have hw_lt24 : w.toNat < 16777216 := u64_lt_24_of_hi_zero hwn hhi_sum
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b0
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b0
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b1
     have hb1s := PrimInt.field_mul_eq op_b1s; subst hb1s
     have hlo1 := PrimInt.field_add_eq op_lo1; subst hlo1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b2
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b2
     have hb2s := PrimInt.field_mul_eq op_b2s; subst hb2s
     have hcp := PrimInt.field_add_eq op_cp; subst hcp
     have hcp_eq :
@@ -820,14 +820,14 @@ theorem klimbs_scalar_value_step (c : ScopedCtx)
         TagN.u64Value w.toNat := Lib.repU64_eq hw
     simp only [TagN.u64Value, Value.tuple.injEq, List.cons.injEq, and_true] at hwu
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hwu
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b3
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b4
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b3
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b4
     have hh1 := PrimInt.field_add_eq op_h1; subst hh1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b5
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b5
     have hh2 := PrimInt.field_add_eq op_h2; subst hh2
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b6
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b6
     have hh3 := PrimInt.field_add_eq op_h3; subst hh3
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b7
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b7
     have hh4 := PrimInt.field_add_eq op_h4; subst hh4
     obtain ⟨hiz_r, rfl⟩ := Lib.is_zero_field ev_iz
     have hhi_zero :
@@ -850,11 +850,11 @@ theorem klimbs_scalar_value_step (c : ScopedCtx)
         simpa [Nat.cast_add] using hhi_zero
       exact (NatAux.natCast_inj (by show _ < 18446744069414584321; omega) (by show _ < 18446744069414584321; omega)).mp hcast
     have hw_lt24 : w.toNat < 16777216 := u64_lt_24_of_hi_zero hwn hhi_sum
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b0
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b1
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b0
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b1
     have hb1s := PrimInt.field_mul_eq op_b1s; subst hb1s
     have hlo1 := PrimInt.field_add_eq op_lo1; subst hlo1
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_b2
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_b2
     have hb2s := PrimInt.field_mul_eq op_b2s; subst hb2s
     have hcp := PrimInt.field_add_eq op_cp; subst hcp
     have hcp_eq :

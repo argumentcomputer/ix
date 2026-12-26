@@ -13,9 +13,8 @@ below `2^32` first (`UInt32::less_than_fields(0, len)`, `lt_fields_zero_spec`), 
 stream of `len < 2^32` bytes (`read_finite_byte_stream_spec`). `IxVMCompat::io_get_info` returns
 an arbitrary hint and leaves the heap unchanged (`io_get_info_spec`).
 
-Also re-exports the 64-byte `B2M16` byte-stream and address-value aliases (`bv`, `Stream`,
-`digestV`, `proj_digestV`, `digest_eq_of_proj`, `u8_toField`, `address_to_fields_spec`) on
-`IxVM.Refinement.Obs.W`.
+Also re-exports the 64-byte `B2M16` digest-value helpers (`type_tuple_ix`,
+`digestV64`, `proj_digestV64`, `digest64_eq_of_proj`) on `IxVM.Refinement.Obs.W`.
 -/
 
 set_option maxHeartbeats 8000000
@@ -31,47 +30,26 @@ namespace IxVM.Refinement.Ingress
 open IxVM_A (F)
 open IxVM.Refinement.Obs
 
-/-! ## Shared 64-byte value and stream aliases on `Obs.W` -/
+/-! ## Shared 64-byte value and digest helpers on `Obs.W` -/
 
-abbrev bv (b : UInt8) : SourceValue F := bv64 b
-
-abbrev Stream (h : Heap F) (bytes : List UInt8) (ptr : SourceValue F) : Prop :=
-  Stream64 h bytes ptr
-
-theorem Stream.mono {h h' : Heap F} (ext : Heap.Extends h h') {bytes : List UInt8}
-    {ptr : SourceValue F} (hs : Stream h bytes ptr) : Stream h' bytes ptr :=
-  Stream64.mono ext hs
-
-abbrev stream_inv := @stream64_inv
-abbrev stream_nil_snoc := stream64_nil_snoc
-abbrev stream_cons_snoc := @stream64_cons_snoc
-abbrev loadValue_snoc := loadValue_snoc_ix
-abbrev ok_inj := @ok_inj_ix
-
-theorem type_tuple (vs : List (SourceValue F)) :
+theorem type_tuple_ix (vs : List (SourceValue F)) :
     (Value.tuple vs).type = .tuple (vs.map Value.type) := by
   simp [Value.type]
 
-abbrev digestV (d : Vector UInt8 64) : SourceValue F :=
+abbrev digestV64 (d : Vector UInt8 64) : SourceValue F :=
   .tuple (IxVM.Refinement.addrCell64 d)
 
-theorem proj_digestV (d : Vector UInt8 64) (i : Nat) (hi : i < 64) :
-    projectValue (digestV d) i = .ok (bv d[i]) :=
+theorem proj_digestV64 (d : Vector UInt8 64) (i : Nat) (hi : i < 64) :
+    projectValue (digestV64 d) i = .ok (bv64 d[i]) :=
   IxVM.Refinement.projectValue_addrCell64 d i hi
 
-theorem digest_eq_of_proj {d₁ d₂ : Vector UInt8 64} {v : SourceValue F}
-    (hv : v = digestV d₁)
-    (h : ∀ i, (hi : i < 64) → projectValue v i = .ok (bv d₂[i])) : d₂ = d₁ := by
+theorem digest64_eq_of_proj {d₁ d₂ : Vector UInt8 64} {v : SourceValue F}
+    (hv : v = digestV64 d₁)
+    (h : ∀ i, (hi : i < 64) → projectValue v i = .ok (bv64 d₂[i])) : d₂ = d₁ := by
   subst hv
   apply Vector.ext
   intro i hi
-  exact (bv64_inj (ok_inj_ix ((proj_digestV d₁ i hi).symm.trans (h i hi)))).symm
-
-theorem u8_toField {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W "UInt8::to_field" [x] h r h' cs) : r = x ∧ h' = h :=
-  Lib.u8_to_field_spec ev
-
-abbrev address_to_fields_spec := @address_to_fields64_spec
+  exact (bv64_inj (ok_inj_ix ((proj_digestV64 d₁ i hi).symm.trans (h i hi)))).symm
 
 /-- The cast of naturals below `3 * 2^32` into the field is injective. -/
 theorem natCast_inj3 {a b : Nat} (ha : a < 3 * 4294967296) (hb : b < 3 * 4294967296)
@@ -146,7 +124,7 @@ private theorem obsLetPairU8_ix {locals : Environment F Nat} {b0 b1 u0 u1 : Stri
       (.letValue (.tuple [.bind u0, .bind u1])
         (.call "UInt8::from_fields" (some []) [.var b0, .var b1]) body) h r h' cs) :
     ∃ (a b : UInt8) (c' : List (Call F)),
-      ObsExpr W [] ((u0, bv a) :: (u1, bv b) :: locals) body h r h' c' := by
+      ObsExpr W [] ((u0, bv64 a) :: (u1, bv64 b) :: locals) body h r h' c' := by
   obtain ⟨inp, m, bs, _, c2, dv, mt, db, -⟩ := d.letValue_inv
   obtain ⟨vs, hm, _, _, args0, evc, -⟩ := dv.call_inv
   rw [instanceName_plain_some] at evc
@@ -167,8 +145,8 @@ private theorem obsLetPairU8_ix {locals : Environment F Nat} {b0 b1 u0 u1 : Stri
   obtain ⟨rfl, rfl⟩ := e
   let a := UInt8.ofNatLT na hna
   let b := UInt8.ofNatLT nb hnb
-  have ha : (Value.field (na : F) : SourceValue F) = bv a := by simp [bv, bv64, a]
-  have hb : (Value.field (nb : F) : SourceValue F) = bv b := by simp [bv, bv64, b]
+  have ha : (Value.field (na : F) : SourceValue F) = bv64 a := by simp [bv64, a]
+  have hb : (Value.field (nb : F) : SourceValue F) = bv64 b := by simp [bv64, b]
   rw [hka, hkb, ha, hb] at db
   exact ⟨a, b, c2, db⟩
 
@@ -179,7 +157,7 @@ private theorem obsLetPairU8Zero_ix {locals : Environment F Nat} {b0 u0 u1 : Str
       (.letValue (.tuple [.bind u0, .bind u1])
         (.call "UInt8::from_fields" (some []) [.var b0, .literal 0]) body) h r h' cs) :
     ∃ (a b : UInt8) (c' : List (Call F)),
-      ObsExpr W [] ((u0, bv a) :: (u1, bv b) :: locals) body h r h' c' := by
+      ObsExpr W [] ((u0, bv64 a) :: (u1, bv64 b) :: locals) body h r h' c' := by
   obtain ⟨inp, m, bs, _, c2, dv, mt, db, -⟩ := d.letValue_inv
   obtain ⟨vs, hm, _, _, args0, evc, -⟩ := dv.call_inv
   rw [instanceName_plain_some] at evc
@@ -200,8 +178,8 @@ private theorem obsLetPairU8Zero_ix {locals : Environment F Nat} {b0 u0 u1 : Str
   obtain ⟨rfl, rfl⟩ := e
   let a := UInt8.ofNatLT na hna
   let b := UInt8.ofNatLT nb hnb
-  have ha : (Value.field (na : F) : SourceValue F) = bv a := by simp [bv, bv64, a]
-  have hb : (Value.field (nb : F) : SourceValue F) = bv b := by simp [bv, bv64, b]
+  have ha : (Value.field (na : F) : SourceValue F) = bv64 a := by simp [bv64, a]
+  have hb : (Value.field (nb : F) : SourceValue F) = bv64 b := by simp [bv64, b]
   rw [hka, hkb, ha, hb] at db
   exact ⟨a, b, c2, db⟩
 
@@ -209,35 +187,35 @@ private theorem obsStoreNilStream_ix {locals : Environment F Nat} {h h' : Heap F
     {r : SourceValue F} {cs : List (Call F)}
     (d : ObsExpr W [] locals
       (.store (.construct "Lists::Node" (some [.field]) "Nil" [])) h r h' cs) :
-    Heap.Extends h h' ∧ Stream h' [] r := by
+    Heap.Extends h h' ∧ Stream64 h' [] r := by
   obtain ⟨v, m, dc, rfl, rfl⟩ := d.store_inv
   obtain ⟨vs, a0, rfl⟩ := dc.construct_inv
   obtain ⟨rfl, rfl, rfl⟩ := a0.nil_inv
   rw [byteStream_inst_ix]
   simp only [Value.type]
-  exact ⟨Heap.Extends.snoc _ _, stream_nil_snoc _⟩
+  exact ⟨Heap.Extends.snoc _ _, stream64_nil_snoc _⟩
 
 private theorem obsStoreConsVar_ix {locals : Environment F Nat} {uVar : String} {a : UInt8}
     {tailExpr : Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
     {n : Nat}
-    (hu : locals.find? (·.1 == uVar) = some (uVar, bv a))
+    (hu : locals.find? (·.1 == uVar) = some (uVar, bv64 a))
     (d : ObsExpr W [] locals
       (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var uVar, tailExpr])) h r h' cs)
     (htail : ∀ rt ht ct, ObsExpr W [] locals tailExpr h rt ht ct →
-      Heap.Extends h ht ∧ ∃ bs : List UInt8, bs.length = n ∧ Stream ht bs rt) :
-    Heap.Extends h h' ∧ ∃ bs : List UInt8, bs.length = n + 1 ∧ Stream h' bs r := by
+      Heap.Extends h ht ∧ ∃ bs : List UInt8, bs.length = n ∧ Stream64 ht bs rt) :
+    Heap.Extends h h' ∧ ∃ bs : List UInt8, bs.length = n + 1 ∧ Stream64 h' bs r := by
   obtain ⟨v, m, dc, rfl, rfl⟩ := d.store_inv
   obtain ⟨vs, a0, rfl⟩ := dc.construct_inv
   obtain ⟨v0, _, _, _, _, rfl, d0, a1, -⟩ := a0.cons_inv
   obtain ⟨v1, _, _, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
   obtain ⟨lu, rfl, rfl⟩ := d0.var_inv
-  have hv0 : v0 = bv a := (Prod.mk.inj (Option.some.inj (lu.symm.trans hu))).2
+  have hv0 : v0 = bv64 a := (Prod.mk.inj (Option.some.inj (lu.symm.trans hu))).2
   subst hv0
   obtain ⟨ext1, bs, hlen, hst⟩ := htail _ _ _ d1
   rw [byteStream_inst_ix]
   simp only [Value.type]
-  exact ⟨ext1.trans (Heap.Extends.snoc _ _), a :: bs, by simp [hlen], stream_cons_snoc (x := a) hst⟩
+  exact ⟨ext1.trans (Heap.Extends.snoc _ _), a :: bs, by simp [hlen], stream64_cons_snoc (x := a) hst⟩
 
 private theorem selectArm_lit_match {n k : Nat} (hn : n < 4294967296) (hk : k < 8)
     {body : Generic.Expr F} {arms : List (Generic.Pattern F × Generic.Expr F)}
@@ -258,7 +236,7 @@ bytes (8 bytes per loop step, 0..7 byte tails inline). -/
 theorem read_byte_stream_spec : ∀ (n : Nat) {ch idx r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}, n < 4294967296 →
     ObsFn W "IxByteStream::read_byte_stream" [ch, idx, .field (n : F)] h r h' cs →
-    Heap.Extends h h' ∧ ∃ bytes : List UInt8, bytes.length = n ∧ Stream h' bytes r := by
+    Heap.Extends h h' ∧ ∃ bytes : List UInt8, bytes.length = n ∧ Stream64 h' bytes r := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -424,7 +402,7 @@ theorem read_finite_byte_stream_spec {ch idx len r : SourceValue F} {h h' : Heap
     {cs : List (Call F)}
     (ev : ObsFn W "IxByteStream::read_finite_byte_stream" [ch, idx, len] h r h' cs) :
     Heap.Extends h h' ∧ ∃ bytes : List UInt8, bytes.length < 4294967296 ∧
-      len = .field (bytes.length : F) ∧ Stream h' bytes r := by
+      len = .field (bytes.length : F) ∧ Stream64 h' bytes r := by
   rcases «IxByteStream::read_finite_byte_stream».obs ev with
     ⟨m2, cs13, ev15, he39, hm38, -⟩ | ⟨v1, m2, cs13, cs51, ev15, hne44, ev53, -⟩
   · obtain ⟨n, hn, rfl, hr, hm2⟩ := lt_fields_zero_spec ev15
@@ -434,7 +412,7 @@ theorem read_finite_byte_stream_spec {ch idx len r : SourceValue F} {h h' : Heap
       simp only [show 0 < n by omega, ↓reduceIte] at hr
       exact one_ne_zero (Value.field.inj hr).symm
     subst hn0 he39 hm38
-    exact ⟨Heap.Extends.snoc _ _, [], by decide, by simp, stream_nil_snoc h⟩
+    exact ⟨Heap.Extends.snoc _ _, [], by decide, by simp, stream64_nil_snoc h⟩
   · obtain ⟨n, hn, rfl, rfl, hm2⟩ := lt_fields_zero_spec ev15
     subst m2
     obtain ⟨ext1, bytes, hlen, hst⟩ := read_byte_stream_spec n hn ev53
@@ -444,7 +422,7 @@ theorem read_finite_byte_stream_spec {ch idx len r : SourceValue F} {h h' : Heap
 theorem io_get_info_spec {ch key r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "IxVMCompat::io_get_info" [ch, key] h r h' cs) : h' = h := by
   obtain ⟨k2, v9, m18, cs26, he5, ev28, he37, ty4, -⟩ := «IxVMCompat::io_get_info».obs ev
-  obtain ⟨hm18, -⟩ := address_to_fields_spec ev28
+  obtain ⟨hm18, -⟩ := address_to_fields64_spec ev28
   rw [he37, hm18]
 
 end IxVM.Refinement.Ingress

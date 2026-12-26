@@ -74,7 +74,7 @@ def verifyCellsCoreGroundedPin : SpecHashPin :=
 
 def compileAndFinalizePin : SpecHashPin :=
   { declName := `Ix.CompileM.compileAndFinalize
-    expectedSha256 := "de707270021549240b31759e3d1971b29ccb95875d763fa26bd1c77d60055f8f" }
+    expectedSha256 := "cdd5035537d84f2d7161bf18fac1d3f449c917e7e26cdd9704d21d50bd954d5c" }
 
 def verifyElabV1SpecPins : Array SpecHashPin := #[
   { declName := `Ix.Frontend.VerifyElabV1.verifyPairedElabV1

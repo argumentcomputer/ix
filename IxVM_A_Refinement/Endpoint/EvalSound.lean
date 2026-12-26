@@ -2705,7 +2705,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_s0
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_tagn2
   obtain ⟨rfl, tag, n1, restPtr1, hok_tag, hs_n1, htagn_tup⟩ :=
-    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream.mono ext_hash hst_raw) ev_tagn.erase
+    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream64.mono ext_hash hst_raw) ev_tagn.erase
   simp only [Nat.zero_add] at hok_tag hs_n1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htagn_tup
   obtain ⟨rfl, rfl⟩ := htagn_tup
@@ -2778,7 +2778,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs1
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_fmt2
   obtain ⟨rfl, fmtByte, restFmt, _, hcons_fmt, hs_fmt, htup_fmt⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
   injection htup_fmt with htup_fmt'; simp only [List.cons.injEq, and_true] at htup_fmt'
   obtain ⟨rfl, rfl⟩ := htup_fmt'
   obtain ⟨hu8_fmt, hdrop_fmt, -⟩ := Deserialize.getU8_of_drop_cons hcons_fmt
@@ -2802,7 +2802,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs2
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_val2
   obtain ⟨rfl, valByte, restVal, _, hcons_val, hs_val, htup_val⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono ext_eq4 hs_fmt) ev_val.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono ext_eq4 hs_fmt) ev_val.erase
   injection htup_val with htup_val'; simp only [List.cons.injEq, and_true] at htup_val'
   obtain ⟨rfl, rfl⟩ := htup_val'
   obtain ⟨hu8_val, hdrop_val, -⟩ := Deserialize.getU8_of_drop_cons hcons_val
@@ -2829,7 +2829,7 @@ theorem verify_claim_decode_eval_spec
   obtain ⟨_, _, _, _, _, rfl, d_sc0, a_sc1, rfl⟩ := a_scrut.cons_inv
   obtain ⟨l_sc0, rfl, rfl⟩ := d_sc0.var_inv; simp at l_sc0; subst l_sc0
   obtain ⟨rfl, rfl, rfl⟩ := a_sc1.nil_inv
-  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField ev_scrut
+  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField_ix ev_scrut
   subst v_scrut m_scrut
   have hsub_arm : ∀ cl ∈ c_arm, cl ∈ calls := fun cl hcl =>
     hsub_run cl (by simp [hcl])
@@ -2864,7 +2864,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs3
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_ctx3
   obtain ⟨ext_ctx, ctx₀, kCtx, _, _, _, hget_ctx, htup_ctx, haddr_bind, hax_none, hs_ctx⟩ :=
-    Claim.get_claim_context_spec (Ingress.Stream.mono ext_eqv hs_val) ev_ctx
+    Claim.get_claim_context_spec (Ingress.Stream64.mono ext_eqv hs_val) ev_ctx
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_ctx
   obtain ⟨rfl, rfl, rfl⟩ := htup_ctx
   -- `let rc = KernelRoles::load_role_ctx(binding, 3, axioms);`
@@ -2944,7 +2944,7 @@ theorem verify_claim_decode_eval_spec
   -- Align `Claim.getPayload 3 valByte` with the decoded fields
   have ext_rc0 := ev_rc.heap_extends
   obtain ⟨ext_in, hlen_in, _, _, htup_in, haddr_in, hs_in⟩ :=
-    Deserialize.getAddress_refines (Ingress.Stream.mono ext_rc0 hs_ctx) ev_in.erase
+    Deserialize.getAddress_refines (Ingress.Stream64.mono ext_rc0 hs_ctx) ev_in.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_in
   obtain ⟨rfl, rfl⟩ := htup_in
   rw [List.drop_drop] at hs_in

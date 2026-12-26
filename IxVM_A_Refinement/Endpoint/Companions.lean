@@ -79,7 +79,7 @@ open IxVM_A (F)
 open IxVM.Consistency
 open IxVM.Refinement (View Digest packDigest Hashed CircuitSound)
 open IxVM.Refinement.Core (RCRep addrTy red_mkAppN)
-open IxVM.Refinement.Ingress (Stream ixAddr)
+open IxVM.Refinement.Ingress (Stream64 ixAddr)
 open IxVM.Refinement.Obs
 open Ix (Claim)
 open Ix.Kernel (SetTheory)
@@ -115,7 +115,7 @@ theorem role_ctx_without_axioms_strips {rc r : SourceValue F} {h h' : Heap F}
       loadValue (h ++ [node]) (.ptr (.enum "KernelRoles::RoleCtxNode") h.length) = .ok node := by
     intro node hty
     rw [← hty]
-    exact Ingress.loadValue_snoc h node
+    exact Ingress.loadValue_snoc_ix h node
   match Obs.«KernelRoles::role_ctx_without_axioms».obs ev with
   | .Mk_Nil x_tbl x_lim ld hr hh hcs =>
     refine ⟨hcs, by rw [hh], x_tbl, _, .inl ⟨hh, hr⟩, ?_,
@@ -342,7 +342,7 @@ theorem validate_user_axioms_sound :
 
 private theorem bv_eq_of_u8_to_field {b : UInt8} {v : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (k : UInt8)
-    (ev : ObsFn W "UInt8::to_field" [Ingress.bv b] h v h' cs)
+    (ev : ObsFn W "UInt8::to_field" [Ingress.bv64 b] h v h' cs)
     (hv : v = .field (k.toNat : F)) :
     b = k ∧ h' = h := by
   obtain ⟨hr, hh, -⟩ := Obs.«UInt8::to_field».obs ev
@@ -359,16 +359,16 @@ private theorem bv_eq_of_u8_to_field {b : UInt8} {v : SourceValue F} {h h' : Hea
 
 private theorem read_byte_exact {s x_b x_s2 : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Stream h bytes s)
+    (hs : Stream64 h bytes s)
     (ev : ObsFn W "IxonDeserialize::read_byte" [s] h (.tuple [x_b, x_s2]) h' cs) :
     ∃ (b : UInt8) (rem : List UInt8),
-      bytes = b :: rem ∧ x_b = Ingress.bv b ∧ Stream h' rem x_s2 ∧ h' = h := by
+      bytes = b :: rem ∧ x_b = Ingress.bv64 b ∧ Stream64 h' rem x_s2 ∧ h' = h := by
   match Obs.«IxonDeserialize::read_byte».obs ev with
   | .run (ld11 := ld) (he30 := hr) (he45 := hh) .. =>
     subst hh
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
     obtain ⟨hb, hs2⟩ := hr
-    rcases Ingress.stream_inv hs ld with ⟨_, hv⟩ | ⟨b, rem, tail, hbytes, hv, htail⟩
+    rcases Ingress.stream64_inv hs ld with ⟨_, hv⟩ | ⟨b, rem, tail, hbytes, hv, htail⟩
     · simp at hv
     · injection hv with _ _ hargs
       simp only [List.cons.injEq, and_true] at hargs
@@ -379,10 +379,10 @@ without modifying the heap. -/
 theorem get_u64_le_stream :
     ∀ (n : Nat) (_ : n ≤ 8) {s x_w x_rest : SourceValue F} {bytes : List UInt8}
       {h h' : Heap F} {cs : List (Call F)},
-      Stream h bytes s →
+      Stream64 h bytes s →
       ObsFn W "IxonDeserialize::get_u64_le" [s, .field (n : F)] h (.tuple [x_w, x_rest]) h' cs →
       ∃ (pre rem : List UInt8),
-        bytes = pre ++ rem ∧ pre.length = n ∧ Stream h' rem x_rest ∧ h' = h := by
+        bytes = pre ++ rem ∧ pre.length = n ∧ Stream64 h' rem x_rest ∧ h' = h := by
   intro n
   induction n with
   | zero =>
@@ -407,7 +407,7 @@ theorem get_u64_le_stream :
     | .n0 (hv14 := hv) .. =>
       exact absurd (Value.field.inj hv) hne0
     | .other x_byte x_s m67 cs77 v81 x_s2 _ _ _ _ _ _ _ _ _ ld51 op102 ev79 he174 he254 _ =>
-      rcases Ingress.stream_inv hs ld51 with ⟨_, hv⟩ | ⟨b, tailBytes, tailPtr, hbytes, hv, htail⟩
+      rcases Ingress.stream64_inv hs ld51 with ⟨_, hv⟩ | ⟨b, tailBytes, tailPtr, hbytes, hv, htail⟩
       · simp at hv
       · injection hv with _ _ hargs
         simp only [List.cons.injEq, and_true] at hargs
@@ -430,13 +430,13 @@ theorem get_u64_le_stream :
 
 private theorem get_address_spec_ep {s_ptr r : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Ingress.Stream h bytes s_ptr)
+    (hs : Ingress.Stream64 h bytes s_ptr)
     (ev : ObsFn W "IxonDeserialize::get_address" [s_ptr] h r h' cs) :
     ∃ (a : Address64) (rem : List UInt8) (x_t x_s2 : SourceValue F),
       bytes = a.toList ++ rem ∧
       r = .tuple [x_t, x_s2] ∧
       RepAddress64Ref addrTy h' a x_t ∧
-      Ingress.Stream h' rem x_s2 ∧
+      Ingress.Stream64 h' rem x_s2 ∧
       Heap.Extends h h' ∧
       True := by
   obtain ⟨ext, hlen, x_t, x_s2, hr, hrep, hs2⟩ := Deserialize.getAddress_refines hs ev.erase
@@ -450,12 +450,12 @@ private theorem get_address_spec_ep {s_ptr r : SourceValue F} {bytes : List UInt
 optional `CircuitRef` trailer byte-for-byte. -/
 theorem skip_opt_circuit_ref_stream {s r : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Stream h bytes s)
+    (hs : Stream64 h bytes s)
     (ev : ObsFn W "KernelRoles::skip_opt_circuit_ref" [s] h r h' cs) :
     Heap.Extends h h' ∧
       ∃ (tail rem : List UInt8),
         bytes = tail ++ rem ∧
-        Stream h' rem r ∧
+        Stream64 h' rem r ∧
         (tail = [0] ∨ ∃ (vk : Address64) (entryBytes : List UInt8),
           entryBytes.length = 8 ∧ tail = 1 :: (vk.toList ++ entryBytes)) := by
   match Obs.«KernelRoles::skip_opt_circuit_ref».obs ev with
@@ -600,7 +600,7 @@ theorem load_eval_assumption_spec {leafAddr : Address64}
     have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
       Ingress.hashed_of_call (by rw [hcs]; simp [hcall]) hst
     have hdig : Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr := by
-      rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj rfl hproj]
+      rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj rfl hproj]
     have hst3 := hst.mono ext2
     obtain ⟨b0, rem0, hbytes, hb0, hrem0, hm_rb0⟩ := read_byte_exact hst3 ev_rb0
     subst hb0 hm_rb0
@@ -627,7 +627,7 @@ theorem load_eval_assumption_spec {leafAddr : Address64}
     rw [← hs4] at hrem4
     obtain ⟨ext_skip, trailer, rem5, hrem4_eq, hrem5, htrailer⟩ := skip_opt_circuit_ref_stream hrem4 ev_skip
     have hrem5_nil : rem5 = [] := by
-      rcases Ingress.stream_inv hrem5 ld_eof with ⟨hnil, _⟩ | ⟨_, _, _, _, hv, _⟩
+      rcases Ingress.stream64_inv hrem5 ld_eof with ⟨hnil, _⟩ | ⟨_, _, _, _, hv, _⟩
       · exact hnil
       · simp at hv
     subst hrem5_nil
@@ -791,7 +791,7 @@ theorem load_eval_assumptions_sound :
         have ext_step : Heap.Extends h m2 := ext1.trans ext_snoc
         have hacc2 : EvalMapRep m2 accEntries x_acc := hacc.mono ext_step
         have hld_acc : loadValue m2 (.ptr (Value.type x_acc) m1.length) = .ok x_acc := by
-          rw [hm2]; exact Ingress.loadValue_snoc m1 x_acc
+          rw [hm2]; exact Ingress.loadValue_snoc_ix m1 x_acc
         have hacc_cons : EvalMapRep m2 ((lhs, rhs, typ) :: accEntries)
             (.construct "KernelRoles::EvalMap" "Cons"
               [x_lhs, x_rhs, x_typ, .ptr (Value.type x_acc) m1.length]) :=
@@ -963,7 +963,7 @@ theorem try_eval_assumption_sound
             SourceValue F).type = .enum Names.«Lists::Node<&KernelTypes::KLevelNode>» := by
           simp
         rw [← hty]
-        exact Ingress.loadValue_snoc m_ri _
+        exact Ingress.loadValue_snoc_ix m_ri _
       have hld_nil :
           loadValue h' (.ptr (.enum Names.«Lists::Node<&KernelTypes::KLevelNode>») m_ri.length) =
             .ok (.construct Names.«Lists::Node<&KernelTypes::KLevelNode>» "Nil" []) :=
@@ -978,7 +978,7 @@ theorem try_eval_assumption_sound
             SourceValue F).type = .enum "KernelTypes::KExprNode" := by
           simp
         rw [← hty]
-        exact Ingress.loadValue_snoc m_mid _
+        exact Ingress.loadValue_snoc_ix m_mid _
       have hg := hgrounded (a, rhs, typ) hmem
       refine ⟨ext_all, .inr ⟨rhs, typ, x_rhs,
         .ptr (.enum Names.«Lists::Node<&KernelTypes::KLevelNode>») m_ri.length,

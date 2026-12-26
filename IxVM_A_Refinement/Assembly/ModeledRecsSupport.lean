@@ -2809,7 +2809,7 @@ private theorem rcRep_without_axioms {t : Ix.Kernel.RoleTable} {lim : Option Nat
   have hload_snoc : ∀ nd : SourceValue F,
       nd.type = .enum rcEnum →
       loadValue (h ++ [nd]) (.ptr (.enum rcEnum) h.length) = .ok nd := fun nd hty => by
-    rw [← hty]; exact Ingress.loadValue_snoc h nd
+    rw [← hty]; exact Ingress.loadValue_snoc_ix h nd
   rcases hcases with ⟨n, rfl, hn, rfl⟩ | ⟨rfl, rfl⟩
   · match Obs.«KernelRoles::role_ctx_without_axioms».obs ev with
     | .Mk_Nil _ _ _ hr hh _ =>

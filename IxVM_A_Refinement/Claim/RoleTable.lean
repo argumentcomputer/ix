@@ -370,14 +370,14 @@ theorem read_evidence_entries_spec (es : List (Ix.Kernel.Evidence _root_.Address
     (hwide : ∀ e ∈ es, Ix.Kernel.RoleTable.Evidence.wide e = true)
     (hlt : es.length < 256)
     {rest : List UInt8} {x_s r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (hs : Ingress.Stream h (es.flatMap Ix.Kernel.RoleTable.encEvidence ++ rest) x_s)
+    (hs : Ingress.Stream64 h (es.flatMap Ix.Kernel.RoleTable.encEvidence ++ rest) x_s)
     (ev : ObsFn W "KernelRoles::read_evidence_entries"
       [x_s, .field (es.length : F)] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ entriesPtr restPtr,
       r = .tuple [entriesPtr, restPtr] ∧
       RepList evListEnum EvRep h' es entriesPtr ∧
-      Ingress.Stream h' rest restPtr := by
+      Ingress.Stream64 h' rest restPtr := by
   induction es generalizing h x_s r h' calls with
   | nil =>
     rcases Obs.«KernelRoles::read_evidence_entries».obs ev with
@@ -501,13 +501,13 @@ private theorem read_role_evidence_aux (t : Ix.Kernel.RoleTable) :
       (∀ p ∈ l, p ∈ t.evidence.toList) →
       (∀ p ∈ l, p.2.size < 256 ∧ ∀ e ∈ p.2.toList, Ix.Kernel.RoleTable.Evidence.wide e = true) →
       ∀ {rest : List UInt8} {x_s x_next r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
-        Ingress.Stream h (l.flatMap Ix.Kernel.RoleTable.encEntry ++ rest) x_s →
+        Ingress.Stream64 h (l.flatMap Ix.Kernel.RoleTable.encEntry ++ rest) x_s →
         ObsFn W "KernelRoles::read_role_evidence" [x_s, .field (n : F), x_next] h r h' calls →
         Heap.Extends h h' ∧
         ∃ evMap next' restPtr,
           r = .tuple [evMap, next', restPtr] ∧
           RoleMapAll roleEvMapEnum (EvidenceEntry t) h' evMap ∧
-          Ingress.Stream h' rest restPtr := by
+          Ingress.Stream64 h' rest restPtr := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -601,9 +601,9 @@ private theorem read_role_evidence_aux (t : Ix.Kernel.RoleTable) :
         have extPost := extSnoc1.trans extSnoc2
         let hfinal := (m459 ++ [x_left]) ++ [x_right]
         have ldL : loadValue hfinal (.ptr x_left.type m459.length) = .ok x_left :=
-          extSnoc2.loadValue_eq (Ingress.loadValue_snoc m459 x_left)
+          extSnoc2.loadValue_eq (Ingress.loadValue_snoc_ix m459 x_left)
         have ldR : loadValue hfinal (.ptr x_right.type (m459 ++ [x_left]).length) = .ok x_right :=
-          Ingress.loadValue_snoc (m459 ++ [x_left]) x_right
+          Ingress.loadValue_snoc_ix (m459 ++ [x_left]) x_right
         have hmapL' : RoleMapAll roleEvMapEnum (EvidenceEntry t) hfinal x_left := by
           refine RoleMapAll.mono ?_ (extE.trans (extR.trans extPost)) hmapL
           intro _ _ _ _ ext' ⟨r', es', hk, hm, hl'⟩
@@ -626,7 +626,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
       ∀ (seen : List (Ix.Kernel.Role × _root_.Address)) {rest : List UInt8}
         {x_s x_next x_by_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
         ByAddrInv t seen h x_by_addr →
-        Ingress.Stream h (l.flatMap Ix.Kernel.RoleTable.encBound ++ rest) x_s →
+        Ingress.Stream64 h (l.flatMap Ix.Kernel.RoleTable.encBound ++ rest) x_s →
         ObsFn W "KernelRoles::read_role_bindings"
           [x_s, .field (n : F), x_next, x_by_addr] h r h' calls →
         Heap.Extends h h' ∧
@@ -634,7 +634,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
           r = .tuple [roleMap, byAddr', next', restPtr] ∧
           RoleMapAll roleAddrMapEnum (BoundEntry t) h' roleMap ∧
           ByAddrInv t (seen ++ l) h' byAddr' ∧
-          Ingress.Stream h' rest restPtr := by
+          Ingress.Stream64 h' rest restPtr := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -747,7 +747,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
           ih ((n' + 1) - (m + 1)) (by omega) l₂ hl2_len (by omega)
             (fun q hq => hsub q (by rw [hl_split]; simp [hq]))
             (fun q hq => hsz q (by rw [hl_split]; simp [hq]))
-            (seen ++ l₁ ++ [(ro, a)]) hinvM (Ingress.Stream.mono ext_ins hs2) ev537
+            (seen ++ l₁ ++ [(ro, a)]) hinvM (Ingress.Stream64.mono ext_ins hs2) ev537
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupR
         obtain ⟨rfl, rfl, rfl, rfl⟩ := htupR
         have extSnoc1 := Heap.Extends.snoc m525 x_left
@@ -755,9 +755,9 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
         have extPost := extSnoc1.trans extSnoc2
         let hfinal := (m525 ++ [x_left]) ++ [x_right]
         have ldL : loadValue hfinal (.ptr x_left.type m525.length) = .ok x_left :=
-          extSnoc2.loadValue_eq (Ingress.loadValue_snoc m525 x_left)
+          extSnoc2.loadValue_eq (Ingress.loadValue_snoc_ix m525 x_left)
         have ldR : loadValue hfinal (.ptr x_right.type (m525 ++ [x_left]).length) = .ok x_right :=
-          Ingress.loadValue_snoc (m525 ++ [x_left]) x_right
+          Ingress.loadValue_snoc_ix (m525 ++ [x_left]) x_right
         have hmapL' : RoleMapAll roleAddrMapEnum (BoundEntry t) hfinal x_left := by
           refine RoleMapAll.mono ?_ (ext_addr.trans (ext_ins.trans (extR.trans extPost))) hmapL
           intro _ _ _ _ ext' ⟨r', ab, hk, hab, hbof⟩
@@ -804,12 +804,12 @@ theorem load_role_table_spec {V : View} {extra : List ByteArray}
     ld11, ev26, ev68, ev105, ev135, ev181, _, ev210, ev257, _,
     ev286, ev333, ev353, _, ev368, ev427, ev404, ev488, ev546, ev524,
     ev594, ld613, hm629, ev678, rfl, rfl, hc636⟩ := Obs.«KernelRoles::load_role_table».obs ev
-  have hv1 : v1 = Ingress.digestV ab := Ingress.load_repAddressRef hab ld11
+  have hv1 : v1 = Ingress.digestV64 ab := Ingress.load_repAddressRef hab ld11
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed calls ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
   have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = b.address := by
-    rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
+    rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj hv1 hproj]
     exact hix_b
   by_cases heq_bytes : (⟨bytes.toArray⟩ : ByteArray) = b.bytes
   case neg =>
@@ -821,7 +821,7 @@ theorem load_role_table_spec {V : View} {extra : List ByteArray}
       congrArg (fun x : ByteArray => x.data.toList) heq_bytes
     simpa [hlist] using this
   subst hbytes_eq
-  have hst0 : Ingress.Stream m93 t.encode v55 := hst.mono ext2
+  have hst0 : Ingress.Stream64 m93 t.encode v55 := hst.mono ext2
   unfold Ix.Kernel.RoleTable.encode at hst0
   obtain ⟨rfl, _, _, _, hb0, hst1, ht0⟩ := Deserialize.readByte_refines hst0 ev135.erase
   injection ht0 with ht0'; simp only [List.cons.injEq, and_true] at ht0'; obtain ⟨rfl, rfl⟩ := ht0'

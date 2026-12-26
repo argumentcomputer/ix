@@ -390,7 +390,7 @@ theorem get_ci_rprj_trace_spec {b : Address64} {idx : F}
     hashed_sub hhash_blk (by rw [hc283]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hcb_info, hmc_get,
     hhp.sub (by rw [hc283]; intro c hc; simp [hc]),
-    built, loadValue_snoc m167 v166,
+    built, loadValue_snoc_ix m167 v166,
     htrace.mono ext_snoc (fun _ hm => hm)⟩
 
 end IxVM.Refinement.Ingress

@@ -137,13 +137,13 @@ theorem length_u64_nil_spec {α : Type*} {t_T : Generic.Ty}
   | @nil addr cell =>
     exact length_u64_nil_eval (load_cell_ix cell) ev.erase
 
-/-- `digestV d` has `Value.type = Core.addrTy`. -/
-theorem digestV_type (d : Vector UInt8 64) : (digestV d).type = Core.addrTy :=
+/-- `digestV64 d` has `Value.type = Core.addrTy`. -/
+theorem digestV_type (d : Vector UInt8 64) : (digestV64 d).type = Core.addrTy :=
   IxVM.Refinement.addrCell64_type d
 
-/-- Loading `digestV d` from `r` witnesses `RepAddress64Ref Core.addrTy h d r`. -/
+/-- Loading `digestV64 d` from `r` witnesses `RepAddress64Ref Core.addrTy h d r`. -/
 theorem repAddressRef_of_load_digestV {h : Heap F} {d : Vector UInt8 64} {r : SourceValue F}
-    (hload : loadValue h r = .ok (digestV d)) :
+    (hload : loadValue h r = .ok (digestV64 d)) :
     RepAddress64Ref Core.addrTy h d r := by
   cases r with
   | field _ => simp [loadValue] at hload
@@ -161,7 +161,7 @@ theorem repAddressRef_of_load_digestV {h : Heap F} {d : Vector UInt8 64} {r : So
         subst v
         rw [digestV_type d] at hty
         subst ty
-        exact ⟨n, digestV d, rfl, hcell, rfl⟩
+        exact ⟨n, digestV64 d, rfl, hcell, rfl⟩
       · simp [hty, throw, Except.error] at hload
 
 /-! ## `IxonSerialize`: TagN, address, and projection-record serialization -/
@@ -834,7 +834,7 @@ private theorem put_tagn_tail_0_spec {val : UInt64} {rest : List UInt8}
         .ok (.field ((val.toNat % 256 : Nat) : F)) := by
       simp [u64Value, projectValue]
     have hv208 : v208 = .field ((val.toNat % 256 : Nat) : F) :=
-      ok_inj (pr217.symm.trans hpr0)
+      ok_inj_ix (pr217.symm.trans hpr0)
     subst v208
     obtain ⟨hv194, hm197⟩ := Lib.u8_to_field_spec ev207; subst v194 m197
     simp only [evalBinOp, Except.ok.injEq] at op240; subst y226
@@ -851,7 +851,7 @@ private theorem put_tagn_tail_0_spec {val : UInt64} {rest : List UInt8}
         .ok (.field ((val.toNat / 256 % 256 : Nat) : F)) := by
       simp [u64Value, projectValue]
     have hv285 : v285 = .field ((val.toNat / 256 % 256 : Nat) : F) :=
-      ok_inj (pr294.symm.trans hpr1)
+      ok_inj_ix (pr294.symm.trans hpr1)
     subst v285
     obtain ⟨hx271, hm273⟩ := Lib.u8_to_field_spec ev284; subst x271 m273
     obtain ⟨hy272, hm265⟩ := Lib.u8_to_field_spec ev301; subst y272 m265
@@ -1672,7 +1672,7 @@ theorem bytes_to_addr_native_spec {bytes : List UInt8} {inp r : SourceValue F}
     Heap.Extends h h' ∧
       ∃ a : Address64, RepAddress64Ref Core.addrTy h' a r ∧
         Core.ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
-  have hs' : Stream h bytes inp := hs
+  have hs' : Stream64 h bytes inp := hs
   obtain ⟨ext, hrep, _⟩ := b2m16_bytes_to_addr_spec hs' (by omega) ev
   exact ⟨ext, digest64ToVec (Cryptix.B2M16.root ⟨bytes.toArray⟩), hrep, (blake3Pure_eq bytes).symm⟩
 
@@ -1685,7 +1685,7 @@ theorem bytes_to_addr_bounded_spec {bytes : List UInt8} {inp r : SourceValue F}
     Heap.Extends h h' ∧
       ∃ a : Address64, RepAddress64Ref Core.addrTy h' a r ∧
         Core.ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
-  have hs' : Stream h bytes inp := hs
+  have hs' : Stream64 h bytes inp := hs
   have hcall : (⟨"B2M16::hash", [inp], h⟩ : Call F) ∈ cs := by
     have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.bytes_to_addr.lookup
       (by simp [IxVM_A.B2M16.bytes_to_addr, ControlLower.hasControl]) ev
@@ -1842,7 +1842,7 @@ theorem projection_addr_hashed_spec {ms : List Ixon.MutConst} {b : Address64} {i
   have hlen_ser := serConstant_proj_length_lt hinfo
   obtain ⟨e_b2a, a, ha_rep, ha_eq⟩ := bytes_to_addr_native_spec hlen_ser s_put ev323
   rw [byteArray_of_toList] at ha_eq
-  have stream : Stream m283 _ v282 := s_put
+  have stream : Stream64 m283 _ v282 := s_put
   have hashMember := (b2m16_bytes_to_addr_spec stream (by omega) ev323).2.2
   have hashed : Hashed calls (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩) :=
     ⟨⟨"B2M16::hash", [v282], m283⟩, by rw [allCalls]; simp [hashMember], rfl, v282, rfl, stream⟩
@@ -2374,7 +2374,7 @@ theorem get_ci_dprj_spec {b : Address64} {idx : Nat}
     hashed_sub hhash_blk (by rw [hc348]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hde_blk, hcb_info, hmc_get,
     hhp.sub (by rw [hc348]; intro c hc; simp [hc]),
-    loadValue_snoc m227 v226,
+    loadValue_snoc_ix m227 v226,
     hraw.mono ext_snoc (fun _ hm => hm)⟩
 
 /-- `Ingress::get_ci_iprj` specification under `Bounded calls` (handling both direct calls from
@@ -2461,7 +2461,7 @@ theorem get_ci_iprj_origin_spec {b : Address64} {idx : F}
     hashed_sub hhash_blk (by rw [hc283]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hde_blk, hcb_info, hmc_get,
     hhp.sub (by rw [hc283]; intro c hc; simp [hc]),
-    loadValue_snoc m167 v166,
+    loadValue_snoc_ix m167 v166,
     hraw.mono ext_snoc (fun _ hm => hm), tree, plan, built, planned, CITypeBinderLevels.mono ext_snoc levels⟩
 
 /-- The original projection-load result, omitting the retained annotation origin. -/
@@ -2592,7 +2592,7 @@ theorem get_ci_cprj_origin_spec {b : Address64} {idx cidx : F}
     hashed_sub hhash_blk (by rw [hc381]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hde_blk, hcb_info, hmc_get, hct_get,
     hhp.sub (by rw [hc381]; intro c hc; simp [hc]),
-    loadValue_snoc m248 v247,
+    loadValue_snoc_ix m248 v247,
     hraw.mono ext_snoc (fun _ hm => hm), tree, plan, built, planned, CITypeBinderLevels.mono ext_snoc levels⟩
 
 /-- The original projection-load result, omitting the retained annotation origin. -/
@@ -2698,7 +2698,7 @@ theorem get_ci_rprj_spec {b : Address64} {idx : F}
     hashed_sub hhash_blk (by rw [hc283]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hde_blk, hcb_info, hmc_get,
     hhp.sub (by rw [hc283]; intro c hc; simp [hc]),
-    loadValue_snoc m167 v166,
+    loadValue_snoc_ix m167 v166,
     hraw.mono ext_snoc (fun _ hm => hm)⟩
 
 /-- Exact trace-level outcome of `Ingress::get_ci` on decoded constant `c` at address `a`,
@@ -2863,7 +2863,7 @@ theorem get_ci_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, hde, htables,
       hhp.sub (by rw [hc302]; intro x hx; simp [hx]), ?_⟩
     simp only [GetCIRawResult, hc_info]
-    exact ⟨v215, loadValue_snoc m216 v215, hraw.mono ext_snoc (fun _ hm => hm)⟩
+    exact ⟨v215, loadValue_snoc_ix m216 v215, hraw.mono ext_snoc (fun _ hm => hm)⟩
   · -- `Defn_other`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -2919,7 +2919,7 @@ theorem get_ci_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, hde, htables,
       hhp.sub (by rw [hc423]; intro x hx; simp [hx]), ?_⟩
     simp only [GetCIRawResult, hc_info]
-    exact ⟨v336, loadValue_snoc m337 v336, hraw.mono ext_snoc (fun _ hm => hm)⟩
+    exact ⟨v336, loadValue_snoc_ix m337 v336, hraw.mono ext_snoc (fun _ hm => hm)⟩
   · -- `Axio`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -2950,7 +2950,7 @@ theorem get_ci_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, hde, htables,
       hhp.sub (by rw [hc515]; intro x hx; simp [hx]), ?_⟩
     simp only [GetCIRawResult, hc_info]
-    exact ⟨v437, loadValue_snoc m438 v437, hraw.mono ext_snoc (fun _ hm => hm)⟩
+    exact ⟨v437, loadValue_snoc_ix m438 v437, hraw.mono ext_snoc (fun _ hm => hm)⟩
   · -- `Quot`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -2981,7 +2981,7 @@ theorem get_ci_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, hde, htables,
       hhp.sub (by rw [hc606]; intro x hx; simp [hx]), ?_⟩
     simp only [GetCIRawResult, hc_info]
-    exact ⟨v528, loadValue_snoc m529 v528, hraw.mono ext_snoc (fun _ hm => hm)⟩
+    exact ⟨v528, loadValue_snoc_ix m529 v528, hraw.mono ext_snoc (fun _ hm => hm)⟩
   · -- `DPrj`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, _, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -3135,6 +3135,6 @@ theorem get_ci_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, hde, htables,
       hhp.sub (by rw [hc1071]; intro x hx; simp [hx]), ?_⟩
     simp only [GetCIRawResult, hc_info]
-    exact ⟨v977, loadValue_snoc m978 v977, hraw.mono ext_snoc (fun _ hm => hm)⟩
+    exact ⟨v977, loadValue_snoc_ix m978 v977, hraw.mono ext_snoc (fun _ hm => hm)⟩
 
 end IxVM.Refinement.Ingress

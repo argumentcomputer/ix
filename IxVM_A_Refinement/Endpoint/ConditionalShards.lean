@@ -2292,7 +2292,7 @@ private theorem verify_claim_conditional_walk_spec
   obtain rfl := matchPattern_bind_inv mt_s0
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_tagn2
   obtain ⟨rfl, tag, n1, restPtr1, hok_tag, hs_n1, htagn_tup⟩ :=
-    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream.mono ext_hash hst_raw) ev_tagn.erase
+    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream64.mono ext_hash hst_raw) ev_tagn.erase
   simp only [Nat.zero_add] at hok_tag hs_n1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htagn_tup
   obtain ⟨rfl, rfl⟩ := htagn_tup
@@ -2365,7 +2365,7 @@ private theorem verify_claim_conditional_walk_spec
   obtain rfl := matchPattern_bind_inv mt_xs1
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_fmt2
   obtain ⟨rfl, fmtByte, restFmt, _, hcons_fmt, hs_fmt, htup_fmt⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
   injection htup_fmt with htup_fmt'; simp only [List.cons.injEq, and_true] at htup_fmt'
   obtain ⟨rfl, rfl⟩ := htup_fmt'
   obtain ⟨hu8_fmt, hdrop_fmt, -⟩ := Deserialize.getU8_of_drop_cons hcons_fmt
@@ -2389,7 +2389,7 @@ private theorem verify_claim_conditional_walk_spec
   obtain rfl := matchPattern_bind_inv mt_xs2
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_val2
   obtain ⟨rfl, valByte, restVal, _, hcons_val, hs_val, htup_val⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono ext_eq4 hs_fmt) ev_val.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono ext_eq4 hs_fmt) ev_val.erase
   injection htup_val with htup_val'; simp only [List.cons.injEq, and_true] at htup_val'
   obtain ⟨rfl, rfl⟩ := htup_val'
   obtain ⟨hu8_val, hdrop_val, -⟩ := Deserialize.getU8_of_drop_cons hcons_val
@@ -2416,7 +2416,7 @@ private theorem verify_claim_conditional_walk_spec
   obtain ⟨_, _, _, _, _, rfl, d_sc0, a_sc1, rfl⟩ := a_scrut.cons_inv
   obtain ⟨l_sc0, rfl, rfl⟩ := d_sc0.var_inv; simp at l_sc0; subst l_sc0
   obtain ⟨rfl, rfl, rfl⟩ := a_sc1.nil_inv
-  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField ev_scrut
+  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField_ix ev_scrut
   subst v_scrut m_scrut
   have hsub_arm : ∀ cl ∈ c_arm, cl ∈ calls := fun cl hcl =>
     hsub_run cl (by simp [hcl])
@@ -2447,7 +2447,7 @@ private theorem verify_claim_conditional_walk_spec
     obtain ⟨_, _, _, _, _, rfl, d_vsc0, a_vsc1, rfl⟩ := a_vsc.cons_inv
     obtain ⟨l_vsc0, rfl, rfl⟩ := d_vsc0.var_inv; simp at l_vsc0; subst l_vsc0
     obtain ⟨rfl, rfl, rfl⟩ := a_vsc1.nil_inv
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_vsc
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_vsc
     have hsub_varm : ∀ cl ∈ c_varm, cl ∈ calls := fun cl hcl =>
       hsub_arm cl (by simp [hcl])
     have hlen_varm : c_varm.length ≤ calls.length := by
@@ -2495,7 +2495,7 @@ private theorem verify_claim_conditional_walk_spec
     obtain ⟨_, _, _, _, _, rfl, d_rcv0, a_rcv1, rfl⟩ := a_rc_v.cons_inv
     obtain ⟨l_rcv0, rfl, rfl⟩ := d_rcv0.var_inv; simp at l_rcv0; subst l_rcv0
     obtain ⟨rfl, rfl, rfl⟩ := a_rcv1.nil_inv
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_rc_v
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_rc_v
     obtain ⟨_, _, _, _, _, rfl, d_rc2, a_rc3, rfl⟩ := a_rc2.cons_inv
     obtain ⟨l_rc2, rfl, rfl⟩ := d_rc2.var_inv; simp at l_rc2; subst l_rc2
     obtain ⟨rfl, rfl, rfl⟩ := a_rc3.nil_inv
@@ -2548,7 +2548,7 @@ private theorem verify_claim_conditional_walk_spec
     -- Align `getPayload 4 valByte`
     have ext_rc0 := ev_rc.heap_extends
     obtain ⟨ext_tgt, hlen_tgt, _, _, htup_tgt, haddr_tgt, hs_tgt⟩ :=
-      Deserialize.getAddress_refines (Ingress.Stream.mono ext_rc0 hs_ctx) ev_tgt.erase
+      Deserialize.getAddress_refines (Ingress.Stream64.mono ext_rc0 hs_ctx) ev_tgt.erase
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_tgt
     obtain ⟨rfl, rfl⟩ := htup_tgt
     rw [List.drop_drop] at hs_tgt
@@ -2752,7 +2752,7 @@ private theorem verify_claim_conditional_walk_spec
     obtain ⟨_, _, _, _, _, rfl, d_vsc0, a_vsc1, rfl⟩ := a_vsc.cons_inv
     obtain ⟨l_vsc0, rfl, rfl⟩ := d_vsc0.var_inv; simp at l_vsc0; subst l_vsc0
     obtain ⟨rfl, rfl, rfl⟩ := a_vsc1.nil_inv
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_vsc
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_vsc
     have hsub_varm : ∀ cl ∈ c_varm, cl ∈ calls := fun cl hcl =>
       hsub_arm cl (by simp [hcl])
     have hlen_varm : c_varm.length ≤ calls.length := by
@@ -2800,7 +2800,7 @@ private theorem verify_claim_conditional_walk_spec
     obtain ⟨_, _, _, _, _, rfl, d_rcv0, a_rcv1, rfl⟩ := a_rc_v.cons_inv
     obtain ⟨l_rcv0, rfl, rfl⟩ := d_rcv0.var_inv; simp at l_rcv0; subst l_rcv0
     obtain ⟨rfl, rfl, rfl⟩ := a_rcv1.nil_inv
-    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField ev_rc_v
+    obtain ⟨rfl, rfl⟩ := Ingress.u8_toField_ix ev_rc_v
     obtain ⟨_, _, _, _, _, rfl, d_rc2, a_rc3, rfl⟩ := a_rc2.cons_inv
     obtain ⟨l_rc2, rfl, rfl⟩ := d_rc2.var_inv; simp at l_rc2; subst l_rc2
     obtain ⟨rfl, rfl, rfl⟩ := a_rc3.nil_inv
@@ -2850,7 +2850,7 @@ private theorem verify_claim_conditional_walk_spec
     -- Align `getPayload 5 valByte`
     have ext_rc0 := ev_rc.heap_extends
     obtain ⟨ext_rt, hlen_rt, _, _, htup_rt, haddr_rt, hs_rt⟩ :=
-      Deserialize.getAddress_refines (Ingress.Stream.mono ext_rc0 hs_ctx) ev_rt.erase
+      Deserialize.getAddress_refines (Ingress.Stream64.mono ext_rc0 hs_ctx) ev_rt.erase
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_rt
     obtain ⟨rfl, rfl⟩ := htup_rt
     rw [List.drop_drop] at hs_rt

@@ -413,7 +413,7 @@ theorem get_ci_dprj_trace_spec {b : Address64} {idx : Nat}
     hashed_sub hhash_blk (by rw [hc348]; intro c hc; simp [hc]),
     haddr_blk, hexact_blk, hcb_info, hmc_get,
     hhp.sub (by rw [hc348]; intro c hc; simp [hc]),
-    built, loadValue_snoc m227 v226,
+    built, loadValue_snoc_ix m227 v226,
     htrace.mono ext_snoc⟩
 
 /-- **What `Ingress::get_ci` returns for a definition, axiom or definition-projection record,
@@ -551,7 +551,7 @@ theorem get_ci_trace_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, ?_⟩
     simp only [GetCITraceResult, hc_info]
     exact ⟨blobs, tree, v215, hhp.sub (by rw [hc302]; intro x hx; simp [hx]), built,
-      loadValue_snoc m216 v215, htrace.mono ext_snoc⟩
+      loadValue_snoc_ix m216 v215, htrace.mono ext_snoc⟩
   · -- `Defn_other`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -608,7 +608,7 @@ theorem get_ci_trace_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, ?_⟩
     simp only [GetCITraceResult, hc_info]
     exact ⟨blobs, tree, v336, hhp.sub (by rw [hc423]; intro x hx; simp [hx]), built,
-      loadValue_snoc m337 v336, htrace.mono ext_snoc⟩
+      loadValue_snoc_ix m337 v336, htrace.mono ext_snoc⟩
   · -- `Axio`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -640,7 +640,7 @@ theorem get_ci_trace_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, ?_⟩
     simp only [GetCITraceResult, hc_info]
     exact ⟨blobs, tree, v437, hhp.sub (by rw [hc515]; intro x hx; simp [hx]), built,
-      loadValue_snoc m438 v437, htrace.mono ext_snoc⟩
+      loadValue_snoc_ix m438 v437, htrace.mono ext_snoc⟩
   · -- `Quot`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, hbd32, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14
@@ -672,7 +672,7 @@ theorem get_ci_trace_spec {a : Address64} {x_addr r : SourceValue F}
       haddr, hexact, ?_⟩
     simp only [GetCITraceResult, hc_info]
     exact ⟨blobs, tree, v528, hhp.sub (by rw [hc606]; intro x hx; simp [hx]), built,
-      loadValue_snoc m529 v528, htrace.mono ext_snoc⟩
+      loadValue_snoc_ix m529 v528, htrace.mono ext_snoc⟩
   · -- `DPrj`
     obtain ⟨ext1, rawList, c, hhash, haddr, hexact, hde, _, _, _, _, htables, cRep⟩ :=
       load_verified_constant_decode ha ev14

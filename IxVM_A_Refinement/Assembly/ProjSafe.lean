@@ -915,7 +915,7 @@ theorem dprj_store_eq_of_mutsMemberChecked
           Aiur.RepLinkedList.nil c3, Aiur.RepLinkedList.nil c4⟩
         (Aiur.RepLinkedList.nil c5)
       rw [List.append_nil] at hbytes
-      have hstream : Ingress.Stream m283
+      have hstream : Ingress.Stream64 m283
           (Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩).data.toList
           v282 := hbytes
       have hlen_dprj :

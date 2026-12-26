@@ -129,39 +129,39 @@ theorem induct_counts {cs : List (Call F)} (hbound : IxVM.Consistency.Bounded cs
   | defn d =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (Ingress.ok_inj (hld'.symm.trans hld))
+    exact absurd (Ingress.ok_inj_ix (hld'.symm.trans hld))
       (defnValShape_ne_induct' d _ _ _ _ _ _ _ _ _ _ _)
   | axio _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, rfl, _⟩ := hres
-    have heq := Ingress.ok_inj (hld'.symm.trans hld)
+    have heq := Ingress.ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | quot _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, rfl, _⟩ := hres
-    have heq := Ingress.ok_inj (hld'.symm.trans hld)
+    have heq := Ingress.ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | recr _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld', _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := Ingress.ok_inj (hld'.symm.trans hld)
+    have heq := Ingress.ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | dPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, d, _, _, _, _, _, _, _, hld', _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (Ingress.ok_inj (hld'.symm.trans hld))
+    exact absurd (Ingress.ok_inj_ix (hld'.symm.trans hld))
       (defnValShape_ne_induct' d _ _ _ _ _ _ _ _ _ _ _)
   | cPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hld',
       _, _, _, _, _, _, _, _, _, _, rfl, _⟩ := hres
-    have heq := Ingress.ok_inj (hld'.symm.trans hld)
+    have heq := Ingress.ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | rPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hld',
       _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := Ingress.ok_inj (hld'.symm.trans hld)
+    have heq := Ingress.ok_inj_ix (hld'.symm.trans hld)
     simp at heq
   | muts _ =>
     rw [hinfo] at hres
@@ -170,7 +170,7 @@ theorem induct_counts {cs : List (Call F)} (hbound : IxVM.Consistency.Bounded cs
     rw [hinfo] at hres
     obtain ⟨hidx56, blkBytes, cb, xs, ind, _, hhB, haB, hexB, _, hcb, hxs, hld',
       _, _, hi, hc, _, _, blkPtr, b', hb_eq, hb_rep, rfl, _⟩ := hres
-    have hv := Ingress.ok_inj (hld'.symm.trans hld)
+    have hv := Ingress.ok_inj_ix (hld'.symm.trans hld)
     injection hv with _ _ hl
     injection hl with _ hl
     injection hl with _ hl
@@ -209,7 +209,7 @@ theorem iprj_counts {cs : List (Call F)} (hbound : IxVM.Consistency.Bounded cs)
   obtain ⟨_, _, blkBytes, cb, ms, ind, _, v, hh, ha, hex, _, hms, hmem, _, hldv, hraw, _⟩ :=
     Ingress.get_ci_iprj_origin_spec hbound hb ev
   obtain ⟨_, _, hi, hc, _, _, _, _, _, _, rfl, _⟩ := hraw
-  have hv := Ingress.ok_inj (hldv.symm.trans hld)
+  have hv := Ingress.ok_inj_ix (hldv.symm.trans hld)
   injection hv with _ _ hl
   injection hl with _ hl
   injection hl with _ hl

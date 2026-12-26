@@ -409,7 +409,7 @@ private theorem tc_get_ci_iprj_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunStor
     | .run (v166 := v166) (m167 := m167) (he170 := he170) (hm169 := hm169) (ev176 := ev176) .. =>
       match Obs.«Convert::convert_inductive».obs ev176 with
       | .run (he128 := he128) .. =>
-        rw [he170, hm169, Ingress.loadValue_snoc] at hld
+        rw [he170, hm169, Ingress.loadValue_snoc_ix] at hld
         have hv : v166 = v := Except.ok.inj hld
         subst hv
         subst he128
@@ -525,7 +525,7 @@ private theorem tc_get_ci_rprj_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunStor
     | .run (v166 := v166) (m167 := m167) (he170 := he170) (hm169 := hm169) (ev176 := ev176) .. =>
       match Obs.«Convert::convert_recursor».obs ev176 with
       | .run (he237 := he237) .. =>
-        rw [he170, hm169, Ingress.loadValue_snoc] at hld
+        rw [he170, hm169, Ingress.loadValue_snoc_ix] at hld
         have hv : v166 = v := Except.ok.inj hld
         subst hv
         subst he237

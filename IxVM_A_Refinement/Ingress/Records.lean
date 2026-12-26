@@ -1660,37 +1660,37 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
   | defn d =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
   | axio _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | quot _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | recr _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | dPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, d, _, _, _, _, _, _, _, hld, _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
   | cPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hld,
       _, _, _, _, _, _, _, _, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | rPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hld,
       _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | muts _ =>
     rw [hinfo] at hres
@@ -1700,7 +1700,7 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
     obtain ⟨hidx56, blkBytes, cb, xs, ind, _,
       hhB, haB, hexB, hdeB, hcb, hxs, hld,
       _, _, _, _, _, _, _, b, hb_eq, hb_rep, rfl, _⟩ := hres
-    have hv_eq := ok_inj (hld.symm.trans hld_ind)
+    have hv_eq := ok_inj_ix (hld.symm.trans hld_ind)
     simp only [Value.construct.injEq, List.cons.injEq, and_true] at hv_eq
     rcases hv_eq with ⟨_, _, _, _, _, _, _, _, hblk_eq, hidx_eq⟩
     subst hblk_eq

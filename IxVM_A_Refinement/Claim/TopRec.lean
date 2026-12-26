@@ -85,7 +85,7 @@ private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List 
     x_rest, ld11, -⟩ := Obs.«Ingress::load_verified_constant».obs ev
   obtain ⟨bytes, inp, rest, m, cs', length, -, hst, hashed, -, hget, hrest, -⟩ :=
     Ingress.load_verified_constant_spec ld11 ev
-  have hst0 : Ingress.Stream m (bytes.drop 0) inp := by
+  have hst0 : Ingress.Stream64 m (bytes.drop 0) inp := by
     rw [List.drop_zero]
     exact hst
   obtain ⟨-, c, n, cVal, restPtr, hok, heq, -, -, -, -, -, cRep, hdropRep⟩ :=
