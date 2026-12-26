@@ -107,12 +107,12 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "b83143eaa43343285d5669a5a13530b651c7d85fd2ddc0784a8d55f2ceb60693"
+  "4cb2bf991b5a7e3c71d3b8f812835161f5de833b3dc6658f9b849089d507df79"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "e92aa9523d575b98c40438c3b834198732ae3dfe6ef6ff917b7dcd418313a124"
+  "551e33f1a447921cb60a5a5b2b7f6791910f2684ac884f8d2cbd0335581b4d5b"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
@@ -151,31 +151,31 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated v0.6 (`B2M16`) constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"
-  closureBlake3 := "fd998f9b0f701f2ce44d414b6b6a4df164d480748f0b2fc02b9350167d7541e8"
+  rootAddress := "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e"
+  closureBlake3 := "4112399ccb99c66855a04b9cc38a96cfe4bc09411fb04f5111d7d918859c343a"
   equationsBlake3 := none
-  programBlake3 := "a3041edd2b4424e053f3e51649f966f7db3a5003f8dc0b2545febf5c124f8df5"
-  packageBlake3 := "4cad49d9c7234a9ce35e3e8882714a54c9ce530541488b9b69ef16143820002a"
+  programBlake3 := "4bdf9a3480daf26bce3f43f1eaab10bc17fa8269b179877eebf43fc5822e97ee"
+  packageBlake3 := "e7f709235643b5784ced50a317aab0cd27c4b75a5df57ae56c3ae04aa3db79ae"
   inlineFuse := true
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
   u32D := 16
-  inlinedFnCount := 2335
-  maxExpandDepth := 3
+  inlinedFnCount := 2342
+  maxExpandDepth := 4
   rowCap := 549755813888
   fuelEraseMin := 4611686018427387903
   bindSlope := 63
   bindSlack := 256
   ptrSlope := 1
   ptrSlack := 54
-  romDepthPerRow := 66100
-  romDepth := 36338859297996800
-  programBytes := 8651183
-  packageBytes := 19035669
-  certifiedBindingsAllowlistCount := 27
+  romDepthPerRow := 65384
+  romDepth := 35945234135252992
+  programBytes := 8659341
+  packageBytes := 18988479
+  certifiedBindingsAllowlistCount := 29
   certifiedBindingsAllowlistBlake3 :=
-    "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"
+    "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
   vkBlake3? := none
 }
 
@@ -298,10 +298,10 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 handwrittenIxvmVkDigest s6ReferencePinJsonDigest = false ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2335 3 true 16 = true ∧
-       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36338859297996800 (some 66100) = true ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54
-         36338859297996800 16 true = true) := by
+       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2342 4 true 16 = true ∧
+       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 35945234135252992 (some 65384) = true ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2342 4 63 256 1 54
+         35945234135252992 16 true = true) := by
   let _ := @IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear.{0}
@@ -345,7 +345,7 @@ theorem nonempty_certifiedBindings22_subset_and_compiledIxVM128 :
   exact ⟨⟨by decide, shipped22CertifiedBindings_nodup,
     fun h => ((mem_shipped22CertifiedBindings_iff .blake3Hash).mp h).2 rfl,
     by decide, shipped31CertifiedBindings_nodup,
-    fun h => (mem_shipped31CertifiedBindings_iff .blake3Hash).mp h rfl,
+    fun h => ((mem_shipped31CertifiedBindings_iff .blake3Hash).mp h).2 rfl,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyOk,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_hasNoUnsegmentedRom,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk,
@@ -441,7 +441,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
-         true (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54 36338859297996800 16 true = true ∧
+         true (2 ^ 39) (2 ^ 62 - 1) 2342 4 63 256 1 54 35945234135252992 16 true = true ∧
        ∃ (P0 : Cryptix.CertiFRI.Stark.Profile) (pre0 : Cryptix.CertiFRI.Stark.Preset)
          (kb0 kb1 : ByteArray) (k0 k1 : Key)
          (T0 : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks)
@@ -637,8 +637,8 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           k1.toSystem = some sys1 ∧
           (_root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey k0)).hash = vkDig 1 ∧
           (vkDig 1).size = 32) ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54
-         36338859297996800 16 true = true) := by
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2342 4 63 256 1 54
+         35945234135252992 16 true = true) := by
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap.{0}
@@ -694,9 +694,9 @@ These controls do not instantiate a linked artifact or a knowledge extractor. -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
       (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
-          (BoundHookBelow.groupedCallDepth (2 ^ 39) 2335 3) ≤ Lower.natLimit ∧
+          (BoundHookBelow.groupedCallDepth (2 ^ 39) 2342 4) ≤ Lower.natLimit ∧
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
-         2335 3 63 256 1 54 36338859297996800 InlineFuseDriverBridge.u32SpecDepth true = true ∧
+         2342 4 63 256 1 54 35945234135252992 InlineFuseDriverBridge.u32SpecDepth true = true ∧
        (∀ l : Driver.TypedLinked, BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = false →
          ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
        (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →

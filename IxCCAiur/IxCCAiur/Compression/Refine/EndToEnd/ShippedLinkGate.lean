@@ -243,10 +243,10 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       | some sys => Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
           (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
       | none => false),
-    (s!"hCount: 2335 inlined functions (got {fnCount})", fnCount == 2335),
-    (s!"hExpand: maxExpandDepth 3 (got {maxExpand})", maxExpand == 3),
-    (s!"hRom: effectiveRomDepthBound = 36338859297996800 (got {rom})",
-      rom == 36338859297996800),
+    (s!"hCount: 2342 inlined functions (got {fnCount})", fnCount == 2342),
+    (s!"hExpand: maxExpandDepth 4 (got {maxExpand})", maxExpand == 4),
+    (s!"hRom: effectiveRomDepthBound = 35945234135252992 (got {rom})",
+      rom == 35945234135252992),
     ("hbl, hqn, hqpow: logBlowup 2, numQueries ≥ 128, queryPowBits 20",
       key.params.logBlowup == 2 && decide (128 ≤ key.params.numQueries) &&
         key.params.queryPowBits == 20) ]

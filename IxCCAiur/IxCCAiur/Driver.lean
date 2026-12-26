@@ -5839,6 +5839,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let needContainerPrim :=
     ContainerPrimLink.usesContainerPrimLibrary fns || enumsHavePrefixD "ContainerPrim::" prog.enums
   let needBlake3 := cfg.linkBlake3 || needBytesPrim || CompressionIntrinsics.usesBlake3Library fns
+  let needBlake2b512 := needBytesPrim || progHasPrefixD "Blake2b512::" prog
   let needGoldilocks := cfg.emulateGoldilocks || CompressionIntrinsics.usesGoldilocksLibrary fns
   let needStarkIO := cfg.witnessIO || CompressionIntrinsics.usesStarkIOLibrary fns
   let needKzgIO := cfg.witnessIO || CompressionIntrinsics.usesKzgIOLibrary fns
@@ -5871,6 +5872,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needFields then acc.append Aiur.Library.Field.declarations else acc
   let acc := if needBytes then acc.append Aiur.Library.Bytes.declarations else acc
   let acc := if needBlake3 then acc.append Aiur.Library.Blake3.declarations else acc
+  let acc := if needBlake2b512 then acc.append Aiur.Library.Blake2b512.declarations else acc
   let acc := if needGoldilocks then
     acc.append (if cfg.emulateGoldilocks then Aiur.Library.Field.Goldilocks.Emulated.declarations
                 else Aiur.Library.Field.Goldilocks.declarations)

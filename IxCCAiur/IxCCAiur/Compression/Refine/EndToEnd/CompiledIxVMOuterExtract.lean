@@ -8555,9 +8555,9 @@ end AxiomAuditFences
 1. `PcdCatalogVSetFails`, `PcdDynamicLinkVSetFails`, and `PcdLinkedCheckEnvVSetFails` are
    definitionally `PcdCompiledLeafShardedTopoFails`, so `hWf`, `hStep`, and `hDLTrace` are
    discharged unconditionally without dead binders.
-2. At the shipped `ixvm-c` dimensions (`rowCap = 2 ^ 39`, `inlined.functions.length = 2335`,
-   `maxExpandDepth = 3`, `fuelEraseMin = 4611686018427387903`, `constFold = true`,
-   `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`), `hClock`, `hDepthCap`, and
+2. At the shipped `ixvm-c` dimensions (`rowCap = 2 ^ 39`, `inlined.functions.length = 2342`,
+   `maxExpandDepth = 4`, `fuelEraseMin = 4611686018427387903`, `constFold = true`,
+   `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 35945234135252992`), `hClock`, `hDepthCap`, and
    `hHfuel` are discharged directly by `by decide`, mirroring `StreamDriverFixedE2E`.
 3. Every theorem below states all hypotheses explicitly (zero section `variable`s). -/
 
@@ -8666,14 +8666,14 @@ theorem outerCompact_transparent_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8744,14 +8744,14 @@ theorem outerCompact_zk_pinnedVk_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8816,14 +8816,14 @@ theorem shipped_multihop_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8880,14 +8880,14 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_pin
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     {profile : String} {Pf : Profile} {pre : Preset}
     (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
@@ -8961,14 +8961,14 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_dynamicLink_vset
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     {profile : String} {vkBytesO claims proof : ByteArray}
     {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (LO : OuterLink recursionSource recursionEntry keyO.key sysO TO recursionEntryIndex
@@ -9047,14 +9047,14 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vs
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -9122,14 +9122,14 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pin
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2335)
-    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 3)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2342)
+    (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 4)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 35945234135252992)
     {progA : Aiur.Modules.Program Fp}
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)

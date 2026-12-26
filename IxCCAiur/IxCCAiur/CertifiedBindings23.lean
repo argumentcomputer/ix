@@ -133,9 +133,12 @@ inductive CertifiedBindingKind where
   | codecReadBytesSlice
   | codecSkipBytesN
   | codecWriteU32Le
+  -- 2 native 64-byte B2M16 / bulk-pack BytesPrim bindings
+  | b2m16Compress64
+  | bytesPack16Mod
   deriving BEq, DecidableEq, Repr
 
-/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 32 certified bindings. -/
+/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 34 certified bindings. -/
 def CertifiedBindingKind.symbol : CertifiedBindingKind → String
   | .blake3Hash          => "blake3.hash"
   | .blake3HashWords     => "blake3.hash_words"
@@ -169,6 +172,8 @@ def CertifiedBindingKind.symbol : CertifiedBindingKind → String
   | .codecReadBytesSlice => "ixvm.codec.read_bytes_slice"
   | .codecSkipBytesN     => "ixvm.codec.skip_bytes_n"
   | .codecWriteU32Le     => "ixvm.codec.write_u32_le"
+  | .b2m16Compress64     => "b2m16.compress64"
+  | .bytesPack16Mod      => "ixvm.bytes.pack16_mod"
 
 /-- Ordered canonical list of the 23 core certified-linked `IxVM` bindings. -/
 def all23CertifiedBindings : List CertifiedBindingKind :=
@@ -208,9 +213,26 @@ theorem all32CertifiedBindings_nodup : all32CertifiedBindings.Nodup := by decide
 theorem all32CertifiedBindings_symbols_nodup :
     (all32CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
-theorem all32CertifiedBindings_complete (k : CertifiedBindingKind) :
-    k ∈ all32CertifiedBindings := by
-  cases k <;> simp [all32CertifiedBindings, all23CertifiedBindings, allStageBCertifiedBindings]
+/-- Ordered canonical list of the 2 native 64-byte `B2M16` / bulk-pack certified bindings. -/
+def allB2M16CertifiedBindings : List CertifiedBindingKind :=
+  [ .b2m16Compress64, .bytesPack16Mod ]
+
+/-- Ordered canonical list of all 34 certified-linked `IxVM` bindings (23 core + 9 Stage B + 2 B2M16). -/
+def all34CertifiedBindings : List CertifiedBindingKind :=
+  all32CertifiedBindings ++ allB2M16CertifiedBindings
+
+#guard allB2M16CertifiedBindings.length == 2
+#guard all34CertifiedBindings.length == 34
+
+theorem all34CertifiedBindings_nodup : all34CertifiedBindings.Nodup := by decide
+
+theorem all34CertifiedBindings_symbols_nodup :
+    (all34CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem all34CertifiedBindings_complete (k : CertifiedBindingKind) :
+    k ∈ all34CertifiedBindings := by
+  cases k <;> simp [all34CertifiedBindings, all32CertifiedBindings,
+    all23CertifiedBindings, allStageBCertifiedBindings, allB2M16CertifiedBindings]
 
 /-- Ordered canonical list of the 22 certified bindings actually shipped in
 `tools/ixvm-c.certified-bindings.json` (all 23 certified bindings except `blake3.hash`,
@@ -229,9 +251,7 @@ theorem mem_shipped22CertifiedBindings_iff (k : CertifiedBindingKind) :
     k ∈ shipped22CertifiedBindings ↔ k ∈ all23CertifiedBindings ∧ k ≠ .blake3Hash := by
   cases k <;> simp [shipped22CertifiedBindings, all23CertifiedBindings] <;> decide
 
-/-- Ordered canonical list of the 31 certified bindings shipped under Stage B
-(`tools/ixvm-c.certified-bindings.json`: all 32 certified bindings except `blake3.hash`,
-which is absent from the `IxCCAiur.IxVM.verify` closure). -/
+/-- Ordered canonical list of the 31 certified bindings shipped under Stage B. -/
 def shipped31CertifiedBindings : List CertifiedBindingKind :=
   all32CertifiedBindings.filter (· != .blake3Hash)
 
@@ -243,7 +263,7 @@ theorem shipped31CertifiedBindings_symbols_nodup :
     (shipped31CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
 theorem mem_shipped31CertifiedBindings_iff (k : CertifiedBindingKind) :
-    k ∈ shipped31CertifiedBindings ↔ k ≠ .blake3Hash := by
+    k ∈ shipped31CertifiedBindings ↔ k ∈ all32CertifiedBindings ∧ k ≠ .blake3Hash := by
   cases k <;> simp [shipped31CertifiedBindings, all32CertifiedBindings,
     all23CertifiedBindings, allStageBCertifiedBindings] <;> decide
 
@@ -282,6 +302,8 @@ def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind
   | "ixvm.codec.read_bytes_slice" => some .codecReadBytesSlice
   | "ixvm.codec.skip_bytes_n"     => some .codecSkipBytesN
   | "ixvm.codec.write_u32_le"     => some .codecWriteU32Le
+  | "b2m16.compress64"            => some .b2m16Compress64
+  | "ixvm.bytes.pack16_mod"       => some .bytesPack16Mod
   | _                             => none
 
 theorem CertifiedBindingKind.ofSymbol?_symbol (k : CertifiedBindingKind) :
@@ -359,6 +381,8 @@ def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
   | .codecReadBytesSlice => ["IxCCAiur.IxVM.Wire.parseBytesN"]
   | .codecSkipBytesN     => ["IxCCAiur.IxVM.Wire.skipBytesN"]
   | .codecWriteU32Le     => ["IxCCAiur.IxVM.Wire.prependWordLE"]
+  | .b2m16Compress64     => ["IxCCAiur.IxVM.B2M16Linear.compress64Words32"]
+  | .bytesPack16Mod      => ["IxCCAiur.IxVM.B2M16Linear.pack16BytesMod"]
 
 /-! ## Section 1b: Content-Address-Pinned Allowlist & Schedule Contract (`S8-02`) -/
 

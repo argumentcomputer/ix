@@ -2255,21 +2255,21 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
 /-- Canonical 64-byte `B2M16` content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
-(Ix 0.6.0 native 64-byte `B2M16` cutover; zero `Blake3Linear`/`blake3.*`). -/
+(Ix 0.6.0 native 64-byte `B2M16` + certified `b2m16.compress64`/`pack16_mod` intrinsics). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"
+  "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
   (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).getD default
 
 /-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`
-(27 non-BLAKE3 primitives; all legacy 32-byte BLAKE3 intrinsics retired and unpinned). -/
-def canonicalIxvmAllowlistCount : Nat := 27
+(29 non-BLAKE3 primitives; all legacy 32-byte BLAKE3 intrinsics retired and unpinned). -/
+def canonicalIxvmAllowlistCount : Nat := 29
 
 /-- Canonical 64-byte `B2M16` digest of `tools/ixvm-c.certified-bindings.json`. -/
 def canonicalIxvmAllowlistDigestHex : String :=
-  "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"
+  "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
 
 /-- Canonical 64-byte `B2M16` content-addressed Ixon hash for each audited certified binding
 (exact 27 non-BLAKE3 hashes from `tools/ixvm-c.certified-bindings.json`). All legacy 32-byte
@@ -2308,6 +2308,8 @@ def certifiedBindingCanonicalAddressHex? : CertifiedBindings23.CertifiedBindingK
   | .codecReadBytesSlice => some "2653a423112e8e970ee825aee9835ef8390ee6b51a294fe104a906dc8e0db95025bc39e54da5af5d70eafe49701cd3ea34eb71c28f02a5c79cd8b6da8351fcb0"
   | .codecSkipBytesN     => some "cfee3d1edbfc7c1115c4af59d21eaec1797e159e99a52d3f2f7b4f486dd87139444cc3edfd87108acd7e3c68e550624c1fa4a27de3015f87673689b589da7b41"
   | .codecWriteU32Le     => some "20e17ec50f5556329e5ad4d666740a66cf863a7a42c3ae2496da495e0e9576f1481955588e52e714486e5afd5c60830dd0ca011e099ce4bc9b5734a8f3756ae0"
+  | .b2m16Compress64     => some "33c4957f7892a6f1bb9a0b9a015d9259b9a272504d54a94d3159ee642997d1e4d331a5acc0657139b8e86fa6ce653c0855d5f2726e87b978e0558e89fc0f8cbb"
+  | .bytesPack16Mod      => some "11961bbd99057ad861ec9c31b21b488feafbc8dbd2675c480a822a5a14e40fd021a320ed1835eaf56d9061c0e8735fff2d19f4a8fd35e16ebb05c42dbf26ee20"
 
 /-- Parsed canonical content-addressed Ixon `Address` for each audited certified binding
 (`none` for unpinned `.blake3Hash`). -/
@@ -2333,10 +2335,10 @@ theorem isCanonicalCertifiedBindingPin_iff (addr : IxCC.Ixon.Address)
 #guard (IxCC.Ixon.Address.fromString canonicalIxvmAllowlistDigestHex).isSome
 #guard certifiedBindingCanonicalAddress? .blake3Hash == none
 #guard
-  let parsed := CertifiedBindings23.all32CertifiedBindings.filterMap certifiedBindingCanonicalAddress?
+  let parsed := CertifiedBindings23.all34CertifiedBindings.filterMap certifiedBindingCanonicalAddress?
   parsed.length == canonicalIxvmAllowlistCount &&
   parsed.eraseDups.length == canonicalIxvmAllowlistCount &&
-  CertifiedBindings23.all32CertifiedBindings.all fun k =>
+  CertifiedBindings23.all34CertifiedBindings.all fun k =>
     match certifiedBindingCanonicalAddressHex? k, certifiedBindingCanonicalAddress? k with
     | none, none => true
     | some hex, some a => a.toHex == hex
@@ -5060,6 +5062,8 @@ def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind →
   | .codecReadBytesSlice => 2
   | .codecSkipBytesN     => 2
   | .codecWriteU32Le     => 2
+  | .b2m16Compress64     => 9
+  | .bytesPack16Mod      => 16
 
 /-- Canonical pure Lean specification declaration name for each of the 32 certified bindings
 under `--certified-build` (`P1-2` + Stage B). Strictly excludes placeholder circuit stubs
@@ -5097,6 +5101,8 @@ def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind
   | .codecReadBytesSlice => "IxCCAiur.IxVM.Wire.parseBytesN"
   | .codecSkipBytesN     => "IxCCAiur.IxVM.Wire.skipBytesN"
   | .codecWriteU32Le     => "IxCCAiur.IxVM.Wire.prependWordLE"
+  | .b2m16Compress64     => "IxCCAiur.IxVM.B2M16Linear.compress64Words32"
+  | .bytesPack16Mod      => "IxCCAiur.IxVM.B2M16Linear.pack16BytesMod"
 
 theorem certifiedBindingCanonicalLeanName_mem_leanNames
     (k : CertifiedBindings23.CertifiedBindingKind) :
@@ -5104,7 +5110,7 @@ theorem certifiedBindingCanonicalLeanName_mem_leanNames
   cases k <;> simp [certifiedBindingCanonicalLeanName, CertifiedBindings23.CertifiedBindingKind.leanNames]
 
 theorem certifiedBindingCanonicalLeanNames_nodup :
-    (CertifiedBindings23.all32CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
+    (CertifiedBindings23.all34CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
   decide
 
 /-- Parse a strict 128-hex (64-byte `B2M16`) Ixon address / digest pin. -/

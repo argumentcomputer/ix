@@ -130,8 +130,8 @@ impl std::fmt::Display for HashDigest {
 
 /// Canonical count of audited certified bindings pinned in
 /// `tools/ixvm-c.certified-bindings.json` (Ix 0.6.0 native 64-byte `B2M16`,
-/// 27 non-BLAKE3 primitives).
-pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 27;
+/// 29 non-BLAKE3 primitives including `b2m16.compress64` and `ixvm.bytes.pack16_mod`).
+pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 29;
 
 /// Canonical count of audited certified bindings pinned in
 /// `tools/frontend.certified-bindings.json` (`blake3.hash_words` +
@@ -151,12 +151,12 @@ pub fn canonical_frontend_allowlist_blake3() -> Digest {
 /// Fallback canonical 64-byte `B2M16` digest of
 /// `tools/ixvm-c.certified-bindings.json` (Ix 0.6.0 native `B2M16` cutover).
 pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
-  "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880";
+  "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd";
 
 /// Fallback canonical 64-byte `B2M16` content-addressed Ixon hash of
 /// `IxCCAiur.IxVM.verify` (Ix 0.6.0 native `B2M16` cutover).
 pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
-  "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d";
+  "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e";
 
 /// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
 /// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.

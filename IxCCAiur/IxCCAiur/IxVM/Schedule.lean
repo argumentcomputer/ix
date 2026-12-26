@@ -182,6 +182,23 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.B2M16Linear.round64Diag32
   IxCCAiur.IxVM.B2M16Linear.round64Nat32
   IxCCAiur.IxVM.B2M16Linear.compress64Nat32
+  IxCCAiur.IxVM.B2M16Linear.compress64Words32
+  IxCCAiur.IxVM.B2M16Linear.pack16BytesMod
+  IxCCAiur.IxVM.B2M16Linear.xorLow16
+  IxCCAiur.IxVM.B2M16Linear.leafInit64D
+  IxCCAiur.IxVM.B2M16Linear.b2m16NodeCVD
+  IxCCAiur.IxVM.B2M16Linear.mergeLoopD
+  IxCCAiur.IxVM.B2M16Linear.finalizeStackD
+  IxCCAiur.IxVM.B2M16Linear.takeHalf16Tail32
+  IxCCAiur.IxVM.B2M16Linear.takeHalf16_32
+  IxCCAiur.IxVM.B2M16Linear.takeQuad32D
+  IxCCAiur.IxVM.B2M16Linear.takeBlock128D
+  IxCCAiur.IxVM.B2M16Linear.readChunkBlocksD
+  IxCCAiur.IxVM.B2M16Linear.compressLeafBlocksLoopD
+  IxCCAiur.IxVM.B2M16Linear.hashLeafChunkD
+  IxCCAiur.IxVM.B2M16Linear.finishChunkD
+  IxCCAiur.IxVM.B2M16Linear.hashByteLoopD
+  IxCCAiur.IxVM.B2M16Linear.hashChunkFastD
   IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListAddr64
   IxCCAiur.IxVM.Store.readAuth
   IxCCAiur.IxVM.parseATreeBodyPure
@@ -615,6 +632,12 @@ attribute [circuit_intrinsic "ixvm.bytes.prepend_digest"]
 
 attribute [circuit_intrinsic "ixvm.bytes.byte_crumbs4"]
   Ix.Kernel.byteCrumbs4
+
+attribute [circuit_intrinsic "b2m16.compress64"]
+  IxCCAiur.IxVM.B2M16Linear.compress64Words32
+
+attribute [circuit_intrinsic "ixvm.bytes.pack16_mod"]
+  IxCCAiur.IxVM.B2M16Linear.pack16BytesMod
 
 attribute [circuit_intrinsic "ixvm.codec.read_tag0"]
   IxCCAiur.IxVM.Wire.parseTagN0

@@ -1574,7 +1574,9 @@ theorem bytesPrimContracts_unfusedWorldExcept {skip : List String} {s : Generic.
       u64_from_stream := fun hbs ev => hbp.u64_from_stream hbs (htr (by decide) ev)
       blake3_hash_leaf33 := fun ev => hbp.blake3_hash_leaf33 (htr (by decide) ev)
       blake3_hash_node65 := fun ev => hbp.blake3_hash_node65 (htr (by decide) ev)
-      blake3_hash_proj := fun ev => hbp.blake3_hash_proj (htr (by decide) ev) }
+      blake3_hash_proj := fun ev => hbp.blake3_hash_proj (htr (by decide) ev)
+      b2m16_compress64 := fun ev => hbp.b2m16_compress64 (htr (by decide) ev)
+      pack_16bytes_mod := fun ev => hbp.pack_16bytes_mod (htr (by decide) ev) }
 
 theorem codecPrimBaseContracts_transfer {w1 w2 : World F}
     (htr : ∀ nm args h r h', InlineFuseProof.isProgQName nm = false →

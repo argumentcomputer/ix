@@ -2,6 +2,11 @@
   "format": "ixcc-aiur-certified-bindings/1",
   "bindings": [
     {
+      "address": "33c4957f7892a6f1bb9a0b9a015d9259b9a272504d54a94d3159ee642997d1e4d331a5acc0657139b8e86fa6ce653c0855d5f2726e87b978e0558e89fc0f8cbb",
+      "intrinsic": "b2m16.compress64",
+      "lean_name": "IxCCAiur.IxVM.B2M16Linear.compress64Words32"
+    },
+    {
       "address": "a240bb566a7ce503d992e1fcc2b428b4e97c0986d8a863b018a68bff132acdd76c405ccc54ff169b7fc9dc76fe172bc4c48f2776efd45dc351e59bcb9bfd21a5",
       "intrinsic": "ixvm.bytes.byte_crumbs4",
       "lean_name": "Ix.Kernel.byteCrumbs4"
@@ -10,6 +15,11 @@
       "address": "b9468a2a59670de6aefbccfc0a07b0d37ae127249668f02250a7648defd27c85ec23ead917088a8303820a6c047a17c414c22c710d23d038b6a4e5a3f773fd5c",
       "intrinsic": "ixvm.bytes.digest_words_eq",
       "lean_name": "IxCCAiur.IxVM.Wire.digestWordsEq"
+    },
+    {
+      "address": "11961bbd99057ad861ec9c31b21b488feafbc8dbd2675c480a822a5a14e40fd021a320ed1835eaf56d9061c0e8735fff2d19f4a8fd35e16ebb05c42dbf26ee20",
+      "intrinsic": "ixvm.bytes.pack16_mod",
+      "lean_name": "IxCCAiur.IxVM.B2M16Linear.pack16BytesMod"
     },
     {
       "address": "4488d0626511b401cde7c63bb461af765d7afae71f9bc8d18f9d11b26b562882165cee6cebea33bd4a26ede69f95e7ea3b307c9af087691bbc1dc1ebfeec54ce",

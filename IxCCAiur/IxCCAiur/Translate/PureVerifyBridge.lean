@@ -1109,23 +1109,23 @@ def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lea
 
 /-- Live rotated v0.6 (`B2M16`) reference manifest matching every field of `tools/ixvm-c.pin.json`
 (`--preset ixvm --params-entry --certified-build --stream-elim`, fused `inline_fuse = true`,
-`byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 27 certified non-BLAKE3 bindings,
-`inlined_fn_count = 2335`, `max_expand_depth = 3`, `row_cap = 2^39`,
+`byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 29 certified non-BLAKE3 bindings,
+`inlined_fn_count = 2342`, `max_expand_depth = 4`, `row_cap = 2^39`,
 `fuel_erase_min = 2^62 - 1 = 4611686018427387903`, `bind_slope = 63`, `bind_slack = 256`,
-`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 66100`,
-`rom_depth = 36338859297996800 = 2^39 * 66100`, `vk_blake3 = null` bound via
+`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 65384`,
+`rom_depth = 35945234135252992 = 2^39 * 65384`, `vk_blake3 = null` bound via
 `tools/formal-aiur.keys`). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := some "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"
-  closureDigestHex := "fd998f9b0f701f2ce44d414b6b6a4df164d480748f0b2fc02b9350167d7541e8"
+  rootAddrHex := some "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e"
+  closureDigestHex := "4112399ccb99c66855a04b9cc38a96cfe4bc09411fb04f5111d7d918859c343a"
   equationsDigestHex := none
-  programDigestHex := "a3041edd2b4424e053f3e51649f966f7db3a5003f8dc0b2545febf5c124f8df5"
-  packageDigestHex := "4cad49d9c7234a9ce35e3e8882714a54c9ce530541488b9b69ef16143820002a"
+  programDigestHex := "4bdf9a3480daf26bce3f43f1eaab10bc17fa8269b179877eebf43fc5822e97ee"
+  packageDigestHex := "e7f709235643b5784ced50a317aab0cd27c4b75a5df57ae56c3ae04aa3db79ae"
   chosenMaxDegree := 4
-  inlinedFnCount := 2335
-  maxExpandDepth := 3
+  inlinedFnCount := 2342
+  maxExpandDepth := 4
   fuelEraseMin := 4611686018427387903
   certifiedBuild := true
   certifiedArtifact := true
@@ -1138,14 +1138,14 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   staticHfuelOk? := some true
   ptrSlope? := some 1
   ptrSlack? := some 54
-  romDepth? := some 36338859297996800
-  romDepthPerRow? := some 66100
+  romDepth? := some 35945234135252992
+  romDepthPerRow? := some 65384
   u32D? := some 16
-  certifiedBindingsAllowlistCount? := some 27
+  certifiedBindingsAllowlistCount? := some 29
   certifiedBindingsAllowlistDigestHex? :=
-    some "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"
-  programBytes? := some 8651183
-  packageBytes? := some 19035669
+    some "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
+  programBytes? := some 8659341
+  packageBytes? := some 18988479
   vectorized? := some false
   vkDigestHex? := none
 }
@@ -1157,8 +1157,8 @@ theorem s6PureVerifyCertManifest_fuelCap_ok :
   decide
 
 /-- The live reference manifest's pinned parameters (`inlineFuse = true`, `rowCap = 2^39`,
-`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2335`, `maxExpandDepth = 3`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`, `u32D = 16`,
+`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2342`, `maxExpandDepth = 4`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 35945234135252992`, `u32D = 16`,
 `constFold = true`) satisfy `CertifiedBuild.checkStaticHfuelParametric` (accounting for
 `constFoldFuelSlack true = 1024`). -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
@@ -1167,14 +1167,14 @@ theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth
-      63 256 1 54 36338859297996800 16
+      63 256 1 54 35945234135252992 16
       s6PureVerifyCertManifest.constFold = true := by
   decide
 
-/-- The live reference manifest's `rom_depth = 36338859297996800` equals
-`row_cap * rom_depth_per_row = 2^39 * 66100`. -/
+/-- The live reference manifest's `rom_depth = 35945234135252992` equals
+`row_cap * rom_depth_per_row = 2^39 * 65384`. -/
 theorem s6PureVerifyCertManifest_romDepthPerRow_ok :
-    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36338859297996800 (some 66100) = true := by
+    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 35945234135252992 (some 65384) = true := by
   decide
 
 private def s6LiveRawPinJsonSample : Lean.Json :=
@@ -1188,19 +1188,19 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("shape_canon_ok", .bool false),
     ("row_cap", .num 549755813888),
     ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
-    ("root_address", .str "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"),
-    ("rom_depth_per_row", .num 66100),
-    ("rom_depth", .num 36338859297996800),
+    ("root_address", .str "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e"),
+    ("rom_depth_per_row", .num 65384),
+    ("rom_depth", .num 35945234135252992),
     ("ptr_slope", .num 1),
     ("ptr_slack", .num 54),
-    ("program_bytes", .num 8651183),
-    ("program_blake3", .str "a3041edd2b4424e053f3e51649f966f7db3a5003f8dc0b2545febf5c124f8df5"),
+    ("program_bytes", .num 8659341),
+    ("program_blake3", .str "4bdf9a3480daf26bce3f43f1eaab10bc17fa8269b179877eebf43fc5822e97ee"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
-    ("package_bytes", .num 19035669),
-    ("package_blake3", .str "4cad49d9c7234a9ce35e3e8882714a54c9ce530541488b9b69ef16143820002a"),
-    ("max_expand_depth", .num 3),
-    ("inlined_fn_count", .num 2335),
+    ("package_bytes", .num 18988479),
+    ("package_blake3", .str "e7f709235643b5784ced50a317aab0cd27c4b75a5df57ae56c3ae04aa3db79ae"),
+    ("max_expand_depth", .num 4),
+    ("inlined_fn_count", .num 2342),
     ("inline_fuse", .bool true),
     ("fuel_erase_min", .num 4611686018427387903),
     ("format", .str "ixcc-aiur-pin/1"),
@@ -1209,12 +1209,12 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("entry_index", .num 0),
     ("entry", .str "IxVM::verify_claim"),
     ("const_fold", .bool true),
-    ("closure_blake3", .str "fd998f9b0f701f2ce44d414b6b6a4df164d480748f0b2fc02b9350167d7541e8"),
+    ("closure_blake3", .str "4112399ccb99c66855a04b9cc38a96cfe4bc09411fb04f5111d7d918859c343a"),
     ("chosen_max_degree", .num 4),
     ("certified_build", .bool true),
-    ("certified_bindings_allowlist_count", .num 27),
+    ("certified_bindings_allowlist_count", .num 29),
     ("certified_bindings_allowlist_blake3",
-      .str "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"),
+      .str "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"),
     ("certified_artifact", .bool true),
     ("byte_list_elim", .bool true),
     ("bind_slope", .num 63),

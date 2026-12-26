@@ -428,14 +428,14 @@ def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := 36338859297996800
+    romDepth := 35945234135252992
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 66100 }
+    romDepthPerRow? := some 65384 }
 
 /-- Live rotated v0.6 (`B2M16`) `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
 headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
-`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 66100`, `constFold = true`). -/
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 65384`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -446,10 +446,10 @@ def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := (2 ^ 30) * 66100
+    romDepth := (2 ^ 30) * 65384
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 66100 }
+    romDepthPerRow? := some 65384 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
 (`inlinedFnCount = 2335`, `maxExpandDepth = 3`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,

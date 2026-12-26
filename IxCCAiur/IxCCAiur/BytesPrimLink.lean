@@ -81,7 +81,8 @@ open IxCC.AiurBackend.CompressionIntrinsicsProof
 open IxCC.AiurBackend.BytesPrimSpec
   (u64Ty addressRefTy digestWordsTy AddressRefRel digestWordsVal addrToWords u64ToLeBytes
    packBytesLE bytesPrimModule checkU8BitDecompTable checkBytesPrimFunctions
-   checkBytesPrimWorld BytesPrimContracts)
+   checkBytesPrimWorld BytesPrimContracts
+   words8ToDigest64 words32ToBlock128 digest64LoWords digest64HiWords)
 
 /-! ## Section 1: Verified Bytes / Fixed-Width BLAKE3 Primitive Taxonomy (`BytesPrimOp`) -/
 
@@ -109,9 +110,11 @@ inductive BytesPrimOp where
   | blake3HashLeaf33
   | blake3HashNode65
   | blake3HashProj
+  | b2m16Compress64
+  | pack16Mod
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Parse `@[circuit_intrinsic "ixvm.bytes.*"]` / `"blake3.hash_*"` into a `BytesPrimOp`. -/
+/-- Parse `@[circuit_intrinsic "ixvm.bytes.*"]` / `"blake3.hash_*"` / `"b2m16.*"` into a `BytesPrimOp`. -/
 def BytesPrimOp.ofIntrinsicName? : String → Option BytesPrimOp
   | "ixvm.bytes.addr_eq" => some .addrEq
   | "ixvm.bytes.digest_words_eq" => some .digestWordsEq
@@ -129,6 +132,8 @@ def BytesPrimOp.ofIntrinsicName? : String → Option BytesPrimOp
   | "blake3.hash_leaf33" => some .blake3HashLeaf33
   | "blake3.hash_node65" => some .blake3HashNode65
   | "blake3.hash_proj" => some .blake3HashProj
+  | "b2m16.compress64" => some .b2m16Compress64
+  | "ixvm.bytes.pack16_mod" => some .pack16Mod
   | _ => none
 
 /-- Canonical intrinsic directive name for a `BytesPrimOp`. -/
@@ -149,6 +154,8 @@ def BytesPrimOp.intrinsicName : BytesPrimOp → String
   | .blake3HashLeaf33 => "blake3.hash_leaf33"
   | .blake3HashNode65 => "blake3.hash_node65"
   | .blake3HashProj => "blake3.hash_proj"
+  | .b2m16Compress64 => "b2m16.compress64"
+  | .pack16Mod => "ixvm.bytes.pack16_mod"
 
 /-- Family of a `BytesPrimOp`. -/
 def BytesPrimOp.family : BytesPrimOp → BytesPrimFamily
@@ -173,6 +180,8 @@ def BytesPrimOp.qualifiedCall : BytesPrimOp → String
   | .blake3HashLeaf33 => "BytesPrim::blake3_hash_leaf33"
   | .blake3HashNode65 => "BytesPrim::blake3_hash_node65"
   | .blake3HashProj => "BytesPrim::blake3_hash_proj"
+  | .b2m16Compress64 => "BytesPrim::b2m16_compress64"
+  | .pack16Mod => "BytesPrim::pack_16bytes_mod"
 
 /-- Canonical Formal Aiur parameter types for each `BytesPrimOp`. -/
 def BytesPrimOp.canonicalParamTys : BytesPrimOp → List Lower.Ty
@@ -192,6 +201,10 @@ def BytesPrimOp.canonicalParamTys : BytesPrimOp → List Lower.Ty
   | .blake3HashLeaf33 => [digestWordsTy]
   | .blake3HashNode65 => [digestWordsTy, digestWordsTy]
   | .blake3HashProj => [.field, .field, .field, .field, digestWordsTy]
+  | .b2m16Compress64 =>
+    [digestWordsTy, digestWordsTy, digestWordsTy, digestWordsTy, digestWordsTy, digestWordsTy,
+     .field, .field, .field]
+  | .pack16Mod => List.replicate 16 .field
 
 /-- Canonical Formal Aiur result type for each `BytesPrimOp`. -/
 def BytesPrimOp.canonicalResultTy : BytesPrimOp → Lower.Ty
@@ -211,6 +224,8 @@ def BytesPrimOp.canonicalResultTy : BytesPrimOp → Lower.Ty
   | .blake3HashLeaf33 => digestWordsTy
   | .blake3HashNode65 => digestWordsTy
   | .blake3HashProj => digestWordsTy
+  | .b2m16Compress64 => .tuple [digestWordsTy, digestWordsTy]
+  | .pack16Mod => .tuple [.field, .field, .field, .field]
 
 /-- Stream-overload target chips permitted for `op` when `enums = []`. -/
 def BytesPrimOp.allowsAlt : BytesPrimOp → BytesPrimOp → Bool
@@ -338,6 +353,56 @@ private def packDigestWordsExpr (dw : DigestWordsDesc) (e : Expr) : Expr :=
   let node := .construct dw.enumName (some []) dw.ctorName
     ((List.range 8).map fun i => .index (vE "_bp_dw_out") i)
   if dw.boxed then .store node else node
+
+/-- Lowered `Prog` enum descriptor for a 1-ctor 2-field `Addr64` struct (`lo, hi : DigestWords`). -/
+structure Addr64Desc where
+  enumName : String
+  ctorName : String
+  boxed : Bool
+  loDesc : DigestWordsDesc
+  hiDesc : DigestWordsDesc
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Detect whether `ty` is a monomorphic 1-ctor 2-field `Addr64` enum (`lo, hi : DigestWords`,
+boxed or unboxed). -/
+def findAddr64Desc (enums : List Aiur.Generic.EnumDecl) (ty : Lower.Ty) :
+    Option Addr64Desc :=
+  let (nm?, boxed) := match ty with
+    | .named nm [] => (some nm, false)
+    | .ptr (.named nm []) => (some nm, true)
+    | _ => (none, false)
+  match nm? with
+  | none => none
+  | some nm =>
+    if nm == "Obj" || nm == "Prog::Obj" then none
+    else match enums.find? (·.name == nm) with
+      | some ed =>
+        match ed.constructors with
+        | [c] =>
+          match c.fields with
+          | [fLo, fHi] =>
+            match findDigestWordsDesc enums fLo, findDigestWordsDesc enums fHi with
+            | some loDesc, some hiDesc =>
+              some { enumName := nm, ctorName := c.name, boxed, loDesc, hiDesc }
+            | _, _ => none
+          | _ => none
+        | _ => none
+      | none => none
+
+/-- Pack a `[Field; 8]` array already bound to `varNm` into a `DigestWordsDesc` value
+(no shadowing `let`, satisfying `InlineFuseProof.noLetShadowB`). -/
+private def packDigestWordsVarExpr (dw : DigestWordsDesc) (varNm : String) : Expr :=
+  let node := .construct dw.enumName (some []) dw.ctorName
+    ((List.range 8).map fun i => .index (vE varNm) i)
+  if dw.boxed then .store node else node
+
+/-- Pack a `([Field; 8], [Field; 8])` tuple expression `e` into an `Addr64Desc` value. -/
+private def packAddr64Expr (ad : Addr64Desc) (e : Expr) : Expr :=
+  .letValue (.tuple [.bind "_bp_a64_lo", .bind "_bp_a64_hi"]) e <|
+  let node := .construct ad.enumName (some []) ad.ctorName
+    [ packDigestWordsVarExpr ad.loDesc "_bp_a64_lo"
+    , packDigestWordsVarExpr ad.hiDesc "_bp_a64_hi" ]
+  if ad.boxed then .store node else node
 
 /-- Wrap a `Field` boolean (`0`/`1`) result `e` into `resTy` (`.field` or `BoolEnumDesc`). -/
 private def wrapBoolResult? (enums : List Aiur.Generic.EnumDecl) (resTy : Lower.Ty)
@@ -547,6 +612,33 @@ def bytesPrimOpBody (op : BytesPrimOp) (params : List (String × Lower.Ty))
           packDigestWordsExpr dwOut
             (callE "BytesPrim::blake3_hash_proj" [vE tbNm, vE iNm, vE hcNm, vE cNm, eb]))
       | _, _ => none
+    | .b2m16Compress64,
+        [(hlNm, hlTy), (hhNm, hhTy), (m0Nm, m0Ty), (m1Nm, m1Ty),
+         (m2Nm, m2Ty), (m3Nm, m3Ty), (tlNm, .field), (thNm, .field), (ilNm, .field)] =>
+      match findDigestWordsDesc enums hlTy, findDigestWordsDesc enums hhTy,
+            findDigestWordsDesc enums m0Ty, findDigestWordsDesc enums m1Ty,
+            findDigestWordsDesc enums m2Ty, findDigestWordsDesc enums m3Ty,
+            findAddr64Desc enums resTy with
+      | some dwHL, some dwHH, some dwM0, some dwM1, some dwM2, some dwM3, some adOut =>
+        some (unpackDigestWordsExpr dwHL "hl" (vE hlNm) fun ehl =>
+          unpackDigestWordsExpr dwHH "hh" (vE hhNm) fun ehh =>
+          unpackDigestWordsExpr dwM0 "m0" (vE m0Nm) fun em0 =>
+          unpackDigestWordsExpr dwM1 "m1" (vE m1Nm) fun em1 =>
+          unpackDigestWordsExpr dwM2 "m2" (vE m2Nm) fun em2 =>
+          unpackDigestWordsExpr dwM3 "m3" (vE m3Nm) fun em3 =>
+          packAddr64Expr adOut
+            (callE "BytesPrim::b2m16_compress64"
+              [ehl, ehh, em0, em1, em2, em3, vE tlNm, vE thNm, vE ilNm]))
+      | _, _, _, _, _, _, _ => none
+    | .pack16Mod,
+        [(b0, .field), (b1, .field), (b2, .field), (b3, .field),
+         (b4, .field), (b5, .field), (b6, .field), (b7, .field),
+         (b8, .field), (b9, .field), (b10, .field), (b11, .field),
+         (b12, .field), (b13, .field), (b14, .field), (b15, .field)] =>
+      wrapQuadResult? enums resTy
+        (callE "BytesPrim::pack_16bytes_mod"
+          [vE b0, vE b1, vE b2, vE b3, vE b4, vE b5, vE b6, vE b7,
+           vE b8, vE b9, vE b10, vE b11, vE b12, vE b13, vE b14, vE b15])
     | _, _ => none
 
 /-- Inline a direct canonical call to a bound `BytesPrimOp` when `inlineOps = true`. -/
@@ -852,6 +944,21 @@ private theorem isPlainExpr_packDigestWordsExpr (dw : DigestWordsDesc) {e : Expr
   | false => simp only [Bool.false_eq_true, ↓reduceIte, letE, isPlainExpr, he, Bool.true_and, isPlainList_indexVars]
   | true => simp only [↓reduceIte, letE, isPlainExpr, he, Bool.true_and, isPlainList_indexVars]
 
+private theorem isPlainExpr_packDigestWordsVarExpr (dw : DigestWordsDesc) (varNm : String) :
+    isPlainExpr (packDigestWordsVarExpr dw varNm) = true := by
+  unfold packDigestWordsVarExpr
+  cases dw.boxed <;> simp only [Bool.false_eq_true, ↓reduceIte, isPlainExpr, isPlainList_indexVars]
+
+private theorem isPlainExpr_packAddr64Expr (ad : Addr64Desc) {e : Expr}
+    (he : isPlainExpr e = true) :
+    isPlainExpr (packAddr64Expr ad e) = true := by
+  unfold packAddr64Expr
+  have hlo : isPlainExpr (packDigestWordsVarExpr ad.loDesc "_bp_a64_lo") = true :=
+    isPlainExpr_packDigestWordsVarExpr _ _
+  have hhi : isPlainExpr (packDigestWordsVarExpr ad.hiDesc "_bp_a64_hi") = true :=
+    isPlainExpr_packDigestWordsVarExpr _ _
+  cases ad.boxed <;> simp [isPlainExpr, isPlainList, he, hlo, hhi]
+
 private theorem isPlainExpr_wrapBoolResult? {enums : List Aiur.Generic.EnumDecl}
     {resTy : Lower.Ty} {e out : Expr} (he : isPlainExpr e = true)
     (hw : wrapBoolResult? enums resTy e = some out) :
@@ -1024,6 +1131,18 @@ theorem bytesPrimOpBody_plain {op : BytesPrimOp} {params : List (String × Lower
           exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ hb =>
             isPlainExpr_packDigestWordsExpr _ (by simp [callE, isPlainExpr, isPlainList, vE, hb])
         · cases h
+      · split at h
+        · injection h with h; subst h
+          exact isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ ehl =>
+            isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ ehh =>
+              isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ em0 =>
+                isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ em1 =>
+                  isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ em2 =>
+                    isPlainExpr_unpackDigestWordsExpr _ _ (by simp [isPlainExpr, vE]) fun _ em3 =>
+                      isPlainExpr_packAddr64Expr _
+                        (by simp [callE, isPlainExpr, isPlainList, vE, ehl, ehh, em0, em1, em2, em3])
+        · cases h
+      · exact isPlainExpr_wrapQuadResult? (by simp [callE, isPlainExpr, isPlainList, vE]) h
       · cases h
 
 theorem lowerBytesPrimCall_plain (bindings : List BytesPrimBinding) (inlineOps : Bool)
@@ -1264,6 +1383,7 @@ def linkedProgramWithBytesPrimNat (cfg : LinkConfig) (lp : LoweredProgram)
   let acc := if needFields then acc.append Aiur.Library.Field.declarations else acc
   let acc := if needBytes then acc.append Aiur.Library.Bytes.declarations else acc
   let acc := if needBlake3 then acc.append Aiur.Library.Blake3.declarations else acc
+  let acc := if needBytesPrim then acc.append Aiur.Library.Blake2b512.declarations else acc
   let acc := if needGoldilocks then
     acc.append (if cfg.emulateGoldilocks then Aiur.Library.Field.Goldilocks.Emulated.declarations
                 else Aiur.Library.Field.Goldilocks.declarations)
@@ -1406,6 +1526,38 @@ def BytesPrimOpSpec (op : BytesPrimOp) (args : List (SourceValue F))
           else tb :: ib :: ((Blake3.Pure.cvBytes ws).toList ++ [0, 0, 0, 0])
         r = .tuple ((Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bs)).toList.map .field) ∧
         Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bs) = Blake3.Pure.digest bs
+  | .b2m16Compress64, [vhl, vhh, vm0, vm1, vm2, vm3, vtLo, vtHi, .field isLastF] =>
+    ∀ hl0 hl1 hl2 hl3 hl4 hl5 hl6 hl7 hh0 hh1 hh2 hh3 hh4 hh5 hh6 hh7
+      a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7
+      c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7,
+      vhl = .tuple [hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7] →
+      vhh = .tuple [hh0, hh1, hh2, hh3, hh4, hh5, hh6, hh7] →
+      vm0 = .tuple [a0, a1, a2, a3, a4, a5, a6, a7] →
+      vm1 = .tuple [b0, b1, b2, b3, b4, b5, b6, b7] →
+      vm2 = .tuple [c0, c1, c2, c3, c4, c5, c6, c7] →
+      vm3 = .tuple [d0, d1, d2, d3, d4, d5, d6, d7] →
+      h' = h ∧ ∃ (hLo hHi m0 m1 m2 m3 : Vector UInt32 8) (tLoN tHiN : Nat),
+        tLoN < natLimit ∧ tHiN < natLimit ∧
+        vhl = digestWordsVal hLo ∧ vhh = digestWordsVal hHi ∧
+        vm0 = digestWordsVal m0 ∧ vm1 = digestWordsVal m1 ∧
+        vm2 = digestWordsVal m2 ∧ vm3 = digestWordsVal m3 ∧
+        vtLo = .field (tLoN : F) ∧ vtHi = .field (tHiN : F) ∧
+        let out := Cryptix.CertiBlake2b.compress
+          (words8ToDigest64 hLo hHi) (words32ToBlock128 m0 m1 m2 m3)
+          (UInt64.ofNat tLoN) (UInt64.ofNat tHiN) (decide (isLastF ≠ 0))
+        r = .tuple [digestWordsVal (digest64LoWords out), digestWordsVal (digest64HiWords out)]
+  | .pack16Mod, [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15] =>
+    h' = h ∧
+    ∃ (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 : UInt8),
+      v0 = bv b0 ∧ v1 = bv b1 ∧ v2 = bv b2 ∧ v3 = bv b3 ∧
+      v4 = bv b4 ∧ v5 = bv b5 ∧ v6 = bv b6 ∧ v7 = bv b7 ∧
+      v8 = bv b8 ∧ v9 = bv b9 ∧ v10 = bv b10 ∧ v11 = bv b11 ∧
+      v12 = bv b12 ∧ v13 = bv b13 ∧ v14 = bv b14 ∧ v15 = bv b15 ∧
+      r = .tuple
+        [ .field ((b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) : Nat) : F)
+        , .field ((b4.toNat + 256 * (b5.toNat + 256 * (b6.toNat + 256 * b7.toNat)) : Nat) : F)
+        , .field ((b8.toNat + 256 * (b9.toNat + 256 * (b10.toNat + 256 * b11.toNat)) : Nat) : F)
+        , .field ((b12.toNat + 256 * (b13.toNat + 256 * (b14.toNat + 256 * b15.toNat)) : Nat) : F) ]
   | _, _ => True
 
 /-- Dispatch theorem discharging `BytesPrimOpSpec` for all 16 `BytesPrimOp`s directly from
@@ -1502,6 +1654,22 @@ theorem evalFn_bytesPrimOp_sound {world : World F}
     rcases args with _ | ⟨vtb, _ | ⟨vib, _ | ⟨vhc, _ | ⟨vcb, _ | ⟨vb, _ | _⟩⟩⟩⟩⟩
     all_goals first | trivial | skip
     intro v0 v1 v2 v3 v4 v5 v6 v7 hvb; subst hvb; exact hc.blake3_hash_proj ev
+  | b2m16Compress64 =>
+    rcases args with _ | ⟨vhl, _ | ⟨vhh, _ | ⟨vm0, _ | ⟨vm1, _ | ⟨vm2, _ | ⟨vm3, _ | ⟨vtLo, _ | ⟨vtHi, _ | ⟨vil, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩
+    all_goals first | trivial | (simp [BytesPrimOpSpec]; done) | skip
+    cases vil with
+    | field isLastF =>
+      intro hl0 hl1 hl2 hl3 hl4 hl5 hl6 hl7 hh0 hh1 hh2 hh3 hh4 hh5 hh6 hh7
+        a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7
+        c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7
+        hhl hhh hm0 hm1 hm2 hm3
+      subst hhl hhh hm0 hm1 hm2 hm3
+      exact hc.b2m16_compress64 ev
+    | ptr _ _ | tuple _ | construct _ _ _ => trivial
+  | pack16Mod =>
+    rcases args with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | ⟨v8, _ | ⟨v9, _ | ⟨v10, _ | ⟨v11, _ | ⟨v12, _ | ⟨v13, _ | ⟨v14, _ | ⟨v15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+    all_goals first | trivial | skip
+    exact hc.pack_16bytes_mod ev
 
 /-- Per-binding backward contract linking a `BytesPrim` intrinsic call (and any permitted
 stream overload via `BytesPrimOp.allowsAlt`) back to the original pure-Lean `Prog::<fnName>`
@@ -1853,6 +2021,11 @@ private theorem findQuadFieldDesc_nil (ty : Lower.Ty) : findQuadFieldDesc [] ty 
   dsimp only
   split <;> simp [List.find?]
 
+private theorem findAddr64Desc_nil (ty : Lower.Ty) : findAddr64Desc [] ty = none := by
+  unfold findAddr64Desc
+  dsimp only
+  split <;> simp [List.find?]
+
 private theorem wrapBoolResult?_nil (resTy : Lower.Ty) (e : Expr) :
     wrapBoolResult? [] resTy e = if resTy == .field then some e else none := by
   simp [wrapBoolResult?, findBoolEnumDesc_nil]
@@ -1931,6 +2104,11 @@ private theorem bytesPrimOpBody_nil_enums_inv {op : BytesPrimOp}
       · simp only [findDigestWordsDesc_nil] at h; cases h
       · simp only [findDigestWordsDesc_nil] at h; cases h
       · simp only [findDigestWordsDesc_nil] at h; cases h
+      · simp only [findDigestWordsDesc_nil] at h; cases h
+      · simp only [wrapQuadResult?_nil] at h
+        split at h
+        · injection h with heq; subst heq; exact ⟨.pack16Mod, Or.inl rfl, rfl, rfl⟩
+        · cases h
       · cases h
 
 /-- Function-level backward simulation for `lowerBytesPrimFn` (covering canonical ABI and
@@ -2440,12 +2618,13 @@ def smokeCheckBytesPrimLink : String :=
       let progMod : Aiur.Modules.Program Nat :=
         { modules := [{ name := moduleName, body := .definitions { program := lp1.program } }] }
       let modProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
-        (((((((((u8SmokeTemplatesLink.append Aiur.Library.U32.declarations).append
+        ((((((((((u8SmokeTemplatesLink.append Aiur.Library.U32.declarations).append
             Aiur.Library.U64.declarations).append
             Aiur.Library.List.declarations).append
             Aiur.Library.Field.declarations).append
             Aiur.Library.Bytes.declarations).append
             Aiur.Library.Blake3.declarations).append
+            Aiur.Library.Blake2b512.declarations).append
             WitnessIO.ixvmIOModule).append
             bytesPrimModule).append
             progMod).toField _

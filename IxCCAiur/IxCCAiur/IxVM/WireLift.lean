@@ -5802,7 +5802,7 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
         cases hpAOk : pA.ok with
         | false => simp only [hpAOk] at h; subst h; cases ht
         | true =>
-          simp only [hpAOk] at h; subst h
+          simp only [hpAOk] at h; subst h; dsimp only
           obtain ⟨hdA, hARest, hRestEq, _, hDigLen, hrA⟩ := parseAddr64_reads hok.2 hpADef hpAOk
           have hLen : byteListLen (.cons 0 rest) = 65 + byteListLen pA.rest := by
             have hsp : rest = byteListAppend (addr64ToByteList pA.addr) pA.rest := hRestEq
@@ -5883,7 +5883,7 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
               cases hpROk : pR.ok with
               | false => simp only [hpROk] at h; subst h; cases ht
               | true =>
-                simp only [hpROk] at h; subst h
+                simp only [hpROk] at h; subst h; dsimp only
                 obtain ⟨tL, hdL, hlenL, hlL, hokL, hrtL, _, hLRest, hrL⟩ :=
                   parseATreeBodyPure_refines_getBody fuel hok.2 hpLDef hpLOk
                 obtain ⟨tR, hdR, hlenR, hlR, hokR, hrtR, _, hRRest, hrR⟩ :=
