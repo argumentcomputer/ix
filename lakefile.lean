@@ -510,6 +510,7 @@ input_file frontendAllowlist where
 whenever any pin or allowlist file changes. -/
 lean_lib FormalAiurKeys where
   needs := #[formalAiurKeys, ixvmCPin, frontendAllowlist]
+  moreLeancArgs := #["-O0"]
 
 /-- The committed outer-VK and metadata digest manifest for pinned multi-hop
 `lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
@@ -520,6 +521,7 @@ input_file formalTiling2Keys where
 /-- The `lean-tiling2-v1` outer manifest, embedded in `FormalTiling2Keys`. -/
 lean_lib FormalTiling2Keys where
   needs := #[formalTiling2Keys]
+  moreLeancArgs := #["-O0"]
 
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
@@ -977,6 +979,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   m == `Ix.Cert.AiurCompressionClosureManifest ||
   m == `Ix.Cert.RecordSectionsBridge ||
   m == `Tests.FormalPackageMain ||
+  m == `Tests.Ix.IxVM.PwHintsFixture ||
   m == `Tests.Ix.MultiStarkVerifier ||
   m == `Tests.Ix.InstanceSymbols ||
   m == `Tests.Ix.VMSource ||
@@ -1186,6 +1189,7 @@ every derived proof. Built only by the refinement step,
 one of `coveredDirs`, and `build-all` (the lint driver) skips it (`separateLibs`). -/
 lean_lib IxVM_A_Refinement where
   globs := #[.submodules `IxVM_A_Refinement]
+  moreLeancArgs := #["-O0"]
 
 end IxVM_A_Refinement
 
@@ -1205,6 +1209,7 @@ lean_lib IxClosedLinks where
   -- The generated shards are large literal definitions; elaborating them needs the same
   -- heartbeat budget as `IxTranslateClosure` (`IxCCAiur/lakefile.toml`).
   moreLeanArgs := #["-DmaxHeartbeats=40000000"]
+  moreLeancArgs := #["-O0"]
 
 end IxClosedLinks
 
@@ -1359,6 +1364,8 @@ script "check-kernel" (args) := do
     return 2
   let run (cmd : String) (args : Array String) : ScriptM Unit := runChecked cmd args
   run "lake" #["-d", "IxCK", "build", "--wfail"]
+  run "lake" #["-d", "IxCK", "build", "--wfail", "ixck-fixture-tests"]
+  run ".lake/kernel/bin/ixck-fixture-tests" #[]
   -- Batch all root-workspace kernel audit modules, freeze, fences and host-entry
   -- executables into one Lake invocation so dependency tracing runs once.
   run "lake" #["build", "--wfail",

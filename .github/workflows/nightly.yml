@@ -224,6 +224,7 @@ jobs:
       - name: Build headline closure modules
         run: |
           lake build --wfail \
+            kernel-replay \
             IxCK.Kernel.MainTheorem \
             Ix.Cert.Security.ClosureManifest \
             Ix.Cert.ProgramBridge.Audit \
@@ -234,14 +235,14 @@ jobs:
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
       - name: Replay headline closures with --include-deps
         run: |
-          lake env lean --run Scripts/KernelReplay.lean --include-deps --hash-oleans \
+          lake env .lake/build/bin/kernel-replay --include-deps --hash-oleans \
             IxCK.Kernel.MainTheorem \
             Ix.Cert.Security.ClosureManifest \
             Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.MultiStark.Audit
-          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean \
-            --self Scripts/KernelReplay.lean --include-deps --hash-oleans \
+          lake -d IxCCAiur env "$PWD/.lake/build/bin/kernel-replay" \
+            --include-deps --hash-oleans \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 
   # The grounded Mode 0x03 (`--nat-cells`) ELFs of all eight key-pinning and

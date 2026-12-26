@@ -261,22 +261,6 @@ echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe)"
 # Stage 2: Build/locate ixvm-translate (in $WORKDIR/bin) and dump closure data
 # ---------------------------------------------------------------------------
 echo "[2/6] Running driver-certified ixvm-translate dump (${PARTS} parts)..."
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCC" \
-  -o "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean" \
-  -c "${WORKDIR}/ir/Dump.c" \
-  "${REPO_ROOT}/IxCC/IxCCTranslate/Tools/Dump.lean"
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCCAiur" \
-  -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Front.olean" \
-  -c "${WORKDIR}/ir/Front.c" \
-  "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Front.lean"
-LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
-  -R "${REPO_ROOT}/IxCCAiur" \
-  -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Tool.olean" \
-  -c "${WORKDIR}/ir/Tool.c" \
-  "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean"
-
 IXCC_AIUR_RSP="${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixcc-aiur.rsp"
 DUMP_ARGS=(
   --ixe "${IXE}" --root "${ROOT}"
@@ -291,6 +275,21 @@ if [ -x "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" ]; then
   "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" "${DUMP_ARGS[@]}" \
     > "${WORKDIR}/logs/dump.out" 2>&1
 elif [ -f "${IXCC_AIUR_RSP}" ] && [ -x "${CLANG_BIN}" ]; then
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCC" \
+    -o "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean" \
+    -c "${WORKDIR}/ir/Dump.c" \
+    "${REPO_ROOT}/IxCC/IxCCTranslate/Tools/Dump.lean"
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCCAiur" \
+    -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Front.olean" \
+    -c "${WORKDIR}/ir/Front.c" \
+    "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Front.lean"
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+    -R "${REPO_ROOT}/IxCCAiur" \
+    -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Tool.olean" \
+    -c "${WORKDIR}/ir/Tool.c" \
+    "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean"
   clang_compile -O3 "${WORKDIR}/ir/Dump.c"  "${WORKDIR}/ir/Dump.c.o"
   clang_compile -O3 "${WORKDIR}/ir/Front.c" "${WORKDIR}/ir/Front.c.o"
   clang_compile -O3 "${WORKDIR}/ir/Tool.c"  "${WORKDIR}/ir/Tool.c.o"

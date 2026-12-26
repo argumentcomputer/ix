@@ -1,5 +1,6 @@
 import Benchmarks.Kernel.CheckIxeStep
 import Lean.CompactedRegion
+import Lean.Elab.Term
 import Ix.Address
 
 /-! # A persistent read cache for the environment check (untrusted host tooling)
@@ -71,36 +72,52 @@ structure Plan where
 digest would not see. -/
 def formatTag : String := "check-ixe-read-cache-2"
 
+/-- Compute `hash : List String → UInt64` over file contents at elaboration time
+and emit only the resulting `UInt64` literal (avoiding embedding ~11 MiB of
+raw source strings via `include_str` into the `.olean` and generated `.c`). -/
+local elab "hash_files%" "[" paths:str,* "]" : term => do
+  let curFile := System.FilePath.mk (← Lean.getFileName)
+  let baseDir := curFile.parent.getD (System.FilePath.mk ".")
+  let mut contents : List String := []
+  for p in paths.getElems do
+    let rel := System.FilePath.mk p.getString
+    let full := baseDir / rel
+    let s ← IO.FS.readFile full
+    contents := contents ++ [s]
+  let h : UInt64 := hash contents
+  let stx ← `(UInt64.ofNat $(Lean.Syntax.mkNumLit (toString h.toNat)))
+  Lean.Elab.Term.elabTerm stx (some (Lean.mkConst ``UInt64))
+
 /-- The sources a reading or the plan's layout depends on. -/
-def sourceDigest : UInt64 := hash [
-  include_str "../../IxCK/Kernel/Ixon/Reader.lean",
-  include_str "../../IxCK/Kernel/Ixon/Prelude.lean",
-  include_str "../../IxCK/Kernel/Ixon/RoleData.lean",
-  include_str "../../IxCK/Kernel/Ixon/RoleTable.lean",
-  include_str "../../IxCK/Kernel/Roles.lean",
-  include_str "../../IxCK/Kernel/Ref.lean",
-  include_str "../../IxCK/Kernel/Frontend/InModel.lean",
-  include_str "../../IxCK/Kernel/Frontend/InModel/Kit.lean",
-  include_str "../../IxCK/Kernel/Frontend/InModel/Mutual.lean",
-  include_str "../../IxCK/Kernel/Frontend/InModel/Nested.lean",
-  include_str "../../IxCK/Kernel/Frontend/ProjRec.lean",
-  include_str "../../IxCK/Kernel/Frontend/NatOpGround.lean",
-  include_str "../../IxCK/Kernel/Expr.lean",
-  include_str "../../IxCK/Kernel/ExprOps.lean",
-  include_str "../../IxCK/Kernel/Level.lean",
-  include_str "../../IxCK/Kernel/CoreDefs.lean",
-  include_str "../../IxCK/Kernel/Name.lean",
-  include_str "../../IxCK/Kernel/Env.lean",
-  include_str "../../IxCK/Kernel/PropWhen.lean",
-  include_str "../../Ix/Ixon.lean",
-  include_str "../../IxCK/Ixon/Types.lean",
-  include_str "../../Ix/KernelCheck/Step.lean",
-  include_str "../../Ix/KernelCheck/Stream.lean",
-  include_str "../../Ix/KernelCheck/Binding.lean",
-  include_str "../../Ix/RoleBinding/Artifact.lean",
-  include_str "../../Ix/RoleBinding/Publication.lean",
-  include_str "CheckIxe.lean",
-  include_str "CheckIxeReadCache.lean"]
+def sourceDigest : UInt64 := hash_files% [
+  "../../IxCK/Kernel/Ixon/Reader.lean",
+  "../../IxCK/Kernel/Ixon/Prelude.lean",
+  "../../IxCK/Kernel/Ixon/RoleData.lean",
+  "../../IxCK/Kernel/Ixon/RoleTable.lean",
+  "../../IxCK/Kernel/Roles.lean",
+  "../../IxCK/Kernel/Ref.lean",
+  "../../IxCK/Kernel/Frontend/InModel.lean",
+  "../../IxCK/Kernel/Frontend/InModel/Kit.lean",
+  "../../IxCK/Kernel/Frontend/InModel/Mutual.lean",
+  "../../IxCK/Kernel/Frontend/InModel/Nested.lean",
+  "../../IxCK/Kernel/Frontend/ProjRec.lean",
+  "../../IxCK/Kernel/Frontend/NatOpGround.lean",
+  "../../IxCK/Kernel/Expr.lean",
+  "../../IxCK/Kernel/ExprOps.lean",
+  "../../IxCK/Kernel/Level.lean",
+  "../../IxCK/Kernel/CoreDefs.lean",
+  "../../IxCK/Kernel/Name.lean",
+  "../../IxCK/Kernel/Env.lean",
+  "../../IxCK/Kernel/PropWhen.lean",
+  "../../Ix/Ixon.lean",
+  "../../IxCK/Ixon/Types.lean",
+  "../../Ix/KernelCheck/Step.lean",
+  "../../Ix/KernelCheck/Stream.lean",
+  "../../Ix/KernelCheck/Binding.lean",
+  "../../Ix/RoleBinding/Artifact.lean",
+  "../../Ix/RoleBinding/Publication.lean",
+  "CheckIxe.lean",
+  "CheckIxeReadCache.lean"]
 
 /-- The reader version a plan is written under. -/
 def version : String := s!"{formatTag}-{Lean.githash}-{sourceDigest}"

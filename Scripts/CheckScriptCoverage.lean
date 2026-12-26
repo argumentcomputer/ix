@@ -25,6 +25,7 @@ private def hasSub (hay needle : String) : Bool :=
 
 /-- Scripts executed via compiled `lake exe` wrappers in `ci.yml` `run:` blocks. -/
 def exeWrappers : Array (String × String) := #[
+  ("Scripts/CheckIxvmChildKeys.lean", "check-ixvm-child-keys"),
   ("Scripts/CheckPinnedProfile.lean", "check-pinned-profile"),
   ("Scripts/CheckEp1PinnedKeys.lean", "ep1-pinned-keys"),
   ("Scripts/VerifyMultiStark.lean", "verify-multistark")

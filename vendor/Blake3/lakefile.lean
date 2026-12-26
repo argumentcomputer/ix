@@ -37,9 +37,15 @@ target cloneBlake3 pkg : GitRepo := do
   if !alreadyCloned then
     GitRepo.clone blake3RepoURL repoDir
 
-  -- Checkout to a fixed tag
-  GitRepo.execGit #["fetch", "--tags"] repoDir
-  GitRepo.execGit #["checkout", blake3RepoTag] repoDir
+  -- Checkout to a fixed tag only if not already checked out at that exact tag
+  let atTag ← do
+    let out ← IO.Process.output {
+      cmd := "git", args := #["describe", "--tags", "--exact-match", "HEAD"], cwd := repoDir.dir
+    }
+    pure (out.exitCode == 0 && out.stdout.trimAscii.toString == blake3RepoTag)
+  unless atTag do
+    GitRepo.execGit #["fetch", "--tags"] repoDir
+    GitRepo.execGit #["checkout", blake3RepoTag] repoDir
 
   return pure repoDir
 
@@ -95,9 +101,15 @@ lean_lib Blake3C where
 
 -- Rust FFI
 target blake3_rs pkg : System.FilePath := do
-  proc { cmd := "cargo", args := #["build", "--release"], cwd := pkg.dir / "rust" } (quiet := true)
+  let rustDir := pkg.dir / "rust"
   let libName := nameToStaticLib "blake3_rs"
-  inputBinFile $ pkg.dir / "rust" / "target" / "release" / libName
+  let libFile := rustDir / "target" / "release" / libName
+  let srcJob ← inputDir (rustDir / "src") false (fun p => p.extension == some "rs")
+  let tomlJob ← inputTextFile (rustDir / "Cargo.toml")
+  let lockJob ← inputTextFile (rustDir / "Cargo.lock")
+  let deps := srcJob.zipWith (fun _ _ => ()) (tomlJob.zipWith (fun _ _ => ()) lockJob)
+  buildFileAfterDep libFile deps fun _ => do
+    proc { cmd := "cargo", args := #["build", "--release"], cwd := rustDir } (quiet := true)
 
 lean_lib Blake3Rust where
   precompileModules := true

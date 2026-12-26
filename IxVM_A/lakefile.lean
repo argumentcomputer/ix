@@ -13,6 +13,7 @@ require Blake3 from "../vendor/Blake3"
 @[default_target]
 lean_lib IxVM_A where
   roots := #[`IxVM_A, `IxVM_A.CompiledCert]
+  moreLeancArgs := #["-O0"]
 
 lean_exe «ixvm-a» where
   root := `IxVM_A.Main
