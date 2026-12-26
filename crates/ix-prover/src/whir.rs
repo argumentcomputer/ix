@@ -621,7 +621,7 @@ mod tests {
 
   fn small_hop4_params(zk: bool) -> WhirParams {
     WhirParams {
-      log_n: 10,
+      log_n: 13,
       num_cols: 20,
       initial_log_inv_rate: if zk { 4 } else { 3 },
       folding_factor: 3,
@@ -629,7 +629,7 @@ mod tests {
       final_log_len: 4,
       ood_samples: 2,
       query_pow_bits: 4,
-      queries: vec![12, 8],
+      queries: vec![12, 8, 6],
     }
   }
 
@@ -662,7 +662,7 @@ mod tests {
 
   #[test]
   fn hop4_transparent_and_zk_prove_verify_and_negative_controls() {
-    let wit = Hop4Witness::generate_valid(10, 20);
+    let wit = Hop4Witness::generate_valid(13, 20);
 
     // 1. Transparent Hop-4 (`F9 04`)
     let cfg_t = WhirConfig::custom(WhirMode::Transparent, small_hop4_params(false));

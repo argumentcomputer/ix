@@ -16,8 +16,8 @@
 //! - `aggr-compare ...` benchmarks and cross-checks fixed-`IxVM`-VK vs
 //!   dynamic-VK `MultiStark::ix_aggr` artifacts (including negative controls).
 use ix_prover::{
-  aggr_compare, codegen, fft_compare, protocol::atomic_json, system::Program,
-  tools, whir,
+  aggr_compare, codegen, e2e_prove, fft_compare, protocol::atomic_json,
+  system::Program, tools, whir,
 };
 use serde_json::json;
 use std::path::Path;
@@ -432,6 +432,13 @@ fn main() {
     },
     Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     Some("aggr-compare") => aggr_compare::run(args.into_iter().skip(2)),
+    Some("shard") => e2e_prove::run_shard(args.into_iter().skip(2)),
+    Some("submanifest") => e2e_prove::run_submanifest(args.into_iter().skip(2)),
+    Some("subtree-prove") => {
+      e2e_prove::run_subtree_prove(args.into_iter().skip(2))
+    },
+    Some("e2e-prove") => e2e_prove::run_e2e_prove(args.into_iter().skip(2)),
+    Some("bench-v6-v7") => e2e_prove::run_bench_v6_v7(args.into_iter().skip(2)),
     Some("v7-check") if args.len() == 5 => v7_check(
       false,
       Path::new(&args[2]),
@@ -462,7 +469,7 @@ fn main() {
       .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
     },
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover shard ENV.ixe OUT.ixes [--shards N | --max-ram GIB] [--balance PCT] [--ixvm-a]\n  ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk|v6] [--lanes N] [--device D|cpu] [--max-ram-gib G] [--whir-terminal zk|transparent|off] [--whir-preset cdhz25|v7-j|both]\n  ix-prover bench-v6-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--out-json PATH]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };

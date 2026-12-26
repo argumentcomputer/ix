@@ -227,6 +227,7 @@ pub(crate) enum DemandIntercept {
   },
   IxvmIoReadTag {
     tag_site: (usize, usize),
+    key_len: usize,
   },
   IxvmIoReadTagWords {
     tag_site: (usize, usize),
@@ -397,7 +398,8 @@ struct LayerLayout {
 struct IoHintSites {
   info: Option<(usize, usize)>,
   claim: Option<(usize, usize)>,
-  tag: Option<(usize, usize)>,
+  tag32: Option<(usize, usize)>,
+  tag64: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -639,12 +641,18 @@ fn detect_intercept<B: FieldBackend>(
         stream_nil_tag: stream.nil_tag,
       })
     },
-    "IxVMIO::read_tag" if caps.u56_ok && in_w == 33 && out_w == 1 => {
-      let tag_site = io_sites.tag?;
-      Some(DemandIntercept::IxvmIoReadTag { tag_site })
+    "IxVMIO::read_tag" | "IxVMIO::read_tag32"
+      if caps.u56_ok && in_w == 33 && out_w == 1 =>
+    {
+      let tag_site = io_sites.tag32?;
+      Some(DemandIntercept::IxvmIoReadTag { tag_site, key_len: 33 })
+    },
+    "IxVMIO::read_tag64" if caps.u56_ok && in_w == 65 && out_w == 1 => {
+      let tag_site = io_sites.tag64?;
+      Some(DemandIntercept::IxvmIoReadTag { tag_site, key_len: 65 })
     },
     "IxVMIO::read_tag_words" if caps.u56_ok && in_w == 9 && out_w == 1 => {
-      let tag_site = io_sites.tag?;
+      let tag_site = io_sites.tag32?;
       Some(DemandIntercept::IxvmIoReadTagWords { tag_site })
     },
     "IxVMIO::address_to_stream" if caps.u8_ok && in_w == 32 && out_w == 1 => {
@@ -1013,14 +1021,15 @@ impl DemandPlan {
     let n = program.program.functions.len();
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut io_read_hint_sites = Vec::new();
-    let mut io_sites = IoHintSites { info: None, claim: None, tag: None };
+    let mut io_sites =
+      IoHintSites { info: None, claim: None, tag32: None, tag64: None };
     for (caller_id, func) in program.program.functions.iter().enumerate() {
       for (pc, op) in func.code.iter().enumerate() {
         match op {
           Instruction::Call { function: callee, .. } if *callee < n => {
             callers[*callee].push(caller_id);
           },
-          Instruction::Hint { channel, .. } => match channel.as_str() {
+          Instruction::Hint { channel, key, .. } => match channel.as_str() {
             "ixvm.io.read" => io_read_hint_sites.push((caller_id, pc)),
             "ixvm.io.info" if io_sites.info.is_none() => {
               io_sites.info = Some((caller_id, pc));
@@ -1028,8 +1037,11 @@ impl DemandPlan {
             "ixvm.io.claim" if io_sites.claim.is_none() => {
               io_sites.claim = Some((caller_id, pc));
             },
-            "ixvm.io.tag" if io_sites.tag.is_none() => {
-              io_sites.tag = Some((caller_id, pc));
+            "ixvm.io.tag" if key.len() == 33 && io_sites.tag32.is_none() => {
+              io_sites.tag32 = Some((caller_id, pc));
+            },
+            "ixvm.io.tag" if key.len() == 65 && io_sites.tag64.is_none() => {
+              io_sites.tag64 = Some((caller_id, pc));
             },
             _ => {},
           },
@@ -2323,7 +2335,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         caller_pc,
       )
     },
-    DemandIntercept::IxvmIoReadTag { tag_site } => {
+    DemandIntercept::IxvmIoReadTag { tag_site, key_len } => {
       let Some(site) = hints
         .get(tag_site.0)
         .and_then(|s| s.get(tag_site.1))
@@ -2332,7 +2344,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         return Ok(InterceptOutcome::Fallback);
       };
       let mut out = [field.zero(); 1];
-      if site.evaluate(&args[..33], &mut out, field).is_err() {
+      if site.evaluate(&args[..key_len], &mut out, field).is_err() {
         return Ok(InterceptOutcome::Fallback);
       }
       let Ok(tag) = field.try_to_u64(out[0]) else {
@@ -6775,5 +6787,83 @@ mod tests {
       execute_demand_with_max_depth(&hints, "keep_wrapper", vec![40], &plan, None, 32)
         .unwrap_err();
     assert_eq!(err_keep.message, "demand frame depth limit exceeded");
+  }
+
+  #[test]
+  fn ixvm_io_read_tag64_intercept_fast_path() {
+    let key64_ty = Type::Tuple { items: vec![Type::Field; 65] };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "IxVMIO::read_tag64".into(),
+          params: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 64] }],
+          result: Type::Field,
+          registers: 66,
+          code: vec![
+            Instruction::Hint {
+              channel: "ixvm.io.tag".into(),
+              r#type: Type::Field,
+              key_type: key64_ty.clone(),
+              key: (0..65).collect(),
+              dest: vec![65],
+            },
+            Instruction::Fail { message: "read_tag64 fallback".into() },
+          ],
+        },
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 64] }],
+          result: Type::Field,
+          registers: 66,
+          code: vec![
+            Instruction::Call {
+              function: 0,
+              args: (0..65).collect(),
+              dest: vec![65],
+            },
+            Instruction::Ret { value: vec![65] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 1,
+        inputs: vec![
+          IoType::Field,
+          IoType::Tuple { items: vec![IoType::Field; 64] },
+        ],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let mut channels = HintChannels::new();
+    channels
+      .insert("ixvm.io.tag", key64_ty, Type::Field, |key, out| {
+        if key.len() != 65 {
+          return Err("bad key len".into());
+        }
+        out[0] = key[0] * 1000 + key[1] + key[64];
+        Ok(())
+      })
+      .unwrap();
+    let hints = prog.prepare_hint_channels(&[], &channels).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    assert_eq!(plan.intercept_names(&prog), vec!["IxVMIO::read_tag64"]);
+
+    let mut args = vec![3u64];
+    for i in 0..64u64 {
+      args.push(i + 1);
+    }
+    let res = hints.execute_demand("main", args, &plan).unwrap();
+    assert_eq!(res.output, vec![3 * 1000 + 1 + 64]);
+    assert_eq!(res.stats.intercept_hits, 1);
+    assert_eq!(res.stats.intercept_fallbacks, 0);
   }
 }

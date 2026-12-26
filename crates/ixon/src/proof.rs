@@ -1454,11 +1454,11 @@ impl ClaimContext {
   }
 }
 
-/// The specification digest (`Ix.SpecDigest.specDigest`): BLAKE3 of the
-/// canonical encoding of the role specifications. Pinned here and checked
+/// The specification digest (`Ix.SpecDigest.specDigest`): 64-byte `B2M16` of
+/// the canonical encoding of the role specifications. Pinned here and checked
 /// against the Lean value by the `claim` test suite.
 pub const SPEC_DIGEST_HEX: &str =
-  "7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2";
+  "318c988abcca319a6f749bc9076cb257f60813380e5d774b920f3dacababd452d6847bf62293062e25b2d795bd5f724596aaa3934959ec5d5d6d452768acd527";
 
 /// [`SPEC_DIGEST_HEX`] as an address.
 pub fn spec_digest() -> Address {

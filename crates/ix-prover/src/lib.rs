@@ -17,6 +17,7 @@
 pub mod aggr_compare;
 pub mod aggregate;
 pub mod codegen;
+pub mod e2e_prove;
 mod executor;
 pub mod fft_compare;
 pub mod fixed_ixvm_key;

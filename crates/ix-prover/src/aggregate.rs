@@ -19,7 +19,7 @@ use std::{
   path::{Path, PathBuf},
   sync::{
     Arc, Mutex, OnceLock, PoisonError,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     mpsc,
   },
   thread::{self, JoinHandle},
@@ -1860,12 +1860,12 @@ impl Formal {
   }
 }
 
-fn execute_bound_on(
-  system: &System,
+fn execute_bound_on_program(
+  ixvm_prog: &Program,
   bound: crate::request::Bound<'_>,
   reservation: &RecordReservation,
 ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
-  let (record, _) = system.program().executor().execute(
+  let (record, _) = ixvm_prog.executor().execute(
     &bound.hints,
     &bound.entry,
     bound.args.clone(),
@@ -1883,6 +1883,828 @@ fn execute_bound_on(
   drop(bound);
   reservation.release(charged);
   Ok((args, record))
+}
+
+fn execute_bound_on(
+  system: &System,
+  bound: crate::request::Bound<'_>,
+  reservation: &RecordReservation,
+) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
+  execute_bound_on_program(system.program(), bound, reservation)
+}
+
+fn role_maps_cached(
+  cache: &Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
+  env: &ixon::Env,
+) -> Arc<crate::lazy_assumed::RoleMaps> {
+  let key = env.role_binding.as_ref().map(|b| b.address.clone());
+  {
+    let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((cached_key, maps)) = &*guard
+      && *cached_key == key
+    {
+      return Arc::clone(maps);
+    }
+  }
+  let maps = Arc::new(crate::lazy_assumed::RoleMaps::extract(env));
+  let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+  *guard = Some((key, Arc::clone(&maps)));
+  maps
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn execute_ixvm_claim_record(
+  ixvm_prog: &Program,
+  ixvm_entry: &str,
+  lazy_assumed_cache: Option<&LazyAssumedCache>,
+  role_maps_cache: &Mutex<
+    Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>,
+  >,
+  env: &ixon::Env,
+  inert: &FxHashSet<Address>,
+  owned: &[Address],
+  expected: &ixon::Claim,
+  reservation: &RecordReservation,
+) -> Result<(Vec<u8>, Vec<Element>, Execution<Field>), PrepareFailure> {
+  let program = ixvm_prog.checked();
+  let mut report = serde_json::Map::new();
+  let assume_binding = expected.context().is_some_and(|c| c.binding_assumed);
+  let LeafAdvice { args, advice, scope_constants } = leaf_advice(
+    env,
+    WitnessRequest::ShardCheckEnv { owned, inert, assume_binding },
+    expected,
+    program.field(),
+    reservation,
+    &mut report,
+  )
+  .map_err(prep_failure)?;
+  let mut claim_bytes = Vec::new();
+  expected.put(&mut claim_bytes);
+  let uses_params = ixvm::uses_params_channels(program);
+  let cached_assumed = lazy_assumed_cache
+    .and_then(|cache| cache.get(Address::hash(&claim_bytes).as_bytes()));
+  let (args, record) = if cached_assumed.is_some()
+    || !crate::lazy_assumed::auto_lazy_assumed_enabled()
+    || ixvm_prog.final_trie_locator().is_none()
+  {
+    let used_shard_scope = cached_assumed.is_none()
+      && uses_params
+      && crate::lazy_assumed::auto_lazy_assumed_enabled();
+    let advice_bytes = advice.retained_bytes().total();
+    let (consts, blobs) = if let Some(needed) = cached_assumed {
+      if uses_params {
+        let roles = role_maps_cached(role_maps_cache, env);
+        let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
+          env,
+          &roles,
+          (*needed).clone(),
+        );
+        (Some(Arc::new(c)), Some(b))
+      } else {
+        (Some(needed), None)
+      }
+    } else if used_shard_scope {
+      let roles = role_maps_cached(role_maps_cache, env);
+      let (c, b) = crate::lazy_assumed::pure_verify_shard_static_scope(
+        env, &roles, owned,
+      );
+      (Some(Arc::new(c)), Some(b))
+    } else {
+      (None, None)
+    };
+    let bound = bind_advice_with_blobs(
+      program,
+      ixvm_prog.prepared_advice(),
+      consts,
+      blobs.as_ref(),
+      Kind::Ixvm,
+      ixvm_entry.to_owned(),
+      &args,
+      &advice,
+      reservation,
+      report.clone(),
+    )
+    .map_err(prep_failure)?;
+    if used_shard_scope {
+      let pre_exec_bytes = reservation.bytes();
+      let bound_meta = bound.charged.saturating_sub(advice_bytes);
+      match execute_bound_on_program(ixvm_prog, bound, reservation) {
+        Ok(res) => {
+          drop(advice);
+          res
+        },
+        Err(
+          err @ (PrepareFailure::OverRecordCap { .. }
+          | PrepareFailure::MemoryContention),
+        ) => {
+          drop(advice);
+          return Err(err);
+        },
+        Err(PrepareFailure::Other(reason)) => {
+          let exec_bytes = reservation.bytes().saturating_sub(pre_exec_bytes);
+          reservation.release(exec_bytes.saturating_add(bound_meta));
+          eprintln!(
+            "[lanes] shard static scope rejected (owned={}): {reason}; retrying with full static scope",
+            owned.len(),
+          );
+          let roles = role_maps_cached(role_maps_cache, env);
+          let (full_c, full_b) =
+            crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+          let bound_full = bind_advice_with_blobs(
+            program,
+            ixvm_prog.prepared_advice(),
+            Some(Arc::new(full_c)),
+            Some(&full_b),
+            Kind::Ixvm,
+            ixvm_entry.to_owned(),
+            &args,
+            &advice,
+            reservation,
+            report,
+          )
+          .map_err(prep_failure)?;
+          drop(advice);
+          execute_bound_on_program(ixvm_prog, bound_full, reservation)?
+        },
+      }
+    } else {
+      drop(advice);
+      execute_bound_on_program(ixvm_prog, bound, reservation)?
+    }
+  } else {
+    let locator = ixvm_prog.final_trie_locator().expect("checked");
+    let advice_bytes = advice.retained_bytes().total();
+    let mut static_scope = if uses_params {
+      let roles = role_maps_cached(role_maps_cache, env);
+      let (sc, sb) = crate::lazy_assumed::pure_verify_shard_static_scope(
+        env, &roles, owned,
+      );
+      Some((Arc::new(sc), sb))
+    } else {
+      None
+    };
+    let (eager_consts, eager_blobs) = match &static_scope {
+      Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+      None => (None, None),
+    };
+    let bound_eager = bind_advice_with_blobs(
+      program,
+      ixvm_prog.prepared_advice(),
+      eager_consts,
+      eager_blobs,
+      Kind::Ixvm,
+      ixvm_entry.to_owned(),
+      &args,
+      &advice,
+      reservation,
+      report.clone(),
+    )
+    .map_err(prep_failure)?;
+    let mut effective_scope = static_scope
+      .as_ref()
+      .map_or(scope_constants, |(c, _)| scope_constants.min(c.len()));
+    let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
+      ixvm_prog.executor().is_native(),
+      owned.len(),
+      effective_scope,
+    );
+    if use_fast_demand {
+      let mut bound_eager = bound_eager;
+      let pre_demand_bytes = reservation.bytes();
+      let t_demand = Instant::now();
+      let (demand_res, demand_exec_name) = ixvm_prog.executor().execute_demand(
+        &bound_eager.hints,
+        &bound_eager.entry,
+        bound_eager.args.clone(),
+        locator.demand_plan(),
+        reservation,
+      );
+      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+      let needs_full_retry = match &demand_res {
+        Ok(rec) => !rec.output.is_empty(),
+        Err(error) => error.resource.is_none(),
+      };
+      let (demand_record, demand_exec_name, demand_exec_ms, pre_demand_bytes) =
+        if needs_full_retry && uses_params {
+          let reason = match &demand_res {
+            Ok(_) => "verifier returned a value".to_owned(),
+            Err(error) => error.to_string(),
+          };
+          drop(demand_res);
+          let demand_exec_bytes =
+            reservation.bytes().saturating_sub(pre_demand_bytes);
+          let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+          drop(bound_eager);
+          reservation.release(demand_exec_bytes.saturating_add(eager_meta));
+          eprintln!(
+            "[lanes] shard static scope rejected in fast-demand (owned={}, scope={effective_scope}): {reason}; retrying with full static scope",
+            owned.len(),
+          );
+          let roles = role_maps_cached(role_maps_cache, env);
+          let (full_c, full_b) =
+            crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+          let full_c = Arc::new(full_c);
+          effective_scope = scope_constants.min(full_c.len());
+          bound_eager = bind_advice_with_blobs(
+            program,
+            ixvm_prog.prepared_advice(),
+            Some(Arc::clone(&full_c)),
+            Some(&full_b),
+            Kind::Ixvm,
+            ixvm_entry.to_owned(),
+            &args,
+            &advice,
+            reservation,
+            report.clone(),
+          )
+          .map_err(prep_failure)?;
+          static_scope = Some((full_c, full_b));
+          let pre_full_bytes = reservation.bytes();
+          let t_full = Instant::now();
+          let (full_res, full_exec_name) = ixvm_prog.executor().execute_demand(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            locator.demand_plan(),
+            reservation,
+          );
+          let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+          let full_rec = match full_res {
+            Ok(rec) => rec,
+            Err(error) => {
+              let exec_bytes =
+                reservation.bytes().saturating_sub(pre_full_bytes);
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(exec_bytes.saturating_add(charged));
+              return Err(match error.resource {
+                Some(budget) => resource(budget),
+                None => {
+                  PrepareFailure::Other(format!("execution failed: {error}"))
+                },
+              });
+            },
+          };
+          if !full_rec.output.is_empty() {
+            let exec_bytes =
+              reservation.bytes().saturating_sub(pre_full_bytes);
+            let charged = bound_eager.charged;
+            drop(full_rec);
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(exec_bytes.saturating_add(charged));
+            return Err("verifier returned a value".into());
+          }
+          (
+            full_rec,
+            full_exec_name,
+            demand_exec_ms + full_exec_ms,
+            pre_full_bytes,
+          )
+        } else {
+          let demand_record = match demand_res {
+            Ok(rec) => rec,
+            Err(error) => {
+              let demand_exec_bytes =
+                reservation.bytes().saturating_sub(pre_demand_bytes);
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(demand_exec_bytes.saturating_add(charged));
+              return Err(match error.resource {
+                Some(budget) => resource(budget),
+                None => {
+                  PrepareFailure::Other(format!("execution failed: {error}"))
+                },
+              });
+            },
+          };
+          if !demand_record.output.is_empty() {
+            let demand_exec_bytes =
+              reservation.bytes().saturating_sub(pre_demand_bytes);
+            let charged = bound_eager.charged;
+            drop(demand_record);
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(demand_exec_bytes.saturating_add(charged));
+            return Err("verifier returned a value".into());
+          }
+          (demand_record, demand_exec_name, demand_exec_ms, pre_demand_bytes)
+        };
+      let roles = role_maps_cached(role_maps_cache, env);
+      let extracted = locator.extract_needed_assumed_demand(
+        program.field(),
+        env,
+        &roles,
+        owned,
+        &demand_record,
+      );
+      let demand_stats = (
+        demand_record.stats.intercept_hits,
+        demand_record.stats.intercept_fallbacks,
+        demand_record.stats.evicted_tables,
+      );
+      drop(demand_record);
+      let demand_exec_bytes =
+        reservation.bytes().saturating_sub(pre_demand_bytes);
+      reservation.release(demand_exec_bytes);
+      if crate::lazy_assumed::demand_stats_enabled() {
+        eprintln!(
+          "[lanes] demand stats ({demand_exec_name}): intercept_hits={}, intercept_fallbacks={}, evicted_tables={}, demand_bytes={demand_exec_bytes}",
+          demand_stats.0, demand_stats.1, demand_stats.2,
+        );
+      }
+      if crate::lazy_assumed::verify_fast_demand_enabled() {
+        let pre_verify_bytes = reservation.bytes();
+        let (eager_res, _) = ixvm_prog.executor().execute(
+          &bound_eager.hints,
+          &bound_eager.entry,
+          bound_eager.args.clone(),
+          reservation,
+        );
+        let eager_record = match eager_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let verify_bytes =
+              reservation.bytes().saturating_sub(pre_verify_bytes);
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(verify_bytes.saturating_add(charged));
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => PrepareFailure::Other(format!(
+                "IX_VERIFY_FAST_DEMAND eager pass failed: {error}"
+              )),
+            });
+          },
+        };
+        let eager_extracted = locator.extract_needed_assumed(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &eager_record,
+        );
+        drop(eager_record);
+        let verify_bytes =
+          reservation.bytes().saturating_sub(pre_verify_bytes);
+        reservation.release(verify_bytes);
+        if let Err(err) =
+          crate::lazy_assumed::verify_demand_parity(&extracted, &eager_extracted)
+        {
+          let charged = bound_eager.charged;
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          return Err(PrepareFailure::Other(err));
+        }
+      }
+      let demanded_raw = extracted.demanded_raw;
+      let installed_count = extracted.installed_count;
+      let (lean_consts, lean_blobs) = if uses_params {
+        let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
+          env,
+          &roles,
+          extracted.needed,
+        );
+        (c, Some(b))
+      } else {
+        (extracted.needed, None)
+      };
+      let closed_count = lean_consts.len();
+      let prune_base = if uses_params {
+        effective_scope.max(installed_count)
+      } else {
+        installed_count
+      };
+      let use_lazy = prune_base > 0
+        && closed_count.saturating_mul(100) < prune_base.saturating_mul(95);
+      let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+      drop(bound_eager);
+      reservation.release(eager_meta);
+
+      let (pass2_consts, pass2_blobs) = if use_lazy {
+        (Some(Arc::new(lean_consts)), lean_blobs.as_ref())
+      } else {
+        match &static_scope {
+          Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
+          None => (None, None),
+        }
+      };
+      let bound_lean = bind_advice_with_blobs(
+        program,
+        ixvm_prog.prepared_advice(),
+        pass2_consts,
+        pass2_blobs,
+        Kind::Ixvm,
+        ixvm_entry.to_owned(),
+        &args,
+        &advice,
+        reservation,
+        report.clone(),
+      )
+      .map_err(prep_failure)?;
+      let advice = use_lazy.then_some(advice);
+      let pre_lean_bytes = reservation.bytes();
+      let t_lean = Instant::now();
+      let (lean_res, lean_exec_name) = ixvm_prog.executor().execute(
+        &bound_lean.hints,
+        &bound_lean.entry,
+        bound_lean.args.clone(),
+        reservation,
+      );
+      let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+      let total_exec_ms = demand_exec_ms + lean_exec_ms;
+      match lean_res {
+        Ok(lean_rec) if lean_rec.output.is_empty() => {
+          let mode =
+            if use_lazy { "fast-demand" } else { "fast-demand->eager" };
+          eprintln!(
+            "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (pass1={demand_exec_ms:.1}ms/{demand_exec_name}/{demand_exec_bytes}B, pass2={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
+          );
+          let lean_args = bound_lean.args.clone();
+          let charged = bound_lean.charged;
+          drop(bound_lean);
+          drop(advice);
+          reservation.release(charged);
+          (lean_args, lean_rec)
+        },
+        Err(error) if error.resource.is_some() => {
+          let budget = error.resource.expect("checked");
+          let charged = bound_lean.charged;
+          drop(bound_lean);
+          drop(advice);
+          reservation.release(charged);
+          return Err(resource(budget));
+        },
+        other => {
+          let msg = match other {
+            Ok(rec) => {
+              drop(rec);
+              "verifier returned a value".to_owned()
+            },
+            Err(e) => e.to_string(),
+          };
+          if use_lazy {
+            let lean_exec_bytes =
+              reservation.bytes().saturating_sub(pre_lean_bytes);
+            let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
+            drop(bound_lean);
+            reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+            eprintln!(
+              "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, pass1={demand_exec_ms:.1}ms, pass2={lean_exec_ms:.1}ms): {msg}"
+            );
+            let advice = advice.expect("kept for lazy retry");
+            let bound_retry = bind_advice(
+              program,
+              ixvm_prog.prepared_advice(),
+              None,
+              Kind::Ixvm,
+              ixvm_entry.to_owned(),
+              &args,
+              &advice,
+              reservation,
+              report,
+            )
+            .map_err(prep_failure)?;
+            drop(advice);
+            execute_bound_on_program(ixvm_prog, bound_retry, reservation)?
+          } else {
+            let charged = bound_lean.charged;
+            drop(bound_lean);
+            drop(advice);
+            reservation.release(charged);
+            return Err(PrepareFailure::Other(format!(
+              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+            )));
+          }
+        },
+      }
+    } else {
+      let pre_eager_bytes = reservation.bytes();
+      let t_demand = Instant::now();
+      let (eager_res, eager_exec_name) = ixvm_prog.executor().execute(
+        &bound_eager.hints,
+        &bound_eager.entry,
+        bound_eager.args.clone(),
+        reservation,
+      );
+      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+      let needs_full_retry = match &eager_res {
+        Ok(rec) => !rec.output.is_empty(),
+        Err(error) => error.resource.is_none(),
+      };
+      let (
+        bound_eager,
+        eager_record,
+        eager_exec_name,
+        demand_exec_ms,
+        effective_scope,
+        pre_eager_bytes,
+      ) = if needs_full_retry && uses_params {
+        let reason = match &eager_res {
+          Ok(_) => "verifier returned a value".to_owned(),
+          Err(error) => error.to_string(),
+        };
+        drop(eager_res);
+        eprintln!(
+          "[lanes] shard static scope rejected (owned={}, scope={effective_scope}): {reason}; retrying with full static scope",
+          owned.len(),
+        );
+        let eager_exec_bytes =
+          reservation.bytes().saturating_sub(pre_eager_bytes);
+        let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+        drop(bound_eager);
+        reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+        let roles = role_maps_cached(role_maps_cache, env);
+        let (full_c, full_b) =
+          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        let full_scope = scope_constants.min(full_c.len());
+        let bound_full = bind_advice_with_blobs(
+          program,
+          ixvm_prog.prepared_advice(),
+          Some(Arc::new(full_c)),
+          Some(&full_b),
+          Kind::Ixvm,
+          ixvm_entry.to_owned(),
+          &args,
+          &advice,
+          reservation,
+          report.clone(),
+        )
+        .map_err(prep_failure)?;
+        let pre_full_bytes = reservation.bytes();
+        let t_full = Instant::now();
+        let (full_res, full_exec_name) = ixvm_prog.executor().execute(
+          &bound_full.hints,
+          &bound_full.entry,
+          bound_full.args.clone(),
+          reservation,
+        );
+        let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+        let full_rec = match full_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let exec_bytes =
+              reservation.bytes().saturating_sub(pre_full_bytes);
+            let charged = bound_full.charged;
+            drop(bound_full);
+            drop(advice);
+            reservation.release(exec_bytes.saturating_add(charged));
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !full_rec.output.is_empty() {
+          let exec_bytes = reservation.bytes().saturating_sub(pre_full_bytes);
+          let charged = bound_full.charged;
+          drop(full_rec);
+          drop(bound_full);
+          drop(advice);
+          reservation.release(exec_bytes.saturating_add(charged));
+          return Err("verifier returned a value".into());
+        }
+        (
+          bound_full,
+          full_rec,
+          full_exec_name,
+          demand_exec_ms + full_exec_ms,
+          full_scope,
+          pre_full_bytes,
+        )
+      } else {
+        let eager_record = match eager_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let exec_bytes =
+              reservation.bytes().saturating_sub(pre_eager_bytes);
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(exec_bytes.saturating_add(charged));
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !eager_record.output.is_empty() {
+          let exec_bytes = reservation.bytes().saturating_sub(pre_eager_bytes);
+          let charged = bound_eager.charged;
+          drop(eager_record);
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(exec_bytes.saturating_add(charged));
+          return Err("verifier returned a value".into());
+        }
+        (
+          bound_eager,
+          eager_record,
+          eager_exec_name,
+          demand_exec_ms,
+          effective_scope,
+          pre_eager_bytes,
+        )
+      };
+      let skip_extract = effective_scope > 0
+        && owned.len().saturating_mul(100)
+          >= effective_scope
+            .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
+        && {
+          let unique_owned: FxHashSet<&[u8; 64]> =
+            owned.iter().map(Address::as_bytes).collect();
+          unique_owned.len().saturating_mul(100)
+            >= effective_scope.saturating_mul(
+              crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+            )
+        };
+      if skip_extract {
+        let owned_pct = owned
+          .len()
+          .saturating_mul(100)
+          .checked_div(effective_scope)
+          .unwrap_or(100);
+        eprintln!(
+          "[lanes] self-contained ch8: kept eager (skipped extract, owned={}/{effective_scope}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
+          owned.len(),
+        );
+        let eager_args = bound_eager.args.clone();
+        let charged = bound_eager.charged;
+        drop(bound_eager);
+        drop(advice);
+        reservation.release(charged);
+        (eager_args, eager_record)
+      } else {
+        let roles = role_maps_cached(role_maps_cache, env);
+        match locator.extract_needed_assumed_if_prunable(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &eager_record,
+          crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+        ) {
+          crate::lazy_assumed::EagerExtractOutcome::KeepEager {
+            demanded_raw,
+            installed_count,
+            lower_bound_closed,
+          } => {
+            let owned_pct = owned
+              .len()
+              .saturating_mul(100)
+              .checked_div(effective_scope)
+              .unwrap_or(100);
+            eprintln!(
+              "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> >={lower_bound_closed} closed (kept eager fast-exit, owned={}/{effective_scope}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
+              owned.len(),
+            );
+            let eager_args = bound_eager.args.clone();
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            (eager_args, eager_record)
+          },
+          crate::lazy_assumed::EagerExtractOutcome::Prunable(extracted) => {
+            let (lean_consts, lean_blobs) = if uses_params {
+              let (c, b) =
+                crate::lazy_assumed::expand_params_filter_with_roles(
+                  env,
+                  &roles,
+                  extracted.needed,
+                );
+              (c, Some(b))
+            } else {
+              (extracted.needed, None)
+            };
+            let closed_count = lean_consts.len();
+            let prune_base = extracted.installed_count;
+            if prune_base > 0
+              && closed_count.saturating_mul(100)
+                < prune_base.saturating_mul(
+                  crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+                )
+            {
+              let demanded_raw = extracted.demanded_raw;
+              let installed_count = extracted.installed_count;
+              drop(eager_record);
+              let eager_exec_bytes =
+                reservation.bytes().saturating_sub(pre_eager_bytes);
+              let eager_meta =
+                bound_eager.charged.saturating_sub(advice_bytes);
+              drop(bound_eager);
+              reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+              let bound_lean = bind_advice_with_blobs(
+                program,
+                ixvm_prog.prepared_advice(),
+                Some(Arc::new(lean_consts)),
+                lean_blobs.as_ref(),
+                Kind::Ixvm,
+                ixvm_entry.to_owned(),
+                &args,
+                &advice,
+                reservation,
+                report.clone(),
+              )
+              .map_err(prep_failure)?;
+              let pre_lean_bytes = reservation.bytes();
+              let t_lean = Instant::now();
+              let (lean_res, lean_exec_name) = ixvm_prog.executor().execute(
+                &bound_lean.hints,
+                &bound_lean.entry,
+                bound_lean.args.clone(),
+                reservation,
+              );
+              let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+              let total_exec_ms = demand_exec_ms + lean_exec_ms;
+              match lean_res {
+                Ok(lean_rec) if lean_rec.output.is_empty() => {
+                  eprintln!(
+                    "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
+                  );
+                  let lean_args = bound_lean.args.clone();
+                  let charged = bound_lean.charged;
+                  drop(bound_lean);
+                  drop(advice);
+                  reservation.release(charged);
+                  (lean_args, lean_rec)
+                },
+                Err(error) if error.resource.is_some() => {
+                  let budget = error.resource.expect("checked");
+                  let charged = bound_lean.charged;
+                  drop(bound_lean);
+                  drop(advice);
+                  reservation.release(charged);
+                  return Err(resource(budget));
+                },
+                other => {
+                  let msg = match other {
+                    Ok(rec) => {
+                      drop(rec);
+                      "verifier returned a value".to_owned()
+                    },
+                    Err(e) => e.to_string(),
+                  };
+                  let lean_exec_bytes =
+                    reservation.bytes().saturating_sub(pre_lean_bytes);
+                  let lean_meta =
+                    bound_lean.charged.saturating_sub(advice_bytes);
+                  drop(bound_lean);
+                  reservation
+                    .release(lean_exec_bytes.saturating_add(lean_meta));
+                  eprintln!(
+                    "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}): {msg}"
+                  );
+                  let bound_retry = bind_advice(
+                    program,
+                    ixvm_prog.prepared_advice(),
+                    None,
+                    Kind::Ixvm,
+                    ixvm_entry.to_owned(),
+                    &args,
+                    &advice,
+                    reservation,
+                    report,
+                  )
+                  .map_err(prep_failure)?;
+                  drop(advice);
+                  execute_bound_on_program(ixvm_prog, bound_retry, reservation)?
+                },
+              }
+            } else {
+              let owned_pct = owned
+                .len()
+                .saturating_mul(100)
+                .checked_div(scope_constants)
+                .unwrap_or(100);
+              eprintln!(
+                "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
+                extracted.demanded_raw,
+                extracted.installed_count,
+                closed_count,
+                owned.len(),
+              );
+              let eager_args = bound_eager.args.clone();
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(charged);
+              (eager_args, eager_record)
+            }
+          },
+        }
+      }
+    }
+  };
+  Ok((claim_bytes, args, record))
 }
 
 fn execute_aggr_streams(
@@ -3989,15 +4811,37 @@ fn v7_magic(kind: ChildKind) -> &'static [u8] {
   }
 }
 
+/// Per-phase telemetry collected during a [`FormalV7`] proving run.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct FormalV7RunStats {
+  pub claim_count: usize,
+  pub aggr_count: usize,
+  pub claim_trace_shards: usize,
+  pub aggr_trace_shards: usize,
+  pub claim_exec_ms: f64,
+  pub claim_prove_ms: f64,
+  pub aggr_exec_ms: f64,
+  pub aggr_prove_ms: f64,
+  pub wrap_zk_ms: f64,
+  pub wrap_whir_ms: f64,
+}
+
 /// Output of a Protocol `v7` / `v7-zk` + optional `< 500 KiB` `CertiWHIR`
 /// controller run.
 #[derive(Clone, Debug)]
 pub struct V7RootBundle {
   pub root_address: Address,
+  pub root_claim_bytes: Vec<u8>,
+  pub root_outer_claims_bytes: Vec<u8>,
+  pub ixvm_vk: Vec<u8>,
+  pub aggr_vk: Vec<u8>,
+  pub aggr_zk_vk: Option<Vec<u8>>,
+  pub root_v7_proof_bytes: Vec<u8>,
   pub root_v7_envelope: Option<Vec<u8>>,
   pub root_v7_zk_envelope: Option<Vec<u8>>,
   pub terminal_whir_proof: Option<WhirHop4Proof>,
   pub claim_trace_shards: usize,
+  pub stats: FormalV7RunStats,
 }
 
 /// One GPU or CPU proving lane for [`FormalV7`], holding lazily initialized
@@ -4115,7 +4959,17 @@ pub struct FormalV7 {
   lanes_count: usize,
   threads_per_prover: usize,
   workspace: usize,
+  lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
+  role_maps_cache:
+    Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
+  claim_count: AtomicUsize,
+  aggr_count: AtomicUsize,
   claim_trace_shards: AtomicUsize,
+  aggr_trace_shards: AtomicUsize,
+  claim_exec_us: AtomicU64,
+  claim_prove_us: AtomicU64,
+  aggr_exec_us: AtomicU64,
+  aggr_prove_us: AtomicU64,
 }
 
 impl FormalV7 {
@@ -4230,7 +5084,50 @@ impl FormalV7 {
     );
     let cores = thread::available_parallelism().map_or(1, usize::from);
     let lanes_count = lanes.max(1);
-    let workspace = cell_workspace(1_500_000_000).unwrap_or(16 << 30);
+    let workspace = match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
+      Ok(value) => value
+        .parse::<usize>()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or("AIUR_HOST_WORKSPACE_BYTES must be a positive integer")?,
+      Err(std::env::VarError::NotPresent) => {
+        let cells =
+          usize::try_from(planning::configured_cells_for_device(device)?)
+            .map_err(|e| e.to_string())?;
+        let mut ws =
+          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
+        if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+          && let Some(budget) = record_pool::host::default_budget()
+        {
+          let min_ws = cell_workspace(1).unwrap_or(1);
+          let cap = (budget / 2) / lanes_count;
+          if cap >= min_ws && ws > cap {
+            ws = cap;
+          }
+        }
+        ws
+      },
+      Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
+    };
+    let lazy_assumed_cache = match std::env::var("IX_LAZY_ASSUMED_CACHE") {
+      Ok(path) if !path.is_empty() => {
+        let cache = LazyAssumedCache::load(Path::new(&path))?;
+        eprintln!(
+          "[lanes-v7] loaded Channel-8 lazy-assumed cache from {path} ({} claim(s); 0 TCB)",
+          cache.len()
+        );
+        Some(Arc::new(cache))
+      },
+      Ok(_) | Err(std::env::VarError::NotPresent) => None,
+      Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
+    };
+    crate::register_compiled_traces();
+    eprintln!(
+      "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, device={device:?}",
+      ixvm.program().executor().name(),
+      aggr.program().executor().name(),
+      config.mode,
+    );
     Ok(Self {
       ixvm,
       aggr,
@@ -4248,8 +5145,47 @@ impl FormalV7 {
       lanes_count,
       threads_per_prover: (cores / lanes_count).max(1),
       workspace,
+      lazy_assumed_cache,
+      role_maps_cache: Mutex::new(None),
+      claim_count: AtomicUsize::new(0),
+      aggr_count: AtomicUsize::new(0),
       claim_trace_shards: AtomicUsize::new(0),
+      aggr_trace_shards: AtomicUsize::new(0),
+      claim_exec_us: AtomicU64::new(0),
+      claim_prove_us: AtomicU64::new(0),
+      aggr_exec_us: AtomicU64::new(0),
+      aggr_prove_us: AtomicU64::new(0),
     })
+  }
+
+  pub fn with_max_ram_bytes(mut self, max_ram_bytes: usize) -> Self {
+    if max_ram_bytes > 0
+      && std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
+      && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+    {
+      let min_ws = cell_workspace(1).unwrap_or(1);
+      let cap = (max_ram_bytes / 2) / self.lanes_count.max(1);
+      if cap >= min_ws && self.workspace > cap {
+        self.workspace = cap;
+      }
+    }
+    self
+  }
+
+  pub fn run_stats(&self) -> FormalV7RunStats {
+    FormalV7RunStats {
+      claim_count: self.claim_count.load(Ordering::Relaxed),
+      aggr_count: self.aggr_count.load(Ordering::Relaxed),
+      claim_trace_shards: self.claim_trace_shards.load(Ordering::Relaxed),
+      aggr_trace_shards: self.aggr_trace_shards.load(Ordering::Relaxed),
+      claim_exec_ms: self.claim_exec_us.load(Ordering::Relaxed) as f64 / 1000.0,
+      claim_prove_ms: self.claim_prove_us.load(Ordering::Relaxed) as f64
+        / 1000.0,
+      aggr_exec_ms: self.aggr_exec_us.load(Ordering::Relaxed) as f64 / 1000.0,
+      aggr_prove_ms: self.aggr_prove_us.load(Ordering::Relaxed) as f64 / 1000.0,
+      wrap_zk_ms: 0.0,
+      wrap_whir_ms: 0.0,
+    }
   }
 
   pub fn config(&self) -> &FormalV7Config {
@@ -4335,6 +5271,7 @@ impl FormalV7 {
     args: &[Element],
     verify: bool,
   ) -> Result<V7FormalProof, String> {
+    let t0 = Instant::now();
     lane.prepare_for_prover(kind);
     let prover = lane.prover(kind)?;
     let _gpu_guard =
@@ -4351,11 +5288,35 @@ impl FormalV7 {
         verify,
       )
     })?;
-    if matches!(kind, ChildKind::Ixvm) {
-      self
-        .claim_trace_shards
-        .fetch_add(streamed.proven.proof.proofs.len(), Ordering::Relaxed);
-    }
+    let wall_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let n_shards = streamed.proven.proof.proofs.len();
+    let label = match kind {
+      ChildKind::Ixvm => {
+        self.claim_count.fetch_add(1, Ordering::Relaxed);
+        self.claim_trace_shards.fetch_add(n_shards, Ordering::Relaxed);
+        self.claim_prove_us.fetch_add(wall_us, Ordering::Relaxed);
+        "claim"
+      },
+      ChildKind::Aggr => {
+        self.aggr_count.fetch_add(1, Ordering::Relaxed);
+        self.aggr_trace_shards.fetch_add(n_shards, Ordering::Relaxed);
+        self.aggr_prove_us.fetch_add(wall_us, Ordering::Relaxed);
+        "aggr"
+      },
+    };
+    eprintln!(
+      "[lanes-v7] {label} proof: {n_shards} trace shard(s), wall {:.2}s (trace {:.2}s, prove {:.2}s, r1={:.2}s, pin={:.2}s, r2={:.2}s, shard_prove={:.2}s, stall={:.2}s, verify {:.2}s), proof={}B",
+      wall_us as f64 / 1e6,
+      streamed.run.trace_seconds,
+      streamed.run.proving_seconds,
+      streamed.run.phases.round1_seconds,
+      streamed.run.pinning_seconds,
+      streamed.run.phases.round2_seconds,
+      streamed.run.phases.shard_prove_seconds,
+      streamed.run.stall_seconds,
+      streamed.run.verify_seconds,
+      streamed.proven.proof_bytes.len(),
+    );
     V7FormalProof::from_batch_proof(kind, &streamed.proven.proof)
   }
 
@@ -4524,50 +5485,20 @@ impl Backend for FormalV7 {
     _budget: Option<usize>,
     reservation: &RecordReservation,
   ) -> Result<V7ClaimRecord, PrepareFailure> {
-    let program = self.ixvm.program().checked();
-    let mut report = serde_json::Map::new();
-    let assume_binding = expected.context().is_some_and(|c| c.binding_assumed);
-    let LeafAdvice { args, advice, .. } = leaf_advice(
+    let t0 = Instant::now();
+    let (claim_bytes, decoded_args, record) = execute_ixvm_claim_record(
+      self.ixvm.program(),
+      self.ixvm_entry,
+      self.lazy_assumed_cache.as_deref(),
+      &self.role_maps_cache,
       env,
-      WitnessRequest::ShardCheckEnv { owned, inert, assume_binding },
+      inert,
+      owned,
       expected,
-      program.field(),
       reservation,
-      &mut report,
-    )
-    .map_err(prep_failure)?;
-    let mut claim_bytes = Vec::new();
-    expected.put(&mut claim_bytes);
-    let bound = bind_advice(
-      program,
-      self.ixvm.program().prepared_advice(),
-      None,
-      Kind::Ixvm,
-      self.ixvm_entry.to_owned(),
-      &args,
-      &advice,
-      reservation,
-      report,
-    )
-    .map_err(prep_failure)?;
-    drop(advice);
-    let (record, _) = self.ixvm.program().executor().execute(
-      &bound.hints,
-      &bound.entry,
-      bound.args.clone(),
-      reservation,
-    );
-    let record = record.map_err(|error| match error.resource {
-      Some(budget) => resource(budget),
-      None => PrepareFailure::Other(format!("v7 claim execution failed: {error}")),
-    })?;
-    if !record.output.is_empty() {
-      return Err("v7 claim verifier returned a value".into());
-    }
-    let decoded_args = bound.args.clone();
-    let charged = bound.charged;
-    drop(bound);
-    reservation.release(charged);
+    )?;
+    let exec_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+    self.claim_exec_us.fetch_add(exec_us, Ordering::Relaxed);
     Ok(V7ClaimRecord {
       claim: expected.clone(),
       claim_bytes,
@@ -4621,8 +5552,12 @@ impl Backend for FormalV7 {
         );
       },
     };
+    let t_exec = Instant::now();
     let (args, record) =
       self.execute_v7_streams(&streams, &spec.statement.claim_bytes, reservation)?;
+    let exec_us =
+      u64::try_from(t_exec.elapsed().as_micros()).unwrap_or(u64::MAX);
+    self.aggr_exec_us.fetch_add(exec_us, Ordering::Relaxed);
     Ok(V7Staged::Executed { args, record: Box::new(record) })
   }
 
@@ -4908,7 +5843,8 @@ pub fn prove_lanes_v7(
     config.lanes,
     config.device,
     v7_config,
-  )?;
+  )?
+  .with_max_ram_bytes(config.max_ram_bytes);
   let mut controller = lanes::Config::new(
     config.lanes,
     config.max_ram_bytes,
@@ -4935,24 +5871,44 @@ pub fn prove_lanes_v7(
   let decoded = backend.decode_proof(&wrapper.proof)?;
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
-  let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
+  let (outer, batch, claim_vals, root_vk_digest) = match decoded.kind {
+    ChildKind::Aggr => {
+      let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
+      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+        .map_err(|e| format!("v7 root decode: {e}"))?;
+      let args = backend
+        .aggr
+        .program()
+        .checked()
+        .field()
+        .decode(&backend.public_input(&root_claim_bytes))?;
+      let claim_vals =
+        backend.aggr.backend().claim(backend.aggr_entry, &args, &[])?;
+      (outer, batch, claim_vals, backend.aggr.vk_digest_64())
+    },
+    ChildKind::Ixvm => {
+      let outer = backend.outer_claim(ChildKind::Ixvm, &root_claim_bytes);
+      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+        .map_err(|e| format!("v7 leaf root decode: {e}"))?;
+      let args = backend
+        .ixvm
+        .program()
+        .checked()
+        .field()
+        .decode(&outer[2..])?;
+      let claim_vals =
+        backend.ixvm.backend().claim(backend.ixvm_entry, &args, &[])?;
+      (outer, batch, claim_vals, backend.ixvm.vk_digest_64())
+    },
+  };
   let claims_bytes = backend.claims_bytes(&outer);
-  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
-    .map_err(|e| format!("v7 root decode: {e}"))?;
-  let args = backend
-    .aggr
-    .program()
-    .checked()
-    .field()
-    .decode(&backend.public_input(&root_claim_bytes))?;
-  let claim_vals = backend.aggr.backend().claim(backend.aggr_entry, &args, &[])?;
   let header = stark_shrinker::v7::V7EnvelopeHeader {
     zk: false,
     ext_degree: u8::try_from(stark_key::security::EXTENSION_DEGREE_V7).unwrap(),
     params: backend.config.params,
     fixed_outer_shape: true,
     salt_bytes: 0,
-    shrinker_vk_digest_64: backend.aggr.vk_digest_64(),
+    shrinker_vk_digest_64: root_vk_digest,
     claim_digest_64: stark_shrinker::v7::hash_publics_v7(&claim_vals),
   };
   let root_v7_envelope =
@@ -4960,27 +5916,48 @@ pub fn prove_lanes_v7(
       .ok()
       .and_then(|()| stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok());
 
+  let mut stats = backend.run_stats();
   let (root_v7_zk_envelope, terminal_whir_proof) =
     if backend.config.mode == ProtocolMode::V7Zk
       || backend.config.terminal_whir.is_some()
     {
       let lanes = backend.lanes(1)?;
-      backend.wrap_root_terminal(
+      let t_wrap = Instant::now();
+      let res = backend.wrap_root_terminal(
         &lanes[0],
         &root_claim_bytes,
         &decoded,
         &claims_bytes,
-      )?
+      )?;
+      let wrap_ms = t_wrap.elapsed().as_secs_f64() * 1000.0;
+      if res.0.is_some() {
+        stats.wrap_zk_ms = wrap_ms;
+      }
+      if let Some(ref w) = res.1 {
+        stats.wrap_whir_ms = w.stats.prove_ms;
+      }
+      res
     } else {
       (None, None)
     };
+  let aggr_zk_vk = match backend.aggr_zk() {
+    Some(zk) => Some(zk.vk_bytes()?),
+    None => None,
+  };
 
   Ok(V7RootBundle {
     root_address,
+    root_claim_bytes,
+    root_outer_claims_bytes: claims_bytes,
+    ixvm_vk: backend.ixvm_vk().to_vec(),
+    aggr_vk: backend.aggr_vk().to_vec(),
+    aggr_zk_vk,
+    root_v7_proof_bytes: decoded.raw.to_vec(),
     root_v7_envelope,
     root_v7_zk_envelope,
     terminal_whir_proof,
     claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
+    stats,
   })
 }
 
@@ -5066,6 +6043,188 @@ pub fn aggregate_v7(
     None
   };
   Ok(Some((output, whir)))
+}
+
+/// Prove selected leaf claims under Protocol `v7` (`F9 00`) into `store_dir`,
+/// returning the list of persisted store addresses (for subsequent `subtree`
+/// folding via [`aggregate_v7_bundle`]).
+pub fn prove_claims_v7(
+  config: &LaneConfig,
+  v7_config: FormalV7Config,
+  env: &ixon::Env,
+  ixvm_prog: &Program,
+  aggr_prog: &Program,
+) -> Result<(Vec<Address>, FormalV7RunStats), String> {
+  let backend = FormalV7::new(
+    ixvm_prog,
+    aggr_prog,
+    config.lanes,
+    config.device,
+    v7_config,
+  )?
+  .with_max_ram_bytes(config.max_ram_bytes);
+  let mut controller = lanes::Config::new(
+    config.lanes,
+    config.max_ram_bytes,
+    config.exec_jobs,
+    config.structural_above,
+  );
+  controller.use_cache = config.use_cache;
+  controller.use_index = config.use_index;
+  controller.fresh = config.fresh;
+  controller.out_manifest = config.out_manifest.clone();
+  controller.claims_only = true;
+  controller.select = config.select.clone();
+  controller.assume_binding = config.assume_binding;
+  controller.binding_proof = config.binding_proof.clone();
+  controller.store_dir = config.store_dir.clone();
+  let text = lanes::run(&controller, &backend, env, &config.manifest)?;
+  let addrs = text
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty())
+    .map(|line| {
+      let addr_hex = line
+        .split_once(' ')
+        .map_or(line, |(_, a)| a.trim());
+      store_address(addr_hex)
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok((addrs, backend.run_stats()))
+}
+
+/// Run `ix aggregate` (full root or `config.subtree`) under Protocol `v7` /
+/// `v7-zk` and return a full [`V7RootBundle`] with `F9 00` / `F9 02` wire
+/// envelopes, dense VKs, outer claims, and run stats.
+pub fn aggregate_v7_bundle(
+  config: &AggregateConfig,
+  v7_config: FormalV7Config,
+  env: &ixon::Env,
+  ixvm_prog: &Program,
+  aggr_prog: &Program,
+  binding_proof_bytes: Option<Vec<u8>>,
+) -> Result<Option<V7RootBundle>, String> {
+  let backend = FormalV7::new(
+    ixvm_prog,
+    aggr_prog,
+    config.lanes,
+    config.device,
+    v7_config,
+  )?;
+  let controller = aggregate_controller::aggregate::Config {
+    lanes: config.lanes,
+    exec_ahead: config.exec_ahead,
+    structural_above: config.structural_above,
+    reprove_slot: config.reprove_slot,
+    subtree: config.subtree,
+    plan_only: config.plan_only,
+    use_cache: config.use_cache,
+    write_outputs: config.write_outputs,
+    wrap_root: config.wrap_root,
+    assume_binding: config.assume_binding,
+    binding_proof: match (&config.binding_proof, binding_proof_bytes) {
+      (Some(_), Some(_)) => {
+        return Err(
+          "a binding proof is either stored or supplied as bytes".into(),
+        );
+      },
+      (Some(address), None) => Some(BindingSource::Stored(address.clone())),
+      (None, Some(bytes)) => Some(BindingSource::Bytes(bytes)),
+      (None, None) => None,
+    },
+    store_dir: config.store_dir.clone(),
+    cache_dir: None,
+  };
+  let Some(output) = aggregate_controller::aggregate::run(
+    &controller,
+    &backend,
+    env,
+    &config.manifest,
+    &config.proofs.iter().map(Address::hex).collect::<Vec<_>>().join("\n"),
+  )?
+  else {
+    return Ok(None);
+  };
+  let wrapper_raw = match &output.wrapper {
+    Some(bytes) => bytes.clone(),
+    None => {
+      let store_dir = aggregate_controller::store::resolve_store_dir(
+        config.store_dir.as_deref(),
+      )?;
+      aggregate_controller::store::read_store(&store_dir, &output.address)?
+    },
+  };
+  let wrapper = aggregate_controller::store::decode_wrapper(&wrapper_raw)?;
+  let decoded = backend.decode_proof(&wrapper.proof)?;
+  let mut root_claim_bytes = Vec::new();
+  wrapper.claim.put(&mut root_claim_bytes);
+  let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
+  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+    .map_err(|e| format!("v7 subtree root decode: {e}"))?;
+  let args = backend
+    .aggr
+    .program()
+    .checked()
+    .field()
+    .decode(&backend.public_input(&root_claim_bytes))?;
+  let claim_vals =
+    backend.aggr.backend().claim(backend.aggr_entry, &args, &[])?;
+  let claims_bytes = backend.claims_bytes(&outer);
+  let header = stark_shrinker::v7::V7EnvelopeHeader {
+    zk: false,
+    ext_degree: u8::try_from(stark_key::security::EXTENSION_DEGREE_V7).unwrap(),
+    params: backend.config.params,
+    fixed_outer_shape: true,
+    salt_bytes: 0,
+    shrinker_vk_digest_64: backend.aggr.vk_digest_64(),
+    claim_digest_64: stark_shrinker::v7::hash_publics_v7(&claim_vals),
+  };
+  let root_v7_envelope =
+    stark_shrinker::v7::check_cdhz25_params(&backend.config.params)
+      .ok()
+      .and_then(|()| stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok());
+  let mut stats = backend.run_stats();
+  let (root_v7_zk_envelope, terminal_whir_proof) =
+    if backend.config.mode == ProtocolMode::V7Zk
+      || backend.config.terminal_whir.is_some()
+    {
+      let lanes = backend.lanes(1)?;
+      let t_wrap = Instant::now();
+      let res = backend.wrap_root_terminal(
+        &lanes[0],
+        &root_claim_bytes,
+        &decoded,
+        &claims_bytes,
+      )?;
+      let wrap_ms = t_wrap.elapsed().as_secs_f64() * 1000.0;
+      if res.0.is_some() {
+        stats.wrap_zk_ms = wrap_ms;
+      }
+      if let Some(ref w) = res.1 {
+        stats.wrap_whir_ms = w.stats.prove_ms;
+      }
+      res
+    } else {
+      (None, None)
+    };
+  let aggr_zk_vk = match backend.aggr_zk() {
+    Some(zk) => Some(zk.vk_bytes()?),
+    None => None,
+  };
+  Ok(Some(V7RootBundle {
+    root_address: output.address,
+    root_claim_bytes,
+    root_outer_claims_bytes: claims_bytes,
+    ixvm_vk: backend.ixvm_vk().to_vec(),
+    aggr_vk: backend.aggr_vk().to_vec(),
+    aggr_zk_vk,
+    root_v7_proof_bytes: decoded.raw.to_vec(),
+    root_v7_envelope,
+    root_v7_zk_envelope,
+    terminal_whir_proof,
+    claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
+    stats,
+  }))
 }
 
 #[cfg(test)]
@@ -7300,7 +8459,7 @@ mod tests {
     let small_whir = WhirConfig::custom(
       WhirMode::Zk,
       crate::whir::WhirParams {
-        log_n: 10,
+        log_n: 13,
         num_cols: 20,
         initial_log_inv_rate: 4,
         folding_factor: 3,
@@ -7308,7 +8467,7 @@ mod tests {
         final_log_len: 4,
         ood_samples: 2,
         query_pow_bits: 4,
-        queries: vec![12, 8],
+        queries: vec![12, 8, 6],
       },
     );
     let fast_v7 = aiur::trace::stark::V7Parameters {

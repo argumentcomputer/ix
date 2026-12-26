@@ -770,6 +770,23 @@ fn is_nat_val_ty_with(
   has_nil && has_cons
 }
 
+fn is_digest_words32_ty_with(
+  ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> bool {
+  let Some(fields) =
+    struct_live_fields_with(ty, enums, enum_index, enum_widths)
+  else {
+    return false;
+  };
+  fields.len() == 8
+    && fields
+      .iter()
+      .all(|f| is_scalar_nat_ty_with(f, enums, enum_index, enum_widths))
+}
+
 fn is_digest_words_ty_with(
   ty: &Type,
   enums: &[Enum],
@@ -781,10 +798,17 @@ fn is_digest_words_ty_with(
   else {
     return false;
   };
-  fields.len() == 16
+  if (fields.len() == 16 || fields.len() == 8)
     && fields
       .iter()
       .all(|f| is_scalar_nat_ty_with(f, enums, enum_index, enum_widths))
+  {
+    return true;
+  }
+  fields.len() == 2
+    && fields
+      .iter()
+      .all(|f| is_digest_words32_ty_with(f, enums, enum_index, enum_widths))
 }
 
 /// If `ty` is a 4-constructor `DigestWords`-keyed radix trie (`empty`,
@@ -1006,8 +1030,18 @@ fn locate_pure_verify_store<W>(
 
   // Step 2: locate `collectOwnedSetEnvStoreFuel` returning
   // `Option (AddrNatTrie × LoadedEnv)` and extract `LoadedEnv` + `ConstTrie`.
+  // Note: on 64-byte `B2M16` artifacts, `Store` keys its tries by 32-byte
+  // `DigestWords` (`KeyBlobTrie`/`KeyNatTrie`) whereas `LoadedEnv` keys its
+  // tries by 64-byte `Addr64` (`BlobTrie`/`AddrNatTrie`/`ConstTrie`), so
+  // `LoadedEnv`'s `AddrNatTrie` may be a distinct radix trie type from
+  // `Store.hints`.
+  let is_nat_radix_trie = |ty: &Type| -> bool {
+    radix_trie_leaf_val_ty_with(ty, enums, enum_index, enum_widths)
+      .is_some_and(|v| is_nat_val_ty_with(v, enums, enum_index, enum_widths))
+  };
   let mut loaded_env_ty: Option<Type> = None;
   let mut const_trie_ty: Option<Type> = None;
+  let mut env_addr_nat_trie_core: Option<Type> = None;
   let mut collect_owned_fn: Option<(usize, Type)> = None;
   for &f in &store_rec_fns {
     let func = &functions[f];
@@ -1016,14 +1050,14 @@ fn locate_pure_verify_store<W>(
     else {
       continue;
     };
-    let candidate_env = if strip_ptr(p0) == &addr_nat_trie_core {
-      Some(p1)
-    } else if strip_ptr(p1) == &addr_nat_trie_core {
-      Some(p0)
+    let candidate = if is_nat_radix_trie(p0) {
+      Some((strip_ptr(p0).clone(), p1))
+    } else if is_nat_radix_trie(p1) {
+      Some((strip_ptr(p1).clone(), p0))
     } else {
       None
     };
-    let Some(env_ty) = candidate_env else {
+    let Some((ant_core, env_ty)) = candidate else {
       continue;
     };
     let Some(env_fields) =
@@ -1034,19 +1068,28 @@ fn locate_pure_verify_store<W>(
     if env_fields.len() < 6 {
       continue;
     }
-    let n_blob =
-      env_fields.iter().filter(|t| strip_ptr(t) == &blob_trie_core).count();
     let n_addr_nat =
-      env_fields.iter().filter(|t| strip_ptr(t) == &addr_nat_trie_core).count();
-    if n_blob < 1 || n_addr_nat < 2 {
+      env_fields.iter().filter(|t| strip_ptr(t) == &ant_core).count();
+    let n_other_tries = env_fields
+      .iter()
+      .filter(|t| {
+        strip_ptr(t) != &ant_core
+          && radix_trie_leaf_val_ty_with(t, enums, enum_index, enum_widths)
+            .is_some()
+      })
+      .count();
+    if n_addr_nat < 2 || n_other_tries < 2 {
       continue;
     }
     // `consts : ConstTrie` is the unique 4-ctor radix trie field in `LoadedEnv`
     // whose leaf value is `LoadedConst` (a 1-ctor struct with >=4 live fields
-    // starting with `DigestWords`).
+    // starting with `Addr64` / `DigestWords`).
     let ct_field = env_fields.iter().copied().find(|ft| {
       let core = strip_ptr(ft);
-      if core == &blob_trie_core || core == &addr_nat_trie_core {
+      if core == &blob_trie_core
+        || core == &addr_nat_trie_core
+        || core == &ant_core
+      {
         return false;
       }
       let Some(val_ty) =
@@ -1067,11 +1110,13 @@ fn locate_pure_verify_store<W>(
     if let Some(ct) = ct_field {
       loaded_env_ty = Some(env_ty.clone());
       const_trie_ty = Some(ct.clone());
+      env_addr_nat_trie_core = Some(ant_core);
       collect_owned_fn = Some((f, func.result.clone()));
       break;
     }
   }
-  let (loaded_env_ty, const_trie_ty) = (loaded_env_ty?, const_trie_ty?);
+  let (loaded_env_ty, const_trie_ty, env_addr_nat_trie_core) =
+    (loaded_env_ty?, const_trie_ty?, env_addr_nat_trie_core?);
   let loaded_env_core = strip_ptr(&loaded_env_ty).clone();
   let const_trie_core = strip_ptr(&const_trie_ty).clone();
 
@@ -1086,9 +1131,9 @@ fn locate_pure_verify_store<W>(
       && func.params.iter().any(|p| strip_ptr(p) == &const_trie_core)
       && let Some((p0, p1)) =
         option_pair_fields_with(&func.result, enums, enum_index, enum_widths)
-      && ((strip_ptr(p0) == &addr_nat_trie_core
+      && ((strip_ptr(p0) == &env_addr_nat_trie_core
         && strip_ptr(p1) == &const_trie_core)
-        || (strip_ptr(p1) == &addr_nat_trie_core
+        || (strip_ptr(p1) == &env_addr_nat_trie_core
           && strip_ptr(p0) == &const_trie_core))
     {
       verify_witnesses_fn = Some((f, func.result.clone()));
@@ -1659,9 +1704,53 @@ impl FinalTrieLocator {
     }
   }
 
-  /// Decode an `IxCK` 32-byte `Address` (`Bytes::AddressRef` = `&[UInt8::U8; 64]`,
-  /// `DigestWords` 8-u32 tuple/struct, or `List UInt8` / `Bytes::Stream` spine)
-  /// from `mem`.
+  /// Decode a 32-byte `DigestWords` (8 little-endian 32-bit `Nat` words).
+  fn decode_digest_words32<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    mem: &Memory<B::Element>,
+    ty: &Type,
+    words: &[B::Element],
+  ) -> Option<[u8; 32]> {
+    let (cur_ty, cur_words) = self.deref_and_unwrap(field, mem, ty, words)?;
+    let items: &[Type] = match cur_ty {
+      Type::Tuple { items } => items.as_slice(),
+      Type::Enum { name } => self
+        .enum_def(name)
+        .filter(|d| d.constructors.len() == 1)?
+        .constructors[0]
+        .fields
+        .as_slice(),
+      _ => return None,
+    };
+    let live: Vec<&Type> =
+      items.iter().filter(|t| self.type_width(t) > 0).collect();
+    if live.len() != 8 {
+      return None;
+    }
+    let mut off = 0usize;
+    let mut out = [0u8; 32];
+    for (i, item_ty) in live.iter().enumerate() {
+      let iw = self.type_width(item_ty);
+      if iw == 0 || cur_words.len() < off + iw {
+        return None;
+      }
+      let raw_v = self.decode_scalar_u64(
+        field,
+        mem,
+        item_ty,
+        &cur_words[off..off + iw],
+      )?;
+      let v = u32::try_from(raw_v).ok()?;
+      out[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+      off += iw;
+    }
+    Some(out)
+  }
+
+  /// Decode an `IxCK` 64-byte `B2M16` `Address` (`Bytes::AddressRef` =
+  /// `&[UInt8::U8; 64]`, `Addr64 { lo: DigestWords, hi: DigestWords }`, flat
+  /// 16-u32 tuple/struct, or `List UInt8` / `Bytes::Stream` spine) from `mem`.
   fn decode_address<B: FieldBackend<Word = u64>>(
     &self,
     field: B,
@@ -1672,8 +1761,9 @@ impl FinalTrieLocator {
     let (mut cur_ty, mut cur_words) =
       self.deref_and_unwrap(field, mem, ty, words)?;
 
-    // Fast path: flat 32-byte (`[UInt8::U8; 64]` / `[Field; 64]`) or 8x32-bit
-    // (`[Field; 8]` / 1-ctor `DigestWords`) representation.
+    // Fast path: flat 64-byte (`[UInt8::U8; 64]` / `[Field; 64]`), 2-half
+    // `Addr64 { lo: DigestWords, hi: DigestWords }`, or flat 16x32-bit
+    // (`[Field; 16]`) representation.
     let flat_fields: Option<&[Type]> = match cur_ty {
       Type::Tuple { items } => Some(items.as_slice()),
       Type::Enum { name } => self
@@ -1685,6 +1775,29 @@ impl FinalTrieLocator {
     if let Some(items) = flat_fields {
       let live_items: Vec<&Type> =
         items.iter().filter(|t| self.type_width(t) > 0).collect();
+      if live_items.len() == 2 {
+        let w0 = self.type_width(live_items[0]);
+        let w1 = self.type_width(live_items[1]);
+        if cur_words.len() >= w0 + w1
+          && let Some(lo) = self.decode_digest_words32(
+            field,
+            mem,
+            live_items[0],
+            &cur_words[..w0],
+          )
+          && let Some(hi) = self.decode_digest_words32(
+            field,
+            mem,
+            live_items[1],
+            &cur_words[w0..w0 + w1],
+          )
+        {
+          let mut out = [0u8; 64];
+          out[..32].copy_from_slice(&lo);
+          out[32..64].copy_from_slice(&hi);
+          return Some(out);
+        }
+      }
       if live_items.len() == 64
         && live_items.iter().all(|t| self.type_width(t) == 1)
       {
