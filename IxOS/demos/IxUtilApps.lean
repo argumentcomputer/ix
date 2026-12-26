@@ -8,6 +8,7 @@ import IxOS.Util.Grepv
 import IxOS.Util.Lower
 import IxOS.Util.Replace
 import IxOS.Util.Uniq
+import IxOS.Util.Tree
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -33,6 +34,7 @@ open IxOS.Util.Grepv
 open IxOS.Util.Lower
 open IxOS.Util.Replace
 open IxOS.Util.Uniq
+open IxOS.Util.Tree
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -73,5 +75,9 @@ def replaceStep (st : ReplaceState) (ev : StreamActorEvent) : StreamActorStep Re
 /-- `ix-uniq`: streaming consecutive duplicate-line deduplicator (`capStreamXform`). -/
 def uniqStep (st : UniqState) (ev : StreamActorEvent) : StreamActorStep UniqState :=
   runStreamUniq st ev
+
+/-- `ix-tree`: capability-scoped recursive directory tree actor (`capFsActor`). -/
+def treeStep (st : TreeState) (ev : ConsoleFsEvent) : ConsoleFsStep TreeState :=
+  runFsTree st ev
 
 end IxUtilMod

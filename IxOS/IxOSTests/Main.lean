@@ -9,6 +9,7 @@ import IxOSTests.Util.GrepvTest
 import IxOSTests.Util.LowerTest
 import IxOSTests.Util.ReplaceTest
 import IxOSTests.Util.UniqTest
+import IxOSTests.Util.TreeTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -951,3 +952,4 @@ def main : IO Unit := do
   IxOSTests.Util.LowerTest.runTests
   IxOSTests.Util.ReplaceTest.runTests
   IxOSTests.Util.UniqTest.runTests
+  IxOSTests.Util.TreeTest.runTests

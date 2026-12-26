@@ -1105,6 +1105,7 @@ ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: kee
 ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
 ix-replace|ix stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
 ix-uniq|ix stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
+ix-tree|ix fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1129,6 +1130,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXform, ixLowerAddr),
     (capStreamXformPair, ixReplaceAddr),
     (capStreamXform, ixUniqAddr),
+    (capFsActor, ixTreeAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
