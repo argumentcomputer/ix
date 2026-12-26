@@ -2,6 +2,7 @@ import IxOS.Util.Print
 import IxOS.Util.Nl
 import IxOS.Util.Head
 import IxOS.Util.Tail
+import IxOS.Util.Lines
 import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
@@ -25,6 +26,7 @@ open IxOS.Util.Print
 open IxOS.Util.Nl
 open IxOS.Util.Head
 open IxOS.Util.Tail
+open IxOS.Util.Lines
 open IxOS.Util.Grepn
 open IxOS.Util.Grepv
 open IxOS.Util.Lower
@@ -45,6 +47,10 @@ def headStep (st : HeadState) (ev : StreamActorEvent) : StreamActorStep HeadStat
 /-- `ix-tail`: parameterized last-`<N>`-lines streaming filter (`capStreamXformDyn`). -/
 def tailStep (st : TailState) (ev : StreamActorEvent) : StreamActorStep TailState :=
   runStreamTailDyn st ev
+
+/-- `ix-lines`: O(1)-state 1-indexed inclusive line-range extractor (`capStreamXformPair`). -/
+def linesStep (st : LinesState) (ev : StreamActorEvent) : StreamActorStep LinesState :=
+  runStreamLinesPair st ev
 
 /-- `ix-grepn`: parameterized line-numbered pattern filter (`capStreamXformDyn`). -/
 def grepnStep (st : GrepnState) (ev : StreamActorEvent) : StreamActorStep GrepnState :=

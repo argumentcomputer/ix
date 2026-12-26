@@ -1099,6 +1099,7 @@ ix-print|ix stream pipe sink print stdout console cat|100% Ix sink: prints Strea
 ix-nl|ix stream pipe xform nl number lines|100% Ix transform: prefixes each line with 1-indexed line number|ix_nl.ixsip
 ix-head|ix stream pipe xform head lines slice dyn|100% Ix filter: emits first <N> lines of Stream|ix_head.ixsip
 ix-tail|ix stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
+ix-lines|ix stream pipe xform lines slice range pair|100% Ix filter: emits 1-indexed inclusive line range <start> <end>|ix_lines.ixsip
 ix-grepn|ix stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
 ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
 ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
@@ -1121,6 +1122,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXform, ixNlAddr),
     (capStreamXformDyn, ixHeadAddr),
     (capStreamXformDyn, ixTailAddr),
+    (capStreamXformPair, ixLinesAddr),
     (capStreamXformDyn, ixGrepnAddr),
     (capStreamXformDyn, ixGrepvAddr),
     (capStreamXform, ixLowerAddr),

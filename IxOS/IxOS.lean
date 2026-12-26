@@ -9,6 +9,7 @@ import IxOS.Util.Print
 import IxOS.Util.Nl
 import IxOS.Util.Head
 import IxOS.Util.Tail
+import IxOS.Util.Lines
 import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
