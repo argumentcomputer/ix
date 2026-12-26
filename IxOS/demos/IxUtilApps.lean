@@ -7,6 +7,7 @@ import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
 import IxOS.Util.Replace
+import IxOS.Util.Cut
 import IxOS.Util.Uniq
 import IxOS.Util.Cksum
 import IxOS.Util.Tree
@@ -34,6 +35,7 @@ open IxOS.Util.Grepn
 open IxOS.Util.Grepv
 open IxOS.Util.Lower
 open IxOS.Util.Replace
+open IxOS.Util.Cut
 open IxOS.Util.Uniq
 open IxOS.Util.Cksum
 open IxOS.Util.Tree
@@ -73,6 +75,10 @@ def lowerStep (st : LowerState) (ev : StreamActorEvent) : StreamActorStep LowerS
 /-- `ix-replace`: streaming literal substring find-and-replace (`capStreamXformPair`). -/
 def replaceStep (st : ReplaceState) (ev : StreamActorEvent) : StreamActorStep ReplaceState :=
   runStreamReplacePair st ev
+
+/-- `ix-cut`: O(1)-state delimiter-based 1-indexed field extractor (`capStreamXformPair`). -/
+def cutStep (st : CutState) (ev : StreamActorEvent) : StreamActorStep CutState :=
+  runStreamCutPair st ev
 
 /-- `ix-uniq`: streaming consecutive duplicate-line deduplicator (`capStreamXform`). -/
 def uniqStep (st : UniqState) (ev : StreamActorEvent) : StreamActorStep UniqState :=

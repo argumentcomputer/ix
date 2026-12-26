@@ -8,6 +8,7 @@ import IxOSTests.Util.GrepnTest
 import IxOSTests.Util.GrepvTest
 import IxOSTests.Util.LowerTest
 import IxOSTests.Util.ReplaceTest
+import IxOSTests.Util.CutTest
 import IxOSTests.Util.UniqTest
 import IxOSTests.Util.CksumTest
 import IxOSTests.Util.TreeTest
@@ -952,6 +953,7 @@ def main : IO Unit := do
   IxOSTests.Util.GrepvTest.runTests
   IxOSTests.Util.LowerTest.runTests
   IxOSTests.Util.ReplaceTest.runTests
+  IxOSTests.Util.CutTest.runTests
   IxOSTests.Util.UniqTest.runTests
   IxOSTests.Util.CksumTest.runTests
   IxOSTests.Util.TreeTest.runTests

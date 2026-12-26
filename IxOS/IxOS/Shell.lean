@@ -1104,6 +1104,7 @@ ix-grepn|ix stream pipe xform grep search match line number dyn|100% Ix filter: 
 ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
 ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
 ix-replace|ix stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
+ix-cut|ix stream pipe xform cut field column delim csv pair|100% Ix filter: extracts 1-indexed field <N> split by 1-byte <delim>|ix_cut.ixsip
 ix-uniq|ix stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
 ix-cksum|ix stream pipe sink cksum hash fnv checksum|100% Ix sink: streaming 64-bit FNV-1a checksum + byte/line count|ix_cksum.ixsip
 ix-tree|ix fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
@@ -1130,6 +1131,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXformDyn, ixGrepvAddr),
     (capStreamXform, ixLowerAddr),
     (capStreamXformPair, ixReplaceAddr),
+    (capStreamXformPair, ixCutAddr),
     (capStreamXform, ixUniqAddr),
     (capStreamWc, ixCksumAddr),
     (capFsActor, ixTreeAddr),

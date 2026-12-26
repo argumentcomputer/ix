@@ -14,6 +14,7 @@ import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
 import IxOS.Util.Replace
+import IxOS.Util.Cut
 import IxOS.Util.Uniq
 import IxOS.Util.Cksum
 import IxOS.Util.Tree
