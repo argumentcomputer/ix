@@ -1,4 +1,5 @@
 import IxCC.Fir.Unit.Sound
+import IxCCTests.GuardRunner
 
 /-! # Separate compilation units & certified DAG linking tests (P5 Stage S3)
 
@@ -31,6 +32,8 @@ End-to-end compile-time `#guard` tests and theorem-instantiation checks for
    `linkUnits_exact_eq`, `relink_leaf_edit`, `relink_preserve_export_spec`). -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Fir.UnitTests
 
@@ -228,7 +231,7 @@ private def monoDiamond : Fir.Program :=
 
 -- 1a. Diamond DAG links cleanly from scrambled order, topological order is valid,
 --     and the linked `Fir.Program` passes `Fir.wellFormed`!
-#guard
+private def _guard_1 (_ : Unit) : Bool :=
   match linkUnitsDetailed diamondUnits, linkUnits diamondUnits with
   | .ok L, .ok P =>
     let ids := L.graph.order.map (·.id)
@@ -246,7 +249,7 @@ private def monoDiamond : Fir.Program :=
 -- 1b. Exact clock-for-clock `Fir.run` equivalence between linked diamond DAG and
 --     monolithic `Fir.Program` across all clocks `0..20` and inputs (including
 --     `.timeout` at small clocks and exact mathematical `.ok` values at large clocks)!
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   match linkUnitsDetailed diamondUnits with
   | .error _ => false
   | .ok L =>
@@ -302,7 +305,7 @@ private def fnBaseAffineAlt : Fun :=
 private def unitBaseAlt : FirUnit :=
   { unitBase with prog := mkProg [fnBaseAdd1, fnBaseAffineAlt, fnBasePairSum] [1, 2] }
 
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   let units' := replaceUnit diamondUnits unitBaseAlt
   let keysUnchanged :=
     unitBase.unitKey != unitBaseAlt.unitKey &&
@@ -343,7 +346,7 @@ private def fnTopCombineV2 : Fun :=
 private def unitTopV2 : FirUnit :=
   { unitTop with prog := mkProg [fnTopCombineV2, fnTopEntry] [0, 1] }
 
-#guard
+private def _guard_4 (_ : Unit) : Bool :=
   let units' := replaceUnit diamondUnits unitTopV2
   let leafCond :=
     !unitBase.importsUnit "top" &&
@@ -381,7 +384,7 @@ private def fnLeftComputeV2 : Fun :=
 private def unitLeftV2 : FirUnit :=
   { unitLeft with prog := mkProg [fnLeftComputeV2] [0] }
 
-#guard
+private def _guard_5 (_ : Unit) : Bool :=
   let units' := replaceUnit diamondUnits unitLeftV2
   match linkUnitsDetailed units' with
   | .ok L2 =>
@@ -404,10 +407,11 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
     vars := vars, joins := 0 }
 
 -- 3a. Empty unit list → `emptyUnits`
-#guard expectErr (linkUnits []) .emptyUnits
+private def _guard_6 (_ : Unit) : Bool :=
+  expectErr (linkUnits []) .emptyUnits
 
 -- 3b. Self-import cycle (`self → self`) → `cyclicImport`
-#guard
+private def _guard_7 (_ : Unit) : Bool :=
   let f := mkSimpleFun 500 1 (.tcall 1 [.var 0]) 1
   let uSelf : FirUnit :=
     { id := "self"
@@ -419,7 +423,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3c. 2-node cycle (`a ↔ b`) → `cyclicImport`
-#guard
+private def _guard_8 (_ : Unit) : Bool :=
   let uA : FirUnit :=
     { id := "a"
       imports := [{ fromUnit := "b", symbol := "b.f", localId := 1, paramReps := [.tobj] }]
@@ -435,7 +439,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3d. 3-node cycle with an acyclic base unit attached: base is placed, cycle {a,b,c} rejected!
-#guard
+private def _guard_9 (_ : Unit) : Bool :=
   let uA : FirUnit :=
     { id := "a"
       imports :=
@@ -459,7 +463,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3e. Arity mismatch (import declares 2 params, export has 1 param) → `signatureMismatch`
-#guard
+private def _guard_10 (_ : Unit) : Bool :=
   let badLeft : FirUnit :=
     { id := "left"
       imports := [{ fromUnit := "base", symbol := "base.affine", localId := 1, paramReps := [.tobj, .tobj] }]
@@ -470,7 +474,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3f. Representation mismatch (`[.word]` vs `[.tobj]`) → `signatureMismatch`
-#guard
+private def _guard_11 (_ : Unit) : Bool :=
   let badLeft : FirUnit :=
     { id := "left"
       imports := [{ fromUnit := "base", symbol := "base.affine", localId := 1, paramReps := [.word] }]
@@ -481,7 +485,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3g. Result-mode mismatch (`.unique` vs `.shared`) → `signatureMismatch`
-#guard
+private def _guard_12 (_ : Unit) : Bool :=
   let badLeft : FirUnit :=
     { id := "left"
       imports :=
@@ -494,7 +498,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3h. Duplicate export symbol across two units → `duplicateExport`
-#guard
+private def _guard_13 (_ : Unit) : Bool :=
   let dupUnit : FirUnit :=
     { id := "other"
       imports := []
@@ -503,7 +507,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   expectErr (linkUnits [unitBase, dupUnit]) (.duplicateExport "base.affine")
 
 -- 3i. Missing import symbol (upstream unit exists, symbol not exported) → `missingImport`
-#guard
+private def _guard_14 (_ : Unit) : Bool :=
   let badLeft : FirUnit :=
     { id := "left"
       imports := [{ fromUnit := "base", symbol := "base.nonexistent", localId := 1, paramReps := [.tobj] }]
@@ -512,15 +516,15 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   expectErr (linkUnits [unitBase, badLeft]) (.missingImport "base" "base.nonexistent" "left")
 
 -- 3j. Missing upstream unit → `missingUnit`
-#guard
-  expectErr (linkUnits [unitLeft]) (.missingUnit "base" "left")
+private def _guard_15 (_ : Unit) : Bool :=
+    expectErr (linkUnits [unitLeft]) (.missingUnit "base" "left")
 
 -- 3k. Duplicate `UnitId` → `duplicateUnit`
-#guard
-  expectErr (linkUnits [unitBase, unitBase]) (.duplicateUnit "base")
+private def _guard_16 (_ : Unit) : Bool :=
+    expectErr (linkUnits [unitBase, unitBase]) (.duplicateUnit "base")
 
 -- 3l. Duplicate global `Key.GKey` across distinct units → `duplicateGlobalKey`
-#guard
+private def _guard_17 (_ : Unit) : Bool :=
   let dupKeyUnit : FirUnit :=
     { id := "dupKey"
       imports := []
@@ -529,7 +533,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   expectErr (linkUnits [unitBase, dupKeyUnit]) (.duplicateGlobalKey (gkey 101))
 
 -- 3m. Malformed unit: import `localId` collides with local function range → `malformedUnit`
-#guard
+private def _guard_18 (_ : Unit) : Bool :=
   let badImpSlot : FirUnit :=
     { id := "badSlot"
       imports := [{ fromUnit := "base", symbol := "base.affine", localId := 0, paramReps := [.tobj] }]
@@ -540,7 +544,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3n. Malformed unit: undeclared external call target in body → `malformedUnit`
-#guard
+private def _guard_19 (_ : Unit) : Bool :=
   let badCall : FirUnit :=
     { id := "badCall"
       imports := []
@@ -551,7 +555,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   | _ => false
 
 -- 3o. Constructor table conflict (`CtorInfo` mismatch for same `CtorKey`) → `ctorMismatch`
-#guard
+private def _guard_20 (_ : Unit) : Bool :=
   let badCtorUnit : FirUnit :=
     { id := "badCtor"
       imports := []
@@ -564,7 +568,7 @@ private def mkSimpleFun (k : Nat) (nParams : Nat) (body : Code) (vars : Nat) : F
   expectErr (linkUnits [unitBase, badCtorUnit]) (.ctorMismatch kPair)
 
 -- 3p. Pinned `Lam.Known` mismatch between units → `knownMismatch`
-#guard
+private def _guard_21 (_ : Unit) : Bool :=
   let badKnownUnit : FirUnit :=
     { id := "badKnown"
       imports := []
@@ -753,5 +757,32 @@ example (uNew : FirUnit) (L' : LinkedProgram) (spec' : SymbolSpec)
       · cases hnil
   exact relink_leaf_edit hsound hleaf (fun uid sym k vs hne => hspecEq uid sym k vs (hid ▸ hne))
     hnewSound hlink'
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Fir.UnitTests"
+  r.check "L231" (_guard_1 ())
+  r.check "L249" (_guard_2 ())
+  r.check "L305" (_guard_3 ())
+  r.check "L346" (_guard_4 ())
+  r.check "L384" (_guard_5 ())
+  r.check "L407" (_guard_6 ())
+  r.check "L410" (_guard_7 ())
+  r.check "L422" (_guard_8 ())
+  r.check "L438" (_guard_9 ())
+  r.check "L462" (_guard_10 ())
+  r.check "L473" (_guard_11 ())
+  r.check "L484" (_guard_12 ())
+  r.check "L497" (_guard_13 ())
+  r.check "L506" (_guard_14 ())
+  r.check "L515" (_guard_15 ())
+  r.check "L519" (_guard_16 ())
+  r.check "L523" (_guard_17 ())
+  r.check "L532" (_guard_18 ())
+  r.check "L543" (_guard_19 ())
+  r.check "L554" (_guard_20 ())
+  r.check "L567" (_guard_21 ())
+  r.finish
 
 end IxCCTests.Fir.UnitTests

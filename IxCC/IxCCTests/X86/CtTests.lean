@@ -1,5 +1,6 @@
 import IxCC.X86.Ct.Proof
 import IxCC.X86.Encode
+import IxCCTests.GuardRunner
 
 /-!
 # End-to-End Constant-Time Checker Tests on Compiled x86-64 Machine Code
@@ -34,6 +35,8 @@ Tests `IxCC.X86.Ct` directly on compiled x86-64 machine code emitted by
 12. **P0-3 Shift/Rotate Count-0 Stale Flags & Count≠1 Undefined `OF`** (`shl rax, cl`, `shl rax, 0`, `rol eax, 32`, `rol eax, 5`) → `.secretBranch`
 13. **P0-4 Aliasing General-Pointer Return-Slot Overwrite & OOB Disjoint Buffer Store** (`mov [rdi], secret; ret` default fail-closed & `mov [rdi + 16], secret; ret` past 16-byte buffer) → `.secretReturnAddress`
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.X86.CtTests
 
@@ -146,7 +149,8 @@ private def testChaCha20 : Bool :=
             fin.core.readReg .rax == 0xea2a92f4
       okCheck && okVec && (t1 == t2) && t1.length == 14
 
-#guard testChaCha20 == true
+private def _guard_1 (_ : Unit) : Bool :=
+  testChaCha20 == true
 
 /-! ## Positive Test 2: BLAKE3 G-Function Mixing Kernel on Secret Memory Buffer -/
 
@@ -213,7 +217,8 @@ private def testBlake3G : Bool :=
       let t2 := runTrace out.text textBase returnRip 64 s2
       okCheck && (t1 == t2) && t1.length == 24
 
-#guard testBlake3G == true
+private def _guard_2 (_ : Unit) : Bool :=
+  testBlake3G == true
 
 /-! ## Positive Test 3: `cmov`-based Constant-Time Select -/
 
@@ -245,7 +250,8 @@ private def testCmovSelect : Bool :=
         | _, _ => false
       okCheck && okFunc && (t1 == t2)
 
-#guard testCmovSelect == true
+private def _guard_3 (_ : Unit) : Bool :=
+  testCmovSelect == true
 
 /-! ## Positive Test 4: Constant-Time Loop + Secret Stack Spill + Internal Call -/
 
@@ -306,7 +312,8 @@ private def testLoopSpillCall : Bool :=
       let t2 := runTrace out.text textBase returnRip 128 s2
       okCheck && (t1 == t2) && t1.length > 20
 
-#guard testLoopSpillCall == true
+private def _guard_4 (_ : Unit) : Bool :=
+  testLoopSpillCall == true
 
 /-! ## Positive Test 5: SSE2 / SSSE3 / AES-NI SIMD Vector Crypto Kernel -/
 
@@ -352,7 +359,8 @@ private def testSimdAes : Bool :=
       let t2 := runTrace out.text textBase returnRip 32 s2
       okCheck && (t1 == t2) && t1.length == 10
 
-#guard testSimdAes == true
+private def _guard_5 (_ : Unit) : Bool :=
+  testSimdAes == true
 
 /-! ## Positive Test 6: Public-Count Shift, `lea` on Secrets, & Self-Zeroing Sanitization -/
 
@@ -388,7 +396,8 @@ private def testShiftLeaZero : Bool :=
       let t2 := runTrace out.text textBase returnRip 32 s2
       okCheck && (t1 == t2)
 
-#guard testShiftLeaZero == true
+private def _guard_6 (_ : Unit) : Bool :=
+  testShiftLeaZero == true
 
 /-! ## Negative Adversarial Tests (Exact Witness + Concrete Leakage Counterexample) -/
 
@@ -418,7 +427,8 @@ private def testBadSecretBranch : Bool :=
       let leaks := runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2
       rejected && !ctCheck out.text textBase entryOff policy && leaks
 
-#guard testBadSecretBranch == true
+private def _guard_7 (_ : Unit) : Bool :=
+  testBadSecretBranch == true
 
 /-- Neg 2: Table-driven AES S-box lookup indexed by secret byte (`movzx eax, byte [rdi + rsi]`). -/
 private def badAesSboxLookup : Program :=
@@ -451,7 +461,8 @@ private def testBadAesSboxLookup : Bool :=
       let leaks := runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2
       rejected && !ctCheck out.text textBase entryOff policy && leaks
 
-#guard testBadAesSboxLookup == true
+private def _guard_8 (_ : Unit) : Bool :=
+  testBadAesSboxLookup == true
 
 /-- Neg 3a: Secret dividend in variable-time `div`. -/
 private def badSecretDivDividend : Program :=
@@ -497,7 +508,8 @@ private def testBadSecretDiv : Bool :=
     (fun | .rdi => 3 | _ => 0)
     (fun | .rdi => 11 | _ => 0)
 
-#guard testBadSecretDiv == true
+private def _guard_9 (_ : Unit) : Bool :=
+  testBadSecretDiv == true
 
 /-- Neg 4a: Secret variable shift count via `cl` (`shl rax, cl`). -/
 private def badSecretShiftCl : Program :=
@@ -542,7 +554,8 @@ private def testBadSecretShift : Bool :=
         rejected && (runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2)
   ok1 && ok2
 
-#guard testBadSecretShift == true
+private def _guard_10 (_ : Unit) : Bool :=
+  testBadSecretShift == true
 
 /-- Neg 5: Secret `bsr` operand (`bsr rax, rdi`). -/
 private def badSecretBsr : Program :=
@@ -566,7 +579,8 @@ private def testBadSecretBsr : Bool :=
       let s2 := mkState entryOff (fun | .rdi => 0 | _ => 0)
       rejected && (runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2)
 
-#guard testBadSecretBsr == true
+private def _guard_11 (_ : Unit) : Bool :=
+  testBadSecretBsr == true
 
 /-- Neg 6: Transitive cross-domain taint leak (`rdi` → `xmm0` → `pxor` → `r8` → `cmov` → `r9` → `je`). -/
 private def badTransitiveXmmCmov : Program :=
@@ -601,7 +615,8 @@ private def testBadTransitiveXmmCmov : Bool :=
       let s2 := mkState entryOff (fun | .rdi => 1 | _ => 0)
       rejected && (runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2)
 
-#guard testBadTransitiveXmmCmov == true
+private def _guard_12 (_ : Unit) : Bool :=
+  testBadTransitiveXmmCmov == true
 
 /-- Neg 7: Stack-spill transitive leak (secret `rdi` spilled to `[rbp - 8]`, reloaded to `r10`, branched). -/
 private def badStackSpillLeak : Program :=
@@ -636,7 +651,8 @@ private def testBadStackSpillLeak : Bool :=
       let s2 := mkState entryOff (fun | .rdi => 1 | _ => 0)
       rejected && (runTrace out.text textBase returnRip 64 s1 != runTrace out.text textBase returnRip 64 s2)
 
-#guard testBadStackSpillLeak == true
+private def _guard_13 (_ : Unit) : Bool :=
+  testBadStackSpillLeak == true
 
 /-- Neg 8: Partial-register high-byte leak (`mov al, 0` does NOT clear upper 56 secret bits of `rax`!). -/
 private def badPartialRegLeak : Program :=
@@ -666,7 +682,8 @@ private def testBadPartialRegLeak : Bool :=
       let s2 := mkState entryOff (fun | .rdi => 0x0100 | _ => 0)
       rejected && (runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2)
 
-#guard testBadPartialRegLeak == true
+private def _guard_14 (_ : Unit) : Bool :=
+  testBadPartialRegLeak == true
 
 /-- Neg 9: Return-address overwrite attack (`mov [rsp], rdi; ret`). -/
 private def badRetOverwrite : Program :=
@@ -691,7 +708,8 @@ private def testBadRetOverwrite : Bool :=
       let s2 := mkState entryOff (fun | .rdi => 0x2000 | _ => 0)
       rejected && (runTrace out.text textBase returnRip 32 s1 != runTrace out.text textBase returnRip 32 s2)
 
-#guard testBadRetOverwrite == true
+private def _guard_15 (_ : Unit) : Bool :=
+  testBadRetOverwrite == true
 
 /-! ## Hardware Edge-Case Adversarial Regressions (P0-1 .. P0-4) -/
 
@@ -720,7 +738,8 @@ private def testBadImulUndefFlag : Bool :=
     | .ok _ => false
   rejected && !ctCheck text textBase 0 policy
 
-#guard testBadImulUndefFlag == true
+private def _guard_16 (_ : Unit) : Bool :=
+  testBadImulUndefFlag == true
 
 /-- Neg 11 (P0-2): `bsr` zero-source secret preservation & undefined flags:
 1. `bsr rdi, rsi; cmp rdi, 0; je` with secret `rdi` and public `rsi` (`rsi = 0` leaves
@@ -750,7 +769,8 @@ private def testBadBsrHardwareBypass : Bool :=
   ok1 && ok2 && !ctCheck text1 textBase 0 (secretGprs [.rdi]) &&
     !ctCheck text2 textBase 0 (secretGprs [])
 
-#guard testBadBsrHardwareBypass == true
+private def _guard_17 (_ : Unit) : Bool :=
+  testBadBsrHardwareBypass == true
 
 /-- Neg 12 (P0-3): Shift/rotate zero-count stale flags & multi-bit undefined `OF`:
 1. `cmp rdi, 0; shl rax, cl; je` (`cl = 0` leaves `ZF` unchanged on real x86-64!).
@@ -804,7 +824,8 @@ private def testBadShiftRotateFlagBypass : Bool :=
     !ctCheck textRol32 textBase 0 policy &&
     !ctCheck textRol5 textBase 0 (secretGprs [])
 
-#guard testBadShiftRotateFlagBypass == true
+private def _guard_18 (_ : Unit) : Bool :=
+  testBadShiftRotateFlagBypass == true
 
 /-- Neg 13 (P0-4): Aliasing general-pointer return-slot overwrite under default fail-closed
 policy (`mov [rdi], rsi; ret`) and out-of-bounds store beyond a declared 16-byte
@@ -855,7 +876,8 @@ private def testBadAliasingPointerRetOverwrite : Bool :=
         rejected && !ctCheck out.text textBase entryOff policy && leaks
   ok1 && ok2
 
-#guard testBadAliasingPointerRetOverwrite == true
+private def _guard_19 (_ : Unit) : Bool :=
+  testBadAliasingPointerRetOverwrite == true
 
 /-- Neg 14: Narrow (`w8`/`w16`) shifts (`shl`/`shr`/`sar`) with masked count `≥ o.w.bits`
 or variable `cl` leave `CF` architecturally undefined on x86-64 hardware, so branching on
@@ -904,7 +926,8 @@ private def testBadNarrowOverWidthShiftCf : Bool :=
     !ctCheck textSar9 textBase 0 pubPol &&
     !ctCheck textVarShl8 textBase 0 pubPol
 
-#guard testBadNarrowOverWidthShiftCf == true
+private def _guard_20 (_ : Unit) : Bool :=
+  testBadNarrowOverWidthShiftCf == true
 
 
 /-! ## AVX2 (`Ymm`) & AVX-512 (`Zmm`) `BLAKE2b-512` & `BlackQuartz` CT Tests -/
@@ -989,7 +1012,8 @@ private def testSimdBlake2b512Ct : Bool :=
                  avx512RunTrace 0 blake2b512Kernel (mk512 0xdeadbeefcafebabe)
   ok512 && ok256 && traceEq
 
-#guard testSimdBlake2b512Ct == true
+private def _guard_21 (_ : Unit) : Bool :=
+  testSimdBlake2b512Ct == true
 
 private def testSimdBlackQuartzPrfCt : Bool :=
   let pol : Avx512CtPolicy := {
@@ -1019,7 +1043,8 @@ private def testSimdBlackQuartzPrfCt : Bool :=
   (checkAvx512Ct pol kernel).isOk &&
   kernel.all isAvx512DoitOk
 
-#guard testSimdBlackQuartzPrfCt == true
+private def _guard_22 (_ : Unit) : Bool :=
+  testSimdBlackQuartzPrfCt == true
 
 private def testBadSimdPlantedLeaks : Bool :=
   let polIdx : Avx512CtPolicy := {
@@ -1076,7 +1101,8 @@ private def testBadSimdPlantedLeaks : Bool :=
   badIdx512 && badIdx256 && badBcast512 && badUnzero256 && badUnzero512 &&
     okZeroClears512 && okZeroClears256
 
-#guard testBadSimdPlantedLeaks == true
+private def _guard_23 (_ : Unit) : Bool :=
+  testBadSimdPlantedLeaks == true
 
 /-- Executable runner summarizing all positive and negative constant-time tests. -/
 def main : IO Unit := do
@@ -1109,5 +1135,34 @@ def main : IO Unit := do
     if !ok then
       throw (IO.userError s!"CtTests failed: {name}")
   IO.println s!"CtTests ok: {checks.length}/{checks.length} constant-time checks passed (8 positive crypto/SIMD/cmov/loop kernels + 15 adversarial leak/hardware-bypass rejections)"
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.CtTests"
+  r.check "L149" (_guard_1 ())
+  r.check "L216" (_guard_2 ())
+  r.check "L248" (_guard_3 ())
+  r.check "L309" (_guard_4 ())
+  r.check "L355" (_guard_5 ())
+  r.check "L391" (_guard_6 ())
+  r.check "L421" (_guard_7 ())
+  r.check "L454" (_guard_8 ())
+  r.check "L500" (_guard_9 ())
+  r.check "L545" (_guard_10 ())
+  r.check "L569" (_guard_11 ())
+  r.check "L604" (_guard_12 ())
+  r.check "L639" (_guard_13 ())
+  r.check "L669" (_guard_14 ())
+  r.check "L694" (_guard_15 ())
+  r.check "L723" (_guard_16 ())
+  r.check "L753" (_guard_17 ())
+  r.check "L807" (_guard_18 ())
+  r.check "L858" (_guard_19 ())
+  r.check "L907" (_guard_20 ())
+  r.check "L992" (_guard_21 ())
+  r.check "L1022" (_guard_22 ())
+  r.check "L1079" (_guard_23 ())
+  r.finish
 
 end IxCCTests.X86.CtTests

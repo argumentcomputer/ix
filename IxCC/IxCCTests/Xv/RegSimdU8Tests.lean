@@ -5,6 +5,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Certified 16-Lane `u8` SSE2 SLP Tests (`IxCCTests.Xv.RegSimdU8Tests`)
@@ -31,6 +32,8 @@ overlapping (guarded scalar fallback) memory layouts:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.RegSimdU8Tests
 
@@ -118,19 +121,22 @@ private def xorAddStencilProg : Lir.Program :=
   { funcs := #[{ name := "xorAdd16", conv := .sysvExport "xorAdd16", params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint dst and src (fast SSE2 path): 4 blocks (guard/fast/slow/join), 6 vec ops (3 loads, pxor, paddb, store)
-#guard checkU8Eval xorAddStencilProg [Region.heap + 32, Region.heap, 1] sampleMem
-  (Region.heap + 32) 20 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 6
+private def _guard_1 (_ : Unit) : Bool :=
+  checkU8Eval xorAddStencilProg [Region.heap + 32, Region.heap, 1] sampleMem
+    (Region.heap + 32) 20 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 6
 
 -- Overlapping dst == src + 1 (guarded scalar fallback): exact sequential byte-by-byte semantics
-#guard checkU8Eval xorAddStencilProg [Region.heap + 1, Region.heap, 0] sampleMem
-  Region.heap 24 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 6
+private def _guard_2 (_ : Unit) : Bool :=
+  checkU8Eval xorAddStencilProg [Region.heap + 1, Region.heap, 0] sampleMem
+    Region.heap 24 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 6
 
 -- Overlapping dst == src (guarded scalar fallback)
-#guard checkU8Eval xorAddStencilProg [Region.heap, Region.heap, 0] sampleMem
-  Region.heap 24 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 6
+private def _guard_3 (_ : Unit) : Bool :=
+  checkU8Eval xorAddStencilProg [Region.heap, Region.heap, 0] sampleMem
+    Region.heap 24 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 6
 
 /-! ## 2. 16-Byte Block XOR (`AddRoundKey`: `state[k] ^= key[k]`) -/
 
@@ -148,14 +154,16 @@ private def addRoundKeyProg : Lir.Program :=
   { funcs := #[{ name := "addRoundKey", conv := .sysvExport "addRoundKey", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint state & key: guarded 4 blocks, 4 vec ops (load state, load key, pxor, store state)
-#guard checkU8Eval addRoundKeyProg [Region.heap, Region.heap + 32] sampleMem
-  Region.heap 16 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 4
+private def _guard_4 (_ : Unit) : Bool :=
+  checkU8Eval addRoundKeyProg [Region.heap, Region.heap + 32] sampleMem
+    Region.heap 16 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 4
 
 -- Overlapping state == key + 1 (guarded scalar fallback): exact sequential semantics
-#guard checkU8Eval addRoundKeyProg [Region.heap + 1, Region.heap] sampleMem
-  Region.heap 20 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 4
+private def _guard_5 (_ : Unit) : Bool :=
+  checkU8Eval addRoundKeyProg [Region.heap + 1, Region.heap] sampleMem
+    Region.heap 20 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 4
 
 /-! ## 3. 16-Byte 3-Array XOR-Add with Constant Splat (`dst[k] = (a[k] ^ b[k]) + 0x5A`, Zero-Guard) -/
 
@@ -174,14 +182,16 @@ private def xorAddConst3ArrProg : Lir.Program :=
   { funcs := #[{ name := "xorAddConst", conv := .sysvExport "xorAddConst", params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Zero-guard 1 block, 7 vec ops (load a, load b, pxor, vmovdFromGpr, vpshufd, paddb, store)
-#guard checkU8Eval xorAddConst3ArrProg [Region.heap + 64, Region.heap, Region.heap + 16] sampleMem
-  (Region.heap + 64) 16 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 7
+private def _guard_6 (_ : Unit) : Bool :=
+  checkU8Eval xorAddConst3ArrProg [Region.heap + 64, Region.heap, Region.heap + 16] sampleMem
+    (Region.heap + 64) 16 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 7
 
 -- Even when dst == a + 1, read-all-then-write has identical semantics with zero guard!
-#guard checkU8Eval xorAddConst3ArrProg [Region.heap + 1, Region.heap, Region.heap + 32] sampleMem
-  Region.heap 20 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 7
+private def _guard_7 (_ : Unit) : Bool :=
+  checkU8Eval xorAddConst3ArrProg [Region.heap + 1, Region.heap, Region.heap + 32] sampleMem
+    Region.heap 20 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 7
 
 /-! ## 4. 16-Byte Copy (`dst[k] = src[k]`, Disjoint vs Overlapping `dst == src + 1`) -/
 
@@ -194,14 +204,16 @@ private def copy16Prog : Lir.Program :=
   { funcs := #[{ name := "copy16", conv := .sysvExport "copy16", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint copy: guarded 4 blocks, 2 vec ops (`vload128`, `vstore128`)
-#guard checkU8Eval copy16Prog [Region.heap + 32, Region.heap] sampleMem
-  (Region.heap + 32) 16 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 2
+private def _guard_8 (_ : Unit) : Bool :=
+  checkU8Eval copy16Prog [Region.heap + 32, Region.heap] sampleMem
+    (Region.heap + 32) 16 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 2
 
 -- Overlapping `dst == src + 1` (each byte propagates `src[0]` across `src[1..16]`!): must take scalar slow path!
-#guard checkU8Eval copy16Prog [Region.heap + 1, Region.heap] sampleMem
-  Region.heap 20 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 2
+private def _guard_9 (_ : Unit) : Bool :=
+  checkU8Eval copy16Prog [Region.heap + 1, Region.heap] sampleMem
+    Region.heap 20 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 2
 
 /-! ## 5. 16-Byte Bytewise Sub & Branchless Compare-Mask (`psubb` & `pcmpeqb`) -/
 
@@ -228,9 +240,10 @@ private def eqMaskMem : X86.Memory :=
   memFromU8s (a ++ b ++ List.replicate 64 0)
 
 -- Zero-guard 1 block, uses `psubb` AND `pcmpeqb` (both rows vectorized!)
-#guard checkU8Eval subAndMaskProg [Region.heap + 32, Region.heap, Region.heap + 16] eqMaskMem
-  (Region.heap + 32) 32 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp > 0
+private def _guard_10 (_ : Unit) : Bool :=
+  checkU8Eval subAndMaskProg [Region.heap + 32, Region.heap, Region.heap + 16] eqMaskMem
+    (Region.heap + 32) 32 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp > 0
 
 /-! ## 6. 16-Byte Horizontal Equality (`bytesEq16`: `pcmpeqb` + `vpmovmskb`) -/
 
@@ -257,19 +270,22 @@ private def eqTestMem : X86.Memory :=
   memFromU8s (blk ++ blk ++ diffFirst ++ diffLast)
 
 -- Equal 16-byte blocks -> returns 1, 1 block, 4 vec ops (`vload128`, `vload128`, `pcmpeqb`, `vpmovmskb`)
-#guard checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 16] eqTestMem
-  Region.heap 16 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 4
+private def _guard_11 (_ : Unit) : Bool :=
+  checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 16] eqTestMem
+    Region.heap 16 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 4
 
 -- Diff at byte 0 -> returns 0
-#guard checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 32] eqTestMem
-  Region.heap 16 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 4
+private def _guard_12 (_ : Unit) : Bool :=
+  checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 32] eqTestMem
+    Region.heap 16 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 4
 
 -- Diff at byte 15 -> returns 0
-#guard checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 48] eqTestMem
-  Region.heap 16 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 4
+private def _guard_13 (_ : Unit) : Bool :=
+  checkU8Eval bytesEq16Prog [Region.heap, Region.heap + 48] eqTestMem
+    Region.heap 16 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 4
 
 /-! ## 7. 16-Byte Zero & `0xff` Fill (`vzero` & `vones`) -/
 
@@ -282,8 +298,29 @@ private def fillZeroAndOnesProg : Lir.Program :=
   { funcs := #[{ name := "fillZeroOnes", conv := .sysvExport "fillZeroOnes", params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Zero-guard 1 block, 5 vec ops (`vzero`, `vzero`+`pcmpeqb`, 2×`vstore128`)
-#guard checkU8Eval fillZeroAndOnesProg [Region.heap] sampleMem
-  Region.heap 32 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp > 0
+private def _guard_14 (_ : Unit) : Bool :=
+  checkU8Eval fillZeroAndOnesProg [Region.heap] sampleMem
+    Region.heap 32 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp > 0
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.RegSimdU8Tests"
+  r.check "L121" (_guard_1 ())
+  r.check "L126" (_guard_2 ())
+  r.check "L131" (_guard_3 ())
+  r.check "L151" (_guard_4 ())
+  r.check "L156" (_guard_5 ())
+  r.check "L177" (_guard_6 ())
+  r.check "L182" (_guard_7 ())
+  r.check "L197" (_guard_8 ())
+  r.check "L202" (_guard_9 ())
+  r.check "L231" (_guard_10 ())
+  r.check "L260" (_guard_11 ())
+  r.check "L265" (_guard_12 ())
+  r.check "L270" (_guard_13 ())
+  r.check "L285" (_guard_14 ())
+  r.finish
 
 end IxCCTests.Xv.RegSimdU8Tests

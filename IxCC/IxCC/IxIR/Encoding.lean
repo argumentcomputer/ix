@@ -64,15 +64,6 @@ domain boundary visible to non-Lean implementations. -/
 def domain (name : String) : ByteArray :=
   name.toUTF8
 
-/-! Frozen primitive spellings. -/
-
-#guard nat 0 == ByteArray.mk #[0]
-#guard nat 127 == ByteArray.mk #[127]
-#guard nat 128 == ByteArray.mk #[128, 1]
-#guard nat 255 == ByteArray.mk #[255, 1]
-#guard nat 16384 == ByteArray.mk #[128, 128, 1]
-#guard nat (2 ^ 64) ==
-  ByteArray.mk #[128, 128, 128, 128, 128, 128, 128, 128, 128, 2]
-#guard array nat #[1, 128] == ByteArray.mk #[2, 1, 128, 1]
+/-! Frozen primitive spellings are checked in `IxCCTests.ProdGuards` (`tests-guards`). -/
 
 end IxCC.IxIR.Encoding

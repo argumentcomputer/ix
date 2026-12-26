@@ -1,5 +1,6 @@
 import IxCC.Cli
 import IxCC.Compile
+import IxCCTests.GuardRunner
 
 /-! # Production Defaults & CLI Option Parsing Tests (`IxCCTests.Cli.DefaultsTests`)
 
@@ -8,6 +9,8 @@ Unit guards for `IxCC.Compile.Options` and `IxCC.Cli` production defaults, `--no
 and modular subcommand/hook dispatch. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Cli.DefaultsTests
 
@@ -28,121 +31,257 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 /-! ## Pure `Compile.Options` defaults -/
 
-#guard ({} : Compile.Options).rc == .auto
-#guard ({} : Compile.Options).kind == .plain
-#guard ({} : Compile.Options).name == none
+private def _guard_1 (_ : Unit) : Bool :=
+  ({} : Compile.Options).rc == .auto
+private def _guard_2 (_ : Unit) : Bool :=
+  ({} : Compile.Options).kind == .plain
+private def _guard_3 (_ : Unit) : Bool :=
+  ({} : Compile.Options).name == none
 
 /-! ## CLI `compile` production defaults (`--rc auto`, `opt = true`) -/
 
-#guard expectOk base fun o =>
-  o.command == "compile" && o.rc == .auto && !o.rcExplicit &&
-  o.opt && !o.optExplicit
+private def _guard_4 (_ : Unit) : Bool :=
+  expectOk base fun o =>
+    o.command == "compile" && o.rc == .auto && !o.rcExplicit &&
+    o.opt && !o.optExplicit
 
-#guard expectOk (base ++ ["--opt"]) fun o =>
-  o.opt && o.optExplicit && o.rc == .auto
+private def _guard_5 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--opt"]) fun o =>
+    o.opt && o.optExplicit && o.rc == .auto
 
-#guard expectOk (base ++ ["--no-opt"]) fun o =>
-  !o.opt && o.optExplicit && o.rc == .auto
+private def _guard_6 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--no-opt"]) fun o =>
+    !o.opt && o.optExplicit && o.rc == .auto
 
-#guard expectOk (base ++ ["--no-opt", "--opt"]) fun o =>
-  o.opt && o.optExplicit
+private def _guard_7 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--no-opt", "--opt"]) fun o =>
+    o.opt && o.optExplicit
 
-#guard expectOk (base ++ ["--opt", "--no-opt"]) fun o =>
-  !o.opt && o.optExplicit
+private def _guard_8 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--opt", "--no-opt"]) fun o =>
+    !o.opt && o.optExplicit
 
-#guard expectOk (base ++ ["--rc", "auto"]) fun o => o.rc == .auto && o.rcExplicit
-#guard expectOk (base ++ ["--rc", "on"]) fun o => o.rc == .on && o.rcExplicit
-#guard expectErr (base ++ ["--rc", "off"])
-#guard expectErr (base ++ ["--rc", "off", "--no-opt"])
+private def _guard_9 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--rc", "auto"]) fun o => o.rc == .auto && o.rcExplicit
+private def _guard_10 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--rc", "on"]) fun o => o.rc == .on && o.rcExplicit
+private def _guard_11 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--rc", "off"])
+private def _guard_12 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--rc", "off", "--no-opt"])
 
 /-! ## `--exe` embeds the certificate by default -/
 
-#guard expectOk (base ++ ["--exe", "a.out"]) fun o => o.embedCert && !o.noEmbedCert
-#guard expectOk (base ++ ["--exe", "a.out", "--embed-cert"]) fun o => o.embedCert
-#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
-#guard expectOk (base ++ ["--replay-only", "--exe", "a.out", "--no-embed-cert"]) fun o => !o.embedCert && o.noEmbedCert
-#guard expectOk base fun o => !o.embedCert
-#guard expectErr (base ++ ["--exe", "a.out", "--embed-cert", "--no-embed-cert"])
-#guard expectErr (base ++ ["--no-embed-cert"])
-#guard expectErr (base ++ ["--embed-cert"])
-#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert", "--cert-mode", "02"])
-#guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "02"])
-#guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "01"])
+private def _guard_13 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--exe", "a.out"]) fun o => o.embedCert && !o.noEmbedCert
+private def _guard_14 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--exe", "a.out", "--embed-cert"]) fun o => o.embedCert
+private def _guard_15 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
+private def _guard_16 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--replay-only", "--exe", "a.out", "--no-embed-cert"]) fun o => !o.embedCert && o.noEmbedCert
+private def _guard_17 (_ : Unit) : Bool :=
+  expectOk base fun o => !o.embedCert
+private def _guard_18 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--embed-cert", "--no-embed-cert"])
+private def _guard_19 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--no-embed-cert"])
+private def _guard_20 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--embed-cert"])
+private def _guard_21 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--no-embed-cert", "--cert-mode", "02"])
+private def _guard_22 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--cert-mode", "02"])
+private def _guard_23 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--cert-mode", "01"])
 
 /-! ## `--bignat` is not an option -/
 
-#guard expectErr (base ++ ["--bignat"])
-#guard expectErr (base ++ ["--uncertified", "--bignat"])
+private def _guard_24 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--bignat"])
+private def _guard_25 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--uncertified", "--bignat"])
 
 /-! ## `check-cert`, `compile --cert`, and `verify-exe` with default `opt = true` -/
 
-#guard expectOk ["check-cert", "c.ixe", "--cert", "c.json"] fun o =>
-  o.command == "check-cert" && !o.optExplicit && !o.rcExplicit
+private def _guard_26 (_ : Unit) : Bool :=
+  expectOk ["check-cert", "c.ixe", "--cert", "c.json"] fun o =>
+    o.command == "check-cert" && !o.optExplicit && !o.rcExplicit
 
-#guard expectOk ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o"] fun o =>
-  o.cert == some "c.json" && !o.optExplicit
+private def _guard_27 (_ : Unit) : Bool :=
+  expectOk ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o"] fun o =>
+    o.cert == some "c.json" && !o.optExplicit
 
-#guard expectOk ["verify-exe", "a.out"] fun o =>
-  o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .grounded
+private def _guard_28 (_ : Unit) : Bool :=
+  expectOk ["verify-exe", "a.out"] fun o =>
+    o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .grounded
 
-#guard expectOk ["verify-exe", "a.out", "--grounded", "--expect-target", sampleAddr,
-    "--expect-env", sampleAddr] fun o =>
-  o.effectiveCertLevel == .grounded && o.expectTarget == some (Ixon.Address.replicate 7) &&
-  o.expectEnv == some (Ixon.Address.replicate 7)
+private def _guard_29 (_ : Unit) : Bool :=
+  expectOk ["verify-exe", "a.out", "--grounded", "--expect-target", sampleAddr,
+      "--expect-env", sampleAddr] fun o =>
+    o.effectiveCertLevel == .grounded && o.expectTarget == some (Ixon.Address.replicate 7) &&
+    o.expectEnv == some (Ixon.Address.replicate 7)
 
 /-! ## Negative controls: misplaced `--opt`/`--no-opt` and removed legacy flags -/
 
-#guard expectErr ["check-cert", "c.ixe", "--cert", "c.json", "--opt"]
-#guard expectErr ["check-cert", "c.ixe", "--cert", "c.json", "--no-opt"]
-#guard expectErr ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o", "--opt"]
-#guard expectErr ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o", "--no-opt"]
-#guard expectErr ["verify-exe", "a.out", "--opt"]
-#guard expectErr ["verify-exe", "a.out", "--no-opt"]
+private def _guard_30 (_ : Unit) : Bool :=
+  expectErr ["check-cert", "c.ixe", "--cert", "c.json", "--opt"]
+private def _guard_31 (_ : Unit) : Bool :=
+  expectErr ["check-cert", "c.ixe", "--cert", "c.json", "--no-opt"]
+private def _guard_32 (_ : Unit) : Bool :=
+  expectErr ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o", "--opt"]
+private def _guard_33 (_ : Unit) : Bool :=
+  expectErr ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o", "--no-opt"]
+private def _guard_34 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--opt"]
+private def _guard_35 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--no-opt"]
 
 -- Certification level flags, and a removed flag rejected as an unknown option
-#guard expectOk (base ++ ["--uncertified"]) fun o => o.effectiveCertLevel == .replayOnly
-#guard expectErr ["verify-exe", "a.out", "--strict-shape"]
-#guard expectErr (base ++ ["--grounded", "--uncertified"])
-#guard expectErr (base ++ ["--no-typecheck"])
+private def _guard_36 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--uncertified"]) fun o => o.effectiveCertLevel == .replayOnly
+private def _guard_37 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--strict-shape"]
+private def _guard_38 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--grounded", "--uncertified"])
+private def _guard_39 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--no-typecheck"])
 
 /-! ## The default level is grounded and is never lowered without a flag -/
 
-#guard expectOk base fun o => o.effectiveCertLevel == .grounded && !o.certLevelExplicit
-#guard expectOk (base ++ ["--exe", "a.out", "--stdin"]) fun o => o.effectiveCertLevel == .grounded
-#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
+private def _guard_40 (_ : Unit) : Bool :=
+  expectOk base fun o => o.effectiveCertLevel == .grounded && !o.certLevelExplicit
+private def _guard_41 (_ : Unit) : Bool :=
+  expectOk (base ++ ["--exe", "a.out", "--stdin"]) fun o => o.effectiveCertLevel == .grounded
+private def _guard_42 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
 
 -- `--machine` is retired on the unified counted-cells backend
 private def machineArgs : List String := base ++ ["--exe", "a.out", "--machine"]
-#guard expectErr machineArgs
-#guard expectErr (machineArgs ++ ["--shape-only"])
-#guard expectErr (machineArgs ++ ["--replay-only"])
+private def _guard_43 (_ : Unit) : Bool :=
+  expectErr machineArgs
+private def _guard_44 (_ : Unit) : Bool :=
+  expectErr (machineArgs ++ ["--shape-only"])
+private def _guard_45 (_ : Unit) : Bool :=
+  expectErr (machineArgs ++ ["--replay-only"])
 
 -- Output / input clash controls intact
-#guard expectErr (base ++ ["--emit-cert", "out.o"])
-#guard expectErr (base ++ ["--signatures", "./out.o"])
-#guard expectErr (base ++ ["--exe", "c.ixe"])
+private def _guard_46 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--emit-cert", "out.o"])
+private def _guard_47 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--signatures", "./out.o"])
+private def _guard_48 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--exe", "c.ixe"])
 
 /-! ## Modular command enum, Wave-2 flags & subcommand dispatch -/
 
-#guard Command.ofString? "compile" == some .compile
-#guard Command.ofString? "check-cert" == some .checkCert
-#guard Command.ofString? "verify-exe" == some .verifyExe
-#guard Command.ofString? "unknown" == none
-#guard (Command.compile.name == "compile" && Command.checkCert.name == "check-cert" &&
-  Command.verifyExe.name == "verify-exe")
-#guard (dispatchExternalSubcommand? "compile" []).isNone
-#guard (dispatchExternalSubcommand? "unknown" []).isNone
-#guard (dispatchExternalSubcommand? "thread-exe" ["--help"]).isSome
-#guard (dispatchExternalSubcommand? "threads" ["--help"]).isSome
-#guard (dispatchExternalSubcommand? "--threads" ["--help"]).isSome
+private def _guard_49 (_ : Unit) : Bool :=
+  Command.ofString? "compile" == some .compile
+private def _guard_50 (_ : Unit) : Bool :=
+  Command.ofString? "check-cert" == some .checkCert
+private def _guard_51 (_ : Unit) : Bool :=
+  Command.ofString? "verify-exe" == some .verifyExe
+private def _guard_52 (_ : Unit) : Bool :=
+  Command.ofString? "unknown" == none
+private def _guard_53 (_ : Unit) : Bool :=
+  (Command.compile.name == "compile" && Command.checkCert.name == "check-cert" &&
+    Command.verifyExe.name == "verify-exe")
+private def _guard_54 (_ : Unit) : Bool :=
+  (dispatchExternalSubcommand? "compile" []).isNone
+private def _guard_55 (_ : Unit) : Bool :=
+  (dispatchExternalSubcommand? "unknown" []).isNone
+private def _guard_56 (_ : Unit) : Bool :=
+  (dispatchExternalSubcommand? "thread-exe" ["--help"]).isSome
+private def _guard_57 (_ : Unit) : Bool :=
+  (dispatchExternalSubcommand? "threads" ["--help"]).isSome
+private def _guard_58 (_ : Unit) : Bool :=
+  (dispatchExternalSubcommand? "--threads" ["--help"]).isSome
 
 -- Retired experimental flags are refused
-#guard expectErr (base ++ ["--split-recheck"])
-#guard expectErr (base ++ ["--check-ct"])
-#guard expectErr (base ++ ["--experimental"])
-#guard expectErr (base ++ ["--experimental", "--split-recheck"])
-#guard expectErr (base ++ ["--experimental", "--check-ct"])
-#guard expectErr ["verify-exe", "a.out", "--split-recheck"]
-#guard expectErr ["verify-exe", "a.out", "--check-ct"]
+private def _guard_59 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--split-recheck"])
+private def _guard_60 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--check-ct"])
+private def _guard_61 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--experimental"])
+private def _guard_62 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--experimental", "--split-recheck"])
+private def _guard_63 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--experimental", "--check-ct"])
+private def _guard_64 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--split-recheck"]
+private def _guard_65 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--check-ct"]
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Cli.DefaultsTests"
+  r.check "L31" (_guard_1 ())
+  r.check "L32" (_guard_2 ())
+  r.check "L33" (_guard_3 ())
+  r.check "L37" (_guard_4 ())
+  r.check "L41" (_guard_5 ())
+  r.check "L44" (_guard_6 ())
+  r.check "L47" (_guard_7 ())
+  r.check "L50" (_guard_8 ())
+  r.check "L53" (_guard_9 ())
+  r.check "L54" (_guard_10 ())
+  r.check "L55" (_guard_11 ())
+  r.check "L56" (_guard_12 ())
+  r.check "L60" (_guard_13 ())
+  r.check "L61" (_guard_14 ())
+  r.check "L62" (_guard_15 ())
+  r.check "L63" (_guard_16 ())
+  r.check "L64" (_guard_17 ())
+  r.check "L65" (_guard_18 ())
+  r.check "L66" (_guard_19 ())
+  r.check "L67" (_guard_20 ())
+  r.check "L68" (_guard_21 ())
+  r.check "L69" (_guard_22 ())
+  r.check "L70" (_guard_23 ())
+  r.check "L74" (_guard_24 ())
+  r.check "L75" (_guard_25 ())
+  r.check "L79" (_guard_26 ())
+  r.check "L82" (_guard_27 ())
+  r.check "L85" (_guard_28 ())
+  r.check "L88" (_guard_29 ())
+  r.check "L95" (_guard_30 ())
+  r.check "L96" (_guard_31 ())
+  r.check "L97" (_guard_32 ())
+  r.check "L98" (_guard_33 ())
+  r.check "L99" (_guard_34 ())
+  r.check "L100" (_guard_35 ())
+  r.check "L103" (_guard_36 ())
+  r.check "L104" (_guard_37 ())
+  r.check "L105" (_guard_38 ())
+  r.check "L106" (_guard_39 ())
+  r.check "L110" (_guard_40 ())
+  r.check "L111" (_guard_41 ())
+  r.check "L112" (_guard_42 ())
+  r.check "L116" (_guard_43 ())
+  r.check "L117" (_guard_44 ())
+  r.check "L118" (_guard_45 ())
+  r.check "L121" (_guard_46 ())
+  r.check "L122" (_guard_47 ())
+  r.check "L123" (_guard_48 ())
+  r.check "L127" (_guard_49 ())
+  r.check "L128" (_guard_50 ())
+  r.check "L129" (_guard_51 ())
+  r.check "L130" (_guard_52 ())
+  r.check "L131" (_guard_53 ())
+  r.check "L133" (_guard_54 ())
+  r.check "L134" (_guard_55 ())
+  r.check "L135" (_guard_56 ())
+  r.check "L136" (_guard_57 ())
+  r.check "L137" (_guard_58 ())
+  r.check "L140" (_guard_59 ())
+  r.check "L141" (_guard_60 ())
+  r.check "L142" (_guard_61 ())
+  r.check "L143" (_guard_62 ())
+  r.check "L144" (_guard_63 ())
+  r.check "L145" (_guard_64 ())
+  r.check "L146" (_guard_65 ())
+  r.finish
 
 end IxCCTests.Cli.DefaultsTests

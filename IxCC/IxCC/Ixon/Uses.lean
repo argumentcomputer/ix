@@ -128,14 +128,6 @@ export _root_.Ixon.Usage (many once erased add mul covers join admits
   covers_refl covers_sound join_left join_right add_sound mul_sound)
 end Usage
 
-/-! Elaboration-time sanity checks. -/
-
-#guard Usage.add .once .once == .many
-#guard Usage.mul .erased .many == .erased
-#guard Usage.mul .once .once == .once
-#guard Usage.covers .once .erased
-#guard Usage.covers .many .once
-#guard !(Usage.covers .once .many)
-#guard !(Usage.covers .erased .once)
+/-! Usage algebra smoke checks live in `IxCCTests.ProdGuards` (`tests-guards`). -/
 
 end IxCC.Ixon

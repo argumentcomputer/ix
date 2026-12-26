@@ -194,21 +194,6 @@ end Address
 
 /-! Elaboration-time invariant and codec checks. -/
 
-private def bytes (n : Nat) (b : UInt8) : ByteArray :=
-  ⟨(List.replicate n b).toArray⟩
-
-#guard (Address.ofBytes? (bytes 63 0xAA)).isNone
-#guard (Address.ofBytes? (bytes 64 0xAA)).isSome
-#guard (Address.ofBytes? (bytes 65 0xAA)).isNone
-
-#guard ser (Address.replicate 0xAB) == bytes 64 0xAB
-
-private def rejects (input : ByteArray) : Bool :=
-  match (de input : Except String Address) with
-  | .ok _ => false
-  | .error _ => true
-
-#guard rejects (bytes 63 0xAB)
-#guard rejects (bytes 65 0xAB)
+-- Address codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Ixon

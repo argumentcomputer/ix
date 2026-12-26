@@ -1,6 +1,7 @@
 import IxCC.Recheck.Split.Proof
 import IxCC.Xv.Alloc.Driver
 import IxCCTests.Recheck.Artifact
+import IxCCTests.GuardRunner
 
 /-!
 # End-to-End Tests for Per-Function Split Back-Half Rechecker (`Recheck.Split`)
@@ -29,6 +30,8 @@ Verifies:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Recheck.SplitTests
 
@@ -182,7 +185,7 @@ private def reps16 : FunId → Option (List Xv.Stacking.ArgRep) :=
 private def prog16 : Lir.Program := mkMultiProg 15 [] 8
 
 -- 1. Positive exact equality (unmemoized + cold memo + ELF bytes)
-#guard
+private def _guard_1 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -199,7 +202,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
       memo1.entryCount == 16
 
 -- 2a. Tampered negative control: selection error (out-of-range 32-bit displacement in fn 5)
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -220,7 +223,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
       | _, _ => false
 
 -- 2b. Tampered negative control: corrupted allocation certificate in fn 4
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -233,7 +236,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
       | _, _ => false
 
 -- 2c. Tampered negative control: truncated & over-length allocation lists
-#guard
+private def _guard_4 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -250,7 +253,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
        | _, _ => false)
 
 -- 2d. Tampered negative control: corrupted frame layout in fn 3 + truncated frames
-#guard
+private def _guard_5 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -269,7 +272,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
 
 -- 2e. Multi-fault stage-ordering control: tamper fn 1's frame layout AND fn 9's allocation.
 -- Both monolithic and split must fail at `.alloc` (fn 9), never `.stacking` (fn 1).
-#guard
+private def _guard_6 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, order) =>
@@ -284,7 +287,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
       | _, _ => false
 
 -- 2f. Tampered negative control: corrupted block layout order
-#guard
+private def _guard_7 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc, frames, _order) =>
@@ -295,7 +298,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
       | _, _ => false
 
 -- 3. Incremental 1-function edit cache reuse: 15 hits / 1 miss across 16 functions!
-#guard
+private def _guard_8 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc1, frames1, order1) =>
@@ -319,7 +322,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
           memo2.entryCount == 17
 
 -- 4. Position-independence: swapping helper 2 and helper 11 yields 16/16 cache hits (0 misses)!
-#guard
+private def _guard_9 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc1, frames1, order1) =>
@@ -343,7 +346,7 @@ private def prog16 : Lir.Program := mkMultiProg 15 [] 8
           memoS.misses == 0
 
 -- 5. Full warm replay (16 hits / 0 misses) + `allowRbp` cache isolation (0 hits / 16 misses)
-#guard
+private def _guard_10 (_ : Unit) : Bool :=
   match produceBackCert prog16 {} reps16 with
   | none => false
   | some (alloc1, frames1, order1) =>
@@ -510,5 +513,21 @@ def main : IO Unit := do
   testEndToEndFixtures
   testIncrementalSpeedup
   IO.println "SplitTests: ALL PASSED"
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Recheck.SplitTests"
+  r.check "L185" (_guard_1 ())
+  r.check "L202" (_guard_2 ())
+  r.check "L223" (_guard_3 ())
+  r.check "L236" (_guard_4 ())
+  r.check "L253" (_guard_5 ())
+  r.check "L272" (_guard_6 ())
+  r.check "L287" (_guard_7 ())
+  r.check "L298" (_guard_8 ())
+  r.check "L322" (_guard_9 ())
+  r.check "L346" (_guard_10 ())
+  r.finish
 
 end IxCCTests.Recheck.SplitTests

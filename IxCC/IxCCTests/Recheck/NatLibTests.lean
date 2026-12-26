@@ -1,4 +1,5 @@
 import IxCC.Recheck.NatLib
+import IxCCTests.GuardRunner
 
 /-! The `Nat` library's identification rule on synthetic programs: `Src.Table.checkNatEntry`
 accepts an entry exactly when a safe level-monomorphic theorem states its canonical equation over
@@ -12,6 +13,8 @@ would replace the code of one of those functions, and keeps the rest, keeping re
 unfoldings only of functions recursive by their value (`Recheck.NatLib.recursiveByValue`);
 `Recheck.NatLib.natRepMissing` names the representation equations a table binding
 `toLimbs`/`ofLimbs` lacks. -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Recheck.NatLibTests
 
@@ -87,44 +90,67 @@ def ok (p : Program) (op : Lam.Prim) (c t : CId) : Bool :=
 def with_ (i : Nat) (e : ConstEntry) : Program := mk (base.set i e)
 
 -- the canonical entries
-#guard ok P .natAdd 8 9 && ok P .natBlt 10 11 && ok P .natPred 12 13 && ok P .natAdd 15 16
-#guard Src.Table.natEntryOp? P 8 9 == some .natAdd && Src.Table.natEntryOp? P 10 11 == some .natBlt
-#guard Src.Table.natEntryOp? P 12 13 == some .natPred
+private def _guard_1 (_ : Unit) : Bool :=
+  ok P .natAdd 8 9 && ok P .natBlt 10 11 && ok P .natPred 12 13 && ok P .natAdd 15 16
+private def _guard_2 (_ : Unit) : Bool :=
+  Src.Table.natEntryOp? P 8 9 == some .natAdd && Src.Table.natEntryOp? P 10 11 == some .natBlt
+private def _guard_3 (_ : Unit) : Bool :=
+  Src.Table.natEntryOp? P 12 13 == some .natPred
 -- the operations the lowering takes slow edges for are those with a canonical equation
-#guard Src.Table.natEntryOps == Rt.NatCells.natPrims
+private def _guard_4 (_ : Unit) : Bool :=
+  Src.Table.natEntryOps == Rt.NatCells.natPrims
 
 -- another operation, another constant
-#guard !ok P .natSub 8 9 && !ok P .natBle 10 11 && !ok P .natAdd 10 9 && !ok P .natAdd 15 9
-#guard Src.Table.natEntryOp? P 15 9 == none
+private def _guard_5 (_ : Unit) : Bool :=
+  !ok P .natSub 8 9 && !ok P .natBle 10 11 && !ok P .natAdd 10 9 && !ok P .natAdd 15 9
+private def _guard_6 (_ : Unit) : Bool :=
+  Src.Table.natEntryOp? P 15 9 == none
 -- a theorem about `Nat.sub` offered for `natAdd`
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 natT 8 subC) (pf 8)))) .natAdd 8 9
+private def _guard_7 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 natT 8 subC) (pf 8)))) .natAdd 8 9
 -- a level-polymorphic, an unsafe and a partial theorem
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 1 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
-#guard !ok (with_ 9 (ent 1009 (.thm .unsaf 0 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
-#guard !ok (with_ 9 (ent 1009 (.thm .part 0 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
+private def _guard_8 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 1 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
+private def _guard_9 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .unsaf 0 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
+private def _guard_10 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .part 0 (stmt2 natT 8 addC) (pf 8)))) .natAdd 8 9
 -- a partial, unsafe, opaque, level-polymorphic or mistyped entry
-#guard !ok (with_ 8 (ent 1008 (.defn .defn .part 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
-#guard !ok (with_ 8 (ent 1008 (.defn .defn .unsaf 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
-#guard !ok (with_ 8 (ent 1008 (.defn .opaq .safe 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
-#guard !ok (with_ 8 (ent 1008 (.defn .defn .safe 1 (fn2 natT) (.sort .zero)))) .natAdd 8 9
-#guard !ok (with_ 8 (ent 1008 (.defn .defn .safe 0 (fn2 boolT) (.sort .zero)))) .natAdd 8 9
-#guard !ok (with_ 8 (ent 1008 (.axio true 0 (fn2 natT)))) .natAdd 8 9
+private def _guard_11 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.defn .defn .part 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
+private def _guard_12 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.defn .defn .unsaf 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
+private def _guard_13 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.defn .opaq .safe 0 (fn2 natT) (.sort .zero)))) .natAdd 8 9
+private def _guard_14 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.defn .defn .safe 1 (fn2 natT) (.sort .zero)))) .natAdd 8 9
+private def _guard_15 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.defn .defn .safe 0 (fn2 boolT) (.sort .zero)))) .natAdd 8 9
+private def _guard_16 (_ : Unit) : Bool :=
+  !ok (with_ 8 (ent 1008 (.axio true 0 (fn2 natT)))) .natAdd 8 9
 -- one binder changed: a `Bool` binder, swapped arguments, `Eq` at another level, `Bool` result
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (.pi {} boolT (.pi {} natT
-    (eqn natT (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const addC []) (.var 1) (.var 0)))))
-    (pf 8)))) .natAdd 8 9
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (fn2
-    (eqn natT (ap2 (.const 8 []) (.var 0) (.var 1)) (ap2 (.const addC []) (.var 1) (.var 0))))
-    (pf 8)))) .natAdd 8 9
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (fn2 (ap2 (ap (.const eqC [.zero]) natT)
-    (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const addC []) (.var 1) (.var 0))))
-    (pf 8)))) .natAdd 8 9
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 boolT 8 addC) (pf 8)))) .natAdd 8 9
+private def _guard_17 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (.pi {} boolT (.pi {} natT
+      (eqn natT (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const addC []) (.var 1) (.var 0)))))
+      (pf 8)))) .natAdd 8 9
+private def _guard_18 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (fn2
+      (eqn natT (ap2 (.const 8 []) (.var 0) (.var 1)) (ap2 (.const addC []) (.var 1) (.var 0))))
+      (pf 8)))) .natAdd 8 9
+private def _guard_19 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (fn2 (ap2 (ap (.const eqC [.zero]) natT)
+      (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const addC []) (.var 1) (.var 0))))
+      (pf 8)))) .natAdd 8 9
+private def _guard_20 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 boolT 8 addC) (pf 8)))) .natAdd 8 9
 -- `natBlt` stated without the successor
-#guard !ok (with_ 11 (ent 1011 (.thm .safe 0 (stmt2 boolT 10 bleC) (pf 10)))) .natBlt 10 11
+private def _guard_21 (_ : Unit) : Bool :=
+  !ok (with_ 11 (ent 1011 (.thm .safe 0 (stmt2 boolT 10 bleC) (pf 10)))) .natBlt 10 11
 -- a proof through a user axiom, and a theorem read by its statement only
-#guard !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 natT 8 addC) (pf 14)))) .natAdd 8 9
-#guard !ok { P with byStatement := NatSet.ofList [9] } .natAdd 8 9
+private def _guard_22 (_ : Unit) : Bool :=
+  !ok (with_ 9 (ent 1009 (.thm .safe 0 (stmt2 natT 8 addC) (pf 14)))) .natAdd 8 9
+private def _guard_23 (_ : Unit) : Bool :=
+  !ok { P with byStatement := NatSet.ofList [9] } .natAdd 8 9
 
 def cands : List (Ixon.Address × Ixon.Address) :=
   [(1015, 1016), (1008, 1009), (1010, 1011), (1012, 1013), (1008, 1013), (1014, 1009)].map
@@ -134,16 +160,22 @@ def sel (p : Program) (cs : List (Ixon.Address × Ixon.Address)) : List Recheck.
   (Recheck.NatLib.check p cs).1
 
 -- one entry per operation, the least passing candidate by address, whatever the order
-#guard sel P cands == [⟨.natAdd, 8, 9⟩, ⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩]
-#guard sel P cands.reverse == sel P cands
-#guard sel P (cands.drop 2 ++ cands.take 2) == sel P cands
+private def _guard_24 (_ : Unit) : Bool :=
+  sel P cands == [⟨.natAdd, 8, 9⟩, ⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩]
+private def _guard_25 (_ : Unit) : Bool :=
+  sel P cands.reverse == sel P cands
+private def _guard_26 (_ : Unit) : Bool :=
+  sel P (cands.drop 2 ++ cands.take 2) == sel P cands
 -- a refused least candidate leaves the next passing one
-#guard sel { P with byStatement := NatSet.ofList [9] } cands ==
-  [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
+private def _guard_27 (_ : Unit) : Bool :=
+  sel { P with byStatement := NatSet.ofList [9] } cands ==
+    [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
 -- an entry that is a root of the program is never selected
-#guard sel { P with roots := [(Pinned.addrOfNat 1008, 8)] } cands ==
-  [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
-#guard (Recheck.NatLib.attach P (sel P cands)).roots.map (·.2) == [8, 10, 12]
+private def _guard_28 (_ : Unit) : Bool :=
+  sel { P with roots := [(Pinned.addrOfNat 1008, 8)] } cands ==
+    [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
+private def _guard_29 (_ : Unit) : Bool :=
+  (Recheck.NatLib.attach P (sel P cands)).roots.map (·.2) == [8, 10, 12]
 
 /-- `base` with `myAdd` (8) passing its arguments on to 17 and `myPred` (12) calling 28, 33, 35,
 37, 41 and 43, then: 17 a helper `h` handing the function `fun x => h2 x x` to the combinator 27,
@@ -216,8 +248,10 @@ def Pl : Program :=
 def lib : NatSet := Recheck.NatLib.libraryOf Pl (sel Pl cands)
 
 -- the library: the entries and what their values reach, not the user function nor `myAdd'`
-#guard sel Pl cands == sel P cands
-#guard [8, 10, 12, 17, 18].all lib.contains && ![15, 19, 20].any lib.contains
+private def _guard_30 (_ : Unit) : Bool :=
+  sel Pl cands == sel P cands
+private def _guard_31 (_ : Unit) : Bool :=
+  [8, 10, 12, 17, 18].all lib.contains && ![15, 19, 20].any lib.contains
 
 def mkProp (k : ProposalKind) (s t : Nat) : Proposal :=
   { kind := k, subject := Pinned.addrOfNat s, theorem? := some (Pinned.addrOfNat t) }
@@ -231,43 +265,59 @@ def drops (s t : Nat) : Bool := kept [(s, t)] == []
 -- withdrawn: an entry's own equation, any other equation about an entry that is no recursive
 -- unfolding, a helper's closed form, a recursive equation through a constant outside the library,
 -- and a theorem the program does not read
-#guard drops 1008 1009 && drops 1010 1011 && drops 1012 1013 && drops 1008 1013
-#guard drops 1017 1020 && drops 1017 1024 && drops 1008 2000
+private def _guard_32 (_ : Unit) : Bool :=
+  drops 1008 1009 && drops 1010 1011 && drops 1012 1013 && drops 1008 1013
+private def _guard_33 (_ : Unit) : Bool :=
+  drops 1017 1020 && drops 1017 1024 && drops 1008 2000
 -- kept: recursive unfoldings of an entry and of a helper, the closed form of a user function, an
 -- equation about an entry that is not selected
-#guard !drops 1008 1021 && !drops 1017 1022 && !drops 1017 1025
-#guard !drops 1019 1023 && !drops 1015 1016 && !drops 2000 1009
+private def _guard_34 (_ : Unit) : Bool :=
+  !drops 1008 1021 && !drops 1017 1022 && !drops 1017 1025
+private def _guard_35 (_ : Unit) : Bool :=
+  !drops 1019 1023 && !drops 1015 1016 && !drops 2000 1009
 -- among an entry's proposals, its own unfolding stays
-#guard kept [(1008, 1009), (1008, 1021)] == [some (Pinned.addrOfNat 1021)]
+private def _guard_36 (_ : Unit) : Bool :=
+  kept [(1008, 1009), (1008, 1021)] == [some (Pinned.addrOfNat 1021)]
 -- two own unfoldings of one function stating different equations withdraw both, in either
 -- order; two stating the same equation stay
-#guard kept [(1017, 1022), (1017, 1025)] == [] && kept [(1017, 1025), (1017, 1022)] == []
-#guard (kept [(1017, 1022), (1017, 1022)]).length == 2
+private def _guard_37 (_ : Unit) : Bool :=
+  kept [(1017, 1022), (1017, 1025)] == [] && kept [(1017, 1025), (1017, 1022)] == []
+private def _guard_38 (_ : Unit) : Bool :=
+  (kept [(1017, 1022), (1017, 1022)]).length == 2
 -- other kinds are kept
-#guard (Recheck.NatLib.libraryProposals Pl lib
-  #[mkProp .word 1008 1009, mkProp .array 1008 1009]).size == 2
+private def _guard_39 (_ : Unit) : Bool :=
+  (Recheck.NatLib.libraryProposals Pl lib
+    #[mkProp .word 1008 1009, mkProp .array 1008 1009]).size == 2
 
 def recByValue (c : CId) : Bool := Recheck.NatLib.recursiveByValue Pl (Pl.size + 1) c
 
-#guard [27, 28, 30, 31, 33, 35, 37, 40, 41, 43].all lib.contains
+private def _guard_40 (_ : Unit) : Bool :=
+  [27, 28, 30, 31, 33, 35, 37, 40, 41, 43].all lib.contains
 -- recursive by value: handing code to a recursor (41) or a combinator that runs one (17, 33, 37),
 -- passing the arguments on to such a function (8, 35); not: calling a recursive function with a
 -- computed argument (28), forwarding a variable function to a loop (30), the machinery itself
 -- (27, 31, 40), or handing code to a `casesOn`-shaped definition (43)
-#guard [8, 17, 33, 35, 37, 41].all recByValue && ![18, 19, 27, 28, 30, 31, 40, 43].any recByValue
-#guard Recheck.NatLib.casesShaped Pl 40 && !Recheck.NatLib.runsRecursor Pl 40
+private def _guard_41 (_ : Unit) : Bool :=
+  [8, 17, 33, 35, 37, 41].all recByValue && ![18, 19, 27, 28, 30, 31, 40, 43].any recByValue
+private def _guard_42 (_ : Unit) : Bool :=
+  Recheck.NatLib.casesShaped Pl 40 && !Recheck.NatLib.runsRecursor Pl 40
 -- a recursive lemma about a definition that is not recursive is withdrawn, though `checkEqn`
 -- accepts it and its right side calls only the library
-#guard (Src.Table.checkEqn Pl 28 29).isOk && drops 1028 1029
+private def _guard_43 (_ : Unit) : Bool :=
+  (Src.Table.checkEqn Pl 28 29).isOk && drops 1028 1029
 -- a fixpoint combinator's equation is withdrawn; its client's unfolding is kept
-#guard (Src.Table.checkEqn Pl 30 32).isOk && drops 1030 1032 && !drops 1033 1034
+private def _guard_44 (_ : Unit) : Bool :=
+  (Src.Table.checkEqn Pl 30 32).isOk && drops 1030 1032 && !drops 1033 1034
 -- a front that only packs its arguments for a recursive function keeps its unfolding
-#guard !drops 1035 1036
+private def _guard_45 (_ : Unit) : Bool :=
+  !drops 1035 1036
 -- a definition handing a function with code to a recursive combinator counts as recursive by its
 -- value, so a recursive lemma about it is kept
-#guard !drops 1037 1038
+private def _guard_46 (_ : Unit) : Bool :=
+  !drops 1037 1038
 -- a direct recursor call keeps its unfolding; a `casesOn` client's recursive lemma is withdrawn
-#guard !drops 1041 1042 && (Src.Table.checkEqn Pl 43 44).isOk && drops 1043 1044
+private def _guard_47 (_ : Unit) : Bool :=
+  !drops 1041 1042 && (Src.Table.checkEqn Pl 43 44).isOk && drops 1043 1044
 
 /-- `P` with the table binding `toLimbs` at 8 (`thm` its table theorem; 8 itself in primitive
 mode) and `ofLimbs` at 10 in primitive mode. -/
@@ -276,14 +326,75 @@ def Prep (thm : CId) : Program :=
                         (.array .ofLimbs 10) } }
 
 -- no representation primitive bound (the table before `Table.build`): nothing is missing
-#guard Recheck.NatLib.natRepMissing P (fun _ => []) == []
+private def _guard_48 (_ : Unit) : Bool :=
+  Recheck.NatLib.natRepMissing P (fun _ => []) == []
 -- primitive mode lacks the table theorem; the unquantified equations come from the environment
-#guard Recheck.NatLib.natRepMissing (Prep 8) (fun _ => []) ==
-  ["IxCC.NatRep.toLimbs_succ_eqn", "IxCC.NatRep.ofLimbs_cons_eqn",
-   "IxCC.NatRep.toLimbs_zero_eqn", "IxCC.NatRep.ofLimbs_nil_eqn"]
-#guard Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 0), (.ofLimbs, 0)]) ==
-  ["IxCC.NatRep.ofLimbs_cons_eqn"]
-#guard Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 1), (.ofLimbs, 0)]) ==
-  ["IxCC.NatRep.ofLimbs_cons_eqn", "IxCC.NatRep.toLimbs_zero_eqn"]
+private def _guard_49 (_ : Unit) : Bool :=
+  Recheck.NatLib.natRepMissing (Prep 8) (fun _ => []) ==
+    ["IxCC.NatRep.toLimbs_succ_eqn", "IxCC.NatRep.ofLimbs_cons_eqn",
+     "IxCC.NatRep.toLimbs_zero_eqn", "IxCC.NatRep.ofLimbs_nil_eqn"]
+private def _guard_50 (_ : Unit) : Bool :=
+  Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 0), (.ofLimbs, 0)]) ==
+    ["IxCC.NatRep.ofLimbs_cons_eqn"]
+private def _guard_51 (_ : Unit) : Bool :=
+  Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 1), (.ofLimbs, 0)]) ==
+    ["IxCC.NatRep.ofLimbs_cons_eqn", "IxCC.NatRep.toLimbs_zero_eqn"]
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Recheck.NatLibTests"
+  r.check "L90" (_guard_1 ())
+  r.check "L91" (_guard_2 ())
+  r.check "L92" (_guard_3 ())
+  r.check "L94" (_guard_4 ())
+  r.check "L97" (_guard_5 ())
+  r.check "L98" (_guard_6 ())
+  r.check "L100" (_guard_7 ())
+  r.check "L102" (_guard_8 ())
+  r.check "L103" (_guard_9 ())
+  r.check "L104" (_guard_10 ())
+  r.check "L106" (_guard_11 ())
+  r.check "L107" (_guard_12 ())
+  r.check "L108" (_guard_13 ())
+  r.check "L109" (_guard_14 ())
+  r.check "L110" (_guard_15 ())
+  r.check "L111" (_guard_16 ())
+  r.check "L113" (_guard_17 ())
+  r.check "L116" (_guard_18 ())
+  r.check "L119" (_guard_19 ())
+  r.check "L122" (_guard_20 ())
+  r.check "L124" (_guard_21 ())
+  r.check "L126" (_guard_22 ())
+  r.check "L127" (_guard_23 ())
+  r.check "L137" (_guard_24 ())
+  r.check "L138" (_guard_25 ())
+  r.check "L139" (_guard_26 ())
+  r.check "L141" (_guard_27 ())
+  r.check "L144" (_guard_28 ())
+  r.check "L146" (_guard_29 ())
+  r.check "L219" (_guard_30 ())
+  r.check "L220" (_guard_31 ())
+  r.check "L234" (_guard_32 ())
+  r.check "L235" (_guard_33 ())
+  r.check "L238" (_guard_34 ())
+  r.check "L239" (_guard_35 ())
+  r.check "L241" (_guard_36 ())
+  r.check "L244" (_guard_37 ())
+  r.check "L245" (_guard_38 ())
+  r.check "L247" (_guard_39 ())
+  r.check "L252" (_guard_40 ())
+  r.check "L257" (_guard_41 ())
+  r.check "L258" (_guard_42 ())
+  r.check "L261" (_guard_43 ())
+  r.check "L263" (_guard_44 ())
+  r.check "L265" (_guard_45 ())
+  r.check "L268" (_guard_46 ())
+  r.check "L270" (_guard_47 ())
+  r.check "L279" (_guard_48 ())
+  r.check "L281" (_guard_49 ())
+  r.check "L284" (_guard_50 ())
+  r.check "L286" (_guard_51 ())
+  r.finish
 
 end IxCCTests.Recheck.NatLibTests

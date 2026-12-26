@@ -1,6 +1,7 @@
 import IxCC.Recheck.OptReplay
 import IxCCTests.Pipeline.Support
 import IxCCTests.Backend.Native
+import IxCCTests.GuardRunner
 
 /-!
 # Certified `--opt` Replay & `rbp` Reclaim Verification Suite
@@ -19,6 +20,8 @@ Exercises and benchmarks:
    tampering, `.rsp`/`.r15` rejection under `allowRbp := true`, and `.rbp` gating under
    default `allowRbp := false`.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.X86.PerfW3Tests
 
@@ -833,10 +836,14 @@ private def jmpFallNegativeControlsOk : Bool :=
         !X86.StreamCompact.checkWithStreamK jmpFallNonAdjProg forgedNonAdjPlan out
   emptyPlannerSafe && emptyRejected && nonAdjPlannerSafe && nonAdjRejected
 
-#guard jmpFallUnalignedOk = true
-#guard jmpFallAlignedOk = true
-#guard jmpFallAlignedOneNopOk = true
-#guard jmpFallNegativeControlsOk = true
+private def _guard_1 (_ : Unit) : Bool :=
+  jmpFallUnalignedOk = true
+private def _guard_2 (_ : Unit) : Bool :=
+  jmpFallAlignedOk = true
+private def _guard_3 (_ : Unit) : Bool :=
+  jmpFallAlignedOneNopOk = true
+private def _guard_4 (_ : Unit) : Bool :=
+  jmpFallNegativeControlsOk = true
 
 def runAll : IO Unit := do
   let work : FilePath := "/tmp/ixcc-perfw3-work"
@@ -845,5 +852,15 @@ def runAll : IO Unit := do
   let (fibInp, fibOptCert, fibRcCert) ← runOptReplayBenchmarks work
   runTamperControls fibInp fibOptCert fibRcCert
   printlnFlush "=== PerfW3Tests: ALL CHECKS PASSED ==="
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.PerfW3Tests"
+  r.check "L836" (_guard_1 ())
+  r.check "L837" (_guard_2 ())
+  r.check "L838" (_guard_3 ())
+  r.check "L839" (_guard_4 ())
+  r.finish
 
 end IxCCTests.X86.PerfW3Tests

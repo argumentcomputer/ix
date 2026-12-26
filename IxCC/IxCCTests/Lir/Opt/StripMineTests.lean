@@ -8,6 +8,7 @@ import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCC.Ring0
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # General 4× Array-Loop Strip-Mining + `RegSimdMulti` + `IsaTarget` Tests
@@ -31,6 +32,8 @@ End-to-end `#guard` tests exercising:
      `Program.isRing0Scalar = true`, and matches `Lir.eval` bit-for-bit on
      `mulWide64` and `mulAddCarry64` (0-, 1-, and 2-addend, load-sunk, and boundary words).
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Lir.Opt.StripMineTests
 
@@ -153,11 +156,12 @@ private def elem2RawProg : Lir.Program :=
                  params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
 -- Boundary lengths 0..13 (disjoint) + overlapping dst == src and dst == src + 4
-#guard checkStripMineEndToEnd elem2RawProg 4
-  (((List.range 14).map fun n =>
-      ([Region.heap + 80, Region.heap, UInt64.ofNat n], sampleU32Mem, Region.heap + 104, 14)) ++
-   [ ([Region.heap, Region.heap, 11], sampleU32Mem, Region.heap + 24, 12),
-     ([Region.heap + 4, Region.heap, 11], sampleU32Mem, Region.heap + 24, 13) ])
+private def _guard_1 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd elem2RawProg 4
+    (((List.range 14).map fun n =>
+        ([Region.heap + 80, Region.heap, UInt64.ofNat n], sampleU32Mem, Region.heap + 104, 14)) ++
+     [ ([Region.heap, Region.heap, 11], sampleU32Mem, Region.heap + 24, 12),
+       ([Region.heap + 4, Region.heap, 11], sampleU32Mem, Region.heap + 24, 13) ])
 
 /-- Tagged fixnum `step = 2` 2-array elementwise loop: params `(dst, src, limTagged)`. -/
 private def elem2TaggedProg : Lir.Program :=
@@ -182,11 +186,12 @@ private def elem2TaggedProg : Lir.Program :=
   { funcs := #[{ name := "elem2_tagged", conv := .sysvExport "elem2_tagged",
                  params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
-#guard checkStripMineEndToEnd elem2TaggedProg 4
-  (((List.range 12).map fun n =>
-      ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * n + 1)], sampleU32Mem, Region.heap + 104, 12)) ++
-   [ ([Region.heap, Region.heap, 21], sampleU32Mem, Region.heap + 24, 12),
-     ([Region.heap + 4, Region.heap, 21], sampleU32Mem, Region.heap + 24, 13) ])
+private def _guard_2 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd elem2TaggedProg 4
+    (((List.range 12).map fun n =>
+        ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * n + 1)], sampleU32Mem, Region.heap + 104, 12)) ++
+     [ ([Region.heap, Region.heap, 21], sampleU32Mem, Region.heap + 24, 12),
+       ([Region.heap + 4, Region.heap, 21], sampleU32Mem, Region.heap + 24, 13) ])
 
 /-! ## 2. 1D 3-point overlapping `u32` stencil (`dst[i] := src[i-1] + (src[i] <<< 1) + src[i+1]`) -/
 
@@ -218,11 +223,12 @@ private def stencil1DRawProg : Lir.Program :=
                  params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
 -- Expect 7 SSE2 xmm vector instructions (3× vload128, vpslld, 2× vpaddd, vstore128)
-#guard checkStripMineEndToEnd stencil1DRawProg 7
-  (((List.range 13).map fun n =>
-      ([Region.heap + 80, Region.heap, UInt64.ofNat (n + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
-   [ ([Region.heap, Region.heap, 11], sampleU32Mem, Region.heap + 24, 13),
-     ([Region.heap + 4, Region.heap, 11], sampleU32Mem, Region.heap + 24, 14) ])
+private def _guard_3 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd stencil1DRawProg 7
+    (((List.range 13).map fun n =>
+        ([Region.heap + 80, Region.heap, UInt64.ofNat (n + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
+     [ ([Region.heap, Region.heap, 11], sampleU32Mem, Region.heap + 24, 13),
+       ([Region.heap + 4, Region.heap, 11], sampleU32Mem, Region.heap + 24, 14) ])
 
 /-- Tagged fixnum `step = 2` 3-point stencil loop starting at `i = 1` (tagged `3`). -/
 private def stencil1DTaggedProg : Lir.Program :=
@@ -253,11 +259,12 @@ private def stencil1DTaggedProg : Lir.Program :=
   { funcs := #[{ name := "stencil1d_tagged", conv := .sysvExport "stencil1d_tagged",
                  params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
-#guard checkStripMineEndToEnd stencil1DTaggedProg 7
-  (((List.range 12).map fun n =>
-      ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * (n + 1) + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
-   [ ([Region.heap, Region.heap, 23], sampleU32Mem, Region.heap + 24, 13),
-     ([Region.heap + 4, Region.heap, 23], sampleU32Mem, Region.heap + 24, 14) ])
+private def _guard_4 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd stencil1DTaggedProg 7
+    (((List.range 12).map fun n =>
+        ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * (n + 1) + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
+     [ ([Region.heap, Region.heap, 23], sampleU32Mem, Region.heap + 24, 13),
+       ([Region.heap + 4, Region.heap, 23], sampleU32Mem, Region.heap + 24, 14) ])
 
 /-- Tagged fixnum `step = 2` 3-point stencil with saturating `Nat.sub` decrement
 (`select ult iv 3 ? 1 : (iv - 3) + 1`), exercising the `minIv = 3` guard. -/
@@ -291,11 +298,12 @@ private def stencil1DTaggedSatProg : Lir.Program :=
   { funcs := #[{ name := "stencil1d_tagged_sat", conv := .sysvExport "stencil1d_tagged_sat",
                  params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
-#guard checkStripMineEndToEnd stencil1DTaggedSatProg 7
-  (((List.range 12).map fun n =>
-      ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * (n + 1) + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
-   [ ([Region.heap, Region.heap, 23], sampleU32Mem, Region.heap + 24, 13),
-     ([Region.heap + 4, Region.heap, 23], sampleU32Mem, Region.heap + 24, 14) ])
+private def _guard_5 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd stencil1DTaggedSatProg 7
+    (((List.range 12).map fun n =>
+        ([Region.heap + 80, Region.heap, UInt64.ofNat (2 * (n + 1) + 1)], sampleU32Mem, Region.heap + 104, 14)) ++
+     [ ([Region.heap, Region.heap, 23], sampleU32Mem, Region.heap + 24, 13),
+       ([Region.heap + 4, Region.heap, 23], sampleU32Mem, Region.heap + 24, 14) ])
 
 /-! ## 3. Single-array in-place indexed `u32` map (zero-guard `RegSimdMulti`) -/
 
@@ -320,9 +328,10 @@ private def inPlaceMapProg : Lir.Program :=
   { funcs := #[{ name := "inplace_map", conv := .sysvExport "inplace_map",
                  params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
-#guard checkStripMineEndToEnd inPlaceMapProg 4
-  ((List.range 14).map fun n =>
-    ([Region.heap, UInt64.ofNat n], sampleU32Mem, Region.heap, 14))
+private def _guard_6 (_ : Unit) : Bool :=
+  checkStripMineEndToEnd inPlaceMapProg 4
+    ((List.range 14).map fun n =>
+      ([Region.heap, UInt64.ofNat n], sampleU32Mem, Region.heap, 14))
 
 /-! ## 4. Certified `IsaTarget` BMI2/ADX Gate & Ring-0 Admission Tests -/
 
@@ -361,8 +370,9 @@ private def mulWideRegProg : Lir.Program :=
   { funcs := #[{ name := "mulwide_reg", conv := .sysvExport "mulwide_reg",
                  params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkIsaPair mulWideRegProg
-  [0xFFFFFFFFFFFFFFFB, 0x123456789ABCDEF1, 0xFEDCBA9876543217] (Region.initial 0) 2
+private def _guard_7 (_ : Unit) : Bool :=
+  checkIsaPair mulWideRegProg
+    [0xFFFFFFFFFFFFFFFB, 0x123456789ABCDEF1, 0xFEDCBA9876543217] (Region.initial 0) 2
 
 /-- Load-sunk `mulWide64` (`a[0] * m`). -/
 private def mulWideLoadSinkProg : Lir.Program :=
@@ -378,9 +388,10 @@ private def mulWideLoadSinkProg : Lir.Program :=
   { funcs := #[{ name := "mulwide_sink", conv := .sysvExport "mulwide_sink",
                  params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkIsaPair mulWideLoadSinkProg
-  [Region.heap, 0xFFFFFFFFFFFFFFFF]
-  (memFromWords [0xFFFFFFFFFFFFFFFF]) 1
+private def _guard_8 (_ : Unit) : Bool :=
+  checkIsaPair mulWideLoadSinkProg
+    [Region.heap, 0xFFFFFFFFFFFFFFFF]
+    (memFromWords [0xFFFFFFFFFFFFFFFF]) 1
 
 /-- `mulAddCarry64` exercising 2-addend, 1-addend, and 0-addend lowering with load sinking. -/
 private def mulAddCarryProg : Lir.Program :=
@@ -398,8 +409,24 @@ private def mulAddCarryProg : Lir.Program :=
   { funcs := #[{ name := "muladdcarry_isa", conv := .sysvExport "muladdcarry_isa",
                  params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkIsaPair mulAddCarryProg
-  [Region.heap, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF]
-  (memFromWords [0xFFFFFFFFFFFFFFFD]) 3
+private def _guard_9 (_ : Unit) : Bool :=
+  checkIsaPair mulAddCarryProg
+    [Region.heap, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF]
+    (memFromWords [0xFFFFFFFFFFFFFFFD]) 3
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Lir.Opt.StripMineTests"
+  r.check "L156" (_guard_1 ())
+  r.check "L185" (_guard_2 ())
+  r.check "L221" (_guard_3 ())
+  r.check "L256" (_guard_4 ())
+  r.check "L294" (_guard_5 ())
+  r.check "L323" (_guard_6 ())
+  r.check "L364" (_guard_7 ())
+  r.check "L381" (_guard_8 ())
+  r.check "L401" (_guard_9 ())
+  r.finish
 
 end IxCCTests.Lir.Opt.StripMineTests

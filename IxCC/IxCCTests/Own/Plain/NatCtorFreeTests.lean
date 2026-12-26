@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Live
 import IxCC.Cfg.Rc.Scoped
 import IxCC.Cfg.Rc.Semantics
+import IxCCTests.GuardRunner
 
 /-! # The big-`Nat` gate bounds call targets (`IxCCTests.Own.Plain.NatCtorFreeTests`)
 
@@ -13,6 +14,8 @@ mode's own check is what `Cfg.Rc.cfgFree_of_gate` reads. A body calling a functi
 is accepted in both modes. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.NatCtorFreeTests
 
@@ -63,16 +66,38 @@ private def gate (nc : Bool) (F : Fir.Program) : Bool :=
 
 /-! ## The check -/
 
-#guard !Cfg.Rc.codeCallsBelow 1 markerBody
-#guard Cfg.Rc.codeCallsBelow 4 markerBody
-#guard !Cfg.Rc.noNatCtor markerCall (Src.NatMap.ofDense [markerBody])
-#guard Cfg.Rc.noNatCtor selfCall (Live.liveMap selfCall true)
+private def _guard_1 (_ : Unit) : Bool :=
+  !Cfg.Rc.codeCallsBelow 1 markerBody
+private def _guard_2 (_ : Unit) : Bool :=
+  Cfg.Rc.codeCallsBelow 4 markerBody
+private def _guard_3 (_ : Unit) : Bool :=
+  !Cfg.Rc.noNatCtor markerCall (Src.NatMap.ofDense [markerBody])
+private def _guard_4 (_ : Unit) : Bool :=
+  Cfg.Rc.noNatCtor selfCall (Live.liveMap selfCall true)
 
 /-! ## The gates -/
 
-#guard !gate true markerCall
-#guard !gate false markerCall
-#guard gate false selfCall
-#guard gate true selfCall
+private def _guard_5 (_ : Unit) : Bool :=
+  !gate true markerCall
+private def _guard_6 (_ : Unit) : Bool :=
+  !gate false markerCall
+private def _guard_7 (_ : Unit) : Bool :=
+  gate false selfCall
+private def _guard_8 (_ : Unit) : Bool :=
+  gate true selfCall
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.NatCtorFreeTests"
+  r.check "L66" (_guard_1 ())
+  r.check "L67" (_guard_2 ())
+  r.check "L68" (_guard_3 ())
+  r.check "L69" (_guard_4 ())
+  r.check "L73" (_guard_5 ())
+  r.check "L74" (_guard_6 ())
+  r.check "L75" (_guard_7 ())
+  r.check "L76" (_guard_8 ())
+  r.finish
 
 end IxCCTests.Own.Plain.NatCtorFreeTests

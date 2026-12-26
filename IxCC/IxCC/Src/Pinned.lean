@@ -336,13 +336,6 @@ def addrNat (a : Ixon.Address) : Nat := a.hash.data.toList.foldl (fun n b => n *
 def addrOfNat (n : Nat) : Ixon.Address :=
   Ixon.Address.ofFn fun i => UInt8.ofNat (n / 256 ^ (63 - i.val) % 256)
 
-#guard PrimOp.all.all fun op =>
-  (Pins.fixed.prim? op).map addrOfNat == some (primAddr op)
-#guard [Pins.fixed.nat, Pins.fixed.natZero, Pins.fixed.natSucc, Pins.fixed.natRec,
-    Pins.fixed.bool, Pins.fixed.boolTrue, Pins.fixed.boolFalse, Pins.fixed.eq,
-    Pins.fixed.decIsFalse, Pins.fixed.decIsTrue] ==
-  ["Nat", "Nat.zero", "Nat.succ", "Nat.rec", "Bool", "Bool.true", "Bool.false", "Eq",
-    "Decidable.isFalse", "Decidable.isTrue"].map (some ∘ addrNat ∘ constAddr)
 /-- The `lazy` rows as the recheck path reads them: each row's address as a
 256-bit number and its by-name arity. -/
 def lazyPins : List (Nat × Nat) :=
@@ -377,8 +370,6 @@ def lazyPins : List (Nat × Nat) :=
     (0xa5fdd2b9dda72494da8456a3f5238df464d4c31b508f7d9f63d19b9f660a64f9, 2), -- Bool.or
     (0xce948c1b65e29bed8a29906edf2c590ba1437fdeb0f05c56a440f04bdf6b7389, 2) ] -- Bool.and
 
-#guard lazyRows.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPins
-
 /-- Companion Lean `v4.37.1` `lazy` rows whose content hashes drifted from `v4.34.1`.
 Kept separate from `lazyRows`/`lazyPins` so committed `v4.34.1` `src-tables.tsv` checks stay
 intact until Wave 5B's atomic refreeze. -/
@@ -401,8 +392,6 @@ def lazyPinsV437 : List (Nat × Nat) :=
     (0xed96c701835434ca0d78886938248f9c08e59ae6f2a853b4326540ea92e3cf47, 6), -- instDecidableIte
     (0x5a20f3acf5cb81888b5044ef7e0ccd1a65a786b404687d89c4ca30dcb90e5f09, 4), -- instDecidableOr
     (0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0, 5) ] -- ite
-
-#guard lazyRowsV437.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPinsV437
 
 /-- Companion 64-byte `B2M16` Lean `v4.37.1` `lazy` rows. -/
 def lazyRowsV437B2M16 : List (String × String × Nat) :=
@@ -469,26 +458,15 @@ def lazyPinsV437B2M16 : List (Nat × Nat) :=
     (0xf3bd08ed1cadfd685320d8316bf51254ecfeb04ed48c3696f3ccb5cc048bfb1bdf47fca32a5f0453fa6d7b3c2cf8e57dd8c2b261ccb9faf3d71cda0d24ee54b4, 2), -- Bool.or
     (0x3926add4904c86b01c9f9f6dc63831f277bdf76b8675db706bf292fe49a1a6f77825437910964a73c4913f494ed0d5372473bfacd182e49d76f550cde07338fb, 2) ] -- Bool.and
 
-#guard lazyRowsV437B2M16.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPinsV437B2M16
-
 /-- Union of `v4.34.1`, `v4.37.1`, and `v4.37.1` 64-byte `B2M16` pinned `lazy` rows. -/
 def allLazyRows : List (String × String × Nat) := lazyRows ++ lazyRowsV437 ++ lazyRowsV437B2M16
 def allLazyPins : List (Nat × Nat) := lazyPins ++ lazyPinsV437 ++ lazyPinsV437B2M16
-#guard opaqueByValueRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.opaqueByValue
-#guard stdAxiomRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.stdAxioms
 /-- The word rows give exactly `Pins.fixed`'s word pins (and `Nat.le`'s, which ingress takes from
 the role table). -/
 def wordPinOf (kind name : String) : Option Nat :=
   (wordTableRows.find? fun (k, n, _) => k == kind && n == name).map (addrNat ∘ addr ∘ (·.2.2))
-#guard Pins.fixed.wordTypes == Width.all.filterMap fun w => (wordPinOf "word-type" w.name).map (w, ·)
-#guard Pins.fixed.wordCtors ==
-  Width.all.filterMap fun w => (wordPinOf "word-ctor" s!"{w.name}.ofBitVec").map (w, ·)
-#guard [Pins.fixed.bitVecOfFin, Pins.fixed.finMk, Pins.fixed.natLe] ==
-  ["BitVec.ofFin", "Fin.mk", "Nat.le"].map (wordPinOf "word-part")
-#guard Pins.fixed.wordOps == Width.all.flatMap fun w => (WordOp.primitives w).filterMap fun op =>
-  (wordPinOf "word" (op.leanName w)).map ((w, op), ·)
-#guard Pins.fixed.wordOps.length == 68 && wordTableRows.length == 79
-#guard PrimOp.all.all fun op => (Pins.fixed.prim? op).map (addrNat ∘ addrOfNat) == Pins.fixed.prim? op
+
+-- Pin table consistency guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 /-! ## Pins from a role binding
 
@@ -545,10 +523,6 @@ def inertAxiomRoles : List (String × Ix.Kernel.Role) :=
 `propext`, and `Classical.choice`. -/
 def userAxiomRoles : List (String × Ix.Kernel.Role) :=
   [ ("sorryAx", .sorryAx), ("propext", .propext), ("Classical.choice", .choice) ]
-
-#guard compilerTrustRoles.all (fun (_, r) => r.isCompilerTrust)
-#guard Ix.Kernel.Role.all.filter (·.isCompilerTrust) == compilerTrustRoles.map (·.2)
-#guard inertAxiomRoles.all (fun (_, r) => r == .sorryAx || r.isCompilerTrustAxiom)
 
 /-- The primitive pinned at `a`, if any. -/
 def primAt? (pins : Pins) (a : Ixon.Address) : Option PrimOp :=

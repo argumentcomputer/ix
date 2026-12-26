@@ -3,6 +3,7 @@ import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Lir.Semantics
+import IxCCTests.GuardRunner
 
 /-! # Direct Raw 64-Bit `Nat` Primitive Lowering Tests (`IxCCTests.Own.Plain.NatRawTests`)
 
@@ -29,6 +30,8 @@ primitives with zero tag/untag shifts and zero `brOvf` overflow branches):
      untag shifts in the hot loop, exact `Lir.eval == Fir.run` parity. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.NatRawTests
 
@@ -150,85 +153,110 @@ private def runDirectOp (op : Lam.Prim) (args : List Fir.Arg) (paramIds : List N
   | _ => none
 
 -- All 10 primitives: exact results, 0 `brOvf`, 0 tag/untag shifts (`shr 1` / `or 1`)
-#guard match runDirectOp .natAdd [.var 0, .var 1] [0, 1] [1234567890123, 9876543210987] with
-  | some (r, st) => r == 11111111101110 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 && st.binOps.contains .add
-  | none => false
+private def _guard_1 (_ : Unit) : Bool :=
+  match runDirectOp .natAdd [.var 0, .var 1] [0, 1] [1234567890123, 9876543210987] with
+    | some (r, st) => r == 11111111101110 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 && st.binOps.contains .add
+    | none => false
 
-#guard match runDirectOp .natMul [.var 0, .var 1] [0, 1] [1000000000, 1000000000] with
-  | some (r, st) => r == 1000000000000000000 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 && st.binOps.contains .mul
-  | none => false
+private def _guard_2 (_ : Unit) : Bool :=
+  match runDirectOp .natMul [.var 0, .var 1] [0, 1] [1000000000, 1000000000] with
+    | some (r, st) => r == 1000000000000000000 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 && st.binOps.contains .mul
+    | none => false
 
 -- Saturating `natSub`: normal, equal, and underflow (`a < b → 0`)
-#guard match runDirectOp .natSub [.var 0, .var 1] [0, 1] [50, 17] with
-  | some (r, st) => r == 33 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
-  | none => false
-#guard match runDirectOp .natSub [.var 0, .var 1] [0, 1] [17, 17] with
-  | some (r, _) => r == 0 | none => false
-#guard match runDirectOp .natSub [.var 0, .var 1] [0, 1] [3, 10] with
-  | some (r, _) => r == 0 | none => false
+private def _guard_3 (_ : Unit) : Bool :=
+  match runDirectOp .natSub [.var 0, .var 1] [0, 1] [50, 17] with
+    | some (r, st) => r == 33 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
+    | none => false
+private def _guard_4 (_ : Unit) : Bool :=
+  match runDirectOp .natSub [.var 0, .var 1] [0, 1] [17, 17] with
+    | some (r, _) => r == 0 | none => false
+private def _guard_5 (_ : Unit) : Bool :=
+  match runDirectOp .natSub [.var 0, .var 1] [0, 1] [3, 10] with
+    | some (r, _) => r == 0 | none => false
 
 -- `natDiv`: variable divisor (non-zero & zero) + constant divisor (non-zero & zero)
-#guard match runDirectOp .natDiv [.var 0, .var 1] [0, 1] [100, 7] with
-  | some (r, st) => r == 14 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .udiv
-  | none => false
-#guard match runDirectOp .natDiv [.var 0, .var 1] [0, 1] [100, 0] with
-  | some (r, _) => r == 0 | none => false
-#guard match runDirectOp .natDiv [.var 0, .lit (.nat 7)] [0] [100] with
-  | some (r, st) => r == 14 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .udiv
-  | none => false
-#guard match runDirectOp .natDiv [.var 0, .lit (.nat 0)] [0] [100] with
-  | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0
-  | none => false
+private def _guard_6 (_ : Unit) : Bool :=
+  match runDirectOp .natDiv [.var 0, .var 1] [0, 1] [100, 7] with
+    | some (r, st) => r == 14 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .udiv
+    | none => false
+private def _guard_7 (_ : Unit) : Bool :=
+  match runDirectOp .natDiv [.var 0, .var 1] [0, 1] [100, 0] with
+    | some (r, _) => r == 0 | none => false
+private def _guard_8 (_ : Unit) : Bool :=
+  match runDirectOp .natDiv [.var 0, .lit (.nat 7)] [0] [100] with
+    | some (r, st) => r == 14 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .udiv
+    | none => false
+private def _guard_9 (_ : Unit) : Bool :=
+  match runDirectOp .natDiv [.var 0, .lit (.nat 0)] [0] [100] with
+    | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0
+    | none => false
 
 -- `natMod`: variable divisor (non-zero & zero) + constant divisor (non-zero & zero)
-#guard match runDirectOp .natMod [.var 0, .var 1] [0, 1] [100, 7] with
-  | some (r, st) => r == 2 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .urem
-  | none => false
-#guard match runDirectOp .natMod [.var 0, .var 1] [0, 1] [100, 0] with
-  | some (r, _) => r == 100 | none => false
-#guard match runDirectOp .natMod [.var 0, .lit (.nat 7)] [0] [100] with
-  | some (r, st) => r == 2 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .urem
-  | none => false
-#guard match runDirectOp .natMod [.var 0, .lit (.nat 0)] [0] [100] with
-  | some (r, st) => r == 100 && st.brOvfCount == 0 && st.untagShrCount == 0
-  | none => false
+private def _guard_10 (_ : Unit) : Bool :=
+  match runDirectOp .natMod [.var 0, .var 1] [0, 1] [100, 7] with
+    | some (r, st) => r == 2 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .urem
+    | none => false
+private def _guard_11 (_ : Unit) : Bool :=
+  match runDirectOp .natMod [.var 0, .var 1] [0, 1] [100, 0] with
+    | some (r, _) => r == 100 | none => false
+private def _guard_12 (_ : Unit) : Bool :=
+  match runDirectOp .natMod [.var 0, .lit (.nat 7)] [0] [100] with
+    | some (r, st) => r == 2 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .urem
+    | none => false
+private def _guard_13 (_ : Unit) : Bool :=
+  match runDirectOp .natMod [.var 0, .lit (.nat 0)] [0] [100] with
+    | some (r, st) => r == 100 && st.brOvfCount == 0 && st.untagShrCount == 0
+    | none => false
 
 -- `natPred`: 0, 1, 42
-#guard match runDirectOp .natPred [.var 0] [0] [0] with
-  | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
-  | none => false
-#guard match runDirectOp .natPred [.var 0] [0] [1] with
-  | some (r, _) => r == 0 | none => false
-#guard match runDirectOp .natPred [.var 0] [0] [42] with
-  | some (r, _) => r == 41 | none => false
+private def _guard_14 (_ : Unit) : Bool :=
+  match runDirectOp .natPred [.var 0] [0] [0] with
+    | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
+    | none => false
+private def _guard_15 (_ : Unit) : Bool :=
+  match runDirectOp .natPred [.var 0] [0] [1] with
+    | some (r, _) => r == 0 | none => false
+private def _guard_16 (_ : Unit) : Bool :=
+  match runDirectOp .natPred [.var 0] [0] [42] with
+    | some (r, _) => r == 41 | none => false
 
 -- Bitwise `natLand`, `natLor`, `natXor`
-#guard match runDirectOp .natLand [.var 0, .var 1] [0, 1] [0xF0F0, 0x0FF0] with
-  | some (r, st) => r == 0x00F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .and
-  | none => false
-#guard match runDirectOp .natLor [.var 0, .var 1] [0, 1] [0xF000, 0x00F0] with
-  | some (r, st) => r == 0xF0F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .or
-  | none => false
-#guard match runDirectOp .natXor [.var 0, .var 1] [0, 1] [0xFF00, 0x0FF0] with
-  | some (r, st) => r == 0xF0F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .xor
-  | none => false
+private def _guard_17 (_ : Unit) : Bool :=
+  match runDirectOp .natLand [.var 0, .var 1] [0, 1] [0xF0F0, 0x0FF0] with
+    | some (r, st) => r == 0x00F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .and
+    | none => false
+private def _guard_18 (_ : Unit) : Bool :=
+  match runDirectOp .natLor [.var 0, .var 1] [0, 1] [0xF000, 0x00F0] with
+    | some (r, st) => r == 0xF0F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .or
+    | none => false
+private def _guard_19 (_ : Unit) : Bool :=
+  match runDirectOp .natXor [.var 0, .var 1] [0, 1] [0xFF00, 0x0FF0] with
+    | some (r, st) => r == 0xF0F0 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .xor
+    | none => false
 
 -- `natShr`: constant (< 64 & ≥ 64) and variable (0, 3, 63, 64, 100)
-#guard match runDirectOp .natShr [.var 0, .lit (.nat 3)] [0] [80] with
-  | some (r, st) => r == 10 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .shr
-  | none => false
-#guard match runDirectOp .natShr [.var 0, .lit (.nat 64)] [0] [80] with
-  | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0
-  | none => false
-#guard match runDirectOp .natShr [.var 0, .var 1] [0, 1] [80, 3] with
-  | some (r, st) => r == 10 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
-  | none => false
-#guard match runDirectOp .natShr [.var 0, .var 1] [0, 1] [0x8000000000000000, 63] with
-  | some (r, _) => r == 1 | none => false
-#guard match runDirectOp .natShr [.var 0, .var 1] [0, 1] [0xFFFFFFFFFFFFFFFF, 64] with
-  | some (r, _) => r == 0 | none => false
-#guard match runDirectOp .natShr [.var 0, .var 1] [0, 1] [12345, 100] with
-  | some (r, _) => r == 0 | none => false
+private def _guard_20 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .lit (.nat 3)] [0] [80] with
+    | some (r, st) => r == 10 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.binOps.contains .shr
+    | none => false
+private def _guard_21 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .lit (.nat 64)] [0] [80] with
+    | some (r, st) => r == 0 && st.brOvfCount == 0 && st.untagShrCount == 0
+    | none => false
+private def _guard_22 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .var 1] [0, 1] [80, 3] with
+    | some (r, st) => r == 10 && st.brOvfCount == 0 && st.untagShrCount == 0 && st.selectCount == 1
+    | none => false
+private def _guard_23 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .var 1] [0, 1] [0x8000000000000000, 63] with
+    | some (r, _) => r == 1 | none => false
+private def _guard_24 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .var 1] [0, 1] [0xFFFFFFFFFFFFFFFF, 64] with
+    | some (r, _) => r == 0 | none => false
+private def _guard_25 (_ : Unit) : Bool :=
+  match runDirectOp .natShr [.var 0, .var 1] [0, 1] [12345, 100] with
+    | some (r, _) => r == 0 | none => false
 
 /-! ## 4. Shared FIR constructors for end-to-end `ArrayPublic.lower` fixtures -/
 
@@ -290,19 +318,22 @@ private def progPoly : Fir.Program :=
 
 -- Verify `ShapeInfer` + `arrLayout` certifies `polyLoop` vars as raw `.w64` AND `polyLoop` lowers
 -- with ZERO `brOvf`, ZERO `shr 1` untags, ZERO `or 1` retags, and direct `mul.64` + `add.64`!
-#guard match lowerArray progPoly with
-  | none => false
-  | some lp =>
-    match lp.funcs[1]? with
+private def _guard_26 (_ : Unit) : Bool :=
+  match lowerArray progPoly with
     | none => false
-    | some fn =>
-      let st := inspectFunc fn
-      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
-        st.binOps.contains .mul && st.binOps.contains .add && st.selectCount ≥ 1
+    | some lp =>
+      match lp.funcs[1]? with
+      | none => false
+      | some fn =>
+        let st := inspectFunc fn
+        st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+          st.binOps.contains .mul && st.binOps.contains .add && st.selectCount ≥ 1
 
 -- Exact `Lir.eval == Fir.run` parity on `progPoly`
-#guard checkParity progPoly 0 [[0], [1], [5], [10], [20], [31], [100]]
-#guard evalFirNat progPoly 0 [5] == some 80
+private def _guard_27 (_ : Unit) : Bool :=
+  checkParity progPoly 0 [[0], [1], [5], [10], [20], [31], [100]]
+private def _guard_28 (_ : Unit) : Bool :=
+  evalFirNat progPoly 0 [5] == some 80
 
 /-! ## 6. Fixture 2: Euclid-style `%` (`natMod`) + `/` (`natDiv`) loop -/
 
@@ -364,21 +395,25 @@ private def progDivMod : Fir.Program :=
     known := boolKnown }
 
 -- Verify `euclidLoop` and `divModSum` lower with ZERO `brOvf`, ZERO tag/untag shifts, and direct `urem`/`udiv`!
-#guard match lowerArray progDivMod with
-  | none => false
-  | some lp =>
-    match lp.funcs[2]?, lp.funcs[3]? with
-    | some fnE, some fnD =>
-      let stE := inspectFunc fnE
-      let stD := inspectFunc fnD
-      stE.brOvfCount == 0 && stE.untagShrCount == 0 && stE.retagOrCount == 0 && stE.binOps.contains .urem &&
-      stD.brOvfCount == 0 && stD.untagShrCount == 0 && stD.retagOrCount == 0 &&
-        stD.binOps.contains .udiv && stD.binOps.contains .urem && stD.binOps.contains .add
-    | _, _ => false
+private def _guard_29 (_ : Unit) : Bool :=
+  match lowerArray progDivMod with
+    | none => false
+    | some lp =>
+      match lp.funcs[2]?, lp.funcs[3]? with
+      | some fnE, some fnD =>
+        let stE := inspectFunc fnE
+        let stD := inspectFunc fnD
+        stE.brOvfCount == 0 && stE.untagShrCount == 0 && stE.retagOrCount == 0 && stE.binOps.contains .urem &&
+        stD.brOvfCount == 0 && stD.untagShrCount == 0 && stD.retagOrCount == 0 &&
+          stD.binOps.contains .udiv && stD.binOps.contains .urem && stD.binOps.contains .add
+      | _, _ => false
 
-#guard checkParity progDivMod 0 [[48, 18], [1071, 462], [17, 0], [0, 13], [0, 0], [3570, 2730]]
-#guard evalFirNat progDivMod 0 [1071, 462] == some 21
-#guard checkParity progDivMod 1 [[100, 7], [100, 0], [0, 5], [999, 13]]
+private def _guard_30 (_ : Unit) : Bool :=
+  checkParity progDivMod 0 [[48, 18], [1071, 462], [17, 0], [0, 13], [0, 0], [3570, 2730]]
+private def _guard_31 (_ : Unit) : Bool :=
+  evalFirNat progDivMod 0 [1071, 462] == some 21
+private def _guard_32 (_ : Unit) : Bool :=
+  checkParity progDivMod 1 [[100, 7], [100, 0], [0, 5], [999, 13]]
 
 /-! ## 7. Fixture 3: Saturating `natSub` + `natPred` + `natLand` + `natShr` edge cases -/
 
@@ -414,19 +449,21 @@ private def progSubShr : Fir.Program :=
     ctors := boolCtors
     known := boolKnown }
 
-#guard match lowerArray progSubShr with
-  | none => false
-  | some lp =>
-    match lp.funcs[1]? with
+private def _guard_33 (_ : Unit) : Bool :=
+  match lowerArray progSubShr with
     | none => false
-    | some fn =>
-      let st := inspectFunc fn
-      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
-        st.binOps.contains .sub && st.binOps.contains .shr && st.binOps.contains .and &&
-        st.selectCount ≥ 3
+    | some lp =>
+      match lp.funcs[1]? with
+      | none => false
+      | some fn =>
+        let st := inspectFunc fn
+        st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+          st.binOps.contains .sub && st.binOps.contains .shr && st.binOps.contains .and &&
+          st.selectCount ≥ 3
 
-#guard checkParity progSubShr 0
-  [[100, 30, 2], [10, 50, 0], [0, 0, 5], [500, 123, 63], [500, 123, 64], [500, 123, 100]]
+private def _guard_34 (_ : Unit) : Bool :=
+  checkParity progSubShr 0
+    [[100, 30, 2], [10, 50, 0], [0, 0, 5], [500, 123, 63], [500, 123, 64], [500, 123, 100]]
 
 /-! ## 8. Fixture 4: Collatz-style bounded loop (`natMod _ 2`, `natShr _ 1`, `natMul`, `natAdd`, `natSub`) -/
 
@@ -476,7 +513,8 @@ private def progStepLoop : Fir.Program :=
 -- Note: in `stepLoopFun`, `n` is multiplied by 3 inside a recursive join point, so `n` widens to `.nat`,
 -- while `fuel` (`v2`, `v8`), `rem` (`v6`), and `half` (`v9`) stay bounded or raw where inferred.
 -- Verify exact parity across all inputs!
-#guard checkParity progStepLoop 0 [[0, 7], [5, 6], [10, 7], [15, 27]]
+private def _guard_35 (_ : Unit) : Bool :=
+  checkParity progStepLoop 0 [[0, 7], [5, 6], [10, 7], [15, 27]]
 
 /-! ## 9. Fixture 5: `CodeOk.caseNatBound` branch narrowing (`if 10^9 < x then 1 else x*x + x + 2`) -/
 
@@ -516,25 +554,29 @@ private def progGuarded : Fir.Program :=
     known := boolKnown }
 
 -- `ShapeInfer` infers `guardedPoly`'s param `x : natLt 1000000001` and `Fir.Shape.check` accepts it!
-#guard
+private def _guard_36 (_ : Unit) : Bool :=
   let cert := Fir.ShapeInfer.infer progGuarded
   Fir.Shape.check progGuarded cert &&
     (cert.fn 1).var 0 == .natLt 1000000001
 
 -- `guardedPoly` lowers with ZERO `brOvf`, ZERO `shr 1` untags, ZERO `or 1` retags, direct `mul.64` + `add.64`!
-#guard match lowerArray progGuarded with
-  | none => false
-  | some lp =>
-    match lp.funcs[1]? with
+private def _guard_37 (_ : Unit) : Bool :=
+  match lowerArray progGuarded with
     | none => false
-    | some fn =>
-      let st := inspectFunc fn
-      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
-        st.binOps.contains .mul && st.binOps.contains .add
+    | some lp =>
+      match lp.funcs[1]? with
+      | none => false
+      | some fn =>
+        let st := inspectFunc fn
+        st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+          st.binOps.contains .mul && st.binOps.contains .add
 
-#guard checkParity progGuarded 0 [[0], [1], [1000], [1000000], [1000000000], [1000000001], [2000000000]]
-#guard evalFirNat progGuarded 0 [1000000000] == some 1000000001000000002
-#guard evalFirNat progGuarded 0 [1000000001] == some 1
+private def _guard_38 (_ : Unit) : Bool :=
+  checkParity progGuarded 0 [[0], [1], [1000], [1000000], [1000000000], [1000000001], [2000000000]]
+private def _guard_39 (_ : Unit) : Bool :=
+  evalFirNat progGuarded 0 [1000000000] == some 1000000001000000002
+private def _guard_40 (_ : Unit) : Bool :=
+  evalFirNat progGuarded 0 [1000000001] == some 1
 
 /-! ## 10. Fixture 6: All 4 `natBlt`/`natBle` branch-narrowing orientations (`x < k`, `x ≤ k`, `!(k < x)`, `!(k ≤ x)`) -/
 
@@ -590,36 +632,40 @@ private def progOrient : Fir.Program :=
     ctors := boolCtors
     known := boolKnown }
 
-#guard
+private def _guard_41 (_ : Unit) : Bool :=
   let cert := Fir.ShapeInfer.infer progOrient
   Fir.Shape.check progOrient cert &&
     (cert.fn 3).var 0 == .natLt 1001
 
-#guard match lowerArray progOrient with
-  | none => false
-  | some lp =>
-    match lp.funcs[3]? with
+private def _guard_42 (_ : Unit) : Bool :=
+  match lowerArray progOrient with
     | none => false
-    | some fn =>
-      let st := inspectFunc fn
-      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
-        st.binOps.contains .mul && st.binOps.contains .add
+    | some lp =>
+      match lp.funcs[3]? with
+      | none => false
+      | some fn =>
+        let st := inspectFunc fn
+        st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+          st.binOps.contains .mul && st.binOps.contains .add
 
-#guard checkParity progOrient 0 [[0], [999], [1000], [1001]]
-#guard checkParity progOrient 1 [[0], [999], [1000], [1001]]
-#guard checkParity progOrient 2 [[0], [999], [1000], [1001]]
+private def _guard_43 (_ : Unit) : Bool :=
+  checkParity progOrient 0 [[0], [999], [1000], [1001]]
+private def _guard_44 (_ : Unit) : Bool :=
+  checkParity progOrient 1 [[0], [999], [1000], [1001]]
+private def _guard_45 (_ : Unit) : Bool :=
+  checkParity progOrient 2 [[0], [999], [1000], [1001]]
 
 /-! ## 11. Negative controls for `Fir.Shape.check` `caseNatBound` -/
 
 -- 11a. Colliding `boolTrue = boolFalse` must reject narrowing `x : natLt 100`
-#guard
+private def _guard_46 (_ : Unit) : Bool :=
   let badKnown : Lam.Known := { boolFalse := some boolFalseKey, boolTrue := some boolFalseKey }
   let P : Fir.Program := { progGuarded with known := badKnown }
   let cert := Fir.ShapeInfer.infer progGuarded
   !Fir.Shape.check P cert
 
 -- 11b. Swapped arm (using the narrowed bound in the FALSE arm of `x < 1000`) must be rejected
-#guard
+private def _guard_47 (_ : Unit) : Bool :=
   let swappedEntry : Fir.Fun :=
     { key := .const 986 []
       params := [(0, .tobj)]
@@ -640,7 +686,7 @@ private def progOrient : Fir.Program :=
   !Fir.Shape.check P fakeCert
 
 -- 11c. Self-bound (`b = fact.var`) must be rejected by `Fir.Shape.check` when trying to narrow `b`
-#guard
+private def _guard_48 (_ : Unit) : Bool :=
   let selfEntry : Fir.Fun :=
     { key := .const 986 []
       params := [(0, .tobj)]
@@ -725,25 +771,31 @@ private def progFuel : Fir.Program :=
 -- Verify `fuelSum` keeps `k` (`v2`) and `k'` (`v4`) raw `.w64` (not blocked by `nonNatSwitchVars`),
 -- lowers with ZERO `brOvf`, ZERO `shr 1` untags, ZERO `or 1` retags, emits `br .eq .w64 _ 0`
 -- (from `natSwitchRaw`) and `sub.64` (from raw `natSucc` `.proj`)!
-#guard
+private def _guard_49 (_ : Unit) : Bool :=
   let L := Cfg.Rc.Raw.inferArr progFuel
   L.varWidth 1 0 == some .w16 && L.varWidth 1 2 == some .w16 && L.varWidth 1 4 == some .w16
 
-#guard match lowerArray progFuel with
-  | none => false
-  | some lp =>
-    match lp.funcs[1]? with
+private def _guard_50 (_ : Unit) : Bool :=
+  match lowerArray progFuel with
     | none => false
-    | some fn =>
-      let st := inspectFunc fn
-      st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
-        st.brEqZeroCount ≥ 1 && st.binOps.contains .sub
+    | some lp =>
+      match lp.funcs[1]? with
+      | none => false
+      | some fn =>
+        let st := inspectFunc fn
+        st.brOvfCount == 0 && st.untagShrCount == 0 && st.retagOrCount == 0 &&
+          st.brEqZeroCount ≥ 1 && st.binOps.contains .sub
 
-#guard checkParity progFuel 0 [[0], [1], [2], [10], [100], [1000], [1001]]
-#guard evalFirNat progFuel 0 [10] == some 55
-#guard evalFirNat progFuel 0 [100] == some 5050
-#guard evalFirNat progFuel 0 [1000] == some 500500
-#guard evalFirNat progFuel 0 [1001] == some 0
+private def _guard_51 (_ : Unit) : Bool :=
+  checkParity progFuel 0 [[0], [1], [2], [10], [100], [1000], [1001]]
+private def _guard_52 (_ : Unit) : Bool :=
+  evalFirNat progFuel 0 [10] == some 55
+private def _guard_53 (_ : Unit) : Bool :=
+  evalFirNat progFuel 0 [100] == some 5050
+private def _guard_54 (_ : Unit) : Bool :=
+  evalFirNat progFuel 0 [1000] == some 500500
+private def _guard_55 (_ : Unit) : Bool :=
+  evalFirNat progFuel 0 [1001] == some 0
 
 /-! ## 13. Fixture 8: Raw `Nat` `.proj _ natSucc 0` into a tagged destination (`deliverRaw` path) -/
 
@@ -780,16 +832,19 @@ private def progRawProjTagged : Fir.Program :=
     ctors := natCtors
     known := natKnown }
 
-#guard
+private def _guard_56 (_ : Unit) : Bool :=
   let L := Cfg.Rc.Raw.inferArr progRawProjTagged
   L.varWidth 1 0 == some .w16 && L.retWidth 1 == none
 
-#guard checkParity progRawProjTagged 0 [[0, 77], [1, 77], [2, 77], [42, 77], [1000, 77], [1001, 77]]
-#guard evalFirNat progRawProjTagged 0 [42, 77] == some 41
-#guard evalFirNat progRawProjTagged 0 [0, 77] == some 77
+private def _guard_57 (_ : Unit) : Bool :=
+  checkParity progRawProjTagged 0 [[0, 77], [1, 77], [2, 77], [42, 77], [1000, 77], [1001, 77]]
+private def _guard_58 (_ : Unit) : Bool :=
+  evalFirNat progRawProjTagged 0 [42, 77] == some 41
+private def _guard_59 (_ : Unit) : Bool :=
+  evalFirNat progRawProjTagged 0 [0, 77] == some 77
 
 -- Direct `LowerRaw.function` unit test for raw `natSucc` `.proj` into a tagged destination (`deliverRaw`)
-#guard
+private def _guard_60 (_ : Unit) : Bool :=
   let blk : Cfg.Block :=
     { params := [(0, Own.PSig.plain .tobj)]
       body := [.bind 1 (.proj 0 natSuccKey 0)]
@@ -812,5 +867,71 @@ private def progRawProjTagged : Fir.Program :=
     match Lir.eval lp 100 [UInt64.ofNat 42] X86.Memory.unmapped 0 with
     | .ok ([w], _) => w.toNat == 2 * 41 + 1 && (inspectFunc fn).binOps.contains .sub
     | _ => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.NatRawTests"
+  r.check "L153" (_guard_1 ())
+  r.check "L157" (_guard_2 ())
+  r.check "L162" (_guard_3 ())
+  r.check "L165" (_guard_4 ())
+  r.check "L167" (_guard_5 ())
+  r.check "L171" (_guard_6 ())
+  r.check "L174" (_guard_7 ())
+  r.check "L176" (_guard_8 ())
+  r.check "L179" (_guard_9 ())
+  r.check "L184" (_guard_10 ())
+  r.check "L187" (_guard_11 ())
+  r.check "L189" (_guard_12 ())
+  r.check "L192" (_guard_13 ())
+  r.check "L197" (_guard_14 ())
+  r.check "L200" (_guard_15 ())
+  r.check "L202" (_guard_16 ())
+  r.check "L206" (_guard_17 ())
+  r.check "L209" (_guard_18 ())
+  r.check "L212" (_guard_19 ())
+  r.check "L217" (_guard_20 ())
+  r.check "L220" (_guard_21 ())
+  r.check "L223" (_guard_22 ())
+  r.check "L226" (_guard_23 ())
+  r.check "L228" (_guard_24 ())
+  r.check "L230" (_guard_25 ())
+  r.check "L293" (_guard_26 ())
+  r.check "L304" (_guard_27 ())
+  r.check "L305" (_guard_28 ())
+  r.check "L367" (_guard_29 ())
+  r.check "L379" (_guard_30 ())
+  r.check "L380" (_guard_31 ())
+  r.check "L381" (_guard_32 ())
+  r.check "L417" (_guard_33 ())
+  r.check "L428" (_guard_34 ())
+  r.check "L479" (_guard_35 ())
+  r.check "L519" (_guard_36 ())
+  r.check "L525" (_guard_37 ())
+  r.check "L535" (_guard_38 ())
+  r.check "L536" (_guard_39 ())
+  r.check "L537" (_guard_40 ())
+  r.check "L593" (_guard_41 ())
+  r.check "L598" (_guard_42 ())
+  r.check "L608" (_guard_43 ())
+  r.check "L609" (_guard_44 ())
+  r.check "L610" (_guard_45 ())
+  r.check "L615" (_guard_46 ())
+  r.check "L622" (_guard_47 ())
+  r.check "L643" (_guard_48 ())
+  r.check "L728" (_guard_49 ())
+  r.check "L732" (_guard_50 ())
+  r.check "L742" (_guard_51 ())
+  r.check "L743" (_guard_52 ())
+  r.check "L744" (_guard_53 ())
+  r.check "L745" (_guard_54 ())
+  r.check "L746" (_guard_55 ())
+  r.check "L783" (_guard_56 ())
+  r.check "L787" (_guard_57 ())
+  r.check "L788" (_guard_58 ())
+  r.check "L789" (_guard_59 ())
+  r.check "L792" (_guard_60 ())
+  r.finish
 
 end IxCCTests.Own.Plain.NatRawTests

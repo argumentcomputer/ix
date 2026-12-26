@@ -4,6 +4,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Register-Resident 128-bit SSE2 SLP, Sole-Pred Block Sinking & Multi-Block Shrink-Wrap Tests
@@ -17,6 +18,8 @@ Positive and negative `#guard` controls exercising:
 4. Multi-block prefix early-return shrink-wrapping (`Stacking.shrinkWrap?` + `Stacking.run`)
    with positive 2-level prefix and negative callee-saved / `r11` controls.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.RegSimdTests
 
@@ -88,7 +91,8 @@ private def lowerAndCheck (p : VProgram) : Bool :=
                   | .error _ => false
                   | .ok enc => enc.text.size > 0
 
-#guard lowerAndCheck allVecOpcodesProg == true
+private def _guard_1 (_ : Unit) : Bool :=
+  lowerAndCheck allVecOpcodesProg == true
 
 /-! ## 2. 4-lane 32-bit SLP chain (`RegSimd.optFunc`) + negative `validateVecSlice` controls -/
 
@@ -103,25 +107,29 @@ private def simpleAddXorSlice : List (Inst VReg) := [
 private def simpleAddXorBlock : Block VReg :=
   { params := [], body := simpleAddXorSlice.toArray, term := .ret [0] }
 
-#guard (findBlockPlan simpleAddXorBlock).isSome == true
+private def _guard_2 (_ : Unit) : Bool :=
+  (findBlockPlan simpleAddXorBlock).isSome == true
 
 -- Negative control 1: overlapping row offsets (`0` and `8` overlap by 8 bytes) rejected
-#guard validateVecSlice (some (.r 0)) #[0, 8] simpleAddXorSlice
-  [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 8), .vbin .paddd .xmm0 .xmm1,
-   .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
-  (sliceDefs simpleAddXorSlice) == false
+private def _guard_3 (_ : Unit) : Bool :=
+  validateVecSlice (some (.r 0)) #[0, 8] simpleAddXorSlice
+    [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 8), .vbin .paddd .xmm0 .xmm1,
+     .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
+    (sliceDefs simpleAddXorSlice) == false
 
 -- Negative control 2: wrong vector op (`pxor` instead of `paddd`) rejected
-#guard validateVecSlice (some (.r 0)) #[0, 16] simpleAddXorSlice
-  [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 16), .vbin .pxor .xmm0 .xmm1,
-   .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
-  (sliceDefs simpleAddXorSlice) == false
+private def _guard_4 (_ : Unit) : Bool :=
+  validateVecSlice (some (.r 0)) #[0, 16] simpleAddXorSlice
+    [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 16), .vbin .pxor .xmm0 .xmm1,
+     .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
+    (sliceDefs simpleAddXorSlice) == false
 
 -- Negative control 3: base register clobbered in `dead` rejected
-#guard validateVecSlice (some (.r 0)) #[0, 16] simpleAddXorSlice
-  [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 16), .vbin .paddd .xmm0 .xmm1,
-   .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
-  (0 :: sliceDefs simpleAddXorSlice) == false
+private def _guard_5 (_ : Unit) : Bool :=
+  validateVecSlice (some (.r 0)) #[0, 16] simpleAddXorSlice
+    [.vload128 .xmm0 (am 0 0), .vload128 .xmm1 (am 0 16), .vbin .paddd .xmm0 .xmm1,
+     .vbin .pxor .xmm0 .xmm1, .vstore128 (am 0 0) .xmm0]
+    (0 :: sliceDefs simpleAddXorSlice) == false
 
 -- Negative control 4: partial 3-lane slice (lane 3 never read/written) rejected
 private def partial3LaneSlice : List (Inst VReg) := [
@@ -131,7 +139,8 @@ private def partial3LaneSlice : List (Inst VReg) := [
   movMR 0 0 30, movMR 0 4 31, movMR 0 8 32
 ]
 
-#guard (findBlockPlan { params := [], body := partial3LaneSlice.toArray, term := .ret [0] }).isNone == true
+private def _guard_6 (_ : Unit) : Bool :=
+  (findBlockPlan { params := [], body := partial3LaneSlice.toArray, term := .ret [0] }).isNone == true
 
 /-! ## 3. Combined `SinkJump` + `RegSimd` (`Vec16.optProgram`) on 2-block 4×4 ARX double-round -/
 
@@ -212,10 +221,13 @@ private def countPshufd (p : VProgram) : Nat :=
       b.body.foldl (fun n i => match i with | .vec (.vpshufd ..) => n + 1 | _ => n) n) n) 0
 
 -- Combined `SinkJump` + `RegSimd` fires with optimal 6 `pshufd`s (zero load shuffles)
-#guard countVecInsts arxOpt == 62
-#guard countPshufd arxOpt == 6
+private def _guard_7 (_ : Unit) : Bool :=
+  countVecInsts arxOpt == 62
+private def _guard_8 (_ : Unit) : Bool :=
+  countPshufd arxOpt == 6
 -- And lowers cleanly through `Alloc → Validate → Stacking → X86.Encode`
-#guard lowerAndCheck arxOpt == true
+private def _guard_9 (_ : Unit) : Bool :=
+  lowerAndCheck arxOpt == true
 
 private def countPshufb (p : VProgram) : Nat :=
   p.funcs.foldl (fun n f =>
@@ -224,10 +236,14 @@ private def countPshufb (p : VProgram) : Nat :=
 
 -- Byte-multiple rotates (16, 24) stay `psrld`/`pslld`/`por` on the portable target: the
 -- selector's SLP pass emits no SSSE3 `pshufb`, so the result is admitted at `.base`.
-#guard countPshufb arxOpt == 0
-#guard progAllowsIsa .base arxOpt == true
-#guard countPshufb (RegSimd.optProgramWith .base arxTwoBlockProg) == 0
-#guard progAllowsIsa .base (RegSimd.optProgramWith .base arxTwoBlockProg) == true
+private def _guard_10 (_ : Unit) : Bool :=
+  countPshufb arxOpt == 0
+private def _guard_11 (_ : Unit) : Bool :=
+  progAllowsIsa .base arxOpt == true
+private def _guard_12 (_ : Unit) : Bool :=
+  countPshufb (RegSimd.optProgramWith .base arxTwoBlockProg) == 0
+private def _guard_13 (_ : Unit) : Bool :=
+  progAllowsIsa .base (RegSimd.optProgramWith .base arxTwoBlockProg) == true
 
 -- Bit-exact `Xv.eval` agreement on a seeded 16-word state buffer
 private def evalWords (p : VProgram) : Option (List Word × List Word) :=
@@ -237,8 +253,10 @@ private def evalWords (p : VProgram) : Option (List Word × List Word) :=
       some (ret, (List.range 16).map fun i => mem'.read64 (Region.heap + UInt64.ofNat (8 * i)))
   | _ => none
 
-#guard (evalWords arxTwoBlockProg).isSome == true
-#guard evalWords arxOpt == evalWords arxTwoBlockProg
+private def _guard_14 (_ : Unit) : Bool :=
+  (evalWords arxTwoBlockProg).isSome == true
+private def _guard_15 (_ : Unit) : Bool :=
+  evalWords arxOpt == evalWords arxTwoBlockProg
 
 /-! ## 4. Multi-block prefix early-return shrink-wrapping (`Stacking.shrinkWrap?`) -/
 
@@ -278,10 +296,11 @@ private def twoLevelPrefixFunc : Func Loc := {
 private def twoLevelLayout : Stacking.FrameLayout :=
   Stacking.FrameLayout.produce twoLevelPrefixFunc.facts
 
-#guard Stacking.shrinkWrap? twoLevelPrefixFunc twoLevelLayout twoLevelPrefixFunc.facts ==
-  some { pfx := [0, 2], fastRets := [1, 3], slows := [4], checked := true }
+private def _guard_16 (_ : Unit) : Bool :=
+  Stacking.shrinkWrap? twoLevelPrefixFunc twoLevelLayout twoLevelPrefixFunc.facts ==
+    some { pfx := [0, 2], fastRets := [1, 3], slows := [4], checked := true }
 
-#guard
+private def _guard_17 (_ : Unit) : Bool :=
   let lp : LProgram := { funcs := #[twoLevelPrefixFunc], main := 0 }
   match Stacking.run lp [twoLevelLayout] (fun g => if g == 0 then some [.word] else none) {} with
   | .ok st =>
@@ -322,7 +341,32 @@ private def clobberR11Layout : Stacking.FrameLayout :=
   Stacking.FrameLayout.produce clobberR11PrefixFunc.facts
 
 -- Only b0 is shrink-wrapped; b2 is safely kept as a slow target because it writes r11!
-#guard Stacking.shrinkWrap? clobberR11PrefixFunc clobberR11Layout clobberR11PrefixFunc.facts ==
-  some { pfx := [0], fastRets := [1], slows := [2], checked := true }
+private def _guard_18 (_ : Unit) : Bool :=
+  Stacking.shrinkWrap? clobberR11PrefixFunc clobberR11Layout clobberR11PrefixFunc.facts ==
+    some { pfx := [0], fastRets := [1], slows := [2], checked := true }
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.RegSimdTests"
+  r.check "L91" (_guard_1 ())
+  r.check "L106" (_guard_2 ())
+  r.check "L109" (_guard_3 ())
+  r.check "L115" (_guard_4 ())
+  r.check "L121" (_guard_5 ())
+  r.check "L134" (_guard_6 ())
+  r.check "L215" (_guard_7 ())
+  r.check "L216" (_guard_8 ())
+  r.check "L218" (_guard_9 ())
+  r.check "L227" (_guard_10 ())
+  r.check "L228" (_guard_11 ())
+  r.check "L229" (_guard_12 ())
+  r.check "L230" (_guard_13 ())
+  r.check "L240" (_guard_14 ())
+  r.check "L241" (_guard_15 ())
+  r.check "L281" (_guard_16 ())
+  r.check "L284" (_guard_17 ())
+  r.check "L325" (_guard_18 ())
+  r.finish
 
 end IxCCTests.Xv.RegSimdTests

@@ -557,37 +557,6 @@ def sampleProposal : Proposal :=
 /-- The encoding of `sampleProposal`. -/
 def sampleBytes : List UInt8 := putProposal sampleProposal
 
-#guard sampleProposal.fits
-#guard (Proposal.decode sampleProposal.encode).map (putProposal ·) == some sampleBytes
-#guard (Proposal.decode (Proposal.encode {format := .v1, bodies := .leaf})).isSome
--- truncation: every proper prefix is refused
-#guard (List.range sampleBytes.length).all fun n =>
-  (Proposal.decode ⟨(sampleBytes.take n).toArray⟩).isNone
--- trailing bytes
-#guard (Proposal.decode ⟨(sampleBytes ++ [0]).toArray⟩).isNone
--- an out-of-range format, skeleton, step and map tag
-#guard (Proposal.decode ⟨#[4, 0, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 1, 1, 13, 0, 0, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 1, 1, 0, 1, 6, 10, 0, 0, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 2, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 0, 0, 0]⟩).map (·.format == .v1) == some true
--- a natural at `natBound`: eleven bytes, refused; the largest ten-byte natural is read
-#guard (Proposal.decode (Proposal.encode
-  { format := .v2, bodies := .node (some (.act (.dec natBound) .ret)) .leaf .leaf })).isNone
-#guard !(({ format := .v2, bodies := .node (some (.act (.dec natBound) .ret)) .leaf .leaf } : Proposal).fits)
-#guard (Proposal.decode ⟨(#[0, 1, 1, 1, 1] ++ (putNat natBound).toArray ++ #[10, 0, 0, 0, 0])⟩).isNone
-#guard (Proposal.decode ⟨(#[0, 1, 1, 1, 1] ++ (putNat (natBound - 1)).toArray ++ #[10, 0, 0, 0, 0])⟩).isSome
--- non-canonical: a non-shortest natural, a boolean byte 2, an option byte 2
-#guard (Proposal.decode ⟨#[0, 1, 1, 1, 1, 0x83, 0x00, 10, 0, 0, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 1, 1, 1, 1, 3, 10, 0, 0, 0, 0]⟩).isSome
-#guard (Proposal.decode ⟨#[0, 1, 1, 4, 1, 2, 10, 0, 0, 0, 0]⟩).isNone
-#guard (Proposal.decode ⟨#[0, 1, 2, 0, 0, 0, 0]⟩).isNone
--- nesting: the deepest skeleton the fuel admits, and one level more
-#guard (Proposal.decode ⟨(#[0, 1, 1] ++ (List.replicate (IxCC.Own.Plain.Certificate.maxDepth - 2) 2).toArray ++
-  #[10, 0, 0, 0, 0])⟩).isSome
-#guard (Proposal.decode ⟨(#[0, 1, 1] ++ (List.replicate (IxCC.Own.Plain.Certificate.maxDepth - 1) 2).toArray ++
-  #[10, 0, 0, 0, 0])⟩).isNone
--- a list count larger than the bytes left
-#guard (Proposal.decode ⟨#[0, 1, 1, 9, 50, 10, 0, 0, 0, 0]⟩).isNone
+-- Hostile-input codec guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.Codec.Own

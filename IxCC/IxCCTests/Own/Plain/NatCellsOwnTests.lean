@@ -2,6 +2,7 @@ import IxCC.Own.Plain.Live
 import IxCC.Own.Plain.Certificate
 import IxCC.Recheck.Codec.Own
 import IxCC.Cfg.Rc.Scoped
+import IxCCTests.GuardRunner
 
 /-! # Ownership in the big-`Nat` mode (`IxCCTests.Own.Plain.NatCellsOwnTests`)
 
@@ -22,6 +23,8 @@ on small programs whose naturals pass `2^63` (literals from `2^70`, products of 
   `admit` accepts it. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.NatCellsOwnTests
 
@@ -106,8 +109,10 @@ private def gateCells (F : Fir.Program) (bodies : Src.NatMap Code) : Bool :=
 
 /-! ## The producer's map is accepted in the mode -/
 
-#guard programs.all fun F => admitsCells F (Live.liveMap F true)
-#guard programs.all fun F => gateCells F (Live.liveMap F true)
+private def _guard_1 (_ : Unit) : Bool :=
+  programs.all fun F => admitsCells F (Live.liveMap F true)
+private def _guard_2 (_ : Unit) : Bool :=
+  programs.all fun F => gateCells F (Live.liveMap F true)
 
 /-! ## Negative controls -/
 
@@ -135,33 +140,42 @@ private def doubleRelease (x : Fir.Var) : Code → Code
 private def cellsMap : Src.NatMap Code := Live.liveMap straight true
 
 -- The product `v1` of `straight` is dead after `v2` and released there.
-#guard (cellsMap.get? 0).any (releases 1)
+private def _guard_3 (_ : Unit) : Bool :=
+  (cellsMap.get? 0).any (releases 1)
 
 -- (i) Its release removed: the cell leaks, and the checker in the mode refuses.
-#guard !admitsCells straight (cellsMap.map (dropRelease 1))
+private def _guard_4 (_ : Unit) : Bool :=
+  !admitsCells straight (cellsMap.map (dropRelease 1))
 
 -- (ii) Its release doubled: the second release has no token, and the checker refuses.
-#guard !admitsCells straight (cellsMap.map (doubleRelease 1))
+private def _guard_5 (_ : Unit) : Bool :=
+  !admitsCells straight (cellsMap.map (doubleRelease 1))
 
 -- (iii) The default mode's map takes no token for a `Nat` result, so it never releases `v1`, and
 -- the checker in the mode refuses it.
-#guard !admitsCells straight (Live.liveMap straight)
-#guard !gateCells straight (Live.liveMap straight)
+private def _guard_6 (_ : Unit) : Bool :=
+  !admitsCells straight (Live.liveMap straight)
+private def _guard_7 (_ : Unit) : Bool :=
+  !gateCells straight (Live.liveMap straight)
 
 -- (iv) The default admission refuses the mode's tag.
-#guard match Certificate.admit straight (Certificate.proposalNatCells straight cellsMap .leaf .leaf) with
-  | .ok _ => false
-  | .error _ => true
+private def _guard_8 (_ : Unit) : Bool :=
+  match Certificate.admit straight (Certificate.proposalNatCells straight cellsMap .leaf .leaf) with
+    | .ok _ => false
+    | .error _ => true
 
 -- A word's `toNat` is a `Nat` result: the producer releases it after its read, and the map with
 -- that release removed leaks and is refused.
-#guard ((Live.liveMap widened true).get? 0).any (releases 2)
-#guard !admitsCells widened ((Live.liveMap widened true).map (dropRelease 2))
+private def _guard_9 (_ : Unit) : Bool :=
+  ((Live.liveMap widened true).get? 0).any (releases 2)
+private def _guard_10 (_ : Unit) : Bool :=
+  !admitsCells widened ((Live.liveMap widened true).map (dropRelease 2))
 
 -- The mode's admission refuses a default-mode certificate of the same map.
-#guard match Certificate.admitNatCells straight (Certificate.proposalFull straight cellsMap .leaf .leaf) with
-  | .ok _ => false
-  | .error _ => true
+private def _guard_11 (_ : Unit) : Bool :=
+  match Certificate.admitNatCells straight (Certificate.proposalFull straight cellsMap .leaf .leaf) with
+    | .ok _ => false
+    | .error _ => true
 
 /-! ## The field of a `Nat.succ`
 
@@ -193,21 +207,29 @@ private def peeled : Fir.Program :=
 private def built : Fir.Program :=
   oneNat (.bind 1 (.ctor natSuccInfo [.var 0]) (.ret (.var 1))) [0] 2
 
-#guard admitsCells peeled (Live.liveMap peeled true)
-#guard gateCells peeled (Live.liveMap peeled true)
-#guard ((Live.liveMap peeled true).get? 0).any (releases 1)
-#guard !admitsCells peeled ((Live.liveMap peeled true).map (dropRelease 1))
+private def _guard_12 (_ : Unit) : Bool :=
+  admitsCells peeled (Live.liveMap peeled true)
+private def _guard_13 (_ : Unit) : Bool :=
+  gateCells peeled (Live.liveMap peeled true)
+private def _guard_14 (_ : Unit) : Bool :=
+  ((Live.liveMap peeled true).get? 0).any (releases 1)
+private def _guard_15 (_ : Unit) : Bool :=
+  !admitsCells peeled ((Live.liveMap peeled true).map (dropRelease 1))
 
 -- In the default mode the field is a borrowed projection: no release, and `admit` accepts it.
-#guard !((Live.liveMap peeled).get? 0).any (releases 1)
-#guard match Certificate.admit peeled (Certificate.proposalFull peeled (Live.liveMap peeled) .leaf .leaf) with
-  | .ok _ => true
-  | .error _ => false
+private def _guard_16 (_ : Unit) : Bool :=
+  !((Live.liveMap peeled).get? 0).any (releases 1)
+private def _guard_17 (_ : Unit) : Bool :=
+  match Certificate.admit peeled (Certificate.proposalFull peeled (Live.liveMap peeled) .leaf .leaf) with
+    | .ok _ => true
+    | .error _ => false
 
-#guard !gateCells built (Live.liveMap built true)
-#guard match Cfg.Rc.generate built (Live.liveMap built) with
-  | some P => Cfg.Rc.checkScopedProgramN false built (Live.liveMap built) P
-  | none => false
+private def _guard_18 (_ : Unit) : Bool :=
+  !gateCells built (Live.liveMap built true)
+private def _guard_19 (_ : Unit) : Bool :=
+  match Cfg.Rc.generate built (Live.liveMap built) with
+    | some P => Cfg.Rc.checkScopedProgramN false built (Live.liveMap built) P
+    | none => false
 
 /-! ## The placements, written out
 
@@ -232,16 +254,21 @@ private def straightDefault : Code :=
   .bind 3 (.prim .natBeq [.var 2, .var 0]) <|
   .ret (.var 2)
 
-#guard (cellsMap.get? 0).any (sameCode · straightCells)
-#guard ((Live.liveMap straight).get? 0).any (sameCode · straightDefault)
-#guard ((Live.liveMap straight false).get? 0).any (sameCode · straightDefault)
+private def _guard_20 (_ : Unit) : Bool :=
+  (cellsMap.get? 0).any (sameCode · straightCells)
+private def _guard_21 (_ : Unit) : Bool :=
+  ((Live.liveMap straight).get? 0).any (sameCode · straightDefault)
+private def _guard_22 (_ : Unit) : Bool :=
+  ((Live.liveMap straight false).get? 0).any (sameCode · straightDefault)
 
 /-! ## The default mode is unchanged -/
 
-#guard programs.all fun F =>
-  match Certificate.admit F (Certificate.proposalFull F (Live.liveMap F) .leaf .leaf) with
-  | .ok _ => true
-  | .error _ => false
+private def _guard_23 (_ : Unit) : Bool :=
+  programs.all fun F =>
+    match Certificate.admit F (Certificate.proposalFull F (Live.liveMap F) .leaf .leaf) with
+    | .ok _ => true
+    | .error _ => false
+
 
 /-! ## FBIP `liveMapCellsFull` regression: `Nat.succ` + `.jp` and `reset`/`reuse` across `natBlt`
 
@@ -314,8 +341,40 @@ private def admitsCellsFull (F : Fir.Program) : Bool :=
     | none => false
   | .error _ => false
 
-#guard admitsCellsFull fbipTreeProg
-#guard ((Live.liveMapCellsFull fbipTreeProg).1.get? 0).any hasResetReuse
-#guard admitsCellsFull succJpProg
+private def _guard_24 (_ : Unit) : Bool := admitsCellsFull fbipTreeProg
+private def _guard_25 (_ : Unit) : Bool :=
+  ((Live.liveMapCellsFull fbipTreeProg).1.get? 0).any hasResetReuse
+private def _guard_26 (_ : Unit) : Bool := admitsCellsFull succJpProg
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.NatCellsOwnTests"
+  r.check "L109" (_guard_1 ())
+  r.check "L110" (_guard_2 ())
+  r.check "L138" (_guard_3 ())
+  r.check "L141" (_guard_4 ())
+  r.check "L144" (_guard_5 ())
+  r.check "L148" (_guard_6 ())
+  r.check "L149" (_guard_7 ())
+  r.check "L152" (_guard_8 ())
+  r.check "L158" (_guard_9 ())
+  r.check "L159" (_guard_10 ())
+  r.check "L162" (_guard_11 ())
+  r.check "L196" (_guard_12 ())
+  r.check "L197" (_guard_13 ())
+  r.check "L198" (_guard_14 ())
+  r.check "L199" (_guard_15 ())
+  r.check "L202" (_guard_16 ())
+  r.check "L203" (_guard_17 ())
+  r.check "L207" (_guard_18 ())
+  r.check "L208" (_guard_19 ())
+  r.check "L235" (_guard_20 ())
+  r.check "L236" (_guard_21 ())
+  r.check "L237" (_guard_22 ())
+  r.check "L241" (_guard_23 ())
+  r.check "L372" (_guard_24 ())
+  r.check "L373" (_guard_25 ())
+  r.check "L374" (_guard_26 ())
+  r.finish
 
 end IxCCTests.Own.Plain.NatCellsOwnTests

@@ -1,4 +1,5 @@
 import IxCC.Word.Proof
+import IxCCTests.GuardRunner
 
 /-!
 # Exhaustive Edge-Case & Differential Test Corpus for `IxCC.Word`
@@ -9,6 +10,8 @@ powers of two, shift/rotate counts `≥ 64` and `≥ 32`, `MIN / -1`, `x / 0`,
 T-rounding across all 4 sign quadrants, and differential checks against Lean
 `BitVec`, `Int64`, `Int32`, `UInt64`, and `UInt32`.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Word.WordTests
 
@@ -81,7 +84,8 @@ private def testMul128 : Bool :=
     lo.toNat + 2 ^ 32 * hi.toNat == a.toNat * b.toNat
   edges && pairs64 && pairs32
 
-#guard testMul128 == true
+private def _guard_1 (_ : Unit) : Bool :=
+  testMul128 == true
 
 /-! ## 2. Add-with-Carry & Sub-with-Borrow -/
 
@@ -118,7 +122,8 @@ private def testAddCarrySubBorrow : Bool :=
       (d.toNat + b.toNat + cin == a.toNat + (if bo then 2 ^ 32 else 0))
   edges && pairs64 && pairs32
 
-#guard testAddCarrySubBorrow == true
+private def _guard_2 (_ : Unit) : Bool :=
+  testAddCarrySubBorrow == true
 
 /-! ## 3. Bit Rotations (Including Shifts ≥ 64 & ≥ 32) -/
 
@@ -161,7 +166,8 @@ private def testRotates : Bool :=
     r.toBitVec == x.toBitVec.rotateRight k.toNat
   edges && diff64 && diff32
 
-#guard testRotates == true
+private def _guard_3 (_ : Unit) : Bool :=
+  testRotates == true
 
 /-! ## 4. Byte Swaps (`bswap64`, `bswap32`, `bswap16`) -/
 
@@ -184,7 +190,8 @@ private def testBswap : Bool :=
     fun x => bswap16 (bswap16 x) == x
   edges && inv64 && inv32 && inv16
 
-#guard testBswap == true
+private def _guard_4 (_ : Unit) : Bool :=
+  testBswap == true
 
 /-! ## 5. Population Count (`popcnt64`, `popcnt32`) -/
 
@@ -219,7 +226,8 @@ private def testPopcnt : Bool :=
     ((popcnt32 (~~~x)).toNat + (popcnt32 x).toNat == 32)
   edges && props64 && disj64 && pow64 && props32
 
-#guard testPopcnt == true
+private def _guard_5 (_ : Unit) : Bool :=
+  testPopcnt == true
 
 /-! ## 6. Leading & Trailing Zero Counts (`clz64`, `ctz64`, `clz32`, `ctz32`) -/
 
@@ -263,7 +271,8 @@ private def testClzCtz : Bool :=
       (lz == 31 - x.toNat.log2)
   edges && p64 && p32 && props64 && props32
 
-#guard testClzCtz == true
+private def _guard_6 (_ : Unit) : Bool :=
+  testClzCtz == true
 
 /-! ## 7. Signed 2's-Complement Division & Remainder (`sdiv64`, `srem64`, `sdiv32`, `srem32`) -/
 
@@ -309,7 +318,8 @@ private def testSignedDivRem : Bool :=
     (r.toBitVec == a.toBitVec.srem b.toBitVec)
   edges && diff64 && diff32
 
-#guard testSignedDivRem == true
+private def _guard_7 (_ : Unit) : Bool :=
+  testSignedDivRem == true
 
 /-! ## 8. Wrapping & Saturating Arithmetic Helpers -/
 
@@ -334,7 +344,8 @@ private def testWrappingSaturating : Bool :=
     (saturatingSub32 a b).toNat == a.toNat - b.toNat
   edges && pairs64 && pairs32
 
-#guard testWrappingSaturating == true
+private def _guard_8 (_ : Unit) : Bool :=
+  testWrappingSaturating == true
 
 /-! ## 9. Theorem API Witness Checks -/
 
@@ -372,5 +383,19 @@ def main : IO Unit := do
     if !ok then
       throw (IO.userError s!"WordTests failed: {name}")
   IO.println s!"WordTests ok: {checks.length}/{checks.length} IxCC.Word suites passed"
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Word.WordTests"
+  r.check "L84" (_guard_1 ())
+  r.check "L121" (_guard_2 ())
+  r.check "L164" (_guard_3 ())
+  r.check "L187" (_guard_4 ())
+  r.check "L222" (_guard_5 ())
+  r.check "L266" (_guard_6 ())
+  r.check "L312" (_guard_7 ())
+  r.check "L337" (_guard_8 ())
+  r.finish
 
 end IxCCTests.Word.WordTests

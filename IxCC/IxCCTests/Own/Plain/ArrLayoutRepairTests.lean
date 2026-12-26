@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Live
 import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Lir.Semantics
+import IxCCTests.GuardRunner
 
 /-! # Per-function repair of the array-route layout (`Cfg.Rc.Raw.repairCert`, `inferArr`)
 
@@ -19,6 +20,8 @@ uses it. These tests show:
    with `natOverflow` (never a wrong value) where the tagged result leaves `2^63`. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.ArrLayoutRepairTests
 
@@ -85,26 +88,41 @@ private def inferred : Fir.Shape.ShapeCert := (Fir.ShapeInfer.run prog).1
 
 /-! ## 1. Which registers are raw -/
 
-#guard (Fir.ShapeInfer.run prog).2
-#guard Raw.arrLayoutOk prog (Raw.inferArr prog)
+private def _guard_1 (_ : Unit) : Bool :=
+  (Fir.ShapeInfer.run prog).2
+private def _guard_2 (_ : Unit) : Bool :=
+  Raw.arrLayoutOk prog (Raw.inferArr prog)
 -- the loop's counter, accumulator and their products are raw
-#guard (Raw.inferArr prog).varWidth 1 2 == some .w8
-#guard (Raw.inferArr prog).varWidth 1 9 == some .w32
-#guard (Raw.inferArr prog).varWidth 1 5 == some .w16
+private def _guard_3 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 1 2 == some .w8
+private def _guard_4 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 1 9 == some .w32
+private def _guard_5 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 1 5 == some .w16
 -- the masked argument of the export is raw; the export's parameter is not
-#guard (Raw.inferArr prog).varWidth 0 1 == some .w8
-#guard (Raw.inferArr prog).varWidth 0 0 == none
+private def _guard_6 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 0 1 == some .w8
+private def _guard_7 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 0 0 == none
 -- the unbounded `x + 1` and the call's result are raw at 64 bits, the sum overflow-checked;
 -- `x` comes from the export's parameter (shape `.any`) and stays tagged
-#guard (Raw.inferArr prog).varWidth 2 0 == none
-#guard (Raw.inferArr prog).varWidth 2 1 == some .w64
-#guard (Raw.inferArr prog).varWidth 0 3 == some .w64
-#guard (Raw.inferArr prog).checkedVar 2 1
-#guard !(Raw.inferArr prog).checkedVar 1 9
-#guard (Raw.inferArr prog).retWidth 2 == some .w64
+private def _guard_8 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 2 0 == none
+private def _guard_9 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 2 1 == some .w64
+private def _guard_10 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).varWidth 0 3 == some .w64
+private def _guard_11 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).checkedVar 2 1
+private def _guard_12 (_ : Unit) : Bool :=
+  !(Raw.inferArr prog).checkedVar 1 9
+private def _guard_13 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).retWidth 2 == some .w64
 -- an internal result is raw, the export's is not
-#guard (Raw.inferArr prog).retWidth 1 == some .w32
-#guard (Raw.inferArr prog).retWidth 0 == none
+private def _guard_14 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).retWidth 1 == some .w32
+private def _guard_15 (_ : Unit) : Bool :=
+  (Raw.inferArr prog).retWidth 0 == none
 
 /-! ## 2. Repair of a certificate wrong in one function -/
 
@@ -122,41 +140,49 @@ private def wrongPoly : Fir.Shape.ShapeCert :=
     funs := inferred.funs.insert 1
       { inferred.fn 1 with vars := (inferred.fn 1).vars.insert 9 (.natLt 5) } }
 
-#guard !Fir.Shape.check prog wrongBump
-#guard !Fir.Shape.check prog wrongPoly
+private def _guard_16 (_ : Unit) : Bool :=
+  !Fir.Shape.check prog wrongBump
+private def _guard_17 (_ : Unit) : Bool :=
+  !Fir.Shape.check prog wrongPoly
 -- before repair, a layout over either certificate is rejected as a whole
-#guard !Raw.arrLayoutOk prog (Raw.layoutOfCert prog wrongBump)
-#guard !Raw.arrLayoutOk prog (Raw.layoutOfCert prog wrongPoly)
+private def _guard_18 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (Raw.layoutOfCert prog wrongBump)
+private def _guard_19 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (Raw.layoutOfCert prog wrongPoly)
 
 private def repairedBump : Option Fir.Shape.ShapeCert := Raw.repairCert prog wrongBump
 private def repairedPoly : Option Fir.Shape.ShapeCert := Raw.repairCert prog wrongPoly
 
-#guard match repairedBump with
-  | none => false
-  | some sc =>
-    let L := Raw.layoutOfCert prog sc
-    Fir.Shape.check prog sc && Raw.arrLayoutOk prog L &&
-      -- `bump` lost its claims, the loop kept every raw register and its raw result
-      (sc.fn 2).ret == .any &&
-      L.varWidth 1 2 == some .w8 && L.varWidth 1 9 == some .w32 && L.retWidth 1 == some .w32 &&
-      L.varWidth 0 1 == some .w8
+private def _guard_20 (_ : Unit) : Bool :=
+  match repairedBump with
+    | none => false
+    | some sc =>
+      let L := Raw.layoutOfCert prog sc
+      Fir.Shape.check prog sc && Raw.arrLayoutOk prog L &&
+        -- `bump` lost its claims, the loop kept every raw register and its raw result
+        (sc.fn 2).ret == .any &&
+        L.varWidth 1 2 == some .w8 && L.varWidth 1 9 == some .w32 && L.retWidth 1 == some .w32 &&
+        L.varWidth 0 1 == some .w8
 
-#guard match repairedPoly with
-  | none => false
-  | some sc =>
-    let L := Raw.layoutOfCert prog sc
-    Fir.Shape.check prog sc && Raw.arrLayoutOk prog L &&
-      -- the loop is generic now; the export still holds its masked argument raw
-      L.varWidth 1 2 == none && L.retWidth 1 == none &&
-      L.varWidth 0 1 == some .w8
+private def _guard_21 (_ : Unit) : Bool :=
+  match repairedPoly with
+    | none => false
+    | some sc =>
+      let L := Raw.layoutOfCert prog sc
+      Fir.Shape.check prog sc && Raw.arrLayoutOk prog L &&
+        -- the loop is generic now; the export still holds its masked argument raw
+        L.varWidth 1 2 == none && L.retWidth 1 == none &&
+        L.varWidth 0 1 == some .w8
 
 -- an intact certificate is returned unchanged
-#guard match Raw.repairCert prog inferred with
-  | none => false
-  | some sc => (Raw.layoutOfCert prog sc).varWidth 1 9 == some .w32
+private def _guard_22 (_ : Unit) : Bool :=
+  match Raw.repairCert prog inferred with
+    | none => false
+    | some sc => (Raw.layoutOfCert prog sc).varWidth 1 9 == some .w32
 
 -- the trivial layout, the previous answer to any failure, has no raw register
-#guard (Raw.trivialArrLayout prog).varWidth 1 2 == none
+private def _guard_23 (_ : Unit) : Bool :=
+  (Raw.trivialArrLayout prog).varWidth 1 2 == none
 
 /-! ## 3. Wrong layouts are rejected -/
 
@@ -166,17 +192,24 @@ private def withVar (L : Raw.ArrLayout) (f x : Nat) (w : Src.Width) : Raw.ArrLay
   { L with vars := L.vars.insert f ((L.vars.getD f .leaf).insert x w) }
 
 -- a raw register on an unbounded `Nat` narrower than 64 bits
-#guard !Raw.arrLayoutOk prog (withVar good 2 1 .w8)
-#guard !Raw.arrLayoutOk prog (withVar good 2 1 .w32)
+private def _guard_24 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (withVar good 2 1 .w8)
+private def _guard_25 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (withVar good 2 1 .w32)
 -- a raw register narrower than its bound (the accumulator is `< 2^24`)
-#guard !Raw.arrLayoutOk prog (withVar good 1 9 .w16)
+private def _guard_26 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (withVar good 1 9 .w16)
 -- a raw parameter or a raw result of the export
-#guard !Raw.arrLayoutOk prog (withVar good 0 0 .w64)
-#guard !Raw.arrLayoutOk prog { good with rets := good.rets.insert 0 .w64 }
+private def _guard_27 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog (withVar good 0 0 .w64)
+private def _guard_28 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog { good with rets := good.rets.insert 0 .w64 }
 -- a raw result of an unbounded function narrower than 64 bits
-#guard !Raw.arrLayoutOk prog { good with rets := good.rets.insert 2 .w32 }
+private def _guard_29 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog { good with rets := good.rets.insert 2 .w32 }
 -- the right registers over a certificate that does not check
-#guard !Raw.arrLayoutOk prog { good with cert := wrongBump }
+private def _guard_30 (_ : Unit) : Bool :=
+  !Raw.arrLayoutOk prog { good with cert := wrongBump }
 
 /-! ## 4. Agreement with the source evaluator at the word boundaries -/
 
@@ -213,17 +246,57 @@ private def agrees (lp : Lir.Program) (x : Nat) : Bool :=
   | some v, some none => 2 ^ 63 ≤ v
   | _, _ => false
 
-#guard match lowerArray prog with
-  | none => false
-  | some lp =>
-    [0, 1, 5, 31, 32, 1000, 2 ^ 62 - 1, 2 ^ 62, 2 ^ 62 + 1, 2 ^ 63 - 300, 2 ^ 63 - 2,
-      2 ^ 63 - 1].all (agrees lp)
+private def _guard_31 (_ : Unit) : Bool :=
+  match lowerArray prog with
+    | none => false
+    | some lp =>
+      [0, 1, 5, 31, 32, 1000, 2 ^ 62 - 1, 2 ^ 62, 2 ^ 62 + 1, 2 ^ 63 - 300, 2 ^ 63 - 2,
+        2 ^ 63 - 1].all (agrees lp)
 
 -- an input whose result is an immediate succeeds; results at or above `2^63` fail
-#guard match lowerArray prog with
-  | none => false
-  | some lp =>
-    evalLir lp [2 ^ 62] == some (evalFir [2 ^ 62]) &&
-      evalLir lp [2 ^ 63 - 2] == some none && evalLir lp [2 ^ 63 - 1] == some none
+private def _guard_32 (_ : Unit) : Bool :=
+  match lowerArray prog with
+    | none => false
+    | some lp =>
+      evalLir lp [2 ^ 62] == some (evalFir [2 ^ 62]) &&
+        evalLir lp [2 ^ 63 - 2] == some none && evalLir lp [2 ^ 63 - 1] == some none
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.ArrLayoutRepairTests"
+  r.check "L88" (_guard_1 ())
+  r.check "L89" (_guard_2 ())
+  r.check "L91" (_guard_3 ())
+  r.check "L92" (_guard_4 ())
+  r.check "L93" (_guard_5 ())
+  r.check "L95" (_guard_6 ())
+  r.check "L96" (_guard_7 ())
+  r.check "L99" (_guard_8 ())
+  r.check "L100" (_guard_9 ())
+  r.check "L101" (_guard_10 ())
+  r.check "L102" (_guard_11 ())
+  r.check "L103" (_guard_12 ())
+  r.check "L104" (_guard_13 ())
+  r.check "L106" (_guard_14 ())
+  r.check "L107" (_guard_15 ())
+  r.check "L125" (_guard_16 ())
+  r.check "L126" (_guard_17 ())
+  r.check "L128" (_guard_18 ())
+  r.check "L129" (_guard_19 ())
+  r.check "L134" (_guard_20 ())
+  r.check "L144" (_guard_21 ())
+  r.check "L154" (_guard_22 ())
+  r.check "L159" (_guard_23 ())
+  r.check "L169" (_guard_24 ())
+  r.check "L170" (_guard_25 ())
+  r.check "L172" (_guard_26 ())
+  r.check "L174" (_guard_27 ())
+  r.check "L175" (_guard_28 ())
+  r.check "L177" (_guard_29 ())
+  r.check "L179" (_guard_30 ())
+  r.check "L216" (_guard_31 ())
+  r.check "L223" (_guard_32 ())
+  r.finish
 
 end IxCCTests.Own.Plain.ArrLayoutRepairTests

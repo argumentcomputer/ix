@@ -363,38 +363,6 @@ theorem _root_.IxCC.Src.Hints.ofBytes_encode (h : Hints) (hf : h.fits = true) :
     Src.Hints.ofBytes h.encode = .ok h := by
   simp [Src.Hints.ofBytes, Src.Hints.decode_encode h hf]
 
-private def addr (b : UInt8) : Ixon.Address :=
-  ⟨⟨(List.replicate 64 b).toArray⟩, by simp [ByteArray.size]⟩
-
-private def sample : Hints :=
-  { roots := #[(addr 1, some "main"), (addr 2, none)]
-    proposals := #[
-      { kind := .eqn, subject := addr 3, theorem? := some (addr 4), name? := some "f" },
-      { kind := .limb, subject := addr 5, theorem? := some (addr 6) },
-      { kind := .csimp, subject := addr 11, target? := some (addr 12),
-        theorem? := some (addr 13), name? := some "c" },
-      { kind := .guess, subject := addr 7, checker? := some (addr 8), theorem? := some (addr 9),
-        comp? := some (addr 10), name? := some "g" }] }
-
-#guard (Src.Hints.decode (Src.Hints.encode sample)).map (putHints ·) == some (putHints sample)
-#guard (Src.Hints.decode (Src.Hints.encode sample)).map (·.proposals.size) == some 4
-#guard (Src.Hints.decode (Src.Hints.encode {})).map (·.roots.size) == some 0
-#guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.push 0⟩).isNone
-#guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.pop⟩).isNone
-#guard Src.Hints.fits sample
-#guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map (putHints ·) ==
-  some (putHints sample)
-#guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map
-  (fun h => h.proposals[2]?.map fun p => (p.kind, p.target? == some (addr 12))) ==
-  some (some (.csimp, true))
-#guard !proposalFits { kind := .csimp, subject := addr 11, theorem? := some (addr 13) }
-#guard !(Src.Hints.ofBytes ⟨(Src.Hints.encode sample).data.push 0⟩ matches .ok _)
-#guard !Src.Hints.fits { sample with proposals := sample.proposals.reverse }
-#guard (getAddress (List.replicate 63 0)).isNone
-#guard getTheoremKind (putTheoremKind .csimp) == some (.csimp, [])
-#guard getTheoremKind [3] == some (.csimp, [])
-#guard (getTheoremKind [4]).isNone
-#guard (getName [2, 0xC3, 0x28]).isNone
-#guard (getName [2, 0x68, 0x69]).map (·.1) == some "hi"
+-- Hints codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.Codec

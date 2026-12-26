@@ -2,6 +2,7 @@ import IxCC.Lir.Opt.Trmc
 import IxCC.Lir.Opt.Driver
 import IxCC.Lir.Proof.Opt.Trmc
 import IxCC.Lir.WellFormed
+import IxCCTests.GuardRunner
 
 /-!
 # Certified Single-Pass LIR TRMC (`Lir.Opt.Trmc`) Tests
@@ -18,6 +19,8 @@ Compile-time `#guard` tests exercising:
    mutually-recursive, and double-self-call functions, plus a concrete
    aliasing-hole witness illustrating why `HoleIsolated` is required.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Lir.Opt.TrmcTests
 
@@ -139,11 +142,16 @@ private def appendProg : Program :=
 private def appendTrmc : Program :=
   trmcProgram appendProg
 
-#guard appendProg.wellFormed
-#guard appendTrmc.wellFormed
-#guard checkTrmcFunc appendProg 0 == true
-#guard hasAnyCall (appendTrmc.funcs[0]!) == false
-#guard hasSelfCallOrTail 0 (appendTrmc.funcs[0]!) == false
+private def _guard_1 (_ : Unit) : Bool :=
+  appendProg.wellFormed
+private def _guard_2 (_ : Unit) : Bool :=
+  appendTrmc.wellFormed
+private def _guard_3 (_ : Unit) : Bool :=
+  checkTrmcFunc appendProg 0 == true
+private def _guard_4 (_ : Unit) : Bool :=
+  hasAnyCall (appendTrmc.funcs[0]!) == false
+private def _guard_5 (_ : Unit) : Bool :=
+  hasSelfCallOrTail 0 (appendTrmc.funcs[0]!) == false
 
 private def testAppendCase (n : Nat) : Bool :=
   let xsVals := (List.range n).map fun i => UInt64.ofNat (10 + i)
@@ -157,14 +165,19 @@ private def testAppendCase (n : Nat) : Bool :=
   | .ok ([head], mf) => readList mf head (n + 10) == xsVals ++ ysVals
   | _ => false
 
-#guard testAppendCase 0
-#guard testAppendCase 1
-#guard testAppendCase 2
-#guard testAppendCase 10
-#guard testAppendCase 50
+private def _guard_6 (_ : Unit) : Bool :=
+  testAppendCase 0
+private def _guard_7 (_ : Unit) : Bool :=
+  testAppendCase 1
+private def _guard_8 (_ : Unit) : Bool :=
+  testAppendCase 2
+private def _guard_9 (_ : Unit) : Bool :=
+  testAppendCase 10
+private def _guard_10 (_ : Unit) : Bool :=
+  testAppendCase 50
 
 -- O(1) stack depth check on n = 50: source reaches depth 51, TRMC stays at depth 1.
-#guard
+private def _guard_11 (_ : Unit) : Bool :=
   let xsVals := (List.range 50).map fun i => UInt64.ofNat (1 + i)
   let (xsPtr, nextAddr, m1) := makeList (initMem memHeap) memHeap xsVals
   let (ysPtr, _, m2) := makeList m1 nextAddr [99, 100]
@@ -213,11 +226,16 @@ private def mapAdd1Prog : Program :=
 private def mapAdd1Trmc : Program :=
   trmcProgram mapAdd1Prog
 
-#guard mapAdd1Prog.wellFormed
-#guard mapAdd1Trmc.wellFormed
-#guard checkTrmcFunc mapAdd1Prog 0 == true
-#guard hasAnyCall (mapAdd1Trmc.funcs[0]!) == false
-#guard hasSelfCallOrTail 0 (mapAdd1Trmc.funcs[0]!) == false
+private def _guard_12 (_ : Unit) : Bool :=
+  mapAdd1Prog.wellFormed
+private def _guard_13 (_ : Unit) : Bool :=
+  mapAdd1Trmc.wellFormed
+private def _guard_14 (_ : Unit) : Bool :=
+  checkTrmcFunc mapAdd1Prog 0 == true
+private def _guard_15 (_ : Unit) : Bool :=
+  hasAnyCall (mapAdd1Trmc.funcs[0]!) == false
+private def _guard_16 (_ : Unit) : Bool :=
+  hasSelfCallOrTail 0 (mapAdd1Trmc.funcs[0]!) == false
 
 private def testMapAdd1Case (n : Nat) : Bool :=
   let xsVals := (List.range n).map fun i => UInt64.ofNat (100 + 3 * i)
@@ -231,14 +249,19 @@ private def testMapAdd1Case (n : Nat) : Bool :=
       readList mf xsPtr (n + 10) == xsVals
   | _ => false
 
-#guard testMapAdd1Case 0
-#guard testMapAdd1Case 1
-#guard testMapAdd1Case 2
-#guard testMapAdd1Case 10
-#guard testMapAdd1Case 50
+private def _guard_17 (_ : Unit) : Bool :=
+  testMapAdd1Case 0
+private def _guard_18 (_ : Unit) : Bool :=
+  testMapAdd1Case 1
+private def _guard_19 (_ : Unit) : Bool :=
+  testMapAdd1Case 2
+private def _guard_20 (_ : Unit) : Bool :=
+  testMapAdd1Case 10
+private def _guard_21 (_ : Unit) : Bool :=
+  testMapAdd1Case 50
 
 -- O(1) stack depth check on fresh-alloc n = 50
-#guard
+private def _guard_22 (_ : Unit) : Bool :=
   let xsVals := (List.range 50).map fun i => UInt64.ofNat (7 + i)
   let (xsPtr, freeAddr, m1) := makeList (initMem memHeap) memHeap xsVals
   let m2 := match m1.write? .w64 memCtx freeAddr with | .ok m => m | .error _ => m1
@@ -289,11 +312,16 @@ private def filterEvenProg : Program :=
 private def filterEvenTrmc : Program :=
   trmcProgram filterEvenProg
 
-#guard filterEvenProg.wellFormed
-#guard filterEvenTrmc.wellFormed
-#guard checkTrmcFunc filterEvenProg 0 == true
-#guard hasAnyCall (filterEvenTrmc.funcs[0]!) == false
-#guard hasSelfCallOrTail 0 (filterEvenTrmc.funcs[0]!) == false
+private def _guard_23 (_ : Unit) : Bool :=
+  filterEvenProg.wellFormed
+private def _guard_24 (_ : Unit) : Bool :=
+  filterEvenTrmc.wellFormed
+private def _guard_25 (_ : Unit) : Bool :=
+  checkTrmcFunc filterEvenProg 0 == true
+private def _guard_26 (_ : Unit) : Bool :=
+  hasAnyCall (filterEvenTrmc.funcs[0]!) == false
+private def _guard_27 (_ : Unit) : Bool :=
+  hasSelfCallOrTail 0 (filterEvenTrmc.funcs[0]!) == false
 
 private def testFilterEvenCase (n : Nat) : Bool :=
   let xsVals := (List.range n).map fun i => UInt64.ofNat (i + 1)
@@ -305,14 +333,19 @@ private def testFilterEvenCase (n : Nat) : Bool :=
   | .ok ([head], mf) => readList mf head (n + 10) == expected
   | _ => false
 
-#guard testFilterEvenCase 0
-#guard testFilterEvenCase 1
-#guard testFilterEvenCase 2
-#guard testFilterEvenCase 10
-#guard testFilterEvenCase 50
+private def _guard_28 (_ : Unit) : Bool :=
+  testFilterEvenCase 0
+private def _guard_29 (_ : Unit) : Bool :=
+  testFilterEvenCase 1
+private def _guard_30 (_ : Unit) : Bool :=
+  testFilterEvenCase 2
+private def _guard_31 (_ : Unit) : Bool :=
+  testFilterEvenCase 10
+private def _guard_32 (_ : Unit) : Bool :=
+  testFilterEvenCase 50
 
 -- O(1) stack depth check on filterEven n = 50: source reaches depth 26, TRMC stays at depth 1.
-#guard
+private def _guard_33 (_ : Unit) : Bool :=
   let xsVals := (List.range 50).map fun i => UInt64.ofNat (i + 1)
   let (xsPtr, _, m1) := makeList (initMem memHeap) memHeap xsVals
   match runMaxStack filterEvenProg [xsPtr] m1 memCtx,
@@ -340,11 +373,15 @@ private def callerWrapperProg : Program :=
 private def callerWrapperTrmc : Program :=
   trmcProgram callerWrapperProg
 
-#guard callerWrapperProg.wellFormed
-#guard callerWrapperTrmc.wellFormed
-#guard checkTrmcFunc callerWrapperProg 0 == true
-#guard checkTrmcFunc callerWrapperProg 1 == false
-#guard
+private def _guard_34 (_ : Unit) : Bool :=
+  callerWrapperProg.wellFormed
+private def _guard_35 (_ : Unit) : Bool :=
+  callerWrapperTrmc.wellFormed
+private def _guard_36 (_ : Unit) : Bool :=
+  checkTrmcFunc callerWrapperProg 0 == true
+private def _guard_37 (_ : Unit) : Bool :=
+  checkTrmcFunc callerWrapperProg 1 == false
+private def _guard_38 (_ : Unit) : Bool :=
   let xsVals := (List.range 50).map fun i => UInt64.ofNat (42 + i)
   let (xsPtr, nextAddr, m1) := makeList (initMem memHeap) memHeap xsVals
   let (ysPtr, _, m2) := makeList m1 nextAddr [777]
@@ -375,8 +412,10 @@ private def negPostArithProg : Program :=
       ] }],
     main := 0 }
 
-#guard checkTrmcFunc negPostArithProg 0 == false
-#guard trmcProgram negPostArithProg == negPostArithProg
+private def _guard_39 (_ : Unit) : Bool :=
+  checkTrmcFunc negPostArithProg 0 == false
+private def _guard_40 (_ : Unit) : Bool :=
+  trmcProgram negPostArithProg == negPostArithProg
 
 -- 5b. Wrong return register (`ret r` instead of `ret cell`)
 private def negWrongRetProg : Program :=
@@ -396,8 +435,10 @@ private def negWrongRetProg : Program :=
       ] }],
     main := 0 }
 
-#guard checkTrmcFunc negWrongRetProg 0 == false
-#guard trmcProgram negWrongRetProg == negWrongRetProg
+private def _guard_41 (_ : Unit) : Bool :=
+  checkTrmcFunc negWrongRetProg 0 == false
+private def _guard_42 (_ : Unit) : Bool :=
+  trmcProgram negWrongRetProg == negWrongRetProg
 
 -- 5c. External tail-call (`tail g args`, `g ≠ fnId`) rejected
 private def negExtTailProg : Program :=
@@ -419,8 +460,10 @@ private def negExtTailProg : Program :=
       ] }
   { funcs := #[f, helper], main := 0 }
 
-#guard checkTrmcFunc negExtTailProg 0 == false
-#guard trmcProgram negExtTailProg == negExtTailProg
+private def _guard_43 (_ : Unit) : Bool :=
+  checkTrmcFunc negExtTailProg 0 == false
+private def _guard_44 (_ : Unit) : Bool :=
+  trmcProgram negExtTailProg == negExtTailProg
 
 -- 5d. Mutual recursion (`f → g → f`) rejected by `noMutualRecursion`
 private def negMutualRecProg : Program :=
@@ -448,8 +491,10 @@ private def negMutualRecProg : Program :=
       ] }
   { funcs := #[f, g], main := 0 }
 
-#guard checkTrmcFunc negMutualRecProg 0 == false
-#guard trmcProgram negMutualRecProg == negMutualRecProg
+private def _guard_45 (_ : Unit) : Bool :=
+  checkTrmcFunc negMutualRecProg 0 == false
+private def _guard_46 (_ : Unit) : Bool :=
+  trmcProgram negMutualRecProg == negMutualRecProg
 
 -- 5e. Extra self-call in prefix rejected
 private def negDoubleCallProg : Program :=
@@ -470,8 +515,10 @@ private def negDoubleCallProg : Program :=
       ] }],
     main := 0 }
 
-#guard checkTrmcFunc negDoubleCallProg 0 == false
-#guard trmcProgram negDoubleCallProg == negDoubleCallProg
+private def _guard_47 (_ : Unit) : Bool :=
+  checkTrmcFunc negDoubleCallProg 0 == false
+private def _guard_48 (_ : Unit) : Bool :=
+  trmcProgram negDoubleCallProg == negDoubleCallProg
 
 /-! ## 6. Aliasing-hole counterexample witnessing necessity of `HoleIsolated` -/
 
@@ -500,7 +547,7 @@ private def aliasHoleProg : Program :=
     main := 0 }
 
 -- Syntactically TRMC-shaped, yet violates `HoleIsolated`: proves the side condition is tight!
-#guard
+private def _guard_49 (_ : Unit) : Bool :=
   let m0 := initMem 0xAAAA
   let m1 := match m0.write? .w64 (memHeap + 16) 0xAAAA with | .ok m => m | .error _ => m0
   -- Point ctx+0 directly at the first iteration's pending hole (`memHeap + 16`)
@@ -543,14 +590,83 @@ private def bigLoopedCaf : Func :=
   { params := [], results := 1
     blocks := chain.push { params := [], body := #[], term := .br .eq .w64 (.imm 0) (.imm 0) ⟨0, []⟩ ⟨1601, []⟩ } }
 
-#guard hasBackEdge bigAcyclicCaf == false
-#guard isTrivialStub bigAcyclicCaf == true
-#guard hasBackEdge bigLoopedCaf == true
-#guard isTrivialStub bigLoopedCaf == false
+private def _guard_50 (_ : Unit) : Bool :=
+  hasBackEdge bigAcyclicCaf == false
+private def _guard_51 (_ : Unit) : Bool :=
+  isTrivialStub bigAcyclicCaf == true
+private def _guard_52 (_ : Unit) : Bool :=
+  hasBackEdge bigLoopedCaf == true
+private def _guard_53 (_ : Unit) : Bool :=
+  isTrivialStub bigLoopedCaf == false
 
 -- `recheckTrmc` rejects a mismatched candidate and accepts `trmcProgram` output
-#guard (recheckTrmc appendProg appendProg).isOk == false
-#guard (recheckTrmc appendProg appendTrmc).isOk == true
-#guard (runWithTrmcChecked appendProg).isOk == true
+private def _guard_54 (_ : Unit) : Bool :=
+  (recheckTrmc appendProg appendProg).isOk == false
+private def _guard_55 (_ : Unit) : Bool :=
+  (recheckTrmc appendProg appendTrmc).isOk == true
+private def _guard_56 (_ : Unit) : Bool :=
+  (runWithTrmcChecked appendProg).isOk == true
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Lir.Opt.TrmcTests"
+  r.check "L142" (_guard_1 ())
+  r.check "L143" (_guard_2 ())
+  r.check "L144" (_guard_3 ())
+  r.check "L145" (_guard_4 ())
+  r.check "L146" (_guard_5 ())
+  r.check "L160" (_guard_6 ())
+  r.check "L161" (_guard_7 ())
+  r.check "L162" (_guard_8 ())
+  r.check "L163" (_guard_9 ())
+  r.check "L164" (_guard_10 ())
+  r.check "L167" (_guard_11 ())
+  r.check "L216" (_guard_12 ())
+  r.check "L217" (_guard_13 ())
+  r.check "L218" (_guard_14 ())
+  r.check "L219" (_guard_15 ())
+  r.check "L220" (_guard_16 ())
+  r.check "L234" (_guard_17 ())
+  r.check "L235" (_guard_18 ())
+  r.check "L236" (_guard_19 ())
+  r.check "L237" (_guard_20 ())
+  r.check "L238" (_guard_21 ())
+  r.check "L241" (_guard_22 ())
+  r.check "L292" (_guard_23 ())
+  r.check "L293" (_guard_24 ())
+  r.check "L294" (_guard_25 ())
+  r.check "L295" (_guard_26 ())
+  r.check "L296" (_guard_27 ())
+  r.check "L308" (_guard_28 ())
+  r.check "L309" (_guard_29 ())
+  r.check "L310" (_guard_30 ())
+  r.check "L311" (_guard_31 ())
+  r.check "L312" (_guard_32 ())
+  r.check "L315" (_guard_33 ())
+  r.check "L343" (_guard_34 ())
+  r.check "L344" (_guard_35 ())
+  r.check "L345" (_guard_36 ())
+  r.check "L346" (_guard_37 ())
+  r.check "L347" (_guard_38 ())
+  r.check "L378" (_guard_39 ())
+  r.check "L379" (_guard_40 ())
+  r.check "L399" (_guard_41 ())
+  r.check "L400" (_guard_42 ())
+  r.check "L422" (_guard_43 ())
+  r.check "L423" (_guard_44 ())
+  r.check "L451" (_guard_45 ())
+  r.check "L452" (_guard_46 ())
+  r.check "L473" (_guard_47 ())
+  r.check "L474" (_guard_48 ())
+  r.check "L503" (_guard_49 ())
+  r.check "L546" (_guard_50 ())
+  r.check "L547" (_guard_51 ())
+  r.check "L548" (_guard_52 ())
+  r.check "L549" (_guard_53 ())
+  r.check "L552" (_guard_54 ())
+  r.check "L553" (_guard_55 ())
+  r.check "L554" (_guard_56 ())
+  r.finish
 
 end IxCCTests.Lir.Opt.TrmcTests

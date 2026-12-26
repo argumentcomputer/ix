@@ -4,6 +4,7 @@ import IxCCTests.Xv.Support
 import IxCCTests.Xv.Diff
 import IxCCTests.Lir.Kernels
 import IxCCTests.Lir.Gen
+import IxCCTests.GuardRunner
 
 /-!
 # Live-range splitting & rematerialization tests for `Xv.Alloc.GraphColor`
@@ -40,6 +41,8 @@ spill-cost modeling) against `GraphColor.runBaseline`:
    `natMod`) at exact clocks plus 30 generated Lir programs (deterministic and
    chaos allocations) validate 100% and match `Xv.eval == Xl.eval`.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.AllocSplitTests
 
@@ -159,12 +162,13 @@ private def loopCrossCallInvariants : Func VReg :=
   }
   { name := "loopCrossCallInvariants", params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }
 
-#guard match checkAndCompare loopCrossCallInvariants [[0, 10], [1, 10], [6, 7], [15, 42]] with
-  | .ok (p10, base) =>
-      let loopP10 := stackTraffic (blockEdits p10 [1, 2])
-      let loopBase := stackTraffic (blockEdits base [1, 2])
-      loopP10 == 0 && loopP10 < loopBase
-  | .error _ => false
+private def _guard_1 (_ : Unit) : Bool :=
+  match checkAndCompare loopCrossCallInvariants [[0, 10], [1, 10], [6, 7], [15, 42]] with
+    | .ok (p10, base) =>
+        let loopP10 := stackTraffic (blockEdits p10 [1, 2])
+        let loopBase := stackTraffic (blockEdits base [1, 2])
+        loopP10 == 0 && loopP10 < loopBase
+    | .error _ => false
 
 /-! ## Kernel 2: Hot loop with a conditional (non-cold) call branch -/
 
@@ -217,12 +221,13 @@ private def loopConditionalCall : Func VReg :=
   }
   { name := "loopConditionalCall", params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3, b4, b5, b6] }
 
-#guard match checkAndCompare loopConditionalCall [[0, 5], [1, 5], [7, 11], [12, 3]] with
-  | .ok (p10, base) =>
-      let fastP10 := stackTraffic (blockEdits p10 [1, 2, 4, 5])
-      let fastBase := stackTraffic (blockEdits base [1, 2, 4, 5])
-      fastP10 == 0 && fastP10 < fastBase
-  | .error _ => false
+private def _guard_2 (_ : Unit) : Bool :=
+  match checkAndCompare loopConditionalCall [[0, 5], [1, 5], [7, 11], [12, 3]] with
+    | .ok (p10, base) =>
+        let fastP10 := stackTraffic (blockEdits p10 [1, 2, 4, 5])
+        let fastBase := stackTraffic (blockEdits base [1, 2, 4, 5])
+        fastP10 == 0 && fastP10 < fastBase
+    | .error _ => false
 
 /-! ## Kernel 3: 18 simultaneously live constants/`lea`s + hot loop accumulators -/
 
@@ -288,22 +293,24 @@ private def highPressureConstantsLoop : Func VReg :=
   }
   { name := "highPressureConstantsLoop", params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }
 
-#guard match checkAndCompare highPressureConstantsLoop [[0, 7], [1, 7], [5, 13], [10, 99]] with
-  | .ok (p10, base) =>
-      let loopP10 := stackTraffic (blockEdits p10 [1, 2])
-      let loopBase := stackTraffic (blockEdits base [1, 2])
-      loopP10 == 0 && loopP10 < loopBase &&
-        p10.numSlots < base.numSlots &&
-        stackTraffic p10.counts < stackTraffic base.counts
-  | .error _ => false
+private def _guard_3 (_ : Unit) : Bool :=
+  match checkAndCompare highPressureConstantsLoop [[0, 7], [1, 7], [5, 13], [10, 99]] with
+    | .ok (p10, base) =>
+        let loopP10 := stackTraffic (blockEdits p10 [1, 2])
+        let loopBase := stackTraffic (blockEdits base [1, 2])
+        loopP10 == 0 && loopP10 < loopBase &&
+          p10.numSlots < base.numSlots &&
+          stackTraffic p10.counts < stackTraffic base.counts
+    | .error _ => false
 
 -- Also verify `allowRbp := true` (14-register pool) on the 18-value high-pressure loop.
-#guard match checkAndCompare highPressureConstantsLoop [[0, 7], [5, 13]] { allowRbp := true } with
-  | .ok (p10, base) =>
-      let loopP10 := stackTraffic (blockEdits p10 [1, 2])
-      loopP10 == 0 && p10.numSlots ≤ base.numSlots &&
-        stackTraffic p10.counts ≤ stackTraffic base.counts
-  | .error _ => false
+private def _guard_4 (_ : Unit) : Bool :=
+  match checkAndCompare highPressureConstantsLoop [[0, 7], [5, 13]] { allowRbp := true } with
+    | .ok (p10, base) =>
+        let loopP10 := stackTraffic (blockEdits p10 [1, 2])
+        loopP10 == 0 && p10.numSlots ≤ base.numSlots &&
+          stackTraffic p10.counts ≤ stackTraffic base.counts
+    | .error _ => false
 
 /-! ## Kernel 4: Pre-call `.any`-def constants (`hasCallBeforeNextUse`) -/
 
@@ -336,10 +343,11 @@ private def preCallAnyDefConstants : Func VReg :=
   }
   { name := "preCallAnyDefConstants", params := [0], results := 1, blocks := #[b0] }
 
-#guard match checkAndCompare preCallAnyDefConstants [[0], [7], [42]] with
-  | .ok (p10, base) =>
-      p10.counts.spills < base.counts.spills && stackTraffic p10.counts < stackTraffic base.counts
-  | .error _ => false
+private def _guard_5 (_ : Unit) : Bool :=
+  match checkAndCompare preCallAnyDefConstants [[0], [7], [42]] with
+    | .ok (p10, base) =>
+        p10.counts.spills < base.counts.spills && stackTraffic p10.counts < stackTraffic base.counts
+    | .error _ => false
 
 /-! ## Kernel 5: Nested loops (outer loop with call, inner call-free hot loop) -/
 
@@ -395,12 +403,13 @@ private def nestedLoopSplit : Func VReg :=
   }
   { name := "nestedLoopSplit", params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3, b4, b5, b6] }
 
-#guard match checkAndCompare nestedLoopSplit [[0, 4, 5], [2, 3, 7], [3, 5, 11]] with
-  | .ok (p10, base) =>
-      let innerP10 := stackTraffic (blockEdits p10 [3, 4])
-      let innerBase := stackTraffic (blockEdits base [3, 4])
-      innerP10 == 0 && innerP10 < innerBase
-  | .error _ => false
+private def _guard_6 (_ : Unit) : Bool :=
+  match checkAndCompare nestedLoopSplit [[0, 4, 5], [2, 3, 7], [3, 5, 11]] with
+    | .ok (p10, base) =>
+        let innerP10 := stackTraffic (blockEdits p10 [3, 4])
+        let innerBase := stackTraffic (blockEdits base [3, 4])
+        innerP10 == 0 && innerP10 < innerBase
+    | .error _ => false
 
 /-! ## Kernel 6: Diamond conditional call merging into a call-free join block -/
 
@@ -442,12 +451,13 @@ private def diamondJoinSplit : Func VReg :=
   }
   { name := "diamondJoinSplit", params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }
 
-#guard match checkAndCompare diamondJoinSplit [[0, 10], [1, 10], [0, 77], [5, 77]] with
-  | .ok (p10, base) =>
-      let joinP10 := stackTraffic (blockEdits p10 [3])
-      let joinBase := stackTraffic (blockEdits base [3])
-      joinP10 == 0 && joinP10 < joinBase
-  | .error _ => false
+private def _guard_7 (_ : Unit) : Bool :=
+  match checkAndCompare diamondJoinSplit [[0, 10], [1, 10], [0, 77], [5, 77]] with
+    | .ok (p10, base) =>
+        let joinP10 := stackTraffic (blockEdits p10 [3])
+        let joinBase := stackTraffic (blockEdits base [3])
+        joinP10 == 0 && joinP10 < joinBase
+    | .error _ => false
 
 /-! ## Non-regression: standard Lir kernels & randomized differential fuzzing -/
 
@@ -478,7 +488,8 @@ private def checkStandardKernels : Except String Unit := do
           unless light (Xl.eval xl {} 1000000 args mem Region.ctx) == want do
             throw s!"{f.name} {c.args}: mismatch"
 
-#guard checkStandardKernels.toBool
+private def _guard_8 (_ : Unit) : Bool :=
+  checkStandardKernels.toBool
 
 /-- Differential fuzzing over `count` generated Lir programs (critical-edge split,
 selected, allocated in deterministic + chaos modes, validated, and checked for
@@ -514,11 +525,13 @@ private def fuzzCheck (count : Nat) : Except String Unit := do
           | .error e => throw s!"prog {n} ({tag}): diff error: {e}"
           | .ok () => pure ()
 
-#guard (fuzzCheck 40).toBool
+private def _guard_9 (_ : Unit) : Bool :=
+  (fuzzCheck 40).toBool
 
 /-! ## GraphColor budget caps (`d22b2c66b8`) -/
 
-#guard GraphColor.maxVRegs == 8000 && GraphColor.maxLive == 400 && GraphColor.maxEdges == 500000
+private def _guard_10 (_ : Unit) : Bool :=
+  GraphColor.maxVRegs == 8000 && GraphColor.maxLive == 400 && GraphColor.maxEdges == 500000
 
 /-! ## Kernel 7: 64-bit limb/crypto inner loop with `mulx` + cross-call invariants -/
 
@@ -575,19 +588,21 @@ private def limbLoopCrossCallSplit : Func VReg :=
   }
   { name := "limbLoopCrossCallSplit", params := [0, 1], results := 1, blocks := #[b0, b1, b2, b3] }
 
-#guard match checkAndCompare limbLoopCrossCallSplit [[0, 7], [1, 7], [5, 13], [8, 99]] with
-  | .ok (p10, base) =>
-      let loopP10 := stackTraffic (blockEdits p10 [1, 2])
-      let loopBase := stackTraffic (blockEdits base [1, 2])
-      loopP10 == 0 && loopP10 < loopBase
-  | .error _ => false
+private def _guard_11 (_ : Unit) : Bool :=
+  match checkAndCompare limbLoopCrossCallSplit [[0, 7], [1, 7], [5, 13], [8, 99]] with
+    | .ok (p10, base) =>
+        let loopP10 := stackTraffic (blockEdits p10 [1, 2])
+        let loopBase := stackTraffic (blockEdits base [1, 2])
+        loopP10 == 0 && loopP10 < loopBase
+    | .error _ => false
 
-#guard match checkAndCompare limbLoopCrossCallSplit [[0, 7], [5, 13]] { allowRbp := true } with
-  | .ok (p10, base) =>
-      let loopP10 := stackTraffic (blockEdits p10 [1, 2])
-      let loopBase := stackTraffic (blockEdits base [1, 2])
-      loopP10 == 0 && loopP10 ≤ loopBase
-  | .error _ => false
+private def _guard_12 (_ : Unit) : Bool :=
+  match checkAndCompare limbLoopCrossCallSplit [[0, 7], [5, 13]] { allowRbp := true } with
+    | .ok (p10, base) =>
+        let loopP10 := stackTraffic (blockEdits p10 [1, 2])
+        let loopBase := stackTraffic (blockEdits base [1, 2])
+        loopP10 == 0 && loopP10 ≤ loopBase
+    | .error _ => false
 
 /-! ## `Validate` positive & negative (planted-defect) tests -/
 
@@ -618,8 +633,9 @@ private def goodAddOut : Output :=
     ]
     numSlots := 0 }
 
-#guard (Validate.func {} 0 goodAddFunc goodAddOut).toBool &&
-  (Validate.run {} { funcs := #[goodAddFunc], main := 0 } [goodAddOut]).toBool
+private def _guard_13 (_ : Unit) : Bool :=
+  (Validate.func {} 0 goodAddFunc goodAddOut).toBool &&
+    (Validate.run {} { funcs := #[goodAddFunc], main := 0 } [goodAddOut]).toBool
 
 -- Negative 1a (bad aliasing): two distinct defs of `mulx` share `.reg .rbx`.
 private def badAliasFunc : Func VReg :=
@@ -637,8 +653,9 @@ private def badAliasDupDefOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} badAliasFunc badAliasDupDefOut .alias &&
-  expectProgReject {} { funcs := #[badAliasFunc], main := 0 } [badAliasDupDefOut]
+private def _guard_14 (_ : Unit) : Bool :=
+  expectReject {} badAliasFunc badAliasDupDefOut .alias &&
+    expectProgReject {} { funcs := #[badAliasFunc], main := 0 } [badAliasDupDefOut]
 
 -- Negative 1b (bad aliasing): duplicate call return vregs.
 private def badAliasCallFunc : Func VReg :=
@@ -656,7 +673,8 @@ private def badAliasCallOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} badAliasCallFunc badAliasCallOut .alias
+private def _guard_15 (_ : Unit) : Bool :=
+  expectReject {} badAliasCallFunc badAliasCallOut .alias
 
 -- Negative 2a (bad constraint): `.reg`-constrained `lea` base placed in `.slot 0`.
 private def badConBaseFunc : Func VReg :=
@@ -674,8 +692,9 @@ private def badConRegInSlotOut : Output :=
     ]
     numSlots := 1 }
 
-#guard expectReject {} badConBaseFunc badConRegInSlotOut .constraint &&
-  expectProgReject {} { funcs := #[badConBaseFunc], main := 0 } [badConRegInSlotOut]
+private def _guard_16 (_ : Unit) : Bool :=
+  expectReject {} badConBaseFunc badConRegInSlotOut .constraint &&
+    expectProgReject {} { funcs := #[badConBaseFunc], main := 0 } [badConRegInSlotOut]
 
 -- Negative 2b (bad constraint): `mulx` fixed `.rdx` implicit input assigned `.reg .rcx`.
 private def badConFixedOut : Output :=
@@ -687,7 +706,8 @@ private def badConFixedOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} badAliasFunc badConFixedOut .constraint
+private def _guard_17 (_ : Unit) : Bool :=
+  expectReject {} badAliasFunc badConFixedOut .constraint
 
 -- Negative 3 (clobbered live): caller-saved `.rsi` assumed live across `call 1`.
 private def clobberedLiveFunc : Func VReg :=
@@ -714,9 +734,10 @@ private def helperOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} clobberedLiveFunc clobberedLiveOut .unknownSource &&
-  expectProgReject {} { funcs := #[clobberedLiveFunc, helperFunc], main := 0 }
-    [clobberedLiveOut, helperOut]
+private def _guard_18 (_ : Unit) : Bool :=
+  expectReject {} clobberedLiveFunc clobberedLiveOut .unknownSource &&
+    expectProgReject {} { funcs := #[clobberedLiveFunc, helperFunc], main := 0 }
+      [clobberedLiveOut, helperOut]
 
 -- Negative 3b (clobbered live at ret): caller-saved `.rax` returned as live param `1` after clobber.
 private def clobberedRetOut : Output :=
@@ -728,7 +749,8 @@ private def clobberedRetOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} clobberedLiveFunc clobberedRetOut .useMissing
+private def _guard_19 (_ : Unit) : Bool :=
+  expectReject {} clobberedLiveFunc clobberedRetOut .useMissing
 
 -- Negative 4a (missing slot): operand uses `.slot 0` while `numSlots := 0`.
 private def missingSlotOpOut : Output :=
@@ -740,8 +762,9 @@ private def missingSlotOpOut : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} goodAddFunc missingSlotOpOut .cellRange &&
-  expectProgReject {} { funcs := #[goodAddFunc], main := 0 } [missingSlotOpOut]
+private def _guard_20 (_ : Unit) : Bool :=
+  expectReject {} goodAddFunc missingSlotOpOut .cellRange &&
+    expectProgReject {} { funcs := #[goodAddFunc], main := 0 } [missingSlotOpOut]
 
 -- Negative 4b (missing slot in move): move targets `.slot 2` while `numSlots := 1`.
 private def missingSlotMoveOut : Output :=
@@ -753,7 +776,8 @@ private def missingSlotMoveOut : Output :=
     ]
     numSlots := 1 }
 
-#guard expectReject {} goodAddFunc missingSlotMoveOut .cellRange
+private def _guard_21 (_ : Unit) : Bool :=
+  expectReject {} goodAddFunc missingSlotMoveOut .cellRange
 
 -- Negative 4c (reserved registers): `.rsp`, `.r15`, and `.rbp` when `!allowRbp`.
 private def reservedOut (r : X86.GPR) : Output :=
@@ -765,9 +789,10 @@ private def reservedOut (r : X86.GPR) : Output :=
     ]
     numSlots := 0 }
 
-#guard expectReject {} goodAddFunc (reservedOut .rsp) .reserved &&
-  expectReject {} goodAddFunc (reservedOut .r15) .reserved &&
-  expectReject {} goodAddFunc (reservedOut .rbp) .reserved
+private def _guard_22 (_ : Unit) : Bool :=
+  expectReject {} goodAddFunc (reservedOut .rsp) .reserved &&
+    expectReject {} goodAddFunc (reservedOut .r15) .reserved &&
+    expectReject {} goodAddFunc (reservedOut .rbp) .reserved
 
 -- Negative 5 (bad move / bad tie / bad entry / bad edge / missing block).
 private def cellMoveOut : Output :=
@@ -821,10 +846,40 @@ private def badTargetOut : Output :=
   { blocks := [{ locs := [], termLocs := [], edits := [], cert := [(.reg .rdi, [0])] }]
     numSlots := 0 }
 
-#guard expectReject {} goodAddFunc cellMoveOut .cellMove &&
-  expectReject {} goodAddFunc brokenTieOut .tie &&
-  expectReject {} goodAddFunc badEntryOut .entry &&
-  expectReject {} badEdgeFunc badEdgeOut .edge &&
-  expectReject {} badTargetFunc badTargetOut .missingBlock
+private def _guard_23 (_ : Unit) : Bool :=
+  expectReject {} goodAddFunc cellMoveOut .cellMove &&
+    expectReject {} goodAddFunc brokenTieOut .tie &&
+    expectReject {} goodAddFunc badEntryOut .entry &&
+    expectReject {} badEdgeFunc badEdgeOut .edge &&
+    expectReject {} badTargetFunc badTargetOut .missingBlock
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.AllocSplitTests"
+  r.check "L162" (_guard_1 ())
+  r.check "L220" (_guard_2 ())
+  r.check "L291" (_guard_3 ())
+  r.check "L301" (_guard_4 ())
+  r.check "L339" (_guard_5 ())
+  r.check "L398" (_guard_6 ())
+  r.check "L445" (_guard_7 ())
+  r.check "L481" (_guard_8 ())
+  r.check "L517" (_guard_9 ())
+  r.check "L521" (_guard_10 ())
+  r.check "L578" (_guard_11 ())
+  r.check "L585" (_guard_12 ())
+  r.check "L621" (_guard_13 ())
+  r.check "L640" (_guard_14 ())
+  r.check "L659" (_guard_15 ())
+  r.check "L677" (_guard_16 ())
+  r.check "L690" (_guard_17 ())
+  r.check "L717" (_guard_18 ())
+  r.check "L731" (_guard_19 ())
+  r.check "L743" (_guard_20 ())
+  r.check "L756" (_guard_21 ())
+  r.check "L768" (_guard_22 ())
+  r.check "L824" (_guard_23 ())
+  r.finish
 
 end IxCCTests.Xv.AllocSplitTests

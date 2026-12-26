@@ -1,6 +1,7 @@
 import IxCC.Lir.Opt.Driver
 import IxCCTests.Lir.Props
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Validator-acceptance regressions for `Lir.Opt.runLocal`
@@ -941,7 +942,10 @@ def run : IO Unit := do
     "odd-elim-intermed: Lir.eval parity"
   IO.println "  [ok] odd-versioned scalar loop eliminates hot brOvf & tag checks across dead base"
 
-end IxCCTests.Lir.Opt.Accept
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#eval`). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Lir.Opt.Accept"
+  r.checkIO "Accept.run" run
+  r.finish
 
-/-! Run at elaboration: a failing check fails this module. -/
-#eval IxCCTests.Lir.Opt.Accept.run
+end IxCCTests.Lir.Opt.Accept

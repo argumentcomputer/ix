@@ -1060,8 +1060,6 @@ def arrayRuntimeFuncs : Array Func := #[
 def arrayProgram (mainFn : FunId := fnEmptyCapBoxed) : Program :=
   { funcs := arrayRuntimeFuncs, main := mainFn }
 
--- Every array runtime procedure passes full Lir SSA, reachability, arity,
--- displacement, and protected-context validation after critical-edge splitting.
-#guard (arrayProgram fnEmptyCapBoxed).splitCriticalEdges.wellFormed
+-- Well-formedness check for `arrayProgram` lives in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Rt.Rc.Array

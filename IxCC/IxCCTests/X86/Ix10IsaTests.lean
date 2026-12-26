@@ -5,6 +5,7 @@ import IxCC.X86.ByteEval
 import IxCC.X86.Avx2.Proof
 import IxCC.X86.Exe.Write
 import IxCC.Xv.Select.IsaTarget
+import IxCCTests.GuardRunner
 
 /-!
 # Hardware-Verified `Ix 1.0` x86-64 ISA & AVX2 Byte/U16 Test Suite (`IxCCTests.X86.Ix10IsaTests`)
@@ -28,6 +29,8 @@ Covers:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.X86.Ix10IsaTests
 
@@ -63,24 +66,40 @@ private def coreWithXmms (pairs : List (XMM × Vec128)) : Core :=
 /-! ## 1. Compile-Time `#guard`s: x86-64 Encoding & Independent Decode Round-Trip -/
 
 -- Exact Intel SDM byte encodings
-#guard encodeList Op.cdqZO [] == [0x99]
-#guard encodeList Op.cqoZO [] == [0x48, 0x99]
-#guard encodeList (Op.idivM .w32) [.reg .rcx] == [0xF7, 0xF9]
-#guard encodeList (Op.idivM .w64) [.reg .r9] == [0x49, 0xF7, 0xF9]
-#guard encodeList (Op.popcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xB8, 0xC1]
-#guard encodeList (Op.popcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xB8, 0xC7]
-#guard encodeList (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xBD, 0xC1]
-#guard encodeList (Op.lzcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xBD, 0xC7]
-#guard encodeList (Op.tzcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xBC, 0xC1]
-#guard encodeList (Op.tzcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xBC, 0xC7]
-#guard encodeList { mn := .bswap, w := .w32, form := .O } [.reg .rax] == [0x0F, 0xC8]
-#guard encodeList { mn := .bswap, w := .w64, form := .O } [.reg .r15] == [0x49, 0x0F, 0xCF]
-#guard encodeList Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x00] ==
-  [0x66, 0x0F, 0x3A, 0x44, 0xC1, 0x00]
-#guard encodeList Op.pclmulqdqRRI8 [.xmm .xmm12, .xmm .xmm15, .imm 0x11] ==
-  [0x66, 0x45, 0x0F, 0x3A, 0x44, 0xE7, 0x11]
-#guard encodeList (Op.decM .w32) [.reg .rax] == [0xFF, 0xC8]
-#guard encodeList (Op.decM .w64) [.reg .r15] == [0x49, 0xFF, 0xCF]
+private def _guard_1 (_ : Unit) : Bool :=
+  encodeList Op.cdqZO [] == [0x99]
+private def _guard_2 (_ : Unit) : Bool :=
+  encodeList Op.cqoZO [] == [0x48, 0x99]
+private def _guard_3 (_ : Unit) : Bool :=
+  encodeList (Op.idivM .w32) [.reg .rcx] == [0xF7, 0xF9]
+private def _guard_4 (_ : Unit) : Bool :=
+  encodeList (Op.idivM .w64) [.reg .r9] == [0x49, 0xF7, 0xF9]
+private def _guard_5 (_ : Unit) : Bool :=
+  encodeList (Op.popcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xB8, 0xC1]
+private def _guard_6 (_ : Unit) : Bool :=
+  encodeList (Op.popcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xB8, 0xC7]
+private def _guard_7 (_ : Unit) : Bool :=
+  encodeList (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xBD, 0xC1]
+private def _guard_8 (_ : Unit) : Bool :=
+  encodeList (Op.lzcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xBD, 0xC7]
+private def _guard_9 (_ : Unit) : Bool :=
+  encodeList (Op.tzcntRM .w32) [.reg .rax, .reg .rcx] == [0xF3, 0x0F, 0xBC, 0xC1]
+private def _guard_10 (_ : Unit) : Bool :=
+  encodeList (Op.tzcntRM .w64) [.reg .r8, .reg .r15] == [0xF3, 0x4D, 0x0F, 0xBC, 0xC7]
+private def _guard_11 (_ : Unit) : Bool :=
+  encodeList { mn := .bswap, w := .w32, form := .O } [.reg .rax] == [0x0F, 0xC8]
+private def _guard_12 (_ : Unit) : Bool :=
+  encodeList { mn := .bswap, w := .w64, form := .O } [.reg .r15] == [0x49, 0x0F, 0xCF]
+private def _guard_13 (_ : Unit) : Bool :=
+  encodeList Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x00] ==
+    [0x66, 0x0F, 0x3A, 0x44, 0xC1, 0x00]
+private def _guard_14 (_ : Unit) : Bool :=
+  encodeList Op.pclmulqdqRRI8 [.xmm .xmm12, .xmm .xmm15, .imm 0x11] ==
+    [0x66, 0x45, 0x0F, 0x3A, 0x44, 0xE7, 0x11]
+private def _guard_15 (_ : Unit) : Bool :=
+  encodeList (Op.decM .w32) [.reg .rax] == [0xFF, 0xC8]
+private def _guard_16 (_ : Unit) : Bool :=
+  encodeList (Op.decM .w64) [.reg .r15] == [0x49, 0xFF, 0xCF]
 
 -- Round-trip across all new scalar/CLMUL rows (low & high registers + memory operands)
 private def scalarRowSamples : List (Op × List Arg) :=
@@ -116,56 +135,81 @@ private def scalarRowSamples : List (Op × List Arg) :=
     (Op.decM .w64, [.reg .r15]),
     (Op.decM .w64, [.mem (memBase .rdi 32)]) ]
 
-#guard scalarRowSamples.all fun (o, args) => opRoundTripOk o args
+private def _guard_17 (_ : Unit) : Bool :=
+  scalarRowSamples.all fun (o, args) => opRoundTripOk o args
 
 -- Exact CPUID ISA tier classification: `lzcnt` (.abm), `tzcnt` (.bmi1), `pclmulqdq` (.pclmulqdq)
 -- are never misclassified under `.bmi2` or `.aesni`, and remain excluded from `.base`.
-#guard (Op.lzcntRM .w32).isaTier == .abm
-#guard (Op.lzcntRM .w64).isaTier == .abm
-#guard (Op.lzcntRM .w64).isaTier != .bmi2
-#guard (Op.tzcntRM .w32).isaTier == .bmi1
-#guard (Op.tzcntRM .w64).isaTier == .bmi1
-#guard (Op.tzcntRM .w64).isaTier != .bmi2
-#guard Op.pclmulqdqRRI8.isaTier == .pclmulqdq
-#guard Op.pclmulqdqRRI8.isaTier != .aesni
-#guard (Op.lzcntRM .w64).isBase == false
-#guard (Op.tzcntRM .w64).isBase == false
-#guard Op.pclmulqdqRRI8.isBase == false
-#guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.lzcntRM .w64) == false
-#guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.tzcntRM .w64) == false
-#guard IxCC.Xv.Select.IsaTarget.base.allowsOp Op.pclmulqdqRRI8 == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.lzcntRM .w64) == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.tzcntRM .w64) == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp Op.pclmulqdqRRI8 == true
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsOp Op.pclmulqdqRRI8 == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsAvx512 == false
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsAvx512 == true
+private def _guard_18 (_ : Unit) : Bool :=
+  (Op.lzcntRM .w32).isaTier == .abm
+private def _guard_19 (_ : Unit) : Bool :=
+  (Op.lzcntRM .w64).isaTier == .abm
+private def _guard_20 (_ : Unit) : Bool :=
+  (Op.lzcntRM .w64).isaTier != .bmi2
+private def _guard_21 (_ : Unit) : Bool :=
+  (Op.tzcntRM .w32).isaTier == .bmi1
+private def _guard_22 (_ : Unit) : Bool :=
+  (Op.tzcntRM .w64).isaTier == .bmi1
+private def _guard_23 (_ : Unit) : Bool :=
+  (Op.tzcntRM .w64).isaTier != .bmi2
+private def _guard_24 (_ : Unit) : Bool :=
+  Op.pclmulqdqRRI8.isaTier == .pclmulqdq
+private def _guard_25 (_ : Unit) : Bool :=
+  Op.pclmulqdqRRI8.isaTier != .aesni
+private def _guard_26 (_ : Unit) : Bool :=
+  (Op.lzcntRM .w64).isBase == false
+private def _guard_27 (_ : Unit) : Bool :=
+  (Op.tzcntRM .w64).isBase == false
+private def _guard_28 (_ : Unit) : Bool :=
+  Op.pclmulqdqRRI8.isBase == false
+private def _guard_29 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.lzcntRM .w64) == false
+private def _guard_30 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.tzcntRM .w64) == false
+private def _guard_31 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.base.allowsOp Op.pclmulqdqRRI8 == false
+private def _guard_32 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.lzcntRM .w64) == true
+private def _guard_33 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.tzcntRM .w64) == true
+private def _guard_34 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsOp Op.pclmulqdqRRI8 == true
+private def _guard_35 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsOp Op.pclmulqdqRRI8 == true
+private def _guard_36 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsAvx512 == false
+private def _guard_37 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsAvx512 == true
 
 /-! ## 2. Compile-Time `#guard`s: Exact Semantics, Flags & Faults -/
 
 -- `cdq` sign-extends `eax` into `edx` (zero-extending upper 32 bits of `rdx`) and preserves flags
-#guard match execSingle Op.cdqZO [] (coreWithRegs [(.rax, 0x000000007FFFFFFF), (.rdx, 0x123456789ABCDEF0)])
-    { carry := some true, zero := some false, sign := some true, overflow := some false } with
-  | .ok (c, fl) =>
-      c.readReg .rdx == 0 && c.readReg .rax == 0x7FFFFFFF &&
-      fl == { carry := some true, zero := some false, sign := some true, overflow := some false }
-  | .error _ => false
+private def _guard_38 (_ : Unit) : Bool :=
+  match execSingle Op.cdqZO [] (coreWithRegs [(.rax, 0x000000007FFFFFFF), (.rdx, 0x123456789ABCDEF0)])
+      { carry := some true, zero := some false, sign := some true, overflow := some false } with
+    | .ok (c, fl) =>
+        c.readReg .rdx == 0 && c.readReg .rax == 0x7FFFFFFF &&
+        fl == { carry := some true, zero := some false, sign := some true, overflow := some false }
+    | .error _ => false
 
-#guard match execSingle Op.cdqZO [] (coreWithRegs [(.rax, 0x0000000080000000), (.rdx, 0x1234567800000000)])
-    { carry := some false } with
-  | .ok (c, fl) => c.readReg .rdx == 0x00000000FFFFFFFF && fl.carry == some false
-  | .error _ => false
+private def _guard_39 (_ : Unit) : Bool :=
+  match execSingle Op.cdqZO [] (coreWithRegs [(.rax, 0x0000000080000000), (.rdx, 0x1234567800000000)])
+      { carry := some false } with
+    | .ok (c, fl) => c.readReg .rdx == 0x00000000FFFFFFFF && fl.carry == some false
+    | .error _ => false
 
 -- `cqo` sign-extends `rax` into `rdx` and preserves flags
-#guard match execSingle Op.cqoZO [] (coreWithRegs [(.rax, 0x7FFFFFFFFFFFFFFF), (.rdx, 0xDEADBEEF)])
-    { carry := some true } with
-  | .ok (c, fl) => c.readReg .rdx == 0 && fl.carry == some true
-  | .error _ => false
+private def _guard_40 (_ : Unit) : Bool :=
+  match execSingle Op.cqoZO [] (coreWithRegs [(.rax, 0x7FFFFFFFFFFFFFFF), (.rdx, 0xDEADBEEF)])
+      { carry := some true } with
+    | .ok (c, fl) => c.readReg .rdx == 0 && fl.carry == some true
+    | .error _ => false
 
-#guard match execSingle Op.cqoZO [] (coreWithRegs [(.rax, 0x8000000000000000), (.rdx, 0)])
-    { carry := some true } with
-  | .ok (c, fl) => c.readReg .rdx == 0xFFFFFFFFFFFFFFFF && fl.carry == some true
-  | .error _ => false
+private def _guard_41 (_ : Unit) : Bool :=
+  match execSingle Op.cqoZO [] (coreWithRegs [(.rax, 0x8000000000000000), (.rdx, 0)])
+      { carry := some true } with
+    | .ok (c, fl) => c.readReg .rdx == 0xFFFFFFFFFFFFFFFF && fl.carry == some true
+    | .error _ => false
 
 -- `idiv` 64-bit T-rounding matches Lean `Int64` (`Init/Data/SInt`): (-7)/2 = -3 rem -1, 7/(-2) = -3 rem 1, (-7)/(-2) = 3 rem -1
 private def checkIdiv64 (a b : Int64) : Bool :=
@@ -178,15 +222,24 @@ private def checkIdiv64 (a b : Int64) : Bool :=
       | .ok (c2, _) =>
           c2.readReg .rax == (a / b).toUInt64 && c2.readReg .rdx == (a % b).toUInt64
 
-#guard checkIdiv64 (-7) 2
-#guard checkIdiv64 7 (-2)
-#guard checkIdiv64 (-7) (-2)
-#guard checkIdiv64 7 2
-#guard checkIdiv64 0 (-5)
-#guard checkIdiv64 (-9223372036854775808) 1
-#guard checkIdiv64 (-9223372036854775808) (-2)
-#guard checkIdiv64 (-9223372036854775808) 3
-#guard checkIdiv64 9223372036854775807 (-1)
+private def _guard_42 (_ : Unit) : Bool :=
+  checkIdiv64 (-7) 2
+private def _guard_43 (_ : Unit) : Bool :=
+  checkIdiv64 7 (-2)
+private def _guard_44 (_ : Unit) : Bool :=
+  checkIdiv64 (-7) (-2)
+private def _guard_45 (_ : Unit) : Bool :=
+  checkIdiv64 7 2
+private def _guard_46 (_ : Unit) : Bool :=
+  checkIdiv64 0 (-5)
+private def _guard_47 (_ : Unit) : Bool :=
+  checkIdiv64 (-9223372036854775808) 1
+private def _guard_48 (_ : Unit) : Bool :=
+  checkIdiv64 (-9223372036854775808) (-2)
+private def _guard_49 (_ : Unit) : Bool :=
+  checkIdiv64 (-9223372036854775808) 3
+private def _guard_50 (_ : Unit) : Bool :=
+  checkIdiv64 9223372036854775807 (-1)
 
 -- `idiv` 32-bit T-rounding matches Lean `Int32` (`Init/Data/SInt`)
 private def checkIdiv32 (a b : Int32) : Bool :=
@@ -200,110 +253,137 @@ private def checkIdiv32 (a b : Int32) : Bool :=
           c2.readReg .rax == (a / b).toUInt32.toUInt64 &&
           c2.readReg .rdx == (a % b).toUInt32.toUInt64
 
-#guard checkIdiv32 (-7) 2
-#guard checkIdiv32 7 (-2)
-#guard checkIdiv32 (-7) (-2)
-#guard checkIdiv32 (-2147483648) 1
-#guard checkIdiv32 (-2147483648) (-2)
+private def _guard_51 (_ : Unit) : Bool :=
+  checkIdiv32 (-7) 2
+private def _guard_52 (_ : Unit) : Bool :=
+  checkIdiv32 7 (-2)
+private def _guard_53 (_ : Unit) : Bool :=
+  checkIdiv32 (-7) (-2)
+private def _guard_54 (_ : Unit) : Bool :=
+  checkIdiv32 (-2147483648) 1
+private def _guard_55 (_ : Unit) : Bool :=
+  checkIdiv32 (-2147483648) (-2)
 
 -- `idiv` `#DE` faults: divide-by-zero, `INT64_MIN / -1`, `INT32_MIN / -1`, wide quotient overflow
 private def isDivideError : Except ExecFault (Core × ByteEval.Flags) → Bool
   | .error (.semantic .divideError) => true
   | _ => false
 
-#guard isDivideError (execSingle (Op.idivM .w64) [.reg .rcx] (coreWithRegs [(.rax, 10), (.rdx, 0), (.rcx, 0)]))
-#guard isDivideError (execSingle (Op.idivM .w64) [.reg .rcx]
-  (coreWithRegs [(.rax, 0x8000000000000000), (.rdx, 0xFFFFFFFFFFFFFFFF), (.rcx, 0xFFFFFFFFFFFFFFFF)]))
-#guard isDivideError (execSingle (Op.idivM .w32) [.reg .rcx]
-  (coreWithRegs [(.rax, 0x80000000), (.rdx, 0xFFFFFFFF), (.rcx, 0xFFFFFFFF)]))
-#guard isDivideError (execSingle (Op.idivM .w64) [.reg .rcx]
-  (coreWithRegs [(.rax, 0), (.rdx, 1), (.rcx, 1)]))
+private def _guard_56 (_ : Unit) : Bool :=
+  isDivideError (execSingle (Op.idivM .w64) [.reg .rcx] (coreWithRegs [(.rax, 10), (.rdx, 0), (.rcx, 0)]))
+private def _guard_57 (_ : Unit) : Bool :=
+  isDivideError (execSingle (Op.idivM .w64) [.reg .rcx]
+    (coreWithRegs [(.rax, 0x8000000000000000), (.rdx, 0xFFFFFFFFFFFFFFFF), (.rcx, 0xFFFFFFFFFFFFFFFF)]))
+private def _guard_58 (_ : Unit) : Bool :=
+  isDivideError (execSingle (Op.idivM .w32) [.reg .rcx]
+    (coreWithRegs [(.rax, 0x80000000), (.rdx, 0xFFFFFFFF), (.rcx, 0xFFFFFFFF)]))
+private def _guard_59 (_ : Unit) : Bool :=
+  isDivideError (execSingle (Op.idivM .w64) [.reg .rcx]
+    (coreWithRegs [(.rax, 0), (.rdx, 1), (.rcx, 1)]))
 
 -- `lzcnt` and `tzcnt` values and flags (`CF = (src == 0)`, `ZF = (dst == 0)`, `SF/OF = undefined`)
-#guard match execSingle (Op.lzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0)]) with
-  | .ok (c, fl) =>
-      c.readReg .rax == 64 && fl.carry == some true && fl.zero == some false &&
-      fl.sign == none && fl.overflow == none
-  | .error _ => false
-#guard match execSingle (Op.lzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)]) with
-  | .ok (c, fl) => c.readReg .rax == 0 && fl.carry == some false && fl.zero == some true
-  | .error _ => false
-#guard match execSingle (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x0000000100000000)]) with
-  | .ok (c, fl) => c.readReg .rax == 32 && fl.carry == some true && fl.zero == some false
-  | .error _ => false
-#guard match execSingle (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x00100000)]) with
-  | .ok (c, fl) => c.readReg .rax == 11 && fl.carry == some false && fl.zero == some false
-  | .error _ => false
+private def _guard_60 (_ : Unit) : Bool :=
+  match execSingle (Op.lzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0)]) with
+    | .ok (c, fl) =>
+        c.readReg .rax == 64 && fl.carry == some true && fl.zero == some false &&
+        fl.sign == none && fl.overflow == none
+    | .error _ => false
+private def _guard_61 (_ : Unit) : Bool :=
+  match execSingle (Op.lzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)]) with
+    | .ok (c, fl) => c.readReg .rax == 0 && fl.carry == some false && fl.zero == some true
+    | .error _ => false
+private def _guard_62 (_ : Unit) : Bool :=
+  match execSingle (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x0000000100000000)]) with
+    | .ok (c, fl) => c.readReg .rax == 32 && fl.carry == some true && fl.zero == some false
+    | .error _ => false
+private def _guard_63 (_ : Unit) : Bool :=
+  match execSingle (Op.lzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x00100000)]) with
+    | .ok (c, fl) => c.readReg .rax == 11 && fl.carry == some false && fl.zero == some false
+    | .error _ => false
 
-#guard match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0)]) with
-  | .ok (c, fl) =>
-      c.readReg .rax == 64 && fl.carry == some true && fl.zero == some false &&
-      fl.sign == none && fl.overflow == none
-  | .error _ => false
-#guard match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 1)]) with
-  | .ok (c, fl) => c.readReg .rax == 0 && fl.carry == some false && fl.zero == some true
-  | .error _ => false
-#guard match execSingle (Op.tzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x0000000100000000)]) with
-  | .ok (c, fl) => c.readReg .rax == 32 && fl.carry == some true && fl.zero == some false
-  | .error _ => false
-#guard match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)]) with
-  | .ok (c, fl) => c.readReg .rax == 63 && fl.carry == some false && fl.zero == some false
-  | .error _ => false
+private def _guard_64 (_ : Unit) : Bool :=
+  match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0)]) with
+    | .ok (c, fl) =>
+        c.readReg .rax == 64 && fl.carry == some true && fl.zero == some false &&
+        fl.sign == none && fl.overflow == none
+    | .error _ => false
+private def _guard_65 (_ : Unit) : Bool :=
+  match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 1)]) with
+    | .ok (c, fl) => c.readReg .rax == 0 && fl.carry == some false && fl.zero == some true
+    | .error _ => false
+private def _guard_66 (_ : Unit) : Bool :=
+  match execSingle (Op.tzcntRM .w32) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x0000000100000000)]) with
+    | .ok (c, fl) => c.readReg .rax == 32 && fl.carry == some true && fl.zero == some false
+    | .error _ => false
+private def _guard_67 (_ : Unit) : Bool :=
+  match execSingle (Op.tzcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)]) with
+    | .ok (c, fl) => c.readReg .rax == 63 && fl.carry == some false && fl.zero == some false
+    | .error _ => false
 
 -- `popcnt` & `bswap`
-#guard match execSingle (Op.popcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0xA5A5A5A55A5A5A5A)]) with
-  | .ok (c, fl) => c.readReg .rax == 32 && fl.zero == some false && fl.carry == some false
-  | .error _ => false
-#guard match execSingle { mn := .bswap, w := .w64, form := .O } [.reg .rax]
-    (coreWithRegs [(.rax, 0x0123456789ABCDEF)]) with
-  | .ok (c, _) => c.readReg .rax == 0xEFCDAB8967452301
-  | .error _ => false
-#guard match execSingle { mn := .bswap, w := .w32, form := .O } [.reg .rax]
-    (coreWithRegs [(.rax, 0xDEADBEEF01234567)]) with
-  | .ok (c, _) => c.readReg .rax == 0x0000000067452301
-  | .error _ => false
+private def _guard_68 (_ : Unit) : Bool :=
+  match execSingle (Op.popcntRM .w64) [.reg .rax, .reg .rcx] (coreWithRegs [(.rcx, 0xA5A5A5A55A5A5A5A)]) with
+    | .ok (c, fl) => c.readReg .rax == 32 && fl.zero == some false && fl.carry == some false
+    | .error _ => false
+private def _guard_69 (_ : Unit) : Bool :=
+  match execSingle { mn := .bswap, w := .w64, form := .O } [.reg .rax]
+      (coreWithRegs [(.rax, 0x0123456789ABCDEF)]) with
+    | .ok (c, _) => c.readReg .rax == 0xEFCDAB8967452301
+    | .error _ => false
+private def _guard_70 (_ : Unit) : Bool :=
+  match execSingle { mn := .bswap, w := .w32, form := .O } [.reg .rax]
+      (coreWithRegs [(.rax, 0xDEADBEEF01234567)]) with
+    | .ok (c, _) => c.readReg .rax == 0x0000000067452301
+    | .error _ => false
 
 -- `pclmulqdq` across all 4 selector bits (`0x00, 0x01, 0x10, 0x11`) and ignored high imm8 bits (`0xFF`)
 private def clmulVecA : Vec128 := Vec128.ofWords 0x0000000000000003 0x8000000000000000
 private def clmulVecB : Vec128 := Vec128.ofWords 0x0000000000000003 0x8000000000000000
 
-#guard match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x00]
-    (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
-  | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 5 0
-  | .error _ => false
-#guard match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x11]
-    (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
-  | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 0 0x4000000000000000
-  | .error _ => false
-#guard match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm (ImmKind.imm8.norm 0xFF)]
-    (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
-  | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 0 0x4000000000000000
-  | .error _ => false
+private def _guard_71 (_ : Unit) : Bool :=
+  match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x00]
+      (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
+    | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 5 0
+    | .error _ => false
+private def _guard_72 (_ : Unit) : Bool :=
+  match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm 0x11]
+      (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
+    | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 0 0x4000000000000000
+    | .error _ => false
+private def _guard_73 (_ : Unit) : Bool :=
+  match execSingle Op.pclmulqdqRRI8 [.xmm .xmm0, .xmm .xmm1, .imm (ImmKind.imm8.norm 0xFF)]
+      (coreWithXmms [(.xmm0, clmulVecA), (.xmm1, clmulVecB)]) with
+    | .ok (c, _) => c.readXmm .xmm0 == Vec128.ofWords 0 0x4000000000000000
+    | .error _ => false
 
 -- `dec`: preserves `CF` (both `some true` and `some false`), sets `ZF`/`SF`/`OF`
-#guard match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 1)])
-    { carry := some true } with
-  | .ok (c, fl) =>
-      c.readReg .rcx == 0 && fl.carry == some true && fl.zero == some true &&
-      fl.sign == some false && fl.overflow == some false
-  | .error _ => false
-#guard match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 0)])
-    { carry := some false } with
-  | .ok (c, fl) =>
-      c.readReg .rcx == 0xFFFFFFFFFFFFFFFF && fl.carry == some false && fl.zero == some false &&
-      fl.sign == some true && fl.overflow == some false
-  | .error _ => false
-#guard match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)])
-    { carry := some true } with
-  | .ok (c, fl) =>
-      c.readReg .rcx == 0x7FFFFFFFFFFFFFFF && fl.carry == some true && fl.zero == some false &&
-      fl.sign == some false && fl.overflow == some true
-  | .error _ => false
-#guard match execSingle (Op.decM .w32) [.reg .rcx] (coreWithRegs [(.rcx, 0x80000000)])
-    { carry := some false } with
-  | .ok (c, fl) =>
-      c.readReg .rcx == 0x7FFFFFFF && fl.carry == some false && fl.overflow == some true
-  | .error _ => false
+private def _guard_74 (_ : Unit) : Bool :=
+  match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 1)])
+      { carry := some true } with
+    | .ok (c, fl) =>
+        c.readReg .rcx == 0 && fl.carry == some true && fl.zero == some true &&
+        fl.sign == some false && fl.overflow == some false
+    | .error _ => false
+private def _guard_75 (_ : Unit) : Bool :=
+  match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 0)])
+      { carry := some false } with
+    | .ok (c, fl) =>
+        c.readReg .rcx == 0xFFFFFFFFFFFFFFFF && fl.carry == some false && fl.zero == some false &&
+        fl.sign == some true && fl.overflow == some false
+    | .error _ => false
+private def _guard_76 (_ : Unit) : Bool :=
+  match execSingle (Op.decM .w64) [.reg .rcx] (coreWithRegs [(.rcx, 0x8000000000000000)])
+      { carry := some true } with
+    | .ok (c, fl) =>
+        c.readReg .rcx == 0x7FFFFFFFFFFFFFFF && fl.carry == some true && fl.zero == some false &&
+        fl.sign == some false && fl.overflow == some true
+    | .error _ => false
+private def _guard_77 (_ : Unit) : Bool :=
+  match execSingle (Op.decM .w32) [.reg .rcx] (coreWithRegs [(.rcx, 0x80000000)])
+      { carry := some false } with
+    | .ok (c, fl) =>
+        c.readReg .rcx == 0x7FFFFFFF && fl.carry == some false && fl.overflow == some true
+    | .error _ => false
 
 /-! ## 3. Compile-Time `#guard`s: 7 New AVX2 Byte & `u16` Ops -/
 
@@ -325,26 +405,32 @@ private def avxNewSamples : List Avx2Instr :=
     .vpmullw .ymm2 .ymm3 .ymm4,
     .vpmullw .ymm15 .ymm9 .ymm10 ]
 
-#guard avxNewSamples.all avxRoundTripOk
+private def _guard_78 (_ : Unit) : Bool :=
+  avxNewSamples.all avxRoundTripOk
 
 -- All 16 `ymm0..ymm15` registers in every operand position
-#guard Ymm.all.all fun r =>
-  avxRoundTripOk (.vpaddb r .ymm0 .ymm7) &&
-  avxRoundTripOk (.vpaddb .ymm0 r .ymm7) &&
-  avxRoundTripOk (.vpaddb .ymm0 .ymm7 r) &&
-  avxRoundTripOk (.vpsubb r .ymm15 .ymm1) &&
-  avxRoundTripOk (.vpcmpeqb r r .ymm8) &&
-  avxRoundTripOk (.vpcmpgtb .ymm9 r r) &&
-  avxRoundTripOk (.vpbroadcastbRR r .ymm8) &&
-  avxRoundTripOk (.vpbroadcastbRR .ymm8 r) &&
-  avxRoundTripOk (.vpaddw r .ymm12 r) &&
-  avxRoundTripOk (.vpmullw .ymm14 r .ymm15)
+private def _guard_79 (_ : Unit) : Bool :=
+  Ymm.all.all fun r =>
+    avxRoundTripOk (.vpaddb r .ymm0 .ymm7) &&
+    avxRoundTripOk (.vpaddb .ymm0 r .ymm7) &&
+    avxRoundTripOk (.vpaddb .ymm0 .ymm7 r) &&
+    avxRoundTripOk (.vpsubb r .ymm15 .ymm1) &&
+    avxRoundTripOk (.vpcmpeqb r r .ymm8) &&
+    avxRoundTripOk (.vpcmpgtb .ymm9 r r) &&
+    avxRoundTripOk (.vpbroadcastbRR r .ymm8) &&
+    avxRoundTripOk (.vpbroadcastbRR .ymm8 r) &&
+    avxRoundTripOk (.vpaddw r .ymm12 r) &&
+    avxRoundTripOk (.vpmullw .ymm14 r .ymm15)
 
 -- Canonical 2-byte `C5` vs 3-byte `C4` VEX prefix selection
-#guard (Avx2.encode (.vpaddb .ymm0 .ymm1 .ymm2)).head? == some 0xC5
-#guard (Avx2.encode (.vpaddb .ymm0 .ymm1 .ymm8)).head? == some 0xC4
-#guard (Avx2.encode (.vpbroadcastbRR .ymm0 .ymm1)).head? == some 0xC4
-#guard (Avx2.encode (.vpmullw .ymm3 .ymm4 .ymm5)).head? == some 0xC5
+private def _guard_80 (_ : Unit) : Bool :=
+  (Avx2.encode (.vpaddb .ymm0 .ymm1 .ymm2)).head? == some 0xC5
+private def _guard_81 (_ : Unit) : Bool :=
+  (Avx2.encode (.vpaddb .ymm0 .ymm1 .ymm8)).head? == some 0xC4
+private def _guard_82 (_ : Unit) : Bool :=
+  (Avx2.encode (.vpbroadcastbRR .ymm0 .ymm1)).head? == some 0xC4
+private def _guard_83 (_ : Unit) : Bool :=
+  (Avx2.encode (.vpmullw .ymm3 .ymm4 .ymm5)).head? == some 0xC5
 
 private def byteVecA : Vec256 :=
   ofLanes8 fun i =>
@@ -377,31 +463,46 @@ private def word16VecB : Vec256 :=
   ofLanes16 fun i => UInt16.ofNat (0xFFFF - i.val * 0x0321)
 
 -- Wrapping byte add/sub
-#guard lane8 (vec256Add8 byteVecA byteVecB) 0 == 0x00
-#guard lane8 (vec256Sub8 byteVecA byteVecB) 4 == 0x00
-#guard lane8 (vec256Sub8 byteVecA byteVecB) 1 == 0x02
+private def _guard_84 (_ : Unit) : Bool :=
+  lane8 (vec256Add8 byteVecA byteVecB) 0 == 0x00
+private def _guard_85 (_ : Unit) : Bool :=
+  lane8 (vec256Sub8 byteVecA byteVecB) 4 == 0x00
+private def _guard_86 (_ : Unit) : Bool :=
+  lane8 (vec256Sub8 byteVecA byteVecB) 1 == 0x02
 
 -- Equality compare (`vpcmpeqb`)
-#guard lane8 (vec256CmpEq8 byteVecA byteVecB) 4 == 0xFF
-#guard lane8 (vec256CmpEq8 byteVecA byteVecB) 6 == 0xFF
-#guard lane8 (vec256CmpEq8 byteVecA byteVecB) 0 == 0x00
+private def _guard_87 (_ : Unit) : Bool :=
+  lane8 (vec256CmpEq8 byteVecA byteVecB) 4 == 0xFF
+private def _guard_88 (_ : Unit) : Bool :=
+  lane8 (vec256CmpEq8 byteVecA byteVecB) 6 == 0xFF
+private def _guard_89 (_ : Unit) : Bool :=
+  lane8 (vec256CmpEq8 byteVecA byteVecB) 0 == 0x00
 
 -- Signed greater-than compare (`vpcmpgtb`)
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 0 == 0x00 -- -1 > +1 is false
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 1 == 0xFF -- +1 > -1 is true
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 2 == 0x00 -- -128 > +127 is false
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 3 == 0xFF -- +127 > -128 is true
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 4 == 0x00 -- 0 > 0 is false
-#guard lane8 (vec256CmpGtS8 byteVecA byteVecB) 5 == 0x00 -- -2 > -1 is false
+private def _guard_90 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 0 == 0x00 -- -1 > +1 is false
+private def _guard_91 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 1 == 0xFF -- +1 > -1 is true
+private def _guard_92 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 2 == 0x00 -- -128 > +127 is false
+private def _guard_93 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 3 == 0xFF -- +127 > -128 is true
+private def _guard_94 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 4 == 0x00 -- 0 > 0 is false
+private def _guard_95 (_ : Unit) : Bool :=
+  lane8 (vec256CmpGtS8 byteVecA byteVecB) 5 == 0x00 -- -2 > -1 is false
 
 -- Byte broadcast (`vpbroadcastb`)
-#guard (List.finRange 32).all fun i => lane8 (vec256Broadcast8 byteVecA) i == 0xFF
+private def _guard_96 (_ : Unit) : Bool :=
+  (List.finRange 32).all fun i => lane8 (vec256Broadcast8 byteVecA) i == 0xFF
 
 -- Packed `u16` add & low multiply (`vpaddw`, `vpmullw`)
-#guard (List.finRange 16).all fun i =>
-  lane16 (vec256Add16 word16VecA word16VecB) i == lane16 word16VecA i + lane16 word16VecB i
-#guard (List.finRange 16).all fun i =>
-  lane16 (vec256MulLo16 word16VecA word16VecB) i == lane16 word16VecA i * lane16 word16VecB i
+private def _guard_97 (_ : Unit) : Bool :=
+  (List.finRange 16).all fun i =>
+    lane16 (vec256Add16 word16VecA word16VecB) i == lane16 word16VecA i + lane16 word16VecB i
+private def _guard_98 (_ : Unit) : Bool :=
+  (List.finRange 16).all fun i =>
+    lane16 (vec256MulLo16 word16VecA word16VecB) i == lane16 word16VecA i * lane16 word16VecB i
 
 /-! ## 4. Live GNU `objdump` Disassembly Cross-Check -/
 
@@ -783,26 +884,46 @@ private def checkLiveHardware (tmpDir : System.FilePath) : IO (Except String Uni
   return .ok ()
 
 -- Check `IsaTarget.allowsTier` / `featureMask` / `allowsFeatures` distinguish `.modern` vs `.avx512`.
-#guard IxCC.Xv.Select.IsaTarget.base.allowsTier .base == true
-#guard IxCC.Xv.Select.IsaTarget.base.allowsTier .ssse3 == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx2 == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512f == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512vl == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .gfni == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .vaes == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .vpclmulqdq == false
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsTier .shani == false
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512f == true
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512ifma == true
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsTier .shani == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x000001FF == true
-#guard IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x00000200 == false
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x00FFFFFF == true
-#guard IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x01000000 == false
-#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.base.toUInt8) == some .base
-#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.modern.toUInt8) == some .modern
-#guard IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.avx512.toUInt8) == some .avx512
-#guard IxCC.Xv.Select.IsaTarget.ofUInt8? 0x03 == none
+private def _guard_99 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.base.allowsTier .base == true
+private def _guard_100 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.base.allowsTier .ssse3 == false
+private def _guard_101 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx2 == true
+private def _guard_102 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512f == false
+private def _guard_103 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .avx512vl == false
+private def _guard_104 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .gfni == false
+private def _guard_105 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .vaes == false
+private def _guard_106 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .vpclmulqdq == false
+private def _guard_107 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsTier .shani == false
+private def _guard_108 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512f == true
+private def _guard_109 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsTier .avx512ifma == true
+private def _guard_110 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsTier .shani == true
+private def _guard_111 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x000001FF == true
+private def _guard_112 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.modern.allowsFeatures 0x00000200 == false
+private def _guard_113 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x00FFFFFF == true
+private def _guard_114 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.avx512.allowsFeatures 0x01000000 == false
+private def _guard_115 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.base.toUInt8) == some .base
+private def _guard_116 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.modern.toUInt8) == some .modern
+private def _guard_117 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.ofUInt8? (IxCC.Xv.Select.IsaTarget.avx512.toUInt8) == some .avx512
+private def _guard_118 (_ : Unit) : Bool :=
+  IxCC.Xv.Select.IsaTarget.ofUInt8? 0x03 == none
 
 /-! ## Axiom Fences -/
 
@@ -842,5 +963,129 @@ def runAll : IO UInt32 := do
       IO.println s!"[PASS] Live x86-64 Zen 4 hardware differential tests ({scalarOutLen}B scalar/CLMUL + {avxNewOutLen}B AVX2 byte/u16 bit-for-bit match + idiv INT64_MIN/-1 #DE trap)"
 
   return 0
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.Ix10IsaTests"
+  r.check "L66" (_guard_1 ())
+  r.check "L67" (_guard_2 ())
+  r.check "L68" (_guard_3 ())
+  r.check "L69" (_guard_4 ())
+  r.check "L70" (_guard_5 ())
+  r.check "L71" (_guard_6 ())
+  r.check "L72" (_guard_7 ())
+  r.check "L73" (_guard_8 ())
+  r.check "L74" (_guard_9 ())
+  r.check "L75" (_guard_10 ())
+  r.check "L76" (_guard_11 ())
+  r.check "L77" (_guard_12 ())
+  r.check "L78" (_guard_13 ())
+  r.check "L80" (_guard_14 ())
+  r.check "L82" (_guard_15 ())
+  r.check "L83" (_guard_16 ())
+  r.check "L119" (_guard_17 ())
+  r.check "L123" (_guard_18 ())
+  r.check "L124" (_guard_19 ())
+  r.check "L125" (_guard_20 ())
+  r.check "L126" (_guard_21 ())
+  r.check "L127" (_guard_22 ())
+  r.check "L128" (_guard_23 ())
+  r.check "L129" (_guard_24 ())
+  r.check "L130" (_guard_25 ())
+  r.check "L131" (_guard_26 ())
+  r.check "L132" (_guard_27 ())
+  r.check "L133" (_guard_28 ())
+  r.check "L134" (_guard_29 ())
+  r.check "L135" (_guard_30 ())
+  r.check "L136" (_guard_31 ())
+  r.check "L137" (_guard_32 ())
+  r.check "L138" (_guard_33 ())
+  r.check "L139" (_guard_34 ())
+  r.check "L140" (_guard_35 ())
+  r.check "L141" (_guard_36 ())
+  r.check "L142" (_guard_37 ())
+  r.check "L147" (_guard_38 ())
+  r.check "L154" (_guard_39 ())
+  r.check "L160" (_guard_40 ())
+  r.check "L165" (_guard_41 ())
+  r.check "L181" (_guard_42 ())
+  r.check "L182" (_guard_43 ())
+  r.check "L183" (_guard_44 ())
+  r.check "L184" (_guard_45 ())
+  r.check "L185" (_guard_46 ())
+  r.check "L186" (_guard_47 ())
+  r.check "L187" (_guard_48 ())
+  r.check "L188" (_guard_49 ())
+  r.check "L189" (_guard_50 ())
+  r.check "L203" (_guard_51 ())
+  r.check "L204" (_guard_52 ())
+  r.check "L205" (_guard_53 ())
+  r.check "L206" (_guard_54 ())
+  r.check "L207" (_guard_55 ())
+  r.check "L214" (_guard_56 ())
+  r.check "L215" (_guard_57 ())
+  r.check "L217" (_guard_58 ())
+  r.check "L219" (_guard_59 ())
+  r.check "L223" (_guard_60 ())
+  r.check "L228" (_guard_61 ())
+  r.check "L231" (_guard_62 ())
+  r.check "L234" (_guard_63 ())
+  r.check "L238" (_guard_64 ())
+  r.check "L243" (_guard_65 ())
+  r.check "L246" (_guard_66 ())
+  r.check "L249" (_guard_67 ())
+  r.check "L254" (_guard_68 ())
+  r.check "L257" (_guard_69 ())
+  r.check "L261" (_guard_70 ())
+  r.check "L270" (_guard_71 ())
+  r.check "L274" (_guard_72 ())
+  r.check "L278" (_guard_73 ())
+  r.check "L284" (_guard_74 ())
+  r.check "L290" (_guard_75 ())
+  r.check "L296" (_guard_76 ())
+  r.check "L302" (_guard_77 ())
+  r.check "L328" (_guard_78 ())
+  r.check "L331" (_guard_79 ())
+  r.check "L344" (_guard_80 ())
+  r.check "L345" (_guard_81 ())
+  r.check "L346" (_guard_82 ())
+  r.check "L347" (_guard_83 ())
+  r.check "L380" (_guard_84 ())
+  r.check "L381" (_guard_85 ())
+  r.check "L382" (_guard_86 ())
+  r.check "L385" (_guard_87 ())
+  r.check "L386" (_guard_88 ())
+  r.check "L387" (_guard_89 ())
+  r.check "L390" (_guard_90 ())
+  r.check "L391" (_guard_91 ())
+  r.check "L392" (_guard_92 ())
+  r.check "L393" (_guard_93 ())
+  r.check "L394" (_guard_94 ())
+  r.check "L395" (_guard_95 ())
+  r.check "L398" (_guard_96 ())
+  r.check "L401" (_guard_97 ())
+  r.check "L403" (_guard_98 ())
+  r.check "L786" (_guard_99 ())
+  r.check "L787" (_guard_100 ())
+  r.check "L788" (_guard_101 ())
+  r.check "L789" (_guard_102 ())
+  r.check "L790" (_guard_103 ())
+  r.check "L791" (_guard_104 ())
+  r.check "L792" (_guard_105 ())
+  r.check "L793" (_guard_106 ())
+  r.check "L794" (_guard_107 ())
+  r.check "L795" (_guard_108 ())
+  r.check "L796" (_guard_109 ())
+  r.check "L797" (_guard_110 ())
+  r.check "L798" (_guard_111 ())
+  r.check "L799" (_guard_112 ())
+  r.check "L800" (_guard_113 ())
+  r.check "L801" (_guard_114 ())
+  r.check "L802" (_guard_115 ())
+  r.check "L803" (_guard_116 ())
+  r.check "L804" (_guard_117 ())
+  r.check "L805" (_guard_118 ())
+  r.finish
 
 end IxCCTests.X86.Ix10IsaTests

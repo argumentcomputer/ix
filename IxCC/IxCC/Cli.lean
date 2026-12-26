@@ -1247,12 +1247,7 @@ def decodeIxccCompileReport? (bs : ByteArray) :
   if off != bs.size then none
   return (exitCode, command, code, message, lines)
 
-#guard match decodeIxccCompileReport? (encodeIxccCompileReport 0 "compile" "ok" "" #["line1"]) with
-  | some (0, "compile", "ok", "", #["line1"]) => true
-  | _ => false
-#guard ([0x00, 0x01, 0x02, 0x03, 0x4D, 0x52, 0xFF] : List UInt8).all (fun k =>
-  (decodeIxccCompileReport? ((encodeIxccCompileReport 0 "compile" "ok" "" #[]).set! 4 k)).isNone)
-#guard (decodeIxccCompileReport? ((encodeIxccCompileReport 0 "compile" "ok" "" #[]).push 0x00)).isNone
+-- Codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 /-- `compile`, `check-cert`, and `verify-exe`: compute the plan, write outputs atomically,
 and print stdout (or raw `[0xE9, 0x0F, 0x00, 0x06, 0x04]` `IxON` bytes when `o.ixon = true`).

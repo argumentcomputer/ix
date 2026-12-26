@@ -384,41 +384,6 @@ def getCert : Dec Cert := fun bs => do
 
 /-! ## Round trips and hostile inputs -/
 
-private def sample : Cert :=
-  { table := { resolve := [(3, .prim (Src.PrimOp.all.headD default)), (4, .case), (5, .eqn 9),
-                 (6, .csimp 1 2)]
-               recKind := [7], lazy := [(8, 2)], inline := [1], opaqueByValue := [2]
-               guess := [(3, { checker := 4, arity := 1, thm := 5, comp? := some 9 })] }
-    relevance := { consts := Src.NatMap.ofList [(1, { result := .rel, params := [.type] })]
-                   ctors := Src.NatMap.ofList [(2, { fields := [.keep, .proof (.allZero [0])] })]
-                   nodes := [(.rule 1 2, [.lam .rel .never, .arg (.proof (.allZero [1]))])] }
-    mid := { steps := [.prune] }
-    alloc := [{ numSlots := 4096, blocks := [{ locs := [[.reg .rax, .slot 3]], termLocs := [.inArg 1]
-                                               edits := [(0, .move (.reg .r15) (.outArg 2))]
-                                               cert := [(.slot 0, [1, 2])] }] }]
-    frames := [{ size := 16, slotOff := [8], saveOff := [(.rbx, 0)], outArgs := 0 }]
-    order := [[0, 2, 1]]
-    allowRbp := true }
-
-#guard (decodeAll getCert ⟨(putCert sample).toArray⟩).map putCert == some (putCert sample)
-#guard (decodeAll getCert ⟨(putCert {}).toArray⟩).map putCert == some (putCert {})
-#guard (decodeAll getCert ⟨(putCert sample).toArray⟩).map (·.allowRbp) == some true
-#guard (decodeAll getCert ⟨((putCert sample) ++ [0]).toArray⟩).isNone
-#guard (decodeAll getCert ⟨(putCert sample).dropLast.toArray⟩).isNone
-#guard (decodeAll getCert ByteArray.empty).isNone
-#guard getRel [2, 0] == none
-#guard getFieldClass [2, 0] == none
-#guard (getRel [2, 1, 0]).isSome
-#guard getTermKey (0 :: putNat (maxNatMapKey + 1)) == none
-#guard (getTermKey (0 :: putNat maxNatMapKey)).isSome
-#guard (getOutput (putNat 4097 ++ [0])).isNone
-#guard (getOutput (putNat 4096 ++ [0])).isSome
-#guard (getEntry (0 :: putNat Src.PrimOp.all.length)).isNone
-#guard (getEntry [7]).isNone
-#guard (getGpr [16]).isNone
-#guard (getGpr [15]).map (·.1) == some .r15
-#guard (getMid (putParams {} ++ putNat 65 ++ List.replicate 65 3 ++ [0])).isNone
-#guard (getMid (putParams {} ++ putNat 64 ++ List.replicate 64 3 ++ [0])).isSome
-#guard (getStep (0 :: putNats (List.replicate 1 (Anf.Shrink.maxCertRounds + 1)))).isNone
+-- Codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.Codec

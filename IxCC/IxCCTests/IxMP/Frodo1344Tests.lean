@@ -1,5 +1,6 @@
 import IxMP.Matrix.Frodo1344
 import IxMP.Matrix.Proof.Frodo1344
+import IxCCTests.GuardRunner
 
 /-!
 # Tests for `IxMP.Matrix.Frodo1344`
@@ -16,63 +17,105 @@ Compile-time `#guard` tests and `#print axioms` fences covering:
 5. Standard-axiom fences for every exported theorem.
 -/
 
+set_option compiler.extract_closed false
+
 namespace IxCCTests.IxMP.Frodo1344Tests
 
 open IxMP.Matrix.Frodo1344
 
 /-! ## 1. Parameter & CDT boundary checks -/
 
-#guard n == 1344
-#guard mBar == 8
-#guard nBar == 8
-#guard logQ == 16
-#guard extractedBits == 4
-#guard msgBytes == 32
-#guard msgEntries == 64
-#guard cdtTable == [9142, 23462, 30338, 32361, 32725, 32765, 32767]
+private def _guard_1 (_ : Unit) : Bool :=
+  n == 1344
+private def _guard_2 (_ : Unit) : Bool :=
+  mBar == 8
+private def _guard_3 (_ : Unit) : Bool :=
+  nBar == 8
+private def _guard_4 (_ : Unit) : Bool :=
+  logQ == 16
+private def _guard_5 (_ : Unit) : Bool :=
+  extractedBits == 4
+private def _guard_6 (_ : Unit) : Bool :=
+  msgBytes == 32
+private def _guard_7 (_ : Unit) : Bool :=
+  msgEntries == 64
+private def _guard_8 (_ : Unit) : Bool :=
+  cdtTable == [9142, 23462, 30338, 32361, 32725, 32765, 32767]
 
 private def mkRandWord (t : UInt16) (neg : Bool) : UInt16 :=
   (t <<< 1) ||| (if neg then 1 else 0)
 
 -- Every CDT table boundary (both sign = 0 and sign = 1)
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 0 false)) == 0
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 0 true)) == 0
-#guard sampleCdt1344 (mkRandWord 0 true) == 0
+private def _guard_9 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 0 false)) == 0
+private def _guard_10 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 0 true)) == 0
+private def _guard_11 (_ : Unit) : Bool :=
+  sampleCdt1344 (mkRandWord 0 true) == 0
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 9142 false)) == 0
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 9142 true)) == 0
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 9143 false)) == 1
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 9143 true)) == -1
-#guard sampleCdt1344 (mkRandWord 9143 true) == (0 - 1 : UInt16)
+private def _guard_12 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 9142 false)) == 0
+private def _guard_13 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 9142 true)) == 0
+private def _guard_14 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 9143 false)) == 1
+private def _guard_15 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 9143 true)) == -1
+private def _guard_16 (_ : Unit) : Bool :=
+  sampleCdt1344 (mkRandWord 9143 true) == (0 - 1 : UInt16)
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 23462 false)) == 1
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 23462 true)) == -1
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 23463 false)) == 2
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 23463 true)) == -2
+private def _guard_17 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 23462 false)) == 1
+private def _guard_18 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 23462 true)) == -1
+private def _guard_19 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 23463 false)) == 2
+private def _guard_20 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 23463 true)) == -2
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 30338 false)) == 2
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 30338 true)) == -2
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 30339 false)) == 3
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 30339 true)) == -3
+private def _guard_21 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 30338 false)) == 2
+private def _guard_22 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 30338 true)) == -2
+private def _guard_23 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 30339 false)) == 3
+private def _guard_24 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 30339 true)) == -3
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32361 false)) == 3
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32361 true)) == -3
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32362 false)) == 4
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32362 true)) == -4
+private def _guard_25 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32361 false)) == 3
+private def _guard_26 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32361 true)) == -3
+private def _guard_27 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32362 false)) == 4
+private def _guard_28 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32362 true)) == -4
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32725 false)) == 4
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32725 true)) == -4
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32726 false)) == 5
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32726 true)) == -5
+private def _guard_29 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32725 false)) == 4
+private def _guard_30 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32725 true)) == -4
+private def _guard_31 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32726 false)) == 5
+private def _guard_32 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32726 true)) == -5
 
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32765 false)) == 5
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32765 true)) == -5
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32766 false)) == 6
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32766 true)) == -6
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32767 false)) == 6
-#guard centeredInt16 (sampleCdt1344 (mkRandWord 32767 true)) == -6
-#guard sampleCdt1344 0xFFFF == (0 - 6 : UInt16)
-#guard centeredAbs16 (sampleCdt1344 0xFFFF) == 6
+private def _guard_33 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32765 false)) == 5
+private def _guard_34 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32765 true)) == -5
+private def _guard_35 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32766 false)) == 6
+private def _guard_36 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32766 true)) == -6
+private def _guard_37 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32767 false)) == 6
+private def _guard_38 (_ : Unit) : Bool :=
+  centeredInt16 (sampleCdt1344 (mkRandWord 32767 true)) == -6
+private def _guard_39 (_ : Unit) : Bool :=
+  sampleCdt1344 0xFFFF == (0 - 6 : UInt16)
+private def _guard_40 (_ : Unit) : Bool :=
+  centeredAbs16 (sampleCdt1344 0xFFFF) == 6
 
 /-! ## 2. `frodoEncode` / `frodoDecode` round-trip & noise boundaries -/
 
@@ -84,29 +127,34 @@ private def msgOnes : ByteArray := mkMsg fun _ => 0xFF
 private def msgSeq : ByteArray := mkMsg fun i => UInt8.ofNat (i * 7 + 13)
 private def msgAlt : ByteArray := mkMsg fun i => if i % 2 == 0 then 0x5A else 0xA5
 
-#guard frodoDecode (frodoEncode msgZero) == msgZero
-#guard frodoDecode (frodoEncode msgOnes) == msgOnes
-#guard frodoDecode (frodoEncode msgSeq) == msgSeq
-#guard frodoDecode (frodoEncode msgAlt) == msgAlt
+private def _guard_41 (_ : Unit) : Bool :=
+  frodoDecode (frodoEncode msgZero) == msgZero
+private def _guard_42 (_ : Unit) : Bool :=
+  frodoDecode (frodoEncode msgOnes) == msgOnes
+private def _guard_43 (_ : Unit) : Bool :=
+  frodoDecode (frodoEncode msgSeq) == msgSeq
+private def _guard_44 (_ : Unit) : Bool :=
+  frodoDecode (frodoEncode msgAlt) == msgAlt
 
 -- Exhaustive nibble-level boundary check: all 16 nibbles recover at ±2047 and flip at +2048 / -2049
-#guard (List.range 16).all fun k =>
-  let nib := UInt8.ofNat k
-  let enc := encodeNibble nib
-  decodeNibble (enc + 2047) == nib &&
-  decodeNibble (enc + (0 - 2047 : UInt16)) == nib &&
-  decodeNibble (enc + 2048) != nib &&
-  decodeNibble (enc + (0 - 2049 : UInt16)) != nib
+private def _guard_45 (_ : Unit) : Bool :=
+  (List.range 16).all fun k =>
+    let nib := UInt8.ofNat k
+    let enc := encodeNibble nib
+    decodeNibble (enc + 2047) == nib &&
+    decodeNibble (enc + (0 - 2047 : UInt16)) == nib &&
+    decodeNibble (enc + 2048) != nib &&
+    decodeNibble (enc + (0 - 2049 : UInt16)) != nib
 
 -- Full 32-byte message recovers under alternating +2047 / -2047 max-amplitude noise
-#guard
+private def _guard_46 (_ : Unit) : Bool :=
   let maxNoise : Array UInt16 :=
     Array.ofFn (n := msgEntries) fun i =>
       if i.val % 2 == 0 then 2047 else (0 - 2047 : UInt16)
   frodoDecode (addMat mBar nBar (frodoEncode msgSeq) maxNoise) == msgSeq
 
 -- Flipping a single entry by +2048 or -2049 flips the decoded message
-#guard
+private def _guard_47 (_ : Unit) : Bool :=
   let overPos : Array UInt16 := (zeroMat mBar nBar).set! 17 2048
   let overNeg : Array UInt16 := (zeroMat mBar nBar).set! 42 (0 - 2049 : UInt16)
   frodoDecode (addMat mBar nBar (frodoEncode msgSeq) overPos) != msgSeq &&
@@ -117,11 +165,16 @@ private def msgAlt : ByteArray := mkMsg fun i => if i % 2 == 0 then 0x5A else 0x
 private def sampleWords : Array UInt16 :=
   #[0, 1, 255, 256, 0x1234, 0x7FFF, 0x8000, 0xABCD, 0xFFFF]
 
-#guard unpack16 (pack16 #[]) == #[]
-#guard unpack16 (pack16 sampleWords) == sampleWords
-#guard (pack16 #[0x1234]).data == #[0x34, 0x12]
-#guard pack16 (unpack16 msgSeq) == msgSeq
-#guard unpack16 (pack16 (frodoEncode msgSeq)) == frodoEncode msgSeq
+private def _guard_48 (_ : Unit) : Bool :=
+  unpack16 (pack16 #[]) == #[]
+private def _guard_49 (_ : Unit) : Bool :=
+  unpack16 (pack16 sampleWords) == sampleWords
+private def _guard_50 (_ : Unit) : Bool :=
+  (pack16 #[0x1234]).data == #[0x34, 0x12]
+private def _guard_51 (_ : Unit) : Bool :=
+  pack16 (unpack16 msgSeq) == msgSeq
+private def _guard_52 (_ : Unit) : Bool :=
+  unpack16 (pack16 (frodoEncode msgSeq)) == frodoEncode msgSeq
 
 /-! ## 4. End-to-end FrodoKEM algebraic key-agreement & decryption check -/
 
@@ -164,13 +217,17 @@ private def testKeyAgreement (dim : Nat) (seed : Nat) (msg : ByteArray) : Bool :
   noiseBounded &&
   dec == msg
 
-#guard testKeyAgreement 16 101 msgZero
-#guard testKeyAgreement 16 202 msgOnes
-#guard testKeyAgreement 32 303 msgSeq
-#guard testKeyAgreement 32 404 msgAlt
+private def _guard_53 (_ : Unit) : Bool :=
+  testKeyAgreement 16 101 msgZero
+private def _guard_54 (_ : Unit) : Bool :=
+  testKeyAgreement 16 202 msgOnes
+private def _guard_55 (_ : Unit) : Bool :=
+  testKeyAgreement 32 303 msgSeq
+private def _guard_56 (_ : Unit) : Bool :=
+  testKeyAgreement 32 404 msgAlt
 
 -- Matrix associativity & distributivity concrete spot checks
-#guard
+private def _guard_57 (_ : Unit) : Bool :=
   let a := lcgWords 11 (8 * 12)
   let b := lcgWords 22 (12 * 10)
   let c := lcgWords 33 (10 * 8)
@@ -197,7 +254,7 @@ private def refMulAddMat (rows inner cols : Nat) (a b e : Array UInt16) : Array 
       matEntry a inner (idx.val / cols) k * matEntry b cols k (idx.val % cols)) +
       matEntry e cols (idx.val / cols) (idx.val % cols)
 
-#guard
+private def _guard_58 (_ : Unit) : Bool :=
   let a := lcgWords 51 (5 * 7)
   let b := lcgWords 52 (7 * 6)
   let e := lcgWords 53 (5 * 6)
@@ -255,5 +312,69 @@ private def refMulAddMat (rows inner cols : Nat) (a b e : Array UInt16) : Array 
 
 /-- info: 'IxMP.Matrix.Frodo1344.frodo_kem_decaps_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Matrix.Frodo1344.frodo_kem_decaps_exact
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "IxMP.Frodo1344Tests"
+  r.check "L25" (_guard_1 ())
+  r.check "L26" (_guard_2 ())
+  r.check "L27" (_guard_3 ())
+  r.check "L28" (_guard_4 ())
+  r.check "L29" (_guard_5 ())
+  r.check "L30" (_guard_6 ())
+  r.check "L31" (_guard_7 ())
+  r.check "L32" (_guard_8 ())
+  r.check "L38" (_guard_9 ())
+  r.check "L39" (_guard_10 ())
+  r.check "L40" (_guard_11 ())
+  r.check "L42" (_guard_12 ())
+  r.check "L43" (_guard_13 ())
+  r.check "L44" (_guard_14 ())
+  r.check "L45" (_guard_15 ())
+  r.check "L46" (_guard_16 ())
+  r.check "L48" (_guard_17 ())
+  r.check "L49" (_guard_18 ())
+  r.check "L50" (_guard_19 ())
+  r.check "L51" (_guard_20 ())
+  r.check "L53" (_guard_21 ())
+  r.check "L54" (_guard_22 ())
+  r.check "L55" (_guard_23 ())
+  r.check "L56" (_guard_24 ())
+  r.check "L58" (_guard_25 ())
+  r.check "L59" (_guard_26 ())
+  r.check "L60" (_guard_27 ())
+  r.check "L61" (_guard_28 ())
+  r.check "L63" (_guard_29 ())
+  r.check "L64" (_guard_30 ())
+  r.check "L65" (_guard_31 ())
+  r.check "L66" (_guard_32 ())
+  r.check "L68" (_guard_33 ())
+  r.check "L69" (_guard_34 ())
+  r.check "L70" (_guard_35 ())
+  r.check "L71" (_guard_36 ())
+  r.check "L72" (_guard_37 ())
+  r.check "L73" (_guard_38 ())
+  r.check "L74" (_guard_39 ())
+  r.check "L75" (_guard_40 ())
+  r.check "L87" (_guard_41 ())
+  r.check "L88" (_guard_42 ())
+  r.check "L89" (_guard_43 ())
+  r.check "L90" (_guard_44 ())
+  r.check "L93" (_guard_45 ())
+  r.check "L102" (_guard_46 ())
+  r.check "L109" (_guard_47 ())
+  r.check "L120" (_guard_48 ())
+  r.check "L121" (_guard_49 ())
+  r.check "L122" (_guard_50 ())
+  r.check "L123" (_guard_51 ())
+  r.check "L124" (_guard_52 ())
+  r.check "L167" (_guard_53 ())
+  r.check "L168" (_guard_54 ())
+  r.check "L169" (_guard_55 ())
+  r.check "L170" (_guard_56 ())
+  r.check "L173" (_guard_57 ())
+  r.check "L200" (_guard_58 ())
+  r.finish
 
 end IxCCTests.IxMP.Frodo1344Tests

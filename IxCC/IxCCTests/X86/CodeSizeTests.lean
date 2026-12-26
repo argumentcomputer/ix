@@ -3,6 +3,7 @@ import IxCC.X86.BlockSharing
 import IxCC.X86.Proof.BackendSharing
 import IxCC.Xv.Select.Basic
 import IxCCTests.Backend.Support
+import IxCCTests.GuardRunner
 
 /-!
 # Certified Binary-Size Reduction Tests (`IxCCTests.X86.CodeSizeTests`)
@@ -24,6 +25,8 @@ Verifies both certified binary-size optimizations end-to-end:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.X86.CodeSizeTests
 
@@ -78,61 +81,82 @@ private def framePairBytes (pro epi : List Instr) : Nat :=
 private def layout1Save : FrameLayout :=
   { size := 8, slotOff := [], saveOff := [(.rbx, 0)], outArgs := 0 }
 
-#guard pushPopPads? layout1Save == some (0, 0)
-#guard prologue layout1Save == [Instr.push .rbx]
-#guard epilogue layout1Save == [Instr.pop .rbx]
-#guard framePairBytes (prologue layout1Save) (epilogue layout1Save) == 2
-#guard framePairBytes (legacyPrologue layout1Save) (legacyEpilogue layout1Save) == 16
+private def _guard_1 (_ : Unit) : Bool :=
+  pushPopPads? layout1Save == some (0, 0)
+private def _guard_2 (_ : Unit) : Bool :=
+  prologue layout1Save == [Instr.push .rbx]
+private def _guard_3 (_ : Unit) : Bool :=
+  epilogue layout1Save == [Instr.pop .rbx]
+private def _guard_4 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout1Save) (epilogue layout1Save) == 2
+private def _guard_5 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout1Save) (legacyEpilogue layout1Save) == 16
 
 -- 3 saved regs (`rbx, rbp, r12`), no slots (`size = 24`, `botPad = 0`, `topPad = 0`): 8B vs 36B
 private def layout3Save : FrameLayout :=
   { size := 24, slotOff := [], saveOff := [(.rbx, 0), (.rbp, 8), (.r12, 16)], outArgs := 0 }
 
-#guard pushPopPads? layout3Save == some (0, 0)
-#guard framePairBytes (prologue layout3Save) (epilogue layout3Save) == 8
-#guard framePairBytes (legacyPrologue layout3Save) (legacyEpilogue layout3Save) == 36
+private def _guard_6 (_ : Unit) : Bool :=
+  pushPopPads? layout3Save == some (0, 0)
+private def _guard_7 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout3Save) (epilogue layout3Save) == 8
+private def _guard_8 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout3Save) (legacyEpilogue layout3Save) == 36
 
 -- 4 saved regs with 8B alignment top pad (`size = 40`, `botPad = 0`, `topPad = 8`): 20B vs 46B
 private def layout4SavePad : FrameLayout :=
   { size := 40, slotOff := [],
     saveOff := [(.rbx, 0), (.rbp, 8), (.r12, 16), (.r13, 24)], outArgs := 0 }
 
-#guard pushPopPads? layout4SavePad == some (0, 8)
-#guard framePairBytes (prologue layout4SavePad) (epilogue layout4SavePad) == 20
-#guard framePairBytes (legacyPrologue layout4SavePad) (legacyEpilogue layout4SavePad) == 46
+private def _guard_9 (_ : Unit) : Bool :=
+  pushPopPads? layout4SavePad == some (0, 8)
+private def _guard_10 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout4SavePad) (epilogue layout4SavePad) == 20
+private def _guard_11 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout4SavePad) (legacyEpilogue layout4SavePad) == 46
 
 -- 5 saved regs (`rbx..r14`), no slots (`size = 40`, `botPad = 0`, `topPad = 0`): 16B vs 56B (40B saved!)
 private def layout5Save : FrameLayout :=
   { size := 40, slotOff := [],
     saveOff := [(.rbx, 0), (.rbp, 8), (.r12, 16), (.r13, 24), (.r14, 32)], outArgs := 0 }
 
-#guard pushPopPads? layout5Save == some (0, 0)
-#guard framePairBytes (prologue layout5Save) (epilogue layout5Save) == 16
-#guard framePairBytes (legacyPrologue layout5Save) (legacyEpilogue layout5Save) == 56
+private def _guard_12 (_ : Unit) : Bool :=
+  pushPopPads? layout5Save == some (0, 0)
+private def _guard_13 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout5Save) (epilogue layout5Save) == 16
+private def _guard_14 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout5Save) (legacyEpilogue layout5Save) == 56
 
 -- 5 saved regs + 2 spill slots (`size = 56`, `botPad = 16`, `topPad = 0`): 24B vs 58B (34B saved!)
 private def layout5Save2Slots : FrameLayout :=
   { size := 56, slotOff := [0, 8],
     saveOff := [(.rbx, 16), (.rbp, 24), (.r12, 32), (.r13, 40), (.r14, 48)], outArgs := 0 }
 
-#guard pushPopPads? layout5Save2Slots == some (16, 0)
-#guard framePairBytes (prologue layout5Save2Slots) (epilogue layout5Save2Slots) == 24
-#guard framePairBytes (legacyPrologue layout5Save2Slots) (legacyEpilogue layout5Save2Slots) == 58
+private def _guard_15 (_ : Unit) : Bool :=
+  pushPopPads? layout5Save2Slots == some (16, 0)
+private def _guard_16 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout5Save2Slots) (epilogue layout5Save2Slots) == 24
+private def _guard_17 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout5Save2Slots) (legacyEpilogue layout5Save2Slots) == 58
 
 -- 4 saved regs + 2 spill slots + 8B top pad (`size = 56`, `botPad = 16`, `topPad = 8`): 28B vs 48B
 private def layout4Save2SlotsPad : FrameLayout :=
   { size := 56, slotOff := [0, 8],
     saveOff := [(.rbx, 16), (.rbp, 24), (.r12, 32), (.r13, 40)], outArgs := 0 }
 
-#guard pushPopPads? layout4Save2SlotsPad == some (16, 8)
-#guard framePairBytes (prologue layout4Save2SlotsPad) (epilogue layout4Save2SlotsPad) == 28
-#guard framePairBytes (legacyPrologue layout4Save2SlotsPad) (legacyEpilogue layout4Save2SlotsPad) == 48
+private def _guard_18 (_ : Unit) : Bool :=
+  pushPopPads? layout4Save2SlotsPad == some (16, 8)
+private def _guard_19 (_ : Unit) : Bool :=
+  framePairBytes (prologue layout4Save2SlotsPad) (epilogue layout4Save2SlotsPad) == 28
+private def _guard_20 (_ : Unit) : Bool :=
+  framePairBytes (legacyPrologue layout4Save2SlotsPad) (legacyEpilogue layout4Save2SlotsPad) == 48
 
 -- 1 saved reg with both botPad > 0 and topPad > 0 cleanly declines push/pop (avoids extra sub/add)
 private def layout1SaveBothPads : FrameLayout :=
   { size := 24, slotOff := [0], saveOff := [(.rbx, 8)], outArgs := 0 }
 
-#guard pushPopPads? layout1SaveBothPads == none
+private def _guard_21 (_ : Unit) : Bool :=
+  pushPopPads? layout1SaveBothPads == none
 
 /-! ## 2. End-to-End `Backend.emit` + 3-Level Execution Parity (`Xl` / Typed / ELF `ByteEval`) -/
 
@@ -185,7 +209,8 @@ private def fiveSaveProg : LProgram :=
   exportedProg "t_five_save" [fiveSaveFn, helperAdd3]
 
 -- Verifies Xl == typed X86 == ELF ByteEval AND all 6 callee-saved sentinels + rsp!
-#guard runBackendOk fiveSaveProg wordReps [.word, .word] [[0, 10], [5, 7], [100, 200]]
+private def _guard_22 (_ : Unit) : Bool :=
+  runBackendOk fiveSaveProg wordReps [.word, .word] [[0, 10], [5, 7], [100, 200]]
 
 -- 4-save function (`topPad = 8`) with 2 spill slots (`botPad = 16`)
 private def fourSaveSpillFn : Func Loc :=
@@ -210,7 +235,8 @@ private def fourSaveSpillFn : Func Loc :=
 private def fourSaveSpillProg : LProgram :=
   exportedProg "t_four_save_spill" [fourSaveSpillFn, helperAdd3]
 
-#guard runBackendOk fourSaveSpillProg wordReps [.word, .word] [[3, 9], [42, 11]]
+private def _guard_23 (_ : Unit) : Bool :=
+  runBackendOk fourSaveSpillProg wordReps [.word, .word] [[3, 9], [42, 11]]
 
 -- Shrink-wrapped function whose slow path saves 3 callee-saved registers (`rbx, rbp, r12`)
 private def shrinkWrap3SaveFn : Func Loc :=
@@ -233,8 +259,10 @@ private def shrinkWrap3SaveFn : Func Loc :=
 private def shrinkWrap3SaveProg : LProgram :=
   exportedProg "t_sw_3save" [shrinkWrap3SaveFn, helperAdd3]
 
-#guard (shrinkWrap? shrinkWrap3SaveFn (FrameLayout.produce shrinkWrap3SaveFn.facts) shrinkWrap3SaveFn.facts).isSome
-#guard runBackendOk shrinkWrap3SaveProg word1Reps [.word] [[0], [5], [17]]
+private def _guard_24 (_ : Unit) : Bool :=
+  (shrinkWrap? shrinkWrap3SaveFn (FrameLayout.produce shrinkWrap3SaveFn.facts) shrinkWrap3SaveFn.facts).isSome
+private def _guard_25 (_ : Unit) : Bool :=
+  runBackendOk shrinkWrap3SaveProg word1Reps [.word] [[0], [5], [17]]
 
 /-! ## 3. Certified `X86.BlockSharing`: Tail-Merging, Size Savings & Execution Parity -/
 
@@ -308,7 +336,8 @@ private def verifySharedBackend (p : LProgram) (reps : FunId → Option (List Ar
           | _, _, _ => false
   | _, _ => false
 
-#guard verifySharedBackend multiFnProg word1Reps [.word] [[0], [1], [2], [3], [10]]
+private def _guard_26 (_ : Unit) : Bool :=
+  verifySharedBackend multiFnProg word1Reps [.word] [[0], [1], [2], [3], [10]]
 
 -- Verify combined reduction: measure unshared `Backend.lay` vs live `Backend.emit` `.text` bytes on `multiFnProg`
 private def multiFnSavings : Option (Nat × Nat × Nat × Nat) :=
@@ -327,10 +356,11 @@ private def multiFnSavings : Option (Nat × Nat × Nat × Nat) :=
   | _, _ => none
 
 -- Strictly fewer blocks AND strictly fewer `.text` bytes automatically from `Backend.emit`
-#guard match multiFnSavings with
-  | some (bBefore, bAfter, szBefore, szAfter) =>
-      bAfter < bBefore && szAfter < szBefore && (szBefore - szAfter) ≥ 20
-  | none => false
+private def _guard_27 (_ : Unit) : Bool :=
+  match multiFnSavings with
+    | some (bBefore, bAfter, szBefore, szAfter) =>
+        bAfter < bBefore && szAfter < szBefore && (szBefore - szAfter) ≥ 20
+    | none => false
 
 -- Multi-export program: two `.sysvExport` functions sharing identical tails verify remapped export symbols
 private def multiExportProg : LProgram :=
@@ -340,17 +370,20 @@ private def multiExportProg : LProgram :=
       helperAdd3]
     main := 0 }
 
-#guard verifySharedBackend multiExportProg word1Reps [.word] [[0], [1], [2], [7]]
-#guard match Backend.emit multiExportProg { provenance := testProv, reps := word1Reps, env := envRbp } with
-  | .ok art =>
-      (ELF.symbol? art.object "t_exp_main").isSome &&
-      (ELF.symbol? art.object "t_exp_aux").isSome
-  | .error _ => false
+private def _guard_28 (_ : Unit) : Bool :=
+  verifySharedBackend multiExportProg word1Reps [.word] [[0], [1], [2], [7]]
+private def _guard_29 (_ : Unit) : Bool :=
+  match Backend.emit multiExportProg { provenance := testProv, reps := word1Reps, env := envRbp } with
+    | .ok art =>
+        (ELF.symbol? art.object "t_exp_main").isSome &&
+        (ELF.symbol? art.object "t_exp_aux").isSome
+    | .error _ => false
 
 -- Verify `emittedTextSize` succeeds on `fiveSaveProg`
-#guard match emittedTextSize fiveSaveProg wordReps with
-  | some sz => sz > 0
-  | none => false
+private def _guard_30 (_ : Unit) : Bool :=
+  match emittedTextSize fiveSaveProg wordReps with
+    | some sz => sz > 0
+    | none => false
 
 /-! ## 4. Cascading Multi-Round Tail-Merging & Negative Certificate Controls -/
 
@@ -376,47 +409,93 @@ private def cascadeProg : X86.Program :=
     ]
     entry := 0 }
 
-#guard (cascadeProg.checkK).isOk
-#guard match shareProgramChecked cascadeProg with
-  | some (q, map) =>
-      checkSharing cascadeProg q map &&
-      q.blocks.size == 3 &&
-      (q.checkK).isOk &&
-      map[1]? == map[2]? &&
-      map[3]? == map[4]?
-  | none => false
+private def _guard_31 (_ : Unit) : Bool :=
+  (cascadeProg.checkK).isOk
+private def _guard_32 (_ : Unit) : Bool :=
+  match shareProgramChecked cascadeProg with
+    | some (q, map) =>
+        checkSharing cascadeProg q map &&
+        q.blocks.size == 3 &&
+        (q.checkK).isOk &&
+        map[1]? == map[2]? &&
+        map[3]? == map[4]?
+    | none => false
 
 -- Incremental `BlockSharing.State` defaults to `sharing := true` and deduplicates identical blocks
-#guard (({} : BlockSharing.State).sharing == true)
-#guard match (do
-    let b1 ← BlockSharing.emit [zeroReg .rax] .ret
-    let b2 ← BlockSharing.emit [zeroReg .rax] .ret
-    let st ← get
-    pure (b1 == b2 && st.blocks.size == 1)).run {} with
-  | .ok (ok, _) => ok
-  | .error _ => false
+private def _guard_33 (_ : Unit) : Bool :=
+  (({} : BlockSharing.State).sharing == true)
+private def _guard_34 (_ : Unit) : Bool :=
+  match (do
+      let b1 ← BlockSharing.emit [zeroReg .rax] .ret
+      let b2 ← BlockSharing.emit [zeroReg .rax] .ret
+      let st ← get
+      pure (b1 == b2 && st.blocks.size == 1)).run {} with
+    | .ok (ok, _) => ok
+    | .error _ => false
 
 -- Negative controls: `checkSharing` rejects corrupted remappings, tampered blocks, and bad entries
-#guard match shareProgramChecked cascadeProg with
-  | some (q, map) =>
-      -- Wrong map length
-      !checkSharing cascadeProg q (map.pop) &&
-      -- Out-of-range block index in map
-      !checkSharing cascadeProg q (map.set! 3 99) &&
-      -- Wrong entry block
-      !checkSharing cascadeProg { q with entry := 2 } map &&
-      -- Tampered instruction in shared block
-      (match q.blocks[map[3]!]? with
-       | some b =>
-           let tampered := { q with blocks := q.blocks.set! map[3]! { b with instructions := #[] } }
-           !checkSharing cascadeProg tampered map
-       | none => false) &&
-      -- Tampered terminator target in shared block
-      (match q.blocks[map[1]!]? with
-       | some b =>
-           let tampered := { q with blocks := q.blocks.set! map[1]! { b with terminator := .ret } }
-           !checkSharing cascadeProg tampered map
-       | none => false)
-  | none => false
+private def _guard_35 (_ : Unit) : Bool :=
+  match shareProgramChecked cascadeProg with
+    | some (q, map) =>
+        -- Wrong map length
+        !checkSharing cascadeProg q (map.pop) &&
+        -- Out-of-range block index in map
+        !checkSharing cascadeProg q (map.set! 3 99) &&
+        -- Wrong entry block
+        !checkSharing cascadeProg { q with entry := 2 } map &&
+        -- Tampered instruction in shared block
+        (match q.blocks[map[3]!]? with
+         | some b =>
+             let tampered := { q with blocks := q.blocks.set! map[3]! { b with instructions := #[] } }
+             !checkSharing cascadeProg tampered map
+         | none => false) &&
+        -- Tampered terminator target in shared block
+        (match q.blocks[map[1]!]? with
+         | some b =>
+             let tampered := { q with blocks := q.blocks.set! map[1]! { b with terminator := .ret } }
+             !checkSharing cascadeProg tampered map
+         | none => false)
+    | none => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.CodeSizeTests"
+  r.check "L81" (_guard_1 ())
+  r.check "L82" (_guard_2 ())
+  r.check "L83" (_guard_3 ())
+  r.check "L84" (_guard_4 ())
+  r.check "L85" (_guard_5 ())
+  r.check "L91" (_guard_6 ())
+  r.check "L92" (_guard_7 ())
+  r.check "L93" (_guard_8 ())
+  r.check "L100" (_guard_9 ())
+  r.check "L101" (_guard_10 ())
+  r.check "L102" (_guard_11 ())
+  r.check "L109" (_guard_12 ())
+  r.check "L110" (_guard_13 ())
+  r.check "L111" (_guard_14 ())
+  r.check "L118" (_guard_15 ())
+  r.check "L119" (_guard_16 ())
+  r.check "L120" (_guard_17 ())
+  r.check "L127" (_guard_18 ())
+  r.check "L128" (_guard_19 ())
+  r.check "L129" (_guard_20 ())
+  r.check "L135" (_guard_21 ())
+  r.check "L188" (_guard_22 ())
+  r.check "L213" (_guard_23 ())
+  r.check "L236" (_guard_24 ())
+  r.check "L237" (_guard_25 ())
+  r.check "L311" (_guard_26 ())
+  r.check "L330" (_guard_27 ())
+  r.check "L343" (_guard_28 ())
+  r.check "L344" (_guard_29 ())
+  r.check "L351" (_guard_30 ())
+  r.check "L379" (_guard_31 ())
+  r.check "L380" (_guard_32 ())
+  r.check "L390" (_guard_33 ())
+  r.check "L391" (_guard_34 ())
+  r.check "L400" (_guard_35 ())
+  r.finish
 
 end IxCCTests.X86.CodeSizeTests
