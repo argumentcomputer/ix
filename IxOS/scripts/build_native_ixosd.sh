@@ -158,7 +158,7 @@ NOLIBC_CFLAGS=(
     -ffreestanding -fno-pie -fno-pic -fno-stack-protector -fno-builtin
     -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
     -DIXOS_NOLIBC -DIXOS_TENDER_NO_LEAN
-    -O2 -Wall -Wextra -Werror
+    -O2 -Wall -Wextra -Werror -Wno-unused-command-line-argument
 )
 
 cc -x assembler-with-cpp -DIXOS_NOLIBC \
