@@ -2,7 +2,7 @@
 
 <!-- GENERATED DETERMINISTICALLY BY `check-trusted-externs --sync` (`IxCC/IxCC/Tools/TrustLedger.lean`). DO NOT EDIT BY HAND. -->
 
-The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v2, last reviewed `2026-12-02`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 01 00` pin digest via `--emit-ixon`).
+The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v2, last reviewed `2026-12-02`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 00 06` pin digest via `--emit-ixon`).
 
 ## Summary
 
@@ -11,17 +11,16 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | Lean toolchain | `leanprover/lean4:v4.37.1` (`4.37.1`) |
 | Native interfaces (`@[extern]` / C FFI) | **0** (`native_interfaces: []`) |
 | Project `@[csimp]` theorems | **6** |
-| Pure Lean dependencies | **2** |
+| Pure Lean dependencies | **1** |
 | Proof-only dependencies | **1** |
 | Seed & build trust entries | **4** |
 | Specification assumptions | **7** |
 | Required checks (`nix/checks.nix`) | **4** (`cli`, `lib`, `proofs`, `trusted-extern-ledger`) |
-| Tracked integrity-pinned files | **3233** |
+| Tracked integrity-pinned files | **3310** |
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 01 00`) | `5bea0827207f8babb0fa6f24272a45d321f75c95107e22f3ed7660d5676fe93a` |
-| Live `check-x86-hardware` differential cases | **80,408** |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `9cb52ccb5ac1c3f1f20b935fb6f5d07a91ccc4202eedb2f5038d579390fa70d496f04a20a211a3e37fa5a7dec9337fd86f2576ae24ea1949643160805c6af1a8` |
 
 ## No native interface
 
@@ -43,13 +42,12 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 | ID | Package | Source kind | Imported modules | Closure files | `@[csimp]` | `implemented_by` | `native_decide` |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
 | `ix-kernel` | `«ix-ck»` | `workspace_path` | `IxCK.Ixon.Canonical`, `IxCK.Ixon.Codec`, `IxCK.Ixon.ModeRead`, `IxCK.Ixon.Types.Modes`, `IxCK.Kernel.Key`, `IxCK.Kernel.Admission.Tier`, `IxCK.Kernel.Cached.CoreC`, `IxCK.Kernel.Ixon.Prelude`, `IxCK.Kernel.Core`, `IxCK.Kernel.DeclCheck`, `IxCK.Kernel.Denotes`, `IxCK.Kernel.Level`, `IxCK.Kernel.Verify.Level`, `IxCK.Host.Limits`, `IxCK.Resource.Check` | 123 | 56 | 4 | 0 |
-| `blake3-pure` | `Blake3` | `git` | `Blake3.Pure` | 2 | 0 | 0 | 3 |
 
 ## Proof-only dependencies
 
 | ID | Package | Importers | Closure files | `closure_blake3` |
 | --- | --- | --- | ---: | --- |
-| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 558 | `36715d55c4bcc53a6717508886bd5435ef2be829fff8e147d1a3818f31f439cc` |
+| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 558 | `6d8c126d36ff8127a6a6a2d674bcaaf0b1aacdafeda0f8e1f42d96e9df853acb822cb72dbfbe96030cfbf69f15453fd612109c897aceb205997e6b0e18a2caff` |
 
 ## Seed, runtime, and build trust
 
@@ -76,7 +74,7 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 
 | Repository file | SHA-256 |
 | --- | --- |
-| `.github/workflows/ixcc.yml` | `f9b0099794a244bebd44e8e7edb1c56aa1cfe7616ecb56b3d57179ae5f4f18e7` |
+| `.github/workflows/ixcc.yml` | `881553c78229d04f7e2ccbd9c26a569cb63a3ab8cc4f0046fbd2ef872510d089` |
 
 | CI action | Commit |
 | --- | --- |
@@ -94,4 +92,4 @@ lake build check-trusted-externs
 ./.lake/build/bin/check-trusted-externs
 ```
 
-`--sync` refuses to mask any hygiene violation, extern, unlisted `native_decide`/`@[csimp]`/`implemented_by`, import outside closure, or missing workflow pin. It updates mechanical hashes preserving JSON key order, updates `lean-seed-runtime` from `lean-toolchain`, regenerates this document deterministically, emits optional canonical `IxON` `E9 12 01 00` pin bytes, and re-runs the full fail-closed `audit`.
+`--sync` refuses to mask any hygiene violation, extern, unlisted `native_decide`/`@[csimp]`/`implemented_by`, import outside closure, or missing workflow pin. It updates mechanical hashes preserving JSON key order, updates `lean-seed-runtime` from `lean-toolchain`, regenerates this document deterministically, emits optional canonical `IxON` `E9 12 00 06` pin bytes, and re-runs the full fail-closed `audit`.
