@@ -16,6 +16,7 @@ set -euo pipefail
 #   7. `run_ixos_shell_demo.sh`: 100% pure-Ix Shell + Catalog + FS + 10-stage Streams v2 + `tee` fan-out!
 #   8. `run_cap_steward_demo.sh`: zero-ambient-authority capabilities, confined rogue-cap actor & pure-Ix Steward SIP!
 #   9. `run_gpu_demo.sh`: vendor-agnostic GPU driver SIP (`gpuHolder` + DRM probe + `IxGpuIR`), pure-Ix compute (vecAdd/saxpy/BabyBear), DMA pin/unpin & attenuated sub-contexts!
+#  10. `run_gpu_stage2_demo.sh`: Stage 2 pure-Ix BabyBear 16-pt Radix-2 NTT/INTT, 8 KiB multi-chunk streaming, `fillBuf`/`copyBuf`, `--gpu-dev auto`, and AMDGCN `gfx90a` ISA check!
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NATIVE_DAEMON="$ROOT/.lake/build/bin/ixosd-native"
@@ -82,4 +83,8 @@ echo "=== 9. Running run_gpu_demo.sh (Vendor-Agnostic GPU Primitives, Pure-Ix Co
 bash "$ROOT/demos/run_gpu_demo.sh"
 
 echo ""
-echo "ALL 9 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (100% STATIC ZERO-LIBC, ZERO LEAN RUNTIME)!"
+echo "=== 10. Running run_gpu_stage2_demo.sh (Stage 2 Pure-Ix BabyBear 16-pt Radix-2 NTT/INTT, 8 KiB Multi-Chunk, fillBuf/copyBuf, --gpu-dev auto & AMDGCN gfx90a ISA) on ixosd-native ==="
+bash "$ROOT/demos/run_gpu_stage2_demo.sh"
+
+echo ""
+echo "ALL 10 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (100% STATIC ZERO-LIBC, ZERO LEAN RUNTIME)!"
