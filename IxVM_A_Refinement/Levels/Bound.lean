@@ -1,6 +1,7 @@
 import IxVM_A.Obs.KernelLevels
 import Aiur.Generic.Refinement.Obs
 import IxVM_A_Refinement.Levels.Rom
+import IxVM_A_Refinement.Lib.Bytes64
 import Ix.IxVM_A.Refinement.LevelsObs
 
 /-! # The level comparisons over observed, bounded derivations
@@ -204,45 +205,52 @@ theorem levelLeq_obs {x_a x_b r : SourceValue F} {h h' : Heap F} {cs : List (Cal
     (hb : Bounded cs)
     (repA : RepKLevel h la x_a) (repB : RepKLevel h lb x_b) :
     r = .field (if levelLeq la lb then 1 else 0) ∧ Heap.Extends h h' := by
-  cases Obs.«KernelLevels::level_leq».obs ev with
-  | n1 m2 cs13 ev15 he36 he37 hc =>
-    obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
-    subst he36 he37
-    have heq : (la == lb) = true := by
-      by_contra hne
-      simp [hne] at hr
-    exact ⟨by simp [levelLeq, heq], Heap.Extends.refl _⟩
-  | n0_Zero m2 cs13 ev15 ld he63 he64 hc =>
-    obtain ⟨-, rfl⟩ := levelEq_refines repA repB ev15.erase
-    obtain rfl := rep_zero_of_load repA ld
-    subst he63 he64
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelLevels.level_leq.lookup
+    (by simp [IxVM_A.KernelLevels.level_leq, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelLevels.level_leq, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, rfl, rfl, -⟩ | ⟨cs', evne, hcs⟩
+  · obtain rfl := repA.eq_of_heapValueEq repB heq
     exact ⟨by simp [levelLeq], Heap.Extends.refl _⟩
-  | n0_other m2 cs13 v44 cs73 v76 v77 m79 cs87 m99 cs107 ev15 ld hne66 ev89 ev109 ev75 hc =>
-    obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
-    have hne : (la == lb) = false := by
-      cases hbe : (la == lb)
-      · rfl
-      · simp [hbe] at hr
-    have hnz : la ≠ .zero := by
-      rintro rfl
-      cases repA with
-      | zero cell =>
-        rw [loadValue_enum_cell cell] at ld
-        injection ld with hv
-        exact hne66 [] rfl hv.symm
-    subst hc
-    obtain ⟨repNA, ext1⟩ := levelNormalize_refines repA
-      (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_a], _⟩) (by simp)
-        (by simp) repA) ev89.erase
-    obtain ⟨repNB, ext2⟩ := levelNormalize_refines (repB.mono ext1)
-      (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_b], _⟩) (by simp)
-        (by simp) (repB.mono ext1)) ev109.erase
-    obtain ⟨hr', rfl⟩ := nlLe_refines (repNA.mono ext2) repNB ev75.erase
-    have hlev : levelLeq la lb = nlLe (levelNormalize la) (levelNormalize lb) := by
-      cases la with
-      | zero => exact absurd rfl hnz
-      | _ => simp [levelLeq, hne]
-    exact ⟨by rw [hr', hlev], ext1.trans ext2⟩
+  · subst hcs
+    cases Obs.«KernelLevels::level_leq_ne».obs evne with
+    | n1 m2 cs13 ev15 he36 he37 hc =>
+      obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
+      subst he36 he37
+      have heq : (la == lb) = true := by
+        by_contra hne
+        simp [hne] at hr
+      exact ⟨by simp [levelLeq, heq], Heap.Extends.refl _⟩
+    | n0_Zero m2 cs13 ev15 ld he63 he64 hc =>
+      obtain ⟨-, rfl⟩ := levelEq_refines repA repB ev15.erase
+      obtain rfl := rep_zero_of_load repA ld
+      subst he63 he64
+      exact ⟨by simp [levelLeq], Heap.Extends.refl _⟩
+    | n0_other m2 cs13 v44 cs73 v76 v77 m79 cs87 m99 cs107 ev15 ld hne66 ev89 ev109 ev75 hc =>
+      obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
+      have hne : (la == lb) = false := by
+        cases hbe : (la == lb)
+        · rfl
+        · simp [hbe] at hr
+      have hnz : la ≠ .zero := by
+        rintro rfl
+        cases repA with
+        | zero cell =>
+          rw [loadValue_enum_cell cell] at ld
+          injection ld with hv
+          exact hne66 [] rfl hv.symm
+      subst hc
+      obtain ⟨repNA, ext1⟩ := levelNormalize_refines repA
+        (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_a], _⟩) (by simp)
+          (by simp) repA) ev89.erase
+      obtain ⟨repNB, ext2⟩ := levelNormalize_refines (repB.mono ext1)
+        (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_b], _⟩) (by simp)
+          (by simp) (repB.mono ext1)) ev109.erase
+      obtain ⟨hr', rfl⟩ := nlLe_refines (repNA.mono ext2) repNB ev75.erase
+      have hlev : levelLeq la lb = nlLe (levelNormalize la) (levelNormalize lb) := by
+        cases la with
+        | zero => exact absurd rfl hnz
+        | _ => simp [levelLeq, hne]
+      exact ⟨by rw [hr', hlev], ext1.trans ext2⟩
 
 /-- **`level_equal` answers `levelEqual`** on represented levels, in a bounded derivation. -/
 theorem levelEqual_obs {x_a x_b r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -251,30 +259,37 @@ theorem levelEqual_obs {x_a x_b r : SourceValue F} {h h' : Heap F} {cs : List (C
     (hb : Bounded cs)
     (repA : RepKLevel h la x_a) (repB : RepKLevel h lb x_b) :
     r = .field (if levelEqual la lb then 1 else 0) ∧ Heap.Extends h h' := by
-  cases Obs.«KernelLevels::level_equal».obs ev with
-  | n1 m2 cs13 ev15 he36 he37 hc =>
-    obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
-    subst he36 he37
-    have heq : (la == lb) = true := by
-      by_contra hne
-      simp [hne] at hr
-    exact ⟨by simp [levelEqual, heq], Heap.Extends.refl _⟩
-  | n0 m2 cs13 cs47 v50 v51 m53 cs61 m73 cs81 ev15 ev63 ev83 ev49 hc =>
-    obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
-    have hne : (la == lb) = false := by
-      cases hbe : (la == lb)
-      · rfl
-      · simp [hbe] at hr
-    subst hc
-    obtain ⟨repNA, ext1⟩ := levelNormalize_refines repA
-      (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_a], _⟩) (by simp)
-        (by simp) repA) ev63.erase
-    obtain ⟨repNB, ext2⟩ := levelNormalize_refines (repB.mono ext1)
-      (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_b], _⟩) (by simp)
-        (by simp) (repB.mono ext1)) ev83.erase
-    obtain ⟨hr', rfl⟩ := nlEq_refines (repNA.mono ext2) repNB ev49.erase
-    have hlev : levelEqual la lb = nlEq (levelNormalize la) (levelNormalize lb) := by
-      simp [levelEqual, hne]
-    exact ⟨by rw [hr', hlev], ext1.trans ext2⟩
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelLevels.level_equal.lookup
+    (by simp [IxVM_A.KernelLevels.level_equal, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelLevels.level_equal, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, rfl, rfl, -⟩ | ⟨cs', evne, hcs⟩
+  · obtain rfl := repA.eq_of_heapValueEq repB heq
+    exact ⟨by simp [levelEqual], Heap.Extends.refl _⟩
+  · subst hcs
+    cases Obs.«KernelLevels::level_equal_ne».obs evne with
+    | n1 m2 cs13 ev15 he36 he37 hc =>
+      obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
+      subst he36 he37
+      have heq : (la == lb) = true := by
+        by_contra hne
+        simp [hne] at hr
+      exact ⟨by simp [levelEqual, heq], Heap.Extends.refl _⟩
+    | n0 m2 cs13 cs47 v50 v51 m53 cs61 m73 cs81 ev15 ev63 ev83 ev49 hc =>
+      obtain ⟨hr, rfl⟩ := levelEq_refines repA repB ev15.erase
+      have hne : (la == lb) = false := by
+        cases hbe : (la == lb)
+        · rfl
+        · simp [hbe] at hr
+      subst hc
+      obtain ⟨repNA, ext1⟩ := levelNormalize_refines repA
+        (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_a], _⟩) (by simp)
+          (by simp) repA) ev63.erase
+      obtain ⟨repNB, ext2⟩ := levelNormalize_refines (repB.mono ext1)
+        (levelSucc_lt_of_arg hb (c := ⟨"KernelLevels::level_normalize", [x_b], _⟩) (by simp)
+          (by simp) (repB.mono ext1)) ev83.erase
+      obtain ⟨hr', rfl⟩ := nlEq_refines (repNA.mono ext2) repNB ev49.erase
+      have hlev : levelEqual la lb = nlEq (levelNormalize la) (levelNormalize lb) := by
+        simp [levelEqual, hne]
+      exact ⟨by rw [hr', hlev], ext1.trans ext2⟩
 
 end IxVM.Refinement.Levels

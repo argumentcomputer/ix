@@ -829,435 +829,164 @@ theorem word64_of_list_drop_of_le {bs : List UInt8} {k : Nat} (hk : bs.length �
     word64_of_list (bs.drop k) = 0 := by
   rw [List.drop_eq_nil_of_le hk, word64_of_list_nil]
 
-/-- **`B2M16::take_word8`** reads up to 8 bytes into a little-endian `U64`, zero-padding any
-short tail without allocating. -/
-theorem take_word8_refines {bytes : List UInt8} {inp r : SourceValue F} {h h' : Heap F}
+/-- Helper: evaluates an 8-element array of byte variables `[n0, ..., n7]` into a `U64`. -/
+private theorem obsWord8Vars_ix {locals : Environment F Nat}
+    {n0 n1 n2 n3 n4 n5 n6 n7 : String} {b0 b1 b2 b3 b4 b5 b6 b7 : UInt8}
+    (h0 : locals.find? (·.1 == n0) = some (n0, bv64 b0))
+    (h1 : locals.find? (·.1 == n1) = some (n1, bv64 b1))
+    (h2 : locals.find? (·.1 == n2) = some (n2, bv64 b2))
+    (h3 : locals.find? (·.1 == n3) = some (n3, bv64 b3))
+    (h4 : locals.find? (·.1 == n4) = some (n4, bv64 b4))
+    (h5 : locals.find? (·.1 == n5) = some (n5, bv64 b5))
+    (h6 : locals.find? (·.1 == n6) = some (n6, bv64 b6))
+    (h7 : locals.find? (·.1 == n7) = some (n7, bv64 b7))
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.array [.var n0, .var n1, .var n2, .var n3, .var n4, .var n5, .var n6, .var n7])
+      h r h' cs) :
+    r = u64W (u64OfBytes b0 b1 b2 b3 b4 b5 b6 b7) ∧ h' = h := by
+  obtain ⟨rfl, rfl⟩ := obsArray8_vars_ix h0 h1 h2 h3 h4 h5 h6 h7 d
+  exact ⟨by rw [← u64W_ofBytes], rfl⟩
+
+private theorem obsWord16Short_ix {locals : Environment F Nat}
+    {e0 e1 : Aiur.Generic.Expr F} {k : Nat} {w0 w1 : UInt64}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.construct "B2M16::Word16Read" (some []) "Short" [e0, e1, .literal (k : F)]) h r h' cs)
+    (he0 : ∀ r0 h0 c0, ObsExpr W [] locals e0 h r0 h0 c0 → r0 = u64W w0 ∧ h0 = h)
+    (he1 : ∀ r1 h1 c1, ObsExpr W [] locals e1 h r1 h1 c1 → r1 = u64W w1 ∧ h1 = h) :
+    h' = h ∧ r = .construct "B2M16::Word16Read" "Short" [u64W w0, u64W w1, .field (k : F)] := by
+  obtain ⟨_, args, rfl⟩ := d.construct_inv
+  rw [instanceName_plain_some]
+  obtain ⟨_, _, _, _, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a3.nil_inv
+  obtain ⟨rfl, rfl⟩ := he0 _ _ _ d0
+  obtain ⟨rfl, rfl⟩ := he1 _ _ _ d1
+  obtain ⟨rfl, rfl, rfl⟩ := d2.literal_inv
+  exact ⟨rfl, rfl⟩
+
+/-- **`B2M16::take_word16`** reads up to 16 bytes into two little-endian `U64` words,
+zero-padding any short tail without allocating. -/
+theorem take_word16_refines {bytes : List UInt8} {inp r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hs : Stream64 h bytes inp)
-    (ev : ObsFn W "B2M16::take_word8" [inp] h r h' cs) :
+    (ev : ObsFn W "B2M16::take_word16" [inp] h r h' cs) :
     h' = h ∧
-    ((bytes.length < 8 ∧
-        r = .construct "B2M16::Word8Read" "Short"
-          [u64W (word64_of_list bytes), .field (bytes.length : F)]) ∨
-     (8 ≤ bytes.length ∧ ∃ tail,
-        r = .construct "B2M16::Word8Read" "Full" [u64W (word64_of_list bytes), tail] ∧
-        Stream64 h (bytes.drop 8) tail)) := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.take_word8.lookup
-    (by simp [IxVM_A.B2M16.take_word8, ControlLower.hasControl]) ev
-  simp only [IxVM_A.B2M16.take_word8, List.map, List.zip, List.zipWith] at d0
-  -- Helper for short constructor branches with k bytes
-  rcases obsMatchStream_ix obs_find_head_ix hs d0 with ⟨rfl, _, dnil⟩ | ⟨b0, xs1, l1, _, rfl, hs1, d1⟩
-  · -- 0 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, dz, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix dz
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by decide, by rw [word64_of_list_nil]; simp⟩⟩
+    ((bytes.length < 16 ∧
+        r = .construct "B2M16::Word16Read" "Short"
+          [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+           .field (bytes.length : F)]) ∨
+     (16 ≤ bytes.length ∧ ∃ tail,
+        r = .construct "B2M16::Word16Read" "Full"
+          [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)), tail] ∧
+        Stream64 h (bytes.drop 16) tail)) := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.take_word16.lookup
+    (by simp [IxVM_A.B2M16.take_word16, ControlLower.hasControl]) ev
+  simp only [IxVM_A.B2M16.take_word16, List.map, List.zip, List.zipWith] at d0
+  obtain ⟨_, _, _, _, dz, d0a⟩ := obsLetBind_ix d0
+  obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix dz
+  obtain ⟨_, _, _, _, dz0, d0b⟩ := obsLetBind_ix d0a
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dz0
+  rcases obsMatchStream_ix (by find_loc64) hs d0b with ⟨rfl, _, dnil⟩ | ⟨b0, xs1, l1, _, rfl, hs1, d1⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 0) (w0 := 0) (w1 := 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by decide, by simp [hr, word64_of_list_nil]⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs1 d1 with ⟨rfl, _, dnil⟩ | ⟨b1, xs2, l2, _, rfl, hs2, d2⟩
-  · -- 1 byte
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e1; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e2
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e3; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e4
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e5; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 1) (w0 := u64OfBytes b0 0 0 0 0 0 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs2 d2 with ⟨rfl, _, dnil⟩ | ⟨b2, xs3, l3, _, rfl, hs3, d3⟩
-  · -- 2 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e2; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e3
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e4; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e5
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 2) (w0 := u64OfBytes b0 b1 0 0 0 0 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs3 d3 with ⟨rfl, _, dnil⟩ | ⟨b3, xs4, l4, _, rfl, hs4, d4⟩
-  · -- 3 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e3; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e4
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e5; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 3) (w0 := u64OfBytes b0 b1 b2 0 0 0 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs4 d4 with ⟨rfl, _, dnil⟩ | ⟨b4, xs5, l5, _, rfl, hs5, d5⟩
-  · -- 4 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e4; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e5
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 4) (w0 := u64OfBytes b0 b1 b2 b3 0 0 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs5 d5 with ⟨rfl, _, dnil⟩ | ⟨b5, xs6, l6, _, rfl, hs6, d6⟩
-  · -- 5 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e4
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e5; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 5) (w0 := u64OfBytes b0 b1 b2 b3 b4 0 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs6 d6 with ⟨rfl, _, dnil⟩ | ⟨b6, xs7, l7, _, rfl, hs7, d7⟩
-  · -- 6 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e4
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e5
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e6; obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 6) (w0 := u64OfBytes b0 b1 b2 b3 b4 b5 0 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
   rcases obsMatchStream_ix (by find_loc64) hs7 d7 with ⟨rfl, _, dnil⟩ | ⟨b7, xs8, l8, _, rfl, hs8, d8⟩
-  · -- 7 bytes
-    obtain ⟨_, args, rfl⟩ := dnil.construct_inv
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 7) (w0 := u64OfBytes b0 b1 b2 b3 b4 b5 b6 0) (w1 := 0) dnil
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp⟩⟩
+  -- Bind w0 = [b0..b7]
+  obtain ⟨_, _, _, _, dw0, d8a⟩ := obsLetBind_ix d8
+  obtain ⟨rfl, rfl⟩ := obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64)
+    (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) dw0
+  set w0v : UInt64 := u64OfBytes b0 b1 b2 b3 b4 b5 b6 b7
+  rcases obsMatchStream_ix (by find_loc64) hs8 d8a with ⟨rfl, _, dnil⟩ | ⟨b8, xs9, l9, _, rfl, hs9, d9⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 8) (w0 := w0v) (w1 := 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_drop_of_le (by simp)]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs9 d9 with ⟨rfl, _, dnil⟩ | ⟨b9, xs10, l10, _, rfl, hs10, d10⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 9) (w0 := w0v) (w1 := u64OfBytes b8 0 0 0 0 0 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs10 d10 with ⟨rfl, _, dnil⟩ | ⟨b10, xs11, l11, _, rfl, hs11, d11⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 10) (w0 := w0v) (w1 := u64OfBytes b8 b9 0 0 0 0 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs11 d11 with ⟨rfl, _, dnil⟩ | ⟨b11, xs12, l12, _, rfl, hs12, d12⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 11) (w0 := w0v) (w1 := u64OfBytes b8 b9 b10 0 0 0 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs12 d12 with ⟨rfl, _, dnil⟩ | ⟨b12, xs13, l13, _, rfl, hs13, d13⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 12) (w0 := w0v) (w1 := u64OfBytes b8 b9 b10 b11 0 0 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs13 d13 with ⟨rfl, _, dnil⟩ | ⟨b13, xs14, l14, _, rfl, hs14, d14⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 13) (w0 := w0v) (w1 := u64OfBytes b8 b9 b10 b11 b12 0 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs14 d14 with ⟨rfl, _, dnil⟩ | ⟨b14, xs15, l15, _, rfl, hs15, d15⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 14) (w0 := w0v) (w1 := u64OfBytes b8 b9 b10 b11 b12 b13 0 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  rcases obsMatchStream_ix (by find_loc64) hs15 d15 with ⟨rfl, _, dnil⟩ | ⟨b15, xs16, l16, _, rfl, hs16, d16⟩
+  · obtain ⟨rfl, hr⟩ := obsWord16Short_ix (k := 15) (w0 := w0v) (w1 := u64OfBytes b8 b9 b10 b11 b12 b13 b14 0) dnil
+      (fun _ _ _ d => (obsVar_ix (by find_loc64) d).imp id (·.1))
+      (fun _ _ _ d => obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) d)
+    exact ⟨rfl, .inl ⟨by simp, by rw [hr, word64_of_list_eq, word64_of_list_eq]; simp [w0v]⟩⟩
+  · -- ≥ 16 bytes
+    obtain ⟨_, args, rfl⟩ := d16.construct_inv
     rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨_, ea, rfl⟩ := darr.array_inv
-    obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := ea8.nil_inv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e4
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e5
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e6
-    obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix e7
-    obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
-    exact ⟨rfl, .inl ⟨by simp, by rw [word64_of_list_eq]; simp [u64W_ofBytes]⟩⟩
-  · -- ≥ 8 bytes
-    obtain ⟨_, args, rfl⟩ := d8.construct_inv
-    rw [instanceName_plain_some]
-    obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-    obtain ⟨_, _, _, _, _, rfl, dl8, a2, -⟩ := a1.cons_inv
-    obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-    obtain ⟨rfl, rfl⟩ := obsArray8_vars_ix (by find_loc64) (by find_loc64) (by find_loc64)
-      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) darr
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dl8
-    refine ⟨rfl, .inr ⟨by simp, _, ?_, hs8⟩⟩
-    rw [word64_of_list_eq]; simp [u64W_ofBytes]
-
-/-- Deployed `[UInt64::U64; 4]` value. -/
-def quad4V (w0 w1 w2 w3 : UInt64) : SourceValue F :=
-  .tuple [u64W w0, u64W w1, u64W w2, u64W w3]
-
-theorem proj_quad4V_ix (w0 w1 w2 w3 : UInt64) (i : Nat) (hi : i < 4) :
-    projectValue (quad4V w0 w1 w2 w3) i = .ok (u64W (#[w0, w1, w2, w3][i]'hi)) := by
-  interval_cases i <;> rfl
-
-/-- **`B2M16::take_words4`** reads up to 32 bytes (four `U64` words), zero-padding any
-short tail without allocating. -/
-theorem take_words4_refines {bytes : List UInt8} {inp r : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} (hs : Stream64 h bytes inp)
-    (ev : ObsFn W "B2M16::take_words4" [inp] h r h' cs) :
-    h' = h ∧
-    let q := quad4V (word64_of_list bytes) (word64_of_list (bytes.drop 8))
-                    (word64_of_list (bytes.drop 16)) (word64_of_list (bytes.drop 24))
-    ((bytes.length < 32 ∧
-        r = .construct "B2M16::Words4Read" "Short" [q, .field (bytes.length : F)]) ∨
-     (32 ≤ bytes.length ∧ ∃ tail,
-        r = .construct "B2M16::Words4Read" "Full" [q, tail] ∧
-        Stream64 h (bytes.drop 32) tail)) := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.take_words4.lookup
-    (by simp [IxVM_A.B2M16.take_words4, ControlLower.hasControl]) ev
-  simp only [IxVM_A.B2M16.take_words4, List.map, List.zip, List.zipWith] at d0
-  -- word 0
-  obtain ⟨_, _, _, _, dc0, hbr0⟩ := obsMatchEnum2_ix d0
-  obtain ⟨_, _, _, _, di0, ev0⟩ := obsCall1_ix dc0
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix di0
-  obtain ⟨rfl, hw0⟩ := take_word8_refines hs ev0
-  rcases hbr0 with ⟨w0v, n0v, heq0, db0⟩ | ⟨w0v, s1v, heq0, db1⟩
-  · -- Short at word 0
-    rcases hw0 with ⟨hlt, hsh⟩ | ⟨_, _, hfu, _⟩
-    · rw [heq0] at hsh
-      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh
-      rcases hsh with ⟨rfl, rfl⟩
-      obtain ⟨_, args, rfl⟩ := db0.construct_inv
-      rw [instanceName_plain_some]
-      obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-      obtain ⟨_, _, _, _, _, rfl, dn0, a2, -⟩ := a1.cons_inv
-      obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-      obtain ⟨_, ea, rfl⟩ := darr.array_inv
-      obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-      obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-      obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-      obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-      obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-      obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e1
-      obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e2
-      obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e3
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn0
-      refine ⟨rfl, .inl ⟨by omega, ?_⟩⟩
-      simp only [quad4V, word64_of_list_drop_of_le (show bytes.length ≤ 8 by omega),
-        word64_of_list_drop_of_le (show bytes.length ≤ 16 by omega),
-        word64_of_list_drop_of_le (show bytes.length ≤ 24 by omega)]
-    · rw [heq0] at hfu; simp at hfu
-  · -- Full at word 0
-    rcases hw0 with ⟨_, hsh⟩ | ⟨hle8, s1, hfu, hs1⟩
-    · rw [heq0] at hsh; simp at hsh
-    rw [heq0] at hfu
-    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu
-    rcases hfu with ⟨rfl, rfl⟩
-    -- word 1
-    obtain ⟨_, _, _, _, dc1, hbr1⟩ := obsMatchEnum2_ix db1
-    obtain ⟨_, _, _, _, di1, ev1⟩ := obsCall1_ix dc1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di1
-    obtain ⟨rfl, hw1⟩ := take_word8_refines hs1 ev1
-    rcases hbr1 with ⟨w1v, n1v, heq1, db1s⟩ | ⟨w1v, s2v, heq1, db2⟩
-    · -- Short at word 1
-      rcases hw1 with ⟨hlt1, hsh1⟩ | ⟨_, _, hfu1, _⟩
-      · rw [heq1] at hsh1
-        simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh1
-        rcases hsh1 with ⟨rfl, rfl⟩
-        obtain ⟨_, args, rfl⟩ := db1s.construct_inv
-        rw [instanceName_plain_some]
-        obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-        obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-        obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-        obtain ⟨_, ea, rfl⟩ := darr.array_inv
-        obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-        obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-        obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-        obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-        obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-        obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e2
-        obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e3
-        obtain ⟨_, _, _, _, _, dl8, dn1, opadd, -⟩ := dsum.binary_inv
-        obtain ⟨rfl, rfl, rfl⟩ := dl8.literal_inv
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn1
-        obtain rfl := binop_add_ix opadd
-        simp only [List.length_drop] at hlt1
-        have hlen1 : (8 : F) + ((bytes.length - 8 : Nat) : F) = (bytes.length : F) := by
-          simpa only [Nat.cast_add, Nat.cast_ofNat] using
-            congrArg (Nat.cast : Nat → F) (show 8 + (bytes.length - 8) = bytes.length by omega)
-        refine ⟨rfl, .inl ⟨by omega, ?_⟩⟩
-        rw [List.length_drop, hlen1]
-        simp only [quad4V, word64_of_list_drop_of_le (show bytes.length ≤ 16 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 24 by omega)]
-      · rw [heq1] at hfu1; simp at hfu1
-    · -- Full at word 1
-      rcases hw1 with ⟨_, hsh1⟩ | ⟨hle16, s2, hfu1, hs2⟩
-      · rw [heq1] at hsh1; simp at hsh1
-      rw [heq1] at hfu1
-      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu1
-      rcases hfu1 with ⟨rfl, rfl⟩
-      rw [List.drop_drop, show (8 : Nat) + 8 = 16 from rfl] at hs2
-      -- word 2
-      obtain ⟨_, _, _, _, dc2, hbr2⟩ := obsMatchEnum2_ix db2
-      obtain ⟨_, _, _, _, di2, ev2⟩ := obsCall1_ix dc2
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di2
-      obtain ⟨rfl, hw2⟩ := take_word8_refines hs2 ev2
-      rcases hbr2 with ⟨w2v, n2v, heq2, db2s⟩ | ⟨w2v, s3v, heq2, db3⟩
-      · -- Short at word 2
-        rcases hw2 with ⟨hlt2, hsh2⟩ | ⟨_, _, hfu2, _⟩
-        · rw [heq2] at hsh2
-          simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh2
-          rcases hsh2 with ⟨rfl, rfl⟩
-          obtain ⟨_, args, rfl⟩ := db2s.construct_inv
-          rw [instanceName_plain_some]
-          obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-          obtain ⟨_, ea, rfl⟩ := darr.array_inv
-          obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-          obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix e3
-          obtain ⟨_, _, _, _, _, dl16, dn2, opadd, -⟩ := dsum.binary_inv
-          obtain ⟨rfl, rfl, rfl⟩ := dl16.literal_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn2
-          obtain rfl := binop_add_ix opadd
-          simp only [List.length_drop] at hle16 hlt2
-          have hlen2 : (16 : F) + ((bytes.length - 16 : Nat) : F) = (bytes.length : F) := by
-            simpa only [Nat.cast_add, Nat.cast_ofNat] using
-              congrArg (Nat.cast : Nat → F) (show 16 + (bytes.length - 16) = bytes.length by omega)
-          refine ⟨rfl, .inl ⟨by omega, ?_⟩⟩
-          rw [List.length_drop, hlen2]
-          simp only [quad4V, word64_of_list_drop_of_le (show bytes.length ≤ 24 by omega)]
-        · rw [heq2] at hfu2; simp at hfu2
-      · -- Full at word 2
-        rcases hw2 with ⟨_, hsh2⟩ | ⟨hle24, s3, hfu2, hs3⟩
-        · rw [heq2] at hsh2; simp at hsh2
-        rw [heq2] at hfu2
-        simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu2
-        rcases hfu2 with ⟨rfl, rfl⟩
-        rw [List.drop_drop, show (16 : Nat) + 8 = 24 from rfl] at hs3
-        -- word 3
-        obtain ⟨_, _, _, _, dc3, hbr3⟩ := obsMatchEnum2_ix db3
-        obtain ⟨_, _, _, _, di3, ev3⟩ := obsCall1_ix dc3
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di3
-        obtain ⟨rfl, hw3⟩ := take_word8_refines hs3 ev3
-        rcases hbr3 with ⟨w3v, n3v, heq3, db3s⟩ | ⟨w3v, s4v, heq3, db4⟩
-        · -- Short at word 3
-          rcases hw3 with ⟨hlt3, hsh3⟩ | ⟨_, _, hfu3, _⟩
-          · rw [heq3] at hsh3
-            simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh3
-            rcases hsh3 with ⟨rfl, rfl⟩
-            obtain ⟨_, args, rfl⟩ := db3s.construct_inv
-            rw [instanceName_plain_some]
-            obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-            obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-            obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-            obtain ⟨_, ea, rfl⟩ := darr.array_inv
-            obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-            obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-            obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-            obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-            obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-            obtain ⟨_, _, _, _, _, dl24, dn3, opadd, -⟩ := dsum.binary_inv
-            obtain ⟨rfl, rfl, rfl⟩ := dl24.literal_inv
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn3
-            obtain rfl := binop_add_ix opadd
-            simp only [List.length_drop] at hle16 hle24 hlt3
-            have hlen3 : (24 : F) + ((bytes.length - 24 : Nat) : F) = (bytes.length : F) := by
-              simpa only [Nat.cast_add, Nat.cast_ofNat] using
-                congrArg (Nat.cast : Nat → F) (show 24 + (bytes.length - 24) = bytes.length by omega)
-            exact ⟨rfl, .inl ⟨by omega, by rw [List.length_drop, hlen3]; rfl⟩⟩
-          · rw [heq3] at hfu3; simp at hfu3
-        · -- Full at word 3
-          rcases hw3 with ⟨_, hsh3⟩ | ⟨hle32, s4, hfu3, hs4⟩
-          · rw [heq3] at hsh3; simp at hsh3
-          rw [heq3] at hfu3
-          simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu3
-          rcases hfu3 with ⟨rfl, rfl⟩
-          rw [List.drop_drop, show (24 : Nat) + 8 = 32 from rfl] at hs4
-          obtain ⟨_, args, rfl⟩ := db4.construct_inv
-          rw [instanceName_plain_some]
-          obtain ⟨_, _, _, _, _, rfl, darr, a1, -⟩ := args.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, ds4, a2, -⟩ := a1.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-          obtain ⟨_, ea, rfl⟩ := darr.array_inv
-          obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e0
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e1
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e2
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) e3
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) ds4
-          simp only [List.length_drop] at hle32
-          exact ⟨rfl, .inr ⟨by omega, _, rfl, hs4⟩⟩
+    obtain ⟨_, _, _, _, _, rfl, dw0v, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dw1v, a2, -⟩ := a1.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dl16, a3, -⟩ := a2.cons_inv
+    obtain ⟨rfl, rfl, rfl⟩ := a3.nil_inv
+    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dw0v
+    obtain ⟨rfl, rfl⟩ := obsWord8Vars_ix (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) dw1v
+    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dl16
+    refine ⟨rfl, .inr ⟨by simp, _, ?_, hs16⟩⟩
+    rw [word64_of_list_eq, word64_of_list_eq]
+    simp [w0v]
 
 /-- Core type of a heap-stored `Blake2b512::Block128` cell (`[[Field; 8]; 16]`). -/
 abbrev block128Ty : Aiur.Ty := .tuple (List.replicate 16 (.tuple (List.replicate 8 .field)))
@@ -1279,48 +1008,109 @@ theorem load_block128 {h : Heap F} {b : Block} {v : SourceValue F}
   obtain ⟨addr, rfl, cell⟩ := hr
   simp [loadValue, cell, block128V_type]
 
-private theorem obsQuad4Idx_ix {locals : Environment F Nat} {name : String}
-    {w0 w1 w2 w3 : UInt64}
-    (hlook : locals.find? (·.1 == name) = some (name, quad4V w0 w1 w2 w3))
-    {rest : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)}
-    {cs : List (Call F)}
-    (args : ObsArgs W [] locals
-      (.index (.var name) 0 :: .index (.var name) 1 :: .index (.var name) 2 ::
-       .index (.var name) 3 :: rest) h vs h' cs) :
-    ∃ vs' cs',
-      vs = u64W w0 :: u64W w1 :: u64W w2 :: u64W w3 :: vs' ∧
-      ObsArgs W [] locals rest h vs' h' cs' := by
-  obtain ⟨_, _, _, _, _, rfl, d0, a1, -⟩ := args.cons_inv
-  obtain ⟨p0, rfl⟩ := obsIdx_ix hlook d0; obtain rfl := ok_inj_ix ((proj_quad4V_ix w0 w1 w2 w3 0 (by decide)).symm.trans p0)
-  obtain ⟨_, _, _, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
-  obtain ⟨p1, rfl⟩ := obsIdx_ix hlook d1; obtain rfl := ok_inj_ix ((proj_quad4V_ix w0 w1 w2 w3 1 (by decide)).symm.trans p1)
-  obtain ⟨_, _, _, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
-  obtain ⟨p2, rfl⟩ := obsIdx_ix hlook d2; obtain rfl := ok_inj_ix ((proj_quad4V_ix w0 w1 w2 w3 2 (by decide)).symm.trans p2)
-  obtain ⟨_, vs', _, _, cs', rfl, d3, a4, -⟩ := a3.cons_inv
-  obtain ⟨p3, rfl⟩ := obsIdx_ix hlook d3; obtain rfl := ok_inj_ix ((proj_quad4V_ix w0 w1 w2 w3 3 (by decide)).symm.trans p3)
-  exact ⟨vs', cs', rfl, a4⟩
+private theorem obsMatchWord16_ix {locals : Environment F Nat}
+    {inpVar nw0 nw1 nn ns : String} {inpPtr : SourceValue F} {bytes : List UInt8}
+    {eShort eFull : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hinp : locals.find? (·.1 == inpVar) = some (inpVar, inpPtr))
+    (hs : Stream64 h bytes inpPtr)
+    (d : ObsExpr W [] locals
+      (.matchValue (.call "B2M16::take_word16" (some []) [.var inpVar])
+        [(.construct (.named "B2M16::Word16Read" []) "Short" [.bind nw0, .bind nw1, .bind nn], eShort),
+         (.construct (.named "B2M16::Word16Read" []) "Full" [.bind nw0, .bind nw1, .bind ns], eFull)])
+      h r h' cs) :
+    (bytes.length < 16 ∧ ∃ cb,
+      ObsExpr W []
+        ((nw0, u64W (word64_of_list bytes)) ::
+         (nw1, u64W (word64_of_list (bytes.drop 8))) ::
+         (nn, .field (bytes.length : F)) :: locals) eShort h r h' cb) ∨
+    (16 ≤ bytes.length ∧ ∃ tail cb, Stream64 h (bytes.drop 16) tail ∧
+      ObsExpr W []
+        ((nw0, u64W (word64_of_list bytes)) ::
+         (nw1, u64W (word64_of_list (bytes.drop 8))) ::
+         (ns, tail) :: locals) eFull h r h' cb) := by
+  obtain ⟨v, hm, bs, body, _, cb, dscr, sel, db, -⟩ := d.matchValue_inv
+  obtain ⟨_, _, _, _, di, evw⟩ := obsCall1_ix dscr
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hinp di
+  obtain ⟨rfl, hres⟩ := take_word16_refines hs evw
+  have hcn : constructorName [] (.named "B2M16::Word16Read" []) = "B2M16::Word16Read" := by
+    rw [constructorName_named, instanceName_plain_some]
+  rcases hres with ⟨hlt, rfl⟩ | ⟨hle, tail, rfl, htail⟩
+  · rcases selectArm_cons_inv sel with ⟨mt1, rfl⟩ | ⟨nm1, _⟩
+    · obtain rfl := matchConstruct3_bind_inv mt1
+      exact .inl ⟨hlt, cb, db⟩
+    · rw [matchPattern_construct, hcn] at nm1
+      simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at nm1
+  · rcases selectArm_cons_inv sel with ⟨mt1, rfl⟩ | ⟨-, sel2⟩
+    · rw [matchPattern_construct, hcn] at mt1
+      simp at mt1
+    · rcases selectArm_cons_inv sel2 with ⟨mt2, rfl⟩ | ⟨-, sel3⟩
+      · obtain rfl := matchConstruct3_bind_inv mt2
+        exact .inr ⟨hle, tail, cb, htail, db⟩
+      · exact (selectArm_nil_inv sel3).elim
 
-private theorem obsZ4_ix {locals : Environment F Nat}
-    (hz : locals.find? (·.1 == "z") = some ("z", u64W 0))
-    {rest : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)}
-    {cs : List (Call F)}
-    (args : ObsArgs W [] locals (.var "z" :: .var "z" :: .var "z" :: .var "z" :: rest)
-      h vs h' cs) :
-    ∃ vs' cs',
-      vs = u64W 0 :: u64W 0 :: u64W 0 :: u64W 0 :: vs' ∧
-      ObsArgs W [] locals rest h vs' h' cs' := by
-  obtain ⟨_, _, _, _, _, rfl, d0, a1, -⟩ := args.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hz d0
-  obtain ⟨_, _, _, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hz d1
-  obtain ⟨_, _, _, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hz d2
-  obtain ⟨_, vs', _, _, cs', rfl, d3, a4, -⟩ := a3.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hz d3
-  exact ⟨vs', cs', rfl, a4⟩
+private theorem obsStoreBlock16_ix {locals : Environment F Nat}
+    {n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 : String}
+    {w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : UInt64}
+    (h0 : locals.find? (·.1 == n0) = some (n0, u64W w0))
+    (h1 : locals.find? (·.1 == n1) = some (n1, u64W w1))
+    (h2 : locals.find? (·.1 == n2) = some (n2, u64W w2))
+    (h3 : locals.find? (·.1 == n3) = some (n3, u64W w3))
+    (h4 : locals.find? (·.1 == n4) = some (n4, u64W w4))
+    (h5 : locals.find? (·.1 == n5) = some (n5, u64W w5))
+    (h6 : locals.find? (·.1 == n6) = some (n6, u64W w6))
+    (h7 : locals.find? (·.1 == n7) = some (n7, u64W w7))
+    (h8 : locals.find? (·.1 == n8) = some (n8, u64W w8))
+    (h9 : locals.find? (·.1 == n9) = some (n9, u64W w9))
+    (h10 : locals.find? (·.1 == n10) = some (n10, u64W w10))
+    (h11 : locals.find? (·.1 == n11) = some (n11, u64W w11))
+    (h12 : locals.find? (·.1 == n12) = some (n12, u64W w12))
+    (h13 : locals.find? (·.1 == n13) = some (n13, u64W w13))
+    (h14 : locals.find? (·.1 == n14) = some (n14, u64W w14))
+    (h15 : locals.find? (·.1 == n15) = some (n15, u64W w15))
+    {blk : Block}
+    (hblk : (.tuple [u64W w0, u64W w1, u64W w2, u64W w3, u64W w4, u64W w5, u64W w6, u64W w7,
+        u64W w8, u64W w9, u64W w10, u64W w11, u64W w12, u64W w13, u64W w14, u64W w15] :
+        SourceValue F) = block128V blk)
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.store (.array [.var n0, .var n1, .var n2, .var n3, .var n4, .var n5, .var n6, .var n7,
+        .var n8, .var n9, .var n10, .var n11, .var n12, .var n13, .var n14, .var n15])) h r h' cs) :
+    h' = h ++ [block128V blk] ∧ r = .ptr block128Ty h.length ∧ RepBlock128 h' blk r := by
+  obtain ⟨_, _, darr, rfl, rfl⟩ := d.store_inv
+  obtain ⟨_, ea, rfl⟩ := darr.array_inv
+  obtain ⟨_, _, _, _, _, rfl, e0, ea1, -⟩ := ea.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h0 e0
+  obtain ⟨_, _, _, _, _, rfl, e1, ea2, -⟩ := ea1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h1 e1
+  obtain ⟨_, _, _, _, _, rfl, e2, ea3, -⟩ := ea2.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h2 e2
+  obtain ⟨_, _, _, _, _, rfl, e3, ea4, -⟩ := ea3.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h3 e3
+  obtain ⟨_, _, _, _, _, rfl, e4, ea5, -⟩ := ea4.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h4 e4
+  obtain ⟨_, _, _, _, _, rfl, e5, ea6, -⟩ := ea5.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h5 e5
+  obtain ⟨_, _, _, _, _, rfl, e6, ea7, -⟩ := ea6.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h6 e6
+  obtain ⟨_, _, _, _, _, rfl, e7, ea8, -⟩ := ea7.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h7 e7
+  obtain ⟨_, _, _, _, _, rfl, e8, ea9, -⟩ := ea8.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h8 e8
+  obtain ⟨_, _, _, _, _, rfl, e9, ea10, -⟩ := ea9.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h9 e9
+  obtain ⟨_, _, _, _, _, rfl, e10, ea11, -⟩ := ea10.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h10 e10
+  obtain ⟨_, _, _, _, _, rfl, e11, ea12, -⟩ := ea11.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h11 e11
+  obtain ⟨_, _, _, _, _, rfl, e12, ea13, -⟩ := ea12.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h12 e12
+  obtain ⟨_, _, _, _, _, rfl, e13, ea14, -⟩ := ea13.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h13 e13
+  obtain ⟨_, _, _, _, _, rfl, e14, ea15, -⟩ := ea14.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h14 e14
+  obtain ⟨_, _, _, _, _, rfl, e15, ea16, -⟩ := ea15.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h15 e15
+  obtain ⟨rfl, rfl, rfl⟩ := ea16.nil_inv
+  rw [hblk, block128V_type]
+  exact ⟨rfl, rfl, _, rfl, List.getElem?_concat_length⟩
 
-/-- **`B2M16::take_block128`** reads up to 128 bytes into a heap-allocated `Block128`
-matching `Cryptix.CertiBlake2b.bytesBlock ⟨bytes.toArray⟩ 0`. -/
+private theorem obsAddLitVar_ix {locals : Environment F Nat} {k : Nat} {nVar : String}
+    {m : Nat} (hn : locals.find? (·.1 == nVar) = some (nVar, .field (m : F)))
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.binary .add (.literal (k : F)) (.var nVar)) h r h' cs) :
+    r = .field ((k + m : Nat) : F) ∧ h' = h := by
+  obtain ⟨_, _, _, _, _, dl, dv, op, -⟩ := d.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dl.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hn dv
+  obtain rfl := binop_add_ix op
+  exact ⟨by push_cast; rfl, rfl⟩
+
+/-- **`B2M16::take_block128`** reads up to 128 bytes via 8 calls to `take_word16` into a
+heap-allocated `Block128` matching `Cryptix.CertiBlake2b.bytesBlock ⟨bytes.toArray⟩ 0`. -/
 theorem take_block128_refines {bytes : List UInt8} {inp r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hs : Stream64 h bytes inp)
     (ev : ObsFn W "B2M16::take_block128" [inp] h r h' cs) :
@@ -1337,239 +1127,247 @@ theorem take_block128_refines {bytes : List UInt8} {inp r : SourceValue F} {h h'
   simp only [IxVM_A.B2M16.take_block128, List.map, List.zip, List.zipWith] at d0
   obtain ⟨_, _, _, _, dz, d1⟩ := obsLetBind_ix d0
   obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix dz
-  -- quad 0
-  obtain ⟨_, _, _, _, dc0, hbr0⟩ := obsMatchEnum2_ix d1
-  obtain ⟨_, _, _, _, di0, ev0⟩ := obsCall1_ix dc0
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di0
-  obtain ⟨rfl, hq0⟩ := take_words4_refines hs ev0
-  rcases hbr0 with ⟨q0v, n0v, heq0, db0⟩ | ⟨q0v, s1v, heq0, db1⟩
-  · rcases hq0 with ⟨hlt0, hsh0⟩ | ⟨_, _, hfu0, _⟩
-    · rw [heq0] at hsh0
-      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh0
-      rcases hsh0 with ⟨rfl, rfl⟩
-      obtain ⟨_, args, rfl⟩ := db0.construct_inv
-      rw [instanceName_plain_some]
-      obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
-      obtain ⟨_, _, _, _, _, rfl, dn0, a2, -⟩ := a1.cons_inv
-      obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-      obtain ⟨_, _, darr, rfl, rfl⟩ := dst.store_inv
-      obtain ⟨_, ea, rfl⟩ := darr.array_inv
-      obtain ⟨_, _, rfl, ea1⟩ := obsQuad4Idx_ix (by find_loc64) ea
-      obtain ⟨_, _, rfl, ea2⟩ := obsZ4_ix (by find_loc64) ea1
-      obtain ⟨_, _, rfl, ea3⟩ := obsZ4_ix (by find_loc64) ea2
-      obtain ⟨_, _, rfl, ea4⟩ := obsZ4_ix (by find_loc64) ea3
-      obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn0
-      have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
-          u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list (bytes.drop 24)),
-          u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0,
-          u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) =
-          block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
-        simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero,
-          word64_of_list_drop_of_le (show bytes.length ≤ 32 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 40 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 48 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 56 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
-          word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
-      rw [hblk, block128V_type]
-      exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, _, rfl, List.getElem?_concat_length⟩⟩
-    · rw [heq0] at hfu0; simp at hfu0
-  · rcases hq0 with ⟨_, hsh0⟩ | ⟨hle32, s1, hfu0, hs1⟩
-    · rw [heq0] at hsh0; simp at hsh0
-    rw [heq0] at hfu0
-    simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu0
-    rcases hfu0 with ⟨rfl, rfl⟩
-    -- quad 1
-    obtain ⟨_, _, _, _, dc1, hbr1⟩ := obsMatchEnum2_ix db1
-    obtain ⟨_, _, _, _, di1, ev1⟩ := obsCall1_ix dc1
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di1
-    obtain ⟨rfl, hq1⟩ := take_words4_refines hs1 ev1
-    rcases hbr1 with ⟨q1v, n1v, heq1, db1s⟩ | ⟨q1v, s2v, heq1, db2⟩
-    · rcases hq1 with ⟨hlt1, hsh1⟩ | ⟨_, _, hfu1, _⟩
-      · rw [heq1] at hsh1
-        simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh1
-        rcases hsh1 with ⟨rfl, rfl⟩
-        obtain ⟨_, args, rfl⟩ := db1s.construct_inv
-        rw [instanceName_plain_some]
-        obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
-        obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-        obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-        obtain ⟨_, _, darr, rfl, rfl⟩ := dst.store_inv
-        obtain ⟨_, ea, rfl⟩ := darr.array_inv
-        obtain ⟨_, _, rfl, ea1⟩ := obsQuad4Idx_ix (by find_loc64) ea
-        obtain ⟨_, _, rfl, ea2⟩ := obsQuad4Idx_ix (by find_loc64) ea1
-        obtain ⟨_, _, rfl, ea3⟩ := obsZ4_ix (by find_loc64) ea2
-        obtain ⟨_, _, rfl, ea4⟩ := obsZ4_ix (by find_loc64) ea3
-        obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-        obtain ⟨_, _, _, _, _, dl32, dn1, opadd, -⟩ := dsum.binary_inv
-        obtain ⟨rfl, rfl, rfl⟩ := dl32.literal_inv
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn1
-        obtain rfl := binop_add_ix opadd
-        simp only [List.length_drop] at hlt1
-        have hlen1 : (32 : F) + ((bytes.length - 32 : Nat) : F) = (bytes.length : F) := by
-          simpa only [Nat.cast_add, Nat.cast_ofNat] using
-            congrArg (Nat.cast : Nat → F) (show 32 + (bytes.length - 32) = bytes.length by omega)
-        have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
-            u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list (bytes.drop 24)),
-            u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
-            u64W (word64_of_list ((bytes.drop 32).drop 16)), u64W (word64_of_list ((bytes.drop 32).drop 24)),
-            u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) =
-            block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
-          simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero,
-            List.drop_drop,
-            word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
-            word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
-        rw [hblk, block128V_type, List.length_drop, hlen1]
-        exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, _, rfl, List.getElem?_concat_length⟩⟩
-      · rw [heq1] at hfu1; simp at hfu1
-    · rcases hq1 with ⟨_, hsh1⟩ | ⟨hle64, s2, hfu1, hs2⟩
-      · rw [heq1] at hsh1; simp at hsh1
-      rw [heq1] at hfu1
-      simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu1
-      rcases hfu1 with ⟨rfl, rfl⟩
-      rw [List.drop_drop, show (32 : Nat) + 32 = 64 from rfl] at hs2
-      -- quad 2
-      obtain ⟨_, _, _, _, dc2, hbr2⟩ := obsMatchEnum2_ix db2
-      obtain ⟨_, _, _, _, di2, ev2⟩ := obsCall1_ix dc2
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di2
-      obtain ⟨rfl, hq2⟩ := take_words4_refines hs2 ev2
-      rcases hbr2 with ⟨q2v, n2v, heq2, db2s⟩ | ⟨q2v, s3v, heq2, db3⟩
-      · rcases hq2 with ⟨hlt2, hsh2⟩ | ⟨_, _, hfu2, _⟩
-        · rw [heq2] at hsh2
-          simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh2
-          rcases hsh2 with ⟨rfl, rfl⟩
-          obtain ⟨_, args, rfl⟩ := db2s.construct_inv
-          rw [instanceName_plain_some]
-          obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-          obtain ⟨_, _, darr, rfl, rfl⟩ := dst.store_inv
-          obtain ⟨_, ea, rfl⟩ := darr.array_inv
-          obtain ⟨_, _, rfl, ea1⟩ := obsQuad4Idx_ix (by find_loc64) ea
-          obtain ⟨_, _, rfl, ea2⟩ := obsQuad4Idx_ix (by find_loc64) ea1
-          obtain ⟨_, _, rfl, ea3⟩ := obsQuad4Idx_ix (by find_loc64) ea2
-          obtain ⟨_, _, rfl, ea4⟩ := obsZ4_ix (by find_loc64) ea3
-          obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-          obtain ⟨_, _, _, _, _, dl64, dn2, opadd, -⟩ := dsum.binary_inv
-          obtain ⟨rfl, rfl, rfl⟩ := dl64.literal_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn2
-          obtain rfl := binop_add_ix opadd
-          simp only [List.length_drop] at hle64 hlt2
-          have hlen2 : (64 : F) + ((bytes.length - 64 : Nat) : F) = (bytes.length : F) := by
-            simpa only [Nat.cast_add, Nat.cast_ofNat] using
-              congrArg (Nat.cast : Nat → F) (show 64 + (bytes.length - 64) = bytes.length by omega)
-          have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
-              u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list (bytes.drop 24)),
-              u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
-              u64W (word64_of_list ((bytes.drop 32).drop 16)), u64W (word64_of_list ((bytes.drop 32).drop 24)),
-              u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
-              u64W (word64_of_list ((bytes.drop 64).drop 16)), u64W (word64_of_list ((bytes.drop 64).drop 24)),
-              u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) =
-              block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
-            simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero,
-              List.drop_drop,
-              word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
-              word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
-              word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
-              word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
-          rw [hblk, block128V_type, List.length_drop, hlen2]
-          exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, _, rfl, List.getElem?_concat_length⟩⟩
-        · rw [heq2] at hfu2; simp at hfu2
-      · rcases hq2 with ⟨_, hsh2⟩ | ⟨hle96, s3, hfu2, hs3⟩
-        · rw [heq2] at hsh2; simp at hsh2
-        rw [heq2] at hfu2
-        simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu2
-        rcases hfu2 with ⟨rfl, rfl⟩
-        rw [List.drop_drop, show (64 : Nat) + 32 = 96 from rfl] at hs3
-        -- quad 3
-        obtain ⟨_, _, _, _, dc3, hbr3⟩ := obsMatchEnum2_ix db3
-        obtain ⟨_, _, _, _, di3, ev3⟩ := obsCall1_ix dc3
-        obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) di3
-        obtain ⟨rfl, hq3⟩ := take_words4_refines hs3 ev3
-        rcases hbr3 with ⟨q3v, n3v, heq3, db3s⟩ | ⟨q3v, s4v, heq3, db4⟩
-        · rcases hq3 with ⟨hlt3, hsh3⟩ | ⟨_, _, hfu3, _⟩
-          · rw [heq3] at hsh3
-            simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsh3
-            rcases hsh3 with ⟨rfl, rfl⟩
-            obtain ⟨_, args, rfl⟩ := db3s.construct_inv
-            rw [instanceName_plain_some]
-            obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
-            obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv
-            obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-            obtain ⟨_, _, darr, rfl, rfl⟩ := dst.store_inv
-            obtain ⟨_, ea, rfl⟩ := darr.array_inv
-            obtain ⟨_, _, rfl, ea1⟩ := obsQuad4Idx_ix (by find_loc64) ea
-            obtain ⟨_, _, rfl, ea2⟩ := obsQuad4Idx_ix (by find_loc64) ea1
-            obtain ⟨_, _, rfl, ea3⟩ := obsQuad4Idx_ix (by find_loc64) ea2
-            obtain ⟨_, _, rfl, ea4⟩ := obsQuad4Idx_ix (by find_loc64) ea3
-            obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-            obtain ⟨_, _, _, _, _, dl96, dn3, opadd, -⟩ := dsum.binary_inv
-            obtain ⟨rfl, rfl, rfl⟩ := dl96.literal_inv
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn3
-            obtain rfl := binop_add_ix opadd
-            simp only [List.length_drop] at hle64 hle96 hlt3
-            have hlen3 : (96 : F) + ((bytes.length - 96 : Nat) : F) = (bytes.length : F) := by
-              simpa only [Nat.cast_add, Nat.cast_ofNat] using
-                congrArg (Nat.cast : Nat → F) (show 96 + (bytes.length - 96) = bytes.length by omega)
-            have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
-                u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list (bytes.drop 24)),
-                u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
-                u64W (word64_of_list ((bytes.drop 32).drop 16)), u64W (word64_of_list ((bytes.drop 32).drop 24)),
-                u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
-                u64W (word64_of_list ((bytes.drop 64).drop 16)), u64W (word64_of_list ((bytes.drop 64).drop 24)),
-                u64W (word64_of_list (bytes.drop 96)), u64W (word64_of_list ((bytes.drop 96).drop 8)),
-                u64W (word64_of_list ((bytes.drop 96).drop 16)), u64W (word64_of_list ((bytes.drop 96).drop 24))] :
-                SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
-              simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop]
-            rw [hblk, block128V_type, List.length_drop, hlen3]
-            exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, _, rfl, List.getElem?_concat_length⟩⟩
-          · rw [heq3] at hfu3; simp at hfu3
-        · rcases hq3 with ⟨_, hsh3⟩ | ⟨hle128, s4, hfu3, hs4⟩
-          · rw [heq3] at hsh3; simp at hsh3
-          rw [heq3] at hfu3
-          simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hfu3
-          rcases hfu3 with ⟨rfl, rfl⟩
-          rw [List.drop_drop, show (96 : Nat) + 32 = 128 from rfl] at hs4
-          obtain ⟨_, args, rfl⟩ := db4.construct_inv
-          rw [instanceName_plain_some]
-          obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
-          obtain ⟨_, _, _, _, _, rfl, ds4, a2, -⟩ := a1.cons_inv
-          obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-          obtain ⟨_, _, darr, rfl, rfl⟩ := dst.store_inv
-          obtain ⟨_, ea, rfl⟩ := darr.array_inv
-          obtain ⟨_, _, rfl, ea1⟩ := obsQuad4Idx_ix (by find_loc64) ea
-          obtain ⟨_, _, rfl, ea2⟩ := obsQuad4Idx_ix (by find_loc64) ea1
-          obtain ⟨_, _, rfl, ea3⟩ := obsQuad4Idx_ix (by find_loc64) ea2
-          obtain ⟨_, _, rfl, ea4⟩ := obsQuad4Idx_ix (by find_loc64) ea3
-          obtain ⟨rfl, rfl, rfl⟩ := ea4.nil_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) ds4
-          have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
-              u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list (bytes.drop 24)),
-              u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
-              u64W (word64_of_list ((bytes.drop 32).drop 16)), u64W (word64_of_list ((bytes.drop 32).drop 24)),
-              u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
-              u64W (word64_of_list ((bytes.drop 64).drop 16)), u64W (word64_of_list ((bytes.drop 64).drop 24)),
-              u64W (word64_of_list (bytes.drop 96)), u64W (word64_of_list ((bytes.drop 96).drop 8)),
-              u64W (word64_of_list ((bytes.drop 96).drop 16)), u64W (word64_of_list ((bytes.drop 96).drop 24))] :
-              SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
-            simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop]
-          rw [hblk, block128V_type]
-          simp only [List.length_drop] at hle128
-          exact ⟨Heap.Extends.snoc _ _, .inr ⟨by omega, _, _, rfl,
-            ⟨_, rfl, List.getElem?_concat_length⟩, hs4.mono (Heap.Extends.snoc _ _)⟩⟩
+  -- pair 0 (bytes 0..15)
+  rcases obsMatchWord16_ix (by find_loc64) hs d1 with ⟨hlt0, _, ds0⟩ | ⟨hle16, s1, _, hs1, df1⟩
+  · obtain ⟨_, args, rfl⟩ := ds0.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dn0, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0,
+        u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero,
+        word64_of_list_drop_of_le (show bytes.length ≤ 16 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 24 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 32 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 40 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 48 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 56 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dn0
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  -- pair 1 (bytes 16..31)
+  rcases obsMatchWord16_ix (by find_loc64) hs1 df1 with ⟨hlt1, _, ds1⟩ | ⟨hle32, s2, _, hs2, df2⟩
+  · simp only [List.length_drop] at hlt1
+    obtain ⟨_, args, rfl⟩ := ds1.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0,
+        u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 32 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 40 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 48 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 56 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 16) (m := (bytes.drop 16).length) (by find_loc64) dsum
+    rw [List.length_drop, show 16 + (bytes.length - 16) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (16 : Nat) + 16 = 32 from rfl] at hs2
+  simp only [List.length_drop] at hle32
+  -- pair 2 (bytes 32..47)
+  rcases obsMatchWord16_ix (by find_loc64) hs2 df2 with ⟨hlt2, _, ds2⟩ | ⟨hle48, s3, _, hs3, df3⟩
+  · simp only [List.length_drop] at hlt2
+    obtain ⟨_, args, rfl⟩ := ds2.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0,
+        u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 48 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 56 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 32) (m := (bytes.drop 32).length) (by find_loc64) dsum
+    rw [List.length_drop, show 32 + (bytes.length - 32) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (32 : Nat) + 16 = 48 from rfl] at hs3
+  simp only [List.length_drop] at hle48
+  -- pair 3 (bytes 48..63)
+  rcases obsMatchWord16_ix (by find_loc64) hs3 df3 with ⟨hlt3, _, ds3⟩ | ⟨hle64, s4, _, hs4, df4⟩
+  · simp only [List.length_drop] at hlt3
+    obtain ⟨_, args, rfl⟩ := ds3.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0,
+        u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 64 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 72 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 48) (m := (bytes.drop 48).length) (by find_loc64) dsum
+    rw [List.length_drop, show 48 + (bytes.length - 48) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (48 : Nat) + 16 = 64 from rfl] at hs4
+  simp only [List.length_drop] at hle64
+  -- pair 4 (bytes 64..79)
+  rcases obsMatchWord16_ix (by find_loc64) hs4 df4 with ⟨hlt4, _, ds4⟩ | ⟨hle80, s5, _, hs5, df5⟩
+  · simp only [List.length_drop] at hlt4
+    obtain ⟨_, args, rfl⟩ := ds4.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) =
+        block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 80 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 88 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 64) (m := (bytes.drop 64).length) (by find_loc64) dsum
+    rw [List.length_drop, show 64 + (bytes.length - 64) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (64 : Nat) + 16 = 80 from rfl] at hs5
+  simp only [List.length_drop] at hle80
+  -- pair 5 (bytes 80..95)
+  rcases obsMatchWord16_ix (by find_loc64) hs5 df5 with ⟨hlt5, _, ds5⟩ | ⟨hle96, s6, _, hs6, df6⟩
+  · simp only [List.length_drop] at hlt5
+    obtain ⟨_, args, rfl⟩ := ds5.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
+        u64W (word64_of_list (bytes.drop 80)), u64W (word64_of_list ((bytes.drop 80).drop 8)),
+        u64W 0, u64W 0, u64W 0, u64W 0] : SourceValue F) =
+        block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 96 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 104 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 80) (m := (bytes.drop 80).length) (by find_loc64) dsum
+    rw [List.length_drop, show 80 + (bytes.length - 80) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (80 : Nat) + 16 = 96 from rfl] at hs6
+  simp only [List.length_drop] at hle96
+  -- pair 6 (bytes 96..111)
+  rcases obsMatchWord16_ix (by find_loc64) hs6 df6 with ⟨hlt6, _, ds6⟩ | ⟨hle112, s7, _, hs7, df7⟩
+  · simp only [List.length_drop] at hlt6
+    obtain ⟨_, args, rfl⟩ := ds6.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
+        u64W (word64_of_list (bytes.drop 80)), u64W (word64_of_list ((bytes.drop 80).drop 8)),
+        u64W (word64_of_list (bytes.drop 96)), u64W (word64_of_list ((bytes.drop 96).drop 8)),
+        u64W 0, u64W 0] : SourceValue F) =
+        block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop,
+        word64_of_list_drop_of_le (show bytes.length ≤ 112 by omega),
+        word64_of_list_drop_of_le (show bytes.length ≤ 120 by omega)]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 96) (m := (bytes.drop 96).length) (by find_loc64) dsum
+    rw [List.length_drop, show 96 + (bytes.length - 96) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  rw [List.drop_drop, show (96 : Nat) + 16 = 112 from rfl] at hs7
+  simp only [List.length_drop] at hle112
+  -- pair 7 (bytes 112..127)
+  rcases obsMatchWord16_ix (by find_loc64) hs7 df7 with ⟨hlt7, _, ds7⟩ | ⟨hle128, s8, _, hs8, df8⟩
+  · simp only [List.length_drop] at hlt7
+    obtain ⟨_, args, rfl⟩ := ds7.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, dsum, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
+        u64W (word64_of_list (bytes.drop 80)), u64W (word64_of_list ((bytes.drop 80).drop 8)),
+        u64W (word64_of_list (bytes.drop 96)), u64W (word64_of_list ((bytes.drop 96).drop 8)),
+        u64W (word64_of_list (bytes.drop 112)), u64W (word64_of_list ((bytes.drop 112).drop 8))] :
+        SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl⟩ := obsAddLitVar_ix (k := 112) (m := (bytes.drop 112).length) (by find_loc64) dsum
+    rw [List.length_drop, show 112 + (bytes.length - 112) = bytes.length by omega]
+    exact ⟨Heap.Extends.snoc _ _, .inl ⟨by omega, _, rfl, hrep⟩⟩
+  · rw [List.drop_drop, show (112 : Nat) + 16 = 128 from rfl] at hs8
+    simp only [List.length_drop] at hle128
+    obtain ⟨_, args, rfl⟩ := df8.construct_inv; rw [instanceName_plain_some]
+    obtain ⟨_, _, _, _, _, rfl, dst, a1, -⟩ := args.cons_inv
+    obtain ⟨_, _, _, _, _, rfl, ds8, a2, -⟩ := a1.cons_inv; obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+    have hblk : (.tuple [u64W (word64_of_list bytes), u64W (word64_of_list (bytes.drop 8)),
+        u64W (word64_of_list (bytes.drop 16)), u64W (word64_of_list ((bytes.drop 16).drop 8)),
+        u64W (word64_of_list (bytes.drop 32)), u64W (word64_of_list ((bytes.drop 32).drop 8)),
+        u64W (word64_of_list (bytes.drop 48)), u64W (word64_of_list ((bytes.drop 48).drop 8)),
+        u64W (word64_of_list (bytes.drop 64)), u64W (word64_of_list ((bytes.drop 64).drop 8)),
+        u64W (word64_of_list (bytes.drop 80)), u64W (word64_of_list ((bytes.drop 80).drop 8)),
+        u64W (word64_of_list (bytes.drop 96)), u64W (word64_of_list ((bytes.drop 96).drop 8)),
+        u64W (word64_of_list (bytes.drop 112)), u64W (word64_of_list ((bytes.drop 112).drop 8))] :
+        SourceValue F) = block128V (bytesBlock ⟨bytes.toArray⟩ 0) := by
+      simp only [block128V, bytesBlock, Nat.zero_add, word64_drop_eq, List.drop_zero, List.drop_drop]
+    obtain ⟨rfl, rfl, hrep⟩ := obsStoreBlock16_ix (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64)
+      (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) hblk dst
+    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) ds8
+    exact ⟨Heap.Extends.snoc _ _, .inr ⟨by omega, _, _, rfl, hrep, hs8.mono (Heap.Extends.snoc _ _)⟩⟩
 
 /-! ## `B2M16::take_chunk_blocks` -/
 

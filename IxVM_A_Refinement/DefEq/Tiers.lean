@@ -151,6 +151,400 @@ private theorem klev_load {h : Heap F} {p : SourceValue F} {c : String}
     loadValue h p = .ok (.construct IxVM.Refinement.KernelLevels.klevelListEnum c xs) := by
   rw [← klevelListEnum_eq]; exact hl
 
+/-! ## `HeapValueEq` functionality for level lists and `Tm` expressions -/
+
+private theorem heapValueEq_construct_ctor {h : Heap F} {n1 n2 c1 c2 : String}
+    {xs ys : List (SourceValue F)}
+    (hc : HeapValueEq h (.construct n1 c1 xs) (.construct n2 c2 ys)) : c1 = c2 := by
+  cases hc <;> rfl
+
+private theorem heapValueEq_construct_head {h : Heap F} {n1 n2 c1 c2 : String}
+    {x y : SourceValue F} {xs ys : List (SourceValue F)}
+    (hc : HeapValueEq h (.construct n1 c1 (x :: xs)) (.construct n2 c2 (y :: ys))) :
+    HeapValueEq h x y := by
+  cases hc with
+  | refl => exact .refl _
+  | construct items => cases items with | cons h1 _ => exact h1
+
+private theorem heapValueEq_construct_snd {h : Heap F} {n1 n2 c1 c2 : String}
+    {x1 x2 y1 y2 : SourceValue F} {xs ys : List (SourceValue F)}
+    (hc : HeapValueEq h (.construct n1 c1 (x1 :: x2 :: xs)) (.construct n2 c2 (y1 :: y2 :: ys))) :
+    HeapValueEq h x2 y2 := by
+  cases hc with
+  | refl => exact .refl _
+  | construct items =>
+    cases items with
+    | cons _ rest => cases rest with | cons h2 _ => exact h2
+
+private theorem heapValueEq_construct_thd {h : Heap F} {n1 n2 c1 c2 : String}
+    {x1 x2 x3 y1 y2 y3 : SourceValue F} {xs ys : List (SourceValue F)}
+    (hc : HeapValueEq h (.construct n1 c1 (x1 :: x2 :: x3 :: xs))
+      (.construct n2 c2 (y1 :: y2 :: y3 :: ys))) :
+    HeapValueEq h x3 y3 := by
+  cases hc with
+  | refl => exact .refl _
+  | construct items =>
+    cases items with
+    | cons _ r1 => cases r1 with | cons _ r2 => cases r2 with | cons h3 _ => exact h3
+
+theorem repLinkedList_eq_of_heapValueEq {α : Type} {en nilC consC : String}
+    {R : Heap F → α → SourceValue F → Prop}
+    (hR : ∀ {h a b x y}, R h a x → R h b y → HeapValueEq h x y → a = b)
+    {h : Heap F} {xs ys : List α} {px py : SourceValue F}
+    (hx : RepLinkedList en nilC consC R h xs px)
+    (hy : RepLinkedList en nilC consC R h ys py)
+    (heq : HeapValueEq h px py) (hnc : nilC ≠ consC) : xs = ys := by
+  induction hx generalizing ys py with
+  | nil cellX =>
+    cases hy with
+    | nil _ => rfl
+    | cons cellY _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellX) (loadValue_enum_cell cellY))) hnc
+  | cons cellX hHeadX _ ih =>
+    cases hy with
+    | nil cellY =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellX) (loadValue_enum_cell cellY))) hnc.symm
+    | cons cellY hHeadY hTailY =>
+      have hc := heq.load (loadValue_enum_cell cellX) (loadValue_enum_cell cellY)
+      rw [hR hHeadX hHeadY (heapValueEq_construct_head hc),
+        ih hTailY (heapValueEq_construct_snd hc)]
+
+theorem repKLevelList_eq_of_heapValueEq {h : Heap F} {ls ms : List KLevel}
+    {pa pb : SourceValue F}
+    (ha : IxVM.Refinement.KernelLevels.RepKLevelList h ls pa)
+    (hb : IxVM.Refinement.KernelLevels.RepKLevelList h ms pb)
+    (heq : HeapValueEq h pa pb) : ls = ms :=
+  repLinkedList_eq_of_heapValueEq
+    (en := IxVM.Refinement.KernelLevels.klevelListEnum) (nilC := "Nil") (consC := "Cons")
+    (R := IxVM.Refinement.KernelLevels.RepKLevel)
+    (fun hx hy hxy => IxVM.Refinement.KernelLevels.RepKLevel.eq_of_heapValueEq hx hy hxy)
+    ha hb heq (by decide)
+
+private theorem repU64_eq_of_heapValueEq {h : Heap F} {a b : UInt64} {x y : SourceValue F}
+    (ha : RepU64 h a x) (hb : RepU64 h b y) (heq : HeapValueEq h x y) : a = b := by
+  have hfree : x.pointerFree = true := by
+    rw [ha]; simp [Value.pointerFree]
+  have hxy := heq.eq_of_pointerFree hfree
+  subst hxy
+  have hbytes : ∀ i < 8, (a.toNat / 256 ^ i) % 256 = (b.toNat / 256 ^ i) % 256 := by
+    intro i hi
+    have heq_t := Value.tuple.inj (ha.symm.trans hb)
+    have hget := congrArg (fun l => l[i]?) heq_t
+    simp only [List.getElem?_map, List.getElem?_range hi, Option.map_some, Option.some.injEq,
+      Value.field.injEq] at hget
+    exact IxVM_A.natCast_inj (by omega) (by omega) hget
+  apply UInt64.toNat_inj.mp
+  have ha_lt := a.toNat_lt
+  have hb_lt := b.toNat_lt
+  have h0 := hbytes 0 (by decide); have h1 := hbytes 1 (by decide)
+  have h2 := hbytes 2 (by decide); have h3 := hbytes 3 (by decide)
+  have h4 := hbytes 4 (by decide); have h5 := hbytes 5 (by decide)
+  have h6 := hbytes 6 (by decide); have h7 := hbytes 7 (by decide)
+  omega
+
+private theorem repByte_eq_of_heapValueEq {h : Heap F} {a b : UInt8} {x y : SourceValue F}
+    (ha : Aiur.Library.RepU8 h a x) (hb : Aiur.Library.RepU8 h b y)
+    (heq : HeapValueEq h x y) : a = b := by
+  have hfree : x.pointerFree = true := by
+    rw [ha]; simp [Value.pointerFree]
+  have hxy := heq.eq_of_pointerFree hfree
+  subst hxy
+  have hf := Value.field.inj (ha.symm.trans hb)
+  exact UInt8.toNat_inj.mp (IxVM_A.natCast_inj (by have := a.toNat_lt; omega)
+    (by have := b.toNat_lt; omega) hf)
+
+/-- Depth-indexed structural equivalence of kernel expressions up to level equivalence (`LvEq`),
+closed under `liftLooseBVars`, `instantiate1Lift`, and `instantiate1 (.fvar _ _)` at unchanged
+depth. Used to lift `HeapValueEq` on `Tm` pointers directly into `DefEq`. -/
+private inductive TmSemEq : Nat → KExpr → KExpr → Prop where
+  | bvar (n i : Nat) : TmSemEq n (.bvar i) (.bvar i)
+  | fvar (n i : Nat) (t : KExpr) : TmSemEq n (.fvar i t) (.fvar i t)
+  | sort (n : Nat) {u u' : KLevel} : LvEq u u' → TmSemEq n (.sort u) (.sort u')
+  | const (n : Nat) {c : KKey} {us us' : List KLevel} :
+      LvEqList us us' → TmSemEq n (.const c us) (.const c us')
+  | lit (n : Nat) (l : Ix.Kernel.Literal) : TmSemEq n (.lit l) (.lit l)
+  | app {n : Nat} {f a f' a' : KExpr} :
+      TmSemEq n f f' → TmSemEq n a a' → TmSemEq (n + 1) (.app f a) (.app f' a')
+  | lam {n : Nat} {t b t' b' : KExpr} {m m' : Ix.Kernel.BinderMeta} :
+      m.pw = m'.pw → TmSemEq n t t' → TmSemEq n b b' →
+      TmSemEq (n + 1) (.lam t b m) (.lam t' b' m')
+  | forallE {n : Nat} {t b t' b' : KExpr} {m m' : Ix.Kernel.BinderMeta} :
+      m.pw = m'.pw → TmSemEq n t t' → TmSemEq n b b' →
+      TmSemEq (n + 1) (.forallE t b m) (.forallE t' b' m')
+  | proj {n : Nat} {s : KKey} {i : Nat} {e e' : KExpr} :
+      TmSemEq n e e' → TmSemEq (n + 1) (.proj s i e) (.proj s i e')
+
+private theorem TmSemEq.mono {n m : Nat} {A B : KExpr} (hle : n ≤ m) (h : TmSemEq n A B) :
+    TmSemEq m A B := by
+  induction h generalizing m with
+  | bvar _ i => exact .bvar m i
+  | fvar _ i t => exact .fvar m i t
+  | sort _ hu => exact .sort m hu
+  | const _ hus => exact .const m hus
+  | lit _ l => exact .lit m l
+  | app _ _ ihf iha =>
+    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    exact .app (ihf (by omega)) (iha (by omega))
+  | lam hpw _ _ iht ihb =>
+    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    exact .lam hpw (iht (by omega)) (ihb (by omega))
+  | forallE hpw _ _ iht ihb =>
+    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    exact .forallE hpw (iht (by omega)) (ihb (by omega))
+  | proj _ ihe =>
+    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    exact .proj (ihe (by omega))
+
+private theorem TmSemEq.liftLooseBVars {n : Nat} {A B : KExpr} (h : TmSemEq n A B) :
+    ∀ (k c : Nat), TmSemEq n (A.liftLooseBVars k c) (B.liftLooseBVars k c) := by
+  induction h with
+  | bvar m i =>
+    intro k c; simp only [Ix.Kernel.Expr.liftLooseBVars]; split <;> exact .bvar m _
+  | fvar m i t => intro _ _; exact .fvar m i t
+  | sort m hu => intro _ _; exact .sort m hu
+  | const m hus => intro _ _; exact .const m hus
+  | lit m l => intro _ _; exact .lit m l
+  | app _ _ ihf iha => intro k c; exact .app (ihf k c) (iha k c)
+  | lam hpw _ _ iht ihb => intro k c; exact .lam hpw (iht k c) (ihb k (c + 1))
+  | forallE hpw _ _ iht ihb => intro k c; exact .forallE hpw (iht k c) (ihb k (c + 1))
+  | proj _ ihe => intro k c; exact .proj (ihe k c)
+
+private theorem TmSemEq.instantiate1Lift {nv nb : Nat} {V V' B B' : KExpr}
+    (hv : TmSemEq nv V V') (hb : TmSemEq nb B B') :
+    ∀ (j : Nat), TmSemEq (nv + nb) (B.instantiate1Lift V j) (B'.instantiate1Lift V' j) := by
+  induction hb with
+  | bvar m i =>
+    intro j
+    simp only [Ix.Kernel.Expr.instantiate1Lift]
+    split
+    · exact (hv.liftLooseBVars j 0).mono (by omega)
+    · split <;> exact .bvar _ _
+  | fvar m i t => intro _; exact .fvar _ i t
+  | sort m hu => intro _; exact .sort _ hu
+  | const m hus => intro _; exact .const _ hus
+  | lit m l => intro _; exact .lit _ l
+  | app _ _ ihf iha => intro j; exact .app (ihf j) (iha j)
+  | lam hpw _ _ iht ihb => intro j; exact .lam hpw (iht j) (ihb (j + 1))
+  | forallE hpw _ _ iht ihb => intro j; exact .forallE hpw (iht j) (ihb (j + 1))
+  | proj _ ihe => intro j; exact .proj (ihe j)
+
+private theorem TmSemEq.instantiate1_fvar {n : Nat} {B B' : KExpr} (hb : TmSemEq n B B')
+    (x : Nat) (T : KExpr) :
+    ∀ (j : Nat), TmSemEq n (B.instantiate1 (.fvar x T) j) (B'.instantiate1 (.fvar x T) j) := by
+  induction hb with
+  | bvar m i =>
+    intro j
+    simp only [Ix.Kernel.Expr.instantiate1]
+    split
+    · exact .fvar m x T
+    · split <;> exact .bvar m _
+  | fvar m i t => intro _; exact .fvar m i t
+  | sort m hu => intro _; exact .sort m hu
+  | const m hus => intro _; exact .const m hus
+  | lit m l => intro _; exact .lit m l
+  | app _ _ ihf iha => intro j; exact .app (ihf j) (iha j)
+  | lam hpw _ _ iht ihb => intro j; exact .lam hpw (iht j) (ihb (j + 1))
+  | forallE hpw _ _ iht ihb => intro j; exact .forallE hpw (iht j) (ihb (j + 1))
+  | proj _ ihe => intro j; exact .proj (ihe j)
+
+private theorem TmSemEq.toDefEq {env : Ix.Kernel.Env .anon} :
+    ∀ (n : Nat) {A B : KExpr}, TmSemEq n A B → ∀ (d : Nat), DefEq env d A B
+  | 0, _, _, h, _ => by
+    cases h with
+    | bvar => exact .refl
+    | fvar => exact .refl
+    | sort _ hu => exact .sort hu
+    | const _ hus => exact .const hus
+    | lit => exact .refl
+  | n + 1, _, _, h, d => by
+    cases h with
+    | bvar => exact .refl
+    | fvar => exact .refl
+    | sort _ hu => exact .sort hu
+    | const _ hus => exact .const hus
+    | lit => exact .refl
+    | app hf ha => exact .app (TmSemEq.toDefEq n hf d) (TmSemEq.toDefEq n ha d)
+    | lam hpw ht hb =>
+      exact .lam (TmSemEq.toDefEq n ht d)
+        (TmSemEq.toDefEq n (hb.instantiate1_fvar d _ 0) (d + 1)) hpw
+    | forallE hpw ht hb =>
+      exact .forallE (TmSemEq.toDefEq n ht d)
+        (TmSemEq.toDefEq n (hb.instantiate1_fvar d _ 0) (d + 1)) hpw
+    | proj he => exact .proj (TmSemEq.toDefEq n he d)
+
+private theorem tm_tmSemEq_of_heapValueEq {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+    {h : Heap F} {k : Nat} {A B : KExpr} {pa pb : SourceValue F}
+    (hA : Tm κ d Γ h k A pa) (hB : Tm κ d Γ h k B pb)
+    (heq : HeapValueEq h pa pb) : ∃ n, TmSemEq n A B := by
+  induction hA generalizing B pb with
+  | bvarLocal cellA _ hiA =>
+    cases hB with
+    | bvarLocal cellB _ _ =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hv := hc.eq_of_pointerFree (by simp [Value.pointerFree])
+      injection hv with _ _ hargs; injection hargs with hf; injection hf with hf; subst hf
+      exact ⟨0, .bvar 0 _⟩
+    | bvarFree cellB _ hkB _ =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hv := hc.eq_of_pointerFree (by simp [Value.pointerFree])
+      injection hv with _ _ hargs; injection hargs with hf; injection hf with hf; subst hf
+      omega
+    | sort cellB _ _ | const cellB _ _ _ | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _
+    | letE cellB _ _ _ | litNat cellB _ _ | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | bvarFree cellA _ hkA _ =>
+    cases hB with
+    | bvarLocal cellB _ hiB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hv := hc.eq_of_pointerFree (by simp [Value.pointerFree])
+      injection hv with _ _ hargs; injection hargs with hf; injection hf with hf; subst hf
+      omega
+    | bvarFree cellB _ _ _ =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hv := hc.eq_of_pointerFree (by simp [Value.pointerFree])
+      injection hv with _ _ hargs; injection hargs with hf; injection hf with hf; subst hf
+      exact ⟨0, .fvar 0 _ _⟩
+    | sort cellB _ _ | const cellB _ _ _ | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _
+    | letE cellB _ _ _ | litNat cellB _ _ | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | sort cellA rlA huA =>
+    cases hB with
+    | sort cellB rlB huB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hl : _ = _ := rlA.eq_of_heapValueEq rlB (heapValueEq_construct_head hc)
+      subst hl
+      exact ⟨0, .sort 0 (fun φ => (huA φ).trans (huB φ).symm)⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | const cellB _ _ _ | app cellB _ _
+    | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | const cellA raA rlsA husA =>
+    cases hB with
+    | const cellB raB rlsB husB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have ha := Lib.repAddress64Ref_eq_of_heapValueEq raA raB (heapValueEq_construct_head hc)
+      have hls := repKLevelList_eq_of_heapValueEq rlsA rlsB (heapValueEq_construct_snd hc)
+      subst ha hls
+      exact ⟨0, .const 0 (fun φ => IxVM.Refinement.Core.evalEqList_trans φ (husA φ)
+        (IxVM.Refinement.Core.evalEqList_symm φ (husB φ)))⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | app cellB _ _
+    | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | app cellA _ _ ihf iha =>
+    cases hB with
+    | app cellB rfB raB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      obtain ⟨nf, hf⟩ := ihf rfB (heapValueEq_construct_head hc)
+      obtain ⟨na, ha⟩ := iha raB (heapValueEq_construct_snd hc)
+      exact ⟨max nf na + 1, .app (hf.mono (Nat.le_max_left _ _)) (ha.mono (Nat.le_max_right _ _))⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | lam cellA _ _ rlA iht ihb =>
+    cases hB with
+    | lam cellB rtB rbB rlB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      obtain ⟨nt, ht⟩ := iht rtB (heapValueEq_construct_head hc)
+      obtain ⟨nb, hb⟩ := ihb rbB (heapValueEq_construct_snd hc)
+      have hl := rlA.eq_of_heapValueEq rlB (heapValueEq_construct_thd hc)
+      subst hl
+      exact ⟨max nt nb + 1, .lam rfl (ht.mono (Nat.le_max_left _ _)) (hb.mono (Nat.le_max_right _ _))⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | forallE cellA _ _ rlA iht ihb =>
+    cases hB with
+    | forallE cellB rtB rbB rlB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      obtain ⟨nt, ht⟩ := iht rtB (heapValueEq_construct_head hc)
+      obtain ⟨nb, hb⟩ := ihb rbB (heapValueEq_construct_snd hc)
+      have hl := rlA.eq_of_heapValueEq rlB (heapValueEq_construct_thd hc)
+      subst hl
+      exact ⟨max nt nb + 1, .forallE rfl (ht.mono (Nat.le_max_left _ _)) (hb.mono (Nat.le_max_right _ _))⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | lam cellB _ _ _ | letE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | letE cellA _ _ _ _ ihv ihb =>
+    cases hB with
+    | letE cellB _ rvB rbB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      obtain ⟨nv, hv⟩ := ihv rvB (heapValueEq_construct_snd hc)
+      obtain ⟨nb, hb⟩ := ihb rbB (heapValueEq_construct_thd hc)
+      exact ⟨nv + nb, hv.instantiate1Lift hb 0⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _ | litNat cellB _ _
+    | litStr cellB _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | litNat cellA rlA _ =>
+    cases hB with
+    | litNat cellB rlB _ =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hl := repLinkedList_eq_of_heapValueEq repU64_eq_of_heapValueEq
+        rlA rlB (heapValueEq_construct_head (heapValueEq_construct_head hc)) (by decide)
+      subst hl
+      exact ⟨0, .lit 0 _⟩
+    | litStr cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor (heapValueEq_construct_head
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)))) (by decide)
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | litStr cellA rbA hsA =>
+    cases hB with
+    | litStr cellB rbB hsB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hbs := repLinkedList_eq_of_heapValueEq repByte_eq_of_heapValueEq
+        rbA rbB (heapValueEq_construct_head (heapValueEq_construct_head hc)) (by decide)
+      subst hbs
+      unfold StrBytes at hsA hsB
+      have hs : _ = _ := Option.some.inj (hsA.symm.trans hsB)
+      subst hs
+      exact ⟨0, .lit 0 _⟩
+    | litNat cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor (heapValueEq_construct_head
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)))) (by decide)
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _ | proj cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | proj cellA raA _ ihe =>
+    cases hB with
+    | proj cellB raB reB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have ha := Lib.repAddress64Ref_eq_of_heapValueEq raA raB (heapValueEq_construct_head hc)
+      have hi := Value.field.inj ((heapValueEq_construct_snd hc).eq_of_pointerFree
+        (by simp [Value.pointerFree]))
+      obtain ⟨ne, he⟩ := ihe reB (heapValueEq_construct_thd hc)
+      subst ha hi
+      exact ⟨ne + 1, .proj he⟩
+    | bvarLocal cellB _ _ | bvarFree cellB _ _ _ | sort cellB _ _ | const cellB _ _ _
+    | app cellB _ _ | lam cellB _ _ _ | forallE cellB _ _ _ | letE cellB _ _ _
+    | litNat cellB _ _ | litStr cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+
+theorem tm_defEq_of_heapValueEq {env : Ix.Kernel.Env .anon} {κ : _root_.Address → KKey}
+    {d : Nat} {Γ : Nat → KExpr} {h : Heap F} {A B : KExpr} {pa pb : SourceValue F}
+    (hA : Tm κ d Γ h 0 A pa) (hB : Tm κ d Γ h 0 B pb)
+    (heq : HeapValueEq h pa pb) : DefEq env d A B := by
+  obtain ⟨n, hsem⟩ := tm_tmSemEq_of_heapValueEq hA hB heq
+  exact hsem.toDefEq n d
+
 end IxVM.Refinement.Core.DefEqAux
 
 namespace IxVM.Refinement.Core
@@ -164,7 +558,7 @@ set_option linter.unusedVariables false
 
 /-! ## Level lists, binders, projections -/
 
-/-- `KernelDefEq::level_list_eq`: pointwise `level_equal`, of equal lengths. -/
+/-- `KernelDefEq::level_list_eq`: pointwise `level_equal`, of equal lengths (with `ptr_eq` fast path). -/
 theorem level_list_eq_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelDefEq::level_list_eq" args h r h' calls) (ih : IH c calls) :
@@ -173,31 +567,38 @@ theorem level_list_eq_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' :
   subst hargs
   obtain ⟨ls, hls, hul⟩ := hus
   obtain ⟨ms, hms, hvm⟩ := hvs
-  rcases Obs.«KernelDefEq::level_list_eq».obs ev with
-    ⟨ld12, ld31, he39, he40, hc41⟩ |
-    ⟨v20, ld12, ld31, hne42, he46, he47, hc48⟩ |
-    ⟨x_x, x_xs, ld12, ld77, he85, he86, hc87⟩ |
-    ⟨x_x, x_xs, x_y, x_ys, m106, cs117, ld12, ld77, ev119, he140, he141, hc142⟩ |
-    ⟨x_x, x_xs, x_y, x_ys, v105, m106, cs117, cs150, ld12, ld77, ev119, hne143, ev152, hc169⟩
-  · obtain rfl := RepList.nil_of_load hls (klev_load ld12)
-    obtain rfl := RepList.nil_of_load hms (klev_load ld31)
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelDefEq.level_list_eq.lookup
+    (by simp [IxVM_A.KernelDefEq.level_list_eq, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelDefEq.level_list_eq, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, -, -, -⟩ | ⟨cs', evne, hcs⟩
+  · obtain rfl := repKLevelList_eq_of_heapValueEq hls hms heq
     exact hul.trans hvm.symm
-  · exact absurd he46 hr
-  · exact absurd he85 hr
-  · exact absurd he140 hr
-  · subst hc169
-    obtain ⟨l, ls', rfl, hl, hls'⟩ := RepList.cons_of_load hls (klev_load ld12)
-    obtain ⟨m, ms', rfl, hm, hms'⟩ := RepList.cons_of_load hms (klev_load ld77)
-    obtain ⟨hy, ext⟩ := ih.get (.levelOps .level_equal) (by lt_calls) ev119 x_x x_y rfl
-      (good.sub fun x hx => by simp [hx]).2 l m hl hm
-    have hlm : LvEq l m :=
-      lvEq_of_levelEqual (LvEq.refl l) (LvEq.refl m) (of_ite_field_ne_zero hy hne143)
-    have hrest := ih.get (.defEq .level_list_eq) (by lt_calls) ev152 x_xs x_ys rfl
-      (good.sub fun x hx => by simp [hx]) ls' ms'
-      ⟨ls', IxVM.Refinement.KernelLevels.RepKLevelList.mono hls' ext, LvEqList.refl ls'⟩
-      ⟨ms', IxVM.Refinement.KernelLevels.RepKLevelList.mono hms' ext, LvEqList.refl ms'⟩ hr
-    have hc : LvEqList (l :: ls') (m :: ms') := fun φ => ⟨hlm φ, hrest φ⟩
-    exact hul.trans (hc.trans hvm.symm)
+  · subst hcs
+    rcases Obs.«KernelDefEq::level_list_eq_ne».obs evne with
+      ⟨ld12, ld31, he39, he40, hc41⟩ |
+      ⟨v20, ld12, ld31, hne42, he46, he47, hc48⟩ |
+      ⟨x_x, x_xs, ld12, ld77, he85, he86, hc87⟩ |
+      ⟨x_x, x_xs, x_y, x_ys, m106, cs117, ld12, ld77, ev119, he140, he141, hc142⟩ |
+      ⟨x_x, x_xs, x_y, x_ys, v105, m106, cs117, cs150, ld12, ld77, ev119, hne143, ev152, hc169⟩
+    · obtain rfl := RepList.nil_of_load hls (klev_load ld12)
+      obtain rfl := RepList.nil_of_load hms (klev_load ld31)
+      exact hul.trans hvm.symm
+    · exact absurd he46 hr
+    · exact absurd he85 hr
+    · exact absurd he140 hr
+    · subst hc169
+      obtain ⟨l, ls', rfl, hl, hls'⟩ := RepList.cons_of_load hls (klev_load ld12)
+      obtain ⟨m, ms', rfl, hm, hms'⟩ := RepList.cons_of_load hms (klev_load ld77)
+      obtain ⟨hy, ext⟩ := ih.get (.levelOps .level_equal) (by lt_calls) ev119 x_x x_y rfl
+        (good.sub fun x hx => by simp [hx]).2 l m hl hm
+      have hlm : LvEq l m :=
+        lvEq_of_levelEqual (LvEq.refl l) (LvEq.refl m) (of_ite_field_ne_zero hy hne143)
+      have hrest := ih.get (.defEq .level_list_eq) (by lt_calls) ev152 x_xs x_ys rfl
+        (good.sub fun x hx => by simp [hx]) ls' ms'
+        ⟨ls', IxVM.Refinement.KernelLevels.RepKLevelList.mono hls' ext, LvEqList.refl ls'⟩
+        ⟨ms', IxVM.Refinement.KernelLevels.RepKLevelList.mono hms' ext, LvEqList.refl ms'⟩ hr
+      have hc : LvEqList (l :: ls') (m :: ms') := fun φ => ⟨hlm φ, hrest φ⟩
+      exact hul.trans (hc.trans hvm.symm)
 
 /-- `KernelDefEq::de_binder`: equal binder data (`pw_eq`), equal domains, equal bodies under
 the left domain pushed on the context list. -/
@@ -323,19 +724,38 @@ theorem k_def_eq_rebase_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : Lis
   intro rc a b types base hargs good hrc d Γ htypes A B hA hB hr
   subst hargs
   rcases Obs.«KernelDefEq::k_def_eq_rebase».obs ev with
-    ⟨m2, cs12, v15, v16, m18, cs26, v29, v30, m32, cs40, m59, cs67, m86, cs94, cs122, v128, m151,
-      cs159, ev42, ev69, ev28, ev96, ev14, ev161, ev124, hc178⟩ |
-    ⟨v1, m2, cs12, v15, v16, m18, cs26, v29, v30, m32, cs40, m59, cs67, m86, cs94, cs186, v190,
-      v191, v192, m201, cs209, m236, cs244, m271, cs279, v282, v283, m285, cs293, ev42, ev69,
-      ev28, ev96, ev14, hne179, ev211, ev246, ev295, op325, ev281, ev188, hc328⟩
-  · subst hc178
-    have x0 : Heap.Extends h m2 := (ObsFn.heap_extends ev42).trans
-      ((ObsFn.heap_extends ev69).trans ((ObsFn.heap_extends ev28).trans
-        ((ObsFn.heap_extends ev96).trans (ObsFn.heap_extends ev14))))
-    have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev161 types base rfl
+    ⟨m_a, cs_a, cs_ord, v_tr, m_tr, cs_tr, ev_ga, ev_trim, ev_ord, hc⟩ |
+    ⟨v_a, m_a, cs_a, m_b, cs_b, cs_ord, v_tr, m_tr, cs_tr, ev_ga, _, ev_gb, ev_trim, ev_ord, hc⟩ |
+    ⟨v_a, m_a, cs_a, v_b, m_b, cs_b, m_min2, cs_min2, v_min1, v_len, m_min1, cs_min1, m_len,
+      cs_len, cs_ord, v_tr, m_tr, cs_tr, ev_ga, _, ev_gb, _, ev_min1, ev_len, ev_min2, ev_trim,
+      ev_ord, hc⟩ |
+    ⟨v_a, m32, cs40, v_b, m59, cs67, v1, m2, cs12, v15, v16, m18, cs26, m86, cs94, cs186, v190,
+      v191, v192, m201, cs209, m236, cs244, m271, cs279, v282, v283, m285, cs293, ev42, _, ev69,
+      _, ev28, ev96, ev14, hne179, ev211, ev246, ev295, op325, ev281, ev188, hc328⟩
+  · subst hc
+    have x0 : Heap.Extends h m_a := ObsFn.heap_extends ev_ga
+    have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types base rfl
       (good.sub fun x hx => by simp [hx]) Γ d (types_mono x0 htypes)
-    have x1 := x0.trans (ObsFn.heap_extends ev161)
-    exact ih.get (.defEq .k_is_def_eq_ordered) (by lt_calls) ev124 rc a b v128 rfl
+    have x1 := x0.trans (ObsFn.heap_extends ev_trim)
+    exact ih.get (.defEq .k_is_def_eq_ordered) (by lt_calls) ev_ord rc a b v_tr rfl
+      (good.sub fun x hx => by simp [hx]) (RCRep.mono x1 hrc) d Γ ht A B (Tm.mono x1 hA)
+      (Tm.mono x1 hB) hr
+  · subst hc
+    have x0 : Heap.Extends h m_b := (ObsFn.heap_extends ev_ga).trans (ObsFn.heap_extends ev_gb)
+    have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types base rfl
+      (good.sub fun x hx => by simp [hx]) Γ d (types_mono x0 htypes)
+    have x1 := x0.trans (ObsFn.heap_extends ev_trim)
+    exact ih.get (.defEq .k_is_def_eq_ordered) (by lt_calls) ev_ord rc a b v_tr rfl
+      (good.sub fun x hx => by simp [hx]) (RCRep.mono x1 hrc) d Γ ht A B (Tm.mono x1 hA)
+      (Tm.mono x1 hB) hr
+  · subst hc
+    have x0 : Heap.Extends h m_min2 := (ObsFn.heap_extends ev_ga).trans
+      ((ObsFn.heap_extends ev_gb).trans ((ObsFn.heap_extends ev_min1).trans
+        ((ObsFn.heap_extends ev_len).trans (ObsFn.heap_extends ev_min2))))
+    have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types base rfl
+      (good.sub fun x hx => by simp [hx]) Γ d (types_mono x0 htypes)
+    have x1 := x0.trans (ObsFn.heap_extends ev_trim)
+    exact ih.get (.defEq .k_is_def_eq_ordered) (by lt_calls) ev_ord rc a b v_tr rfl
       (good.sub fun x hx => by simp [hx]) (RCRep.mono x1 hrc) d Γ ht A B (Tm.mono x1 hA)
       (Tm.mono x1 hB) hr
   · subst hc328
@@ -587,97 +1007,103 @@ theorem k_is_def_eq_struct_go_step (c : ScopedCtx) {args : List (SourceValue F)}
   · exact absurd he1266 hr
 
 /-- `KernelDefEq::expr_eq_fast`: context- and credit-free structural equality up to level
-equivalence and binder-level zeroness. -/
+equivalence and binder-level zeroness (with `ptr_eq` fast path). -/
 theorem expr_eq_fast_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : Heap F}
     {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelDefEq::expr_eq_fast" args h r h' calls) (ih : IH c calls) :
     Specs.DefEq.expr_eq_fast c args h r h' calls := by
   intro a b hargs good d Γ A B hA hB hr
   subst hargs
-  cases Obs.«KernelDefEq::expr_eq_fast».obs ev
-  case BVar_BVar_n0 x_i x_j ldA ldB op _ _ _ =>
-    obtain ⟨k, rfl, rfl⟩ := eq_of_sub_field op
-    obtain rfl := bvar_images_eq hA ldA hB ldB rfl
-    exact .refl
-  case Srt_Srt x_la x_lb _ ldA ldB ev1 hc =>
-    subst hc
-    obtain ⟨u, rfl, l, hl, hul⟩ := hA.sort_of_load ldA
-    obtain ⟨v, rfl, m, hm, hvm⟩ := hB.sort_of_load ldB
-    obtain ⟨hy, -⟩ := ih.get (.levelOps .level_equal) (by lt_calls) ev1 x_la x_lb rfl
-      (good.sub fun x hx => by simp [hx]).2 l m hl hm
-    exact .sort (lvEq_of_levelEqual hul hvm (of_ite_field_ne_zero hy hr))
-  case Const_Const_n1 x_aa x_la x_ab x_lb _ _ _ ldA ldB ev1 ev2 hc =>
-    subst hc
-    obtain ⟨a1, us, rfl, ha1, hus⟩ := hA.const_of_load ldA
-    obtain ⟨a2, vs, rfl, ha2, hvs⟩ := hB.const_of_load ldB
-    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev1 ha1 ha2
-    obtain rfl : a1 = a2 := of_ite_field_ne_zero hy field_one_ne_zero
-    have e0 := ObsFn.heap_extends ev1
-    exact .const (ih.get (.defEq .level_list_eq) (by lt_calls) ev2 x_la x_lb rfl
-      (good.sub fun x hx => by simp [hx]) us vs (LvListRep.mono e0 hus) (LvListRep.mono e0 hvs) hr)
-  case App_App_n1 x_fa x_xa x_fb x_xb _ _ _ ldA ldB ev1 ev2 hc =>
-    subst hc
-    obtain ⟨Fa, Xa, rfl, hFa, hXa⟩ := hA.app_of_load ldA
-    obtain ⟨Fb, Xb, rfl, hFb, hXb⟩ := hB.app_of_load ldB
-    have e0 := ObsFn.heap_extends ev1
-    exact .app (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev1 x_fa x_fb rfl
-      (good.sub fun x hx => by simp [hx]) d Γ Fa Fb hFa hFb field_one_ne_zero)
-      (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev2 x_xa x_xb rfl
-        (good.sub fun x hx => by simp [hx]) d Γ Xa Xb (Tm.mono e0 hXa) (Tm.mono e0 hXb) hr)
-  case Lam_Lam_n1_n1 x_ta x_ba x_la x_tb x_bb x_lb _ _ _ _ _ ldA ldB ev_pw ev_t ev_b hc =>
-    subst hc
-    obtain ⟨TA, BA, ℓa, rfl, hTA, hBA, hla⟩ := hA.lam_of_load ldA
-    obtain ⟨TB, BB, ℓb, rfl, hTB, hBB, hlb⟩ := hB.lam_of_load ldB
-    have e0 := ObsFn.heap_extends ev_pw
-    have x1 := e0.trans (ObsFn.heap_extends ev_t)
-    obtain ⟨hpw, -⟩ := ih.get (.levels .pw_eq) (by lt_calls) ev_pw x_la x_lb rfl
-      (good.sub fun x hx => by simp [hx]) ℓa ℓb hla hlb
-    have hz : ℓa.zeronessOf = ℓb.zeronessOf := of_ite_field_ne_zero hpw field_one_ne_zero
-    have hT := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_t x_ta x_tb rfl
-      (good.sub fun x hx => by simp [hx]) d Γ TA TB (Tm.mono e0 hTA) (Tm.mono e0 hTB)
-      field_one_ne_zero
-    have hBd := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_b x_ba x_bb rfl
-      (good.sub fun x hx => by simp [hx]) (d + 1) _ _ _
-      (tmk_open (T := TA) (Tm.mono x1 hBA)) (tmk_open (T := TA) (Tm.mono x1 hBB)) hr
-    exact defEq_lam_left hT hBd hz
-  case Forall_Forall_n1_n1 x_ta x_ba x_la x_tb x_bb x_lb _ _ _ _ _ ldA ldB ev_pw ev_t ev_b hc =>
-    subst hc
-    obtain ⟨TA, BA, ℓa, rfl, hTA, hBA, hla⟩ := hA.forallE_of_load ldA
-    obtain ⟨TB, BB, ℓb, rfl, hTB, hBB, hlb⟩ := hB.forallE_of_load ldB
-    have e0 := ObsFn.heap_extends ev_pw
-    have x1 := e0.trans (ObsFn.heap_extends ev_t)
-    obtain ⟨hpw, -⟩ := ih.get (.levels .pw_eq) (by lt_calls) ev_pw x_la x_lb rfl
-      (good.sub fun x hx => by simp [hx]) ℓa ℓb hla hlb
-    have hz : ℓa.zeronessOf = ℓb.zeronessOf := of_ite_field_ne_zero hpw field_one_ne_zero
-    have hT := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_t x_ta x_tb rfl
-      (good.sub fun x hx => by simp [hx]) d Γ TA TB (Tm.mono e0 hTA) (Tm.mono e0 hTB)
-      field_one_ne_zero
-    have hBd := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_b x_ba x_bb rfl
-      (good.sub fun x hx => by simp [hx]) (d + 1) _ _ _
-      (tmk_open (T := TA) (Tm.mono x1 hBA)) (tmk_open (T := TA) (Tm.mono x1 hBB)) hr
-    exact defEq_forallE_left hT hBd hz
-  case Lit_Lit x_la x_lb _ ldA ldB ev1 hc =>
-    subst hc
-    obtain ⟨la, hla, -⟩ := tm_lit_data hA ldA
-    obtain ⟨lb, hlb, -⟩ := tm_lit_data hB ldB
-    obtain ⟨hy, -⟩ := ih.get (.levels .literal_eq) (by lt_calls) ev1 x_la x_lb rfl
-      (good.sub fun x hx => by simp [hx]) la lb hla hlb
-    obtain rfl := lit_images_eq hA ldA hB ldB hla hlb (of_ite_field_ne_zero hy hr)
-    exact .refl
-  case Proj_Proj_n1_n0 x_sa _ x_ea x_sb _ x_eb _ _ _ ldA ldB ev_aeq op ev_e hc =>
-    subst hc
-    obtain ⟨a1, i, EA, rfl, rfl, ha1, hEA⟩ := hA.proj_of_load ldA
-    obtain ⟨b1, j, EB, rfl, rfl, hb1, hEB⟩ := hB.proj_of_load ldB
-    obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev_aeq ha1 hb1
-    obtain rfl : a1 = b1 := of_ite_field_ne_zero hy field_one_ne_zero
-    obtain ⟨k, hik, hjk⟩ := eq_of_sub_field op
-    injection hik with hik
-    injection hjk with hjk
-    subst hik hjk
-    have e0 := ObsFn.heap_extends ev_aeq
-    exact .proj (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_e x_ea x_eb rfl
-      (good.sub fun x hx => by simp [hx]) d Γ EA EB (Tm.mono e0 hEA) (Tm.mono e0 hEB) hr)
-  all_goals (subst_vars; exact absurd rfl hr)
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelDefEq.expr_eq_fast.lookup
+    (by simp [IxVM_A.KernelDefEq.expr_eq_fast, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelDefEq.expr_eq_fast, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, -, -, -⟩ | ⟨cs', evne, hcs⟩
+  · exact tm_defEq_of_heapValueEq hA hB heq
+  · subst hcs
+    cases Obs.«KernelDefEq::expr_eq_fast_ne».obs evne
+    case BVar_BVar_n0 x_i x_j ldA ldB op _ _ _ =>
+      obtain ⟨k, rfl, rfl⟩ := eq_of_sub_field op
+      obtain rfl := bvar_images_eq hA ldA hB ldB rfl
+      exact .refl
+    case Srt_Srt x_la x_lb _ ldA ldB ev1 hc =>
+      subst hc
+      obtain ⟨u, rfl, l, hl, hul⟩ := hA.sort_of_load ldA
+      obtain ⟨v, rfl, m, hm, hvm⟩ := hB.sort_of_load ldB
+      obtain ⟨hy, -⟩ := ih.get (.levelOps .level_equal) (by lt_calls) ev1 x_la x_lb rfl
+        (good.sub fun x hx => by simp [hx]).2 l m hl hm
+      exact .sort (lvEq_of_levelEqual hul hvm (of_ite_field_ne_zero hy hr))
+    case Const_Const_n1 x_aa x_la x_ab x_lb _ _ _ ldA ldB ev1 ev2 hc =>
+      subst hc
+      obtain ⟨a1, us, rfl, ha1, hus⟩ := hA.const_of_load ldA
+      obtain ⟨a2, vs, rfl, ha2, hvs⟩ := hB.const_of_load ldB
+      obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev1 ha1 ha2
+      obtain rfl : a1 = a2 := of_ite_field_ne_zero hy field_one_ne_zero
+      have e0 := ObsFn.heap_extends ev1
+      exact .const (ih.get (.defEq .level_list_eq) (by lt_calls) ev2 x_la x_lb rfl
+        (good.sub fun x hx => by simp [hx]) us vs (LvListRep.mono e0 hus) (LvListRep.mono e0 hvs) hr)
+    case App_App_n1 x_fa x_xa x_fb x_xb _ _ _ ldA ldB ev1 ev2 hc =>
+      subst hc
+      obtain ⟨Fa, Xa, rfl, hFa, hXa⟩ := hA.app_of_load ldA
+      obtain ⟨Fb, Xb, rfl, hFb, hXb⟩ := hB.app_of_load ldB
+      have e0 := ObsFn.heap_extends ev1
+      exact .app (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev1 x_fa x_fb rfl
+        (good.sub fun x hx => by simp [hx]) d Γ Fa Fb hFa hFb field_one_ne_zero)
+        (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev2 x_xa x_xb rfl
+          (good.sub fun x hx => by simp [hx]) d Γ Xa Xb (Tm.mono e0 hXa) (Tm.mono e0 hXb) hr)
+    case Lam_Lam_n1_n1 x_ta x_ba x_la x_tb x_bb x_lb _ _ _ _ _ ldA ldB ev_pw ev_t ev_b hc =>
+      subst hc
+      obtain ⟨TA, BA, ℓa, rfl, hTA, hBA, hla⟩ := hA.lam_of_load ldA
+      obtain ⟨TB, BB, ℓb, rfl, hTB, hBB, hlb⟩ := hB.lam_of_load ldB
+      have e0 := ObsFn.heap_extends ev_pw
+      have x1 := e0.trans (ObsFn.heap_extends ev_t)
+      obtain ⟨hpw, -⟩ := ih.get (.levels .pw_eq) (by lt_calls) ev_pw x_la x_lb rfl
+        (good.sub fun x hx => by simp [hx]) ℓa ℓb hla hlb
+      have hz : ℓa.zeronessOf = ℓb.zeronessOf := of_ite_field_ne_zero hpw field_one_ne_zero
+      have hT := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_t x_ta x_tb rfl
+        (good.sub fun x hx => by simp [hx]) d Γ TA TB (Tm.mono e0 hTA) (Tm.mono e0 hTB)
+        field_one_ne_zero
+      have hBd := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_b x_ba x_bb rfl
+        (good.sub fun x hx => by simp [hx]) (d + 1) _ _ _
+        (tmk_open (T := TA) (Tm.mono x1 hBA)) (tmk_open (T := TA) (Tm.mono x1 hBB)) hr
+      exact defEq_lam_left hT hBd hz
+    case Forall_Forall_n1_n1 x_ta x_ba x_la x_tb x_bb x_lb _ _ _ _ _ ldA ldB ev_pw ev_t ev_b hc =>
+      subst hc
+      obtain ⟨TA, BA, ℓa, rfl, hTA, hBA, hla⟩ := hA.forallE_of_load ldA
+      obtain ⟨TB, BB, ℓb, rfl, hTB, hBB, hlb⟩ := hB.forallE_of_load ldB
+      have e0 := ObsFn.heap_extends ev_pw
+      have x1 := e0.trans (ObsFn.heap_extends ev_t)
+      obtain ⟨hpw, -⟩ := ih.get (.levels .pw_eq) (by lt_calls) ev_pw x_la x_lb rfl
+        (good.sub fun x hx => by simp [hx]) ℓa ℓb hla hlb
+      have hz : ℓa.zeronessOf = ℓb.zeronessOf := of_ite_field_ne_zero hpw field_one_ne_zero
+      have hT := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_t x_ta x_tb rfl
+        (good.sub fun x hx => by simp [hx]) d Γ TA TB (Tm.mono e0 hTA) (Tm.mono e0 hTB)
+        field_one_ne_zero
+      have hBd := ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_b x_ba x_bb rfl
+        (good.sub fun x hx => by simp [hx]) (d + 1) _ _ _
+        (tmk_open (T := TA) (Tm.mono x1 hBA)) (tmk_open (T := TA) (Tm.mono x1 hBB)) hr
+      exact defEq_forallE_left hT hBd hz
+    case Lit_Lit x_la x_lb _ ldA ldB ev1 hc =>
+      subst hc
+      obtain ⟨la, hla, -⟩ := tm_lit_data hA ldA
+      obtain ⟨lb, hlb, -⟩ := tm_lit_data hB ldB
+      obtain ⟨hy, -⟩ := ih.get (.levels .literal_eq) (by lt_calls) ev1 x_la x_lb rfl
+        (good.sub fun x hx => by simp [hx]) la lb hla hlb
+      obtain rfl := lit_images_eq hA ldA hB ldB hla hlb (of_ite_field_ne_zero hy hr)
+      exact .refl
+    case Proj_Proj_n1_n0 x_sa _ x_ea x_sb _ x_eb _ _ _ ldA ldB ev_aeq op ev_e hc =>
+      subst hc
+      obtain ⟨a1, i, EA, rfl, rfl, ha1, hEA⟩ := hA.proj_of_load ldA
+      obtain ⟨b1, j, EB, rfl, rfl, hb1, hEB⟩ := hB.proj_of_load ldB
+      obtain ⟨hy, -⟩ := Lib.address_eq64_spec ev_aeq ha1 hb1
+      obtain rfl : a1 = b1 := of_ite_field_ne_zero hy field_one_ne_zero
+      obtain ⟨k, hik, hjk⟩ := eq_of_sub_field op
+      injection hik with hik
+      injection hjk with hjk
+      subst hik hjk
+      have e0 := ObsFn.heap_extends ev_aeq
+      exact .proj (ih.get (.defEq .expr_eq_fast) (by lt_calls) ev_e x_ea x_eb rfl
+        (good.sub fun x hx => by simp [hx]) d Γ EA EB (Tm.mono e0 hEA) (Tm.mono e0 hEB) hr)
+    all_goals (subst_vars; exact absurd rfl hr)
 
 /-- `KernelDefEq::k_is_def_eq_struct_bounded`: fast path via `expr_eq_fast`, then node by node
 with a credit of head normalizations (`k_is_def_eq_struct_spend` where the nodes do not match);

@@ -57,7 +57,7 @@ open Aiur.Generic Aiur.Generic.SourceSemantics
 
 /-- Pinned BLAKE3 digest of the elaborated `IxVM` module program (`IxVM_A.programDigest`). -/
 def pinnedProgramDigest : String :=
-  "7eb3f82706e29bc4378a0497026fe70849921bc8766d4cfcbe5940d2a59d33ca"
+  "d030798185eb59db7967020260834c605e3a2ceab2d346b16f5760fc3cb5700b"
 
 theorem entry_eq : IxVM_A.entry = "IxVM::verify_claim" := rfl
 

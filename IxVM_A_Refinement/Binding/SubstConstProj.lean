@@ -73,7 +73,7 @@ private theorem address_eq_zero_separates {h h' H : Heap F} {cs : List (Call F)}
     {s a q : SourceValue F} {b : Address64} (ext : Heap.Extends h H)
     (ev : ObsFn W "Bytes::address_eq" [s, a] h q h' cs) (zero : q = .field 0)
     (rs : RepAddress64Ref addrTy H b s) (ra : RepAddress64Ref addrTy H b a) : False := by
-  obtain ⟨_, _, ls, la⟩ := Lib.address_eq64_loads ev
+  obtain ⟨_, _, ls, la⟩ := Lib.address_eq64_loads ev zero
   have eq := (Lib.address_eq64_spec ev (address_before_load ext ls rs) (address_before_load ext la ra)).1
   rw [ite_eq_left (rfl : b = b)] at eq
   exact zero_ne_one (Value.field.inj (zero.symm.trans eq))

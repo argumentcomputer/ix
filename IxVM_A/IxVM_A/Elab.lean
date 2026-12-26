@@ -56,9 +56,61 @@ def moduleNames : List Name := [
 theorem u64_compatible : Library.U64.Compatible F :=
   Library.U64.compatible_of_charP F Library.U32.Goldilocks.modulus (by decide)
 
+mutual
+/-- Rewrite surface `ptr_eq(a, b)` calls into the typed `.builtin .ptrEq [a, b]` AST node
+before module template checking and specialization (zero changes to `Aiur/**`). -/
+def rewritePtrEqExpr : Generic.Expr Nat → Generic.Expr Nat
+  | .literal v => .literal v
+  | .var x => .var x
+  | .global n t => .global n t
+  | .tuple xs => .tuple (rewritePtrEqList xs)
+  | .array xs => .array (rewritePtrEqList xs)
+  | .repeat v n => .repeat (rewritePtrEqExpr v) n
+  | .index v i => .index (rewritePtrEqExpr v) i
+  | .slice v a b => .slice (rewritePtrEqExpr v) a b
+  | .construct n ts c xs => .construct n ts c (rewritePtrEqList xs)
+  | .constructAs ps t c xs => .constructAs ps t c (rewritePtrEqList xs)
+  | .record h xs => .record h (rewritePtrEqList xs)
+  | .member v f => .member (rewritePtrEqExpr v) f
+  | .update ps xs => .update ps (rewritePtrEqList xs)
+  | .builtin op xs => .builtin op (rewritePtrEqList xs)
+  | .project v i => .project (rewritePtrEqExpr v) i
+  | .letValue p v b => .letValue p (rewritePtrEqExpr v) (rewritePtrEqExpr b)
+  | .store v => .store (rewritePtrEqExpr v)
+  | .load v => .load (rewritePtrEqExpr v)
+  | .hint t k ch => .hint t (rewritePtrEqExpr k) ch
+  | .neg v => .neg (rewritePtrEqExpr v)
+  | .binary op l r => .binary op (rewritePtrEqExpr l) (rewritePtrEqExpr r)
+  | .call "ptr_eq" none [a, b] => .builtin .ptrEq [rewritePtrEqExpr a, rewritePtrEqExpr b]
+  | .call n ts xs => .call n ts (rewritePtrEqList xs)
+  | .matchValue s arms => .matchValue (rewritePtrEqExpr s) (rewritePtrEqArms arms)
+  | .control k b => .control k (rewritePtrEqExpr b)
+
+def rewritePtrEqList : List (Generic.Expr Nat) → List (Generic.Expr Nat)
+  | [] => []
+  | x :: xs => rewritePtrEqExpr x :: rewritePtrEqList xs
+
+def rewritePtrEqArms : List (Generic.Pattern Nat × Generic.Expr Nat) →
+    List (Generic.Pattern Nat × Generic.Expr Nat)
+  | [] => []
+  | (p, b) :: rest => (p, rewritePtrEqExpr b) :: rewritePtrEqArms rest
+end
+
+def rewritePtrEqProgram (p : Modules.Program Nat) : Modules.Program Nat :=
+  { p with
+    modules := p.modules.map fun m =>
+      match m.body with
+      | .definitions d =>
+        { m with
+          body := .definitions { d with
+            program := { d.program with
+              functions := d.program.functions.map fun f =>
+                { f with body := rewritePtrEqExpr f.body } } } }
+      | .alias _ => m }
+
 /-- Reconstruct compiler input from imported declaration metadata. -/
 def moduleProgram (env : Lean.Environment) : Except String (Modules.Program F) := do
-  let source ← Modules.declaredModules env moduleNames
+  let source := rewritePtrEqProgram (← Modules.declaredModules env moduleNames)
   let libraries := Library.U32.templates
     |>.append Library.U64.declarations
     |>.append Library.List.declarations

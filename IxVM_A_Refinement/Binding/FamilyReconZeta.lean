@@ -417,49 +417,55 @@ theorem pw_eq_exact {h h' : Heap F} {la lb : KLevel} {pa pb r : SourceValue F}
     (ha : RepKLevel h la pa) (hb : RepKLevel h lb pb)
     (ev : ObsFn W "KernelLevels::pw_eq" [pa, pb] h r h' cs) :
     r = .field (if la.zeronessOf = lb.zeronessOf then 1 else 0) := by
-  rw [zeronessOf_eq la, zeronessOf_eq lb]
-  rcases Obs.«KernelLevels::pw_eq».obs ev with
-    ⟨m2, cs12, x_sa, m37, cs47, x_nb, x_sb, ev14, ev49, op87, he108, he109, hc110⟩ |
-    ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, cs118, v121, m123, cs131, ev14, ev49, op87,
-      hne111, ev133, ev120, hc150⟩ |
-    ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, v71, ev14, ev49, op87, hne151, he155, he156,
-      hc157⟩
-  · obtain ⟨spa, hra, -⟩ := zero_set_spec ha ev14
-    obtain ⟨spb, hrb, -⟩ := zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
-    have fa : (zeroSet la).1 = true := flag_eq_one (pair_inj hra).1.symm
-    obtain ⟨rfl, -⟩ := pair_inj hrb
-    have fb : (zeroSet lb).1 = true := ((flag_sub_inv (a := true) op87).mp rfl).symm
-    rw [he108, toPW_never fa, toPW_never fb, ite_eq_left rfl]
-  · have e14 := ObsFn.heap_extends ev14
-    have e49 := ObsFn.heap_extends ev49
-    obtain ⟨spa, hra, hsa⟩ := zero_set_spec ha ev14
-    obtain ⟨spb, hrb, hsb⟩ := zero_set_spec (hb.mono e14) ev49
-    obtain ⟨rfl, rfl⟩ := pair_inj hra
-    obtain ⟨rfl, rfl⟩ := pair_inj hrb
-    have fa : (zeroSet la).1 = false := flag_ne_one hne111
-    have fb : (zeroSet lb).1 = false := by
-      rw [← fa]
-      exact ((flag_sub_inv op87).mp rfl).symm
-    obtain ⟨hv, rfl⟩ := glistCmp_refines (repGL_mono hsa e49) hsb ev133.erase
-    subst hv
-    obtain ⟨hr, -⟩ := Lib.is_zero_field ev120
-    have hpw := ifAllZero_eq_iff_eq (zeroSet_pairwise la) (zeroSet_pairwise lb)
-    rw [hr, toPW_ifAllZero fa, toPW_ifAllZero fb]
-    by_cases hab : (zeroSet la).2 = (zeroSet lb).2
-    · rw [ite_eq_left ((glistCmp_cast_eq_zero_iff _ _).mpr hab), ite_eq_left (hpw.mpr hab)]
-    · rw [ite_eq_right (fun e => hab ((glistCmp_cast_eq_zero_iff _ _).mp e)),
-        ite_eq_right (fun e => hab (hpw.mp e))]
-  · obtain ⟨spa, hra, -⟩ := zero_set_spec ha ev14
-    obtain ⟨spb, hrb, -⟩ := zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
-    obtain ⟨rfl, -⟩ := pair_inj hra
-    obtain ⟨rfl, -⟩ := pair_inj hrb
-    have hne : (zeroSet la).1 ≠ (zeroSet lb).1 := fun e => hne151 ((flag_sub_inv op87).mpr e)
-    rw [he155]
-    cases fa : (zeroSet la).1 <;> cases fb : (zeroSet lb).1
-    · exact absurd (fa.trans fb.symm) hne
-    · rw [toPW_ifAllZero fa, toPW_never fb, ite_eq_right (PropWhen.ifAllZero_ne_never _)]
-    · rw [toPW_never fa, toPW_ifAllZero fb, ite_eq_right (Ne.symm (PropWhen.ifAllZero_ne_never _))]
-    · exact absurd (fa.trans fb.symm) hne
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelLevels.pw_eq.lookup
+    (by simp [IxVM_A.KernelLevels.pw_eq, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelLevels.pw_eq, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, rfl, -, -⟩ | ⟨_, evne, -⟩
+  · obtain rfl := ha.eq_of_heapValueEq hb heq
+    simp
+  · rw [zeronessOf_eq la, zeronessOf_eq lb]
+    rcases Obs.«KernelLevels::pw_eq_ne».obs evne with
+      ⟨m2, cs12, x_sa, m37, cs47, x_nb, x_sb, ev14, ev49, op87, he108, he109, hc110⟩ |
+      ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, cs118, v121, m123, cs131, ev14, ev49, op87,
+        hne111, ev133, ev120, hc150⟩ |
+      ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, v71, ev14, ev49, op87, hne151, he155, he156,
+        hc157⟩
+    · obtain ⟨spa, hra, -⟩ := zero_set_spec ha ev14
+      obtain ⟨spb, hrb, -⟩ := zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
+      have fa : (zeroSet la).1 = true := flag_eq_one (pair_inj hra).1.symm
+      obtain ⟨rfl, -⟩ := pair_inj hrb
+      have fb : (zeroSet lb).1 = true := ((flag_sub_inv (a := true) op87).mp rfl).symm
+      rw [he108, toPW_never fa, toPW_never fb, ite_eq_left rfl]
+    · have e14 := ObsFn.heap_extends ev14
+      have e49 := ObsFn.heap_extends ev49
+      obtain ⟨spa, hra, hsa⟩ := zero_set_spec ha ev14
+      obtain ⟨spb, hrb, hsb⟩ := zero_set_spec (hb.mono e14) ev49
+      obtain ⟨rfl, rfl⟩ := pair_inj hra
+      obtain ⟨rfl, rfl⟩ := pair_inj hrb
+      have fa : (zeroSet la).1 = false := flag_ne_one hne111
+      have fb : (zeroSet lb).1 = false := by
+        rw [← fa]
+        exact ((flag_sub_inv op87).mp rfl).symm
+      obtain ⟨hv, rfl⟩ := glistCmp_refines (repGL_mono hsa e49) hsb ev133.erase
+      subst hv
+      obtain ⟨hr, -⟩ := Lib.is_zero_field ev120
+      have hpw := ifAllZero_eq_iff_eq (zeroSet_pairwise la) (zeroSet_pairwise lb)
+      rw [hr, toPW_ifAllZero fa, toPW_ifAllZero fb]
+      by_cases hab : (zeroSet la).2 = (zeroSet lb).2
+      · rw [ite_eq_left ((glistCmp_cast_eq_zero_iff _ _).mpr hab), ite_eq_left (hpw.mpr hab)]
+      · rw [ite_eq_right (fun e => hab ((glistCmp_cast_eq_zero_iff _ _).mp e)),
+          ite_eq_right (fun e => hab (hpw.mp e))]
+    · obtain ⟨spa, hra, -⟩ := zero_set_spec ha ev14
+      obtain ⟨spb, hrb, -⟩ := zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
+      obtain ⟨rfl, -⟩ := pair_inj hra
+      obtain ⟨rfl, -⟩ := pair_inj hrb
+      have hne : (zeroSet la).1 ≠ (zeroSet lb).1 := fun e => hne151 ((flag_sub_inv op87).mpr e)
+      rw [he155]
+      cases fa : (zeroSet la).1 <;> cases fb : (zeroSet lb).1
+      · exact absurd (fa.trans fb.symm) hne
+      · rw [toPW_ifAllZero fa, toPW_never fb, ite_eq_right (PropWhen.ifAllZero_ne_never _)]
+      · rw [toPW_never fa, toPW_ifAllZero fb, ite_eq_right (Ne.symm (PropWhen.ifAllZero_ne_never _))]
+      · exact absurd (fa.trans fb.symm) hne
 
 theorem bmeta_eq_iff {la lb : KLevel} : bmeta la = bmeta lb ↔ la.zeronessOf = lb.zeronessOf := by
   constructor

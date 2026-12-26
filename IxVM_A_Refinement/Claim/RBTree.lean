@@ -754,19 +754,19 @@ private theorem computes_match_lt0 {h : Heap F} {locals : List (String × Source
       · exact (MatchesConst.none_inv (MatchesConst.literal 1) nm h1).elim
 
 set_option maxHeartbeats 2000000 in
-/-- **`RBTreeMap::canon_addr_cmp`**: compares all 64 bytes of two represented addresses as
+/-- **`RBTreeMap::canon_addr_cmp_ne`**: compares all 64 bytes of two represented addresses as
 `cmpNat (addrRank a) (addrRank b)` (`0` if `<`, `1` if `=`, `2` if `>`), without allocating. -/
-theorem canon_addr_cmp_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+theorem canon_addr_cmp_ne_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     {a b : Address64}
     (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
-    (ev : ObsFn W "RBTreeMap::canon_addr_cmp" [x, y] h r h' cs) :
+    (ev : ObsFn W "RBTreeMap::canon_addr_cmp_ne" [x, y] h r h' cs) :
     r = .field (cmpNat (addrRank a) (addrRank b) : F) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp.lookup
-    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp, ControlLower.hasControl]) ev
-  simp only [IxVM_A.RBTreeMap.canon_addr_cmp, List.map, List.zip, List.zipWith] at d0
-  have comp : Lib.Computes64 h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp.body
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp_ne.lookup
+    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp_ne, ControlLower.hasControl]) ev
+  simp only [IxVM_A.RBTreeMap.canon_addr_cmp_ne, List.map, List.zip, List.zipWith] at d0
+  have comp : Lib.Computes64 h [("x", x), ("y", y)] IxVM_A.RBTreeMap.canon_addr_cmp_ne.body
       (cmpNat (addrRank a) (addrRank b) : F) := by
-    simp only [IxVM_A.RBTreeMap.canon_addr_cmp]
+    simp only [IxVM_A.RBTreeMap.canon_addr_cmp_ne]
     refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hx) ?_
     refine Lib.c64_let_load (by rbtree_lookup) (Lib.load_addr64 hy) ?_
     refine Lib.c64_let (computes_pack4 (by rbtree_lookup)) ?_
@@ -787,6 +787,24 @@ theorem canon_addr_cmp_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (
         intro heq; rw [heq, sub_self] at hne; exact hne rfl
       exact computes_match_lt0 hcne (by rbtree_lookup) (by rbtree_lookup)
   exact comp r h' cs d0
+
+/-- **`RBTreeMap::canon_addr_cmp`**: compares all 64 bytes of two represented addresses as
+`cmpNat (addrRank a) (addrRank b)` (`0` if `<`, `1` if `=`, `2` if `>`), without allocating
+(with `ptr_eq` fast path). -/
+theorem canon_addr_cmp_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a b : Address64}
+    (hx : RepAddress64Ref addrTy h a x) (hy : RepAddress64Ref addrTy h b y)
+    (ev : ObsFn W "RBTreeMap::canon_addr_cmp" [x, y] h r h' cs) :
+    r = .field (cmpNat (addrRank a) (addrRank b) : F) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.RBTreeMap.canon_addr_cmp.lookup
+    (by simp [IxVM_A.RBTreeMap.canon_addr_cmp, ControlLower.hasControl]) ev
+  simp only [IxVM_A.RBTreeMap.canon_addr_cmp, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, rfl, rfl, -⟩ | ⟨_, evne, -⟩
+  · have hab : a = b := Lib.repAddress64Ref_eq_of_heapValueEq hx hy heq
+    subst hab
+    have h1 : cmpNat (addrRank a) (addrRank a) = 1 := cmpNat_eq_one_iff.mpr rfl
+    exact ⟨by simp [h1], rfl⟩
+  · exact canon_addr_cmp_ne_spec hx hy evne
 
 end CanonAddrCmp
 
@@ -1230,6 +1248,184 @@ private theorem cmp_branch_gt {x_key x_k v_cmp : SourceValue F}
 /-! ## Specifications of `rbtree_map_balance_fix`, `rbtree_map_balance`, `rbtree_map_ins`,
 `rbtree_map_insert`, and `rbtree_map_lookup_or_default` -/
 
+theorem rbtree_map_balance_right_entries {t_V : Generic.Ty}
+    {x_key x_value x_left x_right r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
+    {a : Address64} {ls rs : List (Address64 × SourceValue F)}
+    (hk : RepAddress64Ref addrTy h a x_key)
+    (hl : RBTreeEntries t_V h ls x_left)
+    (hr : RBTreeEntries t_V h rs x_right)
+    (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_balance_right" [t_V]).symbol
+      [x_key, x_value, x_left, x_right] h r h' calls) :
+    Heap.Extends h h' ∧ RBTreeEntries t_V h' (ls ++ [(a, x_value)] ++ rs) r := by
+  have ext : Heap.Extends h h' := ObsFn.heap_extends ev
+  rcases Obs.«RBTreeMap::rbtree_map_balance_right».obs ev with
+    ⟨x_zk, x_zv, x_rl, x_rr, x_yk, x_yv, x_b, x_c, m2, m1, m3,
+      hvR, ldRL, rfl, hm2, hm1, hm3, rfl, -⟩ |
+    ⟨x_zk, x_zv, x_rl, x_rr, _, x_wk, x_wv, x_c, x_d, m2, m1, m3,
+      hvR, _, ldRR, rfl, hm2, hm1, hm3, rfl, -⟩ |
+    ⟨_, _, _, _, _, _, m1, m2, _, _, _, rfl, hm1, hm2, rfl, -⟩ |
+    ⟨m1, m2, rfl, hm1, hm2, rfl, -⟩
+  · -- Arm 1: `(a, Node(0, zk, zv, &Node(0, yk, yv, b, c), d))`
+    subst hvR hm1 hm2 hm3
+    obtain ⟨_, az, lv_w, rv_d, l_w, ld, _, rfl, hzk, hl_w, hl_d, rl_w, rl_d⟩ := hr.node_inv
+    obtain rfl := loadValue_eq_inj ldRL hl_w
+    obtain ⟨_, ay, lv_b, rv_c, lb, lc, _, rfl, hyk, hl_b, hl_c, rl_b, rl_c⟩ := rl_w.node_inv
+    set m1' := h ++ [x_left]
+    set nL := Value.construct (rbtreeEnum t_V) "Node"
+      [.field 1, x_key, x_value, .ptr x_left.type h.length, x_b]
+    set m2' := m1' ++ [nL]
+    set nR := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_zk, x_zv, x_c, x_rr]
+    set m3' := m2' ++ [nR]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have e23 : Heap.Extends m2' m3' := Heap.Extends.snoc _ _
+    have e13 : Heap.Extends m1' m3' := e12.trans e23
+    have ld_a : loadValue m3' (.ptr x_left.type h.length) = .ok x_left :=
+      e13.loadValue_eq (loadValue_snoc_self h x_left)
+    have ldL : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m1'.length) = .ok nL :=
+      e23.loadValue_eq (loadValue_snoc_construct m1' _ _ _)
+    have ldR : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m2'.length) = .ok nR :=
+      loadValue_snoc_construct m2' _ _ _
+    have tL : RBTreeEntries t_V m3' (ls ++ [(a, x_value)] ++ lb) nL :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+        ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
+    have tR : RBTreeEntries t_V m3' (lc ++ [(az, x_zv)] ++ ld) nR :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
+        (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
+    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
+  · -- Arm 2: `(a, Node(0, zk, zv, rl, &Node(0, wk, wv, c, d)))`
+    subst hvR hm1 hm2 hm3
+    obtain ⟨_, ay, lv_b, rv_w, lb, l_w, _, rfl, hyk, hl_b, hl_w, rl_b, rl_w⟩ := hr.node_inv
+    obtain rfl := loadValue_eq_inj ldRR hl_w
+    obtain ⟨_, az, lv_c, rv_d, lc, ld, _, rfl, hzk, hl_c, hl_d, rl_c, rl_d⟩ := rl_w.node_inv
+    set m1' := h ++ [x_left]
+    set nL := Value.construct (rbtreeEnum t_V) "Node"
+      [.field 1, x_key, x_value, .ptr x_left.type h.length, x_rl]
+    set m2' := m1' ++ [nL]
+    set nR := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_wk, x_wv, x_c, x_d]
+    set m3' := m2' ++ [nR]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have e23 : Heap.Extends m2' m3' := Heap.Extends.snoc _ _
+    have e13 : Heap.Extends m1' m3' := e12.trans e23
+    have ld_a : loadValue m3' (.ptr x_left.type h.length) = .ok x_left :=
+      e13.loadValue_eq (loadValue_snoc_self h x_left)
+    have ldL : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m1'.length) = .ok nL :=
+      e23.loadValue_eq (loadValue_snoc_construct m1' _ _ _)
+    have ldR : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m2'.length) = .ok nR :=
+      loadValue_snoc_construct m2' _ _ _
+    have tL : RBTreeEntries t_V m3' (ls ++ [(a, x_value)] ++ lb) nL :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+        ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
+    have tR : RBTreeEntries t_V m3' (lc ++ [(az, x_wv)] ++ ld) nR :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
+        (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
+    have tRoot := RBTreeEntries.node (c := 0) (v := x_zv)
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
+  · -- Arm 3: right is red but neither child is red -> `Node(1, key, value, &left, &right)`
+    subst hm1 hm2
+    set m1' := h ++ [x_left]
+    set m2' := m1' ++ [x_right]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have ldL : loadValue m2' (.ptr x_left.type h.length) = .ok x_left :=
+      e12.loadValue_eq (loadValue_snoc_self h x_left)
+    have ldR : loadValue m2' (.ptr x_right.type m1'.length) = .ok x_right :=
+      loadValue_snoc_self m1' x_right
+    exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+      ldL ldR (hl.mono ext) (hr.mono ext)⟩
+  · -- Arm 4 (`other`): `Node(1, key, value, &left, &right)`
+    subst hm1 hm2
+    set m1' := h ++ [x_left]
+    set m2' := m1' ++ [x_right]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have ldL : loadValue m2' (.ptr x_left.type h.length) = .ok x_left :=
+      e12.loadValue_eq (loadValue_snoc_self h x_left)
+    have ldR : loadValue m2' (.ptr x_right.type m1'.length) = .ok x_right :=
+      loadValue_snoc_self m1' x_right
+    exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+      ldL ldR (hl.mono ext) (hr.mono ext)⟩
+
+theorem rbtree_map_balance_left_entries {t_V : Generic.Ty}
+    {x_key x_value x_yk x_yv x_ll x_lr x_right r lv_ll lv_lr : SourceValue F}
+    {h h' : Heap F} {calls : List (Call F)}
+    {a ay : Address64} {l_ll l_lr rs : List (Address64 × SourceValue F)}
+    (hk : RepAddress64Ref addrTy h a x_key)
+    (hyk : RepAddress64Ref addrTy h ay x_yk)
+    (hll : loadValue h x_ll = .ok lv_ll)
+    (hlr : loadValue h x_lr = .ok lv_lr)
+    (rll : RBTreeEntries t_V h l_ll lv_ll)
+    (rlr : RBTreeEntries t_V h l_lr lv_lr)
+    (hr : RBTreeEntries t_V h rs x_right)
+    (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_balance_left" [t_V]).symbol
+      [x_key, x_value, x_yk, x_yv, x_ll, x_lr, x_right] h r h' calls) :
+    Heap.Extends h h' ∧
+      RBTreeEntries t_V h' ((l_ll ++ [(ay, x_yv)] ++ l_lr) ++ [(a, x_value)] ++ rs) r := by
+  have ext : Heap.Extends h h' := ObsFn.heap_extends ev
+  rcases Obs.«RBTreeMap::rbtree_map_balance_left».obs ev with
+    ⟨x_xk, x_xv, x_a, x_b, m1, m3, m2, ldLL, rfl, hm1, hm3, hm2, rfl, -⟩ |
+    ⟨_, x_zk, x_zv, x_b, x_c, m1, m3, m2, _, ldLR, rfl, hm1, hm3, hm2, rfl, -⟩ |
+    ⟨_, _, _, _, _, evRight, -⟩
+  · -- Arm 1: `ll` is `Node(0, xk, xv, a, b)`
+    subst hm1 hm2 hm3
+    obtain rfl := loadValue_eq_inj ldLL hll
+    obtain ⟨_, ax, lv_a, rv_b, la, lb, _, rfl, hxk, hl_a, hl_b, rl_a, rl_b⟩ := rll.node_inv
+    set nL := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_xk, x_xv, x_a, x_b]
+    set m1' := h ++ [nL]
+    set m2' := m1' ++ [x_right]
+    set nR := Value.construct (rbtreeEnum t_V) "Node"
+      [.field 1, x_key, x_value, x_lr, .ptr x_right.type m1'.length]
+    set m3' := m2' ++ [nR]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have e23 : Heap.Extends m2' m3' := Heap.Extends.snoc _ _
+    have e13 : Heap.Extends m1' m3' := e12.trans e23
+    have ldL : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) h.length) = .ok nL :=
+      e13.loadValue_eq (loadValue_snoc_construct h _ _ _)
+    have ld_d : loadValue m3' (.ptr x_right.type m1'.length) = .ok x_right :=
+      e23.loadValue_eq (loadValue_snoc_self m1' x_right)
+    have ldR : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m2'.length) = .ok nR :=
+      loadValue_snoc_construct m2' _ _ _
+    have tL : RBTreeEntries t_V m3' (la ++ [(ax, x_xv)] ++ lb) nL :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hxk)
+        (ext.loadValue_eq hl_a) (ext.loadValue_eq hl_b) (rl_a.mono ext) (rl_b.mono ext)
+    have tR : RBTreeEntries t_V m3' (l_lr ++ [(a, x_value)] ++ rs) nR :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+        (ext.loadValue_eq hlr) ld_d (rlr.mono ext) (hr.mono ext)
+    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
+      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
+    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
+  · -- Arm 2: `lr` is `Node(0, zk, zv, b, c)`
+    subst hm1 hm2 hm3
+    obtain rfl := loadValue_eq_inj ldLR hlr
+    obtain ⟨_, az, lv_b, rv_c, lb, lc, _, rfl, hzk, hl_b, hl_c, rl_b, rl_c⟩ := rlr.node_inv
+    set nL := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_yk, x_yv, x_ll, x_b]
+    set m1' := h ++ [nL]
+    set m2' := m1' ++ [x_right]
+    set nR := Value.construct (rbtreeEnum t_V) "Node"
+      [.field 1, x_key, x_value, x_c, .ptr x_right.type m1'.length]
+    set m3' := m2' ++ [nR]
+    have e12 : Heap.Extends m1' m2' := Heap.Extends.snoc _ _
+    have e23 : Heap.Extends m2' m3' := Heap.Extends.snoc _ _
+    have e13 : Heap.Extends m1' m3' := e12.trans e23
+    have ldL : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) h.length) = .ok nL :=
+      e13.loadValue_eq (loadValue_snoc_construct h _ _ _)
+    have ld_d : loadValue m3' (.ptr x_right.type m1'.length) = .ok x_right :=
+      e23.loadValue_eq (loadValue_snoc_self m1' x_right)
+    have ldR : loadValue m3' (.ptr (.enum (rbtreeEnum t_V)) m2'.length) = .ok nR :=
+      loadValue_snoc_construct m2' _ _ _
+    have tL : RBTreeEntries t_V m3' (l_ll ++ [(ay, x_yv)] ++ lb) nL :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hyk)
+        (ext.loadValue_eq hll) (ext.loadValue_eq hl_b) (rll.mono ext) (rl_b.mono ext)
+    have tR : RBTreeEntries t_V m3' (lc ++ [(a, x_value)] ++ rs) nR :=
+      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
+        (ext.loadValue_eq hl_c) ld_d (rl_c.mono ext) (hr.mono ext)
+    have tRoot := RBTreeEntries.node (c := 0) (v := x_zv)
+      (repAddress64Ref_heapMono₂ addrTy ext hzk) ldL ldR tL tR
+    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
+  · -- Arm 3: neither child of `left` is red -> delegate to `rbtree_map_balance_right`
+    exact rbtree_map_balance_right_entries hk
+      (RBTreeEntries.node (c := 0) hyk hll hlr rll rlr) hr evRight
+
 theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     {x_key x_value x_left x_right r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     {a : Address64} {ls rs : List (Address64 × SourceValue F)}
@@ -1239,144 +1435,12 @@ theorem rbtree_map_balance_fix_entries {t_V : Generic.Ty}
     (ev : ObsFn W (Instance.mk "RBTreeMap::rbtree_map_balance_fix" [t_V]).symbol
       [x_key, x_value, x_left, x_right] h r h' calls) :
     Heap.Extends h h' ∧ RBTreeEntries t_V h' (ls ++ [(a, x_value)] ++ rs) r := by
-  have ext : Heap.Extends h h' := ObsFn.heap_extends ev
   rcases Obs.«RBTreeMap::rbtree_map_balance_fix».obs ev with
-    ⟨x_yk, x_yv, w40, x_c, x_xk, x_xv, x_a, x_b, m134, m186, m231,
-      hv37, ld63, rfl, hm142, hm194, hm239, rfl, -⟩ |
-    ⟨x_xk, x_xv, x_a, w255, x_yk, x_yv, x_b, x_c, m349, m401, m446,
-      hv252, ld283, rfl, hm357, hm409, hm454, rfl, -⟩ |
-    ⟨x_zk, x_zv, w474, x_d, x_yk, x_yv, x_b, x_c, m564, m602, m620,
-      hv471, ld497, rfl, hm572, hm610, hm628, rfl, -⟩ |
-    ⟨x_yk, x_yv, x_b, w689, x_zk, x_zv, x_c, x_d, m779, m817, m835,
-      hv686, ld717, rfl, hm787, hm825, hm843, rfl, -⟩ |
-    ⟨m921, m932, rfl, hm929, hm940, rfl, -⟩
-  · -- Arm 1: `(Node(0, yk, yv, &Node(0, xk, xv, a, b), c), d)`
-    subst hv37 hm142 hm239 hm194
-    obtain ⟨_, ay, lv_w, rv_c, l_w, lc, _, rfl, hyk, hl_w, hl_c, rl_w, rl_c⟩ := hl.node_inv
-    obtain rfl := loadValue_eq_inj ld63 hl_w
-    obtain ⟨_, ax, lv_a, rv_b, la, lb, _, rfl, hxk, hl_a, hl_b, rl_a, rl_b⟩ := rl_w.node_inv
-    set nL := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_xk, x_xv, x_a, x_b]
-    set m1 := h ++ [nL]
-    set m2 := m1 ++ [x_right]
-    set nR := Value.construct (rbtreeEnum t_V) "Node"
-      [.field 1, x_key, x_value, x_c, .ptr x_right.type m1.length]
-    set m3 := m2 ++ [nR]
-    have e12 : Heap.Extends m1 m2 := Heap.Extends.snoc _ _
-    have e23 : Heap.Extends m2 m3 := Heap.Extends.snoc _ _
-    have e13 : Heap.Extends m1 m3 := e12.trans e23
-    have ldL : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) h.length) = .ok nL :=
-      e13.loadValue_eq (loadValue_snoc_construct h _ _ _)
-    have ld_d : loadValue m3 (.ptr x_right.type m1.length) = .ok x_right :=
-      e23.loadValue_eq (loadValue_snoc_self m1 x_right)
-    have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
-      loadValue_snoc_construct m2 _ _ _
-    have tL : RBTreeEntries t_V m3 (la ++ [(ax, x_xv)] ++ lb) nL :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hxk)
-        (ext.loadValue_eq hl_a) (ext.loadValue_eq hl_b) (rl_a.mono ext) (rl_b.mono ext)
-    have tR : RBTreeEntries t_V m3 (lc ++ [(a, x_value)] ++ rs) nR :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
-        (ext.loadValue_eq hl_c) ld_d (rl_c.mono ext) (hr.mono ext)
-    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
-    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
-  · -- Arm 2: `(Node(0, xk, xv, a, &Node(0, yk, yv, b, c)), d)`
-    subst hv252 hm357 hm454 hm409
-    obtain ⟨_, ax, lv_a, rv_w, la, l_w, _, rfl, hxk, hl_a, hl_w, rl_a, rl_w⟩ := hl.node_inv
-    obtain rfl := loadValue_eq_inj ld283 hl_w
-    obtain ⟨_, ay, lv_b, rv_c, lb, lc, _, rfl, hyk, hl_b, hl_c, rl_b, rl_c⟩ := rl_w.node_inv
-    set nL := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_xk, x_xv, x_a, x_b]
-    set m1 := h ++ [nL]
-    set m2 := m1 ++ [x_right]
-    set nR := Value.construct (rbtreeEnum t_V) "Node"
-      [.field 1, x_key, x_value, x_c, .ptr x_right.type m1.length]
-    set m3 := m2 ++ [nR]
-    have e12 : Heap.Extends m1 m2 := Heap.Extends.snoc _ _
-    have e23 : Heap.Extends m2 m3 := Heap.Extends.snoc _ _
-    have e13 : Heap.Extends m1 m3 := e12.trans e23
-    have ldL : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) h.length) = .ok nL :=
-      e13.loadValue_eq (loadValue_snoc_construct h _ _ _)
-    have ld_d : loadValue m3 (.ptr x_right.type m1.length) = .ok x_right :=
-      e23.loadValue_eq (loadValue_snoc_self m1 x_right)
-    have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
-      loadValue_snoc_construct m2 _ _ _
-    have tL : RBTreeEntries t_V m3 (la ++ [(ax, x_xv)] ++ lb) nL :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hxk)
-        (ext.loadValue_eq hl_a) (ext.loadValue_eq hl_b) (rl_a.mono ext) (rl_b.mono ext)
-    have tR : RBTreeEntries t_V m3 (lc ++ [(a, x_value)] ++ rs) nR :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
-        (ext.loadValue_eq hl_c) ld_d (rl_c.mono ext) (hr.mono ext)
-    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
-    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
-  · -- Arm 3: `(a, Node(0, zk, zv, &Node(0, yk, yv, b, c), d))`
-    subst hv471 hm610 hm572 hm628
-    obtain ⟨_, az, lv_w, rv_d, l_w, ld, _, rfl, hzk, hl_w, hl_d, rl_w, rl_d⟩ := hr.node_inv
-    obtain rfl := loadValue_eq_inj ld497 hl_w
-    obtain ⟨_, ay, lv_b, rv_c, lb, lc, _, rfl, hyk, hl_b, hl_c, rl_b, rl_c⟩ := rl_w.node_inv
-    set m1 := h ++ [x_left]
-    set nL := Value.construct (rbtreeEnum t_V) "Node"
-      [.field 1, x_key, x_value, .ptr x_left.type h.length, x_b]
-    set m2 := m1 ++ [nL]
-    set nR := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_zk, x_zv, x_c, x_d]
-    set m3 := m2 ++ [nR]
-    have e12 : Heap.Extends m1 m2 := Heap.Extends.snoc _ _
-    have e23 : Heap.Extends m2 m3 := Heap.Extends.snoc _ _
-    have e13 : Heap.Extends m1 m3 := e12.trans e23
-    have ld_a : loadValue m3 (.ptr x_left.type h.length) = .ok x_left :=
-      e13.loadValue_eq (loadValue_snoc_self h x_left)
-    have ldL : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m1.length) = .ok nL :=
-      e23.loadValue_eq (loadValue_snoc_construct m1 _ _ _)
-    have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
-      loadValue_snoc_construct m2 _ _ _
-    have tL : RBTreeEntries t_V m3 (ls ++ [(a, x_value)] ++ lb) nL :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
-        ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
-    have tR : RBTreeEntries t_V m3 (lc ++ [(az, x_zv)] ++ ld) nR :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
-        (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
-    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
-    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
-  · -- Arm 4: `(a, Node(0, yk, yv, b, &Node(0, zk, zv, c, d)))`
-    subst hv686 hm825 hm787 hm843
-    obtain ⟨_, ay, lv_b, rv_w, lb, l_w, _, rfl, hyk, hl_b, hl_w, rl_b, rl_w⟩ := hr.node_inv
-    obtain rfl := loadValue_eq_inj ld717 hl_w
-    obtain ⟨_, az, lv_c, rv_d, lc, ld, _, rfl, hzk, hl_c, hl_d, rl_c, rl_d⟩ := rl_w.node_inv
-    set m1 := h ++ [x_left]
-    set nL := Value.construct (rbtreeEnum t_V) "Node"
-      [.field 1, x_key, x_value, .ptr x_left.type h.length, x_b]
-    set m2 := m1 ++ [nL]
-    set nR := Value.construct (rbtreeEnum t_V) "Node" [.field 1, x_zk, x_zv, x_c, x_d]
-    set m3 := m2 ++ [nR]
-    have e12 : Heap.Extends m1 m2 := Heap.Extends.snoc _ _
-    have e23 : Heap.Extends m2 m3 := Heap.Extends.snoc _ _
-    have e13 : Heap.Extends m1 m3 := e12.trans e23
-    have ld_a : loadValue m3 (.ptr x_left.type h.length) = .ok x_left :=
-      e13.loadValue_eq (loadValue_snoc_self h x_left)
-    have ldL : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m1.length) = .ok nL :=
-      e23.loadValue_eq (loadValue_snoc_construct m1 _ _ _)
-    have ldR : loadValue m3 (.ptr (.enum (rbtreeEnum t_V)) m2.length) = .ok nR :=
-      loadValue_snoc_construct m2 _ _ _
-    have tL : RBTreeEntries t_V m3 (ls ++ [(a, x_value)] ++ lb) nL :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hk)
-        ld_a (ext.loadValue_eq hl_b) (hl.mono ext) (rl_b.mono ext)
-    have tR : RBTreeEntries t_V m3 (lc ++ [(az, x_zv)] ++ ld) nR :=
-      .node (repAddress64Ref_heapMono₂ addrTy ext hzk)
-        (ext.loadValue_eq hl_c) (ext.loadValue_eq hl_d) (rl_c.mono ext) (rl_d.mono ext)
-    have tRoot := RBTreeEntries.node (c := 0) (v := x_yv)
-      (repAddress64Ref_heapMono₂ addrTy ext hyk) ldL ldR tL tR
-    exact ⟨ext, by simpa only [List.append_assoc] using tRoot⟩
-  · -- Arm 5 (`other`): `Node(1, key, value, &left, &right)`
-    subst hm929 hm940
-    set m1 := h ++ [x_left]
-    set m2 := m1 ++ [x_right]
-    have e12 : Heap.Extends m1 m2 := Heap.Extends.snoc _ _
-    have ldL : loadValue m2 (.ptr x_left.type h.length) = .ok x_left :=
-      e12.loadValue_eq (loadValue_snoc_self h x_left)
-    have ldR : loadValue m2 (.ptr x_right.type m1.length) = .ok x_right :=
-      loadValue_snoc_self m1 x_right
-    exact ⟨ext, .node (repAddress64Ref_heapMono₂ addrTy ext hk)
-      ldL ldR (hl.mono ext) (hr.mono ext)⟩
+    ⟨x_yk, x_yv, x_ll, x_lr, _, hvL, evLeft, -⟩ | ⟨_, evRight, -⟩
+  · subst hvL
+    obtain ⟨_, ay, lv_ll, lv_lr, l_ll, l_lr, _, rfl, hyk, hll, hlr, rll, rlr⟩ := hl.node_inv
+    exact rbtree_map_balance_left_entries hk hyk hll hlr rll rlr hr evLeft
+  · exact rbtree_map_balance_right_entries hk hl hr evRight
 
 theorem rbtree_map_balance_entries {t_V : Generic.Ty} {c : F}
     {x_key x_value x_left x_right r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}

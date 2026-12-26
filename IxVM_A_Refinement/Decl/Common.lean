@@ -2147,40 +2147,45 @@ theorem pw_eq_one {la lb : KLevel} {pa pb : SourceValue F} {h h' : Heap F} {cs :
     (ha : RepKLevel h la pa) (hb : RepKLevel h lb pb)
     (ev : ObsFn W "KernelLevels::pw_eq" [pa, pb] h (.field 1) h' cs) :
     la.zeronessOf = lb.zeronessOf := by
-  rw [LevelsAux.zeronessOf_eq la, LevelsAux.zeronessOf_eq lb]
-  rcases Obs.«KernelLevels::pw_eq».obs ev with
-    ⟨m2, cs12, x_sa, m37, cs47, x_nb, x_sb, ev14, ev49, op87, _, _, _⟩ |
-    ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, cs118, v121, m123, cs131, ev14, ev49, op87,
-      hne111, ev133, ev120, _⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, he155, _, _⟩
-  · obtain ⟨spa, hra, _⟩ := LevelsAux.zero_set_spec ha ev14
-    obtain ⟨spb, hrb, _⟩ := LevelsAux.zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
-    have fa : (LevelsAux.zeroSet la).1 = true :=
-      LevelsAux.flag_eq_one (LevelsAux.pair_inj hra).1.symm
-    obtain ⟨rfl, _⟩ := LevelsAux.pair_inj hrb
-    have fb : (LevelsAux.zeroSet lb).1 = true :=
-      ((LevelsAux.flag_sub_inv (a := true) op87).mp rfl).symm
-    rw [LevelsAux.toPW_never fa, LevelsAux.toPW_never fb]
-  · have e14 := ObsFn.heap_extends ev14
-    have e49 := ObsFn.heap_extends ev49
-    obtain ⟨spa, hra, hsa⟩ := LevelsAux.zero_set_spec ha ev14
-    obtain ⟨spb, hrb, hsb⟩ := LevelsAux.zero_set_spec (hb.mono e14) ev49
-    obtain ⟨rfl, rfl⟩ := LevelsAux.pair_inj hra
-    obtain ⟨rfl, rfl⟩ := LevelsAux.pair_inj hrb
-    have fa : (LevelsAux.zeroSet la).1 = false := LevelsAux.flag_ne_one hne111
-    have fb : (LevelsAux.zeroSet lb).1 = false := by
-      rw [← fa]; exact ((LevelsAux.flag_sub_inv op87).mp rfl).symm
-    obtain ⟨hv, rfl⟩ := glistCmp_refines (LevelsAux.repGL_mono hsa e49) hsb ev133.erase
-    subst hv
-    obtain ⟨hr, _⟩ := Lib.is_zero_field ev120
-    have hpw := LevelsAux.ifAllZero_eq_iff_eq
-      (LevelsAux.zeroSet_pairwise la) (LevelsAux.zeroSet_pairwise lb)
-    rw [LevelsAux.toPW_ifAllZero fa, LevelsAux.toPW_ifAllZero fb]
-    by_cases hab : (LevelsAux.zeroSet la).2 = (LevelsAux.zeroSet lb).2
-    · exact hpw.mpr hab
-    · rw [ite_eq_right (fun e => hab ((LevelsAux.glistCmp_cast_eq_zero_iff _ _).mp e))] at hr
-      exact absurd (Value.field.inj hr) one_ne_zero
-  · exact absurd (Value.field.inj he155) one_ne_zero
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.KernelLevels.pw_eq.lookup
+    (by simp [IxVM_A.KernelLevels.pw_eq, ControlLower.hasControl]) ev
+  simp only [IxVM_A.KernelLevels.pw_eq, List.map, List.zip, List.zipWith] at d0
+  rcases Lib.obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, -, -, -⟩ | ⟨_, evne, -⟩
+  · exact congrArg Ix.Kernel.Level.zeronessOf (ha.eq_of_heapValueEq hb heq)
+  · rw [LevelsAux.zeronessOf_eq la, LevelsAux.zeronessOf_eq lb]
+    rcases Obs.«KernelLevels::pw_eq_ne».obs evne with
+      ⟨m2, cs12, x_sa, m37, cs47, x_nb, x_sb, ev14, ev49, op87, _, _, _⟩ |
+      ⟨m2, cs12, x_na, x_sa, m37, cs47, x_nb, x_sb, cs118, v121, m123, cs131, ev14, ev49, op87,
+        hne111, ev133, ev120, _⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, he155, _, _⟩
+    · obtain ⟨spa, hra, _⟩ := LevelsAux.zero_set_spec ha ev14
+      obtain ⟨spb, hrb, _⟩ := LevelsAux.zero_set_spec (hb.mono (ObsFn.heap_extends ev14)) ev49
+      have fa : (LevelsAux.zeroSet la).1 = true :=
+        LevelsAux.flag_eq_one (LevelsAux.pair_inj hra).1.symm
+      obtain ⟨rfl, _⟩ := LevelsAux.pair_inj hrb
+      have fb : (LevelsAux.zeroSet lb).1 = true :=
+        ((LevelsAux.flag_sub_inv (a := true) op87).mp rfl).symm
+      rw [LevelsAux.toPW_never fa, LevelsAux.toPW_never fb]
+    · have e14 := ObsFn.heap_extends ev14
+      have e49 := ObsFn.heap_extends ev49
+      obtain ⟨spa, hra, hsa⟩ := LevelsAux.zero_set_spec ha ev14
+      obtain ⟨spb, hrb, hsb⟩ := LevelsAux.zero_set_spec (hb.mono e14) ev49
+      obtain ⟨rfl, rfl⟩ := LevelsAux.pair_inj hra
+      obtain ⟨rfl, rfl⟩ := LevelsAux.pair_inj hrb
+      have fa : (LevelsAux.zeroSet la).1 = false := LevelsAux.flag_ne_one hne111
+      have fb : (LevelsAux.zeroSet lb).1 = false := by
+        rw [← fa]; exact ((LevelsAux.flag_sub_inv op87).mp rfl).symm
+      obtain ⟨hv, rfl⟩ := glistCmp_refines (LevelsAux.repGL_mono hsa e49) hsb ev133.erase
+      subst hv
+      obtain ⟨hr, _⟩ := Lib.is_zero_field ev120
+      have hpw := LevelsAux.ifAllZero_eq_iff_eq
+        (LevelsAux.zeroSet_pairwise la) (LevelsAux.zeroSet_pairwise lb)
+      rw [LevelsAux.toPW_ifAllZero fa, LevelsAux.toPW_ifAllZero fb]
+      by_cases hab : (LevelsAux.zeroSet la).2 = (LevelsAux.zeroSet lb).2
+      · exact hpw.mpr hab
+      · rw [ite_eq_right (fun e => hab ((LevelsAux.glistCmp_cast_eq_zero_iff _ _).mp e))] at hr
+        exact absurd (Value.field.inj hr) one_ne_zero
+    · exact absurd (Value.field.inj he155) one_ne_zero
 
 private theorem klimbs_eq_one :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)

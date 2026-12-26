@@ -29,31 +29,62 @@ def rbtree_map_balance := aiur_fn⟦
     }
 ⟧
 
+def rbtree_map_balance_left := aiur_fn⟦
+  fn rbtree_map_balance_left<V>(key: Bytes::AddressRef, value: V, yk: Bytes::AddressRef, yv: V,
+        ll: &RBTreeMap::RBTreeMap<V>, lr: &RBTreeMap::RBTreeMap<V>, right: RBTreeMap::RBTreeMap<V>)
+        -> RBTreeMap::RBTreeMap<V> {
+      match (*(ll)) {
+        RBTreeMap::RBTreeMap::Node(0, xk, xv, a, b) => {
+          RBTreeMap::RBTreeMap::Node(0, yk, yv,
+            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
+            (&(RBTreeMap::RBTreeMap::Node(1, key, value, lr, (&(right)))))) } ,
+        _ => {
+          match (*(lr)) {
+            RBTreeMap::RBTreeMap::Node(0, zk, zv, b, c) => {
+              RBTreeMap::RBTreeMap::Node(0, zk, zv,
+                (&(RBTreeMap::RBTreeMap::Node(1, yk, yv, ll, b))),
+                (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(right)))))) } ,
+            _ => {
+              rbtree_map_balance_right(key, value,
+                RBTreeMap::RBTreeMap::Node(0, yk, yv, ll, lr), right) } ,
+          } } ,
+      }
+    }
+⟧
+
+def rbtree_map_balance_right := aiur_fn⟦
+  fn rbtree_map_balance_right<V>(key: Bytes::AddressRef, value: V, left: RBTreeMap::RBTreeMap<V>,
+        right: RBTreeMap::RBTreeMap<V>) -> RBTreeMap::RBTreeMap<V> {
+      match right {
+        RBTreeMap::RBTreeMap::Node(0, zk, zv, rl, rr) => {
+          match (*(rl)) {
+            RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c) => {
+              RBTreeMap::RBTreeMap::Node(0, yk, yv,
+                (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), b))),
+                (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, rr)))) } ,
+            _ => {
+              match (*(rr)) {
+                RBTreeMap::RBTreeMap::Node(0, wk, wv, c, d) => {
+                  RBTreeMap::RBTreeMap::Node(0, zk, zv,
+                    (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), rl))),
+                    (&(RBTreeMap::RBTreeMap::Node(1, wk, wv, c, d)))) } ,
+                _ => {
+                  RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+              } } ,
+          } } ,
+        _ => {
+          RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+      }
+    }
+⟧
+
 def rbtree_map_balance_fix := aiur_fn⟦
   fn rbtree_map_balance_fix<V>(key: Bytes::AddressRef, value: V, left: RBTreeMap::RBTreeMap<V>, right: RBTreeMap::RBTreeMap<V>) -> RBTreeMap::RBTreeMap<V> {
-      match (left, right) {
-
-        (RBTreeMap::RBTreeMap::Node(0, yk, yv, &RBTreeMap::RBTreeMap::Node(0, xk, xv, a, b), c), d) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(d)))))) } ,
-
-        (RBTreeMap::RBTreeMap::Node(0, xk, xv, a, &RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c)), d) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(d)))))) } ,
-
-        (a, RBTreeMap::RBTreeMap::Node(0, zk, zv, &RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c), d)) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(a)), b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, d)))) } ,
-
-        (a, RBTreeMap::RBTreeMap::Node(0, yk, yv, b, &RBTreeMap::RBTreeMap::Node(0, zk, zv, c, d))) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(a)), b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, d)))) } ,
-
-        _ => {  RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+      match left {
+        RBTreeMap::RBTreeMap::Node(0, yk, yv, ll, lr) => {
+          rbtree_map_balance_left(key, value, yk, yv, ll, lr, right) } ,
+        _ => {
+          rbtree_map_balance_right(key, value, left, right) } ,
       }
     }
 ⟧
@@ -122,8 +153,8 @@ def canon_ord_then := aiur_fn⟦
     }
 ⟧
 
-def canon_addr_cmp := aiur_fn⟦
-  fn canon_addr_cmp(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+def canon_addr_cmp_ne := aiur_fn⟦
+  fn canon_addr_cmp_ne(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
       let xa = (*(x));
       let ya = (*(y));
       let xv = UInt8::to_field(xa[0]) * 16777216 + UInt8::to_field(xa[1]) * 65536 + UInt8::to_field(xa[2]) * 256 + UInt8::to_field(xa[3]);
@@ -139,6 +170,15 @@ def canon_addr_cmp := aiur_fn⟦
             1 => {  0 } ,
             0 => {  2 } ,
           } } ,
+      }
+    }
+⟧
+
+def canon_addr_cmp := aiur_fn⟦
+  fn canon_addr_cmp(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+      match ptr_eq(x, y) {
+        1 => {  1 } ,
+        _ => {  canon_addr_cmp_ne(x, y) } ,
       }
     }
 ⟧

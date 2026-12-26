@@ -10,10 +10,14 @@ use std::path::Path;
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
   for cfg_name in [
+    "has_ixvm_a",
     "has_aggregation_v7",
     "has_aggregation_v7_fixed",
+    "has_aggregation_v7_a",
+    "has_cuda_ixvm_a",
     "has_cuda_aggregation_v7",
     "has_cuda_aggregation_v7_fixed",
+    "has_cuda_aggregation_v7_a",
   ] {
     println!("cargo:rustc-check-cfg=cfg({cfg_name})");
   }
@@ -52,8 +56,10 @@ fn main() {
     );
   }
   for (name, cfg_flag) in [
+    ("ixvm_a", "has_ixvm_a"),
     ("aggregation_v7", "has_aggregation_v7"),
     ("aggregation_v7_fixed", "has_aggregation_v7_fixed"),
+    ("aggregation_v7_a", "has_aggregation_v7_a"),
   ] {
     let path = native_dir.join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
@@ -87,8 +93,10 @@ fn main() {
       });
     }
     for (tag, cfg_flag) in [
+      ("ixvm_a", "has_cuda_ixvm_a"),
       ("aggregation_v7", "has_cuda_aggregation_v7"),
       ("aggregation_v7_fixed", "has_cuda_aggregation_v7_fixed"),
+      ("aggregation_v7_a", "has_cuda_aggregation_v7_a"),
     ] {
       let cuda = cuda_dir.join(tag);
       let binding = cuda.join(aiur_tracegen::bundle::BINDING);

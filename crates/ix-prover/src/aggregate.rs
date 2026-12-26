@@ -1384,6 +1384,10 @@ impl Formal {
     let spill_dir = resolve_prover_spill_dir()?;
     let host_ram_limit_bytes = options.max_ram_bytes;
     crate::register_compiled_traces();
+    #[cfg(feature = "compiled-trace")]
+    for bundle in formal_generated::cuda::optional_bundles() {
+      aiur::trace::stark::compiled::register(bundle);
+    }
     eprintln!(
       "[lanes] active executors: ixvm={}, aggr={}",
       ixvm.program().executor().name(),
@@ -1417,13 +1421,10 @@ impl Formal {
   }
 
   /// Require every `IxVM` proof this backend proves, or loads to be joined,
-  /// to be one trace shard. On IxVM-A with dynamic-VK aggregation the
-  /// aggregator's in-circuit admission check
-  /// (`StarkVerifier::assert_unsegmented_rom_shards_ok`) flags the IxVM-A
-  /// key as carrying an unsegmented ROM, so a join of a multi-trace-shard
-  /// claim proof fails, although native verification accepts the proof.
-  /// Refusing at planning and load time stops the run before the claim is
-  /// proven, instead of at the first join.
+  /// to be one trace shard (needed only when the `IxVM` verifying key itself
+  /// carries an unsegmented ROM circuit that `StarkVerifier` restricts to one
+  /// shard). Refusing at planning and load time stops the run before the claim
+  /// is proven, instead of at the first join.
   pub fn with_single_trace_shard_ixvm(mut self, on: bool) -> Self {
     self.single_trace_shard_ixvm = on;
     self
@@ -4519,8 +4520,10 @@ pub fn aggregate(
     config.options.clone(),
   )?
   .with_eager_prover(ChildKind::Aggr);
-  // As in `prove_lanes`: the supplied IxVM-A claim proofs are joined.
-  let single = backend.is_ixvm_a && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
+  // Only restrict IxVM claim proofs to one trace shard when the IxVM system
+  // itself carries an unsegmented ROM circuit (64B segmented IxVM-A and
+  // IxVM-C both support multi-trace-shard leaves under dynamic and fixed VK).
+  let single = ixvm.verifier().admission().has_unsegmented_rom;
   let backend = backend.with_single_trace_shard_ixvm(single);
   let controller = aggregate_controller::aggregate::Config {
     lanes: config.lanes,
@@ -4572,11 +4575,11 @@ pub fn prove_lanes(
     config.options.clone(),
   )?
   .with_max_ram_bytes(config.max_ram_bytes)?;
-  // IxVM-A claims are joined by the dynamic-VK aggregator, which admits
-  // only one trace shard per IxVM-A proof; a claims-only run joins nothing.
-  let single = !config.claims_only
-    && backend.is_ixvm_a
-    && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
+  // Only restrict IxVM claim proofs to one trace shard when joining proofs
+  // from a system that carries an unsegmented ROM circuit; segmented 64B
+  // IxVM-A and IxVM-C both join multi-trace-shard leaves natively.
+  let single =
+    !config.claims_only && ixvm.verifier().admission().has_unsegmented_rom;
   let backend = backend.with_single_trace_shard_ixvm(single);
   let mut controller = lanes::Config::new(
     config.lanes,
@@ -5177,6 +5180,7 @@ pub struct FormalV7 {
   ixvm_entry: &'static str,
   aggr_entry: &'static str,
   is_ixvm_a: bool,
+  ixvm_vk_mode: IxvmVkMode,
   ixvm_vk: Vec<u8>,
   aggr_vk: Vec<u8>,
   identity: WordIdentity,
@@ -5291,6 +5295,17 @@ impl FormalV7 {
     let is_ixvm_a = is_ixvm_a_program(ixvm_prog.checked());
     let ixvm_vk = ixvm.vk_bytes()?;
     let aggr_vk = aggr.vk_bytes()?;
+    let ixvm_vk_mode =
+      select_ixvm_vk_mode(&ixvm_vk, aggr_prog.fixed_ixvm_key())?;
+    if let Some(fixed) = aggr_prog.fixed_ixvm_key() {
+      eprintln!(
+        "[lanes-v7] fixed kind=0 IxVM VK v7 aggregation enabled (vk_digest={}, circuits={}, nodes={}, lookups={})",
+        fixed.vk_digest_hex(),
+        fixed.circuit_count,
+        fixed.node_count,
+        fixed.lookup_count,
+      );
+    }
     let ixvm_index = ixvm.entry_index(ixvm_entry, 8)?;
     let aggr_index = aggr.entry_index(aggr_entry, 16)?;
     let p = config.params;
@@ -5331,6 +5346,10 @@ impl FormalV7 {
       Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
     };
     crate::register_compiled_traces();
+    #[cfg(feature = "compiled-trace")]
+    for bundle in formal_generated::cuda::optional_bundles() {
+      aiur::trace::stark::compiled::register(bundle);
+    }
     eprintln!(
       "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, device={device:?}",
       ixvm.program().executor().name(),
@@ -5344,6 +5363,7 @@ impl FormalV7 {
       ixvm_entry,
       aggr_entry,
       is_ixvm_a,
+      ixvm_vk_mode,
       ixvm_vk,
       aggr_vk,
       identity,
@@ -5409,6 +5429,11 @@ impl FormalV7 {
 
   pub fn ixvm_vk(&self) -> &[u8] {
     &self.ixvm_vk
+  }
+
+  /// How `kind = 0` (`IxVM`) verifying keys are supplied to `ix_aggr_v7`.
+  pub fn ixvm_vk_mode(&self) -> IxvmVkMode {
+    self.ixvm_vk_mode
   }
 
   pub fn aggr_vk(&self) -> &[u8] {
@@ -5571,14 +5596,17 @@ impl FormalV7 {
   ) -> Result<V7FormalProof, String> {
     lane.warm_aggr();
     let streams = match node {
-      ExtraNode::Discharge { child, binding, output } => streams::discharge(
-        self.keys(),
-        v7_transport(*child),
-        child.claim_bytes,
-        v7_transport(*binding),
-        binding.claim_bytes,
-        output,
-      )?,
+      ExtraNode::Discharge { child, binding, output } => {
+        streams::discharge_with_mode(
+          self.keys(),
+          self.ixvm_vk_mode,
+          v7_transport(*child),
+          child.claim_bytes,
+          v7_transport(*binding),
+          binding.claim_bytes,
+          output,
+        )?
+      },
       ExtraNode::Catalog { shape, children, output, preimages, trees } => {
         streams::catalog(
           self.keys(),
@@ -5918,8 +5946,9 @@ impl Backend for FormalV7 {
     // device allocation safely against any in-flight leaf proof).
     lane.warm_aggr();
     let streams = match (spec.op, children) {
-      (PlanOp::Join(..), [left, right]) => streams::pair(
+      (PlanOp::Join(..), [left, right]) => streams::pair_with_mode(
         self.keys(),
+        self.ixvm_vk_mode,
         if spec.structural {
           aggregate_controller::protocol::structural_shape_code(
             left.kind, right.kind,
@@ -6093,8 +6122,9 @@ impl Backend for FormalV7 {
     reservation: &RecordReservation,
   ) -> Result<V7FormalProof, String> {
     lane.warm_aggr();
-    let streams = streams::wrap(
+    let streams = streams::wrap_with_mode(
       self.keys(),
+      self.ixvm_vk_mode,
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
@@ -8970,5 +9000,379 @@ mod tests {
       dropper.defer(vec![0u8; 1024]);
     }
     drop(dropper);
+  }
+
+  /// Live multi-trace-shard (`shards >= 2`) `v6` and `v7` aggregation test for
+  /// 64-byte `B2M16` `IxVM-A`. Runs only when `IX_TEST_IXVM_A_ARTIFACT`,
+  /// `IX_TEST_IXE`, and `IX_TEST_IXES` are set.
+  #[test]
+  fn ixvm_a_multishard_v6_and_v7_aggr_live() {
+    let (Ok(ixvm_path), Ok(ixe_path), Ok(ixes_path)) = (
+      std::env::var("IX_TEST_IXVM_A_ARTIFACT"),
+      std::env::var("IX_TEST_IXE"),
+      std::env::var("IX_TEST_IXES"),
+    ) else {
+      return;
+    };
+    use aggregate_controller::{
+      protocol::{ChildKind, allowed_blob, packed_digest},
+      statement::{CanonicalTree, ShardSet, Statement, SubjectTree},
+      streams::{self, Child, Keys},
+    };
+    use aiur::trace::stark::{V7Parameters, V7Retention};
+    use ixon::{
+      Env,
+      shard::ShardManifest,
+      shard_claim::{inert_users, owned_per_shard, shard_check_env_claim},
+      witness::claim_context,
+    };
+    use rustc_hash::{FxHashMap, FxHashSet};
+    use std::path::PathBuf;
+
+    let out_dir = std::env::var("IX_TEST_OUT_DIR").ok().map(PathBuf::from);
+    if let Some(ref d) = out_dir {
+      std::fs::create_dir_all(d).expect("mkdir IX_TEST_OUT_DIR");
+    }
+
+    let env = Env::get_anon_mmap(std::path::Path::new(&ixe_path)).unwrap();
+    let manifest =
+      ShardManifest::from_bytes(&std::fs::read(&ixes_path).unwrap()).unwrap();
+    let ixvm_prog = crate::load_program(std::path::Path::new(&ixvm_path)).unwrap();
+    assert!(is_ixvm_a_program(ixvm_prog.checked()), "expected IxVM-A program");
+
+    let blocks_per_shard: Vec<Vec<Address>> =
+      manifest.shards.iter().map(|s| s.blocks.clone()).collect();
+    let owned_all = owned_per_shard(&env, &blocks_per_shard).unwrap();
+    let inert: FxHashSet<Address> = inert_users(&env);
+    let ctx = claim_context(&env, true).unwrap();
+
+    // Pick shards 0 and 1 (or first two non-empty shards).
+    let mut picked = Vec::new();
+    for (i, owned) in owned_all.iter().enumerate() {
+      if let Some((claim, frontier)) =
+        shard_check_env_claim(&ctx, &env, &inert, owned)
+      {
+        picked.push((i, owned.clone(), claim, frontier));
+        if picked.len() == 2 {
+          break;
+        }
+      }
+    }
+    assert_eq!(picked.len(), 2, "need at least 2 non-empty shards");
+
+    let pool = record_pool::RecordPool::new(64usize << 30, 1usize << 20);
+    let role_maps_cache = Mutex::new(None);
+    let mut execs = Vec::new();
+    for (idx, owned, claim, frontier) in &picked {
+      let res = pool.try_admit().unwrap().unwrap();
+      let (claim_bytes, args, rec) = execute_ixvm_claim_record(
+        &ixvm_prog,
+        ixvm::IXVM_ENTRY,
+        None,
+        &role_maps_cache,
+        &env,
+        &inert,
+        owned,
+        claim,
+        &res,
+      )
+      .expect("execute ixvm-a leaf");
+      eprintln!(
+        "[ixvm-a-ms] shard {idx}: owned={} consts, frontier={}, insns={}",
+        owned.len(),
+        frontier.len(),
+        rec.instructions
+      );
+      let mut sorted_owned: Vec<Address> = owned.to_vec();
+      sorted_owned.sort();
+      sorted_owned.dedup();
+      let tree = SubjectTree::canonical(
+        sorted_owned.clone(),
+        ShardSet::singleton(execs.len(), 2),
+      )
+      .unwrap();
+      let mut sorted_asm = frontier.clone();
+      sorted_asm.sort();
+      sorted_asm.dedup();
+      let asm = CanonicalTree::from_sorted(sorted_asm).unwrap();
+      let stmt = Statement::new(ctx.clone(), tree, asm);
+      assert_eq!(stmt.claim_bytes, claim_bytes, "statement claim_bytes match");
+      execs.push((*idx, stmt, sorted_owned, args, rec, res));
+    }
+
+    let mut owners = FxHashMap::default();
+    for (slot, (_, _, leaves, _, _, _)) in execs.iter().enumerate() {
+      for a in leaves {
+        owners.insert(a.clone(), slot);
+      }
+    }
+    let out_stmt =
+      Statement::join(&execs[0].1, &execs[1].1, false, &owners).unwrap();
+
+    // 1. Check v6 `has_unsegmented_rom` + 2-trace-shard leaf proving + optional v6 aggr join.
+    {
+      let ixvm_v6 =
+        System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
+      let has_unseg_v6 = ixvm_v6.verifier().admission().has_unsegmented_rom;
+      eprintln!(
+        "[ixvm-a-ms] v6 ixvm-a has_unsegmented_rom={has_unseg_v6}, circuits={}",
+        ixvm_v6.verifier().system().circuits.len()
+      );
+      if let Some(ref d) = out_dir {
+        std::fs::write(d.join("ixvm-a-v6.vk.bin"), ixvm_v6.key()).unwrap();
+      }
+      assert!(
+        !has_unseg_v6,
+        "64B IxVM-A v6 system must NOT be flagged has_unsegmented_rom"
+      );
+
+      if let Ok(aggr_v6_path) = std::env::var("IX_TEST_AGGR_V6_ARTIFACT")
+        && !aggr_v6_path.is_empty()
+      {
+        let prover_v6 = ixvm_v6.prover(None).unwrap();
+        // Force multi-trace-shard v6 leaves using a configurable max_cells budget.
+        let v6_max_cells: u64 = std::env::var("IX_TEST_V6_MAX_CELLS")
+          .ok()
+          .and_then(|s| s.parse().ok())
+          .unwrap_or(80_000_000);
+        let plan_opts = Options {
+          max_cells: Some(v6_max_cells),
+          device: None,
+          retention: planning::RetentionPolicy::Regenerate,
+          ..Options::default()
+        };
+        let mut leaf_proofs = Vec::new();
+        for (idx, stmt, _, args, rec, _) in &execs {
+          let plan = prover_v6.plan_batch(rec, &plan_opts).unwrap();
+          let layout = plan.layout.as_ref().unwrap();
+          let run = prover_v6
+            .prove_incremental_timed(
+              rec,
+              ixvm::IXVM_ENTRY,
+              args,
+              &rec.output,
+              layout,
+              plan.retention(),
+              plan.pipelined,
+            )
+            .unwrap();
+          let n_shards = run.proof.proofs.len();
+          eprintln!(
+            "[ixvm-a-ms] v6 leaf shard {idx}: trace_shards={n_shards}, prove={:.1}ms",
+            run.proving_seconds * 1000.0
+          );
+          assert!(n_shards >= 2, "expected multi-shard v6 leaf, got {n_shards}");
+          let proof_bytes = run.proof.to_bytes().unwrap();
+          let arg_u64s: Vec<u64> =
+            args.iter().map(PrimeField64::as_canonical_u64).collect();
+          ixvm_v6.verify(ixvm::IXVM_ENTRY, &arg_u64s, &proof_bytes).unwrap();
+          let claim =
+            prover_v6.claim(ixvm::IXVM_ENTRY, args, &rec.output).unwrap();
+          let claims_bytes = stark_verifier::claims_bytes(&[claim]);
+          leaf_proofs.push((stmt, proof_bytes, claims_bytes));
+        }
+
+        let aggr_v6_prog =
+          crate::load_program(std::path::Path::new(&aggr_v6_path)).unwrap();
+        let aggr_v6 =
+          System::prepare(&aggr_v6_prog, ProtocolParameters::default()).unwrap();
+        let mode =
+          select_ixvm_vk_mode(ixvm_v6.key(), aggr_v6.fixed_ixvm_key()).unwrap();
+        let allowed = allowed_blob(ixvm_v6.key(), 0, aggr_v6.key(), 0);
+        let keys = Keys {
+          allowed: &allowed,
+          ixvm: ixvm_v6.key(),
+          aggr: aggr_v6.key(),
+        };
+        let c0 = Child {
+          kind: ChildKind::Ixvm,
+          statement: leaf_proofs[0].0,
+          proof: &leaf_proofs[0].1,
+          claims: &leaf_proofs[0].2,
+        };
+        let c1 = Child {
+          kind: ChildKind::Ixvm,
+          statement: leaf_proofs[1].0,
+          proof: &leaf_proofs[1].1,
+          claims: &leaf_proofs[1].2,
+        };
+        let streams = streams::pair_with_mode(
+          keys, mode, 2, c0, c1, &out_stmt, false, &owners,
+        )
+        .unwrap();
+        let mut pub_args = packed_digest(&allowed);
+        pub_args.extend(packed_digest(&out_stmt.claim_bytes));
+        let res = pool.try_admit().unwrap().unwrap();
+        let t_exec = Instant::now();
+        let (_, aggr_rec) =
+          execute_aggr_streams(&aggr_v6, &streams, &pub_args, &res)
+            .expect("v6 in-circuit aggr MUST accept multi-shard IxVM-A leaves");
+        eprintln!(
+          "[ixvm-a-ms] v6 aggr join (mode={mode:?}) EXECUTED OK in {:.1}ms, insns={}",
+          t_exec.elapsed().as_secs_f64() * 1000.0,
+          aggr_rec.instructions
+        );
+      }
+    }
+
+    // 2. Check v7 `has_unsegmented_rom` + 2-trace-shard leaf proving + v7 aggr join + prove!
+    if let Ok(aggr_v7_path) = std::env::var("IX_TEST_AGGR_V7_ARTIFACT")
+      && !aggr_v7_path.is_empty()
+    {
+      let ixvm_v7 =
+        V7System::prepare_batch(&ixvm_prog, V7Parameters::INNER_DEFAULT)
+          .unwrap();
+      let has_unseg_v7 = ixvm_v7.backend().admission().has_unsegmented_rom;
+      eprintln!(
+        "[ixvm-a-ms] v7 ixvm-a has_unsegmented_rom={has_unseg_v7}, circuits={}",
+        ixvm_v7.circuits()
+      );
+      let ixvm_v7_vk = ixvm_v7.vk_bytes().unwrap();
+      if let Some(ref d) = out_dir {
+        std::fs::write(d.join("ixvm-a-v7.vk.bin"), &ixvm_v7_vk).unwrap();
+      }
+      assert!(
+        !has_unseg_v7,
+        "64B IxVM-A v7 system must NOT be flagged has_unsegmented_rom"
+      );
+
+      let feed = ShardFeed::matching_current().unwrap();
+      let v7_shard_max_rows: usize =
+        std::env::var("IX_TEST_V7_SHARD_MAX_ROWS")
+          .ok()
+          .and_then(|s| s.parse().ok())
+          .unwrap_or(32_768);
+      let mut leaf_v7 = Vec::new();
+      for (idx, stmt, _, args, rec, _) in &execs {
+        // Force multi-trace-shard v7 leaves (`shard_max_rows`).
+        let streamed = ixvm_v7
+          .prove_record_streamed(
+            rec,
+            ixvm::IXVM_ENTRY,
+            args,
+            &rec.output,
+            v7_shard_max_rows,
+            V7Retention::Drop,
+            Some(&feed),
+            true,
+          )
+          .unwrap();
+        let n_shards = streamed.proven.proof.proofs.len();
+        eprintln!(
+          "[ixvm-a-ms] v7 leaf shard {idx}: trace_shards={n_shards}, prove={:.1}ms, proof={}B",
+          streamed.run.proving_seconds * 1000.0,
+          streamed.proven.proof_bytes.len()
+        );
+        assert!(n_shards >= 2, "expected multi-shard v7 leaf, got {n_shards}");
+        let claim = ixvm_v7
+          .backend()
+          .claim(ixvm::IXVM_ENTRY, args, &rec.output)
+          .unwrap();
+        let claims_bytes = stark_verifier::claims_bytes(&[claim]);
+        if *idx == 0
+          && let Some(ref d) = out_dir
+          && let Some(ref env_bytes) = streamed.proven.envelope_bytes
+        {
+          std::fs::write(d.join("v7_leaf0_claims.bin"), &claims_bytes).unwrap();
+          std::fs::write(d.join("v7_leaf0_envelope.bin"), env_bytes).unwrap();
+        }
+        leaf_v7.push((stmt, streamed.proven.proof_bytes, claims_bytes));
+      }
+
+      let aggr_v7_prog =
+        crate::load_program(std::path::Path::new(&aggr_v7_path)).unwrap();
+      let aggr_v7 =
+        V7System::prepare_batch(&aggr_v7_prog, V7Parameters::INNER_DEFAULT)
+          .unwrap();
+      let aggr_v7_vk = aggr_v7.vk_bytes().unwrap();
+      let mode =
+        select_ixvm_vk_mode(&ixvm_v7_vk, aggr_v7_prog.fixed_ixvm_key()).unwrap();
+      let allowed = allowed_blob(&ixvm_v7_vk, 0, &aggr_v7_vk, 0);
+      let keys =
+        Keys { allowed: &allowed, ixvm: &ixvm_v7_vk, aggr: &aggr_v7_vk };
+      let c0 = Child {
+        kind: ChildKind::Ixvm,
+        statement: leaf_v7[0].0,
+        proof: &leaf_v7[0].1,
+        claims: &leaf_v7[0].2,
+      };
+      let c1 = Child {
+        kind: ChildKind::Ixvm,
+        statement: leaf_v7[1].0,
+        proof: &leaf_v7[1].1,
+        claims: &leaf_v7[1].2,
+      };
+      let streams = streams::pair_with_mode(
+        keys, mode, 2, c0, c1, &out_stmt, false, &owners,
+      )
+      .unwrap();
+      let mut builder =
+        AdviceBuilder::new(aggr_v7_prog.checked().field()).unwrap();
+      for (ch, key, payload) in streams.entries() {
+        builder.push_bytes(*ch, key, payload).unwrap();
+      }
+      let advice = builder.finish();
+      let arg_words =
+        stark_verifier::v7::v7_aggr_args(&allowed, &out_stmt.claim_bytes);
+      let args = aggr_v7_prog.checked().field().decode(&arg_words).unwrap();
+      let hints =
+        stark_verifier::prepare_advice(aggr_v7_prog.checked(), &advice)
+          .unwrap();
+      let res = pool.try_admit().unwrap().unwrap();
+      let t_exec = Instant::now();
+      let (rec, exec_name) = aggr_v7_prog.executor().execute(
+        &hints,
+        stark_verifier::v7::V7_AGGR_ENTRY,
+        args.clone(),
+        &res,
+      );
+      let rec = rec.expect("v7 in-circuit aggr MUST accept multi-shard IxVM-A leaves");
+      eprintln!(
+        "[ixvm-a-ms] v7 aggr join (mode={mode:?}, exec={exec_name}) EXECUTED OK in {:.1}ms, insns={}",
+        t_exec.elapsed().as_secs_f64() * 1000.0,
+        rec.instructions
+      );
+
+      if std::env::var("IX_TEST_PROVE_V7_JOIN").as_deref() == Ok("1") {
+        let streamed = aggr_v7
+          .prove_record_streamed(
+            &rec,
+            stark_verifier::v7::V7_AGGR_ENTRY,
+            &args,
+            &rec.output,
+            4_194_304,
+            V7Retention::Drop,
+            Some(&feed),
+            true,
+          )
+          .unwrap();
+        let env_bytes = streamed.proven.envelope_bytes.as_ref().unwrap();
+        aggr_v7
+          .verify_envelope(
+            stark_verifier::v7::V7_AGGR_ENTRY,
+            &args,
+            &rec.output,
+            env_bytes,
+          )
+          .expect("v7 join envelope native verify");
+        let join_claim = aggr_v7
+          .backend()
+          .claim(stark_verifier::v7::V7_AGGR_ENTRY, &args, &rec.output)
+          .unwrap();
+        let join_claims_bytes = stark_verifier::claims_bytes(&[join_claim]);
+        eprintln!(
+          "[ixvm-a-ms] v7 aggr join PROVED & VERIFIED: trace_shards={}, prove={:.1}ms, env={}B",
+          streamed.proven.proof.proofs.len(),
+          streamed.run.proving_seconds * 1000.0,
+          env_bytes.len()
+        );
+        if let Some(ref d) = out_dir {
+          std::fs::write(d.join("v7_join_aggr.vk.bin"), &aggr_v7_vk).unwrap();
+          std::fs::write(d.join("v7_join_claims.bin"), &join_claims_bytes)
+            .unwrap();
+          std::fs::write(d.join("v7_join_envelope.bin"), env_bytes).unwrap();
+        }
+      }
+    }
   }
 }

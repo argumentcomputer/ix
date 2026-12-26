@@ -67,8 +67,101 @@ theorem _root_.IxVM.Refinement.repAddress64Ref_inj {ty : Aiur.Ty} {h : Heap F}
   subst hceq
   exact IxVM.Refinement.repAddress64_inj hr1 hr2
 
+theorem _root_.IxVM.Refinement.repAddress64Ref_eq_of_heapValueEq {ty : Aiur.Ty} {h : Heap F}
+    {a b : Address64} {x y : SourceValue F}
+    (ha : RepAddress64Ref ty h a x) (hb : RepAddress64Ref ty h b y)
+    (heq : HeapValueEq h x y) : a = b := by
+  obtain ⟨n1, c1, rfl, hc1, hr1⟩ := ha
+  obtain ⟨n2, c2, rfl, hc2, hr2⟩ := hb
+  cases heq with
+  | refl =>
+    have hceq : c1 = c2 := Option.some.inj (hc1.symm.trans hc2)
+    subst hceq
+    exact IxVM.Refinement.repAddress64_inj hr1 hr2
+  | ptr h1 h2 _ _ contents =>
+    have hs1 : c1 = _ := Option.some.inj (hc1.symm.trans h1)
+    have hs2 : c2 = _ := Option.some.inj (hc2.symm.trans h2)
+    subst hs1 hs2
+    have hfree : c1.pointerFree = true := by
+      rw [hr1]
+      simp [Value.pointerFree]
+    have hceq : c1 = c2 := contents.eq_of_pointerFree hfree
+    subst hceq
+    exact IxVM.Refinement.repAddress64_inj hr1 hr2
+
 abbrev repAddress64_inj := @IxVM.Refinement.repAddress64_inj
 abbrev repAddress64Ref_inj := @IxVM.Refinement.repAddress64Ref_inj
+abbrev repAddress64Ref_eq_of_heapValueEq := @IxVM.Refinement.repAddress64Ref_eq_of_heapValueEq
+
+/-- Reusable inversion for any two-argument `ptr_eq` fast-path wrapper
+`match ptr_eq(p1, p2) { 1 => 1, _ => callee(p1, p2) }`. -/
+theorem obs_ptrEq_wrapper_inv {p1 p2 callee : String} {x y r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)} (hne : (p1 == p2) = false)
+    (d : ObsExpr W [] [(p1, x), (p2, y)]
+      (.matchValue (.builtin .ptrEq [.var p1, .var p2])
+        [(Generic.Pattern.literal 1, .literal 1),
+         (Generic.Pattern.wildcard, .call callee (some []) [.var p1, .var p2])]) h r h' cs) :
+    (HeapValueEq h x y ∧ r = .field 1 ∧ h' = h ∧ cs = []) ∨
+    (∃ cs', ObsFn W callee [x, y] h r h' cs' ∧ cs = ⟨callee, [x, y], h⟩ :: cs') := by
+  obtain ⟨v, m, bs, body, cs1, cs2, dpe, sel, db, hcs⟩ := d.matchValue_inv
+  obtain ⟨vs, dargs, hpe⟩ := dpe.builtin_inv
+  obtain ⟨v1, vs1, m1, c1, c12, rfl, d1, dargs1, hcs1⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, c2, c23, rfl, d2, dargs2, hcs12⟩ := dargs1.cons_inv
+  obtain ⟨rfl, hm, rfl⟩ := dargs2.nil_inv
+  obtain ⟨l1, hm1, rfl⟩ := d1.var_inv
+  obtain ⟨l2, hm2, rfl⟩ := d2.var_inv
+  subst m; subst m2; subst m1
+  have hv1 : v1 = x := by
+    have hlook : ([(p1, x), (p2, y)] : List (String × SourceValue F)).find? (·.1 == p1) =
+        some (p1, x) := by simp
+    exact (Prod.mk.inj (Option.some.inj (l1.symm.trans hlook))).2
+  have hv2 : v2 = y := by
+    have hlook : ([(p1, x), (p2, y)] : List (String × SourceValue F)).find? (·.1 == p2) =
+        some (p2, y) := by simp [List.find?, hne]
+    exact (Prod.mk.inj (Option.some.inj (l2.symm.trans hlook))).2
+  subst v1; subst v2; subst hcs1; subst hcs12
+  simp only [List.append_nil, List.nil_append] at hcs
+  subst hcs
+  rcases selectArm_cons_inv sel with ⟨mt, rfl⟩ | ⟨_, sel2⟩
+  · obtain ⟨hv, hbs⟩ := MatchesConst.some_inv (MatchesConst.literal (1 : F)) mt
+    subst v; subst hbs
+    obtain ⟨hr, hh, hcs2⟩ := db.literal_inv
+    subst r; subst h'; subst hcs2
+    change Builtin.ptrEqEval h [x, y] (.field (1 : F)) at hpe
+    cases x with
+    | ptr t1 a1 =>
+      cases y with
+      | ptr t2 a2 =>
+        obtain ⟨rfl, _, _, eqb, heqb, hsound⟩ := hpe
+        cases eqb
+        · simp at heqb
+        · exact .inl ⟨hsound rfl, rfl, rfl, rfl⟩
+      | field _ | tuple _ | construct _ _ _ => exact hpe.elim
+    | field _ | tuple _ | construct _ _ _ => exact hpe.elim
+  · rcases selectArm_cons_inv sel2 with ⟨mt2, rfl⟩ | ⟨nm2, _⟩
+    · have hbs := matchPattern_wildcard_inv mt2
+      subst hbs
+      simp only [List.nil_append] at db
+      obtain ⟨cvals, cm, cc1, cc2, cargs, evc, hcs2⟩ := db.call_inv
+      rw [instanceName_plain_some] at evc hcs2
+      obtain ⟨u1, us1, cm1, cc1a, cc1b, rfl, du1, cargs1, hcc1⟩ := cargs.cons_inv
+      obtain ⟨u2, us2, cm2, cc2a, cc2b, rfl, du2, cargs2, hcc2⟩ := cargs1.cons_inv
+      obtain ⟨rfl, hcm, rfl⟩ := cargs2.nil_inv
+      obtain ⟨lu1, hcm1, rfl⟩ := du1.var_inv
+      obtain ⟨lu2, hcm2, rfl⟩ := du2.var_inv
+      subst cm; subst cm2; subst cm1
+      have hu1 : u1 = x := by
+        have hlook : ([(p1, x), (p2, y)] : List (String × SourceValue F)).find? (·.1 == p1) =
+            some (p1, x) := by simp
+        exact (Prod.mk.inj (Option.some.inj (lu1.symm.trans hlook))).2
+      have hu2 : u2 = y := by
+        have hlook : ([(p1, x), (p2, y)] : List (String × SourceValue F)).find? (·.1 == p2) =
+            some (p2, y) := by simp [List.find?, hne]
+        exact (Prod.mk.inj (Option.some.inj (lu2.symm.trans hlook))).2
+      subst u1; subst u2; subst hcc1; subst hcc2
+      simp only [List.append_nil, List.nil_append] at hcs2
+      exact .inr ⟨cc2, evc, hcs2⟩
+    · exact (matchPattern_wildcard_none nm2).elim
 
 /-! ## Exact 7-byte Goldilocks limb packing (`256^7 = 2^56 < p`) -/
 
@@ -425,21 +518,21 @@ theorem address_eq_tail64_spec {x y r : SourceValue F} {h h' : Heap F} {cs : Lis
       (fun _ => c64_lit 1) (fun _ => c64_lit 0)
   exact hc _ _ _ d0
 
-/-- **`Bytes::address_eq`** on two represented 64-byte addresses returns `1` iff `a = b`,
+/-- **`Bytes::address_eq_ne`** on two represented 64-byte addresses returns `1` iff `a = b`,
 else `0`, without allocating. -/
-theorem address_eq64_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+theorem address_eq64_ne_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     {a b : Address64}
-    (ev : ObsFn W "Bytes::address_eq" [x, y] h r h' cs)
+    (ev : ObsFn W "Bytes::address_eq_ne" [x, y] h r h' cs)
     (ha : RepAddress64Ref addrTy64 h a x) (hb : RepAddress64Ref addrTy64 h b y) :
     r = .field (if a = b then 1 else 0) ∧ h' = h := by
   have hxl := load_addr64 ha
   have hyl := load_addr64 hb
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq.lookup
-    (by simp [IxVM_A.Bytes.address_eq, ControlLower.hasControl]) ev
-  simp only [IxVM_A.Bytes.address_eq, List.map, List.zip, List.zipWith] at d0
-  have hc : Computes64 h [("a", x), ("b", y)] IxVM_A.Bytes.address_eq.body
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq_ne.lookup
+    (by simp [IxVM_A.Bytes.address_eq_ne, ControlLower.hasControl]) ev
+  simp only [IxVM_A.Bytes.address_eq_ne, List.map, List.zip, List.zipWith] at d0
+  have hc : Computes64 h [("a", x), ("b", y)] IxVM_A.Bytes.address_eq_ne.body
       (if (a[0].toNat : F) - (b[0].toNat : F) = 0 then addressEqTail64 a b else 0) := by
-    simp only [IxVM_A.Bytes.address_eq]
+    simp only [IxVM_A.Bytes.address_eq_ne]
     refine c64_let_load (by simp) hxl ?_
     refine c64_let_load (by simp) hyl ?_
     refine c64_match0
@@ -480,6 +573,22 @@ theorem address_eq64_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Ca
         (sub_eq_zero.mp h6) (sub_eq_zero.mp h7) (sub_eq_zero.mp h8) (sub_eq_zero.mp h9)) hab
     all_goals rfl
 
+/-- **`Bytes::address_eq`** on two represented 64-byte addresses returns `1` iff `a = b`,
+else `0`, without allocating (with `ptr_eq` fast path). -/
+theorem address_eq64_spec {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a b : Address64}
+    (ev : ObsFn W "Bytes::address_eq" [x, y] h r h' cs)
+    (ha : RepAddress64Ref addrTy64 h a x) (hb : RepAddress64Ref addrTy64 h b y) :
+    r = .field (if a = b then 1 else 0) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq.lookup
+    (by simp [IxVM_A.Bytes.address_eq, ControlLower.hasControl]) ev
+  simp only [IxVM_A.Bytes.address_eq, List.map, List.zip, List.zipWith] at d0
+  rcases obs_ptrEq_wrapper_inv (by decide) d0 with ⟨heq, rfl, rfl, -⟩ | ⟨_, evne, -⟩
+  · have hab : a = b := repAddress64Ref_eq_of_heapValueEq ha hb heq
+    subst hab
+    exact ⟨by simp, rfl⟩
+  · exact address_eq64_ne_spec evne ha hb
+
 theorem eq_of_byte0_and_tail64 {a b : Address64}
     (h0 : a[0] = b[0]) (ht : addressEqTail64 a b = 1) : a = b := by
   unfold addressEqTail64 at ht
@@ -490,27 +599,32 @@ theorem eq_of_byte0_and_tail64 {a b : Address64}
   all_goals exact absurd ht zero_ne_one
 
 theorem address_eq64_loads {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W "Bytes::address_eq" [x, y] h r h' cs) :
+    (ev : ObsFn W "Bytes::address_eq" [x, y] h r h' cs) (hz : r = .field 0) :
     ∃ vx vy, loadValue h x = .ok vx ∧ loadValue h y = .ok vy := by
   have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq.lookup
     (by simp [IxVM_A.Bytes.address_eq, ControlLower.hasControl]) ev
   simp only [IxVM_A.Bytes.address_eq, List.map, List.zip, List.zipWith] at d0
-  obtain ⟨vx, m1, bs1, _, _, dv1, mt1, db1, -⟩ := d0.letValue_inv
-  obtain ⟨px, dpx, ldx⟩ := dv1.load_inv
-  obtain ⟨lx, rfl, -⟩ := dpx.var_inv
-  have hpx : px = x := (Prod.mk.inj (Option.some.inj lx)).2.symm
-  subst px
-  have hbs1 := matchPattern_bind_inv mt1
-  subst hbs1
-  obtain ⟨vy, m2, bs2, _, _, dv2, _, _, -⟩ := db1.letValue_inv
-  obtain ⟨py, dpy, ldy⟩ := dv2.load_inv
-  obtain ⟨ly, rfl, -⟩ := dpy.var_inv
-  have hpy : py = y := by
-    have hlook : ([("av", vx), ("a", x), ("b", y)] : List (String × SourceValue F)).find?
-        (·.1 == "b") = some ("b", y) := by simp
-    exact (Prod.mk.inj (Option.some.inj (ly.symm.trans hlook))).2
-  subst py
-  exact ⟨vx, vy, ldx, ldy⟩
+  rcases obs_ptrEq_wrapper_inv (by decide) d0 with ⟨_, hr1, -, -⟩ | ⟨_, evne, -⟩
+  · exact absurd (Value.field.inj (hz.symm.trans hr1)) zero_ne_one
+  · have dne := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq_ne.lookup
+      (by simp [IxVM_A.Bytes.address_eq_ne, ControlLower.hasControl]) evne
+    simp only [IxVM_A.Bytes.address_eq_ne, List.map, List.zip, List.zipWith] at dne
+    obtain ⟨vx, m1, bs1, _, _, dv1, mt1, db1, -⟩ := dne.letValue_inv
+    obtain ⟨px, dpx, ldx⟩ := dv1.load_inv
+    obtain ⟨lx, rfl, -⟩ := dpx.var_inv
+    have hpx : px = x := (Prod.mk.inj (Option.some.inj lx)).2.symm
+    subst px
+    have hbs1 := matchPattern_bind_inv mt1
+    subst hbs1
+    obtain ⟨vy, m2, bs2, _, _, dv2, _, _, -⟩ := db1.letValue_inv
+    obtain ⟨py, dpy, ldy⟩ := dv2.load_inv
+    obtain ⟨ly, rfl, -⟩ := dpy.var_inv
+    have hpy : py = y := by
+      have hlook : ([("av", vx), ("a", x), ("b", y)] : List (String × SourceValue F)).find?
+          (·.1 == "b") = some ("b", y) := by simp
+      exact (Prod.mk.inj (Option.some.inj (ly.symm.trans hlook))).2
+    subst py
+    exact ⟨vx, vy, ldx, ldy⟩
 
 /-! ## `IxonSerialize::put_bytes16` and `IxonSerialize::put_address` for 64-byte addresses -/
 

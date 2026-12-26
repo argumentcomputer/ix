@@ -23,11 +23,13 @@ pub(crate) enum Executor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kernel {
   Ixvm,
+  IxvmA,
   Verifier,
   Aggregation,
   AggregationFixed,
   AggregationV7,
   AggregationV7Fixed,
+  AggregationV7A,
 }
 
 impl Executor {
@@ -55,43 +57,7 @@ impl Executor {
   pub(crate) fn available() -> &'static [&'static str] {
     #[cfg(feature = "native")]
     {
-      match (
-        formal_generated::HAS_AGGREGATION_V7,
-        formal_generated::HAS_AGGREGATION_V7_FIXED,
-      ) {
-        (true, true) => &[
-          "interpreter",
-          "native-ixvm",
-          "native-verifier",
-          "native-aggregation",
-          "native-aggregation-fixed",
-          "native-aggregation-v7",
-          "native-aggregation-v7-fixed",
-        ],
-        (true, false) => &[
-          "interpreter",
-          "native-ixvm",
-          "native-verifier",
-          "native-aggregation",
-          "native-aggregation-fixed",
-          "native-aggregation-v7",
-        ],
-        (false, true) => &[
-          "interpreter",
-          "native-ixvm",
-          "native-verifier",
-          "native-aggregation",
-          "native-aggregation-fixed",
-          "native-aggregation-v7-fixed",
-        ],
-        (false, false) => &[
-          "interpreter",
-          "native-ixvm",
-          "native-verifier",
-          "native-aggregation",
-          "native-aggregation-fixed",
-        ],
-      }
+      formal_generated::AVAILABLE_EXECUTORS
     }
     #[cfg(not(feature = "native"))]
     {
@@ -117,6 +83,8 @@ impl Executor {
       #[cfg(feature = "native")]
       Self::Native(Kernel::Ixvm) => "native-ixvm",
       #[cfg(feature = "native")]
+      Self::Native(Kernel::IxvmA) => "native-ixvm-a",
+      #[cfg(feature = "native")]
       Self::Native(Kernel::Verifier) => "native-verifier",
       #[cfg(feature = "native")]
       Self::Native(Kernel::Aggregation) => "native-aggregation",
@@ -126,6 +94,8 @@ impl Executor {
       Self::Native(Kernel::AggregationV7) => "native-aggregation-v7",
       #[cfg(feature = "native")]
       Self::Native(Kernel::AggregationV7Fixed) => "native-aggregation-v7-fixed",
+      #[cfg(feature = "native")]
+      Self::Native(Kernel::AggregationV7A) => "native-aggregation-v7-a",
     }
   }
 
@@ -206,6 +176,7 @@ impl Kernel {
     let fingerprint = program.native_fingerprint();
     [
       (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
+      (formal_generated::IxvmA::FINGERPRINT, Self::IxvmA),
       (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
       (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
       (formal_generated::AggregationFixed::FINGERPRINT, Self::AggregationFixed),
@@ -214,6 +185,7 @@ impl Kernel {
         formal_generated::AggregationV7Fixed::FINGERPRINT,
         Self::AggregationV7Fixed,
       ),
+      (formal_generated::AggregationV7A::FINGERPRINT, Self::AggregationV7A),
     ]
     .into_iter()
     .find_map(|(k, kernel)| (!k.is_empty() && k == fingerprint).then_some(kernel))
@@ -229,6 +201,9 @@ impl Kernel {
     match self {
       Self::Ixvm => {
         formal_generated::execute_ixvm(hints, entry, args, reservation)
+      },
+      Self::IxvmA => {
+        formal_generated::execute_ixvm_a(hints, entry, args, reservation)
       },
       Self::Verifier => {
         formal_generated::execute_verifier(hints, entry, args, reservation)
@@ -256,6 +231,12 @@ impl Kernel {
           reservation,
         )
       },
+      Self::AggregationV7A => formal_generated::execute_aggregation_v7_a(
+        hints,
+        entry,
+        args,
+        reservation,
+      ),
     }
   }
 
@@ -268,6 +249,9 @@ impl Kernel {
     match self {
       Self::Ixvm => {
         formal_generated::execute_unreserved_ixvm(hints, entry, args)
+      },
+      Self::IxvmA => {
+        formal_generated::execute_unreserved_ixvm_a(hints, entry, args)
       },
       Self::Verifier => {
         formal_generated::execute_unreserved_verifier(hints, entry, args)
@@ -288,6 +272,11 @@ impl Kernel {
           hints, entry, args,
         )
       },
+      Self::AggregationV7A => {
+        formal_generated::execute_unreserved_aggregation_v7_a(
+          hints, entry, args,
+        )
+      },
     }
   }
 
@@ -301,6 +290,13 @@ impl Kernel {
   ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
     match self {
       Self::Ixvm => formal_generated::execute_demand_ixvm(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::IxvmA => formal_generated::execute_demand_ixvm_a(
         hints,
         entry,
         args,
@@ -346,6 +342,15 @@ impl Kernel {
           reservation,
         )
       },
+      Self::AggregationV7A => {
+        formal_generated::execute_demand_aggregation_v7_a(
+          hints,
+          entry,
+          args,
+          plan,
+          reservation,
+        )
+      },
     }
   }
 }
@@ -361,6 +366,10 @@ mod tests {
     #[cfg(feature = "native")]
     {
       assert!(available.contains(&"native-ixvm"));
+      assert_eq!(
+        available.contains(&"native-ixvm-a"),
+        formal_generated::HAS_IXVM_A
+      );
       assert!(available.contains(&"native-verifier"));
       assert!(available.contains(&"native-aggregation"));
       assert!(available.contains(&"native-aggregation-fixed"));
@@ -373,12 +382,21 @@ mod tests {
         formal_generated::HAS_AGGREGATION_V7_FIXED
       );
       assert_eq!(
+        available.contains(&"native-aggregation-v7-a"),
+        formal_generated::HAS_AGGREGATION_V7_A
+      );
+      assert_eq!(Executor::Native(Kernel::IxvmA).name(), "native-ixvm-a");
+      assert_eq!(
         Executor::Native(Kernel::AggregationV7).name(),
         "native-aggregation-v7"
       );
       assert_eq!(
         Executor::Native(Kernel::AggregationV7Fixed).name(),
         "native-aggregation-v7-fixed"
+      );
+      assert_eq!(
+        Executor::Native(Kernel::AggregationV7A).name(),
+        "native-aggregation-v7-a"
       );
     }
     #[cfg(not(feature = "native"))]

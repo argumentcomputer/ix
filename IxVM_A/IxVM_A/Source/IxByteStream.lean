@@ -10,16 +10,18 @@ namespace IxVM_A
 
 aiur_module IxByteStream where
 
-  -- Port divergence: bytes are typed hints, checked as bytes by `UInt8::from_field`, or two at a
-  -- time by `UInt8::from_fields` (one lookup in the byte-pair table). Four bytes per row; the last
-  -- 0 to 3 bytes of a stream take one row.
+  -- Port divergence: bytes are typed hints, checked two at a time by `UInt8::from_fields` (one
+  -- lookup in the byte-pair table; odd tails pair the final byte with `0` to reuse the same
+  -- lookup table with zero extra `from_field` columns). Eight bytes per row on the main loop;
+  -- tails of 0 to 7 bytes terminate inline in one row of `read_byte_stream`.
 def read_byte_stream := aiur_fn⟦
   fn read_byte_stream(channel: Field, idx: Field, len: Field) -> Bytes::Stream {
       match len {
         0 => {  (&(Lists::Node::Nil)) } ,
         1 => {
           let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
-          (&(Lists::Node::Cons(UInt8::from_field(b0), (&(Lists::Node::Nil))))) } ,
+          let (u0, u_pad) = UInt8::from_fields(b0, 0);
+          (&(Lists::Node::Cons(u0, (&(Lists::Node::Nil))))) } ,
         2 => {
           let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
           let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
@@ -30,18 +32,77 @@ def read_byte_stream := aiur_fn⟦
           let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
           let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
           let (u0, u1) = UInt8::from_fields(b0, b1);
+          let (u2, u_pad) = UInt8::from_fields(b2, 0);
           (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
-            (&(Lists::Node::Cons(UInt8::from_field(b2), (&(Lists::Node::Nil))))))))))) } ,
-        _ => {
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Nil))))))))))) } ,
+        4 => {
           let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
           let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
           let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
           let b3 = hint::<Field>("ixvm.io.read", (channel, idx + 3));
           let (u0, u1) = UInt8::from_fields(b0, b1);
           let (u2, u3) = UInt8::from_fields(b2, b3);
-          let tail = read_byte_stream(channel, idx + 4, len - 4);
           (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
-            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3, tail)))))))))))) } ,
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3, (&(Lists::Node::Nil)))))))))))))) } ,
+        5 => {
+          let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
+          let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
+          let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
+          let b3 = hint::<Field>("ixvm.io.read", (channel, idx + 3));
+          let b4 = hint::<Field>("ixvm.io.read", (channel, idx + 4));
+          let (u0, u1) = UInt8::from_fields(b0, b1);
+          let (u2, u3) = UInt8::from_fields(b2, b3);
+          let (u4, u_pad) = UInt8::from_fields(b4, 0);
+          (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3,
+              (&(Lists::Node::Cons(u4, (&(Lists::Node::Nil))))))))))))))))) } ,
+        6 => {
+          let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
+          let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
+          let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
+          let b3 = hint::<Field>("ixvm.io.read", (channel, idx + 3));
+          let b4 = hint::<Field>("ixvm.io.read", (channel, idx + 4));
+          let b5 = hint::<Field>("ixvm.io.read", (channel, idx + 5));
+          let (u0, u1) = UInt8::from_fields(b0, b1);
+          let (u2, u3) = UInt8::from_fields(b2, b3);
+          let (u4, u5) = UInt8::from_fields(b4, b5);
+          (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3,
+              (&(Lists::Node::Cons(u4, (&(Lists::Node::Cons(u5, (&(Lists::Node::Nil)))))))))))))))))))) } ,
+        7 => {
+          let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
+          let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
+          let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
+          let b3 = hint::<Field>("ixvm.io.read", (channel, idx + 3));
+          let b4 = hint::<Field>("ixvm.io.read", (channel, idx + 4));
+          let b5 = hint::<Field>("ixvm.io.read", (channel, idx + 5));
+          let b6 = hint::<Field>("ixvm.io.read", (channel, idx + 6));
+          let (u0, u1) = UInt8::from_fields(b0, b1);
+          let (u2, u3) = UInt8::from_fields(b2, b3);
+          let (u4, u5) = UInt8::from_fields(b4, b5);
+          let (u6, u_pad) = UInt8::from_fields(b6, 0);
+          (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3,
+              (&(Lists::Node::Cons(u4, (&(Lists::Node::Cons(u5,
+                (&(Lists::Node::Cons(u6, (&(Lists::Node::Nil))))))))))))))))))))))) } ,
+        _ => {
+          let b0 = hint::<Field>("ixvm.io.read", (channel, idx));
+          let b1 = hint::<Field>("ixvm.io.read", (channel, idx + 1));
+          let b2 = hint::<Field>("ixvm.io.read", (channel, idx + 2));
+          let b3 = hint::<Field>("ixvm.io.read", (channel, idx + 3));
+          let b4 = hint::<Field>("ixvm.io.read", (channel, idx + 4));
+          let b5 = hint::<Field>("ixvm.io.read", (channel, idx + 5));
+          let b6 = hint::<Field>("ixvm.io.read", (channel, idx + 6));
+          let b7 = hint::<Field>("ixvm.io.read", (channel, idx + 7));
+          let (u0, u1) = UInt8::from_fields(b0, b1);
+          let (u2, u3) = UInt8::from_fields(b2, b3);
+          let (u4, u5) = UInt8::from_fields(b4, b5);
+          let (u6, u7) = UInt8::from_fields(b6, b7);
+          let tail = read_byte_stream(channel, idx + 8, len - 8);
+          (&(Lists::Node::Cons(u0, (&(Lists::Node::Cons(u1,
+            (&(Lists::Node::Cons(u2, (&(Lists::Node::Cons(u3,
+              (&(Lists::Node::Cons(u4, (&(Lists::Node::Cons(u5,
+                (&(Lists::Node::Cons(u6, (&(Lists::Node::Cons(u7, tail)))))))))))))))))))))))) } ,
       }
     }
 ⟧

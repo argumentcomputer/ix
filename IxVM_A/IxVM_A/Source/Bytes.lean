@@ -82,13 +82,22 @@ def address_eq_tail := aiur_fn⟦
     }
 ⟧
 
-def address_eq := aiur_fn⟦
-  fn address_eq(a: AddressRef, b: AddressRef) -> Field {
+def address_eq_ne := aiur_fn⟦
+  fn address_eq_ne(a: AddressRef, b: AddressRef) -> Field {
       let av = (*(a));
       let bv = (*(b));
       match UInt8::to_field(av[0]) - UInt8::to_field(bv[0]) {
         0 => {  address_eq_tail(a, b) } ,
         _ => {  0 } ,
+      }
+    }
+⟧
+
+def address_eq := aiur_fn⟦
+  fn address_eq(a: AddressRef, b: AddressRef) -> Field {
+      match ptr_eq(a, b) {
+        1 => {  1 } ,
+        _ => {  address_eq_ne(a, b) } ,
       }
     }
 ⟧

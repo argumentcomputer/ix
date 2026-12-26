@@ -24,14 +24,9 @@ module B2M16 {
   type DigestRef = &Blake2b512::Digest64;
   type BlockRef = &Blake2b512::Block128;
 
-  enum Word8Read {
-    Full(U64, Bytes::Stream),
-    Short(U64, Field)
-  }
-
-  enum Words4Read {
-    Full([U64; 4], Bytes::Stream),
-    Short([U64; 4], Field)
+  enum Word16Read {
+    Full(U64, U64, Bytes::Stream),
+    Short(U64, U64, Field)
   }
 
   enum Block128Read {
@@ -214,41 +209,84 @@ def node_init_root := aiur_fn⟦
     }
 ⟧
 
-  -- Read up to 8 bytes into one little-endian `U64`, zero-padding any short tail.
-def take_word8 := aiur_fn⟦
-  fn take_word8(input: Bytes::Stream) -> Word8Read {
+  -- Read up to 16 bytes into two little-endian `U64` words, zero-padding any short tail.
+def take_word16 := aiur_fn⟦
+  fn take_word16(input: Bytes::Stream) -> Word16Read {
+      let z = UInt64::ZERO;
+      let z0 = UInt8::BYTE_0;
       match *(input) {
-        Lists::Node::Nil => { Word8Read::Short(UInt64::ZERO, 0) },
+        Lists::Node::Nil => { Word16Read::Short(z, z, 0) },
         Lists::Node::Cons(b0, l1) => {
           match *(l1) {
             Lists::Node::Nil => {
-              Word8Read::Short([b0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], 1) },
+              Word16Read::Short([b0, z0, z0, z0, z0, z0, z0, z0], z, 1) },
             Lists::Node::Cons(b1, l2) => {
               match *(l2) {
                 Lists::Node::Nil => {
-                  Word8Read::Short([b0, b1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], 2) },
+                  Word16Read::Short([b0, b1, z0, z0, z0, z0, z0, z0], z, 2) },
                 Lists::Node::Cons(b2, l3) => {
                   match *(l3) {
                     Lists::Node::Nil => {
-                      Word8Read::Short([b0, b1, b2, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], 3) },
+                      Word16Read::Short([b0, b1, b2, z0, z0, z0, z0, z0], z, 3) },
                     Lists::Node::Cons(b3, l4) => {
                       match *(l4) {
                         Lists::Node::Nil => {
-                          Word8Read::Short([b0, b1, b2, b3, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], 4) },
+                          Word16Read::Short([b0, b1, b2, b3, z0, z0, z0, z0], z, 4) },
                         Lists::Node::Cons(b4, l5) => {
                           match *(l5) {
                             Lists::Node::Nil => {
-                              Word8Read::Short([b0, b1, b2, b3, b4, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], 5) },
+                              Word16Read::Short([b0, b1, b2, b3, b4, z0, z0, z0], z, 5) },
                             Lists::Node::Cons(b5, l6) => {
                               match *(l6) {
                                 Lists::Node::Nil => {
-                                  Word8Read::Short([b0, b1, b2, b3, b4, b5, UInt8::BYTE_0, UInt8::BYTE_0], 6) },
+                                  Word16Read::Short([b0, b1, b2, b3, b4, b5, z0, z0], z, 6) },
                                 Lists::Node::Cons(b6, l7) => {
                                   match *(l7) {
                                     Lists::Node::Nil => {
-                                      Word8Read::Short([b0, b1, b2, b3, b4, b5, b6, UInt8::BYTE_0], 7) },
+                                      Word16Read::Short([b0, b1, b2, b3, b4, b5, b6, z0], z, 7) },
                                     Lists::Node::Cons(b7, l8) => {
-                                      Word8Read::Full([b0, b1, b2, b3, b4, b5, b6, b7], l8) },
+                                      let w0 = [b0, b1, b2, b3, b4, b5, b6, b7];
+                                      match *(l8) {
+                                        Lists::Node::Nil => {
+                                          Word16Read::Short(w0, z, 8) },
+                                        Lists::Node::Cons(b8, l9) => {
+                                          match *(l9) {
+                                            Lists::Node::Nil => {
+                                              Word16Read::Short(w0, [b8, z0, z0, z0, z0, z0, z0, z0], 9) },
+                                            Lists::Node::Cons(b9, l10) => {
+                                              match *(l10) {
+                                                Lists::Node::Nil => {
+                                                  Word16Read::Short(w0, [b8, b9, z0, z0, z0, z0, z0, z0], 10) },
+                                                Lists::Node::Cons(b10, l11) => {
+                                                  match *(l11) {
+                                                    Lists::Node::Nil => {
+                                                      Word16Read::Short(w0, [b8, b9, b10, z0, z0, z0, z0, z0], 11) },
+                                                    Lists::Node::Cons(b11, l12) => {
+                                                      match *(l12) {
+                                                        Lists::Node::Nil => {
+                                                          Word16Read::Short(w0, [b8, b9, b10, b11, z0, z0, z0, z0], 12) },
+                                                        Lists::Node::Cons(b12, l13) => {
+                                                          match *(l13) {
+                                                            Lists::Node::Nil => {
+                                                              Word16Read::Short(w0, [b8, b9, b10, b11, b12, z0, z0, z0], 13) },
+                                                            Lists::Node::Cons(b13, l14) => {
+                                                              match *(l14) {
+                                                                Lists::Node::Nil => {
+                                                                  Word16Read::Short(w0, [b8, b9, b10, b11, b12, b13, z0, z0], 14) },
+                                                                Lists::Node::Cons(b14, l15) => {
+                                                                  match *(l15) {
+                                                                    Lists::Node::Nil => {
+                                                                      Word16Read::Short(w0, [b8, b9, b10, b11, b12, b13, b14, z0], 15) },
+                                                                    Lists::Node::Cons(b15, l16) => {
+                                                                      Word16Read::Full(w0, [b8, b9, b10, b11, b12, b13, b14, b15], l16) },
+                                                                  } },
+                                                              } },
+                                                          } },
+                                                      } },
+                                                  } },
+                                              } },
+                                          } },
+                                      } },
                                   } },
                               } },
                           } },
@@ -260,54 +298,47 @@ def take_word8 := aiur_fn⟦
     }
 ⟧
 
-  -- Read up to 32 bytes (4 `U64` words), zero-padding any short tail.
-def take_words4 := aiur_fn⟦
-  fn take_words4(input: Bytes::Stream) -> Words4Read {
-      match take_word8(input) {
-        Word8Read::Short(w0, n0) => {
-          Words4Read::Short([w0, UInt64::ZERO, UInt64::ZERO, UInt64::ZERO], n0) },
-        Word8Read::Full(w0, s1) => {
-          match take_word8(s1) {
-            Word8Read::Short(w1, n1) => {
-              Words4Read::Short([w0, w1, UInt64::ZERO, UInt64::ZERO], 8 + n1) },
-            Word8Read::Full(w1, s2) => {
-              match take_word8(s2) {
-                Word8Read::Short(w2, n2) => {
-                  Words4Read::Short([w0, w1, w2, UInt64::ZERO], 16 + n2) },
-                Word8Read::Full(w2, s3) => {
-                  match take_word8(s3) {
-                    Word8Read::Short(w3, n3) => {
-                      Words4Read::Short([w0, w1, w2, w3], 24 + n3) },
-                    Word8Read::Full(w3, s4) => {
-                      Words4Read::Full([w0, w1, w2, w3], s4) },
-                  } },
-              } },
-          } },
-      }
-    }
-⟧
-
-  -- Read up to 128 bytes (one BLAKE2b block), zero-padding any short tail.
+  -- Read up to 128 bytes (one BLAKE2b block) via 8 calls to `take_word16`, zero-padding any short tail.
 def take_block128 := aiur_fn⟦
   fn take_block128(input: Bytes::Stream) -> Block128Read {
       let z = UInt64::ZERO;
-      match take_words4(input) {
-        Words4Read::Short(q0, n0) => {
-          Block128Read::Short(&([q0[0], q0[1], q0[2], q0[3], z, z, z, z, z, z, z, z, z, z, z, z]), n0) },
-        Words4Read::Full(q0, s1) => {
-          match take_words4(s1) {
-            Words4Read::Short(q1, n1) => {
-              Block128Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], z, z, z, z, z, z, z, z]), 32 + n1) },
-            Words4Read::Full(q1, s2) => {
-              match take_words4(s2) {
-                Words4Read::Short(q2, n2) => {
-                  Block128Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], z, z, z, z]), 64 + n2) },
-                Words4Read::Full(q2, s3) => {
-                  match take_words4(s3) {
-                    Words4Read::Short(q3, n3) => {
-                      Block128Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]]), 96 + n3) },
-                    Words4Read::Full(q3, s4) => {
-                      Block128Read::Full(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]]), s4) },
+      match take_word16(input) {
+        Word16Read::Short(w0, w1, n0) => {
+          Block128Read::Short(&([w0, w1, z, z, z, z, z, z, z, z, z, z, z, z, z, z]), n0) },
+        Word16Read::Full(w0, w1, s1) => {
+          match take_word16(s1) {
+            Word16Read::Short(w2, w3, n1) => {
+              Block128Read::Short(&([w0, w1, w2, w3, z, z, z, z, z, z, z, z, z, z, z, z]), 16 + n1) },
+            Word16Read::Full(w2, w3, s2) => {
+              match take_word16(s2) {
+                Word16Read::Short(w4, w5, n2) => {
+                  Block128Read::Short(&([w0, w1, w2, w3, w4, w5, z, z, z, z, z, z, z, z, z, z]), 32 + n2) },
+                Word16Read::Full(w4, w5, s3) => {
+                  match take_word16(s3) {
+                    Word16Read::Short(w6, w7, n3) => {
+                      Block128Read::Short(&([w0, w1, w2, w3, w4, w5, w6, w7, z, z, z, z, z, z, z, z]), 48 + n3) },
+                    Word16Read::Full(w6, w7, s4) => {
+                      match take_word16(s4) {
+                        Word16Read::Short(w8, w9, n4) => {
+                          Block128Read::Short(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, z, z, z, z, z, z]), 64 + n4) },
+                        Word16Read::Full(w8, w9, s5) => {
+                          match take_word16(s5) {
+                            Word16Read::Short(w10, w11, n5) => {
+                              Block128Read::Short(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, z, z, z, z]), 80 + n5) },
+                            Word16Read::Full(w10, w11, s6) => {
+                              match take_word16(s6) {
+                                Word16Read::Short(w12, w13, n6) => {
+                                  Block128Read::Short(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, z, z]), 96 + n6) },
+                                Word16Read::Full(w12, w13, s7) => {
+                                  match take_word16(s7) {
+                                    Word16Read::Short(w14, w15, n7) => {
+                                      Block128Read::Short(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]), 112 + n7) },
+                                    Word16Read::Full(w14, w15, s8) => {
+                                      Block128Read::Full(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]), s8) },
+                                  } },
+                              } },
+                          } },
+                      } },
                   } },
               } },
           } },
