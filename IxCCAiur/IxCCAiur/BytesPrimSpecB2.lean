@@ -1,0 +1,1015 @@
+import IxCCAiur.BytesPrimSpecBase
+import IxCCAiur.Blake2bSpec
+import Batteries.Tactic.OpenPrivate
+
+/-! # Operational `EvalFn` Contracts for `BytesPrim::b2m16_compress64` & `pack_16bytes_mod` (`IxCCAiur.BytesPrimSpecB2`) -/
+
+set_option autoImplicit false
+
+namespace IxCC.AiurBackend.BytesPrimSpec
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
+open IxCC.AiurBackend.Lower
+  (Expr Pat Fn natLimit vE litE letE seqE matchE callE addE subE
+   isPlainExpr isPlainList isPlainArms isPlainExpr_map)
+open IxCC.AiurBackend.Gadgets
+  (FieldCompatible goldilocks_fieldCompatible isU64Val
+   WorldHasFn U64Contracts checkU64Functions
+   evalFn_plain_inv evalExpr_literal_inv evalExpr_var_inv evalExpr_binary_inv
+   evalExpr_index_inv evalExpr_call_inv evalExpr_call1_inv evalExpr_call2_inv
+   evalExpr_tuple2_inv evalExpr_let_wildcard_inv evalExpr_let_bind_inv
+   evalExpr_let_tuple2_inv evalExpr_assertEq_inv evalExpr_hint_inv)
+open IxCC.AiurBackend.World
+  (checkNoFunction checkMap checkTable checkTables
+   checkNoFunction_sound checkMap_sound checkTable_sound
+   u8TablesMatch_of_check worldHasFn_of_check u64LibraryWorld_of_check)
+open IxCC.AiurBackend.TypedWorld
+  (isU32Word U32LibraryContracts checkU32Functions u32Contracts_of_check)
+open IxCC.AiurBackend.Blake3Spec
+  (byteStreamEnum bv w4 wv vecV u64v u64v_eq u64b u64b_toNat digestV byte_lt wv_wordOfBytes wv_bytes
+   u64v_zero isU64Val_u64v
+   Blake3LibraryWorld checkBlake3Functions checkBlake3World blake3LibraryWorld_of_check
+   eval_u8_to_field eval_u8_xor_check_right eval_u8_xor_split7_check_right eval_u8_join7
+   binop_add binop_sub binop_mul binop_div
+   evalExpr_call0_inv evalExpr_store_inv evalExpr_match_inv
+   selectArm_nil_inv selectArm_cons_inv)
+open IxCC.AiurBackend.WitnessIO
+  (u8Ty byteStreamTy ByteStreamRel IxVMIOWorld checkIxvmIOFunctions
+   ixvmIOWorld_of_blake3 ixvmIo_address_to_stream_sound)
+
+open IxCC.AiurBackend.Blake2bSpec
+  (digest64V block128V Blake2b512LibraryWorld Blake2b512Contracts
+   checkBlake2b512Functions checkBlake2b512World blake2b512LibraryWorld_of_check
+   eval_u64_xor eval_iv
+   u64OfBytes u64OfBytes_toNat u64b_u64OfBytes u64v_ofBytes
+   u64_lo32_toNat u64_hi32_toNat u64_lo_hi_decomp u64_xor_bytes
+   u64_rotr32_bytes u64_rotr24_bytes u64_rotr16_bytes u64_rotr63_bytes
+   join7b join7b_toNat u64_add3_sound u64_add2_sound)
+
+open Internal
+open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
+
+section B2Soundness
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+namespace Internal
+
+structure BytesPrimB2World (world : World F) : Prop extends BytesPrimBaseWorld world where
+  b2lib : Blake2b512LibraryWorld world
+  blake2b : Blake2b512Contracts world
+  round3 : B2Round3Contract world
+  words8ToU64x4 : Words8ToU64x4Contract world
+  words8ToWordP4 : Words8ToWordP4Contract world
+
+end Internal
+
+local macro "solve_find" : tactic =>
+  `(tactic| (
+    try simp only [List.zip_cons_cons, List.zip_nil_right, List.cons_append, List.nil_append]
+    (repeat (rw [find?_tail]; swap; decide))
+    exact find?_head))
+
+private theorem u32_bytes_unique {F : Type} [Field F] (fc : FieldCompatible F)
+    {b0 b1 b2 b3 : UInt8} {u : UInt32}
+    (heq : ((b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat : Nat) : F) =
+      (u.toNat : F)) :
+    b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat = u.toNat := by
+  have h0 := b0.toNat_lt; have h1 := b1.toNat_lt; have h2 := b2.toNat_lt; have h3 := b3.toNat_lt
+  have hu := u.toNat_lt
+  exact (fieldCompatible_to_u32 fc)
+    (show b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat < 3 * U32.base by unfold U32.base; omega)
+    (show u.toNat < 3 * U32.base by unfold U32.base; omega) heq
+
+private theorem u64_of_lo_hi_bytes {a : UInt64} {r0 r1 r2 r3 r4 r5 r6 r7 : UInt8}
+    (hlo : r0.toNat + 256 * r1.toNat + 65536 * r2.toNat + 16777216 * r3.toNat = a.toUInt32.toNat)
+    (hhi : r4.toNat + 256 * r5.toNat + 65536 * r6.toNat + 16777216 * r7.toNat = (a >>> 32).toUInt32.toNat) :
+    u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7 = a := by
+  apply UInt64.toNat_inj.mp
+  rw [u64OfBytes_toNat, u64_lo_hi_decomp a, ← hlo, ← hhi]
+  omega
+
+private theorem eval_b2p_xor_wordp_u64 {world : World F} (fc : FieldCompatible F)
+    (w : BytesPrimB2World world) {hv a c : UInt64} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn world "BytesPrim::b2p_xor_wordp_u64" [u64v hv, wordPV a, wordPV c] h r h') :
+    r = u64v ((hv ^^^ a) ^^^ c) ∧ h' = h := by
+  have hfn := hasFn_of_mem w.toBytesPrimBaseWorld "BytesPrim::b2p_xor_wordp_u64" ["h", "a", "c"]
+    (toFieldExpr b2pXorWordPU64Body) (by simp [expectedBytesPrimFns])
+  obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_toFieldExpr (by decide)) ev
+  simp only [b2pXorWordPU64Body, toFieldExpr, letE, seqE, callE, vE, constrainEqE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+  -- alo
+  obtain ⟨_, _, evALo, k1⟩ := evalExpr_let_bind_inv body
+  obtain ⟨_, evHALo⟩ := evalExpr_hint_inv evALo
+  obtain ⟨_, rfl⟩ := eval_idx_var (by solve_find) rfl evHALo
+  obtain ⟨r0, k2⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) find?_head k1
+  obtain ⟨r1, k3⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k2
+  obtain ⟨r2, k4⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k3
+  obtain ⟨r3, k5⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k4
+  obtain ⟨_, _, dass1, k6⟩ := evalExpr_let_wildcard_inv k5
+  obtain ⟨_, _, _, dp1, da0, heq1, _⟩ := evalExpr_assertEq_inv dass1
+  obtain ⟨rfl, rfl⟩ := eval_b2p_pack4 w.toBytesPrimBaseWorld (by solve_find) (by solve_find) (by solve_find) (by solve_find) dp1
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by solve_find) rfl da0
+  have haLo := u32_bytes_unique fc (Value.field.inj heq1)
+  -- ahi
+  obtain ⟨_, _, evAHi, k7⟩ := evalExpr_let_bind_inv k6
+  obtain ⟨_, evHAHi⟩ := evalExpr_hint_inv evAHi
+  obtain ⟨_, rfl⟩ := eval_idx_var (by solve_find) rfl evHAHi
+  obtain ⟨r4, k8⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) find?_head k7
+  obtain ⟨r5, k9⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k8
+  obtain ⟨r6, k10⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k9
+  obtain ⟨r7, k11⟩ := eval_b2p_xorStep fc w.toBytesPrimBaseWorld (by decide) (by solve_find) (by solve_find) k10
+  obtain ⟨_, _, dass2, k12⟩ := evalExpr_let_wildcard_inv k11
+  obtain ⟨_, _, _, dp2, da1, heq2, _⟩ := evalExpr_assertEq_inv dass2
+  obtain ⟨rfl, rfl⟩ := eval_b2p_pack4 w.toBytesPrimBaseWorld (by solve_find) (by solve_find) (by solve_find) (by solve_find) dp2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by solve_find) rfl da1
+  have haHi := u32_bytes_unique fc (Value.field.inj heq2)
+  have haEq : u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7 = a := u64_of_lo_hi_bytes haLo haHi
+  -- clo
+  obtain ⟨_, _, evCLo, k13⟩ := evalExpr_let_bind_inv k12
+  obtain ⟨_, evHCLo⟩ := evalExpr_hint_inv evCLo
+  obtain ⟨_, rfl⟩ := eval_idx_var (by solve_find) rfl evHCLo
+  obtain ⟨s0, k14⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) find?_head k13
+  obtain ⟨s1, k15⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k14
+  obtain ⟨s2, k16⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k15
+  obtain ⟨s3, k17⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k16
+  obtain ⟨_, _, dass3, k18⟩ := evalExpr_let_wildcard_inv k17
+  obtain ⟨_, _, _, dp3, dc0, heq3, _⟩ := evalExpr_assertEq_inv dass3
+  obtain ⟨rfl, rfl⟩ := eval_b2p_pack4 w.toBytesPrimBaseWorld (by solve_find) (by solve_find) (by solve_find) (by solve_find) dp3
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by solve_find) rfl dc0
+  have hcLo := u32_bytes_unique fc (Value.field.inj heq3)
+  -- chi
+  obtain ⟨_, _, evCHi, k19⟩ := evalExpr_let_bind_inv k18
+  obtain ⟨_, evHCHi⟩ := evalExpr_hint_inv evCHi
+  obtain ⟨_, rfl⟩ := eval_idx_var (by solve_find) rfl evHCHi
+  obtain ⟨s4, k20⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) find?_head k19
+  obtain ⟨s5, k21⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k20
+  obtain ⟨s6, k22⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k21
+  obtain ⟨s7, k23⟩ := eval_b2p_xorStepVar fc w.toBytesPrimBaseWorld (by solve_find) (by solve_find) k22
+  obtain ⟨_, _, dass4, k24⟩ := evalExpr_let_wildcard_inv k23
+  obtain ⟨_, _, _, dp4, dc1, heq4, _⟩ := evalExpr_assertEq_inv dass4
+  obtain ⟨rfl, rfl⟩ := eval_b2p_pack4 w.toBytesPrimBaseWorld (by solve_find) (by solve_find) (by solve_find) (by solve_find) dp4
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by solve_find) rfl dc1
+  have hcHi := u32_bytes_unique fc (Value.field.inj heq4)
+  have hcEq : u64OfBytes s0 s1 s2 s3 s4 s5 s6 s7 = c := u64_of_lo_hi_bytes hcLo hcHi
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    d0, d1, d2, d3, d4, d5, d6, d7, rfl⟩ := evalExpr_array8_inv k24
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d0
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d5
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d6
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d7
+  have hrb : ∀ k (hk : k < 8), u64b a k = (#[r0, r1, r2, r3, r4, r5, r6, r7])[k]'hk := by
+    intro k hk; rw [← haEq]; exact u64b_u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7 k hk
+  have hsb : ∀ k (hk : k < 8), u64b c k = (#[s0, s1, s2, s3, s4, s5, s6, s7])[k]'hk := by
+    intro k hk; rw [← hcEq]; exact u64b_u64OfBytes s0 s1 s2 s3 s4 s5 s6 s7 k hk
+  have hha : ∀ k (hk : k < 8), u64b (hv ^^^ a) k = u64b hv k ^^^ (#[r0, r1, r2, r3, r4, r5, r6, r7])[k]'hk := by
+    intro k hk
+    rw [← u64_xor_bytes hv a, u64b_u64OfBytes _ _ _ _ _ _ _ _ k hk]
+    interval_cases k <;> simp [hrb]
+  refine ⟨?_, rfl⟩
+  rw [← u64_xor_bytes (hv ^^^ a) c, u64v_ofBytes]
+  simp [hha, hsb]
+
+private theorem eval_b2p_permM {world : World F} {locals : Environment F Nat}
+    {m : Cryptix.CertiBlake2b.Block} {i0 i1 i2 i3 i4 i5 i6 i7 i8 i9 i10 i11 i12 i13 i14 i15 : Nat}
+    {w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : UInt64}
+    {h h' : Heap F} {r : SourceValue F}
+    (hm : locals.find? (·.1 == "m") = some ("m", block128PV m))
+    (g0 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i0]? = some (wordPV w0))
+    (g1 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i1]? = some (wordPV w1))
+    (g2 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i2]? = some (wordPV w2))
+    (g3 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i3]? = some (wordPV w3))
+    (g4 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i4]? = some (wordPV w4))
+    (g5 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i5]? = some (wordPV w5))
+    (g6 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i6]? = some (wordPV w6))
+    (g7 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i7]? = some (wordPV w7))
+    (g8 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i8]? = some (wordPV w8))
+    (g9 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i9]? = some (wordPV w9))
+    (g10 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i10]? = some (wordPV w10))
+    (g11 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i11]? = some (wordPV w11))
+    (g12 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i12]? = some (wordPV w12))
+    (g13 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i13]? = some (wordPV w13))
+    (g14 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i14]? = some (wordPV w14))
+    (g15 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i15]? = some (wordPV w15))
+    (ev : EvalExpr world [] locals
+      (toFieldExpr (b2pPermM [i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15])) h r h') :
+    r = block128PV ⟨w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15⟩ ∧ h' = h := by
+  simp only [b2pPermM, toFieldExpr, vE, Aiur.Generic.Expr.map, List.map] at ev
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, rfl⟩ := evalExpr_array16_inv ev
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g0 d0
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g1 d1
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g2 d2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g3 d3
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g4 d4
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g5 d5
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g6 d6
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g7 d7
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g8 d8
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g9 d9
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g10 d10
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g11 d11
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g12 d12
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g13 d13
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g14 d14
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g15 d15
+  exact ⟨rfl, rfl⟩
+
+private theorem eval_b2m16_finalize_step {world : World F} (fc : FieldCompatible F)
+    (w : BytesPrimB2World world) {tail : Environment F Nat}
+    {hDig : Cryptix.CertiBlake2b.Digest64} {st : Cryptix.CertiBlake2b.State}
+    {h h' : Heap F} {r : SourceValue F}
+    (hHL : tail.find? (·.1 == "hl") = some ("hl", .tuple [u64v hDig.w0, u64v hDig.w1, u64v hDig.w2, u64v hDig.w3]))
+    (hHH : tail.find? (·.1 == "hh") = some ("hh", .tuple [u64v hDig.w4, u64v hDig.w5, u64v hDig.w6, u64v hDig.w7]))
+    (ev : EvalExpr world []
+      (("va", .tuple [wordPV st.v0, wordPV st.v1, wordPV st.v2, wordPV st.v3]) ::
+       ("vb", .tuple [u64v st.v4, u64v st.v5, u64v st.v6, u64v st.v7]) ::
+       ("vc", .tuple [wordPV st.v8, wordPV st.v9, wordPV st.v10, wordPV st.v11]) ::
+       ("vd", .tuple [u64v st.v12, u64v st.v13, u64v st.v14, u64v st.v15]) :: tail)
+      (toFieldExpr
+        (letE "o0" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 0, .index (vE "va") 0, .index (vE "vc") 0]) <|
+         letE "o1" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 1, .index (vE "va") 1, .index (vE "vc") 1]) <|
+         letE "o2" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 2, .index (vE "va") 2, .index (vE "vc") 2]) <|
+         letE "o3" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 3, .index (vE "va") 3, .index (vE "vc") 3]) <|
+         letE "o4" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 0, .index (vE "vb") 0], .index (vE "vd") 0]) <|
+         letE "o5" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 1, .index (vE "vb") 1], .index (vE "vd") 1]) <|
+         letE "o6" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 2, .index (vE "vb") 2], .index (vE "vd") 2]) <|
+         letE "o7" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 3, .index (vE "vb") 3], .index (vE "vd") 3]) <|
+         .tuple
+           [ .array
+               [ callE "Blake2b512::lo32" [vE "o0"], callE "Blake2b512::hi32" [vE "o0"]
+               , callE "Blake2b512::lo32" [vE "o1"], callE "Blake2b512::hi32" [vE "o1"]
+               , callE "Blake2b512::lo32" [vE "o2"], callE "Blake2b512::hi32" [vE "o2"]
+               , callE "Blake2b512::lo32" [vE "o3"], callE "Blake2b512::hi32" [vE "o3"] ]
+           , .array
+               [ callE "Blake2b512::lo32" [vE "o4"], callE "Blake2b512::hi32" [vE "o4"]
+               , callE "Blake2b512::lo32" [vE "o5"], callE "Blake2b512::hi32" [vE "o5"]
+               , callE "Blake2b512::lo32" [vE "o6"], callE "Blake2b512::hi32" [vE "o6"]
+               , callE "Blake2b512::lo32" [vE "o7"], callE "Blake2b512::hi32" [vE "o7"] ] ])) h r h') :
+    let out := Cryptix.CertiBlake2b.finalizeCompress hDig st
+    h' = h ∧ r = .tuple [digestWordsVal (digest64LoWords out), digestWordsVal (digest64HiWords out)] := by
+  simp only [toFieldExpr, letE, callE, vE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
+  have hTail : ∀ (k : String) (v : SourceValue F) (l : Environment F Nat),
+      (∀ p ∈ l, (p.1 == k) = false) → tail.find? (·.1 == k) = some (k, v) →
+      (l ++ tail).find? (·.1 == k) = some (k, v) := by
+    intro k v l hl ht
+    induction l with
+    | nil => exact ht
+    | cons p rest ih =>
+      rw [List.cons_append, find?_tail (hl p (List.mem_cons_self ..))]
+      exact ih fun q hq => hl q (List.mem_cons_of_mem _ hq)
+  have hStepP : ∀ {locals : Environment F Nat} {oNm : String} {i : Nat} {hv av cv : UInt64}
+      {bNext : Aiur.Generic.Expr F} {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == "hl") = some ("hl", .tuple [u64v hDig.w0, u64v hDig.w1, u64v hDig.w2, u64v hDig.w3]) →
+      locals.find? (·.1 == "va") = some ("va", .tuple [wordPV st.v0, wordPV st.v1, wordPV st.v2, wordPV st.v3]) →
+      locals.find? (·.1 == "vc") = some ("vc", .tuple [wordPV st.v8, wordPV st.v9, wordPV st.v10, wordPV st.v11]) →
+      ([u64v hDig.w0, u64v hDig.w1, u64v hDig.w2, u64v hDig.w3] : List (SourceValue F))[i]? = some (u64v hv) →
+      ([wordPV st.v0, wordPV st.v1, wordPV st.v2, wordPV st.v3] : List (SourceValue F))[i]? = some (wordPV av) →
+      ([wordPV st.v8, wordPV st.v9, wordPV st.v10, wordPV st.v11] : List (SourceValue F))[i]? = some (wordPV cv) →
+      EvalExpr world [] locals
+        (.letValue (.bind oNm)
+          (.call "BytesPrim::b2p_xor_wordp_u64" (some [])
+            [.index (.var "hl") i, .index (.var "va") i, .index (.var "vc") i]) bNext) hb res he →
+      EvalExpr world [] ((oNm, u64v ((hv ^^^ av) ^^^ cv)) :: locals) bNext hb res he := by
+    intro locals oNm i hv av cv bNext hb he res fhl fva fvc ghl gva gvc de
+    obtain ⟨_, _, evC, evB⟩ := evalExpr_let_bind_inv de
+    obtain ⟨_, _, _, _, _, _, e1, e2, e3, cal⟩ := evalExpr_call3_inv evC
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fhl ghl e1
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fva gva e2
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fvc gvc e3
+    obtain ⟨rfl, rfl⟩ := eval_b2p_xor_wordp_u64 fc w cal
+    exact evB
+  have hStepU : ∀ {locals : Environment F Nat} {oNm : String} {i : Nat} {hv bv dv : UInt64}
+      {bNext : Aiur.Generic.Expr F} {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == "hh") = some ("hh", .tuple [u64v hDig.w4, u64v hDig.w5, u64v hDig.w6, u64v hDig.w7]) →
+      locals.find? (·.1 == "vb") = some ("vb", .tuple [u64v st.v4, u64v st.v5, u64v st.v6, u64v st.v7]) →
+      locals.find? (·.1 == "vd") = some ("vd", .tuple [u64v st.v12, u64v st.v13, u64v st.v14, u64v st.v15]) →
+      ([u64v hDig.w4, u64v hDig.w5, u64v hDig.w6, u64v hDig.w7] : List (SourceValue F))[i]? = some (u64v hv) →
+      ([u64v st.v4, u64v st.v5, u64v st.v6, u64v st.v7] : List (SourceValue F))[i]? = some (u64v bv) →
+      ([u64v st.v12, u64v st.v13, u64v st.v14, u64v st.v15] : List (SourceValue F))[i]? = some (u64v dv) →
+      EvalExpr world [] locals
+        (.letValue (.bind oNm)
+          (.call "Blake2b512::u64_xor" (some [])
+            [.call "Blake2b512::u64_xor" (some []) [.index (.var "hh") i, .index (.var "vb") i],
+             .index (.var "vd") i]) bNext) hb res he →
+      EvalExpr world [] ((oNm, u64v ((hv ^^^ bv) ^^^ dv)) :: locals) bNext hb res he := by
+    intro locals oNm i hv bv dv bNext hb he res fhh fvb fvd ghh gvb gvd de
+    obtain ⟨_, _, evC, evB⟩ := evalExpr_let_bind_inv de
+    obtain ⟨_, _, _, _, ev1, ev2, cal2⟩ := evalExpr_call2_inv evC
+    obtain ⟨_, _, _, _, e1, e2, cal1⟩ := evalExpr_call2_inv ev1
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fhh ghh e1
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fvb gvb e2
+    obtain ⟨rfl, rfl⟩ := eval_u64_xor (fieldCompatible_to_u32 fc) w.b2lib cal1
+    obtain ⟨rfl, rfl⟩ := eval_idx_var fvd gvd ev2
+    obtain ⟨rfl, rfl⟩ := eval_u64_xor (fieldCompatible_to_u32 fc) w.b2lib cal2
+    exact evB
+  have k1 := hStepP (hTail "hl" _ [_, _, _, _] (by simp) hHL) (by solve_find) (by solve_find) rfl rfl rfl ev
+  have k2 := hStepP (hTail "hl" _ [_, _, _, _, _] (by simp) hHL) (by solve_find) (by solve_find) rfl rfl rfl k1
+  have k3 := hStepP (hTail "hl" _ [_, _, _, _, _, _] (by simp) hHL) (by solve_find) (by solve_find) rfl rfl rfl k2
+  have k4 := hStepP (hTail "hl" _ [_, _, _, _, _, _, _] (by simp) hHL) (by solve_find) (by solve_find) rfl rfl rfl k3
+  have k5 := hStepU (hTail "hh" _ [_, _, _, _, _, _, _, _] (by simp) hHH) (by solve_find) (by solve_find) rfl rfl rfl k4
+  have k6 := hStepU (hTail "hh" _ [_, _, _, _, _, _, _, _, _] (by simp) hHH) (by solve_find) (by solve_find) rfl rfl rfl k5
+  have k7 := hStepU (hTail "hh" _ [_, _, _, _, _, _, _, _, _, _] (by simp) hHH) (by solve_find) (by solve_find) rfl rfl rfl k6
+  have k8 := hStepU (hTail "hh" _ [_, _, _, _, _, _, _, _, _, _, _] (by simp) hHH) (by solve_find) (by solve_find) rfl rfl rfl k7
+  obtain ⟨_, _, _, evLoArr, evHiArr, rfl⟩ := evalExpr_tuple2_inv k8
+  have hLoV : ∀ {locals : Environment F Nat} {nm : String} {u : UInt64} {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == nm) = some (nm, u64v u) →
+      EvalExpr world [] locals (.call "Blake2b512::lo32" (some []) [.var nm]) hb res he →
+      res = .field (u.toUInt32.toNat : F) ∧ he = hb := by
+    intro locals nm u hb he res hf de
+    obtain ⟨_, _, evV, cal⟩ := evalExpr_call1_inv de
+    obtain ⟨rfl, rfl⟩ := eval_var_symm hf evV
+    exact w.blake2b.lo32 cal
+  have hHiV : ∀ {locals : Environment F Nat} {nm : String} {u : UInt64} {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == nm) = some (nm, u64v u) →
+      EvalExpr world [] locals (.call "Blake2b512::hi32" (some []) [.var nm]) hb res he →
+      res = .field ((u >>> 32).toUInt32.toNat : F) ∧ he = hb := by
+    intro locals nm u hb he res hf de
+    obtain ⟨_, _, evV, cal⟩ := evalExpr_call1_inv de
+    obtain ⟨rfl, rfl⟩ := eval_var_symm hf evV
+    exact w.blake2b.hi32 cal
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    dl0, dl1, dl2, dl3, dl4, dl5, dl6, dl7, rfl⟩ := evalExpr_array8_inv evLoArr
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dl0
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dl1
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dl2
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dl3
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dl4
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dl5
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dl6
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dl7
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    dh0, dh1, dh2, dh3, dh4, dh5, dh6, dh7, rfl⟩ := evalExpr_array8_inv evHiArr
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dh0
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dh1
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dh2
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dh3
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dh4
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dh5
+  obtain ⟨rfl, rfl⟩ := hLoV (by solve_find) dh6
+  obtain ⟨rfl, rfl⟩ := hHiV (by solve_find) dh7
+  exact ⟨rfl, rfl⟩
+
+private theorem not_iv6_eq :
+    u64OfBytes (UInt8.ofNat 148) (UInt8.ofNat 66) (UInt8.ofNat 190) (UInt8.ofNat 4)
+      (UInt8.ofNat 84) (UInt8.ofNat 38) (UInt8.ofNat 124) (UInt8.ofNat 224) =
+      Cryptix.CertiBlake2b.iv.w6 ^^^ 0xffffffffffffffff := by
+  decide
+
+omit [DecidableEq F] in
+private theorem digestWordsVal_eq_tuple8 (ws : Vector UInt32 8) :
+    digestWordsVal (F := F) ws =
+      .tuple [.field (ws[0].toNat : F), .field (ws[1].toNat : F),
+              .field (ws[2].toNat : F), .field (ws[3].toNat : F),
+              .field (ws[4].toNat : F), .field (ws[5].toNat : F),
+              .field (ws[6].toNat : F), .field (ws[7].toNat : F)] := by
+  cases ws with | mk arr hsz =>
+  cases arr with | mk l =>
+  rcases l with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals first | rfl | (simp at hsz)
+
+private theorem eval_b2m16_round3_step (_fc : FieldCompatible F) {world : World F}
+    (w : BytesPrimB2World world) {locs : Environment F Nat}
+    {s : Cryptix.CertiBlake2b.State} {mBlk : Cryptix.CertiBlake2b.Block}
+    (r0 r1 r2 : Nat)
+    {em0 em1 em2 body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (hva : locs.find? (·.1 == "va") = some ("va", .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]))
+    (hvb : locs.find? (·.1 == "vb") = some ("vb", .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]))
+    (hvc : locs.find? (·.1 == "vc") = some ("vc", .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]))
+    (hvd : locs.find? (·.1 == "vd") = some ("vd", .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]))
+    (he0 : ∀ {v h1}, EvalExpr world [] locs em0 h v h1 →
+      v = block128PV (Cryptix.CertiBlake2b.sigmaBlock r0 mBlk) ∧ h1 = h)
+    (he1 : ∀ {v h1}, EvalExpr world [] locs em1 h v h1 →
+      v = block128PV (Cryptix.CertiBlake2b.sigmaBlock r1 mBlk) ∧ h1 = h)
+    (he2 : ∀ {v h1}, EvalExpr world [] locs em2 h v h1 →
+      v = block128PV (Cryptix.CertiBlake2b.sigmaBlock r2 mBlk) ∧ h1 = h)
+    (ev : EvalExpr world [] locs
+      (.letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+        (.call "BytesPrim::blake2b_round3" (some [])
+          [.var "va", .var "vb", .var "vc", .var "vd", em0, em1, em2])
+        body) h r h') :
+    ∃ s' : Cryptix.CertiBlake2b.State,
+      s' = Cryptix.CertiBlake2b.round r2
+        (Cryptix.CertiBlake2b.round r1 (Cryptix.CertiBlake2b.round r0 s mBlk) mBlk) mBlk ∧
+      EvalExpr world []
+        (("va", .tuple [wordPV s'.v0, wordPV s'.v1, wordPV s'.v2, wordPV s'.v3]) ::
+         ("vb", .tuple [u64v s'.v4, u64v s'.v5, u64v s'.v6, u64v s'.v7]) ::
+         ("vc", .tuple [wordPV s'.v8, wordPV s'.v9, wordPV s'.v10, wordPV s'.v11]) ::
+         ("vd", .tuple [u64v s'.v12, u64v s'.v13, u64v s'.v14, u64v s'.v15]) :: locs)
+        body h r h' := by
+  obtain ⟨_, _, _, _, _, evR, kNext⟩ := evalExpr_let_tuple4_inv ev
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ea, eb, ec, ed, d0, d1, d2, calR⟩ :=
+    evalExpr_call7_inv evR
+  obtain ⟨rfl, rfl⟩ := eval_var_symm hva ea
+  obtain ⟨rfl, rfl⟩ := eval_var_symm hvb eb
+  obtain ⟨rfl, rfl⟩ := eval_var_symm hvc ec
+  obtain ⟨rfl, rfl⟩ := eval_var_symm hvd ed
+  obtain ⟨rfl, rfl⟩ := he0 d0
+  obtain ⟨rfl, rfl⟩ := he1 d1
+  obtain ⟨rfl, rfl⟩ := he2 d2
+  obtain ⟨hs', rfl⟩ := w.round3 calR
+  simp only [state4PV, Value.tuple.injEq, List.cons.injEq, and_true] at hs'
+  rcases hs' with ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨_, rfl, kNext⟩
+
+private theorem eval_b2m16_compress64_rounds (fc : FieldCompatible F) {world : World F}
+    (w : BytesPrimB2World world) {locs : Environment F Nat}
+    {hDig : Cryptix.CertiBlake2b.Digest64} {mBlk : Cryptix.CertiBlake2b.Block}
+    {s0 : Cryptix.CertiBlake2b.State} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world []
+      (("vd", .tuple [u64v s0.v12, u64v s0.v13, u64v s0.v14, u64v s0.v15]) ::
+       ("vc", .tuple [wordPV s0.v8, wordPV s0.v9, wordPV s0.v10, wordPV s0.v11]) ::
+       ("vb", .tuple [u64v s0.v4, u64v s0.v5, u64v s0.v6, u64v s0.v7]) ::
+       ("va", .tuple [wordPV s0.v0, wordPV s0.v1, wordPV s0.v2, wordPV s0.v3]) :: locs)
+      (toFieldExpr (
+        .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+          (callE "BytesPrim::blake2b_round3"
+            [ vE "va", vE "vb", vE "vc", vE "vd"
+            , vE "m"
+            , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+            , b2pPermM [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4] ]) <|
+        .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+          (callE "BytesPrim::blake2b_round3"
+            [ vE "va", vE "vb", vE "vc", vE "vd"
+            , b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8]
+            , b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]
+            , b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9] ]) <|
+        .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+          (callE "BytesPrim::blake2b_round3"
+            [ vE "va", vE "vb", vE "vc", vE "vd"
+            , b2pPermM [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]
+            , b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]
+            , b2pPermM [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5] ]) <|
+        .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+          (callE "BytesPrim::blake2b_round3"
+            [ vE "va", vE "vb", vE "vc", vE "vd"
+            , b2pPermM [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+            , vE "m"
+            , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3] ]) <|
+        letE "o0" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 0, .index (vE "va") 0, .index (vE "vc") 0]) <|
+        letE "o1" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 1, .index (vE "va") 1, .index (vE "vc") 1]) <|
+        letE "o2" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 2, .index (vE "va") 2, .index (vE "vc") 2]) <|
+        letE "o3" (callE "BytesPrim::b2p_xor_wordp_u64" [.index (vE "hl") 3, .index (vE "va") 3, .index (vE "vc") 3]) <|
+        letE "o4" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 0, .index (vE "vb") 0], .index (vE "vd") 0]) <|
+        letE "o5" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 1, .index (vE "vb") 1], .index (vE "vd") 1]) <|
+        letE "o6" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 2, .index (vE "vb") 2], .index (vE "vd") 2]) <|
+        letE "o7" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 3, .index (vE "vb") 3], .index (vE "vd") 3]) <|
+        .tuple
+          [ .array
+              [ callE "Blake2b512::lo32" [vE "o0"], callE "Blake2b512::hi32" [vE "o0"]
+              , callE "Blake2b512::lo32" [vE "o1"], callE "Blake2b512::hi32" [vE "o1"]
+              , callE "Blake2b512::lo32" [vE "o2"], callE "Blake2b512::hi32" [vE "o2"]
+              , callE "Blake2b512::lo32" [vE "o3"], callE "Blake2b512::hi32" [vE "o3"] ]
+          , .array
+              [ callE "Blake2b512::lo32" [vE "o4"], callE "Blake2b512::hi32" [vE "o4"]
+              , callE "Blake2b512::lo32" [vE "o5"], callE "Blake2b512::hi32" [vE "o5"]
+              , callE "Blake2b512::lo32" [vE "o6"], callE "Blake2b512::hi32" [vE "o6"]
+              , callE "Blake2b512::lo32" [vE "o7"], callE "Blake2b512::hi32" [vE "o7"] ] ])) h r h')
+    (hHL : locs.find? (·.1 == "hl") =
+      some ("hl", .tuple [u64v hDig.w0, u64v hDig.w1, u64v hDig.w2, u64v hDig.w3]))
+    (hHH : locs.find? (·.1 == "hh") =
+      some ("hh", .tuple [u64v hDig.w4, u64v hDig.w5, u64v hDig.w6, u64v hDig.w7]))
+    (hM : locs.find? (·.1 == "m") = some ("m", block128PV mBlk)) :
+    let s1 := Cryptix.CertiBlake2b.round 0 s0 mBlk
+    let s2 := Cryptix.CertiBlake2b.round 1 s1 mBlk
+    let s3 := Cryptix.CertiBlake2b.round 2 s2 mBlk
+    let s4 := Cryptix.CertiBlake2b.round 3 s3 mBlk
+    let s5 := Cryptix.CertiBlake2b.round 4 s4 mBlk
+    let s6 := Cryptix.CertiBlake2b.round 5 s5 mBlk
+    let s7 := Cryptix.CertiBlake2b.round 6 s6 mBlk
+    let s8 := Cryptix.CertiBlake2b.round 7 s7 mBlk
+    let s9 := Cryptix.CertiBlake2b.round 8 s8 mBlk
+    let s10 := Cryptix.CertiBlake2b.round 9 s9 mBlk
+    let s11 := Cryptix.CertiBlake2b.round 10 s10 mBlk
+    let s12 := Cryptix.CertiBlake2b.round 11 s11 mBlk
+    let out := Cryptix.CertiBlake2b.finalizeCompress hDig s12
+    h' = h ∧ r = .tuple [digestWordsVal (digest64LoWords out), digestWordsVal (digest64HiWords out)] := by
+  simp only [toFieldExpr, letE, callE, vE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+    List.map] at ev
+  have hSkip4 : ∀ {k : String} {v a b c d : SourceValue F} {tail : Environment F Nat},
+      ("va" == k) = false → ("vb" == k) = false → ("vc" == k) = false → ("vd" == k) = false →
+      tail.find? (·.1 == k) = some (k, v) →
+      (("va", a) :: ("vb", b) :: ("vc", c) :: ("vd", d) :: tail).find? (·.1 == k) = some (k, v) := by
+    intro k v a b c d tail ha hb hc hd hk
+    rw [find?_tail ha, find?_tail hb, find?_tail hc, find?_tail hd]; exact hk
+  have hSkip4r : ∀ {k : String} {v a b c d : SourceValue F} {tail : Environment F Nat},
+      ("vd" == k) = false → ("vc" == k) = false → ("vb" == k) = false → ("va" == k) = false →
+      tail.find? (·.1 == k) = some (k, v) →
+      (("vd", d) :: ("vc", c) :: ("vb", b) :: ("va", a) :: tail).find? (·.1 == k) = some (k, v) := by
+    intro k v a b c d tail hd hc hb ha hk
+    rw [find?_tail hd, find?_tail hc, find?_tail hb, find?_tail ha]; exact hk
+  have hM0 : (("vd", .tuple [u64v s0.v12, u64v s0.v13, u64v s0.v14, u64v s0.v15]) ::
+      ("vc", .tuple [wordPV s0.v8, wordPV s0.v9, wordPV s0.v10, wordPV s0.v11]) ::
+      ("vb", .tuple [u64v s0.v4, u64v s0.v5, u64v s0.v6, u64v s0.v7]) ::
+      ("va", .tuple [wordPV s0.v0, wordPV s0.v1, wordPV s0.v2, wordPV s0.v3]) :: locs).find? (·.1 == "m") =
+      some ("m", block128PV mBlk) :=
+    hSkip4r (by decide) (by decide) (by decide) (by decide) hM
+  obtain ⟨s3, hs3, k18⟩ := eval_b2m16_round3_step fc w (s := s0) (mBlk := mBlk) 0 1 2
+    (by solve_find) (by solve_find) (by solve_find) find?_head
+    (fun d => eval_var_eq hM0 d)
+    (fun d => eval_b2p_permM (m := mBlk) hM0 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_b2p_permM (m := mBlk) hM0 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    ev
+  have hM1 := hSkip4 (a := .tuple [wordPV s3.v0, wordPV s3.v1, wordPV s3.v2, wordPV s3.v3])
+    (b := .tuple [u64v s3.v4, u64v s3.v5, u64v s3.v6, u64v s3.v7])
+    (c := .tuple [wordPV s3.v8, wordPV s3.v9, wordPV s3.v10, wordPV s3.v11])
+    (d := .tuple [u64v s3.v12, u64v s3.v13, u64v s3.v14, u64v s3.v15])
+    (by decide) (by decide) (by decide) (by decide) hM0
+  obtain ⟨s6, hs6, k19⟩ := eval_b2m16_round3_step fc w (s := s3) (mBlk := mBlk) 3 4 5
+    find?_head (by solve_find) (by solve_find) (by solve_find)
+    (fun d => eval_b2p_permM (m := mBlk) hM1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_b2p_permM (m := mBlk) hM1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_b2p_permM (m := mBlk) hM1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    k18
+  have hM2 := hSkip4 (a := .tuple [wordPV s6.v0, wordPV s6.v1, wordPV s6.v2, wordPV s6.v3])
+    (b := .tuple [u64v s6.v4, u64v s6.v5, u64v s6.v6, u64v s6.v7])
+    (c := .tuple [wordPV s6.v8, wordPV s6.v9, wordPV s6.v10, wordPV s6.v11])
+    (d := .tuple [u64v s6.v12, u64v s6.v13, u64v s6.v14, u64v s6.v15])
+    (by decide) (by decide) (by decide) (by decide) hM1
+  obtain ⟨s9, hs9, k20⟩ := eval_b2m16_round3_step fc w (s := s6) (mBlk := mBlk) 6 7 8
+    find?_head (by solve_find) (by solve_find) (by solve_find)
+    (fun d => eval_b2p_permM (m := mBlk) hM2 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_b2p_permM (m := mBlk) hM2 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_b2p_permM (m := mBlk) hM2 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    k19
+  have hM3 := hSkip4 (a := .tuple [wordPV s9.v0, wordPV s9.v1, wordPV s9.v2, wordPV s9.v3])
+    (b := .tuple [u64v s9.v4, u64v s9.v5, u64v s9.v6, u64v s9.v7])
+    (c := .tuple [wordPV s9.v8, wordPV s9.v9, wordPV s9.v10, wordPV s9.v11])
+    (d := .tuple [u64v s9.v12, u64v s9.v13, u64v s9.v14, u64v s9.v15])
+    (by decide) (by decide) (by decide) (by decide) hM2
+  obtain ⟨s12, hs12, k21⟩ := eval_b2m16_round3_step fc w (s := s9) (mBlk := mBlk) 9 10 11
+    find?_head (by solve_find) (by solve_find) (by solve_find)
+    (fun d => eval_b2p_permM (m := mBlk) hM3 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    (fun d => eval_var_eq hM3 d)
+    (fun d => eval_b2p_permM (m := mBlk) hM3 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl d)
+    k20
+  obtain ⟨rfl, hr⟩ := eval_b2m16_finalize_step fc w (hDig := hDig)
+    (hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4r (by decide) (by decide) (by decide) (by decide) hHL)
+    (hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4 (by decide) (by decide) (by decide) (by decide) <|
+     hSkip4r (by decide) (by decide) (by decide) (by decide) hHH)
+    (by simpa only [toFieldExpr, letE, callE, vE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] using k21)
+  subst hs12; subst hs9; subst hs6; subst hs3
+  exact ⟨rfl, hr⟩
+
+omit [Field F] [DecidableEq F] in
+private theorem compress_eq_finalize_rounds
+    (h : Cryptix.CertiBlake2b.Digest64) (m : Cryptix.CertiBlake2b.Block)
+    (tLo tHi : UInt64) (isLast : Bool) :
+    let s0 := Cryptix.CertiBlake2b.initCompressState h tLo tHi isLast
+    let s1 := Cryptix.CertiBlake2b.round 0 s0 m
+    let s2 := Cryptix.CertiBlake2b.round 1 s1 m
+    let s3 := Cryptix.CertiBlake2b.round 2 s2 m
+    let s4 := Cryptix.CertiBlake2b.round 3 s3 m
+    let s5 := Cryptix.CertiBlake2b.round 4 s4 m
+    let s6 := Cryptix.CertiBlake2b.round 5 s5 m
+    let s7 := Cryptix.CertiBlake2b.round 6 s6 m
+    let s8 := Cryptix.CertiBlake2b.round 7 s7 m
+    let s9 := Cryptix.CertiBlake2b.round 8 s8 m
+    let s10 := Cryptix.CertiBlake2b.round 9 s9 m
+    let s11 := Cryptix.CertiBlake2b.round 10 s10 m
+    let s12 := Cryptix.CertiBlake2b.round 11 s11 m
+    Cryptix.CertiBlake2b.finalizeCompress h s12 =
+      Cryptix.CertiBlake2b.compress h m tLo tHi isLast := rfl
+
+private theorem eval_b2m16_build_m {world : World F} {locs : Environment F Nat}
+    {m0 m1 m2 m3 : Vector UInt32 8} {hb he : Heap F} {res : SourceValue F}
+    (hp0 : locs.find? (·.1 == "p0") = some ("p0", .tuple
+      [wordPV (u64OfU32Pair m0[0] m0[1]), wordPV (u64OfU32Pair m0[2] m0[3]),
+       wordPV (u64OfU32Pair m0[4] m0[5]), wordPV (u64OfU32Pair m0[6] m0[7])]))
+    (hp1 : locs.find? (·.1 == "p1") = some ("p1", .tuple
+      [wordPV (u64OfU32Pair m1[0] m1[1]), wordPV (u64OfU32Pair m1[2] m1[3]),
+       wordPV (u64OfU32Pair m1[4] m1[5]), wordPV (u64OfU32Pair m1[6] m1[7])]))
+    (hp2 : locs.find? (·.1 == "p2") = some ("p2", .tuple
+      [wordPV (u64OfU32Pair m2[0] m2[1]), wordPV (u64OfU32Pair m2[2] m2[3]),
+       wordPV (u64OfU32Pair m2[4] m2[5]), wordPV (u64OfU32Pair m2[6] m2[7])]))
+    (hp3 : locs.find? (·.1 == "p3") = some ("p3", .tuple
+      [wordPV (u64OfU32Pair m3[0] m3[1]), wordPV (u64OfU32Pair m3[2] m3[3]),
+       wordPV (u64OfU32Pair m3[4] m3[5]), wordPV (u64OfU32Pair m3[6] m3[7])]))
+    (ev : EvalExpr world [] locs
+      (.array
+        [ .index (.var "p0") 0, .index (.var "p0") 1, .index (.var "p0") 2, .index (.var "p0") 3
+        , .index (.var "p1") 0, .index (.var "p1") 1, .index (.var "p1") 2, .index (.var "p1") 3
+        , .index (.var "p2") 0, .index (.var "p2") 1, .index (.var "p2") 2, .index (.var "p2") 3
+        , .index (.var "p3") 0, .index (.var "p3") 1, .index (.var "p3") 2, .index (.var "p3") 3 ])
+      hb res he) :
+    res = block128PV (words32ToBlock128 m0 m1 m2 m3) ∧ he = hb := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    dm0, dm1, dm2, dm3, dm4, dm5, dm6, dm7, dm8, dm9, dm10, dm11, dm12, dm13, dm14, dm15, rfl⟩ :=
+    evalExpr_array16_inv ev
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp0 rfl dm0
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp0 rfl dm1
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp0 rfl dm2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp0 rfl dm3
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp1 rfl dm4
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp1 rfl dm5
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp1 rfl dm6
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp1 rfl dm7
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp2 rfl dm8
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp2 rfl dm9
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp2 rfl dm10
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp2 rfl dm11
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp3 rfl dm12
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp3 rfl dm13
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp3 rfl dm14
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hp3 rfl dm15
+  exact ⟨rfl, rfl⟩
+
+private theorem eval_b2m16_build_va {world : World F} {locs : Environment F Nat}
+    {hLo : Vector UInt32 8} {hl0 hl1 hl2 hl3 hl4 hl5 hl6 hl7 : SourceValue F}
+    {hb he : Heap F} {res : SourceValue F}
+    (hhLo : .tuple [hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7] = digestWordsVal hLo)
+    (hf : locs.find? (·.1 == "h_lo") = some ("h_lo", .tuple [hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7]))
+    (ev : EvalExpr world [] locs
+      (.array
+        [ .array [.index (.var "h_lo") 0, .index (.var "h_lo") 1]
+        , .array [.index (.var "h_lo") 2, .index (.var "h_lo") 3]
+        , .array [.index (.var "h_lo") 4, .index (.var "h_lo") 5]
+        , .array [.index (.var "h_lo") 6, .index (.var "h_lo") 7] ])
+      hb res he) :
+    res = .tuple
+      [ wordPV (u64OfU32Pair hLo[0] hLo[1]), wordPV (u64OfU32Pair hLo[2] hLo[3])
+      , wordPV (u64OfU32Pair hLo[4] hLo[5]), wordPV (u64OfU32Pair hLo[6] hLo[7]) ] ∧ he = hb := by
+  rw [digestWordsVal_eq_tuple8 hLo] at hhLo
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hhLo
+  rcases hhLo with ⟨r0, r1, r2, r3, r4, r5, r6, r7⟩
+  obtain ⟨_, _, _, _, _, _, _, eva0, eva1, eva2, eva3, rfl⟩ := evalExpr_array4_inv ev
+  obtain ⟨_, _, _, ea00, ea01, rfl⟩ := evalExpr_array2_inv eva0
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea00
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea01
+  obtain ⟨_, _, _, ea10, ea11, rfl⟩ := evalExpr_array2_inv eva1
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea10
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea11
+  obtain ⟨_, _, _, ea20, ea21, rfl⟩ := evalExpr_array2_inv eva2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea20
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea21
+  obtain ⟨_, _, _, ea30, ea31, rfl⟩ := evalExpr_array2_inv eva3
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea30
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hf rfl ea31
+  rw [r0, r1, r2, r3, r4, r5, r6, r7]
+  exact ⟨by simp only [wordPV_u64OfU32Pair], rfl⟩
+
+private theorem eval_b2p_const_u64 (fc : FieldCompatible F) {world : World F} (w : BytesPrimB2World world)
+    {locs : Environment F Nat} {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
+    (hk0 : b0 < 256) (hk1 : b1 < 256) (hk2 : b2 < 256) (hk3 : b3 < 256)
+    (hk4 : b4 < 256) (hk5 : b5 < 256) (hk6 : b6 < 256) (hk7 : b7 < 256)
+    {u : UInt64}
+    (hu : u64OfBytes (UInt8.ofNat b0) (UInt8.ofNat b1) (UInt8.ofNat b2) (UInt8.ofNat b3)
+      (UInt8.ofNat b4) (UInt8.ofNat b5) (UInt8.ofNat b6) (UInt8.ofNat b7) = u)
+    {hb he : Heap F} {res : SourceValue F}
+    (ev : EvalExpr world [] locs
+      (.letValue (.tuple [.bind "cb0", .bind "cb1"])
+        (.call "UInt8::from_fields" (some []) [.literal (b0 : F), .literal (b1 : F)]) <|
+      .letValue (.tuple [.bind "cb2", .bind "cb3"])
+        (.call "UInt8::from_fields" (some []) [.literal (b2 : F), .literal (b3 : F)]) <|
+      .letValue (.tuple [.bind "cb4", .bind "cb5"])
+        (.call "UInt8::from_fields" (some []) [.literal (b4 : F), .literal (b5 : F)]) <|
+      .letValue (.tuple [.bind "cb6", .bind "cb7"])
+        (.call "UInt8::from_fields" (some []) [.literal (b6 : F), .literal (b7 : F)]) <|
+      .array [.var "cb0", .var "cb1", .var "cb2", .var "cb3",
+              .var "cb4", .var "cb5", .var "cb6", .var "cb7"]) hb res he) :
+    res = u64v u ∧ he = hb := by
+  have hFF : ∀ {ls : Environment F Nat} {n0 n1 : String} {x0 x1 : Nat}
+      (hx0 : x0 < 256) (hx1 : x1 < 256) {bN : Aiur.Generic.Expr F} {h0 h1 : Heap F} {r0 : SourceValue F},
+      EvalExpr world [] ls
+        (.letValue (.tuple [.bind n0, .bind n1])
+          (.call "UInt8::from_fields" (some []) [.literal (x0 : F), .literal (x1 : F)]) bN)
+        h0 r0 h1 →
+      EvalExpr world []
+        ((n0, bv (UInt8.ofNat x0)) :: (n1, bv (UInt8.ofNat x1)) :: ls) bN h0 r0 h1 := by
+    intro ls n0 n1 x0 x1 hx0 hx1 bN h0 h1 r0 de
+    obtain ⟨_, _, _, ec, eb⟩ := evalExpr_let_tuple2_inv de
+    obtain ⟨_, _, _, _, e0, e1, cal⟩ := evalExpr_call2_inv ec
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e1
+    obtain ⟨hpair, rfl, na, nb, hna, hnb, hfa, hfb⟩ := w.u32.u8_from_fields _ _ _ _ _ cal
+    have ha : na = x0 := fc (lt_trans hna (by decide)) (lt_trans hx0 (by decide)) (Value.field.inj hfa).symm
+    have hb' : nb = x1 := fc (lt_trans hnb (by decide)) (lt_trans hx1 (by decide)) (Value.field.inj hfb).symm
+    rcases ha.symm with rfl; rcases hb'.symm with rfl
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hpair
+    rcases hpair with ⟨rfl, rfl⟩
+    have hba : (UInt8.ofNat x0).toNat = x0 := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hx0]
+    have hbb : (UInt8.ofNat x1).toNat = x1 := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hx1]
+    simpa [bv, hba, hbb] using eb
+  have e1 := hFF hk0 hk1 ev
+  have e2 := hFF hk2 hk3 e1
+  have e3 := hFF hk4 hk5 e2
+  have e4 := hFF hk6 hk7 e3
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    d0', d1', d2', d3', d4', d5', d6', d7', rfl⟩ := evalExpr_array8_inv e4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d0'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d1'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d2'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d3'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d4'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d5'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d6'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d7'
+  rw [← hu, u64v_ofBytes]; exact ⟨rfl, rfl⟩
+
+private theorem eval_b2p_xor_const_u64 (fc : FieldCompatible F) {world : World F} (w : BytesPrimB2World world)
+    {locs : Environment F Nat} {vNm : String} {u c : UInt64} {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
+    (hk0 : b0 < 256) (hk1 : b1 < 256) (hk2 : b2 < 256) (hk3 : b3 < 256)
+    (hk4 : b4 < 256) (hk5 : b5 < 256) (hk6 : b6 < 256) (hk7 : b7 < 256)
+    (hc : u64OfBytes (UInt8.ofNat b0) (UInt8.ofNat b1) (UInt8.ofNat b2) (UInt8.ofNat b3)
+      (UInt8.ofNat b4) (UInt8.ofNat b5) (UInt8.ofNat b6) (UInt8.ofNat b7) = c)
+    (hv : locs.find? (·.1 == vNm) = some (vNm, u64v u))
+    (hne : ∀ s ∈ ["xc0","xr0","xc1","xr1","xc2","xr2","xc3","xr3","xc4","xr4","xc5","xr5","xc6","xr6"],
+      (s == vNm) = false)
+    {hb he : Heap F} {res : SourceValue F}
+    (ev : EvalExpr world [] locs
+      (.letValue (.tuple [.bind "xc0", .bind "xr0"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 0, .literal (b0 : F)]) <|
+      .letValue (.tuple [.bind "xc1", .bind "xr1"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 1, .literal (b1 : F)]) <|
+      .letValue (.tuple [.bind "xc2", .bind "xr2"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 2, .literal (b2 : F)]) <|
+      .letValue (.tuple [.bind "xc3", .bind "xr3"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 3, .literal (b3 : F)]) <|
+      .letValue (.tuple [.bind "xc4", .bind "xr4"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 4, .literal (b4 : F)]) <|
+      .letValue (.tuple [.bind "xc5", .bind "xr5"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 5, .literal (b5 : F)]) <|
+      .letValue (.tuple [.bind "xc6", .bind "xr6"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 6, .literal (b6 : F)]) <|
+      .letValue (.tuple [.bind "xc7", .bind "xr7"]) (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) 7, .literal (b7 : F)]) <|
+      .array [.var "xc0", .var "xc1", .var "xc2", .var "xc3",
+              .var "xc4", .var "xc5", .var "xc6", .var "xc7"]) hb res he) :
+    res = u64v (c ^^^ u) ∧ he = hb := by
+  have hStep : ∀ {ls : Environment F Nat} {xi ri : String} {i k : Nat} (hi : i < 8) (hk : k < 256)
+      {bN : Aiur.Generic.Expr F} {h0 h1 : Heap F} {r0 : SourceValue F},
+      ls.find? (·.1 == vNm) = some (vNm, u64v u) →
+      EvalExpr world [] ls
+        (.letValue (.tuple [.bind xi, .bind ri])
+          (.call "UInt8::xor_check_right" (some []) [.index (.var vNm) i, .literal (k : F)]) bN)
+        h0 r0 h1 →
+      EvalExpr world []
+        ((xi, bv (u64b u i ^^^ UInt8.ofNat k)) :: (ri, bv (UInt8.ofNat k)) :: ls) bN h0 r0 h1 := by
+    intro ls xi ri i k hi hk bN h0 h1 r0 hfv de
+    obtain ⟨_, _, _, ec, eb⟩ := evalExpr_let_tuple2_inv de
+    obtain ⟨_, _, _, _, du0, du1, cal⟩ := evalExpr_call2_inv ec
+    obtain ⟨rfl, rfl⟩ := eval_b2p_idx_u64v hi hfv du0
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv du1
+    obtain ⟨b, hbEq, hr, rfl⟩ := eval_u8_xor_check_right (fieldCompatible_to_u32 fc) w.b3lib cal
+    have hbn : b.toNat = k :=
+      fc (lt_trans b.toNat_lt (by decide)) (lt_trans hk (by decide)) (Value.field.inj hbEq).symm
+    have hbu : b = UInt8.ofNat k := UInt8.toNat_inj.mp (by rw [hbn, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hk])
+    subst hbu
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+    rcases hr with ⟨rfl, rfl⟩
+    exact eb
+  have hfindV : ∀ (l : Environment F Nat), (∀ p ∈ l, (p.1 == vNm) = false) →
+      (l ++ locs).find? (·.1 == vNm) = some (vNm, u64v u) := by
+    intro l hl
+    induction l with
+    | nil => exact hv
+    | cons p tl ih =>
+      rw [List.cons_append, find?_tail (hl p (List.mem_cons_self ..))]
+      exact ih fun q hq => hl q (List.mem_cons_of_mem _ hq)
+  have e1 := hStep (by decide) hk0 hv ev
+  have e2 := hStep (by decide) hk1 (hfindV [_, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl <;> exact hne _ (by simp))) e1
+  have e3 := hStep (by decide) hk2 (hfindV [_, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e2
+  have e4 := hStep (by decide) hk3 (hfindV [_, _, _, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e3
+  have e5 := hStep (by decide) hk4 (hfindV [_, _, _, _, _, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e4
+  have e6 := hStep (by decide) hk5 (hfindV [_, _, _, _, _, _, _, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e5
+  have e7 := hStep (by decide) hk6 (hfindV [_, _, _, _, _, _, _, _, _, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e6
+  have e8 := hStep (by decide) hk7 (hfindV [_, _, _, _, _, _, _, _, _, _, _, _, _, _] (by intro p hp; simp at hp; rcases hp with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> exact hne _ (by simp))) e7
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    d0', d1', d2', d3', d4', d5', d6', d7', rfl⟩ := evalExpr_array8_inv e8
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d0'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d1'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d2'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d3'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d4'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d5'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d6'
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) d7'
+  have hcb : ∀ k (hk : k < 8), u64b c k =
+      (#[UInt8.ofNat b0, UInt8.ofNat b1, UInt8.ofNat b2, UInt8.ofNat b3,
+         UInt8.ofNat b4, UInt8.ofNat b5, UInt8.ofNat b6, UInt8.ofNat b7])[k]'hk := by
+    intro k hk; rw [← hc]; exact u64b_u64OfBytes _ _ _ _ _ _ _ _ k hk
+  refine ⟨?_, rfl⟩
+  rw [← u64_xor_bytes c u, u64v_ofBytes]
+  simp [hcb, UInt8.xor_comm]
+
+private theorem eval_b2m16_build_vc {world : World F}
+    {locs : Environment F Nat} {hb he : Heap F} {res : SourceValue F}
+    (ev : EvalExpr world [] locs
+      (.array
+        [ .array [.literal ((0xf3bcc908 : Nat) : F), .literal ((0x6a09e667 : Nat) : F)]
+        , .array [.literal ((0x84caa73b : Nat) : F), .literal ((0xbb67ae85 : Nat) : F)]
+        , .array [.literal ((0xfe94f82b : Nat) : F), .literal ((0x3c6ef372 : Nat) : F)]
+        , .array [.literal ((0x5f1d36f1 : Nat) : F), .literal ((0xa54ff53a : Nat) : F)] ])
+      hb res he) :
+    res = .tuple
+      [ wordPV Cryptix.CertiBlake2b.iv.w0, wordPV Cryptix.CertiBlake2b.iv.w1
+      , wordPV Cryptix.CertiBlake2b.iv.w2, wordPV Cryptix.CertiBlake2b.iv.w3 ] ∧ he = hb := by
+  obtain ⟨_, _, _, _, _, _, _, evc0, evc1, evc2, evc3, rfl⟩ := evalExpr_array4_inv ev
+  obtain ⟨_, _, _, e00, e01, rfl⟩ := evalExpr_array2_inv evc0
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e00; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e01
+  obtain ⟨_, _, _, e10, e11, rfl⟩ := evalExpr_array2_inv evc1
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e10; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e11
+  obtain ⟨_, _, _, e20, e21, rfl⟩ := evalExpr_array2_inv evc2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e20; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e21
+  obtain ⟨_, _, _, e30, e31, rfl⟩ := evalExpr_array2_inv evc3
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e30; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e31
+  exact ⟨rfl, rfl⟩
+
+set_option maxHeartbeats 600000 in
+theorem eval_b2m16_compress64_base (fc : FieldCompatible F) {world : World F} (w : BytesPrimB2World world)
+    {hl0 hl1 hl2 hl3 hl4 hl5 hl6 hl7 hh0 hh1 hh2 hh3 hh4 hh5 hh6 hh7 : SourceValue F}
+    {a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7 : SourceValue F}
+    {c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7 : SourceValue F}
+    {vtLo vtHi : SourceValue F} {isLastF : F} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "BytesPrim::b2m16_compress64"
+      [ .tuple [hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7]
+      , .tuple [hh0, hh1, hh2, hh3, hh4, hh5, hh6, hh7]
+      , .tuple [a0, a1, a2, a3, a4, a5, a6, a7]
+      , .tuple [b0, b1, b2, b3, b4, b5, b6, b7]
+      , .tuple [c0, c1, c2, c3, c4, c5, c6, c7]
+      , .tuple [d0, d1, d2, d3, d4, d5, d6, d7]
+      , vtLo, vtHi, .field isLastF ] h r h') :
+    h' = h ∧ ∃ (hLo hHi m0 m1 m2 m3 : Vector UInt32 8) (tLoN tHiN : Nat),
+      tLoN < natLimit ∧ tHiN < natLimit ∧
+      .tuple [hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7] = digestWordsVal hLo ∧
+      .tuple [hh0, hh1, hh2, hh3, hh4, hh5, hh6, hh7] = digestWordsVal hHi ∧
+      .tuple [a0, a1, a2, a3, a4, a5, a6, a7] = digestWordsVal m0 ∧
+      .tuple [b0, b1, b2, b3, b4, b5, b6, b7] = digestWordsVal m1 ∧
+      .tuple [c0, c1, c2, c3, c4, c5, c6, c7] = digestWordsVal m2 ∧
+      .tuple [d0, d1, d2, d3, d4, d5, d6, d7] = digestWordsVal m3 ∧
+      vtLo = .field (tLoN : F) ∧ vtHi = .field (tHiN : F) ∧
+      let out := Cryptix.CertiBlake2b.compress
+        (words8ToDigest64 hLo hHi) (words32ToBlock128 m0 m1 m2 m3)
+        (UInt64.ofNat tLoN) (UInt64.ofNat tHiN) (decide (isLastF ≠ 0))
+      r = .tuple [digestWordsVal (digest64LoWords out), digestWordsVal (digest64HiWords out)] := by
+  have hfn := hasFn_of_mem w.toBytesPrimBaseWorld "BytesPrim::b2m16_compress64"
+    ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+    (toFieldExpr (b2m16Compress64Body "BytesPrim::")) (by simp [expectedBytesPrimFns])
+  obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_toFieldExpr (by decide)) ev
+  simp only [b2m16Compress64Body, b2pConstU64, b2pXorConstU64, toFieldExpr, letE, callE, vE, matchE, litE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map,
+    List.zip_cons_cons, List.zip_nil_right] at body
+  have hStepU : ∀ {locals : Environment F Nat} {bindNm argNm : String}
+      {x0 x1 x2 x3 x4 x5 x6 x7 : SourceValue F} {bNext : Aiur.Generic.Expr F}
+      {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == argNm) = some (argNm, .tuple [x0, x1, x2, x3, x4, x5, x6, x7]) →
+      EvalExpr world [] locals
+        (.letValue (.bind bindNm)
+          (.call "BytesPrim::words8_to_u64x4" (some []) [.var argNm]) bNext) hb res he →
+      ∃ ws : Vector UInt32 8,
+        .tuple [x0, x1, x2, x3, x4, x5, x6, x7] = digestWordsVal ws ∧
+        EvalExpr world []
+          ((bindNm, .tuple [ u64v (u64OfU32Pair ws[0] ws[1])
+                           , u64v (u64OfU32Pair ws[2] ws[3])
+                           , u64v (u64OfU32Pair ws[4] ws[5])
+                           , u64v (u64OfU32Pair ws[6] ws[7]) ]) :: locals)
+          bNext hb res he := by
+    intro locals bindNm argNm x0 x1 x2 x3 x4 x5 x6 x7 bNext hb he res hf de
+    obtain ⟨_, _, evC, evB⟩ := evalExpr_let_bind_inv de
+    obtain ⟨_, _, evV, cal⟩ := evalExpr_call1_inv evC
+    obtain ⟨rfl, rfl⟩ := eval_var_symm hf evV
+    obtain ⟨rfl, ws, hdw, rfl⟩ := w.words8ToU64x4 cal
+    exact ⟨ws, hdw, evB⟩
+  have hStepP : ∀ {locals : Environment F Nat} {bindNm argNm : String}
+      {x0 x1 x2 x3 x4 x5 x6 x7 : SourceValue F} {bNext : Aiur.Generic.Expr F}
+      {hb he : Heap F} {res : SourceValue F},
+      locals.find? (·.1 == argNm) = some (argNm, .tuple [x0, x1, x2, x3, x4, x5, x6, x7]) →
+      EvalExpr world [] locals
+        (.letValue (.bind bindNm)
+          (.call "BytesPrim::words8_to_wordp4" (some []) [.var argNm]) bNext) hb res he →
+      ∃ ws : Vector UInt32 8,
+        .tuple [x0, x1, x2, x3, x4, x5, x6, x7] = digestWordsVal ws ∧
+        EvalExpr world []
+          ((bindNm, .tuple [ wordPV (u64OfU32Pair ws[0] ws[1])
+                           , wordPV (u64OfU32Pair ws[2] ws[3])
+                           , wordPV (u64OfU32Pair ws[4] ws[5])
+                           , wordPV (u64OfU32Pair ws[6] ws[7]) ]) :: locals)
+          bNext hb res he := by
+    intro locals bindNm argNm x0 x1 x2 x3 x4 x5 x6 x7 bNext hb he res hf de
+    obtain ⟨_, _, evC, evB⟩ := evalExpr_let_bind_inv de
+    obtain ⟨_, _, evV, cal⟩ := evalExpr_call1_inv evC
+    obtain ⟨rfl, rfl⟩ := eval_var_symm hf evV
+    obtain ⟨rfl, ws, hdw, rfl⟩ := w.words8ToWordP4 cal
+    exact ⟨ws, hdw, evB⟩
+  obtain ⟨hLo, hhLo, k1⟩ := hStepU (by solve_find) body
+  obtain ⟨hHi, hhHi, k2⟩ := hStepU (by solve_find) k1
+  obtain ⟨m0, hm0, k3⟩ := hStepP (by solve_find) k2
+  obtain ⟨m1, hm1, k4⟩ := hStepP (by solve_find) k3
+  obtain ⟨m2, hm2, k5⟩ := hStepP (by solve_find) k4
+  obtain ⟨m3, hm3, k6⟩ := hStepP (by solve_find) k5
+  obtain ⟨vtl, _, evTl, k7⟩ := evalExpr_let_bind_inv k6
+  obtain ⟨_, _, evVarTl, calTl⟩ := evalExpr_call1_inv evTl
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evVarTl
+  obtain ⟨tLoN, htLoLt, htLoEq, hU64Lo, rfl⟩ := w.u64.from_field _ _ _ _ calTl
+  obtain ⟨_, hvtlEq⟩ := isU64Val_eq_u64v hU64Lo
+  subst hvtlEq
+  obtain ⟨vth, _, evTh, k8⟩ := evalExpr_let_bind_inv k7
+  obtain ⟨_, _, evVarTh, calTh⟩ := evalExpr_call1_inv evTh
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evVarTh
+  obtain ⟨tHiN, htHiLt, htHiEq, hU64Hi, rfl⟩ := w.u64.from_field _ _ _ _ calTh
+  obtain ⟨_, hvthEq⟩ := isU64Val_eq_u64v hU64Hi
+  subst hvthEq
+  -- v12, v13
+  obtain ⟨_, _, evV12, k9⟩ := evalExpr_let_bind_inv k8
+  obtain ⟨rfl, rfl⟩ := eval_b2p_xor_const_u64 fc w
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (c := Cryptix.CertiBlake2b.iv.w4) (by decide) (by solve_find) (by decide) evV12
+  obtain ⟨_, _, evV13, k10⟩ := evalExpr_let_bind_inv k9
+  obtain ⟨rfl, rfl⟩ := eval_b2p_xor_const_u64 fc w
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (c := Cryptix.CertiBlake2b.iv.w5) (by decide) (by solve_find) (by decide) evV13
+  -- v14
+  let f0 : UInt64 := if decide (isLastF ≠ 0) then 0xffffffffffffffff else 0
+  obtain ⟨v14, _, evV14, k11⟩ := evalExpr_let_bind_inv k10
+  have hv14 : ∀ {hb hm : Heap F} {locs : Environment F Nat},
+      locs.find? (·.1 == "is_last") = some ("is_last", .field isLastF) →
+      EvalExpr world [] locs
+        (.matchValue (.var "is_last")
+          [ (.literal ((0 : Nat) : F),
+              .letValue (.tuple [.bind "cb0", .bind "cb1"]) (.call "UInt8::from_fields" (some []) [.literal ((0x6b : Nat) : F), .literal ((0xbd : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb2", .bind "cb3"]) (.call "UInt8::from_fields" (some []) [.literal ((0x41 : Nat) : F), .literal ((0xfb : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb4", .bind "cb5"]) (.call "UInt8::from_fields" (some []) [.literal ((0xab : Nat) : F), .literal ((0xd9 : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb6", .bind "cb7"]) (.call "UInt8::from_fields" (some []) [.literal ((0x83 : Nat) : F), .literal ((0x1f : Nat) : F)]) <|
+              .array [.var "cb0", .var "cb1", .var "cb2", .var "cb3", .var "cb4", .var "cb5", .var "cb6", .var "cb7"])
+          , (.wildcard,
+              .letValue (.tuple [.bind "cb0", .bind "cb1"]) (.call "UInt8::from_fields" (some []) [.literal ((0x94 : Nat) : F), .literal ((0x42 : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb2", .bind "cb3"]) (.call "UInt8::from_fields" (some []) [.literal ((0xbe : Nat) : F), .literal ((0x04 : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb4", .bind "cb5"]) (.call "UInt8::from_fields" (some []) [.literal ((0x54 : Nat) : F), .literal ((0x26 : Nat) : F)]) <|
+              .letValue (.tuple [.bind "cb6", .bind "cb7"]) (.call "UInt8::from_fields" (some []) [.literal ((0x7c : Nat) : F), .literal ((0xe0 : Nat) : F)]) <|
+              .array [.var "cb0", .var "cb1", .var "cb2", .var "cb3", .var "cb4", .var "cb5", .var "cb6", .var "cb7"]) ])
+        hb v14 hm →
+      v14 = u64v (Cryptix.CertiBlake2b.iv.w6 ^^^ f0) ∧ hm = hb := by
+    intro hb hm locs hfIs evM
+    rcases eval_match_lit_wild_inv evM (fun e => eval_var_eq hfIs e) with
+      ⟨h0, ev0⟩ | ⟨hne, ev1⟩
+    · simp only [Nat.cast_zero] at h0; subst h0
+      obtain ⟨rfl, rfl⟩ := eval_b2p_const_u64 fc w
+        (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+        (u := Cryptix.CertiBlake2b.iv.w6) (by decide) ev0
+      have hf0 : f0 = 0 := by simp [f0]
+      rw [hf0, UInt64.xor_zero]; exact ⟨rfl, rfl⟩
+    · simp only [Nat.cast_zero] at hne
+      obtain ⟨rfl, rfl⟩ := eval_b2p_const_u64 fc w
+        (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+        (u := Cryptix.CertiBlake2b.iv.w6 ^^^ 0xffffffffffffffff) (by decide) ev1
+      have hf0 : f0 = 0xffffffffffffffff := by simp [f0, hne]
+      rw [hf0]; exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hv14 (by solve_find) evV14
+  -- v15
+  obtain ⟨v15, _, evV15, k12⟩ := evalExpr_let_bind_inv k11
+  obtain ⟨rfl, rfl⟩ := eval_b2p_const_u64 fc w
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (u := Cryptix.CertiBlake2b.iv.w7) (by decide) evV15
+  -- m
+  let mBlk : Cryptix.CertiBlake2b.Block := words32ToBlock128 m0 m1 m2 m3
+  obtain ⟨vm, _, evM, k13⟩ := evalExpr_let_bind_inv k12
+  obtain ⟨rfl, rfl⟩ := eval_b2m16_build_m (by solve_find) (by solve_find) (by solve_find) (by solve_find) evM
+  -- va
+  obtain ⟨vva, _, evVA, k14⟩ := evalExpr_let_bind_inv k13
+  obtain ⟨rfl, rfl⟩ := eval_b2m16_build_va hhLo (by solve_find) evVA
+  -- vb
+  obtain ⟨vvb, _, evVB, k15⟩ := evalExpr_let_bind_inv k14
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evVB
+  -- vc
+  obtain ⟨vvc, _, evVC, k16⟩ := evalExpr_let_bind_inv k15
+  obtain ⟨rfl, rfl⟩ := eval_b2m16_build_vc evVC
+  -- vd
+  obtain ⟨vvd, _, evVD, k17⟩ := evalExpr_let_bind_inv k16
+  obtain ⟨_, _, _, _, _, _, _, evd0, evd1, evd2, evd3, rfl⟩ := evalExpr_array4_inv evVD
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evd0
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evd1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evd2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) evd3
+  let hDig : Cryptix.CertiBlake2b.Digest64 := words8ToDigest64 hLo hHi
+  let s0 : Cryptix.CertiBlake2b.State :=
+    Cryptix.CertiBlake2b.initCompressState hDig (UInt64.ofNat tLoN) (UInt64.ofNat tHiN) (decide (isLastF ≠ 0))
+  obtain ⟨rfl, hr⟩ := eval_b2m16_compress64_rounds fc w (hDig := hDig) (mBlk := mBlk) (s0 := s0)
+    (by simp only [toFieldExpr, letE, callE, vE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map]; exact k17)
+    (by solve_find) (by solve_find) find?_head
+  rw [compress_eq_finalize_rounds] at hr
+  exact ⟨rfl, hLo, hHi, m0, m1, m2, m3, tLoN, tHiN, htLoLt, htHiLt,
+    hhLo, hhHi, hm0, hm1, hm2, hm3, htLoEq, htHiEq, hr⟩
+
+
+end B2Soundness
+
+end IxCC.AiurBackend.BytesPrimSpec
