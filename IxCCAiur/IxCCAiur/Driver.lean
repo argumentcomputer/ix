@@ -4374,11 +4374,11 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
         (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000
-         else (totLeafCost * 36) / 1000) + activeItems.size * 1000000
+         else (totLeafCost * 20) / 1000) + activeItems.size * 1000000
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
-          (numShardsEst := numShardsEst) (hotPerShardCutoff := 32768)
+          (numShardsEst := numShardsEst) (hotPerShardCutoff := 16384)
       let mut groups := keptExisting
       let mut grpIdx := 0
       for b in uninvBuckets do
