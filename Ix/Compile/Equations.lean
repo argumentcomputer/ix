@@ -33,6 +33,9 @@ public import Ix.Compile.StringEquations
 -- register themselves with `Lean.Meta.getUnfoldEqnFor?` when this module's
 -- initializers run; without them it finds no unfolding theorem.
 import Lean.Elab.PreDefinition
+import Lean.Meta.Tactic.Cases
+import Lean.Meta.Tactic.Refl
+import Lean.AddDecl
 
 public section
 
@@ -45,6 +48,98 @@ structure Association where
   definition : Lean.Name
   equation : Lean.Name
   deriving Inhabited, Repr, BEq
+
+/-- Recursion-depth limit used during equation realization (both for `CoreM`
+and for synchronous kernel checking via `maxRecDepth` in `Core.Context.options`). -/
+private def equationMaxRecDepth : Nat := 100000
+
+/-- Whether `name` is present in the kernel-checked environment `kenv` as a
+realized theorem (or definition, for `unsafe` definitions), excluding missing
+declarations and fallback axioms. -/
+private def isKernelAccepted (kenv : Lean.Kernel.Environment) (name : Lean.Name) : Bool :=
+  match kenv.constants.find? name with
+  | some (.thmInfo _) | some (.defnInfo _) => true
+  | _ => false
+
+/-- Collect error messages emitted into `Core.State.messages` or async
+`Core.State.snapshotTasks` since `(msgStart, snapStart)`. -/
+private def collectErrors (msgStart snapStart : Nat) : CoreM (Array String) := do
+  let st ← getThe Core.State
+  let msgsRef ← IO.mkRef (#[] : Array String)
+  let msgs := st.messages.toArray
+  for i in [msgStart:msgs.size] do
+    let m := msgs[i]!
+    if m.severity == MessageSeverity.error then
+      let s := (← m.toString).trimAscii.toString
+      if !s.isEmpty then
+        msgsRef.modify (·.push s)
+  let snaps := st.snapshotTasks
+  for i in [snapStart:snaps.size] do
+    let tree := snaps[i]!.get
+    tree.forM fun s => do
+      for m in s.diagnostics.msgLog.toArray do
+        if m.severity == MessageSeverity.error then
+          let txt := (← m.toString).trimAscii.toString
+          if !txt.isEmpty then
+            msgsRef.modify (·.push txt)
+  msgsRef.get
+
+/-- Directly prove and synchronously kernel-check `f.eq_def` for a structurally
+recursive definition by splitting its recursive argument (`info.recArgPos`) and
+closing each constructor branch by reflexivity. Produces the exact theorem name,
+universe parameters, and statement of `Lean.Elab.Structural.mkUnfoldEq`.
+Returns `none` (restoring state cleanly) if the direct proof does not apply or
+fails kernel checking. -/
+private def tryDirectStructuralUnfold (declName : Lean.Name)
+    (info : Lean.Elab.Structural.EqnInfo) : MetaM (Option Lean.Name) := do
+  let env ← getEnv
+  let some (.defnInfo di) := env.find? declName | return none
+  if isMatcherCore env declName then
+    return none
+  if ← isProp di.type then
+    return none
+  let unfoldName := mkEqLikeNameFor env info.declName unfoldThmSuffix
+  if isKernelAccepted env.checked.get unfoldName then
+    return some unfoldName
+  let saved ← Core.saveState
+  tryCatchRuntimeEx (do
+    let result? ← withLCtx {} {} <| withNewMCtxDepth <| withoutExporting do
+      withEqnOptions declName do
+        lambdaTelescope info.value fun xs body => do
+          let us := info.levelParams.map mkLevelParam
+          let eqType ← mkEq (mkAppN (mkConst declName us) xs) body
+          let type ← mkForallFVars xs eqType
+          let type ← letToHave type
+          let mvar ← mkFreshExprSyntheticOpaqueMVar type
+          let (fvars, mvarId) ← mvar.mvarId!.introN xs.size
+          let some recFVar := fvars[info.recArgPos]? | return none
+          let subgoals ← mvarId.cases recFVar
+          for sg in subgoals do
+            sg.mvarId.withContext do
+              sg.mvarId.refl
+          let value ← instantiateMVars mvar
+          if value.hasExprMVar || value.hasLevelMVar then
+            return none
+          return some (type, value)
+    match result? with
+    | none =>
+      saved.restore
+      return none
+    | some (type, value) =>
+      addDecl <| Declaration.thmDecl {
+        name := unfoldName
+        levelParams := info.levelParams
+        type
+        value
+      }
+      if isKernelAccepted (← getEnv).checked.get unfoldName then
+        return some unfoldName
+      else
+        saved.restore
+        return none)
+    fun _ => do
+      saved.restore
+      return none
 
 /-- Convert a newly generated kernel `ConstantInfo` to a `Lean.Declaration` for
 kernel-checked replay via `Lean.Environment.addDeclCore`. Returns `none` for
@@ -99,11 +194,21 @@ private partial def topoSortNewConsts (entries : Array (Lean.Name × Lean.Consta
   return out
 
 /-- Run `getUnfoldEqnFor?` sequentially on `names` in small `MetaM` batches so
-`Meta.State` caches are reclaimed between batches instead of growing unboundedly. -/
+`Meta.State` caches are reclaimed between batches instead of growing unboundedly.
+Verifies every realized unfolding theorem was accepted into the kernel-checked
+environment, falling back to `tryDirectStructuralUnfold` for structural defs when
+default equation generation fails or is rejected. -/
 private def realizeBatch (env : Lean.Environment) (names : Array Lean.Name)
     (batchSize : Nat := 32) :
     IO (Lean.Environment × Array Association × Array (Lean.Name × String)) := do
-  let ctx : Core.Context := { fileName := "<ix-equations>", fileMap := default, maxHeartbeats := 0 }
+  let opts := maxHeartbeats.set (maxRecDepth.set {} equationMaxRecDepth) 0
+  let ctx : Core.Context := {
+    fileName := "<ix-equations>"
+    fileMap := default
+    options := opts
+    maxHeartbeats := 0
+    maxRecDepth := equationMaxRecDepth
+  }
   let mut curEnv := env
   let mut found : Array Association := #[]
   let mut failed : Array (Lean.Name × String) := #[]
@@ -115,11 +220,39 @@ private def realizeBatch (env : Lean.Environment) (names : Array Lean.Name)
       let mut e := #[]
       for name in slice do
         let some (.defnInfo _) := (← getEnv).find? name | continue
-        try
-          if let some equation ← getUnfoldEqnFor? name then
+        let structInfo? := Lean.Elab.Structural.eqnInfoExt.find? (← getEnv) name
+        let saved ← Core.saveState
+        let msgStart := saved.messages.unreported.size
+        let snapStart := saved.snapshotTasks.size
+        let outcome ← tryCatchRuntimeEx (do
+            match ← getUnfoldEqnFor? name with
+            | none => pure (Sum.inl none)
+            | some equation =>
+              let kenv := (← getEnv).checked.get
+              if isKernelAccepted kenv equation then
+                pure (Sum.inl (some equation))
+              else
+                let errs ← collectErrors msgStart snapStart
+                let msg :=
+                  if errs.isEmpty then s!"kernel rejected realized unfolding theorem `{equation}`"
+                  else "\n".intercalate errs.toList
+                pure (Sum.inr msg))
+          fun error => do
+            pure (Sum.inr (← error.toMessageData.toString))
+        match outcome with
+        | .inl none => pure ()
+        | .inl (some equation) =>
+          f := f.push { definition := name, equation }
+        | .inr errMsg =>
+          saved.restore
+          let fallback? ← match structInfo? with
+            | some info => tryDirectStructuralUnfold name info
+            | none => pure none
+          match fallback? with
+          | some equation =>
             f := f.push { definition := name, equation }
-        catch error =>
-          e := e.push (name, ← error.toMessageData.toString)
+          | none =>
+            e := e.push (name, errMsg)
       return (f, e)
     let ((f, e), state) ← (action.run' {} {}).toIO ctx { env := curEnv }
     curEnv := state.env
@@ -144,7 +277,7 @@ private def partitionPending (env : Lean.Environment) (names : List Lean.Name) :
   for name in names do
     let some (.defnInfo _) := checkEnv.find? name | continue
     let unfoldName := Lean.Meta.mkEqLikeNameFor checkEnv name Lean.Meta.unfoldThmSuffix
-    if checkEnv.contains unfoldName then
+    if checkEnv.contains unfoldName && isKernelAccepted checkEnv.checked.get unfoldName then
       already := already.push { definition := name, equation := unfoldName }
     else
       defns := defns.push name
@@ -254,9 +387,11 @@ private def realizeWithAdded (env : Lean.Environment) (names : List Lean.Name) :
 /-- Realize `f.eq_def` for every recursive definition among `names`: structural,
 well-founded (including `WellFounded.Nat.fix` fuel encodings), mutual and
 `partial_fixpoint` definitions. Non-recursive definitions and constants that are
-not definitions produce nothing. A definition whose equation generation throws
-is returned with the message, so that a caller reports it instead of dropping
-it. -/
+not definitions produce nothing. Every returned association is verified to have
+been accepted into the kernel-checked environment (`env.checked.get.constants`).
+A definition whose equation generation throws or is rejected by the kernel is
+returned with its error message instead of being dropped or silently reported as
+realized. -/
 def realize (env : Lean.Environment) (names : List Lean.Name) :
     IO (Lean.Environment × Array Association × Array (Lean.Name × String)) := do
   let (env', found, failed, _) ← realizeWithAdded env names

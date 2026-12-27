@@ -114,6 +114,46 @@ pub(crate) enum OptOp {
     pairs: Vec<(usize, Val, Val)>,
     message: String,
   },
+  Alloc {
+    pc: usize,
+    values: Vec<Val>,
+    dest: Option<usize>,
+  },
+  Read {
+    pc: usize,
+    pointer: Val,
+    dest: Vec<Option<usize>>,
+  },
+  Write {
+    pc: usize,
+    pointer: Val,
+    values: Vec<Val>,
+  },
+  AllocSlice {
+    pc: usize,
+    init: Vec<Val>,
+    len: Val,
+    dest: [Option<usize>; 2],
+  },
+  SliceRead {
+    pc: usize,
+    slice: [Val; 2],
+    index: Val,
+    dest: Vec<Option<usize>>,
+  },
+  SliceWrite {
+    pc: usize,
+    slice: [Val; 2],
+    index: Val,
+    values: Vec<Val>,
+  },
+  SliceSub {
+    pc: usize,
+    slice: [Val; 2],
+    start: Val,
+    len: Val,
+    dest: [Option<usize>; 2],
+  },
 }
 
 #[derive(Clone, Debug)]
@@ -286,7 +326,9 @@ fn op_reads_regs(op: &OptOp, out: &mut Vec<usize>) {
         push_val(v);
       }
     },
-    OptOp::Load { pointer, .. } => push_val(*pointer),
+    OptOp::Load { pointer, .. } | OptOp::Read { pointer, .. } => {
+      push_val(*pointer);
+    },
     OptOp::Hint { key, .. } => {
       for &v in key {
         push_val(v);
@@ -297,6 +339,42 @@ fn op_reads_regs(op: &OptOp, out: &mut Vec<usize>) {
         push_val(l);
         push_val(r);
       }
+    },
+    OptOp::Alloc { values, .. } => {
+      for &v in values {
+        push_val(v);
+      }
+    },
+    OptOp::Write { pointer, values, .. } => {
+      push_val(*pointer);
+      for &v in values {
+        push_val(v);
+      }
+    },
+    OptOp::AllocSlice { init, len, .. } => {
+      for &v in init {
+        push_val(v);
+      }
+      push_val(*len);
+    },
+    OptOp::SliceRead { slice, index, .. } => {
+      push_val(slice[0]);
+      push_val(slice[1]);
+      push_val(*index);
+    },
+    OptOp::SliceWrite { slice, index, values, .. } => {
+      push_val(slice[0]);
+      push_val(slice[1]);
+      push_val(*index);
+      for &v in values {
+        push_val(v);
+      }
+    },
+    OptOp::SliceSub { slice, start, len, .. } => {
+      push_val(slice[0]);
+      push_val(slice[1]);
+      push_val(*start);
+      push_val(*len);
     },
   }
 }
@@ -338,12 +416,19 @@ fn op_writes_regs(op: &OptOp, out: &mut Vec<usize>) {
     OptOp::Call { dest, .. }
     | OptOp::Map { dest, .. }
     | OptOp::Load { dest, .. }
-    | OptOp::Hint { dest, .. } => {
+    | OptOp::Hint { dest, .. }
+    | OptOp::Read { dest, .. }
+    | OptOp::SliceRead { dest, .. } => {
       for d in dest.iter().flatten() {
         out.push(*d);
       }
     },
-    OptOp::Store { dest, .. } => {
+    OptOp::AllocSlice { dest, .. } | OptOp::SliceSub { dest, .. } => {
+      for d in dest.iter().flatten() {
+        out.push(*d);
+      }
+    },
+    OptOp::Store { dest, .. } | OptOp::Alloc { dest, .. } => {
       if let Some(d) = *dest {
         out.push(d);
       }
@@ -352,7 +437,9 @@ fn op_writes_regs(op: &OptOp, out: &mut Vec<usize>) {
     | OptOp::CheckNe { .. }
     | OptOp::Guard { .. }
     | OptOp::BumpTally { .. }
-    | OptOp::Assert { .. } => {},
+    | OptOp::Assert { .. }
+    | OptOp::Write { .. }
+    | OptOp::SliceWrite { .. } => {},
   }
 }
 
@@ -469,6 +556,63 @@ fn build_initial_blocks(f: &NativeFunction, modulus: u64) -> Vec<OptBlock> {
             dest: *dest,
             left: Val::Reg(*left),
             right: Val::Reg(*right),
+          });
+        },
+        NativeOp::Alloc { values, dest } => {
+          ops.push(OptOp::Alloc {
+            pc,
+            values: values.iter().map(|&r| Val::Reg(r)).collect(),
+            dest: Some(*dest),
+          });
+        },
+        NativeOp::Read { pointer, dest } => {
+          ops.push(OptOp::Read {
+            pc,
+            pointer: Val::Reg(*pointer),
+            dest: dest.iter().map(|&d| Some(d)).collect(),
+          });
+        },
+        NativeOp::Write { pointer, values } => {
+          ops.push(OptOp::Write {
+            pc,
+            pointer: Val::Reg(*pointer),
+            values: values.iter().map(|&r| Val::Reg(r)).collect(),
+          });
+        },
+        NativeOp::AllocSlice { init, len, dest } => {
+          ops.push(OptOp::AllocSlice {
+            pc,
+            init: init.iter().map(|&r| Val::Reg(r)).collect(),
+            len: Val::Reg(*len),
+            dest: [Some(dest[0]), Some(dest[1])],
+          });
+        },
+        NativeOp::SliceLen { slice, dest } => {
+          ops.push(OptOp::Assign { dest: *dest, value: Val::Reg(slice[1]) });
+        },
+        NativeOp::SliceRead { slice, index, dest } => {
+          ops.push(OptOp::SliceRead {
+            pc,
+            slice: [Val::Reg(slice[0]), Val::Reg(slice[1])],
+            index: Val::Reg(*index),
+            dest: dest.iter().map(|&d| Some(d)).collect(),
+          });
+        },
+        NativeOp::SliceWrite { slice, index, values } => {
+          ops.push(OptOp::SliceWrite {
+            pc,
+            slice: [Val::Reg(slice[0]), Val::Reg(slice[1])],
+            index: Val::Reg(*index),
+            values: values.iter().map(|&r| Val::Reg(r)).collect(),
+          });
+        },
+        NativeOp::SliceSub { slice, start, len, dest } => {
+          ops.push(OptOp::SliceSub {
+            pc,
+            slice: [Val::Reg(slice[0]), Val::Reg(slice[1])],
+            start: Val::Reg(*start),
+            len: Val::Reg(*len),
+            dest: [Some(dest[0]), Some(dest[1])],
           });
         },
         NativeOp::Guard { tests, message } => {
@@ -1436,6 +1580,117 @@ fn eval_block(
           }
         }
       },
+      OptOp::Alloc { pc, values, dest } => {
+        let resolved: Vec<Val> =
+          values.iter().map(|&v| local.resolve_val(v, state)).collect();
+        if let Some(d) = *dest {
+          local.kill(d);
+          state[d] = ConstLat::Top;
+        }
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::Alloc { pc: *pc, values: resolved, dest: *dest });
+        }
+      },
+      OptOp::Read { pc, pointer, dest } => {
+        let ptr = local.resolve_val(*pointer, state);
+        for d in dest.iter().flatten() {
+          local.kill(*d);
+          state[*d] = ConstLat::Top;
+        }
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::Read {
+            pc: *pc,
+            pointer: ptr,
+            dest: dest.clone(),
+          });
+        }
+      },
+      OptOp::Write { pc, pointer, values } => {
+        let ptr = local.resolve_val(*pointer, state);
+        let resolved: Vec<Val> =
+          values.iter().map(|&v| local.resolve_val(v, state)).collect();
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::Write {
+            pc: *pc,
+            pointer: ptr,
+            values: resolved,
+          });
+        }
+      },
+      OptOp::AllocSlice { pc, init, len, dest } => {
+        let resolved_init: Vec<Val> =
+          init.iter().map(|&v| local.resolve_val(v, state)).collect();
+        let resolved_len = local.resolve_val(*len, state);
+        for d in dest.iter().flatten() {
+          local.kill(*d);
+          state[*d] = ConstLat::Top;
+        }
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::AllocSlice {
+            pc: *pc,
+            init: resolved_init,
+            len: resolved_len,
+            dest: *dest,
+          });
+        }
+      },
+      OptOp::SliceRead { pc, slice, index, dest } => {
+        let resolved_slice = [
+          local.resolve_val(slice[0], state),
+          local.resolve_val(slice[1], state),
+        ];
+        let resolved_index = local.resolve_val(*index, state);
+        for d in dest.iter().flatten() {
+          local.kill(*d);
+          state[*d] = ConstLat::Top;
+        }
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::SliceRead {
+            pc: *pc,
+            slice: resolved_slice,
+            index: resolved_index,
+            dest: dest.clone(),
+          });
+        }
+      },
+      OptOp::SliceWrite { pc, slice, index, values } => {
+        let resolved_slice = [
+          local.resolve_val(slice[0], state),
+          local.resolve_val(slice[1], state),
+        ];
+        let resolved_index = local.resolve_val(*index, state);
+        let resolved_values: Vec<Val> =
+          values.iter().map(|&v| local.resolve_val(v, state)).collect();
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::SliceWrite {
+            pc: *pc,
+            slice: resolved_slice,
+            index: resolved_index,
+            values: resolved_values,
+          });
+        }
+      },
+      OptOp::SliceSub { pc, slice, start, len, dest } => {
+        let resolved_slice = [
+          local.resolve_val(slice[0], state),
+          local.resolve_val(slice[1], state),
+        ];
+        let resolved_start = local.resolve_val(*start, state);
+        let resolved_len = local.resolve_val(*len, state);
+        for d in dest.iter().flatten() {
+          local.kill(*d);
+          state[*d] = ConstLat::Top;
+        }
+        if rewritten_out.is_some() {
+          new_ops.push(OptOp::SliceSub {
+            pc: *pc,
+            slice: resolved_slice,
+            start: resolved_start,
+            len: resolved_len,
+            dest: *dest,
+          });
+        }
+      },
     }
   }
 
@@ -1938,7 +2193,9 @@ fn dce_and_dead_div(blocks: &mut [OptBlock], num_regs: usize) {
           OptOp::Call { dest, .. }
           | OptOp::Map { dest, .. }
           | OptOp::Load { dest, .. }
-          | OptOp::Hint { dest, .. } => {
+          | OptOp::Hint { dest, .. }
+          | OptOp::Read { dest, .. }
+          | OptOp::SliceRead { dest, .. } => {
             let mut seen = HashSet::new();
             for slot in dest.iter_mut().rev() {
               if let Some(d) = *slot
@@ -1949,7 +2206,18 @@ fn dce_and_dead_div(blocks: &mut [OptBlock], num_regs: usize) {
               }
             }
           },
-          OptOp::Store { dest, .. } => {
+          OptOp::AllocSlice { dest, .. } | OptOp::SliceSub { dest, .. } => {
+            let mut seen = HashSet::new();
+            for slot in dest.iter_mut().rev() {
+              if let Some(d) = *slot
+                && (!bit_get(&live, d) || !seen.insert(d))
+              {
+                *slot = None;
+                changed = true;
+              }
+            }
+          },
+          OptOp::Store { dest, .. } | OptOp::Alloc { dest, .. } => {
             if let Some(d) = *dest
               && !bit_get(&live, d)
             {
@@ -1961,7 +2229,9 @@ fn dce_and_dead_div(blocks: &mut [OptBlock], num_regs: usize) {
           | OptOp::CheckNe { .. }
           | OptOp::Guard { .. }
           | OptOp::BumpTally { .. }
-          | OptOp::Assert { .. } => {},
+          | OptOp::Assert { .. }
+          | OptOp::Write { .. }
+          | OptOp::SliceWrite { .. } => {},
         }
 
         // Update live set for surviving op `idx`.
@@ -2175,7 +2445,7 @@ fn visit_op_read_vals_mut(op: &mut OptOp, mut f: impl FnMut(&mut Val)) {
         f(v);
       }
     },
-    OptOp::Load { pointer, .. } => f(pointer),
+    OptOp::Load { pointer, .. } | OptOp::Read { pointer, .. } => f(pointer),
     OptOp::Hint { key, .. } => {
       for v in key {
         f(v);
@@ -2186,6 +2456,42 @@ fn visit_op_read_vals_mut(op: &mut OptOp, mut f: impl FnMut(&mut Val)) {
         f(l);
         f(r);
       }
+    },
+    OptOp::Alloc { values, .. } => {
+      for v in values {
+        f(v);
+      }
+    },
+    OptOp::Write { pointer, values, .. } => {
+      f(pointer);
+      for v in values {
+        f(v);
+      }
+    },
+    OptOp::AllocSlice { init, len, .. } => {
+      for v in init {
+        f(v);
+      }
+      f(len);
+    },
+    OptOp::SliceRead { slice, index, .. } => {
+      f(&mut slice[0]);
+      f(&mut slice[1]);
+      f(index);
+    },
+    OptOp::SliceWrite { slice, index, values, .. } => {
+      f(&mut slice[0]);
+      f(&mut slice[1]);
+      f(index);
+      for v in values {
+        f(v);
+      }
+    },
+    OptOp::SliceSub { slice, start, len, .. } => {
+      f(&mut slice[0]);
+      f(&mut slice[1]);
+      f(start);
+      f(len);
     },
   }
 }
@@ -2232,12 +2538,19 @@ fn remap_opt_regs(blocks: &mut [OptBlock], color: &[usize]) {
         OptOp::Call { dest, .. }
         | OptOp::Map { dest, .. }
         | OptOp::Load { dest, .. }
-        | OptOp::Hint { dest, .. } => {
+        | OptOp::Hint { dest, .. }
+        | OptOp::Read { dest, .. }
+        | OptOp::SliceRead { dest, .. } => {
           for d in dest.iter_mut().flatten() {
             *d = color[*d];
           }
         },
-        OptOp::Store { dest, .. } => {
+        OptOp::AllocSlice { dest, .. } | OptOp::SliceSub { dest, .. } => {
+          for d in dest.iter_mut().flatten() {
+            *d = color[*d];
+          }
+        },
+        OptOp::Store { dest, .. } | OptOp::Alloc { dest, .. } => {
           if let Some(d) = dest {
             *d = color[*d];
           }
@@ -2246,7 +2559,9 @@ fn remap_opt_regs(blocks: &mut [OptBlock], color: &[usize]) {
         | OptOp::CheckNe { .. }
         | OptOp::Guard { .. }
         | OptOp::BumpTally { .. }
-        | OptOp::Assert { .. } => {},
+        | OptOp::Assert { .. }
+        | OptOp::Write { .. }
+        | OptOp::SliceWrite { .. } => {},
       }
     }
     visit_term_read_vals_mut(&mut b.term, map_val);
@@ -2666,10 +2981,12 @@ pub(crate) fn compute_stack_plan(funcs: &[OptFunction]) -> StackPlan {
 /// Identify functions whose memo tables or bodies are heavy enough (recursive,
 /// deep acyclic stack, touching ROM via `Load`/`Store`, executing wide-domain
 /// arithmetic hints like `BytesLe`/`IxccDivMod`, or transitively calling heavy
-/// helpers) that software `prefetch_call` is worthwhile. Tiny cache-hot leaf
-/// helpers (like 2-op field addition) stay excluded so we do not waste cycles
-/// hashing keys for L1-resident helpers.
+/// helpers) that software `prefetch_call` is worthwhile. Push-log functions
+/// (`no_memoize` or `is_mutable`) have no `QueryTable` and are always excluded,
+/// as are tiny cache-hot leaf helpers (like 2-op field addition) so we do not
+/// waste cycles hashing keys for L1-resident helpers.
 pub(crate) fn compute_heavy_callees(
+  plan: &aiur::native::NativePlan,
   funcs: &[OptFunction],
   stack_plan: &StackPlan,
   program: &aiur::Program,
@@ -2680,7 +2997,7 @@ pub(crate) fn compute_heavy_callees(
     .iter()
     .enumerate()
     .map(|(id, f)| {
-      if f.inputs == 0 {
+      if f.inputs == 0 || plan.no_memoize || plan.functions[id].is_mutable {
         return false;
       }
       if !stack_plan.skip_grow[id] {
@@ -2710,12 +3027,16 @@ pub(crate) fn compute_heavy_callees(
 
   // Propagate heaviness to callers of heavy wide-domain functions (e.g.
   // `divmod_56`, `xor32`, `add64_32`, `mix64_32`), keeping `inputs == 0`
-  // functions non-heavy.
+  // and push-log (`no_memoize` / `is_mutable`) functions non-heavy.
   let mut changed = true;
   while changed {
     changed = false;
     for (id, f) in funcs.iter().enumerate() {
-      if heavy[id] || f.inputs == 0 {
+      if heavy[id]
+        || f.inputs == 0
+        || plan.no_memoize
+        || plan.functions[id].is_mutable
+      {
         continue;
       }
       let calls_heavy = f.blocks.iter().any(|b| {
@@ -2930,7 +3251,14 @@ pub(crate) fn block_early_prefetches(
           }
           break;
         },
-        OptOp::Store { .. } => break,
+        OptOp::Store { .. }
+        | OptOp::Alloc { .. }
+        | OptOp::Read { .. }
+        | OptOp::Write { .. }
+        | OptOp::AllocSlice { .. }
+        | OptOp::SliceRead { .. }
+        | OptOp::SliceWrite { .. }
+        | OptOp::SliceSub { .. } => break,
         _ => {
           op_writes_regs(sop, &mut writes);
           for &r in &writes {
@@ -2981,7 +3309,14 @@ pub(crate) fn call_wrapper_entry_prefetches(
         }
         break;
       },
-      OptOp::Store { .. } => break,
+      OptOp::Store { .. }
+      | OptOp::Alloc { .. }
+      | OptOp::Read { .. }
+      | OptOp::Write { .. }
+      | OptOp::AllocSlice { .. }
+      | OptOp::SliceRead { .. }
+      | OptOp::SliceWrite { .. }
+      | OptOp::SliceSub { .. } => break,
       _ => {},
     }
   }
@@ -3023,6 +3358,7 @@ mod tests {
         inputs: 2,
         outputs: 1,
         registers: 4,
+        is_mutable: false,
         initial: vec![(2, 1)],
         entries: vec![
           NativeEntry {
@@ -3081,6 +3417,7 @@ mod tests {
       inputs: 2,
       outputs: 1,
       registers: 5,
+      is_mutable: false,
       initial: vec![(2, 1)],
       entries: vec![
         NativeEntry {
@@ -3140,6 +3477,7 @@ mod tests {
       inputs: 2,
       outputs: 1,
       registers: 3,
+      is_mutable: false,
       initial: vec![],
       entries: vec![
         NativeEntry {
@@ -3191,6 +3529,7 @@ mod tests {
       inputs: 3,
       outputs: 1,
       registers: 4,
+      is_mutable: false,
       initial: vec![],
       entries: vec![
         NativeEntry {
@@ -3238,6 +3577,130 @@ mod tests {
         .iter()
         .any(|op| matches!(op, OptOp::Assign { value: Val::Arg(2), .. })),
       "duplicate-dest copy must preserve pre-copy r2 load into r0: {ops:?}"
+    );
+  }
+
+  #[test]
+  fn mutable_ram_and_slice_ops_survive_dce_with_dead_dest_masking() {
+    let func = NativeFunction {
+      name: "dead_ram_and_slice".into(),
+      inputs: 1,
+      outputs: 1,
+      registers: 12,
+      is_mutable: true,
+      initial: vec![(1, 0), (2, 4)],
+      entries: vec![
+        // Dead-dest Alloc must survive for clock + RAM cell allocation.
+        NativeEntry {
+          pc: 0,
+          instructions: 1,
+          op: NativeOp::Alloc { values: vec![0], dest: 3 },
+          next: Some(1),
+        },
+        // Live Alloc -> Read (dead dest) -> Write.
+        NativeEntry {
+          pc: 1,
+          instructions: 1,
+          op: NativeOp::Alloc { values: vec![0], dest: 4 },
+          next: Some(2),
+        },
+        NativeEntry {
+          pc: 2,
+          instructions: 1,
+          op: NativeOp::Read { pointer: 4, dest: vec![5] },
+          next: Some(3),
+        },
+        NativeEntry {
+          pc: 3,
+          instructions: 1,
+          op: NativeOp::Write { pointer: 4, values: vec![0] },
+          next: Some(4),
+        },
+        // AllocSlice -> SliceSub (dead dests, must keep bounds check!) -> SliceLen -> SliceRead (dead) -> SliceWrite.
+        NativeEntry {
+          pc: 4,
+          instructions: 1,
+          op: NativeOp::AllocSlice { init: vec![0], len: 2, dest: [6, 7] },
+          next: Some(5),
+        },
+        NativeEntry {
+          pc: 5,
+          instructions: 1,
+          op: NativeOp::SliceSub {
+            slice: [6, 7],
+            start: 1,
+            len: 2,
+            dest: [8, 9],
+          },
+          next: Some(6),
+        },
+        NativeEntry {
+          pc: 6,
+          instructions: 1,
+          op: NativeOp::SliceLen { slice: [6, 7], dest: 10 },
+          next: Some(7),
+        },
+        NativeEntry {
+          pc: 7,
+          instructions: 1,
+          op: NativeOp::SliceRead { slice: [6, 7], index: 1, dest: vec![11] },
+          next: Some(8),
+        },
+        NativeEntry {
+          pc: 8,
+          instructions: 1,
+          op: NativeOp::SliceWrite {
+            slice: [6, 7],
+            index: 1,
+            values: vec![10],
+          },
+          next: Some(9),
+        },
+        NativeEntry {
+          pc: 9,
+          instructions: 1,
+          op: NativeOp::Return { values: vec![10] },
+          next: None,
+        },
+      ],
+    };
+    let opt = optimize_function(&func, GOLDILOCKS, 1, &[]);
+    let ops: Vec<&OptOp> =
+      opt.blocks.iter().flat_map(|b| b.ops.iter()).collect();
+    assert!(
+      ops.iter().any(|op| matches!(op, OptOp::Alloc { pc: 0, dest: None, .. })),
+      "dead Alloc must survive with dest=None: {ops:?}"
+    );
+    assert!(
+      ops.iter().any(
+        |op| matches!(op, OptOp::Read { pc: 2, dest, .. } if dest == &[None])
+      ),
+      "dead Read must survive with masked dest: {ops:?}"
+    );
+    assert!(
+      ops.iter().any(|op| matches!(op, OptOp::Write { pc: 3, .. })),
+      "Write must survive: {ops:?}"
+    );
+    assert!(
+      ops.iter().any(|op| matches!(op, OptOp::AllocSlice { pc: 4, .. })),
+      "AllocSlice must survive: {ops:?}"
+    );
+    assert!(
+      ops.iter().any(|op| matches!(
+        op,
+        OptOp::SliceSub { pc: 5, dest: [None, None], .. }
+      )),
+      "dead SliceSub must survive with dest=[None, None]: {ops:?}"
+    );
+    assert!(
+      ops
+        .iter()
+        .any(|op| matches!(op, OptOp::SliceRead { pc: 7, dest, .. } if dest == &[None])),
+      "dead SliceRead must survive with masked dest: {ops:?}"
+    );
+    assert!(
+      ops.iter().any(|op| matches!(op, OptOp::SliceWrite { pc: 8, .. })),
+      "SliceWrite must survive: {ops:?}"
     );
   }
 }

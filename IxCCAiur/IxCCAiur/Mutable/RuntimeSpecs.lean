@@ -4,139 +4,297 @@ import IxCCAiur.Mutable.HeapModel
 set_option autoImplicit false
 set_option backward.do.legacy false
 
-/-! # Perceus/FBIP & Dynamic `MutSlice` Array Runtime Bridge & Big-Step Specs (`IxCCAiur.Mutable.RuntimeSpecs`)
+/-! # Size-Class Perceus/FBIP & Dynamic `MutSlice` Array Runtime Bridge & Big-Step Specs (`IxCCAiur.Mutable.RuntimeSpecs`)
 
-Bridges the abstract physical intrusive free-list RAM (`HeapModel.PhysState`) to concrete
-Mutable Aiur values and RAM (`MutSourceValue F` / `MutRam F`) under interleaved `Cell` and
-`MutSlice<Val>` allocations:
-- RAM address `0` stores the root free-list head `fl : &mut OptCell` (`flPtr`).
-- Every physical cell `a < st.cells.length` lives at `cellAddr a` (`0 < cellAddr a < ram.length`),
-  with `cellAddr` injective on `[0, st.cells.length)` and `cellAddr a = 0` for `a ≥ st.cells.length`.
-- Every live array cell owns a backing `MutSlice<Val>` `[base, base + cap)` disjoint from `0`,
-  all cell header addresses, and all other live array cells' backing slices.
+Bridges the 3-size-class physical intrusive free-list RAM (`HeapModel.PhysState`) to concrete
+Mutable Aiur values and RAM (`MutSourceValue F` / `MutRam F`) under interleaved `CellS`/`CellM`/`CellL`
+and `MutSlice<Val>` allocations:
+- RAM address `0` stores the root 3-bucket free-list tuple `fl : &mut (OptCellS, OptCellM, OptCellL)` (`flPtr`).
+- Every physical cell `a < st.cells.length` has a fixed size class `cellClass a : SizeClass` and lives at
+  `cellAddr a` (`0 < cellAddr a < ram.length`), with `cellAddr` injective on `[0, st.cells.length)` and
+  `cellAddr a = 0` for `a ≥ st.cells.length`.
+- Every live array cell (always in `.small`, `ObjBodyS::Arr`) owns a backing `MutSlice<Val>`
+  `[base, base + cap)` disjoint from `0`, all cell header addresses, and all other live array cells'
+  backing slices.
 
 Main components:
-1. **Concrete Representation Relations:** `flPtr`, `cellPtr`, `encOptCell`, `OptAddrLive`,
+1. **Size-Class Bridge & Concrete Representation Relations:** `toRepClass`, `toHeapClass`, `flPtr`,
+   `cellPtrOf`, `cellPtr`, `encOptCellOf`, `encOptCell`, `encFreeLists`, `OptAddrLive`, `OptAddrLiveOf`,
    `CellAddrExtends`, `EncVal`, `EncBody`, `EncCell`, `CellOwnsSlice`, `SliceDisjoint`, `RamRel`,
-   `BodyFreshForRam`, `RamHeadersOnly`, `RamPreservesOutsideHeaders`, and canonical constructor
-   predicates, together with typing/well-formedness, monotonicity, and RAM update lemmas.
+   `BodyFreshForRam`, `RamHeadersOnly`, `RamPreservesOutsideHeaders`, and canonical constructor predicates,
+   together with typing/well-formedness, monotonicity, and RAM update lemmas.
 2. **Runtime World Predicate (`RuntimeEnv`) & `ListPins`:**
-   Bundles constructor-table invariants, `PrimSpec.HasPrims`, `p_gcd`, `p_pow`, and exact lookups
-   for all 24 runtime helpers, plus bidirectional `ListPins` bridges to `IxCC.Fir.listCtors`.
-3. **SmallCast, List/Array Indexing, Big-Step Inversion, Trap Impossibility, and Strong Induction:**
+   Bundles constructor-table invariants, `PrimSpec.HasPrims`, `p_gcd`, `p_pow`, and exact lookups for all
+   34 size-class runtime helpers, plus bidirectional `ListPins` bridges to `IxCC.Fir.listCtors`.
+3. **SmallCast, List/Array Indexing, Big-Step Inversion, Trap Impossibility, `selectArm`, & Strong Induction:**
    `EvalExprWith` covering all 5 slice operations and `evalFn_strong_ind`.
 4. **Pure Recursive Extra Primitives:** `p_gcd_sound` and `p_pow_sound`.
-5. **Core 6 Perceus Helpers + 6 Loop Helpers + All 12 `ArrOp` Entry Specs.**
+5. **Core Size-Class Perceus Helpers (`rt_free_push_s/m/l`, `rt_alloc_cell_s/m/l`, `rt_rc_inc`,
+   `rt_rc_dec_s/m/l`, `rt_rc_dec`, `rt_drop_slot`, `rt_ensure_unique_s/m/l`, `rt_ensure_unique`) +
+   6 Loop Helpers + All 12 `ArrOp` Entry Specs.**
 -/
 
 namespace IxCCAiur.Mutable
 
 open Aiur.Mutable
-open IxCCAiur.Mutable.HeapModel
+open IxCCAiur.Mutable.HeapModel hiding SizeClass sizeClassOfCtor
+
+/-! ## 0. Size-Class Conversion Bridge (`Rep.SizeClass` ↔ `HeapModel.SizeClass`) -/
+
+/-- Map a `HeapModel.SizeClass` to the corresponding `Rep.lean` `SizeClass`. -/
+def toRepClass : HeapModel.SizeClass → SizeClass
+  | .small => .small
+  | .medium => .medium
+  | .large => .large
+
+/-- Map a `Rep.lean` `SizeClass` to the corresponding `HeapModel.SizeClass`. -/
+def toHeapClass : SizeClass → HeapModel.SizeClass
+  | .small => .small
+  | .medium => .medium
+  | .large => .large
+
+@[simp] theorem toRepClass_toHeapClass (sc : SizeClass) : toRepClass (toHeapClass sc) = sc := by
+  cases sc <;> rfl
+
+@[simp] theorem toHeapClass_toRepClass (sc : HeapModel.SizeClass) :
+    toHeapClass (toRepClass sc) = sc := by
+  cases sc <;> rfl
+
+theorem toHeapClass_inj {a b : SizeClass} (h : toHeapClass a = toHeapClass b) : a = b := by
+  cases a <;> cases b <;> simp [toHeapClass] at h ⊢
+
+theorem toRepClass_inj {a b : HeapModel.SizeClass} (h : toRepClass a = toRepClass b) : a = b := by
+  cases a <;> cases b <;> simp [toRepClass] at h ⊢
+
+theorem toHeapClass_sizeClassOfCtor (ctor : IxCC.Fir.CtorInfo) :
+    toHeapClass (sizeClassOfCtor ctor) = HeapModel.sizeClassOfCtor ctor := by
+  unfold sizeClassOfCtor HeapModel.sizeClassOfCtor
+  by_cases h1 : ctor.key = .arr ∨ ctor.arity ≤ 2
+  · have hb : (ctor.key == .arr || decide (ctor.arity ≤ 2)) = true := by
+      rcases h1 with hk | ha
+      · simp [hk]
+      · simp [ha]
+    simp [h1, hb, toHeapClass]
+  · have hne : ctor.key ≠ .arr := fun h => h1 (Or.inl h)
+    have hgt : ¬ ctor.arity ≤ 2 := fun h => h1 (Or.inr h)
+    have hb : (ctor.key == .arr || decide (ctor.arity ≤ 2)) = false := by
+      simp [hne, hgt]
+    by_cases h2 : ctor.arity ≤ 5 <;> simp [h1, hb, h2, toHeapClass]
+
+theorem toRepClass_sizeClassOfCtor (ctor : IxCC.Fir.CtorInfo) :
+    toRepClass (HeapModel.sizeClassOfCtor ctor) = sizeClassOfCtor ctor := by
+  rw [← toHeapClass_sizeClassOfCtor, toRepClass_toHeapClass]
+
+theorem toHeapClass_sizeClassOfArity {ctor : IxCC.Fir.CtorInfo} (h : ctor.key ≠ .arr) :
+    toHeapClass (sizeClassOfArity ctor.arity) = HeapModel.sizeClassOfCtor ctor := by
+  rw [← sizeClassOfCtor_of_ne_arr h, toHeapClass_sizeClassOfCtor]
+
+@[simp] theorem sizeClassOfBody_arr_ctor (len : Nat) (fs : List PhysVal) :
+    HeapModel.sizeClassOfBody { ctor := IxCC.Fir.arrInfo len, fields := fs } = .small := by
+  simp [HeapModel.sizeClassOfBody, HeapModel.sizeClassOfCtor, IxCC.Fir.arrInfo]
+
+theorem sizeClassOfBody_physResetShell (ctor : IxCC.Fir.CtorInfo) :
+    HeapModel.sizeClassOfBody (physResetShell ctor) = HeapModel.sizeClassOfCtor ctor := rfl
+
+theorem cellTyOf_inj {a b : SizeClass} (h : cellTyOf a = cellTyOf b) : a = b := by
+  cases a <;> cases b <;> simp [cellTyOf, cellSTy, cellMTy, cellLTy,
+    cellSEnumName, cellMEnumName, cellLEnumName] at h ⊢
+
+theorem mutCellTyOf_inj {a b : SizeClass} (h : mutCellTyOf a = mutCellTyOf b) : a = b := by
+  cases a <;> cases b <;> simp [mutCellTyOf, mutCellSTy, mutCellMTy, mutCellLTy,
+    cellSTy, cellMTy, cellLTy, cellSEnumName, cellMEnumName, cellLEnumName] at h ⊢
 
 /-! ## 1. Concrete Value, Slice, & RAM Encoding -/
 
-/-- RAM pointer to the root free-list head cell (`fl : &mut OptCell`) at address `0`. -/
-def flPtr {F : Type} : MutSourceValue F := .mutPtr optCellTy 0
+/-- RAM pointer to the root 3-bucket free-list tuple (`fl : &mut FreeLists`) at address `0`. -/
+def flPtr {F : Type} : MutSourceValue F := .mutPtr freeListsTy 0
 
-/-- RAM pointer to physical heap cell `a` (`p : &mut Cell`) at address `cellAddr a`. -/
-def cellPtr {F : Type} (cellAddr : Nat → Nat) (a : Nat) : MutSourceValue F :=
-  .mutPtr cellTy (cellAddr a)
+/-- RAM pointer to physical heap cell `a` of size class `sc` (`p : &mut Cell<sc>`)
+at address `cellAddr a`. -/
+def cellPtrOf {F : Type} (sc : SizeClass) (cellAddr : Nat → Nat) (a : Nat) : MutSourceValue F :=
+  .mutPtr (cellTyOf sc) (cellAddr a)
 
-/-- Concrete `OptCell` encoding of an optional physical cell address. -/
-def encOptCell {F : Type} (cellAddr : Nat → Nat) : Option Nat → MutSourceValue F
+/-- RAM pointer to physical heap cell `a` using its size class `cellClass a`. -/
+def cellPtr {F : Type} (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (a : Nat) :
+    MutSourceValue F :=
+  cellPtrOf (cellClass a) cellAddr a
+
+/-- Concrete per-size-class `OptCellS/M/L` encoding of an optional physical cell address
+(stored inside `FreeLists` and `Cell<sc>::Free`). -/
+def encOptCellOf {F : Type} (sc : SizeClass) (cellAddr : Nat → Nat) :
+    Option Nat → MutSourceValue F
+  | none => .construct (optCellEnumNameOf sc) "None" []
+  | some a => .construct (optCellEnumNameOf sc) "Some" [cellPtrOf sc cellAddr a]
+
+/-- Concrete unified `OptCell` encoding of an optional reset-slot cell address
+(`None`, `SomeS`, `SomeM`, `SomeL`). -/
+def encOptCell {F : Type} (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) :
+    Option Nat → MutSourceValue F
   | none => .construct optCellEnumName "None" []
-  | some a => .construct optCellEnumName "Some" [cellPtr cellAddr a]
+  | some a =>
+      .construct optCellEnumName (optSomeCtorOf (cellClass a))
+        [cellPtrOf (cellClass a) cellAddr a]
+
+/-- Concrete 3-bucket `FreeLists` tuple `(OptCellS, OptCellM, OptCellL)` encoding
+`st`'s three size-class free-list heads at RAM address `0`. -/
+def encFreeLists {F : Type} (cellAddr : Nat → Nat) (st : PhysState) : MutSourceValue F :=
+  .tuple [
+    encOptCellOf .small cellAddr st.flS,
+    encOptCellOf .medium cellAddr st.flM,
+    encOptCellOf .large cellAddr st.flL
+  ]
 
 /-- An optional physical cell address points to a live cell slot (`0 < cellAddr a`). -/
 def OptAddrLive (cellAddr : Nat → Nat) (o : Option Nat) : Prop :=
   ∀ a, o = some a → 0 < cellAddr a
 
-/-- Monotone extension of the cell-address map: every previously allocated cell keeps its
-exact RAM address. -/
-def CellAddrExtends (cellAddr cellAddr' : Nat → Nat) : Prop :=
-  ∀ a, 0 < cellAddr a → cellAddr' a = cellAddr a
+/-- An optional physical cell address points to a live cell slot of size class `sc`
+(`0 < cellAddr a ∧ cellClass a = sc`). -/
+def OptAddrLiveOf (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (sc : SizeClass) (o : Option Nat) : Prop :=
+  ∀ a, o = some a → 0 < cellAddr a ∧ cellClass a = sc
 
-theorem CellAddrExtends.refl (cellAddr : Nat → Nat) : CellAddrExtends cellAddr cellAddr :=
-  fun _ _ => rfl
+theorem OptAddrLiveOf.toLive {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {sc : SizeClass} {o : Option Nat} (h : OptAddrLiveOf cellAddr cellClass sc o) :
+    OptAddrLive cellAddr o :=
+  fun a ha => (h a ha).1
 
-theorem CellAddrExtends.trans {c₁ c₂ c₃ : Nat → Nat}
-    (h₁₂ : CellAddrExtends c₁ c₂) (h₂₃ : CellAddrExtends c₂ c₃) : CellAddrExtends c₁ c₃ := by
+/-- Monotone extension of the cell-address and size-class maps: every previously allocated cell
+keeps both its exact RAM address and its size class. -/
+def CellAddrExtends (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass) : Prop :=
+  ∀ a, 0 < cellAddr a → cellAddr' a = cellAddr a ∧ cellClass' a = cellClass a
+
+theorem CellAddrExtends.refl (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) :
+    CellAddrExtends cellAddr cellClass cellAddr cellClass :=
+  fun _ _ => ⟨rfl, rfl⟩
+
+theorem CellAddrExtends.trans {c₁ c₂ c₃ : Nat → Nat} {k₁ k₂ k₃ : Nat → SizeClass}
+    (h₁₂ : CellAddrExtends c₁ k₁ c₂ k₂) (h₂₃ : CellAddrExtends c₂ k₂ c₃ k₃) :
+    CellAddrExtends c₁ k₁ c₃ k₃ := by
   intro a ha
-  have h1 := h₁₂ a ha
-  rw [h₂₃ a (by omega), h1]
+  obtain ⟨ha12, hk12⟩ := h₁₂ a ha
+  obtain ⟨ha23, hk23⟩ := h₂₃ a (by omega)
+  exact ⟨ha23.trans ha12, hk23.trans hk12⟩
 
-theorem OptAddrLive.mono {c₁ c₂ : Nat → Nat} {o : Option Nat}
-    (hext : CellAddrExtends c₁ c₂) (hl : OptAddrLive c₁ o) : OptAddrLive c₂ o := by
+theorem OptAddrLive.mono {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass} {o : Option Nat}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂) (hl : OptAddrLive c₁ o) : OptAddrLive c₂ o := by
   intro a ha
   have hpos := hl a ha
-  rw [hext a hpos]
+  rw [(hext a hpos).1]
   exact hpos
 
-theorem encOptCell_eq_of_extends {F : Type} {c₁ c₂ : Nat → Nat} {o : Option Nat}
-    (hext : CellAddrExtends c₁ c₂) (hl : OptAddrLive c₁ o) :
-    (encOptCell c₂ o : MutSourceValue F) = encOptCell c₁ o := by
+theorem OptAddrLiveOf.mono {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass}
+    {sc : SizeClass} {o : Option Nat}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂) (hl : OptAddrLiveOf c₁ k₁ sc o) :
+    OptAddrLiveOf c₂ k₂ sc o := by
+  intro a ha
+  obtain ⟨hpos, hcl⟩ := hl a ha
+  obtain ⟨haEq, hkEq⟩ := hext a hpos
+  exact ⟨by omega, hkEq.trans hcl⟩
+
+theorem encOptCellOf_eq_of_extends {F : Type} {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass}
+    {sc : SizeClass} {o : Option Nat}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂) (hl : OptAddrLive c₁ o) :
+    (encOptCellOf sc c₂ o : MutSourceValue F) = encOptCellOf sc c₁ o := by
   cases o with
   | none => rfl
   | some a =>
-    simp only [encOptCell, cellPtr]
-    rw [hext a (hl a rfl)]
+    simp only [encOptCellOf, cellPtrOf]
+    rw [(hext a (hl a rfl)).1]
+
+theorem encOptCell_eq_of_extends {F : Type} {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass}
+    {o : Option Nat}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂) (hl : OptAddrLive c₁ o) :
+    (encOptCell c₂ k₂ o : MutSourceValue F) = encOptCell c₁ k₁ o := by
+  cases o with
+  | none => rfl
+  | some a =>
+    obtain ⟨haEq, hkEq⟩ := hext a (hl a rfl)
+    simp only [encOptCell, cellPtrOf, haEq, hkEq]
+
+theorem encFreeLists_eq_of_extends {F : Type} {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass}
+    {st : PhysState}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂)
+    (hfl : ∀ sc : SizeClass, OptAddrLiveOf c₁ k₁ sc (st.flOf (toHeapClass sc))) :
+    (encFreeLists c₂ st : MutSourceValue F) = encFreeLists c₁ st := by
+  have hS : OptAddrLive c₁ st.flS := (hfl .small).toLive
+  have hM : OptAddrLive c₁ st.flM := (hfl .medium).toLive
+  have hL : OptAddrLive c₁ st.flL := (hfl .large).toLive
+  simp only [encFreeLists]
+  rw [encOptCellOf_eq_of_extends hext hS,
+      encOptCellOf_eq_of_extends hext hM,
+      encOptCellOf_eq_of_extends hext hL]
 
 /-- Concrete encoding relation between `HeapModel.PhysVal` and Mutable Aiur `Val` values. -/
 inductive EncVal {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
-    (cellAddr : Nat → Nat) : PhysVal → MutSourceValue F → Prop where
+    (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) :
+    PhysVal → MutSourceValue F → Prop where
   | nat {n : Nat} {lo hi : F} (hU64 : PrimSpec.U64Val lo hi n) :
-      EncVal ctors cellAddr (.imm (.lit (.nat n)))
+      EncVal ctors cellAddr cellClass (.imm (.lit (.nat n)))
         (.construct valEnumName "N" [.field lo, .field hi])
   | erased :
-      EncVal ctors cellAddr (.imm .erased) (.construct valEnumName "E" [])
+      EncVal ctors cellAddr cellClass (.imm .erased) (.construct valEnumName "E" [])
   | ctor0 {c : IxCC.Fir.CtorInfo} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
       (hNeArr : c.key ≠ .arr)
       (hEntry : ctorEntry? ctors c.key = some (idx, entry))
       (hArity : entry.arity = 0)
       (hFieldless : c.fieldless = true) :
-      EncVal ctors cellAddr (.imm (.ctor0 c)) (.construct valEnumName "C0" [.field (idx : F)])
+      EncVal ctors cellAddr cellClass (.imm (.ctor0 c))
+        (.construct valEnumName "C0" [.field (idx : F)])
   | arr0 :
-      EncVal ctors cellAddr (.imm (.ctor0 (IxCC.Fir.arrInfo 0)))
+      EncVal ctors cellAddr cellClass (.imm (.ctor0 (IxCC.Fir.arrInfo 0)))
         (.construct valEnumName "Arr0" [])
   | ptr {a : Nat} (hLive : 0 < cellAddr a) :
-      EncVal ctors cellAddr (.ptr a) (.construct valEnumName "P" [cellPtr cellAddr a])
+      EncVal ctors cellAddr cellClass (.ptr a)
+        (.construct valEnumName (valPtrCtorOf (cellClass a))
+          [cellPtrOf (cellClass a) cellAddr a])
 
 theorem EncVal.nat_of_lt {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {n : Nat} (hn : n < natLimit) :
-    EncVal ctors cellAddr (.imm (.lit (.nat n)))
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {n : Nat} (hn : n < natLimit) :
+    EncVal ctors cellAddr cellClass (.imm (.lit (.nat n)))
       (.construct valEnumName "N"
         [.field ((n % 2 ^ 32 : Nat) : F), .field ((n / 2 ^ 32 : Nat) : F)]) :=
   .nat (PrimSpec.U64Val.of_lt_natLimit hn)
 
 theorem EncVal.mono {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {c₁ c₂ : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F}
-    (hext : CellAddrExtends c₁ c₂) (h : EncVal ctors c₁ pv mv) :
-    EncVal ctors c₂ pv mv := by
+    {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass} {pv : PhysVal} {mv : MutSourceValue F}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂) (h : EncVal ctors c₁ k₁ pv mv) :
+    EncVal ctors c₂ k₂ pv mv := by
   cases h with
   | nat hU => exact .nat hU
   | erased => exact .erased
   | ctor0 hNe hE hA hFl => exact .ctor0 hNe hE hA hFl
   | arr0 => exact .arr0
   | @ptr a hLive =>
-    have hEq := hext a hLive
+    obtain ⟨haEq, hkEq⟩ := hext a hLive
     have hLive' : 0 < c₂ a := by omega
-    simpa [cellPtr, hEq] using EncVal.ptr (F := F) (ctors := ctors) hLive'
+    simpa [cellPtrOf, haEq, hkEq] using EncVal.ptr (F := F) (ctors := ctors) (cellClass := k₂) hLive'
 
-/-- Concrete encoding relation between `HeapModel.PhysBody` and `ObjBody` values
-(either a non-nullary user constructor `B<idx>(...)` or a non-empty dynamic array `Arr(len, data)`). -/
+/-- Concrete encoding relation between `HeapModel.PhysBody` and arity-bucketed `ObjBodyS/M/L`
+values (reset shell `Shell`, arity-bucketed constructor `A<k>(idx, fields...)`, or dynamic array
+`ObjBodyS::Arr(len, data)` in `.small`). -/
 inductive EncBody {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
-    (cellAddr : Nat → Nat) (ram : MutRam F) :
-    PhysBody → MutSourceValue F → Prop where
-  | mk {pb : PhysBody} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
-      {fieldVals : List (MutSourceValue F)}
+    (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (ram : MutRam F) :
+    SizeClass → PhysBody → MutSourceValue F → Prop where
+  | shell {pb : PhysBody} {sc : SizeClass}
+      (hNeArr : pb.ctor.key ≠ .arr)
+      (hClass : sizeClassOfCtor pb.ctor = sc)
+      (hErased : ∀ u ∈ pb.fields, u = .imm .erased) :
+      EncBody ctors cellAddr cellClass ram sc pb
+        (.construct (objBodyEnumNameOf sc) "Shell" [])
+  | ctor {pb : PhysBody} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+      {fieldVals : List (MutSourceValue F)} {sc : SizeClass}
       (hNeArr : pb.ctor.key ≠ .arr)
       (hEntry : ctorEntry? ctors pb.ctor.key = some (idx, entry))
       (hArityPos : entry.arity > 0)
       (hCtorArity : pb.ctor.arity = entry.arity)
+      (hClass : sizeClassOfArity entry.arity = sc)
       (hFieldsLen : pb.fields.length = entry.arity)
-      (hFields : List.Forall₂ (EncVal ctors cellAddr) pb.fields fieldVals) :
-      EncBody ctors cellAddr ram pb (.construct objBodyEnumName (bodyCtorName idx) fieldVals)
+      (hFields : List.Forall₂ (EncVal ctors cellAddr cellClass) pb.fields fieldVals) :
+      EncBody ctors cellAddr cellClass ram sc pb
+        (.construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+          (.field (idx : F) :: fieldVals))
   | arr {pb : PhysBody} {len base cap : Nat}
       (hCtor : pb.ctor = IxCC.Fir.arrInfo len)
       (hLenPos : 1 ≤ len)
@@ -147,33 +305,58 @@ inductive EncBody {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
       (hBaseEnd : base + cap ≤ ram.length)
       (hElems : ∀ j (hj : j < len),
         ∃ v, ram[base + j]? = some v ∧
-          EncVal ctors cellAddr (pb.fields[j]'(by omega)) v)
+          EncVal ctors cellAddr cellClass (pb.fields[j]'(by omega)) v)
       (hSlots : ∀ j < cap,
         ∃ v, ram[base + j]? = some v ∧
           v.type = valTy ∧ v.wellFormed (repEnums ctors) = true) :
-      EncBody ctors cellAddr ram pb
-        (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap])
+      EncBody ctors cellAddr cellClass ram .small pb
+        (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap])
 
-/-- Concrete encoding relation between `HeapModel.PhysCell` and `Cell` values. -/
+/-- Concrete encoding relation between `HeapModel.PhysCell` and `CellS/M/L` values. -/
 inductive EncCell {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
-    (cellAddr : Nat → Nat) (ram : MutRam F) :
-    PhysCell → MutSourceValue F → Prop where
-  | live {rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
+    (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (ram : MutRam F) :
+    SizeClass → PhysCell → MutSourceValue F → Prop where
+  | live {sc : SizeClass} {rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
       (hRcPos : 1 ≤ rc)
       (hRcLt : rc < rcLimit)
-      (hBody : EncBody ctors cellAddr ram pb mv) :
-      EncCell ctors cellAddr ram (.live rc pb)
-        (.construct cellEnumName "Live" [.field (rc : F), mv])
-  | free {next : Option Nat} (hNext : OptAddrLive cellAddr next) :
-      EncCell ctors cellAddr ram (.free next)
-        (.construct cellEnumName "Free" [encOptCell cellAddr next])
+      (hBody : EncBody ctors cellAddr cellClass ram sc pb mv) :
+      EncCell ctors cellAddr cellClass ram sc (.live rc pb)
+        (.construct (cellEnumNameOf sc) "Live" [.field (rc : F), mv])
+  | free {sc : SizeClass} {next : Option Nat}
+      (hNext : OptAddrLiveOf cellAddr cellClass sc next) :
+      EncCell ctors cellAddr cellClass ram sc (.free (toHeapClass sc) next)
+        (.construct (cellEnumNameOf sc) "Free" [encOptCellOf sc cellAddr next])
 
-/-- Inversion lemma for `EncBody` on an `ObjBody::Arr(lenF, mutSlice valTy base cap)` value. -/
+theorem encBody_sizeClass {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : EncBody ctors cellAddr cellClass ram sc pb mv) :
+    HeapModel.sizeClassOfBody pb = toHeapClass sc := by
+  cases h with
+  | shell _ hClass _ =>
+    rw [← hClass, toHeapClass_sizeClassOfCtor]; rfl
+  | ctor hNeArr _ _ hCtorArity hClass _ _ =>
+    rw [← hClass, ← hCtorArity, toHeapClass_sizeClassOfArity hNeArr]; rfl
+  | arr hCtor _ _ _ _ _ _ _ _ =>
+    simp [HeapModel.sizeClassOfBody, HeapModel.sizeClassOfCtor, hCtor,
+      IxCC.Fir.arrInfo, toHeapClass]
+
+theorem encCell_sizeClass {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pc : PhysCell} {cv : MutSourceValue F}
+    (h : EncCell ctors cellAddr cellClass ram sc pc cv) :
+    pc.sizeClass = toHeapClass sc := by
+  cases h with
+  | live _ _ hBody => exact encBody_sizeClass hBody
+  | free _ => rfl
+
+/-- Inversion lemma for `EncBody` on an `ObjBodyS::Arr(lenF, mutSlice valTy base cap)` value. -/
 theorem encBody_arr_inv {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pb : PhysBody}
-    {lenF : F} {base cap : Nat}
-    (h : EncBody ctors cellAddr ram pb
-      (.construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap])) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {lenF : F} {base cap : Nat}
+    (h : EncBody ctors cellAddr cellClass ram sc pb
+      (.construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap])) :
+    sc = .small ∧
     ∃ len : Nat,
       lenF = (len : F) ∧
       pb.ctor = IxCC.Fir.arrInfo len ∧
@@ -182,30 +365,35 @@ theorem encBody_arr_inv {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
       0 < base ∧ base + cap ≤ ram.length ∧
       (∀ j (hj : j < pb.fields.length),
         ∃ v, ram[base + j]? = some v ∧
-          EncVal ctors cellAddr (pb.fields[j]'hj) v) ∧
+          EncVal ctors cellAddr cellClass (pb.fields[j]'hj) v) ∧
       (∀ j < cap,
         ∃ v, ram[base + j]? = some v ∧
           v.type = valTy ∧ v.wellFormed (repEnums ctors) = true) := by
-  generalize hmv : (MutValue.construct objBodyEnumName "Arr"
+  generalize hmv : (MutValue.construct objBodySEnumName "Arr"
     [.field lenF, .mutSlice valTy base cap] : MutSourceValue F) = mv at h
   cases h with
-  | mk _ _ _ _ _ _ =>
+  | shell _ _ _ =>
     simp only [MutValue.construct.injEq] at hmv
-    exact absurd hmv.2.1.symm (bodyCtorName_ne_arr _)
+    exact absurd hmv.2.1 (by decide)
+  | ctor _ _ _ _ _ _ _ =>
+    simp only [MutValue.construct.injEq] at hmv
+    exact absurd hmv.2.1.symm (arityCtorName_ne_arr _)
   | arr hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos hBaseEnd hElems hSlots =>
     simp only [MutValue.construct.injEq, List.cons.injEq, MutValue.field.injEq,
       MutValue.mutSlice.injEq] at hmv
     obtain ⟨_, _, rfl, ⟨_, rfl, rfl⟩, _⟩ := hmv
-    exact ⟨_, rfl, hCtor, hLenPos, hLenLeCap, hCapLt, hFieldsLen, hBasePos, hBaseEnd,
+    exact ⟨rfl, _, rfl, hCtor, hLenPos, hLenLeCap, hCapLt, hFieldsLen, hBasePos, hBaseEnd,
       fun j hj => hElems j (by omega), hSlots⟩
 
-/-- Inversion lemma for `EncCell` on a `Cell::Live(rcF, ObjBody::Arr(lenF, mutSlice valTy base cap))` value. -/
+/-- Inversion lemma for `EncCell` on a
+`CellS::Live(rcF, ObjBodyS::Arr(lenF, mutSlice valTy base cap))` value. -/
 theorem encCell_live_arr_inv {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pc : PhysCell}
-    {rcF lenF : F} {base cap : Nat}
-    (h : EncCell ctors cellAddr ram pc
-      (.construct cellEnumName "Live"
-        [.field rcF, .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap]])) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pc : PhysCell} {rcF lenF : F} {base cap : Nat}
+    (h : EncCell ctors cellAddr cellClass ram sc pc
+      (.construct cellSEnumName "Live"
+        [.field rcF, .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap]])) :
+    sc = .small ∧
     ∃ (rc len : Nat) (pb : PhysBody),
       pc = .live rc pb ∧
       rcF = (rc : F) ∧ 1 ≤ rc ∧ rc < rcLimit ∧
@@ -216,30 +404,33 @@ theorem encCell_live_arr_inv {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorI
       0 < base ∧ base + cap ≤ ram.length ∧
       (∀ j (hj : j < pb.fields.length),
         ∃ v, ram[base + j]? = some v ∧
-          EncVal ctors cellAddr (pb.fields[j]'hj) v) ∧
+          EncVal ctors cellAddr cellClass (pb.fields[j]'hj) v) ∧
       (∀ j < cap,
         ∃ v, ram[base + j]? = some v ∧
           v.type = valTy ∧ v.wellFormed (repEnums ctors) = true) := by
-  generalize hcv : (MutValue.construct cellEnumName "Live"
-    [.field rcF, .construct objBodyEnumName "Arr"
+  generalize hcv : (MutValue.construct cellSEnumName "Live"
+    [.field rcF, .construct objBodySEnumName "Arr"
       [.field lenF, .mutSlice valTy base cap]] : MutSourceValue F) = cv at h
   cases h with
   | free _ => simp [MutValue.construct.injEq] at hcv
   | @live rc pb mvBody hRcPos hRcLt hBody =>
     simp only [MutValue.construct.injEq, List.cons.injEq, MutValue.field.injEq] at hcv
-    obtain ⟨_, _, rfl, rfl, _⟩ := hcv
-    obtain ⟨len, rfl, hCtor, hLP, hLC, hCL, hFL, hBP, hBE, hEl, hSl⟩ := encBody_arr_inv hBody
-    exact ⟨rc, len, pb, rfl, rfl, hRcPos, hRcLt, rfl, hCtor, hLP, hLC, hCL, hFL, hBP, hBE, hEl, hSl⟩
+    obtain ⟨hEn, _, rfl, rfl, _⟩ := hcv
+    have hsc : sc = .small := cellEnumNameOf_inj hEn.symm
+    subst hsc
+    obtain ⟨_, len, rfl, hCtor, hLP, hLC, hCL, hFL, hBP, hBE, hEl, hSl⟩ := encBody_arr_inv hBody
+    exact ⟨rfl, rc, len, pb, rfl, rfl, hRcPos, hRcLt, rfl, hCtor, hLP, hLC, hCL, hFL, hBP, hBE, hEl, hSl⟩
 
-/-- Cell `a` in `(st, cellAddr, ram)` is a live array cell owning backing slice `[base, base + cap)`. -/
+/-- Cell `a` in `(st, cellAddr, ram)` is a live `.small` array cell owning backing slice
+`[base, base + cap)`. -/
 def CellOwnsSlice {F : Type} (st : PhysState) (cellAddr : Nat → Nat) (ram : MutRam F)
     (a base cap : Nat) : Prop :=
   ∃ (rc : Nat) (pb : PhysBody) (rcF lenF : F),
     a < st.cells.length ∧
     st.cells[a]? = some (PhysCell.live rc pb) ∧
     pb.ctor.key = .arr ∧
-    ram[cellAddr a]? = some (.construct cellEnumName "Live"
-      [.field rcF, .construct objBodyEnumName "Arr"
+    ram[cellAddr a]? = some (.construct cellSEnumName "Live"
+      [.field rcF, .construct objBodySEnumName "Arr"
         [.field lenF, .mutSlice valTy base cap]])
 
 /-- A slice `[base, base + cap)` in `ram` is disjoint from address `0`, every physical cell header
@@ -251,24 +442,27 @@ def SliceDisjoint {F : Type} (st : PhysState) (cellAddr : Nat → Nat) (ram : Mu
   (∀ a' b' c', CellOwnsSlice st cellAddr ram a' b' c' →
     base + cap ≤ b' ∨ b' + c' ≤ base)
 
-/-- Concrete RAM invariant:
-- RAM cell `0` holds `encOptCell cellAddr st.flHead`.
-- Every physical cell `a < st.cells.length` sits at an injective positive address `cellAddr a < ram.length`
-  encoding `st.cells[a]`; addresses `a ≥ st.cells.length` map to `0` (so any cell read/write on
-  an out-of-range cell fails closed with a type mismatch against `optCellTy`).
+/-- Concrete 3-bucket size-class RAM invariant:
+- RAM cell `0` holds `encFreeLists cellAddr st` (`(OptCellS, OptCellM, OptCellL)`).
+- Every physical cell `a < st.cells.length` has size class `cellClass a` and sits at an injective
+  positive address `cellAddr a < ram.length` encoding `st.cells[a]` at type `cellTyOf (cellClass a)`;
+  addresses `a ≥ st.cells.length` map to `0` (so any cell read/write on an out-of-range cell fails
+  closed with a type mismatch against `freeListsTy`).
 - Every live array cell's backing slice `[base, base + cap)` is disjoint from all cell headers and
   all other live array cells' backing slices. -/
 structure RamRel {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
-    (st : PhysState) (cellAddr : Nat → Nat) (ram : MutRam F) : Prop where
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (ram : MutRam F) : Prop where
   ramPos : 0 < ram.length
-  flAt0 : ram[0]? = some (encOptCell cellAddr st.flHead)
-  flLive : OptAddrLive cellAddr st.flHead
+  flAt0 : ram[0]? = some (encFreeLists cellAddr st)
+  flLive : ∀ sc : SizeClass, OptAddrLiveOf cellAddr cellClass sc (st.flOf (toHeapClass sc))
   addrPos : ∀ a < st.cells.length, 0 < cellAddr a ∧ cellAddr a < ram.length
   addrOut : ∀ a, st.cells.length ≤ a → cellAddr a = 0
   addrInj : ∀ a₁ a₂, a₁ < st.cells.length → a₂ < st.cells.length →
     cellAddr a₁ = cellAddr a₂ → a₁ = a₂
   cellEnc : ∀ a (ha : a < st.cells.length),
-    ∃ mv, ram[cellAddr a]? = some mv ∧ EncCell ctors cellAddr ram (st.cells[a]'ha) mv
+    ∃ mv, ram[cellAddr a]? = some mv ∧
+      EncCell ctors cellAddr cellClass ram (cellClass a) (st.cells[a]'ha) mv
   sliceNoCell : ∀ a base cap, CellOwnsSlice st cellAddr ram a base cap →
     ∀ a' < st.cells.length, ¬ (base ≤ cellAddr a' ∧ cellAddr a' < base + cap)
   sliceDisj : ∀ a₁ b₁ c₁ a₂ b₂ c₂,
@@ -276,14 +470,14 @@ structure RamRel {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
     CellOwnsSlice st cellAddr ram a₂ b₂ c₂ →
     a₁ ≠ a₂ → b₁ + c₁ ≤ b₂ ∨ b₂ + c₂ ≤ b₁
 
-/-- `mv` encodes `pb`, and if `pb` is an array body, its backing slice is fresh (`SliceDisjoint`)
-with respect to `(st, cellAddr, ram)`. -/
+/-- `mv` encodes `pb` at size class `sc`, and if `pb` is an array body, its backing slice is fresh
+(`SliceDisjoint`) with respect to `(st, cellAddr, ram)`. -/
 def BodyFreshForRam {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
-    (st : PhysState) (cellAddr : Nat → Nat) (ram : MutRam F)
-    (pb : PhysBody) (mv : MutSourceValue F) : Prop :=
-  EncBody ctors cellAddr ram pb mv ∧
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (ram : MutRam F)
+    (sc : SizeClass) (pb : PhysBody) (mv : MutSourceValue F) : Prop :=
+  EncBody ctors cellAddr cellClass ram sc pb mv ∧
   ∀ lenF base cap,
-    mv = .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap] →
+    mv = .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap] →
     SliceDisjoint st cellAddr ram base cap
 
 /-- `ram'` has the same length as `ram` and agrees with `ram` outside `{0} ∪ {cellAddr b | b < n}`. -/
@@ -311,53 +505,127 @@ def PhysState.canonicalCtors (ctors : List IxCC.Lam.CtorInfo) (st : PhysState) :
 
 /-! ### Value Type, Well-Formedness, & Monotonicity Lemmas -/
 
-@[simp] theorem flPtr_type {F : Type} : (flPtr : MutSourceValue F).type = mutOptCellTy := by
-  simp [flPtr, MutValue.type, mutOptCellTy]
+@[simp] theorem flPtr_type {F : Type} : (flPtr : MutSourceValue F).type = mutFreeListsTy := by
+  simp [flPtr, MutValue.type, mutFreeListsTy]
 
-@[simp] theorem cellPtr_type {F : Type} (cellAddr : Nat → Nat) (a : Nat) :
-    (cellPtr cellAddr a : MutSourceValue F).type = mutCellTy := by
-  simp [cellPtr, MutValue.type, mutCellTy]
+@[simp] theorem cellPtrOf_type {F : Type} (sc : SizeClass) (cellAddr : Nat → Nat) (a : Nat) :
+    (cellPtrOf sc cellAddr a : MutSourceValue F).type = mutCellTyOf sc := by
+  cases sc <;> simp [cellPtrOf, MutValue.type, mutCellTyOf, mutCellSTy, mutCellMTy, mutCellLTy,
+    cellTyOf]
 
-@[simp] theorem encOptCell_type {F : Type} (cellAddr : Nat → Nat) (o : Option Nat) :
-    (encOptCell cellAddr o : MutSourceValue F).type = optCellTy := by
+@[simp] theorem cellPtr_type {F : Type} (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (a : Nat) :
+    (cellPtr cellAddr cellClass a : MutSourceValue F).type = mutCellTyOf (cellClass a) :=
+  cellPtrOf_type (cellClass a) cellAddr a
+
+@[simp] theorem encOptCellOf_type {F : Type} (sc : SizeClass) (cellAddr : Nat → Nat)
+    (o : Option Nat) :
+    (encOptCellOf sc cellAddr o : MutSourceValue F).type = optCellTyOf sc := by
+  cases o <;> cases sc <;> simp [encOptCellOf, MutValue.type, optCellTyOf, optCellEnumNameOf,
+    optCellSTy, optCellMTy, optCellLTy]
+
+@[simp] theorem encOptCell_type {F : Type} (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (o : Option Nat) :
+    (encOptCell cellAddr cellClass o : MutSourceValue F).type = optCellTy := by
   cases o <;> simp [encOptCell, MutValue.type, optCellTy]
 
+@[simp] theorem encFreeLists_type {F : Type} (cellAddr : Nat → Nat) (st : PhysState) :
+    (encFreeLists cellAddr st : MutSourceValue F).type = freeListsTy := by
+  simp [encFreeLists, MutValue.type, freeListsTy, optCellTyOf]
+
 theorem encVal_type {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F}
-    (h : EncVal ctors cellAddr pv mv) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pv : PhysVal} {mv : MutSourceValue F}
+    (h : EncVal ctors cellAddr cellClass pv mv) :
     mv.type = valTy := by
   cases h <;> simp [MutValue.type, valTy]
 
 theorem encBody_type {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pb : PhysBody} {mv : MutSourceValue F}
-    (h : EncBody ctors cellAddr ram pb mv) :
-    mv.type = objBodyTy := by
-  cases h <;> simp [MutValue.type, objBodyTy]
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : EncBody ctors cellAddr cellClass ram sc pb mv) :
+    mv.type = objBodyTyOf sc := by
+  cases h with
+  | shell _ _ _ =>
+    cases sc <;> simp [MutValue.type, objBodyTyOf, objBodyEnumNameOf,
+      objBodySTy, objBodyMTy, objBodyLTy]
+  | ctor _ _ _ _ _ _ _ =>
+    cases sc <;> simp [MutValue.type, objBodyTyOf, objBodyEnumNameOf,
+      objBodySTy, objBodyMTy, objBodyLTy]
+  | arr _ _ _ _ _ _ _ _ _ =>
+    simp [MutValue.type, objBodyTyOf, objBodySTy]
 
 theorem encCell_type {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pc : PhysCell} {cv : MutSourceValue F}
-    (h : EncCell ctors cellAddr ram pc cv) :
-    cv.type = cellTy := by
-  cases h <;> simp [MutValue.type, cellTy]
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pc : PhysCell} {cv : MutSourceValue F}
+    (h : EncCell ctors cellAddr cellClass ram sc pc cv) :
+    cv.type = cellTyOf sc := by
+  cases h <;> cases sc <;> simp [MutValue.type, cellTyOf, cellEnumNameOf,
+    cellSTy, cellMTy, cellLTy]
+
+theorem encOptCellOf_wellFormed {F : Type} (ctors : List IxCC.Lam.CtorInfo)
+    (sc : SizeClass) (cellAddr : Nat → Nat) (o : Option Nat) :
+    (encOptCellOf sc cellAddr o : MutSourceValue F).wellFormed (repEnums ctors) = true := by
+  cases o with
+  | none =>
+    rw [encOptCellOf, MutValue.wellFormed_construct]
+    exact ⟨{ name := "None", fields := [] }, repEnums_findConstructor_optCellOf_none ctors sc,
+      rfl, fun _ hm => False.elim (List.not_mem_nil hm)⟩
+  | some a =>
+    rw [encOptCellOf, MutValue.wellFormed_construct]
+    refine ⟨{ name := "Some", fields := [mutCellTyOf sc] },
+      repEnums_findConstructor_optCellOf_some ctors sc, ?_, ?_⟩
+    · simp [cellPtrOf_type]
+    · intro v hv; simp only [List.mem_singleton] at hv; subst hv
+      simp [cellPtrOf]
 
 theorem encOptCell_wellFormed {F : Type} (ctors : List IxCC.Lam.CtorInfo)
-    (cellAddr : Nat → Nat) (o : Option Nat) :
-    (encOptCell cellAddr o : MutSourceValue F).wellFormed (repEnums ctors) = true := by
-  cases o <;>
-    simp [encOptCell, MutValue.wellFormed, MutDeclarations.findConstructor?,
-      repEnums_findEnum_optCell, optCellDecl, cellPtr, MutValue.type, mutCellTy]
+    (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (o : Option Nat) :
+    (encOptCell cellAddr cellClass o : MutSourceValue F).wellFormed (repEnums ctors) = true := by
+  cases o with
+  | none =>
+    rw [encOptCell, MutValue.wellFormed_construct]
+    exact ⟨{ name := "None", fields := [] }, repEnums_findConstructor_optCell_none ctors,
+      rfl, fun _ hm => False.elim (List.not_mem_nil hm)⟩
+  | some a =>
+    rw [encOptCell, MutValue.wellFormed_construct]
+    refine ⟨{ name := optSomeCtorOf (cellClass a), fields := [mutCellTyOf (cellClass a)] },
+      repEnums_findConstructor_optCell_someOf ctors (cellClass a), ?_, ?_⟩
+    · simp [cellPtrOf_type]
+    · intro v hv; simp only [List.mem_singleton] at hv; subst hv
+      simp [cellPtrOf]
+
+theorem encFreeLists_wellFormed {F : Type} (ctors : List IxCC.Lam.CtorInfo)
+    (cellAddr : Nat → Nat) (st : PhysState) :
+    (encFreeLists cellAddr st : MutSourceValue F).wellFormed (repEnums ctors) = true := by
+  simp [encFreeLists, MutValue.wellFormed, encOptCellOf_wellFormed]
 
 theorem encVal_wellFormed {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F}
-    (h : EncVal ctors cellAddr pv mv) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pv : PhysVal} {mv : MutSourceValue F}
+    (h : EncVal ctors cellAddr cellClass pv mv) :
     mv.wellFormed (repEnums ctors) = true := by
-  cases h <;>
-    simp [MutValue.wellFormed, MutDeclarations.findConstructor?,
-      repEnums_findEnum_val, valDecl, cellPtr, MutValue.type, mutCellTy]
+  cases h with
+  | nat _ =>
+    simp [MutValue.wellFormed, repEnums_findConstructor_val_N, MutValue.type]
+  | erased =>
+    simp [MutValue.wellFormed, repEnums_findConstructor_val_E]
+  | ctor0 _ _ _ _ =>
+    simp [MutValue.wellFormed, repEnums_findConstructor_val_C0, MutValue.type]
+  | arr0 =>
+    simp [MutValue.wellFormed, repEnums_findConstructor_val_Arr0]
+  | @ptr a _ =>
+    rw [MutValue.wellFormed_construct]
+    refine ⟨{ name := valPtrCtorOf (cellClass a), fields := [mutCellTyOf (cellClass a)] },
+      repEnums_findConstructor_val_ptrOf ctors (cellClass a), ?_, ?_⟩
+    · simp [cellPtrOf_type]
+    · intro v hv; simp only [List.mem_singleton] at hv; subst hv
+      simp [cellPtrOf]
 
 private theorem encVal_list_types_wf {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {pvs : List PhysVal} {mvs : List (MutSourceValue F)}
-    (h : List.Forall₂ (EncVal ctors cellAddr) pvs mvs) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pvs : List PhysVal} {mvs : List (MutSourceValue F)}
+    (h : List.Forall₂ (EncVal ctors cellAddr cellClass) pvs mvs) :
     mvs.map MutValue.type = List.replicate pvs.length valTy ∧
       ∀ v ∈ mvs, v.wellFormed (repEnums ctors) = true := by
   induction h with
@@ -370,87 +638,111 @@ private theorem encVal_list_types_wf {F : Type} [NatCast F] {ctors : List IxCC.L
     · exact ih.2 v hrest
 
 theorem encBody_wellFormed {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pb : PhysBody} {mv : MutSourceValue F}
-    (h : EncBody ctors cellAddr ram pb mv) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : EncBody ctors cellAddr cellClass ram sc pb mv) :
     mv.wellFormed (repEnums ctors) = true := by
   cases h with
-  | mk _ hEntry hArityPos _ hFieldsLen hFields =>
+  | shell _ _ _ =>
+    rw [MutValue.wellFormed_construct]
+    exact ⟨{ name := "Shell", fields := [] }, repEnums_findConstructor_bodyOf_shell ctors sc,
+      rfl, fun _ hm => False.elim (List.not_mem_nil hm)⟩
+  | @ctor pb idx entry fieldVals sc _ hEntry hArityPos _ hClass hFieldsLen hFields =>
     obtain ⟨hget, _⟩ := ctorEntry?_sound hEntry
     obtain ⟨htys, hwf⟩ := encVal_list_types_wf hFields
+    subst hClass
     rw [MutValue.wellFormed_construct]
-    exact ⟨{ name := bodyCtorName _, fields := List.replicate _ valTy },
-      repEnums_findConstructor_body hget hArityPos,
-      by rw [htys, hFieldsLen], hwf⟩
+    refine ⟨{ name := arityCtorName entry.arity, fields := .field :: List.replicate entry.arity valTy },
+      repEnums_findConstructor_bodyOf_getElem? hget hArityPos, ?_, ?_⟩
+    · simp [MutValue.type, htys, hFieldsLen]
+    · intro v hv
+      rcases List.mem_cons.mp hv with rfl | hrest
+      · simp
+      · exact hwf v hrest
   | arr _ _ _ _ _ _ _ _ _ =>
-    simp [MutValue.wellFormed, MutDeclarations.findConstructor?,
-      repEnums_findEnum_objBody, objBodyDecl, MutValue.type, mutValSliceTy]
+    simp [MutValue.wellFormed, repEnums_findConstructor_bodyS_arr, MutValue.type, mutValSliceTy]
 
 theorem encCell_wellFormed {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F} {pc : PhysCell} {cv : MutSourceValue F}
-    (h : EncCell ctors cellAddr ram pc cv) :
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pc : PhysCell} {cv : MutSourceValue F}
+    (h : EncCell ctors cellAddr cellClass ram sc pc cv) :
     cv.wellFormed (repEnums ctors) = true := by
   cases h with
-  | live _ _ hBody =>
-    simp [MutValue.wellFormed, MutDeclarations.findConstructor?,
-      repEnums_findEnum_cell, cellDecl, MutValue.type, encBody_type hBody,
-      encBody_wellFormed hBody]
-  | free _ =>
-    simp [MutValue.wellFormed, MutDeclarations.findConstructor?,
-      repEnums_findEnum_cell, cellDecl, encOptCell_type,
-      encOptCell_wellFormed]
+  | @live rc pb mvBody _ _ hBody =>
+    rw [MutValue.wellFormed_construct]
+    refine ⟨{ name := "Live", fields := [.field, objBodyTyOf sc] },
+      repEnums_findConstructor_cellOf_live ctors sc, ?_, ?_⟩
+    · simp [MutValue.type, encBody_type hBody]
+    · intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl
+      · simp
+      · exact encBody_wellFormed hBody
+  | @free next _ =>
+    rw [MutValue.wellFormed_construct]
+    refine ⟨{ name := "Free", fields := [optCellTyOf sc] },
+      repEnums_findConstructor_cellOf_free ctors sc, ?_, ?_⟩
+    · simp [encOptCellOf_type]
+    · intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact encOptCellOf_wellFormed ctors sc cellAddr next
 
 theorem encBody_physResetShell {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {cellAddr : Nat → Nat} {ram : MutRam F}
-    {ctor : IxCC.Fir.CtorInfo} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {ctor : IxCC.Fir.CtorInfo} {sc : SizeClass}
     (hNeArr : ctor.key ≠ .arr)
-    (hEntry : ctorEntry? ctors ctor.key = some (idx, entry))
-    (hArityPos : entry.arity > 0)
-    (hCtorArity : ctor.arity = entry.arity) :
-    EncBody ctors cellAddr ram (physResetShell ctor)
-      (.construct objBodyEnumName (bodyCtorName idx)
-        (List.replicate entry.arity (.construct valEnumName "E" [] : MutSourceValue F))) := by
-  refine EncBody.mk hNeArr hEntry hArityPos hCtorArity (by simp [physResetShell, hCtorArity]) ?_
-  simp only [physResetShell, hCtorArity]
-  induction entry.arity with
-  | zero => exact .nil
-  | succ k ih => exact .cons .erased ih
+    (hClass : sizeClassOfCtor ctor = sc) :
+    EncBody ctors cellAddr cellClass ram sc (physResetShell ctor)
+      (.construct (objBodyEnumNameOf sc) "Shell" []) :=
+  .shell hNeArr hClass (fun _ hu => List.eq_of_mem_replicate hu)
 
 theorem BodyFreshForRam.of_nonArr {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {pb : PhysBody} {mv : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
     (hNeArr : pb.ctor.key ≠ .arr)
-    (hBody : EncBody ctors cellAddr ram pb mv) :
-    BodyFreshForRam ctors st cellAddr ram pb mv :=
+    (hBody : EncBody ctors cellAddr cellClass ram sc pb mv) :
+    BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv :=
   ⟨hBody, fun _ _ _ hEq => by
     subst hEq
-    obtain ⟨_, _, hCtor, _⟩ := encBody_arr_inv hBody
+    obtain ⟨_, _, _, hCtor, _⟩ := encBody_arr_inv hBody
     exact absurd (by simp [hCtor, IxCC.Fir.arrInfo]) hNeArr⟩
 
+theorem BodyFreshForRam.of_shell {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody}
+    (hNeArr : pb.ctor.key ≠ .arr)
+    (hClass : sizeClassOfCtor pb.ctor = sc)
+    (hErased : ∀ u ∈ pb.fields, u = .imm .erased) :
+    BodyFreshForRam ctors st cellAddr cellClass ram sc pb
+      (.construct (objBodyEnumNameOf sc) "Shell" []) :=
+  BodyFreshForRam.of_nonArr hNeArr (.shell hNeArr hClass hErased)
+
 theorem BodyFreshForRam.of_ctor {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {pb : PhysBody} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
     {fieldVals : List (MutSourceValue F)}
     (hNeArr : pb.ctor.key ≠ .arr)
     (hEntry : ctorEntry? ctors pb.ctor.key = some (idx, entry))
     (hArityPos : entry.arity > 0)
     (hCtorArity : pb.ctor.arity = entry.arity)
+    (hClass : sizeClassOfArity entry.arity = sc)
     (hFieldsLen : pb.fields.length = entry.arity)
-    (hFields : List.Forall₂ (EncVal ctors cellAddr) pb.fields fieldVals) :
-    BodyFreshForRam ctors st cellAddr ram pb
-      (.construct objBodyEnumName (bodyCtorName idx) fieldVals) := by
-  refine ⟨.mk hNeArr hEntry hArityPos hCtorArity hFieldsLen hFields, ?_⟩
-  intro lenF base cap hEq
-  simp only [MutValue.construct.injEq] at hEq
-  exact absurd hEq.2.1 (bodyCtorName_ne_arr idx)
+    (hFields : List.Forall₂ (EncVal ctors cellAddr cellClass) pb.fields fieldVals) :
+    BodyFreshForRam ctors st cellAddr cellClass ram sc pb
+      (.construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+        (.field (idx : F) :: fieldVals)) :=
+  BodyFreshForRam.of_nonArr hNeArr
+    (.ctor hNeArr hEntry hArityPos hCtorArity hClass hFieldsLen hFields)
 
 theorem BodyFreshForRam.of_arr {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {pb : PhysBody} {len base cap : Nat}
-    (hBody : EncBody ctors cellAddr ram pb
-      (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
+    (hBody : EncBody ctors cellAddr cellClass ram .small pb
+      (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
     (hDisj : SliceDisjoint st cellAddr ram base cap) :
-    BodyFreshForRam ctors st cellAddr ram pb
-      (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]) := by
+    BodyFreshForRam ctors st cellAddr cellClass ram .small pb
+      (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]) := by
   refine ⟨hBody, ?_⟩
   intro lenF base' cap' hEq
   simp only [MutValue.construct.injEq, List.cons.injEq, MutValue.mutSlice.injEq] at hEq
@@ -458,18 +750,21 @@ theorem BodyFreshForRam.of_arr {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
   exact hDisj
 
 theorem encBody_mono {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {c₁ c₂ : Nat → Nat} {ram₁ ram₂ : MutRam F} {pb : PhysBody} {mv : MutSourceValue F}
-    (hext : CellAddrExtends c₁ c₂)
-    (hBody : EncBody ctors c₁ ram₁ pb mv)
+    {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass} {ram₁ ram₂ : MutRam F}
+    {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂)
+    (hBody : EncBody ctors c₁ k₁ ram₁ sc pb mv)
     (hSlice : ∀ lenF base cap,
-      mv = .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap] →
+      mv = .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap] →
       base + cap ≤ ram₂.length ∧ ∀ j < cap, ram₂[base + j]? = ram₁[base + j]?) :
-    EncBody ctors c₂ ram₂ pb mv := by
+    EncBody ctors c₂ k₂ ram₂ sc pb mv := by
   cases hBody with
-  | mk hNeArr hEntry hArityPos hCtorArity hFieldsLen hFields =>
-    refine .mk hNeArr hEntry hArityPos hCtorArity hFieldsLen ?_
+  | shell hNeArr hClass hErased =>
+    exact .shell hNeArr hClass hErased
+  | ctor hNeArr hEntry hArityPos hCtorArity hClass hFieldsLen hFields =>
+    refine .ctor hNeArr hEntry hArityPos hCtorArity hClass hFieldsLen ?_
     exact hFields.imp (fun _ _ hv => hv.mono hext)
-  | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos _ hElems hSlots =>
+  | @arr pb len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos _ hElems hSlots =>
     obtain ⟨hEnd₂, hAgree⟩ := hSlice (len : F) base cap rfl
     refine .arr hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos hEnd₂ ?_ ?_
     · intro j hj
@@ -480,22 +775,24 @@ theorem encBody_mono {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
       exact ⟨v, (hAgree j hj).trans hv, hty, hwf⟩
 
 theorem encCell_mono {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {c₁ c₂ : Nat → Nat} {ram₁ ram₂ : MutRam F} {pc : PhysCell} {cv : MutSourceValue F}
-    (hext : CellAddrExtends c₁ c₂)
-    (hCell : EncCell ctors c₁ ram₁ pc cv)
+    {c₁ c₂ : Nat → Nat} {k₁ k₂ : Nat → SizeClass} {ram₁ ram₂ : MutRam F}
+    {sc : SizeClass} {pc : PhysCell} {cv : MutSourceValue F}
+    (hext : CellAddrExtends c₁ k₁ c₂ k₂)
+    (hCell : EncCell ctors c₁ k₁ ram₁ sc pc cv)
     (hSlice : ∀ rcF lenF base cap,
-      cv = .construct cellEnumName "Live"
-        [.field rcF, .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap]] →
+      cv = .construct cellSEnumName "Live"
+        [.field rcF, .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap]] →
       base + cap ≤ ram₂.length ∧ ∀ j < cap, ram₂[base + j]? = ram₁[base + j]?) :
-    EncCell ctors c₂ ram₂ pc cv := by
+    EncCell ctors c₂ k₂ ram₂ sc pc cv := by
   cases hCell with
   | @live rc pb mvBody hRcPos hRcLt hBody =>
     refine .live hRcPos hRcLt (encBody_mono hext hBody ?_)
     intro lenF base cap hEq
     subst hEq
+    obtain ⟨rfl, _⟩ := encBody_arr_inv hBody
     exact hSlice (rc : F) lenF base cap rfl
   | @free next hNext =>
-    rw [← encOptCell_eq_of_extends hext hNext]
+    rw [← encOptCellOf_eq_of_extends hext hNext.toLive]
     exact .free (hNext.mono hext)
 
 theorem ctorEntry?_idx_lt {ctors : List IxCC.Lam.CtorInfo} {k : IxCC.Key.CtorKey}
@@ -558,10 +855,11 @@ theorem RamPreservesOutsideHeaders.slice_eq {F : Type} {n : Nat} {cellAddr : Nat
   exact hNoCell b hb ⟨by omega, by omega⟩
 
 theorem ramRel_empty {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo) :
-    RamRel ctors PhysState.empty (fun _ => 0) [encOptCell (F := F) (fun _ => 0) none] where
+    RamRel ctors PhysState.empty (fun _ => 0) (fun _ => .small)
+      [encFreeLists (F := F) (fun _ => 0) PhysState.empty] where
   ramPos := by simp
   flAt0 := rfl
-  flLive := fun _ h => by cases h
+  flLive := fun sc a h => by simp [PhysState.flOf_empty] at h
   addrPos := fun _ ha => by simp [PhysState.empty] at ha
   addrOut := fun _ _ => rfl
   addrInj := fun _ _ ha => by simp [PhysState.empty] at ha
@@ -570,136 +868,176 @@ theorem ramRel_empty {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo) :
   sliceDisj := fun _ _ _ _ _ _ hc => by rcases hc with ⟨_, _, _, _, ha, _⟩; simp [PhysState.empty] at ha
 
 theorem ramRel_get_fl {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    (h : RamRel ctors st cellAddr ram) :
-    ram[0]? = some (encOptCell cellAddr st.flHead) :=
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    (h : RamRel ctors st cellAddr cellClass ram) :
+    ram[0]? = some (encFreeLists cellAddr st) :=
   h.flAt0
 
 theorem ramRel_addr_lt_of_pos {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    (h : RamRel ctors st cellAddr ram) {a : Nat} (hpos : 0 < cellAddr a) :
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    (h : RamRel ctors st cellAddr cellClass ram) {a : Nat} (hpos : 0 < cellAddr a) :
     a < st.cells.length := by
   by_contra hge
   have h0 := h.addrOut a (by omega)
   omega
 
 theorem ramRel_addr_lt_of_cell_type {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F} {a : Nat} {cv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
-    (hget : ram[cellAddr a]? = some cv) (hty : cv.type = cellTy) :
-    a < st.cells.length := by
-  by_contra hge
-  have h0 := h.addrOut a (by omega)
-  rw [h0, h.flAt0, Option.some.injEq] at hget
-  subst hget
-  rw [encOptCell_type] at hty
-  simp [optCellTy, cellTy, optCellEnumName, cellEnumName] at hty
-
-theorem ramRel_get_cell {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F} {a : Nat} {cv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
-    (hget : ram[cellAddr a]? = some cv) (hty : cv.type = cellTy) :
-    ∃ pc, st.cells[a]? = some pc ∧ a < st.cells.length ∧ EncCell ctors cellAddr ram pc cv := by
-  have ha : a < st.cells.length := ramRel_addr_lt_of_cell_type h hget hty
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a : Nat} {cv : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram)
+    (hget : ram[cellAddr a]? = some cv) (hty : cv.type = cellTyOf sc) :
+    a < st.cells.length ∧ cellClass a = sc := by
+  have ha : a < st.cells.length := by
+    by_contra hge
+    have h0 := h.addrOut a (by omega)
+    rw [h0, h.flAt0, Option.some.injEq] at hget
+    subst hget
+    rw [encFreeLists_type] at hty
+    cases sc <;> simp [freeListsTy, cellTyOf, cellSTy, cellMTy, cellLTy] at hty
   obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
   rw [hget, Option.some.injEq] at hmv
   subst hmv
-  exact ⟨st.cells[a]'ha, List.getElem?_eq_getElem ha, ha, henc⟩
+  have hty' : cellTyOf (cellClass a) = cellTyOf sc := (encCell_type henc).symm.trans hty
+  exact ⟨ha, cellTyOf_inj hty'⟩
+
+theorem ramRel_get_cell {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a : Nat} {cv : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram)
+    (hget : ram[cellAddr a]? = some cv) (hty : cv.type = cellTyOf sc) :
+    ∃ pc, st.cells[a]? = some pc ∧ a < st.cells.length ∧ cellClass a = sc ∧
+      pc.sizeClass = toHeapClass sc ∧ EncCell ctors cellAddr cellClass ram sc pc cv := by
+  obtain ⟨ha, hcl⟩ := ramRel_addr_lt_of_cell_type h hget hty
+  obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
+  rw [hget, Option.some.injEq] at hmv
+  subst hmv
+  rw [hcl] at henc
+  exact ⟨st.cells[a]'ha, List.getElem?_eq_getElem ha, ha, hcl, encCell_sizeClass henc, henc⟩
 
 theorem ramRel_get_cell_of_st {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F} {a : Nat} {pc : PhysCell}
-    (h : RamRel ctors st cellAddr ram) (hget : st.cells[a]? = some pc) :
-    ∃ cv, ram[cellAddr a]? = some cv ∧ 0 < cellAddr a ∧ EncCell ctors cellAddr ram pc cv := by
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {a : Nat} {pc : PhysCell}
+    (h : RamRel ctors st cellAddr cellClass ram) (hget : st.cells[a]? = some pc) :
+    ∃ cv, ram[cellAddr a]? = some cv ∧ 0 < cellAddr a ∧
+      pc.sizeClass = toHeapClass (cellClass a) ∧
+      EncCell ctors cellAddr cellClass ram (cellClass a) pc cv := by
   have ha : a < st.cells.length := (List.getElem?_eq_some_iff.mp hget).1
   obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
   have hpc : st.cells[a]'ha = pc := by
     rw [List.getElem?_eq_getElem ha, Option.some.injEq] at hget
     exact hget
   rw [hpc] at henc
-  exact ⟨mv, hmv, (h.addrPos a ha).1, henc⟩
+  exact ⟨mv, hmv, (h.addrPos a ha).1, encCell_sizeClass henc, henc⟩
 
 theorem ramRel_cellOwnsSlice_bounds {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F} {a base cap : Nat}
-    (h : RamRel ctors st cellAddr ram) (ho : CellOwnsSlice st cellAddr ram a base cap) :
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {a base cap : Nat}
+    (h : RamRel ctors st cellAddr cellClass ram) (ho : CellOwnsSlice st cellAddr ram a base cap) :
     0 < base ∧ base + cap ≤ ram.length ∧ cap < rcLimit := by
   rcases ho with ⟨rc, pb, rcF, lenF, _, hstCell, _, hramCell⟩
-  obtain ⟨cv, hcv, _, henc⟩ := ramRel_get_cell_of_st h hstCell
+  obtain ⟨cv, hcv, _, _, henc⟩ := ramRel_get_cell_of_st h hstCell
   rw [hramCell, Option.some.injEq] at hcv
   subst hcv
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hCapLt, _, hBasePos, hBaseEnd, _, _⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hCapLt, _, hBasePos, hBaseEnd, _, _⟩ :=
     encCell_live_arr_inv henc
   exact ⟨hBasePos, hBaseEnd, hCapLt⟩
 
 theorem ramRel_cellOwnsSlice_of_arr {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {a : Nat} {rcF lenF : F} {base cap : Nat}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (ha : a < st.cells.length)
-    (hramCell : ram[cellAddr a]? = some (.construct cellEnumName "Live"
-      [.field rcF, .construct objBodyEnumName "Arr"
+    (hramCell : ram[cellAddr a]? = some (.construct cellSEnumName "Live"
+      [.field rcF, .construct objBodySEnumName "Arr"
         [.field lenF, .mutSlice valTy base cap]])) :
     CellOwnsSlice st cellAddr ram a base cap := by
   obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
   rw [hramCell, Option.some.injEq] at hmv
   subst hmv
-  obtain ⟨rc, len, pb, hpc, _, _, _, _, hCtor, _, _, _, _, _, _, _, _⟩ := encCell_live_arr_inv henc
+  obtain ⟨_, rc, len, pb, hpc, _, _, _, _, hCtor, _, _, _, _, _, _, _, _⟩ :=
+    encCell_live_arr_inv henc
   exact ⟨rc, pb, rcF, lenF, ha, by rw [List.getElem?_eq_getElem ha, hpc],
     by simp [hCtor, IxCC.Fir.arrInfo], hramCell⟩
 
 theorem ramRel_set_fl {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    (h : RamRel ctors st cellAddr ram) {next : Option Nat} (hnext : OptAddrLive cellAddr next) :
-    RamRel ctors { st with flHead := next } cellAddr (ram.set 0 (encOptCell cellAddr next)) := by
-  have hho : RamHeadersOnly st.cells.length cellAddr ram (ram.set 0 (encOptCell cellAddr next)) :=
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    (h : RamRel ctors st cellAddr cellClass ram) (sc : SizeClass)
+    {next : Option Nat} (hnext : OptAddrLiveOf cellAddr cellClass sc next) :
+    RamRel ctors (st.setFl (toHeapClass sc) next) cellAddr cellClass
+      (ram.set 0 (encFreeLists cellAddr (st.setFl (toHeapClass sc) next))) := by
+  let st' := st.setFl (toHeapClass sc) next
+  let ram' := ram.set 0 (encFreeLists cellAddr st')
+  have hho : RamHeadersOnly st.cells.length cellAddr ram ram' :=
     RamHeadersOnly.set_zero _ _ _ _
-  have hcellGet : ∀ a < st.cells.length,
-      (ram.set 0 (encOptCell cellAddr next))[cellAddr a]? = ram[cellAddr a]? := by
+  have hcellGet : ∀ a < st.cells.length, ram'[cellAddr a]? = ram[cellAddr a]? := by
     intro a ha
     have hpos := (h.addrPos a ha).1
-    rw [List.getElem?_set_ne (by omega)]
+    exact List.getElem?_set_ne (by omega)
+  have hcellsEq : st'.cells = st.cells := PhysState.cells_setFl st (toHeapClass sc) next
   have howns : ∀ a b c,
-      CellOwnsSlice { st with flHead := next } cellAddr (ram.set 0 (encOptCell cellAddr next)) a b c ↔
-      CellOwnsSlice st cellAddr ram a b c := by
+      CellOwnsSlice st' cellAddr ram' a b c ↔ CellOwnsSlice st cellAddr ram a b c := by
     intro a b c
     constructor <;> rintro ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
-    · rw [hcellGet a ha] at hrg
+    · rw [hcellsEq] at ha hc
+      rw [hcellGet a ha] at hrg
       exact ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
-    · exact ⟨rc, pb, rcF, lenF, ha, hc, hka, (hcellGet a ha).trans hrg⟩
+    · exact ⟨rc, pb, rcF, lenF, by rw [hcellsEq]; exact ha, by rw [hcellsEq]; exact hc, hka,
+        (hcellGet a ha).trans hrg⟩
   refine
-    { ramPos := by simpa using h.ramPos
+    { ramPos := by simpa [ram'] using h.ramPos
       flAt0 := by simp [List.getElem?_set_self h.ramPos]
-      flLive := hnext
-      addrPos := by simpa using h.addrPos
-      addrOut := h.addrOut
-      addrInj := h.addrInj
+      flLive := fun sc' => by
+        by_cases hsc : sc' = sc
+        · subst hsc
+          simpa [st', PhysState.flOf_setFl_self] using hnext
+        · have hne : toHeapClass sc ≠ toHeapClass sc' := fun heq => hsc (toHeapClass_inj heq).symm
+          rw [show st'.flOf (toHeapClass sc') = st.flOf (toHeapClass sc') from
+            PhysState.flOf_setFl_ne st hne next]
+          exact h.flLive sc'
+      addrPos := fun a ha => by
+        rw [hcellsEq] at ha
+        simpa [ram'] using h.addrPos a ha
+      addrOut := fun a ha => by
+        rw [hcellsEq] at ha
+        exact h.addrOut a ha
+      addrInj := fun a₁ a₂ h₁ h₂ => by
+        rw [hcellsEq] at h₁ h₂
+        exact h.addrInj a₁ a₂ h₁ h₂
       cellEnc := ?_
-      sliceNoCell := fun a b c ho => h.sliceNoCell a b c ((howns a b c).mp ho)
+      sliceNoCell := fun a b c ho => by
+        rw [hcellsEq]
+        exact h.sliceNoCell a b c ((howns a b c).mp ho)
       sliceDisj := fun a₁ b₁ c₁ a₂ b₂ c₂ ho₁ ho₂ hne =>
         h.sliceDisj a₁ b₁ c₁ a₂ b₂ c₂ ((howns a₁ b₁ c₁).mp ho₁) ((howns a₂ b₂ c₂).mp ho₂) hne }
   intro a ha
-  obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
-  refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _) henc ?_⟩
+  have ha' : a < st.cells.length := by rwa [hcellsEq] at ha
+  obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha'
+  refine ⟨mv, (hcellGet a ha').trans hmv, ?_⟩
+  have hgetEq : st'.cells[a]'ha = st.cells[a]'ha' := by simp [st']
+  rw [hgetEq]
+  refine encCell_mono (.refl _ _) henc ?_
   intro rcF lenF base cap hEq
   subst hEq
-  have ho := ramRel_cellOwnsSlice_of_arr h ha hmv
+  have ho := ramRel_cellOwnsSlice_of_arr h ha' hmv
   obtain ⟨hBasePos, hBaseEnd, _⟩ := ramRel_cellOwnsSlice_bounds h ho
-  exact ⟨by simpa using hBaseEnd, hho.slice_eq hBasePos (h.sliceNoCell a base cap ho)⟩
+  exact ⟨by simpa [ram'] using hBaseEnd, hho.slice_eq hBasePos (h.sliceNoCell a base cap ho)⟩
 
-/-- Update a cell header `ram[cellAddr a]` with a cell whose slice (if live array) is disjoint
-from all cell headers and all other live array cells' slices. -/
+/-- Update a cell header `ram[cellAddr a]` at size class `cellClass a` with a cell whose slice
+(if live array) is disjoint from all cell headers and all other live array cells' slices. -/
 theorem ramRel_set_cell_gen {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {a : Nat} {pc : PhysCell} {cv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (ha : a < st.cells.length)
-    (hpc : EncCell ctors cellAddr ram pc cv)
+    (hpc : EncCell ctors cellAddr cellClass ram (cellClass a) pc cv)
     (hSliceNew : ∀ rcF lenF base cap,
-      cv = .construct cellEnumName "Live"
-        [.field rcF, .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap]] →
+      cv = .construct cellSEnumName "Live"
+        [.field rcF, .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap]] →
       (∀ a' < st.cells.length, ¬ (base ≤ cellAddr a' ∧ cellAddr a' < base + cap)) ∧
       (∀ a' b' c', CellOwnsSlice st cellAddr ram a' b' c' → a' ≠ a →
         base + cap ≤ b' ∨ b' + c' ≤ base)) :
-    RamRel ctors { st with cells := st.cells.set a pc } cellAddr (ram.set (cellAddr a) cv) := by
+    RamRel ctors { st with cells := st.cells.set a pc } cellAddr cellClass
+      (ram.set (cellAddr a) cv) := by
   have hposA : 0 < cellAddr a ∧ cellAddr a < ram.length := h.addrPos a ha
   have hho : RamHeadersOnly st.cells.length cellAddr ram (ram.set (cellAddr a) cv) :=
     RamHeadersOnly.set_cell cellAddr ram cv ha
@@ -714,15 +1052,18 @@ theorem ramRel_set_cell_gen {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorIn
     exact ⟨rc, pb, rcF, lenF, ha', hst', hka, hrg'⟩
   have howns_eq : ∀ b c,
       CellOwnsSlice { st with cells := st.cells.set a pc } cellAddr (ram.set (cellAddr a) cv) a b c →
-      ∃ rcF lenF, cv = .construct cellEnumName "Live"
-        [.field rcF, .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy b c]] := by
+      ∃ rcF lenF, cv = .construct cellSEnumName "Live"
+        [.field rcF, .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy b c]] := by
     intro b c ⟨_, _, rcF, lenF, _, _, _, hrg⟩
     rw [List.getElem?_set_self hposA.2, Option.some.injEq] at hrg
     exact ⟨rcF, lenF, hrg⟩
   refine
     { ramPos := by simpa using h.ramPos
       flAt0 := by rw [List.getElem?_set_ne (by omega)]; exact h.flAt0
-      flLive := h.flLive
+      flLive := fun sc => by
+        have hflEq : ({ st with cells := st.cells.set a pc } : PhysState).flOf (toHeapClass sc) =
+            st.flOf (toHeapClass sc) := by cases sc <;> rfl
+        rw [hflEq]; exact h.flLive sc
       addrPos := by simpa using h.addrPos
       addrOut := by simpa using h.addrOut
       addrInj := by simpa using h.addrInj
@@ -735,18 +1076,18 @@ theorem ramRel_set_cell_gen {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorIn
     · subst hia
       refine ⟨cv, List.getElem?_set_self hposA.2, ?_⟩
       simp only [List.getElem_set_self]
-      refine encCell_mono (.refl _) hpc ?_
+      refine encCell_mono (.refl _ _) hpc ?_
       intro rcF lenF base cap hEq
       have hNoCell := (hSliceNew rcF lenF base cap hEq).1
       rw [hEq] at hpc
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hBasePos, hBaseEnd, _, _⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hBasePos, hBaseEnd, _, _⟩ :=
         encCell_live_arr_inv hpc
       exact ⟨by simpa using hBaseEnd, hho.slice_eq hBasePos hNoCell⟩
     · have haddrNe : cellAddr a ≠ cellAddr i := fun heq => hia (h.addrInj a i ha hi' heq).symm
       obtain ⟨mv, hmv, henc⟩ := h.cellEnc i hi'
       refine ⟨mv, by rw [List.getElem?_set_ne haddrNe]; exact hmv, ?_⟩
       simp only [List.getElem_set_ne (Ne.symm hia)]
-      refine encCell_mono (.refl _) henc ?_
+      refine encCell_mono (.refl _ _) henc ?_
       intro rcF lenF base cap hEq
       subst hEq
       have ho := ramRel_cellOwnsSlice_of_arr h hi' hmv
@@ -771,28 +1112,34 @@ theorem ramRel_set_cell_gen {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorIn
       · exact h.sliceDisj a₁ b₁ c₁ a₂ b₂ c₂
           (howns_ne a₁ b₁ c₁ h1 ho₁) (howns_ne a₂ b₂ c₂ h2 ho₂) hne
 
-/-- Update cell `a` with a `.free` cell or non-array `.live` constructor cell. -/
+/-- Update cell `a` with a `.free` cell or non-array `.live` constructor/shell cell. -/
 theorem ramRel_set_cell_nonArr {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {a : Nat} {pc : PhysCell} {cv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram) (ha : a < st.cells.length)
-    (hpc : EncCell ctors cellAddr ram pc cv)
+    (h : RamRel ctors st cellAddr cellClass ram) (ha : a < st.cells.length)
+    (hpc : EncCell ctors cellAddr cellClass ram (cellClass a) pc cv)
     (hNonArr : ∀ rcF lenF base cap,
-      cv ≠ .construct cellEnumName "Live"
-        [.field rcF, .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap]]) :
-    RamRel ctors { st with cells := st.cells.set a pc } cellAddr (ram.set (cellAddr a) cv) :=
+      cv ≠ .construct cellSEnumName "Live"
+        [.field rcF, .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap]]) :
+    RamRel ctors { st with cells := st.cells.set a pc } cellAddr cellClass
+      (ram.set (cellAddr a) cv) :=
   ramRel_set_cell_gen h ha hpc (fun rcF lenF base cap hEq => absurd hEq (hNonArr rcF lenF base cap))
 
-/-- Update cell `a` with a fresh body (`BodyFreshForRam` — constructor OR fresh disjoint array). -/
+/-- Update cell `a` (of size class `sc = cellClass a`) with a fresh body (`BodyFreshForRam` —
+shell, constructor, OR fresh disjoint array). -/
 theorem ramRel_set_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {a rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram) (ha : a < st.cells.length)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram) (ha : a < st.cells.length)
+    (hClass : cellClass a = sc)
     (hRcPos : 1 ≤ rc) (hRcLt : rc < rcLimit)
-    (hfresh : BodyFreshForRam ctors st cellAddr ram pb mv) :
-    RamRel ctors { st with cells := st.cells.set a (.live rc pb) } cellAddr
-      (ram.set (cellAddr a) (.construct cellEnumName "Live" [.field (rc : F), mv])) := by
-  refine ramRel_set_cell_gen h ha (.live hRcPos hRcLt hfresh.1) ?_
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
+    RamRel ctors { st with cells := st.cells.set a (.live rc pb) } cellAddr cellClass
+      (ram.set (cellAddr a) (.construct (cellEnumNameOf sc) "Live" [.field (rc : F), mv])) := by
+  have hce : EncCell ctors cellAddr cellClass ram (cellClass a) (.live rc pb)
+      (.construct (cellEnumNameOf sc) "Live" [.field (rc : F), mv]) := by
+    rw [hClass]; exact .live hRcPos hRcLt hfresh.1
+  refine ramRel_set_cell_gen h ha hce ?_
   intro rcF lenF base cap hEq
   simp only [MutValue.construct.injEq, List.cons.injEq] at hEq
   obtain ⟨_, _, _, hBodyEq, _⟩ := hEq
@@ -800,47 +1147,62 @@ theorem ramRel_set_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.Ctor
   exact ⟨hdisj.2.2.1, fun a' b' c' ho _ => hdisj.2.2.2 a' b' c' ho⟩
 
 /-- Update an existing live cell `a` in place keeping its exact same `mvBody` (used by `rt_rc_inc`,
-`rt_rc_dec` for `rc > 1`, and `rt_ensure_unique`). -/
+`rt_rc_dec_<sc>` for `rc > 1`, and `rt_ensure_unique_<sc>`). -/
 theorem ramRel_set_cell_same_body {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {a rc₀ rc₁ : Nat} {pb : PhysBody} {mvBody : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram) (ha : a < st.cells.length)
-    (hramCell : ram[cellAddr a]? = some (.construct cellEnumName "Live" [.field (rc₀ : F), mvBody]))
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a rc₀ rc₁ : Nat} {pb : PhysBody} {mvBody : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram) (ha : a < st.cells.length)
+    (hClass : cellClass a = sc)
+    (hramCell : ram[cellAddr a]? = some (.construct (cellEnumNameOf sc) "Live"
+      [.field (rc₀ : F), mvBody]))
     (hRcPos : 1 ≤ rc₁) (hRcLt : rc₁ < rcLimit)
-    (hBody : EncBody ctors cellAddr ram pb mvBody) :
-    RamRel ctors { st with cells := st.cells.set a (.live rc₁ pb) } cellAddr
-      (ram.set (cellAddr a) (.construct cellEnumName "Live" [.field (rc₁ : F), mvBody])) := by
-  refine ramRel_set_cell_gen h ha (.live hRcPos hRcLt hBody) ?_
+    (hBody : EncBody ctors cellAddr cellClass ram sc pb mvBody) :
+    RamRel ctors { st with cells := st.cells.set a (.live rc₁ pb) } cellAddr cellClass
+      (ram.set (cellAddr a) (.construct (cellEnumNameOf sc) "Live" [.field (rc₁ : F), mvBody])) := by
+  have hce : EncCell ctors cellAddr cellClass ram (cellClass a) (.live rc₁ pb)
+      (.construct (cellEnumNameOf sc) "Live" [.field (rc₁ : F), mvBody]) := by
+    rw [hClass]; exact .live hRcPos hRcLt hBody
+  refine ramRel_set_cell_gen h ha hce ?_
   intro rcF lenF base cap hEq
   simp only [MutValue.construct.injEq, List.cons.injEq] at hEq
-  obtain ⟨_, _, _, hBodyEq, _⟩ := hEq
+  obtain ⟨hEn, _, _, hBodyEq, _⟩ := hEq
+  have hsc : sc = .small := cellEnumNameOf_inj hEn
+  subst hsc
   rw [hBodyEq] at hramCell
   have ho := ramRel_cellOwnsSlice_of_arr h ha hramCell
-  exact ⟨h.sliceNoCell a base cap ho, fun a' b' c' ho' hne => h.sliceDisj a base cap a' b' c' ho ho' hne.symm⟩
+  exact ⟨h.sliceNoCell a base cap ho,
+    fun a' b' c' ho' hne => h.sliceDisj a base cap a' b' c' ho ho' hne.symm⟩
 
-/-- Append a new live cell with a fresh body (`BodyFreshForRam`) at `ram.length`, extending
-`cellAddr` monotonically. -/
+/-- Append a new live cell of size class `sc` with a fresh body (`BodyFreshForRam`) at
+`ram.length`, extending `cellAddr` and `cellClass` monotonically. -/
 theorem ramRel_append_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {rc : Nat} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram)
     (hRcPos : 1 ≤ rc) (hRcLt : rc < rcLimit)
-    (hfresh : BodyFreshForRam ctors st cellAddr ram pb mv) :
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
     let cellAddr' := Function.update cellAddr st.cells.length ram.length
-    let cv : MutSourceValue F := .construct cellEnumName "Live" [.field (rc : F), mv]
-    CellAddrExtends cellAddr cellAddr' ∧
+    let cellClass' := Function.update cellClass st.cells.length sc
+    let cv : MutSourceValue F := .construct (cellEnumNameOf sc) "Live" [.field (rc : F), mv]
+    CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
     0 < cellAddr' st.cells.length ∧
+    cellClass' st.cells.length = sc ∧
     RamPreservesOutsideHeaders st.cells.length cellAddr ram (ram ++ [cv]) ∧
-    RamRel ctors { st with cells := st.cells ++ [.live rc pb] } cellAddr' (ram ++ [cv]) := by
+    RamRel ctors { st with cells := st.cells ++ [.live rc pb] } cellAddr' cellClass'
+      (ram ++ [cv]) := by
   dsimp only
   set cellAddr' := Function.update cellAddr st.cells.length ram.length
-  set cv : MutSourceValue F := .construct cellEnumName "Live" [.field (rc : F), mv]
-  have hext : CellAddrExtends cellAddr cellAddr' := by
+  set cellClass' := Function.update cellClass st.cells.length sc
+  set cv : MutSourceValue F := .construct (cellEnumNameOf sc) "Live" [.field (rc : F), mv]
+  have hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass' := by
     intro a ha
     have hlt : a < st.cells.length := ramRel_addr_lt_of_pos h ha
-    exact Function.update_of_ne (Nat.ne_of_lt hlt) _ _
+    exact ⟨Function.update_of_ne (Nat.ne_of_lt hlt) _ _,
+      Function.update_of_ne (Nat.ne_of_lt hlt) _ _⟩
   have hnewPos : 0 < cellAddr' st.cells.length := by
     simp [cellAddr', h.ramPos]
+  have hnewClass : cellClass' st.cells.length = sc := by
+    simp [cellClass']
   have hpres : RamPreservesOutsideHeaders st.cells.length cellAddr ram (ram ++ [cv]) :=
     ⟨by simp, fun addr hlt _ _ => List.getElem?_append_left hlt⟩
   have howns_old : ∀ i b c, i < st.cells.length →
@@ -854,19 +1216,24 @@ theorem ramRel_append_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
   have howns_new : ∀ b c,
       CellOwnsSlice { st with cells := st.cells ++ [.live rc pb] } cellAddr' (ram ++ [cv])
         st.cells.length b c →
-      ∃ lenF, mv = .construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy b c] := by
+      ∃ lenF, mv = .construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy b c] := by
     intro b c ⟨_, _, _, lenF, _, _, _, hrg⟩
     simp only [cellAddr', Function.update_self, List.getElem?_append_right (Nat.le_refl _),
       Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq, cv, MutValue.construct.injEq,
       List.cons.injEq] at hrg
     exact ⟨lenF, hrg.2.2.2.1⟩
-  refine ⟨hext, hnewPos, hpres, ?_⟩
+  refine ⟨hext, hnewPos, hnewClass, hpres, ?_⟩
   refine
     { ramPos := by simp
       flAt0 := by
-        rw [List.getElem?_append_left h.ramPos, encOptCell_eq_of_extends hext h.flLive]
+        change (ram ++ [cv])[0]? = some (encFreeLists cellAddr' st)
+        rw [List.getElem?_append_left h.ramPos, encFreeLists_eq_of_extends hext h.flLive]
         exact h.flAt0
-      flLive := h.flLive.mono hext
+      flLive := fun sc' => by
+        have hflEq : ({ st with cells := st.cells ++ [.live rc pb] } : PhysState).flOf
+            (toHeapClass sc') = st.flOf (toHeapClass sc') := by cases sc' <;> rfl
+        rw [hflEq]
+        exact (h.flLive sc').mono hext
       addrPos := ?_
       addrOut := ?_
       addrInj := ?_
@@ -907,9 +1274,10 @@ theorem ramRel_append_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
     simp only [List.length_append, List.length_singleton] at ha
     by_cases hlt : a < st.cells.length
     · have hca : cellAddr' a = cellAddr a := Function.update_of_ne (Nat.ne_of_lt hlt) _ _
+      have hcc : cellClass' a = cellClass a := Function.update_of_ne (Nat.ne_of_lt hlt) _ _
       obtain ⟨mv', hmv', henc⟩ := h.cellEnc a hlt
       refine ⟨mv', by rw [hca, List.getElem?_append_left (h.addrPos a hlt).2]; exact hmv', ?_⟩
-      simp only [List.getElem_append_left hlt]
+      simp only [List.getElem_append_left hlt, hcc]
       refine encCell_mono hext henc ?_
       intro rcF lenF base cap hEq
       subst hEq
@@ -920,7 +1288,8 @@ theorem ramRel_append_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
       subst heq
       refine ⟨cv, ?_, ?_⟩
       · simp [cellAddr']
-      · simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self, List.getElem_cons_zero]
+      · simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self,
+          List.getElem_cons_zero, hnewClass]
         refine .live hRcPos hRcLt (encBody_mono hext hfresh.1 ?_)
         intro lenF base cap hEq
         have hdisj := hfresh.2 lenF base cap hEq
@@ -970,9 +1339,9 @@ theorem ramRel_append_cell_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
 /-- Appending a freshly allocated slice `List.replicate cap initVal` to `ram` preserves `RamRel`
 and yields `SliceDisjoint` for the new slice `[ram.length, ram.length + cap)`. -/
 theorem ramRel_allocSlice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    (h : RamRel ctors st cellAddr ram) (initVal : MutSourceValue F) (cap : Nat) :
-    RamRel ctors st cellAddr (ram ++ List.replicate cap initVal) ∧
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    (h : RamRel ctors st cellAddr cellClass ram) (initVal : MutSourceValue F) (cap : Nat) :
+    RamRel ctors st cellAddr cellClass (ram ++ List.replicate cap initVal) ∧
     SliceDisjoint st cellAddr (ram ++ List.replicate cap initVal) ram.length cap := by
   have hcellGet : ∀ a < st.cells.length,
       (ram ++ List.replicate cap initVal)[cellAddr a]? = ram[cellAddr a]? :=
@@ -985,7 +1354,7 @@ theorem ramRel_allocSlice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo
     · rw [hcellGet a ha] at hrg
       exact ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
     · exact ⟨rc, pb, rcF, lenF, ha, hc, hka, (hcellGet a ha).trans hrg⟩
-  have hram' : RamRel ctors st cellAddr (ram ++ List.replicate cap initVal) :=
+  have hram' : RamRel ctors st cellAddr cellClass (ram ++ List.replicate cap initVal) :=
     { ramPos := by simp; have := h.ramPos; omega
       flAt0 := by rw [List.getElem?_append_left h.ramPos]; exact h.flAt0
       flLive := h.flLive
@@ -994,7 +1363,7 @@ theorem ramRel_allocSlice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo
       addrInj := h.addrInj
       cellEnc := fun a ha => by
         obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
-        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _) henc ?_⟩
+        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _ _) henc ?_⟩
         intro rcF lenF base c' hEq
         subst hEq
         have ho := ramRel_cellOwnsSlice_of_arr h ha hmv
@@ -1014,12 +1383,12 @@ theorem ramRel_allocSlice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo
 
 /-- Writing into a fresh (`SliceDisjoint`) slice preserves `RamRel` and `SliceDisjoint`. -/
 theorem ramRel_write_fresh_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {base cap idx : Nat} {val : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (hdisj : SliceDisjoint st cellAddr ram base cap)
     (hidx : idx < cap) :
-    RamRel ctors st cellAddr (ram.set (base + idx) val) ∧
+    RamRel ctors st cellAddr cellClass (ram.set (base + idx) val) ∧
     SliceDisjoint st cellAddr (ram.set (base + idx) val) base cap := by
   have hcellGet : ∀ a < st.cells.length,
       (ram.set (base + idx) val)[cellAddr a]? = ram[cellAddr a]? := by
@@ -1035,7 +1404,7 @@ theorem ramRel_write_fresh_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
     · rw [hcellGet a ha] at hrg
       exact ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
     · exact ⟨rc, pb, rcF, lenF, ha, hc, hka, (hcellGet a ha).trans hrg⟩
-  have hram' : RamRel ctors st cellAddr (ram.set (base + idx) val) :=
+  have hram' : RamRel ctors st cellAddr cellClass (ram.set (base + idx) val) :=
     { ramPos := by simpa using h.ramPos
       flAt0 := by rw [List.getElem?_set_ne (by have := hdisj.1; omega)]; exact h.flAt0
       flLive := h.flLive
@@ -1044,7 +1413,7 @@ theorem ramRel_write_fresh_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
       addrInj := h.addrInj
       cellEnc := fun a ha => by
         obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
-        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _) henc ?_⟩
+        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _ _) henc ?_⟩
         intro rcF lenF b' c' hEq
         subst hEq
         have ho := ramRel_cellOwnsSlice_of_arr h ha hmv
@@ -1060,15 +1429,17 @@ theorem ramRel_write_fresh_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
   intro a' b' c' ho'
   exact hdisj.2.2.2 a' b' c' ((howns a' b' c').mp ho')
 
-/-- In-place reuse of cell `a` with a fresh body (`BodyFreshForRam`). -/
+/-- In-place reuse of cell `a` (of size class `sc = cellClass a`) with a fresh body
+(`BodyFreshForRam`). -/
 theorem ramRel_reuseInPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {a : Nat} {pb : PhysBody} {mv : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram) (ha : a < st.cells.length)
-    (hfresh : BodyFreshForRam ctors st cellAddr ram pb mv) :
-    RamRel ctors (st.reuseInPlace a pb) cellAddr
-      (ram.set (cellAddr a) (.construct cellEnumName "Live" [.field ((1 : Nat) : F), mv])) :=
-  ramRel_set_cell_fresh h ha (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a : Nat} {pb : PhysBody} {mv : MutSourceValue F}
+    (h : RamRel ctors st cellAddr cellClass ram) (ha : a < st.cells.length)
+    (hClass : cellClass a = sc)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
+    RamRel ctors (st.reuseInPlace a pb) cellAddr cellClass
+      (ram.set (cellAddr a) (.construct (cellEnumNameOf sc) "Live" [.field ((1 : Nat) : F), mv])) :=
+  ramRel_set_cell_fresh h ha hClass (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh
 
 theorem sliceDisjoint_of_sub_live {F : Type} {st st' : PhysState}
     {cellAddr : Nat → Nat} {ram ram' : MutRam F} {base cap : Nat}
@@ -1085,8 +1456,8 @@ theorem sliceDisjoint_of_sub_live {F : Type} {st st' : PhysState}
 /-! ## 2. `RuntimeEnv` World Predicate & `ListPins` -/
 
 /-- World predicate bundling constructor-table invariants, `PrimSpec.HasPrims`, pure recursive
-extra primitives (`p_gcd`, `p_pow`), and exact function lookups for all 24 Perceus + array
-runtime helpers. -/
+extra primitives (`p_gcd`, `p_pow`), and exact function lookups for all 34 size-class Perceus +
+array runtime helpers. -/
 structure RuntimeEnv {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
     (listInfo : Option (Nat × Nat)) (prog : MutProgram F) : Prop where
   ctorsNodup : (ctors.map (·.key)).Nodup
@@ -1094,12 +1465,22 @@ structure RuntimeEnv {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
   hasPrims : PrimSpec.HasPrims prog
   hasGcd : prog.findFunction? "p_gcd" = some (fn_gcd.map Nat.cast)
   hasPow : prog.findFunction? "p_pow" = some (fn_pow.map Nat.cast)
-  hasFreePush : prog.findFunction? rtFreePushName = some (fn_free_push.map Nat.cast)
-  hasAllocCell : prog.findFunction? rtAllocCellName = some (fn_alloc_cell.map Nat.cast)
+  hasFreePushS : prog.findFunction? rtFreePushSName = some (fn_free_push_s.map Nat.cast)
+  hasFreePushM : prog.findFunction? rtFreePushMName = some (fn_free_push_m.map Nat.cast)
+  hasFreePushL : prog.findFunction? rtFreePushLName = some (fn_free_push_l.map Nat.cast)
+  hasAllocCellS : prog.findFunction? rtAllocCellSName = some (fn_alloc_cell_s.map Nat.cast)
+  hasAllocCellM : prog.findFunction? rtAllocCellMName = some (fn_alloc_cell_m.map Nat.cast)
+  hasAllocCellL : prog.findFunction? rtAllocCellLName = some (fn_alloc_cell_l.map Nat.cast)
   hasRcInc : prog.findFunction? rtRcIncName = some (fn_rc_inc.map Nat.cast)
-  hasRcDec : prog.findFunction? rtRcDecName = some ((fn_rc_dec ctors).map Nat.cast)
+  hasRcDecS : prog.findFunction? rtRcDecSName = some (fn_rc_dec_s.map Nat.cast)
+  hasRcDecM : prog.findFunction? rtRcDecMName = some (fn_rc_dec_m.map Nat.cast)
+  hasRcDecL : prog.findFunction? rtRcDecLName = some ((fn_rc_dec_l ctors).map Nat.cast)
+  hasRcDec : prog.findFunction? rtRcDecName = some (fn_rc_dec.map Nat.cast)
   hasDropSlot : prog.findFunction? rtDropSlotName = some (fn_drop_slot.map Nat.cast)
-  hasEnsureUnique : prog.findFunction? rtEnsureUniqueName = some ((fn_ensure_unique ctors).map Nat.cast)
+  hasEnsureUniqueS : prog.findFunction? rtEnsureUniqueSName = some (fn_ensure_unique_s.map Nat.cast)
+  hasEnsureUniqueM : prog.findFunction? rtEnsureUniqueMName = some (fn_ensure_unique_m.map Nat.cast)
+  hasEnsureUniqueL : prog.findFunction? rtEnsureUniqueLName = some ((fn_ensure_unique_l ctors).map Nat.cast)
+  hasEnsureUnique : prog.findFunction? rtEnsureUniqueName = some (fn_ensure_unique.map Nat.cast)
   hasArrDecRange : prog.findFunction? rtArrDecRangeName = some (fn_arr_dec_range.map Nat.cast)
   hasArrCopyMove : prog.findFunction? rtArrCopyMoveName = some (fn_arr_copy_move.map Nat.cast)
   hasArrCopyInc : prog.findFunction? rtArrCopyIncName = some (fn_arr_copy_inc.map Nat.cast)
@@ -1119,6 +1500,33 @@ structure RuntimeEnv {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
   hasArrOfList : prog.findFunction? rtArrOfListName = some ((fn_arr_of_list listInfo).map Nat.cast)
   hasArrToList : prog.findFunction? rtArrToListName = some ((fn_arr_to_list listInfo).map Nat.cast)
 
+theorem RuntimeEnv.hasFreePushOf {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass) :
+    prog.findFunction? (rtFreePushNameOf sc) = some ((fn_free_push_of sc).map Nat.cast) := by
+  cases sc
+  · exact rt.hasFreePushS
+  · exact rt.hasFreePushM
+  · exact rt.hasFreePushL
+
+theorem RuntimeEnv.hasAllocCellOf {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass) :
+    prog.findFunction? (rtAllocCellNameOf sc) = some ((fn_alloc_cell_of sc).map Nat.cast) := by
+  cases sc
+  · exact rt.hasAllocCellS
+  · exact rt.hasAllocCellM
+  · exact rt.hasAllocCellL
+
+theorem RuntimeEnv.hasRcDecOf {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass) :
+    prog.findFunction? (rtRcDecNameOf sc) = some ((fn_rc_dec_of sc ctors).map Nat.cast) := by
+  cases sc
+  · exact rt.hasRcDecS
+  · exact rt.hasRcDecM
+  · exact rt.hasRcDecL
+
 /-- Any typechecked program lowered via `lowerOwnPlain` satisfies `RuntimeEnv`. -/
 theorem RuntimeEnv.of_lowerOwnPlain {F : Type} [NatCast F] [DecidableEq F]
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
@@ -1132,18 +1540,38 @@ theorem RuntimeEnv.of_lowerOwnPlain {F : Type} [NatCast F] [DecidableEq F]
     (lowerOwnPlain_prim_mem hlow fn_gcd (by simp [defaultPrimFns, extraPrimFunctions]))
   hasPow := findFunction?_toField_of_mem_typecheck htc
     (lowerOwnPlain_prim_mem hlow fn_pow (by simp [defaultPrimFns, extraPrimFunctions]))
-  hasFreePush := findFunction?_toField_of_mem_typecheck htc
-    (lowerOwnPlain_runtime_mem hlow fn_free_push (by simp [runtimeFunctions]))
-  hasAllocCell := findFunction?_toField_of_mem_typecheck htc
-    (lowerOwnPlain_runtime_mem hlow fn_alloc_cell (by simp [runtimeFunctions]))
+  hasFreePushS := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_free_push_s (by simp [runtimeFunctions]))
+  hasFreePushM := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_free_push_m (by simp [runtimeFunctions]))
+  hasFreePushL := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_free_push_l (by simp [runtimeFunctions]))
+  hasAllocCellS := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_alloc_cell_s (by simp [runtimeFunctions]))
+  hasAllocCellM := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_alloc_cell_m (by simp [runtimeFunctions]))
+  hasAllocCellL := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_alloc_cell_l (by simp [runtimeFunctions]))
   hasRcInc := findFunction?_toField_of_mem_typecheck htc
     (lowerOwnPlain_runtime_mem hlow fn_rc_inc (by simp [runtimeFunctions]))
+  hasRcDecS := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_rc_dec_s (by simp [runtimeFunctions]))
+  hasRcDecM := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_rc_dec_m (by simp [runtimeFunctions]))
+  hasRcDecL := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow (fn_rc_dec_l P.source.ctors) (by simp [runtimeFunctions]))
   hasRcDec := findFunction?_toField_of_mem_typecheck htc
-    (lowerOwnPlain_runtime_mem hlow (fn_rc_dec P.source.ctors) (by simp [runtimeFunctions]))
+    (lowerOwnPlain_runtime_mem hlow fn_rc_dec (by simp [runtimeFunctions]))
   hasDropSlot := findFunction?_toField_of_mem_typecheck htc
     (lowerOwnPlain_runtime_mem hlow fn_drop_slot (by simp [runtimeFunctions]))
+  hasEnsureUniqueS := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_ensure_unique_s (by simp [runtimeFunctions]))
+  hasEnsureUniqueM := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow fn_ensure_unique_m (by simp [runtimeFunctions]))
+  hasEnsureUniqueL := findFunction?_toField_of_mem_typecheck htc
+    (lowerOwnPlain_runtime_mem hlow (fn_ensure_unique_l P.source.ctors) (by simp [runtimeFunctions]))
   hasEnsureUnique := findFunction?_toField_of_mem_typecheck htc
-    (lowerOwnPlain_runtime_mem hlow (fn_ensure_unique P.source.ctors) (by simp [runtimeFunctions]))
+    (lowerOwnPlain_runtime_mem hlow fn_ensure_unique (by simp [runtimeFunctions]))
   hasArrDecRange := findFunction?_toField_of_mem_typecheck htc
     (lowerOwnPlain_runtime_mem hlow fn_arr_dec_range (by simp [runtimeFunctions]))
   hasArrCopyMove := findFunction?_toField_of_mem_typecheck htc
@@ -1343,7 +1771,7 @@ theorem ListPins.of_listIndices {F : IxCC.Fir.Program} {nilIdx consIdx : Nat}
               obtain ⟨iN, iC, hli', hpins⟩ := ListPins.of_listCtors hnd hlc
               have hArrF : (nilK == .arr || consK == .arr) = false := by
                 cases h : (nilK == .arr || consK == .arr)
-                · rfl
+                · simp
                 · exact absurd h hArr
               have hli0 : Cx.listIndices ⟨F⟩ = some (pN.1, pC.1) := by
                 unfold Cx.listIndices Cx.ctorEntry?
@@ -1354,7 +1782,7 @@ theorem ListPins.of_listIndices {F : IxCC.Fir.Program} {nilIdx consIdx : Nat}
               exact ⟨nilC, consC, hlc, hpins⟩
             · simp [har] at hli
 
-/-! ## 3. SmallCast, List/Array Indexing, Pattern-Matching, `rcIncList`/`rcDecList`/`asList` Helpers -/
+/-! ## 3. SmallCast, Array In-Place RAM Updates, Pattern-Matching, `rcIncList`/`rcDecList`/`asList` Helpers -/
 
 theorem rcLimit_lt_castBound : rcLimit < PrimSpec.castBound := by
   unfold rcLimit PrimSpec.castBound; omega
@@ -1413,30 +1841,33 @@ theorem smallCast_nat_eq_one {F : Type} [NatCast F] (sc : PrimSpec.SmallCast F)
   · intro heq; exact (sc.inj (by unfold PrimSpec.castBound; omega) hn heq).symm
   · rintro rfl; rfl
 
-/-- In-place slice element overwrite on unique live array cell `a` (`rt_arr_set` for `rc = 1`). -/
+/-- In-place slice element overwrite on unique live `.small` array cell `a`
+(`rt_arr_set` for `rc = 1`). -/
 theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     (sc : PrimSpec.SmallCast F)
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {a len base cap idx : Nat} {pb : PhysBody} {pvV : PhysVal} {mvV : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (ha : a < st.cells.length)
+    (hClass : cellClass a = .small)
     (hLenLt : len < rcLimit)
-    (hramCell : ram[cellAddr a]? = some (.construct cellEnumName "Live"
-      [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+    (hramCell : ram[cellAddr a]? = some (.construct cellSEnumName "Live"
+      [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
         [.field (len : F), .mutSlice valTy base cap]]))
-    (hBody : EncBody ctors cellAddr ram pb
-      (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
+    (hBody : EncBody ctors cellAddr cellClass ram .small pb
+      (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
     (hidx : idx < len)
-    (hv : EncVal ctors cellAddr pvV mvV) :
-    RamRel ctors (st.reuseInPlace a (physArrBody (pb.fields.set idx pvV))) cellAddr
+    (hv : EncVal ctors cellAddr cellClass pvV mvV) :
+    RamRel ctors (st.reuseInPlace a (physArrBody (pb.fields.set idx pvV))) cellAddr cellClass
       (ram.set (base + idx) mvV) := by
   have hoA := ramRel_cellOwnsSlice_of_arr h ha hramCell
   have hNoCell := h.sliceNoCell a base cap hoA
-  obtain ⟨len', hlenEq, hCtor, hLenPos, hLenLeCap, hCapLt, hFieldsLen, hBasePos, hBaseEnd,
+  obtain ⟨_, len', hlenEq, hCtor, hLenPos, hLenLeCap, hCapLt, hFieldsLen, hBasePos, hBaseEnd,
     hElems, hSlots⟩ := encBody_arr_inv hBody
   have hlenEqNat : len = len' := smallCast_rc_inj sc hLenLt (by omega) hlenEq
   subst hlenEqNat
-  have hcellGet : ∀ i < st.cells.length, (ram.set (base + idx) mvV)[cellAddr i]? = ram[cellAddr i]? := by
+  have hcellGet : ∀ i < st.cells.length,
+      (ram.set (base + idx) mvV)[cellAddr i]? = ram[cellAddr i]? := by
     intro i hi
     have hne : base + idx ≠ cellAddr i := fun heq => hNoCell i hi ⟨by omega, by omega⟩
     rw [List.getElem?_set_ne hne]
@@ -1462,7 +1893,8 @@ theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
       by_cases hia : i = a
       · subst hia
         rw [hramCell, Option.some.injEq] at hrg
-        refine ⟨1, physArrBody (pb.fields.set idx pvV), rcF, lenF, by simpa [PhysState.reuseInPlace] using hi,
+        refine ⟨1, physArrBody (pb.fields.set idx pvV), rcF, lenF,
+          by simpa [PhysState.reuseInPlace] using hi,
           by simp [PhysState.reuseInPlace, List.getElem?_set_self ha],
           by simp [physArrBody, IxCC.Fir.arrInfo],
           (hcellGet i ha).trans (by rw [hramCell, hrg])⟩
@@ -1472,7 +1904,10 @@ theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
   refine
     { ramPos := by simpa using h.ramPos
       flAt0 := by rw [List.getElem?_set_ne (by omega)]; exact h.flAt0
-      flLive := h.flLive
+      flLive := fun sc' => by
+        have hflEq : (st.reuseInPlace a (physArrBody (pb.fields.set idx pvV))).flOf
+            (toHeapClass sc') = st.flOf (toHeapClass sc') := by cases sc' <;> rfl
+        rw [hflEq]; exact h.flLive sc'
       addrPos := by simpa [PhysState.reuseInPlace] using h.addrPos
       addrOut := by simpa [PhysState.reuseInPlace] using h.addrOut
       addrInj := by simpa [PhysState.reuseInPlace] using h.addrInj
@@ -1485,11 +1920,11 @@ theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
   have hi' : i < st.cells.length := by simpa [PhysState.reuseInPlace] using hi
   by_cases hia : i = a
   · subst hia
-    refine ⟨.construct cellEnumName "Live"
-      [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+    refine ⟨.construct cellSEnumName "Live"
+      [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
         [.field (len : F), .mutSlice valTy base cap]],
       (hcellGet i ha).trans hramCell, ?_⟩
-    simp only [PhysState.reuseInPlace, List.getElem_set_self]
+    simp only [PhysState.reuseInPlace, List.getElem_set_self, hClass]
     refine .live (Nat.le_refl 1) (by unfold rcLimit; omega) ?_
     refine .arr (by simp [physArrBody, hFieldsLen]) hLenPos hLenLeCap hCapLt
       (by simp [physArrBody, hFieldsLen]) hBasePos (by simpa using hBaseEnd) ?_ ?_
@@ -1510,7 +1945,7 @@ theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
   · obtain ⟨mv, hmv, henc⟩ := h.cellEnc i hi'
     refine ⟨mv, (hcellGet i hi').trans hmv, ?_⟩
     simp only [PhysState.reuseInPlace, List.getElem_set_ne (Ne.symm hia)]
-    refine encCell_mono (.refl _) henc ?_
+    refine encCell_mono (.refl _ _) henc ?_
     intro rcF lenF b' c' hEq
     subst hEq
     have hoI := ramRel_cellOwnsSlice_of_arr h hi' hmv
@@ -1519,20 +1954,21 @@ theorem ramRel_arr_set_inPlace {F : Type} [NatCast F] {ctors : List IxCC.Lam.Cto
     refine ⟨by simpa using hEnd', fun j hj => ?_⟩
     rw [List.getElem?_set_ne (by omega)]
 
-/-- In-place `push` (when `len < cap`) or `pop` (when `len ≥ 2`) on unique live array cell `a`:
-updates one slot `base + slotIdx` inside `a`'s existing slice AND updates `ram[cellAddr a]` to
-the new length `len'` (`1 ≤ len' ≤ cap`). -/
+/-- In-place `push` (when `len < cap`) or `pop` (when `len ≥ 2`) on unique live `.small` array
+cell `a`: updates one slot `base + slotIdx` inside `a`'s existing slice AND updates
+`ram[cellAddr a]` to the new length `len'` (`1 ≤ len' ≤ cap`). -/
 theorem ramRel_arr_inplace_same_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {a len len' base cap slotIdx : Nat} {pb : PhysBody} {newFields : List PhysVal}
     {slotVal : MutSourceValue F}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (ha : a < st.cells.length)
-    (hramCell : ram[cellAddr a]? = some (.construct cellEnumName "Live"
-      [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+    (hClass : cellClass a = .small)
+    (hramCell : ram[cellAddr a]? = some (.construct cellSEnumName "Live"
+      [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
         [.field (len : F), .mutSlice valTy base cap]]))
-    (hBody : EncBody ctors cellAddr ram pb
-      (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
+    (hBody : EncBody ctors cellAddr cellClass ram .small pb
+      (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]))
     (hslotIdx : slotIdx < cap)
     (hslotTy : slotVal.type = valTy)
     (hslotWf : slotVal.wellFormed (repEnums ctors) = true)
@@ -1540,21 +1976,21 @@ theorem ramRel_arr_inplace_same_slice {F : Type} [NatCast F] {ctors : List IxCC.
     (hNewLen : newFields.length = len')
     (hNewElems : ∀ j (hj : j < len'),
       ∃ v, (ram.set (base + slotIdx) slotVal)[base + j]? = some v ∧
-        EncVal ctors cellAddr (newFields[j]'(by omega)) v) :
-    RamRel ctors (st.reuseInPlace a (physArrBody newFields)) cellAddr
+        EncVal ctors cellAddr cellClass (newFields[j]'(by omega)) v) :
+    RamRel ctors (st.reuseInPlace a (physArrBody newFields)) cellAddr cellClass
       ((ram.set (base + slotIdx) slotVal).set (cellAddr a)
-        (.construct cellEnumName "Live"
-          [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+        (.construct cellSEnumName "Live"
+          [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
             [.field (len' : F), .mutSlice valTy base cap]])) := by
   have hoA := ramRel_cellOwnsSlice_of_arr h ha hramCell
   have hNoCell := h.sliceNoCell a base cap hoA
   have hposA := h.addrPos a ha
   let ram1 := ram.set (base + slotIdx) slotVal
-  let cvNew : MutSourceValue F := .construct cellEnumName "Live"
-    [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+  let cvNew : MutSourceValue F := .construct cellSEnumName "Live"
+    [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
       [.field (len' : F), .mutSlice valTy base cap]]
   let ram2 := ram1.set (cellAddr a) cvNew
-  obtain ⟨_, _, _, _, _, hCapLt, _, hBasePos, hBaseEnd, _, hSlots⟩ := encBody_arr_inv hBody
+  obtain ⟨_, _, _, _, _, _, hCapLt, _, hBasePos, hBaseEnd, _, hSlots⟩ := encBody_arr_inv hBody
   have hcellGetNe : ∀ i < st.cells.length, i ≠ a → ram2[cellAddr i]? = ram[cellAddr i]? := by
     intro i hi hne
     have haddrNe : cellAddr a ≠ cellAddr i := fun heq => hne (h.addrInj a i ha hi heq).symm
@@ -1598,7 +2034,10 @@ theorem ramRel_arr_inplace_same_slice {F : Type} [NatCast F] {ctors : List IxCC.
       flAt0 := by
         rw [List.getElem?_set_ne (by omega), List.getElem?_set_ne (by omega)]
         exact h.flAt0
-      flLive := h.flLive
+      flLive := fun sc' => by
+        have hflEq : (st.reuseInPlace a (physArrBody newFields)).flOf (toHeapClass sc') =
+            st.flOf (toHeapClass sc') := by cases sc' <;> rfl
+        rw [hflEq]; exact h.flLive sc'
       addrPos := by simpa [PhysState.reuseInPlace, ram2, ram1] using h.addrPos
       addrOut := by simpa [PhysState.reuseInPlace] using h.addrOut
       addrInj := by simpa [PhysState.reuseInPlace] using h.addrInj
@@ -1612,7 +2051,7 @@ theorem ramRel_arr_inplace_same_slice {F : Type} [NatCast F] {ctors : List IxCC.
   by_cases hia : i = a
   · subst hia
     refine ⟨cvNew, List.getElem?_set_self (by simpa [ram1] using hposA.2), ?_⟩
-    simp only [PhysState.reuseInPlace, List.getElem_set_self]
+    simp only [PhysState.reuseInPlace, List.getElem_set_self, hClass]
     refine .live (Nat.le_refl 1) (by unfold rcLimit; omega) ?_
     refine .arr (by simp [physArrBody, hNewLen]) hLen'Pos hLen'LeCap hCapLt
       (by simp [physArrBody, hNewLen]) hBasePos (by simpa [ram2, ram1] using hBaseEnd) ?_ ?_
@@ -1631,7 +2070,7 @@ theorem ramRel_arr_inplace_same_slice {F : Type} [NatCast F] {ctors : List IxCC.
   · obtain ⟨mv, hmv, henc⟩ := h.cellEnc i hi'
     refine ⟨mv, (hcellGetNe i hi' hia).trans hmv, ?_⟩
     simp only [PhysState.reuseInPlace, List.getElem_set_ne (Ne.symm hia)]
-    refine encCell_mono (.refl _) henc ?_
+    refine encCell_mono (.refl _ _) henc ?_
     intro rcF lenF b' c' hEq
     subst hEq
     have hoI := ramRel_cellOwnsSlice_of_arr h hi' hmv
@@ -1729,15 +2168,15 @@ theorem find?_zip_append_of_nodup {α : Type} {names : List String} {vals : List
         exact ih hnd.2 hlen p htail
 
 theorem forall₂_lookup_of_zip_append {F : Type} [NatCast F]
-    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {names : List String}
-    {pvs : List PhysVal} {mvs : List (MutSourceValue F)}
+    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {names : List String} {pvs : List PhysVal} {mvs : List (MutSourceValue F)}
     {rest : MutEnvironment F Nat}
     (hnd : names.Nodup)
     (hlen : names.length = mvs.length)
-    (hfor : List.Forall₂ (EncVal ctors cellAddr) pvs mvs) :
+    (hfor : List.Forall₂ (EncVal ctors cellAddr cellClass) pvs mvs) :
     List.Forall₂
       (fun nm pv => ∃ mv, (names.zip mvs ++ rest).find? (·.1 == nm) = some (nm, mv) ∧
-        EncVal ctors cellAddr pv mv)
+        EncVal ctors cellAddr cellClass pv mv)
       names pvs := by
   have hfind := find?_zip_append_of_nodup (rest := rest) hnd hlen
   have hlenP : names.length = pvs.length := hlen.trans hfor.length_eq.symm
@@ -1766,6 +2205,28 @@ theorem rcIncList_append :
       rw [hx] at h₁
       exact rcIncList_append h₁ h₂
 
+/-- `rcIncList` on all-erased fields (e.g. a reset shell) is a no-op. -/
+theorem rcIncList_all_erased :
+    ∀ (st : PhysState) (xs : List PhysVal),
+      (∀ u ∈ xs, u = .imm .erased) → st.rcIncList xs = some st
+  | _, [], _ => rfl
+  | st, x :: xs, h => by
+    have hx : x = .imm .erased := h x List.mem_cons_self
+    subst hx
+    simp only [PhysState.rcIncList, PhysState.rcInc, bind, Option.bind]
+    exact rcIncList_all_erased st xs (fun u hu => h u (List.mem_cons_of_mem _ hu))
+
+/-- `rcDecList` on all-erased fields (e.g. a reset shell) is a no-op given `xs.length` fuel. -/
+theorem rcDecList_all_erased :
+    ∀ (st : PhysState) (xs : List PhysVal),
+      (∀ u ∈ xs, u = .imm .erased) → st.rcDecList xs.length xs = some st
+  | _, [], _ => rfl
+  | st, x :: xs, h => by
+    have hx : x = .imm .erased := h x List.mem_cons_self
+    subst hx
+    simp only [List.length_cons, PhysState.rcDecList]
+    exact rcDecList_all_erased st xs (fun u hu => h u (List.mem_cons_of_mem _ hu))
+
 /-- Sequential composition of `HeapModel.PhysState.rcDecList` across appended worklists. -/
 theorem rcDecList_append :
     ∀ {f₁ f₂ : Nat} {st st₁ st₂ : PhysState} {xs ys : List PhysVal},
@@ -1792,7 +2253,7 @@ theorem rcDecList_append :
       | some c =>
         simp only [hcell] at h₁ ⊢
         cases c with
-        | free _ => simp at h₁
+        | free _ _ => simp at h₁
         | live rc b =>
           by_cases h0 : rc = 0
           · simp [h0] at h₁
@@ -1829,7 +2290,7 @@ theorem asListAux_det {nilC consC : IxCC.Fir.CtorInfo} {st : PhysState} :
     | none => simp [hc] at h₁
     | some c =>
       cases c with
-      | free _ => simp [hc] at h₁
+      | free _ _ => simp [hc] at h₁
       | live _ pb =>
         simp only [hc] at h₁ h₂
         split at h₁
@@ -1879,7 +2340,7 @@ theorem asListAux_fuel_mono {nilC consC : IxCC.Fir.CtorInfo} {st : PhysState} :
     | none => simp [hc] at h
     | some c =>
       cases c with
-      | free _ => simp [hc] at h
+      | free _ _ => simp [hc] at h
       | live _ pb =>
         simp only [hc] at h ⊢
         split at h
@@ -1935,7 +2396,7 @@ private theorem asListAux_spine_nodup {nilC consC : IxCC.Fir.CtorInfo} {st : Phy
     | none => simp [hc] at h
     | some c =>
       cases c with
-      | free _ => simp [hc] at h
+      | free _ _ => simp [hc] at h
       | live _ pb =>
         have haLt : a < st.cells.length := (List.getElem?_eq_some_iff.mp hc).1
         simp only [hc] at h
@@ -2099,6 +2560,22 @@ theorem evalExpr_construct2_inv {prog : MutProgram F} {locals : MutEnvironment F
   | cons he1 htail =>
     cases htail with
     | cons he2 hnil => cases hnil; exact ⟨_, _, _, he1, he2, rfl⟩
+
+theorem evalExpr_construct3_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {en cn : String} {e1 e2 e3 : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
+    (h : EvalExpr prog locals (.construct en cn [e1, e2, e3]) s res s') :
+    ∃ v1 v2 v3 mid1 mid2,
+      EvalExpr prog locals e1 s v1 mid1 ∧
+      EvalExpr prog locals e2 mid1 v2 mid2 ∧
+      EvalExpr prog locals e3 mid2 v3 s' ∧
+      res = .construct en cn [v1, v2, v3] := by
+  obtain ⟨vs, hargs, rfl⟩ := evalExpr_construct_inv h
+  cases hargs with
+  | cons he1 h1 =>
+    cases h1 with
+    | cons he2 h2 =>
+      cases h2 with
+      | cons he3 hnil => cases hnil; exact ⟨_, _, _, _, _, he1, he2, he3, rfl⟩
 
 theorem evalExpr_letBind_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
     {x : String} {e1 e2 : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
@@ -2374,138 +2851,294 @@ theorem trapU64E_impossible {prog : MutProgram F} {locals : MutEnvironment F Nat
     ¬ EvalExpr prog locals ((trapU64E msg).map (Nat.cast : Nat → F)) s res s' :=
   evalExpr_seq_trapAssert_impossible
 
-/-! ### `selectArm` Helpers for Dynamic Body-Field Dispatch -/
+/-! ### `selectArm` Helpers for Arity-Bucketed Body-Field Dispatch (`decBodyFieldsOfExpr` / `incBodyFieldsOfExpr`) -/
 
-private theorem selectArm_decBodyArmsAux
-    (base : Nat) (l : List IxCC.Lam.CtorInfo) (flVar : String) (cont : MutExpr Nat)
-    {j : Nat} {info : IxCC.Lam.CtorInfo} {fieldVals : List (MutSourceValue F)}
-    (hget : l[j]? = some info)
-    (hpos : info.arity > 0)
-    (hlen : fieldVals.length = info.arity) :
-    selectArm (.construct objBodyEnumName (bodyCtorName (base + j)) fieldVals)
-      ((decBodyArmsAux base l flVar cont).map
+private theorem selectArm_decArityArms_large
+    (flVar : String) (ks : List Nat) {k : Nat} (hk : k ∈ ks)
+    {idxF : F} {fieldVals : List (MutSourceValue F)} (hlen : fieldVals.length = k) :
+    selectArm (.construct objBodyLEnumName (arityCtorName k) (.field idxF :: fieldVals))
+      ((ks.map (decArityArm .large flVar)).map
         fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
-    some ((fieldPatNames info.arity).zip fieldVals,
-      (seqExprs ((fieldPatNames info.arity).map fun nm =>
-        .call rtRcDecName [varE flVar, varE nm]) cont).map (Nat.cast : Nat → F)) := by
-  induction l generalizing base j with
-  | nil => simp at hget
+    some ((fieldPatNames k).zip fieldVals,
+      (seqExprs ((fieldPatNames k).map fun nm =>
+        .call rtRcDecName [varE flVar, varE nm]) unitE).map (Nat.cast : Nat → F)) := by
+  induction ks with
+  | nil => exact False.elim (List.not_mem_nil hk)
   | cons x xs ih =>
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
-      subst hget
-      simp only [Nat.add_zero, decBodyArmsAux, hpos, ↓reduceIte, List.map_cons, selectArm,
-        pBodyCtor, fieldPats, MutPattern.map, map_mutPattern_bind, MutPattern.bindings,
-        and_self, ↓reduceIte]
+    by_cases hxk : x = k
+    · subst hxk
+      simp only [List.map_cons, decArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        selectArm, MutPattern.map, map_mutPattern_bind, MutPattern.bindings,
+        MutPattern.bindingsList, and_self, ↓reduceIte, bind, Option.bind, pure]
       rw [bindingsList_map_bind (by simp [hlen])]
-    | succ j' =>
-      simp only [List.getElem?_cons_succ] at hget
-      have hadd : base + (j' + 1) = (base + 1) + j' := by omega
-      rw [hadd]
-      unfold decBodyArmsAux
-      split
-      · have hne : bodyCtorName base ≠ bodyCtorName (base + 1 + j') := by
-          intro heq
-          have := bodyCtorName_inj heq
-          omega
-        simp only [List.map_cons, selectArm, pBodyCtor, MutPattern.map, MutPattern.bindings,
-          hne, and_false, ↓reduceIte]
-        exact ih (base + 1) hget
-      · exact ih (base + 1) hget
+      simp
+    · have hne : arityCtorName x ≠ arityCtorName k := fun h => hxk (arityCtorName_inj h)
+      simp only [List.map_cons, decArityArm, pBodyArity, objBodyEnumNameOf,
+        selectArm, MutPattern.map, MutPattern.bindings, hne, and_false, ↓reduceIte]
+      rcases List.mem_cons.mp hk with rfl | hmem
+      · exact absurd rfl hxk
+      · exact ih hmem
 
-theorem selectArm_decBodyFieldsExpr_ctor
-    (ctors : List IxCC.Lam.CtorInfo) (flVar : String) (cont : MutExpr Nat)
-    {idx : Nat} {info : IxCC.Lam.CtorInfo} {fieldVals : List (MutSourceValue F)}
-    (hget : ctors[idx]? = some info)
-    (hpos : info.arity > 0)
-    (hlen : fieldVals.length = info.arity) :
-    selectArm (.construct objBodyEnumName (bodyCtorName idx) fieldVals)
-      (((pBodyShell, cont) ::
-        (pBodyArr (.bind "_len") (.bind "_data"),
-          seqE (.call rtArrDecRangeName [varE flVar, varE "_data", litE 0, varE "_len"]) cont) ::
-        decBodyArmsAux 0 ctors flVar cont).map
+private theorem selectArm_incArityArms_large
+    (ks : List Nat) {k : Nat} (hk : k ∈ ks)
+    {idxF : F} {fieldVals : List (MutSourceValue F)} (hlen : fieldVals.length = k) :
+    selectArm (.construct objBodyLEnumName (arityCtorName k) (.field idxF :: fieldVals))
+      ((ks.map (incArityArm .large)).map
         fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
-    some ((fieldPatNames info.arity).zip fieldVals,
-      (seqExprs ((fieldPatNames info.arity).map fun nm =>
-        .call rtRcDecName [varE flVar, varE nm]) cont).map (Nat.cast : Nat → F)) := by
-  have hneS : "Shell" ≠ bodyCtorName idx := Ne.symm (bodyCtorName_ne_shell idx)
-  have hneA : "Arr" ≠ bodyCtorName idx := Ne.symm (bodyCtorName_ne_arr idx)
-  simp only [List.map_cons, selectArm, pBodyShell, pBodyArr, MutPattern.map, MutPattern.bindings,
-    hneS, hneA, and_false, ↓reduceIte]
-  simpa using selectArm_decBodyArmsAux (F := F) 0 ctors flVar cont hget hpos hlen
+    some ((fieldPatNames k).zip fieldVals,
+      (seqExprs ((fieldPatNames k).map fun nm =>
+        .call rtRcIncName [varE nm, litE 1]) unitE).map (Nat.cast : Nat → F)) := by
+  induction ks with
+  | nil => exact False.elim (List.not_mem_nil hk)
+  | cons x xs ih =>
+    by_cases hxk : x = k
+    · subst hxk
+      simp only [List.map_cons, incArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        selectArm, MutPattern.map, map_mutPattern_bind, MutPattern.bindings,
+        MutPattern.bindingsList, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (by simp [hlen])]
+      simp
+    · have hne : arityCtorName x ≠ arityCtorName k := fun h => hxk (arityCtorName_inj h)
+      simp only [List.map_cons, incArityArm, pBodyArity, objBodyEnumNameOf,
+        selectArm, MutPattern.map, MutPattern.bindings, hne, and_false, ↓reduceIte]
+      rcases List.mem_cons.mp hk with rfl | hmem
+      · exact absurd rfl hxk
+      · exact ih hmem
 
-theorem selectArm_decBodyFieldsExpr_arr
-    (ctors : List IxCC.Lam.CtorInfo) (flVar : String) (cont : MutExpr Nat)
-    {lenF : F} {base cap : Nat} :
-    selectArm (.construct objBodyEnumName "Arr" [.field lenF, .mutSlice valTy base cap])
-      (((pBodyShell, cont) ::
-        (pBodyArr (.bind "_len") (.bind "_data"),
-          seqE (.call rtArrDecRangeName [varE flVar, varE "_data", litE 0, varE "_len"]) cont) ::
-        decBodyArmsAux 0 ctors flVar cont).map
+/-- Match arms for `decBodyFieldsOfExpr sc ctors flVar`. -/
+def decBodyArmsOf (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) (flVar : String) :
+    List (MutPattern Nat × MutExpr Nat) :=
+  match sc with
+  | .small =>
+    [(pBodyShellOf .small, unitE),
+     (pBodyArr (.bind "_len") (.bind "_data"),
+       .call rtArrDecRangeName [varE flVar, varE "_data", litE 0, varE "_len"]),
+     decArityArm .small flVar 1,
+     decArityArm .small flVar 2]
+  | .medium =>
+    [(pBodyShellOf .medium, unitE),
+     decArityArm .medium flVar 3,
+     decArityArm .medium flVar 4,
+     decArityArm .medium flVar 5]
+  | .large =>
+    (pBodyShellOf .large, unitE) :: (largeArities ctors).map (decArityArm .large flVar)
+
+/-- Match arms for `incBodyFieldsOfExpr sc ctors`. -/
+def incBodyArmsOf (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) :
+    List (MutPattern Nat × MutExpr Nat) :=
+  match sc with
+  | .small =>
+    [(pBodyShellOf .small, unitE),
+     (pBodyArr .wildcard .wildcard, unitE),
+     incArityArm .small 1,
+     incArityArm .small 2]
+  | .medium =>
+    [(pBodyShellOf .medium, unitE),
+     incArityArm .medium 3,
+     incArityArm .medium 4,
+     incArityArm .medium 5]
+  | .large =>
+    (pBodyShellOf .large, unitE) :: (largeArities ctors).map (incArityArm .large)
+
+theorem decBodyFieldsOfExpr_eq (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
+    (flVar bodyVar : String) :
+    decBodyFieldsOfExpr sc ctors flVar bodyVar =
+      .matchValue (varE bodyVar) (decBodyArmsOf sc ctors flVar) := by
+  cases sc <;> rfl
+
+theorem incBodyFieldsOfExpr_eq (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
+    (bodyVar : String) :
+    incBodyFieldsOfExpr sc ctors bodyVar =
+      .matchValue (varE bodyVar) (incBodyArmsOf sc ctors) := by
+  cases sc <;> rfl
+
+/-- `selectArm` for `decBodyFieldsOfExpr` on `ObjBody<sc>::Shell`. -/
+theorem selectArm_decBodyFieldsOf_shell (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
+    (flVar : String) :
+    selectArm (.construct (objBodyEnumNameOf sc) "Shell" [] : MutSourceValue F)
+      ((decBodyArmsOf sc ctors flVar).map
+        fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+    some ([], unitE.map (Nat.cast : Nat → F)) := by
+  cases sc <;> simp [decBodyArmsOf, selectArm, pBodyShellOf, objBodyEnumNameOf, MutPattern.map,
+    MutPattern.bindings, MutPattern.bindingsList]
+
+/-- `selectArm` for `decBodyFieldsOfExpr .small` on `ObjBodyS::Arr`. -/
+theorem selectArm_decBodyFieldsOf_arr (ctors : List IxCC.Lam.CtorInfo)
+    (flVar : String) {lenF : F} {base cap : Nat} :
+    selectArm (.construct objBodySEnumName "Arr" [.field lenF, .mutSlice valTy base cap])
+      ((decBodyArmsOf .small ctors flVar).map
         fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
     some ([("_len", .field lenF), ("_data", .mutSlice valTy base cap)],
-      (seqE (.call rtArrDecRangeName [varE flVar, varE "_data", litE 0, varE "_len"]) cont).map
+      (MutExpr.call rtArrDecRangeName [varE flVar, varE "_data", litE 0, varE "_len"]).map
         (Nat.cast : Nat → F)) := by
   have hneS : "Shell" ≠ "Arr" := by decide
-  simp only [List.map_cons, List.map_nil, selectArm, pBodyShell, pBodyArr, MutPattern.map,
-    MutPattern.bindings, MutPattern.bindingsList, hneS, and_false, and_self, ↓reduceIte,
-    bind, Option.bind, pure, List.cons_append, List.nil_append]
+  simp only [decBodyArmsOf, List.map_cons, List.map_nil, selectArm, pBodyShellOf, pBodyArr,
+    objBodyEnumNameOf, MutPattern.map, MutPattern.bindings, MutPattern.bindingsList,
+    hneS, and_false, and_self, ↓reduceIte, bind, Option.bind, pure, List.cons_append,
+    List.nil_append]
 
-private theorem selectArm_incBodyArmsAux
-    (base : Nat) (l : List IxCC.Lam.CtorInfo) (cont : MutExpr Nat)
-    {j : Nat} {info : IxCC.Lam.CtorInfo} {fieldVals : List (MutSourceValue F)}
-    (hget : l[j]? = some info)
-    (hpos : info.arity > 0)
+/-- `selectArm` for `decBodyFieldsOfExpr` on an arity-bucketed constructor `ObjBody<sc>::A<k>`. -/
+theorem selectArm_decBodyFieldsOf_ctor (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
+    (flVar : String) {info : IxCC.Lam.CtorInfo} {idxF : F} {fieldVals : List (MutSourceValue F)}
+    (hmem : info ∈ ctors) (hpos : info.arity > 0)
+    (hClass : sizeClassOfArity info.arity = sc)
     (hlen : fieldVals.length = info.arity) :
-    selectArm (.construct objBodyEnumName (bodyCtorName (base + j)) fieldVals)
-      ((incBodyArmsAux base l cont).map
+    selectArm (.construct (objBodyEnumNameOf sc) (arityCtorName info.arity) (.field idxF :: fieldVals))
+      ((decBodyArmsOf sc ctors flVar).map
         fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
     some ((fieldPatNames info.arity).zip fieldVals,
       (seqExprs ((fieldPatNames info.arity).map fun nm =>
-        .call rtRcIncName [varE nm, litE 1]) cont).map (Nat.cast : Nat → F)) := by
-  induction l generalizing base j with
-  | nil => simp at hget
-  | cons x xs ih =>
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
-      subst hget
-      simp only [Nat.add_zero, incBodyArmsAux, hpos, ↓reduceIte, List.map_cons, selectArm,
-        pBodyCtor, fieldPats, MutPattern.map, map_mutPattern_bind, MutPattern.bindings,
-        and_self, ↓reduceIte]
+        .call rtRcDecName [varE flVar, varE nm]) unitE).map (Nat.cast : Nat → F)) := by
+  cases sc with
+  | small =>
+    have hle2 : info.arity ≤ 2 := (sizeClassOfArity_eq_small_iff info.arity).mp hClass
+    clear hClass
+    have hk : info.arity = 1 ∨ info.arity = 2 := by omega
+    rcases hk with h1 | h2
+    · rw [h1] at hlen ⊢
+      simp only [decBodyArmsOf, arityCtorName_one, List.map_cons, selectArm,
+        pBodyShellOf, pBodyArr, decArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        bind, Option.bind, pure]
       rw [bindingsList_map_bind (by simp [hlen])]
-    | succ j' =>
-      simp only [List.getElem?_cons_succ] at hget
-      have hadd : base + (j' + 1) = (base + 1) + j' := by omega
-      rw [hadd]
-      unfold incBodyArmsAux
-      split
-      · have hne : bodyCtorName base ≠ bodyCtorName (base + 1 + j') := by
-          intro heq
-          have := bodyCtorName_inj heq
-          omega
-        simp only [List.map_cons, selectArm, pBodyCtor, MutPattern.map, MutPattern.bindings,
-          hne, and_false, ↓reduceIte]
-        exact ih (base + 1) hget
-      · exact ih (base + 1) hget
+      simp
+    · rw [h2] at hlen ⊢
+      have hneS : "Shell" ≠ "A2" := by decide
+      have hneA : "Arr" ≠ "A2" := by decide
+      have hne1 : "A1" ≠ "A2" := by decide
+      simp only [decBodyArmsOf, arityCtorName_two, arityCtorName_one, List.map_cons, selectArm,
+        pBodyShellOf, pBodyArr, decArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, hneA, hne1, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 2) (by simp [hlen])]
+      simp
+  | medium =>
+    have hbd := (sizeClassOfArity_eq_medium_iff info.arity).mp hClass
+    clear hClass
+    have hk : info.arity = 3 ∨ info.arity = 4 ∨ info.arity = 5 := by omega
+    rcases hk with h3 | h4 | h5
+    · rw [h3] at hlen ⊢
+      have hneS : "Shell" ≠ "A3" := by decide
+      simp only [decBodyArmsOf, arityCtorName_three, List.map_cons, selectArm,
+        pBodyShellOf, decArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 3) (by simp [hlen])]
+      simp
+    · rw [h4] at hlen ⊢
+      have hneS : "Shell" ≠ "A4" := by decide
+      have hne3 : "A3" ≠ "A4" := by decide
+      simp only [decBodyArmsOf, arityCtorName_four, arityCtorName_three, List.map_cons, selectArm,
+        pBodyShellOf, decArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, hne3, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 4) (by simp [hlen])]
+      simp
+    · rw [h5] at hlen ⊢
+      have hneS : "Shell" ≠ "A5" := by decide
+      have hne3 : "A3" ≠ "A5" := by decide
+      have hne4 : "A4" ≠ "A5" := by decide
+      simp only [decBodyArmsOf, arityCtorName_five, arityCtorName_four, arityCtorName_three,
+        List.map_cons, selectArm, pBodyShellOf, decArityArm, pBodyArity,
+        fieldPats, objBodyEnumNameOf, MutPattern.map, map_mutPattern_bind,
+        MutPattern.bindings, MutPattern.bindingsList, hneS, hne3, hne4, and_false, and_self,
+        ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 5) (by simp [hlen])]
+      simp
+  | large =>
+    have hge6 : 6 ≤ info.arity := (sizeClassOfArity_eq_large_iff info.arity).mp hClass
+    have hmemLar : info.arity ∈ largeArities ctors :=
+      mem_largeArities_iff.mpr ⟨hge6, info, hmem, rfl⟩
+    have hneS : "Shell" ≠ arityCtorName info.arity := Ne.symm (arityCtorName_ne_shell info.arity)
+    simp only [decBodyArmsOf, List.map_cons, selectArm, pBodyShellOf, objBodyEnumNameOf,
+      MutPattern.map, MutPattern.bindings, hneS, and_false, ↓reduceIte]
+    exact selectArm_decArityArms_large flVar (largeArities ctors) hmemLar hlen
 
-theorem selectArm_incBodyFieldsExpr
-    (ctors : List IxCC.Lam.CtorInfo) (cont : MutExpr Nat)
-    {idx : Nat} {info : IxCC.Lam.CtorInfo} {fieldVals : List (MutSourceValue F)}
-    (hget : ctors[idx]? = some info)
-    (hpos : info.arity > 0)
+/-- `selectArm` for `incBodyFieldsOfExpr` on `ObjBody<sc>::Shell`. -/
+theorem selectArm_incBodyFieldsOf_shell (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) :
+    selectArm (.construct (objBodyEnumNameOf sc) "Shell" [] : MutSourceValue F)
+      ((incBodyArmsOf sc ctors).map
+        fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+    some ([], unitE.map (Nat.cast : Nat → F)) := by
+  cases sc <;> simp [incBodyArmsOf, selectArm, pBodyShellOf, objBodyEnumNameOf, MutPattern.map,
+    MutPattern.bindings, MutPattern.bindingsList]
+
+/-- `selectArm` for `incBodyFieldsOfExpr` on an arity-bucketed constructor `ObjBody<sc>::A<k>`. -/
+theorem selectArm_incBodyFieldsOf_ctor (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
+    {info : IxCC.Lam.CtorInfo} {idxF : F} {fieldVals : List (MutSourceValue F)}
+    (hmem : info ∈ ctors) (hpos : info.arity > 0)
+    (hClass : sizeClassOfArity info.arity = sc)
     (hlen : fieldVals.length = info.arity) :
-    selectArm (.construct objBodyEnumName (bodyCtorName idx) fieldVals)
-      (((pBodyShell, cont) :: incBodyArmsAux 0 ctors cont).map
+    selectArm (.construct (objBodyEnumNameOf sc) (arityCtorName info.arity) (.field idxF :: fieldVals))
+      ((incBodyArmsOf sc ctors).map
         fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
     some ((fieldPatNames info.arity).zip fieldVals,
       (seqExprs ((fieldPatNames info.arity).map fun nm =>
-        .call rtRcIncName [varE nm, litE 1]) cont).map (Nat.cast : Nat → F)) := by
-  have hne : "Shell" ≠ bodyCtorName idx := Ne.symm (bodyCtorName_ne_shell idx)
-  simp only [List.map_cons, selectArm, pBodyShell, MutPattern.map, MutPattern.bindings,
-    hne, and_false, ↓reduceIte]
-  simpa using selectArm_incBodyArmsAux (F := F) 0 ctors cont hget hpos hlen
+        .call rtRcIncName [varE nm, litE 1]) unitE).map (Nat.cast : Nat → F)) := by
+  cases sc with
+  | small =>
+    have hle2 : info.arity ≤ 2 := (sizeClassOfArity_eq_small_iff info.arity).mp hClass
+    clear hClass
+    have hk : info.arity = 1 ∨ info.arity = 2 := by omega
+    rcases hk with h1 | h2
+    · rw [h1] at hlen ⊢
+      simp only [incBodyArmsOf, arityCtorName_one, List.map_cons, selectArm,
+        pBodyShellOf, pBodyArr, incArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        bind, Option.bind, pure]
+      rw [bindingsList_map_bind (by simp [hlen])]
+      simp
+    · rw [h2] at hlen ⊢
+      have hneS : "Shell" ≠ "A2" := by decide
+      have hneA : "Arr" ≠ "A2" := by decide
+      have hne1 : "A1" ≠ "A2" := by decide
+      simp only [incBodyArmsOf, arityCtorName_two, arityCtorName_one, List.map_cons, selectArm,
+        pBodyShellOf, pBodyArr, incArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, hneA, hne1, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 2) (by simp [hlen])]
+      simp
+  | medium =>
+    have hbd := (sizeClassOfArity_eq_medium_iff info.arity).mp hClass
+    clear hClass
+    have hk : info.arity = 3 ∨ info.arity = 4 ∨ info.arity = 5 := by omega
+    rcases hk with h3 | h4 | h5
+    · rw [h3] at hlen ⊢
+      have hneS : "Shell" ≠ "A3" := by decide
+      simp only [incBodyArmsOf, arityCtorName_three, List.map_cons, selectArm,
+        pBodyShellOf, incArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 3) (by simp [hlen])]
+      simp
+    · rw [h4] at hlen ⊢
+      have hneS : "Shell" ≠ "A4" := by decide
+      have hne3 : "A3" ≠ "A4" := by decide
+      simp only [incBodyArmsOf, arityCtorName_four, arityCtorName_three, List.map_cons, selectArm,
+        pBodyShellOf, incArityArm, pBodyArity, fieldPats, objBodyEnumNameOf,
+        MutPattern.map, map_mutPattern_bind, MutPattern.bindings, MutPattern.bindingsList,
+        hneS, hne3, and_false, and_self, ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 4) (by simp [hlen])]
+      simp
+    · rw [h5] at hlen ⊢
+      have hneS : "Shell" ≠ "A5" := by decide
+      have hne3 : "A3" ≠ "A5" := by decide
+      have hne4 : "A4" ≠ "A5" := by decide
+      simp only [incBodyArmsOf, arityCtorName_five, arityCtorName_four, arityCtorName_three,
+        List.map_cons, selectArm, pBodyShellOf, incArityArm, pBodyArity,
+        fieldPats, objBodyEnumNameOf, MutPattern.map, map_mutPattern_bind,
+        MutPattern.bindings, MutPattern.bindingsList, hneS, hne3, hne4, and_false, and_self,
+        ↓reduceIte, bind, Option.bind, pure]
+      rw [bindingsList_map_bind (names := fieldPatNames 5) (by simp [hlen])]
+      simp
+  | large =>
+    have hge6 : 6 ≤ info.arity := (sizeClassOfArity_eq_large_iff info.arity).mp hClass
+    have hmemLar : info.arity ∈ largeArities ctors :=
+      mem_largeArities_iff.mpr ⟨hge6, info, hmem, rfl⟩
+    have hneS : "Shell" ≠ arityCtorName info.arity := Ne.symm (arityCtorName_ne_shell info.arity)
+    simp only [incBodyArmsOf, List.map_cons, selectArm, pBodyShellOf, objBodyEnumNameOf,
+      MutPattern.map, MutPattern.bindings, hneS, and_false, ↓reduceIte]
+    exact selectArm_incArityArms_large (largeArities ctors) hmemLar hlen
 
 /-! ### Strong Induction Principle on `EvalFn` (Including All Slice Operations) -/
 
@@ -3171,12 +3804,12 @@ theorem p_pow_sound
 
 end ExtraPrims
 
-/-! ## 6. Core Perceus Helpers & Array Loop Helpers -/
+/-! ## 6. Core Size-Class Perceus Helpers & Array Loop Helpers -/
 
 section RuntimeFrames
 
 /-- Frame invariant preserved by reference-count increments (`rt_rc_inc`, `rt_rc_inc_list`,
-`incBodyFieldsExpr`): cell count unchanged, RAM modified only at cell headers, live cell bodies
+`incBodyFieldsOfExpr`): cell count unchanged, RAM modified only at cell headers, live cell bodies
 preserved with monotone RCs, and owned array slices preserved. -/
 def RcIncFrame {F : Type} (st st' : PhysState) (cellAddr : Nat → Nat) (ram ram' : MutRam F) : Prop :=
   st'.cells.length = st.cells.length ∧
@@ -3187,9 +3820,10 @@ def RcIncFrame {F : Type} (st st' : PhysState) (cellAddr : Nat → Nat) (ram ram
     ∃ rc₀ : Nat, st.cells[b]? = some (PhysCell.live rc₀ pb₀)) ∧
   (∀ b bc cc, CellOwnsSlice st' cellAddr ram' b bc cc ↔ CellOwnsSlice st cellAddr ram b bc cc)
 
-/-- Frame invariant preserved by decrements and free-list pushes (`rt_rc_dec`, `rt_arr_dec_range`,
-`rt_free_push`, `rt_drop_slot`): cell count unchanged, RAM modified only at cell headers and `0`,
-and every remaining live array slice was already live with the same backing slice. -/
+/-- Frame invariant preserved by decrements and free-list pushes (`rt_rc_dec`, `rt_rc_dec_s/m/l`,
+`rt_arr_dec_range`, `rt_free_push_s/m/l`, `rt_drop_slot`): cell count unchanged, RAM modified only
+at cell headers and `0`, and every remaining live array slice was already live with the same
+backing slice. -/
 def RcDecFrame {F : Type} (st st' : PhysState) (cellAddr : Nat → Nat) (ram ram' : MutRam F) : Prop :=
   st'.cells.length = st.cells.length ∧
   RamHeadersOnly st.cells.length cellAddr ram ram' ∧
@@ -3263,36 +3897,39 @@ theorem RcIncFrame.canonicalCtors {F : Type} {ctors : List IxCC.Lam.CtorInfo}
   exact hc a rc₀ pb h0
 
 theorem BodyFreshForRam.of_set_fl {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {pb : PhysBody} {mv : MutSourceValue F} {next : Option Nat}
-    (hram : RamRel ctors st cellAddr ram)
-    (hf : BodyFreshForRam ctors st cellAddr ram pb mv) :
-    BodyFreshForRam ctors { st with flHead := next } cellAddr
-      (ram.set 0 (encOptCell cellAddr next)) pb mv := by
-  have hcellGet : ∀ a < st.cells.length,
-      (ram.set 0 (encOptCell cellAddr next))[cellAddr a]? = ram[cellAddr a]? := by
-    intro a ha; have hp := (hram.addrPos a ha).1; rw [List.getElem?_set_ne (by omega)]
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc scFl : SizeClass} {pb : PhysBody} {mv : MutSourceValue F} {next : Option Nat}
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hf : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
+    BodyFreshForRam ctors (st.setFl (toHeapClass scFl) next) cellAddr cellClass
+      (ram.set 0 (encFreeLists cellAddr (st.setFl (toHeapClass scFl) next))) sc pb mv := by
+  let st' := st.setFl (toHeapClass scFl) next
+  let ram' := ram.set 0 (encFreeLists cellAddr st')
+  have hcellsEq : st'.cells = st.cells := PhysState.cells_setFl st (toHeapClass scFl) next
+  have hcellGet : ∀ a < st.cells.length, ram'[cellAddr a]? = ram[cellAddr a]? := by
+    intro a ha; have hp := (hram.addrPos a ha).1; exact List.getElem?_set_ne (by omega)
   have howns : ∀ a b c,
-      CellOwnsSlice { st with flHead := next } cellAddr (ram.set 0 (encOptCell cellAddr next)) a b c →
-      CellOwnsSlice st cellAddr ram a b c := by
+      CellOwnsSlice st' cellAddr ram' a b c → CellOwnsSlice st cellAddr ram a b c := by
     rintro a b c ⟨rc, pb', rcF, lenF, ha, hc, hka, hrg⟩
+    rw [hcellsEq] at ha hc
     rw [hcellGet a ha] at hrg
     exact ⟨rc, pb', rcF, lenF, ha, hc, hka, hrg⟩
-  refine ⟨encBody_mono (.refl _) hf.1 ?_, ?_⟩
+  refine ⟨encBody_mono (.refl _ _) hf.1 ?_, ?_⟩
   · intro lenF base cap hEq
     have hd := hf.2 lenF base cap hEq
-    exact ⟨by simpa using hd.2.1, fun j hj => by rw [List.getElem?_set_ne (by have := hd.1; omega)]⟩
+    exact ⟨by simpa [ram'] using hd.2.1,
+      fun j _ => List.getElem?_set_ne (by have := hd.1; omega)⟩
   · intro lenF base cap hEq
     have hd := hf.2 lenF base cap hEq
-    exact sliceDisjoint_of_sub_live hd rfl (by simp) howns
+    exact sliceDisjoint_of_sub_live hd (by rw [hcellsEq]) (by simp) howns
 
 theorem BodyFreshForRam.of_decFrame {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st st' : PhysState} {cellAddr : Nat → Nat} {ram ram' : MutRam F}
-    {pb : PhysBody} {mv : MutSourceValue F}
+    {st st' : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {ram ram' : MutRam F} {sc : SizeClass} {pb : PhysBody} {mv : MutSourceValue F}
     (hf : RcDecFrame st st' cellAddr ram ram')
-    (hb : BodyFreshForRam ctors st cellAddr ram pb mv) :
-    BodyFreshForRam ctors st' cellAddr ram' pb mv := by
-  refine ⟨encBody_mono (.refl _) hb.1 ?_, ?_⟩
+    (hb : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
+    BodyFreshForRam ctors st' cellAddr cellClass ram' sc pb mv := by
+  refine ⟨encBody_mono (.refl _ _) hb.1 ?_, ?_⟩
   · intro lenF base cap hEq
     have hd := hb.2 lenF base cap hEq
     exact ⟨by rw [hf.2.1.1]; exact hd.2.1, hf.2.1.slice_eq hd.1 hd.2.2.1⟩
@@ -3400,13 +4037,13 @@ theorem RcIncSliceFrame.canonicalCtors {F : Type} {ctors : List IxCC.Lam.CtorInf
 /-- Any RAM transformation that writes only inside a fresh (`SliceDisjoint`) slice preserves
 `RamRel` and `SliceDisjoint`. -/
 theorem ramRel_of_slice_write_only {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram ram' : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram ram' : MutRam F}
     {dstBase dstCap : Nat}
-    (h : RamRel ctors st cellAddr ram)
+    (h : RamRel ctors st cellAddr cellClass ram)
     (hdisj : SliceDisjoint st cellAddr ram dstBase dstCap)
     (hlen : ram'.length = ram.length)
     (hframe : ∀ addr, ¬ (dstBase ≤ addr ∧ addr < dstBase + dstCap) → ram'[addr]? = ram[addr]?) :
-    RamRel ctors st cellAddr ram' ∧ SliceDisjoint st cellAddr ram' dstBase dstCap := by
+    RamRel ctors st cellAddr cellClass ram' ∧ SliceDisjoint st cellAddr ram' dstBase dstCap := by
   have hcellGet : ∀ a < st.cells.length, ram'[cellAddr a]? = ram[cellAddr a]? :=
     fun a ha => hframe (cellAddr a) (hdisj.2.2.1 a ha)
   have howns : ∀ a b c,
@@ -3415,7 +4052,7 @@ theorem ramRel_of_slice_write_only {F : Type} [NatCast F] {ctors : List IxCC.Lam
     constructor <;> rintro ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
     · rw [hcellGet a ha] at hrg; exact ⟨rc, pb, rcF, lenF, ha, hc, hka, hrg⟩
     · exact ⟨rc, pb, rcF, lenF, ha, hc, hka, (hcellGet a ha).trans hrg⟩
-  have hram' : RamRel ctors st cellAddr ram' :=
+  have hram' : RamRel ctors st cellAddr cellClass ram' :=
     { ramPos := by rw [hlen]; exact h.ramPos
       flAt0 := by rw [hframe 0 (by have := hdisj.1; omega)]; exact h.flAt0
       flLive := h.flLive
@@ -3424,7 +4061,7 @@ theorem ramRel_of_slice_write_only {F : Type} [NatCast F] {ctors : List IxCC.Lam
       addrInj := h.addrInj
       cellEnc := fun a ha => by
         obtain ⟨mv, hmv, henc⟩ := h.cellEnc a ha
-        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _) henc ?_⟩
+        refine ⟨mv, (hcellGet a ha).trans hmv, encCell_mono (.refl _ _) henc ?_⟩
         intro rcF lenF b' c' hEq
         subst hEq
         have ho := ramRel_cellOwnsSlice_of_arr h ha hmv
@@ -3441,14 +4078,14 @@ theorem ramRel_of_slice_write_only {F : Type} [NatCast F] {ctors : List IxCC.Lam
 
 private theorem sliceDisjoint_set_cell_same_body {F : Type} [NatCast F]
     {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
-    {a rc : Nat} {pb : PhysBody} {rcF : F} {mvBody : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
+    {sc : SizeClass} {a rc : Nat} {pb : PhysBody} {rcF : F} {mvBody : MutSourceValue F}
     {base cap : Nat}
-    (hram : RamRel ctors st cellAddr ram) (ha : a < st.cells.length)
-    (hget : ram[cellAddr a]? = some (.construct cellEnumName "Live" [.field rcF, mvBody]))
+    (hram : RamRel ctors st cellAddr cellClass ram) (ha : a < st.cells.length)
+    (hget : ram[cellAddr a]? = some (.construct (cellEnumNameOf sc) "Live" [.field rcF, mvBody]))
     (hdisj : SliceDisjoint st cellAddr ram base cap) :
     SliceDisjoint { st with cells := st.cells.set a (.live rc pb) } cellAddr
-      (ram.set (cellAddr a) (.construct cellEnumName "Live" [.field (rc : F), mvBody]))
+      (ram.set (cellAddr a) (.construct (cellEnumNameOf sc) "Live" [.field (rc : F), mvBody]))
       base cap := by
   refine sliceDisjoint_of_sub_live hdisj (by simp) (by simp) ?_
   rintro b bc cc ⟨rc', pb', rcF', lenF, hb, hst', hka, hrg'⟩
@@ -3457,7 +4094,9 @@ private theorem sliceDisjoint_set_cell_same_body {F : Type} [NatCast F]
   · subst hba
     rw [List.getElem?_set_self (hram.addrPos b ha).2, Option.some.injEq,
       MutValue.construct.injEq] at hrg'
-    obtain ⟨_, _, hArgsEq⟩ := hrg'
+    obtain ⟨hEn, _, hArgsEq⟩ := hrg'
+    have hsc : sc = .small := cellEnumNameOf_inj hEn
+    subst hsc
     simp only [List.cons.injEq] at hArgsEq
     obtain ⟨_, hBodyEq, _⟩ := hArgsEq
     rw [hBodyEq] at hget
@@ -3468,178 +4107,490 @@ private theorem sliceDisjoint_set_cell_same_body {F : Type} [NatCast F]
     exact ⟨rc', pb', rcF', lenF, hb, hst', hka, hrg'⟩
 
 end RuntimeFrames
-
 section RuntimeCoreAndLoops
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- 1. Backward spec for `rt_free_push(fl, p)`:
-pushes cell `a` onto the head of the intrusive free list and proves `a < st.cells.length`. -/
-theorem rt_free_push_spec
+/-! ### Definitional Unfolding Helpers for Private Builders in `Runtime.lean` -/
+
+private def flSlotVarS : SizeClass → String
+  | .small => "fs"
+  | .medium => "fm"
+  | .large => "fl_"
+
+private def flTupleWithS (sc : SizeClass) (newHead : MutExpr Nat) : MutExpr Nat :=
+  match sc with
+  | .small => .tuple [newHead, varE "fm", varE "fl_"]
+  | .medium => .tuple [varE "fs", newHead, varE "fl_"]
+  | .large => .tuple [varE "fs", varE "fm", newHead]
+
+private def rcIncArmE (sc : SizeClass) : MutExpr Nat :=
+  .matchValue (.read (varE "p")) [
+    (pCellLiveOf sc (.bind "rc") (.bind "body"),
+      .matchValue (varE "rc") [
+        (.literal 0, seqE (trapAssert "rc_inc: zero rc") unitE),
+        (.wildcard,
+          letE "rc1" (.call "p_add31" [varE "rc", varE "n"]) <|
+          .write (varE "p") (cellLiveOfE sc (varE "rc1") (varE "body")))
+      ]),
+    (pCellFreeOf sc .wildcard, seqE (trapAssert "rc_inc: freed cell") unitE)
+  ]
+
+private def ensureUniqueCloneContE (sc : SizeClass) : MutExpr Nat :=
+  .matchValue (.read (varE "p")) [
+    (pCellLiveOf sc (.bind "rc1") (.bind "body1"),
+      .matchValue (varE "rc1") [
+        (.literal 0, trapValE "ensure_unique: zero rc1"),
+        (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+        (.wildcard,
+          seqE (.write (varE "p")
+            (cellLiveOfE sc (subE (varE "rc1") (litE 1)) (varE "body1"))) <|
+          valPtrOfE sc (.call (rtAllocCellNameOf sc) [varE flParamName, varE "body1"]))
+      ]),
+    (pCellFreeOf sc .wildcard, trapValE "ensure_unique: freed cell after inc")
+  ]
+
+private theorem fn_free_push_of_def (sc : SizeClass) :
+    fn_free_push_of sc =
+      { name := rtFreePushNameOf sc
+        params := [(flParamName, mutFreeListsTy), ("p", mutCellTyOf sc)]
+        result := unitTy
+        isMutable := true
+        body :=
+          .letValue (.tuple [.bind "fs", .bind "fm", .bind "fl_"]) (.read (varE flParamName)) <|
+          seqE (.write (varE "p") (cellFreeOfE sc (varE (flSlotVarS sc)))) <|
+          .write (varE flParamName) (flTupleWithS sc (optSomeOfE sc (varE "p"))) } := by
+  cases sc <;> rfl
+
+private theorem fn_alloc_cell_of_def (sc : SizeClass) :
+    fn_alloc_cell_of sc =
+      { name := rtAllocCellNameOf sc
+        params := [(flParamName, mutFreeListsTy), ("body", objBodyTyOf sc)]
+        result := mutCellTyOf sc
+        isMutable := true
+        body :=
+          .letValue (.tuple [.bind "fs", .bind "fm", .bind "fl_"]) (.read (varE flParamName)) <|
+          .matchValue (varE (flSlotVarS sc)) [
+            (pOptSomeOf sc (.bind "p"),
+              .matchValue (.read (varE "p")) [
+                (pCellFreeOf sc (.bind "next"),
+                  seqE (.write (varE flParamName) (flTupleWithS sc (varE "next"))) <|
+                  seqE (.write (varE "p") (cellLiveOfE sc (litE 1) (varE "body"))) <|
+                  varE "p"),
+                (pCellLiveOf sc .wildcard .wildcard,
+                  .alloc (cellLiveOfE sc (litE 1) (varE "body")))
+              ]),
+            (pOptNoneOf sc,
+              .alloc (cellLiveOfE sc (litE 1) (varE "body")))
+          ] } := by
+  cases sc <;> rfl
+
+private theorem fn_rc_inc_def :
+    fn_rc_inc =
+      { name := rtRcIncName
+        params := [("v", valTy), ("n", .field)]
+        result := unitTy
+        isMutable := true
+        body :=
+          .matchValue (varE "v") [
+            (pValPS (.bind "p"), rcIncArmE .small),
+            (pValPM (.bind "p"), rcIncArmE .medium),
+            (pValPL (.bind "p"), rcIncArmE .large),
+            (.wildcard, unitE)
+          ] } := rfl
+
+private theorem fn_ensure_unique_s_def :
+    fn_ensure_unique_s =
+      { name := rtEnsureUniqueSName
+        params := [(flParamName, mutFreeListsTy), ("p", mutCellSTy)]
+        result := valTy
+        isMutable := true
+        body :=
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .small (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, trapValE "ensure_unique: zero rc"),
+                (.literal 1, valPSE (varE "p")),
+                (.wildcard,
+                  .matchValue (varE "body") [
+                    (pBodyArr (.bind "_len") (.bind "_data"),
+                      letE "_new_data" (.allocSlice valEE (varE "_len")) <|
+                      seqE (.call rtArrCopyIncName
+                        [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
+                      .matchValue (.read (varE "p")) [
+                        (pCellLiveOf .small (.bind "rc1") .wildcard,
+                          .matchValue (varE "rc1") [
+                            (.literal 0, trapValE "ensure_unique: zero rc1"),
+                            (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+                            (.wildcard,
+                              seqE (.write (varE "p")
+                                (cellLiveOfE .small (subE (varE "rc1") (litE 1))
+                                  (bodyArrE (varE "_len") (varE "_data")))) <|
+                              valPSE (.call rtAllocCellSName
+                                [varE flParamName, bodyArrE (varE "_len") (varE "_new_data")]))
+                          ]),
+                        (pCellFreeOf .small .wildcard,
+                          trapValE "ensure_unique: freed cell after inc")
+                      ]),
+                    (.wildcard,
+                      seqE (incBodyFieldsOfExpr .small [] "body")
+                        (ensureUniqueCloneContE .small))
+                  ])
+              ]),
+            (pCellFreeOf .small .wildcard, trapValE "ensure_unique: freed cell")
+          ] } := rfl
+
+private def fn_ensure_unique_nonArr_spec_def (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) :
+    MutFunction Nat :=
+  { name := rtEnsureUniqueNameOf sc
+    params := [(flParamName, mutFreeListsTy), ("p", mutCellTyOf sc)]
+    result := valTy
+    isMutable := true
+    body :=
+      .matchValue (.read (varE "p")) [
+        (pCellLiveOf sc (.bind "rc") (.bind "body"),
+          .matchValue (varE "rc") [
+            (.literal 0, trapValE "ensure_unique: zero rc"),
+            (.literal 1, valPtrOfE sc (varE "p")),
+            (.wildcard,
+              seqE (incBodyFieldsOfExpr sc ctors "body") (ensureUniqueCloneContE sc))
+          ]),
+        (pCellFreeOf sc .wildcard, trapValE "ensure_unique: freed cell")
+      ] }
+
+private theorem fn_ensure_unique_m_def :
+    fn_ensure_unique_m = fn_ensure_unique_nonArr_spec_def .medium [] := rfl
+
+private theorem fn_ensure_unique_l_def (ctors : List IxCC.Lam.CtorInfo) :
+    fn_ensure_unique_l ctors = fn_ensure_unique_nonArr_spec_def .large ctors := rfl
+
+private theorem evalExpr_flTupleWithS
+    {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {sc : SizeClass} {e : MutExpr Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {next : Option Nat}
+    {s s' : MutStore F} {res : MutSourceValue F}
+    (hev : EvalExpr prog locals ((flTupleWithS sc e).map (Nat.cast : Nat → F)) s res s')
+    (hfs : locals.find? (·.1 == "fs") = some ("fs", encOptCellOf .small cellAddr st.flS))
+    (hfm : locals.find? (·.1 == "fm") = some ("fm", encOptCellOf .medium cellAddr st.flM))
+    (hfl_ : locals.find? (·.1 == "fl_") = some ("fl_", encOptCellOf .large cellAddr st.flL))
+    (heEval : ∀ u mid, EvalExpr prog locals (e.map Nat.cast) s u mid →
+      u = encOptCellOf sc cellAddr next ∧ mid = s) :
+    res = encFreeLists cellAddr (st.setFl (toHeapClass sc) next) ∧ s' = s := by
+  cases sc with
+  | small =>
+    simp only [flTupleWithS, varE, MutExpr.map, List.map_cons, List.map_nil] at hev
+    obtain ⟨v1, v2, v3, mid1, mid2, h1, h2, h3, rfl⟩ := evalExpr_tuple3_inv hev
+    obtain ⟨rfl, rfl⟩ := heEval v1 mid1 h1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 hfm
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h3 hfl_
+    exact ⟨rfl, rfl⟩
+  | medium =>
+    simp only [flTupleWithS, varE, MutExpr.map, List.map_cons, List.map_nil] at hev
+    obtain ⟨v1, v2, v3, mid1, mid2, h1, h2, h3, rfl⟩ := evalExpr_tuple3_inv hev
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 hfs
+    obtain ⟨rfl, rfl⟩ := heEval v2 mid2 h2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h3 hfl_
+    exact ⟨rfl, rfl⟩
+  | large =>
+    simp only [flTupleWithS, varE, MutExpr.map, List.map_cons, List.map_nil] at hev
+    obtain ⟨v1, v2, v3, mid1, mid2, h1, h2, h3, rfl⟩ := evalExpr_tuple3_inv hev
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 hfs
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 hfm
+    obtain ⟨rfl, rfl⟩ := heEval v3 s' h3
+    exact ⟨rfl, rfl⟩
+
+omit [Field F] [DecidableEq F] in
+private theorem lookup_flSlotVarS
+    {st : PhysState} {cellAddr : Nat → Nat} {rest : MutEnvironment F Nat} (sc : SizeClass) :
+    ([("fs", (encOptCellOf .small cellAddr st.flS : MutSourceValue F)),
+      ("fm", encOptCellOf .medium cellAddr st.flM),
+      ("fl_", encOptCellOf .large cellAddr st.flL)] ++ rest).find? (·.1 == flSlotVarS sc) =
+    some (flSlotVarS sc, encOptCellOf sc cellAddr (st.flOf (toHeapClass sc))) := by
+  cases sc <;> rfl
+
+/-- 1. Backward spec for `rt_free_push_<sc>(fl, p)` (`sc ∈ {small, medium, large}`):
+pushes cell `a` onto the head of size class `sc`'s intrusive free list, proving
+`a < st.cells.length` and `cellClass a = sc`. -/
+theorem rt_free_push_of_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
-    (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {a : Nat}
+    (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
-    (hev : EvalFn prog rtFreePushName [flPtr, cellPtr cellAddr a] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram) :
-    heap' = heap ∧ res = .tuple [] ∧ a < st.cells.length ∧
-      RcDecFrame st (st.freePush a) cellAddr ram ram' ∧
-      RamRel ctors (st.freePush a) cellAddr ram' := by
-  have hbody := evalFn_fn_inv rt.hasFreePush hev
-  simp only [fn_free_push, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE,
-    cellFreeE, optSomeE, List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨vHead, mid0, hreadFl, hrest1⟩ := evalExpr_letBind_inv hbody
+    (hev : EvalFn prog (rtFreePushNameOf sc) [flPtr, cellPtrOf sc cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧ a < st.cells.length ∧ cellClass a = sc ∧
+      RcDecFrame st (st.freePush a (toHeapClass sc)) cellAddr ram ram' ∧
+      RamRel ctors (st.freePush a (toHeapClass sc)) cellAddr cellClass ram' := by
+  have hbody := evalFn_fn_inv (rt.hasFreePushOf sc) hev
+  rw [fn_free_push_of_def] at hbody
+  simp only [MutFunction.map, MutExpr.map, MutPattern.map, seqE, varE, cellFreeOfE,
+    List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
+  obtain ⟨vsFl, bsFl, mid0, hreadFl, hpatFl, hrest1⟩ := evalExpr_letTuple_inv hbody
   obtain ⟨pFl, hpFl, hreadOk⟩ := evalExpr_read_inv hreadFl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpFl rfl
   obtain ⟨_, _, hpEq, hgetFl, _⟩ := readRam_ok hreadOk
   simp only [flPtr, MutValue.mutPtr.injEq] at hpEq
   obtain ⟨rfl, rfl⟩ := hpEq
-  rw [ramRel_get_fl hram, Option.some.injEq] at hgetFl
-  subst hgetFl
+  rw [ramRel_get_fl hram, Option.some.injEq, encFreeLists, MutValue.tuple.injEq] at hgetFl
+  subst vsFl
+  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+    List.cons_append, List.nil_append, Option.some.injEq] at hpatFl
+  subst bsFl
   obtain ⟨_, mid1, hwriteP, hwriteFl⟩ := evalExpr_seq_inv hrest1
-  obtain ⟨pCell, vFree, mid1a, mid1b, ram1, hpCell, hvFree, hwP, _, hmid1⟩ :=
-    evalExpr_write_inv hwriteP
+  obtain ⟨pCell, vFree, _, _, ram1, hpCell, hvFree, hwP, _, hmid1⟩ := evalExpr_write_inv hwriteP
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
   obtain ⟨vHead', hvHead', rfl⟩ := evalExpr_construct1_inv hvFree
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHead' rfl
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHead' (lookup_flSlotVarS sc)
   obtain ⟨_, _, existing, hpCellEq, hgetCell, hexTy, _, rfl⟩ := writeRam_ok hwP
-  simp only [cellPtr, MutValue.mutPtr.injEq] at hpCellEq
+  simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCellEq
   obtain ⟨rfl, rfl⟩ := hpCellEq
-  have haLt : a < st.cells.length := ramRel_addr_lt_of_cell_type hram hgetCell hexTy
-  have hram1 : RamRel ctors { st with cells := st.cells.set a (.free st.flHead) } cellAddr
-      (ram.set (cellAddr a) (.construct cellEnumName "Free" [encOptCell cellAddr st.flHead])) :=
-    ramRel_set_cell_nonArr hram haLt (.free hram.flLive) (by intro _ _ _ _ h; simp at h)
+  obtain ⟨haLt, hClassA⟩ := ramRel_addr_lt_of_cell_type hram hgetCell hexTy
+  have hceFree : EncCell ctors cellAddr cellClass ram (cellClass a)
+      (.free (toHeapClass sc) (st.flOf (toHeapClass sc)))
+      (.construct (cellEnumNameOf sc) "Free"
+        [encOptCellOf sc cellAddr (st.flOf (toHeapClass sc))]) := by
+    rw [hClassA]; exact .free (hram.flLive sc)
+  have hram1 : RamRel ctors
+      { st with cells := st.cells.set a (.free (toHeapClass sc) (st.flOf (toHeapClass sc))) }
+      cellAddr cellClass
+      (ram.set (cellAddr a)
+        (.construct (cellEnumNameOf sc) "Free"
+          [encOptCellOf sc cellAddr (st.flOf (toHeapClass sc))])) :=
+    ramRel_set_cell_nonArr hram haLt hceFree (by
+      intro _ _ _ _ h; simp at h)
   rw [hmid1] at hwriteFl
-  obtain ⟨pFl2, vSome, mid2a, mid2b, ram2, hpFl2, hvSome, hwFl, rfl, hfin⟩ :=
-    evalExpr_write_inv hwriteFl
+  obtain ⟨pFl2, vTuple, _, _, ram2, hpFl2, hvTuple, hwFl, rfl, hfin⟩ := evalExpr_write_inv hwriteFl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpFl2 rfl
-  obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hvSome
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+  obtain ⟨rfl, rfl⟩ := evalExpr_flTupleWithS (st := st) (cellAddr := cellAddr) (next := some a)
+    hvTuple rfl rfl rfl (fun u mid hE => by
+      simp only [optSomeOfE, MutExpr.map, List.map_cons, List.map_nil] at hE
+      obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hE
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+      exact ⟨rfl, rfl⟩)
   obtain ⟨_, _, _, hpFl2Eq, _, _, _, rfl⟩ := writeRam_ok hwFl
   simp only [flPtr, MutValue.mutPtr.injEq] at hpFl2Eq
   obtain ⟨rfl, rfl⟩ := hpFl2Eq
   cases hfin
-  have haLive : OptAddrLive cellAddr (some a) := by
-    intro a' ha'; cases ha'; exact (hram.addrPos a haLt).1
-  have hram2 := ramRel_set_fl hram1 haLive
+  have haLive : OptAddrLiveOf cellAddr cellClass sc (some a) := by
+    intro a' ha'; cases ha'; exact ⟨(hram.addrPos a haLt).1, hClassA⟩
+  have hram2 := ramRel_set_fl hram1 sc haLive
+  have hstEq : ({ st with cells := st.cells.set a (.free (toHeapClass sc) (st.flOf (toHeapClass sc))) } :
+      PhysState).setFl (toHeapClass sc) (some a) = st.freePush a (toHeapClass sc) := by
+    cases sc <;> rfl
+  have hflEncEq :
+      encFreeLists (F := F) cellAddr
+        ({ st with cells := st.cells.set a (.free (toHeapClass sc) (st.flOf (toHeapClass sc))) }.setFl
+          (toHeapClass sc) (some a)) =
+      encFreeLists cellAddr (st.setFl (toHeapClass sc) (some a)) := by
+    cases sc <;> rfl
+  rw [hflEncEq, hstEq] at hram2
   have hho : RamHeadersOnly st.cells.length cellAddr ram
-      ((ram.set (cellAddr a) (.construct cellEnumName "Free" [encOptCell cellAddr st.flHead])).set 0
-        (encOptCell cellAddr (some a))) :=
+      ((ram.set (cellAddr a)
+        (.construct (cellEnumNameOf sc) "Free"
+          [encOptCellOf sc cellAddr (st.flOf (toHeapClass sc))])).set 0
+        (encFreeLists cellAddr (st.setFl (toHeapClass sc) (some a)))) :=
     (RamHeadersOnly.set_cell cellAddr ram _ haLt).trans (RamHeadersOnly.set_zero _ _ _ _)
-  have hsub : ∀ x b c, CellOwnsSlice (st.freePush a) cellAddr
-      ((ram.set (cellAddr a) (.construct cellEnumName "Free" [encOptCell cellAddr st.flHead])).set 0
-        (encOptCell cellAddr (some a))) x b c →
+  have hsub : ∀ x b c, CellOwnsSlice (st.freePush a (toHeapClass sc)) cellAddr
+      ((ram.set (cellAddr a)
+        (.construct (cellEnumNameOf sc) "Free"
+          [encOptCellOf sc cellAddr (st.flOf (toHeapClass sc))])).set 0
+        (encFreeLists cellAddr (st.setFl (toHeapClass sc) (some a)))) x b c →
       CellOwnsSlice st cellAddr ram x b c := by
     rintro x b c ⟨rc, pb, rcF, lenF, hx, hst', hka, hrg'⟩
-    simp only [PhysState.freePush, List.length_set] at hx
+    simp only [PhysState.cells_freePush, List.length_set] at hx
     by_cases hxa : x = a
     · subst hxa
-      simp only [PhysState.freePush, List.getElem?_set_self haLt, Option.some.injEq] at hst'
+      simp only [PhysState.cells_freePush, List.getElem?_set_self haLt, Option.some.injEq] at hst'
       cases hst'
-    · simp only [PhysState.freePush, List.getElem?_set_ne (Ne.symm hxa)] at hst'
+    · simp only [PhysState.cells_freePush, List.getElem?_set_ne (Ne.symm hxa)] at hst'
       have hposX := (hram.addrPos x hx).1
       have haddrNe : cellAddr a ≠ cellAddr x := fun heq => hxa (hram.addrInj a x haLt hx heq).symm
       rw [List.getElem?_set_ne (by omega), List.getElem?_set_ne haddrNe] at hrg'
       exact ⟨rc, pb, rcF, lenF, hx, hst', hka, hrg'⟩
-  exact ⟨rfl, rfl, haLt, ⟨by simp [PhysState.freePush], hho, hsub⟩, hram2⟩
+  exact ⟨rfl, rfl, haLt, hClassA, ⟨by simp [PhysState.cells_freePush], hho, hsub⟩, hram2⟩
 
-/-- 2. Backward spec for `rt_alloc_cell(fl, body)`:
-pops the intrusive free list when its head cell is `.free next`, otherwise appends a fresh cell.
-Works uniformly for both constructor bodies (`ObjBody::B<idx>`) and fresh disjoint array bodies
-(`ObjBody::Arr`). -/
-theorem rt_alloc_cell_spec
+theorem rt_free_push_s_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pb : PhysBody} {mv : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
-    (hev : EvalFn prog rtAllocCellName [flPtr, mv] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hfresh : BodyFreshForRam ctors st cellAddr ram pb mv) :
+    (hev : EvalFn prog rtFreePushSName [flPtr, cellPtrOf .small cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧ a < st.cells.length ∧ cellClass a = .small ∧
+      RcDecFrame st (st.freePush a .small) cellAddr ram ram' ∧
+      RamRel ctors (st.freePush a .small) cellAddr cellClass ram' :=
+  rt_free_push_of_spec rt .small hev hram
+
+theorem rt_free_push_m_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtFreePushMName [flPtr, cellPtrOf .medium cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧ a < st.cells.length ∧ cellClass a = .medium ∧
+      RcDecFrame st (st.freePush a .medium) cellAddr ram ram' ∧
+      RamRel ctors (st.freePush a .medium) cellAddr cellClass ram' :=
+  rt_free_push_of_spec rt .medium hev hram
+
+theorem rt_free_push_l_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtFreePushLName [flPtr, cellPtrOf .large cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧ a < st.cells.length ∧ cellClass a = .large ∧
+      RcDecFrame st (st.freePush a .large) cellAddr ram ram' ∧
+      RamRel ctors (st.freePush a .large) cellAddr cellClass ram' :=
+  rt_free_push_of_spec rt .large hev hram
+
+/-- Shared helper for the fresh-allocation (append) branch of `rt_alloc_cell_<sc>`. -/
+private theorem rt_alloc_cell_append_branch
+    {ctors : List IxCC.Lam.CtorInfo} {prog : MutProgram F}
+    {locals : MutEnvironment F Nat} {sc : SizeClass}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mv : MutSourceValue F}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (halloc : EvalExpr prog locals
+      (.alloc (.construct (cellEnumNameOf sc) "Live" [.literal ((1 : Nat) : F), .var "body"]))
+      (heap, ram) res (heap', ram'))
+    (hbodyLu : locals.find? (·.1 == "body") = some ("body", mv))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
+    heap' = heap ∧
+      ∃ cellAddr' cellClass',
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        0 < cellAddr' st.cells.length ∧
+        cellClass' st.cells.length = sc ∧
+        res = cellPtrOf sc cellAddr' st.cells.length ∧
+        EncVal ctors cellAddr' cellClass' (.ptr st.cells.length)
+          (.construct valEnumName (valPtrCtorOf sc) [res]) ∧
+        RamPreservesOutsideHeaders st.cells.length cellAddr ram ram' ∧
+        (∀ i < (st.cells ++ [PhysCell.live 1 pb]).length,
+          (i < st.cells.length ∧ cellAddr' i = cellAddr i ∧ cellClass' i = cellClass i) ∨
+          (cellAddr' i = ram.length ∧ cellClass' i = sc)) ∧
+        RamRel ctors { st with cells := st.cells ++ [.live 1 pb] } cellAddr' cellClass' ram' := by
+  obtain ⟨vCell, hMid, rMid, hvCell, rfl, hfin⟩ := evalExpr_alloc_inv halloc
+  obtain ⟨v1, vBody, _, hv1, hvBody, rfl⟩ := evalExpr_construct2_inv hvCell
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
+  obtain ⟨hvBodyEq, hstMid⟩ := evalExpr_var_eq hvBody hbodyLu
+  subst vBody; cases hstMid; cases hfin
+  obtain ⟨hext, hnewPos, hnewClass, hpres, hram'⟩ :=
+    ramRel_append_cell_fresh hram (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh
+  set cellAddr' := Function.update cellAddr st.cells.length ram.length
+  set cellClass' := Function.update cellClass st.cells.length sc
+  have htyCell : (MutValue.construct (cellEnumNameOf sc) "Live"
+      [.field ((1 : Nat) : F), mv] : MutSourceValue F).type = cellTyOf sc := by
+    cases sc <;> simp [MutValue.type, cellTyOf, cellEnumNameOf, cellSTy, cellMTy, cellLTy]
+  have hresEq : (MutValue.mutPtr
+      (MutValue.construct (cellEnumNameOf sc) "Live" [.field ((1 : Nat) : F), mv]).type
+      ram.length : MutSourceValue F) = cellPtrOf sc cellAddr' st.cells.length := by
+    rw [htyCell]; simp [cellPtrOf, cellAddr']
+  have hencPtr : EncVal (F := F) ctors cellAddr' cellClass' (.ptr st.cells.length)
+      (.construct valEnumName (valPtrCtorOf sc) [cellPtrOf sc cellAddr' st.cells.length]) := by
+    simpa [hnewClass] using EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass') hnewPos
+  refine ⟨rfl, cellAddr', cellClass', hext, hnewPos, hnewClass, hresEq, hresEq ▸ hencPtr,
+    hpres, ?_, hram'⟩
+  intro i hi
+  simp only [List.length_append, List.length_singleton] at hi
+  by_cases hlt : i < st.cells.length
+  · exact Or.inl ⟨hlt, Function.update_of_ne (Nat.ne_of_lt hlt) _ _,
+      Function.update_of_ne (Nat.ne_of_lt hlt) _ _⟩
+  · have heq : i = st.cells.length := by omega
+    subst heq; exact Or.inr ⟨Function.update_self .., Function.update_self ..⟩
+
+/-- 2. Backward spec for `rt_alloc_cell_<sc>(fl, body)` (`sc ∈ {small, medium, large}`):
+pops size class `sc`'s intrusive free list when its head cell is `.free (toHeapClass sc) next`,
+otherwise appends a fresh cell. Returns `cellPtrOf sc cellAddr' a : &mut Cell<sc>`.
+Works uniformly for shell, arity-bucketed constructor, and fresh disjoint array bodies. -/
+theorem rt_alloc_cell_of_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mv : MutSourceValue F}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog (rtAllocCellNameOf sc) [flPtr, mv] (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram sc pb mv) :
     let (a, st') := st.allocCell pb
     heap' = heap ∧
-      ∃ cellAddr',
-        CellAddrExtends cellAddr cellAddr' ∧
+      ∃ cellAddr' cellClass',
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
         0 < cellAddr' a ∧
-        res = .construct valEnumName "P" [cellPtr cellAddr' a] ∧
-        EncVal ctors cellAddr' (.ptr a) res ∧
+        cellClass' a = sc ∧
+        res = cellPtrOf sc cellAddr' a ∧
+        EncVal ctors cellAddr' cellClass' (.ptr a)
+          (.construct valEnumName (valPtrCtorOf sc) [res]) ∧
         RamPreservesOutsideHeaders st.cells.length cellAddr ram ram' ∧
-        (∀ i < st'.cells.length, (i < st.cells.length ∧ cellAddr' i = cellAddr i) ∨
-          cellAddr' i = ram.length) ∧
-        RamRel ctors st' cellAddr' ram' := by
-  have hfnBody := evalFn_fn_inv rt.hasAllocCell hev
-  simp only [fn_alloc_cell, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    cellLiveE, valPE, pOptSome, pOptNone, pCellFree, pCellLive,
+        (∀ i < st'.cells.length,
+          (i < st.cells.length ∧ cellAddr' i = cellAddr i ∧ cellClass' i = cellClass i) ∨
+          (cellAddr' i = ram.length ∧ cellClass' i = sc)) ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  have hscBody : HeapModel.sizeClassOfBody pb = toHeapClass sc := encBody_sizeClass hfresh.1
+  have hfnBody := evalFn_fn_inv (rt.hasAllocCellOf sc) hev
+  rw [fn_alloc_cell_of_def] at hfnBody
+  simp only [MutFunction.map, MutExpr.map, MutPattern.map, seqE, varE, litE,
+    cellLiveOfE, pOptSomeOf, pOptNoneOf, pCellFreeOf, pCellLiveOf,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
-  cases hfnBody with
-  | matchValue hreadFl hselFl hbrFl =>
-    obtain ⟨pFl, hpFl, hreadFlOk⟩ := evalExpr_read_inv hreadFl
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpFl rfl
-    obtain ⟨_, _, hpEq, hgetFl, _⟩ := readRam_ok hreadFlOk
-    simp only [flPtr, MutValue.mutPtr.injEq] at hpEq
-    obtain ⟨rfl, rfl⟩ := hpEq
-    rw [ramRel_get_fl hram, Option.some.injEq] at hgetFl
-    subst hgetFl
-    cases hhead : st.flHead with
+  obtain ⟨vsFl, bsFl, mid0, hreadFl, hpatFl, hmatchFl⟩ := evalExpr_letTuple_inv hfnBody
+  obtain ⟨pFl, hpFl, hreadFlOk⟩ := evalExpr_read_inv hreadFl
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpFl rfl
+  obtain ⟨_, _, hpEq, hgetFl, _⟩ := readRam_ok hreadFlOk
+  simp only [flPtr, MutValue.mutPtr.injEq] at hpEq
+  obtain ⟨rfl, rfl⟩ := hpEq
+  rw [ramRel_get_fl hram, Option.some.injEq, encFreeLists, MutValue.tuple.injEq] at hgetFl
+  subst vsFl
+  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+    List.cons_append, List.nil_append, Option.some.injEq] at hpatFl
+  subst bsFl
+  cases hmatchFl with
+  | matchValue hscrutFl hselFl hbrFl =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutFl (lookup_flSlotVarS sc)
+    cases hhead : st.flOf (toHeapClass sc) with
     | none =>
-      simp only [hhead, encOptCell, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselFl
+      simp only [hhead, encOptCellOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+        and_self, ↓reduceIte] at hselFl
       obtain ⟨rfl, rfl⟩ := hselFl
-      obtain ⟨qVal, midQ, halloc, hret⟩ := evalExpr_letBind_inv hbrFl
-      obtain ⟨vCell, hMid, rMid, hvCell, rfl, hmidQ⟩ := evalExpr_alloc_inv halloc
-      obtain ⟨v1, vBody, _, hv1, hvBody, rfl⟩ := evalExpr_construct2_inv hvCell
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-      obtain ⟨hvBodyEq, hstMid⟩ := evalExpr_var_eq hvBody rfl
-      subst vBody; cases hstMid
-      rw [hmidQ] at hret
-      obtain ⟨vQ, hvQ, rfl⟩ := evalExpr_construct1_inv hret
-      obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvQ rfl
-      cases hfin
       have hallocEq : st.allocCell pb =
-          (st.cells.length, { cells := st.cells ++ [.live 1 pb], flHead := none }) := by
-        simp [PhysState.allocCell, hhead]
+          (st.cells.length, { st with cells := st.cells ++ [.live 1 pb] }) := by
+        simp [PhysState.allocCell, hscBody, hhead]
       rw [hallocEq]
-      obtain ⟨hext, hnewPos, hpres, hram'⟩ :=
-        ramRel_append_cell_fresh hram (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh
-      set cellAddr' := Function.update cellAddr st.cells.length ram.length
-      have hresEq : (MutValue.construct valEnumName "P"
-          [MutValue.mutPtr (MutValue.construct cellEnumName "Live" [.field ((1 : Nat) : F), mv]).type ram.length] :
-            MutSourceValue F) =
-          MutValue.construct valEnumName "P" [cellPtr cellAddr' st.cells.length] := by
-        simp [cellPtr, cellAddr', MutValue.type, cellTy]
-      refine ⟨rfl, cellAddr', hext, hnewPos, hresEq, hresEq ▸ EncVal.ptr hnewPos, hpres, ?_,
-        by simpa [hhead] using hram'⟩
-      intro i hi
-      simp only [List.length_append, List.length_singleton] at hi
-      by_cases hlt : i < st.cells.length
-      · exact Or.inl ⟨hlt, Function.update_of_ne (Nat.ne_of_lt hlt) _ _⟩
-      · have heq : i = st.cells.length := by omega
-        subst heq; exact Or.inr (Function.update_self ..)
+      exact rt_alloc_cell_append_branch hbrFl rfl hram hfresh
     | some a =>
-      simp only [hhead, encOptCell, selectArm, MutPattern.bindings, MutPattern.bindingsList,
-        bind, Option.bind, pure, List.append_nil] at hselFl
+      simp only [hhead, encOptCellOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+        and_self, ↓reduceIte, bind, Option.bind, pure, List.append_nil] at hselFl
       obtain ⟨rfl, rfl⟩ := hselFl
       cases hbrFl with
       | matchValue hreadP hselP hbrP =>
         obtain ⟨pCell, hpCell, hreadPOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpCellEq, hgetCell, htyCell⟩ := readRam_ok hreadPOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpCellEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCellEq
         obtain ⟨rfl, rfl⟩ := hpCellEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, haLt, hClassA, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | @free next hNext =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselP
+          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+            bind, Option.bind, pure, List.append_nil] at hselP
           obtain ⟨rfl, rfl⟩ := hselP
           obtain ⟨_, mid1, hwFl, hrest1⟩ := evalExpr_seq_inv hbrP
-          obtain ⟨pFl2, vNext, _, _, ram1, hpFl2, hvNext, hwFlOk, _, hmid1⟩ :=
+          obtain ⟨pFl2, vTuple, _, _, ram1, hpFl2, hvTuple, hwFlOk, _, hmid1⟩ :=
             evalExpr_write_inv hwFl
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpFl2 rfl
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvNext rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_flTupleWithS (st := st) (cellAddr := cellAddr) (next := next)
+            hvTuple rfl rfl rfl (fun u mid hE => by
+              simp only [MutExpr.map] at hE
+              exact evalExpr_var_eq hE rfl)
           obtain ⟨_, _, _, hpFl2Eq, _, _, _, rfl⟩ := writeRam_ok hwFlOk
           simp only [flPtr, MutValue.mutPtr.injEq] at hpFl2Eq
           obtain ⟨rfl, rfl⟩ := hpFl2Eq
-          have hram1 := ramRel_set_fl hram hNext
-          have hfresh1 := BodyFreshForRam.of_set_fl (next := next) hram hfresh
+          have hram1 := ramRel_set_fl hram sc hNext
+          have hfresh1 := BodyFreshForRam.of_set_fl (scFl := sc) (next := next) hram hfresh
           rw [hmid1] at hrest1
           obtain ⟨_, mid2, hwP, hret⟩ := evalExpr_seq_inv hrest1
           obtain ⟨pCell2, vLive, _, _, ram2, hpCell2, hvLive, hwPOk, _, hmid2⟩ :=
@@ -3650,77 +4601,270 @@ theorem rt_alloc_cell_spec
           obtain ⟨hvBodyEq, rfl⟩ := evalExpr_var_eq hvBody rfl
           subst vBody
           obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwPOk
-          simp only [cellPtr, MutValue.mutPtr.injEq] at hpCell2Eq
+          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCell2Eq
           obtain ⟨rfl, rfl⟩ := hpCell2Eq
-          have hram2 := ramRel_set_cell_fresh hram1 haLt (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh1
+          have haLt1 : a < (st.setFl (toHeapClass sc) next).cells.length := by
+            rw [PhysState.cells_setFl]; exact haLt
+          have hram2 := ramRel_set_cell_fresh hram1 haLt1 hClassA (Nat.le_refl 1)
+            (by unfold rcLimit; omega) hfresh1
           rw [hmid2] at hret
-          obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hret
-          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
+          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hret rfl
           cases hfin
           have hallocEq : st.allocCell pb =
-              (a, { cells := st.cells.set a (.live 1 pb), flHead := next }) := by
-            simp [PhysState.allocCell, hhead, hstCell]
+              (a, { st.setFl (toHeapClass sc) next with cells := st.cells.set a (.live 1 pb) }) := by
+            simp [PhysState.allocCell, hscBody, hhead, hstCell]
           rw [hallocEq]
           have hposA : 0 < cellAddr a := (hram.addrPos a haLt).1
           have hho : RamHeadersOnly st.cells.length cellAddr ram
-              ((ram.set 0 (encOptCell cellAddr next)).set (cellAddr a)
-                (.construct cellEnumName "Live" [.field ((1 : Nat) : F), mv])) :=
+              ((ram.set 0 (encFreeLists cellAddr (st.setFl (toHeapClass sc) next))).set (cellAddr a)
+                (.construct (cellEnumNameOf sc) "Live" [.field ((1 : Nat) : F), mv])) :=
             (RamHeadersOnly.set_zero _ _ _ _).trans (RamHeadersOnly.set_cell cellAddr _ _ haLt)
-          refine ⟨rfl, cellAddr, .refl _, hposA, rfl, EncVal.ptr hposA, hho.toPreserves, ?_, hram2⟩
-          intro i hi; simp only [List.length_set] at hi; exact Or.inl ⟨hi, rfl⟩
+          have hencPtr : EncVal (F := F) ctors cellAddr cellClass (.ptr a)
+              (.construct valEnumName (valPtrCtorOf sc) [cellPtrOf sc cellAddr a]) := by
+            simpa [hClassA] using EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hposA
+          have hst2Eq :
+              ({ st.setFl (toHeapClass sc) next with
+                  cells := (st.setFl (toHeapClass sc) next).cells.set a (.live 1 pb) } : PhysState) =
+              { st.setFl (toHeapClass sc) next with cells := st.cells.set a (.live 1 pb) } := by
+            rw [PhysState.cells_setFl]
+          rw [hst2Eq] at hram2
+          refine ⟨rfl, cellAddr, cellClass, .refl _ _, hposA, hClassA, rfl, hencPtr,
+            hho.toPreserves, ?_, hram2⟩
+          intro i hi; simp only [List.length_set] at hi; exact Or.inl ⟨hi, rfl, rfl⟩
         | live _ _ _ =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselP
+          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+            bind, Option.bind, pure, List.append_nil] at hselP
           obtain ⟨rfl, rfl⟩ := hselP
-          obtain ⟨qVal, midQ, halloc, hret⟩ := evalExpr_letBind_inv hbrP
-          obtain ⟨vCell, hMid, rMid, hvCell, rfl, hmidQ⟩ := evalExpr_alloc_inv halloc
-          obtain ⟨v1, vBody, _, hv1, hvBody, rfl⟩ := evalExpr_construct2_inv hvCell
-          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-          obtain ⟨hvBodyEq, hstMid⟩ := evalExpr_var_eq hvBody rfl
-          subst vBody; cases hstMid
-          rw [hmidQ] at hret
-          obtain ⟨vQ, hvQ, rfl⟩ := evalExpr_construct1_inv hret
-          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvQ rfl
-          cases hfin
           have hallocEq : st.allocCell pb =
-              (st.cells.length, { cells := st.cells ++ [.live 1 pb], flHead := some a }) := by
-            simp [PhysState.allocCell, hhead, hstCell]
+              (st.cells.length, { st with cells := st.cells ++ [.live 1 pb] }) := by
+            simp [PhysState.allocCell, hscBody, hhead, hstCell]
           rw [hallocEq]
-          obtain ⟨hext, hnewPos, hpres, hram'⟩ :=
-            ramRel_append_cell_fresh hram (Nat.le_refl 1) (by unfold rcLimit; omega) hfresh
-          set cellAddr' := Function.update cellAddr st.cells.length ram.length
-          have hresEq : (MutValue.construct valEnumName "P"
-              [MutValue.mutPtr (MutValue.construct cellEnumName "Live" [.field ((1 : Nat) : F), mv]).type ram.length] :
-                MutSourceValue F) =
-              MutValue.construct valEnumName "P" [cellPtr cellAddr' st.cells.length] := by
-            simp [cellPtr, cellAddr', MutValue.type, cellTy]
-          refine ⟨rfl, cellAddr', hext, hnewPos, hresEq, hresEq ▸ EncVal.ptr hnewPos, hpres, ?_,
-            by simpa [hhead] using hram'⟩
-          intro i hi
-          simp only [List.length_append, List.length_singleton] at hi
-          by_cases hlt : i < st.cells.length
-          · exact Or.inl ⟨hlt, Function.update_of_ne (Nat.ne_of_lt hlt) _ _⟩
-          · have heq : i = st.cells.length := by omega
-            subst heq; exact Or.inr (Function.update_self ..)
+          exact rt_alloc_cell_append_branch hbrP rfl hram hfresh
+
+theorem rt_alloc_cell_s_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mv : MutSourceValue F}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtAllocCellSName [flPtr, mv] (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram .small pb mv) :
+    let (a, st') := st.allocCell pb
+    heap' = heap ∧
+      ∃ cellAddr' cellClass',
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        0 < cellAddr' a ∧
+        cellClass' a = .small ∧
+        res = cellPtrOf .small cellAddr' a ∧
+        EncVal ctors cellAddr' cellClass' (.ptr a)
+          (.construct valEnumName "PS" [res]) ∧
+        RamPreservesOutsideHeaders st.cells.length cellAddr ram ram' ∧
+        (∀ i < st'.cells.length,
+          (i < st.cells.length ∧ cellAddr' i = cellAddr i ∧ cellClass' i = cellClass i) ∨
+          (cellAddr' i = ram.length ∧ cellClass' i = .small)) ∧
+        RamRel ctors st' cellAddr' cellClass' ram' :=
+  rt_alloc_cell_of_spec rt .small hev hram hfresh
+
+theorem rt_alloc_cell_m_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mv : MutSourceValue F}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtAllocCellMName [flPtr, mv] (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram .medium pb mv) :
+    let (a, st') := st.allocCell pb
+    heap' = heap ∧
+      ∃ cellAddr' cellClass',
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        0 < cellAddr' a ∧
+        cellClass' a = .medium ∧
+        res = cellPtrOf .medium cellAddr' a ∧
+        EncVal ctors cellAddr' cellClass' (.ptr a)
+          (.construct valEnumName "PM" [res]) ∧
+        RamPreservesOutsideHeaders st.cells.length cellAddr ram ram' ∧
+        (∀ i < st'.cells.length,
+          (i < st.cells.length ∧ cellAddr' i = cellAddr i ∧ cellClass' i = cellClass i) ∨
+          (cellAddr' i = ram.length ∧ cellClass' i = .medium)) ∧
+        RamRel ctors st' cellAddr' cellClass' ram' :=
+  rt_alloc_cell_of_spec rt .medium hev hram hfresh
+
+theorem rt_alloc_cell_l_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mv : MutSourceValue F}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtAllocCellLName [flPtr, mv] (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hfresh : BodyFreshForRam ctors st cellAddr cellClass ram .large pb mv) :
+    let (a, st') := st.allocCell pb
+    heap' = heap ∧
+      ∃ cellAddr' cellClass',
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        0 < cellAddr' a ∧
+        cellClass' a = .large ∧
+        res = cellPtrOf .large cellAddr' a ∧
+        EncVal ctors cellAddr' cellClass' (.ptr a)
+          (.construct valEnumName "PL" [res]) ∧
+        RamPreservesOutsideHeaders st.cells.length cellAddr ram ram' ∧
+        (∀ i < st'.cells.length,
+          (i < st.cells.length ∧ cellAddr' i = cellAddr i ∧ cellClass' i = cellClass i) ∨
+          (cellAddr' i = ram.length ∧ cellClass' i = .large)) ∧
+        RamRel ctors st' cellAddr' cellClass' ram' :=
+  rt_alloc_cell_of_spec rt .large hev hram hfresh
+
+/-! ### `rt_rc_inc`, `rt_rc_inc_list`, & `incBodyFieldsOfExpr` Specs -/
+
+private theorem rcIncArm_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {locals : MutEnvironment F Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {a n : Nat} {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalExpr prog locals ((rcIncArmE sc).map Nat.cast) (heap, ram) res (heap', ram'))
+    (hpLu : locals.find? (·.1 == "p") = some ("p", cellPtrOf sc cellAddr a))
+    (hnLu : locals.find? (·.1 == "n") = some ("n", .field (n : F)))
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hn : n < rcLimit) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ st', st.rcInc (.ptr a) n = some st' ∧
+        RcIncFrame st st' cellAddr ram ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' := by
+  simp only [rcIncArmE, MutExpr.map, MutPattern.map, letE, seqE, varE, cellLiveOfE, unitE,
+    pCellLiveOf, pCellFreeOf, List.map_cons, List.map_nil] at hev
+  cases hev with
+  | matchValue hreadP hselP hbrP =>
+    obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell hpLu
+    obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+    obtain ⟨rfl, rfl⟩ := hpEq
+    obtain ⟨pc, hstCell, haLt, hClassA, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+    cases hpcEnc with
+    | free _ =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.append_nil] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP)
+    | @live rc pb mvBody hRcPos hRcLt hBody =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      cases hbrP with
+      | matchValue hscrutRc hselRc hbrRc =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
+        have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
+          intro h0; have := (smallCast_rc_eq_zero scCast hRcLt).mp h0; omega
+        simp only [selectArm, MutPattern.bindings] at hselRc
+        rw [ite_eq_right_of_eq_false _ _ (eq_false hne0)] at hselRc
+        simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
+        obtain ⟨rfl, rfl⟩ := hselRc
+        obtain ⟨vRc1, midAdd, hcallAdd, hwriteP⟩ := evalExpr_letBind_inv hbrRc
+        obtain ⟨vRc, vN, _, _, hvRc, hvN, hfnAdd⟩ := evalExpr_call2_inv hcallAdd
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvRc rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvN (by simpa using hnLu)
+        rcases midAdd with ⟨hMid, rMid⟩
+        obtain ⟨hhMid, hrMid, hsumLt, hresAdd⟩ :=
+          PrimSpec.p_add31_sound rt.hasPrims scCast hRcLt hn hfnAdd
+        subst hMid rMid vRc1
+        obtain ⟨pCell2, vLive, _, _, ram2, hpCell2, hvLive, hwOk, rfl, hfin⟩ :=
+          evalExpr_write_inv hwriteP
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 (by simpa using hpLu)
+        obtain ⟨v1, vBody, _, hv1, hvBody, rfl⟩ := evalExpr_construct2_inv hvLive
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+        obtain ⟨hvBodyEq, rfl⟩ := evalExpr_var_eq hvBody rfl
+        subst vBody
+        obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCell2Eq
+        obtain ⟨rfl, rfl⟩ := hpCell2Eq
+        cases hfin
+        have hrcNe0 : rc ≠ 0 := by omega
+        have hrc1Pos : 1 ≤ rc + n := by omega
+        let st' : PhysState := { st with cells := st.cells.set a (.live (rc + n) pb) }
+        let ramNext := ram.set (cellAddr a)
+          (.construct (cellEnumNameOf sc) "Live" [.field ((rc + n : Nat) : F), mvBody])
+        have hram' : RamRel ctors st' cellAddr cellClass ramNext :=
+          ramRel_set_cell_same_body hram haLt hClassA hgetCell hrc1Pos hsumLt hBody
+        have hframe : RcIncFrame st st' cellAddr ram ramNext := by
+          refine ⟨by simp [st'], RamHeadersOnly.set_cell cellAddr ram _ haLt, ?_, ?_, ?_⟩
+          · intro b rc₀ pb₀ hcb
+            by_cases hba : b = a
+            · subst hba
+              rw [hstCell, Option.some.injEq, PhysCell.live.injEq] at hcb
+              obtain ⟨rfl, rfl⟩ := hcb
+              exact ⟨rc + n, by omega, by simp [st', List.getElem?_set_self haLt]⟩
+            · exact ⟨rc₀, Nat.le_refl _, by simp [st', List.getElem?_set_ne (Ne.symm hba), hcb]⟩
+          · intro b rc₁ pb₀ hcb
+            by_cases hba : b = a
+            · subst hba
+              simp only [st', List.getElem?_set_self haLt, Option.some.injEq,
+                PhysCell.live.injEq] at hcb
+              obtain ⟨_, rfl⟩ := hcb
+              exact ⟨rc, hstCell⟩
+            · simp only [st', List.getElem?_set_ne (Ne.symm hba)] at hcb
+              exact ⟨rc₁, hcb⟩
+          · intro b bc cc
+            constructor
+            · rintro ⟨rc', pb', rcF, lenF, hb, hst', hka, hrg'⟩
+              simp only [st', List.length_set] at hb
+              by_cases hba : b = a
+              · subst hba
+                simp only [ramNext, List.getElem?_set_self (hram.addrPos b haLt).2,
+                  Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg'
+                obtain ⟨hEn, _, _, hBodyEq, _⟩ := hrg'
+                have hscS : sc = .small := cellEnumNameOf_inj hEn
+                subst hscS
+                rw [hBodyEq] at hgetCell
+                exact ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
+              · simp only [st', List.getElem?_set_ne (Ne.symm hba)] at hst'
+                have haddrNe : cellAddr a ≠ cellAddr b :=
+                  fun heq => hba (hram.addrInj a b haLt hb heq).symm
+                simp only [ramNext, List.getElem?_set_ne haddrNe] at hrg'
+                exact ⟨rc', pb', rcF, lenF, hb, hst', hka, hrg'⟩
+            · rintro ⟨rc', pb', rcF, lenF, hb, hst, hka, hrg⟩
+              by_cases hba : b = a
+              · subst hba
+                rw [hgetCell] at hrg
+                simp only [Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg
+                obtain ⟨hEn, _, _, hBodyEq, _⟩ := hrg
+                have hscS : sc = .small := cellEnumNameOf_inj hEn
+                subst hscS
+                rw [hstCell, Option.some.injEq, PhysCell.live.injEq] at hst
+                obtain ⟨_, rfl⟩ := hst
+                exact ⟨rc + n, pb, ((rc + n : Nat) : F), lenF, by simp [st', haLt],
+                  by simp [st', List.getElem?_set_self haLt], hka,
+                  by simp [ramNext, cellEnumNameOf, List.getElem?_set_self (hram.addrPos b haLt).2, hBodyEq]⟩
+              · have haddrNe : cellAddr a ≠ cellAddr b :=
+                  fun heq => hba (hram.addrInj a b haLt hb heq).symm
+                exact ⟨rc', pb', rcF, lenF, by simp [st', hb],
+                  by simp [st', List.getElem?_set_ne (Ne.symm hba), hst], hka,
+                  by simp [ramNext, List.getElem?_set_ne haddrNe, hrg]⟩
+        exact ⟨rfl, rfl, st', by simp [st', PhysState.rcInc, hstCell, hrcNe0], hframe, hram'⟩
 
 /-- 3. Backward spec for `rt_rc_inc(v, n)`:
-no-op on immediates; increments live cell RC via `p_add31` (guaranteeing `rc + n < rcLimit`). -/
+no-op on immediates; increments live cell RC across all 3 size classes (`PS`/`PM`/`PL`) via
+`p_add31` (guaranteeing `rc + n < rcLimit`). -/
 theorem rt_rc_inc_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F} {n : Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pv : PhysVal} {mv : MutSourceValue F} {n : Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtRcIncName [mv, .field (n : F)] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hv : EncVal ctors cellAddr pv mv)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hv : EncVal ctors cellAddr cellClass pv mv)
     (hn : n < rcLimit) :
     heap' = heap ∧ res = .tuple [] ∧
       ∃ st', st.rcInc pv n = some st' ∧
         RcIncFrame st st' cellAddr ram ram' ∧
-        RamRel ctors st' cellAddr ram' := by
+        RamRel ctors st' cellAddr cellClass ram' := by
   have hfnBody := evalFn_fn_inv rt.hasRcInc hev
-  simp only [fn_rc_inc, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE,
-    cellLiveE, unitE, pValP, pCellLive, pCellFree,
+  rw [fn_rc_inc_def] at hfnBody
+  simp only [MutFunction.map, MutExpr.map, MutPattern.map, varE, unitE,
+    pValPS, pValPM, pValPL, pValPtrOf, valPtrCtorOf,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutV hselV hbrV =>
@@ -3733,131 +4877,45 @@ theorem rt_rc_inc_spec
       cases hfin
       exact ⟨rfl, rfl, st, rfl, RcIncFrame.refl _ _ _, hram⟩
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-        pure, List.append_nil] at hselV
-      obtain ⟨rfl, rfl⟩ := hselV
-      cases hbrV with
-      | matchValue hreadP hselP hbrP =>
-        obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-        obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-        obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
-        cases hpcEnc with
-        | free _ =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP)
-        | @live rc pb mvBody hRcPos hRcLt hBody =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.cons_append, List.nil_append] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          cases hbrP with
-          | matchValue hscrutRc hselRc hbrRc =>
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
-            have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
-              intro h0
-              have := (smallCast_rc_eq_zero sc hRcLt).mp h0
-              omega
-            simp only [selectArm, MutPattern.bindings] at hselRc
-            rw [ite_eq_right_of_eq_false _ _ (eq_false hne0)] at hselRc
-            simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
-            obtain ⟨rfl, rfl⟩ := hselRc
-            obtain ⟨vRc1, midAdd, hcallAdd, hwriteP⟩ := evalExpr_letBind_inv hbrRc
-            obtain ⟨vRc, vN, _, _, hvRc, hvN, hfnAdd⟩ := evalExpr_call2_inv hcallAdd
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvRc rfl
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvN rfl
-            rcases midAdd with ⟨hMid, rMid⟩
-            obtain ⟨hhMid, hrMid, hsumLt, hresAdd⟩ :=
-              PrimSpec.p_add31_sound rt.hasPrims sc hRcLt hn hfnAdd
-            subst hMid rMid vRc1
-            obtain ⟨pCell2, vLive, _, _, ram2, hpCell2, hvLive, hwOk, rfl, hfin⟩ :=
-              evalExpr_write_inv hwriteP
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 rfl
-            obtain ⟨v1, vBody, _, hv1, hvBody, rfl⟩ := evalExpr_construct2_inv hvLive
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-            obtain ⟨hvBodyEq, rfl⟩ := evalExpr_var_eq hvBody rfl
-            subst vBody
-            obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk
-            simp only [cellPtr, MutValue.mutPtr.injEq] at hpCell2Eq
-            obtain ⟨rfl, rfl⟩ := hpCell2Eq
-            cases hfin
-            have hrcNe0 : rc ≠ 0 := by omega
-            have hrc1Pos : 1 ≤ rc + n := by omega
-            let st' : PhysState := { st with cells := st.cells.set a (.live (rc + n) pb) }
-            let ramNext := ram.set (cellAddr a) (.construct cellEnumName "Live" [.field ((rc + n : Nat) : F), mvBody])
-            have hram' : RamRel ctors st' cellAddr ramNext :=
-              ramRel_set_cell_same_body hram haLt hgetCell hrc1Pos hsumLt hBody
-            have hframe : RcIncFrame st st' cellAddr ram ramNext := by
-              refine ⟨by simp [st'], RamHeadersOnly.set_cell cellAddr ram _ haLt, ?_, ?_, ?_⟩
-              · intro b rc₀ pb₀ hcb
-                by_cases hba : b = a
-                · subst hba
-                  rw [hstCell, Option.some.injEq, PhysCell.live.injEq] at hcb
-                  obtain ⟨rfl, rfl⟩ := hcb
-                  exact ⟨rc + n, by omega, by simp [st', List.getElem?_set_self haLt]⟩
-                · exact ⟨rc₀, Nat.le_refl _, by simp [st', List.getElem?_set_ne (Ne.symm hba), hcb]⟩
-              · intro b rc₁ pb₀ hcb
-                by_cases hba : b = a
-                · subst hba
-                  simp only [st', List.getElem?_set_self haLt, Option.some.injEq,
-                    PhysCell.live.injEq] at hcb
-                  obtain ⟨_, rfl⟩ := hcb
-                  exact ⟨rc, hstCell⟩
-                · simp only [st', List.getElem?_set_ne (Ne.symm hba)] at hcb
-                  exact ⟨rc₁, hcb⟩
-              · intro b bc cc
-                constructor
-                · rintro ⟨rc', pb', rcF, lenF, hb, hst', hka, hrg'⟩
-                  simp only [st', List.length_set] at hb
-                  by_cases hba : b = a
-                  · subst hba
-                    simp only [ramNext, List.getElem?_set_self (hram.addrPos b haLt).2,
-                      Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg'
-                    obtain ⟨_, _, _, hBodyEq, _⟩ := hrg'
-                    rw [hBodyEq] at hgetCell
-                    exact ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
-                  · simp only [st', List.getElem?_set_ne (Ne.symm hba)] at hst'
-                    have haddrNe : cellAddr a ≠ cellAddr b := fun heq => hba (hram.addrInj a b haLt hb heq).symm
-                    simp only [ramNext, List.getElem?_set_ne haddrNe] at hrg'
-                    exact ⟨rc', pb', rcF, lenF, hb, hst', hka, hrg'⟩
-                · rintro ⟨rc', pb', rcF, lenF, hb, hst, hka, hrg⟩
-                  by_cases hba : b = a
-                  · subst hba
-                    rw [hgetCell] at hrg
-                    simp only [Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg
-                    obtain ⟨_, _, _, hBodyEq, _⟩ := hrg
-                    rw [hstCell, Option.some.injEq, PhysCell.live.injEq] at hst
-                    obtain ⟨_, rfl⟩ := hst
-                    exact ⟨rc + n, pb, ((rc + n : Nat) : F), lenF, by simp [st', haLt],
-                      by simp [st', List.getElem?_set_self haLt], hka,
-                      by simp [ramNext, List.getElem?_set_self (hram.addrPos b haLt).2, hBodyEq]⟩
-                  · have haddrNe : cellAddr a ≠ cellAddr b := fun heq => hba (hram.addrInj a b haLt hb heq).symm
-                    exact ⟨rc', pb', rcF, lenF, by simp [st', hb],
-                      by simp [st', List.getElem?_set_ne (Ne.symm hba), hst], hka,
-                      by simp [ramNext, List.getElem?_set_ne haddrNe, hrg]⟩
-            exact ⟨rfl, rfl, st', by simp [st', PhysState.rcInc, hstCell, hrcNe0], hframe, hram'⟩
+      cases hcl : cellClass a with
+      | small =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        exact rcIncArm_spec sc rt .small hbrV rfl rfl hram hn
+      | medium =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        exact rcIncArm_spec sc rt .medium hbrV rfl rfl hram hn
+      | large =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        exact rcIncArm_spec sc rt .large hbrV rfl rfl hram hn
 
-/-- 4. Batch increment sequencer spec (reused by `fn_ensure_unique` and `resetE`). -/
+/-- 4. Batch increment sequencer spec (reused by `incBodyFieldsOfExpr` and `resetE`). -/
 theorem rt_rc_inc_list_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
     {locals : MutEnvironment F Nat} {names : List String} {pvs : List PhysVal}
-    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat}
+    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalExpr prog locals
       ((seqExprs (names.map fun nm => .call rtRcIncName [varE nm, litE 1]) cont).map Nat.cast)
       (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
+    (hram : RamRel ctors st cellAddr cellClass ram)
     (hvals : List.Forall₂
-      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ EncVal ctors cellAddr pv mv)
+      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+        EncVal ctors cellAddr cellClass pv mv)
       names pvs) :
     ∃ st₁ ram₁,
       st.rcIncList pvs = some st₁ ∧
       RcIncFrame st st₁ cellAddr ram ram₁ ∧
-      RamRel ctors st₁ cellAddr ram₁ ∧
+      RamRel ctors st₁ cellAddr cellClass ram₁ ∧
       EvalExpr prog locals (cont.map Nat.cast) (heap, ram₁) res (heap', ram') := by
   induction hvals generalizing st ram with
   | nil => exact ⟨st, ram, rfl, RcIncFrame.refl _ _ _, hram, hev⟩
@@ -3874,90 +4932,116 @@ theorem rt_rc_inc_list_spec
     obtain ⟨st2, ram2, hincRest, hf2, hram2, hcont⟩ := ih hrest hram1
     exact ⟨st2, ram2, by simp [PhysState.rcIncList, hinc1, hincRest], hf1.trans hf2, hram2, hcont⟩
 
-/-- Spec for `incBodyFieldsExpr` on a constructor body (`ObjBody::B<idx>`). -/
-theorem incBodyFieldsExpr_spec
+/-- Spec for `incBodyFieldsOfExpr` on any non-array body (`Shell` or `A<k>` in size class `sc`). -/
+theorem incBodyFieldsOfExpr_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
-    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {locals : MutEnvironment F Nat} {bodyVar : String} {cont : MutExpr Nat}
-    {st : PhysState} {cellAddr : Nat → Nat} {pb : PhysBody} {mvBody : MutSourceValue F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {sc : SizeClass} {locals : MutEnvironment F Nat} {bodyVar : String}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pb : PhysBody} {mvBody : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalExpr prog locals
-      ((incBodyFieldsExpr ctors bodyVar cont).map Nat.cast)
+      ((incBodyFieldsOfExpr sc ctors bodyVar).map Nat.cast)
       (heap, ram) res (heap', ram'))
     (hbodyVar : locals.find? (·.1 == bodyVar) = some (bodyVar, mvBody))
     (hNeArr : pb.ctor.key ≠ .arr)
-    (hbody : EncBody ctors cellAddr ram pb mvBody)
-    (hram : RamRel ctors st cellAddr ram) :
-    ∃ (n : Nat) (fieldVals : List (MutSourceValue F)) (st₁ : PhysState) (ram₁ : MutRam F),
-      (fieldPatNames n).length = fieldVals.length ∧
-      st.rcIncList pb.fields = some st₁ ∧
-      RcIncFrame st st₁ cellAddr ram ram₁ ∧
-      RamRel ctors st₁ cellAddr ram₁ ∧
-      EvalExpr prog ((fieldPatNames n).zip fieldVals ++ locals) (cont.map Nat.cast)
-        (heap, ram₁) res (heap', ram') := by
+    (hbody : EncBody ctors cellAddr cellClass ram sc pb mvBody)
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ (st₁ : PhysState),
+        st.rcIncList pb.fields = some st₁ ∧
+        RcIncFrame st st₁ cellAddr ram ram' ∧
+        RamRel ctors st₁ cellAddr cellClass ram' := by
+  rw [incBodyFieldsOfExpr_eq] at hev
+  simp only [varE, MutExpr.map] at hev
   cases hbody with
   | arr hCtor _ _ _ _ _ _ _ _ =>
     exact absurd (by simp [hCtor, IxCC.Fir.arrInfo]) hNeArr
-  | @mk idx entry fieldVals _ hEntry hArityPos _ hFieldsLen hFields =>
-    obtain ⟨hget, _⟩ := ctorEntry?_sound hEntry
-    have hfvLen : fieldVals.length = entry.arity := hFields.length_eq.symm.trans hFieldsLen
-    simp only [incBodyFieldsExpr, varE, MutExpr.map] at hev
+  | shell _ _ hErased =>
     cases hev with
     | matchValue hscrut hsel hbr =>
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hbodyVar
-      rw [selectArm_incBodyFieldsExpr ctors cont hget hArityPos hfvLen] at hsel
+      rw [selectArm_incBodyFieldsOf_shell sc ctors] at hsel
+      simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      simp only [unitE, MutExpr.map, List.map_nil] at hbr
+      obtain ⟨rfl, hfin⟩ := evalExpr_tuple_nil_inv hbr
+      cases hfin
+      exact ⟨rfl, rfl, st, rcIncList_all_erased st pb.fields hErased,
+        RcIncFrame.refl _ _ _, hram⟩
+  | @ctor _ idx entry fieldVals _ _ hEntry hArityPos _ hClass hFieldsLen hFields =>
+    obtain ⟨hget, _⟩ := ctorEntry?_sound hEntry
+    have hmem : entry ∈ ctors := List.mem_of_getElem? hget
+    have hfvLen : fieldVals.length = entry.arity := hFields.length_eq.symm.trans hFieldsLen
+    cases hev with
+    | matchValue hscrut hsel hbr =>
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hbodyVar
+      rw [selectArm_incBodyFieldsOf_ctor sc ctors hmem hArityPos hClass hfvLen] at hsel
       simp only [Option.some.injEq, Prod.mk.injEq] at hsel
       obtain ⟨rfl, rfl⟩ := hsel
       have hvals := forall₂_lookup_of_zip_append (rest := locals)
         (fieldPatNames_nodup entry.arity) (by simp [hfvLen]) hFields
-      obtain ⟨st₁, ram₁, hincL, hf1, hram₁, hcont⟩ := rt_rc_inc_list_spec sc rt hbr hram hvals
-      exact ⟨entry.arity, fieldVals, st₁, ram₁, by simp [hfvLen], hincL, hf1, hram₁, hcont⟩
+      obtain ⟨st₁, ram₁, hincL, hf1, hram₁, hcont⟩ := rt_rc_inc_list_spec scCast rt hbr hram hvals
+      simp only [unitE, MutExpr.map, List.map_nil] at hcont
+      obtain ⟨rfl, hfin⟩ := evalExpr_tuple_nil_inv hcont
+      cases hfin
+      exact ⟨rfl, rfl, st₁, hincL, hf1, hram₁⟩
 
-/-! ### Mutually Recursive `rt_rc_dec` & `rt_arr_dec_range` via `evalFn_strong_ind` -/
+/-! ### Mutually Recursive `rt_rc_dec`, `rt_rc_dec_s/m/l`, & `rt_arr_dec_range` via `evalFn_strong_ind` -/
 
 private def RcDecMutualOk (ctors : List IxCC.Lam.CtorInfo)
     (name : String) (args : List (MutSourceValue F))
     (s : MutStore F) (res : MutSourceValue F) (s' : MutStore F) : Prop :=
   (name = rtRcDecName →
-    ∀ mv pv st cellAddr, args = [flPtr, mv] →
-      RamRel ctors st cellAddr s.2 → EncVal ctors cellAddr pv mv →
+    ∀ mv pv st cellAddr cellClass, args = [flPtr, mv] →
+      RamRel ctors st cellAddr cellClass s.2 → EncVal ctors cellAddr cellClass pv mv →
       s'.1 = s.1 ∧ res = .tuple [] ∧
       ∃ fuel st', st.rcDecList fuel [pv] = some st' ∧
         RcDecFrame st st' cellAddr s.2 s'.2 ∧
-        RamRel ctors st' cellAddr s'.2) ∧
+        RamRel ctors st' cellAddr cellClass s'.2) ∧
+  (∀ sc : SizeClass, name = rtRcDecNameOf sc →
+    ∀ a st cellAddr cellClass, args = [flPtr, cellPtrOf sc cellAddr a] →
+      RamRel ctors st cellAddr cellClass s.2 →
+      s'.1 = s.1 ∧ res = .tuple [] ∧
+      ∃ fuel st', st.rcDecList fuel [.ptr a] = some st' ∧
+        RcDecFrame st st' cellAddr s.2 s'.2 ∧
+        RamRel ctors st' cellAddr cellClass s'.2) ∧
   (name = rtArrDecRangeName →
-    ∀ (base cap i stop : Nat) (st : PhysState) (cellAddr : Nat → Nat) (elems : List PhysVal),
+    ∀ (base cap i stop : Nat) (st : PhysState)
+      (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (elems : List PhysVal),
       args = [flPtr, .mutSlice valTy base cap, .field (i : F), .field (stop : F)] →
-      RamRel ctors st cellAddr s.2 →
+      RamRel ctors st cellAddr cellClass s.2 →
       0 < base → base + cap ≤ s.2.length →
       i < rcLimit → stop < rcLimit →
       (i < stop → stop ≤ cap) →
       (∀ b < st.cells.length, ¬ (base ≤ cellAddr b ∧ cellAddr b < base + cap)) →
       (helLen : elems.length = stop - i) →
       (∀ k (hk : k < stop - i),
-        ∃ v, s.2[base + (i + k)]? = some v ∧ EncVal ctors cellAddr (elems[k]'(by omega)) v) →
+        ∃ v, s.2[base + (i + k)]? = some v ∧
+          EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) →
       s'.1 = s.1 ∧ res = .tuple [] ∧
       ∃ fuel st', st.rcDecList fuel elems = some st' ∧
         RcDecFrame st st' cellAddr s.2 s'.2 ∧
-        RamRel ctors st' cellAddr s'.2)
+        RamRel ctors st' cellAddr cellClass s'.2)
 
 private theorem evalExprWith_rcDecList
     {ctors : List IxCC.Lam.CtorInfo} {prog : MutProgram F}
     {locals : MutEnvironment F Nat} {flVar : String} {names : List String} {pvs : List PhysVal}
-    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat}
+    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalExprWith prog (RcDecMutualOk ctors) locals
       ((seqExprs (names.map fun nm => .call rtRcDecName [varE flVar, varE nm]) cont).map Nat.cast)
       (heap, ram) res (heap', ram'))
     (hfl : locals.find? (·.1 == flVar) = some (flVar, flPtr))
-    (hram : RamRel ctors st cellAddr ram)
+    (hram : RamRel ctors st cellAddr cellClass ram)
     (hvals : List.Forall₂
-      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ EncVal ctors cellAddr pv mv)
+      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+        EncVal ctors cellAddr cellClass pv mv)
       names pvs) :
     ∃ fuel st₁ ram₁,
       st.rcDecList fuel pvs = some st₁ ∧
       RcDecFrame st st₁ cellAddr ram ram₁ ∧
-      RamRel ctors st₁ cellAddr ram₁ ∧
+      RamRel ctors st₁ cellAddr cellClass ram₁ ∧
       EvalExprWith prog (RcDecMutualOk ctors) locals (cont.map Nat.cast) (heap, ram₁) res (heap', ram') := by
   induction hvals generalizing st ram with
   | nil => exact ⟨0, st, ram, rfl, RcDecFrame.refl _ _ _, hram, hev⟩
@@ -3979,7 +5063,7 @@ private theorem evalExprWith_rcDecList
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq heNm.toEvalExpr hlu
             rcases mid with ⟨heap1, ram1⟩
             obtain ⟨hheap1, _, f1, st1, hdec1, hf1, hram1⟩ :=
-              hspec.1 rfl _ pv st cellAddr rfl hram henc
+              hspec.1 rfl _ pv st cellAddr cellClass rfl hram henc
             dsimp only at hheap1 hf1 hram1
             subst hheap1
             obtain ⟨f2, st2, ram2, hdecRest, hf2, hram2, hcont⟩ := ih hrest hram1
@@ -3987,7 +5071,7 @@ private theorem evalExprWith_rcDecList
 
 private theorem rcDecMutual_all
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
-    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
     {name : String} {args : List (MutSourceValue F)}
     {before after : MutStore F} {res : MutSourceValue F}
     (hev : EvalFn prog name args before res after) :
@@ -3995,15 +5079,15 @@ private theorem rcDecMutual_all
   refine evalFn_strong_ind (RcDecMutualOk ctors) ?_ hev
   intro fnName fnArgs locals body before' result after' hprep hbody
   rcases before' with ⟨hB, rB⟩; rcases after' with ⟨hA, rA⟩
-  constructor
-  · -- Case 1: `rt_rc_dec`
-    intro hname mv pv st cellAddr hargs hram hv
+  refine ⟨?_, ?_, ?_⟩
+  · -- Case 1: `rt_rc_dec` (4-arm size-class dispatcher)
+    intro hname mv pv st cellAddr cellClass hargs hram hv
     subst hname hargs
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
       rw [rt.hasRcDec] at hfn'; cases hfn'
-      simp only [fn_rc_dec, MutFunction.map, MutExpr.map, MutPattern.map, seqE, varE, litE, subE,
-        cellLiveE, unitE, pValP, pCellLive, pCellFree,
+      simp only [fn_rc_dec, MutFunction.map, MutExpr.map, MutPattern.map, varE, unitE,
+        pValPS, pValPM, pValPL, pValPtrOf, valPtrCtorOf,
         List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
       cases hbody with
       | matchValue hscrutV hselV hbrV =>
@@ -4016,199 +5100,262 @@ private theorem rcDecMutual_all
           cases hfin
           exact ⟨rfl, rfl, 1, st, rfl, RcDecFrame.refl _ _ _, hram⟩
         | @ptr a hLive =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselV
-          obtain ⟨rfl, rfl⟩ := hselV
-          cases hbrV with
-          | matchValue hreadP hselP hbrP =>
-            obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-            obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-            simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-            obtain ⟨rfl, rfl⟩ := hpEq
-            obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
-            cases hpcEnc with
-            | free _ =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.append_nil] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP.toEvalExpr)
-            | @live rc pb mvBody hRcPos hRcLt hBody =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.cons_append, List.nil_append] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              cases hbrP with
-              | matchValue hscrutRc hselRc hbrRc =>
-                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc.toEvalExpr rfl
-                have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
-                  intro h0; have := (smallCast_rc_eq_zero sc hRcLt).mp h0; omega
-                simp only [selectArm, MutPattern.bindings] at hselRc
-                rw [ite_eq_right_of_eq_false _ _ (eq_false hne0)] at hselRc
-                by_cases h1 : ((1 : Nat) : F) = (rc : F)
-                · have hrc1 : rc = 1 := (smallCast_rc_eq_one sc hRcLt).mp h1
-                  subst hrc1
-                  rw [ite_eq_left_of_eq_true _ _ (eq_true h1)] at hselRc
-                  simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
-                  obtain ⟨rfl, rfl⟩ := hselRc
+          cases hcl : cellClass a with
+          | small =>
+            rw [hcl] at hselV
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+              bind, Option.bind, pure, List.append_nil] at hselV
+            obtain ⟨rfl, rfl⟩ := hselV
+            cases hbrV with
+            | call hargsD _ hspecD =>
+              cases hargsD with
+              | cons ha1 hr1 =>
+                cases hr1 with
+                | cons ha2 hnil =>
+                  cases hnil
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                  exact hspecD.2.1 .small rfl a st cellAddr cellClass rfl hram
+          | medium =>
+            rw [hcl] at hselV
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+              bind, Option.bind, pure, List.append_nil] at hselV
+            obtain ⟨rfl, rfl⟩ := hselV
+            cases hbrV with
+            | call hargsD _ hspecD =>
+              cases hargsD with
+              | cons ha1 hr1 =>
+                cases hr1 with
+                | cons ha2 hnil =>
+                  cases hnil
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                  exact hspecD.2.1 .medium rfl a st cellAddr cellClass rfl hram
+          | large =>
+            rw [hcl] at hselV
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+              bind, Option.bind, pure, List.append_nil] at hselV
+            obtain ⟨rfl, rfl⟩ := hselV
+            cases hbrV with
+            | call hargsD _ hspecD =>
+              cases hargsD with
+              | cons ha1 hr1 =>
+                cases hr1 with
+                | cons ha2 hnil =>
+                  cases hnil
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                  exact hspecD.2.1 .large rfl a st cellAddr cellClass rfl hram
+    · obtain ⟨_, hnone, _, _, _⟩ := mapCase
+      rw [rt.hasRcDec] at hnone; cases hnone
+  · -- Case 2: `rt_rc_dec_<sc>` (`sc ∈ {small, medium, large}`)
+    intro sc hname a st cellAddr cellClass hargs hram
+    subst hname hargs
+    rcases prepareCall_spec hprep with fnCase | mapCase
+    · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
+      rw [rt.hasRcDecOf sc] at hfn'; cases hfn'
+      simp only [fn_rc_dec_of, MutFunction.map, MutExpr.map, MutPattern.map, seqE, varE, litE,
+        subE, cellLiveOfE, unitE, pCellLiveOf, pCellFreeOf,
+        List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
+      cases hbody with
+      | matchValue hreadP hselP hbrP =>
+        obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+        obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+        obtain ⟨rfl, rfl⟩ := hpEq
+        obtain ⟨pc, hstCell, haLt, hClassA, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        cases hpcEnc with
+        | free _ =>
+          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+            bind, Option.bind, pure, List.append_nil] at hselP
+          obtain ⟨rfl, rfl⟩ := hselP
+          exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP.toEvalExpr)
+        | @live rc pb mvBody hRcPos hRcLt hBody =>
+          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+            bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+          obtain ⟨rfl, rfl⟩ := hselP
+          cases hbrP with
+          | matchValue hscrutRc hselRc hbrRc =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc.toEvalExpr rfl
+            have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
+              intro h0; have := (smallCast_rc_eq_zero scCast hRcLt).mp h0; omega
+            simp only [selectArm, MutPattern.bindings] at hselRc
+            rw [ite_eq_right_of_eq_false _ _ (eq_false hne0)] at hselRc
+            by_cases h1 : ((1 : Nat) : F) = (rc : F)
+            · have hrc1 : rc = 1 := (smallCast_rc_eq_one scCast hRcLt).mp h1
+              subst hrc1
+              rw [ite_eq_left_of_eq_true _ _ (eq_true h1)] at hselRc
+              simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
+              obtain ⟨rfl, rfl⟩ := hselRc
+              have hscPb : HeapModel.sizeClassOfBody pb = toHeapClass sc := encBody_sizeClass hBody
+              cases hbrRc with
+              | @letValue _ _ _ _ _ _ midDec _ _ _ hdecBody hpatDec hpush =>
+                simp only [MutPattern.bindings, Option.some.injEq] at hpatDec
+                subst hpatDec
+                rcases midDec with ⟨hM, rM⟩
+                rw [decBodyFieldsOfExpr_eq] at hdecBody
+                simp only [varE, MutExpr.map] at hdecBody
+                have hdecSub : hM = hB ∧
+                    ∃ fFields st₁,
+                      st.rcDecList fFields pb.fields = some st₁ ∧
+                      RcDecFrame st st₁ cellAddr rB rM ∧
+                      RamRel ctors st₁ cellAddr cellClass rM := by
                   cases hBody with
-                  | @mk idx entry fieldVals _ hEntry hArityPos _ hFieldsLen hFields =>
+                  | shell _ _ hErased =>
+                    cases hdecBody with
+                    | matchValue hscrutB hselB hbrB =>
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
+                      rw [selectArm_decBodyFieldsOf_shell sc ctors flParamName] at hselB
+                      simp only [Option.some.injEq, Prod.mk.injEq] at hselB
+                      obtain ⟨rfl, rfl⟩ := hselB
+                      simp only [unitE, MutExpr.map, List.map_nil] at hbrB
+                      obtain ⟨_, hfin⟩ := evalExpr_tuple_nil_inv hbrB.toEvalExpr
+                      cases hfin
+                      exact ⟨rfl, pb.fields.length, st, rcDecList_all_erased st pb.fields hErased,
+                        RcDecFrame.refl _ _ _, hram⟩
+                  | @ctor _ idx entry fieldVals _ _ hEntry hArityPos _ hClass hFieldsLen hFields =>
                     obtain ⟨hgetCtor, _⟩ := ctorEntry?_sound hEntry
+                    have hmem : entry ∈ ctors := List.mem_of_getElem? hgetCtor
                     have hfvLen : fieldVals.length = entry.arity :=
                       hFields.length_eq.symm.trans hFieldsLen
-                    simp only [decBodyFieldsExpr, MutExpr.map] at hbrRc
-                    cases hbrRc with
+                    cases hdecBody with
                     | matchValue hscrutB hselB hbrB =>
-                      simp only [varE, MutExpr.map] at hscrutB
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
-                      rw [selectArm_decBodyFieldsExpr_ctor ctors flParamName
-                        (.call rtFreePushName [.var flParamName, .var "p"])
-                        hgetCtor hArityPos hfvLen] at hselB
+                      rw [selectArm_decBodyFieldsOf_ctor sc ctors flParamName hmem hArityPos hClass
+                        hfvLen] at hselB
                       simp only [Option.some.injEq, Prod.mk.injEq] at hselB
                       obtain ⟨rfl, rfl⟩ := hselB
                       have hpreFl : ∀ q ∈ (fieldPatNames entry.arity).zip fieldVals,
                           q.1 ≠ flParamName := by
                         intro q hq
-                        have hmem := (List.of_mem_zip hq).1
-                        simp only [fieldPatNames, List.mem_map] at hmem
-                        rcases hmem with ⟨j, _, hj⟩
+                        have hm := (List.of_mem_zip hq).1
+                        simp only [fieldPatNames, List.mem_map] at hm
+                        rcases hm with ⟨j, _, hj⟩
                         rw [← hj]; exact fieldPatName_ne_fl j
-                      have hpreP : ∀ q ∈ (fieldPatNames entry.arity).zip fieldVals,
-                          q.1 ≠ "p" := by
-                        intro q hq
-                        have hmem := (List.of_mem_zip hq).1
-                        simp only [fieldPatNames, List.mem_map] at hmem
-                        rcases hmem with ⟨j, _, hj⟩
-                        rw [← hj]; exact fieldPatName_ne_p j
                       have hflLu :
                           ((fieldPatNames entry.arity).zip fieldVals ++
                             [("rc", .field ((1 : Nat) : F)),
-                             ("body", .construct objBodyEnumName (bodyCtorName idx) fieldVals),
-                             ("p", cellPtr cellAddr a), (flParamName, flPtr),
-                             ("v", .construct valEnumName "P" [cellPtr cellAddr a])]).find?
+                             ("body", .construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+                               (.field (idx : F) :: fieldVals)),
+                             (flParamName, flPtr), ("p", cellPtrOf sc cellAddr a)]).find?
                               (·.1 == flParamName) = some (flParamName, flPtr) := by
                         rw [find?_append_of_not_mem hpreFl]; rfl
-                      have hpLu :
-                          ((fieldPatNames entry.arity).zip fieldVals ++
-                            [("rc", .field ((1 : Nat) : F)),
-                             ("body", .construct objBodyEnumName (bodyCtorName idx) fieldVals),
-                             ("p", cellPtr cellAddr a), (flParamName, flPtr),
-                             ("v", .construct valEnumName "P" [cellPtr cellAddr a])]).find?
-                              (·.1 == "p") = some ("p", cellPtr cellAddr a) := by
-                        rw [find?_append_of_not_mem hpreP]; rfl
                       have hvals := forall₂_lookup_of_zip_append
                         (rest := [("rc", .field ((1 : Nat) : F)),
-                          ("body", .construct objBodyEnumName (bodyCtorName idx) fieldVals),
-                          ("p", cellPtr cellAddr a), (flParamName, flPtr),
-                          ("v", .construct valEnumName "P" [cellPtr cellAddr a])])
+                          ("body", .construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+                            (.field (idx : F) :: fieldVals)),
+                          (flParamName, flPtr), ("p", cellPtrOf sc cellAddr a)])
                         (fieldPatNames_nodup entry.arity) (by simp [hfvLen]) hFields
                       obtain ⟨fFields, st₁, ram₁, hdecFields, hf₁, hram₁, hcont⟩ :=
                         evalExprWith_rcDecList hbrB hflLu hram hvals
-                      have hcontE := hcont.toEvalExpr
-                      simp only [MutExpr.map, List.map_cons, List.map_nil] at hcontE
-                      obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hcontE
-                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl hflLu
-                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP hpLu
-                      obtain ⟨rfl, rfl, _, hf₂, hram₂⟩ := rt_free_push_spec rt hfnPush hram₁
-                      refine ⟨rfl, rfl, fFields + 1, st₁.freePush a, ?_, hf₁.trans hf₂, hram₂⟩
-                      simp [PhysState.rcDecList, hstCell, hdecFields]
-                  | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos hBaseEnd hElems _ =>
-                    simp only [decBodyFieldsExpr, MutExpr.map] at hbrRc
-                    cases hbrRc with
+                      simp only [unitE, MutExpr.map, List.map_nil] at hcont
+                      obtain ⟨_, hfin⟩ := evalExpr_tuple_nil_inv hcont.toEvalExpr
+                      cases hfin
+                      exact ⟨rfl, fFields, st₁, hdecFields, hf₁, hram₁⟩
+                  | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+                      hBasePos hBaseEnd hElems _ =>
+                    cases hdecBody with
                     | matchValue hscrutB hselB hbrB =>
-                      simp only [varE, MutExpr.map] at hscrutB
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
-                      rw [selectArm_decBodyFieldsExpr_arr ctors flParamName
-                        (.call rtFreePushName [.var flParamName, .var "p"])] at hselB
+                      rw [selectArm_decBodyFieldsOf_arr ctors flParamName] at hselB
                       simp only [Option.some.injEq, Prod.mk.injEq] at hselB
                       obtain ⟨rfl, rfl⟩ := hselB
-                      simp only [seqE, varE, litE, MutExpr.map, MutPattern.map,
-                        List.map_cons, List.map_nil] at hbrB
+                      simp only [varE, litE, MutExpr.map, List.map_cons, List.map_nil] at hbrB
                       cases hbrB with
-                      | @letValue _ _ _ _ _ _ mid1 _ _ _ hcallRange hpat1 hcont =>
-                        simp only [MutPattern.bindings, Option.some.injEq] at hpat1
-                        subst hpat1
-                        cases hcallRange with
-                        | call hargsR _ hspecR =>
-                          cases hargsR with
-                          | cons ha1 hr1 =>
-                            cases hr1 with
-                            | cons ha2 hr2 =>
-                              cases hr2 with
-                              | cons ha3 hr3 =>
-                                cases hr3 with
-                                | cons ha4 hnil =>
-                                  cases hnil
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ha3.toEvalExpr
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha4.toEvalExpr rfl
-                                  rcases mid1 with ⟨h1', r1'⟩
-                                  have hoA := ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
-                                  obtain ⟨h1eq, _, fFields, st₁, hdecFields, hf₁, hram₁⟩ :=
-                                    hspecR.2 rfl base cap 0 len st cellAddr pb.fields rfl hram
-                                      hBasePos hBaseEnd (by unfold rcLimit; omega) (by omega)
-                                      (fun _ => hLenLeCap) (hram.sliceNoCell a base cap hoA)
-                                      (by omega)
-                                      (fun k hk => by
-                                        simpa using hElems k (by omega))
-                                  dsimp only at h1eq hf₁ hram₁
-                                  subst h1eq
-                                  have hcontE := hcont.toEvalExpr
-                                  obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hcontE
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
-                                  obtain ⟨rfl, rfl, _, hf₂, hram₂⟩ := rt_free_push_spec rt hfnPush hram₁
-                                  refine ⟨rfl, rfl, fFields + 1, st₁.freePush a, ?_, hf₁.trans hf₂, hram₂⟩
-                                  simp [PhysState.rcDecList, hstCell, hdecFields]
-                · rw [ite_eq_right_of_eq_false _ _ (eq_false h1)] at hselRc
-                  simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
-                  obtain ⟨rfl, rfl⟩ := hselRc
-                  have hrcNe0 : rc ≠ 0 := by omega
-                  have hrcNe1 : rc ≠ 1 := fun heq => h1 (by rw [heq])
-                  obtain ⟨pCell2, vLive, _, _, ram2, hpCell2, hvLive, hwOk, rfl, hfin⟩ :=
-                    evalExpr_write_inv hbrRc.toEvalExpr
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 rfl
-                  obtain ⟨vSub, vBody, _, hvSub, hvBody, rfl⟩ := evalExpr_construct2_inv hvLive
-                  obtain ⟨xRc, x1, _, hxRc, hx1, hop⟩ := evalExpr_binary_inv hvSub
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hxRc rfl
-                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx1
-                  simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
-                  obtain ⟨hvBodyEq, rfl⟩ := evalExpr_var_eq hvBody rfl
-                  subst vBody
-                  obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpCell2Eq
-                  obtain ⟨rfl, rfl⟩ := hpCell2Eq
-                  cases hfin
-                  rw [nat_cast_sub_one (by omega)]
-                  let st' : PhysState := { st with cells := st.cells.set a (.live (rc - 1) pb) }
-                  let ramNext := rB.set (cellAddr a)
-                    (.construct cellEnumName "Live" [.field ((rc - 1 : Nat) : F), mvBody])
-                  have hram' : RamRel ctors st' cellAddr ramNext :=
-                    ramRel_set_cell_same_body hram haLt hgetCell (by omega) (by omega) hBody
-                  have hsub : ∀ x b c, CellOwnsSlice st' cellAddr ramNext x b c →
-                      CellOwnsSlice st cellAddr rB x b c := by
-                    rintro x b c ⟨rc', pb', rcF, lenF, hx, hst', hka, hrg'⟩
-                    simp only [st', List.length_set] at hx
-                    by_cases hxa : x = a
-                    · subst hxa
-                      simp only [ramNext, List.getElem?_set_self (hram.addrPos x haLt).2,
-                        Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg'
-                      obtain ⟨_, _, _, hBodyEq, _⟩ := hrg'
-                      rw [hBodyEq] at hgetCell
-                      exact ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
-                    · simp only [st', List.getElem?_set_ne (Ne.symm hxa)] at hst'
-                      have haddrNe : cellAddr a ≠ cellAddr x :=
-                        fun heq => hxa (hram.addrInj a x haLt hx heq).symm
-                      simp only [ramNext, List.getElem?_set_ne haddrNe] at hrg'
-                      exact ⟨rc', pb', rcF, lenF, hx, hst', hka, hrg'⟩
-                  refine ⟨rfl, rfl, 1, st', ?_, ⟨by simp [st'],
-                    RamHeadersOnly.set_cell cellAddr rB _ haLt, hsub⟩, hram'⟩
-                  simp [st', PhysState.rcDecList, hstCell, hrcNe0, hrcNe1]
+                      | call hargsR _ hspecR =>
+                        cases hargsR with
+                        | cons ha1 hr1 =>
+                          cases hr1 with
+                          | cons ha2 hr2 =>
+                            cases hr2 with
+                            | cons ha3 hr3 =>
+                              cases hr3 with
+                              | cons ha4 hnil =>
+                                cases hnil
+                                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ha3.toEvalExpr
+                                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha4.toEvalExpr rfl
+                                have hoA := ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
+                                obtain ⟨h1eq, _, fFields, st₁, hdecFields, hf₁, hram₁⟩ :=
+                                  hspecR.2.2 rfl base cap 0 len st cellAddr cellClass pb.fields
+                                    rfl hram hBasePos hBaseEnd (by unfold rcLimit; omega)
+                                    (by omega) (fun _ => hLenLeCap)
+                                    (hram.sliceNoCell a base cap hoA) (by omega)
+                                    (fun k hk => by simpa using hElems k (by omega))
+                                exact ⟨h1eq, fFields, st₁, hdecFields, hf₁, hram₁⟩
+                obtain ⟨rfl, fFields, st₁, hdecFields, hf₁, hram₁⟩ := hdecSub
+                have hpushE := hpush.toEvalExpr
+                obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hpushE
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+                obtain ⟨rfl, rfl, _, _, hf₂, hram₂⟩ := rt_free_push_of_spec rt sc hfnPush hram₁
+                refine ⟨rfl, rfl, fFields + 1, st₁.freePush a (toHeapClass sc), ?_,
+                  hf₁.trans hf₂, hram₂⟩
+                change (match st.cells[a]? with
+                  | some (.live rc b) =>
+                    if rc == 0 then none
+                    else if rc == 1 then do
+                      let st₁ ← st.rcDecList fFields b.fields
+                      let st₂ := st₁.freePush a (HeapModel.sizeClassOfBody b)
+                      st₂.rcDecList fFields []
+                    else
+                      let st₁ := { st with cells := st.cells.set a (.live (rc - 1) b) }
+                      st₁.rcDecList fFields []
+                  | _ => none) = some (st₁.freePush a (toHeapClass sc))
+                simp [hstCell, hdecFields, hscPb, PhysState.rcDecList]
+            · rw [ite_eq_right_of_eq_false _ _ (eq_false h1)] at hselRc
+              simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
+              obtain ⟨rfl, rfl⟩ := hselRc
+              have hrcNe0 : rc ≠ 0 := by omega
+              have hrcNe1 : rc ≠ 1 := fun heq => h1 (by rw [heq])
+              obtain ⟨pCell2, vLive, _, _, ram2, hpCell2, hvLive, hwOk, rfl, hfin⟩ :=
+                evalExpr_write_inv hbrRc.toEvalExpr
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 rfl
+              obtain ⟨vSub, vBody, _, hvSub, hvBody, rfl⟩ := evalExpr_construct2_inv hvLive
+              obtain ⟨xRc, x1, _, hxRc, hx1, hop⟩ := evalExpr_binary_inv hvSub
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hxRc rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx1
+              simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+              obtain ⟨hvBodyEq, rfl⟩ := evalExpr_var_eq hvBody rfl
+              subst vBody
+              obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCell2Eq
+              obtain ⟨rfl, rfl⟩ := hpCell2Eq
+              cases hfin
+              rw [nat_cast_sub_one (by omega)]
+              let st' : PhysState := { st with cells := st.cells.set a (.live (rc - 1) pb) }
+              let ramNext := rB.set (cellAddr a)
+                (.construct (cellEnumNameOf sc) "Live" [.field ((rc - 1 : Nat) : F), mvBody])
+              have hram' : RamRel ctors st' cellAddr cellClass ramNext :=
+                ramRel_set_cell_same_body hram haLt hClassA hgetCell (by omega) (by omega) hBody
+              have hsub : ∀ x b c, CellOwnsSlice st' cellAddr ramNext x b c →
+                  CellOwnsSlice st cellAddr rB x b c := by
+                rintro x b c ⟨rc', pb', rcF, lenF, hx, hst', hka, hrg'⟩
+                simp only [st', List.length_set] at hx
+                by_cases hxa : x = a
+                · subst hxa
+                  simp only [ramNext, List.getElem?_set_self (hram.addrPos x haLt).2,
+                    Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hrg'
+                  obtain ⟨hEn, _, _, hBodyEq, _⟩ := hrg'
+                  have hscS : sc = .small := cellEnumNameOf_inj hEn
+                  subst hscS
+                  rw [hBodyEq] at hgetCell
+                  exact ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
+                · simp only [st', List.getElem?_set_ne (Ne.symm hxa)] at hst'
+                  have haddrNe : cellAddr a ≠ cellAddr x :=
+                    fun heq => hxa (hram.addrInj a x haLt hx heq).symm
+                  simp only [ramNext, List.getElem?_set_ne haddrNe] at hrg'
+                  exact ⟨rc', pb', rcF, lenF, hx, hst', hka, hrg'⟩
+              refine ⟨rfl, rfl, 1, st', ?_, ⟨by simp [st'],
+                RamHeadersOnly.set_cell cellAddr rB _ haLt, hsub⟩, hram'⟩
+              simp [st', PhysState.rcDecList, hstCell, hrcNe0, hrcNe1]
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
-      rw [rt.hasRcDec] at hnone; cases hnone
-  · -- Case 2: `rt_arr_dec_range`
-    intro hname base cap i stop st cellAddr elems hargs hram hBasePos hBaseEnd hiLt hstopLt
-      hstopCap hNoCell helLen hElems
+      rw [rt.hasRcDecOf sc] at hnone; cases hnone
+  · -- Case 3: `rt_arr_dec_range`
+    intro hname base cap i stop st cellAddr cellClass elems hargs hram hBasePos hBaseEnd
+      hiLt hstopLt hstopCap hNoCell helLen hElems
     subst hname hargs
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
@@ -4221,7 +5368,7 @@ private theorem rcDecMutual_all
         obtain ⟨_, _, _, _, hvI, hvS, hfnBlt⟩ := evalExpr_call2_inv hscrut.toEvalExpr
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvI rfl
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvS rfl
-        obtain ⟨rfl, rfl, _, rfl⟩ := PrimSpec.p_blt31_sound rt.hasPrims sc hiLt hstopLt hfnBlt
+        obtain ⟨rfl, rfl, _, rfl⟩ := PrimSpec.p_blt31_sound rt.hasPrims scCast hiLt hstopLt hfnBlt
         by_cases hilt : i < stop
         · have hdec : decide (i < stop) = true := decide_eq_true hilt
           have h0ne1 : ((0 : Nat) : F) ≠ ((1 : Nat) : F) := by simp
@@ -4239,7 +5386,7 @@ private theorem rcDecMutual_all
             subst tR bR lR
             obtain ⟨hidxEq, hmidRead⟩ := evalExpr_var_eq hiR rfl
             simp only [MutValue.field.injEq] at hidxEq
-            have hidxNat : idxR = i := smallCast_slice_eq_rc sc hidxB hiLt hidxEq
+            have hidxNat : idxR = i := smallCast_slice_eq_rc scCast hidxB hiLt hidxEq
             subst idxR
             cases hmidRead
             simp only [MutPattern.bindings, Option.some.injEq] at hpatRead
@@ -4266,7 +5413,7 @@ private theorem rcDecMutual_all
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd2.toEvalExpr rfl
                       rcases midDec with ⟨h1', r1'⟩
                       obtain ⟨h1eq, _, f1, st₁, hdec1, hf₁, hram₁⟩ :=
-                        hspecD.1 rfl _ e0 st cellAddr rfl hram henc0
+                        hspecD.1 rfl _ e0 st cellAddr cellClass rfl hram henc0
                       dsimp only at h1eq hf₁ hram₁
                       subst h1eq
                       cases hrec with
@@ -4287,16 +5434,16 @@ private theorem rcDecMutual_all
                                 obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
                                 simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
                                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr4.toEvalExpr rfl
-                                have haddCast : (i : F) + ((1 : Nat) : F) = ((i + 1 : Nat) : F) := by
+                                have haddEq : (i : F) + ((1 : Nat) : F) = ((i + 1 : Nat) : F) := by
                                   push_cast; ring
-                                rw [haddCast] at hspecRec
+                                rw [haddEq] at hspecRec
                                 have hNoCell₁ : ∀ b < st₁.cells.length,
                                     ¬ (base ≤ cellAddr b ∧ cellAddr b < base + cap) := by
                                   intro b hb; exact hNoCell b (by have := hf₁.1; omega)
                                 have hsliceEq := hf₁.2.1.slice_eq hBasePos hNoCell
                                 obtain ⟨hAeq, hResEq, f2, st₂, hdec2, hf₂, hram₂⟩ :=
-                                  hspecRec.2 rfl base cap (i + 1) stop st₁ cellAddr es rfl hram₁
-                                    hBasePos (by rw [hf₁.2.1.1]; exact hBaseEnd)
+                                  hspecRec.2.2 rfl base cap (i + 1) stop st₁ cellAddr cellClass es
+                                    rfl hram₁ hBasePos (by rw [hf₁.2.1.1]; exact hBaseEnd)
                                     (by omega) hstopLt (fun _ => hstopCap hilt) hNoCell₁
                                     (by simp at helLen; omega)
                                     (fun k hk => by
@@ -4318,42 +5465,102 @@ private theorem rcDecMutual_all
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
       rw [rt.hasArrDecRange] at hnone; cases hnone
 
-/-- 5. Backward spec for recursive `rt_rc_dec(fl, v)` (handling both constructor and array cells). -/
+/-- 5a. Backward spec for per-size-class `rt_rc_dec_<sc>(fl, p)`. -/
+theorem rt_rc_dec_of_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog (rtRcDecNameOf sc) [flPtr, cellPtrOf sc cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ fuel st', st.rcDecList fuel [.ptr a] = some st' ∧
+        RcDecFrame st st' cellAddr ram ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' :=
+  (rcDecMutual_all scCast rt hev).2.1 sc rfl a st cellAddr cellClass rfl hram
+
+theorem rt_rc_dec_s_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtRcDecSName [flPtr, cellPtrOf .small cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ fuel st', st.rcDecList fuel [.ptr a] = some st' ∧
+        RcDecFrame st st' cellAddr ram ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' :=
+  rt_rc_dec_of_spec scCast rt .small hev hram
+
+theorem rt_rc_dec_m_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtRcDecMName [flPtr, cellPtrOf .medium cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ fuel st', st.rcDecList fuel [.ptr a] = some st' ∧
+        RcDecFrame st st' cellAddr ram ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' :=
+  rt_rc_dec_of_spec scCast rt .medium hev hram
+
+theorem rt_rc_dec_l_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtRcDecLName [flPtr, cellPtrOf .large cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧ res = .tuple [] ∧
+      ∃ fuel st', st.rcDecList fuel [.ptr a] = some st' ∧
+        RcDecFrame st st' cellAddr ram ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' :=
+  rt_rc_dec_of_spec scCast rt .large hev hram
+
+/-- 5b. Backward spec for recursive `rt_rc_dec(fl, v)` across all 3 size classes and arrays. -/
 theorem rt_rc_dec_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pv : PhysVal} {mv : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtRcDecName [flPtr, mv] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hv : EncVal ctors cellAddr pv mv) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hv : EncVal ctors cellAddr cellClass pv mv) :
     heap' = heap ∧ res = .tuple [] ∧
       ∃ fuel st', st.rcDecList fuel [pv] = some st' ∧
         RcDecFrame st st' cellAddr ram ram' ∧
-        RamRel ctors st' cellAddr ram' :=
-  (rcDecMutual_all sc rt hev).1 rfl mv pv st cellAddr rfl hram hv
+        RamRel ctors st' cellAddr cellClass ram' :=
+  (rcDecMutual_all sc rt hev).1 rfl mv pv st cellAddr cellClass rfl hram hv
 
 /-- 6. Backward spec for `rt_arr_dec_range(fl, data, i, stop)`. -/
 theorem rt_arr_dec_range_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {base cap i stop : Nat} {elems : List PhysVal}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {base cap i stop : Nat} {elems : List PhysVal}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrDecRangeName
       [flPtr, .mutSlice valTy base cap, .field (i : F), .field (stop : F)]
       (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
+    (hram : RamRel ctors st cellAddr cellClass ram)
     (hBasePos : 0 < base) (hBaseEnd : base + cap ≤ ram.length)
     (hiLt : i < rcLimit) (hstopLt : stop < rcLimit) (hstopCap : i < stop → stop ≤ cap)
     (hNoCell : ∀ b < st.cells.length, ¬ (base ≤ cellAddr b ∧ cellAddr b < base + cap))
     (helLen : elems.length = stop - i)
     (hElems : ∀ k (hk : k < stop - i),
-      ∃ v, ram[base + (i + k)]? = some v ∧ EncVal ctors cellAddr (elems[k]'(by omega)) v) :
+      ∃ v, ram[base + (i + k)]? = some v ∧
+        EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) :
     heap' = heap ∧ res = .tuple [] ∧
       ∃ fuel st', st.rcDecList fuel elems = some st' ∧
         RcDecFrame st st' cellAddr ram ram' ∧
-        RamRel ctors st' cellAddr ram' :=
-  (rcDecMutual_all sc rt hev).2 rfl base cap i stop st cellAddr elems rfl hram
+        RamRel ctors st' cellAddr cellClass ram' :=
+  (rcDecMutual_all sc rt hev).2.2 rfl base cap i stop st cellAddr cellClass elems rfl hram
     hBasePos hBaseEnd hiLt hstopLt hstopCap hNoCell helLen hElems
 
 /-- Batch decrement sequencer spec (reused by `Backward.lean` for `resetE`'s `deadDecs`). -/
@@ -4361,20 +5568,21 @@ theorem rt_rc_dec_list_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
     {locals : MutEnvironment F Nat} {flVar : String} {names : List String} {pvs : List PhysVal}
-    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat}
+    {cont : MutExpr Nat} {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalExpr prog locals
       ((seqExprs (names.map fun nm => .call rtRcDecName [varE flVar, varE nm]) cont).map Nat.cast)
       (heap, ram) res (heap', ram'))
     (hfl : locals.find? (·.1 == flVar) = some (flVar, flPtr))
-    (hram : RamRel ctors st cellAddr ram)
+    (hram : RamRel ctors st cellAddr cellClass ram)
     (hvals : List.Forall₂
-      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ EncVal ctors cellAddr pv mv)
+      (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+        EncVal ctors cellAddr cellClass pv mv)
       names pvs) :
     ∃ fuel st₁ ram₁,
       st.rcDecList fuel pvs = some st₁ ∧
       RcDecFrame st st₁ cellAddr ram ram₁ ∧
-      RamRel ctors st₁ cellAddr ram₁ ∧
+      RamRel ctors st₁ cellAddr cellClass ram₁ ∧
       EvalExpr prog locals (cont.map Nat.cast) (heap, ram₁) res (heap', ram') := by
   induction hvals generalizing st ram with
   | nil => exact ⟨0, st, ram, rfl, RcDecFrame.refl _ _ _, hram, hev⟩
@@ -4391,21 +5599,24 @@ theorem rt_rc_dec_list_spec
     exact ⟨f1 + f2, st2, ram2, rcDecList_append hdec1 hdecRest, hf1.trans hf2, hram2, hcont⟩
 
 /-- 7. Backward spec for `rt_drop_slot(fl, s)`:
-pushes `some a` onto the intrusive free list (proving `a < st.cells.length`) and is a no-op on `none`. -/
+pushes `some a` onto its own size-class intrusive free list (proving `a < st.cells.length`)
+and is a no-op on `none`. -/
 theorem rt_drop_slot_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {slot : Option Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {slot : Option Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
-    (hev : EvalFn prog rtDropSlotName [flPtr, encOptCell cellAddr slot] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram) :
+    (hev : EvalFn prog rtDropSlotName [flPtr, encOptCell cellAddr cellClass slot]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
     heap' = heap ∧ res = .tuple [] ∧
       (∀ a, slot = some a → a < st.cells.length) ∧
       RcDecFrame st (st.dropSlot slot) cellAddr ram ram' ∧
-      RamRel ctors (st.dropSlot slot) cellAddr ram' := by
+      RamRel ctors (st.dropSlot slot) cellAddr cellClass ram' := by
   have hfnBody := evalFn_fn_inv rt.hasDropSlot hev
   simp only [fn_drop_slot, MutFunction.map, MutExpr.map, MutPattern.map, varE, unitE,
-    pOptSome, pOptNone, List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
+    pOptSomeS, pOptSomeM, pOptSomeL, pOptSomeSlotOf, optSomeCtorOf, pOptNone,
+    List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrut hsel hbr =>
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
@@ -4417,15 +5628,49 @@ theorem rt_drop_slot_spec
       cases hfin
       exact ⟨rfl, rfl, (fun _ h => by cases h), RcDecFrame.refl _ _ _, hram⟩
     | some a =>
-      simp only [encOptCell, selectArm, MutPattern.bindings, MutPattern.bindingsList,
-        bind, Option.bind, pure, List.append_nil] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hbr
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
-      obtain ⟨rfl, rfl, haLt, hf, hram'⟩ := rt_free_push_spec rt hfnPush hram
-      refine ⟨rfl, rfl, fun a' ha' => ?_, hf, hram'⟩
-      cases ha'; exact haLt
+      have hpushDone : ∀ (sc : SizeClass),
+          cellClass a = sc →
+          EvalFn prog (rtFreePushNameOf sc) [flPtr, cellPtrOf sc cellAddr a]
+            (heap, ram) res (heap', ram') →
+          heap' = heap ∧ res = .tuple [] ∧
+            (∀ a', some a = some a' → a' < st.cells.length) ∧
+            RcDecFrame st (st.dropSlot (some a)) cellAddr ram ram' ∧
+            RamRel ctors (st.dropSlot (some a)) cellAddr cellClass ram' := by
+        intro sc hcl hfnPush
+        obtain ⟨rfl, rfl, haLt, _, hf, hram'⟩ := rt_free_push_of_spec rt sc hfnPush hram
+        obtain ⟨_, _, henc⟩ := hram.cellEnc a haLt
+        have hscCell : (st.cells[a]'haLt).sizeClass = toHeapClass sc := by
+          rw [hcl] at henc; exact encCell_sizeClass henc
+        have hdropEq : st.dropSlot (some a) = st.freePush a (toHeapClass sc) := by
+          simp [PhysState.dropSlot, List.getElem?_eq_getElem haLt, hscCell]
+        rw [hdropEq]
+        refine ⟨rfl, rfl, fun a' ha' => ?_, hf, hram'⟩
+        cases ha'; exact haLt
+      cases hcl : cellClass a with
+      | small =>
+        simp only [encOptCell, hcl, optSomeCtorOf, selectArm, MutPattern.bindings,
+          MutPattern.bindingsList, bind, Option.bind, pure, List.append_nil] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hbr
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact hpushDone .small hcl hfnPush
+      | medium =>
+        simp only [encOptCell, hcl, optSomeCtorOf, selectArm, MutPattern.bindings,
+          MutPattern.bindingsList, bind, Option.bind, pure, List.append_nil] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hbr
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact hpushDone .medium hcl hfnPush
+      | large =>
+        simp only [encOptCell, hcl, optSomeCtorOf, selectArm, MutPattern.bindings,
+          MutPattern.bindingsList, bind, Option.bind, pure, List.append_nil] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnPush⟩ := evalExpr_call2_inv hbr
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact hpushDone .large hcl hfnPush
 
 /-! ### `rt_arr_copy_move` and `rt_arr_copy_inc` Specs -/
 
@@ -4594,10 +5839,10 @@ private def ArrCopyIncOk (ctors : List IxCC.Lam.CtorInfo)
     (s : MutStore F) (res : MutSourceValue F) (s' : MutStore F) : Prop :=
   name = rtArrCopyIncName →
   ∀ (srcBase srcCap dstBase dstCap i stop dstOff : Nat)
-    (st : PhysState) (cellAddr : Nat → Nat) (elems : List PhysVal),
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (elems : List PhysVal),
     args = [.mutSlice valTy srcBase srcCap, .mutSlice valTy dstBase dstCap,
             .field (i : F), .field (stop : F), .field (dstOff : F)] →
-    RamRel ctors st cellAddr s.2 →
+    RamRel ctors st cellAddr cellClass s.2 →
     0 < srcBase → srcBase + srcCap ≤ s.2.length →
     (∀ b < st.cells.length, ¬ (srcBase ≤ cellAddr b ∧ cellAddr b < srcBase + srcCap)) →
     SliceDisjoint st cellAddr s.2 dstBase dstCap →
@@ -4606,29 +5851,28 @@ private def ArrCopyIncOk (ctors : List IxCC.Lam.CtorInfo)
     (i < stop → stop ≤ srcCap ∧ dstOff + (stop - i) ≤ dstCap) →
     (helLen : elems.length = stop - i) →
     (∀ k (hk : k < stop - i), ∃ v, s.2[srcBase + (i + k)]? = some v ∧
-      EncVal ctors cellAddr (elems[k]'(by omega)) v) →
+      EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) →
     s'.1 = s.1 ∧ res = .tuple [] ∧
       ∃ st', st.rcIncList elems = some st' ∧
         RcIncSliceFrame st st' cellAddr (dstBase + dstOff) (dstBase + dstOff + (stop - i)) s.2 s'.2 ∧
-        RamRel ctors st' cellAddr s'.2 ∧
+        RamRel ctors st' cellAddr cellClass s'.2 ∧
         SliceDisjoint st' cellAddr s'.2 dstBase dstCap ∧
         (∀ k < stop - i, s'.2[dstBase + (dstOff + k)]? = s.2[srcBase + (i + k)]?)
 
 /-- 9. Backward spec for `rt_arr_copy_inc(src, dst, i, stop, dst_off)`:
 copies `src[i..stop)` into a fresh (`SliceDisjoint`) destination slice `dst[dst_off..)` while
-retaining each copied element (`st.rcIncList elems`). Handles both `i < stop` and `stop ≤ i`
-(0-iteration no-op, used by `fn_arr_copy_slice` when extending `dst`). -/
+retaining each copied element (`st.rcIncList elems`). -/
 theorem rt_arr_copy_inc_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
     {srcBase srcCap dstBase dstCap i stop dstOff : Nat}
-    {st : PhysState} {cellAddr : Nat → Nat} {elems : List PhysVal}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {elems : List PhysVal}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrCopyIncName
       [.mutSlice valTy srcBase srcCap, .mutSlice valTy dstBase dstCap,
        .field (i : F), .field (stop : F), .field (dstOff : F)]
       (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
+    (hram : RamRel ctors st cellAddr cellClass ram)
     (hsrcPos : 0 < srcBase) (hsrcEnd : srcBase + srcCap ≤ ram.length)
     (hsrcNoHdr : ∀ b < st.cells.length, ¬ (srcBase ≤ cellAddr b ∧ cellAddr b < srcBase + srcCap))
     (hdstDisj : SliceDisjoint st cellAddr ram dstBase dstCap)
@@ -4638,11 +5882,11 @@ theorem rt_arr_copy_inc_spec
     (hbounds : i < stop → stop ≤ srcCap ∧ dstOff + (stop - i) ≤ dstCap)
     (helLen : elems.length = stop - i)
     (hElems : ∀ k (hk : k < stop - i), ∃ v, ram[srcBase + (i + k)]? = some v ∧
-      EncVal ctors cellAddr (elems[k]'(by omega)) v) :
+      EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) :
     heap' = heap ∧ res = .tuple [] ∧
       ∃ st', st.rcIncList elems = some st' ∧
         RcIncSliceFrame st st' cellAddr (dstBase + dstOff) (dstBase + dstOff + (stop - i)) ram ram' ∧
-        RamRel ctors st' cellAddr ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' ∧
         SliceDisjoint st' cellAddr ram' dstBase dstCap ∧
         (∀ k < stop - i, ram'[dstBase + (dstOff + k)]? = ram[srcBase + (i + k)]?) := by
   have hall : ArrCopyIncOk ctors rtArrCopyIncName
@@ -4651,7 +5895,7 @@ theorem rt_arr_copy_inc_spec
       (heap, ram) res (heap', ram') := by
     refine evalFn_strong_ind (ArrCopyIncOk ctors) ?_ hev
     intro fnName fnArgs locals body before' result after' hprep hbody
-      hname sB sC dB dC ii stp dO st₀ cA els hargs hram₀ hsPos hsEnd hsNoHdr hdDisj hdj
+      hname sB sC dB dC ii stp dO st₀ cA cC els hargs hram₀ hsPos hsEnd hsNoHdr hdDisj hdj
       hii hstp hdCLt hdO hbd helL hEls
     subst hname hargs
     rcases before' with ⟨hB, rB⟩; rcases after' with ⟨hA, rA⟩
@@ -4764,7 +6008,7 @@ theorem rt_arr_copy_inc_spec
                                 intro j hj
                                 rw [List.getElem?_set_ne (by omega), hr1Src j hj]
                               have hrecOut := hspecRec rfl sB sC dB dC (ii + 1) stp (dO + 1)
-                                st1 cA tl rfl hram2 hsPos
+                                st1 cA cC tl rfl hram2 hsPos
                                 (by rw [List.length_set, hf1.2.1.1]; exact hsEnd)
                                 (by rw [hf1.1]; exact hsNoHdr)
                                 hdDisj2 hdj (by omega) hstp hdCLt (by omega)
@@ -4813,387 +6057,592 @@ theorem rt_arr_copy_inc_spec
             fun k hk => by omega⟩
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
       rw [rt.hasArrCopyInc] at hnone; cases hnone
-  exact hall rfl srcBase srcCap dstBase dstCap i stop dstOff st cellAddr elems rfl
+  exact hall rfl srcBase srcCap dstBase dstCap i stop dstOff st cellAddr cellClass elems rfl
     hram hsrcPos hsrcEnd hsrcNoHdr hdstDisj hdisj hiLt hstopLt hdstCapLt hdstLt hbounds helLen hElems
 
-/-! ### `rt_ensure_unique` Spec -/
+/-! ### `rt_ensure_unique_s/m/l` & `rt_ensure_unique` Specs -/
 
-private theorem find?_zip_append_of_forall_ne {α : Type}
-    {ks : List String} {vs : List α} {rest : List (String × α)} {s : String}
-    (hne : ∀ k ∈ ks, k ≠ s) :
-    (ks.zip vs ++ rest).find? (·.1 == s) = rest.find? (·.1 == s) := by
-  induction ks generalizing vs with
-  | nil => rfl
-  | cons k ks ih =>
-    cases vs with
-    | nil => rfl
-    | cons v vs =>
-      simp only [List.zip_cons_cons, List.cons_append, List.find?_cons]
-      have hk : (k == s) = false := beq_false_of_ne (hne k List.mem_cons_self)
-      rw [hk]
-      exact ih (fun x hx => hne x (List.mem_cons_of_mem _ hx))
+private theorem ensureUniqueCloneCont_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {locals : MutEnvironment F Nat}
+    {st st1 : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {a rc : Nat} {pb : PhysBody}
+    {heap heap' : MutHeap F} {ram ram1 ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalExpr prog locals ((ensureUniqueCloneContE sc).map Nat.cast)
+      (heap, ram1) res (heap', ram'))
+    (hflLu : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
+    (hpLu : locals.find? (·.1 == "p") = some ("p", cellPtrOf sc cellAddr a))
+    (hstCell : st.cells[a]? = some (.live rc pb))
+    (hrcGe2 : 2 ≤ rc)
+    (hNeArr : pb.ctor.key ≠ .arr)
+    (hincFields : st.rcIncList pb.fields = some st1)
+    (hf1 : RcIncFrame st st1 cellAddr ram ram1)
+    (hram1 : RamRel ctors st1 cellAddr cellClass ram1) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  simp only [ensureUniqueCloneContE, MutExpr.map, MutPattern.map, seqE, varE, litE, subE,
+    cellLiveOfE, valPtrOfE, pCellLiveOf, pCellFreeOf, List.map_cons, List.map_nil] at hev
+  cases hev with
+  | matchValue hreadP2 hselP2 hbrP2 =>
+    obtain ⟨p2, hp2, hread2Ok⟩ := evalExpr_read_inv hreadP2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hp2 hpLu
+    obtain ⟨_, _, hp2Eq, hgetCell2, htyCell2⟩ := readRam_ok hread2Ok
+    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hp2Eq
+    obtain ⟨rfl, rfl⟩ := hp2Eq
+    obtain ⟨pc2, hstCell2, haLt2, hClassA2, _, hpcEnc2⟩ := ramRel_get_cell hram1 hgetCell2 htyCell2
+    obtain ⟨rc1', hrcLe, hst1Eq⟩ := hf1.2.2.1 a rc pb hstCell
+    rw [hst1Eq, Option.some.injEq] at hstCell2; subst hstCell2
+    cases hpcEnc2 with
+    | @live _ _ mvBody1 _ hrc1Lt hBody1 =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP2
+      obtain ⟨rfl, rfl⟩ := hselP2
+      cases hbrP2 with
+      | matchValue hscrutRc1 hselRc1 hbrRc1 =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
+        have hrc1Ge2 : 2 ≤ rc1' := le_trans hrcGe2 hrcLe
+        have h1ne0 : ((0 : Nat) : F) ≠ (rc1' : F) := by
+          intro h0; have := (smallCast_rc_eq_zero scCast hrc1Lt).mp h0; omega
+        have h1ne1 : ((1 : Nat) : F) ≠ (rc1' : F) := by
+          intro h1; have := (smallCast_rc_eq_one scCast hrc1Lt).mp h1; omega
+        simp only [selectArm, MutPattern.bindings] at hselRc1
+        rw [ite_eq_right_of_eq_false _ _ (eq_false h1ne0),
+          ite_eq_right_of_eq_false _ _ (eq_false h1ne1)] at hselRc1
+        simp only [Option.some.injEq, Prod.mk.injEq] at hselRc1
+        obtain ⟨rfl, rfl⟩ := hselRc1
+        obtain ⟨_, midW, hwriteP, hwrapAlloc⟩ := evalExpr_seq_inv hbrRc1
+        obtain ⟨pW, vLive, _, _, ram2, hpW, hvLive, hwOk, _, hmidW⟩ := evalExpr_write_inv hwriteP
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpW (by simpa using hpLu)
+        obtain ⟨vSub, vB1, _, hvSub, hvB1, rfl⟩ := evalExpr_construct2_inv hvLive
+        obtain ⟨x1, x2, _, hx1, hx2, hopSub⟩ := evalExpr_binary_inv hvSub
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
+        simp only [evalBinOp, Except.ok.injEq] at hopSub; subst hopSub
+        obtain ⟨hvB1Eq, rfl⟩ := evalExpr_var_eq hvB1 rfl
+        subst vB1
+        obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpWEq
+        obtain ⟨rfl, rfl⟩ := hpWEq
+        rw [hmidW] at hwrapAlloc
+        have hsubEq : (rc1' : F) - ((1 : Nat) : F) = ((rc1' - 1 : Nat) : F) :=
+          nat_cast_sub_one (by omega)
+        rw [hsubEq] at hwrapAlloc
+        let st2 : PhysState := { st1 with cells := st1.cells.set a (.live (rc1' - 1) pb) }
+        let ram2' := ram1.set (cellAddr a)
+          (.construct (cellEnumNameOf sc) "Live" [.field ((rc1' - 1 : Nat) : F), mvBody1])
+        have hram2 : RamRel ctors st2 cellAddr cellClass ram2' :=
+          ramRel_set_cell_same_body hram1 haLt2 hClassA2 hgetCell2 (by omega) (by omega) hBody1
+        have hBody1' : EncBody ctors cellAddr cellClass ram2' sc pb mvBody1 :=
+          encBody_mono (.refl _ _) hBody1 (fun _ _ _ hEq => by
+            subst hEq
+            obtain ⟨_, _, _, hCtor, _⟩ := encBody_arr_inv hBody1
+            exact absurd (by simp [hCtor, IxCC.Fir.arrInfo]) hNeArr)
+        have hfresh : BodyFreshForRam ctors st2 cellAddr cellClass ram2' sc pb mvBody1 :=
+          BodyFreshForRam.of_nonArr hNeArr hBody1'
+        obtain ⟨vPtr, hcallAlloc, rfl⟩ := evalExpr_construct1_inv hwrapAlloc
+        obtain ⟨_, _, _, _, hvFl, hvB2, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl (by
+          simp only [List.nil_append, List.cons_append, List.find?_cons, flParamName]
+          exact hflLu)
+        obtain ⟨hvB2Eq, rfl⟩ := evalExpr_var_eq hvB2 rfl
+        subst hvB2Eq
+        have halloc := rt_alloc_cell_of_spec rt sc hfnAlloc hram2 hfresh
+        cases hst3 : st2.allocCell pb with
+        | mk aNew st3 =>
+          rw [hst3] at halloc
+          obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram3⟩ := halloc
+          refine ⟨rfl, .ptr aNew, st3, cellAddr', cellClass', ?_, hext, hencRes, hram3⟩
+          have hrcNe0 : rc ≠ 0 := by omega
+          have hrcNe1 : rc ≠ 1 := by omega
+          have hrc1Gt1 : rc1' > 1 := by omega
+          simp [PhysState.ensureUnique, hstCell, hrcNe0, hrcNe1, hincFields,
+            hst1Eq, hrc1Gt1, st2, hst3]
 
-private theorem find?_fieldPatNames_append {α : Type}
-    {n : Nat} {vs : List α} {rest : List (String × α)} {s : String}
-    (hne : ∀ j, fieldPatName j ≠ s) :
-    ((fieldPatNames n).zip vs ++ rest).find? (·.1 == s) = rest.find? (·.1 == s) :=
-  find?_zip_append_of_forall_ne fun k hk => by
-    simp only [fieldPatNames, List.mem_map] at hk
-    obtain ⟨j, _, rfl⟩ := hk
-    exact hne j
+/-- 10a. Backward spec for `rt_ensure_unique_s(fl, p)` (arrays + small constructors). -/
+theorem rt_ensure_unique_s_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtEnsureUniqueSName [flPtr, cellPtrOf .small cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  have hfnBody := evalFn_fn_inv rt.hasEnsureUniqueS hev
+  rw [fn_ensure_unique_s_def] at hfnBody
+  simp only [MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE,
+    varE, litE, subE, cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valEE,
+    pCellLiveOf, pCellFreeOf, pBodyArr,
+    List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
+  cases hfnBody with
+  | matchValue hreadP hselP hbrP =>
+    obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+    obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+    obtain ⟨rfl, rfl⟩ := hpEq
+    obtain ⟨pc, hstCell, haLt, hClassA, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+    cases hpcEnc with
+    | free _ =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.append_nil] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      exact False.elim (trapValE_impossible hbrP)
+    | @live rc pb mvBody hRcPos hRcLt hBody =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      cases hbrP with
+      | matchValue hscrutRc hselRc hbrRc =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
+        have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
+          intro h0; have := (smallCast_rc_eq_zero sc hRcLt).mp h0; omega
+        by_cases hrc1 : rc = 1
+        · subst hrc1
+          have h0ne1 : ((0 : Nat) : F) ≠ ((1 : Nat) : F) := by simp
+          simp only [selectArm, MutPattern.bindings] at hselRc
+          rw [ite_eq_right_of_eq_false _ _ (eq_false h0ne1)] at hselRc
+          simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
+          obtain ⟨rfl, rfl⟩ := hselRc
+          obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hbrRc
+          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
+          cases hfin
+          have hLive : 0 < cellAddr a := (hram.addrPos a haLt).1
+          have hencA : EncVal (F := F) ctors cellAddr cellClass (.ptr a)
+              (.construct valEnumName "PS" [cellPtrOf .small cellAddr a]) := by
+            simpa [hClassA, valPtrCtorOf] using
+              EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLive
+          exact ⟨rfl, .ptr a, st, cellAddr, cellClass,
+            by simp [PhysState.ensureUnique, hstCell], .refl _ _, hencA, hram⟩
+        · have hne1 : ((1 : Nat) : F) ≠ (rc : F) := by
+            intro h1; have := (smallCast_rc_eq_one sc hRcLt).mp h1; omega
+          have hrcGe2 : 2 ≤ rc := by omega
+          simp only [selectArm, MutPattern.bindings] at hselRc
+          rw [ite_eq_right_of_eq_false _ _ (eq_false hne0),
+            ite_eq_right_of_eq_false _ _ (eq_false hne1)] at hselRc
+          simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
+          obtain ⟨rfl, rfl⟩ := hselRc
+          cases hbrRc with
+          | matchValue hscrutB hselB hbrB =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
+            cases hBody with
+            | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+                hBasePos hBaseEnd hElems hSlots =>
+              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                bind, Option.bind, pure, List.cons_append, List.nil_append] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              have hoA := ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
+              have hNoHdr := hram.sliceNoCell a base cap hoA
+              obtain ⟨vNewData, midAlloc, hallocSlice, hrest1⟩ := evalExpr_letBind_inv hbrB
+              obtain ⟨vInit, midInit, lenAlloc, hMid, rMid, hinit, hlenE, hlenB, rfl, hmidAlloc⟩ :=
+                evalExpr_allocSlice_inv hallocSlice
+              obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hinit
+              obtain ⟨hlenEq, hmidE⟩ := evalExpr_var_eq hlenE rfl
+              cases hmidE
+              simp only [MutValue.field.injEq] at hlenEq
+              have hlenNat : lenAlloc = len := smallCast_slice_eq_rc sc hlenB (by omega) hlenEq
+              subst lenAlloc
+              have hlenNe0 : len ≠ 0 := by omega
+              simp only [hlenNe0, ↓reduceIte, MutValue.type, valTy] at hrest1
+              rw [hmidAlloc] at hrest1
+              have ⟨hram1, hdisj1⟩ := ramRel_allocSlice hram (.construct valEnumName "E" []) len
+              obtain ⟨_, midCopy, hcallCopy, hrest2⟩ := evalExpr_seq_inv hrest1
+              obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, h2, h3, h4, h5, hfnCopy⟩ :=
+                evalExpr_call5_inv hcallCopy
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h3
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h4 rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h5
+              rcases midCopy with ⟨heap2, ram2⟩
+              obtain ⟨rfl, _, st1, hincFields, hfCopy, hram2, hdisj2, hcopied⟩ :=
+                rt_arr_copy_inc_spec sc rt hfnCopy hram1 hBasePos
+                  (by simp; omega) hNoHdr hdisj1 (Or.inl hBaseEnd)
+                  (by unfold rcLimit; omega) (by omega) (by omega)
+                  (by unfold rcLimit; omega)
+                  (fun _ => ⟨hLenLeCap, by omega⟩)
+                  (by omega)
+                  (fun k hk => by
+                    obtain ⟨vk, hvkGet, hvkEnc⟩ := hElems k (by omega)
+                    refine ⟨vk, ?_, hvkEnc⟩
+                    rw [Nat.zero_add, List.getElem?_append_left (by omega)]
+                    exact hvkGet)
+              cases hrest2 with
+              | matchValue hreadP2 hselP2 hbrP2 =>
+                obtain ⟨p2, hp2, hread2Ok⟩ := evalExpr_read_inv hreadP2
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hp2 rfl
+                obtain ⟨_, _, hp2Eq, hgetCell2, htyCell2⟩ := readRam_ok hread2Ok
+                simp only [cellPtrOf, MutValue.mutPtr.injEq] at hp2Eq
+                obtain ⟨rfl, rfl⟩ := hp2Eq
+                obtain ⟨pc2, hstCell2, haLt2, hClassA2, _, hpcEnc2⟩ :=
+                  ramRel_get_cell hram2 hgetCell2 htyCell2
+                obtain ⟨rc1', hrcLe, hst1Eq⟩ := hfCopy.2.2.1 a rc pb hstCell
+                rw [hst1Eq, Option.some.injEq] at hstCell2; subst hstCell2
+                cases hpcEnc2 with
+                | @live _ _ mvBody2 _ hrc1Lt hBody2 =>
+                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
+                    ↓reduceIte, bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP2
+                  obtain ⟨rfl, rfl⟩ := hselP2
+                  cases hbrP2 with
+                  | matchValue hscrutRc1 hselRc1 hbrRc1 =>
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
+                    have hrc1Ge2 : 2 ≤ rc1' := le_trans hrcGe2 hrcLe
+                    have h1ne0 : ((0 : Nat) : F) ≠ (rc1' : F) := by
+                      intro h0; have := (smallCast_rc_eq_zero sc hrc1Lt).mp h0; omega
+                    have h1ne1 : ((1 : Nat) : F) ≠ (rc1' : F) := by
+                      intro h1; have := (smallCast_rc_eq_one sc hrc1Lt).mp h1; omega
+                    simp only [selectArm, MutPattern.bindings] at hselRc1
+                    rw [ite_eq_right_of_eq_false _ _ (eq_false h1ne0),
+                      ite_eq_right_of_eq_false _ _ (eq_false h1ne1)] at hselRc1
+                    simp only [Option.some.injEq, Prod.mk.injEq] at hselRc1
+                    obtain ⟨rfl, rfl⟩ := hselRc1
+                    obtain ⟨_, midW, hwriteP, hwrapAlloc⟩ := evalExpr_seq_inv hbrRc1
+                    obtain ⟨pW, vLive, _, _, ram3, hpW, hvLive, hwOk, _, hmidW⟩ :=
+                      evalExpr_write_inv hwriteP
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpW rfl
+                    obtain ⟨vSub, vBArr, _, hvSub, hvBArr, rfl⟩ := evalExpr_construct2_inv hvLive
+                    obtain ⟨x1, x2, _, hx1, hx2, hopSub⟩ := evalExpr_binary_inv hvSub
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
+                    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
+                    simp only [evalBinOp, Except.ok.injEq] at hopSub; subst hopSub
+                    obtain ⟨vLenW, vDataW, _, hvLenW, hvDataW, rfl⟩ :=
+                      evalExpr_construct2_inv hvBArr
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLenW rfl
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvDataW rfl
+                    obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
+                    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpWEq
+                    obtain ⟨rfl, rfl⟩ := hpWEq
+                    rw [hmidW] at hwrapAlloc
+                    have hoA1 : CellOwnsSlice st cellAddr
+                        (ram ++ List.replicate len (.construct valEnumName "E" [])) a base cap := by
+                      refine ⟨rc, pb, (rc : F), (len : F), haLt, hstCell,
+                        by simp [hCtor, IxCC.Fir.arrInfo], ?_⟩
+                      rw [List.getElem?_append_left (hram.addrPos a haLt).2]; exact hgetCell
+                    have hoA2 : CellOwnsSlice st1 cellAddr ram2 a base cap :=
+                      (hfCopy.2.2.2.2 a base cap).mpr hoA1
+                    obtain ⟨_, _, _, lenF2, _, _, _, hgetCell2'⟩ := hoA2
+                    rw [hgetCell2] at hgetCell2'
+                    simp only [Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hgetCell2'
+                    obtain ⟨_, _, _, hBody2Eq, _⟩ := hgetCell2'
+                    subst hBody2Eq
+                    obtain ⟨_, len2, hlen2Eq, _, _, _, _, hFL2, _, _, _, _⟩ := encBody_arr_inv hBody2
+                    have hlenEq2 : len2 = len := by omega
+                    subst len2
+                    rw [hlen2Eq, hFieldsLen] at hgetCell2 hBody2
+                    have hsubEq : (rc1' : F) - ((1 : Nat) : F) = ((rc1' - 1 : Nat) : F) :=
+                      nat_cast_sub_one (by omega)
+                    rw [hsubEq] at hwrapAlloc
+                    let st2 : PhysState := { st1 with cells := st1.cells.set a (.live (rc1' - 1) pb) }
+                    let ram3' := ram2.set (cellAddr a)
+                      (.construct cellSEnumName "Live" [.field ((rc1' - 1 : Nat) : F),
+                        .construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]])
+                    have hram3 : RamRel ctors st2 cellAddr cellClass ram3' :=
+                      ramRel_set_cell_same_body hram2 haLt2 hClassA2 hgetCell2 (by omega) (by omega) hBody2
+                    have hdisj3 : SliceDisjoint st2 cellAddr ram3' ram.length len :=
+                      sliceDisjoint_set_cell_same_body hram2 haLt2 hgetCell2 hdisj2
+                    have hfresh : BodyFreshForRam ctors st2 cellAddr cellClass ram3' .small pb
+                        (.construct objBodySEnumName "Arr"
+                          [.field (len : F), .mutSlice valTy ram.length len]) := by
+                      refine BodyFreshForRam.of_arr ?_ hdisj3
+                      refine .arr hCtor hLenPos (le_refl len) (by omega) hFieldsLen
+                        hdisj3.1 hdisj3.2.1 ?_ ?_
+                      · intro j hj
+                        obtain ⟨vj, hvjGet, hvjEnc⟩ := hElems j hj
+                        have hneA : cellAddr a ≠ ram.length + j := fun heq =>
+                          hdisj2.2.2.1 a haLt2 ⟨by omega, by omega⟩
+                        refine ⟨vj, ?_, hvjEnc⟩
+                        simp only [ram3', List.getElem?_set_ne hneA]
+                        have hcp := hcopied j (by omega)
+                        simp only [Nat.zero_add] at hcp
+                        rw [hcp, List.getElem?_append_left (by omega)]
+                        exact hvjGet
+                      · intro j hj
+                        obtain ⟨vj, hvjGet, hvjEnc⟩ := hElems j hj
+                        have hneA : cellAddr a ≠ ram.length + j := fun heq =>
+                          hdisj2.2.2.1 a haLt2 ⟨by omega, by omega⟩
+                        refine ⟨vj, ?_, encVal_type hvjEnc, encVal_wellFormed hvjEnc⟩
+                        simp only [ram3', List.getElem?_set_ne hneA]
+                        have hcp := hcopied j (by omega)
+                        simp only [Nat.zero_add] at hcp
+                        rw [hcp, List.getElem?_append_left (by omega)]
+                        exact hvjGet
+                    obtain ⟨vPtr, hcallAlloc, rfl⟩ := evalExpr_construct1_inv hwrapAlloc
+                    obtain ⟨_, _, _, _, hvFl, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+                    obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvNewBody
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
+                    have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hram3 hfresh
+                    cases hst3 : st2.allocCell pb with
+                    | mk aNew st3 =>
+                      rw [hst3] at halloc
+                      obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram4⟩ := halloc
+                      refine ⟨rfl, .ptr aNew, st3, cellAddr', cellClass', ?_, hext, hencRes, hram4⟩
+                      have hrcNe0 : rc ≠ 0 := by omega
+                      have hrc1Gt1 : rc1' > 1 := by omega
+                      simp [PhysState.ensureUnique, hstCell, hrcNe0, hrc1, hincFields,
+                        hst1Eq, hrc1Gt1, st2, hst3]
+            | shell hNeArr hClass hErased =>
+              have hneA : "Arr" ≠ "Shell" := by decide
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
+                Option.some.injEq, Prod.mk.injEq] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              obtain ⟨_, midInc, hincE, hcont⟩ := evalExpr_seq_inv hbrB
+              rcases midInc with ⟨h1, r1⟩
+              have hincEq : incBodyFieldsOfExpr .small [] "body" =
+                  incBodyFieldsOfExpr .small ctors "body" := rfl
+              rw [hincEq] at hincE
+              obtain ⟨rfl, _, st1, hincFields, hf1, hram1⟩ :=
+                incBodyFieldsOfExpr_spec sc rt hincE rfl hNeArr
+                  (.shell hNeArr hClass hErased) hram
+              exact ensureUniqueCloneCont_spec sc rt .small hcont rfl rfl hstCell hrcGe2
+                hNeArr hincFields hf1 hram1
+            | @ctor _ idx entry fieldVals _ hNeArr hce har hCtorAr hClass hfl hfields =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity :=
+                (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
+                Option.some.injEq, Prod.mk.injEq] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              obtain ⟨_, midInc, hincE, hcont⟩ := evalExpr_seq_inv hbrB
+              rcases midInc with ⟨h1, r1⟩
+              have hincEq : incBodyFieldsOfExpr .small [] "body" =
+                  incBodyFieldsOfExpr .small ctors "body" := rfl
+              rw [hincEq] at hincE
+              obtain ⟨rfl, _, st1, hincFields, hf1, hram1⟩ :=
+                incBodyFieldsOfExpr_spec sc rt hincE rfl hNeArr
+                  (.ctor hNeArr hce har hCtorAr hClass hfl hfields) hram
+              exact ensureUniqueCloneCont_spec sc rt .small hcont rfl rfl hstCell hrcGe2
+                hNeArr hincFields hf1 hram1
 
-/-- 10. Backward spec for `rt_ensure_unique(fl, v)`:
-no-op on immediates and unique (`rc = 1`) pointers; clones shared (`rc > 1`) constructor or
-array cells (allocating a fresh disjoint `&mut [Val]` slice for arrays), matching
-`HeapModel.PhysState.ensureUnique`. -/
+private theorem rt_ensure_unique_nonArr_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    (sc : SizeClass) (hscNe : sc ≠ .small)
+    (hfn : prog.findFunction? (rtEnsureUniqueNameOf sc) =
+      some ((fn_ensure_unique_nonArr_spec_def sc ctors).map Nat.cast))
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog (rtEnsureUniqueNameOf sc) [flPtr, cellPtrOf sc cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  have hfnBody := evalFn_fn_inv hfn hev
+  simp only [fn_ensure_unique_nonArr_spec_def, MutFunction.map, MutExpr.map, MutPattern.map,
+    seqE, varE, valPtrOfE, pCellLiveOf, pCellFreeOf,
+    List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
+  cases hfnBody with
+  | matchValue hreadP hselP hbrP =>
+    obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+    obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+    obtain ⟨rfl, rfl⟩ := hpEq
+    obtain ⟨pc, hstCell, haLt, hClassA, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+    cases hpcEnc with
+    | free _ =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.append_nil] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      exact False.elim (trapValE_impossible hbrP)
+    | @live rc pb mvBody hRcPos hRcLt hBody =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+      obtain ⟨rfl, rfl⟩ := hselP
+      cases hbrP with
+      | matchValue hscrutRc hselRc hbrRc =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
+        have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
+          intro h0; have := (smallCast_rc_eq_zero scCast hRcLt).mp h0; omega
+        by_cases hrc1 : rc = 1
+        · subst hrc1
+          have h0ne1 : ((0 : Nat) : F) ≠ ((1 : Nat) : F) := by simp
+          simp only [selectArm, MutPattern.bindings] at hselRc
+          rw [ite_eq_right_of_eq_false _ _ (eq_false h0ne1)] at hselRc
+          simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
+          obtain ⟨rfl, rfl⟩ := hselRc
+          obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hbrRc
+          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
+          cases hfin
+          have hLive : 0 < cellAddr a := (hram.addrPos a haLt).1
+          have hencA : EncVal (F := F) ctors cellAddr cellClass (.ptr a)
+              (.construct valEnumName (valPtrCtorOf sc) [cellPtrOf sc cellAddr a]) := by
+            simpa [hClassA] using EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLive
+          exact ⟨rfl, .ptr a, st, cellAddr, cellClass,
+            by simp [PhysState.ensureUnique, hstCell], .refl _ _, hencA, hram⟩
+        · have hne1 : ((1 : Nat) : F) ≠ (rc : F) := by
+            intro h1; have := (smallCast_rc_eq_one scCast hRcLt).mp h1; omega
+          have hrcGe2 : 2 ≤ rc := by omega
+          simp only [selectArm, MutPattern.bindings] at hselRc
+          rw [ite_eq_right_of_eq_false _ _ (eq_false hne0),
+            ite_eq_right_of_eq_false _ _ (eq_false hne1)] at hselRc
+          simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
+          obtain ⟨rfl, rfl⟩ := hselRc
+          have hNeArr : pb.ctor.key ≠ .arr := by
+            cases hBody with
+            | shell h _ _ => exact h
+            | ctor h _ _ _ _ _ _ => exact h
+            | arr _ _ _ _ _ _ _ _ _ => exact absurd rfl hscNe
+          obtain ⟨_, midInc, hincE, hcont⟩ := evalExpr_seq_inv hbrRc
+          rcases midInc with ⟨h1, r1⟩
+          obtain ⟨rfl, _, st1, hincFields, hf1, hram1⟩ :=
+            incBodyFieldsOfExpr_spec scCast rt hincE rfl hNeArr hBody hram
+          exact ensureUniqueCloneCont_spec scCast rt sc hcont rfl rfl hstCell hrcGe2
+            hNeArr hincFields hf1 hram1
+
+/-- 10b. Backward spec for `rt_ensure_unique_m(fl, p)`. -/
+theorem rt_ensure_unique_m_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtEnsureUniqueMName [flPtr, cellPtrOf .medium cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  have hfn : prog.findFunction? (rtEnsureUniqueNameOf .medium) =
+      some ((fn_ensure_unique_nonArr_spec_def .medium ctors).map Nat.cast) := by
+    have hdef : fn_ensure_unique_m = fn_ensure_unique_nonArr_spec_def .medium ctors := rfl
+    simpa [rtEnsureUniqueNameOf, hdef] using rt.hasEnsureUniqueM
+  exact rt_ensure_unique_nonArr_spec sc rt .medium (by decide) hfn hev hram
+
+/-- 10c. Backward spec for `rt_ensure_unique_l(fl, p)`. -/
+theorem rt_ensure_unique_l_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog rtEnsureUniqueLName [flPtr, cellPtrOf .large cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  have hfn : prog.findFunction? (rtEnsureUniqueNameOf .large) =
+      some ((fn_ensure_unique_nonArr_spec_def .large ctors).map Nat.cast) := by
+    simpa [rtEnsureUniqueNameOf, fn_ensure_unique_l_def] using rt.hasEnsureUniqueL
+  exact rt_ensure_unique_nonArr_spec sc rt .large (by decide) hfn hev hram
+
+/-- 10d. Parametric backward spec for `rt_ensure_unique_<sc>(fl, p)`. -/
+theorem rt_ensure_unique_of_spec
+    {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog) (sc : SizeClass)
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog (rtEnsureUniqueNameOf sc) [flPtr, cellPtrOf sc cellAddr a]
+      (heap, ram) res (heap', ram'))
+    (hram : RamRel ctors st cellAddr cellClass ram) :
+    heap' = heap ∧
+      ∃ pv' st' cellAddr' cellClass',
+        st.ensureUnique (.ptr a) = some (pv', st') ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
+  cases sc
+  · exact rt_ensure_unique_s_spec scCast rt hev hram
+  · exact rt_ensure_unique_m_spec scCast rt hev hram
+  · exact rt_ensure_unique_l_spec scCast rt hev hram
+
+/-- 10. Backward spec for `rt_ensure_unique(fl, v)` dispatcher across all 3 size classes and
+arrays, matching `HeapModel.PhysState.ensureUnique`. -/
 theorem rt_ensure_unique_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pv : PhysVal} {mv : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pv : PhysVal} {mv : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtEnsureUniqueName [flPtr, mv] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (henc : EncVal ctors cellAddr pv mv) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (henc : EncVal ctors cellAddr cellClass pv mv) :
     heap' = heap ∧
-      ∃ pv' st' cellAddr',
+      ∃ pv' st' cellAddr' cellClass',
         st.ensureUnique pv = some (pv', st') ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasEnsureUnique hev
-  simp only [fn_ensure_unique, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE,
-    varE, litE, subE, cellLiveE, bodyArrE, valPE, valEE,
-    pValP, pCellLive, pCellFree, pBodyArr,
+  simp only [fn_ensure_unique, MutFunction.map, MutExpr.map, MutPattern.map, varE,
+    pValPS, pValPM, pValPL, pValPtrOf, valPtrCtorOf,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutV hselV hbrV =>
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutV rfl
     cases henc with
     | nat hU64 =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselV
+      simp only [selectArm, MutPattern.bindings] at hselV
       obtain ⟨rfl, rfl⟩ := hselV
       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrV rfl
       cases hfin
-      exact ⟨rfl, _, st, cellAddr, rfl, .refl _, .nat hU64, hram⟩
+      exact ⟨rfl, _, st, cellAddr, cellClass, rfl, .refl _ _, .nat hU64, hram⟩
     | erased =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselV
+      simp only [selectArm, MutPattern.bindings] at hselV
       obtain ⟨rfl, rfl⟩ := hselV
       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrV rfl
       cases hfin
-      exact ⟨rfl, _, st, cellAddr, rfl, .refl _, .erased, hram⟩
+      exact ⟨rfl, _, st, cellAddr, cellClass, rfl, .refl _ _, .erased, hram⟩
     | ctor0 hne hce har hfl =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselV
+      simp only [selectArm, MutPattern.bindings] at hselV
       obtain ⟨rfl, rfl⟩ := hselV
       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrV rfl
       cases hfin
-      exact ⟨rfl, _, st, cellAddr, rfl, .refl _, .ctor0 hne hce har hfl, hram⟩
+      exact ⟨rfl, _, st, cellAddr, cellClass, rfl, .refl _ _, .ctor0 hne hce har hfl, hram⟩
     | arr0 =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselV
+      simp only [selectArm, MutPattern.bindings] at hselV
       obtain ⟨rfl, rfl⟩ := hselV
       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrV rfl
       cases hfin
-      exact ⟨rfl, _, st, cellAddr, rfl, .refl _, .arr0, hram⟩
+      exact ⟨rfl, _, st, cellAddr, cellClass, rfl, .refl _ _, .arr0, hram⟩
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-        pure, List.append_nil] at hselV
-      obtain ⟨rfl, rfl⟩ := hselV
-      cases hbrV with
-      | matchValue hreadP hselP hbrP =>
-        obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-        obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-        obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
-        cases hpcEnc with
-        | free _ =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          exact False.elim (trapValE_impossible hbrP)
-        | @live rc pb mvBody hRcPos hRcLt hBody =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.cons_append, List.nil_append] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          cases hbrP with
-          | matchValue hscrutRc hselRc hbrRc =>
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
-            have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
-              intro h0; have := (smallCast_rc_eq_zero sc hRcLt).mp h0; omega
-            by_cases hrc1 : rc = 1
-            · subst hrc1
-              have h0ne1 : ((0 : Nat) : F) ≠ ((1 : Nat) : F) := by simp
-              simp only [selectArm, MutPattern.bindings, h0ne1, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselRc
-              obtain ⟨rfl, rfl⟩ := hselRc
-              obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hbrRc
-              obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
-              cases hfin
-              exact ⟨rfl, .ptr a, st, cellAddr,
-                by simp [PhysState.ensureUnique, hstCell], .refl _, .ptr hLive, hram⟩
-            · have hne1 : ((1 : Nat) : F) ≠ (rc : F) := by
-                intro h1; have := (smallCast_rc_eq_one sc hRcLt).mp h1; omega
-              have hrcGe2 : 2 ≤ rc := by omega
-              simp only [selectArm, MutPattern.bindings] at hselRc
-              rw [ite_eq_right_of_eq_false _ _ (eq_false hne0),
-                ite_eq_right_of_eq_false _ _ (eq_false hne1)] at hselRc
-              simp only [Option.some.injEq, Prod.mk.injEq] at hselRc
-              obtain ⟨rfl, rfl⟩ := hselRc
-              cases hbrRc with
-              | matchValue hscrutB hselB hbrB =>
-                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
-                cases hBody with
-                | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
-                    hBasePos hBaseEnd hElems hSlots =>
-                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                    bind, Option.bind, pure, List.cons_append, List.nil_append] at hselB
-                  obtain ⟨rfl, rfl⟩ := hselB
-                  have hoA := ramRel_cellOwnsSlice_of_arr hram haLt hgetCell
-                  have hNoHdr := hram.sliceNoCell a base cap hoA
-                  obtain ⟨vNewData, midAlloc, hallocSlice, hrest1⟩ := evalExpr_letBind_inv hbrB
-                  obtain ⟨vInit, midInit, lenAlloc, hMid, rMid, hinit, hlenE, hlenB, rfl, hmidAlloc⟩ :=
-                    evalExpr_allocSlice_inv hallocSlice
-                  obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hinit
-                  obtain ⟨hlenEq, hmidE⟩ := evalExpr_var_eq hlenE rfl
-                  cases hmidE
-                  simp only [MutValue.field.injEq] at hlenEq
-                  have hlenNat : lenAlloc = len := smallCast_slice_eq_rc sc hlenB (by omega) hlenEq
-                  subst lenAlloc
-                  have hlenNe0 : len ≠ 0 := by omega
-                  simp only [hlenNe0, ↓reduceIte, MutValue.type, valTy] at hrest1
-                  rw [hmidAlloc] at hrest1
-                  have ⟨hram1, hdisj1⟩ := ramRel_allocSlice hram (.construct valEnumName "E" []) len
-                  obtain ⟨_, midCopy, hcallCopy, hrest2⟩ := evalExpr_seq_inv hrest1
-                  obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, h2, h3, h4, h5, hfnCopy⟩ :=
-                    evalExpr_call5_inv hcallCopy
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 rfl
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 rfl
-                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h3
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h4 rfl
-                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h5
-                  rcases midCopy with ⟨heap2, ram2⟩
-                  obtain ⟨rfl, _, st1, hincFields, hfCopy, hram2, hdisj2, hcopied⟩ :=
-                    rt_arr_copy_inc_spec sc rt hfnCopy hram1 hBasePos
-                      (by simp; omega) hNoHdr hdisj1 (Or.inl hBaseEnd)
-                      (by unfold rcLimit; omega) (by omega) (by omega)
-                      (by unfold rcLimit; omega)
-                      (fun _ => ⟨hLenLeCap, by omega⟩)
-                      (by omega)
-                      (fun k hk => by
-                        obtain ⟨vk, hvkGet, hvkEnc⟩ := hElems k (by omega)
-                        refine ⟨vk, ?_, hvkEnc⟩
-                        rw [Nat.zero_add, List.getElem?_append_left (by omega)]
-                        exact hvkGet)
-                  cases hrest2 with
-                  | matchValue hreadP2 hselP2 hbrP2 =>
-                    obtain ⟨p2, hp2, hread2Ok⟩ := evalExpr_read_inv hreadP2
-                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hp2 rfl
-                    obtain ⟨_, _, hp2Eq, hgetCell2, htyCell2⟩ := readRam_ok hread2Ok
-                    simp only [cellPtr, MutValue.mutPtr.injEq] at hp2Eq
-                    obtain ⟨rfl, rfl⟩ := hp2Eq
-                    obtain ⟨pc2, hstCell2, haLt2, hpcEnc2⟩ := ramRel_get_cell hram2 hgetCell2 htyCell2
-                    obtain ⟨rc1', hrcLe, hst1Eq⟩ := hfCopy.2.2.1 a rc pb hstCell
-                    rw [hst1Eq, Option.some.injEq] at hstCell2; subst hstCell2
-                    cases hpcEnc2 with
-                    | @live _ _ mvBody2 _ hrc1Lt hBody2 =>
-                      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP2
-                      obtain ⟨rfl, rfl⟩ := hselP2
-                      cases hbrP2 with
-                      | matchValue hscrutRc1 hselRc1 hbrRc1 =>
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
-                        have hrc1Ge2 : 2 ≤ rc1' := le_trans hrcGe2 hrcLe
-                        have h1ne0 : ((0 : Nat) : F) ≠ (rc1' : F) := by
-                          intro h0; have := (smallCast_rc_eq_zero sc hrc1Lt).mp h0; omega
-                        have h1ne1 : ((1 : Nat) : F) ≠ (rc1' : F) := by
-                          intro h1; have := (smallCast_rc_eq_one sc hrc1Lt).mp h1; omega
-                        simp only [selectArm, MutPattern.bindings] at hselRc1
-                        rw [ite_eq_right_of_eq_false _ _ (eq_false h1ne0),
-                          ite_eq_right_of_eq_false _ _ (eq_false h1ne1)] at hselRc1
-                        simp only [Option.some.injEq, Prod.mk.injEq] at hselRc1
-                        obtain ⟨rfl, rfl⟩ := hselRc1
-                        obtain ⟨_, midW, hwriteP, hcallAlloc⟩ := evalExpr_seq_inv hbrRc1
-                        obtain ⟨pW, vLive, _, _, ram3, hpW, hvLive, hwOk, _, hmidW⟩ :=
-                          evalExpr_write_inv hwriteP
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpW rfl
-                        obtain ⟨vSub, vBArr, _, hvSub, hvBArr, rfl⟩ := evalExpr_construct2_inv hvLive
-                        obtain ⟨x1, x2, _, hx1, hx2, hopSub⟩ := evalExpr_binary_inv hvSub
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
-                        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
-                        simp only [evalBinOp, Except.ok.injEq] at hopSub; subst hopSub
-                        obtain ⟨vLenW, vDataW, _, hvLenW, hvDataW, rfl⟩ :=
-                          evalExpr_construct2_inv hvBArr
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLenW rfl
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvDataW rfl
-                        obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                        simp only [cellPtr, MutValue.mutPtr.injEq] at hpWEq
-                        obtain ⟨rfl, rfl⟩ := hpWEq
-                        rw [hmidW] at hcallAlloc
-                        -- Prove `mvBody2` is literally `ObjBody::Arr(len, data)` via `CellOwnsSlice`:
-                        have hoA1 : CellOwnsSlice st cellAddr (ram ++ List.replicate len (.construct valEnumName "E" [])) a base cap := by
-                          refine ⟨rc, pb, (rc : F), (len : F), haLt, hstCell,
-                            by simp [hCtor, IxCC.Fir.arrInfo], ?_⟩
-                          rw [List.getElem?_append_left (hram.addrPos a haLt).2]; exact hgetCell
-                        have hoA2 : CellOwnsSlice st1 cellAddr ram2 a base cap :=
-                          (hfCopy.2.2.2.2 a base cap).mpr hoA1
-                        obtain ⟨_, _, _, lenF2, _, _, _, hgetCell2'⟩ := hoA2
-                        rw [hgetCell2] at hgetCell2'
-                        simp only [Option.some.injEq, MutValue.construct.injEq, List.cons.injEq] at hgetCell2'
-                        obtain ⟨_, _, _, hBody2Eq, _⟩ := hgetCell2'
-                        subst hBody2Eq
-                        obtain ⟨len2, hlen2Eq, _, _, _, _, hFL2, _, _, _, _⟩ := encBody_arr_inv hBody2
-                        have hlenEq2 : len2 = len := by omega
-                        subst len2
-                        rw [hlen2Eq, hFieldsLen] at hgetCell2 hBody2
-                        have hsubEq : (rc1' : F) - ((1 : Nat) : F) = ((rc1' - 1 : Nat) : F) :=
-                          nat_cast_sub_one (by omega)
-                        rw [hsubEq] at hcallAlloc
-                        let st2 : PhysState := { st1 with cells := st1.cells.set a (.live (rc1' - 1) pb) }
-                        let ram3' := ram2.set (cellAddr a)
-                          (.construct cellEnumName "Live" [.field ((rc1' - 1 : Nat) : F),
-                            .construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]])
-                        have hram3 : RamRel ctors st2 cellAddr ram3' :=
-                          ramRel_set_cell_same_body hram2 haLt2 hgetCell2 (by omega) (by omega) hBody2
-                        have hdisj3 : SliceDisjoint st2 cellAddr ram3' ram.length len :=
-                          sliceDisjoint_set_cell_same_body hram2 haLt2 hgetCell2 hdisj2
-                        have hfresh : BodyFreshForRam ctors st2 cellAddr ram3' pb
-                            (.construct objBodyEnumName "Arr"
-                              [.field (len : F), .mutSlice valTy ram.length len]) := by
-                          refine BodyFreshForRam.of_arr ?_ hdisj3
-                          refine .arr hCtor hLenPos (le_refl len) (by omega) hFieldsLen
-                            hdisj3.1 hdisj3.2.1 ?_ ?_
-                          · intro j hj
-                            obtain ⟨vj, hvjGet, hvjEnc⟩ := hElems j hj
-                            have hneA : cellAddr a ≠ ram.length + j := fun heq =>
-                              hdisj2.2.2.1 a haLt2 ⟨by omega, by omega⟩
-                            refine ⟨vj, ?_, hvjEnc⟩
-                            simp only [ram3', List.getElem?_set_ne hneA]
-                            have hcp := hcopied j (by omega)
-                            simp only [Nat.zero_add] at hcp
-                            rw [hcp, List.getElem?_append_left (by omega)]
-                            exact hvjGet
-                          · intro j hj
-                            obtain ⟨vj, hvjGet, hvjEnc⟩ := hElems j hj
-                            have hneA : cellAddr a ≠ ram.length + j := fun heq =>
-                              hdisj2.2.2.1 a haLt2 ⟨by omega, by omega⟩
-                            refine ⟨vj, ?_, encVal_type hvjEnc, encVal_wellFormed hvjEnc⟩
-                            simp only [ram3', List.getElem?_set_ne hneA]
-                            have hcp := hcopied j (by omega)
-                            simp only [Nat.zero_add] at hcp
-                            rw [hcp, List.getElem?_append_left (by omega)]
-                            exact hvjGet
-                        obtain ⟨_, _, _, _, hvFl, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
-                        obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvNewBody
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                        have halloc := rt_alloc_cell_spec rt hfnAlloc hram3 hfresh
-                        cases hst3 : st2.allocCell pb with
-                        | mk aNew st3 =>
-                          rw [hst3] at halloc
-                          obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram4⟩ := halloc
-                          refine ⟨rfl, .ptr aNew, st3, cellAddr', ?_, hext, hencRes, hram4⟩
-                          have hrcNe0 : rc ≠ 0 := by omega
-                          have hrc1Gt1 : rc1' > 1 := by omega
-                          simp [PhysState.ensureUnique, hstCell, hrcNe0, hrc1, hincFields,
-                            hst1Eq, hrc1Gt1, st2, hst3]
-                | @mk idx entry fieldVals hNeArr hce har hCtorAr hfl hfields =>
-                  have hneArrName : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-                  simp only [selectArm, MutPattern.bindings, hneArrName, and_false, ↓reduceIte,
-                    Option.some.injEq, Prod.mk.injEq] at hselB
-                  obtain ⟨rfl, rfl⟩ := hselB
-                  have hBodyMk : EncBody ctors cellAddr ram pb
-                      (.construct objBodyEnumName (bodyCtorName idx) fieldVals) :=
-                    .mk hNeArr hce har hCtorAr hfl hfields
-                  obtain ⟨n, fvs, st1, ram1, _, hincFields, hf1, hram1, hcont⟩ :=
-                    incBodyFieldsExpr_spec sc rt hbrB rfl hNeArr hBodyMk hram
-                  have hluP : ((fieldPatNames n).zip fvs ++
-                      [("rc", .field (rc : F)), ("body", .construct objBodyEnumName (bodyCtorName idx) fieldVals),
-                       ("p", cellPtr cellAddr a), (flParamName, flPtr), ("v", .construct valEnumName "P" [cellPtr cellAddr a])]).find?
-                      (·.1 == "p") = some ("p", cellPtr cellAddr a) := by
-                    rw [find?_fieldPatNames_append fieldPatName_ne_p]; rfl
-                  have hluFl : ((fieldPatNames n).zip fvs ++
-                      [("rc", .field (rc : F)), ("body", .construct objBodyEnumName (bodyCtorName idx) fieldVals),
-                       ("p", cellPtr cellAddr a), (flParamName, flPtr), ("v", .construct valEnumName "P" [cellPtr cellAddr a])]).find?
-                      (·.1 == flParamName) = some (flParamName, flPtr) := by
-                    rw [find?_fieldPatNames_append fieldPatName_ne_fl]; rfl
-                  simp only [MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hcont
-                  cases hcont with
-                  | matchValue hreadP2 hselP2 hbrP2 =>
-                    obtain ⟨p2, hp2, hread2Ok⟩ := evalExpr_read_inv hreadP2
-                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hp2 hluP
-                    obtain ⟨_, _, hp2Eq, hgetCell2, htyCell2⟩ := readRam_ok hread2Ok
-                    simp only [cellPtr, MutValue.mutPtr.injEq] at hp2Eq
-                    obtain ⟨rfl, rfl⟩ := hp2Eq
-                    obtain ⟨pc2, hstCell2, haLt2, hpcEnc2⟩ := ramRel_get_cell hram1 hgetCell2 htyCell2
-                    obtain ⟨rc1', hrcLe, hst1Eq⟩ := hf1.2.2.1 a rc pb hstCell
-                    rw [hst1Eq, Option.some.injEq] at hstCell2; subst hstCell2
-                    cases hpcEnc2 with
-                    | @live _ _ mvBody1 _ hrc1Lt hBody1 =>
-                      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                        bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP2
-                      obtain ⟨rfl, rfl⟩ := hselP2
-                      cases hbrP2 with
-                      | matchValue hscrutRc1 hselRc1 hbrRc1 =>
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
-                        have hrc1Ge2 : 2 ≤ rc1' := le_trans hrcGe2 hrcLe
-                        have h1ne0 : ((0 : Nat) : F) ≠ (rc1' : F) := by
-                          intro h0; have := (smallCast_rc_eq_zero sc hrc1Lt).mp h0; omega
-                        have h1ne1 : ((1 : Nat) : F) ≠ (rc1' : F) := by
-                          intro h1; have := (smallCast_rc_eq_one sc hrc1Lt).mp h1; omega
-                        simp only [selectArm, MutPattern.bindings] at hselRc1
-                        rw [ite_eq_right_of_eq_false _ _ (eq_false h1ne0),
-                          ite_eq_right_of_eq_false _ _ (eq_false h1ne1)] at hselRc1
-                        simp only [Option.some.injEq, Prod.mk.injEq] at hselRc1
-                        obtain ⟨rfl, rfl⟩ := hselRc1
-                        obtain ⟨_, midW, hwriteP, hcallAlloc⟩ := evalExpr_seq_inv hbrRc1
-                        obtain ⟨pW, vLive, _, _, ram2, hpW, hvLive, hwOk, _, hmidW⟩ :=
-                          evalExpr_write_inv hwriteP
-                        obtain ⟨hpWEq0, rfl⟩ := evalExpr_var_eq hpW (by simpa using hluP)
-                        subst pW
-                        obtain ⟨vSub, vB1, _, hvSub, hvB1, rfl⟩ := evalExpr_construct2_inv hvLive
-                        obtain ⟨x1, x2, _, hx1, hx2, hopSub⟩ := evalExpr_binary_inv hvSub
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
-                        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
-                        simp only [evalBinOp, Except.ok.injEq] at hopSub; subst hopSub
-                        obtain ⟨hvB1Eq, rfl⟩ := evalExpr_var_eq hvB1 rfl
-                        subst vB1
-                        obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                        simp only [cellPtr, MutValue.mutPtr.injEq] at hpWEq
-                        obtain ⟨rfl, rfl⟩ := hpWEq
-                        rw [hmidW] at hcallAlloc
-                        have hsubEq : (rc1' : F) - ((1 : Nat) : F) = ((rc1' - 1 : Nat) : F) :=
-                          nat_cast_sub_one (by omega)
-                        rw [hsubEq] at hcallAlloc
-                        let st2 : PhysState := { st1 with cells := st1.cells.set a (.live (rc1' - 1) pb) }
-                        let ram2' := ram1.set (cellAddr a)
-                          (.construct cellEnumName "Live" [.field ((rc1' - 1 : Nat) : F), mvBody1])
-                        have hram2 : RamRel ctors st2 cellAddr ram2' :=
-                          ramRel_set_cell_same_body hram1 haLt2 hgetCell2 (by omega) (by omega) hBody1
-                        have hBody1' : EncBody ctors cellAddr ram2' pb mvBody1 :=
-                          encBody_mono (.refl _) hBody1 (fun _ _ _ hEq => by
-                            subst hEq
-                            obtain ⟨_, _, hCtor, _⟩ := encBody_arr_inv hBody1
-                            exact absurd (by simp [hCtor, IxCC.Fir.arrInfo]) hNeArr)
-                        have hfresh : BodyFreshForRam ctors st2 cellAddr ram2' pb mvBody1 :=
-                          BodyFreshForRam.of_nonArr hNeArr hBody1'
-                        obtain ⟨_, _, _, _, hvFl, hvB2, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
-                        obtain ⟨hvFlEq, rfl⟩ := evalExpr_var_eq hvFl (by
-                          simp only [List.nil_append, List.cons_append, List.find?_cons]
-                          exact hluFl)
-                        subst hvFlEq
-                        obtain ⟨hvB2Eq, rfl⟩ := evalExpr_var_eq hvB2 rfl
-                        subst hvB2Eq
-                        have halloc := rt_alloc_cell_spec rt hfnAlloc hram2 hfresh
-                        cases hst3 : st2.allocCell pb with
-                        | mk aNew st3 =>
-                          rw [hst3] at halloc
-                          obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram3⟩ := halloc
-                          refine ⟨rfl, .ptr aNew, st3, cellAddr', ?_, hext, hencRes, hram3⟩
-                          have hrcNe0 : rc ≠ 0 := by omega
-                          have hrc1Gt1 : rc1' > 1 := by omega
-                          simp [PhysState.ensureUnique, hstCell, hrcNe0, hrc1, hincFields,
-                            hst1Eq, hrc1Gt1, st2, hst3]
+      cases hcl : cellClass a with
+      | small =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnU⟩ := evalExpr_call2_inv hbrV
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact rt_ensure_unique_s_spec sc rt hfnU hram
+      | medium =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnU⟩ := evalExpr_call2_inv hbrV
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact rt_ensure_unique_m_spec sc rt hfnU hram
+      | large =>
+        rw [hcl] at hselV
+        simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+          bind, Option.bind, pure, List.append_nil] at hselV
+        obtain ⟨rfl, rfl⟩ := hselV
+        obtain ⟨_, _, _, _, hvFl, hvP, hfnU⟩ := evalExpr_call2_inv hbrV
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP rfl
+        exact rt_ensure_unique_l_spec sc rt hfnU hram
 
 end RuntimeCoreAndLoops
 
@@ -5230,13 +6679,13 @@ private theorem asListAux_of_same_live_bodies {nilC consC : IxCC.Fir.CtorInfo}
     | none => simp [hc] at h
     | some c =>
       cases c with
-      | free _ => simp [hc] at h
+      | free _ _ => simp [hc] at h
       | live rc₁ pb =>
         obtain ⟨rc₂, hc₂⟩ := hsame a rc₁ pb hc
         simp only [hc] at h
         simp only [hc₂]
         split at h
-        · next hnil => simp [hnil] at h ⊢; exact h
+        · next hnil => simp only [hnil, ↓reduceIte]; exact h
         · next hnnil =>
           rw [ite_eq_right_of_eq_false _ _ (eq_false hnnil)]
           split at h
@@ -5252,26 +6701,26 @@ private theorem asListAux_of_same_live_bodies {nilC consC : IxCC.Fir.CtorInfo}
                 | cons _ _ => simp [hpf] at h
                 | nil =>
                   simp only [hpf] at h ⊢
-                  cases htl : PhysVal.asListAux nilC consC st₁ fuel tl with
-                  | none => simp [htl] at h
+                  cases hr : PhysVal.asListAux nilC consC st₁ fuel tl with
+                  | none => simp [hr] at h
                   | some ys =>
-                    rw [htl] at h
-                    rw [asListAux_of_same_live_bodies hsame fuel tl ys htl]
+                    rw [hr] at h
+                    rw [asListAux_of_same_live_bodies hsame fuel tl ys hr]
                     exact h
           · simp at h
 
 private theorem reverse_eq_cons_take_reverse {α : Type} {xs : List α} {n : Nat}
     (hlen : xs.length = n + 1) :
-    xs.reverse = xs[n]'(by omega) :: (xs.take n).reverse := by
-  have hdrop : xs.drop n = [xs[n]'(by omega)] := by
+    xs.reverse = (xs[n]'(by omega)) :: (xs.take n).reverse := by
+  have hsplit : xs = xs.take n ++ [xs[n]'(by omega)] := by
     apply List.ext_getElem (by simp [hlen])
     intro i hi1 hi2
-    simp only [List.length_singleton] at hi2
-    have hi0 : i = 0 := by omega
-    subst hi0
-    simp
-  have hsplit : xs = xs.take n ++ [xs[n]'(by omega)] := by
-    simpa [hdrop] using (List.take_append_drop n xs).symm
+    by_cases hlt : i < n
+    · rw [List.getElem_append_left (by simp [hlen]; omega), List.getElem_take]
+    · have hi : i = n := by omega
+      subst hi
+      rw [List.getElem_append_right (by simp [hlen])]
+      simp [hlen]
   conv_lhs => rw [hsplit]
   simp
 
@@ -5302,10 +6751,10 @@ private def ListLenOk (ctors : List IxCC.Lam.CtorInfo)
     (s : MutStore F) (res : MutSourceValue F) (s' : MutStore F) : Prop :=
   name = rtListLenName →
   ∀ (mvXs : MutSourceValue F) (pvXs : PhysVal) (acc : Nat)
-    (st : PhysState) (cellAddr : Nat → Nat),
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass),
     args = [mvXs, .field (acc : F)] →
-    RamRel ctors st cellAddr s.2 →
-    EncVal ctors cellAddr pvXs mvXs →
+    RamRel ctors st cellAddr cellClass s.2 →
+    EncVal ctors cellAddr cellClass pvXs mvXs →
     PhysVal.canonicalCtor ctors pvXs →
     PhysState.canonicalCtors ctors st →
     acc < rcLimit →
@@ -5321,11 +6770,12 @@ theorem rt_list_len_spec
     {nilC consC : IxCC.Fir.CtorInfo} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors (some (nilIdx, consIdx)) prog)
     (hpins : ListPins ctors nilIdx consIdx nilC consC)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvXs : PhysVal} {mvXs : MutSourceValue F} {acc : Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pvXs : PhysVal} {mvXs : MutSourceValue F} {acc : Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtListLenName [mvXs, .field (acc : F)] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (henc : EncVal ctors cellAddr pvXs mvXs)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (henc : EncVal ctors cellAddr cellClass pvXs mvXs)
     (hcanonV : PhysVal.canonicalCtor ctors pvXs)
     (hcanonS : PhysState.canonicalCtors ctors st)
     (hacc : acc < rcLimit) :
@@ -5336,14 +6786,15 @@ theorem rt_list_len_spec
       [mvXs, .field (acc : F)] (heap, ram) res (heap', ram') := by
     refine evalFn_strong_ind (ListLenOk ctors nilC consC) ?_ hev
     intro fnName fnArgs locals body before' result after' hprep hbody
-      hname mvX pvX aN st₀ cA hargs hram₀ henc₀ hcV hcS haN
+      hname mvX pvX aN st₀ cA cC hargs hram₀ henc₀ hcV hcS haN
     subst hname hargs
     rcases before' with ⟨hB, rB⟩; rcases after' with ⟨hA, rA⟩
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
       rw [rt.hasListLen] at hfn'; cases hfn'
       simp only [fn_list_len, MutFunction.map, MutExpr.map, MutPattern.map, letE, varE, litE,
-        pValC0, pValP, pCellLive, pCellFree, pBodyCtor,
+        pValC0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, pBodyArity,
+        objBodyEnumNameOf, arityCtorName_two,
         List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
       cases hbody with
       | matchValue hscrutX hselX hbrX =>
@@ -5384,110 +6835,131 @@ theorem rt_list_len_spec
               obtain ⟨rfl, rfl⟩ := hselT
               exact False.elim (trapFieldE_impossible hbrT.toEvalExpr)
         | @ptr a hLive =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselX
-          obtain ⟨rfl, rfl⟩ := hselX
-          cases hbrX with
-          | matchValue hreadP hselP hbrP =>
-            obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-            obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-            simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-            obtain ⟨rfl, rfl⟩ := hpEq
-            obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram₀ hgetCell htyCell
-            cases hpcEnc with
-            | free _ =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.append_nil] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              exact False.elim (trapFieldE_impossible hbrP.toEvalExpr)
-            | @live rc pb mvBody _ _ hBody =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.cons_append, List.nil_append] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              cases hbrP with
-              | matchValue hscrutB hselB hbrB =>
-                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
-                cases hBody with
-                | arr _ _ _ _ _ _ _ _ _ =>
-                  have hneA : bodyCtorName consIdx ≠ "Arr" := bodyCtorName_ne_arr consIdx
-                  simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                    Option.some.injEq, Prod.mk.injEq] at hselB
-                  obtain ⟨rfl, rfl⟩ := hselB
-                  exact False.elim (trapFieldE_impossible hbrB.toEvalExpr)
-                | @mk idx entry fieldVals hNeArr hce har hCtorAr hfl hfields =>
-                  by_cases hcn : bodyCtorName consIdx = bodyCtorName idx
-                  · have hidxEq : consIdx = idx := bodyCtorName_inj hcn
-                    subst hidxEq
-                    obtain ⟨eCons, hConsCe, heConsAr⟩ := hpins.hConsEntry
-                    have hkeyEq : pb.ctor.key = consC.key :=
-                      ctorKey_eq_of_ctorEntry?_same_idx hce hConsCe
-                    obtain ⟨hcOfKey, hcFields⟩ := hcS a rc pb hstCell
-                    have hpbCtor : pb.ctor = consC := by
-                      have h1 := hcOfKey hNeArr
-                      rw [hkeyEq, hpins.hConsOfKey, Option.some.injEq] at h1
-                      exact h1.symm
-                    obtain ⟨hg1, _⟩ := ctorEntry?_sound hce
-                    obtain ⟨hg2, _⟩ := ctorEntry?_sound hConsCe
-                    rw [hg1, Option.some.injEq] at hg2; subst hg2
-                    have hfvLen : fieldVals.length = 2 := by
-                      have := hfields.length_eq; omega
-                    rcases pb with ⟨pbCtor, pfs⟩
-                    dsimp only at hpbCtor hNeArr hce hCtorAr hfl hfields hcFields
-                    cases hfields with
-                    | nil => simp at hfvLen
-                    | @cons hd vHd pRest vRest hHd hRest =>
-                      cases hRest with
-                      | nil => simp at hfvLen
-                      | @cons tl vTl pRest2 vRest2 hTl hRest2 =>
-                        cases hRest2 with
-                        | cons _ _ => simp at hfvLen
-                        | nil =>
-                          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                            and_self, ↓reduceIte, bind, Option.bind, pure,
-                            List.nil_append, List.append_nil, Option.some.injEq, Prod.mk.injEq] at hselB
-                          obtain ⟨rfl, rfl⟩ := hselB
-                          cases hbrB with
-                          | @letValue _ _ _ _ _ _ midAdd _ _ _ hcallAdd hpatAdd hrec =>
-                            obtain ⟨_, _, _, _, hvA, hv1, hfnAdd⟩ := evalExpr_call2_inv hcallAdd.toEvalExpr
-                            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvA rfl
-                            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-                            rcases midAdd with ⟨hM, rM⟩
-                            obtain ⟨hhM, hrM, hsumLt, hresAdd⟩ :=
-                              PrimSpec.p_add31_sound rt.hasPrims sc haN
-                                (by unfold PrimSpec.rcLimit; omega) hfnAdd
-                            subst hM rM; subst hresAdd
-                            simp only [MutPattern.bindings, Option.some.injEq] at hpatAdd
-                            subst hpatAdd
-                            cases hrec with
-                            | call hargsRec _ hspecRec =>
-                              cases hargsRec with
-                              | cons ha1 hr1 =>
-                                cases hr1 with
-                                | cons ha2 hnil =>
-                                  cases hnil
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
-                                  have hcTl : PhysVal.canonicalCtor ctors tl :=
-                                    hcFields tl (by simp)
-                                  obtain ⟨hHA, hRA, fuel, ys, hys, hlenLt, hresEq⟩ :=
-                                    hspecRec rfl _ tl (aN + 1) st₀ cA rfl hram₀ hTl hcTl hcS hsumLt
-                                  have hconsNeNil : consC ≠ nilC := by
-                                    intro heq
-                                    have h1 := hpins.hConsCArity
-                                    rw [heq, hpins.hNilCArity] at h1
-                                    omega
-                                  refine ⟨hHA, hRA, fuel + 1, hd :: ys, ?_, by simp; omega, ?_⟩
-                                  · simp [PhysVal.asListAux, hstCell, hpbCtor, hconsNeNil, hys]
-                                  · simpa [Nat.add_assoc, Nat.add_comm 1] using hresEq
-                  · simp only [selectArm, MutPattern.bindings, hcn, and_false, ↓reduceIte,
-                      Option.some.injEq, Prod.mk.injEq] at hselB
+          cases hcl : cC a with
+          | medium | large =>
+            rw [hcl] at hselX
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings] at hselX
+            obtain ⟨rfl, rfl⟩ := hselX
+            exact False.elim (trapFieldE_impossible hbrX.toEvalExpr)
+          | small =>
+            rw [hcl] at hselX
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+              bind, Option.bind, pure, List.append_nil] at hselX
+            obtain ⟨rfl, rfl⟩ := hselX
+            cases hbrX with
+            | matchValue hreadP hselP hbrP =>
+              obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+              obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+              obtain ⟨rfl, rfl⟩ := hpEq
+              obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram₀ hgetCell htyCell
+              cases hpcEnc with
+              | free _ =>
+                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
+                  ↓reduceIte, bind, Option.bind, pure, List.append_nil] at hselP
+                obtain ⟨rfl, rfl⟩ := hselP
+                exact False.elim (trapFieldE_impossible hbrP.toEvalExpr)
+              | @live rc pb mvBody _ _ hBody =>
+                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
+                  ↓reduceIte, bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+                obtain ⟨rfl, rfl⟩ := hselP
+                cases hbrP with
+                | matchValue hscrutB hselB hbrB =>
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
+                  cases hBody with
+                  | shell _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings] at hselB
                     obtain ⟨rfl, rfl⟩ := hselB
                     exact False.elim (trapFieldE_impossible hbrB.toEvalExpr)
+                  | arr _ _ _ _ _ _ _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings] at hselB
+                    obtain ⟨rfl, rfl⟩ := hselB
+                    exact False.elim (trapFieldE_impossible hbrB.toEvalExpr)
+                  | @ctor _ idx entry fieldVals _ hNeArr hce har hCtorAr hClass hfl hfields =>
+                    by_cases har2 : entry.arity = 2
+                    · rw [har2] at hfl hselB
+                      simp only [arityCtorName_two] at hselB
+                      rcases pb with ⟨pbCtor, pfs⟩
+                      dsimp only at hNeArr hce hCtorAr hfl hfields
+                      have hfvLen : fieldVals.length = 2 := hfields.length_eq.symm.trans hfl
+                      cases hfields with
+                      | nil => simp at hfvLen
+                      | @cons hd vHd pRest vRest hHd hRest =>
+                        cases hRest with
+                        | nil => simp at hfvLen
+                        | @cons tl vTl pRest2 vRest2 hTl hRest2 =>
+                          cases hRest2 with
+                          | cons _ _ => simp at hfvLen
+                          | nil =>
+                            by_cases htag : ((consIdx : Nat) : F) = (idx : F)
+                            · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                                htag, ↓reduceIte, bind, Option.bind, pure,
+                                List.nil_append, List.append_nil] at hselB
+                              obtain ⟨rfl, rfl⟩ := hselB
+                              obtain ⟨eCons, hConsCe, heConsAr⟩ := hpins.hConsEntry
+                              have hconsLt : consIdx < rcLimit :=
+                                lt_trans (ctorEntry?_idx_lt hConsCe) rt.ctorsSmall
+                              have hidxLt : idx < rcLimit :=
+                                lt_trans (ctorEntry?_idx_lt hce) rt.ctorsSmall
+                              have hidxEq : consIdx = idx := smallCast_rc_inj sc hconsLt hidxLt htag
+                              subst hidxEq
+                              have hkeyEq : pbCtor.key = consC.key :=
+                                ctorKey_eq_of_ctorEntry?_same_idx hce hConsCe
+                              obtain ⟨hcOfKey, hcFields⟩ := hcS a rc ⟨pbCtor, [hd, tl]⟩ hstCell
+                              have hpbCtor : pbCtor = consC := by
+                                have h1 := hcOfKey hNeArr
+                                rw [hkeyEq, hpins.hConsOfKey, Option.some.injEq] at h1
+                                exact h1.symm
+                              cases hbrB with
+                              | @letValue _ _ _ _ _ _ midAdd _ _ _ hcallAdd hpatAdd hrec =>
+                                obtain ⟨_, _, _, _, hvA, hv1, hfnAdd⟩ :=
+                                  evalExpr_call2_inv hcallAdd.toEvalExpr
+                                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvA rfl
+                                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
+                                rcases midAdd with ⟨hM, rM⟩
+                                obtain ⟨hhM, hrM, hsumLt, hresAdd⟩ :=
+                                  PrimSpec.p_add31_sound rt.hasPrims sc haN
+                                    (by unfold PrimSpec.rcLimit; omega) hfnAdd
+                                subst hM rM; subst hresAdd
+                                simp only [MutPattern.bindings, Option.some.injEq] at hpatAdd
+                                subst hpatAdd
+                                cases hrec with
+                                | call hargsRec _ hspecRec =>
+                                  cases hargsRec with
+                                  | cons ha1 hr1 =>
+                                    cases hr1 with
+                                    | cons ha2 hnil =>
+                                      cases hnil
+                                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                                      have hcTl : PhysVal.canonicalCtor ctors tl :=
+                                        hcFields tl (by simp)
+                                      obtain ⟨hHA, hRA, fuel, ys, hys, hlenLt, hresEq⟩ :=
+                                        hspecRec rfl _ tl (aN + 1) st₀ cA cC rfl hram₀ hTl hcTl hcS hsumLt
+                                      have hconsNeNil : consC ≠ nilC := by
+                                        intro heq
+                                        have h1 := hpins.hConsCArity
+                                        rw [heq, hpins.hNilCArity] at h1
+                                        omega
+                                      refine ⟨hHA, hRA, fuel + 1, hd :: ys, ?_, by simp; omega, ?_⟩
+                                      · simp [PhysVal.asListAux, hstCell, hpbCtor, hconsNeNil, hys]
+                                      · simpa [Nat.add_assoc, Nat.add_comm 1] using hresEq
+                            · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                                htag, ↓reduceIte, bind, Option.bind] at hselB
+                              obtain ⟨rfl, rfl⟩ := hselB
+                              exact False.elim (trapFieldE_impossible hbrB.toEvalExpr)
+                    · have hne2 : "A2" ≠ arityCtorName entry.arity := by
+                        intro heq; rw [← arityCtorName_two] at heq
+                        exact har2 (arityCtorName_inj heq).symm
+                      simp only [selectArm, MutPattern.bindings, hne2, and_false, ↓reduceIte,
+                        Option.some.injEq, Prod.mk.injEq] at hselB
+                      obtain ⟨rfl, rfl⟩ := hselB
+                      exact False.elim (trapFieldE_impossible hbrB.toEvalExpr)
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
       rw [rt.hasListLen] at hnone; cases hnone
   obtain ⟨hH, hR, fuel, xs, haux, hlt, hres⟩ :=
-    hall rfl mvXs pvXs acc st cellAddr rfl hram henc hcanonV hcanonS hacc
+    hall rfl mvXs pvXs acc st cellAddr cellClass rfl hram henc hcanonV hcanonS hacc
   exact ⟨hH, hR, xs, asList_of_asListAux haux, hlt, hres⟩
 
 private def ListFillIncOk (ctors : List IxCC.Lam.CtorInfo)
@@ -5496,10 +6968,10 @@ private def ListFillIncOk (ctors : List IxCC.Lam.CtorInfo)
     (s : MutStore F) (res : MutSourceValue F) (s' : MutStore F) : Prop :=
   name = rtListFillIncName →
   ∀ (mvXs : MutSourceValue F) (pvXs : PhysVal) (dstBase dstCap i : Nat)
-    (st : PhysState) (cellAddr : Nat → Nat),
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass),
     args = [mvXs, .mutSlice valTy dstBase dstCap, .field (i : F)] →
-    RamRel ctors st cellAddr s.2 →
-    EncVal ctors cellAddr pvXs mvXs →
+    RamRel ctors st cellAddr cellClass s.2 →
+    EncVal ctors cellAddr cellClass pvXs mvXs →
     PhysVal.canonicalCtor ctors pvXs →
     PhysState.canonicalCtors ctors st →
     SliceDisjoint st cellAddr s.2 dstBase dstCap →
@@ -5510,10 +6982,11 @@ private def ListFillIncOk (ctors : List IxCC.Lam.CtorInfo)
         i + xs.length ≤ dstCap ∧
         st.rcIncList xs = some st' ∧
         RcIncSliceFrame st st' cellAddr (dstBase + i) (dstBase + i + xs.length) s.2 s'.2 ∧
-        RamRel ctors st' cellAddr s'.2 ∧
+        RamRel ctors st' cellAddr cellClass s'.2 ∧
         SliceDisjoint st' cellAddr s'.2 dstBase dstCap ∧
         (∀ k (hk : k < xs.length),
-          ∃ v, s'.2[dstBase + (i + k)]? = some v ∧ EncVal ctors cellAddr (xs[k]'hk) v)
+          ∃ v, s'.2[dstBase + (i + k)]? = some v ∧
+            EncVal ctors cellAddr cellClass (xs[k]'hk) v)
 
 /-- 12. Backward spec for `rt_list_fill_inc(xs, dst, i)`:
 traverses boxed list `xs`, retains each element via `rt_rc_inc`, and writes elements into
@@ -5523,13 +6996,13 @@ theorem rt_list_fill_inc_spec
     {nilC consC : IxCC.Fir.CtorInfo} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors (some (nilIdx, consIdx)) prog)
     (hpins : ListPins ctors nilIdx consIdx nilC consC)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvXs : PhysVal} {mvXs : MutSourceValue F}
-    {dstBase dstCap i : Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {pvXs : PhysVal} {mvXs : MutSourceValue F} {dstBase dstCap i : Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtListFillIncName
       [mvXs, .mutSlice valTy dstBase dstCap, .field (i : F)] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (henc : EncVal ctors cellAddr pvXs mvXs)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (henc : EncVal ctors cellAddr cellClass pvXs mvXs)
     (hcanonV : PhysVal.canonicalCtor ctors pvXs)
     (hcanonS : PhysState.canonicalCtors ctors st)
     (hdisj : SliceDisjoint st cellAddr ram dstBase dstCap)
@@ -5541,22 +7014,24 @@ theorem rt_list_fill_inc_spec
         i + xs.length ≤ dstCap ∧
         st.rcIncList xs = some st' ∧
         RcIncSliceFrame st st' cellAddr (dstBase + i) (dstBase + i + xs.length) ram ram' ∧
-        RamRel ctors st' cellAddr ram' ∧
+        RamRel ctors st' cellAddr cellClass ram' ∧
         SliceDisjoint st' cellAddr ram' dstBase dstCap ∧
         (∀ k (hk : k < xs.length),
-          ∃ v, ram'[dstBase + (i + k)]? = some v ∧ EncVal ctors cellAddr (xs[k]'hk) v) := by
+          ∃ v, ram'[dstBase + (i + k)]? = some v ∧
+            EncVal ctors cellAddr cellClass (xs[k]'hk) v) := by
   have hall : ListFillIncOk ctors nilC consC rtListFillIncName
       [mvXs, .mutSlice valTy dstBase dstCap, .field (i : F)] (heap, ram) res (heap', ram') := by
     refine evalFn_strong_ind (ListFillIncOk ctors nilC consC) ?_ hev
     intro fnName fnArgs locals body before' result after' hprep hbody
-      hname mvX pvX dB dC ii st₀ cA hargs hram₀ henc₀ hcV hcS hdDisj hdCLt hiiLe
+      hname mvX pvX dB dC ii st₀ cA cC hargs hram₀ henc₀ hcV hcS hdDisj hdCLt hiiLe
     subst hname hargs
     rcases before' with ⟨hB, rB⟩; rcases after' with ⟨hA, rA⟩
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
       rw [rt.hasListFillInc] at hfn'; cases hfn'
       simp only [fn_list_fill_inc, MutFunction.map, MutExpr.map, MutPattern.map, seqE, varE, litE,
-        addE, unitE, pValC0, pValP, pCellLive, pCellFree, pBodyCtor,
+        addE, unitE, pValC0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf,
+        pBodyArity, objBodyEnumNameOf, arityCtorName_two,
         List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
       cases hbody with
       | matchValue hscrutX hselX hbrX =>
@@ -5597,174 +7072,199 @@ theorem rt_list_fill_inc_spec
               obtain ⟨rfl, rfl⟩ := hselT
               exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrT.toEvalExpr)
         | @ptr a hLive =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselX
-          obtain ⟨rfl, rfl⟩ := hselX
-          cases hbrX with
-          | matchValue hreadP hselP hbrP =>
-            obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-            obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-            simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-            obtain ⟨rfl, rfl⟩ := hpEq
-            obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram₀ hgetCell htyCell
-            cases hpcEnc with
-            | free _ =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.append_nil] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP.toEvalExpr)
-            | @live rc pb mvBody _ _ hBody =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-                pure, List.cons_append, List.nil_append] at hselP
-              obtain ⟨rfl, rfl⟩ := hselP
-              cases hbrP with
-              | matchValue hscrutB hselB hbrB =>
-                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
-                cases hBody with
-                | arr _ _ _ _ _ _ _ _ _ =>
-                  have hneA : bodyCtorName consIdx ≠ "Arr" := bodyCtorName_ne_arr consIdx
-                  simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                    Option.some.injEq, Prod.mk.injEq] at hselB
-                  obtain ⟨rfl, rfl⟩ := hselB
-                  exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrB.toEvalExpr)
-                | @mk idx entry fieldVals hNeArr hce har hCtorAr hfl hfields =>
-                  by_cases hcn : bodyCtorName consIdx = bodyCtorName idx
-                  · have hidxEq : consIdx = idx := bodyCtorName_inj hcn
-                    subst hidxEq
-                    obtain ⟨eCons, hConsCe, heConsAr⟩ := hpins.hConsEntry
-                    have hkeyEq : pb.ctor.key = consC.key :=
-                      ctorKey_eq_of_ctorEntry?_same_idx hce hConsCe
-                    obtain ⟨hcOfKey, hcFields⟩ := hcS a rc pb hstCell
-                    have hpbCtor : pb.ctor = consC := by
-                      have h1 := hcOfKey hNeArr
-                      rw [hkeyEq, hpins.hConsOfKey, Option.some.injEq] at h1
-                      exact h1.symm
-                    obtain ⟨hg1, _⟩ := ctorEntry?_sound hce
-                    obtain ⟨hg2, _⟩ := ctorEntry?_sound hConsCe
-                    rw [hg1, Option.some.injEq] at hg2; subst hg2
-                    have hfvLen : fieldVals.length = 2 := by
-                      have := hfields.length_eq; omega
-                    rcases pb with ⟨pbCtor, pfs⟩
-                    dsimp only at hpbCtor hNeArr hce hCtorAr hfl hfields hcFields
-                    cases hfields with
-                    | nil => simp at hfvLen
-                    | @cons hd vHd pRest vRest hHd hRest =>
-                      cases hRest with
-                      | nil => simp at hfvLen
-                      | @cons tl vTl pRest2 vRest2 hTl hRest2 =>
-                        cases hRest2 with
-                        | cons _ _ => simp at hfvLen
-                        | nil =>
-                          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                            and_self, ↓reduceIte, bind, Option.bind, pure,
-                            List.cons_append, List.nil_append, List.append_nil,
-                            Option.some.injEq, Prod.mk.injEq] at hselB
-                          obtain ⟨rfl, rfl⟩ := hselB
-                          cases hbrB with
-                          | @letValue _ _ _ _ _ _ midInc _ _ _ hinc hpatInc hrest1 =>
-                            obtain ⟨vInc1, _, _, _, hvHd, hv1, hfnInc⟩ := evalExpr_call2_inv hinc.toEvalExpr
-                            obtain ⟨hvHdEq, rfl⟩ := evalExpr_var_eq hvHd rfl
-                            subst vInc1
-                            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-                            rcases midInc with ⟨h1, r1⟩
-                            obtain ⟨rfl, _, st1, hinc1, hf1, hram1⟩ :=
-                              rt_rc_inc_spec sc rt hfnInc hram₀ hHd (by unfold rcLimit; omega)
-                            simp only [MutPattern.bindings, Option.some.injEq] at hpatInc
-                            subst hpatInc
-                            have hdDisj1 : SliceDisjoint st1 cA r1 dB dC := hf1.sliceDisjoint hdDisj
-                            cases hrest1 with
-                            | @letValue _ _ _ _ _ _ midW _ _ _ hwrite hpatW hrec =>
-                              obtain ⟨tW, bW, lW, idxW, _, _, valW, afterW, _, hsW, hiW, hvW,
-                                hidxWB, hidxIn, _, _, _, _, hmidW⟩ :=
-                                evalExpr_sliceWrite_inv hwrite.toEvalExpr
-                              obtain ⟨hswEq, rfl⟩ := evalExpr_var_eq hsW rfl
-                              simp only [MutValue.mutSlice.injEq] at hswEq
-                              obtain ⟨htW, hbW, hlW⟩ := hswEq; subst tW bW lW
-                              obtain ⟨hiwEq, rfl⟩ := evalExpr_var_eq hiW rfl
-                              simp only [MutValue.field.injEq] at hiwEq
-                              have hiwNat : idxW = ii :=
-                                smallCast_slice_eq_rc sc hidxWB (by omega) hiwEq
-                              subst idxW
-                              obtain ⟨hvWEq, rfl⟩ := evalExpr_var_eq hvW rfl
-                              subst valW
-                              cases hmidW
-                              simp only [MutPattern.bindings, Option.some.injEq] at hpatW
-                              subst hpatW
-                              have ⟨hram2, hdDisj2⟩ :=
-                                ramRel_write_fresh_slice (val := vHd) hram1 hdDisj1 hidxIn
-                              cases hrec with
-                              | call hargsRec _ hspecRec =>
-                                cases hargsRec with
-                                | cons ha1 hr1 =>
-                                  cases hr1 with
-                                  | cons ha2 hr2 =>
-                                    cases hr2 with
-                                    | cons ha3 hnil =>
-                                      cases hnil
-                                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
-                                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
-                                      obtain ⟨x1, x2, _, hx1, hx2, hop⟩ := evalExpr_binary_inv ha3.toEvalExpr
-                                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
-                                      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
-                                      simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
-                                      have haddI : (ii : F) + ((1 : Nat) : F) = ((ii + 1 : Nat) : F) := by
-                                        push_cast; ring
-                                      rw [haddI] at hspecRec
-                                      have hcTl : PhysVal.canonicalCtor ctors tl := hcFields tl (by simp)
-                                      have hcS1 : PhysState.canonicalCtors ctors st1 := hf1.canonicalCtors hcS
-                                      obtain ⟨hHA, hresA, fuel, ys, st', hys1, hfitYs, hincYs,
-                                        hfRec, hramA, hdDisjA, hwritten⟩ :=
-                                        hspecRec rfl _ tl dB dC (ii + 1) st1 cA rfl hram2 hTl
-                                          hcTl hcS1 hdDisj2 hdCLt (by omega)
-                                      have hys0 : PhysVal.asListAux nilC consC st₀ fuel tl = some ys :=
-                                        asListAux_of_same_live_bodies hf1.2.2.2.1 fuel tl ys hys1
-                                      have hconsNeNil : consC ≠ nilC := by
-                                        intro heq
-                                        have h1 := hpins.hConsCArity
-                                        rw [heq, hpins.hNilCArity] at h1
-                                        omega
-                                      have hf2 : RcIncSliceFrame st1 st1 cA
-                                          (dB + ii) (dB + ii + (hd :: ys).length)
-                                          r1 (r1.set (dB + ii) vHd) :=
-                                        RcIncSliceFrame.set_fresh_slice hdDisj1 hidxIn
-                                          (by omega) (by simp)
-                                      have hf12 : RcIncSliceFrame st₀ st1 cA
-                                          (dB + ii) (dB + ii + (hd :: ys).length)
-                                          rB (r1.set (dB + ii) vHd) :=
-                                        (RcIncSliceFrame.of_rcIncFrame hf1).trans_sub hf2
-                                          (le_refl _) (le_refl _)
-                                      have hfAll : RcIncSliceFrame st₀ st' cA
-                                          (dB + ii) (dB + ii + (hd :: ys).length) rB rA :=
-                                        hf12.trans_sub hfRec (by omega) (by simp; omega)
-                                      refine ⟨hHA, hresA, fuel + 1, hd :: ys, st', ?_,
-                                        by simp; omega, by simp [PhysState.rcIncList, hinc1, hincYs],
-                                        hfAll, hramA, hdDisjA, ?_⟩
-                                      · simp [PhysVal.asListAux, hstCell, hpbCtor, hconsNeNil, hys0]
-                                      · intro k hk
-                                        cases k with
-                                        | zero =>
-                                          simp only [Nat.add_zero, List.getElem_cons_zero]
-                                          have hne0 : dB + ii ≠ 0 := by have := hdDisj2.1; omega
-                                          have hneHdr : ∀ b < st1.cells.length, dB + ii ≠ cA b :=
-                                            fun b hb heq => hdDisj2.2.2.1 b hb ⟨by omega, by omega⟩
-                                          have hout : ¬ (dB + (ii + 1) ≤ dB + ii ∧
-                                              dB + ii < dB + (ii + 1) + ys.length) := by omega
-                                          refine ⟨vHd, ?_, hHd⟩
-                                          rw [hfRec.2.1.2 (dB + ii) hne0 hneHdr hout,
-                                            List.getElem?_set_self (by have := hdDisj1.2.1; dsimp only at *; omega)]
-                                        | succ k' =>
-                                          have hidxEq' : dB + (ii + (k' + 1)) = dB + ((ii + 1) + k') := by omega
-                                          rw [hidxEq']
-                                          simpa using hwritten k' (by simp at hk; omega)
-                  · simp only [selectArm, MutPattern.bindings, hcn, and_false, ↓reduceIte,
-                      Option.some.injEq, Prod.mk.injEq] at hselB
+          cases hcl : cC a with
+          | medium | large =>
+            rw [hcl] at hselX
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings] at hselX
+            obtain ⟨rfl, rfl⟩ := hselX
+            exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrX.toEvalExpr)
+          | small =>
+            rw [hcl] at hselX
+            simp only [valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
+              bind, Option.bind, pure, List.append_nil] at hselX
+            obtain ⟨rfl, rfl⟩ := hselX
+            cases hbrX with
+            | matchValue hreadP hselP hbrP =>
+              obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+              obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+              obtain ⟨rfl, rfl⟩ := hpEq
+              obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram₀ hgetCell htyCell
+              cases hpcEnc with
+              | free _ =>
+                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
+                  ↓reduceIte, bind, Option.bind, pure, List.append_nil] at hselP
+                obtain ⟨rfl, rfl⟩ := hselP
+                exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrP.toEvalExpr)
+              | @live rc pb mvBody _ _ hBody =>
+                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
+                  ↓reduceIte, bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP
+                obtain ⟨rfl, rfl⟩ := hselP
+                cases hbrP with
+                | matchValue hscrutB hselB hbrB =>
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
+                  cases hBody with
+                  | shell _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings] at hselB
                     obtain ⟨rfl, rfl⟩ := hselB
                     exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrB.toEvalExpr)
+                  | arr _ _ _ _ _ _ _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings] at hselB
+                    obtain ⟨rfl, rfl⟩ := hselB
+                    exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrB.toEvalExpr)
+                  | @ctor _ idx entry fieldVals _ hNeArr hce har hCtorAr hClass hfl hfields =>
+                    by_cases har2 : entry.arity = 2
+                    · rw [har2] at hfl hselB
+                      simp only [arityCtorName_two] at hselB
+                      rcases pb with ⟨pbCtor, pfs⟩
+                      dsimp only at hNeArr hce hCtorAr hfl hfields
+                      have hfvLen : fieldVals.length = 2 := hfields.length_eq.symm.trans hfl
+                      cases hfields with
+                      | nil => simp at hfvLen
+                      | @cons hd vHd pRest vRest hHd hRest =>
+                        cases hRest with
+                        | nil => simp at hfvLen
+                        | @cons tl vTl pRest2 vRest2 hTl hRest2 =>
+                          cases hRest2 with
+                          | cons _ _ => simp at hfvLen
+                          | nil =>
+                            by_cases htag : ((consIdx : Nat) : F) = (idx : F)
+                            · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                                htag, ↓reduceIte, bind, Option.bind, pure,
+                                List.cons_append, List.nil_append, List.append_nil] at hselB
+                              obtain ⟨rfl, rfl⟩ := hselB
+                              obtain ⟨eCons, hConsCe, heConsAr⟩ := hpins.hConsEntry
+                              have hconsLt : consIdx < rcLimit :=
+                                lt_trans (ctorEntry?_idx_lt hConsCe) rt.ctorsSmall
+                              have hidxLt : idx < rcLimit :=
+                                lt_trans (ctorEntry?_idx_lt hce) rt.ctorsSmall
+                              have hidxEq : consIdx = idx := smallCast_rc_inj sc hconsLt hidxLt htag
+                              subst hidxEq
+                              have hkeyEq : pbCtor.key = consC.key :=
+                                ctorKey_eq_of_ctorEntry?_same_idx hce hConsCe
+                              obtain ⟨hcOfKey, hcFields⟩ := hcS a rc ⟨pbCtor, [hd, tl]⟩ hstCell
+                              have hpbCtor : pbCtor = consC := by
+                                have h1 := hcOfKey hNeArr
+                                rw [hkeyEq, hpins.hConsOfKey, Option.some.injEq] at h1
+                                exact h1.symm
+                              cases hbrB with
+                              | @letValue _ _ _ _ _ _ midInc _ _ _ hinc hpatInc hrest1 =>
+                                obtain ⟨vInc1, _, _, _, hvHd, hv1, hfnInc⟩ :=
+                                  evalExpr_call2_inv hinc.toEvalExpr
+                                obtain ⟨hvHdEq, rfl⟩ := evalExpr_var_eq hvHd rfl
+                                subst vInc1
+                                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
+                                rcases midInc with ⟨h1, r1⟩
+                                obtain ⟨rfl, _, st1, hinc1, hf1, hram1⟩ :=
+                                  rt_rc_inc_spec sc rt hfnInc hram₀ hHd (by unfold rcLimit; omega)
+                                simp only [MutPattern.bindings, Option.some.injEq] at hpatInc
+                                subst hpatInc
+                                have hdDisj1 : SliceDisjoint st1 cA r1 dB dC :=
+                                  hf1.sliceDisjoint hdDisj
+                                cases hrest1 with
+                                | @letValue _ _ _ _ _ _ midW _ _ _ hwrite hpatW hrec =>
+                                  obtain ⟨tW, bW, lW, idxW, _, _, valW, afterW, _, hsW, hiW, hvW,
+                                    hidxWB, hidxIn, _, _, _, _, hmidW⟩ :=
+                                    evalExpr_sliceWrite_inv hwrite.toEvalExpr
+                                  obtain ⟨hswEq, rfl⟩ := evalExpr_var_eq hsW rfl
+                                  simp only [MutValue.mutSlice.injEq] at hswEq
+                                  obtain ⟨htW, hbW, hlW⟩ := hswEq; subst tW bW lW
+                                  obtain ⟨hiwEq, rfl⟩ := evalExpr_var_eq hiW rfl
+                                  simp only [MutValue.field.injEq] at hiwEq
+                                  have hiwNat : idxW = ii :=
+                                    smallCast_slice_eq_rc sc hidxWB (by omega) hiwEq
+                                  subst idxW
+                                  obtain ⟨hvWEq, rfl⟩ := evalExpr_var_eq hvW rfl
+                                  subst valW
+                                  cases hmidW
+                                  simp only [MutPattern.bindings, Option.some.injEq] at hpatW
+                                  subst hpatW
+                                  have ⟨hram2, hdDisj2⟩ :=
+                                    ramRel_write_fresh_slice (val := vHd) hram1 hdDisj1 hidxIn
+                                  cases hrec with
+                                  | call hargsRec _ hspecRec =>
+                                    cases hargsRec with
+                                    | cons ha1 hr1 =>
+                                      cases hr1 with
+                                      | cons ha2 hr2 =>
+                                        cases hr2 with
+                                        | cons ha3 hnil =>
+                                          cases hnil
+                                          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1.toEvalExpr rfl
+                                          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
+                                          obtain ⟨x1, x2, _, hx1, hx2, hop⟩ :=
+                                            evalExpr_binary_inv ha3.toEvalExpr
+                                          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
+                                          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx2
+                                          simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+                                          have haddI : (ii : F) + ((1 : Nat) : F) = ((ii + 1 : Nat) : F) := by
+                                            push_cast; ring
+                                          rw [haddI] at hspecRec
+                                          have hcTl : PhysVal.canonicalCtor ctors tl :=
+                                            hcFields tl (by simp)
+                                          have hcS1 : PhysState.canonicalCtors ctors st1 :=
+                                            hf1.canonicalCtors hcS
+                                          obtain ⟨hHA, hresA, fuel, ys, st', hys1, hfitYs, hincYs,
+                                            hfRec, hramA, hdDisjA, hwritten⟩ :=
+                                            hspecRec rfl _ tl dB dC (ii + 1) st1 cA cC rfl hram2 hTl
+                                              hcTl hcS1 hdDisj2 hdCLt (by omega)
+                                          have hys0 : PhysVal.asListAux nilC consC st₀ fuel tl = some ys :=
+                                            asListAux_of_same_live_bodies hf1.2.2.2.1 fuel tl ys hys1
+                                          have hconsNeNil : consC ≠ nilC := by
+                                            intro heq
+                                            have h1 := hpins.hConsCArity
+                                            rw [heq, hpins.hNilCArity] at h1
+                                            omega
+                                          have hf2 : RcIncSliceFrame st1 st1 cA
+                                              (dB + ii) (dB + ii + (hd :: ys).length)
+                                              r1 (r1.set (dB + ii) vHd) :=
+                                            RcIncSliceFrame.set_fresh_slice hdDisj1 hidxIn
+                                              (by omega) (by simp)
+                                          have hf12 : RcIncSliceFrame st₀ st1 cA
+                                              (dB + ii) (dB + ii + (hd :: ys).length)
+                                              rB (r1.set (dB + ii) vHd) :=
+                                            (RcIncSliceFrame.of_rcIncFrame hf1).trans_sub hf2
+                                              (le_refl _) (le_refl _)
+                                          have hfAll : RcIncSliceFrame st₀ st' cA
+                                              (dB + ii) (dB + ii + (hd :: ys).length) rB rA :=
+                                            hf12.trans_sub hfRec (by omega) (by simp; omega)
+                                          refine ⟨hHA, hresA, fuel + 1, hd :: ys, st', ?_,
+                                            by simp; omega, by simp [PhysState.rcIncList, hinc1, hincYs],
+                                            hfAll, hramA, hdDisjA, ?_⟩
+                                          · simp [PhysVal.asListAux, hstCell, hpbCtor, hconsNeNil, hys0]
+                                          · intro k hk
+                                            cases k with
+                                            | zero =>
+                                              simp only [Nat.add_zero, List.getElem_cons_zero]
+                                              have hne0 : dB + ii ≠ 0 := by have := hdDisj2.1; omega
+                                              have hneHdr : ∀ b < st1.cells.length, dB + ii ≠ cA b :=
+                                                fun b hb heq => hdDisj2.2.2.1 b hb ⟨by omega, by omega⟩
+                                              have hout : ¬ (dB + (ii + 1) ≤ dB + ii ∧
+                                                  dB + ii < dB + (ii + 1) + ys.length) := by omega
+                                              refine ⟨vHd, ?_, hHd⟩
+                                              rw [hfRec.2.1.2 (dB + ii) hne0 hneHdr hout,
+                                                List.getElem?_set_self (by have := hdDisj1.2.1; dsimp only at *; omega)]
+                                            | succ k' =>
+                                              have hidxEq' : dB + (ii + (k' + 1)) = dB + ((ii + 1) + k') := by omega
+                                              rw [hidxEq']
+                                              simpa using hwritten k' (by simp at hk; omega)
+                            · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                                htag, ↓reduceIte, bind, Option.bind] at hselB
+                              obtain ⟨rfl, rfl⟩ := hselB
+                              exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrB.toEvalExpr)
+                    · have hne2 : "A2" ≠ arityCtorName entry.arity := by
+                        intro heq; rw [← arityCtorName_two] at heq
+                        exact har2 (arityCtorName_inj heq).symm
+                      simp only [selectArm, MutPattern.bindings, hne2, and_false, ↓reduceIte,
+                        Option.some.injEq, Prod.mk.injEq] at hselB
+                      obtain ⟨rfl, rfl⟩ := hselB
+                      exact False.elim (evalExpr_letWildcard_trapAssert_impossible hbrB.toEvalExpr)
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
       rw [rt.hasListFillInc] at hnone; cases hnone
   obtain ⟨hH, hres, fuel, xs, st', haux, hfit, hinc, hf, hram', hd', hw⟩ :=
-    hall rfl mvXs pvXs dstBase dstCap i st cellAddr rfl hram henc hcanonV hcanonS hdisj hdstCapLt hiLe
+    hall rfl mvXs pvXs dstBase dstCap i st cellAddr cellClass rfl
+      hram henc hcanonV hcanonS hdisj hdstCapLt hiLe
   exact ⟨hH, hres, xs, st', asList_of_asListAux haux, hfit, hinc, hf, hram', hd', hw⟩
 
 private def ArrToListLoopOk (ctors : List IxCC.Lam.CtorInfo)
@@ -5773,62 +7273,63 @@ private def ArrToListLoopOk (ctors : List IxCC.Lam.CtorInfo)
     (s : MutStore F) (res : MutSourceValue F) (s' : MutStore F) : Prop :=
   name = rtArrToListLoopName →
   ∀ (base cap i : Nat) (pvAcc : PhysVal) (mvAcc : MutSourceValue F)
-    (st : PhysState) (cellAddr : Nat → Nat) (elems : List PhysVal),
+    (st : PhysState) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (elems : List PhysVal),
     args = [flPtr, .mutSlice valTy base cap, .field (i : F), mvAcc] →
-    RamRel ctors st cellAddr s.2 →
-    EncVal ctors cellAddr pvAcc mvAcc →
+    RamRel ctors st cellAddr cellClass s.2 →
+    EncVal ctors cellAddr cellClass pvAcc mvAcc →
     0 < base → base + cap ≤ s.2.length →
     (∀ b < st.cells.length, ¬ (base ≤ cellAddr b ∧ cellAddr b < base + cap)) →
     i < rcLimit → i ≤ cap →
     (helLen : elems.length = i) →
     (∀ k (hk : k < i), ∃ v, s.2[base + k]? = some v ∧
-      EncVal ctors cellAddr (elems[k]'(by omega)) v) →
+      EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) →
     s'.1 = s.1 ∧
-      ∃ pv' st' cellAddr',
+      ∃ pv' st' cellAddr' cellClass',
         st.allocListStep consC pvAcc elems.reverse = some (pv', st') ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' s'.2
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' s'.2
 
 /-- 13. Backward spec for `rt_arr_to_list_loop(fl, data, i, acc)`:
-walks `data` backwards from `i` down to `0`, mirroring `HeapModel.PhysState.allocListStep`
-on `elems.reverse`. -/
+walks `data` backwards from `i` down to `0`, allocating `ObjBodyS::A2(consIdx, elem, acc)` cells
+in `.small` and mirroring `HeapModel.PhysState.allocListStep` on `elems.reverse`. -/
 theorem rt_arr_to_list_loop_spec
     {ctors : List IxCC.Lam.CtorInfo} {nilIdx consIdx : Nat}
     {nilC consC : IxCC.Fir.CtorInfo} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors (some (nilIdx, consIdx)) prog)
     (hpins : ListPins ctors nilIdx consIdx nilC consC)
     {base cap i : Nat} {pvAcc : PhysVal} {mvAcc : MutSourceValue F}
-    {st : PhysState} {cellAddr : Nat → Nat} {elems : List PhysVal}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {elems : List PhysVal}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrToListLoopName
       [flPtr, .mutSlice valTy base cap, .field (i : F), mvAcc] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencAcc : EncVal ctors cellAddr pvAcc mvAcc)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencAcc : EncVal ctors cellAddr cellClass pvAcc mvAcc)
     (hBasePos : 0 < base) (hBaseEnd : base + cap ≤ ram.length)
     (hNoHdr : ∀ b < st.cells.length, ¬ (base ≤ cellAddr b ∧ cellAddr b < base + cap))
     (hiLt : i < rcLimit) (hiCap : i ≤ cap)
     (helLen : elems.length = i)
     (hElems : ∀ k (hk : k < i), ∃ v, ram[base + k]? = some v ∧
-      EncVal ctors cellAddr (elems[k]'(by omega)) v) :
+      EncVal ctors cellAddr cellClass (elems[k]'(by omega)) v) :
     heap' = heap ∧
-      ∃ pv' st' cellAddr',
+      ∃ pv' st' cellAddr' cellClass',
         st.allocListStep consC pvAcc elems.reverse = some (pv', st') ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hall : ArrToListLoopOk ctors consC rtArrToListLoopName
       [flPtr, .mutSlice valTy base cap, .field (i : F), mvAcc] (heap, ram) res (heap', ram') := by
     refine evalFn_strong_ind (ArrToListLoopOk ctors consC) ?_ hev
     intro fnName fnArgs locals body before' result after' hprep hbody
-      hname bB cC ii pvA mvA st₀ cA els hargs hram₀ hencA hbPos hbEnd hNoH hii hiC helL hEls
+      hname bB cC ii pvA mvA st₀ cA cCl els hargs hram₀ hencA hbPos hbEnd hNoH hii hiC helL hEls
     subst hname hargs
     rcases before' with ⟨hB, rB⟩; rcases after' with ⟨hA, rA⟩
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfn', _, _, rfl, rfl⟩ := fnCase
       rw [rt.hasArrToListLoop] at hfn'; cases hfn'
       simp only [fn_arr_to_list_loop, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE,
-        varE, litE, subE, bodyCtorE, List.map_cons, List.map_nil, List.zip_cons_cons,
+        varE, litE, subE, valPSE, valPtrOfE, valPtrCtorOf, bodyArityE, objBodyEnumNameOf,
+        arityCtorName_two, List.map_cons, List.map_nil, List.zip_cons_cons,
         List.zip_nil_right] at hbody
       cases hbody with
       | matchValue hscrutI hselI hbrI =>
@@ -5842,7 +7343,7 @@ theorem rt_arr_to_list_loop_spec
           cases hfin
           have helNil : els = [] := List.eq_nil_of_length_eq_zero helL
           subst helNil
-          exact ⟨rfl, pvA, st₀, cA, rfl, .refl _, hencA, hram₀⟩
+          exact ⟨rfl, pvA, st₀, cA, cCl, rfl, .refl _ _, hencA, hram₀⟩
         | succ i1 =>
           have hne0 : ((0 : Nat) : F) ≠ ((i1 + 1 : Nat) : F) := by
             intro h0; have := (smallCast_rc_eq_zero sc hii).mp h0; omega
@@ -5891,11 +7392,13 @@ theorem rt_arr_to_list_loop_spec
                 have hr1Slice : ∀ k < cC, r1[bB + k]? = rB[bB + k]? :=
                   hf1.2.1.slice_eq hbPos hNoH
                 cases hrest3 with
-                | @letValue _ _ _ _ _ _ midAlloc _ _ _ halloc hpatAlloc hrec =>
-                  obtain ⟨_, _, _, _, hvFl, hvConsBody, hfnAlloc⟩ :=
-                    evalExpr_call2_inv halloc.toEvalExpr
+                | @letValue _ _ _ _ _ _ midAlloc _ _ _ hallocWrap hpatAlloc hrec =>
+                  obtain ⟨vPtr, halloc, rfl⟩ := evalExpr_construct1_inv hallocWrap.toEvalExpr
+                  obtain ⟨_, _, _, _, hvFl, hvConsBody, hfnAlloc⟩ := evalExpr_call2_inv halloc
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
-                  obtain ⟨vE, vA', _, hvE, hvA', rfl⟩ := evalExpr_construct2_inv hvConsBody
+                  obtain ⟨vIdx, vE, vA', _, _, hvIdx, hvE, hvA', rfl⟩ :=
+                    evalExpr_construct3_inv hvConsBody
+                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hvIdx
                   obtain ⟨hvEEq, rfl⟩ := evalExpr_var_eq hvE rfl
                   subst vE
                   obtain ⟨hvAEq, rfl⟩ := evalExpr_var_eq hvA' rfl
@@ -5904,25 +7407,27 @@ theorem rt_arr_to_list_loop_spec
                   obtain ⟨eCons, hConsCe, heConsAr⟩ := hpins.hConsEntry
                   let pbCons : PhysBody :=
                     { ctor := consC, fields := [els[i1]'(by omega), pvA] }
-                  have hBodyCons : EncBody ctors cA r1 pbCons
-                      (.construct objBodyEnumName (bodyCtorName consIdx) [vLast, mvA]) :=
-                    .mk hpins.hConsNeArr hConsCe (by omega)
-                      (by rw [hpins.hConsCArity, heConsAr]) (by simp [pbCons, heConsAr])
-                      (.cons hvLastEnc (.cons hencA .nil))
-                  have hfresh : BodyFreshForRam ctors st1 cA r1 pbCons
-                      (.construct objBodyEnumName (bodyCtorName consIdx) [vLast, mvA]) :=
-                    BodyFreshForRam.of_nonArr hpins.hConsNeArr hBodyCons
-                  have hallocSpec := rt_alloc_cell_spec rt hfnAlloc hram1 hfresh
+                  have hfresh : BodyFreshForRam ctors st1 cA cCl r1 .small pbCons
+                      (.construct objBodySEnumName "A2"
+                        [.field (consIdx : F), vLast, mvA]) := by
+                    simpa [objBodyEnumNameOf, arityCtorName_two, heConsAr] using
+                      BodyFreshForRam.of_ctor (st := st1) (ram := r1) (sc := .small) (pb := pbCons)
+                        hpins.hConsNeArr hConsCe (by omega)
+                        (by rw [hpins.hConsCArity, heConsAr])
+                        (by rw [heConsAr]; rfl) (by simp [pbCons, heConsAr])
+                        (.cons hvLastEnc (.cons hencA .nil))
+                  have hallocSpec := rt_alloc_cell_of_spec rt .small hfnAlloc hram1 hfresh
                   cases hst2 : st1.allocCell pbCons with
                   | mk aNode st2 =>
                     rw [hst2] at hallocSpec
-                    obtain ⟨rfl, cA1, hext1, _, _, hencNode, hpres1, hnewAddr1, hram2⟩ := hallocSpec
+                    obtain ⟨rfl, cA1, cCl1, hext1, _, _, _, hencNode, hpres1, hnewAddr1, hram2⟩ :=
+                      hallocSpec
                     simp only [MutPattern.bindings, Option.some.injEq] at hpatAlloc
                     subst hpatAlloc
                     dsimp only at hbEnd
                     have hNoH2 : ∀ b < st2.cells.length, ¬ (bB ≤ cA1 b ∧ cA1 b < bB + cC) := by
                       intro b hb
-                      rcases hnewAddr1 b hb with ⟨hb1, hEq⟩ | hEq
+                      rcases hnewAddr1 b hb with ⟨hb1, hEq, _⟩ | ⟨hEq, _⟩
                       · rw [hEq]; exact hNoH b (by rw [← hf1.1]; exact hb1)
                       · rw [hEq, hf1.2.1.1]; omega
                     have hr2Slice : ∀ k < cC, r2[bB + k]? = rB[bB + k]? := by
@@ -5946,8 +7451,8 @@ theorem rt_arr_to_list_loop_spec
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2.toEvalExpr rfl
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha3.toEvalExpr rfl
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha4.toEvalExpr rfl
-                              obtain ⟨hHA, pv', st', cA2, hstepRec, hext2, hencRes, hramA⟩ :=
-                                hspecRec rfl bB cC i1 (.ptr aNode) _ st2 cA1 (els.take i1) rfl
+                              obtain ⟨hHA, pv', st', cA2, cCl2, hstepRec, hext2, hencRes, hramA⟩ :=
+                                hspecRec rfl bB cC i1 (.ptr aNode) _ st2 cA1 cCl1 (els.take i1) rfl
                                   hram2 hencNode hbPos
                                   (by have := hpres1.1; rw [hf1.2.1.1] at this; dsimp only; omega)
                                   hNoH2 (by omega) (by omega)
@@ -5957,21 +7462,31 @@ theorem rt_arr_to_list_loop_spec
                                     refine ⟨vk, ?_, by simpa using hvkEnc.mono hext1⟩
                                     rw [hr2Slice k (by omega)]
                                     simpa using hvkGet)
-                              refine ⟨hHA, pv', st', cA2, ?_, hext1.trans hext2, hencRes, hramA⟩
+                              refine ⟨hHA, pv', st', cA2, cCl2, ?_, hext1.trans hext2, hencRes, hramA⟩
                               rw [reverse_eq_cons_take_reverse helL]
                               simp [PhysState.allocListStep, hinc1, pbCons, hst2, hstepRec]
     · obtain ⟨_, hnone, _, _, _⟩ := mapCase
       rw [rt.hasArrToListLoop] at hnone; cases hnone
-  exact hall rfl base cap i pvAcc mvAcc st cellAddr elems rfl
+  exact hall rfl base cap i pvAcc mvAcc st cellAddr cellClass elems rfl
     hram hencAcc hBasePos hBaseEnd hNoHdr hiLt hiCap helLen hElems
 
 end ListArrayLoopSpecs
 
 end ListArrayLoops
-
 /-! ## 8. Dynamic `MutSlice<Val>` Array Primitive Entry Specs (All 12 `ArrOp`s) -/
 
 section ArrOpHelpers
+
+private theorem ne_valPtrCtorOf_N (sc : SizeClass) : "N" ≠ valPtrCtorOf sc := by
+  cases sc <;> decide
+
+private theorem encVal_ptr_small {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {a : Nat}
+    (hClass : cellClass a = .small) (hLive : 0 < cellAddr a) :
+    EncVal (F := F) ctors cellAddr cellClass (.ptr a)
+      (.construct valEnumName "PS" [cellPtrOf .small cellAddr a]) := by
+  simpa [hClass, valPtrCtorOf] using
+    EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLive
 
 theorem physPvals_map_val : ∀ (xs : List PhysVal), physPvals (xs.map .val) = some xs
   | [] => rfl
@@ -5988,17 +7503,17 @@ theorem asArr_ptr_arr {st : PhysState} {a rc len : Nat} {pb : PhysBody}
   simp [PhysVal.asArr, hcell, hctor, IxCC.Fir.arrInfo]
 
 theorem freshArrBody_of_slice {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {cellAddr : Nat → Nat} {ram : MutRam F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ram : MutRam F}
     {base cap len : Nat} {elems : List PhysVal}
     (hdisj : SliceDisjoint st cellAddr ram base cap)
     (hLenPos : 1 ≤ len) (hLenLeCap : len ≤ cap) (hCapLt : cap < rcLimit)
     (hLenEq : elems.length = len)
     (hElems : ∀ j (hj : j < len),
-      ∃ v, ram[base + j]? = some v ∧ EncVal ctors cellAddr (elems[j]'(by omega)) v)
+      ∃ v, ram[base + j]? = some v ∧ EncVal ctors cellAddr cellClass (elems[j]'(by omega)) v)
     (hPad : ∀ j, len ≤ j → j < cap →
       ∃ v, ram[base + j]? = some v ∧ v.type = valTy ∧ v.wellFormed (repEnums ctors) = true) :
-    BodyFreshForRam ctors st cellAddr ram (physArrBody elems)
-      (.construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]) := by
+    BodyFreshForRam ctors st cellAddr cellClass ram .small (physArrBody elems)
+      (.construct objBodySEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]) := by
   refine BodyFreshForRam.of_arr ?_ hdisj
   refine .arr (by simp [physArrBody, hLenEq]) hLenPos hLenLeCap hCapLt
     (by simp [physArrBody, hLenEq]) hdisj.1 hdisj.2.1
@@ -6263,14 +7778,14 @@ private theorem evalExpr_clampU64ToLen_inv
 theorem rt_arr_empty_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvCap : PhysVal} {mvCap : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvCap : PhysVal} {mvCap : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrEmptyName [mvCap] (heap, ram) res (heap', ram'))
-    (henc : EncVal ctors cellAddr pvCap mvCap) :
+    (henc : EncVal ctors cellAddr cellClass pvCap mvCap) :
     heap' = heap ∧ ram' = ram ∧
       (∀ lc, st.evalArr 0 .empty [pvCap] lc =
         some (.imm (.ctor0 (IxCC.Fir.arrInfo 0)), st)) ∧
-      EncVal ctors cellAddr (.imm (.ctor0 (IxCC.Fir.arrInfo 0))) res := by
+      EncVal ctors cellAddr cellClass (.imm (.ctor0 (IxCC.Fir.arrInfo 0))) res := by
   have hfnBody := evalFn_fn_inv rt.hasArrEmpty hev
   simp only [fn_arr_empty, MutFunction.map, MutExpr.map, MutPattern.map, varE, valArr0E, pValN,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
@@ -6288,8 +7803,12 @@ theorem rt_arr_empty_spec
       simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asNat, physPvals,
         PhysState.placeArr, PhysState.placeEmpty, IxCC.Own.Plain.arrSig, physConsumedVals,
         PhysState.rcDecList]
-    | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+    | erased | ctor0 _ _ _ _ | arr0 =>
       simp only [selectArm, MutPattern.bindings] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      exact False.elim (trapValE_impossible hbr)
+    | ptr _ =>
+      simp only [selectArm, MutPattern.bindings, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hsel
       obtain ⟨rfl, rfl⟩ := hsel
       exact False.elim (trapValE_impossible hbr)
 
@@ -6299,32 +7818,36 @@ and `simHeap_replicate_opt_backward` (`2 ≤ n`). -/
 theorem rt_arr_replicate_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvN pvV : PhysVal} {mvN mvV : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvN pvV : PhysVal} {mvN mvV : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrReplicateName [flPtr, mvN, mvV] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencN : EncVal ctors cellAddr pvN mvN)
-    (hencV : EncVal ctors cellAddr pvV mvV) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencN : EncVal ctors cellAddr cellClass pvN mvN)
+    (hencV : EncVal ctors cellAddr cellClass pvV mvV) :
     heap' = heap ∧
-      ∃ (n : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (n : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         pvN = .imm (.lit (.nat n)) ∧ n < rcLimit ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' ∧
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' ∧
         ((n = 0 ∧ ∃ fuel, ∀ lc, st.evalArr fuel .replicate [pvN, pvV] lc = some (pv', st')) ∨
          (n = 1 ∧ ∃ a, pv' = .ptr a ∧ st.allocCell (physArrBody [pvV]) = (a, st')) ∨
          (2 ≤ n ∧ ∃ st₁ a, st.rcInc pvV (n - 1) = some st₁ ∧
            pv' = .ptr a ∧ st₁.allocCell (physArrBody (List.replicate n pvV)) = (a, st'))) := by
   have hfnBody := evalFn_fn_inv rt.hasArrReplicate hev
   simp only [fn_arr_replicate, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE,
-    litE, subE, bodyArrE, valArr0E, pValN, List.map_cons, List.map_nil, List.zip_cons_cons,
+    litE, subE, bodyArrE, valArr0E, valPSE, valPtrOfE, valPtrCtorOf, pValN, List.map_cons, List.map_nil, List.zip_cons_cons,
     List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutN hselN hbrN =>
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutN rfl
     cases hencN with
-    | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+    | erased | ctor0 _ _ _ _ | arr0 =>
       simp only [selectArm, MutPattern.bindings] at hselN
+      obtain ⟨rfl, rfl⟩ := hselN
+      exact False.elim (trapValE_impossible hbrN)
+    | ptr _ =>
+      simp only [selectArm, MutPattern.bindings, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselN
       obtain ⟨rfl, rfl⟩ := hselN
       exact False.elim (trapValE_impossible hbrN)
     | @nat n nLo nHi hU64 =>
@@ -6373,8 +7896,8 @@ theorem rt_arr_replicate_spec
               obtain ⟨rfl, _, fuel, st1, hdec1, _, hram1⟩ := rt_rc_dec_spec sc rt hfnDec hram hencV
               obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hretArr0
               cases hfin
-              refine ⟨rfl, 0, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st1, cellAddr, rfl, hnRc,
-                .refl _, .arr0, hram1, Or.inl ⟨rfl, fuel, fun lc => ?_⟩⟩
+              refine ⟨rfl, 0, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st1, cellAddr, cellClass, rfl, hnRc,
+                .refl _ _, .arr0, hram1, Or.inl ⟨rfl, fuel, fun lc => ?_⟩⟩
               simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asNat, physPvals,
                 PhysState.placeArr, PhysState.placeEmpty, IxCC.Own.Plain.arrSig, physConsumedVals, hdec1]
             · have h0ne : ((0 : Nat) : F) ≠ (n : F) := fun h0 =>
@@ -6397,9 +7920,9 @@ theorem rt_arr_replicate_spec
                 simp only [h1ne0, ↓reduceIte, encVal_type hencV] at hcallAlloc
                 rw [hmidAlloc] at hcallAlloc
                 have ⟨hram1, hdisj1⟩ := ramRel_allocSlice hram mvV 1
-                have hfresh : BodyFreshForRam ctors st cellAddr (ram ++ List.replicate 1 mvV)
+                have hfresh : BodyFreshForRam ctors st cellAddr cellClass (ram ++ List.replicate 1 mvV) .small
                     (physArrBody [pvV])
-                    (.construct objBodyEnumName "Arr"
+                    (.construct objBodySEnumName "Arr"
                       [.field ((1 : Nat) : F), .mutSlice valTy ram.length 1]) := by
                   refine freshArrBody_of_slice hdisj1 (le_refl 1) (le_refl 1)
                     (by unfold rcLimit; omega) rfl ?_ (fun _ h1 h2 => by omega)
@@ -6407,17 +7930,18 @@ theorem rt_arr_replicate_spec
                   have hj0 : j = 0 := by omega
                   subst hj0
                   exact ⟨mvV, by simp, hencV⟩
-                obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                 obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                 obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hvL
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                have halloc := rt_alloc_cell_spec rt hfnAlloc hram1 hfresh
+                have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hram1 hfresh
                 cases hst' : st.allocCell (physArrBody [pvV]) with
                 | mk aNew st' =>
                   rw [hst'] at halloc
-                  obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-                  exact ⟨rfl, 1, .ptr aNew, st', cellAddr', rfl, hnRc, hext, hencRes, hram',
+                  obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+                  exact ⟨rfl, 1, .ptr aNew, st', cellAddr', cellClass', rfl, hnRc, hext, hencRes, hram',
                     Or.inr (Or.inl ⟨rfl, aNew, rfl, rfl⟩)⟩
               · have h1ne : ((1 : Nat) : F) ≠ (n : F) := fun h1 =>
                   hn1 ((smallCast_rc_eq_one sc hnRc).mp h1)
@@ -6451,9 +7975,9 @@ theorem rt_arr_replicate_spec
                 simp only [hn0, ↓reduceIte, encVal_type hencV] at hcallAlloc
                 rw [hmidAlloc] at hcallAlloc
                 have ⟨hram2, hdisj2⟩ := ramRel_allocSlice hram1 mvV n
-                have hfresh : BodyFreshForRam ctors st1 cellAddr (r1 ++ List.replicate n mvV)
+                have hfresh : BodyFreshForRam ctors st1 cellAddr cellClass (r1 ++ List.replicate n mvV) .small
                     (physArrBody (List.replicate n pvV))
-                    (.construct objBodyEnumName "Arr"
+                    (.construct objBodySEnumName "Arr"
                       [.field (n : F), .mutSlice valTy r1.length n]) := by
                   refine freshArrBody_of_slice hdisj2 (by omega) (le_refl n) hnRc
                     (by simp) ?_ (fun _ h1 h2 => by omega)
@@ -6461,17 +7985,18 @@ theorem rt_arr_replicate_spec
                   refine ⟨mvV, ?_, by simpa using hencV⟩
                   rw [List.getElem?_append_right (by omega)]
                   simp [hj]
-                obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                 obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                 obtain ⟨hvLEq, rfl⟩ := evalExpr_var_eq hvL rfl; rw [hnLoEq] at hvLEq; subst vL
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                have halloc := rt_alloc_cell_spec rt hfnAlloc hram2 hfresh
+                have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hram2 hfresh
                 cases hst' : st1.allocCell (physArrBody (List.replicate n pvV)) with
                 | mk aNew st' =>
                   rw [hst'] at halloc
-                  obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-                  exact ⟨rfl, n, .ptr aNew, st', cellAddr', rfl, hnRc, hext, hencRes, hram',
+                  obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+                  exact ⟨rfl, n, .ptr aNew, st', cellAddr', cellClass', rfl, hnRc, hext, hencRes, hram',
                     Or.inr (Or.inr ⟨hnGe2, st1, aNew, hinc1, rfl, hst'⟩)⟩
         · simp only [selectArm, MutPattern.bindings] at hselHi
           rw [ite_eq_right_of_eq_false _ _ (eq_false hhi0)] at hselHi
@@ -6483,17 +8008,17 @@ theorem rt_arr_replicate_spec
 theorem rt_arr_size_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA : PhysVal} {mvA : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA : PhysVal} {mvA : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrSizeName [mvA] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA) :
     heap' = heap ∧ ram' = ram ∧
       ∃ pv', (∀ lc, st.evalArr 0 .size [pvA] lc = some (pv', st)) ∧
-        EncVal ctors cellAddr pv' res := by
+        EncVal ctors cellAddr cellClass pv' res := by
   have hfnBody := evalFn_fn_inv rt.hasArrSize hev
   simp only [fn_arr_size, MutFunction.map, MutExpr.map, MutPattern.map, varE, litE, valNE,
-    pValArr0, pValP, pCellLive, pCellFree, pBodyArr,
+    pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutA hselA hbrA =>
@@ -6516,7 +8041,13 @@ theorem rt_arr_size_spec
       simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, asArr_arr0,
         IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList]
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -6524,9 +8055,9 @@ theorem rt_arr_size_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -6541,13 +8072,16 @@ theorem rt_arr_size_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselB
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor _ hLenLeCap hCapLt hFieldsLen _ _ _ _ =>
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @arr _ len base cap hCtor _ hLenLeCap hCapLt hFieldsLen _ _ _ _ =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, and_self,
                 ↓reduceIte, bind, Option.bind, pure, List.append_nil,
                 Option.some.injEq, Prod.mk.injEq] at hselB
@@ -6568,18 +8102,18 @@ theorem rt_arr_size_spec
 theorem rt_arr_get_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA pvIdx : PhysVal} {mvA mvIdx : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA pvIdx : PhysVal} {mvA mvIdx : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrGetName [mvA, mvIdx] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA)
-    (hencIdx : EncVal ctors cellAddr pvIdx mvIdx) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA)
+    (hencIdx : EncVal ctors cellAddr cellClass pvIdx mvIdx) :
     heap' = heap ∧ ram' = ram ∧
       ∃ pv', (∀ lc, st.evalArr 0 .get [pvA, pvIdx] lc = some (pv', st)) ∧
-        EncVal ctors cellAddr pv' res := by
+        EncVal ctors cellAddr cellClass pv' res := by
   have hfnBody := evalFn_fn_inv rt.hasArrGet hev
   simp only [fn_arr_get, MutFunction.map, MutExpr.map, MutPattern.map, varE,
-    pValP, pValArr0, pValN, pCellLive, pCellFree, pBodyArr,
+    pValPS, pValPtrOf, valPtrCtorOf, pValArr0, pValN, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutA hselA hbrA =>
@@ -6590,7 +8124,13 @@ theorem rt_arr_get_spec
       obtain ⟨rfl, rfl⟩ := hselA
       exact False.elim (trapValE_impossible hbrA)
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -6598,9 +8138,9 @@ theorem rt_arr_get_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -6615,13 +8155,16 @@ theorem rt_arr_get_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselB
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor _ hLenLeCap hCapLt hFieldsLen _ _ hElems _ =>
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @arr _ len base cap hCtor _ hLenLeCap hCapLt hFieldsLen _ _ hElems _ =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
                 pure, List.cons_append, List.nil_append] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
@@ -6629,8 +8172,12 @@ theorem rt_arr_get_spec
               | matchValue hscrutI hselI hbrI =>
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutI rfl
                 cases hencIdx with
-                | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+                | erased | ctor0 _ _ _ _ | arr0 =>
                   simp only [selectArm, MutPattern.bindings] at hselI
+                  obtain ⟨rfl, rfl⟩ := hselI
+                  exact False.elim (trapValE_impossible hbrI)
+                | ptr _ =>
+                  simp only [selectArm, MutPattern.bindings, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselI
                   obtain ⟨rfl, rfl⟩ := hselI
                   exact False.elim (trapValE_impossible hbrI)
                 | @nat idx iLo iHi hU64 =>
@@ -6707,19 +8254,19 @@ dispatches to `evalArr` (unique in-place `rc = 1`) and `simHeap_set_cow_decFirst
 theorem rt_arr_set_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA pvIdx pvV : PhysVal}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA pvIdx pvV : PhysVal}
     {mvA mvIdx mvV : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrSetName [flPtr, mvA, mvIdx, mvV] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA)
-    (hencIdx : EncVal ctors cellAddr pvIdx mvIdx)
-    (hencV : EncVal ctors cellAddr pvV mvV) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA)
+    (hencIdx : EncVal ctors cellAddr cellClass pvIdx mvIdx)
+    (hencV : EncVal ctors cellAddr cellClass pvV mvV) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' ∧
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' ∧
         ((∃ fuel, ∀ lc, st.evalArr fuel .set [pvA, pvIdx, pvV] lc = some (pv', st')) ∨
          (∃ (a rc idx aNew fuel : Nat) (pb : PhysBody) (st₁ st₂ : PhysState),
            pvA = .ptr a ∧ pvIdx = .imm (.lit (.nat idx)) ∧
@@ -6731,7 +8278,7 @@ theorem rt_arr_set_spec
            pv' = .ptr aNew)) := by
   have hfnBody := evalFn_fn_inv rt.hasArrSet hev
   simp only [fn_arr_set, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    addE, bodyArrE, valPE, valEE, pValP, pValArr0, pValN, pCellLive, pCellFree, pBodyArr,
+    addE, bodyArrE, valPSE, valPtrOfE, valEE, pValPS, pValPtrOf, valPtrCtorOf, pValArr0, pValN, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutA hselA hbrA =>
@@ -6742,7 +8289,13 @@ theorem rt_arr_set_spec
       obtain ⟨rfl, rfl⟩ := hselA
       exact False.elim (trapValE_impossible hbrA)
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -6750,9 +8303,9 @@ theorem rt_arr_set_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -6767,13 +8320,16 @@ theorem rt_arr_set_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselB
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                 hBasePos hBaseEnd hElems hSlots =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
                 pure, List.cons_append, List.nil_append] at hselB
@@ -6782,8 +8338,12 @@ theorem rt_arr_set_spec
               | matchValue hscrutI hselI hbrI =>
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutI rfl
                 cases hencIdx with
-                | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+                | erased | ctor0 _ _ _ _ | arr0 =>
                   simp only [selectArm, MutPattern.bindings] at hselI
+                  obtain ⟨rfl, rfl⟩ := hselI
+                  exact False.elim (trapValE_impossible hbrI)
+                | ptr _ =>
+                  simp only [selectArm, MutPattern.bindings, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselI
                   obtain ⟨rfl, rfl⟩ := hselI
                   exact False.elim (trapValE_impossible hbrI)
                 | @nat idx iLo iHi hU64 =>
@@ -6859,15 +8419,15 @@ theorem rt_arr_set_spec
                               subst idxW
                               obtain ⟨hvWEq, rfl⟩ := evalExpr_var_eq hvW rfl; subst valW
                               rw [hmidW] at hrest2
-                              have hBodyArr : EncBody ctors cellAddr ram pb
-                                  (.construct objBodyEnumName "Arr"
+                              have hBodyArr : EncBody ctors cellAddr cellClass ram .small pb
+                                  (.construct objBodySEnumName "Arr"
                                     [.field (len : F), .mutSlice valTy base cap]) :=
                                 .arr hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                                   hBasePos hBaseEnd hElems hSlots
                               have hram1 : RamRel ctors
-                                  (st.reuseInPlace a (physArrBody (pb.fields.set idx pvV))) cellAddr
+                                  (st.reuseInPlace a (physArrBody (pb.fields.set idx pvV))) cellAddr cellClass
                                   (ram.set (base + idx) mvV) :=
-                                ramRel_arr_set_inPlace sc hram haLt (by omega) hgetCell
+                                ramRel_arr_set_inPlace sc hram haLt hClassA (by omega) hgetCell
                                   hBodyArr hilt hencV
                               obtain ⟨_, midDec, hcallDec, hretP⟩ := evalExpr_seq_inv hrest2
                               obtain ⟨_, _, _, _, hvFl, hvOld, hfnDec⟩ := evalExpr_call2_inv hcallDec
@@ -6879,7 +8439,7 @@ theorem rt_arr_set_spec
                               obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hretP
                               obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
                               cases hfin
-                              refine ⟨rfl, .ptr a, st2, cellAddr, .refl _, .ptr hLive, hram2,
+                              refine ⟨rfl, .ptr a, st2, cellAddr, cellClass, .refl _ _, encVal_ptr_small hClassA hLive, hram2,
                                 Or.inl ⟨fuel, fun lc => ?_⟩⟩
                               have hsetList : (pb.fields.map PhysPVal.val).set idx (.val pvV) =
                                   (pb.fields.set idx pvV).map PhysPVal.val := by
@@ -7010,10 +8570,10 @@ theorem rt_arr_set_spec
                               rw [hmidW] at hrest4
                               have ⟨hramW, hdisjW⟩ :=
                                 ramRel_write_fresh_slice (val := mvV) hramC2 hdisjC2 hilt
-                              have hfreshW : BodyFreshForRam ctors st1 cellAddr
-                                  (rC2.set (ram.length + idx) mvV)
+                              have hfreshW : BodyFreshForRam ctors st1 cellAddr cellClass
+                                  (rC2.set (ram.length + idx) mvV) .small
                                   (physArrBody (pb.fields.set idx pvV))
-                                  (.construct objBodyEnumName "Arr"
+                                  (.construct objBodySEnumName "Arr"
                                     [.field (len : F), .mutSlice valTy ram.length len]) := by
                                 refine freshArrBody_of_slice hdisjW hLenPos (le_refl len)
                                   (by omega) (by simp [hFieldsLen]) ?_ (fun _ h1 h2 => by omega)
@@ -7052,18 +8612,18 @@ theorem rt_arr_set_spec
                                 rt_rc_dec_spec sc rt hfnDec hramW (.ptr hLive)
                               have hfreshDec := BodyFreshForRam.of_decFrame hfDec hfreshW
                               -- Allocate new array cell
-                              obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ :=
-                                evalExpr_call2_inv hcallAlloc
+                              obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                              obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                               obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvNewBody
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                              have halloc := rt_alloc_cell_spec rt hfnAlloc hramDec hfreshDec
+                              have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramDec hfreshDec
                               cases hst' : st2.allocCell (physArrBody (pb.fields.set idx pvV)) with
                               | mk aNew st' =>
                                 rw [hst'] at halloc
-                                obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-                                refine ⟨rfl, .ptr aNew, st', cellAddr', hext, hencRes, hram',
+                                obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+                                refine ⟨rfl, .ptr aNew, st', cellAddr', cellClass', hext, hencRes, hram',
                                   Or.inr ⟨a, rc', idx, aNew, fuel, pb, st1, st2, rfl, rfl,
                                     hrcEq ▸ hstCell, by simp [hCtor, IxCC.Fir.arrInfo],
                                     by omega, rcIncList_append hincTake hincDrop, hdecA, hst', rfl⟩⟩
@@ -7087,17 +8647,17 @@ and 2× geometric grow), and `simHeap_push_cow_decFirst_backward` (`rc ≥ 2`). 
 theorem rt_arr_push_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA pvV : PhysVal} {mvA mvV : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA pvV : PhysVal} {mvA mvV : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrPushName [flPtr, mvA, mvV] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA)
-    (hencV : EncVal ctors cellAddr pvV mvV) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA)
+    (hencV : EncVal ctors cellAddr cellClass pvV mvV) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' ∧
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' ∧
         ((∃ a, pvA = .imm (.ctor0 (IxCC.Fir.arrInfo 0)) ∧
            pv' = .ptr a ∧ st.allocCell (physArrBody [pvV]) = (a, st')) ∨
          (∃ fuel, ∀ lc, st.evalArr fuel .push [pvA, pvV] lc = some (pv', st')) ∨
@@ -7109,7 +8669,7 @@ theorem rt_arr_push_spec
            pv' = .ptr aNew)) := by
   have hfnBody := evalFn_fn_inv rt.hasArrPush hev
   simp only [fn_arr_push, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    cellLiveE, bodyArrE, valPE, valEE, pValArr0, pValP, pCellLive, pCellFree, pBodyArr,
+    cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valEE, pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutA hselA hbrA =>
@@ -7148,10 +8708,10 @@ theorem rt_arr_push_spec
       obtain ⟨hvWEq, rfl⟩ := evalExpr_var_eq hvW rfl; subst valW
       rw [hmidW] at hcallAlloc
       have ⟨hram2, hdisj2⟩ := ramRel_write_fresh_slice (idx := 0) (val := mvV) hram1 hdisj1 (by omega)
-      have hfresh : BodyFreshForRam ctors st cellAddr
-          ((ram ++ List.replicate 4 (MutValue.construct valEnumName "E" [])).set (ram.length + 0) mvV)
+      have hfresh : BodyFreshForRam ctors st cellAddr cellClass
+          ((ram ++ List.replicate 4 (MutValue.construct valEnumName "E" [])).set (ram.length + 0) mvV) .small
           (physArrBody [pvV])
-          (.construct objBodyEnumName "Arr"
+          (.construct objBodySEnumName "Arr"
             [.field ((1 : Nat) : F), .mutSlice valTy ram.length 4]) := by
         refine freshArrBody_of_slice hdisj2 (le_refl 1) (by omega)
           (by unfold rcLimit; omega) rfl ?_ ?_
@@ -7161,25 +8721,32 @@ theorem rt_arr_push_spec
           exact ⟨mvV, List.getElem?_set_self (by simp), hencV⟩
         · intro j hge hlt
           refine ⟨MutValue.construct valEnumName "E" [], ?_,
-            encVal_type (ctors := ctors) (cellAddr := cellAddr) EncVal.erased,
-            encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) EncVal.erased⟩
+            encVal_type (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased,
+            encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased⟩
           rw [List.getElem?_set_ne (by omega), List.getElem?_append_right (by omega),
             Nat.add_sub_cancel_left, List.getElem?_replicate]
           simp only [hlt, ↓reduceIte]
-      obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+      obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+      obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
       obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hvL
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-      have halloc := rt_alloc_cell_spec rt hfnAlloc hram2 hfresh
+      have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hram2 hfresh
       cases hst' : st.allocCell (physArrBody [pvV]) with
       | mk aNew st' =>
         rw [hst'] at halloc
-        obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-        exact ⟨rfl, .ptr aNew, st', cellAddr', hext, hencRes, hram',
+        obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+        exact ⟨rfl, .ptr aNew, st', cellAddr', cellClass', hext, hencRes, hram',
           Or.inl ⟨aNew, rfl, rfl, rfl⟩⟩
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -7187,9 +8754,9 @@ theorem rt_arr_push_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -7204,13 +8771,16 @@ theorem rt_arr_push_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselB
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                 hBasePos hBaseEnd hElems hSlots =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
                 pure, List.cons_append, List.nil_append] at hselB
@@ -7220,8 +8790,8 @@ theorem rt_arr_push_spec
                 obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
                 have hne0 : ((0 : Nat) : F) ≠ (rc : F) := fun h0 => by
                   have := (smallCast_rc_eq_zero sc hRcLt).mp h0; omega
-                have hBodyArr : EncBody ctors cellAddr ram pb
-                    (.construct objBodyEnumName "Arr"
+                have hBodyArr : EncBody ctors cellAddr cellClass ram .small pb
+                    (.construct objBodySEnumName "Arr"
                       [.field (len : F), .mutSlice valTy base cap]) :=
                   .arr hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos hBaseEnd hElems hSlots
                 by_cases hrc1 : rc = 1
@@ -7302,14 +8872,14 @@ theorem rt_arr_push_spec
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL3 rfl
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD3 rfl
                       obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                      simp only [cellPtr, MutValue.mutPtr.injEq] at hpWEq
+                      simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpWEq
                       obtain ⟨rfl, rfl⟩ := hpWEq
                       rw [hmidWP] at hretP
                       obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hretP
                       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
                       cases hfin
                       have hram' := ramRel_arr_inplace_same_slice
-                        (len' := len + 1) (newFields := pb.fields ++ [pvV]) hram haLt hgetCell hBodyArr
+                        (len' := len + 1) (newFields := pb.fields ++ [pvV]) hram haLt hClassA hgetCell hBodyArr
                         hltCap (encVal_type hencV) (encVal_wellFormed hencV)
                         (by omega) (by omega) (by simp [hFieldsLen]) (fun j hj => by
                           by_cases hjEq : j = len
@@ -7323,7 +8893,7 @@ theorem rt_arr_push_spec
                             have hlt' : j < pb.fields.length := by omega
                             rw [List.getElem_append_left hlt']; exact hvjEnc)
                       exact ⟨rfl, .ptr a, st.reuseInPlace a (physArrBody (pb.fields ++ [pvV])),
-                        cellAddr, .refl _, .ptr hLive, hram', Or.inr (Or.inl ⟨0, hevalPushInPlace⟩)⟩
+                        cellAddr, cellClass, .refl _ _, encVal_ptr_small hClassA hLive, hram', Or.inr (Or.inl ⟨0, hevalPushInPlace⟩)⟩
                     · -- 2× geometric grow (`len = cap`)
                       have hdec : decide (len < cap) = false := decide_eq_false hltCap
                       have h1ne0 : ((1 : Nat) : F) ≠ ((0 : Nat) : F) := by simp
@@ -7395,10 +8965,10 @@ theorem rt_arr_push_spec
                       dsimp only at hrest5
                       have ⟨hram3, hdisj3⟩ :=
                         ramRel_write_fresh_slice (idx := len) (val := mvV) hram2 hdisj2 (by omega)
-                      have hfresh3 : BodyFreshForRam ctors st cellAddr
-                          (rCM.set (ram.length + len) mvV)
+                      have hfresh3 : BodyFreshForRam ctors st cellAddr cellClass
+                          (rCM.set (ram.length + len) mvV) .small
                           (physArrBody (pb.fields ++ [pvV]))
-                          (.construct objBodyEnumName "Arr"
+                          (.construct objBodySEnumName "Arr"
                             [.field ((len + 1 : Nat) : F), .mutSlice valTy ram.length (cap + cap)]) := by
                         refine freshArrBody_of_slice hdisj3 (by omega) (by omega) hnewCapRc
                           (by simp [hFieldsLen]) ?_ ?_
@@ -7420,8 +8990,8 @@ theorem rt_arr_push_spec
                               rw [List.getElem_append_left hlt']; exact hvjEnc
                         · intro j hge hlt
                           refine ⟨MutValue.construct valEnumName "E" [], ?_,
-                            encVal_type (ctors := ctors) (cellAddr := cellAddr) EncVal.erased,
-                            encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) EncVal.erased⟩
+                            encVal_type (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased,
+                            encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased⟩
                           rw [List.getElem?_set_ne (by omega),
                             hframeCM (ram.length + j) (by omega),
                             List.getElem?_append_right (by omega),
@@ -7438,22 +9008,22 @@ theorem rt_arr_push_spec
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL3 rfl
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD3 rfl
                       obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                      simp only [cellPtr, MutValue.mutPtr.injEq] at hpWEq
+                      simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpWEq
                       obtain ⟨rfl, rfl⟩ := hpWEq
                       rw [hmidWP] at hretP
                       obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hretP
                       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
                       cases hfin
                       have hram' : RamRel ctors
-                          (st.reuseInPlace a (physArrBody (pb.fields ++ [pvV]))) cellAddr
+                          (st.reuseInPlace a (physArrBody (pb.fields ++ [pvV]))) cellAddr cellClass
                           ((rCM.set (ram.length + len) mvV).set (cellAddr a)
-                            (.construct cellEnumName "Live"
-                              [.field ((1 : Nat) : F), .construct objBodyEnumName "Arr"
+                            (.construct cellSEnumName "Live"
+                              [.field ((1 : Nat) : F), .construct objBodySEnumName "Arr"
                                 [.field ((len + 1 : Nat) : F),
                                  .mutSlice valTy ram.length (cap + cap)]])) :=
-                        ramRel_set_cell_fresh hram3 haLt (le_refl 1) (by unfold rcLimit; omega) hfresh3
+                        ramRel_set_cell_fresh hram3 haLt hClassA (le_refl 1) (by unfold rcLimit; omega) hfresh3
                       exact ⟨rfl, .ptr a, st.reuseInPlace a (physArrBody (pb.fields ++ [pvV])),
-                        cellAddr, .refl _, .ptr hLive, hram', Or.inr (Or.inl ⟨0, hevalPushInPlace⟩)⟩
+                        cellAddr, cellClass, .refl _ _, encVal_ptr_small hClassA hLive, hram', Or.inr (Or.inl ⟨0, hevalPushInPlace⟩)⟩
                 · -- Shared CoW push (`rc ≥ 2`)
                   have hne1 : ((1 : Nat) : F) ≠ (rc : F) := fun h1 =>
                     hrc1 ((smallCast_rc_eq_one sc hRcLt).mp h1)
@@ -7524,10 +9094,10 @@ theorem rt_arr_push_spec
                   dsimp only at hrest4
                   have ⟨hramW, hdisjW⟩ :=
                     ramRel_write_fresh_slice (idx := len) (val := mvV) hramC hdisjC (by omega)
-                  have hfreshW : BodyFreshForRam ctors st1 cellAddr
-                      (rC.set (ram.length + len) mvV)
+                  have hfreshW : BodyFreshForRam ctors st1 cellAddr cellClass
+                      (rC.set (ram.length + len) mvV) .small
                       (physArrBody (pb.fields ++ [pvV]))
-                      (.construct objBodyEnumName "Arr"
+                      (.construct objBodySEnumName "Arr"
                         [.field ((len + 1 : Nat) : F), .mutSlice valTy ram.length (len + 1)]) := by
                     refine freshArrBody_of_slice hdisjW (by omega) (le_refl (len + 1)) hlen1Rc
                       (by simp [hFieldsLen]) ?_ (fun _ h1 h2 => by omega)
@@ -7555,17 +9125,18 @@ theorem rt_arr_push_spec
                   obtain ⟨rfl, _, fuel, st2, hdecA, hfDec, hramDec⟩ :=
                     rt_rc_dec_spec sc rt hfnDec hramW (.ptr hLive)
                   have hfreshDec := BodyFreshForRam.of_decFrame hfDec hfreshW
-                  obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                  obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                  obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                   obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvNewBody
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                  have halloc := rt_alloc_cell_spec rt hfnAlloc hramDec hfreshDec
+                  have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramDec hfreshDec
                   cases hst' : st2.allocCell (physArrBody (pb.fields ++ [pvV])) with
                   | mk aNew st' =>
                     rw [hst'] at halloc
-                    obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-                    exact ⟨rfl, .ptr aNew, st', cellAddr', hext, hencRes, hram',
+                    obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+                    exact ⟨rfl, .ptr aNew, st', cellAddr', cellClass', hext, hencRes, hram',
                       Or.inr (Or.inr ⟨a, rc', aNew, fuel, pb, st1, st2, rfl,
                         hrcEq ▸ hstCell, by simp [hCtor, IxCC.Fir.arrInfo],
                         hincFields, hdecA, hst', rfl⟩)⟩
@@ -7576,16 +9147,16 @@ and `simHeap_pop_cow_decFirst_backward` (shared CoW `len ≥ 2 ∧ rc ≥ 2`). -
 theorem rt_arr_pop_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA : PhysVal} {mvA : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA : PhysVal} {mvA : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrPopName [flPtr, mvA] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' ∧
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' ∧
         ((∃ fuel, ∀ lc, st.evalArr fuel .pop [pvA] lc = some (pv', st')) ∨
          (∃ (a rc aNew fuel : Nat) (pb : PhysBody) (st₁ st₂ : PhysState),
            pvA = .ptr a ∧ st.cells[a]? = some (PhysCell.live (rc + 2) pb) ∧ pb.ctor.key = .arr ∧
@@ -7596,7 +9167,7 @@ theorem rt_arr_pop_spec
            pv' = .ptr aNew)) := by
   have hfnBody := evalFn_fn_inv rt.hasArrPop hev
   simp only [fn_arr_pop, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    subE, cellLiveE, bodyArrE, valPE, valArr0E, valEE, pValArr0, pValP, pCellLive, pCellFree,
+    subE, cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE, pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf,
     pBodyArr, List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutA hselA hbrA =>
@@ -7611,13 +9182,19 @@ theorem rt_arr_pop_spec
       obtain ⟨rfl, rfl⟩ := hselA
       obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrA
       cases hfin
-      refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, .refl _, .arr0, hram,
+      refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass, .refl _ _, .arr0, hram,
         Or.inl ⟨1, fun lc => ?_⟩⟩
       simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, asArr_arr0,
         physPvals, PhysState.placeArr, PhysState.placeEmpty, IxCC.Own.Plain.arrSig,
         physConsumedVals, PhysState.rcDecList]
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -7625,9 +9202,9 @@ theorem rt_arr_pop_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -7642,19 +9219,22 @@ theorem rt_arr_pop_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte,
-                Option.some.injEq, Prod.mk.injEq] at hselB
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+              simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                 hBasePos hBaseEnd hElems hSlots =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
                 pure, List.cons_append, List.nil_append] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
-              have hBodyArr : EncBody ctors cellAddr ram pb
-                  (.construct objBodyEnumName "Arr"
+              have hBodyArr : EncBody ctors cellAddr cellClass ram .small pb
+                  (.construct objBodySEnumName "Arr"
                     [.field (len : F), .mutSlice valTy base cap]) :=
                 .arr hCtor hLenPos hLenLeCap hCapLt hFieldsLen hBasePos hBaseEnd hElems hSlots
               cases hbrB with
@@ -7677,7 +9257,7 @@ theorem rt_arr_pop_spec
                     rt_rc_dec_spec sc rt hfnDec hram (.ptr hLive)
                   obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hretArr0
                   cases hfin
-                  refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st1, cellAddr, .refl _,
+                  refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st1, cellAddr, cellClass, .refl _ _,
                     .arr0, hram1, Or.inl ⟨fuel, fun lc => ?_⟩⟩
                   have hdlNil : pb.fields.dropLast = [] := by
                     rw [List.dropLast_eq_take, hFieldsLen]; simp
@@ -7749,14 +9329,14 @@ theorem rt_arr_pop_spec
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL3 rfl
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD3 rfl
                       obtain ⟨_, _, _, hpWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-                      simp only [cellPtr, MutValue.mutPtr.injEq] at hpWEq
+                      simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpWEq
                       obtain ⟨rfl, rfl⟩ := hpWEq
                       rw [hmidWP] at hrest4
                       have hram1 := ramRel_arr_inplace_same_slice
-                        (len' := len - 1) (newFields := pb.fields.dropLast) hram haLt hgetCell hBodyArr
+                        (len' := len - 1) (newFields := pb.fields.dropLast) hram haLt hClassA hgetCell hBodyArr
                         (by omega : len - 1 < cap)
-                        (encVal_type (ctors := ctors) (cellAddr := cellAddr) EncVal.erased)
-                        (encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) EncVal.erased)
+                        (encVal_type (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased)
+                        (encVal_wellFormed (ctors := ctors) (cellAddr := cellAddr) (cellClass := cellClass) EncVal.erased)
                         (by omega) (by omega)
                         (by rw [List.dropLast_eq_take]; simp [hFieldsLen])
                         (fun j hj => by
@@ -7773,7 +9353,7 @@ theorem rt_arr_pop_spec
                       obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hretP
                       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
                       cases hfin
-                      refine ⟨rfl, .ptr a, st2, cellAddr, .refl _, .ptr hLive, hram2,
+                      refine ⟨rfl, .ptr a, st2, cellAddr, cellClass, .refl _ _, encVal_ptr_small hClassA hLive, hram2,
                         Or.inl ⟨fuel, fun lc => ?_⟩⟩
                       have hmapDrop : (pb.fields.map PhysPVal.val).dropLast =
                           pb.fields.dropLast.map PhysPVal.val := by
@@ -7850,9 +9430,9 @@ theorem rt_arr_pop_spec
                             refine ⟨vk, ?_, by simpa [List.dropLast_eq_take] using hvkEnc⟩
                             rw [Nat.zero_add, List.getElem?_append_left (by omega)]
                             exact hvkGet)
-                      have hfreshC : BodyFreshForRam ctors st1 cellAddr rC
+                      have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small
                           (physArrBody pb.fields.dropLast)
-                          (.construct objBodyEnumName "Arr"
+                          (.construct objBodySEnumName "Arr"
                             [.field ((len - 1 : Nat) : F), .mutSlice valTy ram.length (len - 1)]) := by
                         refine freshArrBody_of_slice hdisjC (by omega) (le_refl (len - 1))
                           (by omega) (by rw [List.dropLast_eq_take]; simp [hFieldsLen])
@@ -7872,18 +9452,18 @@ theorem rt_arr_pop_spec
                       obtain ⟨rfl, _, fuel, st2, hdecA, hfDec, hramDec⟩ :=
                         rt_rc_dec_spec sc rt hfnDec hramC (.ptr hLive)
                       have hfreshDec := BodyFreshForRam.of_decFrame hfDec hfreshC
-                      obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ :=
-                        evalExpr_call2_inv hcallAlloc
+                      obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                      obtain ⟨_, _, _, _, hvFl2, hvNewBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                       obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvNewBody
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                      have halloc := rt_alloc_cell_spec rt hfnAlloc hramDec hfreshDec
+                      have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramDec hfreshDec
                       cases hst' : st2.allocCell (physArrBody pb.fields.dropLast) with
                       | mk aNew st' =>
                         rw [hst'] at halloc
-                        obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := halloc
-                        exact ⟨rfl, .ptr aNew, st', cellAddr', hext, hencRes, hram',
+                        obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := halloc
+                        exact ⟨rfl, .ptr aNew, st', cellAddr', cellClass', hext, hencRes, hram',
                           Or.inr ⟨a, rc', aNew, fuel, pb, st1, st2, rfl,
                             hrcEq ▸ hstCell, by simp [hCtor, IxCC.Fir.arrInfo],
                             by omega, hincDrop, hdecA, hst', rfl⟩⟩
@@ -7920,21 +9500,21 @@ private theorem evalArr_of_placeEmpty {fuel : Nat} {st st₁ : PhysState}
 theorem rt_arr_append_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA pvB : PhysVal} {mvA mvB : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA pvB : PhysVal} {mvA mvB : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrAppendName [flPtr, mvA, mvB] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA)
-    (hencB : EncVal ctors cellAddr pvB mvB) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA)
+    (hencB : EncVal ctors cellAddr cellClass pvB mvB) :
     heap' = heap ∧
-      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         (∀ lc, st.evalArr fuel .append [pvA, pvB] lc = some (pv', st')) ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasArrAppend hev
   simp only [fn_arr_append, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    bodyArrE, valArr0E, valEE, pValArr0, pValP, pCellLive, pCellFree, pBodyArr,
+    bodyArrE, valArr0E, valPSE, valPtrOfE, valEE, pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutT hselT hbrT =>
@@ -7958,12 +9538,18 @@ theorem rt_arr_append_spec
         obtain ⟨rfl, rfl⟩ := hselT
         obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrT
         cases hfin
-        refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, fun lc => ?_,
-          .refl _, .arr0, hram⟩
+        refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass, fun lc => ?_,
+          .refl _ _, .arr0, hram⟩
         exact evalArr_of_placeEmpty (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, asArr_arr0])
           (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList])
       | @ptr b hLiveB =>
-        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+        cases hClassB : cellClass b with
+        | medium | large =>
+          simp only [hClassB, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+          obtain ⟨rfl, rfl⟩ := hselT
+          exact False.elim (trapValE_impossible hbrT)
+        | small =>
+        simp only [hClassB, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
           bind, Option.bind, pure, List.append_nil] at hselT
         obtain ⟨rfl, rfl⟩ := hselT
         cases hbrT with
@@ -7971,9 +9557,9 @@ theorem rt_arr_append_spec
           obtain ⟨pB, hpB, hreadBOk⟩ := evalExpr_read_inv hreadB
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpB rfl
           obtain ⟨_, _, hpBEq, hgetCellB, htyCellB⟩ := readRam_ok hreadBOk
-          simp only [cellPtr, MutValue.mutPtr.injEq] at hpBEq
+          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpBEq
           obtain ⟨rfl, rfl⟩ := hpBEq
-          obtain ⟨pcB, hstCellB, hbLt, hpcEncB⟩ := ramRel_get_cell hram hgetCellB htyCellB
+          obtain ⟨pcB, hstCellB, hbLt, _, _, hpcEncB⟩ := ramRel_get_cell hram hgetCellB htyCellB
           cases hpcEncB with
           | free _ =>
             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -7988,12 +9574,16 @@ theorem rt_arr_append_spec
             | matchValue hscrutBB hselBB hbrBB =>
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBB rfl
               cases hBodyB with
-              | @mk idx _ _ _ _ _ _ _ _ =>
-                have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+              | shell _ _ _ =>
+                simp only [selectArm, MutPattern.bindings] at hselBB
+                obtain ⟨rfl, rfl⟩ := hselBB
+                exact False.elim (trapValE_impossible hbrBB)
+              | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                 simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBB
                 obtain ⟨rfl, rfl⟩ := hselBB
                 exact False.elim (trapValE_impossible hbrBB)
-              | @arr lenB baseB capB hCtorB hLenBPos hLenBLeCap hCapBLt hFieldsBLen
+              | @arr _ lenB baseB capB hCtorB hLenBPos hLenBLeCap hCapBLt hFieldsBLen
                   hBaseBPos hBaseBEnd hElemsB _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.cons_append, List.nil_append] at hselBB
@@ -8041,8 +9631,8 @@ theorem rt_arr_append_spec
                         refine ⟨vk, ?_, hvkEnc⟩
                         rw [Nat.zero_add, List.getElem?_append_left (by omega)]
                         exact hvkGet)
-                  have hfreshC : BodyFreshForRam ctors st1 cellAddr rC (physArrBody pbB.fields)
-                      (.construct objBodyEnumName "Arr"
+                  have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small (physArrBody pbB.fields)
+                      (.construct objBodySEnumName "Arr"
                         [.field (lenB : F), .mutSlice valTy ram.length lenB]) := by
                     refine freshArrBody_of_slice hdisjC hLenBPos (le_refl lenB) (by omega)
                       hFieldsBLen ?_ (fun _ h1 h2 => by omega)
@@ -8053,17 +9643,18 @@ theorem rt_arr_append_spec
                     simp only [Nat.zero_add] at h1
                     rw [h1, List.getElem?_append_left (by omega)]
                     exact hvjGet
-                  obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                  obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                  obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                   obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                  have halloc := rt_alloc_cell_spec rt hfnAlloc hramC hfreshC
+                  have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC hfreshC
                   cases hst2 : st1.allocCell (physArrBody pbB.fields) with
                   | mk aNew st2 =>
                     rw [hst2] at halloc
-                    obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
-                    refine ⟨rfl, 1, .ptr aNew, st2, cellAddr', fun lc => ?_, hext, hencRes, hram2⟩
+                    obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
+                    refine ⟨rfl, 1, .ptr aNew, st2, cellAddr', cellClass', fun lc => ?_, hext, hencRes, hram2⟩
                     have hneNil : pbB.fields ≠ [] := fun heq => by
                       have := congrArg List.length heq; simp [hFieldsBLen] at this; omega
                     exact evalArr_of_placeCopy_nonempty
@@ -8072,13 +9663,19 @@ theorem rt_arr_append_spec
                       hneNil rfl hincB hst2
                       (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList])
     | @ptr a hLiveA =>
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+        obtain ⟨rfl, rfl⟩ := hselT
+        exact False.elim (trapValE_impossible hbrT)
+      | small =>
       cases hencB with
       | nat _ | erased | ctor0 _ _ _ _ =>
-        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
         obtain ⟨rfl, rfl⟩ := hselT
         exact False.elim (trapValE_impossible hbrT)
       | arr0 =>
-        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
           bind, Option.bind, pure, List.append_nil] at hselT
         obtain ⟨rfl, rfl⟩ := hselT
         cases hbrT with
@@ -8086,9 +9683,9 @@ theorem rt_arr_append_spec
           obtain ⟨pA, hpA, hreadAOk⟩ := evalExpr_read_inv hreadA
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpA rfl
           obtain ⟨_, _, hpAEq, hgetCellA, htyCellA⟩ := readRam_ok hreadAOk
-          simp only [cellPtr, MutValue.mutPtr.injEq] at hpAEq
+          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpAEq
           obtain ⟨rfl, rfl⟩ := hpAEq
-          obtain ⟨pcA, hstCellA, haLt, hpcEncA⟩ := ramRel_get_cell hram hgetCellA htyCellA
+          obtain ⟨pcA, hstCellA, haLt, _, _, hpcEncA⟩ := ramRel_get_cell hram hgetCellA htyCellA
           cases hpcEncA with
           | free _ =>
             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -8103,12 +9700,16 @@ theorem rt_arr_append_spec
             | matchValue hscrutBA hselBA hbrBA =>
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBA rfl
               cases hBodyA with
-              | @mk idx _ _ _ _ _ _ _ _ =>
-                have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+              | shell _ _ _ =>
+                simp only [selectArm, MutPattern.bindings] at hselBA
+                obtain ⟨rfl, rfl⟩ := hselBA
+                exact False.elim (trapValE_impossible hbrBA)
+              | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                 simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBA
                 obtain ⟨rfl, rfl⟩ := hselBA
                 exact False.elim (trapValE_impossible hbrBA)
-              | @arr lenA baseA capA hCtorA hLenAPos hLenALeCap hCapALt hFieldsALen
+              | @arr _ lenA baseA capA hCtorA hLenAPos hLenALeCap hCapALt hFieldsALen
                   hBaseAPos hBaseAEnd hElemsA _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.cons_append, List.nil_append] at hselBA
@@ -8156,8 +9757,8 @@ theorem rt_arr_append_spec
                         refine ⟨vk, ?_, hvkEnc⟩
                         rw [Nat.zero_add, List.getElem?_append_left (by omega)]
                         exact hvkGet)
-                  have hfreshC : BodyFreshForRam ctors st1 cellAddr rC (physArrBody pbA.fields)
-                      (.construct objBodyEnumName "Arr"
+                  have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small (physArrBody pbA.fields)
+                      (.construct objBodySEnumName "Arr"
                         [.field (lenA : F), .mutSlice valTy ram.length lenA]) := by
                     refine freshArrBody_of_slice hdisjC hLenAPos (le_refl lenA) (by omega)
                       hFieldsALen ?_ (fun _ h1 h2 => by omega)
@@ -8169,30 +9770,32 @@ theorem rt_arr_append_spec
                     rw [h1, List.getElem?_append_left (by omega)]
                     exact hvjGet
                   obtain ⟨vRes, midAlloc2, hcallAlloc, hrest3⟩ := evalExpr_letBind_inv hrest2
-                  obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                  obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                  obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                   obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
                   rcases midAlloc2 with ⟨h2, r2⟩
-                  have halloc := rt_alloc_cell_spec rt hfnAlloc hramC hfreshC
+                  have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC hfreshC
                   cases hst2 : st1.allocCell (physArrBody pbA.fields) with
                   | mk aNew st2 =>
                     rw [hst2] at halloc
-                    obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
+                    obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
                     obtain ⟨_, midDec, hcallDec, hretRes⟩ := evalExpr_seq_inv hrest3
                     obtain ⟨_, _, _, _, hvFl2, hvA, hfnDec⟩ := evalExpr_call2_inv hcallDec
                     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvA rfl
                     rcases midDec with ⟨h3, r3⟩
-                    have hencA' : EncVal ctors cellAddr' (.ptr a)
-                        (.construct valEnumName "P" [cellPtr cellAddr a]) :=
-                      (EncVal.ptr (F := F) hLiveA).mono hext
+                    have hencA' : EncVal ctors cellAddr' cellClass' (.ptr a)
+                        (.construct valEnumName (valPtrCtorOf (cellClass a))
+                          [cellPtrOf (cellClass a) cellAddr a]) :=
+                      (EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLiveA).mono hext
                     obtain ⟨rfl, _, fuel, st3, hdecA, _, hram3⟩ :=
                       rt_rc_dec_spec sc rt hfnDec hram2 hencA'
                     obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hretRes rfl
                     cases hfin
-                    refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', fun lc => ?_, hext, hencRes, hram3⟩
+                    refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', cellClass', fun lc => ?_, hext, hencRes, hram3⟩
                     have hneNil : pbA.fields ≠ [] := fun heq => by
                       have := congrArg List.length heq; simp [hFieldsALen] at this; omega
                     exact evalArr_of_placeCopy_nonempty
@@ -8201,7 +9804,13 @@ theorem rt_arr_append_spec
                       hneNil rfl hincA hst2
                       (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, hdecA])
       | @ptr b hLiveB =>
-        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+        cases hClassB : cellClass b with
+        | medium | large =>
+          simp only [hClassA, hClassB, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+          obtain ⟨rfl, rfl⟩ := hselT
+          exact False.elim (trapValE_impossible hbrT)
+        | small =>
+        simp only [hClassA, hClassB, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
           bind, Option.bind, pure, List.append_nil] at hselT
         obtain ⟨rfl, rfl⟩ := hselT
         cases hbrT with
@@ -8209,9 +9818,9 @@ theorem rt_arr_append_spec
           obtain ⟨pA, hpA, hreadAOk⟩ := evalExpr_read_inv hreadA
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpA rfl
           obtain ⟨_, _, hpAEq, hgetCellA, htyCellA⟩ := readRam_ok hreadAOk
-          simp only [cellPtr, MutValue.mutPtr.injEq] at hpAEq
+          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpAEq
           obtain ⟨rfl, rfl⟩ := hpAEq
-          obtain ⟨pcA, hstCellA, haLt, hpcEncA⟩ := ramRel_get_cell hram hgetCellA htyCellA
+          obtain ⟨pcA, hstCellA, haLt, _, _, hpcEncA⟩ := ramRel_get_cell hram hgetCellA htyCellA
           cases hpcEncA with
           | free _ =>
             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -8226,12 +9835,16 @@ theorem rt_arr_append_spec
             | matchValue hscrutBA hselBA hbrBA =>
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBA rfl
               cases hBodyA with
-              | @mk idx _ _ _ _ _ _ _ _ =>
-                have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+              | shell _ _ _ =>
+                simp only [selectArm, MutPattern.bindings] at hselBA
+                obtain ⟨rfl, rfl⟩ := hselBA
+                exact False.elim (trapValE_impossible hbrBA)
+              | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                 simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBA
                 obtain ⟨rfl, rfl⟩ := hselBA
                 exact False.elim (trapValE_impossible hbrBA)
-              | @arr lenA baseA capA hCtorA hLenAPos hLenALeCap hCapALt hFieldsALen
+              | @arr _ lenA baseA capA hCtorA hLenAPos hLenALeCap hCapALt hFieldsALen
                   hBaseAPos hBaseAEnd hElemsA _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.cons_append, List.nil_append] at hselBA
@@ -8241,9 +9854,9 @@ theorem rt_arr_append_spec
                   obtain ⟨pB, hpB, hreadBOk⟩ := evalExpr_read_inv hreadB
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpB rfl
                   obtain ⟨_, _, hpBEq, hgetCellB, htyCellB⟩ := readRam_ok hreadBOk
-                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpBEq
+                  simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpBEq
                   obtain ⟨rfl, rfl⟩ := hpBEq
-                  obtain ⟨pcB, hstCellB, hbLt, hpcEncB⟩ := ramRel_get_cell hram hgetCellB htyCellB
+                  obtain ⟨pcB, hstCellB, hbLt, _, _, hpcEncB⟩ := ramRel_get_cell hram hgetCellB htyCellB
                   cases hpcEncB with
                   | free _ =>
                     simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -8258,12 +9871,16 @@ theorem rt_arr_append_spec
                     | matchValue hscrutBB hselBB hbrBB =>
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBB rfl
                       cases hBodyB with
-                      | @mk idx _ _ _ _ _ _ _ _ =>
-                        have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+                      | shell _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings] at hselBB
+                        obtain ⟨rfl, rfl⟩ := hselBB
+                        exact False.elim (trapValE_impossible hbrBB)
+                      | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                        have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                         simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBB
                         obtain ⟨rfl, rfl⟩ := hselBB
                         exact False.elim (trapValE_impossible hbrBB)
-                      | @arr lenB baseB capB hCtorB hLenBPos hLenBLeCap hCapBLt hFieldsBLen
+                      | @arr _ lenB baseB capB hCtorB hLenBPos hLenBLeCap hCapBLt hFieldsBLen
                           hBaseBPos hBaseBEnd hElemsB _ =>
                         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
                           bind, Option.bind, pure, List.cons_append, List.nil_append] at hselBB
@@ -8359,9 +9976,9 @@ theorem rt_arr_append_spec
                                 refine ⟨vk, ?_, hvkEnc⟩
                                 rw [Nat.zero_add, hrC1SrcB k (by omega)]
                                 exact hvkGet)
-                          have hfreshC2 : BodyFreshForRam ctors st1 cellAddr rC2
+                          have hfreshC2 : BodyFreshForRam ctors st1 cellAddr cellClass rC2 .small
                               (physArrBody (pbA.fields ++ pbB.fields))
-                              (.construct objBodyEnumName "Arr"
+                              (.construct objBodySEnumName "Arr"
                                 [.field ((lenA + lenB : Nat) : F),
                                  .mutSlice valTy ram.length (lenA + lenB)]) := by
                             refine freshArrBody_of_slice hdisjC2 (by omega) (le_refl (lenA + lenB))
@@ -8395,31 +10012,32 @@ theorem rt_arr_append_spec
                                 simpa [hFieldsALen] using hvjEnc
                           obtain ⟨vRes, midAlloc2, hcallAlloc, hrest4⟩ :=
                             evalExpr_letBind_inv hrest3
-                          obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ :=
-                            evalExpr_call2_inv hcallAlloc
+                          obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                          obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                           obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
                           rcases midAlloc2 with ⟨h2, r2⟩
-                          have halloc := rt_alloc_cell_spec rt hfnAlloc hramC2 hfreshC2
+                          have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC2 hfreshC2
                           cases hst2 : st1.allocCell (physArrBody (pbA.fields ++ pbB.fields)) with
                           | mk aNew st2 =>
                             rw [hst2] at halloc
-                            obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
+                            obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
                             obtain ⟨_, midDec, hcallDec, hretRes⟩ := evalExpr_seq_inv hrest4
                             obtain ⟨_, _, _, _, hvFl2, hvA, hfnDec⟩ := evalExpr_call2_inv hcallDec
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvA rfl
                             rcases midDec with ⟨h3, r3⟩
-                            have hencA' : EncVal ctors cellAddr' (.ptr a)
-                                (.construct valEnumName "P" [cellPtr cellAddr a]) :=
-                              (EncVal.ptr (F := F) hLiveA).mono hext
+                            have hencA' : EncVal ctors cellAddr' cellClass' (.ptr a)
+                                (.construct valEnumName (valPtrCtorOf (cellClass a))
+                                  [cellPtrOf (cellClass a) cellAddr a]) :=
+                              (EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLiveA).mono hext
                             obtain ⟨rfl, _, fuel, st3, hdecA, _, hram3⟩ :=
                               rt_rc_dec_spec sc rt hfnDec hram2 hencA'
                             obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hretRes rfl
                             cases hfin
-                            refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', fun lc => ?_,
+                            refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', cellClass', fun lc => ?_,
                               hext, hencRes, hram3⟩
                             have hneNil : pbA.fields ++ pbB.fields ≠ [] := fun heq => by
                               have := congrArg List.length heq
@@ -8434,23 +10052,23 @@ theorem rt_arr_append_spec
 theorem rt_arr_extract_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA pvStart pvStop : PhysVal}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA pvStart pvStop : PhysVal}
     {mvA mvStart mvStop : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrExtractName [flPtr, mvA, mvStart, mvStop] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA)
-    (hencStart : EncVal ctors cellAddr pvStart mvStart)
-    (hencStop : EncVal ctors cellAddr pvStop mvStop) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA)
+    (hencStart : EncVal ctors cellAddr cellClass pvStart mvStart)
+    (hencStop : EncVal ctors cellAddr cellClass pvStop mvStop) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         (∀ lc, st.evalArr 0 .extract [pvA, pvStart, pvStop] lc = some (pv', st')) ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasArrExtract hev
   simp only [fn_arr_extract, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    subE, bodyArrE, valArr0E, valEE, pValN, pValArr0, pValP, pCellLive, pCellFree, pBodyArr,
+    subE, bodyArrE, valArr0E, valPSE, valPtrOfE, valEE, pValN, pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutT hselT hbrT =>
@@ -8458,14 +10076,22 @@ theorem rt_arr_extract_spec
     obtain ⟨hvSEq, rfl⟩ := evalExpr_var_eq hvS rfl; subst vS
     obtain ⟨hvEEq, rfl⟩ := evalExpr_var_eq hvE rfl; subst vE
     cases hencStart with
-    | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+    | erased | ctor0 _ _ _ _ | arr0 =>
       simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+      obtain ⟨rfl, rfl⟩ := hselT
+      exact False.elim (trapValE_impossible hbrT)
+    | ptr _ =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselT
       obtain ⟨rfl, rfl⟩ := hselT
       exact False.elim (trapValE_impossible hbrT)
     | @nat nStart sLo sHi hStartU =>
       cases hencStop with
-      | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+      | erased | ctor0 _ _ _ _ | arr0 =>
         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselT
+        obtain ⟨rfl, rfl⟩ := hselT
+        exact False.elim (trapValE_impossible hbrT)
+      | ptr _ =>
+        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselT
         obtain ⟨rfl, rfl⟩ := hselT
         exact False.elim (trapValE_impossible hbrT)
       | @nat nStop eLo eHi hStopU =>
@@ -8485,14 +10111,20 @@ theorem rt_arr_extract_spec
             obtain ⟨rfl, rfl⟩ := hselA
             obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrA
             cases hfin
-            refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, fun lc => ?_,
-              .refl _, .arr0, hram⟩
+            refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass, fun lc => ?_,
+              .refl _ _, .arr0, hram⟩
             exact evalArr_of_placeEmpty
               (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, PhysPVal.asNat,
                 asArr_arr0, IxCC.Src.ArraySpec.extractList])
               (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList])
           | @ptr a hLive =>
-            simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+            cases hClassA : cellClass a with
+            | medium | large =>
+              simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+              obtain ⟨rfl, rfl⟩ := hselA
+              exact False.elim (trapValE_impossible hbrA)
+            | small =>
+            simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
               pure, List.append_nil] at hselA
             obtain ⟨rfl, rfl⟩ := hselA
             cases hbrA with
@@ -8500,9 +10132,9 @@ theorem rt_arr_extract_spec
               obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
               obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-              simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
               obtain ⟨rfl, rfl⟩ := hpEq
-              obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+              obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
               cases hpcEnc with
               | free _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -8517,12 +10149,16 @@ theorem rt_arr_extract_spec
                 | matchValue hscrutB hselB hbrB =>
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
                   cases hBody with
-                  | @mk idx _ _ _ _ _ _ _ _ =>
-                    have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+                  | shell _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings] at hselB
+                    obtain ⟨rfl, rfl⟩ := hselB
+                    exact False.elim (trapValE_impossible hbrB)
+                  | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                    have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                     simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
                     obtain ⟨rfl, rfl⟩ := hselB
                     exact False.elim (trapValE_impossible hbrB)
-                  | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+                  | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                       hBasePos hBaseEnd hElems _ =>
                     simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
                       Option.bind, pure, List.cons_append, List.nil_append] at hselB
@@ -8618,8 +10254,8 @@ theorem rt_arr_extract_spec
                               refine ⟨vk, ?_, ?_⟩
                               · rw [List.getElem?_append_left (by omega)]; exact hvkGet
                               · rw [hgetOut k hk]; exact hvkEnc)
-                        have hfreshC : BodyFreshForRam ctors st1 cellAddr rC (physArrBody out)
-                            (.construct objBodyEnumName "Arr"
+                        have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small (physArrBody out)
+                            (.construct objBodySEnumName "Arr"
                               [.field ((e0 - s0 : Nat) : F), .mutSlice valTy ram.length (e0 - s0)]) := by
                           refine freshArrBody_of_slice hdisjC (by omega) (le_refl (e0 - s0))
                             (by omega) houtLen ?_ (fun _ h1 h2 => by omega)
@@ -8631,17 +10267,18 @@ theorem rt_arr_extract_spec
                             rw [h1, List.getElem?_append_left (by omega)]
                             exact hvjGet
                           · rw [hgetOut j hj]; exact hvjEnc
-                        obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+                        obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                        obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                         obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                        have halloc := rt_alloc_cell_spec rt hfnAlloc hramC hfreshC
+                        have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC hfreshC
                         cases hst2 : st1.allocCell (physArrBody out) with
                         | mk aNew st2 =>
                           rw [hst2] at halloc
-                          obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
-                          refine ⟨rfl, .ptr aNew, st2, cellAddr', fun lc => ?_,
+                          obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
+                          refine ⟨rfl, .ptr aNew, st2, cellAddr', cellClass', fun lc => ?_,
                             hext, hencRes, hram2⟩
                           have hneNil : out ≠ [] := fun heq => by
                             have h0 := congrArg List.length heq
@@ -8660,8 +10297,8 @@ theorem rt_arr_extract_spec
                         have hexNil : IxCC.Src.ArraySpec.extractList pb.fields nStart nStop = [] := by
                           apply List.eq_nil_of_length_eq_zero
                           rw [extractList_length, hFieldsLen]; omega
-                        refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr,
-                          fun lc => ?_, .refl _, .arr0, hram⟩
+                        refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass,
+                          fun lc => ?_, .refl _ _, .arr0, hram⟩
                         exact evalArr_of_placeEmpty
                           (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr,
                             PhysPVal.asNat, asArr_ptr_arr hstCell hCtor, hexMap, hexNil])
@@ -8672,7 +10309,7 @@ private theorem rt_arr_copy_slice_pp_body
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
     {locals : MutEnvironment F Nat}
-    {st : PhysState} {cellAddr : Nat → Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {ps pd rcS rcD lenS baseS capS lenD baseD capD srcOff dstOff copyLen : Nat}
     {soLo soHi doLo doHi lLo lHi : F}
     {pbS pbD : PhysBody}
@@ -8714,9 +10351,10 @@ private theorem rt_arr_copy_slice_pp_body
                 [.var "_dst_data", .var "_new_data",
                  .var "_mid_end", .var "_dst_len", .var "_mid_end"]) <|
             .letValue (.bind "_res")
-              (.call rtAllocCellName
-                [.var flParamName,
-                 .construct objBodyEnumName "Arr" [.var "_out_len", .var "_new_data"]]) <|
+              (.construct valEnumName "PS"
+                [.call rtAllocCellSName
+                  [.var flParamName,
+                   .construct objBodySEnumName "Arr" [.var "_out_len", .var "_new_data"]]]) <|
             .letValue .wildcard (.call rtRcDecName [.var flParamName, .var "dst"]) <|
             .var "_res")
         ])
@@ -8732,12 +10370,12 @@ private theorem rt_arr_copy_slice_pp_body
     (hluDstLen : locals.find? (·.1 == "_dst_len") = some ("_dst_len", .field (lenD : F)))
     (hluDstData : locals.find? (·.1 == "_dst_data") = some ("_dst_data", .mutSlice valTy baseD capD))
     (hluFl : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
-    (hluDst : locals.find? (·.1 == "dst") = some ("dst", .construct valEnumName "P" [cellPtr cellAddr pd]))
+    (hluDst : locals.find? (·.1 == "dst") = some ("dst", .construct valEnumName "PS" [cellPtrOf .small cellAddr pd]))
     (hSOU : PrimSpec.U64Val soLo soHi srcOff)
     (hDOU : PrimSpec.U64Val doLo doHi dstOff)
     (hLU : PrimSpec.U64Val lLo lHi copyLen)
-    (hram : RamRel ctors st cellAddr ram)
-    (hLiveD : 0 < cellAddr pd)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hLiveD : 0 < cellAddr pd) (hClassD : cellClass pd = .small)
     (hstCellS : st.cells[ps]? = some (PhysCell.live rcS pbS))
     (hstCellD : st.cells[pd]? = some (PhysCell.live rcD pbD))
     (hNoHdrS : ∀ x < st.cells.length, ¬ (baseS ≤ cellAddr x ∧ cellAddr x < baseS + capS))
@@ -8746,21 +10384,21 @@ private theorem rt_arr_copy_slice_pp_body
     (hLenSLeCap : lenS ≤ capS) (hCapSLt : capS < rcLimit) (hFieldsSLen : pbS.fields.length = lenS)
     (hBaseSPos : 0 < baseS) (hBaseSEnd : baseS + capS ≤ ram.length)
     (hElemsS : ∀ j (hj : j < lenS), ∃ v, ram[baseS + j]? = some v ∧
-      EncVal ctors cellAddr (pbS.fields[j]'(by omega)) v)
+      EncVal ctors cellAddr cellClass (pbS.fields[j]'(by omega)) v)
     (hCtorD : pbD.ctor = IxCC.Fir.arrInfo lenD)
     (hLenDPos : 1 ≤ lenD) (hLenDLeCap : lenD ≤ capD) (hCapDLt : capD < rcLimit)
     (hFieldsDLen : pbD.fields.length = lenD)
     (hBaseDPos : 0 < baseD) (hBaseDEnd : baseD + capD ≤ ram.length)
     (hElemsD : ∀ j (hj : j < lenD), ∃ v, ram[baseD + j]? = some v ∧
-      EncVal ctors cellAddr (pbD.fields[j]'(by omega)) v) :
+      EncVal ctors cellAddr cellClass (pbD.fields[j]'(by omega)) v) :
     heap' = heap ∧
-      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         (∀ lc, st.evalArr fuel .copySlice
           [.ptr ps, .imm (.lit (.nat srcOff)), .ptr pd, .imm (.lit (.nat dstOff)),
            .imm (.lit (.nat copyLen))] lc = some (pv', st')) ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   obtain ⟨vS0, midS0, hclampS0, hrest1⟩ := evalExpr_letBind_inv hev
   rcases midS0 with ⟨hS0, rS0⟩
   obtain ⟨hhS0, hrS0, hresS0⟩ :=
@@ -8959,8 +10597,8 @@ private theorem rt_arr_copy_slice_pp_body
       simp only [out, List.length_append, List.length_take, List.length_drop,
         hFieldsSLen, hFieldsDLen]
       omega
-    have hfreshC3 : BodyFreshForRam ctors st1 cellAddr rC3 (physArrBody out)
-        (.construct objBodyEnumName "Arr" [.field (outLen : F), .mutSlice valTy ram.length outLen]) := by
+    have hfreshC3 : BodyFreshForRam ctors st1 cellAddr cellClass rC3 .small (physArrBody out)
+        (.construct objBodySEnumName "Arr" [.field (outLen : F), .mutSlice valTy ram.length outLen]) := by
       refine freshArrBody_of_slice hdisjC3 houtLenPos (le_refl outLen) houtLenRc houtLenEq
         ?_ (fun _ h1 h2 => by omega)
       intro j hj
@@ -9024,25 +10662,26 @@ private theorem rt_arr_copy_slice_pp_body
             have haddIdx : d0 + n + (j - (d0 + n)) = j := by omega
             simpa [hlenP, haddIdx] using hvjEnc
     obtain ⟨vRes, midAlloc2, hcallAlloc, hrest10⟩ := evalExpr_letBind_inv hrest9
-    obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+    obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+    obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl (by simpa [flParamName] using hluFl)
     obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
     rcases midAlloc2 with ⟨h2, r2⟩
-    have halloc := rt_alloc_cell_spec rt hfnAlloc hramC3 hfreshC3
+    have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC3 hfreshC3
     cases hst2 : st1.allocCell (physArrBody out) with
     | mk aNew st2 =>
       rw [hst2] at halloc
-      obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
+      obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
       obtain ⟨_, midDec, hcallDec, hretRes⟩ := evalExpr_seq_inv hrest10
       obtain ⟨_, _, _, _, hvFl2, hvD2, hfnDec⟩ := evalExpr_call2_inv hcallDec
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 (by simpa [flParamName] using hluFl)
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD2 (by simpa using hluDst)
       rcases midDec with ⟨h3, r3⟩
-      have hencD' : EncVal ctors cellAddr' (.ptr pd)
-          (.construct valEnumName "P" [cellPtr cellAddr pd]) :=
-        (EncVal.ptr (F := F) hLiveD).mono hext
+      have hencD' : EncVal (F := F) ctors cellAddr' cellClass' (.ptr pd)
+          (.construct valEnumName "PS" [cellPtrOf .small cellAddr pd]) :=
+        (encVal_ptr_small (F := F) hClassD hLiveD).mono hext
       obtain ⟨rfl, _, fuel, st3, hdecD, _, hram3⟩ :=
         rt_rc_dec_spec sc rt hfnDec hram2 hencD'
       obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hretRes rfl
@@ -9057,7 +10696,7 @@ private theorem rt_arr_copy_slice_pp_body
         rw [← hcsEq]
         simp [IxCC.Src.ArraySpec.copySliceList, IxCC.Src.ArraySpec.extractList,
           List.map_take, List.map_drop]
-      refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', fun lc => ?_, hext, hencRes, hram3⟩
+      refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', cellClass', fun lc => ?_, hext, hencRes, hram3⟩
       exact evalArr_of_placeCopy_nonempty
         (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, PhysPVal.asNat,
           asArr_ptr_arr hstCellS hCtorS, asArr_ptr_arr hstCellD hCtorD, hcsMap])
@@ -9068,28 +10707,28 @@ private theorem rt_arr_copy_slice_pp_body
 theorem rt_arr_copy_slice_spec
     {ctors : List IxCC.Lam.CtorInfo} {listInfo : Option (Nat × Nat)} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors listInfo prog)
-    {st : PhysState} {cellAddr : Nat → Nat}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {pvSrc pvSrcOff pvDst pvDstOff pvLen : PhysVal}
     {mvSrc mvSrcOff mvDst mvDstOff mvLen : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrCopySliceName
       [flPtr, mvSrc, mvSrcOff, mvDst, mvDstOff, mvLen] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencSrc : EncVal ctors cellAddr pvSrc mvSrc)
-    (hencSrcOff : EncVal ctors cellAddr pvSrcOff mvSrcOff)
-    (hencDst : EncVal ctors cellAddr pvDst mvDst)
-    (hencDstOff : EncVal ctors cellAddr pvDstOff mvDstOff)
-    (hencLen : EncVal ctors cellAddr pvLen mvLen) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencSrc : EncVal ctors cellAddr cellClass pvSrc mvSrc)
+    (hencSrcOff : EncVal ctors cellAddr cellClass pvSrcOff mvSrcOff)
+    (hencDst : EncVal ctors cellAddr cellClass pvDst mvDst)
+    (hencDstOff : EncVal ctors cellAddr cellClass pvDstOff mvDstOff)
+    (hencLen : EncVal ctors cellAddr cellClass pvLen mvLen) :
     heap' = heap ∧
-      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (fuel : Nat) (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         (∀ lc, st.evalArr fuel .copySlice [pvSrc, pvSrcOff, pvDst, pvDstOff, pvLen] lc =
           some (pv', st')) ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasArrCopySlice hev
   simp only [fn_arr_copy_slice, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE,
-    litE, addE, subE, bodyArrE, valArr0E, valEE, pValN, pValArr0, pValP, pCellLive, pCellFree,
+    litE, addE, subE, bodyArrE, valArr0E, valPSE, valPtrOfE, valEE, pValN, pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf,
     pBodyArr, List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   cases hfnBody with
   | matchValue hscrutN hselN hbrN =>
@@ -9098,20 +10737,32 @@ theorem rt_arr_copy_slice_spec
     obtain ⟨hvDOEq, rfl⟩ := evalExpr_var_eq hvDO rfl; subst vDO
     obtain ⟨hvLEq, rfl⟩ := evalExpr_var_eq hvL rfl; subst vL
     cases hencSrcOff with
-    | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+    | erased | ctor0 _ _ _ _ | arr0 =>
       simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselN
+      obtain ⟨rfl, rfl⟩ := hselN
+      exact False.elim (trapValE_impossible hbrN)
+    | ptr _ =>
+      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselN
       obtain ⟨rfl, rfl⟩ := hselN
       exact False.elim (trapValE_impossible hbrN)
     | @nat srcOff soLo soHi hSOU =>
       cases hencDstOff with
-      | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+      | erased | ctor0 _ _ _ _ | arr0 =>
         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselN
+        obtain ⟨rfl, rfl⟩ := hselN
+        exact False.elim (trapValE_impossible hbrN)
+      | ptr _ =>
+        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselN
         obtain ⟨rfl, rfl⟩ := hselN
         exact False.elim (trapValE_impossible hbrN)
       | @nat dstOff doLo doHi hDOU =>
         cases hencLen with
-        | erased | ctor0 _ _ _ _ | arr0 | ptr _ =>
+        | erased | ctor0 _ _ _ _ | arr0 =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselN
+          obtain ⟨rfl, rfl⟩ := hselN
+          exact False.elim (trapValE_impossible hbrN)
+        | ptr _ =>
+          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, ne_valPtrCtorOf_N, and_false, ↓reduceIte] at hselN
           obtain ⟨rfl, rfl⟩ := hselN
           exact False.elim (trapValE_impossible hbrN)
         | @nat copyLen lLo lHi hLU =>
@@ -9147,14 +10798,20 @@ theorem rt_arr_copy_slice_spec
                 obtain ⟨rfl, rfl⟩ := hselA
                 obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrA
                 cases hfin
-                refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, fun lc => ?_,
-                  .refl _, .arr0, hram⟩
+                refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass, fun lc => ?_,
+                  .refl _ _, .arr0, hram⟩
                 exact evalArr_of_placeEmpty
                   (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, PhysPVal.asNat,
                     asArr_arr0, IxCC.Src.ArraySpec.copySliceList, IxCC.Src.ArraySpec.extractList])
                   (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList])
               | @ptr pd hLiveD =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                cases hClassD : cellClass pd with
+                | medium | large =>
+                  simp only [hClassD, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  exact False.elim (trapValE_impossible hbrA)
+                | small =>
+                simp only [hClassD, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.append_nil] at hselA
                 obtain ⟨rfl, rfl⟩ := hselA
                 cases hbrA with
@@ -9162,9 +10819,9 @@ theorem rt_arr_copy_slice_spec
                   obtain ⟨pD, hpD, hreadDOk⟩ := evalExpr_read_inv hreadD
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpD rfl
                   obtain ⟨_, _, hpDEq, hgetCellD, htyCellD⟩ := readRam_ok hreadDOk
-                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpDEq
+                  simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpDEq
                   obtain ⟨rfl, rfl⟩ := hpDEq
-                  obtain ⟨pcD, hstCellD, hdLt, hpcEncD⟩ := ramRel_get_cell hram hgetCellD htyCellD
+                  obtain ⟨pcD, hstCellD, hdLt, _, _, hpcEncD⟩ := ramRel_get_cell hram hgetCellD htyCellD
                   cases hpcEncD with
                   | free _ =>
                     simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -9179,12 +10836,16 @@ theorem rt_arr_copy_slice_spec
                     | matchValue hscrutBD hselBD hbrBD =>
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBD rfl
                       cases hBodyD with
-                      | @mk idx _ _ _ _ _ _ _ _ =>
-                        have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+                      | shell _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings] at hselBD
+                        obtain ⟨rfl, rfl⟩ := hselBD
+                        exact False.elim (trapValE_impossible hbrBD)
+                      | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                        have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                         simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBD
                         obtain ⟨rfl, rfl⟩ := hselBD
                         exact False.elim (trapValE_impossible hbrBD)
-                      | @arr lenD baseD capD hCtorD hLenDPos hLenDLeCap hCapDLt hFieldsDLen
+                      | @arr _ lenD baseD capD hCtorD hLenDPos hLenDLeCap hCapDLt hFieldsDLen
                           hBaseDPos hBaseDEnd hElemsD _ =>
                         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
                           Option.bind, pure, List.cons_append, List.nil_append] at hselBD
@@ -9234,8 +10895,8 @@ theorem rt_arr_copy_slice_spec
                                 refine ⟨vk, ?_, hvkEnc⟩
                                 rw [Nat.zero_add, List.getElem?_append_left (by omega)]
                                 exact hvkGet)
-                          have hfreshC : BodyFreshForRam ctors st1 cellAddr rC (physArrBody pbD.fields)
-                              (.construct objBodyEnumName "Arr"
+                          have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small (physArrBody pbD.fields)
+                              (.construct objBodySEnumName "Arr"
                                 [.field (lenD : F), .mutSlice valTy ram.length lenD]) := by
                             refine freshArrBody_of_slice hdisjC hLenDPos (le_refl lenD) (by omega)
                               hFieldsDLen ?_ (fun _ h1 h2 => by omega)
@@ -9248,26 +10909,27 @@ theorem rt_arr_copy_slice_spec
                             exact hvjGet
                           obtain ⟨vRes, midAlloc2, hcallAlloc, hrest3⟩ :=
                             evalExpr_letBind_inv hrest2
-                          obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ :=
-                            evalExpr_call2_inv hcallAlloc
+                          obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                          obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                           obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
                           rcases midAlloc2 with ⟨h2, r2⟩
-                          have halloc := rt_alloc_cell_spec rt hfnAlloc hramC hfreshC
+                          have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC hfreshC
                           cases hst2 : st1.allocCell (physArrBody pbD.fields) with
                           | mk aNew st2 =>
                             rw [hst2] at halloc
-                            obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
+                            obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
                             obtain ⟨_, midDec, hcallDec, hretRes⟩ := evalExpr_seq_inv hrest3
                             obtain ⟨_, _, _, _, hvFl2, hvD2, hfnDec⟩ := evalExpr_call2_inv hcallDec
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 rfl
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD2 rfl
                             rcases midDec with ⟨h3, r3⟩
-                            have hencD' : EncVal ctors cellAddr' (.ptr pd)
-                                (.construct valEnumName "P" [cellPtr cellAddr pd]) :=
-                              (EncVal.ptr (F := F) hLiveD).mono hext
+                            have hencD' : EncVal ctors cellAddr' cellClass' (.ptr pd)
+                                (.construct valEnumName (valPtrCtorOf (cellClass pd))
+                                  [cellPtrOf (cellClass pd) cellAddr pd]) :=
+                              (EncVal.ptr (F := F) (ctors := ctors) (cellClass := cellClass) hLiveD).mono hext
                             obtain ⟨rfl, _, fuel, st3, hdecD, _, hram3⟩ :=
                               rt_rc_dec_spec sc rt hfnDec hram2 hencD'
                             obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hretRes rfl
@@ -9281,7 +10943,7 @@ theorem rt_arr_copy_slice_spec
                               rw [← List.map_nil (f := PhysPVal.val), hcsMap, hcsEq]
                             have hneNil : pbD.fields ≠ [] := fun heq => by
                               have := congrArg List.length heq; simp [hFieldsDLen] at this; omega
-                            refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', fun lc => ?_,
+                            refine ⟨rfl, fuel, .ptr aNew, st3, cellAddr', cellClass', fun lc => ?_,
                               hext, hencRes, hram3⟩
                             exact evalArr_of_placeCopy_nonempty
                               (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr,
@@ -9289,13 +10951,19 @@ theorem rt_arr_copy_slice_spec
                               hneNil rfl hincD hst2
                               (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, hdecD])
             | @ptr ps hLiveS =>
+              cases hClassS : cellClass ps with
+              | medium | large =>
+                simp only [hClassS, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+                obtain ⟨rfl, rfl⟩ := hselA
+                exact False.elim (trapValE_impossible hbrA)
+              | small =>
               cases hencDst with
               | nat _ | erased | ctor0 _ _ _ _ =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+                simp only [hClassS, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
                 obtain ⟨rfl, rfl⟩ := hselA
                 exact False.elim (trapValE_impossible hbrA)
               | arr0 =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                simp only [hClassS, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.append_nil] at hselA
                 obtain ⟨rfl, rfl⟩ := hselA
                 cases hbrA with
@@ -9303,9 +10971,9 @@ theorem rt_arr_copy_slice_spec
                   obtain ⟨pS, hpS, hreadSOk⟩ := evalExpr_read_inv hreadS
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpS rfl
                   obtain ⟨_, _, hpSEq, hgetCellS, htyCellS⟩ := readRam_ok hreadSOk
-                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpSEq
+                  simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpSEq
                   obtain ⟨rfl, rfl⟩ := hpSEq
-                  obtain ⟨pcS, hstCellS, hsLt, hpcEncS⟩ := ramRel_get_cell hram hgetCellS htyCellS
+                  obtain ⟨pcS, hstCellS, hsLt, _, _, hpcEncS⟩ := ramRel_get_cell hram hgetCellS htyCellS
                   cases hpcEncS with
                   | free _ =>
                     simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -9320,12 +10988,16 @@ theorem rt_arr_copy_slice_spec
                     | matchValue hscrutBS hselBS hbrBS =>
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBS rfl
                       cases hBodyS with
-                      | @mk idx _ _ _ _ _ _ _ _ =>
-                        have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+                      | shell _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings] at hselBS
+                        obtain ⟨rfl, rfl⟩ := hselBS
+                        exact False.elim (trapValE_impossible hbrBS)
+                      | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                        have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                         simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBS
                         obtain ⟨rfl, rfl⟩ := hselBS
                         exact False.elim (trapValE_impossible hbrBS)
-                      | @arr lenS baseS capS hCtorS hLenSPos hLenSLeCap hCapSLt hFieldsSLen
+                      | @arr _ lenS baseS capS hCtorS hLenSPos hLenSLeCap hCapSLt hFieldsSLen
                           hBaseSPos hBaseSEnd hElemsS _ =>
                         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
                           Option.bind, pure, List.cons_append, List.nil_append] at hselBS
@@ -9369,8 +11041,8 @@ theorem rt_arr_copy_slice_spec
                             obtain ⟨rfl, rfl⟩ := hselN2
                             obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrN2
                             cases hfin
-                            refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr,
-                              fun lc => ?_, .refl _, .arr0, hram⟩
+                            refine ⟨rfl, 1, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass,
+                              fun lc => ?_, .refl _ _, .arr0, hram⟩
                             exact evalArr_of_placeEmpty
                               (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr,
                                 PhysPVal.asNat, asArr_arr0, asArr_ptr_arr hstCellS hCtorS,
@@ -9423,8 +11095,8 @@ theorem rt_arr_copy_slice_spec
                                   obtain ⟨vk, hvkGet, hvkEnc⟩ := hElemsS (s0 + k) (by omega)
                                   refine ⟨vk, ?_, by simpa [out] using hvkEnc⟩
                                   rw [List.getElem?_append_left (by omega)]; exact hvkGet)
-                            have hfreshC : BodyFreshForRam ctors st1 cellAddr rC (physArrBody out)
-                                (.construct objBodyEnumName "Arr"
+                            have hfreshC : BodyFreshForRam ctors st1 cellAddr cellClass rC .small (physArrBody out)
+                                (.construct objBodySEnumName "Arr"
                                   [.field (n : F), .mutSlice valTy ram.length n]) := by
                               refine freshArrBody_of_slice hdisjC (by omega) (le_refl n) (by omega)
                                 hcsLen ?_ (fun _ h1 h2 => by omega)
@@ -9435,18 +11107,18 @@ theorem rt_arr_copy_slice_spec
                               simp only [Nat.zero_add] at h1
                               rw [h1, List.getElem?_append_left (by omega)]
                               exact hvjGet
-                            obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ :=
-                              evalExpr_call2_inv hcallAlloc
+                            obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+                            obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
                             obtain ⟨vL, vD, _, hvL, hvD, rfl⟩ := evalExpr_construct2_inv hvBody
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
                             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD rfl
-                            have halloc := rt_alloc_cell_spec rt hfnAlloc hramC hfreshC
+                            have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramC hfreshC
                             cases hst2 : st1.allocCell (physArrBody out) with
                             | mk aNew st2 =>
                               rw [hst2] at halloc
-                              obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
-                              refine ⟨rfl, 1, .ptr aNew, st2, cellAddr', fun lc => ?_,
+                              obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
+                              refine ⟨rfl, 1, .ptr aNew, st2, cellAddr', cellClass', fun lc => ?_,
                                 hext, hencRes, hram2⟩
                               have hneNil : out ≠ [] := fun heq =>
                                 hn0 (by simpa [out, hcsLen] using congrArg List.length heq)
@@ -9458,7 +11130,13 @@ theorem rt_arr_copy_slice_spec
                                 (by simp [IxCC.Own.Plain.arrSig, physConsumedVals,
                                   PhysState.rcDecList])
               | @ptr pd hLiveD =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                cases hClassD : cellClass pd with
+                | medium | large =>
+                  simp only [hClassS, hClassD, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  exact False.elim (trapValE_impossible hbrA)
+                | small =>
+                simp only [hClassS, hClassD, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList,
                   bind, Option.bind, pure, List.append_nil] at hselA
                 obtain ⟨rfl, rfl⟩ := hselA
                 cases hbrA with
@@ -9466,9 +11144,9 @@ theorem rt_arr_copy_slice_spec
                   obtain ⟨pS, hpS, hreadSOk⟩ := evalExpr_read_inv hreadS
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpS rfl
                   obtain ⟨_, _, hpSEq, hgetCellS, htyCellS⟩ := readRam_ok hreadSOk
-                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpSEq
+                  simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpSEq
                   obtain ⟨rfl, rfl⟩ := hpSEq
-                  obtain ⟨pcS, hstCellS, hsLt, hpcEncS⟩ := ramRel_get_cell hram hgetCellS htyCellS
+                  obtain ⟨pcS, hstCellS, hsLt, _, _, hpcEncS⟩ := ramRel_get_cell hram hgetCellS htyCellS
                   cases hpcEncS with
                   | free _ =>
                     simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -9483,12 +11161,16 @@ theorem rt_arr_copy_slice_spec
                     | matchValue hscrutBS hselBS hbrBS =>
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBS rfl
                       cases hBodyS with
-                      | @mk idx _ _ _ _ _ _ _ _ =>
-                        have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+                      | shell _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings] at hselBS
+                        obtain ⟨rfl, rfl⟩ := hselBS
+                        exact False.elim (trapValE_impossible hbrBS)
+                      | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                        have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
                         simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBS
                         obtain ⟨rfl, rfl⟩ := hselBS
                         exact False.elim (trapValE_impossible hbrBS)
-                      | @arr lenS baseS capS hCtorS hLenSPos hLenSLeCap hCapSLt hFieldsSLen
+                      | @arr _ lenS baseS capS hCtorS hLenSPos hLenSLeCap hCapSLt hFieldsSLen
                           hBaseSPos hBaseSEnd hElemsS _ =>
                         simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
                           Option.bind, pure, List.cons_append, List.nil_append] at hselBS
@@ -9498,10 +11180,9 @@ theorem rt_arr_copy_slice_spec
                           obtain ⟨pD, hpD, hreadDOk⟩ := evalExpr_read_inv hreadD
                           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpD rfl
                           obtain ⟨_, _, hpDEq, hgetCellD, htyCellD⟩ := readRam_ok hreadDOk
-                          simp only [cellPtr, MutValue.mutPtr.injEq] at hpDEq
+                          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpDEq
                           obtain ⟨rfl, rfl⟩ := hpDEq
-                          obtain ⟨pcD, hstCellD, hdLt, hpcEncD⟩ :=
-                            ramRel_get_cell hram hgetCellD htyCellD
+                          obtain ⟨pcD, hstCellD, hdLt, _, _, hpcEncD⟩ := ramRel_get_cell hram hgetCellD htyCellD
                           cases hpcEncD with
                           | free _ =>
                             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
@@ -9516,13 +11197,16 @@ theorem rt_arr_copy_slice_spec
                             | matchValue hscrutBD hselBD hbrBD =>
                               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutBD rfl
                               cases hBodyD with
-                              | @mk idx _ _ _ _ _ _ _ _ =>
-                                have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-                                simp only [selectArm, MutPattern.bindings, hneA, and_false,
-                                  ↓reduceIte] at hselBD
+                              | shell _ _ _ =>
+                                simp only [selectArm, MutPattern.bindings] at hselBD
                                 obtain ⟨rfl, rfl⟩ := hselBD
                                 exact False.elim (trapValE_impossible hbrBD)
-                              | @arr lenD baseD capD hCtorD hLenDPos hLenDLeCap hCapDLt hFieldsDLen
+                              | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+                                have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
+                                simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselBD
+                                obtain ⟨rfl, rfl⟩ := hselBD
+                                exact False.elim (trapValE_impossible hbrBD)
+                              | @arr _ lenD baseD capD hCtorD hLenDPos hLenDLeCap hCapDLt hFieldsDLen
                                   hBaseDPos hBaseDEnd hElemsD _ =>
                                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
                                   bind, Option.bind, pure, List.cons_append, List.nil_append] at hselBD
@@ -9530,8 +11214,8 @@ theorem rt_arr_copy_slice_spec
                                 have hoS := ramRel_cellOwnsSlice_of_arr hram hsLt hgetCellS
                                 have hoD := ramRel_cellOwnsSlice_of_arr hram hdLt hgetCellD
                                 exact rt_arr_copy_slice_pp_body sc rt hbrBD
-                                  rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                                  hSOU hDOU hLU hram hLiveD hstCellS hstCellD
+                                  rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (by rw [hClassD]; rfl)
+                                  hSOU hDOU hLU hram hLiveD hClassD hstCellS hstCellD
                                   (hram.sliceNoCell ps baseS capS hoS)
                                   (hram.sliceNoCell pd baseD capD hoD)
                                   hCtorS hLenSLeCap hCapSLt hFieldsSLen hBaseSPos hBaseSEnd hElemsS
@@ -9559,22 +11243,22 @@ theorem rt_arr_of_list_spec
     {nilC consC : IxCC.Fir.CtorInfo} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors (some (nilIdx, consIdx)) prog)
     (hpins : ListPins ctors nilIdx consIdx nilC consC)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvXs : PhysVal} {mvXs : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvXs : PhysVal} {mvXs : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrOfListName [flPtr, mvXs] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencXs : EncVal ctors cellAddr pvXs mvXs)
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencXs : EncVal ctors cellAddr cellClass pvXs mvXs)
     (hcanonV : PhysVal.canonicalCtor ctors pvXs)
     (hcanonS : PhysState.canonicalCtors ctors st) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         st.evalArr 0 .ofList [pvXs] (some (nilC, consC)) = some (pv', st') ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasArrOfList hev
   simp only [fn_arr_of_list, MutFunction.map, MutExpr.map, MutPattern.map, letE, seqE, varE, litE,
-    bodyArrE, valArr0E, valEE, List.map_cons, List.map_nil, List.zip_cons_cons,
+    bodyArrE, valArr0E, valPSE, valPtrOfE, valPtrCtorOf, valEE, List.map_cons, List.map_nil, List.zip_cons_cons,
     List.zip_nil_right] at hfnBody
   obtain ⟨vLen, midLen, hcallLen, hmatchLen⟩ := evalExpr_letBind_inv hfnBody
   obtain ⟨_, _, _, _, hvXs, hv0, hfnLen⟩ := evalExpr_call2_inv hcallLen
@@ -9596,7 +11280,7 @@ theorem rt_arr_of_list_spec
       obtain ⟨rfl, rfl⟩ := hselL
       obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbrL
       cases hfin
-      refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, ?_, .refl _, .arr0, hram⟩
+      refine ⟨rfl, .imm (.ctor0 (IxCC.Fir.arrInfo 0)), st, cellAddr, cellClass, ?_, .refl _ _, .arr0, hram⟩
       exact evalArr_of_placeEmpty
         (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asList, hxsList])
         (by simp [IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList])
@@ -9627,25 +11311,26 @@ theorem rt_arr_of_list_spec
           (Nat.zero_le _)
       have hxsEq : xs' = xs := asListAux_det hxs'List hxsList
       subst xs'
-      have hfreshF : BodyFreshForRam ctors st1 cellAddr rF (physArrBody xs)
-          (.construct objBodyEnumName "Arr"
+      have hfreshF : BodyFreshForRam ctors st1 cellAddr cellClass rF .small (physArrBody xs)
+          (.construct objBodySEnumName "Arr"
             [.field (xs.length : F), .mutSlice valTy ram.length xs.length]) := by
         refine freshArrBody_of_slice hdisjF (by omega) (le_refl xs.length) hxsLt rfl ?_
           (fun _ h1 h2 => by omega)
         intro j hj
         simpa [Nat.zero_add] using hwritten j hj
-      obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc
+      obtain ⟨_, hcallAlloc', rfl⟩ := evalExpr_construct1_inv hcallAlloc
+      obtain ⟨_, _, _, _, hvFl, hvBody, hfnAlloc⟩ := evalExpr_call2_inv hcallAlloc'
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl rfl
       obtain ⟨vL, vD2, _, hvL, hvD2, rfl⟩ := evalExpr_construct2_inv hvBody
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvL rfl
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvD2 rfl
-      have halloc := rt_alloc_cell_spec rt hfnAlloc hramF hfreshF
+      have halloc := rt_alloc_cell_of_spec rt .small hfnAlloc hramF hfreshF
       cases hst2 : st1.allocCell (physArrBody xs) with
       | mk aNew st2 =>
         rw [hst2] at halloc
-        obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram2⟩ := halloc
+        obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram2⟩ := halloc
         have hneNil : xs ≠ [] := fun heq => hlen0 (by simp [heq])
-        refine ⟨rfl, .ptr aNew, st2, cellAddr', ?_, hext, hencRes, hram2⟩
+        refine ⟨rfl, .ptr aNew, st2, cellAddr', cellClass', ?_, hext, hencRes, hram2⟩
         exact evalArr_of_placeCopy_nonempty
           (by simp [IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asList, hxsList])
           hneNil rfl hincXs hst2
@@ -9673,23 +11358,23 @@ theorem rt_arr_to_list_spec
     {nilC consC : IxCC.Fir.CtorInfo} {prog : MutProgram F}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv ctors (some (nilIdx, consIdx)) prog)
     (hpins : ListPins ctors nilIdx consIdx nilC consC)
-    {st : PhysState} {cellAddr : Nat → Nat} {pvA : PhysVal} {mvA : MutSourceValue F}
+    {st : PhysState} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {pvA : PhysVal} {mvA : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
     (hev : EvalFn prog rtArrToListName [flPtr, mvA] (heap, ram) res (heap', ram'))
-    (hram : RamRel ctors st cellAddr ram)
-    (hencA : EncVal ctors cellAddr pvA mvA) :
+    (hram : RamRel ctors st cellAddr cellClass ram)
+    (hencA : EncVal ctors cellAddr cellClass pvA mvA) :
     heap' = heap ∧
-      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat),
+      ∃ (pv' : PhysVal) (st' : PhysState) (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
         st.evalArr 0 .toList [pvA] (some (nilC, consC)) = some (pv', st') ∧
-        CellAddrExtends cellAddr cellAddr' ∧
-        EncVal ctors cellAddr' pv' res ∧
-        RamRel ctors st' cellAddr' ram' := by
+        CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+        EncVal ctors cellAddr' cellClass' pv' res ∧
+        RamRel ctors st' cellAddr' cellClass' ram' := by
   have hfnBody := evalFn_fn_inv rt.hasArrToList hev
   simp only [fn_arr_to_list, MutFunction.map, MutExpr.map, MutPattern.map, varE, litE, valC0E,
-    pValArr0, pValP, pCellLive, pCellFree, pBodyArr,
+    pValArr0, pValPS, pValPtrOf, valPtrCtorOf, pCellLiveOf, pCellFreeOf, cellEnumNameOf, pBodyArr,
     List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hfnBody
   obtain ⟨eNil, hNilCe, heNilAr⟩ := hpins.hNilEntry
-  have hencNil : EncVal ctors cellAddr (.imm (.ctor0 nilC))
+  have hencNil : EncVal ctors cellAddr cellClass (.imm (.ctor0 nilC))
       (.construct valEnumName "C0" [.field (nilIdx : F)]) :=
     .ctor0 hpins.hNilNeArr hNilCe heNilAr hpins.hNilCFieldless
   cases hfnBody with
@@ -9706,12 +11391,18 @@ theorem rt_arr_to_list_spec
       obtain ⟨vIdx, hvIdx, rfl⟩ := evalExpr_construct1_inv hbrA
       obtain ⟨rfl, hfin⟩ := evalExpr_literal_inv hvIdx
       cases hfin
-      refine ⟨rfl, .imm (.ctor0 nilC), st, cellAddr, ?_, .refl _, hencNil, hram⟩
+      refine ⟨rfl, .imm (.ctor0 nilC), st, cellAddr, cellClass, ?_, .refl _ _, hencNil, hram⟩
       simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr, asArr_arr0,
         physPvals, PhysState.allocList, PhysState.allocListStep, IxCC.Own.Plain.arrSig,
         physConsumedVals, PhysState.rcDecList]
     | @ptr a hLive =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+      cases hClassA : cellClass a with
+      | medium | large =>
+        simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hselA
+        obtain ⟨rfl, rfl⟩ := hselA
+        exact False.elim (trapValE_impossible hbrA)
+      | small =>
+      simp only [hClassA, valPtrCtorOf, selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
         pure, List.append_nil] at hselA
       obtain ⟨rfl, rfl⟩ := hselA
       cases hbrA with
@@ -9719,9 +11410,9 @@ theorem rt_arr_to_list_spec
         obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
         obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
         obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+        obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
         cases hpcEnc with
         | free _ =>
           simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
@@ -9736,12 +11427,16 @@ theorem rt_arr_to_list_spec
           | matchValue hscrutB hselB hbrB =>
             obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
             cases hBody with
-            | @mk idx _ _ _ _ _ _ _ _ =>
-              have hneA : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
+            | shell _ _ _ =>
+              simp only [selectArm, MutPattern.bindings] at hselB
+              obtain ⟨rfl, rfl⟩ := hselB
+              exact False.elim (trapValE_impossible hbrB)
+            | @ctor _ _ entry _ _ _ _ _ _ _ _ _ =>
+              have hneA : "Arr" ≠ arityCtorName entry.arity := (arityCtorName_ne_arr entry.arity).symm
               simp only [selectArm, MutPattern.bindings, hneA, and_false, ↓reduceIte] at hselB
               obtain ⟨rfl, rfl⟩ := hselB
               exact False.elim (trapValE_impossible hbrB)
-            | @arr len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
+            | @arr _ len base cap hCtor hLenPos hLenLeCap hCapLt hFieldsLen
                 hBasePos hBaseEnd hElems _ =>
               simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
                 Option.bind, pure, List.cons_append, List.nil_append] at hselB
@@ -9755,10 +11450,10 @@ theorem rt_arr_to_list_spec
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLen rfl
               obtain ⟨vIdx, hvIdx, rfl⟩ := evalExpr_construct1_inv hvNil
               obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hvIdx
-              obtain ⟨rfl, pv', st', cellAddr', hstep, hext, hencRes, hram'⟩ :=
+              obtain ⟨rfl, pv', st', cellAddr', cellClass', hstep, hext, hencRes, hram'⟩ :=
                 rt_arr_to_list_loop_spec sc rt hpins hfnLoop hram hencNil hBasePos hBaseEnd
                   hNoHdr (by omega) hLenLeCap hFieldsLen hElems
-              refine ⟨rfl, pv', st', cellAddr', ?_, hext, hencRes, hram'⟩
+              refine ⟨rfl, pv', st', cellAddr', cellClass', ?_, hext, hencRes, hram'⟩
               simp [PhysState.evalArr, IxCC.Src.ArrOp.eval, physPModel, PhysPVal.asArr,
                 asArr_ptr_arr hstCell hCtor, physPvals_map_val, PhysState.allocList, hstep,
                 IxCC.Own.Plain.arrSig, physConsumedVals, PhysState.rcDecList]

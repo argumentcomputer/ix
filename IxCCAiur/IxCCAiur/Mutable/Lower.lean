@@ -1,4 +1,5 @@
 import IxCCAiur.Mutable.Runtime
+import IxCCAiur.Mutable.Pass
 import IxCC.Own.Plain.Program
 import IxCC.Own.Plain.Auto
 import IxCC.Own.Plain.Live
@@ -7,28 +8,31 @@ import Aiur.Mutable.Eval
 
 set_option autoImplicit false
 
-/-! # Perceus/FBIP `IxCC.Own.Plain → Aiur.Mutable` Lowering (`IxCCAiur.Mutable.Lower`)
+/-! # Size-Class Perceus/FBIP `IxCC.Own.Plain → Aiur.Mutable` Lowering (`IxCCAiur.Mutable.Lower`)
 
 Lowers a certified Perceus/FBIP ownership program (`IxCC.Own.Plain.Program`) into a
 Mutable Aiur program (`Aiur.Mutable.MutProgram Nat`) with:
 - **100% mutable heap pointers and slices (`MutPtr` / `MutSlice`)** — zero immutable `.store`
   or `.load` operations (`lowerOwnPlain_noImmutablePtrs`);
+- **3-bucket size-class + arity-bucketed heap cells (`CellS/M/L`, `ObjBodyS/M/L`)** —
+  small (arrays + arity 1..2), medium (arity 3..5), and large (arity ≥ 6) over a 3-bucket
+  intrusive free list `fl : &mut (OptCellS, OptCellM, OptCellL)`;
 - **Global zero-memoization (`noMemoize := true`)** — zero `QueryMap` hashmaps and zero
   timestamps for pure primitives (`lowerOwnPlain_noMemoize`), enabling recursive pure helpers
-  (`p_gcd`, `p_pow`) alongside all 42 certified `PrimSpec` helpers (`lowerOwnPlain_hasPrims`);
-- **Full 64-bit `Nat`, Stage-W1 fixed-width words, and 12 dynamic `MutSlice<Val>` `Array` ops** —
-  64-bit literals and arithmetic over 32-bit limb pairs `(lo, hi)`, all 16 `Nat` ops, all
-  Stage-W1 `UInt8`/`UInt16`/`UInt32`/`UInt64` ops with exact `wordSem` range checks and masking,
-  and all 12 list-model `ArrOp`s backed by Perceus O(1) in-place/CoW `rt_arr_*` runtime helpers;
-- **In-place Perceus FBIP `reset`/`reuse`** — static-unique `reset`/`reuse` verifies `rc == 1`,
-  writes the placeholder reset shell before dropping dead fields, and reuses the cell in place;
-  dynamic `reset`/`reuse` falls back to intrusive free-list recycling (`rt_alloc_cell`);
-- **Join-point lambda lifting** — `.jp` bodies are lifted to top-level `mut fn j<fid>_<uid>`
-  taking `(fl, captured..., params...)` with empty reuse slots (matching `Own.Plain.eval`);
-- **Fail-closed Perceus producer cascade** (`compileFirToMutable`) — dispatches on
-  `Own.Plain.firHasArrPrim` (`liveMapArr` → `liveMapWithArr` → `liveMap` when arrays are present;
-  `liveMapDeep` → `liveMapFull` → `liveMapWith` → `liveMap` otherwise), validates fail-closed with
-  `Own.Plain.checkOwnedAuto`, and lowers via `lowerOwnPlain` (`compileFirToMutable_checked`).
+  (`p_gcd`, `p_pow`) alongside all 47 certified `PrimSpec` helpers (`lowerOwnPlain_hasPrims`);
+- **Inlined hot 0-hint primitives & fast 32-bit bitwise ops** — inline `natBeq` (0 hints),
+  inline `UInt32` masking (`(lo, 0)`), identity widening & `UInt64.ofNat`, and direct
+  `p_land32`/`p_lor32`/`p_xor32` for `UInt8`/`UInt16`/`UInt32`;
+- **In-place Perceus FBIP `reset`/`reuse` with cross-class fallback** — same-class reuse
+  overwrites the cell in place (0 allocs, 0 free-list traffic); cross-class reuse returns the
+  old cell to its own size-class free list and allocates in the target bucket without trapping;
+- **Non-recursive join-point elimination & inlining** — dead non-recursive JPs are dropped,
+  single-use and small leaf multi-use non-recursive JPs are inlined directly at `.jmp` sites
+  (tracking captured locals for nested lifted JPs), and recursive / large JPs are lifted to
+  top-level `mut fn j<fid>_<uid>`;
+- **Certified DCE + Fail-closed Perceus producer cascade** (`compileFirToMutable`) — runs
+  certified `dcePurePrimFir` before `Own.Plain.firHasArrPrim` and `checkOwnedAuto`, then lowers
+  via `lowerOwnPlain` (`compileFirToMutable_checked`).
 -/
 
 namespace IxCCAiur.Mutable
@@ -84,7 +88,9 @@ def checkWidthE (w : IxCC.Src.Width) (loVar hiVar : String) (cont : MutExpr Nat)
   | .w32 => seqE (.call "p_check_w32" [varE loVar, varE hiVar]) cont
   | .w64 => cont
 
-/-- Mask a 64-bit `(loExpr, hiExpr)` result modulo `w.size` and wrap into `Val::N`. -/
+/-- Mask a 64-bit `(loExpr, hiExpr)` result modulo `w.size` and wrap into `Val::N`.
+For `.w32`, drops `hiExpr` directly (`valNE loExpr (litE 0)`, 0 calls, 0 hints);
+for `.w64`, wraps `(loExpr, hiExpr)` directly (0 calls, 0 hints). -/
 def maskWidthE (w : IxCC.Src.Width) (loExpr hiExpr : MutExpr Nat) : MutExpr Nat :=
   match w with
   | .w8 =>
@@ -93,13 +99,12 @@ def maskWidthE (w : IxCC.Src.Width) (loExpr hiExpr : MutExpr Nat) : MutExpr Nat 
   | .w16 =>
     .letValue (.tuple [.bind "_mlo", .bind "_mhi"])
       (.call "p_mask16" [loExpr, hiExpr]) (valNE (varE "_mlo") (varE "_mhi"))
-  | .w32 =>
-    .letValue (.tuple [.bind "_mlo", .bind "_mhi"])
-      (.call "p_mask32" [loExpr, hiExpr]) (valNE (varE "_mlo") (varE "_mhi"))
+  | .w32 => valNE loExpr (litE 0)
   | .w64 => valNE loExpr hiExpr
 
 /-- Binary Stage-W1 word operation body over bound 64-bit limb variables `_alo`, `_ahi`,
-`_blo`, `_bhi` (already verified `< w.size`). -/
+`_blo`, `_bhi` (already verified `< w.size`, so `_ahi = _bhi = 0` when `w ≠ .w64`).
+Uses fast single-limb `p_land32`/`p_lor32`/`p_xor32` for `UInt8`/`UInt16`/`UInt32`. -/
 def wordBinBody (w : IxCC.Src.Width) : IxCC.Src.WordOp → Except String (MutExpr Nat)
   | .add =>
     pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
@@ -122,17 +127,29 @@ def wordBinBody (w : IxCC.Src.Width) : IxCC.Src.WordOp → Except String (MutExp
       (.call "p_mod" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
       (valNE (varE "_rlo") (varE "_rhi"))
   | .land =>
-    pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
-      (.call "p_land" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
-      (valNE (varE "_rlo") (varE "_rhi"))
+    if w == .w64 then
+      pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
+        (.call "p_land" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
+        (valNE (varE "_rlo") (varE "_rhi"))
+    else
+      pure <| letE "_rlo" (.call "p_land32" [varE "_alo", varE "_blo"])
+        (valNE (varE "_rlo") (litE 0))
   | .lor =>
-    pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
-      (.call "p_lor" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
-      (valNE (varE "_rlo") (varE "_rhi"))
+    if w == .w64 then
+      pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
+        (.call "p_lor" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
+        (valNE (varE "_rlo") (varE "_rhi"))
+    else
+      pure <| letE "_rlo" (.call "p_lor32" [varE "_alo", varE "_blo"])
+        (valNE (varE "_rlo") (litE 0))
   | .xor =>
-    pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
-      (.call "p_xor" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
-      (valNE (varE "_rlo") (varE "_rhi"))
+    if w == .w64 then
+      pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
+        (.call "p_xor" [varE "_alo", varE "_ahi", varE "_blo", varE "_bhi"])
+        (valNE (varE "_rlo") (varE "_rhi"))
+    else
+      pure <| letE "_rlo" (.call "p_xor32" [varE "_alo", varE "_blo"])
+        (valNE (varE "_rlo") (litE 0))
   | .shiftLeft =>
     pure <| .letValue (.tuple [.bind "_rlo", .bind "_rhi"])
       (.call "p_u64_shl_wrap"
@@ -145,7 +162,7 @@ def wordBinBody (w : IxCC.Src.Width) : IxCC.Src.WordOp → Except String (MutExp
       (valNE (varE "_rlo") (varE "_rhi"))
   | op => throw s!"primitive {op.leanName w}: not a supported binary word op"
 
-/-! ## Lowering Context, Variable Maps, and Join-Point Lifting State -/
+/-! ## Lowering Context, Variable Maps, and Join-Point Analysis/State -/
 
 structure Cx where
   F : IxCC.Fir.Program
@@ -174,22 +191,108 @@ def Cx.listIndices (cx : Cx) : Option (Nat × Nat) := do
 /-- Map from Fir variables to fresh Mutable Aiur local names `l<n>`. -/
 abbrev VarMap := List (Var × String)
 
-/-- Descriptor of a lifted join point in lexical scope. -/
-structure JEntryL where
-  id : JoinId
-  fnName : String
-  capNames : List String
-  paramCount : Nat
-  deriving DecidableEq, Repr, Inhabited
+/-- Descriptor of a join point in lexical scope:
+- `lifted`: lowered to top-level `mut fn j<fid>_<uid>(fl, capNames..., params...)`;
+- `inlined`: non-recursive JP inlined at `.jmp` sites (`capNames` is retained so any nested
+  lifted JP inside `k` still captures every local referenced by `bodyExpr`);
+- `dead`: unreachable non-recursive JP (0 jump sites in `k`). -/
+inductive JEntryL where
+  | lifted (id : JoinId) (fnName : String) (capNames : List String) (paramCount : Nat)
+  | inlined (id : JoinId) (capNames : List String) (paramNames : List String)
+      (bodyExpr : MutExpr Nat)
+  | dead (id : JoinId)
+  deriving Repr, Inhabited
 
-/-- All Aiur local names currently live (in `vm` or captured by enclosing join points). -/
+def JEntryL.id : JEntryL → JoinId
+  | .lifted id _ _ _ => id
+  | .inlined id _ _ _ => id
+  | .dead id => id
+
+def JEntryL.capNames : JEntryL → List String
+  | .lifted _ _ cs _ => cs
+  | .inlined _ cs _ _ => cs
+  | .dead _ => []
+
+/-- All Aiur local names currently live (in `vm` or captured by enclosing lifted/inlined JPs). -/
 def liveNames (vm : VarMap) (jenv : List JEntryL) : List String :=
-  (vm.map Prod.snd ++ jenv.flatMap (·.capNames)).eraseDups
+  (vm.map Prod.snd ++ jenv.flatMap JEntryL.capNames).eraseDups
 
 /-- Extend `vm` with parameters pairwise left-to-right (matching `Own.bindAll`). -/
 def bindVm (vm : VarMap) : List Var → List String → VarMap
   | x :: xs, nm :: nms => bindVm ((x, nm) :: vm) xs nms
   | _, _ => vm
+
+/-- Bind freshly allocated join-point parameter names to jump argument expressions left-to-right. -/
+def bindLets : List String → List (MutExpr Nat) → MutExpr Nat → MutExpr Nat
+  | p :: ps, a :: as, body => letE p a (bindLets ps as body)
+  | _, _, body => body
+
+mutual
+
+/-- Count free occurrences of `.jmp j _` inside `Own.Plain.Code`, respecting shadowing on inner
+`.jp j' ...` (when `j' == j`, `j` is shadowed in `k`, and also in `body` when `isRec`). -/
+def countJmp (j : JoinId) : IxCC.Own.Plain.Code → Nat
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k
+  | .reuse _ _ _ _ _ k | .dropSlot _ k | .ensureUnique _ _ k => countJmp j k
+  | .jp j' _ _ isRec body k =>
+    if j' == j then
+      if isRec then 0 else countJmp j body
+    else
+      countJmp j body + countJmp j k
+  | .jmp j' _ => if j' == j then 1 else 0
+  | .case _ alts d => countJmpAlts j alts + countJmpOpt j d
+  | .ret _ | .tcall _ _ | .trap => 0
+
+def countJmpAlts (j : JoinId) : List IxCC.Own.Plain.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countJmp j b + countJmpAlts j rest
+
+def countJmpOpt (j : JoinId) : Option IxCC.Own.Plain.Code → Nat
+  | none => 0
+  | some c => countJmp j c
+
+end
+
+/-- True iff `c` is a small leaf continuation with no `.jp` or `.case` (allowing `act`,
+`dropSlot`, `ret`, `tcall`, `jmp`, `trap`, and at most 3 `bind`/`ensureUnique`/`reset`/`reuse`
+steps within `fuel`), safe to consider for multi-use inlining. -/
+def isTinyLeafCode (fuel : Nat := 6) : IxCC.Own.Plain.Code → Bool
+  | .ret _ | .tcall _ _ | .jmp _ _ | .trap => true
+  | .act _ k | .dropSlot _ k =>
+    match fuel with
+    | 0 => false
+    | f + 1 => isTinyLeafCode f k
+  | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .ensureUnique _ _ k =>
+    match fuel with
+    | 0 | 1 => false
+    | f + 2 => isTinyLeafCode f k
+  | .jp .. | .case .. => false
+
+mutual
+
+/-- Structural AST node count of a `MutExpr Nat`, used to bound multi-use JP inlining against
+exponential duplication through nested inlined `.jmp` chains. -/
+def mutExprSize : MutExpr Nat → Nat
+  | .literal _ | .var _ => 1
+  | .tuple items | .construct _ _ items | .call _ items => 1 + mutExprListSize items
+  | .project v _ | .store v | .load v | .alloc v | .read v | .sliceLen v
+  | .neg v | .hint _ v _ => 1 + mutExprSize v
+  | .letValue _ v b | .write v b | .allocSlice v b | .sliceRead v b
+  | .binary _ v b | .assertEq _ v b | .ptrEq v b | .mutPtrEq v b =>
+      1 + mutExprSize v + mutExprSize b
+  | .sliceWrite a b c | .sliceSub a b c =>
+      1 + mutExprSize a + mutExprSize b + mutExprSize c
+  | .matchValue s arms => 1 + mutExprSize s + mutArmListSize arms
+
+def mutExprListSize : List (MutExpr Nat) → Nat
+  | [] => 0
+  | e :: es => mutExprSize e + mutExprListSize es
+
+def mutArmListSize : List (MutPattern Nat × MutExpr Nat) → Nat
+  | [] => 0
+  | (_, e) :: rest => mutExprSize e + mutArmListSize rest
+
+end
 
 /-- Lowering state within a single function. -/
 structure LowerState where
@@ -252,16 +355,17 @@ def projE (cx : Cx) (ny : String) (key : CtorKey) (i : Nat) : MutExpr Nat :=
     match cx.ctorEntry? key with
     | some (idx, entry) =>
       if i < entry.arity then
+        let sc := sizeClassOfArity entry.arity
         let pats := (List.range entry.arity).map fun j =>
           if j = i then MutPattern.bind "_v" else MutPattern.wildcard
-        [(pValP (.bind "_p"),
+        [(pValPtrOf sc (.bind "_p"),
           .matchValue (.read (varE "_p")) [
-            (pCellLive .wildcard (.bind "_body"),
+            (pCellLiveOf sc .wildcard (.bind "_body"),
               .matchValue (varE "_body") [
-                (pBodyCtor idx pats, varE "_v"),
+                (pBodyArity sc entry.arity (.literal idx) pats, varE "_v"),
                 (.wildcard, trapValE "proj: constructor mismatch")
               ]),
-            (pCellFree .wildcard, trapValE "proj: freed cell")
+            (pCellFreeOf sc .wildcard, trapValE "proj: freed cell")
           ])]
       else []
     | none => []
@@ -337,6 +441,25 @@ def primE (cx : Cx) (vm : VarMap) (op : IxCC.Lam.Prim) (args : List Arg) :
       throw s!"primitive {aop.name}: expected {arity} args, got {args.length}"
     let argEs ← argsE vm args
     return .call fnName (if needsFl then varE flParamName :: argEs else argEs)
+  | .natBeq => do
+    unless args.length == 2 do
+      throw s!"primitive {op.name}: expected 2 args, got {args.length}"
+    let some (trueIdx, falseIdx) := cx.boolIndices
+      | throw s!"primitive {op.name}: Bool pins missing or non-nullary"
+    let argEs ← argsE vm args
+    match argEs with
+    | [ae, be] =>
+      return .matchValue (.tuple [ae, be]) [
+        (.tuple [pValN (.bind "_alo") (.bind "_ahi"),
+                 pValN (.bind "_blo") (.bind "_bhi")],
+          .matchValue (.tuple [subE (varE "_alo") (varE "_blo"),
+                               subE (varE "_ahi") (varE "_bhi")]) [
+            (.tuple [.literal 0, .literal 0], valC0E (litE trueIdx)),
+            (.wildcard, valC0E (litE falseIdx))
+          ]),
+        (.wildcard, trapValE "prim: expected Nat pair")
+      ]
+    | _ => throw s!"primitive {op.name}: internal arity mismatch"
   | _ => do
     let (fnName, arity, isBool) ← primInfo op
     unless args.length == arity do
@@ -385,7 +508,9 @@ def rhsE (cx : Cx) (vm : VarMap) : Rhs → Except String (MutExpr Nat)
       return valC0E (litE idx)
     else
       let aes ← argsE vm as
-      return .call rtAllocCellName [varE flParamName, bodyCtorE idx aes]
+      let sc := sizeClassOfArity entry.arity
+      return valPtrOfE sc (.call (rtAllocCellNameOf sc)
+        [varE flParamName, bodyArityE sc entry.arity (litE idx) aes])
   | .proj y key i => do
     let some ny := vm.lookup y | throw s!"proj: unbound variable {y}"
     return projE cx ny key i
@@ -398,7 +523,8 @@ def rhsE (cx : Cx) (vm : VarMap) : Rhs → Except String (MutExpr Nat)
     return .call (funName g) (varE flParamName :: aes)
 
 /-- Lower `.reset s x ctor fields uniq`, matching `HeapModel.PhysState.resetCell` and
-`IxCC.Own.Plain.evalResetMask`. -/
+`IxCC.Own.Plain.evalResetMask`. Writes `Cell<sc>::Live(1, ObjBody<sc>::Shell)` before dropping
+dead fields and returns `OptCell::Some<sc>(_p)` on the unique path. -/
 def resetE (cx : Cx) (nx : String) (ctor : IxCC.Fir.CtorInfo)
     (fields : List (Option Var)) (uniq : Bool) : Except String (MutExpr Nat) := do
   let some (idx, entry) := cx.ctorEntry? ctor.key
@@ -406,8 +532,9 @@ def resetE (cx : Cx) (nx : String) (ctor : IxCC.Fir.CtorInfo)
   unless entry.arity > 0 && ctor.arity == entry.arity && fields.length == entry.arity &&
       IxCC.Fir.CtorInfo.ofKey cx.F.ctors ctor.key == some ctor do
     throw s!"reset {bodyCtorName idx}: arity or constructor metadata mismatch"
+  let sc := sizeClassOfArity entry.arity
   let fNames := fieldPatNames entry.arity
-  let shellBody := bodyCtorE idx (List.replicate entry.arity valEE)
+  let shellBody := bodyShellOfE sc
   let deadDecs := (fNames.zip fields).filterMap fun (fnm, opt) =>
     if opt.isNone then some (.call rtRcDecName [varE flParamName, varE fnm]) else none
   let liveIncs := (fNames.zip fields).filterMap fun (fnm, opt) =>
@@ -415,45 +542,45 @@ def resetE (cx : Cx) (nx : String) (ctor : IxCC.Fir.CtorInfo)
   if uniq then
     let onUnique :=
       .matchValue (varE "_body") [
-        (pBodyCtor idx (fieldPats entry.arity),
-          seqE (.write (varE "_p") (cellLiveE (litE 1) shellBody)) <|
-          seqExprs deadDecs (optSomeE (varE "_p"))),
+        (pBodyArity sc entry.arity (.literal idx) (fieldPats entry.arity),
+          seqE (.write (varE "_p") (cellLiveOfE sc (litE 1) shellBody)) <|
+          seqExprs deadDecs (optSomeSlotOfE sc (varE "_p"))),
         (.wildcard, trapOptCellE "reset: constructor mismatch")
       ]
     return .matchValue (varE nx) [
-      (pValP (.bind "_p"),
+      (pValPtrOf sc (.bind "_p"),
         .matchValue (.read (varE "_p")) [
-          (pCellLive (.bind "_rc") (.bind "_body"),
+          (pCellLiveOf sc (.bind "_rc") (.bind "_body"),
             .matchValue (varE "_rc") [
               (.literal 1, onUnique),
               (.wildcard, trapOptCellE "reset: non-unique cell on static unique reset")
             ]),
-          (pCellFree .wildcard, trapOptCellE "reset: freed cell")
+          (pCellFreeOf sc .wildcard, trapOptCellE "reset: freed cell")
         ]),
       (.wildcard, trapOptCellE "reset: non-pointer on static unique reset")
     ]
   else
     let onLive :=
       .matchValue (varE "_body") [
-        (pBodyCtor idx (fieldPats entry.arity),
+        (pBodyArity sc entry.arity (.literal idx) (fieldPats entry.arity),
           .matchValue (varE "_rc") [
             (.literal 0, trapOptCellE "reset: zero rc"),
             (.literal 1,
-              seqE (.write (varE "_p") (cellLiveE (litE 1) shellBody)) <|
-              seqExprs deadDecs (optSomeE (varE "_p"))),
+              seqE (.write (varE "_p") (cellLiveOfE sc (litE 1) shellBody)) <|
+              seqExprs deadDecs (optSomeSlotOfE sc (varE "_p"))),
             (.wildcard,
               seqExprs liveIncs <|
               .matchValue (.read (varE "_p")) [
-                (pCellLive (.bind "_rc1") (.bind "_body1"),
+                (pCellLiveOf sc (.bind "_rc1") (.bind "_body1"),
                   .matchValue (varE "_rc1") [
                     (.literal 0, trapOptCellE "reset: zero rc1"),
                     (.literal 1, trapOptCellE "reset: rc1 dropped to 1"),
                     (.wildcard,
                       seqE (.write (varE "_p")
-                        (cellLiveE (subE (varE "_rc1") (litE 1)) (varE "_body1"))) <|
+                        (cellLiveOfE sc (subE (varE "_rc1") (litE 1)) (varE "_body1"))) <|
                       optNoneE)
                   ]),
-                (pCellFree .wildcard, trapOptCellE "reset: freed cell after inc")
+                (pCellFreeOf sc .wildcard, trapOptCellE "reset: freed cell after inc")
               ])
           ]),
         (.wildcard, trapOptCellE "reset: constructor mismatch")
@@ -462,15 +589,29 @@ def resetE (cx : Cx) (nx : String) (ctor : IxCC.Fir.CtorInfo)
       if IxCC.Own.Plain.fieldsMask fields == 0 then optNoneE
       else trapOptCellE "reset: non-pointer with live fields"
     return .matchValue (varE nx) [
-      (pValP (.bind "_p"),
+      (pValPtrOf sc (.bind "_p"),
         .matchValue (.read (varE "_p")) [
-          (pCellLive (.bind "_rc") (.bind "_body"), onLive),
-          (pCellFree .wildcard, trapOptCellE "reset: freed cell")
+          (pCellLiveOf sc (.bind "_rc") (.bind "_body"), onLive),
+          (pCellFreeOf sc .wildcard, trapOptCellE "reset: freed cell")
         ]),
       (.wildcard, nonPtrArm)
     ]
 
-/-- Lower `.reuse x s ctor args uniq`. -/
+/-- Single `OptCell` arm for `reuseE` when the target cell has size class `sc`. -/
+def reuseSlotClassArm (sc other : SizeClass) : MutPattern Nat × MutExpr Nat :=
+  if other == sc then
+    (pOptSomeSlotOf sc (.bind "_p"),
+      seqE (.write (varE "_p") (cellLiveOfE sc (litE 1) (varE "_body"))) <|
+      valPtrOfE sc (varE "_p"))
+  else
+    (pOptSomeSlotOf other (.bind "_p"),
+      seqE (.call (rtFreePushNameOf other) [varE flParamName, varE "_p"]) <|
+      valPtrOfE sc (.call (rtAllocCellNameOf sc) [varE flParamName, varE "_body"]))
+
+/-- Lower `.reuse x s ctor args uniq`, matching `HeapModel.PhysState.reuseSlot`:
+same-class slots overwrite in place (0 allocs, 0 free-list traffic), cross-class slots return
+the old cell to its own free list and allocate in the target bucket (for both `uniq = true`
+and `uniq = false`), and `OptCell::None` traps if `uniq = true` or allocates otherwise. -/
 def reuseE (cx : Cx) (vm : VarMap) (s : Nat) (ctor : IxCC.Fir.CtorInfo)
     (args : List Arg) (uniq : Bool) : Except String (MutExpr Nat) := do
   let some (idx, entry) := cx.ctorEntry? ctor.key
@@ -479,14 +620,15 @@ def reuseE (cx : Cx) (vm : VarMap) (s : Nat) (ctor : IxCC.Fir.CtorInfo)
       IxCC.Fir.CtorInfo.ofKey cx.F.ctors ctor.key == some ctor do
     throw s!"reuse {bodyCtorName idx}: arity or constructor metadata mismatch"
   let aes ← argsE vm args
+  let sc := sizeClassOfArity entry.arity
   let noneArm :=
     if uniq then trapValE "reuse: empty static unique slot"
-    else .call rtAllocCellName [varE flParamName, varE "_body"]
-  return letE "_body" (bodyCtorE idx aes) <|
+    else valPtrOfE sc (.call (rtAllocCellNameOf sc) [varE flParamName, varE "_body"])
+  return letE "_body" (bodyArityE sc entry.arity (litE idx) aes) <|
     .matchValue (varE (slotName s)) [
-      (pOptSome (.bind "_p"),
-        seqE (.write (varE "_p") (cellLiveE (litE 1) (varE "_body"))) <|
-        valPE (varE "_p")),
+      reuseSlotClassArm sc .small,
+      reuseSlotClassArm sc .medium,
+      reuseSlotClassArm sc .large,
       (pOptNone, noneArm)
     ]
 
@@ -507,20 +649,24 @@ def c0Arms (cx : Cx) : List (CtorKey × MutExpr Nat) → List (MutPattern Nat ×
       if entry.arity == 0 then (.literal idx, body) :: tail else tail
     | none => tail
 
-/-- Payload constructor match arms `ObjBody::B<idx>(_, ..., _) => body` for `Val::P(p)`. -/
-def bodyArms (cx : Cx) : List (CtorKey × MutExpr Nat) → List (MutPattern Nat × MutExpr Nat)
+/-- Payload constructor match arms `ObjBody<sc>::A<arity>(idx, _, ..., _) => body` for
+size class `sc`. -/
+def bodyArmsFor (cx : Cx) (sc : SizeClass) :
+    List (CtorKey × MutExpr Nat) → List (MutPattern Nat × MutExpr Nat)
   | [] => []
   | (k, body) :: rest =>
-    let tail := bodyArms cx rest
+    let tail := bodyArmsFor cx sc rest
     match cx.ctorEntry? k with
     | some (idx, entry) =>
-      if entry.arity > 0 then
-        (pBodyCtor idx (List.replicate entry.arity .wildcard), body) :: tail
+      if entry.arity > 0 && sizeClassOfArity entry.arity == sc then
+        (pBodyArity sc entry.arity (.literal idx) (List.replicate entry.arity .wildcard), body) ::
+          tail
       else tail
     | none => tail
 
-/-- Lower `.case x alts dflt` dispatching over `Val::N`, `Val::C0`, `Val::Arr0`, `Val::P`,
-and `Val::E`. -/
+/-- Lower `.case x alts dflt` dispatching over `Val::N`, `Val::C0`, `Val::Arr0`, `Val::PS`,
+`Val::PM`, `Val::PL`, and `Val::E`. Omits unused size-class RAM reads and collapses inactive
+`Val` variants into a single trailing wildcard fallback arm while preserving `Val::E` traps. -/
 def caseE (cx : Cx) (nx : String) (alts : List (CtorKey × MutExpr Nat))
     (dflt : Option (MutExpr Nat)) : MutExpr Nat :=
   let firsts := firstPerKey [] alts
@@ -528,26 +674,72 @@ def caseE (cx : Cx) (nx : String) (alts : List (CtorKey × MutExpr Nat))
   let pickNat : Option CtorKey → MutExpr Nat
     | some k => ((firsts.find? (·.1 == k)).map Prod.snd).getD fallback
     | none => trapValE "case: unpinned Nat literal"
+  let hasArrAlt : Bool := firsts.any (·.1 == .arr)
   let arrArm : MutExpr Nat :=
     ((firsts.find? (·.1 == .arr)).map Prod.snd).getD fallback
-  .matchValue (varE nx) [
-    (pValN (.bind "_lo") (.bind "_hi"),
-      .matchValue (.tuple [varE "_lo", varE "_hi"]) [
-        (.tuple [.literal 0, .literal 0], pickNat cx.F.known.natZero),
-        (.wildcard, pickNat cx.F.known.natSucc)
-      ]),
-    (pValC0 (.bind "_t"),
-      .matchValue (varE "_t") (c0Arms cx firsts ++ [(.wildcard, fallback)])),
-    (pValArr0, arrArm),
-    (pValP (.bind "_p"),
-      .matchValue (.read (varE "_p")) [
-        (pCellLive .wildcard (.bind "_body"),
-          .matchValue (varE "_body")
-            (bodyArms cx firsts ++ [(pBodyArr .wildcard .wildcard, arrArm), (.wildcard, fallback)])),
-        (pCellFree .wildcard, trapValE "case: freed cell")
-      ]),
-    (pValE, trapValE "case: erased value")
-  ]
+  let needNatArm : Bool :=
+    match cx.F.known.natZero, cx.F.known.natSucc with
+    | some kz, some ks => firsts.any (·.1 == kz) || firsts.any (·.1 == ks)
+    | _, _ => true
+  let natArms : List (MutPattern Nat × MutExpr Nat) :=
+    if needNatArm then
+      [(pValN (.bind "_lo") (.bind "_hi"),
+        .matchValue (.tuple [varE "_lo", varE "_hi"]) [
+          (.tuple [.literal 0, .literal 0], pickNat cx.F.known.natZero),
+          (.wildcard, pickNat cx.F.known.natSucc)
+        ])]
+    else []
+  let c0s := c0Arms cx firsts
+  let c0ArmList : List (MutPattern Nat × MutExpr Nat) :=
+    if c0s.isEmpty then []
+    else [(pValC0 (.bind "_t"), .matchValue (varE "_t") (c0s ++ [(.wildcard, fallback)]))]
+  let arr0ArmList : List (MutPattern Nat × MutExpr Nat) :=
+    if hasArrAlt then [(pValArr0, arrArm)] else []
+  let sArms := bodyArmsFor cx .small firsts
+  let psArmList : List (MutPattern Nat × MutExpr Nat) :=
+    if sArms.isEmpty && !hasArrAlt then []
+    else
+      let arrTail : List (MutPattern Nat × MutExpr Nat) :=
+        if hasArrAlt then [(pBodyArr .wildcard .wildcard, arrArm)] else []
+      [(pValPS (.bind "_p"),
+        .matchValue (.read (varE "_p")) [
+          (pCellLiveOf .small .wildcard (.bind "_body"),
+            .matchValue (varE "_body")
+              (sArms ++ arrTail ++
+                [(pBodyShellOf .small, trapValE "case: reset shell"),
+                 (.wildcard, fallback)])),
+          (pCellFreeOf .small .wildcard, trapValE "case: freed cell")
+        ])]
+  let mArms := bodyArmsFor cx .medium firsts
+  let pmArmList : List (MutPattern Nat × MutExpr Nat) :=
+    if mArms.isEmpty then []
+    else
+      [(pValPM (.bind "_p"),
+        .matchValue (.read (varE "_p")) [
+          (pCellLiveOf .medium .wildcard (.bind "_body"),
+            .matchValue (varE "_body")
+              (mArms ++
+                [(pBodyShellOf .medium, trapValE "case: reset shell"),
+                 (.wildcard, fallback)])),
+          (pCellFreeOf .medium .wildcard, trapValE "case: freed cell")
+        ])]
+  let lArms := bodyArmsFor cx .large firsts
+  let plArmList : List (MutPattern Nat × MutExpr Nat) :=
+    if lArms.isEmpty then []
+    else
+      [(pValPL (.bind "_p"),
+        .matchValue (.read (varE "_p")) [
+          (pCellLiveOf .large .wildcard (.bind "_body"),
+            .matchValue (varE "_body")
+              (lArms ++
+                [(pBodyShellOf .large, trapValE "case: reset shell"),
+                 (.wildcard, fallback)])),
+          (pCellFreeOf .large .wildcard, trapValE "case: freed cell")
+        ])]
+  .matchValue (varE nx)
+    ((pValE, trapValE "case: erased value") ::
+      natArms ++ c0ArmList ++ arr0ArmList ++ psArmList ++ pmArmList ++ plArmList ++
+      [(.wildcard, fallback)])
 
 /-! ## Lowering `Own.Plain.Code` -/
 
@@ -593,27 +785,57 @@ def codeE (cx : Cx) (fid : FunId) (vm : VarMap) (jenv : List JEntryL)
     return letE ndst (.call rtEnsureUniqueName [varE flParamName, varE nsrc]) ke
   | .jp j ps _captured isRec body k => do
     let capNames := liveNames vm jenv
-    let uid ← freshJp
-    let jpName := jpFunName fid uid
-    let paramNames ← freshLocals ps.length
-    let ji : JEntryL := ⟨j, jpName, capNames, ps.length⟩
-    let bodyVm := bindVm vm ps paramNames
-    let bodyJenv := if isRec then ji :: jenv else jenv
-    let bodyExpr ← codeE cx fid bodyVm bodyJenv [] body
-    emitLifted {
-      name := jpName
-      params := (flParamName, mutOptCellTy) :: (capNames ++ paramNames).map (·, valTy)
-      result := valTy
-      body := bodyExpr
-      isMutable := true
-    }
-    codeE cx fid vm (ji :: jenv) activeSlots k
+    let uses := if isRec then 999 else countJmp j k
+    if !isRec && uses == 0 then
+      codeE cx fid vm (.dead j :: jenv) activeSlots k
+    else if !isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body)) then
+      let paramNames ← freshLocals ps.length
+      let bodyVm := bindVm vm ps paramNames
+      let bodyExpr ← codeE cx fid bodyVm jenv [] body
+      if uses == 1 || mutExprSize bodyExpr ≤ 64 then
+        codeE cx fid vm (.inlined j capNames paramNames bodyExpr :: jenv) activeSlots k
+      else
+        let uid ← freshJp
+        let jpName := jpFunName fid uid
+        let ji : JEntryL := .lifted j jpName capNames ps.length
+        emitLifted {
+          name := jpName
+          params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
+          result := valTy
+          body := bodyExpr
+          isMutable := true
+        }
+        codeE cx fid vm (ji :: jenv) activeSlots k
+    else
+      let uid ← freshJp
+      let jpName := jpFunName fid uid
+      let paramNames ← freshLocals ps.length
+      let ji : JEntryL := .lifted j jpName capNames ps.length
+      let bodyVm := bindVm vm ps paramNames
+      let bodyJenv := if isRec then ji :: jenv else jenv
+      let bodyExpr ← codeE cx fid bodyVm bodyJenv [] body
+      emitLifted {
+        name := jpName
+        params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
+        result := valTy
+        body := bodyExpr
+        isMutable := true
+      }
+      codeE cx fid vm (ji :: jenv) activeSlots k
   | .jmp j as => do
     let some ji := jenv.find? (·.id == j) | liftExcept (throw s!"jmp: unbound join point {j}")
-    unless as.length == ji.paramCount do
-      liftExcept (throw s!"jmp: join point {j} arity mismatch")
-    let argExprs ← liftExcept (argsE vm as)
-    return .call ji.fnName (varE flParamName :: ji.capNames.map varE ++ argExprs)
+    match ji with
+    | .dead _ => liftExcept (throw s!"jmp: dead join point {j}")
+    | .inlined _ _ paramNames bodyExpr =>
+      unless as.length == paramNames.length do
+        liftExcept (throw s!"jmp: join point {j} arity mismatch")
+      let argExprs ← liftExcept (argsE vm as)
+      return bindLets paramNames argExprs bodyExpr
+    | .lifted _ fnName capNames paramCount =>
+      unless as.length == paramCount do
+        liftExcept (throw s!"jmp: join point {j} arity mismatch")
+      let argExprs ← liftExcept (argsE vm as)
+      return .call fnName (varE flParamName :: capNames.map varE ++ argExprs)
   | .case x alts d => do
     let some nx := vm.lookup x | liftExcept (throw s!"case: unbound variable {x}")
     let altExprs ← altsE cx fid vm jenv activeSlots alts
@@ -656,7 +878,7 @@ def funE (cx : Cx) (fid : FunId) (fd : IxCC.Fir.Fun) (body : IxCC.Own.Plain.Code
     return (paramNames, bodyExpr)).run {}
   let mainFn : MutFunction Nat := {
     name := funName fid
-    params := (flParamName, mutOptCellTy) :: paramNames.map (·, valTy)
+    params := (flParamName, mutFreeListsTy) :: paramNames.map (·, valTy)
     result := valTy
     body := bodyExpr
     isMutable := true
@@ -672,7 +894,7 @@ def entryWrapArgs : List Nat → MutExpr Nat → MutExpr Nat
       (.call "p_u64_of_field" [varE (entryParamName j)])
       (letE (localName j) (valNE (varE "_lo") (varE "_hi")) (entryWrapArgs js body))
 
-/-- Entry wrapper `main<i>(x0: Field, ...) -> Field` allocating the root free-list head,
+/-- Entry wrapper `main<i>(x0: Field, ...) -> Field` allocating the 3-bucket free-list tuple,
 converting public inputs via `p_u64_of_field`, calling `f<exp>(fl, l0, ...)`, and packing
 scalar `Val::N` via `p_field_of_u64` or `Val::C0` tag directly. -/
 def entryE (F : IxCC.Fir.Program) (i : Nat) (exp : FunId) : Except String (MutFunction Nat) := do
@@ -693,7 +915,7 @@ def entryE (F : IxCC.Fir.Program) (i : Nat) (exp : FunId) : Except String (MutFu
     result := .field
     isMutable := true
     body :=
-      letE flParamName (.alloc optNoneE) <|
+      letE flParamName (.alloc freeListsInitE) <|
       entryWrapArgs (List.range n) callAndUnwrap
   }
 
@@ -740,28 +962,30 @@ def selectOwnedCandidate (F : IxCC.Fir.Program) :
     if IxCC.Own.Plain.checkOwnedAuto F cand.1 cand.2.1 cand.2.2 then some cand
     else selectOwnedCandidate F rest
 
-/-- Full Perceus/FBIP compiler pipeline: dispatches on `Own.Plain.firHasArrPrim`
-(`liveMapArr` → `liveMapWithArr` → `liveMap` for array programs; `liveMapDeep` →
-`liveMapFull` → `liveMapWith` → `liveMap` otherwise), verifies ownership fail-closed with
-`Own.Plain.checkOwnedAuto`, and lowers to `Aiur.Mutable.MutProgram Nat`. -/
+/-- Full Perceus/FBIP compiler pipeline: runs certified dead pure-primitive elimination
+(`dcePurePrimFir`), dispatches on `Own.Plain.firHasArrPrim` (`liveMapArr` → `liveMapWithArr` →
+`liveMap` for array programs; `liveMapDeep` → `liveMapFull` → `liveMapWith` → `liveMap`
+otherwise), verifies ownership fail-closed with `Own.Plain.checkOwnedAuto`, and lowers to
+`Aiur.Mutable.MutProgram Nat`. -/
 def compileFirToMutable (F : IxCC.Fir.Program)
     (primFns : List (MutFunction Nat) := defaultPrimFns)
     (primTables : List (MutTable Nat) := defaultPrimTables)
     (primMaps : List MutMapDecl := defaultPrimMaps) :
     Except String (IxCC.Own.Plain.Program × MutProgram Nat) := do
+  let F' := dcePurePrimFir F
   let cands :=
-    if IxCC.Own.Plain.firHasArrPrim F then
-      [ fun () => IxCC.Own.Plain.Live.liveMapArr F,
-        fun () => let r := IxCC.Own.Plain.Live.liveMapWithArr F; (r.1, r.2, .leaf),
-        fun () => (IxCC.Own.Plain.Live.liveMap F, .leaf, .leaf) ]
+    if IxCC.Own.Plain.firHasArrPrim F' then
+      [ fun () => IxCC.Own.Plain.Live.liveMapArr F',
+        fun () => let r := IxCC.Own.Plain.Live.liveMapWithArr F'; (r.1, r.2, .leaf),
+        fun () => (IxCC.Own.Plain.Live.liveMap F', .leaf, .leaf) ]
     else
-      [ fun () => let r := IxCC.Own.Plain.Live.liveMapDeep F; (r.1, r.2.1, r.2.2.1),
-        fun () => IxCC.Own.Plain.Live.liveMapFull F,
-        fun () => let r := IxCC.Own.Plain.Live.liveMapWith F; (r.1, r.2, .leaf),
-        fun () => (IxCC.Own.Plain.Live.liveMap F, .leaf, .leaf) ]
-  let some (bodies, borrows, uniqs) := selectOwnedCandidate F cands
+      [ fun () => let r := IxCC.Own.Plain.Live.liveMapDeep F'; (r.1, r.2.1, r.2.2.1),
+        fun () => IxCC.Own.Plain.Live.liveMapFull F',
+        fun () => let r := IxCC.Own.Plain.Live.liveMapWith F'; (r.1, r.2, .leaf),
+        fun () => (IxCC.Own.Plain.Live.liveMap F', .leaf, .leaf) ]
+  let some (bodies, borrows, uniqs) := selectOwnedCandidate F' cands
     | throw "Perceus ownership check failed"
-  let P : IxCC.Own.Plain.Program := { source := F, bodies, borrows, uniqs }
+  let P : IxCC.Own.Plain.Program := { source := F', bodies, borrows, uniqs }
   let prog ← lowerOwnPlain P primFns primTables primMaps
   return (P, prog)
 
@@ -830,6 +1054,19 @@ private theorem noImmutablePtrs_trapFieldE (msg : String) :
     noImmutablePtrs (trapFieldE msg) = true := by
   simp [trapFieldE, trapAssert, seqE, litE]
 
+private theorem noImmutablePtrs_bindLets :
+    ∀ (ps : List String) (as : List (MutExpr Nat)) (body : MutExpr Nat),
+      (∀ a ∈ as, noImmutablePtrs a = true) →
+      noImmutablePtrs body = true →
+      noImmutablePtrs (bindLets ps as body) = true
+  | [], _, _, _, hb => hb
+  | _ :: _, [], _, _, hb => hb
+  | p :: ps, a :: as, body, has, hb => by
+    simp only [bindLets, letE, noImmutablePtrs_letValue, Bool.and_eq_true]
+    exact ⟨has a List.mem_cons_self,
+      noImmutablePtrs_bindLets ps as body
+        (fun x hx => has x (List.mem_cons_of_mem a hx)) hb⟩
+
 private theorem noImmutablePtrs_checkWidthE (w : IxCC.Src.Width) (loVar hiVar : String)
     (cont : MutExpr Nat) :
     noImmutablePtrs (checkWidthE w loVar hiVar cont) = noImmutablePtrs cont := by
@@ -837,7 +1074,7 @@ private theorem noImmutablePtrs_checkWidthE (w : IxCC.Src.Width) (loVar hiVar : 
 
 private theorem noImmutablePtrs_maskWidthE_var (w : IxCC.Src.Width) (x y : String) :
     noImmutablePtrs (maskWidthE w (.var x) (.var y)) = true := by
-  cases w <;> simp [maskWidthE, valNE, varE]
+  cases w <;> simp [maskWidthE, valNE, varE, litE]
 
 private theorem noImmutablePtrs_wordBinBody {w : IxCC.Src.Width} {op : IxCC.Src.WordOp}
     {e : MutExpr Nat} (h : wordBinBody w op = .ok e) :
@@ -846,6 +1083,8 @@ private theorem noImmutablePtrs_wordBinBody {w : IxCC.Src.Width} {op : IxCC.Src.
     throw, throwThe, MonadExceptOf.throw] at h
   all_goals first
     | (subst h; simp [valNE, varE, litE, noImmutablePtrs_maskWidthE_var])
+    | (split at h <;> simp only [Except.ok.injEq] at h <;>
+        (subst h; simp [letE, valNE, varE, litE]))
     | cases h
 
 private theorem noImmutablePtrs_argE {vm : VarMap} {a : Arg} {e : MutExpr Nat}
@@ -898,16 +1137,17 @@ private theorem noImmutablePtrs_projE (cx : Cx) (ny : String) (key : CtorKey) (i
     match cx.ctorEntry? key with
     | some (idx, entry) =>
       if i < entry.arity then
+        let sc := sizeClassOfArity entry.arity
         let pats := (List.range entry.arity).map fun j =>
           if j = i then MutPattern.bind "_v" else MutPattern.wildcard
-        [(pValP (.bind "_p"),
+        [(pValPtrOf sc (.bind "_p"),
           .matchValue (.read (varE "_p")) [
-            (pCellLive .wildcard (.bind "_body"),
+            (pCellLiveOf sc .wildcard (.bind "_body"),
               .matchValue (varE "_body") [
-                (pBodyCtor idx pats, varE "_v"),
+                (pBodyArity sc entry.arity (.literal idx) pats, varE "_v"),
                 (.wildcard, trapValE "proj: constructor mismatch")
               ]),
-            (pCellFree .wildcard, trapValE "proj: freed cell")
+            (pCellFreeOf sc .wildcard, trapValE "proj: freed cell")
           ])]
       else []
     | none => []
@@ -1014,6 +1254,29 @@ private theorem noImmutablePtrs_primE {cx : Cx} {vm : VarMap} {op : IxCC.Lam.Pri
             varE, noImmutablePtrs_var, true_and]
           exact haes
     · simp [hlen, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hrest
+  | natBeq =>
+    simp only [primE] at h
+    by_cases hlen : (args.length == 2) = true
+    · simp only [hlen, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+      cases hbi : cx.boolIndices with
+      | none => simp [hbi, throw, throwThe, MonadExceptOf.throw] at h
+      | some idxPair =>
+        simp only [hbi] at h
+        cases hargs : argsE vm args with
+        | error err => simp [hargs] at h
+        | ok argEs =>
+          simp only [hargs] at h
+          have haes := noImmutablePtrs_argsE hargs
+          match argEs, h with
+          | [ae, be], h =>
+            simp only [Except.ok.injEq] at h
+            subst h
+            have hae := haes ae List.mem_cons_self
+            have hbe := haes be (List.mem_cons_of_mem ae List.mem_cons_self)
+            simp [hae, hbe, subE, valC0E, litE, varE, noImmutablePtrs_trapValE]
+          | [], h | [_], h | _ :: _ :: _ :: _, h =>
+            simp [throw, throwThe, MonadExceptOf.throw] at h
+    · simp [hlen, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   | _ =>
     simp only [primE] at h
     obtain ⟨⟨fnName, arity, isBool⟩, _, hrest⟩ := Aiur.except_bind_ok.mp h
@@ -1093,9 +1356,9 @@ private theorem noImmutablePtrs_rhsE {cx : Cx} {vm : VarMap} {r : Rhs} {e : MutE
             simp only [haes, Except.ok.injEq] at h
             subst h
             have harg := noImmutablePtrs_argsE haes
-            simp only [noImmutablePtrs_call, List.mem_cons, List.not_mem_nil, or_false,
-              forall_eq_or_imp, forall_eq, varE, noImmutablePtrs_var, true_and,
-              bodyCtorE, noImmutablePtrs_construct]
+            simp only [valPtrOfE, noImmutablePtrs_construct, List.mem_cons, List.not_mem_nil,
+              or_false, forall_eq, noImmutablePtrs_call, forall_eq_or_imp, varE,
+              noImmutablePtrs_var, true_and, bodyArityE, litE, noImmutablePtrs_literal]
             exact harg
       · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   | proj y key i =>
@@ -1138,11 +1401,7 @@ private theorem noImmutablePtrs_resetE {cx : Cx} {nx : String} {ctor : IxCC.Fir.
     simp only [hce] at h
     split at h
     · simp only [pure, Except.pure] at h
-      have hshell : noImmutablePtrs (bodyCtorE p.1 (List.replicate p.2.arity valEE)) = true := by
-        simp only [bodyCtorE, noImmutablePtrs_construct]
-        intro x hx
-        rw [List.eq_of_mem_replicate hx]
-        simp [valEE]
+      set sc := sizeClassOfArity p.2.arity
       have hdead : ∀ op ∈ ((fieldPatNames p.2.arity).zip fields).filterMap
           (fun x => if x.2.isNone then some (.call rtRcDecName [varE flParamName, varE x.1]) else none),
           noImmutablePtrs op = true := by
@@ -1166,16 +1425,15 @@ private theorem noImmutablePtrs_resetE {cx : Cx} {nx : String} {ctor : IxCC.Fir.
           simp [varE, litE]
         · simp at hopt
       have hwriteShell : noImmutablePtrs
-          (.write (varE "_p") (cellLiveE (litE 1) (bodyCtorE p.1 (List.replicate p.2.arity valEE)))) =
-          true := by
-        simp [varE, cellLiveE, litE, hshell]
+          (.write (varE "_p") (cellLiveOfE sc (litE 1) (bodyShellOfE sc))) = true := by
+        simp [varE, cellLiveOfE, litE, bodyShellOfE]
       have hdeadSeq : noImmutablePtrs
-          (seqE (.write (varE "_p") (cellLiveE (litE 1) (bodyCtorE p.1 (List.replicate p.2.arity valEE))))
+          (seqE (.write (varE "_p") (cellLiveOfE sc (litE 1) (bodyShellOfE sc)))
             (seqExprs (((fieldPatNames p.2.arity).zip fields).filterMap
               (fun x => if x.2.isNone then some (.call rtRcDecName [varE flParamName, varE x.1]) else none))
-              (optSomeE (varE "_p")))) = true := by
+              (optSomeSlotOfE sc (varE "_p")))) = true := by
         simp only [seqE, noImmutablePtrs_letValue, hwriteShell, Bool.true_and]
-        exact noImmutablePtrs_seqExprs _ _ hdead (by simp [optSomeE, varE])
+        exact noImmutablePtrs_seqExprs _ _ hdead (by simp [optSomeSlotOfE, varE])
       cases uniq with
       | true =>
         simp only [↓reduceIte, Except.ok.injEq] at h
@@ -1193,24 +1451,29 @@ private theorem noImmutablePtrs_resetE {cx : Cx} {nx : String} {ctor : IxCC.Fir.
           split <;> simp [optNoneE, noImmutablePtrs_trapOptCellE]
         have hliveCont : noImmutablePtrs
             (.matchValue (.read (varE "_p")) [
-              (pCellLive (.bind "_rc1") (.bind "_body1"),
+              (pCellLiveOf sc (.bind "_rc1") (.bind "_body1"),
                 .matchValue (varE "_rc1") [
                   (.literal 0, trapOptCellE "reset: zero rc1"),
                   (.literal 1, trapOptCellE "reset: rc1 dropped to 1"),
                   (.wildcard,
                     seqE (.write (varE "_p")
-                      (cellLiveE (subE (varE "_rc1") (litE 1)) (varE "_body1"))) <|
+                      (cellLiveOfE sc (subE (varE "_rc1") (litE 1)) (varE "_body1"))) <|
                     optNoneE)
                 ]),
-              (pCellFree .wildcard, trapOptCellE "reset: freed cell after inc")
+              (pCellFreeOf sc .wildcard, trapOptCellE "reset: freed cell after inc")
             ]) = true := by
-          simp [seqE, cellLiveE, subE, varE, litE, optNoneE, noImmutablePtrs_trapOptCellE]
+          simp [seqE, cellLiveOfE, subE, varE, litE, optNoneE, noImmutablePtrs_trapOptCellE]
         have hliveSeq := noImmutablePtrs_seqExprs _ _ hlive hliveCont
         simp only [noImmutablePtrs_matchValue, noImmutablePtrs_read,
           List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
           noImmutablePtrs_trapOptCellE, hnonptr, hdeadSeq, hliveSeq, and_true]
         simp [varE]
     · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+private theorem noImmutablePtrs_reuseSlotClassArm (sc other : SizeClass) :
+    noImmutablePtrs (reuseSlotClassArm sc other).2 = true := by
+  unfold reuseSlotClassArm
+  split <;> simp [seqE, cellLiveOfE, valPtrOfE, varE, litE]
 
 private theorem noImmutablePtrs_reuseE {cx : Cx} {vm : VarMap} {s : Nat}
     {ctor : IxCC.Fir.CtorInfo} {args : List Arg} {uniq : Bool} {e : MutExpr Nat}
@@ -1227,13 +1490,15 @@ private theorem noImmutablePtrs_reuseE {cx : Cx} {vm : VarMap} {s : Nat}
       have harg := noImmutablePtrs_argsE haes
       have hnone : noImmutablePtrs
           (if uniq then trapValE "reuse: empty static unique slot"
-           else .call rtAllocCellName [varE flParamName, varE "_body"]) = true := by
-        cases uniq <;> simp [noImmutablePtrs_trapValE, varE]
-      simp only [letE, bodyCtorE, seqE, cellLiveE, valPE, varE, litE,
+           else valPtrOfE (sizeClassOfArity p.2.arity)
+             (.call (rtAllocCellNameOf (sizeClassOfArity p.2.arity))
+               [varE flParamName, varE "_body"])) = true := by
+        cases uniq <;> simp [noImmutablePtrs_trapValE, valPtrOfE, varE]
+      simp only [letE, bodyArityE, varE, litE,
         noImmutablePtrs_letValue, noImmutablePtrs_construct, noImmutablePtrs_matchValue,
-        noImmutablePtrs_var, noImmutablePtrs_write, noImmutablePtrs_literal,
+        noImmutablePtrs_var, noImmutablePtrs_literal,
         List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-        Bool.and_eq_true, true_and, and_true]
+        Bool.and_eq_true, true_and, noImmutablePtrs_reuseSlotClassArm]
       exact ⟨harg, hnone⟩
     · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
 
@@ -1276,26 +1541,26 @@ private theorem noImmutablePtrs_c0Arms (cx : Cx) :
       · exact noImmutablePtrs_c0Arms cx rest
           (fun q hq => hall q (List.mem_cons_of_mem _ hq)) arm harm
 
-private theorem noImmutablePtrs_bodyArms (cx : Cx) :
+private theorem noImmutablePtrs_bodyArmsFor (cx : Cx) (sc : SizeClass) :
     ∀ (xs : List (CtorKey × MutExpr Nat)),
       (∀ p ∈ xs, noImmutablePtrs p.2 = true) →
-      ∀ arm ∈ bodyArms cx xs, noImmutablePtrs arm.2 = true
-  | [], _, _, h => by simp [bodyArms] at h
+      ∀ arm ∈ bodyArmsFor cx sc xs, noImmutablePtrs arm.2 = true
+  | [], _, _, h => by simp [bodyArmsFor] at h
   | (k, b) :: rest, hall, arm, harm => by
-    unfold bodyArms at harm
+    unfold bodyArmsFor at harm
     cases hce : cx.ctorEntry? k with
     | none =>
       simp only [hce] at harm
-      exact noImmutablePtrs_bodyArms cx rest
+      exact noImmutablePtrs_bodyArmsFor cx sc rest
         (fun p hp => hall p (List.mem_cons_of_mem _ hp)) arm harm
     | some p =>
       simp only [hce] at harm
       split at harm
       · rcases List.mem_cons.mp harm with rfl | hrest
         · exact hall (k, b) List.mem_cons_self
-        · exact noImmutablePtrs_bodyArms cx rest
+        · exact noImmutablePtrs_bodyArmsFor cx sc rest
             (fun q hq => hall q (List.mem_cons_of_mem _ hq)) arm hrest
-      · exact noImmutablePtrs_bodyArms cx rest
+      · exact noImmutablePtrs_bodyArmsFor cx sc rest
           (fun q hq => hall q (List.mem_cons_of_mem _ hq)) arm harm
 
 private theorem noImmutablePtrs_caseE (cx : Cx) (nx : String)
@@ -1333,26 +1598,83 @@ private theorem noImmutablePtrs_caseE (cx : Cx) (nx : String)
         |>.getD (dflt.getD (trapValE "case: no matching alternative"))) = true :=
     hpick (some .arr)
   unfold caseE
+  dsimp only
   simp only [noImmutablePtrs_matchValue, varE, noImmutablePtrs_var, true_and,
-    noImmutablePtrs_tuple, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-    noImmutablePtrs_read, noImmutablePtrs_trapValE, harr, and_true]
-  refine ⟨⟨hpick cx.F.known.natZero, hpick cx.F.known.natSucc⟩, ?_, ?_⟩
-  · intro arm harm
-    rw [List.mem_append, List.mem_singleton] at harm
-    rcases harm with hin | rfl
-    · exact noImmutablePtrs_c0Arms cx (firstPerKey [] alts) hfirsts arm hin
-    · exact hfb
-  · intro arm harm
-    rw [List.mem_append, List.mem_cons, List.mem_singleton] at harm
-    rcases harm with hin | rfl | rfl
-    · exact noImmutablePtrs_bodyArms cx (firstPerKey [] alts) hfirsts arm hin
-    · exact harr
-    · exact hfb
+    List.mem_cons, List.mem_append, List.not_mem_nil, or_false]
+  rintro arm (((((((rfl | hnat) | hc0) | harr0) | hps) | hpm) | hpl) | rfl)
+  · exact noImmutablePtrs_trapValE _
+  · by_cases hneed :
+        (match cx.F.known.natZero, cx.F.known.natSucc with
+         | some kz, some ks =>
+           ((firstPerKey [] alts).any (·.1 == kz)) || ((firstPerKey [] alts).any (·.1 == ks))
+         | _, _ => true) = true
+    · simp only [hneed, ↓reduceIte, List.mem_singleton] at hnat
+      subst hnat
+      simp [hpick]
+    · simp [hneed] at hnat
+  · split at hc0
+    · simp at hc0
+    · simp only [List.mem_singleton] at hc0
+      subst hc0
+      simp only [noImmutablePtrs_matchValue, noImmutablePtrs_var, true_and,
+        List.mem_append, List.mem_singleton]
+      rintro a (hin | rfl)
+      · exact noImmutablePtrs_c0Arms cx (firstPerKey [] alts) hfirsts a hin
+      · exact hfb
+  · split at harr0
+    · simp only [List.mem_singleton] at harr0
+      subst harr0
+      exact harr
+    · simp at harr0
+  · split at hps
+    · simp at hps
+    · simp only [List.mem_singleton] at hps
+      subst hps
+      simp only [noImmutablePtrs_matchValue, noImmutablePtrs_read, noImmutablePtrs_var,
+        List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+        noImmutablePtrs_trapValE, true_and, and_true, List.mem_append]
+      rintro a ((hs | ha) | rfl | rfl)
+      · exact noImmutablePtrs_bodyArmsFor cx .small (firstPerKey [] alts) hfirsts a hs
+      · split at ha
+        · simp only [List.mem_singleton] at ha; subst ha; exact harr
+        · simp at ha
+      · exact noImmutablePtrs_trapValE _
+      · exact hfb
+  · split at hpm
+    · simp at hpm
+    · simp only [List.mem_singleton] at hpm
+      subst hpm
+      simp only [noImmutablePtrs_matchValue, noImmutablePtrs_read, noImmutablePtrs_var,
+        List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+        noImmutablePtrs_trapValE, true_and, and_true, List.mem_append]
+      rintro a (hm | rfl | rfl)
+      · exact noImmutablePtrs_bodyArmsFor cx .medium (firstPerKey [] alts) hfirsts a hm
+      · exact noImmutablePtrs_trapValE _
+      · exact hfb
+  · split at hpl
+    · simp at hpl
+    · simp only [List.mem_singleton] at hpl
+      subst hpl
+      simp only [noImmutablePtrs_matchValue, noImmutablePtrs_read, noImmutablePtrs_var,
+        List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+        noImmutablePtrs_trapValE, true_and, and_true, List.mem_append]
+      rintro a (hl | rfl | rfl)
+      · exact noImmutablePtrs_bodyArmsFor cx .large (firstPerKey [] alts) hfirsts a hl
+      · exact noImmutablePtrs_trapValE _
+      · exact hfb
+  · exact hfb
 
 /-- State invariant preserved across `codeE` / `altsE` / `optE`: every lifted join-point
 function is mutable (`isMutable = true`) and contains no immutable `.store`/`.load` pointers. -/
 private def LiftedOk (st : LowerState) : Prop :=
   ∀ func ∈ st.lifted, func.isMutable = true ∧ noImmutablePtrs func.body = true
+
+/-- Environment invariant preserved across `codeE`: every inlined join-point body in `jenv`
+contains no immutable `.store`/`.load` pointers. -/
+private def JEnvOk (jenv : List JEntryL) : Prop :=
+  ∀ ji ∈ jenv, match ji with
+    | .inlined _ _ _ bodyExpr => noImmutablePtrs bodyExpr = true
+    | _ => True
 
 private theorem freshLocals_lifted :
     ∀ (m : Nat) (st st' : LowerState) (names : List String),
@@ -1375,9 +1697,10 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
     ∀ (c : IxCC.Own.Plain.Code) (vm : VarMap) (jenv : List JEntryL) (activeSlots : List Nat)
       (st st' : LowerState) (e : MutExpr Nat),
       LiftedOk st →
+      JEnvOk jenv →
       codeE cx fid vm jenv activeSlots c st = .ok (e, st') →
       noImmutablePtrs e = true ∧ LiftedOk st'
-  | .act (.inc x n) k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .act (.inc x n) k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hlu : vm.lookup x with
     | none => simp [hlu, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1390,11 +1713,12 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         | ok res =>
           simp only [hk, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k vm jenv activeSlots st res.2 res.1 hok hk
+          obtain ⟨hke, hst'⟩ :=
+            codeE_invariants cx fid k vm jenv activeSlots st res.2 res.1 hok hjok hk
           exact ⟨by simp [seqE, varE, litE, hke], hst'⟩
       · simp [liftExcept, throw, throwThe, MonadExceptOf.throw,
           bind, StateT.bind, Except.bind] at h
-  | .act (.dec x) k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .act (.dec x) k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hlu : vm.lookup x with
     | none => simp [hlu, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1405,9 +1729,10 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
       | ok res =>
         simp only [hk, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k vm jenv activeSlots st res.2 res.1 hok hk
+        obtain ⟨hke, hst'⟩ :=
+          codeE_invariants cx fid k vm jenv activeSlots st res.2 res.1 hok hjok hk
         exact ⟨by simp [seqE, varE, hke], hst'⟩
-  | .bind x r k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .bind x r k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hr : rhsE cx vm r with
     | error err => simp [hr, liftExcept, bind, StateT.bind, Except.bind] at h
@@ -1422,9 +1747,9 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         obtain ⟨rfl, rfl⟩ := h
         have hre := noImmutablePtrs_rhsE hr
         obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k _ jenv activeSlots
-          { st with nextLocal := st.nextLocal + 1 } st'' ke hok hk
+          { st with nextLocal := st.nextLocal + 1 } st'' ke hok hjok hk
         exact ⟨by simp [letE, hre, hke], hst'⟩
-  | .reset s x ctor fields uniq k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .reset s x ctor fields uniq k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hlu : vm.lookup x with
     | none => simp [hlu, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1442,9 +1767,9 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
           obtain ⟨rfl, rfl⟩ := h
           have hre := noImmutablePtrs_resetE hr
           obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k vm jenv (s :: activeSlots)
-            st st'' ke hok hk
+            st st'' ke hok hjok hk
           exact ⟨by simp [letE, hre, hke], hst'⟩
-  | .reuse x s ctor args uniq k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .reuse x s ctor args uniq k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hact : activeSlots.contains s with
     | true =>
@@ -1463,13 +1788,13 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
           obtain ⟨rfl, rfl⟩ := h
           have hre := noImmutablePtrs_reuseE hr
           obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k _ jenv (activeSlots.erase s)
-            { st with nextLocal := st.nextLocal + 1 } st'' ke hok hk
+            { st with nextLocal := st.nextLocal + 1 } st'' ke hok hjok hk
           exact ⟨by simp [letE, hre, hke], hst'⟩
     | false =>
       simp only [hact, Bool.false_eq_true, ↓reduceIte, liftExcept, throw, throwThe,
         MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
       cases h
-  | .dropSlot s k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .dropSlot s k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hact : activeSlots.contains s with
     | true =>
@@ -1482,13 +1807,13 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         simp only [hk, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k vm jenv (activeSlots.erase s)
-          st st'' ke hok hk
+          st st'' ke hok hjok hk
         exact ⟨by simp [seqE, varE, hke], hst'⟩
     | false =>
       simp only [hact, Bool.false_eq_true, ↓reduceIte, liftExcept, throw, throwThe,
         MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
       cases h
-  | .ensureUnique dst src k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .ensureUnique dst src k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hlu : vm.lookup src with
     | none => simp [hlu, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1502,70 +1827,167 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         simp only [hk, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨hke, hst'⟩ := codeE_invariants cx fid k _ jenv activeSlots
-          { st with nextLocal := st.nextLocal + 1 } st'' ke hok hk
+          { st with nextLocal := st.nextLocal + 1 } st'' ke hok hjok hk
         exact ⟨by simp [letE, varE, hke], hst'⟩
-  | .jp j ps _captured isRec body k, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .jp j ps _captured isRec body k, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
-    simp only [freshJp, emitLifted, bind, StateT.bind, Except.bind] at h
-    cases hp : freshLocals ps.length { st with nextJp := st.nextJp + 1 } with
-    | error err => simp [hp] at h
-    | ok pres =>
-      rcases pres with ⟨paramNames, st1⟩
-      simp only [hp] at h
-      have hst1 : LiftedOk st1 := by
-        intro func hfn
-        rw [freshLocals_lifted _ _ _ _ hp] at hfn
-        exact hok func hfn
-      cases hb : codeE cx fid (bindVm vm ps paramNames)
-          (if isRec then ⟨j, jpFunName fid st.nextJp, liveNames vm jenv, ps.length⟩ :: jenv
-           else jenv) [] body st1 with
-      | error err => simp [hb] at h
-      | ok bres =>
-        rcases bres with ⟨bodyExpr, st2⟩
-        simp only [hb] at h
-        obtain ⟨hbody, hst2⟩ := codeE_invariants cx fid body _ _ [] st1 st2 bodyExpr hst1 hb
-        have hst3 : LiftedOk { st2 with lifted := st2.lifted ++ [{
-            name := jpFunName fid st.nextJp
-            params := (flParamName, mutOptCellTy) ::
-              (liveNames vm jenv ++ paramNames).map (·, valTy)
-            result := valTy
-            body := bodyExpr
-            isMutable := true }] } := by
-          intro func hfn
-          rw [List.mem_append, List.mem_singleton] at hfn
-          rcases hfn with hin | rfl
-          · exact hst2 func hin
-          · exact ⟨rfl, hbody⟩
-        exact codeE_invariants cx fid k vm _ activeSlots _ st' e hst3 h
-  | .jmp j as, vm, jenv, activeSlots, st, st', e, hok, h => by
+    dsimp only at h
+    set uses := if isRec then 999 else countJmp j k
+    by_cases hdead : (!isRec && uses == 0) = true
+    · simp only [hdead, ↓reduceIte] at h
+      have hjok' : JEnvOk (.dead j :: jenv) := by
+        intro ji hji
+        rcases List.mem_cons.mp hji with rfl | hin
+        · trivial
+        · exact hjok ji hin
+      exact codeE_invariants cx fid k vm (.dead j :: jenv) activeSlots st st' e hok hjok' h
+    · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hinl : (!isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body))) = true
+      · simp only [hinl, ↓reduceIte, bind, StateT.bind, Except.bind] at h
+        cases hp : freshLocals ps.length st with
+        | error err => simp [hp] at h
+        | ok pres =>
+          rcases pres with ⟨paramNames, st1⟩
+          simp only [hp] at h
+          have hst1 : LiftedOk st1 := by
+            intro func hfn
+            rw [freshLocals_lifted _ _ _ _ hp] at hfn
+            exact hok func hfn
+          cases hb : codeE cx fid (bindVm vm ps paramNames) jenv [] body st1 with
+          | error err => simp [hb] at h
+          | ok bres =>
+            rcases bres with ⟨bodyExpr, st2⟩
+            simp only [hb] at h
+            obtain ⟨hbody, hst2⟩ :=
+              codeE_invariants cx fid body _ jenv [] st1 st2 bodyExpr hst1 hjok hb
+            by_cases hsmallBody : (uses == 1 || mutExprSize bodyExpr ≤ 64) = true
+            · simp only [hsmallBody, ↓reduceIte] at h
+              have hjok' : JEnvOk
+                  (.inlined j (liveNames vm jenv) paramNames bodyExpr :: jenv) := by
+                intro ji hji
+                rcases List.mem_cons.mp hji with rfl | hin
+                · exact hbody
+                · exact hjok ji hin
+              exact codeE_invariants cx fid k vm _ activeSlots st2 st' e hst2 hjok' h
+            · simp only [hsmallBody, Bool.false_eq_true, ↓reduceIte, freshJp, emitLifted,
+                bind, StateT.bind, Except.bind] at h
+              have hst3 : LiftedOk { st2 with
+                  nextJp := st2.nextJp + 1
+                  lifted := st2.lifted ++ [{
+                    name := jpFunName fid st2.nextJp
+                    params := (flParamName, mutFreeListsTy) ::
+                      (liveNames vm jenv ++ paramNames).map (·, valTy)
+                    result := valTy
+                    body := bodyExpr
+                    isMutable := true }] } := by
+                intro func hfn
+                rw [List.mem_append, List.mem_singleton] at hfn
+                rcases hfn with hin | rfl
+                · exact hst2 func hin
+                · exact ⟨rfl, hbody⟩
+              have hjok' : JEnvOk
+                  (.lifted j (jpFunName fid st2.nextJp) (liveNames vm jenv) ps.length :: jenv) := by
+                intro ji hji
+                rcases List.mem_cons.mp hji with rfl | hin
+                · trivial
+                · exact hjok ji hin
+              exact codeE_invariants cx fid k vm _ activeSlots _ st' e hst3 hjok' h
+      · simp only [hinl, Bool.false_eq_true, ↓reduceIte, freshJp, emitLifted,
+          bind, StateT.bind, Except.bind] at h
+        cases hp : freshLocals ps.length { st with nextJp := st.nextJp + 1 } with
+        | error err => simp [hp] at h
+        | ok pres =>
+          rcases pres with ⟨paramNames, st1⟩
+          simp only [hp] at h
+          have hst1 : LiftedOk st1 := by
+            intro func hfn
+            rw [freshLocals_lifted _ _ _ _ hp] at hfn
+            exact hok func hfn
+          have hjokL : JEnvOk
+              (.lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv) := by
+            intro ji hji
+            rcases List.mem_cons.mp hji with rfl | hin
+            · trivial
+            · exact hjok ji hin
+          have hjokBody : JEnvOk
+              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
+               else jenv) := by
+            cases isRec
+            · exact hjok
+            · exact hjokL
+          cases hb : codeE cx fid (bindVm vm ps paramNames)
+              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
+               else jenv) [] body st1 with
+          | error err => simp [hb] at h
+          | ok bres =>
+            rcases bres with ⟨bodyExpr, st2⟩
+            simp only [hb] at h
+            obtain ⟨hbody, hst2⟩ :=
+              codeE_invariants cx fid body _ _ [] st1 st2 bodyExpr hst1 hjokBody hb
+            have hst3 : LiftedOk { st2 with lifted := st2.lifted ++ [{
+                name := jpFunName fid st.nextJp
+                params := (flParamName, mutFreeListsTy) ::
+                  (liveNames vm jenv ++ paramNames).map (·, valTy)
+                result := valTy
+                body := bodyExpr
+                isMutable := true }] } := by
+              intro func hfn
+              rw [List.mem_append, List.mem_singleton] at hfn
+              rcases hfn with hin | rfl
+              · exact hst2 func hin
+              · exact ⟨rfl, hbody⟩
+            exact codeE_invariants cx fid k vm _ activeSlots _ st' e hst3 hjokL h
+  | .jmp j as, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hj : jenv.find? (·.id == j) with
     | none => simp [hj, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
     | some ji =>
       simp only [hj] at h
-      split at h
-      · simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
-        cases ha : argsE vm as with
-        | error err => simp [ha, liftExcept] at h
-        | ok argEs =>
-          simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          have harg := noImmutablePtrs_argsE ha
-          refine ⟨?_, hok⟩
-          simp only [noImmutablePtrs_call]
-          intro x hx
-          rw [List.mem_append] at hx
-          rcases hx with hcap | hin
-          · rw [List.mem_cons] at hcap
-            rcases hcap with rfl | hmap
-            · simp [varE]
-            · rw [List.mem_map] at hmap
-              obtain ⟨nm, _, rfl⟩ := hmap
-              simp [varE]
-          · exact harg x hin
-      · simp [liftExcept, throw, throwThe, MonadExceptOf.throw,
-          bind, StateT.bind, Except.bind] at h
-  | .case x alts d, vm, jenv, activeSlots, st, st', e, hok, h => by
+      have hjiMem : ji ∈ jenv := List.mem_of_find?_eq_some hj
+      cases ji with
+      | dead _ =>
+        simp [liftExcept, throw, throwThe, MonadExceptOf.throw] at h
+      | inlined _ _ paramNames bodyExpr =>
+        have hbody : noImmutablePtrs bodyExpr = true := hjok _ hjiMem
+        dsimp only at h
+        by_cases hlen : (as.length == paramNames.length) = true
+        · simp only [hlen, ↓reduceIte, bind, StateT.bind, Except.bind,
+            pure, StateT.pure, Except.pure] at h
+          cases ha : argsE vm as with
+          | error err => simp [ha, liftExcept] at h
+          | ok argEs =>
+            simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨noImmutablePtrs_bindLets paramNames argEs bodyExpr
+              (noImmutablePtrs_argsE ha) hbody, hok⟩
+        · simp [hlen, liftExcept, throw, throwThe, MonadExceptOf.throw,
+            bind, StateT.bind, Except.bind] at h
+      | lifted _ fnName capNames paramCount =>
+        dsimp only at h
+        by_cases hlen : (as.length == paramCount) = true
+        · simp only [hlen, ↓reduceIte, bind, StateT.bind, Except.bind,
+            pure, StateT.pure, Except.pure] at h
+          cases ha : argsE vm as with
+          | error err => simp [ha, liftExcept] at h
+          | ok argEs =>
+            simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have harg := noImmutablePtrs_argsE ha
+            refine ⟨?_, hok⟩
+            simp only [noImmutablePtrs_call]
+            intro x hx
+            rw [List.mem_append] at hx
+            rcases hx with hcap | hin
+            · rw [List.mem_cons] at hcap
+              rcases hcap with rfl | hmap
+              · simp [varE]
+              · rw [List.mem_map] at hmap
+                obtain ⟨nm, _, rfl⟩ := hmap
+                simp [varE]
+            · exact harg x hin
+        · simp [hlen, liftExcept, throw, throwThe, MonadExceptOf.throw,
+            bind, StateT.bind, Except.bind] at h
+  | .case x alts d, vm, jenv, activeSlots, st, st', e, hok, hjok, h => by
     unfold codeE at h
     cases hlu : vm.lookup x with
     | none => simp [hlu, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1582,11 +2004,12 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
           rcases dres with ⟨dE, st2⟩
           simp only [hd, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨haltOk, hst1⟩ := altsE_invariants cx fid alts vm jenv activeSlots st st1 altEs
-            hok halts
-          obtain ⟨hdOk, hst2⟩ := optE_invariants cx fid d vm jenv activeSlots st1 st2 dE hst1 hd
+          obtain ⟨haltOk, hst1⟩ :=
+            altsE_invariants cx fid alts vm jenv activeSlots st st1 altEs hok hjok halts
+          obtain ⟨hdOk, hst2⟩ :=
+            optE_invariants cx fid d vm jenv activeSlots st1 st2 dE hst1 hjok hd
           exact ⟨noImmutablePtrs_caseE cx nx altEs dE haltOk hdOk, hst2⟩
-  | .ret a, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .ret a, vm, jenv, activeSlots, st, st', e, hok, _, h => by
     unfold codeE at h
     cases ha : argE vm a with
     | error err => simp [ha, liftExcept] at h
@@ -1594,7 +2017,7 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
       simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨noImmutablePtrs_argE ha, hok⟩
-  | .tcall g as, vm, jenv, activeSlots, st, st', e, hok, h => by
+  | .tcall g as, vm, jenv, activeSlots, st, st', e, hok, _, h => by
     unfold codeE at h
     cases hf : cx.F.fun? g with
     | none => simp [hf, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
@@ -1618,7 +2041,7 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
       · simp [liftExcept, throw, throwThe, MonadExceptOf.throw,
           bind, StateT.bind, Except.bind] at h
-  | .trap, _, _, _, st, st', e, hok, h => by
+  | .trap, _, _, _, st, st', e, hok, _, h => by
     simp only [codeE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨noImmutablePtrs_trapValE _, hok⟩
@@ -1627,13 +2050,14 @@ private theorem altsE_invariants (cx : Cx) (fid : FunId) :
     ∀ (alts : List IxCC.Own.Plain.Alt) (vm : VarMap) (jenv : List JEntryL)
       (activeSlots : List Nat) (st st' : LowerState) (res : List (CtorKey × MutExpr Nat)),
       LiftedOk st →
+      JEnvOk jenv →
       altsE cx fid vm jenv activeSlots alts st = .ok (res, st') →
       (∀ p ∈ res, noImmutablePtrs p.2 = true) ∧ LiftedOk st'
-  | [], _, _, _, st, st', res, hok, h => by
+  | [], _, _, _, st, st', res, hok, _, h => by
     simp only [altsE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨by simp, hok⟩
-  | .mk k b :: rest, vm, jenv, activeSlots, st, st', res, hok, h => by
+  | .mk k b :: rest, vm, jenv, activeSlots, st, st', res, hok, hjok, h => by
     unfold altsE at h
     simp only [bind, StateT.bind, Except.bind] at h
     cases hb : codeE cx fid vm jenv activeSlots b st with
@@ -1647,8 +2071,9 @@ private theorem altsE_invariants (cx : Cx) (fid : FunId) :
         rcases rres with ⟨re, st2⟩
         simp only [hr, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hbe, hst1⟩ := codeE_invariants cx fid b vm jenv activeSlots st st1 be hok hb
-        obtain ⟨hre, hst2⟩ := altsE_invariants cx fid rest vm jenv activeSlots st1 st2 re hst1 hr
+        obtain ⟨hbe, hst1⟩ := codeE_invariants cx fid b vm jenv activeSlots st st1 be hok hjok hb
+        obtain ⟨hre, hst2⟩ :=
+          altsE_invariants cx fid rest vm jenv activeSlots st1 st2 re hst1 hjok hr
         refine ⟨?_, hst2⟩
         intro p hp
         rcases List.mem_cons.mp hp with rfl | hin
@@ -1659,13 +2084,14 @@ private theorem optE_invariants (cx : Cx) (fid : FunId) :
     ∀ (d : Option IxCC.Own.Plain.Code) (vm : VarMap) (jenv : List JEntryL)
       (activeSlots : List Nat) (st st' : LowerState) (res : Option (MutExpr Nat)),
       LiftedOk st →
+      JEnvOk jenv →
       optE cx fid vm jenv activeSlots d st = .ok (res, st') →
       (∀ e, res = some e → noImmutablePtrs e = true) ∧ LiftedOk st'
-  | none, _, _, _, st, st', res, hok, h => by
+  | none, _, _, _, st, st', res, hok, _, h => by
     simp only [optE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨(fun _ he => by cases he), hok⟩
-  | some c, vm, jenv, activeSlots, st, st', res, hok, h => by
+  | some c, vm, jenv, activeSlots, st, st', res, hok, hjok, h => by
     unfold optE at h
     simp only [bind, StateT.bind, Except.bind] at h
     cases hc : codeE cx fid vm jenv activeSlots c st with
@@ -1674,12 +2100,12 @@ private theorem optE_invariants (cx : Cx) (fid : FunId) :
       rcases cres with ⟨ce, st1⟩
       simp only [hc, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨hce, hst1⟩ := codeE_invariants cx fid c vm jenv activeSlots st st1 ce hok hc
+      obtain ⟨hce, hst1⟩ := codeE_invariants cx fid c vm jenv activeSlots st st1 ce hok hjok hc
       exact ⟨(fun _ he => by cases he; exact hce), hst1⟩
 
 end
 
-private theorem funE_invariants {cx : Cx} {fid : FunId} {fd : IxCC.Fir.Fun}
+theorem funE_invariants {cx : Cx} {fid : FunId} {fd : IxCC.Fir.Fun}
     {body : IxCC.Own.Plain.Code} {fns : List (MutFunction Nat)}
     (h : funE cx fid fd body = .ok fns) :
     ∀ func ∈ fns, func.isMutable = true ∧ noImmutablePtrs func.body = true := by
@@ -1694,17 +2120,30 @@ private theorem funE_invariants {cx : Cx} {fid : FunId} {fd : IxCC.Fir.Fun}
       intro func hfn
       rw [freshLocals_lifted _ _ _ _ hp] at hfn
       simp at hfn
+    have hj0 : JEnvOk [] := fun _ h => by cases h
     cases hb : codeE cx fid (bindVm [] (fd.params.map Prod.fst) paramNames) [] [] body st1 with
     | error err => simp [hb] at h
     | ok bres =>
       rcases bres with ⟨bodyExpr, st2⟩
       simp only [hb, pure, StateT.pure, Except.pure, Except.ok.injEq] at h
       subst h
-      obtain ⟨hbody, hst2⟩ := codeE_invariants cx fid body _ [] [] st1 st2 bodyExpr hst1 hb
+      obtain ⟨hbody, hst2⟩ := codeE_invariants cx fid body _ [] [] st1 st2 bodyExpr hst1 hj0 hb
       intro func hfn
       rcases List.mem_cons.mp hfn with rfl | hin
       · exact ⟨rfl, hbody⟩
       · exact hst2 func hin
+
+theorem funE_allMutable {cx : Cx} {fid : FunId} {fd : IxCC.Fir.Fun}
+    {body : IxCC.Own.Plain.Code} {fns : List (MutFunction Nat)}
+    (h : funE cx fid fd body = .ok fns) :
+    ∀ func ∈ fns, func.isMutable = true :=
+  fun func hfn => (funE_invariants h func hfn).1
+
+theorem funE_noImmutablePtrs {cx : Cx} {fid : FunId} {fd : IxCC.Fir.Fun}
+    {body : IxCC.Own.Plain.Code} {fns : List (MutFunction Nat)}
+    (h : funE cx fid fd body = .ok fns) :
+    ∀ func ∈ fns, noImmutablePtrs func.body = true :=
+  fun func hfn => (funE_invariants h func hfn).2
 
 private theorem noImmutablePtrs_entryWrapArgs (js : List Nat) (body : MutExpr Nat)
     (hb : noImmutablePtrs body = true) :
@@ -1726,7 +2165,7 @@ private theorem entryE_invariants {F : IxCC.Fir.Program} {i : Nat} {exp : FunId}
       subst h
       refine ⟨rfl, ?_⟩
       simp only [letE, noImmutablePtrs_letValue, noImmutablePtrs_alloc, Bool.and_eq_true]
-      refine ⟨by simp [optNoneE], ?_⟩
+      refine ⟨by simp [freeListsInitE, optNoneOfE], ?_⟩
       apply noImmutablePtrs_entryWrapArgs
       simp [varE, noImmutablePtrs_trapFieldE]
     · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
@@ -2008,32 +2447,37 @@ theorem lowerOwnPlain_default_noImmutablePtrs {P : IxCC.Own.Plain.Program} {prog
   lowerOwnPlain_noImmutablePtrs h defaultPrimFns_noImmutablePtrs
 
 /-- Fail-closed Perceus pipeline certificate: every accepted program satisfies
-`P.source = F`, passed `IxCC.Own.Plain.checkOwnedAuto`, and lowered via `lowerOwnPlain`. -/
+`P.source = dcePurePrimFir F`, passed `IxCC.Own.Plain.checkOwnedAuto`, and lowered via
+`lowerOwnPlain`. -/
 theorem compileFirToMutable_checked {F : IxCC.Fir.Program}
     {primFns : List (MutFunction Nat)} {primTables : List (MutTable Nat)}
     {primMaps : List MutMapDecl}
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     (h : compileFirToMutable F primFns primTables primMaps = .ok (P, prog)) :
-    P.source = F ∧
-      IxCC.Own.Plain.checkOwnedAuto F P.bodies P.borrows P.uniqs = true ∧
+    P.source = dcePurePrimFir F ∧
+      IxCC.Own.Plain.checkOwnedAuto (dcePurePrimFir F) P.bodies P.borrows P.uniqs = true ∧
       lowerOwnPlain P primFns primTables primMaps = .ok prog := by
   unfold compileFirToMutable at h
-  cases hsel : selectOwnedCandidate F
-      (if IxCC.Own.Plain.firHasArrPrim F then
-        [ fun () => IxCC.Own.Plain.Live.liveMapArr F,
-          fun () => let r := IxCC.Own.Plain.Live.liveMapWithArr F; (r.1, r.2, .leaf),
-          fun () => (IxCC.Own.Plain.Live.liveMap F, .leaf, .leaf) ]
+  dsimp only at h
+  cases hsel : selectOwnedCandidate (dcePurePrimFir F)
+      (if IxCC.Own.Plain.firHasArrPrim (dcePurePrimFir F) then
+        [ fun () => IxCC.Own.Plain.Live.liveMapArr (dcePurePrimFir F),
+          fun () => let r := IxCC.Own.Plain.Live.liveMapWithArr (dcePurePrimFir F);
+            (r.1, r.2, .leaf),
+          fun () => (IxCC.Own.Plain.Live.liveMap (dcePurePrimFir F), .leaf, .leaf) ]
        else
-        [ fun () => let r := IxCC.Own.Plain.Live.liveMapDeep F; (r.1, r.2.1, r.2.2.1),
-          fun () => IxCC.Own.Plain.Live.liveMapFull F,
-          fun () => let r := IxCC.Own.Plain.Live.liveMapWith F; (r.1, r.2, .leaf),
-          fun () => (IxCC.Own.Plain.Live.liveMap F, .leaf, .leaf) ]) with
+        [ fun () => let r := IxCC.Own.Plain.Live.liveMapDeep (dcePurePrimFir F);
+            (r.1, r.2.1, r.2.2.1),
+          fun () => IxCC.Own.Plain.Live.liveMapFull (dcePurePrimFir F),
+          fun () => let r := IxCC.Own.Plain.Live.liveMapWith (dcePurePrimFir F);
+            (r.1, r.2, .leaf),
+          fun () => (IxCC.Own.Plain.Live.liveMap (dcePurePrimFir F), .leaf, .leaf) ]) with
   | none =>
     simp [hsel, throw, throwThe, MonadExceptOf.throw] at h
   | some cand =>
     rcases cand with ⟨bodies, borrows, uniqs⟩
     simp only [hsel, bind, Except.bind, pure, Except.pure] at h
-    cases hlow : lowerOwnPlain { source := F, bodies, borrows, uniqs }
+    cases hlow : lowerOwnPlain { source := dcePurePrimFir F, bodies, borrows, uniqs }
         primFns primTables primMaps with
     | error err => simp [hlow] at h
     | ok pr =>
@@ -2041,7 +2485,107 @@ theorem compileFirToMutable_checked {F : IxCC.Fir.Program}
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨rfl, selectOwnedCandidate_sound hsel, hlow⟩
 
-/-! ## End-to-End Concrete Smoke Tests (FBIP, 64-Bit `Nat`, Words, and Dynamic Arrays) -/
+/-- Fast typechecker for `MutProgram` instances sharing `PrimSpec`'s precommitted tables and maps:
+checks `checkMutDeclarations`, function/map name distinctness, and `checkFunction` for every
+function, skipping the redundant $O(N^2)$ `checkTables` re-verification on `PrimSpec.primTables`
+(which is already certified by `PrimSpec.primTables_check` / `PrimSpec.primTables_check_toField`). -/
+def typecheckWithoutTables {α : Type} [DecidableEq α] (program : MutProgram α) :
+    Except MutCheckError Unit := do
+  (checkMutDeclarations program.enums).mapError MutCheckError.invalidDeclarations
+  if let some name :=
+      findDuplicate (program.functions.map (·.name) ++ program.maps.map (·.name)) [] then
+    throw (.duplicateFunction name)
+  for func in program.functions do checkFunction program func
+
+private theorem list_map_eq_self {α : Type} {f : α → α} :
+    ∀ (xs : List α), (∀ x ∈ xs, f x = x) → xs.map f = xs
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp [h x List.mem_cons_self,
+      list_map_eq_self xs (fun y hy => h y (List.mem_cons_of_mem x hy))]
+
+private theorem mutConstant_map_natCast :
+    ∀ (c : MutConstant Nat), c.map (Nat.cast : Nat → Nat) = c
+  | .field _ => by simp [MutConstant.map]
+  | .tuple items => by
+    rw [MutConstant.map]
+    exact congrArg MutValue.tuple (list_map_eq_self items fun x hx => mutConstant_map_natCast x)
+  | .construct name ctor args => by
+    rw [MutConstant.map]
+    exact congrArg (MutValue.construct name ctor)
+      (list_map_eq_self args fun x hx => mutConstant_map_natCast x)
+  | .ptr _ a => nomatch a
+  | .mutPtr _ a => nomatch a
+  | .mutSlice _ a _ => nomatch a
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hx; omega
+
+/-- Certified bridge: whenever `prog` uses `defaultPrimTables` and `defaultPrimMaps`,
+`typecheckWithoutTables (prog.toField F) = .ok ()` implies full `typecheck (prog.toField F) = .ok ()`
+for any `SmallCast F` (including Goldilocks `PrimSpec.GF`). -/
+theorem typecheck_toField_of_withoutTables {F : Type} [NatCast F] [DecidableEq F]
+    (sc : PrimSpec.SmallCast F) {prog : MutProgram Nat}
+    (htbls : prog.tables = defaultPrimTables)
+    (hmaps : prog.maps = defaultPrimMaps)
+    (h : typecheckWithoutTables (prog.toField F) = .ok ()) :
+    typecheck (prog.toField F) = .ok () := by
+  unfold typecheckWithoutTables at h
+  unfold typecheck
+  obtain ⟨_, hdecl, hrest⟩ := Aiur.except_bind_ok.mp h
+  rw [hdecl]
+  simp only [bind, Except.bind] at hrest ⊢
+  cases hdup : findDuplicate
+      ((prog.toField F).functions.map (·.name) ++ (prog.toField F).maps.map (·.name)) [] with
+  | some name => simp [hdup] at hrest
+  | none =>
+    simp only [hdup] at hrest ⊢
+    have hct : checkTables (prog.toField F) = .ok () := by
+      rw [PrimSpec.primTables_check_eq
+        (by simp [MutProgram.toField, MutProgram.map, htbls, defaultPrimTables,
+          PrimSpec.primProgram])
+        (by simp [MutProgram.toField, MutProgram.map, hmaps, defaultPrimMaps,
+          PrimSpec.primProgram])]
+      exact PrimSpec.primTables_check_toField sc
+    rw [hct]
+    exact hrest
+
+/-- Certified bridge over `Nat`: whenever `prog` uses `defaultPrimTables` and `defaultPrimMaps`,
+`typecheckWithoutTables prog = .ok ()` implies full `typecheck prog = .ok ()`. -/
+theorem typecheck_of_withoutTables {prog : MutProgram Nat}
+    (htbls : prog.tables = defaultPrimTables)
+    (hmaps : prog.maps = defaultPrimMaps)
+    (h : typecheckWithoutTables prog = .ok ()) :
+    typecheck prog = .ok () := by
+  unfold typecheckWithoutTables at h
+  unfold typecheck
+  obtain ⟨_, hdecl, hrest⟩ := Aiur.except_bind_ok.mp h
+  rw [hdecl]
+  simp only [bind, Except.bind] at hrest ⊢
+  cases hdup : findDuplicate
+      (prog.functions.map (·.name) ++ prog.maps.map (·.name)) [] with
+  | some name => simp [hdup] at hrest
+  | none =>
+    simp only [hdup] at hrest ⊢
+    have htblNat : prog.tables = (PrimSpec.primProgram.toField Nat).tables := by
+      rw [htbls]
+      simp only [MutProgram.toField, MutProgram.map, PrimSpec.primProgram, defaultPrimTables]
+      refine (list_map_eq_self PrimSpec.primTables ?_).symm
+      intro t _
+      cases t with
+      | mk nm rt rows =>
+        simp only [MutTable.mk.injEq, true_and]
+        exact list_map_eq_self rows fun r _ => mutConstant_map_natCast r
+    have hct : checkTables prog = .ok () := by
+      rw [PrimSpec.primTables_check_eq (F := Nat) htblNat
+        (by simp [MutProgram.toField, MutProgram.map, hmaps, defaultPrimMaps,
+          PrimSpec.primProgram])]
+      exact PrimSpec.primTables_check_toField (PrimSpec.SmallCast.of_charZero Nat)
+    rw [hct]
+    exact hrest
+
+/-! ## End-to-End Concrete Smoke Tests (Size Classes, JP Inlining, DCE, FBIP, 64-Bit `Nat`, Words, Arrays) -/
 
 namespace SmokeTest
 
@@ -2054,12 +2598,36 @@ private def gfNatDec : Aiur.Mutable.MutNatDecoder PrimSpec.GF where
     subst h
     exact (ZMod.natCast_zmod_val x).symm
 
+/-- Execute a lowered Goldilocks program identically to `Aiur.Mutable.run`, using
+`typecheckWithoutTables` (certified equivalent to `typecheck` via `typecheck_toField_of_withoutTables`
+and `PrimSpec.primTables_check_toField`) so smoke tests avoid re-checking `u8_pair_in`'s 65,536-row
+`Nodup` in the interpreter. -/
+private def smokeRun (prog : MutProgram Nat) (name : String)
+    (args : List (MutSourceValue PrimSpec.GF)) (fuel : Nat) :
+    Except String (MutSourceValue PrimSpec.GF) := do
+  let fp := prog.toField PrimSpec.GF
+  match typecheckWithoutTables fp with
+  | .error e => throw s!"GF typecheck failed: {e}"
+  | .ok () => pure ()
+  match Aiur.Mutable.checkEntry fp name with
+  | .error e => throw s!"checkEntry {name} failed: {e}"
+  | .ok () => pure ()
+  let (bindings, body) ← match Aiur.Mutable.prepareCall fp name args with
+    | .error e => throw s!"prepareCall {name} failed: {repr e}"
+    | .ok r => pure r
+  let hints := PrimSpec.primHints prog.enums
+  match Aiur.Mutable.evalExprWith fp hints gfNatDec bindings fuel body ([], []) with
+  | .error e => throw s!"eval {name} failed: {repr e}"
+  | .ok (res, _) => pure res
+
 private def kNatZero : CtorKey := .src 0
 private def kNatSucc : CtorKey := .src 1
 private def kBoolFalse : CtorKey := .src 2
 private def kBoolTrue : CtorKey := .src 3
 private def kListNil : CtorKey := .src 4
 private def kListCons : CtorKey := .src 5
+private def kQuad : CtorKey := .src 6
+private def kHex : CtorKey := .src 7
 
 private def smokeCtors : List IxCC.Lam.CtorInfo := [
   { key := kNatZero, tag := 0, arity := 0 },
@@ -2149,7 +2717,7 @@ private def fnMain : Fun :=
           (.tcall 2 [.var 2])) }
 
 /-- `f4(n)`: shared list (`rc = 2`), dynamic `reset`/`reuse` fallback, free-list recycling,
-and `natBeq` boolean dispatch! -/
+and inline `natBeq` boolean dispatch! -/
 private def fnShared : Fun :=
   { key := .const 4 []
     params := [(0, .tobj)]
@@ -2197,10 +2765,10 @@ end
 
 private def smokeCheck : Except String Bool := do
   let (P, prog) ← compileFirToMutable smokeFir
-  match Aiur.Mutable.typecheck prog with
+  match typecheckWithoutTables prog with
   | .error e => throw s!"typecheck failed: {e}"
   | .ok () => pure ()
-  match Aiur.Mutable.typecheck (prog.toField PrimSpec.GF) with
+  match typecheckWithoutTables (prog.toField PrimSpec.GF) with
   | .error e => throw s!"GF typecheck failed: {e}"
   | .ok () => pure ()
   match Aiur.Mutable.checkEntry prog (entryName 0) with
@@ -2218,18 +2786,16 @@ private def smokeCheck : Except String Bool := do
 
 private def smokeEval : Except String (Nat × Nat) := do
   let (_, prog) ← compileFirToMutable smokeFir
-  let fp := prog.toField PrimSpec.GF
-  let hints := PrimSpec.primHints prog.enums
-  let r0 ← match Aiur.Mutable.run fp (entryName 0) [.field (4 : PrimSpec.GF)] 8000 hints gfNatDec with
-    | .error e => throw s!"eval main0 failed: {repr e}"
-    | .ok (.field v, _) =>
+  let r0 ← match smokeRun prog (entryName 0) [.field (4 : PrimSpec.GF)] 8000 with
+    | .error e => throw e
+    | .ok (.field v) =>
       if v == (14 : PrimSpec.GF) then pure 14 else throw s!"unexpected main0 result: {repr v}"
-    | .ok (other, _) => throw s!"unexpected non-field main0 result: {repr other}"
-  let r1 ← match Aiur.Mutable.run fp (entryName 1) [.field (4 : PrimSpec.GF)] 12000 hints gfNatDec with
-    | .error e => throw s!"eval main1 failed: {repr e}"
-    | .ok (.field v, _) =>
+    | .ok other => throw s!"unexpected non-field main0 result: {repr other}"
+  let r1 ← match smokeRun prog (entryName 1) [.field (4 : PrimSpec.GF)] 12000 with
+    | .error e => throw e
+    | .ok (.field v) =>
       if v == (30 : PrimSpec.GF) then pure 30 else throw s!"unexpected main1 result: {repr v}"
-    | .ok (other, _) => throw s!"unexpected non-field main1 result: {repr other}"
+    | .ok other => throw s!"unexpected non-field main1 result: {repr other}"
   return (r0, r1)
 
 #guard smokeEval == .ok (14, 30)
@@ -2258,21 +2824,20 @@ private def smokeDropAndEnsureUnique : Except String Nat := do
   let P : IxCC.Own.Plain.Program :=
     { source := fir, bodies := IxCC.Src.NatMap.ofList [(0, body0)] }
   let prog ← lowerOwnPlain P
-  match Aiur.Mutable.typecheck prog with
+  match typecheckWithoutTables prog with
   | .error e => throw s!"typecheck failed: {e}"
   | .ok () => pure ()
-  let fp := prog.toField PrimSpec.GF
-  let hints := PrimSpec.primHints prog.enums
-  match Aiur.Mutable.run fp (entryName 0) [.field (7 : PrimSpec.GF)] 8000 hints gfNatDec with
-  | .error e => throw s!"eval failed: {repr e}"
-  | .ok (.field v, _) =>
+  match smokeRun prog (entryName 0) [.field (7 : PrimSpec.GF)] 8000 with
+  | .error e => throw e
+  | .ok (.field v) =>
     if v == (14 : PrimSpec.GF) then pure 14 else throw s!"unexpected result: {repr v}"
-  | .ok (other, _) => throw s!"unexpected non-field result: {repr other}"
+  | .ok other => throw s!"unexpected non-field result: {repr other}"
 
 #guard smokeDropAndEnsureUnique == .ok 14
 
 /-- End-to-end test of 64-bit `Nat` (`> 2^32`, `gcd`, `pow`, bitwise/shifts) and Stage-W1
-fixed-width word ops (`UInt8`/`UInt16`/`UInt32`/`UInt64`). -/
+fixed-width word ops (`UInt8`/`UInt16`/`UInt32`/`UInt64`, including `p_land32`/`p_lor32`/
+`p_xor32` and `UInt64.toUInt32`). -/
 private def smokeNat64AndWords : Except String Nat := do
   -- f0(x):
   --   v1 = gcd(1071, 462) = 21
@@ -2284,8 +2849,10 @@ private def smokeNat64AndWords : Except String Nat := do
   --   v7 = UInt8.complement(15) = 240
   --   v8 = UInt8.shiftLeft(1, 9) = 2
   --   v9 = UInt64.toUInt8(0x1234) = 0x34 = 52
-  --   return v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9
-  --   for x = 10: 21 + 243 + 10 + 4 + 249 + 255 + 240 + 2 + 52 = 1076
+  --   v10 = UInt32.xor(UInt32.lor(0xF0, 0x05), UInt32.land(0xFF, 0x0F)) = 0xF5 ^^^ 0x0F = 0xFA = 250
+  --   v11 = UInt64.toUInt32(2^33 + 7) = 7
+  --   return v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11
+  --   for x = 10: 1076 + 250 + 7 = 1333
   let body0 : IxCC.Fir.Code :=
     .bind 1 (.prim .natGcd [.lit (.nat 1071), .lit (.nat 462)]) <|
     .bind 2 (.prim .natPow [.lit (.nat 3), .lit (.nat 5)]) <|
@@ -2297,54 +2864,36 @@ private def smokeNat64AndWords : Except String Nat := do
     .bind 8 (.prim (.word .w8 .complement) [.lit (.nat 15)]) <|
     .bind 9 (.prim (.word .w8 .shiftLeft) [.lit (.nat 1), .lit (.nat 9)]) <|
     .bind 10 (.prim (.word .w64 (.convert .w8)) [.lit (.nat 0x1234)]) <|
-    .bind 11 (.prim .natAdd [.var 1, .var 2]) <|
-    .bind 12 (.prim .natAdd [.var 11, .var 4]) <|
-    .bind 13 (.prim .natAdd [.var 12, .var 5]) <|
-    .bind 14 (.prim .natAdd [.var 13, .var 6]) <|
-    .bind 15 (.prim .natAdd [.var 14, .var 7]) <|
-    .bind 16 (.prim .natAdd [.var 15, .var 8]) <|
-    .bind 17 (.prim .natAdd [.var 16, .var 9]) <|
-    .bind 18 (.prim .natAdd [.var 17, .var 10]) <|
-    .ret (.var 18)
-  let fn0 : Fun := { key := .const 0 [], params := [(0, .tobj)], vars := 19, body := body0 }
+    .bind 11 (.prim (.word .w32 .lor) [.lit (.nat 0xF0), .lit (.nat 0x05)]) <|
+    .bind 12 (.prim (.word .w32 .land) [.lit (.nat 0xFF), .lit (.nat 0x0F)]) <|
+    .bind 13 (.prim (.word .w32 .xor) [.var 11, .var 12]) <|
+    .bind 14 (.prim (.word .w64 (.convert .w32)) [.lit (.nat (2 ^ 33 + 7))]) <|
+    .bind 15 (.prim .natAdd [.var 1, .var 2]) <|
+    .bind 16 (.prim .natAdd [.var 15, .var 4]) <|
+    .bind 17 (.prim .natAdd [.var 16, .var 5]) <|
+    .bind 18 (.prim .natAdd [.var 17, .var 6]) <|
+    .bind 19 (.prim .natAdd [.var 18, .var 7]) <|
+    .bind 20 (.prim .natAdd [.var 19, .var 8]) <|
+    .bind 21 (.prim .natAdd [.var 20, .var 9]) <|
+    .bind 22 (.prim .natAdd [.var 21, .var 10]) <|
+    .bind 23 (.prim .natAdd [.var 22, .var 13]) <|
+    .bind 24 (.prim .natAdd [.var 23, .var 14]) <|
+    .ret (.var 24)
+  let fn0 : Fun := { key := .const 0 [], params := [(0, .tobj)], vars := 25, body := body0 }
   let fir : Program :=
     { funs := IxCC.Src.NatMap.ofList [(0, fn0)]
       size := 1, exports := [0], ctors := smokeCtors, known := smokeKnown }
   let (_, prog) ← compileFirToMutable fir
-  match Aiur.Mutable.typecheck (prog.toField PrimSpec.GF) with
-  | .error e => throw s!"typecheck failed: {e}"
-  | .ok () => pure ()
-  let fp := prog.toField PrimSpec.GF
-  let hints := PrimSpec.primHints prog.enums
-  match Aiur.Mutable.run fp (entryName 0) [.field (10 : PrimSpec.GF)] 20000 hints gfNatDec with
-  | .error e => throw s!"eval failed: {repr e}"
-  | .ok (.field v, _) => pure (ZMod.val v)
-  | .ok (other, _) => throw s!"unexpected non-field result: {repr other}"
+  match smokeRun prog (entryName 0) [.field (10 : PrimSpec.GF)] 25000 with
+  | .error e => throw e
+  | .ok (.field v) => pure (ZMod.val v)
+  | .ok other => throw s!"unexpected non-field result: {repr other}"
 
-#guard smokeNat64AndWords == .ok 1076
+#guard smokeNat64AndWords == .ok 1333
 
 /-- End-to-end test of `compileFirToMutable` (`firHasArrPrim = true` → `liveMapArr`) exercising
-all 12 dynamic `MutSlice<Val>` `Array` operations: `empty`, `push` (including 2× growth across
-cap=4→8 and CoW), `size`, `get`, `set` (in-place and CoW), `pop` (in-place, CoW, and to-empty),
-`replicate` (0, 1, 3), `append`, `extract`, `copySlice` (including extension past `dstLen`),
-`ofList`, and `toList`. -/
+all 12 dynamic `MutSlice<Val>` `Array` operations. -/
 private def smokeArrays : Except String Nat := do
-  -- f0(x):
-  --   a0 = empty 0; push 5 elements [10, 20, 30, 40, 50] (triggers cap 4 -> 8 growth!)
-  --   a1 = set a0 1 25 (in-place) => [10, 25, 30, 40, 50]
-  --   a2 = set a1 2 35 (CoW because a1 also read below) => [10, 25, 35, 40, 50]
-  --   g1 = get a1 2 (= 30), g2 = get a2 2 (= 35)
-  --   a3 = pop a2 => [10, 25, 35, 40]
-  --   r0 = replicate 0 x => #[] (size 0)
-  --   r1 = replicate 1 7 => #[7]
-  --   r3 = replicate 3 2 => #[2, 2, 2]
-  --   ap = append r1 r3 => #[7, 2, 2, 2] (size 4)
-  --   ex = extract a3 1 10 => #[25, 35, 40] (clamped stop)
-  --   cs = copySlice ex 1 ap 3 2 => #[7, 2, 2, 35, 40] (extends dst from len 4 to len 5!)
-  --   ls = toList cs
-  --   ar = ofList ls => #[7, 2, 2, 35, 40]
-  --   return g1 + g2 + size(r0) + size(ar) + get(ar, 0) + get(ar, 3) + get(ar, 4)
-  --   = 30 + 35 + 0 + 5 + 7 + 35 + 40 = 152
   let body0 : IxCC.Fir.Code :=
     .bind 1 (.prim (.arr .empty) [.lit (.nat 0)]) <|
     .bind 2 (.prim (.arr .push) [.var 1, .lit (.nat 10)]) <|
@@ -2383,18 +2932,13 @@ private def smokeArrays : Except String Nat := do
     { funs := IxCC.Src.NatMap.ofList [(0, fn0)]
       size := 1, exports := [0], ctors := smokeCtors, known := smokeKnown }
   let (_, prog) ← compileFirToMutable fir
-  match Aiur.Mutable.typecheck prog with
+  match typecheckWithoutTables prog with
   | .error e => throw s!"typecheck failed: {e}"
   | .ok () => pure ()
-  match Aiur.Mutable.typecheck (prog.toField PrimSpec.GF) with
-  | .error e => throw s!"GF typecheck failed: {e}"
-  | .ok () => pure ()
-  let fp := prog.toField PrimSpec.GF
-  let hints := PrimSpec.primHints prog.enums
-  match Aiur.Mutable.run fp (entryName 0) [.field (99 : PrimSpec.GF)] 30000 hints gfNatDec with
-  | .error e => throw s!"eval failed: {repr e}"
-  | .ok (.field v, _) => pure (ZMod.val v)
-  | .ok (other, _) => throw s!"unexpected non-field result: {repr other}"
+  match smokeRun prog (entryName 0) [.field (99 : PrimSpec.GF)] 30000 with
+  | .error e => throw e
+  | .ok (.field v) => pure (ZMod.val v)
+  | .ok other => throw s!"unexpected non-field result: {repr other}"
 
 #guard smokeArrays == .ok 152
 
@@ -2402,21 +2946,6 @@ private def smokeArrays : Except String Nat := do
 `rt_arr_replicate` / `rt_arr_dec_range` on heap-allocated `List.cons` elements, CoW `push`/`pop`,
 and `pop` to empty (`Arr0`). -/
 private def smokeArrayEnsureUniqueAndHeapElems : Except String Nat := do
-  -- x = 5:
-  --   c = Cons(x, Nil), c2 = Cons(x+10, Nil)  (15)
-  --   a = replicate 3 c  (rc(c) becomes 3)
-  --   inc a 1            (rc(a) = 2)
-  --   u = ensureUnique a (clones slice disjointly! rc(a)=1, rc(u)=1, rc(c)=6)
-  --   u1 = set u 0 c2    (in-place on u! u1[0]=15, while a[0] is STILL 5!)
-  --   inc u1 1           (rc(u1)=2)
-  --   p1 = push u1 c2    (CoW push -> [15, 5, 5, 15], len 4)
-  --   p2 = pop u1        (in-place pop on rc=1 -> [15, 5], len 2)
-  --   p3 = pop p2        (-> [15], len 1)
-  --   p4 = pop p3        (-> Arr0, len 0)
-  --   p5 = pop p4        (-> Arr0, len 0)
-  --   read a[0].hd (= 5), p1[0].hd (= 15), p1[3].hd (= 15), size(p5) (= 0)
-  --   dec a, dec p1, dec p5 (exercises rt_arr_dec_range on heap Cons cells!)
-  --   return 5 + 15 + 15 + 0 = 35
   let body0 : IxCC.Own.Plain.Code :=
     .bind 1 (.ctor cNil []) <|
     .bind 2 (.ctor cCons [.var 0, .var 1]) <|
@@ -2454,17 +2983,91 @@ private def smokeArrayEnsureUniqueAndHeapElems : Except String Nat := do
   let P : IxCC.Own.Plain.Program :=
     { source := fir, bodies := IxCC.Src.NatMap.ofList [(0, body0)] }
   let prog ← lowerOwnPlain P
-  match Aiur.Mutable.typecheck (prog.toField PrimSpec.GF) with
-  | .error e => throw s!"typecheck failed: {e}"
-  | .ok () => pure ()
-  let fp := prog.toField PrimSpec.GF
-  let hints := PrimSpec.primHints prog.enums
-  match Aiur.Mutable.run fp (entryName 0) [.field (5 : PrimSpec.GF)] 30000 hints gfNatDec with
-  | .error e => throw s!"eval failed: {repr e}"
-  | .ok (.field v, _) => pure (ZMod.val v)
-  | .ok (other, _) => throw s!"unexpected non-field result: {repr other}"
+  match smokeRun prog (entryName 0) [.field (5 : PrimSpec.GF)] 30000 with
+  | .error e => throw e
+  | .ok (.field v) => pure (ZMod.val v)
+  | .ok other => throw s!"unexpected non-field result: {repr other}"
 
 #guard smokeArrayEnsureUniqueAndHeapElems == .ok 35
+
+/-- End-to-end test of:
+1. All 3 size-class buckets (`.small` arity 2, `.medium` arity 4, `.large` arity 6);
+2. Cross-class `reset`/`reuse` (`.small` slot reused by `.medium`, `.medium` slot reused by `.large`,
+   including static `uniq = true` cross-class reuse);
+3. Certified `dcePurePrimFir` eliminating dead `let _ := Nat.pow 2 64` (which would otherwise
+   trap strict 64-bit `p_pow`!);
+4. Non-recursive JP elimination & inlining (dead JP, 1-use JP, tiny 2-use JP → ZERO lifted JP
+   functions emitted!). -/
+private def smokeSizeClassesDceAndJpInline : Except String (Nat × Bool) := do
+  let ctors3 : List IxCC.Lam.CtorInfo :=
+    smokeCtors ++ [
+      { key := kQuad, tag := 0, arity := 4 },
+      { key := kHex, tag := 0, arity := 6 }
+    ]
+  let cQuad : CtorInfo :=
+    { key := kQuad, tag := 0, nobj := 4, fieldKinds := List.replicate 4 .shared }
+  let cHex : CtorInfo :=
+    { key := kHex, tag := 0, nobj := 6, fieldKinds := List.replicate 6 .shared }
+  -- Part A: compileFirToMutable with dead `Nat.pow 2 64`, medium/large ctors, and 3 non-rec JPs:
+  --   jp 0 (dead), jp 1 (2-use tiny leaf: returns p + x), jp 2 (1-use: constructs Hex & projects)
+  let firBody : IxCC.Fir.Code :=
+    .bind 1 (.prim .natPow [.lit (.nat 2), .lit (.nat 64)]) <|
+    .jp 0 [2] false (.ret (.var 2)) <|
+    .jp 1 [3] false (.bind 4 (.prim .natAdd [.var 3, .var 0]) (.ret (.var 4))) <|
+    .jp 2 [5] false
+      (.bind 6 (.ctor cQuad [.var 5, .lit (.nat 2), .lit (.nat 3), .lit (.nat 4)]) <|
+       .bind 7 (.proj 6 kQuad 0) <|
+       .bind 8 (.proj 6 kQuad 3) <|
+       .bind 9 (.ctor cHex [.var 7, .var 8, .lit (.nat 1), .lit (.nat 1), .lit (.nat 1), .lit (.nat 1)]) <|
+       .bind 10 (.proj 9 kHex 0) <|
+       .bind 11 (.proj 9 kHex 1) <|
+       .bind 12 (.prim .natAdd [.var 10, .var 11]) <|
+       .jmp 1 [.var 12]) <|
+    .bind 13 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+    .case 13 [
+      .mk kBoolTrue (.jmp 1 [.lit (.nat 100)]),
+      .mk kBoolFalse (.jmp 2 [.var 0])
+    ] none
+  let fn0 : Fun := { key := .const 0 [], params := [(0, .tobj)], vars := 14, joins := 3, body := firBody }
+  let fir : Program :=
+    { funs := IxCC.Src.NatMap.ofList [(0, fn0)]
+      size := 1, exports := [0], ctors := ctors3, known := smokeKnown }
+  let (_, prog) ← compileFirToMutable fir
+  let noLiftedJps := !(prog.functions.any fun f => f.name.startsWith "j0_")
+  let rA ← match smokeRun prog (entryName 0) [.field (10 : PrimSpec.GF)] 25000 with
+    | .error e => throw s!"Part A: {e}"
+    | .ok (.field v) => pure (ZMod.val v)
+    | .ok other => throw s!"Part A non-field: {repr other}"
+  -- Part B: Direct Own.Plain cross-class reset/reuse (Small -> Medium -> Large with uniq = true)
+  let bodyB : IxCC.Own.Plain.Code :=
+    .bind 1 (.ctor cCons [.var 0, .lit (.nat 1)]) <|
+    .reset 0 1 cCons [none, none] true <|
+    .reuse 2 0 cQuad [.var 0, .lit (.nat 2), .lit (.nat 3), .lit (.nat 4)] true <|
+    .act (.inc 2 1) <|
+    .ensureUnique 3 2 <|
+    .act (.dec 2) <|
+    .reset 1 3 cQuad [none, none, none, none] true <|
+    .reuse 4 1 cHex [.var 0, .lit (.nat 5), .lit (.nat 6), .lit (.nat 7), .lit (.nat 8), .lit (.nat 9)] true <|
+    .bind 5 (.proj 4 kHex 0) <|
+    .bind 6 (.proj 4 kHex 5) <|
+    .act (.dec 4) <|
+    .bind 7 (.prim .natAdd [.var 5, .var 6]) <|
+    .ret (.var 7)
+  let fnB : Fun := { key := .const 0 [], params := [(0, .tobj)], body := .ret (.var 0) }
+  let firB : Program :=
+    { funs := IxCC.Src.NatMap.ofList [(0, fnB)]
+      size := 1, exports := [0], ctors := ctors3, known := smokeKnown }
+  let PB : IxCC.Own.Plain.Program :=
+    { source := firB, bodies := IxCC.Src.NatMap.ofList [(0, bodyB)] }
+  let progB ← lowerOwnPlain PB
+  let rB ← match smokeRun progB (entryName 0) [.field (10 : PrimSpec.GF)] 25000 with
+    | .error e => throw s!"Part B: {e}"
+    | .ok (.field v) => pure (ZMod.val v)
+    | .ok other => throw s!"Part B non-field: {repr other}"
+  -- rA = (10 + 4) + 10 = 24; rB = 10 + 9 = 19; rA + rB = 43
+  return (rA + rB, noLiftedJps)
+
+#guard smokeSizeClassesDceAndJpInline == .ok (43, true)
 
 end SmokeTest
 

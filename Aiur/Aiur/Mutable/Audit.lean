@@ -315,4 +315,50 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.mutFunctionFlags_cases
 
+/-! ### 11. Certified AIR Column-Sharing & Mutually Exclusive Lookup Merging (`Circuit.Optimize`) -/
+
+/-- info: 'Aiur.Mutable.Circuit.ArithExpr.eval_subst' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.ArithExpr.eval_subst
+
+/-- info: 'Aiur.Mutable.Circuit.checkMergedLookupGroup_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.checkMergedLookupGroup_sound
+
+/-- info: 'Aiur.Mutable.Circuit.mergedLookup_ledger_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.mergedLookup_ledger_eq
+
+/-- info: 'Aiur.Mutable.Circuit.MutChip.rowLedgers_eq_lowerMutChip_active' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.MutChip.rowLedgers_eq_lowerMutChip_active
+
+/-- info: 'Aiur.Mutable.Circuit.MutEvent.active_eq_filter_leaves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.MutEvent.active_eq_filter_leaves
+
+/-- info: 'Aiur.Mutable.Circuit.checkMutChipOpt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.checkMutChipOpt_sound
+
+/-- info: 'Aiur.Mutable.Circuit.checkMutSystemOpt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.checkMutSystemOpt_sound
+
+/-- info: 'Aiur.Mutable.Circuit.optimized_mutable_circuit_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.optimized_mutable_circuit_sound
+
+/-- info: 'Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks
+
+/-- info: 'Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks_optBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks_optBound
+
+/-- info: 'Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks_nonvacuity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks_nonvacuity
+
 end Aiur.Mutable.Audit

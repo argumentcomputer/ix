@@ -29,15 +29,20 @@ use crate::execute::demand::{
 };
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
-use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
+use crate::hints::{
+  ArenaData, DirectReadArenas, HintEntry, HintSite, PreparedHints,
+};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
-use crate::query::{DemandFixedStep, FixedStep, HitError, LeafProbe};
+use crate::query::{
+  DemandFixedStep, FixedStep, HitError, LeafProbe, MutableQueryLog,
+};
+use crate::ram::RamStore;
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
 /// change to [`NativePlan`]'s meaning or to [`Runtime`]'s contract must bump it.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// Word/arithmetic hint channels that generated native executors evaluate
 /// inline through [`Runtime`]'s `hint_*` fast paths whenever the bound
@@ -332,6 +337,8 @@ fn read_u32_word<B: FieldBackend<Word = u64>>(
 pub struct NativePlan {
   pub abi: u32,
   pub modulus: u64,
+  #[serde(default)]
+  pub no_memoize: bool,
   pub functions: Vec<NativeFunction>,
   /// Callables after `functions` are fixed-table maps, in program order.
   pub maps: Vec<NativeMap>,
@@ -350,6 +357,8 @@ pub struct NativeFunction {
   pub inputs: usize,
   pub outputs: usize,
   pub registers: usize,
+  #[serde(default)]
+  pub is_mutable: bool,
   /// Registers written once by a literal, set before the body runs.
   pub initial: Vec<(usize, u64)>,
   /// Dispatch entries; execution starts at entry 0.
@@ -440,6 +449,43 @@ pub enum NativeOp {
     dest: usize,
     left: usize,
     right: usize,
+  },
+  Alloc {
+    values: Vec<usize>,
+    dest: usize,
+  },
+  Read {
+    pointer: usize,
+    dest: Vec<usize>,
+  },
+  Write {
+    pointer: usize,
+    values: Vec<usize>,
+  },
+  AllocSlice {
+    init: Vec<usize>,
+    len: usize,
+    dest: [usize; 2],
+  },
+  SliceLen {
+    slice: [usize; 2],
+    dest: usize,
+  },
+  SliceRead {
+    slice: [usize; 2],
+    index: usize,
+    dest: Vec<usize>,
+  },
+  SliceWrite {
+    slice: [usize; 2],
+    index: usize,
+    values: Vec<usize>,
+  },
+  SliceSub {
+    slice: [usize; 2],
+    start: usize,
+    len: usize,
+    dest: [usize; 2],
   },
 }
 
@@ -576,17 +622,40 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
             | I::MutPtrEq { dest, left, right } => {
               NativeOp::PtrEq { dest: *dest, left: *left, right: *right }
             },
-            I::Alloc { .. }
-            | I::Read { .. }
-            | I::Write { .. }
-            | I::AllocSlice { .. }
-            | I::SliceLen { .. }
-            | I::SliceRead { .. }
-            | I::SliceWrite { .. }
-            | I::SliceSub { .. } => NativeOp::Fail {
-              message:
-                "mutable RAM instructions are not supported by native codegen"
-                  .into(),
+            I::Alloc { values, dest, .. } => {
+              NativeOp::Alloc { values: values.clone(), dest: *dest }
+            },
+            I::Read { pointer, dest, .. } => {
+              NativeOp::Read { pointer: *pointer, dest: dest.clone() }
+            },
+            I::Write { pointer, values, .. } => {
+              NativeOp::Write { pointer: *pointer, values: values.clone() }
+            },
+            I::AllocSlice { init, len, dest, .. } => NativeOp::AllocSlice {
+              init: init.clone(),
+              len: *len,
+              dest: [dest[0], dest[1]],
+            },
+            I::SliceLen { slice, dest, .. } => {
+              NativeOp::SliceLen { slice: [slice[0], slice[1]], dest: *dest }
+            },
+            I::SliceRead { slice, index, dest, .. } => NativeOp::SliceRead {
+              slice: [slice[0], slice[1]],
+              index: *index,
+              dest: dest.clone(),
+            },
+            I::SliceWrite { slice, index, values, .. } => {
+              NativeOp::SliceWrite {
+                slice: [slice[0], slice[1]],
+                index: *index,
+                values: values.clone(),
+              }
+            },
+            I::SliceSub { slice, start, len, dest, .. } => NativeOp::SliceSub {
+              slice: [slice[0], slice[1]],
+              start: *start,
+              len: *len,
+              dest: [dest[0], dest[1]],
             },
           };
           let next = match op {
@@ -603,6 +672,7 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
         inputs: self.inputs[function].width(),
         outputs: self.outputs[function].width(),
         registers: self.execution_functions[function].registers,
+        is_mutable: self.program.functions[function].is_mutable,
         initial: self.initial_registers[function]
           .iter()
           .map(|(r, v)| (*r, word(v)))
@@ -624,9 +694,43 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
     NativePlan {
       abi: ABI_VERSION,
       modulus: field.modulus(),
+      no_memoize: self.program.no_memoize,
       functions: out,
       maps,
     }
+  }
+
+  /// Execute with a generated [`Kernel`] and no hints, mirroring
+  /// [`CheckedProgram::execute`].
+  pub fn execute_native<K: Kernel>(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+  ) -> Result<Execution<B>, ExecutionError> {
+    self.execute_native_with_hints::<K>(entry, args, &[])
+  }
+
+  /// Execute with a generated [`Kernel`] and explicit hint entries, mirroring
+  /// [`CheckedProgram::execute_with_hints`].
+  pub fn execute_native_with_hints<K: Kernel>(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    hints: &[HintEntry],
+  ) -> Result<Execution<B>, ExecutionError> {
+    let error = |message| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      resource: None,
+      message,
+    };
+    let selected = self.entry(entry).map_err(error)?;
+    self.inputs[selected.function]
+      .validate(&args, self.field)
+      .map_err(error)?;
+    let prepared = self.prepare_hints(hints).map_err(error)?;
+    let native = prepared.bind_native::<K>().map_err(error)?;
+    native.execute(entry, args)
   }
 
   /// Identifies the program and the plan generated code was emitted from:
@@ -674,12 +778,14 @@ fn plan_bytes(plan: &NativePlan) -> Vec<u8> {
   let mut w = Writer::new();
   w.nat(u64::from(plan.abi));
   w.nat(plan.modulus);
+  w.u8(u8::from(plan.no_memoize));
   w.usize(plan.functions.len());
   for function in &plan.functions {
     w.str(&function.name);
     w.usize(function.inputs);
     w.usize(function.outputs);
     w.usize(function.registers);
+    w.u8(u8::from(function.is_mutable));
     w.usize(function.initial.len());
     for &(register, value) in &function.initial {
       w.usize(register);
@@ -805,6 +911,57 @@ fn write_op(w: &mut Writer, op: &NativeOp) {
       w.usize(*dest);
       w.usize(*left);
       w.usize(*right);
+    },
+    NativeOp::Alloc { values, dest } => {
+      w.u8(17);
+      w.usizes(values);
+      w.usize(*dest);
+    },
+    NativeOp::Read { pointer, dest } => {
+      w.u8(18);
+      w.usize(*pointer);
+      w.usizes(dest);
+    },
+    NativeOp::Write { pointer, values } => {
+      w.u8(19);
+      w.usize(*pointer);
+      w.usizes(values);
+    },
+    NativeOp::AllocSlice { init, len, dest } => {
+      w.u8(20);
+      w.usizes(init);
+      w.usize(*len);
+      w.usize(dest[0]);
+      w.usize(dest[1]);
+    },
+    NativeOp::SliceLen { slice, dest } => {
+      w.u8(21);
+      w.usize(slice[0]);
+      w.usize(slice[1]);
+      w.usize(*dest);
+    },
+    NativeOp::SliceRead { slice, index, dest } => {
+      w.u8(22);
+      w.usize(slice[0]);
+      w.usize(slice[1]);
+      w.usize(*index);
+      w.usizes(dest);
+    },
+    NativeOp::SliceWrite { slice, index, values } => {
+      w.u8(23);
+      w.usize(slice[0]);
+      w.usize(slice[1]);
+      w.usize(*index);
+      w.usizes(values);
+    },
+    NativeOp::SliceSub { slice, start, len, dest } => {
+      w.u8(24);
+      w.usize(slice[0]);
+      w.usize(slice[1]);
+      w.usize(*start);
+      w.usize(*len);
+      w.usize(dest[0]);
+      w.usize(dest[1]);
     },
   }
 }
@@ -1097,6 +1254,15 @@ pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   pending: crate::refs::Pending,
   /// The counters [`Self::tally`] handed out, by callable index.
   tallies: Vec<Option<TallyStore>>,
+  /// Monotonic logical clock threaded through mutable functions and RAM ops.
+  clock: u64,
+  /// LIFO stack of direct RAM event indices for active mutable frames.
+  pending_ram: Vec<usize>,
+  /// LIFO stack of direct push-log subcall `(callee, record_idx)` pairs.
+  pending_subcalls: Vec<(usize, usize)>,
+  /// LIFO stack of `(ram_mark, subcall_mark)` for active push-log frames
+  /// (mutable or `no_memoize` pure).
+  push_marks: Vec<(usize, usize)>,
   /// Present only during untrusted Pass-1 demand execution
   /// ([`NativeExecutor::execute_demand`]). Always `None` on full proving
   /// executions.
@@ -1107,6 +1273,24 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   #[inline(always)]
   pub fn field(&self) -> B {
     self.program.field
+  }
+
+  /// Current logical clock value for mutable execution.
+  #[inline(always)]
+  pub fn clock(&self) -> u64 {
+    self.clock
+  }
+
+  /// Mutable RAM store recorded so far.
+  #[inline(always)]
+  pub fn ram(&self) -> &RamStore<B::Element> {
+    &self.record.ram
+  }
+
+  /// Append-only push-log call records recorded so far.
+  #[inline(always)]
+  pub fn mutable_queries(&self) -> &MutableQueryLog<B::Element> {
+    &self.record.mutable_queries
   }
 
   fn error(
@@ -2666,6 +2850,487 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  /// Start a `no_memoize` pure function call (`FrameKind::PushPure`): zero
+  /// `QueryMap` hashing, zero clock increment; simply reserves the next
+  /// append-only record slot in `mutable_queries`.
+  #[inline]
+  pub fn begin_push_pure<const N: usize>(
+    &mut self,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> usize {
+    self.begin_push_pure_slice(function, args)
+  }
+
+  #[inline]
+  fn begin_push_pure_slice(
+    &mut self,
+    function: usize,
+    args: &[B::Element],
+  ) -> usize {
+    let row = self.record.mutable_queries.table_mut(function).unwrap().start(
+      0,
+      args,
+      self.program.field.zero(),
+      0,
+    );
+    if !self.push_marks.is_empty() {
+      self.pending_subcalls.push((function, row));
+    }
+    self.push_marks.push((self.pending_ram.len(), self.pending_subcalls.len()));
+    row
+  }
+
+  /// Complete a `no_memoize` pure function call on return at `pc`.
+  #[inline]
+  pub fn finish_push_pure<const M: usize>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    if self.program.output_needs_check[function]
+      && let Err(e) = self.program.outputs[function]
+        .validate_registers(output, self.program.field)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    let (_ram_mark, subcall_mark) =
+      self.push_marks.pop().expect("balanced push-pure frame");
+    let subcalls = &self.pending_subcalls[subcall_mark..];
+    self.record.mutable_queries.table_mut(function).unwrap().finish(
+      row,
+      0,
+      output,
+      0,
+      &[],
+      subcalls,
+    );
+    self.pending_subcalls.truncate(subcall_mark);
+    Ok(())
+  }
+
+  /// Start a mutable function call (`FrameKind::Mutable`): records
+  /// `t_in = clock`, performs the mandatory entry bump (`clock += 1`), and
+  /// reserves an append-only slot in `mutable_queries`.
+  #[inline]
+  pub fn begin_mutable<const N: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> Result<usize, Failed> {
+    self.begin_mutable_slice(caller, pc, function, args)
+  }
+
+  #[inline]
+  fn begin_mutable_slice(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element],
+  ) -> Result<usize, Failed> {
+    let t_in = self.clock;
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(caller, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    let ram_event_start = self.record.ram.log().len();
+    let row = self.record.mutable_queries.table_mut(function).unwrap().start(
+      t_in,
+      args,
+      self.program.field.zero(),
+      ram_event_start,
+    );
+    if !self.push_marks.is_empty() {
+      self.pending_subcalls.push((function, row));
+    }
+    self.push_marks.push((self.pending_ram.len(), self.pending_subcalls.len()));
+    Ok(row)
+  }
+
+  /// Complete a mutable function call on return at `pc`, recording `t_out`,
+  /// `ram_event_end`, direct RAM event indices, and direct push-log subcalls.
+  #[inline]
+  pub fn finish_mutable<const M: usize>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    if self.program.output_needs_check[function]
+      && let Err(e) = self.program.outputs[function]
+        .validate_registers(output, self.program.field)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    let (ram_mark, subcall_mark) =
+      self.push_marks.pop().expect("balanced mutable frame");
+    let t_out = self.clock;
+    let ram_event_end = self.record.ram.log().len();
+    let direct_ram = &self.pending_ram[ram_mark..];
+    let subcalls = &self.pending_subcalls[subcall_mark..];
+    self.record.mutable_queries.table_mut(function).unwrap().finish(
+      row,
+      t_out,
+      output,
+      ram_event_end,
+      direct_ram,
+      subcalls,
+    );
+    self.pending_ram.truncate(ram_mark);
+    self.pending_subcalls.truncate(subcall_mark);
+    if self.push_marks.is_empty() {
+      self.record.final_clock = self.clock;
+    }
+    Ok(())
+  }
+
+  /// Allocate a mutable RAM cell at `function`/`pc`, advancing the logical
+  /// clock by 1 and returning its width-local address.
+  #[inline]
+  pub fn ram_alloc<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    values: &[B::Element; N],
+  ) -> Result<B::Element, Failed> {
+    let program = self.program;
+    let ram_type = program.steps[function][pc].ram_type;
+    if program.ram_needs_check[ram_type]
+      && let Err(e) =
+        program.ram_types[ram_type].1.validate_registers(values, program.field)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    debug_assert_eq!(program.ram_types[ram_type].1.width(), N);
+    let cur_ts = self.clock;
+    let ev_idx = self.record.ram.log().len();
+    let addr = match self.record.ram.try_alloc(N, values, cur_ts) {
+      Ok(addr) => addr,
+      Err(e) => return Err(self.fail(function, pc, &e.to_string())),
+    };
+    let Ok(addr_u64) = u64::try_from(addr) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    if addr_u64 >= program.field.modulus() {
+      return Err(self.fail(function, pc, "RAM exceeds field capacity"));
+    }
+    self.pending_ram.push(ev_idx);
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(function, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    Ok(program.field.from_u64(addr_u64))
+  }
+
+  /// Read a mutable RAM cell at `pointer` for `function`/`pc`, advancing the
+  /// logical clock by 1.
+  #[inline]
+  pub fn ram_read<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    debug_assert_eq!(
+      program.ram_types[program.steps[function][pc].ram_type].1.width(),
+      N
+    );
+    let Ok(addr) = usize::try_from(program.field.to_u64(pointer)) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    let cur_ts = self.clock;
+    let ev_idx = self.record.ram.log().len();
+    let (words, _prev_ts) = match self.record.ram.read(N, addr, cur_ts) {
+      Ok(res) => res,
+      Err(e) => return Err(self.fail(function, pc, &e.to_string())),
+    };
+    output.copy_from_slice(words);
+    self.pending_ram.push(ev_idx);
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(function, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    Ok(())
+  }
+
+  /// Write `values` into mutable RAM cell `pointer` at `function`/`pc`,
+  /// advancing the logical clock by 1.
+  #[inline]
+  pub fn ram_write<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    values: &[B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    let ram_type = program.steps[function][pc].ram_type;
+    let Ok(addr) = usize::try_from(program.field.to_u64(pointer)) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    if program.ram_needs_check[ram_type]
+      && let Err(e) =
+        program.ram_types[ram_type].1.validate_registers(values, program.field)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    debug_assert_eq!(program.ram_types[ram_type].1.width(), N);
+    let cur_ts = self.clock;
+    let ev_idx = self.record.ram.log().len();
+    if let Err(e) = self.record.ram.write_in_place(N, addr, values, cur_ts) {
+      return Err(self.fail(function, pc, &e.to_string()));
+    }
+    self.pending_ram.push(ev_idx);
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(function, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    Ok(())
+  }
+
+  /// Allocate a contiguous mutable slice of `len` cells initialized to `init`
+  /// at `function`/`pc`, advancing the logical clock by `len` and enforcing
+  /// the 48-bit length bound and canonical empty slice `(0, 0)`.
+  #[inline]
+  pub fn slice_alloc<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    init: &[B::Element; N],
+    len: B::Element,
+  ) -> Result<[B::Element; 2], Failed> {
+    let program = self.program;
+    let ram_type = program.steps[function][pc].ram_type;
+    let len_u64 = program.field.to_u64(len);
+    if len_u64 >= (1u64 << 48) {
+      return Err(self.fail(function, pc, "slice length exceeds 48-bit bound"));
+    }
+    let Ok(len_usize) = usize::try_from(len_u64) else {
+      return Err(self.fail(function, pc, "slice length overflow"));
+    };
+    if program.ram_needs_check[ram_type]
+      && let Err(e) =
+        program.ram_types[ram_type].1.validate_registers(init, program.field)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    debug_assert_eq!(program.ram_types[ram_type].1.width(), N);
+    let cur_ts = self.clock;
+    let ev_start = self.record.ram.log().len();
+    let (base, end_ts) =
+      match self.record.ram.alloc_slice(N, init, len_usize, cur_ts) {
+        Ok(res) => res,
+        Err(e) => return Err(self.fail(function, pc, &e.to_string())),
+      };
+    let Ok(base_u64) = u64::try_from(base) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    if len_usize > 0 {
+      let Some(last_addr) = base_u64.checked_add(len_u64 - 1) else {
+        return Err(self.fail(function, pc, "RAM address overflow"));
+      };
+      if last_addr >= program.field.modulus() {
+        return Err(self.fail(function, pc, "RAM exceeds field capacity"));
+      }
+      self.pending_ram.push(ev_start);
+    }
+    self.clock = end_ts;
+    Ok([program.field.from_u64(base_u64), program.field.from_u64(len_u64)])
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn fail_slice_oob(
+    &mut self,
+    function: usize,
+    pc: usize,
+    idx: u64,
+    len: u64,
+  ) -> Failed {
+    let msg = format!("slice index {idx} out of bounds for slice length {len}");
+    self.fail(function, pc, &msg)
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn fail_slice_sub_oob(
+    &mut self,
+    function: usize,
+    pc: usize,
+    start: u64,
+    new_len: u64,
+    slice_len: u64,
+  ) -> Failed {
+    let msg = format!(
+      "slice_sub [{start}..+{new_len}) out of bounds for slice length {slice_len}"
+    );
+    self.fail(function, pc, &msg)
+  }
+
+  /// Bounds-checked mutable slice read at `function`/`pc`, enforcing the exact
+  /// 48-bit index and remaining-length bounds and advancing the clock by 1.
+  #[inline]
+  pub fn slice_read<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    base: B::Element,
+    len: B::Element,
+    index: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    debug_assert_eq!(
+      program.ram_types[program.steps[function][pc].ram_type].1.width(),
+      N
+    );
+    let fd = program.field;
+    let base_u64 = fd.to_u64(base);
+    let len_u64 = fd.to_u64(len);
+    let idx_u64 = fd.to_u64(index);
+    if idx_u64 >= len_u64 {
+      return Err(self.fail_slice_oob(function, pc, idx_u64, len_u64));
+    }
+    if idx_u64 >= (1u64 << 48) || (len_u64 - 1 - idx_u64) >= (1u64 << 48) {
+      return Err(self.fail(
+        function,
+        pc,
+        "slice index or length exceeds 48-bit bound",
+      ));
+    }
+    let Some(addr_u64) = base_u64.checked_add(idx_u64) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    let Ok(addr) = usize::try_from(addr_u64) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    let cur_ts = self.clock;
+    let ev_idx = self.record.ram.log().len();
+    let (words, _prev_ts) = match self.record.ram.read(N, addr, cur_ts) {
+      Ok(res) => res,
+      Err(e) => return Err(self.fail(function, pc, &e.to_string())),
+    };
+    output.copy_from_slice(words);
+    self.pending_ram.push(ev_idx);
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(function, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    Ok(())
+  }
+
+  /// Bounds-checked mutable slice write at `function`/`pc`, enforcing the
+  /// exact 48-bit index and remaining-length bounds and advancing the clock
+  /// by 1.
+  #[inline]
+  pub fn slice_write<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    base: B::Element,
+    len: B::Element,
+    index: B::Element,
+    values: &[B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    let ram_type = program.steps[function][pc].ram_type;
+    let fd = program.field;
+    let base_u64 = fd.to_u64(base);
+    let len_u64 = fd.to_u64(len);
+    let idx_u64 = fd.to_u64(index);
+    if idx_u64 >= len_u64 {
+      return Err(self.fail_slice_oob(function, pc, idx_u64, len_u64));
+    }
+    if idx_u64 >= (1u64 << 48) || (len_u64 - 1 - idx_u64) >= (1u64 << 48) {
+      return Err(self.fail(
+        function,
+        pc,
+        "slice index or length exceeds 48-bit bound",
+      ));
+    }
+    let Some(addr_u64) = base_u64.checked_add(idx_u64) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    let Ok(addr) = usize::try_from(addr_u64) else {
+      return Err(self.fail(function, pc, "RAM address overflow"));
+    };
+    if program.ram_needs_check[ram_type]
+      && let Err(e) =
+        program.ram_types[ram_type].1.validate_registers(values, fd)
+    {
+      return Err(self.fail(function, pc, &e));
+    }
+    debug_assert_eq!(program.ram_types[ram_type].1.width(), N);
+    let cur_ts = self.clock;
+    let ev_idx = self.record.ram.log().len();
+    if let Err(e) = self.record.ram.write_in_place(N, addr, values, cur_ts) {
+      return Err(self.fail(function, pc, &e.to_string()));
+    }
+    self.pending_ram.push(ev_idx);
+    let Some(next_clock) = self.clock.checked_add(1) else {
+      return Err(self.fail(function, pc, "logical clock overflow"));
+    };
+    self.clock = next_clock;
+    Ok(())
+  }
+
+  /// Pure bounds-checked sub-slice projection at `function`/`pc`, enforcing
+  /// 48-bit bounds and canonicalizing empty sub-slices to `(0, 0)`.
+  #[inline]
+  pub fn slice_sub(
+    &mut self,
+    function: usize,
+    pc: usize,
+    base: B::Element,
+    slice_len: B::Element,
+    start: B::Element,
+    new_len: B::Element,
+  ) -> Result<[B::Element; 2], Failed> {
+    let fd = self.program.field;
+    let base_u64 = fd.to_u64(base);
+    let slice_len_u64 = fd.to_u64(slice_len);
+    let start_u64 = fd.to_u64(start);
+    let new_len_u64 = fd.to_u64(new_len);
+    let end_u128 = u128::from(start_u64) + u128::from(new_len_u64);
+    if end_u128 > u128::from(slice_len_u64) {
+      return Err(self.fail_slice_sub_oob(
+        function,
+        pc,
+        start_u64,
+        new_len_u64,
+        slice_len_u64,
+      ));
+    }
+    let rem_u64 = slice_len_u64 - start_u64 - new_len_u64;
+    if start_u64 >= (1u64 << 48)
+      || new_len_u64 >= (1u64 << 48)
+      || rem_u64 >= (1u64 << 48)
+    {
+      return Err(self.fail(
+        function,
+        pc,
+        "slice_sub bounds exceed 48-bit bound",
+      ));
+    }
+    let out_base_u64 = if new_len_u64 == 0 {
+      0
+    } else {
+      let Some(addr) = base_u64.checked_add(start_u64) else {
+        return Err(self.fail(function, pc, "slice_sub address overflow"));
+      };
+      addr
+    };
+    Ok([fd.from_u64(out_base_u64), fd.from_u64(new_len_u64)])
+  }
+
   /// A fixed-table call from `caller` at `pc`, through the bound map and
   /// so through the same registered implementation the interpreter uses.
   #[inline(never)]
@@ -2677,7 +3342,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     args: &[B::Element],
     output: &mut [B::Element],
   ) -> Result<(), Failed> {
-    let record = self.record.queries.tables[map].static_map.as_mut().unwrap();
+    let record = self
+      .record
+      .queries
+      .table_mut(map)
+      .and_then(|t| t.static_map.as_mut())
+      .unwrap();
     match record.call(args, output) {
       Ok(()) => Ok(()),
       Err(message) => Err(self.fail(caller, pc, &message)),
@@ -2707,9 +3377,11 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     let rows = if self.demand.is_some() {
       expected_rows
     } else {
-      self.record.queries.tables[map]
-        .static_map
-        .as_ref()
+      self
+        .record
+        .queries
+        .table(map)
+        .and_then(|t| t.static_map.as_ref())
         .expect("a tallied callable is a fixed table")
         .counts
         .len()
@@ -2730,7 +3402,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     for (map, store) in self.tallies.iter().enumerate() {
       let Some(store) = store else { continue };
-      let record = self.record.queries.tables[map].static_map.as_mut().unwrap();
+      let record = self
+        .record
+        .queries
+        .table_mut(map)
+        .and_then(|t| t.static_map.as_mut())
+        .unwrap();
       for (row, count) in record.counts.iter_mut().enumerate() {
         *count = store
           .count(row)
@@ -4074,6 +4751,11 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     let root = selected.function;
     program.inputs[root].validate(args, program.field).map_err(error)?;
     let (queries, memory) = hints.fresh_storage(reservation)?;
+    let ram = RamStore::with_widths(program.ram_widths.iter().copied());
+    let mutable_queries = MutableQueryLog::from_widths(
+      (0..program.program.functions.len())
+        .map(|i| (program.inputs[i].width(), program.outputs[i].width())),
+    );
     let top = stack_address();
     let limit = stacker::remaining_stack()
       .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
@@ -4090,14 +4772,18 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
         queries,
         memory,
-        ram: Default::default(),
-        mutable_queries: Default::default(),
+        ram,
+        mutable_queries,
         final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
@@ -4107,13 +4793,31 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     let mut output = vec![];
     if root >= program.program.functions.len() {
       output.resize(program.outputs[root].width(), program.field.zero());
-      let record = rt.record.queries.tables[root].static_map.as_mut().unwrap();
+      let record = rt
+        .record
+        .queries
+        .table_mut(root)
+        .and_then(|t| t.static_map.as_mut())
+        .unwrap();
       record.call(args, &mut output).map_err(|e| ExecutionError {
         function: "<entry>".into(),
         instruction: 0,
         resource: None,
         message: e,
       })?;
+    } else if program.is_mutable(root) {
+      let row = match rt.begin_mutable_slice(root, 0, root, args) {
+        Ok(row) => row,
+        Err(Failed) => return Err(rt.take_failure()),
+      };
+      if K::run(&mut rt, root, row, args, &mut output).is_err() {
+        return Err(rt.take_failure());
+      }
+    } else if program.no_memoize() {
+      let row = rt.begin_push_pure_slice(root, args);
+      if K::run(&mut rt, root, row, args, &mut output).is_err() {
+        return Err(rt.take_failure());
+      }
     } else {
       let outputs = program.outputs[root].width();
       let row = match rt.begin_slice(root, 0, root, args, outputs) {
@@ -4204,6 +4908,10 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: Some(Box::new(NativeDemand {
         policies: plan.policies.clone(),
         hits: vec![0; num_functions],
@@ -4236,7 +4944,12 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     let mut output = vec![];
     if root >= num_functions {
       output.resize(program.outputs[root].width(), program.field.zero());
-      let record = rt.record.queries.tables[root].static_map.as_mut().unwrap();
+      let record = rt
+        .record
+        .queries
+        .table_mut(root)
+        .and_then(|t| t.static_map.as_mut())
+        .unwrap();
       record.call(args, &mut output).map_err(|e| ExecutionError {
         function: "<entry>".into(),
         instruction: 0,
@@ -4307,12 +5020,25 @@ pub fn record_diff<B: FieldBackend<Word = u64>>(
       a.instructions, b.instructions
     ));
   }
+  if a.final_clock != b.final_clock {
+    return Err(format!(
+      "final clocks differ: {} and {}",
+      a.final_clock, b.final_clock
+    ));
+  }
+  if a.queries.table_offset != b.queries.table_offset {
+    return Err(format!(
+      "query table offsets differ: {} and {}",
+      a.queries.table_offset, b.queries.table_offset
+    ));
+  }
   if a.queries.tables.len() != b.queries.tables.len() {
     return Err("callable counts differ".into());
   }
-  for (function, (x, y)) in
+  for (idx, (x, y)) in
     a.queries.tables.iter().zip(&b.queries.tables).enumerate()
   {
+    let function = a.queries.table_offset + idx;
     match (&x.static_map, &y.static_map) {
       (Some(p), Some(q)) => {
         if p.counts != q.counts {
@@ -4364,6 +5090,62 @@ pub fn record_diff<B: FieldBackend<Word = u64>>(
       return Err(format!("ROM entry {index} differs"));
     }
   }
+  if a.ram.log().len() != b.ram.log().len() {
+    return Err(format!(
+      "RAM log lengths differ: {} and {}",
+      a.ram.log().len(),
+      b.ram.log().len()
+    ));
+  }
+  for (i, (x, y)) in a.ram.log().iter().zip(b.ram.log().iter()).enumerate() {
+    if x != y {
+      return Err(format!("RAM log event {i} differs"));
+    }
+  }
+  if a.ram.slice_inits() != b.ram.slice_inits() {
+    return Err(format!(
+      "RAM slice_inits differ: {} and {}",
+      a.ram.slice_inits().len(),
+      b.ram.slice_inits().len()
+    ));
+  }
+  if a.ram.non_empty_widths() != b.ram.non_empty_widths() {
+    return Err("RAM non-empty widths differ".into());
+  }
+  for width in a.ram.non_empty_widths() {
+    if a.ram.bucket(width) != b.ram.bucket(width) {
+      return Err(format!("RAM bucket width {width} differs"));
+    }
+  }
+  if a.ram != b.ram {
+    return Err("RAM stores differ".into());
+  }
+  if a.mutable_queries.function_count() != b.mutable_queries.function_count() {
+    return Err(format!(
+      "mutable query table counts differ: {} and {}",
+      a.mutable_queries.function_count(),
+      b.mutable_queries.function_count()
+    ));
+  }
+  for fn_id in 0..a.mutable_queries.function_count() {
+    let ta = a.mutable_queries.table(fn_id).unwrap();
+    let tb = b.mutable_queries.table(fn_id).unwrap();
+    if ta.len() != tb.len() {
+      return Err(format!(
+        "mutable function {fn_id}: {} calls and {} calls",
+        ta.len(),
+        tb.len()
+      ));
+    }
+    for row in 0..ta.len() {
+      if ta.get(row) != tb.get(row) {
+        return Err(format!("mutable function {fn_id}: call {row} differs"));
+      }
+    }
+  }
+  if a.mutable_queries != b.mutable_queries {
+    return Err("mutable query logs differ".into());
+  }
   Ok(())
 }
 
@@ -4383,6 +5165,8 @@ pub fn record_digest<B: FieldBackend>(record: &Execution<B>) -> blake3::Hash {
   let mut h = Blake3(blake3::Hasher::new());
   record.output.hash(&mut h);
   record.instructions.hash(&mut h);
+  record.final_clock.hash(&mut h);
+  record.queries.table_offset.hash(&mut h);
   record.queries.tables.len().hash(&mut h);
   for table in &record.queries.tables {
     if let Some(map) = &table.static_map {
@@ -4408,6 +5192,52 @@ pub fn record_digest<B: FieldBackend>(record: &Execution<B>) -> blake3::Hash {
     entry.multiplicity.hash(&mut h);
     entry.cell.value.hash(&mut h);
     format!("{:?}", entry.cell.r#type).hash(&mut h);
+  }
+  record.ram.log().len().hash(&mut h);
+  for ev in record.ram.log().iter() {
+    ev.width.hash(&mut h);
+    ev.kind.hash(&mut h);
+    ev.addr.hash(&mut h);
+    ev.prev_ts.hash(&mut h);
+    ev.cur_ts.hash(&mut h);
+    ev.old_words.hash(&mut h);
+    ev.new_words.hash(&mut h);
+  }
+  record.ram.slice_inits().len().hash(&mut h);
+  for init in record.ram.slice_inits() {
+    init.width.hash(&mut h);
+    init.start_ts.hash(&mut h);
+    init.len.hash(&mut h);
+    init.init_words.hash(&mut h);
+    init.base_addr.hash(&mut h);
+    init.end_ts.hash(&mut h);
+  }
+  let widths = record.ram.non_empty_widths();
+  widths.hash(&mut h);
+  for width in widths {
+    let bucket = record.ram.bucket(width).unwrap();
+    bucket.len().hash(&mut h);
+    for (addr, ts, words) in bucket.iter() {
+      addr.hash(&mut h);
+      ts.hash(&mut h);
+      words.hash(&mut h);
+    }
+  }
+  record.mutable_queries.function_count().hash(&mut h);
+  for table in record.mutable_queries.tables() {
+    table.input_width().hash(&mut h);
+    table.output_width().hash(&mut h);
+    table.len().hash(&mut h);
+    for rec in table.iter() {
+      rec.t_in.hash(&mut h);
+      rec.args.hash(&mut h);
+      rec.t_out.hash(&mut h);
+      rec.output.hash(&mut h);
+      rec.ram_event_start.hash(&mut h);
+      rec.ram_event_end.hash(&mut h);
+      rec.direct_ram_events.hash(&mut h);
+      rec.mutable_subcalls.hash(&mut h);
+    }
   }
   h.0.finalize()
 }
@@ -4692,6 +5522,10 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
@@ -5381,6 +6215,10 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
@@ -5563,6 +6401,10 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: Some(Box::new(NativeDemand {
         policies: plan.policies.clone(),
         hits: vec![0; num_fns],
@@ -5783,6 +6625,10 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: Some(Box::new(NativeDemand {
         policies: plan.policies.clone(),
         hits: vec![0; num_fns],

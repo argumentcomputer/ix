@@ -7,43 +7,53 @@ import IxCC.Own.Plain.Proof.Bounds
 import IxCC.Own.Plain.Proof.ShapeOps
 import IxCC.Fir.Proof.Mono
 import Aiur.Mutable.Circuit.Soundness
+import Aiur.Mutable.Circuit.Optimize
 
 set_option autoImplicit false
 set_option backward.do.legacy false
 
-/-! # Certified Backward Soundness of Perceus/FBIP `IxCC.Fir → Aiur.Mutable` (`IxCCAiur.Mutable.Backward`)
+/-! # Certified Backward Soundness of Size-Class Perceus/FBIP `IxCC.Fir → Aiur.Mutable` (`IxCCAiur.Mutable.Backward`)
 
-Proves end-to-end backward soundness of the Perceus/FBIP compiler pipeline
+Proves end-to-end backward soundness of the size-class Perceus/FBIP compiler pipeline
 `compileFirToMutable : IxCC.Fir.Program → Except String (IxCC.Own.Plain.Program × MutProgram Nat)`:
 
 1. **Function & Code Simulation (`lowerOwnPlain_call_backward`):**
-   Threads `IxCC.Own.Plain.OwnedState`, `IxCC.Own.Rc.HeapOk`, `HeapModel.SimHeap`,
-   `RuntimeSpecs.RamRel` with monotone `cellAddr` extension (`CellAddrExtends`),
-   canonical constructor metadata (`PhysState.canonicalCtors`), variable/slot/join-point
-   environment relations, and address stability (`AddrSubmap`) through
-   `RuntimeSpecs.evalFn_strong_ind`. Covers 64-bit `Nat` values (`Val::N(lo, hi)`), all 16 `Nat`
-   primitives, all Stage-W1 fixed-width word primitives (`UInt8`/`UInt16`/`UInt32`/`UInt64`),
-   all 12 dynamic `MutSlice<Val>` `Array` operations, Perceus in-place/free-list `reset`/`reuse`,
-   `dropSlot`, `ensureUnique`, and lifted join points, proving that every successful Mutable Aiur
-   evaluation of a lowered function corresponds to a successful `.ok` evaluation in BOTH
-   `IxCC.Own.Plain.evalCall` and `IxCC.Fir.evalCall` (with zero `.stuck` disjunct).
+   Threads `IxCC.Own.Plain.OwnedState`, `IxCC.Own.Rc.HeapOk`, 3-bucket size-class
+   `HeapModel.SimHeap` (`FreeLists`), `RuntimeSpecs.RamRel` with monotone `(cellAddr, cellClass)`
+   extension (`CellAddrExtends`), canonical constructor metadata (`PhysState.canonicalCtors`),
+   variable/slot/join-point environment relations (covering `.dead`, `.inlined`, and `.lifted`
+   join points), and address stability (`AddrSubmap`) through `RuntimeSpecs.evalFn_strong_ind`.
+   Covers 64-bit `Nat` values (`Val::N(lo, hi)`), all 16 `Nat` primitives (including inlined
+   `natBeq`), all Stage-W1 fixed-width word primitives (including fast `p_land32`/`p_lor32`/
+   `p_xor32` and inline `UInt32` masking), all 12 dynamic `MutSlice<Val>` `Array` operations,
+   3-bucket size-class `ctor`/`proj`/`case` with `ObjBody<sc>::Shell` traps, same-class and
+   cross-class Perceus `reset`/`reuse`, `dropSlot`, `ensureUnique`, and dead/inlined/lifted
+   join points, proving that every successful Mutable Aiur evaluation of a lowered function
+   corresponds to a successful `.ok` evaluation in BOTH `IxCC.Own.Plain.evalCall` and
+   `IxCC.Fir.evalCall` (with zero `.stuck` disjunct).
 2. **Entry-Point Backward Soundness (`compileFirToMutable_entry_backward`):**
-   Lifts function-level soundness through `entryE` (`main<i>` with `p_u64_of_field` on inputs
-   `< fieldEntryLimit = 2^63` and `p_field_of_u64` / `Val::C0` on outputs), proving `heap = []`
-   and exact `ScalarOutputMatch` between the decoded field output and `IxCC.Fir.Val`.
-3. **End-to-End Goldilocks STARK Soundness (`compileFirToMutable_stark_sound_goldilocks` &
-   `compileFirToMutable_stark_sound_goldilocks_general`):**
-   Composes `Aiur.Mutable.Circuit.mutable_circuit_sound_goldilocks` / `mutable_circuit_sound`
-   with `compileFirToMutable_entry_backward`, deriving `IxCC.Fir.evalCall` and
-   `IxCC.Own.Plain.evalCall` directly from an `AcceptedMutTrace` over Goldilocks.
+   Lifts function-level soundness through `entryE` (`main<i>` allocating `freeListsInitE`,
+   converting inputs via `p_u64_of_field`, and packing outputs via `p_field_of_u64` / `Val::C0`),
+   composing with `dcePurePrimFir_evalCall_eq` so the conclusion targets the original
+   `IxCC.Fir.Program` with `heap = []` and exact `ScalarOutputMatch`.
+3. **End-to-End Goldilocks STARK Soundness (`compileFirToMutable_stark_sound_goldilocks`,
+   `compileFirToMutable_stark_sound_goldilocks_general`,
+   `compileFirToMutable_opt_stark_sound_goldilocks`,
+   `compileFirToMutable_opt_stark_sound_goldilocks_general`):**
+   Composes `Aiur.Mutable.Circuit.mutable_circuit_sound_goldilocks`, `mutable_circuit_sound`,
+   `optimized_mutable_circuit_sound_goldilocks`, and `optimized_mutable_circuit_sound` with
+   `compileFirToMutable_entry_backward`, deriving `IxCC.Fir.evalCall` and
+   `IxCC.Own.Plain.evalCall` directly from an accepted trace (original or certified-optimized)
+   over Goldilocks.
 4. **Non-Vacuity Witness (`compileFirToMutable_entry_backward_nonvacuity`):**
-   Concretely instantiates all premises on a `IxCC.Fir.Program` over Goldilocks.
+   Concretely instantiates all premises on `nvConstFir` over Goldilocks using
+   `Lower.typecheck_toField_of_withoutTables` and `PrimSpec.primTables_check_toField`.
 -/
 
 namespace IxCCAiur.Mutable
 
 open Aiur.Mutable
-open IxCCAiur.Mutable.HeapModel
+open IxCCAiur.Mutable.HeapModel hiding SizeClass sizeClassOfCtor
 open IxCC.Own (RVal)
 open IxCC.Own.Rc (Balance ExternalRoot HeapOk BodyOk refsIn refsIn_append refsIn_eq_zero refsIn_pos
   refsIn_fields_le dynCount edgeCount holdRoots reuseCell_balance reuse_exclusive
@@ -55,8 +65,8 @@ open IxCC.Own.Plain
 private theorem compileFirToMutable_parts {fir : IxCC.Fir.Program}
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     (h : compileFirToMutable fir = .ok (P, prog)) :
-    P.source = fir ∧
-    IxCC.Own.Plain.checkOwnedAuto fir P.bodies P.borrows P.uniqs = true ∧
+    P.source = dcePurePrimFir fir ∧
+    IxCC.Own.Plain.checkOwnedAuto (dcePurePrimFir fir) P.bodies P.borrows P.uniqs = true ∧
     lowerOwnPlain P = .ok prog :=
   compileFirToMutable_checked h
 
@@ -228,52 +238,112 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
         exact ⟨hl, by omega, hj⟩
   | .jp j ps _captured isRec body k, vm, jenv, activeSlots, st, st', e, h => by
     unfold codeE at h
-    simp only [freshJp, emitLifted, bind, StateT.bind, Except.bind] at h
-    cases hp : freshLocals ps.length { st with nextJp := st.nextJp + 1 } with
-    | error err => simp [hp] at h
-    | ok pres =>
-      rcases pres with ⟨paramNames, st1⟩
-      simp only [hp] at h
-      obtain ⟨_, hst1⟩ := freshLocals_spec ps.length { st with nextJp := st.nextJp + 1 } st1 paramNames hp
-      cases hb : codeE cx fid (bindVm vm ps paramNames)
-          (if isRec then ⟨j, jpFunName fid st.nextJp, liveNames vm jenv, ps.length⟩ :: jenv
-           else jenv) [] body st1 with
-      | error err => simp [hb] at h
-      | ok bres =>
-        rcases bres with ⟨bodyExpr, st2⟩
-        simp only [hb] at h
-        obtain ⟨hlb, hnb, hjb⟩ := codeE_state_mono cx fid body _ _ [] st1 st2 bodyExpr hb
-        let st3 : LowerState := { st2 with lifted := st2.lifted ++ [{
-            name := jpFunName fid st.nextJp
-            params := (flParamName, mutOptCellTy) ::
-              (liveNames vm jenv ++ paramNames).map (·, valTy)
-            result := valTy
-            body := bodyExpr
-            isMutable := true }] }
-        obtain ⟨hlk, hnk, hjk⟩ := codeE_state_mono cx fid k vm _ activeSlots st3 st' e h
-        have hpref : st.lifted <+: st'.lifted := by
-          have h1 : st.lifted = st1.lifted := by rw [hst1]
-          have h2 : st2.lifted <+: st3.lifted := List.prefix_append _ _
-          rw [h1]
-          exact hlb.trans (h2.trans hlk)
-        rw [hst1] at hnb hjb
-        dsimp only [st3] at hnb hjb hnk hjk
-        exact ⟨hpref, by omega, by omega⟩
+    dsimp only at h
+    set uses := if isRec then 999 else countJmp j k
+    by_cases hdead : (!isRec && uses == 0) = true
+    · simp only [hdead, ↓reduceIte] at h
+      exact codeE_state_mono cx fid k vm (.dead j :: jenv) activeSlots st st' e h
+    · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hinl : (!isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body))) = true
+      · simp only [hinl, ↓reduceIte, bind, StateT.bind, Except.bind] at h
+        cases hp : freshLocals ps.length st with
+        | error err => simp [hp] at h
+        | ok pres =>
+          rcases pres with ⟨paramNames, st1⟩
+          simp only [hp] at h
+          obtain ⟨_, hst1⟩ := freshLocals_spec ps.length st st1 paramNames hp
+          cases hb : codeE cx fid (bindVm vm ps paramNames) jenv [] body st1 with
+          | error err => simp [hb] at h
+          | ok bres =>
+            rcases bres with ⟨bodyExpr, st2⟩
+            simp only [hb] at h
+            obtain ⟨hlb, hnb, hjb⟩ := codeE_state_mono cx fid body _ jenv [] st1 st2 bodyExpr hb
+            by_cases hsmallBody : (uses == 1 || mutExprSize bodyExpr ≤ 64) = true
+            · simp only [hsmallBody, ↓reduceIte] at h
+              obtain ⟨hlk, hnk, hjk⟩ := codeE_state_mono cx fid k vm _ activeSlots st2 st' e h
+              rw [hst1] at hlb hnb hjb
+              simp only at hnb hjb
+              exact ⟨hlb.trans hlk, by omega, by omega⟩
+            · simp only [hsmallBody, Bool.false_eq_true, ↓reduceIte, freshJp, emitLifted,
+                bind, StateT.bind, Except.bind] at h
+              let st3 : LowerState := { st2 with
+                nextJp := st2.nextJp + 1
+                lifted := st2.lifted ++ [{
+                  name := jpFunName fid st2.nextJp
+                  params := (flParamName, mutFreeListsTy) ::
+                    (liveNames vm jenv ++ paramNames).map (·, valTy)
+                  result := valTy
+                  body := bodyExpr
+                  isMutable := true }] }
+              obtain ⟨hlk, hnk, hjk⟩ := codeE_state_mono cx fid k vm _ activeSlots st3 st' e h
+              have h2 : st2.lifted <+: st3.lifted := List.prefix_append _ _
+              rw [hst1] at hlb hnb hjb
+              dsimp only [st3] at hnk hjk
+              simp only at hnb hjb hnk hjk
+              exact ⟨hlb.trans (h2.trans hlk), by omega, by omega⟩
+      · simp only [hinl, Bool.false_eq_true, ↓reduceIte, freshJp, emitLifted,
+          bind, StateT.bind, Except.bind] at h
+        cases hp : freshLocals ps.length { st with nextJp := st.nextJp + 1 } with
+        | error err => simp [hp] at h
+        | ok pres =>
+          rcases pres with ⟨paramNames, st1⟩
+          simp only [hp] at h
+          obtain ⟨_, hst1⟩ := freshLocals_spec ps.length { st with nextJp := st.nextJp + 1 } st1 paramNames hp
+          cases hb : codeE cx fid (bindVm vm ps paramNames)
+              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
+               else jenv) [] body st1 with
+          | error err => simp [hb] at h
+          | ok bres =>
+            rcases bres with ⟨bodyExpr, st2⟩
+            simp only [hb] at h
+            obtain ⟨hlb, hnb, hjb⟩ := codeE_state_mono cx fid body _ _ [] st1 st2 bodyExpr hb
+            let st3 : LowerState := { st2 with lifted := st2.lifted ++ [{
+                name := jpFunName fid st.nextJp
+                params := (flParamName, mutFreeListsTy) ::
+                  (liveNames vm jenv ++ paramNames).map (·, valTy)
+                result := valTy
+                body := bodyExpr
+                isMutable := true }] }
+            obtain ⟨hlk, hnk, hjk⟩ := codeE_state_mono cx fid k vm _ activeSlots st3 st' e h
+            have hpref : st.lifted <+: st'.lifted := by
+              have h1 : st.lifted = st1.lifted := by rw [hst1]
+              have h2 : st2.lifted <+: st3.lifted := List.prefix_append _ _
+              rw [h1]
+              exact hlb.trans (h2.trans hlk)
+            rw [hst1] at hnb hjb
+            dsimp only [st3] at hnb hjb hnk hjk
+            exact ⟨hpref, by omega, by omega⟩
   | .jmp j as, vm, jenv, activeSlots, st, st', e, h => by
     unfold codeE at h
     cases hj : jenv.find? (·.id == j) with
     | none => simp [hj, liftExcept, throw, throwThe, MonadExceptOf.throw] at h
     | some ji =>
       simp only [hj] at h
-      split at h
-      · simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
-        cases ha : argsE vm as with
-        | error err => simp [ha, liftExcept] at h
-        | ok argEs =>
-          simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact ⟨List.prefix_refl _, Nat.le_refl _, Nat.le_refl _⟩
-      · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
+      cases ji with
+      | dead _ =>
+        simp [liftExcept, throw, throwThe, MonadExceptOf.throw] at h
+      | inlined _ _ paramNames bodyExpr =>
+        dsimp only at h
+        split at h
+        · simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+          cases ha : argsE vm as with
+          | error err => simp [ha, liftExcept] at h
+          | ok argEs =>
+            simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨List.prefix_refl _, Nat.le_refl _, Nat.le_refl _⟩
+        · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
+      | lifted _ fnName capNames paramCount =>
+        dsimp only at h
+        split at h
+        · simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+          cases ha : argsE vm as with
+          | error err => simp [ha, liftExcept] at h
+          | ok argEs =>
+            simp only [ha, liftExcept, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨List.prefix_refl _, Nat.le_refl _, Nat.le_refl _⟩
+        · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
   | .case x alts d, vm, jenv, activeSlots, st, st', e, h => by
     unfold codeE at h
     cases hlu : vm.lookup x with
@@ -319,7 +389,8 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
             obtain ⟨rfl, rfl⟩ := h
             exact ⟨List.prefix_refl _, Nat.le_refl _, Nat.le_refl _⟩
         · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
-      · simp [liftExcept, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, Except.bind] at h
+      · simp [liftExcept, throw, throwThe, MonadExceptOf.throw,
+          bind, StateT.bind, Except.bind] at h
   | .trap, _, _, _, st, st', e, h => by
     simp only [codeE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -399,6 +470,19 @@ private theorem bindVm_lookup_of_not_mem :
     simp only [bindVm]
     rw [bindVm_lookup_of_not_mem ((p, nm) :: vm) ps nms x hrest]
     simp [List.lookup, beq_false_of_ne hne]
+
+private theorem bindVm_mem :
+    ∀ (vm : VarMap) (ps : List IxCC.Fir.Var) (nms : List String) (q : IxCC.Fir.Var × String),
+      q ∈ bindVm vm ps nms → q ∈ vm ∨ q.2 ∈ nms
+  | _, [], _, _, hq => Or.inl hq
+  | _, _ :: _, [], _, hq => Or.inl hq
+  | vm, p :: ps, nm :: nms, q, hq => by
+    simp only [bindVm] at hq
+    rcases bindVm_mem ((p, nm) :: vm) ps nms q hq with h1 | h2
+    · rcases List.mem_cons.mp h1 with rfl | hvm
+      · exact Or.inr List.mem_cons_self
+      · exact Or.inl hvm
+    · exact Or.inr (List.mem_cons_of_mem nm h2)
 
 private theorem bindVm_lookup_getElem :
     ∀ (vm : VarMap) (ps : List IxCC.Fir.Var) (nms : List String) (i : Nat),
@@ -630,77 +714,202 @@ private theorem selectArm_c0Arms {F : Type} [Field F] [DecidableEq F]
         · simp only [ha', Bool.false_eq_true, ↓reduceIte]
           exact ih
 
-private theorem selectArm_bodyArms_ctor {F : Type} [Field F] [DecidableEq F]
-    {cx : Cx} {key : IxCC.Key.CtorKey} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+private theorem selectArm_skip_list {F : Type} [NatCast F] [DecidableEq F]
+    (v : MutSourceValue F) (l rest : List (MutPattern Nat × MutExpr Nat))
+    (hskip : ∀ p ∈ l, MutPattern.bindings (p.1.map (Nat.cast : Nat → F)) v = none) :
+    selectArm v
+      ((l ++ rest).map fun (arm : MutPattern Nat × MutExpr Nat) =>
+        (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+    selectArm v
+      (rest.map fun (arm : MutPattern Nat × MutExpr Nat) =>
+        (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) := by
+  induction l with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [List.cons_append, List.map_cons, selectArm, hskip hd List.mem_cons_self]
+    exact ih (fun p hp => hskip p (List.mem_cons_of_mem hd hp))
+
+private theorem c0Arms_empty_find?_none {cx : Cx}
+    {key : IxCC.Key.CtorKey} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+    (hEntry : cx.ctorEntry? key = some (idx, entry)) (hArity : entry.arity = 0) :
+    ∀ {xs : List (IxCC.Key.CtorKey × MutExpr Nat)},
+      (c0Arms cx xs).isEmpty = true → xs.find? (·.1 == key) = none
+  | [], _ => rfl
+  | (k', b) :: rest, h => by
+    unfold c0Arms at h
+    by_cases hk : k' = key
+    · subst hk; simp [hEntry, hArity] at h
+    · simp only [List.find?_cons, beq_false_of_ne hk]
+      cases hce : cx.ctorEntry? k' with
+      | none =>
+        simp only [hce] at h
+        exact c0Arms_empty_find?_none hEntry hArity h
+      | some p =>
+        simp only [hce] at h
+        split at h
+        · simp at h
+        · exact c0Arms_empty_find?_none hEntry hArity h
+
+private theorem bodyArmsFor_empty_find?_none {cx : Cx} {sc : SizeClass}
+    {key : IxCC.Key.CtorKey} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
+    (hEntry : cx.ctorEntry? key = some (idx, entry))
+    (hArityPos : entry.arity > 0) (hClass : sizeClassOfArity entry.arity = sc) :
+    ∀ {xs : List (IxCC.Key.CtorKey × MutExpr Nat)},
+      (bodyArmsFor cx sc xs).isEmpty = true → xs.find? (·.1 == key) = none
+  | [], _ => rfl
+  | (k', b) :: rest, h => by
+    unfold bodyArmsFor at h
+    by_cases hk : k' = key
+    · subst hk; simp [hEntry, hArityPos, hClass] at h
+    · simp only [List.find?_cons, beq_false_of_ne hk]
+      cases hce : cx.ctorEntry? k' with
+      | none =>
+        simp only [hce] at h
+        exact bodyArmsFor_empty_find?_none hEntry hArityPos hClass h
+      | some p =>
+        simp only [hce] at h
+        split at h
+        · simp at h
+        · exact bodyArmsFor_empty_find?_none hEntry hArityPos hClass h
+
+private theorem selectArm_bodyArmsFor_ctor {F : Type} [Field F] [DecidableEq F]
+    (scF : PrimSpec.SmallCast F) {cx : Cx} (hsmall : cx.F.ctors.length < rcLimit)
+    (sc : SizeClass)
+    {key : IxCC.Key.CtorKey} {idx : Nat} {entry : IxCC.Lam.CtorInfo}
     {fieldVals : List (MutSourceValue F)}
     (hEntry : cx.ctorEntry? key = some (idx, entry))
     (hArityPos : entry.arity > 0)
+    (hClass : sizeClassOfArity entry.arity = sc)
     (hlen : fieldVals.length = entry.arity)
-    (xs : List (IxCC.Key.CtorKey × MutExpr Nat)) (arrArm fallback : MutExpr Nat) :
-    selectArm (.construct objBodyEnumName (bodyCtorName idx) fieldVals)
-      ((bodyArms cx xs ++ [(pBodyArr .wildcard .wildcard, arrArm), (MutPattern.wildcard, fallback)]).map
+    (xs : List (IxCC.Key.CtorKey × MutExpr Nat))
+    (extraTail : List (MutPattern Nat × MutExpr Nat)) (fallback : MutExpr Nat)
+    (hExtraSkip : ∀ p ∈ extraTail,
+      MutPattern.bindings (p.1.map (Nat.cast : Nat → F))
+        (.construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+          (.field (idx : F) :: fieldVals)) = none) :
+    selectArm (.construct (objBodyEnumNameOf sc) (arityCtorName entry.arity)
+        (.field (idx : F) :: fieldVals))
+      ((bodyArmsFor cx sc xs ++ extraTail ++
+          [(pBodyShellOf sc, trapValE "case: reset shell"), (MutPattern.wildcard, fallback)]).map
         fun (arm : MutPattern Nat × MutExpr Nat) =>
           (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
       some ([], (((xs.find? (·.1 == key)).map Prod.snd).getD fallback).map (Nat.cast : Nat → F)) := by
+  have hidxLt : idx < rcLimit := lt_trans (ctorEntry?_idx_lt hEntry) hsmall
   induction xs with
   | nil =>
-    have hne : "Arr" ≠ bodyCtorName idx := (bodyCtorName_ne_arr idx).symm
-    simp [bodyArms, selectArm, pBodyArr, MutPattern.map, MutPattern.bindings, hne]
+    simp only [bodyArmsFor, List.nil_append]
+    rw [selectArm_skip_list _ extraTail _ hExtraSkip]
+    have hne : "Shell" ≠ arityCtorName entry.arity := (arityCtorName_ne_shell entry.arity).symm
+    simp [selectArm, pBodyShellOf, MutPattern.map, MutPattern.bindings, hne]
   | cons hd tl ih =>
     rcases hd with ⟨k', body⟩
-    unfold bodyArms
+    unfold bodyArmsFor
     by_cases hk : k' = key
     · subst hk
       have hmapW : (List.replicate entry.arity (MutPattern.wildcard : MutPattern Nat)).map
           (MutPattern.map (Nat.cast : Nat → F)) =
           List.replicate entry.arity MutPattern.wildcard := by
         simp [List.map_replicate, MutPattern.map]
-      simp only [hEntry, hArityPos, ↓reduceIte, List.cons_append, List.map_cons,
-        selectArm, pBodyCtor, MutPattern.map, hmapW, MutPattern.bindings, and_self,
-        bindingsList_replicate_wildcard hlen, List.find?_cons, beq_self_eq_true,
-        Option.map_some, Option.getD_some]
+      simp only [hEntry, hArityPos, hClass, decide_true, beq_self_eq_true, Bool.and_self, ↓reduceIte,
+        List.cons_append, List.map_cons, selectArm, pBodyArity, MutPattern.map, hmapW,
+        MutPattern.bindings, MutPattern.bindingsList, and_self, bind, Option.bind, pure,
+        bindingsList_replicate_wildcard hlen, List.find?_cons, Option.map_some, Option.getD_some,
+        List.nil_append]
     · have hbf : (k' == key) = false := beq_false_of_ne hk
       simp only [List.find?_cons, hbf]
       cases hce : cx.ctorEntry? k' with
       | none => exact ih
       | some p =>
         rcases p with ⟨idx', entry'⟩
-        by_cases ha' : entry'.arity > 0
-        · simp only [ha', ↓reduceIte, List.cons_append, List.map_cons, selectArm,
-            pBodyCtor, MutPattern.map, MutPattern.bindings]
-          have hneIdx : idx' ≠ idx := fun he => hk (ctorKey_eq_of_entry_idx (he ▸ hce) hEntry).1
-          have hneNm : bodyCtorName idx' ≠ bodyCtorName idx :=
-            fun he => hneIdx (bodyCtorName_inj he)
-          simp only [hneNm, and_false, ↓reduceIte]
-          exact ih
-        · simp only [ha', ↓reduceIte]
+        by_cases hcond : (entry'.arity > 0 && sizeClassOfArity entry'.arity == sc) = true
+        · simp only [hcond, ↓reduceIte, List.cons_append, List.map_cons, selectArm,
+            pBodyArity, MutPattern.map, MutPattern.bindings]
+          by_cases harEq : entry'.arity = entry.arity
+          · have hidx'Lt : idx' < rcLimit := lt_trans (ctorEntry?_idx_lt hce) hsmall
+            have hneIdx : idx' ≠ idx := fun he => hk (ctorKey_eq_of_entry_idx (he ▸ hce) hEntry).1
+            have hneF : (idx' : F) ≠ (idx : F) :=
+              fun he => hneIdx (smallCast_rc_inj scF hidx'Lt hidxLt he)
+            simp only [harEq, and_self, ↓reduceIte, MutPattern.bindingsList, MutPattern.bindings,
+              hneF, bind, Option.bind]
+            exact ih
+          · have hneNm : arityCtorName entry'.arity ≠ arityCtorName entry.arity :=
+              fun he => harEq (arityCtorName_inj he)
+            simp only [hneNm, and_false, ↓reduceIte]
+            exact ih
+        · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
           exact ih
 
-private theorem selectArm_bodyArms_arr {F : Type} [Field F] [DecidableEq F]
+private theorem selectArm_bodyArmsFor_arr {F : Type} [Field F] [DecidableEq F]
     {cx : Cx} {lenV sliceV : MutSourceValue F}
-    (xs : List (IxCC.Key.CtorKey × MutExpr Nat)) (arrArm fallback : MutExpr Nat) :
-    selectArm (.construct objBodyEnumName "Arr" [lenV, sliceV])
-      ((bodyArms cx xs ++ [(pBodyArr .wildcard .wildcard, arrArm), (MutPattern.wildcard, fallback)]).map
+    (xs : List (IxCC.Key.CtorKey × MutExpr Nat))
+    (hasArrAlt : Bool) (arrArm fallback : MutExpr Nat) :
+    selectArm (.construct objBodySEnumName "Arr" [lenV, sliceV])
+      ((bodyArmsFor cx .small xs ++
+        (if hasArrAlt then [(pBodyArr .wildcard .wildcard, arrArm)] else []) ++
+        [(pBodyShellOf .small, trapValE "case: reset shell"), (MutPattern.wildcard, fallback)]).map
         fun (arm : MutPattern Nat × MutExpr Nat) =>
           (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
-      some ([], arrArm.map (Nat.cast : Nat → F)) := by
-  induction xs with
-  | nil =>
-    simp [bodyArms, selectArm, pBodyArr, MutPattern.map, MutPattern.bindings,
-      MutPattern.bindingsList, bind, Option.bind, pure]
-  | cons hd tl ih =>
-    rcases hd with ⟨k', body⟩
-    unfold bodyArms
-    cases hce : cx.ctorEntry? k' with
-    | none => exact ih
-    | some p =>
-      rcases p with ⟨idx', entry'⟩
-      by_cases ha' : entry'.arity > 0
-      · simp only [ha', ↓reduceIte, List.cons_append, List.map_cons, selectArm,
-          pBodyCtor, MutPattern.map, MutPattern.bindings, bodyCtorName_ne_arr idx', and_false]
-        exact ih
-      · simp only [ha', ↓reduceIte]
-        exact ih
+      some ([], (if hasArrAlt then arrArm else fallback).map (Nat.cast : Nat → F)) := by
+  have hskipBody : ∀ p ∈ bodyArmsFor cx .small xs,
+      MutPattern.bindings (p.1.map (Nat.cast : Nat → F))
+        (.construct objBodySEnumName "Arr" [lenV, sliceV]) = none := by
+    induction xs with
+    | nil => intro p hp; simp [bodyArmsFor] at hp
+    | cons hd tl ih =>
+      rcases hd with ⟨k', body⟩
+      intro p hp
+      unfold bodyArmsFor at hp
+      cases hce : cx.ctorEntry? k' with
+      | none => simp only [hce] at hp; exact ih p hp
+      | some q =>
+        simp only [hce] at hp
+        split at hp
+        · rcases List.mem_cons.mp hp with rfl | hrest
+          · simp [pBodyArity, MutPattern.map, MutPattern.bindings, arityCtorName_ne_arr]
+          · exact ih p hrest
+        · exact ih p hp
+  rw [List.append_assoc, selectArm_skip_list _ (bodyArmsFor cx .small xs) _ hskipBody]
+  cases hasArrAlt with
+  | true =>
+    simp [selectArm, pBodyArr, MutPattern.map, MutPattern.bindings, MutPattern.bindingsList,
+      bind, Option.bind, pure]
+  | false =>
+    simp [selectArm, pBodyShellOf, MutPattern.map, MutPattern.bindings]
+
+private theorem selectArm_bodyArmsFor_shell {F : Type} [Field F] [DecidableEq F]
+    {cx : Cx} (sc : SizeClass)
+    (xs : List (IxCC.Key.CtorKey × MutExpr Nat))
+    (extraTail : List (MutPattern Nat × MutExpr Nat)) (fallback : MutExpr Nat)
+    (hExtraSkip : ∀ p ∈ extraTail,
+      MutPattern.bindings (p.1.map (Nat.cast : Nat → F))
+        (.construct (objBodyEnumNameOf sc) "Shell" [] : MutSourceValue F) = none) :
+    selectArm (.construct (objBodyEnumNameOf sc) "Shell" [] : MutSourceValue F)
+      ((bodyArmsFor cx sc xs ++ extraTail ++
+        [(pBodyShellOf sc, trapValE "case: reset shell"), (MutPattern.wildcard, fallback)]).map
+        fun (arm : MutPattern Nat × MutExpr Nat) =>
+          (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+      some ([], (trapValE "case: reset shell").map (Nat.cast : Nat → F)) := by
+  have hskipBody : ∀ p ∈ bodyArmsFor cx sc xs,
+      MutPattern.bindings (p.1.map (Nat.cast : Nat → F))
+        (.construct (objBodyEnumNameOf sc) "Shell" [] : MutSourceValue F) = none := by
+    induction xs with
+    | nil => intro p hp; simp [bodyArmsFor] at hp
+    | cons hd tl ih =>
+      rcases hd with ⟨k', body⟩
+      intro p hp
+      unfold bodyArmsFor at hp
+      cases hce : cx.ctorEntry? k' with
+      | none => simp only [hce] at hp; exact ih p hp
+      | some q =>
+        simp only [hce] at hp
+        split at hp
+        · rcases List.mem_cons.mp hp with rfl | hrest
+          · simp [pBodyArity, MutPattern.map, MutPattern.bindings, arityCtorName_ne_shell]
+          · exact ih p hrest
+        · exact ih p hp
+  rw [List.append_assoc, selectArm_skip_list _ (bodyArmsFor cx sc xs) _ hskipBody,
+    selectArm_skip_list _ extraTail _ hExtraSkip]
+  simp [selectArm, pBodyShellOf, MutPattern.map, MutPattern.bindings, MutPattern.bindingsList]
 
 /-! ### Clock Monotonicity Wrappers (`Fir` and `Own.Plain`) -/
 
@@ -730,7 +939,6 @@ private theorem own_evalCall_ok_mono {P : IxCC.Own.Plain.Program} {k₁ k₂ : N
     (hle : k₁ ≤ k₂) (h : IxCC.Own.Plain.evalCall P k₁ f vs H = .ok r) :
     IxCC.Own.Plain.evalCall P k₂ f vs H = .ok r :=
   (IxCC.Own.Plain.evalCall_agrees P hle f vs H (by rw [h]; intro hc; cases hc)).trans h
-
 /-! ## 2. Address Stability, Heap/Canonical Invariants, Reverse Array Model, and Environment Relations -/
 
 /-- `H'` never shrinks and never resurrects a dead cell at `< H.size`. -/
@@ -1267,7 +1475,7 @@ private theorem canonicalCtors_rcInc {ctors : List IxCC.Lam.CtorInfo}
     | none => simp [hg] at h
     | some cell =>
       cases cell with
-      | free _ => simp [hg] at h
+      | free _ _ => simp [hg] at h
       | live rc pb =>
         simp only [hg] at h
         by_cases h0 : (rc == 0) = true
@@ -1299,11 +1507,11 @@ private theorem canonicalCtors_rcIncList {ctors : List IxCC.Lam.CtorInfo} :
       exact canonicalCtors_rcIncList (canonicalCtors_rcInc hc h1) h
 
 private theorem canonicalCtors_freePush {ctors : List IxCC.Lam.CtorInfo}
-    {st : PhysState} {a : Nat}
+    {st : PhysState} {a : Nat} {sc : HeapModel.SizeClass}
     (hc : PhysState.canonicalCtors ctors st) :
-    PhysState.canonicalCtors ctors (st.freePush a) := by
+    PhysState.canonicalCtors ctors (st.freePush a sc) := by
   intro i rc pb hi
-  simp only [PhysState.freePush] at hi
+  simp only [PhysState.cells_freePush] at hi
   by_cases hia : i = a
   · subst hia
     by_cases ha : i < st.cells.length
@@ -1329,7 +1537,7 @@ private theorem canonicalCtors_rcDecList {ctors : List IxCC.Lam.CtorInfo} :
       | none => simp [hg] at h
       | some cell =>
         cases cell with
-        | free _ => simp [hg] at h
+        | free _ _ => simp [hg] at h
         | live rc pb =>
           simp only [hg] at h
           by_cases h0 : (rc == 0) = true
@@ -1363,7 +1571,11 @@ private theorem canonicalCtors_dropSlot {ctors : List IxCC.Lam.CtorInfo}
     PhysState.canonicalCtors ctors (st.dropSlot slot) := by
   cases slot with
   | none => exact hc
-  | some a => exact canonicalCtors_freePush hc
+  | some a =>
+    simp only [PhysState.dropSlot]
+    cases st.cells[a]? with
+    | none => exact hc
+    | some c => exact canonicalCtors_freePush hc
 
 private theorem canonicalCtors_set_live {ctors : List IxCC.Lam.CtorInfo}
     {st : PhysState} {a rc : Nat} {pb : PhysBody}
@@ -1397,9 +1609,9 @@ private theorem canonicalCtors_allocCell {ctors : List IxCC.Lam.CtorInfo}
     (hpbFields : ∀ u ∈ pb.fields, PhysVal.canonicalCtor ctors u)
     (hal : st.allocCell pb = (a, st')) :
     PhysState.canonicalCtors ctors st' := by
-  have happend : ∀ (flH : Option Nat),
-      PhysState.canonicalCtors ctors { cells := st.cells ++ [.live 1 pb], flHead := flH } := by
-    intro flH i rc' pb' hi
+  have happend :
+      PhysState.canonicalCtors ctors { st with cells := st.cells ++ [.live 1 pb] } := by
+    intro i rc' pb' hi
     by_cases hlt : i < st.cells.length
     · rw [List.getElem?_append_left hlt] at hi
       exact hc i rc' pb' hi
@@ -1413,28 +1625,35 @@ private theorem canonicalCtors_allocCell {ctors : List IxCC.Lam.CtorInfo}
       obtain ⟨_, rfl⟩ := hi
       exact ⟨hpbCtor, hpbFields⟩
   unfold PhysState.allocCell at hal
-  cases hfl : st.flHead with
+  dsimp only at hal
+  cases hfl : st.flOf (HeapModel.sizeClassOfBody pb) with
   | none =>
     simp only [hfl, Prod.mk.injEq] at hal
     obtain ⟨_, rfl⟩ := hal
-    exact happend none
+    exact happend
   | some hd =>
     simp only [hfl] at hal
     cases hg : st.cells[hd]? with
     | none =>
       simp only [hg, Prod.mk.injEq] at hal
       obtain ⟨_, rfl⟩ := hal
-      exact happend (some hd)
+      exact happend
     | some cell =>
       cases cell with
       | live _ _ =>
         simp only [hg, Prod.mk.injEq] at hal
         obtain ⟨_, rfl⟩ := hal
-        exact happend (some hd)
-      | free next =>
-        simp only [hg, Prod.mk.injEq] at hal
-        obtain ⟨_, rfl⟩ := hal
-        exact canonicalCtors_set_live hc hpbCtor hpbFields
+        exact happend
+      | free sc' next =>
+        simp only [hg] at hal
+        split at hal
+        · simp only [Prod.mk.injEq] at hal
+          obtain ⟨_, rfl⟩ := hal
+          intro i rc' pb' hi
+          exact canonicalCtors_set_live hc hpbCtor hpbFields (a := hd) (rc := 1) i rc' pb' hi
+        · simp only [Prod.mk.injEq] at hal
+          obtain ⟨_, rfl⟩ := hal
+          exact happend
 
 private theorem canonicalCtors_ensureUnique {ctors : List IxCC.Lam.CtorInfo}
     {st st' : PhysState} {pv pv' : PhysVal}
@@ -1452,7 +1671,7 @@ private theorem canonicalCtors_ensureUnique {ctors : List IxCC.Lam.CtorInfo}
     | none => simp [hg] at heu
     | some cell =>
       cases cell with
-      | free _ => simp [hg] at heu
+      | free _ _ => simp [hg] at heu
       | live rc pb =>
         simp only [hg] at heu
         by_cases h0 : (rc == 0) = true
@@ -1470,7 +1689,7 @@ private theorem canonicalCtors_ensureUnique {ctors : List IxCC.Lam.CtorInfo}
               | none => simp [hg1] at heu
               | some cell₁ =>
                 cases cell₁ with
-                | free _ => simp [hg1] at heu
+                | free _ _ => simp [hg1] at heu
                 | live rc₁ pb₁ =>
                   simp only [hg1] at heu
                   by_cases hgt : rc₁ > 1
@@ -1506,7 +1725,7 @@ private theorem canonicalCtor_of_asArr {ctors : List IxCC.Lam.CtorInfo}
     | none => simp [hg] at ha
     | some cell =>
       cases cell with
-      | free _ => simp [hg] at ha
+      | free _ _ => simp [hg] at ha
       | live rc pb =>
         simp only [hg] at ha
         split at ha
@@ -1534,7 +1753,7 @@ private theorem canonicalCtor_of_asListAux {ctors : List IxCC.Lam.CtorInfo}
     | none => simp [hg] at h
     | some cell =>
       cases cell with
-      | free _ => simp [hg] at h
+      | free _ _ => simp [hg] at h
       | live rc pb =>
         simp only [hg] at h
         split at h
@@ -2144,7 +2363,6 @@ private theorem fir_evalArr_of_own_evalArr {H H' : IxCC.Own.Heap false}
   · exact ⟨w, hw⟩
   · rw [hw] at href; cases href
   · rw [hw] at href; cases href
-
 /-- `φ'` never relocates any logical cell `< H.size` to a different physical address. -/
 def AddrSubmap (H : IxCC.Own.Heap false) (φ φ' : Nat → Option Nat) : Prop :=
   ∀ k a, k < H.size → φ' k = some a → φ k = some a
@@ -2159,7 +2377,7 @@ private theorem AddrSubmap.trans {H₀ H₁ : IxCC.Own.Heap false} {φ₀ φ₁ 
   fun k a hlt h2 => h₁ k a hlt (h₂ k a (Nat.lt_of_lt_of_le hlt hle) h2)
 
 private theorem AddrSubmap.of_valRel_preserve {H H' : IxCC.Own.Heap false}
-    {st st' : PhysState} {φ φ' : Nat → Option Nat} {fl fl' : List Nat}
+    {st st' : PhysState} {φ φ' : Nat → Option Nat} {fl fl' : FreeLists}
     (hsim : SimHeap H st φ fl) (hsim' : SimHeap H' st' φ' fl')
     (hnr : HeapNoResurrect H H')
     (hpres : ∀ u pu, ValRel φ u pu → ValRel φ' u pu) :
@@ -2173,10 +2391,12 @@ private theorem AddrSubmap.of_valRel_preserve {H H' : IxCC.Own.Heap false}
   rw [hφ'k₀, hφk]
 
 /-- `Γ`- and `live`-independent variable correspondence between `Own.Plain` (`H`, `ρo`) and
-lowered Mutable Aiur locals (`vm`, `locals`, `nextL`), tracking `cellAddr` and canonical ctors. -/
+lowered Mutable Aiur locals (`vm`, `locals`, `nextL`), tracking `(cellAddr, cellClass)` and
+canonical constructors. -/
 structure EnvRel {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
     (H : IxCC.Own.Heap false) (nextL : Nat) (ρo : IxCC.Own.Env)
-    (vm : VarMap) (φ : Nat → Option Nat) (cellAddr : Nat → Nat)
+    (vm : VarMap) (φ : Nat → Option Nat)
+    (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
     (locals : MutEnvironment F Nat) : Prop where
   vmBound : ∀ p ∈ vm, ∃ n < nextL, p.2 = localName n
   vmTyped : ∀ p ∈ vm, ∃ mv, locals.find? (·.1 == p.2) = some (p.2, mv) ∧ mv.type = valTy
@@ -2184,70 +2404,154 @@ structure EnvRel {F : Type} [NatCast F] (ctors : List IxCC.Lam.CtorInfo)
   varRel : ∀ x nm v, vm.lookup x = some nm → ρo.get? x = some v →
     (∀ l, v = .loc l → ∃ rc b, H.cell? l = some (.live rc .dyn b)) →
     ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-      ValRel φ v pv ∧ EncVal ctors cellAddr pv mv ∧ PhysVal.canonicalCtor ctors pv
+      ValRel φ v pv ∧ EncVal ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor ctors pv
 
 /-- Correspondence between active `Own.Plain` reset slots (`Γ.rset`, `slots`) and lowered
-Mutable Aiur `OptCell` slot locals (`slotName s`), tracking `OptAddrLive cellAddr opt`. -/
+Mutable Aiur `OptCell` slot locals (`slotName s`), tracking `OptAddrLive cellAddr opt`
+and size-class encoding `encOptCell cellAddr cellClass opt`. -/
 def SlotEnvRel {F : Type} (Γ : Ctx) (slots : IxCC.Src.NatMap RVal)
-    (φ : Nat → Option Nat) (cellAddr : Nat → Nat) (locals : MutEnvironment F Nat) : Prop :=
+    (φ : Nat → Option Nat) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (locals : MutEnvironment F Nat) : Prop :=
   ∀ s cls u, Γ.rset.get? s = some (cls, u) →
     ∃ sv opt, slots.get? s = some sv ∧
       SlotRel φ sv opt ∧
       OptAddrLive cellAddr opt ∧
-      locals.find? (·.1 == slotName s) = some (slotName s, encOptCell cellAddr opt)
+      locals.find? (·.1 == slotName s) = some (slotName s, encOptCell cellAddr cellClass opt)
 
-/-- Inductive correspondence between lowered join-point descriptors (`jenv`) and the runtime
-`Fir`/`Own.Plain` join-point stacks (`Jf`, `Jo`). -/
+/-- Termination weight contributed by non-recursive `.inlined` join points currently in `jenv`. -/
+private def inlinedJWeight : List JEntryL → List JEntry → Nat
+  | .inlined _ _ _ _ :: js, eo :: jo => eo.body.size + inlinedJWeight js jo
+  | _ :: js, _ :: jo => inlinedJWeight js jo
+  | _, _ => 0
+
+/-- No local currently mapped by `vm` collides with the freshly allocated parameter names of any
+enclosing `.inlined` join point in `jenv` (ensuring `bindLets` at `.jmp` never shadows an
+argument variable while evaluating subsequent jump arguments). -/
+private def VmAvoidsInlined (vm : VarMap) (jenv : List JEntryL) : Prop :=
+  ∀ ji ∈ jenv, match ji with
+    | .inlined _ _ pns _ => ∀ p ∈ vm, p.2 ∉ pns
+    | _ => True
+
+/-- Inductive correspondence between lowered join-point descriptors (`jenv`: `.dead`, `.inlined`,
+and `.lifted`) and the runtime `Fir`/`Own.Plain` join-point stacks (`Jf`, `Jo`). -/
 inductive JEnvRel {F : Type} [NatCast F] (Fprog : IxCC.Fir.Program) (prog : MutProgram F)
     (fid : IxCC.Fir.FunId) :
-    IxCC.Own.Heap false → (Nat → Option Nat) → (Nat → Nat) → Nat → MutEnvironment F Nat →
+    IxCC.Own.Heap false → (Nat → Option Nat) → (Nat → Nat) → (Nat → SizeClass) →
+    Nat → MutEnvironment F Nat →
     List JEntryL → List IxCC.Fir.JEntry → List JEntry → Prop where
-  | nil {H : IxCC.Own.Heap false} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat}
-      {locals : MutEnvironment F Nat} :
-      JEnvRel Fprog prog fid H φ cellAddr nextL locals [] [] []
-  | cons {H : IxCC.Own.Heap false} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat}
-      {locals : MutEnvironment F Nat}
-      {ji : JEntryL}
+  | nil {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
+      {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+      {nextL : Nat} {locals : MutEnvironment F Nat} :
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals [] [] []
+  | consDead {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
+      {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+      {nextL : Nat} {locals : MutEnvironment F Nat}
+      {j : IxCC.Fir.JoinId} {jenv_d : List JEntryL}
+      {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
+      {eo : JEntry} {jo : List JEntry}
+      (hid : j = eo.id)
+      (hefId : ef.id = eo.id)
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv_d jf jo) :
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
+        (.dead j :: jenv_d) (ef :: jf) (eo :: jo)
+  | consInlined {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
+      {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+      {nextL : Nat} {locals : MutEnvironment F Nat}
+      {j : IxCC.Fir.JoinId} {capNames paramNames : List String} {bodyExpr : MutExpr Nat}
+      {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
+      {eo : JEntry} {jo : List JEntry}
+      {vm_d : VarMap} {jenv_d : List JEntryL} {nextL_d : Nat}
+      {st1 st2 : LowerState}
+      (hid : j = eo.id)
+      (hefId : ef.id = eo.id)
+      (hnotRecO : eo.isRec = false)
+      (hnotRecF : ef.isRec = false)
+      (hcapEq : capNames = liveNames vm_d jenv_d)
+      (hparamNames : paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)))
+      (hnext1 : st1.nextLocal = nextL_d + eo.params.length)
+      (hbodyCode : codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames) jenv_d [] eo.body st1 =
+        .ok (bodyExpr, st2))
+      (hlifted : ∀ func ∈ st2.lifted, prog.findFunction? func.name = some (func.map Nat.cast))
+      (hnextEnd : nextL_d + eo.params.length ≤ nextL)
+      (hvm_d_bound : ∀ p ∈ vm_d, ∃ n < nextL_d, p.2 = localName n)
+      (hvm_d_avoids : VmAvoidsInlined vm_d jenv_d)
+      (hjenv_d_bound : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n)
+      (henv_d : EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals)
+      (hcap_typed : ∀ nm ∈ capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy)
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo) :
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
+        (.inlined j capNames paramNames bodyExpr :: jenv_d) (ef :: jf) (eo :: jo)
+  | consLifted {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
+      {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+      {nextL : Nat} {locals : MutEnvironment F Nat}
+      {j : IxCC.Fir.JoinId} {fnName : String} {capNames : List String} {paramCount : Nat}
       {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
       {eo : JEntry} {jo : List JEntry}
       {vm_d : VarMap} {jenv_d : List JEntryL} {nextL_d : Nat}
       {paramNames : List String} {bodyExpr : MutExpr Nat} {st1 st2 : LowerState}
-      (hid : ji.id = eo.id)
+      (hid : j = eo.id)
       (hefId : ef.id = eo.id)
-      (hparamLen : ji.paramCount = eo.params.length)
-      (hcapEq : ji.capNames = liveNames vm_d jenv_d)
-      (hfn : prog.findFunction? ji.fnName = some (({
-        name := ji.fnName
-        params := (flParamName, mutOptCellTy) :: (ji.capNames ++ paramNames).map (·, valTy)
+      (hparamLen : paramCount = eo.params.length)
+      (hcapEq : capNames = liveNames vm_d jenv_d)
+      (hfn : prog.findFunction? fnName = some (({
+        name := fnName
+        params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
         result := valTy
         body := bodyExpr
         isMutable := true } : MutFunction Nat).map Nat.cast))
       (hparamNames : paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)))
       (hnext1 : st1.nextLocal = nextL_d + eo.params.length)
       (hbodyCode : codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames)
-        (if eo.isRec then ji :: jenv_d else jenv_d) [] eo.body st1 = .ok (bodyExpr, st2))
+        (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d) [] eo.body st1 =
+        .ok (bodyExpr, st2))
       (hlifted : ∀ func ∈ st2.lifted, prog.findFunction? func.name = some (func.map Nat.cast))
       (hnextLe : nextL_d ≤ nextL)
       (hvm_d_bound : ∀ p ∈ vm_d, ∃ n < nextL_d, p.2 = localName n)
+      (hvm_d_avoids : VmAvoidsInlined vm_d jenv_d)
       (hjenv_d_bound : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n)
-      (henv_d : EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr locals)
-      (hcap_typed : ∀ nm ∈ ji.capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy)
-      (htail : JEnvRel Fprog prog fid H φ cellAddr nextL_d locals jenv_d jf jo) :
-      JEnvRel Fprog prog fid H φ cellAddr nextL locals (ji :: jenv_d) (ef :: jf) (eo :: jo)
+      (henv_d : EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals)
+      (hcap_typed : ∀ nm ∈ capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy)
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo) :
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
+        (.lifted j fnName capNames paramCount :: jenv_d) (ef :: jf) (eo :: jo)
 
 private theorem JEnvRel.bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
     {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo) :
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo) :
     ∀ ji ∈ jenv, ∀ nm ∈ ji.capNames, ∃ n < nextL, nm = localName n := by
   induction h with
   | nil => intro _ hm; cases hm
-  | @cons nextL _ ji _ _ _ _ vm_d jenv_d nextL_d _ _ _ _
-      _ _ _ hcapEq _ _ _ _ _ hnextLe hvm_d_bound hjenv_d_bound _ _ _ ih =>
+  | consDead _ _ _ ih =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
-    · rw [hcapEq, mem_liveNames_iff] at hnm
+    · simp [JEntryL.capNames] at hnm
+    · exact ih j' hjrest nm hnm
+  | @consInlined nextL _ _ capNames _ _ _ _ _ _ vm_d jenv_d nextL_d _ _
+      _ _ _ _ hcapEq _ _ _ _ hnextEnd hvm_d_bound _ hjenv_d_bound _ _ _ ih =>
+    intro j' hj' nm hnm
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · simp only [JEntryL.capNames] at hnm
+      rw [hcapEq, mem_liveNames_iff] at hnm
+      rcases hnm with hvm | hje
+      · rw [List.mem_map] at hvm
+        obtain ⟨p, hp, rfl⟩ := hvm
+        obtain ⟨n, hn, hEq⟩ := hvm_d_bound p hp
+        exact ⟨n, by omega, hEq⟩
+      · rw [List.mem_flatMap] at hje
+        obtain ⟨j0, hj0, hnm0⟩ := hje
+        obtain ⟨n, hn, hEq⟩ := hjenv_d_bound j0 hj0 nm hnm0
+        exact ⟨n, by omega, hEq⟩
+    · obtain ⟨n, hn, hEq⟩ := ih j' hjrest nm hnm
+      exact ⟨n, by omega, hEq⟩
+  | @consLifted nextL _ _ _ capNames _ _ _ _ _ vm_d jenv_d nextL_d _ _ _ _
+      _ _ _ hcapEq _ _ _ _ _ hnextLe hvm_d_bound _ hjenv_d_bound _ _ _ ih =>
+    intro j' hj' nm hnm
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · simp only [JEntryL.capNames] at hnm
+      rw [hcapEq, mem_liveNames_iff] at hnm
       rcases hnm with hvm | hje
       · rw [List.mem_map] at hvm
         obtain ⟨p, hp, rfl⟩ := hvm
@@ -2260,16 +2564,72 @@ private theorem JEnvRel.bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     · obtain ⟨n, hn, hEq⟩ := ih j' hjrest nm hnm
       exact ⟨n, by omega, hEq⟩
 
+private theorem JEnvRel.inlined_bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
+    {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
+    {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo) :
+    ∀ ji ∈ jenv, match ji with
+      | .inlined _ _ pns _ => ∀ nm ∈ pns, ∃ n < nextL, nm = localName n
+      | _ => True := by
+  induction h with
+  | nil => intro _ hm; cases hm
+  | consDead _ _ _ ih =>
+    intro j' hj'
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · trivial
+    · exact ih j' hjrest
+  | @consInlined nextL _ _ _ paramNames _ _ _ eo _ _ _ nextL_d _ _
+      _ _ _ _ _ hpn _ _ _ hnextEnd _ _ _ _ _ _ ih =>
+    intro j' hj'
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · intro nm hnm
+      rw [hpn, List.mem_map] at hnm
+      obtain ⟨k, hk, rfl⟩ := hnm
+      rw [List.mem_range] at hk
+      exact ⟨nextL_d + k, by omega, rfl⟩
+    · have ih' := ih j' hjrest
+      cases j' with
+      | dead _ | lifted _ _ _ _ => trivial
+      | inlined _ _ pns _ =>
+        intro nm hnm
+        obtain ⟨n, hn, hEq⟩ := ih' nm hnm
+        exact ⟨n, by omega, hEq⟩
+  | @consLifted nextL _ _ _ _ _ _ _ _ _ _ _ nextL_d _ _ _ _
+      _ _ _ _ _ _ _ _ _ hnextLe _ _ _ _ _ _ ih =>
+    intro j' hj'
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · trivial
+    · have ih' := ih j' hjrest
+      cases j' with
+      | dead _ | lifted _ _ _ _ => trivial
+      | inlined _ _ pns _ =>
+        intro nm hnm
+        obtain ⟨n, hn, hEq⟩ := ih' nm hnm
+        exact ⟨n, by omega, hEq⟩
+
 private theorem JEnvRel.cap_typed {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
     {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo) :
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo) :
     ∀ ji ∈ jenv, ∀ nm ∈ ji.capNames,
       ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
   induction h with
   | nil => intro _ hm; cases hm
-  | cons _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ ih =>
+  | consDead _ _ _ ih =>
+    intro j' hj' nm hnm
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · simp [JEntryL.capNames] at hnm
+    · exact ih j' hjrest nm hnm
+  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ ih =>
+    intro j' hj' nm hnm
+    rcases List.mem_cons.mp hj' with rfl | hjrest
+    · exact hcap_typed nm hnm
+    · exact ih j' hjrest nm hnm
+  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ ih =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · exact hcap_typed nm hnm
@@ -2277,77 +2637,194 @@ private theorem JEnvRel.cap_typed {F : Type} [NatCast F] {Fprog : IxCC.Fir.Progr
 
 private theorem JEnvRel.bump_nextL {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL nextL' : Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL nextL' : Nat}
     {locals : MutEnvironment F Nat} {jenv : List JEntryL}
     {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo) (hle : nextL ≤ nextL') :
-    JEnvRel Fprog prog fid H φ cellAddr nextL' locals jenv Jf Jo := by
-  cases h with
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
+    (hle : nextL ≤ nextL') :
+    JEnvRel Fprog prog fid H φ cellAddr cellClass nextL' locals jenv Jf Jo := by
+  induction h with
   | nil => exact .nil
-  | cons hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvm_d_bound hjenv_d_bound
-      henv_d hcap_typed htail =>
-    exact .cons hid hefId hpl hcapEq hfn hpn hn1 hbc hlft (Nat.le_trans hnextLe hle)
-      hvm_d_bound hjenv_d_bound henv_d hcap_typed htail
+  | consDead hid hefId _ ih => exact .consDead hid hefId (ih hle)
+  | consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT htail =>
+    exact .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft (Nat.le_trans hnextEnd hle)
+      hvmB hvmA hjeB henv_d hcapT htail
+  | consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT htail =>
+    exact .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft (Nat.le_trans hnextLe hle)
+      hvmB hvmA hjeB henv_d hcapT htail
+
+private theorem JEnvRel.length_eq {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
+    {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
+    {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo) :
+    Jf.length = Jo.length := by
+  induction h with
+  | nil => rfl
+  | consDead _ _ _ ih => simp [ih]
+  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => simp [ih]
+  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => simp [ih]
 
 private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat}
-    {locals : MutEnvironment F Nat} {jenv : List JEntryL}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat} {jenv : List JEntryL}
     {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (hjenv : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo)
+    (hjenv : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
     {j : IxCC.Fir.JoinId} {ef : IxCC.Fir.JEntry} {restf : List IxCC.Fir.JEntry}
     (hlf : IxCC.Fir.lookupJ j Jf = some (ef, restf)) :
-    ∃ (ji : JEntryL) (eo : JEntry) (resto : List JEntry)
-      (vm_d : VarMap) (jenv_d : List JEntryL) (nextL_d : Nat)
-      (paramNames : List String) (bodyExpr : MutExpr Nat) (st1 st2 : LowerState),
-      jenv.find? (·.id == j) = some ji ∧
+    (jenv.find? (·.id == j) = some (.dead j)) ∨
+    (∃ (capNames paramNames : List String) (bodyExpr : MutExpr Nat)
+        (eo : JEntry) (resto : List JEntry)
+        (vm_d : VarMap) (jenv_d : List JEntryL) (nextL_d : Nat) (st1 st2 : LowerState),
+      jenv.find? (·.id == j) = some (.inlined j capNames paramNames bodyExpr) ∧
       lookupJ j Jo = some (eo, resto) ∧
-      ji.id = eo.id ∧
       ef.id = eo.id ∧
-      ji.paramCount = eo.params.length ∧
-      ji.capNames = liveNames vm_d jenv_d ∧
-      prog.findFunction? ji.fnName = some (({
-        name := ji.fnName
-        params := (flParamName, mutOptCellTy) :: (ji.capNames ++ paramNames).map (·, valTy)
+      eo.isRec = false ∧
+      ef.isRec = false ∧
+      capNames = liveNames vm_d jenv_d ∧
+      paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)) ∧
+      st1.nextLocal = nextL_d + eo.params.length ∧
+      codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames) jenv_d [] eo.body st1 =
+        .ok (bodyExpr, st2) ∧
+      (∀ func ∈ st2.lifted, prog.findFunction? func.name = some (func.map Nat.cast)) ∧
+      nextL_d + eo.params.length ≤ nextL ∧
+      (∀ p ∈ vm_d, ∃ n < nextL_d, p.2 = localName n) ∧
+      VmAvoidsInlined vm_d jenv_d ∧
+      (∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n) ∧
+      EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals ∧
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d restf resto ∧
+      eo.body.size + inlinedJWeight jenv_d resto ≤ inlinedJWeight jenv Jo) ∨
+    (∃ (fnName : String) (capNames : List String) (paramCount : Nat)
+        (eo : JEntry) (resto : List JEntry)
+        (vm_d : VarMap) (jenv_d : List JEntryL) (nextL_d : Nat)
+        (paramNames : List String) (bodyExpr : MutExpr Nat) (st1 st2 : LowerState),
+      jenv.find? (·.id == j) = some (.lifted j fnName capNames paramCount) ∧
+      lookupJ j Jo = some (eo, resto) ∧
+      j = eo.id ∧
+      ef.id = eo.id ∧
+      paramCount = eo.params.length ∧
+      capNames = liveNames vm_d jenv_d ∧
+      prog.findFunction? fnName = some (({
+        name := fnName
+        params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
         result := valTy
         body := bodyExpr
         isMutable := true } : MutFunction Nat).map Nat.cast) ∧
       paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)) ∧
       st1.nextLocal = nextL_d + eo.params.length ∧
       codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames)
-        (if eo.isRec then ji :: jenv_d else jenv_d) [] eo.body st1 = .ok (bodyExpr, st2) ∧
+        (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d) [] eo.body st1 =
+        .ok (bodyExpr, st2) ∧
       (∀ func ∈ st2.lifted, prog.findFunction? func.name = some (func.map Nat.cast)) ∧
       nextL_d ≤ nextL ∧
       (∀ p ∈ vm_d, ∃ n < nextL_d, p.2 = localName n) ∧
+      VmAvoidsInlined vm_d jenv_d ∧
       (∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n) ∧
-      EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr locals ∧
-      (∀ nm ∈ ji.capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy) ∧
-      JEnvRel Fprog prog fid H φ cellAddr nextL_d locals jenv_d restf resto := by
+      EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals ∧
+      (∀ nm ∈ capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy) ∧
+      JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d restf resto) := by
   induction hjenv with
   | nil => simp [IxCC.Fir.lookupJ] at hlf
-  | @cons nextL _ ji ef0 jf eo0 jo vm_d jenv_d nextL_d paramNames bodyExpr st1 st2
-      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvm_d_bound hjenv_d_bound
-      henv_d hcap_typed htail ih =>
+  | @consDead nextL _ j0 jenv_d ef0 jf eo0 jo hid hefId _ ih =>
     by_cases he : ef0.id = j
-    · have hji : ji.id = j := by rw [hid, ← hefId, he]
+    · have hj0 : j0 = j := by rw [hid, ← hefId, he]
+      subst hj0
+      exact Or.inl (by simp [JEntryL.id])
+    · have heo0 : eo0.id ≠ j := by rw [← hefId]; exact he
+      have hj0 : (j0 == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
+      simp only [IxCC.Fir.lookupJ, he, ↓reduceIte] at hlf
+      rcases ih hlf with hdead | hinl | hlift
+      · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
+      · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
+        exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', by simpa [inlinedJWeight] using hw'⟩)
+      · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
+          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+        exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
+          st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
+  | @consInlined nextL _ j0 capNames paramNames bodyExpr ef0 jf eo0 jo vm_d jenv_d nextL_d st1 st2
+      hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd hvmB hvmA hjeB henv_d _ htail ih =>
+    by_cases he : ef0.id = j
+    · have hj0 : j0 = j := by rw [hid, ← hefId, he]
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlf
       obtain ⟨rfl, rfl⟩ := hlf
       have heo0 : eo0.id = j := by rw [← hefId, he]
-      exact ⟨ji, eo0, jo, vm_d, jenv_d, nextL_d, paramNames, bodyExpr, st1, st2,
-        by simp [hji], by simp [lookupJ, heo0], hid, hefId, hpl, hcapEq, hfn, hpn, hn1, hbc, hlft,
-        hnextLe, hvm_d_bound, hjenv_d_bound, henv_d, hcap_typed, htail⟩
+      subst hj0
+      exact Or.inr (Or.inl ⟨capNames, paramNames, bodyExpr, eo0, jo, vm_d, jenv_d, nextL_d,
+        st1, st2, by simp [JEntryL.id], by simp [lookupJ, heo0], hefId, hnrO, hnrF,
+        hcapEq, hpn, hn1, hbc, hlft, hnextEnd, hvmB, hvmA, hjeB, henv_d, htail,
+        by simp [inlinedJWeight]⟩)
     · have heo0 : eo0.id ≠ j := by rw [← hefId]; exact he
-      have hji : (ji.id == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
+      have hj0 : (j0 == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte] at hlf
-      obtain ⟨ji', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
-        hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft', hnextLe',
-        hvmB', hjeB', henv', hcapT', htail'⟩ := ih hlf
-      exact ⟨ji', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
-        by simp [hji, hfind'], by simp [lookupJ, heo0, hlo'], hid', hefId', hpl', hcapEq',
-        hfn', hpn', hn1', hbc', hlft', Nat.le_trans hnextLe' hnextLe, hvmB', hjeB',
-        henv', hcapT', htail'⟩
+      rcases ih hlf with hdead | hinl | hlift
+      · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
+      · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
+        exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          by omega, hvmB', hvmA', hjeB', henv', htail', by simp only [inlinedJWeight]; omega⟩)
+      · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
+          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+        exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
+          st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          by omega, hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
+  | @consLifted nextL _ j0 fnName capNames paramCount ef0 jf eo0 jo vm_d jenv_d nextL_d
+      paramNames bodyExpr st1 st2
+      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hvmA hjeB henv_d hcapT htail ih =>
+    by_cases he : ef0.id = j
+    · have hj0 : j0 = j := by rw [hid, ← hefId, he]
+      simp only [IxCC.Fir.lookupJ, he, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlf
+      obtain ⟨rfl, rfl⟩ := hlf
+      have heo0 : eo0.id = j := by rw [← hefId, he]
+      subst hj0
+      exact Or.inr (Or.inr ⟨fnName, capNames, paramCount, eo0, jo, vm_d, jenv_d, nextL_d,
+        paramNames, bodyExpr, st1, st2, by simp [JEntryL.id], by simp [lookupJ, heo0],
+        hid, hefId, hpl, hcapEq, hfn, hpn, hn1, hbc, hlft, hnextLe, hvmB, hvmA, hjeB,
+        henv_d, hcapT, htail⟩)
+    · have heo0 : eo0.id ≠ j := by rw [← hefId]; exact he
+      have hj0 : (j0 == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
+      simp only [IxCC.Fir.lookupJ, he, ↓reduceIte] at hlf
+      rcases ih hlf with hdead | hinl | hlift
+      · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
+      · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
+        exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
+          by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          by omega, hvmB', hvmA', hjeB', henv', htail', by simpa [inlinedJWeight] using hw'⟩)
+      · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
+          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+        exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
+          st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
+          by simp [lookupJ, heo0, hlo'],
+          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          Nat.le_trans hnextLe' hnextLe, hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
 
-/-! ### `EnvRel` and `SlotEnvRel` Maintenance Helpers -/
+/-! ### `EnvRel`, `SlotEnvRel`, `VmAvoidsInlined`, and `JEnvRel` Maintenance Helpers -/
 
 private theorem reachableFrom_dynCount_pos {H : IxCC.Own.Heap false} {ext : Nat → Nat}
     {roots : List RVal} (hbal : Balance H ext roots) {l : Nat}
@@ -2387,6 +2864,73 @@ private theorem lookup_zip_append_getElem {F : Type}
     simp only [List.zip_cons_cons, List.cons_append, List.find?_cons, List.getElem_cons_succ,
       beq_false_of_ne hne]
     exact lookup_zip_append_getElem hnd.2 (by simpa using hlen) j (by simpa using hj)
+
+private theorem lookup_zip_reverse_append_getElem {F : Type}
+    {rest : MutEnvironment F Nat} :
+    ∀ {ks : List String} {vs : List (MutSourceValue F)},
+      ks.Nodup → (hlen : vs.length = ks.length) → ∀ (j : Nat) (hj : j < ks.length),
+      ((ks.zip vs).reverse ++ rest).find? (·.1 == ks[j]) = some (ks[j], vs[j]'(hlen.symm ▸ hj))
+  | [], [], _, _, _, hj => by simp at hj
+  | [], _ :: _, _, hlen, _, _ => by simp at hlen
+  | _ :: _, [], _, hlen, _, _ => by simp at hlen
+  | k :: ks, v :: vs, hnd, hlen, j, hj => by
+    rw [List.nodup_cons] at hnd
+    simp only [List.zip_cons_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+    cases j with
+    | zero =>
+      have hnotMem : ∀ q ∈ (ks.zip vs).reverse, q.1 ≠ k := by
+        intro q hq he
+        have hm := (List.of_mem_zip (List.mem_reverse.mp hq)).1
+        exact hnd.1 (he ▸ hm)
+      simp only [List.getElem_cons_zero]
+      rw [find?_append_of_not_mem hnotMem]
+      simp
+    | succ j =>
+      have hj' : j < ks.length := by simpa using hj
+      have hlen' : vs.length = ks.length := by simpa using hlen
+      simpa using lookup_zip_reverse_append_getElem (rest := (k, v) :: rest) hnd.2 hlen' j hj'
+
+private theorem VmAvoidsInlined.cons_fresh {vm : VarMap} {jenv : List JEntryL}
+    {nextL : Nat} {x : IxCC.Fir.Var}
+    (hav : VmAvoidsInlined vm jenv)
+    (hinlB : ∀ ji ∈ jenv, match ji with
+      | .inlined _ _ pns _ => ∀ nm ∈ pns, ∃ n < nextL, nm = localName n
+      | _ => True) :
+    VmAvoidsInlined ((x, localName nextL) :: vm) jenv := by
+  intro ji hji
+  have h1 := hav ji hji
+  have h2 := hinlB ji hji
+  cases ji with
+  | dead _ | lifted _ _ _ _ => trivial
+  | inlined _ _ pns _ =>
+    intro p hp hmem
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · obtain ⟨n, hn, hEq⟩ := h2 (localName nextL) hmem
+      have := localName_inj hEq
+      omega
+    · exact h1 p hp' hmem
+
+private theorem VmAvoidsInlined.bindVm_fresh {vm : VarMap} {jenv : List JEntryL}
+    {nextL : Nat} {ps : List IxCC.Fir.Var} {nms : List String}
+    (hav : VmAvoidsInlined vm jenv)
+    (hinlB : ∀ ji ∈ jenv, match ji with
+      | .inlined _ _ pns _ => ∀ nm ∈ pns, ∃ n < nextL, nm = localName n
+      | _ => True)
+    (hnms : ∀ nm ∈ nms, ∃ n ≥ nextL, nm = localName n) :
+    VmAvoidsInlined (bindVm vm ps nms) jenv := by
+  intro ji hji
+  have h1 := hav ji hji
+  have h2 := hinlB ji hji
+  cases ji with
+  | dead _ | lifted _ _ _ _ => trivial
+  | inlined _ _ pns _ =>
+    intro p hp hmem
+    rcases bindVm_mem vm ps nms p hp with hvm | hnm
+    · exact h1 p hvm hmem
+    · obtain ⟨m, hm, hEq1⟩ := hnms p.2 hnm
+      obtain ⟨n, hn, hEq2⟩ := h2 p.2 hmem
+      have := localName_inj (hEq1.symm.trans hEq2)
+      omega
 
 private theorem OwnedState.avail_dynCount_pos
     {functions : Signatures} {H : IxCC.Own.Heap false} {external : Nat → Nat}
@@ -2441,13 +2985,15 @@ private theorem EnvRel.availRel_of_ownedState {F : Type} [NatCast F]
     {ctors : List IxCC.Lam.CtorInfo} {K : IxCC.Lam.Known} {priv : Nat → Prop}
     {slots : IxCC.Src.NatMap RVal} {slotVals : List RVal}
     {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     (host : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
-    (henv : EnvRel ctors H nextL ρo vm φ cellAddr locals) :
+    (henv : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals) :
     ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal ctors cellAddr pv mv ∧ PhysVal.canonicalCtor ctors pv := by
+        ValRel φ v pv ∧ EncVal ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor ctors pv := by
   intro x nm v hvm hax hvx
   refine henv.varRel x nm v hvm hvx ?_
   intro l heq
@@ -2491,7 +3037,7 @@ private theorem rcDecList_mono : ∀ {f₁ f₂ : Nat} {st st' : PhysState} {vs 
       | some c =>
         simp only [hc] at h ⊢
         cases c with
-        | free _ => cases h
+        | free _ _ => cases h
         | live rc b =>
           by_cases h0 : (rc == 0) = true
           · simp [h0] at h
@@ -2516,9 +3062,11 @@ private theorem rcDecList_det {f₁ f₂ : Nat} {st st₁ st₂ : PhysState} {vs
 
 private theorem EnvRel.bump_nextL {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL nextL' : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals) (hle : nextL ≤ nextL') :
-    EnvRel ctors H nextL' ρo vm φ cellAddr locals where
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals) (hle : nextL ≤ nextL') :
+    EnvRel ctors H nextL' ρo vm φ cellAddr cellClass locals where
   vmBound := fun p hp =>
     let ⟨n, hn, hEq⟩ := h.vmBound p hp
     ⟨n, Nat.lt_of_lt_of_le hn hle, hEq⟩
@@ -2528,10 +3076,12 @@ private theorem EnvRel.bump_nextL {F : Type} [NatCast F] {ctors : List IxCC.Lam.
 
 private theorem EnvRel.congr_locals {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals locals' : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals locals' : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     (hagree : ∀ n < nextL, locals'.find? (·.1 == localName n) = locals.find? (·.1 == localName n)) :
-    EnvRel ctors H nextL ρo vm φ cellAddr locals' where
+    EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals' where
   vmBound := h.vmBound
   vmTyped := fun p hp => by
     obtain ⟨n, hn, hEq⟩ := h.vmBound p hp
@@ -2546,10 +3096,12 @@ private theorem EnvRel.congr_locals {F : Type} [NatCast F] {ctors : List IxCC.La
 
 private theorem EnvRel.congr_locals_of_mem {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals locals' : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals locals' : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     (hagree : ∀ p ∈ vm, locals'.find? (·.1 == p.2) = locals.find? (·.1 == p.2)) :
-    EnvRel ctors H nextL ρo vm φ cellAddr locals' where
+    EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals' where
   vmBound := h.vmBound
   vmTyped := fun p hp => by
     obtain ⟨mv, hlu, hty⟩ := h.vmTyped p hp
@@ -2561,24 +3113,27 @@ private theorem EnvRel.congr_locals_of_mem {F : Type} [NatCast F] {ctors : List 
 
 private theorem EnvRel.extend_locals_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     {nmNew : String} {mvNew : MutSourceValue F}
     (hf : ∀ n < nextL, nmNew ≠ localName n) :
-    EnvRel ctors H nextL ρo vm φ cellAddr ((nmNew, mvNew) :: locals) :=
+    EnvRel ctors H nextL ρo vm φ cellAddr cellClass ((nmNew, mvNew) :: locals) :=
   h.congr_locals fun n hn => by simp [beq_false_of_ne (hf n hn)]
 
 private theorem EnvRel.transport {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {H H' : IxCC.Own.Heap false} {st' : PhysState} {fl' : List Nat}
+    {H H' : IxCC.Own.Heap false} {st' : PhysState} {fl' : FreeLists}
     {nextL : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ φ' : Nat → Option Nat} {cellAddr cellAddr' : Nat → Nat}
+    {vm : VarMap} {φ φ' : Nat → Option Nat}
+    {cellAddr cellAddr' : Nat → Nat} {cellClass cellClass' : Nat → SizeClass}
     {locals : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     (hsim' : SimHeap H' st' φ' fl')
     (hnr : HeapNoResurrect H H')
     (hsub : AddrSubmap H φ φ')
-    (hext : CellAddrExtends cellAddr cellAddr') :
-    EnvRel ctors H' nextL ρo vm φ' cellAddr' locals where
+    (hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass') :
+    EnvRel ctors H' nextL ρo vm φ' cellAddr' cellClass' locals where
   vmBound := h.vmBound
   vmTyped := h.vmTyped
   locBound := fun x nm l hvm hv => Nat.lt_of_lt_of_le (h.locBound x nm l hvm hv) hnr.1
@@ -2603,14 +3158,16 @@ private theorem EnvRel.transport {F : Type} [NatCast F] {ctors : List IxCC.Lam.C
 
 private theorem EnvRel.bind_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     {x : IxCC.Fir.Var} {v : RVal} {pv : PhysVal} {mv : MutSourceValue F}
     (hvBound : ∀ l, v = .loc l → l < H.size)
-    (hvrel : ValRel φ v pv) (henc : EncVal ctors cellAddr pv mv)
+    (hvrel : ValRel φ v pv) (henc : EncVal ctors cellAddr cellClass pv mv)
     (hcan : PhysVal.canonicalCtor ctors pv) :
     EnvRel ctors H (nextL + 1) (ρo.insert x v)
-      ((x, localName nextL) :: vm) φ cellAddr ((localName nextL, mv) :: locals) := by
+      ((x, localName nextL) :: vm) φ cellAddr cellClass ((localName nextL, mv) :: locals) := by
   have hneOld : ∀ p ∈ vm, localName nextL ≠ p.2 := fun p hp => by
     obtain ⟨n, hn, hEq⟩ := h.vmBound p hp
     rw [hEq]; exact (localName_ne_of_lt hn).symm
@@ -2648,21 +3205,22 @@ private theorem EnvRel.bind_fresh {F : Type} [NatCast F] {ctors : List IxCC.Lam.
           exact ⟨pu, mvu, by simp [beq_false_of_ne hneNm, hlu], hvr, hencU, hcanU⟩ }
 
 private theorem EnvRel.bind_params {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat}
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     (hsim : SimHeap H st φ fl)
     {nextL : Nat} {ρo : IxCC.Own.Env} {vm : VarMap} {locals : MutEnvironment F Nat}
-    (h : EnvRel ctors H nextL ρo vm φ cellAddr locals)
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
     {ps : List IxCC.Fir.Var} {vs : List RVal} {pvs : List PhysVal} {argVals : List (MutSourceValue F)}
     (hlen : vs.length = ps.length)
     (hvrs : List.Forall₂ (ValRel φ) vs pvs)
-    (hencs : List.Forall₂ (EncVal ctors cellAddr) pvs argVals)
+    (hencs : List.Forall₂ (EncVal ctors cellAddr cellClass) pvs argVals)
     (hcans : ∀ pv ∈ pvs, PhysVal.canonicalCtor ctors pv)
     (hargLoc : ∀ k (hk : k < ps.length),
       locals.find? (·.1 == localName (nextL + k)) =
         some (localName (nextL + k), argVals[k]'(hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans hlen) ▸ hk))) :
     EnvRel ctors H (nextL + ps.length) (IxCC.Own.bindAll ρo ps vs)
-      (bindVm vm ps ((List.range ps.length).map fun k => localName (nextL + k))) φ cellAddr locals := by
+      (bindVm vm ps ((List.range ps.length).map fun k => localName (nextL + k)))
+      φ cellAddr cellClass locals := by
   induction ps generalizing nextL ρo vm vs pvs argVals with
   | nil =>
     cases hvrs with
@@ -2684,7 +3242,7 @@ private theorem EnvRel.bind_params {F : Type} [NatCast F] {ctors : List IxCC.Lam
           exact hsim.lt_size hφl
         have hcan0 : PhysVal.canonicalCtor ctors pv0 := hcans pv0 List.mem_cons_self
         have hstep : EnvRel ctors H (nextL + 1) (ρo.insert p v0) ((p, localName nextL) :: vm)
-            φ cellAddr locals :=
+            φ cellAddr cellClass locals :=
           { vmBound := fun q hq => by
               rcases List.mem_cons.mp hq with rfl | hq'
               · exact ⟨nextL, Nat.lt_succ_self _, rfl⟩
@@ -2730,55 +3288,81 @@ private theorem EnvRel.bind_params {F : Type} [NatCast F] {ctors : List IxCC.Lam
 
 private theorem JEnvRel.transport {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId}
-    {H H' : IxCC.Own.Heap false} {st' : PhysState} {fl' : List Nat}
-    {φ φ' : Nat → Option Nat} {cellAddr cellAddr' : Nat → Nat}
+    {H H' : IxCC.Own.Heap false} {st' : PhysState} {fl' : FreeLists}
+    {φ φ' : Nat → Option Nat}
+    {cellAddr cellAddr' : Nat → Nat} {cellClass cellClass' : Nat → SizeClass}
     {nextL : Nat} {locals : MutEnvironment F Nat}
     {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo)
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
     (hsim' : SimHeap H' st' φ' fl')
     (hnr : HeapNoResurrect H H')
     (hsub : AddrSubmap H φ φ')
-    (hext : CellAddrExtends cellAddr cellAddr') :
-    JEnvRel Fprog prog fid H' φ' cellAddr' nextL locals jenv Jf Jo := by
+    (hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass') :
+    JEnvRel Fprog prog fid H' φ' cellAddr' cellClass' nextL locals jenv Jf Jo := by
   induction h with
   | nil => exact .nil
-  | cons hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hjeB henv_d hcapT _ ih =>
-    exact .cons hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hjeB
-      (henv_d.transport hsim' hnr hsub hext) hcapT ih
+  | consDead hid hefId _ ih => exact .consDead hid hefId ih
+  | consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT _ ih =>
+    exact .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih
+  | consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT _ ih =>
+    exact .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih
 
 private theorem JEnvRel.congr_locals {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat}
-    {locals locals' : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals locals' : MutEnvironment F Nat}
     {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo)
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
     (hagree : ∀ ji ∈ jenv, ∀ nm ∈ ji.capNames,
       locals'.find? (·.1 == nm) = locals.find? (·.1 == nm)) :
-    JEnvRel Fprog prog fid H φ cellAddr nextL locals' jenv Jf Jo := by
+    JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals' jenv Jf Jo := by
   induction h with
   | nil => exact .nil
-  | @cons _ locals0 ji _ _ _ _ vm_d jenv_d _ _ _ _ _
-      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hjeB henv_d hcapT _ ih =>
+  | consDead hid hefId _ ih =>
+    exact .consDead hid hefId
+      (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
+  | @consInlined _ locals0 j0 capNames pns be _ _ _ _ vm_d jenv_d _ _ _
+      hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd hvmB hvmA hjeB henv_d hcapT _ ih =>
     have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) := by
       intro p hp
-      apply hagree ji List.mem_cons_self p.2
+      apply hagree (.inlined j0 capNames pns be) List.mem_cons_self p.2
+      simp only [JEntryL.capNames]
       rw [hcapEq, mem_liveNames_iff]
       exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)
-    refine .cons hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hjeB
-      (henv_d.congr_locals_of_mem hvmAgree) ?_
+    refine .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_
       (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
     intro nm hnm
-    rw [hagree ji List.mem_cons_self nm hnm]
+    rw [hagree (.inlined j0 capNames pns be) List.mem_cons_self nm hnm]
+    exact hcapT nm hnm
+  | @consLifted _ locals0 j0 fnName capNames pc _ _ _ _ vm_d jenv_d _ _ _ _ _
+      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hvmA hjeB henv_d hcapT _ ih =>
+    have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) := by
+      intro p hp
+      apply hagree (.lifted j0 fnName capNames pc) List.mem_cons_self p.2
+      simp only [JEntryL.capNames]
+      rw [hcapEq, mem_liveNames_iff]
+      exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)
+    refine .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_
+      (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
+    intro nm hnm
+    rw [hagree (.lifted j0 fnName capNames pc) List.mem_cons_self nm hnm]
     exact hcapT nm hnm
 
 private theorem JEnvRel.extend_locals_fresh {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {nextL : Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
     {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
-    (h : JEnvRel Fprog prog fid H φ cellAddr nextL locals jenv Jf Jo)
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
     {nmNew : String} {mvNew : MutSourceValue F}
     (hf : ∀ n < nextL, nmNew ≠ localName n) :
-    JEnvRel Fprog prog fid H φ cellAddr nextL ((nmNew, mvNew) :: locals) jenv Jf Jo := by
+    JEnvRel Fprog prog fid H φ cellAddr cellClass nextL ((nmNew, mvNew) :: locals) jenv Jf Jo := by
   refine h.congr_locals fun ji hji nm hnm => ?_
   obtain ⟨n, hn, rfl⟩ := h.bound ji hji nm hnm
   simp [beq_false_of_ne (hf n hn)]
@@ -2791,44 +3375,48 @@ private theorem SlotEnvRel.of_leaf {F : Type}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List IxCC.Lam.CtorInfo} {K : IxCC.Lam.Known} {priv : Nat → Prop}
     {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     (host : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 duns retDun jDuns) :
-    SlotEnvRel Γ .leaf φ cellAddr locals := by
+    SlotEnvRel Γ .leaf φ cellAddr cellClass locals := by
   intro s cls u hrs
   obtain ⟨sv, hsv, _⟩ := host.rsetOk s cls u hrs
   simp [IxCC.Src.NatMap.get?] at hsv
 
 private theorem SlotEnvRel.congr_locals {F : Type} {Γ : Ctx}
-    {slots : IxCC.Src.NatMap RVal} {φ : Nat → Option Nat} {cellAddr : Nat → Nat}
+    {slots : IxCC.Src.NatMap RVal} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {locals locals' : MutEnvironment F Nat}
-    (h : SlotEnvRel Γ slots φ cellAddr locals)
+    (h : SlotEnvRel Γ slots φ cellAddr cellClass locals)
     (hagree : ∀ s, locals'.find? (·.1 == slotName s) = locals.find? (·.1 == slotName s)) :
-    SlotEnvRel Γ slots φ cellAddr locals' := by
+    SlotEnvRel Γ slots φ cellAddr cellClass locals' := by
   intro s cls u hrs
   obtain ⟨sv, opt, hsv, hsr, hlive, hlu⟩ := h s cls u hrs
   exact ⟨sv, opt, hsv, hsr, hlive, by rw [hagree s]; exact hlu⟩
 
 private theorem SlotEnvRel.extend_locals_nonSlot {F : Type} {Γ : Ctx}
-    {slots : IxCC.Src.NatMap RVal} {φ : Nat → Option Nat} {cellAddr : Nat → Nat}
+    {slots : IxCC.Src.NatMap RVal} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {locals : MutEnvironment F Nat}
-    (h : SlotEnvRel Γ slots φ cellAddr locals) {nm : String} {mv : MutSourceValue F}
+    (h : SlotEnvRel Γ slots φ cellAddr cellClass locals) {nm : String} {mv : MutSourceValue F}
     (hne : ∀ s, nm ≠ slotName s) :
-    SlotEnvRel Γ slots φ cellAddr ((nm, mv) :: locals) :=
+    SlotEnvRel Γ slots φ cellAddr cellClass ((nm, mv) :: locals) :=
   h.congr_locals fun s => by simp [beq_false_of_ne (hne s)]
 
 private theorem SlotEnvRel.transport_submap {F : Type} {Γ Γ' : Ctx}
     {H H' : IxCC.Own.Heap false} {st st' : PhysState}
-    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : List Nat}
-    {cellAddr cellAddr' : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : SlotEnvRel Γ slots φ cellAddr locals)
+    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : FreeLists}
+    {cellAddr cellAddr' : Nat → Nat} {cellClass cellClass' : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : SlotEnvRel Γ slots φ cellAddr cellClass locals)
     (hsim : SimHeap H st φ fl) (hsim' : SimHeap H' st' φ' fl')
     (hsub : AddrSubmap H φ φ')
-    (hext : CellAddrExtends cellAddr cellAddr')
+    (hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass')
     (hrsetSub : ∀ s cls u, Γ'.rset.get? s = some (cls, u) → Γ.rset.get? s = some (cls, u))
     (hrsetLive : ∀ s cls u sv, Γ'.rset.get? s = some (cls, u) → slots.get? s = some sv →
       ∀ l, sv = .loc l → ∃ rc b, H'.cell? l = some (.live rc .dyn b)) :
-    SlotEnvRel Γ' slots φ' cellAddr' locals := by
+    SlotEnvRel Γ' slots φ' cellAddr' cellClass' locals := by
   intro s cls u hrs'
   obtain ⟨sv, opt, hsv, hsl, hlive, hlu⟩ := h s cls u (hrsetSub s cls u hrs')
   refine ⟨sv, opt, hsv, ?_, hlive.mono hext, by rw [encOptCell_eq_of_extends hext hlive]; exact hlu⟩
@@ -2849,20 +3437,21 @@ private theorem SlotEnvRel.transport_submap {F : Type} {Γ Γ' : Ctx}
 
 private theorem SlotEnvRel.insert_fresh {F : Type} {Γ Γ' : Ctx}
     {H H' : IxCC.Own.Heap false} {st st' : PhysState}
-    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : List Nat}
-    {cellAddr cellAddr' : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : SlotEnvRel Γ slots φ cellAddr locals)
+    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : FreeLists}
+    {cellAddr cellAddr' : Nat → Nat} {cellClass cellClass' : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : SlotEnvRel Γ slots φ cellAddr cellClass locals)
     (hsim : SimHeap H st φ fl) (hsim' : SimHeap H' st' φ' fl')
     (hsub : AddrSubmap H φ φ')
-    (hext : CellAddrExtends cellAddr cellAddr')
+    (hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass')
     {s cls : Nat} {u : Bool} {svNew : RVal} {optNew : Option Nat}
     (hrset : Γ'.rset = Γ.rset.insert s (cls, u))
     (hslotNew : SlotRel φ' svNew optNew)
     (hoptNewLive : OptAddrLive cellAddr' optNew)
     (hrsetLive : ∀ s' cls' u' sv', s' ≠ s → Γ'.rset.get? s' = some (cls', u') →
       slots.get? s' = some sv' → ∀ l, sv' = .loc l → ∃ rc b, H'.cell? l = some (.live rc .dyn b)) :
-    SlotEnvRel Γ' (slots.insert s svNew) φ' cellAddr'
-      ((slotName s, encOptCell cellAddr' optNew) :: locals) := by
+    SlotEnvRel Γ' (slots.insert s svNew) φ' cellAddr' cellClass'
+      ((slotName s, encOptCell cellAddr' cellClass' optNew) :: locals) := by
   intro s' cls' u' hrs'
   have hrs'' := hrs'
   rw [hrset, IxCC.Src.NatMap.get?_insert] at hrs'
@@ -2892,15 +3481,17 @@ private theorem SlotEnvRel.insert_fresh {F : Type} {Γ Γ' : Ctx}
 
 private theorem SlotEnvRel.erase_slot {F : Type} {Γ Γ' : Ctx}
     {H H' : IxCC.Own.Heap false} {st st' : PhysState}
-    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : List Nat}
-    {cellAddr cellAddr' : Nat → Nat} {locals : MutEnvironment F Nat}
-    (h : SlotEnvRel Γ slots φ cellAddr locals)
+    {slots : IxCC.Src.NatMap RVal} {φ φ' : Nat → Option Nat} {fl fl' : FreeLists}
+    {cellAddr cellAddr' : Nat → Nat} {cellClass cellClass' : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : SlotEnvRel Γ slots φ cellAddr cellClass locals)
     (hsim : SimHeap H st φ fl) (hsim' : SimHeap H' st' φ' fl')
-    (hsub : AddrSubmap H φ φ') (hext : CellAddrExtends cellAddr cellAddr') {s : Nat}
+    (hsub : AddrSubmap H φ φ')
+    (hext : CellAddrExtends cellAddr cellClass cellAddr' cellClass') {s : Nat}
     (hrset : Γ'.rset = Γ.rset.erase s)
     (hrsetLive : ∀ s' cls' u' sv', s' ≠ s → Γ'.rset.get? s' = some (cls', u') →
       slots.get? s' = some sv' → ∀ l, sv' = .loc l → ∃ rc b, H'.cell? l = some (.live rc .dyn b)) :
-    SlotEnvRel Γ' (slots.erase s) φ' cellAddr' locals := by
+    SlotEnvRel Γ' (slots.erase s) φ' cellAddr' cellClass' locals := by
   intro s' cls' u' hrs'
   have hrs'' := hrs'
   rw [hrset, IxCC.Src.NatMap.get?_erase] at hrs'
@@ -2929,16 +3520,18 @@ private theorem SlotEnvRel.erase_slot {F : Type} {Γ Γ' : Ctx}
 `(flParamName, flPtr) :: paramNames.zip argVals`). -/
 private theorem envRel_funEntry {F : Type} [NatCast F]
     {ctors : List IxCC.Lam.CtorInfo} {H : IxCC.Own.Heap false} {st : PhysState}
-    {φ : Nat → Option Nat} {fl : List Nat} {cellAddr : Nat → Nat}
+    {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {ps : List IxCC.Fir.Var} {vs : List RVal} {pvs : List PhysVal} {argVals : List (MutSourceValue F)}
     (hsim : SimHeap H st φ fl)
     (hlen : vs.length = ps.length)
     (hvrs : List.Forall₂ (ValRel φ) vs pvs)
-    (hencs : List.Forall₂ (EncVal ctors cellAddr) pvs argVals)
+    (hencs : List.Forall₂ (EncVal ctors cellAddr cellClass) pvs argVals)
     (hcans : ∀ pv ∈ pvs, PhysVal.canonicalCtor ctors pv) :
     let paramNames := (List.range ps.length).map localName
     EnvRel ctors H ps.length (IxCC.Own.bindAll .leaf ps vs)
-      (bindVm [] ps paramNames) φ cellAddr ((flParamName, flPtr) :: paramNames.zip argVals) := by
+      (bindVm [] ps paramNames) φ cellAddr cellClass
+      ((flParamName, flPtr) :: paramNames.zip argVals) := by
   intro paramNames
   have hpLen : paramNames.length = ps.length := by simp [paramNames]
   have haLen : argVals.length = ps.length := hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans hlen)
@@ -2959,7 +3552,8 @@ private theorem envRel_funEntry {F : Type} [NatCast F]
     have h := lookup_zip_append_getElem (rest := []) (ks := paramNames) (vs := argVals)
       hpnNodup (by omega) i (hpLen.symm ▸ hi)
     simpa using h
-  have hempty : EnvRel ctors H 0 .leaf [] φ cellAddr ((flParamName, flPtr) :: paramNames.zip argVals) :=
+  have hempty : EnvRel ctors H 0 .leaf [] φ cellAddr cellClass
+      ((flParamName, flPtr) :: paramNames.zip argVals) :=
     { vmBound := fun _ h => by cases h
       vmTyped := fun _ h => by cases h
       locBound := fun _ _ _ h => by simp [List.lookup] at h
@@ -2969,7 +3563,7 @@ private theorem envRel_funEntry {F : Type} [NatCast F]
     simpa [paramNames] using h)
   simpa [paramNames] using hres
 
-/-! ### Pure `argE` / `argsE` Evaluation Lemmas -/
+/-! ### Pure `argE` / `argsE` / `bindLets` Evaluation Lemmas -/
 
 section ArgEval
 
@@ -2978,12 +3572,14 @@ variable {F : Type} [Field F] [DecidableEq F]
 private theorem evalExpr_argE_backward
     {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {H : IxCC.Own.Heap false}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
       IxCC.Own.Proof.Den H v w)
     (havailRel : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal ctors cellAddr pv mv ∧ PhysVal.canonicalCtor ctors pv)
+        ValRel φ v pv ∧ EncVal ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor ctors pv)
     {a : IxCC.Fir.Arg} {e : MutExpr Nat} {s s' : MutStore F} {mv : MutSourceValue F}
     (ha : argE vm a = .ok e)
     (hav : ∀ y, a = .var y → Γ.avail y = true)
@@ -2994,7 +3590,7 @@ private theorem evalExpr_argE_backward
       a.eval ρf = some w ∧
       IxCC.Own.Proof.Den H v w ∧
       ValRel φ v pv ∧
-      EncVal ctors cellAddr pv mv ∧
+      EncVal ctors cellAddr cellClass pv mv ∧
       PhysVal.canonicalCtor ctors pv := by
   cases a with
   | var y =>
@@ -3037,12 +3633,14 @@ private theorem evalExpr_argE_backward
 private theorem evalArgs_argsE_backward
     {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {H : IxCC.Own.Heap false}
-    {vm : VarMap} {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
       IxCC.Own.Proof.Den H v w)
     (havailRel : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal ctors cellAddr pv mv ∧ PhysVal.canonicalCtor ctors pv)
+        ValRel φ v pv ∧ EncVal ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor ctors pv)
     {as : List IxCC.Fir.Arg} {es : List (MutExpr Nat)} {s s' : MutStore F}
     {mvs : List (MutSourceValue F)}
     (has : argsE vm as = .ok es)
@@ -3054,7 +3652,7 @@ private theorem evalArgs_argsE_backward
       IxCC.Fir.evalArgs ρf as = some ws ∧
       IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws ∧
       List.Forall₂ (ValRel φ) vs pvs ∧
-      List.Forall₂ (EncVal ctors cellAddr) pvs mvs ∧
+      List.Forall₂ (EncVal ctors cellAddr cellClass) pvs mvs ∧
       (∀ pv ∈ pvs, PhysVal.canonicalCtor ctors pv) := by
   induction as generalizing es s mvs with
   | nil =>
@@ -3083,6 +3681,83 @@ private theorem evalArgs_argsE_backward
       · exact hcan
       · exact hcans u hu'
 
+private theorem evalExprWith_bindLets_backward
+    {prog : MutProgram F}
+    {P : String → List (MutSourceValue F) → MutStore F → MutSourceValue F → MutStore F → Prop}
+    {ctors : List IxCC.Lam.CtorInfo} {Γ : Ctx}
+    {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {H : IxCC.Own.Heap false}
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
+      IxCC.Own.Proof.Den H v w)
+    {pns : List String} {as : List IxCC.Fir.Arg} {es : List (MutExpr Nat)}
+    {bodyExpr : MutExpr Nat} {s after : MutStore F} {mvRes : MutSourceValue F}
+    {locals : MutEnvironment F Nat}
+    (havailRel : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
+      ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+        ValRel φ v pv ∧ EncVal ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor ctors pv)
+    (hlen : as.length = pns.length)
+    (has : argsE vm as = .ok es)
+    (hav : ∀ y, IxCC.Fir.Arg.var y ∈ as → Γ.avail y = true)
+    (hdisj : ∀ p ∈ vm, p.2 ∉ pns)
+    (hev : EvalExprWith prog P locals ((bindLets pns es bodyExpr).map Nat.cast) s mvRes after) :
+    ∃ vs ws pvs argVals,
+      IxCC.Own.evalArgs ρo as = some vs ∧
+      IxCC.Fir.evalArgs ρf as = some ws ∧
+      IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws ∧
+      List.Forall₂ (ValRel φ) vs pvs ∧
+      List.Forall₂ (EncVal ctors cellAddr cellClass) pvs argVals ∧
+      (∀ pv ∈ pvs, PhysVal.canonicalCtor ctors pv) ∧
+      EvalExprWith prog P ((pns.zip argVals).reverse ++ locals) (bodyExpr.map Nat.cast)
+        s mvRes after := by
+  induction pns generalizing as es locals with
+  | nil =>
+    cases as with
+    | cons _ _ => simp at hlen
+    | nil =>
+      simp only [argsE, List.mapM_nil, pure, Except.pure, Except.ok.injEq] at has
+      subst has
+      exact ⟨[], [], [], [], rfl, rfl, .nil, .nil, .nil, (fun _ h => by cases h),
+        by simpa [bindLets] using hev⟩
+  | cons pn pns ih =>
+    cases as with
+    | nil => simp at hlen
+    | cons a rest =>
+      simp only [argsE, List.mapM_cons] at has
+      obtain ⟨ea, hea, hrest1⟩ := Aiur.except_bind_ok.mp has
+      obtain ⟨es', hes', hdone⟩ := Aiur.except_bind_ok.mp hrest1
+      obtain rfl := Aiur.except_pure_ok.mp hdone
+      simp only [bindLets, letE, MutExpr.map, MutPattern.map] at hev
+      cases hev with
+      | @letValue _ _ _ _ _ _ _ _ mv _ hargEv hpat hcont =>
+        simp only [MutPattern.bindings, Option.some.injEq] at hpat
+        subst hpat
+        simp only [List.cons_append, List.nil_append] at hcont
+        obtain ⟨hsMid, v, w, pv, hvo, hwf, hd, hvr, henc, hcan⟩ :=
+          evalExpr_argE_backward hden havailRel hea
+            (fun y hy => hav y (hy ▸ List.mem_cons_self)) hargEv.toEvalExpr
+        subst hsMid
+        have havailRel' : ∀ x nm u, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some u →
+            ∃ pu mvu, ((pn, mv) :: locals).find? (·.1 == nm) = some (nm, mvu) ∧
+              ValRel φ u pu ∧ EncVal ctors cellAddr cellClass pu mvu ∧ PhysVal.canonicalCtor ctors pu := by
+          intro x nm u hlu hax hu
+          obtain ⟨pu, mvu, hloc, hvrU, hencU, hcanU⟩ := havailRel x nm u hlu hax hu
+          have hne : pn ≠ nm := fun he => hdisj (x, nm) (lookup_mem hlu) (he ▸ List.mem_cons_self)
+          exact ⟨pu, mvu, by simp [beq_false_of_ne hne, hloc], hvrU, hencU, hcanU⟩
+        obtain ⟨vs, ws, pvs, argVals, hvs, hws, hds, hvrs, hencs, hcans, hbodyEv⟩ :=
+          ih havailRel' (by simpa using hlen) hes'
+            (fun y hy => hav y (List.mem_cons_of_mem _ hy))
+            (fun p hp hm => hdisj p hp (List.mem_cons_of_mem pn hm)) hcont
+        refine ⟨v :: vs, w :: ws, pv :: pvs, mv :: argVals,
+          by simp [IxCC.Own.evalArgs, hvo, hvs],
+          by simp [IxCC.Fir.evalArgs, hwf, hws],
+          .cons hd hds, .cons hvr hvrs, .cons henc hencs, ?_, ?_⟩
+        · intro u hu
+          rcases List.mem_cons.mp hu with rfl | hu'
+          · exact hcan
+          · exact hcans u hu'
+        · simpa [List.zip_cons_cons, List.reverse_cons, List.append_assoc] using hbodyEv
+
 end ArgEval
 
 /-! ## 3. Per-Construct Backward Helpers (`projE`, `wordPrimE`, `primE`, `resetE`, `reuseE`, `caseE`) -/
@@ -3090,6 +3765,19 @@ end ArgEval
 section ConstructHelpers
 
 variable {F : Type} [Field F] [DecidableEq F]
+
+@[simp] private theorem valPtrCtorOf_ne_N_symm_aux (sc : SizeClass) : "N" ≠ valPtrCtorOf sc :=
+  (valPtrCtorOf_ne_N sc).symm
+
+private theorem ctorEntry?_of_find? {ctors : List IxCC.Lam.CtorInfo} {k : IxCC.Key.CtorKey}
+    {e : IxCC.Lam.CtorInfo} (hnd : (ctors.map (·.key)).Nodup)
+    (hfind : ctors.find? (·.key == k) = some e) :
+    ∃ idx, ctorEntry? ctors k = some (idx, e) := by
+  have hmem : e ∈ ctors := List.mem_of_find?_eq_some hfind
+  have hkey : e.key = k := beq_iff_eq.mp (by simpa using List.find?_some hfind)
+  obtain ⟨idx, hi, hget⟩ := List.mem_iff_getElem.mp hmem
+  have hgetOpt : ctors[idx]? = some e := by rw [List.getElem?_eq_getElem hi, hget]
+  exact ⟨idx, hkey ▸ ctorEntry?_complete hnd hgetOpt⟩
 
 private theorem evalRhs_den_loc_asCtor {H : IxCC.Own.Heap false} {K : IxCC.Lam.Known}
     {l rc : Nat} {b : IxCC.Own.Body} {w : IxCC.Fir.Val}
@@ -3132,16 +3820,16 @@ private theorem selectArm_tuple_zero_ne {F : Type} [NatCast F] [DecidableEq F]
 
 private theorem evalExpr_projE_backward
     {prog : MutProgram F} {cx : Cx} {listInfo : Option (Nat × Nat)}
-    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors listInfo prog)
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat}
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors listInfo prog)
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {locals : MutEnvironment F Nat} {ny : String} {key : IxCC.Key.CtorKey} {i : Nat}
     {vy : RVal} {wy : IxCC.Fir.Val} {pv : PhysVal} {mv mvRes : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F}
-    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr ram)
+    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors cx.F.ctors st)
     (hloc : locals.find? (·.1 == ny) = some (ny, mv))
-    (hvr : ValRel φ vy pv) (henc : EncVal cx.F.ctors cellAddr pv mv)
+    (hvr : ValRel φ vy pv) (henc : EncVal cx.F.ctors cellAddr cellClass pv mv)
     (hden : IxCC.Own.Proof.Den H vy wy)
     (hev : EvalExpr prog locals ((projE cx ny key i).map Nat.cast) (heap, ram) mvRes (heap', ram')) :
     heap' = heap ∧ ram' = ram ∧
@@ -3152,7 +3840,7 @@ private theorem evalExpr_projE_backward
       fs[i]? = some w ∧
       IxCC.Own.Proof.Den H v w ∧
       ValRel φ v pvRes ∧
-      EncVal cx.F.ctors cellAddr pvRes mvRes ∧
+      EncVal cx.F.ctors cellAddr cellClass pvRes mvRes ∧
       PhysVal.canonicalCtor cx.F.ctors pvRes := by
   let natArm : List (MutPattern Nat × MutExpr Nat) :=
     if cx.F.known.natSucc == some key && i == 0 then
@@ -3168,15 +3856,17 @@ private theorem evalExpr_projE_backward
     match cx.ctorEntry? key with
     | some (idx, entry) =>
       if i < entry.arity then
-        [(pValP (.bind "_p"),
+        let sc := sizeClassOfArity entry.arity
+        let pats := (List.range entry.arity).map fun j =>
+          if j = i then MutPattern.bind "_v" else MutPattern.wildcard
+        [(pValPtrOf sc (.bind "_p"),
           MutExpr.matchValue (.read (varE "_p")) [
-            (pCellLive .wildcard (.bind "_body"),
+            (pCellLiveOf sc .wildcard (.bind "_body"),
               .matchValue (varE "_body") [
-                (pBodyCtor idx ((List.range entry.arity).map fun j =>
-                  if j = i then MutPattern.bind "_v" else MutPattern.wildcard), varE "_v"),
+                (pBodyArity sc entry.arity (.literal idx) pats, varE "_v"),
                 (.wildcard, trapValE "proj: constructor mismatch")
               ]),
-            (pCellFree .wildcard, trapValE "proj: freed cell")
+            (pCellFreeOf sc .wildcard, trapValE "proj: freed cell")
           ])]
       else []
     | none => []
@@ -3194,7 +3884,7 @@ private theorem evalExpr_projE_backward
     split at ha'
     · simp only [List.mem_singleton] at ha'; exact ⟨_, _, _, ha'⟩
     · simp at ha'
-  have htblAll : ∀ a' ∈ ta, ∃ p b, a' = (pValP p, b) := by
+  have htblAll : ∀ a' ∈ ta, ∃ sc' p b, a' = (pValPtrOf sc' p, b) := by
     intro a' ha'
     rw [← htblDef] at ha'
     dsimp only [tableArm] at ha'
@@ -3203,12 +3893,12 @@ private theorem evalExpr_projE_backward
     | some q =>
       simp only [hce] at ha'
       split at ha'
-      · simp only [List.mem_singleton] at ha'; exact ⟨_, _, ha'⟩
+      · simp only [List.mem_singleton] at ha'; exact ⟨_, _, _, ha'⟩
       · simp at ha'
   have hskipNonNP : ∀ (v : MutSourceValue F) (l : List (MutPattern Nat × MutExpr Nat)),
       (∀ p1 p2, MutPattern.bindings ((pValN p1 p2).map (Nat.cast : Nat → F)) v = none) →
-      (∀ p, MutPattern.bindings ((pValP p).map (Nat.cast : Nat → F)) v = none) →
-      (∀ a' ∈ l, (∃ p1 p2 b, a' = (pValN p1 p2, b)) ∨ (∃ p b, a' = (pValP p, b))) →
+      (∀ sc' p, MutPattern.bindings ((pValPtrOf sc' p).map (Nat.cast : Nat → F)) v = none) →
+      (∀ a' ∈ l, (∃ p1 p2 b, a' = (pValN p1 p2, b)) ∨ (∃ sc' p b, a' = (pValPtrOf sc' p, b))) →
       selectArm v
         ((l ++ [(MutPattern.wildcard, trapValE "proj: invalid value")]).map
           fun (arm : MutPattern Nat × MutExpr Nat) =>
@@ -3218,13 +3908,13 @@ private theorem evalExpr_projE_backward
     induction l with
     | nil => simp [selectArm, MutPattern.map, MutPattern.bindings]
     | cons a tl ih =>
-      rcases hl a List.mem_cons_self with ⟨p1, p2, b, rfl⟩ | ⟨p, b, rfl⟩
+      rcases hl a List.mem_cons_self with ⟨p1, p2, b, rfl⟩ | ⟨sc', p, b, rfl⟩
       · simp only [List.cons_append, List.map_cons, selectArm, hN]
         exact ih (fun x hx => hl x (List.mem_cons_of_mem _ hx))
       · simp only [List.cons_append, List.map_cons, selectArm, hP]
         exact ih (fun x hx => hl x (List.mem_cons_of_mem _ hx))
   have hallNP : ∀ a' ∈ na ++ ta,
-      (∃ p1 p2 b, a' = (pValN p1 p2, b)) ∨ (∃ p b, a' = (pValP p, b)) := by
+      (∃ p1 p2 b, a' = (pValN p1 p2, b)) ∨ (∃ sc' p b, a' = (pValPtrOf sc' p, b)) := by
     intro a' ha'
     rcases List.mem_append.mp ha' with h1 | h2
     · exact Or.inl (hnatAll a' h1)
@@ -3273,7 +3963,7 @@ private theorem evalExpr_projE_backward
             · have hnot0 : n ≠ 0 := by
                 intro hn0
                 subst hn0
-                have heq := (hU64.lo_hi_eq_iff sc PrimSpec.U64Val.zero).mpr rfl
+                have heq := (hU64.lo_hi_eq_iff scCast PrimSpec.U64Val.zero).mpr rfl
                 exact h0 ⟨heq.1.symm, heq.2.symm⟩
               obtain ⟨rfl, rfl⟩ := selectArm_tuple_zero_ne h0 hselT
               obtain ⟨vsP, bsP, midP, hcallPred, hpatP, hvalN⟩ := evalExpr_letTuple_inv hbrT
@@ -3282,7 +3972,7 @@ private theorem evalExpr_projE_backward
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
               obtain ⟨rfl, rfl, _, ⟨plo, phi, hresP, hU64Pred⟩, _⟩ :=
-                PrimSpec.p_pred_sound rt.hasPrims sc hU64 hfnPred
+                PrimSpec.p_pred_sound rt.hasPrims scCast hU64 hfnPred
               simp only [MutValue.tuple.injEq] at hresP; subst hresP
               simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
                 pure, List.cons_append, List.nil_append, Option.some.injEq] at hpatP
@@ -3302,7 +3992,7 @@ private theorem evalExpr_projE_backward
         · have hnatNil : na = [] := by rw [← hnatDef]; simp [natArm, hsucc]
           rw [hnatNil, List.nil_append] at hsel
           have htblSkip : ∀ (l : List (MutPattern Nat × MutExpr Nat)),
-              (∀ a' ∈ l, ∃ p b, a' = (pValP p, b)) →
+              (∀ a' ∈ l, ∃ sc' p b, a' = (pValPtrOf sc' p, b)) →
               selectArm (.construct valEnumName "N" [.field lo, .field hi] : MutSourceValue F)
                 ((l ++ [(MutPattern.wildcard, trapValE "proj: invalid value")]).map
                   fun (arm : MutPattern Nat × MutExpr Nat) =>
@@ -3312,9 +4002,9 @@ private theorem evalExpr_projE_backward
             induction l with
             | nil => simp [selectArm, MutPattern.map, MutPattern.bindings]
             | cons a tl ih =>
-              obtain ⟨p, b, rfl⟩ := hl a List.mem_cons_self
-              simp only [List.cons_append, List.map_cons, selectArm, pValP, MutPattern.map,
-                MutPattern.bindings]
+              obtain ⟨sc', p, b, rfl⟩ := hl a List.mem_cons_self
+              simp only [List.cons_append, List.map_cons, selectArm, pValPtrOf, MutPattern.map,
+                MutPattern.bindings, valPtrCtorOf_ne_N sc', and_false, ↓reduceIte]
               exact ih (fun x hx => hl x (List.mem_cons_of_mem _ hx))
           rw [htblSkip ta htblAll] at hsel
           simp only [Option.some.injEq, Prod.mk.injEq] at hsel
@@ -3323,21 +4013,24 @@ private theorem evalExpr_projE_backward
       | ctor0 _ _ _ _ =>
         rw [hskipNonNP _ (na ++ ta)
           (fun _ _ => by simp [pValN, MutPattern.map, MutPattern.bindings])
-          (fun _ => by simp [pValP, MutPattern.map, MutPattern.bindings]) hallNP] at hsel
+          (fun sc' _ => by simp [pValPtrOf, MutPattern.map, MutPattern.bindings, valPtrCtorOf_ne_C0 sc'])
+          hallNP] at hsel
         simp only [Option.some.injEq, Prod.mk.injEq] at hsel
         obtain ⟨rfl, rfl⟩ := hsel
         exact False.elim (trapValE_impossible hbr)
       | arr0 =>
         rw [hskipNonNP _ (na ++ ta)
           (fun _ _ => by simp [pValN, MutPattern.map, MutPattern.bindings])
-          (fun _ => by simp [pValP, MutPattern.map, MutPattern.bindings]) hallNP] at hsel
+          (fun sc' _ => by simp [pValPtrOf, MutPattern.map, MutPattern.bindings, valPtrCtorOf_ne_Arr0 sc'])
+          hallNP] at hsel
         simp only [Option.some.injEq, Prod.mk.injEq] at hsel
         obtain ⟨rfl, rfl⟩ := hsel
         exact False.elim (trapValE_impossible hbr)
       | erased =>
         rw [hskipNonNP _ (na ++ ta)
           (fun _ _ => by simp [pValN, MutPattern.map, MutPattern.bindings])
-          (fun _ => by simp [pValP, MutPattern.map, MutPattern.bindings]) hallNP] at hsel
+          (fun sc' _ => by simp [pValPtrOf, MutPattern.map, MutPattern.bindings, valPtrCtorOf_ne_E sc'])
+          hallNP] at hsel
         simp only [Option.some.injEq, Prod.mk.injEq] at hsel
         obtain ⟨rfl, rfl⟩ := hsel
         exact False.elim (trapValE_impossible hbr)
@@ -3349,10 +4042,12 @@ private theorem evalExpr_projE_backward
         obtain ⟨l, rfl, hφl⟩ := hlocL
         have hskipNat : ∀ (l₁ l₂ : List (MutPattern Nat × MutExpr Nat)),
             (∀ a' ∈ l₁, ∃ p1 p2 b, a' = (pValN p1 p2, b)) →
-            selectArm (.construct valEnumName "P" [cellPtr cellAddr a] : MutSourceValue F)
+            selectArm (.construct valEnumName (valPtrCtorOf (cellClass a))
+                [cellPtrOf (cellClass a) cellAddr a] : MutSourceValue F)
               ((l₁ ++ l₂).map fun (arm : MutPattern Nat × MutExpr Nat) =>
                 (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
-              selectArm (.construct valEnumName "P" [cellPtr cellAddr a] : MutSourceValue F)
+              selectArm (.construct valEnumName (valPtrCtorOf (cellClass a))
+                  [cellPtrOf (cellClass a) cellAddr a] : MutSourceValue F)
                 (l₂.map fun (arm : MutPattern Nat × MutExpr Nat) =>
                   (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) := by
           intro l₁ l₂ hl₁
@@ -3361,7 +4056,7 @@ private theorem evalExpr_projE_backward
           | cons a' tl ih =>
             obtain ⟨p1, p2, b, rfl⟩ := hl₁ a' List.mem_cons_self
             simp only [List.cons_append, List.map_cons, selectArm, pValN, MutPattern.map,
-              MutPattern.bindings]
+              MutPattern.bindings, valPtrCtorOf_ne_N_symm_aux, and_false, ↓reduceIte]
             exact ih (fun x hx => hl₁ x (List.mem_cons_of_mem _ hx))
         rw [List.append_assoc, hskipNat na _ hnatAll] at hsel
         cases hce : cx.ctorEntry? key with
@@ -3378,91 +4073,125 @@ private theorem evalExpr_projE_backward
           by_cases hi : i < entry.arity
           · simp only [hi, ↓reduceIte] at htblDef
             subst htblDef
-            simp only [List.cons_append, List.map_cons, List.map_nil, selectArm, pValP, MutPattern.map,
-              MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
-              and_self, ↓reduceIte, List.nil_append] at hsel
-            obtain ⟨rfl, rfl⟩ := hsel
-            simp only [MutExpr.map, MutPattern.map, varE, pCellLive, pCellFree, pBodyCtor,
-              List.map_cons, List.map_nil] at hbr
-            cases hbr with
-            | matchValue hreadP hselP hbrP =>
-              obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
-              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-              obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-              simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-              obtain ⟨rfl, rfl⟩ := hpEq
-              obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
-              cases hpcEnc with
-              | free _ =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
-                  Option.bind, pure, List.append_nil] at hselP
-                obtain ⟨rfl, rfl⟩ := hselP
-                exact False.elim (trapValE_impossible hbrP)
-              | @live rc pb mvBody _ _ hBody =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
-                  Option.bind, pure, List.nil_append] at hselP
-                obtain ⟨rfl, rfl⟩ := hselP
-                cases hbrP with
-                | matchValue hscrutB hselB hbrB =>
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
-                  cases hBody with
-                  | arr _ _ _ _ _ _ _ _ _ =>
-                    simp only [selectArm, MutPattern.bindings, bodyCtorName_ne_arr idx, and_false,
-                      ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselB
-                    obtain ⟨rfl, rfl⟩ := hselB
-                    exact False.elim (trapValE_impossible hbrB)
-                  | @mk idx' entry' fieldVals _ hEntry' hArityPos' hCtorAr' hFieldsLen' hFieldsEnc =>
-                    by_cases hidxEq : idx' = idx
-                    · subst hidxEq
-                      obtain ⟨hkeyEq, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
-                      subst hentryEq
-                      have hfvLen : fieldVals.length = entry'.arity :=
-                        hFieldsEnc.length_eq.symm.trans hFieldsLen'
-                      have hmapPats :
-                          (((List.range entry'.arity).map fun j =>
-                              if j = i then MutPattern.bind "_v" else MutPattern.wildcard).map
-                            (MutPattern.map (Nat.cast : Nat → F))) =
-                          ((List.range fieldVals.length).map fun j =>
-                            if j = i then (MutPattern.bind "_v" : MutPattern F) else MutPattern.wildcard) := by
-                        rw [hfvLen, List.map_map]
-                        apply List.map_congr_left
-                        intro j _
-                        by_cases hji : j = i <;> simp [hji, MutPattern.map]
-                      have hiFv : i < fieldVals.length := hfvLen ▸ hi
-                      simp only [selectArm, MutPattern.bindings, hmapPats, and_self,
-                        bindingsList_projPats hiFv, ↓reduceIte, Option.some.injEq,
-                        Prod.mk.injEq] at hselB
-                      obtain ⟨rfl, rfl⟩ := hselB
-                      obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrB rfl
-                      cases hfin
-                      obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
-                      obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
-                      rw [hstCell] at hcell₀
-                      simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
-                      obtain ⟨_, rfl⟩ := hcell₀
-                      obtain ⟨ws, _, hlocAsCtor, hwyAsCtor, hforDen⟩ :=
-                        evalRhs_den_loc_asCtor (K := cx.F.known) hcl hden
-                      have hbKey : b.ctor.key = key := by rw [← hbodyRel.1]; exact hkeyEq
-                      have hbLen : b.fields.length = entry'.arity :=
-                        hbodyRel.2.length_eq.trans hFieldsLen'
-                      have hiB : i < b.fields.length := hbLen ▸ hi
-                      have hvrI : ValRel φ (b.fields[i]) (pb.fields[i]'(hFieldsLen'.symm ▸ hi)) :=
-                        Forall₂_getElem? hbodyRel.2 hiB
-                      have hencI : EncVal cx.F.ctors cellAddr (pb.fields[i]'(hFieldsLen'.symm ▸ hi))
-                          (fieldVals[i]'hiFv) :=
-                        Forall₂_getElem? hFieldsEnc (hFieldsLen'.symm ▸ hi)
-                      have hcanI : PhysVal.canonicalCtor cx.F.ctors (pb.fields[i]'(hFieldsLen'.symm ▸ hi)) :=
-                        (hcanonS a rc pb hstCell).2 _ (List.getElem_mem _)
-                      have hgetB : b.fields[i]? = some (b.fields[i]) := List.getElem?_eq_getElem hiB
-                      obtain ⟨w, hgetW, hdenW⟩ := hforDen.get hgetB
-                      refine ⟨rfl, rfl, b.fields, ws, b.fields[i], w, pb.fields[i]'(hFieldsLen'.symm ▸ hi),
-                        hbKey ▸ hlocAsCtor, hgetB, hbKey ▸ hwyAsCtor, hgetW, hdenW, hvrI, hencI, hcanI⟩
-                    · have hneNm : bodyCtorName idx ≠ bodyCtorName idx' :=
-                        fun he => hidxEq (bodyCtorName_inj he).symm
-                      simp only [selectArm, MutPattern.bindings, hneNm, and_false, ↓reduceIte,
+            by_cases hclsEq : sizeClassOfArity entry.arity = cellClass a
+            · rw [hclsEq] at hsel
+              simp only [List.cons_append, List.map_cons, List.map_nil, selectArm, pValPtrOf,
+                MutPattern.map, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+                pure, and_self, ↓reduceIte, List.nil_append] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              simp only [MutExpr.map, MutPattern.map, varE, pCellLiveOf, pCellFreeOf, pBodyArity,
+                List.map_cons, List.map_nil] at hbr
+              cases hbr with
+              | matchValue hreadP hselP hbrP =>
+                obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+                obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+                simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+                obtain ⟨rfl, rfl⟩ := hpEq
+                obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+                cases hpcEnc with
+                | free _ =>
+                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
+                    Option.bind, pure, List.append_nil] at hselP
+                  obtain ⟨rfl, rfl⟩ := hselP
+                  exact False.elim (trapValE_impossible hbrP)
+                | @live rc pb mvBody _ _ hBody =>
+                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
+                    Option.bind, pure, List.nil_append] at hselP
+                  obtain ⟨rfl, rfl⟩ := hselP
+                  cases hbrP with
+                  | matchValue hscrutB hselB hbrB =>
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
+                    generalize hscA : cellClass a = scA at hBody hselB
+                    cases hBody with
+                    | shell _ _ _ =>
+                      simp only [selectArm, MutPattern.bindings,
+                        arityCtorName_ne_shell entry.arity, and_false, ↓reduceIte,
                         Option.some.injEq, Prod.mk.injEq] at hselB
                       obtain ⟨rfl, rfl⟩ := hselB
                       exact False.elim (trapValE_impossible hbrB)
+                    | arr _ _ _ _ _ _ _ _ _ =>
+                      simp only [selectArm, MutPattern.bindings,
+                        arityCtorName_ne_arr entry.arity, and_false, ↓reduceIte,
+                        Option.some.injEq, Prod.mk.injEq] at hselB
+                      obtain ⟨rfl, rfl⟩ := hselB
+                      exact False.elim (trapValE_impossible hbrB)
+                    | @ctor _ idx' entry' fieldVals _ _ hEntry' _ _ _ hFieldsLen' hFieldsEnc =>
+                      by_cases harEq : entry'.arity = entry.arity
+                      · by_cases hidxF : ((idx : Nat) : F) = (idx' : F)
+                        · have hidxLt : idx < cx.F.ctors.length :=
+                            (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hce).1).1
+                          have hidx'Lt : idx' < cx.F.ctors.length :=
+                            (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hEntry').1).1
+                          have hidxEq : idx = idx' :=
+                            smallCast_rc_inj scCast
+                              (Nat.lt_trans hidxLt rt.ctorsSmall)
+                              (Nat.lt_trans hidx'Lt rt.ctorsSmall) hidxF
+                          subst hidxEq
+                          obtain ⟨hkeyEq, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
+                          subst hentryEq
+                          have hfvLen : fieldVals.length = entry'.arity :=
+                            hFieldsEnc.length_eq.symm.trans hFieldsLen'
+                          have hmapPats :
+                              (((List.range entry'.arity).map fun j =>
+                                  if j = i then MutPattern.bind "_v" else MutPattern.wildcard).map
+                                (MutPattern.map (Nat.cast : Nat → F))) =
+                              ((List.range fieldVals.length).map fun j =>
+                                if j = i then (MutPattern.bind "_v" : MutPattern F) else MutPattern.wildcard) := by
+                            rw [hfvLen, List.map_map]
+                            apply List.map_congr_left
+                            intro j _
+                            by_cases hji : j = i <;> simp [hji, MutPattern.map]
+                          have hiFv : i < fieldVals.length := hfvLen ▸ hi
+                          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                            hmapPats, and_self, bind, Option.bind, pure, ↓reduceIte,
+                            bindingsList_projPats hiFv, List.nil_append,
+                            Option.some.injEq, Prod.mk.injEq] at hselB
+                          obtain ⟨rfl, rfl⟩ := hselB
+                          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hbrB rfl
+                          cases hfin
+                          obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
+                          obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
+                          rw [hstCell] at hcell₀
+                          simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
+                          obtain ⟨_, rfl⟩ := hcell₀
+                          obtain ⟨ws, _, hlocAsCtor, hwyAsCtor, hforDen⟩ :=
+                            evalRhs_den_loc_asCtor (K := cx.F.known) hcl hden
+                          have hbKey : b.ctor.key = key := by rw [← hbodyRel.1]; exact hkeyEq
+                          have hbLen : b.fields.length = entry'.arity :=
+                            hbodyRel.2.length_eq.trans hFieldsLen'
+                          have hiB : i < b.fields.length := hbLen ▸ hi
+                          have hvrI : ValRel φ (b.fields[i]) (pb.fields[i]'(hFieldsLen'.symm ▸ hi)) :=
+                            Forall₂_getElem? hbodyRel.2 hiB
+                          have hencI : EncVal cx.F.ctors cellAddr cellClass
+                              (pb.fields[i]'(hFieldsLen'.symm ▸ hi)) (fieldVals[i]'hiFv) :=
+                            Forall₂_getElem? hFieldsEnc (hFieldsLen'.symm ▸ hi)
+                          have hcanI : PhysVal.canonicalCtor cx.F.ctors
+                              (pb.fields[i]'(hFieldsLen'.symm ▸ hi)) :=
+                            (hcanonS a rc pb hstCell).2 _ (List.getElem_mem _)
+                          have hgetB : b.fields[i]? = some (b.fields[i]) :=
+                            List.getElem?_eq_getElem hiB
+                          obtain ⟨w, hgetW, hdenW⟩ := hforDen.get hgetB
+                          refine ⟨rfl, rfl, b.fields, ws, b.fields[i], w,
+                            pb.fields[i]'(hFieldsLen'.symm ▸ hi),
+                            hbKey ▸ hlocAsCtor, hgetB, hbKey ▸ hwyAsCtor, hgetW,
+                            hdenW, hvrI, hencI, hcanI⟩
+                        · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                            harEq, hidxF, and_self, bind, Option.bind, ↓reduceIte,
+                            Option.some.injEq, Prod.mk.injEq] at hselB
+                          obtain ⟨rfl, rfl⟩ := hselB
+                          exact False.elim (trapValE_impossible hbrB)
+                      · have hneNm : arityCtorName entry.arity ≠ arityCtorName entry'.arity :=
+                          fun he => harEq (arityCtorName_inj he).symm
+                        simp only [selectArm, MutPattern.bindings, hneNm, and_false, ↓reduceIte,
+                          Option.some.injEq, Prod.mk.injEq] at hselB
+                        obtain ⟨rfl, rfl⟩ := hselB
+                        exact False.elim (trapValE_impossible hbrB)
+            · have hneCtor : valPtrCtorOf (sizeClassOfArity entry.arity) ≠ valPtrCtorOf (cellClass a) :=
+                fun he => hclsEq (valPtrCtorOf_inj he)
+              simp [selectArm, pValPtrOf, MutPattern.map, MutPattern.bindings, hneCtor] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              exact False.elim (trapValE_impossible hbr)
           · simp only [hi, ↓reduceIte] at htblDef
             subst htblDef
             simp only [List.nil_append, List.map_cons, List.map_nil, selectArm, MutPattern.map,
@@ -3605,7 +4334,8 @@ private theorem evalExpr_checkWidthE_backward
     exact ⟨hlt, hcont⟩
 
 private theorem evalExpr_maskWidthE_backward
-    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat}
+    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     (hp : PrimSpec.HasPrims prog) (sc : PrimSpec.SmallCast F)
     {locals : MutEnvironment F Nat} {w : IxCC.Src.Width} {loVar hiVar : String}
     {lo hi : F} {a : Nat}
@@ -3616,7 +4346,7 @@ private theorem evalExpr_maskWidthE_backward
     (hev : EvalExpr prog locals ((maskWidthE w (varE loVar) (varE hiVar)).map Nat.cast)
       (heap, ram) mvRes (heap', ram')) :
     heap' = heap ∧ ram' = ram ∧
-    EncVal ctors cellAddr (.imm (.lit (.nat (a % w.size)))) mvRes := by
+    EncVal ctors cellAddr cellClass (.imm (.lit (.nat (a % w.size)))) mvRes := by
   cases w with
   | w64 =>
     simp only [maskWidthE, valNE, varE, MutExpr.map, List.map_cons, List.map_nil] at hev
@@ -3664,32 +4394,25 @@ private theorem evalExpr_maskWidthE_backward
     cases hst
     exact ⟨rfl, rfl, .nat hU⟩
   | w32 =>
-    simp only [maskWidthE, valNE, varE, MutExpr.map, MutPattern.map, List.map_cons,
-      List.map_nil] at hev
-    obtain ⟨vsM, bsM, midM, hcall, hpat, hval⟩ := evalExpr_letTuple_inv hev
-    rcases midM with ⟨hm, rm⟩
-    obtain ⟨v1, v2, _, _, hv1, hv2, hfn⟩ := evalExpr_call2_inv hcall
+    simp only [maskWidthE, valNE, varE, litE, MutExpr.map, List.map_cons, List.map_nil] at hev
+    obtain ⟨v1, v2, _, hv1, hv2, rfl⟩ := evalExpr_construct2_inv hev
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 hlo
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 hhi
-    obtain ⟨rfl, rfl, rlo, rhi, hres, hU⟩ := PrimSpec.p_mask32_sound hp ha hfn
-    simp only [MutValue.tuple.injEq] at hres; subst hres
-    simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
-      pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
-    subst hpat
-    obtain ⟨w1, w2, _, hw1, hw2, rfl⟩ := evalExpr_construct2_inv hval
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hw1 rfl
-    obtain ⟨rfl, hst⟩ := evalExpr_var_eq hw2 rfl
+    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv hv2
     cases hst
+    have hU : PrimSpec.U64Val lo ((0 : Nat) : F) (a % (IxCC.Src.Width.w32).size) := by
+      rw [ha.2.1]
+      exact PrimSpec.U64Val.of_lt_limb (Nat.mod_lt a (by decide : 0 < 2 ^ 32))
     exact ⟨rfl, rfl, .nat hU⟩
 
 private theorem evalExpr_wordBinBody_backward
-    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat}
+    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     (hp : PrimSpec.HasPrims prog) (sc : PrimSpec.SmallCast F)
     {locals : MutEnvironment F Nat} {w : IxCC.Src.Width} {op : IxCC.Src.WordOp}
     {alo ahi blo bhi : F} {a b : Nat} {body : MutExpr Nat}
     {heap heap' : MutHeap F} {ram ram' : MutRam F} {mvRes : MutSourceValue F}
     (ha : PrimSpec.U64Val alo ahi a) (hb : PrimSpec.U64Val blo bhi b)
-    (_haLt : a < w.size) (hbLt : b < w.size)
+    (haLt : a < w.size) (hbLt : b < w.size)
     (hloA : locals.find? (·.1 == "_alo") = some ("_alo", .field alo))
     (hhiA : locals.find? (·.1 == "_ahi") = some ("_ahi", .field ahi))
     (hloB : locals.find? (·.1 == "_blo") = some ("_blo", .field blo))
@@ -3698,7 +4421,7 @@ private theorem evalExpr_wordBinBody_backward
     (hev : EvalExpr prog locals (body.map Nat.cast) (heap, ram) mvRes (heap', ram')) :
     heap' = heap ∧ ram' = ram ∧
     op.arity = 2 ∧ op.isDecision = false ∧
-    EncVal ctors cellAddr (.imm (.lit (.nat (op.eval w a b).val))) mvRes := by
+    EncVal ctors cellAddr cellClass (.imm (.lit (.nat (op.eval w a b).val))) mvRes := by
   cases op with
   | add | sub | mul =>
     all_goals
@@ -3720,13 +4443,13 @@ private theorem evalExpr_wordBinBody_backward
       simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
         pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
       subst hpat
-      obtain ⟨rfl, rfl, henc⟩ := evalExpr_maskWidthE_backward (ctors := ctors) (cellAddr := cellAddr)
-        hp sc hU rfl rfl hmask
+      obtain ⟨rfl, rfl, henc⟩ := evalExpr_maskWidthE_backward (ctors := ctors)
+        (cellAddr := cellAddr) (cellClass := cellClass) hp sc hU rfl rfl hmask
       refine ⟨rfl, rfl, rfl, rfl, ?_⟩
       first
         | (rw [word_mod_64_mod_width] at henc; exact henc)
         | (rw [word_sub_wrap_mod w hbLt] at henc; exact henc)
-  | div | mod | land | lor | xor =>
+  | div | mod =>
     all_goals
       simp only [wordBinBody, pure, Except.pure, Except.ok.injEq] at hwb
       subst hwb
@@ -3741,9 +4464,6 @@ private theorem evalExpr_wordBinBody_backward
       first
         | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_div_sound hp sc ha hb hfn)
         | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_mod_sound hp sc ha hb hfn)
-        | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_land_sound hp sc ha hb hfn)
-        | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_lor_sound hp sc ha hb hfn)
-        | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_xor_sound hp sc ha hb hfn)
       simp only [MutValue.tuple.injEq] at hres; subst hres
       simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
         pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
@@ -3753,6 +4473,61 @@ private theorem evalExpr_wordBinBody_backward
       obtain ⟨rfl, hst⟩ := evalExpr_var_eq hw2 rfl
       cases hst
       exact ⟨rfl, rfl, rfl, rfl, .nat hU⟩
+  | land | lor | xor =>
+    all_goals
+      by_cases hw64 : w = .w64
+      · subst hw64
+        simp only [wordBinBody, beq_self_eq_true, ↓reduceIte, pure, Except.pure,
+          Except.ok.injEq] at hwb
+        subst hwb
+        simp only [MutExpr.map, MutPattern.map, varE, valNE, List.map_cons, List.map_nil] at hev
+        obtain ⟨vsR, bsR, midR, hcall, hpat, hval⟩ := evalExpr_letTuple_inv hev
+        rcases midR with ⟨hm, rm⟩
+        obtain ⟨v1, v2, v3, v4, _, _, _, _, hv1, hv2, hv3, hv4, hfn⟩ := evalExpr_call4_inv hcall
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 hloA
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 hhiA
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 hloB
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 hhiB
+        first
+          | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_land_sound hp sc ha hb hfn)
+          | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_lor_sound hp sc ha hb hfn)
+          | (obtain ⟨rfl, rfl, _, ⟨rlo, rhi, hres, hU⟩, _⟩ := PrimSpec.p_xor_sound hp sc ha hb hfn)
+        simp only [MutValue.tuple.injEq] at hres; subst hres
+        simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
+          pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
+        subst hpat
+        obtain ⟨w1, w2, _, hw1, hw2, rfl⟩ := evalExpr_construct2_inv hval
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hw1 rfl
+        obtain ⟨rfl, hst⟩ := evalExpr_var_eq hw2 rfl
+        cases hst
+        exact ⟨rfl, rfl, rfl, rfl, .nat hU⟩
+      · have hwNe : (w == .w64) = false := beq_false_of_ne hw64
+        have hwLe : w.size ≤ limbLimit := by
+          cases w <;> simp [IxCC.Src.Width.size, IxCC.Src.Width.bits, limbLimit] at hw64 ⊢
+        have haLimb : a < limbLimit := Nat.lt_of_lt_of_le haLt hwLe
+        have hbLimb : b < limbLimit := Nat.lt_of_lt_of_le hbLt hwLe
+        have haloEq : alo = (a : F) := by rw [ha.2.1, Nat.mod_eq_of_lt (show a < 2 ^ 32 from haLimb)]
+        have hbloEq : blo = (b : F) := by rw [hb.2.1, Nat.mod_eq_of_lt (show b < 2 ^ 32 from hbLimb)]
+        simp only [wordBinBody, hwNe, Bool.false_eq_true, ↓reduceIte, pure, Except.pure,
+          Except.ok.injEq] at hwb
+        subst hwb
+        simp only [letE, MutExpr.map, MutPattern.map, varE, valNE, litE,
+          List.map_cons, List.map_nil] at hev
+        obtain ⟨vR, midR, hcall, hval⟩ := evalExpr_letBind_inv hev
+        rcases midR with ⟨hm, rm⟩
+        obtain ⟨v1, v2, _, _, hv1, hv2, hfn⟩ := evalExpr_call2_inv hcall
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 hloA
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 hloB
+        rw [haloEq, hbloEq] at hfn
+        first
+          | (obtain ⟨rfl, rfl, hltR, rfl⟩ := PrimSpec.p_land32_sound hp sc haLimb hbLimb hfn)
+          | (obtain ⟨rfl, rfl, hltR, rfl⟩ := PrimSpec.p_lor32_sound hp sc haLimb hbLimb hfn)
+          | (obtain ⟨rfl, rfl, hltR, rfl⟩ := PrimSpec.p_xor32_sound hp sc haLimb hbLimb hfn)
+        obtain ⟨w1, w2, _, hw1, hw2, rfl⟩ := evalExpr_construct2_inv hval
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hw1 rfl
+        obtain ⟨rfl, hst⟩ := evalExpr_literal_inv hw2
+        cases hst
+        exact ⟨rfl, rfl, rfl, rfl, .nat (PrimSpec.U64Val.of_lt_limb hltR)⟩
   | shiftLeft =>
     simp only [wordBinBody, pure, Except.pure, Except.ok.injEq] at hwb
     subst hwb
@@ -3770,8 +4545,8 @@ private theorem evalExpr_wordBinBody_backward
     simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind,
       pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
     subst hpat
-    obtain ⟨rfl, rfl, henc⟩ := evalExpr_maskWidthE_backward (ctors := ctors) (cellAddr := cellAddr)
-      hp sc hU rfl rfl hmask
+    obtain ⟨rfl, rfl, henc⟩ := evalExpr_maskWidthE_backward (ctors := ctors)
+      (cellAddr := cellAddr) (cellClass := cellClass) hp sc hU rfl rfl hmask
     rw [word_mod_64_mod_width] at henc
     exact ⟨rfl, rfl, rfl, rfl, henc⟩
   | shiftRight =>
@@ -3806,14 +4581,15 @@ private theorem evalExpr_wordPrimE_backward
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors listInfo prog)
     {H : IxCC.Own.Heap false} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {vm : VarMap}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     {w : IxCC.Src.Width} {wop : IxCC.Src.WordOp} {args : List IxCC.Fir.Arg} {e : MutExpr Nat}
     {mvRes : MutSourceValue F} {heap heap' : MutHeap F} {ram ram' : MutRam F}
     (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
       IxCC.Own.Proof.Den H v w)
     (henv : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
+        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
     (hwp : wordPrimE vm w wop args = .ok e)
     (hav : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hev : EvalExpr prog locals (e.map Nat.cast) (heap, ram) mvRes (heap', ram')) :
@@ -3824,7 +4600,7 @@ private theorem evalExpr_wordPrimE_backward
         (.prim (.word w wop) args) = .ok (v, H) ∧
       IxCC.Own.Proof.Den H v wv ∧
       ValRel φ v (.imm v) ∧
-      EncVal cx.F.ctors cellAddr (.imm v) mvRes ∧
+      EncVal cx.F.ctors cellAddr cellClass (.imm v) mvRes ∧
       PhysVal.canonicalCtor cx.F.ctors (.imm v) := by
   unfold wordPrimE at hwp
   by_cases hbad : (wop.isDecision || wop.isLimb) = true
@@ -3834,7 +4610,6 @@ private theorem evalExpr_wordPrimE_backward
     · simp only [hlen, ↓reduceIte] at hwp
       have hargsLen : args.length = wop.arity := beq_iff_eq.mp hlen
       obtain ⟨argEs, hargsE, hrest⟩ := Aiur.except_bind_ok.mp hwp
-      -- Split on unary vs binary `wop`
       cases wop with
       | decEq | decLt | decLe | clz64 | mulWideLo | mulWideHi | divWideQ | divWideR
       | addCarryLo | addCarryOut | subBorrowLo | subBorrowOut =>
@@ -3852,7 +4627,7 @@ private theorem evalExpr_wordPrimE_backward
             rw [hmid] at hbr
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings] at hsel
+              simp [selectArm, MutPattern.bindings] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               have hvaEq : va = .lit (.nat na) := by
@@ -3866,7 +4641,7 @@ private theorem evalExpr_wordPrimE_backward
                 pure, List.cons_append, List.nil_append] at hsel
               obtain ⟨rfl, rfl⟩ := hsel
               obtain ⟨rfl, rfl, hencRes⟩ := evalExpr_maskWidthE_backward (ctors := cx.F.ctors)
-                (cellAddr := cellAddr) rt.hasPrims sc hUa rfl rfl hbr
+                (cellAddr := cellAddr) (cellClass := cellClass) rt.hasPrims sc hUa rfl rfl hbr
               have hsem : IxCC.Lam.Prim.sem (.word w .ofNat) [na] = some (.nat (na % w.size)) := by
                 simp [IxCC.Lam.Prim.sem, IxCC.Lam.wordSem, IxCC.Src.WordOp.arity,
                   IxCC.Src.WordOp.isDecision, IxCC.Src.WordOp.eval, IxCC.Src.WordResult.val]
@@ -3891,7 +4666,7 @@ private theorem evalExpr_wordPrimE_backward
             rw [hmid] at hbr
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings] at hsel
+              simp [selectArm, MutPattern.bindings] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               have hvaEq : va = .lit (.nat na) := by
@@ -3934,7 +4709,7 @@ private theorem evalExpr_wordPrimE_backward
             rw [hmid] at hbr
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings] at hsel
+              simp [selectArm, MutPattern.bindings] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               have hvaEq : va = .lit (.nat na) := by
@@ -3967,7 +4742,7 @@ private theorem evalExpr_wordPrimE_backward
                     IxCC.Own.natArgs, hsem, IxCC.Sem.Result.map]
               · simp only [hle, ↓reduceIte] at hcont
                 obtain ⟨rfl, rfl, hencRes⟩ := evalExpr_maskWidthE_backward (ctors := cx.F.ctors)
-                  (cellAddr := cellAddr) rt.hasPrims sc hUa rfl rfl hcont
+                  (cellAddr := cellAddr) (cellClass := cellClass) rt.hasPrims sc hUa rfl rfl hcont
                 have hsem : IxCC.Lam.Prim.sem (.word w (.convert w')) [na] = some (.nat (na % w'.size)) := by
                   simp [IxCC.Lam.Prim.sem, IxCC.Lam.wordSem, IxCC.Src.WordOp.arity,
                     IxCC.Src.WordOp.isDecision, IxCC.Src.WordOp.eval, IxCC.Src.WordResult.val,
@@ -3993,7 +4768,7 @@ private theorem evalExpr_wordPrimE_backward
             rw [hmid] at hbr
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings] at hsel
+              simp [selectArm, MutPattern.bindings] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               have hvaEq : va = .lit (.nat na) := by
@@ -4057,7 +4832,7 @@ private theorem evalExpr_wordPrimE_backward
             rw [hmid] at hbr
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings] at hsel
+              simp [selectArm, MutPattern.bindings] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               have hvaEq : va = .lit (.nat na) := by
@@ -4086,7 +4861,7 @@ private theorem evalExpr_wordPrimE_backward
                 pure, List.cons_append, List.nil_append, Option.some.injEq] at hpat
               subst hpat
               obtain ⟨rfl, rfl, hencRes⟩ := evalExpr_maskWidthE_backward (ctors := cx.F.ctors)
-                (cellAddr := cellAddr) rt.hasPrims sc hUr rfl rfl hmask
+                (cellAddr := cellAddr) (cellClass := cellClass) rt.hasPrims sc hUr rfl rfl hmask
               have hnegEq : ((2 ^ 64 - na + 0) % 2 ^ 64) % w.size = (w.size - na) % w.size := by
                 simpa using word_sub_wrap_mod w (a := 0) haLt
               rw [hnegEq] at hencRes
@@ -4125,13 +4900,12 @@ private theorem evalExpr_wordPrimE_backward
                   (fun y hy => hav y (List.mem_cons_of_mem _ (hy ▸ List.mem_cons_self))) hb'
               cases henca with
               | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind] at hsel
+                simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
                 obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
               | @nat na alo ahi hUa =>
                 cases hencb with
                 | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
-                    Option.bind, pure, List.cons_append, List.nil_append] at hsel
+                  simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
                   obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
                 | @nat nb blo bhi hUb =>
                   have hvaEq : va = .lit (.nat na) := by
@@ -4152,7 +4926,8 @@ private theorem evalExpr_wordPrimE_backward
                   obtain ⟨haLt, hbr1⟩ := evalExpr_checkWidthE_backward rt.hasPrims sc hUa rfl rfl hbr
                   obtain ⟨hbLt, hbr2⟩ := evalExpr_checkWidthE_backward rt.hasPrims sc hUb rfl rfl hbr1
                   obtain ⟨rfl, rfl, har2, hndec, hencRes⟩ :=
-                    evalExpr_wordBinBody_backward (ctors := cx.F.ctors) (cellAddr := cellAddr)
+                    evalExpr_wordBinBody_backward (ctors := cx.F.ctors)
+                      (cellAddr := cellAddr) (cellClass := cellClass)
                       rt.hasPrims sc hUa hUb haLt hbLt rfl rfl rfl rfl hwb hbr2
                   refine ⟨rfl, rfl, .lit (.nat _), .lit (.nat _), ?_, ?_,
                     IxCC.Own.Proof.den_lit H _, rfl, hencRes, trivial⟩
@@ -4171,7 +4946,8 @@ private theorem evalExpr_scalarPrimE_backward
     (hnoArr : ∀ e ∈ cx.F.ctors, e.key ≠ .arr)
     {H : IxCC.Own.Heap false} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {vm : VarMap}
-    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
     {op : IxCC.Lam.Prim} {args : List IxCC.Fir.Arg} {e : MutExpr Nat}
     {mvRes : MutSourceValue F} {heap heap' : MutHeap F} {ram ram' : MutRam F}
     (hnotArr : op.isArr = false)
@@ -4179,7 +4955,7 @@ private theorem evalExpr_scalarPrimE_backward
       IxCC.Own.Proof.Den H v w)
     (henv : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
+        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
     (hprim : primE cx vm op args = .ok e)
     (hav : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hev : EvalExpr prog locals (e.map Nat.cast) (heap, ram) mvRes (heap', ram')) :
@@ -4189,7 +4965,7 @@ private theorem evalExpr_scalarPrimE_backward
       IxCC.Own.Plain.evalRhs { ctors := cx.F.ctors, known := cx.F.known } ρo H (.prim op args) = .ok (v, H) ∧
       IxCC.Own.Proof.Den H v w ∧
       ValRel φ v (.imm v) ∧
-      EncVal cx.F.ctors cellAddr (.imm v) mvRes ∧
+      EncVal cx.F.ctors cellAddr cellClass (.imm v) mvRes ∧
       PhysVal.canonicalCtor cx.F.ctors (.imm v) := by
   cases op with
   | arr _ => cases hnotArr
@@ -4214,7 +4990,7 @@ private theorem evalExpr_scalarPrimE_backward
           rw [hmid] at hbr
           cases henc with
           | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-            simp only [selectArm, MutPattern.bindings] at hsel
+            simp [selectArm, MutPattern.bindings] at hsel
             obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
           | @nat n lo hi hUn =>
             have hvEq : v = .lit (.nat n) := by
@@ -4276,13 +5052,12 @@ private theorem evalExpr_scalarPrimE_backward
                 (fun y hy => hav y (List.mem_cons_of_mem _ (hy ▸ List.mem_cons_self))) hb'
             cases henca with
             | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind] at hsel
+              simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
               obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
             | @nat na alo ahi hUa =>
               cases hencb with
               | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
-                  Option.bind, pure, List.cons_append, List.nil_append] at hsel
+                simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
                 obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
               | @nat nb blo bhi hUb =>
                 have hvaEq : va = .lit (.nat na) := by
@@ -4349,7 +5124,133 @@ private theorem evalExpr_scalarPrimE_backward
                     IxCC.Own.natArgs, hsem, IxCC.Sem.Result.map]
         · simp at hargsLen
       · simp [hlen, throw, throwThe, MonadExceptOf.throw] at hprim
-  | natBeq | natBle | natBlt =>
+  | natBeq =>
+    unfold primE at hprim
+    by_cases hlen : (args.length == 2) = true
+    · simp only [hlen, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hprim
+      have hargsLen : args.length = 2 := beq_iff_eq.mp hlen
+      cases hbi : cx.boolIndices with
+      | none => simp [hbi, throw, throwThe, MonadExceptOf.throw] at hprim
+      | some pidx =>
+        rcases pidx with ⟨trueIdx, falseIdx⟩
+        simp only [hbi] at hprim
+        obtain ⟨argEs, hargsE, hrest⟩ := Aiur.except_bind_ok.mp hprim
+        rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+        · simp at hargsLen
+        · simp at hargsLen
+        · obtain ⟨ea, eb, hea, heb, rfl⟩ := argsE_pair_ok hargsE
+          simp only [Except.ok.injEq] at hrest; subst hrest
+          obtain ⟨kTrue, kFalse, eTrue, eFalse, hkT, hkF, hceT, hceF, haT, haF⟩ :=
+            boolIndices_sound hbi
+          have hNeArrT : kTrue ≠ .arr := by
+            obtain ⟨hg, hk⟩ := ctorEntry?_sound hceT
+            rw [← hk]; exact hnoArr eTrue (List.mem_of_getElem? hg)
+          have hNeArrF : kFalse ≠ .arr := by
+            obtain ⟨hg, hk⟩ := ctorEntry?_sound hceF
+            rw [← hk]; exact hnoArr eFalse (List.mem_of_getElem? hg)
+          simp only [MutExpr.map, MutPattern.map, pValN, valC0E, litE, varE, subE,
+            List.map_cons, List.map_nil] at hev
+          cases hev with
+          | matchValue htup hsel hbr =>
+            obtain ⟨vA, vB, _, ha', hb', rfl⟩ := evalExpr_tuple2_inv htup
+            obtain ⟨rfl, va, wa, pva, hvao, hwaf, hdva, hvra, henca, _⟩ :=
+              evalExpr_argE_backward hden henv hea
+                (fun y hy => hav y (hy ▸ List.mem_cons_self)) ha'
+            obtain ⟨rfl, vb, wb, pvb, hvbo, hwbf, hdvb, hvrb, hencb, _⟩ :=
+              evalExpr_argE_backward hden henv heb
+                (fun y hy => hav y (List.mem_cons_of_mem _ (hy ▸ List.mem_cons_self))) hb'
+            cases henca with
+            | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
+              simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
+            | @nat na alo ahi hUa =>
+              cases hencb with
+              | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
+                simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
+                obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
+              | @nat nb blo bhi hUb =>
+                have hvaEq : va = .lit (.nat na) := by
+                  cases va <;> simp [ValRel] at hvra; exact congrArg RVal.lit hvra.symm
+                have hvbEq : vb = .lit (.nat nb) := by
+                  cases vb <;> simp [ValRel] at hvrb; exact congrArg RVal.lit hvrb.symm
+                subst hvaEq hvbEq
+                have hwaEq : wa = .lit (.nat na) := by
+                  simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
+                    Option.some.injEq] at hdva; exact hdva.symm
+                have hwbEq : wb = .lit (.nat nb) := by
+                  simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
+                    Option.some.injEq] at hdvb; exact hdvb.symm
+                subst hwaEq hwbEq
+                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
+                  Option.bind, pure, List.cons_append, List.nil_append] at hsel
+                obtain ⟨rfl, rfl⟩ := hsel
+                cases hbr with
+                | matchValue hdiff hselB hbrB =>
+                  obtain ⟨vD1, vD2, _, hsub1, hsub2, rfl⟩ := evalExpr_tuple2_inv hdiff
+                  obtain ⟨x1, y1, _, hx1, hy1, hop1⟩ := evalExpr_binary_inv hsub1
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy1 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
+                  obtain ⟨x2, y2, _, hx2, hy2, hop2⟩ := evalExpr_binary_inv hsub2
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx2 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy2 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hop2; subst hop2
+                  by_cases h0 : ((0 : Nat) : F) = alo - blo ∧ ((0 : Nat) : F) = ahi - bhi
+                  · have hloEq : alo = blo := sub_eq_zero.mp (by simpa using h0.1.symm)
+                    have hhiEq : ahi = bhi := sub_eq_zero.mp (by simpa using h0.2.symm)
+                    have hnab : na = nb := (hUa.lo_hi_eq_iff sc hUb).mp ⟨hloEq, hhiEq⟩
+                    have hsem : IxCC.Lam.Prim.sem .natBeq [na, nb] = some (.bool true) := by
+                      simp [IxCC.Lam.Prim.sem, IxCC.Lam.Prim.sem.srcOp,
+                        IxCC.Src.PrimOp.eval2, hnab]
+                    simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
+                      Option.bind, pure, List.append_nil] at hselB
+                    rw [← h0.1, ← h0.2] at hselB
+                    simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselB
+                    obtain ⟨rfl, rfl⟩ := hselB
+                    obtain ⟨vIdx, hvIdx, rfl⟩ := evalExpr_construct1_inv hbrB
+                    obtain ⟨rfl, hfin⟩ := evalExpr_literal_inv hvIdx
+                    cases hfin
+                    obtain ⟨infoT, hofT, hkeyT, harT, hflT⟩ := ctorInfo_ofKey_of_entry hceT haT
+                    refine ⟨rfl, rfl, .ctor0 infoT, .ctor infoT [], ?_, ?_,
+                      IxCC.Own.Proof.den_ctor0 H _, rfl,
+                      .ctor0 (hkeyT ▸ hNeArrT) (hkeyT ▸ hceT) haT hflT,
+                      fun _ => hkeyT ▸ hofT⟩
+                    · simp [IxCC.Fir.evalRhs, IxCC.Fir.evalArgs, hwaf, hwbf,
+                        IxCC.Fir.primResult, IxCC.Fir.natArgs,
+                        hsem, IxCC.Fir.boolVal, hkT, IxCC.Fir.Program.ctorInfo?,
+                        hofT, IxCC.Sem.Result.ofOption]
+                    · rw [IxCC.Own.Plain.evalRhs_of_not_arr _ _ _ (r := .prim .natBeq [a, b]) rfl]
+                      simp [IxCC.Own.evalRhs, IxCC.Own.evalArgs, hvao, hvbo,
+                        IxCC.Own.primResult, IxCC.Own.natArgs, hsem,
+                        IxCC.Own.ctor0Of, hkT, hofT, hflT, IxCC.Sem.Result.ofOption,
+                        IxCC.Sem.Result.map]
+                  · have hne : na ≠ nb := fun he => by
+                      obtain ⟨h1, h2⟩ := (hUa.lo_hi_eq_iff sc hUb).mpr he
+                      exact h0 ⟨by simp [h1], by simp [h2]⟩
+                    have hsem : IxCC.Lam.Prim.sem .natBeq [na, nb] = some (.bool false) := by
+                      simp [IxCC.Lam.Prim.sem, IxCC.Lam.Prim.sem.srcOp,
+                        IxCC.Src.PrimOp.eval2, beq_false_of_ne hne]
+                    obtain ⟨rfl, rfl⟩ := selectArm_tuple_zero_ne h0 hselB
+                    obtain ⟨vIdx, hvIdx, rfl⟩ := evalExpr_construct1_inv hbrB
+                    obtain ⟨rfl, hfin⟩ := evalExpr_literal_inv hvIdx
+                    cases hfin
+                    obtain ⟨infoF, hofF, hkeyF, harF, hflF⟩ := ctorInfo_ofKey_of_entry hceF haF
+                    refine ⟨rfl, rfl, .ctor0 infoF, .ctor infoF [], ?_, ?_,
+                      IxCC.Own.Proof.den_ctor0 H _, rfl,
+                      .ctor0 (hkeyF ▸ hNeArrF) (hkeyF ▸ hceF) haF hflF,
+                      fun _ => hkeyF ▸ hofF⟩
+                    · simp [IxCC.Fir.evalRhs, IxCC.Fir.evalArgs, hwaf, hwbf,
+                        IxCC.Fir.primResult, IxCC.Fir.natArgs,
+                        hsem, IxCC.Fir.boolVal, hkF, IxCC.Fir.Program.ctorInfo?,
+                        hofF, IxCC.Sem.Result.ofOption]
+                    · rw [IxCC.Own.Plain.evalRhs_of_not_arr _ _ _ (r := .prim .natBeq [a, b]) rfl]
+                      simp [IxCC.Own.evalRhs, IxCC.Own.evalArgs, hvao, hvbo,
+                        IxCC.Own.primResult, IxCC.Own.natArgs, hsem,
+                        IxCC.Own.ctor0Of, hkF, hofF, hflF, IxCC.Sem.Result.ofOption,
+                        IxCC.Sem.Result.map]
+        · simp at hargsLen
+    · simp [hlen, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hprim
+  | natBle | natBlt =>
     all_goals
       unfold primE at hprim
       simp only [primInfo, pure, Except.pure, bind, Except.bind] at hprim
@@ -4388,13 +5289,12 @@ private theorem evalExpr_scalarPrimE_backward
                   (fun y hy => hav y (List.mem_cons_of_mem _ (hy ▸ List.mem_cons_self))) hb'
               cases henca with
               | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind] at hsel
+                simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
                 obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
               | @nat na alo ahi hUa =>
                 cases hencb with
                 | ctor0 _ _ _ _ | arr0 | ptr _ | erased =>
-                  simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
-                    Option.bind, pure, List.cons_append, List.nil_append] at hsel
+                  simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
                   obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapValE_impossible hbr)
                 | @nat nb blo bhi hUb =>
                   have hvaEq : va = .lit (.nat na) := by
@@ -4421,9 +5321,6 @@ private theorem evalExpr_scalarPrimE_backward
                     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
                     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
                     first
-                      | (obtain ⟨rfl, rfl, rfl, hsem⟩ :=
-                          PrimSpec.p_beq_sound rt.hasPrims sc hUa hUb hfnOp
-                         generalize hresBool : (na == nb) = resB at hselB hsem)
                       | (obtain ⟨rfl, rfl, rfl, hsem⟩ :=
                           PrimSpec.p_ble_sound rt.hasPrims sc hUa hUb hfnOp
                          generalize hresBool : decide (na ≤ nb) = resB at hselB hsem)
@@ -4482,20 +5379,20 @@ private theorem evalExpr_scalarPrimE_backward
 private theorem evalExpr_arrPrimE_backward
     {prog : MutProgram F} {cx : Cx}
     (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors cx.listIndices prog)
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat} {ext : Nat → Nat} {Γ : Ctx}
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ext : Nat → Nat} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {vm : VarMap} {locals : MutEnvironment F Nat}
     {aop : IxCC.Src.ArrOp} {args : List IxCC.Fir.Arg} {e : MutExpr Nat}
     {mvRes : MutSourceValue F} {heap heap' : MutHeap F} {ram ram' : MutRam F}
     (hsim : SimHeap H st φ fl)
     (hok : HeapOk H)
-    (hram : RamRel cx.F.ctors st cellAddr ram)
+    (hram : RamRel cx.F.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors cx.F.ctors st)
     (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
       IxCC.Own.Proof.Den H v w)
     (henv : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
+        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
     (hflLoc : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
     (hprim : primE cx vm (.arr aop) args = .ok e)
     (hav : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true)
@@ -4503,16 +5400,16 @@ private theorem evalExpr_arrPrimE_backward
       Balance H ext (consumedVals (arrSig aop).args vs))
     (hev : EvalExpr prog locals (e.map Nat.cast) (heap, ram) mvRes (heap', ram')) :
     heap' = heap ∧
-    ∃ vs ws v H' pv' st' φ' fl' cellAddr',
+    ∃ vs ws v H' pv' st' φ' fl' cellAddr' cellClass',
       IxCC.Own.evalArgs ρo args = some vs ∧
       IxCC.Fir.evalArgs ρf args = some ws ∧
       IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws ∧
       evalArr H aop vs (IxCC.Fir.listCtors cx.F.ctors cx.F.known) = .ok (v, H') ∧
       SimHeap H' st' φ' fl' ∧
-      CellAddrExtends cellAddr cellAddr' ∧
-      RamRel cx.F.ctors st' cellAddr' ram' ∧
+      CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+      RamRel cx.F.ctors st' cellAddr' cellClass' ram' ∧
       ValRel φ' v pv' ∧
-      EncVal cx.F.ctors cellAddr' pv' mvRes ∧
+      EncVal cx.F.ctors cellAddr' cellClass' pv' mvRes ∧
       PhysVal.canonicalCtor cx.F.ctors pv' ∧
       PhysState.canonicalCtors cx.F.ctors st' ∧
       (∀ k a, k < H.size → φ' k = some a → φ k = some a) := by
@@ -4524,34 +5421,35 @@ private theorem evalExpr_arrPrimE_backward
     obtain ⟨_, _, _, hpins⟩ := ListPins.of_listCtors rt.ctorsNodup hlc
     exact ⟨fun _ => hpins.hNilOfKey, fun _ => hpins.hConsOfKey⟩
   have hofPhys : ∀ {vs : List RVal} {ws : List IxCC.Fir.Val} {pvs : List PhysVal}
-      {fuel : Nat} {pv' : PhysVal} {st' : PhysState} {cellAddr' : Nat → Nat},
+      {fuel : Nat} {pv' : PhysVal} {st' : PhysState}
+      {cellAddr' : Nat → Nat} {cellClass' : Nat → SizeClass},
       IxCC.Own.evalArgs ρo args = some vs →
       IxCC.Fir.evalArgs ρf args = some ws →
       IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws →
       List.Forall₂ (ValRel φ) vs pvs →
       (∀ pv ∈ pvs, PhysVal.canonicalCtor cx.F.ctors pv) →
       st.evalArr fuel aop pvs lc = some (pv', st') →
-      CellAddrExtends cellAddr cellAddr' →
-      EncVal cx.F.ctors cellAddr' pv' mvRes →
-      RamRel cx.F.ctors st' cellAddr' ram' →
-      ∃ vs' ws' v H' pv'' st'' φ' fl' cellAddr'',
+      CellAddrExtends cellAddr cellClass cellAddr' cellClass' →
+      EncVal cx.F.ctors cellAddr' cellClass' pv' mvRes →
+      RamRel cx.F.ctors st' cellAddr' cellClass' ram' →
+      ∃ vs' ws' v H' pv'' st'' φ' fl' cellAddr'' cellClass'',
         IxCC.Own.evalArgs ρo args = some vs' ∧
         IxCC.Fir.evalArgs ρf args = some ws' ∧
         IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs' ws' ∧
         evalArr H aop vs' lc = .ok (v, H') ∧
         SimHeap H' st'' φ' fl' ∧
-        CellAddrExtends cellAddr cellAddr'' ∧
-        RamRel cx.F.ctors st'' cellAddr'' ram' ∧
+        CellAddrExtends cellAddr cellClass cellAddr'' cellClass'' ∧
+        RamRel cx.F.ctors st'' cellAddr'' cellClass'' ram' ∧
         ValRel φ' v pv'' ∧
-        EncVal cx.F.ctors cellAddr'' pv'' mvRes ∧
+        EncVal cx.F.ctors cellAddr'' cellClass'' pv'' mvRes ∧
         PhysVal.canonicalCtor cx.F.ctors pv'' ∧
         PhysState.canonicalCtors cx.F.ctors st'' ∧
         (∀ k a, k < H.size → φ' k = some a → φ k = some a) := by
-    intro vs ws pvs fuel pv' st' cellAddr' hvs hws hds hvrs hcans hphys hext henc hram'
+    intro vs ws pvs fuel pv' st' cellAddr' cellClass' hvs hws hds hvrs hcans hphys hext henc hram'
     obtain ⟨rv, H', φ', fl', hevArr, hsim', hvr', _, _, hsub, _, _⟩ :=
       simHeap_evalArr_backward hsim hok hvrs (hbalCons vs hvs) hphys
     obtain ⟨hcanV', hcanS'⟩ := canonicalCtors_evalArr hcanonS hcans hlcCanon hphys
-    exact ⟨vs, ws, rv, H', pv', st', φ', fl', cellAddr',
+    exact ⟨vs, ws, rv, H', pv', st', φ', fl', cellAddr', cellClass',
       hvs, hws, hds, hevArr, hsim', hext, hram', hvr', henc, hcanV', hcanS', hsub⟩
   simp only [primE] at hprim
   obtain ⟨⟨fnName, arity, needsFl⟩, hinfo, hrest1⟩ := Aiur.except_bind_ok.mp hprim
@@ -4576,7 +5474,7 @@ private theorem evalExpr_arrPrimE_backward
         | cons hencCap hnil =>
           cases hnil
           obtain ⟨rfl, rfl, hphysAll, hencRes⟩ := rt_arr_empty_spec rt hfn hencCap
-          exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _) hencRes hram⟩
+          exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _ _) hencRes hram⟩
       · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | size =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4591,7 +5489,7 @@ private theorem evalExpr_arrPrimE_backward
         | cons hencA hnil =>
           cases hnil
           obtain ⟨rfl, rfl, pv', hphysAll, hencRes⟩ := rt_arr_size_spec rt hfn hram hencA
-          exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _) hencRes hram⟩
+          exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _ _) hencRes hram⟩
       · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | get =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4609,7 +5507,7 @@ private theorem evalExpr_arrPrimE_backward
           | cons hencI hnil =>
             cases hnil
             obtain ⟨rfl, rfl, pv', hphysAll, hencRes⟩ := rt_arr_get_spec sc rt hfn hram hencA hencI
-            exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _) hencRes hram⟩
+            exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) (.refl _ _) hencRes hram⟩
       · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | replicate =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4629,7 +5527,7 @@ private theorem evalExpr_arrPrimE_backward
             cases h1 with
             | cons hencV hnil =>
               cases hnil
-              obtain ⟨rfl, n, pv', st', cellAddr', rfl, _, hext, hencRes, hram', hcases⟩ :=
+              obtain ⟨rfl, n, pv', st', cellAddr', cellClass', rfl, _, hext, hencRes, hram', hcases⟩ :=
                 rt_arr_replicate_spec sc rt hfn hram hencN hencV
               refine ⟨rfl, ?_⟩
               rcases hcases with ⟨_, fuel, hphysAll⟩ | ⟨rfl, a, rfl, hal⟩ | ⟨hn2, st₁, a, hinc, rfl, hal⟩
@@ -4656,7 +5554,8 @@ private theorem evalExpr_arrPrimE_backward
                         (fun u hu => by
                           simp only [physArrBody, List.mem_singleton] at hu; subst hu
                           exact hcans u (by simp)) hal
-                    exact ⟨[.lit (.nat 1), vV], ws, .loc H.size, H', .ptr a, st', φ', fl', cellAddr',
+                    exact ⟨[.lit (.nat 1), vV], ws, .loc H.size, H', .ptr a, st', φ', fl',
+                      cellAddr', cellClass',
                       hvs, hws, hds, hevArr, hsim', hext, hram', hvr', hencRes, trivial, hcanS', hsub⟩
               · cases hvrs with
                 | cons hvrN hvr1 =>
@@ -4691,7 +5590,8 @@ private theorem evalExpr_arrPrimE_backward
                           simp only [physArrBody] at hu
                           rw [List.eq_of_mem_replicate hu]
                           exact hcans pvV (by simp)) hal
-                    exact ⟨[.lit (.nat (m + 1)), vV], ws, .loc H.size, H', .ptr a, st', φ', fl', cellAddr',
+                    exact ⟨[.lit (.nat (m + 1)), vV], ws, .loc H.size, H', .ptr a, st', φ', fl',
+                      cellAddr', cellClass',
                       hvs, hws, hds, hevArr, hsim', hext, hram', hvr', hencRes, trivial, hcanS', hsub⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | set =>
@@ -4715,7 +5615,7 @@ private theorem evalExpr_arrPrimE_backward
               cases h2 with
               | cons hencV hnil =>
                 cases hnil
-                obtain ⟨rfl, pv', st', cellAddr', hext, hencRes, hram', hcases⟩ :=
+                obtain ⟨rfl, pv', st', cellAddr', cellClass', hext, hencRes, hram', hcases⟩ :=
                   rt_arr_set_spec sc rt hfn hram hencA hencI hencV
                 refine ⟨rfl, ?_⟩
                 rcases hcases with ⟨fuel, hphysAll⟩ |
@@ -4779,8 +5679,8 @@ private theorem evalExpr_arrPrimE_backward
                               · exact (hcanonS a (rc + 2) pb hcellA).2 u hm
                               · exact hcans u (by simp)) hal
                         exact ⟨[.loc l, .lit (.nat idx), vV], ws, .loc H.size, H', .ptr aNew, st',
-                          φ', fl', cellAddr', hvs, hws, hds, hevArr, hsim', hext, hram', hvr',
-                          hencRes, trivial, hcanS', hsub⟩
+                          φ', fl', cellAddr', cellClass', hvs, hws, hds, hevArr, hsim', hext,
+                          hram', hvr', hencRes, trivial, hcanS', hsub⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | push =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4800,7 +5700,7 @@ private theorem evalExpr_arrPrimE_backward
             cases h1 with
             | cons hencV hnil =>
               cases hnil
-              obtain ⟨rfl, pv', st', cellAddr', hext, hencRes, hram', hcases⟩ :=
+              obtain ⟨rfl, pv', st', cellAddr', cellClass', hext, hencRes, hram', hcases⟩ :=
                 rt_arr_push_spec sc rt hfn hram hencA hencV
               refine ⟨rfl, ?_⟩
               rcases hcases with ⟨a, rfl, rfl, hal⟩ | ⟨fuel, hphysAll⟩ |
@@ -4829,8 +5729,8 @@ private theorem evalExpr_arrPrimE_backward
                           simp only [physArrBody, List.mem_singleton] at hu; subst hu
                           exact hcans u (by simp)) hal
                     exact ⟨[.ctor0 (IxCC.Fir.arrInfo 0), vV], ws, .loc H.size, H', .ptr a, st',
-                      φ', fl', cellAddr', hvs, hws, hds, hevArr, hsim', hext, hram', hvr',
-                      hencRes, trivial, hcanS', hsub⟩
+                      φ', fl', cellAddr', cellClass', hvs, hws, hds, hevArr, hsim', hext,
+                      hram', hvr', hencRes, trivial, hcanS', hsub⟩
               · exact hofPhys hvs hws hds hvrs hcans (hphysAll lc) hext hencRes hram'
               · cases hvrs with
                 | cons hvrA hvr1 =>
@@ -4877,8 +5777,9 @@ private theorem evalExpr_arrPrimE_backward
                           rcases hu with hm | rfl
                           · exact (hcanonS a (rc + 2) pb hcellA).2 u hm
                           · exact hcans u (by simp)) hal
-                    exact ⟨[.loc l, vV], ws, .loc H.size, H', .ptr aNew, st', φ', fl', cellAddr',
-                      hvs, hws, hds, hevArr, hsim', hext, hram', hvr', hencRes, trivial, hcanS', hsub⟩
+                    exact ⟨[.loc l, vV], ws, .loc H.size, H', .ptr aNew, st', φ', fl',
+                      cellAddr', cellClass', hvs, hws, hds, hevArr, hsim', hext, hram',
+                      hvr', hencRes, trivial, hcanS', hsub⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | pop =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4895,7 +5796,7 @@ private theorem evalExpr_arrPrimE_backward
         · cases hencs with
           | cons hencA hnil =>
             cases hnil
-            obtain ⟨rfl, pv', st', cellAddr', hext, hencRes, hram', hcases⟩ :=
+            obtain ⟨rfl, pv', st', cellAddr', cellClass', hext, hencRes, hram', hcases⟩ :=
               rt_arr_pop_spec sc rt hfn hram hencA
             refine ⟨rfl, ?_⟩
             rcases hcases with ⟨fuel, hphysAll⟩ |
@@ -4945,8 +5846,9 @@ private theorem evalExpr_arrPrimE_backward
                     (fun u hu => by
                       simp only [physArrBody] at hu
                       exact (hcanonS a (rc + 2) pb hcellA).2 u (List.dropLast_subset _ hu)) hal
-                exact ⟨[.loc l], ws, .loc H.size, H', .ptr aNew, st', φ', fl', cellAddr',
-                  hvs, hws, hds, hevArr, hsim', hext, hram', hvr', hencRes, trivial, hcanS', hsub⟩
+                exact ⟨[.loc l], ws, .loc H.size, H', .ptr aNew, st', φ', fl',
+                  cellAddr', cellClass', hvs, hws, hds, hevArr, hsim', hext, hram',
+                  hvr', hencRes, trivial, hcanS', hsub⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
     | append =>
       simp only [arrPrimInfo, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hinfo
@@ -4966,7 +5868,7 @@ private theorem evalExpr_arrPrimE_backward
             cases h1 with
             | cons hencB hnil =>
               cases hnil
-              obtain ⟨rfl, fuel, pv', st', cellAddr', hphysAll, hext, hencRes, hram'⟩ :=
+              obtain ⟨rfl, fuel, pv', st', cellAddr', cellClass', hphysAll, hext, hencRes, hram'⟩ :=
                 rt_arr_append_spec sc rt hfn hram hencA hencB
               exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) hext hencRes hram'⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
@@ -4991,7 +5893,7 @@ private theorem evalExpr_arrPrimE_backward
               cases h2 with
               | cons hencT hnil =>
                 cases hnil
-                obtain ⟨rfl, pv', st', cellAddr', hphysAll, hext, hencRes, hram'⟩ :=
+                obtain ⟨rfl, pv', st', cellAddr', cellClass', hphysAll, hext, hencRes, hram'⟩ :=
                   rt_arr_extract_spec sc rt hfn hram hencA hencS hencT
                 exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) hext hencRes hram'⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
@@ -5022,7 +5924,7 @@ private theorem evalExpr_arrPrimE_backward
                   cases h4 with
                   | cons he5 hnil =>
                     cases hnil
-                    obtain ⟨rfl, fuel, pv', st', cellAddr', hphysAll, hext, hencRes, hram'⟩ :=
+                    obtain ⟨rfl, fuel, pv', st', cellAddr', cellClass', hphysAll, hext, hencRes, hram'⟩ :=
                       rt_arr_copy_slice_spec sc rt hfn hram he1 he2 he3 he4 he5
                     exact ⟨rfl, hofPhys hvs hws hds hvrs hcans (hphysAll lc) hext hencRes hram'⟩
         · have := hvrs.length_eq.symm.trans (hds.length.trans (firEvalArgs_length hws)); simp [hargsLen] at this
@@ -5044,7 +5946,7 @@ private theorem evalExpr_arrPrimE_backward
             obtain ⟨nilIdx, consIdx, hli⟩ := rt_arr_of_list_listInfo_some rt hfn
             obtain ⟨nilC, consC, hlcEq, hpins⟩ := ListPins.of_listIndices rt.ctorsNodup hli
             have rt' : RuntimeEnv cx.F.ctors (some (nilIdx, consIdx)) prog := hli ▸ rt
-            obtain ⟨rfl, pv', st', cellAddr', hphys, hext, hencRes, hram'⟩ :=
+            obtain ⟨rfl, pv', st', cellAddr', cellClass', hphys, hext, hencRes, hram'⟩ :=
               rt_arr_of_list_spec sc rt' hpins hfn hram hencXs (hcans pvXs List.mem_cons_self) hcanonS
             have hphysLc : st.evalArr 0 .ofList [pvXs] lc = some (pv', st') := by
               change st.evalArr 0 .ofList [pvXs] (IxCC.Fir.listCtors cx.F.ctors cx.F.known) = _
@@ -5069,7 +5971,7 @@ private theorem evalExpr_arrPrimE_backward
             obtain ⟨nilIdx, consIdx, hli⟩ := rt_arr_to_list_listInfo_some rt hfn
             obtain ⟨nilC, consC, hlcEq, hpins⟩ := ListPins.of_listIndices rt.ctorsNodup hli
             have rt' : RuntimeEnv cx.F.ctors (some (nilIdx, consIdx)) prog := hli ▸ rt
-            obtain ⟨rfl, pv', st', cellAddr', hphys, hext, hencRes, hram'⟩ :=
+            obtain ⟨rfl, pv', st', cellAddr', cellClass', hphys, hext, hencRes, hram'⟩ :=
               rt_arr_to_list_spec sc rt' hpins hfn hram hencA
             have hphysLc : st.evalArr 0 .toList [pvA] lc = some (pv', st') := by
               change st.evalArr 0 .toList [pvA] (IxCC.Fir.listCtors cx.F.ctors cx.F.known) = _
@@ -5108,15 +6010,17 @@ private theorem filterMap_map_liveIncs (xs : List (String × Option IxCC.Fir.Var
 
 omit [DecidableEq F] in
 private theorem filterMap_dead_names_forall₂
-    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat} :
+    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat} :
     ∀ (off : Nat) (fields : List (Option IxCC.Fir.Var)) (pvs : List PhysVal) (mask : Nat),
       (∀ j, Nat.testBit mask (off + j) = match fields[j]? with | some (some _) => true | _ => false) →
       (hlen : pvs.length = fields.length) →
       (∀ j (hj : j < fields.length),
         ∃ mv, locals.find? (·.1 == fieldPatName (off + j)) = some (fieldPatName (off + j), mv) ∧
-          EncVal ctors cellAddr (pvs[j]'(hlen.symm ▸ hj)) mv) →
+          EncVal ctors cellAddr cellClass (pvs[j]'(hlen.symm ▸ hj)) mv) →
       List.Forall₂
-        (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ EncVal ctors cellAddr pv mv)
+        (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+          EncVal ctors cellAddr cellClass pv mv)
         ((((List.range fields.length).map fun j => fieldPatName (off + j)).zip fields).filterMap
           fun (fnm, opt) => if opt.isNone then some fnm else none)
         ((pvs.zipIdx off).filterMap fun (u, j) => if !Nat.testBit mask j then some u else none)
@@ -5144,7 +6048,7 @@ private theorem filterMap_dead_names_forall₂
     have hluRest : ∀ j (hj : j < rest.length),
         ∃ mv, locals.find? (·.1 == fieldPatName (off + 1 + j)) =
           some (fieldPatName (off + 1 + j), mv) ∧
-          EncVal ctors cellAddr (pvs[j]'(hlen'.symm ▸ hj)) mv := by
+          EncVal ctors cellAddr cellClass (pvs[j]'(hlen'.symm ▸ hj)) mv := by
       intro j hj
       have h0 := hlu (j + 1) (by simp; omega)
       have he : off + (j + 1) = off + 1 + j := by omega
@@ -5161,15 +6065,17 @@ private theorem filterMap_dead_names_forall₂
 
 omit [DecidableEq F] in
 private theorem filterMap_live_names_forall₂
-    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {locals : MutEnvironment F Nat} :
+    {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat} :
     ∀ (off : Nat) (fields : List (Option IxCC.Fir.Var)) (pvs : List PhysVal) (mask : Nat),
       (∀ j, Nat.testBit mask (off + j) = match fields[j]? with | some (some _) => true | _ => false) →
       (hlen : pvs.length = fields.length) →
       (∀ j (hj : j < fields.length),
         ∃ mv, locals.find? (·.1 == fieldPatName (off + j)) = some (fieldPatName (off + j), mv) ∧
-          EncVal ctors cellAddr (pvs[j]'(hlen.symm ▸ hj)) mv) →
+          EncVal ctors cellAddr cellClass (pvs[j]'(hlen.symm ▸ hj)) mv) →
       List.Forall₂
-        (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ EncVal ctors cellAddr pv mv)
+        (fun nm pv => ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
+          EncVal ctors cellAddr cellClass pv mv)
         ((((List.range fields.length).map fun j => fieldPatName (off + j)).zip fields).filterMap
           fun (fnm, opt) => if opt.isSome then some fnm else none)
         ((pvs.zipIdx off).filterMap fun (u, j) => if Nat.testBit mask j then some u else none)
@@ -5197,7 +6103,7 @@ private theorem filterMap_live_names_forall₂
     have hluRest : ∀ j (hj : j < rest.length),
         ∃ mv, locals.find? (·.1 == fieldPatName (off + 1 + j)) =
           some (fieldPatName (off + 1 + j), mv) ∧
-          EncVal ctors cellAddr (pvs[j]'(hlen'.symm ▸ hj)) mv := by
+          EncVal ctors cellAddr cellClass (pvs[j]'(hlen'.symm ▸ hj)) mv := by
       intro j hj
       have h0 := hlu (j + 1) (by simp; omega)
       have he : off + (j + 1) = off + 1 + j := by omega
@@ -5263,31 +6169,32 @@ private theorem bindingsList_map_bind_local :
 `EnvRel`, `SlotEnvRel`, `OptAddrLive`, and `PhysState.canonicalCtors`. -/
 private theorem evalExpr_resetE_backward
     {prog : MutProgram F} {cx : Cx} {listInfo : Option (Nat × Nat)}
-    (sc : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors listInfo prog)
+    (scCast : PrimSpec.SmallCast F) (rt : RuntimeEnv cx.F.ctors listInfo prog)
     (hnoArr : ∀ e ∈ cx.F.ctors, e.key ≠ .arr)
-    {H H' : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat} {ext : Nat → Nat} {rest : List RVal}
+    {H H' : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ext : Nat → Nat} {rest : List RVal}
     {ρo : IxCC.Own.Env} {locals : MutEnvironment F Nat} {nx : String}
     {x : IxCC.Fir.Var} {ctor : IxCC.Fir.CtorInfo} {fields : List (Option IxCC.Fir.Var)}
     {uniq : Bool} {re : MutExpr Nat}
     {vx sv : RVal} {pv : PhysVal} {mv mvSlot : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F}
-    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr ram)
+    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors cx.F.ctors st)
     (hflLoc : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
     (hloc : locals.find? (·.1 == nx) = some (nx, mv))
     (hx : ρo.get? x = some vx)
-    (hvr : ValRel φ vx pv) (henc : EncVal cx.F.ctors cellAddr pv mv)
+    (hctorKey : ∀ l rc b, vx = .loc l → H.cell? l = some (.live rc .dyn b) → b.ctor.key = ctor.key)
+    (hvr : ValRel φ vx pv) (henc : EncVal cx.F.ctors cellAddr cellClass pv mv)
     (hbal : Balance H ext (vx :: rest))
     (hresetE : resetE cx nx ctor fields uniq = .ok re)
     (hevalReset : evalResetMask ρo H x ctor (fieldsMask fields) uniq = .ok (sv, H'))
     (hev : EvalExpr prog locals (re.map Nat.cast) (heap, ram) mvSlot (heap', ram')) :
     heap' = heap ∧
     ∃ opt st' φ' fl',
-      mvSlot = encOptCell cellAddr opt ∧
+      mvSlot = encOptCell cellAddr cellClass opt ∧
       OptAddrLive cellAddr opt ∧
       SimHeap H' st' φ' fl' ∧
-      RamRel cx.F.ctors st' cellAddr ram' ∧
+      RamRel cx.F.ctors st' cellAddr cellClass ram' ∧
       PhysState.canonicalCtors cx.F.ctors st' ∧
       SlotRel φ' sv opt ∧
       (∀ k a, k < H.size → φ' k = some a → φ k = some a) := by
@@ -5313,21 +6220,27 @@ private theorem evalExpr_resetE_backward
         rw [← hk]; exact hnoArr entry (List.mem_of_getElem? hg)
       have hnotFl : ctor.fieldless = false := by
         simp [IxCC.Fir.CtorInfo.fieldless]; omega
-      have hshellEnc : EncBody (F := F) cx.F.ctors cellAddr ram (physResetShell ctor)
-          (.construct objBodyEnumName (bodyCtorName idx)
-            (List.replicate entry.arity (.construct valEnumName "E" []))) := by
-        have h := encBody_physResetShell (F := F) (cellAddr := cellAddr) (ram := ram)
-          hNeArr hce hArityPos hCtorArity
-        simpa [hCtorArity] using h
-      have hshellFresh : BodyFreshForRam cx.F.ctors st cellAddr ram (physResetShell ctor)
-          (.construct objBodyEnumName (bodyCtorName idx)
-            (List.replicate entry.arity (.construct valEnumName "E" []))) :=
-        BodyFreshForRam.of_nonArr (by simp [physResetShell, hNeArr]) hshellEnc
-      have hmapShell :
-          ((bodyCtorE idx (List.replicate entry.arity (valEE : MutExpr Nat))).map (Nat.cast : Nat → F)) =
-          .construct objBodyEnumName (bodyCtorName idx)
-            (List.replicate entry.arity (.construct valEnumName "E" [])) := by
-        simp [bodyCtorE, valEE, MutExpr.map, List.map_replicate]
+      let scC := sizeClassOfArity entry.arity
+      have hCtorClass : sizeClassOfCtor ctor = scC := by
+        rw [sizeClassOfCtor_of_ne_arr hNeArr, hCtorArity]
+      have hshellFresh : BodyFreshForRam (F := F) cx.F.ctors st cellAddr cellClass ram scC
+          (physResetShell ctor) (.construct (objBodyEnumNameOf scC) "Shell" []) :=
+        BodyFreshForRam.of_shell hNeArr hCtorClass (fun _ hu => List.eq_of_mem_replicate hu)
+      have hptrClass : ∀ {l a : Nat}, vx = .loc l → φ l = some a → cellClass a = scC := by
+        intro l a hvxEq hφl
+        obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
+        obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
+        have hbKey : b.ctor.key = ctor.key := hctorKey l rc₀ b hvxEq hcl
+        have hpbKey : pb₀.ctor.key = ctor.key := by rw [hbodyRel.1]; exact hbKey
+        have hpbCtor : pb₀.ctor = ctor := by
+          have h1 := (hcanonS a rc₀ pb₀ hcell₀).1 (hpbKey.symm ▸ hNeArr)
+          rw [hpbKey, hOfKey, Option.some.injEq] at h1
+          exact h1.symm
+        obtain ⟨_, _, _, hszC, _⟩ := ramRel_get_cell_of_st hram hcell₀
+        have hszBody : (PhysCell.live rc₀ pb₀).sizeClass = toHeapClass scC := by
+          change HeapModel.sizeClassOfCtor pb₀.ctor = toHeapClass scC
+          rw [hpbCtor, ← toHeapClass_sizeClassOfCtor, hCtorClass]
+        exact toHeapClass_inj (hszC.symm.trans hszBody)
       -- Shared proof for the unique `rc = 1` branch body
       have honUnique : ∀ {l a : Nat} {b : IxCC.Own.Body} {pb : PhysBody}
           {fieldVals : List (MutSourceValue F)} {locBase : MutEnvironment F Nat},
@@ -5335,26 +6248,28 @@ private theorem evalExpr_resetE_backward
           φ l = some a →
           0 < cellAddr a →
           a < st.cells.length →
+          cellClass a = scC →
           H.cell? l = some (.live 1 .dyn b) →
           st.cells[a]? = some (.live 1 pb) →
           BodyRel φ b pb →
           pb.fields.length = entry.arity →
-          List.Forall₂ (EncVal cx.F.ctors cellAddr) pb.fields fieldVals →
+          List.Forall₂ (EncVal cx.F.ctors cellAddr cellClass) pb.fields fieldVals →
           locBase.find? (·.1 == flParamName) = some (flParamName, flPtr) →
-          locBase.find? (·.1 == "_p") = some ("_p", cellPtr cellAddr a) →
+          locBase.find? (·.1 == "_p") = some ("_p", cellPtrOf scC cellAddr a) →
           EvalExpr prog ((fieldPatNames entry.arity).zip fieldVals ++ locBase)
-            ((seqE (.write (varE "_p") (cellLiveE (litE 1) (bodyCtorE idx (List.replicate entry.arity valEE))))
+            ((seqE (.write (varE "_p") (cellLiveOfE scC (litE 1) (bodyShellOfE scC)))
               (seqExprs (((fieldPatNames entry.arity).zip fields).filterMap fun (fnm, opt) =>
                 if opt.isNone then some (.call rtRcDecName [varE flParamName, varE fnm]) else none)
-                (optSomeE (varE "_p")))).map Nat.cast)
+                (optSomeSlotOfE scC (varE "_p")))).map Nat.cast)
             (heap, ram) mvSlot (heap', ram') →
           heap' = heap ∧
           ∃ opt st' φ' fl',
-            mvSlot = encOptCell cellAddr opt ∧ OptAddrLive cellAddr opt ∧
-            SimHeap H' st' φ' fl' ∧ RamRel cx.F.ctors st' cellAddr ram' ∧
+            mvSlot = encOptCell cellAddr cellClass opt ∧ OptAddrLive cellAddr opt ∧
+            SimHeap H' st' φ' fl' ∧ RamRel cx.F.ctors st' cellAddr cellClass ram' ∧
             PhysState.canonicalCtors cx.F.ctors st' ∧
             SlotRel φ' sv opt ∧ (∀ k x, k < H.size → φ' k = some x → φ k = some x) := by
-        intro l a b pb fieldVals locBase hvxEq hφl hLiveA haLt hcl hstCell hbodyRel hpbLen hfvEnc hflBase hpBase hbodyEv
+        intro l a b pb fieldVals locBase hvxEq hφl hLiveA haLt hclsA hcl hstCell hbodyRel
+          hpbLen hfvEnc hflBase hpBase hbodyEv
         subst hvxEq
         have hfvLen : fieldVals.length = entry.arity := hfvEnc.length_eq.symm.trans hpbLen
         simp only [seqE, MutExpr.map, MutPattern.map] at hbodyEv
@@ -5362,185 +6277,182 @@ private theorem evalExpr_resetE_backward
         obtain ⟨pCellW, vCellW, _, _, ram1, hpCellW, hvCellW, hwOk, _, hmidW⟩ :=
           evalExpr_write_inv hwrite
         have hpLu : ((fieldPatNames entry.arity).zip fieldVals ++ locBase).find? (·.1 == "_p") =
-            some ("_p", cellPtr cellAddr a) := by
+            some ("_p", cellPtrOf scC cellAddr a) := by
           rw [find?_append_of_not_mem fieldPat_zip_not_mem_p]; exact hpBase
         have hflLu : ((fieldPatNames entry.arity).zip fieldVals ++ locBase).find? (·.1 == flParamName) =
             some (flParamName, flPtr) := by
           rw [find?_append_of_not_mem fieldPat_zip_not_mem_fl]; exact hflBase
         simp only [varE, MutExpr.map] at hpCellW
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCellW hpLu
-        simp only [cellLiveE, litE, MutExpr.map, List.map_cons, List.map_nil] at hvCellW
+        simp only [cellLiveOfE, bodyShellOfE, litE, MutExpr.map, List.map_cons, List.map_nil] at hvCellW
         obtain ⟨v1, vSh, _, hv1, hvSh, rfl⟩ := evalExpr_construct2_inv hvCellW
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-        rw [hmapShell] at hvSh
-        have hshVal : ∀ {m : Nat} {vs : List (MutSourceValue F)} {s₁ s₂ : MutStore F},
-            EvalArgs prog ((fieldPatNames entry.arity).zip fieldVals ++ locBase)
-              (List.replicate m (.construct valEnumName "E" [])) s₁ vs s₂ →
-            s₂ = s₁ ∧ vs = List.replicate m (.construct valEnumName "E" []) := by
-          intro m
-          induction m with
-          | zero => intro vs s₁ s₂ h; cases h; exact ⟨rfl, rfl⟩
-          | succ m ih =>
-            intro vs s₁ s₂ h
-            cases h with
-            | cons hhd htl =>
-              obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hhd
-              obtain ⟨rfl, rfl⟩ := ih htl
-              exact ⟨rfl, rfl⟩
-        cases hvSh with
-        | construct hshArgs =>
-          obtain ⟨rfl, rfl⟩ := hshVal hshArgs
-          obtain ⟨_, _, _, hpCellWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-          simp only [cellPtr, MutValue.mutPtr.injEq] at hpCellWEq
-          obtain ⟨rfl, rfl⟩ := hpCellWEq
-          let st₁ := st.reuseInPlace a (physResetShell ctor)
-          have hram₁ : RamRel cx.F.ctors st₁ cellAddr
-              (ram.set (cellAddr a) (.construct cellEnumName "Live"
-                [.field ((1 : Nat) : F),
-                 .construct objBodyEnumName (bodyCtorName idx)
-                   (List.replicate entry.arity (.construct valEnumName "E" []))])) :=
-            ramRel_reuseInPlace hram haLt hshellFresh
-          have hcanon₁ : PhysState.canonicalCtors cx.F.ctors st₁ :=
-            canonicalCtors_reuseInPlace hcanonS (fun _ => hOfKey) (fun u hu => by
-              simp only [physResetShell, List.mem_replicate] at hu
-              rw [hu.2]; trivial)
-          rw [hmidW] at hdeadSeq
-          rw [filterMap_map_deadDecs] at hdeadSeq
-          let pDeadFields := (pb.fields.zipIdx 0).filterMap fun (u, j) =>
-            if !Nat.testBit (fieldsMask fields) j then some u else none
-          have hdeadFor : List.Forall₂
-              (fun nm pv' => ∃ mv', ((fieldPatNames entry.arity).zip fieldVals ++ locBase).find?
-                (·.1 == nm) = some (nm, mv') ∧ EncVal cx.F.ctors cellAddr pv' mv')
-              (((fieldPatNames entry.arity).zip fields).filterMap fun (fnm, opt) =>
-                if opt.isNone then some fnm else none)
-              pDeadFields := by
-            have h := filterMap_dead_names_forall₂ (ctors := cx.F.ctors) (cellAddr := cellAddr)
-              (locals := (fieldPatNames entry.arity).zip fieldVals ++ locBase)
-              0 fields pb.fields (fieldsMask fields)
-              (fun j => by
-                rw [Nat.zero_add, fieldsMask_testBit]
-                cases fields[j]? with
-                | none => rfl
-                | some o => cases o <;> rfl)
-              (hpbLen.trans hFieldsLen.symm)
-              (fun j hj => by
-                have hjE : j < entry.arity := hFieldsLen ▸ hj
-                refine ⟨fieldVals[j]'(hfvLen.symm ▸ hjE),
-                  by simpa [Nat.zero_add] using lookup_fieldPat_zip_append hfvLen hjE,
-                  Forall₂_getElem? hfvEnc (hpbLen.symm ▸ hjE)⟩)
-            rw [hFieldsLen] at h
-            simpa only [fieldPatNames, Nat.zero_add] using h
-          obtain ⟨fuelDec, st₂, ram₂, hdecPhys, _, hram₂, hoptEv⟩ :=
-            rt_rc_dec_list_spec sc rt hdeadSeq hflLu hram₁ hdeadFor
-          have hcanon₂ : PhysState.canonicalCtors cx.F.ctors st₂ :=
-            canonicalCtors_rcDecList hcanon₁ hdecPhys
-          simp only [optSomeE, varE, MutExpr.map, List.map_cons, List.map_nil] at hoptEv
-          obtain ⟨vP', hvP', rfl⟩ := evalExpr_construct1_inv hoptEv
-          obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP' hpLu
-          cases hfin
-          -- Match with HeapModel's `simHeap_reuseInPlace` + `simHeap_dropAll`
-          let deadFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
-            if !Nat.testBit (fieldsMask fields) j then some u else none
-          let liveFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
-            if Nat.testBit (fieldsMask fields) j then some u else none
-          let φ₁ := Function.update (Function.update φ l none) H.size (some a)
-          obtain ⟨H₁, hreuse, hsim₁, _, _⟩ :=
-            simHeap_reuseInPlace hsim hcl hbal hφl (bodyRel_resetShell φ₁ ctor)
-          have hmassEq : ∀ k, refsIn k (b.fields ++ rest) =
-              refsIn k ((resetShell ctor).fields ++ (b.fields ++ rest)) := by
-            intro k
-            rw [refsIn_append, refsIn_append, refsIn_imms k (resetShell_fields_imm ctor),
-              Nat.zero_add, refsIn_append]
-          obtain ⟨H₁', hreuse', hb₁⟩ := reuseCell_balance hcl hbal hmassEq
-          rw [hreuse] at hreuse'
-          simp only [Option.some.injEq, Prod.mk.injEq] at hreuse'
-          obtain ⟨_, rfl⟩ := hreuse'
-          have hbDead : Balance H₁ (fun k => ext k + refsIn k (.loc H.size :: (liveFields ++ rest)))
-              deadFields := by
-            intro k
-            have h1 := hb₁ k
-            have hpart := refsIn_filterMap_zipIdx_partition k (fun j => Nat.testBit (fieldsMask fields) j)
-              b.fields 0
-            simp only [refsIn, refsIn_append] at h1 ⊢
-            have hpart' : refsIn k liveFields + refsIn k deadFields = refsIn k b.fields := hpart
-            omega
-          obtain ⟨_, _, _, hrefsFields, _, _, hrefsFresh⟩ := reuse_exclusive hcl hbal
-          have hnoL : RVal.loc l ∉ b.fields := refsIn_eq_zero hrefsFields
-          have hnoS : RVal.loc H.size ∉ b.fields := refsIn_eq_zero hrefsFresh
-          have hforDead : List.Forall₂ (ValRel φ₁) deadFields pDeadFields :=
-            ValRel.list_of_agree
-              (forall₂_filterMap_zipIdx hbodyRel.2 (fun j => !Nat.testBit (fieldsMask fields) j) 0)
-              fun k hk => by
-                have hm := mem_of_mem_filterMap_zipIdx (xs := b.fields)
-                  (p := fun j => !Nat.testBit (fieldsMask fields) j) (k := 0) hk
-                have hks : k ≠ H.size := fun h => hnoS (h ▸ hm)
-                have hkl : k ≠ l := fun h => hnoL (h ▸ hm)
-                dsimp only [φ₁]
-                rw [Function.update_of_ne hks, Function.update_of_ne hkl]
-          let fuelMax := max fuelDec (decFuel H₁ deadFields)
-          obtain ⟨H₂, st₂', φ₂, fl₂, hdrop, hdecPhys', hsim₂, hb₂ext, _, hsub₂, _, _, _⟩ :=
-            simHeap_dropAll H₁ deadFields hsim₁ hbDead hforDead (Nat.le_max_right _ _)
-          have hdecEq : st₁.rcDecList fuelMax pDeadFields = some st₂ :=
-            rcDecList_fuel_mono hdecPhys (Nat.le_max_left _ _)
-          rw [hdecEq, Option.some.injEq] at hdecPhys'
-          subst hdecPhys'
-          simp only [evalResetMask, hnotFl, Bool.false_eq_true, ↓reduceIte, hx, hcl, hreuse] at hevalReset
-          change IxCC.Sem.Result.ofOption ((dropAll H₁ deadFields).map (RVal.loc H.size, ·)) =
-            IxCC.Sem.Result.ok (sv, H') at hevalReset
-          rw [hdrop] at hevalReset
-          simp only [Option.map_some, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq,
-            Prod.mk.injEq] at hevalReset
-          obtain ⟨rfl, rfl⟩ := hevalReset
-          have hslotLive : 0 < dynCount H₂ H.size := by
-            have h2 := hb₂ext H.size
-            simp only [refsIn, ↓reduceIte] at h2; omega
-          have hslotVal : ValRel φ₂ (.loc H.size) (.ptr a) :=
-            hsim₂.valRel_of_submap hsub₂ (v := .loc H.size) (pv := .ptr a)
-              (by simp only [ValRel, Function.update_self])
-              (fun _ he => by cases he; exact hslotLive)
-          have hslotRel : SlotRel φ₂ (.loc H.size) (some a) := hslotVal
-          refine ⟨rfl, some a, st₂, φ₂, fl₂, rfl, fun _ h => by cases h; exact hLiveA,
-            hsim₂, hram₂, hcanon₂, hslotRel, ?_⟩
-          intro k x hlt hkx
-          have h1 : φ₁ k = some x := hsub₂ k x hkx
-          have hneS : k ≠ H.size := Nat.ne_of_lt hlt
-          rw [show φ₁ k = Function.update (Function.update φ l none) H.size (some a) k from rfl,
-            Function.update_of_ne hneS] at h1
-          by_cases hkl : k = l
-          · subst hkl; rw [Function.update_self] at h1; cases h1
-          · rwa [Function.update_of_ne hkl] at h1
+        obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hvSh
+        obtain ⟨_, _, _, hpCellWEq, _, _, _, rfl⟩ := writeRam_ok hwOk
+        simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCellWEq
+        obtain ⟨rfl, rfl⟩ := hpCellWEq
+        let st₁ := st.reuseInPlace a (physResetShell ctor)
+        have hram₁ : RamRel cx.F.ctors st₁ cellAddr cellClass
+            (ram.set (cellAddr a) (.construct (cellEnumNameOf scC) "Live"
+              [.field ((1 : Nat) : F), .construct (objBodyEnumNameOf scC) "Shell" []])) :=
+          ramRel_reuseInPlace hram haLt hclsA hshellFresh
+        have hcanon₁ : PhysState.canonicalCtors cx.F.ctors st₁ :=
+          canonicalCtors_reuseInPlace hcanonS (fun _ => hOfKey) (fun u hu => by
+            simp only [physResetShell, List.mem_replicate] at hu
+            rw [hu.2]; trivial)
+        rw [hmidW] at hdeadSeq
+        rw [filterMap_map_deadDecs] at hdeadSeq
+        let pDeadFields := (pb.fields.zipIdx 0).filterMap fun (u, j) =>
+          if !Nat.testBit (fieldsMask fields) j then some u else none
+        have hdeadFor : List.Forall₂
+            (fun nm pv' => ∃ mv', ((fieldPatNames entry.arity).zip fieldVals ++ locBase).find?
+              (·.1 == nm) = some (nm, mv') ∧ EncVal cx.F.ctors cellAddr cellClass pv' mv')
+            (((fieldPatNames entry.arity).zip fields).filterMap fun (fnm, opt) =>
+              if opt.isNone then some fnm else none)
+            pDeadFields := by
+          have h := filterMap_dead_names_forall₂ (ctors := cx.F.ctors)
+            (cellAddr := cellAddr) (cellClass := cellClass)
+            (locals := (fieldPatNames entry.arity).zip fieldVals ++ locBase)
+            0 fields pb.fields (fieldsMask fields)
+            (fun j => by
+              rw [Nat.zero_add, fieldsMask_testBit]
+              cases fields[j]? with
+              | none => rfl
+              | some o => cases o <;> rfl)
+            (hpbLen.trans hFieldsLen.symm)
+            (fun j hj => by
+              have hjE : j < entry.arity := hFieldsLen ▸ hj
+              refine ⟨fieldVals[j]'(hfvLen.symm ▸ hjE),
+                by simpa [Nat.zero_add] using lookup_fieldPat_zip_append hfvLen hjE,
+                Forall₂_getElem? hfvEnc (hpbLen.symm ▸ hjE)⟩)
+          rw [hFieldsLen] at h
+          simpa only [fieldPatNames, Nat.zero_add] using h
+        obtain ⟨fuelDec, st₂, ram₂, hdecPhys, _, hram₂, hoptEv⟩ :=
+          rt_rc_dec_list_spec scCast rt hdeadSeq hflLu hram₁ hdeadFor
+        have hcanon₂ : PhysState.canonicalCtors cx.F.ctors st₂ :=
+          canonicalCtors_rcDecList hcanon₁ hdecPhys
+        simp only [optSomeSlotOfE, varE, MutExpr.map, List.map_cons, List.map_nil] at hoptEv
+        obtain ⟨vP', hvP', rfl⟩ := evalExpr_construct1_inv hoptEv
+        obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP' hpLu
+        cases hfin
+        let deadFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
+          if !Nat.testBit (fieldsMask fields) j then some u else none
+        let liveFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
+          if Nat.testBit (fieldsMask fields) j then some u else none
+        let φ₁ := Function.update (Function.update φ l none) H.size (some a)
+        obtain ⟨H₁, hreuse, hsim₁, _, _⟩ :=
+          simHeap_reuseInPlace hsim hcl hbal hφl (bodyRel_resetShell φ₁ ctor)
+        have hmassEq : ∀ k, refsIn k (b.fields ++ rest) =
+            refsIn k ((resetShell ctor).fields ++ (b.fields ++ rest)) := by
+          intro k
+          rw [refsIn_append, refsIn_append, refsIn_imms k (resetShell_fields_imm ctor),
+            Nat.zero_add, refsIn_append]
+        obtain ⟨H₁', hreuse', hb₁⟩ := reuseCell_balance hcl hbal hmassEq
+        rw [hreuse] at hreuse'
+        simp only [Option.some.injEq, Prod.mk.injEq] at hreuse'
+        obtain ⟨_, rfl⟩ := hreuse'
+        have hbDead : Balance H₁ (fun k => ext k + refsIn k (.loc H.size :: (liveFields ++ rest)))
+            deadFields := by
+          intro k
+          have h1 := hb₁ k
+          have hpart := refsIn_filterMap_zipIdx_partition k (fun j => Nat.testBit (fieldsMask fields) j)
+            b.fields 0
+          simp only [refsIn, refsIn_append] at h1 ⊢
+          have hpart' : refsIn k liveFields + refsIn k deadFields = refsIn k b.fields := hpart
+          omega
+        obtain ⟨_, _, _, hrefsFields, _, _, hrefsFresh⟩ := reuse_exclusive hcl hbal
+        have hnoL : RVal.loc l ∉ b.fields := refsIn_eq_zero hrefsFields
+        have hnoS : RVal.loc H.size ∉ b.fields := refsIn_eq_zero hrefsFresh
+        have hforDead : List.Forall₂ (ValRel φ₁) deadFields pDeadFields :=
+          ValRel.list_of_agree
+            (forall₂_filterMap_zipIdx hbodyRel.2 (fun j => !Nat.testBit (fieldsMask fields) j) 0)
+            fun k hk => by
+              have hm := mem_of_mem_filterMap_zipIdx (xs := b.fields)
+                (p := fun j => !Nat.testBit (fieldsMask fields) j) (k := 0) hk
+              have hks : k ≠ H.size := fun h => hnoS (h ▸ hm)
+              have hkl : k ≠ l := fun h => hnoL (h ▸ hm)
+              dsimp only [φ₁]
+              rw [Function.update_of_ne hks, Function.update_of_ne hkl]
+        let fuelMax := max fuelDec (decFuel H₁ deadFields)
+        obtain ⟨H₂, st₂', φ₂, fl₂, hdrop, hdecPhys', hsim₂, hb₂ext, _, hsub₂, _, _, _⟩ :=
+          simHeap_dropAll H₁ deadFields hsim₁ hbDead hforDead (Nat.le_max_right _ _)
+        have hdecEq : st₁.rcDecList fuelMax pDeadFields = some st₂ :=
+          rcDecList_fuel_mono hdecPhys (Nat.le_max_left _ _)
+        rw [hdecEq, Option.some.injEq] at hdecPhys'
+        subst hdecPhys'
+        simp only [evalResetMask, hnotFl, Bool.false_eq_true, ↓reduceIte, hx, hcl, hreuse] at hevalReset
+        change IxCC.Sem.Result.ofOption ((dropAll H₁ deadFields).map (RVal.loc H.size, ·)) =
+          IxCC.Sem.Result.ok (sv, H') at hevalReset
+        rw [hdrop] at hevalReset
+        simp only [Option.map_some, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq,
+          Prod.mk.injEq] at hevalReset
+        obtain ⟨rfl, rfl⟩ := hevalReset
+        have hslotLive : 0 < dynCount H₂ H.size := by
+          have h2 := hb₂ext H.size
+          simp only [refsIn, ↓reduceIte] at h2; omega
+        have hslotVal : ValRel φ₂ (.loc H.size) (.ptr a) :=
+          hsim₂.valRel_of_submap hsub₂ (v := .loc H.size) (pv := .ptr a)
+            (by simp only [ValRel, Function.update_self])
+            (fun _ he => by cases he; exact hslotLive)
+        have hslotRel : SlotRel φ₂ (.loc H.size) (some a) := hslotVal
+        refine ⟨rfl, some a, st₂, φ₂, fl₂, by simp [encOptCell, hclsA],
+          fun _ h => by cases h; exact hLiveA,
+          hsim₂, hram₂, hcanon₂, hslotRel, ?_⟩
+        intro k x hlt hkx
+        have h1 : φ₁ k = some x := hsub₂ k x hkx
+        have hneS : k ≠ H.size := Nat.ne_of_lt hlt
+        rw [show φ₁ k = Function.update (Function.update φ l none) H.size (some a) k from rfl,
+          Function.update_of_ne hneS] at h1
+        by_cases hkl : k = l
+        · subst hkl; rw [Function.update_self] at h1; cases h1
+        · rwa [Function.update_of_ne hkl] at h1
       -- Now split on `uniq = true` vs `uniq = false`
       cases uniq with
       | true =>
         simp only [↓reduceIte, Except.ok.injEq] at hresetE
         subst hresetE
-        simp only [MutExpr.map, MutPattern.map, varE, pValP, pCellLive, pCellFree, pBodyCtor,
+        simp only [MutExpr.map, MutPattern.map, varE, pValPtrOf, pCellLiveOf, pCellFreeOf, pBodyArity,
           List.map_cons, List.map_nil] at hev
         cases hev with
         | matchValue hscrut hsel hbr =>
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hloc
           cases henc with
-          | nat _ | ctor0 _ _ _ _ | arr0 | erased =>
-            simp only [selectArm, MutPattern.bindings] at hsel
-            obtain ⟨rfl, rfl⟩ := hsel
-            exact False.elim (trapOptCellE_impossible hbr)
+          | nat _ =>
+            simp only [selectArm, MutPattern.bindings, valPtrCtorOf_ne_N, and_false, ↓reduceIte,
+              Option.some.injEq, Prod.mk.injEq] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapOptCellE_impossible hbr)
+          | ctor0 _ _ _ _ =>
+            simp only [selectArm, MutPattern.bindings, valPtrCtorOf_ne_C0, and_false, ↓reduceIte,
+              Option.some.injEq, Prod.mk.injEq] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapOptCellE_impossible hbr)
+          | arr0 =>
+            simp only [selectArm, MutPattern.bindings, valPtrCtorOf_ne_Arr0, and_false, ↓reduceIte,
+              Option.some.injEq, Prod.mk.injEq] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapOptCellE_impossible hbr)
+          | erased =>
+            simp only [selectArm, MutPattern.bindings, valPtrCtorOf_ne_E, and_false, ↓reduceIte,
+              Option.some.injEq, Prod.mk.injEq] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel; exact False.elim (trapOptCellE_impossible hbr)
           | @ptr a hLiveA =>
             have hlocL : ∃ l, vx = .loc l ∧ φ l = some a := by
               cases vx with
               | loc l => exact ⟨l, rfl, hvr⟩
               | lit _ | ctor0 _ | erased => simp [ValRel] at hvr
             obtain ⟨l, rfl, hφl⟩ := hlocL
+            have hclsA : cellClass a = scC := hptrClass rfl hφl
+            rw [hclsA] at hsel
+            dsimp only [scC] at hsel
             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-              pure, List.append_nil] at hsel
+              pure, and_self, ↓reduceIte, List.append_nil, Option.some.injEq, Prod.mk.injEq] at hsel
             obtain ⟨rfl, rfl⟩ := hsel
             cases hbr with
             | matchValue hreadP hselP hbrP =>
               obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
               obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-              simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
               obtain ⟨rfl, rfl⟩ := hpEq
-              obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+              obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
               cases hpcEnc with
               | free _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -5555,7 +6467,7 @@ private theorem evalExpr_resetE_backward
                 | matchValue hscrutRc hselRc hbrRc =>
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc rfl
                   by_cases h1 : ((1 : Nat) : F) = (rc : F)
-                  · have hrc1 : rc = 1 := (smallCast_rc_eq_one sc hRcLt).mp h1
+                  · have hrc1 : rc = 1 := (smallCast_rc_eq_one scCast hRcLt).mp h1
                     subst hrc1
                     simp only [selectArm, MutPattern.bindings, ↓reduceIte, Option.some.injEq,
                       Prod.mk.injEq] at hselRc
@@ -5563,45 +6475,71 @@ private theorem evalExpr_resetE_backward
                     cases hbrRc with
                     | matchValue hscrutB hselB hbrB =>
                       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
+                      generalize hscB : sizeClassOfArity entry.arity = scB at hBody hselB
                       cases hBody with
-                      | arr _ _ _ _ _ _ _ _ _ =>
-                        simp only [selectArm, MutPattern.bindings, bodyCtorName_ne_arr idx,
-                          and_false, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselB
+                      | shell _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings,
+                          arityCtorName_ne_shell entry.arity, and_false, ↓reduceIte,
+                          Option.some.injEq, Prod.mk.injEq] at hselB
                         obtain ⟨rfl, rfl⟩ := hselB
                         exact False.elim (trapOptCellE_impossible hbrB)
-                      | @mk idx' entry' fieldVals _ hEntry' _ _ hFieldsLen' hFieldsEnc =>
-                        by_cases hidxEq : idx' = idx
-                        · subst hidxEq
-                          obtain ⟨_, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
-                          subst hentryEq
-                          have hfvLen : fieldVals.length = entry'.arity :=
-                            hFieldsEnc.length_eq.symm.trans hFieldsLen'
-                          have hbindLen : (fieldPatNames entry'.arity).length = fieldVals.length := by
-                            simp [fieldPatNames, hfvLen]
-                          have hmapPats : (fieldPats entry'.arity).map (MutPattern.map (Nat.cast : Nat → F)) =
-                              (fieldPatNames entry'.arity).map (MutPattern.bind : String → MutPattern F) := by
-                            simp [fieldPats, List.map_map, Function.comp_def, MutPattern.map]
-                          simp only [selectArm, MutPattern.bindings, hmapPats, and_self,
-                            bindingsList_map_bind_local hbindLen, ↓reduceIte] at hselB
-                          obtain ⟨rfl, rfl⟩ := hselB
-                          obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
-                          obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
-                          rw [hstCell] at hcell₀
-                          simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
-                          obtain ⟨rfl, rfl⟩ := hcell₀
-                          have hflBase : ([("_rc", .field ((1 : Nat) : F)),
-                              ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                              ("_p", cellPtr cellAddr a)] ++ locals).find? (·.1 == flParamName) =
-                              some (flParamName, flPtr) := by
-                            rw [find?_append_of_not_mem (by
-                              intro q hq
-                              simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-                              rcases hq with rfl | rfl | rfl <;> exact underscore_ne_fl (by simp))]
-                            exact hflLoc
-                          exact honUnique rfl hφl hLiveA haLt hcl hstCell hbodyRel hFieldsLen' hFieldsEnc
-                            hflBase rfl hbrB
-                        · have hneNm : bodyCtorName idx ≠ bodyCtorName idx' :=
-                            fun he => hidxEq (bodyCtorName_inj he).symm
+                      | arr _ _ _ _ _ _ _ _ _ =>
+                        simp only [selectArm, MutPattern.bindings,
+                          arityCtorName_ne_arr entry.arity, and_false, ↓reduceIte,
+                          Option.some.injEq, Prod.mk.injEq] at hselB
+                        obtain ⟨rfl, rfl⟩ := hselB
+                        exact False.elim (trapOptCellE_impossible hbrB)
+                      | @ctor _ idx' entry' fieldVals _ _ hEntry' _ _ _ hFieldsLen' hFieldsEnc =>
+                        by_cases harEq : entry'.arity = entry.arity
+                        · by_cases hidxF : ((idx : Nat) : F) = (idx' : F)
+                          · have hidxLt : idx < cx.F.ctors.length :=
+                              (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hce).1).1
+                            have hidx'Lt : idx' < cx.F.ctors.length :=
+                              (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hEntry').1).1
+                            have hidxEq : idx = idx' :=
+                              smallCast_rc_inj scCast
+                                (Nat.lt_trans hidxLt rt.ctorsSmall)
+                                (Nat.lt_trans hidx'Lt rt.ctorsSmall) hidxF
+                            subst hidxEq
+                            obtain ⟨_, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
+                            subst hentryEq
+                            have hfvLen : fieldVals.length = entry'.arity :=
+                              hFieldsEnc.length_eq.symm.trans hFieldsLen'
+                            have hbindLen : (fieldPatNames entry'.arity).length = fieldVals.length := by
+                              simp [fieldPatNames, hfvLen]
+                            have hmapPats : (fieldPats entry'.arity).map (MutPattern.map (Nat.cast : Nat → F)) =
+                                (fieldPatNames entry'.arity).map (MutPattern.bind : String → MutPattern F) := by
+                              simp [fieldPats, List.map_map, Function.comp_def, MutPattern.map]
+                            simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                              hmapPats, and_self, bind, Option.bind, pure, ↓reduceIte,
+                              bindingsList_map_bind_local hbindLen, List.nil_append,
+                              Option.some.injEq, Prod.mk.injEq] at hselB
+                            obtain ⟨rfl, rfl⟩ := hselB
+                            obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
+                            obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
+                            rw [hstCell] at hcell₀
+                            simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
+                            obtain ⟨rfl, rfl⟩ := hcell₀
+                            have hflBase : ([("_rc", .field ((1 : Nat) : F)),
+                                ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                                  (.field (idx : F) :: fieldVals)),
+                                ("_p", cellPtrOf scC cellAddr a)] ++ locals).find? (·.1 == flParamName) =
+                                some (flParamName, flPtr) := by
+                              rw [find?_append_of_not_mem (by
+                                intro q hq
+                                simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                                rcases hq with rfl | rfl | rfl <;> exact underscore_ne_fl (by simp))]
+                              exact hflLoc
+                            rw [← hscB] at hbrB
+                            exact honUnique rfl hφl hLiveA haLt hclsA hcl hstCell hbodyRel
+                              hFieldsLen' hFieldsEnc hflBase rfl hbrB
+                          · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                              harEq, hidxF, and_self, bind, Option.bind, ↓reduceIte,
+                              Option.some.injEq, Prod.mk.injEq] at hselB
+                            obtain ⟨rfl, rfl⟩ := hselB
+                            exact False.elim (trapOptCellE_impossible hbrB)
+                        · have hneNm : arityCtorName entry.arity ≠ arityCtorName entry'.arity :=
+                            fun he => harEq (arityCtorName_inj he).symm
                           simp only [selectArm, MutPattern.bindings, hneNm, and_false, ↓reduceIte,
                             Option.some.injEq, Prod.mk.injEq] at hselB
                           obtain ⟨rfl, rfl⟩ := hselB
@@ -5613,23 +6551,35 @@ private theorem evalExpr_resetE_backward
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hresetE
         subst hresetE
-        simp only [MutExpr.map, MutPattern.map, varE, pValP, pCellLive, pCellFree, pBodyCtor,
+        simp only [MutExpr.map, MutPattern.map, varE, pValPtrOf, pCellLiveOf, pCellFreeOf, pBodyArity,
           List.map_cons, List.map_nil] at hev
         cases hev with
         | matchValue hscrut hsel hbr =>
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hloc
-          cases henc with
-          | nat _ | ctor0 _ _ _ _ | arr0 | erased =>
-            simp only [selectArm, MutPattern.bindings] at hsel
+          obtain ⟨hscrutEq, rfl⟩ := evalExpr_var_eq hscrut hloc
+          rw [hscrutEq] at hsel
+          have hnonPtr : ∀ (hSkip : MutPattern.bindings
+              (MutPattern.construct valEnumName (valPtrCtorOf (sizeClassOfArity entry.arity))
+                [MutPattern.bind "_p"]) mv = none)
+              (hnotLoc : ∀ l, vx ≠ .loc l),
+              heap' = heap ∧
+              ∃ opt st' φ' fl',
+                mvSlot = encOptCell cellAddr cellClass opt ∧
+                OptAddrLive cellAddr opt ∧
+                SimHeap H' st' φ' fl' ∧
+                RamRel cx.F.ctors st' cellAddr cellClass ram' ∧
+                PhysState.canonicalCtors cx.F.ctors st' ∧
+                SlotRel φ' sv opt ∧
+                (∀ k a, k < H.size → φ' k = some a → φ k = some a) := by
+            intro hSkip hnotLoc
+            simp only [selectArm, hSkip, MutPattern.bindings, Option.some.injEq,
+              Prod.mk.injEq] at hsel
             obtain ⟨rfl, rfl⟩ := hsel
             by_cases hmask0 : fieldsMask fields = 0
             · simp only [hmask0, beq_self_eq_true, ↓reduceIte, optNoneE, MutExpr.map] at hbr
               obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hbr
               cases hfin
-              have hvxNotLoc : ∀ l, vx ≠ .loc l := by
-                intro l he; subst he; simp [ValRel] at hvr
               cases vx with
-              | loc l => exact absurd rfl (hvxNotLoc l)
+              | loc l => exact absurd rfl (hnotLoc l)
               | lit _ | ctor0 _ | erased =>
                 simp only [evalResetMask, hnotFl, Bool.false_eq_true, ↓reduceIte, hx, hmask0] at hevalReset
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (IxCC.Sem.Result.ok.inj hevalReset)
@@ -5638,23 +6588,39 @@ private theorem evalExpr_resetE_backward
             · have hmf : (fieldsMask fields == 0) = false := beq_false_of_ne hmask0
               simp only [hmf, Bool.false_eq_true, ↓reduceIte] at hbr
               exact False.elim (trapOptCellE_impossible hbr)
+          cases henc with
+          | nat _ =>
+            exact hnonPtr (by simp [MutPattern.bindings, valPtrCtorOf_ne_N])
+              (fun l he => by subst he; simp [ValRel] at hvr)
+          | ctor0 _ _ _ _ =>
+            exact hnonPtr (by simp [MutPattern.bindings, valPtrCtorOf_ne_C0])
+              (fun l he => by subst he; simp [ValRel] at hvr)
+          | arr0 =>
+            exact hnonPtr (by simp [MutPattern.bindings, valPtrCtorOf_ne_Arr0])
+              (fun l he => by subst he; simp [ValRel] at hvr)
+          | erased =>
+            exact hnonPtr (by simp [MutPattern.bindings, valPtrCtorOf_ne_E])
+              (fun l he => by subst he; simp [ValRel] at hvr)
           | @ptr a hLiveA =>
             have hlocL : ∃ l, vx = .loc l ∧ φ l = some a := by
               cases vx with
               | loc l => exact ⟨l, rfl, hvr⟩
               | lit _ | ctor0 _ | erased => simp [ValRel] at hvr
             obtain ⟨l, rfl, hφl⟩ := hlocL
+            have hclsA : cellClass a = scC := hptrClass rfl hφl
+            rw [hclsA] at hsel
+            dsimp only [scC] at hsel
             simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-              pure, List.append_nil] at hsel
+              pure, and_self, ↓reduceIte, List.append_nil, Option.some.injEq, Prod.mk.injEq] at hsel
             obtain ⟨rfl, rfl⟩ := hsel
             cases hbr with
             | matchValue hreadP hselP hbrP =>
               obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
               obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-              simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
+              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
               obtain ⟨rfl, rfl⟩ := hpEq
-              obtain ⟨pc, hstCell, haLt, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+              obtain ⟨pc, hstCell, haLt, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
               cases hpcEnc with
               | free _ =>
                 simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind,
@@ -5668,255 +6634,311 @@ private theorem evalExpr_resetE_backward
                 cases hbrP with
                 | matchValue hscrutB hselB hbrB =>
                   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB rfl
+                  generalize hscB : sizeClassOfArity entry.arity = scB at hBody hselB
                   cases hBody with
-                  | arr _ _ _ _ _ _ _ _ _ =>
-                    simp only [selectArm, MutPattern.bindings, bodyCtorName_ne_arr idx,
-                      and_false, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselB
+                  | shell _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings,
+                      arityCtorName_ne_shell entry.arity, and_false, ↓reduceIte,
+                      Option.some.injEq, Prod.mk.injEq] at hselB
                     obtain ⟨rfl, rfl⟩ := hselB
                     exact False.elim (trapOptCellE_impossible hbrB)
-                  | @mk idx' entry' fieldVals _ hEntry' _ _ hFieldsLen' hFieldsEnc =>
-                    by_cases hidxEq : idx' = idx
-                    · subst hidxEq
-                      obtain ⟨_, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
-                      subst hentryEq
-                      have hfvLen : fieldVals.length = entry'.arity :=
-                        hFieldsEnc.length_eq.symm.trans hFieldsLen'
-                      have hbindLen : (fieldPatNames entry'.arity).length = fieldVals.length := by
-                        simp [fieldPatNames, hfvLen]
-                      have hmapPats : (fieldPats entry'.arity).map (MutPattern.map (Nat.cast : Nat → F)) =
-                          (fieldPatNames entry'.arity).map (MutPattern.bind : String → MutPattern F) := by
-                        simp [fieldPats, List.map_map, Function.comp_def, MutPattern.map]
-                      simp only [selectArm, MutPattern.bindings, hmapPats, and_self,
-                        bindingsList_map_bind_local hbindLen, ↓reduceIte] at hselB
-                      obtain ⟨rfl, rfl⟩ := hselB
-                      obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
-                      obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
-                      rw [hstCell] at hcell₀
-                      simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
-                      obtain ⟨rfl, rfl⟩ := hcell₀
-                      have hrcLu : ((fieldPatNames entry'.arity).zip fieldVals ++
-                          [("_rc", .field (rc : F)),
-                           ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                           ("_p", cellPtr cellAddr a)] ++ locals).find? (·.1 == "_rc") =
-                          some ("_rc", .field (rc : F)) := by
-                        rw [List.append_assoc, find?_append_of_not_mem]
-                        · rfl
-                        · intro q hq
-                          have hm := (List.of_mem_zip hq).1
-                          simp only [fieldPatNames, List.mem_map] at hm
-                          obtain ⟨j, _, hj⟩ := hm; rw [← hj]
-                          intro he; have h := congrArg String.toList he; simp [fieldPatName] at h
-                      have hflBase : ([("_rc", .field (rc : F)),
-                          ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                          ("_p", cellPtr cellAddr a)] ++ locals).find? (·.1 == flParamName) =
-                          some (flParamName, flPtr) := by
-                        rw [find?_append_of_not_mem (by
-                          intro q hq
-                          simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-                          rcases hq with rfl | rfl | rfl <;> exact underscore_ne_fl (by simp))]
-                        exact hflLoc
-                      have hpLu : ((fieldPatNames entry'.arity).zip fieldVals ++
-                          ([("_rc", .field (rc : F)),
-                            ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                            ("_p", cellPtr cellAddr a)] ++ locals)).find? (·.1 == "_p") =
-                          some ("_p", cellPtr cellAddr a) := by
-                        rw [find?_append_of_not_mem fieldPat_zip_not_mem_p]; rfl
-                      cases hbrB with
-                      | matchValue hscrutRc hselRc hbrRc =>
-                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc (by simpa [List.append_assoc] using hrcLu)
-                        have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
-                          intro h0; have := (smallCast_rc_eq_zero sc hRcLt).mp h0; omega
-                        simp only [selectArm, MutPattern.bindings, hne0, ↓reduceIte] at hselRc
-                        by_cases h1 : ((1 : Nat) : F) = (rc : F)
-                        · have hrc1 : rc = 1 := (smallCast_rc_eq_one sc hRcLt).mp h1
-                          subst hrc1
-                          simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
-                          obtain ⟨rfl, rfl⟩ := hselRc
-                          exact honUnique rfl hφl hLiveA haLt hcl hstCell hbodyRel hFieldsLen' hFieldsEnc
-                            hflBase rfl hbrRc
-                        · simp only [h1, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
-                          obtain ⟨rfl, rfl⟩ := hselRc
-                          have hrcGe2 : 2 ≤ rc := by
-                            have hne1 : rc ≠ 1 := fun he => h1 (by rw [he])
-                            omega
-                          have hliveMap := filterMap_map_liveIncs ((fieldPatNames entry'.arity).zip fields)
-                          simp only [varE] at hliveMap
-                          simp only [List.nil_append, List.cons_append] at hbrRc
-                          rw [hliveMap] at hbrRc
-                          let pLiveFields := (pb.fields.zipIdx 0).filterMap fun (u, j) =>
-                            if Nat.testBit (fieldsMask fields) j then some u else none
-                          let liveFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
-                            if Nat.testBit (fieldsMask fields) j then some u else none
-                          have hliveFor : List.Forall₂
-                              (fun nm pv' => ∃ mv', ((fieldPatNames entry'.arity).zip fieldVals ++
-                                ([("_rc", .field (rc : F)),
-                                  ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                                  ("_p", cellPtr cellAddr a)] ++ locals)).find? (·.1 == nm) =
-                                  some (nm, mv') ∧ EncVal cx.F.ctors cellAddr pv' mv')
-                              (((fieldPatNames entry'.arity).zip fields).filterMap fun (fnm, opt) =>
-                                if opt.isSome then some fnm else none)
-                              pLiveFields := by
-                            have h := filterMap_live_names_forall₂ (ctors := cx.F.ctors)
-                              (cellAddr := cellAddr)
-                              (locals := (fieldPatNames entry'.arity).zip fieldVals ++
-                                ([("_rc", .field (rc : F)),
-                                  ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                                  ("_p", cellPtr cellAddr a)] ++ locals))
-                              0 fields pb.fields (fieldsMask fields)
-                              (fun j => by
-                                rw [Nat.zero_add, fieldsMask_testBit]
-                                cases fields[j]? with
-                                | none => rfl
-                                | some o => cases o <;> rfl)
-                              (hFieldsLen'.trans hFieldsLen.symm)
-                              (fun j hj => by
-                                have hjE : j < entry'.arity := hFieldsLen ▸ hj
-                                refine ⟨fieldVals[j]'(hfvLen.symm ▸ hjE),
-                                  by simpa only [Nat.zero_add] using lookup_fieldPat_zip_append hfvLen hjE,
-                                  Forall₂_getElem? hFieldsEnc (hFieldsLen'.symm ▸ hjE)⟩)
-                            rw [hFieldsLen] at h
-                            simpa only [fieldPatNames, Nat.zero_add] using h
-                          obtain ⟨st₁, ram₁, hincPhys, _, hram₁, hcont⟩ :=
-                            rt_rc_inc_list_spec sc rt hbrRc hram hliveFor
-                          have hcanon₁ : PhysState.canonicalCtors cx.F.ctors st₁ :=
-                            canonicalCtors_rcIncList hcanonS hincPhys
-                          -- Match `st₁` with `incList H liveFields`
-                          have hdup : ∀ u ∈ liveFields, CanDup H u := fun u hu =>
-                            canDup_field hbal hcl (mem_of_mem_filterMap_zipIdx (xs := b.fields)
-                              (p := fun j => Nat.testBit (fieldsMask fields) j) (k := 0) hu)
-                          obtain ⟨H₁, hincL, _⟩ := incList_balance hbal hdup
-                          have hforLive : List.Forall₂ (ValRel φ) liveFields pLiveFields :=
-                            forall₂_filterMap_zipIdx hbodyRel.2 (fun j => Nat.testBit (fieldsMask fields) j) 0
-                          obtain ⟨st₁', hincPhys', hsim₁, _, _⟩ := simHeap_incList hsim hforLive hincL
-                          rw [hincPhys, Option.some.injEq] at hincPhys'
-                          subst hincPhys'
-                          obtain ⟨rc₁, hrcLe, hcl₁⟩ := (incList_preserves_cell_body hincL).2.1 l rc b hcl
-                          obtain ⟨pb₁, _, hcellA₁, hbody₁⟩ := hsim₁.live_at hcl₁ hφl
-                          -- Now invert the re-read and write of `_p` in `hcont`
-                          simp only [MutExpr.map, MutPattern.map, litE, subE, cellLiveE,
-                            optNoneE, List.map_cons, List.map_nil] at hcont
-                          cases hcont with
-                          | matchValue hreadP1 hselP1 hbrP1 =>
-                            obtain ⟨pCell1, hpCell1, hreadOk1⟩ := evalExpr_read_inv hreadP1
-                            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell1 hpLu
-                            obtain ⟨_, _, hpEq1, hgetCell1, htyCell1⟩ := readRam_ok hreadOk1
-                            simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq1
-                            obtain ⟨rfl, rfl⟩ := hpEq1
-                            obtain ⟨pc₁, hstCell₁, haLt₁, hpc₁Enc⟩ := ramRel_get_cell hram₁ hgetCell1 htyCell1
-                            rw [hcellA₁, Option.some.injEq] at hstCell₁
-                            subst hstCell₁
-                            cases hpc₁Enc with
-                            | @live _ _ mvBody₁ _ hRc₁Lt hBody₁ =>
-                              simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
-                                bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP1
-                              obtain ⟨rfl, rfl⟩ := hselP1
-                              cases hbrP1 with
-                              | matchValue hscrutRc1 hselRc1 hbrRc1 =>
-                                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
-                                have hne10 : ((0 : Nat) : F) ≠ (rc₁ : F) := by
-                                  intro h0; have := (smallCast_rc_eq_zero sc hRc₁Lt).mp h0; omega
-                                simp only [selectArm, MutPattern.bindings, hne10, ↓reduceIte] at hselRc1
-                                by_cases h11 : ((1 : Nat) : F) = (rc₁ : F)
-                                · simp only [h11, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc1
-                                  obtain ⟨rfl, rfl⟩ := hselRc1
-                                  exact False.elim (trapOptCellE_impossible hbrRc1)
-                                · simp only [h11, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc1
-                                  obtain ⟨rfl, rfl⟩ := hselRc1
-                                  simp only [seqE, MutExpr.map, MutPattern.map, List.map_cons,
-                                    List.map_nil, List.nil_append, List.cons_append] at hbrRc1
-                                  obtain ⟨_, midW1, hwrite1, hoptNone⟩ := evalExpr_seq_inv hbrRc1
-                                  obtain ⟨pCell2, vLive2, _, _, ram2, hpCell2, hvLive2, hwOk2, _, hmidW1⟩ :=
-                                    evalExpr_write_inv hwrite1
-                                  have hpLu2 : (("_rc1", .field (rc₁ : F)) :: ("_body1", mvBody₁) ::
-                                      ((fieldPatNames entry'.arity).zip fieldVals ++
-                                        ([("_rc", .field (rc : F)),
-                                          ("_body", .construct objBodyEnumName (bodyCtorName idx') fieldVals),
-                                          ("_p", cellPtr cellAddr a)] ++ locals))).find? (·.1 == "_p") =
-                                      some ("_p", cellPtr cellAddr a) := by
-                                    simp only [List.find?_cons]; exact hpLu
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 hpLu2
-                                  obtain ⟨vSub, vB1, _, hvSub, hvB1, rfl⟩ := evalExpr_construct2_inv hvLive2
-                                  obtain ⟨xRc1, x1, _, hxRc1, hx1, hop⟩ := evalExpr_binary_inv hvSub
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hxRc1 rfl
-                                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx1
-                                  simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
-                                  obtain ⟨hvB1Eq, rfl⟩ := evalExpr_var_eq hvB1 rfl
-                                  subst vB1
-                                  obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk2
-                                  simp only [cellPtr, MutValue.mutPtr.injEq] at hpCell2Eq
-                                  obtain ⟨rfl, rfl⟩ := hpCell2Eq
-                                  have hrc₁Ge2 : 2 ≤ rc₁ := by omega
-                                  rw [nat_cast_sub_one (by omega)] at hmidW1
-                                  rw [hmidW1] at hoptNone
-                                  obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hoptNone
-                                  cases hfin
-                                  let st₂ : PhysState := { st₁ with cells := st₁.cells.set a (.live (rc₁ - 1) pb₁) }
-                                  have hram₂ : RamRel cx.F.ctors st₂ cellAddr
-                                      (ram₁.set (cellAddr a)
-                                        (.construct cellEnumName "Live"
-                                          [.field ((rc₁ - 1 : Nat) : F), mvBody₁])) :=
-                                    ramRel_set_cell_same_body hram₁ haLt₁ hgetCell1
-                                      (by omega) (by omega) hBody₁
-                                  have hcanon₂ : PhysState.canonicalCtors cx.F.ctors st₂ :=
-                                    canonicalCtors_set_live hcanon₁
-                                      (hcanon₁ a rc₁ pb₁ hcellA₁).1 (hcanon₁ a rc₁ pb₁ hcellA₁).2
-                                  have hsim₂ : SimHeap (setCell H₁ l (.live (rc₁ - 1) .dyn b)) st₂ φ fl :=
-                                    simHeap_set_rc hsim₁ hcl₁ hφl hcellA₁ hbody₁
-                                  obtain ⟨rc₁', hrc₁Eq⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
-                                  have hdropL : dropAll H₁ [.loc l] =
-                                      some (setCell H₁ l (.live (rc₁ - 1) .dyn b)) := by
-                                    have hstep : releaseOne H₁ (.loc l) [] =
-                                        some (setCell H₁ l (.live (rc₁ - 1) .dyn b), []) := by
-                                      rw [hrc₁Eq] at hcl₁ ⊢
-                                      simp [releaseOne, hcl₁]
-                                    rw [dropAll_cons_step hstep, dropAll_nil]
-                                  obtain ⟨rc', hrcEq⟩ : ∃ r, rc = r + 2 := ⟨rc - 2, by omega⟩
-                                  rw [hrcEq] at hcl
-                                  simp only [evalResetMask, hnotFl, Bool.false_eq_true, ↓reduceIte,
-                                    hx, hcl] at hevalReset
-                                  have hliveEq : (b.fields.zipIdx.filterMap fun x =>
-                                      if (fieldsMask fields).testBit x.2 = true then some x.1 else none) =
-                                      liveFields := by
-                                    apply List.filterMap_congr
-                                    intro ⟨u, j⟩ _; rfl
-                                  rw [hliveEq, hincL] at hevalReset
-                                  dsimp only at hevalReset
-                                  rw [hdropL] at hevalReset
-                                  simp only [Option.map_some, IxCC.Sem.Result.ofOption,
-                                    IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at hevalReset
-                                  obtain ⟨rfl, rfl⟩ := hevalReset
-                                  exact ⟨rfl, none, st₂, φ, fl, rfl, (fun _ h => by cases h),
-                                    hsim₂, hram₂, hcanon₂, trivial, fun _ _ _ h => h⟩
-                    · have hneNm : bodyCtorName idx ≠ bodyCtorName idx' :=
-                        fun he => hidxEq (bodyCtorName_inj he).symm
+                  | arr _ _ _ _ _ _ _ _ _ =>
+                    simp only [selectArm, MutPattern.bindings,
+                      arityCtorName_ne_arr entry.arity, and_false, ↓reduceIte,
+                      Option.some.injEq, Prod.mk.injEq] at hselB
+                    obtain ⟨rfl, rfl⟩ := hselB
+                    exact False.elim (trapOptCellE_impossible hbrB)
+                  | @ctor _ idx' entry' fieldVals _ _ hEntry' _ _ _ hFieldsLen' hFieldsEnc =>
+                    by_cases harEq : entry'.arity = entry.arity
+                    · by_cases hidxF : ((idx : Nat) : F) = (idx' : F)
+                      · have hidxLt : idx < cx.F.ctors.length :=
+                          (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hce).1).1
+                        have hidx'Lt : idx' < cx.F.ctors.length :=
+                          (List.getElem?_eq_some_iff.mp (ctorEntry?_sound hEntry').1).1
+                        have hidxEq : idx = idx' :=
+                          smallCast_rc_inj scCast
+                            (Nat.lt_trans hidxLt rt.ctorsSmall)
+                            (Nat.lt_trans hidx'Lt rt.ctorsSmall) hidxF
+                        subst hidxEq
+                        obtain ⟨_, hentryEq⟩ := ctorKey_eq_of_entry_idx hEntry' hce
+                        subst hentryEq
+                        have hfvLen : fieldVals.length = entry'.arity :=
+                          hFieldsEnc.length_eq.symm.trans hFieldsLen'
+                        have hbindLen : (fieldPatNames entry'.arity).length = fieldVals.length := by
+                          simp [fieldPatNames, hfvLen]
+                        have hmapPats : (fieldPats entry'.arity).map (MutPattern.map (Nat.cast : Nat → F)) =
+                            (fieldPatNames entry'.arity).map (MutPattern.bind : String → MutPattern F) := by
+                          simp [fieldPats, List.map_map, Function.comp_def, MutPattern.map]
+                        simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                          hmapPats, and_self, bind, Option.bind, pure, ↓reduceIte,
+                          bindingsList_map_bind_local hbindLen, List.nil_append,
+                          Option.some.injEq, Prod.mk.injEq] at hselB
+                        obtain ⟨rfl, rfl⟩ := hselB
+                        rw [← hscB] at hbrB
+                        obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
+                        obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
+                        rw [hstCell] at hcell₀
+                        simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
+                        obtain ⟨rfl, rfl⟩ := hcell₀
+                        have hrcLu : ((fieldPatNames entry'.arity).zip fieldVals ++
+                            [("_rc", .field (rc : F)),
+                             ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                               (.field (idx : F) :: fieldVals)),
+                             ("_p", cellPtrOf scC cellAddr a)] ++ locals).find? (·.1 == "_rc") =
+                            some ("_rc", .field (rc : F)) := by
+                          rw [List.append_assoc, find?_append_of_not_mem]
+                          · rfl
+                          · intro q hq
+                            have hm := (List.of_mem_zip hq).1
+                            simp only [fieldPatNames, List.mem_map] at hm
+                            obtain ⟨j, _, hj⟩ := hm; rw [← hj]
+                            intro he; have h := congrArg String.toList he; simp [fieldPatName] at h
+                        have hflBase : ([("_rc", .field (rc : F)),
+                            ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                              (.field (idx : F) :: fieldVals)),
+                            ("_p", cellPtrOf scC cellAddr a)] ++ locals).find? (·.1 == flParamName) =
+                            some (flParamName, flPtr) := by
+                          rw [find?_append_of_not_mem (by
+                            intro q hq
+                            simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                            rcases hq with rfl | rfl | rfl <;> exact underscore_ne_fl (by simp))]
+                          exact hflLoc
+                        have hpLu : ((fieldPatNames entry'.arity).zip fieldVals ++
+                            ([("_rc", .field (rc : F)),
+                              ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                                (.field (idx : F) :: fieldVals)),
+                              ("_p", cellPtrOf scC cellAddr a)] ++ locals)).find? (·.1 == "_p") =
+                            some ("_p", cellPtrOf scC cellAddr a) := by
+                          rw [find?_append_of_not_mem fieldPat_zip_not_mem_p]; rfl
+                        cases hbrB with
+                        | matchValue hscrutRc hselRc hbrRc =>
+                          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc (by simpa [List.append_assoc] using hrcLu)
+                          have hne0 : ((0 : Nat) : F) ≠ (rc : F) := by
+                            intro h0; have := (smallCast_rc_eq_zero scCast hRcLt).mp h0; omega
+                          simp only [selectArm, MutPattern.bindings, hne0, ↓reduceIte] at hselRc
+                          by_cases h1 : ((1 : Nat) : F) = (rc : F)
+                          · have hrc1 : rc = 1 := (smallCast_rc_eq_one scCast hRcLt).mp h1
+                            subst hrc1
+                            simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
+                            obtain ⟨rfl, rfl⟩ := hselRc
+                            exact honUnique rfl hφl hLiveA haLt hclsA hcl hstCell hbodyRel
+                              hFieldsLen' hFieldsEnc hflBase rfl hbrRc
+                          · simp only [h1, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc
+                            obtain ⟨rfl, rfl⟩ := hselRc
+                            have hrcGe2 : 2 ≤ rc := by
+                              have hne1 : rc ≠ 1 := fun he => h1 (by rw [he])
+                              omega
+                            have hliveMap := filterMap_map_liveIncs ((fieldPatNames entry'.arity).zip fields)
+                            simp only [varE] at hliveMap
+                            simp only [List.nil_append, List.cons_append] at hbrRc
+                            rw [hliveMap] at hbrRc
+                            let pLiveFields := (pb.fields.zipIdx 0).filterMap fun (u, j) =>
+                              if Nat.testBit (fieldsMask fields) j then some u else none
+                            let liveFields := (b.fields.zipIdx 0).filterMap fun (u, j) =>
+                              if Nat.testBit (fieldsMask fields) j then some u else none
+                            have hliveFor : List.Forall₂
+                                (fun nm pv' => ∃ mv', ((fieldPatNames entry'.arity).zip fieldVals ++
+                                  ([("_rc", .field (rc : F)),
+                                    ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                                      (.field (idx : F) :: fieldVals)),
+                                    ("_p", cellPtrOf scC cellAddr a)] ++ locals)).find? (·.1 == nm) =
+                                    some (nm, mv') ∧ EncVal cx.F.ctors cellAddr cellClass pv' mv')
+                                (((fieldPatNames entry'.arity).zip fields).filterMap fun (fnm, opt) =>
+                                  if opt.isSome then some fnm else none)
+                                pLiveFields := by
+                              have h := filterMap_live_names_forall₂ (ctors := cx.F.ctors)
+                                (cellAddr := cellAddr) (cellClass := cellClass)
+                                (locals := (fieldPatNames entry'.arity).zip fieldVals ++
+                                  ([("_rc", .field (rc : F)),
+                                    ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                                      (.field (idx : F) :: fieldVals)),
+                                    ("_p", cellPtrOf scC cellAddr a)] ++ locals))
+                                0 fields pb.fields (fieldsMask fields)
+                                (fun j => by
+                                  rw [Nat.zero_add, fieldsMask_testBit]
+                                  cases fields[j]? with
+                                  | none => rfl
+                                  | some o => cases o <;> rfl)
+                                (hFieldsLen'.trans hFieldsLen.symm)
+                                (fun j hj => by
+                                  have hjE : j < entry'.arity := hFieldsLen ▸ hj
+                                  refine ⟨fieldVals[j]'(hfvLen.symm ▸ hjE),
+                                    by simpa only [Nat.zero_add] using lookup_fieldPat_zip_append hfvLen hjE,
+                                    Forall₂_getElem? hFieldsEnc (hFieldsLen'.symm ▸ hjE)⟩)
+                              rw [hFieldsLen] at h
+                              simpa only [fieldPatNames, Nat.zero_add] using h
+                            obtain ⟨st₁, ram₁, hincPhys, _, hram₁, hcont⟩ :=
+                              rt_rc_inc_list_spec scCast rt hbrRc hram hliveFor
+                            have hcanon₁ : PhysState.canonicalCtors cx.F.ctors st₁ :=
+                              canonicalCtors_rcIncList hcanonS hincPhys
+                            have hdup : ∀ u ∈ liveFields, CanDup H u := fun u hu =>
+                              canDup_field hbal hcl (mem_of_mem_filterMap_zipIdx (xs := b.fields)
+                                (p := fun j => Nat.testBit (fieldsMask fields) j) (k := 0) hu)
+                            obtain ⟨H₁, hincL, _⟩ := incList_balance hbal hdup
+                            have hforLive : List.Forall₂ (ValRel φ) liveFields pLiveFields :=
+                              forall₂_filterMap_zipIdx hbodyRel.2 (fun j => Nat.testBit (fieldsMask fields) j) 0
+                            obtain ⟨st₁', hincPhys', hsim₁, _, _⟩ := simHeap_incList hsim hforLive hincL
+                            rw [hincPhys, Option.some.injEq] at hincPhys'
+                            subst hincPhys'
+                            obtain ⟨rc₁, hrcLe, hcl₁⟩ := (incList_preserves_cell_body hincL).2.1 l rc b hcl
+                            obtain ⟨pb₁, _, hcellA₁, hbody₁⟩ := hsim₁.live_at hcl₁ hφl
+                            simp only [MutExpr.map, MutPattern.map, litE, subE, cellLiveOfE,
+                              optNoneE, List.map_cons, List.map_nil] at hcont
+                            cases hcont with
+                            | matchValue hreadP1 hselP1 hbrP1 =>
+                              obtain ⟨pCell1, hpCell1, hreadOk1⟩ := evalExpr_read_inv hreadP1
+                              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell1 hpLu
+                              obtain ⟨_, _, hpEq1, hgetCell1, htyCell1⟩ := readRam_ok hreadOk1
+                              simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq1
+                              obtain ⟨rfl, rfl⟩ := hpEq1
+                              obtain ⟨pc₁, hstCell₁, haLt₁, _, _, hpc₁Enc⟩ :=
+                                ramRel_get_cell hram₁ hgetCell1 htyCell1
+                              rw [hcellA₁, Option.some.injEq] at hstCell₁
+                              subst hstCell₁
+                              cases hpc₁Enc with
+                              | @live _ _ mvBody₁ _ hRc₁Lt hBody₁ =>
+                                dsimp only [scC] at hselP1
+                                simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                                  bind, Option.bind, pure, List.cons_append, List.nil_append] at hselP1
+                                obtain ⟨rfl, rfl⟩ := hselP1
+                                cases hbrP1 with
+                                | matchValue hscrutRc1 hselRc1 hbrRc1 =>
+                                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutRc1 rfl
+                                  have hne10 : ((0 : Nat) : F) ≠ (rc₁ : F) := by
+                                    intro h0; have := (smallCast_rc_eq_zero scCast hRc₁Lt).mp h0; omega
+                                  simp only [selectArm, MutPattern.bindings, hne10, ↓reduceIte] at hselRc1
+                                  by_cases h11 : ((1 : Nat) : F) = (rc₁ : F)
+                                  · simp only [h11, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc1
+                                    obtain ⟨rfl, rfl⟩ := hselRc1
+                                    exact False.elim (trapOptCellE_impossible hbrRc1)
+                                  · simp only [h11, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselRc1
+                                    obtain ⟨rfl, rfl⟩ := hselRc1
+                                    simp only [seqE, MutExpr.map, MutPattern.map, List.map_cons,
+                                      List.map_nil, List.nil_append, List.cons_append] at hbrRc1
+                                    obtain ⟨_, midW1, hwrite1, hoptNone⟩ := evalExpr_seq_inv hbrRc1
+                                    obtain ⟨pCell2, vLive2, _, _, ram2, hpCell2, hvLive2, hwOk2, _, hmidW1⟩ :=
+                                      evalExpr_write_inv hwrite1
+                                    have hpLu2 : (("_rc1", .field (rc₁ : F)) :: ("_body1", mvBody₁) ::
+                                        ((fieldPatNames entry'.arity).zip fieldVals ++
+                                          ([("_rc", .field (rc : F)),
+                                            ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry'.arity)
+                                              (.field (idx : F) :: fieldVals)),
+                                            ("_p", cellPtrOf scC cellAddr a)] ++ locals))).find? (·.1 == "_p") =
+                                        some ("_p", cellPtrOf scC cellAddr a) := by
+                                      simp only [List.find?_cons]; exact hpLu
+                                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell2 hpLu2
+                                    obtain ⟨vSub, vB1, _, hvSub, hvB1, rfl⟩ := evalExpr_construct2_inv hvLive2
+                                    obtain ⟨xRc1, x1, _, hxRc1, hx1, hop⟩ := evalExpr_binary_inv hvSub
+                                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hxRc1 rfl
+                                    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hx1
+                                    simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+                                    obtain ⟨hvB1Eq, rfl⟩ := evalExpr_var_eq hvB1 rfl
+                                    subst vB1
+                                    obtain ⟨_, _, _, hpCell2Eq, _, _, _, rfl⟩ := writeRam_ok hwOk2
+                                    simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCell2Eq
+                                    obtain ⟨rfl, rfl⟩ := hpCell2Eq
+                                    have hrc₁Ge2 : 2 ≤ rc₁ := by omega
+                                    rw [nat_cast_sub_one (by omega)] at hmidW1
+                                    rw [hmidW1] at hoptNone
+                                    obtain ⟨rfl, hfin⟩ := evalExpr_construct0_inv hoptNone
+                                    cases hfin
+                                    let st₂ : PhysState := { st₁ with cells := st₁.cells.set a (.live (rc₁ - 1) pb₁) }
+                                    have hram₂ : RamRel cx.F.ctors st₂ cellAddr cellClass
+                                        (ram₁.set (cellAddr a)
+                                          (.construct (cellEnumNameOf scC) "Live"
+                                            [.field ((rc₁ - 1 : Nat) : F), mvBody₁])) :=
+                                      ramRel_set_cell_same_body hram₁ haLt₁ hclsA hgetCell1
+                                        (by omega) (by omega) hBody₁
+                                    have hcanon₂ : PhysState.canonicalCtors cx.F.ctors st₂ :=
+                                      canonicalCtors_set_live hcanon₁
+                                        (hcanon₁ a rc₁ pb₁ hcellA₁).1 (hcanon₁ a rc₁ pb₁ hcellA₁).2
+                                    have hsim₂ : SimHeap (setCell H₁ l (.live (rc₁ - 1) .dyn b)) st₂ φ fl :=
+                                      simHeap_set_rc hsim₁ hcl₁ hφl hcellA₁ hbody₁
+                                    obtain ⟨rc₁', hrc₁Eq⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+                                    have hdropL : dropAll H₁ [.loc l] =
+                                        some (setCell H₁ l (.live (rc₁ - 1) .dyn b)) := by
+                                      have hstep : releaseOne H₁ (.loc l) [] =
+                                          some (setCell H₁ l (.live (rc₁ - 1) .dyn b), []) := by
+                                        rw [hrc₁Eq] at hcl₁ ⊢
+                                        simp [releaseOne, hcl₁]
+                                      rw [dropAll_cons_step hstep, dropAll_nil]
+                                    obtain ⟨rc', hrcEq⟩ : ∃ r, rc = r + 2 := ⟨rc - 2, by omega⟩
+                                    rw [hrcEq] at hcl
+                                    simp only [evalResetMask, hnotFl, Bool.false_eq_true, ↓reduceIte,
+                                      hx, hcl] at hevalReset
+                                    have hliveEq : (b.fields.zipIdx.filterMap fun x =>
+                                        if (fieldsMask fields).testBit x.2 = true then some x.1 else none) =
+                                        liveFields := by
+                                      apply List.filterMap_congr
+                                      intro ⟨u, j⟩ _; rfl
+                                    rw [hliveEq, hincL] at hevalReset
+                                    dsimp only at hevalReset
+                                    rw [hdropL] at hevalReset
+                                    simp only [Option.map_some, IxCC.Sem.Result.ofOption,
+                                      IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at hevalReset
+                                    obtain ⟨rfl, rfl⟩ := hevalReset
+                                    exact ⟨rfl, none, st₂, φ, fl, rfl, (fun _ h => by cases h),
+                                      hsim₂, hram₂, hcanon₂, trivial, fun _ _ _ h => h⟩
+                      · simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList,
+                          harEq, hidxF, and_self, bind, Option.bind, ↓reduceIte,
+                          Option.some.injEq, Prod.mk.injEq] at hselB
+                        obtain ⟨rfl, rfl⟩ := hselB
+                        exact False.elim (trapOptCellE_impossible hbrB)
+                    · have hneNm : arityCtorName entry.arity ≠ arityCtorName entry'.arity :=
+                        fun he => harEq (arityCtorName_inj he).symm
                       simp only [selectArm, MutPattern.bindings, hneNm, and_false, ↓reduceIte,
                         Option.some.injEq, Prod.mk.injEq] at hselB
                       obtain ⟨rfl, rfl⟩ := hselB
                       exact False.elim (trapOptCellE_impossible hbrB)
     · simp [hcond, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hresetE
 
-/-! ### 3.5 `reuseE` Backward Lemma -/
+/-! ### 3.5 `reuseE` Backward Lemma (Same-Class In-Place + Cross-Class Free-Push/Alloc) -/
+
+private theorem selectArm_reuseSlotArms_some {F : Type} [NatCast F] [DecidableEq F]
+    (sc : SizeClass) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass) (a : Nat)
+    (noneArm : MutExpr Nat) :
+    selectArm (encOptCell (F := F) cellAddr cellClass (some a))
+      ([reuseSlotClassArm sc .small, reuseSlotClassArm sc .medium,
+        reuseSlotClassArm sc .large, (pOptNone, noneArm)].map
+        fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+    some ([("_p", cellPtrOf (cellClass a) cellAddr a)],
+      (reuseSlotClassArm sc (cellClass a)).2.map (Nat.cast : Nat → F)) := by
+  cases hca : cellClass a <;> cases sc <;>
+    simp [encOptCell, hca, reuseSlotClassArm, pOptSomeSlotOf, pOptNone, optSomeCtorOf,
+      selectArm, MutPattern.map, MutPattern.bindings, MutPattern.bindingsList]
+
+private theorem selectArm_reuseSlotArms_none {F : Type} [NatCast F] [DecidableEq F]
+    (sc : SizeClass) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
+    (noneArm : MutExpr Nat) :
+    selectArm (encOptCell (F := F) cellAddr cellClass none)
+      ([reuseSlotClassArm sc .small, reuseSlotClassArm sc .medium,
+        reuseSlotClassArm sc .large, (pOptNone, noneArm)].map
+        fun arm => (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+    some ([], noneArm.map (Nat.cast : Nat → F)) := by
+  cases sc <;>
+    simp [encOptCell, reuseSlotClassArm, pOptSomeSlotOf, pOptNone, optSomeCtorOf,
+      selectArm, MutPattern.map, MutPattern.bindings, MutPattern.bindingsList]
 
 private theorem evalExpr_reuseE_backward
     {prog : MutProgram F} {cx : Cx} {listInfo : Option (Nat × Nat)}
     (rt : RuntimeEnv cx.F.ctors listInfo prog)
     (hnoArr : ∀ e ∈ cx.F.ctors, e.key ≠ .arr)
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat} {ext : Nat → Nat} {Γ : Ctx}
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass} {ext : Nat → Nat} {Γ : Ctx}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {vm : VarMap}
     {locals : MutEnvironment F Nat}
     {s : Nat} {ctor : IxCC.Fir.CtorInfo} {args : List IxCC.Fir.Arg} {uniq : Bool}
     {re : MutExpr Nat} {sv : RVal} {opt : Option Nat} {rest : List RVal}
     {mvRes : MutSourceValue F} {heap heap' : MutHeap F} {ram ram' : MutRam F}
-    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr ram)
+    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors cx.F.ctors st)
     (hden : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧
       IxCC.Own.Proof.Den H v w)
     (henv : ∀ x nm v, vm.lookup x = some nm → Γ.avail x = true → ρo.get? x = some v →
       ∃ pv mv, locals.find? (·.1 == nm) = some (nm, mv) ∧
-        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
+        ValRel φ v pv ∧ EncVal cx.F.ctors cellAddr cellClass pv mv ∧ PhysVal.canonicalCtor cx.F.ctors pv)
     (hflLoc : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
-    (hslotLoc : locals.find? (·.1 == slotName s) = some (slotName s, encOptCell cellAddr opt))
+    (hslotLoc : locals.find? (·.1 == slotName s) = some (slotName s, encOptCell cellAddr cellClass opt))
     (hslotRel : SlotRel φ sv opt)
     (hoptLive : OptAddrLive cellAddr opt)
     (huniqSlot : ∀ l, sv = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b))
@@ -5925,18 +6947,18 @@ private theorem evalExpr_reuseE_backward
     (hbal : ∀ vs, IxCC.Own.evalArgs ρo args = some vs → Balance H ext (sv :: (vs ++ rest)))
     (hev : EvalExpr prog locals (re.map Nat.cast) (heap, ram) mvRes (heap', ram')) :
     heap' = heap ∧
-    ∃ vs ws v H' a st' φ' fl' cellAddr',
+    ∃ vs ws v H' a st' φ' fl' cellAddr' cellClass',
       IxCC.Own.evalArgs ρo args = some vs ∧
       IxCC.Fir.evalArgs ρf args = some ws ∧
       IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws ∧
       IxCC.Fir.evalRhs cx.F ρf (.ctor ctor args) = .ok (.ctor ctor ws) ∧
       evalReuseVal ρo H sv ctor args uniq = .ok (v, H') ∧
       SimHeap H' st' φ' fl' ∧
-      CellAddrExtends cellAddr cellAddr' ∧
-      RamRel cx.F.ctors st' cellAddr' ram' ∧
+      CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
+      RamRel cx.F.ctors st' cellAddr' cellClass' ram' ∧
       PhysState.canonicalCtors cx.F.ctors st' ∧
       ValRel φ' v (.ptr a) ∧
-      EncVal cx.F.ctors cellAddr' (.ptr a) mvRes ∧
+      EncVal cx.F.ctors cellAddr' cellClass' (.ptr a) mvRes ∧
       (∀ u pu, ValRel φ u pu → (∀ l, sv = .loc l → u ≠ .loc l) → ValRel φ' u pu) := by
   unfold reuseE at hreuseE
   cases hce : cx.ctorEntry? ctor.key with
@@ -5962,98 +6984,181 @@ private theorem evalExpr_reuseE_backward
         rw [← hk]; exact hnoArr entry (List.mem_of_getElem? hg)
       have hnotFl : ctor.fieldless = false := by
         simp [IxCC.Fir.CtorInfo.fieldless]; omega
-      simp only [letE, bodyCtorE, MutExpr.map, MutPattern.map] at hev
+      let scC := sizeClassOfArity entry.arity
+      simp only [letE, bodyArityE, litE, MutExpr.map, MutPattern.map] at hev
       obtain ⟨mvBody, midB, hbodyEv, hmatch⟩ := evalExpr_letBind_inv hev
+      simp only [List.map_cons] at hbodyEv
       cases hbodyEv with
-      | construct hargsEv =>
-        rename_i mvs
-        obtain ⟨rfl, vs, ws, pvs, hvs, hws, hds, hvrs, hencs, hcans⟩ :=
-          evalArgs_argsE_backward hden henv has hav hargsEv
-        have hwsLen : ws.length = ctor.arity := (firEvalArgs_length hws).trans (hArgsLen.trans hCtorArity.symm)
-        have hvsLen : vs.length = ctor.arity := hds.length.trans hwsLen
-        have hfirRhs : IxCC.Fir.evalRhs cx.F ρf (.ctor ctor args) = .ok (.ctor ctor ws) := by
-          simp [IxCC.Fir.evalRhs, hws, hwsLen]
-        have hpvsLen : pvs.length = entry.arity := hvrs.length_eq.symm.trans (hvsLen.trans hCtorArity)
-        have hfreshBody : BodyFreshForRam cx.F.ctors st cellAddr ram { ctor, fields := pvs }
-            (.construct objBodyEnumName (bodyCtorName idx) mvs) :=
-          BodyFreshForRam.of_ctor hNeArr hce hArityPos hCtorArity hpvsLen hencs
-        have hslotLu : (("_body", .construct objBodyEnumName (bodyCtorName idx) mvs) :: locals).find?
-            (·.1 == slotName s) = some (slotName s, encOptCell cellAddr opt) := by
-          have hne : "_body" ≠ slotName s := underscore_ne_slotName rfl s
-          simp [beq_false_of_ne hne, hslotLoc]
-        have hflLu : (("_body", .construct objBodyEnumName (bodyCtorName idx) mvs) :: locals).find?
-            (·.1 == flParamName) = some (flParamName, flPtr) := by
-          have hne : "_body" ≠ flParamName := underscore_ne_fl rfl
-          simp [beq_false_of_ne hne, hflLoc]
-        simp only [MutExpr.map, MutPattern.map, varE, pOptSome, pOptNone, List.map_cons,
-          List.map_nil] at hmatch
-        cases hmatch with
-        | matchValue hscrut hsel hbr =>
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hslotLu
-          cases opt with
-          | some a =>
-            have hLiveA : 0 < cellAddr a := hoptLive a rfl
-            have haLt : a < st.cells.length := ramRel_addr_lt_of_pos hram hLiveA
-            simp only [encOptCell, selectArm, MutPattern.bindings, MutPattern.bindingsList,
-              bind, Option.bind, pure, List.append_nil] at hsel
-            obtain ⟨rfl, rfl⟩ := hsel
-            simp only [seqE, cellLiveE, litE, valPE, MutExpr.map, MutPattern.map,
-              List.map_cons, List.map_nil] at hbr
-            obtain ⟨_, midW, hwrite, hret⟩ := evalExpr_seq_inv hbr
-            obtain ⟨pCell, vLive, _, _, ram1, hpCell, hvLive, hwOk, _, hmidW⟩ :=
-              evalExpr_write_inv hwrite
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-            obtain ⟨v1, vB, _, hv1, hvB, rfl⟩ := evalExpr_construct2_inv hvLive
-            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvB rfl
-            obtain ⟨_, _, _, hpCellEq, _, _, _, rfl⟩ := writeRam_ok hwOk
-            simp only [cellPtr, MutValue.mutPtr.injEq] at hpCellEq
-            obtain ⟨rfl, rfl⟩ := hpCellEq
-            rw [hmidW] at hret
-            obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hret
-            obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
-            cases hfin
-            have hram' : RamRel cx.F.ctors (st.reuseInPlace a { ctor, fields := pvs }) cellAddr
-                (ram.set (cellAddr a) (.construct cellEnumName "Live"
-                  [.field ((1 : Nat) : F), .construct objBodyEnumName (bodyCtorName idx) _])) :=
-              ramRel_reuseInPlace hram haLt hfreshBody
-            have hcanon' : PhysState.canonicalCtors cx.F.ctors (st.reuseInPlace a { ctor, fields := pvs }) :=
-              canonicalCtors_reuseInPlace hcanonS (fun _ => hOfKey) hcans
-            have hphys : st.reuseSlot (some a) { ctor, fields := pvs } uniq =
-                some (a, st.reuseInPlace a { ctor, fields := pvs }) := rfl
-            obtain ⟨v, H', φ', fl', hevReuse, hsim', hvrV, hsurv, _⟩ :=
-              simHeap_reuseSlot_backward hsim hslotRel hvs hnotFl hvsLen hvrs (hbal vs hvs)
-                huniqSlot hphys
-            exact ⟨rfl, vs, ws, v, H', a, st.reuseInPlace a { ctor, fields := pvs }, φ', fl', cellAddr,
-              hvs, hws, hds, hfirRhs, hevReuse, hsim', .refl _, hram', hcanon', hvrV,
-              .ptr hLiveA, hsurv⟩
-          | none =>
-            simp only [encOptCell, selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
-            obtain ⟨rfl, rfl⟩ := hsel
-            cases uniq with
-            | true =>
-              simp only [↓reduceIte] at hbr
-              exact False.elim (trapValE_impossible hbr)
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte, MutExpr.map,
-                List.map_cons, List.map_nil] at hbr
-              obtain ⟨vFl, vB, _, _, hvFl, hvB, hfnAlloc⟩ := evalExpr_call2_inv hbr
-              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl hflLu
-              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvB rfl
-              have hallocSpec := rt_alloc_cell_spec rt hfnAlloc hram hfreshBody
-              rcases hallocEq : st.allocCell { ctor, fields := pvs } with ⟨a, st'⟩
-              simp only [hallocEq] at hallocSpec
-              obtain ⟨rfl, cellAddr', hext, _, _, hencRes, _, _, hram'⟩ := hallocSpec
-              have hcanon' : PhysState.canonicalCtors cx.F.ctors st' :=
-                canonicalCtors_allocCell hcanonS (fun _ => hOfKey) hcans hallocEq
-              have hphys : st.reuseSlot none { ctor, fields := pvs } false = some (a, st') := by
-                simp [PhysState.reuseSlot, hallocEq]
-              obtain ⟨v, H', φ', fl', hevReuse, hsim', hvrV, hsurv, _⟩ :=
-                simHeap_reuseSlot_backward hsim hslotRel hvs hnotFl hvsLen hvrs (hbal vs hvs)
-                  huniqSlot hphys
-              exact ⟨rfl, vs, ws, v, H', a, st', φ', fl', cellAddr',
-                hvs, hws, hds, hfirRhs, hevReuse, hsim', hext, hram', hcanon', hvrV,
-                hencRes, hsurv⟩
+      | construct hargsAll =>
+        cases hargsAll with
+        | cons hlitIdx hargsEv =>
+          simp only [MutExpr.map] at hlitIdx
+          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hlitIdx
+          rename_i mvs
+          obtain ⟨rfl, vs, ws, pvs, hvs, hws, hds, hvrs, hencs, hcans⟩ :=
+            evalArgs_argsE_backward hden henv has hav hargsEv
+          have hwsLen : ws.length = ctor.arity :=
+            (firEvalArgs_length hws).trans (hArgsLen.trans hCtorArity.symm)
+          have hvsLen : vs.length = ctor.arity := hds.length.trans hwsLen
+          have hfirRhs : IxCC.Fir.evalRhs cx.F ρf (.ctor ctor args) = .ok (.ctor ctor ws) := by
+            simp [IxCC.Fir.evalRhs, hws, hwsLen]
+          have hpvsLen : pvs.length = entry.arity :=
+            hvrs.length_eq.symm.trans (hvsLen.trans hCtorArity)
+          have hBodyClass : HeapModel.sizeClassOfBody { ctor, fields := pvs } = toHeapClass scC := by
+            change HeapModel.sizeClassOfCtor ctor = toHeapClass (sizeClassOfArity entry.arity)
+            rw [← hCtorArity]
+            exact (toHeapClass_sizeClassOfArity hNeArr).symm
+          have hfreshBody : ∀ (stX : PhysState) (ramX : MutRam F),
+              BodyFreshForRam cx.F.ctors stX cellAddr cellClass ramX scC { ctor, fields := pvs }
+                (.construct (objBodyEnumNameOf scC) (arityCtorName entry.arity)
+                  (.field (idx : F) :: mvs)) :=
+            fun _ _ => BodyFreshForRam.of_ctor hNeArr hce hArityPos hCtorArity rfl hpvsLen hencs
+          have hslotLu : (("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry.arity)
+              (.field (idx : F) :: mvs)) :: locals).find? (·.1 == slotName s) =
+              some (slotName s, encOptCell cellAddr cellClass opt) := by
+            have hne : "_body" ≠ slotName s := underscore_ne_slotName rfl s
+            simp [beq_false_of_ne hne, hslotLoc]
+          have hflLu : (("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry.arity)
+              (.field (idx : F) :: mvs)) :: locals).find? (·.1 == flParamName) =
+              some (flParamName, flPtr) := by
+            have hne : "_body" ≠ flParamName := underscore_ne_fl rfl
+            simp [beq_false_of_ne hne, hflLoc]
+          simp only [MutExpr.map, varE] at hmatch
+          cases hmatch with
+          | matchValue hscrut hsel hbr =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut hslotLu
+            cases opt with
+            | some a =>
+              have hLiveA : 0 < cellAddr a := hoptLive a rfl
+              have haLt : a < st.cells.length := ramRel_addr_lt_of_pos hram hLiveA
+              have hstCellEx : ∃ pc, st.cells[a]? = some pc :=
+                ⟨st.cells[a]'haLt, List.getElem?_eq_getElem haLt⟩
+              obtain ⟨pc, hstCell⟩ := hstCellEx
+              obtain ⟨_, _, _, hpcClass, _⟩ := ramRel_get_cell_of_st hram hstCell
+              have hselEq := selectArm_reuseSlotArms_some (F := F) scC cellAddr cellClass a
+                (if uniq then trapValE "reuse: empty static unique slot"
+                 else valPtrOfE scC (.call (rtAllocCellNameOf scC) [varE flParamName, varE "_body"]))
+              dsimp only [scC, varE] at hselEq
+              rw [hselEq] at hsel
+              simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              by_cases hclsEq : cellClass a = scC
+              · -- Same-class in-place reuse
+                dsimp only [scC] at hbr hclsEq
+                simp only [reuseSlotClassArm, hclsEq, beq_self_eq_true, ↓reduceIte,
+                  seqE, cellLiveOfE, litE, valPtrOfE, varE, MutExpr.map, MutPattern.map,
+                  List.map_cons, List.map_nil] at hbr
+                obtain ⟨_, midW, hwrite, hret⟩ := evalExpr_seq_inv hbr
+                obtain ⟨pCell, vLive, _, _, ram1, hpCell, hvLive, hwOk, _, hmidW⟩ :=
+                  evalExpr_write_inv hwrite
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+                obtain ⟨v1, vB, _, hv1, hvB, rfl⟩ := evalExpr_construct2_inv hvLive
+                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv1
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvB rfl
+                obtain ⟨_, _, _, hpCellEq, _, _, _, rfl⟩ := writeRam_ok hwOk
+                simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpCellEq
+                obtain ⟨rfl, rfl⟩ := hpCellEq
+                rw [hmidW] at hret
+                obtain ⟨vP, hvP, rfl⟩ := evalExpr_construct1_inv hret
+                obtain ⟨rfl, hfin⟩ := evalExpr_var_eq hvP rfl
+                cases hfin
+                have hram' : RamRel cx.F.ctors (st.reuseInPlace a { ctor, fields := pvs }) cellAddr cellClass
+                    (ram.set (cellAddr a) (.construct (cellEnumNameOf scC) "Live"
+                      [.field ((1 : Nat) : F),
+                       .construct (objBodyEnumNameOf scC) (arityCtorName entry.arity)
+                         (.field (idx : F) :: mvs)])) :=
+                  ramRel_reuseInPlace hram haLt hclsEq (hfreshBody st ram)
+                have hcanon' : PhysState.canonicalCtors cx.F.ctors (st.reuseInPlace a { ctor, fields := pvs }) :=
+                  canonicalCtors_reuseInPlace hcanonS (fun _ => hOfKey) hcans
+                have hphys : st.reuseSlot (some a) { ctor, fields := pvs } uniq =
+                    some (a, st.reuseInPlace a { ctor, fields := pvs }) := by
+                  simp [PhysState.reuseSlot, hstCell, hpcClass, hclsEq, hBodyClass, scC]
+                obtain ⟨v, H', φ', fl', hevReuse, hsim', hvrV, hsurv, _⟩ :=
+                  simHeap_reuseSlot_backward hsim hslotRel hvs hnotFl hvsLen hvrs (hbal vs hvs)
+                    huniqSlot hphys
+                refine ⟨rfl, vs, ws, v, H', a, st.reuseInPlace a { ctor, fields := pvs }, φ', fl',
+                  cellAddr, cellClass, hvs, hws, hds, hfirRhs, hevReuse, hsim', .refl _ _, hram',
+                  hcanon', hvrV, ?_, hsurv⟩
+                simpa [hclsEq] using EncVal.ptr (ctors := cx.F.ctors) (cellAddr := cellAddr)
+                  (cellClass := cellClass) hLiveA
+              · -- Cross-class reuse: `rt_free_push_<other>` then `rt_alloc_cell_<scC>`
+                have hclsNeB : (cellClass a == scC) = false := beq_false_of_ne hclsEq
+                dsimp only [scC] at hbr hclsNeB
+                simp only [reuseSlotClassArm, hclsNeB, Bool.false_eq_true, ↓reduceIte,
+                  seqE, valPtrOfE, varE, MutExpr.map, MutPattern.map,
+                  List.map_cons, List.map_nil] at hbr
+                obtain ⟨_, midP, hpushEv, hallocWrap⟩ := evalExpr_seq_inv hbr
+                rcases midP with ⟨heap1, ram1⟩
+                obtain ⟨vFl1, vP1, _, _, hvFl1, hvP1, hfnPush⟩ := evalExpr_call2_inv hpushEv
+                have hflLuP : (("_p", cellPtrOf (cellClass a) cellAddr a) ::
+                    ("_body", .construct (objBodyEnumNameOf scC) (arityCtorName entry.arity)
+                      (.field (idx : F) :: mvs)) :: locals).find? (·.1 == flParamName) =
+                    some (flParamName, flPtr) := by
+                  have hne : "_p" ≠ flParamName := underscore_ne_fl rfl
+                  simp [beq_false_of_ne hne, hflLu]
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl1 hflLuP
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvP1 rfl
+                obtain ⟨rfl, _, _, _, _, hram₁⟩ :=
+                  rt_free_push_of_spec rt (cellClass a) hfnPush hram
+                let st₁ := st.freePush a (toHeapClass (cellClass a))
+                have hcanon₁ : PhysState.canonicalCtors cx.F.ctors st₁ :=
+                  canonicalCtors_freePush hcanonS
+                obtain ⟨vPtr, hvCall, rfl⟩ := evalExpr_construct1_inv hallocWrap
+                obtain ⟨vFl2, vB2, _, _, hvFl2, hvB2, hfnAlloc⟩ := evalExpr_call2_inv hvCall
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl2 hflLuP
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvB2 rfl
+                have hallocSpec := rt_alloc_cell_of_spec rt scC hfnAlloc hram₁ (hfreshBody st₁ ram1)
+                rcases hallocEq : st₁.allocCell { ctor, fields := pvs } with ⟨aNew, st'⟩
+                have hallocEq' : (st.freePush a (toHeapClass (cellClass a))).allocCell
+                    { ctor, fields := pvs } = (aNew, st') := hallocEq
+                simp only [hallocEq'] at hallocSpec
+                obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := hallocSpec
+                have hcanon' : PhysState.canonicalCtors cx.F.ctors st' :=
+                  canonicalCtors_allocCell hcanon₁ (fun _ => hOfKey) hcans hallocEq
+                have hheapNe : toHeapClass (cellClass a) ≠ toHeapClass scC :=
+                  fun h => hclsEq (toHeapClass_inj h)
+                have hphys : st.reuseSlot (some a) { ctor, fields := pvs } uniq = some (aNew, st') := by
+                  simp [PhysState.reuseSlot, hstCell, hpcClass, hBodyClass,
+                    beq_false_of_ne hheapNe, st₁, hallocEq]
+                obtain ⟨v, H', φ', fl', hevReuse, hsim', hvrV, hsurv, _⟩ :=
+                  simHeap_reuseSlot_backward hsim hslotRel hvs hnotFl hvsLen hvrs (hbal vs hvs)
+                    huniqSlot hphys
+                exact ⟨rfl, vs, ws, v, H', aNew, st', φ', fl', cellAddr', cellClass',
+                  hvs, hws, hds, hfirRhs, hevReuse, hsim', hext, hram', hcanon', hvrV,
+                  hencRes, hsurv⟩
+            | none =>
+              have hselEq := selectArm_reuseSlotArms_none (F := F) scC cellAddr cellClass
+                (if uniq then trapValE "reuse: empty static unique slot"
+                 else valPtrOfE scC (.call (rtAllocCellNameOf scC) [varE flParamName, varE "_body"]))
+              dsimp only [scC, varE] at hselEq
+              rw [hselEq] at hsel
+              simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              cases uniq with
+              | true =>
+                simp only [↓reduceIte] at hbr
+                exact False.elim (trapValE_impossible hbr)
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte, valPtrOfE, MutExpr.map,
+                  List.map_cons, List.map_nil] at hbr
+                obtain ⟨vPtr, hvCall, rfl⟩ := evalExpr_construct1_inv hbr
+                obtain ⟨vFl, vB, _, _, hvFl, hvB, hfnAlloc⟩ := evalExpr_call2_inv hvCall
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvFl hflLu
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvB rfl
+                have hallocSpec := rt_alloc_cell_of_spec rt scC hfnAlloc hram (hfreshBody st ram)
+                rcases hallocEq : st.allocCell { ctor, fields := pvs } with ⟨a, st'⟩
+                simp only [hallocEq] at hallocSpec
+                obtain ⟨rfl, cellAddr', cellClass', hext, _, _, _, hencRes, _, _, hram'⟩ := hallocSpec
+                have hcanon' : PhysState.canonicalCtors cx.F.ctors st' :=
+                  canonicalCtors_allocCell hcanonS (fun _ => hOfKey) hcans hallocEq
+                have hphys : st.reuseSlot none { ctor, fields := pvs } false = some (a, st') := by
+                  simp [PhysState.reuseSlot, hallocEq]
+                obtain ⟨v, H', φ', fl', hevReuse, hsim', hvrV, hsurv, _⟩ :=
+                  simHeap_reuseSlot_backward hsim hslotRel hvs hnotFl hvsLen hvrs (hbal vs hvs)
+                    huniqSlot hphys
+                exact ⟨rfl, vs, ws, v, H', a, st', φ', fl', cellAddr', cellClass',
+                  hvs, hws, hds, hfirRhs, hevReuse, hsim', hext, hram', hcanon', hvrV,
+                  hencRes, hsurv⟩
     · simp [hcond, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hreuseE
 
 /-! ### 3.6 `caseE` Dispatch & `altsE` Lookup Helpers -/
@@ -6061,17 +7166,20 @@ private theorem evalExpr_reuseE_backward
 private theorem evalExprWith_caseE_dispatch
     {prog : MutProgram F}
     {P : String → List (MutSourceValue F) → MutStore F → MutSourceValue F → MutStore F → Prop}
-    {cx : Cx} (sc : PrimSpec.SmallCast F)
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat}
+    {cx : Cx} (scCast : PrimSpec.SmallCast F)
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {locals : MutEnvironment F Nat} {nx : String}
     {altExprs : List (IxCC.Key.CtorKey × MutExpr Nat)} {dExpr : Option (MutExpr Nat)}
     {vx : RVal} {wx : IxCC.Fir.Val} {pv : PhysVal} {mv res : MutSourceValue F}
     {heap heap' : MutHeap F} {ram ram' : MutRam F}
     (hsmall : cx.F.ctors.length < rcLimit)
-    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr ram)
+    (hnd : (cx.F.ctors.map (·.key)).Nodup)
+    (hok : HeapOk H)
+    (hsim : SimHeap H st φ fl) (hram : RamRel cx.F.ctors st cellAddr cellClass ram)
+    (hcanonS : PhysState.canonicalCtors cx.F.ctors st)
     (hloc : locals.find? (·.1 == nx) = some (nx, mv))
-    (hvr : ValRel φ vx pv) (henc : EncVal cx.F.ctors cellAddr pv mv)
+    (hvr : ValRel φ vx pv) (henc : EncVal cx.F.ctors cellAddr cellClass pv mv)
     (hden : IxCC.Own.Proof.Den H vx wx)
     (hev : EvalExprWith prog P locals ((caseE cx nx altExprs dExpr).map Nat.cast)
       (heap, ram) res (heap', ram')) :
@@ -6085,10 +7193,11 @@ private theorem evalExprWith_caseE_dispatch
         (extraLocals ++ locals).find? (·.1 == nm) = locals.find? (·.1 == nm)) ∧
       EvalExprWith prog P (extraLocals ++ locals) (chosenExpr.map Nat.cast)
         (heap, ram) res (heap', ram') := by
+  let firsts := firstPerKey [] altExprs
+  let fallback := dExpr.getD (trapValE "case: no matching alternative")
   have hpick : ∀ (key : IxCC.Key.CtorKey) (extraLocals : MutEnvironment F Nat)
       (hbr : EvalExprWith prog P (extraLocals ++ locals)
-        (((((firstPerKey [] altExprs).find? (·.1 == key)).map Prod.snd).getD
-          (dExpr.getD (trapValE "case: no matching alternative"))).map Nat.cast)
+        ((((firsts.find? (·.1 == key)).map Prod.snd).getD fallback).map Nat.cast)
         (heap, ram) res (heap', ram')),
       ∃ chosenExpr,
         (match altExprs.find? (·.1 == key) with
@@ -6097,6 +7206,7 @@ private theorem evalExprWith_caseE_dispatch
         EvalExprWith prog P (extraLocals ++ locals) (chosenExpr.map Nat.cast)
           (heap, ram) res (heap', ram') := by
     intro key extraLocals hbr
+    dsimp only [firsts, fallback] at hbr
     rw [firstPerKey_find?] at hbr
     cases hf : altExprs.find? (·.1 == key) with
     | some p =>
@@ -6112,6 +7222,19 @@ private theorem evalExprWith_caseE_dispatch
       | some de =>
         simp only [Option.getD_some] at hbr
         exact ⟨de, ⟨de, rfl, rfl⟩, hbr⟩
+  have hpickFallback : ∀ (key : IxCC.Key.CtorKey) (extraLocals : MutEnvironment F Nat),
+      firsts.find? (·.1 == key) = none →
+      EvalExprWith prog P (extraLocals ++ locals) (fallback.map Nat.cast)
+        (heap, ram) res (heap', ram') →
+      ∃ chosenExpr,
+        (match altExprs.find? (·.1 == key) with
+         | some (_, be) => chosenExpr = be
+         | none => ∃ de, dExpr = some de ∧ chosenExpr = de) ∧
+        EvalExprWith prog P (extraLocals ++ locals) (chosenExpr.map Nat.cast)
+          (heap, ram) res (heap', ram') := by
+    intro key extraLocals hnone hbr
+    apply hpick key extraLocals
+    simpa [hnone] using hbr
   have hextra_under : ∀ (extra : MutEnvironment F Nat),
       (∀ q ∈ extra, q.1.toList.head? = some '_') →
       ∀ nm, (nm = flParamName ∨ (∃ n, nm = localName n) ∨ (∃ s, nm = slotName s)) →
@@ -6124,14 +7247,143 @@ private theorem evalExprWith_caseE_dispatch
     · exact underscore_ne_fl hqu
     · exact underscore_ne_localName hqu n
     · exact underscore_ne_slotName hqu s
+  have hfindNone_of_anyFalse : ∀ (k : IxCC.Key.CtorKey),
+      firsts.any (·.1 == k) = false → firsts.find? (·.1 == k) = none := by
+    intro k hany
+    rw [List.find?_eq_none]
+    intro p hp hbeq
+    have htrue : firsts.any (·.1 == k) = true := List.any_eq_true.mpr ⟨p, hp, hbeq⟩
+    rw [hany] at htrue; cases htrue
   unfold caseE at hev
   dsimp only at hev
-  simp only [MutExpr.map, MutPattern.map, varE, pValN, pValC0, pValArr0, pValP, pValE,
-    List.map_cons, List.map_nil] at hev
+  simp only [MutExpr.map, varE] at hev
   cases hev with
   | matchValue hscrut hsel hbr =>
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut.toEvalExpr hloc
+    obtain ⟨hscrutEq, rfl⟩ := evalExpr_var_eq hscrut.toEvalExpr hloc
+    rw [hscrutEq] at hsel
+    let pickNat : Option IxCC.Key.CtorKey → MutExpr Nat
+      | some k => ((firsts.find? (·.1 == k)).map Prod.snd).getD fallback
+      | none => trapValE "case: unpinned Nat literal"
+    let hasArrAlt : Bool := firsts.any (·.1 == .arr)
+    let arrArm : MutExpr Nat := ((firsts.find? (·.1 == .arr)).map Prod.snd).getD fallback
+    let needNatArm : Bool :=
+      match cx.F.known.natZero, cx.F.known.natSucc with
+      | some kz, some ks => firsts.any (·.1 == kz) || firsts.any (·.1 == ks)
+      | _, _ => true
+    let natArms : List (MutPattern Nat × MutExpr Nat) :=
+      if needNatArm then
+        [(pValN (.bind "_lo") (.bind "_hi"),
+          .matchValue (.tuple [varE "_lo", varE "_hi"]) [
+            (.tuple [.literal 0, .literal 0], pickNat cx.F.known.natZero),
+            (.wildcard, pickNat cx.F.known.natSucc)
+          ])]
+      else []
+    let c0s := c0Arms cx firsts
+    let c0ArmList : List (MutPattern Nat × MutExpr Nat) :=
+      if c0s.isEmpty then []
+      else [(pValC0 (.bind "_t"), .matchValue (varE "_t") (c0s ++ [(.wildcard, fallback)]))]
+    let arr0ArmList : List (MutPattern Nat × MutExpr Nat) :=
+      if hasArrAlt then [(pValArr0, arrArm)] else []
+    let sArms := bodyArmsFor cx .small firsts
+    let psArmList : List (MutPattern Nat × MutExpr Nat) :=
+      if sArms.isEmpty && !hasArrAlt then []
+      else
+        let arrTail : List (MutPattern Nat × MutExpr Nat) :=
+          if hasArrAlt then [(pBodyArr .wildcard .wildcard, arrArm)] else []
+        [(pValPS (.bind "_p"),
+          .matchValue (.read (varE "_p")) [
+            (pCellLiveOf .small .wildcard (.bind "_body"),
+              .matchValue (varE "_body")
+                (sArms ++ arrTail ++
+                  [(pBodyShellOf .small, trapValE "case: reset shell"),
+                   (.wildcard, fallback)])),
+            (pCellFreeOf .small .wildcard, trapValE "case: freed cell")
+          ])]
+    let mArms := bodyArmsFor cx .medium firsts
+    let pmArmList : List (MutPattern Nat × MutExpr Nat) :=
+      if mArms.isEmpty then []
+      else
+        [(pValPM (.bind "_p"),
+          .matchValue (.read (varE "_p")) [
+            (pCellLiveOf .medium .wildcard (.bind "_body"),
+              .matchValue (varE "_body")
+                (mArms ++
+                  [(pBodyShellOf .medium, trapValE "case: reset shell"),
+                   (.wildcard, fallback)])),
+            (pCellFreeOf .medium .wildcard, trapValE "case: freed cell")
+          ])]
+    let lArms := bodyArmsFor cx .large firsts
+    let plArmList : List (MutPattern Nat × MutExpr Nat) :=
+      if lArms.isEmpty then []
+      else
+        [(pValPL (.bind "_p"),
+          .matchValue (.read (varE "_p")) [
+            (pCellLiveOf .large .wildcard (.bind "_body"),
+              .matchValue (varE "_body")
+                (lArms ++
+                  [(pBodyShellOf .large, trapValE "case: reset shell"),
+                   (.wildcard, fallback)])),
+            (pCellFreeOf .large .wildcard, trapValE "case: freed cell")
+          ])]
+    change selectArm mv
+      (((pValE, trapValE "case: erased value") ::
+        natArms ++ c0ArmList ++ arr0ArmList ++ psArmList ++ pmArmList ++ plArmList ++
+        [(MutPattern.wildcard, fallback)]).map
+          fun (arm : MutPattern Nat × MutExpr Nat) =>
+            (arm.1.map (Nat.cast : Nat → F), arm.2.map (Nat.cast : Nat → F))) =
+      some (_, _) at hsel
+    have hnatSkip : ∀ (v : MutSourceValue F),
+        (∀ p1 p2, MutPattern.bindings ((pValN p1 p2).map (Nat.cast : Nat → F)) v = none) →
+        ∀ arm ∈ natArms, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hN arm harm
+      dsimp only [natArms] at harm; split at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hN _ _
+      · simp at harm
+    have hc0Skip : ∀ (v : MutSourceValue F),
+        (∀ p, MutPattern.bindings ((pValC0 p).map (Nat.cast : Nat → F)) v = none) →
+        ∀ arm ∈ c0ArmList, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hC arm harm
+      dsimp only [c0ArmList] at harm; split at harm
+      · simp at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hC _
+    have harr0Skip : ∀ (v : MutSourceValue F),
+        MutPattern.bindings (pValArr0.map (Nat.cast : Nat → F)) v = none →
+        ∀ arm ∈ arr0ArmList, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hA arm harm
+      dsimp only [arr0ArmList] at harm; split at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hA
+      · simp at harm
+    have hpsSkip : ∀ (v : MutSourceValue F),
+        (∀ p, MutPattern.bindings ((pValPS p).map (Nat.cast : Nat → F)) v = none) →
+        ∀ arm ∈ psArmList, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hP arm harm
+      dsimp only [psArmList] at harm; split at harm
+      · simp at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hP _
+    have hpmSkip : ∀ (v : MutSourceValue F),
+        (∀ p, MutPattern.bindings ((pValPM p).map (Nat.cast : Nat → F)) v = none) →
+        ∀ arm ∈ pmArmList, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hP arm harm
+      dsimp only [pmArmList] at harm; split at harm
+      · simp at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hP _
+    have hplSkip : ∀ (v : MutSourceValue F),
+        (∀ p, MutPattern.bindings ((pValPL p).map (Nat.cast : Nat → F)) v = none) →
+        ∀ arm ∈ plArmList, MutPattern.bindings (arm.1.map (Nat.cast : Nat → F)) v = none := by
+      intro v hP arm harm
+      dsimp only [plArmList] at harm; split at harm
+      · simp at harm
+      · simp only [List.mem_singleton] at harm; subst harm; exact hP _
+    have hEneN : "E" ≠ "N" := by decide
+    have hEneC0 : "E" ≠ "C0" := by decide
+    have hEneArr0 : "E" ≠ "Arr0" := by decide
     cases henc with
+    | erased =>
+      simp only [List.cons_append, List.map_cons, List.map_nil, selectArm, pValE, MutPattern.map,
+        MutPattern.bindings, MutPattern.bindingsList, and_self, ↓reduceIte,
+        Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      exact False.elim (trapValE_impossible hbr.toEvalExpr)
     | @nat n lo hi hU64 =>
       have hvxEq : vx = .lit (.nat n) := by
         cases vx <;> simp [ValRel] at hvr; exact congrArg RVal.lit hvr.symm
@@ -6141,56 +7393,95 @@ private theorem evalExprWith_caseE_dispatch
           Option.some.injEq] at hden
         exact hden.symm
       subst hwxEq
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-        pure, List.cons_append, List.nil_append] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      cases hbr with
-      | matchValue hscrutN hselN hbrN =>
-        obtain ⟨vLo, vHi, _, hvLo, hvHi, rfl⟩ := evalExpr_tuple2_inv hscrutN.toEvalExpr
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLo rfl
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHi rfl
-        by_cases h0 : ((0 : Nat) : F) = lo ∧ ((0 : Nat) : F) = hi
-        · have hnZ : n = 0 :=
-            (hU64.lo_hi_eq_iff sc PrimSpec.U64Val.zero).mp ⟨h0.1.symm, h0.2.symm⟩
-          subst hnZ
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselN
-          rw [← h0.1, ← h0.2] at hselN
-          simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselN
-          obtain ⟨rfl, rfl⟩ := hselN
+      simp only [List.cons_append, List.map_cons, selectArm, pValE, MutPattern.map,
+        MutPattern.bindings, hEneN, and_false, ↓reduceIte, List.append_assoc] at hsel
+      cases hneed : needNatArm with
+      | true =>
+        simp only [natArms, hneed, ↓reduceIte, List.cons_append, List.nil_append, List.map_cons,
+          List.map_nil, selectArm, pValN, MutPattern.map, MutPattern.bindings,
+          MutPattern.bindingsList, bind, Option.bind, pure, and_self,
+          Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        simp only [MutExpr.map, MutPattern.map, varE, List.map_cons, List.map_nil] at hbr
+        cases hbr with
+        | matchValue hscrutN hselN hbrN =>
+          obtain ⟨vLo, vHi, _, hvLo, hvHi, rfl⟩ := evalExpr_tuple2_inv hscrutN.toEvalExpr
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLo rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHi rfl
+          by_cases h0 : ((0 : Nat) : F) = lo ∧ ((0 : Nat) : F) = hi
+          · have hnZ : n = 0 :=
+              (hU64.lo_hi_eq_iff scCast PrimSpec.U64Val.zero).mp ⟨h0.1.symm, h0.2.symm⟩
+            subst hnZ
+            simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+              pure, List.append_nil] at hselN
+            rw [← h0.1, ← h0.2] at hselN
+            simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hselN
+            obtain ⟨rfl, rfl⟩ := hselN
+            cases hkz : cx.F.known.natZero with
+            | none =>
+              simp only [pickNat, hkz] at hbrN
+              exact False.elim (trapValE_impossible hbrN.toEvalExpr)
+            | some kZero =>
+              simp only [pickNat, hkz] at hbrN
+              obtain ⟨chosen, hch, hevCh⟩ := hpick kZero
+                [("_lo", .field lo), ("_hi", .field hi)]
+                (by simpa [List.cons_append] using hbrN)
+              exact ⟨kZero, [], [], chosen, [("_lo", .field lo), ("_hi", .field hi)],
+                by simp [IxCC.Own.RVal.asCtor, hkz], by simp [IxCC.Fir.Val.asCtor, hkz],
+                hch, hextra_under _ (by intro q hq; simp at hq; rcases hq with rfl | rfl <;> simp),
+                hevCh⟩
+          · have hnot0 : n ≠ 0 := by
+              intro hnZ; subst hnZ
+              have heq := (hU64.lo_hi_eq_iff scCast PrimSpec.U64Val.zero).mpr rfl
+              exact h0 ⟨heq.1.symm, heq.2.symm⟩
+            obtain ⟨rfl, rfl⟩ := selectArm_tuple_zero_ne h0 hselN
+            obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
+            cases hks : cx.F.known.natSucc with
+            | none =>
+              simp only [pickNat, hks] at hbrN
+              exact False.elim (trapValE_impossible hbrN.toEvalExpr)
+            | some kSucc =>
+              simp only [pickNat, hks] at hbrN
+              obtain ⟨chosen, hch, hevCh⟩ := hpick kSucc
+                [("_lo", .field lo), ("_hi", .field hi)]
+                (by simpa [List.cons_append] using hbrN)
+              exact ⟨kSucc, [.lit (.nat m)], [.lit (.nat m)], chosen,
+                [("_lo", .field lo), ("_hi", .field hi)],
+                by simp [IxCC.Own.RVal.asCtor, hks], by simp [IxCC.Fir.Val.asCtor, hks],
+                hch, hextra_under _ (by intro q hq; simp at hq; rcases hq with rfl | rfl <;> simp),
+                hevCh⟩
+      | false =>
+        have hnatInfo : ∃ kz ks, cx.F.known.natZero = some kz ∧ cx.F.known.natSucc = some ks ∧
+            firsts.any (·.1 == kz) = false ∧ firsts.any (·.1 == ks) = false := by
+          dsimp only [needNatArm] at hneed
           cases hkz : cx.F.known.natZero with
-          | none =>
-            simp only [hkz] at hbrN
-            exact False.elim (trapValE_impossible hbrN.toEvalExpr)
-          | some kZero =>
-            simp only [hkz] at hbrN
-            obtain ⟨chosen, hch, hevCh⟩ := hpick kZero
-              [("_lo", .field lo), ("_hi", .field hi)]
-              (by simpa [List.cons_append] using hbrN)
-            exact ⟨kZero, [], [], chosen, [("_lo", .field lo), ("_hi", .field hi)],
-              by simp [IxCC.Own.RVal.asCtor, hkz], by simp [IxCC.Fir.Val.asCtor, hkz],
-              hch, hextra_under _ (by intro q hq; simp at hq; rcases hq with rfl | rfl <;> simp),
-              hevCh⟩
-        · have hnot0 : n ≠ 0 := by
-            intro hnZ; subst hnZ
-            have heq := (hU64.lo_hi_eq_iff sc PrimSpec.U64Val.zero).mpr rfl
-            exact h0 ⟨heq.1.symm, heq.2.symm⟩
-          obtain ⟨rfl, rfl⟩ := selectArm_tuple_zero_ne h0 hselN
-          obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
-          cases hks : cx.F.known.natSucc with
-          | none =>
-            simp only [hks] at hbrN
-            exact False.elim (trapValE_impossible hbrN.toEvalExpr)
-          | some kSucc =>
-            simp only [hks] at hbrN
-            obtain ⟨chosen, hch, hevCh⟩ := hpick kSucc
-              [("_lo", .field lo), ("_hi", .field hi)]
-              (by simpa [List.cons_append] using hbrN)
-            exact ⟨kSucc, [.lit (.nat m)], [.lit (.nat m)], chosen,
-              [("_lo", .field lo), ("_hi", .field hi)],
-              by simp [IxCC.Own.RVal.asCtor, hks], by simp [IxCC.Fir.Val.asCtor, hks],
-              hch, hextra_under _ (by intro q hq; simp at hq; rcases hq with rfl | rfl <;> simp),
-              hevCh⟩
+          | none => simp [hkz] at hneed
+          | some kz =>
+            cases hks : cx.F.known.natSucc with
+            | none => simp [hkz, hks] at hneed
+            | some ks =>
+              simp only [hkz, hks, Bool.or_eq_false_iff] at hneed
+              exact ⟨kz, ks, rfl, rfl, hneed.1, hneed.2⟩
+        obtain ⟨kz, ks, hkz, hks, hanz, hans⟩ := hnatInfo
+        simp only [natArms, hneed, Bool.false_eq_true, ↓reduceIte, List.nil_append] at hsel
+        rw [selectArm_skip_list _ _ _ (hc0Skip _ (fun _ => by simp [pValC0, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (harr0Skip _ (by simp [pValArr0, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpsSkip _ (fun _ => by simp [pValPS, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpmSkip _ (fun _ => by simp [pValPM, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hplSkip _ (fun _ => by simp [pValPL, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        simp only [List.map_cons, List.map_nil, selectArm, MutPattern.map, MutPattern.bindings,
+          Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        cases n with
+        | zero =>
+          obtain ⟨chosen, hch, hevCh⟩ := hpickFallback kz [] (hfindNone_of_anyFalse kz hanz) hbr
+          exact ⟨kz, [], [], chosen, [], by simp [IxCC.Own.RVal.asCtor, hkz],
+            by simp [IxCC.Fir.Val.asCtor, hkz], hch, fun _ _ => rfl, hevCh⟩
+        | succ m =>
+          obtain ⟨chosen, hch, hevCh⟩ := hpickFallback ks [] (hfindNone_of_anyFalse ks hans) hbr
+          exact ⟨ks, [.lit (.nat m)], [.lit (.nat m)], chosen, [],
+            by simp [IxCC.Own.RVal.asCtor, hks], by simp [IxCC.Fir.Val.asCtor, hks],
+            hch, fun _ _ => rfl, hevCh⟩
     | @ctor0 c idx entry _ hce har _ =>
       have hvxEq : vx = .ctor0 c := by
         cases vx <;> simp [ValRel] at hvr; exact congrArg RVal.ctor0 hvr.symm
@@ -6200,21 +7491,41 @@ private theorem evalExprWith_caseE_dispatch
           Option.some.injEq] at hden
         exact hden.symm
       subst hwxEq
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-        pure, List.append_nil] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      cases hbr with
-      | matchValue hscrutT hselT hbrT =>
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutT.toEvalExpr rfl
-        have hselEq := selectArm_c0Arms sc hsmall (cx := cx) hce har
-          (firstPerKey [] altExprs) (dExpr.getD (trapValE "case: no matching alternative"))
-        rw [hselEq] at hselT
-        simp only [Option.some.injEq, Prod.mk.injEq] at hselT
-        obtain ⟨rfl, rfl⟩ := hselT
-        obtain ⟨chosen, hch, hevCh⟩ := hpick c.key [("_t", .field (idx : F))] hbrT
-        exact ⟨c.key, [], [], chosen, [("_t", .field (idx : F))],
-          by simp [IxCC.Own.RVal.asCtor], by simp [IxCC.Fir.Val.asCtor],
-          hch, hextra_under _ (by intro q hq; simp at hq; rw [hq]; simp), hevCh⟩
+      simp only [List.cons_append, List.map_cons, selectArm, pValE, MutPattern.map,
+        MutPattern.bindings, hEneC0, and_false, ↓reduceIte, List.append_assoc] at hsel
+      rw [selectArm_skip_list _ _ _ (hnatSkip _ (fun _ _ => by simp [pValN, MutPattern.map, MutPattern.bindings]))] at hsel
+      cases hc0E : c0s.isEmpty with
+      | false =>
+        simp only [c0ArmList, hc0E, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil,
+          List.cons_append, List.nil_append, selectArm, pValC0, MutPattern.map, MutPattern.bindings,
+          MutPattern.bindingsList, bind, Option.bind, pure] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        simp only [MutExpr.map, varE] at hbr
+        cases hbr with
+        | matchValue hscrutT hselT hbrT =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutT.toEvalExpr rfl
+          have hselEq := selectArm_c0Arms scCast hsmall (cx := cx) hce har firsts fallback
+          rw [hselEq] at hselT
+          simp only [Option.some.injEq, Prod.mk.injEq] at hselT
+          obtain ⟨rfl, rfl⟩ := hselT
+          obtain ⟨chosen, hch, hevCh⟩ := hpick c.key [("_t", .field (idx : F))] hbrT
+          exact ⟨c.key, [], [], chosen, [("_t", .field (idx : F))],
+            by simp [IxCC.Own.RVal.asCtor], by simp [IxCC.Fir.Val.asCtor],
+            hch, hextra_under _ (by intro q hq; simp at hq; rw [hq]; simp), hevCh⟩
+      | true =>
+        simp only [c0ArmList, hc0E, ↓reduceIte, List.nil_append] at hsel
+        rw [selectArm_skip_list _ _ _ (harr0Skip _ (by simp [pValArr0, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpsSkip _ (fun _ => by simp [pValPS, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpmSkip _ (fun _ => by simp [pValPM, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hplSkip _ (fun _ => by simp [pValPL, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        simp only [List.map_cons, List.map_nil, selectArm, MutPattern.map, MutPattern.bindings,
+          Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        have hnone : firsts.find? (·.1 == c.key) = none :=
+          c0Arms_empty_find?_none (cx := cx) hce har hc0E
+        obtain ⟨chosen, hch, hevCh⟩ := hpickFallback c.key [] hnone hbr
+        exact ⟨c.key, [], [], chosen, [], by simp [IxCC.Own.RVal.asCtor],
+          by simp [IxCC.Fir.Val.asCtor], hch, fun _ _ => rfl, hevCh⟩
     | arr0 =>
       have hvxEq : vx = .ctor0 (IxCC.Fir.arrInfo 0) := by
         cases vx <;> simp [ValRel] at hvr; exact congrArg RVal.ctor0 hvr.symm
@@ -6224,105 +7535,316 @@ private theorem evalExprWith_caseE_dispatch
           Option.some.injEq] at hden
         exact hden.symm
       subst hwxEq
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      obtain ⟨chosen, hch, hevCh⟩ := hpick .arr [] hbr
-      exact ⟨.arr, [], [], chosen, [],
-        by simp [IxCC.Own.RVal.asCtor, IxCC.Fir.arrInfo],
-        by simp [IxCC.Fir.Val.asCtor, IxCC.Fir.arrInfo],
-        hch, fun _ _ => rfl, hevCh⟩
+      simp only [List.cons_append, List.map_cons, selectArm, pValE, MutPattern.map,
+        MutPattern.bindings, hEneArr0, and_false, ↓reduceIte, List.append_assoc] at hsel
+      rw [selectArm_skip_list _ _ _ (hnatSkip _ (fun _ _ => by simp [pValN, MutPattern.map, MutPattern.bindings]))] at hsel
+      rw [selectArm_skip_list _ _ _ (hc0Skip _ (fun _ => by simp [pValC0, MutPattern.map, MutPattern.bindings]))] at hsel
+      cases harrA : hasArrAlt with
+      | true =>
+        simp only [arr0ArmList, harrA, ↓reduceIte, List.map_cons, List.map_nil,
+          List.cons_append, List.nil_append, selectArm, pValArr0, MutPattern.map,
+          MutPattern.bindings, MutPattern.bindingsList] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨chosen, hch, hevCh⟩ := hpick .arr [] hbr
+        exact ⟨.arr, [], [], chosen, [],
+          by simp [IxCC.Own.RVal.asCtor, IxCC.Fir.arrInfo],
+          by simp [IxCC.Fir.Val.asCtor, IxCC.Fir.arrInfo],
+          hch, fun _ _ => rfl, hevCh⟩
+      | false =>
+        simp only [arr0ArmList, harrA, Bool.false_eq_true, ↓reduceIte, List.nil_append] at hsel
+        rw [selectArm_skip_list _ _ _ (hpsSkip _ (fun _ => by simp [pValPS, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpmSkip _ (fun _ => by simp [pValPM, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hplSkip _ (fun _ => by simp [pValPL, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        simp only [List.map_cons, List.map_nil, selectArm, MutPattern.map, MutPattern.bindings,
+          Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨chosen, hch, hevCh⟩ := hpickFallback .arr [] (hfindNone_of_anyFalse .arr harrA) hbr
+        exact ⟨.arr, [], [], chosen, [],
+          by simp [IxCC.Own.RVal.asCtor, IxCC.Fir.arrInfo],
+          by simp [IxCC.Fir.Val.asCtor, IxCC.Fir.arrInfo],
+          hch, fun _ _ => rfl, hevCh⟩
     | @ptr a hLiveA =>
       have hlocL : ∃ l, vx = .loc l ∧ φ l = some a := by
         cases vx with
         | loc l => exact ⟨l, rfl, hvr⟩
         | lit _ | ctor0 _ | erased => simp [ValRel] at hvr
       obtain ⟨l, rfl, hφl⟩ := hlocL
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-        pure, List.append_nil] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      simp only [MutPattern.map, pCellLive, pCellFree, List.map_cons, List.map_nil] at hbr
-      cases hbr with
-      | matchValue hreadP hselP hbrP =>
-        obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
-        obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
-        simp only [cellPtr, MutValue.mutPtr.injEq] at hpEq
-        obtain ⟨rfl, rfl⟩ := hpEq
-        obtain ⟨pc, hstCell, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
-        cases hpcEnc with
-        | free _ =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.append_nil] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          exact False.elim (trapValE_impossible hbrP.toEvalExpr)
-        | @live rc pb mvBody _ _ hBody =>
-          simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
-            pure, List.nil_append] at hselP
-          obtain ⟨rfl, rfl⟩ := hselP
-          cases hbrP with
-          | matchValue hscrutB hselB hbrB =>
-            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
-            obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
-            obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
-            rw [hstCell] at hcell₀
-            simp only [Option.some.injEq, PhysCell.live.injEq] at hcell₀
-            obtain ⟨_, rfl⟩ := hcell₀
-            obtain ⟨ws, _, hlocAsCtor, hwyAsCtor, _⟩ :=
-              evalRhs_den_loc_asCtor (K := cx.F.known) hcl hden
-            have hbKey : pb.ctor.key = b.ctor.key := congrArg IxCC.Fir.CtorInfo.key hbodyRel.1
-            cases hBody with
-            | @mk idx entry fieldVals _ hce hArityPos _ hFieldsLen hFieldsEnc =>
-              have hfvLen : fieldVals.length = entry.arity :=
-                hFieldsEnc.length_eq.symm.trans hFieldsLen
-              have hselEq := selectArm_bodyArms_ctor (cx := cx) hce hArityPos hfvLen
-                (firstPerKey [] altExprs)
-                ((((firstPerKey [] altExprs).find? (·.1 == .arr)).map Prod.snd).getD
-                  (dExpr.getD (trapValE "case: no matching alternative")))
-                (dExpr.getD (trapValE "case: no matching alternative"))
-              rw [hselEq] at hselB
-              simp only [Option.some.injEq, Prod.mk.injEq] at hselB
-              obtain ⟨rfl, rfl⟩ := hselB
-              rw [hbKey] at hbrB
-              obtain ⟨chosen, hch, hevCh⟩ := hpick b.ctor.key
-                [("_body", .construct objBodyEnumName (bodyCtorName idx) fieldVals), ("_p", cellPtr cellAddr a)]
-                (by simpa [List.cons_append] using hbrB)
-              exact ⟨b.ctor.key, b.fields, ws, chosen,
-                [("_body", .construct objBodyEnumName (bodyCtorName idx) fieldVals), ("_p", cellPtr cellAddr a)],
-                hlocAsCtor, hwyAsCtor, hch,
-                hextra_under _ (by
-                  intro q hq
-                  simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-                  rcases hq with rfl | rfl <;> simp),
-                hevCh⟩
-            | @arr len base cap hCtor _ _ _ _ _ _ _ _ =>
-              have hselEq := selectArm_bodyArms_arr (cx := cx)
-                (lenV := .field (len : F)) (sliceV := .mutSlice valTy base cap)
-                (firstPerKey [] altExprs)
-                ((((firstPerKey [] altExprs).find? (·.1 == .arr)).map Prod.snd).getD
-                  (dExpr.getD (trapValE "case: no matching alternative")))
-                (dExpr.getD (trapValE "case: no matching alternative"))
-              rw [hselEq] at hselB
-              simp only [Option.some.injEq, Prod.mk.injEq] at hselB
-              obtain ⟨rfl, rfl⟩ := hselB
-              have hbKeyArr : b.ctor.key = .arr := by
-                rw [← hbKey, hCtor]; rfl
-              obtain ⟨chosen, hch, hevCh⟩ := hpick .arr
-                [("_body", .construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]),
-                 ("_p", cellPtr cellAddr a)]
-                (by simpa [List.cons_append] using hbrB)
-              exact ⟨.arr, b.fields, ws, chosen,
-                [("_body", .construct objBodyEnumName "Arr" [.field (len : F), .mutSlice valTy base cap]),
-                 ("_p", cellPtr cellAddr a)],
-                hbKeyArr ▸ hlocAsCtor, hbKeyArr ▸ hwyAsCtor, hch,
-                hextra_under _ (by
-                  intro q hq
-                  simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-                  rcases hq with rfl | rfl <;> simp),
-                hevCh⟩
-    | erased =>
-      simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      exact False.elim (trapValE_impossible hbr.toEvalExpr)
+      obtain ⟨rc₀, b, hcl⟩ := hsim.only_live_mapped l a hφl
+      obtain ⟨pb₀, _, hcell₀, hbodyRel⟩ := hsim.live_at hcl hφl
+      obtain ⟨ws, _, hlocAsCtor, hwyAsCtor, _⟩ :=
+        evalRhs_den_loc_asCtor (K := cx.F.known) hcl hden
+      have hbKey : pb₀.ctor.key = b.ctor.key := congrArg IxCC.Fir.CtorInfo.key hbodyRel.1
+      have hArityPosB : 0 < b.ctor.arity := (hok l rc₀ .dyn b hcl).2.2.2.1
+      -- Helper: if `bodyArmsFor cx (cellClass a) firsts = []` and `b.ctor.key ≠ .arr`,
+      -- then `firsts.find? (·.1 == b.ctor.key) = none`
+      have hnonArrEmptyNone : ∀ (scA : SizeClass), cellClass a = scA →
+          bodyArmsFor cx scA firsts = [] → b.ctor.key ≠ .arr →
+          firsts.find? (·.1 == b.ctor.key) = none := by
+        intro scA hca hempty hneArr
+        have hpbNeArr : pb₀.ctor.key ≠ .arr := hbKey.symm ▸ hneArr
+        have hofKey := (hcanonS a rc₀ pb₀ hcell₀).1 hpbNeArr
+        unfold IxCC.Fir.CtorInfo.ofKey at hofKey
+        cases hf : cx.F.ctors.find? (·.key == pb₀.ctor.key) with
+        | none => simp [hf] at hofKey
+        | some entry =>
+          simp only [hf, Option.map_some, Option.some.injEq] at hofKey
+          obtain ⟨idx, hce⟩ := ctorEntry?_of_find? hnd hf
+          have hpbAr : pb₀.ctor.arity = entry.arity := by
+            rw [← hofKey]; simp [IxCC.Fir.CtorInfo.arity]
+          have harEq : entry.arity = b.ctor.arity := by
+            rw [← hpbAr, hbodyRel.1]
+          have hposE : entry.arity > 0 := harEq ▸ hArityPosB
+          obtain ⟨_, _, _, hszC, _⟩ := ramRel_get_cell_of_st hram hcell₀
+          have hclsE : sizeClassOfArity entry.arity = scA := by
+            have h1 : HeapModel.sizeClassOfCtor pb₀.ctor = toHeapClass scA := by
+              rw [← hca]; exact hszC
+            have h2 := toHeapClass_sizeClassOfArity hpbNeArr
+            rw [h1] at h2
+            have h3 := toHeapClass_inj h2.symm
+            rw [← hpbAr]; exact h3.symm
+          rw [hbKey] at hce
+          exact bodyArmsFor_empty_find?_none (cx := cx) hce hposE hclsE (by simp [hempty])
+      simp only [List.cons_append, List.map_cons, selectArm, pValE, MutPattern.map,
+        MutPattern.bindings, (valPtrCtorOf_ne_E (cellClass a)).symm, and_false, ↓reduceIte,
+        List.append_assoc] at hsel
+      rw [selectArm_skip_list _ _ _ (hnatSkip _ (fun _ _ => by
+        simp [pValN, MutPattern.map, MutPattern.bindings, (valPtrCtorOf_ne_N (cellClass a)).symm]))] at hsel
+      rw [selectArm_skip_list _ _ _ (hc0Skip _ (fun _ => by
+        simp [pValC0, MutPattern.map, MutPattern.bindings, (valPtrCtorOf_ne_C0 (cellClass a)).symm]))] at hsel
+      rw [selectArm_skip_list _ _ _ (harr0Skip _ (by
+        simp [pValArr0, MutPattern.map, MutPattern.bindings, (valPtrCtorOf_ne_Arr0 (cellClass a)).symm]))] at hsel
+      -- Shared proof when a size-class pointer arm `pValPtrOf scA` matches
+      have honPtrArm : ∀ (scA : SizeClass) (arrTail : List (MutPattern Nat × MutExpr Nat)),
+          cellClass a = scA →
+          (arrTail = [] ∨ (scA = .small ∧ hasArrAlt = true ∧ arrTail = [(pBodyArr .wildcard .wildcard, arrArm)])) →
+          (scA = .small → arrTail = [] → hasArrAlt = false) →
+          EvalExprWith prog P (("_p", cellPtrOf scA cellAddr a) :: locals)
+            ((MutExpr.matchValue (.read (varE "_p")) [
+              (pCellLiveOf scA .wildcard (.bind "_body"),
+                .matchValue (varE "_body")
+                  (bodyArmsFor cx scA firsts ++ arrTail ++
+                    [(pBodyShellOf scA, trapValE "case: reset shell"),
+                     (.wildcard, fallback)])),
+              (pCellFreeOf scA .wildcard, trapValE "case: freed cell")
+            ]).map Nat.cast) (heap, ram) res (heap', ram') →
+          ∃ key fields fs chosenExpr extraLocals,
+            (RVal.loc l).asCtor cx.F.known H = some (key, fields) ∧
+            wx.asCtor cx.F.known = some (key, fs) ∧
+            (match altExprs.find? (·.1 == key) with
+             | some (_, be) => chosenExpr = be
+             | none => ∃ de, dExpr = some de ∧ chosenExpr = de) ∧
+            (∀ nm, (nm = flParamName ∨ (∃ n, nm = localName n) ∨ (∃ s, nm = slotName s)) →
+              (extraLocals ++ locals).find? (·.1 == nm) = locals.find? (·.1 == nm)) ∧
+            EvalExprWith prog P (extraLocals ++ locals) (chosenExpr.map Nat.cast)
+              (heap, ram) res (heap', ram') := by
+        intro scA arrTail hca harrTailSpec hsmallNoArr hbrP0
+        simp only [MutExpr.map, MutPattern.map, varE, pCellLiveOf, pCellFreeOf,
+          List.map_cons, List.map_nil] at hbrP0
+        cases hbrP0 with
+        | matchValue hreadP hselP hbrP =>
+          obtain ⟨pCell, hpCell, hreadOk⟩ := evalExpr_read_inv hreadP.toEvalExpr
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpCell rfl
+          obtain ⟨_, _, hpEq, hgetCell, htyCell⟩ := readRam_ok hreadOk
+          simp only [cellPtrOf, MutValue.mutPtr.injEq] at hpEq
+          obtain ⟨rfl, rfl⟩ := hpEq
+          obtain ⟨pc, hstCell, _, _, _, hpcEnc⟩ := ramRel_get_cell hram hgetCell htyCell
+          cases hpcEnc with
+          | free _ =>
+            simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+              pure, List.append_nil] at hselP
+            obtain ⟨rfl, rfl⟩ := hselP
+            exact False.elim (trapValE_impossible hbrP.toEvalExpr)
+          | @live rc pb mvBody _ _ hBody =>
+            simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind,
+              pure, List.nil_append] at hselP
+            obtain ⟨rfl, rfl⟩ := hselP
+            rw [hcell₀, Option.some.injEq, PhysCell.live.injEq] at hstCell
+            obtain ⟨_, rfl⟩ := hstCell
+            cases hbrP with
+            | matchValue hscrutB hselB hbrB =>
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrutB.toEvalExpr rfl
+              cases hBody with
+              | shell _ _ _ =>
+                have hselEq := selectArm_bodyArmsFor_shell (F := F) (cx := cx) scA firsts arrTail
+                  fallback
+                  (by rcases harrTailSpec with rfl | ⟨_, _, rfl⟩
+                      · intro arm h; cases h
+                      · intro arm h
+                        simp only [List.mem_singleton] at h; subst h
+                        simp [pBodyArr, MutPattern.map, MutPattern.bindings])
+                rw [hselEq] at hselB
+                simp only [Option.some.injEq, Prod.mk.injEq] at hselB
+                obtain ⟨rfl, rfl⟩ := hselB
+                exact False.elim (trapValE_impossible hbrB.toEvalExpr)
+              | @ctor _ idx entry fieldVals _ _ hce hArityPos _ hClass hFieldsLen hFieldsEnc =>
+                have hfvLen : fieldVals.length = entry.arity :=
+                  hFieldsEnc.length_eq.symm.trans hFieldsLen
+                have hselEq := selectArm_bodyArmsFor_ctor scCast hsmall (cx := cx) scA
+                  hce hArityPos hClass hfvLen firsts arrTail fallback
+                  (by rcases harrTailSpec with rfl | ⟨_, _, rfl⟩
+                      · intro arm h; cases h
+                      · intro arm h
+                        simp only [List.mem_singleton] at h; subst h
+                        simp [pBodyArr, MutPattern.map, MutPattern.bindings,
+                          (arityCtorName_ne_arr entry.arity).symm])
+                rw [hselEq] at hselB
+                simp only [Option.some.injEq, Prod.mk.injEq] at hselB
+                obtain ⟨rfl, rfl⟩ := hselB
+                rw [hbKey] at hbrB
+                obtain ⟨chosen, hch, hevCh⟩ := hpick b.ctor.key
+                  [("_body", .construct (objBodyEnumNameOf scA) (arityCtorName entry.arity)
+                    (.field (idx : F) :: fieldVals)),
+                   ("_p", cellPtrOf scA cellAddr a)]
+                  (by simpa [List.cons_append] using hbrB)
+                exact ⟨b.ctor.key, b.fields, ws, chosen,
+                  [("_body", .construct (objBodyEnumNameOf scA) (arityCtorName entry.arity)
+                    (.field (idx : F) :: fieldVals)),
+                   ("_p", cellPtrOf scA cellAddr a)],
+                  hlocAsCtor, hwyAsCtor, hch,
+                  hextra_under _ (by
+                    intro q hq
+                    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                    rcases hq with rfl | rfl <;> simp),
+                  hevCh⟩
+              | @arr _ len base cap hCtor _ _ _ _ _ _ _ _ =>
+                have hbKeyArr : b.ctor.key = .arr := by rw [← hbKey, hCtor]; rfl
+                rcases harrTailSpec with rfl | ⟨_, _, rfl⟩
+                · have hnoArr := hsmallNoArr rfl rfl
+                  have hselEq := selectArm_bodyArmsFor_arr (cx := cx)
+                    (lenV := .field (len : F)) (sliceV := .mutSlice valTy base cap)
+                    firsts false arrArm fallback
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hselEq
+                  rw [hselEq] at hselB
+                  simp only [Option.some.injEq, Prod.mk.injEq] at hselB
+                  obtain ⟨rfl, rfl⟩ := hselB
+                  obtain ⟨chosen, hch, hevCh⟩ := hpickFallback .arr
+                    [("_body", .construct objBodySEnumName "Arr"
+                      [.field (len : F), .mutSlice valTy base cap]),
+                     ("_p", cellPtrOf .small cellAddr a)]
+                    (hfindNone_of_anyFalse .arr hnoArr)
+                    (by simpa [List.cons_append] using hbrB)
+                  exact ⟨.arr, b.fields, ws, chosen,
+                    [("_body", .construct objBodySEnumName "Arr"
+                      [.field (len : F), .mutSlice valTy base cap]),
+                     ("_p", cellPtrOf .small cellAddr a)],
+                    hbKeyArr ▸ hlocAsCtor, hbKeyArr ▸ hwyAsCtor, hch,
+                    hextra_under _ (by
+                      intro q hq
+                      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                      rcases hq with rfl | rfl <;> simp),
+                    hevCh⟩
+                · have hselEq := selectArm_bodyArmsFor_arr (cx := cx)
+                    (lenV := .field (len : F)) (sliceV := .mutSlice valTy base cap)
+                    firsts true arrArm fallback
+                  simp only [↓reduceIte] at hselEq
+                  rw [hselEq] at hselB
+                  simp only [Option.some.injEq, Prod.mk.injEq] at hselB
+                  obtain ⟨rfl, rfl⟩ := hselB
+                  obtain ⟨chosen, hch, hevCh⟩ := hpick .arr
+                    [("_body", .construct objBodySEnumName "Arr"
+                      [.field (len : F), .mutSlice valTy base cap]),
+                     ("_p", cellPtrOf .small cellAddr a)]
+                    (by simpa [List.cons_append] using hbrB)
+                  exact ⟨.arr, b.fields, ws, chosen,
+                    [("_body", .construct objBodySEnumName "Arr"
+                      [.field (len : F), .mutSlice valTy base cap]),
+                     ("_p", cellPtrOf .small cellAddr a)],
+                    hbKeyArr ▸ hlocAsCtor, hbKeyArr ▸ hwyAsCtor, hch,
+                    hextra_under _ (by
+                      intro q hq
+                      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                      rcases hq with rfl | rfl <;> simp),
+                    hevCh⟩
+      cases hca : cellClass a with
+      | small =>
+        rw [hca] at hsel
+        cases hpsE : (sArms.isEmpty && !hasArrAlt) with
+        | false =>
+          simp only [psArmList, hpsE, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil,
+            List.cons_append, List.nil_append, selectArm, pValPS, pValPtrOf, valPtrCtorOf,
+            MutPattern.map, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
+            and_self, Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          by_cases haA : hasArrAlt = true
+          · exact honPtrArm .small [(pBodyArr .wildcard .wildcard, arrArm)] hca
+              (Or.inr ⟨rfl, haA, rfl⟩) (fun _ h => by cases h) (by simpa [haA] using hbr)
+          · have haF : hasArrAlt = false := Bool.eq_false_iff.mpr haA
+            exact honPtrArm .small [] hca (Or.inl rfl) (fun _ _ => haF) (by simpa [haF] using hbr)
+        | true =>
+          have hparts : sArms.isEmpty = true ∧ hasArrAlt = false := by
+            simpa [Bool.and_eq_true] using hpsE
+          simp only [psArmList, hpsE, ↓reduceIte, List.nil_append] at hsel
+          rw [selectArm_skip_list _ _ _ (hpmSkip _ (fun _ => by simp [pValPM, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+          rw [selectArm_skip_list _ _ _ (hplSkip _ (fun _ => by simp [pValPL, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+          simp only [List.map_cons, List.map_nil, selectArm, MutPattern.map, MutPattern.bindings,
+            Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          have hnone : firsts.find? (·.1 == b.ctor.key) = none := by
+            by_cases hbar : b.ctor.key = .arr
+            · rw [hbar]; exact hfindNone_of_anyFalse .arr hparts.2
+            · exact hnonArrEmptyNone .small hca (List.isEmpty_iff.mp hparts.1) hbar
+          obtain ⟨chosen, hch, hevCh⟩ := hpickFallback b.ctor.key [] hnone hbr
+          exact ⟨b.ctor.key, b.fields, ws, chosen, [], hlocAsCtor, hwyAsCtor, hch, fun _ _ => rfl, hevCh⟩
+      | medium =>
+        rw [hca] at hsel
+        rw [selectArm_skip_list _ _ _ (hpsSkip _ (fun _ => by simp [pValPS, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        cases hpmE : mArms.isEmpty with
+        | false =>
+          simp only [pmArmList, hpmE, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil,
+            List.cons_append, List.nil_append, selectArm, pValPM, pValPtrOf, valPtrCtorOf,
+            MutPattern.map, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
+            and_self, Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          exact honPtrArm .medium [] hca (Or.inl rfl) (fun h _ => by cases h) (by simpa using hbr)
+        | true =>
+          simp only [pmArmList, hpmE, ↓reduceIte, List.nil_append] at hsel
+          rw [selectArm_skip_list _ _ _ (hplSkip _ (fun _ => by simp [pValPL, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+          simp only [List.map_cons, List.map_nil, selectArm, MutPattern.map, MutPattern.bindings,
+            Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          have hneArr : b.ctor.key ≠ .arr := by
+            intro har
+            obtain ⟨_, _, _, hszC, _⟩ := ramRel_get_cell_of_st hram hcell₀
+            have hpbArr : pb₀.ctor.key = .arr := hbKey.trans har
+            have hszS : (PhysCell.live rc₀ pb₀).sizeClass = toHeapClass .small := by
+              change HeapModel.sizeClassOfCtor pb₀.ctor = .small
+              simp [HeapModel.sizeClassOfCtor, hpbArr]
+            rw [hca] at hszC
+            have := toHeapClass_inj (hszC.symm.trans hszS)
+            cases this
+          have hnone := hnonArrEmptyNone .medium hca (List.isEmpty_iff.mp hpmE) hneArr
+          obtain ⟨chosen, hch, hevCh⟩ := hpickFallback b.ctor.key [] hnone hbr
+          exact ⟨b.ctor.key, b.fields, ws, chosen, [], hlocAsCtor, hwyAsCtor, hch, fun _ _ => rfl, hevCh⟩
+      | large =>
+        rw [hca] at hsel
+        rw [selectArm_skip_list _ _ _ (hpsSkip _ (fun _ => by simp [pValPS, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        rw [selectArm_skip_list _ _ _ (hpmSkip _ (fun _ => by simp [pValPM, pValPtrOf, valPtrCtorOf, MutPattern.map, MutPattern.bindings]))] at hsel
+        cases hplE : lArms.isEmpty with
+        | false =>
+          simp only [plArmList, hplE, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil,
+            List.cons_append, List.nil_append, selectArm, pValPL, pValPtrOf, valPtrCtorOf,
+            MutPattern.map, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
+            and_self, Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          exact honPtrArm .large [] hca (Or.inl rfl) (fun h _ => by cases h) (by simpa using hbr)
+        | true =>
+          simp only [plArmList, hplE, ↓reduceIte, List.map_nil, List.nil_append,
+            List.map_cons, selectArm, MutPattern.map, MutPattern.bindings,
+            Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          have hneArr : b.ctor.key ≠ .arr := by
+            intro har
+            obtain ⟨_, _, _, hszC, _⟩ := ramRel_get_cell_of_st hram hcell₀
+            have hpbArr : pb₀.ctor.key = .arr := hbKey.trans har
+            have hszS : (PhysCell.live rc₀ pb₀).sizeClass = toHeapClass .small := by
+              change HeapModel.sizeClassOfCtor pb₀.ctor = .small
+              simp [HeapModel.sizeClassOfCtor, hpbArr]
+            rw [hca] at hszC
+            have := toHeapClass_inj (hszC.symm.trans hszS)
+            cases this
+          have hnone := hnonArrEmptyNone .large hca (List.isEmpty_iff.mp hplE) hneArr
+          obtain ⟨chosen, hch, hevCh⟩ := hpickFallback b.ctor.key [] hnone hbr
+          exact ⟨b.ctor.key, b.fields, ws, chosen, [], hlocAsCtor, hwyAsCtor, hch, fun _ _ => rfl, hevCh⟩
 
 private theorem altsE_find?_some_spec
     {cx : Cx} {fid : IxCC.Fir.FunId} {vm : VarMap} {jenv : List JEntryL}
@@ -6427,8 +7949,6 @@ private theorem altsE_find?_none_spec
       exact hown k'
 
 end ConstructHelpers
-
-
 /-! ## 4. `Code` Structural Backward Simulation and Function-Level Soundness -/
 
 section CodeBackward
@@ -6673,6 +8193,7 @@ private theorem reset_extract {Γ Γ' : Ctx} {ctors : List IxCC.Lam.CtorInfo} {s
     (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
     ∃ (cls : Nat) (Γ₁ : Ctx),
       Γ.take x = .ok Γ₁ ∧ Γ.avail x = true ∧
+      Γ.ctorOf.get? x = some ctor.key ∧
       Γ'.rset = Γ.rset.insert s (cls, uniq) := by
   unfold Ctx.reset at h
   by_cases h1 : (IxCC.Fir.CtorInfo.ofKey ctors ctor.key == some ctor) = true
@@ -6700,7 +8221,7 @@ private theorem reset_extract {Γ Γ' : Ctx} {ctors : List IxCC.Lam.CtorInfo} {s
                   obtain ⟨Γ₁, ht, hrest⟩ := Aiur.except_bind_ok.mp h
                   obtain ⟨Γ₂, hp, hret⟩ := Aiur.except_bind_ok.mp hrest
                   obtain rfl := Aiur.except_pure_ok.mp hret
-                  refine ⟨cls, Γ₁, ht, take_avail ht, ?_⟩
+                  refine ⟨cls, Γ₁, ht, take_avail ht, beq_iff_eq.mp h4, ?_⟩
                   show Γ₂.rset.insert s (cls, uniq) = Γ.rset.insert s (cls, uniq)
                   rw [promoteResetFields_rset fields 0 Γ₁ Γ₂ hp, take_rset ht]
             · simp [h5, throw, throwThe, MonadExceptOf.throw] at h
@@ -6933,6 +8454,7 @@ private theorem primSig_arr_args (ctors : List IxCC.Lam.CtorInfo) (aop : IxCC.Sr
     (primSig ctors (.arr aop) arity false).args = (arrSig aop).args := by
   cases aop <;> simp [primSig, PrimSig.uniqueIf, arrSig]
 
+
 /-! ### 4.3 `CodePost` and Unified `FnInv` -/
 
 /-- Backward soundness postcondition for evaluating a lowered `Own.Plain.Code` expression. -/
@@ -6942,12 +8464,12 @@ private def CodePost (P : IxCC.Own.Plain.Program) (allowUniqReset : Bool)
     (ρf : IxCC.Fir.Env) (ρo : IxCC.Own.Env)
     (Jf : List IxCC.Fir.JEntry) (Jo : List JEntry)
     (c : Code) (slots : IxCC.Src.NatMap RVal)
-    (φ : Nat → Option Nat) (cellAddr : Nat → Nat)
+    (φ : Nat → Option Nat) (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
     (heap : MutHeap F) (mvRes : MutSourceValue F) (after : MutStore F) : Prop :=
   after.1 = heap ∧
   ∃ (k : Nat) (w : IxCC.Fir.Val) (v : RVal) (H' : IxCC.Own.Heap false)
-    (st' : PhysState) (φ' : Nat → Option Nat) (fl' : List Nat) (pv : PhysVal)
-    (cellAddr' : Nat → Nat),
+    (st' : PhysState) (φ' : Nat → Option Nat) (fl' : FreeLists) (pv : PhysVal)
+    (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
     IxCC.Fir.eval P.source k ρf Jf (eraseCode c) = .ok w ∧
     IxCC.Own.Plain.eval P k ρo Jo H c slots = .ok (v, H') ∧
     IxCC.Own.Proof.Den H' v w ∧
@@ -6959,25 +8481,25 @@ private def CodePost (P : IxCC.Own.Plain.Program) (allowUniqReset : Bool)
     (retDun = true → DeepUniqVal P.source.ctors H' external [v] v allowUniqReset) ∧
     HeapOk H' ∧
     SimHeap H' st' φ' fl' ∧
-    CellAddrExtends cellAddr cellAddr' ∧
+    CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
     ValRel φ' v pv ∧
-    EncVal P.source.ctors cellAddr' pv mvRes ∧
+    EncVal P.source.ctors cellAddr' cellClass' pv mvRes ∧
     PhysVal.canonicalCtor P.source.ctors pv ∧
     PhysState.canonicalCtors P.source.ctors st' ∧
-    RamRel P.source.ctors st' cellAddr' after.2 ∧
+    RamRel P.source.ctors st' cellAddr' cellClass' after.2 ∧
     HeapNoResurrect H H' ∧
     AddrSubmap H φ φ'
 
 /-- Unified function-call invariant for `evalFn_strong_ind`, covering both user functions
-`funName g` and lifted join-point functions `ji.fnName`. -/
+`funName g` and lifted join-point functions `fnName`. -/
 private def FnInv (P : IxCC.Own.Plain.Program) (prog : MutProgram F)
     (allowUniqReset : Bool) (duns : DunSigs)
     (name : String) (args : List (MutSourceValue F)) (before : MutStore F)
     (result : MutSourceValue F) (after : MutStore F) : Prop :=
   -- (1) User function `funName g`
   (∀ (g : IxCC.Fir.FunId) (fd : IxCC.Fir.Fun)
-      (H : IxCC.Own.Heap false) (st : PhysState) (φ : Nat → Option Nat) (fl : List Nat)
-      (cellAddr : Nat → Nat)
+      (H : IxCC.Own.Heap false) (st : PhysState) (φ : Nat → Option Nat) (fl : FreeLists)
+      (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
       (external : Nat → Nat) (priv : Nat → Prop)
       (vs : List RVal) (ws : List IxCC.Fir.Val) (pvs : List PhysVal)
       (argVals : List (MutSourceValue F)) (heap : MutHeap F) (ram : MutRam F),
@@ -6989,11 +8511,11 @@ private def FnInv (P : IxCC.Own.Plain.Program) (prog : MutProgram F)
     vs.length = fd.params.length →
     HeapOk H →
     SimHeap H st φ fl →
-    RamRel P.source.ctors st cellAddr ram →
+    RamRel P.source.ctors st cellAddr cellClass ram →
     PhysState.canonicalCtors P.source.ctors st →
     IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws →
     List.Forall₂ (ValRel φ) vs pvs →
-    List.Forall₂ (EncVal P.source.ctors cellAddr) pvs argVals →
+    List.Forall₂ (EncVal P.source.ctors cellAddr cellClass) pvs argVals →
     (∀ pv ∈ pvs, PhysVal.canonicalCtor P.source.ctors pv) →
     Balance H external (selectOwnedVals (P.borrows.getD g []) vs) →
     (∀ v, v ∈ selectBorrowedVals (P.borrows.getD g []) vs → ReachableFrom H external v) →
@@ -7006,8 +8528,8 @@ private def FnInv (P : IxCC.Own.Plain.Program) (prog : MutProgram F)
     (∀ l, priv l → ∀ v, v ∈ vs → v ≠ .loc l) →
     after.1 = heap ∧
     ∃ (k : Nat) (w : IxCC.Fir.Val) (v : RVal) (H' : IxCC.Own.Heap false)
-      (st' : PhysState) (φ' : Nat → Option Nat) (fl' : List Nat) (pv : PhysVal)
-      (cellAddr' : Nat → Nat),
+      (st' : PhysState) (φ' : Nat → Option Nat) (fl' : FreeLists) (pv : PhysVal)
+      (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
       IxCC.Fir.evalCall P.source k g ws = .ok w ∧
       IxCC.Own.Plain.evalCall P k g vs H = .ok (v, H') ∧
       IxCC.Own.Proof.Den H' v w ∧
@@ -7021,41 +8543,43 @@ private def FnInv (P : IxCC.Own.Plain.Program) (prog : MutProgram F)
         DeepUniqVal P.source.ctors H' external [v] v allowUniqReset) ∧
       HeapOk H' ∧
       SimHeap H' st' φ' fl' ∧
-      CellAddrExtends cellAddr cellAddr' ∧
+      CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
       ValRel φ' v pv ∧
-      EncVal P.source.ctors cellAddr' pv result ∧
+      EncVal P.source.ctors cellAddr' cellClass' pv result ∧
       PhysVal.canonicalCtor P.source.ctors pv ∧
       PhysState.canonicalCtors P.source.ctors st' ∧
-      RamRel P.source.ctors st' cellAddr' after.2 ∧
+      RamRel P.source.ctors st' cellAddr' cellClass' after.2 ∧
       HeapNoResurrect H H' ∧
       AddrSubmap H φ φ') ∧
-  -- (2) Lifted join-point function `ji.fnName`
-  (∀ (fid : IxCC.Fir.FunId) (ji : JEntryL)
+  -- (2) Lifted join-point function `fnName`
+  (∀ (fid : IxCC.Fir.FunId) (j : IxCC.Fir.JoinId) (fnName : String)
+      (capNames : List String) (paramCount : Nat)
       (ef : IxCC.Fir.JEntry) (restf : List IxCC.Fir.JEntry)
       (eo : JEntry) (resto : List JEntry)
       (vm_d : VarMap) (jenv_d : List JEntryL) (nextL_d : Nat)
       (paramNames : List String) (bodyExpr : MutExpr Nat) (st1 st2 : LowerState)
-      (H : IxCC.Own.Heap false) (st : PhysState) (φ : Nat → Option Nat) (fl : List Nat)
-      (cellAddr : Nat → Nat)
+      (H : IxCC.Own.Heap false) (st : PhysState) (φ : Nat → Option Nat) (fl : FreeLists)
+      (cellAddr : Nat → Nat) (cellClass : Nat → SizeClass)
       (external : Nat → Nat) (priv : Nat → Prop) (retUniq retDun : Bool)
       (live : List IxCC.Fir.Var) (Γb : Ctx) (Δb : JCtx) (jUniqs : JUniq) (jDuns : JDun)
       (owned' : List RVal) (lexb : Joins)
       (capVals argVals : List (MutSourceValue F)) (vs : List RVal) (ws : List IxCC.Fir.Val)
       (heap : MutHeap F) (ram : MutRam F),
-    name = ji.fnName →
+    name = fnName →
     args = flPtr :: (capVals ++ argVals) →
     before = (heap, ram) →
-    capVals.length = ji.capNames.length →
+    capVals.length = capNames.length →
     argVals.length = paramNames.length →
-    prog.findFunction? ji.fnName = some (({
-      name := ji.fnName
-      params := (flParamName, mutOptCellTy) :: (ji.capNames ++ paramNames).map (·, valTy)
+    prog.findFunction? fnName = some (({
+      name := fnName
+      params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
       result := valTy
       body := bodyExpr
       isMutable := true } : MutFunction Nat).map Nat.cast) →
     st1.nextLocal = nextL_d + eo.params.length →
     codeE ⟨P.source⟩ fid (bindVm vm_d eo.params paramNames)
-      (if eo.isRec then ji :: jenv_d else jenv_d) [] eo.body st1 = .ok (bodyExpr, st2) →
+      (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d) [] eo.body st1 =
+      .ok (bodyExpr, st2) →
     (∀ func ∈ st2.lifted, prog.findFunction? func.name = some (func.map Nat.cast)) →
     OwnedState (signatures P.source) H external live Γb
       (IxCC.Fir.bindAll ef.env ef.params ws) (IxCC.Own.bindAll eo.env eo.params vs)
@@ -7068,19 +8592,22 @@ private def FnInv (P : IxCC.Own.Plain.Program) (prog : MutProgram F)
     scopeOk (signatures P.source) live (stackArities (ef.after restf)) ef.body = true →
     HeapOk H →
     SimHeap H st φ fl →
-    RamRel P.source.ctors st cellAddr ram →
+    RamRel P.source.ctors st cellAddr cellClass ram →
     PhysState.canonicalCtors P.source.ctors st →
     EnvRel P.source.ctors H st1.nextLocal (IxCC.Own.bindAll eo.env eo.params vs)
-      (bindVm vm_d eo.params paramNames) φ cellAddr
-      ((flParamName, flPtr) :: (ji.capNames ++ paramNames).zip (capVals ++ argVals)) →
-    JEnvRel P.source prog fid H φ cellAddr st1.nextLocal
-      ((flParamName, flPtr) :: (ji.capNames ++ paramNames).zip (capVals ++ argVals))
-      (if eo.isRec then ji :: jenv_d else jenv_d) (ef.after restf) (eo.after resto) →
+      (bindVm vm_d eo.params paramNames) φ cellAddr cellClass
+      ((flParamName, flPtr) :: (capNames ++ paramNames).zip (capVals ++ argVals)) →
+    VmAvoidsInlined (bindVm vm_d eo.params paramNames)
+      (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d) →
+    JEnvRel P.source prog fid H φ cellAddr cellClass st1.nextLocal
+      ((flParamName, flPtr) :: (capNames ++ paramNames).zip (capVals ++ argVals))
+      (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d)
+      (ef.after restf) (eo.after resto) →
     CodePost P allowUniqReset H external priv retUniq retDun
       (IxCC.Fir.bindAll ef.env ef.params ws) (IxCC.Own.bindAll eo.env eo.params vs)
-      (ef.after restf) (eo.after resto) eo.body .leaf φ cellAddr heap result after)
+      (ef.after restf) (eo.after resto) eo.body .leaf φ cellAddr cellClass heap result after)
 
-/-! ### 4.4 Structural Backward Simulation on `Code` (All 13 Constructors) -/
+/-! ### 4.4 Structural Backward Simulation on `Code` (All 13 Constructors, Including Inlined JPs) -/
 
 private theorem evalCode_backward_aux
     {P : IxCC.Own.Plain.Program} {prog : MutProgram F}
@@ -7093,8 +8620,8 @@ private theorem evalCode_backward_aux
     (fid : IxCC.Fir.FunId) :
     ∀ (fuel : Nat)
       {c : Code}
-      {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-      {cellAddr : Nat → Nat}
+      {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+      {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
       {external : Nat → Nat} {priv : Nat → Prop} {retUniq retDun : Bool}
       {live : List IxCC.Fir.Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {jDuns : JDun}
       {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {owned : List RVal}
@@ -7104,7 +8631,7 @@ private theorem evalCode_backward_aux
       {st0 st1 : LowerState} {e : MutExpr Nat}
       {locals : MutEnvironment F Nat} {heap : MutHeap F} {ram : MutRam F}
       {mvRes : MutSourceValue F} {after : MutStore F}
-      (_hsz : c.size ≤ fuel)
+      (_hsz : c.size + inlinedJWeight jenv Jo ≤ fuel)
       (_host : OwnedState (signatures P.source) H external live Γ ρf ρo owned lex Δ Jf Jo
         P.borrows P.uniqs retUniq P.source.ctors P.source.known priv slots slotVals
         jUniqs allowUniqReset duns retDun jDuns)
@@ -7115,26 +8642,27 @@ private theorem evalCode_backward_aux
       (_hlifted : ∀ func ∈ st1.lifted, prog.findFunction? func.name = some (func.map Nat.cast))
       (_hok : HeapOk H)
       (_hsim : SimHeap H st φ fl)
-      (_hram : RamRel P.source.ctors st cellAddr ram)
+      (_hram : RamRel P.source.ctors st cellAddr cellClass ram)
       (_hcanonS : PhysState.canonicalCtors P.source.ctors st)
       (_hflLoc : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
-      (_henv : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr locals)
-      (_hslots : SlotEnvRel Γ slots φ cellAddr locals)
-      (_hjenv : JEnvRel P.source prog fid H φ cellAddr st0.nextLocal locals jenv Jf Jo)
+      (_henv : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr cellClass locals)
+      (_hvmAvoids : VmAvoidsInlined vm jenv)
+      (_hslots : SlotEnvRel Γ slots φ cellAddr cellClass locals)
+      (_hjenv : JEnvRel P.source prog fid H φ cellAddr cellClass st0.nextLocal locals jenv Jf Jo)
       (_hev : EvalExprWith prog (FnInv P prog allowUniqReset duns) locals
         (e.map Nat.cast) (heap, ram) mvRes after),
-      CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo c slots φ cellAddr
-        heap mvRes after := by
+      CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo c slots
+        φ cellAddr cellClass heap mvRes after := by
   intro fuel
   induction fuel with
   | zero =>
-    intro c _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsz
-    cases c <;> simp [Code.size] at hsz
+    intro c _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsz
+    cases c <;> simp only [Code.size] at hsz <;> omega
   | succ fuel ih =>
-    intro c H st φ fl cellAddr external priv retUniq retDun live Γ Δ jUniqs jDuns
+    intro c H st φ fl cellAddr cellClass external priv retUniq retDun live Γ Δ jUniqs jDuns
       ρf ρo owned slots slotVals lex Jf Jo vm jenv activeSlots st0 st1 e
       locals heap ram mvRes after hsz host hscope htyped hcode hlifted
-      hok hsim hram hcanonS hflLoc henv hslots hjenv hev
+      hok hsim hram hcanonS hflLoc henv hvmAvoids hslots hjenv hev
     match c with
   | .act (.inc x n) c' =>
     obtain ⟨Γ', hc, htyped'⟩ := checkCode_inc htyped
@@ -7187,20 +8715,20 @@ private theorem evalCode_backward_aux
                   have hcanonS₁ := canonicalCtors_rcInc hcanonS hrcInc
                   have hnr₁ : HeapNoResurrect H H₁ := HeapNoResurrect.of_inc hincH
                   have hsub₁ : AddrSubmap H φ φ := AddrSubmap.refl H φ
-                  have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-                  have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-                  have hslots₁ : SlotEnvRel Γ' slots φ cellAddr locals :=
-                    hslots.transport_submap hsim hsim₁ hsub₁ (.refl _)
+                  have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+                  have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+                  have hslots₁ : SlotEnvRel Γ' slots φ cellAddr cellClass locals :=
+                    hslots.transport_submap hsim hsim₁ hsub₁ (.refl _ _)
                       (fun s cls u hrs => hrsetEq ▸ hrs)
                       (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)
                   subst hheap₁
                   have hpost := ih (by simp only [Code.size] at hsz; omega) host₁
                     (by simpa [eraseCode] using hscope) htyped' hcode' hlifted
-                    hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hslots₁ hjenv₁ hcont
-                  obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+                    hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hvmAvoids hslots₁ hjenv₁ hcont
+                  obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                     hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
                     hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-                  refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+                  refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                     hfir, by rw [eval_act, hact, IxCC.Sem.Result.bind_ok]; exact hown,
                     hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
                     hok', hsim', hext', hvr', henc', hcan', hcanonS', hram',
@@ -7261,30 +8789,38 @@ private theorem evalCode_backward_aux
               have hcanonS₁ := canonicalCtors_rcDecList hcanonS hdecPhys
               have hnr₁ : HeapNoResurrect H H₁ := HeapNoResurrect.of_dropAll H [v] hdropH
               have hsub₁ : AddrSubmap H φ φ₁ := fun k a _ hφ' => hφSub k a hφ'
-              have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-              have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-              have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr locals :=
-                hslots.transport_submap hsim hsim₁ hsub₁ (.refl _)
+              have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+              have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+              have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr cellClass locals :=
+                hslots.transport_submap hsim hsim₁ hsub₁ (.refl _ _)
                   (fun s cls u hrs => hrsetEq ▸ hrs)
                   (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)
               subst hheap₁
               have hpost := ih (by simp only [Code.size] at hsz; omega) host₁
                 (by simpa [eraseCode] using hscope) htyped' hcode' hlifted
-                hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hslots₁ hjenv₁ hcont
-              obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+                hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hvmAvoids hslots₁ hjenv₁ hcont
+              obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-              refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+              refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfir, by rw [eval_act, hact, IxCC.Sem.Result.bind_ok]; exact hown,
                 hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram',
                 hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
   | .reset s x ctor fields uniq c' =>
     obtain ⟨hallow, Γ', hreset, htyped'⟩ := checkCode_reset_full htyped
-    obtain ⟨cls, Γ₁, ht, hax, hrsetEq⟩ := reset_extract hreset
+    obtain ⟨cls, Γ₁, ht, hax, hctorOf, hrsetEq⟩ := reset_extract hreset
     obtain ⟨sv, H₁, owned₁, slotVals₁, hevReset, host₁, hreach₁, hpriv₁⟩ :=
       reset_step host hreset hallow
     obtain ⟨vx, _, owned_rest, hvx, _, _, _, hsameTake, _⟩ := take_sem host.takeInv ht
+    have hctorKey : ∀ l rc b, vx = .loc l → H.cell? l = some (.live rc .dyn b) →
+        b.ctor.key = ctor.key := by
+      intro l rc b hvxEq hcl
+      obtain ⟨vx', _, hvx', hac⟩ := host.ctorOfOk x ctor.key hax hctorOf
+      have : vx' = .loc l := Option.some.inj (hvx'.symm.trans (hvxEq ▸ hvx))
+      subst this
+      simp only [IxCC.Own.RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
+      exact hac.1
     have hbalV : Balance H external (vx :: (owned_rest ++ slotVals)) :=
       (SameRefs.append hsameTake (SameRefs.refl slotVals)).balance host.counts
     simp only [codeE] at hcode
@@ -7307,33 +8843,33 @@ private theorem evalCode_backward_aux
           henv.availRel_of_ownedState host x nx vx hlu hax hvx
         obtain ⟨hheap₁, opt, st₁, φ₁, fl₁, hmvOpt, hoptLive, hsim₁, hram₁, hcanonS₁, hslotRel, hφSub⟩ :=
           evalExpr_resetE_backward (cx := ⟨P.source⟩) sc rt hnoArr hsim hram hcanonS hflLoc hloc
-            hvx hvr henc hbalV hre hevReset hreEv.toEvalExpr
+            hvx hctorKey hvr henc hbalV hre hevReset hreEv.toEvalExpr
         subst hheap₁; subst hmvOpt
         have hok₁ : HeapOk H₁ := (resetMask_shape hok hevReset).1
         have hnr₁ : HeapNoResurrect H H₁ := HeapNoResurrect.of_evalResetMask hevReset
         have hsub₁ : AddrSubmap H φ φ₁ := fun k a hlt hφ' => hφSub k a hlt hφ'
         have hneLocal : ∀ n < st0.nextLocal, slotName s ≠ localName n :=
           fun n _ => slotName_ne_localName s n
-        have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ (.refl _)).extend_locals_fresh
-          (mvNew := encOptCell cellAddr opt) hneLocal
-        have hjenv₁ := (hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _)).extend_locals_fresh
-          (mvNew := encOptCell cellAddr opt) hneLocal
-        have hslots₁ : SlotEnvRel Γ' (slots.insert s sv) φ₁ cellAddr
-            ((slotName s, encOptCell cellAddr opt) :: locals) :=
-          hslots.insert_fresh hsim hsim₁ hsub₁ (.refl _) hrsetEq hslotRel hoptLive
+        have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)).extend_locals_fresh
+          (mvNew := encOptCell cellAddr cellClass opt) hneLocal
+        have hjenv₁ := (hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)).extend_locals_fresh
+          (mvNew := encOptCell cellAddr cellClass opt) hneLocal
+        have hslots₁ : SlotEnvRel Γ' (slots.insert s sv) φ₁ cellAddr cellClass
+            ((slotName s, encOptCell cellAddr cellClass opt) :: locals) :=
+          hslots.insert_fresh hsim hsim₁ hsub₁ (.refl _ _) hrsetEq hslotRel hoptLive
             (fun s' cls' u' sv' hne hrs' hsv' l hl =>
               ownedState_rset_live host₁ hrs'
                 (by rw [IxCC.Src.NatMap.get?_insert_ne _ _ hne]; exact hsv') hl)
-        have hflLoc₁ : ((slotName s, encOptCell cellAddr opt) :: locals).find? (·.1 == flParamName) =
+        have hflLoc₁ : ((slotName s, encOptCell cellAddr cellClass opt) :: locals).find? (·.1 == flParamName) =
             some (flParamName, flPtr) := by
           simp [beq_false_of_ne (slotName_ne_fl s), hflLoc]
         have hpost := ih (by simp only [Code.size] at hsz; omega) host₁
           (by simpa [eraseCode] using hscope) htyped' hcode' hlifted
-          hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-        obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+          hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids hslots₁ hjenv₁ hcont
+        obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
           hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-        refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+        refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
           hfir, by rw [eval_reset, hevReset, IxCC.Sem.Result.bind_ok]; exact hown,
           hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram',
@@ -7385,7 +8921,7 @@ private theorem evalCode_backward_aux
           have h2 := hsameSlot k
           simp only [refsIn_append, refsIn] at h1 h2 ⊢
           omega
-        obtain ⟨hheap₁, vs, ws, v, H₁, aReuse, st₁, φ₁, fl₁, cellAddr₁,
+        obtain ⟨hheap₁, vs, ws, v, H₁, aReuse, st₁, φ₁, fl₁, cellAddr₁, cellClass₁,
             hvsReuse, hwsReuse, hdsReuse, hfirRhs, hevReuse, hsim₁, hext₁, hram₁, hcanonS₁,
             hvr₁, henc₁, hvalPres⟩ :=
           evalExpr_reuseE_backward (cx := ⟨P.source⟩) rt hnoArr hsim hram hcanonS host.den
@@ -7437,9 +8973,11 @@ private theorem evalCode_backward_aux
           exact hsim₁.lt_size hφl
         have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ hext₁).bind_fresh (x := x) hvBound hvr₁
           henc₁ trivial
+        have hvmAvoids₁ : VmAvoidsInlined ((x, localName st0.nextLocal) :: vm) jenv :=
+          hvmAvoids.cons_fresh hjenv.inlined_bound
         have hjenv₁ := ((hjenv.transport hsim₁ hnr₁ hsub₁ hext₁).extend_locals_fresh (mvNew := mvReuse)
           (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-        have hslots₁ : SlotEnvRel Γ' (slots.erase s) φ₁ cellAddr₁
+        have hslots₁ : SlotEnvRel Γ' (slots.erase s) φ₁ cellAddr₁ cellClass₁
             ((localName st0.nextLocal, mvReuse) :: locals) :=
           (hslots.erase_slot hsim hsim₁ hsub₁ hext₁ hrsetEq
             (fun s' cls' u' sv' hne hrs' hsv' l hl =>
@@ -7454,11 +8992,11 @@ private theorem evalCode_backward_aux
             simp [localName, flParamName] at hch
           simp [beq_false_of_ne hne, hflLoc]
         have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-          hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+          hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
           hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
           hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
           hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
           hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
@@ -7536,20 +9074,20 @@ private theorem evalCode_backward_aux
               have hcanonS₁ := canonicalCtors_dropSlot hcanonS (slot := opt)
               have hnr₁ : HeapNoResurrect H H₁ := HeapNoResurrect.of_dropAll H [sv] hdropH
               have hsub₁ : AddrSubmap H φ φ₁ := fun k a _ hφ' => hφSub k a hφ'
-              have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-              have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _)
-              have hslots₁ : SlotEnvRel Γ' (slots.erase s) φ₁ cellAddr locals :=
-                hslots.erase_slot hsim hsim₁ hsub₁ (.refl _) hrsetEq
+              have henv₁ := henv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+              have hjenv₁ := hjenv.transport hsim₁ hnr₁ hsub₁ (.refl _ _)
+              have hslots₁ : SlotEnvRel Γ' (slots.erase s) φ₁ cellAddr cellClass locals :=
+                hslots.erase_slot hsim hsim₁ hsub₁ (.refl _ _) hrsetEq
                   (fun s' cls' u' sv' hne hrs' hsv' l hl =>
                     ownedState_rset_live host₁ hrs'
                       (by rw [IxCC.Src.NatMap.get?_erase]; simp [hne, hsv']) hl)
               have hpost := ih (by simp only [Code.size] at hsz; omega) host₁
                 (by simpa [eraseCode] using hscope) htyped' hcode' hlifted
-                hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hslots₁ hjenv₁ hcont
-              obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+                hok₁ hsim₁ hram₁ hcanonS₁ hflLoc henv₁ hvmAvoids hslots₁ hjenv₁ hcont
+              obtain ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-              refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr',
+              refine ⟨haHeap, k, w, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfir,
                 by rw [eval_dropSlot, hsv, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok,
                     hevDrop, IxCC.Sem.Result.bind_ok]; exact hown,
@@ -7596,7 +9134,7 @@ private theorem evalCode_backward_aux
               obtain ⟨pv, mv, hloc, hvr, henc, hcanSrc⟩ :=
                 henv.availRel_of_ownedState host src nsrc vsrc hlu hax hvsrc
               obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hns.toEvalExpr hloc
-              obtain ⟨hheap₁, pv₁, st₁, cellAddr₁, heuPhys, hext₁, henc₁, hram₁⟩ :=
+              obtain ⟨hheap₁, pv₁, st₁, cellAddr₁, cellClass₁, heuPhys, hext₁, henc₁, hram₁⟩ :=
                 rt_ensure_unique_spec sc rt hfn hram henc
               subst hheap₁
               have hbalSrc : ∃ rest, Balance H external (vsrc :: rest) := by
@@ -7628,9 +9166,11 @@ private theorem evalCode_backward_aux
                 exact hsim₁.lt_size hφl
               have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ hext₁).bind_fresh (x := dst)
                 hvBound hvr₁ henc₁ hcanPv₁
+              have hvmAvoids₁ : VmAvoidsInlined ((dst, localName st0.nextLocal) :: vm) jenv :=
+                hvmAvoids.cons_fresh hjenv.inlined_bound
               have hjenv₁ := ((hjenv.transport hsim₁ hnr₁ hsub₁ hext₁).extend_locals_fresh
                 (mvNew := mvEU) (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-              have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr₁
+              have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr₁ cellClass₁
                   ((localName st0.nextLocal, mvEU) :: locals) :=
                 (hslots.transport_submap hsim hsim₁ hsub₁ hext₁
                   (fun s cls u hrs => hrsetEq ▸ hrs)
@@ -7644,11 +9184,11 @@ private theorem evalCode_backward_aux
                   simp [localName, flParamName] at hch
                 simp [beq_false_of_ne hne, hflLoc]
               have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-                hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-              obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+                hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+              obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-              refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+              refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
                 hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
                 hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
                 hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
@@ -7673,6 +9213,8 @@ private theorem evalCode_backward_aux
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Aiur.except_pure_ok.mp hdone)
     simp only [freshLocal, Except.ok.injEq, Prod.mk.injEq] at hfresh
     obtain ⟨rfl, rfl⟩ := hfresh
+    have hvmAvoids₁ : VmAvoidsInlined ((x, localName st0.nextLocal) :: vm) jenv :=
+      hvmAvoids.cons_fresh hjenv.inlined_bound
     simp only [letE, MutExpr.map, MutPattern.map] at hev
     cases hev with
     | @letValue _ _ _ _ _ _ midStore _ mvBind _ hreEv hpat hcont =>
@@ -7847,10 +9389,11 @@ private theorem evalCode_backward_aux
                   have hlenVs : vs.length = fd'.params.length :=
                     (hds.length.trans (firEvalArgs_length hws)).trans (beq_iff_eq.mp har)
                   rcases midStore with ⟨heap₁, ram₁⟩
-                  obtain ⟨hheap₁, k₁, w₁, v₁, H₁, st₁, φ₁, fl₁, pv₁, cellAddr₁,
+                  obtain ⟨hheap₁, k₁, w₁, v₁, H₁, st₁, φ₁, fl₁, pv₁, cellAddr₁, cellClass₁,
                     hfirCall, hownCall, hd₁, hb₁, hreach₁, hpriv₁, hretNoPriv₁, hretU₁, hretD₁,
                     hok₁, hsim₁, hext₁, hvr₁, henc₁, hcan₁, hcanonS₁, hram₁, hnr₁, hsub₁⟩ :=
-                    hfnInv.1 g fd' H st φ fl cellAddr (holdRoots external (owned₁ ++ slotVals))
+                    hfnInv.1 g fd' H st φ fl cellAddr cellClass
+                      (holdRoots external (owned₁ ++ slotVals))
                       pre₂.localPriv vs ws pvs _ heap ram rfl rfl rfl hgLt hfd hlenVs
                       hok hsim hram hcanonS hds hvrs hencs hcans hbal_call hbrw huniq hdunCall
                       pre₂.localPriv_closed hprivArgs
@@ -7878,21 +9421,21 @@ private theorem evalCode_backward_aux
                       checkCode Δ Γnext c' P.borrows P.uniqs retUniq P.source.ctors P.source.known
                         jUniqs allowUniqReset false duns retDun jDuns = .ok () →
                       CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo
-                        (.bind x (.call g args) c') slots φ cellAddr heap mvRes after := by
+                        (.bind x (.call g args) c') slots φ cellAddr cellClass heap mvRes after := by
                     intro Γnext hrsetNext host₁ htypedNext
-                    have hslots₁ : SlotEnvRel Γnext slots φ₁ cellAddr₁
+                    have hslots₁ : SlotEnvRel Γnext slots φ₁ cellAddr₁ cellClass₁
                         ((localName st0.nextLocal, mvBind) :: locals) :=
                       (hslots.transport_submap hsim hsim₁ hsub₁ hext₁
                         (fun s cls u hrs => hrsetNext ▸ hrs)
                         (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
                         (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
                     have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htypedNext
-                      hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-                    obtain ⟨haHeap, k₂, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+                      hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+                    obtain ⟨haHeap, k₂, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                       hfir₂, hown₂, hden₂, hbal₂, hr2, hp2, hnp, hru, hrd,
                       hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
                     let k := max k₁ k₂
-                    refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+                    refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
                       hden₂, hbal₂, hreach₁.of_holdRoots.trans hr2,
                       (hpriv₁.mono fun _ h => Or.inl h).trans hp2, hnp, hru, hrd,
                       hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
@@ -7971,17 +9514,18 @@ private theorem evalCode_backward_aux
         have henv₁ := henv.bind_fresh (x := x) hvBound hvr₁ henc₁ hcan₁
         have hjenv₁ := (hjenv.extend_locals_fresh (mvNew := mvBind)
           (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-        have hslots₁ : SlotEnvRel Γ' slots φ cellAddr ((localName st0.nextLocal, mvBind) :: locals) :=
-          (hslots.transport_submap hsim hsim (.refl H φ) (.refl _)
+        have hslots₁ : SlotEnvRel Γ' slots φ cellAddr cellClass
+            ((localName st0.nextLocal, mvBind) :: locals) :=
+          (hslots.transport_submap hsim hsim (.refl H φ) (.refl _ _)
             (fun s cls u hrs => hrsetEq ▸ hrs)
             (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
             (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
         have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-          hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+          hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
           hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
           hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
         · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.arg a) (eraseCode c')) = .ok wRes
@@ -8042,7 +9586,7 @@ private theorem evalCode_backward_aux
                       exact ⟨hevRhs.1.symm, hevRhs.2.symm⟩
                     obtain ⟨hv1Eq, hH1Eq⟩ := hevEq
                     subst v₁'; subst H₁'
-                    have henc₁ : EncVal P.source.ctors cellAddr (.imm (.ctor0 ctor))
+                    have henc₁ : EncVal P.source.ctors cellAddr cellClass (.imm (.ctor0 ctor))
                         (.construct valEnumName "C0" [.field (idx : F)]) :=
                       .ctor0 hNeArr hce hAr0 hfl
                     have hcan₁ : PhysVal.canonicalCtor P.source.ctors (.imm (.ctor0 ctor)) :=
@@ -8051,18 +9595,18 @@ private theorem evalCode_backward_aux
                       (fun _ h => by cases h) rfl henc₁ hcan₁
                     have hjenv₁ := (hjenv.extend_locals_fresh (mvNew := .construct valEnumName "C0" [.field (idx : F)])
                       (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-                    have hslots₁ : SlotEnvRel Γ' slots φ cellAddr ((localName st0.nextLocal,
+                    have hslots₁ : SlotEnvRel Γ' slots φ cellAddr cellClass ((localName st0.nextLocal,
                         .construct valEnumName "C0" [.field (idx : F)]) :: locals) :=
-                      (hslots.transport_submap hsim hsim (.refl H φ) (.refl _)
+                      (hslots.transport_submap hsim hsim (.refl H φ) (.refl _ _)
                         (fun s cls u hrs => hrsetEq ▸ hrs)
                         (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
                         (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
                     have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-                      hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-                    obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+                      hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+                    obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                       hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
                       hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-                    refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+                    refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
                       hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
                       hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
                     · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.ctor ctor []) (eraseCode c')) = .ok wRes
@@ -8079,98 +9623,119 @@ private theorem evalCode_backward_aux
               obtain rfl := Aiur.except_pure_ok.mp hreEq
               have harNe0 : (ctor.arity == 0) = false := by
                 simpa [IxCC.Fir.CtorInfo.fieldless] using hfl
+              have hArityPos : entry.arity > 0 := by
+                have : ctor.arity ≠ 0 := by simpa [beq_iff_eq] using harNe0
+                omega
               have havArgs : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true := by
                 simp only [bindStep, bindCtx, harNe0, Bool.false_eq_true, ↓reduceIte] at hbc
                 obtain ⟨_, hta, _⟩ := Aiur.except_bind_ok.mp hbc
                 exact (takeArgs_avail_rset hta).1
-              simp only [MutExpr.map, varE, bodyCtorE, List.map_cons, List.map_nil] at hreEv
+              let scC := sizeClassOfArity entry.arity
+              simp only [valPtrOfE, MutExpr.map, varE, bodyArityE, litE,
+                List.map_cons, List.map_nil] at hreEv
               cases hreEv with
-              | call hargsCall hfnAlloc _ =>
-                cases hargsCall with
-                | cons hflEv hargsCall1 =>
-                  cases hargsCall1 with
-                  | cons hbodyEv hargsCall2 =>
-                    cases hargsCall2
-                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflEv.toEvalExpr hflLoc
-                    cases hbodyEv with
-                    | @construct _ _ _ _ _ _ mvs haesEv =>
-                      obtain ⟨rfl, vs, ws, pvs, hvs, hws, hds, hvrs, hencs, hcans⟩ :=
-                        evalArgs_argsE_backward host.den (henv.availRel_of_ownedState host) haes
-                          havArgs (evalArgsWith_toEvalArgs haesEv)
-                      have hwsLen : ws.length = ctor.arity :=
-                        (firEvalArgs_length hws).trans (hArgsLen.trans hCtorArity.symm)
-                      have hvsLen : vs.length = ctor.arity := hds.length.trans hwsLen
-                      have hfirRhs : IxCC.Fir.evalRhs P.source ρf (.ctor ctor args) = .ok (.ctor ctor ws) := by
-                        simp [IxCC.Fir.evalRhs, hws, hwsLen]
-                      obtain ⟨v₁', H₁', owned₁', hevRhs, host₁, hreach₁, hpriv₁⟩ :=
-                        rhs_step_scalar hpins host hx hnotCall rfl hbc hfirRhs
-                      have hevEq : (v₁', H₁') = H.alloc .rc { ctor, fields := vs } := by
-                        rw [evalRhs_of_not_arr _ _ _ rfl] at hevRhs
-                        simp only [IxCC.Own.evalRhs, hvs, hvsLen, hfl, Bool.false_eq_true,
-                          ↓reduceIte, IxCC.Sem.Result.ok.injEq] at hevRhs
-                        exact hevRhs.symm
-                      have hv₁Eq : v₁' = (H.alloc .rc { ctor, fields := vs }).1 := congrArg Prod.fst hevEq
-                      have hH₁Eq : H₁' = (H.alloc .rc { ctor, fields := vs }).2 := congrArg Prod.snd hevEq
-                      subst hv₁Eq; subst hH₁Eq
-                      have hpvsLen : pvs.length = entry.arity :=
-                        hvrs.length_eq.symm.trans (hvsLen.trans hCtorArity)
-                      have hArPos : entry.arity > 0 := by
-                        have hc0 : ctor.arity ≠ 0 := by simpa [IxCC.Fir.CtorInfo.fieldless] using hfl
-                        omega
-                      have hbodyRel : BodyRel φ { ctor, fields := vs } ⟨ctor, pvs⟩ :=
-                        ⟨rfl, hvrs⟩
-                      have hfreshBody : BodyFreshForRam P.source.ctors st cellAddr ram ⟨ctor, pvs⟩
-                          (.construct objBodyEnumName (bodyCtorName idx) mvs) :=
-                        BodyFreshForRam.of_ctor hNeArr hce hArPos hCtorArity hpvsLen hencs
-                      rcases midStore with ⟨heap₁, ram₁⟩
-                      have hspec := rt_alloc_cell_spec rt hfnAlloc hram hfreshBody
-                      have hsimA := simHeap_alloc hsim hbodyRel
-                      rcases hal : st.allocCell ⟨ctor, pvs⟩ with ⟨a, st₁⟩
-                      rw [hal] at hspec hsimA
-                      obtain ⟨hheap₁, cellAddr₁, hext₁, _, _, henc₁, _, _, hram₁⟩ := hspec
-                      obtain ⟨fl₁, hsim₁, hvr₁, hvalPres, _, _⟩ := hsimA
-                      subst hheap₁
-                      have hok₁ : HeapOk (H.alloc .rc { ctor, fields := vs }).2 :=
-                        IxCC.Own.Rc.heapOk_alloc hok
-                          (IxCC.Own.Rc.bodyOk_of_den hvsLen (by rw [hCtorArity]; exact hArPos) hds)
-                      have hcanonS₁ : PhysState.canonicalCtors P.source.ctors st₁ :=
-                        canonicalCtors_allocCell hcanonS (fun _ => hOfKey) hcans hal
-                      have hnr₁ : HeapNoResurrect H (H.alloc .rc { ctor, fields := vs }).2 :=
-                        HeapNoResurrect.of_alloc H _
-                      have hsub₁ : AddrSubmap H φ (Function.update φ H.size (some a)) :=
-                        AddrSubmap.of_valRel_preserve hsim hsim₁ hnr₁ hvalPres
-                      have hvBound : ∀ l, (H.alloc .rc { ctor, fields := vs }).1 = .loc l →
-                          l < (H.alloc .rc { ctor, fields := vs }).2.size := fun l hl => by
-                        rw [hl] at hvr₁
-                        obtain ⟨a', _, hφl⟩ := ValRel.loc_iff.mp hvr₁
-                        exact hsim₁.lt_size hφl
-                      have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ hext₁).bind_fresh (x := x)
-                        hvBound hvr₁ henc₁ trivial
-                      have hjenv₁ := ((hjenv.transport hsim₁ hnr₁ hsub₁ hext₁).extend_locals_fresh
-                        (mvNew := mvBind) (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-                      have hslots₁ : SlotEnvRel Γ' slots (Function.update φ H.size (some a)) cellAddr₁
-                          ((localName st0.nextLocal, mvBind) :: locals) :=
-                        (hslots.transport_submap hsim hsim₁ hsub₁ hext₁
-                          (fun s cls u hrs => hrsetEq ▸ hrs)
-                          (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
-                          (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
-                      have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-                        hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-                      obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
-                        hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
-                        hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-                      refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
-                        hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
-                        hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
-                        hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
-                      · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.ctor ctor args) (eraseCode c')) = .ok wRes
-                        rw [IxCC.Fir.eval_bindRhs P.source k ρf Jf x (.ctor ctor args) (eraseCode c') hnotCall,
-                          hfirRhs, IxCC.Sem.Result.bind_ok]
-                        exact hfir
-                      · rw [eval_bindRhs _ k ρo Jo H x (.ctor ctor args) c' hnotCall,
-                          show P.tables = { ctors := P.source.ctors, known := P.source.known } from rfl,
-                          hevRhs, IxCC.Sem.Result.bind_ok]
-                        exact hown
+              | construct hargsPtr =>
+                cases hargsPtr with
+                | cons hcallAlloc hnilPtr =>
+                  cases hnilPtr
+                  cases hcallAlloc with
+                  | call hargsCall hfnAlloc _ =>
+                    cases hargsCall with
+                    | cons hflEv hargsCall1 =>
+                      cases hargsCall1 with
+                      | cons hbodyEv hargsCall2 =>
+                        cases hargsCall2
+                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflEv.toEvalExpr hflLoc
+                        cases hbodyEv with
+                        | construct hargsBody =>
+                          cases hargsBody with
+                          | cons hlitIdx hargsEv =>
+                            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hlitIdx.toEvalExpr
+                            obtain ⟨rfl, vs, ws, pvs, hvs, hws, hds, hvrs, hencs, hcans⟩ :=
+                              evalArgs_argsE_backward host.den (henv.availRel_of_ownedState host) haes
+                                havArgs (evalArgsWith_toEvalArgs hargsEv)
+                            have hwsLen : ws.length = ctor.arity :=
+                              (firEvalArgs_length hws).trans (hArgsLen.trans hCtorArity.symm)
+                            have hvsLen : vs.length = ctor.arity := hds.length.trans hwsLen
+                            have hpvsLen : pvs.length = entry.arity :=
+                              hvrs.length_eq.symm.trans (hvsLen.trans hCtorArity)
+                            have hfirRhs : IxCC.Fir.evalRhs P.source ρf (.ctor ctor args) =
+                                .ok (.ctor ctor ws) := by
+                              simp [IxCC.Fir.evalRhs, hws, hwsLen]
+                            have hce' : ctorEntry? P.source.ctors ctor.key = some (idx, entry) := hce
+                            have hfreshBody := BodyFreshForRam.of_ctor (st := st) (ram := ram)
+                              (pb := { ctor, fields := pvs }) hNeArr hce' hArityPos hCtorArity rfl hpvsLen hencs
+                            rcases midStore with ⟨heap₁, ram₁⟩
+                            have hallocSpec := rt_alloc_cell_of_spec rt scC hfnAlloc hram hfreshBody
+                            rcases hallocEq : st.allocCell { ctor, fields := pvs } with ⟨a, st₁⟩
+                            simp only [hallocEq] at hallocSpec
+                            obtain ⟨hheap₁, cellAddr₁, cellClass₁, hext₁, _, _, rfl, henc₁, _, _, hram₁⟩ :=
+                              hallocSpec
+                            subst hheap₁
+                            obtain ⟨v₁', H₁', owned₁', hevRhs, host₁, hreach₁, hpriv₁⟩ :=
+                              rhs_step_scalar hpins host hx hnotCall rfl hbc hfirRhs
+                            have hevAllocEq : v₁' = (H.alloc .rc { ctor, fields := vs }).1 ∧
+                                H₁' = (H.alloc .rc { ctor, fields := vs }).2 := by
+                              rw [evalRhs_of_not_arr _ _ _ rfl] at hevRhs
+                              simp only [IxCC.Own.evalRhs, hvs, hvsLen, hfl, Bool.false_eq_true,
+                                ↓reduceIte, IxCC.Sem.Result.ok.injEq] at hevRhs
+                              exact ⟨(congrArg Prod.fst hevRhs).symm, (congrArg Prod.snd hevRhs).symm⟩
+                            obtain ⟨hv1Eq, hH1Eq⟩ := hevAllocEq
+                            subst v₁'; subst H₁'
+                            have hsimAlloc := simHeap_alloc hsim (b := { ctor, fields := vs })
+                              (pb := { ctor, fields := pvs }) ⟨rfl, hvrs⟩
+                            simp only [hallocEq] at hsimAlloc
+                            obtain ⟨fl₁, hsim₁, hvr₁, hvalPres, _, _⟩ := hsimAlloc
+                            have hok₁ : HeapOk (H.alloc .rc { ctor, fields := vs }).2 := by
+                              have hvsBound : ∀ k, RVal.loc k ∈ vs → k < H.size := by
+                                intro k hk
+                                obtain ⟨idxK, hidxK, hgetK⟩ := List.mem_iff_getElem.mp hk
+                                have hu : ValRel φ (.loc k) (pvs[idxK]'(hvrs.length_eq ▸ hidxK)) :=
+                                  hgetK ▸ Forall₂_getElem? hvrs hidxK
+                                obtain ⟨aK, _, hφK⟩ := ValRel.loc_iff.mp hu
+                                exact hsim.lt_size hφK
+                              exact IxCC.Own.Rc.heapOk_alloc hok ⟨hvsLen, hCtorArity ▸ hArityPos, hvsBound⟩
+                            have hcanonS₁ : PhysState.canonicalCtors P.source.ctors st₁ :=
+                              canonicalCtors_allocCell hcanonS (fun _ => hOfKey) hcans hallocEq
+                            have hnr₁ : HeapNoResurrect H (H.alloc .rc { ctor, fields := vs }).2 :=
+                              HeapNoResurrect.of_alloc H { ctor, fields := vs }
+                            have hsub₁ : AddrSubmap H φ (Function.update φ H.size (some a)) :=
+                              AddrSubmap.of_valRel_preserve hsim hsim₁ hnr₁ hvalPres
+                            have hvBound : ∀ l, (H.alloc .rc { ctor, fields := vs }).1 = .loc l →
+                                l < (H.alloc .rc { ctor, fields := vs }).2.size := fun l hl => by
+                              rw [hl] at hvr₁
+                              obtain ⟨a', _, hφl⟩ := ValRel.loc_iff.mp hvr₁
+                              exact hsim₁.lt_size hφl
+                            have henv₁ := (henv.transport hsim₁ hnr₁ hsub₁ hext₁).bind_fresh (x := x)
+                              hvBound hvr₁ henc₁ trivial
+                            have hjenv₁ := ((hjenv.transport hsim₁ hnr₁ hsub₁ hext₁).extend_locals_fresh
+                              (mvNew := .construct valEnumName (valPtrCtorOf scC) [cellPtrOf scC cellAddr₁ a])
+                              (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
+                            have hslots₁ : SlotEnvRel Γ' slots (Function.update φ H.size (some a))
+                                cellAddr₁ cellClass₁
+                                ((localName st0.nextLocal,
+                                  .construct valEnumName (valPtrCtorOf scC) [cellPtrOf scC cellAddr₁ a]) :: locals) :=
+                              (hslots.transport_submap hsim hsim₁ hsub₁ hext₁
+                                (fun s cls u hrs => hrsetEq ▸ hrs)
+                                (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
+                                (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
+                            have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
+                              hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+                            obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
+                              hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
+                              hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
+                            refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+                              hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
+                              hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
+                              hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
+                            · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.ctor ctor args) (eraseCode c')) = .ok wRes
+                              rw [IxCC.Fir.eval_bindRhs P.source k ρf Jf x (.ctor ctor args) (eraseCode c') hnotCall,
+                                hfirRhs, IxCC.Sem.Result.bind_ok]
+                              exact hfir
+                            · rw [eval_bindRhs _ k ρo Jo H x (.ctor ctor args) c' hnotCall,
+                                show P.tables = { ctors := P.source.ctors, known := P.source.known } from rfl,
+                                hevRhs, IxCC.Sem.Result.bind_ok]
+                              exact hown
           · simp [hcond, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hre
       | proj y key i =>
         have hnotCall : ∀ f as, IxCC.Fir.Rhs.proj y key i ≠ .call f as := fun _ _ h => by cases h
@@ -8212,17 +9777,18 @@ private theorem evalCode_backward_aux
           have henv₁ := henv.bind_fresh (x := x) hvBound hvr₁ henc₁ hcan₁
           have hjenv₁ := (hjenv.extend_locals_fresh (mvNew := mvBind)
             (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-          have hslots₁ : SlotEnvRel Γ' slots φ cellAddr ((localName st0.nextLocal, mvBind) :: locals) :=
-            (hslots.transport_submap hsim hsim (.refl H φ) (.refl _)
+          have hslots₁ : SlotEnvRel Γ' slots φ cellAddr cellClass
+              ((localName st0.nextLocal, mvBind) :: locals) :=
+            (hslots.transport_submap hsim hsim (.refl H φ) (.refl _ _)
               (fun s cls u hrs => hrsetEq ▸ hrs)
               (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
               (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
           have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-            hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+            hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
             hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
             hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
           · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.proj y key i) (eraseCode c')) = .ok wRes
@@ -8264,7 +9830,7 @@ private theorem evalCode_backward_aux
             simp only [refsIn_append] at h1 ⊢
             omega
           rcases midStore with ⟨heap₁, ram₁⟩
-          obtain ⟨hheap₁, vs, ws, v₁, H₁, pv₁, st₁, φ₁, fl₁, cellAddr₁,
+          obtain ⟨hheap₁, vs, ws, v₁, H₁, pv₁, st₁, φ₁, fl₁, cellAddr₁, cellClass₁,
               hvs, hws, hds, hevalArr, hsim₁, hext₁, hram₁, hvr₁, henc₁, hcan₁, hcanonS₁, hφSub⟩ :=
             evalExpr_arrPrimE_backward (cx := ⟨P.source⟩) sc rt hsim hok hram hcanonS
               host.den (henv.availRel_of_ownedState host) hflLoc hre havArgs hbalCons hreEv.toEvalExpr
@@ -8297,18 +9863,18 @@ private theorem evalCode_backward_aux
               hvBound hvr₁ henc₁ hcan₁
             have hjenv₁ := ((hjenv.transport hsim₁ hnr₁ hsub₁ hext₁).extend_locals_fresh
               (mvNew := mvBind) (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-            have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr₁
+            have hslots₁ : SlotEnvRel Γ' slots φ₁ cellAddr₁ cellClass₁
                 ((localName st0.nextLocal, mvBind) :: locals) :=
               (hslots.transport_submap hsim hsim₁ hsub₁ hext₁
                 (fun s cls u hrs => hrsetEq ▸ hrs)
                 (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
                 (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
             have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-              hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-            obtain ⟨haHeap, k, wRes, vr, H'', st', φ', fl', pvr, cellAddr',
+              hcode' hlifted hok₁ hsim₁ hram₁ hcanonS₁ hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+            obtain ⟨haHeap, k, wRes, vr, H'', st', φ', fl', pvr, cellAddr', cellClass',
               hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
               hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-            refine ⟨haHeap, k, wRes, vr, H'', st', φ', fl', pvr, cellAddr', ?_, ?_,
+            refine ⟨haHeap, k, wRes, vr, H'', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
               hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
               hok', hsim', hext₁.trans hext', hvr', henc', hcan', hcanonS', hram',
               hnr₁.trans hnr2, hsub₁.trans hnr₁.1 hsub2⟩
@@ -8339,17 +9905,18 @@ private theorem evalCode_backward_aux
           have henv₁ := henv.bind_fresh (x := x) hvBound hvr₁ henc₁ hcan₁
           have hjenv₁ := (hjenv.extend_locals_fresh (mvNew := mvBind)
             (fun n hn => (localName_ne_of_lt hn).symm)).bump_nextL (Nat.le_succ _)
-          have hslots₁ : SlotEnvRel Γ' slots φ cellAddr ((localName st0.nextLocal, mvBind) :: locals) :=
-            (hslots.transport_submap hsim hsim (.refl H φ) (.refl _)
+          have hslots₁ : SlotEnvRel Γ' slots φ cellAddr cellClass
+              ((localName st0.nextLocal, mvBind) :: locals) :=
+            (hslots.transport_submap hsim hsim (.refl H φ) (.refl _ _)
               (fun s cls u hrs => hrsetEq ▸ hrs)
               (fun s cls u sv hrs hsv l hl => ownedState_rset_live host₁ hrs hsv hl)).extend_locals_nonSlot
               (fun s' => (slotName_ne_localName s' st0.nextLocal).symm)
           have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ hscope' htyped'
-            hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hslots₁ hjenv₁ hcont
-          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+            hcode' hlifted hok hsim hram hcanonS hflLoc₁ henv₁ hvmAvoids₁ hslots₁ hjenv₁ hcont
+          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
             hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
             hden, hbal, hreach₁.trans hr2, hpriv₁.trans hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
           · show IxCC.Fir.eval P.source k ρf Jf (.bind x (.prim op args) (eraseCode c')) = .ok wRes
@@ -8369,36 +9936,7 @@ private theorem evalCode_backward_aux
       simpa [eraseCode, scopeOk, Bool.and_eq_true, decide_eq_true_eq, and_assoc] using hscope
     obtain ⟨hnone, hf, hb, hc'⟩ := parts
     have host₁ := host.declare hnd hneed htb hnone hf hb
-    simp only [codeE, bind, StateT.bind] at hcode
-    obtain ⟨⟨uid, stU⟩, hfreshJp, hrest1⟩ := Aiur.except_bind_ok.mp hcode
-    obtain ⟨⟨paramNames, stP⟩, hfreshLoc, hrest2⟩ := Aiur.except_bind_ok.mp hrest1
-    obtain ⟨⟨bodyExpr, stB⟩, hcodeB, hrest3⟩ := Aiur.except_bind_ok.mp hrest2
-    obtain ⟨⟨⟨⟩, stE⟩, hemit, hcodeK⟩ := Aiur.except_bind_ok.mp hrest3
-    simp only [freshJp, Except.ok.injEq, Prod.mk.injEq] at hfreshJp
-    obtain ⟨rfl, rfl⟩ := hfreshJp
-    obtain ⟨rfl, rfl⟩ := freshLocals_spec ps.length { st0 with nextJp := st0.nextJp + 1 } stP paramNames hfreshLoc
-    simp only [emitLifted, Except.ok.injEq, Prod.mk.injEq] at hemit
-    obtain ⟨_, rfl⟩ := hemit
-    let ji : JEntryL := ⟨j, jpFunName fid st0.nextJp, liveNames vm jenv, ps.length⟩
-    let jpFn : MutFunction Nat := {
-      name := ji.fnName
-      params := (flParamName, mutOptCellTy) :: (ji.capNames ++
-        (List.range ps.length).map (fun k => localName (st0.nextLocal + k))).map (·, valTy)
-      result := valTy
-      body := bodyExpr
-      isMutable := true
-    }
-    have hmonoB := codeE_state_mono ⟨P.source⟩ fid body
-      (bindVm vm ps ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
-      (if isRec then ji :: jenv else jenv) [] _ stB bodyExpr hcodeB
-    have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm (ji :: jenv) activeSlots
-      { stB with lifted := stB.lifted ++ [jpFn] } st1 e hcodeK
-    have hjpIn : jpFn ∈ st1.lifted :=
-      hmonoK.1.subset (List.mem_append_right _ List.mem_cons_self)
-    have hstBIn : ∀ func ∈ stB.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
-      fun func hf' => hlifted func (hmonoK.1.subset (List.mem_append_left _ hf'))
-    have hnextLe : st0.nextLocal ≤ stB.nextLocal := Nat.le_trans (Nat.le_add_right _ _) hmonoB.2.1
-    have hcapTyped : ∀ nm ∈ ji.capNames,
+    have hcapTyped : ∀ nm ∈ liveNames vm jenv,
         ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
       intro nm hnm
       rw [mem_liveNames_iff] at hnm
@@ -8409,23 +9947,168 @@ private theorem evalCode_backward_aux
       · rw [List.mem_flatMap] at hje
         obtain ⟨j0, hj0, hnm0⟩ := hje
         exact hjenv.cap_typed j0 hj0 nm hnm0
-    have henv₁ := henv.bump_nextL hnextLe
-    have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr stB.nextLocal locals (ji :: jenv)
-        ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
-        ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
-      .cons rfl rfl rfl rfl (hlifted jpFn hjpIn) rfl rfl hcodeB hstBIn hnextLe
-        henv.vmBound hjenv.bound henv hcapTyped hjenv
-    have hpost := ih (by simp only [Code.size] at hsz; omega) host₁ (by simpa [stackArities] using hc')
-      htk hcodeK hlifted hok hsim hram hcanonS hflLoc henv₁ hslots hjenv₁ hev
-    obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
-      hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
-      hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-    refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
-      hden, hbal, hr2, hp2, hnp, hru, hrd,
-      hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
-    · show IxCC.Fir.eval P.source k ρf Jf (.jp j ps isRec (eraseCode body) (eraseCode c')) = .ok wRes
-      rw [IxCC.Fir.eval_jp]; exact hfir
-    · rw [eval_jp]; exact hown
+    have hwrap : ∀ {stK : LowerState} {jenv' : List JEntryL},
+        c'.size + inlinedJWeight jenv' ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) ≤ fuel →
+        st0.nextLocal ≤ stK.nextLocal →
+        codeE ⟨P.source⟩ fid vm jenv' activeSlots c' stK = .ok (e, st1) →
+        VmAvoidsInlined vm jenv' →
+        JEnvRel P.source prog fid H φ cellAddr cellClass stK.nextLocal locals jenv'
+          ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
+          ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) →
+        CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo
+          (.jp j ps captured isRec body c') slots φ cellAddr cellClass heap mvRes after := by
+      intro stK jenv' hsz' hleK hcodeK hvmA' hjenv'
+      have hpost := ih hsz' host₁ (by simpa [stackArities] using hc')
+        htk hcodeK hlifted hok hsim hram hcanonS hflLoc (henv.bump_nextL hleK) hvmA' hslots hjenv' hev
+      obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
+        hfir, hown, hden, hbal, hr2, hp2, hnp, hru, hrd,
+        hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
+      refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+        hden, hbal, hr2, hp2, hnp, hru, hrd,
+        hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
+      · show IxCC.Fir.eval P.source k ρf Jf (.jp j ps isRec (eraseCode body) (eraseCode c')) = .ok wRes
+        rw [IxCC.Fir.eval_jp]; exact hfir
+      · rw [eval_jp]; exact hown
+    unfold codeE at hcode
+    dsimp only at hcode
+    by_cases hdead : (!isRec && (if isRec then 999 else countJmp j c') == 0) = true
+    · -- Branch A: dead non-recursive JP
+      simp only [hdead, ↓reduceIte] at hcode
+      have hvmA₁ : VmAvoidsInlined vm (.dead j :: jenv) := fun ji hji => by
+        rcases List.mem_cons.mp hji with rfl | hji'
+        · trivial
+        · exact hvmAvoids ji hji'
+      exact hwrap (by simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) (Nat.le_refl _)
+        hcode hvmA₁ (.consDead rfl rfl hjenv)
+    · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at hcode
+      by_cases hinlCand : (!isRec && ((if isRec then 999 else countJmp j c') == 1 ||
+          (if isRec then 999 else countJmp j c') ≤ 4 && isTinyLeafCode 6 body)) = true
+      · -- Branch B: non-recursive candidate for inlining (may still lift if `mutExprSize > 64`)
+        have hnotRec : isRec = false := by
+          have h1 := (Bool.and_eq_true _ _).mp hinlCand
+          simpa using h1.1
+        simp only [hinlCand, ↓reduceIte, bind, StateT.bind] at hcode
+        obtain ⟨⟨paramNames, stP⟩, hfreshLoc, hrest1⟩ := Aiur.except_bind_ok.mp hcode
+        obtain ⟨⟨bodyExpr, stB⟩, hcodeB, hrest2⟩ := Aiur.except_bind_ok.mp hrest1
+        obtain ⟨rfl, rfl⟩ := freshLocals_spec ps.length st0 stP paramNames hfreshLoc
+        have hmonoB := codeE_state_mono ⟨P.source⟩ fid body
+          (bindVm vm ps ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
+          jenv [] _ stB bodyExpr hcodeB
+        by_cases hdoInl : ((if isRec then 999 else countJmp j c') == 1 ||
+            mutExprSize bodyExpr ≤ 64) = true
+        · -- Subbranch B1: inlined JP
+          simp only [hdoInl, ↓reduceIte] at hrest2
+          have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm
+            (.inlined j (liveNames vm jenv)
+              ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv)
+            activeSlots stB st1 e hrest2
+          have hstBIn : ∀ func ∈ stB.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
+            fun func hf' => hlifted func (hmonoK.1.subset hf')
+          have hnextLe : st0.nextLocal ≤ stB.nextLocal := Nat.le_trans (Nat.le_add_right _ _) hmonoB.2.1
+          have hvmA₁ : VmAvoidsInlined vm (.inlined j (liveNames vm jenv)
+              ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv) := by
+            intro ji hji
+            rcases List.mem_cons.mp hji with rfl | hji'
+            · intro p hp hmem
+              obtain ⟨n, hn, hEq⟩ := henv.vmBound p hp
+              rw [List.mem_map] at hmem
+              obtain ⟨k, _, hEqK⟩ := hmem
+              have := localName_inj (hEq.symm.trans hEqK.symm)
+              omega
+            · exact hvmAvoids ji hji'
+          have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals
+              (.inlined j (liveNames vm jenv)
+                ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv)
+              ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
+              ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
+            .consInlined rfl rfl hnotRec hnotRec rfl rfl rfl hcodeB hstBIn hmonoB.2.1
+              henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+          exact hwrap (by simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
+            hrest2 hvmA₁ hjenv₁
+        · -- Subbranch B2: lifted because `mutExprSize > 64`
+          simp only [hdoInl, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind] at hrest2
+          obtain ⟨⟨uid, stU⟩, hfreshJp, hrest3⟩ := Aiur.except_bind_ok.mp hrest2
+          obtain ⟨⟨⟨⟩, stE⟩, hemit, hcodeK⟩ := Aiur.except_bind_ok.mp hrest3
+          simp only [freshJp, Except.ok.injEq, Prod.mk.injEq] at hfreshJp
+          obtain ⟨rfl, rfl⟩ := hfreshJp
+          simp only [emitLifted, Except.ok.injEq, Prod.mk.injEq] at hemit
+          obtain ⟨_, rfl⟩ := hemit
+          dsimp only at hcodeK
+          let jpName := jpFunName fid stB.nextJp
+          let ji : JEntryL := .lifted j jpName (liveNames vm jenv) ps.length
+          let jpFn : MutFunction Nat := {
+            name := jpName
+            params := (flParamName, mutFreeListsTy) :: (liveNames vm jenv ++
+              (List.range ps.length).map (fun k => localName (st0.nextLocal + k))).map (·, valTy)
+            result := valTy
+            body := bodyExpr
+            isMutable := true
+          }
+          have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm (ji :: jenv) activeSlots
+            { stB with nextJp := stB.nextJp + 1, lifted := stB.lifted ++ [jpFn] } st1 e hcodeK
+          have hjpIn : jpFn ∈ st1.lifted :=
+            hmonoK.1.subset (List.mem_append_right _ List.mem_cons_self)
+          have hstBIn : ∀ func ∈ stB.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
+            fun func hf' => hlifted func (hmonoK.1.subset (List.mem_append_left _ hf'))
+          have hnextLe : st0.nextLocal ≤ stB.nextLocal := Nat.le_trans (Nat.le_add_right _ _) hmonoB.2.1
+          have hvmA₁ : VmAvoidsInlined vm (ji :: jenv) := fun ji' hji' => by
+            rcases List.mem_cons.mp hji' with rfl | hji''
+            · trivial
+            · exact hvmAvoids ji' hji''
+          have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals (ji :: jenv)
+              ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
+              ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
+            .consLifted rfl rfl rfl rfl (hlifted jpFn hjpIn) rfl rfl (by simpa [hnotRec] using hcodeB)
+              hstBIn hnextLe henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+          exact hwrap (stK := { stB with nextJp := stB.nextJp + 1, lifted := stB.lifted ++ [jpFn] })
+            (jenv' := ji :: jenv)
+            (by dsimp only [ji]; simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
+            hcodeK hvmA₁ hjenv₁
+      · -- Branch C: recursive or multi-use lifted JP
+        simp only [hinlCand, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind] at hcode
+        obtain ⟨⟨uid, stU⟩, hfreshJp, hrest1⟩ := Aiur.except_bind_ok.mp hcode
+        obtain ⟨⟨paramNames, stP⟩, hfreshLoc, hrest2⟩ := Aiur.except_bind_ok.mp hrest1
+        obtain ⟨⟨bodyExpr, stB⟩, hcodeB, hrest3⟩ := Aiur.except_bind_ok.mp hrest2
+        obtain ⟨⟨⟨⟩, stE⟩, hemit, hcodeK⟩ := Aiur.except_bind_ok.mp hrest3
+        simp only [freshJp, Except.ok.injEq, Prod.mk.injEq] at hfreshJp
+        obtain ⟨rfl, rfl⟩ := hfreshJp
+        obtain ⟨rfl, rfl⟩ := freshLocals_spec ps.length { st0 with nextJp := st0.nextJp + 1 } stP
+          paramNames hfreshLoc
+        simp only [emitLifted, Except.ok.injEq, Prod.mk.injEq] at hemit
+        obtain ⟨_, rfl⟩ := hemit
+        dsimp only at hcodeB hcodeK
+        let ji : JEntryL := .lifted j (jpFunName fid st0.nextJp) (liveNames vm jenv) ps.length
+        let jpFn : MutFunction Nat := {
+          name := jpFunName fid st0.nextJp
+          params := (flParamName, mutFreeListsTy) :: (liveNames vm jenv ++
+            (List.range ps.length).map (fun k => localName (st0.nextLocal + k))).map (·, valTy)
+          result := valTy
+          body := bodyExpr
+          isMutable := true
+        }
+        have hmonoB := codeE_state_mono ⟨P.source⟩ fid body
+          (bindVm vm ps ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
+          (if isRec then ji :: jenv else jenv) [] _ stB bodyExpr hcodeB
+        have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm (ji :: jenv) activeSlots
+          { stB with lifted := stB.lifted ++ [jpFn] } st1 e hcodeK
+        have hjpIn : jpFn ∈ st1.lifted :=
+          hmonoK.1.subset (List.mem_append_right _ List.mem_cons_self)
+        have hstBIn : ∀ func ∈ stB.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
+          fun func hf' => hlifted func (hmonoK.1.subset (List.mem_append_left _ hf'))
+        have hnextLe : st0.nextLocal ≤ stB.nextLocal := Nat.le_trans (Nat.le_add_right _ _) hmonoB.2.1
+        have hvmA₁ : VmAvoidsInlined vm (ji :: jenv) := fun ji' hji' => by
+          rcases List.mem_cons.mp hji' with rfl | hji''
+          · trivial
+          · exact hvmAvoids ji' hji''
+        have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals (ji :: jenv)
+            ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
+            ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
+          .consLifted rfl rfl rfl rfl (hlifted jpFn hjpIn) rfl rfl hcodeB hstBIn hnextLe
+            henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+        exact hwrap (stK := { stB with lifted := stB.lifted ++ [jpFn] })
+          (jenv' := ji :: jenv)
+          (by dsimp only [ji]; simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
+          hcodeK hvmA₁ hjenv₁
   | .jmp j args =>
     obtain ⟨hdun, captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := checkCode_jmp_full htyped
     have hs : (stackArities Jf).lookup j = some args.length := by
@@ -8436,202 +10119,347 @@ private theorem evalCode_backward_aux
     obtain ⟨ef, restf, hl, _⟩ := IxCC.Own.Plain.Fir.lookupJ_of_arity hs
     obtain ⟨vs, ws, eo, resto, hvs, hws, hlen', hlo, hpar, hch, hbodyFn⟩ :=
       jump_body_with host hΔ h1 h2 h3 hdun hl
-    obtain ⟨ji, eo', resto', vm_d, jenv_d, nextL_d, paramNames, bodyExpr, st1J, st2J,
-      hfindJ, hlo', hidJ, hefId, hparamLen, hcapEq, hfnJ, hpnJ, hn1J, hbcJ, hlftJ,
-      hnextLe, hvmB_d, hjeB_d, henv_d, hcapT, htailJ⟩ := hjenv.lookup hl
-    rw [hlo, Option.some.injEq, Prod.mk.injEq] at hlo'
-    obtain ⟨rfl, rfl⟩ := hlo'
-    simp only [codeE, bind, pure] at hcode
-    rw [hfindJ] at hcode
-    simp only [] at hcode
-    by_cases har : (args.length == ji.paramCount) = true
-    · simp only [har, ↓reduceIte] at hcode
-      obtain ⟨⟨argExprs, stA⟩, haesL, hdone⟩ := Aiur.except_bind_ok.mp hcode
-      obtain ⟨haes, rfl⟩ := liftExcept_ok haesL
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Aiur.except_pure_ok.mp hdone)
-      have hwsLen : ws.length = ef.params.length := by
-        have h1' : ws.length = args.length := firEvalArgs_length hws
-        have h2' : args.length = eo.params.length := (beq_iff_eq.mp har).trans hparamLen
-        omega
-      obtain ⟨Δb, Γb, lexd, lexb, owned', hostB, htypedB, heraseB, hscopeB⟩ := hbodyFn hwsLen
-      have havArgs : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true := by
-        have h1' : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
-            else Γ.takeOwnedUniqueArgs [] (jUniqs.getD j []) args) = .ok Γ₁ := h1
-        split at h1'
-        · exact (takeArgs_avail_rset h1').1
-        · obtain ⟨_, _, _, _, _, _, _, _, _, _, hav⟩ := takeOwnedUniqueArgs_jmp_sem host h1
-          exact hav
-      simp only [MutExpr.map, varE, List.map_cons, List.map_append] at hev
-      cases hev with
-      | call hargsEv hfnCall hfnInv =>
-        cases hargsEv with
-        | cons hflEv hrestEv =>
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflEv.toEvalExpr hflLoc
-          obtain ⟨capVals, argVals, midStore, rfl, hcapLen', hcapEv, hargEv⟩ :=
-            evalArgsWith_append_inv hrestEv
-          obtain ⟨rfl, hcapLen, hcapLookup⟩ := evalArgsWith_map_varE hcapEv
-          obtain ⟨rfl, vs', ws', pvs, hvs', hws', _, hvrs, hencs, hcans⟩ :=
-            evalArgs_argsE_backward host.den (henv.availRel_of_ownedState host) haes
-              havArgs (evalArgsWith_toEvalArgs hargEv)
-          rw [hvs, Option.some.injEq] at hvs'
-          subst hvs'
-          rw [hws, Option.some.injEq] at hws'
-          subst hws'
-          have hpnLen : paramNames.length = eo.params.length := by simp [hpnJ]
-          have hvsLen : vs.length = eo.params.length := by rw [hlen', hwsLen, hpar]
-          have hargLen : argVals.length = paramNames.length :=
-            hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans (hvsLen.trans hpnLen.symm))
-          let bodyLocals := (flParamName, flPtr) :: (ji.capNames ++ paramNames).zip (capVals ++ argVals)
-          have hcapBound : ∀ nm ∈ ji.capNames, ∃ n < nextL_d, nm = localName n := by
-            intro nm hnm
-            rw [hcapEq, mem_liveNames_iff] at hnm
-            rcases hnm with hvm | hje
-            · rw [List.mem_map] at hvm
-              obtain ⟨p, hp, rfl⟩ := hvm; exact hvmB_d p hp
-            · rw [List.mem_flatMap] at hje
-              obtain ⟨j0, hj0, hnm0⟩ := hje; exact hjeB_d j0 hj0 nm hnm0
-          have hcapNodup : ji.capNames.Nodup := by rw [hcapEq]; exact nodup_liveNames vm_d jenv_d
-          have hpnNodup : paramNames.Nodup := by
-            rw [hpnJ]; exact range_localName_nodup nextL_d eo.params.length
-          have hdisj : ∀ nm ∈ ji.capNames, nm ∉ paramNames := by
-            intro nm hnm hpnM
-            obtain ⟨n, hn, rfl⟩ := hcapBound nm hnm
-            rw [hpnJ, List.mem_map] at hpnM
-            obtain ⟨k, _, hEq⟩ := hpnM
-            have := localName_inj hEq
-            omega
-          have hallNodup : (ji.capNames ++ paramNames).Nodup :=
-            List.nodup_append.mpr ⟨hcapNodup, hpnNodup, fun nm hnm b hb he => hdisj nm hnm (he ▸ hb)⟩
-          have hneFlCap : ∀ nm ∈ ji.capNames, flParamName ≠ nm := by
-            intro nm hnm he
-            obtain ⟨n, _, rfl⟩ := hcapBound nm hnm
-            have hch := congrArg (fun s => s.toList.head?) he
-            simp [flParamName, localName] at hch
-          have hneFlPn : ∀ nm ∈ paramNames, flParamName ≠ nm := by
-            intro nm hnm he
-            rw [hpnJ, List.mem_map] at hnm
-            obtain ⟨k, _, rfl⟩ := hnm
-            have hch := congrArg (fun s => s.toList.head?) he
-            simp [flParamName, localName] at hch
-          have hbodyCapAgree : ∀ nm ∈ ji.capNames,
-              bodyLocals.find? (·.1 == nm) = locals.find? (·.1 == nm) := by
-            intro nm hnm
-            obtain ⟨idxC, hidxC, rfl⟩ := List.getElem_of_mem hnm
-            obtain ⟨hvk, hlocC⟩ := hcapLookup idxC hidxC
-            have hidxAll : idxC < (ji.capNames ++ paramNames).length := by simp; omega
-            have hlu := lookup_zip_append_getElem (vs := capVals ++ argVals) (rest := []) hallNodup
-              (by rw [List.length_append, List.length_append, hcapLen, hargLen]) idxC hidxAll
-            simp only [List.append_nil, List.getElem_append_left hidxC,
-              List.getElem_append_left hvk] at hlu
-            simp only [bodyLocals, List.find?_cons, beq_false_of_ne (hneFlCap _ hnm)]
-            rw [hlu, hlocC]
-          have hbodyPnAgree : ∀ (k : Nat) (hk : k < eo.params.length),
-              bodyLocals.find? (·.1 == localName (nextL_d + k)) =
-                some (localName (nextL_d + k), argVals[k]'(by omega)) := by
-            intro k hk
-            have hkAll : ji.capNames.length + k < (ji.capNames ++ paramNames).length := by
-              simp [hpnLen]; omega
-            have hlu := lookup_zip_append_getElem (vs := capVals ++ argVals) (rest := []) hallNodup
-              (by rw [List.length_append, List.length_append, hcapLen, hargLen]) (ji.capNames.length + k) hkAll
-            have hgetK : (ji.capNames ++ paramNames)[ji.capNames.length + k]'hkAll =
-                localName (nextL_d + k) := by
-              rw [List.getElem_append_right (Nat.le_add_right _ _)]
-              simp [hpnJ]
-            have hgetV : (capVals ++ argVals)[ji.capNames.length + k]'(by simp [hcapLen, hargLen, hpnLen]; omega) =
-                argVals[k]'(by omega) := by
-              rw [List.getElem_append_right (by omega)]
-              congr 1; omega
-            have hmemPn : localName (nextL_d + k) ∈ paramNames := by
-              rw [hpnJ, List.mem_map]
-              exact ⟨k, List.mem_range.mpr hk, rfl⟩
-            simp only [bodyLocals, List.find?_cons, beq_false_of_ne (hneFlPn _ hmemPn)]
-            simp only [List.append_nil, hgetK] at hlu
-            rw [hgetV] at hlu
-            exact hlu
-          have henv_d_body : EnvRel P.source.ctors H nextL_d eo.env vm_d φ cellAddr bodyLocals :=
-            henv_d.congr_locals_of_mem fun p hp =>
-              hbodyCapAgree p.2 (by rw [hcapEq, mem_liveNames_iff]; exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩))
-          have henvB : EnvRel P.source.ctors H st1J.nextLocal
-              (IxCC.Own.bindAll eo.env eo.params vs) (bindVm vm_d eo.params paramNames) φ cellAddr bodyLocals := by
-            rw [hn1J, hpnJ]
-            exact henv_d_body.bind_params hsim hvsLen hvrs hencs hcans hbodyPnAgree
-          have htailBody : JEnvRel P.source prog fid H φ cellAddr nextL_d bodyLocals jenv_d restf resto :=
-            htailJ.congr_locals fun j0 hj0 nm hnm =>
-              hbodyCapAgree nm (by rw [hcapEq, mem_liveNames_iff]; exact Or.inr (List.mem_flatMap.mpr ⟨j0, hj0, hnm⟩))
-          have hcapTBody : ∀ nm ∈ ji.capNames,
-              ∃ mv, bodyLocals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
-            intro nm hnm; rw [hbodyCapAgree nm hnm]; exact hcapT nm hnm
-          have hisRecEq : eo.isRec = ef.isRec := by
-            have hlenS : ∀ {pbrw ρf' ρo' lv lx jf' jo'},
-                OwnedStack (nc := false) P.borrows P.uniqs retUniq P.source.ctors P.source.known Δb
-                  jUniqs allowUniqReset duns retDun jDuns pbrw ρf' ρo' lv lx jf' jo' →
-                jf'.length = jo'.length := by
-              intro _ _ _ _ _ _ _ hs'; induction hs' with
-              | nil => rfl
-              | cons _ _ _ _ ih => simp [ih]
-            have hlenJ : ∀ {n loc je jf' jo'},
-                JEnvRel P.source prog fid H φ cellAddr n loc je jf' jo' → jf'.length = jo'.length := by
-              intro _ _ _ _ _ hj'; induction hj' with
-              | nil => rfl
-              | cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => simp [ih]
-            have hlen1 : (ef.after restf).length = (eo.after resto).length := hlenS hostB.stack
-            have hlen2 : restf.length = resto.length := hlenJ htailJ
-            cases hro : eo.isRec <;> cases hrf : ef.isRec
-            · rfl
-            · simp [IxCC.Fir.JEntry.after, JEntry.after, hro, hrf, hlen2] at hlen1
-            · simp [IxCC.Fir.JEntry.after, JEntry.after, hro, hrf, hlen2] at hlen1
-            · rfl
-          have hjenvB : JEnvRel P.source prog fid H φ cellAddr st1J.nextLocal bodyLocals
-              (if eo.isRec then ji :: jenv_d else jenv_d) (ef.after restf) (eo.after resto) := by
-            rw [hn1J]
-            cases hrec : eo.isRec with
-            | false =>
-              have hrecF : ef.isRec = false := hisRecEq.symm.trans hrec
-              simp only [IxCC.Fir.JEntry.after, JEntry.after, hrec, hrecF, Bool.false_eq_true, ↓reduceIte]
-              exact htailBody.bump_nextL (Nat.le_add_right _ _)
-            | true =>
-              have hrecF : ef.isRec = true := hisRecEq.symm.trans hrec
-              simp only [IxCC.Fir.JEntry.after, JEntry.after, hrec, hrecF, ↓reduceIte]
-              exact .cons hidJ hefId hparamLen hcapEq hfnJ hpnJ hn1J (by simpa [hrec] using hbcJ)
-                hlftJ (Nat.le_add_right _ _) hvmB_d hjeB_d henv_d_body hcapTBody htailBody
-          have hpost := hfnInv.2 fid ji ef restf eo resto vm_d jenv_d nextL_d paramNames
-            bodyExpr st1J st2J H st φ fl cellAddr external priv retUniq retDun
-            (lexd ++ ef.params) Γb Δb jUniqs jDuns owned' lexb capVals argVals vs ws heap ram
-            rfl rfl rfl hcapLen hargLen hfnJ hn1J hbcJ hlftJ hostB htypedB heraseB hscopeB
-            hok hsim hram hcanonS henvB hjenvB
-          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
-            hfirB, hownB, hden, hbal, hr2, hp2, hnp, hru, hrd,
-            hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-          have hlo' : vs.length = eo.params.length := hvsLen
-          cases hchF : ef.charged with
-          | false =>
-            have hchO : eo.charged = false := hch.trans hchF
-            refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
-              hden, hbal, hr2, hp2, hnp, hru, hrd,
-              hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
-            · show IxCC.Fir.eval P.source k ρf Jf (.jmp j args) = .ok wRes
-              rw [IxCC.Fir.eval_jmp_of P.source k ρf Jf hl hws]
-              simp only [IxCC.Fir.jumpTo, hwsLen, hchF, Bool.false_eq_true, ↓reduceIte]
-              rwa [heraseB] at hfirB
-            · rw [eval_jmp, hlo, hvs]
-              simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, hlo', hchO,
-                Bool.false_eq_true, ↓reduceIte]
-              exact hownB
-          | true =>
-            have hchO : eo.charged = true := hch.trans hchF
-            refine ⟨haHeap, k + 1, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
-              hden, hbal, hr2, hp2, hnp, hru, hrd,
-              hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
-            · show IxCC.Fir.eval P.source (k + 1) ρf Jf (.jmp j args) = .ok wRes
-              rw [IxCC.Fir.eval_jmp_of P.source (k + 1) ρf Jf hl hws]
-              simp only [IxCC.Fir.jumpTo, hwsLen, hchF, ↓reduceIte]
-              rwa [heraseB] at hfirB
-            · rw [eval_jmp, hlo, hvs]
-              simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, hlo', hchO,
-                ↓reduceIte]
-              exact hownB
-    · simp only [har, throw, throwThe, MonadExceptOf.throw] at hcode
+    have havArgs : ∀ y, IxCC.Fir.Arg.var y ∈ args → Γ.avail y = true := by
+      have h1' : (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
+          else Γ.takeOwnedUniqueArgs [] (jUniqs.getD j []) args) = .ok Γ₁ := h1
+      split at h1'
+      · exact (takeArgs_avail_rset h1').1
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, hav⟩ := takeOwnedUniqueArgs_jmp_sem host h1
+        exact hav
+    rcases hjenv.lookup hl with hdead | hinl | hlift
+    · -- Case 1: `.dead j` — unreachable because `codeE` throws
+      simp only [codeE, hdead, liftExcept, throw, throwThe, MonadExceptOf.throw] at hcode
       cases hcode
+    · -- Case 2: `.inlined j capNames paramNames bodyExpr`
+      obtain ⟨capNames, paramNames, bodyExpr, eo', resto', vm_d, jenv_d, nextL_d, st1J, st2J,
+        hfindJ, hlo', hefId, hnrO, hnrF, hcapEq, hpnJ, hn1J, hbcJ, hlftJ,
+        hnextEnd, hvmB_d, hvmA_d, hjeB_d, henv_d, htailJ, hweight⟩ := hinl
+      rw [hlo, Option.some.injEq, Prod.mk.injEq] at hlo'
+      obtain ⟨rfl, rfl⟩ := hlo'
+      simp only [codeE, hfindJ, bind, pure] at hcode
+      by_cases har : (args.length == paramNames.length) = true
+      · simp only [har, ↓reduceIte] at hcode
+        obtain ⟨⟨argExprs, stA⟩, haesL, hdone⟩ := Aiur.except_bind_ok.mp hcode
+        obtain ⟨haes, rfl⟩ := liftExcept_ok haesL
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Aiur.except_pure_ok.mp hdone)
+        have hpnLen : paramNames.length = eo.params.length := by simp [hpnJ]
+        have hargsPns : args.length = paramNames.length := beq_iff_eq.mp har
+        have hwsLen : ws.length = ef.params.length := by
+          have h1' : ws.length = args.length := firEvalArgs_length hws
+          have h2' : args.length = eo.params.length := hargsPns.trans hpnLen
+          omega
+        have hvsLen : vs.length = eo.params.length := by rw [hlen', hwsLen, hpar]
+        obtain ⟨Δb, Γb, lexd, lexb, owned', hostB, htypedB, heraseB, hscopeB⟩ := hbodyFn hwsLen
+        have hdisjVm : ∀ p ∈ vm, p.2 ∉ paramNames :=
+          hvmAvoids (.inlined j capNames paramNames bodyExpr) (List.mem_of_find?_eq_some hfindJ)
+        obtain ⟨vs', ws', pvs, argVals, hvs', hws', _, hvrs, hencs, hcans, hbodyEv⟩ :=
+          evalExprWith_bindLets_backward host.den (henv.availRel_of_ownedState host)
+            hargsPns haes havArgs hdisjVm hev
+        rw [hvs, Option.some.injEq] at hvs'
+        subst hvs'
+        rw [hws, Option.some.injEq] at hws'
+        subst hws'
+        have hargLen : argVals.length = paramNames.length :=
+          hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans (hvsLen.trans hpnLen.symm))
+        let bodyLocals := (paramNames.zip argVals).reverse ++ locals
+        have hpnGe : ∀ nm ∈ paramNames, ∃ k < eo.params.length, nm = localName (nextL_d + k) := by
+          intro nm hnm
+          rw [hpnJ, List.mem_map] at hnm
+          obtain ⟨k, hk, rfl⟩ := hnm
+          exact ⟨k, List.mem_range.mp hk, rfl⟩
+        have hzipNotMemOfLt : ∀ (n : Nat), n < nextL_d →
+            ∀ q ∈ (paramNames.zip argVals).reverse, q.1 ≠ localName n := by
+          intro n hn q hq heq
+          have hqm : q.1 ∈ paramNames := (List.of_mem_zip (List.mem_reverse.mp hq)).1
+          obtain ⟨k, _, hEqK⟩ := hpnGe q.1 hqm
+          have := localName_inj (hEqK.symm.trans heq)
+          omega
+        have hflLocB : bodyLocals.find? (·.1 == flParamName) = some (flParamName, flPtr) := by
+          rw [find?_append_of_not_mem]
+          · exact hflLoc
+          · intro q hq heq
+            have hqm : q.1 ∈ paramNames := (List.of_mem_zip (List.mem_reverse.mp hq)).1
+            obtain ⟨k, _, hEqK⟩ := hpnGe q.1 hqm
+            have hch := congrArg (fun s => s.toList.head?) (hEqK.symm.trans heq)
+            simp [localName, flParamName] at hch
+        have hbodyAgreeLt : ∀ n < nextL_d,
+            bodyLocals.find? (·.1 == localName n) = locals.find? (·.1 == localName n) :=
+          fun n hn => find?_append_of_not_mem (hzipNotMemOfLt n hn)
+        have hpnNodup : paramNames.Nodup := by
+          rw [hpnJ]; exact range_localName_nodup nextL_d eo.params.length
+        have hbodyPnAgree : ∀ (k : Nat) (hk : k < eo.params.length),
+            bodyLocals.find? (·.1 == localName (nextL_d + k)) =
+              some (localName (nextL_d + k), argVals[k]'(by omega)) := by
+          intro k hk
+          have hkP : k < paramNames.length := hpnLen ▸ hk
+          have hlu := lookup_zip_reverse_append_getElem (rest := locals) hpnNodup hargLen k hkP
+          have hgetK : paramNames[k]'hkP = localName (nextL_d + k) := by simp [hpnJ]
+          simpa only [bodyLocals, hgetK] using hlu
+        have henvB : EnvRel P.source.ctors H st1J.nextLocal
+            (IxCC.Own.bindAll eo.env eo.params vs) (bindVm vm_d eo.params paramNames)
+            φ cellAddr cellClass bodyLocals := by
+          rw [hn1J, hpnJ]
+          exact (henv_d.congr_locals hbodyAgreeLt).bind_params hsim hvsLen hvrs hencs hcans hbodyPnAgree
+        have hjenvB : JEnvRel P.source prog fid H φ cellAddr cellClass st1J.nextLocal
+            bodyLocals jenv_d restf resto := by
+          rw [hn1J]
+          exact (htailJ.congr_locals fun j0 hj0 nm hnm => by
+            obtain ⟨n, hn, rfl⟩ := hjeB_d j0 hj0 nm hnm
+            exact hbodyAgreeLt n hn).bump_nextL (Nat.le_add_right _ _)
+        have hvmAvoidsB : VmAvoidsInlined (bindVm vm_d eo.params paramNames) jenv_d :=
+          VmAvoidsInlined.bindVm_fresh hvmA_d htailJ.inlined_bound fun nm hnm => by
+            obtain ⟨k, _, rfl⟩ := hpnGe nm hnm
+            exact ⟨nextL_d + k, Nat.le_add_right _ _, rfl⟩
+        have hostB' : OwnedState (signatures P.source) H external (lexd ++ ef.params) Γb
+            (IxCC.Fir.bindAll ef.env ef.params ws) (IxCC.Own.bindAll eo.env eo.params vs)
+            owned' lexb Δb restf resto P.borrows P.uniqs retUniq P.source.ctors P.source.known
+            priv .leaf [] jUniqs allowUniqReset duns retDun jDuns := by
+          simpa [IxCC.Fir.JEntry.after, JEntry.after, hnrF, hnrO] using hostB
+        have hscopeB' : scopeOk (signatures P.source) (lexd ++ ef.params) (stackArities restf)
+            (eraseCode eo.body) = true := by
+          rw [heraseB]
+          simpa [IxCC.Fir.JEntry.after, hnrF] using hscopeB
+        have hszB : eo.body.size + inlinedJWeight jenv_d resto ≤ fuel := by
+          simp only [Code.size] at hsz; omega
+        have hpost := ih hszB hostB' hscopeB' htypedB hbcJ hlftJ
+          hok hsim hram hcanonS hflLocB henvB hvmAvoidsB (SlotEnvRel.of_leaf hostB') hjenvB hbodyEv
+        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
+          hfirB, hownB, hden, hbal, hr2, hp2, hnp, hru, hrd,
+          hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
+        have hlo' : vs.length = eo.params.length := hvsLen
+        cases hchF : ef.charged with
+        | false =>
+          have hchO : eo.charged = false := hch.trans hchF
+          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+            hden, hbal, hr2, hp2, hnp, hru, hrd,
+            hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
+          · show IxCC.Fir.eval P.source k ρf Jf (.jmp j args) = .ok wRes
+            rw [IxCC.Fir.eval_jmp_of P.source k ρf Jf hl hws]
+            simp only [IxCC.Fir.jumpTo, IxCC.Fir.JEntry.after, hwsLen, hchF, hnrF,
+              Bool.false_eq_true, ↓reduceIte]
+            rwa [heraseB] at hfirB
+          · rw [eval_jmp, hlo, hvs]
+            simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, JEntry.after,
+              hlo', hchO, hnrO, Bool.false_eq_true, ↓reduceIte]
+            exact hownB
+        | true =>
+          have hchO : eo.charged = true := hch.trans hchF
+          refine ⟨haHeap, k + 1, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+            hden, hbal, hr2, hp2, hnp, hru, hrd,
+            hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
+          · show IxCC.Fir.eval P.source (k + 1) ρf Jf (.jmp j args) = .ok wRes
+            rw [IxCC.Fir.eval_jmp_of P.source (k + 1) ρf Jf hl hws]
+            simp only [IxCC.Fir.jumpTo, IxCC.Fir.JEntry.after, hwsLen, hchF, hnrF,
+              Bool.false_eq_true, ↓reduceIte]
+            rwa [heraseB] at hfirB
+          · rw [eval_jmp, hlo, hvs]
+            simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, JEntry.after,
+              hlo', hchO, hnrO, Bool.false_eq_true, ↓reduceIte]
+            exact hownB
+      · simp only [har, throw, throwThe, MonadExceptOf.throw] at hcode
+        cases hcode
+    · -- Case 3: `.lifted j fnName capNames paramCount`
+      obtain ⟨fnName, capNames, paramCount, eo', resto', vm_d, jenv_d, nextL_d,
+        paramNames, bodyExpr, st1J, st2J,
+        hfindJ, hlo', hidJ, hefId, hparamLen, hcapEq, hfnJ, hpnJ, hn1J, hbcJ, hlftJ,
+        hnextLe, hvmB_d, hvmA_d, hjeB_d, henv_d, hcapT, htailJ⟩ := hlift
+      rw [hlo, Option.some.injEq, Prod.mk.injEq] at hlo'
+      obtain ⟨rfl, rfl⟩ := hlo'
+      simp only [codeE, hfindJ, bind, pure] at hcode
+      by_cases har : (args.length == paramCount) = true
+      · simp only [har, ↓reduceIte] at hcode
+        obtain ⟨⟨argExprs, stA⟩, haesL, hdone⟩ := Aiur.except_bind_ok.mp hcode
+        obtain ⟨haes, rfl⟩ := liftExcept_ok haesL
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Aiur.except_pure_ok.mp hdone)
+        have hwsLen : ws.length = ef.params.length := by
+          have h1' : ws.length = args.length := firEvalArgs_length hws
+          have h2' : args.length = eo.params.length := (beq_iff_eq.mp har).trans hparamLen
+          omega
+        obtain ⟨Δb, Γb, lexd, lexb, owned', hostB, htypedB, heraseB, hscopeB⟩ := hbodyFn hwsLen
+        simp only [MutExpr.map, varE, List.map_cons, List.map_append] at hev
+        cases hev with
+        | call hargsEv hfnCall hfnInv =>
+          cases hargsEv with
+          | cons hflEv hrestEv =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflEv.toEvalExpr hflLoc
+            obtain ⟨capVals, argVals, midStore, rfl, hcapLen', hcapEv, hargEv⟩ :=
+              evalArgsWith_append_inv hrestEv
+            obtain ⟨rfl, hcapLen, hcapLookup⟩ := evalArgsWith_map_varE hcapEv
+            obtain ⟨rfl, vs', ws', pvs, hvs', hws', _, hvrs, hencs, hcans⟩ :=
+              evalArgs_argsE_backward host.den (henv.availRel_of_ownedState host) haes
+                havArgs (evalArgsWith_toEvalArgs hargEv)
+            rw [hvs, Option.some.injEq] at hvs'
+            subst hvs'
+            rw [hws, Option.some.injEq] at hws'
+            subst hws'
+            have hpnLen : paramNames.length = eo.params.length := by simp [hpnJ]
+            have hvsLen : vs.length = eo.params.length := by rw [hlen', hwsLen, hpar]
+            have hargLen : argVals.length = paramNames.length :=
+              hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans (hvsLen.trans hpnLen.symm))
+            let bodyLocals := (flParamName, flPtr) :: (capNames ++ paramNames).zip (capVals ++ argVals)
+            have hcapBound : ∀ nm ∈ capNames, ∃ n < nextL_d, nm = localName n := by
+              intro nm hnm
+              rw [hcapEq, mem_liveNames_iff] at hnm
+              rcases hnm with hvm | hje
+              · rw [List.mem_map] at hvm
+                obtain ⟨p, hp, rfl⟩ := hvm; exact hvmB_d p hp
+              · rw [List.mem_flatMap] at hje
+                obtain ⟨j0, hj0, hnm0⟩ := hje; exact hjeB_d j0 hj0 nm hnm0
+            have hcapNodup : capNames.Nodup := by rw [hcapEq]; exact nodup_liveNames vm_d jenv_d
+            have hpnNodup : paramNames.Nodup := by
+              rw [hpnJ]; exact range_localName_nodup nextL_d eo.params.length
+            have hdisj : ∀ nm ∈ capNames, nm ∉ paramNames := by
+              intro nm hnm hpnM
+              obtain ⟨n, hn, rfl⟩ := hcapBound nm hnm
+              rw [hpnJ, List.mem_map] at hpnM
+              obtain ⟨k, _, hEq⟩ := hpnM
+              have := localName_inj hEq
+              omega
+            have hallNodup : (capNames ++ paramNames).Nodup :=
+              List.nodup_append.mpr ⟨hcapNodup, hpnNodup, fun nm hnm b hb he => hdisj nm hnm (he ▸ hb)⟩
+            have hneFlCap : ∀ nm ∈ capNames, flParamName ≠ nm := by
+              intro nm hnm he
+              obtain ⟨n, _, rfl⟩ := hcapBound nm hnm
+              have hch := congrArg (fun s => s.toList.head?) he
+              simp [flParamName, localName] at hch
+            have hneFlPn : ∀ nm ∈ paramNames, flParamName ≠ nm := by
+              intro nm hnm he
+              rw [hpnJ, List.mem_map] at hnm
+              obtain ⟨k, _, rfl⟩ := hnm
+              have hch := congrArg (fun s => s.toList.head?) he
+              simp [flParamName, localName] at hch
+            have hbodyCapAgree : ∀ nm ∈ capNames,
+                bodyLocals.find? (·.1 == nm) = locals.find? (·.1 == nm) := by
+              intro nm hnm
+              obtain ⟨idxC, hidxC, rfl⟩ := List.getElem_of_mem hnm
+              obtain ⟨hvk, hlocC⟩ := hcapLookup idxC hidxC
+              have hidxAll : idxC < (capNames ++ paramNames).length := by simp; omega
+              have hlu := lookup_zip_append_getElem (vs := capVals ++ argVals) (rest := []) hallNodup
+                (by rw [List.length_append, List.length_append, hcapLen, hargLen]) idxC hidxAll
+              simp only [List.append_nil, List.getElem_append_left hidxC,
+                List.getElem_append_left hvk] at hlu
+              simp only [bodyLocals, List.find?_cons, beq_false_of_ne (hneFlCap _ hnm)]
+              rw [hlu, hlocC]
+            have hbodyPnAgree : ∀ (k : Nat) (hk : k < eo.params.length),
+                bodyLocals.find? (·.1 == localName (nextL_d + k)) =
+                  some (localName (nextL_d + k), argVals[k]'(by omega)) := by
+              intro k hk
+              have hkAll : capNames.length + k < (capNames ++ paramNames).length := by
+                simp [hpnLen]; omega
+              have hlu := lookup_zip_append_getElem (vs := capVals ++ argVals) (rest := []) hallNodup
+                (by rw [List.length_append, List.length_append, hcapLen, hargLen]) (capNames.length + k) hkAll
+              have hgetK : (capNames ++ paramNames)[capNames.length + k]'hkAll =
+                  localName (nextL_d + k) := by
+                rw [List.getElem_append_right (Nat.le_add_right _ _)]
+                simp [hpnJ]
+              have hgetV : (capVals ++ argVals)[capNames.length + k]'(by simp [hcapLen, hargLen, hpnLen]; omega) =
+                  argVals[k]'(by omega) := by
+                rw [List.getElem_append_right (by omega)]
+                congr 1; omega
+              have hmemPn : localName (nextL_d + k) ∈ paramNames := by
+                rw [hpnJ, List.mem_map]
+                exact ⟨k, List.mem_range.mpr hk, rfl⟩
+              simp only [bodyLocals, List.find?_cons, beq_false_of_ne (hneFlPn _ hmemPn)]
+              simp only [List.append_nil, hgetK] at hlu
+              rw [hgetV] at hlu
+              exact hlu
+            have henv_d_body : EnvRel P.source.ctors H nextL_d eo.env vm_d φ cellAddr cellClass bodyLocals :=
+              henv_d.congr_locals_of_mem fun p hp =>
+                hbodyCapAgree p.2 (by rw [hcapEq, mem_liveNames_iff]; exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩))
+            have henvB : EnvRel P.source.ctors H st1J.nextLocal
+                (IxCC.Own.bindAll eo.env eo.params vs) (bindVm vm_d eo.params paramNames)
+                φ cellAddr cellClass bodyLocals := by
+              rw [hn1J, hpnJ]
+              exact henv_d_body.bind_params hsim hvsLen hvrs hencs hcans hbodyPnAgree
+            have htailBody : JEnvRel P.source prog fid H φ cellAddr cellClass nextL_d bodyLocals
+                jenv_d restf resto :=
+              htailJ.congr_locals fun j0 hj0 nm hnm =>
+                hbodyCapAgree nm (by rw [hcapEq, mem_liveNames_iff]; exact Or.inr (List.mem_flatMap.mpr ⟨j0, hj0, hnm⟩))
+            have hcapTBody : ∀ nm ∈ capNames,
+                ∃ mv, bodyLocals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
+              intro nm hnm; rw [hbodyCapAgree nm hnm]; exact hcapT nm hnm
+            have hisRecEq : eo.isRec = ef.isRec := by
+              have hlenS : ∀ {pbrw ρf' ρo' lv lx jf' jo'},
+                  OwnedStack (nc := false) P.borrows P.uniqs retUniq P.source.ctors P.source.known Δb
+                    jUniqs allowUniqReset duns retDun jDuns pbrw ρf' ρo' lv lx jf' jo' →
+                  jf'.length = jo'.length := by
+                intro _ _ _ _ _ _ _ hs'; induction hs' with
+                | nil => rfl
+                | cons _ _ _ _ ih => simp [ih]
+              have hlen1 : (ef.after restf).length = (eo.after resto).length := hlenS hostB.stack
+              have hlen2 : restf.length = resto.length := htailJ.length_eq
+              cases hro : eo.isRec <;> cases hrf : ef.isRec
+              · rfl
+              · simp [IxCC.Fir.JEntry.after, JEntry.after, hro, hrf, hlen2] at hlen1
+              · simp [IxCC.Fir.JEntry.after, JEntry.after, hro, hrf, hlen2] at hlen1
+              · rfl
+            have hjenvB : JEnvRel P.source prog fid H φ cellAddr cellClass st1J.nextLocal bodyLocals
+                (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d)
+                (ef.after restf) (eo.after resto) := by
+              rw [hn1J]
+              cases hrec : eo.isRec with
+              | false =>
+                have hrecF : ef.isRec = false := hisRecEq.symm.trans hrec
+                simp only [IxCC.Fir.JEntry.after, JEntry.after, hrec, hrecF, Bool.false_eq_true, ↓reduceIte]
+                exact htailBody.bump_nextL (Nat.le_add_right _ _)
+              | true =>
+                have hrecF : ef.isRec = true := hisRecEq.symm.trans hrec
+                simp only [IxCC.Fir.JEntry.after, JEntry.after, hrec, hrecF, ↓reduceIte]
+                exact .consLifted hidJ hefId hparamLen hcapEq hfnJ hpnJ hn1J (by simpa [hrec] using hbcJ)
+                  hlftJ (Nat.le_add_right _ _) hvmB_d hvmA_d hjeB_d henv_d_body hcapTBody htailBody
+            have hvmAvoidsB0 : VmAvoidsInlined (bindVm vm_d eo.params paramNames) jenv_d :=
+              VmAvoidsInlined.bindVm_fresh hvmA_d htailJ.inlined_bound fun nm hnm => by
+                rw [hpnJ, List.mem_map] at hnm
+                obtain ⟨k, _, rfl⟩ := hnm
+                exact ⟨nextL_d + k, Nat.le_add_right _ _, rfl⟩
+            have hvmAvoidsB : VmAvoidsInlined (bindVm vm_d eo.params paramNames)
+                (if eo.isRec then .lifted j fnName capNames paramCount :: jenv_d else jenv_d) := by
+              cases eo.isRec with
+              | false => exact hvmAvoidsB0
+              | true =>
+                intro ji' hji'
+                rcases List.mem_cons.mp hji' with rfl | hji''
+                · trivial
+                · exact hvmAvoidsB0 ji' hji''
+            have hpost := hfnInv.2 fid j fnName capNames paramCount ef restf eo resto
+              vm_d jenv_d nextL_d paramNames bodyExpr st1J st2J H st φ fl cellAddr cellClass
+              external priv retUniq retDun (lexd ++ ef.params) Γb Δb jUniqs jDuns owned' lexb
+              capVals argVals vs ws heap ram
+              rfl rfl rfl hcapLen hargLen hfnJ hn1J hbcJ hlftJ hostB htypedB heraseB hscopeB
+              hok hsim hram hcanonS henvB hvmAvoidsB hjenvB
+            obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
+              hfirB, hownB, hden, hbal, hr2, hp2, hnp, hru, hrd,
+              hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
+            have hlo' : vs.length = eo.params.length := hvsLen
+            cases hchF : ef.charged with
+            | false =>
+              have hchO : eo.charged = false := hch.trans hchF
+              refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+                hden, hbal, hr2, hp2, hnp, hru, hrd,
+                hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
+              · show IxCC.Fir.eval P.source k ρf Jf (.jmp j args) = .ok wRes
+                rw [IxCC.Fir.eval_jmp_of P.source k ρf Jf hl hws]
+                simp only [IxCC.Fir.jumpTo, hwsLen, hchF, Bool.false_eq_true, ↓reduceIte]
+                rwa [heraseB] at hfirB
+              · rw [eval_jmp, hlo, hvs]
+                simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, hlo', hchO,
+                  Bool.false_eq_true, ↓reduceIte]
+                exact hownB
+            | true =>
+              have hchO : eo.charged = true := hch.trans hchF
+              refine ⟨haHeap, k + 1, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
+                hden, hbal, hr2, hp2, hnp, hru, hrd,
+                hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
+              · show IxCC.Fir.eval P.source (k + 1) ρf Jf (.jmp j args) = .ok wRes
+                rw [IxCC.Fir.eval_jmp_of P.source (k + 1) ρf Jf hl hws]
+                simp only [IxCC.Fir.jumpTo, hwsLen, hchF, ↓reduceIte]
+                rwa [heraseB] at hfirB
+              · rw [eval_jmp, hlo, hvs]
+                simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, jumpTo, hlo', hchO,
+                  ↓reduceIte]
+                exact hownB
+      · simp only [har, throw, throwThe, MonadExceptOf.throw] at hcode
+        cases hcode
   | .case x alts d =>
     obtain ⟨hneed, halts, hopt⟩ := checkCode_case htyped
     have parts : x ∈ live ∧
@@ -8655,14 +10483,16 @@ private theorem evalCode_backward_aux
         henv.availRel_of_ownedState host x nx vx hlu hax hvx
       rcases after with ⟨heapAfter, ramAfter⟩
       obtain ⟨key, fields, fs, chosen, extraLocals, hvyC, hwyC, hchMatch, hagree', hevCh⟩ :=
-        evalExprWith_caseE_dispatch (cx := ⟨P.source⟩) sc rt.ctorsSmall hsim hram hlocX hvrX hencX hdenX hev
+        evalExprWith_caseE_dispatch (cx := ⟨P.source⟩) sc rt.ctorsSmall rt.ctorsNodup
+          hok hsim hram hcanonS hlocX hvrX hencX hdenX hev
       have hflLoc' : (extraLocals ++ locals).find? (·.1 == flParamName) = some (flParamName, flPtr) := by
         rw [hagree' flParamName (Or.inl rfl)]; exact hflLoc
-      have henv' : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr (extraLocals ++ locals) :=
+      have henv' : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr cellClass (extraLocals ++ locals) :=
         henv.congr_locals fun n _ => hagree' (localName n) (Or.inr (Or.inl ⟨n, rfl⟩))
-      have hslots' : SlotEnvRel Γ slots φ cellAddr (extraLocals ++ locals) :=
+      have hslots' : SlotEnvRel Γ slots φ cellAddr cellClass (extraLocals ++ locals) :=
         hslots.congr_locals fun s => hagree' (slotName s) (Or.inr (Or.inr ⟨s, rfl⟩))
-      have hjenv' : JEnvRel P.source prog fid H φ cellAddr st0.nextLocal (extraLocals ++ locals) jenv Jf Jo :=
+      have hjenv' : JEnvRel P.source prog fid H φ cellAddr cellClass st0.nextLocal
+          (extraLocals ++ locals) jenv Jf Jo :=
         hjenv.congr_locals fun j0 hj0 nm hnm => by
           obtain ⟨n, _, rfl⟩ := hjenv.bound j0 hj0 nm hnm
           exact hagree' (localName n) (Or.inr (Or.inl ⟨n, rfl⟩))
@@ -8680,14 +10510,14 @@ private theorem evalCode_backward_aux
         have hlft' : ∀ func ∈ stBody1.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
           fun func hf' => hlifted func ((hlftBody.trans hmonoO.1).subset hf')
         have hostB := host.setCtor hxLive hvx hvyC
-        have hslotsB : SlotEnvRel (Γ.setCtor x key) slots φ cellAddr (extraLocals ++ locals) := hslots'
+        have hslotsB : SlotEnvRel (Γ.setCtor x key) slots φ cellAddr cellClass (extraLocals ++ locals) := hslots'
         have hpost := ih (by simp only [Code.size] at hsz; omega) hostB hscopeBody htypedBody
-          hcodeBody hlft' hok hsim hram hcanonS hflLoc' (henv'.bump_nextL hleBody) hslotsB
+          hcodeBody hlft' hok hsim hram hcanonS hflLoc' (henv'.bump_nextL hleBody) hvmAvoids hslotsB
           (hjenv'.bump_nextL hleBody) hevCh
-        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+        obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
           hfirB, hownB, hden, hbal, hr2, hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+        refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
           hden, hbal, hr2, hp2, hnp, hru, hrd,
           hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
         · show IxCC.Fir.eval P.source k ρf Jf (.case x (eraseAlts alts) (eraseOpt d)) = .ok wRes
@@ -8720,12 +10550,12 @@ private theorem evalCode_backward_aux
           have hscopeD : scopeOk (signatures P.source) live (stackArities Jf) (eraseCode cd) = true := by
             simpa [eraseOpt, scopeOpt] using hscopeOpt
           have hpost := ih (by simp only [Code.size, Code.optSize] at hsz; omega) host hscopeD htypedD
-            hcodeD hlifted hok hsim hram hcanonS hflLoc' (henv'.bump_nextL hmonoA.2.1) hslots'
+            hcodeD hlifted hok hsim hram hcanonS hflLoc' (henv'.bump_nextL hmonoA.2.1) hvmAvoids hslots'
             (hjenv'.bump_nextL hmonoA.2.1) hevCh
-          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+          obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
             hfirD, hownD, hden, hbal, hr2, hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
-          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+          refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
             hden, hbal, hr2, hp2, hnp, hru, hrd,
             hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
           · show IxCC.Fir.eval P.source k ρf Jf (.case x (eraseAlts alts) (eraseOpt (some cd))) = .ok wRes
@@ -8765,10 +10595,10 @@ private theorem evalCode_backward_aux
       rw [hfa, Option.some.injEq] at hfa'
       subst hfa'
       subst hafter
-      refine ⟨rfl, 0, w, v, H, st, φ, fl, pv, cellAddr, ?_, ?_, hd,
+      refine ⟨rfl, 0, w, v, H, st, φ, fl, pv, cellAddr, cellClass, ?_, ?_, hd,
         hs.balance (by simpa using host.counts),
         ReachablePreserved.refl H external, PrivPreserved.refl, ?_, ?_, ?_,
-        hok, hsim, .refl _, hvr, henc, hcan, hcanonS, hram, .refl H, .refl H φ⟩
+        hok, hsim, .refl _ _, hvr, henc, hcan, hcanonS, hram, .refl H, .refl H φ⟩
       · show IxCC.Fir.eval P.source 0 ρf Jf (.ret a) = .ok w
         rw [IxCC.Fir.eval_ret, hfa]; rfl
       · rw [eval_ret, hevA]; rfl
@@ -8856,13 +10686,13 @@ private theorem evalCode_backward_aux
               have hbalT : Balance H external (selectOwnedVals (P.borrows.getD g []) vs) :=
                 (by simpa using hs₁ : SameRefs owned (selectOwnedVals (P.borrows.getD g []) vs)).balance
                   (by simpa using host.counts)
-              obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+              obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
                 hfirCall, hownCall, hden, hbal, hr2, hp2, hnp, hru, hrd,
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ :=
-                hfnInv.1 g fd' H st φ fl cellAddr external priv vs ws pvs _ heap ram rfl rfl rfl
-                  hgLt hfd hlenVs hok hsim hram hcanonS hds hvrs hencs hcans hbalT hbrw huniq
-                  hdunCall host.privClosed hprivArgs
-              refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+                hfnInv.1 g fd' H st φ fl cellAddr cellClass external priv vs ws pvs _ heap ram
+                  rfl rfl rfl hgLt hfd hlenVs hok hsim hram hcanonS hds hvrs hencs hcans
+                  hbalT hbrw huniq hdunCall host.privClosed hprivArgs
+              refine ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
                 hden, hbal, hr2, hp2, hnp, fun h => hru (hretU h), fun h => hrd (hretD h),
                 hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
               · show IxCC.Fir.eval P.source k ρf Jf (.tcall g args) = .ok wRes
@@ -8890,8 +10720,8 @@ private theorem evalCode_backward
     (hpins : BoolPinsOk P.source)
     (fid : IxCC.Fir.FunId)
     {c : Code}
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat}
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {external : Nat → Nat} {priv : Nat → Prop} {retUniq retDun : Bool}
     {live : List IxCC.Fir.Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {jDuns : JDun}
     {ρf : IxCC.Fir.Env} {ρo : IxCC.Own.Env} {owned : List RVal}
@@ -8911,18 +10741,19 @@ private theorem evalCode_backward
     (hlifted : ∀ func ∈ st1.lifted, prog.findFunction? func.name = some (func.map Nat.cast))
     (hok : HeapOk H)
     (hsim : SimHeap H st φ fl)
-    (hram : RamRel P.source.ctors st cellAddr ram)
+    (hram : RamRel P.source.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors P.source.ctors st)
     (hflLoc : locals.find? (·.1 == flParamName) = some (flParamName, flPtr))
-    (henv : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr locals)
-    (hslots : SlotEnvRel Γ slots φ cellAddr locals)
-    (hjenv : JEnvRel P.source prog fid H φ cellAddr st0.nextLocal locals jenv Jf Jo)
+    (henv : EnvRel P.source.ctors H st0.nextLocal ρo vm φ cellAddr cellClass locals)
+    (hvmAvoids : VmAvoidsInlined vm jenv)
+    (hslots : SlotEnvRel Γ slots φ cellAddr cellClass locals)
+    (hjenv : JEnvRel P.source prog fid H φ cellAddr cellClass st0.nextLocal locals jenv Jf Jo)
     (hev : EvalExprWith prog (FnInv P prog allowUniqReset duns) locals
       (e.map Nat.cast) (heap, ram) mvRes after) :
-    CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo c slots φ cellAddr
-      heap mvRes after :=
-  evalCode_backward_aux sc rt hnoArr hdom hpins fid c.size (Nat.le_refl _)
-    host hscope htyped hcode hlifted hok hsim hram hcanonS hflLoc henv hslots hjenv hev
+    CodePost P allowUniqReset H external priv retUniq retDun ρf ρo Jf Jo c slots
+      φ cellAddr cellClass heap mvRes after :=
+  evalCode_backward_aux sc rt hnoArr hdom hpins fid (c.size + inlinedJWeight jenv Jo) (Nat.le_refl _)
+    host hscope htyped hcode hlifted hok hsim hram hcanonS hflLoc henv hvmAvoids hslots hjenv hev
 
 /-! ### 4.5 `lowerOwnPlain` Function Lookup & Main Call-Level Backward Soundness -/
 
@@ -8939,7 +10770,7 @@ private theorem lowerOwnPlain_fun_spec
         { nextLocal := fd.params.length } = .ok (bodyExpr, stF) ∧
       (prog.toField F).findFunction? (funName g) = some (({
         name := funName g
-        params := (flParamName, mutOptCellTy) :: paramNames.map (·, valTy)
+        params := (flParamName, mutFreeListsTy) :: paramNames.map (·, valTy)
         result := valTy
         body := bodyExpr
         isMutable := true } : MutFunction Nat).map Nat.cast) ∧
@@ -8962,7 +10793,7 @@ private theorem lowerOwnPlain_fun_spec
   rw [hpnEq] at hcodeB
   let mainFn : MutFunction Nat := {
     name := funName g
-    params := (flParamName, mutOptCellTy) ::
+    params := (flParamName, mutFreeListsTy) ::
       ((List.range fd.params.length).map localName).map (·, valTy)
     result := valTy
     body := bodyExpr
@@ -8996,7 +10827,7 @@ private theorem lowerOwnPlain_fn_backward
   intro fnName args' locals bodyExpr' before' result' after' hprep hbodyEv
   constructor
   · -- Case (1): User function `funName g`
-    intro g fd H st φ fl cellAddr external priv vs ws pvs argVals heap ram
+    intro g fd H st φ fl cellAddr cellClass external priv vs ws pvs argVals heap ram
       hname hargs hbef hgLt hfd hlenVs hok hsim hram hcanonS
       hds hvrs hencs hcans hbal hbrw huniq hdun hprivC hprivArgs
     subst hname; subst hargs; subst hbef
@@ -9022,12 +10853,12 @@ private theorem lowerOwnPlain_fn_backward
       simp only [List.length_map] at henv
       have hpost := evalCode_backward sc rt hnoArr hdom hpins g host
         (by rw [herase]; exact hscopeBody) htyped hcodeB hlftG hok hsim hram hcanonS
-        (by simp) henv (SlotEnvRel.of_leaf host) .nil hbodyEv
-      obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr',
+        (by simp) henv (fun _ h => by cases h) (SlotEnvRel.of_leaf host) .nil hbodyEv
+      obtain ⟨haHeap, k, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass',
         hfirB, hownB, hden, hbal', hr2, hp2, hnp, hru, hrd,
         hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩ := hpost
       have hwsLen : ws.length = fd.params.length := hds.length.symm.trans hlenVs
-      refine ⟨haHeap, k + 1, wRes, vr, H', st', φ', fl', pvr, cellAddr', ?_, ?_,
+      refine ⟨haHeap, k + 1, wRes, vr, H', st', φ', fl', pvr, cellAddr', cellClass', ?_, ?_,
         hden, hbal', hr2, hp2, hnp, hru, hrd,
         hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', hnr2, hsub2⟩
       · rw [IxCC.Fir.evalCall_eq, hfd]
@@ -9039,12 +10870,13 @@ private theorem lowerOwnPlain_fn_backward
         exact hownB
     · obtain ⟨_, hfindNone, _, _, _⟩ := mapCase
       rw [hfindG] at hfindNone; cases hfindNone
-  · -- Case (2): Lifted join-point function `ji.fnName`
-    intro fid ji ef restf eo resto vm_d jenv_d nextL_d paramNames bodyExpr st1 st2
-      H st φ fl cellAddr external priv retUniq retDun live Γb Δb jUniqs jDuns owned' lexb
-      capVals argVals vs ws heap ram
+  · -- Case (2): Lifted join-point function `fnNameJ`
+    intro fid j fnNameJ capNames paramCount ef restf eo resto vm_d jenv_d nextL_d
+      paramNames bodyExpr st1 st2
+      H st φ fl cellAddr cellClass external priv retUniq retDun live Γb Δb jUniqs jDuns
+      owned' lexb capVals argVals vs ws heap ram
       hname hargs hbef hcapLen hargLen hfnJ hn1J hbcJ hlftJ hostB htypedB heraseB hscopeB
-      hok hsim hram hcanonS henvB hjenvB
+      hok hsim hram hcanonS henvB hvmAvoidsB hjenvB
     subst hname; subst hargs; subst hbef
     rcases prepareCall_spec hprep with fnCase | mapCase
     · obtain ⟨func', hfind', _, _, rfl, rfl⟩ := fnCase
@@ -9053,14 +10885,15 @@ private theorem lowerOwnPlain_fn_backward
       simp only [MutFunction.map, List.map_cons, List.map_map, Function.comp_def,
         List.map_id', List.zip_cons_cons] at hbodyEv
       exact evalCode_backward sc rt hnoArr hdom hpins fid hostB (by rw [heraseB]; exact hscopeB)
-        htypedB hbcJ hlftJ hok hsim hram hcanonS (by simp) henvB (SlotEnvRel.of_leaf hostB) hjenvB hbodyEv
+        htypedB hbcJ hlftJ hok hsim hram hcanonS (by simp) henvB hvmAvoidsB
+        (SlotEnvRel.of_leaf hostB) hjenvB hbodyEv
     · obtain ⟨_, hfindNone, _, _, _⟩ := mapCase
       rw [hfnJ] at hfindNone; cases hfindNone
 
 /-- **Function-level backward soundness of `lowerOwnPlain`:**
 Any succeeding `Aiur.Mutable.EvalFn` execution of a lowered function `funName g` from
 well-typed, balanced arguments back-simulates BOTH `IxCC.Fir.evalCall` and
-`IxCC.Own.Plain.evalCall` (with zero `.stuck` disjunct), preserving `HeapOk`, `SimHeap`,
+`IxCC.Own.Plain.evalCall` (with zero `.stuck` disjunct), preserving `HeapOk`, 3-bucket `SimHeap`,
 `CellAddrExtends`, `RamRel`, `ValRel`, `EncVal`, `PhysState.canonicalCtors`, and heap balance. -/
 theorem lowerOwnPlain_call_backward
     (sc : PrimSpec.SmallCast F)
@@ -9073,8 +10906,8 @@ theorem lowerOwnPlain_call_backward
     (htc : typecheck (prog.toField F) = .ok ())
     {g : IxCC.Fir.FunId} {fd : IxCC.Fir.Fun}
     (hgLt : g < P.source.size) (hfd : P.source.fun? g = some fd)
-    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
-    {cellAddr : Nat → Nat}
+    {H : IxCC.Own.Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : FreeLists}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     {external : Nat → Nat} {priv : Nat → Prop}
     {vs : List RVal} {ws : List IxCC.Fir.Val} {pvs : List PhysVal}
     {argVals : List (MutSourceValue F)}
@@ -9082,11 +10915,11 @@ theorem lowerOwnPlain_call_backward
     (hlenVs : vs.length = fd.params.length)
     (hok : HeapOk H)
     (hsim : SimHeap H st φ fl)
-    (hram : RamRel P.source.ctors st cellAddr ram)
+    (hram : RamRel P.source.ctors st cellAddr cellClass ram)
     (hcanonS : PhysState.canonicalCtors P.source.ctors st)
     (hds : IxCC.Sem.Forall2 (IxCC.Own.Proof.Den H) vs ws)
     (hvrs : List.Forall₂ (ValRel φ) vs pvs)
-    (hencs : List.Forall₂ (EncVal P.source.ctors cellAddr) pvs argVals)
+    (hencs : List.Forall₂ (EncVal P.source.ctors cellAddr cellClass) pvs argVals)
     (hcans : ∀ pv ∈ pvs, PhysVal.canonicalCtor P.source.ctors pv)
     (hbal : Balance H external (selectOwnedVals (P.borrows.getD g []) vs))
     (hbrw : ∀ v, v ∈ selectBorrowedVals (P.borrows.getD g []) vs → ReachableFrom H external v)
@@ -9100,31 +10933,30 @@ theorem lowerOwnPlain_call_backward
     (hev : EvalFn (prog.toField F) (funName g) (flPtr :: argVals) (heap, ram) result (heap', ram')) :
     heap' = heap ∧
     ∃ (k : Nat) (w : IxCC.Fir.Val) (v : RVal) (H' : IxCC.Own.Heap false)
-      (st' : PhysState) (φ' : Nat → Option Nat) (fl' : List Nat) (pv : PhysVal)
-      (cellAddr' : Nat → Nat),
+      (st' : PhysState) (φ' : Nat → Option Nat) (fl' : FreeLists) (pv : PhysVal)
+      (cellAddr' : Nat → Nat) (cellClass' : Nat → SizeClass),
       IxCC.Fir.evalCall P.source k g ws = .ok w ∧
       IxCC.Own.Plain.evalCall P k g vs H = .ok (v, H') ∧
       IxCC.Own.Proof.Den H' v w ∧
       Balance H' external [v] ∧
       HeapOk H' ∧
       SimHeap H' st' φ' fl' ∧
-      CellAddrExtends cellAddr cellAddr' ∧
+      CellAddrExtends cellAddr cellClass cellAddr' cellClass' ∧
       ValRel φ' v pv ∧
-      EncVal P.source.ctors cellAddr' pv result ∧
+      EncVal P.source.ctors cellAddr' cellClass' pv result ∧
       PhysVal.canonicalCtor P.source.ctors pv ∧
       PhysState.canonicalCtors P.source.ctors st' ∧
-      RamRel P.source.ctors st' cellAddr' ram' := by
+      RamRel P.source.ctors st' cellAddr' cellClass' ram' := by
   have hinv := lowerOwnPlain_fn_backward sc hdom hpins hbodies hlow htc hev
-  obtain ⟨hheap, k, w, v, H', st', φ', fl', pv, cellAddr',
+  obtain ⟨hheap, k, w, v, H', st', φ', fl', pv, cellAddr', cellClass',
       hfir, hown, hden, hbal', _, _, _, _, _, hok', hsim', hext', hvr', henc', hcan', hcanonS', hram', _, _⟩ :=
-    hinv.1 g fd H st φ fl cellAddr external priv vs ws pvs argVals heap ram
+    hinv.1 g fd H st φ fl cellAddr cellClass external priv vs ws pvs argVals heap ram
       rfl rfl rfl hgLt hfd hlenVs hok hsim hram hcanonS hds hvrs hencs hcans
       hbal hbrw huniq hdun hprivC hprivArgs
-  exact ⟨hheap, k, w, v, H', st', φ', fl', pv, cellAddr',
+  exact ⟨hheap, k, w, v, H', st', φ', fl', pv, cellAddr', cellClass',
     hfir, hown, hden, hbal', hok', hsim', hext', hvr', henc', hcan', hcanonS', hram'⟩
 
 end CodeBackward
-
 
 /-! ## 5. Entry-Point Backward Soundness and Goldilocks STARK Soundness -/
 
@@ -9173,7 +11005,7 @@ private theorem lowerOwnPlain_entry_spec
       entryFn.name = entryName i ∧
       entryFn.params = (List.range fd.params.length).map (fun j => (entryParamName j, .field)) ∧
       entryFn.body =
-        letE flParamName (.alloc optNoneE) (
+        letE flParamName (.alloc freeListsInitE) (
           entryWrapArgs (List.range fd.params.length) (
             .matchValue
               (.call (funName exp)
@@ -9200,7 +11032,8 @@ private theorem lowerOwnPlain_entry_spec
       cases hentryOk'
 
 private theorem evalExpr_entryWrapArgs_backward
-    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo} {cellAddr : Nat → Nat}
+    {prog : MutProgram F} {ctors : List IxCC.Lam.CtorInfo}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
     (hp : PrimSpec.HasPrims prog) (sc : PrimSpec.SmallCast F)
     {ns : List Nat} (hns : ∀ n ∈ ns, n < fieldEntryLimit)
     {body : MutExpr Nat} {res : MutSourceValue F}
@@ -9219,7 +11052,7 @@ private theorem evalExpr_entryWrapArgs_backward
         (∀ t (ht : t < argVals.length),
           locals'.find? (·.1 == localName (base + t)) =
             some (localName (base + t), argVals[t]'ht)) ∧
-        List.Forall₂ (EncVal ctors cellAddr)
+        List.Forall₂ (EncVal ctors cellAddr cellClass)
           (((ns.drop base).take k).map fun n => PhysVal.imm (.lit (.nat n))) argVals ∧
         EvalExpr prog locals' (body.map Nat.cast) (heap, ram) res (heap', ram') := by
   intro k
@@ -9335,7 +11168,8 @@ private theorem litArgs_canonicalCtor (ctors : List IxCC.Lam.CtorInfo) (ns : Lis
 /-- **Entry-point backward soundness of `compileFirToMutable`:**
 Any succeeding `Aiur.Mutable.EvalFn` execution of a compiled entry point `main<i>` on 63-bit
 natural inputs `ns` (`< fieldEntryLimit = 2 ^ 63`) starting from empty heap and RAM `([], [])`
-leaves `heap = []` and back-simulates BOTH `IxCC.Fir.evalCall` and `IxCC.Own.Plain.evalCall`
+leaves `heap = []` and back-simulates BOTH `IxCC.Fir.evalCall` on the **original** `fir`
+(composing through certified `Pass.dcePurePrimFir_evalCall_eq`) and `IxCC.Own.Plain.evalCall`
 (with zero `.stuck` disjunct), matching the decoded scalar result via `ScalarOutputMatch`. -/
 theorem compileFirToMutable_entry_backward
     {F : Type} [Field F] [DecidableEq F]
@@ -9358,18 +11192,21 @@ theorem compileFirToMutable_entry_backward
       IxCC.Own.Proof.Den H' rv w ∧
       ScalarOutputMatch fir.ctors w r := by
   obtain ⟨hPsrc, hchk, hlow⟩ := compileFirToMutable_parts hcomp
+  let fir' := dcePurePrimFir fir
+  have hexp' : fir'.exports[i]? = some exp := by simpa [fir'] using hexp
+  have hexpLt' : exp < fir'.size := by simpa [fir'] using hexpLt
   have hp : PrimSpec.HasPrims (prog.toField F) := lowerOwnPlain_hasPrims hlow htc
   have hcontract := IxCC.Own.Plain.checkOwnedJ_contract hchk
   obtain ⟨hdom, hboolPins, hbrwV, huniqV, _, hbodies⟩ :=
     IxCC.Own.Plain.checkContractOwnedJ_parts hcontract
-  have hpins : BoolPinsOk fir := IxCC.Own.Plain.checkBoolPins_sound hboolPins
-  have hexpMem : exp ∈ fir.exports := List.mem_of_getElem? hexp
+  have hpins : BoolPinsOk fir' := IxCC.Own.Plain.checkBoolPins_sound hboolPins
+  have hexpMem : exp ∈ fir'.exports := List.mem_of_getElem? hexp'
   have hbrwAll := IxCC.Own.Plain.borrowsValid_export hbrwV hexpMem
   have huniqAll := IxCC.Own.Plain.uniqsValid_export huniqV hexpMem
-  let sigs := IxCC.Own.Plain.ownSigs fir P.bodies P.borrows P.uniqs false
+  let sigs := IxCC.Own.Plain.ownSigs fir' P.bodies P.borrows P.uniqs false
   have hdunAll := IxCC.Own.Plain.zipAnd_all_false_left _ (sigs.duns.getD exp ([], false)).1 huniqAll
   obtain ⟨fd, entryFn, hfd, _, _, hparamsEq, hbodyEq, hfindEntry⟩ :=
-    lowerOwnPlain_entry_spec (F := F) hlow htc (by rw [hPsrc]; exact hexp)
+    lowerOwnPlain_entry_spec (F := F) hlow htc (by rw [hPsrc]; exact hexp')
   rw [hPsrc] at hfd
   have hnsMap : ∀ (xs : List Nat),
       (xs.map fun n => (MutValue.field (n : F) : MutSourceValue F)) =
@@ -9389,141 +11226,171 @@ theorem compileFirToMutable_entry_backward
       have hnsLen : ns.length = fd.params.length := by
         have hlen := congrArg List.length hlenArgs
         simpa using hlen.symm
-      simp only [letE, optNoneE, MutExpr.map, MutPattern.map, List.map_nil] at hbodyEv
+      simp only [letE, freeListsInitE, optNoneOfE,
+        MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hbodyEv
       cases hbodyEv with
       | letValue halloc hpat hwrap =>
-        obtain ⟨vOpt, hMid0, rMid0, hvOpt, hmvFl, hsMid0⟩ := evalExpr_alloc_inv halloc
-        cases hvOpt with
-        | construct hnil =>
-          cases hnil
-          simp only [MutPattern.bindings, Option.some.injEq] at hpat
-          subst hpat
-          subst hmvFl
-          subst hsMid0
-          simp only [MutValue.type, List.length_nil, List.nil_append, List.cons_append] at hwrap
-          have hflValEq : (MutValue.mutPtr (MutTy.enum optCellEnumName) 0 : MutSourceValue F) = flPtr := rfl
-          have hoptValEq : (MutValue.construct optCellEnumName "None" [] : MutSourceValue F) =
-              encOptCell (fun _ => 0) none := rfl
-          rw [hflValEq, hoptValEq] at hwrap
-          have hrangeEq : List.range fd.params.length = List.range' 0 fd.params.length :=
-            List.range_eq_range'
-          rw [hrangeEq] at hwrap
-          obtain ⟨locals', argVals, hargLen, hflLoc', _, hargLoc, hencs, hmatch⟩ :=
-            evalExpr_entryWrapArgs_backward (ctors := P.source.ctors) (cellAddr := fun _ => 0)
-              hp sc hns fd.params.length 0 _ (by omega) (fun j hj _ => by
-                simp only [List.find?_cons, beq_false_of_ne (flParamName_ne_entryParamName j)]
-                have hlu := lookup_zip_append_getElem
-                  (vs := ns.map fun (n : Nat) => (MutValue.field (n : F) : MutSourceValue F))
-                  (rest := [])
-                  (entryParamName_nodup fd.params.length)
-                  (by simp [hnsLen]) j (by simp [← hnsLen, hj])
-                rw [← hrangeEq]
-                simpa using hlu) hwrap
-          have hflLoc'' : locals'.find? (·.1 == flParamName) = some (flParamName, flPtr) := by
-            rw [hflLoc']; simp
-          have htakeNs : (ns.drop 0).take fd.params.length = ns := by simp [hnsLen]
-          rw [htakeNs] at hencs
-          simp only [MutExpr.map, MutPattern.map, pValN, pValC0, varE, List.map_cons,
-            List.map_nil] at hmatch
-          cases hmatch with
-          | @matchValue _ _ _ _ midStore _ _ _ _ _ hcall hsel hbr =>
-            rcases midStore with ⟨heapMid, ramMid⟩
-            cases hcall with
-            | call hargsCall hfnCall =>
-              cases hargsCall with
-              | cons hflArg hnumArgs =>
-                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflArg hflLoc''
-                obtain ⟨hsEq, hnumVals⟩ := evalArgs_entry_locals (argVals := argVals)
-                  (fun j hj => by simpa using hargLoc j hj)
-                  fd.params.length 0 (by omega) hnumArgs
-                have htakeArgs : (argVals.drop 0).take fd.params.length = argVals := by
-                  simp [hargLen]
-                rw [hsEq, hnumVals, htakeArgs] at hfnCall
-                have hram0 : RamRel P.source.ctors PhysState.empty (fun _ => 0)
-                    [encOptCell (F := F) (fun _ => 0) none] :=
-                  ramRel_empty P.source.ctors
-                have hlenLit : (IxCC.Own.Plain.litArgs ns).length = fd.params.length := by
-                  simpa [IxCC.Own.Plain.litArgs] using hnsLen
-                have hbal0 : Balance ({} : IxCC.Own.Heap false) (fun _ => 0)
-                    (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) := by
-                  simpa [selectOwnedVals_all_false _ _ hbrwAll] using
-                    IxCC.Own.Plain.balance_lits_empty ns
-                have hbrw0 : ∀ v, v ∈ selectBorrowedVals (P.borrows.getD exp [])
-                    (IxCC.Own.Plain.litArgs ns) → ReachableFrom ({} : IxCC.Own.Heap false) (fun _ => 0) v := by
-                  intro v hv; simp [selectBorrowedVals_all_false _ _ hbrwAll] at hv
-                have huniq0 : ∀ v, v ∈ selectUniqueVals (P.borrows.getD exp [])
-                    (P.uniqs.getD exp ([], false)).1 (IxCC.Own.Plain.litArgs ns) →
-                    UniqVal P.source.ctors ({} : IxCC.Own.Heap false) (fun _ => 0)
-                      (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) v
-                      (!mapHasEnsureUnique P.bodies) := by
-                  intro v hv; simp [selectUniqueVals_all_false _ _ _ huniqAll] at hv
-                have hdun0 : ∀ v, v ∈ selectUniqueVals (P.borrows.getD exp [])
-                    (zipAnd (P.uniqs.getD exp ([], false)).1 (sigs.duns.getD exp ([], false)).1)
-                    (IxCC.Own.Plain.litArgs ns) →
-                    DunVal P.source.ctors ({} : IxCC.Own.Heap false) (fun _ => 0)
-                      (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) v
-                      (!mapHasEnsureUnique P.bodies) := by
-                  intro v hv; simp [selectUniqueVals_all_false _ _ _ hdunAll] at hv
-                obtain ⟨hheapMid, k, w, rv, H', st', φ', fl', pv, cellAddr',
-                    hfirCall, hownCall, hden, _, _, _, _, hvr, henc, _, _, _⟩ :=
-                  lowerOwnPlain_call_backward (F := F) sc
-                    (allowUniqReset := !mapHasEnsureUnique P.bodies) (duns := sigs.duns)
-                    (by rw [hPsrc]; exact hdom)
-                    (by rw [hPsrc]; exact hpins)
-                    (by rw [hPsrc]; exact hbodies)
-                    hlow htc
-                    (by rw [hPsrc]; exact hexpLt)
-                    (by rw [hPsrc]; exact hfd)
-                    hlenLit IxCC.Own.Rc.heapOk_empty SimHeap.empty hram0
-                    (canonicalCtors_empty P.source.ctors)
-                    (IxCC.Own.Plain.dens_lits {} ns)
-                    (litArgs_valRel ns) hencs (litArgs_canonicalCtor P.source.ctors ns)
-                    hbal0 hbrw0 huniq0 hdun0
-                    (IsoClosed.empty {})
-                    (fun _ h => False.elim h)
-                    hfnCall
-                rw [hPsrc] at hfirCall henc
-                cases henc with
-                | @nat m lo hi hU64 =>
-                  have hrvEq : rv = .lit (.nat m) := by
-                    cases rv <;> simp [ValRel] at hvr; exact congrArg RVal.lit hvr.symm
-                  subst hrvEq
-                  have hwEq : w = .lit (.nat m) := by
-                    simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
-                      Option.some.injEq] at hden
-                    exact hden.symm
-                  subst hwEq
-                  simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
-                  obtain ⟨rfl, rfl⟩ := hsel
-                  obtain ⟨_, _, _, _, hvLo, hvHi, hfnPack⟩ := evalExpr_call2_inv hbr
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLo rfl
-                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHi rfl
-                  obtain ⟨hheapFin, _, hmCast, hresEq⟩ :=
-                    PrimSpec.p_field_of_u64_sound hp sc hU64 hfnPack
-                  have hrEq : r = (m : F) := by cases hresEq; rfl
-                  have hheapEq : heap = [] := hheapFin.trans hheapMid
-                  exact ⟨hheapEq, k, .lit (.nat m), .lit (.nat m), H', hfirCall, hownCall, hden,
-                    Or.inl ⟨m, hmCast, rfl, hrEq⟩⟩
-                | @ctor0 c idx entry _ hce har0 _ =>
-                  have hrvEq : rv = .ctor0 c := by
-                    cases rv <;> simp [ValRel] at hvr; exact congrArg RVal.ctor0 hvr.symm
-                  subst hrvEq
-                  have hwEq : w = .ctor c [] := by
-                    simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
-                      Option.some.injEq] at hden
-                    exact hden.symm
-                  subst hwEq
-                  simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
-                  obtain ⟨rfl, rfl⟩ := hsel
-                  obtain ⟨hfr, hstFin⟩ := evalExpr_var_eq hbr rfl
-                  have hrEq : r = (idx : F) := by cases hfr; rfl
-                  have hheapEq : heap = [] := (Prod.mk.inj hstFin).1.trans hheapMid
-                  exact ⟨hheapEq, k, .ctor c [], .ctor0 c, H', hfirCall, hownCall, hden,
-                    Or.inr ⟨c, idx, entry, rfl, hce, har0, hrEq⟩⟩
-                | arr0 | ptr _ | erased =>
-                  simp [selectArm, MutPattern.bindings] at hsel
-                  obtain ⟨rfl, rfl⟩ := hsel
-                  exact False.elim (trapFieldE_impossible hbr)
+        obtain ⟨vFl, hMid0, rMid0, hvFl, hmvFl, hsMid0⟩ := evalExpr_alloc_inv halloc
+        cases hvFl with
+        | tuple hflItems =>
+          cases hflItems with
+          | cons hS hfl1 =>
+            cases hfl1 with
+            | cons hM hfl2 =>
+              cases hfl2 with
+              | cons hL hflNil =>
+                cases hflNil
+                obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hS
+                obtain ⟨rfl, rfl⟩ := evalExpr_construct0_inv hM
+                obtain ⟨rfl, hstL⟩ := evalExpr_construct0_inv hL
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj hstL
+                simp only [MutPattern.bindings, Option.some.injEq] at hpat
+                subst hpat
+                subst hmvFl
+                subst hsMid0
+                simp only [MutValue.type, optCellEnumNameOf, List.map_cons, List.map_nil,
+                  List.length_nil, List.nil_append, List.cons_append] at hwrap
+                have hflValEq : (MutValue.mutPtr
+                    (MutTy.tuple [MutTy.enum optCellSEnumName, MutTy.enum optCellMEnumName,
+                      MutTy.enum optCellLEnumName]) 0 : MutSourceValue F) = flPtr := rfl
+                have hflInitEq : (MutValue.tuple
+                    [.construct optCellSEnumName "None" [],
+                     .construct optCellMEnumName "None" [],
+                     .construct optCellLEnumName "None" []] : MutSourceValue F) =
+                    encFreeLists (fun _ => 0) PhysState.empty := rfl
+                rw [hflValEq, hflInitEq] at hwrap
+                have hrangeEq : List.range fd.params.length = List.range' 0 fd.params.length :=
+                  List.range_eq_range'
+                rw [hrangeEq] at hwrap
+                obtain ⟨locals', argVals, hargLen, hflLoc', _, hargLoc, hencs, hmatch⟩ :=
+                  evalExpr_entryWrapArgs_backward (ctors := P.source.ctors)
+                    (cellAddr := fun _ => 0) (cellClass := fun _ => .small)
+                    hp sc hns fd.params.length 0 _ (by omega) (fun j hj _ => by
+                      simp only [List.find?_cons, beq_false_of_ne (flParamName_ne_entryParamName j)]
+                      have hlu := lookup_zip_append_getElem
+                        (vs := ns.map fun (n : Nat) => (MutValue.field (n : F) : MutSourceValue F))
+                        (rest := [])
+                        (entryParamName_nodup fd.params.length)
+                        (by simp [hnsLen]) j (by simp [← hnsLen, hj])
+                      rw [← hrangeEq]
+                      simpa using hlu) hwrap
+                have hflLoc'' : locals'.find? (·.1 == flParamName) = some (flParamName, flPtr) := by
+                  rw [hflLoc']; simp
+                have htakeNs : (ns.drop 0).take fd.params.length = ns := by simp [hnsLen]
+                rw [htakeNs] at hencs
+                simp only [MutExpr.map, MutPattern.map, pValN, pValC0, varE, List.map_cons,
+                  List.map_nil] at hmatch
+                cases hmatch with
+                | @matchValue _ _ _ _ midStore _ _ _ _ _ hcall hsel hbr =>
+                  rcases midStore with ⟨heapMid, ramMid⟩
+                  cases hcall with
+                  | call hargsCall hfnCall =>
+                    cases hargsCall with
+                    | cons hflArg hnumArgs =>
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hflArg hflLoc''
+                      obtain ⟨hsEq, hnumVals⟩ := evalArgs_entry_locals (argVals := argVals)
+                        (fun j hj => by simpa using hargLoc j hj)
+                        fd.params.length 0 (by omega) hnumArgs
+                      have htakeArgs : (argVals.drop 0).take fd.params.length = argVals := by
+                        simp [hargLen]
+                      rw [hsEq, hnumVals, htakeArgs] at hfnCall
+                      have hram0 : RamRel P.source.ctors PhysState.empty (fun _ => 0) (fun _ => .small)
+                          [encFreeLists (F := F) (fun _ => 0) PhysState.empty] :=
+                        ramRel_empty P.source.ctors
+                      have hlenLit : (IxCC.Own.Plain.litArgs ns).length = fd.params.length := by
+                        simpa [IxCC.Own.Plain.litArgs] using hnsLen
+                      have hbal0 : Balance ({} : IxCC.Own.Heap false) (fun _ => 0)
+                          (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) := by
+                        simpa [selectOwnedVals_all_false _ _ hbrwAll] using
+                          IxCC.Own.Plain.balance_lits_empty ns
+                      have hbrw0 : ∀ v, v ∈ selectBorrowedVals (P.borrows.getD exp [])
+                          (IxCC.Own.Plain.litArgs ns) → ReachableFrom ({} : IxCC.Own.Heap false) (fun _ => 0) v := by
+                        intro v hv; simp [selectBorrowedVals_all_false _ _ hbrwAll] at hv
+                      have huniq0 : ∀ v, v ∈ selectUniqueVals (P.borrows.getD exp [])
+                          (P.uniqs.getD exp ([], false)).1 (IxCC.Own.Plain.litArgs ns) →
+                          UniqVal P.source.ctors ({} : IxCC.Own.Heap false) (fun _ => 0)
+                            (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) v
+                            (!mapHasEnsureUnique P.bodies) := by
+                        intro v hv; simp [selectUniqueVals_all_false _ _ _ huniqAll] at hv
+                      have hdun0 : ∀ v, v ∈ selectUniqueVals (P.borrows.getD exp [])
+                          (zipAnd (P.uniqs.getD exp ([], false)).1 (sigs.duns.getD exp ([], false)).1)
+                          (IxCC.Own.Plain.litArgs ns) →
+                          DunVal P.source.ctors ({} : IxCC.Own.Heap false) (fun _ => 0)
+                            (selectOwnedVals (P.borrows.getD exp []) (IxCC.Own.Plain.litArgs ns)) v
+                            (!mapHasEnsureUnique P.bodies) := by
+                        intro v hv; simp [selectUniqueVals_all_false _ _ _ hdunAll] at hv
+                      obtain ⟨hheapMid, k, w, rv, H', st', φ', fl', pv, cellAddr', cellClass',
+                          hfirCall', hownCall, hden, _, _, _, _, hvr, henc, _, _, _⟩ :=
+                        lowerOwnPlain_call_backward (F := F) sc
+                          (allowUniqReset := !mapHasEnsureUnique P.bodies) (duns := sigs.duns)
+                          (by rw [hPsrc]; exact hdom)
+                          (by rw [hPsrc]; exact hpins)
+                          (by rw [hPsrc]; exact hbodies)
+                          hlow htc
+                          (by rw [hPsrc]; exact hexpLt')
+                          (by rw [hPsrc]; exact hfd)
+                          hlenLit IxCC.Own.Rc.heapOk_empty SimHeap.empty hram0
+                          (canonicalCtors_empty P.source.ctors)
+                          (IxCC.Own.Plain.dens_lits {} ns)
+                          (litArgs_valRel ns) hencs (litArgs_canonicalCtor P.source.ctors ns)
+                          hbal0 hbrw0 huniq0 hdun0
+                          (IsoClosed.empty {})
+                          (fun _ h => False.elim h)
+                          hfnCall
+                      rw [hPsrc] at hfirCall' henc
+                      have hfirCall : IxCC.Fir.evalCall fir k exp (IxCC.Fir.litArgs ns) = .ok w := by
+                        rwa [dcePurePrimFir_evalCall_eq] at hfirCall'
+                      rw [dcePurePrimFir_ctors] at henc
+                      cases henc with
+                      | @nat m lo hi hU64 =>
+                        have hrvEq : rv = .lit (.nat m) := by
+                          cases rv <;> simp [ValRel] at hvr; exact congrArg RVal.lit hvr.symm
+                        subst hrvEq
+                        have hwEq : w = .lit (.nat m) := by
+                          simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
+                            Option.some.injEq] at hden
+                          exact hden.symm
+                        subst hwEq
+                        simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
+                        obtain ⟨rfl, rfl⟩ := hsel
+                        obtain ⟨_, _, _, _, hvLo, hvHi, hfnPack⟩ := evalExpr_call2_inv hbr
+                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvLo rfl
+                        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvHi rfl
+                        obtain ⟨hheapFin, _, hmCast, hresEq⟩ :=
+                          PrimSpec.p_field_of_u64_sound hp sc hU64 hfnPack
+                        have hrEq : r = (m : F) := by cases hresEq; rfl
+                        have hheapEq : heap = [] := hheapFin.trans hheapMid
+                        exact ⟨hheapEq, k, .lit (.nat m), .lit (.nat m), H', hfirCall, hownCall, hden,
+                          Or.inl ⟨m, hmCast, rfl, hrEq⟩⟩
+                      | @ctor0 c idx entry _ hce har0 _ =>
+                        have hrvEq : rv = .ctor0 c := by
+                          cases rv <;> simp [ValRel] at hvr; exact congrArg RVal.ctor0 hvr.symm
+                        subst hrvEq
+                        have hwEq : w = .ctor c [] := by
+                          simp only [IxCC.Own.Proof.Den, IxCC.Own.Heap.value?, IxCC.Own.toFir,
+                            Option.some.injEq] at hden
+                          exact hden.symm
+                        subst hwEq
+                        simp [selectArm, MutPattern.bindings, MutPattern.bindingsList] at hsel
+                        obtain ⟨rfl, rfl⟩ := hsel
+                        obtain ⟨hfr, hstFin⟩ := evalExpr_var_eq hbr rfl
+                        have hrEq : r = (idx : F) := by cases hfr; rfl
+                        have hheapEq : heap = [] := (Prod.mk.inj hstFin).1.trans hheapMid
+                        exact ⟨hheapEq, k, .ctor c [], .ctor0 c, H', hfirCall, hownCall, hden,
+                          Or.inr ⟨c, idx, entry, rfl, hce, har0, hrEq⟩⟩
+                      | arr0 =>
+                        simp [selectArm, MutPattern.bindings] at hsel
+                        obtain ⟨rfl, rfl⟩ := hsel
+                        exact False.elim (trapFieldE_impossible hbr)
+                      | ptr _ =>
+                        simp [selectArm, MutPattern.bindings,
+                          (valPtrCtorOf_ne_N _).symm, (valPtrCtorOf_ne_C0 _).symm] at hsel
+                        obtain ⟨rfl, rfl⟩ := hsel
+                        exact False.elim (trapFieldE_impossible hbr)
+                      | erased =>
+                        simp [selectArm, MutPattern.bindings] at hsel
+                        obtain ⟨rfl, rfl⟩ := hsel
+                        exact False.elim (trapFieldE_impossible hbr)
     · obtain ⟨_, hfindNone, _, _, _⟩ := mapCase
       rw [hfindEntry] at hfindNone; cases hfindNone
 
@@ -9613,6 +11480,95 @@ theorem compileFirToMutable_stark_sound_goldilocks_general
   cases hrep
   exact (compileFirToMutable_entry_backward PrimSpec.goldilocks_smallCast hcomp htc hexp hexpLt hns heval).2
 
+/-- **Optimized Goldilocks STARK circuit soundness (`compileFirToMutable_opt_stark_sound_goldilocks`):**
+End-to-end capstone composing certified circuit optimization (`checkMutSystemOpt`) and
+`Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks` directly with
+`compileFirToMutable_entry_backward`: any accepted trace of a certified optimized,
+column-shared, lookup-merged `MutSystem` over Goldilocks implies exact `.ok` evaluation
+in BOTH `IxCC.Fir.evalCall` (on the original `fir`) and `IxCC.Own.Plain.evalCall`, matching
+the decoded output via `ScalarOutputMatch`. -/
+theorem compileFirToMutable_opt_stark_sound_goldilocks
+    {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
+    {origSys optSys : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
+    {cert : Aiur.Mutable.Circuit.MutOptCert PrimSpec.GF}
+    (hcomp : compileFirToMutable fir = .ok (P, prog))
+    (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok origSys)
+    (hopt : Aiur.Mutable.Circuit.checkMutSystemOpt origSys optSys cert = true)
+    {i : Nat} {exp : IxCC.Fir.FunId}
+    (hentry : checkEntry (prog.toField PrimSpec.GF) (entryName i) = .ok ())
+    (hexp : fir.exports[i]? = some exp)
+    (hexpLt : exp < fir.size)
+    {ns : List Nat}
+    (hns : ∀ n ∈ ns, n < fieldEntryLimit)
+    {wires : List (Aiur.Mutable.MutWireValue PrimSpec.GF)}
+    {output : Aiur.Mutable.MutWireValue PrimSpec.GF}
+    {tOut r : PrimSpec.GF}
+    (optTrace : Aiur.Mutable.Circuit.AcceptedMutTrace optSys
+      ⟨entryName i, wires, output, some (0, tOut)⟩)
+    (hlen : optTrace.mutRows.length ≤ 2 ^ 39)
+    (hramBound : ∀ c ∈ origSys.chips, c.isMutable = true → 1 + c.ramOps.length ≤ 32)
+    (hsliceRows : optTrace.totalSliceInitRows ≤ 2 ^ 39)
+    (hargs : Aiur.Mutable.Circuit.Compiler.DecodesValues
+      (prog.toField PrimSpec.GF).enums wires
+      (Aiur.Mutable.Circuit.entryValues (ns.map fun n => .field (n : PrimSpec.GF))))
+    (hres : output.decode (prog.toField PrimSpec.GF).enums = some (.field r)) :
+    ∃ (k : Nat) (w : IxCC.Fir.Val) (rv : IxCC.Own.RVal) (H' : IxCC.Own.Heap false),
+      IxCC.Fir.evalCall fir k exp (IxCC.Fir.litArgs ns) = .ok w ∧
+      IxCC.Own.Plain.evalCall P k exp (IxCC.Own.Plain.litArgs ns) {} = .ok (rv, H') ∧
+      IxCC.Own.Proof.Den H' rv w ∧
+      ScalarOutputMatch fir.ctors w r := by
+  have htc : typecheck (prog.toField PrimSpec.GF) = .ok () :=
+    (Aiur.Mutable.Circuit.compile_stages hsys).1
+  obtain ⟨source, heap, ram, _, heval, _, hrep⟩ :=
+    Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks hsys hopt hentry optTrace
+      hlen hramBound hsliceRows hargs hres
+  cases hrep
+  exact (compileFirToMutable_entry_backward PrimSpec.goldilocks_smallCast hcomp htc hexp hexpLt hns heval).2
+
+/-- **General Optimized Goldilocks STARK circuit soundness
+(`compileFirToMutable_opt_stark_sound_goldilocks_general`):**
+Same end-to-end optimized STARK capstone with the direct total timestamp budget
+`optTrace.totalOwnTicks ≤ 2 ^ 56` (via `Aiur.Mutable.Circuit.optimized_mutable_circuit_sound`),
+accommodating arbitrarily large user and array-runtime chips. -/
+theorem compileFirToMutable_opt_stark_sound_goldilocks_general
+    {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
+    {origSys optSys : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
+    {cert : Aiur.Mutable.Circuit.MutOptCert PrimSpec.GF}
+    (hcomp : compileFirToMutable fir = .ok (P, prog))
+    (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok origSys)
+    (hopt : Aiur.Mutable.Circuit.checkMutSystemOpt origSys optSys cert = true)
+    {i : Nat} {exp : IxCC.Fir.FunId}
+    (hentry : checkEntry (prog.toField PrimSpec.GF) (entryName i) = .ok ())
+    (hexp : fir.exports[i]? = some exp)
+    (hexpLt : exp < fir.size)
+    {ns : List Nat}
+    (hns : ∀ n ∈ ns, n < fieldEntryLimit)
+    {wires : List (Aiur.Mutable.MutWireValue PrimSpec.GF)}
+    {output : Aiur.Mutable.MutWireValue PrimSpec.GF}
+    {tOut r : PrimSpec.GF}
+    (optTrace : Aiur.Mutable.Circuit.AcceptedMutTrace optSys
+      ⟨entryName i, wires, output, some (0, tOut)⟩)
+    (hticks : optTrace.totalOwnTicks ≤ 2 ^ 56)
+    (hargs : Aiur.Mutable.Circuit.Compiler.DecodesValues
+      (prog.toField PrimSpec.GF).enums wires
+      (Aiur.Mutable.Circuit.entryValues (ns.map fun n => .field (n : PrimSpec.GF))))
+    (hres : output.decode (prog.toField PrimSpec.GF).enums = some (.field r)) :
+    ∃ (k : Nat) (w : IxCC.Fir.Val) (rv : IxCC.Own.RVal) (H' : IxCC.Own.Heap false),
+      IxCC.Fir.evalCall fir k exp (IxCC.Fir.litArgs ns) = .ok w ∧
+      IxCC.Own.Plain.evalCall P k exp (IxCC.Own.Plain.litArgs ns) {} = .ok (rv, H') ∧
+      IxCC.Own.Proof.Den H' rv w ∧
+      ScalarOutputMatch fir.ctors w r := by
+  have htc : typecheck (prog.toField PrimSpec.GF) = .ok () :=
+    (Aiur.Mutable.Circuit.compile_stages hsys).1
+  have hSmall : Aiur.Mutable.Circuit.OfflineRam.SmallCast PrimSpec.GF (optTrace.totalOwnTicks + 2 ^ 50) :=
+    Aiur.Mutable.Circuit.OfflineRam.smallCast_zmod Aiur.Library.U32.Goldilocks.modulus (by
+      have hmod : Aiur.Library.U32.Goldilocks.modulus = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+      omega)
+  obtain ⟨source, heap, ram, _, heval, _, hrep⟩ :=
+    Aiur.Mutable.Circuit.optimized_mutable_circuit_sound hsys hopt hentry optTrace hSmall hargs hres
+  cases hrep
+  exact (compileFirToMutable_entry_backward PrimSpec.goldilocks_smallCast hcomp htc hexp hexpLt hns heval).2
+
 end EntryAndStark
 
 /-! ## 6. Concrete Goldilocks Non-Vacuity Witness (`compileFirToMutable_entry_backward_nonvacuity`) -/
@@ -9631,186 +11587,6 @@ def nvConstFir : IxCC.Fir.Program :=
     exports := [0]
     ctors := []
     known := {} }
-
-private theorem mem_fst_of_mem_zipIdx_local {α : Type} :
-    ∀ (l : List α) (n : Nat) (p : α × Nat), p ∈ l.zipIdx n → p.1 ∈ l
-  | [], _, _, h => by cases h
-  | x :: xs, n, p, h => by
-    simp only [List.zipIdx_cons, List.mem_cons] at h
-    rcases h with rfl | h'
-    · exact List.mem_cons_self
-    · exact List.mem_cons_of_mem x (mem_fst_of_mem_zipIdx_local xs (n + 1) p h')
-
-private theorem checkTables_eq_of_primTables {F : Type} [NatCast F] [DecidableEq F]
-    {prog : MutProgram F}
-    (htbls : prog.tables = (PrimSpec.primProgram.toField F).tables)
-    (hmaps : prog.maps = (PrimSpec.primProgram.toField F).maps) :
-    checkTables prog = checkTables (PrimSpec.primProgram.toField F) := by
-  have hfind : ∀ name, prog.findTable? name = (PrimSpec.primProgram.toField F).findTable? name := by
-    intro name; simp [MutProgram.findTable?, htbls]
-  have htblEq : ∀ t ∈ (PrimSpec.primProgram.toField F).tables,
-      checkTable prog t = checkTable (PrimSpec.primProgram.toField F) t := by
-    intro t ht
-    simp only [PrimSpec.primProgram, MutProgram.toField, MutProgram.map, PrimSpec.primTables,
-      List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht
-    have hforEq : ∀ (rows : List (MutConstant F × Nat)),
-        (∀ p ∈ rows, checkTableRow prog t p = checkTableRow (PrimSpec.primProgram.toField F) t p) →
-        (for entry in rows do checkTableRow prog t entry) =
-        (for entry in rows do checkTableRow (PrimSpec.primProgram.toField F) t entry) := by
-      intro rows hrow
-      induction rows with
-      | nil => rfl
-      | cons p ps ih =>
-        simp only [List.forIn_cons]
-        rw [hrow p List.mem_cons_self]
-        cases checkTableRow (PrimSpec.primProgram.toField F) t p with
-        | error e => rfl
-        | ok u => exact ih (fun q hq => hrow q (List.mem_cons_of_mem p hq))
-    have hrowIn : ∀ (n : Nat) (p : MutConstant F × Nat),
-        p ∈ ((PrimSpec.rangeInRows n).map (MutConstant.map (Nat.cast : Nat → F))).zipIdx →
-        p.1.wellFormed prog.enums = p.1.wellFormed (PrimSpec.primProgram.toField F).enums := by
-      intro n p hp
-      rcases p with ⟨row, idx⟩
-      have hmem : row ∈ (PrimSpec.rangeInRows n).map (MutConstant.map (Nat.cast : Nat → F)) :=
-        mem_fst_of_mem_zipIdx_local _ 0 (row, idx) hp
-      simp only [PrimSpec.rangeInRows, List.mem_map, List.mem_range] at hmem
-      rcases hmem with ⟨_, ⟨_, _, rfl⟩, rfl⟩
-      simp [MutConstant.map, MutValue.wellFormed]
-    have hrowOut : ∀ (n : Nat) (p : MutConstant F × Nat),
-        p ∈ ((PrimSpec.rangeOutRows n).map (MutConstant.map (Nat.cast : Nat → F))).zipIdx →
-        p.1.wellFormed prog.enums = p.1.wellFormed (PrimSpec.primProgram.toField F).enums := by
-      intro n p hp
-      rcases p with ⟨row, idx⟩
-      have hmem : row ∈ (PrimSpec.rangeOutRows n).map (MutConstant.map (Nat.cast : Nat → F)) :=
-        mem_fst_of_mem_zipIdx_local _ 0 (row, idx) hp
-      simp only [PrimSpec.rangeOutRows, List.mem_map, List.mem_replicate] at hmem
-      rcases hmem with ⟨_, ⟨_, rfl⟩, rfl⟩
-      simp [MutConstant.map, MutValue.wellFormed]
-    have hrowNibIn : ∀ (p : MutConstant F × Nat),
-        p ∈ (PrimSpec.nibbleBitopsInRows.map (MutConstant.map (Nat.cast : Nat → F))).zipIdx →
-        p.1.wellFormed prog.enums = p.1.wellFormed (PrimSpec.primProgram.toField F).enums := by
-      intro p hp
-      rcases p with ⟨row, idx⟩
-      have hmem : row ∈ PrimSpec.nibbleBitopsInRows.map (MutConstant.map (Nat.cast : Nat → F)) :=
-        mem_fst_of_mem_zipIdx_local _ 0 (row, idx) hp
-      simp only [PrimSpec.nibbleBitopsInRows, List.mem_map, List.mem_range] at hmem
-      rcases hmem with ⟨_, ⟨_, _, rfl⟩, rfl⟩
-      simp [MutConstant.map, MutValue.wellFormed]
-    have hrowNibOut : ∀ (p : MutConstant F × Nat),
-        p ∈ (PrimSpec.nibbleBitopsOutRows.map (MutConstant.map (Nat.cast : Nat → F))).zipIdx →
-        p.1.wellFormed prog.enums = p.1.wellFormed (PrimSpec.primProgram.toField F).enums := by
-      intro p hp
-      rcases p with ⟨row, idx⟩
-      have hmem : row ∈ PrimSpec.nibbleBitopsOutRows.map (MutConstant.map (Nat.cast : Nat → F)) :=
-        mem_fst_of_mem_zipIdx_local _ 0 (row, idx) hp
-      simp only [PrimSpec.nibbleBitopsOutRows, List.mem_map, List.mem_range] at hmem
-      rcases hmem with ⟨_, ⟨_, _, rfl⟩, rfl⟩
-      simp [MutConstant.map, MutValue.wellFormed]
-    have hrowPowOut : ∀ (p : MutConstant F × Nat),
-        p ∈ (PrimSpec.pow2U32OutRows.map (MutConstant.map (Nat.cast : Nat → F))).zipIdx →
-        p.1.wellFormed prog.enums = p.1.wellFormed (PrimSpec.primProgram.toField F).enums := by
-      intro p hp
-      rcases p with ⟨row, idx⟩
-      have hmem : row ∈ PrimSpec.pow2U32OutRows.map (MutConstant.map (Nat.cast : Nat → F)) :=
-        mem_fst_of_mem_zipIdx_local _ 0 (row, idx) hp
-      simp only [PrimSpec.pow2U32OutRows, List.mem_map, List.mem_range] at hmem
-      rcases hmem with ⟨_, ⟨_, _, rfl⟩, rfl⟩
-      simp [MutConstant.map]
-    have hpf : ∀ (ty : MutTy),
-        ty ∈ [MutTy.field, .tuple [], .tuple [.field], .tuple [.field, .field],
-              .tuple [.field, .field, .field]] →
-        (ty.checkNames prog.enums = ty.checkNames (PrimSpec.primProgram.toField F).enums ∧
-         ∀ s, requirePointerFree prog.enums s ty =
-           requirePointerFree (PrimSpec.primProgram.toField F).enums s ty) := by
-      intro ty hty
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hty
-      rcases hty with rfl | rfl | rfl | rfl | rfl <;>
-        exact ⟨by simp [MutTy.checkNames], fun s => by
-          simp [requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
-            MutDeclarations.expand, MutTy.layoutWith, MutTy.checkNames]⟩
-    have hpf_f := hpf .field (by simp)
-    have hpf_t0 := hpf (.tuple []) (by simp)
-    have hpf_t1 := hpf (.tuple [.field]) (by simp)
-    have hpf_t2 := hpf (.tuple [.field, .field]) (by simp)
-    have hpf_t3 := hpf (.tuple [.field, .field, .field]) (by simp)
-    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · unfold checkTable
-      simp only [PrimSpec.u8RangeInTable, hpf_t1.1, hpf_t1.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowIn 256 p hp]
-    · unfold checkTable
-      simp only [PrimSpec.u8RangeOutTable, hpf_t0.1, hpf_t0.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowOut 256 p hp]
-    · unfold checkTable
-      simp only [PrimSpec.u7RangeInTable, hpf_t1.1, hpf_t1.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowIn 128 p hp]
-    · unfold checkTable
-      simp only [PrimSpec.u7RangeOutTable, hpf_t0.1, hpf_t0.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowOut 128 p hp]
-    · unfold checkTable
-      simp only [PrimSpec.nibbleBitopsInTable, hpf_t2.1, hpf_t2.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowNibIn p hp]
-    · unfold checkTable
-      simp only [PrimSpec.nibbleBitopsOutTable, hpf_t3.1, hpf_t3.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowNibOut p hp]
-    · unfold checkTable
-      simp only [PrimSpec.pow2U32InTable, hpf_t1.1, hpf_t1.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowIn 32 p hp]
-    · unfold checkTable
-      simp only [PrimSpec.pow2U32OutTable, hpf_f.1, hpf_f.2]
-      congr 1; funext _; congr 1; funext _
-      exact hforEq _ fun p hp => by simp [checkTableRow, hrowPowOut p hp]
-  have hmapEq : ∀ m ∈ (PrimSpec.primProgram.toField F).maps,
-      checkMap prog m = checkMap (PrimSpec.primProgram.toField F) m := by
-    intro m hm
-    simp only [PrimSpec.primProgram, MutProgram.toField, MutProgram.map, PrimSpec.primMaps,
-      List.mem_cons, List.not_mem_nil, or_false] at hm
-    rcases hm with rfl | rfl | rfl | rfl <;>
-      simp [checkMap, PrimSpec.u8RangeMap, PrimSpec.u7RangeMap, PrimSpec.nibbleBitopsMap,
-        PrimSpec.pow2U32Map, hfind, MutTy.checkNames, requirePointerFree, MutTy.pointerFree,
-        MutDeclarations.layout, MutDeclarations.expand, MutTy.layoutWith, findDuplicate]
-  have hforT : ∀ (ts : List (MutTable F)),
-      (∀ t ∈ ts, checkTable prog t = checkTable (PrimSpec.primProgram.toField F) t) →
-      (forIn ts PUnit.unit fun table _ => do checkTable prog table; pure (.yield ())) =
-      (forIn ts PUnit.unit fun table _ => do
-        checkTable (PrimSpec.primProgram.toField F) table; pure (.yield ())) := by
-    intro ts hts
-    induction ts with
-    | nil => rfl
-    | cons t ts ih =>
-      simp only [List.forIn_cons]
-      rw [hts t List.mem_cons_self]
-      cases checkTable (PrimSpec.primProgram.toField F) t with
-      | error e => rfl
-      | ok u => exact ih (fun x hx => hts x (List.mem_cons_of_mem t hx))
-  have hforM : ∀ (ms : List MutMapDecl),
-      (∀ m ∈ ms, checkMap prog m = checkMap (PrimSpec.primProgram.toField F) m) →
-      (for map in ms do checkMap prog map) =
-      (for map in ms do checkMap (PrimSpec.primProgram.toField F) map) := by
-    intro ms hms
-    induction ms with
-    | nil => rfl
-    | cons m ms ih =>
-      simp only [List.forIn_cons]
-      rw [hms m List.mem_cons_self]
-      cases checkMap (PrimSpec.primProgram.toField F) m with
-      | error e => rfl
-      | ok u => exact ih (fun x hx => hms x (List.mem_cons_of_mem m hx))
-  unfold checkTables
-  rw [htbls, hmaps]
-  cases findDuplicate ((PrimSpec.primProgram.toField F).tables.map (·.name)) [] with
-  | some _ => rfl
-  | none =>
-    dsimp only
-    congr 1
-    · exact hforT _ htblEq
-    · funext _; exact hforM _ hmapEq
 
 private theorem natDigits_zero : natDigits 0 = ['0'] := by
   unfold natDigits; rfl
@@ -10460,11 +12236,11 @@ private theorem inferType_mono_of_empty_enums {α : Type}
         exact hok
       | cons e rest =>
         simp only [inferTypes] at hok ⊢
-        obtain ⟨t1, ht1, hrest1⟩ := Aiur.except_bind_ok.mp hok
-        obtain ⟨ts', hts', hret⟩ := Aiur.except_bind_ok.mp hrest1
-        rw [ih.1 e locals t1 (by simp at hsz; omega) ht1]
+        obtain ⟨t, ht, hrest1⟩ := Aiur.except_bind_ok.mp hok
+        obtain ⟨ts, hts, hret⟩ := Aiur.except_bind_ok.mp hrest1
+        rw [ih.1 e locals t (by simp at hsz; omega) ht]
         simp only [bind, Except.bind]
-        rw [ih.2.1 rest locals ts' (by simp at hsz; omega) hts']
+        rw [ih.2.1 rest locals ts (by simp at hsz; omega) hts]
         exact hret
     · intro arms locals scrut res hsz hok
       cases arms with
@@ -10487,65 +12263,255 @@ private theorem inferType_mono_of_empty_enums {α : Type}
 private theorem checkFunction_mono_of_empty_enums {α : Type}
     {P₁ P₂ : MutProgram α} (hE : P₁.enums = [])
     (hSig : ∀ nm sig, P₁.findSignature? nm = some sig → P₂.findSignature? nm = some sig)
-    {func : MutFunction α}
-    (h : Aiur.Mutable.checkFunction P₁ func = .ok ()) :
+    {func : MutFunction α} (hok : Aiur.Mutable.checkFunction P₁ func = .ok ()) :
     Aiur.Mutable.checkFunction P₂ func = .ok () := by
-  unfold Aiur.Mutable.checkFunction at h ⊢
-  rw [hE] at h
-  obtain ⟨_, hparams, hrest1⟩ := Aiur.except_bind_ok.mp h
+  unfold Aiur.Mutable.checkFunction at hok ⊢
+  rw [hE] at hok
+  obtain ⟨_, hps, hrest1⟩ := Aiur.except_bind_ok.mp hok
+  have hfor : ∀ (ps : List (String × MutTy)),
+      (forIn ps PUnit.unit fun (x : String × MutTy) _ => match x with
+        | (_, type) => do
+          Except.mapError MutCheckError.invalidDeclarations (type.checkNames [])
+          pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit →
+      (forIn ps PUnit.unit fun (x : String × MutTy) _ => match x with
+        | (_, type) => do
+          Except.mapError MutCheckError.invalidDeclarations (type.checkNames P₂.enums)
+          pure (ForInStep.yield PUnit.unit)) = .ok PUnit.unit := by
+    intro ps hfx
+    induction ps with
+    | nil => rfl
+    | cons p rest ihp =>
+      rcases p with ⟨nm, ty⟩
+      simp only [List.forIn_cons] at hfx ⊢
+      cases hc : ty.checkNames [] with
+      | error e => simp [hc, Except.mapError, bind, Except.bind] at hfx
+      | ok u =>
+        cases u
+        rw [checkNames_mono_of_nil P₂.enums ty hc]
+        simp only [hc, Except.mapError, bind, Except.bind, pure, Except.pure] at hfx ⊢
+        exact ihp hfx
+  rw [hfor func.params hps]
+  simp only [bind, Except.bind] at hrest1 ⊢
   obtain ⟨_, hres, hrest2⟩ := Aiur.except_bind_ok.mp hrest1
-  have hparams' : (forIn func.params PUnit.unit fun x _ => do
-      (MutTy.checkNames P₂.enums x.2).mapError MutCheckError.invalidDeclarations
-      pure (ForInStep.yield PUnit.unit)) = Except.ok () := by
-    have hfor : ∀ (ps : List (String × MutTy)),
-        (forIn ps PUnit.unit fun x _ => do
-          (MutTy.checkNames [] x.2).mapError MutCheckError.invalidDeclarations
-          pure (ForInStep.yield PUnit.unit)) = Except.ok () →
-        (forIn ps PUnit.unit fun x _ => do
-          (MutTy.checkNames P₂.enums x.2).mapError MutCheckError.invalidDeclarations
-          pure (ForInStep.yield PUnit.unit)) = Except.ok () := by
-      intro ps hps
-      induction ps with
-      | nil => rfl
-      | cons p rest ih =>
-        simp only [List.forIn_cons] at hps ⊢
-        cases hc : p.2.checkNames [] with
-        | error e => simp [hc, Except.mapError, bind, Except.bind] at hps
-        | ok u =>
-          cases u
-          rw [checkNames_mono_of_nil P₂.enums p.2 hc]
-          simp only [hc, Except.mapError, bind, Except.bind, pure, Except.pure] at hps ⊢
-          exact ih hps
-    exact hfor func.params hparams
-  have hres' : (func.result.checkNames P₂.enums).mapError MutCheckError.invalidDeclarations =
-      Except.ok () := by
-    cases hc : func.result.checkNames [] with
-    | error e => simp [hc, Except.mapError] at hres
-    | ok u =>
-      cases u
-      rw [checkNames_mono_of_nil P₂.enums func.result hc]; rfl
-  rw [hparams', hres']
-  simp only [bind, Except.bind]
-  cases hdup : findDuplicate (func.params.map Prod.fst) [] with
-  | some nm =>
-    simp [hdup, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hrest2
-  | none =>
-    simp only [hdup] at hrest2 ⊢
-    obtain ⟨t, ht, hreq⟩ := Aiur.except_bind_ok.mp hrest2
-    rw [(inferType_mono_of_empty_enums hE hSig func.name func.isMutable).1 func.body func.params t ht]
-    exact hreq
+  cases hrc : func.result.checkNames [] with
+  | error e => simp [hrc, Except.mapError] at hres
+  | ok u =>
+    cases u
+    rw [checkNames_mono_of_nil P₂.enums func.result hrc]
+    simp only [Except.mapError]
+    cases hdup : findDuplicate (func.params.map Prod.fst) [] with
+    | some dup => simp [hdup, throw, throwThe, MonadExceptOf.throw] at hrest2
+    | none =>
+      simp only [hdup] at hrest2 ⊢
+      obtain ⟨ty, hty, hreq⟩ := Aiur.except_bind_ok.mp hrest2
+      rw [(inferType_mono_of_empty_enums hE hSig func.name func.isMutable).1 func.body func.params ty hty]
+      exact hreq
 
-/-! ### O(1) Typechecking Lemmas for `repEnums []`, Patterns, and Traps -/
+private theorem findFunction?_toField_eq {F : Type} [NatCast F]
+    (prog : MutProgram Nat) (nm : String) :
+    (prog.toField F).findFunction? nm =
+      (prog.findFunction? nm).map (MutFunction.map Nat.cast) := by
+  unfold MutProgram.findFunction? MutProgram.toField MutProgram.map
+  dsimp only
+  induction prog.functions with
+  | nil => rfl
+  | cons f fs ih =>
+    simp only [List.map_cons, List.find?_cons]
+    have hnm : (MutFunction.map (Nat.cast : Nat → F) f).name = f.name := rfl
+    rw [hnm]
+    cases f.name == nm
+    · exact ih
+    · rfl
 
-private theorem requirePointerFree_field (decls : MutDeclarations) (s : String) :
-    requirePointerFree decls s .field = .ok () := by
+private theorem findTable?_toField_eq {F : Type} [NatCast F]
+    (prog : MutProgram Nat) (nm : String) :
+    (prog.toField F).findTable? nm =
+      (prog.findTable? nm).map (PrimSpec.mapTable (Nat.cast : Nat → F)) := by
+  unfold MutProgram.findTable? MutProgram.toField MutProgram.map
+  dsimp only
+  induction prog.tables with
+  | nil => rfl
+  | cons t ts ih =>
+    simp only [List.map_cons, List.find?_cons]
+    cases t.name == nm
+    · exact ih
+    · rfl
+
+private theorem findDuplicate_none_nodup :
+    ∀ (xs seen : List String), findDuplicate xs seen = none →
+      xs.Nodup ∧ ∀ x ∈ xs, x ∉ seen
+  | [], _, _ => ⟨.nil, fun _ h => by cases h⟩
+  | x :: xs, seen, h => by
+      simp only [findDuplicate] at h
+      split at h
+      · cases h
+      · rename_i hnotin
+        obtain ⟨hnd, hseen⟩ := findDuplicate_none_nodup xs (x :: seen) h
+        refine ⟨List.nodup_cons.mpr ⟨fun hx => hseen x hx List.mem_cons_self, hnd⟩, ?_⟩
+        intro y hy
+        rcases List.mem_cons.mp hy with rfl | hy'
+        · exact hnotin
+        · exact fun hs => hseen y hy' (List.mem_cons_of_mem x hs)
+
+private theorem find?_eq_some_of_mem_nodup_name {α : Type} {f : α → String} :
+    ∀ {xs : List α} {x : α}, (xs.map f).Nodup → x ∈ xs →
+      xs.find? (fun y => f y == f x) = some x
+  | [], _, _, h => by cases h
+  | y :: ys, x, hnd, hx => by
+      simp only [List.map_cons, List.nodup_cons] at hnd
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · simp
+      · have hne : f y ≠ f x := fun he => hnd.1 (he ▸ List.mem_map_of_mem hx')
+        simp only [List.find?_cons, beq_false_of_ne hne]
+        exact find?_eq_some_of_mem_nodup_name hnd.2 hx'
+
+private def nvMainFn : MutFunction Nat :=
+  { name := "main0"
+    params := []
+    result := .field
+    isMutable := true
+    body :=
+      letE flParamName (.alloc freeListsInitE) <|
+      .matchValue
+        (.call "f0" [varE flParamName])
+        [ (pValN (.bind "_rlo") (.bind "_rhi"),
+            .call "p_field_of_u64" [varE "_rlo", varE "_rhi"]),
+          (pValC0 (.bind "_r"), varE "_r"),
+          (.wildcard, trapFieldE "entry: non-scalar result") ] }
+
+private def nvF0Fn : MutFunction Nat :=
+  { name := "f0"
+    params := [(flParamName, mutFreeListsTy)]
+    result := valTy
+    isMutable := true
+    body := litU64E 42 }
+
+private def nvProg : MutProgram Nat :=
+  { functions := [nvMainFn, nvF0Fn] ++ runtimeFunctions [] none ++ defaultPrimFns
+    enums := repEnums []
+    tables := defaultPrimTables
+    maps := defaultPrimMaps
+    noMemoize := true }
+
+private def nvP0 : MutProgram Nat := { nvProg with tables := [] }
+
+private theorem nvProg_dupNat :
+    findDuplicate (nvProg.functions.map (·.name) ++ nvProg.maps.map (·.name)) [] = none := by
+  decide
+
+private theorem nvProg_ndAll :
+    (nvProg.functions.map (·.name) ++ nvProg.maps.map (·.name)).Nodup :=
+  (findDuplicate_none_nodup _ [] nvProg_dupNat).1
+
+private theorem nvProg_ndFuncs : (nvProg.functions.map (·.name)).Nodup :=
+  (List.nodup_append.mp nvProg_ndAll).1
+
+private theorem nvProg_disjFM : ∀ g ∈ nvProg.functions, ∀ m ∈ nvProg.maps, g.name ≠ m.name := by
+  intro g hg m hm heq
+  exact (List.nodup_append.mp nvProg_ndAll).2.2 g.name (List.mem_map_of_mem hg)
+    m.name (List.mem_map_of_mem hm) heq
+
+private theorem nvP0_findFunc : ∀ func ∈ nvP0.functions, nvP0.findFunction? func.name = some func :=
+  fun _ hfunc => find?_eq_some_of_mem_nodup_name (f := MutFunction.name) nvProg_ndFuncs hfunc
+
+private def nvOwnP : IxCC.Own.Plain.Program :=
+  { source := nvConstFir
+    bodies := IxCC.Src.NatMap.ofList [(0, .ret (.lit (.nat 42)))]
+    borrows := IxCC.Src.NatMap.ofList [(0, [])]
+    uniqs := IxCC.Src.NatMap.ofList [(0, ([], true))] }
+
+private theorem nv_comp : compileFirToMutable nvConstFir = .ok (nvOwnP, nvProg) := by
+  have hofList0 : ∀ {α : Type} (v : α),
+      IxCC.Src.NatMap.ofList [(0, v)] = .node (some v) .leaf .leaf := fun _ => rfl
+  have hdce : dcePurePrimFir nvConstFir = nvConstFir := rfl
+  have hhasArr : IxCC.Own.Plain.firHasArrPrim nvConstFir = false := by decide
+  have hborrows : IxCC.Own.Plain.Live.inferBorrowsDeep nvConstFir = nvOwnP.borrows := by
+    decide
+  have hannot : nvConstFir.funs.map (fun fd => IxCC.Own.Plain.Live.annotate .leaf fd.body) =
+      IxCC.Src.NatMap.ofList [(0, (.ret (.lit (.nat 42)), .leaf))] := by
+    rfl
+  have huniqs :
+      let res := IxCC.Own.Plain.Live.inferDeepUniqs nvConstFir nvOwnP.borrows
+        (IxCC.Src.NatMap.ofList [(0, (.ret (.lit (.nat 42)), .leaf))])
+      res.1 = nvOwnP.uniqs ∧ res.2.1 = nvOwnP.uniqs ∧
+      res.2.2.1 = IxCC.Src.NatMap.ofList [(0, .leaf)] ∧
+      res.2.2.2 = IxCC.Src.NatMap.ofList [(0, .leaf)] := by
+    with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
+  have hlive :
+      let r := IxCC.Own.Plain.Live.liveMapDeep nvConstFir
+      r.1 = nvOwnP.bodies ∧ r.2.1 = nvOwnP.borrows ∧ r.2.2.1 = nvOwnP.uniqs := by
+    dsimp only [IxCC.Own.Plain.Live.liveMapDeep]
+    rw [hborrows, hannot, huniqs.1, huniqs.2.1, huniqs.2.2.1, huniqs.2.2.2]
+    refine ⟨?_, rfl, rfl⟩
+    simp only [nvConstFir, nvOwnP, hofList0, IxCC.Own.Plain.Live.mapWithKeyAux,
+      IxCC.Own.Plain.Live.liveBodyDeep, IxCC.Own.Plain.Live.placeFbipDeep,
+      IxCC.Src.NatMap.get?, IxCC.Src.NatMap.getD, Option.getD_some,
+      IxCC.Own.Plain.Ctx.entryOwned, IxCC.Own.Plain.Live.VSet.ofVars,
+      IxCC.Own.Plain.Live.VSet.toSortedVars, IxCC.Own.Plain.Live.placeFbipCore,
+      IxCC.Own.Plain.Live.sinkResets, IxCC.Own.Plain.Live.decs,
+      List.map_nil, Option.map_some, beq_self_eq_true, ↓reduceIte]
+    rfl
+  have hchk : IxCC.Own.Plain.checkOwnedAuto nvConstFir nvOwnP.bodies nvOwnP.borrows nvOwnP.uniqs = true := by
+    decide
+  have hlow : lowerOwnPlain nvOwnP = .ok nvProg := by
+    have h0lt : 0 < rcLimit := by unfold rcLimit; omega
+    have h42lt : 42 < natLimit := by unfold natLimit; omega
+    have hfunList : nvConstFir.funList =
+        [(0, { key := .const 0 [], params := [], vars := 0, joins := 0,
+               body := .ret (.lit (.nat 42)) })] := rfl
+    have hli : Cx.listIndices ⟨nvConstFir⟩ = none := rfl
+    unfold lowerOwnPlain
+    dsimp only [nvOwnP]
+    rw [hfunList, hli]
+    simp only [allDistinct, nvConstFir, List.map_nil, List.length_nil, List.all_nil, h0lt, h42lt,
+      Nat.zero_lt_one, ↓reduceIte, IxCC.Fir.Program.fun?, hofList0, IxCC.Src.NatMap.get?,
+      beq_self_eq_true, List.mapM_cons, List.mapM_nil, funE, freshLocals, codeE, argE,
+      liftExcept, entryE, entryWrapArgs, List.range_succ, List.range_zero, List.nil_append,
+      List.length_cons, List.zip_cons_cons, List.zip_nil_right, List.flatten_cons,
+      List.flatten_nil, List.append_nil, List.cons_append, entryName_zero, funName_zero,
+      bind, Except.bind, StateT.bind, StateT.run, pure, Except.pure, StateT.pure,
+      nvMainFn, nvF0Fn, nvProg]
+  unfold compileFirToMutable
+  dsimp only
+  rw [hdce, hhasArr]
+  simp only [Bool.false_eq_true, ↓reduceIte, selectOwnedCandidate]
+  rw [hlive.1, hlive.2.1, hlive.2.2, hchk]
+  simp only [↓reduceIte, bind, Except.bind, pure, Except.pure]
+  have hPeq : IxCC.Own.Plain.Program.mk nvConstFir nvOwnP.bodies nvOwnP.borrows nvOwnP.uniqs =
+      nvOwnP := rfl
+  rw [hPeq, hlow]
+
+private theorem nvP0_sig_of_mem {func : MutFunction Nat} (h : func ∈ nvP0.functions) :
+    nvP0.findSignature? func.name = some ⟨func.params, func.result, func.isMutable⟩ := by
+  simp [MutProgram.findSignature?, nvP0_findFunc func h]
+
+private theorem nvP0_enums : nvP0.enums = repEnums [] := rfl
+
+private theorem requirePointerFree_field_nv (decls : MutDeclarations) (ctx : String) :
+    requirePointerFree decls ctx .field = .ok () := by
   simp [requirePointerFree, MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
     MutTy.layoutWith, MutLayout.pointerFree, MutTy.checkNames, bind, Except.bind, pure, Except.pure]
 
+private theorem repEnums0_fc_optNoneS :
+    (repEnums []).findConstructor? "OptCellS" "None" = some ⟨"None", []⟩ := rfl
+private theorem repEnums0_fc_optNoneM :
+    (repEnums []).findConstructor? "OptCellM" "None" = some ⟨"None", []⟩ := rfl
+private theorem repEnums0_fc_optNoneL :
+    (repEnums []).findConstructor? "OptCellL" "None" = some ⟨"None", []⟩ := rfl
+private theorem repEnums0_fc_optSomeS :
+    (repEnums []).findConstructor? "OptCellS" "Some" = some ⟨"Some", [.mutPtr (.enum "CellS")]⟩ := rfl
+private theorem repEnums0_fc_optSomeM :
+    (repEnums []).findConstructor? "OptCellM" "Some" = some ⟨"Some", [.mutPtr (.enum "CellM")]⟩ := rfl
+private theorem repEnums0_fc_optSomeL :
+    (repEnums []).findConstructor? "OptCellL" "Some" = some ⟨"Some", [.mutPtr (.enum "CellL")]⟩ := rfl
 private theorem repEnums0_fc_optNone :
     (repEnums []).findConstructor? "OptCell" "None" = some ⟨"None", []⟩ := rfl
-private theorem repEnums0_fc_optSome :
-    (repEnums []).findConstructor? "OptCell" "Some" = some ⟨"Some", [.mutPtr (.enum "Cell")]⟩ := rfl
+private theorem repEnums0_fc_optSlotS :
+    (repEnums []).findConstructor? "OptCell" "SomeS" = some ⟨"SomeS", [.mutPtr (.enum "CellS")]⟩ := rfl
+private theorem repEnums0_fc_optSlotM :
+    (repEnums []).findConstructor? "OptCell" "SomeM" = some ⟨"SomeM", [.mutPtr (.enum "CellM")]⟩ := rfl
+private theorem repEnums0_fc_optSlotL :
+    (repEnums []).findConstructor? "OptCell" "SomeL" = some ⟨"SomeL", [.mutPtr (.enum "CellL")]⟩ := rfl
 private theorem repEnums0_fc_valN :
     (repEnums []).findConstructor? "Val" "N" = some ⟨"N", [.field, .field]⟩ := rfl
 private theorem repEnums0_fc_valE :
@@ -10554,40 +12520,116 @@ private theorem repEnums0_fc_valC0 :
     (repEnums []).findConstructor? "Val" "C0" = some ⟨"C0", [.field]⟩ := rfl
 private theorem repEnums0_fc_valArr0 :
     (repEnums []).findConstructor? "Val" "Arr0" = some ⟨"Arr0", []⟩ := rfl
-private theorem repEnums0_fc_valP :
-    (repEnums []).findConstructor? "Val" "P" = some ⟨"P", [.mutPtr (.enum "Cell")]⟩ := rfl
-private theorem repEnums0_fc_bodyShell :
-    (repEnums []).findConstructor? "ObjBody" "Shell" = some ⟨"Shell", []⟩ := rfl
+private theorem repEnums0_fc_valPS :
+    (repEnums []).findConstructor? "Val" "PS" = some ⟨"PS", [.mutPtr (.enum "CellS")]⟩ := rfl
+private theorem repEnums0_fc_valPM :
+    (repEnums []).findConstructor? "Val" "PM" = some ⟨"PM", [.mutPtr (.enum "CellM")]⟩ := rfl
+private theorem repEnums0_fc_valPL :
+    (repEnums []).findConstructor? "Val" "PL" = some ⟨"PL", [.mutPtr (.enum "CellL")]⟩ := rfl
+private theorem repEnums0_fc_bodyShellS :
+    (repEnums []).findConstructor? "ObjBodyS" "Shell" = some ⟨"Shell", []⟩ := rfl
+private theorem repEnums0_fc_bodyShellM :
+    (repEnums []).findConstructor? "ObjBodyM" "Shell" = some ⟨"Shell", []⟩ := rfl
+private theorem repEnums0_fc_bodyShellL :
+    (repEnums []).findConstructor? "ObjBodyL" "Shell" = some ⟨"Shell", []⟩ := rfl
 private theorem repEnums0_fc_bodyArr :
-    (repEnums []).findConstructor? "ObjBody" "Arr" = some ⟨"Arr", [.field, .mutSlice (.enum "Val")]⟩ := rfl
-private theorem repEnums0_fc_cellLive :
-    (repEnums []).findConstructor? "Cell" "Live" = some ⟨"Live", [.field, .enum "ObjBody"]⟩ := rfl
-private theorem repEnums0_fc_cellFree :
-    (repEnums []).findConstructor? "Cell" "Free" = some ⟨"Free", [.enum "OptCell"]⟩ := rfl
+    (repEnums []).findConstructor? "ObjBodyS" "Arr" =
+      some ⟨"Arr", [.field, .mutSlice (.enum "Val")]⟩ := rfl
+private theorem repEnums0_fc_bodyS1 :
+    (repEnums []).findConstructor? "ObjBodyS" "A1" =
+      some ⟨"A1", [.field, .enum "Val"]⟩ := rfl
+private theorem repEnums0_fc_bodyS2 :
+    (repEnums []).findConstructor? "ObjBodyS" "A2" =
+      some ⟨"A2", [.field, .enum "Val", .enum "Val"]⟩ := rfl
+private theorem repEnums0_fc_bodyM3 :
+    (repEnums []).findConstructor? "ObjBodyM" "A3" =
+      some ⟨"A3", [.field, .enum "Val", .enum "Val", .enum "Val"]⟩ := rfl
+private theorem repEnums0_fc_bodyM4 :
+    (repEnums []).findConstructor? "ObjBodyM" "A4" =
+      some ⟨"A4", [.field, .enum "Val", .enum "Val", .enum "Val", .enum "Val"]⟩ := rfl
+private theorem repEnums0_fc_bodyM5 :
+    (repEnums []).findConstructor? "ObjBodyM" "A5" =
+      some ⟨"A5", [.field, .enum "Val", .enum "Val", .enum "Val", .enum "Val", .enum "Val"]⟩ := rfl
+private theorem repEnums0_fc_cellLiveS :
+    (repEnums []).findConstructor? "CellS" "Live" = some ⟨"Live", [.field, .enum "ObjBodyS"]⟩ := rfl
+private theorem repEnums0_fc_cellLiveM :
+    (repEnums []).findConstructor? "CellM" "Live" = some ⟨"Live", [.field, .enum "ObjBodyM"]⟩ := rfl
+private theorem repEnums0_fc_cellLiveL :
+    (repEnums []).findConstructor? "CellL" "Live" = some ⟨"Live", [.field, .enum "ObjBodyL"]⟩ := rfl
+private theorem repEnums0_fc_cellFreeS :
+    (repEnums []).findConstructor? "CellS" "Free" = some ⟨"Free", [.enum "OptCellS"]⟩ := rfl
+private theorem repEnums0_fc_cellFreeM :
+    (repEnums []).findConstructor? "CellM" "Free" = some ⟨"Free", [.enum "OptCellM"]⟩ := rfl
+private theorem repEnums0_fc_cellFreeL :
+    (repEnums []).findConstructor? "CellL" "Free" = some ⟨"Free", [.enum "OptCellL"]⟩ := rfl
 
 private theorem repEnums0_cn_field : MutTy.field.checkNames (repEnums []) = .ok () := by
   simp [MutTy.checkNames]
 private theorem repEnums0_cn_unit : (MutTy.tuple []).checkNames (repEnums []) = .ok () := by
   simp [MutTy.checkNames]
+private theorem repEnums0_cn_optCellS : (MutTy.enum "OptCellS").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellSDecl, optCellSEnumName]
+private theorem repEnums0_cn_optCellM : (MutTy.enum "OptCellM").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellSDecl, optCellMDecl,
+    optCellSEnumName, optCellMEnumName]
+private theorem repEnums0_cn_optCellL : (MutTy.enum "OptCellL").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellSDecl, optCellMDecl,
+    optCellLDecl, optCellSEnumName, optCellMEnumName, optCellLEnumName]
+private theorem repEnums0_cn_freeLists :
+    (MutTy.tuple [.enum "OptCellS", .enum "OptCellM", .enum "OptCellL"]).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, repEnums0_cn_optCellS, repEnums0_cn_optCellM, repEnums0_cn_optCellL,
+    bind, Except.bind, pure, Except.pure]
+private theorem repEnums0_cn_mutFreeLists :
+    (MutTy.mutPtr (.tuple [.enum "OptCellS", .enum "OptCellM", .enum "OptCellL"])).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, repEnums0_cn_freeLists]
 private theorem repEnums0_cn_optCell : (MutTy.enum "OptCell").checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellDecl, optCellEnumName]
-private theorem repEnums0_cn_mutOptCell :
-    (MutTy.mutPtr (.enum "OptCell")).checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, repEnums0_cn_optCell]
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName]
 private theorem repEnums0_cn_val : (MutTy.enum "Val").checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellDecl, valDecl,
-    optCellEnumName, valEnumName]
-private theorem repEnums0_cn_objBody : (MutTy.enum "ObjBody").checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellDecl, valDecl, objBodyDecl,
-    optCellEnumName, valEnumName, objBodyEnumName]
-private theorem repEnums0_cn_cell : (MutTy.enum "Cell").checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums, optCellDecl, valDecl, objBodyDecl,
-    cellDecl, optCellEnumName, valEnumName, objBodyEnumName, cellEnumName]
-private theorem repEnums0_cn_mutCell :
-    (MutTy.mutPtr (.enum "Cell")).checkNames (repEnums []) = .ok () := by
-  simp [MutTy.checkNames, repEnums0_cn_cell]
-private theorem repEnums0_cn_mutValSlice :
-    (MutTy.mutSlice (.enum "Val")).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName]
+private theorem repEnums0_cn_objBodyS : (MutTy.enum "ObjBodyS").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl, objBodySDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName, objBodySEnumName]
+private theorem repEnums0_cn_objBodyM : (MutTy.enum "ObjBodyM").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl, objBodySDecl, objBodyMDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName,
+    objBodySEnumName, objBodyMEnumName]
+private theorem repEnums0_cn_objBodyL : (MutTy.enum "ObjBodyL").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl,
+    objBodySDecl, objBodyMDecl, objBodyLDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName,
+    objBodySEnumName, objBodyMEnumName, objBodyLEnumName]
+private theorem repEnums0_cn_cellS : (MutTy.enum "CellS").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl,
+    objBodySDecl, objBodyMDecl, objBodyLDecl, cellSDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName,
+    objBodySEnumName, objBodyMEnumName, objBodyLEnumName, cellSEnumName]
+private theorem repEnums0_cn_cellM : (MutTy.enum "CellM").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl,
+    objBodySDecl, objBodyMDecl, objBodyLDecl, cellSDecl, cellMDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName,
+    objBodySEnumName, objBodyMEnumName, objBodyLEnumName, cellSEnumName, cellMEnumName]
+private theorem repEnums0_cn_cellL : (MutTy.enum "CellL").checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, MutDeclarations.findEnum?, repEnums,
+    optCellSDecl, optCellMDecl, optCellLDecl, optCellDecl, valDecl,
+    objBodySDecl, objBodyMDecl, objBodyLDecl, cellSDecl, cellMDecl, cellLDecl,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName, optCellEnumName, valEnumName,
+    objBodySEnumName, objBodyMEnumName, objBodyLEnumName, cellSEnumName, cellMEnumName, cellLEnumName]
+private theorem repEnums0_cn_mutCellS : (MutTy.mutPtr (.enum "CellS")).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, repEnums0_cn_cellS]
+private theorem repEnums0_cn_mutCellM : (MutTy.mutPtr (.enum "CellM")).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, repEnums0_cn_cellM]
+private theorem repEnums0_cn_mutCellL : (MutTy.mutPtr (.enum "CellL")).checkNames (repEnums []) = .ok () := by
+  simp [MutTy.checkNames, repEnums0_cn_cellL]
+private theorem repEnums0_cn_mutValSlice : (MutTy.mutSlice (.enum "Val")).checkNames (repEnums []) = .ok () := by
   simp [MutTy.checkNames, repEnums0_cn_val]
 private theorem repEnums0_cn_pairField :
     (MutTy.tuple [.field, .field]).checkNames (repEnums []) = .ok () := by
@@ -10638,16 +12680,58 @@ private theorem patternTypes_tuple4 {α : Type} (decls : MutDeclarations) (c : S
   cases patternTypes decls c p2 t2 <;> simp
   cases patternTypes decls c p3 t3 <;> simp
   cases patternTypes decls c p4 t4 <;> simp
+private theorem patternTypes_pOptNoneS (c : String) :
+    patternTypes (repEnums []) c (pOptNoneOf .small) (.enum "OptCellS") = .ok [] := by
+  simp [pOptNoneOf, optCellEnumNameOf, optCellSEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optNoneS, bind, Except.bind, pure, Except.pure]
+private theorem patternTypes_pOptNoneM (c : String) :
+    patternTypes (repEnums []) c (pOptNoneOf .medium) (.enum "OptCellM") = .ok [] := by
+  simp [pOptNoneOf, optCellEnumNameOf, optCellMEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optNoneM, bind, Except.bind, pure, Except.pure]
+private theorem patternTypes_pOptNoneL (c : String) :
+    patternTypes (repEnums []) c (pOptNoneOf .large) (.enum "OptCellL") = .ok [] := by
+  simp [pOptNoneOf, optCellEnumNameOf, optCellLEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optNoneL, bind, Except.bind, pure, Except.pure]
+private theorem patternTypes_pOptSomeS (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeOf .small p) (.enum "OptCellS") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) := by
+  simp [pOptSomeOf, optCellEnumNameOf, optCellSEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSomeS, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) <;> simp
+private theorem patternTypes_pOptSomeM (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeOf .medium p) (.enum "OptCellM") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) := by
+  simp [pOptSomeOf, optCellEnumNameOf, optCellMEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSomeM, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) <;> simp
+private theorem patternTypes_pOptSomeL (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeOf .large p) (.enum "OptCellL") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) := by
+  simp [pOptSomeOf, optCellEnumNameOf, optCellLEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSomeL, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) <;> simp
 private theorem patternTypes_pOptNone (c : String) :
     patternTypes (repEnums []) c pOptNone (.enum "OptCell") = .ok [] := by
   simp [pOptNone, optCellEnumName, patternTypes, patternTypesList, requireType,
     repEnums0_fc_optNone, bind, Except.bind, pure, Except.pure]
-private theorem patternTypes_pOptSome (c : String) (p : MutPattern Nat) :
-    patternTypes (repEnums []) c (pOptSome p) (.enum "OptCell") =
-      patternTypes (repEnums []) c p (.mutPtr (.enum "Cell")) := by
-  simp [pOptSome, optCellEnumName, patternTypes, patternTypesList, requireType,
-    repEnums0_fc_optSome, bind, Except.bind, pure, Except.pure]
-  cases patternTypes (repEnums []) c p (.mutPtr (.enum "Cell")) <;> simp
+private theorem patternTypes_pOptSlotS (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeS p) (.enum "OptCell") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) := by
+  simp [pOptSomeS, pOptSomeSlotOf, optCellEnumName, optSomeCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSlotS, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) <;> simp
+private theorem patternTypes_pOptSlotM (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeM p) (.enum "OptCell") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) := by
+  simp [pOptSomeM, pOptSomeSlotOf, optCellEnumName, optSomeCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSlotM, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) <;> simp
+private theorem patternTypes_pOptSlotL (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pOptSomeL p) (.enum "OptCell") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) := by
+  simp [pOptSomeL, pOptSomeSlotOf, optCellEnumName, optSomeCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_optSlotL, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) <;> simp
 private theorem patternTypes_pValN (c : String) (p1 p2 : MutPattern Nat) :
     patternTypes (repEnums []) c (pValN p1 p2) (.enum "Val") =
       (do
@@ -10668,47 +12752,180 @@ private theorem patternTypes_pValArr0 (c : String) :
     patternTypes (repEnums []) c pValArr0 (.enum "Val") = .ok [] := by
   simp [pValArr0, valEnumName, patternTypes, patternTypesList, requireType,
     repEnums0_fc_valArr0, bind, Except.bind, pure, Except.pure]
-private theorem patternTypes_pValP (c : String) (p : MutPattern Nat) :
-    patternTypes (repEnums []) c (pValP p) (.enum "Val") =
-      patternTypes (repEnums []) c p (.mutPtr (.enum "Cell")) := by
-  simp [pValP, valEnumName, patternTypes, patternTypesList, requireType,
-    repEnums0_fc_valP, bind, Except.bind, pure, Except.pure]
-  cases patternTypes (repEnums []) c p (.mutPtr (.enum "Cell")) <;> simp
-private theorem patternTypes_pCellLive (c : String) (p1 p2 : MutPattern Nat) :
-    patternTypes (repEnums []) c (pCellLive p1 p2) (.enum "Cell") =
+private theorem patternTypes_pValPS (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pValPS p) (.enum "Val") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) := by
+  simp [pValPS, pValPtrOf, valEnumName, valPtrCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_valPS, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellS")) <;> simp
+private theorem patternTypes_pValPM (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pValPM p) (.enum "Val") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) := by
+  simp [pValPM, pValPtrOf, valEnumName, valPtrCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_valPM, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellM")) <;> simp
+private theorem patternTypes_pValPL (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pValPL p) (.enum "Val") =
+      patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) := by
+  simp [pValPL, pValPtrOf, valEnumName, valPtrCtorOf, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_valPL, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.mutPtr (.enum "CellL")) <;> simp
+private theorem patternTypes_pCellLiveS (c : String) (p1 p2 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellLiveOf .small p1 p2) (.enum "CellS") =
       (do
         let b1 ← patternTypes (repEnums []) c p1 .field
-        let b2 ← patternTypes (repEnums []) c p2 (.enum "ObjBody")
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "ObjBodyS")
         pure (b1 ++ b2)) := by
-  simp [pCellLive, cellEnumName, patternTypes, patternTypesList, requireType,
-    repEnums0_fc_cellLive, bind, Except.bind, pure, Except.pure]
+  simp [pCellLiveOf, cellEnumNameOf, cellSEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellLiveS, bind, Except.bind, pure, Except.pure]
   cases patternTypes (repEnums []) c p1 .field <;> simp
-  cases patternTypes (repEnums []) c p2 (.enum "ObjBody") <;> simp
-private theorem patternTypes_pCellFree (c : String) (p : MutPattern Nat) :
-    patternTypes (repEnums []) c (pCellFree p) (.enum "Cell") =
-      patternTypes (repEnums []) c p (.enum "OptCell") := by
-  simp [pCellFree, cellEnumName, patternTypes, patternTypesList, requireType,
-    repEnums0_fc_cellFree, bind, Except.bind, pure, Except.pure]
-  cases patternTypes (repEnums []) c p (.enum "OptCell") <;> simp
-private theorem patternTypes_pBodyShell (c : String) :
-    patternTypes (repEnums []) c pBodyShell (.enum "ObjBody") = .ok [] := by
-  simp [pBodyShell, objBodyEnumName, patternTypes, patternTypesList, requireType,
-    repEnums0_fc_bodyShell, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p2 (.enum "ObjBodyS") <;> simp
+private theorem patternTypes_pCellLiveM (c : String) (p1 p2 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellLiveOf .medium p1 p2) (.enum "CellM") =
+      (do
+        let b1 ← patternTypes (repEnums []) c p1 .field
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "ObjBodyM")
+        pure (b1 ++ b2)) := by
+  simp [pCellLiveOf, cellEnumNameOf, cellMEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellLiveM, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p1 .field <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "ObjBodyM") <;> simp
+private theorem patternTypes_pCellLiveL (c : String) (p1 p2 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellLiveOf .large p1 p2) (.enum "CellL") =
+      (do
+        let b1 ← patternTypes (repEnums []) c p1 .field
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "ObjBodyL")
+        pure (b1 ++ b2)) := by
+  simp [pCellLiveOf, cellEnumNameOf, cellLEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellLiveL, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p1 .field <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "ObjBodyL") <;> simp
+private theorem patternTypes_pCellFreeS (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellFreeOf .small p) (.enum "CellS") =
+      patternTypes (repEnums []) c p (.enum "OptCellS") := by
+  simp [pCellFreeOf, cellEnumNameOf, cellSEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellFreeS, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.enum "OptCellS") <;> simp
+private theorem patternTypes_pCellFreeM (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellFreeOf .medium p) (.enum "CellM") =
+      patternTypes (repEnums []) c p (.enum "OptCellM") := by
+  simp [pCellFreeOf, cellEnumNameOf, cellMEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellFreeM, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.enum "OptCellM") <;> simp
+private theorem patternTypes_pCellFreeL (c : String) (p : MutPattern Nat) :
+    patternTypes (repEnums []) c (pCellFreeOf .large p) (.enum "CellL") =
+      patternTypes (repEnums []) c p (.enum "OptCellL") := by
+  simp [pCellFreeOf, cellEnumNameOf, cellLEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_cellFreeL, bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p (.enum "OptCellL") <;> simp
+private theorem patternTypes_pBodyShellS (c : String) :
+    patternTypes (repEnums []) c (pBodyShellOf .small) (.enum "ObjBodyS") = .ok [] := by
+  simp [pBodyShellOf, objBodyEnumNameOf, objBodySEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_bodyShellS, bind, Except.bind, pure, Except.pure]
+private theorem patternTypes_pBodyShellM (c : String) :
+    patternTypes (repEnums []) c (pBodyShellOf .medium) (.enum "ObjBodyM") = .ok [] := by
+  simp [pBodyShellOf, objBodyEnumNameOf, objBodyMEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_bodyShellM, bind, Except.bind, pure, Except.pure]
+private theorem patternTypes_pBodyShellL (c : String) :
+    patternTypes (repEnums []) c (pBodyShellOf .large) (.enum "ObjBodyL") = .ok [] := by
+  simp [pBodyShellOf, objBodyEnumNameOf, objBodyLEnumName, patternTypes, patternTypesList,
+    requireType, repEnums0_fc_bodyShellL, bind, Except.bind, pure, Except.pure]
 private theorem patternTypes_pBodyArr (c : String) (p1 p2 : MutPattern Nat) :
-    patternTypes (repEnums []) c (pBodyArr p1 p2) (.enum "ObjBody") =
+    patternTypes (repEnums []) c (pBodyArr p1 p2) (.enum "ObjBodyS") =
       (do
         let b1 ← patternTypes (repEnums []) c p1 .field
         let b2 ← patternTypes (repEnums []) c p2 (.mutSlice (.enum "Val"))
         pure (b1 ++ b2)) := by
-  simp [pBodyArr, objBodyEnumName, patternTypes, patternTypesList, requireType,
+  simp [pBodyArr, objBodySEnumName, patternTypes, patternTypesList, requireType,
     repEnums0_fc_bodyArr, bind, Except.bind, pure, Except.pure]
   cases patternTypes (repEnums []) c p1 .field <;> simp
   cases patternTypes (repEnums []) c p2 (.mutSlice (.enum "Val")) <;> simp
+private theorem natDigits_1 : natDigits 1 = ['1'] := by unfold natDigits; rfl
+private theorem natDigits_2 : natDigits 2 = ['2'] := by unfold natDigits; rfl
+private theorem natDigits_3 : natDigits 3 = ['3'] := by unfold natDigits; rfl
+private theorem natDigits_4 : natDigits 4 = ['4'] := by unfold natDigits; rfl
+private theorem natDigits_5 : natDigits 5 = ['5'] := by unfold natDigits; rfl
+
+private theorem patternTypes_pBodyS1 (c : String) (p0 p1 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pBodyArity .small 1 p0 [p1]) (.enum "ObjBodyS") =
+      (do
+        let b0 ← patternTypes (repEnums []) c p0 .field
+        let b1 ← patternTypes (repEnums []) c p1 (.enum "Val")
+        pure (b0 ++ b1)) := by
+  simp [pBodyArity, objBodyEnumNameOf, objBodySEnumName, arityCtorName, natDigits_1,
+    patternTypes, patternTypesList, requireType, repEnums0_fc_bodyS1,
+    bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p0 .field <;> simp
+  cases patternTypes (repEnums []) c p1 (.enum "Val") <;> simp
+private theorem patternTypes_pBodyS2 (c : String) (p0 p1 p2 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pBodyArity .small 2 p0 [p1, p2]) (.enum "ObjBodyS") =
+      (do
+        let b0 ← patternTypes (repEnums []) c p0 .field
+        let b1 ← patternTypes (repEnums []) c p1 (.enum "Val")
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "Val")
+        pure (b0 ++ (b1 ++ b2))) := by
+  simp [pBodyArity, objBodyEnumNameOf, objBodySEnumName, arityCtorName, natDigits_2,
+    patternTypes, patternTypesList, requireType, repEnums0_fc_bodyS2,
+    bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p0 .field <;> simp
+  cases patternTypes (repEnums []) c p1 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "Val") <;> simp
+private theorem patternTypes_pBodyM3 (c : String) (p0 p1 p2 p3 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pBodyArity .medium 3 p0 [p1, p2, p3]) (.enum "ObjBodyM") =
+      (do
+        let b0 ← patternTypes (repEnums []) c p0 .field
+        let b1 ← patternTypes (repEnums []) c p1 (.enum "Val")
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "Val")
+        let b3 ← patternTypes (repEnums []) c p3 (.enum "Val")
+        pure (b0 ++ (b1 ++ (b2 ++ b3)))) := by
+  simp [pBodyArity, objBodyEnumNameOf, objBodyMEnumName, arityCtorName, natDigits_3,
+    patternTypes, patternTypesList, requireType, repEnums0_fc_bodyM3,
+    bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p0 .field <;> simp
+  cases patternTypes (repEnums []) c p1 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p3 (.enum "Val") <;> simp
+private theorem patternTypes_pBodyM4 (c : String) (p0 p1 p2 p3 p4 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pBodyArity .medium 4 p0 [p1, p2, p3, p4]) (.enum "ObjBodyM") =
+      (do
+        let b0 ← patternTypes (repEnums []) c p0 .field
+        let b1 ← patternTypes (repEnums []) c p1 (.enum "Val")
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "Val")
+        let b3 ← patternTypes (repEnums []) c p3 (.enum "Val")
+        let b4 ← patternTypes (repEnums []) c p4 (.enum "Val")
+        pure (b0 ++ (b1 ++ (b2 ++ (b3 ++ b4))))) := by
+  simp [pBodyArity, objBodyEnumNameOf, objBodyMEnumName, arityCtorName, natDigits_4,
+    patternTypes, patternTypesList, requireType, repEnums0_fc_bodyM4,
+    bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p0 .field <;> simp
+  cases patternTypes (repEnums []) c p1 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p3 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p4 (.enum "Val") <;> simp
+private theorem patternTypes_pBodyM5 (c : String) (p0 p1 p2 p3 p4 p5 : MutPattern Nat) :
+    patternTypes (repEnums []) c (pBodyArity .medium 5 p0 [p1, p2, p3, p4, p5]) (.enum "ObjBodyM") =
+      (do
+        let b0 ← patternTypes (repEnums []) c p0 .field
+        let b1 ← patternTypes (repEnums []) c p1 (.enum "Val")
+        let b2 ← patternTypes (repEnums []) c p2 (.enum "Val")
+        let b3 ← patternTypes (repEnums []) c p3 (.enum "Val")
+        let b4 ← patternTypes (repEnums []) c p4 (.enum "Val")
+        let b5 ← patternTypes (repEnums []) c p5 (.enum "Val")
+        pure (b0 ++ (b1 ++ (b2 ++ (b3 ++ (b4 ++ b5)))))) := by
+  simp [pBodyArity, objBodyEnumNameOf, objBodyMEnumName, arityCtorName, natDigits_5,
+    patternTypes, patternTypesList, requireType, repEnums0_fc_bodyM5,
+    bind, Except.bind, pure, Except.pure]
+  cases patternTypes (repEnums []) c p0 .field <;> simp
+  cases patternTypes (repEnums []) c p1 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p2 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p3 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p4 (.enum "Val") <;> simp
+  cases patternTypes (repEnums []) c p5 (.enum "Val") <;> simp
 
 private theorem inferType_trapAssert (prog : MutProgram Nat) (c : String) (m : Bool)
     (locs : List (String × MutTy)) (msg : String) :
     inferType prog c m locs (trapAssert msg) = .ok (.tuple []) := by
-  simp [trapAssert, litE, inferType, requireType, requirePointerFree_field,
+  simp [trapAssert, litE, inferType, requireType, requirePointerFree_field_nv,
     bind, Except.bind, pure, Except.pure]
 
 private theorem inferType_trapFieldE (prog : MutProgram Nat) (c : String) (m : Bool)
@@ -10732,107 +12949,11 @@ private theorem inferType_trapU64E (prog : MutProgram Nat) (c : String) (m : Boo
     checkPattern, patternTypes_wildcard, findDuplicate,
     inferTypes, bind, Except.bind, pure, Except.pure]
 
-private theorem findFunction?_toField_eq {F : Type} [NatCast F]
-    (prog : MutProgram Nat) (nm : String) :
-    (prog.toField F).findFunction? nm =
-      (prog.findFunction? nm).map (MutFunction.map Nat.cast) := by
-  unfold MutProgram.findFunction? MutProgram.toField MutProgram.map
-  dsimp only
-  induction prog.functions with
-  | nil => rfl
-  | cons f fs ih =>
-    simp only [List.map_cons, List.find?_cons]
-    have hnm : (MutFunction.map (Nat.cast : Nat → F) f).name = f.name := rfl
-    rw [hnm]
-    cases f.name == nm
-    · exact ih
-    · rfl
-
-private theorem findDuplicate_none_nodup :
-    ∀ (xs seen : List String), findDuplicate xs seen = none →
-      xs.Nodup ∧ ∀ x ∈ xs, x ∉ seen
-  | [], _, _ => ⟨.nil, fun _ h => by cases h⟩
-  | x :: xs, seen, h => by
-      simp only [findDuplicate] at h
-      split at h
-      · cases h
-      · rename_i hnotin
-        obtain ⟨hnd, hseen⟩ := findDuplicate_none_nodup xs (x :: seen) h
-        refine ⟨List.nodup_cons.mpr ⟨fun hx => hseen x hx List.mem_cons_self, hnd⟩, ?_⟩
-        intro y hy
-        rcases List.mem_cons.mp hy with rfl | hy'
-        · exact hnotin
-        · exact fun hs => hseen y hy' (List.mem_cons_of_mem x hs)
-
-private theorem find?_eq_some_of_mem_nodup_name {α : Type} {f : α → String} :
-    ∀ {xs : List α} {x : α}, (xs.map f).Nodup → x ∈ xs →
-      xs.find? (fun y => f y == f x) = some x
-  | [], _, _, h => by cases h
-  | y :: ys, x, hnd, hx => by
-      simp only [List.map_cons, List.nodup_cons] at hnd
-      rcases List.mem_cons.mp hx with rfl | hx'
-      · simp
-      · have hne : f y ≠ f x := fun he => hnd.1 (he ▸ List.mem_map_of_mem hx')
-        simp only [List.find?_cons, beq_false_of_ne hne]
-        exact find?_eq_some_of_mem_nodup_name hnd.2 hx'
-
-private def nvMainFn : MutFunction Nat :=
-  { name := "main0"
-    params := []
-    result := .field
-    isMutable := true
-    body :=
-      letE flParamName (.alloc optNoneE) <|
-      .matchValue
-        (.call "f0" [varE flParamName])
-        [ (pValN (.bind "_rlo") (.bind "_rhi"),
-            .call "p_field_of_u64" [varE "_rlo", varE "_rhi"]),
-          (pValC0 (.bind "_r"), varE "_r"),
-          (.wildcard, trapFieldE "entry: non-scalar result") ] }
-
-private def nvF0Fn : MutFunction Nat :=
-  { name := "f0"
-    params := [(flParamName, mutOptCellTy)]
-    result := valTy
-    isMutable := true
-    body := litU64E 42 }
-
-private def nvProg : MutProgram Nat :=
-  { functions := [nvMainFn, nvF0Fn] ++ runtimeFunctions [] none ++ defaultPrimFns
-    enums := repEnums []
-    tables := defaultPrimTables
-    maps := defaultPrimMaps
-    noMemoize := true }
-
-private def nvP0 : MutProgram Nat := { nvProg with tables := [] }
-
-private theorem nvProg_dupNat :
-    findDuplicate (nvProg.functions.map (·.name) ++ nvProg.maps.map (·.name)) [] = none := by
-  decide
-
-private theorem nvProg_ndAll :
-    (nvProg.functions.map (·.name) ++ nvProg.maps.map (·.name)).Nodup :=
-  (findDuplicate_none_nodup _ [] nvProg_dupNat).1
-
-private theorem nvProg_ndFuncs : (nvProg.functions.map (·.name)).Nodup :=
-  (List.nodup_append.mp nvProg_ndAll).1
-
-private theorem nvProg_disjFM : ∀ g ∈ nvProg.functions, ∀ m ∈ nvProg.maps, g.name ≠ m.name := by
-  intro g hg m hm heq
-  exact (List.nodup_append.mp nvProg_ndAll).2.2 g.name (List.mem_map_of_mem hg)
-    m.name (List.mem_map_of_mem hm) heq
-
-private theorem nvP0_findFunc : ∀ func ∈ nvP0.functions, nvP0.findFunction? func.name = some func :=
-  fun _ hfunc => find?_eq_some_of_mem_nodup_name (f := MutFunction.name) nvProg_ndFuncs hfunc
-
-private theorem nvP0_sig_of_mem {func : MutFunction Nat} (h : func ∈ nvP0.functions) :
-    nvP0.findSignature? func.name = some ⟨func.params, func.result, func.isMutable⟩ := by
-  simp [MutProgram.findSignature?, nvP0_findFunc func h]
-
-private theorem nvP0_enums : nvP0.enums = repEnums [] := rfl
+private abbrev nvFLTy : MutTy :=
+  .mutPtr (.tuple [.enum "OptCellS", .enum "OptCellM", .enum "OptCellL"])
 
 private theorem nvP0_sig_f0 :
-    nvP0.findSignature? "f0" = some ⟨[("fl", .mutPtr (.enum "OptCell"))], .enum "Val", true⟩ :=
+    nvP0.findSignature? "f0" = some ⟨[("fl", nvFLTy)], .enum "Val", true⟩ :=
   nvP0_sig_of_mem (func := nvF0Fn) (by simp [nvP0, nvProg])
 private theorem nvP0_sig_field_of_u64 :
     nvP0.findSignature? "p_field_of_u64" = some ⟨[("lo", .field), ("hi", .field)], .field, false⟩ :=
@@ -10875,26 +12996,65 @@ private theorem nvP0_sig_pow :
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)],
         .tuple [.field, .field], false⟩ :=
   nvP0_sig_of_mem (func := fn_pow) (by simp [nvP0, nvProg, defaultPrimFns, extraPrimFunctions])
-private theorem nvP0_sig_fp :
-    nvP0.findSignature? "rt_free_push" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("p", .mutPtr (.enum "Cell"))], .tuple [], true⟩ :=
-  nvP0_sig_of_mem (func := fn_free_push) (by simp [nvP0, nvProg, runtimeFunctions])
-private theorem nvP0_sig_ac :
-    nvP0.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩ :=
-  nvP0_sig_of_mem (func := fn_alloc_cell) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_fpS :
+    nvP0.findSignature? "rt_free_push_s" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_free_push_s) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_fpM :
+    nvP0.findSignature? "rt_free_push_m" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_free_push_m) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_fpL :
+    nvP0.findSignature? "rt_free_push_l" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_free_push_l) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_acS :
+    nvP0.findSignature? "rt_alloc_cell_s" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩ :=
+  nvP0_sig_of_mem (func := fn_alloc_cell_s) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_acM :
+    nvP0.findSignature? "rt_alloc_cell_m" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyM")], .mutPtr (.enum "CellM"), true⟩ :=
+  nvP0_sig_of_mem (func := fn_alloc_cell_m) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_acL :
+    nvP0.findSignature? "rt_alloc_cell_l" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyL")], .mutPtr (.enum "CellL"), true⟩ :=
+  nvP0_sig_of_mem (func := fn_alloc_cell_l) (by simp [nvP0, nvProg, runtimeFunctions])
 private theorem nvP0_sig_inc :
-    nvP0.findSignature? "rt_rc_inc" =
-      some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩ :=
+    nvP0.findSignature? "rt_rc_inc" = some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩ :=
   nvP0_sig_of_mem (func := fn_rc_inc) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_decS :
+    nvP0.findSignature? "rt_rc_dec_s" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_rc_dec_s) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_decM :
+    nvP0.findSignature? "rt_rc_dec_m" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_rc_dec_m) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_decL :
+    nvP0.findSignature? "rt_rc_dec_l" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_rc_dec_l []) (by simp [nvP0, nvProg, runtimeFunctions])
 private theorem nvP0_sig_dec :
     nvP0.findSignature? "rt_rc_dec" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("v", .enum "Val")], .tuple [], true⟩ :=
-  nvP0_sig_of_mem (func := fn_rc_dec []) (by simp [nvP0, nvProg, runtimeFunctions])
+      some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩ :=
+  nvP0_sig_of_mem (func := fn_rc_dec) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_euS :
+    nvP0.findSignature? "rt_ensure_unique_s" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .enum "Val", true⟩ :=
+  nvP0_sig_of_mem (func := fn_ensure_unique_s) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_euM :
+    nvP0.findSignature? "rt_ensure_unique_m" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .enum "Val", true⟩ :=
+  nvP0_sig_of_mem (func := fn_ensure_unique_m) (by simp [nvP0, nvProg, runtimeFunctions])
+private theorem nvP0_sig_euL :
+    nvP0.findSignature? "rt_ensure_unique_l" =
+      some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .enum "Val", true⟩ :=
+  nvP0_sig_of_mem (func := fn_ensure_unique_l []) (by simp [nvP0, nvProg, runtimeFunctions])
 private theorem nvP0_sig_dec_range :
     nvP0.findSignature? "rt_arr_dec_range" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("data", .mutSlice (.enum "Val")),
-        ("i", .field), ("stop", .field)], .tuple [], true⟩ :=
+      some ⟨[("fl", nvFLTy), ("data", .mutSlice (.enum "Val")), ("i", .field), ("stop", .field)],
+        .tuple [], true⟩ :=
   nvP0_sig_of_mem (func := fn_arr_dec_range) (by simp [nvP0, nvProg, runtimeFunctions])
 private theorem nvP0_sig_copy_move :
     nvP0.findSignature? "rt_arr_copy_move" =
@@ -10908,17 +13068,19 @@ private theorem nvP0_sig_copy_inc :
   nvP0_sig_of_mem (func := fn_arr_copy_inc) (by simp [nvP0, nvProg, runtimeFunctions])
 
 private theorem check_main_f0_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
-    (hsF0 : P.findSignature? "f0" = some ⟨[("fl", .mutPtr (.enum "OptCell"))], .enum "Val", true⟩)
+    (hsF0 : P.findSignature? "f0" = some ⟨[("fl", nvFLTy)], .enum "Val", true⟩)
     (hsPack : P.findSignature? "p_field_of_u64" = some ⟨[("lo", .field), ("hi", .field)], .field, false⟩) :
     Aiur.Mutable.checkFunction P nvMainFn = .ok () ∧
     Aiur.Mutable.checkFunction P nvF0Fn = .ok () := by
   constructor <;>
     simp [Aiur.Mutable.checkFunction, nvMainFn, nvF0Fn,
-      letE, varE, litE, litU64E, valNE, optNoneE,
+      letE, varE, litE, litU64E, valNE, freeListsInitE, optNoneOfE,
       inferType_trapFieldE, hsF0, hsPack, hen,
-      optCellTy, mutOptCellTy, valTy, optCellEnumName, valEnumName, flParamName,
-      repEnums0_fc_optNone, repEnums0_fc_valN,
-      repEnums0_cn_field, repEnums0_cn_mutOptCell, repEnums0_cn_val,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellEnumNameOf, optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, flParamName,
+      repEnums0_fc_optNoneS, repEnums0_fc_optNoneM, repEnums0_fc_optNoneL, repEnums0_fc_valN,
+      repEnums0_cn_field, repEnums0_cn_mutFreeLists, repEnums0_cn_val,
       checkPattern, patternTypes_wildcard, patternTypes_bind,
       patternTypes_pValN, patternTypes_pValC0,
       inferType, inferTypes, checkArms, requireType, findDuplicate,
@@ -10952,71 +13114,532 @@ private theorem check_extra_abs {P : MutProgram Nat} (hen : P.enums = repEnums [
       inferType, inferTypes, checkArms, requireType, findDuplicate,
       bind, Except.bind, pure, Except.pure, Except.mapError]
 
-private theorem check_rt_core_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
+private theorem check_rt_sc_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
+    (hsFPS : P.findSignature? "rt_free_push_s" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .tuple [], true⟩)
+    (hsFPM : P.findSignature? "rt_free_push_m" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .tuple [], true⟩)
+    (hsFPL : P.findSignature? "rt_free_push_l" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .tuple [], true⟩)
+    (hsACS : P.findSignature? "rt_alloc_cell_s" = some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩)
+    (hsACM : P.findSignature? "rt_alloc_cell_m" = some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyM")], .mutPtr (.enum "CellM"), true⟩)
+    (hsACL : P.findSignature? "rt_alloc_cell_l" = some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyL")], .mutPtr (.enum "CellL"), true⟩)
+    (hsInc : P.findSignature? "rt_rc_inc" = some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩)
+    (hsDec : P.findSignature? "rt_rc_dec" = some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsDecRange : P.findSignature? "rt_arr_dec_range" =
+      some ⟨[("fl", nvFLTy), ("data", .mutSlice (.enum "Val")), ("i", .field), ("stop", .field)], .tuple [], true⟩)
+    (hsCopyInc : P.findSignature? "rt_arr_copy_inc" =
+      some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
+        ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩) :
+    ∀ func ∈ [fn_free_push_s, fn_free_push_m, fn_free_push_l,
+              fn_alloc_cell_s, fn_alloc_cell_m, fn_alloc_cell_l,
+              fn_rc_dec_s, fn_rc_dec_m, fn_rc_dec_l [],
+              fn_ensure_unique_s, fn_ensure_unique_m, fn_ensure_unique_l []],
+      Aiur.Mutable.checkFunction P func = .ok () := by
+  have htrapV : ∀ c m locs msg, inferType P c m locs (trapValE msg) = .ok (.enum "Val") :=
+    fun c m locs msg => inferType_trapValE hen c m locs msg
+  have hfpBody : ∀ sc, (fn_free_push_of sc).body =
+      .letValue (.tuple [.bind "fs", .bind "fm", .bind "fl_"]) (.read (varE flParamName)) (
+        seqE (.write (varE "p") (cellFreeOfE sc (varE (match sc with | .small => "fs" | .medium => "fm" | .large => "fl_"))))
+          (.write (varE flParamName) (match sc with
+            | .small => .tuple [optSomeOfE .small (varE "p"), varE "fm", varE "fl_"]
+            | .medium => .tuple [varE "fs", optSomeOfE .medium (varE "p"), varE "fl_"]
+            | .large => .tuple [varE "fs", varE "fm", optSomeOfE .large (varE "p")]))) := by
+    intro sc; cases sc <;> rfl
+  have hcheck_fp : ∀ sc, Aiur.Mutable.checkFunction P (fn_free_push_of sc) = .ok () := by
+    intro sc
+    unfold Aiur.Mutable.checkFunction
+    rw [hfpBody sc]
+    cases sc <;>
+      simp [fn_free_push_of, seqE, varE, cellFreeOfE, optSomeOfE, hen,
+        mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+        unitTy, mutCellTyOf, cellSTy, cellMTy, cellLTy,
+        mutCellSTy, mutCellMTy, mutCellLTy, flParamName,
+        optCellEnumNameOf, optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        cellEnumNameOf, cellSEnumName, cellMEnumName, cellLEnumName,
+        repEnums0_fc_cellFreeS, repEnums0_fc_cellFreeM, repEnums0_fc_cellFreeL,
+        repEnums0_fc_optSomeS, repEnums0_fc_optSomeM, repEnums0_fc_optSomeL,
+        repEnums0_cn_unit, repEnums0_cn_mutFreeLists,
+        repEnums0_cn_mutCellS, repEnums0_cn_mutCellM, repEnums0_cn_mutCellL,
+        checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_tuple3,
+        inferType, inferTypes, requireType, findDuplicate,
+        bind, Except.bind, pure, Except.pure, Except.mapError]
+  have hacBody : ∀ sc, (fn_alloc_cell_of sc).body =
+      .letValue (.tuple [.bind "fs", .bind "fm", .bind "fl_"]) (.read (varE flParamName)) (
+        .matchValue (varE (match sc with | .small => "fs" | .medium => "fm" | .large => "fl_")) [
+          (pOptSomeOf sc (.bind "p"),
+            .matchValue (.read (varE "p")) [
+              (pCellFreeOf sc (.bind "next"),
+                seqE (.write (varE flParamName) (match sc with
+                  | .small => .tuple [varE "next", varE "fm", varE "fl_"]
+                  | .medium => .tuple [varE "fs", varE "next", varE "fl_"]
+                  | .large => .tuple [varE "fs", varE "fm", varE "next"])) <|
+                seqE (.write (varE "p") (cellLiveOfE sc (litE 1) (varE "body"))) <|
+                varE "p"),
+              (pCellLiveOf sc .wildcard .wildcard,
+                .alloc (cellLiveOfE sc (litE 1) (varE "body")))
+            ]),
+          (pOptNoneOf sc,
+            .alloc (cellLiveOfE sc (litE 1) (varE "body")))
+        ]) := by
+    intro sc; cases sc <;> rfl
+  have hcheck_ac : ∀ sc, Aiur.Mutable.checkFunction P (fn_alloc_cell_of sc) = .ok () := by
+    intro sc
+    unfold Aiur.Mutable.checkFunction
+    rw [hacBody sc]
+    cases sc <;>
+      simp [fn_alloc_cell_of, seqE, varE, litE, cellLiveOfE, hen,
+        mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+        objBodyTyOf, objBodySTy, objBodyMTy, objBodyLTy,
+        cellSTy, cellMTy, cellLTy,
+        mutCellTyOf, mutCellSTy, mutCellMTy, mutCellLTy, flParamName,
+        optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        objBodySEnumName, objBodyMEnumName, objBodyLEnumName,
+        cellEnumNameOf, cellSEnumName, cellMEnumName, cellLEnumName,
+        repEnums0_fc_cellLiveS, repEnums0_fc_cellLiveM, repEnums0_fc_cellLiveL,
+        repEnums0_cn_mutFreeLists,
+        repEnums0_cn_objBodyS, repEnums0_cn_objBodyM, repEnums0_cn_objBodyL,
+        repEnums0_cn_mutCellS, repEnums0_cn_mutCellM, repEnums0_cn_mutCellL,
+        checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_tuple3,
+        patternTypes_pOptSomeS, patternTypes_pOptSomeM, patternTypes_pOptSomeL,
+        patternTypes_pOptNoneS, patternTypes_pOptNoneM, patternTypes_pOptNoneL,
+        patternTypes_pCellFreeS, patternTypes_pCellFreeM, patternTypes_pCellFreeL,
+        patternTypes_pCellLiveS, patternTypes_pCellLiveM, patternTypes_pCellLiveL,
+        inferType, inferTypes, checkArms, requireType, findDuplicate,
+        bind, Except.bind, pure, Except.pure, Except.mapError]
+  have hdecBodyS : decBodyFieldsOfExpr .small [] flParamName "body" =
+      .matchValue (varE "body") [
+        (pBodyShellOf .small, unitE),
+        (pBodyArr (.bind "_len") (.bind "_data"),
+          .call rtArrDecRangeName [varE flParamName, varE "_data", litE 0, varE "_len"]),
+        (pBodyArity .small 1 .wildcard [.bind "_f0"],
+          seqE (.call rtRcDecName [varE flParamName, varE "_f0"]) unitE),
+        (pBodyArity .small 2 .wildcard [.bind "_f0", .bind "_f1"],
+          seqE (.call rtRcDecName [varE flParamName, varE "_f0"])
+            (seqE (.call rtRcDecName [varE flParamName, varE "_f1"]) unitE))
+      ] := by
+    simp [decBodyFieldsOfExpr, decArityArm, fieldPatNames, fieldPats, fieldPatName, seqExprs,
+      List.range_succ, List.range_zero, natDigits_zero, natDigits_1]
+  have hdecBodyM : decBodyFieldsOfExpr .medium [] flParamName "body" =
+      .matchValue (varE "body") [
+        (pBodyShellOf .medium, unitE),
+        (pBodyArity .medium 3 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2"],
+          seqE (.call rtRcDecName [varE flParamName, varE "_f0"])
+            (seqE (.call rtRcDecName [varE flParamName, varE "_f1"])
+              (seqE (.call rtRcDecName [varE flParamName, varE "_f2"]) unitE))),
+        (pBodyArity .medium 4 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2", .bind "_f3"],
+          seqE (.call rtRcDecName [varE flParamName, varE "_f0"])
+            (seqE (.call rtRcDecName [varE flParamName, varE "_f1"])
+              (seqE (.call rtRcDecName [varE flParamName, varE "_f2"])
+                (seqE (.call rtRcDecName [varE flParamName, varE "_f3"]) unitE)))),
+        (pBodyArity .medium 5 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2", .bind "_f3", .bind "_f4"],
+          seqE (.call rtRcDecName [varE flParamName, varE "_f0"])
+            (seqE (.call rtRcDecName [varE flParamName, varE "_f1"])
+              (seqE (.call rtRcDecName [varE flParamName, varE "_f2"])
+                (seqE (.call rtRcDecName [varE flParamName, varE "_f3"])
+                  (seqE (.call rtRcDecName [varE flParamName, varE "_f4"]) unitE)))))
+      ] := by
+    simp [decBodyFieldsOfExpr, decArityArm, fieldPatNames, fieldPats, fieldPatName, seqExprs,
+      List.range_succ, List.range_zero, natDigits_zero, natDigits_1, natDigits_2, natDigits_3, natDigits_4]
+  have hdecBodyL : decBodyFieldsOfExpr .large [] flParamName "body" =
+      .matchValue (varE "body") [(pBodyShellOf .large, unitE)] := rfl
+  have hcheck_dec : ∀ sc, Aiur.Mutable.checkFunction P (fn_rc_dec_of sc []) = .ok () := by
+    intro sc
+    cases sc
+    · unfold Aiur.Mutable.checkFunction
+      simp only [fn_rc_dec_of, hdecBodyS]
+      simp [seqE, varE, litE, subE, unitE, cellLiveOfE,
+        inferType_trapAssert, hsFPS, hsDec, hsDecRange, hen,
+        mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+        unitTy, cellSTy, mutCellTyOf, mutCellSTy, flParamName,
+        optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        cellEnumNameOf, cellSEnumName, rtFreePushNameOf, rtFreePushSName,
+        rtRcDecName, rtArrDecRangeName,
+        repEnums0_fc_cellLiveS, repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellS,
+        checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+        patternTypes_pCellLiveS, patternTypes_pCellFreeS,
+        patternTypes_pBodyShellS, patternTypes_pBodyArr, patternTypes_pBodyS1, patternTypes_pBodyS2,
+        inferType, inferTypes, checkArms, requireType, findDuplicate,
+        bind, Except.bind, pure, Except.pure, Except.mapError]
+    · unfold Aiur.Mutable.checkFunction
+      simp only [fn_rc_dec_of, hdecBodyM]
+      simp [seqE, varE, litE, subE, unitE, cellLiveOfE,
+        inferType_trapAssert, hsFPM, hsDec, hen,
+        mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+        unitTy, cellMTy, mutCellTyOf, mutCellMTy, flParamName,
+        optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        cellEnumNameOf, cellMEnumName, rtFreePushNameOf, rtFreePushMName, rtRcDecName,
+        repEnums0_fc_cellLiveM, repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellM,
+        checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+        patternTypes_pCellLiveM, patternTypes_pCellFreeM,
+        patternTypes_pBodyShellM, patternTypes_pBodyM3, patternTypes_pBodyM4, patternTypes_pBodyM5,
+        inferType, inferTypes, checkArms, requireType, findDuplicate,
+        bind, Except.bind, pure, Except.pure, Except.mapError]
+    · unfold Aiur.Mutable.checkFunction
+      simp only [fn_rc_dec_of, hdecBodyL]
+      simp [seqE, varE, litE, subE, unitE, cellLiveOfE,
+        inferType_trapAssert, hsFPL, hen,
+        mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+        unitTy, cellLTy, mutCellTyOf, mutCellLTy, flParamName,
+        optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        cellEnumNameOf, cellLEnumName, rtFreePushNameOf, rtFreePushLName,
+        repEnums0_fc_cellLiveL, repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellL,
+        checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+        patternTypes_pCellLiveL, patternTypes_pCellFreeL, patternTypes_pBodyShellL,
+        inferType, inferTypes, checkArms, requireType, findDuplicate,
+        bind, Except.bind, pure, Except.pure, Except.mapError]
+  have hincBodyS : incBodyFieldsOfExpr .small [] "body" =
+      .matchValue (varE "body") [
+        (pBodyShellOf .small, unitE),
+        (pBodyArr .wildcard .wildcard, unitE),
+        (pBodyArity .small 1 .wildcard [.bind "_f0"],
+          seqE (.call rtRcIncName [varE "_f0", litE 1]) unitE),
+        (pBodyArity .small 2 .wildcard [.bind "_f0", .bind "_f1"],
+          seqE (.call rtRcIncName [varE "_f0", litE 1])
+            (seqE (.call rtRcIncName [varE "_f1", litE 1]) unitE))
+      ] := by
+    simp [incBodyFieldsOfExpr, incArityArm, fieldPatNames, fieldPats, fieldPatName, seqExprs,
+      List.range_succ, List.range_zero, natDigits_zero, natDigits_1]
+  have hincBodyM : incBodyFieldsOfExpr .medium [] "body" =
+      .matchValue (varE "body") [
+        (pBodyShellOf .medium, unitE),
+        (pBodyArity .medium 3 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2"],
+          seqE (.call rtRcIncName [varE "_f0", litE 1])
+            (seqE (.call rtRcIncName [varE "_f1", litE 1])
+              (seqE (.call rtRcIncName [varE "_f2", litE 1]) unitE))),
+        (pBodyArity .medium 4 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2", .bind "_f3"],
+          seqE (.call rtRcIncName [varE "_f0", litE 1])
+            (seqE (.call rtRcIncName [varE "_f1", litE 1])
+              (seqE (.call rtRcIncName [varE "_f2", litE 1])
+                (seqE (.call rtRcIncName [varE "_f3", litE 1]) unitE)))),
+        (pBodyArity .medium 5 .wildcard [.bind "_f0", .bind "_f1", .bind "_f2", .bind "_f3", .bind "_f4"],
+          seqE (.call rtRcIncName [varE "_f0", litE 1])
+            (seqE (.call rtRcIncName [varE "_f1", litE 1])
+              (seqE (.call rtRcIncName [varE "_f2", litE 1])
+                (seqE (.call rtRcIncName [varE "_f3", litE 1])
+                  (seqE (.call rtRcIncName [varE "_f4", litE 1]) unitE)))))
+      ] := by
+    simp [incBodyFieldsOfExpr, incArityArm, fieldPatNames, fieldPats, fieldPatName, seqExprs,
+      List.range_succ, List.range_zero, natDigits_zero, natDigits_1, natDigits_2, natDigits_3, natDigits_4]
+  have heuBodyS : fn_ensure_unique_s.body =
+      .matchValue (.read (varE "p")) [
+        (pCellLiveOf .small (.bind "rc") (.bind "body"),
+          .matchValue (varE "rc") [
+            (.literal 0, trapValE "ensure_unique: zero rc"),
+            (.literal 1, valPSE (varE "p")),
+            (.wildcard,
+              .matchValue (varE "body") [
+                (pBodyArr (.bind "_len") (.bind "_data"),
+                  letE "_new_data" (.allocSlice valEE (varE "_len")) <|
+                  seqE (.call rtArrCopyIncName
+                    [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
+                  .matchValue (.read (varE "p")) [
+                    (pCellLiveOf .small (.bind "rc1") .wildcard,
+                      .matchValue (varE "rc1") [
+                        (.literal 0, trapValE "ensure_unique: zero rc1"),
+                        (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+                        (.wildcard,
+                          seqE (.write (varE "p")
+                            (cellLiveOfE .small (subE (varE "rc1") (litE 1))
+                              (bodyArrE (varE "_len") (varE "_data")))) <|
+                          valPSE (.call rtAllocCellSName
+                            [varE flParamName, bodyArrE (varE "_len") (varE "_new_data")]))
+                      ]),
+                    (pCellFreeOf .small .wildcard,
+                      trapValE "ensure_unique: freed cell after inc")
+                  ]),
+                (.wildcard,
+                  seqE (incBodyFieldsOfExpr .small [] "body")
+                    (.matchValue (.read (varE "p")) [
+                      (pCellLiveOf .small (.bind "rc1") (.bind "body1"),
+                        .matchValue (varE "rc1") [
+                          (.literal 0, trapValE "ensure_unique: zero rc1"),
+                          (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+                          (.wildcard,
+                            seqE (.write (varE "p")
+                              (cellLiveOfE .small (subE (varE "rc1") (litE 1)) (varE "body1"))) <|
+                            valPtrOfE .small (.call (rtAllocCellNameOf .small) [varE flParamName, varE "body1"]))
+                        ]),
+                      (pCellFreeOf .small .wildcard, trapValE "ensure_unique: freed cell after inc")
+                    ]))
+              ])
+          ]),
+        (pCellFreeOf .small .wildcard, trapValE "ensure_unique: freed cell")
+      ] := rfl
+  have hcheck_euS : Aiur.Mutable.checkFunction P fn_ensure_unique_s = .ok () := by
+    unfold Aiur.Mutable.checkFunction
+    rw [heuBodyS, hincBodyS]
+    simp [fn_ensure_unique_s,
+      letE, seqE, varE, litE, subE, unitE, valEE, valPSE, valPtrOfE, bodyArrE, cellLiveOfE,
+      htrapV, hsACS, hsInc, hsCopyInc, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, valPtrCtorOf, objBodySEnumName, cellEnumNameOf, cellSEnumName,
+      mutCellSTy, cellSTy, flParamName, rtAllocCellNameOf, rtAllocCellSName, rtRcIncName, rtArrCopyIncName,
+      repEnums0_fc_valE, repEnums0_fc_valPS, repEnums0_fc_bodyArr, repEnums0_fc_cellLiveS,
+      repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellS, repEnums0_cn_val,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      patternTypes_pCellLiveS, patternTypes_pCellFreeS,
+      patternTypes_pBodyShellS, patternTypes_pBodyArr, patternTypes_pBodyS1, patternTypes_pBodyS2,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  have heuM : fn_ensure_unique_m =
+      { name := rtEnsureUniqueMName
+        params := [(flParamName, mutFreeListsTy), ("p", mutCellMTy)]
+        result := valTy
+        isMutable := true
+        body :=
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .medium (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, trapValE "ensure_unique: zero rc"),
+                (.literal 1, valPtrOfE .medium (varE "p")),
+                (.wildcard,
+                  seqE (incBodyFieldsOfExpr .medium [] "body")
+                    (.matchValue (.read (varE "p")) [
+                      (pCellLiveOf .medium (.bind "rc1") (.bind "body1"),
+                        .matchValue (varE "rc1") [
+                          (.literal 0, trapValE "ensure_unique: zero rc1"),
+                          (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+                          (.wildcard,
+                            seqE (.write (varE "p")
+                              (cellLiveOfE .medium (subE (varE "rc1") (litE 1)) (varE "body1"))) <|
+                            valPtrOfE .medium (.call (rtAllocCellNameOf .medium) [varE flParamName, varE "body1"]))
+                        ]),
+                      (pCellFreeOf .medium .wildcard, trapValE "ensure_unique: freed cell after inc")
+                    ]))
+              ]),
+            (pCellFreeOf .medium .wildcard, trapValE "ensure_unique: freed cell")
+          ] } := rfl
+  have hcheck_euM : Aiur.Mutable.checkFunction P fn_ensure_unique_m = .ok () := by
+    rw [heuM, hincBodyM]
+    simp [Aiur.Mutable.checkFunction,
+      seqE, varE, litE, subE, unitE, valPtrOfE, cellLiveOfE, htrapV,
+      hsACM, hsInc, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, valPtrCtorOf, cellEnumNameOf, cellMEnumName,
+      mutCellMTy, cellMTy, flParamName, rtAllocCellNameOf, rtAllocCellMName, rtRcIncName,
+      repEnums0_fc_valPM, repEnums0_fc_cellLiveM,
+      repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellM, repEnums0_cn_val,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      patternTypes_pCellLiveM, patternTypes_pCellFreeM,
+      patternTypes_pBodyShellM, patternTypes_pBodyM3, patternTypes_pBodyM4, patternTypes_pBodyM5,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  have heuL : fn_ensure_unique_l [] =
+      { name := rtEnsureUniqueLName
+        params := [(flParamName, mutFreeListsTy), ("p", mutCellLTy)]
+        result := valTy
+        isMutable := true
+        body :=
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .large (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, trapValE "ensure_unique: zero rc"),
+                (.literal 1, valPtrOfE .large (varE "p")),
+                (.wildcard,
+                  seqE (.matchValue (varE "body") [(pBodyShellOf .large, unitE)])
+                    (.matchValue (.read (varE "p")) [
+                      (pCellLiveOf .large (.bind "rc1") (.bind "body1"),
+                        .matchValue (varE "rc1") [
+                          (.literal 0, trapValE "ensure_unique: zero rc1"),
+                          (.literal 1, trapValE "ensure_unique: rc1 dropped to 1"),
+                          (.wildcard,
+                            seqE (.write (varE "p")
+                              (cellLiveOfE .large (subE (varE "rc1") (litE 1)) (varE "body1"))) <|
+                            valPtrOfE .large (.call (rtAllocCellNameOf .large) [varE flParamName, varE "body1"]))
+                        ]),
+                      (pCellFreeOf .large .wildcard, trapValE "ensure_unique: freed cell after inc")
+                    ]))
+              ]),
+            (pCellFreeOf .large .wildcard, trapValE "ensure_unique: freed cell")
+          ] } := rfl
+  have hcheck_euL : Aiur.Mutable.checkFunction P (fn_ensure_unique_l []) = .ok () := by
+    rw [heuL]
+    simp [Aiur.Mutable.checkFunction,
+      seqE, varE, litE, subE, unitE, valPtrOfE, cellLiveOfE, htrapV,
+      hsACL, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, valPtrCtorOf, cellEnumNameOf, cellLEnumName,
+      mutCellLTy, cellLTy, flParamName, rtAllocCellNameOf, rtAllocCellLName,
+      repEnums0_fc_valPL, repEnums0_fc_cellLiveL,
+      repEnums0_cn_mutFreeLists, repEnums0_cn_mutCellL, repEnums0_cn_val,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      patternTypes_pCellLiveL, patternTypes_pCellFreeL, patternTypes_pBodyShellL,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  intro func hfunc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hfunc
+  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact hcheck_fp .small
+  · exact hcheck_fp .medium
+  · exact hcheck_fp .large
+  · exact hcheck_ac .small
+  · exact hcheck_ac .medium
+  · exact hcheck_ac .large
+  · exact hcheck_dec .small
+  · exact hcheck_dec .medium
+  · exact hcheck_dec .large
+  · exact hcheck_euS
+  · exact hcheck_euM
+  · exact hcheck_euL
+
+private theorem check_rt_dispatch_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
     (hsAdd31 : P.findSignature? "p_add31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
     (hsBlt31 : P.findSignature? "p_blt31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
-    (hsFP : P.findSignature? "rt_free_push" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("p", .mutPtr (.enum "Cell"))], .tuple [], true⟩)
-    (hsAC : P.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩)
-    (hsInc : P.findSignature? "rt_rc_inc" =
-      some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩)
-    (hsDec : P.findSignature? "rt_rc_dec" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsFPS : P.findSignature? "rt_free_push_s" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .tuple [], true⟩)
+    (hsFPM : P.findSignature? "rt_free_push_m" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .tuple [], true⟩)
+    (hsFPL : P.findSignature? "rt_free_push_l" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .tuple [], true⟩)
+    (hsInc : P.findSignature? "rt_rc_inc" = some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩)
+    (hsDecS : P.findSignature? "rt_rc_dec_s" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .tuple [], true⟩)
+    (hsDecM : P.findSignature? "rt_rc_dec_m" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .tuple [], true⟩)
+    (hsDecL : P.findSignature? "rt_rc_dec_l" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .tuple [], true⟩)
+    (hsDec : P.findSignature? "rt_rc_dec" = some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsEUS : P.findSignature? "rt_ensure_unique_s" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellS"))], .enum "Val", true⟩)
+    (hsEUM : P.findSignature? "rt_ensure_unique_m" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellM"))], .enum "Val", true⟩)
+    (hsEUL : P.findSignature? "rt_ensure_unique_l" = some ⟨[("fl", nvFLTy), ("p", .mutPtr (.enum "CellL"))], .enum "Val", true⟩)
     (hsDecRange : P.findSignature? "rt_arr_dec_range" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("data", .mutSlice (.enum "Val")),
-        ("i", .field), ("stop", .field)], .tuple [], true⟩)
+      some ⟨[("fl", nvFLTy), ("data", .mutSlice (.enum "Val")), ("i", .field), ("stop", .field)], .tuple [], true⟩)
     (hsCopyMove : P.findSignature? "rt_arr_copy_move" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩)
     (hsCopyInc : P.findSignature? "rt_arr_copy_inc" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩) :
-    ∀ func ∈ [fn_free_push, fn_alloc_cell, fn_rc_inc, fn_rc_dec [], fn_drop_slot,
-              fn_ensure_unique [], fn_arr_dec_range, fn_arr_copy_move, fn_arr_copy_inc,
+    ∀ func ∈ [fn_rc_inc, fn_rc_dec, fn_drop_slot, fn_ensure_unique,
+              fn_arr_dec_range, fn_arr_copy_move, fn_arr_copy_inc,
               fn_list_len none, fn_list_fill_inc none, fn_arr_to_list_loop none],
       Aiur.Mutable.checkFunction P func = .ok () := by
   have htrapV : ∀ c m locs msg, inferType P c m locs (trapValE msg) = .ok (.enum "Val") :=
     fun c m locs msg => inferType_trapValE hen c m locs msg
+  have hrcIncBody : fn_rc_inc.body =
+      .matchValue (varE "v") [
+        (pValPS (.bind "p"),
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .small (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, seqE (trapAssert "rc_inc: zero rc") unitE),
+                (.wildcard,
+                  letE "rc1" (.call "p_add31" [varE "rc", varE "n"]) <|
+                  .write (varE "p") (cellLiveOfE .small (varE "rc1") (varE "body")))
+              ]),
+            (pCellFreeOf .small .wildcard, seqE (trapAssert "rc_inc: freed cell") unitE)
+          ]),
+        (pValPM (.bind "p"),
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .medium (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, seqE (trapAssert "rc_inc: zero rc") unitE),
+                (.wildcard,
+                  letE "rc1" (.call "p_add31" [varE "rc", varE "n"]) <|
+                  .write (varE "p") (cellLiveOfE .medium (varE "rc1") (varE "body")))
+              ]),
+            (pCellFreeOf .medium .wildcard, seqE (trapAssert "rc_inc: freed cell") unitE)
+          ]),
+        (pValPL (.bind "p"),
+          .matchValue (.read (varE "p")) [
+            (pCellLiveOf .large (.bind "rc") (.bind "body"),
+              .matchValue (varE "rc") [
+                (.literal 0, seqE (trapAssert "rc_inc: zero rc") unitE),
+                (.wildcard,
+                  letE "rc1" (.call "p_add31" [varE "rc", varE "n"]) <|
+                  .write (varE "p") (cellLiveOfE .large (varE "rc1") (varE "body")))
+              ]),
+            (pCellFreeOf .large .wildcard, seqE (trapAssert "rc_inc: freed cell") unitE)
+          ]),
+        (.wildcard, unitE)
+      ] := rfl
   intro func hfunc
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hfunc
-  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp [Aiur.Mutable.checkFunction,
-      fn_free_push, fn_alloc_cell, fn_rc_inc, fn_rc_dec, fn_drop_slot, fn_ensure_unique,
-      fn_arr_dec_range, fn_arr_copy_move, fn_arr_copy_inc,
-      fn_list_len, fn_list_fill_inc, fn_arr_to_list_loop,
-      letE, seqE, varE, litE, unitE, addE, subE,
-      valEE, valPE, bodyArrE, optSomeE, cellLiveE, cellFreeE,
-      inferType_trapAssert, inferType_trapFieldE, htrapV,
-      incBodyFieldsExpr, incBodyArmsAux, decBodyFieldsExpr, decBodyArmsAux,
-      hsAdd31, hsBlt31, hsFP, hsAC, hsInc, hsDec, hsDecRange, hsCopyMove, hsCopyInc, hen,
-      unitTy, optCellTy, mutOptCellTy, valTy, objBodyTy, cellTy, mutCellTy, mutValSliceTy,
-      optCellEnumName, valEnumName, objBodyEnumName, cellEnumName, flParamName,
-      rtFreePushName, rtAllocCellName, rtRcIncName, rtRcDecName,
-      rtDropSlotName, rtEnsureUniqueName,
-      rtArrDecRangeName, rtArrCopyMoveName, rtArrCopyIncName,
-      rtListLenName, rtListFillIncName, rtArrToListLoopName,
-      repEnums0_fc_optSome, repEnums0_fc_valE, repEnums0_fc_valP, repEnums0_fc_bodyArr,
-      repEnums0_fc_cellLive, repEnums0_fc_cellFree,
-      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_optCell, repEnums0_cn_mutOptCell,
-      repEnums0_cn_val, repEnums0_cn_objBody, repEnums0_cn_mutCell, repEnums0_cn_mutValSlice,
+  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · unfold Aiur.Mutable.checkFunction
+    rw [hrcIncBody]
+    simp [fn_rc_inc, letE, seqE, varE, unitE, cellLiveOfE,
+      inferType_trapAssert, hsAdd31, hen,
+      unitTy, valTy, valEnumName, cellEnumNameOf, cellSEnumName, cellMEnumName, cellLEnumName,
+      repEnums0_fc_cellLiveS, repEnums0_fc_cellLiveM, repEnums0_fc_cellLiveL,
+      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_val,
       checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
-      patternTypes_pOptNone, patternTypes_pOptSome,
-      patternTypes_pValP, patternTypes_pCellLive, patternTypes_pCellFree,
-      patternTypes_pBodyShell, patternTypes_pBodyArr,
+      patternTypes_pValPS, patternTypes_pValPM, patternTypes_pValPL,
+      patternTypes_pCellLiveS, patternTypes_pCellLiveM, patternTypes_pCellLiveL,
+      patternTypes_pCellFreeS, patternTypes_pCellFreeM, patternTypes_pCellFreeL,
       inferType, inferTypes, checkArms, requireType, findDuplicate,
       bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_rc_dec, varE, unitE, hsDecS, hsDecM, hsDecL, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      unitTy, valTy, valEnumName, flParamName, rtRcDecSName, rtRcDecMName, rtRcDecLName,
+      repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_val,
+      checkPattern, patternTypes_wildcard, patternTypes_bind,
+      patternTypes_pValPS, patternTypes_pValPM, patternTypes_pValPL,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_drop_slot, varE, unitE, hsFPS, hsFPM, hsFPL, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      unitTy, optCellTy, optCellEnumName, flParamName,
+      rtFreePushSName, rtFreePushMName, rtFreePushLName,
+      repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_optCell,
+      checkPattern, patternTypes_bind,
+      patternTypes_pOptNone, patternTypes_pOptSlotS, patternTypes_pOptSlotM, patternTypes_pOptSlotL,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_ensure_unique, varE, hsEUS, hsEUM, hsEUL, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, flParamName,
+      rtEnsureUniqueSName, rtEnsureUniqueMName, rtEnsureUniqueLName,
+      repEnums0_cn_mutFreeLists, repEnums0_cn_val,
+      checkPattern, patternTypes_wildcard, patternTypes_bind,
+      patternTypes_pValPS, patternTypes_pValPM, patternTypes_pValPL,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_arr_dec_range, letE, seqE, varE, litE, unitE, addE,
+      hsBlt31, hsDec, hsDecRange, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      unitTy, mutValSliceTy, valTy, valEnumName, flParamName, rtRcDecName, rtArrDecRangeName,
+      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_mutFreeLists, repEnums0_cn_mutValSlice,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_arr_copy_move, letE, seqE, varE, litE, unitE, addE,
+      hsBlt31, hsCopyMove, hen,
+      unitTy, mutValSliceTy, valTy, valEnumName, rtArrCopyMoveName,
+      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_mutValSlice,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_arr_copy_inc, letE, seqE, varE, litE, unitE, addE,
+      hsBlt31, hsInc, hsCopyInc, hen,
+      unitTy, mutValSliceTy, valTy, valEnumName, rtRcIncName, rtArrCopyIncName,
+      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_mutValSlice,
+      checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
+      inferType, inferTypes, checkArms, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_list_len, inferType_trapFieldE, hen,
+      valTy, valEnumName, repEnums0_cn_field, repEnums0_cn_val,
+      requireType, findDuplicate, bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_list_fill_inc, seqE, unitE, inferType_trapAssert, hen,
+      unitTy, valTy, valEnumName, mutValSliceTy,
+      repEnums0_cn_field, repEnums0_cn_unit, repEnums0_cn_val, repEnums0_cn_mutValSlice,
+      checkPattern, patternTypes_wildcard,
+      inferType, inferTypes, requireType, findDuplicate,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+  · simp [Aiur.Mutable.checkFunction, fn_arr_to_list_loop, htrapV, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, mutValSliceTy, flParamName,
+      repEnums0_cn_field, repEnums0_cn_mutFreeLists, repEnums0_cn_val, repEnums0_cn_mutValSlice,
+      requireType, findDuplicate, bind, Except.bind, pure, Except.pure, Except.mapError]
 
 private theorem check_rt_arr1_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
     (hsAdd31 : P.findSignature? "p_add31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
     (hsBlt31 : P.findSignature? "p_blt31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
     (hsRange31 : P.findSignature? "p_range31" = some ⟨[("x", .field)], .tuple [], false⟩)
-    (hsAC : P.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩)
-    (hsInc : P.findSignature? "rt_rc_inc" =
-      some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩)
-    (hsDec : P.findSignature? "rt_rc_dec" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsACS : P.findSignature? "rt_alloc_cell_s" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩)
+    (hsInc : P.findSignature? "rt_rc_inc" = some ⟨[("v", .enum "Val"), ("n", .field)], .tuple [], true⟩)
+    (hsDec : P.findSignature? "rt_rc_dec" = some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩)
     (hsCopyMove : P.findSignature? "rt_arr_copy_move" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩)
@@ -11035,28 +13658,26 @@ private theorem check_rt_arr1_abs {P : MutProgram Nat} (hen : P.enums = repEnums
       fn_arr_empty, fn_arr_replicate, fn_arr_size, fn_arr_get, fn_arr_set,
       fn_arr_push, fn_arr_pop, fn_arr_of_list, fn_arr_to_list,
       letE, seqE, varE, litE, addE, subE,
-      valNE, valEE, valArr0E, valPE, bodyArrE, cellLiveE, htrapV,
-      hsAdd31, hsBlt31, hsRange31, hsAC, hsInc, hsDec, hsCopyMove, hsCopyInc, hen,
-      optCellTy, mutOptCellTy, valTy,
-      optCellEnumName, valEnumName, objBodyEnumName, cellEnumName, flParamName,
-      rtAllocCellName, rtRcIncName, rtRcDecName, rtArrCopyMoveName, rtArrCopyIncName,
-      rtArrEmptyName, rtArrReplicateName, rtArrSizeName, rtArrGetName, rtArrSetName,
-      rtArrPushName, rtArrPopName, rtArrOfListName, rtArrToListName,
-      repEnums0_fc_valN, repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_valP,
-      repEnums0_fc_bodyArr, repEnums0_fc_cellLive,
-      repEnums0_cn_mutOptCell, repEnums0_cn_val,
+      valNE, valEE, valArr0E, valPSE, valPtrOfE, bodyArrE, cellLiveOfE, htrapV,
+      hsAdd31, hsBlt31, hsRange31, hsACS, hsInc, hsDec, hsCopyMove, hsCopyInc, hen,
+      mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+      optCellSEnumName, optCellMEnumName, optCellLEnumName,
+      valTy, valEnumName, valPtrCtorOf, objBodySEnumName, cellEnumNameOf, cellSEnumName,
+      flParamName, rtAllocCellSName, rtRcIncName, rtRcDecName, rtArrCopyMoveName, rtArrCopyIncName,
+      repEnums0_fc_valN, repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_valPS,
+      repEnums0_fc_bodyArr, repEnums0_fc_cellLiveS,
+      repEnums0_cn_mutFreeLists, repEnums0_cn_val,
       checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
-      patternTypes_pValN, patternTypes_pValArr0, patternTypes_pValP,
-      patternTypes_pCellLive, patternTypes_pCellFree, patternTypes_pBodyArr,
+      patternTypes_pValN, patternTypes_pValArr0, patternTypes_pValPS,
+      patternTypes_pCellLiveS, patternTypes_pCellFreeS, patternTypes_pBodyArr,
       inferType, inferTypes, checkArms, requireType, findDuplicate,
       bind, Except.bind, pure, Except.pure, Except.mapError]
 
 private theorem check_rt_arr_append_abs {P : MutProgram Nat} (hen : P.enums = repEnums [])
     (hsAdd31 : P.findSignature? "p_add31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
-    (hsAC : P.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩)
-    (hsDec : P.findSignature? "rt_rc_dec" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsACS : P.findSignature? "rt_alloc_cell_s" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩)
+    (hsDec : P.findSignature? "rt_rc_dec" = some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩)
     (hsCopyInc : P.findSignature? "rt_arr_copy_inc" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩) :
@@ -11065,17 +13686,17 @@ private theorem check_rt_arr_append_abs {P : MutProgram Nat} (hen : P.enums = re
     fun c m locs msg => inferType_trapValE hen c m locs msg
   simp [Aiur.Mutable.checkFunction, fn_arr_append,
     letE, seqE, varE, litE,
-    valEE, valArr0E, bodyArrE, htrapV,
-    hsAdd31, hsAC, hsDec, hsCopyInc, hen,
-    optCellTy, mutOptCellTy, valTy,
-    optCellEnumName, valEnumName, objBodyEnumName, flParamName,
-    rtAllocCellName, rtRcDecName, rtArrCopyIncName, rtArrAppendName,
-    repEnums0_fc_valE, repEnums0_fc_valArr0,
-    repEnums0_fc_bodyArr,
-    repEnums0_cn_mutOptCell, repEnums0_cn_val,
+    valEE, valArr0E, valPSE, valPtrOfE, bodyArrE, htrapV,
+    hsAdd31, hsACS, hsDec, hsCopyInc, hen,
+    mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName,
+    valTy, valEnumName, valPtrCtorOf, objBodySEnumName, flParamName,
+    rtAllocCellSName, rtRcDecName, rtArrCopyIncName,
+    repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_valPS, repEnums0_fc_bodyArr,
+    repEnums0_cn_mutFreeLists, repEnums0_cn_val,
     checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
-    patternTypes_tuple2, patternTypes_pValArr0, patternTypes_pValP,
-    patternTypes_pCellLive, patternTypes_pCellFree, patternTypes_pBodyArr,
+    patternTypes_tuple2, patternTypes_pValArr0, patternTypes_pValPS,
+    patternTypes_pCellLiveS, patternTypes_pCellFreeS, patternTypes_pBodyArr,
     inferType, inferTypes, checkArms, requireType, findDuplicate,
     bind, Except.bind, pure, Except.pure, Except.mapError]
 
@@ -11083,8 +13704,8 @@ private theorem check_rt_arr_extract_abs {P : MutProgram Nat} (hen : P.enums = r
     (hsBlt31 : P.findSignature? "p_blt31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
     (hsBlt : P.findSignature? "p_blt" =
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], .field, false⟩)
-    (hsAC : P.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩)
+    (hsACS : P.findSignature? "rt_alloc_cell_s" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩)
     (hsCopyInc : P.findSignature? "rt_arr_copy_inc" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩) :
@@ -11093,16 +13714,17 @@ private theorem check_rt_arr_extract_abs {P : MutProgram Nat} (hen : P.enums = r
     fun c m locs msg => inferType_trapValE hen c m locs msg
   simp [Aiur.Mutable.checkFunction, fn_arr_extract,
     letE, seqE, varE, litE, subE,
-    valEE, valArr0E, bodyArrE, htrapV,
-    hsBlt31, hsAC, hsCopyInc, hen,
-    optCellTy, mutOptCellTy, valTy,
-    optCellEnumName, valEnumName, objBodyEnumName, flParamName,
-    rtAllocCellName, rtArrCopyIncName, rtArrExtractName,
-    repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_bodyArr,
-    repEnums0_cn_mutOptCell, repEnums0_cn_val,
+    valEE, valArr0E, valPSE, valPtrOfE, bodyArrE, htrapV,
+    hsBlt31, hsACS, hsCopyInc, hen,
+    mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName,
+    valTy, valEnumName, valPtrCtorOf, objBodySEnumName, flParamName,
+    rtAllocCellSName, rtArrCopyIncName,
+    repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_valPS, repEnums0_fc_bodyArr,
+    repEnums0_cn_mutFreeLists, repEnums0_cn_val,
     checkPattern, patternTypes_wildcard, patternTypes_bind,
-    patternTypes_tuple2, patternTypes_pValN, patternTypes_pValArr0, patternTypes_pValP,
-    patternTypes_pCellLive, patternTypes_pCellFree, patternTypes_pBodyArr,
+    patternTypes_tuple2, patternTypes_pValN, patternTypes_pValArr0, patternTypes_pValPS,
+    patternTypes_pCellLiveS, patternTypes_pCellFreeS, patternTypes_pBodyArr,
     inferType, inferTypes, checkArms, requireType, findDuplicate,
     bind, Except.bind, pure, Except.pure, Except.mapError]
   repeat (
@@ -11116,10 +13738,9 @@ private theorem check_rt_arr_copy_slice_abs {P : MutProgram Nat} (hen : P.enums 
     (hsBlt31 : P.findSignature? "p_blt31" = some ⟨[("a", .field), ("b", .field)], .field, false⟩)
     (hsBlt : P.findSignature? "p_blt" =
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], .field, false⟩)
-    (hsAC : P.findSignature? "rt_alloc_cell" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("body", .enum "ObjBody")], .enum "Val", true⟩)
-    (hsDec : P.findSignature? "rt_rc_dec" =
-      some ⟨[("fl", .mutPtr (.enum "OptCell")), ("v", .enum "Val")], .tuple [], true⟩)
+    (hsACS : P.findSignature? "rt_alloc_cell_s" =
+      some ⟨[("fl", nvFLTy), ("body", .enum "ObjBodyS")], .mutPtr (.enum "CellS"), true⟩)
+    (hsDec : P.findSignature? "rt_rc_dec" = some ⟨[("fl", nvFLTy), ("v", .enum "Val")], .tuple [], true⟩)
     (hsCopyInc : P.findSignature? "rt_arr_copy_inc" =
       some ⟨[("src", .mutSlice (.enum "Val")), ("dst", .mutSlice (.enum "Val")),
         ("i", .field), ("stop", .field), ("dst_off", .field)], .tuple [], true⟩) :
@@ -11128,16 +13749,17 @@ private theorem check_rt_arr_copy_slice_abs {P : MutProgram Nat} (hen : P.enums 
     fun c m locs msg => inferType_trapValE hen c m locs msg
   simp [Aiur.Mutable.checkFunction, fn_arr_copy_slice,
     letE, seqE, varE, litE, addE, subE,
-    valEE, valArr0E, bodyArrE, htrapV,
-    hsAdd31, hsBlt31, hsAC, hsDec, hsCopyInc, hen,
-    optCellTy, mutOptCellTy, valTy,
-    optCellEnumName, valEnumName, objBodyEnumName, flParamName,
-    rtAllocCellName, rtRcDecName, rtArrCopyIncName, rtArrCopySliceName,
-    repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_bodyArr,
-    repEnums0_cn_mutOptCell, repEnums0_cn_val,
+    valEE, valArr0E, valPSE, valPtrOfE, bodyArrE, htrapV,
+    hsAdd31, hsBlt31, hsACS, hsDec, hsCopyInc, hen,
+    mutFreeListsTy, freeListsTy, optCellSTy, optCellMTy, optCellLTy,
+    optCellSEnumName, optCellMEnumName, optCellLEnumName,
+    valTy, valEnumName, valPtrCtorOf, objBodySEnumName, flParamName,
+    rtAllocCellSName, rtRcDecName, rtArrCopyIncName,
+    repEnums0_fc_valE, repEnums0_fc_valArr0, repEnums0_fc_valPS, repEnums0_fc_bodyArr,
+    repEnums0_cn_mutFreeLists, repEnums0_cn_val,
     checkPattern, patternTypes_wildcard, patternTypes_bind, patternTypes_literal,
     patternTypes_tuple2, patternTypes_tuple3, patternTypes_pValN, patternTypes_pValArr0,
-    patternTypes_pValP, patternTypes_pCellLive, patternTypes_pCellFree, patternTypes_pBodyArr,
+    patternTypes_pValPS, patternTypes_pCellLiveS, patternTypes_pCellFreeS, patternTypes_pBodyArr,
     inferType, inferTypes, checkArms, requireType, findDuplicate,
     bind, Except.bind, pure, Except.pure, Except.mapError]
   repeat (
@@ -11146,99 +13768,9 @@ private theorem check_rt_arr_copy_slice_abs {P : MutProgram Nat} (hen : P.enums 
       findDuplicate, inferType, inferTypes, checkArms, requireType,
       bind, Except.bind, pure, Except.pure])
 
-private theorem findTable?_toField_eq {F : Type} [NatCast F]
-    (prog : MutProgram Nat) (nm : String) :
-    (prog.toField F).findTable? nm =
-      (prog.findTable? nm).map (PrimSpec.mapTable (Nat.cast : Nat → F)) := by
-  unfold MutProgram.findTable? MutProgram.toField MutProgram.map
-  dsimp only
-  induction prog.tables with
-  | nil => rfl
-  | cons t ts ih =>
-    simp only [List.map_cons, List.find?_cons]
-    cases t.name == nm
-    · exact ih
-    · rfl
-
-private def nvOwnP : IxCC.Own.Plain.Program :=
-  { source := nvConstFir
-    bodies := IxCC.Src.NatMap.ofList [(0, .ret (.lit (.nat 42)))]
-    borrows := IxCC.Src.NatMap.ofList [(0, [])]
-    uniqs := IxCC.Src.NatMap.ofList [(0, ([], true))] }
-
-private theorem nv_comp : compileFirToMutable nvConstFir = .ok (nvOwnP, nvProg) := by
-  have hofList0 : ∀ {α : Type} (v : α),
-      IxCC.Src.NatMap.ofList [(0, v)] = .node (some v) .leaf .leaf := fun _ => rfl
-  have hhasArr : IxCC.Own.Plain.firHasArrPrim nvConstFir = false := by decide
-  have hborrows : IxCC.Own.Plain.Live.inferBorrowsDeep nvConstFir = nvOwnP.borrows := by
-    decide
-  have hannot : nvConstFir.funs.map (fun fd => IxCC.Own.Plain.Live.annotate .leaf fd.body) =
-      IxCC.Src.NatMap.ofList [(0, (.ret (.lit (.nat 42)), .leaf))] := by
-    rfl
-  have huniqs :
-      let res := IxCC.Own.Plain.Live.inferDeepUniqs nvConstFir nvOwnP.borrows
-        (IxCC.Src.NatMap.ofList [(0, (.ret (.lit (.nat 42)), .leaf))])
-      res.1 = nvOwnP.uniqs ∧ res.2.1 = nvOwnP.uniqs ∧
-      res.2.2.1 = IxCC.Src.NatMap.ofList [(0, .leaf)] ∧
-      res.2.2.2 = IxCC.Src.NatMap.ofList [(0, .leaf)] := by
-    with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
-  have hlive :
-      let r := IxCC.Own.Plain.Live.liveMapDeep nvConstFir
-      r.1 = nvOwnP.bodies ∧ r.2.1 = nvOwnP.borrows ∧ r.2.2.1 = nvOwnP.uniqs := by
-    dsimp only [IxCC.Own.Plain.Live.liveMapDeep]
-    rw [hborrows, hannot, huniqs.1, huniqs.2.1, huniqs.2.2.1, huniqs.2.2.2]
-    refine ⟨?_, rfl, rfl⟩
-    simp only [nvConstFir, nvOwnP, hofList0, IxCC.Own.Plain.Live.mapWithKeyAux,
-      IxCC.Own.Plain.Live.liveBodyDeep, IxCC.Own.Plain.Live.placeFbipDeep,
-      IxCC.Src.NatMap.get?, IxCC.Src.NatMap.getD, Option.getD_some,
-      IxCC.Own.Plain.Ctx.entryOwned, IxCC.Own.Plain.Live.VSet.ofVars,
-      IxCC.Own.Plain.Live.VSet.toSortedVars, IxCC.Own.Plain.Live.placeFbipCore,
-      IxCC.Own.Plain.Live.sinkResets, IxCC.Own.Plain.Live.decs,
-      List.map_nil, Option.map_some, beq_self_eq_true, ↓reduceIte]
-    rfl
-  have hchk : IxCC.Own.Plain.checkOwnedAuto nvConstFir nvOwnP.bodies nvOwnP.borrows nvOwnP.uniqs = true := by
-    decide
-  have hlow : lowerOwnPlain nvOwnP = .ok nvProg := by
-    have h0lt : 0 < rcLimit := by unfold rcLimit; omega
-    have h42lt : 42 < natLimit := by unfold natLimit; omega
-    have hfunList : nvConstFir.funList =
-        [(0, { key := .const 0 [], params := [], vars := 0, joins := 0,
-               body := .ret (.lit (.nat 42)) })] := rfl
-    have hli : Cx.listIndices ⟨nvConstFir⟩ = none := rfl
-    unfold lowerOwnPlain
-    dsimp only [nvOwnP]
-    rw [hfunList, hli]
-    simp only [allDistinct, nvConstFir, List.map_nil, List.length_nil, List.all_nil, h0lt, h42lt,
-      Nat.zero_lt_one, ↓reduceIte, IxCC.Fir.Program.fun?, hofList0, IxCC.Src.NatMap.get?,
-      beq_self_eq_true, List.mapM_cons, List.mapM_nil, funE, freshLocals, codeE, argE,
-      liftExcept, entryE, entryWrapArgs, List.range_succ, List.range_zero, List.nil_append,
-      List.length_cons, List.zip_cons_cons, List.zip_nil_right, List.flatten_cons,
-      List.flatten_nil, List.append_nil, List.cons_append, entryName_zero, funName_zero,
-      bind, Except.bind, StateT.bind, StateT.run, pure, Except.pure, StateT.pure,
-      nvMainFn, nvF0Fn, nvProg]
-  unfold compileFirToMutable
-  rw [hhasArr]
-  simp only [Bool.false_eq_true, ↓reduceIte, selectOwnedCandidate]
-  rw [hlive.1, hlive.2.1, hlive.2.2, hchk]
-  simp only [↓reduceIte, bind, Except.bind, pure, Except.pure]
-  have hPeq : IxCC.Own.Plain.Program.mk nvConstFir nvOwnP.bodies nvOwnP.borrows nvOwnP.uniqs =
-      nvOwnP := rfl
-  rw [hPeq, hlow]
-
-private theorem typecheck_eq_ok_of {α : Type} [DecidableEq α] {prog : MutProgram α}
-    (hdecls : (checkMutDeclarations prog.enums).mapError MutCheckError.invalidDeclarations = .ok ())
-    (hdup : findDuplicate (prog.functions.map (·.name) ++ prog.maps.map (·.name)) [] = none)
-    (htbls : checkTables prog = .ok ())
-    (hfuns : (for func in prog.functions do Aiur.Mutable.checkFunction prog func) = .ok ()) :
-    typecheck prog = .ok () := by
-  unfold typecheck
-  simp only [hdecls, hdup, htbls, bind, Except.bind, pure, Except.pure]
-  simpa [bind, Except.bind, pure, Except.pure] using hfuns
-
 private theorem nv_tc : typecheck (nvProg.toField PrimSpec.GF) = .ok () := by
-  have htbls : checkTables (nvProg.toField PrimSpec.GF) = .ok () := by
-    rw [checkTables_eq_of_primTables (prog := nvProg.toField PrimSpec.GF) rfl rfl]
-    exact PrimSpec.primTables_check_toField PrimSpec.goldilocks_smallCast
+  apply typecheck_toField_of_withoutTables PrimSpec.goldilocks_smallCast rfl rfl
+  unfold typecheckWithoutTables
   have hdecls : (checkMutDeclarations (nvProg.toField PrimSpec.GF).enums).mapError
       MutCheckError.invalidDeclarations = .ok () := by
     simp [nvProg, MutProgram.toField, MutProgram.map, repEnums_valid, Except.mapError]
@@ -11249,149 +13781,166 @@ private theorem nv_tc : typecheck (nvProg.toField PrimSpec.GF) = .ok () := by
       simp [MutProgram.toField, MutProgram.map, List.map_map, Function.comp_def, MutFunction.map]
     rw [hfnNames]
     exact nvProg_dupNat
-  have hfuns : (for func in (nvProg.toField PrimSpec.GF).functions do
-      Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF) func) = .ok () := by
-    have hforMap : ∀ (fs : List (MutFunction Nat)),
-        (for func in fs.map (MutFunction.map (Nat.cast : Nat → PrimSpec.GF)) do
-          Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF) func) =
-        (for func in fs do Aiur.Mutable.checkFunction nvP0 func) := by
-      intro fs
-      induction fs with
-      | nil => rfl
-      | cons func rest ih =>
-        have hcf : Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF)
-            (func.map (Nat.cast : Nat → PrimSpec.GF)) =
-            Aiur.Mutable.checkFunction nvP0 func :=
-          checkFunction_toField_tables_irrel nvProg (F := PrimSpec.GF) func
-        simp only [List.map_cons, List.forIn_cons, hcf]
-        cases Aiur.Mutable.checkFunction nvP0 func with
-        | error _ => rfl
-        | ok _ => exact ih
-    have hforOk : ∀ (fs : List (MutFunction Nat)),
-        (∀ func ∈ fs, Aiur.Mutable.checkFunction nvP0 func = .ok ()) →
-        (for func in fs do Aiur.Mutable.checkFunction nvP0 func) = .ok () := by
-      intro fs hfs
-      induction fs with
-      | nil => rfl
-      | cons func rest ih =>
-        simp only [List.forIn_cons, hfs func List.mem_cons_self]
-        exact ih fun f' hf' => hfs f' (List.mem_cons_of_mem func hf')
-    have hprimAll : ∀ func ∈ PrimSpec.primFunctions,
-        Aiur.Mutable.checkFunction nvP0 func = .ok () := by
-      have hptc := PrimSpec.primProgram_typecheck
-      have hprimIn : ∀ func ∈ PrimSpec.primFunctions,
-          Aiur.Mutable.checkFunction PrimSpec.primProgram func = .ok () := by
-        unfold typecheck at hptc
-        obtain ⟨_, _, r1⟩ := Aiur.except_bind_ok.mp hptc
-        split at r1
-        · cases r1
-        · obtain ⟨_, _, r2⟩ := Aiur.except_bind_ok.mp r1
-          exact fun func hf => Aiur.forIn_ok r2 func hf
-      have hSig : ∀ nm sig, PrimSpec.primProgram.findSignature? nm = some sig →
-          nvP0.findSignature? nm = some sig := by
-        intro nm sig hfind
-        unfold MutProgram.findSignature? at hfind ⊢
-        cases hfn : PrimSpec.primProgram.findFunction? nm with
-        | some f =>
-          rw [hfn] at hfind
-          simp only [Option.some.injEq] at hfind
+  simp only [hdecls, hdup, bind, Except.bind]
+  have hforMap : ∀ (fs : List (MutFunction Nat)),
+      (for func in fs.map (MutFunction.map (Nat.cast : Nat → PrimSpec.GF)) do
+        Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF) func) =
+      (for func in fs do Aiur.Mutable.checkFunction nvP0 func) := by
+    intro fs
+    induction fs with
+    | nil => rfl
+    | cons func rest ih =>
+      have hcf : Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF)
+          (func.map (Nat.cast : Nat → PrimSpec.GF)) =
+          Aiur.Mutable.checkFunction nvP0 func :=
+        checkFunction_toField_tables_irrel nvProg (F := PrimSpec.GF) func
+      simp only [List.map_cons, List.forIn_cons, hcf]
+      cases Aiur.Mutable.checkFunction nvP0 func with
+      | error _ => rfl
+      | ok _ => exact ih
+  have hforOk : ∀ (fs : List (MutFunction Nat)),
+      (∀ func ∈ fs, Aiur.Mutable.checkFunction nvP0 func = .ok ()) →
+      (for func in fs do Aiur.Mutable.checkFunction nvP0 func) = .ok () := by
+    intro fs hfs
+    induction fs with
+    | nil => rfl
+    | cons func rest ih =>
+      simp only [List.forIn_cons, hfs func List.mem_cons_self]
+      exact ih fun f' hf' => hfs f' (List.mem_cons_of_mem func hf')
+  have hprimAll : ∀ func ∈ PrimSpec.primFunctions,
+      Aiur.Mutable.checkFunction nvP0 func = .ok () := by
+    have hptc := PrimSpec.primProgram_typecheck
+    have hprimIn : ∀ func ∈ PrimSpec.primFunctions,
+        Aiur.Mutable.checkFunction PrimSpec.primProgram func = .ok () := by
+      unfold typecheck at hptc
+      obtain ⟨_, _, r1⟩ := Aiur.except_bind_ok.mp hptc
+      split at r1
+      · cases r1
+      · obtain ⟨_, _, r2⟩ := Aiur.except_bind_ok.mp r1
+        exact fun func hf => Aiur.forIn_ok r2 func hf
+    have hSig : ∀ nm sig, PrimSpec.primProgram.findSignature? nm = some sig →
+        nvP0.findSignature? nm = some sig := by
+      intro nm sig hfind
+      unfold MutProgram.findSignature? at hfind ⊢
+      cases hfn : PrimSpec.primProgram.findFunction? nm with
+      | some f =>
+        rw [hfn] at hfind
+        simp only [Option.some.injEq] at hfind
+        subst hfind
+        have hfn' : PrimSpec.primProgram.functions.find? (·.name == nm) = some f := hfn
+        have hmem : f ∈ PrimSpec.primFunctions := List.mem_of_find?_eq_some hfn'
+        have hbeq := List.find?_some hfn'
+        have hnm : f.name = nm := beq_iff_eq.mp hbeq
+        subst hnm
+        have hmemP0 : f ∈ nvP0.functions :=
+          List.mem_append.mpr (Or.inr (List.mem_append.mpr (Or.inl hmem)))
+        simp [nvP0_findFunc f hmemP0]
+      | none =>
+        rw [hfn] at hfind
+        cases hm : PrimSpec.primProgram.findMap? nm with
+        | none => simp [hm] at hfind
+        | some m =>
+          rw [hm] at hfind
+          simp only [Option.map_some, Option.some.injEq] at hfind
           subst hfind
-          have hfn' : PrimSpec.primProgram.functions.find? (·.name == nm) = some f := hfn
-          have hmem : f ∈ PrimSpec.primFunctions := List.mem_of_find?_eq_some hfn'
-          have hbeq := List.find?_some hfn'
-          have hnm : f.name = nm := beq_iff_eq.mp hbeq
+          have hm' : PrimSpec.primProgram.maps.find? (·.name == nm) = some m := hm
+          have hmemM : m ∈ PrimSpec.primMaps := List.mem_of_find?_eq_some hm'
+          have hbeq := List.find?_some hm'
+          have hnm : m.name = nm := beq_iff_eq.mp hbeq
           subst hnm
-          have hmemP0 : f ∈ nvP0.functions :=
-            List.mem_append.mpr (Or.inr (List.mem_append.mpr (Or.inl hmem)))
-          simp [nvP0_findFunc f hmemP0]
-        | none =>
-          rw [hfn] at hfind
-          cases hm : PrimSpec.primProgram.findMap? nm with
-          | none => simp [hm] at hfind
-          | some m =>
-            rw [hm] at hfind
-            simp only [Option.map_some, Option.some.injEq] at hfind
-            subst hfind
-            have hm' : PrimSpec.primProgram.maps.find? (·.name == nm) = some m := hm
-            have hmemM : m ∈ PrimSpec.primMaps := List.mem_of_find?_eq_some hm'
-            have hbeq := List.find?_some hm'
-            have hnm : m.name = nm := beq_iff_eq.mp hbeq
-            subst hnm
-            have hnoF : nvP0.findFunction? m.name = none := by
-              unfold MutProgram.findFunction?
-              rw [List.find?_eq_none]
-              intro g hg hbeq
-              exact nvProg_disjFM g hg m hmemM (beq_iff_eq.mp hbeq)
-            have hndMaps : (nvP0.maps.map (·.name)).Nodup :=
-              (List.nodup_append.mp nvProg_ndAll).2.1
-            have hfindM : nvP0.findMap? m.name = some m :=
-              find?_eq_some_of_mem_nodup_name (f := MutMapDecl.name) hndMaps hmemM
-            simp [hnoF, hfindM]
-      intro func hfunc
-      exact checkFunction_mono_of_empty_enums rfl hSig (hprimIn func hfunc)
-    have hmainF0 := check_main_f0_abs nvP0_enums nvP0_sig_f0 nvP0_sig_field_of_u64
-    have hextraCk := check_extra_abs nvP0_enums nvP0_sig_mod nvP0_sig_gcd nvP0_sig_divmod
-      nvP0_sig_pow nvP0_sig_mul
-    have hrtCore := check_rt_core_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31 nvP0_sig_fp
-      nvP0_sig_ac nvP0_sig_inc nvP0_sig_dec nvP0_sig_dec_range nvP0_sig_copy_move nvP0_sig_copy_inc
-    have hrtArr1 := check_rt_arr1_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31 nvP0_sig_range31
-      nvP0_sig_ac nvP0_sig_inc nvP0_sig_dec nvP0_sig_copy_move nvP0_sig_copy_inc
-    have hrtApp := check_rt_arr_append_abs nvP0_enums nvP0_sig_add31
-      nvP0_sig_ac nvP0_sig_dec nvP0_sig_copy_inc
-    have hrtExt := check_rt_arr_extract_abs nvP0_enums nvP0_sig_blt31 nvP0_sig_blt
-      nvP0_sig_ac nvP0_sig_copy_inc
-    have hrtCopy := check_rt_arr_copy_slice_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31
-      nvP0_sig_blt nvP0_sig_ac nvP0_sig_dec nvP0_sig_copy_inc
-    change (for func in nvProg.functions.map (MutFunction.map (Nat.cast : Nat → PrimSpec.GF)) do
-        Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF) func) = .ok ()
-    rw [hforMap]
-    apply hforOk
+          have hnoF : nvP0.findFunction? m.name = none := by
+            unfold MutProgram.findFunction?
+            rw [List.find?_eq_none]
+            intro g hg hbeq
+            exact nvProg_disjFM g hg m hmemM (beq_iff_eq.mp hbeq)
+          have hndMaps : (nvP0.maps.map (·.name)).Nodup :=
+            (List.nodup_append.mp nvProg_ndAll).2.1
+          have hfindM : nvP0.findMap? m.name = some m :=
+            find?_eq_some_of_mem_nodup_name (f := MutMapDecl.name) hndMaps hmemM
+          simp [hnoF, hfindM]
     intro func hfunc
-    simp only [nvProg, defaultPrimFns, List.mem_append] at hfunc
-    rcases hfunc with (hmain | hrt) | (hprim | hextra)
-    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmain
-      rcases hmain with rfl | rfl
-      · exact hmainF0.1
-      · exact hmainF0.2
-    · simp only [runtimeFunctions, List.mem_cons, List.not_mem_nil, or_false] at hrt
-      rcases hrt with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-        rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-        rfl | rfl | rfl | rfl
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtCore _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-      · exact hrtApp
-      · exact hrtExt
-      · exact hrtCopy
-      · exact hrtArr1 _ (by simp)
-      · exact hrtArr1 _ (by simp)
-    · exact hprimAll func hprim
-    · simp only [extraPrimFunctions, List.mem_cons, List.not_mem_nil, or_false] at hextra
-      rcases hextra with rfl | rfl
-      · exact hextraCk.1
-      · exact hextraCk.2
-  exact typecheck_eq_ok_of hdecls hdup htbls hfuns
+    exact checkFunction_mono_of_empty_enums rfl hSig (hprimIn func hfunc)
+  have hmainF0 := check_main_f0_abs nvP0_enums nvP0_sig_f0 nvP0_sig_field_of_u64
+  have hextraCk := check_extra_abs nvP0_enums nvP0_sig_mod nvP0_sig_gcd nvP0_sig_divmod
+    nvP0_sig_pow nvP0_sig_mul
+  have hrtSc := check_rt_sc_abs nvP0_enums nvP0_sig_fpS nvP0_sig_fpM nvP0_sig_fpL
+    nvP0_sig_acS nvP0_sig_acM nvP0_sig_acL nvP0_sig_inc
+    nvP0_sig_dec nvP0_sig_dec_range nvP0_sig_copy_inc
+  have hrtDisp := check_rt_dispatch_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31
+    nvP0_sig_fpS nvP0_sig_fpM nvP0_sig_fpL nvP0_sig_inc
+    nvP0_sig_decS nvP0_sig_decM nvP0_sig_decL nvP0_sig_dec
+    nvP0_sig_euS nvP0_sig_euM nvP0_sig_euL nvP0_sig_dec_range
+    nvP0_sig_copy_move nvP0_sig_copy_inc
+  have hrtArr1 := check_rt_arr1_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31 nvP0_sig_range31
+    nvP0_sig_acS nvP0_sig_inc nvP0_sig_dec nvP0_sig_copy_move nvP0_sig_copy_inc
+  have hrtApp := check_rt_arr_append_abs nvP0_enums nvP0_sig_add31
+    nvP0_sig_acS nvP0_sig_dec nvP0_sig_copy_inc
+  have hrtExt := check_rt_arr_extract_abs nvP0_enums nvP0_sig_blt31 nvP0_sig_blt
+    nvP0_sig_acS nvP0_sig_copy_inc
+  have hrtCopy := check_rt_arr_copy_slice_abs nvP0_enums nvP0_sig_add31 nvP0_sig_blt31
+    nvP0_sig_blt nvP0_sig_acS nvP0_sig_dec nvP0_sig_copy_inc
+  change (for func in nvProg.functions.map (MutFunction.map (Nat.cast : Nat → PrimSpec.GF)) do
+      Aiur.Mutable.checkFunction (nvProg.toField PrimSpec.GF) func) = .ok ()
+  rw [hforMap]
+  apply hforOk
+  intro func hfunc
+  simp only [nvProg, defaultPrimFns, List.mem_append] at hfunc
+  rcases hfunc with (hmain | hrt) | (hprim | hextra)
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmain
+    rcases hmain with rfl | rfl
+    · exact hmainF0.1
+    · exact hmainF0.2
+  · simp only [runtimeFunctions, List.mem_cons, List.not_mem_nil, or_false] at hrt
+    rcases hrt with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtSc _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtDisp _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+    · exact hrtApp
+    · exact hrtExt
+    · exact hrtCopy
+    · exact hrtArr1 _ (by simp)
+    · exact hrtArr1 _ (by simp)
+  · exact hprimAll func hprim
+  · simp only [extraPrimFunctions, List.mem_cons, List.not_mem_nil, or_false] at hextra
+    rcases hextra with rfl | rfl
+    · exact hextraCk.1
+    · exact hextraCk.2
 
 private theorem nv_eval :
     EvalFn (nvProg.toField PrimSpec.GF) (entryName 0)
       [] ([], []) (.field (42 : PrimSpec.GF))
-      ([], [encOptCell (fun _ => 0) none]) := by
+      ([], [encFreeLists (fun _ => 0) PhysState.empty]) := by
+  let ram0 : MutRam PrimSpec.GF := [encFreeLists (fun _ => 0) PhysState.empty]
   have hfindProgFunc : ∀ func ∈ nvProg.functions, nvProg.findFunction? func.name = some func := by
     intro _ hfunc
     exact find?_eq_some_of_mem_nodup_name (f := MutFunction.name) nvProg_ndFuncs hfunc
@@ -11426,9 +13975,45 @@ private theorem nv_eval :
       intro g hg hbeq
       exact nvProg_disjFM g hg m hm (beq_iff_eq.mp hbeq)
     simp [hnone]
+  have hrange256 : List.range 256 = 0 :: List.range' 1 255 := by
+    rw [List.range_eq_range']; rfl
+  have hevU8PairZero : EvalFn (nvProg.toField PrimSpec.GF) "u8_pair_range"
+      [.field (0 : PrimSpec.GF), .field (0 : PrimSpec.GF)] ([], ram0)
+      (.tuple []) ([], ram0) := by
+    refine EvalFn.intro (locals := []) (expr := .tuple []) ?_ (EvalExpr.tuple .nil)
+    have hnotFn : (nvProg.toField PrimSpec.GF).findFunction? "u8_pair_range" = none :=
+      hnotFnOfMap PrimSpec.u8PairRangeMap (by simp [nvProg, defaultPrimMaps, PrimSpec.primMaps])
+    have hmap : (nvProg.toField PrimSpec.GF).findMap? "u8_pair_range" = some PrimSpec.u8PairRangeMap := rfl
+    have htblIn : (nvProg.toField PrimSpec.GF).findTable? "u8_pair_in" =
+        some (PrimSpec.mapTable Nat.cast PrimSpec.u8PairInTable) := by
+      rw [findTable?_toField_eq]
+      have h : nvProg.findTable? "u8_pair_in" = some PrimSpec.u8PairInTable := by
+        simp [MutProgram.findTable?, nvProg, defaultPrimTables, PrimSpec.primTables,
+          PrimSpec.u8RangeInTable, PrimSpec.u8RangeOutTable, PrimSpec.u7RangeInTable,
+          PrimSpec.u7RangeOutTable, PrimSpec.u8PairInTable]
+      rw [h]; rfl
+    have htblOut : (nvProg.toField PrimSpec.GF).findTable? "u8_pair_unit_out" =
+        some (PrimSpec.mapTable Nat.cast PrimSpec.u8PairUnitOutTable) := by
+      rw [findTable?_toField_eq]
+      have h : nvProg.findTable? "u8_pair_unit_out" = some PrimSpec.u8PairUnitOutTable := by
+        simp [MutProgram.findTable?, nvProg, defaultPrimTables, PrimSpec.primTables,
+          PrimSpec.u8RangeInTable, PrimSpec.u8RangeOutTable, PrimSpec.u7RangeInTable,
+          PrimSpec.u7RangeOutTable, PrimSpec.u8PairInTable, PrimSpec.u8PairUnitOutTable]
+      rw [h]; rfl
+    have hpairHead : ∃ tl, PrimSpec.u8Pairs = (0, 0) :: tl := by
+      refine ⟨(List.range' 1 255).map (fun b => (0, b)) ++
+          (List.range' 1 255).flatMap (fun a => (0 :: List.range' 1 255).map fun b => (a, b)), ?_⟩
+      unfold PrimSpec.u8Pairs
+      rw [hrange256, List.flatMap_cons, List.map_cons, List.cons_append]
+    obtain ⟨tl, htl⟩ := hpairHead
+    simp [-List.reduceReplicate, prepareCall, lookupMap, MutProgram.mapRows, hnotFn, hmap,
+      htblIn, htblOut, PrimSpec.u8PairRangeMap, PrimSpec.mapTable, PrimSpec.u8PairInTable,
+      PrimSpec.u8PairUnitOutTable, PrimSpec.u8PairInRows, PrimSpec.u8PairUnitOutRows, htl,
+      MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
+      MutConstant.map, MutConstant.toExpr]
   have hevU8Zero : EvalFn (nvProg.toField PrimSpec.GF) "u8_range"
-      [.field (0 : PrimSpec.GF)] ([], [encOptCell (fun _ => 0) none])
-      (.tuple []) ([], [encOptCell (fun _ => 0) none]) := by
+      [.field (0 : PrimSpec.GF)] ([], ram0)
+      (.tuple []) ([], ram0) := by
     refine EvalFn.intro (locals := []) (expr := .tuple []) ?_ (EvalExpr.tuple .nil)
     have hnotFn : (nvProg.toField PrimSpec.GF).findFunction? "u8_range" = none :=
       hnotFnOfMap PrimSpec.u8RangeMap (by simp [nvProg, defaultPrimMaps, PrimSpec.primMaps])
@@ -11447,8 +14032,6 @@ private theorem nv_eval :
         simp [MutProgram.findTable?, nvProg, defaultPrimTables, PrimSpec.primTables,
           PrimSpec.u8RangeInTable, PrimSpec.u8RangeOutTable]
       rw [h]; rfl
-    have hrange256 : List.range 256 = 0 :: List.range' 1 255 := by
-      rw [List.range_eq_range']; rfl
     have hrep256 : List.replicate 256 (MutValue.tuple [] : MutConstant Nat) =
         .tuple [] :: List.replicate 255 (.tuple []) := rfl
     simp [-List.reduceReplicate, prepareCall, lookupMap, MutProgram.mapRows, hnotFn, hmap,
@@ -11457,8 +14040,8 @@ private theorem nv_eval :
       MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
       MutConstant.map, MutConstant.toExpr]
   have hevU7Zero : EvalFn (nvProg.toField PrimSpec.GF) "u7_range"
-      [.field (0 : PrimSpec.GF)] ([], [encOptCell (fun _ => 0) none])
-      (.tuple []) ([], [encOptCell (fun _ => 0) none]) := by
+      [.field (0 : PrimSpec.GF)] ([], ram0)
+      (.tuple []) ([], ram0) := by
     refine EvalFn.intro (locals := []) (expr := .tuple []) ?_ (EvalExpr.tuple .nil)
     have hnotFn : (nvProg.toField PrimSpec.GF).findFunction? "u7_range" = none :=
       hnotFnOfMap PrimSpec.u7RangeMap (by simp [nvProg, defaultPrimMaps, PrimSpec.primMaps])
@@ -11488,15 +14071,15 @@ private theorem nv_eval :
       MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
       MutConstant.map, MutConstant.toExpr]
   have hevR31Zero : EvalFn (nvProg.toField PrimSpec.GF) "p_range31"
-      [.field (0 : PrimSpec.GF)] ([], [encOptCell (fun _ => 0) none])
-      (.tuple []) ([], [encOptCell (fun _ => 0) none]) := by
+      [.field (0 : PrimSpec.GF)] ([], ram0)
+      (.tuple []) ([], ram0) := by
     refine EvalFn.intro (locals := [("x", .field (0 : PrimSpec.GF))])
       (expr := (PrimSpec.range31.map (Nat.cast : Nat → PrimSpec.GF)).body) ?_ ?_
     · simp [prepareCall, hfindR31, PrimSpec.range31, MutFunction.map, MutValue.type]
     · simp only [PrimSpec.range31, MutFunction.map, MutExpr.map, MutPattern.map,
         List.map_cons, List.map_nil]
       refine EvalExpr.letValue
-        (middle := ([], [encOptCell (fun _ => 0) none]))
+        (middle := ([], ram0))
         (input := MutConstant.toValue
           (MutValue.tuple [.field (0 : PrimSpec.GF), .field 0, .field 0, .field 0]))
         (bindings := [("b0", .field 0), ("b1", .field 0), ("b2", .field 0), ("b3", .field 0)])
@@ -11505,10 +14088,8 @@ private theorem nv_eval :
       · exact EvalExpr.hint (EvalExpr.var rfl) (by
           simp [MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed])
       · refine EvalExpr.letValue (bindings := [])
-          (EvalExpr.call (EvalArgs.cons (EvalExpr.var rfl) .nil) hevU8Zero)
-          (by simp [MutPattern.bindings]) ?_
-        refine EvalExpr.letValue (bindings := [])
-          (EvalExpr.call (EvalArgs.cons (EvalExpr.var rfl) .nil) hevU8Zero)
+          (EvalExpr.call (EvalArgs.cons (EvalExpr.var rfl) (EvalArgs.cons (EvalExpr.var rfl) .nil))
+            hevU8PairZero)
           (by simp [MutPattern.bindings]) ?_
         refine EvalExpr.letValue (bindings := [])
           (EvalExpr.call (EvalArgs.cons (EvalExpr.var rfl) .nil) hevU8Zero)
@@ -11530,8 +14111,8 @@ private theorem nv_eval :
           (by simp [evalBinOp])
   have hevPack42 : EvalFn (nvProg.toField PrimSpec.GF) "p_field_of_u64"
       [.field (42 : PrimSpec.GF), .field (0 : PrimSpec.GF)]
-      ([], [encOptCell (fun _ => 0) none])
-      (.field (42 : PrimSpec.GF)) ([], [encOptCell (fun _ => 0) none]) := by
+      ([], ram0)
+      (.field (42 : PrimSpec.GF)) ([], ram0) := by
     refine EvalFn.intro (locals := [("lo", .field (42 : PrimSpec.GF)), ("hi", .field (0 : PrimSpec.GF))])
       (expr := (PrimSpec.pFieldOfU64.map (Nat.cast : Nat → PrimSpec.GF)).body) ?_ ?_
     · simp [prepareCall, hfindPack, PrimSpec.pFieldOfU64, MutFunction.map, MutValue.type]
@@ -11545,12 +14126,13 @@ private theorem nv_eval :
         (EvalExpr.binary EvalExpr.literal (EvalExpr.var rfl) (by simp [evalBinOp]))
         (by simp [evalBinOp])
   have hevF0 : EvalFn (nvProg.toField PrimSpec.GF) "f0"
-      [flPtr] ([], [encOptCell (fun _ => 0) none])
+      [flPtr] ([], ram0)
       (.construct valEnumName "N" [.field (42 : PrimSpec.GF), .field (0 : PrimSpec.GF)])
-      ([], [encOptCell (fun _ => 0) none]) := by
+      ([], ram0) := by
     refine EvalFn.intro (locals := [(flParamName, flPtr)])
       (expr := (nvF0Fn.map (Nat.cast : Nat → PrimSpec.GF)).body) ?_ ?_
-    · simp [prepareCall, hfindF0, nvF0Fn, MutFunction.map, flPtr, mutOptCellTy, MutValue.type]
+    · simp [prepareCall, hfindF0, nvF0Fn, MutFunction.map, flPtr, mutFreeListsTy, freeListsTy,
+        optCellSTy, optCellMTy, optCellLTy, MutValue.type]
     · simp only [nvF0Fn, MutFunction.map, litU64E, valNE, litE, limbLimit,
         MutExpr.map, List.map_cons, List.map_nil]
       exact EvalExpr.construct (EvalArgs.cons EvalExpr.literal (EvalArgs.cons EvalExpr.literal .nil))
@@ -11558,18 +14140,24 @@ private theorem nv_eval :
   refine EvalFn.intro (locals := [])
     (expr := (nvMainFn.map (Nat.cast : Nat → PrimSpec.GF)).body) ?_ ?_
   · simp [prepareCall, hfindMain, nvMainFn, MutFunction.map]
-  · simp only [nvMainFn, MutFunction.map, letE, optNoneE, varE, pValN, pValC0,
-      MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-    refine EvalExpr.letValue (middle := ([], [encOptCell (fun _ => 0) none])) (input := flPtr)
+  · simp only [nvMainFn, MutFunction.map, letE, freeListsInitE, optNoneOfE,
+      optCellEnumNameOf, varE, pValN, pValC0, MutExpr.map, MutPattern.map,
+      List.map_cons, List.map_nil]
+    refine EvalExpr.letValue (middle := ([], ram0)) (input := flPtr)
       (bindings := [(flParamName, flPtr)]) ?_ ?_ ?_
-    · simpa [flPtr, encOptCell, optCellTy, MutValue.type] using
+    · simpa [ram0, flPtr, encFreeLists, encOptCellOf, freeListsTy, optCellSTy, optCellMTy,
+        optCellLTy, optCellEnumNameOf, optCellSEnumName, optCellMEnumName, optCellLEnumName,
+        PhysState.empty, MutValue.type] using
         EvalExpr.alloc (program := nvProg.toField PrimSpec.GF) (locals := [])
           (midHeap := []) (midRam := [])
-          (EvalExpr.construct (F := PrimSpec.GF) (name := optCellEnumName) (ctor := "None")
-            EvalArgs.nil)
+          (EvalExpr.tuple (F := PrimSpec.GF)
+            (EvalArgs.cons (EvalExpr.construct (name := optCellSEnumName) (ctor := "None") EvalArgs.nil)
+              (EvalArgs.cons (EvalExpr.construct (name := optCellMEnumName) (ctor := "None") EvalArgs.nil)
+                (EvalArgs.cons (EvalExpr.construct (name := optCellLEnumName) (ctor := "None") EvalArgs.nil)
+                  EvalArgs.nil))))
     · simp [MutPattern.bindings]
     · simp only [List.cons_append, List.nil_append]
-      refine EvalExpr.matchValue (middle := ([], [encOptCell (fun _ => 0) none]))
+      refine EvalExpr.matchValue (middle := ([], ram0))
         (input := .construct valEnumName "N" [.field (42 : PrimSpec.GF), .field (0 : PrimSpec.GF)])
         (bindings := [("_rlo", .field (42 : PrimSpec.GF)), ("_rhi", .field (0 : PrimSpec.GF))])
         (body := .call "p_field_of_u64" [.var "_rlo", .var "_rhi"]) ?_ ?_ ?_
@@ -11581,7 +14169,7 @@ private theorem nv_eval :
 
 /-- Concrete Goldilocks non-vacuity witness instantiating `compileFirToMutable_entry_backward`
 on `nvConstFir` (`f0() = 42`): proves all premises hold simultaneously over `PrimSpec.GF`
-(compilation, symbolic typechecking, and big-step `EvalFn` derivation) and derives exact
+(compilation, fast table-bridge typechecking, and big-step `EvalFn` derivation) and derives exact
 `IxCC.Fir.evalCall`, `IxCC.Own.Plain.evalCall`, `Den`, and `ScalarOutputMatch` with `r = 42`. -/
 theorem compileFirToMutable_entry_backward_nonvacuity :
     ∃ (P : IxCC.Own.Plain.Program) (prog : MutProgram Nat)
@@ -11599,8 +14187,8 @@ theorem compileFirToMutable_entry_backward_nonvacuity :
   obtain ⟨hheap, k, w, rv, H', hfir, hown, hden, hmatch⟩ :=
     compileFirToMutable_entry_backward PrimSpec.goldilocks_smallCast nv_comp nv_tc
       (i := 0) (exp := 0) rfl (by decide) (ns := []) (fun _ h => by cases h) nv_eval
-  exact ⟨nvOwnP, nvProg, [], [encOptCell (fun _ => 0) none], k, w, rv, H', nv_comp, nv_tc, nv_eval,
-    hheap, hfir, hown, hden, hmatch⟩
+  exact ⟨nvOwnP, nvProg, [], [encFreeLists (fun _ => 0) PhysState.empty], k, w, rv, H',
+    nv_comp, nv_tc, nv_eval, hheap, hfir, hown, hden, hmatch⟩
 
 end NonVacuity
 
