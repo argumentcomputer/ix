@@ -1,0 +1,52 @@
+Third-Party Attribution and License Notices (`IxCC/IxCC/X86/Proof/`)
+====================================================================
+
+The zero-TCB proof-only separation logic, symbolic execution, compositional
+slicing, weakest-precondition, and fast kernel file-hashing libraries in this
+directory incorporate designs, algorithms, and Lean 4 adaptations derived from
+the following open-source projects:
+
+1. Kraken (https://github.com/AeneasVerif/kraken)
+   - Adapted in:
+     * `Sep.lean`, `SepMem.lean` (separation algebra, memory & stack predicates
+       `Owned`, `Reserve`, frame rules)
+     * `SeparationTactics.lean` (`O(n)` `ecancel` tactic using Lean 4.37
+       `Lean.Meta.AC.rewriteUnnormalizedRefl`)
+     * `SymStep.lean` (Lean 4.37 `SymM` symbolic execution: `kdeltaBetaOnly`,
+       let-hoisting, `kzetaNatLit`, `@[kstep]`/`@[kspec]`/`@[ksimp]`
+       attributes, `DiscrTree` spec dispatch, `kprologue`, `kstep`)
+     * `LabelSet.lean`, `Monotonicity.lean`, `CallSpec.lean` (`Eventually`,
+       `LoopPost`, `tailrec_loop`, `LabelSet`, `LabelClosed`, monotonicity,
+       `FragmentSpec`, `CallSpec.of_slice`)
+   - License: MIT License
+
+   MIT License
+
+   Copyright (c) 2026 AeneasVerif
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2. Doppio (X86WP & 1024B-`Nat` Kernel File Hashing)
+   - Adapted in:
+     * `X86WP.lean` (`wpS`, `MemRd`, `MemWr`, `pick_*`, `ent_*`, `reserve_split`,
+       `xsep`, `xstep`, `xnorm` weakest-precondition framework)
+     * `FastFileHash.lean` (1024B-`Nat`-chunked `FastFile`, `FastSection`,
+       `window_byte`, and `seq`-forced kernel-fast SHA-256 bridged to
+       `IxCC.Crypto.B2M16`)
+   - License: Apache License, Version 2.0 (see repository `LICENSE-APACHE`)
