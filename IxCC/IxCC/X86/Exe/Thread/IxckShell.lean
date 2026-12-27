@@ -967,9 +967,7 @@ def ixckRefWorkerObjInput : ELF.Input :=
     provenance := ixckWorkerProvenance }
 
 def ixckRefWorkerObjList : List UInt8 :=
-  match ELF.writeK ixckRefWorkerObjInput with
-  | .ok bs => bs
-  | .error _ => []
+  ELF.unwrapWriteK (ELF.writeK ixckRefWorkerObjInput)
 
 def ixckRefWorkerObjBytes : ByteArray := ⟨⟨ixckRefWorkerObjList⟩⟩
 
@@ -1013,7 +1011,11 @@ private theorem ixckSkel_lengths :
     ixckSkelStrings.bytes.length = 31 ∧
     ixckSkelSectionStrings.bytes.length = 71 ∧
     ixckSkelShdrs.length = 512 := by
-  decide +kernel
+  have hNote : ixckSkelNote.length = 116 := ELF.provenanceNoteK_ixir2_length _
+  have hRest : ixckSkelHdr.length = 64 ∧ ixckSkelSymtab.length = 120 ∧
+      ixckSkelStrings.bytes.length = 31 ∧ ixckSkelSectionStrings.bytes.length = 71 ∧
+      ixckSkelShdrs.length = 512 := by decide +kernel
+  exact ⟨hRest.1, hNote, hRest.2.1, hRest.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2⟩
 
 private theorem ixckSkel_tail_length : ixckSkelTail.length = 856 := by
   have ⟨_, hNote, hSym, hStr, hShstr, hShdrs⟩ := ixckSkel_lengths
@@ -1068,29 +1070,28 @@ private theorem ixckRefWriteK_param_eq (tx : List UInt8) (htx : tx.length = 32) 
     have hlt2 : ¬ (tx.length ≤ 18) := by omega
     simp only [hv1, hd1, hv2, hd2, hOff1, hOff2, hlt1, hlt2, Bool.false_eq_true, ↓reduceIte,
       ELF.concatMapK, List.cons_append, List.nil_append, List.append_nil]
-  have hRel : ELF.relocationBytesK 32 5 [] [] = .ok [] := rfl
-  have hv0 : ELF.validNameK "cx_init" = true := by decide
-  have hNoRo : ELF.checkNoRodataExportsK [] = .ok () := rfl
-  have hOff0 : ([0, 3, 18] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
-  have hErase : ([] : List String).eraseDups = [] := rfl
-  have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_phase_a", (1 : UInt32)), ("cx_phase_b", (2 : UInt32))] ++ []) =
-      ["cx_init", "cx_phase_a", "cx_phase_b"] := rfl
-  have hlt0 : ¬ (32 ≤ 0) := by decide
-  unfold ELF.writeK mkIxckRefWorkerObjParam
-  simp only [List.map_nil, hv0, Bool.not_true, hOff0, htx, hlt0, hErase, hNames,
-    hExpOff, hNoRo, hRel,
-    show ELF.buildStringTableK (["cx_init", "cx_phase_a", "cx_phase_b"] ++ []) = ixckSkelStrings from rfl,
-    show ELF.buildStringTableK ELF.sectionNamesK = ixckSkelSectionStrings from rfl,
-    show ELF.provenanceNoteK ixckWorkerProvenance = ixckSkelNote from rfl,
-    ixckSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7,
-    hNote, hSym, hStr, hShstr,
-    Bind.bind, Except.bind, Pure.pure, Except.pure,
-    List.all_nil, List.contains_nil,
-    Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
-  unfold ELF.padToK ixckRefElfParam ixckSkelTail ixckSkelHdr ixckSkelShdrs
-  simp only [List.length_append, htx, hNote, hSym, hStr, hShstr,
-    ELF.zerosK, List.length_replicate, List.append_nil, List.append_assoc]
-  rfl
+  have hOffs :
+      ELF.alignUp16 64 = 64 ∧ ELF.alignUp8 (64 + 32) = 96 ∧ ELF.alignUp4 (96 + 0) = 96 ∧
+      ELF.alignUp8 (96 + 116) = 216 ∧ 216 + 120 = 336 ∧ 336 + 31 = 367 ∧
+      ELF.alignUp8 (367 + 71) = 440 := by decide
+  have hW := ELF.writeK_noRodata_noReloc_eq (mkIxckRefWorkerObjParam tx)
+    32 0 116 120 31 71
+    64 96 96 216 336 367 440
+    [("cx_phase_a", 3), ("cx_phase_b", 18)] ixckSkelStrings ixckSkelSectionStrings ixckSkelSymtab
+    1 7 18 29 37 45 61
+    rfl rfl rfl (show ELF.validNameK "cx_init" = true by decide) rfl htx (by decide) hExpOff
+    rfl ixckSkel_symtab_ok rfl hNote hSym hStr hShstr
+    hOffs.1 hOffs.2.1 hOffs.2.2.1 hOffs.2.2.2.1 hOffs.2.2.2.2.1 hOffs.2.2.2.2.2.1 hOffs.2.2.2.2.2.2
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ho1 ho2 ho3 ho4 ho5 ho6 ho7
+  rw [hW]
+  apply congrArg Except.ok
+  change ixckSkelHdr ++ ELF.zerosK 0 ++ tx ++ ELF.zerosK 0 ++ ELF.zerosK 0 ++ ixckSkelNote ++
+    ELF.zerosK 4 ++ ixckSkelSymtab ++ ELF.zerosK 0 ++ ixckSkelStrings.bytes ++ ELF.zerosK 0 ++
+    ixckSkelSectionStrings.bytes ++ ELF.zerosK 2 ++ ixckSkelShdrs =
+    ixckSkelHdr ++ tx ++ (ixckSkelNote ++ ELF.zerosK 4 ++ ixckSkelSymtab ++ ixckSkelStrings.bytes ++
+      ixckSkelSectionStrings.bytes ++ ELF.zerosK 2 ++ ixckSkelShdrs)
+  simp only [show ELF.zerosK 0 = [] from rfl, List.append_nil, List.append_assoc]
 
 private theorem ixckRefWriteK_eq :
     ELF.writeK ixckRefWorkerObjInput = .ok (ixckRefElfParam ixckRefWorkerTextList) :=
@@ -1132,7 +1133,25 @@ private theorem ixckSkel_parse_pieces :
       some ixckSkelSymsVal ∧
     ELFRead.noteK ⟨⟨ixckSkelNote⟩⟩ = some ixckSkelNoteVal ∧
     ELFRead.provenanceK ixckSkelNoteVal.descriptor = some (.ixir2 ixckClaimRoot.hash) := by
-  decide +kernel
+  have hBase :
+      ELFRead.headerK ⟨⟨ixckSkelHdr⟩⟩ = some ixckSkelHdrVal ∧
+      (List.range 8).mapM (fun i => ELFRead.sectionHeader (ELFRead.window ixckSkelShdrs (i * 64) 64) 0) =
+        some [ixckSkelSh0, ixckSkelSh1, ixckSkelSh2, ixckSkelSh3, ixckSkelSh4, ixckSkelSh5, ixckSkelSh6, ixckSkelSh7] ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 0 = some ByteArray.empty ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 1 = some ".text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 7 = some ".rela.text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 18 = some ".note.ixcc".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 29 = some ".symtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 37 = some ".strtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 45 = some ".note.GNU-stack".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ixckSkelSectionStrings.bytes⟩⟩ 61 = some ".shstrtab".toUTF8 ∧
+      (List.range 5).mapM (fun i => ELFRead.symbol ⟨⟨ixckSkelSymtab⟩⟩ ⟨⟨ixckSkelStrings.bytes⟩⟩ (i * 24)) =
+        some ixckSkelSymsVal := by
+    decide +kernel
+  exact ⟨hBase.1, hBase.2.1, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1, hBase.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.2.2.2.2,
+    ELF.noteK_provenanceNoteK_ixir2 _, ELF.provenanceK_bytesK_ixir2 _⟩
 
 private theorem ixckSkel_meta_checks :
     ELF.sectionShapeK false 0 ⟨ixckSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
@@ -1146,7 +1165,19 @@ private theorem ixckSkel_meta_checks :
     ELF.terminated ⟨ixckSkelSh7, ".shstrtab".toUTF8, ⟨⟨ixckSkelSectionStrings.bytes⟩⟩⟩ = true ∧
     (ixckSkelNoteVal.name.data.toList == "IXCC".toUTF8.data.toList ++ [0]) = true ∧
     ixckSkelNoteVal.noteType = 0x43495801 := by
-  decide +kernel
+  have hBase :
+      ELF.sectionShapeK false 0 ⟨ixckSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 2 ⟨ixckSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 4 ⟨ixckSkelSh4, ".symtab".toUTF8, ⟨⟨ixckSkelSymtab⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 5 ⟨ixckSkelSh5, ".strtab".toUTF8, ⟨⟨ixckSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 6 ⟨ixckSkelSh6, ".note.GNU-stack".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 7 ⟨ixckSkelSh7, ".shstrtab".toUTF8, ⟨⟨ixckSkelSectionStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨ixckSkelSh5, ".strtab".toUTF8, ⟨⟨ixckSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨ixckSkelSh7, ".shstrtab".toUTF8, ⟨⟨ixckSkelSectionStrings.bytes⟩⟩⟩ = true := by
+    decide +kernel
+  have hS3 : ∀ d, ELF.sectionShapeK false 3 ⟨ixckSkelSh3, ".note.ixcc".toUTF8, d⟩ = true := fun _ => rfl
+  exact ⟨hBase.1, hBase.2.1, hS3 _, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1,
+    hBase.2.2.2.2.2.1, hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2, rfl, rfl⟩
 
 private theorem ixckRefElf_slices :
     let L := ixckRefElfParam ixckRefWorkerTextList
@@ -1360,9 +1391,8 @@ private theorem ixckRefCheckK_of_slices (L : List UInt8)
 
 private theorem ixckRefCheckK_eq :
     ELF.checkK ixckRefWorkerObjInput ixckRefWorkerObjBytes = true := by
-  have hBytesEq : ixckRefWorkerObjBytes = ⟨⟨ixckRefElfParam ixckRefWorkerTextList⟩⟩ := by
-    unfold ixckRefWorkerObjBytes ixckRefWorkerObjList
-    rw [ixckRefWriteK_eq]
+  have hBytesEq : ixckRefWorkerObjBytes = ⟨⟨ixckRefElfParam ixckRefWorkerTextList⟩⟩ :=
+    congrArg (fun x => (⟨⟨ELF.unwrapWriteK x⟩⟩ : ByteArray)) ixckRefWriteK_eq
   rw [hBytesEq]
   have ⟨hLen, hWin, hDrop, hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7⟩ := ixckRefElf_slices
   exact ixckRefCheckK_of_slices (ixckRefElfParam ixckRefWorkerTextList)

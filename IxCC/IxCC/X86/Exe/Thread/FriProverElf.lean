@@ -136,7 +136,14 @@ private theorem friSkel_lengths :
     friSkelShdrs.length = 576 ∧
     friSkelMid.length = 280 ∧
     friSkelTail.length = 656 := by
-  decide +kernel
+  have hNote : friSkelNote.length = 116 := ELF.provenanceNoteK_ixir2_length _
+  have hRest : friSkelHdr.length = 64 ∧ friSkelSymtab.length = 120 ∧
+      friSkelStrings.bytes.length = 38 ∧ friSkelSectionStrings.bytes.length = 79 ∧
+      friSkelShdrs.length = 576 ∧ friSkelTail.length = 656 := by decide +kernel
+  have hMid : friSkelMid.length = 280 := by
+    simp only [friSkelMid, List.length_append, hNote, hRest.2.1, hRest.2.2.1,
+      ELF.zerosK, List.length_replicate]
+  exact ⟨hRest.1, hNote, hRest.2.1, hRest.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2.1, hMid, hRest.2.2.2.2.2⟩
 
 private theorem friSkel_symtab_ok :
     ELF.symbolBytesK 19544 0 "cx_init" [("cx_worker", 15706)]
@@ -156,7 +163,7 @@ private theorem friSkel_shstr_offsets :
 
 private theorem friWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 19544) (hro : ro.length = 8128) :
     ELF.writeK (mkFriWorkerObjParam tx ro) = .ok (friElfObjParam tx ro) := by
-  have ⟨hHdr, hNote, hSym, hStr, hShstr, _, _, _⟩ := friSkel_lengths
+  have ⟨_, hNote, hSym, hStr, hShstr, _, _, _⟩ := friSkel_lengths
   have ⟨ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8⟩ := friSkel_shstr_offsets
   have hCheckRo : ELF.checkRodataExportsK 8128 [] ["cx_init", "cx_worker", "cryptix_fri_rodata"]
       [{ name := "cryptix_fri_rodata", offset := 0, size := 8128 }] = .ok () := rfl
@@ -169,29 +176,29 @@ private theorem friWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 19544
     have hOff1 : ([0, 15706] : List Nat)[(1 : UInt32).toNat]? = some 15706 := rfl
     have hlt : ¬ (tx.length ≤ 15706) := by omega
     simp only [hv, hd, hOff1, hlt, Bool.false_eq_true, ↓reduceIte, ELF.concatMapK, List.append_nil]
-  have hRel : ELF.relocationBytesK 19544 5 [] [] = .ok [] := rfl
-  have hOff0 : ([0, 15706] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
-  have hErase : ([] : List String).eraseDups = [] := rfl
-  have hv0 : ELF.validNameK "cx_init" = true := by decide
-  have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_worker", (1 : UInt32))] ++
-      List.map (fun x : ELF.RodataSymbol => x.name) [{ name := "cryptix_fri_rodata", offset := 0, size := 8128 }]) =
-      ["cx_init", "cx_worker", "cryptix_fri_rodata"] := rfl
-  have hlt0 : ¬ (19544 ≤ 0) := by decide
-  unfold ELF.writeK mkFriWorkerObjParam
-  simp only [hv0, Bool.not_true, hOff0, htx, hro, hlt0, hErase, hNames, hExpOff, hCheckRo, hRel,
-    show ELF.buildStringTableK (["cx_init", "cx_worker", "cryptix_fri_rodata"] ++ []) = friSkelStrings from rfl,
-    show ELF.buildStringTableK ELF.sectionNamesWithRodataK = friSkelSectionStrings from rfl,
-    show ELF.provenanceNoteK friWorkerProvenance = friSkelNote from rfl,
-    friSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8,
-    hNote, hSym, hStr, hShstr,
-    Bind.bind, Except.bind, Pure.pure, Except.pure,
-    List.map_nil, List.all_nil, List.contains_nil,
-    Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
-  unfold ELF.padToK friElfObjParam friSkelMid friSkelTail friSkelHdr friSkelShdrs
-  simp only [List.length_append, htx, hro, hNote, hSym, hStr, hShstr,
-    ELF.zerosK, List.length_replicate,
-    List.append_nil, List.append_assoc]
-  rfl
+  have hOffs :
+      ELF.alignUp16 64 = 64 ∧ ELF.alignUp8 (64 + 19544) = 19608 ∧ ELF.alignUp4 (19608 + 0) = 19608 ∧
+      ELF.alignUp8 (19608 + 116) = 19728 ∧ 19728 + 120 = 19848 ∧ 19848 + 38 = 19886 ∧
+      ELF.alignUp8 19886 = 19888 ∧ 19888 + 8128 = 28016 ∧ ELF.alignUp8 (28016 + 79) = 28096 := by decide
+  have hW := ELF.writeK_rodata_noReloc_eq (mkFriWorkerObjParam tx ro) ⟨⟨ro⟩⟩
+    19544 8128 0 116 120 38 79
+    64 19608 19608 19728 19848 19886 19888 28016 28096
+    [("cx_worker", 15706)] friSkelStrings friSkelSectionStrings friSkelSymtab
+    1 7 18 29 37 45 61 69
+    rfl rfl (show ELF.validNameK "cx_init" = true by decide) rfl htx hro (by decide) hExpOff hCheckRo
+    rfl friSkel_symtab_ok rfl hNote hSym hStr hShstr
+    hOffs.1 hOffs.2.1 hOffs.2.2.1 hOffs.2.2.2.1 hOffs.2.2.2.2.1 hOffs.2.2.2.2.2.1
+    hOffs.2.2.2.2.2.2.1 hOffs.2.2.2.2.2.2.2.1 hOffs.2.2.2.2.2.2.2.2
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ho1 ho2 ho3 ho4 ho5 ho6 ho7 ho8
+  rw [hW]
+  apply congrArg Except.ok
+  change friSkelHdr ++ ELF.zerosK 0 ++ tx ++ ELF.zerosK 0 ++ ELF.zerosK 0 ++ friSkelNote ++
+    ELF.zerosK 4 ++ friSkelSymtab ++ ELF.zerosK 0 ++ friSkelStrings.bytes ++ ELF.zerosK 2 ++ ro ++
+    ELF.zerosK 0 ++ friSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ friSkelShdrs =
+    friSkelHdr ++ tx ++ (friSkelNote ++ ELF.zerosK 4 ++ friSkelSymtab ++ friSkelStrings.bytes ++ ELF.zerosK 2) ++
+    ro ++ (friSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ friSkelShdrs)
+  simp only [show ELF.zerosK 0 = [] from rfl, List.append_nil, List.append_assoc]
 
 private theorem drop_take_seg (pre mid post : List UInt8) (n m : Nat)
     (hn : pre.length = n) (hm : mid.length = m) :
@@ -307,7 +314,26 @@ private theorem friSkel_parse_pieces :
       some friSkelSymsVal ∧
     ELFRead.noteK ⟨⟨friSkelNote⟩⟩ = some friSkelNoteVal ∧
     ELFRead.provenanceK friSkelNoteVal.descriptor = some (.ixir2 friClaimRoot.hash) := by
-  decide +kernel
+  have hBase :
+      ELFRead.headerK ⟨⟨friSkelHdr⟩⟩ = some friSkelHdrVal ∧
+      (List.range 9).mapM (fun i => ELFRead.sectionHeader (ELFRead.window friSkelShdrs (i * 64) 64) 0) =
+        some [friSkelSh0, friSkelSh1, friSkelSh2, friSkelSh3, friSkelSh4, friSkelSh5, friSkelSh6, friSkelSh7, friSkelSh8] ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 0 = some ByteArray.empty ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 1 = some ".text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 7 = some ".rela.text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 18 = some ".note.ixcc".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 29 = some ".symtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 37 = some ".strtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 45 = some ".note.GNU-stack".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 61 = some ".rodata".toUTF8 ∧
+      ELFRead.cstring ⟨⟨friSkelSectionStrings.bytes⟩⟩ 69 = some ".shstrtab".toUTF8 ∧
+      (List.range 5).mapM (fun i => ELFRead.symbol ⟨⟨friSkelSymtab⟩⟩ ⟨⟨friSkelStrings.bytes⟩⟩ (i * 24)) =
+        some friSkelSymsVal := by
+    decide +kernel
+  exact ⟨hBase.1, hBase.2.1, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1, hBase.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.2.2,
+    ELF.noteK_provenanceNoteK_ixir2 _, ELF.provenanceK_bytesK_ixir2 _⟩
 
 private theorem friSkel_meta_checks :
     ELF.sectionShapeK true 0 ⟨friSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
@@ -321,7 +347,19 @@ private theorem friSkel_meta_checks :
     ELF.terminated ⟨friSkelSh8, ".shstrtab".toUTF8, ⟨⟨friSkelSectionStrings.bytes⟩⟩⟩ = true ∧
     (friSkelNoteVal.name.data.toList == "IXCC".toUTF8.data.toList ++ [0]) = true ∧
     friSkelNoteVal.noteType = 0x43495801 := by
-  decide +kernel
+  have hBase :
+      ELF.sectionShapeK true 0 ⟨friSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 2 ⟨friSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 4 ⟨friSkelSh4, ".symtab".toUTF8, ⟨⟨friSkelSymtab⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 5 ⟨friSkelSh5, ".strtab".toUTF8, ⟨⟨friSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 6 ⟨friSkelSh6, ".note.GNU-stack".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 8 ⟨friSkelSh8, ".shstrtab".toUTF8, ⟨⟨friSkelSectionStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨friSkelSh5, ".strtab".toUTF8, ⟨⟨friSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨friSkelSh8, ".shstrtab".toUTF8, ⟨⟨friSkelSectionStrings.bytes⟩⟩⟩ = true := by
+    decide +kernel
+  have hS3 : ∀ d, ELF.sectionShapeK true 3 ⟨friSkelSh3, ".note.ixcc".toUTF8, d⟩ = true := fun _ => rfl
+  exact ⟨hBase.1, hBase.2.1, hS3 _, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1,
+    hBase.2.2.2.2.2.1, hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2, rfl, rfl⟩
 
 private theorem friOpt_bind_some {α β : Type} (a : α) (f : α → Option β) :
     (Bind.bind (some a) f : Option β) = f a := rfl
@@ -523,6 +561,13 @@ private theorem friCheckK_param_eq (tx ro : List UInt8) (htx : tx.length = 19544
   have ⟨hWin, hDrop, hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7, hs8⟩ := friElfObjParam_slices tx ro htx hro
   exact friCheckK_of_slices (friElfObjParam tx ro) tx ro hLen htx hro hWin hDrop hs0 hs1 hs2 hs3 hs4 hs5 hs6 hs7 hs8
 
+private theorem friWorkerObjBytes_eq_param :
+    friWorkerObjBytes = ⟨⟨friElfObjParam friWorkerTextList friRodataList⟩⟩ := by
+  have hW : ELF.writeK friWorkerObjInput = .ok (friElfObjParam friWorkerTextList friRodataList) := by
+    rw [friWorkerObjInput_eq_param]
+    exact friWriteK_param_eq friWorkerTextList friRodataList friWorkerTextList_length friRodataList_length
+  exact congrArg (fun x => (⟨⟨ELF.unwrapWriteK x⟩⟩ : ByteArray)) hW
+
 /-- **Theorem 1 (`friProverElf_valid`):**
 On the emitted 64 B-`B2M16`-provenance `cryptix-fri-prover` ELF64 worker object:
 1. `ELF.checkK` (`ELFCheckK`) succeeds (`= true`);
@@ -538,10 +583,8 @@ theorem friProverElf_valid :
       view.provenance = .ixir2 friClaimRoot.hash ∧
       friClaimRoot.hash.size = 64 ∧
       view.rodata = some friRodata) := by
-  have hBytesEq : friWorkerObjBytes = ⟨⟨friElfObjParam friWorkerTextList friRodataList⟩⟩ := by
-    unfold friWorkerObjBytes friWorkerObjList
-    rw [friWorkerObjInput_eq_param,
-      friWriteK_param_eq friWorkerTextList friRodataList friWorkerTextList_length friRodataList_length]
+  have hBytesEq : friWorkerObjBytes = ⟨⟨friElfObjParam friWorkerTextList friRodataList⟩⟩ :=
+    friWorkerObjBytes_eq_param
   have hCheckK : ELF.checkK friWorkerObjInput friWorkerObjBytes = true := by
     rw [friWorkerObjInput_eq_param, hBytesEq]
     exact friCheckK_param_eq friWorkerTextList friRodataList friWorkerTextList_length friRodataList_length

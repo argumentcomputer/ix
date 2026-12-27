@@ -1495,9 +1495,7 @@ def ixckNativeRefWorkerObjInput : ELF.Input :=
 
 /-- Emitted relocatable ELF64 worker object for the certified reference `IxckNativeElf`. -/
 def ixckNativeRefWorkerObjList : List UInt8 :=
-  match ELF.writeK ixckNativeRefWorkerObjInput with
-  | .ok bs => bs
-  | .error _ => []
+  ELF.unwrapWriteK (ELF.writeK ixckNativeRefWorkerObjInput)
 
 def ixckNativeRefWorkerObjBytes : ByteArray := ⟨⟨ixckNativeRefWorkerObjList⟩⟩
 
@@ -1556,7 +1554,11 @@ private theorem neSkel_lengths :
     neSkelStrings.bytes.length = 41 ∧
     neSkelSectionStrings.bytes.length = 71 ∧
     neSkelShdrs.length = 512 := by
-  decide +kernel
+  have hNote : neSkelNote.length = 116 := ELF.provenanceNoteK_ixir2_length _
+  have hRest : neSkelHdr.length = 64 ∧ neSkelSymtab.length = 120 ∧
+      neSkelStrings.bytes.length = 41 ∧ neSkelSectionStrings.bytes.length = 71 ∧
+      neSkelShdrs.length = 512 := by decide +kernel
+  exact ⟨hRest.1, hNote, hRest.2.1, hRest.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2⟩
 
 private theorem neSkel_tail_length : neSkelTail.length = 870 := by
   have ⟨_, hNote, hSym, hStr, hShstr, hShdrs⟩ := neSkel_lengths
@@ -1595,29 +1597,28 @@ private theorem neWriteK_param_eq (tx : List UInt8) (htx : tx.length = 13482) :
     have hlt2 : ¬ (tx.length ≤ 13105) := by omega
     simp only [hv1, hd1, hv2, hd2, hOff1, hOff2, hlt1, hlt2, Bool.false_eq_true, ↓reduceIte,
       ELF.concatMapK, List.cons_append, List.nil_append, List.append_nil]
-  have hRel : ELF.relocationBytesK 13482 5 [] [] = .ok [] := rfl
-  have hv0 : ELF.validNameK "cx_init" = true := by decide
-  have hNoRo : ELF.checkNoRodataExportsK [] = .ok () := rfl
-  have hOff0 : ([0, 12270, 13105] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
-  have hErase : ([] : List String).eraseDups = [] := rfl
-  have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_ixck_phase_a", (1 : UInt32)), ("cx_ixck_phase_b", (2 : UInt32))] ++ []) =
-      ["cx_init", "cx_ixck_phase_a", "cx_ixck_phase_b"] := rfl
-  have hlt0 : ¬ (13482 ≤ 0) := by decide
-  unfold ELF.writeK mkNeRefWorkerObjParam
-  simp only [List.map_nil, hv0, Bool.not_true, hOff0, htx, hlt0, hErase, hNames,
-    hExpOff, hNoRo, hRel,
-    show ELF.buildStringTableK (["cx_init", "cx_ixck_phase_a", "cx_ixck_phase_b"] ++ []) = neSkelStrings from rfl,
-    show ELF.buildStringTableK ELF.sectionNamesK = neSkelSectionStrings from rfl,
-    show ELF.provenanceNoteK ixckNativeProvenance = neSkelNote from rfl,
-    neSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7,
-    hNote, hSym, hStr, hShstr,
-    Bind.bind, Except.bind, Pure.pure, Except.pure,
-    List.all_nil, List.contains_nil,
-    Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
-  unfold ELF.padToK neRefElfParam neSkelTail neSkelHdr neSkelShdrs
-  simp only [List.length_append, htx, hNote, hSym, hStr, hShstr,
-    ELF.zerosK, List.length_replicate, List.append_nil, List.append_assoc]
-  rfl
+  have hOffs :
+      ELF.alignUp16 64 = 64 ∧ ELF.alignUp8 (64 + 13482) = 13552 ∧ ELF.alignUp4 (13552 + 0) = 13552 ∧
+      ELF.alignUp8 (13552 + 116) = 13672 ∧ 13672 + 120 = 13792 ∧ 13792 + 41 = 13833 ∧
+      ELF.alignUp8 (13833 + 71) = 13904 := by decide
+  have hW := ELF.writeK_noRodata_noReloc_eq (mkNeRefWorkerObjParam tx)
+    13482 0 116 120 41 71
+    64 13552 13552 13672 13792 13833 13904
+    [("cx_ixck_phase_a", 12270), ("cx_ixck_phase_b", 13105)] neSkelStrings neSkelSectionStrings neSkelSymtab
+    1 7 18 29 37 45 61
+    rfl rfl rfl (show ELF.validNameK "cx_init" = true by decide) rfl htx (by decide) hExpOff
+    rfl neSkel_symtab_ok rfl hNote hSym hStr hShstr
+    hOffs.1 hOffs.2.1 hOffs.2.2.1 hOffs.2.2.2.1 hOffs.2.2.2.2.1 hOffs.2.2.2.2.2.1 hOffs.2.2.2.2.2.2
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ho1 ho2 ho3 ho4 ho5 ho6 ho7
+  rw [hW]
+  apply congrArg Except.ok
+  change neSkelHdr ++ ELF.zerosK 0 ++ tx ++ ELF.zerosK 6 ++ ELF.zerosK 0 ++ neSkelNote ++
+    ELF.zerosK 4 ++ neSkelSymtab ++ ELF.zerosK 0 ++ neSkelStrings.bytes ++ ELF.zerosK 0 ++
+    neSkelSectionStrings.bytes ++ ELF.zerosK 0 ++ neSkelShdrs =
+    neSkelHdr ++ tx ++ (ELF.zerosK 6 ++ neSkelNote ++ ELF.zerosK 4 ++ neSkelSymtab ++ neSkelStrings.bytes ++
+      neSkelSectionStrings.bytes ++ neSkelShdrs)
+  simp only [show ELF.zerosK 0 = [] from rfl, List.append_nil, List.append_assoc]
 
 private def neSkelHdrVal : ELFRead.Header := ELF.expectedHeader 13904 false
 private def neSkelSh0 : ELFRead.SectionHeader := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
@@ -1655,7 +1656,25 @@ private theorem neSkel_parse_pieces :
       some neSkelSymsVal ∧
     ELFRead.noteK ⟨⟨neSkelNote⟩⟩ = some neSkelNoteVal ∧
     ELFRead.provenanceK neSkelNoteVal.descriptor = some (.ixir2 ixckNativeClaimRoot.hash) := by
-  decide +kernel
+  have hBase :
+      ELFRead.headerK ⟨⟨neSkelHdr⟩⟩ = some neSkelHdrVal ∧
+      (List.range 8).mapM (fun i => ELFRead.sectionHeader (ELFRead.window neSkelShdrs (i * 64) 64) 0) =
+        some [neSkelSh0, neSkelSh1, neSkelSh2, neSkelSh3, neSkelSh4, neSkelSh5, neSkelSh6, neSkelSh7] ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 0 = some ByteArray.empty ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 1 = some ".text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 7 = some ".rela.text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 18 = some ".note.ixcc".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 29 = some ".symtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 37 = some ".strtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 45 = some ".note.GNU-stack".toUTF8 ∧
+      ELFRead.cstring ⟨⟨neSkelSectionStrings.bytes⟩⟩ 61 = some ".shstrtab".toUTF8 ∧
+      (List.range 5).mapM (fun i => ELFRead.symbol ⟨⟨neSkelSymtab⟩⟩ ⟨⟨neSkelStrings.bytes⟩⟩ (i * 24)) =
+        some neSkelSymsVal := by
+    decide +kernel
+  exact ⟨hBase.1, hBase.2.1, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1, hBase.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.2.2.2.2,
+    ELF.noteK_provenanceNoteK_ixir2 _, ELF.provenanceK_bytesK_ixir2 _⟩
 
 private theorem neSkel_meta_checks :
     ELF.sectionShapeK false 0 ⟨neSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
@@ -1669,7 +1688,19 @@ private theorem neSkel_meta_checks :
     ELF.terminated ⟨neSkelSh7, ".shstrtab".toUTF8, ⟨⟨neSkelSectionStrings.bytes⟩⟩⟩ = true ∧
     (neSkelNoteVal.name.data.toList == "IXCC".toUTF8.data.toList ++ [0]) = true ∧
     neSkelNoteVal.noteType = 0x43495801 := by
-  decide +kernel
+  have hBase :
+      ELF.sectionShapeK false 0 ⟨neSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 2 ⟨neSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 4 ⟨neSkelSh4, ".symtab".toUTF8, ⟨⟨neSkelSymtab⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 5 ⟨neSkelSh5, ".strtab".toUTF8, ⟨⟨neSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 6 ⟨neSkelSh6, ".note.GNU-stack".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 7 ⟨neSkelSh7, ".shstrtab".toUTF8, ⟨⟨neSkelSectionStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨neSkelSh5, ".strtab".toUTF8, ⟨⟨neSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨neSkelSh7, ".shstrtab".toUTF8, ⟨⟨neSkelSectionStrings.bytes⟩⟩⟩ = true := by
+    decide +kernel
+  have hS3 : ∀ d, ELF.sectionShapeK false 3 ⟨neSkelSh3, ".note.ixcc".toUTF8, d⟩ = true := fun _ => rfl
+  exact ⟨hBase.1, hBase.2.1, hS3 _, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1,
+    hBase.2.2.2.2.2.1, hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2, rfl, rfl⟩
 
 private theorem neElfParam_slices (tx : List UInt8) (htx : tx.length = 13482) :
     let L := neRefElfParam tx
@@ -1943,9 +1974,10 @@ theorem ixckNativeElf_valid :
         (mxcsrStubOffset e.shellCert.checked.plan.placement) ldmxcsrStubBytes.size =
         some ldmxcsrStubBytes) := by
   have hBytesEq : ixckNativeRefWorkerObjBytes = ⟨⟨neRefElfParam ixckNativeRefWorkerTextList⟩⟩ := by
-    unfold ixckNativeRefWorkerObjBytes ixckNativeRefWorkerObjList
-    rw [neWorkerObjInput_eq_param,
-      neWriteK_param_eq ixckNativeRefWorkerTextList ixckNativeRefWorkerTextList_length]
+    have hW : ELF.writeK ixckNativeRefWorkerObjInput = .ok (neRefElfParam ixckNativeRefWorkerTextList) := by
+      rw [neWorkerObjInput_eq_param]
+      exact neWriteK_param_eq ixckNativeRefWorkerTextList ixckNativeRefWorkerTextList_length
+    exact congrArg (fun x => (⟨⟨ELF.unwrapWriteK x⟩⟩ : ByteArray)) hW
   have hCheckK : ELF.checkK ixckNativeRefWorkerObjInput ixckNativeRefWorkerObjBytes = true := by
     rw [neWorkerObjInput_eq_param, hBytesEq]
     exact neCheckK_param_eq ixckNativeRefWorkerTextList ixckNativeRefWorkerTextList_length

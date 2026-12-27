@@ -120,7 +120,14 @@ private theorem whirSkel_lengths :
     whirSkelShdrs.length = 576 ∧
     whirSkelMid.length = 284 ∧
     whirSkelTail.length = 656 := by
-  decide +kernel
+  have hNote : whirSkelNote.length = 116 := ELF.provenanceNoteK_ixir2_length _
+  have hRest : whirSkelHdr.length = 64 ∧ whirSkelSymtab.length = 120 ∧
+      whirSkelStrings.bytes.length = 39 ∧ whirSkelSectionStrings.bytes.length = 79 ∧
+      whirSkelShdrs.length = 576 ∧ whirSkelTail.length = 656 := by decide +kernel
+  have hMid : whirSkelMid.length = 284 := by
+    simp only [whirSkelMid, List.length_append, hNote, hRest.2.1, hRest.2.2.1,
+      ELF.zerosK, List.length_replicate]
+  exact ⟨hRest.1, hNote, hRest.2.1, hRest.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2.1, hMid, hRest.2.2.2.2.2⟩
 
 private theorem whirSkel_symtab_ok :
     ELF.symbolBytesK 21940 0 "cx_init" [("cx_worker", 16615)]
@@ -140,7 +147,7 @@ private theorem whirSkel_shstr_offsets :
 
 private theorem whirWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 21940) (hro : ro.length = 42496) :
     ELF.writeK (mkWhirWorkerObjParam tx ro) = .ok (whirElfObjParam tx ro) := by
-  have ⟨hHdr, hNote, hSym, hStr, hShstr, _, _, _⟩ := whirSkel_lengths
+  have ⟨_, hNote, hSym, hStr, hShstr, _, _, _⟩ := whirSkel_lengths
   have ⟨ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8⟩ := whirSkel_shstr_offsets
   have hCheckRo : ELF.checkRodataExportsK 42496 [] ["cx_init", "cx_worker", "cryptix_whir_rodata"]
       [{ name := "cryptix_whir_rodata", offset := 0, size := 42496 }] = .ok () := rfl
@@ -153,29 +160,29 @@ private theorem whirWriteK_param_eq (tx ro : List UInt8) (htx : tx.length = 2194
     have hOff1 : ([0, 16615] : List Nat)[(1 : UInt32).toNat]? = some 16615 := rfl
     have hlt : ¬ (tx.length ≤ 16615) := by omega
     simp only [hv, hd, hOff1, hlt, Bool.false_eq_true, ↓reduceIte, ELF.concatMapK, List.append_nil]
-  have hRel : ELF.relocationBytesK 21940 5 [] [] = .ok [] := rfl
-  have hOff0 : ([0, 16615] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
-  have hErase : ([] : List String).eraseDups = [] := rfl
-  have hv0 : ELF.validNameK "cx_init" = true := by decide
-  have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_worker", (1 : UInt32))] ++
-      List.map (fun x : ELF.RodataSymbol => x.name) [{ name := "cryptix_whir_rodata", offset := 0, size := 42496 }]) =
-      ["cx_init", "cx_worker", "cryptix_whir_rodata"] := rfl
-  have hlt0 : ¬ (21940 ≤ 0) := by decide
-  unfold ELF.writeK mkWhirWorkerObjParam
-  simp only [hv0, Bool.not_true, hOff0, htx, hro, hlt0, hErase, hNames, hExpOff, hCheckRo, hRel,
-    show ELF.buildStringTableK (["cx_init", "cx_worker", "cryptix_whir_rodata"] ++ []) = whirSkelStrings from rfl,
-    show ELF.buildStringTableK ELF.sectionNamesWithRodataK = whirSkelSectionStrings from rfl,
-    show ELF.provenanceNoteK whirWorkerProvenance = whirSkelNote from rfl,
-    whirSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8,
-    hNote, hSym, hStr, hShstr,
-    Bind.bind, Except.bind, Pure.pure, Except.pure,
-    List.map_nil, List.all_nil, List.contains_nil,
-    Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
-  unfold ELF.padToK whirElfObjParam whirSkelMid whirSkelTail whirSkelHdr whirSkelShdrs
-  simp only [List.length_append, htx, hro, hNote, hSym, hStr, hShstr,
-    ELF.zerosK, List.length_replicate,
-    List.append_nil, List.append_assoc]
-  rfl
+  have hOffs :
+      ELF.alignUp16 64 = 64 ∧ ELF.alignUp8 (64 + 21940) = 22008 ∧ ELF.alignUp4 (22008 + 0) = 22008 ∧
+      ELF.alignUp8 (22008 + 116) = 22128 ∧ 22128 + 120 = 22248 ∧ 22248 + 39 = 22287 ∧
+      ELF.alignUp8 22287 = 22288 ∧ 22288 + 42496 = 64784 ∧ ELF.alignUp8 (64784 + 79) = 64864 := by decide
+  have hW := ELF.writeK_rodata_noReloc_eq (mkWhirWorkerObjParam tx ro) ⟨⟨ro⟩⟩
+    21940 42496 0 116 120 39 79
+    64 22008 22008 22128 22248 22287 22288 64784 64864
+    [("cx_worker", 16615)] whirSkelStrings whirSkelSectionStrings whirSkelSymtab
+    1 7 18 29 37 45 61 69
+    rfl rfl (show ELF.validNameK "cx_init" = true by decide) rfl htx hro (by decide) hExpOff hCheckRo
+    rfl whirSkel_symtab_ok rfl hNote hSym hStr hShstr
+    hOffs.1 hOffs.2.1 hOffs.2.2.1 hOffs.2.2.2.1 hOffs.2.2.2.2.1 hOffs.2.2.2.2.2.1
+    hOffs.2.2.2.2.2.2.1 hOffs.2.2.2.2.2.2.2.1 hOffs.2.2.2.2.2.2.2.2
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ho1 ho2 ho3 ho4 ho5 ho6 ho7 ho8
+  rw [hW]
+  apply congrArg Except.ok
+  change whirSkelHdr ++ ELF.zerosK 0 ++ tx ++ ELF.zerosK 4 ++ ELF.zerosK 0 ++ whirSkelNote ++
+    ELF.zerosK 4 ++ whirSkelSymtab ++ ELF.zerosK 0 ++ whirSkelStrings.bytes ++ ELF.zerosK 1 ++ ro ++
+    ELF.zerosK 0 ++ whirSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ whirSkelShdrs =
+    whirSkelHdr ++ tx ++ (ELF.zerosK 4 ++ whirSkelNote ++ ELF.zerosK 4 ++ whirSkelSymtab ++ whirSkelStrings.bytes ++ ELF.zerosK 1) ++
+    ro ++ (whirSkelSectionStrings.bytes ++ ELF.zerosK 1 ++ whirSkelShdrs)
+  simp only [show ELF.zerosK 0 = [] from rfl, List.append_nil, List.append_assoc]
 
 private theorem drop_take_seg (pre mid post : List UInt8) (n m : Nat)
     (hn : pre.length = n) (hm : mid.length = m) :
@@ -290,7 +297,26 @@ private theorem whirSkel_parse_pieces :
       some whirSkelSymsVal ∧
     ELFRead.noteK ⟨⟨whirSkelNote⟩⟩ = some whirSkelNoteVal ∧
     ELFRead.provenanceK whirSkelNoteVal.descriptor = some (.ixir2 whirClaimRoot.hash) := by
-  decide +kernel
+  have hBase :
+      ELFRead.headerK ⟨⟨whirSkelHdr⟩⟩ = some whirSkelHdrVal ∧
+      (List.range 9).mapM (fun i => ELFRead.sectionHeader (ELFRead.window whirSkelShdrs (i * 64) 64) 0) =
+        some [whirSkelSh0, whirSkelSh1, whirSkelSh2, whirSkelSh3, whirSkelSh4, whirSkelSh5, whirSkelSh6, whirSkelSh7, whirSkelSh8] ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 0 = some ByteArray.empty ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 1 = some ".text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 7 = some ".rela.text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 18 = some ".note.ixcc".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 29 = some ".symtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 37 = some ".strtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 45 = some ".note.GNU-stack".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 61 = some ".rodata".toUTF8 ∧
+      ELFRead.cstring ⟨⟨whirSkelSectionStrings.bytes⟩⟩ 69 = some ".shstrtab".toUTF8 ∧
+      (List.range 5).mapM (fun i => ELFRead.symbol ⟨⟨whirSkelSymtab⟩⟩ ⟨⟨whirSkelStrings.bytes⟩⟩ (i * 24)) =
+        some whirSkelSymsVal := by
+    decide +kernel
+  exact ⟨hBase.1, hBase.2.1, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1, hBase.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.2.2,
+    ELF.noteK_provenanceNoteK_ixir2 _, ELF.provenanceK_bytesK_ixir2 _⟩
 
 private theorem whirSkel_meta_checks :
     ELF.sectionShapeK true 0 ⟨whirSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
@@ -304,7 +330,19 @@ private theorem whirSkel_meta_checks :
     ELF.terminated ⟨whirSkelSh8, ".shstrtab".toUTF8, ⟨⟨whirSkelSectionStrings.bytes⟩⟩⟩ = true ∧
     (whirSkelNoteVal.name.data.toList == "IXCC".toUTF8.data.toList ++ [0]) = true ∧
     whirSkelNoteVal.noteType = 0x43495801 := by
-  decide +kernel
+  have hBase :
+      ELF.sectionShapeK true 0 ⟨whirSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 2 ⟨whirSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 4 ⟨whirSkelSh4, ".symtab".toUTF8, ⟨⟨whirSkelSymtab⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 5 ⟨whirSkelSh5, ".strtab".toUTF8, ⟨⟨whirSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 6 ⟨whirSkelSh6, ".note.GNU-stack".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK true 8 ⟨whirSkelSh8, ".shstrtab".toUTF8, ⟨⟨whirSkelSectionStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨whirSkelSh5, ".strtab".toUTF8, ⟨⟨whirSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨whirSkelSh8, ".shstrtab".toUTF8, ⟨⟨whirSkelSectionStrings.bytes⟩⟩⟩ = true := by
+    decide +kernel
+  have hS3 : ∀ d, ELF.sectionShapeK true 3 ⟨whirSkelSh3, ".note.ixcc".toUTF8, d⟩ = true := fun _ => rfl
+  exact ⟨hBase.1, hBase.2.1, hS3 _, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1,
+    hBase.2.2.2.2.2.1, hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2, rfl, rfl⟩
 
 private theorem whirOpt_bind_some {α β : Type} (a : α) (f : α → Option β) :
     (Bind.bind (some a) f : Option β) = f a := rfl

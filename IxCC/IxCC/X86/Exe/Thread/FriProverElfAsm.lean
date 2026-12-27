@@ -2593,9 +2593,7 @@ def friWorkerObjInput : ELF.Input :=
 
 /-- Raw serialized relocatable ELF64 worker object list (`ELF.writeK friWorkerObjInput`). -/
 def friWorkerObjList : List UInt8 :=
-  match ELF.writeK friWorkerObjInput with
-  | .ok bs => bs
-  | .error _ => []
+  ELF.unwrapWriteK (ELF.writeK friWorkerObjInput)
 
 /-- Raw serialized relocatable ELF64 worker object (`ByteArray`). -/
 def friWorkerObjBytes : ByteArray := ⟨⟨friWorkerObjList⟩⟩

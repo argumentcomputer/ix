@@ -49,9 +49,7 @@ def conIxRefWorkerObjInput : ELF.Input :=
 
 /-- Emitted relocatable ELF64 worker object for the certified reference `ConIxNativeElf`. -/
 def conIxRefWorkerObjList : List UInt8 :=
-  match ELF.writeK conIxRefWorkerObjInput with
-  | .ok bs => bs
-  | .error _ => []
+  ELF.unwrapWriteK (ELF.writeK conIxRefWorkerObjInput)
 
 def conIxRefWorkerObjBytes : ByteArray := ⟨⟨conIxRefWorkerObjList⟩⟩
 
@@ -110,7 +108,11 @@ private theorem ciSkel_lengths :
     ciSkelStrings.bytes.length = 43 ∧
     ciSkelSectionStrings.bytes.length = 71 ∧
     ciSkelShdrs.length = 512 := by
-  decide +kernel
+  have hNote : ciSkelNote.length = 116 := ELF.provenanceNoteK_ixir2_length _
+  have hRest : ciSkelHdr.length = 64 ∧ ciSkelSymtab.length = 120 ∧
+      ciSkelStrings.bytes.length = 43 ∧ ciSkelSectionStrings.bytes.length = 71 ∧
+      ciSkelShdrs.length = 512 := by decide +kernel
+  exact ⟨hRest.1, hNote, hRest.2.1, hRest.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2⟩
 
 private theorem ciSkel_tail_length : ciSkelTail.length = 879 := by
   have ⟨_, hNote, hSym, hStr, hShstr, hShdrs⟩ := ciSkel_lengths
@@ -149,29 +151,28 @@ private theorem ciWriteK_param_eq (tx : List UInt8) (htx : tx.length = 17545) :
     have hlt2 : ¬ (tx.length ≤ 17168) := by omega
     simp only [hv1, hd1, hv2, hd2, hOff1, hOff2, hlt1, hlt2, Bool.false_eq_true, ↓reduceIte,
       ELF.concatMapK, List.cons_append, List.nil_append, List.append_nil]
-  have hRel : ELF.relocationBytesK 17545 5 [] [] = .ok [] := rfl
-  have hv0 : ELF.validNameK "cx_init" = true := by decide
-  have hNoRo : ELF.checkNoRodataExportsK [] = .ok () := rfl
-  have hOff0 : ([0, 15460, 17168] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
-  have hErase : ([] : List String).eraseDups = [] := rfl
-  have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_conix_phase_a", (1 : UInt32)), ("cx_conix_phase_b", (2 : UInt32))] ++ []) =
-      ["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"] := rfl
-  have hlt0 : ¬ (17545 ≤ 0) := by decide
-  unfold ELF.writeK mkCiRefWorkerObjParam
-  simp only [List.map_nil, hv0, Bool.not_true, hOff0, htx, hlt0, hErase, hNames,
-    hExpOff, hNoRo, hRel,
-    show ELF.buildStringTableK (["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"] ++ []) = ciSkelStrings from rfl,
-    show ELF.buildStringTableK ELF.sectionNamesK = ciSkelSectionStrings from rfl,
-    show ELF.provenanceNoteK conIxProvenance = ciSkelNote from rfl,
-    ciSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7,
-    hNote, hSym, hStr, hShstr,
-    Bind.bind, Except.bind, Pure.pure, Except.pure,
-    List.all_nil, List.contains_nil,
-    Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
-  unfold ELF.padToK ciRefElfParam ciSkelTail ciSkelHdr ciSkelShdrs
-  simp only [List.length_append, htx, hNote, hSym, hStr, hShstr,
-    ELF.zerosK, List.length_replicate, List.append_nil, List.append_assoc]
-  rfl
+  have hOffs :
+      ELF.alignUp16 64 = 64 ∧ ELF.alignUp8 (64 + 17545) = 17616 ∧ ELF.alignUp4 (17616 + 0) = 17616 ∧
+      ELF.alignUp8 (17616 + 116) = 17736 ∧ 17736 + 120 = 17856 ∧ 17856 + 43 = 17899 ∧
+      ELF.alignUp8 (17899 + 71) = 17976 := by decide
+  have hW := ELF.writeK_noRodata_noReloc_eq (mkCiRefWorkerObjParam tx)
+    17545 0 116 120 43 71
+    64 17616 17616 17736 17856 17899 17976
+    [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 17168)] ciSkelStrings ciSkelSectionStrings ciSkelSymtab
+    1 7 18 29 37 45 61
+    rfl rfl rfl (show ELF.validNameK "cx_init" = true by decide) rfl htx (by decide) hExpOff
+    rfl ciSkel_symtab_ok rfl hNote hSym hStr hShstr
+    hOffs.1 hOffs.2.1 hOffs.2.2.1 hOffs.2.2.2.1 hOffs.2.2.2.2.1 hOffs.2.2.2.2.2.1 hOffs.2.2.2.2.2.2
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ho1 ho2 ho3 ho4 ho5 ho6 ho7
+  rw [hW]
+  apply congrArg Except.ok
+  change ciSkelHdr ++ ELF.zerosK 0 ++ tx ++ ELF.zerosK 7 ++ ELF.zerosK 0 ++ ciSkelNote ++
+    ELF.zerosK 4 ++ ciSkelSymtab ++ ELF.zerosK 0 ++ ciSkelStrings.bytes ++ ELF.zerosK 0 ++
+    ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs =
+    ciSkelHdr ++ tx ++ (ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++
+      ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs)
+  simp only [show ELF.zerosK 0 = [] from rfl, List.append_nil, List.append_assoc]
 
 private def ciSkelHdrVal : ELFRead.Header := ELF.expectedHeader 17976 false
 private def ciSkelSh0 : ELFRead.SectionHeader := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
@@ -209,7 +210,25 @@ private theorem ciSkel_parse_pieces :
       some ciSkelSymsVal ∧
     ELFRead.noteK ⟨⟨ciSkelNote⟩⟩ = some ciSkelNoteVal ∧
     ELFRead.provenanceK ciSkelNoteVal.descriptor = some (.ixir2 conIxClaimRoot.hash) := by
-  decide +kernel
+  have hBase :
+      ELFRead.headerK ⟨⟨ciSkelHdr⟩⟩ = some ciSkelHdrVal ∧
+      (List.range 8).mapM (fun i => ELFRead.sectionHeader (ELFRead.window ciSkelShdrs (i * 64) 64) 0) =
+        some [ciSkelSh0, ciSkelSh1, ciSkelSh2, ciSkelSh3, ciSkelSh4, ciSkelSh5, ciSkelSh6, ciSkelSh7] ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 0 = some ByteArray.empty ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 1 = some ".text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 7 = some ".rela.text".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 18 = some ".note.ixcc".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 29 = some ".symtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 37 = some ".strtab".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 45 = some ".note.GNU-stack".toUTF8 ∧
+      ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ 61 = some ".shstrtab".toUTF8 ∧
+      (List.range 5).mapM (fun i => ELFRead.symbol ⟨⟨ciSkelSymtab⟩⟩ ⟨⟨ciSkelStrings.bytes⟩⟩ (i * 24)) =
+        some ciSkelSymsVal := by
+    decide +kernel
+  exact ⟨hBase.1, hBase.2.1, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1, hBase.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2.2.2.1,
+    hBase.2.2.2.2.2.2.2.2.2.2,
+    ELF.noteK_provenanceNoteK_ixir2 _, ELF.provenanceK_bytesK_ixir2 _⟩
 
 private theorem ciSkel_meta_checks :
     ELF.sectionShapeK false 0 ⟨ciSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
@@ -223,7 +242,19 @@ private theorem ciSkel_meta_checks :
     ELF.terminated ⟨ciSkelSh7, ".shstrtab".toUTF8, ⟨⟨ciSkelSectionStrings.bytes⟩⟩⟩ = true ∧
     (ciSkelNoteVal.name.data.toList == "IXCC".toUTF8.data.toList ++ [0]) = true ∧
     ciSkelNoteVal.noteType = 0x43495801 := by
-  decide +kernel
+  have hBase :
+      ELF.sectionShapeK false 0 ⟨ciSkelSh0, ByteArray.empty, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 2 ⟨ciSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 4 ⟨ciSkelSh4, ".symtab".toUTF8, ⟨⟨ciSkelSymtab⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 5 ⟨ciSkelSh5, ".strtab".toUTF8, ⟨⟨ciSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 6 ⟨ciSkelSh6, ".note.GNU-stack".toUTF8, ⟨⟨[]⟩⟩⟩ = true ∧
+      ELF.sectionShapeK false 7 ⟨ciSkelSh7, ".shstrtab".toUTF8, ⟨⟨ciSkelSectionStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨ciSkelSh5, ".strtab".toUTF8, ⟨⟨ciSkelStrings.bytes⟩⟩⟩ = true ∧
+      ELF.terminated ⟨ciSkelSh7, ".shstrtab".toUTF8, ⟨⟨ciSkelSectionStrings.bytes⟩⟩⟩ = true := by
+    decide +kernel
+  have hS3 : ∀ d, ELF.sectionShapeK false 3 ⟨ciSkelSh3, ".note.ixcc".toUTF8, d⟩ = true := fun _ => rfl
+  exact ⟨hBase.1, hBase.2.1, hS3 _, hBase.2.2.1, hBase.2.2.2.1, hBase.2.2.2.2.1,
+    hBase.2.2.2.2.2.1, hBase.2.2.2.2.2.2.1, hBase.2.2.2.2.2.2.2, rfl, rfl⟩
 
 private theorem ciElfParam_slices (tx : List UInt8) (htx : tx.length = 17545) :
     let L := ciRefElfParam tx
@@ -477,9 +508,10 @@ theorem conIxNativeElf_valid :
         (mxcsrStubOffset e.shellCert.checked.plan.placement) ldmxcsrStubBytes.size =
         some ldmxcsrStubBytes) := by
   have hBytesEq : conIxRefWorkerObjBytes = ⟨⟨ciRefElfParam conIxRefWorkerTextList⟩⟩ := by
-    unfold conIxRefWorkerObjBytes conIxRefWorkerObjList
-    rw [ciWorkerObjInput_eq_param,
-      ciWriteK_param_eq conIxRefWorkerTextList conIxRefWorkerTextList_length]
+    have hW : ELF.writeK conIxRefWorkerObjInput = .ok (ciRefElfParam conIxRefWorkerTextList) := by
+      rw [ciWorkerObjInput_eq_param]
+      exact ciWriteK_param_eq conIxRefWorkerTextList conIxRefWorkerTextList_length
+    exact congrArg (fun x => (⟨⟨ELF.unwrapWriteK x⟩⟩ : ByteArray)) hW
   have hCheckK : ELF.checkK conIxRefWorkerObjInput conIxRefWorkerObjBytes = true := by
     rw [ciWorkerObjInput_eq_param, hBytesEq]
     exact ciCheckK_param_eq conIxRefWorkerTextList conIxRefWorkerTextList_length
