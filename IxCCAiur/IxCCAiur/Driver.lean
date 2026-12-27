@@ -3376,10 +3376,11 @@ def splitOversizedGroupsForPolicy (policy : AutoGroupPolicy)
       (wideCap? := some lim.wideCap)
 
 /-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
-chip except `Blake3::*` (keeping `compress`, `hash_blocks`, and `take_block` isolated from cold
-wide `Prog::*` chips) and host-facing `*IO::*` readers. -/
+chip except `Blake3::*`, `Blake2b512::*`, `BytesPrim::blake2b_round*` (keeping wide hot hash
+compression/round chips isolated from cold `Prog::*` chips) and host-facing `*IO::*` readers. -/
 def autoGroupLibraryEligible (nm : String) : Bool :=
-  !nm.startsWith "Blake3::" && (nm.splitOn "IO::").length == 1
+  !nm.startsWith "Blake3::" && !nm.startsWith "Blake2b512::" &&
+    !nm.startsWith "BytesPrim::blake2b_round" && (nm.splitOn "IO::").length == 1
 
 /-- Extract the `Prog::f<id>` parent chip name from a lifted join-point chip `Prog::j<id>_<uid>`. -/
 def jpParentFunChip? (nm : String) : Option String :=
@@ -4371,11 +4372,11 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
         (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000
-         else (totLeafCost * 55) / 1000) + activeItems.size * 1000000
+         else (totLeafCost * 36) / 1000) + activeItems.size * 1000000
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
-          (numShardsEst := numShardsEst) (hotPerShardCutoff := 49152)
+          (numShardsEst := numShardsEst) (hotPerShardCutoff := 32768)
       let mut groups := keptExisting
       let mut grpIdx := 0
       for b in uninvBuckets do

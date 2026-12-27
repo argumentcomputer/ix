@@ -1701,28 +1701,39 @@ def kpKlimbsMulSingleBody (qual : String → String) (limbTy : Lower.Ty) : Expr 
           listConsE limbTy (vE "sum")
             (callE (qual "klimbs_mul_single") [vE "a_limb", vE "rest", vE "hi1"]))])]
 
-/-- `KernelPrim::klimbs_mul(a b: Limbs) -> Limbs`. -/
+/-- `KernelPrim::klimbs_mul(a b: Limbs) -> Limbs`: strips leading zero limbs on BOTH `b` and `a`
+so shifting or multiplying by `2^(64k)` skips `O(k)` redundant `mul_single` + `klimbs_add` work. -/
 def kpKlimbsMulBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
-  matchE (.load (vE "a"))
-    [(listNilP limbTy, vE "a"),
-     (listConsP limbTy "a_limb" "rest",
-      letE "hi" (callE (qual "klimbs_mul") [vE "rest", vE "b"]) <|
-      matchE (callE "UInt64::is_zero" [vE "a_limb"])
+  matchE (.load (vE "b"))
+    [(listNilP limbTy, vE "b"),
+     (listConsP limbTy "b_limb" "b_rest",
+      matchE (callE "UInt64::is_zero" [vE "b_limb"])
         [(.literal 1,
+          letE "hi" (callE (qual "klimbs_mul") [vE "a", vE "b_rest"]) <|
           matchE (.load (vE "hi"))
             [(listNilP limbTy, vE "hi"),
              (.wildcard, listConsE limbTy (callE (qual "u64_byte") [litE 0]) (vE "hi"))]),
          (.literal 0,
-          letE "prod"
-            (matchE (callE "UInt64::eq" [vE "a_limb", callE (qual "u64_byte") [litE 1]])
-              [(.literal 1, vE "b"),
-               (.literal 0,
-                callE (qual "klimbs_mul_single") [vE "a_limb", vE "b", callE (qual "u64_byte") [litE 0]])]) <|
-          matchE (.load (vE "hi"))
-            [(listNilP limbTy, vE "prod"),
-             (.wildcard,
-              letE "shifted" (listConsE limbTy (callE (qual "u64_byte") [litE 0]) (vE "hi")) <|
-              callE (qual "klimbs_add") [vE "prod", vE "shifted"])])])]
+          matchE (.load (vE "a"))
+            [(listNilP limbTy, vE "a"),
+             (listConsP limbTy "a_limb" "rest",
+              letE "hi" (callE (qual "klimbs_mul") [vE "rest", vE "b"]) <|
+              matchE (callE "UInt64::is_zero" [vE "a_limb"])
+                [(.literal 1,
+                  matchE (.load (vE "hi"))
+                    [(listNilP limbTy, vE "hi"),
+                     (.wildcard, listConsE limbTy (callE (qual "u64_byte") [litE 0]) (vE "hi"))]),
+                 (.literal 0,
+                  letE "prod"
+                    (matchE (callE "UInt64::eq" [vE "a_limb", callE (qual "u64_byte") [litE 1]])
+                      [(.literal 1, vE "b"),
+                       (.literal 0,
+                        callE (qual "klimbs_mul_single") [vE "a_limb", vE "b", callE (qual "u64_byte") [litE 0]])]) <|
+                  matchE (.load (vE "hi"))
+                    [(listNilP limbTy, vE "prod"),
+                     (.wildcard,
+                      letE "shifted" (listConsE limbTy (callE (qual "u64_byte") [litE 0]) (vE "hi")) <|
+                      callE (qual "klimbs_add") [vE "prod", vE "shifted"])])])])])]
 
 /-- `KernelPrim::divide_grow(a b: Limbs) -> (Limbs, Limbs)` (for `b > 0`). -/
 def kpDivideGrowBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
@@ -1778,19 +1789,23 @@ def kpKlimbsGcdBody (qual : String → String) : Expr :=
     [(.literal 1, vE "a"),
      (.literal 0, callE (qual "klimbs_gcd") [vE "b", callE (qual "klimbs_mod") [vE "a", vE "b"]])]
 
-/-- `KernelPrim::klimbs_pow(base exp: Limbs) -> Limbs`. -/
+/-- `KernelPrim::klimbs_pow(base exp: Limbs) -> Limbs`: short-circuits `exp == 1` (`half == 0`)
+to avoid a wasted final `base * base` squaring at double limb width. -/
 def kpKlimbsPowBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
   matchE (callE (qual "klimbs_is_zero") [vE "exp"])
     [(.literal 1, listConsE limbTy (callE (qual "u64_byte") [litE 1]) (listNilE limbTy)),
      (.literal 0,
       letE "two" (listConsE limbTy (callE (qual "u64_byte") [litE 2]) (listNilE limbTy)) <|
       .letValue (.tuple [.bind "half", .bind "r"]) (callE (qual "klimbs_div_mod") [vE "exp", vE "two"]) <|
-      letE "sq" (callE (qual "klimbs_pow")
-        [callE (qual "klimbs_normalize") [callE (qual "klimbs_mul") [vE "base", vE "base"]],
-         callE (qual "klimbs_normalize") [vE "half"]]) <|
-      matchE (callE (qual "klimbs_is_zero") [vE "r"])
-        [(.literal 1, vE "sq"),
-         (.literal 0, callE (qual "klimbs_mul") [vE "base", vE "sq"])])]
+      matchE (callE (qual "klimbs_is_zero") [vE "half"])
+        [(.literal 1, vE "base"),
+         (.literal 0,
+          letE "sq" (callE (qual "klimbs_pow")
+            [callE (qual "klimbs_normalize") [callE (qual "klimbs_mul") [vE "base", vE "base"]],
+             callE (qual "klimbs_normalize") [vE "half"]]) <|
+          matchE (callE (qual "klimbs_is_zero") [vE "r"])
+            [(.literal 1, vE "sq"),
+             (.literal 0, callE (qual "klimbs_mul") [vE "base", vE "sq"])])])]
 
 /-- `KernelPrim::klimbs_land(a b: Limbs) -> Limbs`. -/
 def kpKlimbsLandBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
@@ -1828,7 +1843,7 @@ def kpKlimbsXorBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
 /-- `KernelPrim::klimbs_shl(a n: Limbs) -> Limbs`. -/
 def kpKlimbsShlBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=
   letE "two" (listConsE limbTy (callE (qual "u64_byte") [litE 2]) (listNilE limbTy)) <|
-  callE (qual "klimbs_mul") [vE "a", callE (qual "klimbs_pow") [vE "two", vE "n"]]
+  callE (qual "klimbs_mul") [callE (qual "klimbs_pow") [vE "two", vE "n"], vE "a"]
 
 /-- `KernelPrim::klimbs_shr(a n: Limbs) -> Limbs`. -/
 def kpKlimbsShrBody (qual : String → String) (limbTy : Lower.Ty) : Expr :=

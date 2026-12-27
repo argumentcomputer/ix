@@ -4403,18 +4403,17 @@ def takeHalf16Tail32 (bs : ByteList) : Half16Res32 :=
   ⟨r0.word, r1.word, r2.word, r3.word, r0.count + r1.count + r2.count + r3.count, r3.rest⟩
 
 /-- Consume up to 16 bytes into 4 LE `u32` words; full 16-byte chunks dispatch to the
-certified `pack16BytesMod` (`ixvm.bytes.pack16_mod`) chip with zero `divmod_256_56`. -/
+certified `pack16BytesMod` (`ixvm.bytes.pack16_mod`) chip with zero `divmod_256_56`
+and zero intermediate `Pop4Raw` join points. -/
 def takeHalf16_32 (bs : ByteList) : Half16Res32 :=
-  let p0 := pop4Raw bs
-  let p1 := pop4Raw p0.rest
-  let p2 := pop4Raw p1.rest
-  let p3 := pop4Raw p2.rest
-  match p3.ok with
-  | true =>
-    let q := pack16BytesMod p0.b0 p0.b1 p0.b2 p0.b3 p1.b0 p1.b1 p1.b2 p1.b3
-                            p2.b0 p2.b1 p2.b2 p2.b3 p3.b0 p3.b1 p3.b2 p3.b3
-    ⟨q.w0, q.w1, q.w2, q.w3, 16, p3.rest⟩
-  | false => takeHalf16Tail32 bs
+  match bs with
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3
+    (.cons b4 (.cons b5 (.cons b6 (.cons b7
+    (.cons b8 (.cons b9 (.cons b10 (.cons b11
+    (.cons b12 (.cons b13 (.cons b14 (.cons b15 rest))))))))))))))) =>
+    let q := pack16BytesMod b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15
+    ⟨q.w0, q.w1, q.w2, q.w3, 16, rest⟩
+  | _ => takeHalf16Tail32 bs
 
 structure Quad32ResD where
   q    : Wire.DigestWords
@@ -4422,10 +4421,30 @@ structure Quad32ResD where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
+/-- Consume up to 32 bytes directly into `Wire.DigestWords` in one straight-line fast path
+(two calls to `pack16BytesMod`, zero `Half16Res32` heap structs, zero intermediate join points). -/
 def takeQuad32D (bs : ByteList) : Quad32ResD :=
-  let h0 := takeHalf16_32 bs
-  let h1 := takeHalf16_32 h0.rest
-  ⟨⟨h0.w0, h0.w1, h0.w2, h0.w3, h1.w0, h1.w1, h1.w2, h1.w3⟩, h0.len + h1.len, h1.rest⟩
+  match bs with
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3
+    (.cons b4 (.cons b5 (.cons b6 (.cons b7
+    (.cons b8 (.cons b9 (.cons b10 (.cons b11
+    (.cons b12 (.cons b13 (.cons b14 (.cons b15 rest1))))))))))))))) =>
+    match rest1 with
+    | .cons c0 (.cons c1 (.cons c2 (.cons c3
+      (.cons c4 (.cons c5 (.cons c6 (.cons c7
+      (.cons c8 (.cons c9 (.cons c10 (.cons c11
+      (.cons c12 (.cons c13 (.cons c14 (.cons c15 rest2))))))))))))))) =>
+      let q0 := pack16BytesMod b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15
+      let q1 := pack16BytesMod c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15
+      ⟨⟨q0.w0, q0.w1, q0.w2, q0.w3, q1.w0, q1.w1, q1.w2, q1.w3⟩, 32, rest2⟩
+    | _ =>
+      let q0 := pack16BytesMod b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15
+      let h1 := takeHalf16Tail32 rest1
+      ⟨⟨q0.w0, q0.w1, q0.w2, q0.w3, h1.w0, h1.w1, h1.w2, h1.w3⟩, 16 + h1.len, h1.rest⟩
+  | _ =>
+    let h0 := takeHalf16Tail32 bs
+    let h1 := takeHalf16Tail32 h0.rest
+    ⟨⟨h0.w0, h0.w1, h0.w2, h0.w3, h1.w0, h1.w1, h1.w2, h1.w3⟩, h0.len + h1.len, h1.rest⟩
 
 structure Block128ResD where
   block : Block128D
@@ -4638,62 +4657,86 @@ private theorem nodeInit64D_eq (isRoot : Bool) :
     state8OfAddr64 (nodeInit64D isRoot) = nodeInit64_32 isRoot := by
   cases isRoot <;> rfl
 
-private theorem pop4Raw_false_idem {bs : ByteList} (h : (pop4Raw bs).ok = false) :
-    (pop4Raw bs).rest = bs := by
-  match bs with
-  | .nil => rfl
-  | .cons _ .nil => rfl
-  | .cons _ (.cons _ .nil) => rfl
-  | .cons _ (.cons _ (.cons _ .nil)) => rfl
-  | .cons _ (.cons _ (.cons _ (.cons _ _))) => cases h
-
-private theorem pop4Raw_true_takeWord4 {bs : ByteList} (h : (pop4Raw bs).ok = true) :
-    let p := pop4Raw bs
-    takeWord4 bs =
-      ⟨Nat.mod p.b0 256 + 256 * (Nat.mod p.b1 256 + 256 * (Nat.mod p.b2 256 + 256 * Nat.mod p.b3 256)),
-       4, p.rest⟩ := by
-  match bs with
-  | .nil => cases h
-  | .cons _ .nil => cases h
-  | .cons _ (.cons _ .nil) => cases h
-  | .cons _ (.cons _ (.cons _ .nil)) => cases h
-  | .cons _ (.cons _ (.cons _ (.cons _ _))) => rfl
-
 private theorem takeHalf16_32_eq_tail (bs : ByteList) :
     takeHalf16_32 bs = takeHalf16Tail32 bs := by
-  unfold takeHalf16_32
-  dsimp only
-  cases h3 : (pop4Raw (pop4Raw (pop4Raw (pop4Raw bs).rest).rest).rest).ok with
-  | false => rfl
-  | true =>
-    have h2 : (pop4Raw (pop4Raw (pop4Raw bs).rest).rest).ok = true := by
-      cases h : (pop4Raw (pop4Raw (pop4Raw bs).rest).rest).ok with
-      | true => rfl
-      | false => rw [pop4Raw_false_idem h, h] at h3; cases h3
-    have h1 : (pop4Raw (pop4Raw bs).rest).ok = true := by
-      cases h : (pop4Raw (pop4Raw bs).rest).ok with
-      | true => rfl
-      | false => rw [pop4Raw_false_idem h, h] at h2; cases h2
-    have h0 : (pop4Raw bs).ok = true := by
-      cases h : (pop4Raw bs).ok with
-      | true => rfl
-      | false => rw [pop4Raw_false_idem h, h] at h1; cases h1
-    unfold takeHalf16Tail32 pack16BytesMod
-    rw [pop4Raw_true_takeWord4 h0]
-    dsimp only
-    rw [pop4Raw_true_takeWord4 h1]
-    dsimp only
-    rw [pop4Raw_true_takeWord4 h2]
-    dsimp only
-    rw [pop4Raw_true_takeWord4 h3]
-    rfl
+  match bs with
+  | .cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _ _))))))))))))))) => rfl
+  | .nil
+  | .cons _ .nil
+  | .cons _ (.cons _ .nil)
+  | .cons _ (.cons _ (.cons _ .nil))
+  | .cons _ (.cons _ (.cons _ (.cons _ .nil)))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))) => rfl
+
+private theorem takeQuad32D_eq_halves (bs : ByteList) :
+    takeQuad32D bs =
+      let h0 := takeHalf16_32 bs
+      let h1 := takeHalf16_32 h0.rest
+      ⟨⟨h0.w0, h0.w1, h0.w2, h0.w3, h1.w0, h1.w1, h1.w2, h1.w3⟩, h0.len + h1.len, h1.rest⟩ := by
+  match bs with
+  | .cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _
+    (.cons _ (.cons _ (.cons _ (.cons _ rest1))))))))))))))) =>
+    match rest1 with
+    | .cons _ (.cons _ (.cons _ (.cons _
+      (.cons _ (.cons _ (.cons _ (.cons _
+      (.cons _ (.cons _ (.cons _ (.cons _
+      (.cons _ (.cons _ (.cons _ (.cons _ _))))))))))))))) => rfl
+    | .nil
+    | .cons _ .nil
+    | .cons _ (.cons _ .nil)
+    | .cons _ (.cons _ (.cons _ .nil))
+    | .cons _ (.cons _ (.cons _ (.cons _ .nil)))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))
+    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))) => rfl
+  | .nil
+  | .cons _ .nil
+  | .cons _ (.cons _ .nil)
+  | .cons _ (.cons _ (.cons _ .nil))
+  | .cons _ (.cons _ (.cons _ (.cons _ .nil)))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))))))))))) => rfl
 
 private theorem takeQuad32D_eq (bs : ByteList) :
     let q := takeQuad32D bs
     let r := takeQuad32_32 bs
     q.q = ⟨r.w0.lo, r.w0.hi, r.w1.lo, r.w1.hi, r.w2.lo, r.w2.hi, r.w3.lo, r.w3.hi⟩ ∧
     q.len = r.len ∧ q.rest = r.rest := by
-  unfold takeQuad32D takeQuad32_32 takeWord8_32
+  dsimp only
+  rw [takeQuad32D_eq_halves]
+  unfold takeQuad32_32 takeWord8_32
   dsimp only
   rw [takeHalf16_32_eq_tail, takeHalf16_32_eq_tail]
   unfold takeHalf16Tail32

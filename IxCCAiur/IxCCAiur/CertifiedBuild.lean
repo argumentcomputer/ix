@@ -2257,7 +2257,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 /-- Canonical 64-byte `B2M16` content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Ix 0.6.0 native 64-byte `B2M16` + certified `b2m16.compress64`/`pack16_mod` intrinsics). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e"
+  "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=

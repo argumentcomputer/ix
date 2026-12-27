@@ -900,32 +900,32 @@ private theorem eval_klimbs_mul_N (fc : FieldCompatible F) (w : KernelPrimWorld 
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
-    rintro na nb pa pb r h h' ⟨la, hla, rfl⟩ hb evN
+    rintro na nb pa pb r h h' ha ⟨lb, hlb, rfl⟩ evN
     obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
-    rcases evalExprN_match_list_var_inv (by simp) hla body with
-      ⟨rfl, evNil⟩ | ⟨x, la0, vla, vra, rfl, hvla, hvra, evCons⟩
-    · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evNil
-      exact ⟨Heap.Extends.refl _, [], hla, by simp [limbsVal_nil]⟩
-    · obtain ⟨vhi, hm1, evRec, k1⟩ := evalExprN_let_bind_inv evCons
-      obtain ⟨d', vra', vb', _, _, hlt, evra', evb', calRec⟩ := evalExprN_call2_inv evRec
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evra'
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb'
-      obtain ⟨ext1, lhi, hlhi, hvhi⟩ := ih d' hlt ⟨la0, hvra, rfl⟩ hb calRec
-      obtain ⟨vscr, hm1', evScr, hcase⟩ := evalExprN_match_lit_lit_inv k1
-      obtain ⟨_, vla', _, _, evla', calZ⟩ := evalExprN_call1_inv evScr
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla'
-      obtain ⟨hz, rfl⟩ := u64_is_zero_rep w (repU64_heapMono₂ ext1 hvla) (evalFnN_to_evalFn calZ)
-      rcases hcase with ⟨hv1, evA0⟩ | ⟨_, _, evANz⟩
-      · have hx0 : x.toNat = 0 := by
+    rcases evalExprN_match_list_var_inv (by simp) hlb body with
+      ⟨rfl, evBNil⟩ | ⟨y, lb0, vlb, vrb, rfl, hvlb, hvrb, evBCons⟩
+    · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evBNil
+      exact ⟨Heap.Extends.refl _, [], hlb, by simp [limbsVal_nil]⟩
+    · obtain ⟨vscrB, _, evScrB, hcaseB⟩ := evalExprN_match_lit_lit_inv evBCons
+      obtain ⟨_, vlb', _, _, evlb', calZB⟩ := evalExprN_call1_inv evScrB
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evlb'
+      obtain ⟨hzB, rfl⟩ := u64_is_zero_rep w hvlb (evalFnN_to_evalFn calZB)
+      rcases hcaseB with ⟨hvB1, evB0⟩ | ⟨_, _, evBNz⟩
+      · have hy0 : y.toNat = 0 := by
           by_contra hne
-          rw [ite_eq_right hne] at hz
-          exact one_ne_zero (Value.field.inj (hv1.symm.trans hz))
-        rcases evalExprN_match_list_nil_wild_var_inv (by simp) hlhi evA0 with
+          rw [ite_eq_right hne] at hzB
+          exact one_ne_zero (Value.field.inj (hvB1.symm.trans hzB))
+        obtain ⟨vhi, _, evRec, k1⟩ := evalExprN_let_bind_inv evB0
+        obtain ⟨d', va', vrb', _, _, hlt, eva', evrb', calRec⟩ := evalExprN_call2_inv evRec
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva'
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evrb'
+        obtain ⟨ext1, lhi, hlhi, hvhi⟩ := ih d' hlt ha ⟨lb0, hvrb, rfl⟩ calRec
+        rcases evalExprN_match_list_nil_wild_var_inv (by simp) hlhi k1 with
           ⟨rfl, evHiNil⟩ | ⟨_, evHiCons⟩
         · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evHiNil
           refine ⟨ext1, [], hlhi, ?_⟩
           rw [limbsVal_nil] at hvhi ⊢
-          rw [limbsVal_cons, hx0, Nat.zero_add, Nat.mul_assoc, ← hvhi, Nat.mul_zero]
+          rw [limbsVal_cons, hy0, Nat.zero_add, Nat.mul_left_comm, ← hvhi, Nat.mul_zero]
         · obtain ⟨vhd, vtl, _, _, evhd, evtl, rfl, rfl⟩ :=
             evalExprN_store_listCons_inv ty_subst_nil_arr8 evHiCons
           obtain ⟨_, v0l, _, _, ev0l, cal0⟩ := evalExprN_call1_inv evhd
@@ -933,62 +933,97 @@ private theorem eval_klimbs_mul_N (fc : FieldCompatible F) (w : KernelPrimWorld 
           obtain ⟨hw0, rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0)
           obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl
           refine ⟨ext1.trans (Heap.Extends.snoc _ _), _ :: lhi, lrep_allocCons hw0 hlhi, ?_⟩
-          rw [limbsVal_cons, limbsVal_cons, u64Mk_toNat, hx0, hvhi]; ring
-      · obtain ⟨vprod, hm2, evProd, k2⟩ := evalExprN_let_bind_inv evANz
-        obtain ⟨ext2, hprod⟩ : Heap.Extends hm1' hm2 ∧ RepLimbs hm2 (x.toNat * nb) vprod := by
-          obtain ⟨veq, _, evEqScr, hEqCase⟩ := evalExprN_match_lit_lit_inv evProd
-          obtain ⟨_, vla'', v1arg, _, _, _, evla'', ev1arg, calEq⟩ := evalExprN_call2_inv evEqScr
-          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla''
-          obtain ⟨_, v1l, _, _, ev1l, cal1⟩ := evalExprN_call1_inv ev1arg
-          obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1l
-          obtain ⟨hw1, rfl⟩ := eval_u64_byte_lit fc w (b := 1) (by omega) (evalFnN_to_evalFn cal1)
-          obtain ⟨heq1, rfl⟩ := u64_eq_rep w (repU64_heapMono₂ ext1 hvla) hw1 (evalFnN_to_evalFn calEq)
-          rcases hEqCase with ⟨hv1', evIs1⟩ | ⟨_, _, evNot1⟩
-          · have hx1 : x = u64Mk 1 (by unfold U64.base; omega) := by
+          rw [limbsVal_cons, limbsVal_cons, u64Mk_toNat, hy0, hvhi]; ring
+      · obtain ⟨la, hla, rfl⟩ := ha
+        have hb : RepLimbs _ (limbsVal (y :: lb0)) pb := ⟨y :: lb0, hlb, rfl⟩
+        rcases evalExprN_match_list_var_inv (by simp) hla evBNz with
+          ⟨rfl, evNil⟩ | ⟨x, la0, vla, vra, rfl, hvla, hvra, evCons⟩
+        · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evNil
+          exact ⟨Heap.Extends.refl _, [], hla, by simp [limbsVal_nil]⟩
+        · obtain ⟨vhi, hm1, evRec, k1⟩ := evalExprN_let_bind_inv evCons
+          obtain ⟨d', vra', vb', _, _, hlt, evra', evb', calRec⟩ := evalExprN_call2_inv evRec
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evra'
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb'
+          obtain ⟨ext1, lhi, hlhi, hvhi⟩ := ih d' hlt ⟨la0, hvra, rfl⟩ hb calRec
+          obtain ⟨vscr, hm1', evScr, hcase⟩ := evalExprN_match_lit_lit_inv k1
+          obtain ⟨_, vla', _, _, evla', calZ⟩ := evalExprN_call1_inv evScr
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla'
+          obtain ⟨hz, rfl⟩ := u64_is_zero_rep w (repU64_heapMono₂ ext1 hvla) (evalFnN_to_evalFn calZ)
+          rcases hcase with ⟨hv1, evA0⟩ | ⟨_, _, evANz⟩
+          · have hx0 : x.toNat = 0 := by
               by_contra hne
-              rw [ite_eq_right hne] at heq1
-              exact one_ne_zero (Value.field.inj (hv1'.symm.trans heq1))
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evIs1
-            refine ⟨Heap.Extends.refl _, ?_⟩
-            rw [hx1, u64Mk_toNat, Nat.one_mul]
-            exact repLimbs_mono ext1 hb
-          · obtain ⟨d2, vla''', vb'', vz, _, _, _, _, evla''', evb'', evz, calMS⟩ :=
-              evalExprN_call3_inv evNot1
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla'''
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb''
-            obtain ⟨_, v0l, _, _, ev0l, cal0⟩ := evalExprN_call1_inv evz
-            obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0l
-            obtain ⟨hw0, rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0)
-            obtain ⟨ext2, hprod0⟩ := eval_klimbs_mul_single_N fc w d2
-              (repU64_heapMono₂ ext1 hvla) (repLimbs_mono ext1 hb) hw0 calMS
-            rw [u64Mk_toNat, Nat.add_zero] at hprod0
-            exact ⟨ext2, hprod0⟩
-        rcases evalExprN_match_list_nil_wild_var_inv (by simp) (lrep_mono ext2 hlhi) k2 with
-          ⟨rfl, evHiNil⟩ | ⟨_, evHiCons⟩
-        · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evHiNil
-          rw [limbsVal_nil] at hvhi
-          have heq : x.toNat * nb = limbsVal (x :: la0) * nb := by
-            rw [limbsVal_cons, Nat.add_mul, Nat.mul_assoc, ← hvhi, Nat.mul_zero, Nat.add_zero]
-          exact ⟨ext1.trans ext2, heq ▸ hprod⟩
-        · obtain ⟨vsh, hm3, evSh, k3⟩ := evalExprN_let_bind_inv evHiCons
-          obtain ⟨vhd, vtl, _, _, evhd, evtl, rfl, rfl⟩ :=
-            evalExprN_store_listCons_inv ty_subst_nil_arr8 evSh
-          obtain ⟨_, v0l, _, _, ev0l, cal0'⟩ := evalExprN_call1_inv evhd
-          obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0l
-          obtain ⟨hw0', rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0')
-          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl
-          obtain ⟨_, vp', vsh', _, _, _, evp', evsh', calAdd⟩ := evalExprN_call2_inv k3
-          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evp'
-          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsh'
-          have hsh : RepLimbs _ (U64.base * (limbsVal la0 * nb)) _ :=
-            ⟨_ :: lhi, lrep_allocCons hw0' (lrep_mono ext2 hlhi),
-              by rw [limbsVal_cons, u64Mk_toNat, hvhi, Nat.zero_add]⟩
-          obtain ⟨ext3, hadd⟩ := eval_klimbs_add fc w
-            (repLimbs_mono (Heap.Extends.snoc _ _) hprod) hsh
-            (evalFnN_to_evalFn calAdd)
-          have heq : x.toNat * nb + U64.base * (limbsVal la0 * nb) = limbsVal (x :: la0) * nb := by
-            rw [limbsVal_cons]; ring
-          exact ⟨((ext1.trans ext2).trans (Heap.Extends.snoc _ _)).trans ext3, heq ▸ hadd⟩
+              rw [ite_eq_right hne] at hz
+              exact one_ne_zero (Value.field.inj (hv1.symm.trans hz))
+            rcases evalExprN_match_list_nil_wild_var_inv (by simp) hlhi evA0 with
+              ⟨rfl, evHiNil⟩ | ⟨_, evHiCons⟩
+            · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evHiNil
+              refine ⟨ext1, [], hlhi, ?_⟩
+              rw [limbsVal_nil] at hvhi ⊢
+              rw [limbsVal_cons, hx0, Nat.zero_add, Nat.mul_assoc, ← hvhi, Nat.mul_zero]
+            · obtain ⟨vhd, vtl, _, _, evhd, evtl, rfl, rfl⟩ :=
+                evalExprN_store_listCons_inv ty_subst_nil_arr8 evHiCons
+              obtain ⟨_, v0l, _, _, ev0l, cal0⟩ := evalExprN_call1_inv evhd
+              obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0l
+              obtain ⟨hw0, rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0)
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl
+              refine ⟨ext1.trans (Heap.Extends.snoc _ _), _ :: lhi, lrep_allocCons hw0 hlhi, ?_⟩
+              rw [limbsVal_cons, limbsVal_cons, u64Mk_toNat, hx0, hvhi]; ring
+          · obtain ⟨vprod, hm2, evProd, k2⟩ := evalExprN_let_bind_inv evANz
+            obtain ⟨ext2, hprod⟩ : Heap.Extends hm1' hm2 ∧ RepLimbs hm2 (x.toNat * limbsVal (y :: lb0)) vprod := by
+              obtain ⟨veq, _, evEqScr, hEqCase⟩ := evalExprN_match_lit_lit_inv evProd
+              obtain ⟨_, vla'', v1arg, _, _, _, evla'', ev1arg, calEq⟩ := evalExprN_call2_inv evEqScr
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla''
+              obtain ⟨_, v1l, _, _, ev1l, cal1⟩ := evalExprN_call1_inv ev1arg
+              obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1l
+              obtain ⟨hw1, rfl⟩ := eval_u64_byte_lit fc w (b := 1) (by omega) (evalFnN_to_evalFn cal1)
+              obtain ⟨heq1, rfl⟩ := u64_eq_rep w (repU64_heapMono₂ ext1 hvla) hw1 (evalFnN_to_evalFn calEq)
+              rcases hEqCase with ⟨hv1', evIs1⟩ | ⟨_, _, evNot1⟩
+              · have hx1 : x = u64Mk 1 (by unfold U64.base; omega) := by
+                  by_contra hne
+                  rw [ite_eq_right hne] at heq1
+                  exact one_ne_zero (Value.field.inj (hv1'.symm.trans heq1))
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evIs1
+                refine ⟨Heap.Extends.refl _, ?_⟩
+                rw [hx1, u64Mk_toNat, Nat.one_mul]
+                exact repLimbs_mono ext1 hb
+              · obtain ⟨d2, vla''', vb'', vz, _, _, _, _, evla''', evb'', evz, calMS⟩ :=
+                  evalExprN_call3_inv evNot1
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evla'''
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb''
+                obtain ⟨_, v0l, _, _, ev0l, cal0⟩ := evalExprN_call1_inv evz
+                obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0l
+                obtain ⟨hw0, rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0)
+                obtain ⟨ext2, hprod0⟩ := eval_klimbs_mul_single_N fc w d2
+                  (repU64_heapMono₂ ext1 hvla) (repLimbs_mono ext1 hb) hw0 calMS
+                rw [u64Mk_toNat, Nat.add_zero] at hprod0
+                exact ⟨ext2, hprod0⟩
+            rcases evalExprN_match_list_nil_wild_var_inv (by simp) (lrep_mono ext2 hlhi) k2 with
+              ⟨rfl, evHiNil⟩ | ⟨_, evHiCons⟩
+            · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evHiNil
+              rw [limbsVal_nil] at hvhi
+              have heq : x.toNat * limbsVal (y :: lb0) = limbsVal (x :: la0) * limbsVal (y :: lb0) := by
+                rw [limbsVal_cons x la0, Nat.add_mul, Nat.mul_assoc, ← hvhi, Nat.mul_zero, Nat.add_zero]
+              exact ⟨ext1.trans ext2, heq ▸ hprod⟩
+            · obtain ⟨vsh, hm3, evSh, k3⟩ := evalExprN_let_bind_inv evHiCons
+              obtain ⟨vhd, vtl, _, _, evhd, evtl, rfl, rfl⟩ :=
+                evalExprN_store_listCons_inv ty_subst_nil_arr8 evSh
+              obtain ⟨_, v0l, _, _, ev0l, cal0'⟩ := evalExprN_call1_inv evhd
+              obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0l
+              obtain ⟨hw0', rfl⟩ := eval_u64_byte_lit fc w (b := 0) (by omega) (evalFnN_to_evalFn cal0')
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl
+              obtain ⟨_, vp', vsh', _, _, _, evp', evsh', calAdd⟩ := evalExprN_call2_inv k3
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evp'
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsh'
+              have hsh : RepLimbs _ (U64.base * (limbsVal la0 * limbsVal (y :: lb0))) _ :=
+                ⟨_ :: lhi, lrep_allocCons hw0' (lrep_mono ext2 hlhi),
+                  by rw [limbsVal_cons, u64Mk_toNat, hvhi, Nat.zero_add]⟩
+              obtain ⟨ext3, hadd⟩ := eval_klimbs_add fc w
+                (repLimbs_mono (Heap.Extends.snoc _ _) hprod) hsh
+                (evalFnN_to_evalFn calAdd)
+              have heq : x.toNat * limbsVal (y :: lb0) + U64.base * (limbsVal la0 * limbsVal (y :: lb0)) =
+                  limbsVal (x :: la0) * limbsVal (y :: lb0) := by
+                rw [limbsVal_cons x la0]; ring
+              exact ⟨((ext1.trans ext2).trans (Heap.Extends.snoc _ _)).trans ext3, heq ▸ hadd⟩
 
 theorem eval_klimbs_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {na nb : Nat} {pa pb r : SourceValue F} {h h' : Heap F}
@@ -1254,7 +1289,7 @@ private theorem eval_klimbs_pow_N (fc : FieldCompatible F) (w : KernelPrimWorld 
     obtain ⟨_, ve', _, _, eve', calZ⟩ := evalExprN_call1_inv evScr
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eve'
     obtain ⟨hz, rfl⟩ := eval_klimbs_is_zero w hb (evalFnN_to_evalFn calZ)
-    rcases hcase with ⟨hv1, evOne⟩ | ⟨_, _, evStep⟩
+    rcases hcase with ⟨hv1, evOne⟩ | ⟨hv0, _, evStep⟩
     · have hb0 : nb = 0 := by
         by_contra hne; rw [ite_eq_right hne] at hz; exact one_ne_zero (Value.field.inj (hv1.symm.trans hz))
       subst hb0
@@ -1267,7 +1302,9 @@ private theorem eval_klimbs_pow_N (fc : FieldCompatible F) (w : KernelPrimWorld 
       exact ⟨(Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _),
         [u64Mk 1 (by unfold U64.base; omega)], lrep_allocCons hw1 (lrep_allocNil _),
         by simp [limbsVal_cons, limbsVal_nil, u64Mk_toNat]⟩
-    · obtain ⟨vtwo, hm0, evTwo, k1⟩ := evalExprN_let_bind_inv evStep
+    · have hbnz : nb ≠ 0 := by
+        intro h0; rw [ite_eq_left h0] at hz; exact zero_ne_one (Value.field.inj (hv0.symm.trans hz))
+      obtain ⟨vtwo, hm0, evTwo, k1⟩ := evalExprN_let_bind_inv evStep
       obtain ⟨ext0, htwoC⟩ := eval_const_single_limb fc w (b := 2) (by omega) (by omega) evTwo
       have htwo := htwoC.toRepLimbs
       obtain ⟨vhalf, vr, hm1, evDM, k2⟩ := evalExprN_let_tuple2_inv k1
@@ -1278,41 +1315,52 @@ private theorem eval_klimbs_pow_N (fc : FieldCompatible F) (w : KernelPrimWorld 
         (repLimbs_mono ext0 hb) htwo (evalFnN_to_evalFn calDM)
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hpair
       obtain ⟨rfl, rfl⟩ := hpair
-      obtain ⟨vsq, hm2, evSq, k3⟩ := evalExprN_let_bind_inv k2
-      obtain ⟨d', vb2, vhn, _, _, hlt, evb2, evhn, calPow⟩ := evalExprN_call2_inv evSq
-      obtain ⟨_, vmul, _, _, evmul, calNb2⟩ := evalExprN_call1_inv evb2
-      obtain ⟨_, va1, va2, _, _, _, eva1, eva2, calMul⟩ := evalExprN_call2_inv evmul
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva1
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva2
-      obtain ⟨ext2, hmul⟩ := eval_klimbs_mul fc w (repLimbs_mono (ext0.trans ext1) ha)
-        (repLimbs_mono (ext0.trans ext1) ha) (evalFnN_to_evalFn calMul)
-      obtain ⟨ext3, hsqn⟩ := eval_klimbs_normalize w hmul (evalFnN_to_evalFn calNb2)
-      obtain ⟨_, vh', _, _, evh', calNh⟩ := evalExprN_call1_inv evhn
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evh'
-      obtain ⟨ext4, hhn⟩ := eval_klimbs_normalize w
-        (repLimbs_mono (ext2.trans ext3) hhalf.toRepLimbs) (evalFnN_to_evalFn calNh)
-      obtain ⟨ext5, hpow⟩ := ih d' hlt (repLimbs_mono ext4 hsqn.toRepLimbs) hhn.toRepLimbs calPow
-      have extMid : Heap.Extends hm1 hm2 := ((ext2.trans ext3).trans ext4).trans ext5
-      obtain ⟨vscr2, _, evScr2, hcase2⟩ := evalExprN_match_lit_lit_inv k3
-      obtain ⟨_, vr'', _, _, evr'', calZr⟩ := evalExprN_call1_inv evScr2
-      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evr''
-      obtain ⟨hzr, rfl⟩ := eval_klimbs_is_zero w (repLimbs_mono extMid hrem.toRepLimbs)
-        (evalFnN_to_evalFn calZr)
-      rcases hcase2 with ⟨hv1', evEven⟩ | ⟨hv0', _, evOdd⟩
-      · have hmod0 : nb % 2 = 0 := by
-          by_contra hne; rw [ite_eq_right hne] at hzr; exact one_ne_zero (Value.field.inj (hv1'.symm.trans hzr))
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evEven
-        exact ⟨(ext0.trans ext1).trans extMid, by rwa [pow_even hmod0] at hpow⟩
-      · have hmod1 : nb % 2 = 1 := by
-          have hne : nb % 2 ≠ 0 := by
-            intro h0; rw [ite_eq_left h0] at hzr; exact zero_ne_one (Value.field.inj (hv0'.symm.trans hzr))
-          omega
-        obtain ⟨_, va3, vsq', _, _, _, eva3, evsq', calMul2⟩ := evalExprN_call2_inv evOdd
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva3
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsq'
-        obtain ⟨ext6, hres⟩ := eval_klimbs_mul fc w
-          (repLimbs_mono ((ext0.trans ext1).trans extMid) ha) hpow (evalFnN_to_evalFn calMul2)
-        exact ⟨((ext0.trans ext1).trans extMid).trans ext6, by rwa [pow_odd hmod1] at hres⟩
+      obtain ⟨vscrH, _, evScrH, hcaseH⟩ := evalExprN_match_lit_lit_inv k2
+      obtain ⟨_, vh0', _, _, evh0', calZH⟩ := evalExprN_call1_inv evScrH
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evh0'
+      obtain ⟨hzh, rfl⟩ := eval_klimbs_is_zero w hhalf.toRepLimbs (evalFnN_to_evalFn calZH)
+      rcases hcaseH with ⟨hvH1, evBase⟩ | ⟨_, _, k2'⟩
+      · have hhalf0 : nb / 2 = 0 := by
+          by_contra hne; rw [ite_eq_right hne] at hzh; exact one_ne_zero (Value.field.inj (hvH1.symm.trans hzh))
+        have hb1 : nb = 1 := by omega
+        subst hb1
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evBase
+        exact ⟨ext0.trans ext1, by simpa [Nat.pow_one] using repLimbs_mono (ext0.trans ext1) ha⟩
+      · obtain ⟨vsq, hm2, evSq, k3⟩ := evalExprN_let_bind_inv k2'
+        obtain ⟨d', vb2, vhn, _, _, hlt, evb2, evhn, calPow⟩ := evalExprN_call2_inv evSq
+        obtain ⟨_, vmul, _, _, evmul, calNb2⟩ := evalExprN_call1_inv evb2
+        obtain ⟨_, va1, va2, _, _, _, eva1, eva2, calMul⟩ := evalExprN_call2_inv evmul
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva1
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva2
+        obtain ⟨ext2, hmul⟩ := eval_klimbs_mul fc w (repLimbs_mono (ext0.trans ext1) ha)
+          (repLimbs_mono (ext0.trans ext1) ha) (evalFnN_to_evalFn calMul)
+        obtain ⟨ext3, hsqn⟩ := eval_klimbs_normalize w hmul (evalFnN_to_evalFn calNb2)
+        obtain ⟨_, vh', _, _, evh', calNh⟩ := evalExprN_call1_inv evhn
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evh'
+        obtain ⟨ext4, hhn⟩ := eval_klimbs_normalize w
+          (repLimbs_mono (ext2.trans ext3) hhalf.toRepLimbs) (evalFnN_to_evalFn calNh)
+        obtain ⟨ext5, hpow⟩ := ih d' hlt (repLimbs_mono ext4 hsqn.toRepLimbs) hhn.toRepLimbs calPow
+        have extMid : Heap.Extends _ hm2 := ((ext2.trans ext3).trans ext4).trans ext5
+        obtain ⟨vscr2, _, evScr2, hcase2⟩ := evalExprN_match_lit_lit_inv k3
+        obtain ⟨_, vr'', _, _, evr'', calZr⟩ := evalExprN_call1_inv evScr2
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evr''
+        obtain ⟨hzr, rfl⟩ := eval_klimbs_is_zero w (repLimbs_mono extMid hrem.toRepLimbs)
+          (evalFnN_to_evalFn calZr)
+        rcases hcase2 with ⟨hv1', evEven⟩ | ⟨hv0', _, evOdd⟩
+        · have hmod0 : nb % 2 = 0 := by
+            by_contra hne; rw [ite_eq_right hne] at hzr; exact one_ne_zero (Value.field.inj (hv1'.symm.trans hzr))
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evEven
+          exact ⟨(ext0.trans ext1).trans extMid, by rwa [pow_even hmod0] at hpow⟩
+        · have hmod1 : nb % 2 = 1 := by
+            have hne : nb % 2 ≠ 0 := by
+              intro h0; rw [ite_eq_left h0] at hzr; exact zero_ne_one (Value.field.inj (hv0'.symm.trans hzr))
+            omega
+          obtain ⟨_, va3, vsq', _, _, _, eva3, evsq', calMul2⟩ := evalExprN_call2_inv evOdd
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva3
+          obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsq'
+          obtain ⟨ext6, hres⟩ := eval_klimbs_mul fc w
+            (repLimbs_mono ((ext0.trans ext1).trans extMid) ha) hpow (evalFnN_to_evalFn calMul2)
+          exact ⟨((ext0.trans ext1).trans extMid).trans ext6, by rwa [pow_odd hmod1] at hres⟩
 
 theorem eval_klimbs_pow (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {na nb : Nat} {pa pb r : SourceValue F} {h h' : Heap F}
@@ -1449,15 +1497,15 @@ theorem eval_klimbs_shl (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨vtwo, _, evTwo, k1⟩ := evalExprN_let_bind_inv body
   obtain ⟨ext0, htwoC⟩ := eval_const_single_limb fc w (b := 2) (by omega) (by omega) evTwo
   have htwo := htwoC.toRepLimbs
-  obtain ⟨_, va', vp, _, _, _, eva', evp, calMul⟩ := evalExprN_call2_inv k1
-  obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva'
+  obtain ⟨_, vp, va', _, _, _, evp, eva', calMul⟩ := evalExprN_call2_inv k1
   obtain ⟨_, vt', vn', _, _, _, evt', evn', calPow⟩ := evalExprN_call2_inv evp
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evt'
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evn'
   obtain ⟨ext1, hpow⟩ := eval_klimbs_pow fc w htwo (repLimbs_mono ext0 hb) (evalFnN_to_evalFn calPow)
-  obtain ⟨ext2, hmul⟩ := eval_klimbs_mul fc w (repLimbs_mono (ext0.trans ext1) ha) hpow
+  obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva'
+  obtain ⟨ext2, hmul⟩ := eval_klimbs_mul fc w hpow (repLimbs_mono (ext0.trans ext1) ha)
     (evalFnN_to_evalFn calMul)
-  exact ⟨(ext0.trans ext1).trans ext2, by change RepLimbs h' (na <<< nb) r; rw [Nat.shiftLeft_eq]; exact hmul⟩
+  exact ⟨(ext0.trans ext1).trans ext2, by change RepLimbs h' (na <<< nb) r; rw [Nat.shiftLeft_eq, Nat.mul_comm]; exact hmul⟩
 
 theorem eval_klimbs_shr (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {na nb : Nat} {pa pb r : SourceValue F} {h h' : Heap F}
