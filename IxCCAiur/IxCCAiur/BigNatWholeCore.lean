@@ -2282,6 +2282,290 @@ theorem BTVRs.ofTVRs {P : Program} {cert : ShapeCert} {feat : Features}
 
 end EmptyPlanOfTVR
 
+/-- Relative call-depth Fir clock bound:
+- `none`: unbounded (`True`),
+- `some (slope, slack)`: `k ≤ (slope + 1) * d + slack`.
+Generalizes `TypedBackward.ClockBound (some B)` (`slope = 0`, `k ≤ d + B`) so recursive
+precompile bindings (e.g., `addrNatInsert`, `skipBytesN`, `blake3Hash`) are satisfiable with
+finite `slope` instead of requiring an unsatisfiable uniform `B`. -/
+def RelClockBound (oB : Option (Nat × Nat)) (d k : Nat) : Prop :=
+  match oB with
+  | none => True
+  | some (slope, slack) => k ≤ (slope + 1) * d + slack
+
+theorem RelClockBound.zero {oB : Option (Nat × Nat)} {d : Nat} : RelClockBound oB d 0 := by
+  cases oB with
+  | none => trivial
+  | some ss => exact Nat.zero_le _
+
+theorem RelClockBound.of_le_slack {slope slack k : Nat} (h : k ≤ slack) :
+    RelClockBound (some (slope, slack)) 0 k := by
+  simpa [RelClockBound] using h
+
+theorem RelClockBound.mono_bound {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
+    (hle : d₁ ≤ d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ k := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h ⊢
+    exact Nat.le_trans h (Nat.add_le_add_right (Nat.mul_le_mul_left (ss.1 + 1) hle) ss.2)
+
+theorem RelClockBound.max {oB : Option (Nat × Nat)} {d k₁ k₂ : Nat}
+    (h₁ : RelClockBound oB d k₁) (h₂ : RelClockBound oB d k₂) :
+    RelClockBound oB d (Nat.max k₁ k₂) := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h₁ h₂ ⊢
+    exact Nat.max_le.mpr ⟨h₁, h₂⟩
+
+theorem RelClockBound.succ {oB : Option (Nat × Nat)} {d k : Nat}
+    (h : RelClockBound oB d k) : RelClockBound oB (d + 1) (k + 1) := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h ⊢
+    rw [Nat.mul_add, Nat.mul_one]
+    omega
+
+theorem RelClockBound.succ_of_lt {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
+    (hlt : d₁ < d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ (k + 1) :=
+  (h.succ).mono_bound hlt
+
+theorem RelClockBound.of_clockBound {B d k : Nat} (h : ClockBound (some B) d k) :
+    RelClockBound (some (0, B)) d k := by
+  simpa [ClockBound, RelClockBound] using h
+
+section BigBoundHookDefs
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+def BigBoundHook (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId) (oB : Option (Nat × Nat)) : Prop :=
+  ∀ f ∈ boundFids, ∀ (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (d' : Nat) (vs : List Fir.Val) (ws : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
+
+theorem bigBoundHook_nil (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (world : World F) (oB : Option (Nat × Nat)) :
+    BigBoundHook P cert plan world [] oB :=
+  fun _ h => nomatch h
+
+/-- Depth-capped counterpart of `BigBoundHook` (`S5-02`): requires the bound-function
+soundness contract only for calls at depth `d' < maxDepth` (matching
+`CodecBytesBoundSound.BigBoundHookBelow` definitionally!). -/
+def BigBoundHookCap (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId) (oB : Option (Nat × Nat)) (maxDepth : Nat) : Prop :=
+  ∀ f ∈ boundFids, ∀ (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (d' : Nat), d' < maxDepth →
+    ∀ (vs : List Fir.Val) (ws : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
+
+end BigBoundHookDefs
+
+mutual
+
+/-- Structural constructor depth of a `Fir.Val` (counting `.ctor` layers only; `.lit (.nat n)`
+and `.lit (.str _)` have depth `0` since `natBeq`/`natBle` compare them in O(1) Fir steps). -/
+def firValCtorDepth : Fir.Val → Nat
+  | .erased => 0
+  | .lit _ => 0
+  | .ctor _ fs => 1 + firValCtorDepthList fs
+
+def firValCtorDepthList : List Fir.Val → Nat
+  | [] => 0
+  | v :: vs => Nat.max (firValCtorDepth v) (firValCtorDepthList vs)
+
+end
+
+section NoObjBNToTVR
+
+variable {F : Type}
+
+mutual
+
+/-- Decidable check that a `SourceValue F` contains no `Obj::BN` constructor. -/
+def noObjBNVal : SourceValue F → Bool
+  | .field _ | .ptr _ _ => true
+  | .tuple vs => noObjBNVals vs
+  | .construct e c vs => !(e == objQName && c == "BN") && noObjBNVals vs
+
+/-- List lifting of `noObjBNVal`. -/
+def noObjBNVals : List (SourceValue F) → Bool
+  | [] => true
+  | v :: vs => noObjBNVal v && noObjBNVals vs
+
+end
+
+/-- Decidable check that every heap cell in `h` satisfies `noObjBNVal`. -/
+def noObjBNHeap (h : Heap F) : Bool := noObjBNVals h
+
+private theorem noObjBNHeap_getElem? {h : Heap F} {addr : Nat} {w : SourceValue F}
+    (hh : noObjBNHeap h = true) (hat : h[addr]? = some w) : noObjBNVal w = true := by
+  unfold noObjBNHeap at hh
+  induction h generalizing addr with
+  | nil => cases hat
+  | cons hd tl ih =>
+    simp only [noObjBNVals, Bool.and_eq_true] at hh
+    cases addr with
+    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hat; subst hat; exact hh.1
+    | succ a' => simp only [List.getElem?_cons_succ] at hat; exact ih hh.2 hat
+
+variable [Field F]
+
+mutual
+
+theorem BVR.toVR {P : Program} {h : Heap F} (hh : noObjBNHeap h = true) :
+    ∀ {v : Fir.Val} {w : SourceValue F},
+      noObjBNVal w = true →
+      BVR P objQName bytesQName h v w →
+      VR P objQName bytesQName h v w
+  | _, _, _, .erased => .erased
+  | _, _, _, .nat hs => .nat hs
+  | _, _, hno, .natBig _ => by simp [noObjBNVal] at hno
+  | _, _, _, .str hbs => .str hbs
+  | _, _, hno, .ctor hi hk ha hfs => by
+    simp only [noObjBNVal, Bool.and_eq_true] at hno
+    exact .ctor hi hk ha (BVRs.toVRs hh hno.2 hfs)
+
+theorem BVRs.toVRs {P : Program} {h : Heap F} (hh : noObjBNHeap h = true) :
+    ∀ {vs : List Fir.Val} {ps : List (SourceValue F)},
+      noObjBNVals ps = true →
+      BVRs P objQName bytesQName h vs ps →
+      VRs P objQName bytesQName h vs ps
+  | _, _, _, .nil => .nil
+  | _, _, hno, .cons hat hd tl => by
+    simp only [noObjBNVals, Bool.and_eq_true] at hno
+    exact .cons hat (BVR.toVR hh (noObjBNHeap_getElem? hh hat) hd) (BVRs.toVRs hh hno.2 tl)
+
+end
+
+mutual
+
+/-- Lower `BTVR` back to `TypedBackward.TVR` on the empty-plan fast path when `w` and `h`
+contain no `Obj::BN` constructors. -/
+theorem BTVR.toTVR {P : Program} {cert : ShapeCert} {feat : Features}
+    {plan : BigNatPlan} {fast : FastRepEnv} {h : Heap F}
+    (hfok : fastRepEnvOk P cert feat fast = true)
+    (hpm : fastPtrMatch P cert feat plan fast = true)
+    (hh : noObjBNHeap h = true) :
+    ∀ {r : Rep} {v : Fir.Val} {w : SourceValue F},
+      noObjBNVal w = true →
+      BTVR P cert plan fast h (.base r) v w →
+      TVR P cert feat h r v w
+  | _, _, _, _, .irr => .irr
+  | _, _, _, _, .nat hs => .nat hs
+  | _, _, _, _, .w8 hs => .w8 hs
+  | _, _, _, _, .w16 hs => .w16 hs
+  | _, _, _, _, .w32 hw => .w32 hw
+  | _, _, _, _, .w64 hw => .w64 hw
+  | _, _, _, _, .enumVal henum hmem hi hk ha => .enumVal henum hmem hi hk ha
+  | .data d, _, _, hno, .dataVal hnp hD hci hi hk ha hfl hfs => by
+    simp only [noObjBNVal, Bool.and_eq_true] at hno
+    have hnp' : dataIsPtr P cert feat d = false := (fastPtrMatch_isPtrData hpm hD).symm.trans hnp
+    exact .dataVal hnp' hD (List.mem_of_getElem? hci) hi hk ha hfl
+      (BTVRDataFields.toTVR hfok hpm hh hD hci (fi := 0) (by simp) hno.2 hfs)
+  | .data d, _, _, _, .dataPtrVal hp hat hD hci hi hk ha hfl hfs => by
+    have hnoNode := noObjBNHeap_getElem? hh hat
+    simp only [noObjBNVal, Bool.and_eq_true] at hnoNode
+    have hp' : dataIsPtr P cert feat d = true := (fastPtrMatch_isPtrData hpm hD).symm.trans hp
+    exact .dataPtrVal hp' hat hD (List.mem_of_getElem? hci) hi hk ha hfl
+      (BTVRDataFields.toTVR hfok hpm hh hD hci (fi := 0) (by simp) hnoNode.2 hfs)
+  | _, _, _, hno, .obj hbvr => .obj (BVR.toVR hh hno hbvr)
+
+theorem BTVRDataFields.toTVR {P : Program} {cert : ShapeCert} {feat : Features}
+    {plan : BigNatPlan} {fast : FastRepEnv} {h : Heap F}
+    (hfok : fastRepEnvOk P cert feat fast = true)
+    (hpm : fastPtrMatch P cert feat plan fast = true)
+    (hh : noObjBNHeap h = true)
+    {d ci : Nat} {D : DataDecl CtorKey} {k : CtorKey} {flAll : List Shape}
+    (hD : cert.data? d = some D) (hci : D.ctors[ci]? = some (k, flAll)) :
+    ∀ {fl : List Shape} {fi : Nat}, flAll.drop fi = fl →
+      {vs : List Fir.Val} → {ws : List (SourceValue F)} →
+      noObjBNVals ws = true →
+      BTVRDataFields P cert plan fast h d ci fi fl vs ws →
+      TVRDataFields P cert feat h d fl vs ws
+  | [], fi, _, _, _, _, .nil => .nil
+  | sh :: sht, fi, hdrop, _, _, hno, .consInline hnp hd tl => by
+    simp only [noObjBNVals, Bool.and_eq_true] at hno
+    have hfi : flAll[fi]? = some sh := by
+      have h0 : (flAll.drop fi)[0]? = some sh := by rw [hdrop]; rfl
+      simpa [List.getElem?_drop] using h0
+    have hdrop' : flAll.drop (fi + 1) = sht := by rw [← List.tail_drop, hdrop]; rfl
+    have hct : (k, flAll) ∈ D.ctors := List.mem_of_getElem? hci
+    have hrep := ((fastRepEnvOk_dataField hfok hD hct).2 sh (List.mem_of_getElem? hfi)).1
+    obtain ⟨hnotBig, hneeds⟩ := fastPtrMatch_dataField hpm hD hci hfi
+    have hbr : bigDataFieldRep plan fast d ci fi sh = .base (repOf P cert feat sh) := by
+      unfold bigDataFieldRep; rw [hrep]
+      cases repOf P cert feat sh <;> simp [hnotBig]
+    have hnp' : dataFieldNeedsPtr P cert feat d (repOf P cert feat sh) = false := by
+      rw [← hneeds, hrep]
+      rw [hbr] at hnp; exact hnp
+    exact .consInline hnp' (BTVR.toTVR hfok hpm hh hno.1 (hbr ▸ hd))
+      (BTVRDataFields.toTVR hfok hpm hh hD hci hdrop' hno.2 tl)
+  | sh :: sht, fi, hdrop, _, _, hno, .consPtr hp hat hd tl => by
+    simp only [noObjBNVals, Bool.and_eq_true] at hno
+    have hfi : flAll[fi]? = some sh := by
+      have h0 : (flAll.drop fi)[0]? = some sh := by rw [hdrop]; rfl
+      simpa [List.getElem?_drop] using h0
+    have hdrop' : flAll.drop (fi + 1) = sht := by rw [← List.tail_drop, hdrop]; rfl
+    have hct : (k, flAll) ∈ D.ctors := List.mem_of_getElem? hci
+    have hrep := ((fastRepEnvOk_dataField hfok hD hct).2 sh (List.mem_of_getElem? hfi)).1
+    obtain ⟨hnotBig, hneeds⟩ := fastPtrMatch_dataField hpm hD hci hfi
+    have hbr : bigDataFieldRep plan fast d ci fi sh = .base (repOf P cert feat sh) := by
+      unfold bigDataFieldRep; rw [hrep]
+      cases repOf P cert feat sh <;> simp [hnotBig]
+    have hp' : dataFieldNeedsPtr P cert feat d (repOf P cert feat sh) = true := by
+      rw [← hneeds, hrep]
+      rw [hbr] at hp; exact hp
+    exact .consPtr hp' hat (BTVR.toTVR hfok hpm hh (noObjBNHeap_getElem? hh hat) (hbr ▸ hd))
+      (BTVRDataFields.toTVR hfok hpm hh hD hci hdrop' hno.2 tl)
+
+end
+
+theorem BTVRs.toTVRs {P : Program} {cert : ShapeCert} {feat : Features}
+    {plan : BigNatPlan} {fast : FastRepEnv} {h : Heap F}
+    (hfok : fastRepEnvOk P cert feat fast = true)
+    (hpm : fastPtrMatch P cert feat plan fast = true)
+    (hh : noObjBNHeap h = true) :
+    ∀ {rs : List Rep} {vs : List Fir.Val} {ws : List (SourceValue F)},
+      noObjBNVals ws = true →
+      BTVRs P cert plan fast h (rs.map BigRep.base) vs ws →
+      TVRs P cert feat h rs vs ws
+  | [], _, _, _, .nil => .nil
+  | _ :: _, _, _, hno, .cons hd tl => by
+    simp only [noObjBNVals, Bool.and_eq_true] at hno
+    exact .cons (BTVR.toTVR hfok hpm hh hno.1 hd) (BTVRs.toTVRs hfok hpm hh hno.2 tl)
+
+end NoObjBNToTVR
+
+theorem paramsOk_eq_map_b {fsh : FunShapes} :
+    ∀ {ps : List Var} {σs : List Shape},
+      Fir.Shape.ParamsOk fsh ps σs → σs = ps.map fsh.var
+  | _, _, .nil => rfl
+  | _, _, .cons tl => congrArg (List.cons _) (paramsOk_eq_map_b tl)
+
+theorem exportParam_le_of_exportParamsOk {P : Program} {cert : ShapeCert}
+    (hexpOk : exportParamsOk P cert = true)
+    {i : Nat} {f : FunId} {fd : Fun} (hexp : P.exports[i]? = some f) (hfun : P.fun? f = some fd) :
+    ∀ p ∈ fd.params.map Prod.fst, (Shape.natLt natLimit).le ((cert.fn f).var p) = true := by
+  have hfMem : f ∈ P.exports := List.mem_of_getElem? hexp
+  have h1 := List.all_eq_true.mp hexpOk f hfMem
+  simp only [hfun] at h1
+  exact List.all_eq_true.mp h1
+
 end WorldAndFragment
 
 

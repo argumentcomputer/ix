@@ -1,6 +1,6 @@
 import IxCCAiur.TypedForward.Coerce
-import IxCCAiur.BigNatWholeProof
-import IxCCAiur.BigNatProof
+import IxCCAiur.BigNatWholeEnv
+import IxCCAiur.BigNatProofCore
 import IxCCAiur.BigNatLower
 import IxCCAiur.KernelPrimCore
 

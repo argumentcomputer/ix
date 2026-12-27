@@ -1,4 +1,5 @@
 import IxCCAiur.StreamElimTransport
+import IxCCAiur.CompressionIntrinsicsPlain
 import Batteries.Tactic.OpenPrivate
 
 set_option autoImplicit false

@@ -1,4 +1,4 @@
-import IxCCAiur.BigNatChainBridgeCore
+import IxCCAiur.BigNatChainBridgeDefs
 import Aiur.Memory.Cells
 
 set_option autoImplicit false
@@ -27,27 +27,17 @@ open IxCC.AiurBackend.Backward
   (EvalFnN EvalArgsN evalFnN_plain_inv evalExprN_call_inv evalExprN_let_wildcard_inv
    evalExprN_var_inv)
 open IxCC.AiurBackend.TypedBackward
-  (TVR TVRs DemandLe TStateLe TypedLoweredWorld ClockBound PtrEqClockBudget
-   ptrEqClockBudget_of_wraps_nil
+  (TVR TVRs DemandLe TStateLe TypedLoweredWorld ClockBound
    isNatCoreRep exportParamsOk coreProgram natCoreProgram natCoreProgram_coreProgram
-   natCoreProgram_checked natCoreProgram_datasNatCoreReps natCoreProgram_funInfo
-   natCoreProgram_exportParam_le tier_ne_none_of_usesRangeCheck
    isCleanNoU32 isCleanNoU32List isPlainExpr_of_isCleanNoU32 isPeepholeU32Name
-   CoerceTargetOk coerceE_spec evalExprN_call1_inv
-   dummyEnc typedLowerProgram_inv tEntryE_spec
-   typed_backward_sound typed_backward_sound_bounded
-   typed_entry_backward_sound typed_entry_backward_sound_bounded)
+   evalExprN_call1_inv dummyEnc typedLowerProgram_inv)
 open IxCC.AiurBackend.KernelPrimSpec (KernelPrimContracts checkKernelPrimWorld)
 open IxCC.AiurBackend.BigNatLower
 open IxCC.AiurBackend.BigNatWholeProof
-open IxCC.AiurBackend.FirPassCompose
-  (FirChain evalCall_firChain firChain_of_run_exists firChain_of_run_bounded)
 open IxCC.AiurBackend.InlineFuseProof (isProgQName)
 open IxCC.AiurBackend.InlineFuseDriverBridge (u64Contracts_transfer)
 open IxCC.AiurBackend.BoundLink
-  (funParamReps funRetRep ChipSpec BoundSound BoundLoweredWorld
-   isBoundFunQName isUserFunSymbol maskBoundWorld maskBoundWorld_prepare_of_false
-   eval_coerceE_bound typed_backward_sound_bound
+  (funParamReps funRetRep ChipSpec BoundSound
    DigestWordsLayout firDigestWords blake3HashWordsBody
    isPlainExpr_blake3HashWordsBody blake3_hash_pack_digest_eval
    blake3_pack_word_chipSpec)

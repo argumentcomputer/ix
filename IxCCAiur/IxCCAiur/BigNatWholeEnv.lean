@@ -225,60 +225,6 @@ theorem lookup_bvmToTvmPub (vm : BVarMap) (x : Var) :
     | false => exact ih
     | true => rfl
 
-/-- **Call-depth-relative Fir clock bound (`RelClockBound`):**
-- `none`: unconstrained (`True`), used for unbounded backward simulation.
-- `some (slope, slack)`: `k ≤ (slope + 1) * d + slack`.
-Generalizes `TypedBackward.ClockBound (some B)` (`slope = 0`, `k ≤ d + B`) so recursive
-precompile bindings (e.g., `addrNatInsert`, `skipBytesN`, `blake3Hash`) are satisfiable with
-finite `slope` instead of requiring an unsatisfiable uniform `B`. -/
-def RelClockBound (oB : Option (Nat × Nat)) (d k : Nat) : Prop :=
-  match oB with
-  | none => True
-  | some (slope, slack) => k ≤ (slope + 1) * d + slack
-
-theorem RelClockBound.zero {oB : Option (Nat × Nat)} {d : Nat} : RelClockBound oB d 0 := by
-  cases oB with
-  | none => trivial
-  | some ss => exact Nat.zero_le _
-
-theorem RelClockBound.of_le_slack {slope slack k : Nat} (h : k ≤ slack) :
-    RelClockBound (some (slope, slack)) 0 k := by
-  simpa [RelClockBound] using h
-
-theorem RelClockBound.mono_bound {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
-    (hle : d₁ ≤ d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ k := by
-  cases oB with
-  | none => trivial
-  | some ss =>
-    dsimp only [RelClockBound] at h ⊢
-    exact Nat.le_trans h (Nat.add_le_add_right (Nat.mul_le_mul_left (ss.1 + 1) hle) ss.2)
-
-theorem RelClockBound.max {oB : Option (Nat × Nat)} {d k₁ k₂ : Nat}
-    (h₁ : RelClockBound oB d k₁) (h₂ : RelClockBound oB d k₂) :
-    RelClockBound oB d (Nat.max k₁ k₂) := by
-  cases oB with
-  | none => trivial
-  | some ss =>
-    dsimp only [RelClockBound] at h₁ h₂ ⊢
-    exact Nat.max_le.mpr ⟨h₁, h₂⟩
-
-theorem RelClockBound.succ {oB : Option (Nat × Nat)} {d k : Nat}
-    (h : RelClockBound oB d k) : RelClockBound oB (d + 1) (k + 1) := by
-  cases oB with
-  | none => trivial
-  | some ss =>
-    dsimp only [RelClockBound] at h ⊢
-    rw [Nat.mul_add, Nat.mul_one]
-    omega
-
-theorem RelClockBound.succ_of_lt {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
-    (hlt : d₁ < d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ (k + 1) :=
-  (h.succ).mono_bound hlt
-
-theorem RelClockBound.of_clockBound {B d k : Nat} (h : ClockBound (some B) d k) :
-    RelClockBound (some (0, B)) d k := by
-  simpa [ClockBound, RelClockBound] using h
-
 theorem RelClockBound.mono_params {s₁ s₂ b₁ b₂ d k : Nat}
     (hs : s₁ ≤ s₂) (hb : b₁ ≤ b₂) (h : RelClockBound (some (s₁, b₁)) d k) :
     RelClockBound (some (s₂, b₂)) d k := by
@@ -302,21 +248,6 @@ theorem HeapBelow.of_extends {F : Type} {oH : Option (Heap F)} {h₁ h₂ : Heap
   cases oH with
   | none => trivial
   | some H => exact ext.trans hb
-
-mutual
-
-/-- Structural constructor depth of a `Fir.Val` (counting `.ctor` layers only; `.lit (.nat n)`
-and `.lit (.str _)` have depth `0` since `natBeq`/`natBle` compare them in O(1) Fir steps). -/
-def firValCtorDepth : Fir.Val → Nat
-  | .erased => 0
-  | .lit _ => 0
-  | .ctor _ fs => 1 + firValCtorDepthList fs
-
-def firValCtorDepthList : List Fir.Val → Nat
-  | [] => 0
-  | v :: vs => Nat.max (firValCtorDepth v) (firValCtorDepthList vs)
-
-end
 
 mutual
 

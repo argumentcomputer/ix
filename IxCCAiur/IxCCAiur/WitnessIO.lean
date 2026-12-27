@@ -1,4 +1,4 @@
-import IxCCAiur.Blake3Core
+import IxCCAiur.WitnessIODefs
 import IxCCAiur.Backward
 import Aiur.Library.U32
 import Aiur.Library.List
@@ -99,27 +99,6 @@ def wordStreamEnum : String :=
 section Representations
 
 variable {F : Type} [Field F]
-
-/-- Canonical `Bytes::Stream = &Lists::Node<UInt8::U8>` relation on heap `h`,
-definitionally identical to `Blake3Spec.Stream` and `Aiur.Library.Bytes.RepByteStream`. -/
-abbrev ByteStreamRel (h : Heap F) (bs : List UInt8) (ptr : SourceValue F) : Prop :=
-  Aiur.Library.Bytes.RepByteStream byteStreamEnum h bs ptr
-
-theorem ByteStreamRel.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
-    {bs : List UInt8} {ptr : SourceValue F} (hr : ByteStreamRel h₁ bs ptr) :
-    ByteStreamRel h₂ bs ptr :=
-  Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext hr
-
-theorem ByteStreamRel.allocNil (h : Heap F) :
-    ByteStreamRel (h ++ [.construct byteStreamEnum "Nil" []]) []
-      (.ptr (.enum byteStreamEnum) h.length) :=
-  .nil (by simp)
-
-theorem ByteStreamRel.allocCons {h : Heap F} {b : UInt8} {bs : List UInt8}
-    {tailPtr : SourceValue F} (htail : ByteStreamRel h bs tailPtr) :
-    ByteStreamRel (h ++ [.construct byteStreamEnum "Cons" [bv b, tailPtr]]) (b :: bs)
-      (.ptr (.enum byteStreamEnum) h.length) :=
-  .cons (by simp) rfl (htail.mono (Heap.Extends.snoc h _))
 
 /-- Canonical `Lists::List<UInt32::U32> = &Lists::Node<[Field; 4]>` relation on heap `h`. -/
 abbrev WordListRel (h : Heap F) (ws : List UInt32) (ptr : SourceValue F) : Prop :=
@@ -465,10 +444,6 @@ theorem dataByteListDecode_complete {p : Nat} [Fact (Nat.Prime p)] (hp : 256 ≤
 
 /-! ## Section 2: Formal Aiur `StarkIO` & `KzgIO` Ingress Modules -/
 
-/-- Source-level Formal Aiur type aliases for witness-stream modules. -/
-def u8Ty : Lower.Ty := .named "UInt8::U8" []
-def u32Ty : Lower.Ty := .named "UInt32::U32" []
-def byteStreamTy : Lower.Ty := .named "Bytes::Stream" []
 def wordListTy : Lower.Ty := .named "Lists::List" [u32Ty]
 def kzgInputTy : Lower.Ty := .tuple [wordListTy, .field]
 

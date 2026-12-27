@@ -1,9 +1,9 @@
-import IxCCAiur.BoundSound
-import IxCCAiur.BigNatWholeProof
-import IxCCAiur.BigNatChainBridgeCore
+import IxCCAiur.BoundSoundDefs
+import IxCCAiur.BigNatWholeCore
+import IxCCAiur.BigNatChainBridgeDefs
 import IxCCAiur.BytesPrimSpec
 import IxCCAiur.CodecPrimSpec
-import IxCCAiur.CodecPrimLink
+import IxCCAiur.CodecPrimLinkCore
 import IxCCAiur.ContainerPrimSpec
 
 /-! # Specification-Level `BoundSound` & `BigBoundSoundRelative` Certifiers for `BytesPrim`, `Blake3`, `CodecPrim`, `ContainerPrim`, and `KernelPrim`

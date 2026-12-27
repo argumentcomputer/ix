@@ -1,5 +1,5 @@
 import IxCCAiur.Gadgets
-import IxCCAiur.World
+import IxCCAiur.WorldCheck
 import Aiur.Library.U32.Correctness
 
 /-! # Core Definitions for Typed 56-bit and `UInt32` Gadgets (`IxCCAiur.TypedGadgetsDefs`)

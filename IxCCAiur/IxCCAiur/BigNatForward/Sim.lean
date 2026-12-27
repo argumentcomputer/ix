@@ -1,5 +1,6 @@
 import IxCCAiur.BigNatForward.World
 import IxCCAiur.TypedForward.Case
+import IxCCAiur.TypedBackward
 
 /-! # Whole-Program Constructive Forward Simulation for `BigNatLower` (`IxCCAiur.BigNatForward.Sim`)
 
@@ -134,7 +135,7 @@ open IxCC.AiurBackend.BigNatWholeProof
    isBigArgPub isObjArgPub isW64ArgPub isW64ArgPub_false_of_core
    BEnvRel BLoadedRel BCoerceTargetOk noObjBNVal noObjBNVals noObjBNHeap
    coerceBigE_spec tArgBigRaw_spec tArgBigE_spec tRhsBigE_spec tCodeBigE_spec tFunBigE_spec
-   tEntryBigE_spec evalFn_bigPtrEqWrapper_fwd)
+   tEntryBigE_spec)
 
 /-! ## Section 1: `BigNatForwardDom`, `forwardLowerable` Extraction & `BigFwdProgramState` -/
 

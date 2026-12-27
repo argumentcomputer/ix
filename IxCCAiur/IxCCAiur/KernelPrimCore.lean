@@ -1,5 +1,6 @@
 import IxCCAiur.Blake3Core
-import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIODefs
+import IxCCAiur.Backward
 import IxCCAiur.TypedWorld
 import Aiur.HeapMono
 import Aiur.Generic.TypeFacts
