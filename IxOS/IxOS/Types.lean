@@ -50,6 +50,9 @@ abbrev ArenaId := Nat
 /-- Unique identifier of a content-addressed typed IPC channel (`Chan a_T`). -/
 abbrev ChanId := Nat
 
+/-- Unique identifier of a NIC / network driver DMA ring. -/
+abbrev NetRingId := Nat
+
 /-- Worker core / OS thread index in the M:N cooperative scheduler. -/
 abbrev CoreId := Nat
 
@@ -59,6 +62,12 @@ abbrev PrincipalId := Nat
 
 /-- Hierarchical resource-accounting scope (slab quota, fuel weight, teardown subtree). -/
 abbrev AccountId := Nat
+
+/-- Unique identifier of an in-flight GPU compute job submitted to the GPU driver SIP. -/
+abbrev GpuJobId := Nat
+
+/-- Unique identifier of a GPU device buffer allocation tracked by the GPU driver SIP. -/
+abbrev GpuBufId := Nat
 
 /-! ## 71-Class Size Table (Matching `IxCC.Rt.Rc.Classes`) -/
 

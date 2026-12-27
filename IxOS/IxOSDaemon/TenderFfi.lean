@@ -49,12 +49,16 @@ def reqIpcRecvAny   : UInt32 := 16
 def reqOpenChanPeer : UInt32 := 17
 def reqDropCaps     : UInt32 := 18
 def reqMonitorStats : UInt32 := 19
+def reqGpuPinSlab   : UInt32 := 20
+def reqGpuUnpinSlab : UInt32 := 21
+def reqNetPinSlab   : UInt32 := 22
+def reqNetUnpinSlab : UInt32 := 23
 def reqCtlLine      : UInt32 := 100
 def reqShutdown     : UInt32 := 255
 
 /-- Slab hardware protection modes for `tenderSlabProtect`. -/
-def protNone : UInt64 := 0 -- `.inTransit` (sender hardware-faults on stray write!)
-def protRead : UInt64 := 1 -- `.frozenArena` (`PF_R` read-only across all cores!)
+def protNone : UInt64 := 0 -- `.inTransit` / `.gpuDma` (hardware-faults on stray CPU access!)
+def protRead : UInt64 := 1 -- `.frozenArena` / `.netDma` (`PF_R` read-only across all cores!)
 def protRW   : UInt64 := 2 -- `.sipPrivate` / `.free`
 
 /-- Query host online CPU count (`sysconf(_SC_NPROCESSORS_ONLN)`). -/
@@ -85,6 +89,28 @@ opaque tenderSetMount (mountDir : @& String) (readOnly : UInt8) : IO UInt8
 `SipId` can invoke `IXOS_IO_FS_*` operations (all other SIPs receive `-EPERM`). -/
 @[extern "ixos_tender_set_fs_holder"]
 opaque tenderSetFsHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
+
+/-- Configure Stage 1 Linux host-network policy (`--net-loopback` / `--net-allow-all` and
+`--net-port-range MIN:MAX`). Returns `1` on success, `0` on invalid bounds. -/
+@[extern "ixos_tender_set_net_config"]
+opaque tenderSetNetConfig (enabled allowExternal : UInt8) (portMin portMax : UInt64) : IO UInt8
+
+/-- Synchronize `MonitorState.netHolder` into the platform tender so only that exact
+`SipId` can invoke `IXOS_IO_NET_*` operations (revoking or changing the holder immediately
+closes all host sockets; all other SIPs receive `-EPERM`). -/
+@[extern "ixos_tender_set_net_holder"]
+opaque tenderSetNetHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
+
+/-- Open or reset the Stage 1 GPU device (`/dev/dri/renderD128` or `"sw"` for software SIMT)
+for capability-confined access by the unique `gpuHolder` SIP.
+Returns `1` on success, `0` on failure. -/
+@[extern "ixos_tender_set_gpu_dev"]
+opaque tenderSetGpuDev (devPath : @& String) : IO UInt8
+
+/-- Synchronize `MonitorState.gpuHolder` into the platform tender so only that exact
+`SipId` can invoke `IXOS_IO_GPU_*` operations (all other SIPs receive `-EPERM`). -/
+@[extern "ixos_tender_set_gpu_holder"]
+opaque tenderSetGpuHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
 
 /-- Block until a worker core or `ixosctl` client posts a request to the Monitor mailbox. -/
 @[extern "ixos_tender_next_req"]

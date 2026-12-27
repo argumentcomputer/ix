@@ -1,16 +1,23 @@
 import IxOS.Format
 import IxOS.ElfPack
 import IxOS.StandaloneElf
+import IxOS.NetBlake3
+import IxOS.AdmissionVerify
 
 /-!
 # `ixos-compile`: `.ixsip` Compiler / Packager & Optional Standalone ELF64 CLI
 
 Usage:
   ixos-compile pack <input.o> -o <out.ixsip>
-      [--entry <sym>[=<hex64>][:pure|:monadic]]...
+      [--entry <sym>[=<hex64>][:pure|:monadic|:step|:actor]]...
+      [--param <word|frozen|owned|chan-send|chan-recv>:<hex64>]...
+      [--ret <hex64>]
       [--init <sym>] [--min-stack <bytes>]
       [--isa base|sse42|avx2|scalar] [--policy immortal|zero-rc|plain-rc]
+      [--sign-recheck <ed25519SeedHex64>]
+      [--stark-proof <vkHex64> <claimFile> <proofFile>]
       [--standalone-elf <out.elf>]
+  ixos-compile keygen <ed25519SeedHex64>
   ixos-compile elf <in.ixsip> -o <out.elf> [--entry-idx <N>]
   ixos-compile inspect <in.ixsip>
 -/
@@ -47,6 +54,22 @@ def parseDigestHex? (raw : String) : Option Digest := do
   let w2 ← parseHexU64? ((s.drop 32).take 16).toString
   let w3 ← parseHexU64? ((s.drop 48).take 16).toString
   return { w0, w1, w2, w3 }
+
+/-- Parse a 64-character hex string (optional `0x` prefix) into 32 raw bytes
+(standard RFC 8032 byte order for Ed25519 seeds). -/
+def parseHexBytes32? (raw : String) : Option (List UInt8) :=
+  let s := if raw.startsWith "0x" || raw.startsWith "0X" then (raw.drop 2).toString else raw
+  let chars := s.toList
+  if chars.length != 64 then none
+  else
+    let rec go (acc : List UInt8) : List Char → Option (List UInt8)
+      | [] => some acc.reverse
+      | c1 :: c2 :: rest =>
+        match hexDigit? c1, hexDigit? c2 with
+        | some hi, some lo => go (UInt8.ofNat (hi * 16 + lo) :: acc) rest
+        | _, _ => none
+      | _ => none
+    go [] chars
 
 private def u64ToHex16 (v : UInt64) : String := Id.run do
   let hex := "0123456789abcdef".toList.toArray
@@ -115,11 +138,13 @@ private def chmodExec (path : System.FilePath) : IO Unit := do
 private def cmdPack (args : List String) : IO UInt32 := do
   match args with
   | [] =>
-    IO.eprintln "usage: ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--standalone-elf <out.elf>]"
+    IO.eprintln "usage: ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--sign-recheck <seedHex64>] [--stark-proof <vkHex64> <claimFile> <proofFile>] [--standalone-elf <out.elf>]"
     return 2
   | inPath :: rest =>
     let mut outPath? : Option String := none
     let mut elfPath? : Option String := none
+    let mut signSeed? : Option (List UInt8) := none
+    let mut starkSpec? : Option (Digest × String × String) := none
     let mut opts : PackOptions := {}
     let mut rem := rest
     while !rem.isEmpty do
@@ -171,10 +196,29 @@ private def cmdPack (args : List String) : IO UInt32 := do
         match pol? with
         | some p => opts := { opts with policy := p }; rem := tl
         | none => IO.eprintln s!"error: invalid --policy '{polStr}'"; return 2
+      | "--sign-recheck" :: seedHex :: tl =>
+        match parseHexBytes32? seedHex with
+        | some seedBytes => signSeed? := some seedBytes; rem := tl
+        | none =>
+          IO.eprintln s!"error: invalid 64-hex Ed25519 seed '{seedHex}' in --sign-recheck"
+          return 2
+      | "--sign-recheck" :: [] =>
+        IO.eprintln "error: missing 64-hex Ed25519 seed after --sign-recheck"; return 2
+      | "--stark-proof" :: vkHex :: claimFile :: proofFile :: tl =>
+        match parseDigestHex? vkHex with
+        | some vk => starkSpec? := some (vk, claimFile, proofFile); rem := tl
+        | none =>
+          IO.eprintln s!"error: invalid 64-hex vkHash '{vkHex}' in --stark-proof"
+          return 2
+      | "--stark-proof" :: _ =>
+        IO.eprintln "error: --stark-proof requires <vkHex64> <claimFile> <proofFile>"; return 2
       | flag :: _ =>
         IO.eprintln s!"error: unknown flag '{flag}'"; return 2
       | [] => break
 
+    if signSeed?.isSome && starkSpec?.isSome then
+      IO.eprintln "error: cannot combine --sign-recheck and --stark-proof"
+      return 2
     let some outPath := outPath?
       | do IO.eprintln "error: missing required -o <out.ixsip>"; return 2
     let objBytes ← IO.FS.readBinFile inPath
@@ -182,10 +226,30 @@ private def cmdPack (args : List String) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"pack failed: {e}"
       return 1
-    | .ok (img, names) =>
+    | .ok (img0, names) =>
+      let codeHash := NetBlake3.blake3DigestOfList (canonicalImageBytes img0)
+      let (img, extraLine?) ←
+        match signSeed?, starkSpec? with
+        | some seedBytes, none =>
+          let claim := AdmissionVerify.digestToBytesLe32 codeHash
+          let (pubDigest, sig64) := AdmissionVerify.signRecheckEd25519 seedBytes codeHash claim
+          pure ({ img0 with proof := .recheckCert claim sig64 },
+                some s!"  pinnedVk={digestToHex pubDigest}")
+        | none, some (vk, claimFile, proofFile) =>
+          let claimRaw ← IO.FS.readBinFile claimFile
+          let proofRaw ← IO.FS.readBinFile proofFile
+          let claim := claimRaw.data.toList
+          let proof := proofRaw.data.toList
+          pure ({ img0 with proof := .starkProof claim vk proof },
+                some s!"  starkVk={digestToHex vk} claimBytes={claim.length} proofBytes={proof.length}")
+        | _, _ => pure (img0, none)
       let encoded := ByteArray.mk (encodeImage img).toArray
       IO.FS.writeBinFile outPath encoded
-      IO.println s!"Wrote {outPath} ({encoded.size} bytes, .text={img.text.length}B, .rodata={img.rodata.length}B, relocs={img.relocs.length}, entries={img.entries.length})"
+      IO.println s!"Wrote {outPath} ({encoded.size} bytes, .text={img.text.length}B, .rodata={img.rodata.length}B, relocs={img.relocs.length}, entries={img.entries.length}, proofTag={img.proof.tag})"
+      IO.println s!"  codeHash={digestToHex codeHash}"
+      match extraLine? with
+      | some ln => IO.println ln
+      | none => pure ()
       for (sym, ta) in names do
         IO.println s!"  entry {sym} -> {digestToHex ta}"
       match elfPath? with
@@ -200,6 +264,21 @@ private def cmdPack (args : List String) : IO UInt32 := do
           chmodExec elfPath
           IO.println s!"Wrote standalone static ELF64 {elfPath} ({elfBytes.size} bytes)"
           return 0
+
+private def cmdKeygen (args : List String) : IO UInt32 := do
+  match args with
+  | [seedHex] =>
+    match parseHexBytes32? seedHex with
+    | none =>
+      IO.eprintln s!"error: invalid 64-hex Ed25519 seed '{seedHex}'"
+      return 2
+    | some seedBytes =>
+      let pubDigest := AdmissionVerify.recheckPublicKeyDigest seedBytes
+      IO.println (digestToHex pubDigest)
+      return 0
+  | _ =>
+    IO.eprintln "usage: ixos-compile keygen <ed25519SeedHex64>"
+    return 2
 
 private def cmdElf (args : List String) : IO UInt32 := do
   match args with
@@ -229,10 +308,19 @@ private def cmdInspect (args : List String) : IO UInt32 := do
     match decodeImage raw.data.toList with
     | none => IO.eprintln s!"invalid .ixsip wire format: {inPath}"; return 1
     | some img =>
+      let codeHash := NetBlake3.blake3DigestOfList (canonicalImageBytes img)
+      let proofSummary :=
+        match img.proof with
+        | .devUnsigned => "devUnsigned"
+        | .recheckCert claim cert =>
+          s!"recheckCert(claim={claim.length}B, cert={cert.length}B)"
+        | .starkProof claim vk proof =>
+          s!"starkProof(vk={digestToHex vk}, claim={claim.length}B, proof={proof.length}B)"
       IO.println s!"file: {inPath} ({raw.size} bytes)"
+      IO.println s!"  codeHash={digestToHex codeHash}"
       IO.println s!"  valid={validateImage img} version={img.version} isa={repr img.isa} policy={repr img.policy}"
       IO.println s!"  initOffset={img.initOffset} minStack={img.minStackBytes} .text={img.text.length}B .rodata={img.rodata.length}B"
-      IO.println s!"  relocs={img.relocs.length} boundaryTypes={img.boundaryTypes.length} proofTag={img.proof.tag}"
+      IO.println s!"  relocs={img.relocs.length} boundaryTypes={img.boundaryTypes.length} proofTag={img.proof.tag} proof={proofSummary}"
       for e in img.entries do
         IO.println s!"  entry target={digestToHex e.targetAddr} off={e.textOffset} kind={repr e.kind} params={e.params.length}"
       return 0
@@ -245,11 +333,13 @@ end IxOSCompile
 def main (args : List String) : IO UInt32 :=
   match args with
   | "pack" :: rest    => IxOSCompile.cmdPack rest
+  | "keygen" :: rest  => IxOSCompile.cmdKeygen rest
   | "elf" :: rest     => IxOSCompile.cmdElf rest
   | "inspect" :: rest => IxOSCompile.cmdInspect rest
   | _ => do
     IO.eprintln "ixos-compile: .ixsip compiler & standalone static ELF64 emitter"
-    IO.eprintln "  ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--standalone-elf <out.elf>]"
+    IO.eprintln "  ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--sign-recheck <seedHex64>] [--stark-proof <vkHex64> <claimFile> <proofFile>] [--standalone-elf <out.elf>]"
+    IO.eprintln "  ixos-compile keygen <ed25519SeedHex64>"
     IO.eprintln "  ixos-compile elf <in.ixsip> -o <out.elf> [--entry-idx N]"
     IO.eprintln "  ixos-compile inspect <in.ixsip>"
     return 2

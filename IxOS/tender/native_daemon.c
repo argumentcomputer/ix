@@ -9,15 +9,19 @@
  * Architecture:
  *   - Dedicated Monitor pthread with a 64 MiB stack (`MON_STACK_BUDGET = 60 MiB`),
  *     independent of OS `ulimit -s`.
- *   - Dynamic 64 KiB-aligned Monitor heap (`MonHeap`) supplying `ixos_slab_alloc`
- *     through an x86-64 asm wrapper that preserves all caller-saved GPRs and
- *     XMM0..15 plus 16-byte stack alignment (since `IxCC.X86.FuelSafepoint`'s
- *     cold refill stub saves only `%rax`/`%rdi`).
+ *   - Demand-paged 64 KiB-aligned primary Monitor region (`MON_PRIMARY_BYTES = 16 MiB`,
+ *     auto-grown for large `.ixsip` loads) plus dynamic 64 KiB overflow slabs via
+ *     `ixos_slab_alloc` (register-preserving x86-64 asm wrapper saving all caller-saved
+ *     GPRs and XMM0..15 with 16-byte stack alignment). Keeping ample contiguous headroom
+ *     on the primary region before every `nativeMonitorStep` prevents mid-step 64 KiB slab
+ *     boundaries where non-idempotent register-allocated bump sites in `monitor_core.o`
+ *     cannot be patched by `IxCC.X86.FuelSafepoint.findSlabRefillSites`, while Linux
+ *     anonymous demand paging keeps physical RSS bounded to touched pages (~512 KiB).
  *   - Boundary generational compaction (`mon_compact_state`) after `MON_ACT_REPLY`
- *     whenever active slabs reach `compact_thresh` (initially 8 slabs = 512 KiB):
- *     multi-slab BFS evacuation of the single live `DaemonState` root preserving
- *     DAG sharing + exact Perceus refcounts while keeping static `.rodata`
- *     pointers inside `ixosd-native` unchanged zero-copy.
+ *     (when touched bytes reach `compact_used_thresh`, initially 512 KiB, or overflow
+ *     slabs were touched) and before any step lacking contiguous headroom: BFS evacuation
+ *     of the single live `DaemonState` root preserving DAG sharing + exact Perceus
+ *     refcounts while keeping static `.rodata` pointers unchanged zero-copy.
  */
 
 #define _GNU_SOURCE
@@ -39,8 +43,11 @@
 #include "tender_core.h"
 #include "native_monitor_abi.h"
 
-/* External primitives from `blake3_mini.c` and `trampoline.S`. */
+/* External primitives from `blake3_mini.c`, `ed25519_mini.c`, and `trampoline.S`. */
 extern void     ixos_blake3_256(const uint8_t *input, size_t len, uint8_t out[32]);
+extern bool     ixos_ed25519_verify(const uint8_t pub32[32],
+                                    const uint8_t *msg, size_t msg_len,
+                                    const uint8_t sig64[64]);
 extern uint64_t ixos_call_ixcc_init(uint64_t fn, uint64_t region,
                                     uint64_t size, uint64_t budget);
 extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region,
@@ -53,20 +60,24 @@ extern void ixos_mon_step(void)    __asm__(IXOS_MON_SYM_STEP);
 
 /* ========================= Monitor Heap (`MonHeap`) ========================= */
 
-#define MON_SLAB_BYTES     65536ULL
-#define MON_OBJ_START      640ULL
-#define MON_STACK_SIZE     (64ULL * 1024ULL * 1024ULL)
-#define MON_STACK_BUDGET   (60ULL * 1024ULL * 1024ULL)
-#define MON_COMPACT_MIN    8u
-#define MON_FREE_CACHE_MAX 16u
-#define MON_MAX_FILE_BYTES (64ULL * 1024ULL * 1024ULL)
+#define MON_SLAB_BYTES        65536ULL
+#define MON_PRIMARY_BYTES     (16ULL * 1024ULL * 1024ULL)
+#define MON_MAX_PRIMARY_BYTES (512ULL * 1024ULL * 1024ULL)
+#define MON_COMPACT_MIN_BYTES (512ULL * 1024ULL)
+#define MON_STEP_MIN_HEADROOM (4ULL * 1024ULL * 1024ULL)
+#define MON_OBJ_START         640ULL
+#define MON_STACK_SIZE        (64ULL * 1024ULL * 1024ULL)
+#define MON_STACK_BUDGET      (60ULL * 1024ULL * 1024ULL)
+#define MON_FREE_CACHE_MAX    16u
+#define MON_MAX_FILE_BYTES    (64ULL * 1024ULL * 1024ULL)
 
 typedef struct {
-    uint8_t  *region;       /* primary 64 KiB-aligned IxCC region slab */
-    uint64_t *slabs;        /* all active Monitor heap slabs (slabs[0] == region) */
-    size_t    n_slabs;
-    size_t    cap_slabs;
-    void     *free_cache[MON_FREE_CACHE_MAX];
+    uint8_t  *region;           /* primary 64 KiB-aligned IxCC region (`region_bytes` long) */
+    size_t    region_bytes;     /* byte size of primary region (multiple of MON_SLAB_BYTES) */
+    uint64_t *extra_slabs;      /* overflow 64 KiB slabs supplied via `ixos_slab_alloc` */
+    size_t    n_extra_slabs;
+    size_t    cap_extra_slabs;
+    void     *free_cache[MON_FREE_CACHE_MAX]; /* cached 64 KiB overflow slabs only */
     size_t    n_free_cache;
 } MonHeap;
 
@@ -84,14 +95,25 @@ static uint64_t ixcc_class_bytes(uint64_t c) {
     return 8ULL * (4096ULL << (c - 57ULL));
 }
 
-/* Allocate one fresh zeroed 64 KiB-aligned 64 KiB slab (using cache or aligned mmap). */
-static void *mon_raw_alloc_slab(void) {
-    if (G_MON_HEAP.n_free_cache > 0) {
+static size_t mon_align_up_slab(size_t bytes) {
+    size_t a = (size_t)MON_SLAB_BYTES;
+    if (bytes < a) return a;
+    if (bytes > SIZE_MAX - (a - 1u)) return 0u;
+    return (bytes + (a - 1u)) & ~(a - 1u);
+}
+
+/* Allocate one fresh zeroed 64 KiB-aligned region of `bytes` (multiple of 64 KiB). */
+static void *mon_raw_alloc_region(size_t bytes) {
+    if (bytes < (size_t)MON_SLAB_BYTES || (bytes & (size_t)(MON_SLAB_BYTES - 1ULL)) != 0u) {
+        return NULL;
+    }
+    if (bytes == (size_t)MON_SLAB_BYTES && G_MON_HEAP.n_free_cache > 0u) {
         void *p = G_MON_HEAP.free_cache[--G_MON_HEAP.n_free_cache];
         memset(p, 0, (size_t)MON_SLAB_BYTES);
         return p;
     }
-    size_t req = (size_t)(2ULL * MON_SLAB_BYTES);
+    if (bytes > SIZE_MAX - (size_t)MON_SLAB_BYTES) return NULL;
+    size_t req = bytes + (size_t)MON_SLAB_BYTES;
     void *raw = mmap(NULL, req, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) return NULL;
@@ -101,12 +123,17 @@ static void *mon_raw_alloc_slab(void) {
                           ~(uintptr_t)(MON_SLAB_BYTES - 1ULL);
     size_t lead  = (size_t)(aligned_u - raw_u);
     size_t trail = (size_t)MON_SLAB_BYTES - lead;
-    if (lead > 0)  (void)munmap(raw, lead);
-    if (trail > 0) (void)munmap((void *)(aligned_u + (uintptr_t)MON_SLAB_BYTES), trail);
+    if (lead > 0u)  (void)munmap(raw, lead);
+    if (trail > 0u) (void)munmap((void *)(aligned_u + bytes), trail);
     return (void *)aligned_u;
 }
 
-/* Release one 64 KiB slab back to cache or immediately to the OS via `munmap`. */
+/* Allocate one fresh zeroed 64 KiB-aligned 64 KiB overflow slab. */
+static void *mon_raw_alloc_slab(void) {
+    return mon_raw_alloc_region((size_t)MON_SLAB_BYTES);
+}
+
+/* Release one 64 KiB overflow slab back to cache or immediately to the OS via `munmap`. */
 static void mon_raw_free_slab(void *p) {
     if (!p) return;
     if (G_MON_HEAP.n_free_cache < MON_FREE_CACHE_MAX) {
@@ -116,23 +143,61 @@ static void mon_raw_free_slab(void *p) {
     (void)munmap(p, (size_t)MON_SLAB_BYTES);
 }
 
-static bool mon_heap_track_slab(MonHeap *h, uint64_t slab_base) {
-    if (h->n_slabs >= h->cap_slabs) {
-        size_t new_cap = (h->cap_slabs == 0u) ? 64u : (h->cap_slabs * 2u);
-        uint64_t *ns = (uint64_t *)realloc(h->slabs, new_cap * sizeof(uint64_t));
-        if (!ns) return false;
-        h->slabs     = ns;
-        h->cap_slabs = new_cap;
+/* Release a primary region mapping (or 64 KiB slab). */
+static void mon_raw_free_region(void *p, size_t bytes) {
+    if (!p || bytes == 0u) return;
+    if (bytes == (size_t)MON_SLAB_BYTES) {
+        mon_raw_free_slab(p);
+        return;
     }
-    h->slabs[h->n_slabs++] = slab_base;
+    (void)munmap(p, bytes);
+}
+
+static bool mon_heap_track_extra_slab(MonHeap *h, uint64_t slab_base) {
+    if (h->n_extra_slabs >= h->cap_extra_slabs) {
+        size_t new_cap = (h->cap_extra_slabs == 0u) ? 64u : (h->cap_extra_slabs * 2u);
+        uint64_t *ns = (uint64_t *)realloc(h->extra_slabs, new_cap * sizeof(uint64_t));
+        if (!ns) return false;
+        h->extra_slabs     = ns;
+        h->cap_extra_slabs = new_cap;
+    }
+    h->extra_slabs[h->n_extra_slabs++] = slab_base;
     return true;
 }
 
+static size_t mon_heap_total_slabs(void) {
+    return (G_MON_HEAP.region ? 1u : 0u) + G_MON_HEAP.n_extra_slabs;
+}
+
+static size_t mon_heap_remaining(void) {
+    if (!G_MON_HEAP.region) return 0u;
+    const uint64_t *ctx = (const uint64_t *)(G_MON_HEAP.region + 64);
+    uint64_t bump  = ctx[-5];
+    uint64_t limit = ctx[-4];
+    return (limit > bump) ? (size_t)(limit - bump) : 0u;
+}
+
+static size_t mon_heap_approx_used(void) {
+    if (!G_MON_HEAP.region) return 0u;
+    const uint64_t *ctx = (const uint64_t *)(G_MON_HEAP.region + 64);
+    uint64_t base = (uint64_t)(uintptr_t)G_MON_HEAP.region;
+    uint64_t hi   = base + (uint64_t)G_MON_HEAP.region_bytes;
+    uint64_t bump = ctx[-5];
+    size_t primary_used = (bump >= base + MON_OBJ_START && bump <= hi)
+                              ? (size_t)(bump - (base + MON_OBJ_START))
+                              : (G_MON_HEAP.region_bytes - (size_t)MON_OBJ_START);
+    size_t extra_used = G_MON_HEAP.n_extra_slabs * (size_t)(MON_SLAB_BYTES - MON_OBJ_START);
+    return primary_used + extra_used;
+}
+
 static void mon_heap_destroy(void) {
-    for (size_t i = 0; i < G_MON_HEAP.n_slabs; i++) {
-        (void)munmap((void *)(uintptr_t)G_MON_HEAP.slabs[i], (size_t)MON_SLAB_BYTES);
+    if (G_MON_HEAP.region) {
+        (void)munmap(G_MON_HEAP.region, G_MON_HEAP.region_bytes);
     }
-    free(G_MON_HEAP.slabs);
+    for (size_t i = 0; i < G_MON_HEAP.n_extra_slabs; i++) {
+        (void)munmap((void *)(uintptr_t)G_MON_HEAP.extra_slabs[i], (size_t)MON_SLAB_BYTES);
+    }
+    free(G_MON_HEAP.extra_slabs);
     for (size_t i = 0; i < G_MON_HEAP.n_free_cache; i++) {
         (void)munmap(G_MON_HEAP.free_cache[i], (size_t)MON_SLAB_BYTES);
     }
@@ -148,7 +213,7 @@ void *ixos_slab_alloc_c(uint64_t cls) {
     (void)cls;
     void *slab = mon_raw_alloc_slab();
     if (!slab) return NULL;
-    if (!mon_heap_track_slab(&G_MON_HEAP, (uint64_t)(uintptr_t)slab)) {
+    if (!mon_heap_track_extra_slab(&G_MON_HEAP, (uint64_t)(uintptr_t)slab)) {
         mon_raw_free_slab(slab);
         return NULL;
     }
@@ -238,9 +303,13 @@ typedef struct {
 } EvacPair;
 
 typedef struct {
-    /* O(1) hash set of 64 KiB-aligned slab bases belonging to the old Monitor heap. */
-    uint64_t *old_slab_set;
-    size_t    old_set_mask;
+    /* Primary old region bounds (checked in O(1) before hash lookup). */
+    uint64_t  old_region_base;
+    uint64_t  old_region_hi;
+
+    /* O(1) hash set of 64 KiB-aligned overflow slab bases (NULL if none). */
+    uint64_t *old_extra_set;
+    size_t    old_extra_mask;
 
     /* Dynamically growing open-addressed relocation map `(src -> dst)`. */
     EvacPair *reloc;
@@ -252,12 +321,13 @@ typedef struct {
     size_t    work_cap;
     size_t    work_len;
 
-    /* Destination multi-slab state. */
-    uint64_t *new_slabs;
-    size_t    n_new_slabs;
-    size_t    cap_new_slabs;
+    /* Destination heap state (primary region + any overflow 64 KiB slabs). */
+    uint64_t *new_extra_slabs;
+    size_t    n_new_extra_slabs;
+    size_t    cap_new_extra_slabs;
     uint64_t  cur_dst_base;
     uint64_t  cur_dst_bump;
+    uint64_t  cur_dst_limit;
     uint64_t  extra_chain_head;
 } EvacCtx;
 
@@ -269,27 +339,39 @@ static inline uint64_t evac_hash_ptr(uint64_t p) {
     return (p >> 3) * 11400714819323198485ULL;
 }
 
-static bool evac_in_old_slabs(const EvacCtx *ec, uint64_t sb) {
+static bool evac_find_old_bounds(const EvacCtx *ec, uint64_t ptr,
+                                 uint64_t *out_base, uint64_t *out_hi) {
+    if (ptr >= ec->old_region_base && ptr < ec->old_region_hi) {
+        *out_base = ec->old_region_base;
+        *out_hi   = ec->old_region_hi;
+        return true;
+    }
+    if (!ec->old_extra_set) return false;
+    uint64_t sb = ptr & ~(MON_SLAB_BYTES - 1ULL);
     if (sb == 0ULL) return false;
-    size_t mask = ec->old_set_mask;
+    size_t mask = ec->old_extra_mask;
     size_t idx  = (size_t)(evac_hash_slab(sb) & (uint64_t)mask);
     for (;;) {
-        uint64_t k = ec->old_slab_set[idx];
-        if (k == sb) return true;
+        uint64_t k = ec->old_extra_set[idx];
+        if (k == sb) {
+            *out_base = sb;
+            *out_hi   = sb + MON_SLAB_BYTES;
+            return true;
+        }
         if (k == 0ULL) return false;
         idx = (idx + 1u) & mask;
     }
 }
 
-static bool evac_push_new_slab(EvacCtx *ec, uint64_t base) {
-    if (ec->n_new_slabs >= ec->cap_new_slabs) {
-        size_t nc = (ec->cap_new_slabs == 0u) ? 8u : (ec->cap_new_slabs * 2u);
-        uint64_t *ns = (uint64_t *)realloc(ec->new_slabs, nc * sizeof(uint64_t));
+static bool evac_push_new_extra_slab(EvacCtx *ec, uint64_t base) {
+    if (ec->n_new_extra_slabs >= ec->cap_new_extra_slabs) {
+        size_t nc = (ec->cap_new_extra_slabs == 0u) ? 8u : (ec->cap_new_extra_slabs * 2u);
+        uint64_t *ns = (uint64_t *)realloc(ec->new_extra_slabs, nc * sizeof(uint64_t));
         if (!ns) return false;
-        ec->new_slabs     = ns;
-        ec->cap_new_slabs = nc;
+        ec->new_extra_slabs     = ns;
+        ec->cap_new_extra_slabs = nc;
     }
-    ec->new_slabs[ec->n_new_slabs++] = base;
+    ec->new_extra_slabs[ec->n_new_extra_slabs++] = base;
     return true;
 }
 
@@ -331,16 +413,16 @@ static bool evac_map_word(EvacCtx *ec, uint64_t in_w, uint64_t *out_w) {
         *out_w = in_w;
         return true;
     }
-    /* 2. Pointers outside ALL Monitor heap slabs are immortal `.rodata` in `ixosd-native`. */
-    uint64_t sb = in_w & ~(MON_SLAB_BYTES - 1ULL);
-    if (!evac_in_old_slabs(ec, sb)) {
+    /* 2. Pointers outside ALL Monitor heap regions are immortal `.rodata` in `ixosd-native`. */
+    uint64_t sb = 0ULL;
+    uint64_t src_hi = 0ULL;
+    if (!evac_find_old_bounds(ec, in_w, &sb, &src_hi)) {
         *out_w = in_w;
         return true;
     }
-    /* 3. Validate alignment and object-region bounds inside the source slab. */
-    uint64_t off    = in_w - sb;
-    uint64_t src_hi = sb + MON_SLAB_BYTES;
-    if ((off & 7ULL) != 0ULL || off < MON_OBJ_START || off + 8ULL > MON_SLAB_BYTES) {
+    /* 3. Validate alignment and object-region bounds inside the source slab/region. */
+    uint64_t off = in_w - sb;
+    if ((off & 7ULL) != 0ULL || off < MON_OBJ_START || in_w + 8ULL > src_hi) {
         return false;
     }
     /* 4. Check relocation table (preserve DAG sharing & increment Perceus RC!). */
@@ -393,17 +475,19 @@ static bool evac_map_word(EvacCtx *ec, uint64_t in_w, uint64_t *out_w) {
     }
 
     uint64_t cbytes = (cls_bytes >= min_bytes) ? cls_bytes : min_bytes;
-    if (cbytes == 0ULL || cbytes > (MON_SLAB_BYTES - MON_OBJ_START) ||
-        in_w + cbytes > src_hi) {
+    if (cbytes == 0ULL || cbytes > src_hi - in_w) {
         return false;
     }
 
-    /* 7. Multi-slab destination bump allocation (seamlessly allocates fresh slabs). */
-    if (ec->cur_dst_bump + cbytes > ec->cur_dst_base + MON_SLAB_BYTES) {
+    /* 7. Destination bump allocation (primary region first, 64 KiB overflow fallback). */
+    if (cbytes > ec->cur_dst_limit - ec->cur_dst_bump) {
+        if (cbytes > (MON_SLAB_BYTES - MON_OBJ_START)) {
+            return false;
+        }
         void *ns = mon_raw_alloc_slab();
         if (!ns) return false;
         uint64_t nbase = (uint64_t)(uintptr_t)ns;
-        if (!evac_push_new_slab(ec, nbase)) {
+        if (!evac_push_new_extra_slab(ec, nbase)) {
             mon_raw_free_slab(ns);
             return false;
         }
@@ -411,6 +495,7 @@ static bool evac_map_word(EvacCtx *ec, uint64_t in_w, uint64_t *out_w) {
         ec->extra_chain_head = nbase;
         ec->cur_dst_base     = nbase;
         ec->cur_dst_bump     = nbase + MON_OBJ_START;
+        ec->cur_dst_limit    = nbase + MON_SLAB_BYTES;
     }
 
     uint64_t dst = ec->cur_dst_bump;
@@ -429,74 +514,98 @@ static bool evac_map_word(EvacCtx *ec, uint64_t in_w, uint64_t *out_w) {
 
 /*
  * Evacuate the single live `DaemonState` root `*state_word` out of `G_MON_HEAP`
- * into a fresh minimal multi-slab heap, releasing all dead slabs immediately.
+ * into a fresh demand-paged primary region with at least `min_headroom` contiguous
+ * free bytes after the live state, releasing all dead mappings immediately.
  */
-static bool mon_compact_state(uint64_t *state_word) {
+static bool mon_compact_state(uint64_t *state_word, size_t min_headroom) {
     uint64_t root = *state_word;
-    uint8_t *new_region = (uint8_t *)mon_raw_alloc_slab();
+    size_t want_headroom =
+        (min_headroom > (size_t)MON_PRIMARY_BYTES) ? min_headroom : (size_t)MON_PRIMARY_BYTES;
+
+    size_t old_used_bound = IXCC_IS_IMM(root) ? 0u : mon_heap_approx_used();
+    size_t new_region_bytes = (size_t)MON_PRIMARY_BYTES;
+    if (old_used_bound <= (size_t)MON_MAX_PRIMARY_BYTES - (size_t)MON_OBJ_START &&
+        want_headroom <= (size_t)MON_MAX_PRIMARY_BYTES - (size_t)MON_OBJ_START - old_used_bound) {
+        size_t sum = (size_t)MON_OBJ_START + old_used_bound + want_headroom;
+        size_t aligned = mon_align_up_slab(sum);
+        if (aligned != 0u) new_region_bytes = aligned;
+    } else {
+        new_region_bytes = (size_t)MON_MAX_PRIMARY_BYTES;
+    }
+    if (new_region_bytes < (size_t)MON_PRIMARY_BYTES) {
+        new_region_bytes = (size_t)MON_PRIMARY_BYTES;
+    }
+
+    uint8_t *new_region = (uint8_t *)mon_raw_alloc_region(new_region_bytes);
+    if (!new_region && new_region_bytes > (size_t)MON_PRIMARY_BYTES) {
+        new_region_bytes = (size_t)MON_PRIMARY_BYTES;
+        new_region = (uint8_t *)mon_raw_alloc_region(new_region_bytes);
+    }
     if (!new_region) return false;
     uint64_t new_region_base = (uint64_t)(uintptr_t)new_region;
 
-    /* Fast path: immediate state root -> zero live cells, 1 clean slab! */
+    /* Fast path: immediate state root -> zero live cells, 1 clean primary region! */
     if (IXCC_IS_IMM(root)) {
-        uint64_t *new_slabs = (uint64_t *)malloc(8u * sizeof(uint64_t));
-        if (!new_slabs) {
-            mon_raw_free_slab(new_region);
-            return false;
-        }
-        new_slabs[0] = new_region_base;
         uint64_t *dctx = (uint64_t *)(new_region + 64);
         dctx[-6] = MON_STACK_BUDGET;
         dctx[-5] = new_region_base + MON_OBJ_START;
-        dctx[-4] = new_region_base + MON_SLAB_BYTES;
+        dctx[-4] = new_region_base + (uint64_t)new_region_bytes;
         dctx[-3] = new_region_base;
         dctx[-2] = 0ULL;
         dctx[-1] = 0ULL;
 
-        for (size_t i = 0; i < G_MON_HEAP.n_slabs; i++) {
-            mon_raw_free_slab((void *)(uintptr_t)G_MON_HEAP.slabs[i]);
+        mon_raw_free_region(G_MON_HEAP.region, G_MON_HEAP.region_bytes);
+        for (size_t i = 0; i < G_MON_HEAP.n_extra_slabs; i++) {
+            mon_raw_free_slab((void *)(uintptr_t)G_MON_HEAP.extra_slabs[i]);
         }
-        free(G_MON_HEAP.slabs);
-        G_MON_HEAP.region    = new_region;
-        G_MON_HEAP.slabs     = new_slabs;
-        G_MON_HEAP.n_slabs   = 1u;
-        G_MON_HEAP.cap_slabs = 8u;
+        free(G_MON_HEAP.extra_slabs);
+        G_MON_HEAP.region          = new_region;
+        G_MON_HEAP.region_bytes    = new_region_bytes;
+        G_MON_HEAP.extra_slabs     = NULL;
+        G_MON_HEAP.n_extra_slabs   = 0u;
+        G_MON_HEAP.cap_extra_slabs = 0u;
         return true;
     }
 
     EvacCtx ec;
     memset(&ec, 0, sizeof(ec));
+    ec.old_region_base = (uint64_t)(uintptr_t)G_MON_HEAP.region;
+    ec.old_region_hi   = ec.old_region_base + (uint64_t)G_MON_HEAP.region_bytes;
 
-    size_t set_cap = 64u;
-    while (set_cap < G_MON_HEAP.n_slabs * 2u) set_cap *= 2u;
-    ec.old_slab_set = (uint64_t *)calloc(set_cap, sizeof(uint64_t));
-    ec.old_set_mask = set_cap - 1u;
-
-    ec.reloc_cap = 65536u;
-    ec.reloc     = (EvacPair *)calloc(ec.reloc_cap, sizeof(EvacPair));
-
-    ec.work_cap  = 16384u;
-    ec.work      = (EvacPair *)malloc(ec.work_cap * sizeof(EvacPair));
-
-    if (!ec.old_slab_set || !ec.reloc || !ec.work ||
-        !evac_push_new_slab(&ec, new_region_base)) {
-        free(ec.old_slab_set);
-        free(ec.reloc);
-        free(ec.work);
-        free(ec.new_slabs);
-        mon_raw_free_slab(new_region);
-        return false;
+    if (G_MON_HEAP.n_extra_slabs > 0u) {
+        size_t set_cap = 64u;
+        while (set_cap < G_MON_HEAP.n_extra_slabs * 2u) set_cap *= 2u;
+        ec.old_extra_set  = (uint64_t *)calloc(set_cap, sizeof(uint64_t));
+        ec.old_extra_mask = set_cap - 1u;
+        if (!ec.old_extra_set) {
+            mon_raw_free_region(new_region, new_region_bytes);
+            return false;
+        }
+        for (size_t i = 0; i < G_MON_HEAP.n_extra_slabs; i++) {
+            uint64_t sb = G_MON_HEAP.extra_slabs[i];
+            size_t idx  = (size_t)(evac_hash_slab(sb) & (uint64_t)ec.old_extra_mask);
+            while (ec.old_extra_set[idx] != 0ULL) idx = (idx + 1u) & ec.old_extra_mask;
+            ec.old_extra_set[idx] = sb;
+        }
     }
 
-    for (size_t i = 0; i < G_MON_HEAP.n_slabs; i++) {
-        uint64_t sb = G_MON_HEAP.slabs[i];
-        size_t idx  = (size_t)(evac_hash_slab(sb) & (uint64_t)ec.old_set_mask);
-        while (ec.old_slab_set[idx] != 0ULL) idx = (idx + 1u) & ec.old_set_mask;
-        ec.old_slab_set[idx] = sb;
+    ec.reloc_cap = 16384u;
+    ec.reloc     = (EvacPair *)calloc(ec.reloc_cap, sizeof(EvacPair));
+
+    ec.work_cap  = 4096u;
+    ec.work      = (EvacPair *)malloc(ec.work_cap * sizeof(EvacPair));
+
+    if (!ec.reloc || !ec.work) {
+        free(ec.old_extra_set);
+        free(ec.reloc);
+        free(ec.work);
+        mon_raw_free_region(new_region, new_region_bytes);
+        return false;
     }
 
     ec.cur_dst_base     = new_region_base;
     ec.cur_dst_bump     = new_region_base + MON_OBJ_START;
+    ec.cur_dst_limit    = new_region_base + (uint64_t)new_region_bytes;
     ec.extra_chain_head = 0ULL;
 
     uint64_t new_root = 0ULL;
@@ -527,15 +636,16 @@ static bool mon_compact_state(uint64_t *state_word) {
         }
     }
 
-    free(ec.old_slab_set);
+    free(ec.old_extra_set);
     free(ec.reloc);
     free(ec.work);
 
     if (!ok) {
-        for (size_t i = 0; i < ec.n_new_slabs; i++) {
-            mon_raw_free_slab((void *)(uintptr_t)ec.new_slabs[i]);
+        mon_raw_free_region(new_region, new_region_bytes);
+        for (size_t i = 0; i < ec.n_new_extra_slabs; i++) {
+            mon_raw_free_slab((void *)(uintptr_t)ec.new_extra_slabs[i]);
         }
-        free(ec.new_slabs);
+        free(ec.new_extra_slabs);
         return false;
     }
 
@@ -543,23 +653,57 @@ static bool mon_compact_state(uint64_t *state_word) {
     uint64_t *dctx = (uint64_t *)(new_region + 64);
     dctx[-6] = MON_STACK_BUDGET;
     dctx[-5] = ec.cur_dst_bump;
-    dctx[-4] = ec.cur_dst_base + MON_SLAB_BYTES;
+    dctx[-4] = ec.cur_dst_limit;
     dctx[-3] = new_region_base;
     dctx[-2] = 0ULL;
     dctx[-1] = ec.extra_chain_head;
 
-    /* Release ALL old Monitor slabs and swap in the compacted heap. */
-    for (size_t i = 0; i < G_MON_HEAP.n_slabs; i++) {
-        mon_raw_free_slab((void *)(uintptr_t)G_MON_HEAP.slabs[i]);
+    /* Release old primary region + ALL old overflow slabs and swap in compacted heap. */
+    mon_raw_free_region(G_MON_HEAP.region, G_MON_HEAP.region_bytes);
+    for (size_t i = 0; i < G_MON_HEAP.n_extra_slabs; i++) {
+        mon_raw_free_slab((void *)(uintptr_t)G_MON_HEAP.extra_slabs[i]);
     }
-    free(G_MON_HEAP.slabs);
+    free(G_MON_HEAP.extra_slabs);
 
-    G_MON_HEAP.region    = new_region;
-    G_MON_HEAP.slabs     = ec.new_slabs;
-    G_MON_HEAP.n_slabs   = ec.n_new_slabs;
-    G_MON_HEAP.cap_slabs = ec.cap_new_slabs;
-    *state_word          = new_root;
+    G_MON_HEAP.region          = new_region;
+    G_MON_HEAP.region_bytes    = new_region_bytes;
+    G_MON_HEAP.extra_slabs     = ec.new_extra_slabs;
+    G_MON_HEAP.n_extra_slabs   = ec.n_new_extra_slabs;
+    G_MON_HEAP.cap_extra_slabs = ec.cap_new_extra_slabs;
+    *state_word                = new_root;
     return true;
+}
+
+static size_t mon_estimate_step_headroom(size_t byte_len) {
+    size_t base = (size_t)MON_STEP_MIN_HEADROOM;
+    if (byte_len == 0u) return base;
+    /* Each `List UInt8` byte is a 24B cons cell; `IxOS.Format` passes may transiently
+     * materialize up to ~4x copies before Perceus frees them. */
+    size_t mul = 96u;
+    size_t max_extra = (size_t)MON_MAX_PRIMARY_BYTES - base;
+    size_t extra = (byte_len > max_extra / mul) ? max_extra : (byte_len * mul);
+    return base + extra;
+}
+
+static void mon_heap_ensure_headroom(uint64_t *state_word, size_t need_bytes,
+                                     size_t *compact_used_thresh) {
+    if (need_bytes < (size_t)MON_STEP_MIN_HEADROOM) {
+        need_bytes = (size_t)MON_STEP_MIN_HEADROOM;
+    }
+    if (G_MON_HEAP.n_extra_slabs == 0u && mon_heap_remaining() >= need_bytes) {
+        return;
+    }
+    if (mon_compact_state(state_word, need_bytes)) {
+        size_t live = mon_heap_approx_used();
+        size_t next_th = (live > SIZE_MAX / 2u) ? SIZE_MAX : (live * 2u);
+        *compact_used_thresh =
+            (next_th > (size_t)MON_COMPACT_MIN_BYTES) ? next_th : (size_t)MON_COMPACT_MIN_BYTES;
+    } else {
+        fprintf(stderr,
+                "[ixosd-native] WARNING: pre-step compaction failed "
+                "(slabs=%zu, rem=%zu, need=%zu)\n",
+                mon_heap_total_slabs(), mon_heap_remaining(), need_bytes);
+    }
 }
 
 /* ==================== Monitor Heap Marshaling Helpers ==================== */
@@ -667,23 +811,69 @@ static bool mon_read_bytes_list(uint64_t list_word, uint8_t **out_buf, size_t *o
     return true;
 }
 
+static inline void store64_le(uint8_t *p, uint64_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+    p[4] = (uint8_t)((v >> 32) & 0xFFu);
+    p[5] = (uint8_t)((v >> 40) & 0xFFu);
+    p[6] = (uint8_t)((v >> 48) & 0xFFu);
+    p[7] = (uint8_t)((v >> 56) & 0xFFu);
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+/* Exact mirror of `IxOSCompile.parseDigestHex?` / `IxOSDaemon.parseDigestHex?`:
+ * optional 0x/0X prefix followed by 64 hex chars parsed as 4 big-endian u64 words. */
+static bool parse_digest_hex64(const char *raw, uint64_t out[4]) {
+    if (!raw || !out) return false;
+    const char *s = raw;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    if (strlen(s) != 64u) return false;
+    for (int wi = 0; wi < 4; wi++) {
+        uint64_t acc = 0ULL;
+        for (int j = 0; j < 16; j++) {
+            int nib = hex_nibble(s[wi * 16 + j]);
+            if (nib < 0) return false;
+            acc = (acc << 4) | (uint64_t)nib;
+        }
+        out[wi] = acc;
+    }
+    return true;
+}
+
 /* ==================== Event Constructors (`MON_EV_*`) ==================== */
 
 static uint64_t mon_mk_init_cfg(uint64_t num_cores, uint64_t num_slabs,
                                 uint64_t sip_quota, bool dev_unsigned,
-                                uint64_t window_base, uint64_t pool_base) {
+                                uint64_t window_base, uint64_t pool_base,
+                                const uint64_t pinned_vk[4]) {
     uint64_t w_win  = mon_mk_word64(window_base);
     uint64_t w_pool = mon_mk_word64(pool_base);
-    if (!w_win || !w_pool) return 0ULL;
-    uint64_t p = mon_alloc_cell((uint8_t)MON_INIT_CFG_SCAN, 7u, (uint16_t)MON_INIT_CFG_TAG);
+    uint64_t w_vk0  = mon_mk_word64(pinned_vk[0]);
+    uint64_t w_vk1  = mon_mk_word64(pinned_vk[1]);
+    uint64_t w_vk2  = mon_mk_word64(pinned_vk[2]);
+    uint64_t w_vk3  = mon_mk_word64(pinned_vk[3]);
+    if (!w_win || !w_pool || !w_vk0 || !w_vk1 || !w_vk2 || !w_vk3) return 0ULL;
+    uint64_t p = mon_alloc_cell((uint8_t)MON_INIT_CFG_SCAN, 11u, (uint16_t)MON_INIT_CFG_TAG);
     if (!p) return 0ULL;
     uint64_t *c = (uint64_t *)(uintptr_t)p;
-    c[1] = IXCC_IMM(num_cores);
-    c[2] = IXCC_IMM(num_slabs);
-    c[3] = IXCC_IMM(sip_quota);
-    c[4] = IXCC_IMM(dev_unsigned ? 1ULL : 0ULL);
-    c[5] = w_win;
-    c[6] = w_pool;
+    c[1]  = IXCC_IMM(num_cores);
+    c[2]  = IXCC_IMM(num_slabs);
+    c[3]  = IXCC_IMM(sip_quota);
+    c[4]  = IXCC_IMM(dev_unsigned ? 1ULL : 0ULL);
+    c[5]  = w_win;
+    c[6]  = w_pool;
+    c[7]  = w_vk0;
+    c[8]  = w_vk1;
+    c[9]  = w_vk2;
+    c[10] = w_vk3;
     return p;
 }
 
@@ -770,6 +960,15 @@ static uint64_t mon_mk_ev_prepare_res(bool ok) {
     return p;
 }
 
+static uint64_t mon_mk_ev_verify_proof_res(bool ok) {
+    uint64_t p = mon_alloc_cell((uint8_t)MON_EV_VERIFY_PROOF_SCAN, 2u,
+                                (uint16_t)MON_EV_VERIFY_PROOF_RES);
+    if (!p) return 0ULL;
+    uint64_t *c = (uint64_t *)(uintptr_t)p;
+    c[1] = IXCC_IMM(ok ? 1ULL : 0ULL);
+    return p;
+}
+
 /* ==================== Hardware Effects & File I/O ==================== */
 
 static bool mon_exec_effects(uint64_t list_word) {
@@ -810,6 +1009,22 @@ static bool mon_exec_effects(uint64_t list_word) {
             uint64_t sip_id = 0;
             if (escan != 1ULL || !mon_read_imm(ec[1], &sip_id)) return false;
             ixos_tender_destroy_sip_c(sip_id);
+        } else if (etag == (uint64_t)MON_EFF_SET_NET_HOLDER) {
+            uint64_t has_holder = 0, sip_id = 0;
+            if (escan != 2ULL ||
+                !mon_read_imm(ec[1], &has_holder) ||
+                !mon_read_imm(ec[2], &sip_id)) {
+                return false;
+            }
+            ixos_tender_set_net_holder_c(has_holder != 0ULL, sip_id);
+        } else if (etag == (uint64_t)MON_EFF_SET_GPU_HOLDER) {
+            uint64_t has_holder = 0, sip_id = 0;
+            if (escan != 2ULL ||
+                !mon_read_imm(ec[1], &has_holder) ||
+                !mon_read_imm(ec[2], &sip_id)) {
+                return false;
+            }
+            ixos_tender_set_gpu_holder_c((int)(has_holder != 0ULL), sip_id);
         } else {
             return false;
         }
@@ -909,6 +1124,7 @@ typedef struct {
     bool        dev_unsigned;
     uint64_t    window_base;
     uint64_t    pool_base;
+    uint64_t    pinned_vk[4];
     const char *socket_path;
     int         exit_code;
 } MonitorThreadArgs;
@@ -917,18 +1133,18 @@ static void *monitor_thread_main(void *arg) {
     MonitorThreadArgs *cfg = (MonitorThreadArgs *)arg;
     cfg->exit_code = 1;
 
-    /* 1. Initialize primary 64 KiB Monitor heap slab via `cx_init`. */
-    uint8_t *region = (uint8_t *)mon_raw_alloc_slab();
-    if (!region || !mon_heap_track_slab(&G_MON_HEAP, (uint64_t)(uintptr_t)region)) {
-        if (region) mon_raw_free_slab(region);
-        fprintf(stderr, "[ixosd-native] FATAL: failed to allocate initial Monitor slab\n");
+    /* 1. Initialize primary demand-paged Monitor heap region via `cx_init`. */
+    uint8_t *region = (uint8_t *)mon_raw_alloc_region((size_t)MON_PRIMARY_BYTES);
+    if (!region) {
+        fprintf(stderr, "[ixosd-native] FATAL: failed to allocate initial Monitor region\n");
         return NULL;
     }
-    G_MON_HEAP.region = region;
+    G_MON_HEAP.region       = region;
+    G_MON_HEAP.region_bytes = (size_t)MON_PRIMARY_BYTES;
 
     uint64_t ist = ixos_call_ixcc_init((uint64_t)(uintptr_t)&ixos_mon_cx_init,
                                        (uint64_t)(uintptr_t)G_MON_HEAP.region,
-                                       MON_SLAB_BYTES,
+                                       (uint64_t)G_MON_HEAP.region_bytes,
                                        MON_STACK_BUDGET);
     if (ist != 0ULL) {
         fprintf(stderr, "[ixosd-native] FATAL: cx_init failed (status=%" PRIu64 ")\n", ist);
@@ -937,7 +1153,8 @@ static void *monitor_thread_main(void *arg) {
 
     /* 2. Construct `NativeInitCfg` and invoke `nativeMonitorInit`. */
     uint64_t cfg_word = mon_mk_init_cfg(cfg->num_cores, cfg->num_slabs, cfg->sip_quota,
-                                        cfg->dev_unsigned, cfg->window_base, cfg->pool_base);
+                                        cfg->dev_unsigned, cfg->window_base, cfg->pool_base,
+                                        cfg->pinned_vk);
     if (!cfg_word) {
         fprintf(stderr, "[ixosd-native] FATAL: OOM marshaling NativeInitCfg\n");
         return NULL;
@@ -961,7 +1178,7 @@ static void *monitor_thread_main(void *arg) {
     fflush(stdout);
 
     /* 3. Main Monitor RPC reactor loop. */
-    size_t compact_thresh = MON_COMPACT_MIN;
+    size_t compact_used_thresh = (size_t)MON_COMPACT_MIN_BYTES;
     bool running = true;
 
     while (running) {
@@ -970,6 +1187,8 @@ static void *monitor_thread_main(void *arg) {
         ixos_tender_next_req_c(&req);
 
         uint64_t active_req_id = req.req_id;
+        mon_heap_ensure_headroom(&state_word, mon_estimate_step_headroom(req.payload_len),
+                                 &compact_used_thresh);
         uint64_t ev_word = mon_mk_ev_rpc(&req);
         free(req.payload);
         req.payload = NULL;
@@ -991,8 +1210,9 @@ static void *monitor_thread_main(void *arg) {
             if (st != 0ULL) {
                 fprintf(stderr,
                         "[ixosd-native] FATAL: nativeMonitorStep trapped (status=%" PRIu64
-                        ", slabs=%zu)\n",
-                        st, G_MON_HEAP.n_slabs);
+                        ", slabs=%zu, rem=%zu, region=%zu, kind=%u)\n",
+                        st, mon_heap_total_slabs(), mon_heap_remaining(),
+                        G_MON_HEAP.region_bytes, req.kind);
                 ixos_tender_reply_c(active_req_id, -5LL, 0ULL, 0ULL, 0ULL,
                                     "ERR monitor trap", false);
                 return NULL;
@@ -1066,16 +1286,26 @@ static void *monitor_thread_main(void *arg) {
 
                 if (stop != 0ULL) {
                     running = false;
-                } else if (G_MON_HEAP.n_slabs >= compact_thresh) {
-                    if (mon_compact_state(&state_word)) {
-                        size_t next_th = G_MON_HEAP.n_slabs * 2u;
-                        compact_thresh = (next_th > MON_COMPACT_MIN) ? next_th : MON_COMPACT_MIN;
-                    } else {
-                        fprintf(stderr,
-                                "[ixosd-native] WARNING: boundary compaction failed "
-                                "(slabs=%zu); deferring\n",
-                                G_MON_HEAP.n_slabs);
-                        compact_thresh = G_MON_HEAP.n_slabs * 2u;
+                } else {
+                    size_t used = mon_heap_approx_used();
+                    if (G_MON_HEAP.n_extra_slabs > 0u ||
+                        mon_heap_remaining() < (size_t)MON_STEP_MIN_HEADROOM ||
+                        used >= compact_used_thresh) {
+                        if (mon_compact_state(&state_word, (size_t)MON_PRIMARY_BYTES)) {
+                            size_t live = mon_heap_approx_used();
+                            size_t next_th = (live > SIZE_MAX / 2u) ? SIZE_MAX : (live * 2u);
+                            compact_used_thresh =
+                                (next_th > (size_t)MON_COMPACT_MIN_BYTES)
+                                    ? next_th
+                                    : (size_t)MON_COMPACT_MIN_BYTES;
+                        } else {
+                            fprintf(stderr,
+                                    "[ixosd-native] WARNING: boundary compaction failed "
+                                    "(slabs=%zu, used=%zu); deferring\n",
+                                    mon_heap_total_slabs(), used);
+                            compact_used_thresh =
+                                (used > SIZE_MAX / 2u) ? SIZE_MAX : (used * 2u);
+                        }
                     }
                 }
                 break;
@@ -1097,11 +1327,15 @@ static void *monitor_thread_main(void *arg) {
                                                       &file_buf, &file_len, &file_err);
                 free(path_buf);
                 if (fok) {
+                    mon_heap_ensure_headroom(&state_word, mon_estimate_step_headroom(file_len),
+                                             &compact_used_thresh);
                     ev_word = mon_mk_ev_file_res(true, file_buf, file_len);
                 } else {
                     const char *emsg = strerror(file_err);
-                    ev_word = mon_mk_ev_file_res(false, (const uint8_t *)emsg,
-                                                 emsg ? strlen(emsg) : 0u);
+                    size_t elen = emsg ? strlen(emsg) : 0u;
+                    mon_heap_ensure_headroom(&state_word, mon_estimate_step_headroom(elen),
+                                             &compact_used_thresh);
+                    ev_word = mon_mk_ev_file_res(false, (const uint8_t *)emsg, elen);
                 }
                 free(file_buf);
                 if (!ev_word) {
@@ -1126,6 +1360,8 @@ static void *monitor_thread_main(void *arg) {
                 free(in_buf);
                 uint64_t w[4];
                 memcpy(w, digest, sizeof(w));
+                mon_heap_ensure_headroom(&state_word, (size_t)MON_STEP_MIN_HEADROOM,
+                                         &compact_used_thresh);
                 ev_word = mon_mk_ev_blake3_res(w);
                 if (!ev_word) {
                     fprintf(stderr, "[ixosd-native] FATAL: OOM marshaling MON_EV_BLAKE3_RES\n");
@@ -1142,6 +1378,8 @@ static void *monitor_thread_main(void *arg) {
                     return NULL;
                 }
                 uint64_t lb = ixos_tender_next_load_base_c();
+                mon_heap_ensure_headroom(&state_word, (size_t)MON_STEP_MIN_HEADROOM,
+                                         &compact_used_thresh);
                 ev_word = mon_mk_ev_loadbase_res(lb);
                 if (!ev_word) {
                     fprintf(stderr, "[ixosd-native] FATAL: OOM marshaling MON_EV_LOADBASE_RES\n");
@@ -1171,6 +1409,8 @@ static void *monitor_thread_main(void *arg) {
                                                     ro_buf, ro_len);
                 free(text_buf);
                 free(ro_buf);
+                mon_heap_ensure_headroom(&state_word, (size_t)MON_STEP_MIN_HEADROOM,
+                                         &compact_used_thresh);
                 ev_word = mon_mk_ev_map_res(mok);
                 if (!ev_word) {
                     fprintf(stderr, "[ixosd-native] FATAL: OOM marshaling MON_EV_MAP_RES\n");
@@ -1208,9 +1448,85 @@ static void *monitor_thread_main(void *arg) {
                     sip_id, entry_addr, init_addr, region_base, stack_size,
                     a0, a1, a2, a3, a4, entry_kind, (const char *)blob_buf);
                 free(blob_buf);
+                mon_heap_ensure_headroom(&state_word, (size_t)MON_STEP_MIN_HEADROOM,
+                                         &compact_used_thresh);
                 ev_word = mon_mk_ev_prepare_res(st_base != 0ULL);
                 if (!ev_word) {
                     fprintf(stderr, "[ixosd-native] FATAL: OOM marshaling MON_EV_PREPARE_RES\n");
+                    ixos_tender_reply_c(active_req_id, -12LL, 0ULL, 0ULL, 0ULL,
+                                        "ERR monitor OOM", false);
+                    return NULL;
+                }
+
+            } else if (atag == (uint64_t)MON_ACT_VERIFY_PROOF) {
+                uint64_t proof_tag = 0ULL;
+                uint64_t ch_w[4]   = { 0ULL, 0ULL, 0ULL, 0ULL };
+                uint64_t vk_w[4]   = { 0ULL, 0ULL, 0ULL, 0ULL };
+                uint8_t *claim_buf = NULL;
+                size_t   claim_len = 0u;
+                uint8_t *proof_buf = NULL;
+                size_t   proof_len = 0u;
+                if (ascan != 11ULL ||
+                    !mon_read_imm(ac[1], &proof_tag) ||
+                    !mon_read_word64(ac[2], &ch_w[0]) ||
+                    !mon_read_word64(ac[3], &ch_w[1]) ||
+                    !mon_read_word64(ac[4], &ch_w[2]) ||
+                    !mon_read_word64(ac[5], &ch_w[3]) ||
+                    !mon_read_word64(ac[6], &vk_w[0]) ||
+                    !mon_read_word64(ac[7], &vk_w[1]) ||
+                    !mon_read_word64(ac[8], &vk_w[2]) ||
+                    !mon_read_word64(ac[9], &vk_w[3]) ||
+                    !mon_read_bytes_list(ac[10], &claim_buf, &claim_len) ||
+                    !mon_read_bytes_list(ac[11], &proof_buf, &proof_len)) {
+                    free(claim_buf);
+                    free(proof_buf);
+                    fprintf(stderr, "[ixosd-native] FATAL: malformed MON_ACT_VERIFY_PROOF\n");
+                    ixos_tender_reply_c(active_req_id, -5LL, 0ULL, 0ULL, 0ULL,
+                                        "ERR bad verify proof action", false);
+                    return NULL;
+                }
+                bool vok = false;
+                if (proof_tag == 1ULL) {
+                    /* .recheckCert: strict RFC 8032 Ed25519 attestation over
+                     * "IXOS-RECHECK-V1" || vk_le32 || codeHash_le32 || claim. */
+                    uint8_t ch32[32];
+                    uint8_t pub32[32];
+                    for (int wi = 0; wi < 4; wi++) {
+                        store64_le(ch32 + 8 * wi, ch_w[wi]);
+                        store64_le(pub32 + 8 * wi, vk_w[wi]);
+                    }
+                    if (claim_len >= 32u && proof_len == 64u &&
+                        memcmp(claim_buf, ch32, 32u) == 0) {
+                        static const uint8_t DOMAIN[15] = {
+                            'I','X','O','S','-','R','E','C','H','E','C','K','-','V','1'
+                        };
+                        const size_t prefix_len = sizeof(DOMAIN) + 32u + 32u;
+                        if (claim_len <= SIZE_MAX - prefix_len) {
+                            size_t msg_len = prefix_len + claim_len;
+                            uint8_t *msg = (uint8_t *)malloc(msg_len);
+                            if (msg) {
+                                memcpy(msg, DOMAIN, sizeof(DOMAIN));
+                                memcpy(msg + sizeof(DOMAIN), pub32, 32u);
+                                memcpy(msg + sizeof(DOMAIN) + 32u, ch32, 32u);
+                                memcpy(msg + prefix_len, claim_buf, claim_len);
+                                vok = ixos_ed25519_verify(pub32, msg, msg_len, proof_buf);
+                                free(msg);
+                            }
+                        }
+                    }
+                } else {
+                    /* .starkProof (proof_tag == 2) or unknown tag: strictly fail closed
+                     * in static zero-libc ixosd-native when no STARK verifier is attached. */
+                    vok = false;
+                }
+                free(claim_buf);
+                free(proof_buf);
+                mon_heap_ensure_headroom(&state_word, (size_t)MON_STEP_MIN_HEADROOM,
+                                         &compact_used_thresh);
+                ev_word = mon_mk_ev_verify_proof_res(vok);
+                if (!ev_word) {
+                    fprintf(stderr,
+                            "[ixosd-native] FATAL: OOM marshaling MON_EV_VERIFY_PROOF_RES\n");
                     ixos_tender_reply_c(active_req_id, -12LL, 0ULL, 0ULL, 0ULL,
                                         "ERR monitor OOM", false);
                     return NULL;
@@ -1252,7 +1568,13 @@ int main(int argc, char **argv) {
     const char *store_dir    = "";
     const char *mount_dir    = "";
     bool        mount_ro     = false;
+    const char *gpu_dev      = "";
+    bool        net_enabled  = false;
+    bool        net_allow_external = false;
+    uint64_t    net_port_min = 1ULL;
+    uint64_t    net_port_max = 65535ULL;
     bool        dev_unsigned = false;
+    uint64_t    pinned_vk[4] = { 0x51ULL, 0x52ULL, 0x53ULL, 0x54ULL };
 
     for (int i = 1; i < argc; i++) {
         const char *flag = argv[i];
@@ -1309,6 +1631,55 @@ int main(int argc, char **argv) {
             mount_dir = argv[++i];
         } else if (strcmp(flag, "--mount-ro") == 0) {
             mount_ro = true;
+        } else if (strcmp(flag, "--gpu-dev") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing argument for --gpu-dev\n");
+                return 2;
+            }
+            gpu_dev = argv[++i];
+        } else if (strcmp(flag, "--net-loopback") == 0) {
+            net_enabled        = true;
+            net_allow_external = false;
+        } else if (strcmp(flag, "--net-allow-all") == 0) {
+            net_enabled        = true;
+            net_allow_external = true;
+        } else if (strcmp(flag, "--net-port-range") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing argument for --net-port-range\n");
+                return 2;
+            }
+            const char *spec  = argv[++i];
+            const char *colon = strchr(spec, ':');
+            if (!colon || colon == spec || colon[1] == '\0') {
+                fprintf(stderr, "invalid --net-port-range '%s' (expected MIN:MAX)\n", spec);
+                return 2;
+            }
+            size_t min_len = (size_t)(colon - spec);
+            char min_buf[32];
+            if (min_len >= sizeof(min_buf)) {
+                fprintf(stderr, "invalid --net-port-range '%s'\n", spec);
+                return 2;
+            }
+            memcpy(min_buf, spec, min_len);
+            min_buf[min_len] = '\0';
+            uint64_t pmin = 0, pmax = 0;
+            if (!parse_u64_strict(min_buf, &pmin) ||
+                !parse_u64_strict(colon + 1, &pmax) ||
+                pmin > pmax || pmax > 65535ULL) {
+                fprintf(stderr,
+                        "invalid --net-port-range '%s' (must satisfy 0 <= MIN <= MAX <= 65535)\n",
+                        spec);
+                return 2;
+            }
+            net_port_min = pmin;
+            net_port_max = pmax;
+        } else if (strcmp(flag, "--pinned-vk") == 0) {
+            if (i + 1 >= argc || !parse_digest_hex64(argv[i + 1], pinned_vk)) {
+                fprintf(stderr, "invalid 64-hex --pinned-vk '%s'\n",
+                        (i + 1 < argc) ? argv[i + 1] : "");
+                return 2;
+            }
+            i++;
         } else if (strcmp(flag, "--dev-allow-unsigned") == 0) {
             dev_unsigned = true;
         } else {
@@ -1341,6 +1712,24 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    if (gpu_dev[0] != '\0') {
+        if (ixos_tender_set_gpu_dev_c(gpu_dev) != 0) {
+            fprintf(stderr, "[ixosd-native] FATAL: failed to open --gpu-dev '%s'\n",
+                    gpu_dev);
+            ixos_tender_stop_c();
+            return 1;
+        }
+    }
+    if (net_enabled) {
+        if (!ixos_tender_set_net_config_c(true, net_allow_external,
+                                          net_port_min, net_port_max)) {
+            fprintf(stderr,
+                    "[ixosd-native] FATAL: failed to configure networking (ports %" PRIu64 ":%" PRIu64 ")\n",
+                    net_port_min, net_port_max);
+            ixos_tender_stop_c();
+            return 1;
+        }
+    }
 
     /* Run the Monitor reactor on a dedicated pthread with guaranteed 64 MiB stack. */
     MonitorThreadArgs mon_args;
@@ -1351,6 +1740,7 @@ int main(int argc, char **argv) {
     mon_args.dev_unsigned = dev_unsigned;
     mon_args.window_base  = window_base;
     mon_args.pool_base    = pool_base;
+    memcpy(mon_args.pinned_vk, pinned_vk, sizeof(pinned_vk));
     mon_args.socket_path  = socket_path;
     mon_args.exit_code    = 1;
 

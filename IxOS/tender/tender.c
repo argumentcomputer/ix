@@ -16,6 +16,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -25,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -37,7 +41,14 @@
 #include <lean/lean.h>
 #endif
 #include "ixos_abi.h"
+#include "ixos_net_abi.h"
+#include "ixos_gpu_abi.h"
+#include "ixos_gpu_hw.h"
 #include "tender_core.h"
+
+_Static_assert(IXOS_GPU_MMAP_PROT_READ == PROT_READ &&
+               IXOS_GPU_MMAP_PROT_WRITE == PROT_WRITE,
+               "ixos_gpu_hw.h prot constants must match Linux PROT_READ/PROT_WRITE");
 
 #ifndef IXOS_TENDER_NO_LEAN
 /* From blake3_mini.c */
@@ -74,6 +85,8 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t
 #define MAX_SIPS          4096
 #define MAX_CORES         256
 #define MAX_RPC_SLOTS     512
+#define MAX_NET_SOCKS     64
+#define MAX_GPU_MMAPS     16
 
 /* Exact layout matching `trampoline.S`! (384 bytes: 14 GPRs + 16 XMMs + stub_or_ret + ret_rip) */
 typedef struct {
@@ -156,6 +169,7 @@ static struct {
     uint8_t        *code_window;
     size_t          code_bump;
     uint8_t        *slab_pool;
+    uint64_t       *slab_rw_owner; /* per-slab atomic SipId owner (UINT64_MAX = none) */
     uint64_t        num_slabs;
     uint64_t        num_cores;
     uint64_t        fuel_quantum;
@@ -165,6 +179,25 @@ static struct {
     bool            mount_ro;
     uint64_t        fs_holder_sip;
     uint64_t        fs_tmp_seq;
+    bool            net_enabled;
+    bool            net_allow_external;
+    uint64_t        net_port_min;
+    uint64_t        net_port_max;
+    uint64_t        net_holder_sip; /* atomic SipId (UINT64_MAX = none) */
+    pthread_mutex_t net_mu;
+    pthread_cond_t  net_waiters_cv;
+    uint64_t        net_waiters;
+    int             net_fds[MAX_NET_SOCKS];
+    int             net_epfd;
+    int                      gpu_dev_fd;
+    struct ixos_gpu_dev_info gpu_info;
+    uint64_t                 gpu_holder_sip; /* atomic SipId (UINT64_MAX = none) */
+    pthread_mutex_t          gpu_mmap_lock;
+    struct {
+        void  *addr;
+        size_t len;
+        int    in_use;
+    } gpu_mmaps[MAX_GPU_MMAPS];
     int             listen_fd;
     pthread_t       ctl_thread;
     volatile bool   shutting_down;
@@ -186,6 +219,51 @@ static struct {
 
 static size_t align_up_sz(size_t n, size_t a) {
     return (n + a - 1) & ~(a - 1);
+}
+
+static bool slab_idx_of_base(uint64_t base, uint64_t *out_idx) {
+    if (!G.slab_pool || !G.slab_rw_owner || G.num_slabs == 0ULL) return false;
+    uint64_t pool_lo = (uint64_t)(uintptr_t)G.slab_pool;
+    uint64_t pool_hi = pool_lo + G.num_slabs * SLAB_BYTES;
+    if (base < pool_lo || base >= pool_hi) return false;
+    uint64_t delta = base - pool_lo;
+    if ((delta & (SLAB_BYTES - 1ULL)) != 0ULL) return false;
+    *out_idx = delta / SLAB_BYTES;
+    return true;
+}
+
+static void slab_owner_set_base(uint64_t base, uint64_t sip_id) {
+    uint64_t idx = 0ULL;
+    if (sip_id != UINT64_MAX && slab_idx_of_base(base, &idx)) {
+        __atomic_store_n(&G.slab_rw_owner[idx], sip_id, __ATOMIC_RELEASE);
+    }
+}
+
+static void slab_owner_clear_if(uint64_t base, uint64_t expected_sip_id) {
+    uint64_t idx = 0ULL;
+    if (slab_idx_of_base(base, &idx)) {
+        uint64_t exp = expected_sip_id;
+        (void)__atomic_compare_exchange_n(&G.slab_rw_owner[idx], &exp, UINT64_MAX,
+                                          false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    }
+}
+
+static void slab_owner_transfer_if(uint64_t base, uint64_t from_sip, uint64_t to_sip) {
+    uint64_t idx = 0ULL;
+    if (to_sip != UINT64_MAX && slab_idx_of_base(base, &idx)) {
+        uint64_t exp = from_sip;
+        (void)__atomic_compare_exchange_n(&G.slab_rw_owner[idx], &exp, to_sip,
+                                          false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    }
+}
+
+static void slab_owner_clear_all_for_sip(uint64_t sip_id) {
+    if (!G.slab_rw_owner || sip_id == UINT64_MAX) return;
+    for (uint64_t i = 0; i < G.num_slabs; i++) {
+        uint64_t exp = sip_id;
+        (void)__atomic_compare_exchange_n(&G.slab_rw_owner[i], &exp, UINT64_MAX,
+                                          false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    }
 }
 
 /* Submit a synchronous RPC to the Lean Monitor thread and block until Lean replies. */
@@ -592,11 +670,1110 @@ static int64_t handle_sip_fs_io(uint64_t sip_id, uint64_t op,
     return -ENOSYS;
 }
 
+/* ---------- Stage 1/2A Capability-Confined Linux Host-Network Backend ---------- */
+
+static int net_ensure_epfd_locked(void) {
+    if (G.net_epfd < 0) {
+        int epfd = epoll_create1(EPOLL_CLOEXEC);
+        if (epfd >= 0) {
+            G.net_epfd = epfd;
+        }
+    }
+    return G.net_epfd;
+}
+
+static void net_close_slot_locked(int idx) {
+    if (idx < 0 || idx >= MAX_NET_SOCKS) return;
+    int fd = G.net_fds[idx];
+    if (fd >= 0) {
+        if (G.net_epfd >= 0) {
+            (void)epoll_ctl(G.net_epfd, EPOLL_CTL_DEL, fd, NULL);
+        }
+        G.net_fds[idx] = -1;
+        close(fd);
+    }
+}
+
+static void net_close_all_fds_locked(void) {
+    while (G.net_waiters > 0ULL) {
+        pthread_cond_wait(&G.net_waiters_cv, &G.net_mu);
+    }
+    for (int i = 0; i < MAX_NET_SOCKS; i++) {
+        net_close_slot_locked(i);
+    }
+    if (G.net_epfd >= 0) {
+        close(G.net_epfd);
+        G.net_epfd = -1;
+    }
+}
+
+static uint64_t net_alloc_slot_locked(int fd) {
+    for (int i = 0; i < MAX_NET_SOCKS; i++) {
+        if (G.net_fds[i] < 0) {
+            uint64_t h = (uint64_t)(i + 1);
+            int epfd = net_ensure_epfd_locked();
+            if (epfd < 0) return 0ULL;
+            struct epoll_event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.events   = EPOLLIN | EPOLLERR | EPOLLHUP | EPOLLRDHUP;
+            ev.data.u64 = h;
+            if (epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) < 0) {
+                return 0ULL;
+            }
+            G.net_fds[i] = fd;
+            return h;
+        }
+    }
+    return 0ULL;
+}
+
+static int net_get_fd_locked(uint64_t handle) {
+    if (handle == 0ULL || handle > (uint64_t)MAX_NET_SOCKS) return -1;
+    return G.net_fds[handle - 1ULL];
+}
+
+static inline bool net_is_holder_authorized(uint64_t sip_id) {
+    uint64_t holder = __atomic_load_n(&G.net_holder_sip, __ATOMIC_ACQUIRE);
+    bool enabled    = __atomic_load_n(&G.net_enabled, __ATOMIC_ACQUIRE);
+    return enabled && holder != UINT64_MAX && holder == sip_id;
+}
+
+static void net6_words_to_in6(const uint64_t ip6[4], struct in6_addr *dst) {
+    for (int i = 0; i < 4; i++) {
+        uint32_t w = (uint32_t)ip6[i];
+        dst->s6_addr[i * 4 + 0] = (uint8_t)(w >> 24);
+        dst->s6_addr[i * 4 + 1] = (uint8_t)(w >> 16);
+        dst->s6_addr[i * 4 + 2] = (uint8_t)(w >> 8);
+        dst->s6_addr[i * 4 + 3] = (uint8_t)(w);
+    }
+}
+
+static void net6_in6_to_words(const struct in6_addr *src, uint64_t ip6[4]) {
+    for (int i = 0; i < 4; i++) {
+        ip6[i] = ((uint64_t)src->s6_addr[i * 4 + 0] << 24) |
+                 ((uint64_t)src->s6_addr[i * 4 + 1] << 16) |
+                 ((uint64_t)src->s6_addr[i * 4 + 2] << 8)  |
+                 ((uint64_t)src->s6_addr[i * 4 + 3]);
+    }
+}
+
+static int64_t net_policy_check(uint64_t ip4, uint64_t port, bool allow_zero_port) {
+    if (ip4 > 0xFFFFFFFFULL) return -EINVAL;
+    if (!G.net_allow_external && !ixos_net_is_loopback(ip4)) {
+        return -EACCES;
+    }
+    if (port > 65535ULL) return -EACCES;
+    if (port == 0ULL) {
+        return allow_zero_port ? 0 : -EACCES;
+    }
+    if (port < G.net_port_min || port > G.net_port_max) {
+        return -EACCES;
+    }
+    return 0;
+}
+
+static int64_t net6_policy_check(const uint64_t ip6[4], uint64_t port, bool allow_zero_port) {
+    if (!ip6) return -EINVAL;
+    for (int i = 0; i < 4; i++) {
+        if (ip6[i] > 0xFFFFFFFFULL) return -EINVAL;
+    }
+    if (!G.net_allow_external) {
+        if (ixos_net_is_ipv4_mapped(ip6)) return -EACCES;
+        if (!ixos_net_is_ipv6_loopback(ip6)) return -EACCES;
+    }
+    if (port > 65535ULL) return -EACCES;
+    if (port == 0ULL) {
+        return allow_zero_port ? 0 : -EACCES;
+    }
+    if (port < G.net_port_min || port > G.net_port_max) {
+        return -EACCES;
+    }
+    return 0;
+}
+
+static int64_t handle_sip_net_io(uint64_t sip_id, uint64_t op,
+                                 uint64_t a1, uint64_t a2, uint64_t a3) {
+    /* Monitor-enforced capability gate: ONLY the unique `netHolder` SIP may touch host net! */
+    if (!net_is_holder_authorized(sip_id)) {
+        return -EPERM;
+    }
+
+    if (op == IXOS_IO_NET_INFO) {
+        if (a2 == 0ULL || a3 < sizeof(struct ixos_net_host_info)) return -EINVAL;
+        struct ixos_net_host_info *info = (struct ixos_net_host_info *)(uintptr_t)a2;
+        uint64_t active = 0ULL;
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        for (int i = 0; i < MAX_NET_SOCKS; i++) {
+            if (G.net_fds[i] >= 0) active++;
+        }
+        info->backend_kind   = IXOS_NET_BACKEND_LINUX_SOCK;
+        info->allow_mask     = G.net_allow_external ? IXOS_NET_CAP_DUAL_ALL : IXOS_NET_CAP_LOOPBACK_DUAL;
+        info->port_min       = G.net_port_min;
+        info->port_max       = G.net_port_max;
+        info->max_sockets    = (uint64_t)MAX_NET_SOCKS;
+        info->active_sockets = active;
+        pthread_mutex_unlock(&G.net_mu);
+        return 0;
+    } else if (op == IXOS_IO_NET_TCP_LISTEN) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net_bind_out)) return -EINVAL;
+        const struct ixos_net_addr_req *req = (const struct ixos_net_addr_req *)(uintptr_t)a1;
+        struct ixos_net_bind_out *out       = (struct ixos_net_bind_out *)(uintptr_t)a2;
+        int64_t prc = net_policy_check(req->ip4, req->port, true);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof(sin));
+        sin.sin_family      = AF_INET;
+        sin.sin_addr.s_addr = htonl((uint32_t)req->ip4);
+        sin.sin_port        = htons((uint16_t)req->port);
+        if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        struct sockaddr_in bound;
+        socklen_t blen = sizeof(bound);
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(fd, (struct sockaddr *)&bound, &blen) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        uint64_t bound_port = (uint64_t)ntohs(bound.sin_port);
+        /* Enforce configured port range even when req->port == 0 (OS ephemeral allocation). */
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            close(fd);
+            return -EACCES;
+        }
+        int backlog = (req->backlog == 0ULL) ? 16 :
+                      ((req->backlog > 128ULL) ? 128 : (int)req->backlog);
+        if (listen(fd, backlog) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EACCES;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle = h;
+        out->bound_ip4   = (uint64_t)ntohl(bound.sin_addr.s_addr);
+        out->bound_port  = bound_port;
+        return 0;
+    } else if (op == IXOS_IO_NET_TCP_ACCEPT) {
+        if (a2 == 0ULL || a3 < sizeof(struct ixos_net_accept_out)) return -EINVAL;
+        struct ixos_net_accept_out *out = (struct ixos_net_accept_out *)(uintptr_t)a2;
+        union {
+            struct sockaddr     sa;
+            struct sockaddr_in  in4;
+            struct sockaddr_in6 in6;
+        } peer;
+        socklen_t plen = sizeof(peer);
+        memset(&peer, 0, sizeof(peer));
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int lfd = net_get_fd_locked(a1);
+        if (lfd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        int cfd;
+        do {
+            cfd = accept4(lfd, &peer.sa, &plen, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        } while (cfd < 0 && errno == EINTR);
+        if (cfd < 0) {
+            int e = errno;
+            pthread_mutex_unlock(&G.net_mu);
+            return -e;
+        }
+        int one = 1;
+        (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        uint64_t ch = net_alloc_slot_locked(cfd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (ch == 0ULL) {
+            close(cfd);
+            return -EMFILE;
+        }
+        out->conn_handle = ch;
+        if (peer.sa.sa_family == AF_INET) {
+            out->peer_ip4  = (uint64_t)ntohl(peer.in4.sin_addr.s_addr);
+            out->peer_port = (uint64_t)ntohs(peer.in4.sin_port);
+        } else if (peer.sa.sa_family == AF_INET6) {
+            uint64_t pip6[4];
+            net6_in6_to_words(&peer.in6.sin6_addr, pip6);
+            out->peer_ip4  = ixos_net_is_ipv6_loopback(pip6) ? IXOS_NET_IPV4_LOOPBACK : 0ULL;
+            out->peer_port = (uint64_t)ntohs(peer.in6.sin6_port);
+        } else {
+            out->peer_ip4  = 0ULL;
+            out->peer_port = 0ULL;
+        }
+        return 0;
+    } else if (op == IXOS_IO_NET_TCP_CONNECT) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net_bind_out)) return -EINVAL;
+        const struct ixos_net_addr_req *req = (const struct ixos_net_addr_req *)(uintptr_t)a1;
+        struct ixos_net_bind_out *out       = (struct ixos_net_bind_out *)(uintptr_t)a2;
+        int64_t prc = net_policy_check(req->ip4, req->port, false);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof(sin));
+        sin.sin_family      = AF_INET;
+        sin.sin_addr.s_addr = htonl((uint32_t)req->ip4);
+        sin.sin_port        = htons((uint16_t)req->port);
+        int rc = connect(fd, (struct sockaddr *)&sin, sizeof(sin));
+        if (rc < 0) {
+            int e = errno;
+            if (e == EINPROGRESS) {
+                struct pollfd pfd;
+                pfd.fd      = fd;
+                pfd.events  = POLLOUT;
+                pfd.revents = 0;
+                int pr;
+                do {
+                    pr = poll(&pfd, 1, 200);
+                } while (pr < 0 && errno == EINTR);
+                if (pr == 0) {
+                    close(fd);
+                    return -ETIMEDOUT;
+                }
+                if (pr < 0) {
+                    int pe = errno;
+                    close(fd);
+                    return -pe;
+                }
+                int so_err = 0;
+                socklen_t slen = sizeof(so_err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) < 0) {
+                    int ge = errno;
+                    close(fd);
+                    return -ge;
+                }
+                if (so_err != 0) {
+                    close(fd);
+                    return -so_err;
+                }
+            } else {
+                close(fd);
+                return -e;
+            }
+        }
+        struct sockaddr_in local;
+        socklen_t llen = sizeof(local);
+        memset(&local, 0, sizeof(local));
+        uint64_t lip4 = 0ULL, lport = 0ULL;
+        if (getsockname(fd, (struct sockaddr *)&local, &llen) == 0) {
+            lip4  = (uint64_t)ntohl(local.sin_addr.s_addr);
+            lport = (uint64_t)ntohs(local.sin_port);
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle = h;
+        out->bound_ip4   = lip4;
+        out->bound_port  = lport;
+        return 0;
+    } else if (op == IXOS_IO_NET_SEND) {
+        if (a3 > 0ULL && a2 == 0ULL) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        uint8_t dummy = 0;
+        const void *buf = (a2 != 0ULL) ? (const void *)(uintptr_t)a2 : (const void *)&dummy;
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(a1);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = sendto(fd, buf, (size_t)a3, MSG_NOSIGNAL | MSG_DONTWAIT, NULL, 0);
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        return (n < 0) ? (int64_t)(-e) : (int64_t)n;
+    } else if (op == IXOS_IO_NET_RECV) {
+        if (a3 > 0ULL && a2 == 0ULL) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        uint8_t dummy = 0;
+        void *buf = (a2 != 0ULL) ? (void *)(uintptr_t)a2 : (void *)&dummy;
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(a1);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = recvfrom(fd, buf, (size_t)a3, MSG_DONTWAIT, NULL, NULL);
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        return (n < 0) ? (int64_t)(-e) : (int64_t)n;
+    } else if (op == IXOS_IO_NET_UDP_BIND) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net_bind_out)) return -EINVAL;
+        const struct ixos_net_addr_req *req = (const struct ixos_net_addr_req *)(uintptr_t)a1;
+        struct ixos_net_bind_out *out       = (struct ixos_net_bind_out *)(uintptr_t)a2;
+        int64_t prc = net_policy_check(req->ip4, req->port, true);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof(sin));
+        sin.sin_family      = AF_INET;
+        sin.sin_addr.s_addr = htonl((uint32_t)req->ip4);
+        sin.sin_port        = htons((uint16_t)req->port);
+        if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        struct sockaddr_in bound;
+        socklen_t blen = sizeof(bound);
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(fd, (struct sockaddr *)&bound, &blen) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        uint64_t bound_port = (uint64_t)ntohs(bound.sin_port);
+        /* Enforce configured port range even when req->port == 0 (OS ephemeral allocation). */
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            close(fd);
+            return -EACCES;
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EACCES;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle = h;
+        out->bound_ip4   = (uint64_t)ntohl(bound.sin_addr.s_addr);
+        out->bound_port  = bound_port;
+        return 0;
+    } else if (op == IXOS_IO_NET_UDP_SENDTO) {
+        if (a1 == 0ULL || (a3 > 0ULL && a2 == 0ULL)) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        const struct ixos_net_dgram_req *req = (const struct ixos_net_dgram_req *)(uintptr_t)a1;
+        int64_t prc = net_policy_check(req->ip4, req->port, false);
+        if (prc < 0) return prc;
+
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof(sin));
+        sin.sin_family      = AF_INET;
+        sin.sin_addr.s_addr = htonl((uint32_t)req->ip4);
+        sin.sin_port        = htons((uint16_t)req->port);
+        uint8_t dummy = 0;
+        const void *buf = (a2 != 0ULL) ? (const void *)(uintptr_t)a2 : (const void *)&dummy;
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(req->sock_handle);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = sendto(fd, buf, (size_t)a3, MSG_NOSIGNAL | MSG_DONTWAIT,
+                       (const struct sockaddr *)&sin, sizeof(sin));
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        return (n < 0) ? (int64_t)(-e) : (int64_t)n;
+    } else if (op == IXOS_IO_NET_UDP_RECVFROM) {
+        if (a1 == 0ULL || (a3 > 0ULL && a2 == 0ULL)) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        struct ixos_net_dgram_req *req = (struct ixos_net_dgram_req *)(uintptr_t)a1;
+        struct sockaddr_in sin;
+        socklen_t slen = sizeof(sin);
+        memset(&sin, 0, sizeof(sin));
+        uint8_t dummy = 0;
+        void *buf = (a2 != 0ULL) ? (void *)(uintptr_t)a2 : (void *)&dummy;
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(req->sock_handle);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = recvfrom(fd, buf, (size_t)a3, MSG_DONTWAIT,
+                         (struct sockaddr *)&sin, &slen);
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        if (n < 0) return (int64_t)(-e);
+        req->ip4  = (uint64_t)ntohl(sin.sin_addr.s_addr);
+        req->port = (uint64_t)ntohs(sin.sin_port);
+        return (int64_t)n;
+    } else if (op == IXOS_IO_NET_POLL) {
+        if (a3 == 0ULL) return 0;
+        if (a2 == 0ULL || a3 > (uint64_t)MAX_NET_SOCKS) return -EINVAL;
+        int timeout_ms = (a1 > 25ULL) ? 25 : (int)a1;
+        struct ixos_net_poll_entry *ents = (struct ixos_net_poll_entry *)(uintptr_t)a2;
+        struct pollfd pfds[MAX_NET_SOCKS];
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        for (uint64_t i = 0; i < a3; i++) {
+            int fd = net_get_fd_locked(ents[i].sock_handle);
+            if (fd < 0) {
+                pthread_mutex_unlock(&G.net_mu);
+                return -EBADF;
+            }
+            pfds[i].fd = fd;
+            short ev = 0;
+            if ((ents[i].events & IXOS_NET_POLL_IN)  != 0ULL) ev |= POLLIN;
+            if ((ents[i].events & IXOS_NET_POLL_OUT) != 0ULL) ev |= POLLOUT;
+            pfds[i].events  = ev;
+            pfds[i].revents = 0;
+        }
+        G.net_waiters++;
+        pthread_mutex_unlock(&G.net_mu);
+
+        int pr;
+        do {
+            pr = poll(pfds, (nfds_t)a3, timeout_ms);
+        } while (pr < 0 && errno == EINTR && !G.shutting_down);
+        int e = errno;
+
+        pthread_mutex_lock(&G.net_mu);
+        G.net_waiters--;
+        if (G.net_waiters == 0ULL) {
+            pthread_cond_broadcast(&G.net_waiters_cv);
+        }
+        bool still_holder = net_is_holder_authorized(sip_id);
+        pthread_mutex_unlock(&G.net_mu);
+
+        if (!still_holder) return -EPERM;
+        if (pr < 0) return -e;
+        for (uint64_t i = 0; i < a3; i++) {
+            uint64_t rv = 0ULL;
+            if ((pfds[i].revents & POLLIN) != 0)                rv |= IXOS_NET_POLL_IN;
+            if ((pfds[i].revents & POLLOUT) != 0)               rv |= IXOS_NET_POLL_OUT;
+            if ((pfds[i].revents & (POLLERR | POLLNVAL)) != 0)  rv |= IXOS_NET_POLL_ERR;
+            if ((pfds[i].revents & (POLLHUP | POLLRDHUP)) != 0) rv |= IXOS_NET_POLL_HUP;
+            ents[i].revents = rv;
+        }
+        return (int64_t)pr;
+    } else if (op == IXOS_IO_NET_CLOSE) {
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        if (a1 == 0ULL || a1 > (uint64_t)MAX_NET_SOCKS || G.net_fds[a1 - 1ULL] < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        net_close_slot_locked((int)(a1 - 1ULL));
+        pthread_mutex_unlock(&G.net_mu);
+        return 0;
+    } else if (op == IXOS_IO_NET_EPOLL_WAIT) {
+        if (a3 == 0ULL) return 0;
+        if (a2 == 0ULL) return -EINVAL;
+        int timeout_ms = (a1 > 20ULL) ? 20 : (int)a1;
+        uint64_t max_entries = (a3 > (uint64_t)MAX_NET_SOCKS) ? (uint64_t)MAX_NET_SOCKS : a3;
+        struct ixos_net_poll_entry *ents = (struct ixos_net_poll_entry *)(uintptr_t)a2;
+        struct epoll_event evs[MAX_NET_SOCKS];
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int epfd = net_ensure_epfd_locked();
+        if (epfd < 0) {
+            int e = errno;
+            pthread_mutex_unlock(&G.net_mu);
+            return -e;
+        }
+        G.net_waiters++;
+        pthread_mutex_unlock(&G.net_mu);
+
+        int nr;
+        do {
+            nr = epoll_wait(epfd, evs, (int)max_entries, timeout_ms);
+        } while (nr < 0 && errno == EINTR && !G.shutting_down);
+        int e = errno;
+
+        pthread_mutex_lock(&G.net_mu);
+        G.net_waiters--;
+        if (G.net_waiters == 0ULL) {
+            pthread_cond_broadcast(&G.net_waiters_cv);
+        }
+        bool still_holder = net_is_holder_authorized(sip_id);
+        pthread_mutex_unlock(&G.net_mu);
+
+        if (!still_holder) return -EPERM;
+        if (nr < 0) return -e;
+        for (int i = 0; i < nr; i++) {
+            uint64_t rv = 0ULL;
+            uint32_t ev = evs[i].events;
+            if ((ev & EPOLLIN) != 0U)                 rv |= IXOS_NET_POLL_IN;
+            if ((ev & EPOLLOUT) != 0U)                rv |= IXOS_NET_POLL_OUT;
+            if ((ev & EPOLLERR) != 0U)                rv |= IXOS_NET_POLL_ERR;
+            if ((ev & (EPOLLHUP | EPOLLRDHUP)) != 0U) rv |= IXOS_NET_POLL_HUP;
+            ents[i].sock_handle = evs[i].data.u64;
+            ents[i].events      = IXOS_NET_POLL_IN;
+            ents[i].revents     = rv;
+        }
+        return (int64_t)nr;
+    } else if (op == IXOS_IO_NET_TCP6_LISTEN) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net6_bind_out)) return -EINVAL;
+        const struct ixos_net6_addr_req *req = (const struct ixos_net6_addr_req *)(uintptr_t)a1;
+        struct ixos_net6_bind_out *out       = (struct ixos_net6_bind_out *)(uintptr_t)a2;
+        int64_t prc = net6_policy_check(req->ip6, req->port, true);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+        struct sockaddr_in6 sin6;
+        memset(&sin6, 0, sizeof(sin6));
+        sin6.sin6_family = AF_INET6;
+        sin6.sin6_port   = htons((uint16_t)req->port);
+        net6_words_to_in6(req->ip6, &sin6.sin6_addr);
+        if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        struct sockaddr_in6 bound;
+        socklen_t blen = sizeof(bound);
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(fd, (struct sockaddr *)&bound, &blen) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        uint64_t bound_port = (uint64_t)ntohs(bound.sin6_port);
+        /* Enforce configured port range even when req->port == 0 (OS ephemeral allocation). */
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            close(fd);
+            return -EACCES;
+        }
+        int backlog = (req->backlog == 0ULL) ? 16 :
+                      ((req->backlog > 128ULL) ? 128 : (int)req->backlog);
+        if (listen(fd, backlog) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EACCES;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle = h;
+        net6_in6_to_words(&bound.sin6_addr, out->bound_ip6);
+        out->bound_port  = bound_port;
+        return 0;
+    } else if (op == IXOS_IO_NET_TCP6_CONNECT) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net6_bind_out)) return -EINVAL;
+        const struct ixos_net6_addr_req *req = (const struct ixos_net6_addr_req *)(uintptr_t)a1;
+        struct ixos_net6_bind_out *out       = (struct ixos_net6_bind_out *)(uintptr_t)a2;
+        int64_t prc = net6_policy_check(req->ip6, req->port, false);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+
+        struct sockaddr_in6 sin6;
+        memset(&sin6, 0, sizeof(sin6));
+        sin6.sin6_family = AF_INET6;
+        sin6.sin6_port   = htons((uint16_t)req->port);
+        net6_words_to_in6(req->ip6, &sin6.sin6_addr);
+        int rc = connect(fd, (struct sockaddr *)&sin6, sizeof(sin6));
+        if (rc < 0) {
+            int e = errno;
+            if (e == EINPROGRESS) {
+                struct pollfd pfd;
+                pfd.fd      = fd;
+                pfd.events  = POLLOUT;
+                pfd.revents = 0;
+                int pr;
+                do {
+                    pr = poll(&pfd, 1, 200);
+                } while (pr < 0 && errno == EINTR);
+                if (pr == 0) {
+                    close(fd);
+                    return -ETIMEDOUT;
+                }
+                if (pr < 0) {
+                    int pe = errno;
+                    close(fd);
+                    return -pe;
+                }
+                int so_err = 0;
+                socklen_t slen = sizeof(so_err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) < 0) {
+                    int ge = errno;
+                    close(fd);
+                    return -ge;
+                }
+                if (so_err != 0) {
+                    close(fd);
+                    return -so_err;
+                }
+            } else {
+                close(fd);
+                return -e;
+            }
+        }
+        struct sockaddr_in6 local;
+        socklen_t llen = sizeof(local);
+        memset(&local, 0, sizeof(local));
+        uint64_t lip6[4] = { 0ULL, 0ULL, 0ULL, 0ULL };
+        uint64_t lport = 0ULL;
+        if (getsockname(fd, (struct sockaddr *)&local, &llen) == 0) {
+            net6_in6_to_words(&local.sin6_addr, lip6);
+            lport = (uint64_t)ntohs(local.sin6_port);
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle  = h;
+        out->bound_ip6[0] = lip6[0];
+        out->bound_ip6[1] = lip6[1];
+        out->bound_ip6[2] = lip6[2];
+        out->bound_ip6[3] = lip6[3];
+        out->bound_port   = lport;
+        return 0;
+    } else if (op == IXOS_IO_NET_UDP6_BIND) {
+        if (a1 == 0ULL || a2 == 0ULL || a3 < sizeof(struct ixos_net6_bind_out)) return -EINVAL;
+        const struct ixos_net6_addr_req *req = (const struct ixos_net6_addr_req *)(uintptr_t)a1;
+        struct ixos_net6_bind_out *out       = (struct ixos_net6_bind_out *)(uintptr_t)a2;
+        int64_t prc = net6_policy_check(req->ip6, req->port, true);
+        if (prc < 0) return prc;
+
+        int fd = socket(AF_INET6, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return -errno;
+        int one = 1;
+        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+        struct sockaddr_in6 sin6;
+        memset(&sin6, 0, sizeof(sin6));
+        sin6.sin6_family = AF_INET6;
+        sin6.sin6_port   = htons((uint16_t)req->port);
+        net6_words_to_in6(req->ip6, &sin6.sin6_addr);
+        if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        struct sockaddr_in6 bound;
+        socklen_t blen = sizeof(bound);
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(fd, (struct sockaddr *)&bound, &blen) < 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        uint64_t bound_port = (uint64_t)ntohs(bound.sin6_port);
+        /* Enforce configured port range even when req->port == 0 (OS ephemeral allocation). */
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            close(fd);
+            return -EACCES;
+        }
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EPERM;
+        }
+        if (bound_port < G.net_port_min || bound_port > G.net_port_max) {
+            pthread_mutex_unlock(&G.net_mu);
+            close(fd);
+            return -EACCES;
+        }
+        uint64_t h = net_alloc_slot_locked(fd);
+        pthread_mutex_unlock(&G.net_mu);
+        if (h == 0ULL) {
+            close(fd);
+            return -EMFILE;
+        }
+        out->sock_handle = h;
+        net6_in6_to_words(&bound.sin6_addr, out->bound_ip6);
+        out->bound_port  = bound_port;
+        return 0;
+    } else if (op == IXOS_IO_NET_UDP6_SENDTO) {
+        if (a1 == 0ULL || (a3 > 0ULL && a2 == 0ULL)) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        const struct ixos_net6_dgram_req *req = (const struct ixos_net6_dgram_req *)(uintptr_t)a1;
+        int64_t prc = net6_policy_check(req->ip6, req->port, false);
+        if (prc < 0) return prc;
+
+        struct sockaddr_in6 sin6;
+        memset(&sin6, 0, sizeof(sin6));
+        sin6.sin6_family = AF_INET6;
+        sin6.sin6_port   = htons((uint16_t)req->port);
+        net6_words_to_in6(req->ip6, &sin6.sin6_addr);
+        uint8_t dummy = 0;
+        const void *buf = (a2 != 0ULL) ? (const void *)(uintptr_t)a2 : (const void *)&dummy;
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(req->sock_handle);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = sendto(fd, buf, (size_t)a3, MSG_NOSIGNAL | MSG_DONTWAIT,
+                       (const struct sockaddr *)&sin6, sizeof(sin6));
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        return (n < 0) ? (int64_t)(-e) : (int64_t)n;
+    } else if (op == IXOS_IO_NET_UDP6_RECVFROM) {
+        if (a1 == 0ULL || (a3 > 0ULL && a2 == 0ULL)) return -EINVAL;
+        if (a3 > SLAB_BYTES) a3 = SLAB_BYTES;
+        struct ixos_net6_dgram_req *req = (struct ixos_net6_dgram_req *)(uintptr_t)a1;
+        struct sockaddr_in6 sin6;
+        socklen_t slen = sizeof(sin6);
+        memset(&sin6, 0, sizeof(sin6));
+        uint8_t dummy = 0;
+        void *buf = (a2 != 0ULL) ? (void *)(uintptr_t)a2 : (void *)&dummy;
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(req->sock_handle);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = recvfrom(fd, buf, (size_t)a3, MSG_DONTWAIT,
+                         (struct sockaddr *)&sin6, &slen);
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        if (n < 0) return (int64_t)(-e);
+        net6_in6_to_words(&sin6.sin6_addr, req->ip6);
+        req->port = (uint64_t)ntohs(sin6.sin6_port);
+        return (int64_t)n;
+    } else if (op == IXOS_IO_NET_RX_DMA_RECV) {
+        if (!G.slab_pool || !G.slab_rw_owner || G.num_slabs == 0ULL || a2 == 0ULL) return -EFAULT;
+        uint64_t pool_lo = (uint64_t)(uintptr_t)G.slab_pool;
+        uint64_t pool_hi = pool_lo + G.num_slabs * SLAB_BYTES;
+        if (a2 < pool_lo || a2 >= pool_hi) return -EFAULT;
+        uint64_t slab_idx = (a2 - pool_lo) / SLAB_BYTES;
+        uint64_t slab_off = (a2 - pool_lo) & (SLAB_BYTES - 1ULL);
+        if (a3 > SLAB_BYTES || a3 > SLAB_BYTES - slab_off) return -EFAULT;
+        /* Verify the destination slab is privately writable-owned by `sip_id`. */
+        if (__atomic_load_n(&G.slab_rw_owner[slab_idx], __ATOMIC_ACQUIRE) != sip_id) {
+            return -EPERM;
+        }
+
+        pthread_mutex_lock(&G.net_mu);
+        if (!net_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        if (__atomic_load_n(&G.slab_rw_owner[slab_idx], __ATOMIC_ACQUIRE) != sip_id) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EPERM;
+        }
+        int fd = net_get_fd_locked(a1);
+        if (fd < 0) {
+            pthread_mutex_unlock(&G.net_mu);
+            return -EBADF;
+        }
+        ssize_t n;
+        do {
+            n = recvfrom(fd, (void *)(uintptr_t)a2, (size_t)a3, MSG_DONTWAIT, NULL, NULL);
+        } while (n < 0 && errno == EINTR);
+        int e = errno;
+        pthread_mutex_unlock(&G.net_mu);
+        return (n < 0) ? (int64_t)(-e) : (int64_t)n;
+    }
+    return -ENOSYS;
+}
+
+/* ---------- Stage 1 Capability-Confined GPU Hardware Bridge ---------- */
+
+static void gpu_info_reset_sw(struct ixos_gpu_dev_info *info) {
+    memset(info, 0, sizeof(*info));
+    info->backend_kind       = IXOS_GPU_BACKEND_SW;
+    info->has_drm_fd         = 0ULL;
+    info->drm_major          = 0ULL;
+    info->drm_minor          = 0ULL;
+    info->max_vram_bytes     = 16ULL * 1024ULL * 1024ULL;
+    info->max_workgroup_size = 256ULL;
+    info->caps_mask          = IXOS_GPU_CAP_COMPUTE_SW;
+    snprintf(info->driver_name, sizeof(info->driver_name), "%s", "ixos-sw-simt");
+}
+
+static void gpu_unmap_all_bos(void) {
+    pthread_mutex_lock(&G.gpu_mmap_lock);
+    for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+        if (G.gpu_mmaps[i].in_use) {
+            if (G.gpu_mmaps[i].addr && G.gpu_mmaps[i].len > 0) {
+                (void)munmap(G.gpu_mmaps[i].addr, G.gpu_mmaps[i].len);
+            }
+            G.gpu_mmaps[i].addr   = NULL;
+            G.gpu_mmaps[i].len    = 0;
+            G.gpu_mmaps[i].in_use = 0;
+        }
+    }
+    pthread_mutex_unlock(&G.gpu_mmap_lock);
+}
+
+static inline bool gpu_is_holder_authorized(uint64_t sip_id) {
+    uint64_t holder = __atomic_load_n(&G.gpu_holder_sip, __ATOMIC_ACQUIRE);
+    return holder != UINT64_MAX && holder == sip_id;
+}
+
+static int64_t handle_sip_gpu_io(uint64_t sip_id, uint64_t op,
+                                 uint64_t a1, uint64_t a2, uint64_t a3) {
+    /* Monitor-enforced capability gate: ONLY the unique `gpuHolder` SIP may touch GPU I/O! */
+    if (!gpu_is_holder_authorized(sip_id)) return -EPERM;
+
+    if (op == IXOS_IO_GPU_INFO) {
+        (void)a1;
+        if (a2 == 0ULL || a3 < sizeof(struct ixos_gpu_dev_info)) return -EINVAL;
+        memcpy((void *)(uintptr_t)a2, &G.gpu_info, sizeof(G.gpu_info));
+        return 0;
+    } else if (op == IXOS_IO_GPU_DRM_GET_CAP) {
+        if (G.gpu_dev_fd < 0) return -19; /* -ENODEV */
+        if (a2 == 0ULL || a3 < sizeof(uint64_t)) return -EINVAL;
+        struct ixos_drm_get_cap cap;
+        cap.capability = a1;
+        cap.value = 0ULL;
+        if (ioctl(G.gpu_dev_fd, IXOS_DRM_IOCTL_GET_CAP, &cap) < 0) {
+            return (int64_t)(-errno);
+        }
+        *(uint64_t *)(uintptr_t)a2 = cap.value;
+        return 0;
+    } else if (op == IXOS_IO_GPU_DRM_IOCTL) {
+        if (G.gpu_dev_fd < 0) return -19; /* -ENODEV */
+        uint64_t expected = ixos_gpu_drm_ioctl_expected_size(a1, G.gpu_info.backend_kind);
+        if (expected == 0ULL) return -EPERM;
+        if (a2 == 0ULL || a3 < expected) return -EINVAL;
+        int rc = ioctl(G.gpu_dev_fd, (unsigned long)a1, (void *)(uintptr_t)a2);
+        return (rc < 0) ? (int64_t)(-errno) : (int64_t)rc;
+    } else if (op == IXOS_IO_GPU_MMAP_BO) {
+        (void)a1;
+        if (G.gpu_dev_fd < 0) return -19; /* -ENODEV */
+        if (a2 == 0ULL || a3 < sizeof(struct ixos_gpu_mmap_req)) return -EINVAL;
+        struct ixos_gpu_mmap_req *req = (struct ixos_gpu_mmap_req *)(uintptr_t)a2;
+        uint64_t offset   = req->offset;
+        uint64_t length   = req->length;
+        uint64_t req_prot = req->prot;
+        req->out_addr     = 0ULL;
+
+        if (length == 0ULL || length > IXOS_GPU_MMAP_MAX_BYTES) return -EINVAL;
+        if ((offset & 4095ULL) != 0ULL ||
+            offset > 0x7FFFFFFFFFFFF000ULL - length) {
+            return -EINVAL;
+        }
+        /* Strictly restrict protection to PROT_READ or PROT_READ|PROT_WRITE (NEVER PROT_EXEC). */
+        int mmap_prot = 0;
+        if (req_prot == (uint64_t)PROT_READ) {
+            mmap_prot = PROT_READ;
+        } else if (req_prot == (uint64_t)(PROT_READ | PROT_WRITE)) {
+            mmap_prot = PROT_READ | PROT_WRITE;
+        } else {
+            return -EINVAL;
+        }
+
+        pthread_mutex_lock(&G.gpu_mmap_lock);
+        if (!gpu_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -EPERM;
+        }
+        int dev_fd = G.gpu_dev_fd;
+        if (dev_fd < 0) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -19; /* -ENODEV */
+        }
+        int slot_idx = -1;
+        for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+            if (!G.gpu_mmaps[i].in_use) {
+                slot_idx = i;
+                break;
+            }
+        }
+        if (slot_idx < 0) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -ENOMEM;
+        }
+        void *mapped = mmap(NULL, (size_t)length, mmap_prot, MAP_SHARED,
+                            dev_fd, (off_t)offset);
+        if (mapped == MAP_FAILED) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -ENOMEM;
+        }
+        G.gpu_mmaps[slot_idx].addr   = mapped;
+        G.gpu_mmaps[slot_idx].len    = (size_t)length;
+        G.gpu_mmaps[slot_idx].in_use = 1;
+        pthread_mutex_unlock(&G.gpu_mmap_lock);
+
+        req->out_addr = (uint64_t)(uintptr_t)mapped;
+        return 0;
+    } else if (op == IXOS_IO_GPU_MUNMAP_BO) {
+        (void)a2;
+        (void)a3;
+        if (a1 == 0ULL) return -ENOENT;
+        void *target = (void *)(uintptr_t)a1;
+        pthread_mutex_lock(&G.gpu_mmap_lock);
+        if (!gpu_is_holder_authorized(sip_id)) {
+            pthread_mutex_unlock(&G.gpu_mmap_lock);
+            return -EPERM;
+        }
+        for (int i = 0; i < MAX_GPU_MMAPS; i++) {
+            if (G.gpu_mmaps[i].in_use && G.gpu_mmaps[i].addr == target) {
+                size_t len = G.gpu_mmaps[i].len;
+                (void)munmap(target, len);
+                G.gpu_mmaps[i].addr   = NULL;
+                G.gpu_mmaps[i].len    = 0;
+                G.gpu_mmaps[i].in_use = 0;
+                pthread_mutex_unlock(&G.gpu_mmap_lock);
+                return 0;
+            }
+        }
+        pthread_mutex_unlock(&G.gpu_mmap_lock);
+        return -ENOENT;
+    }
+    return -ENOSYS;
+}
+
 /* Handle `ixos_io` locally on worker core without stalling the Monitor thread. */
 static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
                              uint64_t op, uint64_t fd, uint64_t buf_ptr, uint64_t len) {
     if (op >= IXOS_IO_FS_STAT && op <= IXOS_IO_FS_RENAME) {
         return handle_sip_fs_io(sip_id, op, fd, buf_ptr, len);
+    }
+    if ((op >= IXOS_IO_GPU_INFO && op <= IXOS_IO_GPU_DRM_IOCTL) ||
+        op == IXOS_IO_GPU_MMAP_BO || op == IXOS_IO_GPU_MUNMAP_BO) {
+        return handle_sip_gpu_io(sip_id, op, fd, buf_ptr, len);
+    }
+    if (op >= IXOS_IO_NET_INFO && op <= IXOS_IO_NET_RX_DMA_RECV &&
+        op != IXOS_IO_NET_PIN_SLAB && op != IXOS_IO_NET_UNPIN_SLAB) {
+        return handle_sip_net_io(sip_id, op, fd, buf_ptr, len);
     }
     if (op == IXOS_IO_READ) {
         if (fd != 0) return -EBADF;
@@ -782,6 +1959,12 @@ static void *worker_thread_main(void *arg) {
                 continue;
             }
             SipFrame *f = (SipFrame *)(uintptr_t)sip_rsp;
+            if (st_code == 0 && mk == IXOS_MSG_OWNED) {
+                uint64_t sb = (mh < G.num_slabs && G.slab_pool)
+                                  ? (uint64_t)(uintptr_t)(G.slab_pool + mh * SLAB_BYTES)
+                                  : (mv & ~(SLAB_BYTES - 1ULL));
+                slab_owner_set_base(sb, sip_id);
+            }
             if (st_code == 0 && r_out != 0) {
                 struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)r_out;
                 m->kind = mk;
@@ -807,6 +1990,12 @@ static void *worker_thread_main(void *arg) {
             }
             SipFrame *f = (SipFrame *)(uintptr_t)sip_rsp;
             if (st_code == 0) {
+                if ((r0 & 0xFFULL) == IXOS_MSG_OWNED) {
+                    uint64_t sb = (r2 < G.num_slabs && G.slab_pool)
+                                      ? (uint64_t)(uintptr_t)(G.slab_pool + r2 * SLAB_BYTES)
+                                      : (r1 & ~(SLAB_BYTES - 1ULL));
+                    slab_owner_set_base(sb, sip_id);
+                }
                 if (ra_ocid != 0) *(uint64_t *)(uintptr_t)ra_ocid = (r0 >> 8);
                 if (ra_omsg != 0) {
                     struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)ra_omsg;
@@ -893,6 +2082,7 @@ static void *worker_thread_main(void *arg) {
                 uint64_t base = 0;
                 rpc_call(REQ_SLAB_ALLOC, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
                          &st_code, &base, NULL, NULL, NULL);
+                if (st_code == 0) slab_owner_set_base(base, sip_id);
                 frame->stub_or_ret = (st_code == 0) ? base : 0ULL;
                 break;
             }
@@ -900,6 +2090,7 @@ static void *worker_thread_main(void *arg) {
                 int64_t st_code = 0;
                 rpc_call(REQ_SLAB_FREE, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
                          &st_code, NULL, NULL, NULL, NULL);
+                if (st_code == 0) slab_owner_clear_if(frame->rdi, sip_id);
                 frame->stub_or_ret = (uint64_t)st_code;
                 break;
             }
@@ -910,6 +2101,9 @@ static void *worker_thread_main(void *arg) {
                              frame->rdi, frame->rsi, frame->rdx, frame->rcx, 0, 0,
                              (const uint8_t *)(uintptr_t)frame->r8, 32,
                              &st_code, NULL, NULL, NULL, NULL);
+                    if (st_code == 0 && frame->rsi == IXOS_MSG_OWNED) {
+                        slab_owner_clear_if(frame->rdx, sip_id);
+                    }
                 }
                 frame->stub_or_ret = (uint64_t)st_code;
                 break;
@@ -941,6 +2135,12 @@ static void *worker_thread_main(void *arg) {
                     pthread_mutex_lock(&G.sip_lock);
                     slot->pending_recv = false;
                     pthread_mutex_unlock(&G.sip_lock);
+                    if (st_code == 0 && mk == IXOS_MSG_OWNED) {
+                        uint64_t sb = (mh < G.num_slabs && G.slab_pool)
+                                          ? (uint64_t)(uintptr_t)(G.slab_pool + mh * SLAB_BYTES)
+                                          : (mv & ~(SLAB_BYTES - 1ULL));
+                        slab_owner_set_base(sb, sip_id);
+                    }
                     if (st_code == 0 && r_out != 0) {
                         struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)r_out;
                         m->kind = mk;
@@ -958,6 +2158,7 @@ static void *worker_thread_main(void *arg) {
                     rpc_call(REQ_FREEZE_ARENA, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0,
                              (const uint8_t *)(uintptr_t)frame->rsi, 32,
                              &st_code, &aid, NULL, NULL, NULL);
+                    if (st_code == 0) slab_owner_clear_if(frame->rdi, sip_id);
                 }
                 frame->stub_or_ret = (st_code == 0) ? aid : (uint64_t)st_code;
                 break;
@@ -984,6 +2185,50 @@ static void *worker_thread_main(void *arg) {
                     rpc_call(REQ_MONITOR_STATS, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
                              NULL, 0, &st_code, &packed, NULL, NULL, NULL);
                     frame->stub_or_ret = (st_code == 0) ? packed : (uint64_t)st_code;
+                    break;
+                }
+                if (frame->rdi == IXOS_IO_GPU_PIN_SLAB) {
+                    if (!gpu_is_holder_authorized(sip_id)) {
+                        frame->stub_or_ret = (uint64_t)(int64_t)(-EPERM);
+                        break;
+                    }
+                    int64_t st_code = -1;
+                    rpc_call((uint32_t)REQ_GPU_PIN_SLAB, w->core_id, sip_id,
+                             frame->rdx, frame->rsi, 0, 0, 0, 0,
+                             NULL, 0, &st_code, NULL, NULL, NULL, NULL);
+                    if (st_code == 0) slab_owner_clear_if(frame->rdx, sip_id);
+                    frame->stub_or_ret = (uint64_t)st_code;
+                    break;
+                }
+                if (frame->rdi == IXOS_IO_GPU_UNPIN_SLAB) {
+                    if (!gpu_is_holder_authorized(sip_id)) {
+                        frame->stub_or_ret = (uint64_t)(int64_t)(-EPERM);
+                        break;
+                    }
+                    int64_t st_code = -1;
+                    rpc_call((uint32_t)REQ_GPU_UNPIN_SLAB, w->core_id, sip_id,
+                             frame->rdx, frame->rsi, 0, 0, 0, 0,
+                             NULL, 0, &st_code, NULL, NULL, NULL, NULL);
+                    if (st_code == 0) slab_owner_set_base(frame->rdx, sip_id);
+                    frame->stub_or_ret = (uint64_t)st_code;
+                    break;
+                }
+                if (frame->rdi == IXOS_IO_NET_PIN_SLAB) {
+                    int64_t st_code = -1;
+                    rpc_call((uint32_t)REQ_NET_PIN_SLAB, w->core_id, sip_id,
+                             frame->rsi, frame->rdx, 0, 0, 0, 0,
+                             NULL, 0, &st_code, NULL, NULL, NULL, NULL);
+                    if (st_code == 0) slab_owner_clear_if(frame->rdx, sip_id);
+                    frame->stub_or_ret = (uint64_t)st_code;
+                    break;
+                }
+                if (frame->rdi == IXOS_IO_NET_UNPIN_SLAB) {
+                    int64_t st_code = -1;
+                    rpc_call((uint32_t)REQ_NET_UNPIN_SLAB, w->core_id, sip_id,
+                             frame->rsi, frame->rdx, 0, 0, 0, 0,
+                             NULL, 0, &st_code, NULL, NULL, NULL, NULL);
+                    if (st_code == 0) slab_owner_set_base(frame->rdx, sip_id);
+                    frame->stub_or_ret = (uint64_t)st_code;
                     break;
                 }
                 int64_t res = handle_sip_io(sip_id, w->core_id,
@@ -1118,6 +2363,15 @@ static void *worker_thread_main(void *arg) {
                         rpc_call(REQ_SPAWN_TYPED, w->core_id, sip_id,
                                  frame->rdi, nargs, cap_mask, 0, 0, 0,
                                  tmp, plen, &st_code, &child_sid, NULL, NULL, NULL);
+                        if (st_code == 0 && nargs > 0) {
+                            const struct ixos_spawn_arg *sargs =
+                                (const struct ixos_spawn_arg *)(tmp + 32);
+                            for (uint64_t ai = 0; ai < nargs; ai++) {
+                                if (sargs[ai].kind == IXOS_SPAWN_ARG_OWNED) {
+                                    slab_owner_transfer_if(sargs[ai].arg0, sip_id, child_sid);
+                                }
+                            }
+                        }
                         free(tmp);
                     } else {
                         st_code = -ENOMEM;
@@ -1162,6 +2416,12 @@ static void *worker_thread_main(void *arg) {
                     slot->pending_recv_any = false;
                     pthread_mutex_unlock(&G.sip_lock);
                     if (st_code == 0) {
+                        if ((r0 & 0xFFULL) == IXOS_MSG_OWNED) {
+                            uint64_t sb = (r2 < G.num_slabs && G.slab_pool)
+                                              ? (uint64_t)(uintptr_t)(G.slab_pool + r2 * SLAB_BYTES)
+                                              : (r1 & ~(SLAB_BYTES - 1ULL));
+                            slab_owner_set_base(sb, sip_id);
+                        }
                         if (out_cid != 0) *(uint64_t *)(uintptr_t)out_cid = (r0 >> 8);
                         if (out_msg != 0) {
                             struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)out_msg;
@@ -1192,6 +2452,7 @@ static void *worker_thread_main(void *arg) {
             default: {
                 rpc_call(REQ_EXIT_SIP, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
                          NULL, NULL, NULL, NULL, NULL);
+                slab_owner_clear_all_for_sip(sip_id);
                 /* Now off the SIP's stack: safe to unmap coroutine stack! */
                 pthread_mutex_lock(&G.sip_lock);
                 if (slot->stack_mmap) {
@@ -1288,17 +2549,38 @@ bool ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
     G.fuel_quantum = 4096ULL;
     G.mount_root_fd = -1;
     __atomic_store_n(&G.fs_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    G.net_port_min = 1ULL;
+    G.net_port_max = 65535ULL;
+    __atomic_store_n(&G.net_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    G.net_epfd = -1;
+    for (int i = 0; i < MAX_NET_SOCKS; i++) {
+        G.net_fds[i] = -1;
+    }
+    G.gpu_dev_fd = -1;
+    __atomic_store_n(&G.gpu_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    gpu_info_reset_sw(&G.gpu_info);
     G.listen_fd = -1;
     if (store_dir && store_dir[0] != '\0') {
         snprintf(G.store_dir, sizeof(G.store_dir), "%s", store_dir);
     }
 
+    pthread_mutex_init(&G.net_mu, NULL);
+    pthread_cond_init(&G.net_waiters_cv, NULL);
+    pthread_mutex_init(&G.gpu_mmap_lock, NULL);
     pthread_mutex_init(&G.sip_lock, NULL);
     pthread_mutex_init(&G.mbox_lock, NULL);
     pthread_cond_init(&G.mbox_cv, NULL);
     pthread_cond_init(&G.runnable_cv, NULL);
     for (int i = 0; i < MAX_RPC_SLOTS; i++) {
         pthread_cond_init(&G.slots[i].reply_cv, NULL);
+    }
+
+    if (num_slabs > 0ULL) {
+        G.slab_rw_owner = (uint64_t *)malloc((size_t)num_slabs * sizeof(uint64_t));
+        if (!G.slab_rw_owner) goto fail;
+        for (uint64_t i = 0; i < num_slabs; i++) {
+            G.slab_rw_owner[i] = UINT64_MAX;
+        }
     }
 
     /* 1. Reserve 2 GiB W^X code window (`PROT_NONE` reservation). */
@@ -1355,6 +2637,8 @@ bool ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
     return true;
 
 fail:
+    free(G.slab_rw_owner);
+    G.slab_rw_owner = NULL;
     if (out_window_base) *out_window_base = 0;
     if (out_pool_base)   *out_pool_base   = 0;
     return false;
@@ -1377,6 +2661,137 @@ bool ixos_tender_set_mount_c(const char *mount_dir, bool read_only) {
 void ixos_tender_set_fs_holder_c(bool has_holder, uint64_t sip_id) {
     uint64_t val = (has_holder && sip_id != UINT64_MAX) ? sip_id : UINT64_MAX;
     __atomic_store_n(&G.fs_holder_sip, val, __ATOMIC_RELEASE);
+}
+
+bool ixos_tender_set_net_config_c(bool enabled, bool allow_external,
+                                  uint64_t port_min, uint64_t port_max) {
+    if (enabled && (port_min > port_max || port_max > 65535ULL)) {
+        return false;
+    }
+    pthread_mutex_lock(&G.net_mu);
+    if (!enabled) {
+        __atomic_store_n(&G.net_enabled, false, __ATOMIC_RELEASE);
+        net_close_all_fds_locked();
+        G.net_allow_external = false;
+    } else {
+        G.net_allow_external = allow_external;
+        G.net_port_min       = port_min;
+        G.net_port_max       = port_max;
+        __atomic_store_n(&G.net_enabled, true, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&G.net_mu);
+    return true;
+}
+
+void ixos_tender_set_net_holder_c(bool has_holder, uint64_t sip_id) {
+    pthread_mutex_lock(&G.net_mu);
+    uint64_t prev = __atomic_load_n(&G.net_holder_sip, __ATOMIC_ACQUIRE);
+    uint64_t next = (has_holder && sip_id != UINT64_MAX) ? sip_id : UINT64_MAX;
+    if (next == UINT64_MAX || (prev != UINT64_MAX && prev != next)) {
+        __atomic_store_n(&G.net_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+        net_close_all_fds_locked();
+    }
+    __atomic_store_n(&G.net_holder_sip, next, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&G.net_mu);
+}
+
+int ixos_tender_set_gpu_dev_c(const char *dev_path) {
+    gpu_unmap_all_bos();
+    if (G.gpu_dev_fd >= 0) {
+        close(G.gpu_dev_fd);
+        G.gpu_dev_fd = -1;
+    }
+    gpu_info_reset_sw(&G.gpu_info);
+    if (!dev_path || dev_path[0] == '\0' || strcmp(dev_path, "sw") == 0) {
+        return 0;
+    }
+    int fd = -1;
+    if (strcmp(dev_path, "auto") == 0) {
+        static const char *const auto_paths[] = {
+            "/dev/dri/renderD128",
+            "/dev/dri/renderD129",
+            "/dev/dri/card0",
+        };
+        for (size_t i = 0; i < sizeof(auto_paths) / sizeof(auto_paths[0]); i++) {
+            fd = open(auto_paths[i], O_RDWR | O_CLOEXEC);
+            if (fd < 0) {
+                fd = open(auto_paths[i], O_RDONLY | O_CLOEXEC);
+            }
+            if (fd >= 0) break;
+        }
+        if (fd < 0) {
+            return 0; /* Clean fallback to SW SIMT mode when no DRM node can be opened. */
+        }
+    } else {
+        fd = open(dev_path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) {
+            fd = open(dev_path, O_RDONLY | O_CLOEXEC);
+        }
+        if (fd < 0) return -1;
+    }
+
+    G.gpu_dev_fd = fd;
+    G.gpu_info.has_drm_fd = 1ULL;
+    G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_GENERIC;
+
+    char name_buf[32];
+    memset(name_buf, 0, sizeof(name_buf));
+    struct ixos_drm_version ver;
+    memset(&ver, 0, sizeof(ver));
+    ver.name_len = sizeof(name_buf) - 1;
+    ver.name     = name_buf;
+    if (ioctl(fd, IXOS_DRM_IOCTL_VERSION, &ver) == 0) {
+        size_t copy_len = (size_t)ver.name_len;
+        if (copy_len >= sizeof(name_buf)) copy_len = sizeof(name_buf) - 1;
+        name_buf[copy_len] = '\0';
+        name_buf[sizeof(name_buf) - 1] = '\0';
+        snprintf(G.gpu_info.driver_name, sizeof(G.gpu_info.driver_name), "%s", name_buf);
+        G.gpu_info.drm_major = (ver.version_major >= 0) ? (uint64_t)ver.version_major : 0ULL;
+        G.gpu_info.drm_minor = (ver.version_minor >= 0) ? (uint64_t)ver.version_minor : 0ULL;
+        if (strcmp(name_buf, "amdgpu") == 0) {
+            G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_AMDGPU;
+        } else if (strcmp(name_buf, "nouveau") == 0) {
+            G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_NOUVEAU;
+        } else if (strcmp(name_buf, "xe") == 0) {
+            G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_XE;
+        } else if (strcmp(name_buf, "virtio_gpu") == 0) {
+            G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_VIRTGPU;
+        } else {
+            G.gpu_info.backend_kind = IXOS_GPU_BACKEND_DRM_GENERIC;
+        }
+    }
+
+    static const struct { uint64_t drm_cap; uint64_t mask_bit; } drm_caps[] = {
+        { IXOS_DRM_CAP_DUMB_BUFFER,      IXOS_GPU_CAP_DRM_DUMB },
+        { IXOS_DRM_CAP_PRIME,            IXOS_GPU_CAP_DRM_PRIME },
+        { IXOS_DRM_CAP_SYNCOBJ,          IXOS_GPU_CAP_DRM_SYNCOBJ },
+        { IXOS_DRM_CAP_SYNCOBJ_TIMELINE, IXOS_GPU_CAP_DRM_TIMELINE },
+    };
+    G.gpu_info.caps_mask |= IXOS_GPU_CAP_COMPUTE_SW;
+    for (size_t i = 0; i < sizeof(drm_caps) / sizeof(drm_caps[0]); i++) {
+        struct ixos_drm_get_cap cap;
+        cap.capability = drm_caps[i].drm_cap;
+        cap.value = 0ULL;
+        if (ioctl(fd, IXOS_DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value != 0ULL) {
+            G.gpu_info.caps_mask |= drm_caps[i].mask_bit;
+        }
+    }
+    return 0;
+}
+
+void ixos_tender_set_gpu_holder_c(int has_holder, uint64_t sip_id) {
+    uint64_t prev = __atomic_load_n(&G.gpu_holder_sip, __ATOMIC_ACQUIRE);
+    uint64_t next = (has_holder && sip_id != UINT64_MAX) ? sip_id : UINT64_MAX;
+    if (next == UINT64_MAX) {
+        __atomic_store_n(&G.gpu_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+        gpu_unmap_all_bos();
+    } else {
+        if (prev != UINT64_MAX && prev != next) {
+            __atomic_store_n(&G.gpu_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+            gpu_unmap_all_bos();
+        }
+        __atomic_store_n(&G.gpu_holder_sip, next, __ATOMIC_RELEASE);
+    }
 }
 
 void ixos_tender_next_req_c(IxosTenderReq *out) {
@@ -1487,6 +2902,9 @@ bool ixos_tender_map_module_c(uint64_t load_base,
 
 void ixos_tender_slab_protect_c(uint64_t slab_idx, uint64_t prot_mode, bool scrub) {
     if (slab_idx < G.num_slabs && G.slab_pool) {
+        if (G.slab_rw_owner && (prot_mode != IXOS_PROT_RW || scrub)) {
+            __atomic_store_n(&G.slab_rw_owner[slab_idx], UINT64_MAX, __ATOMIC_RELEASE);
+        }
         uint8_t *addr = G.slab_pool + slab_idx * SLAB_BYTES;
         if (scrub) {
             (void)mprotect(addr, SLAB_BYTES, PROT_READ | PROT_WRITE);
@@ -1533,6 +2951,28 @@ LEAN_EXPORT lean_obj_res ixos_tender_set_mount(b_lean_obj_arg mount_dir_obj, uin
 
 LEAN_EXPORT lean_obj_res ixos_tender_set_fs_holder(uint8_t has_holder, uint64_t sip_id) {
     ixos_tender_set_fs_holder_c(has_holder != 0, sip_id);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_net_config(uint8_t enabled, uint8_t allow_external,
+                                                    uint64_t port_min, uint64_t port_max) {
+    bool ok = ixos_tender_set_net_config_c(enabled != 0, allow_external != 0,
+                                           port_min, port_max);
+    return lean_io_result_mk_ok(lean_box(ok ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_net_holder(uint8_t has_holder, uint64_t sip_id) {
+    ixos_tender_set_net_holder_c(has_holder != 0, sip_id);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_gpu_dev(b_lean_obj_arg dev_path_obj) {
+    int rc = ixos_tender_set_gpu_dev_c(lean_string_cstr(dev_path_obj));
+    return lean_io_result_mk_ok(lean_box(rc == 0 ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_gpu_holder(uint8_t has_holder, uint64_t sip_id) {
+    ixos_tender_set_gpu_holder_c(has_holder != 0 ? 1 : 0, sip_id);
     return lean_io_result_mk_ok(lean_box(0));
 }
 
@@ -3095,6 +4535,7 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     char arg_storage[2048];
     arg_storage[0] = '\0';
     uint64_t chans[4] = {0, 0, 0, 0};
+    uint64_t ch_set_mask = 0ULL;
     uint64_t chan_types[4][4];
     memset(chan_types, 0, sizeof(chan_types));
     uint64_t account = 0, done_cid = 0;
@@ -3131,6 +4572,7 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             const char *col = strchr(line + 4, ':');
             if (col && step_parse_hex64(col + 1, chan_types[ci])) {
                 chans[ci] = step_parse_u64(line + 4);
+                ch_set_mask |= (1ULL << ci);
             }
         } else if (strncmp(line, "cfg=", 4) == 0) {
             /* Startup frozen config: `cfg=<aid>:<ptrHex16>:<typeHex64>` */
@@ -3166,9 +4608,9 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                 }
             }
         } else if (line_idx == 0) {
-            (void)step_parse_hex64(line, chan_types[0]);
+            if (step_parse_hex64(line, chan_types[0])) ch_set_mask |= (1ULL << 0);
         } else if (line_idx == 1) {
-            (void)step_parse_hex64(line, chan_types[1]);
+            if (step_parse_hex64(line, chan_types[1])) ch_set_mask |= (1ULL << 1);
         }
         line_idx++;
         if (!nl) break;
@@ -3362,7 +4804,7 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             uint64_t ci     = (ch_idx < 4ULL) ? ch_idx : 0ULL;
             uint64_t ch     = chans[ci];
             const uint64_t *cta = chan_types[ci];
-            uint16_t ev_tag = (ci == 1ULL) ? 4 : 2; /* okReply(4) on chan1, okObj(2) on chan0/2/3 */
+            uint16_t ev_tag = (ci == 1ULL || ci == 3ULL) ? 4 : 2; /* okReply(4) on chan1/3, okObj(2) on chan0/2 */
 
             /* Reclaim dead PF_R arenas, dead owned slabs & compact extra slabs BEFORE blocking! */
             uint64_t dummy_ev = 1ULL;
@@ -4603,6 +6045,14 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                                        : actor_mk_u64_ev(region, 3, 22ULL);
             if (!ev) { exit_code = 65ULL; break; }
             event_word = ev;
+        } else if (tag == 39ULL) { /* getExtChans(next) */
+            state_word = f0;
+            uint64_t packed = ((chans[2] & 0xFFFFULL) << 32) |
+                              ((chans[3] & 0xFFFFULL) << 16) |
+                              (ch_set_mask & 0xFFFFULL);
+            uint64_t ev = actor_mk_u64_ev(region, 1, packed);
+            if (!ev) { exit_code = 65ULL; break; }
+            event_word = ev;
         } else {
             exit_code = 78ULL;
             break;
@@ -5027,6 +6477,8 @@ uint64_t ixos_tender_prepare_sip_c(uint64_t sip_id, uint64_t entry_addr,
     f->stub_or_ret = 0;
     f->ret_rip = (uint64_t)(uintptr_t)ixos_sip_bootstrap_trampoline;
 
+    slab_owner_set_base(region_base, sip_id);
+
     pthread_mutex_lock(&G.sip_lock);
     SipExecSlot *slot = &G.sips[sip_id];
     if (slot->arg_blob) free(slot->arg_blob);
@@ -5052,6 +6504,7 @@ uint64_t ixos_tender_prepare_sip_c(uint64_t sip_id, uint64_t entry_addr,
 }
 
 void ixos_tender_destroy_sip_c(uint64_t sip_id) {
+    slab_owner_clear_all_for_sip(sip_id);
     if (sip_id < MAX_SIPS) {
         pthread_mutex_lock(&G.sip_lock);
         G.sips[sip_id].active = false;
@@ -5116,6 +6569,19 @@ void ixos_tender_stop_c(void) {
         G.mount_root_fd = -1;
     }
     __atomic_store_n(&G.fs_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&G.net_mu);
+    __atomic_store_n(&G.net_enabled, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&G.net_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    net_close_all_fds_locked();
+    pthread_mutex_unlock(&G.net_mu);
+    __atomic_store_n(&G.gpu_holder_sip, UINT64_MAX, __ATOMIC_RELEASE);
+    gpu_unmap_all_bos();
+    if (G.gpu_dev_fd >= 0) {
+        close(G.gpu_dev_fd);
+        G.gpu_dev_fd = -1;
+    }
+    free(G.slab_rw_owner);
+    G.slab_rw_owner = NULL;
     if (G.socket_path[0] != '\0') unlink(G.socket_path);
 }
 
