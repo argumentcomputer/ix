@@ -1527,59 +1527,6 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' :=
   eval_coerceE_ext fc lw hwf hkeys hnd hdatas hco hcf hct hdem ev (fun w0 hm evE _ => he w0 hm evE) hTarget
 
-theorem eval_tArgRaw {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {world : World F} {dDepth : Nat} {fsh : FunShapes} {vm : TVarMap}
-    {a : Arg} {st st' : TState} {e : Lower.Expr} {r : Rep}
-    {ρ : Env} {locals : Environment F Nat} {h h' : Heap F} {w : SourceValue F}
-    (ha : tArgRaw { P, cert, feat := scanFeatures P, sched } vm a st = .ok ((e, r), st'))
-    (henv : TEnvRel P cert (scanFeatures P) h fsh vm ρ locals)
-    (ev : EvalExprN world dDepth [] locals (qualifyExprF F e) h w h') :
-    ∃ v, a.eval ρ = some v ∧ TVR P cert (scanFeatures P) h' r v w ∧ Heap.Extends h h' := by
-  cases a with
-  | var x =>
-    unfold tArgRaw at ha
-    cases hl : vm.lookup x with
-    | none => simp only [hl] at ha; exact False.elim (tLift_throw_elim ha (fun _ _ => rfl))
-    | some nr =>
-      rcases nr with ⟨nx, rx⟩
-      simp only [hl, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha
-      simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-      obtain ⟨hloc, rfl⟩ := evalExprN_var_inv ev
-      obtain ⟨v, hρ, htvr⟩ := henv.rel x nx rx w hl hloc
-      exact ⟨v, hρ, htvr, Heap.Extends.refl _⟩
-  | lit l =>
-    cases l with
-    | nat n =>
-      unfold tArgRaw at ha
-      by_cases hn : n < natLimit
-      · simp only [hn, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha
-        simp only [litE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-        obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev
-        exact ⟨.lit (.nat n), rfl, .nat (Nat.lt_min.mpr ⟨Nat.lt_succ_self _, hn⟩), Heap.Extends.refl _⟩
-      · simp only [hn, ↓reduceIte] at ha; exact False.elim (tLift_throw_elim ha (fun _ _ => rfl))
-    | str s =>
-      unfold tArgRaw at ha
-      obtain ⟨s1, _, _, ha⟩ := tMark_step_inv ha (fun _ _ => rfl)
-        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha
-      simp only [strE, mk, qualifyExprF, qualifyExpr, qualifyName_obj, Option.map_some,
-        Aiur.Generic.Expr.map, List.map] at ev
-      obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
-      cases hargs with | cons evB htl =>
-      cases htl
-      obtain ⟨hb, ext⟩ := eval_bytesE evB
-      exact ⟨.lit (.str s), rfl, .obj (.str hb), ext⟩
-  | erased =>
-    unfold tArgRaw at ha
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha
-    simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map] at ev
-    obtain ⟨rfl, rfl⟩ := evalExprN_tuple0_inv ev
-    exact ⟨.erased, rfl, .irr, Heap.Extends.refl _⟩
-
 theorem eval_tArgE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)

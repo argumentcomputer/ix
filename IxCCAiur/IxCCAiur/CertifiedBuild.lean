@@ -4,7 +4,7 @@ import IxCCAiur.FirPassCompose
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
-import IxCCAiur.InlineFuseNonVac
+import IxCCAiur.InlineFuseDynamic
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
