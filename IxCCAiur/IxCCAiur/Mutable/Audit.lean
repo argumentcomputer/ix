@@ -50,6 +50,32 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.dcePurePrimFir_evalCall_forward
 
+/-! ### 1c. Certified STARK-Friendly FIR Optimizer (`StarkFirOpt`) -/
+
+/-- info: 'IxCCAiur.Mutable.copyPropFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.copyPropFir_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.sinkTotalCtorFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.sinkTotalCtorFir_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.alphaRename_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.alphaRename_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.starkFirOpt_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.starkFirOpt_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.starkFirOpt_evalCall_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.starkFirOpt_evalCall_backward
+
+/-- info: 'IxCCAiur.Mutable.starkFirOpt_firRun_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.starkFirOpt_firRun_eq
+
 /-! ### 2. Pure Global-`no_memoize` 64-Bit & Word Primitives (`PrimSpec`) -/
 
 /-- info: 'IxCCAiur.Mutable.PrimSpec.goldilocks_smallCast' depends on axioms: [propext, Classical.choice, Quot.sound] -/

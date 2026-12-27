@@ -46,7 +46,7 @@ use multi_stark::{
   system::{CircuitInputs, ProverKey, System, SystemWitness},
   types::{GoldilocksBlake3V6Config, Val},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Height of the fixed `<RANGE16>` preprocessed lookup table (`2^16`).
 pub const RANGE16_HEIGHT: usize = 1 << 16;
@@ -158,7 +158,6 @@ pub struct FunctionChipLayout {
   /// `no_memoize` functions, whose receive lookup is fixed to `active`).
   pub mult_col: Option<usize>,
   pub t_in_col: Option<usize>,
-  pub t0_col: Option<usize>,
   pub t_out_col: Option<usize>,
   pub arg_cols: Vec<usize>,
   pub out_cols: Vec<usize>,
@@ -177,7 +176,7 @@ const MAX_AFFINE_TERMS: usize = 4;
 
 /// Maximum number of variable terms kept inline in a block selector
 /// [`AffineExpr`] before materializing a dedicated selector column.
-const MAX_SEL_TERMS: usize = 6;
+const MAX_SEL_TERMS: usize = 16;
 
 /// Maximum number of variable terms kept inline when linearly muxing an
 /// all-constant lookup argument slot (`sum_i c_i * en_i`, 0 mux columns).
@@ -237,6 +236,27 @@ impl AffineExpr {
     } else {
       None
     }
+  }
+
+  fn cmp_canonical(&self, other: &Self) -> std::cmp::Ordering {
+    self
+      .terms
+      .len()
+      .cmp(&other.terms.len())
+      .then_with(|| {
+        self.constant.as_canonical_u64().cmp(&other.constant.as_canonical_u64())
+      })
+      .then_with(|| {
+        for (&(c1, w1), &(c2, w2)) in self.terms.iter().zip(&other.terms) {
+          let ord = c1
+            .cmp(&c2)
+            .then_with(|| w1.as_canonical_u64().cmp(&w2.as_canonical_u64()));
+          if ord != std::cmp::Ordering::Equal {
+            return ord;
+          }
+        }
+        std::cmp::Ordering::Equal
+      })
   }
 
   fn primary_col(&self, fallback: usize) -> usize {
@@ -471,8 +491,7 @@ enum CompiledOp {
     inv_col: usize,
   },
   AssertNotAllEq {
-    tests: Vec<BranchTestCols>,
-    and_cols: Vec<usize>,
+    tests: Vec<BranchMultiTest>,
   },
   Store {
     values: Vec<AffineExpr>,
@@ -562,10 +581,9 @@ enum CompiledOp {
 }
 
 #[derive(Clone, Debug)]
-struct BranchTestCols {
+struct BranchMultiTest {
   reg: AffineExpr,
   value: u64,
-  eq_col: usize,
   inv_col: usize,
 }
 
@@ -583,17 +601,24 @@ enum BlockTerm {
     other_target: usize,
     other_flow_col: Option<usize>,
   },
+  BranchSingleBool {
+    reg: AffineExpr,
+    expect_one: bool,
+    taken_target: usize,
+    taken_flow_col: usize,
+    other_target: usize,
+    other_flow_col: Option<usize>,
+  },
   BranchMulti {
-    tests: Vec<BranchTestCols>,
-    and_cols: Vec<usize>,
+    tests: Vec<BranchMultiTest>,
     taken_target: usize,
     taken_flow_col: usize,
     other_target: usize,
     other_flow_col: Option<usize>,
   },
   SwitchExhaustive {
-    reg: AffineExpr,
-    cases: Vec<(u64, usize, Option<usize>)>,
+    regs: Vec<AffineExpr>,
+    cases: Vec<(Vec<u64>, usize, Option<usize>)>,
   },
   Ret {
     values: Vec<AffineExpr>,
@@ -858,6 +883,12 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
         > = Vec::with_capacity(num_fns);
         let mut infos = Vec::with_capacity(num_fns);
 
+        let static_hot = if cfg.hot_row_counts.is_none() {
+          compute_static_hot_functions(&program.program)
+        } else {
+          vec![false; num_fns]
+        };
+
         for fn_id in 0..num_fns {
           let (mut members, input, total_pinned) =
             compile_grouped_function_chip(program, fn_id, &[fn_id])?;
@@ -868,7 +899,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
           let uses_push_log = f.is_mutable || program_no_memoize;
           let header_pinned = 1usize
             + usize::from(!uses_push_log)
-            + if f.is_mutable { 3 } else { 0 }
+            + if f.is_mutable { 2 } else { 0 }
             + in_w
             + out_w;
           let internal_pinned = total_pinned.saturating_sub(header_pinned);
@@ -887,6 +918,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
             is_mutable: f.is_mutable,
             uses_push_log,
             uses_slice,
+            is_static_hot: static_hot[fn_id],
             in_w,
             out_w,
             standalone_main_width: input.main_width,
@@ -1786,8 +1818,7 @@ enum VOp {
     inv_col: usize,
   },
   AssertNotAllEq {
-    tests: Vec<BranchTestCols>,
-    and_cols: Vec<usize>,
+    tests: Vec<BranchMultiTest>,
   },
   Store {
     values: Vec<AffineExpr>,
@@ -2175,6 +2206,69 @@ fn replace_expr_with_const(
   }
 }
 
+/// Evaluate branch `tests` against `env`:
+/// - returns `None` if statically unsatisfiable (constant mismatch or
+///   contradictory tests on the same affine expression),
+/// - otherwise returns `Some(dyn_tests)` sorted canonically by `AffineExpr`
+///   with duplicate `(expr, val)` tests removed.
+fn canonicalize_branch_tests(
+  tests: &[(usize, u64)],
+  env: &[Option<AffineExpr>],
+) -> Option<Vec<(AffineExpr, u64)>> {
+  let mut dyn_tests: Vec<(AffineExpr, u64)> = Vec::new();
+  for &(reg, val) in tests {
+    let reg_expr = env[reg].as_ref().expect("defined reg").clone();
+    let target = Val::from_u64(val);
+    if let Some(c) = reg_expr.as_const() {
+      if c != target {
+        return None;
+      }
+    } else if let Some(&(_, prev_val)) =
+      dyn_tests.iter().find(|(e, _)| *e == reg_expr)
+    {
+      if Val::from_u64(prev_val) != target {
+        return None;
+      }
+    } else {
+      dyn_tests.push((reg_expr, val));
+    }
+  }
+  dyn_tests.sort_by(|a, b| a.0.cmp_canonical(&b.0));
+  Some(dyn_tests)
+}
+
+/// Check if testing `expr == val` is an equality test against `{0, 1}` on a
+/// virtual column provably constrained to `{0, 1}` whenever the current block
+/// is active (or its affine complement `1 - col`).
+///
+/// Returns `Some((bool_vcol, expect_one))` where `expect_one == true` means
+/// the branch is taken iff `bool_vcol == 1` (and `false` iff `bool_vcol == 0`).
+fn as_known_bool_test(
+  expr: &AffineExpr,
+  val: u64,
+  known_bool_vcols: &FxHashSet<usize>,
+) -> Option<(usize, bool)> {
+  let target = Val::from_u64(val);
+  if target != Val::ZERO && target != Val::ONE {
+    return None;
+  }
+  let target_is_one = target == Val::ONE;
+  if let Some(c) = expr.as_single_col()
+    && known_bool_vcols.contains(&c)
+  {
+    return Some((c, target_is_one));
+  }
+  let neg_one = Val::ZERO - Val::ONE;
+  if expr.constant == Val::ONE
+    && expr.terms.len() == 1
+    && expr.terms[0].1 == neg_one
+    && known_bool_vcols.contains(&expr.terms[0].0)
+  {
+    return Some((expr.terms[0].0, !target_is_one));
+  }
+  None
+}
+
 fn compute_mutual_exclusivity_local(
   vblocks: &[VBlock],
   offset: usize,
@@ -2208,6 +2302,7 @@ fn compute_mutual_exclusivity_local(
         incoming_conds[*target - offset].push(block_conds[bi].clone());
       },
       BlockTerm::BranchSingle { taken_target, other_target, .. }
+      | BlockTerm::BranchSingleBool { taken_target, other_target, .. }
       | BlockTerm::BranchMulti { taken_target, other_target, .. } => {
         switch_arity[bi] = 2;
         let mut c0 = block_conds[bi].clone();
@@ -2220,10 +2315,10 @@ fn compute_mutual_exclusivity_local(
       BlockTerm::SwitchExhaustive { cases, .. } => {
         let k = cases.len();
         switch_arity[bi] = k;
-        for (arm, &(_, target, _)) in cases.iter().enumerate() {
+        for (arm, (_, target, _)) in cases.iter().enumerate() {
           let mut ca = block_conds[bi].clone();
           ca.insert(bi, BitSet::singleton(k, arm));
-          incoming_conds[target - offset].push(ca);
+          incoming_conds[*target - offset].push(ca);
         }
       },
       BlockTerm::Ret { .. } | BlockTerm::Fail => {},
@@ -2304,14 +2399,10 @@ fn record_vop_touch(op: &VOp, bi: usize, touch: &mut [BitSet]) {
       expr.record_touch(bi, touch);
       touch[*inv_col].set(bi);
     },
-    VOp::AssertNotAllEq { tests, and_cols } => {
+    VOp::AssertNotAllEq { tests } => {
       for tc in tests {
         tc.reg.record_touch(bi, touch);
-        touch[tc.eq_col].set(bi);
         touch[tc.inv_col].set(bi);
-      }
-      for &ac in and_cols {
-        touch[ac].set(bi);
       }
     },
     VOp::Store { values, addr_col } => {
@@ -2474,14 +2565,10 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
       *expr = expr.remap_cols(map);
       *inv_col = map[*inv_col];
     },
-    VOp::AssertNotAllEq { tests, and_cols } => {
+    VOp::AssertNotAllEq { tests } => {
       for tc in tests {
         tc.reg = tc.reg.remap_cols(map);
-        tc.eq_col = map[tc.eq_col];
         tc.inv_col = map[tc.inv_col];
-      }
-      for ac in and_cols {
-        *ac = map[*ac];
       }
     },
     VOp::Store { values, addr_col } => {
@@ -2645,28 +2732,31 @@ fn remap_term_cols(term: &mut BlockTerm, map: &[usize]) {
         *oc = map[*oc];
       }
     },
+    BlockTerm::BranchSingleBool {
+      reg, taken_flow_col, other_flow_col, ..
+    } => {
+      *reg = reg.remap_cols(map);
+      *taken_flow_col = map[*taken_flow_col];
+      if let Some(oc) = other_flow_col {
+        *oc = map[*oc];
+      }
+    },
     BlockTerm::BranchMulti {
-      tests,
-      and_cols,
-      taken_flow_col,
-      other_flow_col,
-      ..
+      tests, taken_flow_col, other_flow_col, ..
     } => {
       for tc in tests {
         tc.reg = tc.reg.remap_cols(map);
-        tc.eq_col = map[tc.eq_col];
         tc.inv_col = map[tc.inv_col];
-      }
-      for ac in and_cols {
-        *ac = map[*ac];
       }
       *taken_flow_col = map[*taken_flow_col];
       if let Some(oc) = other_flow_col {
         *oc = map[*oc];
       }
     },
-    BlockTerm::SwitchExhaustive { reg, cases } => {
-      *reg = reg.remap_cols(map);
+    BlockTerm::SwitchExhaustive { regs, cases } => {
+      for reg in regs {
+        *reg = reg.remap_cols(map);
+      }
       for (_, _, fc) in cases {
         if let Some(c) = fc {
           *c = map[*c];
@@ -3110,6 +3200,63 @@ fn color_virtual_columns(
   (phys_of_vcol, slots, next_phys)
 }
 
+/// Static bytecode call-site count threshold above which a function is treated
+/// as statically hot (kept standalone during unprofiled grouping when
+/// `MutableGroupConfig.hot_row_counts` is `None`).
+const STATIC_HOT_CALL_SITES: usize = 64;
+
+/// Minimum number of distinct caller functions required for a function to be
+/// treated as statically hot by direct call-site count. Filtering out low-fan-in
+/// callers avoids keeping local single-parent join-point functions (e.g. arms
+/// of one large switch) ungrouped.
+const STATIC_HOT_DISTINCT_CALLERS: usize = 8;
+
+/// Maximum distinct callees of a statically hot wrapper function whose heat is
+/// propagated to its direct callees during unprofiled grouping.
+const STATIC_HOT_PROPAGATE_MAX_CALLEES: usize = 8;
+
+fn compute_static_hot_functions(
+  program: &crate::bytecode::Program<u64>,
+) -> Vec<bool> {
+  let num_fns = program.functions.len();
+  let mut direct_calls = vec![0usize; num_fns];
+  let mut distinct_callers = vec![0usize; num_fns];
+  let mut callees: Vec<Vec<usize>> = vec![Vec::new(); num_fns];
+  for (caller, f) in program.functions.iter().enumerate() {
+    let mut seen_in_caller: FxHashSet<usize> = FxHashSet::default();
+    for op in &f.code {
+      if let Instruction::Call { function: callee, .. } = op
+        && *callee < num_fns
+      {
+        direct_calls[*callee] += 1;
+        if seen_in_caller.insert(*callee) {
+          distinct_callers[*callee] += 1;
+          if *callee != caller {
+            callees[caller].push(*callee);
+          }
+        }
+      }
+    }
+  }
+  let mut is_hot: Vec<bool> = (0..num_fns)
+    .map(|i| {
+      direct_calls[i] >= STATIC_HOT_CALL_SITES
+        && distinct_callers[i] >= STATIC_HOT_DISTINCT_CALLERS
+    })
+    .collect();
+  for _ in 0..2 {
+    let prev = is_hot.clone();
+    for u in 0..num_fns {
+      if prev[u] && callees[u].len() <= STATIC_HOT_PROPAGATE_MAX_CALLEES {
+        for &v in &callees[u] {
+          is_hot[v] = true;
+        }
+      }
+    }
+  }
+  is_hot
+}
+
 /// Standalone compilation statistics used by [`plan_function_groups`].
 #[derive(Clone, Copy, Debug)]
 struct StandaloneFnInfo {
@@ -3117,6 +3264,7 @@ struct StandaloneFnInfo {
   is_mutable: bool,
   uses_push_log: bool,
   uses_slice: bool,
+  is_static_hot: bool,
   in_w: usize,
   out_w: usize,
   standalone_main_width: usize,
@@ -3179,7 +3327,7 @@ impl GroupAcc {
     }
     let header = 1usize
       + usize::from(!self.uses_push_log)
-      + if self.is_mutable { 3 } else { 0 };
+      + if self.is_mutable { 2 } else { 0 };
     let new_max_in = self.max_in.max(info.in_w);
     let new_max_out = self.max_out.max(info.out_w);
     let new_max_pool = self.max_pool.max(info.pool_width);
@@ -3243,10 +3391,10 @@ fn plan_function_groups(
   let mut sig_keys: Vec<(bool, bool, bool, usize, usize)> = Vec::new();
 
   for &info in infos {
-    let is_hot = config
-      .hot_row_counts
-      .as_ref()
-      .is_some_and(|counts| counts[info.fn_id] >= config.hot_threshold);
+    let is_hot = match &config.hot_row_counts {
+      Some(counts) => counts[info.fn_id] >= config.hot_threshold,
+      None => info.is_static_hot,
+    };
     let is_outlier = info.standalone_main_width > OUTLIER_MAIN_WIDTH
       || info.internal_pinned > OUTLIER_INTERNAL_PINNED;
     if is_hot || is_outlier {
@@ -3383,6 +3531,7 @@ fn shift_term_targets_down(term: &mut BlockTerm, offset: usize) {
       *target -= offset;
     },
     BlockTerm::BranchSingle { taken_target, other_target, .. }
+    | BlockTerm::BranchSingleBool { taken_target, other_target, .. }
     | BlockTerm::BranchMulti { taken_target, other_target, .. } => {
       *taken_target -= offset;
       *other_target -= offset;
@@ -3445,23 +3594,29 @@ fn compile_grouped_function_chip<B: WitnessField>(
   // Stage A: Lower every member's bytecode into one shared Virtual IR
   //          (with per-member entry selectors `member_sel_cols[m]`).
   let mut vcols = VColAlloc::new();
+  // Virtual columns provably constrained to `{0, 1}` whenever their defining
+  // block (and hence every block dominated by it) is active.
+  let mut known_bool_vcols: FxHashSet<usize> = FxHashSet::default();
 
   let active_col = vcols.alloc_pinned();
+  known_bool_vcols.insert(active_col);
   let member_sel_cols: Vec<usize> = if members.len() == 1 {
     vec![active_col]
   } else {
-    (0..members.len()).map(|_| vcols.alloc_pinned()).collect()
+    (0..members.len())
+      .map(|_| {
+        let c = vcols.alloc_pinned();
+        known_bool_vcols.insert(c);
+        c
+      })
+      .collect()
   };
   let mult_col = if uses_push_log { None } else { Some(vcols.alloc_pinned()) };
 
-  let (t_in_col, t0_col, t_out_col) = if is_mutable {
-    (
-      Some(vcols.alloc_pinned()),
-      Some(vcols.alloc_pinned()),
-      Some(vcols.alloc_pinned()),
-    )
+  let (t_in_col, t_out_col) = if is_mutable {
+    (Some(vcols.alloc_pinned()), Some(vcols.alloc_pinned()))
   } else {
-    (None, None, None)
+    (None, None)
   };
 
   let arg_cols: Vec<usize> =
@@ -3521,7 +3676,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
         for (i, &col) in arg_cols[..input_width].iter().enumerate() {
           env[i] = Some(AffineExpr::col(col));
         }
-        let ts_init = t0_col.map(AffineExpr::col);
+        let ts_init =
+          t_in_col.map(|tin| AffineExpr::col(tin).add_const(Val::ONE));
         (AffineExpr::col(entry_sel_col), None, env, ts_init)
       } else {
         let edges = &incoming[bi];
@@ -3553,12 +3709,23 @@ fn compile_grouped_function_chip<B: WitnessField>(
                 env[r] = Some(first.clone());
               } else {
                 let phi_col = vcols.alloc_poolable();
-                let sources = edges
+                let sources: Vec<(usize, AffineExpr, AffineExpr)> = edges
                   .iter()
                   .map(|(pred_live, flow, e, _)| {
                     (*pred_live, flow.clone(), e[r].as_ref().unwrap().clone())
                   })
                   .collect();
+                let all_bool = sources.iter().all(|(_, _, expr)| {
+                  expr
+                    .as_const()
+                    .is_some_and(|c| c == Val::ZERO || c == Val::ONE)
+                    || expr
+                      .as_single_col()
+                      .is_some_and(|c| known_bool_vcols.contains(&c))
+                });
+                if all_bool {
+                  known_bool_vcols.insert(phi_col);
+                }
                 phis.push(VPhi { dest: phi_col, sources });
                 env[r] = Some(AffineExpr::col(phi_col));
               }
@@ -3687,6 +3854,7 @@ fn compile_grouped_function_chip<B: WitnessField>(
             } else {
               let eq_col = vcols.alloc_poolable();
               let inv_col = vcols.alloc_poolable();
+              known_bool_vcols.insert(eq_col);
               ops.push(VOp::EqTest {
                 dest_col: eq_col,
                 inv_col,
@@ -3894,6 +4062,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             // `non_empty = sel * (1 - is_zero)` forces 0 when inactive and serves
             // as the SLICE_INIT lookup enable, so keep it pinned.
             let non_empty_col = vcols.alloc_pinned();
+            known_bool_vcols.insert(is_zero_len_col);
+            known_bool_vcols.insert(non_empty_col);
             let inv_len_col = vcols.alloc_poolable();
             let base_col = vcols.alloc_poolable();
             let t_after_col = vcols.alloc_poolable();
@@ -4101,6 +4271,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             // Keep `non_empty_new_col` pinned so `non_empty * (1 - len * inv) = 0`
             // stays degree 3 and vanishes when `sel = 0`.
             let non_empty_new_col = vcols.alloc_pinned();
+            known_bool_vcols.insert(is_zero_new_col);
+            known_bool_vcols.insert(non_empty_new_col);
             let inv_new_col = vcols.alloc_poolable();
             let out_base_col = vcols.alloc_poolable();
 
@@ -4238,22 +4410,9 @@ fn compile_grouped_function_chip<B: WitnessField>(
             let taken_target = raw.succs[0];
             let other_target = raw.succs[1];
 
-            // Filter tests against statically known constants in `env`.
-            let mut static_false = false;
-            let mut dyn_tests: Vec<(AffineExpr, u64)> = Vec::new();
-            for &(reg, val) in tests {
-              let reg_expr = env[reg].as_ref().expect("defined reg").clone();
-              if let Some(c) = reg_expr.as_const() {
-                if c != Val::from_u64(val) {
-                  static_false = true;
-                  break;
-                }
-              } else {
-                dyn_tests.push((reg_expr, val));
-              }
-            }
-
-            if static_false {
+            // Filter statically known constants, deduplicate, and sort tests
+            // canonically by `AffineExpr`.
+            let Some(dyn_tests) = canonicalize_branch_tests(tests, &env) else {
               if must_fail[other_target] {
                 term = Some(BlockTerm::Fail);
               } else {
@@ -4265,7 +4424,10 @@ fn compile_grouped_function_chip<B: WitnessField>(
                 ));
                 term = Some(BlockTerm::Fallthrough { target: other_target });
               }
-            } else if dyn_tests.is_empty() {
+              break;
+            };
+
+            if dyn_tests.is_empty() {
               if must_fail[taken_target] {
                 term = Some(BlockTerm::Fail);
               } else {
@@ -4278,15 +4440,25 @@ fn compile_grouped_function_chip<B: WitnessField>(
                 term = Some(BlockTerm::Fallthrough { target: taken_target });
               }
             } else {
-              // Try collapsing a single-variable switch chain ending in a
-              // must-fail block into an inverse-free, degree-2 `SwitchExhaustive`.
+              // Try collapsing an `m >= 1` variable switch chain testing the
+              // exact same canonical expression tuple against pairwise-distinct
+              // constant tuples and ending in a must-fail block into an
+              // inverse-free, degree-2 `SwitchExhaustive`.
               let mut handled = false;
-              if dyn_tests.len() == 1 {
-                let (ref test_expr, c0) = dyn_tests[0];
-                let mut cases: Vec<(u64, usize)> = Vec::new();
-                let mut seen_vals: Vec<Val> = vec![Val::from_u64(c0)];
+              {
+                let base_regs: Vec<AffineExpr> =
+                  dyn_tests.iter().map(|(e, _)| e.clone()).collect();
+                let c0_u64: Vec<u64> =
+                  dyn_tests.iter().map(|&(_, v)| v).collect();
+                let c0_canon: Vec<u64> = c0_u64
+                  .iter()
+                  .map(|&v| Val::from_u64(v).as_canonical_u64())
+                  .collect();
+                let mut cases: Vec<(Vec<u64>, usize)> = Vec::new();
+                let mut seen_tuples: FxHashSet<Vec<u64>> = FxHashSet::default();
+                seen_tuples.insert(c0_canon);
                 if !must_fail[taken_target] {
-                  cases.push((c0, taken_target));
+                  cases.push((c0_u64, taken_target));
                 }
                 let mut cur = other_target;
                 while !must_fail[cur] {
@@ -4317,42 +4489,59 @@ fn compile_grouped_function_chip<B: WitnessField>(
                   else {
                     break;
                   };
-                  if next_tests.len() != 1 {
+                  if next_tests.is_empty() {
                     break;
                   }
-                  let (nr, nv) = next_tests[0];
-                  if env[nr].as_ref() != Some(test_expr) {
+                  let Some(next_dyn) =
+                    canonicalize_branch_tests(next_tests, &env)
+                  else {
+                    break;
+                  };
+                  if next_dyn.len() != base_regs.len()
+                    || !next_dyn
+                      .iter()
+                      .zip(&base_regs)
+                      .all(|((e, _), b)| e == b)
+                  {
                     break;
                   }
-                  let nv_val = Val::from_u64(nv);
-                  if seen_vals.contains(&nv_val) {
+                  let nv_u64: Vec<u64> =
+                    next_dyn.iter().map(|&(_, v)| v).collect();
+                  let nv_canon: Vec<u64> = nv_u64
+                    .iter()
+                    .map(|&v| Val::from_u64(v).as_canonical_u64())
+                    .collect();
+                  if !seen_tuples.insert(nv_canon) {
                     break;
                   }
-                  seen_vals.push(nv_val);
                   let tm = cur_raw.succs[0];
                   let om = cur_raw.succs[1];
                   if !must_fail[tm] {
-                    cases.push((nv, tm));
+                    cases.push((nv_u64, tm));
                   }
                   cur = om;
                 }
 
-                if must_fail[cur] {
+                // Require `cases.len() < 2^30 << p` so `sum(t_i) = 1` over F_p
+                // with `t_i in {0, 1}` guarantees exact uniqueness in Z.
+                if must_fail[cur] && cases.len() < (1usize << 30) {
                   handled = true;
                   if cases.is_empty() {
                     term = Some(BlockTerm::Fail);
                   } else if cases.len() == 1 {
-                    let (c, tgt) = cases[0];
-                    ops.push(VOp::GuardEq {
-                      lhs: test_expr.clone(),
-                      rhs: AffineExpr::constant(c),
-                    });
+                    let (cs, tgt) = cases.into_iter().next().unwrap();
                     let mut arm_env = env.clone();
-                    replace_expr_with_const(
-                      &mut arm_env,
-                      test_expr,
-                      Val::from_u64(c),
-                    );
+                    for (reg, c) in base_regs.iter().zip(cs) {
+                      ops.push(VOp::GuardEq {
+                        lhs: reg.clone(),
+                        rhs: AffineExpr::constant(c),
+                      });
+                      replace_expr_with_const(
+                        &mut arm_env,
+                        reg,
+                        Val::from_u64(c),
+                      );
+                    }
                     incoming[tgt].push((
                       live_bi,
                       sel.clone(),
@@ -4362,28 +4551,33 @@ fn compile_grouped_function_chip<B: WitnessField>(
                     term = Some(BlockTerm::Fallthrough { target: tgt });
                   } else {
                     let k = cases.len();
-                    let mut case_entries: Vec<(u64, usize, Option<usize>)> =
-                      Vec::with_capacity(k);
+                    let mut case_entries: Vec<(
+                      Vec<u64>,
+                      usize,
+                      Option<usize>,
+                    )> = Vec::with_capacity(k);
                     let mut sum_prev = AffineExpr::zero();
-                    for &(c, tgt) in &cases[..k - 1] {
+                    let (last_cs, tgt_last) = cases.pop().unwrap();
+                    for (cs, tgt) in cases {
                       let fc = vcols.alloc_pinned();
                       let flow = AffineExpr::col(fc);
                       sum_prev = sum_prev.add(&flow);
                       let mut arm_env = env.clone();
-                      replace_expr_with_const(
-                        &mut arm_env,
-                        test_expr,
-                        Val::from_u64(c),
-                      );
+                      for (reg, &c) in base_regs.iter().zip(&cs) {
+                        replace_expr_with_const(
+                          &mut arm_env,
+                          reg,
+                          Val::from_u64(c),
+                        );
+                      }
                       incoming[tgt].push((
                         live_bi,
                         flow,
                         arm_env,
                         ts_cur.clone(),
                       ));
-                      case_entries.push((c, tgt, Some(fc)));
+                      case_entries.push((cs, tgt, Some(fc)));
                     }
-                    let (c_last, tgt_last) = cases[k - 1];
                     let rem_expr = sel.sub(&sum_prev);
                     let (last_col, last_flow) =
                       if rem_expr.terms.len() <= MAX_SEL_TERMS {
@@ -4393,20 +4587,22 @@ fn compile_grouped_function_chip<B: WitnessField>(
                         (Some(fc), AffineExpr::col(fc))
                       };
                     let mut arm_env = env.clone();
-                    replace_expr_with_const(
-                      &mut arm_env,
-                      test_expr,
-                      Val::from_u64(c_last),
-                    );
+                    for (reg, &c) in base_regs.iter().zip(&last_cs) {
+                      replace_expr_with_const(
+                        &mut arm_env,
+                        reg,
+                        Val::from_u64(c),
+                      );
+                    }
                     incoming[tgt_last].push((
                       live_bi,
                       last_flow,
                       arm_env,
                       ts_cur.clone(),
                     ));
-                    case_entries.push((c_last, tgt_last, last_col));
+                    case_entries.push((last_cs, tgt_last, last_col));
                     term = Some(BlockTerm::SwitchExhaustive {
-                      reg: test_expr.clone(),
+                      regs: base_regs,
                       cases: case_entries,
                     });
                   }
@@ -4435,42 +4631,62 @@ fn compile_grouped_function_chip<B: WitnessField>(
                   ));
                   term = Some(BlockTerm::Fallthrough { target: taken_target });
                 } else if must_fail[taken_target] {
+                  let mut other_env = env.clone();
                   if dyn_tests.len() == 1 {
                     let (reg_expr, val) = dyn_tests.into_iter().next().unwrap();
-                    let inv_col = vcols.alloc_poolable();
-                    ops.push(VOp::AssertNeq {
-                      expr: reg_expr,
-                      value: val,
-                      inv_col,
-                    });
-                  } else {
-                    let mut test_cols = Vec::with_capacity(dyn_tests.len());
-                    for (reg_expr, val) in dyn_tests {
-                      let eq_col = vcols.alloc_poolable();
+                    if let Some((bool_col, expect_one)) =
+                      as_known_bool_test(&reg_expr, val, &known_bool_vcols)
+                    {
+                      // Known boolean `!= 1` is `== 0`, `!= 0` is `== 1` (0 inv_col, deg 2).
+                      let expected_other = if expect_one { 0u64 } else { 1u64 };
+                      let bool_expr = AffineExpr::col(bool_col);
+                      ops.push(VOp::GuardEq {
+                        lhs: bool_expr.clone(),
+                        rhs: AffineExpr::constant(expected_other),
+                      });
+                      replace_expr_with_const(
+                        &mut other_env,
+                        &bool_expr,
+                        Val::from_u64(expected_other),
+                      );
+                      replace_expr_with_const(
+                        &mut other_env,
+                        &reg_expr,
+                        if Val::from_u64(val) == Val::ZERO {
+                          Val::ONE
+                        } else {
+                          Val::ZERO
+                        },
+                      );
+                    } else {
                       let inv_col = vcols.alloc_poolable();
-                      test_cols.push(BranchTestCols {
-                        reg: reg_expr,
+                      ops.push(VOp::AssertNeq {
+                        expr: reg_expr,
                         value: val,
-                        eq_col,
                         inv_col,
                       });
                     }
-                    let and_cols: Vec<usize> = (1..test_cols.len())
-                      .map(|_| vcols.alloc_poolable())
-                      .collect();
-                    ops
-                      .push(VOp::AssertNotAllEq { tests: test_cols, and_cols });
+                  } else {
+                    let mut test_cols = Vec::with_capacity(dyn_tests.len());
+                    for (reg_expr, val) in dyn_tests {
+                      let inv_col = vcols.alloc_poolable();
+                      test_cols.push(BranchMultiTest {
+                        reg: reg_expr,
+                        value: val,
+                        inv_col,
+                      });
+                    }
+                    ops.push(VOp::AssertNotAllEq { tests: test_cols });
                   }
                   incoming[other_target].push((
                     live_bi,
                     sel.clone(),
-                    env.clone(),
+                    other_env,
                     ts_cur.clone(),
                   ));
                   term = Some(BlockTerm::Fallthrough { target: other_target });
                 } else if dyn_tests.len() == 1 {
                   let (reg_expr, val) = dyn_tests.into_iter().next().unwrap();
-                  let inv_col = vcols.alloc_poolable();
                   let taken_flow_col = vcols.alloc_pinned();
                   let taken_flow = AffineExpr::col(taken_flow_col);
                   let other_expr = sel.sub(&taken_flow);
@@ -4487,48 +4703,90 @@ fn compile_grouped_function_chip<B: WitnessField>(
                     &reg_expr,
                     Val::from_u64(val),
                   );
-                  incoming[taken_target].push((
-                    live_bi,
-                    taken_flow,
-                    taken_env,
-                    ts_cur.clone(),
-                  ));
-                  incoming[other_target].push((
-                    live_bi,
-                    other_flow,
-                    env.clone(),
-                    ts_cur.clone(),
-                  ));
-                  term = Some(BlockTerm::BranchSingle {
-                    reg: reg_expr,
-                    value: val,
-                    inv_col,
-                    taken_target,
-                    taken_flow_col,
-                    other_target,
-                    other_flow_col,
-                  });
+                  if let Some((bool_col, expect_one)) =
+                    as_known_bool_test(&reg_expr, val, &known_bool_vcols)
+                  {
+                    let bool_expr = AffineExpr::col(bool_col);
+                    let mut other_env = env.clone();
+                    replace_expr_with_const(
+                      &mut taken_env,
+                      &bool_expr,
+                      if expect_one { Val::ONE } else { Val::ZERO },
+                    );
+                    replace_expr_with_const(
+                      &mut other_env,
+                      &bool_expr,
+                      if expect_one { Val::ZERO } else { Val::ONE },
+                    );
+                    replace_expr_with_const(
+                      &mut other_env,
+                      &reg_expr,
+                      if Val::from_u64(val) == Val::ZERO {
+                        Val::ONE
+                      } else {
+                        Val::ZERO
+                      },
+                    );
+                    incoming[taken_target].push((
+                      live_bi,
+                      taken_flow,
+                      taken_env,
+                      ts_cur.clone(),
+                    ));
+                    incoming[other_target].push((
+                      live_bi,
+                      other_flow,
+                      other_env,
+                      ts_cur.clone(),
+                    ));
+                    term = Some(BlockTerm::BranchSingleBool {
+                      reg: bool_expr,
+                      expect_one,
+                      taken_target,
+                      taken_flow_col,
+                      other_target,
+                      other_flow_col,
+                    });
+                  } else {
+                    let inv_col = vcols.alloc_poolable();
+                    incoming[taken_target].push((
+                      live_bi,
+                      taken_flow,
+                      taken_env,
+                      ts_cur.clone(),
+                    ));
+                    incoming[other_target].push((
+                      live_bi,
+                      other_flow,
+                      env.clone(),
+                      ts_cur.clone(),
+                    ));
+                    term = Some(BlockTerm::BranchSingle {
+                      reg: reg_expr,
+                      value: val,
+                      inv_col,
+                      taken_target,
+                      taken_flow_col,
+                      other_target,
+                      other_flow_col,
+                    });
+                  }
                 } else {
                   let mut test_cols = Vec::with_capacity(dyn_tests.len());
                   let mut taken_env = env.clone();
                   for (reg_expr, val) in dyn_tests {
-                    let eq_col = vcols.alloc_poolable();
                     let inv_col = vcols.alloc_poolable();
                     replace_expr_with_const(
                       &mut taken_env,
                       &reg_expr,
                       Val::from_u64(val),
                     );
-                    test_cols.push(BranchTestCols {
+                    test_cols.push(BranchMultiTest {
                       reg: reg_expr,
                       value: val,
-                      eq_col,
                       inv_col,
                     });
                   }
-                  let and_cols: Vec<usize> = (1..test_cols.len())
-                    .map(|_| vcols.alloc_poolable())
-                    .collect();
                   let taken_flow_col = vcols.alloc_pinned();
                   let taken_flow = AffineExpr::col(taken_flow_col);
                   let other_expr = sel.sub(&taken_flow);
@@ -4553,7 +4811,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
                   ));
                   term = Some(BlockTerm::BranchMulti {
                     tests: test_cols,
-                    and_cols,
                     taken_target,
                     taken_flow_col,
                     other_target,
@@ -4618,6 +4875,7 @@ fn compile_grouped_function_chip<B: WitnessField>(
           *target = raw_to_live[*target].expect("live fallthrough target");
         },
         BlockTerm::BranchSingle { taken_target, other_target, .. }
+        | BlockTerm::BranchSingleBool { taken_target, other_target, .. }
         | BlockTerm::BranchMulti { taken_target, other_target, .. } => {
           *taken_target =
             raw_to_live[*taken_target].expect("live taken target");
@@ -4681,30 +4939,36 @@ fn compile_grouped_function_chip<B: WitnessField>(
           touch[*oc].set(bi);
         }
       },
-      BlockTerm::BranchMulti {
-        tests,
-        and_cols,
+      BlockTerm::BranchSingleBool {
+        reg,
         taken_flow_col,
         other_flow_col,
         ..
       } => {
+        reg.record_touch(bi, &mut touch);
+        touch[*taken_flow_col].set(bi);
+        if let Some(oc) = other_flow_col {
+          touch[*oc].set(bi);
+        }
+      },
+      BlockTerm::BranchMulti {
+        tests, taken_flow_col, other_flow_col, ..
+      } => {
         for tc in tests {
           tc.reg.record_touch(bi, &mut touch);
-          touch[tc.eq_col].set(bi);
           touch[tc.inv_col].set(bi);
-        }
-        for &ac in and_cols {
-          touch[ac].set(bi);
         }
         touch[*taken_flow_col].set(bi);
         if let Some(oc) = other_flow_col {
           touch[*oc].set(bi);
         }
       },
-      BlockTerm::SwitchExhaustive { reg, cases } => {
-        reg.record_touch(bi, &mut touch);
-        for &(_, _, fc) in cases {
-          if let Some(c) = fc {
+      BlockTerm::SwitchExhaustive { regs, cases } => {
+        for reg in regs {
+          reg.record_touch(bi, &mut touch);
+        }
+        for (_, _, fc) in cases {
+          if let Some(c) = *fc {
             touch[c].set(bi);
           }
         }
@@ -4796,7 +5060,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
     member_sel_cols.iter().map(|&c| phys_map[c]).collect();
   let mult_phys = mult_col.map(|c| phys_map[c]);
   let t_in_phys = t_in_col.map(|c| phys_map[c]);
-  let t0_phys = t0_col.map(|c| phys_map[c]);
   let t_out_phys = t_out_col.map(|c| phys_map[c]);
   let arg_phys: Vec<usize> = arg_cols.iter().map(|&c| phys_map[c]).collect();
   let out_phys: Vec<usize> = out_cols.iter().map(|&c| phys_map[c]).collect();
@@ -4827,9 +5090,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
 
   if let Some(m) = mult_phys {
     constraints.push((constant(1) - active.clone()) * main_var(m));
-  }
-  if let (Some(tin), Some(t0)) = (t_in_phys, t0_phys) {
-    constraints.push(main_var(t0) - main_var(tin) - active.clone());
   }
 
   // Receive lookup(s): one per distinct `(in_w, out_w)` signature bucket in
@@ -4982,28 +5242,18 @@ fn compile_grouped_function_chip<B: WitnessField>(
             .push(sel_expr.clone() * (constant(1) - diff * main_var(inv_col)));
           compiled_ops.push(CompiledOp::AssertNeq { expr, value, inv_col });
         },
-        VOp::AssertNotAllEq { tests, and_cols } => {
+        VOp::AssertNotAllEq { tests } => {
+          let mut bezout: Option<Expr<Val>> = None;
           for tc in &tests {
-            let eq = main_var(tc.eq_col);
             let diff = tc.reg.to_expr() - constant(tc.value);
-            constraints
-              .push(sel_expr.clone() * eq.clone() * (eq.clone() - constant(1)));
-            constraints.push(sel_expr.clone() * eq.clone() * diff.clone());
-            constraints.push(
-              sel_expr.clone()
-                * (constant(1) - eq - diff * main_var(tc.inv_col)),
-            );
+            let prod = diff * main_var(tc.inv_col);
+            bezout = Some(match bezout {
+              None => prod,
+              Some(prev) => prev + prod,
+            });
           }
-          let mut all_col = tests[0].eq_col;
-          for (tc, &and_col) in tests[1..].iter().zip(&and_cols) {
-            constraints.push(
-              sel_expr.clone()
-                * (main_var(and_col) - main_var(all_col) * main_var(tc.eq_col)),
-            );
-            all_col = and_col;
-          }
-          constraints.push(sel_expr.clone() * main_var(all_col));
-          compiled_ops.push(CompiledOp::AssertNotAllEq { tests, and_cols });
+          constraints.push(sel_expr.clone() * (constant(1) - bezout.unwrap()));
+          compiled_ops.push(CompiledOp::AssertNotAllEq { tests });
         },
         VOp::Store { values, addr_col } => {
           compiled_ops.push(CompiledOp::Store { values, addr_col });
@@ -5245,60 +5495,74 @@ fn compile_grouped_function_chip<B: WitnessField>(
         };
         constraints.push(other * (constant(1) - diff * main_var(*inv_col)));
       },
-      BlockTerm::BranchMulti {
-        tests,
-        and_cols,
+      BlockTerm::BranchSingleBool {
+        reg,
+        expect_one,
         taken_flow_col,
         other_flow_col,
         ..
       } => {
-        for tc in tests {
-          let eq = main_var(tc.eq_col);
-          let diff = tc.reg.to_expr() - constant(tc.value);
-          constraints
-            .push(sel_expr.clone() * eq.clone() * (eq.clone() - constant(1)));
-          constraints.push(sel_expr.clone() * eq.clone() * diff.clone());
-          constraints.push(
-            sel_expr.clone() * (constant(1) - eq - diff * main_var(tc.inv_col)),
-          );
-        }
-        let mut all_col = tests[0].eq_col;
-        for (tc, &and_col) in tests[1..].iter().zip(and_cols) {
-          constraints.push(
-            sel_expr.clone()
-              * (main_var(and_col) - main_var(all_col) * main_var(tc.eq_col)),
-          );
-          all_col = and_col;
-        }
         let taken = main_var(*taken_flow_col);
-        constraints.push(taken.clone() - sel_expr.clone() * main_var(all_col));
+        // Known-boolean 1-test branch (degree 2, 0 inv_col):
+        //   expect_one == true:  taken - sel * reg = 0
+        //   expect_one == false: taken - sel * (1 - reg) = 0
+        if *expect_one {
+          constraints.push(taken.clone() - sel_expr.clone() * reg.to_expr());
+        } else {
+          constraints.push(
+            taken.clone() - sel_expr.clone() * (constant(1) - reg.to_expr()),
+          );
+        }
         if let Some(oc) = other_flow_col {
           constraints.push(main_var(*oc) + taken - sel_expr.clone());
         }
       },
-      BlockTerm::SwitchExhaustive { reg, cases } => {
-        // Degree-2 inverse-free exhaustive switch:
+      BlockTerm::BranchMulti {
+        tests, taken_flow_col, other_flow_col, ..
+      } => {
+        // Bezout multi-test branch (degree <= 3, m inv_cols, 0 eq_col, 0 and_col):
+        //   taken * (taken - sel) = 0
+        //   taken * (reg_i - val_i) = 0  for each i
+        //   other * (1 - sum_i (reg_i - val_i) * inv_i) = 0
+        let taken = main_var(*taken_flow_col);
+        constraints.push(taken.clone() * (taken.clone() - sel_expr.clone()));
+        let mut bezout: Option<Expr<Val>> = None;
+        for tc in tests {
+          let diff = tc.reg.to_expr() - constant(tc.value);
+          constraints.push(taken.clone() * diff.clone());
+          let prod = diff * main_var(tc.inv_col);
+          bezout = Some(match bezout {
+            None => prod,
+            Some(prev) => prev + prod,
+          });
+        }
+        let other = match other_flow_col {
+          Some(oc) => {
+            constraints.push(main_var(*oc) + taken - sel_expr.clone());
+            main_var(*oc)
+          },
+          None => sel_expr.clone() - taken,
+        };
+        constraints.push(other * (constant(1) - bezout.unwrap()));
+      },
+      BlockTerm::SwitchExhaustive { regs, cases } => {
+        // Degree-2 inverse-free exhaustive switch (m >= 1):
         //   t_i * (t_i - sel) = 0 for every arm i
         //   sum(t_i) = sel (exact by construction if last arm is affine)
-        //   sel * reg - sum(c_i * t_i) = 0
+        //   For each coordinate d in 0..m:
+        //     sel * regs[d] - sum_i c_{i,d} * t_i = 0
         let k = cases.len();
         let mut sum_prev = AffineExpr::zero();
-        let mut weighted: Option<Expr<Val>> = None;
-        for &(c, _, fc) in &cases[..k - 1] {
+        let mut arm_exprs: Vec<Expr<Val>> = Vec::with_capacity(k);
+        for (_, _, fc) in &cases[..k - 1] {
           let col = fc.expect("non-last switch case must have flow col");
           let t = main_var(col);
           constraints.push(t.clone() * (t.clone() - sel_expr.clone()));
           sum_prev = sum_prev.add(&AffineExpr::col(col));
-          if c != 0 {
-            let term = if c == 1 { t } else { constant(c) * t };
-            weighted = Some(match weighted {
-              None => term,
-              Some(prev) => prev + term,
-            });
-          }
+          arm_exprs.push(t);
         }
-        let (c_last, _, last_fc) = cases[k - 1];
-        let last_expr = match last_fc {
+        let (_, _, last_fc) = &cases[k - 1];
+        let last_expr = match *last_fc {
           Some(col) => {
             let total = sum_prev.add(&AffineExpr::col(col)).sub(&blk.sel);
             constraints.push(total.to_expr());
@@ -5308,19 +5572,38 @@ fn compile_grouped_function_chip<B: WitnessField>(
         };
         constraints
           .push(last_expr.clone() * (last_expr.clone() - sel_expr.clone()));
-        if c_last != 0 {
-          let term =
-            if c_last == 1 { last_expr } else { constant(c_last) * last_expr };
-          weighted = Some(match weighted {
-            None => term,
-            Some(prev) => prev + term,
-          });
+        arm_exprs.push(last_expr);
+
+        for (d, reg) in regs.iter().enumerate() {
+          let c0_val = Val::from_u64(cases[0].0[d]);
+          if cases.iter().all(|(cs, _, _)| Val::from_u64(cs[d]) == c0_val) {
+            let diff = reg.sub(&AffineExpr::from_val(c0_val));
+            if !diff.is_zero() {
+              constraints.push(sel_expr.clone() * diff.to_expr());
+            }
+          } else {
+            let mut weighted: Option<Expr<Val>> = None;
+            for ((cs, _, _), t) in cases.iter().zip(&arm_exprs) {
+              let c_val = Val::from_u64(cs[d]);
+              if c_val != Val::ZERO {
+                let term = if c_val == Val::ONE {
+                  t.clone()
+                } else {
+                  Expr::constant(c_val) * t.clone()
+                };
+                weighted = Some(match weighted {
+                  None => term,
+                  Some(prev) => prev + term,
+                });
+              }
+            }
+            let lhs = sel_expr.clone() * reg.to_expr();
+            constraints.push(match weighted {
+              None => lhs,
+              Some(rhs) => lhs - rhs,
+            });
+          }
         }
-        let lhs = sel_expr.clone() * reg.to_expr();
-        constraints.push(match weighted {
-          None => lhs,
-          Some(rhs) => lhs - rhs,
-        });
       },
       BlockTerm::Ret { values, ts_out } => {
         let rt = (blk.sel.clone(), values.clone(), ts_out.clone());
@@ -5774,7 +6057,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
       member_sel_col: ms_phys,
       mult_col: mult_phys,
       t_in_col: t_in_phys,
-      t0_col: t0_phys,
       t_out_col: t_out_phys,
       arg_cols: arg_phys[..input_width].to_vec(),
       out_cols: out_phys[..output_width].to_vec(),
@@ -5959,7 +6241,6 @@ fn populate_grouped_mutable_function_trace<B: WitnessField>(
       row[compiled.layout.active_col] = Val::ONE;
       row[compiled.layout.member_sel_col] = Val::ONE;
       row[compiled.layout.t_in_col.unwrap()] = Val::from_u64(rec.t_in);
-      row[compiled.layout.t0_col.unwrap()] = Val::from_u64(rec.t_in + 1);
       for (&col, &v) in compiled.layout.arg_cols.iter().zip(rec.args) {
         row[col] = B::into_stark(v);
       }
@@ -6059,23 +6340,18 @@ fn populate_function_row<B: WitnessField>(
             .inverse(diff)
             .ok_or_else(|| "failed AssertNeq in witness".to_owned())?;
         },
-        CompiledOp::AssertNotAllEq { tests, and_cols } => {
+        CompiledOp::AssertNotAllEq { tests } => {
+          let mut found = false;
           for tc in tests {
             let diff = tc.reg.eval(row) - Val::from_u64(tc.value);
-            if diff == Val::ZERO {
-              row[tc.eq_col] = Val::ONE;
-              row[tc.inv_col] = Val::ZERO;
-            } else {
-              row[tc.eq_col] = Val::ZERO;
+            if !found && diff != Val::ZERO {
               row[tc.inv_col] = stark_field.inverse(diff).unwrap();
+              found = true;
+            } else {
+              row[tc.inv_col] = Val::ZERO;
             }
           }
-          let mut running = row[tests[0].eq_col];
-          for (tc, &and_col) in tests[1..].iter().zip(and_cols) {
-            running *= row[tc.eq_col];
-            row[and_col] = running;
-          }
-          if running != Val::ZERO {
+          if !found {
             return Err("failed AssertNotAllEq in witness".into());
           }
         },
@@ -6462,32 +6738,17 @@ fn populate_function_row<B: WitnessField>(
           block_active[*other_target] = true;
         }
       },
-      BlockTerm::BranchMulti {
-        tests,
-        and_cols,
+      BlockTerm::BranchSingleBool {
+        reg,
+        expect_one,
         taken_target,
         taken_flow_col,
         other_target,
         other_flow_col,
       } => {
-        let mut all = true;
-        for tc in tests {
-          let diff = tc.reg.eval(row) - Val::from_u64(tc.value);
-          if diff == Val::ZERO {
-            row[tc.eq_col] = Val::ONE;
-            row[tc.inv_col] = Val::ZERO;
-          } else {
-            row[tc.eq_col] = Val::ZERO;
-            row[tc.inv_col] = stark_field.inverse(diff).unwrap();
-            all = false;
-          }
-        }
-        let mut running = row[tests[0].eq_col];
-        for (tc, &and_col) in tests[1..].iter().zip(and_cols) {
-          running *= row[tc.eq_col];
-          row[and_col] = running;
-        }
-        if all {
+        let v = reg.eval(row);
+        let is_taken = if *expect_one { v == Val::ONE } else { v == Val::ZERO };
+        if is_taken {
           row[*taken_flow_col] = Val::ONE;
           if let Some(oc) = other_flow_col {
             row[*oc] = Val::ZERO;
@@ -6501,18 +6762,49 @@ fn populate_function_row<B: WitnessField>(
           block_active[*other_target] = true;
         }
       },
-      BlockTerm::SwitchExhaustive { reg, cases } => {
-        let val = reg.eval(row);
-        let Some(matched_idx) =
-          cases.iter().position(|&(c, _, _)| Val::from_u64(c) == val)
-        else {
+      BlockTerm::BranchMulti {
+        tests,
+        taken_target,
+        taken_flow_col,
+        other_target,
+        other_flow_col,
+      } => {
+        let mut mismatch_found = false;
+        for tc in tests {
+          let diff = tc.reg.eval(row) - Val::from_u64(tc.value);
+          if !mismatch_found && diff != Val::ZERO {
+            row[tc.inv_col] = stark_field.inverse(diff).unwrap();
+            mismatch_found = true;
+          } else {
+            row[tc.inv_col] = Val::ZERO;
+          }
+        }
+        if !mismatch_found {
+          row[*taken_flow_col] = Val::ONE;
+          if let Some(oc) = other_flow_col {
+            row[*oc] = Val::ZERO;
+          }
+          block_active[*taken_target] = true;
+        } else {
+          row[*taken_flow_col] = Val::ZERO;
+          if let Some(oc) = other_flow_col {
+            row[*oc] = Val::ONE;
+          }
+          block_active[*other_target] = true;
+        }
+      },
+      BlockTerm::SwitchExhaustive { regs, cases } => {
+        let vals: Vec<Val> = regs.iter().map(|r| r.eval(row)).collect();
+        let Some(matched_idx) = cases.iter().position(|(cs, _, _)| {
+          cs.iter().zip(&vals).all(|(&c, &v)| Val::from_u64(c) == v)
+        }) else {
           return Err(
             "SwitchExhaustive: no matching arm during witness population"
               .into(),
           );
         };
-        for (idx, &(_, _, fc)) in cases.iter().enumerate() {
-          if let Some(col) = fc {
+        for (idx, (_, _, fc)) in cases.iter().enumerate() {
+          if let Some(col) = *fc {
             row[col] = if idx == matched_idx { Val::ONE } else { Val::ZERO };
           }
         }
