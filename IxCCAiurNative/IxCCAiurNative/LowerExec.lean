@@ -99,6 +99,15 @@ private structure PendingJump where
   execTarget : Nat
   args : List Arg
 
+/-- Maximum `liveIn` width passed directly as SSA block parameters on one edge.
+Blocks with `liveIn.length > wideEdgeThreshold` (e.g., `Blake2b512::compress`, `MmcsV7::b2_compress_p`,
+`BatchVerifierV7::logup_steps_fold_v7`) transfer live-ins via the dead `[r15 + CtxOff.argBuf]`
+scratch buffer, keeping per-instruction register-allocator edit runs well within `Xv.Validate.maxEditsAt`! -/
+private def wideEdgeThreshold : Nat := 40
+
+private def isWideBlock (eb : ExecBlock) : Bool :=
+  eb.liveIn.length > wideEdgeThreshold
+
 /-- Emit `instrCount += delta` in `AiurThreadCtx`. -/
 private def emitBumpInstrCount (delta : Nat) : FB Unit := do
   if delta > 0 then
@@ -210,12 +219,16 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
       fbBegin [] true
       let _ ← fbClose (.ret [.imm 1, .imm 0])
       -- Pre-allocate block parameter VRegs for every ExecBlock `0 .. fn.blocks.size - 1`
+      -- (wide blocks transfer live-ins via `CtxOff.argBuf`, so they take `[]` SSA block params).
       let mut blockParamVRegs : Array (List VReg) := Array.mkEmpty fn.blocks.size
       for b in fn.blocks do
-        let mut ps : List VReg := []
-        for _ in b.liveIn do
-          ps := ps ++ [← fbFresh]
-        blockParamVRegs := blockParamVRegs.push ps
+        if isWideBlock b then
+          blockParamVRegs := blockParamVRegs.push []
+        else
+          let mut ps : List VReg := []
+          for _ in b.liveIn do
+            ps := ps ++ [← fbFresh]
+          blockParamVRegs := blockParamVRegs.push ps
       -- === Lower Every ExecBlock `0 .. fn.blocks.size - 1` ===
       let mut execBlockLbl : Array Label := Array.replicate fn.blocks.size 0
       for bi in [:fn.blocks.size] do
@@ -228,14 +241,44 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
         if bi == 0 then
           for i in [:fn.inWords] do
             env := env.set! i (.v initArgVRegs[i]!)
-        for (aiurReg, vreg) in eb.liveIn.zip blockParamVRegs[bi]! do
-          if aiurReg < env.size then
-            env := env.set! aiurReg (.v vreg)
+        if isWideBlock eb then
+          for (aiurReg, idx) in eb.liveIn.zipIdx do
+            let v ← fbLoadCtx (CtxOff.argBuf + Int.ofNat (idx * 8))
+            if aiurReg < env.size then
+              env := env.set! aiurReg (.v v)
+        else
+          for (aiurReg, vreg) in eb.liveIn.zip blockParamVRegs[bi]! do
+            if aiurReg < env.size then
+              env := env.set! aiurReg (.v vreg)
         -- Charge logical Aiur instruction count for this basic block
         emitBumpInstrCount eb.instrCount
         -- Helper to read register from `env`
         let getReg (e : Array Arg) (r : Nat) : Arg :=
           e[r]?.getD (.v vZero)
+        -- Coalesced fail-closed error check accumulator `(okVReg, errCode, errPc)` within this block:
+        -- avoids exploding straight-line blocks (e.g., `MmcsV7::b2_round1_m1`) into ~900 tiny CFG blocks
+        -- while flushing strictly before any side-effecting call, store/load, division, or terminator!
+        let mut pendingChk : Option (VReg × UInt64 × Nat) := none
+        let addCheck (cur : Option (VReg × UInt64 × Nat)) (okV : VReg) (code : UInt64) (pc : Nat) :
+            FB (Option (VReg × UInt64 × Nat)) := do
+          match cur with
+          | none => pure (some (okV, code, pc))
+          | some (acc, c0, p0) =>
+              let acc' ← fbAssign (.bin .and .w64 (.v acc) (.v okV))
+              pure (some (acc', c0, p0))
+        let flushCheck (cur : Option (VReg × UInt64 × Nat)) : FB (Option (VReg × UInt64 × Nat)) := do
+          match cur with
+          | none => pure none
+          | some (acc, c0, p0) =>
+              let bChk ← fbClose (.br .eq .w64 (.v acc) (.imm 0)
+                { target := errFailLbl, args := [.imm c0, .imm (UInt64.ofNat p0)] }
+                { target := 0 })
+              let bCont := (← get).blocks.size
+              fbBegin
+              fbPatchTerm bChk (.br .eq .w64 (.v acc) (.imm 0)
+                { target := errFailLbl, args := [.imm c0, .imm (UInt64.ofNat p0)] }
+                { target := bCont })
+              pure none
         -- Lower each non-terminating `ExecOp`
         for op in eb.ops do
           match op with
@@ -262,6 +305,7 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
                   let res ← fbLiftLirB (emitGlMul al ar)
                   if d < env.size then env := env.set! d (.v res)
               | .div =>
+                  pendingChk ← flushCheck pendingChk
                   let (st, invR) ← fbCall2 RuntimeIds.glInv [ar]
                   let bDivChk ← fbClose (.br .ne .w64 (.v st) (.imm 0) { target := propErrLbl } { target := 0 })
                   let bDivOk := (← get).blocks.size
@@ -274,47 +318,31 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
               if d < env.size then env := env.set! d (.v res)
           | .guard pc tests _ =>
               for (r, expVal) in tests do
-                let bChk ← fbClose (.br .ne .w64 (getReg env r) (.imm expVal)
-                  { target := errFailLbl, args := [.imm ErrCode.guardFail, .imm (UInt64.ofNat pc)] }
-                  { target := 0 })
-                let bCont := (← get).blocks.size
-                fbBegin
-                fbPatchTerm bChk (.br .ne .w64 (getReg env r) (.imm expVal)
-                  { target := errFailLbl, args := [.imm ErrCode.guardFail, .imm (UInt64.ofNat pc)] }
-                  { target := bCont })
+                let eq ← fbAssign (.test .eq .w64 (getReg env r) (.imm expVal))
+                pendingChk ← addCheck pendingChk eq ErrCode.guardFail pc
           | .assertEq pc ls rs rc =>
               if rc then
                 for (l, r) in ls.zip rs do
-                  let bChk ← fbClose (.br .ne .w64 (getReg env l) (getReg env r)
-                    { target := errFailLbl, args := [.imm ErrCode.assertEq, .imm (UInt64.ofNat pc)] }
-                    { target := 0 })
-                  let bCont := (← get).blocks.size
-                  fbBegin
-                  fbPatchTerm bChk (.br .ne .w64 (getReg env l) (getReg env r)
-                    { target := errFailLbl, args := [.imm ErrCode.assertEq, .imm (UInt64.ofNat pc)] }
-                    { target := bCont })
+                  let eq ← fbAssign (.test .eq .w64 (getReg env l) (getReg env r))
+                  pendingChk ← addCheck pendingChk eq ErrCode.assertEq pc
           | .directMap pc kind args dsts =>
               let (okV, outVs) ← fbLiftLirB (emitDirectMapLir kind (args.map (getReg env)))
-              let bChk ← fbClose (.br .eq .w64 (.v okV) (.imm 0)
-                { target := errFailLbl, args := [.imm ErrCode.mapRange, .imm (UInt64.ofNat pc)] }
-                { target := 0 })
-              let bCont := (← get).blocks.size
-              fbBegin
-              fbPatchTerm bChk (.br .eq .w64 (.v okV) (.imm 0)
-                { target := errFailLbl, args := [.imm ErrCode.mapRange, .imm (UInt64.ofNat pc)] }
-                { target := bCont })
+              pendingChk ← addCheck pendingChk okV ErrCode.mapRange pc
               for (d, v) in dsts.zip outVs do
                 if d < env.size then env := env.set! d (.v v)
           | .tableMap pc mapIdx args dsts =>
+              pendingChk ← flushCheck pendingChk
               let outVs ← emitGenericTableMap execProg.checked mapIdx (args.map (getReg env)) dsts.length pc errFailLbl
               for (d, v) in dsts.zip outVs do
                 if d < env.size then env := env.set! d (.v v)
           | .store _ bucketIdx width vals dst =>
+              pendingChk ← flushCheck pendingChk
               for (vArg, idx) in (vals.map (getReg env)).zipIdx do
                 fbStoreCtx (CtxOff.argBuf + Int.ofNat (idx * 8)) vArg
               let ptr ← fbCall1 RuntimeIds.romStore [.imm (UInt64.ofNat bucketIdx), .imm (UInt64.ofNat width)]
               if dst < env.size then env := env.set! dst (.v ptr)
           | .load _ bucketIdx width ptr dsts =>
+              pendingChk ← flushCheck pendingChk
               let st ← fbCall1 RuntimeIds.romLoad
                 [.imm (UInt64.ofNat bucketIdx), getReg env ptr, .imm (UInt64.ofNat width)]
               let bChk ← fbClose (.br .ne .w64 (.v st) (.imm 0) { target := propErrLbl } { target := 0 })
@@ -329,18 +357,26 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
               let inlineRes ← fbLiftLirB (emitInlineHintLir kind keyArgs dsts.length)
               match inlineRes with
               | some (okV, outVs) =>
-                  let bChk ← fbClose (.br .eq .w64 (.v okV) (.imm 0)
-                    { target := errFailLbl, args := [.imm ErrCode.ioOrHint, .imm (UInt64.ofNat pc)] }
-                    { target := 0 })
-                  let bCont := (← get).blocks.size
-                  fbBegin
-                  fbPatchTerm bChk (.br .eq .w64 (.v okV) (.imm 0)
-                    { target := errFailLbl, args := [.imm ErrCode.ioOrHint, .imm (UInt64.ofNat pc)] }
-                    { target := bCont })
+                  if !kind.isInfallible then
+                    pendingChk ← addCheck pendingChk okV ErrCode.ioOrHint pc
                   for (d, v) in dsts.zip outVs do
                     if d < env.size then env := env.set! d (.v v)
               | none =>
+                  pendingChk ← flushCheck pendingChk
                   match kind with
+                  | .glInv =>
+                      match keyArgs, dsts with
+                      | [x], [d] =>
+                          let inv ← fbCall1 RuntimeIds.glInvZeroSafe [x]
+                          if d < env.size then env := env.set! d (.v inv)
+                      | _, _ => pure ()
+                  | .glExt5Inv =>
+                      for (a, idx) in keyArgs.zipIdx do
+                        fbStoreCtx (CtxOff.argBuf + Int.ofNat (idx * 8)) a
+                      let _ ← fbCall1 RuntimeIds.glExt5Inv []
+                      for (d, idx) in dsts.zipIdx do
+                        let w ← fbLoadCtx (CtxOff.retBuf + Int.ofNat (idx * 8))
+                        if d < env.size then env := env.set! d (.v w)
                   | .ioRead cid cnt =>
                       let st ← fbCall1 RuntimeIds.ioRead [.imm cid, .imm (UInt64.ofNat cnt)]
                       let bChk ← fbClose (.br .ne .w64 (.v st) (.imm 0) { target := propErrLbl } { target := 0 })
@@ -350,6 +386,18 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
                       for (d, idx) in dsts.zipIdx do
                         let w ← fbLoadCtx (CtxOff.retBuf + Int.ofNat (idx * 8))
                         if d < env.size then env := env.set! d (.v w)
+                  | .ioReadAt cnt =>
+                      match keyArgs with
+                      | [chArg, offArg] =>
+                          let st ← fbCall1 RuntimeIds.ioReadAt [chArg, offArg, .imm (UInt64.ofNat cnt)]
+                          let bChk ← fbClose (.br .ne .w64 (.v st) (.imm 0) { target := propErrLbl } { target := 0 })
+                          let bCont := (← get).blocks.size
+                          fbBegin
+                          fbPatchTerm bChk (.br .ne .w64 (.v st) (.imm 0) { target := propErrLbl } { target := bCont })
+                          for (d, idx) in dsts.zipIdx do
+                            let w ← fbLoadCtx (CtxOff.retBuf + Int.ofNat (idx * 8))
+                            if d < env.size then env := env.set! d (.v w)
+                      | _ => pure ()
                   | .ioWrite cnt =>
                       for (a, idx) in keyArgs.zipIdx do
                         fbStoreCtx (CtxOff.argBuf + Int.ofNat (idx * 8)) a
@@ -385,6 +433,7 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
                         if d < env.size then env := env.set! d (.v w)
                   | _ => pure ()
           | .callFn pc callee args dsts =>
+              pendingChk ← flushCheck pendingChk
               -- Non-tail call: enforce maxFrameDepth guard (`TailCall.checkFrameDepth_bounded`)
               let fd0 ← fbLoadCtx CtxOff.frameDepth
               let fd1 ← fbAssign (.bin .add .w64 (.v fd0) (.imm 1))
@@ -416,14 +465,26 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
                   for (dj, j) in dRest.zipIdx do
                     let wj ← fbLoadCtx (CtxOff.retBuf + Int.ofNat (j * 8))
                     if dj < env.size then env := env.set! dj (.v wj)
+        -- Flush any coalesced checks strictly before the block terminator!
+        let _ ← flushCheck pendingChk
         -- Helper to compute live-in edge args for a target ExecBlock
         let liveArgsFor (tgt : Nat) : List Arg :=
           (fn.blocks[tgt]?.map (·.liveIn)).getD [] |>.map (getReg env)
+        let emitExecJump (tgt : Nat) (args : List Arg) : FB PendingJump := do
+          let wide := (fn.blocks[tgt]?.map isWideBlock).getD false
+          if wide then
+            for (a, idx) in args.zipIdx do
+              fbStoreCtx (CtxOff.argBuf + Int.ofNat (idx * 8)) a
+            let jl ← fbClose (.jump { target := 0 })
+            pure { lirLbl := jl, execTarget := tgt, args := [] }
+          else
+            let jl ← fbClose (.jump { target := 0 })
+            pure { lirLbl := jl, execTarget := tgt, args }
         -- Lower block terminator
         match eb.term with
         | .jump tgt =>
-            let jl ← fbClose (.jump { target := 0 })
-            pendingJumps := pendingJumps.push { lirLbl := jl, execTarget := tgt, args := liveArgsFor tgt }
+            let pj ← emitExecJump tgt (liveArgsFor tgt)
+            pendingJumps := pendingJumps.push pj
         | .branch tests trueBlk falseBlk =>
             let falseArgs := liveArgsFor falseBlk
             let mut failBranches : Array Label := #[]
@@ -431,17 +492,18 @@ def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
               let brLbl ← fbClose (.br .ne .w64 (getReg env r) (.imm expVal) { target := 0 } { target := 0 })
               failBranches := failBranches.push brLbl
               fbBegin
-            -- All tests matched → jump to trueBlk
-            let trueJmp ← fbClose (.jump { target := 0 })
-            pendingJumps := pendingJumps.push { lirLbl := trueJmp, execTarget := trueBlk, args := liveArgsFor trueBlk }
+            -- All tests matched → jump to trueBlk (handling wide-edge argBuf transfer cleanly!)
+            let trueStart := (← get).blocks.size
+            let pjTrue ← emitExecJump trueBlk (liveArgsFor trueBlk)
+            pendingJumps := pendingJumps.push pjTrue
             -- Shared false trampoline → jump to falseBlk
             let falseTramp := (← get).blocks.size
             fbBegin
-            let falseJmp ← fbClose (.jump { target := 0 })
-            pendingJumps := pendingJumps.push { lirLbl := falseJmp, execTarget := falseBlk, args := falseArgs }
+            let pjFalse ← emitExecJump falseBlk falseArgs
+            pendingJumps := pendingJumps.push pjFalse
             for k in [:failBranches.size] do
               let cLbl := failBranches[k]!
-              let nextOk := if k + 1 < failBranches.size then failBranches[k + 1]! else trueJmp
+              let nextOk := if k + 1 < failBranches.size then failBranches[k + 1]! else trueStart
               match (← get).blocks[cLbl]!.term with
               | .br c w a b _ _ =>
                   fbPatchTerm cLbl (.br c w a b { target := falseTramp } { target := nextOk })

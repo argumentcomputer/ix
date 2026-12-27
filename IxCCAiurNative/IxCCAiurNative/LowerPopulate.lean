@@ -1528,6 +1528,15 @@ private def emitPopInlineHint (channel : String) (keyVs : List VReg) (outW : Nat
         let s2 ← fbAssign (.bin .add .w64 (.v s1) (.v w2))
         pure (some (← unpackBytes s2 4))
       else pure none
+  | "u32.lt" =>
+      if keyVs.length == 2 && outW == 12 then
+        let a := keyVs[0]!; let b := keyVs[1]!
+        let d ← fbAssign (.bin .sub .w64 (.v a) (.v b))
+        let aB ← unpackBytes a 4
+        let dB ← unpackBytes d 4
+        let bB ← unpackBytes b 4
+        pure (some (aB ++ dB ++ bB))
+      else pure none
   | "bytes_le" =>
       if keyVs.length == 1 && outW == 8 then
         pure (some (← unpackBytes keyVs[0]! 8))

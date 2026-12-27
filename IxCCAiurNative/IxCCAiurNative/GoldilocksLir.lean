@@ -1113,7 +1113,9 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
   | .u32Bytes =>
       match key with
       | [x] =>
-          let ok ← emitAssign (.test .ule .w64 x (.imm 0xFFFFFFFF))
+          -- Matches Rust `crates/aiur/src/library/u32.rs`: truncates `x as u32` to 4 LE bytes
+          -- (callers like `MmcsV7::b2_round1_m1` pass carries up to `3*(2^32-1)` and constrain!).
+          let ok ← emitAssign (.arg (.imm 1))
           let v ← emitAssign (.arg x)
           let bytes ← unpackBytes v 4
           pure (some (ok, bytes))
@@ -1128,6 +1130,14 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
           let cy ← emitAssign (.bin .shr .w64 (.v s) (.imm 32))
           pure (some (ok, [lo, cy]))
       | _ => pure none
+  | .u32AddBytes =>
+      let (va, oa) ← packBytes8 (key.take 4)
+      let (vb, ob) ← packBytes8 ((key.drop 4).take 4)
+      let orAll ← emitAssign (.bin .or .w64 (.v oa) (.v ob))
+      let ok ← emitAssign (.test .ule .w64 (.v orAll) (.imm 255))
+      let sum ← emitAssign (.bin .add .w64 (.v va) (.v vb))
+      let bytes ← unpackBytes sum 4
+      pure (some (ok, bytes))
   | .u32Sub =>
       match key with
       | [a, b] =>
@@ -1137,6 +1147,14 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
           let lo ← emitAssign (.bin .and .w64 (.v d) (.imm 0xFFFFFFFF))
           let brw ← emitAssign (.test .ult .w64 a b)
           pure (some (ok, [lo, brw]))
+      | _ => pure none
+  | .u32Sub4 =>
+      match key with
+      | [a, b] =>
+          let ok ← emitAssign (.arg (.imm 1))
+          let d ← emitAssign (.bin .sub .w64 a b)
+          let bytes ← unpackBytes d 4
+          pure (some (ok, bytes))
       | _ => pure none
   | .u32Add3 =>
       match key with
@@ -1150,6 +1168,17 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
           let cy ← emitAssign (.bin .shr .w64 (.v s2) (.imm 32))
           pure (some (ok, [lo, cy]))
       | _ => pure none
+  | .u32Add3Bytes =>
+      let (va, oa) ← packBytes8 (key.take 4)
+      let (vb, ob) ← packBytes8 ((key.drop 4).take 4)
+      let (vc, oc) ← packBytes8 ((key.drop 8).take 4)
+      let o1 ← emitAssign (.bin .or .w64 (.v oa) (.v ob))
+      let orAll ← emitAssign (.bin .or .w64 (.v o1) (.v oc))
+      let ok ← emitAssign (.test .ule .w64 (.v orAll) (.imm 255))
+      let s1 ← emitAssign (.bin .add .w64 (.v va) (.v vb))
+      let sum ← emitAssign (.bin .add .w64 (.v s1) (.v vc))
+      let bytes ← unpackBytes sum 4
+      pure (some (ok, bytes))
   | .u32Lt =>
       match key with
       | [a, b] =>
@@ -1157,6 +1186,18 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
           let ok ← emitAssign (.test .ule .w64 (.v orAll) (.imm 0xFFFFFFFF))
           let r ← emitAssign (.test .ult .w64 a b)
           pure (some (ok, [r]))
+      | _ => pure none
+  | .u32LtBytes =>
+      match key with
+      | [a, b] =>
+          let ok ← emitAssign (.arg (.imm 1))
+          let va ← emitAssign (.arg a)
+          let vb ← emitAssign (.arg b)
+          let d ← emitAssign (.bin .sub .w64 a b)
+          let aBytes ← unpackBytes va 4
+          let dBytes ← unpackBytes d 4
+          let bBytes ← unpackBytes vb 4
+          pure (some (ok, aBytes ++ dBytes ++ bBytes))
       | _ => pure none
   | .bytesLe =>
       match key with
@@ -1187,5 +1228,60 @@ def emitInlineHintLir (kind : DirectHintKind) (key : List Arg) (outWidth : Nat) 
           pure (some (ok, [q, r]))
       | _ => pure none
   | _ => pure none
+
+/-! ## Quintic Binomial Extension `Fp5 = Fp[X] / (X^5 - 3)` Frobenius Inversion Constants -/
+
+/-- Primitive 5th root of unity `ζ = 3^((p - 1) / 5) mod p` in Goldilocks `Fp`, giving
+Frobenius `φ(X) = X^p = ζ · X` in `Fp[X] / (X^5 - 3)`. -/
+def fp5Zeta1 : UInt64 := 0x0e736627a0aeb983
+/-- `ζ^2 mod p`. -/
+def fp5Zeta2 : UInt64 := 0xdb8edc802dc0b266
+/-- `ζ^3 mod p`. -/
+def fp5Zeta3 : UInt64 := 0x02efb5c2a6f35241
+/-- `ζ^4 mod p`. -/
+def fp5Zeta4 : UInt64 := 0x130e07948a9d41d6
+
+/-- Machine-checked verification that `fp5Zeta1..4` are exact canonical powers of a
+primitive 5th root of unity `ζ ∈ Fp` satisfying `ζ ≠ 1` and `ζ^5 ≡ 1 (mod p)`. -/
+theorem fp5Zeta_order5 :
+    fp5Zeta1.toNat < glModulusNat ∧
+    fp5Zeta1 ≠ 1 ∧
+    (fp5Zeta1.toNat * fp5Zeta1.toNat) % glModulusNat = fp5Zeta2.toNat ∧
+    (fp5Zeta2.toNat * fp5Zeta1.toNat) % glModulusNat = fp5Zeta3.toNat ∧
+    (fp5Zeta3.toNat * fp5Zeta1.toNat) % glModulusNat = fp5Zeta4.toNat ∧
+    (fp5Zeta4.toNat * fp5Zeta1.toNat) % glModulusNat = 1 := by
+  decide
+
+/-- Emit canonical `Fp5 = Fp[X] / (X^5 - 3)` multiplication of `(a0..a4)` and `(b0..b4)`
+in pure `LirB` using exact `emitGlMul` / `emitGlAdd`. -/
+def emitFp5MulLir (a b : Array VReg) : LirB (Array VReg) := do
+  -- Unreduced degree-0..8 products folded via X^(5+k) = 3 * X^k
+  let mulAt (i j : Nat) : LirB VReg := emitGlMul (.v a[i]!) (.v b[j]!)
+  let addList (vs : List VReg) : LirB VReg := do
+    match vs with
+    | [] => emitAssign (.arg (.imm 0))
+    | v :: rest =>
+        let mut acc := v
+        for x in rest do
+          acc ← emitGlAdd (.v acc) (.v x)
+        pure acc
+  let c0 ← addList [← mulAt 0 0]
+  let c1 ← addList [← mulAt 0 1, ← mulAt 1 0]
+  let c2 ← addList [← mulAt 0 2, ← mulAt 1 1, ← mulAt 2 0]
+  let c3 ← addList [← mulAt 0 3, ← mulAt 1 2, ← mulAt 2 1, ← mulAt 3 0]
+  let c4 ← addList [← mulAt 0 4, ← mulAt 1 3, ← mulAt 2 2, ← mulAt 3 1, ← mulAt 4 0]
+  let c5 ← addList [← mulAt 1 4, ← mulAt 2 3, ← mulAt 3 2, ← mulAt 4 1]
+  let c6 ← addList [← mulAt 2 4, ← mulAt 3 3, ← mulAt 4 2]
+  let c7 ← addList [← mulAt 3 4, ← mulAt 4 3]
+  let c8 ← addList [← mulAt 4 4]
+  let f0 ← emitGlMul (.v c5) (.imm 3)
+  let f1 ← emitGlMul (.v c6) (.imm 3)
+  let f2 ← emitGlMul (.v c7) (.imm 3)
+  let f3 ← emitGlMul (.v c8) (.imm 3)
+  let r0 ← emitGlAdd (.v c0) (.v f0)
+  let r1 ← emitGlAdd (.v c1) (.v f1)
+  let r2 ← emitGlAdd (.v c2) (.v f2)
+  let r3 ← emitGlAdd (.v c3) (.v f3)
+  pure #[r0, r1, r2, r3, c4]
 
 end IxCCAiurNative

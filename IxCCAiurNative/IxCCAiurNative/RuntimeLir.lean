@@ -57,14 +57,15 @@ namespace CtxOff
   def ioCursorsPtr  : Int := 0x098
   def numFnsSlot    : Int := 0x0A0
   def numRomSlot    : Int := 0x0A8
-  /-- Overflow argument & transient key buffer: `[r15 + 0x100 .. +0x7FF]` (224 u64 words). -/
+  /-- Overflow argument, wide-edge transfer & transient key buffer:
+  `[r15 + 0x100 .. +0x1FFF]` (992 u64 words; accommodates `Blake2b512::blake2b_round` `in=256`). -/
   def argBuf        : Int := 0x100
-  /-- L1D-pinned 256 B scratch (e.g. `BLAKE2b-512` `v[0..15]`): `[r15 + 0x800 .. +0x8FF]`. -/
-  def scratchBuf    : Int := 0x800
-  /-- Overflow return & transient output buffer: `[r15 + 0x900 .. +0xFFF]` (224 u64 words). -/
-  def retBuf        : Int := 0x900
-  /-- First byte of worker bump arena right after the 4 KiB `AiurThreadCtx` page. -/
-  def arenaStart    : Int := 0x1000
+  /-- L1D-pinned 256 B scratch (e.g. `BLAKE2b-512` `v[0..15]`): `[r15 + 0x2000 .. +0x20FF]`. -/
+  def scratchBuf    : Int := 0x2000
+  /-- Overflow return & transient output buffer: `[r15 + 0x2100 .. +0x3FFF]` (992 u64 words). -/
+  def retBuf        : Int := 0x2100
+  /-- First byte of worker bump arena right after the 16 KiB `AiurThreadCtx` region. -/
+  def arenaStart    : Int := 0x4000
 end CtxOff
 
 /- 64-byte `QueryTableHeader` field offsets. -/
@@ -111,7 +112,10 @@ namespace RuntimeIds
   def ioWrite       : FunId := 12
   def hintLookup    : FunId := 13
   def b2m16Compress : FunId := 14
-  def userBase      : FunId := 15
+  def ioReadAt      : FunId := 15
+  def glInvZeroSafe : FunId := 16
+  def glExt5Inv     : FunId := 17
+  def userBase      : FunId := 18
 end RuntimeIds
 
 /- Error codes stored in `[r15 + CtxOff.errCode]`. -/
@@ -255,7 +259,7 @@ def buildCxInitFunc (numFunctions numRomBuckets : Nat) : Func :=
     -- Allocate directories statically right at arenaBase (64B aligned, already zeroed by OS!)
     let qtblBytes : Nat := max 64 (numFunctions * QTblOff.stride)
     let romBytes : Nat := max 64 (numRomBuckets * RomOff.stride)
-    let ioCurBytes : Nat := 128 -- 16 * 8 B
+    let ioCurBytes : Nat := 256 -- 32 * 8 B
     let qtblPtr := arenaBase
     let romPtr ← fbAssign (.bin .add .w64 (.v qtblPtr) (.imm (UInt64.ofNat qtblBytes)))
     let ioCurPtr ← fbAssign (.bin .add .w64 (.v romPtr) (.imm (UInt64.ofNat romBytes)))
@@ -1094,7 +1098,123 @@ def buildB2M16CompressFunc : Func :=
     fbPatchTerm bLoopStart (.jump { target := bLoopHead, args := [.imm 0] })
     fbPatchTerm bLoopHead (.br .uge .w64 (.v vR) (.imm 12) { target := bDone } { target := bLoopHead + 1 })
 
-/-- Assemble the 13 internal runtime helper functions (`FunId 2..14`) for an `ExecProgram`. -/
+/-- `FunId 15`: `fn_io_read_at(channelId, offset, count) -> status` (`results = 1`).
+Zero-copy random-access read of `count` Goldilocks words at `[offset .. offset + count)` from
+`PF_R` `.rodata` `IOBuffer` channel `channelId` into `[r15 + CtxOff.retBuf]`.
+Overflow-safe bounds check (`offset <= wordLen && count <= wordLen - offset`); fails closed
+on missing channel or out-of-bounds read. -/
+def buildIoReadAtFunc : Func :=
+  buildFunc "aiur_io_read_at" [0, 1, 2] 1 .internal do
+    let ro ← fbAssign (.arg (.imm rodataBaseU64))
+    let magic ← fbLoadMem ro 0x00
+    let bMagic ← fbClose (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := 0 } { target := 0 })
+    fbBegin
+    let numCh ← fbLoadMem ro 0x10
+    let dirOff ← fbLoadMem ro 0x20
+    let dirBase ← fbAssign (.bin .add .w64 (.v ro) (.v dirOff))
+    let bScanStart ← fbClose (.jump { target := 0 })
+    let vIdx ← fbFresh
+    fbBegin [vIdx]
+    let bScanHead ← fbClose (.br .uge .w64 (.v vIdx) (.v numCh) { target := 0 } { target := 0 })
+    fbBegin
+    let off24 ← fbAssign (.bin .mul .w64 (.v vIdx) (.imm 24))
+    let entryPtr ← fbAssign (.bin .add .w64 (.v dirBase) (.v off24))
+    let cid ← fbLoadMem entryPtr 0
+    let bMatch ← fbClose (.br .eq .w64 (.v cid) (.v 0) { target := 0 } { target := 0 })
+    fbBegin
+    let idx' ← fbAssign (.bin .add .w64 (.v vIdx) (.imm 1))
+    let bNextCh ← fbClose (.jump { target := bScanHead, args := [.v idx'] })
+    -- Channel matched! Overflow-safe bounds check: offset <= wordLen && count <= wordLen - offset
+    fbBegin
+    let dataOff ← fbLoadMem entryPtr 8
+    let wordLen ← fbLoadMem entryPtr 16
+    let bOffChk ← fbClose (.br .ugt .w64 (.v 1) (.v wordLen) { target := 0 } { target := 0 })
+    fbBegin
+    let rem ← fbAssign (.bin .sub .w64 (.v wordLen) (.v 1))
+    let bCntChk ← fbClose (.br .ugt .w64 (.v 2) (.v rem) { target := 0 } { target := 0 })
+    fbBegin
+    let dataBase ← fbAssign (.bin .add .w64 (.v ro) (.v dataOff))
+    let offBytes ← fbAssign (.bin .shl .w64 (.v 1) (.imm 3))
+    let srcPtr ← fbAssign (.bin .add .w64 (.v dataBase) (.v offBytes))
+    let dstPtr ← fbAssign (.addr { base := some .ctx, disp := CtxOff.retBuf })
+    let bCopyStart ← fbClose (.jump { target := 0 })
+    let vCi ← fbFresh
+    fbBegin [vCi]
+    let bCopyHead ← fbClose (.br .uge .w64 (.v vCi) (.v 2) { target := 0 } { target := 0 })
+    fbBegin
+    let w ← fbAssign (.load .w64 .zero { base := some (.v srcPtr), index := some (vCi, .eight), disp := 0 })
+    fbEmit (.store .w64 { base := some (.v dstPtr), index := some (vCi, .eight), disp := 0 } (.v w))
+    let ci' ← fbAssign (.bin .add .w64 (.v vCi) (.imm 1))
+    let _ ← fbClose (.jump { target := bCopyHead, args := [.v ci'] })
+    fbBegin
+    let bOk ← fbClose (.ret [.imm 0])
+    fbBegin [] true
+    fbStoreCtx CtxOff.errCode (.imm ErrCode.ioOrHint)
+    let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bMagic (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := bErr } { target := bScanStart })
+    fbPatchTerm bScanStart (.jump { target := bScanHead, args := [.imm 0] })
+    fbPatchTerm bScanHead (.br .uge .w64 (.v vIdx) (.v numCh) { target := bErr } { target := bMatch })
+    fbPatchTerm bMatch (.br .eq .w64 (.v cid) (.v 0) { target := bOffChk } { target := bNextCh })
+    fbPatchTerm bOffChk (.br .ugt .w64 (.v 1) (.v wordLen) { target := bErr } { target := bCntChk })
+    fbPatchTerm bCntChk (.br .ugt .w64 (.v 2) (.v rem) { target := bErr } { target := bCopyStart })
+    fbPatchTerm bCopyStart (.jump { target := bCopyHead, args := [.imm 0] })
+    fbPatchTerm bCopyHead (.br .uge .w64 (.v vCi) (.v 2) { target := bOk } { target := bCopyHead + 1 })
+
+/-- `FunId 16`: `fn_gl_inv_zero_safe(a) -> inv` (`results = 1`).
+Total Goldilocks inverse hint (`goldilocks.inverse`): returns `0` for `a == 0`, else `a^(p-2) mod p`. -/
+def buildGlInvZeroSafeFunc : Func :=
+  buildFunc "aiur_gl_inv_zero_safe" [0] 1 .internal do
+    let _ ← fbClose (.br .eq .w64 (.v 0) (.imm 0) { target := 1 } { target := 2 })
+    fbBegin
+    let _ ← fbClose (.ret [.imm 0])
+    fbBegin
+    let (_, inv) ← fbCall2 RuntimeIds.glInv [.v 0]
+    let _ ← fbClose (.ret [.v inv])
+
+/-- `FunId 17`: `fn_gl_ext5_inv() -> status` (`results = 1`).
+Exact Frobenius inversion in `Fp5 = Fp[X] / (X^5 - 3)` (`goldilocks.ext5_inverse`, `0 ↦ 0`):
+reads `a[0..4]` from `argBuf[0..4]`, computes `t1 = φ(a)·φ²(a)`, `t2 = φ²(t1)`, `adj = t1·t2`,
+`norm = (a·adj).c0`, `inv = glInvZeroSafe(norm) · adj`, writes `inv[0..4]` to `retBuf[0..4]`. -/
+def buildGlExt5InvFunc : Func :=
+  buildFunc "aiur_gl_ext5_inv" [] 1 .internal do
+    let mut a : Array VReg := Array.mkEmpty 5
+    for i in [:5] do
+      a := a.push (← fbLoadCtx (CtxOff.argBuf + Int.ofNat (i * 8)))
+    let scaleFrob1 (xs : Array VReg) : FB (Array VReg) := do
+      let x1 ← fbLiftLirB (emitGlMul (.v xs[1]!) (.imm fp5Zeta1))
+      let x2 ← fbLiftLirB (emitGlMul (.v xs[2]!) (.imm fp5Zeta2))
+      let x3 ← fbLiftLirB (emitGlMul (.v xs[3]!) (.imm fp5Zeta3))
+      let x4 ← fbLiftLirB (emitGlMul (.v xs[4]!) (.imm fp5Zeta4))
+      pure #[xs[0]!, x1, x2, x3, x4]
+    let scaleFrob2 (xs : Array VReg) : FB (Array VReg) := do
+      let x1 ← fbLiftLirB (emitGlMul (.v xs[1]!) (.imm fp5Zeta2))
+      let x2 ← fbLiftLirB (emitGlMul (.v xs[2]!) (.imm fp5Zeta4))
+      let x3 ← fbLiftLirB (emitGlMul (.v xs[3]!) (.imm fp5Zeta1))
+      let x4 ← fbLiftLirB (emitGlMul (.v xs[4]!) (.imm fp5Zeta3))
+      pure #[xs[0]!, x1, x2, x3, x4]
+    let f1 ← scaleFrob1 a
+    let f2 ← scaleFrob2 a
+    let t1 ← fbLiftLirB (emitFp5MulLir f1 f2)
+    let t2 ← scaleFrob2 t1
+    let adj ← fbLiftLirB (emitFp5MulLir t1 t2)
+    -- norm = a0*adj0 + 3*(a1*adj4 + a2*adj3 + a3*adj2 + a4*adj1)
+    let n0 ← fbLiftLirB (emitGlMul (.v a[0]!) (.v adj[0]!))
+    let p1 ← fbLiftLirB (emitGlMul (.v a[1]!) (.v adj[4]!))
+    let p2 ← fbLiftLirB (emitGlMul (.v a[2]!) (.v adj[3]!))
+    let p3 ← fbLiftLirB (emitGlMul (.v a[3]!) (.v adj[2]!))
+    let p4 ← fbLiftLirB (emitGlMul (.v a[4]!) (.v adj[1]!))
+    let s12 ← fbLiftLirB (emitGlAdd (.v p1) (.v p2))
+    let s34 ← fbLiftLirB (emitGlAdd (.v p3) (.v p4))
+    let sAll ← fbLiftLirB (emitGlAdd (.v s12) (.v s34))
+    let s3 ← fbLiftLirB (emitGlMul (.v sAll) (.imm 3))
+    let norm ← fbLiftLirB (emitGlAdd (.v n0) (.v s3))
+    let invNorm ← fbCall1 RuntimeIds.glInvZeroSafe [.v norm]
+    for i in [:5] do
+      let outI ← fbLiftLirB (emitGlMul (.v adj[i]!) (.v invNorm))
+      fbStoreCtx (CtxOff.retBuf + Int.ofNat (i * 8)) (.v outI)
+    let _ ← fbClose (.ret [.imm 0])
+
+/-- Assemble the 16 internal runtime helper functions (`FunId 2..17`) for an `ExecProgram`. -/
 def buildRuntimeHelpers (cfg : ExecConfig) : Array Func :=
   #[buildGlSqrNFunc,
     buildGlInvFunc RuntimeIds.glSqrN,
@@ -1103,11 +1223,14 @@ def buildRuntimeHelpers (cfg : ExecConfig) : Array Func :=
     buildWordsEqFunc,
     buildMemoLookupFunc,
     buildMemoInsertFunc cfg.memoTableCap cfg.adaptiveEvictRows,
-    buildRomStoreFunc cfg.memoTableCap,
+    buildRomStoreFunc cfg.romTableCap,
     buildRomLoadFunc,
     buildIoReadFunc,
     buildIoWriteFunc,
     buildHintLookupFunc,
-    buildB2M16CompressFunc]
+    buildB2M16CompressFunc,
+    buildIoReadAtFunc,
+    buildGlInvZeroSafeFunc,
+    buildGlExt5InvFunc]
 
 end IxCCAiurNative

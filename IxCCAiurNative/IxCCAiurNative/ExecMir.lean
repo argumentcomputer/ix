@@ -81,16 +81,29 @@ inductive DirectHintKind where
   | u32Bytes
   | u32Add
   | u32Sub
+  | u32Sub4
   | u32Add3
+  | u32AddBytes
+  | u32Add3Bytes
   | u32Lt
+  | u32LtBytes
   | bytesLe
   | ixccDivmod
   | ixccDivmod64
+  | glInv
+  | glExt5Inv
   | ioRead (channelId : UInt64) (count : Nat)
+  | ioReadAt (count : Nat)
   | ioWrite (count : Nat)
   | b2m16Compress
   | genericTable (channelHash : UInt64)
   deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- Whether an inline `DirectHintKind` is total/infallible on every canonical field input
+(no runtime error branch needed when lowered). -/
+def DirectHintKind.isInfallible : DirectHintKind → Bool
+  | .u32Bytes | .u32Sub4 | .u32LtBytes | .bytesLe => true
+  | _ => false
 
 /-- Configuration for `ExecMir` policy selection and adaptive memo thresholds. -/
 structure ExecConfig where
@@ -104,6 +117,8 @@ structure ExecConfig where
   adaptiveEvictRows : Nat := 2048
   /-- Maximum rows per memo table slab (must be `< 2^20` for `(epoch12, row20)` packing). -/
   memoTableCap : Nat := 16384
+  /-- Maximum rows per width-bucketed interned `Memory` ROM slab (default `16384`). -/
+  romTableCap : Nat := 16384
   /-- Enable `B2M16` native demand intercept recognition. -/
   enableB2M16Intercept : Bool := true
   deriving Inhabited
@@ -138,17 +153,31 @@ def classifyDirectHint (channel : String) (keyWidth outWidth : Nat) : DirectHint
   | "u64.add2" => if keyWidth == 16 && outWidth == 8 then .u64Add2 else .genericTable (hashChannelName channel)
   | "u64.add3" => if keyWidth == 24 && outWidth == 8 then .u64Add3 else .genericTable (hashChannelName channel)
   | "u32.bytes" => if keyWidth == 1 && outWidth == 4 then .u32Bytes else .genericTable (hashChannelName channel)
-  | "u32.add" => if keyWidth == 2 && outWidth == 2 then .u32Add else .genericTable (hashChannelName channel)
-  | "u32.sub" => if keyWidth == 2 && outWidth == 2 then .u32Sub else .genericTable (hashChannelName channel)
-  | "u32.add3" => if keyWidth == 3 && outWidth == 2 then .u32Add3 else .genericTable (hashChannelName channel)
-  | "u32.lt" => if keyWidth == 2 && outWidth == 1 then .u32Lt else .genericTable (hashChannelName channel)
+  | "u32.add" =>
+      if keyWidth == 2 && outWidth == 2 then .u32Add
+      else if keyWidth == 8 && outWidth == 4 then .u32AddBytes
+      else .genericTable (hashChannelName channel)
+  | "u32.sub" =>
+      if keyWidth == 2 && outWidth == 2 then .u32Sub
+      else if keyWidth == 2 && outWidth == 4 then .u32Sub4
+      else .genericTable (hashChannelName channel)
+  | "u32.add3" =>
+      if keyWidth == 3 && outWidth == 2 then .u32Add3
+      else if keyWidth == 12 && outWidth == 4 then .u32Add3Bytes
+      else .genericTable (hashChannelName channel)
+  | "u32.lt" =>
+      if keyWidth == 2 && outWidth == 1 then .u32Lt
+      else if keyWidth == 2 && outWidth == 12 then .u32LtBytes
+      else .genericTable (hashChannelName channel)
   | "bytes_le" => .bytesLe
   | "ixcc.divmod" => if keyWidth == 2 && outWidth == 2 then .ixccDivmod else .genericTable (hashChannelName channel)
   | "ixcc.divmod64" => if keyWidth == 3 && outWidth == 2 then .ixccDivmod64 else .genericTable (hashChannelName channel)
-  | "ixvm.io.read" | "io.read" => .ioRead 0 outWidth
-  | "stark.io.read1" => .ioRead 1 1
-  | "stark.io.read8" => .ioRead 1 8
-  | "stark.io.read64" => .ioRead 1 64
+  | "goldilocks.inverse" => if keyWidth == 1 && outWidth == 1 then .glInv else .genericTable (hashChannelName channel)
+  | "goldilocks.ext5_inverse" => if keyWidth == 5 && outWidth == 5 then .glExt5Inv else .genericTable (hashChannelName channel)
+  | "ixvm.io.read" | "io.read" => if keyWidth == 2 then .ioReadAt outWidth else .ioRead 0 outWidth
+  | "stark.io.read1" => if keyWidth == 2 then .ioReadAt 1 else .ioRead 1 1
+  | "stark.io.read8" => if keyWidth == 2 then .ioReadAt 8 else .ioRead 1 8
+  | "stark.io.read64" => if keyWidth == 2 then .ioReadAt 64 else .ioRead 1 64
   | "io.write" => .ioWrite keyWidth
   | "b2m16.compress" | "blake2b512.compress" =>
       if keyWidth == 50 && outWidth == 16 then .b2m16Compress

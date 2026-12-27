@@ -198,6 +198,37 @@ private def packU64BytesRef (bs : List UInt64) : Except String UInt64 := do
 private def unpackBytesRef (w : UInt64) (n : Nat) : List UInt64 :=
   (List.range n).map fun i => (w >>> UInt64.ofNat (8 * i)) &&& 255
 
+private def fp5MulRef (a b : Array UInt64) : Array UInt64 := Id.run do
+  let gMul (x y : UInt64) : UInt64 := (Goldilocks.mul ⟨x⟩ ⟨y⟩).val
+  let gAdd (x y : UInt64) : UInt64 := (Goldilocks.add ⟨x⟩ ⟨y⟩).val
+  let mut c : Array UInt64 := Array.replicate 9 0
+  for i in [:5] do
+    for j in [:5] do
+      let p := gMul a[i]! b[j]!
+      c := c.set! (i + j) (gAdd c[i + j]! p)
+  #[gAdd c[0]! (gMul c[5]! 3),
+    gAdd c[1]! (gMul c[6]! 3),
+    gAdd c[2]! (gMul c[7]! 3),
+    gAdd c[3]! (gMul c[8]! 3),
+    c[4]!]
+
+/-- Pure-Lean reference `Fp5 = Fp[X] / (X^5 - 3)` Frobenius inversion (`0 ↦ 0`). -/
+def fp5InvRef (a : Array UInt64) : Array UInt64 :=
+  let gMul (x y : UInt64) : UInt64 := (Goldilocks.mul ⟨x⟩ ⟨y⟩).val
+  let gAdd (x y : UInt64) : UInt64 := (Goldilocks.add ⟨x⟩ ⟨y⟩).val
+  let f1 := #[a[0]!, gMul a[1]! fp5Zeta1, gMul a[2]! fp5Zeta2, gMul a[3]! fp5Zeta3, gMul a[4]! fp5Zeta4]
+  let f2 := #[a[0]!, gMul a[1]! fp5Zeta2, gMul a[2]! fp5Zeta4, gMul a[3]! fp5Zeta1, gMul a[4]! fp5Zeta3]
+  let t1 := fp5MulRef f1 f2
+  let t2 := #[t1[0]!, gMul t1[1]! fp5Zeta2, gMul t1[2]! fp5Zeta4, gMul t1[3]! fp5Zeta1, gMul t1[4]! fp5Zeta3]
+  let adj := fp5MulRef t1 t2
+  let n0 := gMul a[0]! adj[0]!
+  let s := gAdd (gAdd (gMul a[1]! adj[4]!) (gMul a[2]! adj[3]!)) (gAdd (gMul a[3]! adj[2]!) (gMul a[4]! adj[1]!))
+  let norm := gAdd n0 (gMul s 3)
+  if norm == 0 then #[0, 0, 0, 0, 0]
+  else
+    let invN := (Goldilocks.inv ⟨norm⟩).val
+    adj.map fun x => gMul x invN
+
 /-- Result of pure-Lean reference evaluation (`evalReference`). -/
 structure RefExecOutput where
   outWords : Array UInt64
@@ -366,9 +397,7 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                     | .u32Bytes =>
                         match kVals with
                         | [x] =>
-                            if x.toNat ≤ 0xFFFFFFFF then
-                              adv ((dsts.zip (unpackBytesRef x 4)).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
-                            else .error "u32.bytes out of range"
+                            adv ((dsts.zip (unpackBytesRef x 4)).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
                         | _ => .error "u32.bytes arity"
                     | .u32Add =>
                         match kVals with
@@ -378,6 +407,11 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                               adv ((dsts.zip [s &&& 0xFFFFFFFF, s >>> 32]).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
                             else .error "u32.add out of range"
                         | _ => .error "u32.add arity"
+                    | .u32AddBytes =>
+                        match packU64BytesRef (kVals.take 4), packU64BytesRef ((kVals.drop 4).take 4) with
+                        | .ok a, .ok b =>
+                            adv ((dsts.zip (unpackBytesRef (a + b) 4)).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                        | .error e, _ | _, .error e => .error e
                     | .u32Sub =>
                         match kVals with
                         | [a, b] =>
@@ -386,6 +420,11 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                               adv ((dsts.zip [d &&& 0xFFFFFFFF, if a < b then 1 else 0]).foldl (init := fr.regs) fun rs (r, v) => rs.set! r v)
                             else .error "u32.sub out of range"
                         | _ => .error "u32.sub arity"
+                    | .u32Sub4 =>
+                        match kVals with
+                        | [a, b] =>
+                            adv ((dsts.zip (unpackBytesRef (a - b) 4)).foldl (init := fr.regs) fun rs (r, v) => rs.set! r v)
+                        | _ => .error "u32.sub4 arity"
                     | .u32Add3 =>
                         match kVals with
                         | [a, b, c] =>
@@ -394,6 +433,12 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                               adv ((dsts.zip [s &&& 0xFFFFFFFF, s >>> 32]).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
                             else .error "u32.add3 out of range"
                         | _ => .error "u32.add3 arity"
+                    | .u32Add3Bytes =>
+                        match packU64BytesRef (kVals.take 4), packU64BytesRef ((kVals.drop 4).take 4),
+                              packU64BytesRef ((kVals.drop 8).take 4) with
+                        | .ok a, .ok b, .ok c =>
+                            adv ((dsts.zip (unpackBytesRef (a + b + c) 4)).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                        | .error e, _, _ | _, .error e, _ | _, _, .error e => .error e
                     | .u32Lt =>
                         match kVals with
                         | [a, b] =>
@@ -401,6 +446,35 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                               adv ((dsts.zip [if a < b then 1 else 0]).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
                             else .error "u32.lt out of range"
                         | _ => .error "u32.lt arity"
+                    | .u32LtBytes =>
+                        match kVals with
+                        | [a, b] =>
+                            let outs := unpackBytesRef a 4 ++ unpackBytesRef (a - b) 4 ++ unpackBytesRef b 4
+                            adv ((dsts.zip outs).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                        | _ => .error "u32.ltBytes arity"
+                    | .glInv =>
+                        match kVals with
+                        | [x] =>
+                            let inv := if x == 0 then 0 else (Goldilocks.inv ⟨x⟩).val
+                            adv ((dsts.zip [inv]).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                        | _ => .error "goldilocks.inverse arity"
+                    | .glExt5Inv =>
+                        if kVals.length == 5 && dsts.length == 5 then
+                          let outs := (fp5InvRef kVals.toArray).toList
+                          adv ((dsts.zip outs).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                        else .error "goldilocks.ext5_inverse arity"
+                    | .ioReadAt cnt =>
+                        match kVals with
+                        | [cid, offU] =>
+                            match io.channels.find? (·.channelId == cid) with
+                            | none => .error s!"io.read_at: missing channel {cid}"
+                            | some ch =>
+                                let off := offU.toNat
+                                if off ≤ ch.words.size && cnt ≤ ch.words.size - off then
+                                  let slice := (List.range cnt).map fun k => ch.words[off + k]!
+                                  adv ((dsts.zip slice).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
+                                else .error s!"io.read_at: OOB channel={cid} off={off} cnt={cnt} len={ch.words.size}"
+                        | _ => .error "io.read_at arity"
                     | .bytesLe =>
                         match kVals with
                         | [x] => adv ((dsts.zip (unpackBytesRef x dsts.length)).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)

@@ -6,6 +6,7 @@ import Aiur.Execution.Encode
 import Mathlib.Data.ZMod.Basic
 import Aiur.Modules.Link
 import IxMP.Field.Goldilocks
+import Std.Data.HashMap
 
 /-!
 # `IxCCAiurNative.ArtifactDecode`: Fail-Closed `.ixa` & `Aiur` Frontend Decoder
@@ -639,5 +640,123 @@ def encodeRodataArena (io : NativeIOBundle) : ByteArray := Id.run do
   while out.size % 64 != 0 do
     out := out.push 0
   return out
+
+/-! ## Subprogram Closure Extraction & `.ixax` Hint Packing -/
+
+/-- Extract the minimal transitive call closure rooted at `entryName` from a `CheckedProgram`,
+densely remapping reachable function IDs to `0 .. k - 1` and map callables to `k + mapIdx`.
+Enables compiling any individual kernel or shard inside a large `.ixa` package directly! -/
+def extractSubprogram (prog : CheckedProgram) (entryName : String) : Except String CheckedProgram := do
+  let rootFnId ←
+    match prog.entries.find? (·.name == entryName) with
+    | some e => pure e.fnId
+    | none =>
+        match prog.functions.find? (·.name == entryName) with
+        | some f => pure f.id
+        | none => throw s!"extractSubprogram: function or entry {entryName} not found"
+  let numFns := prog.functions.size
+  unless rootFnId < numFns do
+    throw s!"extractSubprogram: root fnId {rootFnId} out of bounds"
+  -- BFS over reachable functions starting at rootFnId
+  let mut visited : Array Bool := Array.replicate numFns false
+  let mut order : Array Nat := #[rootFnId]
+  visited := visited.set! rootFnId true
+  let mut qHead := 0
+  for _ in [:numFns] do
+    if qHead >= order.size then break
+    let cur := order[qHead]!
+    qHead := qHead + 1
+    if hCur : cur < numFns then
+      for ins in prog.functions[cur].code do
+        match ins with
+        | .call callee _ _ =>
+            if callee < numFns && !visited[callee]! then
+              visited := visited.set! callee true
+              order := order.push callee
+        | _ => pure ()
+  let mut oldToNew : Std.HashMap Nat Nat := {}
+  for i in [:order.size] do
+    oldToNew := oldToNew.insert order[i]! i
+  let newNumFns := order.size
+  let remapInstr (ins : Instruction UInt64) : Instruction UInt64 :=
+    match ins with
+    | .call callee args dsts =>
+        if callee < numFns then
+          .call (oldToNew[callee]?.getD 0) args dsts
+        else
+          .call (newNumFns + (callee - numFns)) args dsts
+    | other => other
+  let mut newFns : Array CheckedFunction := Array.mkEmpty newNumFns
+  for newId in [:newNumFns] do
+    let oldId := order[newId]!
+    if hOld : oldId < numFns then
+      let f := prog.functions[oldId]
+      newFns := newFns.push { f with id := newId, code := f.code.map remapInstr }
+  let newMaps := prog.maps.mapIdx fun idx m => { m with callableId := newNumFns + idx }
+  let some rootFn := newFns[0]? | throw "extractSubprogram: empty closure"
+  pure {
+    functions := newFns
+    enums := prog.enums
+    tables := prog.tables
+    maps := newMaps
+    entries := #[{ name := entryName, fnId := 0, inWords := rootFn.inWords, outWords := rootFn.outWords }]
+  }
+
+/-- Pack decoded `IXAIURX` `FlatHintEntry` records into a zero-copy `PF_R` `.rodata` `NativeIOBundle`:
+- Indexed IO reads (`ixvm.io.read`, `stark.io.read1/8/64`, `io.read` with 2-word `(channel, offset)` keys)
+  are assembled into dense `IOChannelData` arrays for `O(1)` random-access reads (`aiur_io_read_at`).
+- Inline arithmetic hints (`bytes_le`, `u32.*`, `u64.*`, `goldilocks.*`, `ixcc.divmod*`) are omitted
+  from `.rodata` since `LowerExec` evaluates them natively in hardware.
+- Metadata/lookup hints (`ixvm.io.info`, `ixvm.io.tag`, `ixvm.io.claim`, `stark.io.*`, etc.) are
+  packed into `StaticHintRecord`s indexed by `hashChannelName`. -/
+def NativeIOBundle.ofFlatHints (entryArgs : Array UInt64)
+    (hints : Array (FlatHintEntry UInt64)) : NativeIOBundle := Id.run do
+  let isIoReadChannel (ch : String) : Bool :=
+    ch == "ixvm.io.read" || ch == "io.read" ||
+    ch == "stark.io.read1" || ch == "stark.io.read8" || ch == "stark.io.read64"
+  let isInlineHint (ch : String) : Bool :=
+    ch == "bytes_le" || ch == "u32.bytes" || ch == "u32.add" || ch == "u32.sub" ||
+    ch == "u32.add3" || ch == "u32.lt" || ch == "u64.add2" || ch == "u64.add3" ||
+    ch == "goldilocks.inverse" || ch == "goldilocks.ext5_inverse" ||
+    ch == "ixcc.divmod" || ch == "ixcc.divmod64"
+  -- Pass 1: find max required length per IO channel
+  let mut chanMax : Std.HashMap UInt64 Nat := {}
+  let mut chanOrder : Array UInt64 := #[]
+  for h in hints do
+    if isIoReadChannel h.channel && h.key.length == 2 then
+      let chId := h.key[0]!
+      let off := h.key[1]!.toNat
+      let endPos := off + h.output.length
+      if !chanMax.contains chId then
+        chanOrder := chanOrder.push chId
+      chanMax := chanMax.insert chId (max (chanMax[chId]?.getD 0) endPos)
+  -- Allocate dense channel arrays
+  let mut chanIdxMap : Std.HashMap UInt64 Nat := {}
+  let mut chanArrays : Array (Array UInt64) := Array.mkEmpty chanOrder.size
+  for i in [:chanOrder.size] do
+    let chId := chanOrder[i]!
+    chanIdxMap := chanIdxMap.insert chId i
+    chanArrays := chanArrays.push (Array.replicate (chanMax[chId]?.getD 0) 0)
+  -- Pass 2: populate channel arrays and collect metadata StaticHintRecords
+  let mut staticHints : Array StaticHintRecord := #[]
+  for h in hints do
+    if isIoReadChannel h.channel && h.key.length == 2 then
+      let chId := h.key[0]!
+      let off := h.key[1]!.toNat
+      if let some ci := chanIdxMap[chId]? then
+        let mut arr := chanArrays[ci]!
+        for (w, k) in h.output.zipIdx do
+          if off + k < arr.size then
+            arr := arr.set! (off + k) w
+        chanArrays := chanArrays.set! ci arr
+    else if !isInlineHint h.channel then
+      staticHints := staticHints.push {
+        channelHash := hashChannelName h.channel
+        key := h.key.toArray
+        output := h.output.toArray
+      }
+  let channels := chanOrder.zipIdx.map fun (cid, idx) =>
+    ({ channelId := cid, words := chanArrays[idx]! } : IOChannelData)
+  return { entryArgs, channels, hints := staticHints }
 
 end IxCCAiurNative
