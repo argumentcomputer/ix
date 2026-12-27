@@ -785,4 +785,56 @@ theorem retired_l3_bn254_tag_reserved :
     peekHeader retiredL3Bn254Tag = .error (.notTopLevelTag 0x49) := by
   exact ⟨rfl, rfl, rfl⟩
 
+/-- Reserved/retired 9-byte ASCII payload prefix (`IXSTARK6\0`) formerly used for
+legacy Protocol `v6` (`Fp^3` + BLAKE3) Endpoint 1 shrunk STARK proofs. Retired and
+removed in Ix 0.6.0; permanently reserved (never reused) and rejected fail-closed. -/
+def retiredIxStark6Bytes : List UInt8 :=
+  [0x49, 0x58, 0x53, 0x54, 0x41, 0x52, 0x4B, 0x36, 0x00]
+
+/-- Reserved/retired 8-byte ASCII payload prefix (`IXAIUR2\0`) formerly used for
+legacy Protocol `v6` direct IxVM proofs. Retired in Ix 0.6.0. -/
+def retiredIxAiur2Bytes : List UInt8 :=
+  [0x49, 0x58, 0x41, 0x49, 0x55, 0x52, 0x32, 0x00]
+
+/-- Reserved/retired 8-byte ASCII payload prefix (`IXAGGR2\0`) formerly used for
+legacy Protocol `v6` recursive aggregate proofs. Retired in Ix 0.6.0. -/
+def retiredIxAggr2Bytes : List UInt8 :=
+  [0x49, 0x58, 0x41, 0x47, 0x47, 0x52, 0x32, 0x00]
+
+/-- Reserved/retired 4-byte framing prefix (`F8 00 00 06`) formerly used for legacy
+Protocol `v6` STARK envelopes. Retired in Ix 0.6.0. -/
+def retiredF8StarkBytes : List UInt8 :=
+  [0xF8, 0x00, 0x00, 0x06]
+
+def retiredIxStark6Tag : ByteArray := ByteArray.mk retiredIxStark6Bytes.toArray
+def retiredIxAiur2Tag : ByteArray := ByteArray.mk retiredIxAiur2Bytes.toArray
+def retiredIxAggr2Tag : ByteArray := ByteArray.mk retiredIxAggr2Bytes.toArray
+def retiredF8StarkTag : ByteArray := ByteArray.mk retiredF8StarkBytes.toArray
+
+/-- True iff `bytes` begins with any retired Protocol `v6` wire prefix
+(`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, or `F8 00 00 06`). -/
+def isRetiredV6ProofTag (bytes : ByteArray) : Bool :=
+  bytes.data.toList.take 9 == retiredIxStark6Bytes ||
+  bytes.data.toList.take 8 == retiredIxAiur2Bytes ||
+  bytes.data.toList.take 8 == retiredIxAggr2Bytes ||
+  bytes.data.toList.take 4 == retiredF8StarkBytes
+
+/-- Kernel-checked: all retired Protocol `v6` proof tags (`IXSTARK6\0`, `IXAIUR2\0`,
+`IXAGGR2\0`, `F8 00 00 06`) are detected fail-closed, disjoint from active Pure `v7`
+(`F9 00` / `F9 02`) and `CertiWHIR` (`F9 04` / `F9 05`) headers, and ASCII `IX*` tags
+are rejected by `peekHeader`. -/
+theorem retired_v6_tags_reserved :
+    isRetiredV6ProofTag retiredIxStark6Tag = true ∧
+    isRetiredV6ProofTag retiredIxAiur2Tag = true ∧
+    isRetiredV6ProofTag retiredIxAggr2Tag = true ∧
+    isRetiredV6ProofTag retiredF8StarkTag = true ∧
+    isRetiredV6ProofTag (encodeHeader .certifriV7_128 IxVersion.current) = false ∧
+    isRetiredV6ProofTag (encodeHeader .certifriV7_128Zk IxVersion.current) = false ∧
+    isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]) = false ∧
+    isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) = false ∧
+    peekHeader retiredIxStark6Tag = .error (.notTopLevelTag 0x49) ∧
+    peekHeader retiredIxAiur2Tag = .error (.notTopLevelTag 0x49) ∧
+    peekHeader retiredIxAggr2Tag = .error (.notTopLevelTag 0x49) := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 end Ix.TagRegistry

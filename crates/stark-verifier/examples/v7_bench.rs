@@ -1,17 +1,15 @@
-//! End-to-end CPU benchmark comparing shipped Protocol `v6` (`Fp^3` + BLAKE3)
-//! against final Protocol `v7` and `v7-zk` (`Fp^5` + RFC 7693 BLAKE2b-512 +
-//! Stage-1 pinning) on real IxVM (`nat-add-comm.ixf`) and Aiur in-circuit `v7`
-//! primitive workloads.
+//! End-to-end CPU benchmark for Protocol `v7` and `v7-zk` (`Fp^5` + RFC 7693
+//! BLAKE2b-512 + Stage-1 pinning) on real IxVM (`nat-add-comm.ixf`) and Aiur
+//! in-circuit `v7` primitive workloads.
+//!
+//! Legacy Protocol `v6` (`Fp^3` + BLAKE3) was retired in `Ix 0.6.0`.
 //!
 //! Usage:
 //!   cargo run --release --offline -p stark-verifier --features parallel \
 //!     --example v7_bench -- <mode> [--ixvm PACKAGE INPUT | --v7-primitives PACKAGE]
 //!
 //! Modes:
-//!   v6            Protocol v6 default `(2, 128, 0, 20, mla=1, lfp=0)`
-//!   v7-same       Protocol v7 at v6 params `(2, 128, 0, 20)` (primitive delta)
-//!   v7-inner-nopow Protocol v7 inner params without PoW `(3, 185, 0, 0)`
-//!   v7-inner      Protocol v7 canonical inner `(3, 185, 0, 28, mla=1, lfp=0)`
+//!   v7-inner      Protocol v7 canonical contractive inner `(3, 187, 0, 28, mla=4, lfp=8)`
 //!   v7-ep1        Protocol v7 canonical EP1 `(4, 136, 0, 28, mla=3, lfp=8)`
 //!   v7-zk-ep1     Protocol v7-zk canonical EP1 `(4, 136, 0, 28, mla=3, lfp=8)`
 use aiur::{
@@ -20,7 +18,7 @@ use aiur::{
   library::io::Invocation,
   trace::{
     TracePlan,
-    stark::{Backend, Parameters, V7Backend, V7Parameters, V7ZkBackend},
+    stark::{V7Backend, V7Parameters, V7ZkBackend},
   },
 };
 use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
@@ -45,7 +43,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let cli: Vec<_> = std::env::args().collect();
   if cli.len() < 4 {
     return Err(
-      "usage: v7_bench <v6|v7-same|v7-inner-nopow|v7-inner|v7-ep1|v7-zk-ep1> (--ixvm PKG INPUT | --v7-primitives PKG)"
+      "usage: v7_bench <v7-inner|v7-ep1|v7-zk-ep1> (--ixvm PKG INPUT | --v7-primitives PKG)"
         .into(),
     );
   }
@@ -97,56 +95,22 @@ fn main() -> Result<(), Box<dyn Error>> {
   let plan = TracePlan::new(&program, trace)?;
 
   let (setup_s, witness_s, prove_s, verify_ms, proof_bytes) = match mode {
-    "v6" => {
-      let t = Instant::now();
-      let backend = Backend::new(&plan, Parameters::DEFAULT)?;
-      let setup_s = t.elapsed().as_secs_f64();
-      let t = Instant::now();
-      let witness = backend.generate(&record, &entry, &args)?;
-      let witness_s = t.elapsed().as_secs_f64();
-      let t = Instant::now();
-      let proof = backend.prove(&entry, &args, &output, witness)?;
-      let prove_s = t.elapsed().as_secs_f64();
-      let t = Instant::now();
-      backend.verify(&entry, &args, &output, &proof)?;
-      let verify_ms = t.elapsed().as_secs_f64() * 1_000.0;
-      let bytes = proof.to_bytes()?.len();
-      (setup_s, witness_s, prove_s, verify_ms, bytes)
+    "v6" | "v7-same" | "v7-inner-nopow" => {
+      return Err(
+        format!(
+          "mode `{mode}` was retired with Protocol v6 / non-contractive presets in Ix 0.6.0; use v7-inner, v7-ep1, or v7-zk-ep1"
+        )
+        .into(),
+      );
     },
-    "v7-same" | "v7-inner-nopow" | "v7-inner" | "v7-ep1" => {
-      let (params, enforce_floor) = match mode {
-        "v7-same" => (
-          V7Parameters {
-            log_blowup: 2,
-            num_queries: 128,
-            commit_proof_of_work_bits: 0,
-            query_proof_of_work_bits: 20,
-            max_log_arity: 1,
-            log_final_poly_len: 0,
-          },
-          false,
-        ),
-        "v7-inner-nopow" => (
-          V7Parameters {
-            log_blowup: 3,
-            num_queries: 185,
-            commit_proof_of_work_bits: 0,
-            query_proof_of_work_bits: 0,
-            max_log_arity: 1,
-            log_final_poly_len: 0,
-          },
-          false,
-        ),
-        "v7-inner" => (V7Parameters::INNER_DEFAULT, true),
-        "v7-ep1" => (V7Parameters::EP1_DEFAULT, true),
+    "v7-inner" | "v7-ep1" => {
+      let params = match mode {
+        "v7-inner" => V7Parameters::INNER_ARITY16_DEFAULT,
+        "v7-ep1" => V7Parameters::EP1_DEFAULT,
         _ => unreachable!(),
       };
       let t = Instant::now();
-      let backend = if enforce_floor {
-        V7Backend::new(&plan, params)?
-      } else {
-        V7Backend::new_below_floor(&plan, params)?
-      };
+      let backend = V7Backend::new(&plan, params)?;
       let setup_s = t.elapsed().as_secs_f64();
       let t = Instant::now();
       let witness = backend.generate(&record, &entry, &args)?;

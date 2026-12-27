@@ -179,6 +179,19 @@ def suite : LSpec.Spec := do
     itBool "SecurityLevel.conjecturedQrom128Lattice.isProductionAllowed == true"
       (SecurityLevel.conjecturedQrom128Lattice.isProductionAllowed == true)
 
+  LSpec.describe "retired Protocol v6 wire tags" do
+    itBool "isRetiredV6ProofTag detects IXSTARK6\\0"
+      (isRetiredV6ProofTag retiredIxStark6Tag == true)
+    itBool "isRetiredV6ProofTag detects IXAIUR2\\0"
+      (isRetiredV6ProofTag retiredIxAiur2Tag == true)
+    itBool "isRetiredV6ProofTag detects IXAGGR2\\0"
+      (isRetiredV6ProofTag retiredIxAggr2Tag == true)
+    itBool "isRetiredV6ProofTag detects F8 00 00 06"
+      (isRetiredV6ProofTag retiredF8StarkTag == true)
+    itBool "isRetiredV6ProofTag does not flag Pure v7 F9 00 00 06 or F9 02 00 06"
+      (isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]) == false &&
+       isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]) == false)
+
   LSpec.itThunk "runAll: all 89 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
     fun () => liftM (m := IO) runAll
 
@@ -193,3 +206,4 @@ end Tests.Ix.TagRegistry
 #print axioms Ix.TagRegistry.roleTable_deprecated_migration_only
 #print axioms Ix.TagRegistry.wave5a_new_slots_ok
 #print axioms Ix.TagRegistry.securityLevelOf_exact
+#print axioms Ix.TagRegistry.retired_v6_tags_reserved

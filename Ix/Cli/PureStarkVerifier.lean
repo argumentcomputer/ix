@@ -114,6 +114,9 @@ def verifyProtocolV7Envelope (vkBytes claimsBytes envelope : ByteArray)
       s!"Protocol v7 envelope header validation failed: {reprStr e}"
   if hdr.zk then
     throw (IO.userError "Protocol v7 verifier expected transparent F9 00 envelope, got F9 02")
+  if hdr.params.maxLogArity == 1 then
+    throw (IO.userError "legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; \
+      Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)")
   let some backend := backend?
     | throw (IO.userError "pure-Lean Protocol v7 STARK verifier backend is not provided")
   let body := envelope.extract Ix.Cert.V7.v7HeaderLen envelope.size
@@ -131,6 +134,9 @@ def verifyProtocolV7ZkEnvelope (vkBytes claimsBytes envelope : ByteArray)
       s!"Protocol v7-zk envelope header validation failed: {reprStr e}"
   if !hdr.zk then
     throw (IO.userError "Protocol v7-zk verifier expected hiding F9 02 envelope, got F9 00")
+  if hdr.params.maxLogArity == 1 then
+    throw (IO.userError "legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; \
+      Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)")
   let some backend := backend?
     | throw (IO.userError "pure-Lean Protocol v7-zk STARK verifier backend is not provided")
   let body := envelope.extract Ix.Cert.V7.v7HeaderLen envelope.size

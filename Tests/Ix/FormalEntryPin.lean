@@ -35,6 +35,19 @@ private def parseVerify (args : List String) : IO Cli.Parsed := do
   | .ok (_, parsed) => return parsed
   | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse devVerify args {args}")
 
+private def checkRowCapV7Retirement (directClaim : Ix.Claim)
+    (synthVkBytes synthRawWeighted24 : ByteArray) : IO Unit := do
+  let retiredV6Wrapper : Ixon.Proof :=
+    { claim := directClaim, proof := "IXAIUR2\x00".toUTF8 ++ synthRawWeighted24 }
+  expectFail "retired Protocol v6 IXAIUR2 proof rejected by checkCompiledProofRowCap"
+    "Protocol v6"
+    (checkCompiledProofRowCap Ix.Cert.V7.KeyValidate.sampleValidV7Vk retiredV6Wrapper (some 24))
+  let pureV7Wrapper : Ixon.Proof :=
+    { claim := directClaim, proof := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ++ synthRawWeighted24 }
+  checkCompiledProofRowCap Ix.Cert.V7.KeyValidate.sampleValidV7Vk pureV7Wrapper (some 24)
+  expectFail "Pure v7 F9 00 00 06 rejects retired layout-7 v6 VK" "Protocol v6"
+    (checkCompiledProofRowCap synthVkBytes pureV7Wrapper (some 24))
+
 def run : IO UInt32 := do
   try
     let pin ← FormalKeys.pinned FormalKeys.ixvmAProgram
@@ -72,11 +85,11 @@ def run : IO UInt32 := do
         (Address.blake3 "ix-54-bound-target".toUTF8) none
 
     let directWrapper : Ixon.Proof :=
-      { claim := directClaim, proof := "IXAIUR2\x00ix-54-direct-negative-control".toUTF8 }
+      { claim := directClaim, proof := "IXV7VM0\x00ix-54-direct-negative-control".toUTF8 }
     let bindingWrapper : Ixon.Proof :=
-      { claim := bindingClaim, proof := "IXAIUR2\x00ix-54-binding-negative-control".toUTF8 }
+      { claim := bindingClaim, proof := "IXV7VM0\x00ix-54-binding-negative-control".toUTF8 }
     let boundCheckWrapper : Ixon.Proof :=
-      { claim := boundCheckClaim, proof := "IXAIUR2\x00ix-54-bound-check-negative-control".toUTF8 }
+      { claim := boundCheckClaim, proof := "IXV7VM0\x00ix-54-bound-check-negative-control".toUTF8 }
 
     let directAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser directWrapper))
     let boundCheckAddr ← StoreIO.toIO (Store.write (Ixon.Proof.ser boundCheckWrapper))
@@ -158,7 +171,7 @@ def run : IO UInt32 := do
 
     IO.FS.withTempDir fun dir => do
       let defaultBindingWrapper : Ixon.Proof :=
-        { claim := .binding spec defaultTable, proof := "IXAIUR2\x00default-binding-test".toUTF8 }
+        { claim := .binding spec defaultTable, proof := "IXV7VM0\x00default-binding-test".toUTF8 }
       let defaultBindingBytes := Ixon.Proof.ser defaultBindingWrapper
       let defaultBindingDigest := Address.blake3 defaultBindingBytes
       let defaultBindingPath := dir / "default-binding.ixon-proof"
@@ -192,7 +205,7 @@ def run : IO UInt32 := do
         (discard <| verifyPinnedDefaultBinding keyC () (fun _ _ => pure ())
           (some fakeBindDigest) (some defaultBindingPath.toString))
       let wrongClaimBytes := Ixon.Proof.ser
-        { claim := .binding spec customTable, proof := "IXAIUR2\x00wrong-table".toUTF8 }
+        { claim := .binding spec customTable, proof := "IXV7VM0\x00wrong-table".toUTF8 }
       let wrongClaimPath := dir / "wrong-claim.ixon-proof"
       IO.FS.writeBinFile wrongClaimPath wrongClaimBytes
       expectFail "pinned binding wrong table claim" "expected"
@@ -806,6 +819,7 @@ def run : IO UInt32 := do
       { claim := directClaim, proof := ixvmProofMagic ++ mkRawProof [1, 1] [3, 2] }
     expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
       (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
+    checkRowCapV7Retirement directClaim synthVkBytes synthRawWeighted24
 
     -- Wave 18 F40 + F59 Vector 4 delegation regression:
     -- `sysCircuitRowWeightFull` delegates directly to `AdmissionSpec.circuitRowWeight`, so a
@@ -909,8 +923,8 @@ def run : IO UInt32 := do
         "--ixvm-compiled-entry", "0",
         "--allow-uncertified-ixvm"
       ]
-      expectFail "loadCompiledIxvmVk with --allow-uncertified-ixvm bypasses missing-pin block and reaches v6 VK validation"
-        "failed pure-Lean v6 validation"
+      expectFail "loadCompiledIxvmVk with --allow-uncertified-ixvm bypasses missing-pin block and reaches Protocol v7 VK validation"
+        "failed pure-Lean Protocol v7 validation"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pVkNoPinAllow (some none))
 
       -- P1 #3: `loadCompiledIxvmVk` MUST NOT silently default omitted `entryIndex` to `0`!
@@ -922,10 +936,25 @@ def run : IO UInt32 := do
       expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoEntry (some none))
 
-      -- Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls
-      let validV6Vk ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/single_no_prep/system.bin"
+      -- Fail-closed Protocol v6 VK retirement control: layout-7 v6 fixture MUST be rejected!
+      let retiredV6Vk ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/single_no_prep/system.bin"
+      let retiredV6VkDigest := FormalKeys.keyDigest retiredV6Vk
+      let retiredV6VkPath := dir / "retired-v6.vk"
+      IO.FS.writeBinFile retiredV6VkPath retiredV6Vk
+      let pRetiredV6Vk ← parseVerify [
+        "--ixvm-vk", retiredV6VkPath.toString,
+        "--ixvm-compiled-vk-digest", retiredV6VkDigest,
+        "--ixvm-compiled-entry", "0",
+        "--allow-uncertified-ixvm"
+      ]
+      expectFail "retired Protocol v6 layout-7 VK fails closed on --ixvm-vk"
+        "Protocol v6"
+        (discard <| FormalAiur.loadCompiledIxvmVkWithPin pRetiredV6Vk (some none))
+
+      -- Entry-index spoofing & unsigned `.ixa.pin.json` bypass controls (Pure Protocol v7 layout-8 VK)
+      let validV6Vk := Ix.Cert.V7.KeyValidate.sampleValidV7Vk
       let validV6VkDigest := FormalKeys.keyDigest validV6Vk
-      let validV6VkPath := dir / "valid-v6.vk"
+      let validV6VkPath := dir / "valid-v7.vk"
       IO.FS.writeBinFile validV6VkPath validV6Vk
       let honestPinStr := mkPinJson [("vk_blake3", Lean.toJson validV6VkDigest)]
       let honestPinPath := dir / "honest.ixa.pin.json"

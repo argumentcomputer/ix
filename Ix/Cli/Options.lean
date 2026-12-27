@@ -89,7 +89,7 @@ def ixvmBackendFlags : Array Cli.Flag := #[
   strFlag "ixvm-compiled-pin" "Explicit `ixcc-aiur-pin/1` JSON pin file (default: `<--ixvm-compiled>.pin.json`).",
   strFlag "ixvm-compiled-pin-digest" "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes.",
   strFlag "ixvm-compiled-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C `.ixa` bytes.",
-  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Protocol v6 verifying key.",
+  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Pure Protocol v7 verifying key.",
   natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index."
 ]
 
@@ -105,8 +105,8 @@ def frontendArtifactFlags : Array Cli.Flag := #[
   strFlag "frontend-pin" "Explicit `ixcc-aiur-pin/1` JSON provenance pin for a certified frontend artifact (default: `<--frontend-artifact>.pin.json`).",
   strFlag "frontend-pin-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-pin` bytes.",
   strFlag "frontend-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-artifact` bytes.",
-  strFlag "frontend-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 frontend verifying key (file or 64-hex store address).",
-  strFlag "frontend-vk-digest" "Pin the 64-hex BLAKE3 digest of the frontend Protocol v6 verifying key.",
+  strFlag "frontend-vk" "Pure-Lean zero-FFI verification using raw Pure Protocol v7 frontend verifying key (file or 64-hex store address).",
+  strFlag "frontend-vk-digest" "Pin the 64-hex BLAKE3 digest of the frontend Pure Protocol v7 verifying key.",
   natFlag "frontend-entry" "Pin the frontend entry function index (`IxVM::verify_claim`).",
   strFlag "frontend-circuit" "Explicit certified frontend circuit selector: `parse`, `elab-stx`, `elab`, or `ixon-lite` (auto-selected from claim if omitted)."
 ]
@@ -115,7 +115,7 @@ def frontendArtifactFlags : Array Cli.Flag := #[
 def aggrBackendFlags : Array Cli.Flag := #[
   strFlag "aggr-artifact" "Explicit formal aggregation `.ixa` artifact path.",
   strFlag "aggr-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aggr-artifact`.",
-  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKey, default when `aggregation-c` / `aggregation-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr`)."
+  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKeyV7, default when `aggregation-v7-c` / `aggregation-v7-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr_v7`)."
 ]
 
 /-- Shared recursive verifier artifact override flags (`prove env`, `compress`, `verify`, `dev codegen`). -/
@@ -134,7 +134,7 @@ def outerVerifyFlags : Array Cli.Flag := #[
 
 /-- Shared Endpoint 1 STARK compression flags (`compress` and `prove env --compress`). -/
 def ep1CompressFlags : Array Cli.Flag := #[
-  strFlag "mode" "Endpoint 1 STARK mode: `stark` (default, transparent Protocol v6) or `stark-zk` (hiding Protocol v6-zk).",
+  strFlag "mode" "Endpoint 1 Pure Protocol v7 STARK/CertiWHIR mode: `stark` (default, transparent Pure v7) or `stark-zk` (hiding Pure v7-zk + CertiWHIR).",
   strFlag "profile" "Outer FRI profile: `compact` (default: q=55/qpow=30 at lb=4; q=44/qpow=30 at lb=5), `balanced` (q=58/qpow=28; lb=5 q=45/qpow=28), or `fast` (q=62/qpow=24; lb=5 q=47/qpow=24).",
   natFlag "hops" "Endpoint 1 shrinking hop count (default: 1 for fast ~5 MiB 1-hop `compiled-trace-v1`; pass 4 or `--tiling2-bundle` / IX_TILING2_BUNDLE_DIR for < 500 KiB multi-hop `lean-tiling2-v1`).",
   strFlag "tiling2-bundle" "Directory containing a `lean-tiling2-v1` multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and selects multi-hop shrinking).",

@@ -11,9 +11,13 @@ public import Ix.Cli.Options
 
 /-! # `ix verify`: Formal STARK Proof Verification CLI (`Ix.Cli.VerifyCmd`)
 
-Production `ix verify` verifies formal Protocol `v6` / `v6-zk` STARK proofs (`IXAIUR2`,
-`IXAGGR2`, `IXSTARK6\0` v3, `--aggregate --ixc` catalogs, and `--partition-only`) under
-fail-closed `ClaimPolicy` admission and Lean + pure-Lean + Rust verification (`Mode.lean`).
+Production `ix verify` verifies Pure Protocol `v7` / `v7-zk` STARK proofs (`F9 00` /
+`F9 02`, `Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, contractive `mla=4, lfp=8` +
+`FixedIxvmKeyV7` + `CertiWHIR` ZK, `--aggregate --ixc` catalogs, and `--partition-only`)
+under fail-closed `ClaimPolicy` admission and Lean + pure-Lean verification (`Mode.lean`).
+
+Legacy Protocol `v6` (`Fp^3` + BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
+was retired in Ix 0.6.0 and is rejected fail-closed everywhere.
 
 Bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`) and prover-chosen
 or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
@@ -186,6 +190,7 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : I
     for input in inputs do
       let proofBytes ← readBytesInput input
       FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
+      FormalAggregate.rejectRetiredV6Proof s!"dynamic proof {input}" proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk := isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
@@ -473,10 +478,13 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {addr}" wrapper.proof
         catch err =>
           return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
+      if FormalAggregate.isRetiredV6Proof wrapper.proof then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          (FormalAggregate.retiredV6ErrorMessage s!"proof {addr}")
       if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), which was removed in \
-          Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)"
+          Ix 0.6.0; re-compress with `ix compress` (Pure Protocol v7 + CertiWHIR)"
       if FormalAggregate.isL3Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           s!"L3 compressed proof {addr} is a legacy BLS12-381 pairing proof; verify via \
@@ -487,6 +495,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" rawBytes
         catch err =>
           return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
+      if FormalAggregate.isRetiredV6Proof rawBytes then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          (FormalAggregate.retiredV6ErrorMessage s!"proof {input}")
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with
@@ -527,9 +538,9 @@ def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
 
 private def verifySpecificFlags : Array Cli.Flag := #[
   ixonFlag,
-  strFlag "ixvm-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 IxVM verifying key (file or 64-hex store address).",
-  strFlag "aggr-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 aggregation verifying key (file or 64-hex store address).",
-  boolFlag "qrom64" "Enforce Lean QRO model key shape, <=4096 shards, row budget, and <=2^23 trace caps on direct IXAIUR2 batches.",
+  strFlag "ixvm-vk" "Pure-Lean zero-FFI verification using raw Pure Protocol v7 IxVM verifying key (layout 8; file or 64-hex store address).",
+  strFlag "aggr-vk" "Pure-Lean zero-FFI verification using raw Pure Protocol v7 aggregation verifying key (layout 8; file or 64-hex store address).",
+  boolFlag "qrom64" "Enforce Lean QRO model key shape, <=4096 shards, row budget, and <=2^23 trace caps on direct batches.",
   boolFlag "partition-only" "Check shard coverage and print reconstructed claim digests off circuit (requires --ixe and --ixes; no proof verified).",
   boolFlag "root-only" "With `--aggregate`: explicitly verify an aggregate root proof without binding it to a local `--ixe` environment (names no verified constant set).",
   strFlag "ixe" "Path to a serialized `.ixe` environment.",
@@ -546,7 +557,7 @@ private def devVerifySpecificFlags : Array Cli.Flag := #[
   boolFlag "rust-verifier" "DEV ONLY: use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
   strFlag "dynamic-claim" "DEV ONLY: path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
   strArrayFlag "linked-entry" "DEV ONLY: path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
-  strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit.",
+  strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Pure Protocol v7 external VK backing --allow-dynamic-circuit / --allow-linked-circuit.",
   boolFlag "allow-elab-claim" "DEV ONLY: accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing).",
   strFlag "elab-proof" "DEV ONLY: proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root."
 ]
@@ -572,7 +583,7 @@ def verifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runVerifyCmdWith hooks
   withFlags `[Cli|
     verify VIA handler;
-    "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean+Rust verification (direct IXAIUR2, aggregate IXAGGR2 requiring --ixe unless --root-only, catalog --aggregate --ixc, shrunk IXSTARK6 v3, or --partition-only). Bypass and prover-chosen-key flags live under `ix dev verify`."
+    "Verify formal Pure Protocol v7 STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean verification (direct F9 00, aggregate requiring --ixe unless --root-only, catalog --aggregate --ixc, CertiWHIR ZK, or --partition-only; legacy Protocol v6 rejected fail-closed). Bypass and prover-chosen-key flags live under `ix dev verify`."
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."

@@ -1164,13 +1164,15 @@ mod tests {
   fn v7_dense_vk_codec_roundtrip_tamper_and_allowed_blob() {
     let (program, trace) = synthetic_v7_program();
     let plan = TracePlan::new(&program, trace).expect("plan");
-    let v7 = V7Backend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
-      .expect("v7 prod");
+    let v7 =
+      V7Backend::for_verification(&plan, V7Parameters::INNER_ARITY16_DEFAULT)
+        .expect("v7 prod");
     let vk_bytes =
-      v7_vk_to_bytes(v7.system(), V7Parameters::INNER_DEFAULT).expect("encode");
+      v7_vk_to_bytes(v7.system(), V7Parameters::INNER_ARITY16_DEFAULT)
+        .expect("encode");
     let (decoded_sys, decoded_params) =
       v7_vk_from_bytes(&vk_bytes).expect("decode prod");
-    assert_eq!(decoded_params, V7Parameters::INNER_DEFAULT);
+    assert_eq!(decoded_params, V7Parameters::INNER_ARITY16_DEFAULT);
     assert_eq!(decoded_sys.vk_digest_64, v7.vk_digest_64());
     assert_eq!(decoded_sys.circuits.len(), v7.system().circuits.len());
     // Re-encode bit-identically.
@@ -1202,10 +1204,11 @@ mod tests {
     assert_eq!(v7_aggr_args(&allowed, b"claim").len(), 16);
 
     // Protocol v7-zk dense VK layout 9 encodes cleanly.
-    let v7zk = V7ZkBackend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
-      .expect("v7zk prod");
+    let v7zk =
+      V7ZkBackend::for_verification(&plan, V7Parameters::INNER_ARITY16_DEFAULT)
+        .expect("v7zk prod");
     let zk_vk =
-      v7_zk_vk_to_bytes(v7zk.system(), V7Parameters::INNER_DEFAULT)
+      v7_zk_vk_to_bytes(v7zk.system(), V7Parameters::INNER_ARITY16_DEFAULT)
         .expect("encode v7-zk vk");
     assert_eq!(u16::from_le_bytes([zk_vk[0], zk_vk[1]]), KEY_LAYOUT_VERSION_V7_ZK);
     assert_eq!(u16::from_le_bytes([zk_vk[2], zk_vk[3]]), EXTENSION_DEGREE_V7);

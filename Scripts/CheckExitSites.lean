@@ -213,6 +213,8 @@ def checkFormalAggregateVerify (src : String) : List String := Id.run do
     let body := "\n".intercalate (shLines.map Prod.snd)
     unless hasSub body "rejectUnwiredV7ZkEnvelope" do
       errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verifyShrunkRawProofWith` missing `rejectUnwiredV7ZkEnvelope`"]
+    unless hasSub body "rejectRetiredV6Proof" do
+      errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verifyShrunkRawProofWith` missing `rejectRetiredV6Proof`"]
     unless hasSub body "FormalAiur.rejectVerifyEnvVars" do
       errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verifyShrunkRawProofWith` missing `FormalAiur.rejectVerifyEnvVars`"]
     unless hasSub body "BatchVerifier.checkOuter" do
@@ -226,6 +228,8 @@ def checkFormalAggregateVerify (src : String) : List String := Id.run do
       errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verify` missing `FormalAiur.rejectVerifyEnvVars`"]
     unless hasSub body "rejectUnwiredV7ZkEnvelope" do
       errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verify` missing `rejectUnwiredV7ZkEnvelope`"]
+    unless hasSub body "rejectRetiredV6Proof" do
+      errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verify` missing `rejectRetiredV6Proof`"]
     unless hasSub body "ClaimPolicy.admit" do
       errs := errs ++ ["Ix/Cli/FormalAggregate.lean: `verify` missing `ClaimPolicy.admit`"]
   return errs
@@ -338,9 +342,11 @@ def selfTest : IO Unit := do
   -- Negative 4: missing `rejectVerifyEnvVars` in `FormalAiur.verify` caught
   if (checkFormalAiurVerify "def verify (p : Cli.Parsed) := pure 0\ndef verifyWith := ClaimPolicy.admit verifyOne\ndef verifyElabProofWrapper := rejectVerifyEnvVars").isEmpty then
     throw <| IO.userError "self-test missed missing rejectVerifyEnvVars in FormalAiur.verify"
-  -- Negative 5: missing `rejectUnwiredV7ZkEnvelope` in `FormalAggregate.verify` caught
-  if (checkFormalAggregateVerify "def verifyContext (p) := FormalAiur.rejectVerifyEnvVars\ndef verifyShrunkRawProofWith := FormalAiur.rejectVerifyEnvVars rejectUnwiredV7ZkEnvelope BatchVerifier.checkOuter\ndef verify (p) := FormalAiur.rejectVerifyEnvVars ClaimPolicy.admit").isEmpty then
+  -- Negative 5: missing `rejectUnwiredV7ZkEnvelope` or `rejectRetiredV6Proof` in `FormalAggregate.verify` caught
+  if (checkFormalAggregateVerify "def verifyContext (p) := FormalAiur.rejectVerifyEnvVars\ndef verifyShrunkRawProofWith := FormalAiur.rejectVerifyEnvVars rejectUnwiredV7ZkEnvelope rejectRetiredV6Proof BatchVerifier.checkOuter\ndef verify (p) := FormalAiur.rejectVerifyEnvVars rejectRetiredV6Proof ClaimPolicy.admit").isEmpty then
     throw <| IO.userError "self-test missed missing rejectUnwiredV7ZkEnvelope in FormalAggregate.verify"
+  if (checkFormalAggregateVerify "def verifyContext (p) := FormalAiur.rejectVerifyEnvVars\ndef verifyShrunkRawProofWith := FormalAiur.rejectVerifyEnvVars rejectUnwiredV7ZkEnvelope rejectRetiredV6Proof BatchVerifier.checkOuter\ndef verify (p) := FormalAiur.rejectVerifyEnvVars rejectUnwiredV7ZkEnvelope ClaimPolicy.admit").isEmpty then
+    throw <| IO.userError "self-test missed missing rejectRetiredV6Proof in FormalAggregate.verify"
   -- Negative 6: bare `return 0` in `CatalogAggregate.verifyCatalog` caught
   if (checkCatalogAggregateVerify "def verifyCatalog := do\n  ClaimPolicy.admit\n  FormalAggregate.verifyAggrWrapper\n  FormalAggregate.verifyShrunkProofWith\n  return 0\n").isEmpty then
     throw <| IO.userError "self-test missed bare `return 0` in CatalogAggregate.verifyCatalog"

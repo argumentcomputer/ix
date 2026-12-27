@@ -37,7 +37,9 @@ const DIRECT_MIN_PAGES: usize = 16;
 /// `divmod_256_56`), eliminating `RowIndex` probes, `matches_u64` DRAM misses,
 /// and `RowIndex::rehash` growth for all 16M 24-bit keys.
 const DIRECT_U24_SLOTS: usize = 1 << 24;
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 const DIRECT_U24_PROMOTE_ROWS: usize = 1 << 19;
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 const DIRECT_U24_MIN_SMALL_ROWS: usize = 1 << 16;
 /// Maximum average sparsity (`allocated_slots <= rows * 6`, i.e., `<= 24 B/row`
 /// ceiling, `4–10 B/row` on dense codec/ROM-pointer functions).
@@ -360,7 +362,9 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   // (`divmod_256_56(x)` in `xor32`, `divmod_56(x, 2^32)` in `add64_32`) and on
   // 2-value alternating calls (`mul_56(0|1, 2^32)` inside `divmod_56`).
   mru_row: [u32; 2],
+  #[cfg_attr(not(feature = "native"), allow(dead_code))]
   mru_k0: [u64; 2],
+  #[cfg_attr(not(feature = "native"), allow(dead_code))]
   mru_k1: [u64; 2],
   // Each row's references, when this function's rows record them.
   pub(crate) refs: Option<crate::refs::TableRefs>,
@@ -1700,6 +1704,7 @@ impl<B: FieldBackend> QueryTable<B> {
 
   /// Read the single canonical `u64` input word of stored `row` for one-time
   /// `direct_u24` backfill (`self.input_width == 1`).
+  #[cfg_attr(not(feature = "native"), allow(dead_code))]
   fn row_input_u64(&self, row: usize) -> Option<u64> {
     debug_assert_eq!(self.input_width, 1);
     match self.columns.kind {
@@ -1720,6 +1725,7 @@ impl<B: FieldBackend> QueryTable<B> {
   /// cannot admit the `64 MiB` allocation.
   #[cold]
   #[inline(never)]
+  #[cfg_attr(not(feature = "native"), allow(dead_code))]
   fn maybe_promote_direct_u24(&mut self) {
     if self.input_width != 1
       || self.index_dropped

@@ -1,10 +1,11 @@
 //! Checks that `lake build ix` generated the sources, and compiles the
-//! IxVM and aggregation trace writers with feature `cuda`.
+//! IxVM and Pure Protocol `v7` aggregation trace writers with feature `cuda`.
 //!
-//! Protocol `v7` aggregation executors (`aggregation_v7`, `aggregation_v7_fixed`)
-//! and their CUDA trace bundles are automatically wired in whenever their
-//! generated files exist under `.lake/build/formal-generated/{native,cuda}`,
-//! while keeping builds without generated `v7` sources working cleanly.
+//! Legacy Protocol `v6` executors (`verifier`, `aggregation`,
+//! `aggregation_fixed`) were retired in `Ix 0.6.0`. Pure `v7` aggregation
+//! executors (`aggregation_v7`, `aggregation_v7_fixed`, `aggregation_v7_a`)
+//! and `ixvm_a`, along with their CUDA trace bundles, are wired in whenever
+//! their generated files exist under `.lake/build/formal-generated/{native,cuda}`.
 use std::path::Path;
 
 fn main() {
@@ -26,8 +27,6 @@ fn main() {
   }
   for var in [
     "IX_AIUR_ARTIFACT",
-    "IX_VERIFIER_ARTIFACT",
-    "IX_AGGR_ARTIFACT",
     "IX_AGGR_V7_ARTIFACT",
     "IX_AGGR_V7_FIXED_IXVM_VK",
     "IX_IXVM_COMPILED_ARTIFACT",
@@ -35,7 +34,6 @@ fn main() {
     "IX_IXVM_COMPILED_PIN_DIGEST",
     "IX_IXVM_COMPILED_DIGEST",
     "IX_IXVM_COMPILED_VK_DIGEST",
-    "IX_AGGR_FIXED_IXVM_VK",
     "IX_CODEGEN_IXVM_A",
   ] {
     println!("cargo:rerun-if-env-changed={var}");
@@ -46,7 +44,7 @@ fn main() {
   if native_dir.is_dir() {
     println!("cargo:rerun-if-changed={}", native_dir.display());
   }
-  for name in ["ixvm", "verifier", "aggregation", "aggregation_fixed"] {
+  for name in ["ixvm"] {
     let path = native_dir.join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());
     assert!(
@@ -73,7 +71,7 @@ fn main() {
     if cuda_dir.is_dir() {
       println!("cargo:rerun-if-changed={}", cuda_dir.display());
     }
-    for tag in ["ixvm", "aggregation", "aggregation_fixed"] {
+    for tag in ["ixvm"] {
       let cuda = cuda_dir.join(tag);
       assert!(
         cuda.is_dir(),

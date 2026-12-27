@@ -18,15 +18,12 @@ pub(crate) enum Executor {
   Native(Kernel),
 }
 
-/// The generated native executors compiled into this prover.
+/// The generated native executors compiled into this prover (Pure Protocol `v7`).
 #[cfg(feature = "native")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kernel {
   Ixvm,
   IxvmA,
-  Verifier,
-  Aggregation,
-  AggregationFixed,
   AggregationV7,
   AggregationV7Fixed,
   AggregationV7A,
@@ -84,12 +81,6 @@ impl Executor {
       Self::Native(Kernel::Ixvm) => "native-ixvm",
       #[cfg(feature = "native")]
       Self::Native(Kernel::IxvmA) => "native-ixvm-a",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::Verifier) => "native-verifier",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::Aggregation) => "native-aggregation",
-      #[cfg(feature = "native")]
-      Self::Native(Kernel::AggregationFixed) => "native-aggregation-fixed",
       #[cfg(feature = "native")]
       Self::Native(Kernel::AggregationV7) => "native-aggregation-v7",
       #[cfg(feature = "native")]
@@ -177,9 +168,6 @@ impl Kernel {
     [
       (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
       (formal_generated::IxvmA::FINGERPRINT, Self::IxvmA),
-      (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
-      (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
-      (formal_generated::AggregationFixed::FINGERPRINT, Self::AggregationFixed),
       (formal_generated::AggregationV7::FINGERPRINT, Self::AggregationV7),
       (
         formal_generated::AggregationV7Fixed::FINGERPRINT,
@@ -205,18 +193,6 @@ impl Kernel {
       Self::IxvmA => {
         formal_generated::execute_ixvm_a(hints, entry, args, reservation)
       },
-      Self::Verifier => {
-        formal_generated::execute_verifier(hints, entry, args, reservation)
-      },
-      Self::Aggregation => {
-        formal_generated::execute_aggregation(hints, entry, args, reservation)
-      },
-      Self::AggregationFixed => formal_generated::execute_aggregation_fixed(
-        hints,
-        entry,
-        args,
-        reservation,
-      ),
       Self::AggregationV7 => formal_generated::execute_aggregation_v7(
         hints,
         entry,
@@ -252,17 +228,6 @@ impl Kernel {
       },
       Self::IxvmA => {
         formal_generated::execute_unreserved_ixvm_a(hints, entry, args)
-      },
-      Self::Verifier => {
-        formal_generated::execute_unreserved_verifier(hints, entry, args)
-      },
-      Self::Aggregation => {
-        formal_generated::execute_unreserved_aggregation(hints, entry, args)
-      },
-      Self::AggregationFixed => {
-        formal_generated::execute_unreserved_aggregation_fixed(
-          hints, entry, args,
-        )
       },
       Self::AggregationV7 => {
         formal_generated::execute_unreserved_aggregation_v7(hints, entry, args)
@@ -303,29 +268,6 @@ impl Kernel {
         plan,
         reservation,
       ),
-      Self::Verifier => formal_generated::execute_demand_verifier(
-        hints,
-        entry,
-        args,
-        plan,
-        reservation,
-      ),
-      Self::Aggregation => formal_generated::execute_demand_aggregation(
-        hints,
-        entry,
-        args,
-        plan,
-        reservation,
-      ),
-      Self::AggregationFixed => {
-        formal_generated::execute_demand_aggregation_fixed(
-          hints,
-          entry,
-          args,
-          plan,
-          reservation,
-        )
-      },
       Self::AggregationV7 => formal_generated::execute_demand_aggregation_v7(
         hints,
         entry,
@@ -370,9 +312,9 @@ mod tests {
         available.contains(&"native-ixvm-a"),
         formal_generated::HAS_IXVM_A
       );
-      assert!(available.contains(&"native-verifier"));
-      assert!(available.contains(&"native-aggregation"));
-      assert!(available.contains(&"native-aggregation-fixed"));
+      assert!(!available.contains(&"native-verifier"));
+      assert!(!available.contains(&"native-aggregation"));
+      assert!(!available.contains(&"native-aggregation-fixed"));
       assert_eq!(
         available.contains(&"native-aggregation-v7"),
         formal_generated::HAS_AGGREGATION_V7
@@ -555,7 +497,7 @@ mod tests {
     let leaf_prog = SystemProgram::new(raw_leaf, leaf_trace, leaf_digest)
       .expect("leaf program");
 
-    let params = V7Parameters::INNER_DEFAULT;
+    let params = V7Parameters::INNER_ARITY16_DEFAULT;
     let leaf_v7 =
       V7System::prepare_on_device(&leaf_prog, params, None).expect("leaf v7");
     let aggr_v7 =

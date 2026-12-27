@@ -585,11 +585,11 @@ fn run() -> Result<(), String> {
   let output = record.output.clone();
 
   let inner_params = if opts.qpow == WHIR_DEFAULT_QUERY_POW_BITS {
-    V7Parameters::INNER_DEFAULT
+    V7Parameters::INNER_ARITY16_DEFAULT
   } else {
     V7Parameters {
       query_proof_of_work_bits: opts.qpow,
-      ..V7Parameters::INNER_DEFAULT
+      ..V7Parameters::INNER_ARITY16_DEFAULT
     }
   };
   let use_floor = opts.qpow == WHIR_DEFAULT_QUERY_POW_BITS;

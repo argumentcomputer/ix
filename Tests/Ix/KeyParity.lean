@@ -245,9 +245,12 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
         continue
       | _ => throw s!"malformed {pkey} line `{line}`"
     if line.startsWith "parameters " then
-      let expected :=
+      let expectedV7 :=
+        "parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28"
+      let expectedLegacy :=
         s!"parameters log_blowup {keyParams.logBlowup} num_queries {keyParams.numQueries}"
-      unless line == expected do throw s!"the pins state `{line}`, not `{expected}`"
+      unless line == expectedV7 || line == expectedLegacy do
+        throw s!"the pins state `{line}`, not `{expectedV7}`"
       continue
     match line.splitOn " " with
     | ["ixvm-c", identity, key, entry] =>
@@ -261,7 +264,8 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
       throw s!"malformed ixvm-c pin line `{line}` (expected `ixvm-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
     | [program, identity, key] =>
       if program == "aggregation-c" || program == "aggregation-a" ||
-          program.startsWith "frontend-" then
+          program == "aggregation-v7" || program == "aggregation-v7-a" ||
+          program == "aggregation-v7-c" || program.startsWith "frontend-" then
         throw s!"malformed pin line `{line}` (expected `{program} <64-hex-id> <64-hex-vk> <entry-nat>`)"
       unless isLowerHex64 identity && isLowerHex64 key do
         throw s!"malformed pin line `{line}`"

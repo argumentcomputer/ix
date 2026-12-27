@@ -155,16 +155,16 @@ theorem bindingClassV10_sound {w : Nat} {bs : ByteArray} {addrs : Array ByteArra
   · simp [hw, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   · simp only [hw, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
     by_cases hsz : (bs.size != 5 + fullRoleCount * w) = true
-    · simp [hsz, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · simp [hsz, throw, throwThe, MonadExceptOf.throw] at h
     · simp only [hsz, Bool.false_eq_true, ↓reduceIte] at h
       by_cases htag : (bs.get! 0 != 232 || bs.get! 1 != 3) = true
-      · simp [htag, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · simp [htag, throw, throwThe, MonadExceptOf.throw] at h
       · simp only [htag, Bool.false_eq_true, ↓reduceIte] at h
         by_cases hver : (bs.get! 2 != ixVersionMajor || bs.get! 3 != ixVersionMinor) = true
-        · simp [hver, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        · simp [hver, throw, throwThe, MonadExceptOf.throw] at h
         · simp only [hver, Bool.false_eq_true, ↓reduceIte] at h
           by_cases hcnt : ((bs.get! 4).toNat != fullRoleCount) = true
-          · simp [hcnt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+          · simp [hcnt, throw, throwThe, MonadExceptOf.throw] at h
           · simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, not_and,
               not_or, Decidable.not_not] at hw hsz htag hver hcnt
             refine ⟨by by_cases h32 : w = 32; exact Or.inl h32; exact Or.inr (hw h32),
@@ -184,19 +184,19 @@ theorem bindingEqAddrV10_sound {w : Nat} {bs eqAddr : ByteArray}
   · simp [hw, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   · simp only [hw, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
     by_cases hmin : bs.size < 5
-    · simp [hmin, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · simp [hmin, throw, throwThe, MonadExceptOf.throw] at h
     · simp only [hmin, ↓reduceIte] at h
       by_cases htag : (bs.get! 0 != 232 || bs.get! 1 != 3) = true
-      · simp [htag, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · simp [htag, throw, throwThe, MonadExceptOf.throw] at h
       · simp only [htag, Bool.false_eq_true, ↓reduceIte] at h
         by_cases hver : (bs.get! 2 != ixVersionMajor || bs.get! 3 != ixVersionMinor) = true
-        · simp [hver, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        · simp [hver, throw, throwThe, MonadExceptOf.throw] at h
         · simp only [hver, Bool.false_eq_true, ↓reduceIte] at h
           by_cases hcnt : ((bs.get! 4).toNat < 9 || (bs.get! 4).toNat > maxRoleCount) = true
-          · simp [hcnt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+          · simp [hcnt, throw, throwThe, MonadExceptOf.throw] at h
           · simp only [hcnt, Bool.false_eq_true, ↓reduceIte] at h
             by_cases hsz : (bs.size != 5 + (bs.get! 4).toNat * w) = true
-            · simp [hsz, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+            · simp [hsz, throw, throwThe, MonadExceptOf.throw] at h
             · simp only [hsz, Bool.false_eq_true, ↓reduceIte, pure, Except.pure,
                 Except.ok.injEq] at h
               simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, not_and,

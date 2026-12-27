@@ -56,6 +56,18 @@ pub const V7_128_ZK_WIRE_HEADER: [u8; 4] = [0xF9, 0x02, 0x00, 0x06];
 /// Legacy ASCII prefix rejected fail-closed.
 const LEGACY_IXSTARK7_MAGIC: [u8; 8] = *b"IXSTARK7";
 
+/// Retired Protocol `v6` shrunk STARK magic rejected fail-closed.
+pub const RETIRED_IXSTARK6_MAGIC: [u8; 9] = *b"IXSTARK6\0";
+
+/// Retired Protocol `v6` direct IxVM magic rejected fail-closed.
+pub const RETIRED_IXAIUR2_MAGIC: [u8; 8] = *b"IXAIUR2\0";
+
+/// Retired Protocol `v6` aggregate magic rejected fail-closed.
+pub const RETIRED_IXAGGR2_MAGIC: [u8; 8] = *b"IXAGGR2\0";
+
+/// Retired legacy `F8` STARK framing prefix rejected fail-closed.
+pub const RETIRED_F8_STARK_PREFIX: [u8; 4] = [0xF8, 0x00, 0x00, 0x06];
+
 /// Flag bit 0 in byte `11`: `fixed_outer_shape = true`.
 pub const V7_FLAG_FIXED_OUTER_SHAPE: u8 = 0x01;
 
@@ -66,13 +78,17 @@ pub const V7_HEADER_LEN: usize = 141;
 /// `(lb=4, q=136, cpow=0, qpow=28, max_log_arity=3, log_final_poly_len=8)`.
 pub const V7_EP1_PARAMS: V7Parameters = V7Parameters::EP1_DEFAULT;
 
-/// Canonical Protocol `v7-128` inner-layer `lb = 3` `CDHZ25` parameters:
-/// `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
-pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_DEFAULT;
+/// Canonical Pure Protocol `v7-128` inner-layer `lb = 3` contractive `CDHZ25`
+/// parameters: `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=4, log_final_poly_len=8)`.
+pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_ARITY16_DEFAULT;
 
-/// Canonical Protocol `v7-128` inner-layer `lb = 4` `CDHZ25` parameters:
-/// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
-pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters::INNER_LB4_DEFAULT;
+/// Canonical Protocol `v7-128` inner-layer `lb = 4` contractive `CDHZ25`
+/// parameters: `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, log_final_poly_len=8)`.
+pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
+  max_log_arity: 4,
+  log_final_poly_len: 8,
+  ..V7Parameters::INNER_LB4_DEFAULT
+};
 
 /// Re-exported `CDHZ25` shard caps (`<= 1,000` on `Fp^5`, `<= 4,096` on `Fp^6`).
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
@@ -105,23 +121,28 @@ pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
   Blake2bDomain::V7VerifyingKey.hash_bytes(&bytes)
 }
 
-/// Check strict `CDHZ25` query-count floor matching `Ix.Cert.V7.meetsCdhz25Floor`
-/// (`P1-2.3` Lean↔Rust parity):
+/// Check strict contractive `CDHZ25` query-count floor (Pure Protocol `v7`,
+/// rejecting retired legacy binary `max_log_arity = 1` fail-closed):
 /// - `commit_proof_of_work_bits == 0` and `query_proof_of_work_bits == 28`,
-/// - inner `lb = 3`: `(mla = 1, lfp = 0)` or `(mla in 3..=4, lfp = 8)`, `q >= 187`,
-/// - inner `lb = 4`: `mla = 1, lfp = 0, q >= 142`,
+/// - inner `lb = 3`: `mla in 3..=4, lfp = 8, q >= 187`,
+/// - inner `lb = 4`: `mla in 3..=4, lfp = 8, q >= 142`,
 /// - EP-1 `lb = 4`: `mla = 3, lfp = 8, q == 136`.
 pub fn check_cdhz25_params(params: &V7Parameters) -> Result<(), String> {
+  if params.max_log_arity == 1 {
+    return Err(format!(
+      "legacy binary FRI (max_log_arity=1) was retired in Ix 0.6.0; use contractive arity-16 (mla=4, lfp=8) or arity-8 (mla=3, lfp=8) (got lb={}, q={}, lfp={})",
+      params.log_blowup, params.num_queries, params.log_final_poly_len
+    ));
+  }
   let ok = params.commit_proof_of_work_bits == 0
     && params.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
     && ((params.log_blowup == 3
-      && ((params.max_log_arity == 1 && params.log_final_poly_len == 0)
-        || ((params.max_log_arity == 3 || params.max_log_arity == 4)
-          && params.log_final_poly_len == 8))
+      && (params.max_log_arity == 3 || params.max_log_arity == 4)
+      && params.log_final_poly_len == 8
       && params.num_queries >= V7_INNER_NUM_QUERIES)
       || (params.log_blowup == 4
-        && params.max_log_arity == 1
-        && params.log_final_poly_len == 0
+        && (params.max_log_arity == 3 || params.max_log_arity == 4)
+        && params.log_final_poly_len == 8
         && params.num_queries >= V7_INNER_LB4_NUM_QUERIES)
       || (params.log_blowup == 4
         && params.max_log_arity == 3
@@ -197,6 +218,28 @@ impl V7EnvelopeHeader {
   }
 
   pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+    if bytes.starts_with(&RETIRED_IXSTARK6_MAGIC) {
+      return Err(
+        "Protocol v6 (IXSTARK6) was retired in Ix 0.6.0; use Pure v7 (F9 00 / F9 02) + CertiWHIR"
+          .into(),
+      );
+    }
+    if bytes.starts_with(&RETIRED_IXAIUR2_MAGIC)
+      || bytes.starts_with(&RETIRED_IXAGGR2_MAGIC)
+    {
+      return Err(
+        "Protocol v6 (IXAIUR2/IXAGGR2) was retired in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .into(),
+      );
+    }
+    if bytes.starts_with(&RETIRED_F8_STARK_PREFIX)
+      || bytes.first() == Some(&0xF8)
+    {
+      return Err(
+        "legacy F8 STARK envelope was retired in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .into(),
+      );
+    }
     if bytes.starts_with(&LEGACY_IXSTARK7_MAGIC) {
       return Err(
         "legacy IXSTARK7 header retired in Ix 0.6; use F9 00 / F9 02 (IxVersion [0x00, 0x06])"
@@ -226,6 +269,12 @@ impl V7EnvelopeHeader {
       ));
     }
     let ext_degree = bytes[4];
+    if ext_degree == 3 {
+      return Err(
+        "Protocol v6 Fp^3 (ext_degree=3) was retired in Ix 0.6.0; expected 5 = Goldilocks^5"
+          .into(),
+      );
+    }
     if usize::from(ext_degree) != EXTENSION_DEGREE_V7 {
       return Err(format!(
         "unsupported v7 ext_degree {ext_degree} (expected {EXTENSION_DEGREE_V7} = Goldilocks^5)"
@@ -608,9 +657,39 @@ mod tests {
     fp6_raw[4] = 6;
     assert!(V7EnvelopeHeader::from_bytes(&fp6_raw).is_err());
 
-    // Legacy IXSTARK7 rejected fail-closed.
+    // Legacy IXSTARK7, IXSTARK6\0, IXAIUR2\0, IXAGGR2\0, F8, Fp^3, and mla=1 rejected fail-closed.
     assert!(V7EnvelopeHeader::from_bytes(b"IXSTARK7").is_err());
     assert!(!is_v7_envelope(b"IXSTARK6\0"));
+    let err_v6 = V7EnvelopeHeader::from_bytes(b"IXSTARK6\0payload").unwrap_err();
+    assert!(err_v6.contains("IXSTARK6") && err_v6.contains("retired"), "{err_v6}");
+    let err_ixvm = V7EnvelopeHeader::from_bytes(b"IXAIUR2\0payload").unwrap_err();
+    assert!(err_ixvm.contains("retired"), "{err_ixvm}");
+    let err_aggr = V7EnvelopeHeader::from_bytes(b"IXAGGR2\0payload").unwrap_err();
+    assert!(err_aggr.contains("retired"), "{err_aggr}");
+    let err_f8 = V7EnvelopeHeader::from_bytes(&[0xF8, 0x00, 0x00, 0x06, 0x03]).unwrap_err();
+    assert!(err_f8.contains("F8") && err_f8.contains("retired"), "{err_f8}");
+    let mut fp3_raw = V7EnvelopeHeader {
+      zk: false,
+      ext_degree: 5,
+      params: V7_INNER_LB3_PARAMS,
+      fixed_outer_shape: true,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: [0x11; 64],
+      claim_digest_64: [0x22; 64],
+    }
+    .to_bytes()
+    .unwrap();
+    fp3_raw[4] = 3;
+    let err_fp3 = V7EnvelopeHeader::from_bytes(&fp3_raw).unwrap_err();
+    assert!(err_fp3.contains("Fp^3") && err_fp3.contains("retired"), "{err_fp3}");
+    let err_mla1 = check_cdhz25_params(&V7Parameters::INNER_DEFAULT).unwrap_err();
+    assert!(err_mla1.contains("max_log_arity=1") && err_mla1.contains("retired"), "{err_mla1}");
+    let err_mla1_lb4 =
+      check_cdhz25_params(&V7Parameters::INNER_LB4_DEFAULT).unwrap_err();
+    assert!(
+      err_mla1_lb4.contains("max_log_arity=1") && err_mla1_lb4.contains("retired"),
+      "{err_mla1_lb4}"
+    );
     // F9 01 (v7-100) and F9 11 (legacyAkitaCat1) rejected.
     let mut bad = [0u8; V7_HEADER_LEN];
     bad[0..2].copy_from_slice(&[0xF9, 0x01]);

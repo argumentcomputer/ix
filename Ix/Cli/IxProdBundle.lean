@@ -28,6 +28,7 @@ def prodHooks : Ix.Cli.BatchVerifier.Hooks :=
   { Ix.Cli.BatchVerifierLean.hooks with
     bundle := prodBundle
     tableChecker? := some Ix.Cli.TableAdmissionKernel.checker
-    pureStark? := some Ix.Cli.PureStarkVerifierKernel.backend }
+    pureStark? := some Ix.Cli.PureStarkVerifierKernel.backend
+    pureV7Stark? := some Ix.Cli.PureStarkVerifierKernel.v7Backend }
 
 end Ix.Cli.IxProdBundle

@@ -440,69 +440,91 @@ def withCompiledPin (base : String) (line : String) : String :=
         h :: insertAfterIxvm t
   "\n".intercalate (insertAfterIxvm parts)
 
-/-- Parse and validate an optional fixed-IxVM-C aggregation pin line:
-`aggregation-c <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+def v7ParametersLine : String :=
+  "parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28"
+
+def retiredV6ProgramNames : Array String :=
+  #["verifier", "aggregation", "aggregation-a", "aggregation-c"]
+
+/-- Reject retired Protocol `v6` pin-file entries (`parameters log_blowup 2 ...`,
+`shrinker ...`, and `v6` `verifier`/`aggregation`/`aggregation-a`/`aggregation-c` lines)
+fail-closed so `tools/formal-aiur.keys` remains Pure `v7` (`mla=4, lfp=8`). -/
+def rejectRetiredV6KeyLines (text : String) : Except String Unit := do
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then continue
+    if line == "parameters log_blowup 2 num_queries 128" then
+      throw "retired Protocol v6 `parameters log_blowup 2 num_queries 128` line is forbidden in Pure v7 tools/formal-aiur.keys"
+    let head := (line.splitOn " ").headD ""
+    if head == "shrinker" then
+      throw s!"retired Protocol v6 `shrinker` pin line is forbidden in Pure v7 tools/formal-aiur.keys: `{line}`"
+    if retiredV6ProgramNames.contains head then
+      throw s!"retired Protocol v6 program pin `{head}` is forbidden in Pure v7 tools/formal-aiur.keys"
+  return ()
+
+/-- Parse and validate an optional fixed-IxVM-C Pure `v7` aggregation pin line:
+`aggregation-v7-c <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
 def parseCompiledAggrPinLine (line : String) : Except String CompiledIxvmKeyPin := do
   let trimmed := line.trimAscii.toString
   match trimmed.splitOn " " with
-  | ["aggregation-c", identity, key, entryStr] =>
+  | ["aggregation-v7-c", identity, key, entryStr] =>
     unless isLowerHex64 identity && isLowerHex64 key do
-      throw s!"malformed `aggregation-c` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+      throw s!"malformed `aggregation-v7-c` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
     match entryStr.toNat? with
     | some entry => return { identity, key, entry, rawLine := trimmed }
-    | none => throw s!"malformed `aggregation-c` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+    | none => throw s!"malformed `aggregation-v7-c` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
   | _ =>
-    throw s!"malformed `aggregation-c` pin line `{trimmed}` (expected `aggregation-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
+    throw s!"malformed `aggregation-v7-c` pin line `{trimmed}` (expected `aggregation-v7-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
 
-/-- Partition `text` into non-`aggregation-c` lines and an optional `aggregation-c` pin line,
-failing closed on duplicate or malformed `aggregation-c` lines. -/
+/-- Partition `text` into non-`aggregation-v7-c` lines and an optional `aggregation-v7-c` pin line,
+failing closed on duplicate or malformed `aggregation-v7-c` lines. -/
 def splitOptionalCompiledAggrPin (text : String) :
     Except String (String × Option CompiledIxvmKeyPin) := do
   let mut kept : Array String := #[]
   let mut found? : Option CompiledIxvmKeyPin := none
   for raw in text.splitOn "\n" do
     let trimmed := raw.trimAscii.toString
-    if trimmed.startsWith "aggregation-c " || trimmed == "aggregation-c" then
+    if trimmed.startsWith "aggregation-v7-c " || trimmed == "aggregation-v7-c" then
       if found?.isSome then
-        throw "duplicate `aggregation-c` pin line in tools/formal-aiur.keys"
+        throw "duplicate `aggregation-v7-c` pin line in tools/formal-aiur.keys"
       let pin ← parseCompiledAggrPinLine trimmed
       found? := some pin
     else
       kept := kept.push raw
   return ("\n".intercalate kept.toList, found?)
 
-/-- Parse and validate an optional fixed-IxVM-A aggregation pin line:
-`aggregation-a <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+/-- Parse and validate an optional fixed-IxVM-A Pure `v7` aggregation pin line:
+`aggregation-v7-a <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
 def parseIxvmAAggrPinLine (line : String) : Except String CompiledIxvmKeyPin := do
   let trimmed := line.trimAscii.toString
   match trimmed.splitOn " " with
-  | ["aggregation-a", identity, key, entryStr] =>
+  | ["aggregation-v7-a", identity, key, entryStr] =>
     unless isLowerHex64 identity && isLowerHex64 key do
-      throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+      throw s!"malformed `aggregation-v7-a` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
     match entryStr.toNat? with
     | some entry => return { identity, key, entry, rawLine := trimmed }
-    | none => throw s!"malformed `aggregation-a` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+    | none => throw s!"malformed `aggregation-v7-a` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
   | _ =>
-    throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected `aggregation-a <64-hex-id> <64-hex-vk> <entry-nat>`)"
+    throw s!"malformed `aggregation-v7-a` pin line `{trimmed}` (expected `aggregation-v7-a <64-hex-id> <64-hex-vk> <entry-nat>`)"
 
-/-- Partition `text` into non-`aggregation-a` lines and an optional `aggregation-a` pin line,
-failing closed on duplicate or malformed `aggregation-a` lines. -/
+/-- Partition `text` into non-`aggregation-v7-a` lines and an optional `aggregation-v7-a` pin line,
+failing closed on duplicate or malformed `aggregation-v7-a` lines. -/
 def splitOptionalIxvmAAggrPin (text : String) :
     Except String (String × Option CompiledIxvmKeyPin) := do
   let mut kept : Array String := #[]
   let mut found? : Option CompiledIxvmKeyPin := none
   for raw in text.splitOn "\n" do
     let trimmed := raw.trimAscii.toString
-    if trimmed.startsWith "aggregation-a " || trimmed == "aggregation-a" then
+    if trimmed.startsWith "aggregation-v7-a " || trimmed == "aggregation-v7-a" then
       if found?.isSome then
-        throw "duplicate `aggregation-a` pin line in tools/formal-aiur.keys"
+        throw "duplicate `aggregation-v7-a` pin line in tools/formal-aiur.keys"
       let pin ← parseIxvmAAggrPinLine trimmed
       found? := some pin
     else
       kept := kept.push raw
   return ("\n".intercalate kept.toList, found?)
 
-/-- Insert an optional validated `aggregation-a` pin line directly after `aggregation ...`
+/-- Insert an optional validated `aggregation-v7-a` pin line directly after `aggregation-v7 ...`
 (or at the end if absent), preserving trailing newline. -/
 def withOptionalIxvmAAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
   match pin? with
@@ -514,22 +536,22 @@ def withOptionalIxvmAAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) 
       | [] => [line, ""]
       | [last] => if last.isEmpty then [line, ""] else [last, line]
       | h :: t =>
-        if h.trimAscii.toString.startsWith "aggregation " then
+        if h.trimAscii.toString.startsWith "aggregation-v7 " then
           h :: line :: t
         else
           h :: insertAfterAggr t
     "\n".intercalate (insertAfterAggr parts)
 
-/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation-a ...`
-(or after `aggregation ...` if `aggregation-a` is absent, or at the end), preserving trailing newline. -/
+/-- Insert an optional validated `aggregation-v7-c` pin line directly after `aggregation-v7-a ...`
+(or after `aggregation-v7 ...` if `aggregation-v7-a` is absent, or at the end), preserving trailing newline. -/
 def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
   match pin? with
   | none => base
   | some pin =>
     let line := pin.rawLine
     let parts := base.splitOn "\n"
-    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
-    let anchor := if hasAggrA then "aggregation-a " else "aggregation "
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-v7-a "
+    let anchor := if hasAggrA then "aggregation-v7-a " else "aggregation-v7 "
     let rec insertAfterAggr : List String → List String
       | [] => [line, ""]
       | [last] => if last.isEmpty then [line, ""] else [last, line]
@@ -675,16 +697,16 @@ def renderFrontendPinLines (fp : FrontendPins) : List String := Id.run do
   return lines
 
 /-- Re-insert optional validated `frontend-*` and `frontend-*-pin` lines directly after
-`aggregation-c ...` (or after `aggregation-a ...` / `aggregation ...` if absent, or at the end),
+`aggregation-v7-c ...` (or after `aggregation-v7-a ...` / `aggregation-v7 ...` if absent, or at the end),
 preserving trailing newline. -/
 def withOptionalFrontendPins (base : String) (fp : FrontendPins) : String :=
   let extra := renderFrontendPinLines fp
   if extra.isEmpty then base
   else
     let parts := base.splitOn "\n"
-    let hasAggrC := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-c "
-    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
-    let anchor := if hasAggrC then "aggregation-c " else if hasAggrA then "aggregation-a " else "aggregation "
+    let hasAggrC := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-v7-c "
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-v7-a "
+    let anchor := if hasAggrC then "aggregation-v7-c " else if hasAggrA then "aggregation-v7-a " else "aggregation-v7 "
     let rec insertAfterAnchor : List String → List String
       | [] => extra ++ [""]
       | [last] => if last.isEmpty then extra ++ [""] else [last] ++ extra
@@ -1773,7 +1795,19 @@ def selfTest : IO Unit := do
     "reject short --binding-proof digest"
   ensure ((parseOptions ["--check", "--binding-c", "deadbeef"]).toOption.isNone)
     "reject short --binding-c digest"
-  let sample := "parameters log_blowup 2 num_queries 128\n"
+  let sample := v7ParametersLine ++ "\n"
+  ensure ((rejectRetiredV6KeyLines sample).toOption.isSome)
+    "rejectRetiredV6KeyLines accepts Pure v7 parameters line"
+  ensure ((rejectRetiredV6KeyLines "parameters log_blowup 2 num_queries 128\n").toOption.isNone)
+    "rejectRetiredV6KeyLines rejects retired v6 parameters line"
+  ensure ((rejectRetiredV6KeyLines s!"verifier {hex64} {hex64}\n").toOption.isNone)
+    "rejectRetiredV6KeyLines rejects retired v6 verifier line"
+  ensure ((rejectRetiredV6KeyLines s!"aggregation {hex64} {hex64} 0\n").toOption.isNone)
+    "rejectRetiredV6KeyLines rejects retired v6 aggregation line"
+  ensure ((rejectRetiredV6KeyLines s!"aggregation-c {hex64} {hex64} 0\n").toOption.isNone)
+    "rejectRetiredV6KeyLines rejects retired v6 aggregation-c line"
+  ensure ((rejectRetiredV6KeyLines s!"shrinker stark balanced 1 compiled-trace-v1 {hex64}\n").toOption.isNone)
+    "rejectRetiredV6KeyLines rejects retired v6 shrinker line"
   ensure ((splitBindingLine sample).toOption == some (sample, none))
     "splitBindingLine without binding line"
   ensure ((splitCompiledBindingLine sample).toOption == some (sample, none))
@@ -1845,7 +1879,7 @@ def selfTest : IO Unit := do
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexBad} 0") "non-hex ixvm-c vk digest rejected"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} -1") "negative ixvm-c entry rejected"
   ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB} 0 extra") "extra ixvm-c field rejected"
-  let sampleBase := s!"parameters log_blowup 2 num_queries 128\nixvm-a {hexA} {hexB} 0\nverifier {hexA} {hexB}\n"
+  let sampleBase := s!"{v7ParametersLine}\nixvm-a {hexA} {hexB} 0\naggregation-v7 {hexA} {hexB} 0\n"
   -- Required `ixvm-c` pin must reject inputs without `ixvm-c`.
   match splitRequiredCompiledPin sampleBase with
   | .error _ => pure ()
@@ -1862,7 +1896,7 @@ def selfTest : IO Unit := do
   match splitRequiredCompiledPin (sampleBase ++ s!"ixvm-c {hexA} {hexBad} 0\n") with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "splitRequiredCompiledPin must reject malformed ixvm-c line"
-  let noIxvmBase := s!"parameters log_blowup 2 num_queries 128\nverifier {hexA} {hexB}\n"
+  let noIxvmBase := s!"{v7ParametersLine}\naggregation-v7 {hexA} {hexB} 0\n"
   let withFallbackPin := withCompiledPin noIxvmBase validLine
   match splitRequiredCompiledPin withFallbackPin with
   | .ok (stripped, extracted) =>
@@ -1890,67 +1924,71 @@ def selfTest : IO Unit := do
     "splitOptionalCompiledPinDigest rejects uppercase digest"
   ensure ((splitOptionalCompiledPinDigest (withPin ++ s!"ixvm-c-pin {hexC}\nixvm-c-pin {hexC}\n")).toOption.isNone)
     "splitOptionalCompiledPinDigest rejects duplicate ixvm-c-pin lines"
-  -- Optional `aggregation-c` pin line parsing, round-trip, and fail-closed controls.
-  let validAggrCLine := s!"aggregation-c {hexB} {hexC} 0"
+  -- Optional `aggregation-v7-c` pin line parsing, round-trip, and fail-closed controls.
+  let validAggrCLine := s!"aggregation-v7-c {hexB} {hexC} 0"
   let expectedAggrCPin : CompiledIxvmKeyPin := {
     identity := hexB, key := hexC, entry := 0, rawLine := validAggrCLine
   }
   ensure ((parseCompiledAggrPinLine validAggrCLine).toOption == some expectedAggrCPin)
-    "parseCompiledAggrPinLine parses valid aggregation-c line"
-  ensure ((parseCompiledAggrPinLine s!"aggregation-c {hexB} {hexC}").toOption.isNone)
+    "parseCompiledAggrPinLine parses valid aggregation-v7-c line"
+  ensure ((parseCompiledAggrPinLine s!"aggregation-v7-c {hexB} {hexC}").toOption.isNone)
     "parseCompiledAggrPinLine rejects missing entry"
-  ensure ((parseCompiledAggrPinLine s!"aggregation-c {hexUpper} {hexC} 0").toOption.isNone)
+  ensure ((parseCompiledAggrPinLine s!"aggregation-v7-c {hexUpper} {hexC} 0").toOption.isNone)
     "parseCompiledAggrPinLine rejects uppercase digest"
-  let aggrSampleBase := s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\n"
+  ensure ((parseCompiledAggrPinLine s!"aggregation-c {hexB} {hexC} 0").toOption.isNone)
+    "parseCompiledAggrPinLine rejects retired v6 aggregation-c line"
+  let aggrSampleBase := s!"{v7ParametersLine}\naggregation-v7 {hexA} {hexB} 0\n"
   let withAggrC := withOptionalCompiledAggrPin aggrSampleBase (some expectedAggrCPin)
   match splitOptionalCompiledAggrPin withAggrC with
   | .ok (stripped, some extracted) =>
     ensure (stripped == aggrSampleBase) "splitOptionalCompiledAggrPin restores base cleanly"
-    ensure (extracted == expectedAggrCPin) "splitOptionalCompiledAggrPin preserves aggregation-c pin"
+    ensure (extracted == expectedAggrCPin) "splitOptionalCompiledAggrPin preserves aggregation-v7-c pin"
   | _ => throw <| IO.userError "splitOptionalCompiledAggrPin failed on valid input"
   ensure ((splitOptionalCompiledAggrPin (withAggrC ++ validAggrCLine ++ "\n")).toOption.isNone)
-    "splitOptionalCompiledAggrPin rejects duplicate aggregation-c lines"
-  -- Auto-enable `--with-aggr-c` and stale `aggregation-c` fail-closed update controls.
+    "splitOptionalCompiledAggrPin rejects duplicate aggregation-v7-c lines"
+  -- Auto-enable `--with-aggr-c` and stale `aggregation-v7-c` fail-closed update controls.
   ensure (shouldDeriveCompiledAggr false (some expectedAggrCPin))
-    "shouldDeriveCompiledAggr auto-enables when aggregation-c is already committed"
+    "shouldDeriveCompiledAggr auto-enables when aggregation-v7-c is already committed"
   ensure (shouldDeriveCompiledAggr true none)
     "shouldDeriveCompiledAggr honors explicit --with-aggr-c"
   ensure (!shouldDeriveCompiledAggr false none)
     "shouldDeriveCompiledAggr stays off when neither requested nor committed"
   let rotatedCompiledPin : CompiledIxvmKeyPin := { expectedPin with key := hexC }
   ensure ((resolveUpdatedCompiledAggrPin none (some expectedAggrCPin) rotatedCompiledPin (some expectedPin)).toOption.isNone)
-    "resolveUpdatedCompiledAggrPin rejects stale aggregation-c when ixvm-c rotates"
+    "resolveUpdatedCompiledAggrPin rejects stale aggregation-v7-c when ixvm-c rotates"
   ensure ((resolveUpdatedCompiledAggrPin none (some expectedAggrCPin) expectedPin none).toOption.isNone)
-    "resolveUpdatedCompiledAggrPin rejects stale aggregation-c when prior ixvm-c is absent"
+    "resolveUpdatedCompiledAggrPin rejects stale aggregation-v7-c when prior ixvm-c is absent"
   ensure ((resolveUpdatedCompiledAggrPin none (some expectedAggrCPin) expectedPin (some expectedPin)).toOption == some (some expectedAggrCPin))
-    "resolveUpdatedCompiledAggrPin preserves existing aggregation-c when ixvm-c is unchanged"
+    "resolveUpdatedCompiledAggrPin preserves existing aggregation-v7-c when ixvm-c is unchanged"
   let freshAggrCPin : CompiledIxvmKeyPin := { expectedAggrCPin with key := hexA }
   ensure ((resolveUpdatedCompiledAggrPin (some freshAggrCPin) (some expectedAggrCPin) rotatedCompiledPin (some expectedPin)).toOption == some (some freshAggrCPin))
-    "resolveUpdatedCompiledAggrPin prefers freshly derived aggregation-c"
-  -- Optional `aggregation-a` pin line parsing, round-trip, ordering with `aggregation-c`, and fail-closed controls.
-  let validAggrALine := s!"aggregation-a {hexA} {hexB} 0"
+    "resolveUpdatedCompiledAggrPin prefers freshly derived aggregation-v7-c"
+  -- Optional `aggregation-v7-a` pin line parsing, round-trip, ordering with `aggregation-v7-c`, and fail-closed controls.
+  let validAggrALine := s!"aggregation-v7-a {hexA} {hexB} 0"
   let expectedAggrAPin : CompiledIxvmKeyPin := {
     identity := hexA, key := hexB, entry := 0, rawLine := validAggrALine
   }
   ensure ((parseIxvmAAggrPinLine validAggrALine).toOption == some expectedAggrAPin)
-    "parseIxvmAAggrPinLine parses valid aggregation-a line"
-  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexA} {hexB}").toOption.isNone)
+    "parseIxvmAAggrPinLine parses valid aggregation-v7-a line"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-v7-a {hexA} {hexB}").toOption.isNone)
     "parseIxvmAAggrPinLine rejects missing entry"
-  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexUpper} {hexB} 0").toOption.isNone)
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-v7-a {hexUpper} {hexB} 0").toOption.isNone)
     "parseIxvmAAggrPinLine rejects uppercase digest"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexA} {hexB} 0").toOption.isNone)
+    "parseIxvmAAggrPinLine rejects retired v6 aggregation-a line"
   let withAggrA := withOptionalIxvmAAggrPin aggrSampleBase (some expectedAggrAPin)
   match splitOptionalIxvmAAggrPin withAggrA with
   | .ok (stripped, some extracted) =>
     ensure (stripped == aggrSampleBase) "splitOptionalIxvmAAggrPin restores base cleanly"
-    ensure (extracted == expectedAggrAPin) "splitOptionalIxvmAAggrPin preserves aggregation-a pin"
+    ensure (extracted == expectedAggrAPin) "splitOptionalIxvmAAggrPin preserves aggregation-v7-a pin"
   | _ => throw <| IO.userError "splitOptionalIxvmAAggrPin failed on valid input"
   ensure ((splitOptionalIxvmAAggrPin (withAggrA ++ validAggrALine ++ "\n")).toOption.isNone)
-    "splitOptionalIxvmAAggrPin rejects duplicate aggregation-a lines"
+    "splitOptionalIxvmAAggrPin rejects duplicate aggregation-v7-a lines"
   let withAggrAAndC := withOptionalCompiledAggrPin withAggrA (some expectedAggrCPin)
   let expectedAggrAAndC :=
-    s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\n{validAggrALine}\n{validAggrCLine}\n"
+    s!"{v7ParametersLine}\naggregation-v7 {hexA} {hexB} 0\n{validAggrALine}\n{validAggrCLine}\n"
   ensure (withAggrAAndC == expectedAggrAAndC)
-    "withOptionalIxvmAAggrPin + withOptionalCompiledAggrPin orders aggregation -> aggregation-a -> aggregation-c"
+    "withOptionalIxvmAAggrPin + withOptionalCompiledAggrPin orders aggregation-v7 -> aggregation-v7-a -> aggregation-v7-c"
   ensure (shouldDeriveIxvmAAggr false (some expectedAggrAPin))
     "shouldDeriveIxvmAAggr auto-enables when aggregation-a is already committed"
   ensure (shouldDeriveIxvmAAggr true none)
@@ -2194,7 +2232,7 @@ def selfTest : IO Unit := do
     "parseFrontendPinDigestLine rejects unknown frontend pin key"
   -- Empty, partial, and full 4-circuit round-trips + duplicate/orphan/malformed rejection.
   let feSampleBase :=
-    s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\naggregation-c {hexB} {hexC} 0\nshrinker stark balanced 1 compiled-trace-v1 {hexA}\n"
+    s!"{v7ParametersLine}\naggregation-v7 {hexA} {hexB} 0\naggregation-v7-c {hexB} {hexC} 0\n"
   match splitOptionalFrontendPins feSampleBase with
   | .ok (stripped, extracted) =>
     ensure (stripped == feSampleBase && extracted.isEmpty)
@@ -3237,6 +3275,11 @@ def run (opts : Options) : IO UInt32 := do
     return 1
 
   let committed ← IO.FS.readFile pinPath
+  match rejectRetiredV6KeyLines committed with
+  | .ok () => pure ()
+  | .error e =>
+    IO.eprintln s!"RETIRED PROTOCOL V6 PIN in {pinRelPath}: {e}"
+    return 1
   let (committedNoVkB2m, committedVkB2m) ← match splitOptionalVkB2m16Lines committed with
     | .ok pair => pure pair
     | .error e =>

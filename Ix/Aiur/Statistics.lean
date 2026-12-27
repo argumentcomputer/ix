@@ -93,7 +93,7 @@ structure ExecutionMeasurements where
 def ExecutionMeasurements.fromJson (j : Lean.Json) : Except String ExecutionMeasurements := do
   let logBlowup ← j.getObjValAs? Nat "log_blowup"
   let extensionDegree ← j.getObjValAs? Nat "extension_degree"
-  unless extensionDegree == G.extensionDegree do
+  unless extensionDegree == G.extensionDegree || extensionDegree == extensionDegreeV7 do
     throw "FFT statistics require the Goldilocks extension degree"
   let circuits ← (← j.getObjValAs? (Array Lean.Json) "circuits").mapM fun c => do
     let name ← c.getObjValAs? String "name"

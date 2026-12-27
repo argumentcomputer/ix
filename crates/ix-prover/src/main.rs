@@ -385,13 +385,13 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
   while let Some(arg) = args.next() {
     match arg.as_str() {
       "--v7-arity" => {
-        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        let s = args.next().ok_or("--v7-arity requires 16|8")?;
         params = v7::parse_v7_arity(&s)?;
       },
       "--v7-params" => {
         let s = args
           .next()
-          .ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+          .ok_or("--v7-params requires arity16|arity8|ep1")?;
         params = v7::parse_v7_params(&s)?;
       },
       other if other.starts_with('-') => {
@@ -402,7 +402,7 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
   }
   if pos.len() != 2 {
     return Err(
-      "usage: ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 2|8|16 | --v7-params inner|arity8|arity16|lb4|ep1]"
+      "usage: ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 16|8 | --v7-params arity16|arity8|ep1]"
         .into(),
     );
   }
@@ -417,17 +417,32 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
   }
   std::fs::write(out, &vk_bytes).map_err(|e| e.to_string())?;
+  let vk_blake3 = blake3::hash(&vk_bytes).to_hex().to_string();
   let vk_b2m16 = ix_common::address::Address::hash(&vk_bytes).hex();
   let mut vk_digest_hex = String::with_capacity(128);
   for b in sys.vk_digest_64() {
     use std::fmt::Write as _;
     let _ = write!(vk_digest_hex, "{b:02x}");
   }
+  let zk_vk_digest_hex = v7::V7ZkSystem::prepare(&program, params).ok().map(|zk_sys| {
+    let mut s = String::with_capacity(128);
+    for b in zk_sys.vk_digest_64() {
+      use std::fmt::Write as _;
+      let _ = write!(s, "{b:02x}");
+    }
+    s
+  });
+  let mut pkg_blake3 = String::with_capacity(64);
+  for b in program.identity() {
+    use std::fmt::Write as _;
+    let _ = write!(pkg_blake3, "{b:02x}");
+  }
   println!(
     "{}",
     json!({
       "artifact": artifact.display().to_string(),
       "out": out.display().to_string(),
+      "pkg_blake3": pkg_blake3,
       "params_label": v7::v7_params_label(params),
       "params": {
         "log_blowup": params.log_blowup,
@@ -439,8 +454,10 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
       },
       "circuits": sys.circuits(),
       "vk_bytes": vk_bytes.len(),
+      "vk_blake3": vk_blake3,
       "vk_b2m16": vk_b2m16,
       "vk_digest_64": vk_digest_hex,
+      "zk_vk_digest_64": zk_vk_digest_hex,
     })
   );
   Ok(())
@@ -505,6 +522,7 @@ fn main() {
       e2e_prove::run_subtree_prove(args.into_iter().skip(2))
     },
     Some("e2e-prove") => e2e_prove::run_e2e_prove(args.into_iter().skip(2)),
+    Some("bench-v7") => e2e_prove::run_bench_v7(args.into_iter().skip(2)),
     Some("bench-v6-v7") => e2e_prove::run_bench_v6_v7(args.into_iter().skip(2)),
     Some("v7-vk") => v7_vk_cmd(args.into_iter().skip(2)),
     Some("v7-check") if args.len() == 5 => v7_check(
@@ -537,7 +555,7 @@ fn main() {
       .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
     },
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 2|8|16 | --v7-params inner|arity8|arity16|lb4|ep1]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover shard ENV.ixe OUT.ixes [--shards N | --max-ram GIB] [--balance PCT] [--ixvm-a]\n  ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk|v6] [--v7-arity 2|8|16] [--v7-params inner|arity8|arity16|lb4|ep1] [--v7-max-cells N] [--lanes N] [--device D|cpu] [--max-ram-gib G] [--whir-terminal zk|transparent|off] [--whir-preset cdhz25|v7-j|both]\n  ix-prover bench-v6-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--v7-arity 2|8|16] [--v7-params inner|arity8|arity16|lb4|ep1] [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--out-json PATH]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 16|8 | --v7-params arity16|arity8|ep1]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover shard ENV.ixe OUT.ixes [--shards N | --max-ram GIB] [--balance PCT] [--ixvm-a]\n  ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk] [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--v7-max-cells N] [--lanes N] [--device D|cpu] [--max-ram-gib G] [--whir-terminal zk|transparent|off] [--whir-preset cdhz25|v7-j|both]\n  ix-prover bench-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--out-json PATH]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };

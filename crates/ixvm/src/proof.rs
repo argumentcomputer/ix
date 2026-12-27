@@ -1470,6 +1470,24 @@ fn parse_verify_cli(
   Ok((positional, pin.unwrap_or(VerifyPinMode::DefaultKeys), compiled_pin))
 }
 
+const V7_PARAMETERS_FIELDS: &[&str] = &[
+  "parameters",
+  "protocol",
+  "v7",
+  "log_blowup",
+  "3",
+  "max_log_arity",
+  "4",
+  "log_final_poly_len",
+  "8",
+  "num_queries",
+  "187",
+  "query_pow_bits",
+  "28",
+];
+const V7_PARAMETERS_LINE: &str =
+  "parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28";
+
 fn parse_program_pin(
   contents: &str,
   source: &str,
@@ -1484,9 +1502,15 @@ fn parse_program_pin(
     }
     let fields: Vec<_> = line.split_whitespace().collect();
     if fields.first().copied() == Some("parameters") {
-      if fields != ["parameters", "log_blowup", "2", "num_queries", "128"] {
+      if fields == ["parameters", "log_blowup", "2", "num_queries", "128"] {
         return Err(format!(
-          "{source}:{}: unsupported parameters line `{line}` (expected `parameters log_blowup 2 num_queries 128`)",
+          "{source}:{}: Protocol v6 parameters line (`{line}`) was retired in Ix 0.6.0; expected `{V7_PARAMETERS_LINE}`",
+          lineno + 1
+        ));
+      }
+      if fields != V7_PARAMETERS_FIELDS {
+        return Err(format!(
+          "{source}:{}: unsupported parameters line `{line}` (expected `{V7_PARAMETERS_LINE}`)",
           lineno + 1
         ));
       }
@@ -1541,7 +1565,7 @@ fn parse_program_pin(
   }
   if !seen_parameters {
     return Err(format!(
-      "{source}: missing required `parameters log_blowup 2 num_queries 128` line"
+      "{source}: missing required `{V7_PARAMETERS_LINE}` line"
     ));
   }
   found.ok_or_else(|| format!("{source}: missing {program} pin entry"))
@@ -1733,7 +1757,7 @@ mod tests {
     );
     assert!(parse_ixvm_pin("ixvm-a short digest\n", "test").is_err());
     let dup = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm-a {} {} 0\nixvm-a {} {} 0\n",
+      "{V7_PARAMETERS_LINE}\nixvm-a {} {} 0\nixvm-a {} {} 0\n",
       "1".repeat(64),
       "2".repeat(64),
       "3".repeat(64),
@@ -1746,6 +1770,15 @@ mod tests {
     let err = parse_ixvm_pin(&no_params, "no-params").unwrap_err();
     assert!(err.contains("missing required `parameters"), "{err}");
 
+    // Legacy Protocol v6 `parameters log_blowup 2 num_queries 128` line fails closed.
+    let v6_params = format!(
+      "parameters log_blowup 2 num_queries 128\nixvm-a {} {} 0\n",
+      "1".repeat(64),
+      "2".repeat(64)
+    );
+    let err = parse_ixvm_pin(&v6_params, "v6-params").unwrap_err();
+    assert!(err.contains("Protocol v6") && err.contains("retired"), "{err}");
+
     // Wrong `parameters` line fails closed.
     let bad_params = format!(
       "parameters log_blowup 3 num_queries 128\nixvm-a {} {} 0\n",
@@ -1757,7 +1790,7 @@ mod tests {
 
     // A 3-field `ixvm-c` line (missing entry_index) MUST be rejected.
     let ixvm_c_3field = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm-c {} {}\n",
+      "{V7_PARAMETERS_LINE}\nixvm-c {} {}\n",
       "a".repeat(64),
       "b".repeat(64)
     );
@@ -1767,7 +1800,7 @@ mod tests {
 
     // Extra trailing fields on `ixvm-a` or `ixvm-c` line MUST be rejected.
     let extra_fields = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm-c {} {} 0 trailing\n",
+      "{V7_PARAMETERS_LINE}\nixvm-c {} {} 0 trailing\n",
       "a".repeat(64),
       "b".repeat(64)
     );
@@ -1775,7 +1808,7 @@ mod tests {
     assert!(err.contains("expected 3 or 4 fields"), "{err}");
 
     let combined = format!(
-      "parameters log_blowup 2 num_queries 128\nixvm-a {} {} 0\nixvm-c {} {} 7\n",
+      "{V7_PARAMETERS_LINE}\nixvm-a {} {} 0\nixvm-c {} {} 7\n",
       "1".repeat(64),
       "2".repeat(64),
       "a".repeat(64),

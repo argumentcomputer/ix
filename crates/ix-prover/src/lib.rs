@@ -262,17 +262,11 @@ pub fn executors() -> &'static [&'static str] {
 }
 
 /// Register the compiled CUDA trace writers (`compiled-trace`) for IxVM and
-/// aggregation with `aiur::trace::stark::compiled`.
+/// Pure Protocol `v7` aggregation with `aiur::trace::stark::compiled`.
 pub(crate) fn register_compiled_traces() {
   ixvm::register_compiled_trace();
   #[cfg(feature = "compiled-trace")]
   {
-    aiur::trace::stark::compiled::register(
-      &formal_generated::cuda::aggregation::BUNDLE,
-    );
-    aiur::trace::stark::compiled::register(
-      &formal_generated::cuda::aggregation_fixed::BUNDLE,
-    );
     for bundle in formal_generated::cuda::optional_bundles() {
       aiur::trace::stark::compiled::register(bundle);
     }

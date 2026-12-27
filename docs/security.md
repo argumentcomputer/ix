@@ -1,6 +1,8 @@
-# Security Model, Concrete Bounds, and Trust Base (Ix 0.5.0)
+# Security Model, Concrete Bounds, and Trust Base (Ix 0.6.0)
 
-This page states the concrete cryptographic parameters, machine-checked classical and post-quantum security levels, zero-knowledge boundaries, trusted computing base (TCB), and legacy pairing status for Ix 0.5.0 (Lean `4.34.1`, CertiFRI `64a17ec8`).
+> **Ix 0.6.0 Protocol `v6` Retirement:** Legacy Protocol `v6` ($\mathbb{F}_{p^3}$ + 32-byte BLAKE3-256 STARKs, `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, `mla=1`) has been retired and is rejected fail-closed across all active `ix` proving, aggregation, compression, verification, and wire-admission entry points. **Pure Protocol `v7`** ($\mathbb{F}_{p^5}$ + `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8` contractive `CDHZ25` recursion + `FixedIxvmKeyV7` + `< 500 KiB` `CertiWHIR` ZK) is the sole active STARK protocol (see [stark-parameters.md](stark-parameters.md)). Legacy `BLS12-381` (`EP2`) remains quarantined strictly under `ix legacy`.
+
+This page states the concrete cryptographic parameters, machine-checked classical and post-quantum security levels, zero-knowledge boundaries, trusted computing base (TCB), and legacy pairing status (including the historical Ix 0.5.0 Protocol `v6` theorem inventory below for cross-reference).
 
 Classical byte-ROM levels count bits of hashing work, including transcript payload words.
 Counting oracle queries instead gives about 111.5 bits for one inner proof at

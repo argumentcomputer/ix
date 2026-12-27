@@ -1528,7 +1528,7 @@ impl V7Parameters {
 
 impl Default for V7Parameters {
   fn default() -> Self {
-    Self::INNER_DEFAULT
+    Self::INNER_ARITY16_DEFAULT
   }
 }
 
@@ -2116,6 +2116,73 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 
   pub const fn system(&self) -> &System<GoldilocksBlake2b512V7Config> {
     &self.system
+  }
+
+  /// Circuit shapes in canonical backend order.
+  pub fn statistics(&self) -> Vec<CircuitStatistics> {
+    self
+      .system
+      .circuits
+      .iter()
+      .zip(&self.names)
+      .map(|(c, name)| CircuitStatistics {
+        name: name.clone(),
+        stage1_width: c.main_width,
+        stage2_width: c.stage_2_width,
+        preprocessed_width: c.preprocessed_width,
+        preprocessed_height: c.preprocessed_height,
+        lookups: c.num_lookups,
+        lookup_group_size: c.lookup_group_size,
+        quotient_degree: c.quotient_degree(),
+      })
+      .collect()
+  }
+
+  /// Raw unpadded heights and memoization counts in canonical circuit order
+  /// for Protocol `v7` (`extension_degree = 5`).
+  pub fn execution_statistics(
+    &self,
+    record: &Execution<B>,
+  ) -> Result<ExecutionStatistics, String> {
+    let rows = self.record_rows(record)?;
+    let mut hits = Vec::with_capacity(self.system.circuits.len());
+    for members in &self.members {
+      hits.push(
+        members
+          .iter()
+          .map(|&f| {
+            let table = &record.queries.tables[f];
+            (0..table.len())
+              .map(|r| table.count(r).saturating_sub(1))
+              .sum::<u64>()
+          })
+          .sum(),
+      );
+    }
+    hits.extend(std::iter::repeat_n(0, self.tables.len()));
+    for &width in &self.rom.widths {
+      let cells = record.memory.width_cells(width);
+      hits.push(
+        (0..cells.len())
+          .map(|address| {
+            cells.multiplicity(address).expect("ROM row").saturating_sub(1)
+          })
+          .sum(),
+      );
+    }
+    Ok(ExecutionStatistics {
+      log_blowup: self.parameters.log_blowup,
+      extension_degree: EXTENSION_DEGREE_V7,
+      circuits: self
+        .statistics()
+        .into_iter()
+        .zip(rows)
+        .zip(hits)
+        .map(|((shape, rows), cache_hits)| {
+          CircuitMeasurements { shape, rows, cache_hits }
+        })
+        .collect(),
+    })
   }
 
   /// 64-byte (`BLAKE2b-512`) verifying-key digest bound in every Protocol `v7`

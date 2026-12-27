@@ -21,6 +21,8 @@ meta import Ix.Cli.FormalKeys
 meta import Ix.Address
 public import Ix.Address.LegacyBlake3
 public import Ix.Cli.BatchVerifier
+public import Ix.TagRegistry
+public import Ix.Cert.V7.KeyValidate
 public import Ix.MultiStark.Wire
 public import Ix.Cli.PureStarkVerifier
 public import Ix.ElabClaimTypes
@@ -133,9 +135,9 @@ that exports the package with circuits, and extra arguments. -/
 private def exporter : FormalProver.Target → String × String × String × Array String
   | .ixvm => ("IxVM_A/.lake/build/bin/ixvm-a", "ixvm_a/ixvm-a", "export-claim-trace", #[])
   | .verifier =>
-    ("MultiStark/.lake/build/bin/stark-export", "multiStark/stark-export", "export-trace", #[])
+    ("MultiStark/.lake/build/bin/stark-export", "multiStark/stark-export", "export-trace", #["--retired-v6-verifier"])
   | .aggregation => ("MultiStark/.lake/build/bin/stark-export", "multiStark/stark-export",
-    "export-trace", #["--aggregate"])
+    "export-trace", #["--aggregate-v7"])
 
 /-- The package of `target`, compiled once and cached under `.lake/aiur`
 (`AiurArtifact.cached`), unless the flag `flag` or the variable `env` names a
@@ -148,6 +150,9 @@ with the compiler. With the compiler linked into this executable
 and the identity is the digest of its binary. -/
 def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver.Target)
     (allowAutoBuild : Bool := true) : IO String := do
+  if target == .verifier then
+    throw (IO.userError "Protocol v6 recursive verifier target (`verifier`) was retired in Ix 0.6.0; \
+      use Pure Protocol v7 (`aggregation-v7` / `MultiStark::ix_aggr_v7`)")
   let name := cacheName target
   let expected ← AiurArtifact.expected ((p.flag? s!"{flag}-digest").map (·.as! String)) env
   if let some path := (p.flag? flag).map (·.as! String) then
@@ -1702,18 +1707,25 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
 
 /-- The fixed verifier skips the dynamic MEMSEG and unsegmented-ROM policy checks because its key
 is constant. Apply the same predicate before resolving or exporting that key,
-including the cache-hit path used by `formal-keys --with-aggr-c`. -/
+including the cache-hit path used by `formal-keys --with-aggr-c`. Pure Protocol `v7`
+layout-8 keys are validated via `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`. -/
 def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
-  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw ixvmKey
-  if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
-    throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
+  if ixvmKey.size ≥ 2 && ixvmKey.get! 0 == 8 && ixvmKey.get! 1 == 0 then
+    Ix.Cert.V7.KeyValidate.validateV7KeyHeader ixvmKey
+  else
+    let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw ixvmKey
+    if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
+      throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
 
 /-- Enforce fixed-`kind = 0` `IxVM` verifying-key admissibility before resolving, exporting, or
-loading a fixed-IxVM aggregation artifact: runs `checkFixedIxvmMemseg` and then the Lean
+loading a fixed-IxVM aggregation artifact: Pure Protocol `v7` layout-8 keys are validated via
+`Ix.Cert.V7.KeyValidate.validateV7KeyHeader`; legacy layout-7 test keys also run the Lean
 check supplied in `vcfg.hooks.fixedIxvmKeyAdmissible?`, failing closed when absent or `false`. -/
 def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) (vcfg : BatchVerifier.Config := {}) :
     IO Unit := do
   IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
+  if ixvmKey.size ≥ 2 && ixvmKey.get! 0 == 8 && ixvmKey.get! 1 == 0 then
+    return ()
   let some check := vcfg.hooks.fixedIxvmKeyAdmissible?
     | throw (IO.userError "the Lean fixed-IxVM key admissibility check is not provided \
         (thread Ix.Cli.IxProdBundle.prodHooks)")
@@ -1748,7 +1760,7 @@ def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
   IO.FS.withTempDir fun dir => do
     let vkPath := dir / "ixvm.vk"
     IO.FS.writeBinFile vkPath ixvmKey
-    let extra := #["--aggregate", "--ixvm-vk", vkPath.toString]
+    let extra := #["--aggregate-v7", "--ixvm-vk", vkPath.toString]
     let program ← programDigest root binary extra
     let compiler ← IO.FS.readBinFile binary
     let key := Address.blake3 ((Address.blake3 compiler).hash ++ program.toUTF8)
@@ -1782,16 +1794,21 @@ verifying-key pins. -/
 def Selected.system (s : Selected) : IO FormalProver.System :=
   s.registry.system s.program {}
 
-/-- The name a target's generated sources and native executor are filed
-under (`ix_prover::codegen::PROGRAMS`). -/
+/-- The name a target's generated sources are filed under (`ix_prover::codegen::PROGRAMS`). -/
 def generatedName : FormalProver.Target → String
   | .ixvm => "ixvm"
   | .verifier => "verifier"
-  | .aggregation => "aggregation"
+  | .aggregation => "aggregation_v7"
 
-/-- Report the executor a program runs on under `executorName` (`"ixvm"`, `"verifier"`,
-`"aggregation"`, or `"aggregation-fixed"`), checking that any linked native executor was
-generated from exactly the selected program. -/
+/-- The hyphenated executor label matching `crates/ix-prover/src/executor.rs` (`native-<name>`). -/
+def executorLabel : FormalProver.Target → String
+  | .ixvm => "ixvm"
+  | .verifier => "verifier"
+  | .aggregation => "aggregation-v7"
+
+/-- Report the executor a program runs on under `executorName` (`"ixvm"`, `"aggregation-v7"`,
+or `"aggregation-v7-fixed"`), checking that any linked native executor was generated from
+exactly the selected program. -/
 def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
   if (← IO.getEnv "IX_AIUR_CIRCUIT_VERDICT") == some "1" then
     let (executor, _, _) ← s.program.executor
@@ -1820,12 +1837,12 @@ selected program: under `IX_FORMAL_NATIVE=1` a stale executor is an error,
 otherwise it is reported. A stale executor is never used: the program runs on
 the interpreter, which produces identical records and proofs. -/
 def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit :=
-  checkExecutorByName (generatedName target) s
+  checkExecutorByName (executorLabel target) s
 
-/-- Check that a loaded fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregation artifact
-matches the linked `native-aggregation-fixed` executor when native executors are linked. -/
+/-- Check that a loaded fixed-`kind = 0` (`MultiStark.FixedIxvmKeyV7`) aggregation artifact
+matches the linked `native-aggregation-v7-fixed` executor when native executors are linked. -/
 def checkFixedAggrExecutor (s : Selected) : IO Unit :=
-  checkExecutorByName "aggregation-fixed" s
+  checkExecutorByName "aggregation-v7-fixed" s
 
 /-- Cross-check the BLAKE3 digest returned by Rust's `Selected.load` (`Program.identity`) against
 `pin.packageBlake3` (the digest checked by `admitCompiledIxvmArtifact`) to prevent TOCTOU file
@@ -1856,8 +1873,8 @@ def checkCompiledProvingIdentity (p : Cli.Parsed) (selected : Selected) : IO Uni
   let (key, index, channel) ← system.identity false
   unless channel == Aiur.functionChannel.n do
     throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
-    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader key then
+    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean Protocol v7 validation: {err}")
   if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isSome then
     let _ ← FormalKeys.checkCompiledIxvm livePkgAddr key index
       explicitPkg? explicitVk? (pin.vkBlake3?.map toString) explicitEntry? allowDevKeys
@@ -1938,10 +1955,10 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   checkDevKeysIxvmGuard p
   let forceIxvmA := ixvmA || ixvmASelected p
   let registry ← FormalProver.Registry.new
-  let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
+  let targets := #[FormalProver.Target.ixvm, .aggregation]
   let resolved ← targetPathsWithPin p targets forceIxvmA
-  let (some (ixvmPath, ixvmPin?), some (verifierPath, _), some (dynAggrPath, _)) :=
-      (resolved[0]?, resolved[1]?, resolved[2]?)
+  let (some (ixvmPath, ixvmPin?), some (dynAggrPath, _)) :=
+      (resolved[0]?, resolved[1]?)
     | throw (IO.userError "missing selected programs")
   let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
   checkCompiledProvingIdentity p ixvmSelected
@@ -1951,9 +1968,8 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
     (vcfg := vcfg)
   let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
-    ("verifier", verifierPath, none, false),
-    ("aggregation", dynAggrPath, none, cuda),
-    ("aggregation_fixed", fixedAggrPath, none, cuda)
+    ("aggregation_v7", dynAggrPath, none, cuda),
+    ("aggregation_v7_fixed", fixedAggrPath, none, cuda)
   ]
   let mut expected : Array System.FilePath := #[]
   for (name, path, compiledPin?, genCuda) in items do
@@ -2167,8 +2183,8 @@ def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
   let (key, index, channel) ← system.identity false
   checkPinnedIxvmIdentity key index channel
 
-/-- The prefix of an IxVM claim proof; the batch proof follows it. -/
-def ixvmProofMagic : ByteArray := "IXAIUR2\x00".toUTF8
+/-- The prefix of a Pure Protocol `v7` IxVM claim proof; legacy `IXAIUR2\0` (`v6`) is retired. -/
+def ixvmProofMagic : ByteArray := "IXV7VM0\x00".toUTF8
 
 /-- The public claim of an IxVM proof of `claim`: the call of `IxVM::verify_claim` (entry
 function `index`) on the packed digest of the claim's bytes, serialized as one batch claim. -/
@@ -2176,39 +2192,45 @@ def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims
     #[Aiur.buildClaim index (packedDigestKey (Address.blake3 (Ix.Claim.ser claim))) #[]]
 
-/-- Verify an IxVM claim proof against `system`. The verifier `Ix.Cli.BatchVerifier.check`
-selects decides: the Lean verifier on the system's key, the claim's public claim and the batch
-proof, cross-checked by the prover library's verifier and by the pure-Lean production verifier
-(`Ix.Cli.PureStarkVerifier.verifyIxvmProof`), or the prover library's verifier alone. -/
+private def isPureV7Header (proof : ByteArray) : Bool :=
+  proof.size ≥ 4 && proof[0]! == 0xF9 && proof[1]! == 0x00 &&
+    proof[2]! == Ix.IxVersion.current.major && proof[3]! == Ix.IxVersion.current.minor
+
+/-- Verify an IxVM claim proof against `system`. Rejects retired Protocol `v6` wire envelopes
+(`IXAIUR2\0`, `IXAGGR2\0`, `IXSTARK6\0`, `F8 00 00 06`) fail-closed and verifies Pure Protocol `v7`
+(`F9 00 00 06` / `IXV7VM0\0`) envelopes via `PureStarkVerifier.verifyProtocolV7Envelope`. -/
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     (vcfg : BatchVerifier.Config := {}) : IO Unit := do
+  if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
+    throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+  let (key, index, _) ← system.identity false
+  if isPureV7Header wrapper.proof then
+    let _ ← PureStarkVerifier.verifyProtocolV7Envelope key (ixvmClaimsBytes index wrapper.claim)
+      wrapper.proof vcfg.hooks.pureV7Stark?
+    return ()
+  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
+    throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06 or IXV7VM0)")
   let rust : IO Unit := do
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
-  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
-    throw (IO.userError "not a formal Aiur proof")
-  let (key, index, _) ← system.identity false
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
     (PureStarkVerifier.verifyIxvmProof key index wrapper vcfg.hooks.pureStark?) vcfg
   BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource vcfg
 
-/-- **The pure-Lean production path** (`ix verify --ixvm-vk`): verify an `IXAIUR2` IxVM proof
-wrapper with no Rust FFI and no `.ixa` against the pinned key `vkBytes` (`loadPinnedVk`).
-`Ix.Cli.PureStarkVerifier.verifyIxvmProof` (`StarkKey.validateV6`, then
-`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`) must accept, and so must the
-Lean verifier of the default path (`BatchVerifier.checkProduction`). -/
+/-- **The pure-Lean production path** (`ix verify --ixvm-vk`): reject retired Protocol `v6`
+envelopes fail-closed and verify Pure Protocol `v7` (`F9 00 00 06`) IxVM proofs with zero Rust FFI
+against the pinned layout-8 `vkBytes` via `PureStarkVerifier.verifyProtocolV7Envelope`. -/
 def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof)
     (vcfg : BatchVerifier.Config := {}) :
     IO Unit := do
-  let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
-  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
-    throw (IO.userError "not a formal Aiur proof")
-  BatchVerifier.checkFixedKeyOnly "the verifying key" BatchVerifier.ixvmClaimLength vkBytes vcfg
-  BatchVerifier.checkProduction s!"IxVM proof of claim {digest}" vkBytes
-    (ixvmClaimsBytes entryIndex wrapper.claim)
-    (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size)
-    (PureStarkVerifier.verifyIxvmProof vkBytes entryIndex wrapper vcfg.hooks.pureStark?) vcfg
+  if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
+    throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
+  if isPureV7Header wrapper.proof then
+    let _ ← PureStarkVerifier.verifyProtocolV7Envelope vkBytes
+      (ixvmClaimsBytes entryIndex wrapper.claim) wrapper.proof vcfg.hooks.pureV7Stark?
+    return ()
+  throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06 envelope)")
 
 private def readVkInput (input : String) : IO ByteArray := do
   if ← System.FilePath.pathExists input then
@@ -2243,7 +2265,10 @@ def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
     IO (ByteArray × Nat × Nat) := do
   let name := match target with
     | .ixvm => FormalKeys.ixvmAProgram
-    | _ => generatedName target
+    | .aggregation => FormalKeys.aggrV7Program
+    | .verifier => "verifier"
+  if target == .verifier then
+    throw (IO.userError "Protocol v6 `verifier` key was retired in Ix 0.6.0; use Pure Protocol v7 (`aggregation-v7`)")
   let pin ← FormalKeys.pinned name
   let some pinnedEntry := pin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {name}")
@@ -2273,14 +2298,13 @@ def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
           aggregation proofs")
   FormalKeys.check name vkBytes
   FormalKeys.checkEntry name pinnedEntry
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
-    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean Protocol v7 validation: {err}")
   return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
 
-/-- Pure-Lean production loader for the pinned `aggregation-c` (`MultiStark.FixedIxvmKey`)
-verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-c` to be
-pinned in `tools/formal-aiur.keys` and validates Protocol `v6` structure via
-`StarkKey.validateV6`. -/
+/-- Pure-Lean production loader for the pinned `aggregation-v7-c` (`MultiStark.FixedIxvmKeyV7`)
+verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-v7-c` to be
+pinned in `tools/formal-aiur.keys` and validates Pure Protocol `v7` structure (rejecting retired `v6`). -/
 def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) := do
   let name := FormalKeys.compiledAggrProgram
   let pin ← FormalKeys.pinned name
@@ -2290,7 +2314,7 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
     | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .aggregation}")
   let vkBytes ← readVkInput vkInput
   let derived := FormalKeys.keyDigest vkBytes
-  if let some dynPin ← FormalKeys.pinned? "aggregation" then
+  if let some dynPin ← FormalKeys.pinned? FormalKeys.aggrV7Program then
     if derived == dynPin.key && derived != pin.key then
       throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
         key ({dynPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); pass \
@@ -2301,14 +2325,13 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
         verifying key ({aPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); \
         pass --backend ixvm-a to verify IxVM-A proofs")
   FormalKeys.checkCompiledAggrPin pin vkBytes pinnedEntry
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
-    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean Protocol v7 validation: {err}")
   return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
 
-/-- Pure-Lean production loader for the pinned `aggregation-a` (`MultiStark.FixedIxvmKey`)
-verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-a` to be
-pinned in `tools/formal-aiur.keys` and validates Protocol `v6` structure via
-`StarkKey.validateV6`. -/
+/-- Pure-Lean production loader for the pinned `aggregation-v7-a` (`MultiStark.FixedIxvmKeyV7`)
+verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-v7-a` to be
+pinned in `tools/formal-aiur.keys` and validates Pure Protocol `v7` structure (rejecting retired `v6`). -/
 def loadPinnedFixedIxvmAAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) := do
   let name := FormalKeys.ixvmAFixedAggrProgram
   let pin ← FormalKeys.pinned name
@@ -2318,7 +2341,7 @@ def loadPinnedFixedIxvmAAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) :
     | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .aggregation}")
   let vkBytes ← readVkInput vkInput
   let derived := FormalKeys.keyDigest vkBytes
-  if let some dynPin ← FormalKeys.pinned? "aggregation" then
+  if let some dynPin ← FormalKeys.pinned? FormalKeys.aggrV7Program then
     if derived == dynPin.key && derived != pin.key then
       throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
         key ({dynPin.key}), not the pinned fixed IxVM-A aggregation key ({pin.key}); pass \
@@ -2329,8 +2352,8 @@ def loadPinnedFixedIxvmAAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) :
         verifying key ({compPin.key}), not the pinned fixed IxVM-A aggregation key ({pin.key}); \
         omit --backend ixvm-a to verify compiled IxVM-C proofs")
   FormalKeys.checkIxvmAFixedAggrPin pin vkBytes pinnedEntry
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
-    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean Protocol v7 validation: {err}")
   return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
 
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
@@ -2477,6 +2500,14 @@ def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCa
   let cap := rowCap?.getD compiledIxvmMaxRowCap
   unless cap > 0 && cap ≤ compiledIxvmMaxRowCap do
     throw (IO.userError s!"compiled IxVM row_cap {cap} out of valid Goldilocks range 1..={compiledIxvmMaxRowCap}")
+  if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
+    throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
+  -- Pure Protocol `v7` (`F9 00 00 06` envelope, or `IXV7VM0\0` paired with a layout-8 Pure v7 VK):
+  if wrapper.proof.extract 0 4 == ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ||
+      (wrapper.proof.extract 0 8 == ixvmProofMagic &&
+        vkBytes.size ≥ 2 && vkBytes.get! 0 == 8 && vkBytes.get! 1 == 0) then
+    IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes)
+    return ()
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
   let raw := wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size
@@ -3262,8 +3293,8 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
       IO.eprintln s!"[aiur] WARNING: compiled IxVM pin {pin.pinPath} omits 'vk_blake3' \
         (--allow-uncertified-ixvm); S8-04 metadata is NOT bound to verifying key {derivedVk} and \
         is treated as UNCERTIFIED"
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
-    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes then
+    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean Protocol v7 validation: {err}")
   let certified :=
     !allowUncertified &&
     !allowDevKeys &&
@@ -3283,7 +3314,7 @@ def loadCompiledIxvmVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat × Bool ×
   return (vkBytes, entryIndex, chan, certified, pin?.bind (·.rowCap?))
 
 /-- Check the derived identity `(key, index, channel)` of a loaded compiled IxVM artifact
-against Protocol `v6` validation (`StarkKey.validateV6`), the committed `ixvm-c` pin (when
+against Pure Protocol `v7` validation (`KeyValidate.validateV7KeyHeader`), the committed `ixvm-c` pin (when
 present in `tools/formal-aiur.keys`), explicit CLI/env digest pins, and unsigned `.pin.json`
 consistency checks. Fails closed unless an authoritative pin or `--dev-keys` is active. -/
 def checkCompiledIxvmIdentity (pin : CompiledIxvmPin)
@@ -3293,8 +3324,8 @@ def checkCompiledIxvmIdentity (pin : CompiledIxvmPin)
     (loadedPkgDigest : AddressV05 := pin.packageBlake3) : IO Unit := do
   unless channel == Aiur.functionChannel.n do
     throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
-    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.V7.KeyValidate.validateV7KeyHeader key then
+    throw (IO.userError s!"compiled IxVM verifying key failed pure-Lean Protocol v7 validation: {err}")
   let authoritativePin ← FormalKeys.checkCompiledIxvm loadedPkgDigest key index
     explicitPkg? explicitVk? (pin.vkBlake3?.map toString) explicitEntry? allowDevKeys
     pin.entryIndex?

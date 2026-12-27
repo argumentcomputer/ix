@@ -123,7 +123,7 @@ unsafe def main (args : List String) : IO Unit := do
   let groups ← readGroups args defaultGroups
   let curve ← readCurveArg args
   unless ["check", "digest", "export", "export-trace", "grouping-snapshot", "verify-v7"].contains mode do
-    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--aggregate-v7|--compress-wrap|--stark-shrink|--stark-shrink-narrow|--fixed-hop FILE|--compress-gl-bls12-381] [--ixvm-vk FILE] [--curve bls12-381] [--ungrouped|--groups FILE]")
+    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate-v7 [--ixvm-vk FILE] | --compress-gl-bls12-381 [--curve bls12-381]] [--ungrouped|--groups FILE] | verify-v7 [--zk] [--tamper-test] <vk.bin> <claims.bin> <envelope.bin>")
   let aggregate := args.contains "--aggregate"
   let compressWrap := args.contains "--compress-wrap"
   let starkShrink := args.contains "--stark-shrink"
@@ -134,11 +134,15 @@ unsafe def main (args : List String) : IO Unit := do
     (if fixedHopPath?.isSome then 1 else 0) +
     (if compressGLBLSFlag then 1 else 0)
   if selectedCount > 1 then
-    throw (IO.userError "--aggregate, --aggregate-v7, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop and --compress-gl-bls12-381 select different programs")
-  if ixvmVkPath?.isSome && !aggregate && !aggregateV7 then
-    throw (IO.userError "--ixvm-vk requires --aggregate or --aggregate-v7")
+    throw (IO.userError "--aggregate-v7 and --compress-gl-bls12-381 select different programs")
+  if aggregate || compressWrap || starkShrink || starkShrinkNarrow || fixedHopPath?.isSome then
+    throw (IO.userError "Protocol v6 MultiStark export modes (--aggregate, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop) were retired in Ix 0.6.0; use --aggregate-v7 [--ixvm-vk FILE], verify-v7, or quarantined --compress-gl-bls12-381")
+  if ixvmVkPath?.isSome && !aggregateV7 then
+    throw (IO.userError "--ixvm-vk requires --aggregate-v7")
   if !compressGLBLSFlag && curve.isSome then
     throw (IO.userError "--curve is only supported with --compress-gl-bls12-381")
+  if !aggregateV7 && !compressGLBLSFlag then
+    throw (IO.userError "Protocol v6 bare recursion export was retired in Ix 0.6.0; pass --aggregate-v7 [--ixvm-vk FILE], verify-v7, or quarantined --compress-gl-bls12-381")
   if aggregateV7 then
     if let some vkPath := ixvmVkPath? then
       let vkBytes ← IO.FS.readBinFile vkPath

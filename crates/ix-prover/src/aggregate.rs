@@ -4955,25 +4955,26 @@ pub const IXVM_V7_MAGIC: &[u8] = b"IXV7LF0\0";
 /// from Protocol `v6`'s [`AGGR_MAGIC`].
 pub const AGGR_V7_MAGIC: &[u8] = b"IXV7AG0\0";
 
-/// Parse `IX_PROVER_PROTOCOL` (`v6` | `v7` | `v7-zk`; defaults to `V6` for
-/// 100% backward compatibility with existing callers).
+/// Parse `IX_PROVER_PROTOCOL` (`v7` | `v7-zk`; defaults to `V7`).
+/// Legacy `v6` (`Fp^3` + BLAKE3) was retired in `Ix 0.6.0` and fails closed.
 pub fn configured_protocol_mode() -> Result<ProtocolMode, String> {
   match std::env::var("IX_PROVER_PROTOCOL") {
-    Ok(raw) if !raw.trim().is_empty() => {
-      parse_protocol_mode(raw.trim())
-    },
-    Ok(_) | Err(std::env::VarError::NotPresent) => Ok(ProtocolMode::V6),
+    Ok(raw) if !raw.trim().is_empty() => parse_protocol_mode(raw.trim()),
+    Ok(_) | Err(std::env::VarError::NotPresent) => Ok(ProtocolMode::V7),
     Err(e) => Err(format!("IX_PROVER_PROTOCOL: {e}")),
   }
 }
 
-fn parse_protocol_mode(raw: &str) -> Result<ProtocolMode, String> {
-  match raw.to_ascii_lowercase().as_str() {
-    "v6" => Ok(ProtocolMode::V6),
+pub fn parse_protocol_mode(raw: &str) -> Result<ProtocolMode, String> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "v6" | "v6-zk" | "v6zk" | "ixstark6" => Err(
+      "Protocol v6 (Fp^3 + BLAKE3) was retired in Ix 0.6.0; use v7 (F9 00) or v7-zk (F9 02)"
+        .into(),
+    ),
     "v7" | "f900" | "v7-128" => Ok(ProtocolMode::V7),
     "v7-zk" | "v7zk" | "f902" | "v7-128-zk" => Ok(ProtocolMode::V7Zk),
     other => Err(format!(
-      "unknown IX_PROVER_PROTOCOL {other:?} (expected v6, v7, or v7-zk)"
+      "unknown IX_PROVER_PROTOCOL {other:?} (expected v7 or v7-zk; Protocol v6 was retired in Ix 0.6.0)"
     )),
   }
 }
@@ -5081,10 +5082,7 @@ impl FormalV7Config {
   /// `IX_V7_PARAMS`/`IX_V7_ARITY`, `IX_PROVER_WHIR_TERMINAL`,
   /// `IX_V7_SHARD_MAX_ROWS`, and `IX_V7_RETENTION`.
   pub fn from_env(device: Option<i32>) -> Result<Self, String> {
-    let mode = match configured_protocol_mode()? {
-      ProtocolMode::V6 => ProtocolMode::V7,
-      other => other,
-    };
+    let mode = configured_protocol_mode()?;
     let params = configured_v7_params()?;
     let terminal_whir = configured_terminal_whir(device)?;
     let shard_max_rows = configured_v7_shard_max_rows_for_device(device)?;
@@ -5103,11 +5101,6 @@ impl FormalV7Config {
   }
 
   pub fn validate(&self) -> Result<(), String> {
-    if self.mode == ProtocolMode::V6 {
-      return Err(
-        "FormalV7Config requires ProtocolMode::V7 or ProtocolMode::V7Zk".into(),
-      );
-    }
     if let Some(0) = self.shard_max_cells {
       return Err("FormalV7Config shard_max_cells must be positive".into());
     }
@@ -7079,6 +7072,86 @@ pub fn prove_claims_v7(
     })
     .collect::<Result<Vec<_>, _>>()?;
   Ok((addrs, backend.run_stats()))
+}
+
+/// Run `ix prove --lanes` under Pure Protocol `v7` / `v7-zk` and return a
+/// [`LaneResult`] matching the Lean FFI (`rs_formal_prove_lanes`).
+pub fn prove_lanes_v7_lane_result(
+  config: &LaneConfig,
+  v7_config: FormalV7Config,
+  env: &ixon::Env,
+  ixvm_prog: &Program,
+  aggr_prog: &Program,
+) -> Result<LaneResult, String> {
+  if !config.claims_only {
+    let bundle =
+      prove_lanes_v7(config, v7_config, env, ixvm_prog, aggr_prog)?;
+    return Ok(LaneResult::Root(
+      bundle.root_address,
+      bundle.claim_trace_shards,
+    ));
+  }
+  let backend = FormalV7::new(
+    ixvm_prog,
+    aggr_prog,
+    config.lanes,
+    config.device,
+    v7_config,
+  )?
+  .with_max_ram_bytes(config.max_ram_bytes);
+  let mut controller = lanes::Config::new(
+    config.lanes,
+    config.max_ram_bytes,
+    config.exec_jobs,
+    config.structural_above,
+  );
+  controller.use_cache = config.use_cache;
+  controller.use_index = config.use_index;
+  controller.fresh = config.fresh;
+  controller.out_manifest = config.out_manifest.clone();
+  controller.claims_only = true;
+  controller.select = config.select.clone();
+  controller.assume_binding = config.assume_binding;
+  controller.binding_proof = config.binding_proof.clone();
+  controller.store_dir = config.store_dir.clone();
+  let text = lanes::run(&controller, &backend, env, &config.manifest)?;
+  text
+    .lines()
+    .filter(|line| !line.is_empty())
+    .map(|line| {
+      let (id, address) = line
+        .split_once(' ')
+        .ok_or_else(|| format!("malformed claim line {line}"))?;
+      let id = id.parse::<u32>().map_err(|e| format!("claim id {id}: {e}"))?;
+      Ok((id, store_address(address)?))
+    })
+    .collect::<Result<_, String>>()
+    .map(LaneResult::Claims)
+}
+
+/// Run `ix aggregate --ixc` under Pure Protocol `v7` / `v7-zk` (`FormalV7`).
+pub fn aggregate_catalog_v7(
+  config: &CatalogConfig,
+  v7_config: FormalV7Config,
+  ixvm_prog: &Program,
+  aggr_prog: &Program,
+) -> Result<Address, String> {
+  let backend = FormalV7::new(ixvm_prog, aggr_prog, 1, config.device, v7_config)?;
+  let controller = catalog::Config {
+    use_cache: config.use_cache,
+    write_outputs: config.write_outputs,
+    store_dir: config.store_dir.clone(),
+    cache_dir: None,
+  };
+  let proofs: Vec<String> = config.proofs.iter().map(Address::hex).collect();
+  let root = catalog::run(
+    &controller,
+    &backend,
+    &config.members,
+    &proofs,
+    Some(&config.expected_root),
+  )?;
+  store_address(root.trim())
 }
 
 /// Run `ix aggregate` (full root or `config.subtree`) under Protocol `v7` /
@@ -9343,8 +9416,12 @@ mod tests {
       value::IoType,
     };
 
-    // 1. Protocol mode & terminal WHIR parsers accept canonical values and fail closed.
-    assert_eq!(parse_protocol_mode("v6").unwrap(), ProtocolMode::V6);
+    // 1. Protocol mode & terminal WHIR parsers accept Pure v7 values and fail closed on retired v6.
+    assert_eq!(ProtocolMode::default(), ProtocolMode::V7);
+    let v6_err = parse_protocol_mode("v6").unwrap_err();
+    assert!(v6_err.contains("retired"), "{v6_err}");
+    assert!(parse_protocol_mode("v6-zk").is_err());
+    assert!(parse_protocol_mode("ixstark6").is_err());
     assert_eq!(parse_protocol_mode("v7").unwrap(), ProtocolMode::V7);
     assert_eq!(parse_protocol_mode("F900").unwrap(), ProtocolMode::V7);
     assert_eq!(parse_protocol_mode("v7-zk").unwrap(), ProtocolMode::V7Zk);
@@ -9364,13 +9441,7 @@ mod tests {
     assert!(parse_terminal_whir(Some("bogus"), None, None, None).is_err());
     assert!(parse_terminal_whir(Some("zk"), Some("bad"), None, None).is_err());
 
-    // 2. FormalV7Config validation enforces non-v6 mode, power-of-two shards,
-    //    and >= 32-byte zk_seed.
-    assert!(
-      FormalV7Config { mode: ProtocolMode::V6, ..Default::default() }
-        .validate()
-        .is_err()
-    );
+    // 2. FormalV7Config validation enforces power-of-two shards and >= 32-byte zk_seed.
     assert!(
       FormalV7Config { shard_max_rows: 3, ..Default::default() }
         .validate()
@@ -9729,11 +9800,11 @@ mod tests {
     );
   }
 
-  /// Live multi-trace-shard (`shards >= 2`) `v6` and `v7` aggregation test for
-  /// 64-byte `B2M16` `IxVM-A`. Runs only when `IX_TEST_IXVM_A_ARTIFACT`,
-  /// `IX_TEST_IXE`, and `IX_TEST_IXES` are set.
+  /// Live multi-trace-shard (`shards >= 2`) Pure `v7` (`mla=4, lfp=8`)
+  /// aggregation test for 64-byte `B2M16` `IxVM-A`. Runs only when
+  /// `IX_TEST_IXVM_A_ARTIFACT`, `IX_TEST_IXE`, and `IX_TEST_IXES` are set.
   #[test]
-  fn ixvm_a_multishard_v6_and_v7_aggr_live() {
+  fn ixvm_a_multishard_v7_aggr_live() {
     let (Ok(ixvm_path), Ok(ixe_path), Ok(ixes_path)) = (
       std::env::var("IX_TEST_IXVM_A_ARTIFACT"),
       std::env::var("IX_TEST_IXE"),
@@ -9742,7 +9813,7 @@ mod tests {
       return;
     };
     use aggregate_controller::{
-      protocol::{ChildKind, allowed_blob, packed_digest},
+      protocol::{ChildKind, allowed_blob},
       statement::{CanonicalTree, ShardSet, Statement, SubjectTree},
       streams::{self, Child, Keys},
     };
@@ -9836,119 +9907,15 @@ mod tests {
     let out_stmt =
       Statement::join(&execs[0].1, &execs[1].1, false, &owners).unwrap();
 
-    // 1. Check v6 `has_unsegmented_rom` + 2-trace-shard leaf proving + optional v6 aggr join.
-    {
-      let ixvm_v6 =
-        System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
-      let has_unseg_v6 = ixvm_v6.verifier().admission().has_unsegmented_rom;
-      eprintln!(
-        "[ixvm-a-ms] v6 ixvm-a has_unsegmented_rom={has_unseg_v6}, circuits={}",
-        ixvm_v6.verifier().system().circuits.len()
-      );
-      if let Some(ref d) = out_dir {
-        std::fs::write(d.join("ixvm-a-v6.vk.bin"), ixvm_v6.key()).unwrap();
-      }
-      assert!(
-        !has_unseg_v6,
-        "64B IxVM-A v6 system must NOT be flagged has_unsegmented_rom"
-      );
-
-      if let Ok(aggr_v6_path) = std::env::var("IX_TEST_AGGR_V6_ARTIFACT")
-        && !aggr_v6_path.is_empty()
-      {
-        let prover_v6 = ixvm_v6.prover(None).unwrap();
-        // Force multi-trace-shard v6 leaves using a configurable max_cells budget.
-        let v6_max_cells: u64 = std::env::var("IX_TEST_V6_MAX_CELLS")
-          .ok()
-          .and_then(|s| s.parse().ok())
-          .unwrap_or(80_000_000);
-        let plan_opts = Options {
-          max_cells: Some(v6_max_cells),
-          device: None,
-          retention: planning::RetentionPolicy::Regenerate,
-          ..Options::default()
-        };
-        let mut leaf_proofs = Vec::new();
-        for (idx, stmt, _, args, rec, _) in &execs {
-          let plan = prover_v6.plan_batch(rec, &plan_opts).unwrap();
-          let layout = plan.layout.as_ref().unwrap();
-          let run = prover_v6
-            .prove_incremental_timed(
-              rec,
-              ixvm::IXVM_ENTRY,
-              args,
-              &rec.output,
-              layout,
-              plan.retention(),
-              plan.pipelined,
-            )
-            .unwrap();
-          let n_shards = run.proof.proofs.len();
-          eprintln!(
-            "[ixvm-a-ms] v6 leaf shard {idx}: trace_shards={n_shards}, prove={:.1}ms",
-            run.proving_seconds * 1000.0
-          );
-          assert!(n_shards >= 2, "expected multi-shard v6 leaf, got {n_shards}");
-          let proof_bytes = run.proof.to_bytes().unwrap();
-          let arg_u64s: Vec<u64> =
-            args.iter().map(PrimeField64::as_canonical_u64).collect();
-          ixvm_v6.verify(ixvm::IXVM_ENTRY, &arg_u64s, &proof_bytes).unwrap();
-          let claim =
-            prover_v6.claim(ixvm::IXVM_ENTRY, args, &rec.output).unwrap();
-          let claims_bytes = stark_verifier::claims_bytes(&[claim]);
-          leaf_proofs.push((stmt, proof_bytes, claims_bytes));
-        }
-
-        let aggr_v6_prog =
-          crate::load_program(std::path::Path::new(&aggr_v6_path)).unwrap();
-        let aggr_v6 =
-          System::prepare(&aggr_v6_prog, ProtocolParameters::default()).unwrap();
-        let mode =
-          select_ixvm_vk_mode(ixvm_v6.key(), aggr_v6.fixed_ixvm_key()).unwrap();
-        let allowed = allowed_blob(ixvm_v6.key(), 0, aggr_v6.key(), 0);
-        let keys = Keys {
-          allowed: &allowed,
-          ixvm: ixvm_v6.key(),
-          aggr: aggr_v6.key(),
-        };
-        let c0 = Child {
-          kind: ChildKind::Ixvm,
-          statement: leaf_proofs[0].0,
-          proof: &leaf_proofs[0].1,
-          claims: &leaf_proofs[0].2,
-        };
-        let c1 = Child {
-          kind: ChildKind::Ixvm,
-          statement: leaf_proofs[1].0,
-          proof: &leaf_proofs[1].1,
-          claims: &leaf_proofs[1].2,
-        };
-        let streams = streams::pair_with_mode(
-          keys, mode, 2, c0, c1, &out_stmt, false, &owners,
-        )
-        .unwrap();
-        let mut pub_args = packed_digest(&allowed);
-        pub_args.extend(packed_digest(&out_stmt.claim_bytes));
-        let res = pool.try_admit().unwrap().unwrap();
-        let t_exec = Instant::now();
-        let (_, aggr_rec) =
-          execute_aggr_streams(&aggr_v6, &streams, &pub_args, &res)
-            .expect("v6 in-circuit aggr MUST accept multi-shard IxVM-A leaves");
-        eprintln!(
-          "[ixvm-a-ms] v6 aggr join (mode={mode:?}) EXECUTED OK in {:.1}ms, insns={}",
-          t_exec.elapsed().as_secs_f64() * 1000.0,
-          aggr_rec.instructions
-        );
-      }
-    }
-
-    // 2. Check v7 `has_unsegmented_rom` + 2-trace-shard leaf proving + v7 aggr join + prove!
+    // Check Pure v7 `has_unsegmented_rom` + 2-trace-shard leaf proving + v7 aggr join + prove!
     if let Ok(aggr_v7_path) = std::env::var("IX_TEST_AGGR_V7_ARTIFACT")
       && !aggr_v7_path.is_empty()
     {
-      let ixvm_v7 =
-        V7System::prepare_batch(&ixvm_prog, V7Parameters::INNER_DEFAULT)
-          .unwrap();
+      let ixvm_v7 = V7System::prepare_batch(
+        &ixvm_prog,
+        V7Parameters::INNER_ARITY16_DEFAULT,
+      )
+      .unwrap();
       let has_unseg_v7 = ixvm_v7.backend().admission().has_unsegmented_rom;
       eprintln!(
         "[ixvm-a-ms] v7 ixvm-a has_unsegmented_rom={has_unseg_v7}, circuits={}",
@@ -10008,9 +9975,11 @@ mod tests {
 
       let aggr_v7_prog =
         crate::load_program(std::path::Path::new(&aggr_v7_path)).unwrap();
-      let aggr_v7 =
-        V7System::prepare_batch(&aggr_v7_prog, V7Parameters::INNER_DEFAULT)
-          .unwrap();
+      let aggr_v7 = V7System::prepare_batch(
+        &aggr_v7_prog,
+        V7Parameters::INNER_ARITY16_DEFAULT,
+      )
+      .unwrap();
       let aggr_v7_vk = aggr_v7.vk_bytes().unwrap();
       let mode =
         select_ixvm_vk_mode(&ixvm_v7_vk, aggr_v7_prog.fixed_ixvm_key()).unwrap();

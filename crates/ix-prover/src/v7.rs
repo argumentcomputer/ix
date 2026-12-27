@@ -88,41 +88,49 @@ pub struct V7StreamedProven {
 pub const DEFAULT_E2E_V7_PARAMETERS: V7Parameters =
   V7Parameters::INNER_ARITY16_DEFAULT;
 
-/// Parse a CLI/env FRI folding arity (`2` | `8` | `16`) into its canonical
-/// 128-bit PQ `CDHZ25` inner [`V7Parameters`] preset:
-/// - `2` (`binary`): [`V7Parameters::INNER_DEFAULT`] (`mla=1, lfp=0`)
+/// Parse a CLI/env FRI folding arity (`8` | `16`) into its canonical
+/// contractive 128-bit PQ `CDHZ25` inner [`V7Parameters`] preset:
 /// - `8`: [`V7Parameters::INNER_HIGH_ARITY_DEFAULT`] (`mla=3, lfp=8`)
-/// - `16`: [`V7Parameters::INNER_ARITY16_DEFAULT`] (`mla=4, lfp=8`)
+/// - `16`: [`V7Parameters::INNER_ARITY16_DEFAULT`] (`mla=4, lfp=8`, default)
+///
+/// Legacy binary FRI (`2` / `binary`, `mla=1`) was retired in `Ix 0.6.0` and
+/// is rejected fail-closed.
 pub fn parse_v7_arity(raw: &str) -> Result<V7Parameters, String> {
   match raw.trim().to_ascii_lowercase().as_str() {
-    "2" | "binary" => Ok(V7Parameters::INNER_DEFAULT),
+    "2" | "binary" => Err(
+      "legacy binary FRI arity (2 / mla=1) was retired in Ix 0.6.0; use contractive arity 16 (default, mla=4, lfp=8) or 8 (mla=3, lfp=8)"
+        .into(),
+    ),
     "8" => Ok(V7Parameters::INNER_HIGH_ARITY_DEFAULT),
     "16" => Ok(V7Parameters::INNER_ARITY16_DEFAULT),
     other => Err(format!(
-      "invalid v7 arity {other:?} (expected 2, 8, or 16)"
+      "invalid v7 arity {other:?} (expected 16 or 8; legacy binary arity 2 was retired in Ix 0.6.0)"
     )),
   }
 }
 
 /// Parse a CLI/env Protocol `v7` parameter preset name into [`V7Parameters`]:
-/// - `inner` | `arity2` | `binary` | `legacy` -> [`V7Parameters::INNER_DEFAULT`]
-/// - `arity8` | `high-arity` -> [`V7Parameters::INNER_HIGH_ARITY_DEFAULT`]
-/// - `arity16` | `contractive` | `default` -> [`V7Parameters::INNER_ARITY16_DEFAULT`]
-/// - `lb4` | `inner-lb4` -> [`V7Parameters::INNER_LB4_DEFAULT`]
-/// - `ep1` -> [`V7Parameters::EP1_DEFAULT`]
+/// - `arity16` | `contractive` | `default` -> [`V7Parameters::INNER_ARITY16_DEFAULT`] (`mla=4, lfp=8`)
+/// - `arity8` | `high-arity` -> [`V7Parameters::INNER_HIGH_ARITY_DEFAULT`] (`mla=3, lfp=8`)
+/// - `ep1` -> [`V7Parameters::EP1_DEFAULT`] (`lb=4, mla=3, lfp=8`)
+///
+/// Legacy binary `mla=1` presets (`inner`, `arity2`, `binary`, `legacy`, `lb4`,
+/// `inner-lb4`) were retired in `Ix 0.6.0` and are rejected fail-closed.
 pub fn parse_v7_params(raw: &str) -> Result<V7Parameters, String> {
   match raw.trim().to_ascii_lowercase().as_str() {
-    "inner" | "arity2" | "binary" | "legacy" => Ok(V7Parameters::INNER_DEFAULT),
+    "inner" | "arity2" | "binary" | "legacy" | "lb4" | "inner-lb4"
+    | "inner_lb4" => Err(format!(
+      "legacy binary FRI preset {raw:?} (mla=1) was retired in Ix 0.6.0; use arity16 (default, mla=4, lfp=8), arity8 (mla=3, lfp=8), or ep1"
+    )),
     "arity8" | "high-arity" | "high_arity" => {
       Ok(V7Parameters::INNER_HIGH_ARITY_DEFAULT)
     },
     "arity16" | "contractive" | "default" => {
       Ok(V7Parameters::INNER_ARITY16_DEFAULT)
     },
-    "lb4" | "inner-lb4" | "inner_lb4" => Ok(V7Parameters::INNER_LB4_DEFAULT),
     "ep1" => Ok(V7Parameters::EP1_DEFAULT),
     other => Err(format!(
-      "invalid v7 params {other:?} (expected inner, arity8, arity16, lb4, or ep1)"
+      "invalid v7 params {other:?} (expected arity16, arity8, or ep1; legacy mla=1 presets were retired in Ix 0.6.0)"
     )),
   }
 }
@@ -545,6 +553,227 @@ impl V7System {
       return Err(format!("entry {entry}: claim missing call header"));
     };
     Ok(idx.as_canonical_u64())
+  }
+
+  /// Pure Protocol `v7` system identity: dense layout-8 verifying key bytes,
+  /// entry function index, and call namespace channel (`1`).
+  pub fn identity(&self, kind: Kind) -> Result<crate::system::Identity, String> {
+    let (entry, arity) = match kind {
+      Kind::Ixvm => (ixvm::resolve_entry(self.0.program.checked())?, 8usize),
+      Kind::Recursion => (self.0.program.first_entry()?, 16usize),
+    };
+    let claim =
+      self.0.backend.claim(entry, &vec![Val::default(); arity], &[])?;
+    let [call_channel, function_index, ..] = claim.as_slice() else {
+      return Err("claim lacks its call namespace".into());
+    };
+    Ok(crate::system::Identity {
+      key: self.vk_bytes()?,
+      function_index: function_index.as_canonical_u64(),
+      call_channel: call_channel.as_canonical_u64(),
+    })
+  }
+
+  /// Verify a CLI/FFI Pure Protocol `v7` proof (`F9 00 00 06` envelope,
+  /// `IXV7VM0\0`/`IXV7LF0\0`/`IXV7AG0\0`-prefixed proof, or raw canonical
+  /// `V7BatchProof`) fail-closed, rejecting retired Protocol `v6` envelopes
+  /// (`IXAIUR2\0`, `IXAGGR2\0`, `IXSTARK6\0`, `F8 00 00 06`).
+  pub fn verify_cli_proof(
+    &self,
+    entry: &str,
+    args: &[u64],
+    proof: &[u8],
+  ) -> Result<usize, String> {
+    const RETIRED_V6_PREFIXES: &[&[u8]] = &[
+      b"IXAIUR2\0",
+      b"IXAGGR2\0",
+      b"IXSTARK6\0",
+      &[0xF8, 0x00, 0x00, 0x06],
+    ];
+    if RETIRED_V6_PREFIXES.iter().any(|pfx| proof.starts_with(pfx)) {
+      return Err(
+        "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
+          .into(),
+      );
+    }
+    let (resolved_entry, payload) = if ixvm::is_ixvm_entry(entry) {
+      if args.len() != 8 {
+        return Err("expected eight digest words".into());
+      }
+      let resolved =
+        ixvm::resolve_invocation_entry(self.0.program.checked(), entry)?;
+      let body = proof
+        .strip_prefix(b"IXV7VM0\0")
+        .or_else(|| proof.strip_prefix(crate::aggregate::IXVM_V7_MAGIC))
+        .unwrap_or(proof);
+      (resolved, body)
+    } else if entry == V7_AGGR_ENTRY
+      || crate::request::RECURSIVE_ENTRIES.contains(&entry)
+    {
+      if args.len() != 16 {
+        return Err(
+          "expected a recursive entrypoint with sixteen public digest words"
+            .into(),
+        );
+      }
+      let body =
+        proof.strip_prefix(crate::aggregate::AGGR_V7_MAGIC).unwrap_or(proof);
+      (entry, body)
+    } else {
+      return Err(format!("unknown verification entrypoint `{entry}`"));
+    };
+    let vals = self.0.program.checked().field().decode(args)?;
+    if payload.starts_with(&V7_128_WIRE_HEADER) {
+      self.verify_envelope(resolved_entry, &vals, &[], payload)?;
+      let (_, batch) = decode_v7_envelope(payload)?;
+      return Ok(batch.proofs.len());
+    }
+    if payload.starts_with(&V7_128_ZK_WIRE_HEADER) {
+      return Err(
+        "v7-zk (F9 02) envelope requires V7ZkSystem verification".into(),
+      );
+    }
+    self.verify_proof_bytes(resolved_entry, &vals, &[], payload)
+  }
+
+  /// Execute `request` on this Pure Protocol `v7` system without proving.
+  pub fn execute_outcome(
+    &self,
+    request: &Request,
+  ) -> Result<tools::Outcome, String> {
+    let program = &self.0.program;
+    let start = Instant::now();
+    let kind = if program.first_entry().is_ok_and(|e| {
+      e == V7_AGGR_ENTRY || crate::request::RECURSIVE_ENTRIES.contains(&e)
+    }) {
+      Kind::Recursion
+    } else {
+      Kind::Ixvm
+    };
+    let (_, _, record) = tools::execute_request_for_v7(program, kind, request)?;
+    if !record.output.is_empty() {
+      return Err("claim verifier returned a value".into());
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    let exec_stats = self.0.backend.execution_statistics(&record)?;
+    let report = serde_json::json!({
+      "protocol": "v7",
+      "deferred_checks": program.deferred_checks(),
+      "execution_seconds": seconds,
+      "queries": record.queries.len(),
+      "instructions": record.instructions,
+      "executor": program.executor_name(),
+      "execution_statistics": exec_stats,
+    });
+    Ok(tools::Outcome { status: 0, plan: None, report })
+  }
+
+  /// Execute and plan `request` on this Pure Protocol `v7` system without
+  /// proving.
+  pub fn plan_outcome(
+    &self,
+    request: &Request,
+    options: &crate::protocol::Options,
+  ) -> Result<tools::Outcome, String> {
+    options.validate()?;
+    let mut outcome = self.execute_outcome(request)?;
+    outcome.plan = Some(tools::Planned {
+      fits: true,
+      can_split: true,
+      suggested_parts: 1,
+      generation_peak_bytes: 0,
+      proving_peak_bytes: 0,
+    });
+    outcome.report["verified"] = false.into();
+    Ok(outcome)
+  }
+
+  /// Execute, prove under Pure Protocol `v7` (`F9 00`), self-verify, and write
+  /// the framed `F9 00 00 06` envelope to `output` alongside `.vk`, `.claims`,
+  /// and `.report.json`.
+  pub fn prove_outcome(
+    &self,
+    request: &Request,
+    options: &crate::protocol::Options,
+    output: &std::path::Path,
+    threads: usize,
+  ) -> Result<tools::Outcome, String> {
+    options.validate()?;
+    let program = &self.0.program;
+    let start = Instant::now();
+    let (entry, args, record) =
+      tools::execute_request_for_v7(program, Kind::Ixvm, request)?;
+    if !record.output.is_empty() {
+      return Err("claim verifier returned a value".into());
+    }
+    let exec_secs = start.elapsed().as_secs_f64();
+    let owned_prover;
+    let prover = if options.device == self.0.device {
+      self
+    } else {
+      owned_prover =
+        Self::prepare_batch_on_device(program, self.0.parameters, options.device)?;
+      &owned_prover
+    };
+    let run_prove =
+      || prover.prove_record(&record, &entry, &args, &record.output);
+    let proven = if threads == 0 {
+      run_prove()?
+    } else {
+      rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|e| e.to_string())?
+        .install(run_prove)?
+    };
+    self.verify_proof(&entry, &args, &record.output, &proven.proof)?;
+    let envelope = proven.envelope_bytes.as_deref().ok_or(
+      "Pure Protocol v7 proof did not meet 128-bit PQ CDHZ25 floor",
+    )?;
+    let vk_bytes = self.vk_bytes()?;
+    let claim_vals =
+      self.0.backend.claim(&entry, &args, &record.output)?;
+    let claims = stark_verifier::claims_bytes(&[claim_vals]);
+    if let Some(parent) = output.parent()
+      && !parent.as_os_str().is_empty()
+    {
+      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(output, envelope).map_err(|e| e.to_string())?;
+    std::fs::write(format!("{}.vk", output.display()), &vk_bytes)
+      .map_err(|e| e.to_string())?;
+    std::fs::write(format!("{}.claims", output.display()), &claims)
+      .map_err(|e| e.to_string())?;
+    let exec_stats = self.0.backend.execution_statistics(&record)?;
+    let report = serde_json::json!({
+      "protocol": "v7",
+      "params_label": v7_params_label(self.0.parameters),
+      "execution_seconds": exec_secs,
+      "trace_seconds": proven.witness_ms / 1_000.0,
+      "proving_seconds": proven.prove_ms / 1_000.0,
+      "executor": program.executor_name(),
+      "instructions": record.instructions,
+      "queries": record.queries.len(),
+      "shards": proven.proof.proofs.len(),
+      "proof_bytes": envelope.len(),
+      "key_digest": blake3::hash(&vk_bytes).to_hex().to_string(),
+      "execution_statistics": exec_stats,
+      "verified": true,
+    });
+    let report_path =
+      std::path::PathBuf::from(format!("{}.report.json", output.display()));
+    crate::protocol::atomic_json(&report_path, &report)?;
+    Ok(tools::Outcome {
+      status: 0,
+      plan: Some(tools::Planned {
+        fits: true,
+        can_split: true,
+        suggested_parts: 1,
+        generation_peak_bytes: 0,
+        proving_peak_bytes: 0,
+      }),
+      report,
+    })
   }
 
   /// Execute `MultiStark::ix_aggr_v7` against aggregation IO streams (`0..6`),
@@ -1349,16 +1578,47 @@ mod tests {
     let record =
       prog.checked().execute("cube_plus_one", args.clone()).expect("exec");
     assert_eq!(record.output, vec![Val::from_u64(126)]);
+    // Fail-closed retirement: verify_cli_proof rejects every retired v6 tag.
+    let v7_fast = V7System::prepare_below_floor(
+      &prog,
+      V7Parameters {
+        log_blowup: 3,
+        max_log_arity: 4,
+        log_final_poly_len: 8,
+        num_queries: 4,
+        commit_proof_of_work_bits: 0,
+        query_proof_of_work_bits: 0,
+      },
+    )
+    .expect("v7 fast");
+    for retired in [
+      b"IXAIUR2\0payload".as_slice(),
+      b"IXAGGR2\0payload".as_slice(),
+      b"IXSTARK6\0payload".as_slice(),
+      &[0xF8, 0x00, 0x00, 0x06, 0, 0, 0, 0],
+    ] {
+      let err = v7_fast
+        .verify_cli_proof("IxVM::verify_claim", &[0; 8], retired)
+        .unwrap_err();
+      assert!(
+        err.contains("Protocol v6") && err.contains("retired"),
+        "expected Protocol v6 retirement error, got: {err}"
+      );
+    }
 
     // GPU requests fail closed on CPU builds; negative devices always rejected.
     assert!(
-      V7System::prepare_on_device(&prog, V7Parameters::INNER_DEFAULT, Some(-1))
-        .is_err()
+      V7System::prepare_on_device(
+        &prog,
+        V7Parameters::INNER_ARITY16_DEFAULT,
+        Some(-1)
+      )
+      .is_err()
     );
     assert!(
       V7ZkSystem::prepare_on_device(
         &prog,
-        V7Parameters::INNER_DEFAULT,
+        V7Parameters::INNER_ARITY16_DEFAULT,
         Some(-1)
       )
       .is_err()
@@ -1366,13 +1626,17 @@ mod tests {
     #[cfg(not(feature = "cuda"))]
     {
       assert!(
-        V7System::prepare_on_device(&prog, V7Parameters::INNER_DEFAULT, Some(0))
-          .is_err()
+        V7System::prepare_on_device(
+          &prog,
+          V7Parameters::INNER_ARITY16_DEFAULT,
+          Some(0)
+        )
+        .is_err()
       );
       assert!(
         V7ZkSystem::prepare_on_device(
           &prog,
-          V7Parameters::INNER_DEFAULT,
+          V7Parameters::INNER_ARITY16_DEFAULT,
           Some(0)
         )
         .is_err()
@@ -1736,7 +2000,7 @@ mod tests {
         None
       }
     };
-    let params = V7Parameters::INNER_DEFAULT;
+    let params = V7Parameters::INNER_ARITY16_DEFAULT;
     let leaf_prog = synthetic_ixvm_leaf_program();
     let leaf_v7 =
       V7System::prepare_on_device(&leaf_prog, params, device).expect("leaf v7");
@@ -2383,8 +2647,11 @@ mod tests {
   #[test]
   fn v7_param_presets_and_high_vram_auto_sizing() {
     assert_eq!(DEFAULT_E2E_V7_PARAMETERS, V7Parameters::INNER_ARITY16_DEFAULT);
-    assert_eq!(parse_v7_arity("2").unwrap(), V7Parameters::INNER_DEFAULT);
-    assert_eq!(parse_v7_arity("binary").unwrap(), V7Parameters::INNER_DEFAULT);
+    assert_eq!(V7Parameters::default(), V7Parameters::INNER_ARITY16_DEFAULT);
+    let err2 = parse_v7_arity("2").unwrap_err();
+    assert!(err2.contains("retired"), "{err2}");
+    let err_bin = parse_v7_arity("binary").unwrap_err();
+    assert!(err_bin.contains("retired"), "{err_bin}");
     assert_eq!(
       parse_v7_arity("8").unwrap(),
       V7Parameters::INNER_HIGH_ARITY_DEFAULT
@@ -2396,8 +2663,10 @@ mod tests {
     assert!(parse_v7_arity("4").is_err());
     assert!(parse_v7_arity("32").is_err());
 
-    assert_eq!(parse_v7_params("inner").unwrap(), V7Parameters::INNER_DEFAULT);
-    assert_eq!(parse_v7_params("arity2").unwrap(), V7Parameters::INNER_DEFAULT);
+    for retired in ["inner", "arity2", "binary", "legacy", "lb4", "inner-lb4"] {
+      let err = parse_v7_params(retired).unwrap_err();
+      assert!(err.contains("retired"), "{retired}: {err}");
+    }
     assert_eq!(
       parse_v7_params("arity8").unwrap(),
       V7Parameters::INNER_HIGH_ARITY_DEFAULT
@@ -2410,7 +2679,10 @@ mod tests {
       parse_v7_params("contractive").unwrap(),
       V7Parameters::INNER_ARITY16_DEFAULT
     );
-    assert_eq!(parse_v7_params("lb4").unwrap(), V7Parameters::INNER_LB4_DEFAULT);
+    assert_eq!(
+      parse_v7_params("default").unwrap(),
+      V7Parameters::INNER_ARITY16_DEFAULT
+    );
     assert_eq!(parse_v7_params("ep1").unwrap(), V7Parameters::EP1_DEFAULT);
     assert!(parse_v7_params("bogus").is_err());
 

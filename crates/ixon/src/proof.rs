@@ -307,6 +307,24 @@ pub const RETIRED_L3_BN254_PROOF_TAG: &[u8; 8] = b"IXL3BN1\0";
 /// inside [`Proof::proof`].
 pub const L3_BLS12_381_PROOF_TAG: &[u8; 8] = b"IXL3BL1\0";
 
+/// Reserved/retired 9-byte payload magic prefix formerly used for Protocol
+/// `v6` Endpoint 1 shrunk STARK proofs (`IXSTARK6\0`). Retired in Ix 0.6.0
+/// (bytes never reused) and rejected fail-closed by [`Proof::get`].
+pub const RETIRED_IXSTARK6_PROOF_TAG: &[u8; 9] = b"IXSTARK6\0";
+
+/// Reserved/retired 4-byte framing prefix formerly used for legacy `F8`
+/// STARK envelopes (`[0xF8, 0x00, 0x00, 0x06]`). Retired in Ix 0.6.0 and
+/// rejected fail-closed by [`Proof::get`].
+pub const RETIRED_F8_STARK_PROOF_TAG: &[u8; 4] = &[0xF8, 0x00, 0x00, 0x06];
+
+/// Retired 8-byte payload magic prefix formerly used for Protocol `v6`
+/// direct IxVM proofs (`IXAIUR2\0`).
+pub const RETIRED_IXAIUR2_PROOF_TAG: &[u8; 8] = b"IXAIUR2\0";
+
+/// Retired 8-byte payload magic prefix formerly used for Protocol `v6`
+/// aggregate proofs (`IXAGGR2\0`).
+pub const RETIRED_IXAGGR2_PROOF_TAG: &[u8; 8] = b"IXAGGR2\0";
+
 // ============================================================================
 // TagN variant layout for flags 0xE (data + claims) and 0xF (proofs)
 // ============================================================================
@@ -1712,6 +1730,18 @@ impl Proof {
           .to_string(),
       );
     }
+    if proof_bytes.starts_with(RETIRED_IXSTARK6_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 shrunk wire format (IXSTARK6) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02) + CertiWHIR"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_F8_STARK_PROOF_TAG) {
+      return Err(
+        "proof: legacy F8 STARK wire format was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
 
     Ok(Proof { claim, proof: proof_bytes.to_vec() })
   }
@@ -1722,6 +1752,15 @@ impl Proof {
     self.put(&mut buf);
     let addr = Address::hash(&buf);
     (addr, buf)
+  }
+
+  /// Whether this proof's payload carries a retired Protocol `v6` STARK tag
+  /// (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, or legacy `F8 00 00 06`).
+  pub fn is_retired_v6_proof(&self) -> bool {
+    self.proof.starts_with(RETIRED_IXSTARK6_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_IXAIUR2_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_IXAGGR2_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_F8_STARK_PROOF_TAG)
   }
 
   /// Whether this proof's payload carries a supported Aiur L3 compressed proof
@@ -3358,9 +3397,31 @@ mod tests {
     assert!(bls_slice.is_empty());
     assert_eq!(decoded, bls_proof);
 
-    let plain = Proof::new(claim, b"IXAGGR2\0payload".to_vec());
+    let plain = Proof::new(claim.clone(), b"IXV7AG0\0payload".to_vec());
     assert!(!plain.is_l3_proof());
     assert!(!plain.is_retired_l3_bn254_proof());
+    assert!(!plain.is_retired_v6_proof());
+
+    // Retired Protocol v6 IXSTARK6\0 and F8 00 00 06 envelopes MUST fail closed.
+    let mut v6_shrunk_payload = RETIRED_IXSTARK6_PROOF_TAG.to_vec();
+    v6_shrunk_payload.extend_from_slice(&[0x03, 0x00, 0x01, 0x00]);
+    let v6_shrunk = Proof::new(claim.clone(), v6_shrunk_payload);
+    assert!(v6_shrunk.is_retired_v6_proof());
+    let (_, v6_shrunk_wire) = v6_shrunk.commit();
+    let v6_err = Proof::get(&mut v6_shrunk_wire.as_slice())
+      .expect_err("retired IXSTARK6 proof must be rejected fail-closed");
+    assert!(v6_err.contains("IXSTARK6"), "unexpected error: {v6_err}");
+    assert!(v6_err.contains("retired"), "unexpected error: {v6_err}");
+
+    let mut f8_payload = RETIRED_F8_STARK_PROOF_TAG.to_vec();
+    f8_payload.extend_from_slice(&[0x03, 0x02, 0x80, 0x00]);
+    let f8_proof = Proof::new(claim, f8_payload);
+    assert!(f8_proof.is_retired_v6_proof());
+    let (_, f8_wire) = f8_proof.commit();
+    let f8_err = Proof::get(&mut f8_wire.as_slice())
+      .expect_err("retired F8 STARK proof must be rejected fail-closed");
+    assert!(f8_err.contains("F8"), "unexpected error: {f8_err}");
+    assert!(f8_err.contains("retired"), "unexpected error: {f8_err}");
   }
 
   #[test]

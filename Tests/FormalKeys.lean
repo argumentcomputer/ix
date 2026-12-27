@@ -6,16 +6,13 @@ import Ix.Cli.StarkShrinker
 import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-keys`: the pin file (`tools/formal-aiur.keys`) of the checkout's
-certified IxVM-A (`ixvm-a`), recursive verifier (`verifier`), and aggregation
-(`aggregation`) programs on stdout, plus optionally the compiled IxVM-C
-(`ixvm-c`) pin when `--ixvm-c <artifact.ixa>` or `--with-ixvm-c` is supplied.
-Each program comes from the artifact cache, misses compiling in process; its key
-is derived under the default STARK parameters, and the IxVM and aggregation
-programs' entry function indices as acceptance derives them. The `shrinker`
-lines are the Endpoint 1 STARK shrinker keys derived from the verifier
-program (`StarkShrinker.aiurPinLines`), which builds one outer system per
-admitted profile. `Scripts/CheckFormalKeys.lean` compares the output with the
-committed file. `formal-keys --export <dir> [--ixvm-c <artifact.ixa> | --with-ixvm-c]`
+certified Pure `v7` (`mla=4, lfp=8`) IxVM-A (`ixvm-a`) and aggregation
+(`aggregation-v7`) programs on stdout, plus optionally the compiled IxVM-C
+(`ixvm-c`) and fixed-key aggregation (`aggregation-v7-a`, `aggregation-v7-c`)
+pins when `--ixvm-c` / `--with-ixvm-c` / `--with-aggr-a` / `--with-aggr-c` are
+supplied. Legacy Protocol `v6` (`verifier` and `shrinker` lines) is retired in
+Ix 0.6.0. `Scripts/CheckFormalKeys.lean` compares the output with the committed
+file. `formal-keys --export <dir> [--ixvm-c <artifact.ixa> | --with-ixvm-c]`
 writes instead each program's key bytes and fixed source (`System.key`,
 `System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`. -/
 
@@ -118,7 +115,7 @@ def main (args : List String) : IO UInt32 := do
     return 0
   let opts ← IO.ofExcept (parseKeysArgs args)
   let registry ← Ix.FormalProver.Registry.new
-  let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]
+  let targets : Array Ix.FormalProver.Target := #[.ixvm, .aggregation]
   -- Explicitly derive IxVM-A (`forceIxvmA := true`) for the `"ixvm-a"` pin line even
   -- though CLI defaults now select compiled IxVM-C (`ixvm-c`).
   let resolved ← targetPathsWithPin default targets (forceIxvmA := true)
@@ -253,8 +250,5 @@ def main (args : List String) : IO UInt32 := do
           entry := aEntry
           keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
         }
-  let some verifier := (targets.zip selected).find? (·.1 == .verifier)
-    | throw (IO.userError "no verifier program selected")
-  let shrinker ← StarkShrinker.aiurPinLines verifier.2.path (← verifier.2.program.identity)
-  IO.print (FormalKeys.render pins shrinker)
+  IO.print (FormalKeys.render pins #[])
   return 0

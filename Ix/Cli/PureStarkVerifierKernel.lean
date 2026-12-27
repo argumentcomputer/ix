@@ -1,6 +1,7 @@
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedProductionVerifier
 import Ix.Cert.MultiStark.Ep1PureVerifier
+import Ix.Cert.MultiStark.V7PureVerifier
 import Ix.Cli.PureStarkVerifier
 import Ix.Cli.ClaimPolicy
 
@@ -119,5 +120,12 @@ def backend : Ix.Cli.PureStarkVerifier.Backend where
       claimDigest := hdr.claimDigest
       proofBytes := hdr.proofLen
     }
+
+/-- Production pure-Lean zero-FFI Protocol `v7` (`F9 00`) & `v7-zk` (`F9 02`) verifier backend
+routing directly through `Ix.Cert.MultiStark.V7PureVerifier` (`Cryptix.CertiFRI.Stark.verifyBatchPinned`
++ `Cryptix.Merkle.Blake2b8Way`, zero FFI). -/
+def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
+  verifyV7Bytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
+  verifyV7ZkBytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7ZkBytes
 
 end Ix.Cli.PureStarkVerifierKernel

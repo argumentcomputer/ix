@@ -9,14 +9,17 @@ public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.Options
 
-/-! # `ix compress`: Endpoint 1 STARK Proof Shrinker (`Ix.Cli.CompressCmd`)
+/-! # `ix compress`: Pure Protocol `v7` + `CertiWHIR` Proof Compression (`Ix.Cli.CompressCmd`)
 
-Shrinks a formal aggregate root (`IXAGGR2`, `CheckEnv` or `Catalog`) into a compact
-Endpoint 1 STARK (`IXSTARK6\0` v3):
-- `--mode stark|stark-zk` (default `stark`: transparent Protocol `v6`; `stark-zk`: hiding `v6-zk`)
-- `--profile compact|balanced|fast` (default `compact`: `lb=4, q=55, qpow=30` for 1-hop / `lb=5, q=44, qpow=30` for multi-hop)
-- `--hops <N>` (default `1` for fast ~5 MiB 1-hop `compiled-trace-v1`; pass `--hops 4` or
-  `--tiling2-bundle <DIR>` / `IX_TILING2_BUNDLE_DIR` for < 500 KiB multi-hop `lean-tiling2-v1`)
+Compresses a formal Pure Protocol `v7` aggregate root (`IXV7AG0\0` / `F9 00 00 06`,
+`CheckEnv` or `Catalog`) into a compact Pure `v7` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM,
+contractive `mla=4, lfp=8` + `CertiWHIR` ZK `< 500 KiB`) outer proof:
+- `--mode stark|stark-zk` (default `stark`: transparent Pure Protocol `v7`; `stark-zk`: hiding `v7-zk` / `CertiWHIR`)
+- `--profile compact|balanced|fast` (default `compact`: Pure `v7` `CDHZ25` `lb=3, mla=4, lfp=8, q=187, qpow=28`)
+- `--hops <N>` (default `1` for 1-hop contractive Pure `v7`; pass `--hops 4` or `--tiling2-bundle <DIR>` for multi-hop `< 500 KiB` `CertiWHIR` shrinking)
+
+Legacy Protocol `v6` (`Fp^3` BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
+was retired in Ix 0.6.0 and is rejected fail-closed.
 
 All legacy BLS12-381 KZG/PLONK pairing commands are confined to `ix legacy compress`
 (`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`); legacy BN254 (`EP3`)
@@ -106,31 +109,23 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     if opts.hops == some 1 && opts.tiling2Bundle.isSome then
       throw <| IO.userError "--hops 1 cannot be combined with --tiling2-bundle"
     let loweringDesc := if opts.isOneHop then
-        "1-hop compiled-trace-v1 (~5 MiB)"
+        "1-hop Pure v7 contractive (mla=4, lfp=8)"
       else
         match opts.hops with
-        | some h => s!"{h}-hop lean-tiling2-v1 (< 500 KiB)"
-        | none => "multi-hop lean-tiling2-v1 (< 500 KiB)"
-    let paramsDesc := if opts.isOneHop then
-        match opts.profile with
-        | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate)"
-        | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate)"
-        | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST ({loweringDesc}, IXSTARK6 v3, lb=4, q=62, qpow=24, mla=3, lfp=8, compact-v1, 145.21b classical Johnson query-phase estimate)"
-      else
-        match opts.profile with
-        | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=44, qpow=30, mla=3, lfp=8, compact-v1, 138.02b classical Johnson query-phase estimate)"
-        | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=45, qpow=28, mla=3, lfp=8, compact-v1, 138.48b classical Johnson query-phase estimate)"
-        | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=47, qpow=24, mla=3, lfp=8, compact-v1, 139.39b classical Johnson query-phase estimate)"
+        | some h => s!"{h}-hop Pure v7 CertiWHIR (< 500 KiB)"
+        | none => "multi-hop Pure v7 CertiWHIR (< 500 KiB)"
+    let paramsDesc :=
+      match opts.profile with
+      | .compact =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 compact ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+      | .balanced =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 balanced ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+      | .fast =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 fast ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
     if zk then
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v6-zk; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, {paramsDesc})"
+      return s!"Pure Protocol v7 + CertiWHIR Fp^5 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v7-zk; {paramsDesc})"
     else
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
+      return s!"Pure Protocol v7 Fp^5 STARK shrinker (--mode stark, Protocol v7, transparent NON-ZK, {paramsDesc})"
   -- Legacy pairing path (`opts.stark == none`)
   if FormalAiur.compiledIxvmSelected p then
     throw <| IO.userError "legacy pairing compression requires `--backend ixvm-a`"
@@ -151,6 +146,8 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
       || FormalAggregate.isL3Proof wrapper.proof
       || FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
     throw <| IO.userError "proof is already compressed or shrunk"
+  if FormalAggregate.isRetiredV6Proof wrapper.proof then
+    throw <| IO.userError (FormalAggregate.retiredV6ErrorMessage "compression input")
   match wrapper.claim with
   | .checkEnv .. => pure ()
   | .catalog _ =>
@@ -439,7 +436,7 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
   checkInput wrapper opts.stark.isSome
   unless FormalCompress.isFormalRoot wrapper.proof do
-    throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
+    throw <| IO.userError "compression requires a Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
   checkTiling2Bundle opts
   let ctx ← match vctx? with
     | some c => pure c
@@ -589,7 +586,7 @@ def compressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runCompressCmdWith hooks
   withFlags `[Cli|
     compress VIA handler;
-    "Shrink a formal aggregate CheckEnv or Catalog root into an Endpoint 1 STARK (IXSTARK6 v3; default: --mode stark --profile compact --hops 1, ~5 MiB). Pass --hops 4 or --tiling2-bundle <dir> (or set IX_TILING2_BUNDLE_DIR) for < 500 KiB 4-hop lean-tiling2-v1 shrinking."
+    "Compress a Pure Protocol v7 aggregate CheckEnv or Catalog root into a compact Pure v7 / CertiWHIR STARK (F9 00 / F9 02, Fp^5 + BLAKE2b-512 128-bit PQ QROM, mla=4, lfp=8; default: --mode stark --profile compact --hops 1). Pass --hops 4 or --tiling2-bundle <dir> for < 500 KiB CertiWHIR ZK compression."
 
     ARGS:
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."

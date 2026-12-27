@@ -11,13 +11,15 @@ pub enum Kind {
 }
 
 /// Cryptographic STARK proving protocol version selected by `ix-prover`.
+///
+/// Legacy Protocol `v6` (`Fp^3` + BLAKE3) was retired in `Ix 0.6.0`; Pure `v7`
+/// (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8` contractive
+/// recursion) is the sole active STARK protocol.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProtocolMode {
-  /// Protocol `v6` (`Fp^3` + BLAKE3).
-  #[default]
-  V6,
   /// Protocol `v7` (`F9 00`, `Fp^5` + `BLAKE2b-512` + Stage-1 pinning).
+  #[default]
   V7,
   /// Protocol `v7-zk` (`F9 02`, `Fp^5` + `64 B` keyed `BLAKE2b-512` leaf salts
   /// + `W_R = 8` + `fixed_outer_shape = true` + `zk_seed.len() >= 32`).
@@ -27,7 +29,6 @@ pub enum ProtocolMode {
 impl ProtocolMode {
   pub const fn label(self) -> &'static str {
     match self {
-      Self::V6 => "v6",
       Self::V7 => "v7 (F9 00)",
       Self::V7Zk => "v7-zk (F9 02)",
     }

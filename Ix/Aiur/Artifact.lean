@@ -44,9 +44,9 @@ def expected (flagDigest : Option String) (env : String) : IO (Option String) :=
 The caller still validates the program, key and entry for the selected route. -/
 private def recordedProgram? (target digest : String) : Option String :=
   let programs := match target with
-    | "ixvm" => ["ixvm", "ixvm-a"]
-    | "stark-export" => ["verifier", "aggregation"]
-    | "stark-export-fixed-ixvm" => ["aggregation-c", "aggregation-a"]
+    | "ixvm" => ["ixvm", "ixvm-a", "ixvm-c"]
+    | "stark-export" => ["aggregation-v7"]
+    | "stark-export-fixed-ixvm" => ["aggregation-v7-c", "aggregation-v7-a"]
     | _ => []
   (Ix.FormalAiurKeys.text.splitOn "\n").findSome? fun line =>
     match line.splitOn " " with

@@ -25,12 +25,6 @@ macro_rules! generated {
 generated!(ixvm, "/native/ixvm.rs");
 #[cfg(all(feature = "executors", has_ixvm_a))]
 generated!(ixvm_a, "/native/ixvm_a.rs");
-#[cfg(feature = "executors")]
-generated!(verifier, "/native/verifier.rs");
-#[cfg(feature = "executors")]
-generated!(aggregation, "/native/aggregation.rs");
-#[cfg(feature = "executors")]
-generated!(aggregation_fixed, "/native/aggregation_fixed.rs");
 #[cfg(all(feature = "executors", has_aggregation_v7))]
 generated!(aggregation_v7, "/native/aggregation_v7.rs");
 #[cfg(all(feature = "executors", has_aggregation_v7_fixed))]
@@ -38,10 +32,6 @@ generated!(aggregation_v7_fixed, "/native/aggregation_v7_fixed.rs");
 #[cfg(all(feature = "executors", has_aggregation_v7_a))]
 generated!(aggregation_v7_a, "/native/aggregation_v7_a.rs");
 
-#[cfg(feature = "executors")]
-pub use aggregation::Aggregation;
-#[cfg(feature = "executors")]
-pub use aggregation_fixed::AggregationFixed;
 #[cfg(all(feature = "executors", has_aggregation_v7))]
 pub use aggregation_v7::AggregationV7;
 #[cfg(all(feature = "executors", has_aggregation_v7_a))]
@@ -52,8 +42,6 @@ pub use aggregation_v7_fixed::AggregationV7Fixed;
 pub use ixvm::Ixvm;
 #[cfg(all(feature = "executors", has_ixvm_a))]
 pub use ixvm_a::IxvmA;
-#[cfg(feature = "executors")]
-pub use verifier::Verifier;
 
 /// Whether the 64-byte `B2M16` `IxVM-A` native executor (`ixvm_a.rs`)
 /// was compiled into this build.
@@ -82,9 +70,6 @@ pub const AVAILABLE_EXECUTORS: &[&str] = &[
   "native-ixvm",
   #[cfg(has_ixvm_a)]
   "native-ixvm-a",
-  "native-verifier",
-  "native-aggregation",
-  "native-aggregation-fixed",
   #[cfg(has_aggregation_v7)]
   "native-aggregation-v7",
   #[cfg(has_aggregation_v7_fixed)]
@@ -227,39 +212,6 @@ pub fn execute_ixvm(
 
 #[cfg(feature = "executors")]
 #[inline(never)]
-pub fn execute_verifier(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute::<Verifier>(hints, entry, args, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_aggregation(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute::<Aggregation>(hints, entry, args, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_aggregation_fixed(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute::<AggregationFixed>(hints, entry, args, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
 pub fn execute_aggregation_v7(
   hints: &aiur::hints::PreparedHints<'_, Field>,
   entry: &str,
@@ -346,36 +298,6 @@ pub fn execute_unreserved_ixvm(
 
 #[cfg(feature = "executors")]
 #[inline(never)]
-pub fn execute_unreserved_verifier(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute_unreserved::<Verifier>(hints, entry, args)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_unreserved_aggregation(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute_unreserved::<Aggregation>(hints, entry, args)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_unreserved_aggregation_fixed(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-) -> Option<Result<aiur::Execution<Field>, aiur::ExecutionError>> {
-  run_execute_unreserved::<AggregationFixed>(hints, entry, args)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
 pub fn execute_unreserved_aggregation_v7(
   hints: &aiur::hints::PreparedHints<'_, Field>,
   entry: &str,
@@ -456,42 +378,6 @@ pub fn execute_demand_ixvm(
   reservation: &record_pool::RecordReservation,
 ) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
   run_execute_demand::<Ixvm>(hints, entry, args, plan, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_demand_verifier(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  plan: &aiur::DemandPlan,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
-  run_execute_demand::<Verifier>(hints, entry, args, plan, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_demand_aggregation(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  plan: &aiur::DemandPlan,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
-  run_execute_demand::<Aggregation>(hints, entry, args, plan, reservation)
-}
-
-#[cfg(feature = "executors")]
-#[inline(never)]
-pub fn execute_demand_aggregation_fixed(
-  hints: &aiur::hints::PreparedHints<'_, Field>,
-  entry: &str,
-  args: Vec<Element>,
-  plan: &aiur::DemandPlan,
-  reservation: &record_pool::RecordReservation,
-) -> Option<Result<aiur::DemandExecution<Field>, aiur::ExecutionError>> {
-  run_execute_demand::<AggregationFixed>(hints, entry, args, plan, reservation)
 }
 
 #[cfg(feature = "executors")]
@@ -598,8 +484,6 @@ pub mod cuda {
   bundle!(ixvm, "/cuda/ixvm/bundle.rs");
   #[cfg(has_cuda_ixvm_a)]
   bundle!(ixvm_a, "/cuda/ixvm_a/bundle.rs");
-  bundle!(aggregation, "/cuda/aggregation/bundle.rs");
-  bundle!(aggregation_fixed, "/cuda/aggregation_fixed/bundle.rs");
   #[cfg(has_cuda_aggregation_v7)]
   bundle!(aggregation_v7, "/cuda/aggregation_v7/bundle.rs");
   #[cfg(has_cuda_aggregation_v7_fixed)]

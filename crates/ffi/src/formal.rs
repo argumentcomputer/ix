@@ -1,4 +1,7 @@
-//! Lean adapter for the formal Aiur prover library (`ix-prover`).
+//! Lean adapter for the formal Aiur prover library (`ix-prover`), executing
+//! exclusively on Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM,
+//! contractive `mla=4, lfp=8` `CDHZ25` + `CertiWHIR` ZK).
+//!
 //! Registries, programs, systems, environments and requests are opaque
 //! Rust-owned handles. Lean byte arrays are borrowed only for the duration
 //! of a call; work that outlives a call holds the handles' shared data.
@@ -8,18 +11,21 @@
 //!
 //! Lean declarations: `Ix/Prover/FormalProver.lean`.
 use std::{
+  collections::HashMap,
   path::Path,
-  sync::{Arc, LazyLock},
+  sync::{Arc, LazyLock, Mutex},
 };
 
 mod records;
 
+use aiur::trace::stark::V7Parameters;
 use ix_prover::{
-  aggregate::LaneResult,
+  aggregate::{FormalV7Config, LaneResult},
   protocol::Kind,
   request::{Environment, Request},
-  system::{Program, Registry, System},
+  system::{Program, Registry},
   tools,
+  v7::{V7System, configured_v7_params},
 };
 use lean_ffi::object::{
   ExternalClass, LeanArray, LeanBorrowed, LeanByteArray, LeanExternal,
@@ -30,11 +36,61 @@ use records::{
   LeanLaneResult, LeanProtocolParameters,
 };
 
+type V7SystemKey = ([u8; 32], [usize; 6], Option<u64>);
+type V7SystemSlot = Arc<Mutex<Option<V7System>>>;
+
+fn v7_params_key(p: V7Parameters) -> [usize; 6] {
+  [
+    p.log_blowup,
+    p.max_log_arity,
+    p.log_final_poly_len,
+    p.num_queries,
+    p.commit_proof_of_work_bits,
+    p.query_proof_of_work_bits,
+  ]
+}
+
 struct FormalEnvironment(Arc<Environment>);
 struct FormalRequest(Request);
-struct FormalRegistry(Registry);
+struct FormalRegistry {
+  inner: Registry,
+  v7_systems: Mutex<HashMap<V7SystemKey, V7SystemSlot>>,
+}
 struct FormalProgram(Program);
-pub(crate) struct FormalSystem(pub(crate) System);
+pub(crate) struct FormalSystem(pub(crate) V7System);
+
+impl FormalRegistry {
+  fn new() -> Self {
+    Self { inner: Registry::default(), v7_systems: Mutex::default() }
+  }
+
+  fn v7_system(
+    &self,
+    program: &Program,
+    params: V7Parameters,
+  ) -> Result<V7System, String> {
+    let slot = {
+      let mut map = self
+        .v7_systems
+        .lock()
+        .map_err(|e| format!("v7 registry lock poisoned: {e}"))?;
+      Arc::clone(
+        map
+          .entry((*program.identity(), v7_params_key(params), program.row_cap()))
+          .or_default(),
+      )
+    };
+    let mut guard = slot
+      .lock()
+      .map_err(|e| format!("v7 registry entry lock poisoned: {e}"))?;
+    if let Some(sys) = &*guard {
+      return Ok(sys.clone());
+    }
+    let sys = V7System::prepare_batch(program, params)?;
+    *guard = Some(sys.clone());
+    Ok(sys)
+  }
+}
 
 static ENVIRONMENT_CLASS: LazyLock<ExternalClass> =
   LazyLock::new(crate::register_external::<FormalEnvironment>);
@@ -179,10 +235,7 @@ extern "C" fn rs_formal_executors() -> LeanIOResult<LeanOwned> {
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_registry_new() -> LeanIOResult<LeanOwned> {
   io(|| {
-    Ok(LeanExternal::alloc(
-      &REGISTRY_CLASS,
-      FormalRegistry(Registry::default()),
-    ))
+    Ok(LeanExternal::alloc(&REGISTRY_CLASS, FormalRegistry::new()))
   })
 }
 
@@ -199,8 +252,10 @@ extern "C" fn rs_formal_registry_load(
     let canonical = std::fs::canonicalize(path)
       .map_err(|e| format!("{}: {e}", path.display()))?;
     let key = canonical.to_str().ok_or("artifact path is not UTF-8")?;
-    let program =
-      registry.get().0.program(key, || ix_prover::load_program(&canonical))?;
+    let program = registry
+      .get()
+      .inner
+      .program(key, || ix_prover::load_program(&canonical))?;
     Ok(LeanExternal::alloc(&PROGRAM_CLASS, FormalProgram(program)))
   })
 }
@@ -225,8 +280,10 @@ extern "C" fn rs_formal_registry_load_with_row_cap(
     let canonical = std::fs::canonicalize(path)
       .map_err(|e| format!("{}: {e}", path.display()))?;
     let key = canonical.to_str().ok_or("artifact path is not UTF-8")?;
-    let program =
-      registry.get().0.program(key, || ix_prover::load_program(&canonical))?;
+    let program = registry
+      .get()
+      .inner
+      .program(key, || ix_prover::load_program(&canonical))?;
     let program = program.with_tighter_row_cap(requested_cap)?;
     Ok(LeanExternal::alloc(&PROGRAM_CLASS, FormalProgram(program)))
   })
@@ -251,8 +308,8 @@ extern "C" fn rs_formal_program_identity(
 }
 
 /// `Ix.FormalProver.Program.fixedIxvmKey : @& Program → IO (Option ByteArray)`:
-/// the 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
-/// into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+/// the 64-byte `B2M16` digest of the fixed `kind = 0` IxVM verifying key baked
+/// into `program` (`MultiStark.FixedIxvmKeyV7`), or `none` for dynamic-VK
 /// aggregation and other programs.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_program_fixed_ixvm_key(
@@ -308,8 +365,9 @@ extern "C" fn rs_formal_program_codegen(
 }
 
 /// `Ix.FormalProver.Registry.system : @& Registry → @& Program →
-/// @& ProtocolParameters → IO System`: the program's verifying system under
-/// the parameters, prepared once per registry.
+/// @& ProtocolParameters → IO System`: the program's Pure Protocol `v7`
+/// (`mla=4, lfp=8` contractive `CDHZ25`) verifying system, prepared once per
+/// registry.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_registry_system(
   registry: Borrowed<'_, FormalRegistry>,
@@ -317,17 +375,16 @@ extern "C" fn rs_formal_registry_system(
   params: LeanProtocolParameters<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
-    let system = registry
-      .get()
-      .0
-      .system(&program.get().0, records::parameters(params)?)?;
+    let _ = records::parameters(params)?;
+    let v7_params = configured_v7_params()?;
+    let system = registry.get().v7_system(&program.get().0, v7_params)?;
     Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
   })
 }
 
 /// `Ix.FormalProver.Registry.systemFriAware : @& Registry → @& Program →
-/// @& ProtocolParameters → IO System`: like `rs_formal_registry_system`, using
-/// `LookupGroupPolicy::FriAware` to narrow Stage-2 LogUp columns.
+/// @& ProtocolParameters → IO System`: prepares the program's Pure Protocol
+/// `v7` verifying system once per registry.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_registry_system_fri_aware(
   registry: Borrowed<'_, FormalRegistry>,
@@ -335,10 +392,9 @@ extern "C" fn rs_formal_registry_system_fri_aware(
   params: LeanProtocolParameters<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
-    let system = registry
-      .get()
-      .0
-      .system_fri_aware(&program.get().0, records::parameters(params)?)?;
+    let _ = records::parameters(params)?;
+    let v7_params = configured_v7_params()?;
+    let system = registry.get().v7_system(&program.get().0, v7_params)?;
     Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
   })
 }
@@ -358,8 +414,9 @@ extern "C" fn rs_formal_counters() -> LeanIOResult<LeanOwned> {
 }
 
 /// `Ix.FormalProver.System.verify : @& System → (entry : @& String) →
-/// (args : @& Array UInt64) → (proof : @& ByteArray) → IO Nat`: the number
-/// of trace shards of a proof that verifies.
+/// (args : @& Array UInt64) → (proof : @& ByteArray) → IO Nat`: verify a
+/// Pure Protocol `v7` proof (rejecting retired Protocol `v6` fail-closed) and
+/// return its trace shard count.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_verify(
   system: Borrowed<'_, FormalSystem>,
@@ -369,8 +426,11 @@ extern "C" fn rs_formal_system_verify(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let args = args.map(|word| word.unbox_u64());
-    let shards =
-      tools::verify(&system.get().0, entry.as_str(), &args, proof.as_bytes())?;
+    let shards = system.get().0.verify_cli_proof(
+      entry.as_str(),
+      &args,
+      proof.as_bytes(),
+    )?;
     Ok(records::lean_nat(shards as u64))
   })
 }
@@ -414,17 +474,22 @@ extern "C" fn rs_formal_system_fixed_source(
     Ok(LeanByteArray::from_bytes(&out))
   })
 }
-/// `Ix.FormalProver.System.key : @& System → IO ByteArray`
+
+/// `Ix.FormalProver.System.key : @& System → IO ByteArray`: Pure Protocol `v7`
+/// dense verifying key bytes (layout version 8, `mla=4, lfp=8`).
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_key(
   system: Borrowed<'_, FormalSystem>,
 ) -> LeanIOResult<LeanOwned> {
-  io(|| Ok(LeanByteArray::from_bytes(system.get().0.key())))
+  io(|| {
+    let vk = system.get().0.vk_bytes()?;
+    Ok(LeanByteArray::from_bytes(&vk))
+  })
 }
 
 /// `Ix.FormalProver.System.identity : @& System → (recursive : Bool) →
-/// IO (ByteArray × Nat × Nat)`: the verifying key, function index and call
-/// channel.
+/// IO (ByteArray × Nat × Nat)`: Pure Protocol `v7` layout-8 verifying key,
+/// function index and call channel.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_identity(
   system: Borrowed<'_, FormalSystem>,
@@ -432,7 +497,7 @@ extern "C" fn rs_formal_system_identity(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let kind = if recursive { Kind::Recursion } else { Kind::Ixvm };
-    let identity = tools::identity(&system.get().0, kind)?;
+    let identity = system.get().0.identity(kind)?;
     Ok(LeanProd::new(
       LeanByteArray::from_bytes(&identity.key),
       LeanProd::new(
@@ -445,8 +510,8 @@ extern "C" fn rs_formal_system_identity(
 
 /// `Ix.FormalProver.System.prove : @& System → @& Request →
 /// (output : @& String) → @& JobOptions → (threads : @& Nat) →
-/// (report : Bool) → IO Outcome`: prove one IxVM claim, writing the proof
-/// next to `output`.
+/// (report : Bool) → IO Outcome`: prove one IxVM claim under Pure Protocol
+/// `v7` (`F9 00`), writing the framed envelope next to `output`.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_prove(
   system: Borrowed<'_, FormalSystem>,
@@ -458,8 +523,7 @@ extern "C" fn rs_formal_system_prove(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let options = records::options(*job_options.inner())?;
-    let outcome = tools::prove(
-      &system.get().0,
+    let outcome = system.get().0.prove_outcome(
       &job_request.get().0,
       &options,
       Path::new(output.as_str()),
@@ -483,7 +547,7 @@ extern "C" fn rs_formal_system_check(
     let system = &system.get().0;
     let job_request = &job_request.get().0;
     let outcome = with_threads(small_nat(threads)?, || {
-      tools::execute(system, job_request)
+      system.execute_outcome(job_request)
     })??;
     Ok(records::outcome(&outcome, report))
   })
@@ -491,7 +555,7 @@ extern "C" fn rs_formal_system_check(
 
 /// `Ix.FormalProver.System.plan : @& System → @& Request → @& JobOptions →
 /// (threads : @& Nat) → (report : Bool) → IO Outcome`: execute an IxVM
-/// claim and plan its proof without proving.
+/// claim and plan its Pure Protocol `v7` proof without proving.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_plan(
   system: Borrowed<'_, FormalSystem>,
@@ -505,7 +569,7 @@ extern "C" fn rs_formal_system_plan(
     let system = &system.get().0;
     let job_request = &job_request.get().0;
     let outcome = with_threads(small_nat(threads)?, || {
-      tools::plan(system, job_request, &options)
+      system.plan_outcome(job_request, &options)
     })??;
     Ok(records::outcome(&outcome, report))
   })
@@ -513,9 +577,8 @@ extern "C" fn rs_formal_system_plan(
 
 /// `Ix.FormalProver.proveLanes : (ixvm aggr : @& System) →
 /// @& Aiur.EnvHandle → @& LaneConfig → IO LaneResult`: the whole lane run
-/// over the handle's environment on the aggregate controller: the verified
-/// root's store address, or each proven claim's shard id and address. The
-/// environment is borrowed for the call, not copied.
+/// over the handle's environment on the Pure Protocol `v7` aggregate
+/// controller (`FormalV7`).
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_prove_lanes(
   ixvm: Borrowed<'_, FormalSystem>,
@@ -525,11 +588,13 @@ extern "C" fn rs_formal_prove_lanes(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let config = records::lane_config(config)?;
-    let result = ix_prover::aggregate::prove_lanes(
+    let v7_config = FormalV7Config::from_env(config.device)?;
+    let result = ix_prover::aggregate::prove_lanes_v7_lane_result(
       &config,
+      v7_config,
       &env.get().env,
-      &ixvm.get().0,
-      &aggr.get().0,
+      ixvm.get().0.program(),
+      aggr.get().0.program(),
     )?;
     Ok(match result {
       LaneResult::Root(address, claim_trace_shards) => {
@@ -558,11 +623,8 @@ extern "C" fn rs_formal_prove_lanes(
 /// `Ix.FormalProver.aggregate : (ixvm aggr : @& System) →
 /// @& Aiur.EnvHandle → @& AggregateConfig →
 /// (bindingProof : @& Option ByteArray) → IO (Option (ByteArray × ByteArray))`:
-/// `ix aggregate` over the handle's environment. A supplied binding proof is
-/// the encoded wrapper of a run that writes nothing to the store. Returns
-/// nothing for a plan; otherwise the address of the proof it produced and,
-/// when the run did not persist that proof, its encoded wrapper (otherwise
-/// empty).
+/// `ix aggregate` over the handle's environment under Pure Protocol `v7`
+/// (`FormalV7`).
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_aggregate(
   ixvm: Borrowed<'_, FormalSystem>,
@@ -573,17 +635,19 @@ extern "C" fn rs_formal_aggregate(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let config = records::aggregate_config(config)?;
+    let v7_config = FormalV7Config::from_env(config.device)?;
     let binding = records::option(*binding_proof.inner(), |bytes| {
       Ok(bytes.as_byte_array().as_bytes().to_vec())
     })?;
-    let output = ix_prover::aggregate::aggregate(
+    let output = ix_prover::aggregate::aggregate_v7(
       &config,
+      v7_config,
       &env.get().env,
-      &ixvm.get().0,
-      &aggr.get().0,
+      ixvm.get().0.program(),
+      aggr.get().0.program(),
       binding,
     )?;
-    Ok(records::some_or_none(output.map(|output| {
+    Ok(records::some_or_none(output.map(|(output, _)| {
       LeanProd::new(
         records::lean_address(&output.address),
         LeanByteArray::from_bytes(&output.wrapper.unwrap_or_default()),
@@ -593,8 +657,8 @@ extern "C" fn rs_formal_aggregate(
 }
 
 /// `Ix.FormalProver.aggregateCatalog : (ixvm aggr : @& System) →
-/// @& CatalogConfig → IO ByteArray`: `ix aggregate --ixc`, returning the
-/// address of the catalog root's proof wrapper.
+/// @& CatalogConfig → IO ByteArray`: `ix aggregate --ixc` under Pure Protocol
+/// `v7` (`FormalV7`), returning the address of the catalog root's proof wrapper.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_aggregate_catalog(
   ixvm: Borrowed<'_, FormalSystem>,
@@ -603,10 +667,12 @@ extern "C" fn rs_formal_aggregate_catalog(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let config = records::catalog_config(config)?;
-    let root = ix_prover::aggregate::aggregate_catalog(
+    let v7_config = FormalV7Config::from_env(config.device)?;
+    let root = ix_prover::aggregate::aggregate_catalog_v7(
       &config,
-      &ixvm.get().0,
-      &aggr.get().0,
+      v7_config,
+      ixvm.get().0.program(),
+      aggr.get().0.program(),
     )?;
     Ok(records::lean_address(&root))
   })

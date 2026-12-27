@@ -15,7 +15,7 @@ use tracing_subscriber::{
 
 /// Whether texray span capture is requested via `IX_TEXRAY=1` or a non-empty
 /// `IX_TEXRAY_JSON` path.
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
   std::env::var_os("IX_TEXRAY").is_some_and(|v| v == "1")
     || std::env::var_os("IX_TEXRAY_JSON").is_some_and(|v| !v.is_empty())
 }

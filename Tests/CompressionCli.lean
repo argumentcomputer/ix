@@ -129,18 +129,19 @@ public def runHost : IO Unit := do
     unless Ix.Cli.AiurCompression.legacyPairingNotice.contains "legacy demonstrations, not supported in production"
         && Ix.Cli.AiurCompression.legacyPairingNotice.contains "ix compress" do
       throw <| IO.userError s!"unexpected legacyPairingNotice: {Ix.Cli.AiurCompression.legacyPairingNotice}"
-    -- Endpoint 1 STARK preflight descriptions and envelope version decoding
-    let preV6 ← Ix.Cli.CompressCmd.preflight default { stark := some false }
-    unless (preV6.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
-        && (preV6.splitOn "NON-ZK").length > 1 do
-      throw <| IO.userError s!"unexpected stark preflight: {preV6}"
-    let preV6Balanced ← Ix.Cli.CompressCmd.preflight default
+    -- Pure Protocol v7 + CertiWHIR preflight descriptions and envelope version decoding
+    let preV7 ← Ix.Cli.CompressCmd.preflight default { stark := some false }
+    unless (preV7.splitOn "Pure v7 CDHZ25 compact").length > 1
+        && (preV7.splitOn "mla=4, lfp=8").length > 1
+        && (preV7.splitOn "NON-ZK").length > 1 do
+      throw <| IO.userError s!"unexpected stark preflight: {preV7}"
+    let preV7Balanced ← Ix.Cli.CompressCmd.preflight default
       { stark := some false, profile := .balanced }
-    unless (preV6Balanced.splitOn "COMPACT_400KB_BALANCED").length > 1
-        && (preV6Balanced.splitOn "NON-ZK").length > 1 do
-      throw <| IO.userError s!"unexpected stark balanced preflight: {preV6Balanced}"
+    unless (preV7Balanced.splitOn "Pure v7 CDHZ25 balanced").length > 1
+        && (preV7Balanced.splitOn "NON-ZK").length > 1 do
+      throw <| IO.userError s!"unexpected stark balanced preflight: {preV7Balanced}"
     let preZkCompact ← Ix.Cli.CompressCmd.preflight default { stark := some true, profile := .compact }
-    unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
+    unless (preZkCompact.splitOn "Pure v7 CDHZ25 compact").length > 1
         && (preZkCompact.splitOn "zero-knowledge").length > 1 do
       throw <| IO.userError s!"unexpected stark-zk compact preflight: {preZkCompact}"
     -- Default compiled IxVM-C legacy preflight without --backend ixvm-a fails closed;
@@ -220,20 +221,31 @@ public def runHost : IO Unit := do
       "already compressed or shrunk"
     rejects home #["compress", toString shrunkAddr, "--mode", "stark-zk"]
       "already compressed or shrunk"
-    -- Truncated and v2 IXSTARK6 envelopes fail closed before loading formal artifacts
-    rejects home #["verify", toString shrunkAddr]
-      "truncated or malformed IXSTARK6 envelope header"
+    -- ALL retired Protocol v6 envelopes (IXSTARK6, IXAIUR2, IXAGGR2, F8 00 00 06) fail closed!
+    let v6RetiredMsg := "Protocol v6"
+    rejects home #["verify", toString shrunkAddr] v6RetiredMsg
     let shrunkV2Addr ← putProof home (Ixon.Proof.ser { claim, proof := v2Prefix })
-    rejects home #["verify", toString shrunkV2Addr] retired
+    rejects home #["verify", toString shrunkV2Addr] v6RetiredMsg
+    let v6Aiur2Addr ← putProof home (Ixon.Proof.ser { claim, proof := "IXAIUR2\x00payload".toUTF8 })
+    rejects home #["verify", toString v6Aiur2Addr] v6RetiredMsg
+    rejects home #["compress", toString v6Aiur2Addr] v6RetiredMsg
+    let v6Aggr2Addr ← putProof home (Ixon.Proof.ser { claim, proof := "IXAGGR2\x00payload".toUTF8 })
+    rejects home #["verify", toString v6Aggr2Addr] v6RetiredMsg
+    rejects home #["verify", "--aggregate", "--root-only", toString v6Aggr2Addr] v6RetiredMsg
+    rejects home #["compress", toString v6Aggr2Addr] v6RetiredMsg
+    let v6F8Addr ← putProof home (Ixon.Proof.ser { claim, proof := ByteArray.mk #[0xF8, 0x00, 0x00, 0x06, 0x00] })
+    rejects home #["verify", toString v6F8Addr] v6RetiredMsg
+    rejects home #["verify", "--aggregate", "--root-only", toString v6F8Addr] v6RetiredMsg
+    rejects home #["compress", toString v6F8Addr] v6RetiredMsg
     let v2CatalogRejected ←
       try
         let _ ← Ix.Cli.FormalAggregate.verifyShrunkProof default shrunkV2Addr
           { claim := Ix.Claim.catalog testHash, proof := v2Prefix } ""
         pure false
       catch e =>
-        pure (decide (((toString e).splitOn retired).length > 1))
+        pure (decide (((toString e).splitOn v6RetiredMsg).length > 1))
     unless v2CatalogRejected do
-      throw <| IO.userError "verifyShrunkProof did not reject a v2 Plonkish envelope"
+      throw <| IO.userError "verifyShrunkProof did not reject a retired Protocol v6 IXSTARK6 envelope"
     rejects home #["legacy", "compress", "--backend", "ixvm-a", toString old, "--aiur-chain", "missing-chain.json",
       "--aiur-gl", "gl.ixa", "--dev-srs"] "cannot be combined"
     -- Legacy pairing flags are rejected on `ix legacy verify` without `--backend ixvm-a`

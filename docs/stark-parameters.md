@@ -1,29 +1,48 @@
-# STARK Parameters, Protocol `v6`, and Concrete Endpoint Security
+# STARK Parameters, Pure Protocol `v7` (128-Bit PQ QROM), and Concrete Endpoint Security
 
-Every production Aiur proof (IxVM claims, the recursive verifier, aggregation,
-and the Endpoint 1 STARK shrinker) is a Protocol `v6` `multi-stark` proof over
-Goldilocks ($\mathbb{F}_p$, $p = 2^{64} - 2^{32} + 1$) with challenges in its
-cubic extension $\mathbb{F}_{p^3} = \mathbb{F}_p[X]/(X^3 - X - 1)$,
-domain-separated BLAKE3 `derive_key` Merkle commitments and Fiat–Shamir
-transcripts, and `FriBatching::Tensor` FRI.
+> **Protocol `v6` Retired in Ix 0.6.0:** Legacy Protocol `v6` ($\mathbb{F}_{p^3}$ + 32-byte BLAKE3-256 STARKs, `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, `mla=1` FRI, and legacy `v6` shrinker pins) has been retired and is rejected fail-closed across all active `ix` proving, aggregation, compression, verification, and wire-admission entry points. **Pure Protocol `v7`** ($\mathbb{F}_{p^5} = \mathbb{F}_p[X]/(X^5 - 3)$ + 64-byte `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8` contractive `CDHZ25` recursion + `FixedIxvmKeyV7` + `< 500 KiB` `CertiWHIR` ZK) is the **SOLE** active STARK protocol in Ix 0.6.0.
 
-This document specifies:
+### Active Pure Protocol `v7` Defaults (`INNER_ARITY16_DEFAULT`)
 
-1. Production Protocol `v6` and `v6-zk` parameters, wire format invariants, and
-   the enforced query-phase 128-bit security floor.
+| Parameter | Active Pure `v7` Value | Scope |
+| --- | --- | --- |
+| Base field | Goldilocks $\mathbb{F}_p$, $p = 2^{64} - 2^{32} + 1$ (2-adicity $32$) | fixed |
+| Extension field | $\mathbb{F}_{p^5} = \mathbb{F}_p[X]/(X^5 - 3)$, $p^5 > 2^{319}$ ($\approx 320.00$ bits) | fixed (`extension_degree = 5`) |
+| Hash / Merkle / Transcript | 64-byte `BLAKE2b-512` (`B2M16`, 128-bit PQ QROM collision / preimage) | fixed |
+| Protocol version | `7` (`v7` transparent `F9 00 00 06`; `v7-zk` hiding `F9 02 00 06`) | fixed (`protocol_version = 7`, key layout `8`) |
+| FRI batching | `FriBatching::Tensor` (multilinear tensor batching) | fixed (`fri_batching = 1`) |
+| `log_blowup` | `3` (rate $\rho = 1/8$, blowup factor $8$) | fixed (`INNER_ARITY16_DEFAULT`) |
+| `max_log_arity` | `4` (arity-16 contractive `CDHZ25` FRI folding; `mla=1` retired fail-closed) | fixed |
+| `log_final_poly_len` | `8` | fixed |
+| `num_queries` | `187` | fixed |
+| `query_proof_of_work_bits` | `28` | fixed |
+| `commit_proof_of_work_bits` | `0` | fixed |
+| `cap_height` | `0` (strictly singleton Merkle roots) | fixed |
+| `stage_1_pinning` | `1` (mandatory Stage-1 OOD pinning before lookup challenges) | fixed |
+| Outer compact ZK compression | `CertiWHIR` (`< 500 KiB` PQ ZK) | active Endpoint 1 |
+
+`tools/formal-aiur.keys` pins the Pure `v7` parameters line (`parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28`) and the Pure `v7` verifying keys for `ixvm-a`, `ixvm-c`, `aggregation-v7`, `aggregation-v7-a`, and `aggregation-v7-c` (with `vk-b2m16`, `*-vk64`, and `*-zk-vk64` 64-byte digests). Any incoming legacy `v6` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, layout-6/7 `Fp^3` VKs, or `mla=1`) envelope or key is rejected fail-closed with an explicit retirement error.
+
+---
+
+## Historical Reference: Retired Protocol `v6` Parameters and Wire Invariants
+
+The sections below document the retired Protocol `v6` ($\mathbb{F}_{p^3}$ + 32-byte BLAKE3) parameter definitions and historical security derivations retained only for formal-audit cross-reference:
+
+1. Retired Protocol `v6` and `v6-zk` parameters, wire format invariants, and
+   the historical query-phase 128-bit classical floor.
 2. FRI soundness estimation with `lake exe fri-security`.
-3. A concrete security-bit calculation and comparison table across the active
-   Ix proof endpoints (**Endpoint 1: Native STARK `v6`/`v6-zk`**, the supported
-   production compact output; **Endpoint 2: BLS12-381 Filecoin $2^{27}$ / EIP-2537**,
-   a legacy demonstration quarantined under `ix legacy` and refused by production
-   `ix verify`; **Endpoint 3: BN254** was removed in Ix 0.6.0 due to ~100-bit
-   exTNFS pairing-curve security margins), clearly separating Lean-4
-   kernel-certified properties from cryptanalytic literature estimates.
+3. A concrete security-bit calculation and comparison table across historical
+   and active proof endpoints (**Active Endpoint 1: Pure `v7` + `CertiWHIR` ZK**;
+   **Quarantined Endpoint 2: BLS12-381 Filecoin $2^{27}$ / EIP-2537** under
+   `ix legacy`; **Retired Protocol `v6`** and **Removed Endpoint 3: BN254**),
+   clearly separating Lean-4 kernel-certified properties from cryptanalytic
+   literature estimates.
 4. How to update parameters safely.
 
 ---
 
-## Protocol `v6` Parameters and Wire Invariants
+## Retired Protocol `v6` Parameters and Wire Invariants (Historical)
 
 ### Production Defaults
 

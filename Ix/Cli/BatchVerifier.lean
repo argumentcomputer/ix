@@ -149,6 +149,7 @@ structure Hooks where
   fixedIxvmKeyAdmissible? : Option (ByteArray → Bool) := none
   tableChecker? : Option TableAdmission.Checker := none
   pureStark? : Option PureStarkVerifier.Backend := none
+  pureV7Stark? : Option PureStarkVerifier.V7Backend := none
   deriving Inhabited
 
 /-- Immutable per-invocation verification mode, policy switches, and executable verifier hooks.

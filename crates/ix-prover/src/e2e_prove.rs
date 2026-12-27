@@ -1,6 +1,10 @@
-//! End-to-end Blackwell GPU / CPU proving, static sharding, and A/B `v6` vs
-//! `v7` vs `v7-zk` benchmarking over canonical 64 B `B2M16` `.ixe` bundles
-//! (`Init.ixe`, `InitStd.ixe`, `Mathlib.ixe`).
+//! End-to-end Blackwell GPU / CPU proving, static sharding, and Pure `v7`
+//! (`F9 00`) vs `v7-zk` (`F9 02`) benchmarking over canonical 64 B `B2M16`
+//! `.ixe` bundles (`Init.ixe`, `InitStd.ixe`, `Mathlib.ixe`).
+//!
+//! Legacy Protocol `v6` (`Fp^3` + BLAKE3) was retired in `Ix 0.6.0`; any
+//! `--protocol v6` or `bench-v6-v7` invocation fails closed with an explicit
+//! retirement error.
 
 use std::{
   fs,
@@ -9,10 +13,7 @@ use std::{
   time::Instant,
 };
 
-use aiur::trace::stark::{
-  ShardFeed, V7Retention,
-  planning::{Options, RetentionPolicy},
-};
+use aiur::trace::stark::{ShardFeed, V7Retention, planning::Options};
 use ix_common::address::Address;
 use ixon::{
   Env,
@@ -20,18 +21,17 @@ use ixon::{
   shard_claim::{inert_users, owned_per_shard, outside_logic_at, shard_check_env_claim},
   witness::claim_context,
 };
-use multi_stark::{p3_field::PrimeField64, types::Val};
+use multi_stark::types::Val;
 use record_pool::RecordPool;
 use serde_json::{Value, json};
 
 use crate::{
   aggregate::{
-    FormalV7Config, LaneConfig, LaneResult, execute_ixvm_claim_record,
-    prove_lanes, prove_lanes_v7,
+    FormalV7Config, LaneConfig, execute_ixvm_claim_record, parse_protocol_mode,
+    prove_lanes_v7,
   },
   load_program,
   protocol::ProtocolMode,
-  system::{ProtocolParameters, System},
   v7::{
     DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem, configured_v7_params,
     configured_v7_retention, configured_v7_shard_max_rows_for_device,
@@ -420,20 +420,15 @@ pub fn run_e2e_prove(
       "--out-dir" => out_dir = Some(PathBuf::from(args.next().ok_or("--out-dir requires dir")?)),
       "--store-dir" => store_dir = Some(PathBuf::from(args.next().ok_or("--store-dir requires dir")?)),
       "--protocol" => {
-        let s = args.next().ok_or("--protocol requires v7|v7-zk|v6")?;
-        protocol = match s.to_ascii_lowercase().as_str() {
-          "v6" => ProtocolMode::V6,
-          "v7" | "f900" => ProtocolMode::V7,
-          "v7-zk" | "v7zk" | "f902" => ProtocolMode::V7Zk,
-          other => return Err(format!("unknown --protocol {other:?}")),
-        };
+        let s = args.next().ok_or("--protocol requires v7|v7-zk")?;
+        protocol = parse_protocol_mode(&s)?;
       },
       "--v7-arity" => {
-        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        let s = args.next().ok_or("--v7-arity requires 16|8")?;
         v7_params = parse_v7_arity(&s)?;
       },
       "--v7-params" => {
-        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        let s = args.next().ok_or("--v7-params requires arity16|arity8|ep1")?;
         v7_params = parse_v7_params(&s)?;
       },
       "--v7-max-cells" => {
@@ -570,7 +565,7 @@ pub fn run_e2e_prove(
   // runs cleanly out of the box while keeping 25% OS headroom.
   let effective_max_ram_bytes = if max_ram_gib > 0 {
     max_ram_gib.saturating_mul(1usize << 30)
-  } else if matches!(protocol, ProtocolMode::V7 | ProtocolMode::V7Zk) {
+  } else {
     aiur::trace::stark::planning::default_budget()
       .map(|half_ram| {
         let target = half_ram.saturating_mul(3) / 2;
@@ -578,8 +573,6 @@ pub fn run_e2e_prove(
         usize::try_from(target.min(cap)).unwrap_or(usize::MAX)
       })
       .unwrap_or(0)
-  } else {
-    0
   };
 
   let lane_cfg = LaneConfig {
@@ -816,228 +809,6 @@ pub fn run_e2e_prove(
         "vram_total_mib": vram.map(|(_, t)| t),
       })
     },
-    ProtocolMode::V6 => {
-      let params = ProtocolParameters::default();
-      let ixvm_sys = System::prepare(&ixvm_prog, params)?;
-      let aggr_sys = System::prepare(&aggr_prog, params)?;
-      let t_run = Instant::now();
-      let result = prove_lanes(&lane_cfg, &env, &ixvm_sys, &aggr_sys)?;
-      let prove_wall_s = t_run.elapsed().as_secs_f64();
-
-      fs::write(out_dir.join("ixvm.vk.bin"), ixvm_sys.key())
-        .map_err(|e| e.to_string())?;
-      fs::write(out_dir.join("aggr.vk.bin"), aggr_sys.key())
-        .map_err(|e| e.to_string())?;
-
-      let mut v6_verify_ms = 0.0f64;
-      let mut v6_tamper_rejected = false;
-      let mut v6_root_kind = "none";
-      let mut bind_vk_digest = *Address::hash(aggr_sys.key()).as_bytes();
-      let mut bind_claim_digest = [0u8; 64];
-
-      let (root_addr, trace_shards, root_proof_bytes, root_claim_bytes) =
-        match result {
-          LaneResult::Root(addr, shards) => {
-            let raw = aggregate_controller::store::read_store(&store_dir, &addr)?;
-            let wrapper = aggregate_controller::store::decode_wrapper(&raw)?;
-            let mut claim_bytes = Vec::new();
-            wrapper.claim.put(&mut claim_bytes);
-            fs::write(out_dir.join("root_v6_wrapper.bin"), &raw)
-              .map_err(|e| e.to_string())?;
-            fs::write(out_dir.join("root_v6_proof.bin"), &wrapper.proof)
-              .map_err(|e| e.to_string())?;
-            fs::write(out_dir.join("root_claim.bin"), &claim_bytes)
-              .map_err(|e| e.to_string())?;
-
-            use aggregate_controller::Identity as _;
-            let ixvm_entry = ixvm::resolve_entry(ixvm_prog.checked())?;
-            let aggr_entry = crate::aggregate::AGGR_ENTRY;
-            let ixvm_id = ixvm_sys.identity(ixvm_entry, 8)?;
-            let aggr_id = aggr_sys.identity(aggr_entry, 16)?;
-            let identity = aggregate_controller::protocol::WordIdentity::new(
-              ixvm_id.call_channel,
-              ixvm_sys.key(),
-              ixvm_id.function_index,
-              aggr_sys.key(),
-              aggr_id.function_index,
-              aiur::trace::stark::fri_parameter_bytes(params.into()),
-            );
-
-            let (kind, raw_proof) = if let Some(p) =
-              wrapper.proof.strip_prefix(crate::aggregate::AGGR_MAGIC)
-            {
-              (aggregate_controller::protocol::ChildKind::Aggr, p)
-            } else if let Some(p) =
-              wrapper.proof.strip_prefix(crate::aggregate::IXVM_MAGIC)
-            {
-              (aggregate_controller::protocol::ChildKind::Ixvm, p)
-            } else {
-              return Err("root v6 proof has unexpected magic".into());
-            };
-            let outer = identity.outer_claim(kind, &claim_bytes);
-            let claims_bytes = identity.claims_bytes(&outer);
-            fs::write(out_dir.join("root_claims.bin"), &claims_bytes)
-              .map_err(|e| e.to_string())?;
-            fs::write(out_dir.join("root_v6_raw_proof.bin"), raw_proof)
-              .map_err(|e| e.to_string())?;
-
-            let (verify_sys, verify_entry, vk_b) = match kind {
-              aggregate_controller::protocol::ChildKind::Aggr => {
-                v6_root_kind = "aggr";
-                (&aggr_sys, aggr_entry, aggr_sys.key())
-              },
-              aggregate_controller::protocol::ChildKind::Ixvm => {
-                v6_root_kind = "ixvm";
-                (&ixvm_sys, ixvm_entry, ixvm_sys.key())
-              },
-            };
-            let verify_args = &outer[2..];
-            let t_v = Instant::now();
-            verify_sys.verify(verify_entry, verify_args, raw_proof)?;
-            v6_verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-
-            // Negative controls: 1-bit tamper in proof + 1-bit tamper in args.
-            let mut bad_proof = raw_proof.to_vec();
-            let mid = bad_proof.len() / 2;
-            bad_proof[mid] ^= 1;
-            if verify_sys.verify(verify_entry, verify_args, &bad_proof).is_ok() {
-              return Err("CONTROL FAILED: v6 root verifier accepted tampered proof".into());
-            }
-            let mut bad_args = verify_args.to_vec();
-            bad_args[0] ^= 1;
-            if verify_sys.verify(verify_entry, &bad_args, raw_proof).is_ok() {
-              return Err("CONTROL FAILED: v6 root verifier accepted tampered claim".into());
-            }
-            v6_tamper_rejected = true;
-            bind_vk_digest = *Address::hash(vk_b).as_bytes();
-            bind_claim_digest = *Address::hash(&claims_bytes).as_bytes();
-            eprintln!(
-              "[e2e-prove] v6 root ({v6_root_kind}) verified in {:.1}ms ({} B, tamper=REJECT)",
-              v6_verify_ms,
-              raw_proof.len(),
-            );
-            (addr.hex(), shards, wrapper.proof.len(), claim_bytes)
-          },
-          LaneResult::Claims(list) => {
-            (format!("claims-only({})", list.len()), list.len(), 0, Vec::new())
-          },
-        };
-
-      // Terminal `< 500 KiB` CertiWHIR proofs (CDHZ25 and/or v7-J) bound to the verified root!
-      let mut whir_reports = Vec::new();
-      if let Some(wmode) = whir_mode
-        && v6_tamper_rejected
-      {
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
-        for preset in whir_preset.presets() {
-          let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow)
-            .with_device(wdev);
-          let t_w = Instant::now();
-          let wproof = prove_terminal_root(
-            &wcfg,
-            &bind_vk_digest,
-            &bind_claim_digest,
-            Some(&zk_seed),
-          )?;
-          let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
-          let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
-          if vroot != wproof.root0 {
-            return Err("CertiWHIR verify root0 mismatch".into());
-          }
-          let mut bad = wproof.proof.clone();
-          if let Some(last) = bad.last_mut() {
-            *last ^= 1;
-          }
-          if verify_hop4(&wcfg, &bad).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
-          }
-          let other_mode = match wmode {
-            WhirMode::Transparent => WhirMode::Zk,
-            WhirMode::Zk => WhirMode::Transparent,
-          };
-          let other_cfg = WhirConfig::from_preset(preset, other_mode, whir_qpow);
-          if verify_hop4(&other_cfg, &wproof.proof).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
-          }
-          let tag = match preset {
-            WhirPreset::Cdhz25 => "cdhz25",
-            WhirPreset::V7J => "v7j",
-          };
-          let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
-          let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
-          fs::write(out_dir.join(&fname), &wproof.proof)
-            .map_err(|e| e.to_string())?;
-          eprintln!(
-            "[e2e-prove] CertiWHIR {} {} (qpow={}, dev={}): {} B ({:.2} KiB < 500 KiB), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
-            preset.name(),
-            wmode.label(),
-            whir_qpow,
-            wdev.label(),
-            wproof.proof.len(),
-            wproof.proof.len() as f64 / 1024.0,
-            wproof.stats.prove_ms,
-            w_wall_ms,
-            vms,
-          );
-          whir_reports.push(json!({
-            "file": fname,
-            "preset": preset.name(),
-            "mode": wmode.label(),
-            "qpow": whir_qpow,
-            "device": wdev.label(),
-            "proof_bytes": wproof.proof.len(),
-            "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_500_kib": wproof.proof.len() < WHIR_MAX_PROOF_BYTES,
-            "prove_ms": wproof.stats.prove_ms,
-            "wall_ms": w_wall_ms,
-            "verify_ms": vms,
-            "root0_hex": hex_digest64(&wproof.root0),
-            "tamper_rejected": true,
-            "cross_mode_rejected": true,
-          }));
-        }
-      }
-
-      let vram = cuda_vram_info(device);
-      json!({
-        "protocol": "v6",
-        "root_kind": v6_root_kind,
-        "ixe": ixe_path.display().to_string(),
-        "ixes": ixes_path.display().to_string(),
-        "ixvm_executor": ixvm_prog.executor_name(),
-        "aggr_executor": aggr_prog.executor_name(),
-        "total_consts": env.consts.len(),
-        "safe_consts": safe_consts,
-        "outside_logic_consts": unsafe_consts,
-        "manifest_shards": manifest.shards.len(),
-        "non_empty_shards": non_empty_shards,
-        "root_address": root_addr,
-        "root_claim_b2m16": if root_claim_bytes.is_empty() {
-          String::new()
-        } else {
-          Address::hash(&root_claim_bytes).hex()
-        },
-        "ixvm_vk_bytes": ixvm_sys.key().len(),
-        "ixvm_vk_blake3": blake3::hash(ixvm_sys.key()).to_hex().to_string(),
-        "ixvm_vk_b2m16": Address::hash(ixvm_sys.key()).hex(),
-        "aggr_vk_bytes": aggr_sys.key().len(),
-        "aggr_vk_blake3": blake3::hash(aggr_sys.key()).to_hex().to_string(),
-        "aggr_vk_b2m16": Address::hash(aggr_sys.key()).hex(),
-        "root_v6_proof_bytes": root_proof_bytes,
-        "root_v6_rust_verify_ms": v6_verify_ms,
-        "root_v6_tamper_rejected": v6_tamper_rejected,
-        "claim_trace_shards": trace_shards,
-        "load_ms": load_ms,
-        "prove_wall_s": prove_wall_s,
-        "total_wall_s": t_total.elapsed().as_secs_f64(),
-        "terminal_whir": whir_reports,
-        "rss_cur_mib": rss_cur_mib(),
-        "rss_hwm_mib": rss_hwm_mib(),
-        "vram_used_mib": vram.map(|(u, _)| u),
-        "vram_total_mib": vram.map(|(_, t)| t),
-      })
-    },
   };
 
   let summary_path = out_dir.join("summary.json");
@@ -1083,9 +854,19 @@ fn decode_claims_vals(buf: &[u8]) -> Result<Vec<Vec<Val>>, String> {
   Ok(out)
 }
 
-/// `ix-prover bench-v6-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--shards 0,1,...] [--max-shards K] [--device D] [--assume-binding] [--skip-v7-zk] [--out-json PATH]`
-#[allow(clippy::too_many_lines)]
+/// Retired `bench-v6-v7` subcommand (fails closed).
 pub fn run_bench_v6_v7(
+  _args: impl Iterator<Item = String>,
+) -> Result<(), String> {
+  Err(
+    "`ix-prover bench-v6-v7` was retired with Protocol v6 in Ix 0.6.0; use `ix-prover bench-v7`"
+      .into(),
+  )
+}
+
+/// `ix-prover bench-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--assume-binding] [--skip-v7-zk] [--out-json PATH]`
+#[allow(clippy::too_many_lines)]
+pub fn run_bench_v7(
   mut args: impl Iterator<Item = String>,
 ) -> Result<(), String> {
   let mut ixe_path: Option<PathBuf> = None;
@@ -1124,11 +905,11 @@ pub fn run_bench_v6_v7(
         device = parse_device_arg(&s)?;
       },
       "--v7-arity" => {
-        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        let s = args.next().ok_or("--v7-arity requires 16|8")?;
         v7_params = parse_v7_arity(&s)?;
       },
       "--v7-params" => {
-        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        let s = args.next().ok_or("--v7-params requires arity16|arity8|ep1")?;
         v7_params = parse_v7_params(&s)?;
       },
       "--assume-binding" => assume_binding = true,
@@ -1138,7 +919,7 @@ pub fn run_bench_v6_v7(
         out_json = Some(PathBuf::from(args.next().ok_or("--out-json requires path")?));
       },
       other => {
-        return Err(format!("unknown flag {other} for `ix-prover bench-v6-v7`"));
+        return Err(format!("unknown flag {other} for `ix-prover bench-v7`"));
       },
     }
   }
@@ -1176,7 +957,7 @@ pub fn run_bench_v6_v7(
         .collect();
       by_size.sort_unstable();
       eprintln!(
-        "[bench-v6-v7] smallest shards (owned_consts, shard_id): {:?}",
+        "[bench-v7] smallest shards (owned_consts, shard_id): {:?}",
         &by_size[..by_size.len().min(10)]
       );
       by_size.into_iter().take(k).map(|(_, id)| id).collect()
@@ -1193,8 +974,6 @@ pub fn run_bench_v6_v7(
   let pool = RecordPool::new(192usize << 30, 1usize << 20);
   let role_maps_cache = Mutex::new(None);
 
-  // Execute all selected shards ONCE so v6, v7, and v7-zk prove the EXACT same
-  // certified IxVM-C execution records!
   let mut records = Vec::new();
   for sid in &selected_ids {
     let idx = usize::try_from(*sid).map_err(|_| "shard id overflow")?;
@@ -1225,7 +1004,7 @@ pub fn run_bench_v6_v7(
     .map_err(String::from)?;
     let exec_ms = t_exec.elapsed().as_secs_f64() * 1000.0;
     eprintln!(
-      "[bench-v6-v7] shard {sid}: owned={} consts, exec={:.1}ms, instructions={}",
+      "[bench-v7] shard {sid}: owned={} consts, exec={:.1}ms, instructions={}",
       owned.len(),
       exec_ms,
       rec.instructions,
@@ -1237,80 +1016,16 @@ pub fn run_bench_v6_v7(
   let max_rows =
     configured_v7_shard_max_rows_for_device(device).unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
   let retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
-  let zk_seed: [u8; 32] = *blake3::hash(b"ix-0.6-bench-v6-v7-zk-seed").as_bytes();
+  let zk_seed: [u8; 32] = *blake3::hash(b"ix-0.6-bench-v7-zk-seed").as_bytes();
 
-  // Pass 1: Protocol v6
-  let mut v6_results: Vec<Value> = Vec::with_capacity(records.len());
-  {
-    let t_prep = Instant::now();
-    let sys_v6 = System::prepare(&ixvm_prog, ProtocolParameters::default())?;
-    let prover_v6 = sys_v6.prover(device)?;
-    eprintln!(
-      "[bench-v6-v7] prepared v6 system+prover (device={device:?}, {} circuits) in {:.1}ms",
-      prover_v6.system().circuits.len(),
-      t_prep.elapsed().as_secs_f64() * 1000.0,
-    );
-    let plan_opts = Options {
-      device,
-      retention: RetentionPolicy::Regenerate,
-      ..Options::default()
-    };
-    for (sid, owned_n, exec_ms, args, rec, _) in &records {
-      let t_all = Instant::now();
-      let plan = prover_v6.plan_batch(rec, &plan_opts)?;
-      let layout = plan.layout.as_ref().ok_or("v6 plan missing layout")?;
-      let run = prover_v6.prove_incremental_timed(
-        rec,
-        ixvm_entry,
-        args,
-        &rec.output,
-        layout,
-        plan.retention(),
-        plan.pipelined,
-      )?;
-      let wall_ms = t_all.elapsed().as_secs_f64() * 1000.0;
-      let proof_bytes = run.proof.to_bytes().map_err(|e| e.to_string())?;
-      let t_v = Instant::now();
-      let arg_u64s: Vec<u64> =
-        args.iter().map(PrimeField64::as_canonical_u64).collect();
-      sys_v6.verify(ixvm_entry, &arg_u64s, &proof_bytes)?;
-      let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-      eprintln!(
-        "[bench-v6-v7] v6 shard {sid} (owned={owned_n}): shards={}, wall={:.1}ms (trace={:.1}ms, prove={:.1}ms), verify={:.1}ms, proof={}B",
-        run.proof.proofs.len(),
-        wall_ms,
-        run.trace_seconds * 1000.0,
-        run.proving_seconds * 1000.0,
-        verify_ms,
-        proof_bytes.len(),
-      );
-      v6_results.push(json!({
-        "shard_id": sid,
-        "owned_consts": owned_n,
-        "exec_ms": exec_ms,
-        "trace_shards": run.proof.proofs.len(),
-        "trace_ms": run.trace_seconds * 1000.0,
-        "prove_ms": run.proving_seconds * 1000.0,
-        "wall_ms": wall_ms,
-        "verify_ms": verify_ms,
-        "proof_bytes": proof_bytes.len(),
-      }));
-    }
-    drop(prover_v6);
-    release_cuda_if_enabled(device);
-  }
-
-  // Pass 2: Protocol v7 (F9 00)
+  // Pass 1: Protocol v7 (F9 00)
   let mut v7_results: Vec<Value> = Vec::with_capacity(records.len());
   {
     let t_prep = Instant::now();
-    let sys_v7 = V7System::prepare_batch_on_device(
-      &ixvm_prog,
-      v7_params,
-      device,
-    )?;
+    let sys_v7 = V7System::prepare_batch_on_device(&ixvm_prog, v7_params, device)?;
     eprintln!(
-      "[bench-v6-v7] prepared v7 batch system (device={device:?}, {} circuits) in {:.1}ms",
+      "[bench-v7] prepared v7 batch system ({}, device={device:?}, {} circuits) in {:.1}ms",
+      v7_params_label(v7_params),
       sys_v7.circuits(),
       t_prep.elapsed().as_secs_f64() * 1000.0,
     );
@@ -1336,7 +1051,7 @@ pub fn run_bench_v6_v7(
       sys_v7.verify_envelope(ixvm_entry, args, &rec.output, env_bytes)?;
       let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
       eprintln!(
-        "[bench-v6-v7] v7 shard {sid} (owned={owned_n}): shards={}, wall={:.1}ms (trace={:.1}ms, prove={:.1}ms), verify={:.1}ms, proof={}B, env={}B",
+        "[bench-v7] v7 shard {sid} (owned={owned_n}): shards={}, wall={:.1}ms (trace={:.1}ms, prove={:.1}ms), verify={:.1}ms, proof={}B, env={}B",
         streamed.proven.proof.proofs.len(),
         wall_ms,
         streamed.run.trace_seconds * 1000.0,
@@ -1361,17 +1076,14 @@ pub fn run_bench_v6_v7(
     release_cuda_if_enabled(device);
   }
 
-  // Pass 3: Protocol v7-zk (F9 02)
+  // Pass 2: Protocol v7-zk (F9 02)
   let mut v7zk_results: Vec<Value> = Vec::with_capacity(records.len());
   if !skip_v7_zk {
     let t_prep = Instant::now();
-    let sys_v7zk = V7ZkSystem::prepare_on_device(
-      &ixvm_prog,
-      v7_params,
-      device,
-    )?;
+    let sys_v7zk = V7ZkSystem::prepare_on_device(&ixvm_prog, v7_params, device)?;
     eprintln!(
-      "[bench-v6-v7] prepared v7-zk system (device={device:?}, {} circuits) in {:.1}ms",
+      "[bench-v7] prepared v7-zk system ({}, device={device:?}, {} circuits) in {:.1}ms",
+      v7_params_label(v7_params),
       sys_v7zk.circuits(),
       t_prep.elapsed().as_secs_f64() * 1000.0,
     );
@@ -1394,7 +1106,7 @@ pub fn run_bench_v6_v7(
           sys_v7zk.verify_envelope(ixvm_entry, args, &rec.output, env_bytes)?;
           let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
           eprintln!(
-            "[bench-v6-v7] v7-zk shard {sid} (owned={owned_n}): wall={:.1}ms (wit={:.1}ms, prove={:.1}ms), verify={:.1}ms, proof={}B, env={}B",
+            "[bench-v7] v7-zk shard {sid} (owned={owned_n}): wall={:.1}ms (wit={:.1}ms, prove={:.1}ms), verify={:.1}ms, proof={}B, env={}B",
             wall_ms,
             proven.witness_ms,
             proven.prove_ms,
@@ -1414,7 +1126,7 @@ pub fn run_bench_v6_v7(
           }));
         },
         Err(err) => {
-          eprintln!("[bench-v6-v7] v7-zk shard {sid} skipped/error: {err}");
+          eprintln!("[bench-v7] v7-zk shard {sid} skipped/error: {err}");
           v7zk_results.push(json!({
             "shard_id": sid,
             "ok": false,
@@ -1430,24 +1142,21 @@ pub fn run_bench_v6_v7(
 
   let mut combined = Vec::with_capacity(records.len());
   for i in 0..records.len() {
-    let v6_wall = v6_results[i]["wall_ms"].as_f64().unwrap_or(0.0);
     let v7_wall = v7_results[i]["wall_ms"].as_f64().unwrap_or(0.0);
-    let v7zk_wall = v7zk_results
-      .get(i)
-      .and_then(|v| v["wall_ms"].as_f64());
+    let v7zk_wall = v7zk_results.get(i).and_then(|v| v["wall_ms"].as_f64());
     combined.push(json!({
       "shard_id": records[i].0,
       "owned_consts": records[i].1,
       "exec_ms": records[i].2,
-      "v6": v6_results[i],
       "v7": v7_results[i],
       "v7_zk": v7zk_results.get(i).cloned().unwrap_or(Value::Null),
-      "v7_vs_v6_ratio": if v6_wall > 0.0 { v7_wall / v6_wall } else { 0.0 },
-      "v7zk_vs_v6_ratio": v7zk_wall.map(|w| if v6_wall > 0.0 { w / v6_wall } else { 0.0 }),
+      "v7zk_vs_v7_ratio": v7zk_wall.map(|w| if v7_wall > 0.0 { w / v7_wall } else { 0.0 }),
     }));
   }
 
   let report = json!({
+    "protocol": "v7",
+    "v7_params_label": v7_params_label(v7_params),
     "ixe": ixe_path.display().to_string(),
     "ixes": ixes_path.display().to_string(),
     "ixvm": ixvm_path.display().to_string(),
@@ -1599,13 +1308,12 @@ pub fn run_submanifest(
   Ok(())
 }
 
-/// `ix-prover subtree-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk|v6] [--subtree-slot S | --auto-leaves MIN..MAX [--min-subjects N] [--max-subjects M]] ...`
+/// `ix-prover subtree-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk] [--subtree-slot S | --auto-leaves MIN..MAX [--min-subjects N] [--max-subjects M]] ...`
 #[allow(clippy::too_many_lines)]
 pub fn run_subtree_prove(
   mut args: impl Iterator<Item = String>,
 ) -> Result<(), String> {
   use aggregate_controller::{
-    Identity as _,
     plan::{PlanOp, build_statement_specs},
     prepare::prepare_run,
   };
@@ -1615,7 +1323,7 @@ pub fn run_subtree_prove(
   let mut aggr_path: Option<PathBuf> = None;
   let mut out_dir: Option<PathBuf> = None;
   let mut store_dir: Option<PathBuf> = None;
-  let mut protocol = ProtocolMode::V6;
+  let mut protocol = ProtocolMode::V7;
   let mut device: Option<i32> = if cfg!(feature = "cuda") { Some(0) } else { None };
   let mut exec_jobs: usize = 4;
   let mut subtree_slot: Option<usize> = None;
@@ -1642,20 +1350,15 @@ pub fn run_subtree_prove(
       "--out-dir" => out_dir = Some(PathBuf::from(args.next().ok_or("--out-dir requires dir")?)),
       "--store-dir" => store_dir = Some(PathBuf::from(args.next().ok_or("--store-dir requires dir")?)),
       "--protocol" => {
-        let s = args.next().ok_or("--protocol requires v7|v7-zk|v6")?;
-        protocol = match s.to_ascii_lowercase().as_str() {
-          "v6" => ProtocolMode::V6,
-          "v7" | "f900" => ProtocolMode::V7,
-          "v7-zk" | "v7zk" | "f902" => ProtocolMode::V7Zk,
-          other => return Err(format!("unknown --protocol {other:?}")),
-        };
+        let s = args.next().ok_or("--protocol requires v7|v7-zk")?;
+        protocol = parse_protocol_mode(&s)?;
       },
       "--v7-arity" => {
-        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        let s = args.next().ok_or("--v7-arity requires 16|8")?;
         v7_params = parse_v7_arity(&s)?;
       },
       "--v7-params" => {
-        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        let s = args.next().ok_or("--v7-params requires arity16|arity8|ep1")?;
         v7_params = parse_v7_params(&s)?;
       },
       "--v7-max-cells" => {
@@ -2022,161 +1725,6 @@ pub fn run_subtree_prove(
         "vram_used_mib": vram.map(|(u, _)| u),
       })
     },
-    ProtocolMode::V6 => {
-      let params = ProtocolParameters::default();
-      let ixvm_sys = System::prepare(&ixvm_prog, params)?;
-      let aggr_sys = System::prepare(&aggr_prog, params)?;
-      let t_leaves = Instant::now();
-      let res = prove_lanes(&lane_cfg, &env, &ixvm_sys, &aggr_sys)?;
-      let leaves_wall_s = t_leaves.elapsed().as_secs_f64();
-      let claim_addrs: Vec<Address> = match res {
-        LaneResult::Claims(list) => list.into_iter().map(|(_, a)| a).collect(),
-        LaneResult::Root(addr, _) => vec![addr],
-      };
-      let aggr_cfg = crate::aggregate::AggregateConfig {
-        manifest: ixes_path.clone(),
-        proofs: claim_addrs,
-        lanes: 1,
-        device,
-        exec_ahead: 0,
-        structural_above: 0,
-        reprove_slot: None,
-        subtree: Some(target_slot),
-        plan_only: false,
-        use_cache: true,
-        write_outputs: true,
-        wrap_root: false,
-        assume_binding,
-        binding_proof: None,
-        options: Options::default(),
-        store_dir: Some(store_dir.clone()),
-      };
-      let t_aggr = Instant::now();
-      let output = crate::aggregate::aggregate(
-        &aggr_cfg,
-        &env,
-        &ixvm_sys,
-        &aggr_sys,
-        None,
-      )?
-      .ok_or("v6 subtree aggregate returned none")?;
-      let aggr_wall_s = t_aggr.elapsed().as_secs_f64();
-
-      fs::write(out_dir.join("ixvm.vk.bin"), ixvm_sys.key()).map_err(|e| e.to_string())?;
-      fs::write(out_dir.join("aggr.vk.bin"), aggr_sys.key()).map_err(|e| e.to_string())?;
-      let raw = match output.wrapper {
-        Some(b) => b,
-        None => aggregate_controller::store::read_store(&store_dir, &output.address)?,
-      };
-      let wrapper = aggregate_controller::store::decode_wrapper(&raw)?;
-      let mut claim_bytes = Vec::new();
-      wrapper.claim.put(&mut claim_bytes);
-      fs::write(out_dir.join("root_v6_wrapper.bin"), &raw).map_err(|e| e.to_string())?;
-      fs::write(out_dir.join("root_v6_proof.bin"), &wrapper.proof).map_err(|e| e.to_string())?;
-      fs::write(out_dir.join("root_claim.bin"), &claim_bytes).map_err(|e| e.to_string())?;
-
-      let ixvm_entry = ixvm::resolve_entry(ixvm_prog.checked())?;
-      let aggr_entry = crate::aggregate::AGGR_ENTRY;
-      let ixvm_id = ixvm_sys.identity(ixvm_entry, 8)?;
-      let aggr_id = aggr_sys.identity(aggr_entry, 16)?;
-      let identity = aggregate_controller::protocol::WordIdentity::new(
-        ixvm_id.call_channel,
-        ixvm_sys.key(),
-        ixvm_id.function_index,
-        aggr_sys.key(),
-        aggr_id.function_index,
-        aiur::trace::stark::fri_parameter_bytes(params.into()),
-      );
-      let raw_proof = wrapper
-        .proof
-        .strip_prefix(crate::aggregate::AGGR_MAGIC)
-        .ok_or("subtree v6 root missing AGGR_MAGIC")?;
-      let outer = identity.outer_claim(
-        aggregate_controller::protocol::ChildKind::Aggr,
-        &claim_bytes,
-      );
-      let claims_bytes = identity.claims_bytes(&outer);
-      fs::write(out_dir.join("root_claims.bin"), &claims_bytes).map_err(|e| e.to_string())?;
-      fs::write(out_dir.join("root_v6_raw_proof.bin"), raw_proof).map_err(|e| e.to_string())?;
-      let t_v = Instant::now();
-      aggr_sys.verify(aggr_entry, &outer[2..], raw_proof)?;
-      let v6_verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-      let mut bad = raw_proof.to_vec();
-      let mid = bad.len() / 2;
-      bad[mid] ^= 1;
-      if aggr_sys.verify(aggr_entry, &outer[2..], &bad).is_ok() {
-        return Err("CONTROL FAILED: v6 subtree verifier accepted tamper".into());
-      }
-
-      let bind_vk_digest = *Address::hash(aggr_sys.key()).as_bytes();
-      let bind_claim_digest = *Address::hash(&claims_bytes).as_bytes();
-      let mut whir_reports = Vec::new();
-      if let Some(wmode) = whir_mode {
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
-        for preset in whir_preset.presets() {
-          let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow).with_device(wdev);
-          let t_w = Instant::now();
-          let wproof = prove_terminal_root(&wcfg, &bind_vk_digest, &bind_claim_digest, Some(&zk_seed))?;
-          let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
-          let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
-          if vroot != wproof.root0 {
-            return Err("CertiWHIR verify root0 mismatch".into());
-          }
-          let mut bad_w = wproof.proof.clone();
-          if let Some(last) = bad_w.last_mut() {
-            *last ^= 1;
-          }
-          if verify_hop4(&wcfg, &bad_w).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted tamper".into());
-          }
-          let tag = match preset {
-            WhirPreset::Cdhz25 => "cdhz25",
-            WhirPreset::V7J => "v7j",
-          };
-          let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
-          let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
-          fs::write(out_dir.join(&fname), &wproof.proof).map_err(|e| e.to_string())?;
-          whir_reports.push(json!({
-            "file": fname,
-            "preset": preset.name(),
-            "mode": wmode.label(),
-            "qpow": whir_qpow,
-            "device": wdev.label(),
-            "proof_bytes": wproof.proof.len(),
-            "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_500_kib": wproof.proof.len() < WHIR_MAX_PROOF_BYTES,
-            "prove_ms": wproof.stats.prove_ms,
-            "wall_ms": w_wall_ms,
-            "verify_ms": vms,
-            "root0_hex": hex_digest64(&wproof.root0),
-            "tamper_rejected": true,
-          }));
-        }
-      }
-      let vram = cuda_vram_info(device);
-      json!({
-        "protocol": "v6",
-        "ixe": ixe_path.display().to_string(),
-        "ixes": ixes_path.display().to_string(),
-        "subtree_slot": target_slot,
-        "leaf_ids": leaf_ids,
-        "leaf_count": leaf_ids.len(),
-        "subtree_subjects": subtree_subjects,
-        "subtree_joins": subtree_joins,
-        "root_address": output.address.hex(),
-        "root_claim_b2m16": Address::hash(&claim_bytes).hex(),
-        "root_v6_proof_bytes": wrapper.proof.len(),
-        "root_v6_rust_verify_ms": v6_verify_ms,
-        "root_v6_tamper_rejected": true,
-        "leaves_wall_s": leaves_wall_s,
-        "aggr_wall_s": aggr_wall_s,
-        "total_wall_s": t_total.elapsed().as_secs_f64(),
-        "terminal_whir": whir_reports,
-        "rss_hwm_mib": rss_hwm_mib(),
-        "vram_used_mib": vram.map(|(u, _)| u),
-      })
-    },
   };
   let summary_path = out_dir.join("summary.json");
   let pretty =
@@ -2189,21 +1737,45 @@ pub fn run_subtree_prove(
 #[cfg(test)]
 mod mathlib_diag_tests {
   use super::*;
-  use crate::aggregate::{execute_aggr_streams, select_ixvm_vk_mode};
-  use aggregate_controller::{
-    protocol::{ChildKind, allowed_blob, packed_digest},
-    statement::{CanonicalTree, ShardSet, Statement, SubjectTree},
-    streams::{self, Child, Keys},
-  };
+  use crate::system::{ProtocolParameters, System};
   use aiur::trace::stark::planning::default_device_cells_for_vram;
   use ixon::shard::{
     IXVM_A_RECORD_STORAGE_FACTOR, RECORD_STORAGE_FACTOR, ShardOrder,
     build_static_manifest, count_f52_backward_edges, measure_partition_overhead,
     predicted_record_bytes, static_block_profile,
   };
-  use ixvm::fft::{FftSummary, giga, pct, trace_chip_gpu_eligible};
-  use rustc_hash::FxHashMap;
+  use ixvm::fft::{FftSummary, giga, trace_chip_gpu_eligible};
   use std::collections::HashSet;
+
+  #[test]
+  fn cli_rejects_retired_v6_flags_and_subcommands_fail_closed() {
+    let e1 = run_e2e_prove(["--protocol", "v6"].into_iter().map(str::to_owned))
+      .unwrap_err();
+    assert!(e1.contains("Protocol v6") && e1.contains("retired"), "{e1}");
+
+    let e2 = run_subtree_prove(
+      ["--protocol", "v6"].into_iter().map(str::to_owned),
+    )
+    .unwrap_err();
+    assert!(e2.contains("Protocol v6") && e2.contains("retired"), "{e2}");
+
+    let e3 = run_bench_v6_v7(std::iter::empty()).unwrap_err();
+    assert!(e3.contains("bench-v6-v7") && e3.contains("retired"), "{e3}");
+
+    let e4 = run_e2e_prove(["--v7-arity", "2"].into_iter().map(str::to_owned))
+      .unwrap_err();
+    assert!(e4.contains("retired"), "{e4}");
+
+    let e5 = run_e2e_prove(
+      ["--v7-params", "inner"].into_iter().map(str::to_owned),
+    )
+    .unwrap_err();
+    assert!(e5.contains("retired"), "{e5}");
+
+    let e6 = run_bench_v7(["--v7-arity", "2"].into_iter().map(str::to_owned))
+      .unwrap_err();
+    assert!(e6.contains("retired"), "{e6}");
+  }
 
   fn gpu_generated_mask(sys: &System) -> Vec<bool> {
     let prog = sys.program();
@@ -2612,351 +2184,5 @@ mod mathlib_diag_tests {
       );
     }
     let _ = default_device_cells_for_vram(Some(vram_96));
-  }
-
-  #[test]
-  fn diag_v6_aggr_profile() {
-    if std::env::var("IX_DIAG_V6_AGGR").as_deref() != Ok("1") {
-      return;
-    }
-    let ixe_path = std::env::var("IX_DIAG_IXE").expect("IX_DIAG_IXE");
-    let ixes_path = std::env::var("IX_DIAG_IXES").expect("IX_DIAG_IXES");
-    let ixvm_path = std::env::var("IX_DIAG_IXVM").expect("IX_DIAG_IXVM");
-    let aggr_path = std::env::var("IX_DIAG_AGGR").expect("IX_DIAG_AGGR");
-
-    let env = Env::get_anon_mmap(Path::new(&ixe_path)).unwrap();
-    let manifest =
-      ShardManifest::from_bytes(&fs::read(&ixes_path).unwrap()).unwrap();
-    let ixvm_prog = load_program(Path::new(&ixvm_path)).unwrap();
-    let aggr_prog = load_program(Path::new(&aggr_path)).unwrap();
-    let ixvm_entry = ixvm::resolve_entry(ixvm_prog.checked()).unwrap();
-    let ixvm_sys =
-      System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
-    let aggr_sys =
-      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
-    let mode =
-      select_ixvm_vk_mode(ixvm_sys.key(), aggr_sys.fixed_ixvm_key()).unwrap();
-    let aggr_gpu_mask = gpu_generated_mask(&aggr_sys);
-    eprintln!(
-      "[diag-aggr] ixvm={} ({}) aggr={} ({}) mode={mode:?} aggr_circuits={} gpu_eligible={}",
-      ixvm_path,
-      ixvm_prog.executor_name(),
-      aggr_path,
-      aggr_prog.executor_name(),
-      aggr_gpu_mask.len(),
-      aggr_gpu_mask.iter().filter(|&&b| b).count(),
-    );
-
-    let blocks_per_shard: Vec<Vec<Address>> =
-      manifest.shards.iter().map(|s| s.blocks.clone()).collect();
-    let owned_all = owned_per_shard(&env, &blocks_per_shard).unwrap();
-    let inert = inert_users(&env);
-    let ctx = claim_context(&env, true).unwrap();
-    let mut ranked: Vec<(u64, usize)> = manifest
-      .shards
-      .iter()
-      .enumerate()
-      .filter(|(i, _)| !owned_all[*i].is_empty())
-      .map(|(i, s)| (s.own_size + s.cross_ingress, i))
-      .collect();
-    ranked.sort_unstable();
-    let mut picked = Vec::new();
-    for &(_, idx) in &ranked {
-      let owned = &owned_all[idx];
-      if let Some((claim, frontier)) =
-        shard_check_env_claim(&ctx, &env, &inert, owned)
-      {
-        picked.push((idx, owned.clone(), claim, frontier));
-        if picked.len() == 2 {
-          break;
-        }
-      }
-    }
-    assert_eq!(picked.len(), 2);
-
-    let pool = RecordPool::new(192usize << 30, 1usize << 20);
-    let role_maps_cache = Mutex::new(None);
-    let mut leaves = Vec::new();
-    for (idx, owned, claim, frontier) in &picked {
-      let res = pool.try_admit().unwrap().unwrap();
-      let (claim_bytes, args, rec) = execute_ixvm_claim_record(
-        &ixvm_prog,
-        ixvm_entry,
-        None,
-        &role_maps_cache,
-        &env,
-        &inert,
-        owned,
-        claim,
-        &res,
-      )
-      .unwrap();
-      let mut sorted_owned: Vec<Address> = owned
-        .iter()
-        .filter(|a| !outside_logic_at(&env, a) && !inert.contains(*a))
-        .cloned()
-        .collect();
-      sorted_owned.sort();
-      sorted_owned.dedup();
-      let tree = SubjectTree::canonical(
-        sorted_owned.clone(),
-        ShardSet::singleton(leaves.len(), 2),
-      )
-      .unwrap();
-      let mut sorted_asm = frontier.clone();
-      sorted_asm.sort();
-      sorted_asm.dedup();
-      let asm = CanonicalTree::from_sorted(sorted_asm).unwrap();
-      let stmt = Statement::new(ctx.clone(), tree, asm);
-      assert_eq!(stmt.claim_bytes, claim_bytes);
-      let stats = ixvm_sys.verifier().execution_statistics(&rec);
-      let fft = FftSummary::from_execution_statistics(&stats);
-      let total_cells = fft.stage1_words + fft.stage2_words + fft.quotient_words;
-      eprintln!(
-        "[diag-aggr] leaf shard {idx}: consts={} insns={} total_cells={:.2}M",
-        owned.len(),
-        rec.instructions,
-        total_cells as f64 / 1e6,
-      );
-      leaves.push((*idx, stmt, sorted_owned, args, rec, total_cells, res));
-    }
-
-    let mut owners = FxHashMap::default();
-    for (slot, (_, _, addrs, _, _, _, _)) in leaves.iter().enumerate() {
-      for a in addrs {
-        owners.insert(a.clone(), slot);
-      }
-    }
-    let out_stmt =
-      Statement::join(&leaves[0].1, &leaves[1].1, false, &owners).unwrap();
-    let ixvm_prover = ixvm_sys.prover(None).unwrap();
-    let allowed = allowed_blob(ixvm_sys.key(), 0, aggr_sys.key(), 0);
-    let keys =
-      Keys { allowed: &allowed, ixvm: ixvm_sys.key(), aggr: aggr_sys.key() };
-    let mut pub_args = packed_digest(&allowed);
-    pub_args.extend(packed_digest(&out_stmt.claim_bytes));
-
-    let gib = (1u64 << 30) as f64;
-    let vram_96 = 96u64 << 30;
-    let empty_gen = vec![false; aggr_gpu_mask.len()];
-
-    for &(case_name, target_leaf_shards) in &[
-      ("1-shard children (1+1)", 1usize),
-      ("4-shard children (4+4)", 4usize),
-    ] {
-      let mut child_proofs = Vec::new();
-      for (idx, stmt, _, args, rec, total_cells, _) in &leaves {
-        let plan_opts = if target_leaf_shards == 1 {
-          Options {
-            single_shard: true,
-            max_ram_bytes: Some(64 << 30),
-            retention: RetentionPolicy::Regenerate,
-            ..Options::default()
-          }
-        } else {
-          let mut chosen_cells =
-            ((*total_cells as f64) / (target_leaf_shards as f64 - 0.35)) as u64;
-          chosen_cells = chosen_cells.max(10_000_000);
-          let mut opts = Options {
-            max_cells: Some(chosen_cells),
-            max_ram_bytes: Some(64 << 30),
-            retention: RetentionPolicy::Regenerate,
-            ..Options::default()
-          };
-          for _ in 0..8 {
-            let p = ixvm_prover.plan_record(rec, &opts, 0).unwrap();
-            if p.shards == target_leaf_shards {
-              break;
-            }
-            if p.shards < target_leaf_shards {
-              chosen_cells = (chosen_cells * 3) / 4;
-            } else {
-              chosen_cells = (chosen_cells * 5) / 4;
-            }
-            opts.max_cells = Some(chosen_cells.max(1_000_000));
-          }
-          opts
-        };
-        let plan = ixvm_prover.plan_record(rec, &plan_opts, 0).unwrap();
-        let layout = plan.layout.as_ref().unwrap();
-        let run = ixvm_prover
-          .prove_incremental_timed(
-            rec,
-            ixvm_entry,
-            args,
-            &rec.output,
-            layout,
-            plan.retention(),
-            plan.pipelined,
-          )
-          .unwrap();
-        let proof_bytes = run.proof.to_bytes().unwrap();
-        let claim = ixvm_prover.claim(ixvm_entry, args, &rec.output).unwrap();
-        let claims_bytes = stark_verifier::claims_bytes(&[claim]);
-        eprintln!(
-          "[diag-aggr] [{case_name}] leaf {idx}: trace_shards={} proof={}B prove={:.2}s",
-          run.proof.proofs.len(),
-          proof_bytes.len(),
-          run.proving_seconds,
-        );
-        child_proofs.push((
-          stmt,
-          proof_bytes,
-          claims_bytes,
-          run.proof.proofs.len(),
-        ));
-      }
-
-      let c0 = Child {
-        kind: ChildKind::Ixvm,
-        statement: child_proofs[0].0,
-        proof: &child_proofs[0].1,
-        claims: &child_proofs[0].2,
-      };
-      let c1 = Child {
-        kind: ChildKind::Ixvm,
-        statement: child_proofs[1].0,
-        proof: &child_proofs[1].1,
-        claims: &child_proofs[1].2,
-      };
-      let streams = streams::pair_with_mode(
-        keys, mode, 2, c0, c1, &out_stmt, false, &owners,
-      )
-      .unwrap();
-      let res = pool.try_admit().unwrap().unwrap();
-      let t_exec = Instant::now();
-      let (_, aggr_rec) =
-        execute_aggr_streams(&aggr_sys, &streams, &pub_args, &res).unwrap();
-      let exec_s = t_exec.elapsed().as_secs_f64();
-      let rec_bytes = record_storage_estimate(&aggr_rec);
-      let stats = aggr_sys.verifier().execution_statistics(&aggr_rec);
-      let fft = FftSummary::from_execution_statistics(&stats);
-      let total_cells = fft.stage1_words + fft.stage2_words + fft.quotient_words;
-      eprintln!(
-        "\n=== [diag-aggr] {case_name} (actual {}+{} shards) ===",
-        child_proofs[0].3, child_proofs[1].3,
-      );
-      eprintln!(
-        "  exec={exec_s:.2}s insns={} queries={} rom_cells={} rec={:.2}GiB \
-         total_cells={:.2}B (s1={:.2}B s2={:.2}B q={:.2}B) fft={:.2}Gbfly lde={:.2}B fri_lde={:.2}M",
-        aggr_rec.instructions,
-        aggr_rec.queries.len(),
-        aggr_rec.memory.len(),
-        rec_bytes as f64 / gib,
-        total_cells as f64 / 1e9,
-        fft.stage1_words as f64 / 1e9,
-        fft.stage2_words as f64 / 1e9,
-        fft.quotient_words as f64 / 1e9,
-        giga(fft.total_fft_butterflies),
-        fft.lde_cells as f64 / 1e9,
-        fft.fri_lde_cells as f64 / 1e6,
-      );
-
-      let mut cats: std::collections::BTreeMap<&'static str, (u128, u128, u128)> =
-        std::collections::BTreeMap::new();
-      for c in &fft.circuits {
-        let cat = if c.name.contains("Blake3") || c.name.contains("blake3") {
-          "Blake3"
-        } else if c.name.contains("B2M16") || c.name.contains("Blake2") {
-          "B2M16/Blake2"
-        } else if c.name.contains("Pcs")
-          || c.name.contains("Fri")
-          || c.name.contains("Merkle")
-          || c.name.contains("Mmcs")
-        {
-          "Pcs/FRI/Merkle"
-        } else if c.name.contains("StarkVerifier")
-          || c.name.contains("Verify")
-          || c.name.contains("Transcript")
-          || c.name.contains("Challenger")
-          || c.name.contains("Aggr")
-        {
-          "StarkVerifier/Aggr"
-        } else if c.name.contains("Ext")
-          || c.name.contains("Poly")
-          || c.name.contains("Eval")
-        {
-          "ExtField/Eval"
-        } else if c.name.starts_with("memory_") || c.name.contains("Rom") {
-          "ROM/Memory"
-        } else if c.is_fixed_table {
-          "FixedTables"
-        } else {
-          "Other"
-        };
-        let e = cats.entry(cat).or_default();
-        e.0 += c.total_fft_butterflies;
-        e.1 += c.stage1_words + c.stage2_words + c.quotient_words;
-        e.2 += c.raw_rows;
-      }
-      eprintln!("  Category Breakdown:");
-      for (cat, (bfly, cells, rows)) in &cats {
-        eprintln!(
-          "    {cat:<20} fft={:.2}Gbfly ({:5.1}%)  cells={:.2}B ({:5.1}%)  raw_rows={rows}",
-          giga(*bfly),
-          pct(*bfly, fft.total_fft_butterflies),
-          *cells as f64 / 1e9,
-          pct(*cells, total_cells),
-        );
-      }
-
-      eprintln!("  TOP-15 Circuits (by FFT butterflies):");
-      for (rank, c) in fft.circuits.iter().take(15).enumerate() {
-        let cells = c.stage1_words + c.stage2_words + c.quotient_words;
-        eprintln!(
-          "    #{:02} {:<44} raw={:>8} pad={:>8} w=({},{},{}) cells={:.1}M ({:4.1}%) fft={:.2}G ({:4.1}%)",
-          rank + 1,
-          c.name,
-          c.raw_rows,
-          c.padded_rows,
-          c.stage1_cols,
-          c.stage2_cols,
-          c.quotient_degree,
-          cells as f64 / 1e6,
-          pct(cells, total_cells),
-          giga(c.total_fft_butterflies),
-          pct(c.total_fft_butterflies, fft.total_fft_butterflies),
-        );
-      }
-
-      let dev_rec_est = (rec_bytes as u64).min(12 << 30);
-      eprintln!("  Simulated 96 GiB Blackwell CUDA plan_record:");
-      for &(label, ws, cells, use_gpu) in &[
-        ("base_12G_1.5B_host", 12u64 << 30, 1_500_000_000u64, false),
-        ("base_12G_1.5B_gpu", 12u64 << 30, 1_500_000_000u64, true),
-        ("opt_16G_2.0B_gpu", 16u64 << 30, 2_000_000_000u64, true),
-        ("opt_20G_2.0B_gpu", 20u64 << 30, 2_000_000_000u64, true),
-        ("opt_24G_2.2B_gpu", 24u64 << 30, 2_200_000_000u64, true),
-        ("opt_24G_2.4B_gpu", 24u64 << 30, 2_400_000_000u64, true),
-      ] {
-        let gen_mask = if use_gpu { &aggr_gpu_mask } else { &empty_gen };
-        let dr = if use_gpu { dev_rec_est } else { 0 };
-        let plan = aggr_sys
-          .verifier()
-          .simulate_cuda_plan(
-            &aggr_rec,
-            ws,
-            vram_96,
-            Some(cells),
-            None,
-            gen_mask,
-            dr,
-          )
-          .unwrap();
-        eprintln!(
-          "    {label:<20} shards={} shard_cells={:.2}B max_rows={} dev_peak={:.2}GiB/88GiB host_peak={:.2}GiB/{:.0}GiB pipe={} fits={}",
-          plan.shards,
-          plan.shard_cells as f64 / 1e9,
-          plan.max_rows,
-          plan.device_peak_bytes as f64 / gib,
-          plan.proving_peak_bytes as f64 / gib,
-          ws as f64 / gib,
-          plan.pipelined,
-          plan.fits,
-        );
-      }
-      drop(aggr_rec);
-      drop(res);
-    }
   }
 }

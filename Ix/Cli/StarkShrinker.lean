@@ -277,13 +277,14 @@ def widePin (pins : String) (zk : Bool) (profile : String) : Except String ByteA
 /-- Check the one-hop release configuration independently of the Rust banner.
 The header digest and the digest derived from the returned key must each match
 the release pin. The entry number comes from Lean's recursion program. -/
-def pinnedWideEntry (derive : WideKeyDerivation) (envelope key : ByteArray) : Except String Nat := do
+def pinnedWideEntry (derive : WideKeyDerivation) (envelope key : ByteArray)
+    (pins : String := pinText) : Except String Nat := do
   unless envelope.size > envelopeHeaderSize && aiurEnvelopeHops envelope == some 1 &&
       aiurEnvelopeLowering envelope == some .compiledTraceV1 && envelope[134]! == 0 do
     throw "wide proofs require the pinned one-hop compiled-trace-v1 configuration"
   let some zk := aiurEnvelopeIsZk envelope | throw "invalid wide proof mode"
   let some profile := aiurEnvelopeProfile envelope | throw "invalid wide proof profile"
-  let pin ← widePin pinText zk profile
+  let pin ← widePin pins zk profile
   unless envelope.extract 38 70 == pin do
     throw "wide envelope key digest differs from tools/formal-aiur.keys"
   let some (digest, entry) := derive zk key | throw "cannot decode the returned wide verifying key"

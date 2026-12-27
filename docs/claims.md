@@ -28,6 +28,7 @@ All other claim classes and relaxations require an explicit flag and print a war
 | `Contains` (`ix claim contains`) | Leaf membership in a Merkle tree (no typing theorem) | **Refused** | `--allow-contains-claim` |
 | `Reveal` (`ix claim reveal`) | Field projection of a committed constant (no typing theorem) | **Refused** | `--allow-reveal-claim` |
 | Dynamic linking (Tier-1 `DynamicLinkStatement` `0xE8 0x0D` / Mode-3a `LinkedClaim` validators `12`/`13`; confined to `ix dev verify`) | External circuit execution or Mode-3a eval bridge (prover-chosen keys; host-validated `--dynamic-vk` required) | **Refused** by `ix verify` | `ix dev verify` + `--allow-dynamic-circuit` / `--allow-linked-circuit` + `--dynamic-vk` |
+| Legacy Protocol `v6` STARK proofs (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, `Fp^3` + 32 B BLAKE3, `mla=1`) | Retired Ix 0.5.0 STARK envelopes superseded by Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8` + `CertiWHIR` ZK) | **Refused fail-closed** everywhere | None — re-prove with Pure `v7` (`ix prove`, `ix aggregate`, `ix compress`) |
 | Legacy pairing proofs (`IXL3BL1`, `--aiur-gl`, `--aiur-chain`; confined to `ix legacy`; BN254/`IXL3BN1` removed in 0.6.0) | BLS12-381 (~113.4b Cheon) KZG/PLONK demonstration (0b PQ); `IXL3BN1` rejected fail-closed everywhere | **Refused** by `ix verify` | `ix legacy verify --backend ixvm-a` |
 
 The compiler's role table is untrusted input. `roleBindingError` checks

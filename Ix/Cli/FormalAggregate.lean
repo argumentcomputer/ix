@@ -1,5 +1,6 @@
 module
 public import Ix.Cli.FormalAiur
+public import Ix.TagRegistry
 public import Ix.Address.LegacyBlake3
 public import Ix.Cli.PureStarkVerifier
 public import Ix.Cli.Compression
@@ -301,8 +302,8 @@ private def verifyContextCore (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {
         | none => false
       if fixed then
         if (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isNone then
-          throw (IO.userError "--aggr-vk cannot be combined with --aggr-mode fixed: \
-            tools/formal-aiur.keys has no committed `aggregation-c` pin")
+          throw (IO.userError s!"--aggr-vk cannot be combined with --aggr-mode fixed: \
+            tools/formal-aiur.keys has no committed `{FormalKeys.compiledAggrProgram}` pin")
         let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedFixedCompiledAggrVk p
         unless aggrChannel == Aiur.functionChannel.n do
           throw (IO.userError s!"unexpected formal call namespace: expected \
@@ -420,8 +421,8 @@ private def verifyContextCore (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {
   if FormalAiur.productionSelected p .aggregation then
     if fixed then
       if (← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram).isNone then
-        throw (IO.userError "--aggr-vk cannot be combined with --aggr-mode fixed: \
-          tools/formal-aiur.keys has no committed `aggregation-a` pin")
+        throw (IO.userError s!"--aggr-vk cannot be combined with --aggr-mode fixed: \
+          tools/formal-aiur.keys has no committed `{FormalKeys.ixvmAFixedAggrProgram}` pin")
       let (key, index, channel) ← FormalAiur.loadPinnedFixedIxvmAAggrVk p
       unless channel == Aiur.functionChannel.n do
         throw (IO.userError s!"unexpected formal call namespace: expected \
@@ -560,11 +561,44 @@ Returns `"<curve>\t<setup>"`. -/
 opaque verifyL3Bundle (proof claim : @& ByteArray)
   (bundlePath bundlePin : @& String) (allowDevelopment : Bool) : IO String
 
+/-- Whether `proof` carries a retired Protocol `v6` (`Fp^3` + BLAKE3) wire envelope
+(`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, or `F8 00 00 06`). Retired in Ix 0.6.0 and
+rejected fail-closed on every active verification and compression path. -/
+def isRetiredV6Proof (proof : ByteArray) : Bool :=
+  Ix.TagRegistry.isRetiredV6ProofTag proof
+
+/-- Canonical fail-closed error message for retired Protocol `v6` wire envelopes. -/
+def retiredV6ErrorMessage (label : String) : String :=
+  s!"{label}: Protocol v6 (Fp^3 BLAKE3: IXSTARK6/IXAIUR2/IXAGGR2/F8) was retired in Ix 0.6.0; \
+    re-prove with Pure Protocol v7 (Fp^5 + BLAKE2b-512, mla=4, lfp=8, F9 00 / F9 02) + CertiWHIR"
+
+/-- Fail-closed gate rejecting retired Protocol `v6` envelopes (`IXSTARK6\0`, `IXAIUR2\0`,
+`IXAGGR2\0`, `F8 00 00 06`). -/
+def rejectRetiredV6Proof (label : String) (proof : ByteArray) : IO Unit := do
+  if isRetiredV6Proof proof then
+    throw (IO.userError (retiredV6ErrorMessage label))
+
+/-- Whether `proof` begins with the canonical 4-byte transparent Pure Protocol `v7`
+framing header `[0xF9, 0x00, 0x00, 0x06]` (`CertiFRI v7-128`, `IxVersion = [0, 6]`). -/
+def isV7EnvelopeHeader (proof : ByteArray) : Bool :=
+  proof.size ≥ 4 &&
+    proof[0]! == 0xF9 &&
+    proof[1]! == 0x00 &&
+    proof[2]! == Ix.IxVersion.current.major &&
+    proof[3]! == Ix.IxVersion.current.minor
+
+/-- Whether `proof` carries a Pure Protocol `v7` raw proof header (`IXV7VM0\0`, `IXV7AG0\0`,
+or canonical 141-byte `F9 00 00 06` / `F9 02 00 06` envelope). -/
 def rawProof (kind : ChildKind) (proof : ByteArray) : IO ByteArray := do
-  let magic := (if kind == .ixvm then "IXAIUR2\x00" else "IXAGGR2\x00").toUTF8
-  unless proof.extract 0 magic.size == magic do
-    throw (IO.userError "proof belongs to a different backend or recursion kind")
-  return proof.extract magic.size proof.size
+  rejectRetiredV6Proof "proof" proof
+  let magic := (if kind == .ixvm then "IXV7VM0\x00" else "IXV7AG0\x00").toUTF8
+  if proof.extract 0 magic.size == magic then
+    return proof.extract magic.size proof.size
+  if isV7EnvelopeHeader proof then
+    unless proof.size ≥ Ix.Cert.V7.v7HeaderLen do
+      throw (IO.userError s!"truncated Pure Protocol v7 envelope ({proof.size} < {Ix.Cert.V7.v7HeaderLen} bytes)")
+    return proof
+  throw (IO.userError "proof belongs to a different backend or recursion kind (expected Pure Protocol v7 F9 00 / IXV7VM0 / IXV7AG0)")
 
 /-- The coverage-checked manifest at `path` over `env`, pruned of empty
 shards, with each remaining shard's constant count. -/
@@ -655,15 +689,15 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
           let dynWords := (MultiStark.digestGs dynAllowed).map (·.val.toNat)
           if extractAggrEmbeddedAllowedWords raw == some dynWords then
             throw (IO.userError s!"{label}: aggregate proof commits to dynamic IxVM-C \
-              aggregation (`aggregation` key), not fixed IxVM-C aggregation \
-              (`aggregation-c`); pass --aggr-mode dynamic to verify proofs against dynamic aggregation")
+              aggregation (`{FormalKeys.aggrV7Program}` key), not fixed IxVM-C aggregation \
+              (`{FormalKeys.compiledAggrProgram}`); pass --aggr-mode dynamic to verify proofs against dynamic aggregation")
     else
       if let some fixedAllowed ← FormalKeys.pinnedCompiledFixedAllowedBlob? then
         if fixedAllowed != ctx.allowed then
           let fixedWords := (MultiStark.digestGs fixedAllowed).map (·.val.toNat)
           if extractAggrEmbeddedAllowedWords raw == some fixedWords then
             throw (IO.userError s!"{label}: aggregate proof commits to fixed IxVM-C \
-              aggregation (`aggregation-c` key), not dynamic IxVM-C aggregation; \
+              aggregation (`{FormalKeys.compiledAggrProgram}` key), not dynamic IxVM-C aggregation; \
               pass --aggr-mode fixed (or omit --aggr-mode dynamic) to verify proofs against \
               fixed IxVM-C aggregation")
   else
@@ -683,17 +717,30 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
           let dynWords := (MultiStark.digestGs dynAllowed).map (·.val.toNat)
           if extractAggrEmbeddedAllowedWords raw == some dynWords then
             throw (IO.userError s!"{label}: aggregate proof commits to dynamic IxVM-A \
-              aggregation (`aggregation` key), not fixed IxVM-A aggregation \
-              (`aggregation-a`); pass --aggr-mode dynamic to verify proofs against dynamic aggregation")
+              aggregation (`{FormalKeys.aggrV7Program}` key), not fixed IxVM-A aggregation \
+              (`{FormalKeys.ixvmAFixedAggrProgram}`); pass --aggr-mode dynamic to verify proofs against dynamic aggregation")
     else
       if let some fixedAllowed ← FormalKeys.pinnedIxvmAFixedAllowedBlob? then
         if fixedAllowed != ctx.allowed then
           let fixedWords := (MultiStark.digestGs fixedAllowed).map (·.val.toNat)
           if extractAggrEmbeddedAllowedWords raw == some fixedWords then
             throw (IO.userError s!"{label}: aggregate proof commits to fixed IxVM-A \
-              aggregation (`aggregation-a` key), not dynamic IxVM-A aggregation; \
+              aggregation (`{FormalKeys.ixvmAFixedAggrProgram}` key), not dynamic IxVM-A aggregation; \
               pass --aggr-mode fixed (or omit --aggr-mode dynamic) to verify proofs against \
               fixed IxVM-A aggregation")
+  if isV7EnvelopeHeader raw then
+    let aggrProg :=
+      if ctx.fixedIxvmVk then
+        if ctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+      else FormalKeys.aggrV7Program
+    let pin ← FormalKeys.checkAggregationV7Vk ctx.aggr.key aggrProg
+    let claimsBytes := PureStarkVerifier.aggrClaimsBytes ctx.allowed ctx.aggr.index outClaimBytes
+    let hdr ← PureStarkVerifier.verifyProtocolV7Envelope ctx.aggr.key claimsBytes raw
+      ctx.vcfg.hooks.pureV7Stark?
+    let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
+    unless hdrVkHex == pin.vkDigest64 do
+      throw (IO.userError s!"{label}: Protocol v7 envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.vkDigest64}")
+    return ()
   let pub := Aggr.pubInput ctx.allowed outClaimBytes
   let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
   match ctx.aggrSystem? with
@@ -1342,6 +1389,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     (proofBytes outClaimBytes : ByteArray) (statement : String)
     (vctx? : Option VerifyContext := none) : IO UInt32 := do
   rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {label}" proofBytes
+  rejectRetiredV6Proof s!"shrunk STARK proof {label}" proofBytes
   match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
@@ -1615,6 +1663,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
     rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
+    rejectRetiredV6Proof s!"aggregate proof {addr}" wrapper.proof
     if isRetiredL3Bn254Proof wrapper.proof then
       throw (IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
         which was removed in Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)")
@@ -1690,10 +1739,13 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
   return if devSrsAccepted then Ix.Cli.Options.exitPartial else 0
 
 /-- Verify a transparent Protocol `v7` (`F9 00`) `MultiStark::ix_aggr_v7` envelope purely
-in Lean against the committed `aggregation-v7` pin in `tools/formal-aiur.keys`. -/
+in Lean against the committed `program` (`aggregation-v7` / `aggregation-v7-a` /
+`aggregation-v7-c`) pin in `tools/formal-aiur.keys`. -/
 def verifyAggrV7Envelope (vkBytes allowed outClaimBytes envelope : ByteArray)
-    (backend? : Option PureStarkVerifier.V7Backend := none) : IO Ix.Cert.V7.V7Header := do
-  let pin ← FormalKeys.checkAggregationV7Vk vkBytes
+    (backend? : Option PureStarkVerifier.V7Backend := none)
+    (program : String := FormalKeys.aggrV7Program) : IO Ix.Cert.V7.V7Header := do
+  rejectRetiredV6Proof s!"Protocol v7 {program} envelope" envelope
+  let pin ← FormalKeys.checkAggregationV7Vk vkBytes program
   let claimsBytes := PureStarkVerifier.aggrClaimsBytes allowed pin.entry outClaimBytes
   let hdr ← PureStarkVerifier.verifyProtocolV7Envelope vkBytes claimsBytes envelope backend?
   let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
@@ -1702,10 +1754,12 @@ def verifyAggrV7Envelope (vkBytes allowed outClaimBytes envelope : ByteArray)
   return hdr
 
 /-- Verify a hiding Protocol `v7-zk` (`F9 02`) `MultiStark::ix_aggr_v7` envelope purely
-in Lean against the committed `aggregation-v7-zk-vk64` pin in `tools/formal-aiur.keys`. -/
+in Lean against the committed `<program>-zk-vk64` pin in `tools/formal-aiur.keys`. -/
 def verifyAggrV7ZkEnvelope (zkVkBytes allowed outClaimBytes envelope : ByteArray)
-    (backend? : Option PureStarkVerifier.V7Backend := none) : IO Ix.Cert.V7.V7Header := do
-  let pin ← FormalKeys.pinnedAggregationV7
+    (backend? : Option PureStarkVerifier.V7Backend := none)
+    (program : String := FormalKeys.aggrV7Program) : IO Ix.Cert.V7.V7Header := do
+  rejectRetiredV6Proof s!"Protocol v7-zk {program} envelope" envelope
+  let pin ← FormalKeys.pinnedV7AggrFor program
   let claimsBytes := PureStarkVerifier.aggrClaimsBytes allowed pin.entry outClaimBytes
   let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes envelope backend?
   let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
