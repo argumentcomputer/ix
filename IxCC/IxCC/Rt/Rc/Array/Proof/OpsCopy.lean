@@ -99,7 +99,7 @@ private theorem read64_byte (m : Memory) (a : Word) {i : Nat} (hi : i < 8) :
       Nat.mod_eq_of_lt (by omega : 8 * i < 64)]
   simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_shiftRight, BitVec.getLsbD_setWidth, hb,
     decide_true, Bool.true_and, BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight, hshift]
-  rw [X86.Memory.read, Xv.Select.Proof.readLittle_bit _ _ _ _ (by decide)]
+  rw [X86.Memory.read, X86.MemWord.readLittle_bit _ _ _ _ (by decide)]
   have h1 : (8 * i + b) / 8 = i := by omega
   have h2 : (8 * i + b) % 8 = b := by omega
   have h3 : 8 * i + b < 8 * X86.Width.bytes .w64 := by simp [X86.Width.bytes]; omega

@@ -3722,41 +3722,6 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
 
 /-! ## Master Dispatch Theorem (`arr_wrapper_spec` — 12/12 `Src.ArrOp`s) -/
 
-/-- The 10 non-list array operations do not inspect `lc`. -/
-theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
-    {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
-    (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
-    Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by
-  have hev : op.eval (Own.pmodel H lc) (vs.map .val) = op.eval (Own.pmodel H none) (vs.map .val) := by
-    cases op with
-    | ofList => exact absurd rfl hne1
-    | toList => exact absurd rfl hne2
-    | empty => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
-    | replicate => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
-    | size => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
-    | get => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
-    | set => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
-    | push => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
-    | pop => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
-    | append => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
-    | extract => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
-    | copySlice =>
-      match vs with
-      | [_, _, _, _, _] => rfl
-      | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => rfl
-    | toLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
-    | ofLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
-  unfold Own.Plain.evalArr
-  cases h : op.eval (Own.pmodel H lc) (vs.map .val) with
-  | trap | stuck | timeout | resource _ => rw [← hev, h]
-  | ok pv =>
-    rw [← hev, h]
-    cases pv with
-    | val _ | arr _ => rfl
-    | list ps =>
-      have hop := (Own.Plain.eval_list_vals h).1
-      exact absurd hop hne2
-
 /-- Helper: convert `ArrArgsRel` with all-`none` widths into `ListRel (valueWord addresses)`. -/
 private theorem arrArgsRel_allNone {addresses : AddressMap} :
     ∀ {ows : List (Option X86.Width)} {vs : List RVal} {ws : List Word},

@@ -7,6 +7,7 @@ import IxCC.Rt.Rc.Array.Proof.MutOps
 import IxCC.Rt.Rc.Array.Proof.Release
 import IxCC.Rt.Rc.Array.Proof.Alloc
 import IxCC.Rt.Proof.ArrayWire
+import IxCC.Rt.Rc.Array.Proof.OpsCopying
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
 import IxCC.Rt.Rc.Array.Proof.OpsStatic
 import IxCC.Rt.Rc.Array.Proof.OpsCopySlice

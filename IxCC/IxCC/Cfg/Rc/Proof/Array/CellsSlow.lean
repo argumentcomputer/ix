@@ -4,7 +4,7 @@ import IxCC.Rt.Rc.Array.Proof.Call
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.ArrayUniq
 import IxCC.Rt.Rc.Array.Proof.Exec
-import IxCC.Nat.Proof.Entry
+import IxCC.Nat.Proof.Adapter
 import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
 
 /-! # The slow edge of a `Nat` primitive in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)

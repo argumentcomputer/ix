@@ -1,4 +1,4 @@
-import IxCC.Rt.Proof.Term
+import IxCC.Rt.Proof.LowerUnfold
 
 /-!
 # The lowering only grows its chunk
@@ -607,7 +607,7 @@ theorem switch_grows {f : Fir.FunId} {T : Tables} {src x : Nat} {alts : List (Ke
   unfold switch at h
   obtain ⟨es, st₁, h₁, h₂⟩ := run_bind h
   obtain ⟨dd, st₂, h₃, h₄⟩ := run_bind h₂
-  obtain ⟨hg₁, hl₁, -, -, -, -, ho₁, -⟩ := alts_run (mapM_run h₁) hl
+  obtain ⟨hg₁, hl₁, -, -, -, -, ho₁⟩ := alts_grows (mapM_run h₁) hl
   obtain ⟨hg₂, hl₂, -, -, -, -, ho₂, -⟩ := dflt_run h₃ hl₁
   have ho₂' := ho₂ (ho₁ ho)
   dsimp only at h₄

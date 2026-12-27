@@ -316,7 +316,7 @@ theorem ArrCell.decArr_returns_immediates {P : Program} {fn : FunId}
   have hw : ∀ r < n + 1, (M (r + 1)).write? .w32 (x + 4) (UInt64.ofNat r) = .ok (M r) := by
     intro r _
     rw [(hfrM (r + 1)).write?_ok hw4]
-    exact congrArg Except.ok (Lir.Opt.write_write_overwrite B .w32 (x + 4) _ _)
+    exact congrArg Except.ok (X86.MemWord.write_write_overwrite B .w32 (x + 4) _ _)
   obtain ⟨hw1, -, -⟩ := halloc.push_free hc1 hs.cls_hi ha hs.aligned hs.nonzero
   have hrec1 : (M 0).write? .w64 x ((lists cls).headD 0) =
       .ok ((M 0).write .w64 x ((lists cls).headD 0)) := (hfrM 0).write?_ok hw1

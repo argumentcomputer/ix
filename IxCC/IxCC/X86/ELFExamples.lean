@@ -1,4 +1,5 @@
 import IxCC.X86.ELF
+import IxCC.X86.ELFWriteK
 import IxCC.X86.ELFRodata
 import IxCC.X86.EncodeExamples
 

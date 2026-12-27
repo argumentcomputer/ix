@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.UnifiedBasic
+import IxCC.Rt.Rc.Array.Proof.ArrKinds
 import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Own.Plain.Proof.Owned.Array
 
@@ -67,33 +68,6 @@ structure ArrWrapperOk (P : Program) (t : ArrStaticFns)
         packedOpWrapperFunc (t.forKind (.packed pw)) (.packed pw) ll op = some wf ∧
         P.funcs[fn]? = some wf
 
-/-- Physical `ElemKind` of live array cell `l` in `(addresses, mem)`, read directly from its
-16-bit header tag at `addr + 2`. Uniquely determines the `k` of `UnifiedLiveCell.arr`! -/
-def LiveArrKind (addresses : AddressMap) (mem : Memory) (l : Nat) (k : ElemKind) : Prop :=
-  ∃ addr, addresses l = some addr ∧ loadWord mem .w16 .zero (addr + 2) = some (UInt64.ofNat k.tag)
-
-theorem LiveArrKind.of_arrCell {addresses : AddressMap} {mem : Memory} {l refs cls cap : Nat}
-    {k : ElemKind} {xs : List Word} {addr : Word}
-    (ha : addresses l = some addr) (hc : ArrCell mem addr refs cls cap k xs) :
-    LiveArrKind addresses mem l k :=
-  ⟨addr, ha, arrShell_tag_load hc.shell⟩
-
-theorem LiveArrKind.eq_of_arrCell {addresses : AddressMap} {mem : Memory} {l refs cls cap : Nat}
-    {k k' : ElemKind} {xs : List Word} {addr : Word}
-    (ha : addresses l = some addr) (hc : ArrCell mem addr refs cls cap k' xs)
-    (hk : LiveArrKind addresses mem l k) : k' = k := by
-  obtain ⟨addr', ha', ht⟩ := hk
-  rw [ha] at ha'; cases ha'
-  have ht' := arrShell_tag_load hc.shell
-  rw [ht] at ht'
-  have hu : (UInt64.ofNat k'.tag).toNat = (UInt64.ofNat k.tag).toNat :=
-    congrArg UInt64.toNat (Option.some.inj ht'.symm)
-  have hlt1 := k'.tag_lt
-  have hlt2 := k.tag_lt
-  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat',
-    Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at hu
-  exact SupportedKind.eq_of_tag trivial trivial hu
-
 /-- Return value relation for a static-kind array wrapper result:
 * `none`: tagged machine word `valueWord addresses res = some w`;
 * `some pw`: raw packed `pw`-bit scalar `arrElemRel addresses (.packed pw) res w`. -/
@@ -107,12 +81,6 @@ def arrOpRetWidth (k : ElemKind) (op : Src.ArrOp) : Option X86.Width :=
   match k, op with
   | .packed pw, .get => some pw
   | _, _ => none
-
-/-- Static-kind preservation on all surviving live array cells `< H.size` across an array step. -/
-def ArrKindsPreserved (H H' : Heap nc) (addresses addresses' : AddressMap) (mem mem' : Memory) : Prop :=
-  ∀ l refs mode body k, l < H.size →
-    H'.cell? l = some (.live refs mode body) →
-    LiveArrKind addresses mem l k → LiveArrKind addresses' mem' l k
 
 /-- Post-state kind guarantee for a returned array value (`res = .loc l'` implies `LiveArrKind`). -/
 def ArrResKindOk (op : Src.ArrOp) (k : ElemKind) (addresses' : AddressMap) (mem' : Memory)
@@ -211,10 +179,6 @@ theorem memFrame_arrKindsPreserved_of_live {H H' : Heap nc} {addresses addresses
     have := hlc.fit; have := hlc.classBytes_ge_16; omega
   refine ⟨slot.address, (haddr l hl).trans hsa, ?_⟩
   rw [memFrame_loadTag_eq hf hfit (hout slot l hsm hsk ⟨refs, mode, body, hc'⟩), hload]
-
-theorem ArrKindsPreserved.refl (H : Heap nc) (addresses : AddressMap) (mem : Memory) :
-    ArrKindsPreserved H H addresses addresses mem mem :=
-  fun _ _ _ _ _ _ _ hk => hk
 
 /-- An `AllocStep` fresh-cell write (`AllocBytes ∨ CellBytes b cls'`) preserves `LiveArrKind`
 on every pre-existing live cell `< H.size`! -/
@@ -351,7 +315,6 @@ theorem star_call2_wrap {p : Program} {fn lbl pos : Nat} {f gFunc : Func} {blk :
   simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h3
 
 /-- Helper: bind environment matching `bindParams {} params ws`. -/
-def env1 (a : Word) : Env := ({} : Env).insert 0 a
 def env2 (a b : Word) : Env := (({} : Env).insert 0 a).insert 1 b
 def env3 (a b c : Word) : Env := ((({} : Env).insert 0 a).insert 1 b).insert 2 c
 def env5 (a b c d e : Word) : Env :=
@@ -2637,5 +2600,107 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
     ⟨H₃, b, mem', bump', slots', lists', charges, -, hrest⟩ | hfail
   · exact Or.inl ⟨H₃, b, mem', bump', slots', lists', charges, hrest⟩
   · exact Or.inr hfail
+
+theorem ListLayout.ok_bounds {ll : ListLayout} (h : ll.ok = true) :
+    ll.nilTag ≤ Rt.maxTag ∧ ll.consTag ≤ Rt.maxTag := by
+  simpa [ListLayout.ok] using h
+
+/-- Compatibility predicate between the pinned `(nilC, consC)` constructors and `ListLayout`. -/
+def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : Prop :=
+  ∀ nilC consC, lc = some (nilC, consC) →
+    nilC.nobj = 0 ∧ nilC.nscalar = 0 ∧ nilC.tag = ll.nilTag ∧
+    consC.key ≠ .arr ∧ consC.nobj = 2 ∧ consC.nscalar = 0 ∧
+    consC.tag = ll.consTag ∧ consC.fieldKinds = [.shared, .shared]
+
+/-- Expected raw-ness ABI of arguments to the static-kind array wrapper for `(k, op)`. -/
+def arrOpParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option X86.Width) :=
+  match k, op with
+  | .boxed, .empty | .packed _, .empty => [none]
+  | .boxed, .size | .packed _, .size => [none]
+  | .boxed, .replicate => [none, none]
+  | .boxed, .get => [none, none]
+  | .boxed, .set => [none, none, none]
+  | .boxed, .push => [none, none]
+  | .boxed, .pop => [none]
+  | .boxed, .append => [none, none]
+  | .boxed, .extract => [none, none, none]
+  | .boxed, .copySlice => [none, none, none, none, none]
+  | .boxed, .ofList => [none]
+  | .boxed, .toList => [none]
+  | .packed pw, .replicate => [some .w64, some pw]
+  | .packed _, .get => [none, some .w64]
+  | .packed pw, .set => [none, some .w64, some pw]
+  | .packed pw, .push => [none, some pw]
+  | .packed _, .pop => [none]
+  | .packed _, .append => [none, none]
+  | .packed _, .extract => [none, some .w64, some .w64]
+  | .packed _, .copySlice => [none, some .w64, none, some .w64, some .w64]
+  | .packed _, .ofList => [none]
+  | .packed _, .toList => [none]
+  | _, .toLimbs | _, .ofLimbs => [none]
+
+/-- Argument-list relation matching `vs` against machine words `ws` under expected widths `ows`. -/
+inductive ArrArgsRel (addresses : AddressMap) :
+    List (Option X86.Width) → List RVal → List Word → Prop where
+  | nil : ArrArgsRel addresses [] [] []
+  | cons {ow : Option X86.Width} {v : RVal} {w : Word}
+      {ows : List (Option X86.Width)} {vs : List RVal} {ws : List Word}
+      (h : ArrResRel addresses ow v w)
+      (ht : ArrArgsRel addresses ows vs ws) :
+      ArrArgsRel addresses (ow :: ows) (v :: vs) (w :: ws)
+
+/-- Static-kind input array invariant for `(k, op)` on arguments `vs` in `(H, addresses, mem)`. -/
+def ArrInputsKindOk (H : Heap nc) (lc : Option (Fir.CtorInfo × Fir.CtorInfo))
+    (addresses : AddressMap) (mem : Memory) (k : ElemKind) (op : Src.ArrOp)
+    (vs : List RVal) : Prop :=
+  match op, vs with
+  | .get, a :: _ | .set, a :: _ | .push, a :: _ | .pop, a :: _ | .extract, a :: _ | .toList, a :: _ =>
+    ∀ l, a = .loc l → LiveArrKind addresses mem l k
+  | .append, [a, b] =>
+    (∀ l, a = .loc l → LiveArrKind addresses mem l k) ∧
+    (∀ l, b = .loc l → LiveArrKind addresses mem l k)
+  | .copySlice, [src, _, dst, _, _] =>
+    (∀ l, src = .loc l → LiveArrKind addresses mem l k) ∧
+    (∀ l, dst = .loc l → LiveArrKind addresses mem l k)
+  | .ofList, [vL] =>
+    ∀ pw, k = .packed pw → ∀ (fs : List RVal),
+      (Own.pmodel H lc).asList (.val vL) = some (fs.map .val) →
+      ∀ v ∈ fs, ∃ n, v = .lit (.nat n) ∧ n < 2 ^ pw.bits
+  | _, _ => True
+
+/-- The 10 non-list array operations do not inspect `lc`. -/
+theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
+    {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
+    Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by
+  have hev : op.eval (Own.pmodel H lc) (vs.map .val) = op.eval (Own.pmodel H none) (vs.map .val) := by
+    cases op with
+    | ofList => exact absurd rfl hne1
+    | toList => exact absurd rfl hne2
+    | empty => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | replicate => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | size => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | get => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | set => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
+    | push => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | pop => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | append => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | extract => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
+    | copySlice =>
+      match vs with
+      | [_, _, _, _, _] => rfl
+      | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => rfl
+    | toLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | ofLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+  unfold Own.Plain.evalArr
+  cases h : op.eval (Own.pmodel H lc) (vs.map .val) with
+  | trap | stuck | timeout | resource _ => rw [← hev, h]
+  | ok pv =>
+    rw [← hev, h]
+    cases pv with
+    | val _ | arr _ => rfl
+    | list ps =>
+      have hop := (Own.Plain.eval_list_vals h).1
+      exact absurd hop hne2
 
 end IxCC.Rt.Rc.Array

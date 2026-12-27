@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedOperands
 import IxCC.Cfg.Rc.Proof.Environment
 import IxCC.Cfg.Rc.Raw
+import IxCC.Rt.Proof.WordArith
 
 /-!
 # Raw 64-bit registers in the physical relation

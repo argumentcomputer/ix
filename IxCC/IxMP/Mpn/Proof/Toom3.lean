@@ -142,32 +142,6 @@ local macro "somega" : tactic =>
 
 /-! ## Exact in-place addition and subtraction, in one statement -/
 
-/-- `addInW` when the sum fits the window: size, frame and value. -/
-theorem addInW_exact (n : Nat) (w : Array UInt64) (d b e f m : Nat) (he : e = b + n)
-    (hf : f = d + m) (hnm : n ≤ m) (hfw : f ≤ w.size) (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
-    (hlt : natOfWindow w d m + natOfWindow w b n < (2 ^ 64) ^ m) :
-    (addInW w d b e f 0).size = w.size ∧
-    (∀ j, j < d ∨ d + m ≤ j → limbAt (addInW w d b e f 0) j = limbAt w j) ∧
-    natOfWindow (addInW w d b e f 0) d m = natOfWindow w d m + natOfWindow w b n := by
-  obtain ⟨s1, f1, _⟩ := addInW_spec n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
-  have v1 := natOfWindow_addInW n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
-    (by rw [UInt64.toNat_zero, Nat.add_zero]; exact hlt)
-  rw [UInt64.toNat_zero, Nat.add_zero] at v1
-  exact ⟨s1, f1, v1⟩
-
-/-- `subInW` when the subtrahend is at most the window: size, frame and value. -/
-theorem subInW_exact (n : Nat) (w : Array UInt64) (d b e f m : Nat) (he : e = b + n)
-    (hf : f = d + m) (hnm : n ≤ m) (hfw : f ≤ w.size) (hew : e ≤ w.size) (hdb : d ≤ b ∨ e ≤ d)
-    (hle : natOfWindow w b n ≤ natOfWindow w d m) :
-    (subInW w d b e f 0).size = w.size ∧
-    (∀ j, j < d ∨ d + m ≤ j → limbAt (subInW w d b e f 0) j = limbAt w j) ∧
-    natOfWindow (subInW w d b e f 0) d m = natOfWindow w d m - natOfWindow w b n := by
-  obtain ⟨s1, f1, _⟩ := subInW_spec n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
-  have v1 := natOfWindow_subInW n w d b e f m 0 he hf hnm (by decide) hfw hew hdb
-    (by rw [UInt64.toNat_zero, Nat.add_zero]; exact hle)
-  rw [UInt64.toNat_zero, Nat.sub_zero] at v1
-  exact ⟨s1, f1, v1⟩
-
 /-- `lshW` by `s` bits with no carry in: size, frame and value. -/
 theorem lshW_exact (n : Nat) (w : Array UInt64) (d a e : Nat) (s : UInt64) (he : e = a + n)
     (hs : s.toNat < 64) (hd : d + n < w.size) (hew : e ≤ w.size) (hda : d ≤ a ∨ e ≤ d) :
@@ -768,19 +742,6 @@ theorem toomEval_spec' (w : Array UInt64) (a k l e1 e2 eh t : Nat) (he2 : e2 = e
   obtain ⟨h1, h2, h3, h4, h5⟩ := toomEval_spec w a k l e1 t hl ha ht hw
   exact ⟨h1, fun j hj1 hj2 hj3 hj4 => h2 j hj1 (by somega) (by somega) hj4, h3, h4, h5⟩
 
-/-- A three-part split of a window: `w[a, n) = x₀ + X x₁ + X² x₂` with `X = B^k`, `n = 2k + l`. -/
-theorem natOfWindow_three (w : Array UInt64) (a k l : Nat) :
-    natOfWindow w a (2 * k + l) = natOfWindow w a k + (2 ^ 64) ^ k * natOfWindow w (a + k) k +
-      (2 ^ 64) ^ k * (2 ^ 64) ^ k * natOfWindow w (a + 2 * k) l := by
-  have h1 := natOfWindow_add w a k (k + l)
-  have h2 := natOfWindow_add w (a + k) k l
-  have e1 : k + (k + l) = 2 * k + l := by somega
-  have e2 : a + k + k = a + 2 * k := by somega
-  rw [e1] at h1
-  rw [e2] at h2
-  rw [h1, h2, Nat.mul_add, Nat.mul_assoc]
-  somega
-
 /-- A product of two values below `3 B^k`. -/
 theorem lt_nine (x y X : Nat) (hx : x < 3 * X) (hy : y < 3 * X) : x * y < 9 * (X * X) := by
   have hX : 0 < 3 * X := Nat.lt_of_le_of_lt (Nat.zero_le _) hx
@@ -789,12 +750,6 @@ theorem lt_nine (x y X : Nat) (hx : x < 3 * X) (hy : y < 3 * X) : x * y < 9 * (X
     _ = 9 * (X * X) := by
       calc 3 * X * (3 * X) = 3 * 3 * (X * X) := by ac_rfl
         _ = 9 * (X * X) := rfl
-
-
-theorem mul_lt_sq (x y X : Nat) (hx : x < X) (hy : y < X) : x * y < X * X := by
-  have hX : 0 < X := Nat.lt_of_le_of_lt (Nat.zero_le _) hx
-  calc x * y ≤ x * X := Nat.mul_le_mul_left x (Nat.le_of_lt hy)
-    _ < X * X := Nat.mul_lt_mul_of_pos_right hx hX
 
 /-! ## The Toom-3 node -/
 

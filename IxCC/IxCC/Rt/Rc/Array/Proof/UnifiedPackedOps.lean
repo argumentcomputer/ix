@@ -33,63 +33,7 @@ open IxCC.Rt.Rc.Procs (AddressMap valueWord v i to cellAddr storeCount Slot Slot
 open IxCC.X86 (Memory)
 open Ops
 
-/-! ## Section 1: Static-Kind ABI Parameter Widths & Shared `ArrKindsPreserved` Helpers -/
-
-/-- Expected raw-ness ABI of arguments to the static-kind array wrapper for `(k, op)`. -/
-def arrOpParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option X86.Width) :=
-  match k, op with
-  | .boxed, .empty | .packed _, .empty => [none]
-  | .boxed, .size | .packed _, .size => [none]
-  | .boxed, .replicate => [none, none]
-  | .boxed, .get => [none, none]
-  | .boxed, .set => [none, none, none]
-  | .boxed, .push => [none, none]
-  | .boxed, .pop => [none]
-  | .boxed, .append => [none, none]
-  | .boxed, .extract => [none, none, none]
-  | .boxed, .copySlice => [none, none, none, none, none]
-  | .boxed, .ofList => [none]
-  | .boxed, .toList => [none]
-  | .packed pw, .replicate => [some .w64, some pw]
-  | .packed _, .get => [none, some .w64]
-  | .packed pw, .set => [none, some .w64, some pw]
-  | .packed pw, .push => [none, some pw]
-  | .packed _, .pop => [none]
-  | .packed _, .append => [none, none]
-  | .packed _, .extract => [none, some .w64, some .w64]
-  | .packed _, .copySlice => [none, some .w64, none, some .w64, some .w64]
-  | .packed _, .ofList => [none]
-  | .packed _, .toList => [none]
-  | _, .toLimbs | _, .ofLimbs => [none]
-
-/-- Argument-list relation matching `vs` against machine words `ws` under expected widths `ows`. -/
-inductive ArrArgsRel (addresses : AddressMap) :
-    List (Option X86.Width) → List RVal → List Word → Prop where
-  | nil : ArrArgsRel addresses [] [] []
-  | cons {ow : Option X86.Width} {v : RVal} {w : Word}
-      {ows : List (Option X86.Width)} {vs : List RVal} {ws : List Word}
-      (h : ArrResRel addresses ow v w)
-      (ht : ArrArgsRel addresses ows vs ws) :
-      ArrArgsRel addresses (ow :: ows) (v :: vs) (w :: ws)
-
-/-- Static-kind input array invariant for `(k, op)` on arguments `vs` in `(H, addresses, mem)`. -/
-def ArrInputsKindOk (H : Heap nc) (lc : Option (Fir.CtorInfo × Fir.CtorInfo))
-    (addresses : AddressMap) (mem : Memory) (k : ElemKind) (op : Src.ArrOp)
-    (vs : List RVal) : Prop :=
-  match op, vs with
-  | .get, a :: _ | .set, a :: _ | .push, a :: _ | .pop, a :: _ | .extract, a :: _ | .toList, a :: _ =>
-    ∀ l, a = .loc l → LiveArrKind addresses mem l k
-  | .append, [a, b] =>
-    (∀ l, a = .loc l → LiveArrKind addresses mem l k) ∧
-    (∀ l, b = .loc l → LiveArrKind addresses mem l k)
-  | .copySlice, [src, _, dst, _, _] =>
-    (∀ l, src = .loc l → LiveArrKind addresses mem l k) ∧
-    (∀ l, dst = .loc l → LiveArrKind addresses mem l k)
-  | .ofList, [vL] =>
-    ∀ pw, k = .packed pw → ∀ (fs : List RVal),
-      (Own.pmodel H lc).asList (.val vL) = some (fs.map .val) →
-      ∀ v ∈ fs, ∃ n, v = .lit (.nat n) ∧ n < 2 ^ pw.bits
-  | _, _ => True
+/-! ## Section 1: Shared `ArrKindsPreserved` Helpers -/
 
 /-- Shared `ArrKindsPreserved` for a fresh-cell allocation + count decrement of `slotA`
 (`AllocBytes ∨ CellBytes b cls' ∨ CountWord slotA.address`). -/

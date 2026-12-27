@@ -25,12 +25,6 @@ open IxCC.Src (NatMap NatSet)
 
 /-! ## Reading `Rt.lower` off -/
 
-/-- A root's calling convention. -/
-def convOf (roots : List (Nat × String)) (f : Nat) : Lir.Conv :=
-  match roots.lookup f with
-  | some s => .sysvExport s
-  | none => .internal
-
 theorem function_spec {T : Tables} {f : Nat} {fd : Cfg.Fun} {conv : Lir.Conv} {F : Lir.Func}
     (h : function T f fd conv = .ok F) :
     ∃ params raw, functionRaw T f fd = .ok (params, raw) ∧ reachClosed raw (reachable raw) = true ∧

@@ -1,5 +1,6 @@
 import IxCC.Xv.Select.Proof.Exec
 import IxCC.Xv.Select.Lemmas
+import IxCC.X86.MemWord
 
 /-!
 # Word facts selection relies on
@@ -20,12 +21,11 @@ open IxCC.Xv.Validate (mergeWrite)
 
 /-! ## Truncation -/
 
-theorem truncate_lt (w : Width) (z : Word) : (w.truncate z).toNat < 2 ^ w.bits := by
-  rw [X86.Encode.truncate_nat]; exact Nat.mod_lt _ (Nat.two_pow_pos _)
+theorem truncate_lt (w : Width) (z : Word) : (w.truncate z).toNat < 2 ^ w.bits :=
+  X86.MemWord.truncate_lt w z
 
-theorem truncate_eq_self {w : Width} {z : Word} (h : z.toNat < 2 ^ w.bits) : w.truncate z = z := by
-  apply UInt64.toNat_inj.mp
-  rw [X86.Encode.truncate_nat, Nat.mod_eq_of_lt h]
+theorem truncate_eq_self {w : Width} {z : Word} (h : z.toNat < 2 ^ w.bits) : w.truncate z = z :=
+  X86.MemWord.truncate_eq_self h
 
 theorem truncate_truncate_le {w w' : Width} (h : w.bits ≤ w'.bits) (z : Word) :
     w.truncate (w'.truncate z) = w.truncate z := by
@@ -318,44 +318,20 @@ theorem divRem_eq {w : Width} (_hw : w = .w32 ∨ w = .w64) (a b : Word) :
   rw [UInt64.toNat_mod]
   exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (truncate_lt w a)
 
-theorem truncate_zero (w : Width) : w.truncate (0 : Word) = 0 := by simp [Width.truncate]
+theorem truncate_zero (w : Width) : w.truncate (0 : Word) = 0 := X86.MemWord.truncate_zero w
 
 /-! ## Narrow memory reads -/
 
 theorem readLittle_bit (mem : X86.Memory) (addr : Word) :
     ∀ (n i : Nat), n ≤ 8 → (mem.readLittle addr n).toBitVec.getLsbD i =
-      (decide (i < 8 * n) && (mem.bytes (addr + UInt64.ofNat (i / 8))).toBitVec.getLsbD (i % 8))
-  | 0, i, _ => by simp [X86.Memory.readLittle]
-  | n + 1, i, h => by
-      rw [X86.Memory.readLittle, UInt64.toBitVec_or, BitVec.getLsbD_or, readLittle_bit mem addr n i (by omega)]
-      simp only [UInt64.toBitVec_shiftLeft, UInt8.toBitVec_toUInt64, BitVec.shiftLeft_eq']
-      have hn8 : ∀ y : BitVec 64, y.toNat = 8 * n → (y % 64).toNat = 8 * n := by
-        intro y hy; simp [BitVec.toNat_umod, hy]; omega
-      rw [hn8 _ (by simp; omega)]
-      simp only [BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth]
-      by_cases h₁ : i < 8 * n
-      · have : ¬ i < 8 * (n + 1) = False := by simp; omega
-        simp [h₁, show i < 8 * (n + 1) by omega]
-      · by_cases h₂ : i < 8 * (n + 1)
-        · have hd : i / 8 = n := by omega
-          have hmod : i - 8 * n = i % 8 := by omega
-          simp [h₁, h₂, hd, hmod, show i < 64 by omega, show i % 8 < 8 from Nat.mod_lt _ (by decide)]
-          omega
-        · simp [h₁, h₂]
-          intro _ _
-          exact BitVec.getLsbD_of_ge _ _ (by omega)
+      (decide (i < 8 * n) && (mem.bytes (addr + UInt64.ofNat (i / 8))).toBitVec.getLsbD (i % 8)) :=
+  X86.MemWord.readLittle_bit mem addr
 
 theorem rangeAllowed_le (perm : Word → Bool) (addr : Word) :
-    ∀ {m n : Nat}, m ≤ n → X86.Memory.rangeAllowed perm addr n = true → X86.Memory.rangeAllowed perm addr m = true
-  | m, 0, hmn, h => by rw [Nat.le_zero.mp hmn]; rfl
-  | m, n + 1, hmn, h => by
-      simp only [X86.Memory.rangeAllowed, Bool.and_eq_true] at h
-      rcases Nat.lt_or_ge m (n + 1) with hm | hm
-      · exact rangeAllowed_le perm addr (by omega) h.1
-      · rw [show m = n + 1 by omega]
-        simp [X86.Memory.rangeAllowed, h.1, h.2]
+    ∀ {m n : Nat}, m ≤ n → X86.Memory.rangeAllowed perm addr n = true → X86.Memory.rangeAllowed perm addr m = true :=
+  X86.MemWord.rangeAllowed_le perm addr
 
-theorem width_bytes_bits (w : Width) : w.bits = 8 * w.bytes := by cases w <;> rfl
+theorem width_bytes_bits (w : Width) : w.bits = 8 * w.bytes := X86.MemWord.width_bytes_bits w
 
 /-- A read of fewer bytes at the same address gets the low bits. -/
 theorem read_prefix {mem : X86.Memory} {w w' : Width} {addr v : Word} (h : w'.bytes ≤ w.bytes)

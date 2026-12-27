@@ -23,24 +23,6 @@ open IxCC.X86.Encode
 
 /-! ## The writer -/
 
-def zerosK (count : Nat) : List UInt8 := List.replicate count 0
-
-def naturalBytesK (count value : Nat) : List UInt8 := le count (UInt64.ofNat value)
-
-def u16K (value : Nat) : List UInt8 := naturalBytesK 2 value
-def u32K (value : Nat) : List UInt8 := naturalBytesK 4 value
-def u64K (value : Nat) : List UInt8 := naturalBytesK 8 value
-def word64K (value : UInt64) : List UInt8 := le 8 value
-
-def padToK (input : List UInt8) (size : Nat) : List UInt8 :=
-  input ++ zerosK (size - input.length)
-
-def padAlignmentK (input : List UInt8) (alignment : Nat) : List UInt8 :=
-  padToK input (alignUp input.length alignment)
-
-def padAlignment4K (input : List UInt8) : List UInt8 :=
-  padToK input (alignUp4 input.length)
-
 /-- A string's UTF-8 bytes. -/
 def utf8 (s : String) : List UInt8 := s.toUTF8.data.toList
 

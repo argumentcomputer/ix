@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Cells.Proof.Blocks
+import IxCC.X86.Exe.Machine.Proof.Report
 
 /-! # Reading a cell result: the render blocks' checks
 

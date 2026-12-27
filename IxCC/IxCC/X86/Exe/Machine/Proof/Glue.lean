@@ -1,4 +1,4 @@
-import IxCC.X86.Exe.Machine.Proof.Blocks
+import IxCC.X86.Exe.Machine.Proof.WordMem
 
 /-!
 # The two calls of an iteration (X0-P, third part)
@@ -84,9 +84,6 @@ theorem layout_numbers (ce : Machine.Certified L step object) :
   have e2 : L.regionStart = dataBase + L.stackArea + 0x1000 := rfl
   have hs : Machine.scratch = 256 := rfl
   refine ⟨by omega, by omega, rfl, rfl, rfl⟩
-
-theorem toNat_small {n : Nat} (h : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n :=
-  UInt64.toNat_ofNat_of_lt' (by show n < 18446744073709551616; omega)
 
 /-- The stack pointer of a call, one word up, is the call top. -/
 theorem sp_add8 (ce : Machine.Certified L step object) (ret : Nat) (init : Word → UInt8) :

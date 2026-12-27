@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.ControlSteps
 import IxCC.Cfg.Rc.Proof.Array.ReuseSteps
-import IxCC.Cfg.Rc.Proof.Array.Inline
+import IxCC.Cfg.Rc.Proof.Array.InlineRuntime
+import IxCC.Cfg.Rc.Proof.Array.ReuseInline
 import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
@@ -762,6 +763,111 @@ theorem arr_entry_eval_sim_boxed
           ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
         (.inl rfl) (.inl rfl)
 
+private theorem result_refines_refl {α : Type} (r : Sem.Result α) : Sem.Result.Refines Eq r r := by
+  cases r with
+  | ok _ => exact .ok rfl
+  | trap => exact .trap
+  | timeout => exact .timeout
+  | resource _ => exact .resource _
+  | stuck => exact .stuck
+
+/-- Full simulation from `arrSourceStage` (with `PtrEq` entry guards) to
+`{ lowered.runtime.program with main := root }`
+(composing pruning, source critical-edge split, `ArrayInline.inlineProgram_sim_clock`,
+`FastDecArr.install_sim_clock`, and final critical-edge split). -/
+theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (hca : ArrayNative.consumeAll P (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs) = .ok pairs)
+    (hfn : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) :
+    Sem.Sim Eq (ArrayInline.arrLoweredClock lowered.runtime.program)
+      (fun clock => Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
+        clock words memory context)
+      (fun clock => Lir.eval { lowered.runtime.program with main := root }
+        clock words memory context) := by
+  have hlen : (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs).length =
+      (layoutOf P).sourceCount := by
+    rw [PtrEq.instrumentFuncs_length]
+    simpa [layoutOf] using (functionsRaw_spec hfn).1
+  let raw := rawPublicArrProgram (layoutOf P)
+    (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs) root ll
+  let inl := ArrayInline.inlineProgram (layoutOf P) raw
+  let inst := ArrayInline.finishProgram (layoutOf P) raw
+  have hrt : ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
+    rawPublicArrProgram_arrRuntimeFuncs hlen root ll
+  have hrtReuse : ArrayInline.ArrReuseRuntimeFuncs (layoutOf P) raw :=
+    rawPublicArrProgram_arrReuseRuntimeFuncs hlen root ll
+  have hdecGe : (layoutOf P).sourceCount ≤ (layoutOf P).decProc := by
+    simp only [Layout.decProc, Layout.incProc]; omega
+  have hdecInl : inl.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr := by
+    rw [ArrayInline.inlineProgram_get_ge (layoutOf P) raw hdecGe]
+    exact hrt.decProc
+  have hsplitEq : { lowered.runtime.program with main := root } = inst.splitCriticalEdges :=
+    arr_inlined_program_eq accepted hca hfn root
+  have hleInst : ∀ n, Lir.fuelFor inst n ≤ Lir.fuelFor lowered.runtime.program n := fun n => by
+    have h1 := Inline.fuelFor_le_split inst n
+    have hsame : Lir.fuelFor inst.splitCriticalEdges n = Lir.fuelFor lowered.runtime.program n := by
+      rw [← hsplitEq]; rfl
+    omega
+  have hle : ∀ n, Lir.fuelFor inl n ≤ Lir.fuelFor lowered.runtime.program n := fun n =>
+    Nat.le_trans (FastDecArr.fuelFor_le_install hdecInl n) (hleInst n)
+  have hmono : ∀ {a b}, a ≤ b → Lir.fuelFor lowered.runtime.program a ≤ Lir.fuelFor lowered.runtime.program b :=
+    fun hab => by unfold Lir.fuelFor; exact Nat.mul_le_mul_right _ (by omega)
+  have hfuel : ∀ k, ArrayInline.arrInlineClock inl k ≤ ArrayInline.arrInlineClock lowered.runtime.program k := by
+    intro k
+    unfold ArrayInline.arrInlineClock
+    dsimp only
+    have h0 := hle k
+    have hk1 : k + 4 * Lir.fuelFor inl k ≤ k + 4 * Lir.fuelFor lowered.runtime.program k := by omega
+    have h1 := Nat.le_trans (hle (k + 4 * Lir.fuelFor inl k)) (hmono hk1)
+    omega
+  have hsimInl := ArrayInline.inlineProgram_sim_clock hrt hrtReuse words memory context hfuel
+  have hsimInst : Sem.Sim Eq (fun k => k + 3 * Lir.fuelFor lowered.runtime.program k)
+      (fun clock => Lir.eval inl clock words memory context)
+      (fun clock => Lir.eval inst clock words memory context) :=
+    FastDecArr.install_sim_clock hdecInl words memory context (fun k => by
+      have := hleInst k
+      change k + 3 * Lir.fuelFor inst k ≤ k + 3 * Lir.fuelFor lowered.runtime.program k
+      omega)
+  obtain ⟨origNative, native, _, _⟩ := arrayPublic_lower_parts accepted
+  obtain ⟨_, _, _, hchecked, _⟩ := arrayInline_lowerNative_parts native
+  have hloop : ∀ f e, f < P.base.size → PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      e.hasSelfTail = true → PtrEq.isLoopEntry (arrRawSource config F P pairs f) = true :=
+    fun _ _ hf he hst => arr_ptrEq_isLoopEntry hchecked hca hfn hf he hst
+  have hsim1 : Sem.Sim Eq id
+      (fun clock => Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
+        clock words memory context)
+      (fun clock => Lir.eval raw clock words memory context) := {
+    forward := fun k _ => by
+      by_cases hst : Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) k words memory context = .stuck
+      · exact ⟨k, by rw [hst]; exact .stuck⟩
+      · exact ⟨k, by rw [arr_raw_eval_transfer (borrows := borrows) hfn hloop root words memory context k hst]; exact result_refines_refl _⟩
+    timeout := fun k hto => by
+      have hst : Lir.eval (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) k words memory context ≠ .stuck := by
+        intro h; cases h.symm.trans hto
+      exact .inl ((arr_raw_eval_transfer (borrows := borrows) hfn hloop root words memory context k hst).trans hto) }
+  have hsim2 : Sem.Sim Eq id
+      (fun clock => Lir.eval inst clock words memory context)
+      (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) := {
+    forward := fun k _ => by
+      by_cases hst : Lir.eval inst k words memory context = .stuck
+      · exact ⟨k, by rw [hst]; exact .stuck⟩
+      · have htr := program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inst) k words memory context hst
+        exact ⟨k, by rw [htr]; exact result_refines_refl _⟩
+    timeout := fun k hto => by
+      have hst : Lir.eval inst k words memory context ≠ .stuck := by
+        intro h; cases h.symm.trans hto
+      exact .inl ((program_eval_transfer (hsplitEq ▸ Public.Spec.program_split inst) k words memory context hst).trans hto) }
+  have hcomp12 := Sem.Sim.comp (Lir.eval_mono inl words memory context) hsim1 hsimInl
+  have hcomp123 := Sem.Sim.comp (Lir.eval_mono inst words memory context) hcomp12 hsimInst
+  have hcomp := Sem.Sim.comp (Lir.eval_mono { lowered.runtime.program with main := root } words memory context) hcomp123 hsim2
+  exact hcomp.mono (by rintro _ _ ⟨_, ⟨_, ⟨_, rfl, rfl⟩, rfl⟩, rfl⟩; rfl)
+
+
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any root with the boxed entry
 interface (`ArrBoxedEntry`; every export has it), retaining the complete physical `ArrReturned`
 witness (heap, denotation, balanced unified allocator), covering all 12/12 `Src.ArrOp`s
@@ -792,7 +898,7 @@ theorem arr_public_entry_eval_sim_boxed
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
   (Sem.Sim.comp (Lir.eval_mono _ words memory context)
     (arr_entry_eval_sim_boxed admission entry sourceLookup den balance hbrw huniq represented compatible allBoxed arity heap)
-    (ArrayInline.arr_inlined_eval_sim accepted admission.consuming admission.lowering root words memory context)).mono
+    (arr_inlined_eval_sim accepted admission.consuming admission.lowering root words memory context)).mono
     (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
 
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any exported root, retaining the
@@ -914,5 +1020,11 @@ abbrev arr_inlined_entry_eval_sim := @IxCC.Cfg.Rc.Proof.Array.arr_public_entry_e
 /-- Alias exporting `arr_object_call_sound` under `IxCC.Cfg.Rc.ArrayInline` for
 `ArrayInline.lowerPublic` (`= ArrayPublic.lower`). -/
 abbrev arr_inlined_object_call_sound := @IxCC.Cfg.Rc.Proof.Array.arr_object_call_sound
+
+end IxCC.Cfg.Rc.ArrayInline
+
+namespace IxCC.Cfg.Rc.ArrayInline
+
+abbrev arr_inlined_eval_sim := @IxCC.Cfg.Rc.Proof.Array.arr_inlined_eval_sim
 
 end IxCC.Cfg.Rc.ArrayInline

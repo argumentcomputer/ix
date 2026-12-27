@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.OpsFresh
+import IxCC.Rt.Rc.Array.Proof.OpsInPlace
 
 /-! # The copying paths, specified
 

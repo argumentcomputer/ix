@@ -1,4 +1,5 @@
-import IxCC.X86.Exe.Thread.Proof
+import IxCC.X86.Exe.Thread.Defs
+import IxCC.X86.Exe.Machine.Proof.Steps
 import IxCC.Crypto.B2M16
 
 /-!
@@ -41,6 +42,7 @@ Zero `sorry`, zero `native_decide`, zero custom axioms (`⊆ [propext, Classical
 -/
 
 set_option autoImplicit false
+set_option compiler.extract_closed false
 
 namespace IxCC.X86.Exe.Thread.ProverShell
 

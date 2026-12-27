@@ -1,7 +1,7 @@
 import IxCC.Xv.Select.CarryChain
 import IxCC.Xv.Select.Proof.CarryChain
 import IxCC.Xv.Select.Proof.ChainExec
-import IxCC.Xv.Select.Proof.XvSteps
+import IxCC.Xv.Select.Proof.Pending
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.Fuel
 

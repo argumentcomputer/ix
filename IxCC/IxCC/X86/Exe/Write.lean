@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Code
+import IxCC.X86.Exe.Layout
 import IxCC.X86.ELFValidate
 import IxCC.X86.ELFLink
 import IxCC.X86.Exe.Read

@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Native.Activation
 import IxCC.Cfg.Rc.Proof.Native.HeapHistory
+import IxCC.Rt.Proof.Rel
 import IxCC.Own.Plain.Proof.Results
 import IxCC.Sem.Forward
 
