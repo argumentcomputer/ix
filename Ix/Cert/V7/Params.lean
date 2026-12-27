@@ -76,6 +76,16 @@ def innerLb3Params : V7Params :=
   { logBlowup := 3, numQueries := 187, commitPowBits := 0, queryPowBits := 28,
     maxLogArity := 1, logFinalPolyLen := 0, capHeight := 0 }
 
+/-- Inner 8-ary contractive preset `(lb=3, q=187, cpow=0, qpow=28, mla=3, lfp=8, cap=0)` (`≤ 4,096` shards). -/
+def innerLb3HighArityParams : V7Params :=
+  { logBlowup := 3, numQueries := 187, commitPowBits := 0, queryPowBits := 28,
+    maxLogArity := 3, logFinalPolyLen := 8, capHeight := 0 }
+
+/-- Inner 16-ary contractive preset `(lb=3, q=187, cpow=0, qpow=28, mla=4, lfp=8, cap=0)` (`≤ 4,096` shards). -/
+def innerLb3Arity16Params : V7Params :=
+  { logBlowup := 3, numQueries := 187, commitPowBits := 0, queryPowBits := 28,
+    maxLogArity := 4, logFinalPolyLen := 8, capHeight := 0 }
+
 /-- Inner binary-folding preset `(lb=4, q=142, cpow=0, qpow=28, mla=1, lfp=0, cap=0)` (`≤ 4,096` shards). -/
 def innerLb4Params : V7Params :=
   { logBlowup := 4, numQueries := 142, commitPowBits := 0, queryPowBits := 28,
@@ -106,16 +116,19 @@ def zkFixedOuterShape : Bool := true
 
 /-- True iff `p` is one of the locked `CDHZ25` `CertiFRI v7-128` presets. -/
 def isLockedPreset (p : V7Params) : Bool :=
-  p == innerLb3Params || p == innerLb4Params || p == ep1Lb4Params
+  p == innerLb3Params || p == innerLb3HighArityParams || p == innerLb3Arity16Params ||
+  p == innerLb4Params || p == ep1Lb4Params
 
 /-- Check whether `p` satisfies the strict `CDHZ25` policy (`P1-2.3` Lean↔Rust parity):
-`capHeight == 0`, `commitPowBits == 0`, `queryPowBits == 28`, inner `lb = 3` (`q >= 187`),
-inner `lb = 4` (`q >= 142`), or Endpoint 1 `lb = 4` (`mla = 3, lfp = 8, q == 136`). -/
+`capHeight == 0`, `commitPowBits == 0`, `queryPowBits == 28`,
+inner `lb = 3` binary (`mla = 1, lfp = 0, q >= 187`) or high-arity (`mla ∈ {3, 4}, lfp = 8, q >= 187`),
+inner `lb = 4` (`mla = 1, lfp = 0, q >= 142`), or Endpoint 1 `lb = 4` (`mla = 3, lfp = 8, q == 136`). -/
 def meetsCdhz25Floor (p : V7Params) : Bool :=
   p.capHeight == 0 &&
   p.commitPowBits == 0 &&
   p.queryPowBits == 28 &&
   ((p.logBlowup == 3 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 187) ||
+   (p.logBlowup == 3 && (p.maxLogArity == 3 || p.maxLogArity == 4) && p.logFinalPolyLen == 8 && p.numQueries ≥ 187) ||
    (p.logBlowup == 4 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 142) ||
    (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries == 136))
 
@@ -123,12 +136,27 @@ def meetsCdhz25Floor (p : V7Params) : Bool :=
 def validBatchShards (ext : ExtDegree) (shards : Nat) : Bool :=
   0 < shards && shards ≤ maxBatchShards ext
 
-/-- Kernel-checked: all three locked `CDHZ25` presets satisfy `meetsCdhz25Floor`. -/
+/-- Kernel-checked: all locked `CDHZ25` presets satisfy `meetsCdhz25Floor`. -/
 theorem locked_presets_meet_cdhz25_floor :
     meetsCdhz25Floor innerLb3Params = true ∧
+    meetsCdhz25Floor innerLb3HighArityParams = true ∧
+    meetsCdhz25Floor innerLb3Arity16Params = true ∧
     meetsCdhz25Floor innerLb4Params = true ∧
     meetsCdhz25Floor ep1Lb4Params = true := by
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Kernel-checked: contractive `lb = 3` high-arity presets accept `q ≥ 187` with
+`mla ∈ {3, 4}, lfp = 8` and reject sub-floor queries, wrong `lfp`, or out-of-range `mla`. -/
+theorem inner_lb3_high_arity_cdhz25_controls :
+    meetsCdhz25Floor innerLb3HighArityParams = true ∧
+    meetsCdhz25Floor innerLb3Arity16Params = true ∧
+    meetsCdhz25Floor { innerLb3HighArityParams with numQueries := 186 } = false ∧
+    meetsCdhz25Floor { innerLb3Arity16Params with numQueries := 186 } = false ∧
+    meetsCdhz25Floor { innerLb3HighArityParams with logFinalPolyLen := 0 } = false ∧
+    meetsCdhz25Floor { innerLb3HighArityParams with maxLogArity := 2 } = false ∧
+    meetsCdhz25Floor { innerLb3Arity16Params with maxLogArity := 5 } = false ∧
+    meetsCdhz25Floor { innerLb3HighArityParams with commitPowBits := 1 } = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: pre-retune `v7` presets `(3, 174)`, `(4, 130)`, and pre-union-bound
 `1,000`-shard inner presets `(3, 185)`, `(3, 186)`, `(4, 140)`, `(4, 141)` are rejected. -/

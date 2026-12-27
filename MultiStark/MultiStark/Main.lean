@@ -113,6 +113,8 @@ unsafe def main (args : List String) : IO Unit := do
   let aggregateV7 := args.contains "--aggregate-v7"
   let defaultGroups := if starkShrinkNarrow || fixedHopPath?.isSome then
       []
+    else if aggregateV7 && ixvmVkPath?.isSome then
+      MultiStark.FixedIxvmKey.fixedIxvmV7FunctionGroups
     else if aggregateV7 then
       MultiStark.aggregateV7FunctionGroups
     else if ixvmVkPath?.isSome then
@@ -133,15 +135,53 @@ unsafe def main (args : List String) : IO Unit := do
     (if compressGLBLSFlag then 1 else 0)
   if selectedCount > 1 then
     throw (IO.userError "--aggregate, --aggregate-v7, --compress-wrap, --stark-shrink, --stark-shrink-narrow, --fixed-hop and --compress-gl-bls12-381 select different programs")
-  if ixvmVkPath?.isSome && !aggregate then
-    throw (IO.userError "--ixvm-vk requires --aggregate")
+  if ixvmVkPath?.isSome && !aggregate && !aggregateV7 then
+    throw (IO.userError "--ixvm-vk requires --aggregate or --aggregate-v7")
   if !compressGLBLSFlag && curve.isSome then
     throw (IO.userError "--curve is only supported with --compress-gl-bls12-381")
   if aggregateV7 then
-    if mode == "digest" then
-      IO.println MultiStark.aggregateV7Digest
+    if let some vkPath := ixvmVkPath? then
+      let vkBytes ← IO.FS.readBinFile vkPath
+      let digest ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateV7DigestWithIxvmKey vkBytes)
+      if mode == "digest" then
+        IO.println digest
+        return
+      IO.eprintln s!"MultiStark aggregate-v7 (fixed IxVM VK {blake3Hex vkBytes}) program {digest}"
+      if mode == "export" || mode == "export-trace" then
+        let trace := mode == "export-trace"
+        IO.eprintln (if trace
+          then "Compiling Protocol v7 fixed-IxVM-VK aggregator bytecode, circuits and witness population plans..."
+          else "Compiling Protocol v7 fixed-IxVM-VK aggregator bytecode...")
+        let package ← MultiStark.FixedIxvmKey.compileAggregateV7WithIxvmKeyPackage vkBytes groups trace
+        let path := (readOutputArg args).getD "/tmp/ix-aggr-v7-fixed-ixvm.ixa"
+        Artifact.write path package
+        IO.eprintln s!"Wrote {path}"
+        return
+      let source ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateV7ProgramWithIxvmKey vkBytes)
+      let prepared ← IO.ofExcept (Modules.prepareWithKey ZMod.val source [MultiStark.aggregateV7Entry])
+      IO.eprintln "Compiling Protocol v7 fixed-IxVM-VK aggregator bytecode..."
+      let specialized ← IO.ofExcept
+        (Generic.specializeWithKey ZMod.val prepared.environment.source prepared.entries)
+      let inlined ← IO.ofExcept
+        (Inlining.prepareChecked specialized.program specialized.valid.1
+          specialized.inlineNames prepared.entries)
+      let exported ← IO.ofExcept (prepared.exportExecutionFromInlined inlined.program inlined.valid.1)
+      IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
+      if mode == "check" then return
+      let compiled ← IO.ofExcept (prepared.compileOptimized {})
+      let physical ← IO.ofExcept (Optimized.Physical.prepare compiled.circuit.artifact)
+      let (cfg, _) ← IO.ofExcept
+        (Trace.depthConfig MultiStark.modulus compiled.circuit.inlined.program physical)
+      let snapshot := Optimized.Grouping.Snapshot.capture compiled.circuit.artifact physical cfg
+        (exported.bytecode.functions.map (·.name) ++ exported.bytecode.maps.map (·.name)) groups
+      let path := (readOutputArg args).getD "/tmp/aggregate-v7-fixed-ixvm-grouping.json"
+      IO.FS.writeFile path (toJson snapshot).compress
+      IO.eprintln s!"Wrote grouping snapshot {path}"
       return
-    IO.eprintln s!"MultiStark aggregate-v7 program {MultiStark.aggregateV7Digest}"
+    if mode == "digest" then
+      IO.println MultiStark.V7.aggregateV7CompactDigest
+      return
+    IO.eprintln s!"MultiStark aggregate-v7 program {MultiStark.V7.aggregateV7CompactDigest}"
     if mode == "export" || mode == "export-trace" then
       let trace := mode == "export-trace"
       IO.eprintln (if trace
@@ -152,7 +192,7 @@ unsafe def main (args : List String) : IO Unit := do
       Artifact.write path package
       IO.eprintln s!"Wrote {path}"
       return
-    let prepared ← IO.ofExcept (Modules.prepare MultiStark.aggregateV7Program [MultiStark.aggregateV7Entry])
+    let prepared ← IO.ofExcept (Modules.prepare MultiStark.V7.aggregateV7CompactProgram [MultiStark.aggregateV7Entry])
     IO.eprintln "Compiling Protocol v7 recursive aggregator bytecode..."
     let exported ← IO.ofExcept prepared.exportExecution
     IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."

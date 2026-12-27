@@ -16,6 +16,9 @@ def proofDeserializeV7 : Aiur.Modules.Program Nat := aiur⟦
 module ProofDeserializeV7 {
   type Ext5 = [Field; 5];
 
+  -- Canonical packed Goldilocks word `[lo32, hi32]` (`0 <= lo32, hi32 < 2^32`, `< p`).
+  type U64P = [Field; 2];
+
   type Digest64 = [UInt64::U64; 8];
 
   type Digest64P = &Digest64;
@@ -29,7 +32,7 @@ module ProofDeserializeV7 {
     }
 
   enum BatchMultiOpeningV7 {
-      Mk(Lists::List<Lists::List<Lists::List<UInt64::U64>>>, Lists::List<Digest64P>)
+      Mk(Lists::List<Lists::List<Lists::List<U64P>>>, Lists::List<Digest64P>)
     }
 
   enum CommitPhaseMultiStepV7 {
@@ -106,9 +109,17 @@ module ProofDeserializeV7 {
       Goldilocks::gl_val(b)
     }
 
+  inline fn gl_lt_p_packed(lo: Field, hi: Field) -> Field {
+      1 - Fields::is_zero(hi - 4294967295) * (1 - Fields::is_zero(lo))
+    }
+
+  inline fn u64p_to_field(w: U64P) -> Goldilocks::Goldilocks {
+      w[0] + 4294967296 * w[1]
+    }
+
   fn read_u8_at(i: Field) -> (UInt8::U8, Field) {
       let [b] = hint::<[Field; 1]>("stark.io.read1", (0, i));
-      (UInt8::from_field(b), i + 1)
+      (MmcsV7::u8_from_field(b), i + 1)
     }
 
   inline fn read_u64_at(i: Field) -> (UInt64::U64, Field) {
@@ -118,6 +129,20 @@ module ProofDeserializeV7 {
       let (c4, c5) = UInt8::from_fields(b4, b5);
       let (c6, c7) = UInt8::from_fields(b6, b7);
       ([c0, c1, c2, c3, c4, c5, c6, c7], i + 8)
+    }
+
+  inline fn read_u64p_at(i: Field) -> (U64P, Field) {
+      let [b0, b1, b2, b3, b4, b5, b6, b7] = hint::<[Field; 8]>("stark.io.read8", (0, i));
+      let (c0, c1) = UInt8::from_fields(b0, b1);
+      let (c2, c3) = UInt8::from_fields(b2, b3);
+      let (c4, c5) = UInt8::from_fields(b4, b5);
+      let (c6, c7) = UInt8::from_fields(b6, b7);
+      let lo = UInt8::to_field(c0) + 256 * UInt8::to_field(c1)
+        + 65536 * UInt8::to_field(c2) + 16777216 * UInt8::to_field(c3);
+      let hi = UInt8::to_field(c4) + 256 * UInt8::to_field(c5)
+        + 65536 * UInt8::to_field(c6) + 16777216 * UInt8::to_field(c7);
+      assert_eq!(gl_lt_p_packed(lo, hi), 1);
+      ([lo, hi], i + 8)
     }
 
   -- Strict `read_count_bounded_v10` at IO channel 0 offset `i`.
@@ -322,8 +347,68 @@ module ProofDeserializeV7 {
       (CommitmentsV7::Mk(stage_1_trace, stage_2_trace, quotient_chunks), j2)
     }
 
+  fn read_u64p_vec(i: Field) -> (Lists::List<U64P>, Field) {
+      let (n, j) = read_count_at(i);
+      read_u64p_vec_n(j, n)
+    }
+
+  fn read_u64p_vec_n(i: Field, n: Field) -> (Lists::List<U64P>, Field) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), i) } ,
+        1 => {
+          let (x0, j0) = read_u64p_at(i);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Nil))))), j0) } ,
+        2 => {
+          let (x0, j0) = read_u64p_at(i);
+          let (x1, j1) = read_u64p_at(j0);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Nil)))))))), j1) } ,
+        3 => {
+          let (x0, j0) = read_u64p_at(i);
+          let (x1, j1) = read_u64p_at(j0);
+          let (x2, j2) = read_u64p_at(j1);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Cons(x2, (&(Lists::Node::Nil))))))))))), j2) } ,
+        _ => {
+          let (x0, j0) = read_u64p_at(i);
+          let (x1, j1) = read_u64p_at(j0);
+          let (x2, j2) = read_u64p_at(j1);
+          let (x3, j3) = read_u64p_at(j2);
+          let (rest, j4) = read_u64p_vec_n(j3, n - 4);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Cons(x2, (&(Lists::Node::Cons(x3, rest)))))))))))), j4) } ,
+      }
+    }
+
+  inline fn read_u64p_vec_vec(i: Field) -> (Lists::List<Lists::List<U64P>>, Field) {
+      let (n, j) = read_count_at(i);
+      read_u64p_vec_vec_n(j, n)
+    }
+
+  fn read_u64p_vec_vec_n(i: Field, n: Field) -> (Lists::List<Lists::List<U64P>>, Field) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), i) } ,
+        _ => {
+          let (x, j) = read_u64p_vec(i);
+          let (rest, j2) = read_u64p_vec_vec_n(j, n - 1);
+          ((&(Lists::Node::Cons(x, rest))), j2) } ,
+      }
+    }
+
+  inline fn read_u64p_vec_vec_vec(i: Field) -> (Lists::List<Lists::List<Lists::List<U64P>>>, Field) {
+      let (n, j) = read_count_at(i);
+      read_u64p_vec_vec_vec_n(j, n)
+    }
+
+  fn read_u64p_vec_vec_vec_n(i: Field, n: Field) -> (Lists::List<Lists::List<Lists::List<U64P>>>, Field) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), i) } ,
+        _ => {
+          let (x, j) = read_u64p_vec_vec(i);
+          let (rest, j2) = read_u64p_vec_vec_vec_n(j, n - 1);
+          ((&(Lists::Node::Cons(x, rest))), j2) } ,
+      }
+    }
+
   inline fn read_batch_opening(i: Field) -> (BatchMultiOpeningV7, Field) {
-      let (opened_values, j0) = read_u64_vec_vec_vec(i);
+      let (opened_values, j0) = read_u64p_vec_vec_vec(i);
       let (opening_proof, j1) = read_digest64_vec_at(j0);
       (BatchMultiOpeningV7::Mk(opened_values, opening_proof), j1)
     }

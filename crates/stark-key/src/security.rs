@@ -988,8 +988,10 @@ pub fn check_v7_proved_preset(
   }
   match commitment.log_blowup {
     V7_INNER_LOG_BLOWUP => {
-      if fri.max_log_arity == 1
-        && fri.log_final_poly_len == 0
+      let valid_shape = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
+        || ((fri.max_log_arity == 3 || fri.max_log_arity == 4)
+          && fri.log_final_poly_len == 8);
+      if valid_shape
         && fri.num_queries >= V7_INNER_NUM_QUERIES
         && fri.commit_proof_of_work_bits == 0
         && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
@@ -999,7 +1001,7 @@ pub fn check_v7_proved_preset(
       Err(format!(
         "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}): \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
-         (lfp=0, mla=1, q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
+         ((lfp=0, mla=1) or (lfp=8, mla in 3..=4), q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
         fri.num_queries,
@@ -2093,6 +2095,36 @@ mod tests {
       &ep1_cp,
       &ep1_fp,
       wide,
+    )
+    .unwrap();
+    // Contractive high-arity lb=3 CDHZ25 presets (mla in {3, 4}, lfp=8, q>=187).
+    let wide4 = ShapeLimits { max_log_arity: 4, max_log_final_poly_len: 8 };
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &FriParameters {
+        log_final_poly_len: 8,
+        max_log_arity: 3,
+        ..inner_fp
+      },
+      wide,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &FriParameters {
+        log_final_poly_len: 8,
+        max_log_arity: 4,
+        ..inner_fp
+      },
+      wide4,
     )
     .unwrap();
     assert_eq!(min_queries_for_log_blowup_v7_pq(3), Some(187));

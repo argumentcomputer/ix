@@ -3,36 +3,62 @@ import Aiur.Modules.Frontend
 /-! # MultiStark Protocol `v7` Pruned Multi-Proof MMCS Verifier (`MmcsMultiV7`)
 
 Full pruned multi-opening verifier for `V7FieldMmcs` and `V7ChallengeMmcs<ExtVal5>`:
-- Direct 16-word (128-byte) block streaming `BLAKE2b-512` leaf row hashing under
-  `TranscriptV7::init_v7_merkle_leaf()`, enforcing canonical `< p` on every opened base word.
+- Packed `(lo32, hi32)` word lists (`U64P` = `<ROM:3>`) and packed 16-word blocks
+  (`&Block128P` = `<ROM:32>`) streamed directly into `MmcsV7::b2_compress_p` under
+  `TranscriptV7::init_v7_merkle_leaf()`.
 - Single-block 128-byte 2-to-1 internal node compression under `TranscriptV7::init_v7_merkle_compress()`.
-- Frontier sort/merge/dedup/fold/height-injection matching `p3_merkle_tree` and `Mmcs.lean` bit-for-bit. -/
+- Frontier sort/merge/dedup/fold/height-injection matching `p3_merkle_tree` bit-for-bit. -/
 
 namespace MultiStark.V7
 
 def mmcsMultiV7 : Aiur.Modules.Program Nat := aiur⟦
 module MmcsMultiV7 {
-  type U64 = UInt64::U64;
+  type U64P = ProofDeserializeV7::U64P;
   type Digest64 = ProofDeserializeV7::Digest64;
   type Digest64P = ProofDeserializeV7::Digest64P;
-  type Block128 = [U64; 16];
+  type Block128P = MmcsV7::Block128P;
 
   enum FrontierNodeV7 {
-      Mk(Field, Lists::List<Field>, Lists::List<Lists::List<U64>>, Digest64P)
+      Mk(Field, Lists::List<Field>, Lists::List<Lists::List<U64P>>, Digest64P)
     }
 
   enum RowsQuadRead {
-      Full([U64; 4], Lists::List<U64>, Lists::List<Lists::List<U64>>),
-      Short([U64; 4], Field)
+      Full([U64P; 4], Lists::List<U64P>, Lists::List<Lists::List<U64P>>),
+      Short([U64P; 4], Field)
     }
 
   enum RowsBlock16Read {
-      Full(&Block128, Lists::List<U64>, Lists::List<Lists::List<U64>>),
-      Short(&Block128, Field)
+      Full(&Block128P, Lists::List<U64P>, Lists::List<Lists::List<U64P>>),
+      Short(&Block128P, Field)
+    }
+
+  fn assert_same_row_p(a: Lists::List<U64P>, b: Lists::List<U64P>) -> Field {
+      match (*(a)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(b));
+          1 } ,
+        Lists::Node::Cons(x, xr) => {
+          let &Lists::Node::Cons(y, yr) = b;
+          assert_eq!(x[0], y[0]);
+          assert_eq!(x[1], y[1]);
+          assert_same_row_p(xr, yr) } ,
+      }
+    }
+
+  fn assert_same_rows_p(a: Lists::List<Lists::List<U64P>>, b: Lists::List<Lists::List<U64P>>) -> Field {
+      match (*(a)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(b));
+          1 } ,
+        Lists::Node::Cons(x, xr) => {
+          let &Lists::Node::Cons(y, yr) = b;
+          assert_eq!(assert_same_row_p(x, y), 1);
+          assert_same_rows_p(xr, yr) } ,
+      }
     }
 
   fn mmcs_compress_p(ap: Digest64P, bp: Digest64P) -> Digest64P {
-      (&(MmcsV7::mmcs_compress(*(ap), *(bp), 0)))
+      (&(MmcsV7::b2_compress_pair(TranscriptV7::init_v7_merkle_compress(), *(ap), *(bp))))
     }
 
   fn compress_ordered(bit: Field, d: Digest64P, s: Digest64P) -> Digest64P {
@@ -53,8 +79,8 @@ module MmcsMultiV7 {
       }
     }
 
-  fn select_rows(rows: Lists::List<Lists::List<U64>>, lhs: Lists::List<Field>, target: Field)
-        -> Lists::List<Lists::List<U64>> {
+  fn select_rows(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
+        -> Lists::List<Lists::List<U64P>> {
       match (*(rows)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(r, rrest) => {
@@ -69,8 +95,8 @@ module MmcsMultiV7 {
       }
     }
 
-  fn select_rows_le(rows: Lists::List<Lists::List<U64>>, lhs: Lists::List<Field>, target: Field)
-        -> Lists::List<Lists::List<U64>> {
+  fn select_rows_le(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
+        -> Lists::List<Lists::List<U64P>> {
       match (*(rows)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(r, rrest) => {
@@ -85,20 +111,19 @@ module MmcsMultiV7 {
       }
     }
 
-  fn rows_pop(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>)
-        -> (U64, Lists::List<U64>, Lists::List<Lists::List<U64>>, Field) {
+  fn rows_pop(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>)
+        -> (U64P, Lists::List<U64P>, Lists::List<Lists::List<U64P>>, Field) {
       match (*(cur)) {
         Lists::Node::Cons(x, rest) => {
-          assert_eq!(Goldilocks::gl_lt_p(x), 1);
           (x, rest, rows, 1) } ,
         Lists::Node::Nil => {  match (*(rows)) {
-          Lists::Node::Nil => {  (UInt64::ZERO, cur, rows, 0) } ,
+          Lists::Node::Nil => {  ([0, 0], cur, rows, 0) } ,
           Lists::Node::Cons(r, rrest) => {  rows_pop(r, rrest) } ,
         } } ,
       }
     }
 
-  fn rows_has_more(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> Field {
+  fn rows_has_more(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> Field {
       match (*(cur)) {
         Lists::Node::Cons(_x, _rest) => {  1 } ,
         Lists::Node::Nil => {  match (*(rows)) {
@@ -108,8 +133,8 @@ module MmcsMultiV7 {
       }
     }
 
-  fn take_rows_quad_slow(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsQuadRead {
-      let z = UInt64::ZERO;
+  fn take_rows_quad_slow(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsQuadRead {
+      let z: U64P = [0, 0];
       let (w0, c0, r0, ok0) = rows_pop(cur, rows);
       match ok0 {
         0 => { RowsQuadRead::Short([z, z, z, z], 0) } ,
@@ -132,9 +157,8 @@ module MmcsMultiV7 {
       }
     }
 
-  -- Fast-path 4-word unrolled read directly off `cur` (~96% of calls skip `rows_pop`),
-  -- preserving exact canonical `< p` checks on every word and falling back at row boundaries.
-  fn take_rows_quad(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsQuadRead {
+  -- Fast-path 4-word unrolled read of canonical packed `U64P` words directly off `cur`.
+  fn take_rows_quad(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsQuadRead {
       match (*(cur)) {
         Lists::Node::Cons(w0, r0) => {
           match (*(r0)) {
@@ -143,10 +167,6 @@ module MmcsMultiV7 {
                 Lists::Node::Cons(w2, r2) => {
                   match (*(r2)) {
                     Lists::Node::Cons(w3, r3) => {
-                      assert_eq!(Goldilocks::gl_lt_p(w0), 1);
-                      assert_eq!(Goldilocks::gl_lt_p(w1), 1);
-                      assert_eq!(Goldilocks::gl_lt_p(w2), 1);
-                      assert_eq!(Goldilocks::gl_lt_p(w3), 1);
                       RowsQuadRead::Full([w0, w1, w2, w3], r3, rows) } ,
                     _ => { take_rows_quad_slow(cur, rows) } ,
                   } } ,
@@ -158,8 +178,8 @@ module MmcsMultiV7 {
       }
     }
 
-  fn take_rows_block16(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsBlock16Read {
-      let z = UInt64::ZERO;
+  fn take_rows_block16_slow(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsBlock16Read {
+      let z: U64P = [0, 0];
       match take_rows_quad(cur, rows) {
         RowsQuadRead::Short(q0, n0) => {
           RowsBlock16Read::Short(&([q0[0], q0[1], q0[2], q0[3], z, z, z, z, z, z, z, z, z, z, z, z]), n0) } ,
@@ -183,10 +203,50 @@ module MmcsMultiV7 {
       }
     }
 
-  fn v7_rows_hash_loop(h: Digest64, cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>, t_prev: Field) -> Digest64 {
+  -- Fast-path 16-word direct read off `cur` (eliminates 4 `take_rows_quad` calls on every
+  -- interior 128B block of a wide trace row; falls back to `take_rows_block16_slow` at row edges).
+  fn take_rows_block16(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsBlock16Read {
+      match (*(cur)) {
+        Lists::Node::Cons(w0, r0) => { match (*(r0)) {
+        Lists::Node::Cons(w1, r1) => { match (*(r1)) {
+        Lists::Node::Cons(w2, r2) => { match (*(r2)) {
+        Lists::Node::Cons(w3, r3) => { match (*(r3)) {
+        Lists::Node::Cons(w4, r4) => { match (*(r4)) {
+        Lists::Node::Cons(w5, r5) => { match (*(r5)) {
+        Lists::Node::Cons(w6, r6) => { match (*(r6)) {
+        Lists::Node::Cons(w7, r7) => { match (*(r7)) {
+        Lists::Node::Cons(w8, r8) => { match (*(r8)) {
+        Lists::Node::Cons(w9, r9) => { match (*(r9)) {
+        Lists::Node::Cons(w10, r10) => { match (*(r10)) {
+        Lists::Node::Cons(w11, r11) => { match (*(r11)) {
+        Lists::Node::Cons(w12, r12) => { match (*(r12)) {
+        Lists::Node::Cons(w13, r13) => { match (*(r13)) {
+        Lists::Node::Cons(w14, r14) => { match (*(r14)) {
+        Lists::Node::Cons(w15, r15) => {
+          RowsBlock16Read::Full(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]), r15, rows) } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        _ => { take_rows_block16_slow(cur, rows) } , } } ,
+        Lists::Node::Nil => { take_rows_block16_slow(cur, rows) } ,
+      }
+    }
+
+  fn v7_rows_hash_loop(h: Digest64, cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>, t_prev: Field) -> Digest64 {
       match take_rows_block16(cur, rows) {
         RowsBlock16Read::Short(blk_ref, cnt) => {
-          Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_prev + cnt), UInt64::ZERO, 1) } ,
+          MmcsV7::b2_compress_p(h, *(blk_ref), t_prev + cnt, 1) } ,
         RowsBlock16Read::Full(blk_ref, c_next, r_next) => {
           let t_next = t_prev + 128;
           let more = match (*(c_next)) {
@@ -195,31 +255,31 @@ module MmcsMultiV7 {
           };
           match more {
             0 => {
-              Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_next), UInt64::ZERO, 1) } ,
+              MmcsV7::b2_compress_p(h, *(blk_ref), t_next, 1) } ,
             _ => {
-              let h1 = Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_next), UInt64::ZERO, 0);
+              let h1 = MmcsV7::b2_compress_p(h, *(blk_ref), t_next, 0);
               v7_rows_hash_loop(h1, c_next, r_next, t_next) } ,
           } } ,
       }
     }
 
-  -- Hash selected rows directly in 16-word (128B) BLAKE2b blocks under `init_v7_merkle_leaf()`.
-  fn v7_rows_hash(rows: Lists::List<Lists::List<U64>>) -> Digest64P {
-      let nil_u64: Lists::List<U64> = (&(Lists::Node::Nil));
+  -- Hash selected packed rows directly in 16-word (128B) BLAKE2b blocks under `init_v7_merkle_leaf()`.
+  fn v7_rows_hash(rows: Lists::List<Lists::List<U64P>>) -> Digest64P {
+      let nil_u64: Lists::List<U64P> = (&(Lists::Node::Nil));
       match rows_has_more(nil_u64, rows) {
         0 => {
-          let z: Block128 = [UInt64::ZERO; 16];
-          (&(Blake2b512::compress(TranscriptV7::init_v7_merkle_leaf(), z, UInt64::ZERO, UInt64::ZERO, 1))) } ,
+          let z: Block128P = [[0, 0]; 16];
+          (&(MmcsV7::b2_compress_p(TranscriptV7::init_v7_merkle_leaf(), z, 0, 1))) } ,
         _ => {
           (&(v7_rows_hash_loop(TranscriptV7::init_v7_merkle_leaf(), nil_u64, rows, 0))) } ,
       }
     }
 
-  fn leaf_hash_at_rows(rows: Lists::List<Lists::List<U64>>, lhs: Lists::List<Field>, target: Field) -> Digest64P {
+  fn leaf_hash_at_rows(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field) -> Digest64P {
       v7_rows_hash(select_rows(rows, lhs, target))
     }
 
-  fn inject_maybe(rows: Lists::List<Lists::List<U64>>, lhs: Lists::List<Field>, lh: Field, d: Digest64P) -> Digest64P {
+  fn inject_maybe(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, lh: Field, d: Digest64P) -> Digest64P {
       match has_height(lhs, lh) {
         0 => {  d } ,
         _ => {  mmcs_compress_p(d, leaf_hash_at_rows(rows, lhs, lh)) } ,
@@ -247,7 +307,7 @@ module MmcsMultiV7 {
               _ => {  match Fields::is_zero(xi - yi) {
                 1 => {
                   assert_eq!(V7Primitives::digest64_eq(*(xd), *(yd)), 1);
-                  assert_eq!(BatchVerifierV7::assert_same_claims(xr, yr), 1);
+                  assert_eq!(assert_same_rows_p(xr, yr), 1);
                   (&(Lists::Node::Cons(x, frontier_merge(xrest, yrest)))) } ,
                 _ => {  (&(Lists::Node::Cons(y, frontier_merge(xs, yrest)))) } ,
               } } ,
@@ -281,7 +341,7 @@ module MmcsMultiV7 {
       }
     }
 
-  fn frontier_leaves(indices: Lists::List<Lists::List<Field>>, rows: Lists::List<Lists::List<Lists::List<U64>>>,
+  fn frontier_leaves(indices: Lists::List<Lists::List<Field>>, rows: Lists::List<Lists::List<Lists::List<U64P>>>,
         lhs: Lists::List<Field>, log_max: Field) -> Lists::List<FrontierNodeV7> {
       match (*(indices)) {
         Lists::Node::Nil => {
@@ -309,7 +369,7 @@ module MmcsMultiV7 {
               let &Lists::Node::Cons(_bbit, bparent_bits) = bbits;
               match Fields::is_zero(aparent - bits_to_num(bparent_bits)) {
                 1 => {
-                  assert_eq!(BatchVerifierV7::assert_same_claims(
+                  assert_eq!(assert_same_rows_p(
                     select_rows_le(ar, lhs, next_lh), select_rows_le(br, lhs, next_lh)), 1);
                   let parent = inject_maybe(ar, lhs, next_lh, mmcs_compress_p(ad, bd));
                   let (tail, p2) = frontier_level(brest, proof, lhs, next_lh);
@@ -338,7 +398,7 @@ module MmcsMultiV7 {
       }
     }
 
-  fn mmcs_verify_multi_v7(cap: ProofDeserializeV7::MerkleCap64, rows: Lists::List<Lists::List<Lists::List<U64>>>,
+  fn mmcs_verify_multi_v7(cap: ProofDeserializeV7::MerkleCap64, rows: Lists::List<Lists::List<Lists::List<U64P>>>,
         lhs: Lists::List<Field>, indices: Lists::List<Lists::List<Field>>,
         proof: Lists::List<Digest64P>, log_max: Field) -> Field {
       assert_eq!(Fields::is_zero(Lists::length(rows) - Lists::length(indices)), 1);

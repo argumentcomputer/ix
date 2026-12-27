@@ -201,12 +201,12 @@ module AggregationV7 {
   fn aggr_node_hash(left: B2M16::Address64Ref, right: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let tail = aggr_put_address(left,
         aggr_put_address(right, (&(Lists::Node::Nil))));
-      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_1, tail))))
+      ChallengerV7::b2m16_bytes_to_addr_v7((&(Lists::Node::Cons(UInt8::BYTE_1, tail))))
     }
 
   fn aggr_leaf_hash(addr: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let tail = aggr_put_address(addr, (&(Lists::Node::Nil)));
-      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_0, tail))))
+      ChallengerV7::b2m16_bytes_to_addr_v7((&(Lists::Node::Cons(UInt8::BYTE_0, tail))))
     }
 
   inline fn aggr_pack_be4(a: UInt8::U8, b: UInt8::U8, c: UInt8::U8, d: UInt8::U8) -> Field {
@@ -704,7 +704,7 @@ module AggregationV7 {
   fn aggr_load_preimage(digest: [Field; 8]) -> Bytes::Stream {
       let (idx, len) = hint::<(Field, Field)>("stark.io.digest", digest);
       let bytes = StarkIO::read_byte_stream(4, idx, len);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(bytes)), digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(bytes)), digest,
         "aggr v7: claim preimage digest mismatch");
       bytes
     }
@@ -712,7 +712,7 @@ module AggregationV7 {
   fn aggr_load_preimage_addr(addr: B2M16::Address64Ref) -> Bytes::Stream {
       let (idx, len) = hint::<(Field, Field)>("stark.io.digest", aggr_pack_address(addr));
       let bytes = StarkIO::read_byte_stream(4, idx, len);
-      assert_eq!(B2M16::address64_eq(B2M16::bytes_to_addr(bytes), addr), 1,
+      assert_eq!(B2M16::address64_eq(ChallengerV7::b2m16_bytes_to_addr_v7(bytes), addr), 1,
         "aggr v7: address preimage digest mismatch");
       bytes
     }
@@ -754,7 +754,7 @@ module AggregationV7 {
         -> SystemDeserializeV7::SysV7 {
       let (sidx, slen) = hint::<(Field, Field)>("stark.io.info", (1, kind));
       let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
-      let digest_addr = B2M16::bytes_to_addr(sbytes);
+      let digest_addr = ChallengerV7::b2m16_bytes_to_addr_v7(sbytes);
       match kind {
         0 => {
           assert_eq!(B2M16::address64_eq(digest_addr, ixvm_vk_addr), 1,
@@ -827,7 +827,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -867,7 +867,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 structural: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -913,7 +913,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 discharge: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context((spec, binding, axioms, 3), output_ctx);
@@ -973,7 +973,7 @@ module AggregationV7 {
       let (addrs, stop) = aggr_class_walk(s, 0, 108);
       let Lists::Node::Nil = (*(stop));
       let body = aggr_put_addresses(addrs, (&(Lists::Node::Nil)));
-      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232, (&(Lists::Node::Cons(UInt8::BYTE_4, body)))))))
+      ChallengerV7::b2m16_bytes_to_addr_v7((&(Lists::Node::Cons(UInt8::BYTE_232, (&(Lists::Node::Cons(UInt8::BYTE_4, body)))))))
     }
 
   fn aggr_context_class(ctx: (B2M16::Address64Ref, B2M16::Address64Ref, Options::Option<B2M16::Address64Ref>, Field)) -> B2M16::Address64Ref {
@@ -1006,7 +1006,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 cross-binding: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       let (_os, _ob, output_axioms, _ov) = output_ctx;
@@ -1039,7 +1039,7 @@ module AggregationV7 {
             "aggr v7 catalog: a member claim assumes its binding");
           assert_eq!(aggr_opt_address_eq(asm, Options::Option::None), 1,
             "aggr v7 catalog: a member claim has assumptions");
-          (&(Lists::Node::Cons(B2M16::bytes_to_addr(bytes), (&(Lists::Node::Nil))))) } ,
+          (&(Lists::Node::Cons(ChallengerV7::b2m16_bytes_to_addr_v7(bytes), (&(Lists::Node::Nil))))) } ,
         _ => {  aggr_load_canonical_tree(aggr_parse_catalog(bytes)) } ,
       }
     }
@@ -1056,7 +1056,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 catalog: output claim digest mismatch");
       let output = aggr_load_canonical_tree(aggr_parse_catalog(output_bytes));
       aggr_assert_union(left, right, output);
@@ -1224,7 +1224,7 @@ module AggregationV7 {
             Lists::List<ProofDeserializeV7::BatchMessageV7>, OpenedRound5) {
       let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, key));
       let bytes = StarkIO::read_byte_stream(0, idx, len);
-      assert_eq!(B2M16::address64_eq(B2M16::bytes_to_addr(bytes), d), 1,
+      assert_eq!(B2M16::address64_eq(ChallengerV7::b2m16_bytes_to_addr_v7(bytes), d), 1,
         "aggr v7 range: preamble does not hash to the statement's batch digest");
       let (nh, s1) = ProofDeserializeV7::read_count(bytes);
       let (headers, s2) = aggr_read_headers_v7_n(s1, nh);
@@ -1255,7 +1255,7 @@ module AggregationV7 {
   fn aggr_output_range_v7(out_claim_digest: [Field; 8]) -> (B2M16::Address64Ref, U64, U64, Ext5) {
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 range: output statement digest mismatch");
       aggr_parse_range_v7(output_bytes)
     }
@@ -1422,7 +1422,7 @@ module AggregationV7 {
       let cert_digest = aggr_child_check_env_digest(cert_kind, 1,
         ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       let cert_bytes = aggr_load_preimage(cert_digest);
-      let cert_claim_addr = B2M16::bytes_to_addr(cert_bytes);
+      let cert_claim_addr = ChallengerV7::b2m16_bytes_to_addr_v7(cert_bytes);
       let (tag, _rest) = aggr_read_byte(cert_bytes);
       match UInt8::to_field(tag) {
         228 => {
@@ -1465,7 +1465,7 @@ module AggregationV7 {
         out_claim_digest: [Field; 8]) -> () {
       let (sidx, slen) = hint::<(Field, Field)>("stark.io.info", (1, 2));
       let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
-      let ext_vk_addr = B2M16::bytes_to_addr(sbytes);
+      let ext_vk_addr = ChallengerV7::b2m16_bytes_to_addr_v7(sbytes);
       -- `SystemDeserializeV7::read_system` already enforces the full Protocol `v7` CDHZ25
       -- security envelope (`ext_deg=5, Tensor, cap=0, lfp=0, mla=1, cpow=0, qpow=28, q>=187/142, pinning=1`).
       let (sys, srest) = SystemDeserializeV7::read_system(sbytes);
@@ -1475,7 +1475,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 dynamic link: output statement digest mismatch");
       let (vk_digest, entry_idx, pub_inputs, pub_outputs, bridge) =
         aggr_parse_dynamic_link(output_bytes);
@@ -1541,7 +1541,7 @@ module AggregationV7 {
       let s2 = aggr_put_u64(codec, s3);
       let s1 = aggr_put_u64(entry_idx, s2);
       let s0 = aggr_put_address(vk_digest, s1);
-      B2M16::bytes_to_addr((&(Lists::Node::Cons(UInt8::BYTE_232,
+      ChallengerV7::b2m16_bytes_to_addr_v7((&(Lists::Node::Cons(UInt8::BYTE_232,
         (&(Lists::Node::Cons(UInt8::BYTE_15, s0)))))))
     }
 
@@ -1736,7 +1736,7 @@ module AggregationV7 {
 
   fn aggr_read_tagn0(stream: Bytes::Stream) -> (Field, Bytes::Stream) {
       let (b, s1) = aggr_read_byte(stream);
-      let bits = UInt8::bit_decomposition(b);
+      let bits = MmcsV7::u8_bits(b);
       let bv = UInt8::to_field(b);
       match bits[7] {
         0 => { (bv, s1) } ,
@@ -1777,7 +1777,7 @@ module AggregationV7 {
 
   fn aggr_read_tagn4(stream: Bytes::Stream) -> (Field, Field, Bytes::Stream) {
       let (b, s1) = aggr_read_byte(stream);
-      let bits = UInt8::bit_decomposition(b);
+      let bits = MmcsV7::u8_bits(b);
       let flag = bits[4] + 2 * bits[5] + 4 * bits[6] + 8 * bits[7];
       let payload = bits[0] + 2 * bits[1] + 4 * bits[2] + 8 * bits[3];
       match bits[3] {
@@ -1950,7 +1950,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(output_bytes)), out_claim_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 discharge eval: output claim digest mismatch");
       let (out_ctx, out_target, out_asm, out_eval_opt, out_linked_opt) =
         aggr_parse_eval_discharge_out(output_bytes, c0_tag, c0_validator);

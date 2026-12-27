@@ -69,11 +69,18 @@ module V7Entry {
       [UInt8::BYTE_185, UInt8::BYTE_35, UInt8::BYTE_134, UInt8::BYTE_237, UInt8::BYTE_212, UInt8::BYTE_0, UInt8::BYTE_153, UInt8::BYTE_35]
     ];
     assert_eq!(V7Primitives::digest64_eq(got, expected), 1);
+    -- Also verify packed 2-round `MmcsV7::b2_compress_p` matches RFC 7693 `BLAKE2b-512("abc")` bit-for-bit.
+    let zp: MmcsV7::WordP = [0, 0];
+    let pblock: MmcsV7::Block128P = [
+      MmcsV7::u64_to_wordp(m0), zp, zp, zp, zp, zp, zp, zp, zp, zp, zp, zp, zp, zp, zp, zp
+    ];
+    let got_p = MmcsV7::b2_compress_p(Blake2b512::plain_init(), pblock, 3, 1);
+    assert_eq!(V7Primitives::digest64_eq(got_p, expected), 1);
     1
   }
 
   -- Exercise `GoldilocksExt5` 14-mul split-Karatsuba product + hinted inverse,
-  -- `MmcsV7`, `TranscriptV7`, `PcsFriExt5` (`CDHZ25` 187/142/136), `StarkVerifierV7`,
+  -- `MmcsV7`, `TranscriptV7`, `PcsFriExt5` (`CDHZ25` 187/142/136 + high-arity lb=3), `StarkVerifierV7`,
   -- `FixedHopV7`, `StarkShrinkV7`, and `AggregateProgramV7`.
   fn verify_v7_roundtrip(a: Ext5, b: Ext5) -> Ext5 {
     assert_eq!(verify_blake2b_abc(), 1);
@@ -86,6 +93,9 @@ module V7Entry {
     let _ = MmcsV7::assert_digest64_eq(node, node);
     let (chal, _) = TranscriptV7::ch_sample_ext5(UInt64::ONE, node, UInt64::ZERO, 0, 1);
     let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 1, 0, 0);
+    let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 3, 8, 0);
+    let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 4, 8, 0);
+    let _ = PcsFriExt5::assert_cdhz25_params(4, 136, 0, 28, 3, 8, 0);
     let _ = PcsFriExt5::assert_max_shards_v7(4096);
     let _ = StarkVerifierV7::fixed_active_ok(1, 65536, 65536);
     let _ = AggregateProgramV7::verify_eq_check_record_flags_v10(1);

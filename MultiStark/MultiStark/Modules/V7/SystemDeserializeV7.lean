@@ -265,7 +265,7 @@ module SystemDeserializeV7 {
     }
 
   inline fn byte_popcount(b: UInt8::U8) -> Field {
-      let bits = UInt8::bit_decomposition(b);
+      let bits = MmcsV7::u8_bits(b);
       bits[0] + bits[1] + bits[2] + bits[3] + bits[4] + bits[5] + bits[6] + bits[7]
     }
 
@@ -679,13 +679,13 @@ module SystemDeserializeV7 {
       let (params, plimbs, j) = read_sys_params(i3);
       let SysParamsV7::Mk(log_blowup, cap_height, log_final_poly_len, max_log_arity,
                           num_queries, commit_pow_bits, query_pow_bits, _pin) = params;
-      -- Enforce exact CDHZ25 inner binary-folding floor:
-      -- `cap=0, cpow=0, qpow=28, mla=1, lfp=0`, `(lb=3, q>=187)` or `(lb=4, q>=142)`.
+      -- Enforce exact CDHZ25 floor:
+      -- `cap=0, cpow=0, qpow=28`: `(lb=3, mla=1, lfp=0, q>=187)`,
+      -- `(lb=3, mla∈{3,4}, lfp=8, q>=187)`, `(lb=4, mla=1, lfp=0, q>=142)`, or
+      -- `(lb=4, mla=3, lfp=8, q==136)`.
       let _ = PcsFriExt5::assert_cdhz25_params(
         log_blowup, num_queries, commit_pow_bits, query_pow_bits,
         max_log_arity, log_final_poly_len, cap_height);
-      assert_eq!(max_log_arity, 1, "vk v7: recursive verifier supports binary folding (mla=1)");
-      assert_eq!(log_final_poly_len, 0, "vk v7: recursive verifier requires constant final_poly (lfp=0)");
       let max_log_deg = match log_blowup {
         3 => { 25 } ,
         _ => { 23 } ,

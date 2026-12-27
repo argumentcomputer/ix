@@ -74,8 +74,8 @@ module VkDigestV7 {
       let raw = hint::<[Field; 4]>("u32.bytes", x);
       let (u0, u1) = UInt8::from_fields(raw[0], raw[1]);
       assert_eq!(UInt8::to_field(u0) + 256 * UInt8::to_field(u1), x);
-      let b0 = UInt8::bit_decomposition(u0);
-      let b1 = UInt8::bit_decomposition(u1);
+      let b0 = MmcsV7::u8_bits(u0);
+      let b1 = MmcsV7::u8_bits(u1);
       (b0[0] + 2 * b0[1] + 4 * b0[2],
        b0[3] + 2 * b0[4] + 4 * b0[5],
        b0[6] + 2 * b0[7] + 4 * b1[0],
@@ -181,8 +181,8 @@ module VkDigestV7 {
         SystemDeserializeV7::SysNodeV7::Const(v) =>
           (&(Lists::Node::Cons(UInt8::BYTE_0, BatchVerifierV7::count_onto(v, tail)))),
         SystemDeserializeV7::SysNodeV7::Var(src, off, col) => {
-          let ob = (&(Lists::Node::Cons(UInt8::from_field(off), u32_onto(col, tail))));
-          let sb = (&(Lists::Node::Cons(UInt8::from_field(src), ob)));
+          let ob = (&(Lists::Node::Cons(MmcsV7::u8_from_field(off), u32_onto(col, tail))));
+          let sb = (&(Lists::Node::Cons(MmcsV7::u8_from_field(src), ob)));
           (&(Lists::Node::Cons(UInt8::BYTE_1, sb))) },
         SystemDeserializeV7::SysNodeV7::Public(i) =>
           (&(Lists::Node::Cons(UInt8::BYTE_2, u32_onto(i, tail)))),

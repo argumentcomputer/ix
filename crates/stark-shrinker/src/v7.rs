@@ -108,15 +108,16 @@ pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
 /// Check strict `CDHZ25` query-count floor matching `Ix.Cert.V7.meetsCdhz25Floor`
 /// (`P1-2.3` Lean↔Rust parity):
 /// - `commit_proof_of_work_bits == 0` and `query_proof_of_work_bits == 28`,
-/// - inner `lb = 3`: `mla = 1, lfp = 0, q >= 187`,
+/// - inner `lb = 3`: `(mla = 1, lfp = 0)` or `(mla in 3..=4, lfp = 8)`, `q >= 187`,
 /// - inner `lb = 4`: `mla = 1, lfp = 0, q >= 142`,
 /// - EP-1 `lb = 4`: `mla = 3, lfp = 8, q == 136`.
 pub fn check_cdhz25_params(params: &V7Parameters) -> Result<(), String> {
   let ok = params.commit_proof_of_work_bits == 0
     && params.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
     && ((params.log_blowup == 3
-      && params.max_log_arity == 1
-      && params.log_final_poly_len == 0
+      && ((params.max_log_arity == 1 && params.log_final_poly_len == 0)
+        || ((params.max_log_arity == 3 || params.max_log_arity == 4)
+          && params.log_final_poly_len == 8))
       && params.num_queries >= V7_INNER_NUM_QUERIES)
       || (params.log_blowup == 4
         && params.max_log_arity == 1

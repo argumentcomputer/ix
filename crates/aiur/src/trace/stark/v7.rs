@@ -1325,6 +1325,30 @@ impl V7Parameters {
     log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
   };
 
+  /// Contractive Protocol `v7` inner-layer 8-ary `CDHZ25` parameters:
+  /// `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=3, lfp=8)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  pub const INNER_HIGH_ARITY_DEFAULT: Self = Self {
+    log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
+    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
+  /// Contractive Protocol `v7` inner-layer 16-ary `CDHZ25` parameters:
+  /// `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=4, lfp=8)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  pub const INNER_ARITY16_DEFAULT: Self = Self {
+    log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
+    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
+    max_log_arity: 4,
+    log_final_poly_len: 8,
+  };
+
   /// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` parameters:
   /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
   /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
@@ -1364,11 +1388,12 @@ impl V7Parameters {
   }
 
   /// Maximum FRI shape admitted by Protocol `v7` / `v7-zk` presets:
-  /// folding arity up to 8 (`max_log_arity <= 3`, covering both `INNER_DEFAULT`
-  /// binary folding and `EP1_DEFAULT` 8-ary folding) and a final polynomial of
+  /// folding arity up to 16 (`max_log_arity <= 4`, covering `INNER_DEFAULT`
+  /// binary, `INNER_HIGH_ARITY_DEFAULT` / `EP1_DEFAULT` 8-ary, and
+  /// `INNER_ARITY16_DEFAULT` 16-ary folding) and a final polynomial of
   /// at most `2^8` coefficients (`log_final_poly_len <= 8`).
   pub const MAX_SHAPE_LIMITS: ShapeLimits =
-    ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    ShapeLimits { max_log_arity: 4, max_log_final_poly_len: 8 };
 
   /// Verify that these parameters clear the 128-bit QROM-Q1 PQ security floor
   /// under explicit [`ShapeLimits`].
@@ -1685,7 +1710,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
         > V7Parameters::MAX_SHAPE_LIMITS.max_log_final_poly_len
     {
       return Err(
-        "expected log_blowup in 1..=4, positive num_queries, max_log_arity in 1..=3, and log_final_poly_len <= 8"
+        "expected log_blowup in 1..=4, positive num_queries, max_log_arity in 1..=4, and log_final_poly_len <= 8"
           .into(),
       );
     }
@@ -4453,7 +4478,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
         > V7Parameters::MAX_SHAPE_LIMITS.max_log_final_poly_len
     {
       return Err(
-        "expected log_blowup in 1..=4, positive num_queries, max_log_arity in 1..=3, and log_final_poly_len <= 8"
+        "expected log_blowup in 1..=4, positive num_queries, max_log_arity in 1..=4, and log_final_poly_len <= 8"
           .into(),
       );
     }
@@ -5081,6 +5106,8 @@ mod tests {
   #[test]
   fn v7_default_parameters_clear_128bit_pq_floor() {
     V7Parameters::INNER_DEFAULT.check().unwrap();
+    V7Parameters::INNER_HIGH_ARITY_DEFAULT.check().unwrap();
+    V7Parameters::INNER_ARITY16_DEFAULT.check().unwrap();
     V7Parameters::EP1_DEFAULT.check().unwrap();
     let weak = V7Parameters {
       log_blowup: 2,

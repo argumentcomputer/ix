@@ -18,7 +18,7 @@ module MultiStark {
       assert_eq!(alen, 144,
         "aggr v7: allowed blob must be exactly 144 bytes");
       let allowed_bytes = StarkIO::read_byte_stream(3, aidx, alen);
-      assert_eq!(B2M16::pack_digest(B2M16::hash(allowed_bytes)), allowed_digest,
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(allowed_bytes)), allowed_digest,
         "aggr v7: allowed blob digest mismatch");
       let (ixvm_vk_addr, as1) = AggregationV7::aggr_read_address(allowed_bytes);
       let (verify_idx_limb, as2) = ProofDeserializeV7::read_u64(as1);

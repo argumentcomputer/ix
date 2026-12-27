@@ -579,6 +579,12 @@ def defaultV7InnerCommitmentParameters : CommitmentParameters := ⟨3, 0⟩
 /-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=187, qpow=28`, binary, `≤ 4,096` shards). -/
 def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 187, 0, 28⟩
 
+/-- Canonical Protocol `v7` inner-layer contractive 8-ary FRI parameters (`lb=3, mla=3, lfp=8, q=187, qpow=28`, `≤ 4,096` shards). -/
+def defaultV7InnerHighArityFriParameters : FriParameters := ⟨8, 3, 187, 0, 28⟩
+
+/-- Canonical Protocol `v7` inner-layer contractive 16-ary FRI parameters (`lb=3, mla=4, lfp=8, q=187, qpow=28`, `≤ 4,096` shards). -/
+def defaultV7InnerArity16FriParameters : FriParameters := ⟨8, 4, 187, 0, 28⟩
+
 /-- Canonical Protocol `v7` Endpoint 1 commitment parameters (`logBlowup = 4, capHeight = 0`). -/
 def defaultV7Ep1CommitmentParameters : CommitmentParameters := ⟨4, 0⟩
 
@@ -590,7 +596,7 @@ def defaultV7InnerLb4FriParameters : FriParameters := ⟨0, 1, 142, 0, 28⟩
 
 /-- Explicit per-`logBlowup` minimum FRI query count for CertiFRI's proved Protocol `v7` / `v7-zk`
 128-bit QROM-Q1 `CDHZ25` presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
-- `logBlowup = 3` (inner binary, `qpow = 28`, `≤ 4,096` shards): `187` queries;
+- `logBlowup = 3` (inner binary or high-arity `mla ∈ {3, 4}, lfp = 8`, `qpow = 28`, `≤ 4,096` shards): `187` queries;
 - `logBlowup = 4` (Endpoint 1 8-ary, `qpow = 28`, 1-shard): `136` queries (inner binary `lb=4`, `≤ 4,096` shards: `142`). -/
 def minQueriesForLogBlowupV7Pq : Nat → Option Nat
   | 3 => some 187
@@ -599,8 +605,10 @@ def minQueriesForLogBlowupV7Pq : Nat → Option Nat
 
 /-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25` presets
 (`stark_key::security::check_v7_proved_preset`, strict `P1-2.3` Lean↔Rust parity):
-- **Inner (`logBlowup = 3`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
-  `numQueries ≥ 187`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
+- **Inner (`logBlowup = 3`, `≤ 4,096` shards):** `capHeight = 0`, `numQueries ≥ 187`,
+  `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`, with either binary
+  (`logFinalPolyLen = 0, maxLogArity = 1`) or contractive high-arity
+  (`logFinalPolyLen = 8, maxLogArity ∈ {3, 4}`).
 - **Inner (`logBlowup = 4`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
   `numQueries ≥ 142`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
 - **Endpoint 1 (`logBlowup = 4`, 1-shard):** `capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
@@ -609,8 +617,8 @@ def meetsV7ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters
   commitment.capHeight == 0 &&
     match commitment.logBlowup with
     | 3 =>
-      fri.logFinalPolyLen == 0 &&
-        fri.maxLogArity == 1 &&
+      ((fri.logFinalPolyLen == 0 && fri.maxLogArity == 1) ||
+       (fri.logFinalPolyLen == 8 && (fri.maxLogArity == 3 || fri.maxLogArity == 4))) &&
         187 ≤ fri.numQueries &&
         fri.commitProofOfWorkBits == 0 &&
         fri.queryProofOfWorkBits == 28
@@ -652,6 +660,16 @@ def meetsSecurityFloorV7Pq128 (extensionDegree protocolVersion digestBytes : Nat
 theorem v7_inner_meets_128_pq :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = true := by
+  decide
+
+theorem v7_inner_high_arity_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 defaultV7InnerCommitmentParameters defaultV7InnerHighArityFriParameters = true := by
+  decide
+
+theorem v7_inner_arity16_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerArity16FriParameters = true := by
   decide
 
 theorem v7_ep1_meets_128_pq :

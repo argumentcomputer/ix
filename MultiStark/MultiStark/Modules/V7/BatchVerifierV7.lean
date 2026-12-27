@@ -105,7 +105,7 @@ module BatchVerifierV7 {
       match (*(active)) {
         Lists::Node::Nil => {  tail } ,
         Lists::Node::Cons(b, rest) => {
-          b8_onto([UInt8::from_field(b), UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
+          b8_onto([MmcsV7::u8_from_field(b), UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
                    UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0],
                   active_onto(rest, tail)) } ,
       }
@@ -767,7 +767,7 @@ module BatchVerifierV7 {
   fn v7_budget_le(x: U64) -> Field {
       let budget = [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_226,
                     UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_5];
-      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      let (_d, borrow) = MmcsV7::u64_sub_with_borrow(budget, x);
       1 - borrow
     }
 
@@ -775,7 +775,7 @@ module BatchVerifierV7 {
   fn v7_rows_budget_le(x: U64) -> Field {
       let budget = [UInt8::BYTE_202, UInt8::BYTE_168, UInt8::BYTE_140, UInt8::BYTE_16,
                     UInt8::BYTE_14, UInt8::BYTE_225, UInt8::BYTE_16, UInt8::BYTE_0];
-      let (_d, borrow) = UInt64::sub_with_borrow(budget, x);
+      let (_d, borrow) = MmcsV7::u64_sub_with_borrow(budget, x);
       1 - borrow
     }
 
@@ -785,7 +785,7 @@ module BatchVerifierV7 {
     }
 
   fn checked_add(a: U64, b: U64) -> (U64, Field) {
-      let (s, carry) = UInt64::add(a, b);
+      let (s, carry) = MmcsV7::u64_add(a, b);
       (s, 1 - UInt8::to_field(carry))
     }
 
@@ -995,8 +995,6 @@ module BatchVerifierV7 {
       let _ = PcsFriExt5::assert_cdhz25_params(
         log_blowup, num_queries, commit_pow_bits, query_pow_bits,
         max_log_arity, log_final_poly_len, cap_height);
-      assert_eq!(max_log_arity, 1);
-      assert_eq!(log_final_poly_len, 0);
       let max_log_deg = match log_blowup {
         3 => { 25 } ,
         _ => { 23 } ,
@@ -1054,8 +1052,8 @@ module BatchVerifierV7 {
       let (main_pins, fixed_pins) = split_pins(acirc, aprep, pins);
       assert_eq!(PcsV7::pcs_fri_verify_v7(post_zeta_ch, stage1, stage2, q_opened, prep_opt, opening,
         s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta,
-        num_circuits, log_blowup, num_queries, commit_pow_bits,
-        query_pow_bits, z0, main_pins, fixed_pins), 1);
+        num_circuits, log_blowup, max_log_arity, log_final_poly_len,
+        num_queries, commit_pow_bits, query_pow_bits, z0, main_pins, fixed_pins), 1);
       last_acc(accs)
     }
 

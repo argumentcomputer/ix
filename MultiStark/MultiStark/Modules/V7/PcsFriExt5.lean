@@ -115,6 +115,7 @@ module PcsFriExt5 {
   -- Enforce exact `CDHZ25` `≤ 4,096`-shard floor:
   -- `cap_height == 0`, `cpow == 0`, `qpow == 28`, and one of:
   --   * `(lb == 3, mla == 1, lfp == 0, q >= 187)`
+  --   * `(lb == 3, mla ∈ {3, 4}, lfp == 8, q >= 187)`
   --   * `(lb == 4, mla == 1, lfp == 0, q >= 142)`
   --   * `(lb == 4, mla == 3, lfp == 8, q == 136)`
   fn assert_cdhz25_params(
@@ -132,14 +133,17 @@ module PcsFriExt5 {
     let is_inner_lb3 = Fields::is_zero(log_blowup - 3)
       * Fields::is_zero(max_log_arity - 1)
       * Fields::is_zero(log_final_poly_len);
+    let is_inner_lb3_ha = Fields::is_zero(log_blowup - 3)
+      * (Fields::is_zero(max_log_arity - 3) + Fields::is_zero(max_log_arity - 4))
+      * Fields::is_zero(log_final_poly_len - 8);
     let is_inner_lb4 = Fields::is_zero(log_blowup - 4)
       * Fields::is_zero(max_log_arity - 1)
       * Fields::is_zero(log_final_poly_len);
     let is_ep1_lb4 = Fields::is_zero(log_blowup - 4)
       * Fields::is_zero(max_log_arity - 3)
       * Fields::is_zero(log_final_poly_len - 8);
-    assert_eq!(is_inner_lb3 + is_inner_lb4 + is_ep1_lb4, 1);
-    let min_q = is_inner_lb3 * CDHZ25_INNER_LB3_MIN_Q
+    assert_eq!(is_inner_lb3 + is_inner_lb3_ha + is_inner_lb4 + is_ep1_lb4, 1);
+    let min_q = (is_inner_lb3 + is_inner_lb3_ha) * CDHZ25_INNER_LB3_MIN_Q
       + is_inner_lb4 * CDHZ25_INNER_LB4_MIN_Q
       + is_ep1_lb4 * CDHZ25_EP1_LB4_MIN_Q;
     let _ = assert_u32_le(min_q, num_queries);
