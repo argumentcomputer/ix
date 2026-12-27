@@ -26,10 +26,10 @@ Mutable Aiur program (`Aiur.Mutable.MutProgram Nat`) with:
 - **In-place Perceus FBIP `reset`/`reuse` with cross-class fallback** — same-class reuse
   overwrites the cell in place (0 allocs, 0 free-list traffic); cross-class reuse returns the
   old cell to its own size-class free list and allocates in the target bucket without trapping;
-- **Non-recursive join-point elimination & inlining** — dead non-recursive JPs are dropped,
-  single-use and small leaf multi-use non-recursive JPs are inlined directly at `.jmp` sites
-  (tracking captured locals for nested lifted JPs), and recursive / large JPs are lifted to
-  top-level `mut fn j<fid>_<uid>`;
+- **Non-recursive join-point elimination, inlining & exact capture** — dead non-recursive JPs
+  are dropped, single-use and small leaf multi-use non-recursive JPs are inlined directly at
+  `.jmp` sites, and recursive / large JPs are lifted to top-level `mut fn j<fid>_<uid>` passing
+  only the exact syntactically needed captured locals (`neededCapNames`, `filterVm`, `filterJenv`);
 - **Certified DCE + Fail-closed Perceus producer cascade** (`compileFirToMutable`) — runs
   certified `dcePurePrimFir` before `Own.Plain.firHasArrPrim` and `checkOwnedAuto`, then lowers
   via `lowerOwnPlain` (`compileFirToMutable_checked`).
@@ -267,6 +267,103 @@ def isTinyLeafCode (fuel : Nat := 6) : IxCC.Own.Plain.Code → Bool
     | 0 | 1 => false
     | f + 2 => isTinyLeafCode f k
   | .jp .. | .case .. => false
+
+/-- Variables referenced by a single Fir argument. -/
+def argUsedVars : Arg → List Var
+  | .var x => [x]
+  | .lit _ | .erased => []
+
+/-- Variables referenced by a Fir RHS expression. -/
+def rhsUsedVars : Rhs → List Var
+  | .arg a => argUsedVars a
+  | .ctor _ as | .prim _ as | .call _ as => as.flatMap argUsedVars
+  | .proj x _ _ => [x]
+
+/-- Variables referenced by an `Own.Plain` ownership action. -/
+def actUsedVars : IxCC.Own.Plain.Action → List Var
+  | .inc x _ | .dec x => [x]
+
+private def addNeededVar (vm : VarMap) (boundVars : List Var) (x : Var) : List String :=
+  if boundVars.contains x then []
+  else match vm.lookup x with
+    | some nm => [nm]
+    | none => []
+
+mutual
+
+/-- Collect every local name from outer `vm` / `jenv` syntactically needed free in `Code`,
+respecting variable/join-point shadowing and skipping dead non-recursive inner join points. -/
+def codeNeededNames (vm : VarMap) (jenv : List JEntryL)
+    (boundVars : List Var) (boundJps : List JoinId) : IxCC.Own.Plain.Code → List String
+  | .act a k =>
+    (actUsedVars a |>.flatMap (addNeededVar vm boundVars)) ++
+      codeNeededNames vm jenv boundVars boundJps k
+  | .bind x r k =>
+    (rhsUsedVars r |>.flatMap (addNeededVar vm boundVars)) ++
+      codeNeededNames vm jenv (x :: boundVars) boundJps k
+  | .reset _ x _ _ _ k =>
+    addNeededVar vm boundVars x ++
+      codeNeededNames vm jenv boundVars boundJps k
+  | .reuse x _ _ as _ k =>
+    (as.flatMap argUsedVars |>.flatMap (addNeededVar vm boundVars)) ++
+      codeNeededNames vm jenv (x :: boundVars) boundJps k
+  | .dropSlot _ k =>
+    codeNeededNames vm jenv boundVars boundJps k
+  | .ensureUnique dst src k =>
+    addNeededVar vm boundVars src ++
+      codeNeededNames vm jenv (dst :: boundVars) boundJps k
+  | .jp j' ps' _ isRec' b' k' =>
+    if !isRec' && countJmp j' k' == 0 then
+      codeNeededNames vm jenv boundVars (j' :: boundJps) k'
+    else
+      codeNeededNames vm jenv (ps' ++ boundVars)
+        (if isRec' then j' :: boundJps else boundJps) b' ++
+        codeNeededNames vm jenv boundVars (j' :: boundJps) k'
+  | .jmp j' as =>
+    (as.flatMap argUsedVars |>.flatMap (addNeededVar vm boundVars)) ++
+      (if boundJps.contains j' then []
+       else match jenv.find? (·.id == j') with
+         | some ji => ji.capNames
+         | none => [])
+  | .case x alts d =>
+    addNeededVar vm boundVars x ++
+      altsNeededNames vm jenv boundVars boundJps alts ++
+      optNeededNames vm jenv boundVars boundJps d
+  | .ret a => argUsedVars a |>.flatMap (addNeededVar vm boundVars)
+  | .tcall _ as => as.flatMap argUsedVars |>.flatMap (addNeededVar vm boundVars)
+  | .trap => []
+
+def altsNeededNames (vm : VarMap) (jenv : List JEntryL)
+    (boundVars : List Var) (boundJps : List JoinId) : List IxCC.Own.Plain.Alt → List String
+  | [] => []
+  | .mk _ b :: rest =>
+    codeNeededNames vm jenv boundVars boundJps b ++
+      altsNeededNames vm jenv boundVars boundJps rest
+
+def optNeededNames (vm : VarMap) (jenv : List JEntryL)
+    (boundVars : List Var) (boundJps : List JoinId) : Option IxCC.Own.Plain.Code → List String
+  | none => []
+  | some c => codeNeededNames vm jenv boundVars boundJps c
+
+end
+
+/-- Exact duplicate-free list of outer local names from `liveNames vm jenv` actually needed by
+a join point `j` with parameters `ps` and body `body`. -/
+def neededCapNames (vm : VarMap) (jenv : List JEntryL) (ps : List Var) (j : JoinId)
+    (isRec : Bool) (body : IxCC.Own.Plain.Code) : List String :=
+  let used := (codeNeededNames vm jenv ps (if isRec then [j] else []) body).eraseDups
+  (liveNames vm jenv).filter (used.contains ·)
+
+/-- Fail-closed restriction of `vm`: keep only unshadowed bindings whose local name lies in
+`capNames` (never uncovering an older shadowed binding). -/
+def filterVm (vm : VarMap) (capNames : List String) : VarMap :=
+  vm.filter fun (x, nm) => capNames.contains nm && vm.lookup x == some nm
+
+/-- Fail-closed restriction of `jenv`: keep each entry whose captured names all lie in `capNames`
+and replace every other entry with `.dead ji.id` (preserving lexical stack alignment and shadowing). -/
+def filterJenv (jenv : List JEntryL) (capNames : List String) : List JEntryL :=
+  jenv.map fun ji =>
+    if ji.capNames.all (capNames.contains ·) then ji else .dead ji.id
 
 mutual
 
@@ -784,20 +881,40 @@ def codeE (cx : Cx) (fid : FunId) (vm : VarMap) (jenv : List JEntryL)
     let ke ← codeE cx fid ((dst, ndst) :: vm) jenv activeSlots k
     return letE ndst (.call rtEnsureUniqueName [varE flParamName, varE nsrc]) ke
   | .jp j ps _captured isRec body k => do
-    let capNames := liveNames vm jenv
     let uses := if isRec then 999 else countJmp j k
     if !isRec && uses == 0 then
       codeE cx fid vm (.dead j :: jenv) activeSlots k
-    else if !isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body)) then
-      let paramNames ← freshLocals ps.length
-      let bodyVm := bindVm vm ps paramNames
-      let bodyExpr ← codeE cx fid bodyVm jenv [] body
-      if uses == 1 || mutExprSize bodyExpr ≤ 64 then
-        codeE cx fid vm (.inlined j capNames paramNames bodyExpr :: jenv) activeSlots k
+    else
+      let capNames := neededCapNames vm jenv ps j isRec body
+      if !isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body)) then
+        let paramNames ← freshLocals ps.length
+        let bodyVm := bindVm (filterVm vm capNames) ps paramNames
+        let bodyJenv := filterJenv jenv capNames
+        let bodyExpr ← codeE cx fid bodyVm bodyJenv [] body
+        if uses == 1 || mutExprSize bodyExpr ≤ 64 then
+          codeE cx fid vm (.inlined j capNames paramNames bodyExpr :: jenv) activeSlots k
+        else
+          let uid ← freshJp
+          let jpName := jpFunName fid uid
+          let ji : JEntryL := .lifted j jpName capNames ps.length
+          emitLifted {
+            name := jpName
+            params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
+            result := valTy
+            body := bodyExpr
+            isMutable := true
+          }
+          codeE cx fid vm (ji :: jenv) activeSlots k
       else
         let uid ← freshJp
         let jpName := jpFunName fid uid
+        let paramNames ← freshLocals ps.length
         let ji : JEntryL := .lifted j jpName capNames ps.length
+        let bodyVm := bindVm (filterVm vm capNames) ps paramNames
+        let bodyJenv :=
+          let base := filterJenv jenv capNames
+          if isRec then ji :: base else base
+        let bodyExpr ← codeE cx fid bodyVm bodyJenv [] body
         emitLifted {
           name := jpName
           params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
@@ -806,22 +923,6 @@ def codeE (cx : Cx) (fid : FunId) (vm : VarMap) (jenv : List JEntryL)
           isMutable := true
         }
         codeE cx fid vm (ji :: jenv) activeSlots k
-    else
-      let uid ← freshJp
-      let jpName := jpFunName fid uid
-      let paramNames ← freshLocals ps.length
-      let ji : JEntryL := .lifted j jpName capNames ps.length
-      let bodyVm := bindVm vm ps paramNames
-      let bodyJenv := if isRec then ji :: jenv else jenv
-      let bodyExpr ← codeE cx fid bodyVm bodyJenv [] body
-      emitLifted {
-        name := jpName
-        params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
-        result := valTy
-        body := bodyExpr
-        isMutable := true
-      }
-      codeE cx fid vm (ji :: jenv) activeSlots k
   | .jmp j as => do
     let some ji := jenv.find? (·.id == j) | liftExcept (throw s!"jmp: unbound join point {j}")
     match ji with
@@ -1676,6 +1777,16 @@ private def JEnvOk (jenv : List JEntryL) : Prop :=
     | .inlined _ _ _ bodyExpr => noImmutablePtrs bodyExpr = true
     | _ => True
 
+private theorem JEnvOk.of_filterJenv {jenv : List JEntryL} {capNames : List String}
+    (h : JEnvOk jenv) : JEnvOk (filterJenv jenv capNames) := by
+  intro ji hji
+  simp only [filterJenv, List.mem_map] at hji
+  obtain ⟨ji₀, hji₀, rfl⟩ := hji
+  by_cases hcond : ji₀.capNames.all (capNames.contains ·) = true
+  · simp only [hcond, ↓reduceIte]
+    exact h ji₀ hji₀
+  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+
 private theorem freshLocals_lifted :
     ∀ (m : Nat) (st st' : LowerState) (names : List String),
       freshLocals m st = .ok (names, st') → st'.lifted = st.lifted
@@ -1842,6 +1953,8 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
         · exact hjok ji hin
       exact codeE_invariants cx fid k vm (.dead j :: jenv) activeSlots st st' e hok hjok' h
     · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at h
+      set capNames := neededCapNames vm jenv ps j isRec body
+      have hjokF : JEnvOk (filterJenv jenv capNames) := hjok.of_filterJenv
       by_cases hinl : (!isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body))) = true
       · simp only [hinl, ↓reduceIte, bind, StateT.bind, Except.bind] at h
         cases hp : freshLocals ps.length st with
@@ -1853,17 +1966,18 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
             intro func hfn
             rw [freshLocals_lifted _ _ _ _ hp] at hfn
             exact hok func hfn
-          cases hb : codeE cx fid (bindVm vm ps paramNames) jenv [] body st1 with
+          cases hb : codeE cx fid (bindVm (filterVm vm capNames) ps paramNames)
+              (filterJenv jenv capNames) [] body st1 with
           | error err => simp [hb] at h
           | ok bres =>
             rcases bres with ⟨bodyExpr, st2⟩
             simp only [hb] at h
             obtain ⟨hbody, hst2⟩ :=
-              codeE_invariants cx fid body _ jenv [] st1 st2 bodyExpr hst1 hjok hb
+              codeE_invariants cx fid body _ _ [] st1 st2 bodyExpr hst1 hjokF hb
             by_cases hsmallBody : (uses == 1 || mutExprSize bodyExpr ≤ 64) = true
             · simp only [hsmallBody, ↓reduceIte] at h
               have hjok' : JEnvOk
-                  (.inlined j (liveNames vm jenv) paramNames bodyExpr :: jenv) := by
+                  (.inlined j capNames paramNames bodyExpr :: jenv) := by
                 intro ji hji
                 rcases List.mem_cons.mp hji with rfl | hin
                 · exact hbody
@@ -1876,7 +1990,7 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
                   lifted := st2.lifted ++ [{
                     name := jpFunName fid st2.nextJp
                     params := (flParamName, mutFreeListsTy) ::
-                      (liveNames vm jenv ++ paramNames).map (·, valTy)
+                      (capNames ++ paramNames).map (·, valTy)
                     result := valTy
                     body := bodyExpr
                     isMutable := true }] } := by
@@ -1886,7 +2000,7 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
                 · exact hst2 func hin
                 · exact ⟨rfl, hbody⟩
               have hjok' : JEnvOk
-                  (.lifted j (jpFunName fid st2.nextJp) (liveNames vm jenv) ps.length :: jenv) := by
+                  (.lifted j (jpFunName fid st2.nextJp) capNames ps.length :: jenv) := by
                 intro ji hji
                 rcases List.mem_cons.mp hji with rfl | hin
                 · trivial
@@ -1904,20 +2018,25 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
             rw [freshLocals_lifted _ _ _ _ hp] at hfn
             exact hok func hfn
           have hjokL : JEnvOk
-              (.lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv) := by
+              (.lifted j (jpFunName fid st.nextJp) capNames ps.length :: jenv) := by
             intro ji hji
             rcases List.mem_cons.mp hji with rfl | hin
             · trivial
             · exact hjok ji hin
           have hjokBody : JEnvOk
-              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
-               else jenv) := by
+              (if isRec then .lifted j (jpFunName fid st.nextJp) capNames ps.length ::
+                  filterJenv jenv capNames
+               else filterJenv jenv capNames) := by
             cases isRec
-            · exact hjok
-            · exact hjokL
-          cases hb : codeE cx fid (bindVm vm ps paramNames)
-              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
-               else jenv) [] body st1 with
+            · exact hjokF
+            · intro ji hji
+              rcases List.mem_cons.mp hji with rfl | hin
+              · trivial
+              · exact hjokF ji hin
+          cases hb : codeE cx fid (bindVm (filterVm vm capNames) ps paramNames)
+              (if isRec then .lifted j (jpFunName fid st.nextJp) capNames ps.length ::
+                  filterJenv jenv capNames
+               else filterJenv jenv capNames) [] body st1 with
           | error err => simp [hb] at h
           | ok bres =>
             rcases bres with ⟨bodyExpr, st2⟩
@@ -1927,7 +2046,7 @@ private theorem codeE_invariants (cx : Cx) (fid : FunId) :
             have hst3 : LiftedOk { st2 with lifted := st2.lifted ++ [{
                 name := jpFunName fid st.nextJp
                 params := (flParamName, mutFreeListsTy) ::
-                  (liveNames vm jenv ++ paramNames).map (·, valTy)
+                  (capNames ++ paramNames).map (·, valTy)
                 result := valTy
                 body := bodyExpr
                 isMutable := true }] } := by
@@ -3068,6 +3187,56 @@ private def smokeSizeClassesDceAndJpInline : Except String (Nat × Bool) := do
   return (rA + rB, noLiftedJps)
 
 #guard smokeSizeClassesDceAndJpInline == .ok (43, true)
+
+/-- Concrete verification of exact join-point capture:
+a multi-use lifted JP `j0_0` defined after 5 live preceding `let` bindings (`v1..v5`, all used in
+`k` so `dcePurePrimFir` retains them in `vm`) captures ONLY the 1 variable (`x0`) actually used in
+its body — yielding `params.length == 3` (`fl`, `l0`, `p`) instead of `8` (`fl`, `l0..l5`, `p`). -/
+private def smokeExactJpCapture : Except String (Nat × Nat × Nat) := do
+  let firBody : IxCC.Fir.Code :=
+    .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+    .bind 2 (.prim .natAdd [.var 0, .lit (.nat 2)]) <|
+    .bind 3 (.prim .natAdd [.var 0, .lit (.nat 3)]) <|
+    .bind 4 (.prim .natAdd [.var 0, .lit (.nat 4)]) <|
+    .bind 5 (.prim .natAdd [.var 0, .lit (.nat 5)]) <|
+    .jp 0 [6] false
+      (.case 6 [
+        .mk kNatZero (.ret (.var 0)),
+        .mk kNatSucc
+          (.bind 7 (.proj 6 kNatSucc 0)
+            (.bind 8 (.prim .natAdd [.var 0, .var 7])
+              (.ret (.var 8))))
+      ] none)
+      (.bind 9 (.prim .natAdd [.var 1, .var 2]) <|
+       .bind 10 (.prim .natAdd [.var 9, .var 3]) <|
+       .bind 11 (.prim .natAdd [.var 10, .var 4]) <|
+       .bind 12 (.prim .natAdd [.var 11, .var 5]) <|
+       .bind 13 (.prim .natBeq [.var 0, .lit (.nat 0)]) <|
+       .case 13 [
+         .mk kBoolTrue (.jmp 0 [.var 1]),
+         .mk kBoolFalse (.jmp 0 [.var 12])
+       ] none)
+  let fn0 : Fun := { key := .const 0 [], params := [(0, .tobj)], vars := 14, joins := 1, body := firBody }
+  let fir : Program :=
+    { funs := IxCC.Src.NatMap.ofList [(0, fn0)]
+      size := 1, exports := [0], ctors := smokeCtors, known := smokeKnown }
+  let (_, prog) ← compileFirToMutable fir
+  match typecheckWithoutTables prog with
+  | .error e => throw s!"typecheck failed: {e}"
+  | .ok () => pure ()
+  let some jpFn := prog.functions.find? (·.name == "j0_0")
+    | throw "expected lifted join point j0_0"
+  let r10 ← match smokeRun prog (entryName 0) [.field (10 : PrimSpec.GF)] 12000 with
+    | .error e => throw s!"eval(10): {e}"
+    | .ok (.field v) => pure (ZMod.val v)
+    | .ok other => throw s!"eval(10) non-field: {repr other}"
+  let r0 ← match smokeRun prog (entryName 0) [.field (0 : PrimSpec.GF)] 12000 with
+    | .error e => throw s!"eval(0): {e}"
+    | .ok (.field v) => pure (ZMod.val v)
+    | .ok other => throw s!"eval(0) non-field: {repr other}"
+  return (r10, r0, jpFn.params.length)
+
+#guard smokeExactJpCapture == .ok (74, 0, 3)
 
 end SmokeTest
 
