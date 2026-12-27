@@ -35,9 +35,10 @@ def read (regs : ZmmRegisters) (r : Zmm) : Vec512 := regs r
 def set (regs : ZmmRegisters) (r : Zmm) (v : Vec512) : ZmmRegisters :=
   fun r' => if r' == r then v else regs r'
 
-/-- Zero bits `[128..511]` of `zmm0..zmm15` (and upper lanes of `zmm16..zmm31`) on `vzeroupper`. -/
+/-- Zero bits `[128..511]` of `zmm0..zmm15` and leave `zmm16..zmm31` unchanged on `vzeroupper`
+(Intel SDM Vol. 2C `VZEROUPPER`). -/
 def zeroAllUpper128 (regs : ZmmRegisters) : ZmmRegisters :=
-  fun r => zeroUpper128 (regs r)
+  fun r => if r.code < 16 then zeroUpper128 (regs r) else regs r
 
 @[simp] theorem read_zero (r : Zmm) : zero.read r = 0 := rfl
 @[simp] theorem read_set_eq (regs : ZmmRegisters) (r : Zmm) (v : Vec512) :

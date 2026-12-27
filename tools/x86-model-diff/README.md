@@ -59,12 +59,21 @@ lake build x86-model-diff
    - `IxCC.X86.Table.bsrSem` deliberately traps with `.error (.undefinedCondition .eq)` on `src = 0` (enforcing `bsrSafe : src ≠ 0`, matching `Lir.Rhs.eval` `.bsr64 0 = none`) rather than promising `dst = oldDst` across Intel/AMD silicon.
    - `Oracle/Main.lean` classifies this exact case as `refined` (`bsr-zero-ub-refined`) ONLY when `src = 0`, `ixOut = .error (.undefinedCondition .eq)`, oracle `ZF = 1`, `rip` matches `textBase + len`, and memory is unchanged.
 
-## Standalone Silicon Differential Harness
+## Standalone & V2 Streaming Silicon Differential Harness
 ```sh
 cc -O2 -Wall -Wextra -o /tmp/hw_diff_harness tools/x86-model-diff/hw_diff_harness.c
-/tmp/hw_diff_harness
+/tmp/hw_diff_harness                # standalone silicon self-checks
 ```
-Probes CPUID feature bits (`ssse3`, `sse42`, `popcnt`, `aesni`, `pclmulqdq`, `abm`, `bmi1`, `bmi2`, `adx`, `avx2`) before executing optional ISA extensions, verifying real silicon behavior including `bsr` (`src = 0` and nonzero), shift/rotate edge counts, `dec`/`cdq`/`cqo`/`idiv`/`div` `#DE` faults, BMI2 (`mulx` alias), ADX (`adcx`/`adox`), SSE2/SSSE3, AES-NI, and `pclmulqdq`.
+Probes `CPUID` + `XGETBV` feature bits (`ssse3`, `sse42`, `popcnt`, `aesni`, `pclmulqdq`, `abm`, `bmi1`, `bmi2`, `adx`, `avx2`, `fma`, `avx512f`, `avx512dq`, `avx512bw`, `avx512vl`, `avx512vbmi`, `vaes`, `vpclmulqdq`, `avx512ifma`) before executing optional ISA extensions, verifying real silicon behavior including:
+- `bsr` (`src = 0` and nonzero), shift/rotate edge counts, `dec`/`cdq`/`cqo`/`idiv`/`div` `#DE` faults, BMI2 (`mulx` alias), ADX (`adcx`/`adox`), SSE2/SSSE3, AES-NI, `pclmulqdq`;
+- `VZEROUPPER` across all 32 ZMM registers (`zmm0..zmm15` bits `[511:128]` cleared and `[127:0]` preserved; `zmm16..zmm31` all 512 bits preserved per Intel SDM Vol. 2C);
+- 512-bit AVX-512 (`vprorq`, `vfmadd213ps512`) and `MXCSR` rounding/FTZ/DAZ/sticky-exception controls.
+
+In `--stream` mode, `hw_diff_harness` serves as the v2 differential silicon executor for `IxCC/IxCCTests/Scripts/CheckX86Hardware.lean` (`--avx-harness`), supporting full 32×512-bit `in_zmm[32][8]`/`out_zmm[32][8]`, 32-bit `in_mxcsr`/`out_mxcsr`, safe host `MXCSR`/`RSP`/callee-saved register restoration, `sigaltstack` fault trapping, and optional `--sde` Intel SDE execution:
+```sh
+cd IxCC
+./.lake/build/bin/check-x86-hardware --avx-harness /tmp/hw_diff_harness --llvm-mc llvm-mc
+```
 - Note: `ROW [116] ret w64 ZO` requires a canonical 64-bit return address on
   the stack in `x86-model` (raises `#GP` on non-canonical addresses), whereas
   `IxCC`'s flat local `ByteEval` omits canonical-RIP checks.

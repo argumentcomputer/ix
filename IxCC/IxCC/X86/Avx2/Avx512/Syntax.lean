@@ -334,7 +334,8 @@ inductive Avx512Instr where
   Per Intel SDM `VPERMB zmm1, zmm2, zmm3`: `dst[byte i] := src[idx[byte i] & 0x3F]`
   where `idx = zmm2` (`vvvv`) and `src = zmm3` (`rm`). -/
   | vpermb (dst idx src : Zmm)
-  /-- `vzeroupper` (zero bits `[128..511]` of vector registers; `VEX.128.0F.WIG 77`). -/
+  /-- `vzeroupper` (zero bits `[128..511]` of `zmm0..zmm15` and leave `zmm16..zmm31` unchanged;
+  `VEX.128.0F.WIG 77`, Intel SDM Vol. 2C). -/
   | vzeroupper
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 

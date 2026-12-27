@@ -902,13 +902,26 @@ theorem vzeroupper_preserves_lo128 (st : Avx512State) (r : Zmm) :
     ∀ st', Avx512State.execInstr .vzeroupper st = .ok st' →
       lo128Of512 (st'.readZmm r) = lo128Of512 (st.readZmm r) := by
   intro st' h; simp only [Avx512State.execInstr, Except.ok.injEq] at h; subst h
-  exact lo128Of512_zeroUpper128 (st.readZmm r)
+  simp only [Avx512State.readZmm, ZmmRegisters.read, ZmmRegisters.zeroAllUpper128]
+  split
+  · exact lo128Of512_zeroUpper128 (st.zmms r)
+  · rfl
 
-theorem vzeroupper_clears_upper (st : Avx512State) (r : Zmm) :
+theorem vzeroupper_clears_upper (st : Avx512State) (r : Zmm) (hlo : r.code < 16) :
     ∀ st', Avx512State.execInstr .vzeroupper st = .ok st' →
       hi256 (st'.readZmm r) = 0 ∧ hi128 (lo256 (st'.readZmm r)) = 0 := by
   intro st' h; simp only [Avx512State.execInstr, Except.ok.injEq] at h; subst h
-  exact ⟨hi256_zeroUpper128 (st.readZmm r), hi128_lo256_zeroUpper128 (st.readZmm r)⟩
+  simp only [Avx512State.readZmm, ZmmRegisters.read, ZmmRegisters.zeroAllUpper128, hlo, ↓reduceIte]
+  exact ⟨hi256_zeroUpper128 (st.zmms r), hi128_lo256_zeroUpper128 (st.zmms r)⟩
+
+/-- Per Intel SDM Vol. 2C `VZEROUPPER`, upper registers `zmm16..zmm31` (`16 ≤ r.code`) are
+left completely unchanged across `vzeroupper`. -/
+theorem vzeroupper_preserves_high (st : Avx512State) (r : Zmm) (hhi : 16 ≤ r.code) :
+    ∀ st', Avx512State.execInstr .vzeroupper st = .ok st' →
+      st'.readZmm r = st.readZmm r := by
+  intro st' h; simp only [Avx512State.execInstr, Except.ok.injEq] at h; subst h
+  have hnot : ¬ (r.code < 16) := by omega
+  simp only [Avx512State.readZmm, ZmmRegisters.read, ZmmRegisters.zeroAllUpper128, hnot, ↓reduceIte]
 
 theorem vmovdqa64Load_unaligned_fault (dst : Zmm) (addr : MemAddr) (st : Avx512State)
     (hun : (addr.eval st.core).toNat % 64 ≠ 0) :

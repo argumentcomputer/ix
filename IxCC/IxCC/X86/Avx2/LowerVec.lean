@@ -974,33 +974,44 @@ theorem lowerVec256Kernel_zeroUpper (body : List Avx2Instr) (st st' : Avx2State)
   subst hz
   exact ⟨mid, hmid, lo128_zeroUpper _, hi128_zeroUpper _⟩
 
+private theorem execAvx512Seq_append_vzeroupper (xs : List Avx512Instr) (s st' : Avx512State)
+    (hs : execAvx512Seq (xs ++ [.vzeroupper]) s = .ok st') :
+    ∃ mid, execAvx512Seq xs s = .ok mid ∧ Avx512State.execInstr .vzeroupper mid = .ok st' := by
+  induction xs generalizing s with
+  | nil =>
+      refine ⟨s, rfl, ?_⟩
+      cases hx : Avx512State.execInstr .vzeroupper s <;>
+        simp [execAvx512Seq, bind, Except.bind, hx] at hs ⊢
+      exact hs
+  | cons x rest ih =>
+      simp only [List.cons_append, execAvx512Seq, bind, Except.bind] at hs
+      cases hx : Avx512State.execInstr x s with
+      | error e => simp [hx] at hs
+      | ok s1 =>
+          simp [hx] at hs
+          obtain ⟨mid, hm, hz⟩ := ih s1 hs
+          exact ⟨mid, by simp [execAvx512Seq, hx, bind, Except.bind, hm], hz⟩
+
 theorem lowerVec512Kernel_zeroUpper (body : List Avx512Instr) (st st' : Avx512State)
-    (h : execAvx512Seq (lowerVec512Kernel body) st = .ok st') (r : Zmm) :
+    (h : execAvx512Seq (lowerVec512Kernel body) st = .ok st') (r : Zmm) (hlo : r.code < 16) :
     ∃ mid, execAvx512Seq body st = .ok mid ∧
       lo128Of512 (st'.readZmm r) = lo128Of512 (mid.readZmm r) ∧
       hi256 (st'.readZmm r) = 0 ∧
       hi128 (lo256 (st'.readZmm r)) = 0 := by
   unfold lowerVec512Kernel at h
-  have hsplit : ∀ (xs : List Avx512Instr) (s : Avx512State),
-      execAvx512Seq (xs ++ [.vzeroupper]) s = .ok st' →
-      ∃ mid, execAvx512Seq xs s = .ok mid ∧ Avx512State.execInstr .vzeroupper mid = .ok st' := by
-    intro xs
-    induction xs with
-    | nil => intro s hs; refine ⟨s, rfl, ?_⟩; cases hx : Avx512State.execInstr .vzeroupper s <;> simp [execAvx512Seq, bind, Except.bind, hx] at hs ⊢; exact hs
-    | cons x rest ih =>
-        intro s hs
-        simp only [List.cons_append, execAvx512Seq, bind, Except.bind] at hs
-        cases hx : Avx512State.execInstr x s with
-        | error e => simp [hx] at hs
-        | ok s1 =>
-            simp [hx] at hs
-            obtain ⟨mid, hm, hz⟩ := ih s1 hs
-            exact ⟨mid, by simp [execAvx512Seq, hx, bind, Except.bind, hm], hz⟩
-  obtain ⟨mid, hmid, hz⟩ := hsplit body st h
+  obtain ⟨mid, hmid, hz⟩ := execAvx512Seq_append_vzeroupper body st st' h
   exact ⟨mid, hmid,
     Avx512.vzeroupper_preserves_lo128 mid r st' hz,
-    (vzeroupper_clears_upper mid r st' hz).1,
-    (vzeroupper_clears_upper mid r st' hz).2⟩
+    (vzeroupper_clears_upper mid r hlo st' hz).1,
+    (vzeroupper_clears_upper mid r hlo st' hz).2⟩
+
+theorem lowerVec512Kernel_preserves_high (body : List Avx512Instr) (st st' : Avx512State)
+    (h : execAvx512Seq (lowerVec512Kernel body) st = .ok st') (r : Zmm) (hhi : 16 ≤ r.code) :
+    ∃ mid, execAvx512Seq body st = .ok mid ∧
+      st'.readZmm r = mid.readZmm r := by
+  unfold lowerVec512Kernel at h
+  obtain ⟨mid, hmid, hz⟩ := execAvx512Seq_append_vzeroupper body st st' h
+  exact ⟨mid, hmid, Avx512.vzeroupper_preserves_high mid r hhi st' hz⟩
 
 /-- AVX-512 lowers 64-bit lane rotation (`BLAKE2b-512` `R = 32, 24, 16, 63`) to a single `vprorqImm`. -/
 theorem lowerVec512_ror64_single (sc : Avx512Scratch) (dst src : Zmm) (r : UInt8) :

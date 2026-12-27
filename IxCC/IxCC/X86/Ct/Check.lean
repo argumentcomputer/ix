@@ -1831,7 +1831,7 @@ theorem checkAvx512Instr_sound {idx pc : Nat} {abs abs' : Avx512AbsState}
       simp only [Except.ok.injEq] at hchk; subst hchk
       refine ⟨rfl, ⟨heq.readable_eq, heq.writable_eq, heq.gpr_eq, ?_, heq.mem_eq⟩⟩
       intro z hz
-      exact congrArg Avx2.Avx512.zeroUpper128 (heq.zmm_eq z hz)
+      exact congrArg (fun v => if z.code < 16 then Avx2.Avx512.zeroUpper128 v else v) (heq.zmm_eq z hz)
   | vmovdqu64Load dst addr =>
       dsimp only at hchk
       split at hchk
