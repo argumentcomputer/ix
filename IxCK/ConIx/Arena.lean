@@ -98,114 +98,38 @@ def cidPropext       : ConstId := 48
 def cidChoice        : ConstId := 49
 def cidFirstUser     : ConstId := 64
 
+/-- Compact table backing `cidToRole?` (`0..49`), avoiding a 50-branch `Nat.decEq` cascade. -/
+def cidToRoleTable : Array Role :=
+  #[.nat, .natZero, .natSucc, .natRec,
+    .bool, .boolFalse, .boolTrue, .boolRec,
+    .eq, .eqRefl, .eqRec,
+    .punit, .punitUnit, .punitRec,
+    .empty, .emptyRec,
+    .false, .falseRec,
+    .quot, .quotMk, .quotLift, .quotInd, .quotSound,
+    .natPred, .natAdd, .natSub, .natMul, .natPow, .natBeq, .natBle,
+    .natDiv, .natMod, .natGcd, .natLand, .natLor, .natXor, .natShiftLeft, .natShiftRight,
+    .string, .stringOfList, .list, .listNil, .listCons, .char, .charOfNat,
+    .and, .andIntro, .andRec, .propext, .choice]
+
 /-- Map a pinned `ConstId` (`0..49`) to its `Ix.Kernel.Role` (for Track 2/3 interop). -/
 def cidToRole? (cid : ConstId) : Option Role :=
-  match cid.toNat with
-  | 0  => some .nat
-  | 1  => some .natZero
-  | 2  => some .natSucc
-  | 3  => some .natRec
-  | 4  => some .bool
-  | 5  => some .boolFalse
-  | 6  => some .boolTrue
-  | 7  => some .boolRec
-  | 8  => some .eq
-  | 9  => some .eqRefl
-  | 10 => some .eqRec
-  | 11 => some .punit
-  | 12 => some .punitUnit
-  | 13 => some .punitRec
-  | 14 => some .empty
-  | 15 => some .emptyRec
-  | 16 => some .false
-  | 17 => some .falseRec
-  | 18 => some .quot
-  | 19 => some .quotMk
-  | 20 => some .quotLift
-  | 21 => some .quotInd
-  | 22 => some .quotSound
-  | 23 => some .natPred
-  | 24 => some .natAdd
-  | 25 => some .natSub
-  | 26 => some .natMul
-  | 27 => some .natPow
-  | 28 => some .natBeq
-  | 29 => some .natBle
-  | 30 => some .natDiv
-  | 31 => some .natMod
-  | 32 => some .natGcd
-  | 33 => some .natLand
-  | 34 => some .natLor
-  | 35 => some .natXor
-  | 36 => some .natShiftLeft
-  | 37 => some .natShiftRight
-  | 38 => some .string
-  | 39 => some .stringOfList
-  | 40 => some .list
-  | 41 => some .listNil
-  | 42 => some .listCons
-  | 43 => some .char
-  | 44 => some .charOfNat
-  | 45 => some .and
-  | 46 => some .andIntro
-  | 47 => some .andRec
-  | 48 => some .propext
-  | 49 => some .choice
-  | _  => none
+  let n := cid.toNat
+  if Nat.blt n 50 then some (cidToRoleTable.getD n .nat) else none
 
-/-- Map an `Ix.Kernel.Role` to its pinned `ConstId` slot (`0..49`), if pinned. -/
-def roleToCid? : Role → Option ConstId
-  | .nat           => some cidNat
-  | .natZero       => some cidNatZero
-  | .natSucc       => some cidNatSucc
-  | .natRec        => some cidNatRec
-  | .bool          => some cidBool
-  | .boolFalse     => some cidBoolFalse
-  | .boolTrue      => some cidBoolTrue
-  | .boolRec       => some cidBoolRec
-  | .eq            => some cidEq
-  | .eqRefl        => some cidEqRefl
-  | .eqRec         => some cidEqRec
-  | .punit         => some cidPUnit
-  | .punitUnit     => some cidPUnitUnit
-  | .punitRec      => some cidPUnitRec
-  | .empty         => some cidEmpty
-  | .emptyRec      => some cidEmptyRec
-  | .false         => some cidFalse
-  | .falseRec      => some cidFalseRec
-  | .quot          => some cidQuot
-  | .quotMk        => some cidQuotMk
-  | .quotLift      => some cidQuotLift
-  | .quotInd       => some cidQuotInd
-  | .quotSound     => some cidQuotSound
-  | .natPred       => some cidNatPred
-  | .natAdd        => some cidNatAdd
-  | .natSub        => some cidNatSub
-  | .natMul        => some cidNatMul
-  | .natPow        => some cidNatPow
-  | .natBeq        => some cidNatBeq
-  | .natBle        => some cidNatBle
-  | .natDiv        => some cidNatDiv
-  | .natMod        => some cidNatMod
-  | .natGcd        => some cidNatGcd
-  | .natLand       => some cidNatLand
-  | .natLor        => some cidNatLor
-  | .natXor        => some cidNatXor
-  | .natShiftLeft  => some cidNatShiftLeft
-  | .natShiftRight => some cidNatShiftRight
-  | .string        => some cidString
-  | .stringOfList  => some cidStringOfList
-  | .list          => some cidList
-  | .listNil       => some cidListNil
-  | .listCons      => some cidListCons
-  | .char          => some cidChar
-  | .charOfNat     => some cidCharOfNat
-  | .and           => some cidAnd
-  | .andIntro      => some cidAndIntro
-  | .andRec        => some cidAndRec
-  | .propext       => some cidPropext
-  | .choice        => some cidChoice
-  | _              => none
+/-- Map an `Ix.Kernel.Role` to its pinned `ConstId` slot (`0..49`), if pinned.
+Uses `Role.toIdx` arithmetic ranges instead of a 108-constructor `Role.casesOn` match. -/
+def roleToCid? (r : Role) : Option ConstId :=
+  let i := r.toIdx
+  if Nat.ble i 17 then some (UInt32.ofNat i)
+  else if Nat.ble 20 i && Nat.ble i 22 then some (UInt32.ofNat (25 + i))
+  else if Nat.ble 29 i && Nat.ble i 31 then some (UInt32.ofNat (11 + i))
+  else if Nat.ble 32 i && Nat.ble i 36 then some (UInt32.ofNat (i - 14))
+  else if Nat.ble 37 i && Nat.ble i 38 then some (UInt32.ofNat (i + 1))
+  else if Nat.ble 39 i && Nat.ble i 40 then some (UInt32.ofNat (i + 4))
+  else if Nat.ble 41 i && Nat.ble i 55 then some (UInt32.ofNat (i - 18))
+  else if Nat.ble 56 i && Nat.ble i 57 then some (UInt32.ofNat (i - 8))
+  else none
 
 /-- Index `0..14` of an accelerated `Nat` op `ConstId`, or `notFound32`. -/
 @[inline] def natOpIdxOfCid (cid : ConstId) : UInt32 :=
@@ -687,18 +611,28 @@ def empty (cap : Nat := 256) : EnvExprSoA :=
   a.pages.getD (e >>> exprPageShift).toNat a.emptyPg
 @[inline] def offOf (e : ExprId) : Nat := (e &&& exprPageMask).toNat
 
-@[inline] def infoAt (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).info.getD (offOf e) (0 : UInt32)) ||| (0 : UInt32)
-@[inline] def arg0At (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).arg0.getD (offOf e) (0 : UInt32)) ||| (0 : UInt32)
-@[inline] def arg1At (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).arg1.getD (offOf e) (0 : UInt32)) ||| (0 : UInt32)
-@[inline] def hashAt (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).hash32.getD (offOf e) (1 : UInt32)) ||| (0 : UInt32)
-@[inline] def maskLoAt (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).bvarMaskLo.getD (offOf e) (0 : UInt32)) ||| (0 : UInt32)
-@[inline] def maskHiAt (a : EnvExprSoA) (e : ExprId) : UInt32 :=
-  ((a.pageOf e).bvarMaskHi.getD (offOf e) (0 : UInt32)) ||| (0 : UInt32)
+/-- Out-of-line paged SoA reader kept non-inlined via a 0-step recursive barrier so
+`IxCC`'s ANF inliner does not duplicate paged `EnvExprPage` lookups across 489 call sites. -/
+def readPageFieldBody (a : EnvExprSoA) (e : ExprId) (fld : Nat) : UInt32 :=
+  let pg := a.pageOf e
+  let off := offOf e
+  if Nat.beq fld 0 then (pg.info.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if Nat.beq fld 1 then (pg.arg0.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if Nat.beq fld 2 then (pg.arg1.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if Nat.beq fld 3 then (pg.hash32.getD off (1 : UInt32)) ||| (0 : UInt32)
+  else if Nat.beq fld 4 then (pg.bvarMaskLo.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else (pg.bvarMaskHi.getD off (0 : UInt32)) ||| (0 : UInt32)
+
+def readPageField (a : EnvExprSoA) (e : ExprId) (fld : Nat) : Nat → UInt32
+  | 0 => a.readPageFieldBody e fld
+  | n + 1 => a.readPageField e fld n
+
+@[inline] def infoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 0 0
+@[inline] def arg0At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 1 0
+@[inline] def arg1At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 2 0
+@[inline] def hashAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 3 0
+@[inline] def maskLoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 4 0
+@[inline] def maskHiAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 5 0
 
 def pushNode (ea : EnvExprSoA) (info a0 a1 h mLo mHi : UInt32) : EnvExprSoA × ExprId :=
   if !Nat.blt (ea.totalSize.toNat + 1) maxPhaseAHandles then (ea, fallbackSentinel32)
@@ -1028,6 +962,10 @@ structure ConIxEnv where
   failed    : Bool := false
   deriving Inhabited
 
+/-- Zero 64-byte `Address` built via `mkFillU8` (avoiding `Array.replicate`/`List.replicate`
+sharing with `IxMP` under `ixcc --nat-cells`). -/
+def conIxZeroAddr : Address := ⟨ByteArray.mk (mkFillU8 64 0)⟩
+
 namespace ConIxEnv
 
 def mkDefaultKeysLoop : Nat → Array (Key .anon) → Array (Key .anon)
@@ -1036,7 +974,7 @@ def mkDefaultKeysLoop : Nat → Array (Key .anon) → Array (Key .anon)
     let idx := acc.size
     let k : Key .anon := match cidToRole? (UInt32.ofNat idx) with
       | some r => .role r
-      | none => .id Address.zero
+      | none => .id conIxZeroAddr
     mkDefaultKeysLoop n (acc.push k)
 
 def empty (constCap : Nat := 128) (exprCap : Nat := 256) : ConIxEnv :=
@@ -1059,17 +997,17 @@ def setConstKey (env : ConIxEnv) (cid : ConstId) (k : Key .anon) : ConIxEnv :=
     else
       let rec pad : Nat → Array (Key .anon) → Array (Key .anon)
         | 0, arr => arr
-        | m + 1, arr => pad m (arr.push (.id Address.zero))
+        | m + 1, arr => pad m (arr.push (.id conIxZeroAddr))
       (pad (idx + 1 - ks0.size) ks0).setIfInBounds idx k
   { env with constKeys := ks }
 
-/-- Read the `Key .anon` for `cid` (falls back to pinned role or `Address.zero`). -/
+/-- Read the `Key .anon` for `cid` (falls back to pinned role or `conIxZeroAddr`). -/
 def keyOfCid (env : ConIxEnv) (cid : ConstId) : Key .anon :=
   if Nat.blt cid.toNat env.constKeys.size then
-    env.constKeys.getD cid.toNat (.id Address.zero)
+    env.constKeys.getD cid.toNat (.id conIxZeroAddr)
   else match cidToRole? cid with
     | some r => .role r
-    | none => .id Address.zero
+    | none => .id conIxZeroAddr
 
 /-- Push an `extra0`/`extra1` pair into `EnvExprSoA`. -/
 def pushEnvExtra (env : ConIxEnv) (v0 v1 : UInt32) : ConIxEnv × UInt32 :=

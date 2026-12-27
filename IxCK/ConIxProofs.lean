@@ -4,17 +4,19 @@ import IxCK.ConIx.Verify.NonProofMask
 import IxCK.ConIx.Verify.RenameFVar
 import IxCK.ConIx.Verify.MachineRed
 import IxCK.ConIx.Verify.FastSound
+import IxCK.ConIx.Verify.IngressSound
 import IxCK.ConIx.Audit.CoreCapstone
+import IxCK.ConIx.Audit.Capstone
 import IxCK.Kernel.Audit.Axioms
 
 /-!
 # Root Proof Aggregator & Full Axiom Audit for `ConIx-KHM` (`IxCK.ConIxProofs`)
 
-Aggregates all six machine-checked verification modules (`IxCK.ConIx.Verify.*`) and the
-ZFC soundness capstone (`IxCK.ConIx.Audit.CoreCapstone`), and enforces that EVERY safe
-declaration across both `IxCK.ConIx.Verify` and `IxCK.ConIx.Audit` depends strictly on
-Lean's standard logical axioms `[propext, Classical.choice, Quot.sound]` (ZERO `sorry`,
-`admit`, custom `axiom`, `native_decide`, or `bv_decide`).
+Aggregates all seven machine-checked verification modules (`IxCK.ConIx.Verify.*`) and both
+ZFC soundness capstones (`IxCK.ConIx.Audit.CoreCapstone`, `IxCK.ConIx.Audit.Capstone`),
+and enforces that EVERY safe declaration across both `IxCK.ConIx.Verify` and `IxCK.ConIx.Audit`
+depends strictly on Lean's standard logical axioms `[propext, Classical.choice, Quot.sound]`
+(ZERO `sorry`, `admit`, custom `axiom`, `native_decide`, or `bv_decide`).
 -/
 
 #guard_module_axioms
@@ -24,6 +26,8 @@ Lean's standard logical axioms `[propext, Classical.choice, Quot.sound]` (ZERO `
   IxCK.ConIx.Verify.RenameFVar
   IxCK.ConIx.Verify.MachineRed
   IxCK.ConIx.Verify.FastSound
+  IxCK.ConIx.Verify.IngressSound
   IxCK.ConIx.Audit.CoreCapstone
+  IxCK.ConIx.Audit.Capstone
 
 #guard_module_axioms_under IxCK.ConIx.Verify IxCK.ConIx.Audit

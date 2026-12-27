@@ -1,4 +1,5 @@
 import IxCK.ConIx.ABI
+import Std.Sync.Mutex
 
 /-!
 # Lean-Compiled `con-ix` Arena Compliance Runner (`tools/con-ix-export/ArenaRunner.lean`)
@@ -99,21 +100,70 @@ private def parseArgs : List String → Config → Except String Config
     else
       parseArgs rest { cfg with paths := cfg.paths.push arg }
 
-/-- Pack raw `ByteArray` into little-endian `Array UInt32`, matching `IxckShell`'s
+/-- Pack `bs[off .. off + len)` into little-endian `Array UInt32`, matching `IxckShell`'s
 flat `sharedInputBase` word array layout (final partial word zero-padded). -/
-private def byteArrayToWords (bs : ByteArray) : Array UInt32 := Id.run do
-  let n := bs.size
-  let nWords := (n + 3) / 4
+private def byteArraySliceToWords (bs : ByteArray) (off len : Nat) : Array UInt32 := Id.run do
+  let nWords := (len + 3) / 4
   let mut out := Array.emptyWithCapacity nWords
   let mut i := 0
-  while i < n do
-    let b0 := (bs.get! i).toUInt32
-    let b1 := if i + 1 < n then (bs.get! (i + 1)).toUInt32 <<< 8 else 0
-    let b2 := if i + 2 < n then (bs.get! (i + 2)).toUInt32 <<< 16 else 0
-    let b3 := if i + 3 < n then (bs.get! (i + 3)).toUInt32 <<< 24 else 0
+  while i < len do
+    let p := off + i
+    let b0 := (bs.get! p).toUInt32
+    let b1 := if i + 1 < len then (bs.get! (p + 1)).toUInt32 <<< 8 else 0
+    let b2 := if i + 2 < len then (bs.get! (p + 2)).toUInt32 <<< 16 else 0
+    let b3 := if i + 3 < len then (bs.get! (p + 3)).toUInt32 <<< 24 else 0
     out := out.push (b0 ||| b1 ||| b2 ||| b3)
     i := i + 4
   return out
+
+private def readU32LE (bs : ByteArray) (off : Nat) : UInt32 :=
+  if off + 4 <= bs.size then
+    (bs.get! off).toUInt32 |||
+    ((bs.get! (off + 1)).toUInt32 <<< 8) |||
+    ((bs.get! (off + 2)).toUInt32 <<< 16) |||
+    ((bs.get! (off + 3)).toUInt32 <<< 24)
+  else 0
+
+private def readU64LE (bs : ByteArray) (off : Nat) : UInt64 :=
+  if off + 8 <= bs.size then
+    (readU32LE bs off).toUInt64 ||| ((readU32LE bs (off + 4)).toUInt64 <<< 32)
+  else 0
+
+private def cfkaMagicLE : UInt32 := 0x414B4643
+private def cfkcMagicLE : UInt32 := 0x434B4643
+
+/-- Ingest `bs` into `ConIxPhaseAEnv`, transparently unwrapping `"CFKA"` (80 B header)
+and multi-chunk `"CFKC"` framing into repeated `conix_env_add_batch` calls, or passing
+any single-buffer payload (`.ixe` v6, `.olean`/`OLPK`, `CFK1`, NDJSON) directly. -/
+private def ingestBytes (bs : ByteArray) : ConIxPhaseAEnv := Id.run do
+  let capHint := min 1048576 (max 128 (bs.size / 128))
+  let env0 := conix_env_empty capHint
+  let (payOff, payLen) :=
+    if bs.size >= 80 && readU32LE bs 0 == cfkaMagicLE then
+      let flags := readU32LE bs 4
+      let plen := (readU64LE bs 8).toNat
+      if flags == 1 && 80 + plen == bs.size then (80, plen) else (0, bs.size)
+    else (0, bs.size)
+  if payLen >= 8 && readU32LE bs payOff == cfkcMagicLE then
+    let nChunks := (readU32LE bs (payOff + 4)).toNat
+    let payEnd := payOff + payLen
+    let mut cur := payOff + 8
+    let mut env := env0
+    for _ in [0 : nChunks] do
+      if cur + 4 > payEnd then
+        return { env with failed := true }
+      let clen := (readU32LE bs cur).toNat
+      cur := cur + 4
+      if clen < 12 || clen % 4 != 0 || cur + clen > payEnd then
+        return { env with failed := true }
+      let words := byteArraySliceToWords bs cur clen
+      env := conix_env_add_batch env words clen
+      if env.failed then return env
+      cur := cur + clen
+    return env
+  else
+    let words := byteArraySliceToWords bs payOff payLen
+    return conix_env_add_batch env0 words payLen
 
 private def pushU32LE (buf : ByteArray) (v : UInt32) : ByteArray :=
   (((buf.push (v &&& 0xFF).toUInt8).push ((v >>> 8) &&& 0xFF).toUInt8).push
@@ -255,6 +305,66 @@ private def checkBatched (env : ConIxPhaseAEnv) (total batch fuel : Nat) :
   let step := max 1 batch
   checkBatchedLoop env total step fuel (total / step + 2) 0 0 cache
 
+private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fuel : Nat) :
+    IO (Nat × Nat × Option Nat) := do
+  if threads <= 1 || total <= batch then
+    return checkBatched env total batch fuel
+  let nWorkers := min threads ((total + batch - 1) / batch)
+  let step := max 1 batch
+  let isSmall := if total <= 256 then 1 else 0
+  let cursor ← Std.Mutex.new (0 : Nat)
+  let stopFlag ← Std.Mutex.new (0 : Nat) -- 0 = ok, 1 = reject, 2 = decline
+  let mut tasks : Array (Task (Except IO.Error (Nat × Nat × Option Nat))) :=
+    Array.emptyWithCapacity nWorkers
+  for _ in [0 : nWorkers] do
+    let t ← IO.asTask (prio := .dedicated) do
+      let mut cache := conix_worker_cache_empty isSmall
+      let mut checked : Nat := 0
+      let mut myCode : Nat := 0
+      let mut myFail : Option Nat := none
+      repeat do
+        let st ← stopFlag.atomically get
+        if st != 0 then break
+        let lo ← cursor.atomically do
+          let c ← get
+          if c >= total then return total
+          let next := min total (c + step)
+          set next
+          return c
+        if lo >= total then break
+        let hi := min total (lo + step)
+        let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+        cache := nextCache
+        if resVal >= conixCheckErrBit then
+          myCode := 1
+          myFail := some (resVal - conixCheckErrBit)
+          stopFlag.atomically (set 1)
+          break
+        else if resVal >= conixDeclineBit then
+          myCode := 2
+          myFail := some (resVal - conixDeclineBit)
+          stopFlag.atomically (set 2)
+          break
+        else
+          checked := checked + resVal
+      return (myCode, checked, myFail)
+    tasks := tasks.push t
+  let mut totalChecked : Nat := 0
+  let mut worstCode : Nat := 0
+  let mut firstFail : Option Nat := none
+  for t in tasks do
+    match ← IO.wait t with
+    | .ok (c, ch, fi) =>
+      totalChecked := totalChecked + ch
+      if c == 1 || (c == 2 && worstCode == 0) then
+        worstCode := c
+        firstFail := fi
+    | .error _ =>
+      worstCode := 1
+  if worstCode == 0 && totalChecked != total then
+    return (1, totalChecked, some totalChecked)
+  return (worstCode, totalChecked, firstFail)
+
 def main (args : List String) : IO UInt32 := do
   let cfg ← match parseArgs args {} with
     | .ok c => pure c
@@ -271,10 +381,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprint msg
       return 80
 
-  let capHint := min 1048576 (max 128 (bs.size / 128))
-  let words := byteArrayToWords bs
-  let env0 := conix_env_empty capHint
-  let env := conix_env_add_batch env0 words bs.size
+  let env := ingestBytes bs
   let t1 ← IO.monoNanosNow
 
   let tc := conix_env_task_count env
@@ -294,7 +401,7 @@ def main (args : List String) : IO UInt32 := do
     return 1
 
   let target := if cfg.maxTasks > 0 && cfg.maxTasks < tc then cfg.maxTasks else tc
-  let (code, checked, failIdx) := checkBatched env target cfg.batch cfg.fuel
+  let (code, checked, failIdx) ← checkBatchedParallel env target cfg.threads cfg.batch cfg.fuel
   let t2 ← IO.monoNanosNow
   if cfg.stats then
     let verdict := if code == 0 then "ACCEPT" else if code == 2 then "DECLINE" else "REJECT"

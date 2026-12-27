@@ -289,7 +289,7 @@ def checkValPairHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
   match checkHDeclPairCached fuel false isThm ctx declLimit lps tyH valH cache with
   | .ok true c1  => (fallbackAccept, c1)
   | .ok false c1 => (fallbackReject, c1)
-  | .err         => (fallbackReject, CheckCache.empty 8 8 8 8)
+  | .err         => (fallbackReject, cache)
 
 /-- Run verified `IxCK.Native` type-only check directly on pre-built `tyH`. -/
 def checkTypeOnlyHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
@@ -303,15 +303,15 @@ def checkTypeOnlyHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
     if !tyOk then (fallbackReject, c1)
     else
       match annotateCached fuel ctx false 0 tyH c1 with
-      | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+      | .err => (fallbackReject, c1)
       | .ok tyA c2 =>
         if !hAllLevelParamsDefined lps tyA then (fallbackReject, c2)
         else
           match inferCached fuel ctx 0 tyA c2 with
-          | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+          | .err => (fallbackReject, c2)
           | .ok stype c3 =>
             match ensureSortCached fuel ctx 0 stype c3 with
-            | .err => (fallbackReject, CheckCache.empty 8 8 8 8)
+            | .err => (fallbackReject, c3)
             | .ok _ c4 => (fallbackAccept, c4)
 
 /-- Run verified `Ix.Kernel.checkHDeclPairCached` on a `(tyId, valId)` pair translated
@@ -335,8 +335,57 @@ def checkTypeOnlyNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .ano
     let tyH := arenaToHExpr 256 4096 a tyId
     checkTypeOnlyHExprNative ctx cache declLimit numLvls tyH fuel
 
+/-- Pass-4 `P1-3` defense-in-depth: verify every `ltagParam` index inside level `u` is strictly
+`< numLvls` (matching `Ix.Kernel.Level.allParamsDefined`). -/
+def arenaLvlParamsBounded (a : ConIxArena) (numLvls : UInt32) : Nat → LevelId → Bool
+  | 0, _ => false
+  | fuel + 1, u =>
+    let t := a.lvlTag u
+    if t == ltagZero then true
+    else if t == ltagSucc then arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u)
+    else if t == ltagMax || t == ltagIMax then
+      arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u) &&
+      arenaLvlParamsBounded a numLvls fuel (a.lvlArg1 u)
+    else if t == ltagParam then u32Lt (a.lvlArg0 u) numLvls
+    else false
+
+def arenaConstLvlsBoundedLoop (a : ConIxArena) (numLvls : UInt32) (e : ExprId) (ln : Nat) :
+    Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, i =>
+    if Nat.ble ln i then true
+    else if arenaLvlParamsBounded a numLvls 256 (a.exprConstLvlAt e i) then
+      arenaConstLvlsBoundedLoop a numLvls e ln rem (i + 1)
+    else false
+
+/-- Pass-4 `P1-3` defense-in-depth: verify every `Level.param` appearing in expression `e`
+has index `< numLvls`, guaranteeing `ConIx-KHM`'s fast path NEVER accepts an undeclared
+universe parameter even if an external caller bypassed ingress bounds checks! -/
+def arenaExprLvlsBounded (a : ConIxArena) (numLvls : UInt32) : Nat → ExprId → Bool
+  | 0, _ => false
+  | fuel + 1, e =>
+    let t := a.exprTag e
+    let a0 := a.exprArg0 e
+    let a1 := a.exprArg1 e
+    if t == etagBVar || isNatTag t || t == etagStrLit then true
+    else if t == etagFVar then arenaExprLvlsBounded a numLvls fuel a1
+    else if t == etagSort then arenaLvlParamsBounded a numLvls 256 a0
+    else if isConstTag t then
+      let ln := a.exprConstLvlCount e
+      arenaConstLvlsBoundedLoop a numLvls e ln ln 0
+    else if t == etagApp || t == etagLam || t == etagForallE then
+      arenaExprLvlsBounded a numLvls fuel a0 && arenaExprLvlsBounded a numLvls fuel a1
+    else if t == etagLetE then
+      arenaExprLvlsBounded a numLvls fuel a0 &&
+      arenaExprLvlsBounded a numLvls fuel (a.extra0At a1) &&
+      arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
+    else if t == etagProj then
+      arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
+    else false
+
 /-- **Accept-Only Fast-Path + Verified `IxCK.Native` Per-Decl Fallback Bridge:**
-1. Attempts `ConIx-KHM` fast path (`checkValTaskFast` / `checkTypeFast`) unless `forceFallback`.
+1. Attempts `ConIx-KHM` fast path (`checkValTaskFast` / `checkTypeFast`) unless `forceFallback`
+   or `arenaExprLvlsBounded` fails (`P1-3` defense-in-depth!).
 2. If fast path returns `1` (`acceptVerdict32`), returns `fallbackAccept (0)` with zero Native cost!
 3. If fast path returns `0` (`fallbackVerdict32`), bridges via `arenaToHExpr` into
    verified `IxCK.Kernel.Checker.Native` (`checkHDeclPairCached`) so every edge case,
@@ -345,8 +394,12 @@ def checkTaskFastWithFallback (w : ConIxWorker) (nativeCache : CheckCache .anon)
     (declLimit capsSnap : UInt32) (numLvls : Nat) (isThm hasVal : Bool)
     (tyId valId : ExprId) (fastFuel : Nat := 1024) (nativeFuel : Nat := 100000)
     (forceFallback : Bool := false) : FallbackCheckRes :=
+  let nl32 := UInt32.ofNat numLvls
+  let lvlsOk :=
+    arenaExprLvlsBounded w.arena nl32 4096 tyId &&
+    (!hasVal || arenaExprLvlsBounded w.arena nl32 4096 valId)
   let (w1, fastVerdict) :=
-    if forceFallback then (w, fallbackVerdict32)
+    if forceFallback || !lvlsOk then (w, fallbackVerdict32)
     else if hasVal then checkValTaskFast w declLimit capsSnap isThm tyId valId fastFuel
     else checkTypeFast w declLimit capsSnap tyId fastFuel
   if fastVerdict == acceptVerdict32 then
@@ -360,18 +413,22 @@ def checkTaskFastWithFallback (w : ConIxWorker) (nativeCache : CheckCache .anon)
         checkTypeOnlyNativeFallback ctx nativeCache w1.arena declLimit.toNat numLvls tyId nativeFuel
     ⟨v, true, w1, nc1⟩
 
-/-- **O(1)-Setup Direct `FinalHEnv` + DAG-Shared `HExpr` Fallback Bridge (NDJSON `Export`):**
-Attempts `ConIx-KHM` fast path first (when handles are valid and `!forceFallback`); on
-`0 = FALLBACK`, runs verified `IxCK.Kernel.Checker.Native` directly against the Phase-A
-`baseCtx : FinalHEnv .anon` (with step-exact `capsSnap` flags) and DAG-shared `(tyH, valH)`,
-avoiding both `O(N)` `projectConIxEnvToFinalHEnv` rebuilds and unmemoized `toHExpr` blowups! -/
+/-- **O(1)-Setup Direct `FinalHEnv` + DAG-Shared `HExpr` Fallback Bridge (NDJSON `Export` & `.olean`):**
+Attempts `ConIx-KHM` fast path first (when handles are valid, `arenaExprLvlsBounded` holds,
+and `!forceFallback`); on `0 = FALLBACK`, runs verified `IxCK.Kernel.Checker.Native` directly
+against the Phase-A `baseCtx : FinalHEnv .anon` (with step-exact `capsSnap` flags) and
+DAG-shared `(tyH, valH)`, avoiding both `O(N)` `projectConIxEnvToFinalHEnv` rebuilds and
+unmemoized `toHExpr` blowups! -/
 def checkTaskFastWithNativeCtx (w : ConIxWorker) (nativeCache : CheckCache .anon)
     (baseCtx : FinalHEnv .anon) (declLimit capsSnap : UInt32) (numLvls : Nat)
     (isThm hasVal : Bool) (tyId valId : ExprId)
     (tyH valH : HExpr .anon)
     (fastFuel : Nat := 1024) (nativeFuel : Nat := 100000)
     (forceFallback : Bool := false) : FallbackCheckRes :=
-  let canFast := !forceFallback && isValidHandle32 tyId && (!hasVal || isValidHandle32 valId)
+  let nl32 := UInt32.ofNat numLvls
+  let canFast := !forceFallback && isValidHandle32 tyId && (!hasVal || isValidHandle32 valId) &&
+    arenaExprLvlsBounded w.arena nl32 4096 tyId &&
+    (!hasVal || arenaExprLvlsBounded w.arena nl32 4096 valId)
   let (w1, fastVerdict) :=
     if !canFast then (w, fallbackVerdict32)
     else if hasVal then checkValTaskFast w declLimit capsSnap isThm tyId valId fastFuel

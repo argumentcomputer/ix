@@ -62,11 +62,15 @@ def conixCheckErrBit : Nat := 2147483648
 /-- Bit 30 (`0x4000_0000`): Arena `DECLINE` (`exit 2`), disjoint from `conixCheckErrBit` (`0x8000_0000`). -/
 def conixDeclineBit  : Nat := 1073741824
 
-def modeEmpty  : UInt32 := 0
-def modeCfk1   : UInt32 := 1
-def modeIxeV6  : UInt32 := 2
-def modeExport : UInt32 := 3
-def modeOlean  : UInt32 := 4
+def modeEmpty     : UInt32 := 0
+def modeCfk1      : UInt32 := 1
+def modeIxeV6     : UInt32 := 2
+def modeExport    : UInt32 := 3
+def modeOlean     : UInt32 := 4
+def modeStreaming : UInt32 := 5
+
+/-- Framed Arena `--export` NDJSON chunk magic (`"NDJS"` LE, matching `ConIxNativeElf.ndjsonChunkMagic`). -/
+def ndjsonChunkMagicLE : UInt32 := 0x534A444E
 
 /-! ## Unified `PhaseA` Environment & Per-Worker Cache Types -/
 
@@ -75,15 +79,18 @@ Holds the active ingress mode, `ConIxEnv` (`EnvExprSoA` + `ConstSoA` + namespace
 `TaskPermSoA`), mirrored `Ix.Kernel.PhaseAEnv` for `CFK1` / `IxCK.Native` fallback, and
 read-only raw input slices for lazy `.thm` proof decoding! -/
 structure ConIxPhaseAEnv where
-  mode       : UInt32
-  failed     : Bool
-  declined   : Bool
-  conixEnv   : ConIxEnv
-  nativeEnv  : PhaseAEnv
-  rawBytes   : Array UInt8
-  ixeRes     : IxeV6LoadResult
-  exportRes  : ExportLoadState
-  oleanRes   : OleanLoadResult
+  mode        : UInt32
+  failed      : Bool
+  declined    : Bool
+  conixEnv    : ConIxEnv
+  nativeEnv   : PhaseAEnv
+  rawBytes    : Array UInt8
+  streamMagic : UInt32
+  streamNext  : UInt32
+  streamTotal : Nat
+  ixeRes      : Option IxeV6LoadResult
+  exportRes   : Option ExportLoadState
+  oleanRes    : Option OleanLoadResult
 
 /-- Persistent per-worker Phase-B state threading BOTH `ConIxWorker` (warm `EpochMap`
 fast-path caches, `O(1)` reset) AND `Ix.Kernel.WorkerCache .anon` (warm `IxCK.Native`
@@ -91,7 +98,7 @@ fallback cache) across `lock xadd` slices with zero teardown churn! -/
 structure ConIxWorkerCache where
   small       : Bool
   bound       : Bool
-  worker      : ConIxWorker
+  worker      : Option ConIxWorker
   nativeCache : WorkerCache .anon
 
 /-- Return bundle of `conix_check_batch_cached` matching `Ix.Kernel.WorkerBatchRes`. -/
@@ -100,19 +107,22 @@ structure ConIxBatchRes where
   cache  : ConIxWorkerCache
 
 @[noinline] def mkFailedConIxEnv (declined : Bool := false) : ConIxPhaseAEnv :=
-  { mode      := modeEmpty
-    failed    := true
-    declined  := declined
-    conixEnv  := ConIxEnv.empty 64 64
-    nativeEnv := nativeEnvEmpty 8
-    rawBytes  := emptyU8 0
-    ixeRes    := {}
-    exportRes := {}
-    oleanRes  := {} }
+  { mode        := modeEmpty
+    failed      := true
+    declined    := declined
+    conixEnv    := default
+    nativeEnv   := nativeEnvEmpty 8
+    rawBytes    := #[]
+    streamMagic := 0
+    streamNext  := 0
+    streamTotal := 0
+    ixeRes      := none
+    exportRes   := none
+    oleanRes    := none }
 
 instance : Inhabited ConIxPhaseAEnv := ⟨mkFailedConIxEnv false⟩
 instance : Inhabited ConIxWorkerCache :=
-  ⟨⟨true, false, ConIxWorker.ofEnv (ConIxEnv.empty 64 64) 64 32 32, nativeWorkerCacheEmpty 1⟩⟩
+  ⟨⟨true, false, none, nativeWorkerCacheEmpty 1⟩⟩
 instance : Inhabited ConIxBatchRes := ⟨⟨0, default⟩⟩
 
 /-- Peek first non-whitespace byte of `bs` to detect NDJSON (`'{' = 0x7B`). -/
@@ -122,16 +132,171 @@ def firstNonWsByte (bs : Array UInt8) : UInt8 :=
 
 /-! ## Per-Task Phase-B Verification Loop (Fast Path + Lazy Proof Decode + `IxCK.Native` Fallback) -/
 
-def ensureWorkerBound (env : ConIxEnv) (wc : ConIxWorkerCache) : ConIxWorkerCache :=
-  let ⟨isSmall, isBound, w, nc⟩ := wc
-  if isBound then ⟨isSmall, true, w, nc⟩
-  else
+def bindWorkerCache (env : ConIxEnv) (wc : ConIxWorkerCache) :
+    Bool × ConIxWorker × WorkerCache .anon :=
+  let ⟨isSmall, _, wOpt, nc⟩ := wc
+  match wOpt with
+  | some w => (isSmall, w, nc)
+  | none =>
     -- Keep `ScratchExprSoA` and epoch caches L2-compact (`O(1)` `resetSession` resets
     -- bump cursors whenever a task nears 75% fill; huge proofs fall through to `IxCK.Native`).
     let exprCap := if isSmall then 1024 else 2048
     let cacheCap := if isSmall then 256 else 512
     let maxFv := if isSmall then 256 else 512
-    ⟨isSmall, true, ConIxWorker.ofEnv env exprCap cacheCap maxFv, nc⟩
+    (isSmall, ConIxWorker.ofEnv env exprCap cacheCap maxFv, nc)
+
+def mkFreshNativeCheckCache (wcSmall : Bool) : CheckCache .anon :=
+  CheckCache.empty (if wcSmall then 256 else 512)
+                   (if wcSmall then 512 else 1024)
+                   (if wcSmall then 512 else 1024)
+                   (if wcSmall then 128 else 256)
+
+def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isExportSrc isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
+  let origIdx :=
+    if isExportSrc then
+      match env.exportRes with
+      | some er => (er.perm.getD i (UInt32.ofNat i)).toNat
+      | none => i
+    else
+      match env.oleanRes with
+      | some ol => (ol.perm.getD i (UInt32.ofNat i)).toNat
+      | none => i
+  -- Export/Olean `.def` and type-only tasks try `ConIx-KHM` directly from `EnvExprSoA`.
+  -- Lazy `.thm`/`.opaq` proofs carry unannotated binders (`pwCodeUnknown`), so route
+  -- directly to O(DAG) `decode*TaskValHExpr` + `checkTaskFastWithNativeCtx` (zero double-decode!).
+  let (decCode, valScratchId) : UInt32 × ExprId :=
+    if !hasVal then (0, nullHandle)
+    else if isDefn then
+      if isValidHandle32 tyEnvId && isValidHandle32 (env.conixEnv.consts.valAt cid) then
+        (0, env.conixEnv.consts.valAt cid)
+      else (1, nullHandle)
+    else (1, nullHandle)
+  let nl32 := UInt32.ofNat numLvls
+  let lvlsOk :=
+    isValidHandle32 tyEnvId && arenaExprLvlsBounded w0.arena nl32 4096 tyEnvId &&
+    (!hasVal || (isValidHandle32 valScratchId && arenaExprLvlsBounded w0.arena nl32 4096 valScratchId))
+  let (wFast, fastHit) : ConIxWorker × Bool :=
+    if decCode == (0 : UInt32) && !needsFb && lvlsOk then
+      let (w1, fv) :=
+        if hasVal then checkValTaskFast w0 lim caps isThm tyEnvId valScratchId fastFuel
+        else checkTypeFast w0 lim caps tyEnvId fastFuel
+      (w1, fv == acceptVerdict32)
+    else (w0, false)
+  if fastHit then
+    (fallbackAccept, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+  else
+    let tyH :=
+      if isExportSrc then
+        match env.exportRes with
+        | some er => er.taskTyH.getD origIdx Ix.Kernel.HExpr.dummy
+        | none => Ix.Kernel.HExpr.dummy
+      else
+        match env.oleanRes with
+        | some ol => ol.taskTyH.getD origIdx Ix.Kernel.HExpr.dummy
+        | none => Ix.Kernel.HExpr.dummy
+    let (valStatus, valH) : UInt32 × Ix.Kernel.HExpr .anon :=
+      if !hasVal then (arenaAccept, Ix.Kernel.HExpr.dummy)
+      else if isDefn then
+        (arenaAccept,
+         if isExportSrc then
+           match env.exportRes with
+           | some er => er.taskValH.getD origIdx Ix.Kernel.HExpr.dummy
+           | none => Ix.Kernel.HExpr.dummy
+         else
+           match env.oleanRes with
+           | some ol => ol.taskValH.getD origIdx Ix.Kernel.HExpr.dummy
+           | none => Ix.Kernel.HExpr.dummy)
+      else if isExportSrc then
+        match env.exportRes with
+        | some er => decodeExportTaskValHExpr er origIdx pOff
+        | none => (arenaReject, Ix.Kernel.HExpr.dummy)
+      else
+        match env.oleanRes with
+        | some ol => decodeOleanTaskValHExpr env.rawBytes ol origIdx pOff pLen
+        | none => (arenaReject, Ix.Kernel.HExpr.dummy)
+    if valStatus == arenaDecline then
+      (fallbackDecline, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+    else if valStatus != arenaAccept then
+      (fallbackReject, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+    else
+      let ncIn :=
+        if Nat.ble ncLimit0 lim.toNat then ncCache0
+        else mkFreshNativeCheckCache wcSmall
+      let ⟨vOut, _, wOut, ncOutCache⟩ :=
+        checkTaskFastWithNativeCtx wFast ncIn env.nativeEnv.ctx lim caps numLvls isThm hasVal
+          tyEnvId valScratchId tyH valH fastFuel nativeFuel true
+      (vOut, ⟨wcSmall, true, some wOut, ⟨ncOutCache, lim.toNat⟩⟩)
+
+def checkOneExportOleanTaskGo (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isExportSrc isThm isDefn hasVal needsFb : Bool) : Nat → UInt32 × ConIxWorkerCache
+  | 0 => checkOneExportOleanTaskBody env wcSmall w0 ncCache0 ncLimit0 i
+           cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
+           isExportSrc isThm isDefn hasVal needsFb
+  | n + 1 => checkOneExportOleanTaskGo env wcSmall w0 ncCache0 ncLimit0 i
+               cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
+               isExportSrc isThm isDefn hasVal needsFb n
+
+@[inline] def checkOneExportOleanTask (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isExportSrc isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
+  checkOneExportOleanTaskGo env wcSmall w0 ncCache0 ncLimit0 i
+    cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
+    isExportSrc isThm isDefn hasVal needsFb 0
+
+def checkOneIxeTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
+  let (okDecode, wDec, tyId, valId) : Bool × ConIxWorker × ExprId × ExprId :=
+    if !hasVal then (true, w0, tyEnvId, nullHandle)
+    else if isDefn then
+      (true, w0, tyEnvId, env.conixEnv.consts.valAt cid)
+    else if (flags &&& taskFlagSrcIxeV6) != (0 : UInt32) then
+      match env.ixeRes with
+      | some ir =>
+        let ⟨ar0, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩ := w0
+        let (okP, ar1, tyS, valS) :=
+          decodeIxeV6TaskProofToScratch env.rawBytes ir.index ir.rankToCid
+            pOff.toNat pLen.toNat (cmetaNumLvls m0) ar0 ep0
+        (okP, ⟨ar1, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩, tyS, valS)
+      | none => (false, w0, nullHandle, nullHandle)
+    else (false, w0, nullHandle, nullHandle)
+  if !okDecode then
+    (fallbackReject, ⟨wcSmall, true, some wDec, ⟨ncCache0, ncLimit0⟩⟩)
+  else
+    let ncIn :=
+      if Nat.ble ncLimit0 lim.toNat then ncCache0
+      else mkFreshNativeCheckCache wcSmall
+    let ⟨vOut, usedFb, wOut, ncOutCache⟩ :=
+      checkTaskFastWithFallback wDec ncIn lim caps numLvls isThm hasVal tyId valId
+        fastFuel nativeFuel needsFb
+    let ncOutLim := if usedFb then lim.toNat else ncLimit0
+    (vOut, ⟨wcSmall, true, some wOut, ⟨ncOutCache, ncOutLim⟩⟩)
+
+def checkOneIxeTaskGo (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isThm isDefn hasVal needsFb : Bool) : Nat → UInt32 × ConIxWorkerCache
+  | 0 => checkOneIxeTaskBody env wcSmall w0 ncCache0 ncLimit0
+           cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
+           isThm isDefn hasVal needsFb
+  | n + 1 => checkOneIxeTaskGo env wcSmall w0 ncCache0 ncLimit0
+               cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
+               isThm isDefn hasVal needsFb n
+
+@[inline] def checkOneIxeTask (env : ConIxPhaseAEnv) (wcSmall : Bool)
+    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
+    (isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
+  checkOneIxeTaskGo env wcSmall w0 ncCache0 ncLimit0
+    cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
+    isThm isDefn hasVal needsFb 0
 
 /-- Verify a single scheduled Phase-B task `i` of `env` (`.ixe` v6, NDJSON, or `.olean`):
 1. Resolves `(tyId, valId)` — lazily decoding `.thm`/`.opaq` proofs into worker-local
@@ -143,7 +308,7 @@ Note: Destructures `wc0`, `ncPrev`, and `w0` linearly so `ConIxWorker`, `ConIxAr
 `CheckCache` stay strictly unique (`rc = 1`, zero per-task hash-table deep copies)! -/
 def checkOneConIxTask (env : ConIxPhaseAEnv) (wc0 : ConIxWorkerCache) (i fuel : Nat) :
     UInt32 × ConIxWorkerCache :=
-  let ⟨wcSmall, wcBound, wPrev, ncPrev⟩ := ensureWorkerBound env.conixEnv wc0
+  let (wcSmall, wPrev, ncPrev) := bindWorkerCache env.conixEnv wc0
   let ⟨ncCache0, ncLimit0⟩ := ncPrev
   let ts := env.conixEnv.tasks
   let cid := ts.taskCid.getD i 0
@@ -161,101 +326,24 @@ def checkOneConIxTask (env : ConIxPhaseAEnv) (wc0 : ConIxWorkerCache) (i fuel : 
   let needsFb := (flags &&& taskFlagNeedsFallback) != (0 : UInt32)
   let hasVal := isThm || isDefn || isOpaq
   let isExportSrc := (flags &&& taskFlagSrcExport) != (0 : UInt32)
+  let isOleanSrc := (flags &&& taskFlagSrcOlean) != (0 : UInt32)
   let fastFuel :=
-    if isExportSrc then natMin 256 (natMax 64 fuel)
+    if isExportSrc || isOleanSrc then natMin 256 (natMax 64 fuel)
     else natMin 2048 (natMax 128 fuel)
   let nativeFuel := if Nat.blt fuel 1000 then 100000 else fuel
-  -- `modeExport` deferred Phase-A decline sentinel: earlier tasks already passed!
+  -- `modeExport` / `modeOlean` deferred Phase-A decline sentinel: earlier tasks already passed!
   if (flags &&& taskFlagPhaseADecline) != (0 : UInt32) then
-    (fallbackDecline, ⟨wcSmall, wcBound, wPrev, ⟨ncCache0, ncLimit0⟩⟩)
+    (fallbackDecline, ⟨wcSmall, true, some wPrev, ⟨ncCache0, ncLimit0⟩⟩)
   else
-  -- Prepare worker (O(1) session reset if scratch > 75%, `wPrev` uniquely owned)
   let w0 := wPrev.beginTask lim caps
-  -- `modeExport` fast path + O(1)-setup direct `FinalHEnv` / DAG-shared `HExpr` fallback!
-  if isExportSrc then
-    let origIdx := (env.exportRes.perm.getD i (UInt32.ofNat i)).toNat
-    let (decCode, wDec, valScratchId) : UInt32 × ConIxWorker × ExprId :=
-      if !hasVal then (0, w0, nullHandle)
-      else if isDefn then
-        if isValidHandle32 tyEnvId && isValidHandle32 (env.conixEnv.consts.valAt cid) then
-          (0, w0, env.conixEnv.consts.valAt cid)
-        else (1, w0, nullHandle)
-      else if needsFb || !isValidHandle32 tyEnvId then (1, w0, nullHandle)
-      else
-        let ⟨ar0, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩ := w0
-        let (c, ar1, valS) :=
-          decodeExportTaskProofToScratch3 env.exportRes origIdx pOff ar0 ep0
-        (c, ⟨ar1, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩, valS)
-    if decCode == (2 : UInt32) then
-      (fallbackDecline, ⟨wcSmall, wcBound, wDec, ⟨ncCache0, ncLimit0⟩⟩)
-    else if decCode == (3 : UInt32) then
-      (fallbackReject, ⟨wcSmall, wcBound, wDec, ⟨ncCache0, ncLimit0⟩⟩)
-    else
-      -- Try `ConIx-KHM` fast path first when handles decoded cleanly and `!needsFb`!
-      let (wFast, fastHit) : ConIxWorker × Bool :=
-        if decCode == (0 : UInt32) && !needsFb && isValidHandle32 tyEnvId then
-          let (w1, fv) :=
-            if hasVal then checkValTaskFast wDec lim caps isThm tyEnvId valScratchId fastFuel
-            else checkTypeFast wDec lim caps tyEnvId fastFuel
-          (w1, fv == acceptVerdict32)
-        else (wDec, false)
-      if fastHit then
-        (fallbackAccept, ⟨wcSmall, wcBound, wFast, ⟨ncCache0, ncLimit0⟩⟩)
-      else
-        -- Fallback directly to verified `IxCK.Kernel.Checker.Native` against Phase-A `nativeEnv.ctx`!
-        let tyH := env.exportRes.taskTyH.getD origIdx Ix.Kernel.HExpr.dummy
-        let (valStatus, valH) : UInt32 × Ix.Kernel.HExpr .anon :=
-          if !hasVal then (arenaAccept, Ix.Kernel.HExpr.dummy)
-          else if isDefn then (arenaAccept, env.exportRes.taskValH.getD origIdx Ix.Kernel.HExpr.dummy)
-          else decodeExportTaskValHExpr env.exportRes origIdx pOff
-        if valStatus == arenaDecline then
-          (fallbackDecline, ⟨wcSmall, wcBound, wFast, ⟨ncCache0, ncLimit0⟩⟩)
-        else if valStatus != arenaAccept then
-          (fallbackReject, ⟨wcSmall, wcBound, wFast, ⟨ncCache0, ncLimit0⟩⟩)
-        else
-          let ncIn :=
-            if Nat.ble ncLimit0 lim.toNat then ncCache0
-            else CheckCache.empty (if wcSmall then 256 else 512)
-                                  (if wcSmall then 512 else 1024)
-                                  (if wcSmall then 512 else 1024)
-                                  (if wcSmall then 128 else 256)
-          let ⟨vOut, _, wOut, ncOutCache⟩ :=
-            checkTaskFastWithNativeCtx wFast ncIn env.nativeEnv.ctx lim caps numLvls isThm hasVal
-              tyEnvId valScratchId tyH valH fastFuel nativeFuel true
-          (vOut, ⟨wcSmall, wcBound, wOut, ⟨ncOutCache, lim.toNat⟩⟩)
+  if isExportSrc || isOleanSrc then
+    checkOneExportOleanTask env wcSmall w0 ncCache0 ncLimit0 i
+      cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
+      isExportSrc isThm isDefn hasVal needsFb
   else
-    -- `.ixe` v6 / `.olean` path: lazily decode `.thm`/`.opaq` proof bodies into `ScratchExprSoA`!
-    let (okDecode, wDec, tyId, valId) : Bool × ConIxWorker × ExprId × ExprId :=
-      if !hasVal then (true, w0, tyEnvId, nullHandle)
-      else if isDefn then
-        (true, w0, tyEnvId, env.conixEnv.consts.valAt cid)
-      else if (flags &&& taskFlagSrcIxeV6) != (0 : UInt32) then
-        let ⟨ar0, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩ := w0
-        let (okP, ar1, tyS, valS) :=
-          decodeIxeV6TaskProofToScratch env.rawBytes env.ixeRes.index env.ixeRes.rankToCid
-            pOff.toNat pLen.toNat ar0 ep0
-        (okP, ⟨ar1, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩, tyS, valS)
-      else if (flags &&& taskFlagSrcOlean) != (0 : UInt32) then
-        let origIdx := (env.oleanRes.perm.getD i (UInt32.ofNat i)).toNat
-        let ⟨ar0, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩ := w0
-        let (okP, ar1, valS) :=
-          decodeOleanTaskProofToScratch env.rawBytes env.oleanRes origIdx pOff pLen ar0 ep0
-        (okP, ⟨ar1, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩, tyEnvId, valS)
-      else (false, w0, nullHandle, nullHandle)
-    if !okDecode then
-      (fallbackReject, ⟨wcSmall, wcBound, wDec, ⟨ncCache0, ncLimit0⟩⟩)
-    else
-      let ncIn :=
-        if Nat.ble ncLimit0 lim.toNat then ncCache0
-        else CheckCache.empty (if wcSmall then 256 else 512)
-                              (if wcSmall then 512 else 1024)
-                              (if wcSmall then 512 else 1024)
-                              (if wcSmall then 128 else 256)
-      let ⟨vOut, usedFb, wOut, ncOutCache⟩ :=
-        checkTaskFastWithFallback wDec ncIn lim caps numLvls isThm hasVal tyId valId
-          fastFuel nativeFuel needsFb
-      let ncOutLim := if usedFb then lim.toNat else ncLimit0
-      (vOut, ⟨wcSmall, wcBound, wOut, ⟨ncOutCache, ncOutLim⟩⟩)
+    checkOneIxeTask env wcSmall w0 ncCache0 ncLimit0
+      cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
+      isThm isDefn hasVal needsFb
 
 def checkConIxBatchLoop (env : ConIxPhaseAEnv) (hi fuel : Nat) :
     Nat → Nat → Nat → ConIxWorkerCache → ConIxBatchRes
@@ -271,93 +359,183 @@ def checkConIxBatchLoop (env : ConIxPhaseAEnv) (hi fuel : Nat) :
       else
         ⟨conixCheckErrBit + i, wc1⟩
 
+/-- Append `nBytes` little-endian bytes starting at word index `wordOff` of `ws` into `acc`
+(preserving unique `rc = 1` ownership of `acc` during multi-chunk streaming). -/
+def appendWordsPayloadLoop (ws : Array UInt32) (wordOff nBytes : Nat) :
+    Nat → Nat → Array UInt8 → Array UInt8
+  | 0, _, acc => acc
+  | rem + 1, i, acc =>
+    if Nat.ble nBytes i then acc
+    else
+      let w := (ws.getD (wordOff + (i >>> 2)) (0 : UInt32)) ||| (0 : UInt32)
+      let shift := UInt32.ofNat ((i &&& 3) * 8)
+      let b := ((w >>> shift) &&& (0xFF : UInt32)).toUInt8
+      appendWordsPayloadLoop ws wordOff nBytes rem (i + 1) (acc.push b)
+
+def finalizeStreamedIxe (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv :=
+  let res := loadIxeV6Bytes bs true false
+  if !res.ok then mkFailedConIxEnv (res.status == arenaDecline)
+  else
+    { mode := modeIxeV6, failed := false, declined := false,
+      conixEnv := res.env, nativeEnv := nEnv, rawBytes := bs,
+      streamMagic := 0, streamNext := 0, streamTotal := 0,
+      ixeRes := some res, exportRes := none, oleanRes := none }
+
+def finalizeStreamedOlean (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv :=
+  let res := loadOleanBytes bs false
+  if !res.ok then mkFailedConIxEnv (res.status == arenaDecline)
+  else
+    { mode := modeOlean, failed := false, declined := false,
+      conixEnv := res.env,
+      nativeEnv := { nEnv with ctx := res.nativeCtx, limit := res.nativeLimit, indTrie := res.nativeTrie },
+      rawBytes := bs, streamMagic := 0, streamNext := 0, streamTotal := 0,
+      ixeRes := none, exportRes := none, oleanRes := some res }
+
+def finalizeStreamedExport (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv :=
+  if Nat.beq bs.size 0 then
+    { mode := modeExport, failed := false, declined := false,
+      conixEnv := default, nativeEnv := nEnv, rawBytes := bs,
+      streamMagic := 0, streamNext := 0, streamTotal := 0,
+      ixeRes := none, exportRes := none, oleanRes := none }
+  else if firstNonWsByte bs != (0x7B : UInt8) then
+    mkFailedConIxEnv false
+  else
+    let res := loadExportBytes bs false
+    if res.status != arenaAccept then mkFailedConIxEnv (res.status == arenaDecline)
+    else
+      { mode := modeExport, failed := false, declined := false,
+        conixEnv := res.env,
+        nativeEnv := { nEnv with ctx := res.nativeCtx, limit := res.nativeLimit, indTrie := res.nativeTrie },
+        rawBytes := bs, streamMagic := 0, streamNext := 0, streamTotal := 0,
+        ixeRes := none, exportRes := some res, oleanRes := none }
+
+/-- Finalize a completed raw payload buffer (`bs`) for `ConIxNativeElf` framed streaming
+(`streamMagic ∈ {ixeV6MagicWordLE, oleanPackMagicLE, ndjsonChunkMagicLE}`). -/
+def finalizeStreamedPayload (nEnv : PhaseAEnv) (streamMagic : UInt32) (bs : Array UInt8) :
+    ConIxPhaseAEnv :=
+  if streamMagic == ixeV6MagicWordLE then finalizeStreamedIxe nEnv bs
+  else if streamMagic == oleanPackMagicLE then finalizeStreamedOlean nEnv bs
+  else if streamMagic == ndjsonChunkMagicLE then finalizeStreamedExport nEnv bs
+  else mkFailedConIxEnv false
+
+/-- Detect chunk 0 of `ConIxNativeElf`'s 16-byte-framed chunk stream
+(`[magic, chunkIdx=0, totalLen, chunkBytes, payload...]`), strictly disjoint from raw
+unframed `.ixe` v6 (`words[2]=0`), `"OLPK"` (`words[1]=nMods>=1`), `CFK1`, and NDJSON (`'{'`). -/
+def isFramedStreamChunk0 (words : Array UInt32) (byteLen : Nat) : Bool :=
+  if !Nat.ble 16 byteLen || Nat.blt words.size 4 then false
+  else
+    let w0 := (words.getD 0 (0 : UInt32)) ||| (0 : UInt32)
+    let w1 := (words.getD 1 (0 : UInt32)) ||| (0 : UInt32)
+    let w2 := (words.getD 2 (0 : UInt32)) ||| (0 : UInt32)
+    let w3 := (words.getD 3 (0 : UInt32)) ||| (0 : UInt32)
+    if w1 != (0 : UInt32) || !Nat.beq byteLen (w3.toNat + 16) || !Nat.ble w3.toNat w2.toNat then
+      false
+    else if w0 == ndjsonChunkMagicLE then true
+    else if w0 == oleanPackMagicLE then
+      Nat.ble 4 w3.toNat && ((words.getD 4 (0 : UInt32)) ||| (0 : UInt32)) == oleanPackMagicLE
+    else if w0 == ixeV6MagicWordLE then
+      Nat.ble 64 w2.toNat && Nat.ble 4 w3.toNat &&
+        ((words.getD 4 (0 : UInt32)) ||| (0 : UInt32)) == ixeV6MagicWordLE
+    else false
+
 /-! ## The 7 Exported Placed `ConIxABI` Roots (`IxckNativeElf` / `ConIxNativeElf` Compatible) -/
 
 /-- **Root 1:** Allocate an empty `ConIxPhaseAEnv` sized for `capHint` constants. -/
 def conix_env_empty (capHint : Nat) : ConIxPhaseAEnv :=
-  { mode      := modeEmpty
-    failed    := false
-    declined  := false
-    conixEnv  := ConIxEnv.empty (natMax 128 capHint) (natMax 256 (capHint * 4))
-    nativeEnv := nativeEnvEmpty capHint
-    rawBytes  := emptyU8 0
-    ixeRes    := {}
-    exportRes := {}
-    oleanRes  := {} }
+  { mode        := modeEmpty
+    failed      := false
+    declined    := false
+    conixEnv    := default
+    nativeEnv   := nativeEnvEmpty capHint
+    rawBytes    := #[]
+    streamMagic := 0
+    streamNext  := 0
+    streamTotal := 0
+    ixeRes      := none
+    exportRes   := none
+    oleanRes    := none }
 
 /-- **Root 2:** Ingest one input batch (`words : Array UInt32`, `byteLen : Nat`) into
 `PhaseA` `ConIxPhaseAEnv`. Auto-dispatches `.ixe` v6 (`0x060000E9`), `.olean` (`"olea"` /
-`"OLPK"`), `CFK1` (`0x314B4643`), and `lean4export` `3.1.0`/`3.2.0` NDJSON (`'{'`)! -/
+`"OLPK"`), `CFK1` (`0x314B4643`), `lean4export` `3.1.0`/`3.2.0` NDJSON (`'{'`), and
+`ConIxNativeElf` 16-byte-framed streaming chunks! -/
 def conix_env_add_batch (env : ConIxPhaseAEnv) (words : Array UInt32) (byteLen : Nat) :
     ConIxPhaseAEnv :=
-  if env.failed then mkFailedConIxEnv env.declined
+  let ⟨curMode, curFailed, curDeclined, curConix, curNative, curRaw,
+       curSMagic, curSNext, curSTotal, curIxe, curExp, curOl⟩ := env
+  if curFailed then mkFailedConIxEnv curDeclined
   else if Nat.beq byteLen 0 then
     -- Empty 0-byte NDJSON stream (`empty_file.ndjson`) is accepted with 0 tasks!
-    if env.mode == modeEmpty then { env with mode := modeExport } else mkFailedConIxEnv false
-  else if Nat.blt byteLen 4 || Nat.blt (words.size * 4) byteLen then
+    if curMode == modeEmpty then
+      ⟨modeExport, false, false, curConix, curNative, curRaw, 0, 0, 0, curIxe, curExp, curOl⟩
+    else mkFailedConIxEnv false
+  else if Nat.blt (words.size * 4) byteLen then
+    mkFailedConIxEnv false
+  else if curMode == modeStreaming then
+    if !Nat.ble 16 byteLen || Nat.blt words.size 4 then mkFailedConIxEnv false
+    else
+      let w0 := (words.getD 0 (0 : UInt32)) ||| (0 : UInt32)
+      let w1 := (words.getD 1 (0 : UInt32)) ||| (0 : UInt32)
+      let w2 := (words.getD 2 (0 : UInt32)) ||| (0 : UInt32)
+      let w3 := (words.getD 3 (0 : UInt32)) ||| (0 : UInt32)
+      let cLen := w3.toNat
+      if w0 != curSMagic || w1 != curSNext || !Nat.beq w2.toNat curSTotal ||
+         !Nat.beq byteLen (cLen + 16) || !Nat.ble (curRaw.size + cLen) curSTotal then
+        mkFailedConIxEnv false
+      else
+        let raw1 := appendWordsPayloadLoop words 4 cLen cLen 0 curRaw
+        if Nat.beq raw1.size curSTotal then
+          finalizeStreamedPayload curNative curSMagic raw1
+        else
+          ⟨modeStreaming, false, false, curConix, curNative, raw1,
+           curSMagic, curSNext + (1 : UInt32), curSTotal, curIxe, curExp, curOl⟩
+  else if Nat.blt byteLen 4 then
     mkFailedConIxEnv false
   else
     let w0 := (words.getD 0 (0 : UInt32)) ||| (0 : UInt32)
     if w0 == cfk1Magic then
       -- Verified `CFK1` chunk (supports multi-chunk incremental accumulation!)
-      if env.mode != modeEmpty && env.mode != modeCfk1 then mkFailedConIxEnv false
+      if curMode != modeEmpty && curMode != modeCfk1 then mkFailedConIxEnv false
       else
-        let nEnv1 := nativeEnvAddBatch env.nativeEnv words byteLen
+        let nEnv1 := nativeEnvAddBatch curNative words byteLen
         if nEnv1.failed then mkFailedConIxEnv false
-        else { env with mode := modeCfk1, nativeEnv := nEnv1 }
+        else ⟨modeCfk1, false, false, curConix, nEnv1, curRaw, 0, 0, 0, curIxe, curExp, curOl⟩
+    else if curMode == modeEmpty && isFramedStreamChunk0 words byteLen then
+      let w2 := (words.getD 2 (0 : UInt32)) ||| (0 : UInt32)
+      let w3 := (words.getD 3 (0 : UInt32)) ||| (0 : UInt32)
+      let totLen := w2.toNat
+      let cLen := w3.toNat
+      let raw0 := emptyU8 totLen
+      let raw1 := appendWordsPayloadLoop words 4 cLen cLen 0 raw0
+      if Nat.beq raw1.size totLen then
+        finalizeStreamedPayload curNative w0 raw1
+      else
+        ⟨modeStreaming, false, false, curConix, curNative, raw1,
+         w0, (1 : UInt32), totLen, curIxe, curExp, curOl⟩
     else if w0 == ixeV6MagicWordLE then
       -- Native `.ixe` v6 `soa_radix` container (`[0xE9, 0x00, 0x00, 0x06]`)
-      if env.mode != modeEmpty then mkFailedConIxEnv false
-      else
-        let bs := wordsToBytes words byteLen
-        let res := loadIxeV6Bytes bs true
-        if !res.ok then mkFailedConIxEnv false
-        else
-          { env with
-            mode     := modeIxeV6
-            conixEnv := res.env
-            rawBytes := bs
-            ixeRes   := res }
+      if curMode != modeEmpty then mkFailedConIxEnv false
+      else finalizeStreamedIxe curNative (wordsToBytes words byteLen)
     else if w0 == oleanMagic4LE || w0 == oleanPackMagicLE then
       -- `.olean` `v1`–`v4` single-module or `"OLPK"` multi-module packed region
-      if env.mode != modeEmpty then mkFailedConIxEnv false
-      else
-        let bs := wordsToBytes words byteLen
-        let res := loadOleanBytes bs false
-        if !res.ok then mkFailedConIxEnv (res.status == arenaDecline)
-        else
-          { env with
-            mode     := modeOlean
-            conixEnv := res.env
-            rawBytes := bs
-            oleanRes := res }
+      if curMode != modeEmpty then mkFailedConIxEnv false
+      else finalizeStreamedOlean curNative (wordsToBytes words byteLen)
     else
       -- Check for `lean4export` `3.1.0`/`3.2.0` NDJSON (leading `'{'` after optional whitespace)
       let bs := wordsToBytes words byteLen
       if firstNonWsByte bs == (0x7B : UInt8) then
-        if env.mode != modeEmpty then mkFailedConIxEnv false
-        else
-          let res := loadExportBytes bs false
-          if res.status != arenaAccept then
-            mkFailedConIxEnv (res.status == arenaDecline)
-          else
-            { env with
-              mode      := modeExport
-              conixEnv  := res.env
-              nativeEnv := { env.nativeEnv with
-                ctx     := res.nativeCtx
-                limit   := res.nativeLimit
-                indTrie := res.nativeTrie }
-              rawBytes  := bs
-              exportRes := res }
+        if curMode != modeEmpty then mkFailedConIxEnv false
+        else finalizeStreamedExport curNative bs
       else
         mkFailedConIxEnv false
 
 /-- **Root 7:** Return exact number of scheduled Phase-B tasks, or `conixCheckErrBit`
-(`conixDeclineBit` on Arena decline) if `env.failed = true`. -/
+(`conixDeclineBit` on Arena decline) if `env.failed = true` or stream is incomplete. -/
 def conix_env_task_count (env : ConIxPhaseAEnv) : Nat :=
   if env.failed then
     if env.declined then conixDeclineBit else conixCheckErrBit
+  else if env.mode == modeStreaming then
+    conixCheckErrBit
   else if env.mode == modeCfk1 then
     nativeEnvTaskCount env.nativeEnv
   else
@@ -369,7 +547,7 @@ def conix_worker_cache_empty (small : Nat) : ConIxWorkerCache :=
   let isSmall := !Nat.beq small 0
   { small       := isSmall
     bound       := false
-    worker      := ConIxWorker.ofEnv (ConIxEnv.empty 64 64) 64 32 32
+    worker      := none
     nativeCache := nativeWorkerCacheEmpty small }
 
 /-- **Root 6:** Verify Phase-B tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
@@ -380,6 +558,8 @@ def conix_check_batch_cached (env : ConIxPhaseAEnv) (cache : ConIxWorkerCache)
     (lo : Nat) (hi : Nat) (fuel : Nat) : ConIxBatchRes :=
   if env.failed then
     ⟨if env.declined then conixDeclineBit else conixCheckErrBit, cache⟩
+  else if env.mode == modeStreaming then
+    ⟨conixCheckErrBit, cache⟩
   else if env.mode == modeCfk1 then
     let ⟨isSmall, isBound, w, nc⟩ := cache
     let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
@@ -394,6 +574,8 @@ def conix_check_batch_cached (env : ConIxPhaseAEnv) (cache : ConIxWorkerCache)
 def conix_check_batch (env : ConIxPhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
   if env.failed then
     if env.declined then conixDeclineBit else conixCheckErrBit
+  else if env.mode == modeStreaming then
+    conixCheckErrBit
   else if env.mode == modeCfk1 then
     nativeCheckBatch env.nativeEnv lo hi fuel
   else
@@ -407,146 +589,184 @@ def conix_check_batch (env : ConIxPhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) 
 
 /-! ## Pure Total Comprehensive Ingress, Scheduler, Fallback & ABI Self-Test Suite -/
 
+def pushAscList : List Nat → Array UInt8 → Array UInt8
+  | [], a => a
+  | c :: cs, a => pushAscList cs (a.push (UInt8.ofNat c))
+
+def mkExportSelfTestHeader (ver320 : Bool) (testKind : Nat) : Array UInt8 :=
+  let verChars : List Nat :=
+    if Nat.beq testKind 3 then [0x39, 0x2E, 0x39, 0x2E, 0x39]      -- "9.9.9"
+    else if ver320 then [0x33, 0x2E, 0x32, 0x2E, 0x30]             -- "3.2.0"
+    else [0x33, 0x2E, 0x31, 0x2E, 0x30]                            -- "3.1.0"
+  let b0 := pushAscList
+    [0x7B,0x22,0x6D,0x65,0x74,0x61,0x22,0x3A,0x7B,0x22,0x65,0x78,0x70,0x6F,0x72,0x74,0x65,0x72,0x22,0x3A,
+     0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x22,0x6C,0x65,0x61,0x6E,0x34,0x65,0x78,0x70,0x6F,0x72,0x74,
+     0x22,0x2C,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22,0x33,0x2E,0x31,0x2E,0x30,0x22,0x7D,
+     0x2C,0x22,0x66,0x6F,0x72,0x6D,0x61,0x74,0x22,0x3A,0x7B,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22]
+    (emptyU8 512)
+  let b1 := pushAscList verChars b0
+  pushAscList
+    [0x22,0x7D,0x2C,0x22,0x6C,0x65,0x61,0x6E,0x22,0x3A,0x7B,0x22,0x67,0x69,0x74,0x68,0x61,0x73,0x68,0x22,
+     0x3A,0x22,0x30,0x22,0x2C,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22,0x34,0x2E,0x33,0x34,0x22,
+     0x7D,0x7D,0x7D,0x0A]
+    b1
+
+def mkExportSelfTestValidBind (isLam : Bool) (ie ty bd : Nat) (acc : Array UInt8) : Array UInt8 :=
+  let tagCs := if isLam then [0x6C,0x61,0x6D] else [0x66,0x6F,0x72,0x61,0x6C,0x6C,0x45]
+  let a1 := pushAscList [0x7B,0x22,0x69,0x65,0x22,0x3A,0x30 + ie,0x2C,0x22] acc
+  let a2 := pushAscList tagCs a1
+  pushAscList
+    [0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x30,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30 + ty,0x2C,
+     0x22,0x62,0x6F,0x64,0x79,0x22,0x3A,0x30 + bd,0x2C,
+     0x22,0x62,0x69,0x6E,0x64,0x65,0x72,0x49,0x6E,0x66,0x6F,0x22,0x3A,
+     0x22,0x64,0x65,0x66,0x61,0x75,0x6C,0x74,0x22,0x7D,0x7D,0x0A]
+    a2
+
+def mkExportSelfTestValidP1 (b2 : Array UInt8) (nonCanon : Bool) : Array UInt8 :=
+  let b3 :=
+    if nonCanon then
+      pushAscList
+        [0x7B,0x20,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x69,0x64,0x22,
+         0x2C,0x22,0x70,0x72,0x65,0x22,0x3A,0x30,0x7D,0x2C,0x20,0x22,0x69,0x6E,0x22,0x3A,0x31,0x20,0x7D,0x0A]
+        b2
+    else
+      pushAscList
+        [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+         0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x69,0x64,0x22,0x7D,0x7D,0x0A]
+        b2
+  pushAscList
+    [0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x62,0x76,0x61,0x72,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x32,0x2C,0x22,0x62,0x76,0x61,0x72,0x22,0x3A,0x31,0x7D,0x0A]
+    b3
+
+def mkExportSelfTestValid (b2 : Array UInt8) (nonCanon : Bool) : Array UInt8 :=
+  let b4 := mkExportSelfTestValidP1 b2 nonCanon
+  let b5 := mkExportSelfTestValidBind true 6 0 5
+    (mkExportSelfTestValidBind true 5 1 1
+      (mkExportSelfTestValidBind false 4 0 3
+        (mkExportSelfTestValidBind false 3 1 2 b4)))
+  pushAscList
+    [0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x34,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x36,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    b5
+
+def mkExportSelfTestBadProp (b2 : Array UInt8) : Array UInt8 :=
+  let b3 := pushAscList
+    [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x61,0x64,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A]
+    b2
+  pushAscList
+    [0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    b3
+
+def mkExportSelfTestBadFalseP1 (b2 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x46,0x61,0x6C,0x73,0x65,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x6E,0x22,0x3A,0x32,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x66,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x63,0x6F,0x6E,0x73,0x74,0x22,0x3A,
+     0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,0x22,0x75,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A]
+    b2
+
+def mkExportSelfTestBadFalseP2 (b3 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x69,0x6E,0x64,0x75,0x63,0x74,0x69,0x76,0x65,0x22,0x3A,0x7B,
+     0x22,0x74,0x79,0x70,0x65,0x73,0x22,0x3A,0x5B,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30,0x2C,0x22,0x69,0x73,0x55,0x6E,0x73,0x61,0x66,0x65,0x22,0x3A,
+     0x66,0x61,0x6C,0x73,0x65,0x7D,0x5D,0x2C,0x22,0x63,0x74,0x6F,0x72,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x72,0x65,0x63,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A]
+    b3
+
+def mkExportSelfTestBadFalse (b2 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x32,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x32,0x5D,0x7D,0x7D,0x0A]
+    (mkExportSelfTestBadFalseP2 (mkExportSelfTestBadFalseP1 b2))
+
+def mkExportSelfTestUnsafe (b2 : Array UInt8) : Array UInt8 :=
+  let b3 := pushAscList
+    [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x75,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x6C,0x22,0x3A,0x31,0x2C,0x22,0x73,0x75,0x63,0x63,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x31,0x7D,0x0A]
+    b2
+  pushAscList
+    [0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
+     0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
+     0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x75,0x6E,0x73,0x61,0x66,0x65,0x22,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    b3
+
+def mkExportSelfTestSpoofNatP1 (b2 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x4E,0x61,0x74,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x6E,0x22,0x3A,0x32,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x61,0x64,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x6C,0x22,0x3A,0x31,0x2C,0x22,0x73,0x75,0x63,0x63,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x31,0x7D,0x0A]
+    b2
+
+def mkExportSelfTestSpoofNatP2 (b3 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x69,0x65,0x22,0x3A,0x32,0x2C,0x22,0x63,0x6F,0x6E,0x73,0x74,0x22,0x3A,
+     0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,0x22,0x75,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x33,0x2C,0x22,0x6E,0x61,0x74,0x56,0x61,0x6C,0x22,0x3A,0x22,0x34,0x32,0x22,0x7D,0x0A,
+     0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
+     0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
+     0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x73,0x61,0x66,0x65,0x22,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    b3
+
+def mkExportSelfTestSpoofNatP3 (b4 : Array UInt8) : Array UInt8 :=
+  pushAscList
+    [0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x32,0x2C,
+     0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
+     0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x32,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x33,0x2C,
+     0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
+     0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x73,0x61,0x66,0x65,0x22,0x2C,
+     0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x32,0x5D,0x7D,0x7D,0x0A]
+    b4
+
+def mkExportSelfTestSpoofNat (b2 : Array UInt8) : Array UInt8 :=
+  mkExportSelfTestSpoofNatP3 (mkExportSelfTestSpoofNatP2 (mkExportSelfTestSpoofNatP1 b2))
+
 /-- Build raw UTF-8 NDJSON bytes for a `lean4export` stream (`ver320 = true` uses `"3.2.0"`,
 else `"3.1.0"`; `mode`: `0=valid idProp`, `1=Prop:Prop reject`, `2=bogus False reject`,
 `3=unsupported version 9.9.9 decline`, `4=unsafe def decline`, `5=non-canonical JSON spaces/reordered keys`,
 `6=spoofed Nat := Prop`!). Pure byte arrays, zero `String` literals! -/
 def mkExportSelfTestBytes (ver320 : Bool) (testKind : Nat) : Array UInt8 :=
-  -- Helper pushing ASCII bytes from `List Nat`
-  let pushAsc := fun (acc : Array UInt8) (xs : List Nat) =>
-    let rec go : List Nat → Array UInt8 → Array UInt8
-      | [], a => a
-      | c :: cs, a => go cs (a.push (UInt8.ofNat c))
-    go xs acc
-  -- Meta header:
-  -- `{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"0","version":"4.34.1"}}}\n`
-  let verChars : List Nat :=
-    if Nat.beq testKind 3 then [0x39, 0x2E, 0x39, 0x2E, 0x39]      -- "9.9.9"
-    else if ver320 then [0x33, 0x2E, 0x32, 0x2E, 0x30]             -- "3.2.0"
-    else [0x33, 0x2E, 0x31, 0x2E, 0x30]                            -- "3.1.0"
-  let b0 := pushAsc (emptyU8 512)
-    [0x7B,0x22,0x6D,0x65,0x74,0x61,0x22,0x3A,0x7B,0x22,0x65,0x78,0x70,0x6F,0x72,0x74,0x65,0x72,0x22,0x3A,
-     0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x22,0x6C,0x65,0x61,0x6E,0x34,0x65,0x78,0x70,0x6F,0x72,0x74,0x22,
-     0x2C,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22,0x33,0x2E,0x31,0x2E,0x30,0x22,0x7D,0x2C,
-     0x22,0x66,0x6F,0x72,0x6D,0x61,0x74,0x22,0x3A,0x7B,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22]
-  let b1 := pushAsc b0 verChars
-  let b2 := pushAsc b1
-    [0x22,0x7D,0x2C,0x22,0x6C,0x65,0x61,0x6E,0x22,0x3A,0x7B,0x22,0x67,0x69,0x74,0x68,0x61,0x73,0x68,0x22,
-     0x3A,0x22,0x30,0x22,0x2C,0x22,0x76,0x65,0x72,0x73,0x69,0x6F,0x6E,0x22,0x3A,0x22,0x34,0x2E,0x33,0x34,0x22,
-     0x7D,0x7D,0x7D,0x0A]
+  let b2 := mkExportSelfTestHeader ver320 testKind
   if Nat.beq testKind 3 then b2
   else if Nat.beq testKind 0 || Nat.beq testKind 5 then
-    -- Valid theorem `idProp : ∀ (A : Prop), A → A := λ (A : Prop) (x : A), x`
-    -- Name 1: `{"in":1,"str":{"pre":0,"str":"id"}}` (with extra spaces & reordered keys when testKind == 5!)
-    let b3 :=
-      if Nat.beq testKind 5 then
-        -- Non-canonical JSON (spaces & key order `"str"` before `"in"` → exercises verified JSON fallback!)
-        pushAsc b2
-          [0x7B,0x20,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x69,0x64,0x22,
-           0x2C,0x22,0x70,0x72,0x65,0x22,0x3A,0x30,0x7D,0x2C,0x20,0x22,0x69,0x6E,0x22,0x3A,0x31,0x20,0x7D,0x0A]
-      else
-        pushAsc b2
-          [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-           0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x69,0x64,0x22,0x7D,0x7D,0x0A]
-    -- Expressions:
-    -- ie 0: sort 0 (`Prop`)
-    -- ie 1: bvar 0
-    -- ie 2: bvar 1
-    -- ie 3: forallE(name:0, type:1, body:2, binderInfo:"default")  -- A → A
-    -- ie 4: forallE(name:0, type:0, body:3, binderInfo:"default")  -- ∀ A : Prop, A → A
-    -- ie 5: lam(name:0, type:1, body:1, binderInfo:"default")      -- λ x : A, x
-    -- ie 6: lam(name:0, type:0, body:5, binderInfo:"default")      -- λ A : Prop, λ x : A, x
-    let b4 := pushAsc b3
-      [0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x62,0x76,0x61,0x72,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x32,0x2C,0x22,0x62,0x76,0x61,0x72,0x22,0x3A,0x31,0x7D,0x0A]
-    let mkBind := fun (isLam : Bool) (ie ty bd : Nat) =>
-      let tagCs := if isLam then [0x6C,0x61,0x6D] else [0x66,0x6F,0x72,0x61,0x6C,0x6C,0x45]
-      [0x7B,0x22,0x69,0x65,0x22,0x3A,0x30 + ie,0x2C,0x22] ++ tagCs ++
-      [0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x30,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30 + ty,0x2C,
-       0x22,0x62,0x6F,0x64,0x79,0x22,0x3A,0x30 + bd,0x2C,
-       0x22,0x62,0x69,0x6E,0x64,0x65,0x72,0x49,0x6E,0x66,0x6F,0x22,0x3A,
-       0x22,0x64,0x65,0x66,0x61,0x75,0x6C,0x74,0x22,0x7D,0x7D,0x0A]
-    let b5 := pushAsc (pushAsc (pushAsc (pushAsc b4 (mkBind false 3 1 2)) (mkBind false 4 0 3))
-                       (mkBind true 5 1 1)) (mkBind true 6 0 5)
-    -- `{"thm":{"name":1,"levelParams":[],"type":4,"value":6,"all":[1]}}\n`
-    pushAsc b5
-      [0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x34,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x36,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    mkExportSelfTestValid b2 (Nat.beq testKind 5)
   else if Nat.beq testKind 1 then
-    -- Adversarial `thm bad : Prop := Prop` (`Prop : Prop`!)
-    pushAsc b2
-      [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x61,0x64,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    mkExportSelfTestBadProp b2
   else if Nat.beq testKind 2 then
-    -- Adversarial bogus proof of `False` (`inductive False : Prop` + `thm badFalse : False := Prop`)!
-    -- `False` is declared (empty inductive), then `thm badFalse : False := Prop` MUST REJECT!
-    pushAsc b2
-      [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x46,0x61,0x6C,0x73,0x65,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x6E,0x22,0x3A,0x32,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x66,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x63,0x6F,0x6E,0x73,0x74,0x22,0x3A,
-       0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,0x22,0x75,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x6E,0x64,0x75,0x63,0x74,0x69,0x76,0x65,0x22,0x3A,0x7B,
-       0x22,0x74,0x79,0x70,0x65,0x73,0x22,0x3A,0x5B,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x30,0x2C,0x22,0x69,0x73,0x55,0x6E,0x73,0x61,0x66,0x65,0x22,0x3A,
-       0x66,0x61,0x6C,0x73,0x65,0x7D,0x5D,0x2C,0x22,0x63,0x74,0x6F,0x72,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x72,0x65,0x63,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x74,0x68,0x6D,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x32,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x32,0x5D,0x7D,0x7D,0x0A]
+    mkExportSelfTestBadFalse b2
   else if Nat.beq testKind 4 then
-    -- Unsafe `def` → MUST DECLINE (`arenaDecline = 2`)!
-    pushAsc b2
-      [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x75,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x6C,0x22,0x3A,0x31,0x2C,0x22,0x73,0x75,0x63,0x63,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x31,0x7D,0x0A,
-       0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
-       0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
-       0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x75,0x6E,0x73,0x61,0x66,0x65,0x22,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A]
+    mkExportSelfTestUnsafe b2
   else
-    -- Adversarial `F-016` spoofed `Nat`: `def Nat : Type 0 := Prop`, then `def bad : Nat := 42`!
-    -- `capBitNat` MUST stay `0` so numeral `42` REJECTS!
-    pushAsc b2
-      [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x4E,0x61,0x74,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x6E,0x22,0x3A,0x32,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
-       0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x62,0x61,0x64,0x22,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x6C,0x22,0x3A,0x31,0x2C,0x22,0x73,0x75,0x63,0x63,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x31,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x32,0x2C,0x22,0x63,0x6F,0x6E,0x73,0x74,0x22,0x3A,
-       0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,0x22,0x75,0x73,0x22,0x3A,0x5B,0x5D,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x69,0x65,0x22,0x3A,0x33,0x2C,0x22,0x6E,0x61,0x74,0x56,0x61,0x6C,0x22,0x3A,0x22,0x34,0x32,0x22,0x7D,0x0A,
-       0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x31,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x30,0x2C,
-       0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
-       0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x73,0x61,0x66,0x65,0x22,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x31,0x5D,0x7D,0x7D,0x0A,
-       0x7B,0x22,0x64,0x65,0x66,0x22,0x3A,0x7B,0x22,0x6E,0x61,0x6D,0x65,0x22,0x3A,0x32,0x2C,
-       0x22,0x6C,0x65,0x76,0x65,0x6C,0x50,0x61,0x72,0x61,0x6D,0x73,0x22,0x3A,0x5B,0x5D,0x2C,
-       0x22,0x74,0x79,0x70,0x65,0x22,0x3A,0x32,0x2C,0x22,0x76,0x61,0x6C,0x75,0x65,0x22,0x3A,0x33,0x2C,
-       0x22,0x68,0x69,0x6E,0x74,0x73,0x22,0x3A,0x22,0x6F,0x70,0x61,0x71,0x75,0x65,0x22,0x2C,
-       0x22,0x73,0x61,0x66,0x65,0x74,0x79,0x22,0x3A,0x22,0x73,0x61,0x66,0x65,0x22,0x2C,
-       0x22,0x61,0x6C,0x6C,0x22,0x3A,0x5B,0x32,0x5D,0x7D,0x7D,0x0A]
+    mkExportSelfTestSpoofNat b2
 
 /-- Case 1: `Order.lean` — 3-pass 11-bit radix namespace scheduler, prelude pin,
 dependency-safe monotonicity, and per-32-decl-chunk `taskDeclLimit` monotonicity. -/
@@ -620,11 +840,27 @@ def ingressTestIxeV6 : Nat :=
   let pOff0 := resOk.env.tasks.proofByteOff.getD 0 0
   let pLen0 := resOk.env.tasks.proofByteLen.getD 0 0
   let (okDec, arFast, tyFast, valFast) :=
-    decodeIxeV6TaskProofToScratch goodBs resOk.index resOk.rankToCid pOff0.toNat pLen0.toNat
+    decodeIxeV6TaskProofToScratch goodBs resOk.index resOk.rankToCid pOff0.toNat pLen0.toNat 0
       wFast0.arena wFast0.curEpoch
   let (_, vFast) := checkValTaskFast { wFast0 with arena := arFast } 0 0 true tyFast valFast 256
   let okFastHit := okDec && vFast == acceptVerdict32
-  if okElide && okRunGood && okRunBad && okRT && okCorrupt && okBigNat && okFastHit then 1 else 0
+  -- 7. Pass-4 `P0-1` adversarial `.ixe` v6 2-decl `evilAxiom : ∀ P : Prop, P` + `thm := REF 0` MUST NOT ACCEPT!
+  let evilAxBs := mkIxeV6EvilAxiomBytes
+  let eEvilAx := conix_env_add_batch (conix_env_empty 16) (bytesToWords evilAxBs) evilAxBs.size
+  let rEvilAx := conix_check_batch eEvilAx 0 (conix_env_task_count eEvilAx) 100000
+  let okEvilAx := eEvilAx.failed && eEvilAx.declined && Nat.ble conixDeclineBit rEvilAx
+  -- 8. Pass-4 `P0-1` adversarial `.ixe` v6 2-decl orphan `0xD1 .recr : ∀ P : Prop, P` + `thm := REF 0` MUST REJECT!
+  let evilRecBs := mkIxeV6EvilRecrBytes
+  let eEvilRec := conix_env_add_batch (conix_env_empty 16) (bytesToWords evilRecBs) evilRecBs.size
+  let rEvilRec := conix_check_batch eEvilRec 0 (conix_env_task_count eEvilRec) 100000
+  let okEvilRec := eEvilRec.failed && !eEvilRec.declined && Nat.ble conixCheckErrBit rEvilRec
+  -- 9. Pass-4 `P1-3` adversarial `.ixe` v6 undeclared `Level.param 0` (`numLvls = 0`) MUST REJECT!
+  let badLpBs := mkIxeV6UndeclaredParamBytes
+  let eBadLp := conix_env_add_batch (conix_env_empty 16) (bytesToWords badLpBs) badLpBs.size
+  let rBadLp := conix_check_batch eBadLp 0 (conix_env_task_count eBadLp) 100000
+  let okBadLp := eBadLp.failed && !eBadLp.declined && Nat.ble conixCheckErrBit rBadLp
+  if okElide && okRunGood && okRunBad && okRT && okCorrupt && okBigNat && okFastHit &&
+     okEvilAx && okEvilRec && okBadLp then 1 else 0
 
 /-- Case 3: `Ingress/Export.lean` — `lean4export` `3.1.0` & `3.2.0` canonical fast path +
 non-canonical JSON fallback + lazy `.thm` + `Prop:Prop` REJECT (`1`) + version `9.9.9` &
@@ -690,11 +926,30 @@ def ingressTestOlean : Nat :=
   let tcPack := conix_env_task_count ePack
   let rPack := conix_check_batch ePack 0 tcPack 100000
   let okPack := !ePack.failed && Nat.beq tcPack 2 && Nat.beq rPack 2
-  -- 5. Corrupt magic / truncated `.olean` → failed!
+  -- 5. Overlapping `"OLPK"` slices (`mOff_1 < prevEnd`, Pass-3 Sys `P1-1`) → REJECT!
+  -- Copy `oPack`'s entry-0 offset (bytes 8..16) onto entry-1 offset (bytes 24..32) so slice 1 overlaps slice 0!
+  let oOverlap :=
+    (((((((oPack.setIfInBounds 24 (oPack.getD 8 0)).setIfInBounds 25 (oPack.getD 9 0))
+        |>.setIfInBounds 26 (oPack.getD 10 0)).setIfInBounds 27 (oPack.getD 11 0))
+        |>.setIfInBounds 28 (oPack.getD 12 0)).setIfInBounds 29 (oPack.getD 13 0))
+        |>.setIfInBounds 30 (oPack.getD 14 0)).setIfInBounds 31 (oPack.getD 15 0)
+  let okOverlapRej := !(parseOleanRegionSet oOverlap).ok
+  -- 6. Pass-4 `P0-1` adversarial `.olean` 2-decl `evilCtor : ∀ P : Prop, P` + `proveFalse := evilCtor` MUST REJECT!
+  let oEvil := mkOleanEvilCtorTestBytes 4
+  let eEvil := conix_env_add_batch (conix_env_empty 16) (bytesToWords oEvil) oEvil.size
+  let rEvil := conix_check_batch eEvil 0 (conix_env_task_count eEvil) 100000
+  let okEvil := eEvil.failed && !eEvil.declined && Nat.ble conixCheckErrBit rEvil
+  -- 7. Pass-4 `P1-3` adversarial `.olean` duplicate universe parameter `theorem dup.{u, u}` MUST REJECT!
+  let oDup := mkOleanDupLvlParamTestBytes 4
+  let eDup := conix_env_add_batch (conix_env_empty 16) (bytesToWords oDup) oDup.size
+  let rDup := conix_check_batch eDup 0 (conix_env_task_count eDup) 100000
+  let okDup := eDup.failed && !eDup.declined && Nat.ble conixCheckErrBit rDup
+  -- 8. Corrupt magic / truncated `.olean` → failed!
   let oCor := o4.setIfInBounds 0 (0x00 : UInt8)
   let eCor := conix_env_add_batch (conix_env_empty 16) (bytesToWords oCor) oCor.size
   let okTrunc := !(parseOleanHeaderAt o4 0 50).ok
-  if Nat.beq r2 1 && Nat.beq r4 1 && Nat.ble conixCheckErrBit rBad && okPack && eCor.failed && okTrunc then 1 else 0
+  if Nat.beq r2 1 && Nat.beq r4 1 && Nat.ble conixCheckErrBit rBad && okPack && okOverlapRej &&
+     okEvil && okDup && eCor.failed && okTrunc then 1 else 0
 
 /-- Case 5: `Fallback.lean` — forced `0 = FALLBACK` bridges cleanly via `ConIxArena.toHExpr`
 to verified `IxCK.Kernel.Checker.Native` (`checkHDeclPairCached`): accepts valid `idProp`,

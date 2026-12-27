@@ -464,7 +464,44 @@ def runAll : IO UInt32 := do
   IO.FS.writeBinFile rejOl "olean123REJ!xxxx".toUTF8
   let (rcOlRej, _, _, _) ← runTimed exe32 #["--olean", olPaths[0]!, rejOl.toString, "-j", "4"]
   checkCond failures "olean_invalid_decl_reject" (rcOlRej == 1) s!"expected 1, got {rcOlRej}"
-  IO.println "[Path 2B --olean multi-file pack] 1/3/8 packed files ACCEPT(0), bad magic DECLINE(2), invalid decl REJECT(1) verified!"
+  -- Pass-3 Sys P1-1: `--olean` MUST reject non-regular files (directory & FIFO) with exit 2 (`S_ISREG` guard)!
+  let (rcOlDir, _, _, _) ← runTimed exe32 #["--olean", workDir.toString]
+  checkCond failures "p1_1_olean_rejects_dir" (rcOlDir == 2) s!"expected 2 for dir under --olean, got {rcOlDir}"
+  let olFifo := workDir / "p1_1_olean.fifo"
+  let (rcOlFifo, _, _, _) ← runTimed "sh" #["-c",
+    s!"rm -f '{olFifo}' && mkfifo '{olFifo}' && (printf 'olean1234567890' > '{olFifo}' &) && '{exe32}' --olean '{olFifo}'; rc=$?; rm -f '{olFifo}'; exit $rc"]
+  checkCond failures "p1_1_olean_rejects_fifo" (rcOlFifo == 2) s!"expected 2 for FIFO under --olean, got {rcOlFifo}"
+  IO.println "[Path 2B --olean multi-file pack + P1-1] 1/3/8 packed files ACCEPT(0), bad magic DECLINE(2), invalid decl REJECT(1), dir/FIFO S_ISREG rejected (exit 2)!"
+
+  -- 5B. Pass-3 Sys P2-3: Strict full NUL-terminated CLI flag parsing (fail closed exit 2 on unknown/truncated flags!)
+  let badFlags : List (String × Array String) := [
+    ("unknown_invalid", #["--invalid", fNdAcc.toString]),
+    ("unknown_audit", #["--audit", fNdAcc.toString]),
+    ("unknown_selftest", #["--selftest"]),
+    ("unknown_trust_anchors", #["--trust-anchors", fNdAcc.toString]),
+    ("unknown_bench_csv", #["--bench-csv", fNdAcc.toString]),
+    ("trunc_i", #["--i", largeIxePath.toString]),
+    ("trunc_e", #["--e", fNdAcc.toString]),
+    ("trunc_o", #["--o", olPaths[0]!]),
+    ("trunc_t", #["--t", "4", fNdAcc.toString]),
+    ("trunc_th", #["--th", "4", fNdAcc.toString]),
+    ("trunc_b", #["--b", "2", fNdAcc.toString]),
+    ("trunc_f", #["--f", "100", fNdAcc.toString]),
+    ("trunc_a", #["--a", fNdAcc.toString]),
+    ("suffix_ixe_extra", #["--ixex", largeIxePath.toString]),
+    ("suffix_export_extra", #["--exportx", fNdAcc.toString]),
+    ("suffix_fast_extra", #["--fastx", fNdAcc.toString]),
+    ("short_unknown", #["-x", fNdAcc.toString])
+  ]
+  for (lbl, argv) in badFlags do
+    let (rcBad, _, _, _) ← runTimed exe32 argv
+    checkCond failures s!"p2_3_reject_{lbl}" (rcBad == 2) s!"expected fail-closed exit 2 for {lbl}, got {rcBad}"
+  -- Verify ALL valid exact long flags (`--threads`, `--tasks`, `--batch`, `--fuel`, `--allow-axioms`, `--fast`) succeed!
+  let (rcGoodFlags, outGoodFlags, errGoodFlags, _) ← runTimed exe32
+    #["--export", fNdAcc.toString, "--threads", "4", "--tasks", "4", "--batch", "2", "--fuel", "100000", "--allow-axioms", "--fast"]
+  checkCond failures "p2_3_accept_all_exact_flags" (rcGoodFlags == 0 && outGoodFlags == "4")
+    s!"rc={rcGoodFlags} out='{outGoodFlags}' err='{errGoodFlags}'"
+  IO.println s!"[P2-3 CLI exact flags] {badFlags.length}/{badFlags.length} unknown/truncated flags rejected fail-closed (exit=2); all exact long flags accepted!"
 
   -- 6. Hardware `mprotect(PROT_READ)` SIGSEGV (139) & Post-Seccomp SIGSYS (159) negative controls!
   -- Rogue 0: write to sealed PhaseA env_region (0x0180_0000_0000)

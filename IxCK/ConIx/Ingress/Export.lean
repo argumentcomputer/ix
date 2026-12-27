@@ -127,6 +127,53 @@ def matchBytesLoop (bs pat : Array UInt8) (endPos off : Nat) : Nat → Nat → B
 @[inline] def eqBytesArr (a b : Array UInt8) : Bool :=
   Nat.beq a.size b.size && matchBytesLoop a b a.size 0 b.size 0
 
+/-- Exact packed ≤16-byte ASCII key (`len`, `w0`, `w1`, `w2`, `w3` LE `UInt32` words).
+Replaces heap-allocated `Array UInt8` key CAFs with 5 scalar words for compact ANF. -/
+structure AsciiKey where
+  len : UInt32
+  w0  : UInt32
+  w1  : UInt32
+  w2  : UInt32
+  w3  : UInt32
+  deriving Inhabited
+
+def matchKeyLoop (bs : Array UInt8) (k : AsciiKey) (off : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, i =>
+    let wi := i >>> 2
+    let w := if Nat.beq wi 0 then k.w0 else if Nat.beq wi 1 then k.w1 else if Nat.beq wi 2 then k.w2 else k.w3
+    let sh := UInt32.ofNat ((i &&& 3) * 8)
+    let exp := ((w >>> sh) &&& (0xFF : UInt32)).toUInt8
+    if bs.getD (off + i) (0 : UInt8) != exp then false
+    else matchKeyLoop bs k off rem (i + 1)
+
+def matchKeyAtGo (bs : Array UInt8) (k : AsciiKey) (endPos off : Nat) : Nat → Bool
+  | 0 =>
+    let n := k.len.toNat
+    Nat.ble (off + n) endPos && matchKeyLoop bs k off n 0
+  | r + 1 => matchKeyAtGo bs k endPos off r
+
+@[inline] def matchKeyAt (bs : Array UInt8) (k : AsciiKey) (endPos off : Nat) : Bool :=
+  matchKeyAtGo bs k endPos off 0
+
+def eqSliceKeyGo (bs : Array UInt8) (off len : Nat) (k : AsciiKey) : Nat → Bool
+  | 0 =>
+    let n := k.len.toNat
+    Nat.beq len n && matchKeyLoop bs k off n 0
+  | r + 1 => eqSliceKeyGo bs off len k r
+
+@[inline] def eqSliceKey (bs : Array UInt8) (off len : Nat) (k : AsciiKey) : Bool :=
+  eqSliceKeyGo bs off len k 0
+
+def eqBytesKeyGo (bs : Array UInt8) (k : AsciiKey) : Nat → Bool
+  | 0 =>
+    let n := k.len.toNat
+    Nat.beq bs.size n && matchKeyLoop bs k 0 n 0
+  | r + 1 => eqBytesKeyGo bs k r
+
+@[inline] def eqBytesKey (bs : Array UInt8) (k : AsciiKey) : Bool :=
+  eqBytesKeyGo bs k 0
+
 /-- Parse an unsigned decimal `Nat` (`≤ maxDigits`) directly from `bs[pos .. endPos)`.
 Rejects leading zeros (except `"0"` itself) for canonical JSON numerals. -/
 def parseDecNatLoop (bs : Array UInt8) (endPos : Nat) :
@@ -266,102 +313,72 @@ def pushUtf8Codepoint (acc : Array UInt8) (cp : Nat) : Array UInt8 :=
     let a3 := a2.push (UInt8.ofNat (0x80 ||| ((cp >>> 6) &&& 0x3F)))
     a3.push (UInt8.ofNat (0x80 ||| (cp &&& 0x3F)))
 
+def parseJsonHex4 (bs : Array UInt8) (pos : Nat) : UInt32 :=
+  let h0 := hexNibble (bs.getD pos 0)
+  let h1 := hexNibble (bs.getD (pos + 1) 0)
+  let h2 := hexNibble (bs.getD (pos + 2) 0)
+  let h3 := hexNibble (bs.getD (pos + 3) 0)
+  if h0 == notFound32 || h1 == notFound32 || h2 == notFound32 || h3 == notFound32 then
+    notFound32
+  else
+    (h0 <<< (12 : UInt32)) ||| (h1 <<< (8 : UInt32)) ||| (h2 <<< (4 : UInt32)) ||| h3
+
+def parseJsonStrEscStep (bs : Array UInt8) (endPos pos : Nat) (acc : Array UInt8) :
+    Bool × Array UInt8 × Nat :=
+  if Nat.ble endPos (pos + 1) then (false, acc, pos)
+  else
+    let e := bs.getD (pos + 1) (0 : UInt8)
+    if e == (0x22 : UInt8) || e == (0x5C : UInt8) || e == (0x2F : UInt8) then
+      (true, acc.push e, pos + 2)
+    else if e == (0x62 : UInt8) then (true, acc.push (0x08 : UInt8), pos + 2)
+    else if e == (0x66 : UInt8) then (true, acc.push (0x0C : UInt8), pos + 2)
+    else if e == (0x6E : UInt8) then (true, acc.push (0x0A : UInt8), pos + 2)
+    else if e == (0x72 : UInt8) then (true, acc.push (0x0D : UInt8), pos + 2)
+    else if e == (0x74 : UInt8) then (true, acc.push (0x09 : UInt8), pos + 2)
+    else if e == (0x75 : UInt8) then
+      if !Nat.ble (pos + 6) endPos then (false, acc, pos)
+      else
+        let cp32 := parseJsonHex4 bs (pos + 2)
+        if cp32 == notFound32 then (false, acc, pos)
+        else
+          let cp := cp32.toNat
+          if Nat.ble 0xD800 cp && Nat.ble cp 0xDBFF then
+            if Nat.ble (pos + 12) endPos &&
+               bs.getD (pos + 6) 0 == (0x5C : UInt8) &&
+               bs.getD (pos + 7) 0 == (0x75 : UInt8) then
+              let lo32 := parseJsonHex4 bs (pos + 8)
+              if lo32 == notFound32 then (false, acc, pos)
+              else
+                let lo := lo32.toNat
+                if Nat.ble 0xDC00 lo && Nat.ble lo 0xDFFF then
+                  let fullCp := 0x10000 + ((cp - 0xD800) <<< 10) + (lo - 0xDC00)
+                  (true, pushUtf8Codepoint acc fullCp, pos + 12)
+                else (false, acc, pos)
+            else (false, acc, pos)
+          else if Nat.ble 0xDC00 cp && Nat.ble cp 0xDFFF then
+            (false, acc, pos)
+          else (true, pushUtf8Codepoint acc cp, pos + 6)
+    else (false, acc, pos)
+
 def parseJsonStrFullLoop (bs : Array UInt8) (endPos : Nat) :
-    Nat → Nat → Array UInt8 → Bool × Array UInt8 × Nat
-  | 0, pos, acc => (false, acc, pos)
-  | rem + 1, pos, acc =>
+    Nat → Nat → Nat → Array UInt8 → Bool × Array UInt8 × Nat
+  | 0, _, pos, acc => (false, acc, pos)
+  | rem + 1, runStart, pos, acc =>
     if Nat.ble endPos pos then (false, acc, pos)
     else
       let b := bs.getD pos (0 : UInt8)
-      if b == (0x22 : UInt8) then (true, acc, pos + 1)
+      if b == (0x22 : UInt8) then
+        if isValidUtf8SliceLoop bs pos (pos - runStart) runStart then (true, acc, pos + 1)
+        else (false, acc, pos)
       else if Nat.blt b.toNat 0x20 then (false, acc, pos)
       else if b != (0x5C : UInt8) then
-        let bn := b.toNat
-        if Nat.blt bn 0x80 then
-          parseJsonStrFullLoop bs endPos rem (pos + 1) (acc.push b)
-        else if Nat.ble 0xC2 bn && Nat.ble bn 0xDF then
-          if !Nat.blt (pos + 1) endPos then (false, acc, pos)
-          else
-            let b1 := bs.getD (pos + 1) 0
-            if Nat.ble 0x80 b1.toNat && Nat.ble b1.toNat 0xBF then
-              parseJsonStrFullLoop bs endPos rem (pos + 2) ((acc.push b).push b1)
-            else (false, acc, pos)
-        else if Nat.ble 0xE0 bn && Nat.ble bn 0xEF then
-          if !Nat.blt (pos + 2) endPos then (false, acc, pos)
-          else
-            let b1 := bs.getD (pos + 1) 0
-            let b2 := bs.getD (pos + 2) 0
-            let b1Ok :=
-              if Nat.beq bn 0xE0 then Nat.ble 0xA0 b1.toNat && Nat.ble b1.toNat 0xBF
-              else if Nat.beq bn 0xED then Nat.ble 0x80 b1.toNat && Nat.ble b1.toNat 0x9F
-              else Nat.ble 0x80 b1.toNat && Nat.ble b1.toNat 0xBF
-            if b1Ok && Nat.ble 0x80 b2.toNat && Nat.ble b2.toNat 0xBF then
-              parseJsonStrFullLoop bs endPos rem (pos + 3) (((acc.push b).push b1).push b2)
-            else (false, acc, pos)
-        else if Nat.ble 0xF0 bn && Nat.ble bn 0xF4 then
-          if !Nat.blt (pos + 3) endPos then (false, acc, pos)
-          else
-            let b1 := bs.getD (pos + 1) 0
-            let b2 := bs.getD (pos + 2) 0
-            let b3 := bs.getD (pos + 3) 0
-            let b1Ok :=
-              if Nat.beq bn 0xF0 then Nat.ble 0x90 b1.toNat && Nat.ble b1.toNat 0xBF
-              else if Nat.beq bn 0xF4 then Nat.ble 0x80 b1.toNat && Nat.ble b1.toNat 0x8F
-              else Nat.ble 0x80 b1.toNat && Nat.ble b1.toNat 0xBF
-            if b1Ok && Nat.ble 0x80 b2.toNat && Nat.ble b2.toNat 0xBF &&
-               Nat.ble 0x80 b3.toNat && Nat.ble b3.toNat 0xBF then
-              parseJsonStrFullLoop bs endPos rem (pos + 4) ((((acc.push b).push b1).push b2).push b3)
-            else (false, acc, pos)
-        else (false, acc, pos)
+        parseJsonStrFullLoop bs endPos rem runStart (pos + 1) (acc.push b)
+      else if !isValidUtf8SliceLoop bs pos (pos - runStart) runStart then
+        (false, acc, pos)
       else
-        if Nat.ble endPos (pos + 1) then (false, acc, pos)
-        else
-          let e := bs.getD (pos + 1) (0 : UInt8)
-          if e == (0x22 : UInt8) || e == (0x5C : UInt8) || e == (0x2F : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push e)
-          else if e == (0x62 : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push (0x08 : UInt8))
-          else if e == (0x66 : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push (0x0C : UInt8))
-          else if e == (0x6E : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push (0x0A : UInt8))
-          else if e == (0x72 : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push (0x0D : UInt8))
-          else if e == (0x74 : UInt8) then
-            parseJsonStrFullLoop bs endPos rem (pos + 2) (acc.push (0x09 : UInt8))
-          else if e == (0x75 : UInt8) then
-            if !Nat.ble (pos + 6) endPos then (false, acc, pos)
-            else
-              let h0 := hexNibble (bs.getD (pos + 2) 0)
-              let h1 := hexNibble (bs.getD (pos + 3) 0)
-              let h2 := hexNibble (bs.getD (pos + 4) 0)
-              let h3 := hexNibble (bs.getD (pos + 5) 0)
-              if h0 == notFound32 || h1 == notFound32 || h2 == notFound32 || h3 == notFound32 then
-                (false, acc, pos)
-              else
-                let cp := (h0.toNat <<< 12) + (h1.toNat <<< 8) + (h2.toNat <<< 4) + h3.toNat
-                -- Handle UTF-16 surrogate pairs (`\uD800..\uDBFF` followed by `\uDC00..\uDFFF`)
-                if Nat.ble 0xD800 cp && Nat.ble cp 0xDBFF then
-                  if Nat.ble (pos + 12) endPos &&
-                     bs.getD (pos + 6) 0 == (0x5C : UInt8) &&
-                     bs.getD (pos + 7) 0 == (0x75 : UInt8) then
-                    let l0 := hexNibble (bs.getD (pos + 8) 0)
-                    let l1 := hexNibble (bs.getD (pos + 9) 0)
-                    let l2 := hexNibble (bs.getD (pos + 10) 0)
-                    let l3 := hexNibble (bs.getD (pos + 11) 0)
-                    if l0 == notFound32 || l1 == notFound32 || l2 == notFound32 || l3 == notFound32 then
-                      (false, acc, pos)
-                    else
-                      let lo := (l0.toNat <<< 12) + (l1.toNat <<< 8) + (l2.toNat <<< 4) + l3.toNat
-                      if Nat.ble 0xDC00 lo && Nat.ble lo 0xDFFF then
-                        let fullCp := 0x10000 + ((cp - 0xD800) <<< 10) + (lo - 0xDC00)
-                        parseJsonStrFullLoop bs endPos rem (pos + 12) (pushUtf8Codepoint acc fullCp)
-                      else (false, acc, pos)
-                  else (false, acc, pos)
-                else if Nat.ble 0xDC00 cp && Nat.ble cp 0xDFFF then
-                  (false, acc, pos)  -- reject unpaired low surrogate
-                else parseJsonStrFullLoop bs endPos rem (pos + 6) (pushUtf8Codepoint acc cp)
-          else (false, acc, pos)
+        let (ok, acc', pos') := parseJsonStrEscStep bs endPos pos acc
+        if ok then parseJsonStrFullLoop bs endPos rem pos' pos' acc'
+        else (false, acc', pos')
 
 def parseJsonStrFull (bs : Array UInt8) (endPos pos : Nat) : Bool × Array UInt8 × Nat :=
   if Nat.ble endPos pos || bs.getD pos (0 : UInt8) != (0x22 : UInt8) then
@@ -369,7 +386,7 @@ def parseJsonStrFull (bs : Array UInt8) (endPos pos : Nat) : Bool × Array UInt8
   else
     let (okSimple, s0, slen, p1) := parseSimpleJsonStr bs endPos pos
     if okSimple then (true, bsSliceU8 bs s0 slen, p1)
-    else parseJsonStrFullLoop bs endPos (endPos - pos) (pos + 1) (emptyU8 16)
+    else parseJsonStrFullLoop bs endPos (endPos - pos) (pos + 1) (pos + 1) (emptyU8 16)
 
 mutual
 
@@ -397,13 +414,13 @@ def parseJsonVal (bs : Array UInt8) (endPos : Nat) :
         let (ok, arr, p1) := parseJsonStrFull bs endPos p
         (ok, .jStr arr, p1)
       else if b == (0x74 : UInt8) then
-        if matchBytesAt bs #[0x74, 0x72, 0x75, 0x65] endPos p then (true, .jBool true, p + 4)
+        if matchKeyAt bs ⟨4, 0x65757274, 0x00000000, 0x00000000, 0x00000000⟩ endPos p then (true, .jBool true, p + 4)
         else (false, .jNull, p)
       else if b == (0x66 : UInt8) then
-        if matchBytesAt bs #[0x66, 0x61, 0x6C, 0x73, 0x65] endPos p then (true, .jBool false, p + 5)
+        if matchKeyAt bs ⟨5, 0x736C6166, 0x00000065, 0x00000000, 0x00000000⟩ endPos p then (true, .jBool false, p + 5)
         else (false, .jNull, p)
       else if b == (0x6E : UInt8) then
-        if matchBytesAt bs #[0x6E, 0x75, 0x6C, 0x6C] endPos p then (true, .jNull, p + 4)
+        if matchKeyAt bs ⟨4, 0x6C6C756E, 0x00000000, 0x00000000, 0x00000000⟩ endPos p then (true, .jNull, p + 4)
         else (false, .jNull, p)
       else if isDigitByte b then
         let (ok, n, p1) := parseJsonNat bs endPos p 32
@@ -467,29 +484,91 @@ def parseJsonLineExact (bs : Array UInt8) (lineStart lineEnd : Nat) : Bool × JV
     let p2 := skipWs bs lineEnd p1
     (Nat.beq p2 lineEnd, v)
 
-def jObjGetLoop (fields : Array (Array UInt8 × JVal)) (key : Array UInt8) :
+def jObjGetLoop (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) :
     Nat → Nat → Option JVal
   | 0, _ => none
   | rem + 1, i =>
     if Nat.ble fields.size i then none
     else
       let (k, v) := fields.getD i (emptyU8 0, .jNull)
-      if eqBytesArr k key then some v else jObjGetLoop fields key rem (i + 1)
+      if eqBytesKey k key then some v else jObjGetLoop fields key rem (i + 1)
 
-@[inline] def jObjGet? (fields : Array (Array UInt8 × JVal)) (key : Array UInt8) : Option JVal :=
+@[inline] def jObjGet? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Option JVal :=
   jObjGetLoop fields key fields.size 0
 
-def keyInAllowedLoop (allowed : Array (Array UInt8)) (k : Array UInt8) : Nat → Nat → Bool
+def jValToNat? : JVal → Option Nat
+  | .jNat n => some n
+  | .jNull => none | .jBool _ => none | .jNeg _ => none
+  | .jStr _ => none | .jArr _ => none | .jObj _ => none
+
+def jValToStr? : JVal → Option (Array UInt8)
+  | .jStr s => some s
+  | .jNull => none | .jBool _ => none | .jNat _ => none
+  | .jNeg _ => none | .jArr _ => none | .jObj _ => none
+
+def jValToBool? : JVal → Option Bool
+  | .jBool b => some b
+  | .jNull => none | .jNat _ => none | .jNeg _ => none
+  | .jStr _ => none | .jArr _ => none | .jObj _ => none
+
+def jValToArr? : JVal → Option (Array JVal)
+  | .jArr a => some a
+  | .jNull => none | .jBool _ => none | .jNat _ => none
+  | .jNeg _ => none | .jStr _ => none | .jObj _ => none
+
+def jValToObj? : JVal → Option (Array (Array UInt8 × JVal))
+  | .jObj o => some o
+  | .jNull => none | .jBool _ => none | .jNat _ => none
+  | .jNeg _ => none | .jStr _ => none | .jArr _ => none
+
+def jObjGetNatGo (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Nat → Option Nat
+  | 0 => match jObjGetLoop fields key fields.size 0 with | none => none | some v => jValToNat? v
+  | r + 1 => jObjGetNatGo fields key r
+
+@[inline] def jObjGetNat? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Option Nat :=
+  jObjGetNatGo fields key 0
+
+def jObjGetStrGo (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Nat → Option (Array UInt8)
+  | 0 => match jObjGetLoop fields key fields.size 0 with | none => none | some v => jValToStr? v
+  | r + 1 => jObjGetStrGo fields key r
+
+@[inline] def jObjGetStr? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Option (Array UInt8) :=
+  jObjGetStrGo fields key 0
+
+def jObjGetBoolGo (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Nat → Option Bool
+  | 0 => match jObjGetLoop fields key fields.size 0 with | none => none | some v => jValToBool? v
+  | r + 1 => jObjGetBoolGo fields key r
+
+@[inline] def jObjGetBool? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Option Bool :=
+  jObjGetBoolGo fields key 0
+
+def jObjGetArrGo (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Nat → Option (Array JVal)
+  | 0 => match jObjGetLoop fields key fields.size 0 with | none => none | some v => jValToArr? v
+  | r + 1 => jObjGetArrGo fields key r
+
+@[inline] def jObjGetArr? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) : Option (Array JVal) :=
+  jObjGetArrGo fields key 0
+
+def jObjGetObjGo (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) :
+    Nat → Option (Array (Array UInt8 × JVal))
+  | 0 => match jObjGetLoop fields key fields.size 0 with | none => none | some v => jValToObj? v
+  | r + 1 => jObjGetObjGo fields key r
+
+@[inline] def jObjGetObj? (fields : Array (Array UInt8 × JVal)) (key : AsciiKey) :
+    Option (Array (Array UInt8 × JVal)) :=
+  jObjGetObjGo fields key 0
+
+def keyInAllowedLoop (allowed : Array AsciiKey) (k : Array UInt8) : Nat → Nat → Bool
   | 0, _ => false
   | rem + 1, i =>
     if Nat.ble allowed.size i then false
-    else if eqBytesArr (allowed.getD i (emptyU8 0)) k then true
+    else if eqBytesKey k (allowed.getD i default) then true
     else keyInAllowedLoop allowed k rem (i + 1)
 
 /-- Verify every key in `fields` belongs to `allowed` and no key is duplicated (rejects unknown
 keys such as legacy `forallE.pw` in `binder_pw_field.ndjson`!). -/
 def jObjKeysAllowedAndNodup (fields : Array (Array UInt8 × JVal))
-    (allowed : Array (Array UInt8)) : Bool :=
+    (allowed : Array AsciiKey) : Bool :=
   let rec go : Nat → Nat → Bool
     | 0, _ => true
     | rem + 1, i =>
@@ -510,140 +589,140 @@ def jObjKeysAllowedAndNodup (fields : Array (Array UInt8 × JVal))
 
 /-! ## Compact ASCII Byte Constants (Zero `String` Literals) -/
 
-def kMeta     : Array UInt8 := #[0x6D, 0x65, 0x74, 0x61]                                     -- "meta"
-def kExporter : Array UInt8 := #[0x65, 0x78, 0x70, 0x6F, 0x72, 0x74, 0x65, 0x72]             -- "exporter"
-def kFormat   : Array UInt8 := #[0x66, 0x6F, 0x72, 0x6D, 0x61, 0x74]                         -- "format"
-def kLean     : Array UInt8 := #[0x6C, 0x65, 0x61, 0x6E]                                     -- "lean"
-def kName     : Array UInt8 := #[0x6E, 0x61, 0x6D, 0x65]                                     -- "name"
-def kVersion  : Array UInt8 := #[0x76, 0x65, 0x72, 0x73, 0x69, 0x6F, 0x6E]                   -- "version"
-def kLean4Exp : Array UInt8 := #[0x6C, 0x65, 0x61, 0x6E, 0x34, 0x65, 0x78, 0x70, 0x6F, 0x72, 0x74] -- "lean4export"
-def kVer310   : Array UInt8 := #[0x33, 0x2E, 0x31, 0x2E, 0x30]                               -- "3.1.0"
-def kVer320   : Array UInt8 := #[0x33, 0x2E, 0x32, 0x2E, 0x30]                               -- "3.2.0"
-def kIn       : Array UInt8 := #[0x69, 0x6E]                                                 -- "in"
-def kIl       : Array UInt8 := #[0x69, 0x6C]                                                 -- "il"
-def kIe       : Array UInt8 := #[0x69, 0x65]                                                 -- "ie"
-def kStr      : Array UInt8 := #[0x73, 0x74, 0x72]                                           -- "str"
-def kNum      : Array UInt8 := #[0x6E, 0x75, 0x6D]                                           -- "num"
-def kPre      : Array UInt8 := #[0x70, 0x72, 0x65]                                           -- "pre"
-def kI        : Array UInt8 := #[0x69]                                                       -- "i"
-def kSucc     : Array UInt8 := #[0x73, 0x75, 0x63, 0x63]                                     -- "succ"
-def kMax      : Array UInt8 := #[0x6D, 0x61, 0x78]                                           -- "max"
-def kIMax     : Array UInt8 := #[0x69, 0x6D, 0x61, 0x78]                                     -- "imax"
-def kParam    : Array UInt8 := #[0x70, 0x61, 0x72, 0x61, 0x6D]                               -- "param"
-def kBVar     : Array UInt8 := #[0x62, 0x76, 0x61, 0x72]                                     -- "bvar"
-def kSort     : Array UInt8 := #[0x73, 0x6F, 0x72, 0x74]                                     -- "sort"
-def kConst    : Array UInt8 := #[0x63, 0x6F, 0x6E, 0x73, 0x74]                               -- "const"
-def kApp      : Array UInt8 := #[0x61, 0x70, 0x70]                                           -- "app"
-def kLam      : Array UInt8 := #[0x6C, 0x61, 0x6D]                                           -- "lam"
-def kForallE  : Array UInt8 := #[0x66, 0x6F, 0x72, 0x61, 0x6C, 0x6C, 0x45]                   -- "forallE"
-def kLetE     : Array UInt8 := #[0x6C, 0x65, 0x74, 0x45]                                     -- "letE"
-def kProj     : Array UInt8 := #[0x70, 0x72, 0x6F, 0x6A]                                     -- "proj"
-def kNatVal   : Array UInt8 := #[0x6E, 0x61, 0x74, 0x56, 0x61, 0x6C]                         -- "natVal"
-def kStrVal   : Array UInt8 := #[0x73, 0x74, 0x72, 0x56, 0x61, 0x6C]                         -- "strVal"
-def kByteArrayVal : Array UInt8 := #[0x62,0x79,0x74,0x65,0x41,0x72,0x72,0x61,0x79,0x56,0x61,0x6C] -- "byteArrayVal"
-def kMData    : Array UInt8 := #[0x6D, 0x64, 0x61, 0x74, 0x61]                               -- "mdata"
-def kUs       : Array UInt8 := #[0x75, 0x73]                                                 -- "us"
-def kFn       : Array UInt8 := #[0x66, 0x6E]                                                 -- "fn"
-def kArg      : Array UInt8 := #[0x61, 0x72, 0x67]                                           -- "arg"
-def kType     : Array UInt8 := #[0x74, 0x79, 0x70, 0x65]                                     -- "type"
-def kBody     : Array UInt8 := #[0x62, 0x6F, 0x64, 0x79]                                     -- "body"
-def kValue    : Array UInt8 := #[0x76, 0x61, 0x6C, 0x75, 0x65]                               -- "value"
-def kNondep   : Array UInt8 := #[0x6E, 0x6F, 0x6E, 0x64, 0x65, 0x70]                         -- "nondep"
-def kTypeName : Array UInt8 := #[0x74, 0x79, 0x70, 0x65, 0x4E, 0x61, 0x6D, 0x65]             -- "typeName"
-def kIdx      : Array UInt8 := #[0x69, 0x64, 0x78]                                           -- "idx"
-def kStruct   : Array UInt8 := #[0x73, 0x74, 0x72, 0x75, 0x63, 0x74]                         -- "struct"
-def kExpr     : Array UInt8 := #[0x65, 0x78, 0x70, 0x72]                                     -- "expr"
-def kDef      : Array UInt8 := #[0x64, 0x65, 0x66]                                           -- "def"
-def kThm      : Array UInt8 := #[0x74, 0x68, 0x6D]                                           -- "thm"
-def kOpaque   : Array UInt8 := #[0x6F, 0x70, 0x61, 0x71, 0x75, 0x65]                         -- "opaque"
-def kAxiom    : Array UInt8 := #[0x61, 0x78, 0x69, 0x6F, 0x6D]                               -- "axiom"
-def kQuot     : Array UInt8 := #[0x71, 0x75, 0x6F, 0x74]                                     -- "quot"
-def kInductive : Array UInt8 := #[0x69, 0x6E, 0x64, 0x75, 0x63, 0x74, 0x69, 0x76, 0x65]      -- "inductive"
-def kLevelParams : Array UInt8 := #[0x6C, 0x65, 0x76, 0x65, 0x6C, 0x50, 0x61, 0x72, 0x61, 0x6D, 0x73]
-def kHints    : Array UInt8 := #[0x68, 0x69, 0x6E, 0x74, 0x73]                               -- "hints"
-def kSafety   : Array UInt8 := #[0x73, 0x61, 0x66, 0x65, 0x74, 0x79]                         -- "safety"
-def kIsUnsafe : Array UInt8 := #[0x69, 0x73, 0x55, 0x6E, 0x73, 0x61, 0x66, 0x65]             -- "isUnsafe"
-def kSafe     : Array UInt8 := #[0x73, 0x61, 0x66, 0x65]                                     -- "safe"
-def kAbbrev   : Array UInt8 := #[0x61, 0x62, 0x62, 0x72, 0x65, 0x76]                         -- "abbrev"
-def kRegular  : Array UInt8 := #[0x72, 0x65, 0x67, 0x75, 0x6C, 0x61, 0x72]                   -- "regular"
-def kTypes    : Array UInt8 := #[0x74, 0x79, 0x70, 0x65, 0x73]                               -- "types"
-def kCtors    : Array UInt8 := #[0x63, 0x74, 0x6F, 0x72, 0x73]                               -- "ctors"
-def kRecs     : Array UInt8 := #[0x72, 0x65, 0x63, 0x73]                                     -- "recs"
-def kAll      : Array UInt8 := #[0x61, 0x6C, 0x6C]                                           -- "all"
-def kCidx     : Array UInt8 := #[0x63, 0x69, 0x64, 0x78]                                     -- "cidx"
-def kNumParams  : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x50, 0x61, 0x72, 0x61, 0x6D, 0x73]     -- "numParams"
-def kNumFields  : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x46, 0x69, 0x65, 0x6C, 0x64, 0x73]     -- "numFields"
-def kNumIndices : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x49, 0x6E, 0x64, 0x69, 0x63, 0x65, 0x73] -- "numIndices"
-def kNumNested  : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x4E, 0x65, 0x73, 0x74, 0x65, 0x64]     -- "numNested"
-def kNumMotives : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x4D, 0x6F, 0x74, 0x69, 0x76, 0x65, 0x73] -- "numMotives"
-def kNumMinors  : Array UInt8 := #[0x6E, 0x75, 0x6D, 0x4D, 0x69, 0x6E, 0x6F, 0x72, 0x73]     -- "numMinors"
-def kInduct   : Array UInt8 := #[0x69, 0x6E, 0x64, 0x75, 0x63, 0x74]                         -- "induct"
-def kKind     : Array UInt8 := #[0x6B, 0x69, 0x6E, 0x64]                                     -- "kind"
-def kK        : Array UInt8 := #[0x6B]                                                       -- "k"
-def kRules    : Array UInt8 := #[0x72, 0x75, 0x6C, 0x65, 0x73]                               -- "rules"
-def kCtor     : Array UInt8 := #[0x63, 0x74, 0x6F, 0x72]                                     -- "ctor"
-def kNfields  : Array UInt8 := #[0x6E, 0x66, 0x69, 0x65, 0x6C, 0x64, 0x73]                   -- "nfields"
-def kRhs      : Array UInt8 := #[0x72, 0x68, 0x73]                                           -- "rhs"
-def kLift     : Array UInt8 := #[0x6C, 0x69, 0x66, 0x74]                                     -- "lift"
-def kInd      : Array UInt8 := #[0x69, 0x6E, 0x64]                                           -- "ind"
-def kBinderInfo : Array UInt8 := #[0x62, 0x69, 0x6E, 0x64, 0x65, 0x72, 0x49, 0x6E, 0x66, 0x6F]
-def kIsImpredicative : Array UInt8 := #[0x69,0x73,0x49,0x6D,0x70,0x72,0x65,0x64,0x69,0x63,0x61,0x74,0x69,0x76,0x65]
-def kIsK             : Array UInt8 := #[0x69,0x73,0x4B]
-def kHasProjections  : Array UInt8 := #[0x68,0x61,0x73,0x50,0x72,0x6F,0x6A,0x65,0x63,0x74,0x69,0x6F,0x6E,0x73]
-def kHasEta          : Array UInt8 := #[0x68,0x61,0x73,0x45,0x74,0x61]
-def kHasLargeElim    : Array UInt8 := #[0x68,0x61,0x73,0x4C,0x61,0x72,0x67,0x65,0x45,0x6C,0x69,0x6D]
-def kIsRec           : Array UInt8 := #[0x69,0x73,0x52,0x65,0x63]
-def kIsReflexive     : Array UInt8 := #[0x69,0x73,0x52,0x65,0x66,0x6C,0x65,0x78,0x69,0x76,0x65]
+def kMeta            : AsciiKey := ⟨ 4, 0x6174656D, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "meta"
+def kExporter        : AsciiKey := ⟨ 8, 0x6F707865, 0x72657472, 0x00000000, 0x00000000⟩             -- "exporter"
+def kFormat          : AsciiKey := ⟨ 6, 0x6D726F66, 0x00007461, 0x00000000, 0x00000000⟩                         -- "format"
+def kLean            : AsciiKey := ⟨ 4, 0x6E61656C, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "lean"
+def kName            : AsciiKey := ⟨ 4, 0x656D616E, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "name"
+def kVersion         : AsciiKey := ⟨ 7, 0x73726576, 0x006E6F69, 0x00000000, 0x00000000⟩                   -- "version"
+def kLean4Exp        : AsciiKey := ⟨11, 0x6E61656C, 0x70786534, 0x0074726F, 0x00000000⟩ -- "lean4export"
+def kVer310          : AsciiKey := ⟨ 5, 0x2E312E33, 0x00000030, 0x00000000, 0x00000000⟩                               -- "3.1.0"
+def kVer320          : AsciiKey := ⟨ 5, 0x2E322E33, 0x00000030, 0x00000000, 0x00000000⟩                               -- "3.2.0"
+def kIn              : AsciiKey := ⟨ 2, 0x00006E69, 0x00000000, 0x00000000, 0x00000000⟩                                                 -- "in"
+def kIl              : AsciiKey := ⟨ 2, 0x00006C69, 0x00000000, 0x00000000, 0x00000000⟩                                                 -- "il"
+def kIe              : AsciiKey := ⟨ 2, 0x00006569, 0x00000000, 0x00000000, 0x00000000⟩                                                 -- "ie"
+def kStr             : AsciiKey := ⟨ 3, 0x00727473, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "str"
+def kNum             : AsciiKey := ⟨ 3, 0x006D756E, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "num"
+def kPre             : AsciiKey := ⟨ 3, 0x00657270, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "pre"
+def kI               : AsciiKey := ⟨ 1, 0x00000069, 0x00000000, 0x00000000, 0x00000000⟩                                                       -- "i"
+def kSucc            : AsciiKey := ⟨ 4, 0x63637573, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "succ"
+def kMax             : AsciiKey := ⟨ 3, 0x0078616D, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "max"
+def kIMax            : AsciiKey := ⟨ 4, 0x78616D69, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "imax"
+def kParam           : AsciiKey := ⟨ 5, 0x61726170, 0x0000006D, 0x00000000, 0x00000000⟩                               -- "param"
+def kBVar            : AsciiKey := ⟨ 4, 0x72617662, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "bvar"
+def kSort            : AsciiKey := ⟨ 4, 0x74726F73, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "sort"
+def kConst           : AsciiKey := ⟨ 5, 0x736E6F63, 0x00000074, 0x00000000, 0x00000000⟩                               -- "const"
+def kApp             : AsciiKey := ⟨ 3, 0x00707061, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "app"
+def kLam             : AsciiKey := ⟨ 3, 0x006D616C, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "lam"
+def kForallE         : AsciiKey := ⟨ 7, 0x61726F66, 0x00456C6C, 0x00000000, 0x00000000⟩                   -- "forallE"
+def kLetE            : AsciiKey := ⟨ 4, 0x4574656C, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "letE"
+def kProj            : AsciiKey := ⟨ 4, 0x6A6F7270, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "proj"
+def kNatVal          : AsciiKey := ⟨ 6, 0x5674616E, 0x00006C61, 0x00000000, 0x00000000⟩                         -- "natVal"
+def kStrVal          : AsciiKey := ⟨ 6, 0x56727473, 0x00006C61, 0x00000000, 0x00000000⟩                         -- "strVal"
+def kByteArrayVal    : AsciiKey := ⟨12, 0x65747962, 0x61727241, 0x6C615679, 0x00000000⟩ -- "byteArrayVal"
+def kMData           : AsciiKey := ⟨ 5, 0x7461646D, 0x00000061, 0x00000000, 0x00000000⟩                               -- "mdata"
+def kUs              : AsciiKey := ⟨ 2, 0x00007375, 0x00000000, 0x00000000, 0x00000000⟩                                                 -- "us"
+def kFn              : AsciiKey := ⟨ 2, 0x00006E66, 0x00000000, 0x00000000, 0x00000000⟩                                                 -- "fn"
+def kArg             : AsciiKey := ⟨ 3, 0x00677261, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "arg"
+def kType            : AsciiKey := ⟨ 4, 0x65707974, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "type"
+def kBody            : AsciiKey := ⟨ 4, 0x79646F62, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "body"
+def kValue           : AsciiKey := ⟨ 5, 0x756C6176, 0x00000065, 0x00000000, 0x00000000⟩                               -- "value"
+def kNondep          : AsciiKey := ⟨ 6, 0x646E6F6E, 0x00007065, 0x00000000, 0x00000000⟩                         -- "nondep"
+def kTypeName        : AsciiKey := ⟨ 8, 0x65707974, 0x656D614E, 0x00000000, 0x00000000⟩             -- "typeName"
+def kIdx             : AsciiKey := ⟨ 3, 0x00786469, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "idx"
+def kStruct          : AsciiKey := ⟨ 6, 0x75727473, 0x00007463, 0x00000000, 0x00000000⟩                         -- "struct"
+def kExpr            : AsciiKey := ⟨ 4, 0x72707865, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "expr"
+def kDef             : AsciiKey := ⟨ 3, 0x00666564, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "def"
+def kThm             : AsciiKey := ⟨ 3, 0x006D6874, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "thm"
+def kOpaque          : AsciiKey := ⟨ 6, 0x7161706F, 0x00006575, 0x00000000, 0x00000000⟩                         -- "opaque"
+def kAxiom           : AsciiKey := ⟨ 5, 0x6F697861, 0x0000006D, 0x00000000, 0x00000000⟩                               -- "axiom"
+def kQuot            : AsciiKey := ⟨ 4, 0x746F7571, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "quot"
+def kInductive       : AsciiKey := ⟨ 9, 0x75646E69, 0x76697463, 0x00000065, 0x00000000⟩      -- "inductive"
+def kLevelParams     : AsciiKey := ⟨11, 0x6576656C, 0x7261506C, 0x00736D61, 0x00000000⟩
+def kHints           : AsciiKey := ⟨ 5, 0x746E6968, 0x00000073, 0x00000000, 0x00000000⟩                               -- "hints"
+def kSafety          : AsciiKey := ⟨ 6, 0x65666173, 0x00007974, 0x00000000, 0x00000000⟩                         -- "safety"
+def kIsUnsafe        : AsciiKey := ⟨ 8, 0x6E557369, 0x65666173, 0x00000000, 0x00000000⟩             -- "isUnsafe"
+def kSafe            : AsciiKey := ⟨ 4, 0x65666173, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "safe"
+def kAbbrev          : AsciiKey := ⟨ 6, 0x72626261, 0x00007665, 0x00000000, 0x00000000⟩                         -- "abbrev"
+def kRegular         : AsciiKey := ⟨ 7, 0x75676572, 0x0072616C, 0x00000000, 0x00000000⟩                   -- "regular"
+def kTypes           : AsciiKey := ⟨ 5, 0x65707974, 0x00000073, 0x00000000, 0x00000000⟩                               -- "types"
+def kCtors           : AsciiKey := ⟨ 5, 0x726F7463, 0x00000073, 0x00000000, 0x00000000⟩                               -- "ctors"
+def kRecs            : AsciiKey := ⟨ 4, 0x73636572, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "recs"
+def kAll             : AsciiKey := ⟨ 3, 0x006C6C61, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "all"
+def kCidx            : AsciiKey := ⟨ 4, 0x78646963, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "cidx"
+def kNumParams       : AsciiKey := ⟨ 9, 0x506D756E, 0x6D617261, 0x00000073, 0x00000000⟩     -- "numParams"
+def kNumFields       : AsciiKey := ⟨ 9, 0x466D756E, 0x646C6569, 0x00000073, 0x00000000⟩     -- "numFields"
+def kNumIndices      : AsciiKey := ⟨10, 0x496D756E, 0x6369646E, 0x00007365, 0x00000000⟩ -- "numIndices"
+def kNumNested       : AsciiKey := ⟨ 9, 0x4E6D756E, 0x65747365, 0x00000064, 0x00000000⟩     -- "numNested"
+def kNumMotives      : AsciiKey := ⟨10, 0x4D6D756E, 0x7669746F, 0x00007365, 0x00000000⟩ -- "numMotives"
+def kNumMinors       : AsciiKey := ⟨ 9, 0x4D6D756E, 0x726F6E69, 0x00000073, 0x00000000⟩     -- "numMinors"
+def kInduct          : AsciiKey := ⟨ 6, 0x75646E69, 0x00007463, 0x00000000, 0x00000000⟩                         -- "induct"
+def kKind            : AsciiKey := ⟨ 4, 0x646E696B, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "kind"
+def kK               : AsciiKey := ⟨ 1, 0x0000006B, 0x00000000, 0x00000000, 0x00000000⟩                                                       -- "k"
+def kRules           : AsciiKey := ⟨ 5, 0x656C7572, 0x00000073, 0x00000000, 0x00000000⟩                               -- "rules"
+def kCtor            : AsciiKey := ⟨ 4, 0x726F7463, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "ctor"
+def kNfields         : AsciiKey := ⟨ 7, 0x6569666E, 0x0073646C, 0x00000000, 0x00000000⟩                   -- "nfields"
+def kRhs             : AsciiKey := ⟨ 3, 0x00736872, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "rhs"
+def kLift            : AsciiKey := ⟨ 4, 0x7466696C, 0x00000000, 0x00000000, 0x00000000⟩                                     -- "lift"
+def kInd             : AsciiKey := ⟨ 3, 0x00646E69, 0x00000000, 0x00000000, 0x00000000⟩                                           -- "ind"
+def kBinderInfo      : AsciiKey := ⟨10, 0x646E6962, 0x6E497265, 0x00006F66, 0x00000000⟩
+def kIsImpredicative : AsciiKey := ⟨15, 0x6D497369, 0x64657270, 0x74616369, 0x00657669⟩
+def kIsK             : AsciiKey := ⟨ 3, 0x004B7369, 0x00000000, 0x00000000, 0x00000000⟩
+def kHasProjections  : AsciiKey := ⟨14, 0x50736168, 0x656A6F72, 0x6F697463, 0x0000736E⟩
+def kHasEta          : AsciiKey := ⟨ 6, 0x45736168, 0x00006174, 0x00000000, 0x00000000⟩
+def kHasLargeElim    : AsciiKey := ⟨12, 0x4C736168, 0x65677261, 0x6D696C45, 0x00000000⟩
+def kIsRec           : AsciiKey := ⟨ 5, 0x65527369, 0x00000063, 0x00000000, 0x00000000⟩
+def kIsReflexive     : AsciiKey := ⟨11, 0x65527369, 0x78656C66, 0x00657669, 0x00000000⟩
 def nmRecUnder       : Array UInt8 := #[0x72,0x65,0x63,0x5F]
 
 -- Canonical Lean role name components (zero `String`, matched purely by `(parent, bytes)`)
-def nmNat          : Array UInt8 := #[0x4E, 0x61, 0x74]
-def nmZero         : Array UInt8 := #[0x7A, 0x65, 0x72, 0x6F]
-def nmSucc         : Array UInt8 := #[0x73, 0x75, 0x63, 0x63]
-def nmRec          : Array UInt8 := #[0x72, 0x65, 0x63]
-def nmPred         : Array UInt8 := #[0x70, 0x72, 0x65, 0x64]
-def nmAdd          : Array UInt8 := #[0x61, 0x64, 0x64]
-def nmSub          : Array UInt8 := #[0x73, 0x75, 0x62]
-def nmMul          : Array UInt8 := #[0x6D, 0x75, 0x6C]
-def nmPow          : Array UInt8 := #[0x70, 0x6F, 0x77]
-def nmBeq          : Array UInt8 := #[0x62, 0x65, 0x71]
-def nmBle          : Array UInt8 := #[0x62, 0x6C, 0x65]
-def nmBool         : Array UInt8 := #[0x42, 0x6F, 0x6F, 0x6C]
-def nmFalseCap     : Array UInt8 := #[0x46, 0x61, 0x6C, 0x73, 0x65]
-def nmFalseLow     : Array UInt8 := #[0x66, 0x61, 0x6C, 0x73, 0x65]
-def nmTrueCap      : Array UInt8 := #[0x54, 0x72, 0x75, 0x65]
-def nmTrueLow      : Array UInt8 := #[0x74, 0x72, 0x75, 0x65]
-def nmEq           : Array UInt8 := #[0x45, 0x71]
-def nmRefl         : Array UInt8 := #[0x72, 0x65, 0x66, 0x6C]
-def nmPUnit        : Array UInt8 := #[0x50, 0x55, 0x6E, 0x69, 0x74]
-def nmUnit         : Array UInt8 := #[0x75, 0x6E, 0x69, 0x74]
-def nmEmpty        : Array UInt8 := #[0x45, 0x6D, 0x70, 0x74, 0x79]
-def nmQuot         : Array UInt8 := #[0x51, 0x75, 0x6F, 0x74]
-def nmMk           : Array UInt8 := #[0x6D, 0x6B]
-def nmLift         : Array UInt8 := #[0x6C, 0x69, 0x66, 0x74]
-def nmInd          : Array UInt8 := #[0x69, 0x6E, 0x64]
-def nmSound        : Array UInt8 := #[0x73, 0x6F, 0x75, 0x6E, 0x64]
-def nmPropext      : Array UInt8 := #[0x70, 0x72, 0x6F, 0x70, 0x65, 0x78, 0x74]
-def nmClassical    : Array UInt8 := #[0x43, 0x6C, 0x61, 0x73, 0x73, 0x69, 0x63, 0x61, 0x6C]
-def nmChoice       : Array UInt8 := #[0x63, 0x68, 0x6F, 0x69, 0x63, 0x65]
-def nmSorryAx      : Array UInt8 := #[0x73, 0x6F, 0x72, 0x72, 0x79, 0x41, 0x78]
-def nmString       : Array UInt8 := #[0x53, 0x74, 0x72, 0x69, 0x6E, 0x67]
-def nmOfList       : Array UInt8 := #[0x6F, 0x66, 0x4C, 0x69, 0x73, 0x74]
-def nmList         : Array UInt8 := #[0x4C, 0x69, 0x73, 0x74]
-def nmNil          : Array UInt8 := #[0x6E, 0x69, 0x6C]
-def nmCons         : Array UInt8 := #[0x63, 0x6F, 0x6E, 0x73]
-def nmChar         : Array UInt8 := #[0x43, 0x68, 0x61, 0x72]
-def nmOfNat        : Array UInt8 := #[0x6F, 0x66, 0x4E, 0x61, 0x74]
-def nmAnd          : Array UInt8 := #[0x41, 0x6E, 0x64]
-def nmIntro        : Array UInt8 := #[0x69, 0x6E, 0x74, 0x72, 0x6F]
-def nmIff          : Array UInt8 := #[0x49, 0x66, 0x66]
-def nmNonempty     : Array UInt8 := #[0x4E, 0x6F, 0x6E, 0x65, 0x6D, 0x70, 0x74, 0x79]
-def nmLean         : Array UInt8 := #[0x4C, 0x65, 0x61, 0x6E]
-def nmTrustComp    : Array UInt8 := #[0x74,0x72,0x75,0x73,0x74,0x43,0x6F,0x6D,0x70,0x69,0x6C,0x65,0x72]
-def nmReduceBool   : Array UInt8 := #[0x72,0x65,0x64,0x75,0x63,0x65,0x42,0x6F,0x6F,0x6C]
-def nmReduceNat    : Array UInt8 := #[0x72,0x65,0x64,0x75,0x63,0x65,0x4E,0x61,0x74]
-def nmOfReduceBool : Array UInt8 := #[0x6F,0x66,0x52,0x65,0x64,0x75,0x63,0x65,0x42,0x6F,0x6F,0x6C]
-def nmOfReduceNat  : Array UInt8 := #[0x6F,0x66,0x52,0x65,0x64,0x75,0x63,0x65,0x4E,0x61,0x74]
+def nmNat            : AsciiKey := ⟨ 3, 0x0074614E, 0x00000000, 0x00000000, 0x00000000⟩
+def nmZero           : AsciiKey := ⟨ 4, 0x6F72657A, 0x00000000, 0x00000000, 0x00000000⟩
+def nmSucc           : AsciiKey := ⟨ 4, 0x63637573, 0x00000000, 0x00000000, 0x00000000⟩
+def nmRec            : AsciiKey := ⟨ 3, 0x00636572, 0x00000000, 0x00000000, 0x00000000⟩
+def nmPred           : AsciiKey := ⟨ 4, 0x64657270, 0x00000000, 0x00000000, 0x00000000⟩
+def nmAdd            : AsciiKey := ⟨ 3, 0x00646461, 0x00000000, 0x00000000, 0x00000000⟩
+def nmSub            : AsciiKey := ⟨ 3, 0x00627573, 0x00000000, 0x00000000, 0x00000000⟩
+def nmMul            : AsciiKey := ⟨ 3, 0x006C756D, 0x00000000, 0x00000000, 0x00000000⟩
+def nmPow            : AsciiKey := ⟨ 3, 0x00776F70, 0x00000000, 0x00000000, 0x00000000⟩
+def nmBeq            : AsciiKey := ⟨ 3, 0x00716562, 0x00000000, 0x00000000, 0x00000000⟩
+def nmBle            : AsciiKey := ⟨ 3, 0x00656C62, 0x00000000, 0x00000000, 0x00000000⟩
+def nmBool           : AsciiKey := ⟨ 4, 0x6C6F6F42, 0x00000000, 0x00000000, 0x00000000⟩
+def nmFalseCap       : AsciiKey := ⟨ 5, 0x736C6146, 0x00000065, 0x00000000, 0x00000000⟩
+def nmFalseLow       : AsciiKey := ⟨ 5, 0x736C6166, 0x00000065, 0x00000000, 0x00000000⟩
+def nmTrueCap        : AsciiKey := ⟨ 4, 0x65757254, 0x00000000, 0x00000000, 0x00000000⟩
+def nmTrueLow        : AsciiKey := ⟨ 4, 0x65757274, 0x00000000, 0x00000000, 0x00000000⟩
+def nmEq             : AsciiKey := ⟨ 2, 0x00007145, 0x00000000, 0x00000000, 0x00000000⟩
+def nmRefl           : AsciiKey := ⟨ 4, 0x6C666572, 0x00000000, 0x00000000, 0x00000000⟩
+def nmPUnit          : AsciiKey := ⟨ 5, 0x696E5550, 0x00000074, 0x00000000, 0x00000000⟩
+def nmUnit           : AsciiKey := ⟨ 4, 0x74696E75, 0x00000000, 0x00000000, 0x00000000⟩
+def nmEmpty          : AsciiKey := ⟨ 5, 0x74706D45, 0x00000079, 0x00000000, 0x00000000⟩
+def nmQuot           : AsciiKey := ⟨ 4, 0x746F7551, 0x00000000, 0x00000000, 0x00000000⟩
+def nmMk             : AsciiKey := ⟨ 2, 0x00006B6D, 0x00000000, 0x00000000, 0x00000000⟩
+def nmLift           : AsciiKey := ⟨ 4, 0x7466696C, 0x00000000, 0x00000000, 0x00000000⟩
+def nmInd            : AsciiKey := ⟨ 3, 0x00646E69, 0x00000000, 0x00000000, 0x00000000⟩
+def nmSound          : AsciiKey := ⟨ 5, 0x6E756F73, 0x00000064, 0x00000000, 0x00000000⟩
+def nmPropext        : AsciiKey := ⟨ 7, 0x706F7270, 0x00747865, 0x00000000, 0x00000000⟩
+def nmClassical      : AsciiKey := ⟨ 9, 0x73616C43, 0x61636973, 0x0000006C, 0x00000000⟩
+def nmChoice         : AsciiKey := ⟨ 6, 0x696F6863, 0x00006563, 0x00000000, 0x00000000⟩
+def nmSorryAx        : AsciiKey := ⟨ 7, 0x72726F73, 0x00784179, 0x00000000, 0x00000000⟩
+def nmString         : AsciiKey := ⟨ 6, 0x69727453, 0x0000676E, 0x00000000, 0x00000000⟩
+def nmOfList         : AsciiKey := ⟨ 6, 0x694C666F, 0x00007473, 0x00000000, 0x00000000⟩
+def nmList           : AsciiKey := ⟨ 4, 0x7473694C, 0x00000000, 0x00000000, 0x00000000⟩
+def nmNil            : AsciiKey := ⟨ 3, 0x006C696E, 0x00000000, 0x00000000, 0x00000000⟩
+def nmCons           : AsciiKey := ⟨ 4, 0x736E6F63, 0x00000000, 0x00000000, 0x00000000⟩
+def nmChar           : AsciiKey := ⟨ 4, 0x72616843, 0x00000000, 0x00000000, 0x00000000⟩
+def nmOfNat          : AsciiKey := ⟨ 5, 0x614E666F, 0x00000074, 0x00000000, 0x00000000⟩
+def nmAnd            : AsciiKey := ⟨ 3, 0x00646E41, 0x00000000, 0x00000000, 0x00000000⟩
+def nmIntro          : AsciiKey := ⟨ 5, 0x72746E69, 0x0000006F, 0x00000000, 0x00000000⟩
+def nmIff            : AsciiKey := ⟨ 3, 0x00666649, 0x00000000, 0x00000000, 0x00000000⟩
+def nmNonempty       : AsciiKey := ⟨ 8, 0x656E6F4E, 0x7974706D, 0x00000000, 0x00000000⟩
+def nmLean           : AsciiKey := ⟨ 4, 0x6E61654C, 0x00000000, 0x00000000, 0x00000000⟩
+def nmTrustComp      : AsciiKey := ⟨13, 0x73757274, 0x6D6F4374, 0x656C6970, 0x00000072⟩
+def nmReduceBool     : AsciiKey := ⟨10, 0x75646572, 0x6F426563, 0x00006C6F, 0x00000000⟩
+def nmReduceNat      : AsciiKey := ⟨ 9, 0x75646572, 0x614E6563, 0x00000074, 0x00000000⟩
+def nmOfReduceBool   : AsciiKey := ⟨12, 0x6552666F, 0x65637564, 0x6C6F6F42, 0x00000000⟩
+def nmOfReduceNat    : AsciiKey := ⟨11, 0x6552666F, 0x65637564, 0x0074614E, 0x00000000⟩
 
 /-! ## Dense + Sparse Export-ID Partial Map (`ExportIdMap`, Fix #4) -/
 
@@ -766,105 +845,108 @@ def empty (cap : Nat := 256) : ExportNameTable :=
 
 @[inline] def size (t : ExportNameTable) : Nat := t.parent.size
 
+def classifyEntry0 (idx : Nat) :
+    Nat × AsciiKey × ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.beq idx 0 then (0, nmNat, cidNat, some .nat, false, false, 0)
+  else if Nat.beq idx 1 then (0, nmBool, cidBool, some .bool, false, false, 0)
+  else if Nat.beq idx 2 then (0, nmEq, cidEq, some .eq, false, false, 0)
+  else if Nat.beq idx 3 then (0, nmPUnit, cidPUnit, some .punit, false, false, 0)
+  else if Nat.beq idx 4 then (0, nmEmpty, cidEmpty, some .empty, false, false, 0)
+  else if Nat.beq idx 5 then (0, nmFalseCap, cidFalse, some .false, false, false, 0)
+  else if Nat.beq idx 6 then (0, nmTrueCap, notFound32, some .true, false, false, 0)
+  else if Nat.beq idx 7 then (0, nmQuot, cidQuot, some .quot, false, false, 0)
+  else if Nat.beq idx 8 then (0, nmPropext, cidPropext, some .propext, false, false, 0)
+  else if Nat.beq idx 9 then (0, nmSorryAx, cidSorryAxMarker, some .sorryAx, false, false, 0)
+  else if Nat.beq idx 10 then (0, nmString, cidString, some .string, false, false, 0)
+  else if Nat.beq idx 11 then (0, nmList, cidList, some .list, false, false, 0)
+  else if Nat.beq idx 12 then (0, nmChar, cidChar, some .char, false, false, 0)
+  else if Nat.beq idx 13 then (0, nmAnd, cidAnd, some .and, false, false, 0)
+  else (0, nmIff, notFound32, some .iff, false, false, 0)
+
+def classifyEntry1 (idx : Nat) :
+    Nat × AsciiKey × ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.beq idx 15 then (0, nmNonempty, notFound32, some .nonempty, false, false, 0)
+  else if Nat.beq idx 16 then (0, nmClassical, notFound32, none, true, false, 0)
+  else if Nat.beq idx 17 then (0, nmLean, notFound32, none, false, true, 0)
+  else if Nat.beq idx 18 then (1, nmZero, cidNatZero, some .natZero, false, false, 0)
+  else if Nat.beq idx 19 then (1, nmSucc, cidNatSucc, some .natSucc, false, false, 0)
+  else if Nat.beq idx 20 then (1, nmRec, cidNatRec, some .natRec, false, false, 0)
+  else if Nat.beq idx 21 then (1, nmPred, cidNatPred, some .natPred, false, false, 0)
+  else if Nat.beq idx 22 then (1, nmAdd, cidNatAdd, some .natAdd, false, false, 0)
+  else if Nat.beq idx 23 then (1, nmSub, cidNatSub, some .natSub, false, false, 0)
+  else if Nat.beq idx 24 then (1, nmMul, cidNatMul, some .natMul, false, false, 0)
+  else if Nat.beq idx 25 then (1, nmPow, cidNatPow, some .natPow, false, false, 0)
+  else if Nat.beq idx 26 then (1, nmBeq, cidNatBeq, some .natBeq, false, false, 0)
+  else if Nat.beq idx 27 then (1, nmBle, cidNatBle, some .natBle, false, false, 0)
+  else if Nat.beq idx 28 then (5, nmFalseLow, cidBoolFalse, some .boolFalse, false, false, 0)
+  else (5, nmTrueLow, cidBoolTrue, some .boolTrue, false, false, 0)
+
+def classifyEntry2 (idx : Nat) :
+    Nat × AsciiKey × ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.beq idx 30 then (5, nmRec, cidBoolRec, some .boolRec, false, false, 0)
+  else if Nat.beq idx 31 then (9, nmRefl, cidEqRefl, some .eqRefl, false, false, 0)
+  else if Nat.beq idx 32 then (9, nmRec, cidEqRec, some .eqRec, false, false, 0)
+  else if Nat.beq idx 33 then (12, nmUnit, cidPUnitUnit, some .punitUnit, false, false, 0)
+  else if Nat.beq idx 34 then (12, nmRec, cidPUnitRec, some .punitRec, false, false, 0)
+  else if Nat.beq idx 35 then (15, nmRec, cidEmptyRec, some .emptyRec, false, false, 0)
+  else if Nat.beq idx 36 then (17, nmRec, cidFalseRec, some .falseRec, false, false, 0)
+  else if Nat.beq idx 37 then (19, nmIntro, notFound32, some .trueIntro, false, false, 0)
+  else if Nat.beq idx 38 then (21, nmIntro, cidAndIntro, some .andIntro, false, false, 0)
+  else if Nat.beq idx 39 then (21, nmRec, cidAndRec, some .andRec, false, false, 0)
+  else if Nat.beq idx 40 then (24, nmIntro, notFound32, some .iffIntro, false, false, 0)
+  else if Nat.beq idx 41 then (24, nmRec, notFound32, some .iffRec, false, false, 0)
+  else if Nat.beq idx 42 then (27, nmIntro, notFound32, some .nonemptyIntro, false, false, 0)
+  else (27, nmRec, notFound32, some .nonemptyRec, false, false, 0)
+
+def classifyEntry3 (idx : Nat) :
+    Nat × AsciiKey × ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.beq idx 44 then (30, nmNil, cidListNil, some .listNil, false, false, 0)
+  else if Nat.beq idx 45 then (30, nmCons, cidListCons, some .listCons, false, false, 0)
+  else if Nat.beq idx 46 then (33, nmMk, cidQuotMk, some .quotMk, false, false, 0)
+  else if Nat.beq idx 47 then (33, nmLift, cidQuotLift, some .quotLift, false, false, 0)
+  else if Nat.beq idx 48 then (33, nmInd, cidQuotInd, some .quotInd, false, false, 0)
+  else if Nat.beq idx 49 then (33, nmSound, cidQuotSound, some .quotSound, false, false, 0)
+  else if Nat.beq idx 50 then (38, nmOfList, cidStringOfList, some .stringOfList, false, false, 0)
+  else if Nat.beq idx 51 then (40, nmOfNat, cidCharOfNat, some .charOfNat, false, false, 0)
+  else if Nat.beq idx 52 then (200, nmChoice, cidChoice, some .choice, false, false, 0)
+  else if Nat.beq idx 53 then (201, nmTrustComp, notFound32, some .trustCompiler, false, false, 2)
+  else if Nat.beq idx 54 then (201, nmReduceBool, notFound32, some .reduceBool, false, false, 2)
+  else if Nat.beq idx 55 then (201, nmReduceNat, notFound32, some .reduceNat, false, false, 2)
+  else if Nat.beq idx 56 then (201, nmOfReduceBool, notFound32, some .ofReduceBool, false, false, 2)
+  else (201, nmOfReduceNat, notFound32, some .ofReduceNat, false, false, 2)
+
+def classifyEntry (i : Nat) :
+    Nat × AsciiKey × ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.blt i 15 then classifyEntry0 i
+  else if Nat.blt i 30 then classifyEntry1 i
+  else if Nat.blt i 44 then classifyEntry2 i
+  else classifyEntry3 i
+
+def classifyScanLoop (tag : Nat) (seg : Array UInt8) :
+    Nat → Nat → ConstId × Option Role × Bool × Bool × UInt8
+  | 0, _ => (notFound32, none, false, false, 0)
+  | rem + 1, i =>
+    let (et, k, cid, rOpt, isCls, isLn, inert) := classifyEntry i
+    if Nat.beq et tag && eqBytesKey seg k then (cid, rOpt, isCls, isLn, inert)
+    else classifyScanLoop tag seg rem (i + 1)
+
+def classifyNonRoleStr (t : ExportNameTable) (preIdx : Nat) (seg : Array UInt8) :
+    ConstId × Option Role × Bool × Bool × UInt8 :=
+  if Nat.beq (t.isClassNm.getD preIdx 0).toNat 1 then classifyScanLoop 200 seg 1 52
+  else if Nat.beq (t.isLeanNs.getD preIdx 0).toNat 1 then classifyScanLoop 201 seg 5 53
+  else (notFound32, none, false, false, 0)
+
 /-- Classify `(preSlot, seg)` into `(pinnedCid, roleOpt, isClass, isLean, inertKind)`. -/
 def classifyStrName (t : ExportNameTable) (preIdx : Nat) (seg : Array UInt8) :
     ConstId × Option Role × Bool × Bool × UInt8 :=
-  if Nat.beq preIdx 0 then
-    if eqBytesArr seg nmNat then (cidNat, some .nat, false, false, 0)
-    else if eqBytesArr seg nmBool then (cidBool, some .bool, false, false, 0)
-    else if eqBytesArr seg nmEq then (cidEq, some .eq, false, false, 0)
-    else if eqBytesArr seg nmPUnit then (cidPUnit, some .punit, false, false, 0)
-    else if eqBytesArr seg nmEmpty then (cidEmpty, some .empty, false, false, 0)
-    else if eqBytesArr seg nmFalseCap then (cidFalse, some .false, false, false, 0)
-    else if eqBytesArr seg nmTrueCap then (notFound32, some .true, false, false, 0)
-    else if eqBytesArr seg nmQuot then (cidQuot, some .quot, false, false, 0)
-    else if eqBytesArr seg nmPropext then (cidPropext, some .propext, false, false, 0)
-    else if eqBytesArr seg nmSorryAx then (cidSorryAxMarker, some .sorryAx, false, false, 0)
-    else if eqBytesArr seg nmString then (cidString, some .string, false, false, 0)
-    else if eqBytesArr seg nmList then (cidList, some .list, false, false, 0)
-    else if eqBytesArr seg nmChar then (cidChar, some .char, false, false, 0)
-    else if eqBytesArr seg nmAnd then (cidAnd, some .and, false, false, 0)
-    else if eqBytesArr seg nmIff then (notFound32, some .iff, false, false, 0)
-    else if eqBytesArr seg nmNonempty then (notFound32, some .nonempty, false, false, 0)
-    else if eqBytesArr seg nmClassical then (notFound32, none, true, false, 0)
-    else if eqBytesArr seg nmLean then (notFound32, none, false, true, 0)
-    else (notFound32, none, false, false, 0)
-  else
-    let pKey := t.canonKey.getD preIdx (.id Address.zero)
-    match pKey with
-    | .role .nat =>
-      if eqBytesArr seg nmZero then (cidNatZero, some .natZero, false, false, 0)
-      else if eqBytesArr seg nmSucc then (cidNatSucc, some .natSucc, false, false, 0)
-      else if eqBytesArr seg nmRec then (cidNatRec, some .natRec, false, false, 0)
-      else if eqBytesArr seg nmPred then (cidNatPred, some .natPred, false, false, 0)
-      else if eqBytesArr seg nmAdd then (cidNatAdd, some .natAdd, false, false, 0)
-      else if eqBytesArr seg nmSub then (cidNatSub, some .natSub, false, false, 0)
-      else if eqBytesArr seg nmMul then (cidNatMul, some .natMul, false, false, 0)
-      else if eqBytesArr seg nmPow then (cidNatPow, some .natPow, false, false, 0)
-      else if eqBytesArr seg nmBeq then (cidNatBeq, some .natBeq, false, false, 0)
-      else if eqBytesArr seg nmBle then (cidNatBle, some .natBle, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .bool =>
-      if eqBytesArr seg nmFalseLow then (cidBoolFalse, some .boolFalse, false, false, 0)
-      else if eqBytesArr seg nmTrueLow then (cidBoolTrue, some .boolTrue, false, false, 0)
-      else if eqBytesArr seg nmRec then (cidBoolRec, some .boolRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .eq =>
-      if eqBytesArr seg nmRefl then (cidEqRefl, some .eqRefl, false, false, 0)
-      else if eqBytesArr seg nmRec then (cidEqRec, some .eqRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .punit =>
-      if eqBytesArr seg nmUnit then (cidPUnitUnit, some .punitUnit, false, false, 0)
-      else if eqBytesArr seg nmRec then (cidPUnitRec, some .punitRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .empty =>
-      if eqBytesArr seg nmRec then (cidEmptyRec, some .emptyRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .false =>
-      if eqBytesArr seg nmRec then (cidFalseRec, some .falseRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .true =>
-      if eqBytesArr seg nmIntro then (notFound32, some .trueIntro, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .quot =>
-      if eqBytesArr seg nmMk then (cidQuotMk, some .quotMk, false, false, 0)
-      else if eqBytesArr seg nmLift then (cidQuotLift, some .quotLift, false, false, 0)
-      else if eqBytesArr seg nmInd then (cidQuotInd, some .quotInd, false, false, 0)
-      else if eqBytesArr seg nmSound then (cidQuotSound, some .quotSound, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .string =>
-      if eqBytesArr seg nmOfList then (cidStringOfList, some .stringOfList, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .list =>
-      if eqBytesArr seg nmNil then (cidListNil, some .listNil, false, false, 0)
-      else if eqBytesArr seg nmCons then (cidListCons, some .listCons, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .char =>
-      if eqBytesArr seg nmOfNat then (cidCharOfNat, some .charOfNat, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .and =>
-      if eqBytesArr seg nmIntro then (cidAndIntro, some .andIntro, false, false, 0)
-      else if eqBytesArr seg nmRec then (cidAndRec, some .andRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .iff =>
-      if eqBytesArr seg nmIntro then (notFound32, some .iffIntro, false, false, 0)
-      else if eqBytesArr seg nmRec then (notFound32, some .iffRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | .role .nonempty =>
-      if eqBytesArr seg nmIntro then (notFound32, some .nonemptyIntro, false, false, 0)
-      else if eqBytesArr seg nmRec then (notFound32, some .nonemptyRec, false, false, 0)
-      else (notFound32, none, false, false, 0)
-    | _ =>
-      if t.isClassNm.getD preIdx 0 == (1 : UInt8) && eqBytesArr seg nmChoice then
-        (cidChoice, some .choice, false, false, 0)
-      else if t.isLeanNs.getD preIdx 0 == (1 : UInt8) then
-        if eqBytesArr seg nmTrustComp then (notFound32, some .trustCompiler, false, false, 2)
-        else if eqBytesArr seg nmReduceBool then (notFound32, some .reduceBool, false, false, 2)
-        else if eqBytesArr seg nmReduceNat then (notFound32, some .reduceNat, false, false, 2)
-        else if eqBytesArr seg nmOfReduceBool then (notFound32, some .ofReduceBool, false, false, 2)
-        else if eqBytesArr seg nmOfReduceNat then (notFound32, some .ofReduceNat, false, false, 2)
-        else (notFound32, none, false, false, 0)
-      else (notFound32, none, false, false, 0)
+  if Nat.beq preIdx 0 then classifyScanLoop 0 seg 18 0
+  else match t.canonKey.getD preIdx (.id conIxZeroAddr) with
+    | .role r =>
+      let rt := r.toIdx + 1
+      if Nat.beq rt 1 then classifyScanLoop 1 seg 10 18
+      else classifyScanLoop rt seg 24 28
+    | .id _ => classifyNonRoleStr t preIdx seg
+    | .aux _ _ => classifyNonRoleStr t preIdx seg
 
 def strHash63 (preIdx : Nat) (seg : Array UInt8) : UInt64 :=
   let h32 := hashSliceU8Loop seg 0 seg.size seg.size 0 (mixHash32 (UInt32.ofNat preIdx) (0x53545231 : UInt32))
@@ -1005,7 +1087,7 @@ def bindNum (t : ExportNameTable) (extId preExtId nv : Nat) :
         (okM, { t1 with idMap := im' })
 
 @[inline] def keyOfSlot (t : ExportNameTable) (slot : Nat) : Key .anon :=
-  t.canonKey.getD slot (.id Address.zero)
+  t.canonKey.getD slot (.id conIxZeroAddr)
 
 @[inline] def keyOfName (t : ExportNameTable) (nameIdx : Nat) (_cid : ConstId) : Key .anon :=
   t.keyOfSlot nameIdx
@@ -1015,7 +1097,7 @@ def isRecOfSlot (t : ExportNameTable) (recSlot parentSlot : UInt32) : Bool :=
   let ri := recSlot.toNat
   t.compKind.getD ri 0 == (1 : UInt8) &&
   t.parent.getD ri notFound32 == parentSlot &&
-  eqSliceBytes t.strBuf (t.strOff.getD ri 0).toNat (t.strLen.getD ri 0).toNat nmRec
+  eqSliceKey t.strBuf (t.strOff.getD ri 0).toNat (t.strLen.getD ri 0).toNat nmRec
 
 def pushDecDigitsRevLoop : Nat → Nat → Array UInt8 → Array UInt8
   | 0, _, acc => acc
@@ -1209,13 +1291,58 @@ def EHMemo.empty (cap : Nat := 64) : EHMemo :=
     hexprs := Array.emptyWithCapacity cap }
 
 def inertBitOfKey : Key .anon → UInt32
-  | .role .sorryAx => 1
-  | .role .trustCompiler => 2
-  | .role .reduceBool => 4
-  | .role .reduceNat => 8
-  | .role .ofReduceBool => 16
-  | .role .ofReduceNat => 32
+  | .role r =>
+    let i := r.toIdx
+    if Nat.beq i 58 then 1
+    else if Nat.beq i 103 then 2
+    else if Nat.beq i 104 then 4
+    else if Nat.beq i 105 then 8
+    else if Nat.beq i 106 then 16
+    else if Nat.beq i 107 then 32
+    else 0
   | _ => 0
+
+def exportEhMemoStore (k63 : UInt64) (m : EHMemo) (e : Expr .anon) (h : HExpr .anon) :
+    UInt32 × EHMemo × Expr .anon × HExpr .anon :=
+  let slot := UInt32.ofNat m.exprs.size
+  let m' : EHMemo := ⟨m.map.insert k63 slot, m.exprs.push e, m.hexprs.push h⟩
+  (arenaAccept, m', e, h)
+
+def matExportExprEHLeaf (names : ExportNameTable) (lvls : ExportLevelTable)
+    (pt : ProofExportTable) (lpNames lpNums : Array UInt32) (inertMask : UInt32)
+    (k63 : UInt64) (tg a0 a1 : UInt32) (memo : EHMemo) :
+    UInt32 × EHMemo × Expr .anon × HExpr .anon :=
+  if tg == (0 : UInt32) then
+    exportEhMemoStore k63 memo (.bvar a0.toNat) (HExpr.mkBVar a0.toNat)
+  else if tg == (1 : UInt32) then
+    let (stU, u) := matExportLvlToKernel lvls lpNames lpNums 128 a0.toNat
+    if stU != arenaAccept then (stU, memo, .sort .zero, HExpr.mkSort .zero)
+    else exportEhMemoStore k63 memo (.sort u) (HExpr.mkSort u)
+  else if tg == (2 : UInt32) then
+    let key := names.keyOfSlot a0.toNat
+    if (inertMask &&& inertBitOfKey key) != (0 : UInt32) then
+      (arenaDecline, memo, .sort .zero, HExpr.mkSort .zero)
+    else
+      let lSt := lvlSliceStart a1
+      let lLn := lvlSliceLen a1
+      let rec gatherUs : Nat → Nat → List Level → UInt32 × List Level
+        | 0, _, acc => (arenaAccept, acc.reverse)
+        | r + 1, j, acc =>
+          let lid := (pt.lvlArgs.getD (lSt + j) 0).toNat
+          let (stU, u) := matExportLvlToKernel lvls lpNames lpNums 128 lid
+          if stU != arenaAccept then (stU, [])
+          else gatherUs r (j + 1) (u :: acc)
+      let (stUs, us) := gatherUs lLn 0 []
+      if stUs != arenaAccept then (stUs, memo, .sort .zero, HExpr.mkSort .zero)
+      else exportEhMemoStore k63 memo (.const key us) (HExpr.mkConst key us)
+  else if tg == (8 : UInt32) then
+    let v := pt.natPool.getD a0.toNat 0
+    exportEhMemoStore k63 memo (.lit (.natVal v)) (HExpr.mkLit (.natVal v))
+  else
+    let sOff := (pt.strOff.getD a0.toNat 0).toNat
+    let sLen := (pt.strLen.getD a0.toNat 0).toNat
+    let s := exportStrSliceToString pt.strBytes sOff sLen
+    exportEhMemoStore k63 memo (.lit (.strVal s)) (HExpr.mkLit (.strVal s))
 
 def matExportExprToEHGo (names : ExportNameTable) (lvls : ExportLevelTable)
     (pt : ProofExportTable) (lpNames lpNums : Array UInt32) (inertMask : UInt32) :
@@ -1233,51 +1360,21 @@ def matExportExprToEHGo (names : ExportNameTable) (lvls : ExportLevelTable)
         let tg := pt.tag.getD idx 0
         let a0 := pt.op0.getD idx 0
         let a1 := pt.op1.getD idx 0
-        let store := fun (m : EHMemo) (e : Expr .anon) (h : HExpr .anon) =>
-          let slot := UInt32.ofNat m.exprs.size
-          let m' : EHMemo := ⟨m.map.insert k63 slot, m.exprs.push e, m.hexprs.push h⟩
-          (arenaAccept, m', e, h)
-        if tg == (0 : UInt32) then
-          store memo (.bvar a0.toNat) (HExpr.mkBVar a0.toNat)
-        else if tg == (1 : UInt32) then
-          let (stU, u) := matExportLvlToKernel lvls lpNames lpNums 128 a0.toNat
-          if stU != arenaAccept then (stU, memo, .sort .zero, HExpr.mkSort .zero)
-          else store memo (.sort u) (HExpr.mkSort u)
-        else if tg == (2 : UInt32) then
-          let nmSlot := a0.toNat
-          let key := names.keyOfSlot nmSlot
-          if (inertMask &&& inertBitOfKey key) != (0 : UInt32) then
-            (arenaDecline, memo, .sort .zero, HExpr.mkSort .zero)
-          else
-            let lSt := lvlSliceStart a1
-            let lLn := lvlSliceLen a1
-            let rec gatherUs : Nat → Nat → List Level → UInt32 × List Level
-              | 0, _, acc => (arenaAccept, acc.reverse)
-              | r + 1, j, acc =>
-                let lid := (pt.lvlArgs.getD (lSt + j) 0).toNat
-                let (stU, u) := matExportLvlToKernel lvls lpNames lpNums 128 lid
-                if stU != arenaAccept then (stU, [])
-                else gatherUs r (j + 1) (u :: acc)
-            let (stUs, us) := gatherUs lLn 0 []
-            if stUs != arenaAccept then (stUs, memo, .sort .zero, HExpr.mkSort .zero)
-            else store memo (.const key us) (HExpr.mkConst key us)
-        else if tg == (3 : UInt32) then
-          let (st1, m1, ef, hf) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a0.toNat memo
+        if tg == (0 : UInt32) || tg == (1 : UInt32) || tg == (2 : UInt32) ||
+           tg == (8 : UInt32) || tg == (9 : UInt32) then
+          matExportExprEHLeaf names lvls pt lpNames lpNums inertMask k63 tg a0 a1 memo
+        else if tg == (3 : UInt32) || tg == (4 : UInt32) || tg == (5 : UInt32) then
+          let (st1, m1, e1, h1) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a0.toNat memo
           if st1 != arenaAccept then (st1, m1, .sort .zero, HExpr.mkSort .zero)
           else
-            let (st2, m2, ea, ha) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a1.toNat m1
+            let (st2, m2, e2, h2) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a1.toNat m1
             if st2 != arenaAccept then (st2, m2, .sort .zero, HExpr.mkSort .zero)
-            else store m2 (.app ef ea) (HExpr.mkApp hf ha)
-        else if tg == (4 : UInt32) || tg == (5 : UInt32) then
-          let (st1, m1, et, ht) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a0.toNat memo
-          if st1 != arenaAccept then (st1, m1, .sort .zero, HExpr.mkSort .zero)
-          else
-            let (st2, m2, eb, hb) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a1.toNat m1
-            if st2 != arenaAccept then (st2, m2, .sort .zero, HExpr.mkSort .zero)
+            else if tg == (3 : UInt32) then
+              exportEhMemoStore k63 m2 (.app e1 e2) (HExpr.mkApp h1 h2)
             else if tg == (4 : UInt32) then
-              store m2 (.lam et eb { pw := .never }) (HExpr.mkLam ht hb { pw := .never })
+              exportEhMemoStore k63 m2 (.lam e1 e2 { pw := .never }) (HExpr.mkLam h1 h2 { pw := .never })
             else
-              store m2 (.forallE et eb { pw := .never }) (HExpr.mkForallE ht hb { pw := .never })
+              exportEhMemoStore k63 m2 (.forallE e1 e2 { pw := .never }) (HExpr.mkForallE h1 h2 { pw := .never })
         else if tg == (6 : UInt32) then
           let valIdx := (pt.extra0.getD a1.toNat 0).toNat
           let bodyIdx := (pt.extra1.getD a1.toNat 0).toNat
@@ -1289,29 +1386,20 @@ def matExportExprToEHGo (names : ExportNameTable) (lvls : ExportLevelTable)
             else
               let (st3, m3, eb, hb) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel bodyIdx m2
               if st3 != arenaAccept then (st3, m3, .sort .zero, HExpr.mkSort .zero)
-              else store m3 (.letE et ev eb { nonDep := false }) (HExpr.mkLetE ht hv hb { nonDep := false })
+              else exportEhMemoStore k63 m3 (.letE et ev eb { nonDep := false }) (HExpr.mkLetE ht hv hb { nonDep := false })
         else if tg == (7 : UInt32) then
           let subIdx := (pt.extra0.getD a1.toNat 0).toNat
-          let sNameSlot := (pt.extra1.getD a1.toNat 0).toNat
-          let sKey := names.keyOfSlot sNameSlot
+          let sKey := names.keyOfSlot (pt.extra1.getD a1.toNat 0).toNat
           if (inertMask &&& inertBitOfKey sKey) != (0 : UInt32) then
             (arenaDecline, memo, .sort .zero, HExpr.mkSort .zero)
           else
             let (st1, m1, es, hs) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel subIdx memo
             if st1 != arenaAccept then (st1, m1, .sort .zero, HExpr.mkSort .zero)
-            else store m1 (.proj sKey a0.toNat es) (HExpr.mkProj sKey a0.toNat hs)
-        else if tg == (8 : UInt32) then
-          let v := pt.natPool.getD a0.toNat 0
-          store memo (.lit (.natVal v)) (HExpr.mkLit (.natVal v))
-        else if tg == (9 : UInt32) then
-          let sOff := (pt.strOff.getD a0.toNat 0).toNat
-          let sLen := (pt.strLen.getD a0.toNat 0).toNat
-          let s := exportStrSliceToString pt.strBytes sOff sLen
-          store memo (.lit (.strVal s)) (HExpr.mkLit (.strVal s))
+            else exportEhMemoStore k63 m1 (.proj sKey a0.toNat es) (HExpr.mkProj sKey a0.toNat hs)
         else if tg == (10 : UInt32) then
           let (st1, m1, e, h) := matExportExprToEHGo names lvls pt lpNames lpNums inertMask fuel a0.toNat memo
           if st1 != arenaAccept then (st1, m1, .sort .zero, HExpr.mkSort .zero)
-          else store m1 e h
+          else exportEhMemoStore k63 m1 e h
         else if tg == (11 : UInt32) then
           (arenaDecline, memo, .sort .zero, HExpr.mkSort .zero)
         else (arenaReject, memo, .sort .zero, HExpr.mkSort .zero)
@@ -1477,6 +1565,55 @@ def matExportLvlToScratch (lvls : ExportLevelTable) (lps : Array UInt32) (epoch 
           (if isSentinel32 u then 1 else 0, a1', u)
       else (3, a, 0)
 
+def exportScratchFinish (idx : Nat) (epoch : UInt32) (a' : ConIxArena) (m' : EpochMap32)
+    (id : ExprId) : UInt32 × ConIxArena × EpochMap32 × ExprId :=
+  if isSentinel32 id then (1, a', m', nullHandle)
+  else (0, a', m'.insert (UInt32.ofNat (idx + 1)) id 0 0 epoch, id)
+
+def matExportExprScratchLeaf (names : ExportNameTable) (keyToCid : KeyTrie .anon ConstId)
+    (lvls : ExportLevelTable) (pt : ProofExportTable) (lps : Array UInt32) (inertMask epoch : UInt32)
+    (idx : Nat) (tg a0 a1 : UInt32) (a : ConIxArena) (memo : EpochMap32) :
+    UInt32 × ConIxArena × EpochMap32 × ExprId :=
+  if tg == (0 : UInt32) then
+    let (a1', id) := a.mkBVar a0 epoch
+    exportScratchFinish idx epoch a1' memo id
+  else if tg == (1 : UInt32) then
+    let (stU, a1', u) := matExportLvlToScratch lvls lps epoch 64 a0.toNat a
+    if stU != (0 : UInt32) then (stU, a1', memo, nullHandle)
+    else
+      let (a2, id) := a1'.mkSort u epoch
+      exportScratchFinish idx epoch a2 memo id
+  else if tg == (2 : UInt32) then
+    let key := names.keyOfSlot a0.toNat
+    if (inertMask &&& inertBitOfKey key) != (0 : UInt32) then (2, a, memo, nullHandle)
+    else
+      match keyToCid.find? key with
+      | none => (1, a, memo, nullHandle)
+      | some cid =>
+        let lSt := lvlSliceStart a1
+        let lLn := lvlSliceLen a1
+        let rec gatherUs : Nat → Nat → ConIxArena → Array LevelId → UInt32 × ConIxArena × Array LevelId
+          | 0, _, ar, acc => (0, ar, acc)
+          | r + 1, j, ar, acc =>
+            let lid := (pt.lvlArgs.getD (lSt + j) 0).toNat
+            let (stU, ar1, u) := matExportLvlToScratch lvls lps epoch 64 lid ar
+            if stU != (0 : UInt32) then (stU, ar1, acc)
+            else gatherUs r (j + 1) ar1 (acc.push u)
+        let (stUs, a1', us) := gatherUs lLn 0 a (emptyU32 lLn)
+        if stUs != (0 : UInt32) then (stUs, a1', memo, nullHandle)
+        else
+          let (a2, id) := a1'.mkConst cid us epoch
+          exportScratchFinish idx epoch a2 memo id
+  else if tg == (8 : UInt32) then
+    let v := pt.natPool.getD a0.toNat 0
+    let (a1', id) := a.mkNatLit v epoch
+    exportScratchFinish idx epoch a1' memo id
+  else
+    let sOff := (pt.strOff.getD a0.toNat 0).toNat
+    let sLen := (pt.strLen.getD a0.toNat 0).toNat
+    let (a1', id) := a.mkStrLit (bsSliceU8 pt.strBytes sOff sLen) epoch
+    exportScratchFinish idx epoch a1' memo id
+
 /-- O(DAG)-memoized Phase-B lazy decoder into `ScratchExprSoA`.
 Returns `(code, arena', memo', eid)` where:
 * `0` = decoded cleanly into `ScratchExprSoA`
@@ -1496,60 +1633,21 @@ def matExportExprToScratchMemo (names : ExportNameTable) (keyToCid : KeyTrie .an
         let tg := pt.tag.getD idx 0
         let a0 := pt.op0.getD idx 0
         let a1 := pt.op1.getD idx 0
-        let finish := fun (a' : ConIxArena) (m' : EpochMap32) (id : ExprId) =>
-          if isSentinel32 id then (1, a', m', nullHandle)
-          else (0, a', m'.insert (UInt32.ofNat (idx + 1)) id 0 0 epoch, id)
-        if tg == (0 : UInt32) then
-          let (a1', id) := a.mkBVar a0 epoch
-          finish a1' memo id
-        else if tg == (1 : UInt32) then
-          let (stU, a1', u) := matExportLvlToScratch lvls lps epoch 64 a0.toNat a
-          if stU != (0 : UInt32) then (stU, a1', memo, nullHandle)
-          else
-            let (a2, id) := a1'.mkSort u epoch
-            finish a2 memo id
-        else if tg == (2 : UInt32) then
-          let nmSlot := a0.toNat
-          let key := names.keyOfSlot nmSlot
-          if (inertMask &&& inertBitOfKey key) != (0 : UInt32) then (2, a, memo, nullHandle)
-          else
-            match keyToCid.find? key with
-            | none => (1, a, memo, nullHandle)
-            | some cid =>
-              let lSt := lvlSliceStart a1
-              let lLn := lvlSliceLen a1
-              let rec gatherUs : Nat → Nat → ConIxArena → Array LevelId → UInt32 × ConIxArena × Array LevelId
-                | 0, _, ar, acc => (0, ar, acc)
-                | r + 1, j, ar, acc =>
-                  let lid := (pt.lvlArgs.getD (lSt + j) 0).toNat
-                  let (stU, ar1, u) := matExportLvlToScratch lvls lps epoch 64 lid ar
-                  if stU != (0 : UInt32) then (stU, ar1, acc)
-                  else gatherUs r (j + 1) ar1 (acc.push u)
-              let (stUs, a1', us) := gatherUs lLn 0 a (emptyU32 lLn)
-              if stUs != (0 : UInt32) then (stUs, a1', memo, nullHandle)
-              else
-                let (a2, id) := a1'.mkConst cid us epoch
-                finish a2 memo id
-        else if tg == (3 : UInt32) then
-          let (st1, a1', m1, fid) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a0.toNat a memo
+        if tg == (0 : UInt32) || tg == (1 : UInt32) || tg == (2 : UInt32) ||
+           tg == (8 : UInt32) || tg == (9 : UInt32) then
+          matExportExprScratchLeaf names keyToCid lvls pt lps inertMask epoch idx tg a0 a1 a memo
+        else if tg == (3 : UInt32) || tg == (4 : UInt32) || tg == (5 : UInt32) then
+          let (st1, a1', m1, id1) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a0.toNat a memo
           if st1 != (0 : UInt32) then (st1, a1', m1, nullHandle)
           else
-            let (st2, a2, m2, aid) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a1.toNat a1' m1
-            if st2 != (0 : UInt32) then (st2, a2, m2, nullHandle)
-            else
-              let (a3, id) := a2.mkApp fid aid epoch
-              finish a3 m2 id
-        else if tg == (4 : UInt32) || tg == (5 : UInt32) then
-          let (st1, a1', m1, tid) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a0.toNat a memo
-          if st1 != (0 : UInt32) then (st1, a1', m1, nullHandle)
-          else
-            let (st2, a2, m2, bid) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a1.toNat a1' m1
+            let (st2, a2, m2, id2) := matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a1.toNat a1' m1
             if st2 != (0 : UInt32) then (st2, a2, m2, nullHandle)
             else
               let (a3, id) :=
-                if tg == (4 : UInt32) then a2.mkLam tid bid (inferScratchLamPwCode a2 tid bid) epoch
-                else a2.mkForallE tid bid (inferScratchBinderPwCode a2 tid bid) epoch
-              finish a3 m2 id
+                if tg == (3 : UInt32) then a2.mkApp id1 id2 epoch
+                else if tg == (4 : UInt32) then a2.mkLam id1 id2 (inferScratchLamPwCode a2 id1 id2) epoch
+                else a2.mkForallE id1 id2 (inferScratchBinderPwCode a2 id1 id2) epoch
+              exportScratchFinish idx epoch a3 m2 id
         else if tg == (6 : UInt32) then
           let valIdx := (pt.extra0.getD a1.toNat 0).toNat
           let bodyIdx := (pt.extra1.getD a1.toNat 0).toNat
@@ -1563,11 +1661,10 @@ def matExportExprToScratchMemo (names : ExportNameTable) (keyToCid : KeyTrie .an
               if st3 != (0 : UInt32) then (st3, a3, m3, nullHandle)
               else
                 let (a4, id) := a3.mkLetE tid vid bid epoch
-                finish a4 m3 id
+                exportScratchFinish idx epoch a4 m3 id
         else if tg == (7 : UInt32) then
           let subIdx := (pt.extra0.getD a1.toNat 0).toNat
-          let sNameSlot := (pt.extra1.getD a1.toNat 0).toNat
-          let sKey := names.keyOfSlot sNameSlot
+          let sKey := names.keyOfSlot (pt.extra1.getD a1.toNat 0).toNat
           if (inertMask &&& inertBitOfKey sKey) != (0 : UInt32) then (2, a, memo, nullHandle)
           else
             match keyToCid.find? sKey with
@@ -1577,16 +1674,7 @@ def matExportExprToScratchMemo (names : ExportNameTable) (keyToCid : KeyTrie .an
               if st1 != (0 : UInt32) then (st1, a1', m1, nullHandle)
               else
                 let (a2, id) := a1'.mkProj scid a0 sid epoch
-                finish a2 m1 id
-        else if tg == (8 : UInt32) then
-          let v := pt.natPool.getD a0.toNat 0
-          let (a1', id) := a.mkNatLit v epoch
-          finish a1' memo id
-        else if tg == (9 : UInt32) then
-          let sOff := (pt.strOff.getD a0.toNat 0).toNat
-          let sLen := (pt.strLen.getD a0.toNat 0).toNat
-          let (a1', id) := a.mkStrLit (bsSliceU8 pt.strBytes sOff sLen) epoch
-          finish a1' memo id
+                exportScratchFinish idx epoch a2 m1 id
         else if tg == (10 : UInt32) then
           matExportExprToScratchMemo names keyToCid lvls pt lps inertMask epoch fuel a0.toNat a memo
         else if tg == (11 : UInt32) then (2, a, memo, nullHandle)
@@ -1594,53 +1682,99 @@ def matExportExprToScratchMemo (names : ExportNameTable) (keyToCid : KeyTrie .an
 
 /-! ## NDJSON Ingestion State (Synchronized `ConIxEnv` + Verified `IxCK.Native` Phase A!) -/
 
+/-- Zero-allocation lightweight empty `FinalHEnv .anon` for failed/uninitialized descriptors. -/
+def emptyFinalHEnv0 : FinalHEnv .anon :=
+  { roles := #[], table := ⟨#[], #[], #[], #[], 0, 0, 0⟩,
+    hasNat := false, hasStr := false, hasPUnit := false, natOps := false }
+
 structure ExportLoadState where
-  status        : UInt32 := arenaAccept  -- `0 = OK`, `1 = REJECT`, `2 = DECLINE`
-  hasMeta       : Bool   := false
-  allowAxioms   : Bool   := false
-  phaseADeclined : Bool  := false        -- semantic decline occurred; remaining lines still syntax-checked!
-  inertDeclMask : UInt32 := 0            -- bitmask of declared inert constants (`sorryAx`, etc.)
-  nextUserCid   : UInt32 := cidFirstUser
-  declSeq       : UInt32 := 0
-  curCaps       : UInt32 := 0
-  natOpCount    : UInt32 := 0
-  natOpBits     : UInt32 := 0
-  names         : ExportNameTable  := ExportNameTable.empty 256
-  levels        : ExportLevelTable := ExportLevelTable.empty 128
-  proofTbl      : ProofExportTable := ProofExportTable.empty 256
-  env           : ConIxEnv         := ConIxEnv.empty 128 256
+  status        : UInt32
+  hasMeta       : Bool
+  allowAxioms   : Bool
+  phaseADeclined : Bool
+  inertDeclMask : UInt32
+  nextUserCid   : UInt32
+  declSeq       : UInt32
+  curCaps       : UInt32
+  natOpCount    : UInt32
+  natOpBits     : UInt32
+  names         : ExportNameTable
+  levels        : ExportLevelTable
+  proofTbl      : ProofExportTable
+  env           : ConIxEnv
   -- Verified `IxCK.Kernel.Checker.Native` Phase-A state (exact slot lockstep: `declSeq == nativeLimit`)
-  nativeCtx     : FinalHEnv .anon  := FinalHEnv.empty 256 true
-  nativeLimit   : Nat              := 0
-  nativeTrie    : FinalTrie .anon  := KeyTrie.empty
-  nativeCache   : CheckCache .anon := CheckCache.empty 256 512 512 128
-  nativeLC      : LiftCache .anon  := LiftCache.empty 256
-  nativeUC      : UnliftCache .anon := UnliftCache.empty 256
-  keyToCid      : KeyTrie .anon ConstId := KeyTrie.empty
-  taskNs        : Array UInt32     := emptyU32 64
-  taskLpsOff    : Array UInt32     := emptyU32 64
-  taskLpsLen    : Array UInt32     := emptyU32 64
-  taskLpsPool   : Array UInt32     := emptyU32 64
-  taskInertMask : Array UInt32     := emptyU32 64
-  taskTyH       : Array (HExpr .anon) := #[]
-  taskValH      : Array (HExpr .anon) := #[]
-  perm          : Array UInt32     := emptyU32 0
-  deriving Inhabited
+  nativeCtx     : FinalHEnv .anon
+  nativeLimit   : Nat
+  nativeTrie    : FinalTrie .anon
+  nativeCache   : CheckCache .anon
+  nativeLC      : LiftCache .anon
+  nativeUC      : UnliftCache .anon
+  keyToCid      : KeyTrie .anon ConstId
+  taskNs        : Array UInt32
+  taskLpsOff    : Array UInt32
+  taskLpsLen    : Array UInt32
+  taskLpsPool   : Array UInt32
+  taskInertMask : Array UInt32
+  taskTyH       : Array (HExpr .anon)
+  taskValH      : Array (HExpr .anon)
+  perm          : Array UInt32
 
-/-- Built-in `.defeq` evidence for the 7 structural `Nat` operations (`Nat.pred..Nat.ble`).
-`IxCK.Kernel.Checker.Native` actually checks each recurrence via `certifyNatEqsCached`! -/
-def mkDefeqEvidenceList : Nat → List (Evidence (Key .anon × Expr .anon))
-  | 0 => []
-  | n + 1 => .defeq :: mkDefeqEvidenceList n
+/-- Centralized 28-field `ExportLoadState` update helpers (56 ANF nodes > `smallCap = 16`,
+zero `.fn`/`.app`, so `DictSpec` never re-inlines 56-node struct copies across ~250 error/update arms). -/
+def rejectSt (st : ExportLoadState) : ExportLoadState := { st with status := arenaReject }
+def declineSt (st : ExportLoadState) : ExportLoadState := { st with status := arenaDecline }
+def setStStatus (st : ExportLoadState) (s : UInt32) : ExportLoadState := { st with status := s }
+def setStNames (st : ExportLoadState) (nt : ExportNameTable) : ExportLoadState := { st with names := nt }
+def setStLevels (st : ExportLoadState) (lv : ExportLevelTable) : ExportLoadState := { st with levels := lv }
+def setStProofTbl (st : ExportLoadState) (pt : ProofExportTable) : ExportLoadState := { st with proofTbl := pt }
+def setStEnv (st : ExportLoadState) (e : ConIxEnv) : ExportLoadState := { st with env := e }
 
-def structuralNatEvidences : Evidences .anon :=
-  [ (.natPred, mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natPred)).length),
-    (.natAdd,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natAdd)).length),
-    (.natSub,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natSub)).length),
-    (.natMul,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natMul)).length),
-    (.natPow,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natPow)).length),
-    (.natBeq,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natBeq)).length),
-    (.natBle,  mkDefeqEvidenceList (natOpEquationsFO (md := .anon) 0 (.role .natBle)).length) ]
+/-- Single centralized factory for `ExportLoadState` (avoids duplicating heavy `.empty`
+initializers into `Inhabited` defaults and every error return path). -/
+def ExportLoadState.mkInitBody (allowAxioms : Bool) (small : Bool := false) :
+    ExportLoadState :=
+  let c1 := if small then 16 else 256
+  let c2 := if small then 16 else 128
+  let c3 := if small then 32 else 256
+  let c4 := if small then 16 else 512
+  let cT := if small then 8 else 64
+  { status        := arenaAccept
+    hasMeta       := false
+    allowAxioms   := allowAxioms
+    phaseADeclined := false
+    inertDeclMask := 0
+    nextUserCid   := cidFirstUser
+    declSeq       := 0
+    curCaps       := 0
+    natOpCount    := 0
+    natOpBits     := 0
+    names         := ExportNameTable.empty c1
+    levels        := ExportLevelTable.empty c2
+    proofTbl      := ProofExportTable.empty c1
+    env           := ConIxEnv.empty c2 c3
+    nativeCtx     := FinalHEnv.empty c1 true
+    nativeLimit   := 0
+    nativeTrie    := KeyTrie.empty
+    nativeCache   := CheckCache.empty c1 c4 c4 c2
+    nativeLC      := LiftCache.empty c1
+    nativeUC      := UnliftCache.empty c1
+    keyToCid      := KeyTrie.empty
+    taskNs        := emptyU32 cT
+    taskLpsOff    := emptyU32 cT
+    taskLpsLen    := emptyU32 cT
+    taskLpsPool   := emptyU32 cT
+    taskInertMask := emptyU32 cT
+    taskTyH       := #[]
+    taskValH      := #[]
+    perm          := #[] }
+
+def ExportLoadState.mkInitGo (allowAxioms small : Bool) : Nat → ExportLoadState
+  | 0 => ExportLoadState.mkInitBody allowAxioms small
+  | r + 1 => ExportLoadState.mkInitGo allowAxioms small r
+
+@[inline] def ExportLoadState.mkInit (allowAxioms : Bool) (small : Bool := false) :
+    ExportLoadState :=
+  ExportLoadState.mkInitGo allowAxioms small 0
 
 /-- Recompute monotone `curCaps` strictly from verified `nativeCtx` at `nativeLimit`
 (anti-spoofing `F-016`: `capBitNat`/`capBitStr` ONLY flip on after structural certification!). -/
@@ -1679,39 +1813,42 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
     (declLim : UInt32) (ng : UInt32) : ExportLoadState :=
   match ci with
   | .projInfo tbl =>
-    match st.keyToCid.find? tbl.structName, st.keyToCid.find? tbl.ctor with
-    | some sCid, some cCid =>
-      let (l1, sSortId) := st.env.levels.internLevel tbl.structSort
-      let env0 := { st.env with levels := l1 }
-      let rec intBodies : Nat → Nat → ConIxEnv → Array ExprId → Bool × ConIxEnv × Array ExprId
-        | 0, _, env, acc => (true, env, acc)
-        | r + 1, i, env, acc =>
-          if Nat.ble tbl.bodies.size i then (true, env, acc)
-          else
-            let bH := HExpr.ofExpr (tbl.bodies.getD i (.sort .zero))
-            let (okB, env1, bid, _) := internKernelHExprToEnv st.keyToCid 8192 bH env 0
-            if !okB then (false, env1, acc)
-            else intBodies r (i + 1) env1 (acc.push bid)
-      let (okB, env1, bodyIds) := intBodies tbl.bodies.size 0 env0 (emptyU32 tbl.bodies.size)
-      if !okB then st
-      else
-        let rec intGuards : List Level → EnvLevelSoA → Array LevelId → Bool × EnvLevelSoA × Array LevelId
-          | [], el, acc => (true, el, acc)
-          | g :: gs, el, acc =>
-            let (el1, gid) := el.internLevel g
-            if isSentinel32 gid then (false, el1, acc)
-            else intGuards gs el1 (acc.push gid)
-        let (okG, l2, guardIds) := intGuards tbl.guards env1.levels (emptyU32 tbl.guards.length)
-        if !okG then st
+    match st.keyToCid.find? tbl.structName with
+    | none => st
+    | some sCid =>
+      match st.keyToCid.find? tbl.ctor with
+      | none => st
+      | some cCid =>
+        let (l1, sSortId) := st.env.levels.internLevel tbl.structSort
+        let env0 := { st.env with levels := l1 }
+        let rec intBodies : Nat → Nat → ConIxEnv → Array ExprId → Bool × ConIxEnv × Array ExprId
+          | 0, _, env, acc => (true, env, acc)
+          | r + 1, i, env, acc =>
+            if Nat.ble tbl.bodies.size i then (true, env, acc)
+            else
+              let bH := HExpr.ofExpr (tbl.bodies.getD i (.sort .zero))
+              let (okB, env1, bid, _) := internKernelHExprToEnv st.keyToCid 8192 bH env 0
+              if !okB then (false, env1, acc)
+              else intBodies r (i + 1) env1 (acc.push bid)
+        let (okB, env1, bodyIds) := intBodies tbl.bodies.size 0 env0 (emptyU32 tbl.bodies.size)
+        if !okB then st
         else
-          let env2 := { env1 with levels := l2 }
-          let (pt', ptIdx) := env2.projTbls.pushTable sCid cCid
-            (UInt32.ofNat tbl.levelParams.length) (UInt32.ofNat tbl.numParams)
-            sSortId bodyIds guardIds
-          let cs := env2.consts
-          let cs' := { cs with aux1 := cs.aux1.setIfInBounds sCid.toNat ptIdx }
-          { st with env := { env2 with projTbls := pt', consts := cs' } }
-    | _, _ => st
+          let rec intGuards : List Level → EnvLevelSoA → Array LevelId → Bool × EnvLevelSoA × Array LevelId
+            | [], el, acc => (true, el, acc)
+            | g :: gs, el, acc =>
+              let (el1, gid) := el.internLevel g
+              if isSentinel32 gid then (false, el1, acc)
+              else intGuards gs el1 (acc.push gid)
+          let (okG, l2, guardIds) := intGuards tbl.guards env1.levels (emptyU32 tbl.guards.length)
+          if !okG then st
+          else
+            let env2 := { env1 with levels := l2 }
+            let (pt', ptIdx) := env2.projTbls.pushTable sCid cCid
+              (UInt32.ofNat tbl.levelParams.length) (UInt32.ofNat tbl.numParams)
+              sSortId bodyIds guardIds
+            let cs := env2.consts
+            let cs' := { cs with aux1 := cs.aux1.setIfInBounds sCid.toNat ptIdx }
+            { st with env := { env2 with projTbls := pt', consts := cs' } }
   | _ =>
     let cv := ci.toConstantVal
     let (st1, cid) := ensureCidForKey st cv.name
@@ -1731,19 +1868,28 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
         (if caps.ruleK then indCapRuleK else 0)
       let env2 := installConstWithMasks env1 cid cv.name ckindInd hintOpaque false
         nLvls safeTyId nullHandle cBits 0 declLim myKey st1.curCaps
-      { st1 with env := env2 }
+      setStEnv st1 env2
     | .ctorInfo _ nP nF =>
       let indCid := match hciOpt with
-        | some (.ctorInfo _ _ _ (some ik) _) => (st1.keyToCid.find? ik).getD 0
-        | _ => 0
+        | none => 0
+        | some hci =>
+          match hci with
+          | .ctorInfo _ _ _ ikOpt _ =>
+            match ikOpt with
+            | some ik => (st1.keyToCid.find? ik).getD 0
+            | none => 0
+          | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .indInfo _ _ | .recInfo _ _ _ _ _ | .projInfo _ => 0
       let a0 := packHiLo16 (UInt32.ofNat nP) (UInt32.ofNat nF)
       let env2 := installConstWithMasks env1 cid cv.name ckindCtor hintOpaque false
         nLvls safeTyId nullHandle a0 indCid declLim myKey st1.curCaps
-      { st1 with env := env2 }
+      setStEnv st1 env2
     | .recInfo _ mI rP _ =>
       let hRules : List (HRecRule .anon) := match hciOpt with
-        | some (.recInfo _ _ _ rs _) => rs
-        | _ => []
+        | none => []
+        | some hci =>
+          match hci with
+          | .recInfo _ _ _ rs _ => rs
+          | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .indInfo _ _ | .ctorInfo _ _ _ _ _ | .projInfo _ => []
       let rStart := UInt32.ofNat env1.recRules.size
       let rec pushRules : List (HRecRule .anon) → ConIxEnv → UInt32 → Bool × ConIxEnv × UInt32
         | [], env, cnt => (true, env, cnt)
@@ -1755,7 +1901,7 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
             if !okR then (false, env', cnt)
             else
               let fl : UInt32 :=
-                (match rl.fire with | .inert => rflagInert | _ => rflagPlain) |||
+                (match rl.fire with | .inert => rflagInert | .plain => rflagPlain | .nested _ _ => rflagPlain) |||
                 (if rl.k then rflagIsK else 0) |||
                 (if rl.eta then rflagIsEta else 0) |||
                 (if rl.paramsBlind then rflagParamsBlind else 0)
@@ -1767,15 +1913,18 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
       let a1 := if okRs then packRecRulesSlice rStart rCnt else 0
       let env3 := installConstWithMasks env2 cid cv.name ckindRec hintOpaque false
         nLvls safeTyId nullHandle a0 a1 declLim myKey st1.curCaps
-      { st1 with env := env3 }
+      setStEnv st1 env3
     | .axiomInfo _ =>
       let env2 := installConstWithMasks env1 cid cv.name ckindAxiom hintOpaque false
         nLvls safeTyId nullHandle 0 0 declLim myKey st1.curCaps
-      { st1 with env := env2 }
+      setStEnv st1 env2
     | .defnInfo _ val hint =>
       let valH := match hciOpt with
-        | some (.defnInfo _ vh _) => vh
-        | _ => HExpr.ofExpr val
+        | none => HExpr.ofExpr val
+        | some hci =>
+          match hci with
+          | .defnInfo _ vh _ => vh
+          | .axiomInfo _ | .thmInfo _ _ | .indInfo _ _ | .ctorInfo _ _ _ _ _ | .recInfo _ _ _ _ _ | .projInfo _ => HExpr.ofExpr val
       let (okV, env2, valId, dm2) := internKernelHExprToEnv st1.keyToCid 16384 valH env1 dm1
       let safeValId := if okV then valId else nullHandle
       let (hKind, hHeight) := match hint with
@@ -1784,11 +1933,11 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
         | .opaque => (hintOpaque, (0 : UInt32))
       let env3 := installConstWithMasks env2 cid cv.name ckindDefn hKind okV
         nLvls safeTyId safeValId hHeight 0 declLim (computeSchedKey declLim ng dm2) st1.curCaps
-      { st1 with env := env3 }
+      setStEnv st1 env3
     | .thmInfo _ _ =>
       let env2 := installConstWithMasks env1 cid cv.name ckindThm hintOpaque false
         nLvls safeTyId nullHandle 0 0 declLim myKey st1.curCaps
-      { st1 with env := env2 }
+      setStEnv st1 env2
     | .projInfo _ => st1
 
 /-- Mirror a chronological list of verified constants into `ConIxEnv` starting at `startLim`,
@@ -1819,12 +1968,12 @@ def extractNameSlotArrLoop (names : ExportNameTable) (elems : Array JVal) :
   | rem + 1, i, acc =>
     if Nat.ble elems.size i then (true, acc)
     else
-      match elems.getD i .jNull with
-      | .jNat extNm =>
+      match jValToNat? (elems.getD i .jNull) with
+      | some extNm =>
         let sl := names.idMap.getSlot extNm
         if sl == notFound32 then (false, acc)
         else extractNameSlotArrLoop names elems rem (i + 1) (acc.push sl)
-      | _ => (false, acc)
+      | none => (false, acc)
 
 def extractLevelSlotArrLoop (lvls : ExportLevelTable) (elems : Array JVal) :
     Nat → Nat → Array UInt32 → Bool × Array UInt32
@@ -1832,133 +1981,12 @@ def extractLevelSlotArrLoop (lvls : ExportLevelTable) (elems : Array JVal) :
   | rem + 1, i, acc =>
     if Nat.ble elems.size i then (true, acc)
     else
-      match elems.getD i .jNull with
-      | .jNat extLv =>
+      match jValToNat? (elems.getD i .jNull) with
+      | some extLv =>
         let sl := lvls.idMap.getSlot extLv
         if sl == notFound32 then (false, acc)
         else extractLevelSlotArrLoop lvls elems rem (i + 1) (acc.push sl)
-      | _ => (false, acc)
-
-/-- Fast-path byte-template matcher for canonical dense `{"in":N,"str":{"pre":P,"str":"..."}}`
-and `{"in":N,"num":{"pre":P,"i":M}}`. Falls through (`none`) on gaps or non-canonical JSON. -/
-def tryFastNameLine (st : ExportLoadState) (bs : Array UInt8) (s e : Nat) :
-    Option ExportLoadState :=
-  if !st.names.idMap.isDenseOnly then none
-  else if !matchBytesAt bs #[0x7B, 0x22, 0x69, 0x6E, 0x22, 0x3A] e s then none
-  else
-    let (okIdx, idx, p1) := parseJsonNat bs e (s + 6) 16
-    if !okIdx || !Nat.beq idx st.names.idMap.dense.size then none
-    else if matchBytesAt bs #[0x2C, 0x22, 0x73, 0x74, 0x72, 0x22, 0x3A, 0x7B, 0x22, 0x70, 0x72, 0x65, 0x22, 0x3A] e p1 then
-      let (okPre, pre, p2) := parseJsonNat bs e (p1 + 14) 16
-      if !okPre || !Nat.blt pre st.names.idMap.dense.size then none
-      else if !matchBytesAt bs #[0x2C, 0x22, 0x73, 0x74, 0x72, 0x22, 0x3A] e p2 then none
-      else
-        let (okS, so, sl, p3) := parseSimpleJsonStr bs e (p2 + 7)
-        if !okS || !matchBytesAt bs #[0x7D, 0x7D] e p3 || !Nat.beq (p3 + 2) e then none
-        else
-          let (okB, nms') := st.names.bindStr idx pre (bsSliceU8 bs so sl)
-          if !okB then some { st with status := arenaReject }
-          else some { st with names := nms' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x6E, 0x75, 0x6D, 0x22, 0x3A, 0x7B, 0x22, 0x70, 0x72, 0x65, 0x22, 0x3A] e p1 then
-      let (okPre, pre, p2) := parseJsonNat bs e (p1 + 14) 16
-      if !okPre || !Nat.blt pre st.names.idMap.dense.size then none
-      else if !matchBytesAt bs #[0x2C, 0x22, 0x69, 0x22, 0x3A] e p2 then none
-      else
-        let (okN, nv, p3) := parseJsonNat bs e (p2 + 5) 20
-        if !okN || !matchBytesAt bs #[0x7D, 0x7D] e p3 || !Nat.beq (p3 + 2) e then none
-        else
-          let (okB, nms') := st.names.bindNum idx pre nv
-          if !okB then some { st with status := arenaReject }
-          else some { st with names := nms' }
-    else none
-
-/-- Fast-path byte-template matcher for canonical dense `{"il":N,"succ":A}` / `max` / `imax` / `param`. -/
-def tryFastLevelLine (st : ExportLoadState) (bs : Array UInt8) (s e : Nat) :
-    Option ExportLoadState :=
-  if !st.levels.idMap.isDenseOnly || !st.names.idMap.isDenseOnly then none
-  else if !matchBytesAt bs #[0x7B, 0x22, 0x69, 0x6C, 0x22, 0x3A] e s then none
-  else
-    let (okIdx, idx, p1) := parseJsonNat bs e (s + 6) 16
-    if !okIdx || !Nat.beq idx st.levels.idMap.dense.size then none
-    else if matchBytesAt bs #[0x2C, 0x22, 0x73, 0x75, 0x63, 0x63, 0x22, 0x3A] e p1 then
-      let (okA, a, p2) := parseJsonNat bs e (p1 + 8) 16
-      let aSl := st.levels.idMap.getSlot a
-      if !okA || aSl == notFound32 || !matchBytesAt bs #[0x7D] e p2 || !Nat.beq (p2 + 1) e then none
-      else
-        let (okB, ls') := st.levels.bindLevel idx 1 aSl 0
-        if !okB then some { st with status := arenaReject } else some { st with levels := ls' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x70, 0x61, 0x72, 0x61, 0x6D, 0x22, 0x3A] e p1 then
-      let (okA, a, p2) := parseJsonNat bs e (p1 + 9) 16
-      let aSl := st.names.idMap.getSlot a
-      if !okA || aSl == notFound32 || !matchBytesAt bs #[0x7D] e p2 || !Nat.beq (p2 + 1) e then none
-      else
-        let (okB, ls') := st.levels.bindLevel idx 4 aSl 0
-        if !okB then some { st with status := arenaReject } else some { st with levels := ls' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x6D, 0x61, 0x78, 0x22, 0x3A, 0x5B] e p1 then
-      let (okA, a, p2) := parseJsonNat bs e (p1 + 8) 16
-      let aSl := st.levels.idMap.getSlot a
-      if !okA || aSl == notFound32 || bs.getD p2 0 != (0x2C : UInt8) then none
-      else
-        let (okB, b, p3) := parseJsonNat bs e (p2 + 1) 16
-        let bSl := st.levels.idMap.getSlot b
-        if !okB || bSl == notFound32 || !matchBytesAt bs #[0x5D, 0x7D] e p3 || !Nat.beq (p3 + 2) e then none
-        else
-          let (okI, ls') := st.levels.bindLevel idx 2 aSl bSl
-          if !okI then some { st with status := arenaReject } else some { st with levels := ls' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x69, 0x6D, 0x61, 0x78, 0x22, 0x3A, 0x5B] e p1 then
-      let (okA, a, p2) := parseJsonNat bs e (p1 + 9) 16
-      let aSl := st.levels.idMap.getSlot a
-      if !okA || aSl == notFound32 || bs.getD p2 0 != (0x2C : UInt8) then none
-      else
-        let (okB, b, p3) := parseJsonNat bs e (p2 + 1) 16
-        let bSl := st.levels.idMap.getSlot b
-        if !okB || bSl == notFound32 || !matchBytesAt bs #[0x5D, 0x7D] e p3 || !Nat.beq (p3 + 2) e then none
-        else
-          let (okI, ls') := st.levels.bindLevel idx 3 aSl bSl
-          if !okI then some { st with status := arenaReject } else some { st with levels := ls' }
-    else none
-
-/-- Fast-path byte-template matcher for canonical dense `{"ie":N,"bvar":K}` / `"sort":U` / `"app":...` / `"natVal":...`. -/
-def tryFastExprLine (st : ExportLoadState) (bs : Array UInt8) (s e : Nat) :
-    Option ExportLoadState :=
-  if !st.proofTbl.idMap.isDenseOnly || !st.levels.idMap.isDenseOnly then none
-  else if !matchBytesAt bs #[0x7B, 0x22, 0x69, 0x65, 0x22, 0x3A] e s then none
-  else
-    let (okIdx, idx, p1) := parseJsonNat bs e (s + 6) 16
-    if !okIdx || !Nat.beq idx st.proofTbl.idMap.dense.size then none
-    else if matchBytesAt bs #[0x2C, 0x22, 0x62, 0x76, 0x61, 0x72, 0x22, 0x3A] e p1 then
-      let (okB, bv, p2) := parseJsonNat bs e (p1 + 8) 16
-      if !okB || !matchBytesAt bs #[0x7D] e p2 || !Nat.beq (p2 + 1) e then none
-      else
-        let (okI, pt') := st.proofTbl.bindNode idx 0 (UInt32.ofNat bv) 0
-        if !okI then some { st with status := arenaReject } else some { st with proofTbl := pt' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x73, 0x6F, 0x72, 0x74, 0x22, 0x3A] e p1 then
-      let (okU, u, p2) := parseJsonNat bs e (p1 + 8) 16
-      let uSl := st.levels.idMap.getSlot u
-      if !okU || uSl == notFound32 || !matchBytesAt bs #[0x7D] e p2 || !Nat.beq (p2 + 1) e then none
-      else
-        let (okI, pt') := st.proofTbl.bindNode idx 1 uSl 0
-        if !okI then some { st with status := arenaReject } else some { st with proofTbl := pt' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x61, 0x70, 0x70, 0x22, 0x3A, 0x7B, 0x22, 0x66, 0x6E, 0x22, 0x3A] e p1 then
-      let (okF, f, p2) := parseJsonNat bs e (p1 + 13) 16
-      let fSl := st.proofTbl.idMap.getSlot f
-      if !okF || fSl == notFound32 || !matchBytesAt bs #[0x2C, 0x22, 0x61, 0x72, 0x67, 0x22, 0x3A] e p2 then none
-      else
-        let (okA, a, p3) := parseJsonNat bs e (p2 + 7) 16
-        let aSl := st.proofTbl.idMap.getSlot a
-        if !okA || aSl == notFound32 || !matchBytesAt bs #[0x7D, 0x7D] e p3 || !Nat.beq (p3 + 2) e then none
-        else
-          let (okI, pt') := st.proofTbl.bindNode idx 3 fSl aSl
-          if !okI then some { st with status := arenaReject } else some { st with proofTbl := pt' }
-    else if matchBytesAt bs #[0x2C, 0x22, 0x6E, 0x61, 0x74, 0x56, 0x61, 0x6C, 0x22, 0x3A] e p1 then
-      let (okN, v, p2) := parseQuotedBigNat bs e (p1 + 10)
-      if !okN || !matchBytesAt bs #[0x7D] e p2 || !Nat.beq (p2 + 1) e then none
-      else
-        let pIdx := st.proofTbl.natPool.size
-        let pt1 := { st.proofTbl with natPool := st.proofTbl.natPool.push v }
-        let (okI, pt2) := pt1.bindNode idx 8 (UInt32.ofNat pIdx) 0
-        if !okI then some { st with status := arenaReject } else some { st with proofTbl := pt2 }
-    else none
+      | none => (false, acc)
 
 /-! ## JSON Object Record Handlers (`meta`, `in`, `il`, `ie`) -/
 
@@ -1966,100 +1994,122 @@ def tryFastExprLine (st : ExportLoadState) (bs : Array UInt8) (s e : Nat) :
 `"hand-crafted"`), gating strictly on `format.version ∈ {"3.1.0", "3.2.0"}` when `format`
 is present (`arenaDecline = 2` on unsupported format version!). -/
 def processExportMeta (st : ExportLoadState) (body : JVal) : ExportLoadState :=
-  match body with
-  | .jObj fs =>
+  match jValToObj? body with
+  | some fs =>
     let expOk : Bool :=
       match jObjGet? fs kExporter with
-      | some (.jObj ef) =>
-        match jObjGet? ef kName with
-        | some (.jStr expName) => Nat.blt 0 expName.size
-        | none => true
-        | _ => false
-      | some (.jStr expName) => Nat.blt 0 expName.size
       | none => true
-      | _ => false
-    if !expOk then { st with status := arenaReject }
+      | some ev =>
+        match jValToObj? ev with
+        | some ef =>
+          match jObjGet? ef kName with
+          | none => true
+          | some nv =>
+            match jValToStr? nv with
+            | some expName => Nat.blt 0 expName.size
+            | none => false
+        | none =>
+          match jValToStr? ev with
+          | some expName => Nat.blt 0 expName.size
+          | none => false
+    if !expOk then rejectSt st
     else
       match jObjGet? fs kFormat with
       | none => { st with hasMeta := true }
-      | some (.jObj ff) =>
-        match jObjGet? ff kVersion with
-        | some (.jStr fmtVer) =>
-          if eqBytesArr fmtVer kVer310 || eqBytesArr fmtVer kVer320 then
-            { st with hasMeta := true }
-          else
-            { st with status := arenaDecline }
-        | _ => { st with status := arenaReject }
-      | _ => { st with status := arenaReject }
-  | _ => { st with status := arenaReject }
+      | some fv =>
+        match jValToObj? fv with
+        | some ff =>
+          match jObjGetStr? ff kVersion with
+          | some fmtVer =>
+            if eqBytesKey fmtVer kVer310 || eqBytesKey fmtVer kVer320 then
+              { st with hasMeta := true }
+            else
+              declineSt st
+          | none => rejectSt st
+        | none => rejectSt st
+  | none => rejectSt st
 
 def processExportNameObj (st : ExportLoadState) (fs : Array (Array UInt8 × JVal)) :
     ExportLoadState :=
-  if !jObjKeysAllowedAndNodup fs #[kIn, kStr, kNum] then { st with status := arenaReject }
-  else
-  match jObjGet? fs kIn with
-  | some (.jNat extId) =>
-    match jObjGet? fs kStr, jObjGet? fs kNum with
-    | some (.jObj sf), none =>
-      if !jObjKeysAllowedAndNodup sf #[kPre, kStr] then { st with status := arenaReject }
-      else match jObjGet? sf kPre, jObjGet? sf kStr with
-      | some (.jNat preExt), some (.jStr seg) =>
-        let (ok, nms') := st.names.bindStr extId preExt seg
-        if ok then { st with names := nms' } else { st with status := arenaReject }
-      | _, _ => { st with status := arenaReject }
-    | none, some (.jObj nf) =>
-      if !jObjKeysAllowedAndNodup nf #[kPre, kI] then { st with status := arenaReject }
-      else match jObjGet? nf kPre, jObjGet? nf kI with
-      | some (.jNat preExt), some (.jNat nv) =>
-        let (ok, nms') := st.names.bindNum extId preExt nv
-        if ok then { st with names := nms' } else { st with status := arenaReject }
-      | _, _ => { st with status := arenaReject }
-    | _, _ => { st with status := arenaReject }
-  | _ => { st with status := arenaReject }
+  if !jObjKeysAllowedAndNodup fs #[kIn, kStr, kNum] then rejectSt st
+  else match jObjGetNat? fs kIn with
+  | none => rejectSt st
+  | some extId =>
+    let hasStr := (jObjGet? fs kStr).isSome
+    let hasNum := (jObjGet? fs kNum).isSome
+    if hasStr && !hasNum then
+      match jObjGetObj? fs kStr with
+      | none => rejectSt st
+      | some sf =>
+        if !jObjKeysAllowedAndNodup sf #[kPre, kStr] then rejectSt st
+        else match jObjGetNat? sf kPre with
+        | none => rejectSt st
+        | some preExt =>
+          match jObjGetStr? sf kStr with
+          | none => rejectSt st
+          | some seg =>
+            let (ok, nms') := st.names.bindStr extId preExt seg
+            if ok then { st with names := nms' } else rejectSt st
+    else if !hasStr && hasNum then
+      match jObjGetObj? fs kNum with
+      | none => rejectSt st
+      | some nf =>
+        if !jObjKeysAllowedAndNodup nf #[kPre, kI] then rejectSt st
+        else match jObjGetNat? nf kPre with
+        | none => rejectSt st
+        | some preExt =>
+          match jObjGetNat? nf kI with
+          | none => rejectSt st
+          | some nv =>
+            let (ok, nms') := st.names.bindNum extId preExt nv
+            if ok then { st with names := nms' } else rejectSt st
+    else rejectSt st
+
+def processExportLevelPair (st : ExportLoadState) (extId : Nat) (tag : UInt32) (arr : Array JVal) :
+    ExportLoadState :=
+  if !Nat.beq arr.size 2 then rejectSt st
+  else match jValToNat? (arr.getD 0 .jNull) with
+  | none => rejectSt st
+  | some a =>
+    match jValToNat? (arr.getD 1 .jNull) with
+    | none => rejectSt st
+    | some b =>
+      let aSl := st.levels.idMap.getSlot a
+      let bSl := st.levels.idMap.getSlot b
+      if aSl == notFound32 || bSl == notFound32 then rejectSt st
+      else
+        let (ok, ls') := st.levels.bindLevel extId tag aSl bSl
+        if ok then { st with levels := ls' } else rejectSt st
 
 def processExportLevelObj (st : ExportLoadState) (fs : Array (Array UInt8 × JVal)) :
     ExportLoadState :=
-  if !jObjKeysAllowedAndNodup fs #[kIl, kSucc, kMax, kIMax, kParam] then { st with status := arenaReject }
-  else
-  match jObjGet? fs kIl with
-  | some (.jNat extId) =>
-    match jObjGet? fs kSucc, jObjGet? fs kMax, jObjGet? fs kIMax, jObjGet? fs kParam with
-    | some (.jNat a), none, none, none =>
+  if !Nat.beq fs.size 2 || !jObjKeysAllowedAndNodup fs #[kIl, kSucc, kMax, kIMax, kParam] then
+    rejectSt st
+  else match jObjGetNat? fs kIl with
+  | none => rejectSt st
+  | some extId =>
+    match jObjGetNat? fs kSucc with
+    | some a =>
       let aSl := st.levels.idMap.getSlot a
-      if aSl == notFound32 then { st with status := arenaReject }
+      if aSl == notFound32 then rejectSt st
       else
         let (ok, ls') := st.levels.bindLevel extId 1 aSl 0
-        if ok then { st with levels := ls' } else { st with status := arenaReject }
-    | none, some (.jArr arr), none, none =>
-      if !Nat.beq arr.size 2 then { st with status := arenaReject }
-      else match arr.getD 0 .jNull, arr.getD 1 .jNull with
-        | .jNat a, .jNat b =>
-          let aSl := st.levels.idMap.getSlot a
-          let bSl := st.levels.idMap.getSlot b
-          if aSl == notFound32 || bSl == notFound32 then { st with status := arenaReject }
-          else
-            let (ok, ls') := st.levels.bindLevel extId 2 aSl bSl
-            if ok then { st with levels := ls' } else { st with status := arenaReject }
-        | _, _ => { st with status := arenaReject }
-    | none, none, some (.jArr arr), none =>
-      if !Nat.beq arr.size 2 then { st with status := arenaReject }
-      else match arr.getD 0 .jNull, arr.getD 1 .jNull with
-        | .jNat a, .jNat b =>
-          let aSl := st.levels.idMap.getSlot a
-          let bSl := st.levels.idMap.getSlot b
-          if aSl == notFound32 || bSl == notFound32 then { st with status := arenaReject }
-          else
-            let (ok, ls') := st.levels.bindLevel extId 3 aSl bSl
-            if ok then { st with levels := ls' } else { st with status := arenaReject }
-        | _, _ => { st with status := arenaReject }
-    | none, none, none, some (.jNat nm) =>
-      let nmSl := st.names.idMap.getSlot nm
-      if nmSl == notFound32 then { st with status := arenaReject }
-      else
-        let (ok, ls') := st.levels.bindLevel extId 4 nmSl 0
-        if ok then { st with levels := ls' } else { st with status := arenaReject }
-    | _, _, _, _ => { st with status := arenaReject }
-  | _ => { st with status := arenaReject }
+        if ok then { st with levels := ls' } else rejectSt st
+    | none =>
+      match jObjGetArr? fs kMax with
+      | some arr => processExportLevelPair st extId 2 arr
+      | none =>
+        match jObjGetArr? fs kIMax with
+        | some arr => processExportLevelPair st extId 3 arr
+        | none =>
+          match jObjGetNat? fs kParam with
+          | some nm =>
+            let nmSl := st.names.idMap.getSlot nm
+            if nmSl == notFound32 then rejectSt st
+            else
+              let (ok, ls') := st.levels.bindLevel extId 4 nmSl 0
+              if ok then { st with levels := ls' } else rejectSt st
+          | none => rejectSt st
 
 def isValidHexByteStrLoop (bs : Array UInt8) : Nat → Nat → Bool
   | 0, _ => true
@@ -2073,168 +2123,226 @@ def isValidHexByteStrLoop (bs : Array UInt8) : Nat → Nat → Bool
       if !isLowerHex then false
       else isValidHexByteStrLoop bs rem (i + 1)
 
-def processExportExprObj (st : ExportLoadState) (fs : Array (Array UInt8 × JVal)) :
+def processExportExprConst (st : ExportLoadState) (extId : Nat) (cf : Array (Array UInt8 × JVal)) :
     ExportLoadState :=
-  if !Nat.beq fs.size 2 then { st with status := arenaReject }
-  else
-  match jObjGet? fs kIe with
-  | some (.jNat extId) =>
-    if st.proofTbl.idMap.getSlot extId != notFound32 then { st with status := arenaReject }
-    else if let some (.jNat bv) := jObjGet? fs kBVar then
-      let (ok, pt') := st.proofTbl.bindNode extId 0 (UInt32.ofNat bv) 0
-      if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-    else if let some (.jNat u) := jObjGet? fs kSort then
-      let uSl := st.levels.idMap.getSlot u
-      if uSl == notFound32 then { st with status := arenaReject }
+  if !jObjKeysAllowedAndNodup cf #[kName, kUs] then rejectSt st
+  else match jObjGetNat? cf kName with
+  | none => rejectSt st
+  | some nm =>
+    match jObjGetArr? cf kUs with
+    | none => rejectSt st
+    | some usArr =>
+      let nmSl := st.names.idMap.getSlot nm
+      if nmSl == notFound32 then rejectSt st
       else
-        let (ok, pt') := st.proofTbl.bindNode extId 1 uSl 0
-        if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-    else if let some (.jObj cf) := jObjGet? fs kConst then
-      if !jObjKeysAllowedAndNodup cf #[kName, kUs] then { st with status := arenaReject }
-      else match jObjGet? cf kName, jObjGet? cf kUs with
-      | some (.jNat nm), some (.jArr usArr) =>
-        let nmSl := st.names.idMap.getSlot nm
-        if nmSl == notFound32 then { st with status := arenaReject }
+        let (okU, us) := extractLevelSlotArrLoop st.levels usArr usArr.size 0 (emptyU32 usArr.size)
+        if !okU then rejectSt st
         else
-          let (okU, us) := extractLevelSlotArrLoop st.levels usArr usArr.size 0 (emptyU32 usArr.size)
-          if !okU then { st with status := arenaReject }
+          let lSt := st.proofTbl.lvlArgs.size
+          let sl := packLvlSlice lSt us.size
+          if isSentinel32 sl then declineSt st
           else
-            let lSt := st.proofTbl.lvlArgs.size
-            let sl := packLvlSlice lSt us.size
-            if isSentinel32 sl then { st with status := arenaDecline }
-            else
-              let pt1 := { st.proofTbl with lvlArgs := appendU32SliceLoop us us.size 0 st.proofTbl.lvlArgs }
-              let (ok, pt2) := pt1.bindNode extId 2 nmSl sl
-              if ok then { st with proofTbl := pt2 } else { st with status := arenaReject }
-      | _, _ => { st with status := arenaReject }
-    else if let some (.jObj af) := jObjGet? fs kApp then
-      if !jObjKeysAllowedAndNodup af #[kFn, kArg] then { st with status := arenaReject }
-      else match jObjGet? af kFn, jObjGet? af kArg with
-      | some (.jNat f), some (.jNat a) =>
-        let fSl := st.proofTbl.idMap.getSlot f
-        let aSl := st.proofTbl.idMap.getSlot a
-        if fSl == notFound32 || aSl == notFound32 then { st with status := arenaReject }
-        else
-          let (ok, pt') := st.proofTbl.bindNode extId 3 fSl aSl
-          if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-      | _, _ => { st with status := arenaReject }
-    else if let some (.jObj lf) := jObjGet? fs kLam then
-      if !jObjKeysAllowedAndNodup lf #[kName, kType, kBody, kBinderInfo] then { st with status := arenaReject }
-      else match jObjGet? lf kName, jObjGet? lf kType, jObjGet? lf kBody, jObjGet? lf kBinderInfo with
-      | some (.jNat bnm), some (.jNat ty), some (.jNat bd), some (.jStr _) =>
-        let nmSl := st.names.idMap.getSlot bnm
-        let tySl := st.proofTbl.idMap.getSlot ty
-        let bdSl := st.proofTbl.idMap.getSlot bd
-        if nmSl == notFound32 || tySl == notFound32 || bdSl == notFound32 then
-          { st with status := arenaReject }
-        else
-          let (ok, pt') := st.proofTbl.bindNode extId 4 tySl bdSl
-          if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-      | _, _, _, _ => { st with status := arenaReject }
-    else if let some (.jObj ff) := jObjGet? fs kForallE then
-      if !jObjKeysAllowedAndNodup ff #[kName, kType, kBody, kBinderInfo] then { st with status := arenaReject }
-      else match jObjGet? ff kName, jObjGet? ff kType, jObjGet? ff kBody, jObjGet? ff kBinderInfo with
-      | some (.jNat bnm), some (.jNat ty), some (.jNat bd), some (.jStr _) =>
-        let nmSl := st.names.idMap.getSlot bnm
-        let tySl := st.proofTbl.idMap.getSlot ty
-        let bdSl := st.proofTbl.idMap.getSlot bd
-        if nmSl == notFound32 || tySl == notFound32 || bdSl == notFound32 then
-          { st with status := arenaReject }
-        else
-          let (ok, pt') := st.proofTbl.bindNode extId 5 tySl bdSl
-          if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-      | _, _, _, _ => { st with status := arenaReject }
-    else if let some (.jObj ef) := jObjGet? fs kLetE then
-      if !jObjKeysAllowedAndNodup ef #[kName, kType, kValue, kBody, kNondep] then { st with status := arenaReject }
-      else
-        let okNd : Bool := match jObjGet? ef kNondep with
-          | none => true | some (.jBool _) => true | _ => false
-        if !okNd then { st with status := arenaReject }
-        else match jObjGet? ef kName, jObjGet? ef kType, jObjGet? ef kValue, jObjGet? ef kBody with
-        | some (.jNat bnm), some (.jNat ty), some (.jNat vl), some (.jNat bd) =>
+            let pt1 := { st.proofTbl with lvlArgs := appendU32SliceLoop us us.size 0 st.proofTbl.lvlArgs }
+            let (ok, pt2) := pt1.bindNode extId 2 nmSl sl
+            if ok then setStProofTbl st pt2 else rejectSt st
+
+def processExportExprBinder (st : ExportLoadState) (extId : Nat) (tagCode : UInt32)
+    (bf : Array (Array UInt8 × JVal)) : ExportLoadState :=
+  if !jObjKeysAllowedAndNodup bf #[kName, kType, kBody, kBinderInfo] then rejectSt st
+  else match jObjGetNat? bf kName with
+  | none => rejectSt st
+  | some bnm =>
+    match jObjGetNat? bf kType with
+    | none => rejectSt st
+    | some ty =>
+      match jObjGetNat? bf kBody with
+      | none => rejectSt st
+      | some bd =>
+        match jObjGetStr? bf kBinderInfo with
+        | none => rejectSt st
+        | some _ =>
           let nmSl := st.names.idMap.getSlot bnm
           let tySl := st.proofTbl.idMap.getSlot ty
-          let vlSl := st.proofTbl.idMap.getSlot vl
           let bdSl := st.proofTbl.idMap.getSlot bd
-          if nmSl == notFound32 || tySl == notFound32 || vlSl == notFound32 || bdSl == notFound32 then
-            { st with status := arenaReject }
+          if nmSl == notFound32 || tySl == notFound32 || bdSl == notFound32 then
+            rejectSt st
+          else
+            let (ok, pt') := st.proofTbl.bindNode extId tagCode tySl bdSl
+            if ok then { st with proofTbl := pt' } else rejectSt st
+
+def processExportExprLetE (st : ExportLoadState) (extId : Nat) (ef : Array (Array UInt8 × JVal)) :
+    ExportLoadState :=
+  if !jObjKeysAllowedAndNodup ef #[kName, kType, kValue, kBody, kNondep] then rejectSt st
+  else
+    let okNd : Bool := match jObjGet? ef kNondep with
+      | none => true | some v => (jValToBool? v).isSome
+    if !okNd then rejectSt st
+    else match jObjGetNat? ef kName with
+    | none => rejectSt st
+    | some bnm =>
+      match jObjGetNat? ef kType with
+      | none => rejectSt st
+      | some ty =>
+        match jObjGetNat? ef kValue with
+        | none => rejectSt st
+        | some vl =>
+          match jObjGetNat? ef kBody with
+          | none => rejectSt st
+          | some bd =>
+            let nmSl := st.names.idMap.getSlot bnm
+            let tySl := st.proofTbl.idMap.getSlot ty
+            let vlSl := st.proofTbl.idMap.getSlot vl
+            let bdSl := st.proofTbl.idMap.getSlot bd
+            if nmSl == notFound32 || tySl == notFound32 || vlSl == notFound32 || bdSl == notFound32 then
+              rejectSt st
+            else
+              let exIdx := st.proofTbl.extra0.size
+              let pt1 := { st.proofTbl with
+                extra0 := st.proofTbl.extra0.push vlSl
+                extra1 := st.proofTbl.extra1.push bdSl }
+              let (ok, pt2) := pt1.bindNode extId 6 tySl (UInt32.ofNat exIdx)
+              if ok then setStProofTbl st pt2 else rejectSt st
+
+def processExportExprLitMData (st : ExportLoadState) (extId : Nat) (fs : Array (Array UInt8 × JVal)) :
+    ExportLoadState :=
+  match jObjGetStr? fs kStrVal with
+  | some sb =>
+    let sIdx := st.proofTbl.strOff.size
+    let sOff := st.proofTbl.strBytes.size
+    let pt1 := { st.proofTbl with
+      strOff   := st.proofTbl.strOff.push (UInt32.ofNat sOff)
+      strLen   := st.proofTbl.strLen.push (UInt32.ofNat sb.size)
+      strBytes := appendU8ArrLoop sb sb.size 0 st.proofTbl.strBytes }
+    let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
+    if ok then setStProofTbl st pt2 else rejectSt st
+  | none =>
+    match jObjGetStr? fs kByteArrayVal with
+    | some hb =>
+      if !Nat.beq (hb.size % 2) 0 || !isValidHexByteStrLoop hb hb.size 0 then
+        rejectSt st
+      else
+        let (ok, pt') := st.proofTbl.bindNode extId 11 0 0
+        if ok then { st with proofTbl := pt' } else rejectSt st
+    | none =>
+      match jObjGetObj? fs kMData with
+      | some mf =>
+        match jObjGetNat? mf kExpr with
+        | some sub =>
+          let subSl := st.proofTbl.idMap.getSlot sub
+          if subSl == notFound32 then rejectSt st
+          else
+            let (ok, pt') := st.proofTbl.bindNode extId 10 subSl 0
+            if ok then { st with proofTbl := pt' } else rejectSt st
+        | none => rejectSt st
+      | none => rejectSt st
+
+def processExportExprProjLit (st : ExportLoadState) (extId : Nat) (fs : Array (Array UInt8 × JVal)) :
+    ExportLoadState :=
+  match jObjGetObj? fs kProj with
+  | some pf =>
+    if !jObjKeysAllowedAndNodup pf #[kTypeName, kIdx, kStruct] then rejectSt st
+    else match jObjGetNat? pf kTypeName with
+    | none => rejectSt st
+    | some tnm =>
+      match jObjGetNat? pf kIdx with
+      | none => rejectSt st
+      | some fIdx =>
+        match jObjGetNat? pf kStruct with
+        | none => rejectSt st
+        | some sub =>
+          let tnmSl := st.names.idMap.getSlot tnm
+          let subSl := st.proofTbl.idMap.getSlot sub
+          if tnmSl == notFound32 || subSl == notFound32 then rejectSt st
           else
             let exIdx := st.proofTbl.extra0.size
             let pt1 := { st.proofTbl with
-              extra0 := st.proofTbl.extra0.push vlSl
-              extra1 := st.proofTbl.extra1.push bdSl }
-            let (ok, pt2) := pt1.bindNode extId 6 tySl (UInt32.ofNat exIdx)
-            if ok then { st with proofTbl := pt2 } else { st with status := arenaReject }
-        | _, _, _, _ => { st with status := arenaReject }
-    else if let some (.jObj pf) := jObjGet? fs kProj then
-      if !jObjKeysAllowedAndNodup pf #[kTypeName, kIdx, kStruct] then { st with status := arenaReject }
-      else match jObjGet? pf kTypeName, jObjGet? pf kIdx, jObjGet? pf kStruct with
-      | some (.jNat tnm), some (.jNat fIdx), some (.jNat sub) =>
-        let tnmSl := st.names.idMap.getSlot tnm
-        let subSl := st.proofTbl.idMap.getSlot sub
-        if tnmSl == notFound32 || subSl == notFound32 then { st with status := arenaReject }
-        else
-          let exIdx := st.proofTbl.extra0.size
-          let pt1 := { st.proofTbl with
-            extra0 := st.proofTbl.extra0.push subSl
-            extra1 := st.proofTbl.extra1.push tnmSl }
-          let (ok, pt2) := pt1.bindNode extId 7 (UInt32.ofNat fIdx) (UInt32.ofNat exIdx)
-          if ok then { st with proofTbl := pt2 } else { st with status := arenaReject }
-      | _, _, _ => { st with status := arenaReject }
-    else if let some (.jStr ns) := jObjGet? fs kNatVal then
+              extra0 := st.proofTbl.extra0.push subSl
+              extra1 := st.proofTbl.extra1.push tnmSl }
+            let (ok, pt2) := pt1.bindNode extId 7 (UInt32.ofNat fIdx) (UInt32.ofNat exIdx)
+            if ok then setStProofTbl st pt2 else rejectSt st
+  | none =>
+    match jObjGetStr? fs kNatVal with
+    | some ns =>
       let (okN, v, pEnd) := parseJsonNat ns ns.size 0 38654705
-      if !okN || !Nat.beq pEnd ns.size then { st with status := arenaReject }
+      if !okN || !Nat.beq pEnd ns.size then rejectSt st
       else
         let pIdx := st.proofTbl.natPool.size
         let pt1 := { st.proofTbl with natPool := st.proofTbl.natPool.push v }
         let (ok, pt2) := pt1.bindNode extId 8 (UInt32.ofNat pIdx) 0
-        if ok then { st with proofTbl := pt2 } else { st with status := arenaReject }
-    else if let some (.jStr sb) := jObjGet? fs kStrVal then
-      let sIdx := st.proofTbl.strOff.size
-      let sOff := st.proofTbl.strBytes.size
-      let pt1 := { st.proofTbl with
-        strOff   := st.proofTbl.strOff.push (UInt32.ofNat sOff)
-        strLen   := st.proofTbl.strLen.push (UInt32.ofNat sb.size)
-        strBytes := appendU8ArrLoop sb sb.size 0 st.proofTbl.strBytes }
-      let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
-      if ok then { st with proofTbl := pt2 } else { st with status := arenaReject }
-    else if let some (.jStr hb) := jObjGet? fs kByteArrayVal then
-      if !Nat.beq (hb.size % 2) 0 || !isValidHexByteStrLoop hb hb.size 0 then
-        { st with status := arenaReject }
-      else
-        let (ok, pt') := st.proofTbl.bindNode extId 11 0 0
-        if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-    else if let some (.jObj mf) := jObjGet? fs kMData then
-      match jObjGet? mf kExpr with
-      | some (.jNat sub) =>
-        let subSl := st.proofTbl.idMap.getSlot sub
-        if subSl == notFound32 then { st with status := arenaReject }
+        if ok then setStProofTbl st pt2 else rejectSt st
+    | none => processExportExprLitMData st extId fs
+
+def processExportExprObj (st : ExportLoadState) (fs : Array (Array UInt8 × JVal)) :
+    ExportLoadState :=
+  if !Nat.beq fs.size 2 then rejectSt st
+  else match jObjGetNat? fs kIe with
+  | none => rejectSt st
+  | some extId =>
+    if st.proofTbl.idMap.getSlot extId != notFound32 then rejectSt st
+    else match jObjGetNat? fs kBVar with
+    | some bv =>
+      let (ok, pt') := st.proofTbl.bindNode extId 0 (UInt32.ofNat bv) 0
+      if ok then { st with proofTbl := pt' } else rejectSt st
+    | none =>
+      match jObjGetNat? fs kSort with
+      | some u =>
+        let uSl := st.levels.idMap.getSlot u
+        if uSl == notFound32 then rejectSt st
         else
-          let (ok, pt') := st.proofTbl.bindNode extId 10 subSl 0
-          if ok then { st with proofTbl := pt' } else { st with status := arenaReject }
-      | _ => { st with status := arenaReject }
-    else { st with status := arenaReject }
-  | _ => { st with status := arenaReject }
+          let (ok, pt') := st.proofTbl.bindNode extId 1 uSl 0
+          if ok then { st with proofTbl := pt' } else rejectSt st
+      | none =>
+        match jObjGetObj? fs kConst with
+        | some cf => processExportExprConst st extId cf
+        | none =>
+          match jObjGetObj? fs kApp with
+          | some af =>
+            if !jObjKeysAllowedAndNodup af #[kFn, kArg] then rejectSt st
+            else match jObjGetNat? af kFn with
+            | none => rejectSt st
+            | some f =>
+              match jObjGetNat? af kArg with
+              | none => rejectSt st
+              | some a =>
+                let fSl := st.proofTbl.idMap.getSlot f
+                let aSl := st.proofTbl.idMap.getSlot a
+                if fSl == notFound32 || aSl == notFound32 then rejectSt st
+                else
+                  let (ok, pt') := st.proofTbl.bindNode extId 3 fSl aSl
+                  if ok then { st with proofTbl := pt' } else rejectSt st
+          | none =>
+            match jObjGetObj? fs kLam with
+            | some lf => processExportExprBinder st extId 4 lf
+            | none =>
+              match jObjGetObj? fs kForallE with
+              | some ff => processExportExprBinder st extId 5 ff
+              | none =>
+                match jObjGetObj? fs kLetE with
+                | some ef => processExportExprLetE st extId ef
+                | none => processExportExprProjLit st extId fs
 
 /-! ## Inductive Block Validation & Verified `IxCK.Kernel.Checker.Native` Installation (Fix #2!) -/
 
-def parseHintVal : JVal → Bool × ReducibilityHint × UInt32 × UInt32
-  | .jStr bs =>
-    if eqBytesArr bs kOpaque then (true, .opaque, hintOpaque, 0)
-    else if eqBytesArr bs kAbbrev then (true, .abbrev, hintAbbrev, 0)
+def parseHintVal (jv : JVal) : Bool × ReducibilityHint × UInt32 × UInt32 :=
+  match jValToStr? jv with
+  | some bs =>
+    if eqBytesKey bs kOpaque then (true, .opaque, hintOpaque, 0)
+    else if eqBytesKey bs kAbbrev then (true, .abbrev, hintAbbrev, 0)
     else (false, .opaque, 0, 0)
-  | .jObj fs =>
-    match jObjGet? fs kRegular with
-    | some (.jNat h) => (Nat.blt h 0x100000000, .regular h, hintRegular, UInt32.ofNat h)
-    | _ => (false, .opaque, 0, 0)
-  | _ => (false, .opaque, 0, 0)
+  | none =>
+    match jValToObj? jv with
+    | some fs =>
+      match jObjGetNat? fs kRegular with
+      | some h => (Nat.blt h 0x100000000, .regular h, hintRegular, UInt32.ofNat h)
+      | none => (false, .opaque, 0, 0)
+    | none => (false, .opaque, 0, 0)
 
 def parseQuotKind : Array UInt8 → Option QuotKind
   | bs =>
-    if eqBytesArr bs kType then some .type
-    else if eqBytesArr bs kCtor then some .ctor
-    else if eqBytesArr bs kLift then some .lift
-    else if eqBytesArr bs kInd then some .ind
+    if eqBytesKey bs kType then some .type
+    else if eqBytesKey bs kCtor then some .ctor
+    else if eqBytesKey bs kLift then some .lift
+    else if eqBytesKey bs kInd then some .ind
     else none
 
 /-- Syntactic Π-telescope length (matches Lean's `check_constructors` / `con-leche` `indPiTeleLen`). -/
@@ -2307,18 +2415,22 @@ structure ParsedIndRec where
 
 def checkTypeFlagsField (fs : Array (Array UInt8 × JVal)) :
     UInt32 × Bool × Bool × Bool × Bool × Bool × Bool :=
-  let f0 := jObjGet? fs kIsImpredicative
-  let f1 := jObjGet? fs kIsK
-  let f2 := jObjGet? fs kHasProjections
-  let f3 := jObjGet? fs kHasEta
-  let f4 := jObjGet? fs kHasLargeElim
-  match f0, f1, f2, f3, f4 with
-  | some (.jBool b0), some (.jBool b1), some (.jBool b2), some (.jBool b3), some (.jBool b4) =>
-    (arenaAccept, true, b0, b1, b2, b3, b4)
-  | none, none, none, none, none =>
-    (arenaAccept, false, false, false, false, false, false)
-  | _, _, _, _, _ =>
-    (arenaReject, false, false, false, false, false, false)
+  let hasAny :=
+    (jObjGet? fs kIsImpredicative).isSome || (jObjGet? fs kIsK).isSome ||
+    (jObjGet? fs kHasProjections).isSome || (jObjGet? fs kHasEta).isSome ||
+    (jObjGet? fs kHasLargeElim).isSome
+  if !hasAny then (arenaAccept, false, false, false, false, false, false)
+  else match jObjGetBool? fs kIsImpredicative with
+  | none => (arenaReject, false, false, false, false, false, false)
+  | some b0 => match jObjGetBool? fs kIsK with
+    | none => (arenaReject, false, false, false, false, false, false)
+    | some b1 => match jObjGetBool? fs kHasProjections with
+      | none => (arenaReject, false, false, false, false, false, false)
+      | some b2 => match jObjGetBool? fs kHasEta with
+        | none => (arenaReject, false, false, false, false, false, false)
+        | some b3 => match jObjGetBool? fs kHasLargeElim with
+          | none => (arenaReject, false, false, false, false, false, false)
+          | some b4 => (arenaAccept, true, b0, b1, b2, b3, b4)
 
 def u32ArrEq (a b : Array UInt32) : Bool :=
   if !Nat.beq a.size b.size then false
@@ -2342,83 +2454,115 @@ def u32ArrTailEq (a b : Array UInt32) : Bool :=
         else go r (i + 1)
     go b.size 0
 
+def allowedKeysIndType (_ : Nat) : Array AsciiKey :=
+  #[kName, kLevelParams, kType, kNumParams, kNumIndices,
+    kAll, kCtors, kNumNested, kIsRec, kIsUnsafe, kIsReflexive,
+    kIsImpredicative, kIsK, kHasProjections, kHasEta, kHasLargeElim]
+
+def allowedKeysIndCtor (_ : Nat) : Array AsciiKey :=
+  #[kName, kLevelParams, kType, kInduct, kCidx,
+    kNumParams, kNumFields, kIsUnsafe]
+
+def allowedKeysIndRec (_ : Nat) : Array AsciiKey :=
+  #[kName, kLevelParams, kType, kAll, kNumParams,
+    kNumIndices, kNumMotives, kNumMinors, kRules, kK, kIsUnsafe]
+
+/-- Shared header extraction (`name`, `levelParams`, `type`) across all decl & inductive handlers. -/
+def extractDeclHeader (st : ExportLoadState) (fs : Array (Array UInt8 × JVal)) :
+    Bool × UInt32 × UInt32 × Array UInt32 :=
+  match jObjGetNat? fs kName with
+  | none => (false, 0, 0, #[])
+  | some nmExt =>
+    match jObjGetArr? fs kLevelParams with
+    | none => (false, 0, 0, #[])
+    | some lpsArr =>
+      match jObjGetNat? fs kType with
+      | none => (false, 0, 0, #[])
+      | some tyExt =>
+        let nmSl := st.names.idMap.getSlot nmExt
+        let tySl := st.proofTbl.idMap.getSlot tyExt
+        let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
+        if nmSl == notFound32 || tySl == notFound32 || !okL || !u32ArrNodupLoop lps lps.size 0 then
+          (false, 0, 0, #[])
+        else (true, nmSl, tySl, lps)
+
 def parseIndTypesLoop (st : ExportLoadState) (arr : Array JVal) (ty0Lps : Array UInt32) :
     Nat → Nat → Array ParsedIndType → UInt32 × Array ParsedIndType
   | 0, _, acc => (arenaAccept, acc)
   | rem + 1, i, acc =>
     if Nat.ble arr.size i then (arenaAccept, acc)
-    else match arr.getD i .jNull with
-      | .jObj fs =>
-        if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kNumParams, kNumIndices,
-            kAll, kCtors, kNumNested, kIsRec, kIsUnsafe, kIsReflexive,
-            kIsImpredicative, kIsK, kHasProjections, kHasEta, kHasLargeElim] then
+    else match jValToObj? (arr.getD i .jNull) with
+      | none => (arenaReject, acc)
+      | some fs =>
+        if !jObjKeysAllowedAndNodup fs (allowedKeysIndType 0) then
           (arenaReject, acc)
-        else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType,
-              jObjGet? fs kNumParams, jObjGet? fs kAll, jObjGet? fs kCtors,
-              jObjGet? fs kIsUnsafe with
-        | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt),
-          some (.jNat nP), some (.jArr allArr), some (.jArr ctorsArr),
-          some (.jBool isUns) =>
-          let nmSl := st.names.idMap.getSlot nmExt
-          let tySl := st.proofTbl.idMap.getSlot tyExt
-          let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-          let (okA, allS) := extractNameSlotArrLoop st.names allArr allArr.size 0 (emptyU32 allArr.size)
-          let (okC, ctS) := extractNameSlotArrLoop st.names ctorsArr ctorsArr.size 0 (emptyU32 ctorsArr.size)
-          let (stFl, hasFl, bIm, bK, bPr, bEt, bLg) := checkTypeFlagsField fs
-          let nNest := match jObjGet? fs kNumNested with | some (.jNat nn) => nn | _ => 0
-          if nmSl == notFound32 || tySl == notFound32 || !okL || !okA || !okC ||
-             !u32ArrNodupLoop lps lps.size 0 || stFl != arenaAccept then
-            (arenaReject, acc)
-          else if isUns then (arenaDecline, acc)
-          else
-            let baseLps := if Nat.beq i 0 then lps else ty0Lps
-            let lpNums := mapIndLvlParamNums baseLps lps
-            let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stE != arenaAccept then (stE, acc)
-            else
-              let recT : ParsedIndType := ⟨nmSl, lps, lpNums, tyE, nP, nNest, allS, ctS, hasFl, bIm, bK, bPr, bEt, bLg⟩
-              parseIndTypesLoop st arr baseLps rem (i + 1) (acc.push recT)
-        | _, _, _, _, _, _, _ => (arenaReject, acc)
-      | _ => (arenaReject, acc)
+        else
+          let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+          if !okHdr then (arenaReject, acc)
+          else match jObjGetNat? fs kNumParams with
+          | none => (arenaReject, acc)
+          | some nP => match jObjGetArr? fs kAll with
+            | none => (arenaReject, acc)
+            | some allArr => match jObjGetArr? fs kCtors with
+              | none => (arenaReject, acc)
+              | some ctorsArr => match jObjGetBool? fs kIsUnsafe with
+                | none => (arenaReject, acc)
+                | some isUns =>
+                  let (okA, allS) := extractNameSlotArrLoop st.names allArr allArr.size 0 (emptyU32 allArr.size)
+                  let (okC, ctS) := extractNameSlotArrLoop st.names ctorsArr ctorsArr.size 0 (emptyU32 ctorsArr.size)
+                  let (stFl, hasFl, bIm, bK, bPr, bEt, bLg) := checkTypeFlagsField fs
+                  let nNest := match jObjGetNat? fs kNumNested with | some nn => nn | none => 0
+                  if !okA || !okC || stFl != arenaAccept then
+                    (arenaReject, acc)
+                  else if isUns then (arenaDecline, acc)
+                  else
+                    let baseLps := if Nat.beq i 0 then lps else ty0Lps
+                    let lpNums := mapIndLvlParamNums baseLps lps
+                    let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+                    if stE != arenaAccept then (stE, acc)
+                    else
+                      let recT : ParsedIndType := ⟨nmSl, lps, lpNums, tyE, nP, nNest, allS, ctS, hasFl, bIm, bK, bPr, bEt, bLg⟩
+                      parseIndTypesLoop st arr baseLps rem (i + 1) (acc.push recT)
 
 def parseIndCtorsLoop (st : ExportLoadState) (arr : Array JVal) (ty0Lps : Array UInt32) :
     Nat → Nat → Array ParsedIndCtor → UInt32 × Array ParsedIndCtor
   | 0, _, acc => (arenaAccept, acc)
   | rem + 1, i, acc =>
     if Nat.ble arr.size i then (arenaAccept, acc)
-    else match arr.getD i .jNull with
-      | .jObj fs =>
-        if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kInduct, kCidx,
-            kNumParams, kNumFields, kIsUnsafe] then
+    else match jValToObj? (arr.getD i .jNull) with
+      | none => (arenaReject, acc)
+      | some fs =>
+        if !jObjKeysAllowedAndNodup fs (allowedKeysIndCtor 0) then
           (arenaReject, acc)
-        else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType,
-              jObjGet? fs kNumParams, jObjGet? fs kNumFields, jObjGet? fs kIsUnsafe with
-        | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt),
-          some (.jNat nP), some (.jNat nF), some (.jBool isUns) =>
-          let nmSl := st.names.idMap.getSlot nmExt
-          let tySl := st.proofTbl.idMap.getSlot tyExt
-          let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-          let cidxOpt : Option Nat := match jObjGet? fs kCidx with | some (.jNat c) => some c | _ => none
-          let (okInd, inductOpt) : Bool × Option UInt32 :=
-            match jObjGet? fs kInduct with
-            | none => (true, none)
-            | some (.jNat inExt) =>
-              let sl := st.names.idMap.getSlot inExt
-              if sl == notFound32 then (false, none) else (true, some sl)
-            | _ => (false, none)
-          if nmSl == notFound32 || tySl == notFound32 || !okL || !okInd ||
-             !u32ArrNodupLoop lps lps.size 0 then
-            (arenaReject, acc)
-          else if isUns then (arenaDecline, acc)
-          else
-            let lpNums := mapIndLvlParamNums ty0Lps lps
-            let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stE != arenaAccept then (stE, acc)
-            else
-              let recC : ParsedIndCtor := ⟨nmSl, lps, lpNums, tyE, nP, nF, cidxOpt, inductOpt⟩
-              parseIndCtorsLoop st arr ty0Lps rem (i + 1) (acc.push recC)
-        | _, _, _, _, _, _ => (arenaReject, acc)
-      | _ => (arenaReject, acc)
+        else
+          let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+          if !okHdr then (arenaReject, acc)
+          else match jObjGetNat? fs kNumParams with
+          | none => (arenaReject, acc)
+          | some nP => match jObjGetNat? fs kNumFields with
+            | none => (arenaReject, acc)
+            | some nF => match jObjGetBool? fs kIsUnsafe with
+              | none => (arenaReject, acc)
+              | some isUns =>
+                let cidxOpt := jObjGetNat? fs kCidx
+                let (okInd, inductOpt) : Bool × Option UInt32 :=
+                  match jObjGet? fs kInduct with
+                  | none => (true, none)
+                  | some v =>
+                    match jValToNat? v with
+                    | some inExt =>
+                      let sl := st.names.idMap.getSlot inExt
+                      if sl == notFound32 then (false, none) else (true, some sl)
+                    | none => (false, none)
+                if !okInd then (arenaReject, acc)
+                else if isUns then (arenaDecline, acc)
+                else
+                  let lpNums := mapIndLvlParamNums ty0Lps lps
+                  let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+                  if stE != arenaAccept then (stE, acc)
+                  else
+                    let recC : ParsedIndCtor := ⟨nmSl, lps, lpNums, tyE, nP, nF, cidxOpt, inductOpt⟩
+                    parseIndCtorsLoop st arr ty0Lps rem (i + 1) (acc.push recC)
 
 def parseIndRecRulesLoop (st : ExportLoadState) (rArr : Array JVal)
     (lps lpNums : Array UInt32) (isK : Bool) :
@@ -2427,24 +2571,28 @@ def parseIndRecRulesLoop (st : ExportLoadState) (rArr : Array JVal)
   | 0, _, accPin, accChk => (arenaAccept, accPin.reverse, accChk.reverse)
   | rem + 1, i, accPin, accChk =>
     if Nat.ble rArr.size i then (arenaAccept, accPin.reverse, accChk.reverse)
-    else match rArr.getD i .jNull with
-      | .jObj rfs =>
+    else match jValToObj? (rArr.getD i .jNull) with
+      | none => (arenaReject, [], [])
+      | some rfs =>
         if !jObjKeysAllowedAndNodup rfs #[kCtor, kNfields, kRhs] then (arenaReject, [], [])
-        else match jObjGet? rfs kCtor, jObjGet? rfs kNfields, jObjGet? rfs kRhs with
-        | some (.jNat cExt), some (.jNat nf), some (.jNat rhsExt) =>
-          let cSl := st.names.idMap.getSlot cExt
-          let rhsSl := st.proofTbl.idMap.getSlot rhsExt
-          if cSl == notFound32 || rhsSl == notFound32 then (arenaReject, [], [])
-          else
-            let (stR, rhsE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask rhsSl.toNat
-            if stR != arenaAccept then (stR, [], [])
-            else
-              let ck := st.names.keyOfSlot cSl.toNat
-              let rlPin : RecRule .anon := ⟨ck, nf, 0, .inert, rhsE, false, false, false⟩
-              let rlChk : RecRule .anon := ⟨ck, nf, 0, .inert, rhsE, isK, false, false⟩
-              parseIndRecRulesLoop st rArr lps lpNums isK rem (i + 1) (rlPin :: accPin) (rlChk :: accChk)
-        | _, _, _ => (arenaReject, [], [])
-      | _ => (arenaReject, [], [])
+        else match jObjGetNat? rfs kCtor with
+        | none => (arenaReject, [], [])
+        | some cExt => match jObjGetNat? rfs kNfields with
+          | none => (arenaReject, [], [])
+          | some nf => match jObjGetNat? rfs kRhs with
+            | none => (arenaReject, [], [])
+            | some rhsExt =>
+              let cSl := st.names.idMap.getSlot cExt
+              let rhsSl := st.proofTbl.idMap.getSlot rhsExt
+              if cSl == notFound32 || rhsSl == notFound32 then (arenaReject, [], [])
+              else
+                let (stR, rhsE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask rhsSl.toNat
+                if stR != arenaAccept then (stR, [], [])
+                else
+                  let ck := st.names.keyOfSlot cSl.toNat
+                  let rlPin : RecRule .anon := ⟨ck, nf, 0, .inert, rhsE, false, false, false⟩
+                  let rlChk : RecRule .anon := ⟨ck, nf, 0, .inert, rhsE, isK, false, false⟩
+                  parseIndRecRulesLoop st rArr lps lpNums isK rem (i + 1) (rlPin :: accPin) (rlChk :: accChk)
 
 def parseIndRecsLoop (st : ExportLoadState) (arr : Array JVal) (ty0Lps : Array UInt32)
     (tyNames : Array UInt32) :
@@ -2452,40 +2600,46 @@ def parseIndRecsLoop (st : ExportLoadState) (arr : Array JVal) (ty0Lps : Array U
   | 0, _, acc => (arenaAccept, acc)
   | rem + 1, i, acc =>
     if Nat.ble arr.size i then (arenaAccept, acc)
-    else match arr.getD i .jNull with
-      | .jObj fs =>
-        if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kAll, kNumParams,
-            kNumIndices, kNumMotives, kNumMinors, kRules, kK, kIsUnsafe] then
+    else match jValToObj? (arr.getD i .jNull) with
+      | none => (arenaReject, acc)
+      | some fs =>
+        if !jObjKeysAllowedAndNodup fs (allowedKeysIndRec 0) then
           (arenaReject, acc)
-        else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType,
-              jObjGet? fs kNumParams, jObjGet? fs kNumMotives, jObjGet? fs kNumMinors,
-              jObjGet? fs kNumIndices, jObjGet? fs kK, jObjGet? fs kRules,
-              jObjGet? fs kAll, jObjGet? fs kIsUnsafe with
-        | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt),
-          some (.jNat nP), some (.jNat nMo), some (.jNat nMi),
-          some (.jNat nIx), some (.jBool isK), some (.jArr rulesArr),
-          some (.jArr allArr), some (.jBool isUns) =>
-          let nmSl := st.names.idMap.getSlot nmExt
-          let tySl := st.proofTbl.idMap.getSlot tyExt
-          let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-          let (okA, allS) := extractNameSlotArrLoop st.names allArr allArr.size 0 (emptyU32 allArr.size)
-          if nmSl == notFound32 || tySl == notFound32 || !okL || !okA ||
-             !u32ArrNodupLoop lps lps.size 0 || !u32ArrEq allS tyNames then
-            (arenaReject, acc)
-          else if isUns then (arenaDecline, acc)
-          else
-            let lpNums := mapIndLvlParamNums ty0Lps lps
-            let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stE != arenaAccept then (stE, acc)
-            else
-              let (stRs, rlsPin, rlsChk) :=
-                parseIndRecRulesLoop st rulesArr lps lpNums isK rulesArr.size 0 [] []
-              if stRs != arenaAccept then (stRs, acc)
-              else
-                let recR : ParsedIndRec := ⟨nmSl, lps, lpNums, tyE, nP, nMo, nMi, nIx, isK, rlsPin, rlsChk⟩
-                parseIndRecsLoop st arr ty0Lps tyNames rem (i + 1) (acc.push recR)
-        | _, _, _, _, _, _, _, _, _, _, _ => (arenaReject, acc)
-      | _ => (arenaReject, acc)
+        else
+          let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+          if !okHdr then (arenaReject, acc)
+          else match jObjGetNat? fs kNumParams with
+          | none => (arenaReject, acc)
+          | some nP => match jObjGetNat? fs kNumMotives with
+            | none => (arenaReject, acc)
+            | some nMo => match jObjGetNat? fs kNumMinors with
+              | none => (arenaReject, acc)
+              | some nMi => match jObjGetNat? fs kNumIndices with
+                | none => (arenaReject, acc)
+                | some nIx => match jObjGetBool? fs kK with
+                  | none => (arenaReject, acc)
+                  | some isK => match jObjGetArr? fs kRules with
+                    | none => (arenaReject, acc)
+                    | some rulesArr => match jObjGetArr? fs kAll with
+                      | none => (arenaReject, acc)
+                      | some allArr => match jObjGetBool? fs kIsUnsafe with
+                        | none => (arenaReject, acc)
+                        | some isUns =>
+                          let (okA, allS) := extractNameSlotArrLoop st.names allArr allArr.size 0 (emptyU32 allArr.size)
+                          if !okA || !u32ArrEq allS tyNames then
+                            (arenaReject, acc)
+                          else if isUns then (arenaDecline, acc)
+                          else
+                            let lpNums := mapIndLvlParamNums ty0Lps lps
+                            let (stE, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+                            if stE != arenaAccept then (stE, acc)
+                            else
+                              let (stRs, rlsPin, rlsChk) :=
+                                parseIndRecRulesLoop st rulesArr lps lpNums isK rulesArr.size 0 [] []
+                              if stRs != arenaAccept then (stRs, acc)
+                              else
+                                let recR : ParsedIndRec := ⟨nmSl, lps, lpNums, tyE, nP, nMo, nMi, nIx, isK, rlsPin, rlsChk⟩
+                                parseIndRecsLoop st arr ty0Lps tyNames rem (i + 1) (acc.push recR)
 
 def findCtorBySlotLoop (cts : Array ParsedIndCtor) (slot : UInt32) :
     Nat → Nat → Option ParsedIndCtor
@@ -2539,7 +2693,11 @@ def reorderIndRecsByClass (names : ExportNameTable) (trie : FinalTrie .anon)
             if !Nat.blt cls m || seen.getD cls 0 != (0 : UInt8) then (false, out)
             else fillArr (i + 1) rest (out.setIfInBounds cls (rcs.getD i default))
               (seen.setIfInBounds cls 1)
-        let (ok, ordered) := fillArr 0 rd.recCls (Array.replicate m default) (mkFillU8 m 0)
+        let rec mkFillRec : Nat → Array ParsedIndRec → Array ParsedIndRec
+          | 0, acc => acc
+          | n + 1, acc => mkFillRec n (acc.push default)
+        let (ok, ordered) :=
+          fillArr 0 rd.recCls (mkFillRec m (Array.emptyWithCapacity m)) (mkFillU8 m 0)
         if ok then ordered else rcs
 
 /-- Exact Lean / `con-leche` `targetRecPins` recursor name-set validation:
@@ -2575,11 +2733,23 @@ def checkRecNamesExact (names : ExportNameTable) (tys : Array ParsedIndType)
             if findJ nAux 0 then chkAuxSet r (j + 1) else false
       chkAuxSet nAux 0
 
-def kindsHasRec (kinds : List (List (List NestFieldKind))) : Bool :=
-  kinds.any fun ms => ms.any fun cs => cs.any fun fk =>
+def kindsHasRecCtor : List NestFieldKind → Bool
+  | [] => false
+  | fk :: rest =>
     match fk with
-    | .ordinary => false
-    | _ => true
+    | .ordinary => kindsHasRecCtor rest
+    | .recursive _ => true
+    | .reflexive _ => true
+    | .inProgress => true
+    | .nested _ => true
+
+def kindsHasRecMember : List (List NestFieldKind) → Bool
+  | [] => false
+  | cs :: rest => kindsHasRecCtor cs || kindsHasRecMember rest
+
+def kindsHasRec : List (List (List NestFieldKind)) → Bool
+  | [] => false
+  | ms :: rest => kindsHasRecMember ms || kindsHasRec rest
 
 def memberFlagsCheckExport (p : BlockShape .anon) (isRec : Bool) (i : Nat)
     (ms : MemberShape .anon) (t : ParsedIndType) : Bool :=
@@ -2654,6 +2824,11 @@ def findMemberFlagsByKey (names : ExportNameTable) (tys : Array ParsedIndType) (
         else go r (i + 1)
   go tys.size 0
 
+def patchRecRulesByFlags (fIsK fHasEta : Bool) : List (RecRule .anon) → List (RecRule .anon)
+  | [] => []
+  | rl :: rest =>
+    { rl with k := rl.k && fIsK, eta := rl.eta && fHasEta } :: patchRecRulesByFlags fIsK fHasEta rest
+
 def patchAddedByFlags (names : ExportNameTable) (tys : Array ParsedIndType)
     (cis : List (ConstantInfo .anon)) : List (ConstantInfo .anon) :=
   let t0 := tys.getD 0 default
@@ -2678,12 +2853,9 @@ def patchAddedByFlags (names : ExportNameTable) (tys : Array ParsedIndType)
             go rest (.indInfo cv caps' :: acc)
           | none => go rest (ci :: acc)
         | .recInfo cv mI rP rules =>
-          let rules' := rules.map fun rl =>
-            { rl with
-              k   := rl.k && t0.fIsK
-              eta := rl.eta && t0.fHasEta }
+          let rules' := patchRecRulesByFlags t0.fIsK t0.fHasEta rules
           go rest (.recInfo cv mI rP rules' :: acc)
-        | _ => go rest (ci :: acc)
+        | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .ctorInfo _ _ _ => go rest (ci :: acc)
     go cis []
 
 /-- Verified `IxCK.Kernel.Checker.UniformFast` inductive block checker with full Lean 4.37
@@ -2787,15 +2959,256 @@ def isReservedNonDefKey (k : Key .anon) : Bool :=
 def markPhaseADeclined (st : ExportLoadState) : ExportLoadState :=
   { st with phaseADeclined := true }
 
+/-- Shared verified `IxCK.Kernel.Checker.Native` inductive-block certification & installation
+over parsed `(tys, ctsOrd, rcsRaw)` (reused verbatim by BOTH `Export.lean` AND `Olean.lean`
+so Pass-4 `P0-1` inductive validation is 100% identical across formats!). -/
+def indCheckRecIdxLoop (names : ExportNameTable) (tys : Array ParsedIndType)
+    (nPd : Nat) (rc : ParsedIndRec) : Nat → Nat → Bool
+  | 0, _ => true
+  | r2 + 1, ti =>
+    if Nat.ble tys.size ti then true
+    else
+      let t := tys.getD ti default
+      if names.isRecOfSlot rc.nameSlot t.nameSlot then
+        match t.typeExpr.piSortTeleLen? with
+        | some n => Nat.beq (nPd + rc.numIndices) n
+        | none => true
+      else indCheckRecIdxLoop names tys nPd rc r2 (ti + 1)
+
+def indCheckRecCountsLoop (names : ExportNameTable) (tys : Array ParsedIndType)
+    (ctsOrd : Array ParsedIndCtor) (rcsRaw : Array ParsedIndRec) (nPd : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | r + 1, i =>
+    if Nat.ble rcsRaw.size i then true
+    else
+      let rc := rcsRaw.getD i default
+      if !Nat.beq rc.numParams nPd ||
+         !Nat.beq rc.numMotives tys.size ||
+         !Nat.beq rc.numMinors ctsOrd.size then false
+      else if !indCheckRecIdxLoop names tys nPd rc tys.size 0 then false
+      else indCheckRecCountsLoop names tys ctsOrd rcsRaw nPd r (i + 1)
+
+def indCheckBlockLps (tys : Array ParsedIndType) (ctsOrd : Array ParsedIndCtor)
+    (rcsRaw : Array ParsedIndRec) (t0 : ParsedIndType) : Bool :=
+  let rec goTL : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble tys.size i then true
+      else if !u32ArrEq (tys.getD i default).lps t0.lps then false
+      else goTL r (i + 1)
+  let rec goCL : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble ctsOrd.size i then true
+      else if !u32ArrEq (ctsOrd.getD i default).lps t0.lps then false
+      else goCL r (i + 1)
+  let r0 := rcsRaw.getD 0 default
+  let r0IsLarge := u32ArrTailEq r0.lps t0.lps &&
+    findLvlParamIdxLoop t0.lps (r0.lps.getD 0 notFound32) t0.lps.size 0 == notFound32
+  let r0IsSmall := u32ArrEq r0.lps t0.lps
+  let rec goRL : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble rcsRaw.size i then true
+      else if !u32ArrEq (rcsRaw.getD i default).lps r0.lps then false
+      else goRL r (i + 1)
+  goTL tys.size 0 && goCL ctsOrd.size 0 && (r0IsLarge || r0IsSmall) && goRL rcsRaw.size 0
+
+def indCheckNoReserved (names : ExportNameTable) (tys : Array ParsedIndType)
+    (ctsOrd : Array ParsedIndCtor) (rcsRaw : Array ParsedIndRec) : Bool :=
+  let rec chkT : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble tys.size i then true
+      else if isReservedNonDefKey (names.keyOfSlot (tys.getD i default).nameSlot.toNat) then false
+      else chkT r (i + 1)
+  let rec chkC : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble ctsOrd.size i then true
+      else if isReservedNonDefKey (names.keyOfSlot (ctsOrd.getD i default).nameSlot.toNat) then false
+      else chkC r (i + 1)
+  let rec chkR : Nat → Nat → Bool
+    | 0, _ => true
+    | r + 1, i =>
+      if Nat.ble rcsRaw.size i then true
+      else if isReservedNonDefKey (names.keyOfSlot (rcsRaw.getD i default).nameSlot.toNat) then false
+      else chkR r (i + 1)
+  chkT tys.size 0 && chkC ctsOrd.size 0 && chkR rcsRaw.size 0
+
+def indBuildIndCisLoop (names : ExportNameTable) (tys : Array ParsedIndType) :
+    Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
+  | 0, _, acc => acc.reverse
+  | r + 1, i, acc =>
+    if Nat.ble tys.size i then acc.reverse
+    else
+      let t := tys.getD i default
+      let cv : ConstantVal .anon :=
+        ⟨names.keyOfSlot t.nameSlot.toNat, u32ArrToNatListLoop t.lpNums t.lpNums.size 0 [], t.typeExpr⟩
+      indBuildIndCisLoop names tys r (i + 1) (.indInfo cv default :: acc)
+
+def indBuildCtorCisLoop (names : ExportNameTable) (ctsOrd : Array ParsedIndCtor) :
+    Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
+  | 0, _, acc => acc.reverse
+  | r + 1, i, acc =>
+    if Nat.ble ctsOrd.size i then acc.reverse
+    else
+      let c := ctsOrd.getD i default
+      let cv : ConstantVal .anon :=
+        ⟨names.keyOfSlot c.nameSlot.toNat, u32ArrToNatListLoop c.lpNums c.lpNums.size 0 [], c.typeExpr⟩
+      indBuildCtorCisLoop names ctsOrd r (i + 1) (.ctorInfo cv c.numParams c.numFields :: acc)
+
+def indBuildRecCisLoop (names : ExportNameTable) (rcs : Array ParsedIndRec) (useChk : Bool) :
+    Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
+  | 0, _, acc => acc.reverse
+  | r + 1, i, acc =>
+    if Nat.ble rcs.size i then acc.reverse
+    else
+      let rc := rcs.getD i default
+      let cv : ConstantVal .anon :=
+        ⟨names.keyOfSlot rc.nameSlot.toNat, u32ArrToNatListLoop rc.lpNums rc.lpNums.size 0 [], rc.typeExpr⟩
+      let rP := rc.numParams + rc.numMotives + rc.numMinors
+      let mI := rP + rc.numIndices
+      let rls := if useChk then rc.rulesChk else rc.rulesPin
+      indBuildRecCisLoop names rcs useChk r (i + 1) (.recInfo cv mI rP rls :: acc)
+
+def indMemberNamesLoop (names : ExportNameTable) (tys : Array ParsedIndType) :
+    Nat → Nat → List (Key .anon) → List (Key .anon)
+  | 0, _, acc => acc.reverse
+  | r + 1, i, acc =>
+    if Nat.ble tys.size i then acc.reverse
+    else indMemberNamesLoop names tys r (i + 1) (names.keyOfSlot (tys.getD i default).nameSlot.toNat :: acc)
+
+def indCheckRecKLoop (names : ExportNameTable) (t0 : ParsedIndType) (rcs : Array ParsedIndRec)
+    (ctx' : FinalHEnv .anon) (limit' : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | r + 1, i =>
+    if Nat.ble rcs.size i then true
+    else
+      let rc := rcs.getD i default
+      let rk := names.keyOfSlot rc.nameSlot.toNat
+      let expK : Bool :=
+        if t0.hasFlags then
+          if Nat.beq i 0 then t0.fIsK else false
+        else
+          match ctx'.indexedFind? limit' rk with
+          | some (.recInfo _ _ _ _ isKGen) => isKGen
+          | _ => false
+      if rc.isK == expK then indCheckRecKLoop names t0 rcs ctx' limit' r (i + 1) else false
+
+def installBasisAndMirrorBody (st : ExportLoadState) (kind : BasisKind)
+    (cache0 : CheckCache .anon) (lc0 : LiftCache .anon) (startLim ng : UInt32) : ExportLoadState :=
+  let st0N : CachedCheckState .anon :=
+    ⟨st.nativeCtx, st.nativeLimit, Env.empty, st.nativeTrie,
+     cache0, lc0, st.nativeUC, DualArena.ofEmpty 32⟩
+  match seqInstallBasis st0N kind with
+  | .error _ => rejectSt st
+  | .ok st1N =>
+    let st' := { st with
+      nativeCtx   := st1N.ctx
+      nativeLimit := st1N.limit
+      nativeTrie  := st1N.indTrie
+      nativeCache := st1N.cache
+      nativeLC    := st1N.lc
+      nativeUC    := st1N.uc }
+    mirrorNativeConstList st' kind.declsA startLim ng
+
+def installBasisAndMirrorGo (st : ExportLoadState) (kind : BasisKind)
+    (cache0 : CheckCache .anon) (lc0 : LiftCache .anon) (startLim ng : UInt32) : Nat → ExportLoadState
+  | 0 => installBasisAndMirrorBody st kind cache0 lc0 startLim ng
+  | r + 1 => installBasisAndMirrorGo st kind cache0 lc0 startLim ng r
+
+@[inline] def installBasisAndMirror (st : ExportLoadState) (kind : BasisKind)
+    (cache0 : CheckCache .anon) (lc0 : LiftCache .anon) (startLim ng : UInt32) : ExportLoadState :=
+  installBasisAndMirrorGo st kind cache0 lc0 startLim ng 0
+
+def certifyIndBlockBasis (st : ExportLoadState) (t0 : ParsedIndType) (rcs : Array ParsedIndRec)
+    (kind : BasisKind) (cache0 : CheckCache .anon) (lc0 : LiftCache .anon)
+    (startLim ng : UInt32) : ExportLoadState :=
+  let expectedK := match kind with | .eqK => true | _ => false
+  let rc0 := rcs.getD 0 default
+  let basisFlagsOk : Bool :=
+    if !t0.hasFlags then true
+    else
+      let okLg := t0.fHasLarge == true
+      let okIm := !t0.fImpred
+      let okKFl := match kind with
+        | .eqK => t0.fIsK && !t0.fHasProj && !t0.fHasEta
+        | .punitK => !t0.fIsK
+        | .natK | .emptyK | .falseK => !t0.fIsK && !t0.fHasProj && !t0.fHasEta
+        | .quotK => false
+      okLg && okIm && okKFl && (rc0.isK == t0.fIsK)
+  if rc0.isK != expectedK || !basisFlagsOk then rejectSt st
+  else installBasisAndMirror st kind cache0 lc0 startLim ng
+
+def certifyIndBlockGeneral (st : ExportLoadState) (t0 : ParsedIndType) (tys : Array ParsedIndType)
+    (rcs : Array ParsedIndRec) (blockForChk : List (ConstantInfo .anon))
+    (nPd : Nat) (cache0 : CheckCache .anon) (lc0 : LiftCache .anon)
+    (startLim ng : UInt32) : ExportLoadState :=
+  if !checkRecNamesExact st.names tys rcs then rejectSt st
+  else if !declAnchorOkFO (.indDecl blockForChk nPd) then
+    let status := checkShapelessFormersLoop st blockForChk cache0 lc0 st.nativeUC
+    if status == arenaDecline then markPhaseADeclined st else rejectSt st
+  else if !indParamsOkFO nPd blockForChk then rejectSt st
+  else match blockParts?FO nPd blockForChk with
+    | none =>
+      let status := checkShapelessFormersLoop st blockForChk cache0 lc0 st.nativeUC
+      if status == arenaDecline then markPhaseADeclined st else rejectSt st
+    | some p =>
+      match checkExportIndBlock st.names tys rcs st.nativeTrie blockForChk p st.nativeCtx.natOps with
+      | none => rejectSt st
+      | some added =>
+        if !hAddedNoBackAux st.nativeCtx st.nativeLimit added then rejectSt st
+        else match seqInstallList st.nativeCtx st.nativeLimit Env.empty st.nativeTrie lc0 added.reverse with
+          | .error _ => rejectSt st
+          | .ok (ctx', limit', _, indTrie', lc') =>
+            if !hAddedRecCtorsOk ctx' limit' added then rejectSt st
+            else if !indCheckRecKLoop st.names t0 rcs ctx' limit' rcs.size 0 then
+              rejectSt st
+            else
+              let st' := { st with
+                nativeCtx := ctx', nativeLimit := limit', nativeTrie := indTrie',
+                nativeCache := cache0, nativeLC := lc' }
+              mirrorNativeConstList st' added.reverse startLim ng
+
+def certifyParsedIndBlock (st : ExportLoadState) (tys : Array ParsedIndType)
+    (ctsOrd : Array ParsedIndCtor) (rcsRaw : Array ParsedIndRec)
+    (isNested : Bool) (syntaxOnly : Bool := false) : ExportLoadState :=
+  if Nat.beq tys.size 0 then rejectSt st
+  else
+    let t0 := tys.getD 0 default
+    let nPd := t0.numParams
+    if !isNested && !indCheckRecCountsLoop st.names tys ctsOrd rcsRaw nPd rcsRaw.size 0 then
+      rejectSt st
+    else if syntaxOnly then st
+    else if Nat.beq rcsRaw.size 0 then rejectSt st
+    else if !indCheckBlockLps tys ctsOrd rcsRaw t0 then rejectSt st
+    else if !indCheckNoReserved st.names tys ctsOrd rcsRaw then rejectSt st
+    else
+      let memberNames := indMemberNamesLoop st.names tys tys.size 0 []
+      let rcs := reorderIndRecsByClass st.names st.nativeTrie memberNames nPd rcsRaw
+      let indCis := indBuildIndCisLoop st.names tys tys.size 0 []
+      let ctorCis := indBuildCtorCisLoop st.names ctsOrd ctsOrd.size 0 []
+      let blockForPin := indCis ++ ctorCis ++ indBuildRecCisLoop st.names rcs false rcs.size 0 []
+      let blockForChk := indCis ++ ctorCis ++ indBuildRecCisLoop st.names rcs true rcs.size 0 []
+      let ng := st.names.nsGroup.getD t0.nameSlot.toNat 1
+      let startLim := st.declSeq
+      let (shapeOk, cache0, lc0) :=
+        hIndShapeOkC st.nativeCtx st.nativeLimit blockForChk st.nativeCache st.nativeLC
+      if !shapeOk then rejectSt st
+      else match basisPinHitFO blockForPin with
+        | some kind => certifyIndBlockBasis st t0 rcs kind cache0 lc0 startLim ng
+        | none => certifyIndBlockGeneral st t0 tys rcs blockForChk nPd cache0 lc0 startLim ng
+
 /-- Full verified Phase-A validation & installation of an `{"inductive": ...}` block through
 `validateInd` + exact block level-params + recursor reordering + `targetRecPins` name-set check
 + `IndFlags` validation + `IxCK.Kernel.Checker.Native`! -/
 def processExportInductive (st : ExportLoadState) (tysArr ctorsArr recsArr : Array JVal)
     (syntaxOnly : Bool := false) : ExportLoadState :=
-  if Nat.beq tysArr.size 0 then { st with status := arenaReject }
+  if Nat.beq tysArr.size 0 then rejectSt st
   else
     let (stT, tys) := parseIndTypesLoop st tysArr (emptyU32 0) tysArr.size 0 #[]
-    if stT == arenaReject then { st with status := arenaReject }
+    if stT == arenaReject then rejectSt st
     else if stT == arenaDecline then markPhaseADeclined st
     else
       let t0 := tys.getD 0 default
@@ -2811,7 +3224,7 @@ def processExportInductive (st : ExportLoadState) (tysArr ctorsArr recsArr : Arr
             (okFl && (t.hasFlags == f0), okNP && Nat.beq t.numParams nPd,
              anyN || !Nat.beq t.numNested 0, acc')
       let (flagsAgree, npsAgree, isNested, tyNames) := collectTyNames tys.size 0 (emptyU32 tys.size)
-      if !flagsAgree then { st with status := arenaReject }
+      if !flagsAgree then rejectSt st
       else if !npsAgree then markPhaseADeclined st
       else
         -- Verify every type's `all` list equals `tyNames` in order
@@ -2821,10 +3234,10 @@ def processExportInductive (st : ExportLoadState) (tysArr ctorsArr recsArr : Arr
             if Nat.ble tys.size i then true
             else if !u32ArrEq (tys.getD i default).allSlots tyNames then false
             else chkAlls r (i + 1)
-        if !chkAlls tys.size 0 then { st with status := arenaReject }
+        if !chkAlls tys.size 0 then rejectSt st
         else
           let (stC, ctsRaw) := parseIndCtorsLoop st ctorsArr t0.lps ctorsArr.size 0 #[]
-          if stC == arenaReject then { st with status := arenaReject }
+          if stC == arenaReject then rejectSt st
           else if stC == arenaDecline then markPhaseADeclined st
           else
             -- Gather flattened listed constructor names & order constructors in `types[].ctors` order
@@ -2838,7 +3251,7 @@ def processExportInductive (st : ExportLoadState) (tysArr ctorsArr recsArr : Arr
             let flatCtorSlots := gatherCtorNames tys.size 0 (emptyU32 ctorsArr.size)
             if !u32ArrNodupLoop flatCtorSlots flatCtorSlots.size 0 ||
                !Nat.beq flatCtorSlots.size ctsRaw.size then
-              { st with status := arenaReject }
+              rejectSt st
             else
               let rec orderCtors : Nat → Nat → Array ParsedIndCtor → Bool × Array ParsedIndCtor
                 | 0, _, acc => (true, acc)
@@ -2864,854 +3277,641 @@ def processExportInductive (st : ExportLoadState) (tysArr ctorsArr recsArr : Arr
                     if !okIn then (false, acc1)
                     else orderCtors r (i + 1) acc1
               let (okOrd, ctsOrd) := orderCtors tys.size 0 #[]
-              if !okOrd then { st with status := arenaReject }
+              if !okOrd then rejectSt st
               else
                 let (stR, rcsRaw) := parseIndRecsLoop st recsArr t0.lps tyNames recsArr.size 0 #[]
-                if stR == arenaReject then { st with status := arenaReject }
+                if stR == arenaReject then rejectSt st
                 else if stR == arenaDecline then markPhaseADeclined st
                 else
-                  -- Non-nested recursor count checks (matches `con-leche/ExportC.lean` task #271!)
-                  let okRecCounts : Bool :=
-                    if isNested then true
-                    else
-                      let rec chkRec : Nat → Nat → Bool
-                        | 0, _ => true
-                        | r + 1, i =>
-                          if Nat.ble rcsRaw.size i then true
-                          else
-                            let rc := rcsRaw.getD i default
-                            if !Nat.beq rc.numParams nPd ||
-                               !Nat.beq rc.numMotives tys.size ||
-                               !Nat.beq rc.numMinors ctsOrd.size then false
-                            else
-                              let rec chkIdx : Nat → Nat → Bool
-                                | 0, _ => true
-                                | r2 + 1, ti =>
-                                  if Nat.ble tys.size ti then true
-                                  else
-                                    let t := tys.getD ti default
-                                    if st.names.isRecOfSlot rc.nameSlot t.nameSlot then
-                                      match t.typeExpr.piSortTeleLen? with
-                                      | some n => Nat.beq (nPd + rc.numIndices) n
-                                      | none => true
-                                    else chkIdx r2 (ti + 1)
-                              if !chkIdx tys.size 0 then false
-                              else chkRec r (i + 1)
-                      chkRec rcsRaw.size 0
-                  if !okRecCounts then { st with status := arenaReject }
-                  else if syntaxOnly then st
-                  else if Nat.beq rcsRaw.size 0 then { st with status := arenaReject }
-                  else
-                    -- Exact block level-parameter checks BEFORE basis pin match!
-                    -- Kills `basis_eq_rec_swapped_names_bad`, `basis_eq_refl_other_name_bad`, `ind_ctor_levels_use`!
-                    let okTyLps : Bool :=
-                      let rec goTL : Nat → Nat → Bool
-                        | 0, _ => true
-                        | r + 1, i =>
-                          if Nat.ble tys.size i then true
-                          else if !u32ArrEq (tys.getD i default).lps t0.lps then false
-                          else goTL r (i + 1)
-                      goTL tys.size 0
-                    let okCtLps : Bool :=
-                      let rec goCL : Nat → Nat → Bool
-                        | 0, _ => true
-                        | r + 1, i =>
-                          if Nat.ble ctsOrd.size i then true
-                          else if !u32ArrEq (ctsOrd.getD i default).lps t0.lps then false
-                          else goCL r (i + 1)
-                      goCL ctsOrd.size 0
-                    let r0 := rcsRaw.getD 0 default
-                    let r0IsLarge := u32ArrTailEq r0.lps t0.lps &&
-                      findLvlParamIdxLoop t0.lps (r0.lps.getD 0 notFound32) t0.lps.size 0 == notFound32
-                    let r0IsSmall := u32ArrEq r0.lps t0.lps
-                    let okRecLps : Bool :=
-                      if !r0IsLarge && !r0IsSmall then false
-                      else
-                        let rec goRL : Nat → Nat → Bool
-                          | 0, _ => true
-                          | r + 1, i =>
-                            if Nat.ble rcsRaw.size i then true
-                            else if !u32ArrEq (rcsRaw.getD i default).lps r0.lps then false
-                            else goRL r (i + 1)
-                        goRL rcsRaw.size 0
-                    if !okTyLps || !okCtLps || !okRecLps then { st with status := arenaReject }
-                    else
-                      -- Check no former/ctor/rec hijacks a reserved certified Nat-op / trust / sorryAx name!
-                      let okNoRes : Bool :=
-                        let rec chkT : Nat → Nat → Bool
-                          | 0, _ => true
-                          | r + 1, i =>
-                            if Nat.ble tys.size i then true
-                            else if isReservedNonDefKey (st.names.keyOfSlot (tys.getD i default).nameSlot.toNat) then false
-                            else chkT r (i + 1)
-                        let rec chkC : Nat → Nat → Bool
-                          | 0, _ => true
-                          | r + 1, i =>
-                            if Nat.ble ctsOrd.size i then true
-                            else if isReservedNonDefKey (st.names.keyOfSlot (ctsOrd.getD i default).nameSlot.toNat) then false
-                            else chkC r (i + 1)
-                        let rec chkR : Nat → Nat → Bool
-                          | 0, _ => true
-                          | r + 1, i =>
-                            if Nat.ble rcsRaw.size i then true
-                            else if isReservedNonDefKey (st.names.keyOfSlot (rcsRaw.getD i default).nameSlot.toNat) then false
-                            else chkR r (i + 1)
-                        chkT tys.size 0 && chkC ctsOrd.size 0 && chkR rcsRaw.size 0
-                      if !okNoRes then { st with status := arenaReject }
-                      else
-                        -- Reorder recursors into canonical motive class order `0 .. M-1`!
-                        let memberNames : List (Key .anon) :=
-                          let rec goMN : Nat → Nat → List (Key .anon) → List (Key .anon)
-                            | 0, _, acc => acc.reverse
-                            | r + 1, i, acc =>
-                              if Nat.ble tys.size i then acc.reverse
-                              else goMN r (i + 1) (st.names.keyOfSlot (tys.getD i default).nameSlot.toNat :: acc)
-                          goMN tys.size 0 []
-                        let rcs := reorderIndRecsByClass st.names st.nativeTrie memberNames nPd rcsRaw
-                        -- Assemble `blockForPin` (placeholder `k=false`) and `blockForChk` (stream `k`)
-                        let mkIndList := fun () =>
-                          let rec goInd : Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
-                            | 0, _, acc => acc.reverse
-                            | r + 1, i, acc =>
-                              if Nat.ble tys.size i then acc.reverse
-                              else
-                                let t := tys.getD i default
-                                let cv : ConstantVal .anon :=
-                                  ⟨st.names.keyOfSlot t.nameSlot.toNat,
-                                   u32ArrToNatListLoop t.lpNums t.lpNums.size 0 [], t.typeExpr⟩
-                                goInd r (i + 1) (.indInfo cv default :: acc)
-                          goInd tys.size 0 []
-                        let mkCtorList := fun () =>
-                          let rec goCtor : Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
-                            | 0, _, acc => acc.reverse
-                            | r + 1, i, acc =>
-                              if Nat.ble ctsOrd.size i then acc.reverse
-                              else
-                                let c := ctsOrd.getD i default
-                                let cv : ConstantVal .anon :=
-                                  ⟨st.names.keyOfSlot c.nameSlot.toNat,
-                                   u32ArrToNatListLoop c.lpNums c.lpNums.size 0 [], c.typeExpr⟩
-                                goCtor r (i + 1) (.ctorInfo cv c.numParams c.numFields :: acc)
-                          goCtor ctsOrd.size 0 []
-                        let mkRecList := fun (useChk : Bool) =>
-                          let rec goRec : Nat → Nat → List (ConstantInfo .anon) → List (ConstantInfo .anon)
-                            | 0, _, acc => acc.reverse
-                            | r + 1, i, acc =>
-                              if Nat.ble rcs.size i then acc.reverse
-                              else
-                                let rc := rcs.getD i default
-                                let cv : ConstantVal .anon :=
-                                  ⟨st.names.keyOfSlot rc.nameSlot.toNat,
-                                   u32ArrToNatListLoop rc.lpNums rc.lpNums.size 0 [], rc.typeExpr⟩
-                                let rP := rc.numParams + rc.numMotives + rc.numMinors
-                                let mI := rP + rc.numIndices
-                                let rls := if useChk then rc.rulesChk else rc.rulesPin
-                                goRec r (i + 1) (.recInfo cv mI rP rls :: acc)
-                          goRec rcs.size 0 []
-                        let indCis := mkIndList ()
-                        let ctorCis := mkCtorList ()
-                        let blockForPin := indCis ++ ctorCis ++ mkRecList false
-                        let blockForChk := indCis ++ ctorCis ++ mkRecList true
-                        let ng := st.names.nsGroup.getD t0.nameSlot.toNat 1
-                        let startLim := st.declSeq
-                        -- Step 1: Verified `hIndShapeOkC`
-                        let (shapeOk, cache0, lc0) :=
-                          hIndShapeOkC st.nativeCtx st.nativeLimit blockForChk st.nativeCache st.nativeLC
-                        if !shapeOk then { st with status := arenaReject }
-                        else
-                          -- Step 2: Check pinned basis block (`Eq`, `Nat`, `PUnit`, `Empty`, `False`)
-                          match basisPinHitFO blockForPin with
-                          | some kind =>
-                            let expectedK := match kind with | .eqK => true | _ => false
-                            let rc0 := rcs.getD 0 default
-                            let basisFlagsOk : Bool :=
-                              if !t0.hasFlags then true
-                              else
-                                let okLg := t0.fHasLarge == true
-                                let okIm := !t0.fImpred
-                                let okKFl := match kind with
-                                  | .eqK => t0.fIsK && !t0.fHasProj && !t0.fHasEta
-                                  | .punitK => !t0.fIsK
-                                  | .natK | .emptyK | .falseK => !t0.fIsK && !t0.fHasProj && !t0.fHasEta
-                                  | .quotK => false
-                                okLg && okIm && okKFl && (rc0.isK == t0.fIsK)
-                            if rc0.isK != expectedK || !basisFlagsOk then { st with status := arenaReject }
-                            else
-                              let st0N : CachedCheckState .anon :=
-                                ⟨st.nativeCtx, st.nativeLimit, Env.empty, st.nativeTrie,
-                                 cache0, lc0, st.nativeUC, DualArena.ofEmpty 32⟩
-                              match seqInstallBasis st0N kind with
-                              | .error _ => { st with status := arenaReject }
-                              | .ok st1N =>
-                                let st' := { st with
-                                  nativeCtx   := st1N.ctx
-                                  nativeLimit := st1N.limit
-                                  nativeTrie  := st1N.indTrie
-                                  nativeCache := st1N.cache
-                                  nativeLC    := st1N.lc
-                                  nativeUC    := st1N.uc }
-                                mirrorNativeConstList st' kind.declsA startLim ng
-                          | none =>
-                            if !checkRecNamesExact st.names tys rcs then
-                              { st with status := arenaReject }
-                            else if !declAnchorOkFO (.indDecl blockForChk nPd) then
-                              let status := checkShapelessFormersLoop st blockForChk cache0 lc0 st.nativeUC
-                              if status == arenaDecline then markPhaseADeclined st
-                              else { st with status := arenaReject }
-                            else if !indParamsOkFO nPd blockForChk then
-                              { st with status := arenaReject }
-                            else
-                              match blockParts?FO nPd blockForChk with
-                              | none =>
-                                let status := checkShapelessFormersLoop st blockForChk cache0 lc0 st.nativeUC
-                                if status == arenaDecline then markPhaseADeclined st
-                                else { st with status := arenaReject }
-                              | some p =>
-                                match checkExportIndBlock st.names tys rcs st.nativeTrie blockForChk p st.nativeCtx.natOps with
-                                | none => { st with status := arenaReject }
-                                | some added =>
-                                  if !hAddedNoBackAux st.nativeCtx st.nativeLimit added then
-                                    { st with status := arenaReject }
-                                  else
-                                    match seqInstallList st.nativeCtx st.nativeLimit Env.empty st.nativeTrie lc0 added.reverse with
-                                    | .error _ => { st with status := arenaReject }
-                                    | .ok (ctx', limit', _, indTrie', lc') =>
-                                      if !hAddedRecCtorsOk ctx' limit' added then
-                                        { st with status := arenaReject }
-                                      else
-                                        -- Verify every stream recursor's `k` flag agrees with generated `recInfo`!
-                                        let rec chkRecK : Nat → Nat → Bool
-                                          | 0, _ => true
-                                          | r + 1, i =>
-                                            if Nat.ble rcs.size i then true
-                                            else
-                                              let rc := rcs.getD i default
-                                              let rk := st.names.keyOfSlot rc.nameSlot.toNat
-                                              let expK : Bool :=
-                                                if t0.hasFlags then
-                                                  if Nat.beq i 0 then t0.fIsK else false
-                                                else
-                                                  match ctx'.indexedFind? limit' rk with
-                                                  | some (.recInfo _ _ _ _ isKGen) => isKGen
-                                                  | _ => false
-                                              if rc.isK == expK then chkRecK r (i + 1) else false
-                                        if !chkRecK rcs.size 0 then
-                                          { st with status := arenaReject }
-                                        else
-                                          let st' := { st with
-                                            nativeCtx   := ctx'
-                                            nativeLimit := limit'
-                                            nativeTrie  := indTrie'
-                                            nativeCache := cache0
-                                            nativeLC    := lc' }
-                                          mirrorNativeConstList st' added.reverse startLim ng
+                  certifyParsedIndBlock st tys ctsOrd rcsRaw isNested syntaxOnly
 
 /-! ## Declaration Dispatch (`def`, `thm`, `opaque`, `axiom`, `quot`, `inductive`) -/
 
-def processExportDecl (st : ExportLoadState) (tag : Array UInt8) (body : JVal)
-    (syntaxOnly : Bool := false) : ExportLoadState :=
-  match body with
-  | .jObj fs =>
-    if eqBytesArr tag kDef then
+def processExportDefNatOp (st : ExportLoadState) (key : Key .anon) (cvRaw : ConstantVal .anon)
+    (valE : Expr .anon) (valH : HExpr .anon) (hintK : ReducibilityHint) (ng : UInt32) :
+    ExportLoadState :=
+  match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+      cvRaw st.nativeCache st.nativeLC st.nativeUC with
+  | .error _ => rejectSt st
+  | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+    if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH then
+      rejectSt st
+    else
+      let ⟨resOk, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
+      if !resOk then rejectSt st
+      else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
+        | .err => rejectSt st
+        | .ok jvH c2 =>
+          if !hAllLevelParamsDefined cv'.levelParams jvH then
+            rejectSt st
+          else match inferCached exportPhaseAFuel st.nativeCtx 0 jvH c2 with
+            | .err => rejectSt st
+            | .ok vtype c3 =>
+              match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vtype tyH' c3 with
+              | .err => rejectSt st
+              | .ok eqOk c4 =>
+                if !eqOk then rejectSt st
+                else
+                  let (jv, uc2) := hUnliftIfChanged valE valH jvH uc1
+                  let ci : ConstantInfo .anon := .defnInfo cv' jv hintK
+                  let hci : HConstInfo .anon := .defnInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH hintK
+                  let limit2 := st.nativeLimit + 1
+                  let ctx2 := (st.nativeCtx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
+                  if !(hNatOpGuard ctx2 limit2 cv'.name &&
+                       hAllNatOpStoredOk ctx2 limit2 (natOpDepsFO cv'.name)) then
+                    markPhaseADeclined st
+                  else
+                    let rec liftEqs : List (Expr .anon × Expr .anon) → List (HExpr .anon × HExpr .anon)
+                      | [] => []
+                      | p :: ps => (HExpr.ofExpr p.1, HExpr.ofExpr p.2) :: liftEqs ps
+                    let eqs := liftEqs (substNatOpEqs cv'.name jv (natOpEquationsFO 0 cv'.name))
+                    if !hAllNatOpEqsResolveAt st.nativeCtx st.nativeLimit eqs then
+                      markPhaseADeclined st
+                    else match certifyNatEqsCached exportPhaseAFuel st.nativeCtx eqs c4 with
+                      | .err => markPhaseADeclined st
+                      | .ok certOk c5 =>
+                        if !certOk then markPhaseADeclined st
+                        else
+                          let opBit := match key with
+                            | .role r =>
+                              match roleToCid? r with
+                              | some c => capBitNatOp (natOpIdxOfCid c)
+                              | none => (0 : UInt32)
+                            | .id _ | .aux _ _ => (0 : UInt32)
+                          let st1 := { st with
+                            nativeCtx   := ctx2
+                            nativeLimit := limit2
+                            nativeTrie  := st.nativeTrie.overlay ci
+                            nativeCache := c5
+                            nativeLC    := lc1
+                            nativeUC    := uc2
+                            natOpCount  := st.natOpCount + (1 : UInt32)
+                            natOpBits   := st.natOpBits ||| opBit }
+                          mirrorNativeConstList st1 [ci] st.declSeq ng
+
+def processExportDefOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Array UInt32)
+    (lpList : List Nat) (tyE valE : Expr .anon) (tyH valH : HExpr .anon)
+    (hintK : ReducibilityHint) (hKind hHeight ng pOff pLen : UInt32)
+    (srcFlag : UInt32 := taskFlagSrcExport) : ExportLoadState :=
+  if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
+     !hAllLevelParamsDefined lpList tyH ||
+     !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+     !hAllLevelParamsDefined lpList valH then
+    rejectSt st
+  else
+    let c0 := st.nativeCache.bumpIntern
+    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
+    if !tyResOk then rejectSt st
+    else
+      let (okTyA, tyA, c1) : Bool × HExpr .anon × CheckCache .anon :=
+        if !HExpr.hasBLP tyH then (true, tyH, c0a)
+        else match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
+          | .err => (false, tyH, c0a)
+          | .ok ta c' => (hAllLevelParamsDefined lpList ta, ta, c')
+      if !okTyA then rejectSt st
+      else
+        let ⟨valResOk, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
+        if !valResOk then rejectSt st
+        else
+          let (okValA, valA, c2) : Bool × HExpr .anon × CheckCache .anon :=
+            if !HExpr.hasBLP valH then (true, valH, c1a)
+            else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
+              | .err => (false, valH, c1a)
+              | .ok va c' => (hAllLevelParamsDefined lpList va, va, c')
+          if !okValA then rejectSt st
+          else
+            let (tyRawA, uc1) := hUnliftIfChanged tyE tyH tyA st.nativeUC
+            let (valRawA, uc2) := hUnliftIfChanged valE valH valA uc1
+            let limit' := st.nativeLimit + 1
+            let hci : HConstInfo .anon := .defnInfo ⟨key, lpList, tyA⟩ valA hintK
+            let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyRawA⟩ valRawA hintK
+            let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+            let trie' := st.nativeTrie.overlay ci
+            let (st1, cid) := ensureCidForKey st key
+            let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
+            let (okVe, env2, valId, dm2) :=
+              if okTe then internKernelHExprToEnv st1.keyToCid 16384 valA env1 dm1
+              else (false, env1, nullHandle, dm1)
+            let lim := st1.declSeq
+            let capsBefore := st1.curCaps
+            let myKey := computeSchedKey lim ng dm2
+            let safeTyId := if okTe then tyId else nullHandle
+            let safeValId := if okTe && okVe then valId else nullHandle
+            let env3 := installConstWithMasks env2 cid key ckindDefn hKind (okTe && okVe)
+              (UInt32.ofNat lps.size) safeTyId safeValId hHeight 0 lim myKey capsBefore
+            let lOff := st1.taskLpsPool.size
+            let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
+            let fbBit : UInt32 := if okTe && okVe then 0 else taskFlagNeedsFallback
+            let tFlags := taskFlagIsDefn ||| srcFlag ||| fbBit
+            let tasks' := env3.tasks.pushTask cid lim capsBefore tFlags pOff pLen
+            refreshExportCaps
+              { st1 with
+                declSeq       := lim + (1 : UInt32)
+                env           := { env3 with tasks := tasks' }
+                nativeCtx     := ctx'
+                nativeLimit   := limit'
+                nativeTrie    := trie'
+                nativeCache   := c2
+                nativeUC      := uc2
+                taskNs        := st1.taskNs.push ng
+                taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
+                taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
+                taskLpsPool   := lPool'
+                taskInertMask := st1.taskInertMask.push st1.inertDeclMask
+                taskTyH       := st1.taskTyH.push tyA
+                taskValH      := st1.taskValH.push valA }
+
+def processExportDefDecl (st : ExportLoadState) (fs : Array (Array UInt8 × JVal))
+    (syntaxOnly : Bool) : ExportLoadState :=
       if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kValue, kHints, kSafety, kAll] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType,
-            jObjGet? fs kValue, jObjGet? fs kSafety with
-      | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt), some (.jNat valExt),
-        some (.jStr saf) =>
-        let (okH, hintK, hKind, hHeight) := match jObjGet? fs kHints with
-          | none => (true, ReducibilityHint.opaque, hintOpaque, (0 : UInt32))
-          | some hv => parseHintVal hv
-        let nmSl := st.names.idMap.getSlot nmExt
-        let tySl := st.proofTbl.idMap.getSlot tyExt
-        let valSl := st.proofTbl.idMap.getSlot valExt
-        let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-        if !okH || nmSl == notFound32 || tySl == notFound32 || valSl == notFound32 ||
-           !okL || !u32ArrNodupLoop lps lps.size 0 then
-          { st with status := arenaReject }
-        else if syntaxOnly then st
-        else if !eqBytesArr saf kSafe then markPhaseADeclined st
-        else
-          let key := st.names.keyOfSlot nmSl.toNat
-          if keyIsCompilerTrustFO key || keyEqArr key sorryAxName ||
-             (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
-             keyListContainsFO reservedBasisNames key ||
-             keyIsProjFnShapeFO key then
-            { st with status := arenaReject }
-          else
-            let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
-            let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
-            let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stT == arenaReject then { st with status := arenaReject }
-            else if stT == arenaDecline then markPhaseADeclined st
+        rejectSt st
+      else
+        let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+        if !okHdr then rejectSt st
+        else match jObjGetNat? fs kValue with
+        | none => rejectSt st
+        | some valExt =>
+          match jObjGetStr? fs kSafety with
+          | none => rejectSt st
+          | some saf =>
+            let (okH, hintK, hKind, hHeight) := match jObjGet? fs kHints with
+              | none => (true, ReducibilityHint.opaque, hintOpaque, (0 : UInt32))
+              | some hv => parseHintVal hv
+            let valSl := st.proofTbl.idMap.getSlot valExt
+            if !okH || valSl == notFound32 then rejectSt st
+            else if syntaxOnly then st
+            else if !eqBytesKey saf kSafe then markPhaseADeclined st
             else
-              let (stV, valE, valH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask valSl.toNat
-              if stV == arenaReject then { st with status := arenaReject }
-              else if stV == arenaDecline then markPhaseADeclined st
+              let key := st.names.keyOfSlot nmSl.toNat
+              if keyIsCompilerTrustFO key || keyEqArr key sorryAxName ||
+                 (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
+                 keyListContainsFO reservedBasisNames key ||
+                 keyIsProjFnShapeFO key then
+                rejectSt st
               else
-                let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
-                let d : Declaration .anon := .defnDecl cvRaw valE hintK
-                let ng := st.names.nsGroup.getD nmSl.toNat 1
-                if !declAnchorOkFO d then
-                  match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                      cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                  | .error _ => { st with status := arenaReject }
-                  | .ok _ => markPhaseADeclined st
-                else if keyListContainsFO natOpNames key then
-                  -- Structural `Nat` op (`Nat.pred..Nat.ble`): certify synchronously in Phase A!
-                  match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                      cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                  | .error _ => { st with status := arenaReject }
-                  | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
-                    if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH then
-                      { st with status := arenaReject }
-                    else
-                      let ⟨resOk, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
-                      if !resOk then { st with status := arenaReject }
-                      else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
-                        | .err => { st with status := arenaReject }
-                        | .ok jvH c2 =>
-                          if !hAllLevelParamsDefined cv'.levelParams jvH then
-                            { st with status := arenaReject }
-                          else match inferCached exportPhaseAFuel st.nativeCtx 0 jvH c2 with
-                            | .err => { st with status := arenaReject }
-                            | .ok vtype c3 =>
-                              match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vtype tyH' c3 with
-                              | .ok true c4 =>
-                                let (jv, uc2) := hUnliftIfChanged valE valH jvH uc1
-                                let ci : ConstantInfo .anon := .defnInfo cv' jv hintK
-                                let hci : HConstInfo .anon := .defnInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH hintK
-                                let limit2 := st.nativeLimit + 1
-                                let ctx2 := (st.nativeCtx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
-                                if !(hNatOpGuard ctx2 limit2 cv'.name &&
-                                     hAllNatOpStoredOk ctx2 limit2 (natOpDepsFO cv'.name)) then
-                                  markPhaseADeclined st
-                                else
-                                  let eqs := (substNatOpEqs cv'.name jv (natOpEquationsFO 0 cv'.name)).map
-                                    fun (p : Expr .anon × Expr .anon) => (HExpr.ofExpr p.1, HExpr.ofExpr p.2)
-                                  if !hAllNatOpEqsResolveAt st.nativeCtx st.nativeLimit eqs then
-                                    markPhaseADeclined st
-                                  else match certifyNatEqsCached exportPhaseAFuel st.nativeCtx eqs c4 with
-                                    | .ok true c5 =>
-                                      let opBit := match roleToCid? (match key with | .role r => r | _ => .nat) with
-                                        | some c => capBitNatOp (natOpIdxOfCid c)
-                                        | none => (0 : UInt32)
-                                      let st1 := { st with
-                                        nativeCtx   := ctx2
-                                        nativeLimit := limit2
-                                        nativeTrie  := st.nativeTrie.overlay ci
-                                        nativeCache := c5
-                                        nativeLC    := lc1
-                                        nativeUC    := uc2
-                                        natOpCount  := st.natOpCount + (1 : UInt32)
-                                        natOpBits   := st.natOpBits ||| opBit }
-                                      mirrorNativeConstList st1 [ci] st.declSeq ng
-                                    | _ => markPhaseADeclined st
-                              | _ => { st with status := arenaReject }
+                let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
+                let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
+                let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+                if stT == arenaReject then rejectSt st
+                else if stT == arenaDecline then markPhaseADeclined st
                 else
-                  -- Ordinary `def`: annotate `tyH` & `valH` once in Phase A, queue Phase-B check!
-                  if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                     !hAllLevelParamsDefined lpList tyH ||
-                     !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                     !hAllLevelParamsDefined lpList valH then
-                    { st with status := arenaReject }
-                  else
-                    let c0 := st.nativeCache.bumpIntern
-                    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
-                    if !tyResOk then { st with status := arenaReject }
-                    else
-                      let (okTyA, tyA, c1) : Bool × HExpr .anon × CheckCache .anon :=
-                        if !HExpr.hasBLP tyH then (true, tyH, c0a)
-                        else match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
-                          | .err => (false, tyH, c0a)
-                          | .ok ta c' => (hAllLevelParamsDefined lpList ta, ta, c')
-                      if !okTyA then { st with status := arenaReject }
-                      else
-                        let ⟨valResOk, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
-                        if !valResOk then { st with status := arenaReject }
-                        else
-                          let (okValA, valA, c2) : Bool × HExpr .anon × CheckCache .anon :=
-                            if !HExpr.hasBLP valH then (true, valH, c1a)
-                            else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
-                              | .err => (false, valH, c1a)
-                              | .ok va c' => (hAllLevelParamsDefined lpList va, va, c')
-                          if !okValA then { st with status := arenaReject }
-                          else
-                            let (tyRawA, uc1) := hUnliftIfChanged tyE tyH tyA st.nativeUC
-                            let (valRawA, uc2) := hUnliftIfChanged valE valH valA uc1
-                            let limit' := st.nativeLimit + 1
-                            let hci : HConstInfo .anon := .defnInfo ⟨key, lpList, tyA⟩ valA hintK
-                            let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyRawA⟩ valRawA hintK
-                            let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                            let trie' := st.nativeTrie.overlay ci
-                            let (st1, cid) := ensureCidForKey st key
-                            let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
-                            let (okVe, env2, valId, dm2) :=
-                              if okTe then internKernelHExprToEnv st1.keyToCid 16384 valA env1 dm1
-                              else (false, env1, nullHandle, dm1)
-                            let lim := st1.declSeq
-                            let capsBefore := st1.curCaps
-                            let myKey := computeSchedKey lim ng dm2
-                            let safeTyId := if okTe then tyId else nullHandle
-                            let safeValId := if okTe && okVe then valId else nullHandle
-                            let env3 := installConstWithMasks env2 cid key ckindDefn hKind (okTe && okVe)
-                              (UInt32.ofNat lps.size) safeTyId safeValId hHeight 0 lim myKey capsBefore
-                            let lOff := st1.taskLpsPool.size
-                            let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
-                            let fbBit : UInt32 := if okTe && okVe then 0 else taskFlagNeedsFallback
-                            let tFlags := taskFlagIsDefn ||| taskFlagSrcExport ||| fbBit
-                            let tasks' := env3.tasks.pushTask cid lim capsBefore tFlags valSl tySl
-                            refreshExportCaps
-                              { st1 with
-                                declSeq       := lim + (1 : UInt32)
-                                env           := { env3 with tasks := tasks' }
-                                nativeCtx     := ctx'
-                                nativeLimit   := limit'
-                                nativeTrie    := trie'
-                                nativeCache   := c2
-                                nativeUC      := uc2
-                                taskNs        := st1.taskNs.push ng
-                                taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
-                                taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
-                                taskLpsPool   := lPool'
-                                taskInertMask := st1.taskInertMask.push st1.inertDeclMask
-                                taskTyH       := st1.taskTyH.push tyA
-                                taskValH      := st1.taskValH.push valA }
-      | _, _, _, _, _ => { st with status := arenaReject }
-    else if eqBytesArr tag kThm then
-      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kValue, kAll] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType, jObjGet? fs kValue with
-      | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt), some (.jNat valExt) =>
-        let nmSl := st.names.idMap.getSlot nmExt
-        let tySl := st.proofTbl.idMap.getSlot tyExt
-        let valSl := st.proofTbl.idMap.getSlot valExt
-        let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-        if nmSl == notFound32 || tySl == notFound32 || valSl == notFound32 ||
-           !okL || !u32ArrNodupLoop lps lps.size 0 then
-          { st with status := arenaReject }
-        else if syntaxOnly then st
-        else
-          let key := st.names.keyOfSlot nmSl.toNat
-          if isReservedNonDefKey key ||
-             (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
-             keyListContainsFO reservedBasisNames key ||
-             keyIsProjFnShapeFO key then
-            { st with status := arenaReject }
-          else
-            let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
-            let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
-            let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stT == arenaReject then { st with status := arenaReject }
-            else if stT == arenaDecline then markPhaseADeclined st
-            else
-              let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
-              if !declAnchorOkFO (.thmDecl cvRaw (.bvar 0)) then
-                match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                    cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                | .error _ => { st with status := arenaReject }
-                | .ok _ => markPhaseADeclined st
-              else if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                      !hAllLevelParamsDefined lpList tyH then
-                { st with status := arenaReject }
-              else
-                let c0 := st.nativeCache.bumpIntern
-                let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
-                if !tyResOk then { st with status := arenaReject }
-                else
-                  let (okTyA, tyA, tyRawA, c1, uc1) : Bool × HExpr .anon × Expr .anon × CheckCache .anon × UnliftCache .anon :=
-                    match hThmFastAnnot? tyH with
-                    | some tyFast => (true, tyFast, exprThmFastAnnot tyE, c0a, st.nativeUC)
-                    | none =>
-                      match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
-                      | .err => (false, tyH, tyE, c0a, st.nativeUC)
-                      | .ok ta c' =>
-                        if !hAllLevelParamsDefined lpList ta then (false, ta, tyE, c', st.nativeUC)
-                        else
-                          let (tr, u1) := hUnliftIfChanged tyE tyH ta st.nativeUC
-                          (true, ta, tr, c', u1)
-                  if !okTyA then { st with status := arenaReject }
-                  else
-                    let limit' := st.nativeLimit + 1
-                    let hci : HConstInfo .anon := .thmInfo ⟨key, lpList, tyA⟩ (HExpr.mkBVar 0)
-                    let ci : ConstantInfo .anon := .thmInfo ⟨key, lpList, tyRawA⟩ (.bvar 0)
-                    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                    let trie' := st.nativeTrie.overlay ci
-                    let (st1, cid) := ensureCidForKey st key
-                    let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
-                    let ng := st1.names.nsGroup.getD nmSl.toNat 1
-                    let lim := st1.declSeq
-                    let capsBefore := st1.curCaps
-                    let myKey := computeSchedKey lim ng dm1
-                    let safeTyId := if okTe then tyId else nullHandle
-                    let env2 := installConstWithMasks env1 cid key ckindThm hintOpaque false
-                      (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
-                    let lOff := st1.taskLpsPool.size
-                    let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
-                    let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
-                    let tFlags := taskFlagIsThm ||| taskFlagSrcExport ||| fbBit
-                    let tasks' := env2.tasks.pushTask cid lim capsBefore tFlags valSl tySl
-                    refreshExportCaps
-                      { st1 with
-                        declSeq       := lim + (1 : UInt32)
-                        env           := { env2 with tasks := tasks' }
-                        nativeCtx     := ctx'
-                        nativeLimit   := limit'
-                        nativeTrie    := trie'
-                        nativeCache   := c1
-                        nativeUC      := uc1
-                        taskNs        := st1.taskNs.push ng
-                        taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
-                        taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
-                        taskLpsPool   := lPool'
-                        taskInertMask := st1.taskInertMask.push st1.inertDeclMask
-                        taskTyH       := st1.taskTyH.push tyA
-                        taskValH      := st1.taskValH.push HExpr.dummy }
-      | _, _, _, _ => { st with status := arenaReject }
-    else if eqBytesArr tag kOpaque then
-      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kValue, kIsUnsafe, kAll] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType,
-            jObjGet? fs kValue, jObjGet? fs kIsUnsafe with
-      | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt), some (.jNat valExt), some (.jBool isUns) =>
-        let nmSl := st.names.idMap.getSlot nmExt
-        let tySl := st.proofTbl.idMap.getSlot tyExt
-        let valSl := st.proofTbl.idMap.getSlot valExt
-        let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-        if nmSl == notFound32 || tySl == notFound32 || valSl == notFound32 ||
-           !okL || !u32ArrNodupLoop lps lps.size 0 then
-          { st with status := arenaReject }
-        else if syntaxOnly then st
-        else if isUns then markPhaseADeclined st
-        else
-          let key := st.names.keyOfSlot nmSl.toNat
-          if keyIsCompilerTrustAxiomFO key || keyEqArr key sorryAxName ||
-             keyListContainsFO natOpNames key || keyListContainsFO natDivModNames key then
-            { st with status := arenaReject }
-          else
-            let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
-            let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
-            let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stT == arenaReject then { st with status := arenaReject }
-            else if stT == arenaDecline then markPhaseADeclined st
-            else
-              let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
-              if keyIsCompilerTrustOpaqueFO key then
-                -- `Lean.reduceBool` / `Lean.reduceNat` (`EnvModel.reduce_ops`):
-                -- Check pin, check witness value types AND equals identity (`fun x => x`);
-                -- if so, install as opaque `.axiomInfo` (stuck, never unfolds — `trust_family` = 0,
-                -- `trust_native_use` = 1, `trust_reduce_perturbed` = 2)!
-                if (anchorMismatch?FO cvRaw).isSome then markPhaseADeclined st
-                else if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
-                  { st with status := arenaReject }
-                else
-                  let (stV, _, valH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask valSl.toNat
-                  if stV == arenaReject then { st with status := arenaReject }
+                  let (stV, valE, valH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask valSl.toNat
+                  if stV == arenaReject then rejectSt st
                   else if stV == arenaDecline then markPhaseADeclined st
-                  else if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                          !hAllLevelParamsDefined lpList valH then
-                    { st with status := arenaReject }
-                  else match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                      cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                    | .error _ => { st with status := arenaReject }
-                    | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ =>
-                      let ⟨vRes, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
-                      if !vRes then { st with status := arenaReject }
-                      else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
-                        | .err => { st with status := arenaReject }
-                        | .ok vA c2 =>
-                          match inferCached exportPhaseAFuel st.nativeCtx 0 vA c2 with
-                          | .err => { st with status := arenaReject }
-                          | .ok vty c3 =>
-                            match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vty tyH' c3 with
-                            | .ok true c4 =>
-                              -- Identity certificate: `vA ≡ fun (x : ElemTy) => x`!
-                              let elemTy : HExpr .anon :=
-                                match key with
-                                | .role .reduceBool => HExpr.mkConst (.role .bool) []
-                                | _ => HExpr.mkConst (.role .nat) []
-                              let idLam := HExpr.mkLam elemTy (HExpr.mkBVar 0) { pw := .never }
-                              match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vA idLam c4 with
-                              | .ok true c5 =>
-                                let ci : ConstantInfo .anon := .axiomInfo cvA
-                                let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
-                                let limit' := st.nativeLimit + 1
-                                let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                                let ng := st.names.nsGroup.getD nmSl.toNat 1
-                                let st1 := { st with
-                                  nativeCtx   := ctx'
-                                  nativeLimit := limit'
-                                  nativeTrie  := st.nativeTrie.overlay ci
-                                  nativeCache := c5
-                                  nativeLC    := lc1
-                                  nativeUC    := uc1 }
-                                mirrorNativeConstList st1 [ci] st.declSeq ng
-                              | _ => markPhaseADeclined st
-                            | _ => { st with status := arenaReject }
-              else if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
-                      keyListContainsFO reservedBasisNames key ||
-                      keyIsProjFnShapeFO key then
-                { st with status := arenaReject }
-              else if !declAnchorOkFO (.opaqueDecl cvRaw (.bvar 0)) then
-                match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                    cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                | .error _ => { st with status := arenaReject }
-                | .ok _ => markPhaseADeclined st
-              else if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                      !hAllLevelParamsDefined lpList tyH then
-                { st with status := arenaReject }
-              else
-                let c0 := st.nativeCache.bumpIntern
-                let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
-                if !tyResOk then { st with status := arenaReject }
-                else
-                  let (okTyA, tyA, c1) : Bool × HExpr .anon × CheckCache .anon :=
-                    if !HExpr.hasBLP tyH then (true, tyH, c0a)
-                    else match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
-                      | .err => (false, tyH, c0a)
-                      | .ok ta c' => (hAllLevelParamsDefined lpList ta, ta, c')
-                  if !okTyA then { st with status := arenaReject }
                   else
-                    let (tyRawA, uc1) := hUnliftIfChanged tyE tyH tyA st.nativeUC
-                    let limit' := st.nativeLimit + 1
-                    let hci : HConstInfo .anon := .axiomInfo ⟨key, lpList, tyA⟩
-                    let ci : ConstantInfo .anon := .axiomInfo ⟨key, lpList, tyRawA⟩
-                    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                    let trie' := st.nativeTrie.overlay ci
-                    let (st1, cid) := ensureCidForKey st key
-                    let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
-                    let ng := st1.names.nsGroup.getD nmSl.toNat 1
-                    let lim := st1.declSeq
-                    let capsBefore := st1.curCaps
-                    let myKey := computeSchedKey lim ng dm1
-                    let safeTyId := if okTe then tyId else nullHandle
-                    let env2 := installConstWithMasks env1 cid key ckindOpaque hintOpaque false
-                      (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
-                    let lOff := st1.taskLpsPool.size
-                    let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
-                    let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
-                    let tFlags := taskFlagIsOpaque ||| taskFlagSrcExport ||| fbBit
-                    let tasks' := env2.tasks.pushTask cid lim capsBefore tFlags valSl tySl
-                    refreshExportCaps
-                      { st1 with
-                        declSeq       := lim + (1 : UInt32)
-                        env           := { env2 with tasks := tasks' }
-                        nativeCtx     := ctx'
-                        nativeLimit   := limit'
-                        nativeTrie    := trie'
-                        nativeCache   := c1
-                        nativeUC      := uc1
-                        taskNs        := st1.taskNs.push ng
-                        taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
-                        taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
-                        taskLpsPool   := lPool'
-                        taskInertMask := st1.taskInertMask.push st1.inertDeclMask
-                        taskTyH       := st1.taskTyH.push tyA
-                        taskValH      := st1.taskValH.push HExpr.dummy }
-      | _, _, _, _, _ => { st with status := arenaReject }
-    else if eqBytesArr tag kAxiom then
-      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kIsUnsafe] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType, jObjGet? fs kIsUnsafe with
-      | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt), some (.jBool isUns) =>
-        let nmSl := st.names.idMap.getSlot nmExt
-        let tySl := st.proofTbl.idMap.getSlot tyExt
-        let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-        if nmSl == notFound32 || tySl == notFound32 || !okL || !u32ArrNodupLoop lps lps.size 0 then
-          { st with status := arenaReject }
-        else if syntaxOnly then st
-        else if isUns then markPhaseADeclined st
-        else
-          let key := st.names.keyOfSlot nmSl.toNat
-          if keyListContainsFO natOpNames key || keyListContainsFO natDivModNames key ||
-             keyIsCompilerTrustOpaqueFO key then
-            { st with status := arenaReject }
-          else
-            let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
-            let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
-            let (stT, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stT == arenaReject then { st with status := arenaReject }
-            else if stT == arenaDecline then markPhaseADeclined st
+                    let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
+                    let d : Declaration .anon := .defnDecl cvRaw valE hintK
+                    let ng := st.names.nsGroup.getD nmSl.toNat 1
+                    if !declAnchorOkFO d then
+                      match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+                          cvRaw st.nativeCache st.nativeLC st.nativeUC with
+                      | .error _ => rejectSt st
+                      | .ok _ => markPhaseADeclined st
+                    else if keyListContainsFO natOpNames key then
+                      processExportDefNatOp st key cvRaw valE valH hintK ng
+                    else
+                      processExportDefOrdinary st key lps lpList tyE valE tyH valH hintK hKind hHeight ng valSl tySl taskFlagSrcExport
+
+def certifyExportThmCore (st : ExportLoadState) (key : Key .anon) (lps : Array UInt32)
+    (lpList : List Nat) (tyE : Expr .anon) (tyH : HExpr .anon) (ng pOff pLen srcFlag : UInt32) :
+    ExportLoadState :=
+  let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
+  if !declAnchorOkFO (.thmDecl cvRaw (.bvar 0)) then
+    match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+        cvRaw st.nativeCache st.nativeLC st.nativeUC with
+    | .error _ => rejectSt st
+    | .ok _ => markPhaseADeclined st
+  else if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
+          !hAllLevelParamsDefined lpList tyH then
+    rejectSt st
+  else
+    let c0 := st.nativeCache.bumpIntern
+    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
+    if !tyResOk then rejectSt st
+    else
+      let (okTyA, tyA, tyRawA, c1, uc1) : Bool × HExpr .anon × Expr .anon × CheckCache .anon × UnliftCache .anon :=
+        match hThmFastAnnot? tyH with
+        | some tyFast => (true, tyFast, exprThmFastAnnot tyE, c0a, st.nativeUC)
+        | none =>
+          match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
+          | .err => (false, tyH, tyE, c0a, st.nativeUC)
+          | .ok ta c' =>
+            if !hAllLevelParamsDefined lpList ta then (false, ta, tyE, c', st.nativeUC)
             else
-              let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
-              if keyEqArr key quotSoundName then
-                if quotSoundAxiomCanonEqFO cvRaw then st else markPhaseADeclined st
-              else if keyIsCompilerTrustAxiomFO key then
-                if (anchorMismatch?FO cvRaw).isSome then markPhaseADeclined st
-                else if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
-                  { st with status := arenaReject }
-                else
-                  let prereqOk : Bool :=
-                    match key with
-                    | .role .ofReduceBool =>
-                      (st.nativeCtx.indexedFind? st.nativeLimit (.role .reduceBool)).isSome
-                    | .role .ofReduceNat =>
-                      (st.nativeCtx.indexedFind? st.nativeLimit (.role .reduceNat)).isSome
-                    | _ => true
-                  if !prereqOk then markPhaseADeclined st
-                  else match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                      cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                    | .error _ => { st with status := arenaReject }
-                    | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ =>
-                      let ci : ConstantInfo .anon := .axiomInfo cvA
-                      let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
-                      let limit' := st.nativeLimit + 1
-                      let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                      let ng := st.names.nsGroup.getD nmSl.toNat 1
-                      let st1 := { st with
-                        nativeCtx   := ctx'
-                        nativeLimit := limit'
-                        nativeTrie  := st.nativeTrie.overlay ci
-                        nativeCache := c1
-                        nativeLC    := lc1
-                        nativeUC    := uc1 }
-                      mirrorNativeConstList st1 [ci] st.declSeq ng
-              else
-                match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
-                    cvRaw st.nativeCache st.nativeLC st.nativeUC with
-                | .error _ => { st with status := arenaReject }
-                | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ =>
-                  if hStdAxiomOk st.nativeCtx st.nativeLimit cvA then
-                    let ci : ConstantInfo .anon := .axiomInfo cvA
-                    let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
-                    let limit' := st.nativeLimit + 1
-                    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                    let ng := st.names.nsGroup.getD nmSl.toNat 1
-                    let st1 := { st with
-                      nativeCtx   := ctx'
-                      nativeLimit := limit'
-                      nativeTrie  := st.nativeTrie.overlay ci
-                      nativeCache := c1
-                      nativeLC    := lc1
-                      nativeUC    := uc1 }
-                    mirrorNativeConstList st1 [ci] st.declSeq ng
-                  else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then
-                    markPhaseADeclined st
-                  else if keyEqArr cvA.name sorryAxName then
-                    -- Tolerated `sorryAx`: type checked, install NOTHING, flip `inertDeclMask` bit 0 so any LATER use declines!
-                    { st with
-                      inertDeclMask := st.inertDeclMask ||| (1 : UInt32)
-                      nativeCache   := c1
-                      nativeLC      := lc1
-                      nativeUC      := uc1 }
-                  else if st.allowAxioms then
-                    let ci : ConstantInfo .anon := .axiomInfo cvA
-                    let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
-                    let limit' := st.nativeLimit + 1
-                    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                    let ng := st.names.nsGroup.getD nmSl.toNat 1
-                    let st1 := { st with
-                      nativeCtx   := ctx'
-                      nativeLimit := limit'
-                      nativeTrie  := st.nativeTrie.overlay ci
-                      nativeCache := c1
-                      nativeLC    := lc1
-                      nativeUC    := uc1 }
-                    mirrorNativeConstList st1 [ci] st.declSeq ng
-                  else
-                    markPhaseADeclined st
-      | _, _, _, _ => { st with status := arenaReject }
-    else if eqBytesArr tag kQuot then
-      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kKind] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kName, jObjGet? fs kLevelParams, jObjGet? fs kType, jObjGet? fs kKind with
-      | some (.jNat nmExt), some (.jArr lpsArr), some (.jNat tyExt), some (.jStr kindBs) =>
-        match parseQuotKind kindBs with
-        | none => { st with status := arenaReject }
-        | some qk =>
-          let nmSl := st.names.idMap.getSlot nmExt
-          let tySl := st.proofTbl.idMap.getSlot tyExt
-          let (okL, lps) := extractNameSlotArrLoop st.names lpsArr lpsArr.size 0 (emptyU32 lpsArr.size)
-          if nmSl == notFound32 || tySl == notFound32 || !okL || !u32ArrNodupLoop lps lps.size 0 then
-            { st with status := arenaReject }
+              let (tr, u1) := hUnliftIfChanged tyE tyH ta st.nativeUC
+              (true, ta, tr, c', u1)
+      if !okTyA then rejectSt st
+      else
+        let limit' := st.nativeLimit + 1
+        let hci : HConstInfo .anon := .thmInfo ⟨key, lpList, tyA⟩ (HExpr.mkBVar 0)
+        let ci : ConstantInfo .anon := .thmInfo ⟨key, lpList, tyRawA⟩ (.bvar 0)
+        let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+        let trie' := st.nativeTrie.overlay ci
+        let (st1, cid) := ensureCidForKey st key
+        let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
+        let lim := st1.declSeq
+        let capsBefore := st1.curCaps
+        let myKey := computeSchedKey lim ng dm1
+        let safeTyId := if okTe then tyId else nullHandle
+        let env2 := installConstWithMasks env1 cid key ckindThm hintOpaque false
+          (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
+        let lOff := st1.taskLpsPool.size
+        let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
+        let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
+        let tFlags := taskFlagIsThm ||| srcFlag ||| fbBit
+        let tasks' := env2.tasks.pushTask cid lim capsBefore tFlags pOff pLen
+        refreshExportCaps
+          { st1 with
+            declSeq       := lim + (1 : UInt32)
+            env           := { env2 with tasks := tasks' }
+            nativeCtx     := ctx'
+            nativeLimit   := limit'
+            nativeTrie    := trie'
+            nativeCache   := c1
+            nativeUC      := uc1
+            taskNs        := st1.taskNs.push ng
+            taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
+            taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
+            taskLpsPool   := lPool'
+            taskInertMask := st1.taskInertMask.push st1.inertDeclMask
+            taskTyH       := st1.taskTyH.push tyA
+            taskValH      := st1.taskValH.push HExpr.dummy }
+
+def processExportThmDecl (st : ExportLoadState) (fs : Array (Array UInt8 × JVal))
+    (syntaxOnly : Bool) : ExportLoadState :=
+      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kValue, kAll] then
+        rejectSt st
+      else
+        let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+        if !okHdr then rejectSt st
+        else match jObjGetNat? fs kValue with
+        | none => rejectSt st
+        | some valExt =>
+          let valSl := st.proofTbl.idMap.getSlot valExt
+          if valSl == notFound32 then rejectSt st
           else if syntaxOnly then st
           else
             let key := st.names.keyOfSlot nmSl.toNat
-            let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
-            let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
-            let (stT, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
-            if stT == arenaReject then { st with status := arenaReject }
-            else if stT == arenaDecline then markPhaseADeclined st
+            if isReservedNonDefKey key ||
+               (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
+               keyListContainsFO reservedBasisNames key ||
+               keyIsProjFnShapeFO key then
+              rejectSt st
             else
-              let cv : ConstantVal .anon := ⟨key, lpList, tyE⟩
-              if !quotPinHitFO qk cv then { st with status := arenaReject }
-              else match qk with
-                | .type =>
-                  if !hOptIsEqA (st.nativeCtx.indexedFind? st.nativeLimit eqName) then
-                    markPhaseADeclined st
+              let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
+              let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
+              let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+              if stT == arenaReject then rejectSt st
+              else if stT == arenaDecline then markPhaseADeclined st
+              else
+                let ng := st.names.nsGroup.getD nmSl.toNat 1
+                certifyExportThmCore st key lps lpList tyE tyH ng valSl tySl taskFlagSrcExport
+
+def certifyExportOpaqueTrustCore (st : ExportLoadState) (key : Key .anon) (lpList : List Nat)
+    (cvRaw : ConstantVal .anon) (valH : HExpr .anon) (ng : UInt32) : ExportLoadState :=
+  if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+     !hAllLevelParamsDefined lpList valH then
+    rejectSt st
+  else match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+      cvRaw st.nativeCache st.nativeLC st.nativeUC with
+    | .error _ => rejectSt st
+    | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ =>
+      let ⟨vRes, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
+      if !vRes then rejectSt st
+      else match annotateCached exportPhaseAFuel st.nativeCtx false 0 valH c1a with
+        | .err => rejectSt st
+        | .ok vA c2 =>
+          match inferCached exportPhaseAFuel st.nativeCtx 0 vA c2 with
+          | .err => rejectSt st
+          | .ok vty c3 =>
+            match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vty tyH' c3 with
+            | .err => rejectSt st
+            | .ok eq1 c4 =>
+              if !eq1 then rejectSt st
+              else
+                let elemTy : HExpr .anon :=
+                  if keyEqArr key (.role .reduceBool) then HExpr.mkConst (.role .bool) []
+                  else HExpr.mkConst (.role .nat) []
+                let idLam := HExpr.mkLam elemTy (HExpr.mkBVar 0) { pw := .never }
+                match isDefEqCached exportPhaseAFuel st.nativeCtx 0 vA idLam c4 with
+                | .err => markPhaseADeclined st
+                | .ok eq2 c5 =>
+                  if !eq2 then markPhaseADeclined st
                   else
-                    let st0N : CachedCheckState .anon :=
-                      ⟨st.nativeCtx, st.nativeLimit, Env.empty, st.nativeTrie,
-                       st.nativeCache, st.nativeLC, st.nativeUC, DualArena.ofEmpty 32⟩
-                    match seqInstallBasis st0N .quotK with
-                    | .error _ => { st with status := arenaReject }
-                    | .ok st1N =>
+                    let ci : ConstantInfo .anon := .axiomInfo cvA
+                    let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
+                    let limit' := st.nativeLimit + 1
+                    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                    let st1 := { st with
+                      nativeCtx   := ctx'
+                      nativeLimit := limit'
+                      nativeTrie  := st.nativeTrie.overlay ci
+                      nativeCache := c5
+                      nativeLC    := lc1
+                      nativeUC    := uc1 }
+                    mirrorNativeConstList st1 [ci] st.declSeq ng
+
+def processExportOpaqueTrust (st : ExportLoadState) (key : Key .anon) (lps lpNums : Array UInt32)
+    (lpList : List Nat) (cvRaw : ConstantVal .anon) (nmSl valSl : UInt32) : ExportLoadState :=
+  if (anchorMismatch?FO cvRaw).isSome then markPhaseADeclined st
+  else if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
+    rejectSt st
+  else
+    let (stV, _, valH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask valSl.toNat
+    if stV == arenaReject then rejectSt st
+    else if stV == arenaDecline then markPhaseADeclined st
+    else
+      let ng := st.names.nsGroup.getD nmSl.toNat 1
+      certifyExportOpaqueTrustCore st key lpList cvRaw valH ng
+
+def certifyExportOpaqueOrdinaryCore (st : ExportLoadState) (key : Key .anon) (lps : Array UInt32)
+    (lpList : List Nat) (cvRaw : ConstantVal .anon) (tyE : Expr .anon) (tyH : HExpr .anon)
+    (ng pOff pLen srcFlag : UInt32) : ExportLoadState :=
+  if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome ||
+     keyListContainsFO reservedBasisNames key ||
+     keyIsProjFnShapeFO key then
+    rejectSt st
+  else if !declAnchorOkFO (.opaqueDecl cvRaw (.bvar 0)) then
+    match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+        cvRaw st.nativeCache st.nativeLC st.nativeUC with
+    | .error _ => rejectSt st
+    | .ok _ => markPhaseADeclined st
+  else if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
+          !hAllLevelParamsDefined lpList tyH then
+    rejectSt st
+  else
+    let c0 := st.nativeCache.bumpIntern
+    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
+    if !tyResOk then rejectSt st
+    else
+      let (okTyA, tyA, c1) : Bool × HExpr .anon × CheckCache .anon :=
+        if !HExpr.hasBLP tyH then (true, tyH, c0a)
+        else match annotateCached exportPhaseAFuel st.nativeCtx false 0 tyH c0a with
+          | .err => (false, tyH, c0a)
+          | .ok ta c' => (hAllLevelParamsDefined lpList ta, ta, c')
+      if !okTyA then rejectSt st
+      else
+        let (tyRawA, uc1) := hUnliftIfChanged tyE tyH tyA st.nativeUC
+        let limit' := st.nativeLimit + 1
+        let hci : HConstInfo .anon := .axiomInfo ⟨key, lpList, tyA⟩
+        let ci : ConstantInfo .anon := .axiomInfo ⟨key, lpList, tyRawA⟩
+        let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+        let trie' := st.nativeTrie.overlay ci
+        let (st1, cid) := ensureCidForKey st key
+        let (okTe, env1, tyId, dm1) := internKernelHExprToEnv st1.keyToCid 16384 tyA st1.env 0
+        let lim := st1.declSeq
+        let capsBefore := st1.curCaps
+        let myKey := computeSchedKey lim ng dm1
+        let safeTyId := if okTe then tyId else nullHandle
+        let env2 := installConstWithMasks env1 cid key ckindOpaque hintOpaque false
+          (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
+        let lOff := st1.taskLpsPool.size
+        let lPool' := appendU32SliceLoop lps lps.size 0 st1.taskLpsPool
+        let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
+        let tFlags := taskFlagIsOpaque ||| srcFlag ||| fbBit
+        let tasks' := env2.tasks.pushTask cid lim capsBefore tFlags pOff pLen
+        refreshExportCaps
+          { st1 with
+            declSeq       := lim + (1 : UInt32)
+            env           := { env2 with tasks := tasks' }
+            nativeCtx     := ctx'
+            nativeLimit   := limit'
+            nativeTrie    := trie'
+            nativeCache   := c1
+            nativeUC      := uc1
+            taskNs        := st1.taskNs.push ng
+            taskLpsOff    := st1.taskLpsOff.push (UInt32.ofNat lOff)
+            taskLpsLen    := st1.taskLpsLen.push (UInt32.ofNat lps.size)
+            taskLpsPool   := lPool'
+            taskInertMask := st1.taskInertMask.push st1.inertDeclMask
+            taskTyH       := st1.taskTyH.push tyA
+            taskValH      := st1.taskValH.push HExpr.dummy }
+
+def processExportOpaqueOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Array UInt32)
+    (lpList : List Nat) (cvRaw : ConstantVal .anon) (tyE : Expr .anon) (tyH : HExpr .anon)
+    (nmSl tySl valSl : UInt32) : ExportLoadState :=
+  let ng := st.names.nsGroup.getD nmSl.toNat 1
+  certifyExportOpaqueOrdinaryCore st key lps lpList cvRaw tyE tyH ng valSl tySl taskFlagSrcExport
+
+def processExportOpaqueDecl (st : ExportLoadState) (fs : Array (Array UInt8 × JVal))
+    (syntaxOnly : Bool) : ExportLoadState :=
+      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kValue, kIsUnsafe, kAll] then
+        rejectSt st
+      else
+        let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+        if !okHdr then rejectSt st
+        else match jObjGetNat? fs kValue with
+        | none => rejectSt st
+        | some valExt =>
+          match jObjGetBool? fs kIsUnsafe with
+          | none => rejectSt st
+          | some isUns =>
+            let valSl := st.proofTbl.idMap.getSlot valExt
+            if valSl == notFound32 then rejectSt st
+            else if syntaxOnly then st
+            else if isUns then markPhaseADeclined st
+            else
+              let key := st.names.keyOfSlot nmSl.toNat
+              if keyIsCompilerTrustAxiomFO key || keyEqArr key sorryAxName ||
+                 keyListContainsFO natOpNames key || keyListContainsFO natDivModNames key then
+                rejectSt st
+              else
+                let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
+                let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
+                let (stT, tyE, tyH) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+                if stT == arenaReject then rejectSt st
+                else if stT == arenaDecline then markPhaseADeclined st
+                else
+                  let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
+                  if keyIsCompilerTrustOpaqueFO key then
+                    processExportOpaqueTrust st key lps lpNums lpList cvRaw nmSl valSl
+                  else
+                    processExportOpaqueOrdinary st key lps lpList cvRaw tyE tyH nmSl tySl valSl
+
+def installCertifiedAxiom (st : ExportLoadState) (cvA : ConstantVal .anon) (tyH' : HExpr .anon)
+    (c1 : CheckCache .anon) (lc1 : LiftCache .anon) (uc1 : UnliftCache .anon) (ng : UInt32) :
+    ExportLoadState :=
+  let ci : ConstantInfo .anon := .axiomInfo cvA
+  let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
+  let limit' := st.nativeLimit + 1
+  let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+  let st1 := { st with
+    nativeCtx := ctx', nativeLimit := limit', nativeTrie := st.nativeTrie.overlay ci,
+    nativeCache := c1, nativeLC := lc1, nativeUC := uc1 }
+  mirrorNativeConstList st1 [ci] st.declSeq ng
+
+def certifyExportAxiomCore (st : ExportLoadState) (key : Key .anon) (lpList : List Nat)
+    (tyE : Expr .anon) (ng : UInt32) (checkDup : Bool := false) : ExportLoadState :=
+  let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
+  if keyEqArr key quotSoundName then
+    if quotSoundAxiomCanonEqFO cvRaw then st else markPhaseADeclined st
+  else if keyIsCompilerTrustAxiomFO key then
+    if (anchorMismatch?FO cvRaw).isSome then markPhaseADeclined st
+    else if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
+      rejectSt st
+    else
+      let prereqOk : Bool :=
+        if keyEqArr key (.role .ofReduceBool) then
+          (st.nativeCtx.indexedFind? st.nativeLimit (.role .reduceBool)).isSome
+        else if keyEqArr key (.role .ofReduceNat) then
+          (st.nativeCtx.indexedFind? st.nativeLimit (.role .reduceNat)).isSome
+        else true
+      if !prereqOk then markPhaseADeclined st
+      else match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+          cvRaw st.nativeCache st.nativeLC st.nativeUC with
+        | .error _ => rejectSt st
+        | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ => installCertifiedAxiom st cvA tyH' c1 lc1 uc1 ng
+  else if checkDup && (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
+    rejectSt st
+  else
+    match checkConstantValCached exportPhaseAFuel false st.nativeCtx st.nativeLimit
+        cvRaw st.nativeCache st.nativeLC st.nativeUC with
+    | .error _ => rejectSt st
+    | .ok ⟨cvA, tyH', c1, lc1, uc1⟩ =>
+      if hStdAxiomOk st.nativeCtx st.nativeLimit cvA then
+        installCertifiedAxiom st cvA tyH' c1 lc1 uc1 ng
+      else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then
+        markPhaseADeclined st
+      else if keyEqArr cvA.name sorryAxName then
+        { st with inertDeclMask := st.inertDeclMask ||| (1 : UInt32),
+                  nativeCache := c1, nativeLC := lc1, nativeUC := uc1 }
+      else if st.allowAxioms then
+        installCertifiedAxiom st cvA tyH' c1 lc1 uc1 ng
+      else
+        markPhaseADeclined st
+
+def processExportAxiomDecl (st : ExportLoadState) (fs : Array (Array UInt8 × JVal))
+    (syntaxOnly : Bool) : ExportLoadState :=
+      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kIsUnsafe] then
+        rejectSt st
+      else
+        let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+        if !okHdr then rejectSt st
+        else match jObjGetBool? fs kIsUnsafe with
+        | none => rejectSt st
+        | some isUns =>
+          if syntaxOnly then st
+          else if isUns then markPhaseADeclined st
+          else
+            let key := st.names.keyOfSlot nmSl.toNat
+            if keyListContainsFO natOpNames key || keyListContainsFO natDivModNames key ||
+               keyIsCompilerTrustOpaqueFO key then
+              rejectSt st
+            else
+              let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
+              let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
+              let (stT, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+              if stT == arenaReject then rejectSt st
+              else if stT == arenaDecline then markPhaseADeclined st
+              else
+                let ng := st.names.nsGroup.getD nmSl.toNat 1
+                certifyExportAxiomCore st key lpList tyE ng false
+
+def processExportQuotDecl (st : ExportLoadState) (fs : Array (Array UInt8 × JVal))
+    (syntaxOnly : Bool) : ExportLoadState :=
+      if !jObjKeysAllowedAndNodup fs #[kName, kLevelParams, kType, kKind] then
+        rejectSt st
+      else
+        let (okHdr, nmSl, tySl, lps) := extractDeclHeader st fs
+        if !okHdr then rejectSt st
+        else match jObjGetStr? fs kKind with
+        | none => rejectSt st
+        | some kindBs =>
+          match parseQuotKind kindBs with
+          | none => rejectSt st
+          | some qk =>
+            if syntaxOnly then st
+            else
+              let key := st.names.keyOfSlot nmSl.toNat
+              let lpNums := mkSeqU32Loop lps.size 0 (emptyU32 lps.size)
+              let lpList := u32ArrToNatListLoop lpNums lpNums.size 0 []
+              let (stT, tyE, _) := matExportExprToEH st.names st.levels st.proofTbl lps lpNums st.inertDeclMask tySl.toNat
+              if stT == arenaReject then rejectSt st
+              else if stT == arenaDecline then markPhaseADeclined st
+              else
+                let cv : ConstantVal .anon := ⟨key, lpList, tyE⟩
+                if !quotPinHitFO qk cv then rejectSt st
+                else match qk with
+                  | .type =>
+                    if !hOptIsEqA (st.nativeCtx.indexedFind? st.nativeLimit eqName) then
+                      markPhaseADeclined st
+                    else
                       let ng := st.names.nsGroup.getD nmSl.toNat 1
-                      let st' := { st with
-                        nativeCtx   := st1N.ctx
-                        nativeLimit := st1N.limit
-                        nativeTrie  := st1N.indTrie
-                        nativeCache := st1N.cache
-                        nativeLC    := st1N.lc
-                        nativeUC    := st1N.uc }
-                      mirrorNativeConstList st' BasisKind.quotK.declsA st.declSeq ng
-                | .ctor | .lift | .ind | .sound => st
-      | _, _, _, _ => { st with status := arenaReject }
-    else if eqBytesArr tag kInductive then
+                      installBasisAndMirror st .quotK st.nativeCache st.nativeLC st.declSeq ng
+                  | .ctor | .lift | .ind | .sound => st
+
+def processExportDeclBody (st : ExportLoadState) (tag : Array UInt8) (body : JVal)
+    (syntaxOnly : Bool := false) : ExportLoadState :=
+  match jValToObj? body with
+  | some fs =>
+    if eqBytesKey tag kDef then processExportDefDecl st fs syntaxOnly
+    else if eqBytesKey tag kThm then processExportThmDecl st fs syntaxOnly
+    else if eqBytesKey tag kOpaque then processExportOpaqueDecl st fs syntaxOnly
+    else if eqBytesKey tag kAxiom then processExportAxiomDecl st fs syntaxOnly
+    else if eqBytesKey tag kQuot then processExportQuotDecl st fs syntaxOnly
+    else if eqBytesKey tag kInductive then
       if !jObjKeysAllowedAndNodup fs #[kTypes, kCtors, kRecs, kAll, kIsUnsafe] then
-        { st with status := arenaReject }
-      else match jObjGet? fs kTypes, jObjGet? fs kCtors, jObjGet? fs kRecs with
-      | some (.jArr tys), some (.jArr ctors), some (.jArr recs) =>
-        processExportInductive st tys ctors recs syntaxOnly
-      | _, _, _ => { st with status := arenaReject }
-    else { st with status := arenaReject }
-  | _ => { st with status := arenaReject }
+        rejectSt st
+      else match jObjGetArr? fs kTypes with
+      | none => rejectSt st
+      | some tys =>
+        match jObjGetArr? fs kCtors with
+        | none => rejectSt st
+        | some ctors =>
+          match jObjGetArr? fs kRecs with
+          | none => rejectSt st
+          | some recs => processExportInductive st tys ctors recs syntaxOnly
+    else rejectSt st
+  | none => rejectSt st
+
+def processExportDeclGo (st : ExportLoadState) (tag : Array UInt8) (body : JVal)
+    (syntaxOnly : Bool) : Nat → ExportLoadState
+  | 0 => processExportDeclBody st tag body syntaxOnly
+  | r + 1 => processExportDeclGo st tag body syntaxOnly r
+
+@[inline] def processExportDecl (st : ExportLoadState) (tag : Array UInt8) (body : JVal)
+    (syntaxOnly : Bool := false) : ExportLoadState :=
+  processExportDeclGo st tag body syntaxOnly 0
 
 /-! ## Line Processing Loop & Top-Level Loader + Lazy Phase-B Proof Decoders -/
 
-/-- Process one NDJSON line `bs[lineStart .. lineEnd)`: rejects blank lines (`blank_line_*`),
-tries the zero-alloc canonical byte-template fast path, falling back to `parseJsonLineExact`. -/
-def processExportLine (st : ExportLoadState) (bs : Array UInt8) (lineStart lineEnd : Nat) :
+/-- Process one NDJSON line `bs[lineStart .. lineEnd)`: rejects blank lines (`blank_line_*`)
+and parses strictly via verified `parseJsonLineExact`. -/
+def processExportLineBody (st : ExportLoadState) (bs : Array UInt8) (lineStart lineEnd : Nat) :
     ExportLoadState :=
   if st.status != arenaAccept then st
   else
     let s := skipWs bs lineEnd lineStart
-    if Nat.ble lineEnd s then { st with status := arenaReject }
-    else if st.hasMeta then
-      match tryFastNameLine st bs s lineEnd with
-      | some st' => st'
-      | none =>
-        match tryFastLevelLine st bs s lineEnd with
-        | some st' => st'
-        | none =>
-          match tryFastExprLine st bs s lineEnd with
-          | some st' => st'
-          | none =>
-            let (okJ, jv) := parseJsonLineExact bs s lineEnd
-            if !okJ then { st with status := arenaReject }
-            else match jv with
-              | .jObj fs =>
-                if (jObjGet? fs kIn).isSome then processExportNameObj st fs
-                else if (jObjGet? fs kIl).isSome then processExportLevelObj st fs
-                else if (jObjGet? fs kIe).isSome then processExportExprObj st fs
-                else if Nat.beq fs.size 1 then
-                  let (tag, body) := fs.getD 0 (emptyU8 0, .jNull)
-                  if eqBytesArr tag kMeta then { st with status := arenaReject }
-                  else processExportDecl st tag body st.phaseADeclined
-                else { st with status := arenaReject }
-              | _ => { st with status := arenaReject }
+    if Nat.ble lineEnd s then rejectSt st
     else
-      -- First line MUST be `meta`!
       let (okJ, jv) := parseJsonLineExact bs s lineEnd
-      if !okJ then { st with status := arenaReject }
-      else match jv with
-        | .jObj fs =>
-          if Nat.beq fs.size 1 then
+      if !okJ then rejectSt st
+      else match jValToObj? jv with
+        | none => rejectSt st
+        | some fs =>
+          if !st.hasMeta then
+            if Nat.beq fs.size 1 then
+              let (tag, body) := fs.getD 0 (emptyU8 0, .jNull)
+              if eqBytesKey tag kMeta then processExportMeta st body
+              else rejectSt st
+            else rejectSt st
+          else if (jObjGet? fs kIn).isSome then processExportNameObj st fs
+          else if (jObjGet? fs kIl).isSome then processExportLevelObj st fs
+          else if (jObjGet? fs kIe).isSome then processExportExprObj st fs
+          else if Nat.beq fs.size 1 then
             let (tag, body) := fs.getD 0 (emptyU8 0, .jNull)
-            if eqBytesArr tag kMeta then processExportMeta st body
-            else { st with status := arenaReject }
-          else { st with status := arenaReject }
-        | _ => { st with status := arenaReject }
+            if eqBytesKey tag kMeta then rejectSt st
+            else processExportDecl st tag body st.phaseADeclined
+          else rejectSt st
+
+def processExportLineGo (st : ExportLoadState) (bs : Array UInt8) (lineStart lineEnd : Nat) :
+    Nat → ExportLoadState
+  | 0 => processExportLineBody st bs lineStart lineEnd
+  | r + 1 => processExportLineGo st bs lineStart lineEnd r
+
+@[inline] def processExportLine (st : ExportLoadState) (bs : Array UInt8) (lineStart lineEnd : Nat) :
+    ExportLoadState :=
+  processExportLineGo st bs lineStart lineEnd 0
 
 def scanLineEndLoop (bs : Array UInt8) (endPos : Nat) : Nat → Nat → Nat
   | 0, pos => pos
@@ -3737,16 +3937,16 @@ def loadExportLinesLoop (bs : Array UInt8) (endPos : Nat) :
 Returns `ExportLoadState` with `status ∈ {0=ACCEPT, 1=REJECT, 2=DECLINE}`,
 verified `nativeCtx`/`nativeTrie`, and stream-ordered `env.tasks` (monotone `declSeq`
 guarantees exact first-failure verdicts and zero `CheckCache` limit-regression resets!). -/
-def loadExportBytes (bs : Array UInt8) (allowAxioms : Bool := false) : ExportLoadState :=
-  if Nat.beq bs.size 0 then { allowAxioms, status := arenaAccept }
+def loadExportBytesBody (bs : Array UInt8) (allowAxioms : Bool := false) : ExportLoadState :=
+  let st0 := ExportLoadState.mkInit allowAxioms (Nat.blt bs.size 4096)
+  if Nat.beq bs.size 0 then st0
   else
-    let st0 : ExportLoadState := { allowAxioms }
     let st1 := loadExportLinesLoop bs bs.size (bs.size + 1) 0 st0
-    if st1.status != arenaAccept then st1
-    else if !st1.hasMeta then { st1 with status := arenaReject }
+    if !Nat.beq st1.status.toNat 0 then st1
+    else if !st1.hasMeta then rejectSt st1
     else if st1.phaseADeclined then
       if Nat.beq st1.env.tasks.size 0 then
-        { st1 with status := arenaDecline }
+        declineSt st1
       else
         -- Keep stream order & append final sentinel task so earlier Phase-B tasks run first!
         let tasks' := st1.env.tasks.pushTask 0 st1.declSeq st1.curCaps taskFlagPhaseADecline 0 0
@@ -3757,6 +3957,13 @@ def loadExportBytes (bs : Array UInt8) (allowAxioms : Bool := false) : ExportLoa
       -- Phase-B tasks and exact Arena first-failure semantics (`0` vs `1` vs `2`).
       let permId := mkSeqU32Loop st1.env.tasks.size 0 (emptyU32 st1.env.tasks.size)
       { st1 with perm := permId }
+
+def loadExportBytesGo (bs : Array UInt8) (allowAxioms : Bool) : Nat → ExportLoadState
+  | 0 => loadExportBytesBody bs allowAxioms
+  | r + 1 => loadExportBytesGo bs allowAxioms r
+
+@[inline] def loadExportBytes (bs : Array UInt8) (allowAxioms : Bool := false) : ExportLoadState :=
+  loadExportBytesGo bs allowAxioms 0
 
 def gatherExportTaskLps (st : ExportLoadState) (origTaskIdx : Nat) : Array UInt32 :=
   let lOff := (st.taskLpsOff.getD origTaskIdx 0).toNat

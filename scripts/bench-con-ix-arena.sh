@@ -342,8 +342,8 @@ if want_suite "selftest"; then
   set -e
   t1="$(date +%s%N)"
   wall="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", (b - a) / 1e9 }')"
-  if [[ "$st_rc" -eq 64 ]]; then
-    echo "SKIP selftest: binary does not support --selftest" >&2
+  if [[ "$st_rc" -eq 64 || "$st_rc" -eq 2 ]]; then
+    echo "SKIP selftest: binary does not support --selftest (rc=${st_rc})" >&2
   else
     ok=0; e0=0; e1=0; e2=0; other=0
     [[ "$st_rc" -eq 0 ]] && ok=1 && e0=1

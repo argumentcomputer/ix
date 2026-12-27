@@ -85,6 +85,8 @@ def statStModeOff : Nat := 24
 def sIfmtMask : Nat := 0xF000
 /-- `<sys/stat.h>` `S_IFIFO` (`0x1000`). -/
 def sIfifoVal : Nat := 0x1000
+/-- `<sys/stat.h>` `S_IFREG` (`0x8000`, Pass-3 Sys `P1-1` regular-file guard for `--olean`). -/
+def sIfregVal : Nat := 0x8000
 /-- Maximum number of `.olean` files accepted by a single `--olean` invocation. -/
 def maxOleanFiles : Nat := 128
 
@@ -248,7 +250,7 @@ def ConIxMessage.all : List ConIxMessage :=
    .confine, .cloneErr, .futexErr, .sealErr, .mmapErr]
 
 def ConIxMessage.text : ConIxMessage → String
-  | .count    => "con-ix: usage: con-ix [--ixe|--export|--olean] <path|-> [-j N] [--batch B] [--fuel F] [--tasks T]\n"
+  | .count    => "con-ix: usage: con-ix [--ixe|--export|--olean] <path|-> [-j|--threads N] [--batch B] [--fuel F] [--tasks T] [--fast] [--allow-axioms]\n"
   | .numeral  => "con-ix: numeric option is not a decimal natural number\n"
   | .threads  => "con-ix: thread count out of range (must be 1..maxThreads)\n"
   | .batchErr => "con-ix: batch size must be >= 1\n"
@@ -269,10 +271,10 @@ def ConIxMessage.text : ConIxMessage → String
 def ConIxMessage.status : ConIxMessage → Nat
   | .reject   => 1
   | .decline  => 2
-  | .count    => 64
-  | .numeral  => 64
-  | .threads  => 64
-  | .batchErr => 64
+  | .count    => 2
+  | .numeral  => 2
+  | .threads  => 2
+  | .batchErr => 2
   | .heap     => 65
   | .stack    => 66
   | .overflow => 67
@@ -290,14 +292,21 @@ theorem conIxMessage_arena_codes :
     ConIxMessage.decline.status = ConIxVerdict.decline.exitCode :=
   ⟨rfl, rfl⟩
 
+/-- Exact NUL-terminated long CLI flags accepted by `ConIxShell` (Pass-3 Sys `P2-3`:
+full string comparison, zero prefix aliasing, unknown flags fail closed with `exit 2`). -/
+def conIxLongFlags : List String :=
+  ["--ixe", "--export", "--olean", "--threads", "--tasks", "--batch", "--fuel",
+   "--allow-axioms", "--fast"]
+
 /-- Read-only `ConIxShell` data placed at `addr`:
 29-insn `ixckSeccompFilter` (`232 B`) || `struct sock_fprog` (`16 B`) || `defaultMxcsr` (`4 B`)
-|| `ConIxMessage.all` diagnostic UTF-8 strings. -/
+|| `ConIxMessage.all` diagnostic UTF-8 strings || NUL-terminated `conIxLongFlags`. -/
 @[irreducible]
 def conIxDataBytes (addr : Nat) : ByteArray :=
   ⟨(ixckSeccompFilter ++ le16 ixckSeccompBpf.length ++ List.replicate 6 (0 : UInt8) ++ le64 addr ++
     le32 defaultMxcsr ++
-    (ConIxMessage.all.flatMap fun (m : ConIxMessage) => m.text.toUTF8.toList)).toArray⟩
+    (ConIxMessage.all.flatMap fun (m : ConIxMessage) => m.text.toUTF8.toList) ++
+    (conIxLongFlags.flatMap fun (s : String) => s.toUTF8.toList ++ [0])).toArray⟩
 
 def conIxFprogAddr (addr : Nat) : Nat := ixckFprogAddr addr
 def conIxMxcsrAddr (addr : Nat) : Nat := ixckMxcsrAddr addr
@@ -307,6 +316,11 @@ def conIxMessageAt (addr : Nat) (m : ConIxMessage) : Nat × Nat :=
   (conIxMxcsrAddr addr + 4 +
     (before.map fun (m' : ConIxMessage) => m'.text.utf8ByteSize).sum,
    m.text.utf8ByteSize)
+
+def conIxFlagAddr (addr : Nat) (idx : Nat) : Nat :=
+  conIxMxcsrAddr addr + 4 +
+    (ConIxMessage.all.map fun (m' : ConIxMessage) => m'.text.utf8ByteSize).sum +
+    ((conIxLongFlags.take idx).map fun (s : String) => s.utf8ByteSize + 1).sum
 
 /-- Specification for one certified dual-ingress `ConIxShell` executable. -/
 structure ConIxShellSpec where
@@ -366,10 +380,10 @@ private def sBlk (is : Array Shell.Instr) (t : Terminator) : Shell.Block :=
 
 end ShellBuilders
 
-/-! ## Block Numbers for `conIxShell` (207 blocks: 0..119 pre-seccomp, 120..206 post-seccomp) -/
+/-! ## Block Numbers for `conIxShell` (217 blocks: 0..130 pre-seccomp, 131..216 post-seccomp) -/
 
 namespace CIB
--- Pre-seccomp CLI & option parser (blocks 0..48)
+-- Pre-seccomp CLI & exact NUL-terminated option parser (blocks 0..56)
 def start           := 0
 def cliInit         := 1
 def cliHead         := 2
@@ -386,185 +400,196 @@ def cliOptExportSet := 12
 def cliOptOlean     := 13
 def cliOptOleanSet  := 14
 def cliOptThreads   := 15
-def cliOptT2        := 16
+def cliOptTasks     := 16
 def cliOptBatch     := 17
 def cliOptFuel      := 18
 def cliOptAllow     := 19
 def cliOptAllowSet  := 20
-def cliNeedThreads  := 21
-def cliNeedTasks    := 22
-def cliNeedBatch    := 23
-def cliNeedFuel     := 24
-def cliReadNumOpt   := 25
-def cliParseOpt     := 26
-def cliStoreOpt     := 27
-def cliPos          := 28
-def cliPosOlean     := 29
-def cliPosOleanSt   := 30
-def cliPosFile      := 31
-def cliPosFileSt    := 32
-def cliPosNum       := 33
-def cliPosNumParse  := 34
-def argErr          := 35
-def parse           := 36
-def parseLoop       := 37
-def parseDigit      := 38
-def parseMul        := 39
-def parseOvf1       := 40
-def parseAdd        := 41
-def parseOvf2       := 42
-def parseNext       := 43
-def parseDone       := 44
-def parseBad        := 45
-def cliValidate     := 46
-def cliValThreadsHi := 47
-def cliValBatch     := 48
--- Pre-seccomp dual ingress (blocks 49..87)
-def ingressDispatch := 49
-def ingressChkPipe  := 50
-def ingressChkPath  := 51
--- Path 1 / regular file zero-copy mmap (blocks 52..59)
-def mmapOpen        := 52
-def mmapFstat       := 53
-def mmapCheckMode   := 54
-def mmapCheckSize   := 55
-def mmapCheckMax    := 56
-def mmapMap         := 57
-def mmapClose       := 58
-def mmapMadvise     := 59
--- Path 2 / pipe (`-` / S_IFIFO) + `--olean` multi-file region pack + PROT_READ seal (blocks 60..87)
-def pipeStartStdin  := 60
-def oleanCheckCount := 61
-def pipeMmap        := 62
-def pipeModeSplit   := 63
-def pipeInit        := 64
-def pipeReadPrep    := 65
-def pipeReadClamp   := 66
-def pipeReadSet64k  := 67
-def pipeRead        := 68
-def pipeReadChkErr  := 69
-def pipeReadEintr   := 70
-def pipeReadAdv     := 71
-def pipeReadCap     := 72
-def pipeReadDone    := 73
-def pipeFinish      := 74
-def pipeClose       := 75
-def pipeCloseNext   := 76
-def oleanInit       := 77
-def oleanHead       := 78
-def oleanOpen       := 79
-def oleanFstat      := 80
-def oleanChkSize    := 81
-def oleanChkCap     := 82
-def oleanWriteEnt   := 83
-def oleanAdvance    := 84
-def oleanFinish     := 85
-def sealInput       := 86
-def sealInputMark   := 87
--- Pre-seccomp Phase-A env_region + RC-immortalizer + hardware mprotect seal + seccomp (blocks 88..119)
-def phaseAMadviseCheck := 88
-def phaseAMadviseSys   := 89
-def phaseACallInit     := 90
-def phaseAInitBack     := 91
-def phaseACallRoot     := 92
-def phaseARootBack     := 93
-def phaseAStoreEnv     := 94
-def immortalInit       := 95
-def immortalNonNull    := 96
-def immortalStart      := 97
-def immortalLoop       := 98
-def immortalPop        := 99
-def immortalBoundsLo   := 100
-def immortalBoundsHi   := 101
-def immortalCheckRc    := 102
-def immortalSetRc      := 103
-def immortalCheckCls   := 104
-def immortalKind       := 105
-def immortalCtor       := 106
-def immortalArr        := 107
-def immortalArrCount   := 108
-def immortalChildInit  := 109
-def immortalChildLoop  := 110
-def immortalChildPush  := 111
-def immortalChildNN    := 112
-def immortalChildCap   := 113
-def immortalChildSt    := 114
-def immortalDone       := 115
-def sealEnv            := 116
-def sealMark           := 117
-def prctl              := 118
-def seccomp            := 119
--- Post-seccomp Phase B (blocks 120..206): ZERO CFG edges back to < 120!
-def postSeccomp        := 120
-def spawnInit          := 121
-def spawnHead          := 122
-def spawnOne           := 123
-def spawnCheck         := 124
-def spawnNext          := 125
-def parentEntry        := 126
-def workerRun          := 127
-def workerMadvHeapChk  := 128
-def workerMadvHeapSys  := 129
-def workerMadvStkChk   := 130
-def workerMadvStkSys   := 131
-def workerCallInit     := 132
-def workerInitBack     := 133
-def stealCheckFail     := 134
-def stealClaim         := 135
-def stealBounds        := 136
-def stealHi            := 137
-def stealHiClamp       := 138
-def stealHiAdd         := 139
-def workerCallPhaseB   := 140
-def workerPhaseBBack   := 141
-def workerPhaseBRes    := 142
-def workerChkErrBit    := 143
-def workerChkDeclBit   := 144
-def workerAccum        := 145
-def workerTaskReject   := 146
-def workerRecFirstFail := 147
-def workerTaskDecline  := 148
-def workerAbiErr       := 149
-def workerStatusErr    := 150
-def workerNotVal       := 151
-def workerDone         := 152
-def threadExit         := 153
-def joinInit           := 154
-def joinHead           := 155
-def joinSlot           := 156
-def joinWait           := 157
-def joinFutex          := 158
-def joinFutexEagain    := 159
-def joinFutexEintr     := 160
-def joinNext           := 161
-def reduceInit         := 162
-def reduceHead         := 163
-def reduceStep         := 164
-def reduceChkStat72    := 165
-def reduceChkStat73    := 166
-def reduceCombine      := 167
-def checkRejectFlag    := 168
-def checkDeclineFlag   := 169
-def render             := 170
-def digit              := 171
-def output             := 172
-def exitGroup          := 173
-def write              := 174
-def writeSys           := 175
-def writeAdv           := 176
-def writeStep          := 177
-def writeRet           := 178
-def writeErr           := 179
-def fail               := 180
-def fail2              := 181
-def fail3              := 182
-def fail4              := 183
-def fail70             := 184
-def fail71             := 185
-def fail72             := 186
-def fail73             := 187
-def report             := 188
-def message (m : ConIxMessage) : Nat := 189 + (ConIxMessage.all.takeWhile (· != m)).length
+def cliOptFast      := 21
+def cliOptFastSet   := 22
+def cliNeedThreads  := 23
+def cliNeedTasks    := 24
+def cliNeedBatch    := 25
+def cliNeedFuel     := 26
+def cliReadNumOpt   := 27
+def cliParseOpt     := 28
+def cliStoreOpt     := 29
+def cliPos          := 30
+def cliPosOlean     := 31
+def cliPosOleanSt   := 32
+def cliPosFile      := 33
+def cliPosFileSt    := 34
+def cliPosNum       := 35
+def cliPosNumParse  := 36
+def argErr          := 37
+def parse           := 38
+def parseLoop       := 39
+def parseDigit      := 40
+def parseMul        := 41
+def parseOvf1       := 42
+def parseAdd        := 43
+def parseOvf2       := 44
+def parseNext       := 45
+def parseDone       := 46
+def parseBad        := 47
+def cliValidate     := 48
+def cliValThreadsHi := 49
+def cliValBatch     := 50
+def streq           := 51
+def streqLoop       := 52
+def streqZero       := 53
+def streqNext       := 54
+def streqEq         := 55
+def streqNe         := 56
+-- Pre-seccomp dual ingress (blocks 57..98)
+def ingressDispatch := 57
+def ingressChkPipe  := 58
+def ingressChkPath  := 59
+-- Path 1 / regular file zero-copy mmap (blocks 60..68)
+def mmapOpen        := 60
+def mmapFstat       := 61
+def mmapCheckMode   := 62
+def mmapCheckSize   := 63
+def mmapCheckZero   := 64
+def mmapCheckMax    := 65
+def mmapMap         := 66
+def mmapClose       := 67
+def mmapMadvise     := 68
+-- Path 2 / pipe (`-` / S_IFIFO) + `--olean` multi-file region pack + PROT_READ seal (blocks 69..98)
+def pipeStartStdin  := 69
+def oleanCheckCount := 70
+def pipeMmap        := 71
+def pipeModeSplit   := 72
+def pipeInit        := 73
+def pipeReadPrep    := 74
+def pipeReadClamp   := 75
+def pipeReadSet64k  := 76
+def pipeRead        := 77
+def pipeReadChkErr  := 78
+def pipeReadEintr   := 79
+def pipeReadAdv     := 80
+def pipeReadCap     := 81
+def pipeReadDone    := 82
+def oleanChkShortRead := 83
+def pipeFinish      := 84
+def pipeClose       := 85
+def pipeCloseNext   := 86
+def oleanInit       := 87
+def oleanHead       := 88
+def oleanOpen       := 89
+def oleanFstat      := 90
+def oleanChkMode    := 91
+def oleanChkSize    := 92
+def oleanChkCap     := 93
+def oleanWriteEnt   := 94
+def oleanAdvance    := 95
+def oleanFinish     := 96
+def sealInput       := 97
+def sealInputMark   := 98
+-- Pre-seccomp Phase-A env_region + RC-immortalizer + hardware mprotect seal + seccomp (blocks 99..130)
+def phaseAMadviseCheck := 99
+def phaseAMadviseSys   := 100
+def phaseACallInit     := 101
+def phaseAInitBack     := 102
+def phaseACallRoot     := 103
+def phaseARootBack     := 104
+def phaseAStoreEnv     := 105
+def immortalInit       := 106
+def immortalNonNull    := 107
+def immortalStart      := 108
+def immortalLoop       := 109
+def immortalPop        := 110
+def immortalBoundsLo   := 111
+def immortalBoundsHi   := 112
+def immortalCheckRc    := 113
+def immortalSetRc      := 114
+def immortalCheckCls   := 115
+def immortalKind       := 116
+def immortalCtor       := 117
+def immortalArr        := 118
+def immortalArrCount   := 119
+def immortalChildInit  := 120
+def immortalChildLoop  := 121
+def immortalChildPush  := 122
+def immortalChildNN    := 123
+def immortalChildCap   := 124
+def immortalChildSt    := 125
+def immortalDone       := 126
+def sealEnv            := 127
+def sealMark           := 128
+def prctl              := 129
+def seccomp            := 130
+-- Post-seccomp Phase B (blocks 131..216): ZERO CFG edges back to < 131!
+def postSeccomp        := 131
+def spawnInit          := 132
+def spawnHead          := 133
+def spawnOne           := 134
+def spawnCheck         := 135
+def spawnNext          := 136
+def parentEntry        := 137
+def workerRun          := 138
+def workerMadvHeapChk  := 139
+def workerMadvHeapSys  := 140
+def workerMadvStkChk   := 141
+def workerMadvStkSys   := 142
+def workerCallInit     := 143
+def workerInitBack     := 144
+def stealCheckFail     := 145
+def stealClaim         := 146
+def stealBounds        := 147
+def stealHi            := 148
+def stealHiClamp       := 149
+def stealHiAdd         := 150
+def workerCallPhaseB   := 151
+def workerPhaseBBack   := 152
+def workerPhaseBRes    := 153
+def workerChkErrBit    := 154
+def workerChkDeclBit   := 155
+def workerAccum        := 156
+def workerTaskReject   := 157
+def workerRecFirstFail := 158
+def workerTaskDecline  := 159
+def workerAbiErr       := 160
+def workerStatusErr    := 161
+def workerNotVal       := 162
+def workerDone         := 163
+def threadExit         := 164
+def joinInit           := 165
+def joinHead           := 166
+def joinSlot           := 167
+def joinWait           := 168
+def joinFutex          := 169
+def joinFutexEagain    := 170
+def joinFutexEintr     := 171
+def joinNext           := 172
+def reduceInit         := 173
+def reduceHead         := 174
+def reduceStep         := 175
+def reduceChkStat72    := 176
+def reduceChkStat73    := 177
+def reduceCombine      := 178
+def checkRejectFlag    := 179
+def checkDeclineFlag   := 180
+def render             := 181
+def digit              := 182
+def output             := 183
+def exitGroup          := 184
+def write              := 185
+def writeSys           := 186
+def writeAdv           := 187
+def writeStep          := 188
+def writeRet           := 189
+def writeErr           := 190
+def fail               := 191
+def fail2              := 192
+def fail3              := 193
+def fail4              := 194
+def fail70             := 195
+def fail71             := 196
+def fail72             := 197
+def fail73             := 198
+def report             := 199
+def message (m : ConIxMessage) : Nat := 200 + (ConIxMessage.all.takeWhile (· != m)).length
 end CIB
 
 private def conIxMessageBlock (s : ConIxShellSpec) (m : ConIxMessage) : Shell.Block :=
@@ -630,7 +655,7 @@ def expectedConIxCalls (phaseARoot phaseBRoot : String) : List String :=
   [mxcsrInitSymbol, initSymbol, phaseARoot,
    mxcsrInitSymbol, initSymbol, lockXaddSymbol, phaseBRoot, lockXaddSymbol, lockXaddSymbol]
 
-/-- Pre-seccomp CLI & option parser blocks (`0..48`). -/
+/-- Pre-seccomp CLI & exact NUL-terminated option parser blocks (`0..56`, Pass-3 Sys `P2-3`). -/
 def conIxBlockCli (s : ConIxShellSpec) : Nat → Shell.Block
   | 0 =>
       let cfg := s.config.base
@@ -671,72 +696,93 @@ def conIxBlockCli (s : ConIxShellSpec) : Nat → Shell.Block
   | 6 => sBlk #[] (sCmpI .rcx 106 .eq CIB.cliDashJEnd CIB.cliDashDash)
   | 7 => sBlk #[sLd8 .rcx (sAddr .rsi 2)] (sCmpI .rcx 0 .eq CIB.cliNeedThreads (CIB.message .count))
   | 8 => sBlk #[] (sCmpI .rcx 45 .eq CIB.cliOptIxe (CIB.message .count))
-  | 9 => sBlk #[sLd8 .rcx (sAddr .rsi 2)] (sCmpI .rcx 105 .eq CIB.cliOptIxeSet CIB.cliOptExport)
+  -- Exact NUL-terminated long-flag comparisons (zero prefix aliasing, `exit 2` on unknown flags!)
+  | 9  => sBlk #[sMovI .rdi (conIxFlagAddr s.data 0), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptExport CIB.cliOptIxeSet)
   | 10 => sBlk #[sMovI .rax ingressIxe, sSt (sAddr .r14 ingressModeOff) .rax, sAddI .r15 1]
             (sJump CIB.cliHead)
-  | 11 => sBlk #[] (sCmpI .rcx 101 .eq CIB.cliOptExportSet CIB.cliOptOlean)
+  | 11 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 1), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptOlean CIB.cliOptExportSet)
   | 12 => sBlk #[sMovI .rax ingressExport, sSt (sAddr .r14 ingressModeOff) .rax, sAddI .r15 1]
             (sJump CIB.cliHead)
-  | 13 => sBlk #[] (sCmpI .rcx 111 .eq CIB.cliOptOleanSet CIB.cliOptThreads)
+  | 13 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 2), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptThreads CIB.cliOptOleanSet)
   | 14 => sBlk #[sMovI .rax ingressOlean, sSt (sAddr .r14 ingressModeOff) .rax, sAddI .r15 1]
             (sJump CIB.cliHead)
-  | 15 => sBlk #[] (sCmpI .rcx 116 .eq CIB.cliOptT2 CIB.cliOptBatch)
-  | 16 => sBlk #[sLd8 .rcx (sAddr .rsi 3)] (sCmpI .rcx 104 .eq CIB.cliNeedThreads CIB.cliNeedTasks)
-  | 17 => sBlk #[] (sCmpI .rcx 98 .eq CIB.cliNeedBatch CIB.cliOptFuel)
-  | 18 => sBlk #[] (sCmpI .rcx 102 .eq CIB.cliNeedFuel CIB.cliOptAllow)
-  | 19 => sBlk #[] (sCmpI .rcx 97 .eq CIB.cliOptAllowSet (CIB.message .count))
+  | 15 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 3), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptTasks CIB.cliNeedThreads)
+  | 16 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 4), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptBatch CIB.cliNeedTasks)
+  | 17 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 5), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptFuel CIB.cliNeedBatch)
+  | 18 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 6), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptAllow CIB.cliNeedFuel)
+  | 19 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 7), sCallBlk CIB.streq]
+            (sIfNz .rax CIB.cliOptFast CIB.cliOptAllowSet)
   | 20 => sBlk #[sMovI .rax 1, sSt (sAddr .r14 allowAxiomsOff) .rax, sAddI .r15 1]
             (sJump CIB.cliHead)
-  | 21 => sBlk #[sMovI .r13 0] (sJump CIB.cliReadNumOpt)
-  | 22 => sBlk #[sMovI .r13 1] (sJump CIB.cliReadNumOpt)
-  | 23 => sBlk #[sMovI .r13 2] (sJump CIB.cliReadNumOpt)
-  | 24 => sBlk #[sMovI .r13 3] (sJump CIB.cliReadNumOpt)
-  | 25 => sBlk #[sAddI .r15 1, sLd .rax (sAddr .r14 argcOff)]
+  | 21 => sBlk #[sMovI .rdi (conIxFlagAddr s.data 8), sCallBlk CIB.streq]
+            (sIfNz .rax (CIB.message .count) CIB.cliOptFastSet)
+  | 22 => sBlk #[sAddI .r15 1] (sJump CIB.cliHead)
+  | 23 => sBlk #[sMovI .r13 0] (sJump CIB.cliReadNumOpt)
+  | 24 => sBlk #[sMovI .r13 1] (sJump CIB.cliReadNumOpt)
+  | 25 => sBlk #[sMovI .r13 2] (sJump CIB.cliReadNumOpt)
+  | 26 => sBlk #[sMovI .r13 3] (sJump CIB.cliReadNumOpt)
+  | 27 => sBlk #[sAddI .r15 1, sLd .rax (sAddr .r14 argcOff)]
             (sCmpR .r15 .rax .unsignedGe (CIB.message .count) CIB.cliParseOpt)
-  | 26 => sBlk #[sLd .r12 (sAddr .r14 argvOff), sLd .rsi (sAddr .r12 0 (some .r15) .eight),
+  | 28 => sBlk #[sLd .r12 (sAddr .r14 argvOff), sLd .rsi (sAddr .r12 0 (some .r15) .eight),
                  sCallBlk CIB.parse]
             (sCmpI .rdx 0 .ne CIB.argErr CIB.cliStoreOpt)
-  | 27 => sBlk #[sSt (sAddr .r14 0 (some .r13) .eight) .rax, sAddI .r15 1] (sJump CIB.cliHead)
-  | 28 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
+  | 29 => sBlk #[sSt (sAddr .r14 0 (some .r13) .eight) .rax, sAddI .r15 1] (sJump CIB.cliHead)
+  | 30 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
             (sCmpI .rax ingressOlean .eq CIB.cliPosOlean CIB.cliPosFile)
-  | 29 => sBlk #[sLd .rcx (sAddr .r14 oleanCountOff)]
+  | 31 => sBlk #[sLd .rcx (sAddr .r14 oleanCountOff)]
             (sCmpI .rcx maxOleanFiles .unsignedGe (CIB.message .decline) CIB.cliPosOleanSt)
-  | 30 => sBlk #[sSt (sAddr .r14 oleanPtrsOff (some .rcx) .eight) .rsi,
+  | 32 => sBlk #[sSt (sAddr .r14 oleanPtrsOff (some .rcx) .eight) .rsi,
                  sAddI .rcx 1, sSt (sAddr .r14 oleanCountOff) .rcx, sAddI .r15 1]
             (sJump CIB.cliHead)
-  | 31 => sBlk #[sLd .rax (sAddr .r14 inputPathPtrOff)]
+  | 33 => sBlk #[sLd .rax (sAddr .r14 inputPathPtrOff)]
             (sIfNz .rax CIB.cliPosNum CIB.cliPosFileSt)
-  | 32 => sBlk #[sSt (sAddr .r14 inputPathPtrOff) .rsi, sAddI .r15 1] (sJump CIB.cliHead)
-  | 33 => sBlk #[sLd .r13 (sAddr .r14 posNumIdxOff)]
+  | 34 => sBlk #[sSt (sAddr .r14 inputPathPtrOff) .rsi, sAddI .r15 1] (sJump CIB.cliHead)
+  | 35 => sBlk #[sLd .r13 (sAddr .r14 posNumIdxOff)]
             (sCmpI .r13 4 .unsignedGe (CIB.message .count) CIB.cliPosNumParse)
-  | 34 => sBlk #[sMovR .rax .r13, sAddI .rax 1, sSt (sAddr .r14 posNumIdxOff) .rax,
+  | 36 => sBlk #[sMovR .rax .r13, sAddI .rax 1, sSt (sAddr .r14 posNumIdxOff) .rax,
                  sCallBlk CIB.parse]
             (sCmpI .rdx 0 .ne CIB.argErr CIB.cliStoreOpt)
-  | 35 => sBlk #[] (sCmpI .rdx 1 .eq (CIB.message .overflow) (CIB.message .numeral))
-  | 36 => sBlk #[sMovI .rax 0, sMovI .r9 0, sLd8 .rcx (sAddr .rsi)]
+  | 37 => sBlk #[] (sCmpI .rdx 1 .eq (CIB.message .overflow) (CIB.message .numeral))
+  | 38 => sBlk #[sMovI .rax 0, sMovI .r9 0, sLd8 .rcx (sAddr .rsi)]
             (sCmpI .rcx 0 .eq CIB.parseBad CIB.parseLoop)
-  | 37 => sBlk #[sLd8 .rcx (sAddr .rsi)] (sCmpI .rcx 0 .eq CIB.parseDone CIB.parseDigit)
-  | 38 => sBlk #[sSubI .rcx 48] (sCmpI .rcx 9 .unsignedGt CIB.parseBad CIB.parseMul)
-  | 39 => sBlk #[sMovI .r8 10, sIns (.op (Op.mulM .w64) [.reg .r8])]
+  | 39 => sBlk #[sLd8 .rcx (sAddr .rsi)] (sCmpI .rcx 0 .eq CIB.parseDone CIB.parseDigit)
+  | 40 => sBlk #[sSubI .rcx 48] (sCmpI .rcx 9 .unsignedGt CIB.parseBad CIB.parseMul)
+  | 41 => sBlk #[sMovI .r8 10, sIns (.op (Op.mulM .w64) [.reg .r8])]
             (sCmpI .rdx 0 .ne CIB.parseOvf1 CIB.parseAdd)
-  | 40 => sBlk #[sMovI .r9 1] (sJump CIB.parseAdd)
-  | 41 => sBlk #[] (.branch { mn := .add, w := .w64, form := .MR } [.reg .rax, .reg .rcx] .unsignedLt
+  | 42 => sBlk #[sMovI .r9 1] (sJump CIB.parseAdd)
+  | 43 => sBlk #[] (.branch { mn := .add, w := .w64, form := .MR } [.reg .rax, .reg .rcx] .unsignedLt
             (UInt32.ofNat CIB.parseOvf2) (UInt32.ofNat CIB.parseNext))
-  | 42 => sBlk #[sMovI .r9 1] (sJump CIB.parseNext)
-  | 43 => sBlk #[sAddI .rsi 1] (sJump CIB.parseLoop)
-  | 44 => sBlk #[sMovR .rdx .r9] .ret
-  | 45 => sBlk #[sMovI .rdx 2] .ret
-  | 46 => sBlk #[sLd .r13 (sAddr .r14 0)]
+  | 44 => sBlk #[sMovI .r9 1] (sJump CIB.parseNext)
+  | 45 => sBlk #[sAddI .rsi 1] (sJump CIB.parseLoop)
+  | 46 => sBlk #[sMovR .rdx .r9] .ret
+  | 47 => sBlk #[sMovI .rdx 2] .ret
+  | 48 => sBlk #[sLd .r13 (sAddr .r14 0)]
             (sCmpI .r13 0 .eq (CIB.message .threads) CIB.cliValThreadsHi)
-  | 47 => sBlk #[] (sCmpI .r13 s.config.base.layout.maxThreads .unsignedGt
+  | 49 => sBlk #[] (sCmpI .r13 s.config.base.layout.maxThreads .unsignedGt
             (CIB.message .threads) CIB.cliValBatch)
-  | _  => sBlk #[sLd .rax (sAddr .r14 8), sSt (sAddr .r14 totalTasksOff) .rax,
+  | 50 => sBlk #[sLd .rax (sAddr .r14 8), sSt (sAddr .r14 totalTasksOff) .rax,
                  sLd .rax (sAddr .r14 16), sSt (sAddr .r14 batchSizeOff) .rax]
             (sCmpI .rax 0 .eq (CIB.message .batchErr) CIB.ingressDispatch)
+  -- Exact NUL-terminated string equality helper `streq(rdi=pat, rsi=arg) -> rax=0 iff equal` (preserves `rsi`)
+  | 51 => sBlk #[sMovR .r8 .rsi] (sJump CIB.streqLoop)
+  | 52 => sBlk #[sLd8 .rcx (sAddr .rdi), sLd8 .rdx (sAddr .r8)]
+            (sCmpR .rcx .rdx .ne CIB.streqNe CIB.streqZero)
+  | 53 => sBlk #[] (sCmpI .rcx 0 .eq CIB.streqEq CIB.streqNext)
+  | 54 => sBlk #[sAddI .rdi 1, sAddI .r8 1] (sJump CIB.streqLoop)
+  | 55 => sBlk #[sMovI .rax 0] .ret
+  | _  => sBlk #[sMovI .rax 1] .ret
 
-/-- Pre-seccomp dual-ingress blocks (`49..87`, indexed `0..38`):
+/-- Pre-seccomp dual-ingress blocks (`57..98`, indexed `0..41`):
 Path 1 regular-file zero-copy `mmap(PROT_READ)` + Path 2 pipe/`stdin`/`S_IFIFO` & `--olean`
-multi-file region pack + hardware `mprotect(0x0200_0000_0000, pipeMaxBytes, PROT_READ)` seal. -/
+multi-file region pack (`S_ISREG` + exact byte-count read check `P1-1`) + hardware
+`mprotect(0x0200_0000_0000, pipeMaxBytes, PROT_READ)` seal. -/
 def conIxBlockIngress (s : ConIxShellSpec) : Nat → Shell.Block
   | 0 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
            (sCmpI .rax ingressOlean .eq CIB.oleanCheckCount CIB.ingressChkPipe)
@@ -744,7 +790,7 @@ def conIxBlockIngress (s : ConIxShellSpec) : Nat → Shell.Block
            (sIfNz .rax CIB.pipeStartStdin CIB.ingressChkPath)
   | 2 => sBlk #[sLd .rax (sAddr .r14 inputPathPtrOff)]
            (sCmpI .rax 0 .eq (CIB.message .count) CIB.mmapOpen)
-  -- Path 1 / regular file (3..10 = blocks 52..59)
+  -- Path 1 / regular file (3..11 = blocks 60..68)
   | 3 => sBlk #[sMovI .rdi atFdcwd, sLd .rsi (sAddr .r14 inputPathPtrOff),
                 sMovI .rdx oRdonlyCloexec, sMovI .r10 0, sMovI .rax nrOpenat, .syscall]
            (sCmpI .rax 0 .signedLt (CIB.message .mmapErr) CIB.mmapFstat)
@@ -754,55 +800,59 @@ def conIxBlockIngress (s : ConIxShellSpec) : Nat → Shell.Block
   | 5 => sBlk #[sLd32 .rax (sAddr .r14 (statBufOff + statStModeOff)), sAndI .rax sIfmtMask]
            (sCmpI .rax sIfifoVal .eq CIB.pipeMmap CIB.mmapCheckSize)
   | 6 => sBlk #[sLd .r15 (sAddr .r14 (statBufOff + statStSizeOff))]
-           (sCmpI .r15 0 .signedLe (CIB.message .mmapErr) CIB.mmapCheckMax)
-  | 7 => sBlk #[sMovI .rcx maxSharedInputBytes]
+           (sCmpI .r15 0 .signedLt (CIB.message .mmapErr) CIB.mmapCheckZero)
+  | 7 => sBlk #[] (sCmpI .r15 0 .eq CIB.pipeMmap CIB.mmapCheckMax)
+  | 8 => sBlk #[sMovI .rcx maxSharedInputBytes]
            (sCmpR .r15 .rcx .unsignedGt (CIB.message .mmapErr) CIB.mmapMap)
-  | 8 => sBlk conIxMmapMapInstrs (sCmpR .rax .rcx .ne (CIB.message .mmapErr) CIB.mmapClose)
-  | 9 => sBlk #[sMovR .rdi .rbx, sMovI .rax nrClose, .syscall]
+  | 9 => sBlk conIxMmapMapInstrs (sCmpR .rax .rcx .ne (CIB.message .mmapErr) CIB.mmapClose)
+  | 10 => sBlk #[sMovR .rdi .rbx, sMovI .rax nrClose, .syscall]
            (sIfNz .rax (CIB.message .mmapErr) CIB.mmapMadvise)
-  | 10 => sBlk #[sMovI .rax sharedInputBase,
+  | 11 => sBlk #[sMovI .rax sharedInputBase,
                  sSt (sAddr .r14 sharedInputPtrOff) .rax,
                  sSt (sAddr .r14 sharedInputLenOff) .r15,
                  sMovI .rax 1, sSt (sAddr .r14 inputSealedOff) .rax,
                  sMovI .rdi sharedInputBase, sMovR .rsi .r15,
                  sMovI .rdx madvHugepage, sMovI .rax nrMadvise, .syscall]
             (sJump CIB.phaseAMadviseCheck)
-  -- Path 2 / pipe & `--olean` pack (11..38 = blocks 60..87)
-  | 11 => sBlk #[sMovI .rbx 0] (sJump CIB.pipeMmap)
-  | 12 => sBlk #[sLd .rax (sAddr .r14 oleanCountOff)]
+  -- Path 2 / pipe & `--olean` pack (12..41 = blocks 69..98)
+  | 12 => sBlk #[sMovI .rbx 0] (sJump CIB.pipeMmap)
+  | 13 => sBlk #[sLd .rax (sAddr .r14 oleanCountOff)]
             (sCmpI .rax 0 .eq (CIB.message .count) CIB.pipeMmap)
-  | 13 => sBlk (conIxPipeMmapInstrs s.config)
+  | 14 => sBlk (conIxPipeMmapInstrs s.config)
             (sCmpR .rax .rcx .ne (CIB.message .mmapErr) CIB.pipeModeSplit)
-  | 14 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
+  | 15 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
             (sCmpI .rax ingressOlean .eq CIB.oleanInit CIB.pipeInit)
-  | 15 => sBlk #[sMovI .r12 0, sMovI .r15 s.config.pipeMaxBytes,
+  | 16 => sBlk #[sMovI .r12 0, sMovI .r15 s.config.pipeMaxBytes,
                  sSt (sAddr .r14 oleanReadTargetOff) .r15]
             (sJump CIB.pipeReadPrep)
-  | 16 => sBlk #[sLd .r15 (sAddr .r14 oleanReadTargetOff), sMovR .rdx .r15, sSubR .rdx .r12]
+  | 17 => sBlk #[sLd .r15 (sAddr .r14 oleanReadTargetOff), sMovR .rdx .r15, sSubR .rdx .r12]
             (sCmpI .rdx 0 .eq CIB.pipeReadCap CIB.pipeReadClamp)
-  | 17 => sBlk #[] (sCmpI .rdx 65536 .unsignedGt CIB.pipeReadSet64k CIB.pipeRead)
-  | 18 => sBlk #[sMovI .rdx 65536] (sJump CIB.pipeRead)
-  | 19 => sBlk #[sMovR .rdi .rbx, sMovI .rsi sharedInputBase, sAddR .rsi .r12,
+  | 18 => sBlk #[] (sCmpI .rdx 65536 .unsignedGt CIB.pipeReadSet64k CIB.pipeRead)
+  | 19 => sBlk #[sMovI .rdx 65536] (sJump CIB.pipeRead)
+  | 20 => sBlk #[sMovR .rdi .rbx, sMovI .rsi sharedInputBase, sAddR .rsi .r12,
                  sMovI .rax nrRead, .syscall]
             (sCmpI .rax 0 .eq CIB.pipeReadDone CIB.pipeReadChkErr)
-  | 20 => sBlk #[] (sCmpI .rax 0 .signedGt CIB.pipeReadAdv CIB.pipeReadEintr)
-  | 21 => sBlk #[sMovI .rcx (2 ^ 64 - 4)]
+  | 21 => sBlk #[] (sCmpI .rax 0 .signedGt CIB.pipeReadAdv CIB.pipeReadEintr)
+  | 22 => sBlk #[sMovI .rcx (2 ^ 64 - 4)]
             (sCmpR .rax .rcx .eq CIB.pipeReadPrep (CIB.message .mmapErr))
-  | 22 => sBlk #[sAddR .r12 .rax] (sJump CIB.pipeReadPrep)
-  | 23 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
-            (sCmpI .rax ingressOlean .eq CIB.pipeReadDone (CIB.message .decline))
+  | 23 => sBlk #[sAddR .r12 .rax] (sJump CIB.pipeReadPrep)
   | 24 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
-            (sCmpI .rax ingressOlean .eq CIB.pipeClose CIB.pipeFinish)
-  | 25 => sBlk #[sMovI .rax sharedInputBase,
+            (sCmpI .rax ingressOlean .eq CIB.pipeReadDone (CIB.message .decline))
+  | 25 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
+            (sCmpI .rax ingressOlean .eq CIB.oleanChkShortRead CIB.pipeFinish)
+  -- Pass-3 Sys `P1-1`: fail closed (`exit 2`) if `--olean` read returned early EOF (`r12 != oleanReadTargetOff`)!
+  | 26 => sBlk #[sLd .rcx (sAddr .r14 oleanReadTargetOff)]
+            (sCmpR .r12 .rcx .ne (CIB.message .count) CIB.pipeClose)
+  | 27 => sBlk #[sMovI .rax sharedInputBase,
                  sSt (sAddr .r14 sharedInputPtrOff) .rax,
                  sSt (sAddr .r14 sharedInputLenOff) .r12]
             (sCmpI .rbx 0 .eq CIB.sealInput CIB.pipeClose)
-  | 26 => sBlk #[sMovR .rdi .rbx, sMovI .rax nrClose, .syscall]
+  | 28 => sBlk #[sMovR .rdi .rbx, sMovI .rax nrClose, .syscall]
             (sIfNz .rax (CIB.message .mmapErr) CIB.pipeCloseNext)
-  | 27 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
+  | 29 => sBlk #[sLd .rax (sAddr .r14 ingressModeOff)]
             (sCmpI .rax ingressOlean .eq CIB.oleanAdvance CIB.sealInput)
-  -- Multi-file `.olean` region pack loop (28..36 = blocks 77..85)
-  | 28 => sBlk #[sLd .rcx (sAddr .r14 oleanCountOff),
+  -- Multi-file `.olean` region pack loop (30..39 = blocks 87..96)
+  | 30 => sBlk #[sLd .rcx (sAddr .r14 oleanCountOff),
                  sMovR .rax .rcx, sShlI .rax 32,
                  sMovI .rdx oleanPackMagic.toNat, sOrR .rax .rdx,
                  sMovI .rdi sharedInputBase, sSt (sAddr .rdi 0) .rax,
@@ -810,20 +860,23 @@ def conIxBlockIngress (s : ConIxShellSpec) : Nat → Shell.Block
                  sMovR .r12 .rcx, sShlI .r12 5, sAddI .r12 127,
                  sMovI .rax (2 ^ 64 - 64), sAndR .r12 .rax]
             (sJump CIB.oleanHead)
-  | 29 => sBlk #[sLd .r13 (sAddr .r14 oleanCurIdxOff), sLd .rcx (sAddr .r14 oleanCountOff)]
+  | 31 => sBlk #[sLd .r13 (sAddr .r14 oleanCurIdxOff), sLd .rcx (sAddr .r14 oleanCountOff)]
             (sCmpR .r13 .rcx .unsignedGe CIB.oleanFinish CIB.oleanOpen)
-  | 30 => sBlk #[sMovI .rdi atFdcwd, sLd .rsi (sAddr .r14 oleanPtrsOff (some .r13) .eight),
+  | 32 => sBlk #[sMovI .rdi atFdcwd, sLd .rsi (sAddr .r14 oleanPtrsOff (some .r13) .eight),
                  sMovI .rdx oRdonlyCloexec, sMovI .r10 0, sMovI .rax nrOpenat, .syscall]
             (sCmpI .rax 0 .signedLt (CIB.message .mmapErr) CIB.oleanFstat)
-  | 31 => sBlk #[sMovR .rbx .rax, sMovR .rdi .rbx, sMovI .rsi (ctrlBase + statBufOff),
+  | 33 => sBlk #[sMovR .rbx .rax, sMovR .rdi .rbx, sMovI .rsi (ctrlBase + statBufOff),
                  sMovI .rax nrFstat, .syscall]
-            (sIfNz .rax (CIB.message .mmapErr) CIB.oleanChkSize)
-  | 32 => sBlk #[sLd .r15 (sAddr .r14 (statBufOff + statStSizeOff))]
+            (sIfNz .rax (CIB.message .mmapErr) CIB.oleanChkMode)
+  -- Pass-3 Sys `P1-1`: enforce `(st_mode & S_IFMT) == S_IFREG` (`0x8000`) on every `--olean` input!
+  | 34 => sBlk #[sLd32 .rax (sAddr .r14 (statBufOff + statStModeOff)), sAndI .rax sIfmtMask]
+            (sCmpI .rax sIfregVal .eq CIB.oleanChkSize (CIB.message .count))
+  | 35 => sBlk #[sLd .r15 (sAddr .r14 (statBufOff + statStSizeOff))]
             (sCmpI .r15 0 .signedLt (CIB.message .mmapErr) CIB.oleanChkCap)
-  | 33 => sBlk #[sMovR .rax .r12, sAddR .rax .r15, sAddI .rax 64,
+  | 36 => sBlk #[sMovR .rax .r12, sAddR .rax .r15, sAddI .rax 64,
                  sMovI .rcx s.config.pipeMaxBytes]
             (sCmpR .rax .rcx .unsignedGt (CIB.message .decline) CIB.oleanWriteEnt)
-  | 34 => sBlk #[sLd .r13 (sAddr .r14 oleanCurIdxOff),
+  | 37 => sBlk #[sLd .r13 (sAddr .r14 oleanCurIdxOff),
                  sMovR .rcx .r13, sShlI .rcx 5, sAddI .rcx 64,
                  sMovI .rdi sharedInputBase, sAddR .rdi .rcx,
                  sSt (sAddr .rdi 0) .r12, sSt (sAddr .rdi 8) .r15,
@@ -831,16 +884,16 @@ def conIxBlockIngress (s : ConIxShellSpec) : Nat → Shell.Block
                  sMovR .rax .r12, sAddR .rax .r15,
                  sSt (sAddr .r14 oleanReadTargetOff) .rax]
             (sJump CIB.pipeReadPrep)
-  | 35 => sBlk #[sAddI .r12 63, sMovI .rax (2 ^ 64 - 64), sAndR .r12 .rax,
+  | 38 => sBlk #[sAddI .r12 63, sMovI .rax (2 ^ 64 - 64), sAndR .r12 .rax,
                  sLd .r13 (sAddr .r14 oleanCurIdxOff), sAddI .r13 1,
                  sSt (sAddr .r14 oleanCurIdxOff) .r13]
             (sJump CIB.oleanHead)
-  | 36 => sBlk #[sMovI .rax sharedInputBase, sSt (sAddr .rax 8) .r12,
+  | 39 => sBlk #[sMovI .rax sharedInputBase, sSt (sAddr .rax 8) .r12,
                  sSt (sAddr .r14 sharedInputPtrOff) .rax,
                  sSt (sAddr .r14 sharedInputLenOff) .r12]
             (sJump CIB.sealInput)
   -- Hardware mprotect(sharedInputBase, pipeMaxBytes, PROT_READ) seal before PhaseA & seccomp!
-  | 37 => sBlk (conIxSealInputInstrs s.config)
+  | 40 => sBlk (conIxSealInputInstrs s.config)
             (sIfNz .rax (CIB.message .sealErr) CIB.sealInputMark)
   | _  => sBlk #[sMovI .r14 ctrlBase, sMovI .rax 1, sSt (sAddr .r14 inputSealedOff) .rax]
             (sJump CIB.phaseAMadviseCheck)
@@ -1102,25 +1155,25 @@ def conIxBlockMsg (s : ConIxShellSpec) : Nat → Shell.Block
   | 15 => conIxMessageBlock s .sealErr
   | _  => conIxMessageBlock s .mmapErr
 
-/-- Total block count of `conIxShell` (`120` pre-seccomp + `86` post-seccomp = `206`). -/
-def conIxNumBlocks : Nat := 206
+/-- Total block count of `conIxShell` (`131` pre-seccomp + `86` post-seccomp = `217`). -/
+def conIxNumBlocks : Nat := 217
 
 def conIxBlock (s : ConIxShellSpec) (idx : Nat) : Shell.Block :=
-  if idx < 49 then conIxBlockCli s idx
-  else if idx < 88 then conIxBlockIngress s (idx - 49)
-  else if idx < 95 then conIxBlockPhaseA s (idx - 88)
-  else if idx < 116 then conIxBlockImmortal s.config.base (idx - 95)
-  else if idx < 120 then conIxBlockSeal s (idx - 116)
-  else if idx < 134 then conIxBlockSpawn s (idx - 120)
-  else if idx < 154 then conIxBlockWork s (idx - 134)
-  else if idx < 189 then conIxBlockJoin s (idx - 154)
-  else conIxBlockMsg s (idx - 189)
+  if idx < 57 then conIxBlockCli s idx
+  else if idx < 99 then conIxBlockIngress s (idx - 57)
+  else if idx < 106 then conIxBlockPhaseA s (idx - 99)
+  else if idx < 127 then conIxBlockImmortal s.config.base (idx - 106)
+  else if idx < 131 then conIxBlockSeal s (idx - 127)
+  else if idx < 145 then conIxBlockSpawn s (idx - 131)
+  else if idx < 165 then conIxBlockWork s (idx - 145)
+  else if idx < 200 then conIxBlockJoin s (idx - 165)
+  else conIxBlockMsg s (idx - 200)
 
 @[irreducible]
 def conIxShell (s : ConIxShellSpec) : Shell.Program :=
   { blocks := Array.ofFn (fun i : Fin conIxNumBlocks => conIxBlock s i.val) }
 
-theorem conIxShell_blocks_size (s : ConIxShellSpec) : (conIxShell s).blocks.size = 206 := by
+theorem conIxShell_blocks_size (s : ConIxShellSpec) : (conIxShell s).blocks.size = 217 := by
   unfold conIxShell; dsimp only; rw [Array.size_ofFn]; rfl
 
 theorem conIxShell_getElem (s : ConIxShellSpec) (idx : Nat) (hi : idx < (conIxShell s).blocks.size) :
@@ -1154,36 +1207,37 @@ def conIxAllowedSyscallBlocks : List Nat :=
    CIB.spawnOne, CIB.workerMadvHeapSys, CIB.workerMadvStkSys,
    CIB.threadExit, CIB.joinFutex, CIB.exitGroup, CIB.writeSys]
 
-private theorem conIxBlockCli_noSyscall (s : ConIxShellSpec) (k : Nat) (hk : k < 49) :
+private theorem conIxBlockCli_noSyscall (s : ConIxShellSpec) (k : Nat) (hk : k < 57) :
     blockHasSyscall (conIxBlockCli s k) = false := by
   match k, hk with
   | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _
   | 10, _ | 11, _ | 12, _ | 13, _ | 14, _ | 15, _ | 16, _ | 17, _ | 18, _ | 19, _
   | 20, _ | 21, _ | 22, _ | 23, _ | 24, _ | 25, _ | 26, _ | 27, _ | 28, _ | 29, _
   | 30, _ | 31, _ | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 38, _ | 39, _
-  | 40, _ | 41, _ | 42, _ | 43, _ | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ => rfl
-  | _ + 49, h => exact absurd h (by omega)
+  | 40, _ | 41, _ | 42, _ | 43, _ | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ | 49, _
+  | 50, _ | 51, _ | 52, _ | 53, _ | 54, _ | 55, _ | 56, _ => rfl
+  | _ + 57, h => exact absurd h (by omega)
 
-private theorem conIxBlockIngress_syscalls (s : ConIxShellSpec) (k : Nat) (hk : k < 39)
+private theorem conIxBlockIngress_syscalls (s : ConIxShellSpec) (k : Nat) (hk : k < 42)
     (hsys : blockHasSyscall (conIxBlockIngress s k) = true) :
-    k = 3 ∨ k = 4 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 13 ∨ k = 19 ∨ k = 26 ∨ k = 30 ∨ k = 31 ∨ k = 37 := by
+    k = 3 ∨ k = 4 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 14 ∨ k = 20 ∨ k = 28 ∨ k = 32 ∨ k = 33 ∨ k = 40 := by
   match k, hk with
   | 3, _  => exact .inl rfl
   | 4, _  => exact .inr (.inl rfl)
-  | 8, _  => exact .inr (.inr (.inl rfl))
-  | 9, _  => exact .inr (.inr (.inr (.inl rfl)))
-  | 10, _ => exact .inr (.inr (.inr (.inr (.inl rfl))))
-  | 13, _ => exact .inr (.inr (.inr (.inr (.inr (.inl rfl)))))
-  | 19, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))
-  | 26, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))
-  | 30, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))
-  | 31, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))))
-  | 37, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))))
-  | 0, _ | 1, _ | 2, _ | 5, _ | 6, _ | 7, _ | 11, _ | 12, _ | 14, _ | 15, _
-  | 16, _ | 17, _ | 18, _ | 20, _ | 21, _ | 22, _ | 23, _ | 24, _ | 25, _
-  | 27, _ | 28, _ | 29, _ | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 38, _ =>
+  | 9, _  => exact .inr (.inr (.inl rfl))
+  | 10, _ => exact .inr (.inr (.inr (.inl rfl)))
+  | 11, _ => exact .inr (.inr (.inr (.inr (.inl rfl))))
+  | 14, _ => exact .inr (.inr (.inr (.inr (.inr (.inl rfl)))))
+  | 20, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))
+  | 28, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))
+  | 32, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))
+  | 33, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))))
+  | 40, _ => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))))
+  | 0, _ | 1, _ | 2, _ | 5, _ | 6, _ | 7, _ | 8, _ | 12, _ | 13, _ | 15, _
+  | 16, _ | 17, _ | 18, _ | 19, _ | 21, _ | 22, _ | 23, _ | 24, _ | 25, _
+  | 26, _ | 27, _ | 29, _ | 30, _ | 31, _ | 34, _ | 35, _ | 36, _ | 37, _ | 38, _ | 39, _ | 41, _ =>
       exact False.elim (Bool.noConfusion hsys)
-  | _ + 39, h => exact absurd h (by omega)
+  | _ + 42, h => exact absurd h (by omega)
 
 private theorem conIxBlockPhaseA_syscalls (s : ConIxShellSpec) (k : Nat) (hk : k < 7)
     (hsys : blockHasSyscall (conIxBlockPhaseA s k) = true) : k = 1 := by
@@ -1256,56 +1310,56 @@ theorem conIxShell_syscall_blocks_confined (s : ConIxShellSpec) (idx : Nat)
     (hi : idx < (conIxShell s).blocks.size)
     (hsys : blockHasSyscall ((conIxShell s).blocks[idx]'hi) = true) :
     idx ∈ conIxAllowedSyscallBlocks := by
-  have hlt : idx < 206 := by rw [conIxShell_blocks_size] at hi; exact hi
+  have hlt : idx < 217 := by rw [conIxShell_blocks_size] at hi; exact hi
   rw [conIxShell_getElem] at hsys
   unfold conIxBlock at hsys
   split at hsys
   · rename_i h; rw [conIxBlockCli_noSyscall s idx h] at hsys; exact Bool.noConfusion hsys
   split at hsys
   · rename_i h1 h2
-    rcases conIxBlockIngress_syscalls s (idx - 49) (by omega) hsys with
+    rcases conIxBlockIngress_syscalls s (idx - 57) (by omega) hsys with
       h | h | h | h | h | h | h | h | h | h | h
-    · exact (show idx = 52 by omega) ▸ (by decide)
-    · exact (show idx = 53 by omega) ▸ (by decide)
-    · exact (show idx = 57 by omega) ▸ (by decide)
-    · exact (show idx = 58 by omega) ▸ (by decide)
-    · exact (show idx = 59 by omega) ▸ (by decide)
-    · exact (show idx = 62 by omega) ▸ (by decide)
+    · exact (show idx = 60 by omega) ▸ (by decide)
+    · exact (show idx = 61 by omega) ▸ (by decide)
+    · exact (show idx = 66 by omega) ▸ (by decide)
+    · exact (show idx = 67 by omega) ▸ (by decide)
     · exact (show idx = 68 by omega) ▸ (by decide)
-    · exact (show idx = 75 by omega) ▸ (by decide)
-    · exact (show idx = 79 by omega) ▸ (by decide)
-    · exact (show idx = 80 by omega) ▸ (by decide)
-    · exact (show idx = 86 by omega) ▸ (by decide)
+    · exact (show idx = 71 by omega) ▸ (by decide)
+    · exact (show idx = 77 by omega) ▸ (by decide)
+    · exact (show idx = 85 by omega) ▸ (by decide)
+    · exact (show idx = 89 by omega) ▸ (by decide)
+    · exact (show idx = 90 by omega) ▸ (by decide)
+    · exact (show idx = 97 by omega) ▸ (by decide)
   split at hsys
   · rename_i h1 h2 h3
-    have h := conIxBlockPhaseA_syscalls s (idx - 88) (by omega) hsys
-    exact (show idx = 89 by omega) ▸ (by decide)
+    have h := conIxBlockPhaseA_syscalls s (idx - 99) (by omega) hsys
+    exact (show idx = 100 by omega) ▸ (by decide)
   split at hsys
   · rename_i h1 h2 h3 h4
-    rw [conIxBlockImmortal_noSyscall s.config.base (idx - 95) (by omega)] at hsys; exact Bool.noConfusion hsys
+    rw [conIxBlockImmortal_noSyscall s.config.base (idx - 106) (by omega)] at hsys; exact Bool.noConfusion hsys
   split at hsys
   · rename_i h1 h2 h3 h4 h5
-    rcases conIxBlockSeal_syscalls s (idx - 116) (by omega) hsys with h | h | h
-    · exact (show idx = 116 by omega) ▸ (by decide)
-    · exact (show idx = 118 by omega) ▸ (by decide)
-    · exact (show idx = 119 by omega) ▸ (by decide)
+    rcases conIxBlockSeal_syscalls s (idx - 127) (by omega) hsys with h | h | h
+    · exact (show idx = 127 by omega) ▸ (by decide)
+    · exact (show idx = 129 by omega) ▸ (by decide)
+    · exact (show idx = 130 by omega) ▸ (by decide)
   split at hsys
   · rename_i h1 h2 h3 h4 h5 h6
-    rcases conIxBlockSpawn_syscalls s (idx - 120) (by omega) hsys with h | h | h
-    · exact (show idx = 123 by omega) ▸ (by decide)
-    · exact (show idx = 129 by omega) ▸ (by decide)
-    · exact (show idx = 131 by omega) ▸ (by decide)
+    rcases conIxBlockSpawn_syscalls s (idx - 131) (by omega) hsys with h | h | h
+    · exact (show idx = 134 by omega) ▸ (by decide)
+    · exact (show idx = 140 by omega) ▸ (by decide)
+    · exact (show idx = 142 by omega) ▸ (by decide)
   split at hsys
   · rename_i h1 h2 h3 h4 h5 h6 h7
-    have h := conIxBlockWork_syscalls s (idx - 134) (by omega) hsys
-    exact (show idx = 153 by omega) ▸ (by decide)
+    have h := conIxBlockWork_syscalls s (idx - 145) (by omega) hsys
+    exact (show idx = 164 by omega) ▸ (by decide)
   split at hsys
   · rename_i h1 h2 h3 h4 h5 h6 h7 h8
-    rcases conIxBlockJoin_syscalls s (idx - 154) (by omega) hsys with h | h | h
-    · exact (show idx = 158 by omega) ▸ (by decide)
-    · exact (show idx = 173 by omega) ▸ (by decide)
-    · exact (show idx = 175 by omega) ▸ (by decide)
-  · rw [conIxBlockMsg_noSyscall s (idx - 189)] at hsys; exact Bool.noConfusion hsys
+    rcases conIxBlockJoin_syscalls s (idx - 165) (by omega) hsys with h | h | h
+    · exact (show idx = 169 by omega) ▸ (by decide)
+    · exact (show idx = 184 by omega) ▸ (by decide)
+    · exact (show idx = 186 by omega) ▸ (by decide)
+  · rw [conIxBlockMsg_noSyscall s (idx - 200)] at hsys; exact Bool.noConfusion hsys
 
 private def conIxBlockClosedFrom (minB : Nat) (b : Shell.Block) : Bool :=
   (ixckBlockTermTargets b).all (fun t => decide (minB ≤ t)) &&
@@ -1358,20 +1412,20 @@ theorem conIxShell_postSeccomp_closed (s : ConIxShellSpec) :
   apply conIxBlockClosedFrom_sound
   rw [conIxShell_getElem]
   unfold conIxBlock
-  have h120 : CIB.postSeccomp = 120 := rfl
-  have h1 : ¬ b < 49 := by omega
-  have h2 : ¬ b < 88 := by omega
-  have h3 : ¬ b < 95 := by omega
-  have h4 : ¬ b < 116 := by omega
-  have h5 : ¬ b < 120 := by omega
+  have h131 : CIB.postSeccomp = 131 := rfl
+  have h1 : ¬ b < 57 := by omega
+  have h2 : ¬ b < 99 := by omega
+  have h3 : ¬ b < 106 := by omega
+  have h4 : ¬ b < 127 := by omega
+  have h5 : ¬ b < 131 := by omega
   simp only [h1, h2, h3, h4, h5, ↓reduceIte]
   split
-  · rename_i h6; exact conIxBlockSpawn_closed s (b - 120) (by omega)
+  · rename_i h6; exact conIxBlockSpawn_closed s (b - 131) (by omega)
   split
-  · rename_i h6 h7; exact conIxBlockWork_closed s (b - 134) (by omega)
+  · rename_i h6 h7; exact conIxBlockWork_closed s (b - 145) (by omega)
   split
-  · rename_i h6 h7 h8; exact conIxBlockJoin_closed s (b - 154) (by omega)
-  · exact conIxBlockMsg_closed s (b - 189)
+  · rename_i h6 h7 h8; exact conIxBlockJoin_closed s (b - 165) (by omega)
+  · exact conIxBlockMsg_closed s (b - 200)
 
 private theorem conIxMk_toList {α : Type} (l : List α) : (Array.mk l).toList = l := rfl
 
@@ -1449,7 +1503,7 @@ theorem conIxShell_syscalls_strictly_pre_seccomp (s : ConIxShellSpec) :
     · rfl
     · rfl
     · rfl
-    · apply hList; change (conIxBlockIngress s 13).instructions.toList.any (· == sMovI .rax nrMprotect) = false
+    · apply hList; change (conIxBlockIngress s 14).instructions.toList.any (· == sMovI .rax nrMprotect) = false
       simp only [conIxBlockIngress, conIxPipeMmapInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrMprotect h10, Bool.false_or]; rfl
     · rfl
@@ -1489,14 +1543,14 @@ theorem conIxShell_syscalls_strictly_pre_seccomp (s : ConIxShellSpec) :
     · rfl
     · rfl
     · rfl
-    · apply hList; change (conIxBlockIngress s 13).instructions.toList.any (· == sMovI .rax nrOpenat) = false
+    · apply hList; change (conIxBlockIngress s 14).instructions.toList.any (· == sMovI .rax nrOpenat) = false
       simp only [conIxBlockIngress, conIxPipeMmapInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrOpenat h257, Bool.false_or]; rfl
     · rfl
     · rfl
     · exact absurd (.inr rfl) hne
     · rfl
-    · apply hList; change (conIxBlockIngress s 37).instructions.toList.any (· == sMovI .rax nrOpenat) = false
+    · apply hList; change (conIxBlockIngress s 40).instructions.toList.any (· == sMovI .rax nrOpenat) = false
       simp only [conIxBlockIngress, conIxSealInputInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrOpenat h257, Bool.false_or]; rfl
     · apply hList; change (conIxBlockPhaseA s 1).instructions.toList.any (· == sMovI .rax nrOpenat) = false
@@ -1538,7 +1592,7 @@ theorem conIxShell_syscalls_strictly_pre_seccomp (s : ConIxShellSpec) :
     · rfl
     · rfl
     · rfl
-    · apply hList; change (conIxBlockIngress s 37).instructions.toList.any (· == sMovI .rax nrMmap) = false
+    · apply hList; change (conIxBlockIngress s 40).instructions.toList.any (· == sMovI .rax nrMmap) = false
       simp only [conIxBlockIngress, conIxSealInputInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrMmap h9, Bool.false_or]; rfl
     · apply hList; change (conIxBlockPhaseA s 1).instructions.toList.any (· == sMovI .rax nrMmap) = false
@@ -1575,14 +1629,14 @@ theorem conIxShell_syscalls_strictly_pre_seccomp (s : ConIxShellSpec) :
     · rfl
     · rfl
     · rfl
-    · apply hList; change (conIxBlockIngress s 13).instructions.toList.any (· == sMovI .rax nrRead) = false
+    · apply hList; change (conIxBlockIngress s 14).instructions.toList.any (· == sMovI .rax nrRead) = false
       simp only [conIxBlockIngress, conIxPipeMmapInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrRead h0, Bool.false_or]; rfl
     · exact absurd rfl hne
     · rfl
     · rfl
     · rfl
-    · apply hList; change (conIxBlockIngress s 37).instructions.toList.any (· == sMovI .rax nrRead) = false
+    · apply hList; change (conIxBlockIngress s 40).instructions.toList.any (· == sMovI .rax nrRead) = false
       simp only [conIxBlockIngress, conIxSealInputInstrs, sBlk, conIxMk_toList,
         List.any_cons, List.any_nil, hRsi nrRead h0, Bool.false_or]; rfl
     · apply hList; change (conIxBlockPhaseA s 1).instructions.toList.any (· == sMovI .rax nrRead) = false
@@ -1656,7 +1710,7 @@ private theorem cStep_mov_reg {p : Shell.Program} {image : ByteArray} {origin : 
   hv.step_ok hfit hb hi (by intro _ h; simp [X86.Instr.mov] at h) rfl
     (Process.exec_mov ⟨c, instrAddr p origin b bl j, fl⟩ d (.reg src) _)
 
-private theorem conIxShell_block_eq (s : ConIxShellSpec) {idx : Nat} (hi : idx < 206)
+private theorem conIxShell_block_eq (s : ConIxShellSpec) {idx : Nat} (hi : idx < 217)
     {bl : Shell.Block} (h : conIxBlock s idx = bl) :
     (conIxShell s).blocks[idx]? = some bl := by
   rw [Array.getElem?_eq_getElem (by rw [conIxShell_blocks_size]; exact hi), conIxShell_getElem, h]
@@ -1665,56 +1719,56 @@ private theorem conIxBlock_sealInput_eq (s : ConIxShellSpec) :
     conIxBlock s CIB.sealInput =
       sBlk (conIxSealInputInstrs s.config) (sIfNz .rax (CIB.message .sealErr) CIB.sealInputMark) := by
   unfold conIxBlock
-  have h1 : ¬ CIB.sealInput < 49 := by decide
-  have h2 : CIB.sealInput < 88 := by decide
+  have h1 : ¬ CIB.sealInput < 57 := by decide
+  have h2 : CIB.sealInput < 99 := by decide
   simp only [h1, h2, ↓reduceIte]; rfl
 
 private theorem conIxBlock_sealEnv_eq (s : ConIxShellSpec) :
     conIxBlock s CIB.sealEnv =
       sBlk (conIxSealEnvInstrs s.config) (sIfNz .rax (CIB.message .sealErr) CIB.sealMark) := by
   unfold conIxBlock
-  have h1 : ¬ CIB.sealEnv < 49 := by decide
-  have h2 : ¬ CIB.sealEnv < 88 := by decide
-  have h3 : ¬ CIB.sealEnv < 95 := by decide
-  have h4 : ¬ CIB.sealEnv < 116 := by decide
-  have h5 : CIB.sealEnv < 120 := by decide
+  have h1 : ¬ CIB.sealEnv < 57 := by decide
+  have h2 : ¬ CIB.sealEnv < 99 := by decide
+  have h3 : ¬ CIB.sealEnv < 106 := by decide
+  have h4 : ¬ CIB.sealEnv < 127 := by decide
+  have h5 : CIB.sealEnv < 131 := by decide
   simp only [h1, h2, h3, h4, h5, ↓reduceIte]; rfl
 
 private theorem conIxBlock_mmapMap_eq (s : ConIxShellSpec) :
     conIxBlock s CIB.mmapMap =
       sBlk conIxMmapMapInstrs (sCmpR .rax .rcx .ne (CIB.message .mmapErr) CIB.mmapClose) := by
   unfold conIxBlock
-  have h1 : ¬ CIB.mmapMap < 49 := by decide
-  have h2 : CIB.mmapMap < 88 := by decide
+  have h1 : ¬ CIB.mmapMap < 57 := by decide
+  have h2 : CIB.mmapMap < 99 := by decide
   simp only [h1, h2, ↓reduceIte]; rfl
 
 private theorem conIxBlock_exitGroup_eq (s : ConIxShellSpec) :
     conIxBlock s CIB.exitGroup =
       sBlk #[sMovI .rax nrExitGroup, .syscall, .ud2] (sJump CIB.exitGroup) := by
   unfold conIxBlock
-  have h1 : ¬ CIB.exitGroup < 49 := by decide
-  have h2 : ¬ CIB.exitGroup < 88 := by decide
-  have h3 : ¬ CIB.exitGroup < 95 := by decide
-  have h4 : ¬ CIB.exitGroup < 116 := by decide
-  have h5 : ¬ CIB.exitGroup < 120 := by decide
-  have h6 : ¬ CIB.exitGroup < 134 := by decide
-  have h7 : ¬ CIB.exitGroup < 154 := by decide
-  have h8 : CIB.exitGroup < 189 := by decide
+  have h1 : ¬ CIB.exitGroup < 57 := by decide
+  have h2 : ¬ CIB.exitGroup < 99 := by decide
+  have h3 : ¬ CIB.exitGroup < 106 := by decide
+  have h4 : ¬ CIB.exitGroup < 127 := by decide
+  have h5 : ¬ CIB.exitGroup < 131 := by decide
+  have h6 : ¬ CIB.exitGroup < 145 := by decide
+  have h7 : ¬ CIB.exitGroup < 165 := by decide
+  have h8 : CIB.exitGroup < 200 := by decide
   simp only [h1, h2, h3, h4, h5, h6, h7, h8, ↓reduceIte]; rfl
 
 private theorem conIxBlock_msg_eq (s : ConIxShellSpec) (m : ConIxMessage) :
     conIxBlock s (CIB.message m) = conIxMessageBlock s m := by
-  have hlt : ∀ k < 189, ¬ CIB.message m < k := by
+  have hlt : ∀ k < 200, ¬ CIB.message m < k := by
     intro k hk; unfold CIB.message; omega
   unfold conIxBlock
-  have h1 : ¬ CIB.message m < 49 := hlt 49 (by decide)
-  have h2 : ¬ CIB.message m < 88 := hlt 88 (by decide)
-  have h3 : ¬ CIB.message m < 95 := hlt 95 (by decide)
-  have h4 : ¬ CIB.message m < 116 := hlt 116 (by decide)
-  have h5 : ¬ CIB.message m < 120 := hlt 120 (by decide)
-  have h6 : ¬ CIB.message m < 134 := hlt 134 (by decide)
-  have h7 : ¬ CIB.message m < 154 := hlt 154 (by decide)
-  have h8 : ¬ CIB.message m < 189 := by unfold CIB.message; omega
+  have h1 : ¬ CIB.message m < 57 := hlt 57 (by decide)
+  have h2 : ¬ CIB.message m < 99 := hlt 99 (by decide)
+  have h3 : ¬ CIB.message m < 106 := hlt 106 (by decide)
+  have h4 : ¬ CIB.message m < 127 := hlt 127 (by decide)
+  have h5 : ¬ CIB.message m < 131 := hlt 131 (by decide)
+  have h6 : ¬ CIB.message m < 145 := hlt 145 (by decide)
+  have h7 : ¬ CIB.message m < 165 := hlt 165 (by decide)
+  have h8 : ¬ CIB.message m < 200 := by unfold CIB.message; omega
   simp only [h1, h2, h3, h4, h5, h6, h7, h8, ↓reduceIte]
   cases m <;> rfl
 
@@ -2020,9 +2074,9 @@ theorem conIxArenaExitCode_preserved (s : ConIxShellSpec) :
      by rw [conIxShell_getElem]; rfl,
      by rw [conIxShell_getElem]; rfl,
      by rw [conIxShell_getElem]; unfold conIxBlock
-        simp only [CIB.output, show ¬ (172 < 49) by decide, show ¬ (172 < 88) by decide,
-          show ¬ (172 < 95) by decide, show ¬ (172 < 116) by decide, show ¬ (172 < 120) by decide,
-          show ¬ (172 < 134) by decide, show ¬ (172 < 154) by decide, show 172 < 189 by decide,
+        simp only [CIB.output, show ¬ (183 < 57) by decide, show ¬ (183 < 99) by decide,
+          show ¬ (183 < 106) by decide, show ¬ (183 < 127) by decide, show ¬ (183 < 131) by decide,
+          show ¬ (183 < 145) by decide, show ¬ (183 < 165) by decide, show 183 < 200 by decide,
           ↓reduceIte]; rfl,
      by rw [conIxShell_getElem]; rfl⟩,
     fun hv hfit =>
@@ -3023,7 +3077,7 @@ structure ConIxKernelSyms where
 private def fnConIxPhaseA (cfg : ConIxShellConfig) (syms : ConIxKernelSyms) : List CAsmItem :=
   let scratchBase := cfg.base.regionStart 0
   let maxStagingBytes := cfg.base.layout.region - scWordsCell
-  let maxChunkBytes := min 65536 ((maxStagingBytes - 64) / 2)
+  let maxChunkBytes := min 1048576 ((maxStagingBytes - 64) / 2)
   [ .label "cx_conix_phase_a",
     pushR .rbx, pushR .rbp, pushR .r12, pushR .r13, pushR .r14, pushR .r15,
     sub64I .rsp 56,                 -- 6 pushes (48) + 56 + ret (8) = 112 B (16 B aligned!)
@@ -3033,17 +3087,18 @@ private def fnConIxPhaseA (cfg : ConIxShellConfig) (syms : ConIxKernelSyms) : Li
     --   [rsp+16] = env_word
     --   [rsp+24] = ingressMode (r8)
     --   [rsp+32] = chunkMagic (u32)
-    --   [rsp+40] = chunkIdx
-    --   [rsp+48] = totalPayloadLen
+    --   [rsp+40] = chunkIdx (or payloadEnd in CFKA mode)
+    --   [rsp+48] = totalPayloadLen (or nChunks remaining in CFKA mode)
     st64 (cAddr .rsp 0) .rdi,
     st64 (cAddr .rsp 8) .rsi,
     st64 (cAddr .rsp 24) .r8,
     mov64I .rbp scratchBase,
     mov64R .r12 .rdx,               -- r12 = sharedPtr
     mov64R .r13 .rcx,               -- r13 = sharedLen
-    -- Basic bounds check: sharedPtr != 0 && sharedLen >= 4
+    -- Basic bounds check: sharedPtr != 0; allow 0-byte & 1..3B NDJSON streams!
     test64R .r12 .r12, .jcc ccE "cpa_reject",
-    cmp64I .r13 4, .jcc ccB "cpa_reject",
+    test64R .r13 .r13, .jcc ccE "cpa_zero_len",
+    cmp64I .r13 4, .jcc ccB "cpa_chk_export",
     -- Peek 4-byte prefix magic
     ld32 .rax (cAddr .r12 0),
     -- Check `.ixe` v6 `[0xE9, 0x00, 0x00, 0x06]`
@@ -3059,7 +3114,7 @@ private def fnConIxPhaseA (cfg : ConIxShellConfig) (syms : ConIxKernelSyms) : Li
     st64 (cAddr .rax ctrlDetectedModeOff) .rcx,
     mov32I .rax ixeV6Magic, st64 (cAddr .rsp 32) .rax,
     .jmp "cpa_stream_chunks",
-    -- Check `CFKA` container (legacy compatibility)
+    -- Check `CFKA` container (64 B B2M16-authenticated `CFKC` multi-chunk or single `CFK1`)
     .label "cpa_chk_cfka",
     mov32I .rcx cfkaMagic,
     cmp32R .rax .rcx,
@@ -3081,8 +3136,72 @@ private def fnConIxPhaseA (cfg : ConIxShellConfig) (syms : ConIxKernelSyms) : Li
     mov64I .rax ctrlBase, mov64I .rcx 1, st64 (cAddr .rax ctrlAuthOkOff) .rcx,
     mov64I .rcx 4, st64 (cAddr .rax ctrlDetectedModeOff) .rcx,
     add64I .r12 cfkaHeaderBytes, mov64R .r13 .r14,
-    mov32I .rax cfk1Magic, st64 (cAddr .rsp 32) .rax,
-    .jmp "cpa_stream_chunks",
+    -- Direct zero-buffer `CFKC`/`CFK1` delivery (identical wire contract to `IxckNativeElf`!)
+    cmp64I .r13 8, .jcc ccB "cpa_reject",
+    lea64 .rax (cAddr .r12 0 (some .r13) .one),
+    st64 (cAddr .rsp 40) .rax,      -- payloadEnd
+    ld32 .rax (cAddr .r12 0),
+    mov32I .rcx cfkcMagic, cmp32R .rax .rcx, .jcc ccE "cpa_cfkc_hdr",
+    mov32I .rcx cfk1Magic, cmp32R .rax .rcx, .jcc ccNE "cpa_reject",
+    xor32R .r15 .r15, mov64I .rax 1, st64 (cAddr .rsp 48) .rax, .jmp "cpa_cfk_env_empty",
+    .label "cpa_cfkc_hdr",
+    mov64I .r15 1, ld32 .rax (cAddr .r12 4), st64 (cAddr .rsp 48) .rax, add64I .r12 8,
+    .label "cpa_cfk_env_empty",
+    ld64 .rdi (cAddr .rsp 0), mov64I .rsi (4096 * 2 + 1),
+    .callAbs syms.envEmptyOff,
+    test64R .rax .rax, .jcc ccNE "cpa_err_rax",
+    st64 (cAddr .rsp 16) .rdx,
+    .label "cpa_cfk_loop",
+    ld64 .rax (cAddr .rsp 48), test64R .rax .rax, .jcc ccE "cpa_cfk_done",
+    sub64I .rax 1, st64 (cAddr .rsp 48) .rax,
+    test64R .r15 .r15, .jcc ccE "cpa_cfk_single_len",
+    ld64 .rax (cAddr .rsp 40), sub64R .rax .r12, cmp64I .rax 4, .jcc ccB "cpa_reject",
+    ld32 .rbx (cAddr .r12 0), add64I .r12 4, .jmp "cpa_cfk_chk_len",
+    .label "cpa_cfk_single_len",
+    mov64R .rbx .r13,
+    .label "cpa_cfk_chk_len",
+    cmp64I .rbx 12, .jcc ccB "cpa_reject",
+    mov64R .rax .rbx, and64I .rax 3, test64R .rax .rax, .jcc ccNE "cpa_reject",
+    ld64 .rax (cAddr .rsp 40), sub64R .rax .r12, cmp64R .rbx .rax, .jcc ccA "cpa_reject",
+    mov64R .rax .rbx, shl64I .rax 1, add64I .rax 24, mov64I .rcx maxStagingBytes,
+    cmp64R .rax .rcx, .jcc ccA "cpa_heap_err",
+    mov64R .r14 .rbx, shr64I .r14 2,
+    lea64 .rdi (cAddr .rbp scWordsCell),
+    mov64U .rax hdrImmortalBoxedArr, st64 (cAddr .rdi 0) .rax,
+    st64 (cAddr .rdi 8) .r14, st64 (cAddr .rdi 16) .r14,
+    xor32R .rcx .rcx,
+    .label "cpa_cfk_box",
+    cmp64R .rcx .r14, .jcc ccAE "cpa_cfk_call",
+    ld32 .rax (cAddr .r12 0 (some .rcx) .four), shl64I .rax 1, or64I .rax 1,
+    st64 (cAddr .rdi 24 (some .rcx) .eight) .rax,
+    add64I .rcx 1, .jmp "cpa_cfk_box",
+    .label "cpa_cfk_call",
+    ld64 .rdi (cAddr .rsp 0), ld64 .rsi (cAddr .rsp 16),
+    lea64 .rdx (cAddr .rbp scWordsCell), mov64R .rcx .rbx, shl64I .rcx 1, or64I .rcx 1,
+    .callAbs syms.envAddBatchOff,
+    test64R .rax .rax, .jcc ccNE "cpa_err_rax",
+    st64 (cAddr .rsp 16) .rdx, add64R .r12 .rbx, .jmp "cpa_cfk_loop",
+    .label "cpa_cfk_done",
+    ld64 .rax (cAddr .rsp 40), cmp64R .r12 .rax, .jcc ccNE "cpa_reject",
+    .jmp "cpa_chunks_done",
+    -- 0-byte empty file (`empty_file.ndjson` -> ACCEPT unless `--ixe` forced)
+    .label "cpa_zero_len",
+    ld64 .rax (cAddr .rsp 24), cmp64I .rax ingressIxe, .jcc ccE "cpa_reject",
+    mov64I .rax ctrlBase, mov64I .rcx ingressExport, st64 (cAddr .rax ctrlDetectedModeOff) .rcx,
+    ld64 .rdi (cAddr .rsp 0), mov64I .rsi (64 * 2 + 1),
+    .callAbs syms.envEmptyOff,
+    test64R .rax .rax, .jcc ccNE "cpa_err_rax",
+    st64 (cAddr .rsp 16) .rdx,
+    lea64 .rdi (cAddr .rbp scWordsCell),
+    mov64U .rax hdrImmortalBoxedArr, st64 (cAddr .rdi 0) .rax,
+    xor32R .rax .rax, st64 (cAddr .rdi 8) .rax, st64 (cAddr .rdi 16) .rax,
+    ld64 .rdi (cAddr .rsp 0), ld64 .rsi (cAddr .rsp 16),
+    lea64 .rdx (cAddr .rbp scWordsCell), mov64I .rcx 1, -- tag(0)
+    .callAbs syms.envAddBatchOff,
+    test64R .rax .rax, .jcc ccNE "cpa_err_rax",
+    st64 (cAddr .rsp 16) .rdx, .jmp "cpa_chunks_done",
+    .label "cpa_heap_err",
+    mov64I .rax 1, .jmp "cpa_epilogue",
     -- Check `--olean` multi-file region pack `"OLPK"` (`0x4B504C4F`)
     .label "cpa_chk_olean",
     mov32I .rcx oleanPackMagic,
@@ -3680,14 +3799,14 @@ private theorem conIxRefKernelPad_length : conIxRefKernelPad.length = conIxRefB2
 
 private theorem conIxRefCombined_dims :
     conIxRefB2m16Off = 992 ∧
-    conIxRefAdapterAssembled.1.length = 7140 ∧
+    conIxRefAdapterAssembled.1.length = 7673 ∧
     conIxRefKernelSymsVal.initOff = 0 ∧
     conIxRefPhaseAOff = 15460 ∧
-    conIxRefPhaseBOff = 16635 := by
+    conIxRefPhaseBOff = 17168 := by
   decide +kernel
 
 private theorem conIxRefWorkerTextList_length :
-    conIxRefWorkerTextList.length = 17012 := by
+    conIxRefWorkerTextList.length = 17545 := by
   have ⟨hB2m, hAdp, _, _, _⟩ := conIxRefCombined_dims
   unfold conIxRefWorkerTextList
   simp only [List.length_append, conIxRefKernelPad_length, hB2m,
@@ -3701,7 +3820,7 @@ end Asm
 def conIxRefWorkerObjInput : ELF.Input :=
   { encoded := {
       text := conIxRefWorkerText
-      blockOffsets := #[0, 15460, 16635]
+      blockOffsets := #[0, 15460, 17168]
       relocations := #[]
     }
     entryBlock := 0
@@ -3720,7 +3839,7 @@ def conIxRefWorkerObjBytes : ByteArray := ⟨⟨conIxRefWorkerObjList⟩⟩
 private def mkCiRefWorkerObjParam (tx : List UInt8) : ELF.Input :=
   { encoded := {
       text := ⟨⟨tx⟩⟩
-      blockOffsets := #[0, 15460, 16635]
+      blockOffsets := #[0, 15460, 17168]
       relocations := #[]
     }
     entryBlock := 0
@@ -3741,25 +3860,25 @@ private def ciSkelNote : List UInt8 :=
   ELF.provenanceNoteK conIxProvenance
 
 private def ciSkelSymtab : List UInt8 :=
-  match ELF.symbolBytesK 17012 0 "cx_init" [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 16635)]
+  match ELF.symbolBytesK 17545 0 "cx_init" [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 17168)]
       [] [] ciSkelStrings with
   | .ok bs => bs
   | .error _ => []
 
-private def ciSkelHdr : List UInt8 := ELF.elfHeaderK 17440 8 7
+private def ciSkelHdr : List UInt8 := ELF.elfHeaderK 17976 8 7
 
 private def ciSkelShdrs : List UInt8 :=
   ELF.zerosK 64 ++
-  ELF.sectionHeaderK { name := 1, sectionType := 1, flags := 0x6, offset := 64, size := 17012, alignment := 16 } ++
-  ELF.sectionHeaderK { name := 7, sectionType := 4, offset := 17080, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
-  ELF.sectionHeaderK { name := 18, sectionType := 7, offset := 17080, size := 116, alignment := 4 } ++
-  ELF.sectionHeaderK { name := 29, sectionType := 2, offset := 17200, size := 120, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
-  ELF.sectionHeaderK { name := 37, sectionType := 3, offset := 17320, size := 43, alignment := 1 } ++
-  ELF.sectionHeaderK { name := 45, sectionType := 1, offset := 17363, size := 0, alignment := 1 } ++
-  ELF.sectionHeaderK { name := 61, sectionType := 3, offset := 17363, size := 71, alignment := 1 }
+  ELF.sectionHeaderK { name := 1, sectionType := 1, flags := 0x6, offset := 64, size := 17545, alignment := 16 } ++
+  ELF.sectionHeaderK { name := 7, sectionType := 4, offset := 17616, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+  ELF.sectionHeaderK { name := 18, sectionType := 7, offset := 17616, size := 116, alignment := 4 } ++
+  ELF.sectionHeaderK { name := 29, sectionType := 2, offset := 17736, size := 120, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+  ELF.sectionHeaderK { name := 37, sectionType := 3, offset := 17856, size := 43, alignment := 1 } ++
+  ELF.sectionHeaderK { name := 45, sectionType := 1, offset := 17899, size := 0, alignment := 1 } ++
+  ELF.sectionHeaderK { name := 61, sectionType := 3, offset := 17899, size := 71, alignment := 1 }
 
 private def ciSkelTail : List UInt8 :=
-  ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++
+  ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++
     ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs
 
 private def ciRefElfParam (tx : List UInt8) : List UInt8 :=
@@ -3774,13 +3893,13 @@ private theorem ciSkel_lengths :
     ciSkelShdrs.length = 512 := by
   decide +kernel
 
-private theorem ciSkel_tail_length : ciSkelTail.length = 876 := by
+private theorem ciSkel_tail_length : ciSkelTail.length = 879 := by
   have ⟨_, hNote, hSym, hStr, hShstr, hShdrs⟩ := ciSkel_lengths
   simp only [ciSkelTail, List.length_append, hNote, hSym, hStr, hShstr, hShdrs,
     ELF.zerosK, List.length_replicate]
 
 private theorem ciSkel_symtab_ok :
-    ELF.symbolBytesK 17012 0 "cx_init" [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 16635)]
+    ELF.symbolBytesK 17545 0 "cx_init" [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 17168)]
       [] [] ciSkelStrings = .ok ciSkelSymtab := rfl
 
 private theorem ciSkel_shstr_offsets :
@@ -3793,37 +3912,32 @@ private theorem ciSkel_shstr_offsets :
     ELF.requireOffsetK ciSkelSectionStrings ".shstrtab" = .ok 61 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem ciWriteK_param_eq (tx : List UInt8) (htx : tx.length = 17012) :
+private theorem ciWriteK_param_eq (tx : List UInt8) (htx : tx.length = 17545) :
     ELF.writeK (mkCiRefWorkerObjParam tx) = .ok (ciRefElfParam tx) := by
   have ⟨_, hNote, hSym, hStr, hShstr, _⟩ := ciSkel_lengths
   have ⟨ho1, ho2, ho3, ho4, ho5, ho6, ho7⟩ := ciSkel_shstr_offsets
-  have hExpOff : ELF.exportOffsetsK { text := ⟨⟨tx⟩⟩, blockOffsets := #[0, 15460, 16635], relocations := #[] }
+  have hExpOff : ELF.exportOffsetsK { text := ⟨⟨tx⟩⟩, blockOffsets := #[0, 15460, 17168], relocations := #[] }
       [] ["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"] [("cx_conix_phase_a", 1), ("cx_conix_phase_b", 2)] =
-      .ok [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 16635)] := by
+      .ok [("cx_conix_phase_a", 15460), ("cx_conix_phase_b", 17168)] := by
     unfold ELF.exportOffsetsK ELF.concatMapK
     have hv1 : (!ELF.validNameK "cx_conix_phase_a") = false := by decide
     have hd1 : ([].contains "cx_conix_phase_a" || ["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"].count "cx_conix_phase_a" != 1) = false := by decide
     have hv2 : (!ELF.validNameK "cx_conix_phase_b") = false := by decide
     have hd2 : ([].contains "cx_conix_phase_b" || ["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"].count "cx_conix_phase_b" != 1) = false := by decide
-    have hOff1 : ([0, 15460, 16635] : List Nat)[(1 : UInt32).toNat]? = some 15460 := rfl
-    have hOff2 : ([0, 15460, 16635] : List Nat)[(2 : UInt32).toNat]? = some 16635 := rfl
+    have hOff1 : ([0, 15460, 17168] : List Nat)[(1 : UInt32).toNat]? = some 15460 := rfl
+    have hOff2 : ([0, 15460, 17168] : List Nat)[(2 : UInt32).toNat]? = some 17168 := rfl
     have hlt1 : ¬ (tx.length ≤ 15460) := by omega
-    have hlt2 : ¬ (tx.length ≤ 16635) := by omega
+    have hlt2 : ¬ (tx.length ≤ 17168) := by omega
     simp only [hv1, hd1, hv2, hd2, hOff1, hOff2, hlt1, hlt2, Bool.false_eq_true, ↓reduceIte,
       ELF.concatMapK, List.cons_append, List.nil_append, List.append_nil]
-  have hRel : ELF.relocationBytesK 17012 5 [] [] = .ok [] := rfl
+  have hRel : ELF.relocationBytesK 17545 5 [] [] = .ok [] := rfl
   have hv0 : ELF.validNameK "cx_init" = true := by decide
   have hNoRo : ELF.checkNoRodataExportsK [] = .ok () := rfl
-  have hOff0 : ([0, 15460, 16635] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
+  have hOff0 : ([0, 15460, 17168] : List Nat)[(0 : UInt32).toNat]? = some 0 := rfl
   have hErase : ([] : List String).eraseDups = [] := rfl
   have hNames : "cx_init" :: (List.map (fun x => x.1) [("cx_conix_phase_a", (1 : UInt32)), ("cx_conix_phase_b", (2 : UInt32))] ++ []) =
       ["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"] := rfl
-  have hlt0 : ¬ (17012 ≤ 0) := by decide
-  have hAl1 : ELF.alignUp 64 16 = 64 := rfl
-  have hAl2 : ELF.alignUp (64 + 17012) 8 = 17080 := rfl
-  have hAl3 : ELF.alignUp (17080 + 0) 4 = 17080 := rfl
-  have hAl4 : ELF.alignUp (17080 + 116) 8 = 17200 := rfl
-  have hAl5 : ELF.alignUp (17200 + 120 + 43 + 71) 8 = 17440 := rfl
+  have hlt0 : ¬ (17545 ≤ 0) := by decide
   unfold ELF.writeK mkCiRefWorkerObjParam
   simp only [List.map_nil, hv0, Bool.not_true, hOff0, htx, hlt0, hErase, hNames,
     hExpOff, hNoRo, hRel,
@@ -3831,7 +3945,7 @@ private theorem ciWriteK_param_eq (tx : List UInt8) (htx : tx.length = 17012) :
     show ELF.buildStringTableK ELF.sectionNamesK = ciSkelSectionStrings from rfl,
     show ELF.provenanceNoteK conIxProvenance = ciSkelNote from rfl,
     ciSkel_symtab_ok, ho1, ho2, ho3, ho4, ho5, ho6, ho7,
-    hNote, hSym, hStr, hShstr, hAl1, hAl2, hAl3, hAl4, hAl5,
+    hNote, hSym, hStr, hShstr,
     Bind.bind, Except.bind, Pure.pure, Except.pure,
     List.all_nil, List.contains_nil,
     Bool.false_eq_true, ↓reduceIte, List.length_nil, List.length_cons]
@@ -3840,22 +3954,22 @@ private theorem ciWriteK_param_eq (tx : List UInt8) (htx : tx.length = 17012) :
     ELF.zerosK, List.length_replicate, List.append_nil, List.append_assoc]
   rfl
 
-private def ciSkelHdrVal : ELFRead.Header := ELF.expectedHeader 17440 false
+private def ciSkelHdrVal : ELFRead.Header := ELF.expectedHeader 17976 false
 private def ciSkelSh0 : ELFRead.SectionHeader := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
-private def ciSkelSh1 : ELFRead.SectionHeader := ⟨1, 1, 6, 0, 64, 17012, 0, 0, 16, 0⟩
-private def ciSkelSh2 : ELFRead.SectionHeader := ⟨7, 4, 0, 0, 17080, 0, 4, 1, 8, 24⟩
-private def ciSkelSh3 : ELFRead.SectionHeader := ⟨18, 7, 0, 0, 17080, 116, 0, 0, 4, 0⟩
-private def ciSkelSh4 : ELFRead.SectionHeader := ⟨29, 2, 0, 0, 17200, 120, 5, 2, 8, 24⟩
-private def ciSkelSh5 : ELFRead.SectionHeader := ⟨37, 3, 0, 0, 17320, 43, 0, 0, 1, 0⟩
-private def ciSkelSh6 : ELFRead.SectionHeader := ⟨45, 1, 0, 0, 17363, 0, 0, 0, 1, 0⟩
-private def ciSkelSh7 : ELFRead.SectionHeader := ⟨61, 3, 0, 0, 17363, 71, 0, 0, 1, 0⟩
+private def ciSkelSh1 : ELFRead.SectionHeader := ⟨1, 1, 6, 0, 64, 17545, 0, 0, 16, 0⟩
+private def ciSkelSh2 : ELFRead.SectionHeader := ⟨7, 4, 0, 0, 17616, 0, 4, 1, 8, 24⟩
+private def ciSkelSh3 : ELFRead.SectionHeader := ⟨18, 7, 0, 0, 17616, 116, 0, 0, 4, 0⟩
+private def ciSkelSh4 : ELFRead.SectionHeader := ⟨29, 2, 0, 0, 17736, 120, 5, 2, 8, 24⟩
+private def ciSkelSh5 : ELFRead.SectionHeader := ⟨37, 3, 0, 0, 17856, 43, 0, 0, 1, 0⟩
+private def ciSkelSh6 : ELFRead.SectionHeader := ⟨45, 1, 0, 0, 17899, 0, 0, 0, 1, 0⟩
+private def ciSkelSh7 : ELFRead.SectionHeader := ⟨61, 3, 0, 0, 17899, 71, 0, 0, 1, 0⟩
 
 private def ciSkelSymsVal : List ELFRead.Symbol :=
   [ ⟨0, ByteArray.empty, 0, 0, 0, 0, 0⟩,
     ⟨0, ByteArray.empty, 3, 0, 1, 0, 0⟩,
-    ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 17012⟩,
-    ⟨9, "cx_conix_phase_a".toUTF8, 0x12, 0, 1, 15460, 1552⟩,
-    ⟨26, "cx_conix_phase_b".toUTF8, 0x12, 0, 1, 16635, 377⟩ ]
+    ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 17545⟩,
+    ⟨9, "cx_conix_phase_a".toUTF8, 0x12, 0, 1, 15460, 2085⟩,
+    ⟨26, "cx_conix_phase_b".toUTF8, 0x12, 0, 1, 17168, 377⟩ ]
 
 private def ciSkelNoteVal : ELFRead.Note :=
   ⟨"IXCC".toUTF8.push 0, 0x43495801, ⟨⟨ELF.Provenance.bytesK conIxProvenance⟩⟩⟩
@@ -3892,21 +4006,22 @@ private theorem ciSkel_meta_checks :
     ciSkelNoteVal.noteType = 0x43495801 := by
   decide +kernel
 
-private theorem ciElfParam_slices (tx : List UInt8) (htx : tx.length = 17012) :
+private theorem ciElfParam_slices (tx : List UInt8) (htx : tx.length = 17545) :
     let L := ciRefElfParam tx
-    L.length = 17952 ∧
+    L.length = 18488 ∧
     ELFRead.window L 0 64 = ⟨⟨ciSkelHdr⟩⟩ ∧
-    L.drop 17440 = ciSkelShdrs ∧
-    ELFRead.sliceL L 17952 0 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 17952 64 17012 = some ⟨⟨tx⟩⟩ ∧
-    ELFRead.sliceL L 17952 17080 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 17952 17080 116 = some ⟨⟨ciSkelNote⟩⟩ ∧
-    ELFRead.sliceL L 17952 17200 120 = some ⟨⟨ciSkelSymtab⟩⟩ ∧
-    ELFRead.sliceL L 17952 17320 43 = some ⟨⟨ciSkelStrings.bytes⟩⟩ ∧
-    ELFRead.sliceL L 17952 17363 0 = some ⟨⟨[]⟩⟩ ∧
-    ELFRead.sliceL L 17952 17363 71 = some ⟨⟨ciSkelSectionStrings.bytes⟩⟩ := by
+    L.drop 17976 = ciSkelShdrs ∧
+    ELFRead.sliceL L 18488 0 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 18488 64 17545 = some ⟨⟨tx⟩⟩ ∧
+    ELFRead.sliceL L 18488 17616 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 18488 17616 116 = some ⟨⟨ciSkelNote⟩⟩ ∧
+    ELFRead.sliceL L 18488 17736 120 = some ⟨⟨ciSkelSymtab⟩⟩ ∧
+    ELFRead.sliceL L 18488 17856 43 = some ⟨⟨ciSkelStrings.bytes⟩⟩ ∧
+    ELFRead.sliceL L 18488 17899 0 = some ⟨⟨[]⟩⟩ ∧
+    ELFRead.sliceL L 18488 17899 71 = some ⟨⟨ciSkelSectionStrings.bytes⟩⟩ := by
   have ⟨hHdr, hNote, hSym, hStr, hShstr, _⟩ := ciSkel_lengths
   have hTail := ciSkel_tail_length
+  have hz7 : (ELF.zerosK 7).length = 7 := rfl
   have hz4 : (ELF.zerosK 4).length = 4 := rfl
   have hz6 : (ELF.zerosK 6).length = 6 := rfl
   dsimp only
@@ -3916,50 +4031,50 @@ private theorem ciElfParam_slices (tx : List UInt8) (htx : tx.length = 17012) :
     have h1 := drop_take_seg_ci [] ciSkelHdr (tx ++ ciSkelTail) 0 64 rfl hHdr
     simpa [List.append_assoc] using congrArg (fun l => (⟨⟨l⟩⟩ : ByteArray)) h1
   · unfold ciRefElfParam ciSkelTail
-    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++
-        ciSkelSymtab ++ ciSkelStrings.bytes ++ ciSkelSectionStrings.bytes ++ ELF.zerosK 6).length = 17440 := by
-      simp only [List.length_append, hHdr, htx, hz4, hNote, hSym, hStr, hShstr, hz6]
+    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++
+        ciSkelSymtab ++ ciSkelStrings.bytes ++ ciSkelSectionStrings.bytes ++ ELF.zerosK 6).length = 17976 := by
+      simp only [List.length_append, hHdr, htx, hz7, hz4, hNote, hSym, hStr, hShstr, hz6]
     have hassoc : ciSkelHdr ++ tx ++
-        (ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++
+        (ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++
           ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs) =
-        (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++
+        (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++
           ciSkelSymtab ++ ciSkelStrings.bytes ++ ciSkelSectionStrings.bytes ++ ELF.zerosK 6) ++ ciSkelShdrs := by
       simp only [List.append_assoc]
     rw [hassoc, ← hpre, List.drop_left]
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL ciRefElfParam
-    have h1 := drop_take_seg_ci ciSkelHdr tx ciSkelTail 64 17012 hHdr htx
+    have h1 := drop_take_seg_ci ciSkelHdr tx ciSkelTail 64 17545 hHdr htx
     simpa [List.append_assoc] using h1
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL ciRefElfParam ciSkelTail
-    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 4).length = 17080 := by
-      simp only [List.length_append, hHdr, htx, hz4]
-    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 4) ciSkelNote
+    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 7).length = 17616 := by
+      simp only [List.length_append, hHdr, htx, hz7]
+    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 7) ciSkelNote
       (ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes ++ ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs)
-      17080 116 hpre hNote
+      17616 116 hpre hNote
     simpa [List.append_assoc] using h1
   · unfold ELFRead.sliceL ciRefElfParam ciSkelTail
-    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4).length = 17200 := by
-      simp only [List.length_append, hHdr, htx, hz4, hNote]
-    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4) ciSkelSymtab
+    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4).length = 17736 := by
+      simp only [List.length_append, hHdr, htx, hz7, hz4, hNote]
+    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4) ciSkelSymtab
       (ciSkelStrings.bytes ++ ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs)
-      17200 120 hpre hSym
+      17736 120 hpre hSym
     simpa [List.append_assoc] using h1
   · unfold ELFRead.sliceL ciRefElfParam ciSkelTail
-    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab).length = 17320 := by
-      simp only [List.length_append, hHdr, htx, hz4, hNote, hSym]
-    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab)
+    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab).length = 17856 := by
+      simp only [List.length_append, hHdr, htx, hz7, hz4, hNote, hSym]
+    have h1 := drop_take_seg_ci (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab)
       ciSkelStrings.bytes (ciSkelSectionStrings.bytes ++ ELF.zerosK 6 ++ ciSkelShdrs)
-      17320 43 hpre hStr
+      17856 43 hpre hStr
     simpa [List.append_assoc] using h1
   · simp [ELFRead.sliceL]
   · unfold ELFRead.sliceL ciRefElfParam ciSkelTail
-    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++
-        ciSkelSymtab ++ ciSkelStrings.bytes).length = 17363 := by
-      simp only [List.length_append, hHdr, htx, hz4, hNote, hSym, hStr]
+    have hpre : (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++
+        ciSkelSymtab ++ ciSkelStrings.bytes).length = 17899 := by
+      simp only [List.length_append, hHdr, htx, hz7, hz4, hNote, hSym, hStr]
     have h1 := drop_take_seg_ci
-      (ciSkelHdr ++ tx ++ ELF.zerosK 4 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes)
-      ciSkelSectionStrings.bytes (ELF.zerosK 6 ++ ciSkelShdrs) 17363 71 hpre hShstr
+      (ciSkelHdr ++ tx ++ ELF.zerosK 7 ++ ciSkelNote ++ ELF.zerosK 4 ++ ciSkelSymtab ++ ciSkelStrings.bytes)
+      ciSkelSectionStrings.bytes (ELF.zerosK 6 ++ ciSkelShdrs) 17899 71 hpre hShstr
     simpa [List.append_assoc] using h1
 
 private theorem ciOpt_bind_some {α β : Type} (a : α) (f : α → Option β) :
@@ -3969,17 +4084,17 @@ private theorem ciOpt_pure_eq {α : Type} (a : α) :
     (Pure.pure a : Option α) = some a := rfl
 
 private theorem ciCheckK_of_slices (L tx : List UInt8)
-    (hLen : L.length = 17952) (htx : tx.length = 17012)
+    (hLen : L.length = 18488) (htx : tx.length = 17545)
     (hWin : ELFRead.window L 0 64 = ⟨⟨ciSkelHdr⟩⟩)
-    (hDrop : L.drop 17440 = ciSkelShdrs)
-    (hs0 : ELFRead.sliceL L 17952 0 0 = some ⟨⟨[]⟩⟩)
-    (hs1 : ELFRead.sliceL L 17952 64 17012 = some ⟨⟨tx⟩⟩)
-    (hs2 : ELFRead.sliceL L 17952 17080 0 = some ⟨⟨[]⟩⟩)
-    (hs3 : ELFRead.sliceL L 17952 17080 116 = some ⟨⟨ciSkelNote⟩⟩)
-    (hs4 : ELFRead.sliceL L 17952 17200 120 = some ⟨⟨ciSkelSymtab⟩⟩)
-    (hs5 : ELFRead.sliceL L 17952 17320 43 = some ⟨⟨ciSkelStrings.bytes⟩⟩)
-    (hs6 : ELFRead.sliceL L 17952 17363 0 = some ⟨⟨[]⟩⟩)
-    (hs7 : ELFRead.sliceL L 17952 17363 71 = some ⟨⟨ciSkelSectionStrings.bytes⟩⟩) :
+    (hDrop : L.drop 17976 = ciSkelShdrs)
+    (hs0 : ELFRead.sliceL L 18488 0 0 = some ⟨⟨[]⟩⟩)
+    (hs1 : ELFRead.sliceL L 18488 64 17545 = some ⟨⟨tx⟩⟩)
+    (hs2 : ELFRead.sliceL L 18488 17616 0 = some ⟨⟨[]⟩⟩)
+    (hs3 : ELFRead.sliceL L 18488 17616 116 = some ⟨⟨ciSkelNote⟩⟩)
+    (hs4 : ELFRead.sliceL L 18488 17736 120 = some ⟨⟨ciSkelSymtab⟩⟩)
+    (hs5 : ELFRead.sliceL L 18488 17856 43 = some ⟨⟨ciSkelStrings.bytes⟩⟩)
+    (hs6 : ELFRead.sliceL L 18488 17899 0 = some ⟨⟨[]⟩⟩)
+    (hs7 : ELFRead.sliceL L 18488 17899 71 = some ⟨⟨ciSkelSectionStrings.bytes⟩⟩) :
     ELF.checkK (mkCiRefWorkerObjParam tx) ⟨⟨L⟩⟩ = true := by
   have ⟨hHdr, hShdrs, hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7, hSyms, hNote, hProv⟩ := ciSkel_parse_pieces
   have ⟨hS0, hS2, hS3, hS4, hS5, hS6, hS7, hT5, hT7, hNoteName, hNoteType⟩ := ciSkel_meta_checks
@@ -3997,7 +4112,7 @@ private theorem ciCheckK_of_slices (L tx : List UInt8)
   have hSecs : [ciSkelSh0, ciSkelSh1, ciSkelSh2, ciSkelSh3, ciSkelSh4, ciSkelSh5, ciSkelSh6, ciSkelSh7].mapM
       (fun sectionInfo => do
         return (⟨sectionInfo, ← ELFRead.cstring ⟨⟨ciSkelSectionStrings.bytes⟩⟩ sectionInfo.nameOffset,
-          ← ELFRead.sliceL L 17952 sectionInfo.offset sectionInfo.size⟩ : ELFRead.Section)) =
+          ← ELFRead.sliceL L 18488 sectionInfo.offset sectionInfo.size⟩ : ELFRead.Section)) =
       some secsList := by
     simp only [secsList, List.mapM, List.mapM.loop, Bind.bind, Option.bind, Pure.pure,
       ciSkelSh0, ciSkelSh1, ciSkelSh2, ciSkelSh3, ciSkelSh4, ciSkelSh5, ciSkelSh6, ciSkelSh7,
@@ -4005,19 +4120,19 @@ private theorem ciCheckK_of_slices (L tx : List UInt8)
       hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7,
       List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append]
   have hSymSz : (⟨⟨ciSkelSymtab⟩⟩ : ByteArray).size = 120 := ciSkel_lengths.2.2.1
-  have hParse : ELFRead.parseL L 17952 =
+  have hParse : ELFRead.parseL L 18488 =
       some ⟨ciSkelHdrVal, secsList.toArray, ⟨⟨tx⟩⟩,
             ciSkelSymsVal.toArray, #[], ciSkelNoteVal, .ixir2 conIxClaimRoot.hash, none⟩ := by
     have hHdrSC : ciSkelHdrVal.sectionCount = 8 := rfl
     have hHdrSN : ciSkelHdrVal.sectionNames = 7 := rfl
     have hHdrSE : ciSkelHdrVal.sectionEntrySize = 64 := rfl
-    have hHdrSO : ciSkelHdrVal.sectionOffset = 17440 := rfl
+    have hHdrSO : ciSkelHdrVal.sectionOffset = 17976 := rfl
     have hHasRo : (8 == 9 && 7 == 8) = false := rfl
     have hReq1 : ELFRead.require ((8 == 8 && 7 == 7) || false) = some () := rfl
     have hReq2 : ELFRead.require (64 == 64) = some () := rfl
-    have hReq3 : ELFRead.require (decide (17440 + 8 * 64 ≤ 17952)) = some () := rfl
+    have hReq3 : ELFRead.require (decide (17976 + 8 * 64 ≤ 18488)) = some () := rfl
     have hNames : ([ciSkelSh0, ciSkelSh1, ciSkelSh2, ciSkelSh3, ciSkelSh4, ciSkelSh5, ciSkelSh6, ciSkelSh7].toArray)[7]? = some ciSkelSh7 := rfl
-    have hSh7O : ciSkelSh7.offset = 17363 := rfl
+    have hSh7O : ciSkelSh7.offset = 17899 := rfl
     have hSh7S : ciSkelSh7.size = 71 := rfl
     have hSec1 : secsList.toArray[1]? = some ⟨ciSkelSh1, ".text".toUTF8, ⟨⟨tx⟩⟩⟩ := rfl
     have hSec2 : secsList.toArray[2]? = some ⟨ciSkelSh2, ".rela.text".toUTF8, ⟨⟨[]⟩⟩⟩ := rfl
@@ -4058,13 +4173,13 @@ private theorem ciCheckK_of_slices (L tx : List UInt8)
   rw [hLen, hParse]
   dsimp only
   have hTxEq : ELF.bytesEq ⟨⟨tx⟩⟩ ⟨⟨tx⟩⟩ = true := by simp [ELF.bytesEq]
-  have hTxSz : (⟨⟨tx⟩⟩ : ByteArray).size = 17012 := htx
+  have hTxSz : (⟨⟨tx⟩⟩ : ByteArray).size = 17545 := htx
   have hNoteSz : (⟨⟨ciSkelNote⟩⟩ : ByteArray).size = 116 := ciSkel_lengths.2.1
   have hStrSz : (⟨⟨ciSkelStrings.bytes⟩⟩ : ByteArray).size = 43 := ciSkel_lengths.2.2.2.1
   have hShstrSz : (⟨⟨ciSkelSectionStrings.bytes⟩⟩ : ByteArray).size = 71 := ciSkel_lengths.2.2.2.2.1
   have hNilSz : (⟨⟨[]⟩⟩ : ByteArray).size = 0 := rfl
   have hSymsSz : ciSkelSymsVal.toArray.size = 5 := rfl
-  have hLayout : ELF.layoutK L 17952
+  have hLayout : ELF.layoutK L 18488
       ⟨ciSkelHdrVal, secsList.toArray, ⟨⟨tx⟩⟩,
        ciSkelSymsVal.toArray, #[], ciSkelNoteVal, .ixir2 conIxClaimRoot.hash, none⟩ = true := by
     unfold ELF.layoutK ELF.sectionLayoutK
@@ -4088,12 +4203,12 @@ private theorem ciCheckK_of_slices (L tx : List UInt8)
     have h1 : decide (["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"].Nodup) = true := by decide
     have h2 : (["cx_init", "cx_conix_phase_a", "cx_conix_phase_b"].all ELF.validNameK) = true := by decide
     simp only [List.map_cons, List.map_nil, h1, h2, Bool.true_and, List.all_cons, List.all_nil, Bool.and_true]
-    change decide (15460 < tx.length) && decide (16635 < tx.length) = true
+    change decide (15460 < tx.length) && decide (17168 < tx.length) = true
     rw [htx]; decide
   have hRoExpOk : ELF.rodataExportsOkK (mkCiRefWorkerObjParam tx) = true := rfl
   have hValidName : ELF.validNameK "cx_init" = true := by decide
   have hMatch0 : (mkCiRefWorkerObjParam tx).encoded.blockOffsets[(mkCiRefWorkerObjParam tx).entryBlock.toNat]? = some 0 := rfl
-  have hSym2 : ciSkelSymsVal.toArray[2]? = some ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 17012⟩ := rfl
+  have hSym2 : ciSkelSymsVal.toArray[2]? = some ⟨1, "cx_init".toUTF8, 0x12, 0, 1, 0, 17545⟩ := rfl
   unfold ELF.checkViewK ELF.relocationBoundsK
   rw [hMatch0, hSym2]
   dsimp only
@@ -4105,7 +4220,7 @@ private theorem ciCheckK_of_slices (L tx : List UInt8)
     conIxMk_toList, beq_self_eq_true, Bool.true_and, Bool.and_true]
   decide
 
-private theorem ciCheckK_param_eq (tx : List UInt8) (htx : tx.length = 17012) :
+private theorem ciCheckK_param_eq (tx : List UInt8) (htx : tx.length = 17545) :
     ELF.checkK (mkCiRefWorkerObjParam tx) ⟨⟨ciRefElfParam tx⟩⟩ = true := by
   have ⟨hLen, hWin, hDrop, hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7⟩ := ciElfParam_slices tx htx
   exact ciCheckK_of_slices (ciRefElfParam tx) tx hLen htx hWin hDrop hs0 hs1 hs2 hs3 hs4 hs5 hs6 hs7
