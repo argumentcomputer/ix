@@ -193,6 +193,43 @@ fn stark_counter_proves_verifies_and_rejects_wrong_claims() {
   assert!(
     backend.verify("counter", &[40], &[42], rec.final_clock, &proof).is_err()
   );
+
+  // Height-1 `<MEM_TRACE:1>` edge case (single Alloc, 0 Reads/Writes) proves & verifies!
+  let single_alloc = make_program(
+    vec![Function {
+      name: "only_alloc".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 2,
+      is_mutable: true,
+      code: vec![
+        Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
+        Op::Ret { value: vec![0] },
+      ],
+    }],
+    vec![Entry {
+      name: "only_alloc".into(),
+      function: 0,
+      inputs: vec![IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+  let single_backend =
+    MutableStarkBackend::new_below_floor(&single_alloc, fast_stark_params())
+      .unwrap();
+  let single_rec = single_alloc.execute("only_alloc", vec![77]).unwrap();
+  let single_traces = single_backend.build_traces(&single_rec).unwrap();
+  assert_eq!(
+    single_traces[single_backend.mem_trace_circuit_index(1).unwrap()].height(),
+    1
+  );
+  let single_proof =
+    single_backend.prove("only_alloc", &[77], &single_rec).unwrap();
+  single_backend
+    .verify("only_alloc", &[77], &[77], single_rec.final_clock, &single_proof)
+    .unwrap();
 }
 
 #[cfg(feature = "stark")]
@@ -244,8 +281,8 @@ fn stark_multi_word_ram_bucket_proves_and_verifies() {
   assert_eq!(rec.final_clock, 5);
   let backend =
     MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
-  assert!(backend.alloc_circuit_index(3).is_some());
-  assert!(backend.ram_final_circuit_index(3).is_some());
+  let mt_ci = backend.mem_trace_circuit_index(3).unwrap();
+  assert_eq!(backend.system().circuits[mt_ci].main_width, 3 + 7);
   let proof = backend.prove("swap_triple", &[11, 22, 33], &rec).unwrap();
   backend
     .verify("swap_triple", &[11, 22, 33], &rec.output, rec.final_clock, &proof)
@@ -634,8 +671,7 @@ fn stark_mixed_immutable_rom_and_mutable_ram_proves_and_verifies() {
     MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
       .unwrap();
   assert!(backend.rom_circuit_index(2).is_some());
-  assert!(backend.alloc_circuit_index(2).is_some());
-  assert!(backend.ram_final_circuit_index(2).is_some());
+  assert!(backend.mem_trace_circuit_index(2).is_some());
   let rec = checked.execute("rom_and_ram", vec![10, 20]).unwrap();
   let proof = backend.prove("rom_and_ram", &[10, 20], &rec).unwrap();
   backend
@@ -946,48 +982,110 @@ fn adversarial_stale_read_is_rejected_by_multi_stark() {
   let layout = backend.function_layout(0).unwrap();
   let read_site = &layout.read_sites[0];
   let range16_ci = backend.range16_circuit_index().unwrap();
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8; // [active, addr, ts, is_read, is_write, d0, d1, val_0]
 
-  // Attack 1A: Tamper the Read row to return stale value `10` with older `t_prev = 1`
-  // (updating limbs to `3 - 1 - 1 = 1`, updating `<RANGE16>` counts AND `<RAM_FINAL:1>`
-  // so every local polynomial & range constraint STILL passes — LogUp MUST reject!).
-  let mut tampered = backend.build_traces(&rec).unwrap();
-  {
-    let fn_trace = &mut tampered[layout.circuit_index];
-    fn_trace.values[read_site.value_cols[0]] = Val::from_u64(10);
-    fn_trace.values[read_site.t_prev_col] = Val::from_u64(1);
-    fn_trace.values[read_site.limb_cols[0]] = Val::from_u64(1);
-    fn_trace.values[read_site.limb_cols[1]] = Val::ZERO;
-    fn_trace.values[read_site.limb_cols[2]] = Val::ZERO;
-    fn_trace.values[layout.out_cols[0]] = Val::from_u64(10);
-  }
-  // Adjust `<RANGE16>` counts: old delta was `3 - 2 - 1 = 0`, new delta is `3 - 1 - 1 = 1`.
-  tampered[range16_ci].values[0] -= Val::ONE;
-  tampered[range16_ci].values[1] += Val::ONE;
-  // Adjust `<RAM_FINAL:1>` final payload to `10` at ts=3 so the Read's push matches RAM_FINAL.
-  tampered[ram_final_ci].values[3] = Val::from_u64(10);
+  // Honest `<MEM_TRACE:1>` has 3 active rows (height 4):
+  //   row 0: [1, 0, 1, 0, 0, 0, 0, 10]  (Alloc)
+  //   row 1: [1, 0, 2, 0, 1, 0, 0, 99]  (Write, d0 = 2-1-1 = 0)
+  //   row 2: [1, 0, 3, 1, 0, 0, 0, 99]  (Read,  d0 = 3-2-1 = 0)
+  //   row 3: [0, 0, 0, 0, 0, 0, 0,  0]  (padding)
 
-  let forged = backend
-    .prove_traces("stale_target", &[], &[10], rec.final_clock, tampered)
+  // Attack 1A: Forged stale read value (`is_read' = 1`, `val' != val`):
+  // Tamper function Read output & `<MEM_TRACE:1>` row 2 `val_0` from 99 -> 10 so
+  // the `RAM` bus balances 100% — ONLY `<MEM_TRACE:1>` read-consistency rejects!
+  let mut stale_val = backend.build_traces(&rec).unwrap();
+  assert_eq!(stale_val[mt_ci].height(), 4);
+  stale_val[layout.circuit_index].values[read_site.value_cols[0]] =
+    Val::from_u64(10);
+  stale_val[layout.circuit_index].values[layout.out_cols[0]] =
+    Val::from_u64(10);
+  stale_val[mt_ci].values[2 * mt_w + 7] = Val::from_u64(10);
+
+  let forged_stale = backend
+    .prove_traces("stale_target", &[], &[10], rec.final_clock, stale_val)
     .unwrap();
   assert!(
     backend
-      .verify("stale_target", &[], &[10], rec.final_clock, &forged)
+      .verify("stale_target", &[], &[10], rec.final_clock, &forged_stale)
       .is_err(),
-    "multi-stark MUST reject stale Read returning older (t_prev=1, val=10)"
+    "multi-stark MUST reject stale Read returning older val=10 in <MEM_TRACE:1>"
   );
 
-  // Attack 1B: Tamper `t_prev` to `cur_ts = 3` (non-strict timestamp attempt).
-  let mut bad_ts = backend.build_traces(&rec).unwrap();
-  bad_ts[layout.circuit_index].values[read_site.t_prev_col] = Val::from_u64(3);
-  let forged_ts = backend
-    .prove_traces("stale_target", &[], &[99], rec.final_clock, bad_ts)
+  // Attack 1B: Backward timestamp on same address (`ts' < ts`) by reordering
+  // `<MEM_TRACE:1>` to `[Alloc@1(10), Read@3(10), Write@2(99)]` so Read matches
+  // Alloc's value `10` AND the `RAM` bus balances — ONLY strict timestamp
+  // ordering in `<MEM_TRACE:1>` rejects!
+  let mut reordered = backend.build_traces(&rec).unwrap();
+  reordered[layout.circuit_index].values[read_site.value_cols[0]] =
+    Val::from_u64(10);
+  reordered[layout.circuit_index].values[layout.out_cols[0]] =
+    Val::from_u64(10);
+  // Row 1: Read@3(10), d0 = 3-1-1 = 1, d1 = 0
+  let r1 = mt_w;
+  reordered[mt_ci].values[r1..r1 + mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::ZERO,
+    Val::from_u64(3),
+    Val::ONE,
+    Val::ZERO,
+    Val::ONE,
+    Val::ZERO,
+    Val::from_u64(10),
+  ]);
+  // Row 2: Write@2(99), ts' = 2 < ts = 3 (backward timestamp!)
+  let r2 = 2 * mt_w;
+  reordered[mt_ci].values[r2..r2 + mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::ZERO,
+    Val::from_u64(2),
+    Val::ZERO,
+    Val::ONE,
+    Val::ZERO,
+    Val::ZERO,
+    Val::from_u64(99),
+  ]);
+  reordered[range16_ci].values[0] -= Val::ONE;
+  reordered[range16_ci].values[1] += Val::ONE;
+
+  let forged_back = backend
+    .prove_traces("stale_target", &[], &[10], rec.final_clock, reordered)
     .unwrap();
   assert!(
     backend
-      .verify("stale_target", &[], &[99], rec.final_clock, &forged_ts)
+      .verify("stale_target", &[], &[10], rec.final_clock, &forged_back)
       .is_err(),
-    "multi-stark MUST reject Read with t_prev >= cur_ts"
+    "multi-stark MUST reject backward timestamp reordering in <MEM_TRACE:1>"
+  );
+
+  // Attack 1C: Equal timestamp (`ts' == ts`) with wrapped field-element `d0 = -1`
+  // (satisfies `next_ts - ts - 1 - d0 - 65536*d1 = 0` algebraically, rejected by
+  // `<RANGE16>`) AND tampered `d0` on honest row (rejected by transition constraint).
+  let mut eq_ts = backend.build_traces(&rec).unwrap();
+  eq_ts[mt_ci].values[2 * mt_w + 2] = Val::from_u64(2); // ts' == ts = 2
+  eq_ts[mt_ci].values[2 * mt_w + 5] = Val::ZERO - Val::ONE; // d0 = -1 mod p
+  let forged_eq_ts = backend
+    .prove_traces("stale_target", &[], &[99], rec.final_clock, eq_ts)
+    .unwrap();
+  assert!(
+    backend
+      .verify("stale_target", &[], &[99], rec.final_clock, &forged_eq_ts)
+      .is_err(),
+    "multi-stark MUST reject equal timestamp (ts' == ts) in <MEM_TRACE:1>"
+  );
+
+  let mut bad_d0 = backend.build_traces(&rec).unwrap();
+  bad_d0[mt_ci].values[2 * mt_w + 5] = Val::ONE; // d0 = 1 != 3 - 2 - 1 = 0
+  bad_d0[range16_ci].values[0] -= Val::ONE;
+  bad_d0[range16_ci].values[1] += Val::ONE;
+  let forged_d0 = backend
+    .prove_traces("stale_target", &[], &[99], rec.final_clock, bad_d0)
+    .unwrap();
+  assert!(
+    backend
+      .verify("stale_target", &[], &[99], rec.final_clock, &forged_d0)
+      .is_err(),
+    "multi-stark MUST reject tampered d0 limb in <MEM_TRACE:1>"
   );
 }
 
@@ -999,7 +1097,7 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
   //   ret v
   // fn 1 (mut, entry): main() -> Field
   //   p = alloc(5)                   // t=1 -> 2, addr=0, val=5
-  //   res = set_val(p, 6)            // t_in=2 -> t0=3 -> write@3(prev=1,old=5,new=6) -> t_out=4
+  //   res = set_val(p, 6)            // t_in=2 -> t0=3 -> write@3(new=6) -> t_out=4
   //   ret res (== 6)
   let prog = make_program(
     vec![
@@ -1050,16 +1148,15 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
 
   // Inject an uncalled stealth ghost write row (`active = 1`) into `set_val` (fn 0)
   // that overwrites addr=0 from (ts=3, val=6) to (ts=6, val=106) at t_in=5, t0=6, t_out=7!
-  // We ALSO update `<RAM_FINAL:1>` to `(1, 0, 6, 106)` and `<RANGE16>` counts for
-  // delta = `6 - 3 - 1 = 2` so EVERY algebraic constraint, ALLOC, RAM, and RANGE16
-  // lookup is 100% balanced — ONLY the fixed-multiplicity `CALL` pull (`active = 1`,
-  // no free `mult_col`) prevents this ghost write!
+  // We ALSO append the matching Write row into `<MEM_TRACE:1>` (delta = `6 - 3 - 1 = 2`)
+  // and update `<RANGE16>` counts so EVERY algebraic constraint, `<MEM_TRACE:1>`, `RAM`,
+  // and `RANGE16` lookup is 100% balanced — ONLY the fixed-multiplicity `CALL` pull
+  // (`active = 1`, no free `mult_col`) prevents this ghost write!
   let mut tampered = backend.build_traces(&rec).unwrap();
   let set_layout = backend.function_layout(0).unwrap();
   let w = set_layout.main_width;
   let row0 = tampered[set_layout.circuit_index].values[0..w].to_vec();
   let mut ghost = vec![Val::ZERO; w];
-  let wsite = &set_layout.write_sites[0];
   ghost[set_layout.active_col] = Val::ONE;
   ghost[set_layout.t_in_col.unwrap()] = Val::from_u64(5);
   ghost[set_layout.t0_col.unwrap()] = Val::from_u64(6);
@@ -1067,22 +1164,29 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
   ghost[set_layout.arg_cols[0]] = Val::ZERO; // addr = 0
   ghost[set_layout.arg_cols[1]] = Val::from_u64(106);
   ghost[set_layout.out_cols[0]] = Val::from_u64(106);
-  ghost[wsite.old_value_cols[0]] = Val::from_u64(6);
-  ghost[wsite.t_prev_col] = Val::from_u64(3);
-  ghost[wsite.limb_cols[0]] = Val::from_u64(2); // 6 - 3 - 1 = 2
-  ghost[wsite.limb_cols[1]] = Val::ZERO;
-  ghost[wsite.limb_cols[2]] = Val::ZERO;
-  ghost[wsite.ts_next_col] = Val::from_u64(7);
   let mut two_rows = row0;
   two_rows.extend_from_slice(&ghost);
   tampered[set_layout.circuit_index] = RowMajorMatrix::new(two_rows, w);
 
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
-  tampered[ram_final_ci].values[2] = Val::from_u64(6); // last_ts = 6
-  tampered[ram_final_ci].values[3] = Val::from_u64(106); // val = 106
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8;
+  assert_eq!(tampered[mt_ci].height(), 2);
+  let mut mt_four = tampered[mt_ci].values.clone();
+  mt_four.resize(4 * mt_w, Val::ZERO);
+  mt_four[2 * mt_w..3 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::ZERO,
+    Val::from_u64(6),
+    Val::ZERO,
+    Val::ONE,
+    Val::from_u64(2), // 6 - 3 - 1 = 2
+    Val::ZERO,
+    Val::from_u64(106),
+  ]);
+  tampered[mt_ci] = RowMajorMatrix::new(mt_four, mt_w);
   let range16_ci = backend.range16_circuit_index().unwrap();
   tampered[range16_ci].values[2] += Val::ONE;
-  tampered[range16_ci].values[0] += Val::from_u64(2);
+  tampered[range16_ci].values[0] += Val::ONE;
 
   let forged = backend
     .prove_traces("main", &[], &rec.output, rec.final_clock, tampered)
@@ -1095,20 +1199,28 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
 
 #[cfg(feature = "stark")]
 #[test]
-fn adversarial_duplicate_alloc_address_is_rejected_by_multi_stark() {
+fn adversarial_mem_trace_structural_and_bus_attacks_are_rejected() {
   let checked = aliasing_program().check().unwrap();
   let backend =
     MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
       .unwrap();
   let rec = checked.execute("aliasing", vec![]).unwrap();
+  // aliasing events in `<MEM_TRACE:1>` (5 events -> height 8, width 8):
+  //   row 0: [1, 0, 1, 0, 0, 0, 0,  0] (Alloc addr 0 @ 1, val 0)
+  //   row 1: [1, 0, 3, 0, 1, 1, 0, 10] (Write addr 0 @ 3, val 10, d0=1)
+  //   row 2: [1, 0, 4, 1, 0, 0, 0, 10] (Read  addr 0 @ 4, val 10, d0=0)
+  //   row 3: [1, 1, 2, 0, 0, 0, 0,  0] (Alloc addr 1 @ 2, val 0)
+  //   row 4: [1, 1, 5, 1, 0, 2, 0,  0] (Read  addr 1 @ 5, val 0,  d0=2)
+  //   rows 5..7: padding zeros
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let range16_ci = backend.range16_circuit_index().unwrap();
+  let mt_w = 8;
+  let base_traces = backend.build_traces(&rec).unwrap();
+  assert_eq!(base_traces[mt_ci].height(), 8);
 
-  let alloc_ci = backend.alloc_circuit_index(1).unwrap();
-
-  // Attack 3A: Duplicate address `0` in `<ALLOC:1>`: rows [(1, 0), (1, 0)].
-  let mut dup_alloc = backend.build_traces(&rec).unwrap();
-  assert_eq!(dup_alloc[alloc_ci].height(), 2);
-  dup_alloc[alloc_ci].values[2] = Val::ONE; // row 1 active = 1
-  dup_alloc[alloc_ci].values[3] = Val::ZERO; // row 1 addr = 0 (DUPLICATE!)
+  // Attack A: Duplicate `Alloc` at same address (`is_alloc' = 1`, `addr' = addr`).
+  let mut dup_alloc = base_traces.clone();
+  dup_alloc[mt_ci].values[3 * mt_w + 1] = Val::ZERO; // addr 1 -> 0 on Alloc row 3
   let forged = backend
     .prove_traces("aliasing", &[], &rec.output, rec.final_clock, dup_alloc)
     .unwrap();
@@ -1116,74 +1228,153 @@ fn adversarial_duplicate_alloc_address_is_rejected_by_multi_stark() {
     backend
       .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
       .is_err(),
-    "multi-stark MUST reject duplicate address in <ALLOC:w>"
+    "multi-stark MUST reject duplicate Alloc at same address in <MEM_TRACE:1>"
   );
 
-  // Attack 3B: Non-contiguous active gap in `<ALLOC:1>`: [(1,0), (0,0), (1,1), (0,0)].
-  let mut gapped = backend.build_traces(&rec).unwrap();
-  gapped[alloc_ci] = RowMajorMatrix::new(
-    vec![
-      Val::ONE,
-      Val::ZERO,
-      Val::ZERO,
-      Val::ZERO,
-      Val::ONE,
-      Val::ONE,
-      Val::ZERO,
-      Val::ZERO,
-    ],
-    2,
-  );
-  let forged_gap = backend
-    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, gapped)
+  // Attack B1: Unallocated read — row 0 starts at `addr = 1` instead of `0`.
+  let mut bad_first_addr = base_traces.clone();
+  bad_first_addr[mt_ci].values[1] = Val::ONE;
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, bad_first_addr)
     .unwrap();
   assert!(
     backend
-      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged_gap)
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
       .is_err(),
-    "multi-stark MUST reject non-contiguous active rows in <ALLOC:w>"
+    "multi-stark MUST reject non-zero addr on row 0 of <MEM_TRACE:1>"
   );
-}
 
-#[cfg(feature = "stark")]
-#[test]
-fn adversarial_omitted_or_tampered_ram_final_cell_is_rejected_by_multi_stark() {
-  let checked = aliasing_program().check().unwrap();
-  let backend =
-    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
-      .unwrap();
-  let rec = checked.execute("aliasing", vec![]).unwrap();
+  // Attack B2: Unallocated read — row 0 has `is_read = 1` (`same_addr = 1`).
+  let mut first_is_read = base_traces.clone();
+  first_is_read[mt_ci].values[3] = Val::ONE;
+  first_is_read[range16_ci].values[0] += Val::from_u64(2);
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, first_is_read)
+    .unwrap();
+  assert!(
+    backend
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject is_read=1 on row 0 of <MEM_TRACE:1>"
+  );
 
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
-  let rf_width = 4; // [active, addr, last_ts, word0]
+  // Attack B3: Unallocated read — `addr' = addr + 1` with `is_read' = 1` (row 3).
+  let mut unalloc_read = base_traces.clone();
+  unalloc_read[mt_ci].values[3 * mt_w + 3] = Val::ONE; // row 3: addr=1, is_read=1
+  unalloc_read[range16_ci].values[0] += Val::from_u64(2);
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, unalloc_read)
+    .unwrap();
+  assert!(
+    backend
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject advancing addr with is_read=1 in <MEM_TRACE:1>"
+  );
 
-  // Attack 4A: Omit live cell `addr = 1` from `<RAM_FINAL:1>` by zeroing row 1.
-  let mut omitted = backend.build_traces(&rec).unwrap();
-  assert_eq!(omitted[ram_final_ci].height(), 2);
-  for c in 0..rf_width {
-    omitted[ram_final_ci].values[rf_width + c] = Val::ZERO;
+  // Attack C: Address jump (`addr' = addr + 2` on `Alloc` row 3).
+  let mut addr_jump = base_traces.clone();
+  addr_jump[mt_ci].values[3 * mt_w + 1] = Val::from_u64(2);
+  addr_jump[mt_ci].values[4 * mt_w + 1] = Val::from_u64(2);
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, addr_jump)
+    .unwrap();
+  assert!(
+    backend
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject address jump (addr' = addr + 2) in <MEM_TRACE:1>"
+  );
+
+  // Attack D1: Non-prefix activation (`active = 0` at row 5, `active = 1` at row 6).
+  let mut non_prefix = base_traces.clone();
+  non_prefix[mt_ci].values[6 * mt_w..7 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::from_u64(2),
+    Val::from_u64(6),
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+  ]);
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, non_prefix)
+    .unwrap();
+  assert!(
+    backend
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject non-prefix activation in <MEM_TRACE:1>"
+  );
+
+  // Attack D2: Invalid `(is_read, is_write) = (1, 1)` on active row 1.
+  let mut both_rw = base_traces.clone();
+  both_rw[mt_ci].values[mt_w + 3] = Val::ONE; // is_read=1 alongside is_write=1
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, both_rw)
+    .unwrap();
+  assert!(
+    backend
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject (is_read=1, is_write=1) in <MEM_TRACE:1>"
+  );
+
+  // Attack E: Omitted RAM row (zeroing active row 4 in `<MEM_TRACE:1>`, updating
+  // `<RANGE16>` counts) — every `<MEM_TRACE:1>` local & transition constraint
+  // still holds, so ONLY `RAM` bus LogUp balance rejects!
+  let mut omitted = base_traces.clone();
+  for c in 0..mt_w {
+    omitted[mt_ci].values[4 * mt_w + c] = Val::ZERO;
   }
-  let forged_omit = backend
+  omitted[range16_ci].values[2] -= Val::ONE;
+  omitted[range16_ci].values[0] -= Val::ONE;
+  let forged = backend
     .prove_traces("aliasing", &[], &rec.output, rec.final_clock, omitted)
     .unwrap();
   assert!(
     backend
-      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged_omit)
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
       .is_err(),
-    "multi-stark MUST reject omitting a live cell from <RAM_FINAL:w>"
+    "multi-stark MUST reject omitted RAM row in <MEM_TRACE:1>"
   );
 
-  // Attack 4B: Tamper the final stored value of live cell `addr = 0` in `<RAM_FINAL:1>`.
-  let mut bad_val = backend.build_traces(&rec).unwrap();
-  bad_val[ram_final_ci].values[3] = Val::from_u64(999);
-  let forged_val = backend
-    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, bad_val)
+  // Attack F: Ghost uncalled write row appended at row 5 of `<MEM_TRACE:1>`
+  // (`addr=1, ts=6, is_write=1, d0=0, d1=0, val=777`) with balanced `<RANGE16>`
+  // counts — every `<MEM_TRACE:1>` constraint holds, so ONLY `RAM` bus rejects!
+  let mut ghost_mt = base_traces;
+  ghost_mt[mt_ci].values[5 * mt_w..6 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::ONE,
+    Val::from_u64(6),
+    Val::ZERO,
+    Val::ONE,
+    Val::ZERO, // 6 - 5 - 1 = 0
+    Val::ZERO,
+    Val::from_u64(777),
+  ]);
+  ghost_mt[range16_ci].values[0] += Val::from_u64(2);
+  let forged = backend
+    .prove_traces("aliasing", &[], &rec.output, rec.final_clock, ghost_mt)
     .unwrap();
   assert!(
     backend
-      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged_val)
+      .verify("aliasing", &[], &rec.output, rec.final_clock, &forged)
       .is_err(),
-    "multi-stark MUST reject tampered payload in <RAM_FINAL:w>"
+    "multi-stark MUST reject ghost uncalled write row in <MEM_TRACE:1>"
+  );
+
+  // Attack G: Fail-closed 32-bit clock bound check (`final_clock >= 2^32`).
+  assert!(
+    backend.claim("aliasing", &[], &rec.output, 1u64 << 32).is_err(),
+    "claim MUST fail closed for final_clock >= 2^32"
+  );
+  let mut overflow_rec = rec.clone();
+  overflow_rec.final_clock = 1u64 << 32;
+  assert!(
+    backend.prove("aliasing", &[], &overflow_rec).is_err(),
+    "prove MUST fail closed for final_clock >= 2^32"
   );
 }
 
@@ -1393,7 +1584,7 @@ fn stark_global_no_memoize_recursive_pure_fib_proves_with_zero_query_maps() {
 
   let backend =
     MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
-  // Pure-only program emits NO <RANGE16> / <ALLOC> / <RAM_FINAL> overhead!
+  // Pure-only program emits NO <RANGE16> / <MEM_TRACE> overhead!
   assert_eq!(backend.range16_circuit_index(), None);
   let layout = backend.function_layout(0).unwrap();
   assert!(!layout.is_mutable);
@@ -2299,8 +2490,7 @@ fn stark_mut_slice_scalar_loop_and_subslice_proves_and_verifies() {
     MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
       .unwrap();
   assert!(backend.slice_init_circuit_index(1).is_some());
-  assert!(backend.alloc_circuit_index(1).is_some());
-  assert!(backend.ram_final_circuit_index(1).is_some());
+  assert!(backend.mem_trace_circuit_index(1).is_some());
 
   let rec = checked.execute("slice_demo", vec![5]).unwrap();
   assert_eq!(rec.output, vec![0, 3, 2, 690]);
@@ -2864,12 +3054,14 @@ fn adversarial_slice_read_oob_into_adjacent_slice_is_rejected_by_multi_stark() {
     .unwrap();
 
   // Attack: Forge a trace for `claim(idx = 2, output = 99)` reading OOB `idx = 2 == s1.len`
-  // right into `s2[0]` (addr 2, val 99, t_prev = 3, ts_delta = 5 - 3 - 1 = 1),
-  // balancing RAM, RAM_FINAL, ALLOC, SLICE_INIT, and RANGE16 counts for idx & ts_delta!
+  // right into `s2[0]` (addr 2, val 99, ts 5, d0 = 5 - 3 - 1 = 1),
+  // balancing RAM, `<MEM_TRACE:1>`, `<SLICE_INIT:1>`, and `<RANGE16>` counts for idx & d0!
   let mut tampered = backend.build_traces(&rec).unwrap();
   let layout = backend.function_layout(0).unwrap();
   let rsite = &layout.slice_read_sites[0];
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let range16_ci = backend.range16_circuit_index().unwrap();
+  let mt_w = 8;
 
   {
     let fn_vals = &mut tampered[layout.circuit_index].values;
@@ -2877,13 +3069,39 @@ fn adversarial_slice_read_oob_into_adjacent_slice_is_rejected_by_multi_stark() {
     fn_vals[rsite.idx_limb_cols[0]] = Val::from_u64(2);
     fn_vals[rsite.eff_addr_col] = Val::from_u64(2);
     fn_vals[rsite.value_cols[0]] = Val::from_u64(99);
-    fn_vals[rsite.t_prev_col] = Val::from_u64(3);
-    fn_vals[rsite.ts_limb_cols[0]] = Val::from_u64(1);
     fn_vals[layout.out_cols[0]] = Val::from_u64(99);
   }
-  let rf_w = 4;
-  tampered[ram_final_ci].values[rf_w + 2] = Val::from_u64(2);
-  tampered[ram_final_ci].values[2 * rf_w + 2] = Val::from_u64(5);
+  // Honest `<MEM_TRACE:1>` (5 events, height 8):
+  //   0: Alloc(0, ts=1, val=11)
+  //   1: Alloc(1, ts=2, val=11)
+  //   2: Read (1, ts=5, val=11, d0=2)
+  //   3: Alloc(2, ts=3, val=99)
+  //   4: Alloc(3, ts=4, val=99)
+  // Replace with Read on addr 2 (d0 = 5 - 3 - 1 = 1, val = 99) so `<MEM_TRACE:1>`
+  // and `RAM` bus balance 100%!
+  assert_eq!(tampered[mt_ci].height(), 8);
+  tampered[mt_ci].values[2 * mt_w..3 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::from_u64(2),
+    Val::from_u64(3),
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::from_u64(99),
+  ]);
+  tampered[mt_ci].values[3 * mt_w..4 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::from_u64(2),
+    Val::from_u64(5),
+    Val::ONE,
+    Val::ZERO,
+    Val::ONE, // 5 - 3 - 1 = 1
+    Val::ZERO,
+    Val::from_u64(99),
+  ]);
+  // RANGE16 counts: idx changed 1 -> 2, d0 changed 2 -> 1 (net change 0!).
+  let _ = range16_ci;
 
   let forged = backend
     .prove_traces("read_first_slice", &[2], &[99], rec.final_clock, tampered)
@@ -2942,11 +3160,11 @@ fn adversarial_slice_init_tampering_is_rejected_by_multi_stark() {
   let si_w = 8;
 
   // Attack 2A: Orphan active row (`active=1, is_start=0, is_end=1`) appended in row 2
-  // with NO continuing predecessor — while balancing BOTH `<ALLOC:1>` (adding addr 2)
-  // AND `<RAM_FINAL:1>` (draining addr 2 at ts=3, val=7) so ONLY `<SLICE_INIT:1>`'s
-  // segment-continuity transition constraint rejects this orphan row!
-  let alloc_ci = backend.alloc_circuit_index(1).unwrap();
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  // with NO continuing predecessor — while balancing `<MEM_TRACE:1>` (adding
+  // Alloc addr 2 at ts=3, val=7) so ONLY `<SLICE_INIT:1>`'s segment-continuity
+  // transition constraint rejects this orphan row!
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8;
   let mut orphan = backend.build_traces(&rec).unwrap();
   assert_eq!(orphan[si_ci].height(), 2);
   let mut four_rows = orphan[si_ci].values.clone();
@@ -2960,26 +3178,19 @@ fn adversarial_slice_init_tampering_is_rejected_by_multi_stark() {
   four_rows[r2 + 5] = Val::from_u64(3);
   four_rows[r2 + 7] = Val::from_u64(7);
   orphan[si_ci] = RowMajorMatrix::new(four_rows, si_w);
-  orphan[alloc_ci] = RowMajorMatrix::new(
-    vec![
-      Val::ONE,
-      Val::ZERO,
-      Val::ONE,
-      Val::ONE,
-      Val::ONE,
-      Val::from_u64(2),
-      Val::ZERO,
-      Val::ZERO,
-    ],
-    2,
-  );
-  let mut rf_four = orphan[ram_final_ci].values.clone();
-  rf_four.resize(4 * 4, Val::ZERO);
-  rf_four[8] = Val::ONE;
-  rf_four[9] = Val::from_u64(2);
-  rf_four[10] = Val::from_u64(3);
-  rf_four[11] = Val::from_u64(7);
-  orphan[ram_final_ci] = RowMajorMatrix::new(rf_four, 4);
+  let mut mt_four = orphan[mt_ci].values.clone();
+  mt_four.resize(4 * mt_w, Val::ZERO);
+  mt_four[2 * mt_w..3 * mt_w].copy_from_slice(&[
+    Val::ONE,
+    Val::from_u64(2),
+    Val::from_u64(3),
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::ZERO,
+    Val::from_u64(7),
+  ]);
+  orphan[mt_ci] = RowMajorMatrix::new(mt_four, mt_w);
   let forged_orphan = backend
     .prove_traces("alloc_two", &[], &[2], rec.final_clock, orphan)
     .unwrap();
@@ -3003,7 +3214,7 @@ fn adversarial_slice_init_tampering_is_rejected_by_multi_stark() {
     "multi-stark MUST reject wrong rem / premature end in <SLICE_INIT:w>"
   );
 
-  // Attack 2C: Overlapping `<ALLOC:1>` address in `<SLICE_INIT:1>` (row 1 reuses `cur_addr = 0`).
+  // Attack 2C: Overlapping address in `<SLICE_INIT:1>` (row 1 reuses `cur_addr = 0`).
   let mut dup_addr = backend.build_traces(&rec).unwrap();
   dup_addr[si_ci].values[si_w + 3] = Val::ZERO;
   let forged_addr = backend
@@ -3013,7 +3224,7 @@ fn adversarial_slice_init_tampering_is_rejected_by_multi_stark() {
     backend
       .verify("alloc_two", &[], &[2], rec.final_clock, &forged_addr)
       .is_err(),
-    "multi-stark MUST reject overlapping <ALLOC:w> address in <SLICE_INIT:w>"
+    "multi-stark MUST reject overlapping address in <SLICE_INIT:w>"
   );
 }
 

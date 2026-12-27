@@ -19,6 +19,7 @@ import Aiur.Mutable.Circuit.Soundness
 import Aiur.Mutable.Circuit.Completeness
 import Aiur.Mutable.MultiStark
 import Aiur.Mutable.Circuit.Optimize
+import Aiur.Mutable.Circuit.SortedRam
 
 /-!
 # Mutable Aiur (`Aiur.Mutable`)

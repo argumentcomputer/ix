@@ -244,6 +244,7 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
     · simp only [hdead, ↓reduceIte] at h
       exact codeE_state_mono cx fid k vm (.dead j :: jenv) activeSlots st st' e h
     · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at h
+      set capNames := neededCapNames vm jenv ps j isRec body
       by_cases hinl : (!isRec && (uses == 1 || (uses ≤ 4 && isTinyLeafCode 6 body))) = true
       · simp only [hinl, ↓reduceIte, bind, StateT.bind, Except.bind] at h
         cases hp : freshLocals ps.length st with
@@ -252,12 +253,13 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
           rcases pres with ⟨paramNames, st1⟩
           simp only [hp] at h
           obtain ⟨_, hst1⟩ := freshLocals_spec ps.length st st1 paramNames hp
-          cases hb : codeE cx fid (bindVm vm ps paramNames) jenv [] body st1 with
+          cases hb : codeE cx fid (bindVm (filterVm vm capNames) ps paramNames)
+              (filterJenv jenv capNames) [] body st1 with
           | error err => simp [hb] at h
           | ok bres =>
             rcases bres with ⟨bodyExpr, st2⟩
             simp only [hb] at h
-            obtain ⟨hlb, hnb, hjb⟩ := codeE_state_mono cx fid body _ jenv [] st1 st2 bodyExpr hb
+            obtain ⟨hlb, hnb, hjb⟩ := codeE_state_mono cx fid body _ _ [] st1 st2 bodyExpr hb
             by_cases hsmallBody : (uses == 1 || mutExprSize bodyExpr ≤ 64) = true
             · simp only [hsmallBody, ↓reduceIte] at h
               obtain ⟨hlk, hnk, hjk⟩ := codeE_state_mono cx fid k vm _ activeSlots st2 st' e h
@@ -271,7 +273,7 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
                 lifted := st2.lifted ++ [{
                   name := jpFunName fid st2.nextJp
                   params := (flParamName, mutFreeListsTy) ::
-                    (liveNames vm jenv ++ paramNames).map (·, valTy)
+                    (capNames ++ paramNames).map (·, valTy)
                   result := valTy
                   body := bodyExpr
                   isMutable := true }] }
@@ -289,9 +291,10 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
           rcases pres with ⟨paramNames, st1⟩
           simp only [hp] at h
           obtain ⟨_, hst1⟩ := freshLocals_spec ps.length { st with nextJp := st.nextJp + 1 } st1 paramNames hp
-          cases hb : codeE cx fid (bindVm vm ps paramNames)
-              (if isRec then .lifted j (jpFunName fid st.nextJp) (liveNames vm jenv) ps.length :: jenv
-               else jenv) [] body st1 with
+          cases hb : codeE cx fid (bindVm (filterVm vm capNames) ps paramNames)
+              (if isRec then .lifted j (jpFunName fid st.nextJp) capNames ps.length ::
+                  filterJenv jenv capNames
+               else filterJenv jenv capNames) [] body st1 with
           | error err => simp [hb] at h
           | ok bres =>
             rcases bres with ⟨bodyExpr, st2⟩
@@ -300,7 +303,7 @@ private theorem codeE_state_mono (cx : Cx) (fid : IxCC.Fir.FunId) :
             let st3 : LowerState := { st2 with lifted := st2.lifted ++ [{
                 name := jpFunName fid st.nextJp
                 params := (flParamName, mutFreeListsTy) ::
-                  (liveNames vm jenv ++ paramNames).map (·, valTy)
+                  (capNames ++ paramNames).map (·, valTy)
                 result := valTy
                 body := bodyExpr
                 isMutable := true }] }
@@ -525,6 +528,41 @@ private theorem nodup_eraseDupsBy_aux {α : Type} [BEq α] [LawfulBEq α] :
 private theorem nodup_liveNames (vm : VarMap) (jenv : List JEntryL) :
     (liveNames vm jenv).Nodup :=
   nodup_eraseDupsBy_aux _ [] List.nodup_nil
+
+private theorem neededCapNames_sub_liveNames {vm : VarMap} {jenv : List JEntryL}
+    {ps : List IxCC.Fir.Var} {j : IxCC.Fir.JoinId} {isRec : Bool} {body : Code} {nm : String}
+    (h : nm ∈ neededCapNames vm jenv ps j isRec body) :
+    nm ∈ liveNames vm jenv :=
+  (List.mem_filter.mp h).1
+
+private theorem nodup_neededCapNames (vm : VarMap) (jenv : List JEntryL)
+    (ps : List IxCC.Fir.Var) (j : IxCC.Fir.JoinId) (isRec : Bool) (body : Code) :
+    (neededCapNames vm jenv ps j isRec body).Nodup :=
+  (nodup_liveNames vm jenv).filter _
+
+private theorem filterVm_mem {vm : VarMap} {capNames : List String}
+    {p : IxCC.Fir.Var × String} (hp : p ∈ filterVm vm capNames) :
+    p ∈ vm ∧ vm.lookup p.1 = some p.2 ∧ p.2 ∈ capNames := by
+  simp only [filterVm, List.mem_filter, Bool.and_eq_true, beq_iff_eq,
+    List.contains_iff_mem] at hp
+  exact ⟨hp.1, hp.2.2, hp.2.1⟩
+
+private theorem filterVm_lookup {vm : VarMap} {capNames : List String}
+    {x : IxCC.Fir.Var} {nm : String}
+    (h : (filterVm vm capNames).lookup x = some nm) :
+    vm.lookup x = some nm ∧ nm ∈ capNames :=
+  (filterVm_mem (lookup_mem h)).2
+
+private theorem filterJenv_cap_mem {jenv : List JEntryL} {capNames : List String}
+    {ji : JEntryL} (hji : ji ∈ filterJenv jenv capNames)
+    {nm : String} (hnm : nm ∈ ji.capNames) :
+    nm ∈ capNames := by
+  simp only [filterJenv, List.mem_map] at hji
+  obtain ⟨ji₀, _, rfl⟩ := hji
+  split at hnm
+  · rename_i hall
+    exact List.contains_iff_mem.mp (List.all_eq_true.mp hall nm hnm)
+  · simp [JEntryL.capNames] at hnm
 
 private theorem underscore_ne_fl {s : String} (hs : s.toList.head? = some '_') :
     s ≠ flParamName := by
@@ -2424,6 +2462,97 @@ private def inlinedJWeight : List JEntryL → List JEntry → Nat
   | _ :: js, _ :: jo => inlinedJWeight js jo
   | _, _ => 0
 
+private theorem filterJenv_cons (ji : JEntryL) (rest : List JEntryL) (cap : List String) :
+    filterJenv (ji :: rest) cap =
+      (if ji.capNames.all (cap.contains ·) then ji else .dead ji.id) :: filterJenv rest cap :=
+  rfl
+
+/-- Pointwise restriction order between a join-point body's filtered `jenv_d` and the enclosing
+`jenv_tail`: every live entry in `jenv_d` equals the corresponding entry in `jenv_tail`, while
+filtered-out entries become `.dead _`. -/
+private def JEnvSub : List JEntryL → List JEntryL → Prop
+  | [], [] => True
+  | .dead _ :: xs, _ :: ys => JEnvSub xs ys
+  | .inlined j cs pns be :: xs, y :: ys => .inlined j cs pns be = y ∧ JEnvSub xs ys
+  | .lifted j fnName cs pc :: xs, y :: ys => .lifted j fnName cs pc = y ∧ JEnvSub xs ys
+  | _, _ => False
+
+private theorem JEnvSub.filterJenv_self (jenv : List JEntryL) (cap : List String) :
+    JEnvSub (filterJenv jenv cap) jenv := by
+  induction jenv with
+  | nil => trivial
+  | cons ji rest ih =>
+    rw [filterJenv_cons]
+    by_cases hcond : ji.capNames.all (cap.contains ·) = true
+    · simp only [hcond, ↓reduceIte]
+      cases ji <;> simp [JEnvSub, ih]
+    · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+      exact ih
+
+private theorem JEnvSub.filterJenv_right :
+    ∀ {xs ys : List JEntryL} {cap : List String},
+      JEnvSub xs ys →
+      (∀ x ∈ xs, ∀ nm ∈ x.capNames, nm ∈ cap) →
+      JEnvSub xs (filterJenv ys cap)
+  | [], [], _, _, _ => trivial
+  | [], _ :: _, _, h, _ => False.elim h
+  | .dead _ :: _, [], _, h, _ => False.elim h
+  | .inlined .. :: _, [], _, h, _ => False.elim h
+  | .lifted .. :: _, [], _, h, _ => False.elim h
+  | .dead _ :: xs, _ :: ys, cap, h, hcap => by
+    rw [filterJenv_cons]
+    exact JEnvSub.filterJenv_right h (fun x hx => hcap x (List.mem_cons_of_mem _ hx))
+  | .inlined j cs pns be :: xs, y :: ys, cap, h, hcap => by
+    obtain ⟨rfl, hrest⟩ := h
+    have hall : (JEntryL.inlined j cs pns be).capNames.all (cap.contains ·) = true := by
+      rw [List.all_eq_true]
+      intro nm hnm
+      exact List.contains_iff_mem.mpr (hcap _ List.mem_cons_self nm hnm)
+    rw [filterJenv_cons, hall]
+    simp only [↓reduceIte, JEnvSub, true_and]
+    exact JEnvSub.filterJenv_right hrest (fun x hx => hcap x (List.mem_cons_of_mem _ hx))
+  | .lifted j fnName cs pc :: xs, y :: ys, cap, h, hcap => by
+    obtain ⟨rfl, hrest⟩ := h
+    have hall : (JEntryL.lifted j fnName cs pc).capNames.all (cap.contains ·) = true := by
+      rw [List.all_eq_true]
+      intro nm hnm
+      exact List.contains_iff_mem.mpr (hcap _ List.mem_cons_self nm hnm)
+    rw [filterJenv_cons, hall]
+    simp only [↓reduceIte, JEnvSub, true_and]
+    exact JEnvSub.filterJenv_right hrest (fun x hx => hcap x (List.mem_cons_of_mem _ hx))
+
+private theorem inlinedJWeight_le_of_JEnvSub {xs ys : List JEntryL} {jo : List JEntry}
+    (h : JEnvSub xs ys) : inlinedJWeight xs jo ≤ inlinedJWeight ys jo := by
+  induction jo generalizing xs ys with
+  | nil =>
+    have h0 : ∀ l, inlinedJWeight l [] = 0 := fun l => by
+      cases l with
+      | nil => rfl
+      | cons x _ => cases x <;> rfl
+    rw [h0, h0]
+  | cons eo jo ih =>
+    cases xs with
+    | nil =>
+      cases ys with
+      | nil => exact Nat.le_refl _
+      | cons _ _ => exact False.elim h
+    | cons x xs =>
+      cases ys with
+      | nil => cases x <;> exact False.elim h
+      | cons y ys =>
+        cases x with
+        | dead _ =>
+          have hih := @ih xs ys h
+          cases y <;> simp only [inlinedJWeight] <;> omega
+        | inlined _ _ _ _ =>
+          obtain ⟨rfl, hrest⟩ := h
+          have hih := ih hrest
+          simp only [inlinedJWeight]; omega
+        | lifted _ _ _ _ =>
+          obtain ⟨rfl, hrest⟩ := h
+          have hih := ih hrest
+          simp only [inlinedJWeight]; omega
+
 /-- No local currently mapped by `vm` collides with the freshly allocated parameter names of any
 enclosing `.inlined` join point in `jenv` (ensuring `bindLets` at `.jmp` never shadows an
 argument variable while evaluating subsequent jump arguments). -/
@@ -2433,7 +2562,9 @@ private def VmAvoidsInlined (vm : VarMap) (jenv : List JEntryL) : Prop :=
     | _ => True
 
 /-- Inductive correspondence between lowered join-point descriptors (`jenv`: `.dead`, `.inlined`,
-and `.lifted`) and the runtime `Fir`/`Own.Plain` join-point stacks (`Jf`, `Jo`). -/
+and `.lifted`) and the runtime `Fir`/`Own.Plain` join-point stacks (`Jf`, `Jo`). Each active
+entry records both its own filtered body environments (`vm_d`, `jenv_d`, closed under `capNames`)
+and the enclosing stack tail `jenv_tail`. -/
 inductive JEnvRel {F : Type} [NatCast F] (Fprog : IxCC.Fir.Program) (prog : MutProgram F)
     (fid : IxCC.Fir.FunId) :
     IxCC.Own.Heap false → (Nat → Option Nat) → (Nat → Nat) → (Nat → SizeClass) →
@@ -2446,27 +2577,30 @@ inductive JEnvRel {F : Type} [NatCast F] (Fprog : IxCC.Fir.Program) (prog : MutP
   | consDead {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
       {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
       {nextL : Nat} {locals : MutEnvironment F Nat}
-      {j : IxCC.Fir.JoinId} {jenv_d : List JEntryL}
+      {j : IxCC.Fir.JoinId} {jenv_tail : List JEntryL}
       {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
       {eo : JEntry} {jo : List JEntry}
       (hid : j = eo.id)
       (hefId : ef.id = eo.id)
-      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv_d jf jo) :
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv_tail jf jo) :
       JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
-        (.dead j :: jenv_d) (ef :: jf) (eo :: jo)
+        (.dead j :: jenv_tail) (ef :: jf) (eo :: jo)
   | consInlined {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
       {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
       {nextL : Nat} {locals : MutEnvironment F Nat}
       {j : IxCC.Fir.JoinId} {capNames paramNames : List String} {bodyExpr : MutExpr Nat}
       {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
       {eo : JEntry} {jo : List JEntry}
-      {vm_d : VarMap} {jenv_d : List JEntryL} {nextL_d : Nat}
+      {vm_d : VarMap} {jenv_d jenv_tail : List JEntryL} {nextL_d : Nat}
       {st1 st2 : LowerState}
       (hid : j = eo.id)
       (hefId : ef.id = eo.id)
       (hnotRecO : eo.isRec = false)
       (hnotRecF : ef.isRec = false)
-      (hcapEq : capNames = liveNames vm_d jenv_d)
+      (hcapNodup : capNames.Nodup)
+      (hcapBound : ∀ nm ∈ capNames, ∃ n < nextL_d, nm = localName n)
+      (hvm_d_cap : ∀ p ∈ vm_d, p.2 ∈ capNames)
+      (hjenv_d_cap : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, nm ∈ capNames)
       (hparamNames : paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)))
       (hnext1 : st1.nextLocal = nextL_d + eo.params.length)
       (hbodyCode : codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames) jenv_d [] eo.body st1 =
@@ -2478,21 +2612,26 @@ inductive JEnvRel {F : Type} [NatCast F] (Fprog : IxCC.Fir.Program) (prog : MutP
       (hjenv_d_bound : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n)
       (henv_d : EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals)
       (hcap_typed : ∀ nm ∈ capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy)
-      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo) :
+      (hjenv_d : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo)
+      (hsub_jenv : JEnvSub jenv_d jenv_tail)
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv_tail jf jo) :
       JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
-        (.inlined j capNames paramNames bodyExpr :: jenv_d) (ef :: jf) (eo :: jo)
+        (.inlined j capNames paramNames bodyExpr :: jenv_tail) (ef :: jf) (eo :: jo)
   | consLifted {H : IxCC.Own.Heap false} {φ : Nat → Option Nat}
       {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
       {nextL : Nat} {locals : MutEnvironment F Nat}
       {j : IxCC.Fir.JoinId} {fnName : String} {capNames : List String} {paramCount : Nat}
       {ef : IxCC.Fir.JEntry} {jf : List IxCC.Fir.JEntry}
       {eo : JEntry} {jo : List JEntry}
-      {vm_d : VarMap} {jenv_d : List JEntryL} {nextL_d : Nat}
+      {vm_d : VarMap} {jenv_d jenv_tail : List JEntryL} {nextL_d : Nat}
       {paramNames : List String} {bodyExpr : MutExpr Nat} {st1 st2 : LowerState}
       (hid : j = eo.id)
       (hefId : ef.id = eo.id)
       (hparamLen : paramCount = eo.params.length)
-      (hcapEq : capNames = liveNames vm_d jenv_d)
+      (hcapNodup : capNames.Nodup)
+      (hcapBound : ∀ nm ∈ capNames, ∃ n < nextL_d, nm = localName n)
+      (hvm_d_cap : ∀ p ∈ vm_d, p.2 ∈ capNames)
+      (hjenv_d_cap : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, nm ∈ capNames)
       (hfn : prog.findFunction? fnName = some (({
         name := fnName
         params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
@@ -2511,9 +2650,10 @@ inductive JEnvRel {F : Type} [NatCast F] (Fprog : IxCC.Fir.Program) (prog : MutP
       (hjenv_d_bound : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, ∃ n < nextL_d, nm = localName n)
       (henv_d : EnvRel Fprog.ctors H nextL_d eo.env vm_d φ cellAddr cellClass locals)
       (hcap_typed : ∀ nm ∈ capNames, ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy)
-      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo) :
+      (hjenv_d : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d jf jo)
+      (htail : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv_tail jf jo) :
       JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals
-        (.lifted j fnName capNames paramCount :: jenv_d) (ef :: jf) (eo :: jo)
+        (.lifted j fnName capNames paramCount :: jenv_tail) (ef :: jf) (eo :: jo)
 
 private theorem JEnvRel.bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2529,40 +2669,20 @@ private theorem JEnvRel.bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · simp [JEntryL.capNames] at hnm
     · exact ih j' hjrest nm hnm
-  | @consInlined nextL _ _ capNames _ _ _ _ _ _ vm_d jenv_d nextL_d _ _
-      _ _ _ _ hcapEq _ _ _ _ hnextEnd hvm_d_bound _ hjenv_d_bound _ _ _ ih =>
+  | @consInlined nextL _ _ capNames _ _ _ _ _ _ _ _ _ nextL_d _ _
+      _ _ _ _ _ hcapB _ _ _ _ _ _ hnextEnd _ _ _ _ _ _ _ _ _ ih_tail =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
-    · simp only [JEntryL.capNames] at hnm
-      rw [hcapEq, mem_liveNames_iff] at hnm
-      rcases hnm with hvm | hje
-      · rw [List.mem_map] at hvm
-        obtain ⟨p, hp, rfl⟩ := hvm
-        obtain ⟨n, hn, hEq⟩ := hvm_d_bound p hp
-        exact ⟨n, by omega, hEq⟩
-      · rw [List.mem_flatMap] at hje
-        obtain ⟨j0, hj0, hnm0⟩ := hje
-        obtain ⟨n, hn, hEq⟩ := hjenv_d_bound j0 hj0 nm hnm0
-        exact ⟨n, by omega, hEq⟩
-    · obtain ⟨n, hn, hEq⟩ := ih j' hjrest nm hnm
+    · obtain ⟨n, hn, hEq⟩ := hcapB nm hnm
       exact ⟨n, by omega, hEq⟩
-  | @consLifted nextL _ _ _ capNames _ _ _ _ _ vm_d jenv_d nextL_d _ _ _ _
-      _ _ _ hcapEq _ _ _ _ _ hnextLe hvm_d_bound _ hjenv_d_bound _ _ _ ih =>
+    · exact ih_tail j' hjrest nm hnm
+  | @consLifted nextL _ _ _ capNames _ _ _ _ _ _ _ _ nextL_d _ _ _ _
+      _ _ _ _ hcapB _ _ _ _ _ _ _ hnextLe _ _ _ _ _ _ _ _ ih_tail =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
-    · simp only [JEntryL.capNames] at hnm
-      rw [hcapEq, mem_liveNames_iff] at hnm
-      rcases hnm with hvm | hje
-      · rw [List.mem_map] at hvm
-        obtain ⟨p, hp, rfl⟩ := hvm
-        obtain ⟨n, hn, hEq⟩ := hvm_d_bound p hp
-        exact ⟨n, by omega, hEq⟩
-      · rw [List.mem_flatMap] at hje
-        obtain ⟨j0, hj0, hnm0⟩ := hje
-        obtain ⟨n, hn, hEq⟩ := hjenv_d_bound j0 hj0 nm hnm0
-        exact ⟨n, by omega, hEq⟩
-    · obtain ⟨n, hn, hEq⟩ := ih j' hjrest nm hnm
+    · obtain ⟨n, hn, hEq⟩ := hcapB nm hnm
       exact ⟨n, by omega, hEq⟩
+    · exact ih_tail j' hjrest nm hnm
 
 private theorem JEnvRel.inlined_bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2580,8 +2700,8 @@ private theorem JEnvRel.inlined_bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.P
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · trivial
     · exact ih j' hjrest
-  | @consInlined nextL _ _ _ paramNames _ _ _ eo _ _ _ nextL_d _ _
-      _ _ _ _ _ hpn _ _ _ hnextEnd _ _ _ _ _ _ ih =>
+  | @consInlined nextL _ _ _ paramNames _ _ _ eo _ _ _ _ nextL_d _ _
+      _ _ _ _ _ _ _ _ hpn _ _ _ hnextEnd _ _ _ _ _ _ _ _ _ ih_tail =>
     intro j' hj'
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · intro nm hnm
@@ -2589,25 +2709,13 @@ private theorem JEnvRel.inlined_bound {F : Type} [NatCast F] {Fprog : IxCC.Fir.P
       obtain ⟨k, hk, rfl⟩ := hnm
       rw [List.mem_range] at hk
       exact ⟨nextL_d + k, by omega, rfl⟩
-    · have ih' := ih j' hjrest
-      cases j' with
-      | dead _ | lifted _ _ _ _ => trivial
-      | inlined _ _ pns _ =>
-        intro nm hnm
-        obtain ⟨n, hn, hEq⟩ := ih' nm hnm
-        exact ⟨n, by omega, hEq⟩
-  | @consLifted nextL _ _ _ _ _ _ _ _ _ _ _ nextL_d _ _ _ _
-      _ _ _ _ _ _ _ _ _ hnextLe _ _ _ _ _ _ ih =>
+    · exact ih_tail j' hjrest
+  | @consLifted nextL _ _ _ _ _ _ _ _ _ _ _ _ nextL_d _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih_tail =>
     intro j' hj'
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · trivial
-    · have ih' := ih j' hjrest
-      cases j' with
-      | dead _ | lifted _ _ _ _ => trivial
-      | inlined _ _ pns _ =>
-        intro nm hnm
-        obtain ⟨n, hn, hEq⟩ := ih' nm hnm
-        exact ⟨n, by omega, hEq⟩
+    · exact ih_tail j' hjrest
 
 private theorem JEnvRel.cap_typed {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2624,16 +2732,16 @@ private theorem JEnvRel.cap_typed {F : Type} [NatCast F] {Fprog : IxCC.Fir.Progr
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · simp [JEntryL.capNames] at hnm
     · exact ih j' hjrest nm hnm
-  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ ih =>
+  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ _ _ _ ih_tail =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · exact hcap_typed nm hnm
-    · exact ih j' hjrest nm hnm
-  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ ih =>
+    · exact ih_tail j' hjrest nm hnm
+  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcap_typed _ _ _ ih_tail =>
     intro j' hj' nm hnm
     rcases List.mem_cons.mp hj' with rfl | hjrest
     · exact hcap_typed nm hnm
-    · exact ih j' hjrest nm hnm
+    · exact ih_tail j' hjrest nm hnm
 
 private theorem JEnvRel.bump_nextL {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2647,14 +2755,14 @@ private theorem JEnvRel.bump_nextL {F : Type} [NatCast F] {Fprog : IxCC.Fir.Prog
   induction h with
   | nil => exact .nil
   | consDead hid hefId _ ih => exact .consDead hid hefId (ih hle)
-  | consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
-      hvmB hvmA hjeB henv_d hcapT htail =>
-    exact .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft (Nat.le_trans hnextEnd hle)
-      hvmB hvmA hjeB henv_d hcapT htail
-  | consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
-      hvmB hvmA hjeB henv_d hcapT htail =>
-    exact .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft (Nat.le_trans hnextLe hle)
-      hvmB hvmA hjeB henv_d hcapT htail
+  | consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT hjenv_d hsub _ _ ih_tail =>
+    exact .consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft
+      (Nat.le_trans hnextEnd hle) hvmB hvmA hjeB henv_d hcapT hjenv_d hsub (ih_tail hle)
+  | consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT hjenv_d _ _ ih_tail =>
+    exact .consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft
+      (Nat.le_trans hnextLe hle) hvmB hvmA hjeB henv_d hcapT hjenv_d (ih_tail hle)
 
 private theorem JEnvRel.length_eq {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2666,8 +2774,8 @@ private theorem JEnvRel.length_eq {F : Type} [NatCast F] {Fprog : IxCC.Fir.Progr
   induction h with
   | nil => rfl
   | consDead _ _ _ ih => simp [ih]
-  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => simp [ih]
-  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => simp [ih]
+  | consInlined _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih_tail => simp [ih_tail]
+  | consLifted _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih_tail => simp [ih_tail]
 
 private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -2686,7 +2794,6 @@ private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
       ef.id = eo.id ∧
       eo.isRec = false ∧
       ef.isRec = false ∧
-      capNames = liveNames vm_d jenv_d ∧
       paramNames = (List.range eo.params.length).map (fun k => localName (nextL_d + k)) ∧
       st1.nextLocal = nextL_d + eo.params.length ∧
       codeE ⟨Fprog⟩ fid (bindVm vm_d eo.params paramNames) jenv_d [] eo.body st1 =
@@ -2708,7 +2815,10 @@ private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
       j = eo.id ∧
       ef.id = eo.id ∧
       paramCount = eo.params.length ∧
-      capNames = liveNames vm_d jenv_d ∧
+      capNames.Nodup ∧
+      (∀ nm ∈ capNames, ∃ n < nextL_d, nm = localName n) ∧
+      (∀ p ∈ vm_d, p.2 ∈ capNames) ∧
+      (∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames, nm ∈ capNames) ∧
       prog.findFunction? fnName = some (({
         name := fnName
         params := (flParamName, mutFreeListsTy) :: (capNames ++ paramNames).map (·, valTy)
@@ -2730,7 +2840,7 @@ private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
       JEnvRel Fprog prog fid H φ cellAddr cellClass nextL_d locals jenv_d restf resto) := by
   induction hjenv with
   | nil => simp [IxCC.Fir.lookupJ] at hlf
-  | @consDead nextL _ j0 jenv_d ef0 jf eo0 jo hid hefId _ ih =>
+  | @consDead nextL _ j0 jenv_tail ef0 jf eo0 jo hid hefId _ ih =>
     by_cases he : ef0.id = j
     · have hj0 : j0 = j := by rw [hid, ← hefId, he]
       subst hj0
@@ -2741,57 +2851,60 @@ private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
       rcases ih hlf with hdead | hinl | hlift
       · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
       · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
-          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hfind', hlo', hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
           hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
         exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
           by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
           hnextEnd', hvmB', hvmA', hjeB', henv', htail', by simpa [inlinedJWeight] using hw'⟩)
       · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
-          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
-          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+          hfind', hlo', hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1',
+          hbc', hlft', hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
         exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
           st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
+          hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1', hbc', hlft',
           hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
-  | @consInlined nextL _ j0 capNames paramNames bodyExpr ef0 jf eo0 jo vm_d jenv_d nextL_d st1 st2
-      hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd hvmB hvmA hjeB henv_d _ htail ih =>
+  | @consInlined nextL _ j0 capNames paramNames bodyExpr ef0 jf eo0 jo vm_d jenv_d jenv_tail
+      nextL_d st1 st2 hid hefId hnrO hnrF _ _ _ _ hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d _ hjenv_d hsub _ _ ih_tail =>
     by_cases he : ef0.id = j
     · have hj0 : j0 = j := by rw [hid, ← hefId, he]
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlf
       obtain ⟨rfl, rfl⟩ := hlf
       have heo0 : eo0.id = j := by rw [← hefId, he]
       subst hj0
+      have hwLe := inlinedJWeight_le_of_JEnvSub (jo := jo) hsub
       exact Or.inr (Or.inl ⟨capNames, paramNames, bodyExpr, eo0, jo, vm_d, jenv_d, nextL_d,
         st1, st2, by simp [JEntryL.id], by simp [lookupJ, heo0], hefId, hnrO, hnrF,
-        hcapEq, hpn, hn1, hbc, hlft, hnextEnd, hvmB, hvmA, hjeB, henv_d, htail,
-        by simp [inlinedJWeight]⟩)
+        hpn, hn1, hbc, hlft, hnextEnd, hvmB, hvmA, hjeB, henv_d, hjenv_d,
+        by simp only [inlinedJWeight]; omega⟩)
     · have heo0 : eo0.id ≠ j := by rw [← hefId]; exact he
       have hj0 : (j0 == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte] at hlf
-      rcases ih hlf with hdead | hinl | hlift
+      rcases ih_tail hlf with hdead | hinl | hlift
       · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
       · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
-          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hfind', hlo', hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
           hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
         exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
           by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
-          by omega, hvmB', hvmA', hjeB', henv', htail', by simp only [inlinedJWeight]; omega⟩)
+          hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', by simp only [inlinedJWeight]; omega⟩)
       · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
-          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
-          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+          hfind', hlo', hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1',
+          hbc', hlft', hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
         exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
           st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
-          by omega, hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
-  | @consLifted nextL _ j0 fnName capNames paramCount ef0 jf eo0 jo vm_d jenv_d nextL_d
+          hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
+  | @consLifted nextL _ j0 fnName capNames paramCount ef0 jf eo0 jo vm_d jenv_d jenv_tail nextL_d
       paramNames bodyExpr st1 st2
-      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hvmA hjeB henv_d hcapT htail ih =>
+      hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT hjenv_d _ _ ih_tail =>
     by_cases he : ef0.id = j
     · have hj0 : j0 = j := by rw [hid, ← hefId, he]
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlf
@@ -2800,29 +2913,29 @@ private theorem JEnvRel.lookup {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
       subst hj0
       exact Or.inr (Or.inr ⟨fnName, capNames, paramCount, eo0, jo, vm_d, jenv_d, nextL_d,
         paramNames, bodyExpr, st1, st2, by simp [JEntryL.id], by simp [lookupJ, heo0],
-        hid, hefId, hpl, hcapEq, hfn, hpn, hn1, hbc, hlft, hnextLe, hvmB, hvmA, hjeB,
-        henv_d, hcapT, htail⟩)
+        hid, hefId, hpl, hcapNd, hcapB, hvmCap, hjeCap, hfn, hpn, hn1, hbc, hlft, hnextLe,
+        hvmB, hvmA, hjeB, henv_d, hcapT, hjenv_d⟩)
     · have heo0 : eo0.id ≠ j := by rw [← hefId]; exact he
       have hj0 : (j0 == j) = false := beq_false_of_ne (by rw [hid]; exact heo0)
       simp only [IxCC.Fir.lookupJ, he, ↓reduceIte] at hlf
-      rcases ih hlf with hdead | hinl | hlift
+      rcases ih_tail hlf with hdead | hinl | hlift
       · exact Or.inl (by simp only [List.find?_cons, JEntryL.id, hj0]; exact hdead)
       · obtain ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
-          hfind', hlo', hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
+          hfind', hlo', hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
           hnextEnd', hvmB', hvmA', hjeB', henv', htail', hw'⟩ := hinl
         exact Or.inr (Or.inl ⟨cns, pns, be, eo', resto', vm_d', jenv_d', nextL_d', st1', st2',
           by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hefId', hnrO', hnrF', hcapEq', hpn', hn1', hbc', hlft',
-          by omega, hvmB', hvmA', hjeB', henv', htail', by simpa [inlinedJWeight] using hw'⟩)
+          hefId', hnrO', hnrF', hpn', hn1', hbc', hlft',
+          hnextEnd', hvmB', hvmA', hjeB', henv', htail', by simpa [inlinedJWeight] using hw'⟩)
       · obtain ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be', st1', st2',
-          hfind', hlo', hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
-          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
+          hfind', hlo', hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1',
+          hbc', hlft', hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩ := hlift
         exact Or.inr (Or.inr ⟨fn', cns', pc', eo', resto', vm_d', jenv_d', nextL_d', pns', be',
           st1', st2', by simp only [List.find?_cons, JEntryL.id, hj0]; exact hfind',
           by simp [lookupJ, heo0, hlo'],
-          hid', hefId', hpl', hcapEq', hfn', hpn', hn1', hbc', hlft',
-          Nat.le_trans hnextLe' hnextLe, hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
+          hid', hefId', hpl', hcapNd', hcapB', hvmCap', hjeCap', hfn', hpn', hn1', hbc', hlft',
+          hnextLe', hvmB', hvmA', hjeB', henv', hcapT', htail'⟩)
 
 /-! ### `EnvRel`, `SlotEnvRel`, `VmAvoidsInlined`, and `JEnvRel` Maintenance Helpers -/
 
@@ -2931,6 +3044,23 @@ private theorem VmAvoidsInlined.bindVm_fresh {vm : VarMap} {jenv : List JEntryL}
       obtain ⟨n, hn, hEq2⟩ := h2 p.2 hmem
       have := localName_inj (hEq1.symm.trans hEq2)
       omega
+
+private theorem VmAvoidsInlined.filter {vm : VarMap} {jenv : List JEntryL}
+    {capNames : List String}
+    (h : VmAvoidsInlined vm jenv) :
+    VmAvoidsInlined (filterVm vm capNames) (filterJenv jenv capNames) := by
+  intro ji hji
+  simp only [filterJenv, List.mem_map] at hji
+  obtain ⟨ji₀, hji₀, rfl⟩ := hji
+  by_cases hcond : ji₀.capNames.all (capNames.contains ·) = true
+  · simp only [hcond, ↓reduceIte]
+    have h0 := h ji₀ hji₀
+    cases ji₀ with
+    | dead _ | lifted _ _ _ _ => trivial
+    | inlined _ _ pns _ =>
+      intro p hp
+      exact h0 p (filterVm_mem hp).1
+  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
 
 private theorem OwnedState.avail_dynCount_pos
     {functions : Signatures} {H : IxCC.Own.Heap false} {external : Nat → Nat}
@@ -3073,6 +3203,19 @@ private theorem EnvRel.bump_nextL {F : Type} [NatCast F] {ctors : List IxCC.Lam.
   vmTyped := h.vmTyped
   locBound := h.locBound
   varRel := h.varRel
+
+private theorem EnvRel.of_filterVm {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
+    {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
+    {vm : VarMap} {φ : Nat → Option Nat}
+    {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {locals : MutEnvironment F Nat}
+    (h : EnvRel ctors H nextL ρo vm φ cellAddr cellClass locals)
+    (capNames : List String) :
+    EnvRel ctors H nextL ρo (filterVm vm capNames) φ cellAddr cellClass locals where
+  vmBound := fun p hp => h.vmBound p (filterVm_mem hp).1
+  vmTyped := fun p hp => h.vmTyped p (filterVm_mem hp).1
+  locBound := fun x nm l hlu hv => h.locBound x nm l (filterVm_lookup hlu).1 hv
+  varRel := fun x nm v hlu hv hcl => h.varRel x nm v (filterVm_lookup hlu).1 hv hcl
 
 private theorem EnvRel.congr_locals {F : Type} [NatCast F] {ctors : List IxCC.Lam.CtorInfo}
     {H : IxCC.Own.Heap false} {nextL : Nat} {ρo : IxCC.Own.Env}
@@ -3302,14 +3445,14 @@ private theorem JEnvRel.transport {F : Type} [NatCast F] {Fprog : IxCC.Fir.Progr
   induction h with
   | nil => exact .nil
   | consDead hid hefId _ ih => exact .consDead hid hefId ih
-  | consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
-      hvmB hvmA hjeB henv_d hcapT _ ih =>
-    exact .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
-      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih
-  | consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
-      hvmB hvmA hjeB henv_d hcapT _ ih =>
-    exact .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
-      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih
+  | consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT _ hsubJ _ ih_body ih_tail =>
+    exact .consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih_body hsubJ ih_tail
+  | consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT _ _ ih_body ih_tail =>
+    exact .consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB (henv_d.transport hsim' hnr hsub hext) hcapT ih_body ih_tail
 
 private theorem JEnvRel.congr_locals {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -3325,34 +3468,74 @@ private theorem JEnvRel.congr_locals {F : Type} [NatCast F] {Fprog : IxCC.Fir.Pr
   | consDead hid hefId _ ih =>
     exact .consDead hid hefId
       (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
-  | @consInlined _ locals0 j0 capNames pns be _ _ _ _ vm_d jenv_d _ _ _
-      hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd hvmB hvmA hjeB henv_d hcapT _ ih =>
-    have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) := by
-      intro p hp
-      apply hagree (.inlined j0 capNames pns be) List.mem_cons_self p.2
-      simp only [JEntryL.capNames]
-      rw [hcapEq, mem_liveNames_iff]
-      exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)
-    refine .consInlined hid hefId hnrO hnrF hcapEq hpn hn1 hbc hlft hnextEnd
-      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_
-      (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
+  | @consInlined _ locals0 j0 capNames pns be _ _ _ _ vm_d jenv_d _ _ _ _
+      hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT _ hsubJ _ ih_body ih_tail =>
+    have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) :=
+      fun p hp => hagree (.inlined j0 capNames pns be) List.mem_cons_self p.2 (hvmCap p hp)
+    have hbodyAgree : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames,
+        locals'.find? (·.1 == nm) = locals0.find? (·.1 == nm) :=
+      fun j' hj' nm hnm =>
+        hagree (.inlined j0 capNames pns be) List.mem_cons_self nm (hjeCap j' hj' nm hnm)
+    refine .consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_ (ih_body hbodyAgree) hsubJ
+      (ih_tail fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
     intro nm hnm
     rw [hagree (.inlined j0 capNames pns be) List.mem_cons_self nm hnm]
     exact hcapT nm hnm
-  | @consLifted _ locals0 j0 fnName capNames pc _ _ _ _ vm_d jenv_d _ _ _ _ _
-      hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe hvmB hvmA hjeB henv_d hcapT _ ih =>
-    have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) := by
-      intro p hp
-      apply hagree (.lifted j0 fnName capNames pc) List.mem_cons_self p.2
-      simp only [JEntryL.capNames]
-      rw [hcapEq, mem_liveNames_iff]
-      exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)
-    refine .consLifted hid hefId hpl hcapEq hfn hpn hn1 hbc hlft hnextLe
-      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_
-      (ih fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
+  | @consLifted _ locals0 j0 fnName capNames pc _ _ _ _ vm_d jenv_d _ _ _ _ _ _
+      hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT _ _ ih_body ih_tail =>
+    have hvmAgree : ∀ p ∈ vm_d, locals'.find? (·.1 == p.2) = locals0.find? (·.1 == p.2) :=
+      fun p hp => hagree (.lifted j0 fnName capNames pc) List.mem_cons_self p.2 (hvmCap p hp)
+    have hbodyAgree : ∀ j' ∈ jenv_d, ∀ nm ∈ j'.capNames,
+        locals'.find? (·.1 == nm) = locals0.find? (·.1 == nm) :=
+      fun j' hj' nm hnm =>
+        hagree (.lifted j0 fnName capNames pc) List.mem_cons_self nm (hjeCap j' hj' nm hnm)
+    refine .consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB (henv_d.congr_locals_of_mem hvmAgree) ?_ (ih_body hbodyAgree)
+      (ih_tail fun j' hj' nm hnm => hagree j' (List.mem_cons_of_mem _ hj') nm hnm)
     intro nm hnm
     rw [hagree (.lifted j0 fnName capNames pc) List.mem_cons_self nm hnm]
     exact hcapT nm hnm
+
+private theorem JEnvRel.of_filterJenv {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
+    {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
+    {φ : Nat → Option Nat} {cellAddr : Nat → Nat} {cellClass : Nat → SizeClass}
+    {nextL : Nat} {locals : MutEnvironment F Nat}
+    {jenv : List JEntryL} {Jf : List IxCC.Fir.JEntry} {Jo : List JEntry}
+    (h : JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals jenv Jf Jo)
+    (cap : List String) :
+    JEnvRel Fprog prog fid H φ cellAddr cellClass nextL locals (filterJenv jenv cap) Jf Jo := by
+  induction h with
+  | nil => exact .nil
+  | consDead hid hefId _ ih =>
+    rw [filterJenv_cons]
+    simp only [JEntryL.capNames, List.all_nil, ↓reduceIte]
+    exact .consDead hid hefId ih
+  | @consInlined _ _ j0 capNames pns be _ _ _ _ _ jenv_d _ _ _ _
+      hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft hnextEnd
+      hvmB hvmA hjeB henv_d hcapT hjenv_d hsub _ _ ih_tail =>
+    rw [filterJenv_cons]
+    by_cases hall : capNames.all (cap.contains ·) = true
+    · simp only [JEntryL.capNames, hall, ↓reduceIte]
+      have hsub' : JEnvSub jenv_d (filterJenv _ cap) :=
+        hsub.filterJenv_right fun j' hj' nm hnm =>
+          List.contains_iff_mem.mp (List.all_eq_true.mp hall nm (hjeCap j' hj' nm hnm))
+      exact .consInlined hid hefId hnrO hnrF hcapNd hcapB hvmCap hjeCap hpn hn1 hbc hlft
+        hnextEnd hvmB hvmA hjeB henv_d hcapT hjenv_d hsub' ih_tail
+    · simp only [JEntryL.capNames, JEntryL.id, hall, Bool.false_eq_true, ↓reduceIte]
+      exact .consDead hid hefId ih_tail
+  | @consLifted _ _ j0 fnName capNames pc _ _ _ _ _ _ _ _ _ _ _ _
+      hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft hnextLe
+      hvmB hvmA hjeB henv_d hcapT hjenv_d _ _ ih_tail =>
+    rw [filterJenv_cons]
+    by_cases hall : capNames.all (cap.contains ·) = true
+    · simp only [JEntryL.capNames, hall, ↓reduceIte]
+      exact .consLifted hid hefId hpl hcapNd hcapB hvmCap hjeCap hfn hpn hn1 hbc hlft
+        hnextLe hvmB hvmA hjeB henv_d hcapT hjenv_d ih_tail
+    · simp only [JEntryL.capNames, JEntryL.id, hall, Bool.false_eq_true, ↓reduceIte]
+      exact .consDead hid hefId ih_tail
 
 private theorem JEnvRel.extend_locals_fresh {F : Type} [NatCast F] {Fprog : IxCC.Fir.Program}
     {prog : MutProgram F} {fid : IxCC.Fir.FunId} {H : IxCC.Own.Heap false}
@@ -9936,7 +10119,7 @@ private theorem evalCode_backward_aux
       simpa [eraseCode, scopeOk, Bool.and_eq_true, decide_eq_true_eq, and_assoc] using hscope
     obtain ⟨hnone, hf, hb, hc'⟩ := parts
     have host₁ := host.declare hnd hneed htb hnone hf hb
-    have hcapTyped : ∀ nm ∈ liveNames vm jenv,
+    have hliveTyped : ∀ nm ∈ liveNames vm jenv,
         ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
       intro nm hnm
       rw [mem_liveNames_iff] at hnm
@@ -9947,6 +10130,16 @@ private theorem evalCode_backward_aux
       · rw [List.mem_flatMap] at hje
         obtain ⟨j0, hj0, hnm0⟩ := hje
         exact hjenv.cap_typed j0 hj0 nm hnm0
+    have hliveBound : ∀ nm ∈ liveNames vm jenv, ∃ n < st0.nextLocal, nm = localName n := by
+      intro nm hnm
+      rw [mem_liveNames_iff] at hnm
+      rcases hnm with hvm | hje
+      · rw [List.mem_map] at hvm
+        obtain ⟨p, hp, rfl⟩ := hvm
+        exact henv.vmBound p hp
+      · rw [List.mem_flatMap] at hje
+        obtain ⟨j0, hj0, hnm0⟩ := hje
+        exact hjenv.bound j0 hj0 nm hnm0
     have hwrap : ∀ {stK : LowerState} {jenv' : List JEntryL},
         c'.size + inlinedJWeight jenv' ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) ≤ fuel →
         st0.nextLocal ≤ stK.nextLocal →
@@ -9981,6 +10174,23 @@ private theorem evalCode_backward_aux
       exact hwrap (by simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) (Nat.le_refl _)
         hcode hvmA₁ (.consDead rfl rfl hjenv)
     · simp only [hdead, Bool.false_eq_true, ↓reduceIte] at hcode
+      set capNames := neededCapNames vm jenv ps j isRec body
+      have hcapNodup : capNames.Nodup := nodup_neededCapNames vm jenv ps j isRec body
+      have hcapBound : ∀ nm ∈ capNames, ∃ n < st0.nextLocal, nm = localName n :=
+        fun nm hnm => hliveBound nm (neededCapNames_sub_liveNames hnm)
+      have hcapTyped : ∀ nm ∈ capNames,
+          ∃ mv, locals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy :=
+        fun nm hnm => hliveTyped nm (neededCapNames_sub_liveNames hnm)
+      have hvmCap : ∀ p ∈ filterVm vm capNames, p.2 ∈ capNames :=
+        fun p hp => (filterVm_mem hp).2.2
+      have hjeCap : ∀ j' ∈ filterJenv jenv capNames, ∀ nm ∈ j'.capNames, nm ∈ capNames :=
+        fun _ hj' _ hnm => filterJenv_cap_mem hj' hnm
+      have henvF : EnvRel P.source.ctors H st0.nextLocal ρo (filterVm vm capNames)
+          φ cellAddr cellClass locals := henv.of_filterVm capNames
+      have hjenvF : JEnvRel P.source prog fid H φ cellAddr cellClass st0.nextLocal locals
+          (filterJenv jenv capNames) Jf Jo := hjenv.of_filterJenv capNames
+      have hvmAF : VmAvoidsInlined (filterVm vm capNames) (filterJenv jenv capNames) :=
+        hvmAvoids.filter
       by_cases hinlCand : (!isRec && ((if isRec then 999 else countJmp j c') == 1 ||
           (if isRec then 999 else countJmp j c') ≤ 4 && isTinyLeafCode 6 body)) = true
       · -- Branch B: non-recursive candidate for inlining (may still lift if `mutExprSize > 64`)
@@ -9992,20 +10202,21 @@ private theorem evalCode_backward_aux
         obtain ⟨⟨bodyExpr, stB⟩, hcodeB, hrest2⟩ := Aiur.except_bind_ok.mp hrest1
         obtain ⟨rfl, rfl⟩ := freshLocals_spec ps.length st0 stP paramNames hfreshLoc
         have hmonoB := codeE_state_mono ⟨P.source⟩ fid body
-          (bindVm vm ps ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
-          jenv [] _ stB bodyExpr hcodeB
+          (bindVm (filterVm vm capNames) ps
+            ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
+          (filterJenv jenv capNames) [] _ stB bodyExpr hcodeB
         by_cases hdoInl : ((if isRec then 999 else countJmp j c') == 1 ||
             mutExprSize bodyExpr ≤ 64) = true
         · -- Subbranch B1: inlined JP
           simp only [hdoInl, ↓reduceIte] at hrest2
           have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm
-            (.inlined j (liveNames vm jenv)
+            (.inlined j capNames
               ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv)
             activeSlots stB st1 e hrest2
           have hstBIn : ∀ func ∈ stB.lifted, prog.findFunction? func.name = some (func.map Nat.cast) :=
             fun func hf' => hlifted func (hmonoK.1.subset hf')
           have hnextLe : st0.nextLocal ≤ stB.nextLocal := Nat.le_trans (Nat.le_add_right _ _) hmonoB.2.1
-          have hvmA₁ : VmAvoidsInlined vm (.inlined j (liveNames vm jenv)
+          have hvmA₁ : VmAvoidsInlined vm (.inlined j capNames
               ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv) := by
             intro ji hji
             rcases List.mem_cons.mp hji with rfl | hji'
@@ -10017,12 +10228,13 @@ private theorem evalCode_backward_aux
               omega
             · exact hvmAvoids ji hji'
           have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals
-              (.inlined j (liveNames vm jenv)
+              (.inlined j capNames
                 ((List.range ps.length).map fun k => localName (st0.nextLocal + k)) bodyExpr :: jenv)
               ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
               ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
-            .consInlined rfl rfl hnotRec hnotRec rfl rfl rfl hcodeB hstBIn hmonoB.2.1
-              henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+            .consInlined rfl rfl hnotRec hnotRec hcapNodup hcapBound hvmCap hjeCap rfl rfl hcodeB
+              hstBIn hmonoB.2.1 henvF.vmBound hvmAF hjenvF.bound henvF hcapTyped hjenvF
+              (JEnvSub.filterJenv_self jenv capNames) (hjenv.bump_nextL hnextLe)
           exact hwrap (by simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
             hrest2 hvmA₁ hjenv₁
         · -- Subbranch B2: lifted because `mutExprSize > 64`
@@ -10035,10 +10247,10 @@ private theorem evalCode_backward_aux
           obtain ⟨_, rfl⟩ := hemit
           dsimp only at hcodeK
           let jpName := jpFunName fid stB.nextJp
-          let ji : JEntryL := .lifted j jpName (liveNames vm jenv) ps.length
+          let ji : JEntryL := .lifted j jpName capNames ps.length
           let jpFn : MutFunction Nat := {
             name := jpName
-            params := (flParamName, mutFreeListsTy) :: (liveNames vm jenv ++
+            params := (flParamName, mutFreeListsTy) :: (capNames ++
               (List.range ps.length).map (fun k => localName (st0.nextLocal + k))).map (·, valTy)
             result := valTy
             body := bodyExpr
@@ -10058,8 +10270,9 @@ private theorem evalCode_backward_aux
           have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals (ji :: jenv)
               ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
               ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
-            .consLifted rfl rfl rfl rfl (hlifted jpFn hjpIn) rfl rfl (by simpa [hnotRec] using hcodeB)
-              hstBIn hnextLe henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+            .consLifted rfl rfl rfl hcapNodup hcapBound hvmCap hjeCap (hlifted jpFn hjpIn) rfl rfl
+              (by simpa [hnotRec] using hcodeB) hstBIn hnextLe henvF.vmBound hvmAF hjenvF.bound
+              henvF hcapTyped hjenvF (hjenv.bump_nextL hnextLe)
           exact hwrap (stK := { stB with nextJp := stB.nextJp + 1, lifted := stB.lifted ++ [jpFn] })
             (jenv' := ji :: jenv)
             (by dsimp only [ji]; simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
@@ -10077,18 +10290,19 @@ private theorem evalCode_backward_aux
         simp only [emitLifted, Except.ok.injEq, Prod.mk.injEq] at hemit
         obtain ⟨_, rfl⟩ := hemit
         dsimp only at hcodeB hcodeK
-        let ji : JEntryL := .lifted j (jpFunName fid st0.nextJp) (liveNames vm jenv) ps.length
+        let ji : JEntryL := .lifted j (jpFunName fid st0.nextJp) capNames ps.length
         let jpFn : MutFunction Nat := {
           name := jpFunName fid st0.nextJp
-          params := (flParamName, mutFreeListsTy) :: (liveNames vm jenv ++
+          params := (flParamName, mutFreeListsTy) :: (capNames ++
             (List.range ps.length).map (fun k => localName (st0.nextLocal + k))).map (·, valTy)
           result := valTy
           body := bodyExpr
           isMutable := true
         }
         have hmonoB := codeE_state_mono ⟨P.source⟩ fid body
-          (bindVm vm ps ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
-          (if isRec then ji :: jenv else jenv) [] _ stB bodyExpr hcodeB
+          (bindVm (filterVm vm capNames) ps
+            ((List.range ps.length).map fun k => localName (st0.nextLocal + k)))
+          (if isRec then ji :: filterJenv jenv capNames else filterJenv jenv capNames) [] _ stB bodyExpr hcodeB
         have hmonoK := codeE_state_mono ⟨P.source⟩ fid c' vm (ji :: jenv) activeSlots
           { stB with lifted := stB.lifted ++ [jpFn] } st1 e hcodeK
         have hjpIn : jpFn ∈ st1.lifted :=
@@ -10103,8 +10317,9 @@ private theorem evalCode_backward_aux
         have hjenv₁ : JEnvRel P.source prog fid H φ cellAddr cellClass stB.nextLocal locals (ji :: jenv)
             ({ id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec } :: Jf)
             ({ id := j, charged := false, env := ρo, params := ps, body, isRec } :: Jo) :=
-          .consLifted rfl rfl rfl rfl (hlifted jpFn hjpIn) rfl rfl hcodeB hstBIn hnextLe
-            henv.vmBound hvmAvoids hjenv.bound henv hcapTyped hjenv
+          .consLifted rfl rfl rfl hcapNodup hcapBound hvmCap hjeCap (hlifted jpFn hjpIn) rfl rfl
+            hcodeB hstBIn hnextLe henvF.vmBound hvmAF hjenvF.bound henvF hcapTyped hjenvF
+            (hjenv.bump_nextL hnextLe)
         exact hwrap (stK := { stB with lifted := stB.lifted ++ [jpFn] })
           (jenv' := ji :: jenv)
           (by dsimp only [ji]; simp only [Code.size, inlinedJWeight] at hsz ⊢; omega) hnextLe
@@ -10132,7 +10347,7 @@ private theorem evalCode_backward_aux
       cases hcode
     · -- Case 2: `.inlined j capNames paramNames bodyExpr`
       obtain ⟨capNames, paramNames, bodyExpr, eo', resto', vm_d, jenv_d, nextL_d, st1J, st2J,
-        hfindJ, hlo', hefId, hnrO, hnrF, hcapEq, hpnJ, hn1J, hbcJ, hlftJ,
+        hfindJ, hlo', hefId, hnrO, hnrF, hpnJ, hn1J, hbcJ, hlftJ,
         hnextEnd, hvmB_d, hvmA_d, hjeB_d, henv_d, htailJ, hweight⟩ := hinl
       rw [hlo, Option.some.injEq, Prod.mk.injEq] at hlo'
       obtain ⟨rfl, rfl⟩ := hlo'
@@ -10261,7 +10476,8 @@ private theorem evalCode_backward_aux
     · -- Case 3: `.lifted j fnName capNames paramCount`
       obtain ⟨fnName, capNames, paramCount, eo', resto', vm_d, jenv_d, nextL_d,
         paramNames, bodyExpr, st1J, st2J,
-        hfindJ, hlo', hidJ, hefId, hparamLen, hcapEq, hfnJ, hpnJ, hn1J, hbcJ, hlftJ,
+        hfindJ, hlo', hidJ, hefId, hparamLen, hcapNodup, hcapBound, hvmCap_d, hjeCap_d,
+        hfnJ, hpnJ, hn1J, hbcJ, hlftJ,
         hnextLe, hvmB_d, hvmA_d, hjeB_d, henv_d, hcapT, htailJ⟩ := hlift
       rw [hlo, Option.some.injEq, Prod.mk.injEq] at hlo'
       obtain ⟨rfl, rfl⟩ := hlo'
@@ -10297,15 +10513,6 @@ private theorem evalCode_backward_aux
             have hargLen : argVals.length = paramNames.length :=
               hencs.length_eq.symm.trans (hvrs.length_eq.symm.trans (hvsLen.trans hpnLen.symm))
             let bodyLocals := (flParamName, flPtr) :: (capNames ++ paramNames).zip (capVals ++ argVals)
-            have hcapBound : ∀ nm ∈ capNames, ∃ n < nextL_d, nm = localName n := by
-              intro nm hnm
-              rw [hcapEq, mem_liveNames_iff] at hnm
-              rcases hnm with hvm | hje
-              · rw [List.mem_map] at hvm
-                obtain ⟨p, hp, rfl⟩ := hvm; exact hvmB_d p hp
-              · rw [List.mem_flatMap] at hje
-                obtain ⟨j0, hj0, hnm0⟩ := hje; exact hjeB_d j0 hj0 nm hnm0
-            have hcapNodup : capNames.Nodup := by rw [hcapEq]; exact nodup_liveNames vm_d jenv_d
             have hpnNodup : paramNames.Nodup := by
               rw [hpnJ]; exact range_localName_nodup nextL_d eo.params.length
             have hdisj : ∀ nm ∈ capNames, nm ∉ paramNames := by
@@ -10364,8 +10571,7 @@ private theorem evalCode_backward_aux
               rw [hgetV] at hlu
               exact hlu
             have henv_d_body : EnvRel P.source.ctors H nextL_d eo.env vm_d φ cellAddr cellClass bodyLocals :=
-              henv_d.congr_locals_of_mem fun p hp =>
-                hbodyCapAgree p.2 (by rw [hcapEq, mem_liveNames_iff]; exact Or.inl (List.mem_map.mpr ⟨p, hp, rfl⟩))
+              henv_d.congr_locals_of_mem fun p hp => hbodyCapAgree p.2 (hvmCap_d p hp)
             have henvB : EnvRel P.source.ctors H st1J.nextLocal
                 (IxCC.Own.bindAll eo.env eo.params vs) (bindVm vm_d eo.params paramNames)
                 φ cellAddr cellClass bodyLocals := by
@@ -10373,8 +10579,7 @@ private theorem evalCode_backward_aux
               exact henv_d_body.bind_params hsim hvsLen hvrs hencs hcans hbodyPnAgree
             have htailBody : JEnvRel P.source prog fid H φ cellAddr cellClass nextL_d bodyLocals
                 jenv_d restf resto :=
-              htailJ.congr_locals fun j0 hj0 nm hnm =>
-                hbodyCapAgree nm (by rw [hcapEq, mem_liveNames_iff]; exact Or.inr (List.mem_flatMap.mpr ⟨j0, hj0, hnm⟩))
+              htailJ.congr_locals fun j0 hj0 nm hnm => hbodyCapAgree nm (hjeCap_d j0 hj0 nm hnm)
             have hcapTBody : ∀ nm ∈ capNames,
                 ∃ mv, bodyLocals.find? (·.1 == nm) = some (nm, mv) ∧ mv.type = valTy := by
               intro nm hnm; rw [hbodyCapAgree nm hnm]; exact hcapT nm hnm
@@ -10405,8 +10610,10 @@ private theorem evalCode_backward_aux
               | true =>
                 have hrecF : ef.isRec = true := hisRecEq.symm.trans hrec
                 simp only [IxCC.Fir.JEntry.after, JEntry.after, hrec, hrecF, ↓reduceIte]
-                exact .consLifted hidJ hefId hparamLen hcapEq hfnJ hpnJ hn1J (by simpa [hrec] using hbcJ)
-                  hlftJ (Nat.le_add_right _ _) hvmB_d hvmA_d hjeB_d henv_d_body hcapTBody htailBody
+                exact .consLifted hidJ hefId hparamLen hcapNodup hcapBound hvmCap_d hjeCap_d
+                  hfnJ hpnJ hn1J (by simpa [hrec] using hbcJ)
+                  hlftJ (Nat.le_add_right _ _) hvmB_d hvmA_d hjeB_d henv_d_body hcapTBody
+                  htailBody (htailBody.bump_nextL (Nat.le_add_right _ _))
             have hvmAvoidsB0 : VmAvoidsInlined (bindVm vm_d eo.params paramNames) jenv_d :=
               VmAvoidsInlined.bindVm_fresh hvmA_d htailJ.inlined_bound fun nm hnm => by
                 rw [hpnJ, List.mem_map] at hnm

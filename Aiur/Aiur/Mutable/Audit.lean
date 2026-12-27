@@ -361,4 +361,98 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.optimized_mutable_circuit_sound_goldilocks_nonvacuity
 
+/-! ### 12. Offloaded Sorted `<MEM_TRACE:w>` RAM Checking (`Circuit.SortedRam`) -/
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_onehot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_onehot
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_active_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_active_prefix
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_addr_eq_allocCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_addr_eq_allocCount
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_addr_strict_blocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_addr_strict_blocks
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_unique_alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_unique_alloc
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_ts_strict_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_ts_strict_mono
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_read_continuity' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_read_continuity
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_alloc_unique_per_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_alloc_unique_per_addr
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_sliceInit_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_sliceInit_disjoint
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_ram_replay_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_ram_replay_sound
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.goldilocks_sorted_ram_replay_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.goldilocks_sorted_ram_replay_sound
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_ram_replay_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_ram_replay_complete
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_degree_le_three' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_degree_le_three
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_sound
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_sound_compiled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_sound_compiled
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedSliceInitChip_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedSliceInitChip_sound
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedSliceInitChip_sound_compiled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedSliceInitChip_sound_compiled
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystem_ledgers_partition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystem_ledgers_partition
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystem_goldilocks_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystem_goldilocks_bridge
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystemCompiled_goldilocks_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMutSystemCompiled_goldilocks_bridge
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks_toField' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks_toField
+
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks_nonvacuity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Mutable.Circuit.SortedRam.sorted_mutable_circuit_sound_goldilocks_nonvacuity
+
 end Aiur.Mutable.Audit

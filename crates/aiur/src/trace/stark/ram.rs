@@ -1,4 +1,4 @@
-//! Real Multi-STARK offline-RAM backend for mutable Aiur functions and
+//! Real Multi-STARK Sorted-RAM backend for mutable Aiur functions and
 //! mutable pointers (`MutPtr<T>`).
 //!
 //! Compiles a validated [`CheckedProgram`] (containing mutable functions,
@@ -7,24 +7,29 @@
 //! [`GoldilocksBlake3V6Config`]:
 //! - **Pure function chips**: memoized receive lookup with free multiplicity
 //!   `Lookup::pull(mult_col, [CALL, fn_id, args..., output...])` and
-//!   `(1 - active) * mult_col = 0`.
+//!   `(1 - active) * mult_col = 0` (or fixed `active` under `no_memoize`).
 //! - **Mutable function chips**: fixed receive multiplicity `active` (NO free
 //!   multiplicity column!) `Lookup::pull(active, [CALL, fn_id, t_in, args...,
 //!   t_out, output...])` with `active * (active - 1) = 0`, mandatory entry
 //!   clock bump `t_0 = t_in + 1`, chronological timestamp threading across
-//!   branches/joins and mutable subcalls, and 48-bit `RANGE16` timestamp-gap
-//!   proofs on every `Read` and `Write`.
-//! - **`<ALLOC:w>` chip** (`[active, addr]`): contiguous zero-based fresh
-//!   address supplier with `Lookup::push(active, [ALLOC, w, addr])`.
-//! - **`<RAM_FINAL:w>` chip** (`[active, addr, last_ts, payload...]`): drains
-//!   every live cell's final state with `Lookup::pull(active, [RAM, w, addr,
-//!   last_ts, payload...])`.
+//!   branches/joins and mutable subcalls, and a single unified `RAM` push
+//!   `[RAM, w, addr, ts, op, val_0..val_{w-1}]` (`op ∈ {0=Alloc, 1=Read, 2=Write}`)
+//!   per memory instruction.
+//! - **`<MEM_TRACE:w>` sorted memory-trace chip** (`[active, addr, ts, is_read,
+//!   is_write, d0, d1, val_0..val_{w-1}]`): pulls every `RAM` event of width
+//!   `w` sorted by `(addr, ts)`, enforces zero-based contiguous fresh addresses
+//!   on `Alloc`, strict 32-bit chronological ordering (`ts' - ts - 1 = d0 +
+//!   65536*d1`) via `<RANGE16>`, and read-after-write consistency (`next_is_read
+//!   => next_val = val`).
+//! - **`<SLICE_INIT:w>` chip**: expands non-empty `AllocSlice` calls into
+//!   contiguous `op = 0` (`Alloc`) pushes onto the unified `RAM` bus.
 //! - **`<RANGE16>` fixed preprocessed chip** (height `2^16 = 65536`): proves
-//!   every 16-bit timestamp-difference limb lies in `[0, 65536)`.
+//!   every 16-bit `<MEM_TRACE:w>` timestamp-gap limb and slice bounds-check limb
+//!   lies in `[0, 65536)`.
 //! - **`<ROM:w>` scalar chips** (when immutable `Store`/`Load` are present) and
 //!   fixed table chips (when static `Map`s are present).
 use super::{
-  ALLOC, CALL, Parameters, Proof, RAM, RANGE16, ROM, SLICE_INIT, WitnessField,
+  CALL, Parameters, Proof, RAM, RANGE16, ROM, SLICE_INIT, WitnessField,
   build_system_with_fri, check_system_shape, constant, main_var,
 };
 use crate::{
@@ -46,8 +51,13 @@ use rustc_hash::FxHashMap;
 /// Height of the fixed `<RANGE16>` preprocessed lookup table (`2^16`).
 pub const RANGE16_HEIGHT: usize = 1 << 16;
 
-/// Maximum logical timestamp difference supported by 3×16-bit `RANGE16` limbs.
-const MAX_TS_DELTA_EXCLUSIVE: u64 = 1u64 << 48;
+/// Maximum logical clock supported by 2×16-bit `RANGE16` timestamp-gap limbs
+/// in `<MEM_TRACE:w>` (`K = 32`, supporting up to `2^32` RAM ticks).
+const MAX_CLOCK_EXCLUSIVE: u64 = 1u64 << 32;
+
+/// Maximum unsigned slice index / length / remainder supported by 3×16-bit
+/// `RANGE16` bounds-check limbs in `SliceRead`/`SliceWrite`/`SliceSub`.
+const MAX_SLICE_U48_EXCLUSIVE: u64 = 1u64 << 48;
 
 /// Physical columns allocated for one `Alloc` site inside a mutable function chip.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,8 +76,6 @@ pub struct ReadSiteLayout {
   pub width: usize,
   pub enable_col: usize,
   pub value_cols: Vec<usize>,
-  pub t_prev_col: usize,
-  pub limb_cols: [usize; 3],
   pub ts_next_col: usize,
 }
 
@@ -77,9 +85,6 @@ pub struct WriteSiteLayout {
   pub pc: usize,
   pub width: usize,
   pub enable_col: usize,
-  pub old_value_cols: Vec<usize>,
-  pub t_prev_col: usize,
-  pub limb_cols: [usize; 3],
   pub ts_next_col: usize,
 }
 
@@ -106,8 +111,6 @@ pub struct SliceReadSiteLayout {
   pub rem_limb_cols: [usize; 3],
   pub eff_addr_col: usize,
   pub value_cols: Vec<usize>,
-  pub t_prev_col: usize,
-  pub ts_limb_cols: [usize; 3],
   pub ts_next_col: usize,
 }
 
@@ -120,9 +123,6 @@ pub struct SliceWriteSiteLayout {
   pub idx_limb_cols: [usize; 3],
   pub rem_limb_cols: [usize; 3],
   pub eff_addr_col: usize,
-  pub old_value_cols: Vec<usize>,
-  pub t_prev_col: usize,
-  pub ts_limb_cols: [usize; 3],
   pub ts_next_col: usize,
 }
 
@@ -178,6 +178,10 @@ const MAX_AFFINE_TERMS: usize = 4;
 /// Maximum number of variable terms kept inline in a block selector
 /// [`AffineExpr`] before materializing a dedicated selector column.
 const MAX_SEL_TERMS: usize = 6;
+
+/// Maximum number of variable terms kept inline when linearly muxing an
+/// all-constant lookup argument slot (`sum_i c_i * en_i`, 0 mux columns).
+const MAX_LINEAR_MUX_TERMS: usize = 64;
 
 /// A degree-<=1 linear expression `constant + sum_i coeff_i * col_i` over
 /// Goldilocks (`Val`). Column indices in `terms` are strictly increasing with
@@ -486,14 +490,9 @@ enum CompiledOp {
   Read {
     width: usize,
     dest_cols: Vec<usize>,
-    t_prev_col: usize,
-    limb_cols: [usize; 3],
   },
   Write {
     width: usize,
-    old_cols: Vec<usize>,
-    t_prev_col: usize,
-    limb_cols: [usize; 3],
   },
   AllocSlice {
     width: usize,
@@ -513,8 +512,6 @@ enum CompiledOp {
     rem_limb_cols: [usize; 3],
     eff_addr_col: usize,
     dest_cols: Vec<usize>,
-    t_prev_col: usize,
-    ts_limb_cols: [usize; 3],
   },
   SliceWrite {
     width: usize,
@@ -524,9 +521,6 @@ enum CompiledOp {
     idx_limb_cols: [usize; 3],
     rem_limb_cols: [usize; 3],
     eff_addr_col: usize,
-    old_cols: Vec<usize>,
-    t_prev_col: usize,
-    ts_limb_cols: [usize; 3],
   },
   SliceSub {
     base: AffineExpr,
@@ -638,9 +632,9 @@ struct FixedTableSpec {
 /// chip (equivalent to a top-level `Switch` over per-member selector columns
 /// `member_sel_0..k-1` with `sum(member_sel_m) = active`).
 ///
-/// All poolable witness columns (`RAM`, `ALLOC`, `RANGE16`, `CALL` outputs,
-/// limbs, arithmetic temps) are shared across every member in a group, and
-/// mutually exclusive lookups across members are automatically merged.
+/// All poolable witness columns (`RAM`, `RANGE16`, `CALL` outputs, limbs,
+/// arithmetic temps) are shared across every member in a group, and mutually
+/// exclusive lookups across members are automatically merged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MutableGroupConfig {
   /// Maximum number of functions packed into one grouped chip (`>= 1`).
@@ -731,9 +725,9 @@ impl MutableGroupConfig {
 }
 
 /// Self-contained Multi-STARK backend supporting mutable functions, mutable
-/// pointers (`MutPtr<T>`), offline RAM checking (`<ALLOC:w>`, `<RAM_FINAL:w>`,
-/// `<RANGE16>`), pure memoized functions, immutable ROM (`<ROM:w>`), and static
-/// fixed tables.
+/// pointers (`MutPtr<T>`), sorted memory-trace RAM checking (`<MEM_TRACE:w>`,
+/// `<SLICE_INIT:w>`, `<RANGE16>`), pure memoized functions, immutable ROM
+/// (`<ROM:w>`), and static fixed tables.
 pub struct MutableStarkBackend<'a, B: WitnessField = PrimeField> {
   program: &'a CheckedProgram<B>,
   system: System<GoldilocksBlake3V6Config>,
@@ -749,8 +743,7 @@ pub struct MutableStarkBackend<'a, B: WitnessField = PrimeField> {
   rom_widths: Vec<usize>,
   rom_offset: usize,
   ram_widths: Vec<usize>,
-  alloc_offset: usize,
-  ram_final_offset: usize,
+  mem_trace_offset: usize,
   slice_widths: Vec<usize>,
   slice_init_offset: usize,
   range16_circuit: Option<usize>,
@@ -946,22 +939,15 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       names.push(format!("<ROM:{w}>"));
     }
 
-    // 4. Mutable `<ALLOC:w>` circuits.
+    // 4. Mutable sorted `<MEM_TRACE:w>` circuits.
     let ram_widths = program.ram_widths().to_vec();
-    let alloc_offset = circuits.len();
+    let mem_trace_offset = circuits.len();
     for &w in &ram_widths {
-      circuits.push(build_alloc_circuit(w));
-      names.push(format!("<ALLOC:{w}>"));
+      circuits.push(build_mem_trace_circuit(w)?);
+      names.push(format!("<MEM_TRACE:{w}>"));
     }
 
-    // 5. Mutable `<RAM_FINAL:w>` circuits.
-    let ram_final_offset = circuits.len();
-    for &w in &ram_widths {
-      circuits.push(build_ram_final_circuit(w)?);
-      names.push(format!("<RAM_FINAL:{w}>"));
-    }
-
-    // 6. Mutable `<SLICE_INIT:w>` circuits (one per width used by `AllocSlice`).
+    // 5. Mutable `<SLICE_INIT:w>` circuits (one per width used by `AllocSlice`).
     let slice_widths = program.slice_widths().to_vec();
     let slice_init_offset = circuits.len();
     for &w in &slice_widths {
@@ -969,9 +955,9 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       names.push(format!("<SLICE_INIT:{w}>"));
     }
 
-    // 7. `<RANGE16>` fixed preprocessed circuit (height 2^16 = 65536).
+    // 6. `<RANGE16>` fixed preprocessed circuit (height 2^16 = 65536).
     let range16_circuit = if !ram_widths.is_empty()
-      || program.has_mutable_functions()
+      || !slice_widths.is_empty()
       || program.has_slice_sub()
     {
       let idx = circuits.len();
@@ -1004,8 +990,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       rom_widths,
       rom_offset,
       ram_widths,
-      alloc_offset,
-      ram_final_offset,
+      mem_trace_offset,
       slice_widths,
       slice_init_offset,
       range16_circuit,
@@ -1050,16 +1035,12 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     self.rom_widths.binary_search(&width).ok().map(|i| self.rom_offset + i)
   }
 
-  pub fn alloc_circuit_index(&self, width: usize) -> Option<usize> {
-    self.ram_widths.binary_search(&width).ok().map(|i| self.alloc_offset + i)
-  }
-
-  pub fn ram_final_circuit_index(&self, width: usize) -> Option<usize> {
+  pub fn mem_trace_circuit_index(&self, width: usize) -> Option<usize> {
     self
       .ram_widths
       .binary_search(&width)
       .ok()
-      .map(|i| self.ram_final_offset + i)
+      .map(|i| self.mem_trace_offset + i)
   }
 
   pub fn slice_init_circuit_index(&self, width: usize) -> Option<usize> {
@@ -1088,8 +1069,8 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     self.program.inputs[fn_id].validate(args, self.program.field)?;
     self.program.outputs[fn_id].validate(output, self.program.field)?;
     if self.program.is_mutable(fn_id) {
-      if final_clock >= MAX_TS_DELTA_EXCLUSIVE {
-        return Err("final_clock exceeds 48-bit timestamp bound".into());
+      if final_clock >= MAX_CLOCK_EXCLUSIVE {
+        return Err("final_clock exceeds 32-bit timestamp bound".into());
       }
       let mut claim = Vec::with_capacity(4 + args.len() + output.len());
       claim.push(Val::from_u64(CALL));
@@ -1117,6 +1098,9 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     &self,
     record: &Execution<B>,
   ) -> Result<Vec<RowMajorMatrix<Val>>, String> {
+    if record.final_clock >= MAX_CLOCK_EXCLUSIVE {
+      return Err("final_clock exceeds 32-bit timestamp bound".into());
+    }
     let mut range16_counts = if self.range16_circuit.is_some() {
       vec![0u64; RANGE16_HEIGHT]
     } else {
@@ -1183,22 +1167,35 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       traces.push(populate_rom_trace(record, w)?);
     }
 
-    // 4. Mutable `<ALLOC:w>` traces.
-    for &w in &self.ram_widths {
-      traces.push(populate_alloc_trace(record, w)?);
+    // 4. Mutable sorted `<MEM_TRACE:w>` traces.
+    if !self.ram_widths.is_empty() {
+      let mut width_events: Vec<Vec<usize>> =
+        vec![Vec::new(); self.ram_widths.len()];
+      for (ev_idx, h) in record.ram.log().headers().iter().enumerate() {
+        let wi = self
+          .ram_widths
+          .binary_search(&h.width)
+          .map_err(|_| format!("unexpected RAM event width {}", h.width))?;
+        width_events[wi].push(ev_idx);
+      }
+      for (&w, ev_indices) in self.ram_widths.iter().zip(&width_events) {
+        traces.push(populate_mem_trace(
+          record,
+          w,
+          ev_indices,
+          &mut range16_counts,
+        )?);
+      }
+    } else if !record.ram.log().is_empty() {
+      return Err("unexpected RAM events in program without RAM widths".into());
     }
 
-    // 5. Mutable `<RAM_FINAL:w>` traces.
-    for &w in &self.ram_widths {
-      traces.push(populate_ram_final_trace(record, w)?);
-    }
-
-    // 6. Mutable `<SLICE_INIT:w>` traces.
+    // 5. Mutable `<SLICE_INIT:w>` traces.
     for &w in &self.slice_widths {
       traces.push(populate_slice_init_trace(record, w)?);
     }
 
-    // 7. `<RANGE16>` trace.
+    // 6. `<RANGE16>` trace.
     if self.range16_circuit.is_some() {
       let values: Vec<Val> =
         range16_counts.into_iter().map(Val::from_u64).collect();
@@ -1295,7 +1292,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
 }
 
 // ---------------------------------------------------------------------------
-// Auxiliary circuit builders: <ROM:w>, <ALLOC:w>, <RAM_FINAL:w>, <RANGE16>, fixed tables
+// Auxiliary circuit builders: <ROM:w>, <MEM_TRACE:w>, <SLICE_INIT:w>, <RANGE16>, fixed tables
 
 fn build_rom_circuit(
   payload_width: usize,
@@ -1327,40 +1324,102 @@ fn build_rom_circuit(
   })
 }
 
-fn build_alloc_circuit(payload_width: usize) -> CircuitInputs<Val> {
-  // 2 cols: [active, addr].
-  let active = main_var(0);
-  let addr = main_var(1);
-  let transition = Expr::IsTransition * Expr::main_next(0);
-  let constraints = vec![
-    active.clone() * (active.clone() - constant(1)),
-    transition.clone() * (active.clone() - constant(1)),
-    Expr::IsFirstRow * addr.clone(),
-    transition * (Expr::main_next(1) - addr.clone() - constant(1)),
-  ];
-  let lookups = vec![Lookup::push(
-    active,
-    vec![constant(ALLOC), constant(payload_width as u64), addr],
-  )];
-  CircuitInputs { main_width: 2, constraints, lookups, ..Default::default() }
-}
-
-fn build_ram_final_circuit(
+fn build_mem_trace_circuit(
   payload_width: usize,
 ) -> Result<CircuitInputs<Val>, String> {
-  // [active, addr, last_ts, payload_0..payload_{w-1}].
+  // Sorted `<MEM_TRACE:w>` layout (width = w + 7, 32-bit clock K = 32):
+  //   0: active
+  //   1: addr
+  //   2: ts
+  //   3: is_read
+  //   4: is_write
+  //   5: d0   (low 16-bit limb of ts' - ts - 1 when same_addr == 1)
+  //   6: d1   (high 16-bit limb of ts' - ts - 1 when same_addr == 1)
+  //   7..7+w: val_0..val_{w-1}
   let width = payload_width
-    .checked_add(3)
+    .checked_add(7)
     .filter(|&w| u32::try_from(w).is_ok())
-    .ok_or("RAM_FINAL too wide")?;
+    .ok_or("MEM_TRACE too wide")?;
+
   let active = main_var(0);
   let addr = main_var(1);
-  let last_ts = main_var(2);
-  let mut args =
-    vec![constant(RAM), constant(payload_width as u64), addr, last_ts];
-  args.extend((3..width).map(main_var));
-  let constraints = vec![active.clone() * (active.clone() - constant(1))];
-  let lookups = vec![Lookup::pull(active, args)];
+  let ts = main_var(2);
+  let is_read = main_var(3);
+  let is_write = main_var(4);
+  let d0 = main_var(5);
+  let d1 = main_var(6);
+
+  let next_active = Expr::main_next(0);
+  let next_addr = Expr::main_next(1);
+  let next_ts = Expr::main_next(2);
+  let next_is_read = Expr::main_next(3);
+  let next_is_write = Expr::main_next(4);
+  let next_d0 = Expr::main_next(5);
+  let next_d1 = Expr::main_next(6);
+
+  // Degree-1 derived selectors & opcode:
+  let is_alloc = active.clone() - is_read.clone() - is_write.clone();
+  let same_addr = is_read.clone() + is_write.clone();
+  let op = is_read.clone() + constant(2) * is_write.clone();
+  let next_is_alloc =
+    next_active.clone() - next_is_read.clone() - next_is_write.clone();
+  let next_same_addr = next_is_read.clone() + next_is_write;
+
+  let mut constraints = Vec::with_capacity(9 + payload_width);
+  // 1..4: Booleanity & mutual exclusivity (`active=0 => is_read=is_write=0`,
+  //       `active=1 => exactly one of {is_alloc, is_read, is_write} is 1`).
+  constraints.push(active.clone() * (active.clone() - constant(1)));
+  constraints.push(is_read * (main_var(3) - constant(1)));
+  constraints.push(is_write * (main_var(4) - constant(1)));
+  constraints.push(is_alloc.clone() * (is_alloc - constant(1)));
+  // 5..6: First row starts at addr = 0 with Alloc (same_addr = 0).
+  constraints.push(Expr::IsFirstRow * addr.clone());
+  constraints.push(Expr::IsFirstRow * same_addr.clone());
+  // 7: Active prefix (no 0 -> 1 transition).
+  constraints.push(
+    Expr::IsTransition * next_active.clone() * (active.clone() - constant(1)),
+  );
+  // 8: Address advances by +1 on Alloc and stays constant on Read/Write.
+  constraints.push(
+    Expr::IsTransition
+      * next_active
+      * (next_addr - addr.clone() - next_is_alloc),
+  );
+  // 9: Strict 32-bit chronological ordering on same address.
+  constraints.push(
+    Expr::IsTransition
+      * next_same_addr
+      * (next_ts
+        - ts.clone()
+        - constant(1)
+        - next_d0
+        - constant(65536) * next_d1),
+  );
+  // 10: Read-after-write payload consistency.
+  for j in 0..payload_width {
+    let col = 7 + j;
+    let col_u32 = u32::try_from(col).map_err(|_e| "MEM_TRACE col overflow")?;
+    constraints.push(
+      Expr::IsTransition
+        * next_is_read.clone()
+        * (Expr::main_next(col_u32) - main_var(col)),
+    );
+  }
+
+  let mut ram_args = Vec::with_capacity(5 + payload_width);
+  ram_args.push(constant(RAM));
+  ram_args.push(constant(payload_width as u64));
+  ram_args.push(addr);
+  ram_args.push(ts);
+  ram_args.push(op);
+  ram_args.extend((7..width).map(main_var));
+
+  let lookups = vec![
+    Lookup::pull(active, ram_args),
+    Lookup::push(same_addr.clone(), vec![constant(RANGE16), d0]),
+    Lookup::push(same_addr, vec![constant(RANGE16), d1]),
+  ];
+
   Ok(CircuitInputs {
     main_width: width,
     constraints,
@@ -1435,21 +1494,16 @@ fn build_slice_init_circuit(
   slice_args.push(cur_addr.clone());
   slice_args.push(cur_ts.clone() + rem);
 
-  let alloc_args =
-    vec![constant(ALLOC), constant(payload_width as u64), cur_addr.clone()];
-
-  let mut ram_args = Vec::with_capacity(4 + payload_width);
+  let mut ram_args = Vec::with_capacity(5 + payload_width);
   ram_args.push(constant(RAM));
   ram_args.push(constant(payload_width as u64));
   ram_args.push(cur_addr);
   ram_args.push(cur_ts);
+  ram_args.push(constant(0)); // op = 0 (Alloc)
   ram_args.extend((7..width).map(main_var));
 
-  let lookups = vec![
-    Lookup::pull(is_start, slice_args),
-    Lookup::pull(active.clone(), alloc_args),
-    Lookup::push(active, ram_args),
-  ];
+  let lookups =
+    vec![Lookup::pull(is_start, slice_args), Lookup::push(active, ram_args)];
   Ok(CircuitInputs {
     main_width: width,
     constraints,
@@ -1750,17 +1804,10 @@ enum VOp {
   },
   Read {
     width: usize,
-    cur_ts: AffineExpr,
     dest_cols: Vec<usize>,
-    t_prev_col: usize,
-    limb_cols: [usize; 3],
   },
   Write {
     width: usize,
-    cur_ts: AffineExpr,
-    old_cols: Vec<usize>,
-    t_prev_col: usize,
-    limb_cols: [usize; 3],
   },
   AllocSlice {
     width: usize,
@@ -1777,26 +1824,19 @@ enum VOp {
     base: AffineExpr,
     len: AffineExpr,
     index: AffineExpr,
-    cur_ts: AffineExpr,
     idx_limb_cols: [usize; 3],
     rem_limb_cols: [usize; 3],
     eff_addr_col: usize,
     dest_cols: Vec<usize>,
-    t_prev_col: usize,
-    ts_limb_cols: [usize; 3],
   },
   SliceWrite {
     width: usize,
     base: AffineExpr,
     len: AffineExpr,
     index: AffineExpr,
-    cur_ts: AffineExpr,
     idx_limb_cols: [usize; 3],
     rem_limb_cols: [usize; 3],
     eff_addr_col: usize,
-    old_cols: Vec<usize>,
-    t_prev_col: usize,
-    ts_limb_cols: [usize; 3],
   },
   SliceSub {
     base: AffineExpr,
@@ -2289,26 +2329,12 @@ fn record_vop_touch(op: &VOp, bi: usize, touch: &mut [BitSet]) {
     VOp::Alloc { addr_col, .. } => {
       touch[*addr_col].set(bi);
     },
-    VOp::Read { cur_ts, dest_cols, t_prev_col, limb_cols, .. } => {
-      cur_ts.record_touch(bi, touch);
+    VOp::Read { dest_cols, .. } => {
       for &c in dest_cols {
         touch[c].set(bi);
       }
-      touch[*t_prev_col].set(bi);
-      for &c in limb_cols {
-        touch[c].set(bi);
-      }
     },
-    VOp::Write { cur_ts, old_cols, t_prev_col, limb_cols, .. } => {
-      cur_ts.record_touch(bi, touch);
-      for &c in old_cols {
-        touch[c].set(bi);
-      }
-      touch[*t_prev_col].set(bi);
-      for &c in limb_cols {
-        touch[c].set(bi);
-      }
-    },
+    VOp::Write { .. } => {},
     VOp::AllocSlice {
       len,
       cur_ts,
@@ -2331,53 +2357,39 @@ fn record_vop_touch(op: &VOp, bi: usize, touch: &mut [BitSet]) {
       base,
       len,
       index,
-      cur_ts,
       idx_limb_cols,
       rem_limb_cols,
       eff_addr_col,
       dest_cols,
-      t_prev_col,
-      ts_limb_cols,
       ..
     } => {
       base.record_touch(bi, touch);
       len.record_touch(bi, touch);
       index.record_touch(bi, touch);
-      cur_ts.record_touch(bi, touch);
-      for &c in idx_limb_cols.iter().chain(rem_limb_cols).chain(ts_limb_cols) {
+      for &c in idx_limb_cols.iter().chain(rem_limb_cols) {
         touch[c].set(bi);
       }
       touch[*eff_addr_col].set(bi);
       for &c in dest_cols {
         touch[c].set(bi);
       }
-      touch[*t_prev_col].set(bi);
     },
     VOp::SliceWrite {
       base,
       len,
       index,
-      cur_ts,
       idx_limb_cols,
       rem_limb_cols,
       eff_addr_col,
-      old_cols,
-      t_prev_col,
-      ts_limb_cols,
       ..
     } => {
       base.record_touch(bi, touch);
       len.record_touch(bi, touch);
       index.record_touch(bi, touch);
-      cur_ts.record_touch(bi, touch);
-      for &c in idx_limb_cols.iter().chain(rem_limb_cols).chain(ts_limb_cols) {
+      for &c in idx_limb_cols.iter().chain(rem_limb_cols) {
         touch[c].set(bi);
       }
       touch[*eff_addr_col].set(bi);
-      for &c in old_cols {
-        touch[c].set(bi);
-      }
-      touch[*t_prev_col].set(bi);
     },
     VOp::SliceSub {
       base,
@@ -2487,26 +2499,12 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
     VOp::Alloc { addr_col, .. } => {
       *addr_col = map[*addr_col];
     },
-    VOp::Read { cur_ts, dest_cols, t_prev_col, limb_cols, .. } => {
-      *cur_ts = cur_ts.remap_cols(map);
+    VOp::Read { dest_cols, .. } => {
       for c in dest_cols {
         *c = map[*c];
       }
-      *t_prev_col = map[*t_prev_col];
-      for c in limb_cols {
-        *c = map[*c];
-      }
     },
-    VOp::Write { cur_ts, old_cols, t_prev_col, limb_cols, .. } => {
-      *cur_ts = cur_ts.remap_cols(map);
-      for c in old_cols {
-        *c = map[*c];
-      }
-      *t_prev_col = map[*t_prev_col];
-      for c in limb_cols {
-        *c = map[*c];
-      }
-    },
+    VOp::Write { .. } => {},
     VOp::AllocSlice {
       len,
       cur_ts,
@@ -2529,19 +2527,15 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
       base,
       len,
       index,
-      cur_ts,
       idx_limb_cols,
       rem_limb_cols,
       eff_addr_col,
       dest_cols,
-      t_prev_col,
-      ts_limb_cols,
       ..
     } => {
       *base = base.remap_cols(map);
       *len = len.remap_cols(map);
       *index = index.remap_cols(map);
-      *cur_ts = cur_ts.remap_cols(map);
       for c in idx_limb_cols {
         *c = map[*c];
       }
@@ -2552,28 +2546,19 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
       for c in dest_cols {
         *c = map[*c];
       }
-      *t_prev_col = map[*t_prev_col];
-      for c in ts_limb_cols {
-        *c = map[*c];
-      }
     },
     VOp::SliceWrite {
       base,
       len,
       index,
-      cur_ts,
       idx_limb_cols,
       rem_limb_cols,
       eff_addr_col,
-      old_cols,
-      t_prev_col,
-      ts_limb_cols,
       ..
     } => {
       *base = base.remap_cols(map);
       *len = len.remap_cols(map);
       *index = index.remap_cols(map);
-      *cur_ts = cur_ts.remap_cols(map);
       for c in idx_limb_cols {
         *c = map[*c];
       }
@@ -2581,13 +2566,6 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
         *c = map[*c];
       }
       *eff_addr_col = map[*eff_addr_col];
-      for c in old_cols {
-        *c = map[*c];
-      }
-      *t_prev_col = map[*t_prev_col];
-      for c in ts_limb_cols {
-        *c = map[*c];
-      }
     },
     VOp::SliceSub {
       base,
@@ -2874,7 +2852,9 @@ fn group_candidate_lookups(
             .iter()
             .zip(&rep.args)
             .filter(|(a, b)| {
-              a == b || (is_poolable_single(a) && is_poolable_single(b))
+              a == b
+                || (is_poolable_single(a) && is_poolable_single(b))
+                || (a.as_const().is_some() && b.as_const().is_some())
             })
             .count();
           if best.is_none_or(|(best_score, _)| score > best_score) {
@@ -2939,7 +2919,11 @@ fn group_candidate_lookups(
             .iter()
             .chain(&g)
             .all(|&idx| is_poolable_single(&vlookups[idx].args[slot]));
-          if !all_poolable {
+          let all_const = og
+            .iter()
+            .chain(&g)
+            .all(|&idx| vlookups[idx].args[slot].as_const().is_some());
+          if !all_poolable && !all_const {
             est_mux += 1;
           }
         }
@@ -3330,32 +3314,14 @@ fn plan_function_groups(
 #[derive(Default)]
 struct MemberVirtualSites {
   alloc_sites: Vec<(usize, usize, AffineExpr, usize)>,
-  read_sites: Vec<(usize, usize, AffineExpr, Vec<usize>, usize, [usize; 3])>,
-  write_sites: Vec<(usize, usize, AffineExpr, Vec<usize>, usize, [usize; 3])>,
+  read_sites: Vec<(usize, usize, AffineExpr, Vec<usize>)>,
+  write_sites: Vec<(usize, usize, AffineExpr)>,
   alloc_slice_sites:
     Vec<(usize, usize, AffineExpr, usize, usize, usize, usize, usize)>,
-  slice_read_sites: Vec<(
-    usize,
-    usize,
-    AffineExpr,
-    [usize; 3],
-    [usize; 3],
-    usize,
-    Vec<usize>,
-    usize,
-    [usize; 3],
-  )>,
-  slice_write_sites: Vec<(
-    usize,
-    usize,
-    AffineExpr,
-    [usize; 3],
-    [usize; 3],
-    usize,
-    Vec<usize>,
-    usize,
-    [usize; 3],
-  )>,
+  slice_read_sites:
+    Vec<(usize, usize, AffineExpr, [usize; 3], [usize; 3], usize, Vec<usize>)>,
+  slice_write_sites:
+    Vec<(usize, usize, AffineExpr, [usize; 3], [usize; 3], usize)>,
   slice_sub_sites: Vec<(
     usize,
     AffineExpr,
@@ -3833,23 +3799,12 @@ fn compile_grouped_function_chip<B: WitnessField>(
             let addr_col = vcols.alloc_poolable();
             let cur_ts =
               ts_cur.as_ref().expect("mutable function clock").clone();
-            vlookups.push(VLookup {
-              block: live_bi,
-              is_push: false,
-              bus_tag: ALLOC,
-              sub_tag: width as u64,
-              enable: sel.clone(),
-              args: vec![
-                AffineExpr::constant(ALLOC),
-                AffineExpr::constant(width as u64),
-                AffineExpr::col(addr_col),
-              ],
-            });
-            let mut ram_args = Vec::with_capacity(4 + width);
+            let mut ram_args = Vec::with_capacity(5 + width);
             ram_args.push(AffineExpr::constant(RAM));
             ram_args.push(AffineExpr::constant(width as u64));
             ram_args.push(AffineExpr::col(addr_col));
             ram_args.push(cur_ts.clone());
+            ram_args.push(AffineExpr::constant(0)); // op = 0 (Alloc)
             ram_args.extend(vals);
             vlookups.push(VLookup {
               block: live_bi,
@@ -3870,46 +3825,15 @@ fn compile_grouped_function_chip<B: WitnessField>(
             let ptr = env[*pointer].as_ref().expect("defined reg").clone();
             let dest_cols: Vec<usize> =
               (0..width).map(|_| vcols.alloc_poolable()).collect();
-            let t_prev_col = vcols.alloc_poolable();
-            let l0 = vcols.alloc_poolable();
-            let l1 = vcols.alloc_poolable();
-            let l2 = vcols.alloc_poolable();
             let cur_ts =
               ts_cur.as_ref().expect("mutable function clock").clone();
 
-            for limb in [l0, l1, l2] {
-              vlookups.push(VLookup {
-                block: live_bi,
-                is_push: true,
-                bus_tag: RANGE16,
-                sub_tag: 0,
-                enable: sel.clone(),
-                args: vec![
-                  AffineExpr::constant(RANGE16),
-                  AffineExpr::col(limb),
-                ],
-              });
-            }
-            let mut pull_args = Vec::with_capacity(4 + width);
-            pull_args.push(AffineExpr::constant(RAM));
-            pull_args.push(AffineExpr::constant(width as u64));
-            pull_args.push(ptr.clone());
-            pull_args.push(AffineExpr::col(t_prev_col));
-            pull_args.extend(dest_cols.iter().copied().map(AffineExpr::col));
-            vlookups.push(VLookup {
-              block: live_bi,
-              is_push: false,
-              bus_tag: RAM,
-              sub_tag: width as u64,
-              enable: sel.clone(),
-              args: pull_args,
-            });
-
-            let mut push_args = Vec::with_capacity(4 + width);
+            let mut push_args = Vec::with_capacity(5 + width);
             push_args.push(AffineExpr::constant(RAM));
             push_args.push(AffineExpr::constant(width as u64));
             push_args.push(ptr);
             push_args.push(cur_ts.clone());
+            push_args.push(AffineExpr::constant(1)); // op = 1 (Read)
             push_args.extend(dest_cols.iter().copied().map(AffineExpr::col));
             vlookups.push(VLookup {
               block: live_bi,
@@ -3924,21 +3848,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             for (&r, &col) in dest.iter().zip(&dest_cols) {
               env[r] = Some(AffineExpr::col(col));
             }
-            sites.read_sites.push((
-              pc,
-              width,
-              sel.clone(),
-              dest_cols.clone(),
-              t_prev_col,
-              [l0, l1, l2],
-            ));
-            ops.push(VOp::Read {
-              width,
-              cur_ts,
-              dest_cols,
-              t_prev_col,
-              limb_cols: [l0, l1, l2],
-            });
+            sites.read_sites.push((pc, width, sel.clone(), dest_cols.clone()));
+            ops.push(VOp::Read { width, dest_cols });
           },
           Instruction::Write { pointer, values, .. } => {
             let width = values.len();
@@ -3947,48 +3858,15 @@ fn compile_grouped_function_chip<B: WitnessField>(
               .iter()
               .map(|&r| env[r].as_ref().expect("defined reg").clone())
               .collect();
-            let old_cols: Vec<usize> =
-              (0..width).map(|_| vcols.alloc_poolable()).collect();
-            let t_prev_col = vcols.alloc_poolable();
-            let l0 = vcols.alloc_poolable();
-            let l1 = vcols.alloc_poolable();
-            let l2 = vcols.alloc_poolable();
             let cur_ts =
               ts_cur.as_ref().expect("mutable function clock").clone();
 
-            for limb in [l0, l1, l2] {
-              vlookups.push(VLookup {
-                block: live_bi,
-                is_push: true,
-                bus_tag: RANGE16,
-                sub_tag: 0,
-                enable: sel.clone(),
-                args: vec![
-                  AffineExpr::constant(RANGE16),
-                  AffineExpr::col(limb),
-                ],
-              });
-            }
-            let mut pull_args = Vec::with_capacity(4 + width);
-            pull_args.push(AffineExpr::constant(RAM));
-            pull_args.push(AffineExpr::constant(width as u64));
-            pull_args.push(ptr.clone());
-            pull_args.push(AffineExpr::col(t_prev_col));
-            pull_args.extend(old_cols.iter().copied().map(AffineExpr::col));
-            vlookups.push(VLookup {
-              block: live_bi,
-              is_push: false,
-              bus_tag: RAM,
-              sub_tag: width as u64,
-              enable: sel.clone(),
-              args: pull_args,
-            });
-
-            let mut push_args = Vec::with_capacity(4 + width);
+            let mut push_args = Vec::with_capacity(5 + width);
             push_args.push(AffineExpr::constant(RAM));
             push_args.push(AffineExpr::constant(width as u64));
             push_args.push(ptr);
             push_args.push(cur_ts.clone());
+            push_args.push(AffineExpr::constant(2)); // op = 2 (Write)
             push_args.extend(new_vals);
             vlookups.push(VLookup {
               block: live_bi,
@@ -4000,21 +3878,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             });
 
             ts_cur = Some(cur_ts.add_const(Val::ONE));
-            sites.write_sites.push((
-              pc,
-              width,
-              sel.clone(),
-              old_cols.clone(),
-              t_prev_col,
-              [l0, l1, l2],
-            ));
-            ops.push(VOp::Write {
-              width,
-              cur_ts,
-              old_cols,
-              t_prev_col,
-              limb_cols: [l0, l1, l2],
-            });
+            sites.write_sites.push((pc, width, sel.clone()));
+            ops.push(VOp::Write { width });
           },
           Instruction::AllocSlice { init, len, dest, .. } => {
             let width = init.len();
@@ -4094,15 +3959,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             let eff_addr_col = vcols.alloc_poolable();
             let dest_cols: Vec<usize> =
               (0..width).map(|_| vcols.alloc_poolable()).collect();
-            let t_prev_col = vcols.alloc_poolable();
-            let ts_l0 = vcols.alloc_poolable();
-            let ts_l1 = vcols.alloc_poolable();
-            let ts_l2 = vcols.alloc_poolable();
 
-            for limb in [
-              idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2, ts_l0, ts_l1,
-              ts_l2,
-            ] {
+            for limb in [idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2] {
               vlookups.push(VLookup {
                 block: live_bi,
                 is_push: true,
@@ -4115,26 +3973,13 @@ fn compile_grouped_function_chip<B: WitnessField>(
                 ],
               });
             }
-            let mut pull_args = Vec::with_capacity(4 + width);
-            pull_args.push(AffineExpr::constant(RAM));
-            pull_args.push(AffineExpr::constant(width as u64));
-            pull_args.push(AffineExpr::col(eff_addr_col));
-            pull_args.push(AffineExpr::col(t_prev_col));
-            pull_args.extend(dest_cols.iter().copied().map(AffineExpr::col));
-            vlookups.push(VLookup {
-              block: live_bi,
-              is_push: false,
-              bus_tag: RAM,
-              sub_tag: width as u64,
-              enable: sel.clone(),
-              args: pull_args,
-            });
 
-            let mut push_args = Vec::with_capacity(4 + width);
+            let mut push_args = Vec::with_capacity(5 + width);
             push_args.push(AffineExpr::constant(RAM));
             push_args.push(AffineExpr::constant(width as u64));
             push_args.push(AffineExpr::col(eff_addr_col));
             push_args.push(cur_ts.clone());
+            push_args.push(AffineExpr::constant(1)); // op = 1 (Read)
             push_args.extend(dest_cols.iter().copied().map(AffineExpr::col));
             vlookups.push(VLookup {
               block: live_bi,
@@ -4157,21 +4002,16 @@ fn compile_grouped_function_chip<B: WitnessField>(
               [rem_l0, rem_l1, rem_l2],
               eff_addr_col,
               dest_cols.clone(),
-              t_prev_col,
-              [ts_l0, ts_l1, ts_l2],
             ));
             ops.push(VOp::SliceRead {
               width,
               base,
               len,
               index: idx,
-              cur_ts,
               idx_limb_cols: [idx_l0, idx_l1, idx_l2],
               rem_limb_cols: [rem_l0, rem_l1, rem_l2],
               eff_addr_col,
               dest_cols,
-              t_prev_col,
-              ts_limb_cols: [ts_l0, ts_l1, ts_l2],
             });
           },
           Instruction::SliceWrite { slice, index, values, .. } => {
@@ -4192,17 +4032,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
             let rem_l1 = vcols.alloc_poolable();
             let rem_l2 = vcols.alloc_poolable();
             let eff_addr_col = vcols.alloc_poolable();
-            let old_cols: Vec<usize> =
-              (0..width).map(|_| vcols.alloc_poolable()).collect();
-            let t_prev_col = vcols.alloc_poolable();
-            let ts_l0 = vcols.alloc_poolable();
-            let ts_l1 = vcols.alloc_poolable();
-            let ts_l2 = vcols.alloc_poolable();
 
-            for limb in [
-              idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2, ts_l0, ts_l1,
-              ts_l2,
-            ] {
+            for limb in [idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2] {
               vlookups.push(VLookup {
                 block: live_bi,
                 is_push: true,
@@ -4215,26 +4046,13 @@ fn compile_grouped_function_chip<B: WitnessField>(
                 ],
               });
             }
-            let mut pull_args = Vec::with_capacity(4 + width);
-            pull_args.push(AffineExpr::constant(RAM));
-            pull_args.push(AffineExpr::constant(width as u64));
-            pull_args.push(AffineExpr::col(eff_addr_col));
-            pull_args.push(AffineExpr::col(t_prev_col));
-            pull_args.extend(old_cols.iter().copied().map(AffineExpr::col));
-            vlookups.push(VLookup {
-              block: live_bi,
-              is_push: false,
-              bus_tag: RAM,
-              sub_tag: width as u64,
-              enable: sel.clone(),
-              args: pull_args,
-            });
 
-            let mut push_args = Vec::with_capacity(4 + width);
+            let mut push_args = Vec::with_capacity(5 + width);
             push_args.push(AffineExpr::constant(RAM));
             push_args.push(AffineExpr::constant(width as u64));
             push_args.push(AffineExpr::col(eff_addr_col));
             push_args.push(cur_ts.clone());
+            push_args.push(AffineExpr::constant(2)); // op = 2 (Write)
             push_args.extend(new_vals);
             vlookups.push(VLookup {
               block: live_bi,
@@ -4253,22 +4071,15 @@ fn compile_grouped_function_chip<B: WitnessField>(
               [idx_l0, idx_l1, idx_l2],
               [rem_l0, rem_l1, rem_l2],
               eff_addr_col,
-              old_cols.clone(),
-              t_prev_col,
-              [ts_l0, ts_l1, ts_l2],
             ));
             ops.push(VOp::SliceWrite {
               width,
               base,
               len,
               index: idx,
-              cur_ts,
               idx_limb_cols: [idx_l0, idx_l1, idx_l2],
               rem_limb_cols: [rem_l0, rem_l1, rem_l2],
               eff_addr_col,
-              old_cols,
-              t_prev_col,
-              ts_limb_cols: [ts_l0, ts_l1, ts_l2],
             });
           },
           Instruction::SliceSub { slice, start, len, dest, .. } => {
@@ -5203,41 +5014,11 @@ fn compile_grouped_function_chip<B: WitnessField>(
         VOp::Alloc { width, addr_col } => {
           compiled_ops.push(CompiledOp::Alloc { width, addr_col });
         },
-        VOp::Read { width, cur_ts, dest_cols, t_prev_col, limb_cols } => {
-          let limbs_sum = main_var(limb_cols[0])
-            + pow2_16.clone() * main_var(limb_cols[1])
-            + pow2_32.clone() * main_var(limb_cols[2]);
-          constraints.push(
-            sel_expr.clone()
-              * (cur_ts.to_expr()
-                - main_var(t_prev_col)
-                - constant(1)
-                - limbs_sum),
-          );
-          compiled_ops.push(CompiledOp::Read {
-            width,
-            dest_cols,
-            t_prev_col,
-            limb_cols,
-          });
+        VOp::Read { width, dest_cols } => {
+          compiled_ops.push(CompiledOp::Read { width, dest_cols });
         },
-        VOp::Write { width, cur_ts, old_cols, t_prev_col, limb_cols } => {
-          let limbs_sum = main_var(limb_cols[0])
-            + pow2_16.clone() * main_var(limb_cols[1])
-            + pow2_32.clone() * main_var(limb_cols[2]);
-          constraints.push(
-            sel_expr.clone()
-              * (cur_ts.to_expr()
-                - main_var(t_prev_col)
-                - constant(1)
-                - limbs_sum),
-          );
-          compiled_ops.push(CompiledOp::Write {
-            width,
-            old_cols,
-            t_prev_col,
-            limb_cols,
-          });
+        VOp::Write { width } => {
+          compiled_ops.push(CompiledOp::Write { width });
         },
         VOp::AllocSlice {
           width,
@@ -5286,13 +5067,10 @@ fn compile_grouped_function_chip<B: WitnessField>(
           base,
           len,
           index,
-          cur_ts,
           idx_limb_cols,
           rem_limb_cols,
           eff_addr_col,
           dest_cols,
-          t_prev_col,
-          ts_limb_cols,
         } => {
           let idx_sum = main_var(idx_limb_cols[0])
             + pow2_16.clone() * main_var(idx_limb_cols[1])
@@ -5300,9 +5078,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
           let rem_sum = main_var(rem_limb_cols[0])
             + pow2_16.clone() * main_var(rem_limb_cols[1])
             + pow2_32.clone() * main_var(rem_limb_cols[2]);
-          let ts_sum = main_var(ts_limb_cols[0])
-            + pow2_16.clone() * main_var(ts_limb_cols[1])
-            + pow2_32.clone() * main_var(ts_limb_cols[2]);
           constraints.push(sel_expr.clone() * (index.to_expr() - idx_sum));
           constraints.push(
             sel_expr.clone()
@@ -5311,13 +5086,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
           constraints.push(
             sel_expr.clone()
               * (main_var(eff_addr_col) - base.to_expr() - index.to_expr()),
-          );
-          constraints.push(
-            sel_expr.clone()
-              * (cur_ts.to_expr()
-                - main_var(t_prev_col)
-                - constant(1)
-                - ts_sum),
           );
           compiled_ops.push(CompiledOp::SliceRead {
             width,
@@ -5328,8 +5096,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
             rem_limb_cols,
             eff_addr_col,
             dest_cols,
-            t_prev_col,
-            ts_limb_cols,
           });
         },
         VOp::SliceWrite {
@@ -5337,13 +5103,9 @@ fn compile_grouped_function_chip<B: WitnessField>(
           base,
           len,
           index,
-          cur_ts,
           idx_limb_cols,
           rem_limb_cols,
           eff_addr_col,
-          old_cols,
-          t_prev_col,
-          ts_limb_cols,
         } => {
           let idx_sum = main_var(idx_limb_cols[0])
             + pow2_16.clone() * main_var(idx_limb_cols[1])
@@ -5351,9 +5113,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
           let rem_sum = main_var(rem_limb_cols[0])
             + pow2_16.clone() * main_var(rem_limb_cols[1])
             + pow2_32.clone() * main_var(rem_limb_cols[2]);
-          let ts_sum = main_var(ts_limb_cols[0])
-            + pow2_16.clone() * main_var(ts_limb_cols[1])
-            + pow2_32.clone() * main_var(ts_limb_cols[2]);
           constraints.push(sel_expr.clone() * (index.to_expr() - idx_sum));
           constraints.push(
             sel_expr.clone()
@@ -5363,13 +5122,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
             sel_expr.clone()
               * (main_var(eff_addr_col) - base.to_expr() - index.to_expr()),
           );
-          constraints.push(
-            sel_expr.clone()
-              * (cur_ts.to_expr()
-                - main_var(t_prev_col)
-                - constant(1)
-                - ts_sum),
-          );
           compiled_ops.push(CompiledOp::SliceWrite {
             width,
             base,
@@ -5378,9 +5130,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
             idx_limb_cols,
             rem_limb_cols,
             eff_addr_col,
-            old_cols,
-            t_prev_col,
-            ts_limb_cols,
           });
         },
         VOp::SliceSub {
@@ -5684,10 +5433,27 @@ fn compile_grouped_function_chip<B: WitnessField>(
         });
         break;
       }
+      let inline_const_mux = |slot: usize| -> Option<AffineExpr> {
+        if !rem.iter().all(|&li| vlookups[li].args[slot].as_const().is_some()) {
+          return None;
+        }
+        let mut lin = AffineExpr::zero();
+        for &li in &rem {
+          let c = vlookups[li].args[slot].as_const().unwrap();
+          if c != Val::ZERO {
+            lin = lin.add(&vlookups[li].enable.scale(c));
+          }
+        }
+        (lin.terms.len() <= MAX_LINEAR_MUX_TERMS).then_some(lin)
+      };
+
       let mut new_mux_needed = 0usize;
       for slot in 0..arity {
         let first_arg = &vlookups[rem[0]].args[slot];
         if rem.iter().all(|&li| &vlookups[li].args[slot] == first_arg) {
+          continue;
+        }
+        if inline_const_mux(slot).is_some() {
           continue;
         }
         let mut key: MuxKey = rem
@@ -5723,6 +5489,10 @@ fn compile_grouped_function_chip<B: WitnessField>(
           let first_arg = &vlookups[rem[0]].args[slot];
           if rem.iter().all(|&li| &vlookups[li].args[slot] == first_arg) {
             merged_args.push(first_arg.to_expr());
+            continue;
+          }
+          if let Some(lin) = inline_const_mux(slot) {
+            merged_args.push(lin.to_expr());
             continue;
           }
           let mut key: MuxKey = rem
@@ -5855,42 +5625,22 @@ fn compile_grouped_function_chip<B: WitnessField>(
     let read_sites = sites
       .read_sites
       .into_iter()
-      .map(|(pc, width, sel, value_cols, t_prev_col, limb_cols)| {
-        ReadSiteLayout {
-          pc,
-          width,
-          enable_col: sel.remap_cols(&phys_map).primary_col(ms_phys),
-          value_cols: value_cols.into_iter().map(|c| phys_map[c]).collect(),
-          t_prev_col: phys_map[t_prev_col],
-          limb_cols: [
-            phys_map[limb_cols[0]],
-            phys_map[limb_cols[1]],
-            phys_map[limb_cols[2]],
-          ],
-          ts_next_col: ts_next_fallback,
-        }
+      .map(|(pc, width, sel, value_cols)| ReadSiteLayout {
+        pc,
+        width,
+        enable_col: sel.remap_cols(&phys_map).primary_col(ms_phys),
+        value_cols: value_cols.into_iter().map(|c| phys_map[c]).collect(),
+        ts_next_col: ts_next_fallback,
       })
       .collect();
     let write_sites = sites
       .write_sites
       .into_iter()
-      .map(|(pc, width, sel, old_value_cols, t_prev_col, limb_cols)| {
-        WriteSiteLayout {
-          pc,
-          width,
-          enable_col: sel.remap_cols(&phys_map).primary_col(ms_phys),
-          old_value_cols: old_value_cols
-            .into_iter()
-            .map(|c| phys_map[c])
-            .collect(),
-          t_prev_col: phys_map[t_prev_col],
-          limb_cols: [
-            phys_map[limb_cols[0]],
-            phys_map[limb_cols[1]],
-            phys_map[limb_cols[2]],
-          ],
-          ts_next_col: ts_next_fallback,
-        }
+      .map(|(pc, width, sel)| WriteSiteLayout {
+        pc,
+        width,
+        enable_col: sel.remap_cols(&phys_map).primary_col(ms_phys),
+        ts_next_col: ts_next_fallback,
       })
       .collect();
     let alloc_slice_sites = sites
@@ -5930,8 +5680,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
           rem_limb_cols,
           eff_addr_col,
           value_cols,
-          t_prev_col,
-          ts_limb_cols,
         )| SliceReadSiteLayout {
           pc,
           width,
@@ -5948,12 +5696,6 @@ fn compile_grouped_function_chip<B: WitnessField>(
           ],
           eff_addr_col: phys_map[eff_addr_col],
           value_cols: value_cols.into_iter().map(|c| phys_map[c]).collect(),
-          t_prev_col: phys_map[t_prev_col],
-          ts_limb_cols: [
-            phys_map[ts_limb_cols[0]],
-            phys_map[ts_limb_cols[1]],
-            phys_map[ts_limb_cols[2]],
-          ],
           ts_next_col: ts_next_fallback,
         },
       )
@@ -5961,18 +5703,8 @@ fn compile_grouped_function_chip<B: WitnessField>(
     let slice_write_sites = sites
       .slice_write_sites
       .into_iter()
-      .map(
-        |(
-          pc,
-          width,
-          sel,
-          idx_limb_cols,
-          rem_limb_cols,
-          eff_addr_col,
-          old_value_cols,
-          t_prev_col,
-          ts_limb_cols,
-        )| SliceWriteSiteLayout {
+      .map(|(pc, width, sel, idx_limb_cols, rem_limb_cols, eff_addr_col)| {
+        SliceWriteSiteLayout {
           pc,
           width,
           enable_col: sel.remap_cols(&phys_map).primary_col(ms_phys),
@@ -5987,19 +5719,9 @@ fn compile_grouped_function_chip<B: WitnessField>(
             phys_map[rem_limb_cols[2]],
           ],
           eff_addr_col: phys_map[eff_addr_col],
-          old_value_cols: old_value_cols
-            .into_iter()
-            .map(|c| phys_map[c])
-            .collect(),
-          t_prev_col: phys_map[t_prev_col],
-          ts_limb_cols: [
-            phys_map[ts_limb_cols[0]],
-            phys_map[ts_limb_cols[1]],
-            phys_map[ts_limb_cols[2]],
-          ],
           ts_next_col: ts_next_fallback,
-        },
-      )
+        }
+      })
       .collect();
     let slice_sub_sites = sites
       .slice_sub_sites
@@ -6401,7 +6123,7 @@ fn populate_function_row<B: WitnessField>(
           row[*addr_col] = Val::from_usize(ev.addr);
           cur_ts = Some(ts + 1);
         },
-        CompiledOp::Read { width, dest_cols, t_prev_col, limb_cols } => {
+        CompiledOp::Read { width, dest_cols } => {
           let ev_idx = *direct_ram_events
             .get(ram_cursor)
             .ok_or("missing direct RAM event for Read")?;
@@ -6419,14 +6141,9 @@ fn populate_function_row<B: WitnessField>(
           for (&col, &val) in dest_cols.iter().zip(ev.old_words) {
             row[col] = B::into_stark(val);
           }
-          let limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
-          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
-          row[limb_cols[0]] = Val::from_u64(limbs[0]);
-          row[limb_cols[1]] = Val::from_u64(limbs[1]);
-          row[limb_cols[2]] = Val::from_u64(limbs[2]);
           cur_ts = Some(ts + 1);
         },
-        CompiledOp::Write { width, old_cols, t_prev_col, limb_cols } => {
+        CompiledOp::Write { width } => {
           let ev_idx = *direct_ram_events
             .get(ram_cursor)
             .ok_or("missing direct RAM event for Write")?;
@@ -6443,14 +6160,6 @@ fn populate_function_row<B: WitnessField>(
           {
             return Err("RAM log mismatch at Write".into());
           }
-          for (&col, &val) in old_cols.iter().zip(ev.old_words) {
-            row[col] = B::into_stark(val);
-          }
-          let limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
-          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
-          row[limb_cols[0]] = Val::from_u64(limbs[0]);
-          row[limb_cols[1]] = Val::from_u64(limbs[1]);
-          row[limb_cols[2]] = Val::from_u64(limbs[2]);
           cur_ts = Some(ts + 1);
         },
         CompiledOp::AllocSlice {
@@ -6506,8 +6215,6 @@ fn populate_function_row<B: WitnessField>(
           rem_limb_cols,
           eff_addr_col,
           dest_cols,
-          t_prev_col,
-          ts_limb_cols,
         } => {
           let base_u64 = base.eval(row).as_canonical_u64();
           let len_u64 = len.eval(row).as_canonical_u64();
@@ -6549,11 +6256,6 @@ fn populate_function_row<B: WitnessField>(
           for (&col, &val) in dest_cols.iter().zip(ev.old_words) {
             row[col] = B::into_stark(val);
           }
-          let ts_limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
-          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
-          for i in 0..3 {
-            row[ts_limb_cols[i]] = Val::from_u64(ts_limbs[i]);
-          }
           cur_ts = Some(ts + 1);
         },
         CompiledOp::SliceWrite {
@@ -6564,9 +6266,6 @@ fn populate_function_row<B: WitnessField>(
           idx_limb_cols,
           rem_limb_cols,
           eff_addr_col,
-          old_cols,
-          t_prev_col,
-          ts_limb_cols,
         } => {
           let base_u64 = base.eval(row).as_canonical_u64();
           let len_u64 = len.eval(row).as_canonical_u64();
@@ -6604,14 +6303,6 @@ fn populate_function_row<B: WitnessField>(
             || u64::try_from(ev.addr).ok() != Some(eff_addr)
           {
             return Err("RAM log mismatch at SliceWrite".into());
-          }
-          for (&col, &val) in old_cols.iter().zip(ev.old_words) {
-            row[col] = B::into_stark(val);
-          }
-          let ts_limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
-          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
-          for i in 0..3 {
-            row[ts_limb_cols[i]] = Val::from_u64(ts_limbs[i]);
           }
           cur_ts = Some(ts + 1);
         },
@@ -6857,7 +6548,7 @@ fn record_u48_limbs(
   range16_counts: &mut [u64],
   label: &str,
 ) -> Result<[u64; 3], String> {
-  if val >= MAX_TS_DELTA_EXCLUSIVE {
+  if val >= MAX_SLICE_U48_EXCLUSIVE {
     return Err(format!("{label} value {val} exceeds 48 bits"));
   }
   let l0 = val & 0xffff;
@@ -6867,19 +6558,6 @@ fn record_u48_limbs(
   range16_counts[l1 as usize] += 1;
   range16_counts[l2 as usize] += 1;
   Ok([l0, l1, l2])
-}
-
-fn record_ts_delta_limbs(
-  cur_ts: u64,
-  prev_ts: u64,
-  range16_counts: &mut [u64],
-) -> Result<[u64; 3], String> {
-  if cur_ts <= prev_ts {
-    return Err(format!(
-      "RAM timestamp did not strictly increase: prev_ts={prev_ts}, cur_ts={cur_ts}"
-    ));
-  }
-  record_u48_limbs(cur_ts - prev_ts - 1, range16_counts, "RAM timestamp delta")
 }
 
 fn populate_rom_trace<B: WitnessField>(
@@ -6917,51 +6595,151 @@ fn populate_rom_trace<B: WitnessField>(
   Ok(RowMajorMatrix::new(values, width))
 }
 
-fn populate_alloc_trace<B: WitnessField>(
+fn populate_mem_trace<B: WitnessField>(
   record: &Execution<B>,
   payload_width: usize,
+  ev_indices: &[usize],
+  range16_counts: &mut [u64],
 ) -> Result<RowMajorMatrix<Val>, String> {
-  let len = record.ram.bucket(payload_width).map_or(0, RamBucket::len);
-  if len == 0 {
-    return Ok(RowMajorMatrix::new(Vec::new(), 2));
+  let col_width =
+    payload_width.checked_add(7).ok_or("MEM_TRACE width overflow")?;
+  let total = ev_indices.len();
+  if total == 0 {
+    return Ok(RowMajorMatrix::new(Vec::new(), col_width));
   }
-  let height =
-    len.checked_next_power_of_two().ok_or("ALLOC height overflow")?;
-  let mut values =
-    Val::zero_vec(height.checked_mul(2).ok_or("ALLOC size overflow")?);
-  for addr in 0..len {
-    values[addr * 2] = Val::ONE;
-    values[addr * 2 + 1] = Val::from_usize(addr);
-  }
-  Ok(RowMajorMatrix::new(values, 2))
-}
+  let num_cells = record.ram.bucket(payload_width).map_or(0, RamBucket::len);
+  let headers = record.ram.log().headers();
 
-fn populate_ram_final_trace<B: WitnessField>(
-  record: &Execution<B>,
-  payload_width: usize,
-) -> Result<RowMajorMatrix<Val>, String> {
-  let width = payload_width + 3;
-  let Some(bucket) = record.ram.bucket(payload_width) else {
-    return Ok(RowMajorMatrix::new(Vec::new(), width));
-  };
-  let len = bucket.len();
-  if len == 0 {
-    return Ok(RowMajorMatrix::new(Vec::new(), width));
+  // Linear O(N) counting sort by `addr`: events for the same `addr` are already
+  // appended to `record.ram.log()` in strictly increasing `ts` order, so stable
+  // bucket scatter yields exact `(addr, ts)` sorted order in O(N) time.
+  let mut counts = vec![0usize; num_cells];
+  for &ev_idx in ev_indices {
+    let addr = headers[ev_idx].addr;
+    if addr >= num_cells {
+      return Err(format!(
+        "MEM_TRACE<{payload_width}>: event addr {addr} >= allocated cells {num_cells}"
+      ));
+    }
+    counts[addr] += 1;
   }
+  let mut offsets = vec![0usize; num_cells];
+  let mut running = 0usize;
+  for addr in 0..num_cells {
+    offsets[addr] = running;
+    running += counts[addr];
+  }
+  debug_assert_eq!(running, total);
+
+  let mut sorted_indices = vec![0usize; total];
+  for &ev_idx in ev_indices {
+    let addr = headers[ev_idx].addr;
+    let pos = offsets[addr];
+    sorted_indices[pos] = ev_idx;
+    offsets[addr] = pos + 1;
+  }
+
   let height =
-    len.checked_next_power_of_two().ok_or("RAM_FINAL height overflow")?;
-  let mut values =
-    Val::zero_vec(height.checked_mul(width).ok_or("RAM_FINAL size overflow")?);
-  for (addr, last_ts, words) in bucket.iter() {
-    let row = &mut values[addr * width..(addr + 1) * width];
+    total.checked_next_power_of_two().ok_or("MEM_TRACE height overflow")?;
+  let mut values = Val::zero_vec(
+    height.checked_mul(col_width).ok_or("MEM_TRACE size overflow")?,
+  );
+
+  let mut prev_addr = 0usize;
+  let mut prev_ts = 0u64;
+  let mut prev_row_base = 0usize;
+
+  for (row_idx, &ev_idx) in sorted_indices.iter().enumerate() {
+    let ev =
+      record.ram.log().get(ev_idx).ok_or("RAM log index out of bounds")?;
+    if ev.cur_ts >= MAX_CLOCK_EXCLUSIVE {
+      return Err(format!(
+        "MEM_TRACE<{payload_width}>: timestamp {} exceeds 32-bit bound",
+        ev.cur_ts
+      ));
+    }
+    let (is_read, is_write, d0, d1) = if row_idx == 0 {
+      if ev.addr != 0 || ev.kind != RamOpKind::Alloc {
+        return Err(format!(
+          "MEM_TRACE<{payload_width}>: first row must be Alloc at addr 0 (got {:?} at addr {})",
+          ev.kind, ev.addr
+        ));
+      }
+      (Val::ZERO, Val::ZERO, 0u64, 0u64)
+    } else {
+      match ev.kind {
+        RamOpKind::Alloc => {
+          if ev.addr != prev_addr + 1 {
+            return Err(format!(
+              "MEM_TRACE<{payload_width}>: Alloc addr {} does not follow prev_addr {}",
+              ev.addr, prev_addr
+            ));
+          }
+          (Val::ZERO, Val::ZERO, 0u64, 0u64)
+        },
+        RamOpKind::Read | RamOpKind::Write => {
+          if ev.addr != prev_addr {
+            return Err(format!(
+              "MEM_TRACE<{payload_width}>: {:?} addr {} does not match prev_addr {}",
+              ev.kind, ev.addr, prev_addr
+            ));
+          }
+          if ev.cur_ts <= prev_ts {
+            return Err(format!(
+              "MEM_TRACE<{payload_width}>: non-increasing timestamp prev_ts={prev_ts}, cur_ts={}",
+              ev.cur_ts
+            ));
+          }
+          let diff = ev.cur_ts - prev_ts - 1;
+          if diff >= MAX_CLOCK_EXCLUSIVE {
+            return Err(format!(
+              "MEM_TRACE<{payload_width}>: timestamp delta {diff} exceeds 32-bit bound"
+            ));
+          }
+          let d0 = diff & 0xffff;
+          let d1 = diff >> 16;
+          range16_counts[d0 as usize] += 1;
+          range16_counts[d1 as usize] += 1;
+          if ev.kind == RamOpKind::Read {
+            let prev_vals =
+              &values[prev_row_base + 7..prev_row_base + col_width];
+            for (j, (&prev_v, &w)) in
+              prev_vals.iter().zip(ev.new_words).enumerate()
+            {
+              if prev_v != B::into_stark(w) {
+                return Err(format!(
+                  "MEM_TRACE<{payload_width}>: Read value mismatch at addr {}, word {j}",
+                  ev.addr
+                ));
+              }
+            }
+            (Val::ONE, Val::ZERO, d0, d1)
+          } else {
+            (Val::ZERO, Val::ONE, d0, d1)
+          }
+        },
+      }
+    };
+
+    let base = row_idx * col_width;
+    let row = &mut values[base..base + col_width];
     row[0] = Val::ONE;
-    row[1] = Val::from_usize(addr);
-    row[2] = Val::from_u64(last_ts);
-    for (dst, &w) in row[3..].iter_mut().zip(words) {
+    row[1] = Val::from_usize(ev.addr);
+    row[2] = Val::from_u64(ev.cur_ts);
+    row[3] = is_read;
+    row[4] = is_write;
+    row[5] = Val::from_u64(d0);
+    row[6] = Val::from_u64(d1);
+    for (dst, &w) in row[7..].iter_mut().zip(ev.new_words) {
       *dst = B::into_stark(w);
     }
+
+    prev_addr = ev.addr;
+    prev_ts = ev.cur_ts;
+    prev_row_base = base;
   }
-  Ok(RowMajorMatrix::new(values, width))
+
+  Ok(RowMajorMatrix::new(values, col_width))
 }
 
 fn populate_slice_init_trace<B: WitnessField>(

@@ -431,17 +431,18 @@ fn sixteen_arm_match_shares_columns_merges_lookups_and_proves_verifies() {
     c.main_width, c.num_lookups, c.stage_2_width, c.graph.max_constraint_degree
   );
 
-  // Without optimization, 16 arms x (Read(2)=7 + Write(2)=7 + SliceRead(1)=14
-  // + Mul=1 + Call=2 + Add/Sub=4 + Branch=4) + entry(~14) + join(~18) > 650 cols,
-  // and 16 arms x (5 + 5 + 11 + 1) + entry(5) + recv(1) = 358 lookups!
+  // Without optimization + Sorted `<MEM_TRACE:w>`, 16 arms x (Read(2) + Write(2)
+  // + SliceRead(1) + Mul + Call + Add/Sub + Branch) + entry + join > 650 cols
+  // and 358 lookups; with Sorted `<MEM_TRACE:w>` + column sharing + lookup
+  // merging + linear `op` muxing, collapses to 46 cols and 14 lookups!
   assert!(
-    c.main_width < 110,
-    "expected >5.5x column sharing on 16-arm match, got main_width={}",
+    c.main_width < 60,
+    "expected <60 cols on 16-arm match with Sorted RAM, got main_width={}",
     c.main_width
   );
   assert!(
-    c.num_lookups < 35,
-    "expected >10x lookup merging on 16-arm match, got num_lookups={}",
+    c.num_lookups <= 16,
+    "expected <=16 lookups on 16-arm match with Sorted RAM, got num_lookups={}",
     c.num_lookups
   );
   for (ci, circ) in backend.system().circuits.iter().enumerate() {
@@ -453,21 +454,13 @@ fn sixteen_arm_match_shares_columns_merges_lookups_and_proves_verifies() {
     );
   }
 
-  // Verify ALL 16 Read sites share the exact same physical columns!
+  // Verify ALL 16 Read sites share the exact same physical `value_cols`!
   assert_eq!(layout.read_sites.len(), 16);
   let r0 = &layout.read_sites[0];
   for (i, ri) in layout.read_sites.iter().enumerate().skip(1) {
     assert_eq!(
-      ri.t_prev_col, r0.t_prev_col,
-      "arm {i} Read should share t_prev_col with arm 0"
-    );
-    assert_eq!(
       ri.value_cols, r0.value_cols,
       "arm {i} Read should share value_cols with arm 0"
-    );
-    assert_eq!(
-      ri.limb_cols, r0.limb_cols,
-      "arm {i} Read should share limb_cols with arm 0"
     );
   }
 
@@ -521,13 +514,13 @@ fn non_exhaustive_sixteen_arm_match_and_affine_arithmetic_compactness() {
     c.main_width, c.num_lookups, c.stage_2_width, c.graph.max_constraint_degree
   );
   assert!(
-    c.main_width < 130,
-    "expected >5x reduction on non-exhaustive 16-arm match, got main_width={}",
+    c.main_width < 80,
+    "expected <80 cols on non-exhaustive 16-arm match with Sorted RAM, got main_width={}",
     c.main_width
   );
   assert!(
-    c.num_lookups < 35,
-    "expected >10x lookup reduction on non-exhaustive 16-arm match, got {}",
+    c.num_lookups <= 16,
+    "expected <=16 lookups on non-exhaustive 16-arm match with Sorted RAM, got {}",
     c.num_lookups
   );
   assert!(c.graph.max_constraint_degree <= 3);
@@ -816,24 +809,28 @@ fn ixcc_fbip_list_and_array_fixture_width_and_lookup_reductions() {
     FixtureCheck {
       label: "ixcc_fbip_list",
       bytes: include_bytes!("fixtures/ixcc_fbip_list.ixa"),
-      // 93 functions (3 size-class CellS/M/L runtime + 47 8-bit PrimSpec fns):
-      // rt_rc_dec dispatcher = 16 cols (down from 89), rt_ensure_unique = 22 (down from 331).
-      max_total_main: 2950,
-      max_chip_main: 140,
-      max_rc_dec_main: 20,
-      max_ensure_unique_main: 28,
-      max_total_lookups: 920,
+      // 93 functions (3 size-class CellS/M/L runtime + 47 8-bit PrimSpec fns)
+      // with offloaded Sorted `<MEM_TRACE:w>` + unified 1-lookup `RAM` bus:
+      // total_main=2229 (down from 2819), total_lookups=525 (down from 875),
+      // max_main=103 (down from 132), rt_rc_dec=15, rt_ensure_unique=21.
+      max_total_main: 2300,
+      max_chip_main: 110,
+      max_rc_dec_main: 18,
+      max_ensure_unique_main: 24,
+      max_total_lookups: 560,
       prove_cases: &[("main0", 5, 20), ("main1", 5, 35)],
     },
     FixtureCheck {
       label: "ixcc_fbip_array",
       bytes: include_bytes!("fixtures/ixcc_fbip_array.ixa"),
-      // 93 functions (3 size-class CellS/M/L runtime + 47 8-bit PrimSpec fns).
-      max_total_main: 2800,
-      max_chip_main: 130,
-      max_rc_dec_main: 20,
-      max_ensure_unique_main: 28,
-      max_total_lookups: 860,
+      // 93 functions (3 size-class CellS/M/L runtime + 47 8-bit PrimSpec fns):
+      // total_main=2124 (down from 2601), total_lookups=516 (down from 790),
+      // max_main=103 (down from 111), rt_rc_dec=15, rt_ensure_unique=21.
+      max_total_main: 2200,
+      max_chip_main: 110,
+      max_rc_dec_main: 18,
+      max_ensure_unique_main: 24,
+      max_total_lookups: 550,
       prove_cases: &[
         ("main0", 4, 1_944_323_620_504_734_340),
         ("main1", 4, 2_106_795_716_588_200_736),
@@ -911,7 +908,10 @@ fn ixcc_fbip_list_and_array_fixture_width_and_lookup_reductions() {
 }
 
 /// Helper: 4-arm exhaustive match where every arm performs a `Read` of cell `p`
-/// (after an entry `Alloc(10)` + `Write(99)`) and calls `bump(q, arm_const)`.
+/// (after an entry `Alloc(10)` + `Write(99)`) and calls `bump(q, x + (arm+1)*100)`.
+/// Passing the dynamic non-constant `AffineExpr` `x + (arm+1)*100` ensures the
+/// merged `CALL bump` lookup allocates a real pooled `mux_col` so adversarial
+/// mux-column tampering can be directly tested!
 fn four_arm_shared_ram_and_call_program() -> Program {
   // fn 0: mut fn bump(q: MutPtr<Field>, delta: Field) -> Field
   let bump = Function {
@@ -928,37 +928,42 @@ fn four_arm_shared_ram_and_call_program() -> Program {
     ],
   };
 
-  // fn 1: mut fn four_arms(tag: Field) -> Field
-  //   r1 = 10 -> r2 = alloc(Field, [r1])     // t=1 -> 2, addr=0, val=10
-  //   r3 = 99 -> write(Field, r2, [r3])      // t=2 -> 3, addr=0, val=99
-  //   r4 = 5  -> r5 = alloc(Field, [r4])     // t=3 -> 4, addr=1, val=5
+  // fn 1: mut fn four_arms(tag: Field, x: Field) -> Field
+  //   r2 = 10 -> r3 = alloc(Field, [r2])     // t=1 -> 2, addr=0, val=10
+  //   r4 = 99 -> write(Field, r3, [r4])      // t=2 -> 3, addr=0, val=99
+  //   r5 = 5  -> r6 = alloc(Field, [r5])     // t=3 -> 4, addr=1, val=5
   //   match tag:
-  //     0: r6 = read(r2); r7 = 100; r8 = bump(r5, r7); r9 = r6 + r8; ret r9
-  //     1: r10 = read(r2); r11 = 200; r12 = bump(r5, r11); r13 = r10 + r12; ret r13
-  //     2: r14 = read(r2); r15 = 300; r16 = bump(r5, r15); r17 = r14 + r16; ret r17
-  //     3: r18 = read(r2); r19 = 400; r20 = bump(r5, r19); r21 = r18 + r20; ret r21
+  //     arm in 0..4:
+  //       rv = read(r3); cv = (arm+1)*100; dv = x + cv; bv = bump(r6, dv); ret rv + bv
   //     _: fail
   let mut code = vec![
-    Op::Literal { dest: 1, value: 10 },
-    Op::Alloc { r#type: Type::Field, values: vec![1], dest: 2 },
-    Op::Literal { dest: 3, value: 99 },
-    Op::Write { r#type: Type::Field, pointer: 2, values: vec![3] },
-    Op::Literal { dest: 4, value: 5 },
-    Op::Alloc { r#type: Type::Field, values: vec![4], dest: 5 },
+    Op::Literal { dest: 2, value: 10 },
+    Op::Alloc { r#type: Type::Field, values: vec![2], dest: 3 },
+    Op::Literal { dest: 4, value: 99 },
+    Op::Write { r#type: Type::Field, pointer: 3, values: vec![4] },
+    Op::Literal { dest: 5, value: 5 },
+    Op::Alloc { r#type: Type::Field, values: vec![5], dest: 6 },
   ];
   let mut branch_pcs = Vec::new();
-  let mut next_reg = 6usize;
+  let mut next_reg = 7usize;
   for arm in 0u64..4 {
     branch_pcs.push(code.len());
     code.push(Op::Branch { tests: vec![(0, arm)], otherwise: 0 });
     let rv = next_reg;
     let cv = next_reg + 1;
-    let bv = next_reg + 2;
-    let out = next_reg + 3;
-    next_reg += 4;
-    code.push(Op::Read { r#type: Type::Field, pointer: 2, dest: vec![rv] });
+    let dv = next_reg + 2;
+    let bv = next_reg + 3;
+    let out = next_reg + 4;
+    next_reg += 5;
+    code.push(Op::Read { r#type: Type::Field, pointer: 3, dest: vec![rv] });
     code.push(Op::Literal { dest: cv, value: (arm + 1) * 100 });
-    code.push(Op::Call { function: 0, args: vec![5, cv], dest: vec![bv] });
+    code.push(Op::Binary {
+      dest: dv,
+      operator: Binary::Add,
+      left: 1,
+      right: cv,
+    });
+    code.push(Op::Call { function: 0, args: vec![6, dv], dest: vec![bv] });
     code.push(Op::Binary {
       dest: out,
       operator: Binary::Add,
@@ -978,7 +983,7 @@ fn four_arm_shared_ram_and_call_program() -> Program {
 
   let four_arms = Function {
     name: "four_arms".into(),
-    params: vec![Type::Field],
+    params: vec![Type::Field, Type::Field],
     result: Type::Field,
     registers: next_reg,
     is_mutable: true,
@@ -990,87 +995,176 @@ fn four_arm_shared_ram_and_call_program() -> Program {
     vec![Entry {
       name: "four_arms".into(),
       function: 1,
-      inputs: vec![IoType::Field],
+      inputs: vec![IoType::Field, IoType::Field],
       output: Some(IoType::Field),
     }],
   )
 }
 
 #[test]
-fn adversarial_shared_ram_t_prev_and_value_tampering_rejected() {
+fn unified_mutually_exclusive_ram_ops_merge_into_one_lookup_with_linear_op() {
+  // 4-arm exhaustive switch where mutually exclusive arms perform Alloc (op=0),
+  // Read (op=1), Write (op=2), and SliceRead (op=1) on width-1 RAM.
+  // All 4 mutually exclusive RAM lookups MUST merge into ONE RAM lookup with
+  // 0 extra mux column for the constant `op` position!
+  let prog = make_program(
+    vec![Function {
+      name: "mixed_ram_arms".into(),
+      params: vec![Type::Field, Type::Field],
+      result: Type::Field,
+      registers: 16,
+      is_mutable: true,
+      code: vec![
+        // Entry: p = alloc(10), s = alloc_slice(init=20, len=2)
+        Op::Literal { dest: 2, value: 10 },
+        Op::Alloc { r#type: Type::Field, values: vec![2], dest: 3 },
+        Op::Literal { dest: 4, value: 20 },
+        Op::Literal { dest: 5, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![4],
+          len: 5,
+          dest: vec![6, 7],
+        },
+        // arm 0: Alloc(x) -> ret x
+        Op::Branch { tests: vec![(0, 0)], otherwise: 8 },
+        Op::Alloc { r#type: Type::Field, values: vec![1], dest: 8 },
+        Op::Ret { value: vec![1] },
+        // arm 1: Read(p) -> ret val
+        Op::Branch { tests: vec![(0, 1)], otherwise: 11 },
+        Op::Read { r#type: Type::Field, pointer: 3, dest: vec![9] },
+        Op::Ret { value: vec![9] },
+        // arm 2: Write(p, x) -> ret x
+        Op::Branch { tests: vec![(0, 2)], otherwise: 14 },
+        Op::Write { r#type: Type::Field, pointer: 3, values: vec![1] },
+        Op::Ret { value: vec![1] },
+        // arm 3: SliceRead(s, 1) -> ret val
+        Op::Branch { tests: vec![(0, 3)], otherwise: 18 },
+        Op::Literal { dest: 10, value: 1 },
+        Op::SliceRead {
+          r#type: Type::Field,
+          slice: vec![6, 7],
+          index: 10,
+          dest: vec![11],
+        },
+        Op::Ret { value: vec![11] },
+        Op::Fail { message: "bad tag".into() },
+      ],
+    }],
+    vec![Entry {
+      name: "mixed_ram_arms".into(),
+      function: 0,
+      inputs: vec![IoType::Field, IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_params()).unwrap();
+  let c = &backend.system().circuits[0];
+  assert!(c.graph.max_constraint_degree <= 3);
+  // Lookups: 1 recv + 1 entry Alloc RAM + 1 entry AllocSlice SLICE_INIT +
+  // 1 MERGED arm RAM (Alloc+Read+Write+SliceRead!) + 6 SliceRead bounds RANGE16 = 10!
+  assert_eq!(
+    c.num_lookups, 10,
+    "expected all 4 mutually exclusive Alloc/Read/Write/SliceRead ops to merge into 1 RAM lookup"
+  );
+
+  for (tag, x, expected) in
+    [(0u64, 77u64, 77u64), (1, 77, 10), (2, 77, 77), (3, 77, 20)]
+  {
+    let rec = prog.execute("mixed_ram_arms", vec![tag, x]).unwrap();
+    assert_eq!(rec.output, vec![expected]);
+    let proof = backend.prove("mixed_ram_arms", &[tag, x], &rec).unwrap();
+    backend
+      .verify("mixed_ram_arms", &[tag, x], &[expected], rec.final_clock, &proof)
+      .unwrap();
+    assert!(
+      backend
+        .verify(
+          "mixed_ram_arms",
+          &[tag, x],
+          &[expected + 1],
+          rec.final_clock,
+          &proof
+        )
+        .is_err()
+    );
+  }
+}
+
+#[test]
+fn adversarial_shared_ram_and_mem_trace_tampering_rejected() {
   let prog = four_arm_shared_ram_and_call_program().check().unwrap();
   let backend =
     MutableStarkBackend::new_below_floor(&prog, fast_params()).unwrap();
 
   let layout = backend.function_layout(1).unwrap();
   assert_eq!(layout.read_sites.len(), 4);
-  // Confirm the 4 arm Read sites genuinely SHARE physical RAM columns!
+  // Confirm the 4 arm Read sites genuinely SHARE physical `value_cols`!
   let r0 = &layout.read_sites[0];
   for (i, ri) in layout.read_sites.iter().enumerate().skip(1) {
-    assert_eq!(ri.t_prev_col, r0.t_prev_col, "arm {i} shares t_prev_col");
     assert_eq!(ri.value_cols, r0.value_cols, "arm {i} shares value_cols");
-    assert_eq!(ri.limb_cols, r0.limb_cols, "arm {i} shares limb_cols");
   }
-  // Confirm lookups were merged: unmerged would be 1 recv + 2*2 allocs + 5 write
-  // + 4*(5 read + 1 call) = 34 lookups; merged is 1 + 4 + 5 + 5 + 1 = 16 lookups!
+  // With Sorted `<MEM_TRACE:1>`, lookups collapse from 16 (Spice) down to 6:
+  // 1 recv + 2 entry Alloc + 1 entry Write + 1 merged arm Read + 1 merged arm Call!
   let circ = &backend.system().circuits[1];
-  assert!(
-    circ.num_lookups <= 17,
-    "expected merged lookups <= 17, got {}",
+  assert_eq!(
+    circ.num_lookups, 6,
+    "expected 6 total lookups on four_arms with Sorted RAM, got {}",
     circ.num_lookups
   );
 
-  // Honest execution of arm 0: read(addr 0)=99 + bump(addr 1, 100)=105 -> 204.
-  let rec = prog.execute("four_arms", vec![0]).unwrap();
-  assert_eq!(rec.output, vec![204]);
-  let honest = backend.prove("four_arms", &[0], &rec).unwrap();
-  backend.verify("four_arms", &[0], &[204], rec.final_clock, &honest).unwrap();
+  // Honest execution of arm 0 with x=7: read(addr 0)=99 + bump(addr 1, 107)=112 -> 211.
+  let rec = prog.execute("four_arms", vec![0, 7]).unwrap();
+  assert_eq!(rec.output, vec![211]);
+  let honest = backend.prove("four_arms", &[0, 7], &rec).unwrap();
+  backend
+    .verify("four_arms", &[0, 7], &[211], rec.final_clock, &honest)
+    .unwrap();
 
-  let range16_ci = backend.range16_circuit_index().unwrap();
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8;
 
-  // Attack A: Stale read via SHARED `t_prev_col` / `value_cols` / `limb_cols`:
-  // Read at cur_ts=4 returns stale (t_prev=1, val=10) instead of (t_prev=2, val=99).
-  // Update limbs from (4-2-1=1) to (4-1-1=2), update RANGE16 and RAM_FINAL so all
-  // local constraints pass and ONLY LogUp RAM balance rejects!
+  // Attack A: Stale read via SHARED `value_cols` + matching `<MEM_TRACE:1>` tamper:
+  // Read at ts=4 returns stale val=10 instead of 99. Both function chip and
+  // `<MEM_TRACE:1>` agree on the `RAM` bus — ONLY `<MEM_TRACE:1>` read consistency rejects!
   let mut stale = backend.build_traces(&rec).unwrap();
   {
     let vals = &mut stale[layout.circuit_index].values;
     vals[r0.value_cols[0]] = Val::from_u64(10);
-    vals[r0.t_prev_col] = Val::from_u64(1);
-    vals[r0.limb_cols[0]] = Val::from_u64(2);
-    vals[layout.out_cols[0]] = Val::from_u64(115); // 10 + 105
+    vals[layout.out_cols[0]] = Val::from_u64(122); // 10 + 112
   }
-  stale[range16_ci].values[1] -= Val::ONE;
-  stale[range16_ci].values[2] += Val::ONE;
-  // addr=0 final payload in RAM_FINAL changed to 10 (at ts=4).
-  stale[ram_final_ci].values[3] = Val::from_u64(10);
+  // `<MEM_TRACE:1>` row 2 is Read(addr=0, ts=4, val=99) -> tamper val to 10.
+  assert_eq!(stale[mt_ci].values[2 * mt_w + 3], Val::ONE);
+  stale[mt_ci].values[2 * mt_w + 7] = Val::from_u64(10);
 
   let forged_stale = backend
-    .prove_traces("four_arms", &[0], &[115], rec.final_clock, stale)
+    .prove_traces("four_arms", &[0, 7], &[122], rec.final_clock, stale)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[0], &[115], rec.final_clock, &forged_stale)
+      .verify("four_arms", &[0, 7], &[122], rec.final_clock, &forged_stale)
       .is_err(),
-    "multi-stark MUST reject stale Read on shared t_prev / value columns"
+    "multi-stark MUST reject stale Read on shared value_cols + <MEM_TRACE:1>"
   );
 
-  // Attack B: Execute arm 2 (tag=2 -> 99 + 305 = 404) and tamper shared `t_prev_col`
-  // to cur_ts = 4 (non-strict timestamp ordering on a shared column).
-  let rec2 = prog.execute("four_arms", vec![2]).unwrap();
-  assert_eq!(rec2.output, vec![404]);
+  // Attack B: Execute arm 2 (tag=2, x=7 -> 99 + 312 = 411) and tamper `<MEM_TRACE:1>`
+  // timestamp on the Read row to `ts = 2` (non-strict ordering vs Write at ts=2).
+  let rec2 = prog.execute("four_arms", vec![2, 7]).unwrap();
+  assert_eq!(rec2.output, vec![411]);
   let mut bad_ts = backend.build_traces(&rec2).unwrap();
-  bad_ts[layout.circuit_index].values[layout.read_sites[2].t_prev_col] =
-    Val::from_u64(4);
+  bad_ts[mt_ci].values[2 * mt_w + 2] = Val::from_u64(2);
   let forged_ts = backend
-    .prove_traces("four_arms", &[2], &[404], rec2.final_clock, bad_ts)
+    .prove_traces("four_arms", &[2, 7], &[411], rec2.final_clock, bad_ts)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[2], &[404], rec2.final_clock, &forged_ts)
+      .verify("four_arms", &[2, 7], &[411], rec2.final_clock, &forged_ts)
       .is_err(),
-    "multi-stark MUST reject non-strict t_prev on shared column in arm 2"
+    "multi-stark MUST reject non-strict timestamp in <MEM_TRACE:1> on arm 2"
   );
 }
 
@@ -1082,10 +1176,10 @@ fn adversarial_merged_lookup_enable_and_selector_forgery_rejected() {
   let layout = backend.function_layout(1).unwrap();
   let bump_layout = backend.function_layout(0).unwrap();
 
-  let rec0 = prog.execute("four_arms", vec![0]).unwrap();
-  let rec1 = prog.execute("four_arms", vec![1]).unwrap();
-  assert_eq!(rec0.output, vec![204]);
-  assert_eq!(rec1.output, vec![304]);
+  let rec0 = prog.execute("four_arms", vec![0, 7]).unwrap();
+  let rec1 = prog.execute("four_arms", vec![1, 7]).unwrap();
+  assert_eq!(rec0.output, vec![211]);
+  assert_eq!(rec1.output, vec![311]);
 
   let t0 = backend.build_traces(&rec0).unwrap();
   let t1 = backend.build_traces(&rec1).unwrap();
@@ -1108,11 +1202,11 @@ fn adversarial_merged_lookup_enable_and_selector_forgery_rejected() {
     })
     .expect("arm-1 selector column");
 
-  // Locate the merged CALL mux column (holds 100 on arm 0 and 200 on arm 1!).
+  // Locate the merged CALL mux column (holds x+100 = 107 on arm 0 and x+200 = 207 on arm 1!).
   let mux_col = (0..w)
     .find(|&c| {
-      t0[layout.circuit_index].values[c] == Val::from_u64(100)
-        && t1[layout.circuit_index].values[c] == Val::from_u64(200)
+      t0[layout.circuit_index].values[c] == Val::from_u64(107)
+        && t1[layout.circuit_index].values[c] == Val::from_u64(207)
     })
     .expect("merged CALL delta mux column");
 
@@ -1120,54 +1214,54 @@ fn adversarial_merged_lookup_enable_and_selector_forgery_rejected() {
   let mut dbl = t0.clone();
   dbl[layout.circuit_index].values[arm1_sel] = Val::ONE;
   let forged_dbl = backend
-    .prove_traces("four_arms", &[0], &[204], rec0.final_clock, dbl)
+    .prove_traces("four_arms", &[0, 7], &[211], rec0.final_clock, dbl)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[0], &[204], rec0.final_clock, &forged_dbl)
+      .verify("four_arms", &[0, 7], &[211], rec0.final_clock, &forged_dbl)
       .is_err(),
     "multi-stark MUST reject activating two mutually exclusive arms simultaneously"
   );
 
-  // Attack B: Wrong-arm swap — start from arm 1's valid trace (outputs 304) and
-  // only overwrite `arg_cols[0]` to `tag = 0`, attempting to claim four_arms(0) = 304!
+  // Attack B: Wrong-arm swap — start from arm 1's valid trace (outputs 311) and
+  // only overwrite `arg_cols[0]` to `tag = 0`, attempting to claim four_arms(0, 7) = 311!
   let mut swap = t1.clone();
   swap[layout.circuit_index].values[layout.arg_cols[0]] = Val::ZERO;
   let forged_swap = backend
-    .prove_traces("four_arms", &[0], &[304], rec1.final_clock, swap)
+    .prove_traces("four_arms", &[0, 7], &[311], rec1.final_clock, swap)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[0], &[304], rec1.final_clock, &forged_swap)
+      .verify("four_arms", &[0, 7], &[311], rec1.final_clock, &forged_swap)
       .is_err(),
     "multi-stark MUST reject taking arm 1 when tag == 0"
   );
 
-  // Attack C: Tamper the merged CALL mux column on arm 0 from 100 -> 200 AND
-  // simultaneously update `bump` chip, `RAM_FINAL`, and `out_cols[0]` to 304 so
-  // CALL + RAM + RAM_FINAL + RANGE16 all balance — ONLY the mux constraint
+  // Attack C: Tamper the merged CALL mux column on arm 0 from 107 -> 207 AND
+  // simultaneously update `bump` chip, `<MEM_TRACE:1>`, and `out_cols[0]` to 311 so
+  // CALL + RAM + `<MEM_TRACE:1>` + RANGE16 all balance — ONLY the mux constraint
   // `sum en_i * (mux_col - arg_i) = 0` rejects!
   let mut bad_mux = t0.clone();
-  bad_mux[layout.circuit_index].values[mux_col] = Val::from_u64(200);
-  // Also copy bump's result column and out_cols from t1 (since bump now returns 205).
+  bad_mux[layout.circuit_index].values[mux_col] = Val::from_u64(207);
+  // Also copy bump's result column and out_cols from t1 (since bump now returns 212).
   for c in 0..w {
-    if t0[layout.circuit_index].values[c] == Val::from_u64(105)
-      && t1[layout.circuit_index].values[c] == Val::from_u64(205)
+    if t0[layout.circuit_index].values[c] == Val::from_u64(112)
+      && t1[layout.circuit_index].values[c] == Val::from_u64(212)
     {
-      bad_mux[layout.circuit_index].values[c] = Val::from_u64(205);
+      bad_mux[layout.circuit_index].values[c] = Val::from_u64(212);
     }
   }
-  bad_mux[layout.circuit_index].values[layout.out_cols[0]] = Val::from_u64(304);
+  bad_mux[layout.circuit_index].values[layout.out_cols[0]] = Val::from_u64(311);
   bad_mux[bump_layout.circuit_index] = t1[bump_layout.circuit_index].clone();
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
-  bad_mux[ram_final_ci] = t1[ram_final_ci].clone();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  bad_mux[mt_ci] = t1[mt_ci].clone();
 
   let forged_mux = backend
-    .prove_traces("four_arms", &[0], &[304], rec0.final_clock, bad_mux)
+    .prove_traces("four_arms", &[0, 7], &[311], rec0.final_clock, bad_mux)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[0], &[304], rec0.final_clock, &forged_mux)
+      .verify("four_arms", &[0, 7], &[311], rec0.final_clock, &forged_mux)
       .is_err(),
     "multi-stark MUST reject tampering a merged-lookup mux column"
   );
@@ -1179,11 +1273,11 @@ fn adversarial_merged_lookup_enable_and_selector_forgery_rejected() {
   two_rows[w + arm0_sel] = Val::ONE; // active = 0 on row 1, but arm0_sel = 1!
   pad_act[layout.circuit_index] = RowMajorMatrix::new(two_rows, w);
   let forged_pad = backend
-    .prove_traces("four_arms", &[0], &[204], rec0.final_clock, pad_act)
+    .prove_traces("four_arms", &[0, 7], &[211], rec0.final_clock, pad_act)
     .unwrap();
   assert!(
     backend
-      .verify("four_arms", &[0], &[204], rec0.final_clock, &forged_pad)
+      .verify("four_arms", &[0, 7], &[211], rec0.final_clock, &forged_pad)
       .is_err(),
     "multi-stark MUST reject non-zero arm selector on inactive padding row"
   );

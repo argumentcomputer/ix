@@ -9,8 +9,8 @@
 //! - Adversarial negative controls on grouped chips:
 //!   1. Double `member_sel` activation & padding-row `member_sel` activation
 //!   2. Wrong `fn_id` / swapping member `f_0` selector with `f_1`'s body
-//!   3. Shared RAM `t_prev` / value tampering & cross-member merged lookup mux
-//!      column tampering.
+//!   3. Shared RAM `value_cols` / `<MEM_TRACE:w>` tampering & cross-member
+//!      merged lookup mux column tampering.
 
 use aiur::{
   artifact::Package,
@@ -469,12 +469,12 @@ fn synthetic_sixteen_mutable_and_eight_pure_no_memoize_grouping() {
   }
   // Massive column & lookup compression across grouped members!
   assert!(
-    gr_total_main * 3 < ug_total_main,
-    "expected >3x total main_width reduction ({ug_total_main} -> {gr_total_main})"
+    gr_total_main * 4 < ug_total_main,
+    "expected >4x total main_width reduction ({ug_total_main} -> {gr_total_main})"
   );
   assert!(
-    gr_total_lk * 3 < ug_total_lk,
-    "expected >3x total lookup reduction ({ug_total_lk} -> {gr_total_lk})"
+    gr_total_lk * 7 < ug_total_lk,
+    "expected >7x total lookup reduction ({ug_total_lk} -> {gr_total_lk})"
   );
 
   // Execute, prove, verify, and check tamper rejection on multiple inputs
@@ -1001,16 +1001,21 @@ fn ixcc_fbip_list_and_array_grouped_benchmarks_and_verification() {
       ug_fn_circs as f64 / gr_fn_circs as f64
     );
 
-    // Expect at least 4x reduction in function circuit count (78 -> <= 18)!
+    // Expect at least 5x reduction in function circuit count (93 -> <= 18)!
     assert!(
-      gr_fn_circs * 4 <= ug_fn_circs,
-      "{}: expected >=4x function circuit reduction ({ug_fn_circs} -> {gr_fn_circs}), groups={:?}",
+      gr_fn_circs * 5 <= ug_fn_circs,
+      "{}: expected >=5x function circuit reduction ({ug_fn_circs} -> {gr_fn_circs}), groups={:?}",
       fx.label,
       gr.function_groups()
     );
     assert!(
-      gr_fn_main < ug_fn_main,
-      "{}: grouped total fn main_width should shrink ({ug_fn_main} -> {gr_fn_main})",
+      gr_fn_main <= 1100,
+      "{}: expected grouped total fn main_width <= 1100 ({ug_fn_main} -> {gr_fn_main})",
+      fx.label
+    );
+    assert!(
+      gr_fn_lk <= 320,
+      "{}: expected grouped total fn lookups <= 320 ({ug_fn_lk} -> {gr_fn_lk})",
       fx.label
     );
 
@@ -1396,11 +1401,10 @@ fn adversarial_grouped_wrong_fn_id_member_swap_rejected() {
   }
 }
 
-/// Adversarial negative controls for shared RAM `t_prev` / value columns and
-/// cross-member merged lookup mux columns inside ONE grouped chip!
+/// Adversarial negative controls for shared RAM `value_cols`, `<MEM_TRACE:1>`,
+/// and cross-member merged lookup mux columns inside ONE grouped chip!
 #[test]
-fn adversarial_grouped_shared_ram_t_prev_and_merged_lookup_mux_tampering_rejected()
- {
+fn adversarial_grouped_shared_ram_and_merged_lookup_mux_tampering_rejected() {
   // fn 0: mut fn bump(q: MutPtr<Field>, delta: Field) -> Field
   let bump = Function {
     name: "bump".into(),
@@ -1416,57 +1420,59 @@ fn adversarial_grouped_shared_ram_t_prev_and_merged_lookup_mux_tampering_rejecte
     ],
   };
 
-  // fns 1..5: 4 members of IDENTICAL signature `(MutPtr<Field>, MutPtr<Field>) -> Field`:
-  //   read(p) + bump(q, (m+1)*100)
-  // All 4 pack into ONE grouped chip, sharing physical `Read` columns AND
-  // merging their `CALL bump` lookups via ONE mux column for `delta`!
+  // fns 1..5: 4 members of IDENTICAL signature
+  // `(MutPtr<Field>, MutPtr<Field>, Field) -> Field`:
+  //   read(p) + bump(q, x + (m+1)*100)
+  // All 4 pack into ONE grouped chip, sharing physical `Read` value columns AND
+  // merging their `CALL bump` lookups via ONE pooled mux column for `x + (m+1)*100`!
   let mut fns = vec![bump];
   for m in 0u64..4 {
     fns.push(Function {
       name: format!("member_{m}"),
-      params: vec![mut_ptr(Type::Field), mut_ptr(Type::Field)],
+      params: vec![mut_ptr(Type::Field), mut_ptr(Type::Field), Type::Field],
       result: Type::Field,
-      registers: 6,
+      registers: 8,
       is_mutable: true,
       code: vec![
-        Op::Read { r#type: Type::Field, pointer: 0, dest: vec![2] },
-        Op::Literal { dest: 3, value: (m + 1) * 100 },
-        Op::Call { function: 0, args: vec![1, 3], dest: vec![4] },
+        Op::Read { r#type: Type::Field, pointer: 0, dest: vec![3] },
+        Op::Literal { dest: 4, value: (m + 1) * 100 },
         Op::Binary { dest: 5, operator: Binary::Add, left: 2, right: 4 },
-        Op::Ret { value: vec![5] },
+        Op::Call { function: 0, args: vec![1, 5], dest: vec![6] },
+        Op::Binary { dest: 7, operator: Binary::Add, left: 3, right: 6 },
+        Op::Ret { value: vec![7] },
       ],
     });
   }
 
-  // fn 5: driver(which: Field) -> Field
+  // fn 5: driver(which: Field, x: Field) -> Field
   //   alloc(10) -> p (t=1->2, addr=0, val=10)
   //   write(p, 99)   (t=2->3, addr=0, val=99)
   //   alloc(5)  -> q (t=3->4, addr=1, val=5)
-  //   match which { 0 => member_0(p,q), 1 => member_1(p,q), 2 => member_2(p,q), _ => member_3(p,q) }
+  //   match which { 0 => member_0(p,q,x), 1 => member_1(p,q,x), 2 => member_2(p,q,x), _ => member_3(p,q,x) }
   let driver = Function {
     name: "driver".into(),
-    params: vec![Type::Field],
+    params: vec![Type::Field, Type::Field],
     result: Type::Field,
-    registers: 10,
+    registers: 11,
     is_mutable: true,
     code: vec![
-      Op::Literal { dest: 1, value: 10 },
-      Op::Alloc { r#type: Type::Field, values: vec![1], dest: 2 },
-      Op::Literal { dest: 3, value: 99 },
-      Op::Write { r#type: Type::Field, pointer: 2, values: vec![3] },
-      Op::Literal { dest: 4, value: 5 },
-      Op::Alloc { r#type: Type::Field, values: vec![4], dest: 5 },
+      Op::Literal { dest: 2, value: 10 },
+      Op::Alloc { r#type: Type::Field, values: vec![2], dest: 3 },
+      Op::Literal { dest: 4, value: 99 },
+      Op::Write { r#type: Type::Field, pointer: 3, values: vec![4] },
+      Op::Literal { dest: 5, value: 5 },
+      Op::Alloc { r#type: Type::Field, values: vec![5], dest: 6 },
       Op::Branch { tests: vec![(0, 0)], otherwise: 9 },
-      Op::Call { function: 1, args: vec![2, 5], dest: vec![6] },
-      Op::Ret { value: vec![6] },
-      Op::Branch { tests: vec![(0, 1)], otherwise: 12 },
-      Op::Call { function: 2, args: vec![2, 5], dest: vec![7] },
+      Op::Call { function: 1, args: vec![3, 6, 1], dest: vec![7] },
       Op::Ret { value: vec![7] },
-      Op::Branch { tests: vec![(0, 2)], otherwise: 15 },
-      Op::Call { function: 3, args: vec![2, 5], dest: vec![8] },
+      Op::Branch { tests: vec![(0, 1)], otherwise: 12 },
+      Op::Call { function: 2, args: vec![3, 6, 1], dest: vec![8] },
       Op::Ret { value: vec![8] },
-      Op::Call { function: 4, args: vec![2, 5], dest: vec![9] },
+      Op::Branch { tests: vec![(0, 2)], otherwise: 15 },
+      Op::Call { function: 3, args: vec![3, 6, 1], dest: vec![9] },
       Op::Ret { value: vec![9] },
+      Op::Call { function: 4, args: vec![3, 6, 1], dest: vec![10] },
+      Op::Ret { value: vec![10] },
     ],
   };
   fns.push(driver);
@@ -1477,7 +1483,7 @@ fn adversarial_grouped_shared_ram_t_prev_and_merged_lookup_mux_tampering_rejecte
     vec![Entry {
       name: "driver".into(),
       function: 5,
-      inputs: vec![IoType::Field],
+      inputs: vec![IoType::Field, IoType::Field],
       output: Some(IoType::Field),
     }],
   )
@@ -1493,7 +1499,7 @@ fn adversarial_grouped_shared_ram_t_prev_and_merged_lookup_mux_tampering_rejecte
   assert_all_degree_le_3(&backend, "adversarial_grouped_shared_ram_mux");
 
   // Confirm member_0..member_3 share ONE grouped circuit AND share physical
-  // Read columns (`t_prev_col`, `value_cols`, `limb_cols`)!
+  // Read `value_cols`!
   let m0 = backend.function_layout(1).unwrap();
   let m1 = backend.function_layout(2).unwrap();
   let m2 = backend.function_layout(3).unwrap();
@@ -1507,127 +1513,111 @@ fn adversarial_grouped_shared_ram_t_prev_and_merged_lookup_mux_tampering_rejecte
   for (idx, ml) in [m1, m2, m3].iter().enumerate() {
     let ri = &ml.read_sites[0];
     assert_eq!(
-      ri.t_prev_col,
-      r0.t_prev_col,
-      "member_{} must share t_prev_col with member_0",
-      idx + 1
-    );
-    assert_eq!(
       ri.value_cols,
       r0.value_cols,
       "member_{} must share value_cols with member_0",
       idx + 1
     );
-    assert_eq!(
-      ri.limb_cols,
-      r0.limb_cols,
-      "member_{} must share limb_cols with member_0",
-      idx + 1
-    );
   }
 
-  let rec0 = prog.execute("driver", vec![0]).unwrap();
-  let rec1 = prog.execute("driver", vec![1]).unwrap();
-  let rec2 = prog.execute("driver", vec![2]).unwrap();
-  assert_eq!(rec0.output, vec![204]); // 99 + 105
-  assert_eq!(rec1.output, vec![304]); // 99 + 205
-  assert_eq!(rec2.output, vec![404]); // 99 + 305
+  let rec0 = prog.execute("driver", vec![0, 7]).unwrap();
+  let rec1 = prog.execute("driver", vec![1, 7]).unwrap();
+  let rec2 = prog.execute("driver", vec![2, 7]).unwrap();
+  assert_eq!(rec0.output, vec![211]); // 99 + 112
+  assert_eq!(rec1.output, vec![311]); // 99 + 212
+  assert_eq!(rec2.output, vec![411]); // 99 + 312
 
   let t0 = backend.build_traces(&rec0).unwrap();
   let t1 = backend.build_traces(&rec1).unwrap();
   let t2 = backend.build_traces(&rec2).unwrap();
 
   let honest0 = backend
-    .prove_traces("driver", &[0], &[204], rec0.final_clock, t0.clone())
+    .prove_traces("driver", &[0, 7], &[211], rec0.final_clock, t0.clone())
     .unwrap();
-  backend.verify("driver", &[0], &[204], rec0.final_clock, &honest0).unwrap();
+  backend
+    .verify("driver", &[0, 7], &[211], rec0.final_clock, &honest0)
+    .unwrap();
 
-  let range16_ci = backend.range16_circuit_index().unwrap();
-  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8;
   let driver_layout = backend.function_layout(5).unwrap();
   let bump_layout = backend.function_layout(0).unwrap();
 
-  // Attack A: Stale read via SHARED `t_prev_col` / `value_cols` / `limb_cols`
-  // inside the grouped chip (member_0 reads at cur_ts=5, honest prev_ts=2 val=99;
-  // forge stale prev_ts=1 val=10 with valid limbs 5-1-1=3 vs 5-2-1=2, updating
-  // RANGE16, RAM_FINAL, member_0 out_cols, and driver out_cols so ONLY LogUp
-  // RAM balance rejects!).
+  // Attack A: Stale read via SHARED `value_cols` inside the grouped chip +
+  // matching `<MEM_TRACE:1>` tamper (member_0 reads val=10 instead of 99).
+  // CALL + RAM bus all balance — ONLY `<MEM_TRACE:1>` read consistency rejects!
   let mut stale = t0.clone();
   stale[grp_ci].values[r0.value_cols[0]] = Val::from_u64(10);
-  stale[grp_ci].values[r0.t_prev_col] = Val::from_u64(1);
-  stale[grp_ci].values[r0.limb_cols[0]] = Val::from_u64(3);
-  stale[grp_ci].values[m0.out_cols[0]] = Val::from_u64(115);
-  // Also propagate forged return value `115` into driver's call dest & out_cols.
+  stale[grp_ci].values[m0.out_cols[0]] = Val::from_u64(122);
   for v in &mut stale[driver_layout.circuit_index].values {
-    if *v == Val::from_u64(204) {
-      *v = Val::from_u64(115);
+    if *v == Val::from_u64(211) {
+      *v = Val::from_u64(122);
     }
   }
-  stale[range16_ci].values[2] -= Val::ONE;
-  stale[range16_ci].values[3] += Val::ONE;
-  stale[ram_final_ci].values[3] = Val::from_u64(10);
+  assert_eq!(stale[mt_ci].values[2 * mt_w + 3], Val::ONE);
+  stale[mt_ci].values[2 * mt_w + 7] = Val::from_u64(10);
 
   let forged_stale = backend
-    .prove_traces("driver", &[0], &[115], rec0.final_clock, stale)
+    .prove_traces("driver", &[0, 7], &[122], rec0.final_clock, stale)
     .unwrap();
   assert!(
     backend
-      .verify("driver", &[0], &[115], rec0.final_clock, &forged_stale)
+      .verify("driver", &[0, 7], &[122], rec0.final_clock, &forged_stale)
       .is_err(),
-    "multi-stark MUST reject stale Read on shared t_prev / value columns in grouped chip"
+    "multi-stark MUST reject stale Read on shared value_cols in grouped chip"
   );
 
-  // Attack B: Tamper shared `t_prev_col` to `cur_ts` (non-strict timestamp)
-  // on member_2's row inside the grouped chip!
+  // Attack B: Tamper `<MEM_TRACE:1>` timestamp on member_2's Read row to
+  // non-strict `ts = 2`!
   let mut bad_ts = t2;
-  bad_ts[grp_ci].values[m2.read_sites[0].t_prev_col] = Val::from_u64(5);
+  bad_ts[mt_ci].values[2 * mt_w + 2] = Val::from_u64(2);
   let forged_ts = backend
-    .prove_traces("driver", &[2], &[404], rec2.final_clock, bad_ts)
+    .prove_traces("driver", &[2, 7], &[411], rec2.final_clock, bad_ts)
     .unwrap();
   assert!(
     backend
-      .verify("driver", &[2], &[404], rec2.final_clock, &forged_ts)
+      .verify("driver", &[2, 7], &[411], rec2.final_clock, &forged_ts)
       .is_err(),
-    "multi-stark MUST reject non-strict t_prev on shared column in grouped member_2"
+    "multi-stark MUST reject non-strict timestamp in <MEM_TRACE:1> on grouped member_2"
   );
 
   // Attack C: Locate the cross-member merged CALL `delta` mux column inside the
-  // grouped chip (holds 100 on member_0's trace and 200 on member_1's trace!),
-  // tamper 100 -> 200 AND update bump chip, RAM_FINAL, member_0 out_cols, and
-  // driver so CALL + RAM + RAM_FINAL + RANGE16 all balance and ONLY the
-  // cross-member mux constraint rejects!
+  // grouped chip (holds 107 on member_0's trace and 207 on member_1's trace!),
+  // tamper 107 -> 207 AND update bump chip, `<MEM_TRACE:1>`, member_0 out_cols,
+  // and driver so CALL + RAM + `<MEM_TRACE:1>` + RANGE16 all balance and ONLY
+  // the cross-member mux constraint rejects!
   let w = m0.main_width;
   let mux_col = (0..w)
     .find(|&c| {
-      t0[grp_ci].values[c] == Val::from_u64(100)
-        && t1[grp_ci].values[c] == Val::from_u64(200)
+      t0[grp_ci].values[c] == Val::from_u64(107)
+        && t1[grp_ci].values[c] == Val::from_u64(207)
     })
     .expect("cross-member merged CALL delta mux column");
 
   let mut bad_mux = t0.clone();
-  bad_mux[grp_ci].values[mux_col] = Val::from_u64(200);
+  bad_mux[grp_ci].values[mux_col] = Val::from_u64(207);
   for c in 0..w {
-    if t0[grp_ci].values[c] == Val::from_u64(105)
-      && t1[grp_ci].values[c] == Val::from_u64(205)
+    if t0[grp_ci].values[c] == Val::from_u64(112)
+      && t1[grp_ci].values[c] == Val::from_u64(212)
     {
-      bad_mux[grp_ci].values[c] = Val::from_u64(205);
+      bad_mux[grp_ci].values[c] = Val::from_u64(212);
     }
   }
-  bad_mux[grp_ci].values[m0.out_cols[0]] = Val::from_u64(304);
+  bad_mux[grp_ci].values[m0.out_cols[0]] = Val::from_u64(311);
   for v in &mut bad_mux[driver_layout.circuit_index].values {
-    if *v == Val::from_u64(204) {
-      *v = Val::from_u64(304);
+    if *v == Val::from_u64(211) {
+      *v = Val::from_u64(311);
     }
   }
   bad_mux[bump_layout.circuit_index] = t1[bump_layout.circuit_index].clone();
-  bad_mux[ram_final_ci] = t1[ram_final_ci].clone();
+  bad_mux[mt_ci] = t1[mt_ci].clone();
 
   let forged_mux = backend
-    .prove_traces("driver", &[0], &[304], rec0.final_clock, bad_mux)
+    .prove_traces("driver", &[0, 7], &[311], rec0.final_clock, bad_mux)
     .unwrap();
   assert!(
     backend
-      .verify("driver", &[0], &[304], rec0.final_clock, &forged_mux)
+      .verify("driver", &[0, 7], &[311], rec0.final_clock, &forged_mux)
       .is_err(),
     "multi-stark MUST reject tampering a cross-member merged-lookup mux column"
   );
@@ -1748,6 +1738,7 @@ fn grouped_config_validation_and_production_default_parameters() {
   )
   .unwrap();
   assert_eq!(prod.num_function_circuits(), 1);
+  assert_eq!(prod.range16_circuit_index(), None);
   assert_all_degree_le_3(&prod, "prod_default_params");
   let rec = prog.execute("entry", vec![40]).unwrap();
   assert_eq!(rec.output, vec![43]);
