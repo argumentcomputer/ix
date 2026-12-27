@@ -3597,6 +3597,20 @@ private def addShardRows (a b : Array Nat) : Array Nat := Id.run do
     out := out.push (a.getD i 0 + b.getD i 0)
   return out
 
+/-- Combine two buckets' per-shard row vectors without dropping `sumA`/`sumB` when one side
+lacks a per-shard vector (synthesizing a uniform per-shard distribution matching the other
+side's shard count). -/
+private def mergeBucketShardRows (sumA : Nat) (a : Array Nat) (sumB : Nat) (b : Array Nat) :
+    Array Nat :=
+  if a.isEmpty && b.isEmpty then #[]
+  else if a.isEmpty then
+    if sumA == 0 then b
+    else addShardRows (Array.replicate b.size (max 1 (sumA / b.size))) b
+  else if b.isEmpty then
+    if sumB == 0 then a
+    else addShardRows a (Array.replicate a.size (max 1 (sumB / a.size)))
+  else addShardRows a b
+
 private def maxShardRows (a b : Array Nat) : Array Nat := Id.run do
   let n := max a.size b.size
   let mut out := Array.emptyWithCapacity n
@@ -3747,6 +3761,19 @@ def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk rows : Nat
     shared := max b.shared cm.shared
     priv := b.priv + cm.privLifted }
 
+/-- Parent function chip `Prog::f<fid>` fallback for a lifted join point (`Prog::j<fid>_*`) or
+PtrEq slow path (`Prog::f<fid>_slow`) absent from a PGO profile after fusion/pruning. -/
+private def parentFallbackChip? (nm : String) : Option String :=
+  match jpParentFunChip? nm with
+  | some p => some p
+  | none =>
+    if nm.startsWith "Prog::f" && nm.endsWith "_slow" then
+      match ((nm.drop 7).toString).splitOn "_" with
+      | [fid, "slow"] =>
+        if !fid.isEmpty && fid.all Char.isDigit then some s!"Prog::f{fid}" else none
+      | _ => none
+    else none
+
 /-- Classify chip `nm` into `uninvoked | cold | warm | hot` using `profile.rows?` when supplied,
 falling back to `hotChips` (`staticHotChipsOf`) when unprofiled. When a lifted join point
 (`Prog::j<fid>_*`) or PtrEq slow path (`Prog::f<fid>_slow`) is absent from `profile.rows?`
@@ -3760,17 +3787,7 @@ def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet Strin
       match rowMap[nm]? with
       | some v => v
       | none =>
-        let parent? : Option String :=
-          match jpParentFunChip? nm with
-          | some p => some p
-          | none =>
-            if nm.startsWith "Prog::f" && nm.endsWith "_slow" then
-              match ((nm.drop 7).toString).splitOn "_" with
-              | [fid, "slow"] =>
-                if !fid.isEmpty && fid.all Char.isDigit then some s!"Prog::f{fid}" else none
-              | _ => none
-            else none
-        match parent? with
+        match parentFallbackChip? nm with
         | some p => rowMap.getD p 0
         | none => 0
     if r == 0 then (.uninvoked, 0)
@@ -4085,7 +4102,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
         let nw2 := estGroupW2 nmaxLk newDeg
         let q := 3 * newQd
         let totRows := b1.sumRows + b2.sumRows
-        let mergedShards := addShardRows b1.shardRows b2.shardRows
+        let mergedShards := mergeBucketShardRows b1.sumRows b1.shardRows b2.sumRows b2.shardRows
         let lkForCost := if costMode == .aggrGpu then nmaxLk else mergedLk
         let newCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst
         let oldCost := b1.fftCost + b2.fftCost
@@ -4175,7 +4192,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       else 1 + nsh + npr
     let nw2 := estGroupW2 nmaxLk newDeg
     let totRows := bi.sumRows + bj.sumRows
-    let mergedShards := addShardRows bi.shardRows bj.shardRows
+    let mergedShards := mergeBucketShardRows bi.sumRows bi.shardRows bj.sumRows bj.shardRows
     let mergedNodes := bi.nodes + bj.nodes
     let mergedLk := bi.sumLk + bj.sumLk
     let lkForCost := if costMode == .aggrGpu then nmaxLk else mergedLk
@@ -4275,7 +4292,13 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       let numShardsEst := fallbackShardCount profile
       let shardRowsOf (nm : String) : Array Nat :=
         match profile.shardRows? with
-        | some m => m.getD nm #[]
+        | some m =>
+          match m[nm]? with
+          | some arr => arr
+          | none =>
+            match parentFallbackChip? nm with
+            | some p => m.getD p #[]
+            | none => #[]
         | none => #[]
       let activeCap :=
         if isGpuPol then min (max maxMembers 48) 64
