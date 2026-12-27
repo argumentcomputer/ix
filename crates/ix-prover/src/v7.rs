@@ -228,6 +228,9 @@ impl V7System {
     parameters: V7Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    if device.is_some() {
+      crate::register_compiled_traces();
+    }
     let plan = program.plan()?;
     let backend = V7Backend::new_on_device(plan, parameters, device)?;
     Ok(Self(Arc::new(V7SystemInner {
@@ -256,6 +259,9 @@ impl V7System {
     parameters: V7Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    if device.is_some() {
+      crate::register_compiled_traces();
+    }
     let plan = program.plan()?;
     let backend = V7Backend::for_batch_on_device(plan, parameters, device)?;
     Ok(Self(Arc::new(V7SystemInner {
@@ -673,6 +679,9 @@ impl V7ZkSystem {
     parameters: V7Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    if device.is_some() {
+      crate::register_compiled_traces();
+    }
     let plan = program.plan()?;
     let backend = V7ZkBackend::new_on_device(plan, parameters, device)?;
     Ok(Self(Arc::new(V7ZkSystemInner {
@@ -1580,8 +1589,9 @@ mod tests {
     };
 
     eprintln!(
-      "[v7-e2e] prepared (device={device:?}, segmented={}): aggr_v7 circuits={}, aggr_v7zk circuits={}, aggr_entry={}, leaf_vk={}B, aggr_vk={}B, aggr_v7_vk_digest64={}, aggr_v7_vk_b2m16={}, aggr_v7zk_vk_digest64={}, rss_hwm={:.1}MiB {}",
+      "[v7-e2e] prepared (device={device:?}, segmented={}, aggr_executor={}): aggr_v7 circuits={}, aggr_v7zk circuits={}, aggr_entry={}, leaf_vk={}B, aggr_vk={}B, aggr_v7_vk_digest64={}, aggr_v7_vk_b2m16={}, aggr_v7zk_vk_digest64={}, rss_hwm={:.1}MiB {}",
       aggr_v7.is_segmented(),
+      aggr_prog.executor_name(),
       aggr_v7.circuits(),
       aggr_v7zk.circuits(),
       aggr_entry,

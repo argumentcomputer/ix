@@ -273,6 +273,9 @@ pub(crate) fn register_compiled_traces() {
     aiur::trace::stark::compiled::register(
       &formal_generated::cuda::aggregation_fixed::BUNDLE,
     );
+    for bundle in formal_generated::cuda::optional_bundles() {
+      aiur::trace::stark::compiled::register(bundle);
+    }
   }
 }
 
