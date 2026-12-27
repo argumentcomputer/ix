@@ -821,10 +821,10 @@ def bytesPrimFunctions : List Fn :=
       result := digestWordsTy, isInline := false, body := blake3HashProjBody "" }
   , { name := "words8_to_u64x4"
       params := [("d", digestWordsTy)]
-      result := .array u64Ty 4, isInline := false, body := words8ToU64x4Body }
+      result := .array u64Ty 4, isInline := true, body := words8ToU64x4Body }
   , { name := "words8_to_wordp4"
       params := [("d", digestWordsTy)]
-      result := wordP4Ty, isInline := false, body := words8ToWordP4Body }
+      result := wordP4Ty, isInline := true, body := words8ToWordP4Body }
   , { name := "b2p_add3_rotr32"
       params := [("a", wordPTy), ("b", u64Ty), ("x", wordPTy), ("d", u64Ty)]
       result := .tuple [wordPTy, u64Ty], isInline := true, body := b2pAdd3XorRotr32Body }
@@ -850,7 +850,7 @@ def bytesPrimFunctions : List Fn :=
   , { name := "blake2b_round3"
       params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
                  ("m0", block128PTy), ("m1", block128PTy), ("m2", block128PTy)]
-      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := false
+      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := true
       body := blake2bRound3Body "" }
   , { name := "b2p_xor_wordp_u64"
       params := [("h", u64Ty), ("a", wordPTy), ("c", wordPTy)]

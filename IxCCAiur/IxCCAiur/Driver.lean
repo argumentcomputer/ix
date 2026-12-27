@@ -3376,11 +3376,13 @@ def splitOversizedGroupsForPolicy (policy : AutoGroupPolicy)
       (wideCap? := some lim.wideCap)
 
 /-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
-chip except `Blake3::*`, `Blake2b512::*`, `BytesPrim::blake2b_round*` (keeping wide hot hash
-compression/round chips isolated from cold `Prog::*` chips) and host-facing `*IO::*` readers. -/
+chip except `Blake3::*`, `Blake2b512::*`, `BytesPrim::blake2b_round*`, `BytesPrim::b2m16_*`
+(keeping wide hot hash compression/round chips isolated from cold `Prog::*` chips) and
+host-facing `*IO::*` readers. -/
 def autoGroupLibraryEligible (nm : String) : Bool :=
   !nm.startsWith "Blake3::" && !nm.startsWith "Blake2b512::" &&
-    !nm.startsWith "BytesPrim::blake2b_round" && (nm.splitOn "IO::").length == 1
+    !nm.startsWith "BytesPrim::blake2b_round" && !nm.startsWith "BytesPrim::b2m16_" &&
+    (nm.splitOn "IO::").length == 1
 
 /-- Extract the `Prog::f<id>` parent chip name from a lifted join-point chip `Prog::j<id>_<uid>`. -/
 def jpParentFunChip? (nm : String) : Option String :=
