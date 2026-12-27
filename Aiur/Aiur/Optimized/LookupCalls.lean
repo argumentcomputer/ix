@@ -100,8 +100,36 @@ theorem insertCall_claims {ctx : Context F} (right : CallSlot ctx) (calls : List
     · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_left (left.claims a) ih
 
+private def isBranchCall {ctx : Context F} (call : CallSlot ctx) : Bool :=
+  call.payload.guard.scopes.all fun s =>
+    match ctx.logical.scopes[s]? with
+    | some sc => !sc.path.isEmpty
+    | none => false
+
+private theorem callClaims_perm {ctx : Context F} {a : Witness → F} {xs ys : List (CallSlot ctx)}
+    (h : xs.Perm ys) : (callClaims a xs).Perm (callClaims a ys) := by
+  induction h with
+  | nil => exact .nil
+  | cons x _ ih => simpa [callClaims] using List.Perm.append_left (x.claims a) ih
+  | swap x y l =>
+      simp only [callClaims, List.flatMap_cons, ← List.append_assoc]
+      exact List.Perm.append_right _ List.perm_append_comm
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+private theorem partition_perm {α : Type} (p : α → Bool) :
+    ∀ xs : List α, ((xs.partition p).2 ++ (xs.partition p).1).Perm xs
+  | [] => .nil
+  | x :: xs => by
+      have ih := partition_perm p xs
+      simp only [List.partition_eq_filter_filter] at ih ⊢
+      cases hp : p x <;> simp only [List.filter_cons, Function.comp_apply, hp, Bool.not_false,
+        Bool.not_true, ↓reduceIte, Bool.false_eq_true, List.cons_append]
+      · exact List.Perm.cons x ih
+      · exact List.perm_middle.trans (List.Perm.cons x ih)
+
 def mergeCalls {ctx : Context F} (calls : List (CallSlot ctx)) : List (CallSlot ctx) :=
-  calls.foldl (fun acc call => insertCall call acc) []
+  let (branch, root) := calls.partition isBranchCall
+  root ++ branch.foldl (fun acc call => insertCall call acc) []
 
 theorem mergeCalls_claims {ctx : Context F} (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
@@ -116,7 +144,22 @@ theorem mergeCalls_claims {ctx : Context F} (calls : List (CallSlot ctx))
       refine (ih (insertCall call acc)).trans ?_
       simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_right (callClaims a rest) (insertCall_claims call acc valid)
-  simpa only [mergeCalls, callClaims, List.flatMap_nil, List.nil_append] using fold calls []
+  unfold mergeCalls
+  dsimp only
+  have h1 : (callClaims a ((calls.partition isBranchCall).2 ++
+      (calls.partition isBranchCall).1.foldl (fun acc call => insertCall call acc) [])).Perm
+      (callClaims a (calls.partition isBranchCall).2 ++
+       callClaims a (calls.partition isBranchCall).1) := by
+    simp only [callClaims, List.flatMap_append]
+    apply List.Perm.append_left
+    simpa only [callClaims, List.flatMap_nil, List.nil_append] using
+      fold (calls.partition isBranchCall).1 []
+  have h2 : callClaims a (calls.partition isBranchCall).2 ++
+      callClaims a (calls.partition isBranchCall).1 =
+      callClaims a ((calls.partition isBranchCall).2 ++ (calls.partition isBranchCall).1) := by
+    simp [callClaims, List.flatMap_append]
+  rw [h2] at h1
+  exact h1.trans (callClaims_perm (partition_perm isBranchCall calls))
 
 theorem emitCalls_claims {ctx : Context F} (calls : List (CallSlot ctx)) (a : Witness → F) :
     (calls.map CallSlot.emit).filterMap (fun send =>
@@ -201,7 +244,8 @@ theorem insertCallGroup_claims {ctx : Context F} (right : CallSlot ctx)
 
 def mergeCallsMin {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx)) :
     List (CallSlot ctx) :=
-  (calls.foldl (fun acc call => insertCallGroup call acc) []).flatMap (CallGroup.select minSize)
+  let (branch, root) := calls.partition isBranchCall
+  root ++ (branch.foldl (fun acc call => insertCallGroup call acc) []).flatMap (CallGroup.select minSize)
 
 theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
@@ -227,7 +271,23 @@ theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (Ca
       simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_right (callClaims a rest) (insertCallGroup_claims call acc valid)
   unfold mergeCallsMin
-  rw [flat]
-  simpa only [groupClaims, List.flatMap_nil, List.nil_append] using fold calls []
+  dsimp only
+  have h1 : (callClaims a ((calls.partition isBranchCall).2 ++
+      ((calls.partition isBranchCall).1.foldl (fun acc call => insertCallGroup call acc) []).flatMap
+        (CallGroup.select minSize))).Perm
+      (callClaims a (calls.partition isBranchCall).2 ++
+       callClaims a (calls.partition isBranchCall).1) := by
+    simp only [callClaims, List.flatMap_append]
+    apply List.Perm.append_left
+    change (callClaims a _).Perm (callClaims a _)
+    rw [flat]
+    simpa only [groupClaims, List.flatMap_nil, List.nil_append] using
+      fold (calls.partition isBranchCall).1 []
+  have h2 : callClaims a (calls.partition isBranchCall).2 ++
+      callClaims a (calls.partition isBranchCall).1 =
+      callClaims a ((calls.partition isBranchCall).2 ++ (calls.partition isBranchCall).1) := by
+    simp [callClaims, List.flatMap_append]
+  rw [h2] at h1
+  exact h1.trans (callClaims_perm (partition_perm isBranchCall calls))
 
 end Aiur.Optimized.LookupMerging

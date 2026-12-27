@@ -152,40 +152,93 @@ private def chunkLogupDeg (degs : List (Nat × Nat)) : Nat :=
   let mult := degs.foldl (fun acc (md, pd) => max acc (md + sumP - pd)) 0
   max prod mult
 
-/-- Balanced lookup chunking matching `crates/aiur/src/trace/stark/lookup_groups.rs`
-(`balanced_lookup_order`) and `Aiur.MultiStarkSpec.balancedLookupOrder`. -/
+private def minHeapPushAux (a : Array Nat) (idx : Nat) : Array Nat :=
+  if h : idx > 0 then
+    let parent := (idx - 1) / 2
+    if a[idx]?.getD 0 < a[parent]?.getD 0 then
+      minHeapPushAux (a.swapIfInBounds idx parent) parent
+    else a
+  else a
+termination_by idx
+decreasing_by omega
+
+private def minHeapPush (a : Array Nat) (v : Nat) : Array Nat :=
+  let a' := a.push v
+  minHeapPushAux a' (a'.size - 1)
+
+private def minHeapSiftDown (a : Array Nat) (idx : Nat) : Array Nat :=
+  let n := a.size
+  let l := 2 * idx + 1
+  if hl : l < n then
+    let r := l + 1
+    let vl := a[l]!
+    let best := if r < n && a[r]! < vl then r else l
+    if a[best]! < a[idx]?.getD 0 then
+      minHeapSiftDown (a.swapIfInBounds idx best) best
+    else a
+  else a
+termination_by a.size - idx
+decreasing_by
+  simp only [Array.size_swapIfInBounds]
+  have h1 : idx < best := by dsimp [best, r, l]; split <;> omega
+  have h2 : idx < a.size := by omega
+  exact Nat.sub_lt_sub_left h2 h1
+
+private def minHeapPop (a : Array Nat) : Array Nat :=
+  if a.size ≤ 1 then #[]
+  else
+    let last := a.back!
+    minHeapSiftDown (a.pop.set! 0 last) 0
+
+private def allDegsUniform : List (Nat × Nat) → Option (Nat × Nat)
+  | [] => none
+  | d0 :: rest => if rest.all (· == d0) then some d0 else none
+
+/-- Exact `O(N · K · log N)` state-grouped balanced lookup chunking matching
+`crates/aiur/src/trace/stark/lookup_groups.rs` (`balanced_lookup_order`) and
+`Aiur.MultiStarkSpec.balancedLookupOrder`, where `K` is the small number of distinct
+active `(isEmpty, sumP, worstMult, cap, remCap)` bucket states. -/
 private def balancedLogupMaxDeg (degs : List (Nat × Nat)) (groupSize : Nat) : Nat := Id.run do
   let n := degs.length
   if n == 0 then return 1
   let g := max groupSize 1
   if n ≤ 1 || g ≤ 1 then
     return degs.foldl (fun acc d => max acc (chunkLogupDeg [d])) 1
+  if let some d0 := allDegsUniform degs then
+    return chunkLogupDeg (List.replicate (min n g) d0)
   let numChunks := divCeilNat n g
   let rem := n % g
-  let mut caps : Array Nat := Array.replicate numChunks g
-  if rem != 0 then
-    caps := caps.set! (numChunks - 1) rem
   let indexed := (degs.zipIdx).mergeSort fun a b =>
     if a.1.2 != b.1.2 then a.1.2 > b.1.2
     else if a.1.1 != b.1.1 then a.1.1 > b.1.1
     else a.2 ≤ b.2
-  let mut buckets : Array (List (Nat × Nat)) := Array.replicate numChunks []
-  let mut sumP : Array Nat := Array.replicate numChunks 0
+  -- State key: `(isEmpty, sumP, worstW, cap, remCap)`.
+  -- Initial buckets `0 .. fullCount - 1` have `(true, 0, 0, g, g)` in sorted heap order;
+  -- if `rem != 0`, bucket `numChunks - 1` has `(true, 0, 0, rem, rem)`.
+  let mut stateHeaps : Std.HashMap (Bool × Nat × Nat × Nat × Nat) (Array Nat) := {}
+  if rem == 0 then
+    stateHeaps := stateHeaps.insert (true, 0, 0, g, g) (Array.range numChunks)
+  else
+    if numChunks > 1 then
+      stateHeaps := stateHeaps.insert (true, 0, 0, g, g) (Array.range (numChunks - 1))
+    stateHeaps := stateHeaps.insert (true, 0, 0, rem, rem) #[numChunks - 1]
+  let mut worst := 1
   for (d, _) in indexed do
     let (md, pd) := d
-    let mut bestB : Nat := 0
-    let mut bestKey : Nat × Nat × Nat × Nat := (0, 0, 0, 0)
     let mut found := false
-    for b in List.range numChunks do
-      let bk := buckets[b]!
-      let cap := caps[b]!
-      if bk.length < cap then
-        let newSum := sumP[b]! + pd
+    let mut bestKey : Nat × Nat × Nat × Nat := (0, 0, 0, 0)
+    let mut bestSt : Bool × Nat × Nat × Nat × Nat := (true, 0, 0, 0, 0)
+    let mut bestB : Nat := 0
+    let mut bestNewSum : Nat := 0
+    let mut bestNewW : Nat := 0
+    for (st, heap) in stateHeaps.toList do
+      if !heap.isEmpty then
+        let (isEmp, sP, w, cap, _) := st
+        let b := heap[0]!
+        let newSum := sP + pd
         let prod := newSum + 1
-        let mut worstMult := md + newSum - pd
-        for (pm, pp) in bk do
-          worstMult := max worstMult (pm + newSum - pp)
-        let key := (max prod worstMult, newSum, cap, b)
+        let newW := if isEmp then md else max (md + sP) (w + pd)
+        let key := (max prod newW, newSum, cap, b)
         if !found ||
             key.1 < bestKey.1 ||
             (key.1 == bestKey.1 &&
@@ -193,15 +246,23 @@ private def balancedLogupMaxDeg (degs : List (Nat × Nat)) (groupSize : Nat) : N
                 (key.2.1 == bestKey.2.1 &&
                   (key.2.2.1 < bestKey.2.2.1 ||
                     (key.2.2.1 == bestKey.2.2.1 && key.2.2.2 < bestKey.2.2.2))))) then
-          bestB := b
-          bestKey := key
           found := true
-    buckets := buckets.modify bestB (d :: ·)
-    sumP := sumP.modify bestB (· + pd)
-  let mut worst := 1
-  for bk in buckets do
-    if !bk.isEmpty then
-      worst := max worst (chunkLogupDeg bk)
+          bestKey := key
+          bestSt := st
+          bestB := b
+          bestNewSum := newSum
+          bestNewW := newW
+    let popped := minHeapPop (stateHeaps.getD bestSt #[])
+    if popped.isEmpty then
+      stateHeaps := stateHeaps.erase bestSt
+    else
+      stateHeaps := stateHeaps.insert bestSt popped
+    worst := max worst (max (bestNewSum + 1) bestNewW)
+    let (_, _, _, cap, remCap) := bestSt
+    if remCap > 1 then
+      let nextSt := (false, bestNewSum, bestNewW, cap, remCap - 1)
+      let nextHeap := minHeapPush (stateHeaps.getD nextSt #[]) bestB
+      stateHeaps := stateHeaps.insert nextSt nextHeap
   return worst
 
 private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 3) :
