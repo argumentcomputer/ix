@@ -12,20 +12,14 @@
 //!
 //! ## Domain separation
 //!
-//! Leaves are hashed as `blake3(0x00 || addr)` and internal nodes as
-//! `blake3(0x01 || left || right)`. Follows RFC 6962 (Certificate
-//! Transparency) convention. Strictly speaking the prefix bytes are
-//! redundant for our scheme because leaf inputs (32 B) and node inputs
-//! (64 B) have distinct lengths — so cross-length Blake3 collision is
-//! the only attack vector and that's infeasible. But the prefix bytes
-//! make the security argument structural rather than parametric, robust
-//! under future refactors (variable-length leaves, raw-address mixing
-//! into trees) and hash swaps (Poseidon2 sponge has fixed arity and
-//! doesn't give the length argument for free).
+//! Leaves are hashed as `B2M16(0x00 || addr)` and internal nodes as
+//! `B2M16(0x01 || left || right)` (64-byte `Address` = `BLAKE2b-512` B2M16).
+//! Follows RFC 6962 (Certificate Transparency) convention so the security
+//! argument is structural rather than length-dependent.
 //!
 //! ## Odd-leaf padding
 //!
-//! The canonical builder pads odd levels with a fixed `[0u8; 32]`
+//! The canonical builder pads odd levels with a fixed `[0u8; 64]`
 //! sentinel rather than duplicating the trailing leaf. Duplication
 //! introduces CVE-2012-2459-style malleability where two distinct leaf
 //! lists can produce the same root.
@@ -455,8 +449,8 @@ mod tests {
   fn leaf_vs_node_disjoint() {
     let a = addr(b"a");
     let z = zero_address();
-    // leaf_hash(a) = blake3(0x00 || a)
-    // node_hash(a, ZERO) = blake3(0x01 || a || ZERO)
+    // leaf_hash(a) = B2M16(0x00 || a)
+    // node_hash(a, ZERO) = B2M16(0x01 || a || ZERO)
     // Different domain prefixes AND different input lengths.
     assert_ne!(leaf_hash(&a), node_hash(&a, &z));
   }

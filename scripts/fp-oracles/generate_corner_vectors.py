@@ -461,11 +461,31 @@ def probe_external_hooks(floatlib_dir: Path, softfloat_dir: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON and binary vectors")
-    parser.add_argument("--floatlib-dir", type=Path,
-                        default=Path(os.environ.get("FLOATLIB_DIR", "/home/jcb/projects/FloatLib")))
-    parser.add_argument("--softfloat-dir", type=Path,
-                        default=Path(os.environ.get("SOFTFLOAT_DIR", "/home/jcb/projects/softfloat-lean-code")))
+    floatlib_env = os.environ.get("FLOATLIB_DIR")
+    softfloat_env = os.environ.get("SOFTFLOAT_LEAN_DIR") or os.environ.get("SOFTFLOAT_DIR")
+    parser.add_argument(
+        "--floatlib-dir",
+        type=Path,
+        default=Path(floatlib_env) if floatlib_env else None,
+        help="Path to out-of-tree FloatLib checkout (or set FLOATLIB_DIR)",
+    )
+    parser.add_argument(
+        "--softfloat-lean-dir",
+        "--softfloat-dir",
+        dest="softfloat_dir",
+        type=Path,
+        default=Path(softfloat_env) if softfloat_env else None,
+        help="Path to out-of-tree softfloat-lean-code checkout (or set SOFTFLOAT_LEAN_DIR)",
+    )
     args = parser.parse_args(argv)
+
+    missing = []
+    if args.floatlib_dir is None:
+        missing.append("--floatlib-dir / FLOATLIB_DIR")
+    if args.softfloat_dir is None:
+        missing.append("--softfloat-lean-dir / SOFTFLOAT_LEAN_DIR")
+    if missing:
+        parser.error("missing required external oracle path(s): " + ", ".join(missing))
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     data = build_vectors()

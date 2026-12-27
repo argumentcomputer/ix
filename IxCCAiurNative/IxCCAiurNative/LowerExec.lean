@@ -108,6 +108,74 @@ private def wideEdgeThreshold : Nat := 40
 private def isWideBlock (eb : ExecBlock) : Bool :=
   eb.liveIn.length > wideEdgeThreshold
 
+/-- Fail-closed static validation that every `CtxOff.argBuf` (`0x100..0x1FFF`, 992 words) and
+`CtxOff.retBuf` (`0x2100..0x3FFF`, 992 words) access emitted for `fn` stays strictly within
+bounds, preventing silent overwrite of `scratchBuf` (`0x2000`), `retBuf` (`0x2100`), or
+`arenaStart` (`0x4000`). -/
+def validateExecFunctionBufferBounds (fn : ExecFunction) : Except String Unit := do
+  if fn.policy == .intercept .b2m16Compress then
+    unless fn.inWords == 50 && fn.outWords == 16 do
+      throw s!"function {fn.name} (id={fn.id}): b2m16Compress intercept requires 50->16 words, got {fn.inWords}->{fn.outWords}"
+    return ()
+  -- Overflow argument marshaling (`[7..inWords-1]` -> `argBuf[0..inWords-8]`) and memo key staging
+  unless fn.inWords - 7 ≤ CtxOff.argBufWords do
+    throw s!"function {fn.name} (id={fn.id}): overflow input width {fn.inWords - 7} (inWords={fn.inWords}) exceeds argBuf capacity {CtxOff.argBufWords}"
+  if fn.policy.isMemo then
+    unless fn.inWords ≤ CtxOff.argBufWords do
+      throw s!"function {fn.name} (id={fn.id}): memoized input width {fn.inWords} exceeds argBuf capacity {CtxOff.argBufWords}"
+    unless fn.outWords ≤ CtxOff.retBufWords do
+      throw s!"function {fn.name} (id={fn.id}): memoized output width {fn.outWords} exceeds retBuf capacity {CtxOff.retBufWords}"
+  unless fn.outWords - 1 ≤ CtxOff.retBufWords do
+    throw s!"function {fn.name} (id={fn.id}): overflow output width {fn.outWords - 1} (outWords={fn.outWords}) exceeds retBuf capacity {CtxOff.retBufWords}"
+  for bi in [:fn.blocks.size] do
+    let eb := fn.blocks[bi]!
+    if isWideBlock eb then
+      unless eb.liveIn.length ≤ CtxOff.argBufWords do
+        throw s!"function {fn.name} (id={fn.id}) block {bi}: wide-edge liveIn width {eb.liveIn.length} exceeds argBuf capacity {CtxOff.argBufWords}"
+    for op in eb.ops do
+      match op with
+      | .store _ _ width vals _ =>
+          unless width ≤ CtxOff.argBufWords && vals.length ≤ CtxOff.argBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: rom store width {width} / vals {vals.length} exceeds argBuf capacity {CtxOff.argBufWords}"
+      | .load _ _ width _ dsts =>
+          unless width ≤ CtxOff.retBufWords && dsts.length ≤ CtxOff.retBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: rom load width {width} / dsts {dsts.length} exceeds retBuf capacity {CtxOff.retBufWords}"
+      | .callFn _ _ args dsts =>
+          unless args.length - 7 ≤ CtxOff.argBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: call overflow args {args.length - 7} (args={args.length}) exceeds argBuf capacity {CtxOff.argBufWords}"
+          unless dsts.length - 1 ≤ CtxOff.retBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: call overflow returns {dsts.length - 1} (dsts={dsts.length}) exceeds retBuf capacity {CtxOff.retBufWords}"
+      | .hint _ kind key dsts =>
+          match kind with
+          | .ioRead _ cnt | .ioReadAt cnt =>
+              unless cnt ≤ CtxOff.retBufWords && dsts.length ≤ CtxOff.retBufWords do
+                throw s!"function {fn.name} (id={fn.id}) block {bi}: ioRead/ioReadAt count {cnt} / dsts {dsts.length} exceeds retBuf capacity {CtxOff.retBufWords}"
+          | .ioWrite cnt =>
+              unless cnt ≤ CtxOff.argBufWords && key.length ≤ CtxOff.argBufWords do
+                throw s!"function {fn.name} (id={fn.id}) block {bi}: ioWrite count {cnt} / key {key.length} exceeds argBuf capacity {CtxOff.argBufWords}"
+          | .glExt5Inv | .b2m16Compress | .genericTable _ =>
+              unless key.length ≤ CtxOff.argBufWords && dsts.length ≤ CtxOff.retBufWords do
+                throw s!"function {fn.name} (id={fn.id}) block {bi}: hint key/dsts ({key.length}/{dsts.length}) exceeds argBuf/retBuf capacity ({CtxOff.argBufWords}/{CtxOff.retBufWords})"
+          | _ => pure ()
+      | _ => pure ()
+    match eb.term with
+    | .tailCall _ args _ =>
+        unless args.length - 7 ≤ CtxOff.argBufWords do
+          throw s!"function {fn.name} (id={fn.id}) block {bi}: tailCall overflow args {args.length - 7} (args={args.length}) exceeds argBuf capacity {CtxOff.argBufWords}"
+    | .ret vals =>
+        if fn.policy.isMemo then
+          unless vals.length ≤ CtxOff.retBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: memoized ret width {vals.length} exceeds retBuf capacity {CtxOff.retBufWords}"
+        else
+          unless vals.length - 1 ≤ CtxOff.retBufWords do
+            throw s!"function {fn.name} (id={fn.id}) block {bi}: ret overflow width {vals.length - 1} exceeds retBuf capacity {CtxOff.retBufWords}"
+    | _ => pure ()
+
+/-- Fail-closed buffer-capacity validator over an entire `ExecProgram`. -/
+def validateExecProgramBufferBounds (execProg : ExecProgram) : Except String Unit := do
+  for fn in execProg.functions do
+    validateExecFunctionBufferBounds fn
+
 /-- Emit `instrCount += delta` in `AiurThreadCtx`. -/
 private def emitBumpInstrCount (delta : Nat) : FB Unit := do
   if delta > 0 then
@@ -162,9 +230,16 @@ private def emitGenericTableMap (prog : CheckedProgram) (mapIdx : Nat)
     fbPatchTerm hLbl (.jump { target := joinLbl, args := outArgs })
   pure joinParams
 
-/-- Lower a single `ExecFunction` into a complete SSA-valid `IxCC.Lir.Func`. -/
+/-- Lower a single `ExecFunction` into a complete SSA-valid `IxCC.Lir.Func`.
+Fails closed to an immediate `.trap` stub if `validateExecFunctionBufferBounds fn` fails
+(defense-in-depth alongside `lowerToLirProgram`'s static rejection). -/
 def lowerExecFunction (execProg : ExecProgram) (fn : ExecFunction) : Func :=
-  if fn.policy == .intercept .b2m16Compress then
+  if !(validateExecFunctionBufferBounds fn).isOk then
+    let nGpr := min fn.inWords 7
+    let paramRegs := List.range nGpr
+    buildFunc s!"aiur_fn_{fn.id}" paramRegs 2 .internal do
+      let _ ← fbClose .trap
+  else if fn.policy == .intercept .b2m16Compress then
     lowerB2M16InterceptFunc fn
   else
     let nGpr := min fn.inWords 7
@@ -560,6 +635,10 @@ def buildAiurEntryFunc (execProg : ExecProgram) (entryFnId : Nat) : Func :=
   let inW := entryFn.inWords
   let outW := entryFn.outWords
   let numFns := execProg.functions.size
+  if inW - 7 > CtxOff.argBufWords || outW - 1 > CtxOff.retBufWords then
+    buildFunc "aiur_entry" [0, 1, 2, 3, 4] 1 (.sysvExport "aiur_entry") do
+      let _ ← fbClose .trap
+  else
   let raw := buildFunc "aiur_entry" [0, 1, 2, 3, 4] 1 (.sysvExport "aiur_entry") do
     -- Worker `tid != 0` exits cleanly with tagged `1`
     let bTid ← fbClose (.br .ne .w64 (.v 1) (.imm 0) { target := 0 } { target := 0 })
@@ -848,6 +927,7 @@ def resolveEntryFnId (execProg : ExecProgram) (entryName : String) : Except Stri
 /-- Lower an entire `ExecProgram` + chosen `entryName` to a checked, SSA-valid
 `IxCC.Lir.Program` ready for `IxCC.Backend.compileOpt`! -/
 def lowerToLirProgram (execProg : ExecProgram) (entryName : String) : Except String Program := do
+  validateExecProgramBufferBounds execProg
   let entryFnId ← resolveEntryFnId execProg entryName
   let numFns := execProg.functions.size
   let numRom := max 1 execProg.romWidths.size

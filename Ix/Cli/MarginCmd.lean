@@ -1,12 +1,12 @@
 /-
   `ix margin <export|prove|verify>`: curated 256-constant export tables and
-  compact Merkle inclusion proofs fitting Fermat's 262-byte margin note.
+  compact `B2M16` Merkle inclusion proofs fitting the 524-byte margin budget.
 
-  Default path-only wire format (`1`-byte leaf index + `depth × 32`-byte
-  siblings): 257 bytes for 256 constants (`depth = 8`, `≤ 262` B).
-  Embedded-leaf option (`--embed-leaf`, `1`-byte leaf index + `32`-byte leaf +
-  `depth × 32`-byte siblings): 257 bytes for up to 128 constants (`depth = 7`,
-  `≤ 262` B), for readers who hold only the theorem statement or a hidden proof
+  Default path-only wire format (`1`-byte leaf index + `depth × 64`-byte
+  siblings): 513 bytes for 256 constants (`depth = 8`, `≤ 524` B).
+  Embedded-leaf option (`--embed-leaf`, `1`-byte leaf index + `64`-byte leaf +
+  `depth × 64`-byte siblings): 513 bytes for up to 128 constants (`depth = 7`,
+  `≤ 524` B), for readers who hold only the theorem statement or a hidden proof
   commitment.
 -/
 module
@@ -224,7 +224,7 @@ private def entriesFromFlags (p : Cli.Parsed) : IO (Array MarginEntry) := do
       throw <| IO.userError "--consts / --consts-file require --ixe"
     let toks := parseCommaTokens (p.flag! "leaves" |>.as! String)
     if toks.isEmpty then
-      throw <| IO.userError "--leaves must list at least one 64-hex address"
+      throw <| IO.userError "--leaves must list at least one 128-hex address"
     let mut entries : Array MarginEntry := Array.mkEmpty toks.size
     for tok in toks do
       entries := entries.push { address := ← addrOfHex! "leaf" tok }
@@ -401,7 +401,7 @@ private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed)
       let outPath := outFlag.as! String
       writeAtomic outPath wire
       let d := table.depth
-      let proofBytes := 1 + 32 * d
+      let proofBytes := 1 + 64 * d
       IO.println s!"ok: exported margin table ({table.entries.size} constants, depth {d}, proof {proofBytes} B <= {fermatMarginBudget} B, root {table.root}) -> {outPath}"
     | none =>
       IO.println (hexOfBytes wire)
@@ -426,19 +426,19 @@ def marginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runMarginExportWith hooks
   withFlags `[Cli|
     "export" VIA handler;
-    "Curate and export a canonical table of up to 256 constants (257 B inclusion proofs <= 262 B Fermat margin budget; use --max 128 for embedded-leaf proofs)."
+    "Curate and export a canonical table of up to 256 constants (513 B inclusion proofs <= 524 B margin budget; use --max 128 for embedded-leaf proofs)."
 
     FLAGS:
-      ixe : String; "Path to a serialized `.ixe` environment (also forwarded to bind `--proof` when supplied; direct `IXAIUR2` proofs also require `--ixes`)."
-      consts : String; "Comma-separated Lean constant names or 64-hex addresses to select from `--ixe`."
-      "consts-file" : String; "Path to a newline-delimited list of constant names or 64-hex addresses (`#` comments ignored)."
-      leaves : String; "Comma-separated 64-hex leaf addresses (direct mode, without `--ixe`)."
+      ixe : String; "Path to a serialized `.ixe` environment (also forwarded to bind `--proof` when supplied)."
+      consts : String; "Comma-separated Lean constant names or 128-hex addresses to select from `--ixe`."
+      "consts-file" : String; "Path to a newline-delimited list of constant names or 128-hex addresses (`#` comments ignored)."
+      leaves : String; "Comma-separated 128-hex leaf addresses (direct mode, without `--ixe`)."
       max : Nat; "Maximum table size (1..256, default 256; use 128 for `--embed-leaf`)."
-      root : String; "Assert that the exported canonical Merkle root equals this 64-hex root."
-      proof : String; "Verify and bind the table to a backing CheckEnv proof (64-hex store address, or aggregate/compact proof file; direct proofs must be stored; fails closed if verification fails)."
+      root : String; "Assert that the exported canonical Merkle root equals this 128-hex root."
+      proof : String; "Verify and bind the table to a backing CheckEnv proof (128-hex store address, or aggregate/compact proof file; direct proofs must be stored; fails closed if verification fails)."
       "no-store"; "Do not persist the canonical Ix.AssumptionTree into the store."
   ] (#[
-    outFlag "Write the canonical JSON export table to this path (default: stdout).",
+    outFlag "Write the canonical IxON E9 0F export table to this path (default: stdout).",
     jsonFlag
   ] ++ backingProofVerifyFlags)
 
@@ -447,7 +447,7 @@ def marginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
 def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
   try
     let some targetArg := p.positionalArg? "target"
-      | p.printError "error: must specify <target> (64-hex address or constant name)"; return exitUsage
+      | p.printError "error: must specify <target> (128-hex address or constant name)"; return exitUsage
     let targetStr := targetArg.as! String
     let table ← match p.flag? "table" with
       | some tf =>
@@ -486,18 +486,18 @@ def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
 def marginProveCmd : Cli.Cmd :=
   withFlags `[Cli|
     prove VIA runMarginProve;
-    "Generate a compact canonical Merkle inclusion proof (257 B for 256 constants; <= 262 B; --embed-leaf for <= 128 constants)."
+    "Generate a compact canonical Merkle inclusion proof (513 B for 256 constants; <= 524 B; --embed-leaf for <= 128 constants)."
 
     FLAGS:
       table : String; "Path to a margin export table IxON E9 0F produced by `ix margin export`."
       ixe : String; "Path to a serialized `.ixe` environment (alternative to `--table`)."
-      consts : String; "Comma-separated constant names or 64-hex addresses (with `--ixe`)."
-      "consts-file" : String; "File of constant names or 64-hex addresses (with `--ixe`)."
-      leaves : String; "Comma-separated 64-hex leaf addresses (alternative to `--table` / `--ixe`)."
-      "embed-leaf"; "Embed the 32-byte leaf address in the proof (supports up to 128 constants, depth <= 7, <= 257 B)."
+      consts : String; "Comma-separated constant names or 128-hex addresses (with `--ixe`)."
+      "consts-file" : String; "File of constant names or 128-hex addresses (with `--ixe`)."
+      leaves : String; "Comma-separated 128-hex leaf addresses (alternative to `--table` / `--ixe`)."
+      "embed-leaf"; "Embed the 64-byte leaf address in the proof (supports up to 128 constants, depth <= 7, <= 513 B)."
 
     ARGS:
-      target : String; "Constant to prove included (64-hex address or Lean constant name in the table)."
+      target : String; "Constant to prove included (128-hex address or Lean constant name in the table)."
   ] #[
     outFlag "Write raw binary inclusion proof bytes to this file (default: print hex to stdout).",
     jsonFlag
@@ -549,7 +549,7 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed)
         pure (claimRoot, true)
       | none, none, some t => pure (t.root, false)
       | none, none, none =>
-        throw <| IO.userError "must specify --root <64-hex>, --proof <proof>, or --table <ixon>"
+        throw <| IO.userError "must specify --root <128-hex>, --proof <proof>, or --table <ixon>"
     unless proofVerified do
       IO.eprintln s!"warning: unauthenticated Merkle inclusion check against unverified root {root} \
         (not backed by a verified proof; pass --proof <proof> to cryptographically verify \
@@ -590,7 +590,7 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed)
         bytes.size proof.index.toNat proof.depth proof.leaf root
     else
       let some leaf := explicitLeaf?
-        | throw <| IO.userError "must specify --leaf <64-hex> or --const <name> (or pass --embed-leaf for an embedded-leaf proof)"
+        | throw <| IO.userError "must specify --leaf <128-hex> or --const <name> (or pass --embed-leaf for an embedded-leaf proof)"
       let proof ← IO.ofExcept (MarginProof.de bytes)
       unless proof.verify root leaf do
         throw <| IO.userError
@@ -620,13 +620,13 @@ def marginVerifyCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
     "Verify a compact canonical Merkle inclusion proof (binary file or hex string) against a CheckEnv proof (exits 0), or check inclusion against an unauthenticated root or margin table (exits 6)."
 
     FLAGS:
-      root : String; "Unauthenticated 64-hex canonical Merkle root (exits 6 unless paired with --proof)."
+      root : String; "Unauthenticated 128-hex canonical Merkle root (exits 6 unless paired with --proof)."
       proof : String; "Verify the backing CheckEnv proof and use its root. Accepts a store address or an aggregate or compact proof file. Direct proofs must be stored."
       table : String; "Margin export table IxON E9 0F (supplies root if --root/--proof omitted, and resolves --const; exits 6 unless paired with --proof)."
-      leaf : String; "64-hex constant address being proved included (required unless --const or --embed-leaf is given)."
-      const : String; "Lean constant name to resolve to a 64-hex leaf via --table or --ixe."
-      ixe : String; "Path to `.ixe` environment used to resolve `--const` (also forwarded to bind `--proof` when supplied; direct `IXAIUR2` proofs also require `--ixes`)."
-      "embed-leaf"; "Decode and verify a 128-constant embedded-leaf proof ([index:1B][leaf:32B][siblings:depth*32B], depth <= 7, <= 257 B)."
+      leaf : String; "128-hex constant address being proved included (required unless --const or --embed-leaf is given)."
+      const : String; "Lean constant name to resolve to a 128-hex leaf via --table or --ixe."
+      ixe : String; "Path to `.ixe` environment used to resolve `--const` (also forwarded to bind `--proof` when supplied)."
+      "embed-leaf"; "Decode and verify a 128-constant embedded-leaf proof ([index:1B][leaf:64B][siblings:depth*64B], depth <= 7, <= 513 B)."
 
     ARGS:
       inclusion : String; "Compact binary inclusion proof file path or hex-encoded proof bytes."
@@ -664,7 +664,7 @@ def marginCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let verCmd := marginVerifyCmdWith hooks
   `[Cli|
     margin VIA runMargin;
-    "Curate 256-constant export tables and generate/verify compact Merkle inclusion proofs (257 B for 256 constants, fitting Fermat's 262-byte margin note; 257 B for 128 constants with --embed-leaf)."
+    "Curate 256-constant export tables and generate/verify compact B2M16 Merkle inclusion proofs (513 B for 256 constants, fitting the 524-byte margin budget; 513 B for 128 constants with --embed-leaf)."
 
     SUBCOMMANDS:
       expCmd;

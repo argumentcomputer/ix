@@ -655,6 +655,11 @@ def extractSubprogram (prog : CheckedProgram) (entryName : String) : Except Stri
         | some f => pure f.id
         | none => throw s!"extractSubprogram: function or entry {entryName} not found"
   let numFns := prog.functions.size
+  for i in [:numFns] do
+    if hI : i < numFns then
+      let fid := prog.functions[i].id
+      unless fid == i do
+        throw s!"extractSubprogram: function[{i}] has mismatched id {fid}"
   unless rootFnId < numFns do
     throw s!"extractSubprogram: root fnId {rootFnId} out of bounds"
   -- BFS over reachable functions starting at rootFnId
@@ -702,45 +707,59 @@ def extractSubprogram (prog : CheckedProgram) (entryName : String) : Except Stri
     entries := #[{ name := entryName, fnId := 0, inWords := rootFn.inWords, outWords := rootFn.outWords }]
   }
 
-/-- Pack decoded `IXAIURX` `FlatHintEntry` records into a zero-copy `PF_R` `.rodata` `NativeIOBundle`:
-- Indexed IO reads (`ixvm.io.read`, `stark.io.read1/8/64`, `io.read` with 2-word `(channel, offset)` keys)
-  are assembled into dense `IOChannelData` arrays for `O(1)` random-access reads (`aiur_io_read_at`).
-- Inline arithmetic hints (`bytes_le`, `u32.*`, `u64.*`, `goldilocks.*`, `ixcc.divmod*`) are omitted
-  from `.rodata` since `LowerExec` evaluates them natively in hardware.
-- Metadata/lookup hints (`ixvm.io.info`, `ixvm.io.tag`, `ixvm.io.claim`, `stark.io.*`, etc.) are
-  packed into `StaticHintRecord`s indexed by `hashChannelName`. -/
-def NativeIOBundle.ofFlatHints (entryArgs : Array UInt64)
-    (hints : Array (FlatHintEntry UInt64)) : NativeIOBundle := Id.run do
-  let isIoReadChannel (ch : String) : Bool :=
-    ch == "ixvm.io.read" || ch == "io.read" ||
-    ch == "stark.io.read1" || ch == "stark.io.read8" || ch == "stark.io.read64"
-  let isInlineHint (ch : String) : Bool :=
-    ch == "bytes_le" || ch == "u32.bytes" || ch == "u32.add" || ch == "u32.sub" ||
-    ch == "u32.add3" || ch == "u32.lt" || ch == "u64.add2" || ch == "u64.add3" ||
-    ch == "goldilocks.inverse" || ch == "goldilocks.ext5_inverse" ||
-    ch == "ixcc.divmod" || ch == "ixcc.divmod64"
-  -- Pass 1: find max required length per IO channel
+/-- Maximum word span allocated per IO channel by `NativeIOBundle.ofFlatHints*` (16M words = 128 MiB),
+preventing untrusted `FlatHintEntry` offsets from triggering unbounded `Array.replicate` OOM. -/
+def maxFlatHintChannelWords : Nat := 16 * 1024 * 1024
+
+/-- Maximum aggregate words allocated across all IO channels by `NativeIOBundle.ofFlatHints*`
+(64M words = 512 MiB). -/
+def maxFlatHintTotalWords : Nat := 64 * 1024 * 1024
+
+private def isIoReadHintChannel (ch : String) : Bool :=
+  ch == "ixvm.io.read" || ch == "io.read" ||
+  ch == "stark.io.read1" || ch == "stark.io.read8" || ch == "stark.io.read64"
+
+private def isInlineHintChannel (ch : String) : Bool :=
+  ch == "bytes_le" || ch == "u32.bytes" || ch == "u32.add" || ch == "u32.sub" ||
+  ch == "u32.add3" || ch == "u32.lt" || ch == "u64.add2" || ch == "u64.add3" ||
+  ch == "goldilocks.inverse" || ch == "goldilocks.ext5_inverse" ||
+  ch == "ixcc.divmod" || ch == "ixcc.divmod64"
+
+/-- Fail-closed checked variant of `NativeIOBundle.ofFlatHints`: rejects any untrusted IO hint
+whose `(offset, output.length)` exceeds `maxChannelWords` or pushes total allocation across
+channels past `maxTotalWords`, preventing `Array.replicate` OOM DoS. -/
+def NativeIOBundle.ofFlatHintsChecked (entryArgs : Array UInt64)
+    (hints : Array (FlatHintEntry UInt64))
+    (maxChannelWords : Nat := maxFlatHintChannelWords)
+    (maxTotalWords : Nat := maxFlatHintTotalWords) : Except String NativeIOBundle := do
   let mut chanMax : Std.HashMap UInt64 Nat := {}
   let mut chanOrder : Array UInt64 := #[]
   for h in hints do
-    if isIoReadChannel h.channel && h.key.length == 2 then
+    if isIoReadHintChannel h.channel && h.key.length == 2 then
       let chId := h.key[0]!
       let off := h.key[1]!.toNat
-      let endPos := off + h.output.length
+      let outLen := h.output.length
+      if off > maxChannelWords || outLen > maxChannelWords - off then
+        throw s!"NativeIOBundle.ofFlatHintsChecked: channel {chId} range [{off}..+{outLen}) exceeds cap {maxChannelWords}"
+      let endPos := off + outLen
       if !chanMax.contains chId then
         chanOrder := chanOrder.push chId
       chanMax := chanMax.insert chId (max (chanMax[chId]?.getD 0) endPos)
-  -- Allocate dense channel arrays
+  let mut totalWords : Nat := 0
+  for chId in chanOrder do
+    let sz := chanMax[chId]?.getD 0
+    if sz > maxTotalWords || totalWords > maxTotalWords - sz then
+      throw s!"NativeIOBundle.ofFlatHintsChecked: total IO channel allocation exceeds cap {maxTotalWords}"
+    totalWords := totalWords + sz
   let mut chanIdxMap : Std.HashMap UInt64 Nat := {}
   let mut chanArrays : Array (Array UInt64) := Array.mkEmpty chanOrder.size
   for i in [:chanOrder.size] do
     let chId := chanOrder[i]!
     chanIdxMap := chanIdxMap.insert chId i
     chanArrays := chanArrays.push (Array.replicate (chanMax[chId]?.getD 0) 0)
-  -- Pass 2: populate channel arrays and collect metadata StaticHintRecords
   let mut staticHints : Array StaticHintRecord := #[]
   for h in hints do
-    if isIoReadChannel h.channel && h.key.length == 2 then
+    if isIoReadHintChannel h.channel && h.key.length == 2 then
       let chId := h.key[0]!
       let off := h.key[1]!.toNat
       if let some ci := chanIdxMap[chId]? then
@@ -749,13 +768,72 @@ def NativeIOBundle.ofFlatHints (entryArgs : Array UInt64)
           if off + k < arr.size then
             arr := arr.set! (off + k) w
         chanArrays := chanArrays.set! ci arr
-    else if !isInlineHint h.channel then
+    else if !isInlineHintChannel h.channel then
       staticHints := staticHints.push {
         channelHash := hashChannelName h.channel
         key := h.key.toArray
         output := h.output.toArray
       }
   let channels := chanOrder.zipIdx.map fun (cid, idx) =>
+    ({ channelId := cid, words := chanArrays[idx]! } : IOChannelData)
+  pure { entryArgs, channels, hints := staticHints }
+
+/-- Pack decoded `IXAIURX` `FlatHintEntry` records into a zero-copy `PF_R` `.rodata` `NativeIOBundle`:
+- Indexed IO reads (`ixvm.io.read`, `stark.io.read1/8/64`, `io.read` with 2-word `(channel, offset)` keys)
+  are assembled into dense `IOChannelData` arrays for `O(1)` random-access reads (`aiur_io_read_at`).
+  Untrusted records exceeding `maxFlatHintChannelWords` / `maxFlatHintTotalWords` are dropped rather
+  than triggering unbounded `Array.replicate` allocation (use `ofFlatHintsChecked` to fail closed).
+- Inline arithmetic hints (`bytes_le`, `u32.*`, `u64.*`, `goldilocks.*`, `ixcc.divmod*`) are omitted
+  from `.rodata` since `LowerExec` evaluates them natively in hardware.
+- Metadata/lookup hints (`ixvm.io.info`, `ixvm.io.tag`, `ixvm.io.claim`, `stark.io.*`, etc.) are
+  packed into `StaticHintRecord`s indexed by `hashChannelName`. -/
+def NativeIOBundle.ofFlatHints (entryArgs : Array UInt64)
+    (hints : Array (FlatHintEntry UInt64)) : NativeIOBundle := Id.run do
+  -- Pass 1: find max required length per IO channel (strictly bounded by `maxFlatHintChannelWords`)
+  let mut chanMax : Std.HashMap UInt64 Nat := {}
+  let mut chanOrder : Array UInt64 := #[]
+  for h in hints do
+    if isIoReadHintChannel h.channel && h.key.length == 2 then
+      let chId := h.key[0]!
+      let off := h.key[1]!.toNat
+      let outLen := h.output.length
+      if off ≤ maxFlatHintChannelWords && outLen ≤ maxFlatHintChannelWords - off then
+        let endPos := off + outLen
+        if !chanMax.contains chId then
+          chanOrder := chanOrder.push chId
+        chanMax := chanMax.insert chId (max (chanMax[chId]?.getD 0) endPos)
+  -- Allocate dense channel arrays within aggregate `maxFlatHintTotalWords` cap
+  let mut chanIdxMap : Std.HashMap UInt64 Nat := {}
+  let mut chanArrays : Array (Array UInt64) := Array.mkEmpty chanOrder.size
+  let mut keptOrder : Array UInt64 := Array.mkEmpty chanOrder.size
+  let mut totalWords : Nat := 0
+  for i in [:chanOrder.size] do
+    let chId := chanOrder[i]!
+    let sz := chanMax[chId]?.getD 0
+    if sz ≤ maxFlatHintTotalWords && totalWords ≤ maxFlatHintTotalWords - sz then
+      chanIdxMap := chanIdxMap.insert chId keptOrder.size
+      keptOrder := keptOrder.push chId
+      chanArrays := chanArrays.push (Array.replicate sz 0)
+      totalWords := totalWords + sz
+  -- Pass 2: populate channel arrays and collect metadata StaticHintRecords
+  let mut staticHints : Array StaticHintRecord := #[]
+  for h in hints do
+    if isIoReadHintChannel h.channel && h.key.length == 2 then
+      let chId := h.key[0]!
+      let off := h.key[1]!.toNat
+      if let some ci := chanIdxMap[chId]? then
+        let mut arr := chanArrays[ci]!
+        for (w, k) in h.output.zipIdx do
+          if off + k < arr.size then
+            arr := arr.set! (off + k) w
+        chanArrays := chanArrays.set! ci arr
+    else if !isInlineHintChannel h.channel then
+      staticHints := staticHints.push {
+        channelHash := hashChannelName h.channel
+        key := h.key.toArray
+        output := h.output.toArray
+      }
+  let channels := keptOrder.zipIdx.map fun (cid, idx) =>
     ({ channelId := cid, words := chanArrays[idx]! } : IOChannelData)
   return { entryArgs, channels, hints := staticHints }
 

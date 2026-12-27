@@ -246,13 +246,14 @@ fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
     ".ixe v6 100k mmap open: {:?}, 10k lookups: {:?}, total: {:?}",
     open_elapsed, lookup_elapsed, total_elapsed
   );
+  let lookup_budget_ms: u128 = if cfg!(debug_assertions) { 500 } else { 50 };
   assert!(
     open_elapsed.as_millis() < 50,
     "mmap open exceeded 50 ms: {open_elapsed:?}"
   );
   assert!(
-    total_elapsed.as_millis() < 50,
-    "mmap open + 10k lookups exceeded 50 ms: {total_elapsed:?}"
+    total_elapsed.as_millis() < lookup_budget_ms,
+    "mmap open + 10k lookups exceeded {lookup_budget_ms} ms: {total_elapsed:?}"
   );
 
   // Missing key returns None.

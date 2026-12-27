@@ -4,6 +4,11 @@ import IxCCAiur.ScheduleJson
 import IxCCAiur.IxonSchedule
 import IxCCAiur.IxVM.PinChecks
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
+import FormalAiurKeys
+import Ix.Cert.V7.Params
+import Ix.Cert.V7.KeyValidate
+import Ix.Cert.MultiStark.V7PureVerifier
+import IxCC.Crypto.B2M16
 
 /-! # `ixcc-aiur`
 
@@ -1062,20 +1067,254 @@ private def parsePinDigest32? (j : Lean.Json) (field : String) : Option ByteArra
   | .error _ => none
 
 private def digestBytesToHex (b : ByteArray) : String :=
-  if b.size = 32 then
+  if b.size = 32 || b.size = 64 then
     let hexDigit (n : Nat) : Char :=
       if n < 10 then Char.ofNat ('0'.toNat + n) else Char.ofNat ('a'.toNat + (n - 10))
     b.data.foldl (fun acc byte =>
       acc.push (hexDigit (byte.toNat / 16)) |>.push (hexDigit (byte.toNat % 16))) ""
   else s!"<len={b.size}>"
 
-/-- **`IX-3` Per-Artifact Theorem-Hypothesis Evaluator (`--verify-pin` / `verify-ixvm-pin`)**:
+/-! ### Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512`, `mla=4, lfp=8`) Key Builder for `verify-ixvm-pin` -/
+
+private def v7PinParams : Ix.Cert.V7.V7Params := Ix.Cert.V7.innerLb3Arity16Params
+
+private def v7PinExtDegree : Nat := Ix.Cert.V7.ExtDegree.fp5.degree
+
+private def v7PinMinHeight : Nat :=
+  if v7PinParams.logFinalPolyLen > 0 then 1 <<< (v7PinParams.logFinalPolyLen + 1) else 1
+
+private def v7NumPublics : Nat := 20
+
+private def v7Stage2Width (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) : Nat :=
+  c.lookupGroups * v7PinExtDegree
+
+private def v7ConstraintCount (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) : Nat :=
+  c.graph.zeros.size + c.lookupGroups * v7PinExtDegree
+
+private def v7NodeBoundsOk (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) : Bool :=
+  let s2w := v7Stage2Width c
+  c.graph.nodes.all fun nd =>
+    match nd with
+    | .pub i => decide (i < v7NumPublics)
+    | .var col =>
+      let w := match col.source with
+        | .preprocessed => c.preprocessedWidth
+        | .main => c.mainWidth
+        | .stage2 => s2w
+      decide (col.index < w)
+    | _ => true
+
+private def v7ValidateCircuit (logBlowup : Nat)
+    (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) : Option Nat := do
+  if c.mainWidth == 0 then none
+  let h := c.preprocessedHeight
+  if h == 0 then
+    if c.preprocessedWidth != 0 then none
+  else if h &&& (h - 1) != 0 then none
+  if !(1 ≤ c.lookupGroupSize && c.lookupGroupSize ≤ Cryptix.CertiFRI.P3.Wire.maxLookupGroup) then none
+  if !(c.lookupPrefixLen ≤ c.graph.nodes.size) then none
+  let degrees ← Cryptix.CertiFRI.P3.Wire.recomputeDegrees? c.graph.nodes
+  if !v7NodeBoundsOk c then none
+  if !c.graph.zeros.all (· < c.graph.nodes.size) then none
+  if !c.graph.lookups.all (fun l =>
+      (Cryptix.CertiFRI.P3.Wire.lookupRoots l).all (· < c.lookupPrefixLen)) then none
+  if !c.contextsOk then none
+  let userMax := c.graph.zeros.foldl (fun acc z => max acc (degrees.getD z 0)) 0
+  if max userMax (c.lookupDegree degrees) != c.maxConstraintDegree then none
+  if !decide (c.quotientDegree ≤ 2 ^ logBlowup) then none
+  some userMax
+
+private def v7VkDigestPreimage (circuits : Array Cryptix.CertiFRI.P3.Wire.KeyCircuit)
+    (userMax : Array Nat) : ByteArray :=
+  let openW := Cryptix.CertiFRI.P3.Wire.encU64
+  let bytes : List UInt8 :=
+    openW v7PinExtDegree ++ Cryptix.CertiFRI.P3.Wire.encU8 1 ++ openW 3 ++ openW circuits.size
+      ++ (circuits.toList.zipIdx.flatMap fun (c, i) =>
+        openW c.mainWidth ++ openW c.preprocessedWidth ++ openW c.preprocessedHeight
+          ++ openW c.graph.lookups.size ++ openW (v7Stage2Width c) ++ openW v7NumPublics
+          ++ openW c.lookupGroupSize ++ openW (v7ConstraintCount c) ++ openW c.maxConstraintDegree
+          ++ openW c.lookupPrefixLen ++ Cryptix.CertiFRI.P3.Wire.encU32 (userMax.getD i 0)
+          ++ openW c.graph.nodes.size
+          ++ (c.graph.nodes.toList.flatMap fun
+            | .const a => Cryptix.CertiFRI.P3.Wire.encU8 0 ++ Cryptix.CertiFRI.P3.Wire.encFelt a
+            | .var col =>
+              Cryptix.CertiFRI.P3.Wire.encU8 1
+                ++ Cryptix.CertiFRI.P3.Wire.encU8 (Cryptix.CertiFRI.P3.Wire.sourceCode col.source)
+                ++ Cryptix.CertiFRI.P3.Wire.encU8 (if col.next then 1 else 0)
+                ++ Cryptix.CertiFRI.P3.Wire.encU32 col.index
+            | .pub idx =>
+              Cryptix.CertiFRI.P3.Wire.encU8 2 ++ Cryptix.CertiFRI.P3.Wire.encU32 idx
+            | .isFirstRow => Cryptix.CertiFRI.P3.Wire.encU8 3
+            | .isLastRow => Cryptix.CertiFRI.P3.Wire.encU8 4
+            | .isTransition => Cryptix.CertiFRI.P3.Wire.encU8 5
+            | .add a b =>
+              Cryptix.CertiFRI.P3.Wire.encU8 6
+                ++ Cryptix.CertiFRI.P3.Wire.encU32 a ++ Cryptix.CertiFRI.P3.Wire.encU32 b
+            | .sub a b =>
+              Cryptix.CertiFRI.P3.Wire.encU8 7
+                ++ Cryptix.CertiFRI.P3.Wire.encU32 a ++ Cryptix.CertiFRI.P3.Wire.encU32 b
+            | .mul a b =>
+              Cryptix.CertiFRI.P3.Wire.encU8 8
+                ++ Cryptix.CertiFRI.P3.Wire.encU32 a ++ Cryptix.CertiFRI.P3.Wire.encU32 b
+            | .neg a =>
+              Cryptix.CertiFRI.P3.Wire.encU8 9 ++ Cryptix.CertiFRI.P3.Wire.encU32 a)
+          ++ openW c.graph.zeros.size
+          ++ Cryptix.CertiFRI.P3.Wire.encMany Cryptix.CertiFRI.P3.Wire.encU32 c.graph.zeros
+          ++ openW c.graph.lookups.size
+          ++ (c.graph.lookups.toList.flatMap fun l =>
+            Cryptix.CertiFRI.P3.Wire.encU32 l.multiplicity
+              ++ openW l.args.size
+              ++ Cryptix.CertiFRI.P3.Wire.encMany Cryptix.CertiFRI.P3.Wire.encU32 l.args))
+  ⟨bytes.toArray⟩
+
+private def v7KeyCircuitToCircuit (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) :
+    Cryptix.CertiFRI.Stark.Circuit Cryptix.CertiFRI.P3.Goldilocks where
+  graph := c.graph
+  mainWidth := c.mainWidth
+  preprocessedWidth := c.preprocessedWidth
+  preprocessedHeight := c.preprocessedHeight
+  stage2Width := v7Stage2Width c
+  lookupGroupSize := c.lookupGroupSize
+  constraintCount := v7ConstraintCount c
+  maxConstraintDegree := c.maxConstraintDegree
+
+private def encodeV7KeyBytes (p : Ix.Cert.V7.V7Params)
+    (vkDigest64 : Cryptix.CertiFRI.P3.Digest64)
+    (circuits : Array Cryptix.CertiFRI.P3.Wire.KeyCircuit)
+    (prepCommit : Option Cryptix.CertiFRI.P3.Digest64)
+    (prepIndices : Array (Option Nat)) : ByteArray :=
+  let encU16 := Cryptix.CertiFRI.P3.Wire.encU16
+  let commitBytes : List UInt8 :=
+    match prepCommit with
+    | none => Cryptix.CertiFRI.P3.Wire.encU8 0
+    | some root => Cryptix.CertiFRI.P3.Wire.encU8 1 ++ encU16 1 ++ root.toBytes.data.toList
+  let bytes : List UInt8 :=
+    encU16 8 ++ encU16 v7PinExtDegree ++ encU16 1
+      ++ vkDigest64.toBytes.data.toList
+      ++ encU16 p.logBlowup ++ encU16 p.capHeight ++ encU16 p.logFinalPolyLen
+      ++ encU16 p.maxLogArity ++ encU16 p.numQueries ++ encU16 p.commitPowBits
+      ++ encU16 p.queryPowBits ++ encU16 1
+      ++ encU16 circuits.size
+      ++ Cryptix.CertiFRI.P3.Wire.encMany Cryptix.CertiFRI.P3.Wire.encKeyCircuit circuits
+      ++ commitBytes
+      ++ Cryptix.CertiFRI.P3.Wire.encMany Cryptix.CertiFRI.P3.Wire.encPrepIndex prepIndices
+  ⟨bytes.toArray⟩
+
+private structure FormalKeysIxvmCPins where
+  pkgBlake3Hex : Option String := none
+  vkBlake3Hex : Option String := none
+  vkB2m16Hex : Option String := none
+  vkDigest64Hex : Option String := none
+
+private def parseFormalKeysIxvmC (text : String) : FormalKeysIxvmCPins := Id.run do
+  let mut res : FormalKeysIxvmCPins := {}
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then continue
+    match line.splitOn " " with
+    | ["ixvm-c", pkgHex, vkHex, _] =>
+      res := { res with pkgBlake3Hex := some pkgHex, vkBlake3Hex := some vkHex }
+    | ["vk-b2m16", "ixvm-c", b2m16Hex] =>
+      res := { res with vkB2m16Hex := some b2m16Hex }
+    | ["vk-b2m16", "ixvm-c-vk64", vk64Hex] =>
+      res := { res with vkDigest64Hex := some vk64Hex }
+    | _ => pure ()
+  return res
+
+private def buildFormalV7KeyOfPerChip
+    {source : Aiur.Generic.Source Ix.Cert.MultiStark.Fp} {entry : String}
+    {id : String → Except String Nat}
+    (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip source entry id)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp)
+    (entryIdx : Nat) :
+    Except String (ByteArray × Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key × Bool) := do
+  let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
+  let callableId := Ix.Cert.MultiStark.FormalKey.callableIndexOf bc
+  unless callableId entry == entryIdx do
+    throw s!"{entry} is not callable {entryIdx}"
+  let fixedMaps ← Ix.Cert.MultiStark.FormalKey.fixedMapsOf bc
+  let romWidths := Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan bc pc.plan
+  let functions := Aiur.MultiStarkSpec.lowerPlanFunctionsOrdered callableId pc.plan
+  let fixedRaw :=
+    Aiur.MultiStarkSpec.lowerFixedTables (F := Ix.Cert.MultiStark.Fp) fixedMaps v7PinParams.logBlowup
+  let fixed := fixedRaw.map fun c =>
+    if c.preprocessed.height == 0 then c
+    else
+      let h := max c.preprocessed.height v7PinMinHeight
+      { c with
+        preprocessed := { c.preprocessed with height := h }
+        lookupGroupSize :=
+          if Aiur.MultiStarkSpec.pairLookups c.mainWidth h v7PinParams.logBlowup then 2 else 1 }
+  let roms := Aiur.MultiStarkSpec.lowerRomCircuitsWithLayout
+    (F := Ix.Cert.MultiStark.Fp) romWidths true .vectorized
+  let inputs := functions ++ fixed ++ roms
+  let csList ← Ix.Cert.MultiStark.KeyGraph.keyCircuitsOf Ix.Cert.MultiStark.FormalKey.toFelt
+    v7PinParams.logBlowup v7PinExtDegree inputs
+  let circuits := csList.toArray
+  unless circuits.size > 0 && circuits.size < 65536 && circuits.all (·.wireOk) do
+    throw "v7 key circuits fail wire limits"
+  let some userMax := circuits.mapM (v7ValidateCircuit v7PinParams.logBlowup)
+    | throw "v7 key circuit fails v7ValidateCircuit"
+  let fixedTablesOk :=
+    Ix.Cert.MultiStark.FormalKey.fixedTablesCheck bc
+      (Aiur.Optimized.Depth.system pc.cert.cfg pc.cert.prepared.system) callableId
+  let romBase := functions.length + fixed.length
+  let planStaticOk :=
+    decide (Aiur.Tiling.Grouped.circuitNames pc.plan).Nodup &&
+    decide romWidths.Nodup &&
+    romWidths.all (fun w => decide (w < 2 ^ 63)) &&
+    (Aiur.Tiling.Grouped.allChips pc.plan).all
+      (fun c => c.memory.all fun m => decide (m.value.words.length < 2 ^ 63)) &&
+    (Aiur.Tiling.Grouped.allChips pc.plan).all Aiur.Tiling.Bridge.checkChipEnables &&
+    (List.range romWidths.length).all fun j =>
+      decide (Aiur.MultiStarkBridge.romLayoutLanes .vectorized (romWidths.getD j 0) ≤
+        Ix.Cert.MultiStark.Pinned.keyCircuitRowWeight (circuits.getD (romBase + j) default))
+  unless planStaticOk && fixedTablesOk do
+    throw "v7 key fails planStaticOk or fixedTablesCheck"
+  let prepIndices := Ix.Cert.MultiStark.FormalKey.prepIndices circuits
+  unless prepIndices.any Option.isSome do
+    throw "v7 key commits to no fixed traces"
+  let vkDigest64 :=
+    Cryptix.CertiFRI.P3.V7.Blake2bDomain.v7VerifyingKey.hashBytes
+      (v7VkDigestPreimage circuits userMax)
+  let fri : Cryptix.CertiFRI.FriParams := {
+    logBlowup := v7PinParams.logBlowup
+    logFinalPolyLen := v7PinParams.logFinalPolyLen
+    maxLogArity := v7PinParams.maxLogArity
+    numQueries := v7PinParams.numQueries
+    commitPowBits := v7PinParams.commitPowBits
+    queryPowBits := v7PinParams.queryPowBits
+  }
+  let sys0 : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks
+      Cryptix.CertiFRI.P3.Digest64 := {
+    circuits := circuits.map v7KeyCircuitToCircuit
+    preprocessedCommit := some default
+    preprocessedIndices := prepIndices
+    fri
+    maxLogDegree := Cryptix.CertiFRI.P3.Wire.twoAdicity - v7PinParams.logBlowup
+  }
+  let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
+  let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys0 (fixedSrc.fixedTables v7PinMinHeight)
+  let fixedTraceOk := Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys0 T
+  unless fixedTraceOk do
+    throw "v7 fixed trace shape check failed"
+  let prepRoot :=
+    Cryptix.CertiFRI.P3.FixedKeygen.fixedRootWith
+      Cryptix.Merkle.Blake2b8Way.v7BaseHasher sys0 T
+  let vkBytes := encodeV7KeyBytes v7PinParams vkDigest64 circuits (some prepRoot) prepIndices
+  let some decoded := Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkBytes
+    | throw "encoded v7 key failed decodeV7Key roundtrip"
+  let rootMatches := decoded.sys.preprocessedCommit == some prepRoot
+  pure (vkBytes, decoded, fixedTraceOk && rootMatches)
+
+/-- **`IX-3` Per-Artifact Pure Protocol `v7` Theorem-Hypothesis Evaluator (`--verify-pin` / `verify-ixvm-pin`)**:
 Loads the compiled `.ixa` package and `.pin.json` (plus optional `--vk-file` / `--vk-blake3`),
 constructs the certified per-chip `ProgramBridge.CompiledCertOfPerChip` over the linked program
 with `Driver.resolveCertifiedGroupsIO` + `l.prepared.exportExecutionFromInlined`, derives the
-verifying key via `formalKeyOfCertPerChip`, evaluates EVERY per-artifact hypothesis of the shipped
-per-chip `IxVM-C` theorems, prints `true`/`false` for each check, and returns exit code `0` iff
-ALL checks pass. -/
+Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512`, layout 8, `lb=3, mla=4, lfp=8, q=187, qpow=28`)
+verifying key, validates it against `tools/formal-aiur.keys` / `tools/ixvm-c.pin.json` and
+`KeyValidate.validateV7KeyHeader` + `V7PureVerifier.decodeV7Key`, prints `true`/`false` for each
+check, and returns exit code `0` iff ALL checks pass. -/
 def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
     (sched : Schedule.CircuitSchedule) (pkgPath : String) : IO UInt32 := do
   let pinPath := o.pinJson.getD s!"{pkgPath}.pin.json"
@@ -1083,10 +1322,22 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   let pinText ← IO.FS.readFile pinPath
   let pinJson ← IO.ofExcept (Lean.Json.parse pinText)
   let pinnedPkgDigest? := parsePinDigest32? pinJson "package_blake3"
+  let formalKeysPins := parseFormalKeysIxvmC Ix.FormalAiurKeys.text
+  let formalKeysPkgDigest? :=
+    formalKeysPins.pkgBlake3Hex.bind fun h => (parseBlake3Hex32 "formal-aiur.keys" h).toOption
+  let formalKeysVkDigest? :=
+    formalKeysPins.vkBlake3Hex.bind fun h => (parseBlake3Hex32 "formal-aiur.keys" h).toOption
+  let matchesCommittedIxvmCPkg :=
+    match pinnedPkgDigest?, formalKeysPkgDigest? with
+    | some p, some f => p.data == f.data
+    | _, _ => false
   let pinnedVkDigest? :=
     match o.vkBlake3 with
     | some b => some b
-    | none => parsePinDigest32? pinJson "vk_blake3"
+    | none =>
+      match parsePinDigest32? pinJson "vk_blake3" with
+      | some b => some b
+      | none => if matchesCommittedIxvmCPkg then formalKeysVkDigest? else none
   let entry := (pinJson.getObjValAs? String "entry").toOption.getD linked.entry
   let entryIdx := (pinJson.getObjValAs? Nat "entry_index").toOption.getD 0
   let inlineFuse := (pinJson.getObjValAs? Bool "inline_fuse").toOption.getD o.inlineFuse
@@ -1105,11 +1356,13 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   let u32D := (pinJson.getObjValAs? Nat "u32_d").toOption.getD
     (if inlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0)
   let entryMatchesLinked := entry == linked.entry && linked.prepared.entries == [linked.entry]
+  -- Mirror `Driver.compileTypedPackageCertifiedIO`'s `.ixa` degree-budget config so
+  -- `checkCompiledIxVMPackageBytesPerChip` replays the exact shipped `.ixa` bytes; the
+  -- verifying key constructed below is strictly Pure Protocol `v7` (`Fp^5`, `mla=4, lfp=8`).
   let pCfg : Ix.Cert.ProgramBridge.PerChipConfig := {
     config := sched.aiurConfig
     perChipDegreeBudget := true
     logBlowup := o.logBlowup
-    extDegree := Aiur.Optimized.DegreeBudget.v6ExtDegree
     isZk := false
   }
   let source := linked.prepared.environment.source
@@ -1159,7 +1412,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
     let hHfuelOk :=
       CertifiedBuild.checkStaticHfuelParametric inlineFuse rowCap fuelEraseMin
         fnCount maxExpand bindSlope bindSlack ptrSlope ptrSlack effRomDepth u32D constFold
-    match Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex entryIdx with
+    match buildFormalV7KeyOfPerChip pc ex entryIdx with
     | .error err =>
       IO.println s!"entry_matches_linked: {entryMatchesLinked}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
@@ -1167,85 +1420,108 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
       IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
       IO.println s!"h_hfuel_ok: {hHfuelOk}"
-      IO.println s!"formal_key_ok: false ({err})"
+      IO.println s!"formal_v7_key_ok: false ({err})"
       IO.println "verify_ixvm_pin_all_ok: false"
       return 1
-    | .ok key =>
-      let vkBytesLean := Cryptix.CertiFRI.P3.Wire.encodeKey key
+    | .ok (vkBytesLean, decodedLean, fixedTraceOkBool) =>
       let vkBytes ←
         match o.vkFile with
         | some vkPath => IO.FS.readBinFile vkPath
         | none => pure vkBytesLean
       let leanVkDigest := (Blake3.Pure.hash vkBytesLean).val
       let actualVkDigest := (Blake3.Pure.hash vkBytes).val
+      let leanVkB2m16 := (IxCC.Crypto.B2M16.AddressV1.b2m16Pure vkBytesLean).hash
+      let actualVkB2m16 := (IxCC.Crypto.B2M16.AddressV1.b2m16Pure vkBytes).hash
       let vkDigestMatchesPin :=
         match pinnedVkDigest? with
         | some d => leanVkDigest.data == d.data && actualVkDigest.data == d.data
         | none => false
-      let decodeKeyOk :=
-        match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
-        | some decoded => (Cryptix.CertiFRI.P3.Wire.encodeKey decoded).data == vkBytesLean.data
+      let vkB2m16MatchesPin :=
+        if matchesCommittedIxvmCPkg then
+          match formalKeysPins.vkB2m16Hex, formalKeysPins.vkDigest64Hex with
+          | some expB2m16, some expVk64 =>
+            digestBytesToHex leanVkB2m16 == expB2m16 &&
+            digestBytesToHex actualVkB2m16 == expB2m16 &&
+            digestBytesToHex decodedLean.vkDigest64.toBytes == expVk64
+          | _, _ => false
+        else
+          leanVkB2m16.data == actualVkB2m16.data
+      let v7HeaderValid :=
+        (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes false).isOk &&
+        (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytesLean false).isOk
+      let (decodeV7KeyOk, v7Sys?) :=
+        match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkBytes with
+        | some decoded =>
+          let exactMatch :=
+            vkBytes.data == vkBytesLean.data &&
+            decoded.vkDigest64 == decodedLean.vkDigest64 &&
+            decoded.sys.preprocessedCommit == decodedLean.sys.preprocessedCommit
+          (exactMatch, some decoded.sys)
+        | none => (false, none)
+      let v7TensorKeyOk :=
+        match v7Sys? with
+        | some sys => Ix.Cert.MultiStark.KeyBounds.tensorKeyOk sys v7PinExtDegree
         | none => false
-      let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
-      let sourceBytes := encodeFixedSource fixedSrc
-      let keyPinPerChipOk :=
-        match pinnedPkgDigest?, pinnedVkDigest? with
-        | some dp, some dv =>
-          Ix.Cert.ProgramBridge.checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes
-            sourceBytes dp dv
-        | _, _ => false
-      let toPinnedSystemOk := key.toPinnedSystem.isSome
-      let pinnedKeyOk := Ix.Cert.MultiStark.Pinned.keyOk key
-      let keyedBaseOk := Ix.Cert.MultiStark.Pinned.keyedBaseOk key
-      let keyedPlainOk := Ix.Cert.MultiStark.Pinned.keyedPlainOk key
-      let noFixedOkFalse := !Ix.Cert.MultiStark.Pinned.noFixedOk key
-      let fixedTraceOkBool :=
-        match key.toPinnedSystem with
-        | some sys =>
-          Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
-            (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
+      let v7ParamsFromKey? : Option Ix.Cert.V7.V7Params :=
+        v7Sys?.map fun sys => {
+          logBlowup := sys.fri.logBlowup
+          numQueries := sys.fri.numQueries
+          commitPowBits := sys.fri.commitPowBits
+          queryPowBits := sys.fri.queryPowBits
+          maxLogArity := sys.fri.maxLogArity
+          logFinalPolyLen := sys.fri.logFinalPolyLen
+          capHeight := 0
+        }
+      let v7Cdhz25FloorOk :=
+        match v7ParamsFromKey? with
+        | some p => Ix.Cert.V7.meetsCdhz25Floor p
         | none => false
-      let logBlowupEq2 := key.params.logBlowup == 2
-      let numQueriesGe128 := decide (128 ≤ key.params.numQueries)
-      let queryPowBitsEq20 := key.params.queryPowBits == 20
+      let logBlowupEq3 := decodedLean.sys.fri.logBlowup == 3
+      let maxLogArityEq4 := decodedLean.sys.fri.maxLogArity == 4
+      let logFinalPolyLenEq8 := decodedLean.sys.fri.logFinalPolyLen == 8
+      let numQueriesGe187 := decide (187 ≤ decodedLean.sys.fri.numQueries)
+      let queryPowBitsEq28 := decodedLean.sys.fri.queryPowBits == 28
       let allOk :=
         entryMatchesLinked &&
         pkgDigestMatchesPin &&
         vkDigestMatchesPin &&
-        decodeKeyOk &&
-        toPinnedSystemOk &&
+        vkB2m16MatchesPin &&
+        v7HeaderValid &&
+        decodeV7KeyOk &&
         packageBytesPerChipOk &&
-        keyPinPerChipOk &&
         rootChecksFields8Ok &&
-        pinnedKeyOk &&
-        keyedBaseOk &&
-        keyedPlainOk &&
-        noFixedOkFalse &&
+        v7TensorKeyOk &&
+        v7Cdhz25FloorOk &&
         fixedTraceOkBool &&
-        logBlowupEq2 &&
-        numQueriesGe128 &&
-        queryPowBitsEq20 &&
+        logBlowupEq3 &&
+        maxLogArityEq4 &&
+        logFinalPolyLenEq8 &&
+        numQueriesGe187 &&
+        queryPowBitsEq28 &&
         hDepthCapOk &&
         hHfuelOk
+      IO.println "protocol_version: v7"
       IO.println s!"actual_pkg_blake3: {digestBytesToHex actualPkgDigest}"
       IO.println s!"lean_vk_blake3: {digestBytesToHex leanVkDigest}"
+      IO.println s!"lean_vk_b2m16: {digestBytesToHex leanVkB2m16}"
+      IO.println s!"lean_vk_digest64: {digestBytesToHex decodedLean.vkDigest64.toBytes}"
       IO.println s!"entry_matches_linked: {entryMatchesLinked}"
-      IO.println s!"formal_key_ok: true"
+      IO.println s!"formal_v7_key_ok: true"
       IO.println s!"vk_blake3_matches_pin: {vkDigestMatchesPin}"
+      IO.println s!"vk_b2m16_matches_pin: {vkB2m16MatchesPin}"
       IO.println s!"pkg_blake3_matches_pin: {pkgDigestMatchesPin}"
-      IO.println s!"decode_key_ok: {decodeKeyOk}"
-      IO.println s!"to_pinned_system_ok: {toPinnedSystemOk}"
+      IO.println s!"v7_header_valid: {v7HeaderValid}"
+      IO.println s!"decode_v7_key_ok: {decodeV7KeyOk}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
-      IO.println s!"check_compiled_ixvm_key_pin_per_chip: {keyPinPerChipOk}"
       IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
-      IO.println s!"pinned_key_ok: {pinnedKeyOk}"
-      IO.println s!"pinned_keyed_base_ok: {keyedBaseOk}"
-      IO.println s!"pinned_keyed_plain_ok: {keyedPlainOk}"
-      IO.println s!"pinned_no_fixed_ok_false: {noFixedOkFalse}"
+      IO.println s!"v7_tensor_key_ok: {v7TensorKeyOk}"
+      IO.println s!"v7_cdhz25_floor_ok: {v7Cdhz25FloorOk}"
       IO.println s!"fixed_trace_ok: {fixedTraceOkBool}"
-      IO.println s!"log_blowup_eq_2: {logBlowupEq2}"
-      IO.println s!"num_queries_ge_128: {numQueriesGe128}"
-      IO.println s!"query_pow_bits_eq_20: {queryPowBitsEq20}"
+      IO.println s!"log_blowup_eq_3: {logBlowupEq3}"
+      IO.println s!"max_log_arity_eq_4: {maxLogArityEq4}"
+      IO.println s!"log_final_poly_len_eq_8: {logFinalPolyLenEq8}"
+      IO.println s!"num_queries_ge_187: {numQueriesGe187}"
+      IO.println s!"query_pow_bits_eq_28: {queryPowBitsEq28}"
       IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
       IO.println s!"h_hfuel_ok: {hHfuelOk}"
       IO.println s!"verify_ixvm_pin_all_ok: {allOk}"

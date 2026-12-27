@@ -60,10 +60,14 @@ namespace CtxOff
   /-- Overflow argument, wide-edge transfer & transient key buffer:
   `[r15 + 0x100 .. +0x1FFF]` (992 u64 words; accommodates `Blake2b512::blake2b_round` `in=256`). -/
   def argBuf        : Int := 0x100
+  /-- Word capacity of `argBuf`: `(0x2000 - 0x100) / 8 = 992` `u64` words. -/
+  def argBufWords   : Nat := 992
   /-- L1D-pinned 256 B scratch (e.g. `BLAKE2b-512` `v[0..15]`): `[r15 + 0x2000 .. +0x20FF]`. -/
   def scratchBuf    : Int := 0x2000
   /-- Overflow return & transient output buffer: `[r15 + 0x2100 .. +0x3FFF]` (992 u64 words). -/
   def retBuf        : Int := 0x2100
+  /-- Word capacity of `retBuf`: `(0x4000 - 0x2100) / 8 = 992` `u64` words. -/
+  def retBufWords   : Nat := 992
   /-- First byte of worker bump arena right after the 16 KiB `AiurThreadCtx` region. -/
   def arenaStart    : Int := 0x4000
 end CtxOff
@@ -787,9 +791,13 @@ def buildRomStoreFunc (romCap : Nat := 16384) : Func :=
     fbPatchTerm bCopyHead (.br .uge .w64 (.v vCi) (.v 1) { target := bInsertDone } { target := bCopyHead + 1 })
 
 /-- `FunId 10`: `fn_rom_load(bucketIdx, ptr, width) -> status` (`results = 1`).
-Checks bounds `ptr < hdr.len`, bumps `mult[ptr] += 1`, copies `width` words to `[r15 + CtxOff.retBuf]`. -/
+Checks `width <= CtxOff.retBufWords` (992) and `ptr < hdr.len`, bumps `mult[ptr] += 1`,
+and copies `width` words to `[r15 + CtxOff.retBuf]`. -/
 def buildRomLoadFunc : Func :=
   buildFunc "aiur_rom_load" [0, 1, 2] 1 .internal do
+    let bCapChk ← fbClose (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := 0 } { target := 0 })
+    let bHdr := (← get).blocks.size
+    fbBegin
     let rdir ← fbLoadCtx CtxOff.romDirPtr
     let bOff ← fbAssign (.bin .shl .w64 (.v 0) (.imm 6))
     let hdr ← fbAssign (.bin .add .w64 (.v rdir) (.v bOff))
@@ -821,6 +829,7 @@ def buildRomLoadFunc : Func :=
     fbBegin [] true
     fbStoreCtx CtxOff.errCode (.imm ErrCode.romOob)
     let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bCapChk (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := bErr } { target := bHdr })
     fbPatchTerm b0 (.br .eq .w64 (.v rowsPtr) (.imm 0) { target := bErr } { target := bBounds })
     fbPatchTerm bBounds (.br .uge .w64 (.v 1) (.v curLen) { target := bErr } { target := bCopyStart })
     fbPatchTerm bCopyStart (.jump { target := bCopyHead, args := [.imm 0] })
@@ -828,9 +837,13 @@ def buildRomLoadFunc : Func :=
 
 /-- `FunId 11`: `fn_io_read(channelId, count) -> status` (`results = 1`).
 Zero-copy read of `count` Goldilocks words from `PF_R` `.rodata` `IOBuffer` channel `channelId`
-into `[r15 + CtxOff.retBuf]`, advancing per-channel cursor. Fails closed if missing or EOF. -/
+into `[r15 + CtxOff.retBuf]`, advancing per-channel cursor. Enforces fail-closed
+`count <= CtxOff.retBufWords` (992) and overflow-safe `cur <= wordLen && count <= wordLen - cur`. -/
 def buildIoReadFunc : Func :=
   buildFunc "aiur_io_read" [0, 1] 1 .internal do
+    let bCapChk ← fbClose (.br .ugt .w64 (.v 1) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := 0 } { target := 0 })
+    let bMagicBlk := (← get).blocks.size
+    fbBegin
     let ro ← fbAssign (.arg (.imm rodataBaseU64))
     let magic ← fbLoadMem ro 0x00
     let bMagic ← fbClose (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := 0 } { target := 0 })
@@ -850,15 +863,19 @@ def buildIoReadFunc : Func :=
     fbBegin
     let idx' ← fbAssign (.bin .add .w64 (.v vIdx) (.imm 1))
     let bNextCh ← fbClose (.jump { target := bScanHead, args := [.v idx'] })
-    -- Channel matched! check cursor + count <= wordLen
+    -- Channel matched! Overflow-safe bounds check: cur <= wordLen && count <= wordLen - cur
+    let bCurChkBlk := (← get).blocks.size
     fbBegin
     let dataOff ← fbLoadMem entryPtr 8
     let wordLen ← fbLoadMem entryPtr 16
     let curArr ← fbLoadCtx CtxOff.ioCursorsPtr
     let cur ← fbAssign (.load .w64 .zero { base := some (.v curArr), index := some (vIdx, .eight), disp := 0 })
-    let endPos ← fbAssign (.bin .add .w64 (.v cur) (.v 1))
-    let bBounds ← fbClose (.br .ugt .w64 (.v endPos) (.v wordLen) { target := 0 } { target := 0 })
+    let bCurChk ← fbClose (.br .ugt .w64 (.v cur) (.v wordLen) { target := 0 } { target := 0 })
     fbBegin
+    let rem ← fbAssign (.bin .sub .w64 (.v wordLen) (.v cur))
+    let bBounds ← fbClose (.br .ugt .w64 (.v 1) (.v rem) { target := 0 } { target := 0 })
+    fbBegin
+    let endPos ← fbAssign (.bin .add .w64 (.v cur) (.v 1))
     fbEmit (.store .w64 { base := some (.v curArr), index := some (vIdx, .eight), disp := 0 } (.v endPos))
     let dataBase ← fbAssign (.bin .add .w64 (.v ro) (.v dataOff))
     let curBytes ← fbAssign (.bin .shl .w64 (.v cur) (.imm 3))
@@ -878,19 +895,24 @@ def buildIoReadFunc : Func :=
     fbBegin [] true
     fbStoreCtx CtxOff.errCode (.imm ErrCode.ioOrHint)
     let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bCapChk (.br .ugt .w64 (.v 1) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := bErr } { target := bMagicBlk })
     fbPatchTerm bMagic (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := bErr } { target := bScanStart })
     fbPatchTerm bScanStart (.jump { target := bScanHead, args := [.imm 0] })
     fbPatchTerm bScanHead (.br .uge .w64 (.v vIdx) (.v numCh) { target := bErr } { target := bMatch })
-    fbPatchTerm bMatch (.br .eq .w64 (.v cid) (.v 0) { target := bBounds } { target := bNextCh })
-    fbPatchTerm bBounds (.br .ugt .w64 (.v endPos) (.v wordLen) { target := bErr } { target := bCopyStart })
+    fbPatchTerm bMatch (.br .eq .w64 (.v cid) (.v 0) { target := bCurChkBlk } { target := bNextCh })
+    fbPatchTerm bCurChk (.br .ugt .w64 (.v cur) (.v wordLen) { target := bErr } { target := bBounds })
+    fbPatchTerm bBounds (.br .ugt .w64 (.v 1) (.v rem) { target := bErr } { target := bCopyStart })
     fbPatchTerm bCopyStart (.jump { target := bCopyHead, args := [.imm 0] })
     fbPatchTerm bCopyHead (.br .uge .w64 (.v vCi) (.v 1) { target := bOk } { target := bCopyHead + 1 })
 
 /-- `FunId 12`: `fn_io_write(count) -> status` (`results = 1`).
-Appends `count` words from `[r15 + CtxOff.argBuf]` into the `IOBuffer` write stream in
-`proverSharedArenaBase + 0x100000`. -/
+Appends `count` words (`count <= CtxOff.argBufWords = 992`) from `[r15 + CtxOff.argBuf]` into
+the `IOBuffer` write stream in `proverSharedArenaBase + 0x100000`. -/
 def buildIoWriteFunc : Func :=
   buildFunc "aiur_io_write" [0] 1 .internal do
+    let bCapChk ← fbClose (.br .ugt .w64 (.v 0) (.imm (UInt64.ofNat CtxOff.argBufWords)) { target := 0 } { target := 0 })
+    let bStartBlk := (← get).blocks.size
+    fbBegin
     let dstPtr ← fbLoadCtx CtxOff.ioOutPtr
     let srcPtr ← fbAssign (.addr { base := some .ctx, disp := CtxOff.argBuf })
     let bStart ← fbClose (.jump { target := 0 })
@@ -910,14 +932,24 @@ def buildIoWriteFunc : Func :=
     let cnt1 ← fbAssign (.bin .add .w64 (.v cnt0) (.v 0))
     fbStoreCtx CtxOff.ioOutCount (.v cnt1)
     let bDone ← fbClose (.ret [.imm 0])
+    fbBegin [] true
+    fbStoreCtx CtxOff.errCode (.imm ErrCode.ioOrHint)
+    let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bCapChk (.br .ugt .w64 (.v 0) (.imm (UInt64.ofNat CtxOff.argBufWords)) { target := bErr } { target := bStartBlk })
     fbPatchTerm bStart (.jump { target := bHead, args := [.imm 0] })
     fbPatchTerm bHead (.br .uge .w64 (.v vCi) (.v 0) { target := bDone } { target := bHead + 1 })
 
 /-- `FunId 13`: `fn_hint_lookup(chHash, keyLen, outLen) -> status` (`results = 1`).
 Scans static hint table in `PF_R` `.rodata` for `(chHash, key[0..keyLen-1])`, copying
-`outLen` words into `[r15 + CtxOff.retBuf]`. -/
+`outLen` words into `[r15 + CtxOff.retBuf]`. Enforces `keyLen <= 992` and `outLen <= 992`. -/
 def buildHintLookupFunc : Func :=
   buildFunc "aiur_hint_lookup" [0, 1, 2] 1 .internal do
+    let bKCapChk ← fbClose (.br .ugt .w64 (.v 1) (.imm (UInt64.ofNat CtxOff.argBufWords)) { target := 0 } { target := 0 })
+    let bOCapBlk := (← get).blocks.size
+    fbBegin
+    let bOCapChk ← fbClose (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := 0 } { target := 0 })
+    let bMagicBlk := (← get).blocks.size
+    fbBegin
     let ro ← fbAssign (.arg (.imm rodataBaseU64))
     let magic ← fbLoadMem ro 0x00
     let bMagic ← fbClose (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := 0 } { target := 0 })
@@ -973,6 +1005,8 @@ def buildHintLookupFunc : Func :=
     fbBegin [] true
     fbStoreCtx CtxOff.errCode (.imm ErrCode.ioOrHint)
     let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bKCapChk (.br .ugt .w64 (.v 1) (.imm (UInt64.ofNat CtxOff.argBufWords)) { target := bErr } { target := bOCapBlk })
+    fbPatchTerm bOCapChk (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := bErr } { target := bMagicBlk })
     fbPatchTerm bMagic (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := bErr } { target := bStart })
     fbPatchTerm bStart (.jump { target := bHead, args := [.imm 0, .v firstRec] })
     fbPatchTerm bHead (.br .uge .w64 (.v vIdx) (.v hCount) { target := bErr } { target := bHashChk })
@@ -1101,10 +1135,14 @@ def buildB2M16CompressFunc : Func :=
 /-- `FunId 15`: `fn_io_read_at(channelId, offset, count) -> status` (`results = 1`).
 Zero-copy random-access read of `count` Goldilocks words at `[offset .. offset + count)` from
 `PF_R` `.rodata` `IOBuffer` channel `channelId` into `[r15 + CtxOff.retBuf]`.
-Overflow-safe bounds check (`offset <= wordLen && count <= wordLen - offset`); fails closed
-on missing channel or out-of-bounds read. -/
+Enforces fail-closed `count <= CtxOff.retBufWords` (992, `retBuf` capacity `0x2100..0x3FFF`)
+alongside overflow-safe `offset <= wordLen && count <= wordLen - offset`, preventing any write
+into the worker bump arena at `0x4000`. -/
 def buildIoReadAtFunc : Func :=
   buildFunc "aiur_io_read_at" [0, 1, 2] 1 .internal do
+    let bCapChk ← fbClose (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := 0 } { target := 0 })
+    let bMagicBlk := (← get).blocks.size
+    fbBegin
     let ro ← fbAssign (.arg (.imm rodataBaseU64))
     let magic ← fbLoadMem ro 0x00
     let bMagic ← fbClose (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := 0 } { target := 0 })
@@ -1151,6 +1189,7 @@ def buildIoReadAtFunc : Func :=
     fbBegin [] true
     fbStoreCtx CtxOff.errCode (.imm ErrCode.ioOrHint)
     let bErr ← fbClose (.ret [.imm 1])
+    fbPatchTerm bCapChk (.br .ugt .w64 (.v 2) (.imm (UInt64.ofNat CtxOff.retBufWords)) { target := bErr } { target := bMagicBlk })
     fbPatchTerm bMagic (.br .ne .w64 (.v magic) (.imm ioArenaMagic) { target := bErr } { target := bScanStart })
     fbPatchTerm bScanStart (.jump { target := bScanHead, args := [.imm 0] })
     fbPatchTerm bScanHead (.br .uge .w64 (.v vIdx) (.v numCh) { target := bErr } { target := bMatch })

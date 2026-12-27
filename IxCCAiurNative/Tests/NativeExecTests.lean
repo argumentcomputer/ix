@@ -291,7 +291,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 1: Goldilocks Arithmetic & Field-Inversion Stress + Direct Aiur.eval
   -- =========================================================================
-  IO.println "\n[1/7] Goldilocks Fp Arithmetic & Fermat p-2 Inversion Stress..."
+  IO.println "\n[1/8] Goldilocks Fp Arithmetic & Fermat p-2 Inversion Stress..."
   let t0 ← IO.monoNanosNow
   let (ep1, _, elf1) ← IO.ofExcept (compileModulesToElf glArithProg "GlStress::run")
   let t1 ← IO.monoNanosNow
@@ -334,7 +334,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 2: Memoized Fibonacci & DAG Deduplication (Exact Query & Mult Parity)
   -- =========================================================================
-  IO.println "\n[2/7] Memoized Fibonacci & DAG Deduplication (`MemoRetained` RowIndex)..."
+  IO.println "\n[2/8] Memoized Fibonacci & DAG Deduplication (`MemoRetained` RowIndex)..."
   let t0 ← IO.monoNanosNow
   let (ep2, _, elf2) ← IO.ofExcept (compileModulesToElf memoFibProg "MemoDag::dag_run")
   let t1 ← IO.monoNanosNow
@@ -357,7 +357,7 @@ def main : IO Unit := do
   -- TEST 3: 100,000 & 1,000,000-Iteration `NoMemo` Hardware `jmp rel32` TCO
   --         on Tiny Fixed 64 KiB Stack!
   -- =========================================================================
-  IO.println "\n[3/7] 100,000 & 1,000,000-Iter `NoMemo` Hardware TCO (`jmp rel32`, 64 KiB Stack)..."
+  IO.println "\n[3/8] 100,000 & 1,000,000-Iter `NoMemo` Hardware TCO (`jmp rel32`, 64 KiB Stack)..."
   let t0 ← IO.monoNanosNow
   let (ep3, _, elf3) ← IO.ofExcept (compileModulesToElf tcoLoopProg "TcoBench::run"
     {} { defaultMemoPolicy := .noMemo, autoNoMemoTailLoops := true }
@@ -382,7 +382,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 4: `O(1)` Zero-`memset` `(epoch12, row20)` `MemoAdaptive` Eviction
   -- =========================================================================
-  IO.println "\n[4/7] `O(1)` Zero-`memset` `(epoch12, row20)` `MemoAdaptive` Eviction..."
+  IO.println "\n[4/8] `O(1)` Zero-`memset` `(epoch12, row20)` `MemoAdaptive` Eviction..."
   let t0 ← IO.monoNanosNow
   let adaptCfg : ExecConfig := {
     defaultMemoPolicy := .memoAdaptive
@@ -406,7 +406,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 5: `IOBuffer` Read/Write + `Load`/`Store` ROM + `UInt8` Maps + `.ixa` Round-Trip
   -- =========================================================================
-  IO.println "\n[5/7] `IOBuffer` + `Load`/`Store` Interned ROM + `UInt8` Maps + `.ixa` Decode Round-Trip..."
+  IO.println "\n[5/8] `IOBuffer` + `Load`/`Store` Interned ROM + `UInt8` Maps + `.ixa` Decode Round-Trip..."
   let io5 : NativeIOBundle := {
     entryArgs := #[999]
     channels := #[
@@ -438,7 +438,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 6: `B2M16` / RFC 7693 `BLAKE2b-512` Compression + Embedded AVX-512 LeafKernels
   -- =========================================================================
-  IO.println "\n[6/7] `B2M16` / RFC 7693 `BLAKE2b-512` Compression + Embedded AVX-512 LeafKernels..."
+  IO.println "\n[6/8] `B2M16` / RFC 7693 `BLAKE2b-512` Compression + Embedded AVX-512 LeafKernels..."
   -- Prepare standard RFC 7693 BLAKE2b-512 unkeyed IV (h0 = IV ^ 0x01010040) and message "abc"
   let h0 : IxCC.Crypto.B2M16.Digest64 := IxCC.Crypto.B2M16.initState512 ByteArray.empty ByteArray.empty
   let m0 : IxCC.Crypto.B2M16.Block := IxCC.Crypto.B2M16.bytesBlock "abc".toUTF8 0
@@ -485,7 +485,7 @@ def main : IO Unit := do
   -- =========================================================================
   -- TEST 7: Fail-Closed `AssertEq` & Division-by-Zero Trap
   -- =========================================================================
-  IO.println "\n[7/7] Fail-Closed `AssertEq` & Division-by-Zero Trap..."
+  IO.println "\n[7/8] Fail-Closed `AssertEq` & Division-by-Zero Trap..."
   let t0 ← IO.monoNanosNow
   let (ep7, _, elf7) ← IO.ofExcept (compileModulesToElf failClosedProg "FailClosed::run")
   let t1 ← IO.monoNanosNow
@@ -512,6 +512,170 @@ def main : IO Unit := do
   IO.println s!"  PASS | compile={fmtMs (t1 - t0)} | elf={elf7.fullElfBytes.size} B"
   IO.println s!"  PASS | AssertEq(42,42)->rc=0 out={natOk.outWords[0]!} | AssertEq(42,99)->rc={rcBad} ({errBad.trimAscii}) | DivZero->rc={rcDiv0} ({errDiv0.trimAscii})"
 
+  -- =========================================================================
+  -- TEST 8: `argBuf`/`retBuf` 992-Word Bounds + `ArtifactDecode` Fail-Closed Controls
+  -- =========================================================================
+  IO.println "\n[8/8] `argBuf`/`retBuf` 992-Word Bounds + `ArtifactDecode` Fail-Closed Controls..."
+  let mkSynthExecProg (efn : ExecFunction) : ExecProgram :=
+    let cf : CheckedFunction := {
+      id := efn.id, name := efn.name, params := [], result := .field,
+      inWords := efn.inWords, outWords := efn.outWords,
+      registers := efn.registers, code := #[.ret []]
+    }
+    let cp : CheckedProgram := {
+      functions := #[cf], enums := [], tables := #[], maps := #[],
+      entries := #[{ name := efn.name, fnId := 0, inWords := efn.inWords, outWords := efn.outWords }]
+    }
+    { checked := cp, config := {}, functions := #[efn], romWidths := #[] }
+  -- 8a. Oversize wide-block liveIn (993 > 992) rejected by lowerToLirProgram & traps in lowerExecFunction
+  let wideFn : ExecFunction := {
+    id := 0, name := "Oversize::wide", inWords := 1, outWords := 1, registers := 994,
+    policy := .noMemo,
+    blocks := #[
+      { id := 0, startPc := 0, ops := #[], term := .jump 1, instrCount := 1, liveIn := [] },
+      { id := 1, startPc := 1, ops := #[], term := .ret [0], instrCount := 1, liveIn := List.range 993 }
+    ]
+  }
+  let wideProg := mkSynthExecProg wideFn
+  match lowerToLirProgram wideProg "Oversize::wide" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: lowerToLirProgram accepted wide-block liveIn=993 > 992!")
+  | .error _ => pure ()
+  let wideLowered := lowerExecFunction wideProg wideFn
+  unless wideLowered.blocks.size == 1 && wideLowered.blocks[0]!.term == .trap do
+    throw (IO.userError "SECURITY FAILURE: lowerExecFunction did not fail closed to .trap on liveIn=993!")
+  -- 8b. Oversize overflow args (inWords=1000 => 993 > 992), memoized inWords=993, tailCall args=1000, ioReadAt=993
+  let overflowArgFn : ExecFunction := {
+    id := 0, name := "Oversize::args", inWords := 1000, outWords := 1, registers := 1000,
+    policy := .noMemo,
+    blocks := #[{ id := 0, startPc := 0, ops := #[], term := .ret [0], instrCount := 1 }]
+  }
+  match lowerToLirProgram (mkSynthExecProg overflowArgFn) "Oversize::args" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: lowerToLirProgram accepted inWords=1000 (993 overflow > 992)!")
+  | .error _ => pure ()
+  let memoOverFn : ExecFunction := {
+    id := 0, name := "Oversize::memo", inWords := 993, outWords := 1, registers := 993,
+    policy := .memoRetained,
+    blocks := #[{ id := 0, startPc := 0, ops := #[], term := .ret [0], instrCount := 1 }]
+  }
+  match lowerToLirProgram (mkSynthExecProg memoOverFn) "Oversize::memo" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: lowerToLirProgram accepted memo inWords=993 > 992!")
+  | .error _ => pure ()
+  let tailOverFn : ExecFunction := {
+    id := 0, name := "Oversize::tail", inWords := 1, outWords := 1, registers := 1000,
+    policy := .noMemo,
+    blocks := #[{ id := 0, startPc := 0, ops := #[], term := .tailCall 0 (List.replicate 1000 0) 1, instrCount := 1 }]
+  }
+  match lowerToLirProgram (mkSynthExecProg tailOverFn) "Oversize::tail" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: lowerToLirProgram accepted tailCall 1000 args!")
+  | .error _ => pure ()
+  let ioReadAtOverFn : ExecFunction := {
+    id := 0, name := "Oversize::ioReadAt", inWords := 2, outWords := 1, registers := 995,
+    policy := .noMemo,
+    blocks := #[{ id := 0, startPc := 0, ops := #[.hint 0 (.ioReadAt 993) [0, 1] (List.range 993)], term := .ret [0], instrCount := 1 }]
+  }
+  match lowerToLirProgram (mkSynthExecProg ioReadAtOverFn) "Oversize::ioReadAt" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: lowerToLirProgram accepted ioReadAt(993) > 992!")
+  | .error _ => pure ()
+  -- Boundary check: exact 992-word wide block and 999-arg (992 overflow) non-memo function MUST still pass bounds check!
+  let ok992Fn : ExecFunction := {
+    id := 0, name := "Exact992::ok", inWords := 999, outWords := 993, registers := 1000,
+    policy := .noMemo,
+    blocks := #[
+      { id := 0, startPc := 0, ops := #[], term := .jump 1, instrCount := 1, liveIn := [] },
+      { id := 1, startPc := 1, ops := #[], term := .ret (List.range 993), instrCount := 1, liveIn := List.range 992 }
+    ]
+  }
+  IO.ofExcept (validateExecFunctionBufferBounds ok992Fn)
+  -- 8c. LIVE x86-64 ELF64 negative control for `RuntimeIds.ioReadAt` (992 OK + arena canary intact, 993/1024 TRAP!)
+  let ioWords1024 : Array UInt64 := (Array.range 1024).map fun i => UInt64.ofNat (10000 + i)
+  let io8 : NativeIOBundle := { channels := #[{ channelId := 0, words := ioWords1024 }] }
+  let canaryVal : UInt64 := 0xCAFEBABEDEADBEEF
+  let probeEntry : IxCC.Lir.Func :=
+    let raw := buildFunc "aiur_entry" [0, 1, 2, 3, 4] 1 (.sysvExport "aiur_entry") do
+      let bTid ← fbClose (.br .ne .w64 (.v 1) (.imm 0) { target := 0 } { target := 0 })
+      let bWork0 := (← get).blocks.size
+      fbBegin
+      -- Plant canary right at CtxOff.arenaStart (0x4000, immediately past retBuf 0x2100..0x3FFF!)
+      fbStoreCtx CtxOff.arenaStart (.imm canaryVal)
+      -- Call RuntimeIds.ioReadAt(channelId=0, offset=0, count=cliA0)
+      let st ← fbCall1 RuntimeIds.ioReadAt [.imm 0, .imm 0, .v 2]
+      let bStChk ← fbClose (.br .ne .w64 (.v st) (.imm 0) { target := 0 } { target := 0 })
+      let bCanaryChkBlk := (← get).blocks.size
+      fbBegin
+      let gotCanary ← fbLoadCtx CtxOff.arenaStart
+      let bCanaryChk ← fbClose (.br .ne .w64 (.v gotCanary) (.imm canaryVal) { target := 0 } { target := 0 })
+      let bOk := (← get).blocks.size
+      fbBegin
+      let lastW ← fbLoadCtx (CtxOff.retBuf + Int.ofNat (991 * 8))
+      let arena ← fbAssign (.arg (.imm (UInt64.ofNat IxCC.X86.Exe.Thread.ProverShell.proverSharedArenaBase)))
+      fbStoreMem arena (.imm nativeOutMagic) 0x00
+      fbStoreMem arena (.imm 0) 0x08
+      fbStoreMem arena (.imm 1) 0x10
+      fbStoreMem arena (.imm 0) 0x18
+      fbStoreMem arena (.imm 0) 0x20
+      fbStoreMem arena (.imm 0) 0x28
+      fbStoreMem arena (.imm 0) 0x30
+      fbStoreMem arena (.imm 0) 0x38
+      fbStoreMem arena (.imm 0) 0x40
+      fbStoreMem arena (.imm 0) 0x48
+      fbStoreMem arena (.imm 0) 0x50
+      fbStoreMem arena (.v lastW) 0x58
+      let ctrl ← fbAssign (.arg (.imm (UInt64.ofNat IxCC.X86.Exe.ThreadShell.ctrlBase)))
+      fbStoreMem ctrl (.v arena) (Int.ofNat IxCC.X86.Exe.Thread.ProverShell.proverOutPtrOff)
+      fbStoreMem ctrl (.imm 0x60) (Int.ofNat IxCC.X86.Exe.Thread.ProverShell.proverOutLenOff)
+      let _ ← fbClose (.ret [.imm 1])
+      let bTrap := (← get).blocks.size
+      fbBegin [] true
+      let _ ← fbClose .trap
+      let bSkipTid := (← get).blocks.size
+      fbBegin
+      let _ ← fbClose (.ret [.imm 1])
+      fbPatchTerm bTid (.br .ne .w64 (.v 1) (.imm 0) { target := bSkipTid } { target := bWork0 })
+      fbPatchTerm bStChk (.br .ne .w64 (.v st) (.imm 0) { target := bTrap } { target := bCanaryChkBlk })
+      fbPatchTerm bCanaryChk (.br .ne .w64 (.v gotCanary) (.imm canaryVal) { target := bTrap } { target := bOk })
+    IxCC.Lir.Func.splitCriticalEdges (pruneUnreachableLirBlocks raw)
+  let probeLir : IxCC.Lir.Program :=
+    IxCC.Lir.Program.splitCriticalEdges {
+      funcs := #[buildCxInitFunc 0 1, probeEntry] ++ buildRuntimeHelpers {}
+      main := RuntimeIds.aiurEntry
+    }
+  IO.ofExcept (probeLir.check.mapError fun e => s!"probeLir failed check: {e}")
+  let elf8 ← IO.ofExcept (emitLirToElf probeLir io8 { embedLeafKernels := false })
+  let bin8 := outDir / "io_read_at_bounds.elf"
+  writeExecutable bin8 elf8.fullElfBytes
+  -- 992 words MUST succeed and preserve arenaStart canary
+  let (rc992, out992Bs, err992, _) ← runNativeBinary bin8 #["1", "992", "0", "0"]
+  unless rc992 == 0 do throw (IO.userError s!"ioReadAt(992) failed rc={rc992}: {err992}")
+  let nat992 ← IO.ofExcept (decodeNativeStdout out992Bs)
+  unless nat992.outWords == #[10991] do
+    throw (IO.userError s!"ioReadAt(992) expected word 10991, got {nat992.outWords}")
+  -- 993 and 1024 words MUST fail closed (trap, non-zero exit code) without touching arenaStart!
+  let (rc993, _, err993, _) ← runNativeBinary bin8 #["1", "993", "0", "0"]
+  unless rc993 != 0 do throw (IO.userError "SECURITY FAILURE: live ioReadAt(993) exited 0 (retBuf overflow)!")
+  let (rc1024, _, err1024, _) ← runNativeBinary bin8 #["1", "1024", "0", "0"]
+  unless rc1024 != 0 do throw (IO.userError "SECURITY FAILURE: live ioReadAt(1024) exited 0 (retBuf overflow)!")
+  -- 8d. ArtifactDecode hardening: extractSubprogram fn.id != idx & ofFlatHintsChecked huge offset
+  let badIdProg : CheckedProgram := {
+    functions := #[{ id := 7, name := "Bad::id", params := [], result := .field, inWords := 0, outWords := 0, registers := 0, code := #[.ret []] }],
+    enums := [], tables := #[], maps := #[],
+    entries := #[{ name := "Bad::id", fnId := 0, inWords := 0, outWords := 0 }]
+  }
+  match extractSubprogram badIdProg "Bad::id" with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: extractSubprogram accepted fn[0].id = 7 != 0!")
+  | .error _ => pure ()
+  let evilHints : Array (Aiur.Execution.FlatHintEntry UInt64) := #[
+    { channel := "ixvm.io.read", type := .field, keyType := .tuple [.field, .field], key := [0, 0xFFFFFFFF], output := [1] }
+  ]
+  match NativeIOBundle.ofFlatHintsChecked #[] evilHints with
+  | .ok _ => throw (IO.userError "SECURITY FAILURE: ofFlatHintsChecked accepted offset 0xFFFFFFFF!")
+  | .error _ => pure ()
+  let safeDrop := NativeIOBundle.ofFlatHints #[] evilHints
+  unless safeDrop.channels.isEmpty do
+    throw (IO.userError "SECURITY FAILURE: ofFlatHints allocated oversized untrusted channel!")
+  IO.println s!"  PASS | LowerExec static+trap rejects liveIn=993, inWords=1000, memo=993, tail=1000, ioReadAt=993 (exact 992 OK)"
+  IO.println s!"  PASS | LIVE x86-64 ioReadAt: count=992->rc=0 word[991]=10991 canary=INTACT | count=993->rc={rc993} ({err993.trimAscii}) | count=1024->rc={rc1024} ({err1024.trimAscii})"
+  IO.println s!"  PASS | ArtifactDecode: extractSubprogram mismatched fn.id rejected | ofFlatHints(Checked) huge offset rejected/dropped"
+
   IO.println "\n========================================================================"
-  IO.println "  ALL 7/7 LIVE XEON SUITES PASSED (100% BIT-EXACT PARITY, ZERO RUST!)"
+  IO.println "  ALL 8/8 LIVE XEON SUITES PASSED (100% BIT-EXACT PARITY, ZERO RUST!)"
   IO.println "========================================================================"

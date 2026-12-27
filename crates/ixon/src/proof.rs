@@ -1736,6 +1736,18 @@ impl Proof {
           .to_string(),
       );
     }
+    if proof_bytes.starts_with(RETIRED_IXAIUR2_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 direct wire format (IXAIUR2) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_IXAGGR2_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 aggregate wire format (IXAGGR2) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
     if proof_bytes.starts_with(RETIRED_F8_STARK_PROOF_TAG) {
       return Err(
         "proof: legacy F8 STARK wire format was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
@@ -3402,7 +3414,8 @@ mod tests {
     assert!(!plain.is_retired_l3_bn254_proof());
     assert!(!plain.is_retired_v6_proof());
 
-    // Retired Protocol v6 IXSTARK6\0 and F8 00 00 06 envelopes MUST fail closed.
+    // Retired Protocol v6 IXSTARK6\0, IXAIUR2\0, IXAGGR2\0, and F8 00 00 06
+    // envelopes MUST ALL fail closed consistently with `is_retired_v6_proof`.
     let mut v6_shrunk_payload = RETIRED_IXSTARK6_PROOF_TAG.to_vec();
     v6_shrunk_payload.extend_from_slice(&[0x03, 0x00, 0x01, 0x00]);
     let v6_shrunk = Proof::new(claim.clone(), v6_shrunk_payload);
@@ -3412,6 +3425,26 @@ mod tests {
       .expect_err("retired IXSTARK6 proof must be rejected fail-closed");
     assert!(v6_err.contains("IXSTARK6"), "unexpected error: {v6_err}");
     assert!(v6_err.contains("retired"), "unexpected error: {v6_err}");
+
+    let mut v6_aiur2_payload = RETIRED_IXAIUR2_PROOF_TAG.to_vec();
+    v6_aiur2_payload.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
+    let v6_aiur2 = Proof::new(claim.clone(), v6_aiur2_payload);
+    assert!(v6_aiur2.is_retired_v6_proof());
+    let (_, v6_aiur2_wire) = v6_aiur2.commit();
+    let aiur2_err = Proof::get(&mut v6_aiur2_wire.as_slice())
+      .expect_err("retired IXAIUR2 proof must be rejected fail-closed");
+    assert!(aiur2_err.contains("IXAIUR2"), "unexpected error: {aiur2_err}");
+    assert!(aiur2_err.contains("retired"), "unexpected error: {aiur2_err}");
+
+    let mut v6_aggr2_payload = RETIRED_IXAGGR2_PROOF_TAG.to_vec();
+    v6_aggr2_payload.extend_from_slice(&[0x05, 0x06, 0x07, 0x08]);
+    let v6_aggr2 = Proof::new(claim.clone(), v6_aggr2_payload);
+    assert!(v6_aggr2.is_retired_v6_proof());
+    let (_, v6_aggr2_wire) = v6_aggr2.commit();
+    let aggr2_err = Proof::get(&mut v6_aggr2_wire.as_slice())
+      .expect_err("retired IXAGGR2 proof must be rejected fail-closed");
+    assert!(aggr2_err.contains("IXAGGR2"), "unexpected error: {aggr2_err}");
+    assert!(aggr2_err.contains("retired"), "unexpected error: {aggr2_err}");
 
     let mut f8_payload = RETIRED_F8_STARK_PROOF_TAG.to_vec();
     f8_payload.extend_from_slice(&[0x03, 0x02, 0x80, 0x00]);

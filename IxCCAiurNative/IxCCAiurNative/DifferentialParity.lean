@@ -464,6 +464,9 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                           adv ((dsts.zip outs).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v)
                         else .error "goldilocks.ext5_inverse arity"
                     | .ioReadAt cnt =>
+                        if cnt > CtxOff.retBufWords then
+                          .error s!"io.read_at: count {cnt} exceeds retBuf capacity {CtxOff.retBufWords}"
+                        else
                         match kVals with
                         | [cid, offU] =>
                             match io.channels.find? (·.channelId == cid) with
@@ -494,17 +497,23 @@ def evalReference (execProg : ExecProgram) (entryName : String) (args : Array UI
                               adv ((dsts.zip [UInt64.ofNat (n / d.toNat), UInt64.ofNat (n % d.toNat)]).foldl (init := fr.regs) fun rs (r, v) => rs.set! r v)
                         | _ => .error "ixcc.divmod64 arity"
                     | .ioRead cid cnt =>
+                        if cnt > CtxOff.retBufWords then
+                          .error s!"io.read: count {cnt} exceeds retBuf capacity {CtxOff.retBufWords}"
+                        else
                         match io.channels.findIdx? (·.channelId == cid) with
                         | none => .error s!"io.read: missing channel {cid}"
                         | some idx =>
                             let ch := io.channels[idx]!
                             let cur := st.ioCursors[idx]!
-                            if cur + cnt ≤ ch.words.size then
+                            if cur ≤ ch.words.size && cnt ≤ ch.words.size - cur then
                               let slice := (List.range cnt).map fun k => ch.words[cur + k]!
                               let regs' := (dsts.zip slice).foldl (init := fr.regs) fun rs (d, v) => rs.set! d v
                               adv regs' { st with ioCursors := st.ioCursors.set! idx (cur + cnt) }
                             else .error s!"io.read: EOF on channel {cid}"
-                    | .ioWrite _ =>
+                    | .ioWrite cnt =>
+                        if cnt > CtxOff.argBufWords || kVals.length > CtxOff.argBufWords then
+                          .error s!"io.write: count {cnt} / len {kVals.length} exceeds argBuf capacity {CtxOff.argBufWords}"
+                        else
                         let ioOut' := kVals.foldl Array.push st.ioOut
                         let regs' := dsts.foldl (init := fr.regs) fun rs d => rs.set! d 0
                         adv regs' { st with ioOut := ioOut' }
