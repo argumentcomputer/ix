@@ -2262,6 +2262,7 @@
   "IxMP.Mpn.Karatsuba",
   "IxMP.Mpn.MontModPow",
   "IxMP.Mpn.Mul",
+  "IxMP.Mpn.NttFast",
   "IxMP.Mpn.NttMul",
   "IxMP.Mpn.Proof.Add",
   "IxMP.Mpn.Proof.Barrett",
@@ -2275,6 +2276,8 @@
   "IxMP.Mpn.Proof.MontModPow",
   "IxMP.Mpn.Proof.Mul",
   "IxMP.Mpn.Proof.MulLimb",
+  "IxMP.Mpn.Proof.NttDft",
+  "IxMP.Mpn.Proof.NttFast",
   "IxMP.Mpn.Proof.NttMul",
   "IxMP.Mpn.Proof.Push",
   "IxMP.Mpn.Proof.Row",
@@ -2510,5 +2513,5 @@
  "baseline":
  "jcb/ix-1.0 final integration (v4.37.1 + W2-G + W2-H.2 + W3-B + W3-C2)",
  "axiom_sha256":
- "b52e1a688138b82606fafdec869d3e52df399e8757da8033b29962fe78465486",
- "axiom_count": 9251}
+ "0588116d8df659af7a05557ef41d9694f5083ca17a8656ed6f6b254e13684d47",
+ "axiom_count": 9260}

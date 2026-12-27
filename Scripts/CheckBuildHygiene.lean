@@ -255,15 +255,14 @@ def allowedHbZeroFiles : Array String := #[
   "Scripts/CheckClaimTheorems.lean"
 ]
 
-/-- Repo-wide compilation-time hygiene ratchet ceilings. Ratchet these DOWN after
-each optimization batch (once the IxCC `#guard` migration and IxCK heartbeat
-cuts land, ceilings tighten to `129 / 658 / 2161 / 92 / 206`); never raise them
-without justification. -/
+/-- Repo-wide compilation-time hygiene ratchet ceilings (ratcheted down after
+the IxCC `tests-guards`, IxCCAiur LSpec `#guard` migrations, and IxCK `Chunks*`
+heartbeat cuts). Never raise these without justification. -/
 structure Ratchet where
   maxHbZeroFiles : Nat := 5
-  maxHbExtreme : Nat := 137
-  maxProdGuards : Nat := 862
-  maxTotalGuards : Nat := 4462
+  maxHbExtreme : Nat := 129
+  maxProdGuards : Nat := 314
+  maxTotalGuards : Nat := 1826
   maxBareEvals : Nat := 93
   maxGiantLists : Nat := 206
 
