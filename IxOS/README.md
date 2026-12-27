@@ -665,6 +665,15 @@ nix develop --command bash IxOS/demos/run_gpu_stage2_demo.sh
 #     `ds_write_b32`/`ds_read_b32`/`s_barrier` LDS/barrier/Poseidon2 ISA lowering checks
 nix develop --command bash IxOS/demos/run_gpu_stage3_demo.sh
 
+# Launch the persistent interactive IxOS Capability Shell with all 51 catalog apps cached:
+#   - builds & caches all 51 `.ixsip` apps (FS, 10 stream stages, all 31 `ix-coreutils`, compute,
+#     and TCP stream stages) once under `IxOS/.lake/build/shell-store/`, then launches `ixosd-native`
+#     directly attached to your TTY (<1s cached startup)
+#   - options: `--mount <dir>` (default `$HOME/.ixos/home`), `--ro`, `--net-loopback` (default),
+#     `--net-allow-all`, `--net-port-range A:B`, `--no-net`, `--cores N`, `--slabs N`, `-c '<cmds>'`,
+#     `--rebuild`, `--build-only`
+IxOS/scripts/ixos-shell.sh --mount /path/to/dir
+
 # Run the 100% Pure-Ix 31-Coreutil Shell Suites (Wave 1 utilities + Wave 2/3 `ix-coreutils`):
 nix develop --command bash IxOS/demos/run_ixos_utils_demo.sh
 nix develop --command bash IxOS/demos/run_ixos_coreutils_demo.sh
