@@ -734,6 +734,9 @@ import IxCC.X86.Exe.Thread.IxckShellDefs
 import IxCC.X86.Exe.Thread.IxckShell
 import IxCC.X86.Exe.Thread.IxckNativeDefs
 import IxCC.X86.Exe.Thread.IxckNativeElf
+import IxCC.X86.Exe.Thread.ConIxShell
+import IxCC.X86.Exe.Thread.ConIxShellProof
+import IxCC.X86.Exe.Thread.ConIxAsm
 import IxCC.X86.Exe.Thread.ConIxNativeElf
 import IxCC.Verifiers.ConIxVerify
 import IxCC.Bootstrap.Capstone
