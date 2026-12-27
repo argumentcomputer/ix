@@ -1700,7 +1700,9 @@ fn stark_lean_exported_mut_slice_and_no_memoize_proves_and_verifies() {
 fn ixcc_mutable_prim_hints() -> HintChannels<u64> {
   let mut channels = HintChannels::new();
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let triple = Type::Tuple { items: vec![Type::Field; 3] };
   let quad = Type::Tuple { items: vec![Type::Field; 4] };
+  let quint = Type::Tuple { items: vec![Type::Field; 5] };
   let oct = Type::Tuple { items: vec![Type::Field; 8] };
 
   channels
@@ -1848,6 +1850,48 @@ fn ixcc_mutable_prim_hints() -> HintChannels<u64> {
   channels
     .insert_fixed::<1, 1>("prim.u64_pow2", Type::Field, Type::Field, |[k]| {
       Ok([if k < 32 { 0 } else { 1 }])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<3, 5>(
+      "prim.u64_shr_k",
+      triple.clone(),
+      quint.clone(),
+      |[al, ah, k]| {
+        if k < 32 {
+          let p = 1u64 << k;
+          Ok([0, al / p, al % p, ah / p, ah % p])
+        } else {
+          let m = (k - 32) % 32;
+          let p = 1u64 << m;
+          Ok([1, 0, 0, ah / p, ah % p])
+        }
+      },
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<3, 5>("prim.u64_shl_k", triple, quint, |[al, ah, k]| {
+      if k < 32 {
+        if k == 0 {
+          Ok([0, al, 0, ah, 0])
+        } else {
+          let pc = 1u64 << (32 - k);
+          Ok([0, al % pc, al / pc, ah % pc, ah / pc])
+        }
+      } else {
+        let m = (k - 32) % 32;
+        if m == 0 {
+          Ok([1, al, 0, 0, 0])
+        } else {
+          let pc = 1u64 << (32 - m);
+          Ok([1, al % pc, al / pc, 0, 0])
+        }
+      }
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<1, 1>("prim.u32_ge64", Type::Field, Type::Field, |[b]| {
+      Ok([u64::from(b >= 64)])
     })
     .unwrap();
   channels

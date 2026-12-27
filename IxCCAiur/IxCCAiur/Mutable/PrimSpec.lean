@@ -7,14 +7,16 @@ set_option backward.do.legacy false
 
 /-! # Pure Unmemoized 64-Bit `Nat` & Stage-W1 Word Primitives for Mutable Aiur (`IxCCAiur.Mutable.PrimSpec`)
 
-Defines compact precommitted lookup tables (672 rows total) and 42 pure (`isMutable := false`)
-`Aiur.Mutable.MutFunction Nat` helpers under global `primProgram.noMemoize := true` (zero
-`QueryMap` hashmaps, zero timestamps):
+Defines compact precommitted lookup tables (max height `65,536`, matching `<RANGE16>`, with
+`u8_pair_range` and `u8_bitops` sharing the single `65,536`-row input table `u8_pair_in`) and
+47 pure (`isMutable := false`) `Aiur.Mutable.MutFunction Nat` helpers under global
+`primProgram.noMemoize := true` (zero `QueryMap` hashmaps, zero timestamps):
 
-- **Precommitted tables & maps (672 rows total)**:
+- **Precommitted tables & maps (max height `65,536`)**:
   - `u8_range(x) -> ()` (`0..255`, 256 rows)
   - `u7_range(x) -> ()` (`0..127`, 128 rows)
-  - `nibble_bitops(a, b) -> (a &&& b, a ||| b, a ^^^ b)` (`[0..15] × [0..15]`, 256 rows)
+  - `u8_pair_range(b0, b1) -> ()` (`[0..255] × [0..255]`, 65,536 rows, sharing `u8_pair_in`)
+  - `u8_bitops(a, b) -> (a &&& b, a ||| b, a ^^^ b)` (`[0..255] × [0..255]`, 65,536 rows, sharing `u8_pair_in`)
   - `pow2_u32(k) -> 2^k` (`0..31`, 32 rows)
 - **Canonical 64-bit representation (`U64Val`)**:
   Full 64-bit `Nat` and Stage-W1 fixed-width words (`UInt8`/`UInt16`/`UInt32`/`UInt64`) are
@@ -27,13 +29,16 @@ Defines compact precommitted lookup tables (672 rows total) and 42 pure (`isMuta
 Main results:
 - `primFunctions_allPure` & `primProgram_noMemoize`: all helpers are pure and `primProgram`
   has global `noMemoize = true`.
-- `primTables_check`, `primTables_check_toField`, `primProgram_typecheck`,
+- `primTables_check`, `primTables_check_toField`, `primTables_check_eq`, `primProgram_typecheck`,
   `primProgram_toField_typecheck`, `primProgram_goldilocks_typecheck`: symbolic table and
   typecheck proofs over both `Nat` and any `SmallCast F` field.
-- Exact backward `EvalFn` soundness theorems for all 4 maps and all 42 helper functions,
-  preserving both immutable heap and mutable RAM, parameterized by `HasPrims prog`.
+- Exact backward `EvalFn` soundness theorems for all 5 maps and all 47 helper functions
+  (including fast 32-bit `p_land32`/`p_lor32`/`p_xor32` and direct `pow2_u32`-backed shifts
+  `p_u64_shr_k`/`p_u64_shl_k`), preserving both immutable heap and mutable RAM, parameterized by
+  `HasPrims prog`.
 - Executable `MutHintProvider` (`primDispatcherWith`, `primHintsWith`, `primHints`) and
-  completeness certificate (`primHints_valid`) covering all 14 hint channels.
+  completeness certificate (`primHints_valid`) covering all 47 functions and all active hint
+  channels.
 -/
 
 namespace IxCCAiur.Mutable.PrimSpec
@@ -216,7 +221,7 @@ theorem natShr_eval2_eq_div (a b : Nat) :
     · exact (Nat.log2_lt (by omega)).mp h
   · rfl
 
-/-! ## Precommitted Tables and Maps (672 Rows Total) -/
+/-! ## Precommitted Tables and Maps (Max Height `65,536`, Shared `u8_pair_in`) -/
 
 /-- Map constants inside a `MutTable`, matching `MutProgram.map`. -/
 def mapTable {α β : Type} (f : α → β) (table : MutTable α) : MutTable β :=
@@ -230,16 +235,24 @@ def rangeInRows (n : Nat) : List (MutConstant Nat) :=
 def rangeOutRows (n : Nat) : List (MutConstant Nat) :=
   List.replicate n (.tuple [])
 
-/-- Input rows `(a, b) ∈ [0..15] × [0..15]` indexed by `i = 16 * a + b`. -/
-def nibbleBitopsInRows : List (MutConstant Nat) :=
-  (List.range 256).map fun i => .tuple [.field (i / 16), .field (i % 16)]
+/-- Canonical `(a, b) ∈ [0..255] × [0..255]` pair list (`65,536` rows), constructed via
+nested `List.range 256` (matching `Aiur.Library.U8.StaticTables.pairInputs`) so kernel WHNF
+never recurses deeper than 256. -/
+def u8Pairs : List (Nat × Nat) :=
+  (List.range 256).flatMap fun a => (List.range 256).map fun b => (a, b)
 
-/-- Output rows `(a &&& b, a ||| b, a ^^^ b)` for `(a, b) ∈ [0..15] × [0..15]`. -/
-def nibbleBitopsOutRows : List (MutConstant Nat) :=
-  (List.range 256).map fun i =>
-    let a := i / 16
-    let b := i % 16
-    .tuple [.field (a &&& b), .field (a ||| b), .field (a ^^^ b)]
+/-- Input rows `(a, b) ∈ [0..255] × [0..255]` (`65,536` rows), shared by both
+`u8_pair_range` and `u8_bitops` so the STARK backend deduplicates the input columns. -/
+def u8PairInRows : List (MutConstant Nat) :=
+  u8Pairs.map fun p => .tuple [.field p.1, .field p.2]
+
+/-- Unit output rows `()` for `(a, b) ∈ [0..255] × [0..255]` (`65,536` rows). -/
+def u8PairUnitOutRows : List (MutConstant Nat) :=
+  u8Pairs.map fun _ => .tuple []
+
+/-- Output rows `(a &&& b, a ||| b, a ^^^ b)` for `(a, b) ∈ [0..255] × [0..255]` (`65,536` rows). -/
+def u8BitopsOutRows : List (MutConstant Nat) :=
+  u8Pairs.map fun p => .tuple [.field (p.1 &&& p.2), .field (p.1 ||| p.2), .field (p.1 ^^^ p.2)]
 
 /-- Output rows `2^k` for `k ∈ 0..31`. -/
 def pow2U32OutRows : List (MutConstant Nat) :=
@@ -257,12 +270,15 @@ def u7RangeInTable : MutTable Nat :=
 def u7RangeOutTable : MutTable Nat :=
   { name := "u7_range_out", rowType := .tuple [], rows := rangeOutRows 128 }
 
-def nibbleBitopsInTable : MutTable Nat :=
-  { name := "nibble_bitops_in", rowType := .tuple [.field, .field], rows := nibbleBitopsInRows }
+def u8PairInTable : MutTable Nat :=
+  { name := "u8_pair_in", rowType := .tuple [.field, .field], rows := u8PairInRows }
 
-def nibbleBitopsOutTable : MutTable Nat :=
-  { name := "nibble_bitops_out", rowType := .tuple [.field, .field, .field],
-    rows := nibbleBitopsOutRows }
+def u8PairUnitOutTable : MutTable Nat :=
+  { name := "u8_pair_unit_out", rowType := .tuple [], rows := u8PairUnitOutRows }
+
+def u8BitopsOutTable : MutTable Nat :=
+  { name := "u8_bitops_out", rowType := .tuple [.field, .field, .field],
+    rows := u8BitopsOutRows }
 
 def pow2U32InTable : MutTable Nat :=
   { name := "pow2_u32_in", rowType := .tuple [.field], rows := rangeInRows 32 }
@@ -284,12 +300,19 @@ def u7RangeMap : MutMapDecl :=
     input := "u7_range_in"
     output := "u7_range_out" }
 
-def nibbleBitopsMap : MutMapDecl :=
-  { name := "nibble_bitops"
+def u8PairRangeMap : MutMapDecl :=
+  { name := "u8_pair_range"
+    params := [("b0", .field), ("b1", .field)]
+    result := .tuple []
+    input := "u8_pair_in"
+    output := "u8_pair_unit_out" }
+
+def u8BitopsMap : MutMapDecl :=
+  { name := "u8_bitops"
     params := [("a", .field), ("b", .field)]
     result := .tuple [.field, .field, .field]
-    input := "nibble_bitops_in"
-    output := "nibble_bitops_out" }
+    input := "u8_pair_in"
+    output := "u8_bitops_out" }
 
 def pow2U32Map : MutMapDecl :=
   { name := "pow2_u32"
@@ -299,14 +322,16 @@ def pow2U32Map : MutMapDecl :=
     output := "pow2_u32_out" }
 
 /-- Precommitted tables supporting `u8_range` (256), `u7_range` (128),
-`nibble_bitops` (256), and `pow2_u32` (32) — 672 rows total. -/
+`u8_pair_range` (65,536, sharing `u8_pair_in`), `u8_bitops` (65,536, sharing `u8_pair_in`),
+and `pow2_u32` (32) — max height `65,536` matching `<RANGE16>`. -/
 def primTables : List (MutTable Nat) :=
   [u8RangeInTable, u8RangeOutTable, u7RangeInTable, u7RangeOutTable,
-   nibbleBitopsInTable, nibbleBitopsOutTable, pow2U32InTable, pow2U32OutTable]
+   u8PairInTable, u8PairUnitOutTable, u8BitopsOutTable,
+   pow2U32InTable, pow2U32OutTable]
 
-/-- Precommitted lookup maps (`u8_range`, `u7_range`, `nibble_bitops`, `pow2_u32`). -/
+/-- Precommitted lookup maps (`u8_range`, `u7_range`, `u8_pair_range`, `u8_bitops`, `pow2_u32`). -/
 def primMaps : List MutMapDecl :=
-  [u8RangeMap, u7RangeMap, nibbleBitopsMap, pow2U32Map]
+  [u8RangeMap, u7RangeMap, u8PairRangeMap, u8BitopsMap, pow2U32Map]
 
 /-! ## Pure Helper Functions (`isMutable := false`, Global `noMemoize := true`) -/
 
@@ -321,12 +346,13 @@ private abbrev eAssertEq (msg : String) (l r : MutExpr Nat) : MutExpr Nat :=
 private abbrev ty2 : MutTy := .tuple [.field, .field]
 private abbrev ty3 : MutTy := .tuple [.field, .field, .field]
 private abbrev ty4 : MutTy := .tuple [.field, .field, .field, .field]
+private abbrev ty5 : MutTy := .tuple [.field, .field, .field, .field, .field]
 private abbrev ty8 : MutTy :=
   .tuple [.field, .field, .field, .field, .field, .field, .field, .field]
 
 /-! ### Group A: Range & 31-Bit Single-`Field` Runtime Helpers -/
 
-/-- Pure helper checking `x < 2^16` via two `u8_range` lookups. -/
+/-- Pure helper checking `x < 2^16` via one `u8_pair_range` lookup. -/
 def range16 : MutFunction Nat :=
   { name := "p_range16"
     params := [("x", .field)]
@@ -335,27 +361,30 @@ def range16 : MutFunction Nat :=
     body :=
       .letValue (.tuple [.bind "b0", .bind "b1"])
         (.hint ty2 (eVar "x") "prim.range16")
-        (eSeq (.call "u8_range" [eVar "b0"])
-          (eSeq (.call "u8_range" [eVar "b1"])
-            (eAssertEq "p_range16" (eVar "x")
-              (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))))) }
+        (eSeq (.call "u8_pair_range" [eVar "b0", eVar "b1"])
+          (eAssertEq "p_range16" (eVar "x")
+            (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1"))))) }
 
-/-- Pure helper splitting a 32-bit `Field` into `(lo16, hi16)` with `lo16, hi16 < 2^16`. -/
+/-- Pure helper splitting a 32-bit `Field` into `(lo16, hi16)` with `lo16, hi16 < 2^16`
+using two direct `u8_pair_range` lookups (zero sub-calls, reusing `"prim.range32"`). -/
 def pSplit16 : MutFunction Nat :=
   { name := "p_split16"
     params := [("x", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "lo16", .bind "hi16"])
-        (.hint ty2 (eVar "x") "prim.split16")
-        (eSeq (.call "p_range16" [eVar "lo16"])
-          (eSeq (.call "p_range16" [eVar "hi16"])
-            (eSeq (eAssertEq "p_split16" (eVar "x")
-                (eAdd (eVar "lo16") (eMul (eLit 65536) (eVar "hi16"))))
-              (.tuple [eVar "lo16", eVar "hi16"])))) }
+      .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint ty4 (eVar "x") "prim.range32")
+        (eSeq (.call "u8_pair_range" [eVar "b0", eVar "b1"])
+          (eSeq (.call "u8_pair_range" [eVar "b2", eVar "b3"])
+            (.letValue (.bind "lo16") (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+              (.letValue (.bind "hi16") (eAdd (eVar "b2") (eMul (eLit 256) (eVar "b3")))
+                (eSeq (eAssertEq "p_split16" (eVar "x")
+                    (eAdd (eVar "lo16") (eMul (eLit 65536) (eVar "hi16"))))
+                  (.tuple [eVar "lo16", eVar "hi16"])))))) }
 
-/-- Pure helper checking `x < 2^31` via `(u8, u8, u8, u7)` byte decomposition. -/
+/-- Pure helper checking `x < 2^31` via `u8_pair_range(b0, b1)` + `u8_range(b2)` + `u7_range(b3)`
+(3 lookups). -/
 def range31 : MutFunction Nat :=
   { name := "p_range31"
     params := [("x", .field)]
@@ -364,16 +393,15 @@ def range31 : MutFunction Nat :=
     body :=
       .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
         (.hint ty4 (eVar "x") "prim.range31")
-        (eSeq (.call "u8_range" [eVar "b0"])
-          (eSeq (.call "u8_range" [eVar "b1"])
-            (eSeq (.call "u8_range" [eVar "b2"])
-              (eSeq (.call "u7_range" [eVar "b3"])
-                (eAssertEq "p_range31" (eVar "x")
-                  (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
-                              (eMul (eLit 65536) (eVar "b2")))
-                        (eMul (eLit 16777216) (eVar "b3")))))))) }
+        (eSeq (.call "u8_pair_range" [eVar "b0", eVar "b1"])
+          (eSeq (.call "u8_range" [eVar "b2"])
+            (eSeq (.call "u7_range" [eVar "b3"])
+              (eAssertEq "p_range31" (eVar "x")
+                (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                            (eMul (eLit 65536) (eVar "b2")))
+                      (eMul (eLit 16777216) (eVar "b3"))))))) }
 
-/-- Pure helper checking `x < 2^32` via four `u8_range` lookups. -/
+/-- Pure helper checking `x < 2^32` via two `u8_pair_range` lookups. -/
 def range32 : MutFunction Nat :=
   { name := "p_range32"
     params := [("x", .field)]
@@ -382,14 +410,12 @@ def range32 : MutFunction Nat :=
     body :=
       .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
         (.hint ty4 (eVar "x") "prim.range32")
-        (eSeq (.call "u8_range" [eVar "b0"])
-          (eSeq (.call "u8_range" [eVar "b1"])
-            (eSeq (.call "u8_range" [eVar "b2"])
-              (eSeq (.call "u8_range" [eVar "b3"])
-                (eAssertEq "p_range32" (eVar "x")
-                  (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
-                              (eMul (eLit 65536) (eVar "b2")))
-                        (eMul (eLit 16777216) (eVar "b3")))))))) }
+        (eSeq (.call "u8_pair_range" [eVar "b0", eVar "b1"])
+          (eSeq (.call "u8_pair_range" [eVar "b2", eVar "b3"])
+            (eAssertEq "p_range32" (eVar "x")
+              (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                          (eMul (eLit 65536) (eVar "b2")))
+                    (eMul (eLit 16777216) (eVar "b3")))))) }
 
 /-- Pure 31-bit single-`Field` addition checking `a + b < 2^31`. -/
 def pAdd31 : MutFunction Nat :=
@@ -471,25 +497,36 @@ def pFieldOfU64 : MutFunction Nat :=
 /-! ### Group B: Core 64-Bit `(lo, hi)` Primitives -/
 
 /-- Pure 64-bit addition with carry-out: returns `(r_lo, r_hi, carry)` where
-`a + b = r + carry * 2^64` and `carry ∈ {0, 1}`. -/
+`a + b = r + carry * 2^64` and `carry ∈ {0, 1}`. Fast-paths 32-bit operands
+(`a_hi == 0 ∧ b_hi == 0`) with a single `p_range32`. -/
 def pU64AddC : MutFunction Nat :=
   { name := "p_u64_add_c"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty3
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "r_lo", .bind "c_lo", .bind "r_hi", .bind "c_hi"])
-        (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_add_c")
-        (eSeq (.call "p_range32" [eVar "r_lo"])
-          (eSeq (.call "p_range32" [eVar "r_hi"])
-            (eSeq (eAssertEq "p_add_c_lo_bool" (eMul (eVar "c_lo") (eVar "c_lo")) (eVar "c_lo"))
-              (eSeq (eAssertEq "p_add_c_hi_bool" (eMul (eVar "c_hi") (eVar "c_hi")) (eVar "c_hi"))
-                (eSeq (eAssertEq "p_add_c_lo" (eAdd (eVar "a_lo") (eVar "b_lo"))
-                    (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "c_lo"))))
-                  (eSeq (eAssertEq "p_add_c_hi"
-                      (eAdd (eAdd (eVar "a_hi") (eVar "b_hi")) (eVar "c_lo"))
-                      (eAdd (eVar "r_hi") (eMul (eLit 4294967296) (eVar "c_hi"))))
-                    (.tuple [eVar "r_lo", eVar "r_hi", eVar "c_hi"]))))))) }
+      .matchValue (.tuple [eVar "a_hi", eVar "b_hi"])
+        [ (.tuple [.literal 0, .literal 0],
+            .letValue (.tuple [.bind "r_lo", .bind "c_lo", .wildcard, .wildcard])
+              (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_add_c")
+              (eSeq (.call "p_range32" [eVar "r_lo"])
+                (eSeq (eAssertEq "p_add_c_lo_bool" (eMul (eVar "c_lo") (eVar "c_lo")) (eVar "c_lo"))
+                  (eSeq (eAssertEq "p_add_c_lo" (eAdd (eVar "a_lo") (eVar "b_lo"))
+                      (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "c_lo"))))
+                    (.tuple [eVar "r_lo", eVar "c_lo", eLit 0]))))),
+          (.wildcard,
+            .letValue (.tuple [.bind "r_lo", .bind "c_lo", .bind "r_hi", .bind "c_hi"])
+              (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_add_c")
+              (eSeq (.call "p_range32" [eVar "r_lo"])
+                (eSeq (.call "p_range32" [eVar "r_hi"])
+                  (eSeq (eAssertEq "p_add_c_lo_bool" (eMul (eVar "c_lo") (eVar "c_lo")) (eVar "c_lo"))
+                    (eSeq (eAssertEq "p_add_c_hi_bool" (eMul (eVar "c_hi") (eVar "c_hi")) (eVar "c_hi"))
+                      (eSeq (eAssertEq "p_add_c_lo" (eAdd (eVar "a_lo") (eVar "b_lo"))
+                          (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "c_lo"))))
+                        (eSeq (eAssertEq "p_add_c_hi"
+                            (eAdd (eAdd (eVar "a_hi") (eVar "b_hi")) (eVar "c_lo"))
+                            (eAdd (eVar "r_hi") (eMul (eLit 4294967296) (eVar "c_hi"))))
+                          (.tuple [eVar "r_lo", eVar "r_hi", eVar "c_hi"])))))))) ] }
 
 /-- Pure 64-bit `Nat` addition checking `a + b < 2^64`. -/
 def pAdd : MutFunction Nat :=
@@ -504,26 +541,38 @@ def pAdd : MutFunction Nat :=
           (.tuple [eVar "r_lo", eVar "r_hi"])) }
 
 /-- Pure 64-bit subtraction with borrow-out: returns `(r_lo, r_hi, borrow)` where
-`borrow = 0 ∧ r = a - b` when `b ≤ a`, and `borrow = 1 ∧ r = 2^64 + a - b` when `a < b`. -/
+`borrow = 0 ∧ r = a - b` when `b ≤ a`, and `borrow = 1 ∧ r = 2^64 + a - b` when `a < b`.
+Fast-paths 32-bit operands (`a_hi == 0 ∧ b_hi == 0`) with a single `p_range32`. -/
 def pU64SubB : MutFunction Nat :=
   { name := "p_u64_sub_b"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty3
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "r_lo", .bind "br0", .bind "r_hi", .bind "br1"])
-        (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_sub_b")
-        (eSeq (.call "p_range32" [eVar "r_lo"])
-          (eSeq (.call "p_range32" [eVar "r_hi"])
-            (eSeq (eAssertEq "p_sub_br0_bool" (eMul (eVar "br0") (eVar "br0")) (eVar "br0"))
-              (eSeq (eAssertEq "p_sub_br1_bool" (eMul (eVar "br1") (eVar "br1")) (eVar "br1"))
-                (eSeq (eAssertEq "p_sub_b_lo"
-                    (eAdd (eVar "a_lo") (eMul (eLit 4294967296) (eVar "br0")))
-                    (eAdd (eVar "b_lo") (eVar "r_lo")))
-                  (eSeq (eAssertEq "p_sub_b_hi"
-                      (eAdd (eVar "a_hi") (eMul (eLit 4294967296) (eVar "br1")))
-                      (eAdd (eAdd (eVar "b_hi") (eVar "br0")) (eVar "r_hi")))
-                    (.tuple [eVar "r_lo", eVar "r_hi", eVar "br1"]))))))) }
+      .matchValue (.tuple [eVar "a_hi", eVar "b_hi"])
+        [ (.tuple [.literal 0, .literal 0],
+            .letValue (.tuple [.bind "r_lo", .bind "br0", .wildcard, .wildcard])
+              (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_sub_b")
+              (eSeq (.call "p_range32" [eVar "r_lo"])
+                (eSeq (eAssertEq "p_sub_br0_bool" (eMul (eVar "br0") (eVar "br0")) (eVar "br0"))
+                  (eSeq (eAssertEq "p_sub_b_lo"
+                      (eAdd (eVar "a_lo") (eMul (eLit 4294967296) (eVar "br0")))
+                      (eAdd (eVar "b_lo") (eVar "r_lo")))
+                    (.tuple [eVar "r_lo", eMul (eVar "br0") (eLit 4294967295), eVar "br0"]))))),
+          (.wildcard,
+            .letValue (.tuple [.bind "r_lo", .bind "br0", .bind "r_hi", .bind "br1"])
+              (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"]) "prim.u64_sub_b")
+              (eSeq (.call "p_range32" [eVar "r_lo"])
+                (eSeq (.call "p_range32" [eVar "r_hi"])
+                  (eSeq (eAssertEq "p_sub_br0_bool" (eMul (eVar "br0") (eVar "br0")) (eVar "br0"))
+                    (eSeq (eAssertEq "p_sub_br1_bool" (eMul (eVar "br1") (eVar "br1")) (eVar "br1"))
+                      (eSeq (eAssertEq "p_sub_b_lo"
+                          (eAdd (eVar "a_lo") (eMul (eLit 4294967296) (eVar "br0")))
+                          (eAdd (eVar "b_lo") (eVar "r_lo")))
+                        (eSeq (eAssertEq "p_sub_b_hi"
+                            (eAdd (eVar "a_hi") (eMul (eLit 4294967296) (eVar "br1")))
+                            (eAdd (eAdd (eVar "b_hi") (eVar "br0")) (eVar "r_hi")))
+                          (.tuple [eVar "r_lo", eVar "r_hi", eVar "br1"])))))))) ] }
 
 /-- Pure 64-bit saturating `Nat` subtraction. -/
 def pSub : MutFunction Nat :=
@@ -540,6 +589,7 @@ def pSub : MutFunction Nat :=
 
 /-- Pure 64-bit 4×16-bit schoolbook multiplication returning `(r_lo, r_hi, ovf)` where
 `r_lo + 2^32 * r_hi = (a * b) % 2^64` and `ovf = 0 ↔ a * b < 2^64`.
+Fast-paths 32×32 multiplication (`a_hi == 0 ∧ b_hi == 0`) with 2 `p_split16` calls and 4 muls.
 Every intermediate arithmetic sum is strictly below `2^63`. -/
 def pU64MulW : MutFunction Nat :=
   { name := "p_u64_mul_w"
@@ -547,50 +597,68 @@ def pU64MulW : MutFunction Nat :=
     result := ty3
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "a0", .bind "a1"]) (.call "p_split16" [eVar "a_lo"])
-        (.letValue (.tuple [.bind "a2", .bind "a3"]) (.call "p_split16" [eVar "a_hi"])
-          (.letValue (.tuple [.bind "b0", .bind "b1"]) (.call "p_split16" [eVar "b_lo"])
-            (.letValue (.tuple [.bind "b2", .bind "b3"]) (.call "p_split16" [eVar "b_hi"])
-              (.letValue (.tuple [.bind "r_lo", .bind "k1", .bind "r_hi", .bind "k2"])
-                (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"])
-                  "prim.u64_mul_w")
-                (eSeq (.call "p_range32" [eVar "r_lo"])
-                  (eSeq (.call "p_range31" [eVar "k1"])
-                    (eSeq (.call "p_range32" [eVar "r_hi"])
-                      (eSeq (.call "p_range31" [eVar "k2"])
-                        (.letValue (.bind "d0") (eMul (eVar "a0") (eVar "b0"))
-                          (.letValue (.bind "d1")
-                            (eAdd (eMul (eVar "a0") (eVar "b1")) (eMul (eVar "a1") (eVar "b0")))
-                            (.letValue (.bind "d2")
-                              (eAdd (eAdd (eMul (eVar "a0") (eVar "b2"))
-                                          (eMul (eVar "a1") (eVar "b1")))
-                                    (eMul (eVar "a2") (eVar "b0")))
-                              (.letValue (.bind "d3")
-                                (eAdd (eAdd (eAdd (eMul (eVar "a0") (eVar "b3"))
-                                                  (eMul (eVar "a1") (eVar "b2")))
-                                            (eMul (eVar "a2") (eVar "b1")))
-                                      (eMul (eVar "a3") (eVar "b0")))
-                                (eSeq (eAssertEq "p_mul_c0"
-                                    (eAdd (eVar "d0") (eMul (eLit 65536) (eVar "d1")))
-                                    (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "k1"))))
-                                  (eSeq (eAssertEq "p_mul_c1"
-                                      (eAdd (eAdd (eVar "k1") (eVar "d2"))
-                                            (eMul (eLit 65536) (eVar "d3")))
-                                      (eAdd (eVar "r_hi") (eMul (eLit 4294967296) (eVar "k2"))))
-                                    (.letValue (.bind "d4")
-                                      (eAdd (eAdd (eMul (eVar "a1") (eVar "b3"))
-                                                  (eMul (eVar "a2") (eVar "b2")))
-                                            (eMul (eVar "a3") (eVar "b1")))
-                                      (.letValue (.bind "d5")
-                                        (eAdd (eMul (eVar "a2") (eVar "b3"))
-                                              (eMul (eVar "a3") (eVar "b2")))
-                                        (.letValue (.bind "d6") (eMul (eVar "a3") (eVar "b3"))
-                                          (.matchValue
-                                            (eAdd (eAdd (eAdd (eVar "k2") (eVar "d4")) (eVar "d5"))
-                                                  (eVar "d6"))
-                                            [ (.literal 0, .tuple [eVar "r_lo", eVar "r_hi", eLit 0]),
-                                              (.wildcard, .tuple [eVar "r_lo", eVar "r_hi", eLit 1])
-                                            ])))))))))))))))))) }
+      .matchValue (.tuple [eVar "a_hi", eVar "b_hi"])
+        [ (.tuple [.literal 0, .literal 0],
+            .letValue (.tuple [.bind "a0", .bind "a1"]) (.call "p_split16" [eVar "a_lo"])
+              (.letValue (.tuple [.bind "b0", .bind "b1"]) (.call "p_split16" [eVar "b_lo"])
+                (.letValue (.tuple [.bind "r_lo", .bind "k1", .wildcard, .wildcard])
+                  (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"])
+                    "prim.u64_mul_w")
+                  (eSeq (.call "p_range32" [eVar "r_lo"])
+                    (eSeq (.call "p_range31" [eVar "k1"])
+                      (.letValue (.bind "d0") (eMul (eVar "a0") (eVar "b0"))
+                        (.letValue (.bind "d1")
+                          (eAdd (eMul (eVar "a0") (eVar "b1")) (eMul (eVar "a1") (eVar "b0")))
+                          (.letValue (.bind "d2") (eMul (eVar "a1") (eVar "b1"))
+                            (eSeq (eAssertEq "p_mul_c0"
+                                (eAdd (eVar "d0") (eMul (eLit 65536) (eVar "d1")))
+                                (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "k1"))))
+                              (.tuple [eVar "r_lo", eAdd (eVar "k1") (eVar "d2"), eLit 0])))))))))),
+          (.wildcard,
+            .letValue (.tuple [.bind "a0", .bind "a1"]) (.call "p_split16" [eVar "a_lo"])
+              (.letValue (.tuple [.bind "a2", .bind "a3"]) (.call "p_split16" [eVar "a_hi"])
+                (.letValue (.tuple [.bind "b0", .bind "b1"]) (.call "p_split16" [eVar "b_lo"])
+                  (.letValue (.tuple [.bind "b2", .bind "b3"]) (.call "p_split16" [eVar "b_hi"])
+                    (.letValue (.tuple [.bind "r_lo", .bind "k1", .bind "r_hi", .bind "k2"])
+                      (.hint ty4 (.tuple [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"])
+                        "prim.u64_mul_w")
+                      (eSeq (.call "p_range32" [eVar "r_lo"])
+                        (eSeq (.call "p_range31" [eVar "k1"])
+                          (eSeq (.call "p_range32" [eVar "r_hi"])
+                            (eSeq (.call "p_range31" [eVar "k2"])
+                              (.letValue (.bind "d0") (eMul (eVar "a0") (eVar "b0"))
+                                (.letValue (.bind "d1")
+                                  (eAdd (eMul (eVar "a0") (eVar "b1")) (eMul (eVar "a1") (eVar "b0")))
+                                  (.letValue (.bind "d2")
+                                    (eAdd (eAdd (eMul (eVar "a0") (eVar "b2"))
+                                                (eMul (eVar "a1") (eVar "b1")))
+                                          (eMul (eVar "a2") (eVar "b0")))
+                                    (.letValue (.bind "d3")
+                                      (eAdd (eAdd (eAdd (eMul (eVar "a0") (eVar "b3"))
+                                                        (eMul (eVar "a1") (eVar "b2")))
+                                                  (eMul (eVar "a2") (eVar "b1")))
+                                            (eMul (eVar "a3") (eVar "b0")))
+                                      (eSeq (eAssertEq "p_mul_c0"
+                                          (eAdd (eVar "d0") (eMul (eLit 65536) (eVar "d1")))
+                                          (eAdd (eVar "r_lo") (eMul (eLit 4294967296) (eVar "k1"))))
+                                        (eSeq (eAssertEq "p_mul_c1"
+                                            (eAdd (eAdd (eVar "k1") (eVar "d2"))
+                                                  (eMul (eLit 65536) (eVar "d3")))
+                                            (eAdd (eVar "r_hi") (eMul (eLit 4294967296) (eVar "k2"))))
+                                          (.letValue (.bind "d4")
+                                            (eAdd (eAdd (eMul (eVar "a1") (eVar "b3"))
+                                                        (eMul (eVar "a2") (eVar "b2")))
+                                                  (eMul (eVar "a3") (eVar "b1")))
+                                            (.letValue (.bind "d5")
+                                              (eAdd (eMul (eVar "a2") (eVar "b3"))
+                                                    (eMul (eVar "a3") (eVar "b2")))
+                                              (.letValue (.bind "d6") (eMul (eVar "a3") (eVar "b3"))
+                                                (.matchValue
+                                                  (eAdd (eAdd (eAdd (eVar "k2") (eVar "d4")) (eVar "d5"))
+                                                        (eVar "d6"))
+                                                  [ (.literal 0, .tuple [eVar "r_lo", eVar "r_hi", eLit 0]),
+                                                    (.wildcard, .tuple [eVar "r_lo", eVar "r_hi", eLit 1])
+                                                  ]))))))))))))))))))) ] }
 
 /-- Pure 64-bit `Nat` multiplication checking `a * b < 2^64`. -/
 def pMul : MutFunction Nat :=
@@ -710,27 +778,15 @@ def pMod : MutFunction Nat :=
         (.call "p_u64_divmod" [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"])
         (.tuple [eVar "r_lo", eVar "r_hi"]) }
 
-/-- Pure 8-bit bitwise `(and, or, xor)` via two `nibble_bitops` table lookups. -/
+/-- Pure 8-bit bitwise `(and, or, xor)` via a single direct `u8_bitops` table lookup (0 hints). -/
 def pU8Bitops : MutFunction Nat :=
   { name := "p_u8_bitops"
     params := [("a", .field), ("b", .field)]
     result := ty3
     isMutable := false
-    body :=
-      .letValue (.tuple [.bind "a0", .bind "a1", .bind "b0", .bind "b1"])
-        (.hint ty4 (.tuple [eVar "a", eVar "b"]) "prim.u8_bitops")
-        (.letValue (.tuple [.bind "and0", .bind "or0", .bind "xor0"])
-          (.call "nibble_bitops" [eVar "a0", eVar "b0"])
-          (.letValue (.tuple [.bind "and1", .bind "or1", .bind "xor1"])
-            (.call "nibble_bitops" [eVar "a1", eVar "b1"])
-            (eSeq (eAssertEq "p_u8_bitops_a" (eVar "a") (eAdd (eVar "a0") (eMul (eLit 16) (eVar "a1"))))
-              (eSeq (eAssertEq "p_u8_bitops_b" (eVar "b") (eAdd (eVar "b0") (eMul (eLit 16) (eVar "b1"))))
-                (.tuple
-                  [ eAdd (eVar "and0") (eMul (eLit 16) (eVar "and1")),
-                    eAdd (eVar "or0") (eMul (eLit 16) (eVar "or1")),
-                    eAdd (eVar "xor0") (eMul (eLit 16) (eVar "xor1")) ]))))) }
+    body := .call "u8_bitops" [eVar "a", eVar "b"] }
 
-/-- Pure 32-bit bitwise `(and, or, xor)` via four `p_u8_bitops` calls. -/
+/-- Pure 32-bit bitwise `(and, or, xor)` via four direct `u8_bitops` table lookups (0 sub-calls). -/
 def pU32Bitops : MutFunction Nat :=
   { name := "p_u32_bitops"
     params := [("a", .field), ("b", .field)]
@@ -741,13 +797,13 @@ def pU32Bitops : MutFunction Nat :=
                          .bind "b0", .bind "b1", .bind "b2", .bind "b3"])
         (.hint ty8 (.tuple [eVar "a", eVar "b"]) "prim.u32_bitops")
         (.letValue (.tuple [.bind "and0", .bind "or0", .bind "xor0"])
-          (.call "p_u8_bitops" [eVar "a0", eVar "b0"])
+          (.call "u8_bitops" [eVar "a0", eVar "b0"])
           (.letValue (.tuple [.bind "and1", .bind "or1", .bind "xor1"])
-            (.call "p_u8_bitops" [eVar "a1", eVar "b1"])
+            (.call "u8_bitops" [eVar "a1", eVar "b1"])
             (.letValue (.tuple [.bind "and2", .bind "or2", .bind "xor2"])
-              (.call "p_u8_bitops" [eVar "a2", eVar "b2"])
+              (.call "u8_bitops" [eVar "a2", eVar "b2"])
               (.letValue (.tuple [.bind "and3", .bind "or3", .bind "xor3"])
-                (.call "p_u8_bitops" [eVar "a3", eVar "b3"])
+                (.call "u8_bitops" [eVar "a3", eVar "b3"])
                 (eSeq (eAssertEq "p_u32_bitops_a" (eVar "a")
                     (eAdd (eAdd (eAdd (eVar "a0") (eMul (eLit 256) (eVar "a1")))
                                 (eMul (eLit 65536) (eVar "a2")))
@@ -767,43 +823,166 @@ def pU32Bitops : MutFunction Nat :=
                                    (eMul (eLit 65536) (eVar "xor2")))
                              (eMul (eLit 16777216) (eVar "xor3")) ]))))))) }
 
-/-- Pure 64-bit bitwise AND (`a &&& b`). -/
+/-- Pure fast 32-bit bitwise AND (`a &&& b` returning a single `Field`), skipping lookups when
+either operand is zero and using four direct `u8_bitops` lookups otherwise. -/
+def pLand32 : MutFunction Nat :=
+  { name := "p_land32"
+    params := [("a", .field), ("b", .field)]
+    result := .field
+    isMutable := false
+    body :=
+      .matchValue (eVar "a")
+        [ (.literal 0, eLit 0),
+          (.wildcard,
+            .matchValue (eVar "b")
+              [ (.literal 0, eLit 0),
+                (.wildcard,
+                  .letValue (.tuple [.bind "a0", .bind "a1", .bind "a2", .bind "a3",
+                                     .bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+                    (.hint ty8 (.tuple [eVar "a", eVar "b"]) "prim.u32_bitops")
+                    (.letValue (.tuple [.bind "r0", .wildcard, .wildcard])
+                      (.call "u8_bitops" [eVar "a0", eVar "b0"])
+                      (.letValue (.tuple [.bind "r1", .wildcard, .wildcard])
+                        (.call "u8_bitops" [eVar "a1", eVar "b1"])
+                        (.letValue (.tuple [.bind "r2", .wildcard, .wildcard])
+                          (.call "u8_bitops" [eVar "a2", eVar "b2"])
+                          (.letValue (.tuple [.bind "r3", .wildcard, .wildcard])
+                            (.call "u8_bitops" [eVar "a3", eVar "b3"])
+                            (eSeq (eAssertEq "p_land32_a" (eVar "a")
+                                (eAdd (eAdd (eAdd (eVar "a0") (eMul (eLit 256) (eVar "a1")))
+                                            (eMul (eLit 65536) (eVar "a2")))
+                                      (eMul (eLit 16777216) (eVar "a3"))))
+                              (eSeq (eAssertEq "p_land32_b" (eVar "b")
+                                  (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                                              (eMul (eLit 65536) (eVar "b2")))
+                                        (eMul (eLit 16777216) (eVar "b3"))))
+                                (eAdd (eAdd (eAdd (eVar "r0") (eMul (eLit 256) (eVar "r1")))
+                                            (eMul (eLit 65536) (eVar "r2")))
+                                      (eMul (eLit 16777216) (eVar "r3")))))))))) ]) ] }
+
+/-- Pure fast 32-bit bitwise OR (`a ||| b` returning a single `Field`), skipping lookups when
+either operand is zero and using four direct `u8_bitops` lookups otherwise. -/
+def pLor32 : MutFunction Nat :=
+  { name := "p_lor32"
+    params := [("a", .field), ("b", .field)]
+    result := .field
+    isMutable := false
+    body :=
+      .matchValue (eVar "a")
+        [ (.literal 0, eVar "b"),
+          (.wildcard,
+            .matchValue (eVar "b")
+              [ (.literal 0, eVar "a"),
+                (.wildcard,
+                  .letValue (.tuple [.bind "a0", .bind "a1", .bind "a2", .bind "a3",
+                                     .bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+                    (.hint ty8 (.tuple [eVar "a", eVar "b"]) "prim.u32_bitops")
+                    (.letValue (.tuple [.wildcard, .bind "r0", .wildcard])
+                      (.call "u8_bitops" [eVar "a0", eVar "b0"])
+                      (.letValue (.tuple [.wildcard, .bind "r1", .wildcard])
+                        (.call "u8_bitops" [eVar "a1", eVar "b1"])
+                        (.letValue (.tuple [.wildcard, .bind "r2", .wildcard])
+                          (.call "u8_bitops" [eVar "a2", eVar "b2"])
+                          (.letValue (.tuple [.wildcard, .bind "r3", .wildcard])
+                            (.call "u8_bitops" [eVar "a3", eVar "b3"])
+                            (eSeq (eAssertEq "p_lor32_a" (eVar "a")
+                                (eAdd (eAdd (eAdd (eVar "a0") (eMul (eLit 256) (eVar "a1")))
+                                            (eMul (eLit 65536) (eVar "a2")))
+                                      (eMul (eLit 16777216) (eVar "a3"))))
+                              (eSeq (eAssertEq "p_lor32_b" (eVar "b")
+                                  (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                                              (eMul (eLit 65536) (eVar "b2")))
+                                        (eMul (eLit 16777216) (eVar "b3"))))
+                                (eAdd (eAdd (eAdd (eVar "r0") (eMul (eLit 256) (eVar "r1")))
+                                            (eMul (eLit 65536) (eVar "r2")))
+                                      (eMul (eLit 16777216) (eVar "r3")))))))))) ]) ] }
+
+/-- Pure fast 32-bit bitwise XOR (`a ^^^ b` returning a single `Field`), skipping lookups when
+either operand is zero and using four direct `u8_bitops` lookups otherwise. -/
+def pXor32 : MutFunction Nat :=
+  { name := "p_xor32"
+    params := [("a", .field), ("b", .field)]
+    result := .field
+    isMutable := false
+    body :=
+      .matchValue (eVar "a")
+        [ (.literal 0, eVar "b"),
+          (.wildcard,
+            .matchValue (eVar "b")
+              [ (.literal 0, eVar "a"),
+                (.wildcard,
+                  .letValue (.tuple [.bind "a0", .bind "a1", .bind "a2", .bind "a3",
+                                     .bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+                    (.hint ty8 (.tuple [eVar "a", eVar "b"]) "prim.u32_bitops")
+                    (.letValue (.tuple [.wildcard, .wildcard, .bind "r0"])
+                      (.call "u8_bitops" [eVar "a0", eVar "b0"])
+                      (.letValue (.tuple [.wildcard, .wildcard, .bind "r1"])
+                        (.call "u8_bitops" [eVar "a1", eVar "b1"])
+                        (.letValue (.tuple [.wildcard, .wildcard, .bind "r2"])
+                          (.call "u8_bitops" [eVar "a2", eVar "b2"])
+                          (.letValue (.tuple [.wildcard, .wildcard, .bind "r3"])
+                            (.call "u8_bitops" [eVar "a3", eVar "b3"])
+                            (eSeq (eAssertEq "p_xor32_a" (eVar "a")
+                                (eAdd (eAdd (eAdd (eVar "a0") (eMul (eLit 256) (eVar "a1")))
+                                            (eMul (eLit 65536) (eVar "a2")))
+                                      (eMul (eLit 16777216) (eVar "a3"))))
+                              (eSeq (eAssertEq "p_xor32_b" (eVar "b")
+                                  (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                                              (eMul (eLit 65536) (eVar "b2")))
+                                        (eMul (eLit 16777216) (eVar "b3"))))
+                                (eAdd (eAdd (eAdd (eVar "r0") (eMul (eLit 256) (eVar "r1")))
+                                            (eMul (eLit 65536) (eVar "r2")))
+                                      (eMul (eLit 16777216) (eVar "r3")))))))))) ]) ] }
+
+/-- Pure 64-bit bitwise AND (`a &&& b`), skipping the high-limb call when `a_hi == 0 ∨ b_hi == 0`. -/
 def pLand : MutFunction Nat :=
   { name := "p_land"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "r_lo", .wildcard, .wildcard])
-        (.call "p_u32_bitops" [eVar "a_lo", eVar "b_lo"])
-        (.letValue (.tuple [.bind "r_hi", .wildcard, .wildcard])
-          (.call "p_u32_bitops" [eVar "a_hi", eVar "b_hi"])
+      .letValue (.bind "r_lo") (.call "p_land32" [eVar "a_lo", eVar "b_lo"])
+        (.letValue (.bind "r_hi")
+          (.matchValue (eVar "a_hi")
+            [ (.literal 0, eLit 0),
+              (.wildcard,
+                .matchValue (eVar "b_hi")
+                  [ (.literal 0, eLit 0),
+                    (.wildcard, .call "p_land32" [eVar "a_hi", eVar "b_hi"]) ]) ])
           (.tuple [eVar "r_lo", eVar "r_hi"])) }
 
-/-- Pure 64-bit bitwise OR (`a ||| b`). -/
+/-- Pure 64-bit bitwise OR (`a ||| b`), skipping the high-limb call when `a_hi == 0 ∨ b_hi == 0`. -/
 def pLor : MutFunction Nat :=
   { name := "p_lor"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.wildcard, .bind "r_lo", .wildcard])
-        (.call "p_u32_bitops" [eVar "a_lo", eVar "b_lo"])
-        (.letValue (.tuple [.wildcard, .bind "r_hi", .wildcard])
-          (.call "p_u32_bitops" [eVar "a_hi", eVar "b_hi"])
+      .letValue (.bind "r_lo") (.call "p_lor32" [eVar "a_lo", eVar "b_lo"])
+        (.letValue (.bind "r_hi")
+          (.matchValue (eVar "a_hi")
+            [ (.literal 0, eVar "b_hi"),
+              (.wildcard,
+                .matchValue (eVar "b_hi")
+                  [ (.literal 0, eVar "a_hi"),
+                    (.wildcard, .call "p_lor32" [eVar "a_hi", eVar "b_hi"]) ]) ])
           (.tuple [eVar "r_lo", eVar "r_hi"])) }
 
-/-- Pure 64-bit bitwise XOR (`a ^^^ b`). -/
+/-- Pure 64-bit bitwise XOR (`a ^^^ b`), skipping the high-limb call when `a_hi == 0 ∨ b_hi == 0`. -/
 def pXor : MutFunction Nat :=
   { name := "p_xor"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.wildcard, .wildcard, .bind "r_lo"])
-        (.call "p_u32_bitops" [eVar "a_lo", eVar "b_lo"])
-        (.letValue (.tuple [.wildcard, .wildcard, .bind "r_hi"])
-          (.call "p_u32_bitops" [eVar "a_hi", eVar "b_hi"])
+      .letValue (.bind "r_lo") (.call "p_xor32" [eVar "a_lo", eVar "b_lo"])
+        (.letValue (.bind "r_hi")
+          (.matchValue (eVar "a_hi")
+            [ (.literal 0, eVar "b_hi"),
+              (.wildcard,
+                .matchValue (eVar "b_hi")
+                  [ (.literal 0, eVar "a_hi"),
+                    (.wildcard, .call "p_xor32" [eVar "a_hi", eVar "b_hi"]) ]) ])
           (.tuple [eVar "r_lo", eVar "r_hi"])) }
 
 /-- Pure 64-bit power of two `2^k` for `k < 64` using one `pow2_u32` lookup. -/
@@ -818,40 +997,164 @@ def pU64Pow2 : MutFunction Nat :=
           [ (.literal 0, .tuple [.call "pow2_u32" [eVar "k"], eLit 0]),
             (.literal 1, .tuple [eLit 0, .call "pow2_u32" [eSub (eVar "k") (eLit 32)]]) ]) }
 
-/-- Pure 64-bit `Nat` right shift `a / 2^b` (`0` when `b ≥ 64`). -/
+/-- Pure direct 64-bit right shift `a / 2^k` for `k < 64` (NO `p_u64_divmod`), with O(1)
+fast paths for `k = 0`, `k = 16`, `k = 32`, and `a_hi = 0`. -/
+def pU64ShrK : MutFunction Nat :=
+  { name := "p_u64_shr_k"
+    params := [("a_lo", .field), ("a_hi", .field), ("k", .field)]
+    result := ty2
+    isMutable := false
+    body :=
+      .matchValue (eVar "k")
+        [ (.literal 0, .tuple [eVar "a_lo", eVar "a_hi"]),
+          (.literal 16,
+            .letValue (.tuple [.wildcard, .bind "q0"]) (.call "p_split16" [eVar "a_lo"])
+              (.matchValue (eVar "a_hi")
+                [ (.literal 0, .tuple [eVar "q0", eLit 0]),
+                  (.wildcard,
+                    .letValue (.tuple [.bind "r1", .bind "q1"]) (.call "p_split16" [eVar "a_hi"])
+                      (.tuple [eAdd (eVar "q0") (eMul (eLit 65536) (eVar "r1")), eVar "q1"])) ])),
+          (.literal 32, .tuple [eVar "a_hi", eLit 0]),
+          (.wildcard,
+            .letValue (.tuple [.bind "hi_half", .bind "q0", .bind "r0", .bind "q1", .bind "r1"])
+              (.hint ty5 (.tuple [eVar "a_lo", eVar "a_hi", eVar "k"]) "prim.u64_shr_k")
+              (.matchValue (eVar "hi_half")
+                [ (.literal 0,
+                    .letValue (.bind "p") (.call "pow2_u32" [eVar "k"])
+                      (eSeq (.call "p_range32" [eVar "r0"])
+                        (eSeq (.call "p_range32" [eSub (eSub (eVar "p") (eLit 1)) (eVar "r0")])
+                          (eSeq (.call "p_range32" [eVar "q0"])
+                            (eSeq (eAssertEq "p_shr_k_lo" (eVar "a_lo")
+                                (eAdd (eVar "r0") (eMul (eVar "q0") (eVar "p"))))
+                              (.matchValue (eVar "a_hi")
+                                [ (.literal 0, .tuple [eVar "q0", eLit 0]),
+                                  (.wildcard,
+                                    .letValue (.bind "p_comp")
+                                      (.call "pow2_u32" [eSub (eLit 32) (eVar "k")])
+                                      (eSeq (.call "p_range32" [eVar "r1"])
+                                        (eSeq (.call "p_range32" [eSub (eSub (eVar "p") (eLit 1)) (eVar "r1")])
+                                          (eSeq (.call "p_range32" [eVar "q1"])
+                                            (eSeq (eAssertEq "p_shr_k_hi" (eVar "a_hi")
+                                                (eAdd (eVar "r1") (eMul (eVar "q1") (eVar "p"))))
+                                              (.tuple [eAdd (eVar "q0") (eMul (eVar "r1") (eVar "p_comp")),
+                                                       eVar "q1"])))))) ])))))),
+                  (.literal 1,
+                    .letValue (.bind "p") (.call "pow2_u32" [eSub (eVar "k") (eLit 32)])
+                      (.matchValue (eVar "a_hi")
+                        [ (.literal 0, .tuple [eLit 0, eLit 0]),
+                          (.wildcard,
+                            eSeq (.call "p_range32" [eVar "r1"])
+                              (eSeq (.call "p_range32" [eSub (eSub (eVar "p") (eLit 1)) (eVar "r1")])
+                                (eSeq (.call "p_range32" [eVar "q1"])
+                                  (eSeq (eAssertEq "p_shr_k_hi2" (eVar "a_hi")
+                                      (eAdd (eVar "r1") (eMul (eVar "q1") (eVar "p"))))
+                                    (.tuple [eVar "q1", eLit 0]))))) ])) ])) ] }
+
+/-- Pure direct 64-bit left shift returning `(r_lo, r_hi, ovf)` for `k < 64` where
+`r = (a * 2^k) % 2^64` and `ovf = 0 ↔ a * 2^k < 2^64` (NO 64-bit multiplication), with O(1)
+fast paths for `k = 0`, `k = 16`, `k = 32`, and `a_hi = 0`. -/
+def pU64ShlK : MutFunction Nat :=
+  { name := "p_u64_shl_k"
+    params := [("a_lo", .field), ("a_hi", .field), ("k", .field)]
+    result := ty3
+    isMutable := false
+    body :=
+      .matchValue (eVar "k")
+        [ (.literal 0, .tuple [eVar "a_lo", eVar "a_hi", eLit 0]),
+          (.literal 16,
+            .letValue (.tuple [.bind "lo_keep", .bind "lo_carry"]) (.call "p_split16" [eVar "a_lo"])
+              (.letValue (.bind "r_lo") (eMul (eVar "lo_keep") (eLit 65536))
+                (.matchValue (eVar "a_hi")
+                  [ (.literal 0, .tuple [eVar "r_lo", eVar "lo_carry", eLit 0]),
+                    (.wildcard,
+                      .letValue (.tuple [.bind "hi_keep", .bind "hi_ovf"]) (.call "p_split16" [eVar "a_hi"])
+                        (.letValue (.bind "r_hi") (eAdd (eVar "lo_carry") (eMul (eVar "hi_keep") (eLit 65536)))
+                          (.matchValue (eVar "hi_ovf")
+                            [ (.literal 0, .tuple [eVar "r_lo", eVar "r_hi", eLit 0]),
+                              (.wildcard, .tuple [eVar "r_lo", eVar "r_hi", eLit 1]) ]))) ]))),
+          (.literal 32,
+            .matchValue (eVar "a_hi")
+              [ (.literal 0, .tuple [eLit 0, eVar "a_lo", eLit 0]),
+                (.wildcard, .tuple [eLit 0, eVar "a_lo", eLit 1]) ]),
+          (.wildcard,
+            .letValue (.tuple [.bind "hi_half", .bind "lo_keep", .bind "lo_carry",
+                               .bind "hi_keep", .bind "hi_ovf"])
+              (.hint ty5 (.tuple [eVar "a_lo", eVar "a_hi", eVar "k"]) "prim.u64_shl_k")
+              (.matchValue (eVar "hi_half")
+                [ (.literal 0,
+                    .letValue (.bind "p") (.call "pow2_u32" [eVar "k"])
+                      (.letValue (.bind "p_comp") (.call "pow2_u32" [eSub (eLit 32) (eVar "k")])
+                        (eSeq (.call "p_range32" [eVar "lo_keep"])
+                          (eSeq (.call "p_range32" [eSub (eSub (eVar "p_comp") (eLit 1)) (eVar "lo_keep")])
+                            (eSeq (.call "p_range32" [eVar "lo_carry"])
+                              (eSeq (eAssertEq "p_shl_k_lo" (eVar "a_lo")
+                                  (eAdd (eVar "lo_keep") (eMul (eVar "lo_carry") (eVar "p_comp"))))
+                                (.letValue (.bind "r_lo") (eMul (eVar "lo_keep") (eVar "p"))
+                                  (.matchValue (eVar "a_hi")
+                                    [ (.literal 0, .tuple [eVar "r_lo", eVar "lo_carry", eLit 0]),
+                                      (.wildcard,
+                                        eSeq (.call "p_range32" [eVar "hi_keep"])
+                                          (eSeq (.call "p_range32" [eSub (eSub (eVar "p_comp") (eLit 1)) (eVar "hi_keep")])
+                                            (eSeq (.call "p_range32" [eVar "hi_ovf"])
+                                              (eSeq (eAssertEq "p_shl_k_hi" (eVar "a_hi")
+                                                  (eAdd (eVar "hi_keep") (eMul (eVar "hi_ovf") (eVar "p_comp"))))
+                                                (.letValue (.bind "r_hi")
+                                                  (eAdd (eVar "lo_carry") (eMul (eVar "hi_keep") (eVar "p")))
+                                                  (.matchValue (eVar "hi_ovf")
+                                                    [ (.literal 0, .tuple [eVar "r_lo", eVar "r_hi", eLit 0]),
+                                                      (.wildcard, .tuple [eVar "r_lo", eVar "r_hi", eLit 1]) ])))))) ])))))))),
+                  (.literal 1,
+                    .letValue (.bind "p") (.call "pow2_u32" [eSub (eVar "k") (eLit 32)])
+                      (.letValue (.bind "p_comp") (.call "pow2_u32" [eSub (eLit 64) (eVar "k")])
+                        (eSeq (.call "p_range32" [eVar "lo_keep"])
+                          (eSeq (.call "p_range32" [eSub (eSub (eVar "p_comp") (eLit 1)) (eVar "lo_keep")])
+                            (eSeq (.call "p_range32" [eVar "lo_carry"])
+                              (eSeq (eAssertEq "p_shl_k_lo2" (eVar "a_lo")
+                                  (eAdd (eVar "lo_keep") (eMul (eVar "lo_carry") (eVar "p_comp"))))
+                                (.letValue (.bind "r_hi") (eMul (eVar "lo_keep") (eVar "p"))
+                                  (.matchValue (eAdd (eVar "lo_carry") (eVar "a_hi"))
+                                    [ (.literal 0, .tuple [eLit 0, eVar "r_hi", eLit 0]),
+                                      (.wildcard, .tuple [eLit 0, eVar "r_hi", eLit 1]) ])))))))) ])) ] }
+
+/-- Pure 64-bit `Nat` right shift `a / 2^b` (`0` when `b ≥ 64`) via direct `p_u64_shr_k`
+(NO `p_blt`, NO `p_u64_divmod`). -/
 def pShr : MutFunction Nat :=
   { name := "p_shr"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.bind "lt64") (.call "p_blt" [eVar "b_lo", eVar "b_hi", eLit 64, eLit 0])
-        (.matchValue (eVar "lt64")
-          [ (.literal 0, .tuple [eLit 0, eLit 0]),
-            (.literal 1,
-              .letValue (.tuple [.bind "p_lo", .bind "p_hi"]) (.call "p_u64_pow2" [eVar "b_lo"])
-                (.call "p_div" [eVar "a_lo", eVar "a_hi", eVar "p_lo", eVar "p_hi"])) ]) }
+      .matchValue (eVar "b_hi")
+        [ (.literal 0,
+            .letValue (.bind "ge64") (.hint .field (eVar "b_lo") "prim.u32_ge64")
+              (.matchValue (eVar "ge64")
+                [ (.literal 0, .call "p_u64_shr_k" [eVar "a_lo", eVar "a_hi", eVar "b_lo"]),
+                  (.literal 1,
+                    eSeq (.call "p_range32" [eSub (eVar "b_lo") (eLit 64)])
+                      (.tuple [eLit 0, eLit 0])) ])),
+          (.wildcard, .tuple [eLit 0, eLit 0]) ] }
 
-/-- Pure 64-bit `Nat` left shift `a * 2^b`, trapping on overflow (`≥ 2^64`). -/
+/-- Pure 64-bit `Nat` left shift `a * 2^b`, trapping on overflow (`≥ 2^64`), via direct
+`p_u64_shl_k` (NO `p_blt`, NO `p_mul`). -/
 def pShl : MutFunction Nat :=
   { name := "p_shl"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.bind "a_zero") (.call "p_beq" [eVar "a_lo", eVar "a_hi", eLit 0, eLit 0])
-        (.matchValue (eVar "a_zero")
-          [ (.literal 1, .tuple [eLit 0, eLit 0]),
-            (.wildcard,
-              .letValue (.bind "lt64") (.call "p_blt" [eVar "b_lo", eVar "b_hi", eLit 64, eLit 0])
-                (eSeq (eAssertEq "p_shl_lt64" (eVar "lt64") (eLit 1))
-                  (.letValue (.tuple [.bind "p_lo", .bind "p_hi"])
-                    (.call "p_u64_pow2" [eVar "b_lo"])
-                    (.call "p_mul" [eVar "a_lo", eVar "a_hi", eVar "p_lo", eVar "p_hi"])))) ]) }
+      .matchValue (.tuple [eVar "a_lo", eVar "a_hi"])
+        [ (.tuple [.literal 0, .literal 0], .tuple [eLit 0, eLit 0]),
+          (.wildcard,
+            eSeq (eAssertEq "p_shl_b_hi" (eVar "b_hi") (eLit 0))
+              (.letValue (.tuple [.bind "r_lo", .bind "r_hi", .bind "ovf"])
+                (.call "p_u64_shl_k" [eVar "a_lo", eVar "a_hi", eVar "b_lo"])
+                (eSeq (eAssertEq "p_shl_ovf" (eVar "ovf") (eLit 0))
+                  (.tuple [eVar "r_lo", eVar "r_hi"])))) ] }
 
 /-! ### Group C: Stage-W1 Word Masking, Width-Checking, and Wrapping Helpers -/
 
-/-- Pure mask to 8 bits: returns `(lo % 256, 0)` (reusing hint channel `"prim.range32"`). -/
+/-- Pure mask to 8 bits: returns `(lo % 256, 0)` via two `u8_pair_range` lookups
+(reusing hint channel `"prim.range32"`). -/
 def pMask8 : MutFunction Nat :=
   { name := "p_mask8"
     params := [("lo", .field), ("hi", .field)]
@@ -860,15 +1163,13 @@ def pMask8 : MutFunction Nat :=
     body :=
       .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
         (.hint ty4 (eVar "lo") "prim.range32")
-        (eSeq (.call "u8_range" [eVar "b0"])
-          (eSeq (.call "u8_range" [eVar "b1"])
-            (eSeq (.call "u8_range" [eVar "b2"])
-              (eSeq (.call "u8_range" [eVar "b3"])
-                (eSeq (eAssertEq "p_mask8" (eVar "lo")
-                    (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
-                                (eMul (eLit 65536) (eVar "b2")))
-                          (eMul (eLit 16777216) (eVar "b3"))))
-                  (.tuple [eVar "b0", eLit 0])))))) }
+        (eSeq (.call "u8_pair_range" [eVar "b0", eVar "b1"])
+          (eSeq (.call "u8_pair_range" [eVar "b2", eVar "b3"])
+            (eSeq (eAssertEq "p_mask8" (eVar "lo")
+                (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                            (eMul (eLit 65536) (eVar "b2")))
+                      (eMul (eLit 16777216) (eVar "b3"))))
+              (.tuple [eVar "b0", eLit 0])))) }
 
 /-- Pure mask to 16 bits: returns `(lo % 65536, 0)`. -/
 def pMask16 : MutFunction Nat :=
@@ -951,39 +1252,75 @@ def pU64MulWrap : MutFunction Nat :=
         (.call "p_u64_mul_w" [eVar "a_lo", eVar "a_hi", eVar "b_lo", eVar "b_hi"])
         (.tuple [eVar "r_lo", eVar "r_hi"]) }
 
-/-- Pure wrapping left shift `(a <<< (b % bits)) % 2^64`, where `mask = bits - 1 ∈ {7, 15, 31, 63}`. -/
+/-- Pure wrapping left shift `(a <<< (b % bits)) % 2^64`, where `mask = bits - 1 ∈ {7, 15, 31, 63}`.
+Uses a single `u8_bitops` lookup when `b_lo < 256` and delegates to direct `p_u64_shl_k`
+(NO 64-bit multiplication). -/
 def pU64ShlWrap : MutFunction Nat :=
   { name := "p_u64_shl_wrap"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field), ("mask", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "k", .wildcard, .wildcard])
-        (.call "p_u32_bitops" [eVar "b_lo", eVar "mask"])
-        (.letValue (.tuple [.bind "p_lo", .bind "p_hi"])
-          (.call "p_u64_pow2" [eVar "k"])
-          (.call "p_u64_mul_wrap" [eVar "a_lo", eVar "a_hi", eVar "p_lo", eVar "p_hi"])) }
+      .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint ty4 (eVar "b_lo") "prim.range32")
+        (.letValue (.bind "k")
+          (.matchValue (.tuple [eVar "b1", eVar "b2", eVar "b3"])
+            [ (.tuple [.literal 0, .literal 0, .literal 0],
+                .letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                  (.call "u8_bitops" [eVar "b_lo", eVar "mask"])
+                  (eVar "k0")),
+              (.wildcard,
+                eSeq (.call "u8_pair_range" [eVar "b1", eVar "b2"])
+                  (eSeq (.call "u8_range" [eVar "b3"])
+                    (.letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                      (.call "u8_bitops" [eVar "b0", eVar "mask"])
+                      (eSeq (eAssertEq "p_shl_wrap_mask" (eVar "b_lo")
+                          (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                                      (eMul (eLit 65536) (eVar "b2")))
+                                (eMul (eLit 16777216) (eVar "b3"))))
+                        (eVar "k0"))))) ])
+          (.letValue (.tuple [.bind "r_lo", .bind "r_hi", .wildcard])
+            (.call "p_u64_shl_k" [eVar "a_lo", eVar "a_hi", eVar "k"])
+            (.tuple [eVar "r_lo", eVar "r_hi"]))) }
 
-/-- Pure wrapping right shift `a >>> (b % bits)`, where `mask = bits - 1 ∈ {7, 15, 31, 63}`. -/
+/-- Pure wrapping right shift `a >>> (b % bits)`, where `mask = bits - 1 ∈ {7, 15, 31, 63}`.
+Uses a single `u8_bitops` lookup when `b_lo < 256` and delegates to direct `p_u64_shr_k`
+(NO `p_u64_divmod`). -/
 def pU64ShrWrap : MutFunction Nat :=
   { name := "p_u64_shr_wrap"
     params := [("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field), ("mask", .field)]
     result := ty2
     isMutable := false
     body :=
-      .letValue (.tuple [.bind "k", .wildcard, .wildcard])
-        (.call "p_u32_bitops" [eVar "b_lo", eVar "mask"])
-        (.letValue (.tuple [.bind "p_lo", .bind "p_hi"])
-          (.call "p_u64_pow2" [eVar "k"])
-          (.call "p_div" [eVar "a_lo", eVar "a_hi", eVar "p_lo", eVar "p_hi"])) }
+      .letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint ty4 (eVar "b_lo") "prim.range32")
+        (.letValue (.bind "k")
+          (.matchValue (.tuple [eVar "b1", eVar "b2", eVar "b3"])
+            [ (.tuple [.literal 0, .literal 0, .literal 0],
+                .letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                  (.call "u8_bitops" [eVar "b_lo", eVar "mask"])
+                  (eVar "k0")),
+              (.wildcard,
+                eSeq (.call "u8_pair_range" [eVar "b1", eVar "b2"])
+                  (eSeq (.call "u8_range" [eVar "b3"])
+                    (.letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                      (.call "u8_bitops" [eVar "b0", eVar "mask"])
+                      (eSeq (eAssertEq "p_shr_wrap_mask" (eVar "b_lo")
+                          (eAdd (eAdd (eAdd (eVar "b0") (eMul (eLit 256) (eVar "b1")))
+                                      (eMul (eLit 65536) (eVar "b2")))
+                                (eMul (eLit 16777216) (eVar "b3"))))
+                        (eVar "k0"))))) ])
+          (.call "p_u64_shr_k" [eVar "a_lo", eVar "a_hi", eVar "k"])) }
 
-/-- All 42 pure primitive helper functions. -/
+/-- All 47 pure primitive helper functions (the original 42 + fast 32-bit bitwise ops
+`p_land32`/`p_lor32`/`p_xor32` + direct shifts `p_u64_shr_k`/`p_u64_shl_k`). -/
 def primFunctions : List (MutFunction Nat) :=
   [ range16, pSplit16, range31, range32, pAdd31, pSub31, pBlt31, pBle31,
     pU64OfField, pFieldOfU64,
     pU64AddC, pAdd, pU64SubB, pSub, pU64MulW, pMul, pPred, pBeq, pBlt, pBle,
-    pU64DivMod, pDiv, pMod, pU8Bitops, pU32Bitops, pLand, pLor, pXor,
-    pU64Pow2, pShr, pShl,
+    pU64DivMod, pDiv, pMod, pU8Bitops, pU32Bitops, pLand32, pLor32, pXor32,
+    pLand, pLor, pXor,
+    pU64Pow2, pU64ShrK, pU64ShlK, pShr, pShl,
     pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
     pU64AddWrap, pU64SubWrap, pU64MulWrap, pU64ShlWrap, pU64ShrWrap ]
 
@@ -1003,30 +1340,34 @@ theorem primFunctions_allPure :
   rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem primProgram_noMemoize : primProgram.noMemoize = true := rfl
 
 /-! ## `HasPrims` World Predicate -/
 
 /-- Predicate asserting that `prog` contains all `PrimSpec` precommitted tables, maps,
-and all 42 pure primitive helpers (without functions shadowing the maps). -/
+and all 47 pure primitive helpers (without functions shadowing the maps). -/
 structure HasPrims {F : Type} [NatCast F] (prog : MutProgram F) : Prop where
   u8InTable : prog.findTable? "u8_range_in" = some (mapTable Nat.cast u8RangeInTable)
   u8OutTable : prog.findTable? "u8_range_out" = some (mapTable Nat.cast u8RangeOutTable)
   u7InTable : prog.findTable? "u7_range_in" = some (mapTable Nat.cast u7RangeInTable)
   u7OutTable : prog.findTable? "u7_range_out" = some (mapTable Nat.cast u7RangeOutTable)
-  nibbleInTable : prog.findTable? "nibble_bitops_in" = some (mapTable Nat.cast nibbleBitopsInTable)
-  nibbleOutTable : prog.findTable? "nibble_bitops_out" = some (mapTable Nat.cast nibbleBitopsOutTable)
+  u8PairInTable : prog.findTable? "u8_pair_in" = some (mapTable Nat.cast u8PairInTable)
+  u8PairUnitOutTable : prog.findTable? "u8_pair_unit_out" = some (mapTable Nat.cast u8PairUnitOutTable)
+  u8BitopsOutTable : prog.findTable? "u8_bitops_out" = some (mapTable Nat.cast u8BitopsOutTable)
   pow2InTable : prog.findTable? "pow2_u32_in" = some (mapTable Nat.cast pow2U32InTable)
   pow2OutTable : prog.findTable? "pow2_u32_out" = some (mapTable Nat.cast pow2U32OutTable)
   u8Map : prog.findMap? "u8_range" = some u8RangeMap
   u7Map : prog.findMap? "u7_range" = some u7RangeMap
-  nibbleMap : prog.findMap? "nibble_bitops" = some nibbleBitopsMap
+  u8PairRangeMap : prog.findMap? "u8_pair_range" = some u8PairRangeMap
+  u8BitopsMap : prog.findMap? "u8_bitops" = some u8BitopsMap
   pow2Map : prog.findMap? "pow2_u32" = some pow2U32Map
   u8NotFn : prog.findFunction? "u8_range" = none
   u7NotFn : prog.findFunction? "u7_range" = none
-  nibbleNotFn : prog.findFunction? "nibble_bitops" = none
+  u8PairRangeNotFn : prog.findFunction? "u8_pair_range" = none
+  u8BitopsNotFn : prog.findFunction? "u8_bitops" = none
   pow2NotFn : prog.findFunction? "pow2_u32" = none
   hasFn : ∀ func ∈ primFunctions, prog.findFunction? func.name = some (func.map Nat.cast)
 
@@ -1036,17 +1377,20 @@ theorem HasPrims.of_primProgram (F : Type) [NatCast F] :
   u8OutTable := rfl
   u7InTable := rfl
   u7OutTable := rfl
-  nibbleInTable := rfl
-  nibbleOutTable := rfl
+  u8PairInTable := rfl
+  u8PairUnitOutTable := rfl
+  u8BitopsOutTable := rfl
   pow2InTable := rfl
   pow2OutTable := rfl
   u8Map := rfl
   u7Map := rfl
-  nibbleMap := rfl
+  u8PairRangeMap := rfl
+  u8BitopsMap := rfl
   pow2Map := rfl
   u8NotFn := rfl
   u7NotFn := rfl
-  nibbleNotFn := rfl
+  u8PairRangeNotFn := rfl
+  u8BitopsNotFn := rfl
   pow2NotFn := rfl
   hasFn := by
     intro func hfunc
@@ -1054,7 +1398,8 @@ theorem HasPrims.of_primProgram (F : Type) [NatCast F] :
     rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 private theorem findDuplicate_none_nodup {names seen : List String}
     (h : findDuplicate names seen = none) :
@@ -1144,20 +1489,24 @@ theorem HasPrims.of_typecheck {F : Type} [NatCast F] [DecidableEq F] {prog : Mut
           u8OutTable := htblOf u8RangeOutTable (by simp [primTables])
           u7InTable := htblOf u7RangeInTable (by simp [primTables])
           u7OutTable := htblOf u7RangeOutTable (by simp [primTables])
-          nibbleInTable := htblOf nibbleBitopsInTable (by simp [primTables])
-          nibbleOutTable := htblOf nibbleBitopsOutTable (by simp [primTables])
+          u8PairInTable := htblOf PrimSpec.u8PairInTable (by simp [primTables])
+          u8PairUnitOutTable := htblOf PrimSpec.u8PairUnitOutTable (by simp [primTables])
+          u8BitopsOutTable := htblOf PrimSpec.u8BitopsOutTable (by simp [primTables])
           pow2InTable := htblOf pow2U32InTable (by simp [primTables])
           pow2OutTable := htblOf pow2U32OutTable (by simp [primTables])
           u8Map := hmapOf u8RangeMap (by simp [primMaps])
           u7Map := hmapOf u7RangeMap (by simp [primMaps])
-          nibbleMap := hmapOf nibbleBitopsMap (by simp [primMaps])
+          u8PairRangeMap := hmapOf PrimSpec.u8PairRangeMap (by simp [primMaps])
+          u8BitopsMap := hmapOf PrimSpec.u8BitopsMap (by simp [primMaps])
           pow2Map := hmapOf pow2U32Map (by simp [primMaps])
           u8NotFn := hfnNotMap "u8_range"
             (List.mem_map.mpr ⟨u8RangeMap, hmaps u8RangeMap (by simp [primMaps]), rfl⟩)
           u7NotFn := hfnNotMap "u7_range"
             (List.mem_map.mpr ⟨u7RangeMap, hmaps u7RangeMap (by simp [primMaps]), rfl⟩)
-          nibbleNotFn := hfnNotMap "nibble_bitops"
-            (List.mem_map.mpr ⟨nibbleBitopsMap, hmaps nibbleBitopsMap (by simp [primMaps]), rfl⟩)
+          u8PairRangeNotFn := hfnNotMap "u8_pair_range"
+            (List.mem_map.mpr ⟨PrimSpec.u8PairRangeMap, hmaps PrimSpec.u8PairRangeMap (by simp [primMaps]), rfl⟩)
+          u8BitopsNotFn := hfnNotMap "u8_bitops"
+            (List.mem_map.mpr ⟨PrimSpec.u8BitopsMap, hmaps PrimSpec.u8BitopsMap (by simp [primMaps]), rfl⟩)
           pow2NotFn := hfnNotMap "pow2_u32"
             (List.mem_map.mpr ⟨pow2U32Map, hmaps pow2U32Map (by simp [primMaps]), rfl⟩)
           hasFn := fun func hfunc => by
@@ -1288,18 +1637,30 @@ private theorem rangeInRows_map_nodup {F : Type} [NatCast F] (sc : SmallCast F)
     MutValue.tuple.injEq, List.cons.injEq, MutValue.field.injEq, and_true] at heq
   exact sc.inj (lt_of_lt_of_le hi hn) (lt_of_lt_of_le hj hn) heq
 
-private theorem nibbleBitopsInRows_map_nodup {F : Type} [NatCast F] (sc : SmallCast F) :
-    (nibbleBitopsInRows.map (MutConstant.map (Nat.cast : Nat → F))).Nodup := by
-  unfold nibbleBitopsInRows
+private theorem mem_u8Pairs {a b : Nat} : (a, b) ∈ u8Pairs ↔ a < 256 ∧ b < 256 := by
+  simp [u8Pairs]
+
+private theorem u8Pairs_nodup : u8Pairs.Nodup := by
+  unfold u8Pairs
+  rw [List.nodup_flatMap]
+  refine ⟨fun _ _ => List.nodup_range.map_on (fun _ _ _ _ h => by simpa using h), ?_⟩
+  refine List.nodup_range.pairwise_of_forall_ne fun a _ b _ hab => ?_
+  simp only [Function.onFun, List.disjoint_left, List.mem_map, List.mem_range]
+  rintro _ ⟨_, _, rfl⟩ ⟨_, _, h⟩
+  exact hab (Prod.mk.inj h).1.symm
+
+private theorem u8PairInRows_map_nodup {F : Type} [NatCast F] (sc : SmallCast F) :
+    (u8PairInRows.map (MutConstant.map (Nat.cast : Nat → F))).Nodup := by
+  unfold u8PairInRows
   rw [List.map_map]
-  refine List.Nodup.map_on ?_ List.nodup_range
-  intro i hi j hj heq
-  simp only [List.mem_range] at hi hj
+  refine List.Nodup.map_on ?_ u8Pairs_nodup
+  rintro ⟨a1, b1⟩ h1 ⟨a2, b2⟩ h2 heq
+  rw [mem_u8Pairs] at h1 h2
   simp only [Function.comp_def, MutConstant.map, List.map_cons, List.map_nil,
     MutValue.tuple.injEq, List.cons.injEq, MutValue.field.injEq, and_true] at heq
-  have h1 : i / 16 = j / 16 := sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.1
-  have h2 : i % 16 = j % 16 := sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.2
-  omega
+  have ha : a1 = a2 := sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.1
+  have hb : b1 = b2 := sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.2
+  rw [ha, hb]
 
 private theorem rangeInRows_nat_nodup (n : Nat) : (rangeInRows n).Nodup := by
   unfold rangeInRows
@@ -1308,12 +1669,12 @@ private theorem rangeInRows_nat_nodup (n : Nat) : (rangeInRows n).Nodup := by
   simp only [MutValue.tuple.injEq, List.cons.injEq, MutValue.field.injEq, and_true] at heq
   exact heq
 
-private theorem nibbleBitopsInRows_nat_nodup : nibbleBitopsInRows.Nodup := by
-  unfold nibbleBitopsInRows
-  refine List.Nodup.map_on ?_ List.nodup_range
-  intro i _ j _ heq
+private theorem u8PairInRows_nat_nodup : u8PairInRows.Nodup := by
+  unfold u8PairInRows
+  refine List.Nodup.map_on ?_ u8Pairs_nodup
+  rintro ⟨a1, b1⟩ _ ⟨a2, b2⟩ _ heq
   simp only [MutValue.tuple.injEq, List.cons.injEq, MutValue.field.injEq, and_true] at heq
-  omega
+  rw [heq.1, heq.2]
 
 private theorem checkTable_of_rows {α : Type} (prog : MutProgram α) (tbl : MutTable α)
     (hnames : (tbl.rowType.checkNames prog.enums).mapError MutCheckError.invalidDeclarations = .ok ())
@@ -1357,18 +1718,18 @@ private theorem checkMap_general {α : Type} [DecidableEq α] (prog : MutProgram
 private theorem checkTables_primProgram_map {α : Type} [DecidableEq α] (f : Nat → α)
     (hnd256 : ((rangeInRows 256).map (MutConstant.map f)).Nodup)
     (hnd128 : ((rangeInRows 128).map (MutConstant.map f)).Nodup)
-    (hndNib : (nibbleBitopsInRows.map (MutConstant.map f)).Nodup)
+    (hndPair : (u8PairInRows.map (MutConstant.map f)).Nodup)
     (hnd32 : ((rangeInRows 32).map (MutConstant.map f)).Nodup) :
     checkTables (primProgram.map f) = .ok () := by
   have hdup : findDuplicate ((primProgram.map f).tables.map (·.name)) [] = none := by
     simp [primProgram, MutProgram.map, primTables, u8RangeInTable, u8RangeOutTable,
-      u7RangeInTable, u7RangeOutTable, nibbleBitopsInTable, nibbleBitopsOutTable,
+      u7RangeInTable, u7RangeOutTable, u8PairInTable, u8PairUnitOutTable, u8BitopsOutTable,
       pow2U32InTable, pow2U32OutTable, findDuplicate]
   have htbls : ∀ t ∈ (primProgram.map f).tables, checkTable (primProgram.map f) t = .ok () := by
     intro t ht
     simp only [primProgram, MutProgram.map, primTables, List.map_cons, List.map_nil,
       List.mem_cons, List.not_mem_nil, or_false] at ht
-    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · apply checkTable_of_rows
       · simp [u8RangeInTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
       · simp [u8RangeInTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
@@ -1406,23 +1767,32 @@ private theorem checkTables_primProgram_map {α : Type} [DecidableEq α] (f : Na
         rcases hrow with ⟨_, ⟨_, rfl⟩, rfl⟩
         simp [u7RangeOutTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
     · apply checkTable_of_rows
-      · simp [nibbleBitopsInTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
-      · simp [nibbleBitopsInTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
+      · simp [u8PairInTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
+      · simp [u8PairInTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
           MutDeclarations.expand, MutTy.layoutWith, MutLayout.pointerFree, MutTy.checkNames,
           bind, Except.bind, pure, Except.pure]
       · intro row hrow
-        simp only [nibbleBitopsInTable, nibbleBitopsInRows, List.mem_map, List.mem_range] at hrow
-        rcases hrow with ⟨_, ⟨i, _, rfl⟩, rfl⟩
-        simp [nibbleBitopsInTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
+        simp only [u8PairInTable, u8PairInRows, List.mem_map] at hrow
+        rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩
+        simp [u8PairInTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
     · apply checkTable_of_rows
-      · simp [nibbleBitopsOutTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
-      · simp [nibbleBitopsOutTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
+      · simp [u8PairUnitOutTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
+      · simp [u8PairUnitOutTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
           MutDeclarations.expand, MutTy.layoutWith, MutLayout.pointerFree, MutTy.checkNames,
           bind, Except.bind, pure, Except.pure]
       · intro row hrow
-        simp only [nibbleBitopsOutTable, nibbleBitopsOutRows, List.mem_map, List.mem_range] at hrow
-        rcases hrow with ⟨_, ⟨i, _, rfl⟩, rfl⟩
-        simp [nibbleBitopsOutTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
+        simp only [u8PairUnitOutTable, u8PairUnitOutRows, List.mem_map] at hrow
+        rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩
+        simp [u8PairUnitOutTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
+    · apply checkTable_of_rows
+      · simp [u8BitopsOutTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
+      · simp [u8BitopsOutTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
+          MutDeclarations.expand, MutTy.layoutWith, MutLayout.pointerFree, MutTy.checkNames,
+          bind, Except.bind, pure, Except.pure]
+      · intro row hrow
+        simp only [u8BitopsOutTable, u8BitopsOutRows, List.mem_map] at hrow
+        rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩
+        simp [u8BitopsOutTable, MutConstant.map, MutValue.type, MutValue.wellFormed]
     · apply checkTable_of_rows
       · simp [pow2U32InTable, MutTy.checkNames, Except.mapError, bind, Except.bind, pure, Except.pure]
       · simp [pow2U32InTable, requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
@@ -1477,11 +1847,19 @@ private theorem checkTables_primProgram_map {α : Type} [DecidableEq α] (f : Na
       MutTy.layoutWith, MutLayout.pointerFree, MutTy.checkNames, bind, Except.bind, pure, Except.pure]
   have hlenRange : ∀ n, (rangeInRows n).length = (rangeOutRows n).length := by
     intro n; simp [rangeInRows, rangeOutRows]
+  have hlenPairUnit : (mapTable f u8PairInTable).rows.length = (mapTable f u8PairUnitOutTable).rows.length := by
+    simp only [mapTable, u8PairInTable, u8PairUnitOutTable,
+      u8PairInRows, u8PairUnitOutRows, List.length_map]
+  have hlenPairBit : (mapTable f u8PairInTable).rows.length = (mapTable f u8BitopsOutTable).rows.length := by
+    simp only [mapTable, u8PairInTable, u8BitopsOutTable,
+      u8PairInRows, u8BitopsOutRows, List.length_map]
+  have hndPairTbl : (mapTable f u8PairInTable).rows.Nodup := by
+    simpa only [mapTable, u8PairInTable] using hndPair
   have hmaps : ∀ m ∈ (primProgram.map f).maps, checkMap (primProgram.map f) m = .ok () := by
     intro m hm
     simp only [primProgram, MutProgram.map, primMaps, List.mem_cons,
       List.not_mem_nil, or_false] at hm
-    rcases hm with rfl | rfl | rfl | rfl
+    rcases hm with rfl | rfl | rfl | rfl | rfl
     · exact checkMap_general (primProgram.map f) u8RangeMap
         (mapTable f u8RangeInTable) (mapTable f u8RangeOutTable) rfl rfl
         (by intro p hp; simp [u8RangeMap] at hp; rcases hp with rfl; exact hcheckField _)
@@ -1492,12 +1870,14 @@ private theorem checkTables_primProgram_map {α : Type} [DecidableEq α] (f : Na
         (by intro p hp; simp [u7RangeMap] at hp; rcases hp with rfl; exact hcheckField _)
         (hcheckTup0 _) (hpfTup1 _ _) (hpfTup0 _ _) rfl rfl rfl
         (by simp only [mapTable, u7RangeInTable, u7RangeOutTable, List.length_map, hlenRange]) hnd128
-    · exact checkMap_general (primProgram.map f) nibbleBitopsMap
-        (mapTable f nibbleBitopsInTable) (mapTable f nibbleBitopsOutTable) rfl rfl
-        (by intro p hp; simp [nibbleBitopsMap] at hp; rcases hp with rfl | rfl <;> exact hcheckField _)
-        (hcheckTup3 _) (hpfTup2 _ _) (hpfTup3 _ _) rfl rfl rfl
-        (by simp only [mapTable, nibbleBitopsInTable, nibbleBitopsOutTable,
-            nibbleBitopsInRows, nibbleBitopsOutRows, List.length_map]) hndNib
+    · exact checkMap_general (primProgram.map f) u8PairRangeMap
+        (mapTable f u8PairInTable) (mapTable f u8PairUnitOutTable) rfl rfl
+        (by intro p hp; simp [u8PairRangeMap] at hp; rcases hp with rfl | rfl <;> exact hcheckField _)
+        (hcheckTup0 _) (hpfTup2 _ _) (hpfTup0 _ _) rfl rfl rfl hlenPairUnit hndPairTbl
+    · exact checkMap_general (primProgram.map f) u8BitopsMap
+        (mapTable f u8PairInTable) (mapTable f u8BitopsOutTable) rfl rfl
+        (by intro p hp; simp [u8BitopsMap] at hp; rcases hp with rfl | rfl <;> exact hcheckField _)
+        (hcheckTup3 _) (hpfTup2 _ _) (hpfTup3 _ _) rfl rfl rfl hlenPairBit hndPairTbl
     · exact checkMap_general (primProgram.map f) pow2U32Map
         (mapTable f pow2U32InTable) (mapTable f pow2U32OutTable) rfl rfl
         (by intro p hp; simp [pow2U32Map] at hp; rcases hp with rfl; exact hcheckField _)
@@ -1517,7 +1897,7 @@ theorem primTables_check_toField {F : Type} [NatCast F] [DecidableEq F] (sc : Sm
   checkTables_primProgram_map (Nat.cast : Nat → F)
     (rangeInRows_map_nodup sc (by unfold castBound; omega))
     (rangeInRows_map_nodup sc (by unfold castBound; omega))
-    (nibbleBitopsInRows_map_nodup sc)
+    (u8PairInRows_map_nodup sc)
     (rangeInRows_map_nodup sc (by unfold castBound; omega))
 
 /-- `checkTables` succeeds symbolically on `primProgram : MutProgram Nat`. -/
@@ -1529,10 +1909,199 @@ theorem primTables_check : checkTables primProgram = .ok () := by
   exact checkTables_primProgram_map id
     (by rw [hmapId]; exact rangeInRows_nat_nodup 256)
     (by rw [hmapId]; exact rangeInRows_nat_nodup 128)
-    (by rw [hmapId]; exact nibbleBitopsInRows_nat_nodup)
+    (by rw [hmapId]; exact u8PairInRows_nat_nodup)
     (by rw [hmapId]; exact rangeInRows_nat_nodup 32)
 
-/-! ### Fast Polymorphic Typecheck of All 42 Primitive Functions -/
+private theorem checkTables_eq_of_eq {F : Type} [DecidableEq F]
+    {p1 p2 : MutProgram F}
+    (htbls : p1.tables = p2.tables) (hmaps : p1.maps = p2.maps)
+    (htblEq : ∀ t ∈ p2.tables, checkTable p1 t = checkTable p2 t)
+    (hmapEq : ∀ m ∈ p2.maps, checkMap p1 m = checkMap p2 m) :
+    checkTables p1 = checkTables p2 := by
+  have hforT : ∀ (ts : List (MutTable F)),
+      (∀ t ∈ ts, checkTable p1 t = checkTable p2 t) →
+      (forIn (m := Except MutCheckError) ts PUnit.unit fun table _ => do
+        checkTable p1 table; pure (.yield ())) =
+      (forIn (m := Except MutCheckError) ts PUnit.unit fun table _ => do
+        checkTable p2 table; pure (.yield ())) := by
+    intro ts hts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih =>
+      simp only [List.forIn_cons]
+      rw [hts t List.mem_cons_self]
+      cases checkTable p2 t with
+      | error e => rfl
+      | ok u => exact ih (fun x hx => hts x (List.mem_cons_of_mem t hx))
+  have hforM : ∀ (ms : List MutMapDecl),
+      (∀ m ∈ ms, checkMap p1 m = checkMap p2 m) →
+      (for map in ms do checkMap p1 map) =
+      (for map in ms do checkMap p2 map) := by
+    intro ms hms
+    induction ms with
+    | nil => rfl
+    | cons m ms ih =>
+      simp only [List.forIn_cons]
+      rw [hms m List.mem_cons_self]
+      cases checkMap p2 m with
+      | error e => rfl
+      | ok u => exact ih (fun x hx => hms x (List.mem_cons_of_mem m hx))
+  unfold checkTables
+  rw [htbls, hmaps]
+  cases findDuplicate (p2.tables.map (·.name)) [] with
+  | some _ => rfl
+  | none =>
+    dsimp only
+    congr 1
+    · exact hforT p2.tables htblEq
+    · funext _; exact hforM p2.maps hmapEq
+
+/-- Any `MutProgram F` sharing `primProgram.toField F`'s tables and maps has the exact same
+`checkTables` result regardless of `prog.enums` or `prog.functions`. -/
+theorem primTables_check_eq {F : Type} [NatCast F] [DecidableEq F] {prog : MutProgram F}
+    (htbls : prog.tables = (primProgram.toField F).tables)
+    (hmaps : prog.maps = (primProgram.toField F).maps) :
+    checkTables prog = checkTables (primProgram.toField F) := by
+  have hfind : ∀ name, prog.findTable? name = (primProgram.toField F).findTable? name := by
+    intro name; simp [MutProgram.findTable?, htbls]
+  have hpf : ∀ (ty : MutTy),
+      ty ∈ [MutTy.field, .tuple [], .tuple [.field], .tuple [.field, .field],
+            .tuple [.field, .field, .field]] →
+      (ty.checkNames prog.enums = ty.checkNames (primProgram.toField F).enums ∧
+       ∀ s, requirePointerFree prog.enums s ty =
+         requirePointerFree (primProgram.toField F).enums s ty) := by
+    intro ty hty
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hty
+    rcases hty with rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨by simp [MutTy.checkNames], fun s => by
+        simp [requirePointerFree, MutTy.pointerFree, MutDeclarations.layout,
+          MutDeclarations.expand, MutTy.layoutWith, MutTy.checkNames]⟩
+  have hpf_f := hpf .field (by simp)
+  have hpf_t0 := hpf (.tuple []) (by simp)
+  have hpf_t1 := hpf (.tuple [.field]) (by simp)
+  have hpf_t2 := hpf (.tuple [.field, .field]) (by simp)
+  have hpf_t3 := hpf (.tuple [.field, .field, .field]) (by simp)
+  have htblEq : ∀ t ∈ (primProgram.toField F).tables,
+      checkTable prog t = checkTable (primProgram.toField F) t := by
+    have hcheckTblEq : ∀ (t : MutTable F),
+        t.rowType.checkNames prog.enums = t.rowType.checkNames (primProgram.toField F).enums →
+        requirePointerFree prog.enums s!"table '{t.name}'" t.rowType =
+          requirePointerFree (primProgram.toField F).enums s!"table '{t.name}'" t.rowType →
+        (∀ row ∈ t.rows, row.wellFormed prog.enums = row.wellFormed (primProgram.toField F).enums) →
+        checkTable prog t = checkTable (primProgram.toField F) t := by
+      intro t hnames hpfT hwf
+      have hforEq : ∀ (rows : List (MutConstant F × Nat)),
+          (∀ p ∈ rows, checkTableRow prog t p = checkTableRow (primProgram.toField F) t p) →
+          (for entry in rows do checkTableRow prog t entry) =
+          (for entry in rows do checkTableRow (primProgram.toField F) t entry) := by
+        intro rows hrow
+        induction rows with
+        | nil => rfl
+        | cons p ps ih =>
+          simp only [List.forIn_cons]
+          rw [hrow p List.mem_cons_self]
+          cases checkTableRow (primProgram.toField F) t p with
+          | error e => rfl
+          | ok u => exact ih (fun q hq => hrow q (List.mem_cons_of_mem p hq))
+      unfold checkTable
+      rw [hnames, hpfT]
+      congr 1; funext _; congr 1; funext _
+      exact hforEq t.rows.zipIdx fun p hp => by
+        rcases p with ⟨row, idx⟩
+        have hmem : row ∈ t.rows := mem_fst_of_mem_zipIdx_aux _ 0 (row, idx) hp
+        simp [checkTableRow, hwf row hmem]
+    intro t ht
+    simp only [primProgram, MutProgram.toField, MutProgram.map, primTables,
+      List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · refine hcheckTblEq _ hpf_t1.1 (hpf_t1.2 _) fun row hrow => ?_
+      simp only [u8RangeInTable, rangeInRows, List.mem_map, List.mem_range] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t0.1 (hpf_t0.2 _) fun row hrow => ?_
+      simp only [u8RangeOutTable, rangeOutRows, List.mem_map, List.mem_replicate] at hrow
+      rcases hrow with ⟨_, ⟨_, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t1.1 (hpf_t1.2 _) fun row hrow => ?_
+      simp only [u7RangeInTable, rangeInRows, List.mem_map, List.mem_range] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t0.1 (hpf_t0.2 _) fun row hrow => ?_
+      simp only [u7RangeOutTable, rangeOutRows, List.mem_map, List.mem_replicate] at hrow
+      rcases hrow with ⟨_, ⟨_, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t2.1 (hpf_t2.2 _) fun row hrow => ?_
+      simp only [u8PairInTable, u8PairInRows, List.mem_map] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t0.1 (hpf_t0.2 _) fun row hrow => ?_
+      simp only [u8PairUnitOutTable, u8PairUnitOutRows, List.mem_map] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t3.1 (hpf_t3.2 _) fun row hrow => ?_
+      simp only [u8BitopsOutTable, u8BitopsOutRows, List.mem_map] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_t1.1 (hpf_t1.2 _) fun row hrow => ?_
+      simp only [pow2U32InTable, rangeInRows, List.mem_map, List.mem_range] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map, MutValue.wellFormed]
+    · refine hcheckTblEq _ hpf_f.1 (hpf_f.2 _) fun row hrow => ?_
+      simp only [pow2U32OutTable, pow2U32OutRows, List.mem_map, List.mem_range] at hrow
+      rcases hrow with ⟨_, ⟨_, _, rfl⟩, rfl⟩; simp [MutConstant.map]
+  have hmapEq : ∀ m ∈ (primProgram.toField F).maps,
+      checkMap prog m = checkMap (primProgram.toField F) m := by
+    have hcheckMapEq : ∀ (m : MutMapDecl),
+        (∀ p ∈ m.params, p.2.checkNames prog.enums = p.2.checkNames (primProgram.toField F).enums) →
+        m.result.checkNames prog.enums = m.result.checkNames (primProgram.toField F).enums →
+        requirePointerFree prog.enums s!"map '{m.name}' inputs" (.tuple (m.params.map Prod.snd)) =
+          requirePointerFree (primProgram.toField F).enums s!"map '{m.name}' inputs" (.tuple (m.params.map Prod.snd)) →
+        requirePointerFree prog.enums s!"map '{m.name}' result" m.result =
+          requirePointerFree (primProgram.toField F).enums s!"map '{m.name}' result" m.result →
+        checkMap prog m = checkMap (primProgram.toField F) m := by
+      intro m hparams hres hpfIn hpfOut
+      have hforP : ∀ (ps : List (String × MutTy)),
+          (∀ p ∈ ps, p.2.checkNames prog.enums = p.2.checkNames (primProgram.toField F).enums) →
+          (forIn (m := Except MutCheckError) ps PUnit.unit fun (x : String × MutTy) _ =>
+            match x with
+            | (_, type) => do
+              (MutTy.checkNames prog.enums type).mapError MutCheckError.invalidDeclarations
+              pure (ForInStep.yield PUnit.unit)) =
+          (forIn (m := Except MutCheckError) ps PUnit.unit fun (x : String × MutTy) _ =>
+            match x with
+            | (_, type) => do
+              (MutTy.checkNames (primProgram.toField F).enums type).mapError MutCheckError.invalidDeclarations
+              pure (ForInStep.yield PUnit.unit)) := by
+        intro ps hps
+        induction ps with
+        | nil => rfl
+        | cons p ps ih =>
+          rcases p with ⟨fst, type⟩
+          simp only [List.forIn_cons]
+          rw [hps (fst, type) List.mem_cons_self]
+          cases (MutTy.checkNames (primProgram.toField F).enums type).mapError
+              MutCheckError.invalidDeclarations with
+          | error e => rfl
+          | ok u => exact ih (fun q hq => hps q (List.mem_cons_of_mem _ hq))
+      unfold checkMap
+      congr 1
+      · exact hforP m.params hparams
+      · funext _
+        rw [hres, hpfIn, hpfOut, hfind, hfind]
+    intro m hm
+    simp only [primProgram, MutProgram.toField, MutProgram.map, primMaps,
+      List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl | rfl | rfl | rfl
+    · exact hcheckMapEq _
+        (by intro p hp; simp [u8RangeMap] at hp; rcases hp with rfl; exact hpf_f.1)
+        hpf_t0.1 (hpf_t1.2 _) (hpf_t0.2 _)
+    · exact hcheckMapEq _
+        (by intro p hp; simp [u7RangeMap] at hp; rcases hp with rfl; exact hpf_f.1)
+        hpf_t0.1 (hpf_t1.2 _) (hpf_t0.2 _)
+    · exact hcheckMapEq _
+        (by intro p hp; simp [u8PairRangeMap] at hp; rcases hp with rfl | rfl <;> exact hpf_f.1)
+        hpf_t0.1 (hpf_t2.2 _) (hpf_t0.2 _)
+    · exact hcheckMapEq _
+        (by intro p hp; simp [u8BitopsMap] at hp; rcases hp with rfl | rfl <;> exact hpf_f.1)
+        hpf_t3.1 (hpf_t2.2 _) (hpf_t3.2 _)
+    · exact hcheckMapEq _
+        (by intro p hp; simp [pow2U32Map] at hp; rcases hp with rfl; exact hpf_f.1)
+        hpf_f.1 (hpf_t1.2 _) (hpf_f.2 _)
+  exact checkTables_eq_of_eq htbls hmaps htblEq hmapEq
+
+/-! ### Fast Polymorphic Typecheck of All 47 Primitive Functions -/
 
 private theorem primProgram_map_enums {α : Type} (f : Nat → α) :
     (primProgram.map f).enums = [] := rfl
@@ -1542,8 +2111,11 @@ private theorem sig_u8_range {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "u8_range" = some ⟨[("x", .field)], .tuple [], false⟩ := rfl
 private theorem sig_u7_range {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "u7_range" = some ⟨[("x", .field)], .tuple [], false⟩ := rfl
-private theorem sig_nibble_bitops {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "nibble_bitops" =
+private theorem sig_u8_pair_range {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "u8_pair_range" =
+      some ⟨[("b0", .field), ("b1", .field)], .tuple [], false⟩ := rfl
+private theorem sig_u8_bitops {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "u8_bitops" =
       some ⟨[("a", .field), ("b", .field)], ty3, false⟩ := rfl
 private theorem sig_pow2_u32 {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "pow2_u32" = some ⟨[("k", .field)], .field, false⟩ := rfl
@@ -1567,9 +2139,6 @@ private theorem sig_p_u64_sub_b {α : Type} (f : Nat → α) :
 private theorem sig_p_u64_mul_w {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "p_u64_mul_w" =
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], ty3, false⟩ := rfl
-private theorem sig_p_mul {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_mul" =
-      some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], ty2, false⟩ := rfl
 private theorem sig_p_beq {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "p_beq" =
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], .field, false⟩ := rfl
@@ -1579,21 +2148,226 @@ private theorem sig_p_blt {α : Type} (f : Nat → α) :
 private theorem sig_p_u64_divmod {α : Type} (f : Nat → α) :
     (primProgram.map f).findSignature? "p_u64_divmod" =
       some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], ty4, false⟩ := rfl
-private theorem sig_p_div {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_div" =
-      some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], ty2, false⟩ := rfl
-private theorem sig_p_u8_bitops {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_u8_bitops" =
-      some ⟨[("a", .field), ("b", .field)], ty3, false⟩ := rfl
-private theorem sig_p_u32_bitops {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_u32_bitops" =
-      some ⟨[("a", .field), ("b", .field)], ty3, false⟩ := rfl
-private theorem sig_p_u64_pow2 {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_u64_pow2" =
-      some ⟨[("k", .field)], ty2, false⟩ := rfl
-private theorem sig_p_u64_mul_wrap {α : Type} (f : Nat → α) :
-    (primProgram.map f).findSignature? "p_u64_mul_wrap" =
-      some ⟨[("a_lo", .field), ("a_hi", .field), ("b_lo", .field), ("b_hi", .field)], ty2, false⟩ := rfl
+private theorem sig_p_land32 {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "p_land32" =
+      some ⟨[("a", .field), ("b", .field)], .field, false⟩ := rfl
+private theorem sig_p_lor32 {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "p_lor32" =
+      some ⟨[("a", .field), ("b", .field)], .field, false⟩ := rfl
+private theorem sig_p_xor32 {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "p_xor32" =
+      some ⟨[("a", .field), ("b", .field)], .field, false⟩ := rfl
+private theorem sig_p_u64_shr_k {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "p_u64_shr_k" =
+      some ⟨[("a_lo", .field), ("a_hi", .field), ("k", .field)], ty2, false⟩ := rfl
+private theorem sig_p_u64_shl_k {α : Type} (f : Nat → α) :
+    (primProgram.map f).findSignature? "p_u64_shl_k" =
+      some ⟨[("a_lo", .field), ("a_hi", .field), ("k", .field)], ty3, false⟩ := rfl
+
+private theorem check_pU64AddC {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64AddC.map f) = .ok () := by
+  simp [checkFunction, pU64AddC, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_range32, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64SubB {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64SubB.map f) = .ok () := by
+  simp [checkFunction, pU64SubB, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_range32, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64MulW {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64MulW.map f) = .ok () := by
+  simp [checkFunction, pU64MulW, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_split16, sig_p_range32, sig_p_range31,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pLand32 {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pLand32.map f) = .ok () := by
+  simp [checkFunction, pLand32, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_bitops, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pLor32 {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pLor32.map f) = .ok () := by
+  simp [checkFunction, pLor32, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_bitops, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pXor32 {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pXor32.map f) = .ok () := by
+  simp [checkFunction, pXor32, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_bitops, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64ShrK {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64ShrK.map f) = .ok () := by
+  simp [checkFunction, pU64ShrK, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_split16, sig_pow2_u32, sig_p_range32,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64ShlK {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64ShlK.map f) = .ok () := by
+  simp [checkFunction, pU64ShlK, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_split16, sig_pow2_u32, sig_p_range32,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64ShlWrap {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64ShlWrap.map f) = .ok () := by
+  simp [checkFunction, pU64ShlWrap, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_pair_range, sig_u8_range, sig_u8_bitops, sig_p_u64_shl_k,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64ShrWrap {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64ShrWrap.map f) = .ok () := by
+  simp [checkFunction, pU64ShrWrap, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_pair_range, sig_u8_range, sig_u8_bitops, sig_p_u64_shr_k,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU64DivMod {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU64DivMod.map f) = .ok () := by
+  simp [checkFunction, pU64DivMod, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_beq, sig_p_range32, sig_p_blt, sig_p_u64_mul_w, sig_p_u64_add_c,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pU32Bitops {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pU32Bitops.map f) = .ok () := by
+  simp [checkFunction, pU32Bitops, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_u8_bitops, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkPattern,
+    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pShr {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pShr.map f) = .ok () := by
+  simp [checkFunction, pShr, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_u64_shr_k, sig_p_range32,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, checkHintType, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pShl {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pShl.map f) = .ok () := by
+  simp [checkFunction, pShl, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_u64_shl_k,
+    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, patternTypesList, requirePointerFree, requireType,
+    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+    MutTy.layoutWith, MutLayout.pointerFree,
+    bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pLand {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pLand.map f) = .ok () := by
+  simp [checkFunction, pLand, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_land32, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, requireType, bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pLor {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pLor.map f) = .ok () := by
+  simp [checkFunction, pLor, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_lor32, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, requireType, bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_pXor {α : Type} (f : Nat → α) :
+    checkFunction (primProgram.map f) (pXor.map f) = .ok () := by
+  simp [checkFunction, pXor, MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+    sig_p_xor32, MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+    patternTypes, requireType, bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_primGroup1 {α : Type} (f : Nat → α) :
+    ∀ func ∈ [range16, pSplit16, range31, range32, pAdd31, pSub31, pBlt31, pBle31,
+      pU64OfField, pFieldOfU64],
+      checkFunction (primProgram.map f) (func.map f) = .ok () := by
+  intro func hfunc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hfunc
+  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [checkFunction,
+      range16, pSplit16, range31, range32, pAdd31, pSub31, pBlt31, pBle31,
+      pU64OfField, pFieldOfU64,
+      MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+      sig_u8_range, sig_u7_range, sig_u8_pair_range, sig_p_range31, sig_p_range32, sig_p_blt31,
+      MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+      patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+      MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+      MutTy.layoutWith, MutLayout.pointerFree,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_primGroup2 {α : Type} (f : Nat → α) :
+    ∀ func ∈ [pAdd, pSub, pMul, pPred, pBeq, pBlt, pBle, pDiv, pMod, pU8Bitops],
+      checkFunction (primProgram.map f) (func.map f) = .ok () := by
+  intro func hfunc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hfunc
+  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [checkFunction,
+      pAdd, pSub, pMul, pPred, pBeq, pBlt, pBle, pDiv, pMod, pU8Bitops,
+      MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+      sig_u8_bitops, sig_p_u64_add_c, sig_p_u64_sub_b, sig_p_u64_mul_w, sig_p_u64_divmod,
+      MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+      patternTypes, patternTypesList, requirePointerFree, requireType,
+      MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+      MutTy.layoutWith, MutLayout.pointerFree,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+
+private theorem check_primGroup3 {α : Type} (f : Nat → α) :
+    ∀ func ∈ [pU64Pow2, pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
+      pU64AddWrap, pU64SubWrap, pU64MulWrap],
+      checkFunction (primProgram.map f) (func.map f) = .ok () := by
+  intro func hfunc
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hfunc
+  rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [checkFunction,
+      pU64Pow2, pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
+      pU64AddWrap, pU64SubWrap, pU64MulWrap,
+      MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
+      sig_u8_range, sig_u8_pair_range, sig_pow2_u32, sig_p_range16, sig_p_split16, sig_p_range32,
+      sig_p_u64_add_c, sig_p_u64_sub_b, sig_p_u64_mul_w,
+      MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
+      patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
+      MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
+      MutTy.layoutWith, MutLayout.pointerFree,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
 
 private theorem primFunctions_check_map {α : Type} (f : Nat → α) :
     ∀ func ∈ (primProgram.map f).functions,
@@ -1604,26 +2378,55 @@ private theorem primFunctions_check_map {α : Type} (f : Nat → α) :
   rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-  simp [checkFunction,
-    range16, pSplit16, range31, range32, pAdd31, pSub31, pBlt31, pBle31,
-    pU64OfField, pFieldOfU64,
-    pU64AddC, pAdd, pU64SubB, pSub, pU64MulW, pMul, pPred, pBeq, pBlt, pBle,
-    pU64DivMod, pDiv, pMod, pU8Bitops, pU32Bitops, pLand, pLor, pXor,
-    pU64Pow2, pShr, pShl,
-    pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
-    pU64AddWrap, pU64SubWrap, pU64MulWrap, pU64ShlWrap, pU64ShrWrap,
-    MutFunction.map, MutExpr.map, MutPattern.map, primProgram_map_enums,
-    sig_u8_range, sig_u7_range, sig_nibble_bitops, sig_pow2_u32,
-    sig_p_range16, sig_p_split16, sig_p_range31, sig_p_range32, sig_p_blt31,
-    sig_p_u64_add_c, sig_p_u64_sub_b, sig_p_u64_mul_w, sig_p_mul,
-    sig_p_beq, sig_p_blt, sig_p_u64_divmod, sig_p_div,
-    sig_p_u8_bitops, sig_p_u32_bitops, sig_p_u64_pow2, sig_p_u64_mul_wrap,
-    MutTy.checkNames, findDuplicate, inferType, inferTypes, checkArms, checkPattern,
-    patternTypes, patternTypesList, checkHintType, requirePointerFree, requireType,
-    MutTy.pointerFree, MutDeclarations.layout, MutDeclarations.expand,
-    MutTy.layoutWith, MutLayout.pointerFree,
-    bind, Except.bind, pure, Except.pure, Except.mapError]
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact check_primGroup1 f range16 (by simp)
+  · exact check_primGroup1 f pSplit16 (by simp)
+  · exact check_primGroup1 f range31 (by simp)
+  · exact check_primGroup1 f range32 (by simp)
+  · exact check_primGroup1 f pAdd31 (by simp)
+  · exact check_primGroup1 f pSub31 (by simp)
+  · exact check_primGroup1 f pBlt31 (by simp)
+  · exact check_primGroup1 f pBle31 (by simp)
+  · exact check_primGroup1 f pU64OfField (by simp)
+  · exact check_primGroup1 f pFieldOfU64 (by simp)
+  · exact check_pU64AddC f
+  · exact check_primGroup2 f pAdd (by simp)
+  · exact check_pU64SubB f
+  · exact check_primGroup2 f pSub (by simp)
+  · exact check_pU64MulW f
+  · exact check_primGroup2 f pMul (by simp)
+  · exact check_primGroup2 f pPred (by simp)
+  · exact check_primGroup2 f pBeq (by simp)
+  · exact check_primGroup2 f pBlt (by simp)
+  · exact check_primGroup2 f pBle (by simp)
+  · exact check_pU64DivMod f
+  · exact check_primGroup2 f pDiv (by simp)
+  · exact check_primGroup2 f pMod (by simp)
+  · exact check_primGroup2 f pU8Bitops (by simp)
+  · exact check_pU32Bitops f
+  · exact check_pLand32 f
+  · exact check_pLor32 f
+  · exact check_pXor32 f
+  · exact check_pLand f
+  · exact check_pLor f
+  · exact check_pXor f
+  · exact check_primGroup3 f pU64Pow2 (by simp)
+  · exact check_pU64ShrK f
+  · exact check_pU64ShlK f
+  · exact check_pShr f
+  · exact check_pShl f
+  · exact check_primGroup3 f pMask8 (by simp)
+  · exact check_primGroup3 f pMask16 (by simp)
+  · exact check_primGroup3 f pMask32 (by simp)
+  · exact check_primGroup3 f pCheckW8 (by simp)
+  · exact check_primGroup3 f pCheckW16 (by simp)
+  · exact check_primGroup3 f pCheckW32 (by simp)
+  · exact check_primGroup3 f pU64AddWrap (by simp)
+  · exact check_primGroup3 f pU64SubWrap (by simp)
+  · exact check_primGroup3 f pU64MulWrap (by simp)
+  · exact check_pU64ShlWrap f
+  · exact check_pU64ShrWrap f
 
 private theorem primProgram_map_typecheck {α : Type} [DecidableEq α] (f : Nat → α)
     (htbls : checkTables (primProgram.map f) = .ok ()) :
@@ -1797,6 +2600,23 @@ private theorem evalExpr_call2_inv {prog : MutProgram F} {locals : MutEnvironmen
         cases hnil
         exact ⟨_, _, _, _, h1, h2, hfn⟩
 
+private theorem evalExpr_call3_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {name : String} {e1 e2 e3 : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
+    (h : EvalExpr prog locals (.call name [e1, e2, e3]) s res s') :
+    ∃ v1 v2 v3 m1 m2 m3,
+      EvalExpr prog locals e1 s v1 m1 ∧ EvalExpr prog locals e2 m1 v2 m2 ∧
+      EvalExpr prog locals e3 m2 v3 m3 ∧ EvalFn prog name [v1, v2, v3] m3 res s' := by
+  cases h with
+  | call hargs hfn =>
+    cases hargs with
+    | cons h1 ht1 =>
+      cases ht1 with
+      | cons h2 ht2 =>
+        cases ht2 with
+        | cons h3 hnil =>
+          cases hnil
+          exact ⟨_, _, _, _, _, _, h1, h2, h3, hfn⟩
+
 private theorem evalExpr_call4_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
     {name : String} {e1 e2 e3 e4 : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
     (h : EvalExpr prog locals (.call name [e1, e2, e3, e4]) s res s') :
@@ -1930,6 +2750,31 @@ private theorem constant_toValue_tuple4_of_wt {decls : MutDeclarations} {c : Mut
       exact ⟨hx1, hx2, hx3, hx4⟩⟩
 
 omit [Field F] [DecidableEq F] in
+private theorem constant_toValue_tuple5_of_wt {decls : MutDeclarations} {c : MutConstant F}
+    (hwt : c.WellTyped decls ty5) :
+    ∃ x1 x2 x3 x4 x5 : F,
+      c.toValue = (.tuple [.field x1, .field x2, .field x3, .field x4, .field x5] : MutSourceValue F) := by
+  simp only [MutValue.WellTyped, MutValue.hasType, Bool.and_eq_true, decide_eq_true_eq] at hwt
+  cases c with
+  | field _ | construct _ _ _ => simp [MutValue.type, ty5] at hwt
+  | ptr _ a => exact Empty.elim a
+  | mutPtr _ a => exact Empty.elim a
+  | mutSlice _ b _ => exact Empty.elim b
+  | tuple cs =>
+    rcases cs with _ | ⟨c1, _ | ⟨c2, _ | ⟨c3, _ | ⟨c4, _ | ⟨c5, _ | _⟩⟩⟩⟩⟩
+    all_goals try (simp [MutValue.type, ty5] at hwt; done)
+    simp only [MutValue.type, ty5, MutTy.tuple.injEq, List.map_cons, List.map_nil,
+      List.cons.injEq, and_true] at hwt
+    obtain ⟨x1, hx1⟩ := constant_eq_field_of_type hwt.1.1
+    obtain ⟨x2, hx2⟩ := constant_eq_field_of_type hwt.1.2.1
+    obtain ⟨x3, hx3⟩ := constant_eq_field_of_type hwt.1.2.2.1
+    obtain ⟨x4, hx4⟩ := constant_eq_field_of_type hwt.1.2.2.2.1
+    obtain ⟨x5, hx5⟩ := constant_eq_field_of_type hwt.1.2.2.2.2
+    exact ⟨x1, x2, x3, x4, x5, by
+      simp [MutConstant.toValue, MutValue.mapAddress] at hx1 hx2 hx3 hx4 hx5 ⊢
+      exact ⟨hx1, hx2, hx3, hx4, hx5⟩⟩
+
+omit [Field F] [DecidableEq F] in
 private theorem constant_toValue_tuple8_of_wt {decls : MutDeclarations} {c : MutConstant F}
     (hwt : c.WellTyped decls ty8) :
     ∃ x1 x2 x3 x4 x5 x6 x7 x8 : F,
@@ -2001,6 +2846,51 @@ private theorem evalExpr_hint4_inv {prog : MutProgram F} {locals : MutEnvironmen
       subst hpat
       exact ⟨x1, x2, x3, x4, hrest⟩
 
+private theorem evalExpr_hint4_first2_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {ch n1 n2 : String} {key body : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
+    (h : EvalExpr prog locals
+      (.letValue (.tuple [.bind n1, .bind n2, .wildcard, .wildcard]) (.hint ty4 key ch) body)
+      s res s')
+    (hkey : ∀ v mid, EvalExpr prog locals key s v mid → mid = s) :
+    ∃ x1 x2 : F,
+      EvalExpr prog ((n1, .field x1) :: (n2, .field x2) :: locals) body s res s' := by
+  cases h with
+  | letValue hhint hpat hrest =>
+    cases hhint with
+    | hint hk hwt =>
+      have hm := hkey _ _ hk
+      subst hm
+      obtain ⟨x1, x2, _, _, hval⟩ := constant_toValue_tuple4_of_wt hwt
+      rw [hval] at hpat
+      simp only [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
+        List.cons_append, List.nil_append, Option.some.injEq] at hpat
+      subst hpat
+      exact ⟨x1, x2, hrest⟩
+
+private theorem evalExpr_hint5_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {ch n1 n2 n3 n4 n5 : String} {key body : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
+    (h : EvalExpr prog locals
+      (.letValue (.tuple [.bind n1, .bind n2, .bind n3, .bind n4, .bind n5]) (.hint ty5 key ch) body)
+      s res s')
+    (hkey : ∀ v mid, EvalExpr prog locals key s v mid → mid = s) :
+    ∃ x1 x2 x3 x4 x5 : F,
+      EvalExpr prog
+        ((n1, .field x1) :: (n2, .field x2) :: (n3, .field x3) :: (n4, .field x4) ::
+         (n5, .field x5) :: locals)
+        body s res s' := by
+  cases h with
+  | letValue hhint hpat hrest =>
+    cases hhint with
+    | hint hk hwt =>
+      have hm := hkey _ _ hk
+      subst hm
+      obtain ⟨x1, x2, x3, x4, x5, hval⟩ := constant_toValue_tuple5_of_wt hwt
+      rw [hval] at hpat
+      simp only [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure,
+        List.cons_append, List.nil_append, Option.some.injEq] at hpat
+      subst hpat
+      exact ⟨x1, x2, x3, x4, x5, hrest⟩
+
 private theorem evalExpr_hint8_inv {prog : MutProgram F} {locals : MutEnvironment F Nat}
     {ch n1 n2 n3 n4 n5 n6 n7 n8 : String} {key body : MutExpr F}
     {s s' : MutStore F} {res : MutSourceValue F}
@@ -2057,6 +2947,15 @@ private theorem key_tuple2_var_preserves {prog : MutProgram F} {locals : MutEnvi
   have := (evalExpr_var_inv h1).2; subst this
   exact (evalExpr_var_inv h2).2
 
+private theorem key_tuple3_var_preserves {prog : MutProgram F} {locals : MutEnvironment F Nat}
+    {x1 x2 x3 : String} {s : MutStore F} :
+    ∀ v mid, EvalExpr prog locals (.tuple [.var x1, .var x2, .var x3]) s v mid → mid = s := by
+  intro v mid h
+  obtain ⟨_, _, _, _, _, h1, h2, h3, _⟩ := evalExpr_tuple3_inv h
+  have := (evalExpr_var_inv h1).2; subst this
+  have := (evalExpr_var_inv h2).2; subst this
+  exact (evalExpr_var_inv h3).2
+
 private theorem key_tuple4_var_preserves {prog : MutProgram F} {locals : MutEnvironment F Nat}
     {x1 x2 x3 x4 : String} {s : MutStore F} :
     ∀ v mid, EvalExpr prog locals (.tuple [.var x1, .var x2, .var x3, .var x4]) s v mid →
@@ -2068,7 +2967,38 @@ private theorem key_tuple4_var_preserves {prog : MutProgram F} {locals : MutEnvi
   have := (evalExpr_var_inv h3).2; subst this
   exact (evalExpr_var_inv h4).2
 
-/-! ### Precommitted Map Soundness (`u8_range`, `u7_range`, `nibble_bitops`, `pow2_u32`) -/
+private theorem evalExpr_byte4_inv {prog : MutProgram F} {loc : MutEnvironment F Nat}
+    {n0 n1 n2 n3 : String} {x0 x1 x2 x3 : F} {st st' : MutStore F} {out : MutSourceValue F}
+    (h0 : loc.find? (·.1 == n0) = some (n0, .field x0))
+    (h1 : loc.find? (·.1 == n1) = some (n1, .field x1))
+    (h2 : loc.find? (·.1 == n2) = some (n2, .field x2))
+    (h3 : loc.find? (·.1 == n3) = some (n3, .field x3))
+    (he : EvalExpr prog loc
+      (.binary .add (.binary .add (.binary .add (.var n0)
+        (.binary .mul (.literal ((256 : Nat) : F)) (.var n1)))
+        (.binary .mul (.literal ((65536 : Nat) : F)) (.var n2)))
+        (.binary .mul (.literal ((16777216 : Nat) : F)) (.var n3))) st out st') :
+    out = .field (x0 + ((256 : Nat) : F) * x1 + ((65536 : Nat) : F) * x2 +
+      ((16777216 : Nat) : F) * x3) ∧ st' = st := by
+  obtain ⟨_, _, _, ha_, hb_, hop⟩ := evalExpr_binary_inv he
+  obtain ⟨_, _, _, haa_, hab_, hopa⟩ := evalExpr_binary_inv ha_
+  obtain ⟨_, _, _, haaa_, haab_, hopaa⟩ := evalExpr_binary_inv haa_
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq haaa_ h0
+  obtain ⟨_, _, _, hm1, hm2, hmop1⟩ := evalExpr_binary_inv haab_
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 h1
+  simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
+  simp only [evalBinOp, Except.ok.injEq] at hopaa; subst hopaa
+  obtain ⟨_, _, _, hm3, hm4, hmop2⟩ := evalExpr_binary_inv hab_
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm4 h2
+  simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
+  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+  obtain ⟨_, _, _, hm5, hm6, hmop3⟩ := evalExpr_binary_inv hb_
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm5; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm6 h3
+  simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
+  simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+  exact ⟨rfl, rfl⟩
+
+/-! ### Precommitted Map Soundness (`u8_range`, `u7_range`, `u8_pair_range`, `u8_bitops`, `pow2_u32`) -/
 
 omit [Field F] [DecidableEq F] in
 private theorem toConstant?_singleton_eq_field {v : MutSourceValue F} {x : F}
@@ -2126,6 +3056,16 @@ private theorem toConstant?_pair_eq_fields {v1 v2 : MutSourceValue F} {x1 x2 : F
           simp only [MutValue.toConstant?, Functor.map, Option.map] at hc2
           cases h' : args.mapM MutValue.toConstant? <;> simp [h'] at hc2
       exact ⟨h1, h2⟩
+
+private theorem mem_zip_map {γ α β : Type} (l : List γ) (f : γ → α) (g : γ → β)
+    {p : α × β} (hp : p ∈ (l.map f).zip (l.map g)) :
+    ∃ x ∈ l, p = (f x, g x) := by
+  rw [List.mem_iff_getElem] at hp
+  obtain ⟨k, hk, hget⟩ := hp
+  simp only [List.length_zip, List.length_map, min_self] at hk
+  refine ⟨l[k], List.getElem_mem hk, ?_⟩
+  rw [← hget]
+  simp
 
 private theorem mem_zip_map_range {α β : Type} (n : Nat) (f : Nat → α) (g : Nat → β)
     {p : α × β} (hp : p ∈ ((List.range n).map f).zip ((List.range n).map g)) :
@@ -2213,17 +3153,38 @@ theorem u7_range_sound {prog : MutProgram F} (hp : HasPrims prog)
   simp only [MutConstant.map, List.map_cons, List.map_nil] at hkey
   exact ⟨rfl, rfl, n, hn, toConstant?_singleton_eq_field hkey⟩
 
-theorem nibble_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
+theorem u8_pair_range_sound {prog : MutProgram F} (hp : HasPrims prog)
+    {v0 v1 : MutSourceValue F} {s s' : MutStore F} {res : MutSourceValue F}
+    (hev : EvalFn prog "u8_pair_range" [v0, v1] s res s') :
+    s' = s ∧ res = .tuple [] ∧
+      ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v0 = .field (a : F) ∧ v1 = .field (b : F) := by
+  obtain ⟨inRow, outRow, hmem, hkey, hbody⟩ :=
+    evalFn_map_inv hp.u8PairRangeNotFn hp.u8PairRangeMap hp.u8PairInTable hp.u8PairUnitOutTable hev
+  have hinMem := (List.of_mem_zip hmem).1
+  have houtMem := (List.of_mem_zip hmem).2
+  simp only [mapTable, u8PairUnitOutTable, u8PairUnitOutRows, List.mem_map] at houtMem
+  rcases houtMem with ⟨_, ⟨_, _, rfl⟩, rfl⟩
+  simp only [MutConstant.map, MutConstant.toExpr, List.map_nil] at hbody
+  obtain ⟨rfl, rfl⟩ := evalExpr_tuple_nil_inv hbody
+  simp only [mapTable, u8PairInTable, u8PairInRows, List.mem_map] at hinMem
+  rcases hinMem with ⟨_, ⟨⟨a, b⟩, hab, rfl⟩, rfl⟩
+  rw [mem_u8Pairs] at hab
+  simp only [MutConstant.map, List.map_cons, List.map_nil] at hkey
+  obtain ⟨hv0, hv1⟩ := toConstant?_pair_eq_fields hkey
+  exact ⟨rfl, rfl, a, b, hab.1, hab.2, hv0, hv1⟩
+
+theorem u8_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
     {va vb : MutSourceValue F} {s s' : MutStore F} {res : MutSourceValue F}
-    (hev : EvalFn prog "nibble_bitops" [va, vb] s res s') :
-    s' = s ∧ ∃ a b : Nat, a < 16 ∧ b < 16 ∧ va = .field (a : F) ∧ vb = .field (b : F) ∧
+    (hev : EvalFn prog "u8_bitops" [va, vb] s res s') :
+    s' = s ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ va = .field (a : F) ∧ vb = .field (b : F) ∧
       res = .tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
                     .field ((a ^^^ b : Nat) : F)] := by
   obtain ⟨inRow, outRow, hmem, hkey, hbody⟩ :=
-    evalFn_map_inv hp.nibbleNotFn hp.nibbleMap hp.nibbleInTable hp.nibbleOutTable hev
-  simp only [mapTable, nibbleBitopsInTable, nibbleBitopsOutTable, nibbleBitopsInRows,
-    nibbleBitopsOutRows, List.map_map] at hmem
-  obtain ⟨i, hi, hpEq⟩ := mem_zip_map_range 256 _ _ hmem
+    evalFn_map_inv hp.u8BitopsNotFn hp.u8BitopsMap hp.u8PairInTable hp.u8BitopsOutTable hev
+  simp only [mapTable, u8PairInTable, u8BitopsOutTable, u8PairInRows,
+    u8BitopsOutRows, List.map_map] at hmem
+  obtain ⟨⟨a, b⟩, hab, hpEq⟩ := mem_zip_map u8Pairs _ _ hmem
+  rw [mem_u8Pairs] at hab
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpEq
   simp only [Function.comp_def, MutConstant.map, List.map_cons, List.map_nil] at hkey hbody
   obtain ⟨hva, hvb⟩ := toConstant?_pair_eq_fields hkey
@@ -2232,7 +3193,7 @@ theorem nibble_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h1
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h2
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv h3
-  exact ⟨rfl, i / 16, i % 16, by omega, by omega, hva, hvb, rfl⟩
+  exact ⟨rfl, a, b, hab.1, hab.2, hva, hvb, rfl⟩
 
 theorem pow2_u32_sound {prog : MutProgram F} (hp : HasPrims prog)
     {vk : MutSourceValue F} {s s' : MutStore F} {res : MutSourceValue F}
@@ -2261,16 +3222,12 @@ theorem range16_sound {prog : MutProgram F} (hp : HasPrims prog)
     List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
   obtain ⟨b0, b1, hrest⟩ := evalExpr_hint2_inv hbody key_var_preserves
   obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
-  obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+  obtain ⟨_, _, _, _, hv0, hv1, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
-  obtain ⟨rfl, _, n0, hn0, hb0⟩ := u8_range_sound hp hfn0
-  simp only [MutValue.field.injEq] at hb0; subst hb0
-  obtain ⟨_, _, hc1, hrest2⟩ := evalExpr_seq_inv hrest1
-  obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, _, n1, hn1, hb1⟩ := u8_range_sound hp hfn1
-  simp only [MutValue.field.injEq] at hb1; subst hb1
-  obtain ⟨lx, rx, _, hlx, hrx, heqxy, rfl⟩ := evalExpr_assertEq_inv hrest2
+  obtain ⟨rfl, _, n0, n1, hn0, hn1, hb0, hb1⟩ := u8_pair_range_sound hp hfn0
+  simp only [MutValue.field.injEq] at hb0 hb1; subst hb0; subst hb1
+  obtain ⟨lx, rx, _, hlx, hrx, heqxy, rfl⟩ := evalExpr_assertEq_inv hrest1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
   obtain ⟨r1, r2, _, hr1, hr2, hop⟩ := evalExpr_binary_inv hrx
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr1 rfl
@@ -2293,21 +3250,41 @@ theorem p_split16_sound {prog : MutProgram F} (hp : HasPrims prog)
   have hbody := evalFn_fn_inv (hp.hasFn pSplit16 (by simp [primFunctions])) hev
   simp only [pSplit16, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons,
     List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨vlo, vhi, hrest⟩ := evalExpr_hint2_inv hbody key_var_preserves
-  obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
-  obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+  obtain ⟨b0, b1, b2, b3, hr0⟩ := evalExpr_hint4_inv hbody key_var_preserves
+  obtain ⟨_, _, hc0, hr1⟩ := evalExpr_seq_inv hr0
+  obtain ⟨_, _, _, _, hv0, hv1, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
-  obtain ⟨rfl, _, lo16, hlo16, rfl⟩ := evalFn_store_eq (range16_sound hp) hfn0
-  obtain ⟨_, _, hc1, hrest2⟩ := evalExpr_seq_inv hrest1
-  obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, _, hi16, hhi16, rfl⟩ := evalFn_store_eq (range16_sound hp) hfn1
-  obtain ⟨_, _, hass, hret⟩ := evalExpr_seq_inv hrest2
+  obtain ⟨rfl, _, n0, n1, hn0, hn1, hb0, hb1⟩ := u8_pair_range_sound hp hfn0
+  simp only [MutValue.field.injEq] at hb0 hb1; subst hb0; subst hb1
+  obtain ⟨_, _, hc1, hr2⟩ := evalExpr_seq_inv hr1
+  obtain ⟨_, _, _, _, hv2, hv3, hfn1⟩ := evalExpr_call2_inv hc1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+  obtain ⟨rfl, _, n2, n3, hn2, hn3, hb2, hb3⟩ := u8_pair_range_sound hp hfn1
+  simp only [MutValue.field.injEq] at hb2 hb3; subst hb2; subst hb3
+  obtain ⟨vlo, _, hlo, hr3⟩ := evalExpr_letBind_inv hr2
+  obtain ⟨_, _, _, hl1, hl2, hopl⟩ := evalExpr_binary_inv hlo
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl1 rfl
+  obtain ⟨_, _, _, hml1, hml2, hmopl⟩ := evalExpr_binary_inv hl2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hml1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hml2 rfl
+  simp only [evalBinOp, Except.ok.injEq] at hmopl; subst hmopl
+  simp only [evalBinOp, Except.ok.injEq] at hopl; subst hopl
+  obtain ⟨vhi, _, hhi, hr4⟩ := evalExpr_letBind_inv hr3
+  obtain ⟨_, _, _, hh1, hh2, hoph⟩ := evalExpr_binary_inv hhi
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hh1 rfl
+  obtain ⟨_, _, _, hmh1, hmh2, hmoph⟩ := evalExpr_binary_inv hh2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hmh1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hmh2 rfl
+  simp only [evalBinOp, Except.ok.injEq] at hmoph; subst hmoph
+  simp only [evalBinOp, Except.ok.injEq] at hoph; subst hoph
+  obtain ⟨_, _, hass, hret⟩ := evalExpr_seq_inv hr4
   obtain ⟨lx, rx, _, hlx, hrx, heqxy, _⟩ := evalExpr_assertEq_inv hass
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
-  obtain ⟨r1, r2, _, hr1, hr2, hop⟩ := evalExpr_binary_inv hrx
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr1 rfl
-  obtain ⟨m1, m2, _, hm1, hm2, hmop⟩ := evalExpr_binary_inv hr2
+  obtain ⟨r1, r2, _, hr1_, hr2_, hop⟩ := evalExpr_binary_inv hrx
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr1_ rfl
+  obtain ⟨m1, m2, _, hm1, hm2, hmop⟩ := evalExpr_binary_inv hr2_
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
   simp only [evalBinOp, Except.ok.injEq] at hmop; subst hmop
@@ -2317,7 +3294,9 @@ theorem p_split16_sound {prog : MutProgram F} (hp : HasPrims prog)
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
   obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
   cases hst
-  exact ⟨rfl, rfl, lo16, hi16, hlo16, hhi16, by rw [heqxy]; push_cast; ring, rfl⟩
+  refine ⟨rfl, rfl, n0 + 256 * n1, n2 + 256 * n3, by omega, by omega, ?_, ?_⟩
+  · rw [heqxy]; push_cast; ring
+  · push_cast; rfl
 
 /-- `p_range31` verifies `∃ n < rcLimit, x = (n : F)` and leaves `(heap, ram)` unchanged. -/
 theorem range31_sound {prog : MutProgram F} (hp : HasPrims prog)
@@ -2330,16 +3309,12 @@ theorem range31_sound {prog : MutProgram F} (hp : HasPrims prog)
     List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
   obtain ⟨b0, b1, b2, b3, hrest⟩ := evalExpr_hint4_inv hbody key_var_preserves
   obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
-  obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+  obtain ⟨_, _, _, _, hv0, hv1, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
-  obtain ⟨rfl, _, n0, hn0, hb0⟩ := u8_range_sound hp hfn0
-  simp only [MutValue.field.injEq] at hb0; subst hb0
-  obtain ⟨_, _, hc1, hrest2⟩ := evalExpr_seq_inv hrest1
-  obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, _, n1, hn1, hb1⟩ := u8_range_sound hp hfn1
-  simp only [MutValue.field.injEq] at hb1; subst hb1
-  obtain ⟨_, _, hc2, hrest3⟩ := evalExpr_seq_inv hrest2
+  obtain ⟨rfl, _, n0, n1, hn0, hn1, hb0, hb1⟩ := u8_pair_range_sound hp hfn0
+  simp only [MutValue.field.injEq] at hb0 hb1; subst hb0; subst hb1
+  obtain ⟨_, _, hc2, hrest3⟩ := evalExpr_seq_inv hrest1
   obtain ⟨_, _, hv2, hfn2⟩ := evalExpr_call1_inv hc2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
   obtain ⟨rfl, _, n2, hn2, hb2⟩ := u8_range_sound hp hfn2
@@ -2351,26 +3326,8 @@ theorem range31_sound {prog : MutProgram F} (hp : HasPrims prog)
   simp only [MutValue.field.injEq] at hb3; subst hb3
   obtain ⟨lx, rx, _, hlx, hrx, heqxy, rfl⟩ := evalExpr_assertEq_inv hrest4
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
-  obtain ⟨r1, r2, _, hr1, hr2, hop1⟩ := evalExpr_binary_inv hrx
-  obtain ⟨r11, r12, _, hr11, hr12, hop11⟩ := evalExpr_binary_inv hr1
-  obtain ⟨r111, r112, _, hr111, hr112, hop111⟩ := evalExpr_binary_inv hr11
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr111 rfl
-  obtain ⟨m1l, m1r, _, hm1l, hm1r, hmop1⟩ := evalExpr_binary_inv hr112
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1l
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
-  simp only [evalBinOp, Except.ok.injEq] at hop111; subst hop111
-  obtain ⟨m2l, m2r, _, hm2l, hm2r, hmop2⟩ := evalExpr_binary_inv hr12
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2l
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
-  simp only [evalBinOp, Except.ok.injEq] at hop11; subst hop11
-  obtain ⟨m3l, m3r, _, hm3l, hm3r, hmop3⟩ := evalExpr_binary_inv hr2
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3l
-  obtain ⟨rfl, hst⟩ := evalExpr_var_eq hm3r rfl
+  obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrx
   cases hst
-  simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
-  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
   simp only [MutValue.field.injEq] at heqxy
   refine ⟨rfl, rfl, rfl, n0 + 256 * n1 + 65536 * n2 + 16777216 * n3, ?_, ?_⟩
   · unfold rcLimit; omega
@@ -2387,51 +3344,95 @@ theorem range32_sound {prog : MutProgram F} (hp : HasPrims prog)
     List.map_nil, List.zip_cons_cons, List.zip_nil_right] at hbody
   obtain ⟨b0, b1, b2, b3, hrest⟩ := evalExpr_hint4_inv hbody key_var_preserves
   obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
-  obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+  obtain ⟨_, _, _, _, hv0, hv1, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
-  obtain ⟨rfl, _, n0, hn0, hb0⟩ := u8_range_sound hp hfn0
-  simp only [MutValue.field.injEq] at hb0; subst hb0
-  obtain ⟨_, _, hc1, hrest2⟩ := evalExpr_seq_inv hrest1
-  obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, _, n1, hn1, hb1⟩ := u8_range_sound hp hfn1
-  simp only [MutValue.field.injEq] at hb1; subst hb1
-  obtain ⟨_, _, hc2, hrest3⟩ := evalExpr_seq_inv hrest2
-  obtain ⟨_, _, hv2, hfn2⟩ := evalExpr_call1_inv hc2
+  obtain ⟨rfl, _, n0, n1, hn0, hn1, hb0, hb1⟩ := u8_pair_range_sound hp hfn0
+  simp only [MutValue.field.injEq] at hb0 hb1; subst hb0; subst hb1
+  obtain ⟨_, _, hc2, hrest3⟩ := evalExpr_seq_inv hrest1
+  obtain ⟨_, _, _, _, hv2, hv3, hfn2⟩ := evalExpr_call2_inv hc2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, _, n2, hn2, hb2⟩ := u8_range_sound hp hfn2
-  simp only [MutValue.field.injEq] at hb2; subst hb2
-  obtain ⟨_, _, hc3, hrest4⟩ := evalExpr_seq_inv hrest3
-  obtain ⟨_, _, hv3, hfn3⟩ := evalExpr_call1_inv hc3
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
-  obtain ⟨rfl, _, n3, hn3, hb3⟩ := u8_range_sound hp hfn3
-  simp only [MutValue.field.injEq] at hb3; subst hb3
-  obtain ⟨lx, rx, _, hlx, hrx, heqxy, rfl⟩ := evalExpr_assertEq_inv hrest4
+  obtain ⟨rfl, _, n2, n3, hn2, hn3, hb2, hb3⟩ := u8_pair_range_sound hp hfn2
+  simp only [MutValue.field.injEq] at hb2 hb3; subst hb2; subst hb3
+  obtain ⟨lx, rx, _, hlx, hrx, heqxy, rfl⟩ := evalExpr_assertEq_inv hrest3
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
-  obtain ⟨r1, r2, _, hr1, hr2, hop1⟩ := evalExpr_binary_inv hrx
-  obtain ⟨r11, r12, _, hr11, hr12, hop11⟩ := evalExpr_binary_inv hr1
-  obtain ⟨r111, r112, _, hr111, hr112, hop111⟩ := evalExpr_binary_inv hr11
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr111 rfl
-  obtain ⟨m1l, m1r, _, hm1l, hm1r, hmop1⟩ := evalExpr_binary_inv hr112
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1l
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
-  simp only [evalBinOp, Except.ok.injEq] at hop111; subst hop111
-  obtain ⟨m2l, m2r, _, hm2l, hm2r, hmop2⟩ := evalExpr_binary_inv hr12
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2l
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
-  simp only [evalBinOp, Except.ok.injEq] at hop11; subst hop11
-  obtain ⟨m3l, m3r, _, hm3l, hm3r, hmop3⟩ := evalExpr_binary_inv hr2
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3l
-  obtain ⟨rfl, hst⟩ := evalExpr_var_eq hm3r rfl
+  obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrx
   cases hst
-  simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
-  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
   simp only [MutValue.field.injEq] at heqxy
   refine ⟨rfl, rfl, rfl, n0 + 256 * n1 + 65536 * n2 + 16777216 * n3, ?_, ?_⟩
   · unfold limbLimit; omega
   · rw [heqxy]; push_cast; ring
+
+/-- Reusable inversion for the 3-check division-by-power-of-two pattern used in
+`p_u64_shr_k` and `p_u64_shl_k`: verifies `r < p`, `q < 2^32`, and `x = r + q * p`
+in `Nat` (since `r + q * p < 2^63 = castBound` whenever `1 ≤ p ≤ 2^31`), concluding
+`vr = (x % p : F)` and `vq = (x / p : F)`. -/
+private theorem evalExpr_divpow_check_inv {prog : MutProgram F} (hp : HasPrims prog)
+    (sc : SmallCast F) {loc : MutEnvironment F Nat}
+    {xVar pVar rVar qVar : String} {a : Aiur.Assertion} {cont : MutExpr F}
+    {x p : Nat} (hx : x < 2 ^ 32) (hp1 : 1 ≤ p) (hpMax : p ≤ 2 ^ 31)
+    {vr vq : F} {s s' : MutStore F} {res : MutSourceValue F}
+    (hlx : loc.find? (·.1 == xVar) = some (xVar, .field (x : F)))
+    (hlp : loc.find? (·.1 == pVar) = some (pVar, .field (p : F)))
+    (hlr : loc.find? (·.1 == rVar) = some (rVar, .field vr))
+    (hlq : loc.find? (·.1 == qVar) = some (qVar, .field vq))
+    (h : EvalExpr prog loc
+      (.letValue .wildcard (.call "p_range32" [.var rVar])
+        (.letValue .wildcard
+          (.call "p_range32"
+            [.binary .sub (.binary .sub (.var pVar) (.literal ((1 : Nat) : F))) (.var rVar)])
+          (.letValue .wildcard (.call "p_range32" [.var qVar])
+            (.letValue .wildcard
+              (.assertEq a (.var xVar) (.binary .add (.var rVar) (.binary .mul (.var qVar) (.var pVar))))
+              cont)))) s res s') :
+    vr = ((x % p : Nat) : F) ∧ vq = ((x / p : Nat) : F) ∧
+      EvalExpr prog loc cont s res s' := by
+  obtain ⟨_, _, hcr, h1⟩ := evalExpr_seq_inv h
+  obtain ⟨_, _, hvr, hfr⟩ := evalExpr_call1_inv hcr
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvr hlr
+  obtain ⟨rfl, _, rN, hrN, hrEq⟩ := evalFn_store_eq (range32_sound hp) hfr
+  obtain ⟨_, _, hcd, h2⟩ := evalExpr_seq_inv h1
+  obtain ⟨_, _, hvd, hfd⟩ := evalExpr_call1_inv hcd
+  obtain ⟨_, _, _, hsub1, hr_e, hop2⟩ := evalExpr_binary_inv hvd
+  obtain ⟨_, _, _, hp_e, hlit1, hop1⟩ := evalExpr_binary_inv hsub1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hp_e hlp
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hlit1
+  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr_e hlr
+  simp only [evalBinOp, Except.ok.injEq] at hop2; subst hop2
+  obtain ⟨rfl, _, dN, hdN, hdEq⟩ := evalFn_store_eq (range32_sound hp) hfd
+  have hrLtP : rN < p := by
+    have hsum : ((rN + dN + 1 : Nat) : F) = (p : F) := by
+      push_cast; rw [← hrEq, ← hdEq]; ring
+    have hnat : rN + dN + 1 = p :=
+      sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega) hsum
+    omega
+  obtain ⟨_, _, hcq, h3⟩ := evalExpr_seq_inv h2
+  obtain ⟨_, _, hvq, hfq⟩ := evalExpr_call1_inv hcq
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvq hlq
+  obtain ⟨rfl, _, qN, hqN, hqEq⟩ := evalFn_store_eq (range32_sound hp) hfq
+  obtain ⟨_, _, hass, hcont⟩ := evalExpr_seq_inv h3
+  obtain ⟨_, _, _, hx_e, hrhs_e, hxy, _⟩ := evalExpr_assertEq_inv hass
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx_e hlx
+  obtain ⟨_, _, _, hrr, hqm, hopa⟩ := evalExpr_binary_inv hrhs_e
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hrr hlr
+  obtain ⟨_, _, _, hqq, hpp, hopm⟩ := evalExpr_binary_inv hqm
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hqq hlq
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hpp hlp
+  simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+  simp only [MutValue.field.injEq] at hxy
+  have hmulBound : qN * p ≤ (2 ^ 32 - 1) * 2 ^ 31 :=
+    Nat.mul_le_mul (by unfold limbLimit at hqN; omega) hpMax
+  have hnat : x = rN + qN * p := by
+    apply sc.inj (by unfold castBound; omega) (by unfold castBound; omega)
+    rw [hxy, hrEq, hqEq]; push_cast; ring
+  have hmod : x % p = rN := by
+    rw [hnat, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hrLtP]
+  have hdiv : x / p = qN := by
+    rw [hnat, Nat.add_mul_div_right _ _ (by omega : 0 < p), Nat.div_eq_of_lt hrLtP, Nat.zero_add]
+  exact ⟨by rw [hmod, hrEq], by rw [hdiv, hqEq], hcont⟩
 
 theorem p_add31_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {a b : Nat} (ha : a < rcLimit) (hb : b < rcLimit)
@@ -2679,6 +3680,81 @@ theorem p_field_of_u64_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Sm
   push_cast
   ring
 
+private theorem evalExpr_match_tuple2_zero_inv {prog : MutProgram F} {loc : MutEnvironment F Nat}
+    {xVar yVar : String} {x y : F} {arm0 arm1 : MutExpr F} {s s' : MutStore F} {res : MutSourceValue F}
+    (hx : loc.find? (·.1 == xVar) = some (xVar, .field x))
+    (hy : loc.find? (·.1 == yVar) = some (yVar, .field y))
+    (h : EvalExpr prog loc
+      (.matchValue (.tuple [.var xVar, .var yVar])
+        [(.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F)], arm0),
+         (.wildcard, arm1)]) s res s') :
+    (x = ((0 : Nat) : F) ∧ y = ((0 : Nat) : F) ∧ EvalExpr prog loc arm0 s res s') ∨
+    (¬(x = ((0 : Nat) : F) ∧ y = ((0 : Nat) : F)) ∧ EvalExpr prog loc arm1 s res s') := by
+  cases h with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨_, _, _, h1, h2, rfl⟩ := evalExpr_tuple2_inv hscrut
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 hx
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 hy
+    simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure] at hsel
+    by_cases hx0 : ((0 : Nat) : F) = x
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hx0)] at hsel; dsimp only at hsel
+      by_cases hy0 : ((0 : Nat) : F) = y
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true hy0)] at hsel
+        simp only [List.nil_append, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        exact Or.inl ⟨hx0.symm, hy0.symm, by simpa using hbr⟩
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hy0)] at hsel
+        simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        exact Or.inr ⟨fun ⟨_, h⟩ => hy0 h.symm, by simpa using hbr⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hx0)] at hsel
+      simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      exact Or.inr ⟨fun ⟨h, _⟩ => hx0 h.symm, by simpa using hbr⟩
+
+private theorem evalExpr_match_tuple3_zero_inv {prog : MutProgram F} {loc : MutEnvironment F Nat}
+    {xVar yVar zVar : String} {x y z : F} {arm0 arm1 : MutExpr F}
+    {s s' : MutStore F} {res : MutSourceValue F}
+    (hx : loc.find? (·.1 == xVar) = some (xVar, .field x))
+    (hy : loc.find? (·.1 == yVar) = some (yVar, .field y))
+    (hz : loc.find? (·.1 == zVar) = some (zVar, .field z))
+    (h : EvalExpr prog loc
+      (.matchValue (.tuple [.var xVar, .var yVar, .var zVar])
+        [(.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F)], arm0),
+         (.wildcard, arm1)]) s res s') :
+    (x = ((0 : Nat) : F) ∧ y = ((0 : Nat) : F) ∧ z = ((0 : Nat) : F) ∧
+      EvalExpr prog loc arm0 s res s') ∨
+    (¬(x = ((0 : Nat) : F) ∧ y = ((0 : Nat) : F) ∧ z = ((0 : Nat) : F)) ∧
+      EvalExpr prog loc arm1 s res s') := by
+  cases h with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨_, _, _, _, _, h1, h2, h3, rfl⟩ := evalExpr_tuple3_inv hscrut
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h1 hx
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h2 hy
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq h3 hz
+    simp only [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure] at hsel
+    by_cases hx0 : ((0 : Nat) : F) = x
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hx0)] at hsel; dsimp only at hsel
+      by_cases hy0 : ((0 : Nat) : F) = y
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true hy0)] at hsel; dsimp only at hsel
+        by_cases hz0 : ((0 : Nat) : F) = z
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true hz0)] at hsel
+          simp only [List.nil_append, Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          exact Or.inl ⟨hx0.symm, hy0.symm, hz0.symm, by simpa using hbr⟩
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hz0)] at hsel
+          simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          exact Or.inr ⟨fun ⟨_, _, h⟩ => hz0 h.symm, by simpa using hbr⟩
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hy0)] at hsel
+        simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        exact Or.inr ⟨fun ⟨_, h, _⟩ => hy0 h.symm, by simpa using hbr⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hx0)] at hsel
+      simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      exact Or.inr ⟨fun ⟨h, _, _⟩ => hx0 h.symm, by simpa using hbr⟩
+
 /-! ### Group B Soundness: Core 64-Bit `(lo, hi)` Primitives -/
 
 theorem p_u64_add_c_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
@@ -2695,6 +3771,54 @@ theorem p_u64_add_c_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Small
   have hbody := evalFn_fn_inv (hp.hasFn pU64AddC (by simp [primFunctions])) hev
   simp only [pU64AddC, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
+  rcases evalExpr_match_tuple2_zero_inv rfl rfl hbody with ⟨ha0F, hb0F, hfast⟩ | ⟨_, hbody⟩
+  · have haHi0 : a / 2 ^ 32 = 0 :=
+      sc.inj (by have := ha.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (ha.2.2.symm.trans ha0F)
+    have hbHi0 : b / 2 ^ 32 = 0 :=
+      sc.inj (by have := hb.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (hb.2.2.symm.trans hb0F)
+    obtain ⟨r_lo, c_lo, hrest⟩ := evalExpr_hint4_first2_inv hfast key_tuple4_var_preserves
+    obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
+    obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+    obtain ⟨rfl, _, rloN, hrloN, rfl⟩ := evalFn_store_eq (range32_sound hp) hfn0
+    obtain ⟨_, _, hass0, hrest2⟩ := evalExpr_seq_inv hrest1
+    obtain ⟨lx0, rx0, _, hlx0, hrx0, heq0, _⟩ := evalExpr_assertEq_inv hass0
+    obtain ⟨ml0, mr0, _, hml0, hmr0, hmop0⟩ := evalExpr_binary_inv hlx0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hml0 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hmr0 rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmop0; subst hmop0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hrx0 rfl
+    simp only [MutValue.field.injEq] at heq0
+    obtain ⟨cloN, hcloN, rfl⟩ := field_bool_of_sq heq0
+    obtain ⟨_, _, hass2, hret⟩ := evalExpr_seq_inv hrest2
+    obtain ⟨lx2, rx2, _, hlx2, hrx2, heq2, _⟩ := evalExpr_assertEq_inv hass2
+    obtain ⟨l2a, l2b, _, hl2a, hl2b, hop2l⟩ := evalExpr_binary_inv hlx2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl2a rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl2b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop2l; subst hop2l
+    obtain ⟨r2a, r2b, _, hr2a, hr2b, hop2r⟩ := evalExpr_binary_inv hrx2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr2a rfl
+    obtain ⟨m2a, m2b, _, hm2a, hm2b, hmop2⟩ := evalExpr_binary_inv hr2b
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2a
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
+    simp only [evalBinOp, Except.ok.injEq] at hop2r; subst hop2r
+    simp only [MutValue.field.injEq] at heq2
+    obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hret
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+    cases hst
+    have hloNat : a % 2 ^ 32 + b % 2 ^ 32 = rloN + 2 ^ 32 * cloN := by
+      apply sc.inj (by have := ha.lo_lt; have := hb.lo_lt; unfold castBound; omega)
+        (by unfold limbLimit castBound at *; omega)
+      rw [ha.2.1, hb.2.1] at heq2; push_cast; simpa using heq2
+    have hsumLt : a + b < 2 ^ 64 := by omega
+    have hmod : (a + b) % 2 ^ 64 = rloN + 2 ^ 32 * cloN := by omega
+    refine ⟨rfl, rfl, (rloN : F), (cloN : F), by simp only [hsumLt, ↓reduceIte], ?_⟩
+    rw [hmod]; exact U64Val.recombine hrloN (by omega)
   obtain ⟨r_lo, c_lo, r_hi, c_hi, hrest⟩ := evalExpr_hint4_inv hbody key_tuple4_var_preserves
   obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
   obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
@@ -2833,6 +3957,60 @@ theorem p_u64_sub_b_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Small
   have hbody := evalFn_fn_inv (hp.hasFn pU64SubB (by simp [primFunctions])) hev
   simp only [pU64SubB, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
+  rcases evalExpr_match_tuple2_zero_inv rfl rfl hbody with ⟨ha0F, hb0F, hfast⟩ | ⟨_, hbody⟩
+  · have haHi0 : a / 2 ^ 32 = 0 :=
+      sc.inj (by have := ha.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (ha.2.2.symm.trans ha0F)
+    have hbHi0 : b / 2 ^ 32 = 0 :=
+      sc.inj (by have := hb.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (hb.2.2.symm.trans hb0F)
+    obtain ⟨r_lo, br0, hrest⟩ := evalExpr_hint4_first2_inv hfast key_tuple4_var_preserves
+    obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
+    obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+    obtain ⟨rfl, _, rloN, hrloN, rfl⟩ := evalFn_store_eq (range32_sound hp) hfn0
+    obtain ⟨_, _, hass0, hrest2⟩ := evalExpr_seq_inv hrest1
+    obtain ⟨lx0, rx0, _, hlx0, hrx0, heq0, _⟩ := evalExpr_assertEq_inv hass0
+    obtain ⟨ml0, mr0, _, hml0, hmr0, hmop0⟩ := evalExpr_binary_inv hlx0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hml0 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hmr0 rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmop0; subst hmop0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hrx0 rfl
+    simp only [MutValue.field.injEq] at heq0
+    obtain ⟨br0N, hbr0N, rfl⟩ := field_bool_of_sq heq0
+    obtain ⟨_, _, hass2, hret⟩ := evalExpr_seq_inv hrest2
+    obtain ⟨lx2, rx2, _, hlx2, hrx2, heq2, _⟩ := evalExpr_assertEq_inv hass2
+    obtain ⟨l2a, l2b, _, hl2a, hl2b, hop2l⟩ := evalExpr_binary_inv hlx2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl2a rfl
+    obtain ⟨m2a, m2b, _, hm2a, hm2b, hmop2⟩ := evalExpr_binary_inv hl2b
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2a
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
+    simp only [evalBinOp, Except.ok.injEq] at hop2l; subst hop2l
+    obtain ⟨r2a, r2b, _, hr2a, hr2b, hop2r⟩ := evalExpr_binary_inv hrx2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr2a rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr2b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop2r; subst hop2r
+    simp only [MutValue.field.injEq] at heq2
+    obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hret
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+    obtain ⟨_, _, _, hm1, hm2, hmop⟩ := evalExpr_binary_inv ht2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2
+    simp only [evalBinOp, Except.ok.injEq] at hmop; subst hmop
+    obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht3 rfl
+    cases hst
+    have hloNat : a % 2 ^ 32 + 2 ^ 32 * br0N = b % 2 ^ 32 + rloN := by
+      apply sc.inj (by have := ha.lo_lt; unfold castBound; omega)
+        (by have := hb.lo_lt; unfold limbLimit castBound at *; omega)
+      rw [ha.2.1, hb.2.1] at heq2; push_cast; simpa using heq2
+    have hbr : br0N = if a < b then 1 else 0 := by unfold limbLimit at hrloN; split_ifs <;> omega
+    have hrEq : rloN + 2 ^ 32 * (br0N * 4294967295) =
+        if a < b then 2 ^ 64 + a - b else a - b := by
+      unfold limbLimit at hrloN; split_ifs <;> omega
+    refine ⟨rfl, rfl, (rloN : F), ((br0N * 4294967295 : Nat) : F),
+      by rw [hbr]; push_cast; rfl, ?_⟩
+    rw [← hrEq]; exact U64Val.recombine hrloN (by omega)
   obtain ⟨r_lo, br0, r_hi, br1, hrest⟩ := evalExpr_hint4_inv hbody key_tuple4_var_preserves
   obtain ⟨_, _, hc0, hrest1⟩ := evalExpr_seq_inv hrest
   obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
@@ -2979,6 +4157,103 @@ theorem p_u64_mul_w_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Small
   have hbody := evalFn_fn_inv (hp.hasFn pU64MulW (by simp [primFunctions])) hev
   simp only [pU64MulW, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
+  rcases evalExpr_match_tuple2_zero_inv rfl rfl hbody with ⟨ha0F, hb0F, hfast⟩ | ⟨_, hbody⟩
+  · have haHi0 : a / 2 ^ 32 = 0 :=
+      sc.inj (by have := ha.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (ha.2.2.symm.trans ha0F)
+    have hbHi0 : b / 2 ^ 32 = 0 :=
+      sc.inj (by have := hb.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (hb.2.2.symm.trans hb0F)
+    obtain ⟨_, _, _, hc0, hp0, hr0⟩ := evalExpr_letTuple_inv hfast
+    obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+    obtain ⟨rfl, a0, a1, ha0, ha1, haloEq, hres0⟩ := evalFn_store_eq (p_split16_sound hp) hfn0
+    simp only [MutValue.tuple.injEq] at hres0; subst hres0
+    simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+      List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+    obtain ⟨_, _, _, hc2, hp2, hr2⟩ := evalExpr_letTuple_inv hr0
+    obtain ⟨_, _, hv2, hfn2⟩ := evalExpr_call1_inv hc2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+    obtain ⟨rfl, b0, b1, hb0, hb1, hbloEq, hres2⟩ := evalFn_store_eq (p_split16_sound hp) hfn2
+    simp only [MutValue.tuple.injEq] at hres2; subst hres2
+    simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+      List.cons_append, List.nil_append, Option.some.injEq] at hp2; subst hp2
+    obtain ⟨r_lo, k1, hr4⟩ := evalExpr_hint4_first2_inv hr2 key_tuple4_var_preserves
+    obtain ⟨_, _, hcr0, hr5⟩ := evalExpr_seq_inv hr4
+    obtain ⟨_, _, hvr0, hfr0⟩ := evalExpr_call1_inv hcr0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvr0 rfl
+    obtain ⟨rfl, _, rloN, hrloN, rfl⟩ := evalFn_store_eq (range32_sound hp) hfr0
+    obtain ⟨_, _, hck1, hr6⟩ := evalExpr_seq_inv hr5
+    obtain ⟨_, _, hvk1, hfk1⟩ := evalExpr_call1_inv hck1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvk1 rfl
+    obtain ⟨rfl, _, k1N, hk1N, rfl⟩ := evalFn_store_eq (range31_sound hp) hfk1
+    obtain ⟨_, _, hd0, hr7⟩ := evalExpr_letBind_inv hr6
+    obtain ⟨_, _, _, hx, hy, hop⟩ := evalExpr_binary_inv hd0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+    obtain ⟨_, _, hd1, hr8⟩ := evalExpr_letBind_inv hr7
+    obtain ⟨_, _, _, ha_, hb_, hop⟩ := evalExpr_binary_inv hd1
+    obtain ⟨_, _, _, hx1, hy1, hop1⟩ := evalExpr_binary_inv ha_
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy1 rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
+    obtain ⟨_, _, _, hx2, hy2, hop2⟩ := evalExpr_binary_inv hb_
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx2 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy2 rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop2; subst hop2
+    simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
+    obtain ⟨_, _, hd2, hr9⟩ := evalExpr_letBind_inv hr8
+    obtain ⟨_, _, _, hx3, hy3, hop3⟩ := evalExpr_binary_inv hd2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hy3 rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop3; subst hop3
+    obtain ⟨_, _, hass0, hret⟩ := evalExpr_seq_inv hr9
+    obtain ⟨lx0, rx0, _, hlx0, hrx0, heq0, _⟩ := evalExpr_assertEq_inv hass0
+    obtain ⟨_, _, _, hl0a, hl0b, hop0l⟩ := evalExpr_binary_inv hlx0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl0a rfl
+    obtain ⟨_, _, _, hm0a, hm0b, hmop0⟩ := evalExpr_binary_inv hl0b
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm0a; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm0b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmop0; subst hmop0
+    simp only [evalBinOp, Except.ok.injEq] at hop0l; subst hop0l
+    obtain ⟨_, _, _, hr0a, hr0b, hop0r⟩ := evalExpr_binary_inv hrx0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr0a rfl
+    obtain ⟨_, _, _, hmr0a, hmr0b, hmopr0⟩ := evalExpr_binary_inv hr0b
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hmr0a; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hmr0b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hmopr0; subst hmopr0
+    simp only [evalBinOp, Except.ok.injEq] at hop0r; subst hop0r
+    simp only [MutValue.field.injEq] at heq0
+    obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hret
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+    obtain ⟨_, _, _, ht2a, ht2b, hop2⟩ := evalExpr_binary_inv ht2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2a rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2b rfl
+    simp only [evalBinOp, Except.ok.injEq] at hop2; subst hop2
+    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+    cases hst
+    have halNat : a % 2 ^ 32 = a0 + 65536 * a1 :=
+      sc.inj (by have := ha.lo_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (ha.2.1.symm.trans haloEq)
+    have hblNat : b % 2 ^ 32 = b0 + 65536 * b1 :=
+      sc.inj (by have := hb.lo_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (hb.2.1.symm.trans hbloEq)
+    have hmul16 : ∀ x y, x < 2 ^ 16 → y < 2 ^ 16 → x * y < 2 ^ 32 := fun x y hx hy =>
+      lt_of_lt_of_le (Nat.mul_lt_mul_of_lt_of_lt hx hy) (by decide)
+    have hnd0 : a0 * b0 < 2 ^ 32 := hmul16 _ _ ha0 hb0
+    have hnd1 : a0 * b1 + a1 * b0 < 2 * 2 ^ 32 := by
+      have := hmul16 _ _ ha0 hb1; have := hmul16 _ _ ha1 hb0; omega
+    have hc0Nat : a0 * b0 + 65536 * (a0 * b1 + a1 * b0) = rloN + 4294967296 * k1N := by
+      apply sc.inj (by unfold castBound; omega) (by unfold limbLimit rcLimit castBound at *; omega)
+      push_cast; simpa using heq0
+    have hprod : a * b = rloN + 2 ^ 32 * (k1N + a1 * b1) := by
+      have haEq : a = a0 + 65536 * a1 := by omega
+      have hbEq : b = b0 + 65536 * b1 := by omega
+      have h1 : a * b = (a0 * b0 + 65536 * (a0 * b1 + a1 * b0)) + 4294967296 * (a1 * b1) := by
+        rw [haEq, hbEq]; ring
+      rw [h1, hc0Nat]; ring
+    have hlt64 : a * b < 2 ^ 64 :=
+      lt_of_lt_of_le (Nat.mul_lt_mul_of_lt_of_lt (by omega : a < 2 ^ 32) (by omega : b < 2 ^ 32)) (by decide)
+    have hrhiLt : k1N + a1 * b1 < 2 ^ 32 := by omega
+    refine ⟨rfl, rfl, (rloN : F), ((k1N + a1 * b1 : Nat) : F),
+      by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+    rw [Nat.mod_eq_of_lt hlt64, hprod]
+    exact U64Val.recombine hrloN hrhiLt
   -- Split a_lo -> (a0, a1)
   obtain ⟨vs0, bs0, _, hc0, hp0, hr0⟩ := evalExpr_letTuple_inv hbody
   obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
@@ -3730,77 +5005,15 @@ theorem p_u8_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
         res = .tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
                       .field ((a ^^^ b : Nat) : F)] := by
   have hbody := evalFn_fn_inv (hp.hasFn pU8Bitops (by simp [primFunctions])) hev
-  simp only [pU8Bitops, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+  simp only [pU8Bitops, MutFunction.map, MutExpr.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨fa0, fa1, fb0, fb1, hr0⟩ := evalExpr_hint4_inv hbody key_tuple2_var_preserves
-  obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hr0
-  obtain ⟨_, _, _, _, hv1, hv2, hfn0⟩ := evalExpr_call2_inv hc0
+  obtain ⟨_, _, _, _, hv1, hv2, hfn⟩ := evalExpr_call2_inv hbody
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, a0, b0, ha0, hb0, hfa0, hfb0, hres0⟩ := nibble_bitops_sound hp hfn0
-  simp only [MutValue.field.injEq] at hfa0 hfb0; subst hfa0; subst hfb0
-  simp only [MutValue.tuple.injEq] at hres0; subst hres0
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
-  obtain ⟨_, _, _, hc1, hp1, hr2⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hc1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
-  obtain ⟨rfl, a1, b1, ha1, hb1, hfa1, hfb1, hres1⟩ := nibble_bitops_sound hp hfn1
-  simp only [MutValue.field.injEq] at hfa1 hfb1; subst hfa1; subst hfb1
-  simp only [MutValue.tuple.injEq] at hres1; subst hres1
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
-  obtain ⟨_, _, hassA, hr3⟩ := evalExpr_seq_inv hr2
-  obtain ⟨lxa, rxa, _, hlxa, hrxa, heqa, _⟩ := evalExpr_assertEq_inv hassA
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxa rfl
-  obtain ⟨_, _, _, hra1, hra2, hopa⟩ := evalExpr_binary_inv hrxa
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hra1 rfl
-  obtain ⟨_, _, _, hma1, hma2, hmopa⟩ := evalExpr_binary_inv hra2
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hma1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hma2 rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmopa; subst hmopa
-  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
-  simp only [MutValue.field.injEq] at heqa
-  obtain ⟨_, _, hassB, hret⟩ := evalExpr_seq_inv hr3
-  obtain ⟨lxb, rxb, _, hlxb, hrxb, heqb, _⟩ := evalExpr_assertEq_inv hassB
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxb rfl
-  obtain ⟨_, _, _, hrb1, hrb2, hopb⟩ := evalExpr_binary_inv hrxb
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hrb1 rfl
-  obtain ⟨_, _, _, hmb1, hmb2, hmopb⟩ := evalExpr_binary_inv hrb2
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hmb1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hmb2 rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmopb; subst hmopb
-  simp only [evalBinOp, Except.ok.injEq] at hopb; subst hopb
-  simp only [MutValue.field.injEq] at heqb
-  obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hret
-  obtain ⟨_, _, _, ht1a, ht1b, hop1⟩ := evalExpr_binary_inv ht1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1a rfl
-  obtain ⟨_, _, _, hm1a, hm1b, hmop1⟩ := evalExpr_binary_inv ht1b
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1a; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1b rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
-  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
-  obtain ⟨_, _, _, ht2a, ht2b, hop2⟩ := evalExpr_binary_inv ht2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2a rfl
-  obtain ⟨_, _, _, hm2a, hm2b, hmop2⟩ := evalExpr_binary_inv ht2b
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2a; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2b rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
-  simp only [evalBinOp, Except.ok.injEq] at hop2; subst hop2
-  obtain ⟨_, _, _, ht3a, ht3b, hop3⟩ := evalExpr_binary_inv ht3
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht3a rfl
-  obtain ⟨_, _, _, hm3a, hm3b, hmop3⟩ := evalExpr_binary_inv ht3b
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3a; obtain ⟨rfl, hst⟩ := evalExpr_var_eq hm3b rfl
+  obtain ⟨hst, a, b, ha, hb, hva, hvb, rfl⟩ := u8_bitops_sound hp hfn
   cases hst
-  simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
-  simp only [evalBinOp, Except.ok.injEq] at hop3; subst hop3
-  refine ⟨rfl, rfl, a0 + 16 * a1, b0 + 16 * b1, by omega, by omega,
-    by rw [heqa]; push_cast; ring, by rw [heqb]; push_cast; ring, ?_⟩
-  have hAnd := land_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-  have hOr := lor_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-  have hXor := xor_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-  change (a0 + 16 * a1) &&& (b0 + 16 * b1) = (a0 &&& b0) + 16 * (a1 &&& b1) at hAnd
-  change (a0 + 16 * a1) ||| (b0 + 16 * b1) = (a0 ||| b0) + 16 * (a1 ||| b1) at hOr
-  change (a0 + 16 * a1) ^^^ (b0 + 16 * b1) = (a0 ^^^ b0) + 16 * (a1 ^^^ b1) at hXor
-  rw [hAnd, hOr, hXor]
-  push_cast; rfl
+  simp only [MutValue.field.injEq] at hva hvb
+  exact ⟨rfl, rfl, a, b, ha, hb, hva, hvb, rfl⟩
 
 set_option maxHeartbeats 600000 in
 theorem p_u32_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
@@ -3815,81 +5028,53 @@ theorem p_u32_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
     List.zip_cons_cons, List.zip_nil_right] at hbody
   obtain ⟨fa0, fa1, fa2, fa3, fb0, fb1, fb2, fb3, hr0⟩ :=
     evalExpr_hint8_inv hbody key_tuple2_var_preserves
-  -- 4 calls to p_u8_bitops
+  -- 4 direct u8_bitops map lookups
   obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hr0
   obtain ⟨_, _, _, _, hv1a, hv2a, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1a rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2a rfl
-  obtain ⟨rfl, a0, b0, ha0, hb0, rfl, rfl, hres0⟩ := evalFn_store_eq (p_u8_bitops_sound hp) hfn0
+  obtain ⟨rfl, a0, b0, ha0, hb0, hfa0, hfb0, hres0⟩ := u8_bitops_sound hp hfn0
+  simp only [MutValue.field.injEq] at hfa0 hfb0; subst hfa0; subst hfb0
   simp only [MutValue.tuple.injEq] at hres0; subst hres0
   simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
     List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
   obtain ⟨_, _, _, hc1, hp1, hr2⟩ := evalExpr_letTuple_inv hr1
   obtain ⟨_, _, _, _, hv1b, hv2b, hfn1⟩ := evalExpr_call2_inv hc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1b rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2b rfl
-  obtain ⟨rfl, a1, b1, ha1, hb1, rfl, rfl, hres1⟩ := evalFn_store_eq (p_u8_bitops_sound hp) hfn1
+  obtain ⟨rfl, a1, b1, ha1, hb1, hfa1, hfb1, hres1⟩ := u8_bitops_sound hp hfn1
+  simp only [MutValue.field.injEq] at hfa1 hfb1; subst hfa1; subst hfb1
   simp only [MutValue.tuple.injEq] at hres1; subst hres1
   simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
     List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
   obtain ⟨_, _, _, hc2, hp2, hr3⟩ := evalExpr_letTuple_inv hr2
   obtain ⟨_, _, _, _, hv1c, hv2c, hfn2⟩ := evalExpr_call2_inv hc2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1c rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2c rfl
-  obtain ⟨rfl, a2, b2, ha2, hb2, rfl, rfl, hres2⟩ := evalFn_store_eq (p_u8_bitops_sound hp) hfn2
+  obtain ⟨rfl, a2, b2, ha2, hb2, hfa2, hfb2, hres2⟩ := u8_bitops_sound hp hfn2
+  simp only [MutValue.field.injEq] at hfa2 hfb2; subst hfa2; subst hfb2
   simp only [MutValue.tuple.injEq] at hres2; subst hres2
   simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
     List.cons_append, List.nil_append, Option.some.injEq] at hp2; subst hp2
   obtain ⟨_, _, _, hc3, hp3, hr4⟩ := evalExpr_letTuple_inv hr3
   obtain ⟨_, _, _, _, hv1d, hv2d, hfn3⟩ := evalExpr_call2_inv hc3
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1d rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2d rfl
-  obtain ⟨rfl, a3, b3, ha3, hb3, rfl, rfl, hres3⟩ := evalFn_store_eq (p_u8_bitops_sound hp) hfn3
+  obtain ⟨rfl, a3, b3, ha3, hb3, hfa3, hfb3, hres3⟩ := u8_bitops_sound hp hfn3
+  simp only [MutValue.field.injEq] at hfa3 hfb3; subst hfa3; subst hfb3
   simp only [MutValue.tuple.injEq] at hres3; subst hres3
   simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
     List.cons_append, List.nil_append, Option.some.injEq] at hp3; subst hp3
-  -- Helper to invert 4-byte recombination expression
-  have hbyte4 : ∀ {loc : MutEnvironment F Nat} {n0 n1 n2 n3 : String} {x0 x1 x2 x3 : F}
-      {st st' : MutStore F} {out : MutSourceValue F},
-      loc.find? (·.1 == n0) = some (n0, .field x0) →
-      loc.find? (·.1 == n1) = some (n1, .field x1) →
-      loc.find? (·.1 == n2) = some (n2, .field x2) →
-      loc.find? (·.1 == n3) = some (n3, .field x3) →
-      EvalExpr prog loc
-        (.binary .add (.binary .add (.binary .add (.var n0)
-          (.binary .mul (.literal ((256 : Nat) : F)) (.var n1)))
-          (.binary .mul (.literal ((65536 : Nat) : F)) (.var n2)))
-          (.binary .mul (.literal ((16777216 : Nat) : F)) (.var n3))) st out st' →
-      out = .field (x0 + ((256 : Nat) : F) * x1 + ((65536 : Nat) : F) * x2 +
-        ((16777216 : Nat) : F) * x3) ∧ st' = st := by
-    intro loc n0 n1 n2 n3 x0 x1 x2 x3 st st' out h0 h1 h2 h3 he
-    obtain ⟨_, _, _, ha_, hb_, hop⟩ := evalExpr_binary_inv he
-    obtain ⟨_, _, _, haa_, hab_, hopa⟩ := evalExpr_binary_inv ha_
-    obtain ⟨_, _, _, haaa_, haab_, hopaa⟩ := evalExpr_binary_inv haa_
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq haaa_ h0
-    obtain ⟨_, _, _, hm1, hm2, hmop1⟩ := evalExpr_binary_inv haab_
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 h1
-    simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
-    simp only [evalBinOp, Except.ok.injEq] at hopaa; subst hopaa
-    obtain ⟨_, _, _, hm3, hm4, hmop2⟩ := evalExpr_binary_inv hab_
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm4 h2
-    simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
-    simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
-    obtain ⟨_, _, _, hm5, hm6, hmop3⟩ := evalExpr_binary_inv hb_
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm5; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm6 h3
-    simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
-    simp only [evalBinOp, Except.ok.injEq] at hop; subst hop
-    exact ⟨rfl, rfl⟩
   obtain ⟨_, _, hassA, hr5⟩ := evalExpr_seq_inv hr4
   obtain ⟨lxa, rxa, _, hlxa, hrxa, heqa, _⟩ := evalExpr_assertEq_inv hassA
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxa rfl
-  obtain ⟨rfl, rfl⟩ := hbyte4 rfl rfl rfl rfl hrxa
+  obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxa
   simp only [MutValue.field.injEq] at heqa
   obtain ⟨_, _, hassB, hret⟩ := evalExpr_seq_inv hr5
   obtain ⟨lxb, rxb, _, hlxb, hrxb, heqb, _⟩ := evalExpr_assertEq_inv hassB
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxb rfl
-  obtain ⟨rfl, rfl⟩ := hbyte4 rfl rfl rfl rfl hrxb
+  obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxb
   simp only [MutValue.field.injEq] at heqb
   obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hret
-  obtain ⟨rfl, rfl⟩ := hbyte4 rfl rfl rfl rfl ht1
-  obtain ⟨rfl, rfl⟩ := hbyte4 rfl rfl rfl rfl ht2
-  obtain ⟨rfl, hst⟩ := hbyte4 rfl rfl rfl rfl ht3
+  obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl ht1
+  obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl ht2
+  obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl ht3
   cases hst
   let a := a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3))
   let b := b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3))
@@ -3918,6 +5103,291 @@ theorem p_u32_bitops_sound {prog : MutProgram F} (hp : HasPrims prog)
   rw [hAnd, hOr, hXor]
   push_cast; rfl
 
+theorem p_land32_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit)
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog "p_land32" [.field (a : F), .field (b : F)] (heap, ram) res (heap', ram')) :
+    heap' = heap ∧ ram' = ram ∧ (a &&& b) < limbLimit ∧
+      res = .field ((a &&& b : Nat) : F) := by
+  have hlt : a &&& b < limbLimit := lt_of_le_of_lt Nat.and_le_left ha
+  have hbody := evalFn_fn_inv (hp.hasFn pLand32 (by simp [primFunctions])) hev
+  simp only [pLand32, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+    List.zip_cons_cons, List.zip_nil_right] at hbody
+  cases hbody with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+    simp only [selectArm, MutPattern.bindings] at hsel
+    by_cases ha0 : ((0 : Nat) : F) = (a : F)
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨rfl, hst⟩ := evalExpr_literal_inv hbr
+      cases hst
+      have haZ : a = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) ha0).symm
+      subst haZ; exact ⟨rfl, rfl, hlt, by simp⟩
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      cases hbr with
+      | matchValue hscrut2 hsel2 hbr2 =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+        simp only [selectArm, MutPattern.bindings] at hsel2
+        by_cases hb0 : ((0 : Nat) : F) = (b : F)
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨rfl, hst⟩ := evalExpr_literal_inv hbr2
+          cases hst
+          have hbZ : b = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) hb0).symm
+          subst hbZ; exact ⟨rfl, rfl, hlt, by simp⟩
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨fa0, fa1, fa2, fa3, fb0, fb1, fb2, fb3, hr0⟩ :=
+            evalExpr_hint8_inv hbr2 key_tuple2_var_preserves
+          obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hr0
+          obtain ⟨_, _, _, _, hv1a, hv2a, hfn0⟩ := evalExpr_call2_inv hc0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1a rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2a rfl
+          obtain ⟨rfl, a0, b0, ha0_, hb0_, hfa0, hfb0, hres0⟩ := u8_bitops_sound hp hfn0
+          simp only [MutValue.field.injEq] at hfa0 hfb0; subst hfa0; subst hfb0
+          simp only [MutValue.tuple.injEq] at hres0; subst hres0
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+          obtain ⟨_, _, _, hc1, hp1, hr2⟩ := evalExpr_letTuple_inv hr1
+          obtain ⟨_, _, _, _, hv1b, hv2b, hfn1⟩ := evalExpr_call2_inv hc1
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1b rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2b rfl
+          obtain ⟨rfl, a1, b1, ha1_, hb1_, hfa1, hfb1, hres1⟩ := u8_bitops_sound hp hfn1
+          simp only [MutValue.field.injEq] at hfa1 hfb1; subst hfa1; subst hfb1
+          simp only [MutValue.tuple.injEq] at hres1; subst hres1
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+          obtain ⟨_, _, _, hc2, hp2, hr3⟩ := evalExpr_letTuple_inv hr2
+          obtain ⟨_, _, _, _, hv1c, hv2c, hfn2⟩ := evalExpr_call2_inv hc2
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1c rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2c rfl
+          obtain ⟨rfl, a2, b2, ha2_, hb2_, hfa2, hfb2, hres2⟩ := u8_bitops_sound hp hfn2
+          simp only [MutValue.field.injEq] at hfa2 hfb2; subst hfa2; subst hfb2
+          simp only [MutValue.tuple.injEq] at hres2; subst hres2
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp2; subst hp2
+          obtain ⟨_, _, _, hc3, hp3, hr4⟩ := evalExpr_letTuple_inv hr3
+          obtain ⟨_, _, _, _, hv1d, hv2d, hfn3⟩ := evalExpr_call2_inv hc3
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1d rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2d rfl
+          obtain ⟨rfl, a3, b3, ha3_, hb3_, hfa3, hfb3, hres3⟩ := u8_bitops_sound hp hfn3
+          simp only [MutValue.field.injEq] at hfa3 hfb3; subst hfa3; subst hfb3
+          simp only [MutValue.tuple.injEq] at hres3; subst hres3
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp3; subst hp3
+          obtain ⟨_, _, hassA, hr5⟩ := evalExpr_seq_inv hr4
+          obtain ⟨_, _, _, hlxa, hrxa, heqa, _⟩ := evalExpr_assertEq_inv hassA
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxa rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxa
+          simp only [MutValue.field.injEq] at heqa
+          obtain ⟨_, _, hassB, hret⟩ := evalExpr_seq_inv hr5
+          obtain ⟨_, _, _, hlxb, hrxb, heqb, _⟩ := evalExpr_assertEq_inv hassB
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxb rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxb
+          simp only [MutValue.field.injEq] at heqb
+          obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hret
+          cases hst
+          have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqa]; push_cast; ring
+          have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqb]; push_cast; ring
+          have hAnd : a &&& b = (a0 &&& b0) + 256 * (a1 &&& b1) + 65536 * (a2 &&& b2) +
+              16777216 * (a3 &&& b3) := by
+            rw [haRec, hbRec, land_limb_combine (w := 8) ha0_ hb0_,
+                land_limb_combine (w := 8) ha1_ hb1_, land_limb_combine (w := 8) ha2_ hb2_]
+            ring
+          exact ⟨rfl, rfl, hlt, by rw [hAnd]; push_cast; ring⟩
+
+theorem p_lor32_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit)
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog "p_lor32" [.field (a : F), .field (b : F)] (heap, ram) res (heap', ram')) :
+    heap' = heap ∧ ram' = ram ∧ (a ||| b) < limbLimit ∧
+      res = .field ((a ||| b : Nat) : F) := by
+  have hlt : a ||| b < limbLimit := Nat.or_lt_two_pow ha hb
+  have hbody := evalFn_fn_inv (hp.hasFn pLor32 (by simp [primFunctions])) hev
+  simp only [pLor32, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+    List.zip_cons_cons, List.zip_nil_right] at hbody
+  cases hbody with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+    simp only [selectArm, MutPattern.bindings] at hsel
+    by_cases ha0 : ((0 : Nat) : F) = (a : F)
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨rfl, hst⟩ := evalExpr_var_eq hbr rfl
+      cases hst
+      have haZ : a = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) ha0).symm
+      subst haZ; exact ⟨rfl, rfl, hlt, by simp⟩
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      cases hbr with
+      | matchValue hscrut2 hsel2 hbr2 =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+        simp only [selectArm, MutPattern.bindings] at hsel2
+        by_cases hb0 : ((0 : Nat) : F) = (b : F)
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨rfl, hst⟩ := evalExpr_var_eq hbr2 rfl
+          cases hst
+          have hbZ : b = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) hb0).symm
+          subst hbZ; exact ⟨rfl, rfl, hlt, by simp⟩
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨fa0, fa1, fa2, fa3, fb0, fb1, fb2, fb3, hr0⟩ :=
+            evalExpr_hint8_inv hbr2 key_tuple2_var_preserves
+          obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hr0
+          obtain ⟨_, _, _, _, hv1a, hv2a, hfn0⟩ := evalExpr_call2_inv hc0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1a rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2a rfl
+          obtain ⟨rfl, a0, b0, ha0_, hb0_, hfa0, hfb0, hres0⟩ := u8_bitops_sound hp hfn0
+          simp only [MutValue.field.injEq] at hfa0 hfb0; subst hfa0; subst hfb0
+          simp only [MutValue.tuple.injEq] at hres0; subst hres0
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+          obtain ⟨_, _, _, hc1, hp1, hr2⟩ := evalExpr_letTuple_inv hr1
+          obtain ⟨_, _, _, _, hv1b, hv2b, hfn1⟩ := evalExpr_call2_inv hc1
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1b rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2b rfl
+          obtain ⟨rfl, a1, b1, ha1_, hb1_, hfa1, hfb1, hres1⟩ := u8_bitops_sound hp hfn1
+          simp only [MutValue.field.injEq] at hfa1 hfb1; subst hfa1; subst hfb1
+          simp only [MutValue.tuple.injEq] at hres1; subst hres1
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+          obtain ⟨_, _, _, hc2, hp2, hr3⟩ := evalExpr_letTuple_inv hr2
+          obtain ⟨_, _, _, _, hv1c, hv2c, hfn2⟩ := evalExpr_call2_inv hc2
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1c rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2c rfl
+          obtain ⟨rfl, a2, b2, ha2_, hb2_, hfa2, hfb2, hres2⟩ := u8_bitops_sound hp hfn2
+          simp only [MutValue.field.injEq] at hfa2 hfb2; subst hfa2; subst hfb2
+          simp only [MutValue.tuple.injEq] at hres2; subst hres2
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp2; subst hp2
+          obtain ⟨_, _, _, hc3, hp3, hr4⟩ := evalExpr_letTuple_inv hr3
+          obtain ⟨_, _, _, _, hv1d, hv2d, hfn3⟩ := evalExpr_call2_inv hc3
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1d rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2d rfl
+          obtain ⟨rfl, a3, b3, ha3_, hb3_, hfa3, hfb3, hres3⟩ := u8_bitops_sound hp hfn3
+          simp only [MutValue.field.injEq] at hfa3 hfb3; subst hfa3; subst hfb3
+          simp only [MutValue.tuple.injEq] at hres3; subst hres3
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp3; subst hp3
+          obtain ⟨_, _, hassA, hr5⟩ := evalExpr_seq_inv hr4
+          obtain ⟨_, _, _, hlxa, hrxa, heqa, _⟩ := evalExpr_assertEq_inv hassA
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxa rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxa
+          simp only [MutValue.field.injEq] at heqa
+          obtain ⟨_, _, hassB, hret⟩ := evalExpr_seq_inv hr5
+          obtain ⟨_, _, _, hlxb, hrxb, heqb, _⟩ := evalExpr_assertEq_inv hassB
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxb rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxb
+          simp only [MutValue.field.injEq] at heqb
+          obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hret
+          cases hst
+          have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqa]; push_cast; ring
+          have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqb]; push_cast; ring
+          have hOr : a ||| b = (a0 ||| b0) + 256 * (a1 ||| b1) + 65536 * (a2 ||| b2) +
+              16777216 * (a3 ||| b3) := by
+            rw [haRec, hbRec, lor_limb_combine (w := 8) ha0_ hb0_,
+                lor_limb_combine (w := 8) ha1_ hb1_, lor_limb_combine (w := 8) ha2_ hb2_]
+            ring
+          exact ⟨rfl, rfl, hlt, by rw [hOr]; push_cast; ring⟩
+
+theorem p_xor32_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit)
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog "p_xor32" [.field (a : F), .field (b : F)] (heap, ram) res (heap', ram')) :
+    heap' = heap ∧ ram' = ram ∧ (a ^^^ b) < limbLimit ∧
+      res = .field ((a ^^^ b : Nat) : F) := by
+  have hlt : a ^^^ b < limbLimit := Nat.xor_lt_two_pow ha hb
+  have hbody := evalFn_fn_inv (hp.hasFn pXor32 (by simp [primFunctions])) hev
+  simp only [pXor32, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+    List.zip_cons_cons, List.zip_nil_right] at hbody
+  cases hbody with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+    simp only [selectArm, MutPattern.bindings] at hsel
+    by_cases ha0 : ((0 : Nat) : F) = (a : F)
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨rfl, hst⟩ := evalExpr_var_eq hbr rfl
+      cases hst
+      have haZ : a = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) ha0).symm
+      subst haZ; exact ⟨rfl, rfl, hlt, by simp⟩
+    · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      cases hbr with
+      | matchValue hscrut2 hsel2 hbr2 =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+        simp only [selectArm, MutPattern.bindings] at hsel2
+        by_cases hb0 : ((0 : Nat) : F) = (b : F)
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨rfl, hst⟩ := evalExpr_var_eq hbr2 rfl
+          cases hst
+          have hbZ : b = 0 := (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) hb0).symm
+          subst hbZ; exact ⟨rfl, rfl, hlt, by simp⟩
+        · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+          obtain ⟨rfl, rfl⟩ := hsel2
+          obtain ⟨fa0, fa1, fa2, fa3, fb0, fb1, fb2, fb3, hr0⟩ :=
+            evalExpr_hint8_inv hbr2 key_tuple2_var_preserves
+          obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hr0
+          obtain ⟨_, _, _, _, hv1a, hv2a, hfn0⟩ := evalExpr_call2_inv hc0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1a rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2a rfl
+          obtain ⟨rfl, a0, b0, ha0_, hb0_, hfa0, hfb0, hres0⟩ := u8_bitops_sound hp hfn0
+          simp only [MutValue.field.injEq] at hfa0 hfb0; subst hfa0; subst hfb0
+          simp only [MutValue.tuple.injEq] at hres0; subst hres0
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+          obtain ⟨_, _, _, hc1, hp1, hr2⟩ := evalExpr_letTuple_inv hr1
+          obtain ⟨_, _, _, _, hv1b, hv2b, hfn1⟩ := evalExpr_call2_inv hc1
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1b rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2b rfl
+          obtain ⟨rfl, a1, b1, ha1_, hb1_, hfa1, hfb1, hres1⟩ := u8_bitops_sound hp hfn1
+          simp only [MutValue.field.injEq] at hfa1 hfb1; subst hfa1; subst hfb1
+          simp only [MutValue.tuple.injEq] at hres1; subst hres1
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+          obtain ⟨_, _, _, hc2, hp2, hr3⟩ := evalExpr_letTuple_inv hr2
+          obtain ⟨_, _, _, _, hv1c, hv2c, hfn2⟩ := evalExpr_call2_inv hc2
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1c rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2c rfl
+          obtain ⟨rfl, a2, b2, ha2_, hb2_, hfa2, hfb2, hres2⟩ := u8_bitops_sound hp hfn2
+          simp only [MutValue.field.injEq] at hfa2 hfb2; subst hfa2; subst hfb2
+          simp only [MutValue.tuple.injEq] at hres2; subst hres2
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp2; subst hp2
+          obtain ⟨_, _, _, hc3, hp3, hr4⟩ := evalExpr_letTuple_inv hr3
+          obtain ⟨_, _, _, _, hv1d, hv2d, hfn3⟩ := evalExpr_call2_inv hc3
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1d rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2d rfl
+          obtain ⟨rfl, a3, b3, ha3_, hb3_, hfa3, hfb3, hres3⟩ := u8_bitops_sound hp hfn3
+          simp only [MutValue.field.injEq] at hfa3 hfb3; subst hfa3; subst hfb3
+          simp only [MutValue.tuple.injEq] at hres3; subst hres3
+          simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+            List.cons_append, List.nil_append, Option.some.injEq] at hp3; subst hp3
+          obtain ⟨_, _, hassA, hr5⟩ := evalExpr_seq_inv hr4
+          obtain ⟨_, _, _, hlxa, hrxa, heqa, _⟩ := evalExpr_assertEq_inv hassA
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxa rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxa
+          simp only [MutValue.field.injEq] at heqa
+          obtain ⟨_, _, hassB, hret⟩ := evalExpr_seq_inv hr5
+          obtain ⟨_, _, _, hlxb, hrxb, heqb, _⟩ := evalExpr_assertEq_inv hassB
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlxb rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrxb
+          simp only [MutValue.field.injEq] at heqb
+          obtain ⟨rfl, hst⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hret
+          cases hst
+          have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqa]; push_cast; ring
+          have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+            apply sc.inj (by unfold limbLimit castBound at *; omega) (by unfold castBound; omega)
+            rw [heqb]; push_cast; ring
+          have hXor : a ^^^ b = (a0 ^^^ b0) + 256 * (a1 ^^^ b1) + 65536 * (a2 ^^^ b2) +
+              16777216 * (a3 ^^^ b3) := by
+            rw [haRec, hbRec, xor_limb_combine (w := 8) ha0_ hb0_,
+                xor_limb_combine (w := 8) ha1_ hb1_, xor_limb_combine (w := 8) ha2_ hb2_]
+            ring
+          exact ⟨rfl, rfl, hlt, by rw [hXor]; push_cast; ring⟩
+
 theorem p_land_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {a_lo a_hi b_lo b_hi : F} {a b : Nat}
     (ha : U64Val a_lo a_hi a) (hb : U64Val b_lo b_hi b)
@@ -3927,41 +5397,65 @@ theorem p_land_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast 
     heap' = heap ∧ ram' = ram ∧ (a &&& b) < natLimit ∧
       (∃ r_lo r_hi : F, res = .tuple [.field r_lo, .field r_hi] ∧ U64Val r_lo r_hi (a &&& b)) ∧
       IxCC.Lam.Prim.sem .natLand [a, b] = some (.nat (a &&& b)) := by
+  have hal : a % 2 ^ 32 < limbLimit := ha.lo_lt
+  have hbl : b % 2 ^ 32 < limbLimit := hb.lo_lt
+  have hah : a / 2 ^ 32 < limbLimit := ha.hi_lt
+  have hbh : b / 2 ^ 32 < limbLimit := hb.hi_lt
   have hbody := evalFn_fn_inv (hp.hasFn pLand (by simp [primFunctions])) hev
   simp only [pLand, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hbody
+  obtain ⟨vlo, _, hc0, hr1⟩ := evalExpr_letBind_inv hbody
   obtain ⟨_, _, _, _, hv1, hv2, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, al, bl, hal, hbl, halEq, hblEq, hres0⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn0
-  simp only [MutValue.tuple.injEq] at hres0; subst hres0
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
-  obtain ⟨_, _, _, hc1, hp1, hret⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hc1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
-  obtain ⟨rfl, ah, bh, hah, hbh, hahEq, hbhEq, hres1⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn1
-  simp only [MutValue.tuple.injEq] at hres1; subst hres1
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+  rw [ha.2.1, hb.2.1] at hfn0
+  obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_land32_sound hp sc hal hbl) hfn0
+  obtain ⟨vhi, mid, hhiE, hret⟩ := evalExpr_letBind_inv hr1
+  have hhiRes : mid = (heap, ram) ∧ vhi = .field (((a / 2 ^ 32) &&& (b / 2 ^ 32) : Nat) : F) := by
+    cases hhiE with
+    | matchValue hscrut hsel hbr =>
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+      simp only [selectArm, MutPattern.bindings] at hsel
+      by_cases ha0 : ((0 : Nat) : F) = a_hi
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true ha0)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hbr
+        have hahZ : a / 2 ^ 32 = 0 :=
+          (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+            (ha0.trans ha.2.2)).symm
+        exact ⟨rfl, by rw [hahZ]; simp⟩
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false ha0)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        cases hbr with
+        | matchValue hscrut2 hsel2 hbr2 =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+          simp only [selectArm, MutPattern.bindings] at hsel2
+          by_cases hb0 : ((0 : Nat) : F) = b_hi
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true hb0)] at hsel2; simp only [Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hbr2
+            have hbhZ : b / 2 ^ 32 = 0 :=
+              (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+                (hb0.trans hb.2.2)).symm
+            exact ⟨rfl, by rw [hbhZ]; simp⟩
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false hb0)] at hsel2; simp only [Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hbr2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
+            rw [ha.2.2, hb.2.2] at hfn1
+            obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_land32_sound hp sc hah hbh) hfn1
+            exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hhiRes
   obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
   obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
   cases hst
-  have halN : a % 2 ^ 32 = al := sc.inj (by have := ha.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.1.symm.trans halEq)
-  have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.1.symm.trans hblEq)
-  have hahN : a / 2 ^ 32 = ah := sc.inj (by have := ha.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.2.symm.trans hahEq)
-  have hbhN : b / 2 ^ 32 = bh := sc.inj (by have := hb.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.2.symm.trans hbhEq)
-  have hComb : a &&& b = (al &&& bl) + 2 ^ 32 * (ah &&& bh) := by
-    have haR : a = al + 2 ^ 32 * ah := by omega
-    have hbR : b = bl + 2 ^ 32 * bh := by omega
-    rw [haR, hbR]
+  have hComb : a &&& b = (a % 2 ^ 32 &&& b % 2 ^ 32) + 2 ^ 32 * (a / 2 ^ 32 &&& b / 2 ^ 32) := by
+    have haR : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+    have hbR : b = b % 2 ^ 32 + 2 ^ 32 * (b / 2 ^ 32) := by omega
+    conv_lhs => rw [haR, hbR]
     exact land_limb_combine (w := 32) hal hbl
-  have hu : U64Val ((al &&& bl : Nat) : F) ((ah &&& bh : Nat) : F) (a &&& b) := by
+  have hu : U64Val ((a % 2 ^ 32 &&& b % 2 ^ 32 : Nat) : F)
+      ((a / 2 ^ 32 &&& b / 2 ^ 32 : Nat) : F) (a &&& b) := by
     rw [hComb]
     exact U64Val.recombine (lt_of_le_of_lt Nat.and_le_left hal) (lt_of_le_of_lt Nat.and_le_left hah)
   exact ⟨rfl, rfl, hu.1, ⟨_, _, rfl, hu⟩, rfl⟩
@@ -3975,41 +5469,65 @@ theorem p_lor_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F
     heap' = heap ∧ ram' = ram ∧ (a ||| b) < natLimit ∧
       (∃ r_lo r_hi : F, res = .tuple [.field r_lo, .field r_hi] ∧ U64Val r_lo r_hi (a ||| b)) ∧
       IxCC.Lam.Prim.sem .natLor [a, b] = some (.nat (a ||| b)) := by
+  have hal : a % 2 ^ 32 < limbLimit := ha.lo_lt
+  have hbl : b % 2 ^ 32 < limbLimit := hb.lo_lt
+  have hah : a / 2 ^ 32 < limbLimit := ha.hi_lt
+  have hbh : b / 2 ^ 32 < limbLimit := hb.hi_lt
   have hbody := evalFn_fn_inv (hp.hasFn pLor (by simp [primFunctions])) hev
   simp only [pLor, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hbody
+  obtain ⟨vlo, _, hc0, hr1⟩ := evalExpr_letBind_inv hbody
   obtain ⟨_, _, _, _, hv1, hv2, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, al, bl, hal, hbl, halEq, hblEq, hres0⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn0
-  simp only [MutValue.tuple.injEq] at hres0; subst hres0
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
-  obtain ⟨_, _, _, hc1, hp1, hret⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hc1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
-  obtain ⟨rfl, ah, bh, hah, hbh, hahEq, hbhEq, hres1⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn1
-  simp only [MutValue.tuple.injEq] at hres1; subst hres1
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+  rw [ha.2.1, hb.2.1] at hfn0
+  obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_lor32_sound hp sc hal hbl) hfn0
+  obtain ⟨vhi, mid, hhiE, hret⟩ := evalExpr_letBind_inv hr1
+  have hhiRes : mid = (heap, ram) ∧ vhi = .field (((a / 2 ^ 32) ||| (b / 2 ^ 32) : Nat) : F) := by
+    cases hhiE with
+    | matchValue hscrut hsel hbr =>
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+      simp only [selectArm, MutPattern.bindings] at hsel
+      by_cases ha0 : ((0 : Nat) : F) = a_hi
+      · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hbr rfl
+        have hahZ : a / 2 ^ 32 = 0 :=
+          (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+            (ha0.trans ha.2.2)).symm
+        exact ⟨rfl, by rw [hb.2.2, hahZ]; simp⟩
+      · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        cases hbr with
+        | matchValue hscrut2 hsel2 hbr2 =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+          simp only [selectArm, MutPattern.bindings] at hsel2
+          by_cases hb0 : ((0 : Nat) : F) = b_hi
+          · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hbr2 rfl
+            have hbhZ : b / 2 ^ 32 = 0 :=
+              (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+                (hb0.trans hb.2.2)).symm
+            exact ⟨rfl, by rw [ha.2.2, hbhZ]; simp⟩
+          · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hbr2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
+            rw [ha.2.2, hb.2.2] at hfn1
+            obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_lor32_sound hp sc hah hbh) hfn1
+            exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hhiRes
   obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
   obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
   cases hst
-  have halN : a % 2 ^ 32 = al := sc.inj (by have := ha.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.1.symm.trans halEq)
-  have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.1.symm.trans hblEq)
-  have hahN : a / 2 ^ 32 = ah := sc.inj (by have := ha.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.2.symm.trans hahEq)
-  have hbhN : b / 2 ^ 32 = bh := sc.inj (by have := hb.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.2.symm.trans hbhEq)
-  have hComb : a ||| b = (al ||| bl) + 2 ^ 32 * (ah ||| bh) := by
-    have haR : a = al + 2 ^ 32 * ah := by omega
-    have hbR : b = bl + 2 ^ 32 * bh := by omega
-    rw [haR, hbR]
+  have hComb : a ||| b = (a % 2 ^ 32 ||| b % 2 ^ 32) + 2 ^ 32 * (a / 2 ^ 32 ||| b / 2 ^ 32) := by
+    have haR : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+    have hbR : b = b % 2 ^ 32 + 2 ^ 32 * (b / 2 ^ 32) := by omega
+    conv_lhs => rw [haR, hbR]
     exact lor_limb_combine (w := 32) hal hbl
-  have hu : U64Val ((al ||| bl : Nat) : F) ((ah ||| bh : Nat) : F) (a ||| b) := by
+  have hu : U64Val ((a % 2 ^ 32 ||| b % 2 ^ 32 : Nat) : F)
+      ((a / 2 ^ 32 ||| b / 2 ^ 32 : Nat) : F) (a ||| b) := by
     rw [hComb]
     exact U64Val.recombine (Nat.or_lt_two_pow hal hbl) (Nat.or_lt_two_pow hah hbh)
   exact ⟨rfl, rfl, hu.1, ⟨_, _, rfl, hu⟩, rfl⟩
@@ -4023,41 +5541,65 @@ theorem p_xor_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F
     heap' = heap ∧ ram' = ram ∧ (a ^^^ b) < natLimit ∧
       (∃ r_lo r_hi : F, res = .tuple [.field r_lo, .field r_hi] ∧ U64Val r_lo r_hi (a ^^^ b)) ∧
       IxCC.Lam.Prim.sem .natXor [a, b] = some (.nat (a ^^^ b)) := by
+  have hal : a % 2 ^ 32 < limbLimit := ha.lo_lt
+  have hbl : b % 2 ^ 32 < limbLimit := hb.lo_lt
+  have hah : a / 2 ^ 32 < limbLimit := ha.hi_lt
+  have hbh : b / 2 ^ 32 < limbLimit := hb.hi_lt
   have hbody := evalFn_fn_inv (hp.hasFn pXor (by simp [primFunctions])) hev
   simp only [pXor, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨_, _, _, hc0, hp0, hr1⟩ := evalExpr_letTuple_inv hbody
+  obtain ⟨vlo, _, hc0, hr1⟩ := evalExpr_letBind_inv hbody
   obtain ⟨_, _, _, _, hv1, hv2, hfn0⟩ := evalExpr_call2_inv hc0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, al, bl, hal, hbl, halEq, hblEq, hres0⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn0
-  simp only [MutValue.tuple.injEq] at hres0; subst hres0
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
-  obtain ⟨_, _, _, hc1, hp1, hret⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hc1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
-  obtain ⟨rfl, ah, bh, hah, hbh, hahEq, hbhEq, hres1⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfn1
-  simp only [MutValue.tuple.injEq] at hres1; subst hres1
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+  rw [ha.2.1, hb.2.1] at hfn0
+  obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_xor32_sound hp sc hal hbl) hfn0
+  obtain ⟨vhi, mid, hhiE, hret⟩ := evalExpr_letBind_inv hr1
+  have hhiRes : mid = (heap, ram) ∧ vhi = .field (((a / 2 ^ 32) ^^^ (b / 2 ^ 32) : Nat) : F) := by
+    cases hhiE with
+    | matchValue hscrut hsel hbr =>
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+      simp only [selectArm, MutPattern.bindings] at hsel
+      by_cases ha0 : ((0 : Nat) : F) = a_hi
+      · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hbr rfl
+        have hahZ : a / 2 ^ 32 = 0 :=
+          (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+            (ha0.trans ha.2.2)).symm
+        exact ⟨rfl, by rw [hb.2.2, hahZ]; simp⟩
+      · simp only [ha0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        cases hbr with
+        | matchValue hscrut2 hsel2 hbr2 =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut2 rfl
+          simp only [selectArm, MutPattern.bindings] at hsel2
+          by_cases hb0 : ((0 : Nat) : F) = b_hi
+          · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hbr2 rfl
+            have hbhZ : b / 2 ^ 32 = 0 :=
+              (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega)
+                (hb0.trans hb.2.2)).symm
+            exact ⟨rfl, by rw [ha.2.2, hbhZ]; simp⟩
+          · simp only [hb0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨_, _, _, _, hv3, hv4, hfn1⟩ := evalExpr_call2_inv hbr2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv4 rfl
+            rw [ha.2.2, hb.2.2] at hfn1
+            obtain ⟨rfl, _, rfl⟩ := evalFn_store_eq (p_xor32_sound hp sc hah hbh) hfn1
+            exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hhiRes
   obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
   obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
   cases hst
-  have halN : a % 2 ^ 32 = al := sc.inj (by have := ha.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.1.symm.trans halEq)
-  have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.1.symm.trans hblEq)
-  have hahN : a / 2 ^ 32 = ah := sc.inj (by have := ha.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (ha.2.2.symm.trans hahEq)
-  have hbhN : b / 2 ^ 32 = bh := sc.inj (by have := hb.hi_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.2.symm.trans hbhEq)
-  have hComb : a ^^^ b = (al ^^^ bl) + 2 ^ 32 * (ah ^^^ bh) := by
-    have haR : a = al + 2 ^ 32 * ah := by omega
-    have hbR : b = bl + 2 ^ 32 * bh := by omega
-    rw [haR, hbR]
+  have hComb : a ^^^ b = (a % 2 ^ 32 ^^^ b % 2 ^ 32) + 2 ^ 32 * (a / 2 ^ 32 ^^^ b / 2 ^ 32) := by
+    have haR : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+    have hbR : b = b % 2 ^ 32 + 2 ^ 32 * (b / 2 ^ 32) := by omega
+    conv_lhs => rw [haR, hbR]
     exact xor_limb_combine (w := 32) hal hbl
-  have hu : U64Val ((al ^^^ bl : Nat) : F) ((ah ^^^ bh : Nat) : F) (a ^^^ b) := by
+  have hu : U64Val ((a % 2 ^ 32 ^^^ b % 2 ^ 32 : Nat) : F)
+      ((a / 2 ^ 32 ^^^ b / 2 ^ 32 : Nat) : F) (a ^^^ b) := by
     rw [hComb]
     exact U64Val.recombine (Nat.xor_lt_two_pow hal hbl) (Nat.xor_lt_two_pow hah hbh)
   exact ⟨rfl, rfl, hu.1, ⟨_, _, rfl, hu⟩, rfl⟩
@@ -4116,6 +5658,738 @@ theorem p_u64_pow2_sound {prog : MutProgram F} (hp : HasPrims prog)
       · rw [ite_eq_right_of_eq_false _ _ (eq_false h1)] at hsel
         cases hsel
 
+set_option maxHeartbeats 600000 in
+theorem p_u64_shr_k_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {a_lo a_hi vk : F} {a : Nat} (ha : U64Val a_lo a_hi a)
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog "p_u64_shr_k" [.field a_lo, .field a_hi, .field vk] (heap, ram) res (heap', ram')) :
+    heap' = heap ∧ ram' = ram ∧
+      ∃ k : Nat, k < 64 ∧ vk = (k : F) ∧
+        ∃ r_lo r_hi : F, res = .tuple [.field r_lo, .field r_hi] ∧ U64Val r_lo r_hi (a / 2 ^ k) := by
+  have hbody := evalFn_fn_inv (hp.hasFn pU64ShrK (by simp [primFunctions])) hev
+  simp only [pU64ShrK, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+    List.zip_cons_cons, List.zip_nil_right] at hbody
+  cases hbody with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+    simp only [selectArm, MutPattern.bindings] at hsel
+    by_cases hk0 : ((0 : Nat) : F) = vk
+    · simp only [hk0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+      obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
+      cases hst
+      exact ⟨rfl, rfl, 0, by decide, hk0.symm, a_lo, a_hi, rfl, by simpa using ha⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hk0)] at hsel
+      by_cases hk16 : ((16 : Nat) : F) = vk
+      · simp only [hk16, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨_, _, _, hc0, hp0, hma⟩ := evalExpr_letTuple_inv hbr
+        obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+        obtain ⟨rfl, r0, q0, hr0, hq0, haloEq, hres0⟩ := evalFn_store_eq (p_split16_sound hp) hfn0
+        simp only [MutValue.tuple.injEq] at hres0; subst hres0
+        simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+          List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+        have halNat : a % 2 ^ 32 = r0 + 65536 * q0 :=
+          sc.inj (by have := ha.lo_lt; unfold castBound; omega) (by unfold castBound; omega)
+            (ha.2.1.symm.trans haloEq)
+        cases hma with
+        | matchValue hsc2 hsel2 hbr2 =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hsc2 rfl
+          simp only [selectArm, MutPattern.bindings] at hsel2
+          by_cases hahi0 : ((0 : Nat) : F) = a_hi
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hsel2; simp only [Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+            obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+            cases hst
+            have hahZ : a / 2 ^ 32 = 0 :=
+              (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                (hahi0.trans ha.2.2)).symm
+            have hdiv : a / 2 ^ 16 = q0 := by omega
+            exact ⟨rfl, rfl, 16, by decide, hk16.symm, (q0 : F), ((0 : Nat) : F), rfl,
+              by rw [hdiv]; exact U64Val.of_lt_limb (by omega)⟩
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hsel2; simp only [Option.some.injEq, Prod.mk.injEq] at hsel2
+            obtain ⟨rfl, rfl⟩ := hsel2
+            obtain ⟨_, _, _, hc1, hp1, hret⟩ := evalExpr_letTuple_inv hbr2
+            obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+            obtain ⟨rfl, r1, q1, hr1, hq1, hahiEq, hres1⟩ := evalFn_store_eq (p_split16_sound hp) hfn1
+            simp only [MutValue.tuple.injEq] at hres1; subst hres1
+            simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+              List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+            have hahNat : a / 2 ^ 32 = r1 + 65536 * q1 :=
+              sc.inj (by have := ha.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+                (ha.2.2.symm.trans hahiEq)
+            obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+            obtain ⟨_, _, _, ha1, ha2, hopa⟩ := evalExpr_binary_inv ht1
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1 rfl
+            obtain ⟨_, _, _, hm1, hm2, hopm⟩ := evalExpr_binary_inv ha2
+            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
+            simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+            simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+            obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
+            cases hst
+            have hdiv : a / 2 ^ 16 = (q0 + 65536 * r1) + 2 ^ 32 * q1 := by omega
+            refine ⟨rfl, rfl, 16, by decide, hk16.symm,
+              ((q0 + 65536 * r1 : Nat) : F), (q1 : F), by push_cast; rfl, ?_⟩
+            rw [hdiv]; exact U64Val.recombine (by omega) (by omega)
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hk16)] at hsel
+        by_cases hk32 : ((32 : Nat) : F) = vk
+        · simp only [hk32, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+          obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+          cases hst
+          exact ⟨rfl, rfl, 32, by decide, hk32.symm, a_hi, ((0 : Nat) : F), rfl,
+            by rw [ha.2.2]; exact U64Val.of_lt_limb ha.hi_lt⟩
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hk32)] at hsel
+          simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          obtain ⟨hiHalf, q0, r0, q1, r1, hmh⟩ := evalExpr_hint5_inv hbr key_tuple3_var_preserves
+          cases hmh with
+          | matchValue hscH hselH hbrH =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscH rfl
+            simp only [selectArm, MutPattern.bindings] at hselH
+            by_cases hh0 : ((0 : Nat) : F) = hiHalf
+            · rw [ite_eq_left_of_eq_true _ _ (eq_true hh0)] at hselH
+              simp only [Option.some.injEq, Prod.mk.injEq] at hselH
+              obtain ⟨rfl, rfl⟩ := hselH
+              obtain ⟨vp, _, hcp, hr0⟩ := evalExpr_letBind_inv hbrH
+              obtain ⟨_, _, hvk_, hfp⟩ := evalExpr_call1_inv hcp
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvk_ rfl
+              obtain ⟨rfl, k, hkLt, hvkEq, rfl⟩ := pow2_u32_sound hp hfp
+              simp only [MutValue.field.injEq] at hvkEq; subst hvkEq
+              have hp1 : 1 ≤ 2 ^ k := Nat.two_pow_pos k
+              have hpMax : 2 ^ k ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) (by omega)
+              obtain ⟨rfl, rfl, hma⟩ := evalExpr_divpow_check_inv hp sc ha.lo_lt hp1 hpMax
+                (by rw [ha.2.1]; rfl) rfl rfl rfl hr0
+              cases hma with
+              | matchValue hscA hselA hbrA =>
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscA rfl
+                simp only [selectArm, MutPattern.bindings] at hselA
+                by_cases hahi0 : ((0 : Nat) : F) = a_hi
+                · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbrA
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                  obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+                  cases hst
+                  have hahZ : a / 2 ^ 32 = 0 :=
+                    (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                      (hahi0.trans ha.2.2)).symm
+                  have haEq : a = a % 2 ^ 32 := by omega
+                  have hqLt : a / 2 ^ k < 2 ^ 32 :=
+                    lt_of_le_of_lt (Nat.div_le_self _ _) (by omega)
+                  exact ⟨rfl, rfl, k, by omega, rfl, (((a % 2 ^ 32) / 2 ^ k : Nat) : F),
+                    ((0 : Nat) : F), rfl, by rw [← haEq]; exact U64Val.of_lt_limb hqLt⟩
+                · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  obtain ⟨vpc, _, hcpc, hr1⟩ := evalExpr_letBind_inv hbrA
+                  obtain ⟨_, _, hsub_, hfpc⟩ := evalExpr_call1_inv hcpc
+                  obtain ⟨_, _, _, hs1, hs2, hops⟩ := evalExpr_binary_inv hsub_
+                  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs1
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs2 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hops; subst hops
+                  obtain ⟨rfl, c, hcLt, hcEq, rfl⟩ := pow2_u32_sound hp hfpc
+                  simp only [MutValue.field.injEq] at hcEq
+                  have hcVal : c = 32 - k := by
+                    have hsumF : ((k + c : Nat) : F) = ((32 : Nat) : F) := by
+                      push_cast; rw [← hcEq]; ring
+                    have hsumN : k + c = 32 :=
+                      sc.inj (by unfold castBound; omega) (by unfold castBound; omega) hsumF
+                    omega
+                  subst hcVal
+                  obtain ⟨rfl, rfl, hret⟩ := evalExpr_divpow_check_inv hp sc ha.hi_lt hp1 hpMax
+                    (by rw [ha.2.2]; rfl) rfl rfl rfl hr1
+                  obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+                  obtain ⟨_, _, _, ha1, ha2, hopa⟩ := evalExpr_binary_inv ht1
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1 rfl
+                  obtain ⟨_, _, _, hm1, hm2, hopm⟩ := evalExpr_binary_inv ha2
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+                  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+                  obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
+                  cases hst
+                  have hpow32 : 2 ^ k * 2 ^ (32 - k) = 2 ^ 32 := by
+                    rw [← Nat.pow_add, Nat.add_sub_of_le (by omega)]
+                  have hq0Lt : (a % 2 ^ 32) / 2 ^ k < 2 ^ (32 - k) := by
+                    rw [Nat.div_lt_iff_lt_mul hp1, Nat.mul_comm, hpow32]
+                    exact ha.lo_lt
+                  have hr1Lt : (a / 2 ^ 32) % 2 ^ k < 2 ^ k := Nat.mod_lt _ hp1
+                  have hloLt : (a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k) < 2 ^ 32 := by
+                    have h1 : ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k) ≤ (2 ^ k - 1) * 2 ^ (32 - k) :=
+                      Nat.mul_le_mul_right _ (by omega)
+                    have h2 : (2 ^ k - 1) * 2 ^ (32 - k) + 2 ^ (32 - k) = 2 ^ 32 := by
+                      have : (2 ^ k - 1) * 2 ^ (32 - k) + 1 * 2 ^ (32 - k) = 2 ^ k * 2 ^ (32 - k) := by
+                        rw [← Nat.add_mul, Nat.sub_add_cancel hp1]
+                      omega
+                    omega
+                  have hhiLt : (a / 2 ^ 32) / 2 ^ k < 2 ^ 32 :=
+                    lt_of_le_of_lt (Nat.div_le_self _ _) ha.hi_lt
+                  have hdivEq : a / 2 ^ k =
+                      ((a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k)) +
+                      2 ^ 32 * ((a / 2 ^ 32) / 2 ^ k) := by
+                    have haSplit : a = (a % 2 ^ 32) % 2 ^ k +
+                        2 ^ k * (((a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k)) +
+                          2 ^ 32 * ((a / 2 ^ 32) / 2 ^ k)) := by
+                      have hloD := Nat.div_add_mod (a % 2 ^ 32) (2 ^ k)
+                      have hhiD := Nat.div_add_mod (a / 2 ^ 32) (2 ^ k)
+                      have haFull : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+                      calc a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := haFull
+                        _ = (2 ^ k * ((a % 2 ^ 32) / 2 ^ k) + (a % 2 ^ 32) % 2 ^ k) +
+                            (2 ^ k * 2 ^ (32 - k)) * (2 ^ k * ((a / 2 ^ 32) / 2 ^ k) + (a / 2 ^ 32) % 2 ^ k) := by
+                              rw [hloD, hhiD, hpow32]
+                        _ = (a % 2 ^ 32) % 2 ^ k +
+                            2 ^ k * (((a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k)) +
+                              (2 ^ k * 2 ^ (32 - k)) * ((a / 2 ^ 32) / 2 ^ k)) := by ring
+                        _ = (a % 2 ^ 32) % 2 ^ k +
+                            2 ^ k * (((a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k)) +
+                              2 ^ 32 * ((a / 2 ^ 32) / 2 ^ k)) := by rw [hpow32]
+                    conv_lhs => rw [haSplit]
+                    rw [Nat.add_mul_div_left _ _ hp1,
+                      Nat.div_eq_of_lt (Nat.mod_lt _ hp1), Nat.zero_add]
+                  refine ⟨rfl, rfl, k, by omega, rfl,
+                    (((a % 2 ^ 32) / 2 ^ k + ((a / 2 ^ 32) % 2 ^ k) * 2 ^ (32 - k) : Nat) : F),
+                    (((a / 2 ^ 32) / 2 ^ k : Nat) : F), by push_cast; rfl, ?_⟩
+                  rw [hdivEq]; exact U64Val.recombine hloLt hhiLt
+            · rw [ite_eq_right_of_eq_false _ _ (eq_false hh0)] at hselH
+              by_cases hh1 : ((1 : Nat) : F) = hiHalf
+              · rw [ite_eq_left_of_eq_true _ _ (eq_true hh1)] at hselH
+                simp only [Option.some.injEq, Prod.mk.injEq] at hselH
+                obtain ⟨rfl, rfl⟩ := hselH
+                obtain ⟨vp, _, hcp, hma⟩ := evalExpr_letBind_inv hbrH
+                obtain ⟨_, _, hsub_, hfp⟩ := evalExpr_call1_inv hcp
+                obtain ⟨_, _, _, hs1, hs2, hops⟩ := evalExpr_binary_inv hsub_
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs1 rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs2
+                simp only [evalBinOp, Except.ok.injEq] at hops; subst hops
+                obtain ⟨rfl, m, hmLt, hmEq, rfl⟩ := pow2_u32_sound hp hfp
+                simp only [MutValue.field.injEq] at hmEq
+                have hvkEq : vk = ((m + 32 : Nat) : F) := by
+                  push_cast
+                  calc vk = vk - ((32 : Nat) : F) + ((32 : Nat) : F) := by ring
+                    _ = (m : F) + ((32 : Nat) : F) := by rw [hmEq]
+                    _ = (m : F) + 32 := by norm_num
+                have hdivEq : a / 2 ^ (m + 32) = (a / 2 ^ 32) / 2 ^ m := by
+                  rw [Nat.add_comm, Nat.pow_add, Nat.div_div_eq_div_mul]
+                cases hma with
+                | matchValue hscA hselA hbrA =>
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscA rfl
+                  simp only [selectArm, MutPattern.bindings] at hselA
+                  by_cases hahi0 : ((0 : Nat) : F) = a_hi
+                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                    obtain ⟨rfl, rfl⟩ := hselA
+                    obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbrA
+                    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+                    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+                    cases hst
+                    have hahZ : a / 2 ^ 32 = 0 :=
+                      (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                        (hahi0.trans ha.2.2)).symm
+                    exact ⟨rfl, rfl, m + 32, by omega, hvkEq, ((0 : Nat) : F), ((0 : Nat) : F), rfl,
+                      by rw [hdivEq, hahZ, Nat.zero_div]; exact U64Val.zero⟩
+                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                    obtain ⟨rfl, rfl⟩ := hselA
+                    have hp1 : 1 ≤ 2 ^ m := Nat.two_pow_pos m
+                    have hpMax : 2 ^ m ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) (by omega)
+                    obtain ⟨rfl, rfl, hret⟩ := evalExpr_divpow_check_inv hp sc ha.hi_lt hp1 hpMax
+                      (by rw [ha.2.2]; rfl) rfl rfl rfl hbrA
+                    obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+                    cases hst
+                    have hqLt : (a / 2 ^ 32) / 2 ^ m < 2 ^ 32 :=
+                      lt_of_le_of_lt (Nat.div_le_self _ _) ha.hi_lt
+                    exact ⟨rfl, rfl, m + 32, by omega, hvkEq,
+                      (((a / 2 ^ 32) / 2 ^ m : Nat) : F), ((0 : Nat) : F), rfl,
+                      by rw [hdivEq]; exact U64Val.of_lt_limb hqLt⟩
+              · rw [ite_eq_right_of_eq_false _ _ (eq_false hh1)] at hselH
+                cases hselH
+
+set_option maxHeartbeats 600000 in
+theorem p_u64_shl_k_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {a_lo a_hi vk : F} {a : Nat} (ha : U64Val a_lo a_hi a)
+    {heap heap' : MutHeap F} {ram ram' : MutRam F} {res : MutSourceValue F}
+    (hev : EvalFn prog "p_u64_shl_k" [.field a_lo, .field a_hi, .field vk] (heap, ram) res (heap', ram')) :
+    heap' = heap ∧ ram' = ram ∧
+      ∃ k : Nat, k < 64 ∧ vk = (k : F) ∧
+        ∃ r_lo r_hi : F,
+          res = .tuple [.field r_lo, .field r_hi,
+                        .field ((if a * 2 ^ k < 2 ^ 64 then 0 else 1 : Nat) : F)] ∧
+          U64Val r_lo r_hi ((a * 2 ^ k) % 2 ^ 64) := by
+  have hbody := evalFn_fn_inv (hp.hasFn pU64ShlK (by simp [primFunctions])) hev
+  simp only [pU64ShlK, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
+    List.zip_cons_cons, List.zip_nil_right] at hbody
+  cases hbody with
+  | matchValue hscrut hsel hbr =>
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
+    simp only [selectArm, MutPattern.bindings] at hsel
+    by_cases hk0 : ((0 : Nat) : F) = vk
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hk0)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbr
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+      obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+      cases hst
+      have haLt : a < 2 ^ 64 := ha.1
+      exact ⟨rfl, rfl, 0, by decide, hk0.symm, a_lo, a_hi,
+        by simp only [Nat.pow_zero, Nat.mul_one, haLt, ↓reduceIte],
+        by simpa only [Nat.pow_zero, Nat.mul_one, Nat.mod_eq_of_lt haLt] using ha⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hk0)] at hsel
+      by_cases hk16 : ((16 : Nat) : F) = vk
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true hk16)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+        obtain ⟨rfl, rfl⟩ := hsel
+        obtain ⟨_, _, _, hc0, hp0, hr0⟩ := evalExpr_letTuple_inv hbr
+        obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+        obtain ⟨rfl, lk, lc, hlk, hlc, haloEq, hres0⟩ := evalFn_store_eq (p_split16_sound hp) hfn0
+        simp only [MutValue.tuple.injEq] at hres0; subst hres0
+        simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+          List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+        have halNat : a % 2 ^ 32 = lk + 65536 * lc :=
+          sc.inj (by have := ha.lo_lt; unfold castBound; omega) (by unfold castBound; omega)
+            (ha.2.1.symm.trans haloEq)
+        obtain ⟨_, _, hrloE, hma⟩ := evalExpr_letBind_inv hr0
+        obtain ⟨_, _, _, hm1, hm2, hopm⟩ := evalExpr_binary_inv hrloE
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2
+        simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+        cases hma with
+        | matchValue hscA hselA hbrA =>
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscA rfl
+          simp only [selectArm, MutPattern.bindings] at hselA
+          by_cases hahi0 : ((0 : Nat) : F) = a_hi
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+            obtain ⟨rfl, rfl⟩ := hselA
+            obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrA
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+            obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+            cases hst
+            have hahZ : a / 2 ^ 32 = 0 :=
+              (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                (hahi0.trans ha.2.2)).symm
+            have hprod : a * 2 ^ 16 = lk * 65536 + 2 ^ 32 * lc := by omega
+            have hlt64 : a * 2 ^ 16 < 2 ^ 64 := by omega
+            have hlk32 : lk * 65536 < 2 ^ 32 := by clear ha hprod hlt64; omega
+            have hlc32 : lc < 2 ^ 32 := by clear ha hprod hlt64; omega
+            refine ⟨rfl, rfl, 16, by decide, hk16.symm, ((lk * 65536 : Nat) : F), (lc : F),
+              by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+            rw [Nat.mod_eq_of_lt hlt64, hprod]; exact U64Val.recombine hlk32 hlc32
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+            obtain ⟨rfl, rfl⟩ := hselA
+            obtain ⟨_, _, _, hc1, hp1, hr1⟩ := evalExpr_letTuple_inv hbrA
+            obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+            obtain ⟨rfl, hk_, ho_, hhk, hho, hahiEq, hres1⟩ := evalFn_store_eq (p_split16_sound hp) hfn1
+            simp only [MutValue.tuple.injEq] at hres1; subst hres1
+            simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+              List.cons_append, List.nil_append, Option.some.injEq] at hp1; subst hp1
+            have hahNat : a / 2 ^ 32 = hk_ + 65536 * ho_ :=
+              sc.inj (by have := ha.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+                (ha.2.2.symm.trans hahiEq)
+            obtain ⟨_, _, hrhiE, hmo⟩ := evalExpr_letBind_inv hr1
+            obtain ⟨_, _, _, ha1, ha2, hopa⟩ := evalExpr_binary_inv hrhiE
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1 rfl
+            obtain ⟨_, _, _, hm3, hm4, hopm2⟩ := evalExpr_binary_inv ha2
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm3 rfl
+            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm4
+            simp only [evalBinOp, Except.ok.injEq] at hopm2; subst hopm2
+            simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+            have hprod : a * 2 ^ 16 = (lk * 65536 + 2 ^ 32 * (lc + hk_ * 65536)) + 2 ^ 64 * ho_ := by omega
+            have hmod : (a * 2 ^ 16) % 2 ^ 64 = lk * 65536 + 2 ^ 32 * (lc + hk_ * 65536) := by omega
+            cases hmo with
+            | matchValue hscO hselO hbrO =>
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscO rfl
+              simp only [selectArm, MutPattern.bindings] at hselO
+              by_cases ho0 : ((0 : Nat) : F) = (ho_ : F)
+              · rw [ite_eq_left_of_eq_true _ _ (eq_true ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                obtain ⟨rfl, rfl⟩ := hselO
+                have hoZ : ho_ = 0 :=
+                  (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) ho0).symm
+                have hlt64 : a * 2 ^ 16 < 2 ^ 64 := by omega
+                obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                cases hst
+                have hlk32 : lk * 65536 < 2 ^ 32 := by clear ha hprod hmod hlt64; omega
+                have hrhi32 : lc + hk_ * 65536 < 2 ^ 32 := by clear ha hprod hmod hlt64; omega
+                refine ⟨rfl, rfl, 16, by decide, hk16.symm,
+                  ((lk * 65536 : Nat) : F), ((lc + hk_ * 65536 : Nat) : F),
+                  by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                rw [hmod]; exact U64Val.recombine hlk32 hrhi32
+              · rw [ite_eq_right_of_eq_false _ _ (eq_false ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                obtain ⟨rfl, rfl⟩ := hselO
+                have hoPos : 1 ≤ ho_ := by
+                  rcases Nat.eq_zero_or_pos ho_ with h0 | hp_
+                  · exact absurd (by rw [h0]) ho0
+                  · exact hp_
+                have hge64 : ¬(a * 2 ^ 16 < 2 ^ 64) := by omega
+                obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                cases hst
+                have hlk32 : lk * 65536 < 2 ^ 32 := by clear ha hprod hmod hge64; omega
+                have hrhi32 : lc + hk_ * 65536 < 2 ^ 32 := by clear ha hprod hmod hge64; omega
+                refine ⟨rfl, rfl, 16, by decide, hk16.symm,
+                  ((lk * 65536 : Nat) : F), ((lc + hk_ * 65536 : Nat) : F),
+                  by simp only [hge64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                rw [hmod]; exact U64Val.recombine hlk32 hrhi32
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hk16)] at hsel
+        by_cases hk32 : ((32 : Nat) : F) = vk
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true hk32)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          cases hbr with
+          | matchValue hscA hselA hbrA =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscA rfl
+            simp only [selectArm, MutPattern.bindings] at hselA
+            have hmod : (a * 2 ^ 32) % 2 ^ 64 = 0 + 2 ^ 32 * (a % 2 ^ 32) := by
+              have ha1 := ha.1; omega
+            by_cases hahi0 : ((0 : Nat) : F) = a_hi
+            · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+              obtain ⟨rfl, rfl⟩ := hselA
+              have hahZ : a / 2 ^ 32 = 0 :=
+                (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                  (hahi0.trans ha.2.2)).symm
+              have hlt64 : a * 2 ^ 32 < 2 ^ 64 := by omega
+              obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrA
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+              obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+              cases hst
+              refine ⟨rfl, rfl, 32, by decide, hk32.symm, ((0 : Nat) : F), a_lo,
+                by simp only [hlt64, ↓reduceIte], ?_⟩
+              rw [hmod, ha.2.1]; exact U64Val.recombine (by decide) ha.lo_lt
+            · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+              obtain ⟨rfl, rfl⟩ := hselA
+              have hahPos : 1 ≤ a / 2 ^ 32 := by
+                rcases Nat.eq_zero_or_pos (a / 2 ^ 32) with h0 | hp_
+                · exact absurd (by rw [ha.2.2, h0]) hahi0
+                · exact hp_
+              have hge64 : ¬(a * 2 ^ 32 < 2 ^ 64) := by omega
+              obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrA
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+              obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+              cases hst
+              refine ⟨rfl, rfl, 32, by decide, hk32.symm, ((0 : Nat) : F), a_lo,
+                by simp only [hge64, ↓reduceIte], ?_⟩
+              rw [hmod, ha.2.1]; exact U64Val.recombine (by decide) ha.lo_lt
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hk32)] at hsel
+          simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+          obtain ⟨rfl, rfl⟩ := hsel
+          obtain ⟨hiHalf, lk, lc, hk_, ho_, hmh⟩ := evalExpr_hint5_inv hbr key_tuple3_var_preserves
+          cases hmh with
+          | matchValue hscH hselH hbrH =>
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscH rfl
+            simp only [selectArm, MutPattern.bindings] at hselH
+            by_cases hh0 : ((0 : Nat) : F) = hiHalf
+            · rw [ite_eq_left_of_eq_true _ _ (eq_true hh0)] at hselH
+              simp only [Option.some.injEq, Prod.mk.injEq] at hselH
+              obtain ⟨rfl, rfl⟩ := hselH
+              obtain ⟨vp, _, hcp, hr0⟩ := evalExpr_letBind_inv hbrH
+              obtain ⟨_, _, hvk_, hfp⟩ := evalExpr_call1_inv hcp
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvk_ rfl
+              obtain ⟨rfl, k, hkLt, hvkEq, rfl⟩ := pow2_u32_sound hp hfp
+              simp only [MutValue.field.injEq] at hvkEq; subst hvkEq
+              obtain ⟨vpc, _, hcpc, hr1⟩ := evalExpr_letBind_inv hr0
+              obtain ⟨_, _, hsub_, hfpc⟩ := evalExpr_call1_inv hcpc
+              obtain ⟨_, _, _, hs1, hs2, hops⟩ := evalExpr_binary_inv hsub_
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs1
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs2 rfl
+              simp only [evalBinOp, Except.ok.injEq] at hops; subst hops
+              obtain ⟨rfl, c, hcLt, hcEq, rfl⟩ := pow2_u32_sound hp hfpc
+              simp only [MutValue.field.injEq] at hcEq
+              have hcVal : c = 32 - k := by
+                have hsumF : ((k + c : Nat) : F) = ((32 : Nat) : F) := by
+                  push_cast; rw [← hcEq]; ring
+                have hsumN : k + c = 32 :=
+                  sc.inj (by unfold castBound; omega) (by unfold castBound; omega) hsumF
+                omega
+              have hkPos : 1 ≤ k := by omega
+              subst hcVal
+              have hpc1 : 1 ≤ 2 ^ (32 - k) := Nat.two_pow_pos _
+              have hpcMax : 2 ^ (32 - k) ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) (by omega)
+              have hpow32 : 2 ^ (32 - k) * 2 ^ k = 2 ^ 32 := by
+                rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+              obtain ⟨rfl, rfl, hr2⟩ := evalExpr_divpow_check_inv hp sc ha.lo_lt hpc1 hpcMax
+                (by rw [ha.2.1]; rfl) rfl rfl rfl hr1
+              obtain ⟨_, _, hrloE, hma⟩ := evalExpr_letBind_inv hr2
+              obtain ⟨_, _, _, hm1, hm2, hopm⟩ := evalExpr_binary_inv hrloE
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
+              simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+              have hlkLt : (a % 2 ^ 32) % 2 ^ (32 - k) < 2 ^ (32 - k) := Nat.mod_lt _ hpc1
+              have hrloLt : ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k < 2 ^ 32 := by
+                calc ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k
+                    < 2 ^ (32 - k) * 2 ^ k := Nat.mul_lt_mul_of_pos_right hlkLt (Nat.two_pow_pos k)
+                  _ = 2 ^ 32 := hpow32
+              have hlcLt : (a % 2 ^ 32) / 2 ^ (32 - k) < 2 ^ k := by
+                rw [Nat.div_lt_iff_lt_mul hpc1, Nat.mul_comm, hpow32]; exact ha.lo_lt
+              cases hma with
+              | matchValue hscA hselA hbrA =>
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscA rfl
+                simp only [selectArm, MutPattern.bindings] at hselA
+                by_cases hahi0 : ((0 : Nat) : F) = a_hi
+                · rw [ite_eq_left_of_eq_true _ _ (eq_true hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrA
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                  obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                  cases hst
+                  have hahZ : a / 2 ^ 32 = 0 :=
+                    (sc.inj (by unfold castBound; omega) (by have := ha.hi_lt; unfold castBound; omega)
+                      (hahi0.trans ha.2.2)).symm
+                  have hprod : a * 2 ^ k =
+                      ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                      2 ^ 32 * ((a % 2 ^ 32) / 2 ^ (32 - k)) := by
+                    have hloD := Nat.div_add_mod (a % 2 ^ 32) (2 ^ (32 - k))
+                    have haEq : a = a % 2 ^ 32 := by omega
+                    calc a * 2 ^ k = (2 ^ (32 - k) * ((a % 2 ^ 32) / 2 ^ (32 - k)) +
+                          (a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k := by rw [hloD, ← haEq]
+                      _ = ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                          (2 ^ (32 - k) * 2 ^ k) * ((a % 2 ^ 32) / 2 ^ (32 - k)) := by ring
+                      _ = ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                          2 ^ 32 * ((a % 2 ^ 32) / 2 ^ (32 - k)) := by rw [hpow32]
+                  have hlcLt32 : (a % 2 ^ 32) / 2 ^ (32 - k) < 2 ^ 32 :=
+                    lt_trans hlcLt (Nat.pow_lt_pow_right (by decide) hkLt)
+                  have hlt64 : a * 2 ^ k < 2 ^ 64 := by omega
+                  refine ⟨rfl, rfl, k, by omega, rfl,
+                    (((a % 2 ^ 32) % 2 ^ (32 - k) * 2 ^ k : Nat) : F),
+                    (((a % 2 ^ 32) / 2 ^ (32 - k) : Nat) : F),
+                    by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                  rw [Nat.mod_eq_of_lt hlt64, hprod]; exact U64Val.recombine hrloLt hlcLt32
+                · rw [ite_eq_right_of_eq_false _ _ (eq_false hahi0)] at hselA; simp only [Option.some.injEq, Prod.mk.injEq] at hselA
+                  obtain ⟨rfl, rfl⟩ := hselA
+                  obtain ⟨rfl, rfl, hr3⟩ := evalExpr_divpow_check_inv hp sc ha.hi_lt hpc1 hpcMax
+                    (by rw [ha.2.2]; rfl) rfl rfl rfl hbrA
+                  obtain ⟨_, _, hrhiE, hmo⟩ := evalExpr_letBind_inv hr3
+                  obtain ⟨_, _, _, ha1, ha2, hopa⟩ := evalExpr_binary_inv hrhiE
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1 rfl
+                  obtain ⟨_, _, _, hm3, hm4, hopm2⟩ := evalExpr_binary_inv ha2
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm3 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm4 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hopm2; subst hopm2
+                  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+                  have hhkLt : (a / 2 ^ 32) % 2 ^ (32 - k) < 2 ^ (32 - k) := Nat.mod_lt _ hpc1
+                  have hrhiLt : (a % 2 ^ 32) / 2 ^ (32 - k) +
+                      ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k < 2 ^ 32 := by
+                    have h1 : ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k ≤ (2 ^ (32 - k) - 1) * 2 ^ k :=
+                      Nat.mul_le_mul_right _ (by omega)
+                    have h2 : (2 ^ (32 - k) - 1) * 2 ^ k + 2 ^ k = 2 ^ 32 := by
+                      have : (2 ^ (32 - k) - 1) * 2 ^ k + 1 * 2 ^ k = 2 ^ (32 - k) * 2 ^ k := by
+                        rw [← Nat.add_mul, Nat.sub_add_cancel hpc1]
+                      omega
+                    omega
+                  have hprod : a * 2 ^ k =
+                      (((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                        2 ^ 32 * ((a % 2 ^ 32) / 2 ^ (32 - k) +
+                          ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k)) +
+                      2 ^ 64 * ((a / 2 ^ 32) / 2 ^ (32 - k)) := by
+                    have hloD := Nat.div_add_mod (a % 2 ^ 32) (2 ^ (32 - k))
+                    have hhiD := Nat.div_add_mod (a / 2 ^ 32) (2 ^ (32 - k))
+                    have haFull : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+                    calc a * 2 ^ k
+                        = ((2 ^ (32 - k) * ((a % 2 ^ 32) / 2 ^ (32 - k)) +
+                            (a % 2 ^ 32) % 2 ^ (32 - k)) +
+                          2 ^ 32 * (2 ^ (32 - k) * ((a / 2 ^ 32) / 2 ^ (32 - k)) +
+                            (a / 2 ^ 32) % 2 ^ (32 - k))) * 2 ^ k := by rw [hloD, hhiD, ← haFull]
+                      _ = ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                          (2 ^ (32 - k) * 2 ^ k) * ((a % 2 ^ 32) / 2 ^ (32 - k)) +
+                          2 ^ 32 * (((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k) +
+                          2 ^ 32 * (2 ^ (32 - k) * 2 ^ k) * ((a / 2 ^ 32) / 2 ^ (32 - k)) := by ring
+                      _ = (((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                            2 ^ 32 * ((a % 2 ^ 32) / 2 ^ (32 - k) +
+                              ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k)) +
+                          2 ^ 64 * ((a / 2 ^ 32) / 2 ^ (32 - k)) := by rw [hpow32]; ring
+                  have hmod : (a * 2 ^ k) % 2 ^ 64 =
+                      ((a % 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k +
+                      2 ^ 32 * ((a % 2 ^ 32) / 2 ^ (32 - k) +
+                        ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k) := by
+                    rw [hprod, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+                  have hoLt32 : (a / 2 ^ 32) / 2 ^ (32 - k) < 2 ^ 32 :=
+                    lt_of_le_of_lt (Nat.div_le_self _ _) ha.hi_lt
+                  cases hmo with
+                  | matchValue hscO hselO hbrO =>
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscO rfl
+                    simp only [selectArm, MutPattern.bindings] at hselO
+                    by_cases ho0 : ((0 : Nat) : F) = (((a / 2 ^ 32) / 2 ^ (32 - k) : Nat) : F)
+                    · rw [ite_eq_left_of_eq_true _ _ (eq_true ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                      obtain ⟨rfl, rfl⟩ := hselO
+                      have hoZ : (a / 2 ^ 32) / 2 ^ (32 - k) = 0 :=
+                        (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) ho0).symm
+                      have hlt64 : a * 2 ^ k < 2 ^ 64 := by rw [hprod, hoZ]; omega
+                      obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                      obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                      cases hst
+                      refine ⟨rfl, rfl, k, by omega, rfl,
+                        (((a % 2 ^ 32) % 2 ^ (32 - k) * 2 ^ k : Nat) : F),
+                        (((a % 2 ^ 32) / 2 ^ (32 - k) + ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k : Nat) : F),
+                        by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                      rw [hmod]; exact U64Val.recombine hrloLt hrhiLt
+                    · rw [ite_eq_right_of_eq_false _ _ (eq_false ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                      obtain ⟨rfl, rfl⟩ := hselO
+                      have hoPos : 1 ≤ (a / 2 ^ 32) / 2 ^ (32 - k) := by
+                        rcases Nat.eq_zero_or_pos ((a / 2 ^ 32) / 2 ^ (32 - k)) with h0 | hp_
+                        · exact absurd (by rw [h0]) ho0
+                        · exact hp_
+                      have hge64 : ¬(a * 2 ^ k < 2 ^ 64) := by
+                        rw [hprod]
+                        have : 2 ^ 64 ≤ 2 ^ 64 * ((a / 2 ^ 32) / 2 ^ (32 - k)) :=
+                          Nat.le_mul_of_pos_right _ (by omega)
+                        omega
+                      obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+                      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                      obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                      cases hst
+                      refine ⟨rfl, rfl, k, by omega, rfl,
+                        (((a % 2 ^ 32) % 2 ^ (32 - k) * 2 ^ k : Nat) : F),
+                        (((a % 2 ^ 32) / 2 ^ (32 - k) + ((a / 2 ^ 32) % 2 ^ (32 - k)) * 2 ^ k : Nat) : F),
+                        by simp only [hge64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                      rw [hmod]; exact U64Val.recombine hrloLt hrhiLt
+            · rw [ite_eq_right_of_eq_false _ _ (eq_false hh0)] at hselH
+              by_cases hh1 : ((1 : Nat) : F) = hiHalf
+              · rw [ite_eq_left_of_eq_true _ _ (eq_true hh1)] at hselH
+                simp only [Option.some.injEq, Prod.mk.injEq] at hselH
+                obtain ⟨rfl, rfl⟩ := hselH
+                obtain ⟨vp, _, hcp, hr0⟩ := evalExpr_letBind_inv hbrH
+                obtain ⟨_, _, hsub_, hfp⟩ := evalExpr_call1_inv hcp
+                obtain ⟨_, _, _, hs1, hs2, hops⟩ := evalExpr_binary_inv hsub_
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs1 rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs2
+                simp only [evalBinOp, Except.ok.injEq] at hops; subst hops
+                obtain ⟨rfl, m, hmLt, hmEq, rfl⟩ := pow2_u32_sound hp hfp
+                simp only [MutValue.field.injEq] at hmEq
+                have hvkEq : vk = ((m + 32 : Nat) : F) := by
+                  push_cast
+                  calc vk = vk - ((32 : Nat) : F) + ((32 : Nat) : F) := by ring
+                    _ = (m : F) + ((32 : Nat) : F) := by rw [hmEq]
+                    _ = (m : F) + 32 := by norm_num
+                obtain ⟨vpc, _, hcpc, hr1⟩ := evalExpr_letBind_inv hr0
+                obtain ⟨_, _, hsub2, hfpc⟩ := evalExpr_call1_inv hcpc
+                obtain ⟨_, _, _, hs3, hs4, hops2⟩ := evalExpr_binary_inv hsub2
+                obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs3
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs4 rfl
+                simp only [evalBinOp, Except.ok.injEq] at hops2; subst hops2
+                obtain ⟨rfl, c, hcLt, hcEq, rfl⟩ := pow2_u32_sound hp hfpc
+                simp only [MutValue.field.injEq] at hcEq
+                have hcVal : c = 32 - m := by
+                  have hsumF : ((m + 32 + c : Nat) : F) = ((64 : Nat) : F) := by
+                    push_cast; rw [← hcEq, hvkEq]; push_cast; ring
+                  have hsumN : m + 32 + c = 64 :=
+                    sc.inj (by unfold castBound; omega) (by unfold castBound; omega) hsumF
+                  omega
+                have hmPos : 1 ≤ m := by omega
+                subst hcVal
+                have hpc1 : 1 ≤ 2 ^ (32 - m) := Nat.two_pow_pos _
+                have hpcMax : 2 ^ (32 - m) ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) (by omega)
+                have hpow32 : 2 ^ (32 - m) * 2 ^ m = 2 ^ 32 := by
+                  rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+                obtain ⟨rfl, rfl, hr2⟩ := evalExpr_divpow_check_inv hp sc ha.lo_lt hpc1 hpcMax
+                  (by rw [ha.2.1]; rfl) rfl rfl rfl hr1
+                obtain ⟨_, _, hrhiE, hmo⟩ := evalExpr_letBind_inv hr2
+                obtain ⟨_, _, _, hm1, hm2, hopm⟩ := evalExpr_binary_inv hrhiE
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
+                obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
+                simp only [evalBinOp, Except.ok.injEq] at hopm; subst hopm
+                have hlkLt : (a % 2 ^ 32) % 2 ^ (32 - m) < 2 ^ (32 - m) := Nat.mod_lt _ hpc1
+                have hrhiLt : ((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m < 2 ^ 32 := by
+                  calc ((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m
+                      < 2 ^ (32 - m) * 2 ^ m := Nat.mul_lt_mul_of_pos_right hlkLt (Nat.two_pow_pos m)
+                    _ = 2 ^ 32 := hpow32
+                have hprod : a * 2 ^ (m + 32) =
+                    (0 + 2 ^ 32 * (((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m)) +
+                    2 ^ 64 * ((a % 2 ^ 32) / 2 ^ (32 - m) + (a / 2 ^ 32) * 2 ^ m) := by
+                  have hloD := Nat.div_add_mod (a % 2 ^ 32) (2 ^ (32 - m))
+                  have haFull : a = a % 2 ^ 32 + 2 ^ 32 * (a / 2 ^ 32) := by omega
+                  have hpowM : 2 ^ (m + 32) = 2 ^ 32 * 2 ^ m := by rw [Nat.pow_add, Nat.mul_comm]
+                  calc a * 2 ^ (m + 32)
+                      = (2 ^ (32 - m) * ((a % 2 ^ 32) / 2 ^ (32 - m)) +
+                          (a % 2 ^ 32) % 2 ^ (32 - m) + 2 ^ 32 * (a / 2 ^ 32)) * (2 ^ 32 * 2 ^ m) := by
+                        rw [hloD, ← haFull, ← hpowM]
+                    _ = 2 ^ 32 * (((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m) +
+                        2 ^ 32 * (2 ^ (32 - m) * 2 ^ m) * ((a % 2 ^ 32) / 2 ^ (32 - m)) +
+                        2 ^ 64 * ((a / 2 ^ 32) * 2 ^ m) := by ring
+                    _ = (0 + 2 ^ 32 * (((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m)) +
+                        2 ^ 64 * ((a % 2 ^ 32) / 2 ^ (32 - m) + (a / 2 ^ 32) * 2 ^ m) := by
+                      rw [hpow32]; ring
+                have hmod : (a * 2 ^ (m + 32)) % 2 ^ 64 =
+                    0 + 2 ^ 32 * (((a % 2 ^ 32) % 2 ^ (32 - m)) * 2 ^ m) := by
+                  rw [hprod, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+                have hlcLt32 : (a % 2 ^ 32) / 2 ^ (32 - m) < 2 ^ 32 :=
+                  lt_of_le_of_lt (Nat.div_le_self _ _) ha.lo_lt
+                cases hmo with
+                | matchValue hscO hselO hbrO =>
+                  obtain ⟨_, _, _, ha1, ha2, hopa⟩ := evalExpr_binary_inv hscO
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha1 rfl
+                  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ha2 rfl
+                  simp only [evalBinOp, Except.ok.injEq] at hopa; subst hopa
+                  have hsumCast : (((a % 2 ^ 32) / 2 ^ (32 - m) : Nat) : F) + a_hi =
+                      (((a % 2 ^ 32) / 2 ^ (32 - m) + a / 2 ^ 32 : Nat) : F) := by
+                    rw [ha.2.2]; push_cast; rfl
+                  rw [hsumCast] at hselO
+                  simp only [selectArm, MutPattern.bindings] at hselO
+                  by_cases ho0 : ((0 : Nat) : F) = (((a % 2 ^ 32) / 2 ^ (32 - m) + a / 2 ^ 32 : Nat) : F)
+                  · rw [ite_eq_left_of_eq_true _ _ (eq_true ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                    obtain ⟨rfl, rfl⟩ := hselO
+                    have hsumZ : (a % 2 ^ 32) / 2 ^ (32 - m) + a / 2 ^ 32 = 0 :=
+                      (sc.inj (by unfold castBound; omega)
+                        (by have := ha.hi_lt; unfold limbLimit castBound at *; omega) ho0).symm
+                    obtain ⟨hlcZ, hahZ⟩ := Nat.add_eq_zero_iff.mp hsumZ
+                    have hlt64 : a * 2 ^ (m + 32) < 2 ^ 64 := by
+                      rw [hprod, hlcZ, hahZ]
+                      simp only [Nat.zero_mul, Nat.add_zero, Nat.mul_zero, Nat.zero_add]
+                      exact lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_left hrhiLt (by decide)) (by decide)
+                    obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                    cases hst
+                    refine ⟨rfl, rfl, m + 32, by omega, hvkEq,
+                      ((0 : Nat) : F), (((a % 2 ^ 32) % 2 ^ (32 - m) * 2 ^ m : Nat) : F),
+                      by simp only [hlt64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                    rw [hmod]; exact U64Val.recombine (by decide) hrhiLt
+                  · rw [ite_eq_right_of_eq_false _ _ (eq_false ho0)] at hselO; simp only [Option.some.injEq, Prod.mk.injEq] at hselO
+                    obtain ⟨rfl, rfl⟩ := hselO
+                    have hsumPos : 1 ≤ (a % 2 ^ 32) / 2 ^ (32 - m) + a / 2 ^ 32 := by
+                      rcases Nat.eq_zero_or_pos ((a % 2 ^ 32) / 2 ^ (32 - m) + a / 2 ^ 32) with h0 | hp_
+                      · exact absurd (by rw [h0]) ho0
+                      · exact hp_
+                    have hovfPos : 1 ≤ (a % 2 ^ 32) / 2 ^ (32 - m) + (a / 2 ^ 32) * 2 ^ m := by
+                      have : 1 ≤ 2 ^ m := Nat.two_pow_pos m
+                      have : a / 2 ^ 32 ≤ (a / 2 ^ 32) * 2 ^ m := Nat.le_mul_of_pos_right _ this
+                      omega
+                    have hge64 : ¬(a * 2 ^ (m + 32) < 2 ^ 64) := by
+                      rw [hprod]
+                      have : 2 ^ 64 ≤ 2 ^ 64 * ((a % 2 ^ 32) / 2 ^ (32 - m) + (a / 2 ^ 32) * 2 ^ m) :=
+                        Nat.le_mul_of_pos_right _ hovfPos
+                      omega
+                    obtain ⟨t1, t2, t3, _, _, ht1, ht2, ht3, rfl⟩ := evalExpr_tuple3_inv hbrO
+                    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+                    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht2 rfl
+                    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht3
+                    cases hst
+                    refine ⟨rfl, rfl, m + 32, by omega, hvkEq,
+                      ((0 : Nat) : F), (((a % 2 ^ 32) % 2 ^ (32 - m) * 2 ^ m : Nat) : F),
+                      by simp only [hge64, ↓reduceIte]; push_cast; rfl, ?_⟩
+                    rw [hmod]; exact U64Val.recombine (by decide) hrhiLt
+              · rw [ite_eq_right_of_eq_false _ _ (eq_false hh1)] at hselH
+                cases hselH
+
 theorem p_shr_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {a_lo a_hi b_lo b_hi : F} {a b : Nat}
     (ha : U64Val a_lo a_hi a) (hb : U64Val b_lo b_hi b)
@@ -4132,51 +6406,78 @@ theorem p_shr_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F
   have hbody := evalFn_fn_inv (hp.hasFn pShr (by simp [primFunctions])) hev
   simp only [pShr, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨vlt, _, hclt, hmatch⟩ := evalExpr_letBind_inv hbody
-  obtain ⟨_, _, _, _, _, _, _, _, hv1, hv2, hv3, hv4, hflt⟩ := evalExpr_call4_inv hclt
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv3
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv4
-  obtain ⟨rfl, rfl, _⟩ :=
-    evalFn_store_eq (p_blt_sound hp sc hb (U64Val.of_lt_limb (by decide : 64 < 2 ^ 32))) hflt
-  cases hmatch with
+  cases hbody with
   | matchValue hscrut hsel hbr =>
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
     simp only [selectArm, MutPattern.bindings] at hsel
-    by_cases hlt64 : b < 64
-    · have hne : ((0 : Nat) : F) ≠ ((1 : Nat) : F) := by simp
-      simp only [hlt64, decide_true, boolToNat, ↓reduceIte, hne,
-        Option.some.injEq, Prod.mk.injEq] at hsel
+    by_cases hbhi0 : ((0 : Nat) : F) = b_hi
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hbhi0)] at hsel; simp only [Option.some.injEq, Prod.mk.injEq] at hsel
       obtain ⟨rfl, rfl⟩ := hsel
-      obtain ⟨_, _, _, hcp, hpp, hcd⟩ := evalExpr_letTuple_inv hbr
-      obtain ⟨_, _, hvb, hfp⟩ := evalExpr_call1_inv hcp
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvb rfl
-      obtain ⟨rfl, k, hk, hbkEq, p_lo, p_hi, hresP, hpU⟩ := evalFn_store_eq (p_u64_pow2_sound hp) hfp
-      have hbk : b = k := by
-        have hmod : b % 2 ^ 32 = b := Nat.mod_eq_of_lt (by omega)
-        exact sc.inj (by unfold castBound; omega) (by unfold castBound; omega)
-          (by rw [← hmod]; exact hb.2.1.symm.trans hbkEq)
-      subst hbk
-      simp only [MutValue.tuple.injEq] at hresP; subst hresP
-      simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-        List.cons_append, List.nil_append, Option.some.injEq] at hpp; subst hpp
-      obtain ⟨_, _, _, _, _, _, _, _, hd1, hd2, hd3, hd4, hfd⟩ := evalExpr_call4_inv hcd
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd1 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd2 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd3 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd4 rfl
-      obtain ⟨rfl, rfl, hdivLt, hdivRes, _⟩ := p_div_sound hp sc ha hpU hfd
-      exact ⟨rfl, rfl, hdivLt, hdivRes, hsem⟩
-    · simp only [hlt64, decide_false, boolToNat, Bool.false_eq_true, ↓reduceIte,
-        Option.some.injEq, Prod.mk.injEq] at hsel
+      have hbhZ : b / 2 ^ 32 = 0 :=
+        (sc.inj (by unfold castBound; omega) (by have := hb.hi_lt; unfold castBound; omega)
+          (hbhi0.trans hb.2.2)).symm
+      obtain ⟨ge64, hmg⟩ := evalExpr_hint1_inv hbr key_var_preserves
+      cases hmg with
+      | matchValue hscG hselG hbrG =>
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscG rfl
+        simp only [selectArm, MutPattern.bindings] at hselG
+        by_cases hg0 : ((0 : Nat) : F) = ge64
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true hg0)] at hselG
+          simp only [Option.some.injEq, Prod.mk.injEq] at hselG
+          obtain ⟨rfl, rfl⟩ := hselG
+          obtain ⟨_, _, _, _, _, _, hv1, hv2, hv3, hfk⟩ := evalExpr_call3_inv hbrG
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+          obtain ⟨rfl, rfl, k, hk, hbkEq, r_lo, r_hi, rfl, hu⟩ := p_u64_shr_k_sound hp sc ha hfk
+          have hbk : b = k := by
+            have hmod : b % 2 ^ 32 = b := by omega
+            exact sc.inj (by have := hb.lo_lt; unfold castBound; omega)
+              (by unfold castBound; omega) (by rw [← hmod]; exact hb.2.1.symm.trans hbkEq)
+          subst hbk
+          exact ⟨rfl, rfl, hu.1, ⟨r_lo, r_hi, rfl, hu⟩, hsem⟩
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hg0)] at hselG
+          by_cases hg1 : ((1 : Nat) : F) = ge64
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true hg1)] at hselG
+            simp only [Option.some.injEq, Prod.mk.injEq] at hselG
+            obtain ⟨rfl, rfl⟩ := hselG
+            obtain ⟨_, _, hcr, hret⟩ := evalExpr_seq_inv hbrG
+            obtain ⟨_, _, hsub_, hfr⟩ := evalExpr_call1_inv hcr
+            obtain ⟨_, _, _, hs1, hs2, hops⟩ := evalExpr_binary_inv hsub_
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs1 rfl
+            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hs2
+            simp only [evalBinOp, Except.ok.injEq] at hops; subst hops
+            obtain ⟨rfl, _, d, hd, hdEq⟩ := evalFn_store_eq (range32_sound hp) hfr
+            have hbGe : 64 ≤ b := by
+              have hsumF : ((b % 2 ^ 32 : Nat) : F) = ((64 + d : Nat) : F) := by
+                rw [← hb.2.1]; push_cast; rw [← hdEq]; ring
+              have hsumN : b % 2 ^ 32 = 64 + d :=
+                sc.inj (by have := hb.lo_lt; unfold castBound; omega)
+                  (by unfold limbLimit castBound at *; omega) hsumF
+              omega
+            obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+            obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+            obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+            cases hst
+            have hdiv0 : a / 2 ^ b = 0 :=
+              Nat.div_eq_of_lt (lt_of_lt_of_le ha.1 (Nat.pow_le_pow_right (by decide) hbGe))
+            exact ⟨rfl, rfl, by rw [hdiv0]; unfold natLimit; omega,
+              ⟨((0 : Nat) : F), ((0 : Nat) : F), rfl, by rw [hdiv0]; exact U64Val.zero⟩, hsem⟩
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false hg1)] at hselG
+            cases hselG
+    · simp only [hbhi0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
       obtain ⟨rfl, rfl⟩ := hsel
+      have hbhPos : 1 ≤ b / 2 ^ 32 := by
+        rcases Nat.eq_zero_or_pos (b / 2 ^ 32) with h0 | hp_
+        · exact absurd (by rw [hb.2.2, h0]) hbhi0
+        · exact hp_
+      have hbGe : 64 ≤ b := by omega
       obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
       obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
       cases hst
       have hdiv0 : a / 2 ^ b = 0 :=
-        Nat.div_eq_of_lt (lt_of_lt_of_le ha.1 (Nat.pow_le_pow_right (by decide) (by omega)))
+        Nat.div_eq_of_lt (lt_of_lt_of_le ha.1 (Nat.pow_le_pow_right (by decide) hbGe))
       exact ⟨rfl, rfl, by rw [hdiv0]; unfold natLimit; omega,
         ⟨((0 : Nat) : F), ((0 : Nat) : F), rfl, by rw [hdiv0]; exact U64Val.zero⟩, hsem⟩
 
@@ -4192,68 +6493,55 @@ theorem p_shl_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F
   have hbody := evalFn_fn_inv (hp.hasFn pShl (by simp [primFunctions])) hev
   simp only [pShl, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨vz, _, hcz, hmatch⟩ := evalExpr_letBind_inv hbody
-  obtain ⟨_, _, _, _, _, _, _, _, hv1, hv2, hv3, hv4, hfz⟩ := evalExpr_call4_inv hcz
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv3
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hv4
-  obtain ⟨rfl, rfl, rfl, _⟩ := p_beq_sound hp sc ha U64Val.zero hfz
-  cases hmatch with
-  | matchValue hscrut hsel hbr =>
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hscrut rfl
-    simp only [selectArm, MutPattern.bindings] at hsel
-    by_cases ha0 : a = 0
-    · subst ha0
-      simp only [beq_self_eq_true, boolToNat, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
-      obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
-      cases hst
-      exact ⟨rfl, rfl, by simp [natLimit],
-        ⟨((0 : Nat) : F), ((0 : Nat) : F), rfl, by simpa using U64Val.zero (F := F)⟩, rfl⟩
-    · have hne : ((1 : Nat) : F) ≠ ((0 : Nat) : F) := by simp
-      simp only [beq_false_of_ne ha0, boolToNat, Bool.false_eq_true, ↓reduceIte, hne,
-        Option.some.injEq, Prod.mk.injEq] at hsel
-      obtain ⟨rfl, rfl⟩ := hsel
-      obtain ⟨vlt, _, hclt, hr1⟩ := evalExpr_letBind_inv hbr
-      obtain ⟨_, _, _, _, _, _, _, _, hb1, hb2, hb3, hb4, hflt⟩ := evalExpr_call4_inv hclt
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hb1 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hb2 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hb3
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hb4
-      obtain ⟨rfl, rfl, _⟩ :=
-        evalFn_store_eq (p_blt_sound hp sc hb (U64Val.of_lt_limb (by decide : 64 < 2 ^ 32))) hflt
-      obtain ⟨_, _, hass, hr2⟩ := evalExpr_seq_inv hr1
-      obtain ⟨lx, rx, _, hlx, hrx, hxy, _⟩ := evalExpr_assertEq_inv hass
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hrx
-      simp only [MutValue.field.injEq] at hxy
-      have hlt64 : b < 64 := by
-        have h1 := sc.inj (by cases decide (b < 64) <;> simp [boolToNat, castBound])
-          (by unfold castBound; omega) hxy
-        by_contra hge
-        simp [decide_eq_false hge, boolToNat] at h1
-      obtain ⟨_, _, _, hcp, hpp, hcm⟩ := evalExpr_letTuple_inv hr2
-      obtain ⟨_, _, hvb, hfp⟩ := evalExpr_call1_inv hcp
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvb rfl
-      obtain ⟨rfl, k, hk, hbkEq, p_lo, p_hi, hresP, hpU⟩ := evalFn_store_eq (p_u64_pow2_sound hp) hfp
-      have hbk : b = k := by
-        have hmod : b % 2 ^ 32 = b := Nat.mod_eq_of_lt (by omega)
-        exact sc.inj (by unfold castBound; omega) (by unfold castBound; omega)
-          (by rw [← hmod]; exact hb.2.1.symm.trans hbkEq)
-      subst hbk
-      simp only [MutValue.tuple.injEq] at hresP; subst hresP
-      simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-        List.cons_append, List.nil_append, Option.some.injEq] at hpp; subst hpp
-      obtain ⟨_, _, _, _, _, _, _, _, hm1, hm2, hm3, hm4, hfm⟩ := evalExpr_call4_inv hcm
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm3 rfl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm4 rfl
-      obtain ⟨rfl, rfl, hmulLt, hmulRes, _⟩ := p_mul_sound hp sc ha hpU hfm
-      exact ⟨rfl, rfl, hmulLt, hmulRes, rfl⟩
+  rcases evalExpr_match_tuple2_zero_inv rfl rfl hbody with ⟨halo0, hahi0, hbr0⟩ | ⟨_, hbr1⟩
+  · have ha0 : a = 0 := (U64Val.lo_hi_eq_iff sc ha U64Val.zero).mp ⟨halo0, hahi0⟩
+    subst ha0
+    obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hbr0
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ht1
+    obtain ⟨rfl, hst⟩ := evalExpr_literal_inv ht2
+    cases hst
+    exact ⟨rfl, rfl, by simp [natLimit],
+      ⟨((0 : Nat) : F), ((0 : Nat) : F), rfl, by simpa using U64Val.zero (F := F)⟩, rfl⟩
+  · obtain ⟨_, _, hassB, hr1⟩ := evalExpr_seq_inv hbr1
+    obtain ⟨_, _, _, hlx, hrx, hxyB, _⟩ := evalExpr_assertEq_inv hassB
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hrx
+    simp only [MutValue.field.injEq] at hxyB
+    have hbhZ : b / 2 ^ 32 = 0 :=
+      sc.inj (by have := hb.hi_lt; unfold castBound; omega) (by unfold castBound; omega)
+        (hb.2.2.symm.trans hxyB)
+    obtain ⟨_, _, _, hcshl, hpshl, hr2⟩ := evalExpr_letTuple_inv hr1
+    obtain ⟨_, _, _, _, _, _, hv1, hv2, hv3, hfshl⟩ := evalExpr_call3_inv hcshl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+    obtain ⟨rfl, k, hk, hbkEq, r_lo, r_hi, hresS, hu⟩ :=
+      evalFn_store_eq (p_u64_shl_k_sound hp sc ha) hfshl
+    have hbk : b = k := by
+      have hmod : b % 2 ^ 32 = b := by omega
+      exact sc.inj (by have := hb.lo_lt; unfold castBound; omega)
+        (by unfold castBound; omega) (by rw [← hmod]; exact hb.2.1.symm.trans hbkEq)
+    subst hbk
+    simp only [MutValue.tuple.injEq] at hresS; subst hresS
+    simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+      List.cons_append, List.nil_append, Option.some.injEq] at hpshl; subst hpshl
+    obtain ⟨_, _, hassOvf, hret⟩ := evalExpr_seq_inv hr2
+    obtain ⟨_, _, _, hlo_, hro_, hxyO, _⟩ := evalExpr_assertEq_inv hassOvf
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlo_ rfl
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hro_
+    simp only [MutValue.field.injEq] at hxyO
+    have hovf0 : (if a * 2 ^ b < 2 ^ 64 then 0 else 1) = 0 :=
+      sc.inj (by split_ifs <;> unfold castBound <;> omega) (by unfold castBound; omega) hxyO
+    have hlt64 : a * 2 ^ b < 2 ^ 64 := by
+      split at hovf0
+      · assumption
+      · omega
+    obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+    obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
+    cases hst
+    rw [Nat.mod_eq_of_lt hlt64] at hu
+    exact ⟨rfl, rfl, hlt64, ⟨r_lo, r_hi, rfl, hu⟩, rfl⟩
 
 /-! ### Group C Soundness: Stage-W1 Word Masking, Width-Checking, and Wrapping Helpers -/
 
@@ -4268,44 +6556,19 @@ theorem p_mask8_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast
     List.zip_cons_cons, List.zip_nil_right] at hbody
   obtain ⟨b0, b1, b2, b3, hr0⟩ := evalExpr_hint4_inv hbody key_var_preserves
   obtain ⟨_, _, hc0, hr1⟩ := evalExpr_seq_inv hr0
-  obtain ⟨_, _, hv0, hfn0⟩ := evalExpr_call1_inv hc0
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
-  obtain ⟨rfl, _, n0, hn0, hb0⟩ := u8_range_sound hp hfn0
-  simp only [MutValue.field.injEq] at hb0; subst hb0
-  obtain ⟨_, _, hc1, hr2⟩ := evalExpr_seq_inv hr1
-  obtain ⟨_, _, hv1, hfn1⟩ := evalExpr_call1_inv hc1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
-  obtain ⟨rfl, _, n1, hn1, hb1⟩ := u8_range_sound hp hfn1
-  simp only [MutValue.field.injEq] at hb1; subst hb1
-  obtain ⟨_, _, hc2, hr3⟩ := evalExpr_seq_inv hr2
-  obtain ⟨_, _, hv2, hfn2⟩ := evalExpr_call1_inv hc2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, _, n2, hn2, hb2⟩ := u8_range_sound hp hfn2
-  simp only [MutValue.field.injEq] at hb2; subst hb2
-  obtain ⟨_, _, hc3, hr4⟩ := evalExpr_seq_inv hr3
-  obtain ⟨_, _, hv3, hfn3⟩ := evalExpr_call1_inv hc3
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
-  obtain ⟨rfl, _, n3, hn3, hb3⟩ := u8_range_sound hp hfn3
-  simp only [MutValue.field.injEq] at hb3; subst hb3
-  obtain ⟨_, _, hass, hret⟩ := evalExpr_seq_inv hr4
+  obtain ⟨_, _, _, _, hv0, hv1, hfn0⟩ := evalExpr_call2_inv hc0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+  obtain ⟨rfl, _, n0, n1, hn0, hn1, hb0, hb1⟩ := u8_pair_range_sound hp hfn0
+  simp only [MutValue.field.injEq] at hb0 hb1; subst hb0; subst hb1
+  obtain ⟨_, _, hc2, hr3⟩ := evalExpr_seq_inv hr1
+  obtain ⟨_, _, _, _, hv2, hv3, hfn2⟩ := evalExpr_call2_inv hc2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+  obtain ⟨rfl, _, n2, n3, hn2, hn3, hb2, hb3⟩ := u8_pair_range_sound hp hfn2
+  simp only [MutValue.field.injEq] at hb2 hb3; subst hb2; subst hb3
+  obtain ⟨_, _, hass, hret⟩ := evalExpr_seq_inv hr3
   obtain ⟨lx, rx, _, hlx, hrx, heqxy, _⟩ := evalExpr_assertEq_inv hass
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
-  obtain ⟨r1, r2, _, hr1_, hr2_, hop1⟩ := evalExpr_binary_inv hrx
-  obtain ⟨r11, r12, _, hr11, hr12, hop11⟩ := evalExpr_binary_inv hr1_
-  obtain ⟨r111, r112, _, hr111, hr112, hop111⟩ := evalExpr_binary_inv hr11
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hr111 rfl
-  obtain ⟨m1l, m1r, _, hm1l, hm1r, hmop1⟩ := evalExpr_binary_inv hr112
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm1l; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop1; subst hmop1
-  simp only [evalBinOp, Except.ok.injEq] at hop111; subst hop111
-  obtain ⟨m2l, m2r, _, hm2l, hm2r, hmop2⟩ := evalExpr_binary_inv hr12
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm2l; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop2; subst hmop2
-  simp only [evalBinOp, Except.ok.injEq] at hop11; subst hop11
-  obtain ⟨m3l, m3r, _, hm3l, hm3r, hmop3⟩ := evalExpr_binary_inv hr2_
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv hm3l; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm3r rfl
-  simp only [evalBinOp, Except.ok.injEq] at hmop3; subst hmop3
-  simp only [evalBinOp, Except.ok.injEq] at hop1; subst hop1
+  obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrx
   simp only [MutValue.field.injEq] at heqxy
   obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
@@ -4514,6 +6777,102 @@ theorem p_u64_mul_wrap_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Sm
   cases hst
   exact ⟨rfl, rfl, r_lo, r_hi, rfl, hu⟩
 
+private theorem evalExpr_shift_mask_inv {prog : MutProgram F} (hp : HasPrims prog)
+    (sc : SmallCast F) (w : IxCC.Src.Width) {a_lo a_hi b_lo b_hi : F} {b : Nat}
+    (hb : U64Val b_lo b_hi b) {msg : String} {cont : MutExpr F}
+    {s s' : MutStore F} {res : MutSourceValue F}
+    (h : EvalExpr prog
+      [("a_lo", .field a_lo), ("a_hi", .field a_hi),
+       ("b_lo", .field b_lo), ("b_hi", .field b_hi),
+       ("mask", .field ((w.bits - 1 : Nat) : F))]
+      (.letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint ty4 (.var "b_lo") "prim.range32")
+        (.letValue (.bind "k")
+          (.matchValue (.tuple [.var "b1", .var "b2", .var "b3"])
+            [ (.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F)],
+                .letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                  (.call "u8_bitops" [.var "b_lo", .var "mask"])
+                  (.var "k0")),
+              (.wildcard,
+                .letValue .wildcard (.call "u8_pair_range" [.var "b1", .var "b2"])
+                  (.letValue .wildcard (.call "u8_range" [.var "b3"])
+                    (.letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                      (.call "u8_bitops" [.var "b0", .var "mask"])
+                      (.letValue .wildcard
+                        (.assertEq { message := some msg, runtimeCheck := true } (.var "b_lo")
+                          (.binary .add (.binary .add (.binary .add (.var "b0")
+                            (.binary .mul (.literal ((256 : Nat) : F)) (.var "b1")))
+                            (.binary .mul (.literal ((65536 : Nat) : F)) (.var "b2")))
+                            (.binary .mul (.literal ((16777216 : Nat) : F)) (.var "b3"))))
+                        (.var "k0"))))) ])
+          cont)) s res s') :
+    ∃ b0 b1 b2 b3 : F,
+      EvalExpr prog
+        (("k", .field ((b % w.bits : Nat) : F)) ::
+         ("b0", .field b0) :: ("b1", .field b1) :: ("b2", .field b2) :: ("b3", .field b3) ::
+         [("a_lo", .field a_lo), ("a_hi", .field a_hi),
+          ("b_lo", .field b_lo), ("b_hi", .field b_hi),
+          ("mask", .field ((w.bits - 1 : Nat) : F))])
+        cont s res s' := by
+  obtain ⟨b0, b1, b2, b3, hr0⟩ := evalExpr_hint4_inv h key_var_preserves
+  obtain ⟨vk, mid, hmk, hcont⟩ := evalExpr_letBind_inv hr0
+  have hmaskLt : w.bits - 1 < 256 := by cases w <;> decide
+  have hkEq : mid = s ∧ vk = .field ((b % w.bits : Nat) : F) := by
+    rcases evalExpr_match_tuple3_zero_inv rfl rfl rfl hmk with ⟨_, _, _, hfast⟩ | ⟨_, hslow⟩
+    · obtain ⟨_, _, _, hc0, hp0, hret⟩ := evalExpr_letTuple_inv hfast
+      obtain ⟨_, _, _, _, hv1, hv2, hfb⟩ := evalExpr_call2_inv hc0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+      obtain ⟨rfl, bl, mN, hbl, hmN, hblEq, hmEq, hresB⟩ := u8_bitops_sound hp hfb
+      simp only [MutValue.field.injEq] at hblEq hmEq
+      have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
+        (by unfold castBound; omega) (hb.2.1.symm.trans hblEq)
+      have hmNat : w.bits - 1 = mN := sc.inj (by unfold castBound; omega)
+        (by unfold castBound; omega) hmEq
+      simp only [MutValue.tuple.injEq] at hresB; subst hresB
+      simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+        List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hret rfl
+      exact ⟨rfl, by rw [← hblN, ← hmNat, mod_limb_and_bits_sub_one]⟩
+    · obtain ⟨_, _, hc12, hr1⟩ := evalExpr_seq_inv hslow
+      obtain ⟨_, _, _, _, hv1, hv2, hf12⟩ := evalExpr_call2_inv hc12
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
+      obtain ⟨rfl, _, n1, n2, hn1, hn2, hb1Eq, hb2Eq⟩ := u8_pair_range_sound hp hf12
+      simp only [MutValue.field.injEq] at hb1Eq hb2Eq; subst hb1Eq; subst hb2Eq
+      obtain ⟨_, _, hc3, hr2⟩ := evalExpr_seq_inv hr1
+      obtain ⟨_, _, hv3, hf3⟩ := evalExpr_call1_inv hc3
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+      obtain ⟨rfl, _, n3, hn3, hb3Eq⟩ := u8_range_sound hp hf3
+      simp only [MutValue.field.injEq] at hb3Eq; subst hb3Eq
+      obtain ⟨_, _, _, hc0, hp0, hr3⟩ := evalExpr_letTuple_inv hr2
+      obtain ⟨_, _, _, _, hv0, hvm, hfb⟩ := evalExpr_call2_inv hc0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv0 rfl
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvm rfl
+      obtain ⟨rfl, n0, mN, hn0, hmN, hb0Eq, hmEq, hresB⟩ := u8_bitops_sound hp hfb
+      simp only [MutValue.field.injEq] at hb0Eq hmEq; subst hb0Eq
+      have hmNat : w.bits - 1 = mN := sc.inj (by unfold castBound; omega)
+        (by unfold castBound; omega) hmEq
+      simp only [MutValue.tuple.injEq] at hresB; subst hresB
+      simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
+        List.cons_append, List.nil_append, Option.some.injEq] at hp0; subst hp0
+      obtain ⟨_, _, hass, hret⟩ := evalExpr_seq_inv hr3
+      obtain ⟨_, _, _, hlx, hrx, heqxy, _⟩ := evalExpr_assertEq_inv hass
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlx rfl
+      obtain ⟨rfl, rfl⟩ := evalExpr_byte4_inv rfl rfl rfl rfl hrx
+      simp only [MutValue.field.injEq] at heqxy
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hret rfl
+      have hblN : b % 2 ^ 32 = n0 + 2 ^ 8 * (n1 + 256 * n2 + 65536 * n3) := by
+        apply sc.inj (by have := hb.lo_lt; unfold castBound; omega) (by unfold castBound; omega)
+        rw [hb.2.1] at heqxy; rw [heqxy]; push_cast; ring
+      have handEq : (b % 2 ^ 32) &&& mN = n0 &&& mN := by
+        have hm0 : mN = mN + 2 ^ 8 * 0 := by omega
+        rw [hblN, hm0, land_limb_combine (w := 8) hn0 hmN]
+        simp
+      exact ⟨rfl, by rw [← handEq, ← hmNat, mod_limb_and_bits_sub_one]⟩
+  obtain ⟨rfl, rfl⟩ := hkEq
+  exact ⟨b0, b1, b2, b3, hcont⟩
+
 theorem p_u64_shl_wrap_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     (w : IxCC.Src.Width)
     {a_lo a_hi b_lo b_hi : F} {a b : Nat}
@@ -4528,38 +6887,25 @@ theorem p_u64_shl_wrap_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Sm
   have hbody := evalFn_fn_inv (hp.hasFn pU64ShlWrap (by simp [primFunctions])) hev
   simp only [pU64ShlWrap, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨_, _, _, hcb, hpb, hr1⟩ := evalExpr_letTuple_inv hbody
-  obtain ⟨_, _, _, _, hv1, hv2, hfb⟩ := evalExpr_call2_inv hcb
+  obtain ⟨_, _, _, _, hr1⟩ := evalExpr_shift_mask_inv hp sc w hb hbody
+  obtain ⟨_, _, _, hcs, hps, hret⟩ := evalExpr_letTuple_inv hr1
+  obtain ⟨_, _, _, _, _, _, hv1, hv2, hv3, hfs⟩ := evalExpr_call3_inv hcs
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, bl, mN, hbl, hmN, hblEq, hmEq, hresB⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfb
-  have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.1.symm.trans hblEq)
-  have hmNat : w.bits - 1 = mN := sc.inj (by cases w <;> unfold castBound <;> decide)
-    (by unfold limbLimit castBound at *; omega) hmEq
-  simp only [MutValue.tuple.injEq] at hresB; subst hresB
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hpb; subst hpb
-  obtain ⟨_, _, _, hcp, hpp, hcm⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, hvk, hfp⟩ := evalExpr_call1_inv hcp
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvk rfl
-  obtain ⟨rfl, k, hk, hkEq, p_lo, p_hi, hresP, hpU⟩ := evalFn_store_eq (p_u64_pow2_sound hp) hfp
-  have hkEqN : bl &&& mN = k := sc.inj
-    (by have : bl &&& mN < limbLimit := lt_of_le_of_lt Nat.and_le_left hbl
-        unfold limbLimit castBound at *; omega)
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+  obtain ⟨rfl, k, hk, hkEq, r_lo, r_hi, hresS, hu⟩ :=
+    evalFn_store_eq (p_u64_shl_k_sound hp sc ha) hfs
+  have hkMod : b % w.bits = k := sc.inj
+    (by cases w <;> exact lt_of_lt_of_le (Nat.mod_lt b (by decide)) (by unfold castBound; decide))
     (by unfold castBound; omega) hkEq
-  have hkMod : k = b % w.bits := by
-    rw [← hkEqN, ← hblN, ← hmNat, mod_limb_and_bits_sub_one]
   subst hkMod
-  simp only [MutValue.tuple.injEq] at hresP; subst hresP
+  simp only [MutValue.tuple.injEq] at hresS; subst hresS
   simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hpp; subst hpp
-  obtain ⟨_, _, _, _, _, _, _, _, hm1, hm2, hm3, hm4, hfm⟩ := evalExpr_call4_inv hcm
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm1 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm2 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm3 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hm4 rfl
-  obtain ⟨rfl, rfl, r_lo, r_hi, rfl, hu⟩ := p_u64_mul_wrap_sound hp sc ha hpU hfm
+    List.cons_append, List.nil_append, Option.some.injEq] at hps; subst hps
+  obtain ⟨t1, t2, _, ht1, ht2, rfl⟩ := evalExpr_tuple2_inv hret
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq ht1 rfl
+  obtain ⟨rfl, hst⟩ := evalExpr_var_eq ht2 rfl
+  cases hst
   rw [← Nat.shiftLeft_eq] at hu
   exact ⟨rfl, rfl, r_lo, r_hi, rfl, hu⟩
 
@@ -4577,38 +6923,16 @@ theorem p_u64_shr_wrap_sound {prog : MutProgram F} (hp : HasPrims prog) (sc : Sm
   have hbody := evalFn_fn_inv (hp.hasFn pU64ShrWrap (by simp [primFunctions])) hev
   simp only [pU64ShrWrap, MutFunction.map, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil,
     List.zip_cons_cons, List.zip_nil_right] at hbody
-  obtain ⟨_, _, _, hcb, hpb, hr1⟩ := evalExpr_letTuple_inv hbody
-  obtain ⟨_, _, _, _, hv1, hv2, hfb⟩ := evalExpr_call2_inv hcb
+  obtain ⟨_, _, _, _, hr1⟩ := evalExpr_shift_mask_inv hp sc w hb hbody
+  obtain ⟨_, _, _, _, _, _, hv1, hv2, hv3, hfs⟩ := evalExpr_call3_inv hr1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv1 rfl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv2 rfl
-  obtain ⟨rfl, bl, mN, hbl, hmN, hblEq, hmEq, hresB⟩ := evalFn_store_eq (p_u32_bitops_sound hp) hfb
-  have hblN : b % 2 ^ 32 = bl := sc.inj (by have := hb.lo_lt; unfold castBound; omega)
-    (by unfold limbLimit castBound at *; omega) (hb.2.1.symm.trans hblEq)
-  have hmNat : w.bits - 1 = mN := sc.inj (by cases w <;> unfold castBound <;> decide)
-    (by unfold limbLimit castBound at *; omega) hmEq
-  simp only [MutValue.tuple.injEq] at hresB; subst hresB
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hpb; subst hpb
-  obtain ⟨_, _, _, hcp, hpp, hcd⟩ := evalExpr_letTuple_inv hr1
-  obtain ⟨_, _, hvk, hfp⟩ := evalExpr_call1_inv hcp
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hvk rfl
-  obtain ⟨rfl, k, hk, hkEq, p_lo, p_hi, hresP, hpU⟩ := evalFn_store_eq (p_u64_pow2_sound hp) hfp
-  have hkEqN : bl &&& mN = k := sc.inj
-    (by have : bl &&& mN < limbLimit := lt_of_le_of_lt Nat.and_le_left hbl
-        unfold limbLimit castBound at *; omega)
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hv3 rfl
+  obtain ⟨rfl, rfl, k, hk, hkEq, r_lo, r_hi, rfl, hu⟩ := p_u64_shr_k_sound hp sc ha hfs
+  have hkMod : b % w.bits = k := sc.inj
+    (by cases w <;> exact lt_of_lt_of_le (Nat.mod_lt b (by decide)) (by unfold castBound; decide))
     (by unfold castBound; omega) hkEq
-  have hkMod : k = b % w.bits := by
-    rw [← hkEqN, ← hblN, ← hmNat, mod_limb_and_bits_sub_one]
   subst hkMod
-  simp only [MutValue.tuple.injEq] at hresP; subst hresP
-  simp only [MutPattern.bindingsList, MutPattern.bindings, bind, Option.bind, pure,
-    List.cons_append, List.nil_append, Option.some.injEq] at hpp; subst hpp
-  obtain ⟨_, _, _, _, _, _, _, _, hd1, hd2, hd3, hd4, hfd⟩ := evalExpr_call4_inv hcd
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd1 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd2 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd3 rfl
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hd4 rfl
-  obtain ⟨rfl, rfl, _, ⟨r_lo, r_hi, rfl, hu⟩, _⟩ := p_div_sound hp sc ha hpU hfd
   rw [← Nat.shiftRight_eq_div_pow] at hu
   exact ⟨rfl, rfl, r_lo, r_hi, rfl, hu⟩
 
@@ -4617,12 +6941,12 @@ end Soundness
 
 /-! ## Executable `MutHintProvider` & Completeness (`primHints_valid`) -/
 
-/-- Host hint dispatcher covering all 14 `PrimSpec` hint channels, parameterized by a
-canonical field-to-`Nat` decoder `toNat`:
+/-- Host hint dispatcher covering all 17 `PrimSpec` hint channels (15 active + 2 legacy),
+parameterized by a canonical field-to-`Nat` decoder `toNat`:
 - `"prim.range16"` (`x` → `(b0, b1)`)
-- `"prim.split16"` (`x` → `(lo16, hi16)`)
+- `"prim.split16"` (`x` → `(lo16, hi16)`, legacy)
 - `"prim.range31"` (`x` → `(b0, b1, b2, b3)` with `b3 < 128`)
-- `"prim.range32"` (`x` → `(b0, b1, b2, b3)` with `b3 < 256`; also used by `p_mask8`)
+- `"prim.range32"` (`x` → `(b0, b1, b2, b3)` with `b3 < 256`; also used by `p_split16`, `p_mask8`, `p_u64_shl_wrap`, `p_u64_shr_wrap`)
 - `"prim.sub31"` (`(a, b)` → `(lt, diff)`)
 - `"prim.blt31"` (`(a, b)` → `(lt, diff)`)
 - `"prim.u64_of_field"` (`x` → `(lo, hi)` with `hi < 2^31`)
@@ -4630,9 +6954,12 @@ canonical field-to-`Nat` decoder `toNat`:
 - `"prim.u64_sub_b"` (`(a_lo, a_hi, b_lo, b_hi)` → `(r_lo, br0, r_hi, br1)`)
 - `"prim.u64_mul_w"` (`(a_lo, a_hi, b_lo, b_hi)` → `(r_lo, k1, r_hi, k2)`)
 - `"prim.u64_divmod"` (`(a_lo, a_hi, b_lo, b_hi)` → `(q_lo, q_hi, r_lo, r_hi)`)
-- `"prim.u8_bitops"` (`(a, b)` → `(a0, a1, b0, b1)` nibbles)
-- `"prim.u32_bitops"` (`(a, b)` → `(a0, a1, a2, a3, b0, b1, b2, b3)` bytes)
+- `"prim.u8_bitops"` (`(a, b)` → `(a0, a1, b0, b1)` nibbles, legacy)
+- `"prim.u32_bitops"` (`(a, b)` → `(a0, a1, a2, a3, b0, b1, b2, b3)` bytes; also used by `p_land32`, `p_lor32`, `p_xor32`)
 - `"prim.u64_pow2"` (`k` → `hi_half ∈ {0, 1}`)
+- `"prim.u64_shr_k"` (`(a_lo, a_hi, k)` → `(hi_half, q0, r0, q1, r1)`)
+- `"prim.u64_shl_k"` (`(a_lo, a_hi, k)` → `(hi_half, lo_keep, lo_carry, hi_keep, hi_ovf)`)
+- `"prim.u32_ge64"` (`b` → `ge64 ∈ {0, 1}`)
 -/
 def primDispatcherWith {F : Type} [NatCast F] (toNat : F → Nat) : MutHintDispatcher F
   | "prim.range16", .field x =>
@@ -4745,6 +7072,61 @@ def primDispatcherWith {F : Type} [NatCast F] (toNat : F → Nat) : MutHintDispa
   | "prim.u64_pow2", .field k =>
       let kn := toNat k
       .ok (.field ((if kn < 32 then 0 else 1 : Nat) : F))
+  | "prim.u64_shr_k", .tuple [.field a_lo, .field a_hi, .field k] =>
+      let al := toNat a_lo
+      let ah := toNat a_hi
+      let kn := toNat k
+      if kn < 32 then
+        let p := 2 ^ kn
+        .ok (.tuple [
+          .field ((0 : Nat) : F),
+          .field ((al / p : Nat) : F), .field ((al % p : Nat) : F),
+          .field ((ah / p : Nat) : F), .field ((ah % p : Nat) : F)
+        ])
+      else
+        let m := (kn - 32) % 32
+        let p := 2 ^ m
+        .ok (.tuple [
+          .field ((1 : Nat) : F),
+          .field ((0 : Nat) : F), .field ((0 : Nat) : F),
+          .field ((ah / p : Nat) : F), .field ((ah % p : Nat) : F)
+        ])
+  | "prim.u64_shl_k", .tuple [.field a_lo, .field a_hi, .field k] =>
+      let al := toNat a_lo
+      let ah := toNat a_hi
+      let kn := toNat k
+      if kn < 32 then
+        if kn == 0 then
+          .ok (.tuple [
+            .field ((0 : Nat) : F),
+            .field ((al : Nat) : F), .field ((0 : Nat) : F),
+            .field ((ah : Nat) : F), .field ((0 : Nat) : F)
+          ])
+        else
+          let pc := 2 ^ (32 - kn)
+          .ok (.tuple [
+            .field ((0 : Nat) : F),
+            .field ((al % pc : Nat) : F), .field ((al / pc : Nat) : F),
+            .field ((ah % pc : Nat) : F), .field ((ah / pc : Nat) : F)
+          ])
+      else
+        let m := (kn - 32) % 32
+        if m == 0 then
+          .ok (.tuple [
+            .field ((1 : Nat) : F),
+            .field ((al : Nat) : F), .field ((0 : Nat) : F),
+            .field ((0 : Nat) : F), .field ((0 : Nat) : F)
+          ])
+        else
+          let pc := 2 ^ (32 - m)
+          .ok (.tuple [
+            .field ((1 : Nat) : F),
+            .field ((al % pc : Nat) : F), .field ((al / pc : Nat) : F),
+            .field ((0 : Nat) : F), .field ((0 : Nat) : F)
+          ])
+  | "prim.u32_ge64", .field b =>
+      let bn := toNat b
+      .ok (.field ((if bn < 64 then 0 else 1 : Nat) : F))
   | _, _ => .error .unavailable
 
 /-- Checked `MutHintProvider` for any field `F` and enum declarations `decls`. -/
@@ -5011,6 +7393,150 @@ private theorem EvalOk.match_arm1_wild {prog : MutProgram F} {hints : MutHintPro
     simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
       List.nil_append, hb fuel (by omega)]
 
+private theorem EvalOk.match_arm2_lit {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 body1 body2 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 c2 x : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.field x) k1)
+    (hne0 : c0 ≠ x) (hne1 : c1 ≠ x) (heq : c2 = x)
+    (hb : EvalOk prog hints natDec locals body2 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.literal c0, body0) :: (.literal c1, body1) :: (.literal c2, body2) :: rest))
+      s res (max k1 k2 + 1) := by
+  subst heq
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hsel : selectArm (.field c2 : MutSourceValue F)
+        ((.literal c0, body0) :: (.literal c1, body1) :: (.literal c2, body2) :: rest) =
+        some ([], body2) := by
+      simp [selectArm, MutPattern.bindings, hne0, hne1]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
+private theorem EvalOk.match_arm3_wild {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 body1 body2 body3 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 c2 x : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.field x) k1)
+    (hne0 : c0 ≠ x) (hne1 : c1 ≠ x) (hne2 : c2 ≠ x)
+    (hb : EvalOk prog hints natDec locals body3 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.literal c0, body0) :: (.literal c1, body1) :: (.literal c2, body2) ::
+        (.wildcard, body3) :: rest))
+      s res (max k1 k2 + 1) := by
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hsel : selectArm (.field x : MutSourceValue F)
+        ((.literal c0, body0) :: (.literal c1, body1) :: (.literal c2, body2) ::
+         (.wildcard, body3) :: rest) = some ([], body3) := by
+      simp [selectArm, MutPattern.bindings, hne0, hne1, hne2]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
+private theorem EvalOk.match_tuple2_arm0 {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 x0 x1 : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.tuple [.field x0, .field x1]) k1)
+    (heq0 : c0 = x0) (heq1 : c1 = x1)
+    (hb : EvalOk prog hints natDec locals body0 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.tuple [.literal c0, .literal c1], body0) :: rest)) s res
+      (max k1 k2 + 1) := by
+  subst heq0; subst heq1
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hsel : selectArm (.tuple [.field c0, .field c1] : MutSourceValue F)
+        ((.tuple [.literal c0, .literal c1], body0) :: rest) = some ([], body0) := by
+      simp [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
+private theorem EvalOk.match_tuple2_arm1_wild {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 body1 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 x0 x1 : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.tuple [.field x0, .field x1]) k1)
+    (hne : c0 ≠ x0 ∨ c1 ≠ x1)
+    (hb : EvalOk prog hints natDec locals body1 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.tuple [.literal c0, .literal c1], body0) :: (.wildcard, body1) :: rest))
+      s res (max k1 k2 + 1) := by
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hnone : MutPattern.bindings (.tuple [.literal c0, .literal c1])
+        (.tuple [.field x0, .field x1] : MutSourceValue F) = none := by
+      rcases hne with h0 | h1
+      · simp [MutPattern.bindings, MutPattern.bindingsList, h0]
+      · by_cases h0 : c0 = x0
+        · simp [MutPattern.bindings, MutPattern.bindingsList, h0, h1]
+        · simp [MutPattern.bindings, MutPattern.bindingsList, h0]
+    have hsel : selectArm (.tuple [.field x0, .field x1] : MutSourceValue F)
+        ((.tuple [.literal c0, .literal c1], body0) :: (.wildcard, body1) :: rest) =
+        some ([], body1) := by
+      simp [selectArm, hnone, MutPattern.bindings]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
+private theorem EvalOk.match_tuple3_arm0 {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 c2 x0 x1 x2 : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.tuple [.field x0, .field x1, .field x2]) k1)
+    (heq0 : c0 = x0) (heq1 : c1 = x1) (heq2 : c2 = x2)
+    (hb : EvalOk prog hints natDec locals body0 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.tuple [.literal c0, .literal c1, .literal c2], body0) :: rest)) s res
+      (max k1 k2 + 1) := by
+  subst heq0; subst heq1; subst heq2
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hsel : selectArm (.tuple [.field c0, .field c1, .field c2] : MutSourceValue F)
+        ((.tuple [.literal c0, .literal c1, .literal c2], body0) :: rest) = some ([], body0) := by
+      simp [selectArm, MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
+private theorem EvalOk.match_tuple3_arm1_wild {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {scrut body0 body1 : MutExpr F} {rest : List (MutPattern F × MutExpr F)}
+    {c0 c1 c2 x0 x1 x2 : F} {res : MutSourceValue F} {k1 k2 : Nat}
+    (hs : EvalOk prog hints natDec locals scrut s (.tuple [.field x0, .field x1, .field x2]) k1)
+    (hne : c0 ≠ x0 ∨ c1 ≠ x1 ∨ c2 ≠ x2)
+    (hb : EvalOk prog hints natDec locals body1 s res k2) :
+    EvalOk prog hints natDec locals
+      (.matchValue scrut ((.tuple [.literal c0, .literal c1, .literal c2], body0) ::
+        (.wildcard, body1) :: rest))
+      s res (max k1 k2 + 1) := by
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    have hnone : MutPattern.bindings (.tuple [.literal c0, .literal c1, .literal c2])
+        (.tuple [.field x0, .field x1, .field x2] : MutSourceValue F) = none := by
+      by_cases h0 : c0 = x0
+      · by_cases h1 : c1 = x1
+        · have h2 : c2 ≠ x2 := by rcases hne with hc | hc | hc <;> first | exact absurd h0 hc | exact absurd h1 hc | exact hc
+          simp [MutPattern.bindings, MutPattern.bindingsList, h0, h1, h2]
+        · simp [MutPattern.bindings, MutPattern.bindingsList, h0, h1]
+      · simp [MutPattern.bindings, MutPattern.bindingsList, h0]
+    have hsel : selectArm (.tuple [.field x0, .field x1, .field x2] : MutSourceValue F)
+        ((.tuple [.literal c0, .literal c1, .literal c2], body0) :: (.wildcard, body1) :: rest) =
+        some ([], body1) := by
+      simp [selectArm, hnone, MutPattern.bindings]
+    simp only [evalExprWith, bind, StateT.bind, Except.bind, hs fuel (by omega), hsel,
+      List.nil_append, hb fuel (by omega)]
+
 private theorem EvalOk.call1 {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
     {name : String} {e1 : MutExpr F} {v1 res : MutSourceValue F}
@@ -5043,6 +7569,25 @@ private theorem EvalOk.call2 {prog : MutProgram F} {hints : MutHintProvider F pr
     simp only [evalExprWith, List.mapM_cons, List.mapM_nil, bind, StateT.bind, Except.bind,
       pure, StateT.pure, Except.pure, h1 fuel (by omega), h2 fuel (by omega),
       MutEvaluation.lift_apply, hprep, Except.map, hb fuel (by omega)]
+
+private theorem EvalOk.call3 {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {name : String} {e1 e2 e3 : MutExpr F} {v1 v2 v3 res : MutSourceValue F}
+    {bs : MutEnvironment F Nat} {body : MutExpr F} {k1 k2 k3 kb : Nat}
+    (h1 : EvalOk prog hints natDec locals e1 s v1 k1)
+    (h2 : EvalOk prog hints natDec locals e2 s v2 k2)
+    (h3 : EvalOk prog hints natDec locals e3 s v3 k3)
+    (hprep : prepareCall prog name [v1, v2, v3] = .ok (bs, body))
+    (hb : EvalOk prog hints natDec bs body s res kb) :
+    EvalOk prog hints natDec locals (.call name [e1, e2, e3]) s res
+      (max (max k1 (max k2 k3)) kb + 1) := by
+  intro fuel hf
+  cases fuel with
+  | zero => omega
+  | succ fuel =>
+    simp only [evalExprWith, List.mapM_cons, List.mapM_nil, bind, StateT.bind, Except.bind,
+      pure, StateT.pure, Except.pure, h1 fuel (by omega), h2 fuel (by omega),
+      h3 fuel (by omega), MutEvaluation.lift_apply, hprep, Except.map, hb fuel (by omega)]
 
 private theorem EvalOk.call4 {prog : MutProgram F} {hints : MutHintProvider F prog.enums}
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
@@ -5184,40 +7729,79 @@ private theorem prepareCall_u7_range {prog : MutProgram F} (hp : HasPrims prog)
     MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
     hfind, MutConstant.toExpr, bind, Except.bind, pure, Except.pure]
 
-private theorem prepareCall_nibble_bitops {prog : MutProgram F} (hp : HasPrims prog)
-    (sc : SmallCast F) {a b : Nat} (ha : a < 16) (hb : b < 16) :
-    prepareCall prog "nibble_bitops" ([.field (a : F), .field (b : F)] : List (MutSourceValue F)) =
+private theorem find?_zip_map {α β γ : Type} [DecidableEq β]
+    (l : List α) (f : α → β) (g : α → γ) (x : α) (hx : x ∈ l)
+    (hinj : ∀ y ∈ l, f y = f x → g y = g x) :
+    ((l.map f).zip (l.map g)).find?
+      (fun row => decide (row.1 = f x)) = some (f x, g x) := by
+  have hmem : (f x, g x) ∈ (l.map f).zip (l.map g) := by
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
+    rw [List.mem_iff_getElem]
+    exact ⟨i, by simp [hi], by simp⟩
+  cases h : ((l.map f).zip (l.map g)).find?
+      (fun row => decide (row.1 = f x)) with
+  | none =>
+    have hf := (List.find?_eq_none.mp h) (f x, g x) hmem
+    simp at hf
+  | some pair =>
+    obtain ⟨y, hy, hpEq⟩ := mem_zip_map l f g (List.mem_of_find?_eq_some h)
+    have hpred : pair.1 = f x := by simpa using List.find?_some h
+    subst hpEq
+    simp only at hpred
+    have hgy : g y = g x := hinj y hy hpred
+    rw [hpred, hgy]
+
+private theorem prepareCall_u8_pair_range {prog : MutProgram F} (hp : HasPrims prog)
+    {b0 b1 : Nat} (hb0 : b0 < 256) (hb1 : b1 < 256) :
+    prepareCall prog "u8_pair_range" ([.field (b0 : F), .field (b1 : F)] : List (MutSourceValue F)) =
+      .ok ([], .tuple []) := by
+  have hfind : (prog.mapRows u8PairRangeMap).find?
+      (fun row => decide (row.1 = (.tuple [.field (b0 : F), .field (b1 : F)] : MutConstant F))) =
+      some ((.tuple [.field (b0 : F), .field (b1 : F)] : MutConstant F),
+            (.tuple [] : MutConstant F)) := by
+    simp only [MutProgram.mapRows, u8PairRangeMap, hp.u8PairInTable, hp.u8PairUnitOutTable,
+      mapTable, u8PairInTable, u8PairUnitOutTable, u8PairInRows, u8PairUnitOutRows,
+      List.map_map, Function.comp_def, MutConstant.map, List.map_cons, List.map_nil]
+    exact find?_zip_map u8Pairs
+      (fun p => (.tuple [.field (p.1 : F), .field (p.2 : F)] : MutConstant F))
+      (fun _ => (.tuple [] : MutConstant F))
+      (b0, b1) (mem_u8Pairs.mpr ⟨hb0, hb1⟩) (fun _ _ _ => rfl)
+  simp [prepareCall, hp.u8PairRangeNotFn, lookupMap, hp.u8PairRangeMap,
+    show u8PairRangeMap.params = [("b0", .field), ("b1", .field)] from rfl,
+    show u8PairRangeMap.result = .tuple [] from rfl,
+    MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
+    hfind, MutConstant.toExpr, bind, Except.bind, pure, Except.pure]
+
+private theorem prepareCall_u8_bitops {prog : MutProgram F} (hp : HasPrims prog)
+    (sc : SmallCast F) {a b : Nat} (ha : a < 256) (hb : b < 256) :
+    prepareCall prog "u8_bitops" ([.field (a : F), .field (b : F)] : List (MutSourceValue F)) =
       .ok ([], .tuple [.literal ((a &&& b : Nat) : F), .literal ((a ||| b : Nat) : F),
                        .literal ((a ^^^ b : Nat) : F)]) := by
-  let idx := 16 * a + b
-  have hidx : idx < 256 := by omega
-  have hdiv : idx / 16 = a := by omega
-  have hmod : idx % 16 = b := by omega
-  have hfind : (prog.mapRows nibbleBitopsMap).find?
+  have hfind : (prog.mapRows u8BitopsMap).find?
       (fun row => decide (row.1 = (.tuple [.field (a : F), .field (b : F)] : MutConstant F))) =
       some ((.tuple [.field (a : F), .field (b : F)] : MutConstant F),
             (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
                      .field ((a ^^^ b : Nat) : F)] : MutConstant F)) := by
-    simp only [MutProgram.mapRows, nibbleBitopsMap, hp.nibbleInTable, hp.nibbleOutTable, mapTable,
-      nibbleBitopsInTable, nibbleBitopsOutTable, nibbleBitopsInRows, nibbleBitopsOutRows,
+    simp only [MutProgram.mapRows, u8BitopsMap, hp.u8PairInTable, hp.u8BitopsOutTable, mapTable,
+      u8PairInTable, u8BitopsOutTable, u8PairInRows, u8BitopsOutRows,
       List.map_map, Function.comp_def, MutConstant.map, List.map_cons, List.map_nil]
-    have h := find?_zip_map_range
-      (fun i => (.tuple [.field ((i / 16 : Nat) : F), .field ((i % 16 : Nat) : F)] : MutConstant F))
-      (fun i => (.tuple [.field (((i / 16) &&& (i % 16) : Nat) : F),
-                         .field (((i / 16) ||| (i % 16) : Nat) : F),
-                         .field (((i / 16) ^^^ (i % 16) : Nat) : F)] : MutConstant F))
-      256 idx hidx (by
-        intro i hi heq
+    exact find?_zip_map u8Pairs
+      (fun p => (.tuple [.field (p.1 : F), .field (p.2 : F)] : MutConstant F))
+      (fun p => (.tuple [.field ((p.1 &&& p.2 : Nat) : F),
+                         .field ((p.1 ||| p.2 : Nat) : F),
+                         .field ((p.1 ^^^ p.2 : Nat) : F)] : MutConstant F))
+      (a, b) (mem_u8Pairs.mpr ⟨ha, hb⟩) (by
+        intro ⟨p1, p2⟩ hpMem heq
+        rw [mem_u8Pairs] at hpMem
         simp only [MutValue.tuple.injEq, List.cons.injEq, MutValue.field.injEq, and_true] at heq
-        have h1 : i / 16 = idx / 16 :=
+        have h1 : p1 = a :=
           sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.1
-        have h2 : i % 16 = idx % 16 :=
+        have h2 : p2 = b :=
           sc.inj (by unfold castBound; omega) (by unfold castBound; omega) heq.2
-        omega)
-    simpa only [hdiv, hmod] using h
-  simp [prepareCall, hp.nibbleNotFn, lookupMap, hp.nibbleMap,
-    show nibbleBitopsMap.params = [("a", .field), ("b", .field)] from rfl,
-    show nibbleBitopsMap.result = ty3 from rfl, ty3,
+        subst h1; subst h2; rfl)
+  simp [prepareCall, hp.u8BitopsNotFn, lookupMap, hp.u8BitopsMap,
+    show u8BitopsMap.params = [("a", .field), ("b", .field)] from rfl,
+    show u8BitopsMap.result = ty3 from rfl, ty3,
     MutValue.type, MutValue.wellFormed, MutValue.toConstant?, MutValue.hasType,
     hfind, MutConstant.toExpr, bind, Except.bind, pure, Except.pure]
 
@@ -5258,16 +7842,26 @@ private theorem EvalOk.u7_range {prog : MutProgram F} (hp : HasPrims prog)
     EvalOk prog hints natDec locals (.call "u7_range" [e]) s (.tuple []) (k + 2) :=
   (EvalOk.call1 he (prepareCall_u7_range hp hn) EvalOk.unit).mono (by omega)
 
-private theorem EvalOk.nibble_bitops {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+private theorem EvalOk.u8_pair_range {prog : MutProgram F} (hp : HasPrims prog)
+    {hints : MutHintProvider F prog.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat} {s : MutStore F} {e0 e1 : MutExpr F} {k0 k1 b0 b1 : Nat}
+    (h0 : EvalOk prog hints natDec locals e0 s (.field (b0 : F)) k0)
+    (h1 : EvalOk prog hints natDec locals e1 s (.field (b1 : F)) k1)
+    (hb0 : b0 < 256) (hb1 : b1 < 256) :
+    EvalOk prog hints natDec locals (.call "u8_pair_range" [e0, e1]) s (.tuple [])
+      (max k0 k1 + 2) :=
+  (EvalOk.call2 h0 h1 (prepareCall_u8_pair_range hp hb0 hb1) EvalOk.unit).mono (by omega)
+
+private theorem EvalOk.u8_bitops {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {hints : MutHintProvider F prog.enums} {natDec : MutNatDecoder F}
     {locals : MutEnvironment F Nat} {s : MutStore F} {ea eb : MutExpr F} {ka kb a b : Nat}
     (hea : EvalOk prog hints natDec locals ea s (.field (a : F)) ka)
     (heb : EvalOk prog hints natDec locals eb s (.field (b : F)) kb)
-    (ha : a < 16) (hb : b < 16) :
-    EvalOk prog hints natDec locals (.call "nibble_bitops" [ea, eb]) s
+    (ha : a < 256) (hb : b < 256) :
+    EvalOk prog hints natDec locals (.call "u8_bitops" [ea, eb]) s
       (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
                .field ((a ^^^ b : Nat) : F)]) (max ka kb + 3) :=
-  (EvalOk.call2 hea heb (prepareCall_nibble_bitops hp sc ha hb)
+  (EvalOk.call2 hea heb (prepareCall_u8_bitops hp sc ha hb)
     (EvalOk.tuple3 (EvalOk.lit _) (EvalOk.lit _) (EvalOk.lit _))).mono (by omega)
 
 private theorem EvalOk.pow2_u32 {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
@@ -5296,6 +7890,18 @@ private theorem prepareCall_fn2 {prog : MutProgram F} (hp : HasPrims prog)
   simp [prepareCall, hp.hasFn func hfunc, MutFunction.map, hparams, MutValue.type,
     bind, Except.bind, pure, Except.pure]
 
+private theorem prepareCall_fn3 {prog : MutProgram F} (hp : HasPrims prog)
+    (func : MutFunction Nat) (hfunc : func ∈ primFunctions)
+    {p1 p2 p3 : String}
+    (hparams : func.params = [(p1, .field), (p2, .field), (p3, .field)])
+    (v1 v2 v3 : F) :
+    prepareCall prog func.name
+      ([.field v1, .field v2, .field v3] : List (MutSourceValue F)) =
+      .ok ([(p1, .field v1), (p2, .field v2), (p3, .field v3)],
+           func.body.map Nat.cast) := by
+  simp [prepareCall, hp.hasFn func hfunc, MutFunction.map, hparams, MutValue.type,
+    bind, Except.bind, pure, Except.pure]
+
 private theorem prepareCall_fn4 {prog : MutProgram F} (hp : HasPrims prog)
     (func : MutFunction Nat) (hfunc : func ∈ primFunctions)
     {p1 p2 p3 p4 : String}
@@ -5320,7 +7926,7 @@ private theorem prepareCall_fn5 {prog : MutProgram F} (hp : HasPrims prog)
   simp [prepareCall, hp.hasFn func hfunc, MutFunction.map, hparams, MutValue.type,
     bind, Except.bind, pure, Except.pure]
 
-/-! ### Forward Completeness of All 42 Pure Helpers -/
+/-! ### Forward Completeness of All 47 Pure Helpers -/
 
 private theorem evalOk_range16_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5343,10 +7949,9 @@ private theorem evalOk_range16_body {prog : MutProgram F} (hp : HasPrims prog)
   refine (EvalOk.letVal (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F))])
     (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb0)
-      (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb1)
-        (EvalOk.assertEq_field (EvalOk.var rfl)
-          (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hsum)))).mono (by decide)
+    (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb0 hb1)
+      (EvalOk.assertEq_field (EvalOk.var rfl)
+        (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hsum))).mono (by decide)
 
 private theorem evalOk_range16_call {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5364,31 +7969,45 @@ private theorem evalOk_split16_body {prog : MutProgram F} (hp : HasPrims prog)
     EvalOk prog (primHintsWith toNat prog.enums) natDec [("x", .field (x : F))]
       (pSplit16.body.map Nat.cast) s
       (.tuple [.field ((x % 65536 : Nat) : F), .field ((x / 65536 : Nat) : F)]) 13 := by
-  have hlo : x % 65536 < 2 ^ 16 := Nat.mod_lt _ (by decide)
-  have hhi : x / 65536 < 2 ^ 16 := by unfold limbLimit at hx; omega
-  have hmodHi : (x / 65536) % 65536 = x / 65536 := Nat.mod_eq_of_lt hhi
+  let b0 := x % 256; let b1 := (x / 256) % 256
+  let b2 := (x / 65536) % 256; let b3 := (x / 16777216) % 256
+  have hb0 : b0 < 256 := Nat.mod_lt _ (by decide)
+  have hb1 : b1 < 256 := Nat.mod_lt _ (by decide)
+  have hb2 : b2 < 256 := Nat.mod_lt _ (by decide)
+  have hb3 : b3 < 256 := Nat.mod_lt _ (by decide)
+  have hloEq : (b0 : F) + ((256 : Nat) : F) * (b1 : F) = ((x % 65536 : Nat) : F) := by
+    have : b0 + 256 * b1 = x % 65536 := by dsimp [b0, b1]; omega
+    rw [← this]; push_cast; ring
+  have hhiEq : (b2 : F) + ((256 : Nat) : F) * (b3 : F) = ((x / 65536 : Nat) : F) := by
+    have : b2 + 256 * b3 = x / 65536 := by dsimp [b2, b3]; unfold limbLimit at hx; omega
+    rw [← this]; push_cast; ring
   have hsum : (x : F) = ((x % 65536 : Nat) : F) + ((65536 : Nat) : F) * ((x / 65536 : Nat) : F) := by
     have : x % 65536 + 65536 * (x / 65536) = x := by omega
     conv_lhs => rw [← this]
     push_cast; ring
-  have hhint : primHintsWith toNat prog.enums "prim.split16" (.field (x : F)) ty2 =
-      .ok ⟨.tuple [.field ((x % 65536 : Nat) : F), .field ((x / 65536 : Nat) : F)],
-        by simp [ty2, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+  have hhint : primHintsWith toNat prog.enums "prim.range32" (.field (x : F)) ty4 =
+      .ok ⟨.tuple [.field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)],
+        by simp [ty4, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
     simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
-      MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty2,
-      hto x (by unfold limbLimit castBound at *; omega), hmodHi,
+      MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty4,
+      hto x (by unfold limbLimit castBound at *; omega), b0, b1, b2, b3,
       bind, Except.bind, pure, Except.pure]
   simp only [pSplit16, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
   refine (EvalOk.letVal
-    (bs := [("lo16", .field ((x % 65536 : Nat) : F)), ("hi16", .field ((x / 65536 : Nat) : F))])
+    (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+            ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
     (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (evalOk_range16_call hp hto hlo (EvalOk.var rfl))
-      (EvalOk.seq (evalOk_range16_call hp hto hhi (EvalOk.var rfl))
-        (EvalOk.seq
-          (EvalOk.assertEq_field (EvalOk.var rfl)
-            (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hsum)
-          (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))))).mono (by decide)
+    (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb0 hb1)
+      (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb2 hb3)
+        (EvalOk.letBind
+          (by rw [← hloEq]; exact EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+          (EvalOk.letBind
+            (by rw [← hhiEq]; exact EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+            (EvalOk.seq
+              (EvalOk.assertEq_field (EvalOk.var rfl)
+                (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hsum)
+              (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))))))).mono (by decide)
 
 private theorem evalOk_split16_call {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5405,7 +8024,7 @@ private theorem evalOk_range31_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {x : Nat} (hx : x < rcLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec [("x", .field (x : F))]
-      (range31.body.map Nat.cast) s (.tuple []) 12 := by
+      (range31.body.map Nat.cast) s (.tuple []) 10 := by
   let b0 := x % 256; let b1 := (x / 256) % 256
   let b2 := (x / 65536) % 256; let b3 := (x / 16777216) % 128
   have hb0 : b0 < 256 := Nat.mod_lt _ (by decide)
@@ -5430,11 +8049,10 @@ private theorem evalOk_range31_body {prog : MutProgram F} (hp : HasPrims prog)
             ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
     (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb0)
-      (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb1)
-        (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb2)
-          (EvalOk.seq (EvalOk.u7_range hp (EvalOk.var rfl) hb3)
-            (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)))))).mono (by decide)
+    (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb0 hb1)
+      (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb2)
+        (EvalOk.seq (EvalOk.u7_range hp (EvalOk.var rfl) hb3)
+          (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum))))).mono (by decide)
 
 private theorem evalOk_range31_call {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5442,7 +8060,7 @@ private theorem evalOk_range31_call {prog : MutProgram F} (hp : HasPrims prog)
     {x k : Nat} (hx : x < rcLimit) {s : MutStore F}
     (he : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e s (.field (x : F)) k) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec locals
-      (.call "p_range31" [e]) s (.tuple []) (max k 12 + 1) :=
+      (.call "p_range31" [e]) s (.tuple []) (max k 10 + 1) :=
   EvalOk.call1 he (prepareCall_fn1 hp range31 (by simp [primFunctions]) rfl _)
     (evalOk_range31_body hp hto hx s)
 
@@ -5450,7 +8068,7 @@ private theorem evalOk_range32_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {x : Nat} (hx : x < limbLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec [("x", .field (x : F))]
-      (range32.body.map Nat.cast) s (.tuple []) 12 := by
+      (range32.body.map Nat.cast) s (.tuple []) 10 := by
   let b0 := x % 256; let b1 := (x / 256) % 256
   let b2 := (x / 65536) % 256; let b3 := (x / 16777216) % 256
   have hb0 : b0 < 256 := Nat.mod_lt _ (by decide)
@@ -5475,11 +8093,9 @@ private theorem evalOk_range32_body {prog : MutProgram F} (hp : HasPrims prog)
             ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
     (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb0)
-      (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb1)
-        (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb2)
-          (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb3)
-            (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)))))).mono (by decide)
+    (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb0 hb1)
+      (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb2 hb3)
+        (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)))).mono (by decide)
 
 private theorem evalOk_range32_call {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5487,9 +8103,48 @@ private theorem evalOk_range32_call {prog : MutProgram F} (hp : HasPrims prog)
     {x k : Nat} (hx : x < limbLimit) {s : MutStore F}
     (he : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e s (.field (x : F)) k) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec locals
-      (.call "p_range32" [e]) s (.tuple []) (max k 12 + 1) :=
+      (.call "p_range32" [e]) s (.tuple []) (max k 10 + 1) :=
   EvalOk.call1 he (prepareCall_fn1 hp range32 (by simp [primFunctions]) rfl _)
     (evalOk_range32_body hp hto hx s)
+
+/-- Reusable forward completeness lemma for the 4-step Euclidean division check block used in
+`p_u64_shr_k` and `p_u64_shl_k`:
+`p_range32(r); p_range32(p - 1 - r); p_range32(q); assertEq(x, r + q * p); body`. -/
+private theorem EvalOk.divpow_check {prog : MutProgram F} (hp : HasPrims prog)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {s : MutStore F}
+    {tag xName rName qName pName : String} {x r q p kb : Nat}
+    {body : MutExpr F} {res : MutSourceValue F}
+    (hx : locals.find? (·.1 == xName) = some (xName, .field (x : F)))
+    (hr : locals.find? (·.1 == rName) = some (rName, .field (r : F)))
+    (hq : locals.find? (·.1 == qName) = some (qName, .field (q : F)))
+    (hpv : locals.find? (·.1 == pName) = some (pName, .field (p : F)))
+    (hrLt : r < p) (hpLt : p < limbLimit) (hqLt : q < limbLimit)
+    (hEq : x = r + q * p)
+    (hbody : EvalOk prog (primHintsWith toNat prog.enums) natDec locals body s res kb) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals
+      (.letValue .wildcard (.call "p_range32" [.var rName])
+        (.letValue .wildcard (.call "p_range32"
+            [.binary .sub (.binary .sub (.var pName) (.literal ((1 : Nat) : F))) (.var rName)])
+          (.letValue .wildcard (.call "p_range32" [.var qName])
+            (.letValue .wildcard (.assertEq { message := some tag } (.var xName)
+                (.binary .add (.var rName) (.binary .mul (.var qName) (.var pName))))
+              body))))
+      s res (max kb 11 + 4) := by
+  have hr32 : r < limbLimit := lt_trans hrLt hpLt
+  have hd32 : p - 1 - r < limbLimit := by omega
+  have hdF : (p : F) - ((1 : Nat) : F) - (r : F) = ((p - 1 - r : Nat) : F) := by
+    have h1 : ((p - 1 - r : Nat) : F) + ((1 : Nat) : F) + (r : F) = (p : F) := by
+      rw [← Nat.cast_add, ← Nat.cast_add, show p - 1 - r + 1 + r = p by omega]
+    linear_combination -h1
+  have hEqF : (x : F) = (r : F) + (q : F) * (p : F) := by rw [hEq]; push_cast; ring
+  exact (EvalOk.seq (evalOk_range32_call hp hto hr32 (EvalOk.var hr))
+    (EvalOk.seq (evalOk_range32_call hp hto hd32
+        (by rw [← hdF]; exact EvalOk.sub (EvalOk.sub (EvalOk.var hpv) (EvalOk.lit _)) (EvalOk.var hr)))
+      (EvalOk.seq (evalOk_range32_call hp hto hqLt (EvalOk.var hq))
+        (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var hx)
+            (EvalOk.add (EvalOk.var hr) (EvalOk.mul (EvalOk.var hq) (EvalOk.var hpv))) hEqF)
+          hbody)))).mono (by omega)
 
 private theorem evalOk_add31_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -5682,7 +8337,7 @@ private theorem evalOk_field_of_u64_body {prog : MutProgram F} (hp : HasPrims pr
   refine (EvalOk.seq (evalOk_range31_call hp hto hhi (EvalOk.var rfl))
     (by rw [← hsum]; exact EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))).mono (by decide)
 
-private theorem evalOk_u64_add_c_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_add_c_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -5735,26 +8390,52 @@ private theorem evalOk_u64_add_c_body {prog : MutProgram F} (hp : HasPrims prog)
       hal, hah, hbl, hbh, r_lo, c_lo, r_hi, c_hi, s0, s1,
       bind, Except.bind, pure, Except.pure]
   simp only [pU64AddC, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal
-    (bs := [("r_lo", .field (r_lo : F)), ("c_lo", .field (c_lo : F)),
-            ("r_hi", .field (r_hi : F)), ("c_hi", .field (c_hi : F))])
-    (by simpa [MutConstant.toValue, MutValue.mapAddress] using
-          EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
-      (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
-        (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hcloSq)
-          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hchiSq)
+  by_cases hhi : a / 2 ^ 32 = 0 ∧ b / 2 ^ 32 = 0
+  · rcases hhi with ⟨hah0, hbh0⟩
+    have hrhi0 : r_hi = c_lo := by dsimp [r_hi, s1]; omega
+    have hchi0 : c_hi = 0 := by dsimp [c_hi, s1]; omega
+    refine (EvalOk.match_tuple2_arm0 (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))
+      (by rw [hah0]) (by rw [hbh0])
+      (EvalOk.letVal
+        (bs := [("r_lo", .field (r_lo : F)), ("c_lo", .field (c_lo : F))])
+        (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+              EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+        (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
+          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hcloSq)
             (EvalOk.seq
               (EvalOk.assertEq_field (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl))
                 (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) heqLo)
-              (EvalOk.seq
-                (EvalOk.assertEq_field (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl))
-                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) heqHi)
-                (by rw [← hresLo, ← hresHi, ← hresC]
-                    exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))))))))).mono (by decide)
+              (by rw [← hresLo, ← hresHi, ← hresC, hrhi0, hchi0]
+                  exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))))))).mono (by decide)
+  · have hne : ((0 : Nat) : F) ≠ ((a / 2 ^ 32 : Nat) : F) ∨
+        ((0 : Nat) : F) ≠ ((b / 2 ^ 32 : Nat) : F) := by
+      by_cases hah0 : a / 2 ^ 32 = 0
+      · right; intro h
+        exact hhi ⟨hah0, (sc.inj (by unfold castBound; omega) (by unfold natLimit castBound at *; omega) h).symm⟩
+      · left; intro h
+        exact hah0 (sc.inj (by unfold castBound; omega) (by unfold natLimit castBound at *; omega) h).symm
+    refine (EvalOk.match_tuple2_arm1_wild (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hne
+      (EvalOk.letVal
+        (bs := [("r_lo", .field (r_lo : F)), ("c_lo", .field (c_lo : F)),
+                ("r_hi", .field (r_hi : F)), ("c_hi", .field (c_hi : F))])
+        (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+              EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+        (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
+          (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
+            (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hcloSq)
+              (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hchiSq)
+                (EvalOk.seq
+                  (EvalOk.assertEq_field (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl))
+                    (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) heqLo)
+                  (EvalOk.seq
+                    (EvalOk.assertEq_field (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl))
+                      (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) heqHi)
+                    (by rw [← hresLo, ← hresHi, ← hresC]
+                        exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)))))))))).mono (by decide)
 
-private theorem evalOk_u64_add_c_call {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_add_c_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
     {e1 e2 e3 e4 : MutExpr F} {a b k1 k2 k3 k4 : Nat}
@@ -5770,9 +8451,9 @@ private theorem evalOk_u64_add_c_call {prog : MutProgram F} (hp : HasPrims prog)
                .field ((if a + b < 2 ^ 64 then 0 else 1 : Nat) : F)])
       (max (max (max k1 k2) (max k3 k4)) 20 + 1) :=
   EvalOk.call4 h1 h2 h3 h4 (prepareCall_fn4 hp pU64AddC (by simp [primFunctions]) rfl _ _ _ _)
-    (evalOk_u64_add_c_body hp hto ha hb s)
+    (evalOk_u64_add_c_body hp sc hto ha hb s)
 
-private theorem evalOk_add_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_add_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (hsum : a + b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -5790,12 +8471,12 @@ private theorem evalOk_add_body {prog : MutProgram F} (hp : HasPrims prog)
             ("r_hi", .field (((a + b) / 2 ^ 32 : Nat) : F)),
             ("carry", .field ((0 : Nat) : F))])
     (by simpa only [hmod, hlt, ↓reduceIte] using
-          evalOk_u64_add_c_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+          evalOk_u64_add_c_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) rfl)
       (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide)
 
-private theorem evalOk_u64_sub_b_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_sub_b_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -5841,28 +8522,60 @@ private theorem evalOk_u64_sub_b_body {prog : MutProgram F} (hp : HasPrims prog)
       MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty4,
       hal, hah, hbl, hbh, r_lo, br0, r_hi, br1, bind, Except.bind, pure, Except.pure]
   simp only [pU64SubB, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal
-    (bs := [("r_lo", .field (r_lo : F)), ("br0", .field (br0 : F)),
-            ("r_hi", .field (r_hi : F)), ("br1", .field (br1 : F))])
-    (by simpa [MutConstant.toValue, MutValue.mapAddress] using
-          EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
-      (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
-        (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hbr0Sq)
-          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hbr1Sq)
+  by_cases hhi : ah = 0 ∧ bh = 0
+  · rcases hhi with ⟨hah0, hbh0⟩
+    have hbrEq : br1 = br0 := by
+      dsimp [br1, br0]; rw [hah0, hbh0]; by_cases h : al < bl <;> simp [h]
+    have hrhiMul : (br0 : F) * ((4294967295 : Nat) : F) = (r_hi : F) := by
+      have : br0 * 4294967295 = r_hi := by
+        dsimp [r_hi, br1, br0]; rw [hah0, hbh0]; by_cases h : al < bl <;> simp [h]
+      rw [← this]; push_cast; ring
+    refine (EvalOk.match_tuple2_arm0 (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))
+      (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+      (by change ((0 : Nat) : F) = (bh : F); rw [hbh0])
+      (EvalOk.letVal
+        (bs := [("r_lo", .field (r_lo : F)), ("br0", .field (br0 : F))])
+        (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+              EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+        (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
+          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hbr0Sq)
             (EvalOk.seq
               (EvalOk.assertEq_field
                 (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
                 (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) heqLo)
-              (EvalOk.seq
-                (EvalOk.assertEq_field
-                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-                  (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl)) heqHi)
-                (by rw [← hrloEq, ← hrhiEq, ← hbr1Eq]
-                    exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))))))))).mono (by decide)
+              (by rw [← hrloEq, ← hrhiEq, ← hbr1Eq, hbrEq, ← hrhiMul]
+                  exact EvalOk.tuple3 (EvalOk.var rfl)
+                    (EvalOk.mul (EvalOk.var rfl) (EvalOk.lit _)) (EvalOk.var rfl))))))).mono (by decide)
+  · have hne : ((0 : Nat) : F) ≠ (ah : F) ∨ ((0 : Nat) : F) ≠ (bh : F) := by
+      by_cases hah0 : ah = 0
+      · right; intro h
+        exact hhi ⟨hah0, (sc.inj (by unfold castBound; omega) (by dsimp [bh]; unfold natLimit castBound at *; omega) h).symm⟩
+      · left; intro h
+        exact hah0 (sc.inj (by unfold castBound; omega) (by dsimp [ah]; unfold natLimit castBound at *; omega) h).symm
+    refine (EvalOk.match_tuple2_arm1_wild (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hne
+      (EvalOk.letVal
+        (bs := [("r_lo", .field (r_lo : F)), ("br0", .field (br0 : F)),
+                ("r_hi", .field (r_hi : F)), ("br1", .field (br1 : F))])
+        (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+              EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+        (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
+          (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
+            (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hbr0Sq)
+              (EvalOk.seq (EvalOk.assertEq_field (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl) hbr1Sq)
+                (EvalOk.seq
+                  (EvalOk.assertEq_field
+                    (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                    (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) heqLo)
+                  (EvalOk.seq
+                    (EvalOk.assertEq_field
+                      (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                      (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.var rfl)) heqHi)
+                    (by rw [← hrloEq, ← hrhiEq, ← hbr1Eq]
+                        exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)))))))))).mono (by decide)
 
-private theorem evalOk_u64_sub_b_call {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_sub_b_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
     {e1 e2 e3 e4 : MutExpr F} {a b k1 k2 k3 k4 : Nat}
@@ -5878,9 +8591,9 @@ private theorem evalOk_u64_sub_b_call {prog : MutProgram F} (hp : HasPrims prog)
                .field ((if a < b then 1 else 0 : Nat) : F)])
       (max (max (max k1 k2) (max k3 k4)) 20 + 1) :=
   EvalOk.call4 h1 h2 h3 h4 (prepareCall_fn4 hp pU64SubB (by simp [primFunctions]) rfl _ _ _ _)
-    (evalOk_u64_sub_b_body hp hto ha hb s)
+    (evalOk_u64_sub_b_body hp sc hto ha hb s)
 
-private theorem evalOk_sub_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_sub_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -5896,7 +8609,7 @@ private theorem evalOk_sub_body {prog : MutProgram F} (hp : HasPrims prog)
               ("r_hi", .field (((2 ^ 64 + a - b) / 2 ^ 32 : Nat) : F)),
               ("borrow", .field ((1 : Nat) : F))])
       (by simpa only [hlt, ↓reduceIte] using
-            evalOk_u64_sub_b_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+            evalOk_u64_sub_b_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
       (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
       (EvalOk.match_arm1_lit (EvalOk.var rfl) (by simp) rfl
         (by rw [hsub0]; exact EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _)))).mono (by decide)
@@ -5905,7 +8618,7 @@ private theorem evalOk_sub_body {prog : MutProgram F} (hp : HasPrims prog)
               ("r_hi", .field (((a - b) / 2 ^ 32 : Nat) : F)),
               ("borrow", .field ((0 : Nat) : F))])
       (by simpa only [hlt, ↓reduceIte] using
-            evalOk_u64_sub_b_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+            evalOk_u64_sub_b_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
       (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
       (EvalOk.match_arm0 (EvalOk.var rfl) rfl
         (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide)
@@ -6058,66 +8771,131 @@ private theorem evalOk_u64_mul_w_body {prog : MutProgram F} (hp : HasPrims prog)
         (by rw [← hresLo, ← hresHi, ite_eq_right_iff.mpr (fun hc => absurd hc hovf)]
             exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
   simp only [pU64MulW, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F))])
-    (evalOk_split16_call hp hto hal (EvalOk.var rfl))
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, a0, a1, bind, Option.bind, pure])
-    (EvalOk.letVal (bs := [("a2", .field (a2 : F)), ("a3", .field (a3 : F))])
-      (evalOk_split16_call hp hto hah (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, a2, a3, bind, Option.bind, pure])
-      (EvalOk.letVal (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F))])
-        (evalOk_split16_call hp hto hbl (EvalOk.var rfl))
-        (by simp [MutPattern.bindings, MutPattern.bindingsList, b0, b1, bind, Option.bind, pure])
-        (EvalOk.letVal (bs := [("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
-          (evalOk_split16_call hp hto hbh (EvalOk.var rfl))
-          (by simp [MutPattern.bindings, MutPattern.bindingsList, b2, b3, bind, Option.bind, pure])
-          (EvalOk.letVal
-            (bs := [("r_lo", .field (r_lo : F)), ("k1", .field (k1 : F)),
-                    ("r_hi", .field (r_hi : F)), ("k2", .field (k2 : F))])
+  by_cases hhi : ah = 0 ∧ bh = 0
+  · rcases hhi with ⟨hah0, hbh0⟩
+    have ha20 : a2 = 0 := by dsimp [a2]; omega
+    have ha30 : a3 = 0 := by dsimp [a3]; omega
+    have hb20 : b2 = 0 := by dsimp [b2]; omega
+    have hb30 : b3 = 0 := by dsimp [b3]; omega
+    have hnd2Eq : nd2 = a1 * b1 := by dsimp [nd2]; rw [ha20, hb20]; ring
+    have hnd30 : nd3 = 0 := by dsimp [nd3]; rw [ha20, ha30, hb20, hb30]; ring
+    have hnd40 : nd4 = 0 := by dsimp [nd4]; rw [ha20, ha30, hb20, hb30]; ring
+    have hnd50 : nd5 = 0 := by dsimp [nd5]; rw [ha20, ha30, hb20, hb30]
+    have hnd60 : nd6 = 0 := by dsimp [nd6]; rw [ha30, hb30]
+    have habLt : a * b < 2 ^ 64 := by
+      have ha32 : a < 2 ^ 32 := by dsimp [ah] at hah0; omega
+      have hb32 : b < 2 ^ 32 := by dsimp [bh] at hbh0; omega
+      exact lt_of_lt_of_le (Nat.mul_lt_mul_of_lt_of_lt ha32 hb32) (by decide)
+    have hk20 : k2 = 0 := by
+      have h1 := hprod
+      rw [hnd40, hnd50, hnd60] at h1
+      by_contra hk2ne
+      have : 2 ^ 64 ≤ 2 ^ 64 * (k2 + 0 + 65536 * 0 + 4294967296 * 0) :=
+        Nat.le_mul_of_pos_right _ (by omega)
+      omega
+    have hrhiEq : (k1 : F) + ((a1 * b1 : Nat) : F) = (r_hi : F) := by
+      have : k1 + a1 * b1 = r_hi := by
+        dsimp [r_hi, s1]; rw [hnd2Eq, hnd30]
+        have : k2 = (k1 + a1 * b1) / 4294967296 := by dsimp [k2, s1]; rw [hnd2Eq, hnd30]; simp
+        omega
+      rw [← this]; push_cast; ring
+    refine (EvalOk.match_tuple2_arm0 (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))
+      (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+      (by change ((0 : Nat) : F) = (bh : F); rw [hbh0])
+      (EvalOk.letVal (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F))])
+        (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, a0, a1, bind, Option.bind, pure])
+        (EvalOk.letVal (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F))])
+          (evalOk_split16_call hp hto hbl (EvalOk.var rfl))
+          (by simp [MutPattern.bindings, MutPattern.bindingsList, b0, b1, bind, Option.bind, pure])
+          (EvalOk.letVal (bs := [("r_lo", .field (r_lo : F)), ("k1", .field (k1 : F))])
             (by simpa [MutConstant.toValue, MutValue.mapAddress] using
                   EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
             (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
             (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
               (EvalOk.seq (evalOk_range31_call hp hto hk1 (EvalOk.var rfl))
-                (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
-                  (EvalOk.seq (evalOk_range31_call hp hto hk2 (EvalOk.var rfl))
-                    (EvalOk.letBind
-                      (by simpa [nd0] using EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                      (EvalOk.letBind
-                        (by simpa [nd1] using
-                              EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                                (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                (EvalOk.letBind (by simpa [nd0] using EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                  (EvalOk.letBind
+                    (by simpa [nd1] using
+                          EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                            (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                    (EvalOk.letBind (v := .field ((a1 * b1 : Nat) : F))
+                      (by rw [show ((a1 * b1 : Nat) : F) = (a1 : F) * (b1 : F) from Nat.cast_mul a1 b1]
+                          exact EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                      (EvalOk.seq
+                        (EvalOk.assertEq_field
+                          (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                          (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hc0F)
+                        (by rw [← hresLo, ← hresHi, ite_eq_left_iff.mpr (fun hc => absurd habLt hc), ← hrhiEq]
+                            exact EvalOk.tuple3 (EvalOk.var rfl)
+                              (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) (EvalOk.lit _)))))))))))).mono (by decide)
+  · have hne : ((0 : Nat) : F) ≠ (ah : F) ∨ ((0 : Nat) : F) ≠ (bh : F) := by
+      by_cases hah0 : ah = 0
+      · right; intro h
+        exact hhi ⟨hah0, (sc.inj (by unfold castBound; omega) (by dsimp [bh]; unfold natLimit castBound at *; omega) h).symm⟩
+      · left; intro h
+        exact hah0 (sc.inj (by unfold castBound; omega) (by dsimp [ah]; unfold natLimit castBound at *; omega) h).symm
+    refine (EvalOk.match_tuple2_arm1_wild (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hne
+      (EvalOk.letVal (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F))])
+        (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+        (by simp [MutPattern.bindings, MutPattern.bindingsList, a0, a1, bind, Option.bind, pure])
+        (EvalOk.letVal (bs := [("a2", .field (a2 : F)), ("a3", .field (a3 : F))])
+          (evalOk_split16_call hp hto hah (EvalOk.var rfl))
+          (by simp [MutPattern.bindings, MutPattern.bindingsList, a2, a3, bind, Option.bind, pure])
+          (EvalOk.letVal (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F))])
+            (evalOk_split16_call hp hto hbl (EvalOk.var rfl))
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, b0, b1, bind, Option.bind, pure])
+            (EvalOk.letVal (bs := [("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
+              (evalOk_split16_call hp hto hbh (EvalOk.var rfl))
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, b2, b3, bind, Option.bind, pure])
+              (EvalOk.letVal
+                (bs := [("r_lo", .field (r_lo : F)), ("k1", .field (k1 : F)),
+                        ("r_hi", .field (r_hi : F)), ("k2", .field (k2 : F))])
+                (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                      EvalOk.hint (EvalOk.tuple4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+                (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                (EvalOk.seq (evalOk_range32_call hp hto hrlo (EvalOk.var rfl))
+                  (EvalOk.seq (evalOk_range31_call hp hto hk1 (EvalOk.var rfl))
+                    (EvalOk.seq (evalOk_range32_call hp hto hrhi (EvalOk.var rfl))
+                      (EvalOk.seq (evalOk_range31_call hp hto hk2 (EvalOk.var rfl))
                         (EvalOk.letBind
-                          (by simpa [nd2] using
-                                EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                                  (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                                  (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                          (by simpa [nd0] using EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
                           (EvalOk.letBind
-                            (by simpa [nd3] using
-                                  EvalOk.add (EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                            (by simpa [nd1] using
+                                  EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
                                     (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                                    (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                                    (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                            (EvalOk.seq
-                              (EvalOk.assertEq_field
-                                (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-                                (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hc0F)
-                              (EvalOk.seq
-                                (EvalOk.assertEq_field
-                                  (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl))
-                                    (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-                                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hc1F)
-                                (EvalOk.letBind
-                                  (by simpa [nd4] using
-                                        EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                                          (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                                          (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
-                                  (EvalOk.letBind
-                                    (by simpa [nd5] using
-                                          EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                                            (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                            (EvalOk.letBind
+                              (by simpa [nd2] using
+                                    EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                                      (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                      (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                              (EvalOk.letBind
+                                (by simpa [nd3] using
+                                      EvalOk.add (EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                                        (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                        (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                        (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                (EvalOk.seq
+                                  (EvalOk.assertEq_field
+                                    (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                                    (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hc0F)
+                                  (EvalOk.seq
+                                    (EvalOk.assertEq_field
+                                      (EvalOk.add (EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl))
+                                        (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                                      (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))) hc1F)
                                     (EvalOk.letBind
-                                      (by simpa [nd6] using EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
-                                      htail)))))))))))))))))).mono (by decide)
+                                      (by simpa [nd4] using
+                                            EvalOk.add (EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                                              (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                              (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                      (EvalOk.letBind
+                                        (by simpa [nd5] using
+                                              EvalOk.add (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                                                (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                                        (EvalOk.letBind
+                                          (by simpa [nd6] using EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                                          htail))))))))))))))))))).mono (by decide)
 
 private theorem evalOk_u64_mul_w_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6242,7 +9020,7 @@ private theorem evalOk_beq_call {prog : MutProgram F} (hp : HasPrims prog) (sc :
   EvalOk.call4 h1 h2 h3 h4 (prepareCall_fn4 hp pBeq (by simp [primFunctions]) rfl _ _ _ _)
     (evalOk_beq_body sc ha hb s)
 
-private theorem evalOk_blt_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_blt_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -6254,11 +9032,11 @@ private theorem evalOk_blt_body {prog : MutProgram F} (hp : HasPrims prog)
     by_cases h : a < b <;> simp [h, boolToNat]
   refine (EvalOk.letVal
     (bs := [("borrow", .field ((if a < b then 1 else 0 : Nat) : F))])
-    (evalOk_u64_sub_b_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+    (evalOk_u64_sub_b_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (by rw [← hbr]; exact EvalOk.var rfl)).mono (by decide)
 
-private theorem evalOk_blt_call {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_blt_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
     {e1 e2 e3 e4 : MutExpr F} {a b k1 k2 k3 k4 : Nat}
@@ -6271,9 +9049,9 @@ private theorem evalOk_blt_call {prog : MutProgram F} (hp : HasPrims prog)
       (.field ((boolToNat (decide (a < b)) : Nat) : F))
       (max (max (max k1 k2) (max k3 k4)) 23 + 1) :=
   EvalOk.call4 h1 h2 h3 h4 (prepareCall_fn4 hp pBlt (by simp [primFunctions]) rfl _ _ _ _)
-    (evalOk_blt_body hp hto ha hb s)
+    (evalOk_blt_body hp sc hto ha hb s)
 
-private theorem evalOk_ble_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_ble_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -6290,7 +9068,7 @@ private theorem evalOk_ble_body {prog : MutProgram F} (hp : HasPrims prog)
       simp [h, hlt, boolToNat]
   refine (EvalOk.letVal
     (bs := [("gt", .field ((if b < a then 1 else 0 : Nat) : F))])
-    (evalOk_u64_sub_b_call hp hto hb ha (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+    (evalOk_u64_sub_b_call hp sc hto hb ha (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (by rw [← hsub]; exact EvalOk.sub (EvalOk.lit _) (EvalOk.var rfl))).mono (by decide)
 
@@ -6359,7 +9137,7 @@ private theorem evalOk_u64_divmod_body {prog : MutProgram F} (hp : HasPrims prog
               (EvalOk.seq (evalOk_range32_call hp hto hrl (EvalOk.var rfl))
                 (EvalOk.seq (evalOk_range32_call hp hto hrh (EvalOk.var rfl))
                   (EvalOk.letBind
-                    (evalOk_blt_call hp hto hr hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+                    (evalOk_blt_call hp sc hto hr hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
                     (EvalOk.seq
                       (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) (by simp [hrb, boolToNat]))
                       (EvalOk.letVal
@@ -6377,7 +9155,7 @@ private theorem evalOk_u64_divmod_body {prog : MutProgram F} (hp : HasPrims prog
                                     ("c", .field ((0 : Nat) : F))])
                             (by have ha' : a < 2 ^ 64 := ha
                                 simpa only [hsum, Nat.mod_eq_of_lt ha', ha', ↓reduceIte] using
-                                  evalOk_u64_add_c_call hp hto hqb hr
+                                  evalOk_u64_add_c_call hp sc hto hqb hr
                                     (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
                             (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
                             (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) rfl)
@@ -6423,85 +9201,15 @@ private theorem evalOk_mod_body {prog : MutProgram F} (hp : HasPrims prog) (sc :
     (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
 
 private theorem evalOk_u8_bitops_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
-    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {toNat : F → Nat} (_hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < 256) (hb : b < 256) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
       [("a", .field (a : F)), ("b", .field (b : F))]
       (pU8Bitops.body.map Nat.cast) s
       (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
-               .field ((a ^^^ b : Nat) : F)]) 12 := by
-  let a0 := a % 16; let a1 := (a / 16) % 16
-  let b0 := b % 16; let b1 := (b / 16) % 16
-  have ha0 : a0 < 16 := Nat.mod_lt _ (by decide)
-  have ha1 : a1 < 16 := Nat.mod_lt _ (by decide)
-  have hb0 : b0 < 16 := Nat.mod_lt _ (by decide)
-  have hb1 : b1 < 16 := Nat.mod_lt _ (by decide)
-  have haRec : a = a0 + 16 * a1 := by dsimp [a0, a1]; omega
-  have hbRec : b = b0 + 16 * b1 := by dsimp [b0, b1]; omega
-  have hAnd : ((a0 &&& b0 : Nat) : F) + ((16 : Nat) : F) * ((a1 &&& b1 : Nat) : F) =
-      ((a &&& b : Nat) : F) := by
-    have h := land_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-    rw [haRec, hbRec, show (16 : Nat) = 2 ^ 4 from rfl, h]; push_cast; ring
-  have hOr : ((a0 ||| b0 : Nat) : F) + ((16 : Nat) : F) * ((a1 ||| b1 : Nat) : F) =
-      ((a ||| b : Nat) : F) := by
-    have h := lor_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-    rw [haRec, hbRec, show (16 : Nat) = 2 ^ 4 from rfl, h]; push_cast; ring
-  have hXor : ((a0 ^^^ b0 : Nat) : F) + ((16 : Nat) : F) * ((a1 ^^^ b1 : Nat) : F) =
-      ((a ^^^ b : Nat) : F) := by
-    have h := xor_limb_combine (w := 4) (a1 := a1) (b1 := b1) ha0 hb0
-    rw [haRec, hbRec, show (16 : Nat) = 2 ^ 4 from rfl, h]; push_cast; ring
-  have hhint : primHintsWith toNat prog.enums "prim.u8_bitops"
-      (.tuple [.field (a : F), .field (b : F)]) ty4 =
-      .ok ⟨.tuple [.field (a0 : F), .field (a1 : F), .field (b0 : F), .field (b1 : F)],
-        by simp [ty4, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
-    simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
-      MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty4,
-      hto a (by unfold castBound; omega), hto b (by unfold castBound; omega),
-      a0, a1, b0, b1, bind, Except.bind, pure, Except.pure]
-  simp only [pU8Bitops, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal
-    (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F)),
-            ("b0", .field (b0 : F)), ("b1", .field (b1 : F))])
-    (by simpa [MutConstant.toValue, MutValue.mapAddress] using
-          EvalOk.hint (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal
-      (bs := [("and0", .field ((a0 &&& b0 : Nat) : F)),
-              ("or0", .field ((a0 ||| b0 : Nat) : F)),
-              ("xor0", .field ((a0 ^^^ b0 : Nat) : F))])
-      (EvalOk.nibble_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha0 hb0)
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-      (EvalOk.letVal
-        (bs := [("and1", .field ((a1 &&& b1 : Nat) : F)),
-                ("or1", .field ((a1 ||| b1 : Nat) : F)),
-                ("xor1", .field ((a1 ^^^ b1 : Nat) : F))])
-        (EvalOk.nibble_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha1 hb1)
-        (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-        (EvalOk.seq
-          (EvalOk.assertEq_field (EvalOk.var rfl)
-            (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-            (by rw [haRec]; push_cast; ring))
-          (EvalOk.seq
-            (EvalOk.assertEq_field (EvalOk.var rfl)
-              (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-              (by rw [hbRec]; push_cast; ring))
-            (by rw [← hAnd, ← hOr, ← hXor]
-                exact EvalOk.tuple3
-                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
-                  (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl))))))))).mono (by decide)
-
-private theorem evalOk_u8_bitops_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
-    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
-    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
-    {ea eb : MutExpr F} {a b ka kb : Nat} (ha : a < 256) (hb : b < 256) {s : MutStore F}
-    (hea : EvalOk prog (primHintsWith toNat prog.enums) natDec locals ea s (.field (a : F)) ka)
-    (heb : EvalOk prog (primHintsWith toNat prog.enums) natDec locals eb s (.field (b : F)) kb) :
-    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_u8_bitops" [ea, eb]) s
-      (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
-               .field ((a ^^^ b : Nat) : F)]) (max (max ka kb) 12 + 1) :=
-  EvalOk.call2 hea heb (prepareCall_fn2 hp pU8Bitops (by simp [primFunctions]) rfl _ _)
-    (evalOk_u8_bitops_body hp sc hto ha hb s)
+               .field ((a ^^^ b : Nat) : F)]) 5 := by
+  simp only [pU8Bitops, MutExpr.map, List.map_cons, List.map_nil]
+  exact (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha hb).mono (by decide)
 
 private theorem evalOk_u32_bitops_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6510,7 +9218,7 @@ private theorem evalOk_u32_bitops_body {prog : MutProgram F} (hp : HasPrims prog
       [("a", .field (a : F)), ("b", .field (b : F))]
       (pU32Bitops.body.map Nat.cast) s
       (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
-               .field ((a ^^^ b : Nat) : F)]) 21 := by
+               .field ((a ^^^ b : Nat) : F)]) 15 := by
   let a0 := a % 256; let a1 := (a / 256) % 256
   let a2 := (a / 65536) % 256; let a3 := (a / 16777216) % 256
   let b0 := b % 256; let b1 := (b / 256) % 256
@@ -6570,22 +9278,22 @@ private theorem evalOk_u32_bitops_body {prog : MutProgram F} (hp : HasPrims prog
     (EvalOk.letVal
       (bs := [("and0", .field ((a0 &&& b0 : Nat) : F)), ("or0", .field ((a0 ||| b0 : Nat) : F)),
               ("xor0", .field ((a0 ^^^ b0 : Nat) : F))])
-      (evalOk_u8_bitops_call hp sc hto ha0 hb0 (EvalOk.var rfl) (EvalOk.var rfl))
+      (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha0 hb0)
       (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
       (EvalOk.letVal
         (bs := [("and1", .field ((a1 &&& b1 : Nat) : F)), ("or1", .field ((a1 ||| b1 : Nat) : F)),
                 ("xor1", .field ((a1 ^^^ b1 : Nat) : F))])
-        (evalOk_u8_bitops_call hp sc hto ha1 hb1 (EvalOk.var rfl) (EvalOk.var rfl))
+        (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha1 hb1)
         (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
         (EvalOk.letVal
           (bs := [("and2", .field ((a2 &&& b2 : Nat) : F)), ("or2", .field ((a2 ||| b2 : Nat) : F)),
                   ("xor2", .field ((a2 ^^^ b2 : Nat) : F))])
-          (evalOk_u8_bitops_call hp sc hto ha2 hb2 (EvalOk.var rfl) (EvalOk.var rfl))
+          (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha2 hb2)
           (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
           (EvalOk.letVal
             (bs := [("and3", .field ((a3 &&& b3 : Nat) : F)), ("or3", .field ((a3 ||| b3 : Nat) : F)),
                     ("xor3", .field ((a3 ^^^ b3 : Nat) : F))])
-            (evalOk_u8_bitops_call hp sc hto ha3 hb3 (EvalOk.var rfl) (EvalOk.var rfl))
+            (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha3 hb3)
             (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
             (EvalOk.seq
               (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
@@ -6599,17 +9307,281 @@ private theorem evalOk_u32_bitops_body {prog : MutProgram F} (hp : HasPrims prog
                       (EvalOk.byte4 rfl rfl rfl rfl)
                       (EvalOk.byte4 rfl rfl rfl rfl))))))))).mono (by decide)
 
-private theorem evalOk_u32_bitops_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+private theorem evalOk_land32_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit) (s : MutStore F) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a", .field (a : F)), ("b", .field (b : F))]
+      (pLand32.body.map Nat.cast) s (.field ((a &&& b : Nat) : F)) 16 := by
+  simp only [pLand32, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
+  by_cases ha0 : a = 0
+  · subst ha0
+    exact (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.lit ((0 : Nat) : F))).mono (by decide)
+  · have hneA : ((0 : Nat) : F) ≠ (a : F) := fun h =>
+      ha0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+    by_cases hb0 : b = 0
+    · subst hb0
+      exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.lit ((0 : Nat) : F)))).mono (by decide)
+    · have hneB : ((0 : Nat) : F) ≠ (b : F) := fun h =>
+        hb0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+      let a0 := a % 256; let a1 := (a / 256) % 256
+      let a2 := (a / 65536) % 256; let a3 := (a / 16777216) % 256
+      let b0 := b % 256; let b1 := (b / 256) % 256
+      let b2 := (b / 65536) % 256; let b3 := (b / 16777216) % 256
+      have ha0Lt : a0 < 256 := Nat.mod_lt _ (by decide)
+      have ha1Lt : a1 < 256 := Nat.mod_lt _ (by decide)
+      have ha2Lt : a2 < 256 := Nat.mod_lt _ (by decide)
+      have ha3Lt : a3 < 256 := Nat.mod_lt _ (by decide)
+      have hb0Lt : b0 < 256 := Nat.mod_lt _ (by decide)
+      have hb1Lt : b1 < 256 := Nat.mod_lt _ (by decide)
+      have hb2Lt : b2 < 256 := Nat.mod_lt _ (by decide)
+      have hb3Lt : b3 < 256 := Nat.mod_lt _ (by decide)
+      have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+        dsimp [a0, a1, a2, a3]; unfold limbLimit at ha; omega
+      have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+        dsimp [b0, b1, b2, b3]; unfold limbLimit at hb; omega
+      have hAnd : ((a0 &&& b0 : Nat) : F) + ((256 : Nat) : F) * ((a1 &&& b1 : Nat) : F) +
+          ((65536 : Nat) : F) * ((a2 &&& b2 : Nat) : F) +
+          ((16777216 : Nat) : F) * ((a3 &&& b3 : Nat) : F) = ((a &&& b : Nat) : F) := by
+        have h : a &&& b = (a0 &&& b0) + 256 * (a1 &&& b1) + 65536 * (a2 &&& b2) + 16777216 * (a3 &&& b3) := by
+          rw [haRec, hbRec, land_limb_combine (w := 8) ha0Lt hb0Lt,
+              land_limb_combine (w := 8) ha1Lt hb1Lt, land_limb_combine (w := 8) ha2Lt hb2Lt]; ring
+        rw [h]; push_cast; ring
+      have hhint : primHintsWith toNat prog.enums "prim.u32_bitops"
+          (.tuple [.field (a : F), .field (b : F)]) ty8 =
+          .ok ⟨.tuple [.field (a0 : F), .field (a1 : F), .field (a2 : F), .field (a3 : F),
+                       .field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)],
+            by simp [ty8, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+        simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+          MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty8,
+          hto a (by unfold limbLimit castBound at *; omega),
+          hto b (by unfold limbLimit castBound at *; omega),
+          a0, a1, a2, a3, b0, b1, b2, b3, bind, Except.bind, pure, Except.pure]
+      refine (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+          (EvalOk.letVal
+            (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F)),
+                    ("a2", .field (a2 : F)), ("a3", .field (a3 : F)),
+                    ("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+                    ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
+            (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                  EvalOk.hint (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.letVal (bs := [("r0", .field ((a0 &&& b0 : Nat) : F))])
+              (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha0Lt hb0Lt)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.letVal (bs := [("r1", .field ((a1 &&& b1 : Nat) : F))])
+                (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha1Lt hb1Lt)
+                (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                (EvalOk.letVal (bs := [("r2", .field ((a2 &&& b2 : Nat) : F))])
+                  (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha2Lt hb2Lt)
+                  (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                  (EvalOk.letVal (bs := [("r3", .field ((a3 &&& b3 : Nat) : F))])
+                    (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha3Lt hb3Lt)
+                    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                    (EvalOk.seq
+                      (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                        (by rw [haRec]; push_cast; ring))
+                      (EvalOk.seq
+                        (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                          (by rw [hbRec]; push_cast; ring))
+                        (by rw [← hAnd]; exact EvalOk.byte4 rfl rfl rfl rfl)))))))))).mono (by decide)
+
+private theorem evalOk_land32_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
     {ea eb : MutExpr F} {a b ka kb : Nat} (ha : a < limbLimit) (hb : b < limbLimit) {s : MutStore F}
     (hea : EvalOk prog (primHintsWith toNat prog.enums) natDec locals ea s (.field (a : F)) ka)
     (heb : EvalOk prog (primHintsWith toNat prog.enums) natDec locals eb s (.field (b : F)) kb) :
-    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_u32_bitops" [ea, eb]) s
-      (.tuple [.field ((a &&& b : Nat) : F), .field ((a ||| b : Nat) : F),
-               .field ((a ^^^ b : Nat) : F)]) (max (max ka kb) 21 + 1) :=
-  EvalOk.call2 hea heb (prepareCall_fn2 hp pU32Bitops (by simp [primFunctions]) rfl _ _)
-    (evalOk_u32_bitops_body hp sc hto ha hb s)
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_land32" [ea, eb]) s
+      (.field ((a &&& b : Nat) : F)) (max (max ka kb) 16 + 1) :=
+  EvalOk.call2 hea heb (prepareCall_fn2 hp pLand32 (by simp [primFunctions]) rfl _ _)
+    (evalOk_land32_body hp sc hto ha hb s)
+
+private theorem evalOk_lor32_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit) (s : MutStore F) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a", .field (a : F)), ("b", .field (b : F))]
+      (pLor32.body.map Nat.cast) s (.field ((a ||| b : Nat) : F)) 16 := by
+  simp only [pLor32, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
+  by_cases ha0 : a = 0
+  · subst ha0
+    exact (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.var rfl)).mono (by decide)
+  · have hneA : ((0 : Nat) : F) ≠ (a : F) := fun h =>
+      ha0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+    by_cases hb0 : b = 0
+    · subst hb0
+      exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.var rfl))).mono (by decide)
+    · have hneB : ((0 : Nat) : F) ≠ (b : F) := fun h =>
+        hb0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+      let a0 := a % 256; let a1 := (a / 256) % 256
+      let a2 := (a / 65536) % 256; let a3 := (a / 16777216) % 256
+      let b0 := b % 256; let b1 := (b / 256) % 256
+      let b2 := (b / 65536) % 256; let b3 := (b / 16777216) % 256
+      have ha0Lt : a0 < 256 := Nat.mod_lt _ (by decide)
+      have ha1Lt : a1 < 256 := Nat.mod_lt _ (by decide)
+      have ha2Lt : a2 < 256 := Nat.mod_lt _ (by decide)
+      have ha3Lt : a3 < 256 := Nat.mod_lt _ (by decide)
+      have hb0Lt : b0 < 256 := Nat.mod_lt _ (by decide)
+      have hb1Lt : b1 < 256 := Nat.mod_lt _ (by decide)
+      have hb2Lt : b2 < 256 := Nat.mod_lt _ (by decide)
+      have hb3Lt : b3 < 256 := Nat.mod_lt _ (by decide)
+      have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+        dsimp [a0, a1, a2, a3]; unfold limbLimit at ha; omega
+      have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+        dsimp [b0, b1, b2, b3]; unfold limbLimit at hb; omega
+      have hOr : ((a0 ||| b0 : Nat) : F) + ((256 : Nat) : F) * ((a1 ||| b1 : Nat) : F) +
+          ((65536 : Nat) : F) * ((a2 ||| b2 : Nat) : F) +
+          ((16777216 : Nat) : F) * ((a3 ||| b3 : Nat) : F) = ((a ||| b : Nat) : F) := by
+        have h : a ||| b = (a0 ||| b0) + 256 * (a1 ||| b1) + 65536 * (a2 ||| b2) + 16777216 * (a3 ||| b3) := by
+          rw [haRec, hbRec, lor_limb_combine (w := 8) ha0Lt hb0Lt,
+              lor_limb_combine (w := 8) ha1Lt hb1Lt, lor_limb_combine (w := 8) ha2Lt hb2Lt]; ring
+        rw [h]; push_cast; ring
+      have hhint : primHintsWith toNat prog.enums "prim.u32_bitops"
+          (.tuple [.field (a : F), .field (b : F)]) ty8 =
+          .ok ⟨.tuple [.field (a0 : F), .field (a1 : F), .field (a2 : F), .field (a3 : F),
+                       .field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)],
+            by simp [ty8, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+        simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+          MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty8,
+          hto a (by unfold limbLimit castBound at *; omega),
+          hto b (by unfold limbLimit castBound at *; omega),
+          a0, a1, a2, a3, b0, b1, b2, b3, bind, Except.bind, pure, Except.pure]
+      refine (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+          (EvalOk.letVal
+            (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F)),
+                    ("a2", .field (a2 : F)), ("a3", .field (a3 : F)),
+                    ("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+                    ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
+            (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                  EvalOk.hint (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.letVal (bs := [("r0", .field ((a0 ||| b0 : Nat) : F))])
+              (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha0Lt hb0Lt)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.letVal (bs := [("r1", .field ((a1 ||| b1 : Nat) : F))])
+                (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha1Lt hb1Lt)
+                (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                (EvalOk.letVal (bs := [("r2", .field ((a2 ||| b2 : Nat) : F))])
+                  (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha2Lt hb2Lt)
+                  (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                  (EvalOk.letVal (bs := [("r3", .field ((a3 ||| b3 : Nat) : F))])
+                    (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha3Lt hb3Lt)
+                    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                    (EvalOk.seq
+                      (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                        (by rw [haRec]; push_cast; ring))
+                      (EvalOk.seq
+                        (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                          (by rw [hbRec]; push_cast; ring))
+                        (by rw [← hOr]; exact EvalOk.byte4 rfl rfl rfl rfl)))))))))).mono (by decide)
+
+private theorem evalOk_lor32_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
+    {ea eb : MutExpr F} {a b ka kb : Nat} (ha : a < limbLimit) (hb : b < limbLimit) {s : MutStore F}
+    (hea : EvalOk prog (primHintsWith toNat prog.enums) natDec locals ea s (.field (a : F)) ka)
+    (heb : EvalOk prog (primHintsWith toNat prog.enums) natDec locals eb s (.field (b : F)) kb) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_lor32" [ea, eb]) s
+      (.field ((a ||| b : Nat) : F)) (max (max ka kb) 16 + 1) :=
+  EvalOk.call2 hea heb (prepareCall_fn2 hp pLor32 (by simp [primFunctions]) rfl _ _)
+    (evalOk_lor32_body hp sc hto ha hb s)
+
+private theorem evalOk_xor32_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {a b : Nat} (ha : a < limbLimit) (hb : b < limbLimit) (s : MutStore F) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a", .field (a : F)), ("b", .field (b : F))]
+      (pXor32.body.map Nat.cast) s (.field ((a ^^^ b : Nat) : F)) 16 := by
+  simp only [pXor32, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
+  by_cases ha0 : a = 0
+  · subst ha0
+    exact (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.var rfl)).mono (by decide)
+  · have hneA : ((0 : Nat) : F) ≠ (a : F) := fun h =>
+      ha0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+    by_cases hb0 : b = 0
+    · subst hb0
+      exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm0 (EvalOk.var rfl) rfl (by simpa using EvalOk.var rfl))).mono (by decide)
+    · have hneB : ((0 : Nat) : F) ≠ (b : F) := fun h =>
+        hb0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+      let a0 := a % 256; let a1 := (a / 256) % 256
+      let a2 := (a / 65536) % 256; let a3 := (a / 16777216) % 256
+      let b0 := b % 256; let b1 := (b / 256) % 256
+      let b2 := (b / 65536) % 256; let b3 := (b / 16777216) % 256
+      have ha0Lt : a0 < 256 := Nat.mod_lt _ (by decide)
+      have ha1Lt : a1 < 256 := Nat.mod_lt _ (by decide)
+      have ha2Lt : a2 < 256 := Nat.mod_lt _ (by decide)
+      have ha3Lt : a3 < 256 := Nat.mod_lt _ (by decide)
+      have hb0Lt : b0 < 256 := Nat.mod_lt _ (by decide)
+      have hb1Lt : b1 < 256 := Nat.mod_lt _ (by decide)
+      have hb2Lt : b2 < 256 := Nat.mod_lt _ (by decide)
+      have hb3Lt : b3 < 256 := Nat.mod_lt _ (by decide)
+      have haRec : a = a0 + 2 ^ 8 * (a1 + 2 ^ 8 * (a2 + 2 ^ 8 * a3)) := by
+        dsimp [a0, a1, a2, a3]; unfold limbLimit at ha; omega
+      have hbRec : b = b0 + 2 ^ 8 * (b1 + 2 ^ 8 * (b2 + 2 ^ 8 * b3)) := by
+        dsimp [b0, b1, b2, b3]; unfold limbLimit at hb; omega
+      have hXor : ((a0 ^^^ b0 : Nat) : F) + ((256 : Nat) : F) * ((a1 ^^^ b1 : Nat) : F) +
+          ((65536 : Nat) : F) * ((a2 ^^^ b2 : Nat) : F) +
+          ((16777216 : Nat) : F) * ((a3 ^^^ b3 : Nat) : F) = ((a ^^^ b : Nat) : F) := by
+        have h : a ^^^ b = (a0 ^^^ b0) + 256 * (a1 ^^^ b1) + 65536 * (a2 ^^^ b2) + 16777216 * (a3 ^^^ b3) := by
+          rw [haRec, hbRec, xor_limb_combine (w := 8) ha0Lt hb0Lt,
+              xor_limb_combine (w := 8) ha1Lt hb1Lt, xor_limb_combine (w := 8) ha2Lt hb2Lt]; ring
+        rw [h]; push_cast; ring
+      have hhint : primHintsWith toNat prog.enums "prim.u32_bitops"
+          (.tuple [.field (a : F), .field (b : F)]) ty8 =
+          .ok ⟨.tuple [.field (a0 : F), .field (a1 : F), .field (a2 : F), .field (a3 : F),
+                       .field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)],
+            by simp [ty8, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+        simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+          MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty8,
+          hto a (by unfold limbLimit castBound at *; omega),
+          hto b (by unfold limbLimit castBound at *; omega),
+          a0, a1, a2, a3, b0, b1, b2, b3, bind, Except.bind, pure, Except.pure]
+      refine (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+        (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+          (EvalOk.letVal
+            (bs := [("a0", .field (a0 : F)), ("a1", .field (a1 : F)),
+                    ("a2", .field (a2 : F)), ("a3", .field (a3 : F)),
+                    ("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+                    ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
+            (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                  EvalOk.hint (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.letVal (bs := [("r0", .field ((a0 ^^^ b0 : Nat) : F))])
+              (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha0Lt hb0Lt)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.letVal (bs := [("r1", .field ((a1 ^^^ b1 : Nat) : F))])
+                (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha1Lt hb1Lt)
+                (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                (EvalOk.letVal (bs := [("r2", .field ((a2 ^^^ b2 : Nat) : F))])
+                  (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha2Lt hb2Lt)
+                  (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                  (EvalOk.letVal (bs := [("r3", .field ((a3 ^^^ b3 : Nat) : F))])
+                    (EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) ha3Lt hb3Lt)
+                    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                    (EvalOk.seq
+                      (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                        (by rw [haRec]; push_cast; ring))
+                      (EvalOk.seq
+                        (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl)
+                          (by rw [hbRec]; push_cast; ring))
+                        (by rw [← hXor]; exact EvalOk.byte4 rfl rfl rfl rfl)))))))))).mono (by decide)
+
+private theorem evalOk_xor32_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
+    {ea eb : MutExpr F} {a b ka kb : Nat} (ha : a < limbLimit) (hb : b < limbLimit) {s : MutStore F}
+    (hea : EvalOk prog (primHintsWith toNat prog.enums) natDec locals ea s (.field (a : F)) ka)
+    (heb : EvalOk prog (primHintsWith toNat prog.enums) natDec locals eb s (.field (b : F)) kb) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_xor32" [ea, eb]) s
+      (.field ((a ^^^ b : Nat) : F)) (max (max ka kb) 16 + 1) :=
+  EvalOk.call2 hea heb (prepareCall_fn2 hp pXor32 (by simp [primFunctions]) rfl _ _)
+    (evalOk_xor32_body hp sc hto ha hb s)
 
 private theorem evalOk_land_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6632,12 +9604,23 @@ private theorem evalOk_land_body {prog : MutProgram F} (hp : HasPrims prog) (sc 
   have hresLo : (a &&& b) % 2 ^ 32 = a % 2 ^ 32 &&& b % 2 ^ 32 := by rw [hcomb]; omega
   have hresHi : (a &&& b) / 2 ^ 32 = a / 2 ^ 32 &&& b / 2 ^ 32 := by rw [hcomb]; omega
   simp only [pLand, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("r_lo", .field (((a % 2 ^ 32 &&& b % 2 ^ 32) : Nat) : F))])
-    (evalOk_u32_bitops_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal (bs := [("r_hi", .field (((a / 2 ^ 32 &&& b / 2 ^ 32) : Nat) : F))])
-      (evalOk_u32_bitops_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+  refine (EvalOk.letBind (evalOk_land32_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
+    (EvalOk.letBind (v := .field (((a / 2 ^ 32 &&& b / 2 ^ 32) : Nat) : F)) (k1 := 20)
+      (by
+        by_cases hah0 : a / 2 ^ 32 = 0
+        · exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hah0])
+            (by rw [hah0]; simpa using EvalOk.lit ((0 : Nat) : F))).mono (by decide)
+        · have hneA : ((0 : Nat) : F) ≠ ((a / 2 ^ 32 : Nat) : F) := fun h =>
+            hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+          by_cases hbh0 : b / 2 ^ 32 = 0
+          · exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hbh0])
+                (by rw [hbh0]; simpa using EvalOk.lit ((0 : Nat) : F)))).mono (by decide)
+          · have hneB : ((0 : Nat) : F) ≠ ((b / 2 ^ 32 : Nat) : F) := fun h =>
+              hbh0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+                (evalOk_land32_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide))
       (by rw [hresLo, hresHi]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide)
 
 private theorem evalOk_lor_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
@@ -6661,12 +9644,23 @@ private theorem evalOk_lor_body {prog : MutProgram F} (hp : HasPrims prog) (sc :
   have hresLo : (a ||| b) % 2 ^ 32 = a % 2 ^ 32 ||| b % 2 ^ 32 := by rw [hcomb]; omega
   have hresHi : (a ||| b) / 2 ^ 32 = a / 2 ^ 32 ||| b / 2 ^ 32 := by rw [hcomb]; omega
   simp only [pLor, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("r_lo", .field (((a % 2 ^ 32 ||| b % 2 ^ 32) : Nat) : F))])
-    (evalOk_u32_bitops_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal (bs := [("r_hi", .field (((a / 2 ^ 32 ||| b / 2 ^ 32) : Nat) : F))])
-      (evalOk_u32_bitops_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+  refine (EvalOk.letBind (evalOk_lor32_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
+    (EvalOk.letBind (v := .field (((a / 2 ^ 32 ||| b / 2 ^ 32) : Nat) : F)) (k1 := 20)
+      (by
+        by_cases hah0 : a / 2 ^ 32 = 0
+        · exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hah0])
+            (by rw [hah0]; simpa using EvalOk.var rfl)).mono (by decide)
+        · have hneA : ((0 : Nat) : F) ≠ ((a / 2 ^ 32 : Nat) : F) := fun h =>
+            hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+          by_cases hbh0 : b / 2 ^ 32 = 0
+          · exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hbh0])
+                (by rw [hbh0]; simpa using EvalOk.var rfl))).mono (by decide)
+          · have hneB : ((0 : Nat) : F) ≠ ((b / 2 ^ 32 : Nat) : F) := fun h =>
+              hbh0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+                (evalOk_lor32_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide))
       (by rw [hresLo, hresHi]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide)
 
 private theorem evalOk_xor_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
@@ -6690,12 +9684,23 @@ private theorem evalOk_xor_body {prog : MutProgram F} (hp : HasPrims prog) (sc :
   have hresLo : (a ^^^ b) % 2 ^ 32 = a % 2 ^ 32 ^^^ b % 2 ^ 32 := by rw [hcomb]; omega
   have hresHi : (a ^^^ b) / 2 ^ 32 = a / 2 ^ 32 ^^^ b / 2 ^ 32 := by rw [hcomb]; omega
   simp only [pXor, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("r_lo", .field (((a % 2 ^ 32 ^^^ b % 2 ^ 32) : Nat) : F))])
-    (evalOk_u32_bitops_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal (bs := [("r_hi", .field (((a / 2 ^ 32 ^^^ b / 2 ^ 32) : Nat) : F))])
-      (evalOk_u32_bitops_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+  refine (EvalOk.letBind (evalOk_xor32_call hp sc hto hal hbl (EvalOk.var rfl) (EvalOk.var rfl))
+    (EvalOk.letBind (v := .field (((a / 2 ^ 32 ^^^ b / 2 ^ 32) : Nat) : F)) (k1 := 20)
+      (by
+        by_cases hah0 : a / 2 ^ 32 = 0
+        · exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hah0])
+            (by rw [hah0]; simpa using EvalOk.var rfl)).mono (by decide)
+        · have hneA : ((0 : Nat) : F) ≠ ((a / 2 ^ 32 : Nat) : F) := fun h =>
+            hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+          by_cases hbh0 : b / 2 ^ 32 = 0
+          · exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hbh0])
+                (by rw [hbh0]; simpa using EvalOk.var rfl))).mono (by decide)
+          · have hneB : ((0 : Nat) : F) ≠ ((b / 2 ^ 32 : Nat) : F) := fun h =>
+              hbh0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneA
+              (EvalOk.match_arm1_wild (EvalOk.var rfl) hneB
+                (evalOk_xor32_call hp sc hto hah hbh (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide))
       (by rw [hresLo, hresHi]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))).mono (by decide)
 
 private theorem evalOk_u64_pow2_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
@@ -6742,16 +9747,561 @@ private theorem evalOk_u64_pow2_body {prog : MutProgram F} (hp : HasPrims prog) 
               (EvalOk.pow2_u32 hp sc
                 (by rw [← hsubF]; exact EvalOk.sub (EvalOk.var rfl) (EvalOk.lit _)) hsubLt)))).mono (by decide)
 
-private theorem evalOk_u64_pow2_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+private theorem evalOk_u64_shr_k_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {a k : Nat} (ha : a < natLimit) (hk : k < 64) (s : MutStore F) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
+       ("k", .field (k : F))]
+      (pU64ShrK.body.map Nat.cast) s
+      (.tuple [.field (((a / 2 ^ k) % 2 ^ 32 : Nat) : F),
+               .field (((a / 2 ^ k) / 2 ^ 32 : Nat) : F)]) 26 := by
+  let al := a % 2 ^ 32; let ah := a / 2 ^ 32
+  have hal : al < limbLimit := Nat.mod_lt _ (by decide)
+  have hah : ah < limbLimit := by dsimp [ah]; unfold natLimit limbLimit at *; omega
+  simp only [pU64ShrK, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
+  by_cases hk0 : k = 0
+  · subst hk0
+    exact (EvalOk.match_arm0 (EvalOk.var rfl) rfl
+      (by simpa using EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
+  · have hne0 : ((0 : Nat) : F) ≠ (k : F) := fun h =>
+      hk0 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+    by_cases hk16 : k = 16
+    · subst hk16
+      by_cases hah0 : ah = 0
+      · have hloEq : (a / 2 ^ 16) % 2 ^ 32 = al / 65536 := by
+          dsimp [al, ah] at hah0 ⊢; omega
+        have hhiEq : (a / 2 ^ 16) / 2 ^ 32 = 0 := by
+          dsimp [ah] at hah0; omega
+        exact (EvalOk.match_arm1_lit (EvalOk.var rfl) hne0 rfl
+          (EvalOk.letVal (bs := [("q0", .field ((al / 65536 : Nat) : F))])
+            (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+              (by rw [hloEq, hhiEq]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _))))).mono (by decide)
+      · have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+          hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+        have hloEq : ((al / 65536 : Nat) : F) + ((65536 : Nat) : F) * ((ah % 65536 : Nat) : F) =
+            (((a / 2 ^ 16) % 2 ^ 32 : Nat) : F) := by
+          have : al / 65536 + 65536 * (ah % 65536) = (a / 2 ^ 16) % 2 ^ 32 := by
+            dsimp [al, ah]; unfold natLimit at ha; omega
+          rw [← this]; push_cast; ring
+        have hhiEq : (a / 2 ^ 16) / 2 ^ 32 = ah / 65536 := by
+          dsimp [ah]; unfold natLimit at ha; omega
+        exact (EvalOk.match_arm1_lit (EvalOk.var rfl) hne0 rfl
+          (EvalOk.letVal (bs := [("q0", .field ((al / 65536 : Nat) : F))])
+            (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+              (EvalOk.letVal
+                (bs := [("r1", .field ((ah % 65536 : Nat) : F)), ("q1", .field ((ah / 65536 : Nat) : F))])
+                (evalOk_split16_call hp hto hah (EvalOk.var rfl))
+                (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                (by rw [← hloEq, hhiEq]
+                    exact EvalOk.tuple2
+                      (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.lit _) (EvalOk.var rfl)))
+                      (EvalOk.var rfl)))))).mono (by decide)
+    · have hne16 : ((16 : Nat) : F) ≠ (k : F) := fun h =>
+        hk16 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+      by_cases hk32 : k = 32
+      · subst hk32
+        have hloEq : (a / 2 ^ 32) % 2 ^ 32 = ah := by
+          dsimp [ah]; exact Nat.mod_eq_of_lt hah
+        have hhiEq : (a / 2 ^ 32) / 2 ^ 32 = 0 := by
+          exact Nat.div_eq_of_lt hah
+        exact (EvalOk.match_arm2_lit (EvalOk.var rfl) hne0 hne16 rfl
+          (by rw [hloEq, hhiEq]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+      · have hne32 : ((32 : Nat) : F) ≠ (k : F) := fun h =>
+          hk32 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+        by_cases hlt32 : k < 32
+        · let p := 2 ^ k
+          let pc := 2 ^ (32 - k)
+          let q0 := al / p; let r0 := al % p
+          let q1 := ah / p; let r1 := ah % p
+          have hpPos : 0 < p := Nat.pow_pos (by decide)
+          have hpLt : p < limbLimit := Nat.pow_lt_pow_right (by decide) hlt32
+          have hsubLt : 32 - k < 32 := by omega
+          have hr0Lt : r0 < p := Nat.mod_lt _ hpPos
+          have hq0Lt : q0 < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hal
+          have hr1Lt : r1 < p := Nat.mod_lt _ hpPos
+          have hq1Lt : q1 < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hah
+          have halEq : al = r0 + q0 * p := by
+            dsimp [r0, q0]; have := Nat.div_add_mod al p; rw [Nat.mul_comm] at this; omega
+          have hahEq : ah = r1 + q1 * p := by
+            dsimp [r1, q1]; have := Nat.div_add_mod ah p; rw [Nat.mul_comm] at this; omega
+          have hhint : primHintsWith toNat prog.enums "prim.u64_shr_k"
+              (.tuple [.field (al : F), .field (ah : F), .field (k : F)]) ty5 =
+              .ok ⟨.tuple [.field ((0 : Nat) : F), .field (q0 : F), .field (r0 : F),
+                           .field (q1 : F), .field (r1 : F)],
+                by simp [ty5, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+            have h1 := hto al (by unfold limbLimit castBound at *; omega)
+            have h2 := hto ah (by unfold limbLimit castBound at *; omega)
+            have h3 := hto k (by unfold castBound; omega)
+            simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+              MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty5,
+              h1, h2, h3, hlt32, p, q0, r0, q1, r1, bind, Except.bind, pure, Except.pure]
+          have hsubF : ((32 : Nat) : F) - (k : F) = ((32 - k : Nat) : F) := by
+            have h1 : ((32 - k : Nat) : F) + (k : F) = ((32 : Nat) : F) := by
+              rw [← Nat.cast_add, Nat.sub_add_cancel (by omega)]
+            linear_combination -h1
+          have hpcP : pc * p = 2 ^ 32 := by
+            dsimp [pc, p]; rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+          have hq0Pc : q0 < pc := by
+            dsimp [q0]; rw [Nat.div_lt_iff_lt_mul hpPos, hpcP]; exact hal
+          have hcombLt : q0 + r1 * pc < 2 ^ 32 := by
+            have h1 : r1 + 1 ≤ p := hr1Lt
+            have h2 : (r1 + 1) * pc ≤ p * pc := Nat.mul_le_mul_right pc h1
+            have h3 : p * pc = 2 ^ 32 := by rw [Nat.mul_comm]; exact hpcP
+            have h4 : r1 * pc + pc ≤ 2 ^ 32 := by
+              calc r1 * pc + pc = (r1 + 1) * pc := by ring
+              _ ≤ 2 ^ 32 := by omega
+            omega
+          have haDiv : a / p = (q0 + r1 * pc) + 2 ^ 32 * q1 := by
+            have haR : a = al + 2 ^ 32 * ah := by dsimp [al, ah]; omega
+            have hbig : a = r0 + p * (q0 + r1 * pc + 2 ^ 32 * q1) := by
+              calc a = (r0 + q0 * p) + 2 ^ 32 * (r1 + q1 * p) := by rw [haR, halEq, hahEq]
+              _ = r0 + q0 * p + r1 * (pc * p) + 2 ^ 32 * q1 * p := by rw [hpcP]; ring
+              _ = r0 + p * (q0 + r1 * pc + 2 ^ 32 * q1) := by ring
+            rw [hbig, Nat.add_mul_div_left _ _ hpPos, Nat.div_eq_of_lt hr0Lt, Nat.zero_add]
+          refine (EvalOk.match_arm3_wild (EvalOk.var rfl) hne0 hne16 hne32
+            (EvalOk.letVal
+              (bs := [("hi_half", .field ((0 : Nat) : F)), ("q0", .field (q0 : F)),
+                      ("r0", .field (r0 : F)), ("q1", .field (q1 : F)), ("r1", .field (r1 : F))])
+              (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                    EvalOk.hint (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.match_arm0 (EvalOk.var rfl) rfl
+                (EvalOk.letBind (EvalOk.pow2_u32 hp sc (EvalOk.var rfl) hlt32)
+                  (EvalOk.divpow_check hp hto rfl rfl rfl rfl hr0Lt hpLt hq0Lt halEq (kb := 17) ?_))))).mono (by decide)
+          by_cases hah0 : ah = 0
+          · have hr10 : r1 = 0 := by dsimp [r1]; rw [hah0]; simp
+            have hq10 : q1 = 0 := by dsimp [q1]; rw [hah0]; simp
+            have hq032 : q0 < 2 ^ 32 := hq0Lt
+            have hloEq : (a / 2 ^ k) % 2 ^ 32 = q0 := by
+              change (a / p) % 2 ^ 32 = q0
+              rw [haDiv, hr10, hq10, Nat.zero_mul, Nat.mul_zero, Nat.add_zero,
+                  Nat.mod_eq_of_lt hq032]
+            have hhiEq : (a / 2 ^ k) / 2 ^ 32 = 0 := by
+              change (a / p) / 2 ^ 32 = 0
+              rw [haDiv, hr10, hq10, Nat.zero_mul, Nat.mul_zero, Nat.add_zero,
+                  Nat.div_eq_of_lt hq032]
+            exact (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+              (by rw [hloEq, hhiEq]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+          · have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+              hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            have hloEq : (q0 : F) + (r1 : F) * (pc : F) = (((a / 2 ^ k) % 2 ^ 32 : Nat) : F) := by
+              have : (a / p) % 2 ^ 32 = q0 + r1 * pc := by
+                rw [haDiv, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hcombLt]
+              change (q0 : F) + (r1 : F) * (pc : F) = (((a / p) % 2 ^ 32 : Nat) : F)
+              rw [this]; push_cast; ring
+            have hhiEq : (a / 2 ^ k) / 2 ^ 32 = q1 := by
+              change (a / p) / 2 ^ 32 = q1
+              rw [haDiv, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hcombLt, Nat.zero_add]
+            exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+              (EvalOk.letBind
+                (EvalOk.pow2_u32 hp sc (by rw [← hsubF]; exact EvalOk.sub (EvalOk.lit _) (EvalOk.var rfl)) hsubLt)
+                (EvalOk.divpow_check hp hto rfl rfl rfl rfl hr1Lt hpLt hq1Lt hahEq
+                  (by rw [← hloEq, hhiEq]
+                      exact EvalOk.tuple2
+                        (EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                        (EvalOk.var rfl))))).mono (by decide)
+        · let m := k - 32
+          have hmLt : m < 32 := by dsimp [m]; omega
+          have hmMod : (k - 32) % 32 = m := Nat.mod_eq_of_lt hmLt
+          let p := 2 ^ m
+          let q1 := ah / p; let r1 := ah % p
+          have hpPos : 0 < p := Nat.pow_pos (by decide)
+          have hpLt : p < limbLimit := Nat.pow_lt_pow_right (by decide) hmLt
+          have hr1Lt : r1 < p := Nat.mod_lt _ hpPos
+          have hq1Lt : q1 < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hah
+          have hahEq : ah = r1 + q1 * p := by
+            dsimp [r1, q1]; have := Nat.div_add_mod ah p; rw [Nat.mul_comm] at this; omega
+          have hpowK : 2 ^ k = 2 ^ 32 * p := by
+            change 2 ^ k = 2 ^ 32 * 2 ^ (k - 32); rw [← Nat.pow_add, Nat.add_sub_of_le (by omega)]
+          have hhint : primHintsWith toNat prog.enums "prim.u64_shr_k"
+              (.tuple [.field (al : F), .field (ah : F), .field (k : F)]) ty5 =
+              .ok ⟨.tuple [.field ((1 : Nat) : F), .field ((0 : Nat) : F), .field ((0 : Nat) : F),
+                           .field (q1 : F), .field (r1 : F)],
+                by simp [ty5, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+            have h2 := hto ah (by unfold limbLimit castBound at *; omega)
+            have h3 := hto k (by unfold castBound; omega)
+            simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+              MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty5,
+              h2, h3, hlt32, hmMod, p, q1, r1, bind, Except.bind, pure, Except.pure]
+          have hsubF : (k : F) - ((32 : Nat) : F) = (m : F) := by
+            have h1 : (m : F) + ((32 : Nat) : F) = (k : F) := by
+              rw [← Nat.cast_add]; dsimp [m]; rw [Nat.sub_add_cancel (by omega)]
+            linear_combination -h1
+          have haDiv : a / 2 ^ k = q1 := by
+            have haR : a = al + 2 ^ 32 * ah := by dsimp [al, ah]; omega
+            have hremLt : al + 2 ^ 32 * r1 < 2 ^ 32 * p := by
+              have h1 : r1 + 1 ≤ p := hr1Lt
+              have h2 : 2 ^ 32 * (r1 + 1) ≤ 2 ^ 32 * p := Nat.mul_le_mul_left _ h1
+              unfold limbLimit at hal; omega
+            have hbig : a = (al + 2 ^ 32 * r1) + (2 ^ 32 * p) * q1 := by
+              rw [haR, hahEq]; ring
+            rw [hpowK, hbig, Nat.add_mul_div_left _ _ (Nat.mul_pos (by decide) hpPos),
+                Nat.div_eq_of_lt hremLt, Nat.zero_add]
+          refine (EvalOk.match_arm3_wild (EvalOk.var rfl) hne0 hne16 hne32
+            (EvalOk.letVal
+              (bs := [("hi_half", .field ((1 : Nat) : F)), ("q0", .field ((0 : Nat) : F)),
+                      ("r0", .field ((0 : Nat) : F)), ("q1", .field (q1 : F)), ("r1", .field (r1 : F))])
+              (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                    EvalOk.hint (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.match_arm1_lit (EvalOk.var rfl) (by simp) rfl
+                (EvalOk.letBind
+                  (EvalOk.pow2_u32 hp sc (by rw [← hsubF]; exact EvalOk.sub (EvalOk.var rfl) (EvalOk.lit _)) hmLt)
+                  (k2 := 16) ?_)))).mono (by decide)
+          by_cases hah0 : ah = 0
+          · have hq10 : q1 = 0 := by dsimp [q1]; rw [hah0]; simp
+            exact (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+              (by rw [haDiv, hq10]; exact EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _))).mono (by decide)
+          · have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+              hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            have hq132 : q1 < 2 ^ 32 := hq1Lt
+            exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+              (EvalOk.divpow_check hp hto rfl rfl rfl rfl hr1Lt hpLt hq1Lt hahEq
+                (by rw [haDiv, Nat.mod_eq_of_lt hq132, Nat.div_eq_of_lt hq132]
+                    exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _)))).mono (by decide)
+
+private theorem evalOk_u64_shr_k_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
-    {ek : MutExpr F} {k kk : Nat} (hk : k < 64) {s : MutStore F}
-    (hek : EvalOk prog (primHintsWith toNat prog.enums) natDec locals ek s (.field (k : F)) kk) :
-    EvalOk prog (primHintsWith toNat prog.enums) natDec locals (.call "p_u64_pow2" [ek]) s
-      (.tuple [.field (((2 ^ k) % 2 ^ 32 : Nat) : F), .field (((2 ^ k) / 2 ^ 32 : Nat) : F)])
-      (max kk 9 + 1) :=
-  EvalOk.call1 hek (prepareCall_fn1 hp pU64Pow2 (by simp [primFunctions]) rfl _)
-    (evalOk_u64_pow2_body hp sc hto hk s)
+    {e1 e2 e3 : MutExpr F} {a k k1 k2 k3 : Nat}
+    (ha : a < natLimit) (hk : k < 64) {s : MutStore F}
+    (h1 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e1 s (.field ((a % 2 ^ 32 : Nat) : F)) k1)
+    (h2 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e2 s (.field ((a / 2 ^ 32 : Nat) : F)) k2)
+    (h3 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e3 s (.field (k : F)) k3) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals
+      (.call "p_u64_shr_k" [e1, e2, e3]) s
+      (.tuple [.field (((a / 2 ^ k) % 2 ^ 32 : Nat) : F),
+               .field (((a / 2 ^ k) / 2 ^ 32 : Nat) : F)])
+      (max (max k1 (max k2 k3)) 26 + 1) :=
+  EvalOk.call3 h1 h2 h3 (prepareCall_fn3 hp pU64ShrK (by simp [primFunctions]) rfl _ _ _)
+    (evalOk_u64_shr_k_body hp sc hto ha hk s)
+
+set_option maxHeartbeats 600000 in
+private theorem evalOk_u64_shl_k_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {a k : Nat} (ha : a < natLimit) (hk : k < 64) (s : MutStore F) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
+       ("k", .field (k : F))]
+      (pU64ShlK.body.map Nat.cast) s
+      (.tuple [.field ((((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 : Nat) : F),
+               .field ((((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 : Nat) : F),
+               .field ((if a * 2 ^ k < 2 ^ 64 then 0 else 1 : Nat) : F)]) 28 := by
+  let al := a % 2 ^ 32; let ah := a / 2 ^ 32
+  have hal : al < limbLimit := Nat.mod_lt _ (by decide)
+  have hah : ah < limbLimit := by dsimp [ah]; unfold natLimit limbLimit at *; omega
+  simp only [pU64ShlK, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
+  by_cases hk0 : k = 0
+  · subst hk0
+    have ha64 : a < 2 ^ 64 := ha
+    exact (EvalOk.match_arm0 (EvalOk.var rfl) rfl
+      (by rw [Nat.pow_zero, Nat.mul_one, Nat.mod_eq_of_lt ha64]
+          simp only [ha64, ↓reduceIte]
+          exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+  · have hne0 : ((0 : Nat) : F) ≠ (k : F) := fun h =>
+      hk0 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+    by_cases hk16 : k = 16
+    · subst hk16
+      have hrloEq : ((al % 65536 : Nat) : F) * ((65536 : Nat) : F) =
+          ((((a * 2 ^ 16) % 2 ^ 64) % 2 ^ 32 : Nat) : F) := by
+        have : (al % 65536) * 65536 = ((a * 2 ^ 16) % 2 ^ 64) % 2 ^ 32 := by
+          dsimp [al]; unfold natLimit at ha; omega
+        rw [← this]; push_cast; ring
+      by_cases hah0 : ah = 0
+      · have hovf0 : a * 2 ^ 16 < 2 ^ 64 := by dsimp [ah] at hah0; omega
+        have hrhiEq : ((a * 2 ^ 16) % 2 ^ 64) / 2 ^ 32 = al / 65536 := by
+          dsimp [al, ah] at hah0 ⊢; omega
+        exact (EvalOk.match_arm1_lit (EvalOk.var rfl) hne0 rfl
+          (EvalOk.letVal
+            (bs := [("lo_keep", .field ((al % 65536 : Nat) : F)),
+                    ("lo_carry", .field ((al / 65536 : Nat) : F))])
+            (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.letBind (v := .field ((((a * 2 ^ 16) % 2 ^ 64) % 2 ^ 32 : Nat) : F))
+              (by rw [← hrloEq]; exact EvalOk.mul (EvalOk.var rfl) (EvalOk.lit _))
+              (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+                (by rw [hrhiEq, ite_eq_left_iff.mpr (fun hc => absurd hovf0 hc)]
+                    exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _)))))).mono (by decide)
+      · have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+          hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+        have hrhiEq : ((al / 65536 : Nat) : F) + ((ah % 65536 : Nat) : F) * ((65536 : Nat) : F) =
+            ((((a * 2 ^ 16) % 2 ^ 64) / 2 ^ 32 : Nat) : F) := by
+          have : al / 65536 + (ah % 65536) * 65536 = ((a * 2 ^ 16) % 2 ^ 64) / 2 ^ 32 := by
+            dsimp [al, ah]; unfold natLimit at ha; omega
+          rw [← this]; push_cast; ring
+        refine (EvalOk.match_arm1_lit (EvalOk.var rfl) hne0 rfl
+          (EvalOk.letVal
+            (bs := [("lo_keep", .field ((al % 65536 : Nat) : F)),
+                    ("lo_carry", .field ((al / 65536 : Nat) : F))])
+            (evalOk_split16_call hp hto hal (EvalOk.var rfl))
+            (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+            (EvalOk.letBind (v := .field ((((a * 2 ^ 16) % 2 ^ 64) % 2 ^ 32 : Nat) : F))
+              (by rw [← hrloEq]; exact EvalOk.mul (EvalOk.var rfl) (EvalOk.lit _))
+              (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+                (EvalOk.letVal
+                  (bs := [("hi_keep", .field ((ah % 65536 : Nat) : F)),
+                          ("hi_ovf", .field ((ah / 65536 : Nat) : F))])
+                  (evalOk_split16_call hp hto hah (EvalOk.var rfl))
+                  (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                  (EvalOk.letBind (v := .field ((((a * 2 ^ 16) % 2 ^ 64) / 2 ^ 32 : Nat) : F))
+                    (by rw [← hrhiEq]
+                        exact EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.var rfl) (EvalOk.lit _)))
+                    (k2 := 3) ?_)))))).mono (by decide)
+        by_cases hovf : ah / 65536 = 0
+        · have hlt64 : a * 2 ^ 16 < 2 ^ 64 := by dsimp [ah] at hovf; omega
+          exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hovf])
+            (by rw [ite_eq_left_iff.mpr (fun hc => absurd hlt64 hc)]
+                exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+        · have hge64 : ¬(a * 2 ^ 16 < 2 ^ 64) := by dsimp [ah] at hovf; omega
+          have hneOvf : ((0 : Nat) : F) ≠ ((ah / 65536 : Nat) : F) := fun h =>
+            hovf (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+          exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneOvf
+            (by rw [ite_eq_right_iff.mpr (fun hc => absurd hc hge64)]
+                exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+    · have hne16 : ((16 : Nat) : F) ≠ (k : F) := fun h =>
+        hk16 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+      by_cases hk32 : k = 32
+      · subst hk32
+        have hlo0 : ((a * 2 ^ 32) % 2 ^ 64) % 2 ^ 32 = 0 := by unfold natLimit at ha; omega
+        have hhiEq : ((a * 2 ^ 32) % 2 ^ 64) / 2 ^ 32 = al := by dsimp [al]; unfold natLimit at ha; omega
+        by_cases hah0 : ah = 0
+        · have hlt64 : a * 2 ^ 32 < 2 ^ 64 := by dsimp [ah] at hah0; omega
+          exact (EvalOk.match_arm2_lit (EvalOk.var rfl) hne0 hne16 rfl
+            (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+              (by rw [hlo0, hhiEq, ite_eq_left_iff.mpr (fun hc => absurd hlt64 hc)]
+                  exact EvalOk.tuple3 (EvalOk.lit _) (EvalOk.var rfl) (EvalOk.lit _)))).mono (by decide)
+        · have hge64 : ¬(a * 2 ^ 32 < 2 ^ 64) := by dsimp [ah] at hah0; omega
+          have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+            hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+          exact (EvalOk.match_arm2_lit (EvalOk.var rfl) hne0 hne16 rfl
+            (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+              (by rw [hlo0, hhiEq, ite_eq_right_iff.mpr (fun hc => absurd hc hge64)]
+                  exact EvalOk.tuple3 (EvalOk.lit _) (EvalOk.var rfl) (EvalOk.lit _)))).mono (by decide)
+      · have hne32 : ((32 : Nat) : F) ≠ (k : F) := fun h =>
+          hk32 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+        by_cases hlt32 : k < 32
+        · let p := 2 ^ k
+          let pc := 2 ^ (32 - k)
+          let lo_keep := al % pc; let lo_carry := al / pc
+          let hi_keep := ah % pc; let hi_ovf := ah / pc
+          have hsubLt : 32 - k < 32 := by omega
+          have hpcPos : 0 < pc := Nat.pow_pos (by decide)
+          have hpcLt : pc < limbLimit := Nat.pow_lt_pow_right (by decide) hsubLt
+          have hloKLt : lo_keep < pc := Nat.mod_lt _ hpcPos
+          have hloCLt : lo_carry < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hal
+          have hhiKLt : hi_keep < pc := Nat.mod_lt _ hpcPos
+          have hhiOLt : hi_ovf < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hah
+          have halEq : al = lo_keep + lo_carry * pc := by
+            dsimp [lo_keep, lo_carry]; have := Nat.div_add_mod al pc; rw [Nat.mul_comm] at this; omega
+          have hahEq : ah = hi_keep + hi_ovf * pc := by
+            dsimp [hi_keep, hi_ovf]; have := Nat.div_add_mod ah pc; rw [Nat.mul_comm] at this; omega
+          have hpcP : pc * p = 2 ^ 32 := by
+            dsimp [pc, p]; rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+          have hloCP : lo_carry < p := by
+            dsimp [lo_carry]; rw [Nat.div_lt_iff_lt_mul hpcPos, Nat.mul_comm, hpcP]; exact hal
+          have hrloLt : lo_keep * p < 2 ^ 32 := by
+            calc lo_keep * p < pc * p := Nat.mul_lt_mul_of_pos_right hloKLt (Nat.pow_pos (by decide))
+            _ = 2 ^ 32 := hpcP
+          have hrhiLt : lo_carry + hi_keep * p < 2 ^ 32 := by
+            have h1 : (hi_keep + 1) * p ≤ pc * p := Nat.mul_le_mul_right p hhiKLt
+            have h2 : hi_keep * p + p ≤ 2 ^ 32 := by
+              calc hi_keep * p + p = (hi_keep + 1) * p := by ring
+              _ ≤ 2 ^ 32 := by omega
+            omega
+          have hshlEq : a * p = (lo_keep * p + 2 ^ 32 * (lo_carry + hi_keep * p)) + 2 ^ 64 * hi_ovf := by
+            have haR : a = al + 2 ^ 32 * ah := by dsimp [al, ah]; omega
+            calc a * p = ((lo_keep + lo_carry * pc) + 2 ^ 32 * (hi_keep + hi_ovf * pc)) * p := by
+                  rw [haR, halEq, hahEq]
+            _ = lo_keep * p + lo_carry * (pc * p) + 2 ^ 32 * (hi_keep * p) + 2 ^ 32 * hi_ovf * (pc * p) := by ring
+            _ = (lo_keep * p + 2 ^ 32 * (lo_carry + hi_keep * p)) + 2 ^ 64 * hi_ovf := by rw [hpcP]; ring
+          have hcombLt : lo_keep * p + 2 ^ 32 * (lo_carry + hi_keep * p) < 2 ^ 64 := by omega
+          have hmod64 : (a * 2 ^ k) % 2 ^ 64 = lo_keep * p + 2 ^ 32 * (lo_carry + hi_keep * p) := by
+            change (a * p) % 2 ^ 64 = _
+            rw [hshlEq, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hcombLt]
+          have hrloNat : ((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 = lo_keep * p := by rw [hmod64]; omega
+          have hrhiNat : ((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 = lo_carry + hi_keep * p := by rw [hmod64]; omega
+          have hhint : primHintsWith toNat prog.enums "prim.u64_shl_k"
+              (.tuple [.field (al : F), .field (ah : F), .field (k : F)]) ty5 =
+              .ok ⟨.tuple [.field ((0 : Nat) : F), .field (lo_keep : F), .field (lo_carry : F),
+                           .field (hi_keep : F), .field (hi_ovf : F)],
+                by simp [ty5, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+            have h1 := hto al (by unfold limbLimit castBound at *; omega)
+            have h2 := hto ah (by unfold limbLimit castBound at *; omega)
+            have h3 := hto k (by unfold castBound; omega)
+            have hkBeq : (k == 0) = false := beq_false_of_ne hk0
+            simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+              MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty5,
+              h1, h2, h3, hlt32, hkBeq, pc, lo_keep, lo_carry, hi_keep, hi_ovf,
+              bind, Except.bind, pure, Except.pure]
+          have hsubF : ((32 : Nat) : F) - (k : F) = ((32 - k : Nat) : F) := by
+            have h1 : ((32 - k : Nat) : F) + (k : F) = ((32 : Nat) : F) := by
+              rw [← Nat.cast_add, Nat.sub_add_cancel (by omega)]
+            linear_combination -h1
+          refine (EvalOk.match_arm3_wild (EvalOk.var rfl) hne0 hne16 hne32
+            (EvalOk.letVal
+              (bs := [("hi_half", .field ((0 : Nat) : F)), ("lo_keep", .field (lo_keep : F)),
+                      ("lo_carry", .field (lo_carry : F)), ("hi_keep", .field (hi_keep : F)),
+                      ("hi_ovf", .field (hi_ovf : F))])
+              (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                    EvalOk.hint (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.match_arm0 (EvalOk.var rfl) rfl
+                (EvalOk.letBind (EvalOk.pow2_u32 hp sc (EvalOk.var rfl) hlt32)
+                  (EvalOk.letBind
+                    (EvalOk.pow2_u32 hp sc (by rw [← hsubF]; exact EvalOk.sub (EvalOk.lit _) (EvalOk.var rfl)) hsubLt)
+                    (EvalOk.divpow_check hp hto rfl rfl rfl rfl hloKLt hpcLt hloCLt halEq
+                      (EvalOk.letBind (v := .field ((((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 : Nat) : F))
+                        (by rw [hrloNat, Nat.cast_mul]; exact EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                        (k2 := 16) ?_))))))).mono (by decide)
+          by_cases hah0 : ah = 0
+          · have hhiK0 : hi_keep = 0 := by dsimp [hi_keep]; rw [hah0]; simp
+            have hhiO0 : hi_ovf = 0 := by dsimp [hi_ovf]; rw [hah0]; simp
+            have hlt64 : a * 2 ^ k < 2 ^ 64 := by change a * p < 2 ^ 64; rw [hshlEq, hhiO0]; omega
+            have hrhi0 : ((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 = lo_carry := by rw [hrhiNat, hhiK0]; simp
+            exact (EvalOk.match_arm0 (EvalOk.var rfl) (by change ((0 : Nat) : F) = (ah : F); rw [hah0])
+              (by rw [hrhi0, ite_eq_left_iff.mpr (fun hc => absurd hlt64 hc)]
+                  exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+          · have hneAh : ((0 : Nat) : F) ≠ (ah : F) := fun h =>
+              hah0 (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            refine (EvalOk.match_arm1_wild (EvalOk.var rfl) hneAh
+              (EvalOk.divpow_check hp hto rfl rfl rfl rfl hhiKLt hpcLt hhiOLt hahEq
+                (EvalOk.letBind (v := .field ((((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 : Nat) : F))
+                  (by rw [hrhiNat, Nat.cast_add, Nat.cast_mul]
+                      exact EvalOk.add (EvalOk.var rfl) (EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl)))
+                  (k2 := 3) ?_))).mono (by decide)
+            by_cases hovf : hi_ovf = 0
+            · have hlt64 : a * 2 ^ k < 2 ^ 64 := by change a * p < 2 ^ 64; rw [hshlEq, hovf]; omega
+              exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hovf])
+                (by rw [ite_eq_left_iff.mpr (fun hc => absurd hlt64 hc)]
+                    exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+            · have hge64 : ¬(a * 2 ^ k < 2 ^ 64) := by
+                change ¬(a * p < 2 ^ 64); rw [hshlEq]
+                have : 2 ^ 64 ≤ 2 ^ 64 * hi_ovf := Nat.le_mul_of_pos_right _ (Nat.pos_of_ne_zero hovf)
+                omega
+              have hneOvf : ((0 : Nat) : F) ≠ (hi_ovf : F) := fun h =>
+                hovf (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+              exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneOvf
+                (by rw [ite_eq_right_iff.mpr (fun hc => absurd hc hge64)]
+                    exact EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+        · let m := k - 32
+          have hmPos : 0 < m := by dsimp [m]; omega
+          have hmLt : m < 32 := by dsimp [m]; omega
+          have hmMod : (k - 32) % 32 = m := Nat.mod_eq_of_lt hmLt
+          have h64kEq : 64 - k = 32 - m := by dsimp [m]; omega
+          have h64kLt : 64 - k < 32 := by omega
+          let p := 2 ^ m
+          let pc := 2 ^ (32 - m)
+          let lo_keep := al % pc; let lo_carry := al / pc
+          have hpcPos : 0 < pc := Nat.pow_pos (by decide)
+          have hpcLt : pc < limbLimit := Nat.pow_lt_pow_right (by decide) (by omega)
+          have hloKLt : lo_keep < pc := Nat.mod_lt _ hpcPos
+          have hloCLt : lo_carry < limbLimit := lt_of_le_of_lt (Nat.div_le_self _ _) hal
+          have halEq : al = lo_keep + lo_carry * pc := by
+            dsimp [lo_keep, lo_carry]; have := Nat.div_add_mod al pc; rw [Nat.mul_comm] at this; omega
+          have hpcP : pc * p = 2 ^ 32 := by
+            dsimp [pc, p]; rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+          have hpowK : 2 ^ k = 2 ^ 32 * p := by
+            change 2 ^ k = 2 ^ 32 * 2 ^ (k - 32); rw [← Nat.pow_add, Nat.add_sub_of_le (by omega)]
+          have hrhiLt : lo_keep * p < 2 ^ 32 := by
+            calc lo_keep * p < pc * p := Nat.mul_lt_mul_of_pos_right hloKLt (Nat.pow_pos (by decide))
+            _ = 2 ^ 32 := hpcP
+          have hshlEq : a * 2 ^ k = 2 ^ 32 * (lo_keep * p) + 2 ^ 64 * (lo_carry + ah * p) := by
+            have haR : a = al + 2 ^ 32 * ah := by dsimp [al, ah]; omega
+            calc a * 2 ^ k = (lo_keep + lo_carry * pc + 2 ^ 32 * ah) * (2 ^ 32 * p) := by
+                  rw [hpowK, haR, halEq]
+            _ = 2 ^ 32 * (lo_keep * p) + 2 ^ 32 * lo_carry * (pc * p) + 2 ^ 64 * (ah * p) := by ring
+            _ = 2 ^ 32 * (lo_keep * p) + 2 ^ 64 * (lo_carry + ah * p) := by rw [hpcP]; ring
+          have hmod64 : (a * 2 ^ k) % 2 ^ 64 = 2 ^ 32 * (lo_keep * p) := by
+            rw [hshlEq, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+          have hrloNat : ((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 = 0 := by rw [hmod64]; omega
+          have hrhiNat : ((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 = lo_keep * p := by rw [hmod64]; omega
+          have hhint : primHintsWith toNat prog.enums "prim.u64_shl_k"
+              (.tuple [.field (al : F), .field (ah : F), .field (k : F)]) ty5 =
+              .ok ⟨.tuple [.field ((1 : Nat) : F), .field (lo_keep : F), .field (lo_carry : F),
+                           .field ((0 : Nat) : F), .field ((0 : Nat) : F)],
+                by simp [ty5, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+            have h1 := hto al (by unfold limbLimit castBound at *; omega)
+            have h3 := hto k (by unfold castBound; omega)
+            have hmBeq : (m == 0) = false := beq_false_of_ne (by omega)
+            simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+              MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty5,
+              h1, h3, hlt32, hmMod, hmBeq, pc, lo_keep, lo_carry,
+              bind, Except.bind, pure, Except.pure]
+          have hsub1F : (k : F) - ((32 : Nat) : F) = (m : F) := by
+            have h1 : (m : F) + ((32 : Nat) : F) = (k : F) := by
+              rw [← Nat.cast_add]; dsimp [m]; rw [Nat.sub_add_cancel (by omega)]
+            linear_combination -h1
+          have hsub2F : ((64 : Nat) : F) - (k : F) = ((64 - k : Nat) : F) := by
+            have h1 : ((64 - k : Nat) : F) + (k : F) = ((64 : Nat) : F) := by
+              rw [← Nat.cast_add, Nat.sub_add_cancel (by omega)]
+            linear_combination -h1
+          refine (EvalOk.match_arm3_wild (EvalOk.var rfl) hne0 hne16 hne32
+            (EvalOk.letVal
+              (bs := [("hi_half", .field ((1 : Nat) : F)), ("lo_keep", .field (lo_keep : F)),
+                      ("lo_carry", .field (lo_carry : F)), ("hi_keep", .field ((0 : Nat) : F)),
+                      ("hi_ovf", .field ((0 : Nat) : F))])
+              (by simpa [MutConstant.toValue, MutValue.mapAddress] using
+                    EvalOk.hint (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hhint)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.match_arm1_lit (EvalOk.var rfl) (by simp) rfl
+                (EvalOk.letBind
+                  (EvalOk.pow2_u32 hp sc (by rw [← hsub1F]; exact EvalOk.sub (EvalOk.var rfl) (EvalOk.lit _)) hmLt)
+                  (EvalOk.letBind (v := .field (pc : F))
+                    (by dsimp only [pc]; rw [← h64kEq]
+                        exact EvalOk.pow2_u32 hp sc (by rw [← hsub2F]; exact EvalOk.sub (EvalOk.lit _) (EvalOk.var rfl)) h64kLt)
+                    (EvalOk.divpow_check hp hto rfl rfl rfl rfl hloKLt hpcLt hloCLt halEq
+                      (EvalOk.letBind (v := .field ((((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 : Nat) : F))
+                        (by rw [hrhiNat, Nat.cast_mul]; exact EvalOk.mul (EvalOk.var rfl) (EvalOk.var rfl))
+                        (k2 := 3) ?_))))))).mono (by decide)
+          by_cases hovf : lo_carry + ah = 0
+          · obtain ⟨hlc0, hah0⟩ := Nat.add_eq_zero_iff.mp hovf
+            have hlt64 : a * 2 ^ k < 2 ^ 64 := by
+              rw [hshlEq, hlc0, hah0]; simp only [Nat.zero_mul, Nat.add_zero, Nat.mul_zero]
+              exact lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_left hrhiLt (by decide)) (by decide)
+            exact (EvalOk.match_arm0
+              (by simpa [Nat.cast_add] using EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl))
+              (by dsimp only [ah] at hah0; rw [hlc0, show a / 4294967296 = 0 from hah0]; simp)
+              (by rw [hrloNat, ite_eq_left_iff.mpr (fun hc => absurd hlt64 hc)]
+                  exact EvalOk.tuple3 (EvalOk.lit _) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+          · have hge64 : ¬(a * 2 ^ k < 2 ^ 64) := by
+              rw [hshlEq]
+              have hpGe1 : 1 ≤ p := Nat.pow_pos (by decide)
+              have hpos : 1 ≤ lo_carry + ah * p := by
+                by_cases hlc0 : lo_carry = 0
+                · have hahPos : 1 ≤ ah := Nat.pos_of_ne_zero fun h => hovf (by rw [hlc0, h])
+                  have : 1 ≤ ah * p := Nat.mul_pos hahPos hpGe1
+                  omega
+                · exact Nat.le_add_right_of_le (Nat.pos_of_ne_zero hlc0)
+              have : 2 ^ 64 ≤ 2 ^ 64 * (lo_carry + ah * p) := Nat.le_mul_of_pos_right _ hpos
+              exact Nat.not_lt_of_ge (le_trans this (Nat.le_add_left _ _))
+            have hneOvf : ((0 : Nat) : F) ≠ ((lo_carry + ah : Nat) : F) := fun h =>
+              hovf (sc.inj (by unfold castBound; omega) (by unfold limbLimit castBound at *; omega) h).symm
+            exact (EvalOk.match_arm1_wild
+              (by simpa [Nat.cast_add] using EvalOk.add (EvalOk.var rfl) (EvalOk.var rfl)) hneOvf
+              (by rw [hrloNat, ite_eq_right_iff.mpr (fun hc => absurd hc hge64)]
+                  exact EvalOk.tuple3 (EvalOk.lit _) (EvalOk.var rfl) (EvalOk.lit _))).mono (by decide)
+
+private theorem evalOk_u64_shl_k_call {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat}
+    {e1 e2 e3 : MutExpr F} {a k k1 k2 k3 : Nat}
+    (ha : a < natLimit) (hk : k < 64) {s : MutStore F}
+    (h1 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e1 s (.field ((a % 2 ^ 32 : Nat) : F)) k1)
+    (h2 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e2 s (.field ((a / 2 ^ 32 : Nat) : F)) k2)
+    (h3 : EvalOk prog (primHintsWith toNat prog.enums) natDec locals e3 s (.field (k : F)) k3) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec locals
+      (.call "p_u64_shl_k" [e1, e2, e3]) s
+      (.tuple [.field ((((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 : Nat) : F),
+               .field ((((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 : Nat) : F),
+               .field ((if a * 2 ^ k < 2 ^ 64 then 0 else 1 : Nat) : F)])
+      (max (max k1 (max k2 k3)) 28 + 1) :=
+  EvalOk.call3 h1 h2 h3 (prepareCall_fn3 hp pU64ShlK (by simp [primFunctions]) rfl _ _ _)
+    (evalOk_u64_shl_k_body hp sc hto ha hk s)
 
 private theorem evalOk_shr_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6761,54 +10311,72 @@ private theorem evalOk_shr_body {prog : MutProgram F} (hp : HasPrims prog) (sc :
        ("b_lo", .field ((b % 2 ^ 32 : Nat) : F)), ("b_hi", .field ((b / 2 ^ 32 : Nat) : F))]
       (pShr.body.map Nat.cast) s
       (.tuple [.field (((a / 2 ^ b) % 2 ^ 32 : Nat) : F),
-               .field (((a / 2 ^ b) / 2 ^ 32 : Nat) : F)]) 64 := by
+               .field (((a / 2 ^ b) / 2 ^ 32 : Nat) : F)]) 34 := by
   simp only [pShr, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  by_cases hlt64 : b < 64
-  · have hmodB : b % 2 ^ 32 = b := Nat.mod_eq_of_lt (by omega)
-    have hpowLt : 2 ^ b < natLimit := Nat.pow_lt_pow_right (by decide) hlt64
-    exact (EvalOk.letBind
-      (evalOk_blt_call hp hto (a := b) (b := 64) hb (by unfold natLimit; decide)
-        (EvalOk.var rfl) (EvalOk.var rfl)
-        (by simpa using EvalOk.lit ((64 : Nat) : F)) (by simpa using EvalOk.lit ((0 : Nat) : F)))
-      (EvalOk.match_arm1_lit (EvalOk.var rfl) (by simp [hlt64, boolToNat])
-        (by simp [hlt64, boolToNat])
-        (EvalOk.letVal
-          (bs := [("p_lo", .field (((2 ^ b) % 2 ^ 32 : Nat) : F)),
-                  ("p_hi", .field (((2 ^ b) / 2 ^ 32 : Nat) : F))])
-          (evalOk_u64_pow2_call hp sc hto (k := b % 2 ^ 32) (by rw [hmodB]; exact hlt64) (EvalOk.var rfl))
-          (by simp [MutPattern.bindings, MutPattern.bindingsList,
-                show b % 4294967296 = b from hmodB, bind, Option.bind, pure])
-          (EvalOk.call4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)
-            (prepareCall_fn4 hp pDiv (by simp [primFunctions]) rfl _ _ _ _)
-            (evalOk_div_body hp sc hto ha hpowLt s))))).mono (by decide)
-  · have hdiv0 : a / 2 ^ b = 0 :=
-      Nat.div_eq_of_lt (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) (by omega)))
-    exact (EvalOk.letBind
-      (evalOk_blt_call hp hto (a := b) (b := 64) hb (by unfold natLimit; decide)
-        (EvalOk.var rfl) (EvalOk.var rfl)
-        (by simpa using EvalOk.lit ((64 : Nat) : F)) (by simpa using EvalOk.lit ((0 : Nat) : F)))
-      (EvalOk.match_arm0 (EvalOk.var rfl) (by simp [hlt64, boolToNat])
-        (by rw [hdiv0]; exact EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _)))).mono (by decide)
+  by_cases hbh0 : b / 2 ^ 32 = 0
+  · have hbMod : b % 2 ^ 32 = b := by omega
+    by_cases hlt64 : b < 64
+    · have htb := hto b (by unfold castBound; omega)
+      have hhint : primHintsWith toNat prog.enums "prim.u32_ge64" (.field ((b % 2 ^ 32 : Nat) : F)) .field =
+          .ok ⟨.field ((0 : Nat) : F),
+            by simp [MutValue.WellTyped, MutValue.hasType, MutValue.type]⟩ := by
+        simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+          MutValue.toConstant?, MutValue.hasType, MutValue.type,
+          show b % 4294967296 = b from hbMod, htb, hlt64, bind, Except.bind, pure, Except.pure]
+      exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hbh0])
+        (EvalOk.letBind
+          (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
+          (EvalOk.match_arm0 (EvalOk.var rfl) rfl
+            (evalOk_u64_shr_k_call hp sc hto ha hlt64
+              (EvalOk.var rfl) (EvalOk.var rfl)
+              (EvalOk.var (by change some ("b_lo", (MutValue.field ((b % 2 ^ 32 : Nat) : F) : MutSourceValue F)) =
+                                some ("b_lo", (MutValue.field (b : F) : MutSourceValue F)); rw [hbMod])))))).mono (by decide)
+    · have hdiv0 : a / 2 ^ b = 0 :=
+        Nat.div_eq_of_lt (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) (by omega)))
+      have hsubLt : b - 64 < limbLimit := by unfold limbLimit; omega
+      have hsubF : ((b % 2 ^ 32 : Nat) : F) - ((64 : Nat) : F) = ((b - 64 : Nat) : F) := by
+        rw [hbMod]
+        have h1 : ((b - 64 : Nat) : F) + ((64 : Nat) : F) = (b : F) := by
+          rw [← Nat.cast_add, Nat.sub_add_cancel (by omega)]
+        linear_combination -h1
+      have htb := hto b (by unfold natLimit castBound at *; omega)
+      have hhint : primHintsWith toNat prog.enums "prim.u32_ge64" (.field ((b % 2 ^ 32 : Nat) : F)) .field =
+          .ok ⟨.field ((1 : Nat) : F),
+            by simp [MutValue.WellTyped, MutValue.hasType, MutValue.type]⟩ := by
+        simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+          MutValue.toConstant?, MutValue.hasType, MutValue.type,
+          show b % 4294967296 = b from hbMod, htb, hlt64, bind, Except.bind, pure, Except.pure]
+      exact (EvalOk.match_arm0 (EvalOk.var rfl) (by rw [hbh0])
+        (EvalOk.letBind
+          (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
+          (EvalOk.match_arm1_lit (EvalOk.var rfl) (by simp) rfl
+            (EvalOk.seq
+              (evalOk_range32_call hp hto hsubLt
+                (by rw [← hsubF]; exact EvalOk.sub (EvalOk.var rfl) (EvalOk.lit _)))
+              (by rw [hdiv0]; exact EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _)))))).mono (by decide)
+  · have hge64 : 64 ≤ b := by omega
+    have hdiv0 : a / 2 ^ b = 0 :=
+      Nat.div_eq_of_lt (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) hge64))
+    have hneBh : ((0 : Nat) : F) ≠ ((b / 2 ^ 32 : Nat) : F) := fun h =>
+      hbh0 (sc.inj (by unfold castBound; omega) (by unfold natLimit castBound at *; omega) h).symm
+    exact (EvalOk.match_arm1_wild (EvalOk.var rfl) hneBh
+      (by rw [hdiv0]; exact EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _))).mono (by decide)
 
 private theorem evalOk_shl_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
-    {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit)
+    {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (_hb : b < natLimit)
     (hshl : a * 2 ^ b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
       [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
        ("b_lo", .field ((b % 2 ^ 32 : Nat) : F)), ("b_hi", .field ((b / 2 ^ 32 : Nat) : F))]
       (pShl.body.map Nat.cast) s
       (.tuple [.field (((a * 2 ^ b) % 2 ^ 32 : Nat) : F),
-               .field (((a * 2 ^ b) / 2 ^ 32 : Nat) : F)]) 50 := by
+               .field (((a * 2 ^ b) / 2 ^ 32 : Nat) : F)]) 36 := by
   simp only [pShl, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
   by_cases ha0 : a = 0
   · subst ha0
-    exact (EvalOk.letBind
-      (evalOk_beq_call hp sc (a := 0) (b := 0) ha (by unfold natLimit; decide)
-        (EvalOk.var rfl) (EvalOk.var rfl)
-        (by simpa using EvalOk.lit ((0 : Nat) : F)) (by simpa using EvalOk.lit ((0 : Nat) : F)))
-      (EvalOk.match_arm0 (EvalOk.var rfl) (by simp [boolToNat])
-        (by simpa using EvalOk.tuple2 (EvalOk.lit _) (EvalOk.lit _)))).mono (by decide)
+    exact (EvalOk.match_tuple2_arm0 (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) rfl rfl
+      (by simpa using EvalOk.tuple2 (EvalOk.lit ((0 : Nat) : F)) (EvalOk.lit ((0 : Nat) : F)))).mono (by decide)
   · have hlt64 : b < 64 := by
       by_contra hge
       have h1 : 1 ≤ a := Nat.pos_of_ne_zero ha0
@@ -6816,26 +10384,37 @@ private theorem evalOk_shl_body {prog : MutProgram F} (hp : HasPrims prog) (sc :
       have h3 : 2 ^ 64 ≤ a * 2 ^ b := le_trans h2 (Nat.le_mul_of_pos_left _ h1)
       unfold natLimit at hshl; omega
     have hmodB : b % 2 ^ 32 = b := Nat.mod_eq_of_lt (by omega)
-    have hpowLt : 2 ^ b < natLimit := Nat.pow_lt_pow_right (by decide) hlt64
-    exact (EvalOk.letBind
-      (evalOk_beq_call hp sc (a := a) (b := 0) ha (by unfold natLimit; decide)
-        (EvalOk.var rfl) (EvalOk.var rfl)
-        (by simpa using EvalOk.lit ((0 : Nat) : F)) (by simpa using EvalOk.lit ((0 : Nat) : F)))
-      (EvalOk.match_arm1_wild (EvalOk.var rfl) (by simp [beq_false_of_ne ha0, boolToNat])
-        (EvalOk.letBind
-          (evalOk_blt_call hp hto (a := b) (b := 64) hb (by unfold natLimit; decide)
-            (EvalOk.var rfl) (EvalOk.var rfl)
-            (by simpa using EvalOk.lit ((64 : Nat) : F)) (by simpa using EvalOk.lit ((0 : Nat) : F)))
-          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) (by simp [hlt64, boolToNat]))
-            (EvalOk.letVal
-              (bs := [("p_lo", .field (((2 ^ b) % 2 ^ 32 : Nat) : F)),
-                      ("p_hi", .field (((2 ^ b) / 2 ^ 32 : Nat) : F))])
-              (evalOk_u64_pow2_call hp sc hto (k := b % 2 ^ 32) (by rw [hmodB]; exact hlt64) (EvalOk.var rfl))
-              (by simp [MutPattern.bindings, MutPattern.bindingsList,
-                    show b % 4294967296 = b from hmodB, bind, Option.bind, pure])
-              (EvalOk.call4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)
-                (prepareCall_fn4 hp pMul (by simp [primFunctions]) rfl _ _ _ _)
-                (evalOk_mul_body hp sc hto ha hpowLt hshl s))))))).mono (by decide)
+    have hbh0 : b / 2 ^ 32 = 0 := Nat.div_eq_of_lt (by omega)
+    have hneA : ((0 : Nat) : F) ≠ ((a % 2 ^ 32 : Nat) : F) ∨
+        ((0 : Nat) : F) ≠ ((a / 2 ^ 32 : Nat) : F) := by
+      by_cases halo : a % 2 ^ 32 = 0
+      · right; intro h
+        have hahi : a / 2 ^ 32 = 0 :=
+          (sc.inj (by unfold castBound; omega) (by unfold natLimit castBound at *; omega) h).symm
+        omega
+      · left; intro h
+        exact halo (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+    have hmodS : (a * 2 ^ b) % 2 ^ 64 = a * 2 ^ b := Nat.mod_eq_of_lt hshl
+    have hltS : a * 2 ^ b < 2 ^ 64 := hshl
+    have hcall := evalOk_u64_shl_k_call hp sc hto ha hlt64
+      (locals := [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
+                  ("b_lo", .field ((b % 2 ^ 32 : Nat) : F)), ("b_hi", .field ((b / 2 ^ 32 : Nat) : F))])
+      (natDec := natDec) (s := s)
+      (e1 := .var "a_lo") (e2 := .var "a_hi") (e3 := .var "b_lo")
+      (EvalOk.var rfl) (EvalOk.var rfl)
+      (EvalOk.var (by change some ("b_lo", (MutValue.field ((b % 2 ^ 32 : Nat) : F) : MutSourceValue F)) =
+                        some ("b_lo", (MutValue.field (b : F) : MutSourceValue F)); rw [hmodB]))
+    rw [hmodS] at hcall; simp only [hltS, ↓reduceIte] at hcall
+    exact (EvalOk.match_tuple2_arm1_wild (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)) hneA
+      (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) (by rw [hbh0]))
+        (EvalOk.letVal
+          (bs := [("r_lo", .field (((a * 2 ^ b) % 2 ^ 32 : Nat) : F)),
+                  ("r_hi", .field (((a * 2 ^ b) / 2 ^ 32 : Nat) : F)),
+                  ("ovf", .field ((0 : Nat) : F))])
+          hcall
+          (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+          (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) rfl)
+            (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl)))))).mono (by decide)
 
 private theorem evalOk_mask8_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6873,12 +10452,10 @@ private theorem evalOk_mask8_body {prog : MutProgram F} (hp : HasPrims prog)
             ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
     (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb0)
-      (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb1)
-        (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb2)
-          (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb3)
-            (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)
-              (by rw [hlo8, hhi8]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _)))))))).mono (by decide)
+    (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb0 hb1)
+      (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb2 hb3)
+        (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)
+          (by rw [hlo8, hhi8]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.lit _)))))).mono (by decide)
 
 private theorem evalOk_mask16_body {prog : MutProgram F} (hp : HasPrims prog)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -6946,7 +10523,7 @@ private theorem evalOk_check_w32_body {prog : MutProgram F} (hp : HasPrims prog)
   exact (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.lit _) (by rw [hhi]))
     (evalOk_range32_call hp hto (by rw [hlo]; exact ha) (EvalOk.var rfl))).mono (by decide)
 
-private theorem evalOk_u64_add_wrap_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_add_wrap_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -6959,11 +10536,11 @@ private theorem evalOk_u64_add_wrap_body {prog : MutProgram F} (hp : HasPrims pr
   refine (EvalOk.letVal
     (bs := [("r_lo", .field ((((a + b) % 2 ^ 64) % 2 ^ 32 : Nat) : F)),
             ("r_hi", .field ((((a + b) % 2 ^ 64) / 2 ^ 32 : Nat) : F))])
-    (evalOk_u64_add_c_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+    (evalOk_u64_add_c_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
 
-private theorem evalOk_u64_sub_wrap_body {prog : MutProgram F} (hp : HasPrims prog)
+private theorem evalOk_u64_sub_wrap_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} {a b : Nat} (ha : a < natLimit) (hb : b < natLimit) (s : MutStore F) :
     EvalOk prog (primHintsWith toNat prog.enums) natDec
@@ -6979,7 +10556,7 @@ private theorem evalOk_u64_sub_wrap_body {prog : MutProgram F} (hp : HasPrims pr
     (bs := [("r_lo", .field ((((2 ^ 64 - b + a) % 2 ^ 64) % 2 ^ 32 : Nat) : F)),
             ("r_hi", .field ((((2 ^ 64 - b + a) % 2 ^ 64) / 2 ^ 32 : Nat) : F))])
     (by simpa only [hwrap] using
-          evalOk_u64_sub_b_call hp hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+          evalOk_u64_sub_b_call hp sc hto ha hb (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
 
@@ -7000,6 +10577,116 @@ private theorem evalOk_u64_mul_wrap_body {prog : MutProgram F} (hp : HasPrims pr
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
     (EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
 
+/-- Reusable forward completeness lemma for the 1-lookup fast-path shift-mask extraction shared by
+`p_u64_shl_wrap` and `p_u64_shr_wrap`. -/
+private theorem EvalOk.shift_mask {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
+    {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
+    {natDec : MutNatDecoder F} (w : IxCC.Src.Width) {a b kb : Nat} (s : MutStore F)
+    {tag : String} {body : MutExpr F} {res : MutSourceValue F}
+    (hbody : ∀ b0 b1 b2 b3 : Nat,
+      EvalOk prog (primHintsWith toNat prog.enums) natDec
+        ([("k", .field ((b % w.bits : Nat) : F))] ++
+          ([("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+            ("b2", .field (b2 : F)), ("b3", .field (b3 : F))] ++
+           [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
+            ("b_lo", .field ((b % 2 ^ 32 : Nat) : F)), ("b_hi", .field ((b / 2 ^ 32 : Nat) : F)),
+            ("mask", .field ((w.bits - 1 : Nat) : F))]))
+        body s res kb) :
+    EvalOk prog (primHintsWith toNat prog.enums) natDec
+      [("a_lo", .field ((a % 2 ^ 32 : Nat) : F)), ("a_hi", .field ((a / 2 ^ 32 : Nat) : F)),
+       ("b_lo", .field ((b % 2 ^ 32 : Nat) : F)), ("b_hi", .field ((b / 2 ^ 32 : Nat) : F)),
+       ("mask", .field ((w.bits - 1 : Nat) : F))]
+      (.letValue (.tuple [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint ty4 (.var "b_lo") "prim.range32")
+        (.letValue (.bind "k")
+          (.matchValue (.tuple [.var "b1", .var "b2", .var "b3"])
+            [ (.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F)],
+                .letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                  (.call "u8_bitops" [.var "b_lo", .var "mask"])
+                  (.var "k0")),
+              (.wildcard,
+                .letValue .wildcard (.call "u8_pair_range" [.var "b1", .var "b2"])
+                  (.letValue .wildcard (.call "u8_range" [.var "b3"])
+                    (.letValue (.tuple [.bind "k0", .wildcard, .wildcard])
+                      (.call "u8_bitops" [.var "b0", .var "mask"])
+                      (.letValue .wildcard (.assertEq { message := some tag } (.var "b_lo")
+                          (.binary .add (.binary .add (.binary .add (.var "b0")
+                              (.binary .mul (.literal ((256 : Nat) : F)) (.var "b1")))
+                            (.binary .mul (.literal ((65536 : Nat) : F)) (.var "b2")))
+                            (.binary .mul (.literal ((16777216 : Nat) : F)) (.var "b3"))))
+                        (.var "k0"))))) ])
+          body))
+      s res (max kb 13 + 2) := by
+  let x := b % 2 ^ 32
+  let b0 := x % 256; let b1 := (x / 256) % 256
+  let b2 := (x / 65536) % 256; let b3 := (x / 16777216) % 256
+  have hb0 : b0 < 256 := Nat.mod_lt _ (by decide)
+  have hb1 : b1 < 256 := Nat.mod_lt _ (by decide)
+  have hb2 : b2 < 256 := Nat.mod_lt _ (by decide)
+  have hb3 : b3 < 256 := Nat.mod_lt _ (by decide)
+  have hm256 : w.bits - 1 < 256 := by cases w <;> decide
+  have hsum : (x : F) = (b0 : F) + ((256 : Nat) : F) * (b1 : F) +
+      ((65536 : Nat) : F) * (b2 : F) + ((16777216 : Nat) : F) * (b3 : F) := by
+    have : b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 = x := by dsimp [b0, b1, b2, b3, x]; omega
+    rw [← this]; push_cast; ring
+  have hkEqX : x &&& (w.bits - 1) = b % w.bits := mod_limb_and_bits_sub_one w b
+  have hkEqB0 : b0 &&& (w.bits - 1) = b % w.bits := by
+    have hb0Eq : b0 = b % 256 := by dsimp [b0, x]; exact Nat.mod_mod_of_dvd b (by decide)
+    rw [hb0Eq]
+    cases w
+    · change (b % 256) &&& (2 ^ 3 - 1) = b % 8
+      rw [Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_mod_of_dvd b (by decide)
+    · change (b % 256) &&& (2 ^ 4 - 1) = b % 16
+      rw [Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_mod_of_dvd b (by decide)
+    · change (b % 256) &&& (2 ^ 5 - 1) = b % 32
+      rw [Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_mod_of_dvd b (by decide)
+    · change (b % 256) &&& (2 ^ 6 - 1) = b % 64
+      rw [Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_mod_of_dvd b (by decide)
+  have hhint : primHintsWith toNat prog.enums "prim.range32" (.field (x : F)) ty4 =
+      .ok ⟨.tuple [.field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)],
+        by simp [ty4, MutValue.WellTyped, MutValue.hasType, MutValue.type, MutValue.wellFormed]⟩ := by
+    simp [primHintsWith, MutHintProvider.checked, MutHintDispatcher.provide, primDispatcherWith,
+      MutValue.toConstant?, MutValue.hasType, MutValue.type, MutValue.wellFormed, ty4,
+      hto x (by dsimp [x]; unfold castBound; omega), b0, b1, b2, b3,
+      bind, Except.bind, pure, Except.pure]
+  refine (EvalOk.letVal
+    (bs := [("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+            ("b2", .field (b2 : F)), ("b3", .field (b3 : F))])
+    (by simpa [MutConstant.toValue, MutValue.mapAddress] using EvalOk.hint (EvalOk.var rfl) hhint)
+    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+    (EvalOk.letBind (v := .field ((b % w.bits : Nat) : F)) (k1 := 13)
+      (by
+        by_cases hhi0 : b1 = 0 ∧ b2 = 0 ∧ b3 = 0
+        · rcases hhi0 with ⟨hb10, hb20, hb30⟩
+          have hxLt : x < 256 := by dsimp [b1, b2, b3, x] at hb10 hb20 hb30 ⊢; omega
+          exact (EvalOk.match_tuple3_arm0
+            (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
+            (by rw [hb10]) (by rw [hb20]) (by rw [hb30])
+            (EvalOk.letVal (bs := [("k0", .field ((b % w.bits : Nat) : F))])
+              (by simpa only [hkEqX] using EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) hxLt hm256)
+              (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+              (EvalOk.var rfl))).mono (by decide)
+        · have hne : ((0 : Nat) : F) ≠ (b1 : F) ∨ ((0 : Nat) : F) ≠ (b2 : F) ∨
+              ((0 : Nat) : F) ≠ (b3 : F) := by
+            by_cases h1 : b1 = 0
+            · by_cases h2 : b2 = 0
+              · right; right; intro h
+                exact hhi0 ⟨h1, h2, (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm⟩
+              · right; left; intro h
+                exact h2 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+            · left; intro h
+              exact h1 (sc.inj (by unfold castBound; omega) (by unfold castBound; omega) h).symm
+          exact (EvalOk.match_tuple3_arm1_wild
+            (EvalOk.tuple3 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)) hne
+            (EvalOk.seq (EvalOk.u8_pair_range hp (EvalOk.var rfl) (EvalOk.var rfl) hb1 hb2)
+              (EvalOk.seq (EvalOk.u8_range hp (EvalOk.var rfl) hb3)
+                (EvalOk.letVal (bs := [("k0", .field ((b % w.bits : Nat) : F))])
+                  (by simpa only [hkEqB0] using EvalOk.u8_bitops hp sc (EvalOk.var rfl) (EvalOk.var rfl) hb0 hm256)
+                  (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
+                  (EvalOk.seq (EvalOk.assertEq_field (EvalOk.var rfl) (EvalOk.byte4 rfl rfl rfl rfl) hsum)
+                    (EvalOk.var rfl)))))).mono (by decide))
+      (hbody b0 b1 b2 b3))).mono (by omega)
+
 private theorem evalOk_u64_shl_wrap_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
     {natDec : MutNatDecoder F} (w : IxCC.Src.Width)
@@ -7010,25 +10697,16 @@ private theorem evalOk_u64_shl_wrap_body {prog : MutProgram F} (hp : HasPrims pr
        ("mask", .field ((w.bits - 1 : Nat) : F))]
       (pU64ShlWrap.body.map Nat.cast) s
       (.tuple [.field ((((a <<< (b % w.bits)) % 2 ^ 64) % 2 ^ 32 : Nat) : F),
-               .field ((((a <<< (b % w.bits)) % 2 ^ 64) / 2 ^ 32 : Nat) : F)]) 45 := by
-  have hbl : b % 2 ^ 32 < limbLimit := Nat.mod_lt _ (by decide)
-  have hm : w.bits - 1 < limbLimit := by cases w <;> unfold limbLimit <;> decide
+               .field ((((a <<< (b % w.bits)) % 2 ^ 64) / 2 ^ 32 : Nat) : F)]) 35 := by
   have hkLt : b % w.bits < 64 := by cases w <;> exact lt_of_lt_of_le (Nat.mod_lt b (by decide)) (by decide)
-  have hpowLt : 2 ^ (b % w.bits) < natLimit := Nat.pow_lt_pow_right (by decide) hkLt
-  have hkEq : (b % 2 ^ 32) &&& (w.bits - 1) = b % w.bits := mod_limb_and_bits_sub_one w b
   simp only [pU64ShlWrap, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("k", .field ((b % w.bits : Nat) : F))])
-    (by simpa only [hkEq] using evalOk_u32_bitops_call hp sc hto hbl hm (EvalOk.var rfl) (EvalOk.var rfl))
+  refine (EvalOk.shift_mask hp sc hto w s (kb := 31) fun _ _ _ _ => ?_).mono (by decide)
+  refine (EvalOk.letVal
+    (bs := [("r_lo", .field ((((a * 2 ^ (b % w.bits)) % 2 ^ 64) % 2 ^ 32 : Nat) : F)),
+            ("r_hi", .field ((((a * 2 ^ (b % w.bits)) % 2 ^ 64) / 2 ^ 32 : Nat) : F))])
+    (evalOk_u64_shl_k_call hp sc hto ha hkLt (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl))
     (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal
-      (bs := [("p_lo", .field (((2 ^ (b % w.bits)) % 2 ^ 32 : Nat) : F)),
-              ("p_hi", .field (((2 ^ (b % w.bits)) / 2 ^ 32 : Nat) : F))])
-      (evalOk_u64_pow2_call hp sc hto hkLt (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-      (by rw [Nat.shiftLeft_eq]
-          exact EvalOk.call4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)
-            (prepareCall_fn4 hp pU64MulWrap (by simp [primFunctions]) rfl _ _ _ _)
-            (evalOk_u64_mul_wrap_body hp sc hto ha hpowLt s)))).mono (by decide)
+    (by rw [Nat.shiftLeft_eq]; exact EvalOk.tuple2 (EvalOk.var rfl) (EvalOk.var rfl))).mono (by decide)
 
 private theorem evalOk_u64_shr_wrap_body {prog : MutProgram F} (hp : HasPrims prog) (sc : SmallCast F)
     {toNat : F → Nat} (hto : ∀ n < castBound, toNat (n : F) = n)
@@ -7040,25 +10718,12 @@ private theorem evalOk_u64_shr_wrap_body {prog : MutProgram F} (hp : HasPrims pr
        ("mask", .field ((w.bits - 1 : Nat) : F))]
       (pU64ShrWrap.body.map Nat.cast) s
       (.tuple [.field (((a >>> (b % w.bits)) % 2 ^ 32 : Nat) : F),
-               .field (((a >>> (b % w.bits)) / 2 ^ 32 : Nat) : F)]) 62 := by
-  have hbl : b % 2 ^ 32 < limbLimit := Nat.mod_lt _ (by decide)
-  have hm : w.bits - 1 < limbLimit := by cases w <;> unfold limbLimit <;> decide
+               .field (((a >>> (b % w.bits)) / 2 ^ 32 : Nat) : F)]) 32 := by
   have hkLt : b % w.bits < 64 := by cases w <;> exact lt_of_lt_of_le (Nat.mod_lt b (by decide)) (by decide)
-  have hpowLt : 2 ^ (b % w.bits) < natLimit := Nat.pow_lt_pow_right (by decide) hkLt
-  have hkEq : (b % 2 ^ 32) &&& (w.bits - 1) = b % w.bits := mod_limb_and_bits_sub_one w b
   simp only [pU64ShrWrap, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil]
-  refine (EvalOk.letVal (bs := [("k", .field ((b % w.bits : Nat) : F))])
-    (by simpa only [hkEq] using evalOk_u32_bitops_call hp sc hto hbl hm (EvalOk.var rfl) (EvalOk.var rfl))
-    (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-    (EvalOk.letVal
-      (bs := [("p_lo", .field (((2 ^ (b % w.bits)) % 2 ^ 32 : Nat) : F)),
-              ("p_hi", .field (((2 ^ (b % w.bits)) / 2 ^ 32 : Nat) : F))])
-      (evalOk_u64_pow2_call hp sc hto hkLt (EvalOk.var rfl))
-      (by simp [MutPattern.bindings, MutPattern.bindingsList, bind, Option.bind, pure])
-      (by rw [Nat.shiftRight_eq_div_pow]
-          exact EvalOk.call4 (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)
-            (prepareCall_fn4 hp pDiv (by simp [primFunctions]) rfl _ _ _ _)
-            (evalOk_div_body hp sc hto ha hpowLt s)))).mono (by decide)
+  refine (EvalOk.shift_mask hp sc hto w s (kb := 28) fun _ _ _ _ => ?_).mono (by decide)
+  rw [Nat.shiftRight_eq_div_pow]
+  exact (evalOk_u64_shr_k_call hp sc hto ha hkLt (EvalOk.var rfl) (EvalOk.var rfl) (EvalOk.var rfl)).mono (by decide)
 
 end Completeness
 
@@ -7075,11 +10740,13 @@ private theorem checkEntry_primProgram {F : Type} [NatCast F]
     rcases hfunc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     (intro p hp; simp [range16, pSplit16, range31, range32, pAdd31, pSub31, pBlt31, pBle31,
       pU64OfField, pFieldOfU64, pU64AddC, pAdd, pU64SubB, pSub, pU64MulW, pMul, pPred, pBeq,
-      pBlt, pBle, pU64DivMod, pDiv, pMod, pU8Bitops, pU32Bitops, pLand, pLor, pXor,
-      pU64Pow2, pShr, pShl, pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
+      pBlt, pBle, pU64DivMod, pDiv, pMod, pU8Bitops, pU32Bitops, pLand32, pLor32, pXor32,
+      pLand, pLor, pXor, pU64Pow2, pU64ShrK, pU64ShlK, pShr, pShl,
+      pMask8, pMask16, pMask32, pCheckW8, pCheckW16, pCheckW32,
       pU64AddWrap, pU64SubWrap, pU64MulWrap, pU64ShlWrap, pU64ShrWrap] at hp
      rcases hp with rfl | rfl | rfl | rfl | rfl <;> rfl)
   rw [checkEntry_ok]
@@ -7099,8 +10766,8 @@ private abbrev u64Args (a b : Nat) : List (MutSourceValue GF) :=
    .field ((b % 2 ^ 32 : Nat) : GF), .field ((b / 2 ^ 32 : Nat) : GF)]
 
 /-- End-to-end completeness / executable witness certificate for `primHints` on
-`primProgram.toField GF` via `Aiur.Mutable.run`: for sufficient fuel (`≥ 64`), all 42
-pure primitive functions (covering all 14 hint channels and all 4 precommitted lookup
+`primProgram.toField GF` via `Aiur.Mutable.run`: for sufficient fuel (`≥ 64`), all 47
+pure primitive functions (covering all 15 active hint channels and all 5 precommitted lookup
 maps) evaluate cleanly with `primHints []` to the exact expected result and empty store. -/
 theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
     (∀ (a : Nat), a < 2 ^ 16 →
@@ -7248,7 +10915,28 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
     (∀ (w : IxCC.Src.Width), ∀ (a : Nat), a < natLimit → ∀ (b : Nat), b < natLimit →
       run (primProgram.toField GF) "p_u64_shr_wrap"
         (u64Args a b ++ [.field ((w.bits - 1 : Nat) : GF)]) fuel (primHints []) =
-        .ok (u64Tup (a >>> (b % w.bits)), ([], []))) := by
+        .ok (u64Tup (a >>> (b % w.bits)), ([], []))) ∧
+    (∀ (a : Nat), a < limbLimit → ∀ (b : Nat), b < limbLimit →
+      run (primProgram.toField GF) "p_land32" [.field (a : GF), .field (b : GF)] fuel (primHints []) =
+        .ok (.field ((a &&& b : Nat) : GF), ([], []))) ∧
+    (∀ (a : Nat), a < limbLimit → ∀ (b : Nat), b < limbLimit →
+      run (primProgram.toField GF) "p_lor32" [.field (a : GF), .field (b : GF)] fuel (primHints []) =
+        .ok (.field ((a ||| b : Nat) : GF), ([], []))) ∧
+    (∀ (a : Nat), a < limbLimit → ∀ (b : Nat), b < limbLimit →
+      run (primProgram.toField GF) "p_xor32" [.field (a : GF), .field (b : GF)] fuel (primHints []) =
+        .ok (.field ((a ^^^ b : Nat) : GF), ([], []))) ∧
+    (∀ (a : Nat), a < natLimit → ∀ (k : Nat), k < 64 →
+      run (primProgram.toField GF) "p_u64_shr_k"
+        [.field ((a % 2 ^ 32 : Nat) : GF), .field ((a / 2 ^ 32 : Nat) : GF), .field (k : GF)]
+        fuel (primHints []) =
+        .ok (u64Tup (a / 2 ^ k), ([], []))) ∧
+    (∀ (a : Nat), a < natLimit → ∀ (k : Nat), k < 64 →
+      run (primProgram.toField GF) "p_u64_shl_k"
+        [.field ((a % 2 ^ 32 : Nat) : GF), .field ((a / 2 ^ 32 : Nat) : GF), .field (k : GF)]
+        fuel (primHints []) =
+        .ok (.tuple [.field ((((a * 2 ^ k) % 2 ^ 64) % 2 ^ 32 : Nat) : GF),
+                     .field ((((a * 2 ^ k) % 2 ^ 64) / 2 ^ 32 : Nat) : GF),
+                     .field ((if a * 2 ^ k < 2 ^ 64 then 0 else 1 : Nat) : GF)], ([], []))) := by
   have hp : HasPrims (primProgram.toField GF) := HasPrims.of_primProgram GF
   have htc : typecheck (primProgram.toField GF) = .ok () := primProgram_goldilocks_typecheck
   have hsc : SmallCast GF := goldilocks_smallCast
@@ -7268,7 +10956,8 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
           ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
           ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-          ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+          ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro a ha
     exact hrun range16 (by simp [primFunctions]) _ _ _ 8
       (prepareCall_fn1 hp range16 (by simp [primFunctions]) rfl _)
@@ -7278,11 +10967,11 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
       (prepareCall_fn1 hp pSplit16 (by simp [primFunctions]) rfl _)
       (evalOk_split16_body hp hto ha ([], [])) (by omega)
   · intro a ha
-    exact hrun range31 (by simp [primFunctions]) _ _ _ 12
+    exact hrun range31 (by simp [primFunctions]) _ _ _ 10
       (prepareCall_fn1 hp range31 (by simp [primFunctions]) rfl _)
       (evalOk_range31_body hp hto ha ([], [])) (by omega)
   · intro a ha
-    exact hrun range32 (by simp [primFunctions]) _ _ _ 12
+    exact hrun range32 (by simp [primFunctions]) _ _ _ 10
       (prepareCall_fn1 hp range32 (by simp [primFunctions]) rfl _)
       (evalOk_range32_body hp hto ha ([], [])) (by omega)
   · intro a b hsum
@@ -7312,19 +11001,19 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
   · intro a ha b hb
     exact hrun pU64AddC (by simp [primFunctions]) _ _ _ 20
       (prepareCall_fn4 hp pU64AddC (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_u64_add_c_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_u64_add_c_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a b hsum
     exact hrun pAdd (by simp [primFunctions]) _ _ _ 24
       (prepareCall_fn4 hp pAdd (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_add_body hp hto hsum ([], [])) (by omega)
+      (evalOk_add_body hp hsc hto hsum ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pU64SubB (by simp [primFunctions]) _ _ _ 20
       (prepareCall_fn4 hp pU64SubB (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_u64_sub_b_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_u64_sub_b_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pSub (by simp [primFunctions]) _ _ _ 24
       (prepareCall_fn4 hp pSub (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_sub_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_sub_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pU64MulW (by simp [primFunctions]) _ _ _ 36
       (prepareCall_fn4 hp pU64MulW (by simp [primFunctions]) rfl _ _ _ _)
@@ -7344,11 +11033,11 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
   · intro a ha b hb
     exact hrun pBlt (by simp [primFunctions]) _ _ _ 23
       (prepareCall_fn4 hp pBlt (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_blt_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_blt_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pBle (by simp [primFunctions]) _ _ _ 24
       (prepareCall_fn4 hp pBle (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_ble_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_ble_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pU64DivMod (by simp [primFunctions]) _ _ _ 54
       (prepareCall_fn4 hp pU64DivMod (by simp [primFunctions]) rfl _ _ _ _)
@@ -7362,11 +11051,11 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
       (prepareCall_fn4 hp pMod (by simp [primFunctions]) rfl _ _ _ _)
       (evalOk_mod_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
-    exact hrun pU8Bitops (by simp [primFunctions]) _ _ _ 12
+    exact hrun pU8Bitops (by simp [primFunctions]) _ _ _ 5
       (prepareCall_fn2 hp pU8Bitops (by simp [primFunctions]) rfl _ _)
       (evalOk_u8_bitops_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
-    exact hrun pU32Bitops (by simp [primFunctions]) _ _ _ 21
+    exact hrun pU32Bitops (by simp [primFunctions]) _ _ _ 15
       (prepareCall_fn2 hp pU32Bitops (by simp [primFunctions]) rfl _ _)
       (evalOk_u32_bitops_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
@@ -7386,11 +11075,11 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
       (prepareCall_fn1 hp pU64Pow2 (by simp [primFunctions]) rfl _)
       (evalOk_u64_pow2_body hp hsc hto hk ([], [])) (by omega)
   · intro a ha b hb
-    exact hrun pShr (by simp [primFunctions]) _ _ _ 64
+    exact hrun pShr (by simp [primFunctions]) _ _ _ 34
       (prepareCall_fn4 hp pShr (by simp [primFunctions]) rfl _ _ _ _)
       (evalOk_shr_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb hshl
-    exact hrun pShl (by simp [primFunctions]) _ _ _ 50
+    exact hrun pShl (by simp [primFunctions]) _ _ _ 36
       (prepareCall_fn4 hp pShl (by simp [primFunctions]) rfl _ _ _ _)
       (evalOk_shl_body hp hsc hto ha hb hshl ([], [])) (by omega)
   · intro a ha
@@ -7420,22 +11109,42 @@ theorem primHints_valid (fuel : Nat) (hfuel : 64 ≤ fuel) :
   · intro a ha b hb
     exact hrun pU64AddWrap (by simp [primFunctions]) _ _ _ 24
       (prepareCall_fn4 hp pU64AddWrap (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_u64_add_wrap_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_u64_add_wrap_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pU64SubWrap (by simp [primFunctions]) _ _ _ 24
       (prepareCall_fn4 hp pU64SubWrap (by simp [primFunctions]) rfl _ _ _ _)
-      (evalOk_u64_sub_wrap_body hp hto ha hb ([], [])) (by omega)
+      (evalOk_u64_sub_wrap_body hp hsc hto ha hb ([], [])) (by omega)
   · intro a ha b hb
     exact hrun pU64MulWrap (by simp [primFunctions]) _ _ _ 40
       (prepareCall_fn4 hp pU64MulWrap (by simp [primFunctions]) rfl _ _ _ _)
       (evalOk_u64_mul_wrap_body hp hsc hto ha hb ([], [])) (by omega)
   · intro w a ha b hb
-    exact hrun pU64ShlWrap (by simp [primFunctions]) _ _ _ 45
+    exact hrun pU64ShlWrap (by simp [primFunctions]) _ _ _ 35
       (prepareCall_fn5 hp pU64ShlWrap (by simp [primFunctions]) rfl _ _ _ _ _)
       (evalOk_u64_shl_wrap_body hp hsc hto w ha hb ([], [])) (by omega)
   · intro w a ha b hb
-    exact hrun pU64ShrWrap (by simp [primFunctions]) _ _ _ 62
+    exact hrun pU64ShrWrap (by simp [primFunctions]) _ _ _ 32
       (prepareCall_fn5 hp pU64ShrWrap (by simp [primFunctions]) rfl _ _ _ _ _)
       (evalOk_u64_shr_wrap_body hp hsc hto w ha hb ([], [])) (by omega)
+  · intro a ha b hb
+    exact hrun pLand32 (by simp [primFunctions]) _ _ _ 16
+      (prepareCall_fn2 hp pLand32 (by simp [primFunctions]) rfl _ _)
+      (evalOk_land32_body hp hsc hto ha hb ([], [])) (by omega)
+  · intro a ha b hb
+    exact hrun pLor32 (by simp [primFunctions]) _ _ _ 16
+      (prepareCall_fn2 hp pLor32 (by simp [primFunctions]) rfl _ _)
+      (evalOk_lor32_body hp hsc hto ha hb ([], [])) (by omega)
+  · intro a ha b hb
+    exact hrun pXor32 (by simp [primFunctions]) _ _ _ 16
+      (prepareCall_fn2 hp pXor32 (by simp [primFunctions]) rfl _ _)
+      (evalOk_xor32_body hp hsc hto ha hb ([], [])) (by omega)
+  · intro a ha k hk
+    exact hrun pU64ShrK (by simp [primFunctions]) _ _ _ 26
+      (prepareCall_fn3 hp pU64ShrK (by simp [primFunctions]) rfl _ _ _)
+      (evalOk_u64_shr_k_body hp hsc hto ha hk ([], [])) (by omega)
+  · intro a ha k hk
+    exact hrun pU64ShlK (by simp [primFunctions]) _ _ _ 28
+      (prepareCall_fn3 hp pU64ShlK (by simp [primFunctions]) rfl _ _ _)
+      (evalOk_u64_shl_k_body hp hsc hto ha hk ([], [])) (by omega)
 
 end IxCCAiur.Mutable.PrimSpec

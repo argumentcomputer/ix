@@ -561,12 +561,19 @@ fn extract_asserted_digest_words(
       Instruction::Neg { dest, .. }
       | Instruction::Binary { dest, .. }
       | Instruction::Store { dest, .. }
-      | Instruction::PtrEq { dest, .. } => {
+      | Instruction::PtrEq { dest, .. }
+      | Instruction::Alloc { dest, .. }
+      | Instruction::MutPtrEq { dest, .. }
+      | Instruction::SliceLen { dest, .. } => {
         consts.remove(dest);
       },
       Instruction::Call { dest, .. }
       | Instruction::Load { dest, .. }
-      | Instruction::Hint { dest, .. } => {
+      | Instruction::Hint { dest, .. }
+      | Instruction::Read { dest, .. }
+      | Instruction::AllocSlice { dest, .. }
+      | Instruction::SliceRead { dest, .. }
+      | Instruction::SliceSub { dest, .. } => {
         for d in dest {
           consts.remove(d);
         }
@@ -625,6 +632,8 @@ fn extract_asserted_digest_words(
       },
       Instruction::Guard { .. }
       | Instruction::Branch { .. }
+      | Instruction::Write { .. }
+      | Instruction::SliceWrite { .. }
       | Instruction::AssertEq { message: None, .. } => {},
     }
   }

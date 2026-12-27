@@ -414,7 +414,8 @@ fn compute_enum_widths(
       widths: &[usize],
     ) -> usize {
       match ty {
-        Type::Field | Type::Ptr { .. } => 1,
+        Type::Field | Type::Ptr { .. } | Type::MutPtr { .. } => 1,
+        Type::MutSlice { .. } => 2,
         Type::Tuple { items } => items.iter().map(|t| go(t, idx, widths)).sum(),
         Type::Enum { name } => idx.get(name).map_or(1, |&i| widths[i]),
       }
@@ -451,7 +452,8 @@ fn type_width_with(
   enum_widths: &[usize],
 ) -> usize {
   match ty {
-    Type::Field | Type::Ptr { .. } => 1,
+    Type::Field | Type::Ptr { .. } | Type::MutPtr { .. } => 1,
+    Type::MutSlice { .. } => 2,
     Type::Tuple { items } => {
       items.iter().map(|t| type_width_with(t, enum_index, enum_widths)).sum()
     },
@@ -516,6 +518,9 @@ fn option_some_payload_width<'a>(
         }
       },
       Type::Field => return 0,
+      Type::MutPtr { .. } | Type::MutSlice { .. } => {
+        return type_width_with(ty, enum_index, enum_widths);
+      },
     }
   }
   type_width_with(ty, enum_index, enum_widths)
@@ -654,7 +659,7 @@ fn unwrap_single_wrappers_with<'a>(
           _ => break,
         }
       },
-      Type::Field => break,
+      Type::Field | Type::MutPtr { .. } | Type::MutSlice { .. } => break,
     }
   }
   ty
@@ -1208,7 +1213,7 @@ impl FinalTrieLocator {
           _ => false,
         },
         Type::Tuple { .. } => true,
-        Type::Field => false,
+        Type::Field | Type::MutPtr { .. } | Type::MutSlice { .. } => false,
       }
     };
 

@@ -128,7 +128,7 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
     .map(|f| optimize_function(f, k.plan.modulus, n_fns, &closed))
     .collect();
   let stack_plan = compute_stack_plan(&optimized);
-  let is_heavy = compute_heavy_callees(&optimized, &stack_plan);
+  let is_heavy = compute_heavy_callees(k.plan, &optimized, &stack_plan);
   if let Some(cs) = chunk_size {
     for (chunk_idx, chunk) in optimized.chunks(cs).enumerate() {
       let base = chunk_idx * cs;
@@ -153,6 +153,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
           "pub(super) ",
           id,
           opt_f,
+          k.plan.no_memoize,
+          raw_f.is_mutable,
           stack_plan.skip_grow[id],
           stack_plan.red_zone_base[id],
           &entry_pf,
@@ -186,6 +188,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
         "",
         id,
         opt_f,
+        k.plan.no_memoize,
+        raw_f.is_mutable,
         stack_plan.skip_grow[id],
         stack_plan.red_zone_base[id],
         &entry_pf,
@@ -250,11 +254,14 @@ fn emit_wrapper_prefetches(id: usize, specs: &[PrefetchSpec]) -> String {
   p
 }
 
+#[allow(clippy::too_many_arguments)]
 fn call_wrapper(
   s: &mut String,
   vis: &str,
   id: usize,
   f: &OptFunction,
+  no_memoize: bool,
+  is_mutable: bool,
   skip_grow: bool,
   red_zone_base: usize,
   entry_pf: &[PrefetchSpec],
@@ -272,12 +279,88 @@ fn call_wrapper(
       )
     }
   };
+  if is_mutable {
+    match m {
+      0 => {
+        let call = invoke("");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
+           {pf}let row = rt.begin_mutable::<{n}>(caller, pc, {id}, a)?;\n\
+           {call}\n}}"
+        );
+      },
+      1 => {
+        let call = invoke("");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
+           {pf}let row = rt.begin_mutable::<{n}>(caller, pc, {id}, a)?;\n\
+           {call}\n}}"
+        );
+      },
+      _ => {
+        let call = invoke(", o");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+           a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+           {pf}let row = rt.begin_mutable::<{n}>(caller, pc, {id}, a)?;\n\
+           {call}\n}}"
+        );
+      },
+    }
+    return;
+  }
+  if no_memoize {
+    match m {
+      0 => {
+        let call = invoke("");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, \
+           a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
+           {pf}let row = rt.begin_push_pure::<{n}>({id}, a);\n\
+           {call}\n}}"
+        );
+      },
+      1 => {
+        let call = invoke("");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, \
+           a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
+           {pf}let row = rt.begin_push_pure::<{n}>({id}, a);\n\
+           {call}\n}}"
+        );
+      },
+      _ => {
+        let call = invoke(", o");
+        let _ = writeln!(
+          s,
+          "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
+           {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, \
+           a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+           {pf}let row = rt.begin_push_pure::<{n}>({id}, a);\n\
+           {call}\n}}"
+        );
+      },
+    }
+    return;
+  }
   match m {
     0 => {
       let call = invoke("");
       let _ = writeln!(
         s,
-        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+        "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
          {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
          {pf}let mut o = [rt.field().zero(); 0];\n\
@@ -290,7 +373,7 @@ fn call_wrapper(
       let call = invoke("");
       let _ = writeln!(
         s,
-        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+        "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
          {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
          {pf}let mut o = [rt.field().zero(); 1];\n\
@@ -303,7 +386,7 @@ fn call_wrapper(
       let call = invoke(", o");
       let _ = writeln!(
         s,
-        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+        "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
          {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
          {pf}match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, a, o)? {{\n\
@@ -315,7 +398,7 @@ fn call_wrapper(
       let call = invoke(", o");
       let _ = writeln!(
         s,
-        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+        "#[inline(never)]\n#[allow(non_snake_case, dead_code, clippy::all)]\n\
          {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
          a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
          {pf}match rt.begin::<{n}, {m}>(caller, pc, {id}, a)? {{\n\
@@ -678,7 +761,9 @@ fn detect_blake3_compress_direct(
   id: usize,
   f: &NativeFunction,
 ) -> Option<Blake3CompressDirect> {
-  if f.name != "Blake3::compress"
+  if plan.no_memoize
+    || f.is_mutable
+    || f.name != "Blake3::compress"
     || f.inputs != 106
     || f.outputs != 32
     || f.entries.is_empty()
@@ -919,7 +1004,7 @@ fn body(
 
 struct EmitCtx<'a> {
   id: usize,
-  functions: usize,
+  plan: &'a NativePlan,
   chunk_size: Option<usize>,
   source_code: &'a [aiur::bytecode::Instruction],
   closed: &'a [Option<ClosedForm>],
@@ -930,6 +1015,24 @@ struct EmitCtx<'a> {
 }
 
 impl<'a> EmitCtx<'a> {
+  fn functions(&self) -> usize {
+    self.plan.functions.len()
+  }
+
+  fn is_push_pure(&self, function: usize) -> bool {
+    self.plan.no_memoize && !self.plan.functions[function].is_mutable
+  }
+
+  fn finish_method(&self) -> &'static str {
+    if self.plan.functions[self.id].is_mutable {
+      "finish_mutable"
+    } else if self.plan.no_memoize {
+      "finish_push_pure"
+    } else {
+      "finish"
+    }
+  }
+
   fn helper_prefix(&self) -> &'static str {
     if self.chunk_size.is_some() { "super::" } else { "" }
   }
@@ -946,7 +1049,7 @@ impl<'a> EmitCtx<'a> {
       OptOp::Map { function, .. } | OptOp::BumpTally { function, .. } => {
         let form = self
           .closed
-          .get((*function).checked_sub(self.functions)?)?
+          .get((*function).checked_sub(self.functions())?)?
           .as_ref()?;
         Some((*function, form.radix.iter().product::<u64>()))
       },
@@ -956,7 +1059,7 @@ impl<'a> EmitCtx<'a> {
 
   fn is_closed_map(&self, function: usize) -> bool {
     function
-      .checked_sub(self.functions)
+      .checked_sub(self.functions())
       .and_then(|idx| self.closed.get(idx))
       .is_some_and(Option::is_some)
   }
@@ -994,6 +1097,11 @@ fn op_scratch_width(ctx: &EmitCtx<'_>, op: &OptOp) -> Option<usize> {
   match op {
     OptOp::Call { dest, .. } if dest.len() >= 2 => Some(dest.len()),
     OptOp::Load { dest, .. } => Some(dest.len()),
+    OptOp::Read { dest, .. } | OptOp::SliceRead { dest, .. }
+      if !dest.is_empty() =>
+    {
+      Some(dest.len())
+    },
     OptOp::Map { function, dest, .. }
       if !ctx.is_closed_map(*function) && !dest.is_empty() =>
     {
@@ -1135,45 +1243,34 @@ fn emit_op(
       }
     },
     OptOp::Call { pc, function, args, dest } => {
-      debug_assert!(*function < ctx.functions);
+      debug_assert!(*function < ctx.functions());
       let callee = ctx.callee_path(*function);
+      let push_pure = ctx.is_push_pure(*function);
+      let call_prefix = if push_pure {
+        format!("{callee}::<B>(rt, &[{}]", emit_vals(args))
+      } else {
+        format!("{callee}::<B>(rt, {id}, {pc}, &[{}]", emit_vals(args))
+      };
       match dest.len() {
         0 => {
-          let _ = writeln!(
-            s,
-            "{callee}::<B>(rt, {id}, {pc}, &[{}])?;",
-            emit_vals(args)
-          );
+          let _ = writeln!(s, "{call_prefix})?;");
         },
         1 => {
           if let Some(d) = dest[0] {
-            let _ = writeln!(
-              s,
-              "r{d} = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
-              emit_vals(args)
-            );
+            let _ = writeln!(s, "r{d} = {call_prefix})?;");
           } else {
-            let _ = writeln!(
-              s,
-              "let _ = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
-              emit_vals(args)
-            );
+            let _ = writeln!(s, "let _ = {call_prefix})?;");
           }
         },
         m => {
           if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
             let w = emit_opt_writes(dest, &buf);
-            let _ = writeln!(
-              s,
-              "{callee}::<B>(rt, {id}, {pc}, &[{}], &mut {buf})?; {w}",
-              emit_vals(args)
-            );
+            let _ = writeln!(s, "{call_prefix}, &mut {buf})?; {w}");
           } else {
             let w = emit_opt_writes(dest, "o");
             let _ = writeln!(
               s,
-              "{{ let mut o = [fd.zero(); {m}]; {callee}::<B>(rt, {id}, {pc}, &[{}], &mut o)?; {w} }}",
-              emit_vals(args)
+              "{{ let mut o = [fd.zero(); {m}]; {call_prefix}, &mut o)?; {w} }}"
             );
           }
         },
@@ -1183,7 +1280,7 @@ fn emit_op(
       let _ = writeln!(s, "t_{function}.bump({row});");
     },
     OptOp::Map { pc, function, args, dest } if ctx.is_closed_map(*function) => {
-      let form = ctx.closed[*function - ctx.functions].as_ref().unwrap();
+      let form = ctx.closed[*function - ctx.functions()].as_ref().unwrap();
       let names = ["a", "b"];
       let mut code = String::from("{ ");
       for (name, &arg) in names.iter().zip(args) {
@@ -1404,6 +1501,131 @@ fn emit_op(
         }
       }
     },
+    OptOp::Alloc { pc, values, dest } => {
+      if let Some(d) = *dest {
+        let _ = writeln!(
+          s,
+          "r{d} = rt.ram_alloc::<{}>({id}, {pc}, &[{}])?;",
+          values.len(),
+          emit_vals(values)
+        );
+      } else {
+        let _ = writeln!(
+          s,
+          "let _ = rt.ram_alloc::<{}>({id}, {pc}, &[{}])?;",
+          values.len(),
+          emit_vals(values)
+        );
+      }
+    },
+    OptOp::Read { pc, pointer, dest } => {
+      let m = dest.len();
+      if m == 0 {
+        let _ = writeln!(
+          s,
+          "rt.ram_read::<0>({id}, {pc}, {}, &mut [])?;",
+          emit_val(*pointer)
+        );
+      } else if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m)
+      {
+        let w = emit_opt_writes(dest, &buf);
+        let _ = writeln!(
+          s,
+          "rt.ram_read::<{m}>({id}, {pc}, {}, &mut {buf})?; {w}",
+          emit_val(*pointer)
+        );
+      } else {
+        let w = emit_opt_writes(dest, "o");
+        let _ = writeln!(
+          s,
+          "{{ let mut o = [fd.zero(); {m}]; rt.ram_read::<{m}>({id}, {pc}, {}, &mut o)?; {w} }}",
+          emit_val(*pointer)
+        );
+      }
+    },
+    OptOp::Write { pc, pointer, values } => {
+      let _ = writeln!(
+        s,
+        "rt.ram_write::<{}>({id}, {pc}, {}, &[{}])?;",
+        values.len(),
+        emit_val(*pointer),
+        emit_vals(values)
+      );
+    },
+    OptOp::AllocSlice { pc, init, len, dest } => {
+      let w = emit_opt_writes(dest, "o");
+      if w.is_empty() {
+        let _ = writeln!(
+          s,
+          "let _ = rt.slice_alloc::<{}>({id}, {pc}, &[{}], {})?;",
+          init.len(),
+          emit_vals(init),
+          emit_val(*len)
+        );
+      } else {
+        let _ = writeln!(
+          s,
+          "{{ let o = rt.slice_alloc::<{}>({id}, {pc}, &[{}], {})?; {w} }}",
+          init.len(),
+          emit_vals(init),
+          emit_val(*len)
+        );
+      }
+    },
+    OptOp::SliceRead { pc, slice, index, dest } => {
+      let m = dest.len();
+      let s0 = emit_val(slice[0]);
+      let s1 = emit_val(slice[1]);
+      let idx = emit_val(*index);
+      if m == 0 {
+        let _ = writeln!(
+          s,
+          "rt.slice_read::<0>({id}, {pc}, {s0}, {s1}, {idx}, &mut [])?;"
+        );
+      } else if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m)
+      {
+        let w = emit_opt_writes(dest, &buf);
+        let _ = writeln!(
+          s,
+          "rt.slice_read::<{m}>({id}, {pc}, {s0}, {s1}, {idx}, &mut {buf})?; {w}"
+        );
+      } else {
+        let w = emit_opt_writes(dest, "o");
+        let _ = writeln!(
+          s,
+          "{{ let mut o = [fd.zero(); {m}]; rt.slice_read::<{m}>({id}, {pc}, {s0}, {s1}, {idx}, &mut o)?; {w} }}"
+        );
+      }
+    },
+    OptOp::SliceWrite { pc, slice, index, values } => {
+      let _ = writeln!(
+        s,
+        "rt.slice_write::<{}>({id}, {pc}, {}, {}, {}, &[{}])?;",
+        values.len(),
+        emit_val(slice[0]),
+        emit_val(slice[1]),
+        emit_val(*index),
+        emit_vals(values)
+      );
+    },
+    OptOp::SliceSub { pc, slice, start, len, dest } => {
+      let w = emit_opt_writes(dest, "o");
+      let s0 = emit_val(slice[0]);
+      let s1 = emit_val(slice[1]);
+      let st = emit_val(*start);
+      let nl = emit_val(*len);
+      if w.is_empty() {
+        let _ = writeln!(
+          s,
+          "let _ = rt.slice_sub({id}, {pc}, {s0}, {s1}, {st}, {nl})?;"
+        );
+      } else {
+        let _ = writeln!(
+          s,
+          "{{ let o = rt.slice_sub({id}, {pc}, {s0}, {s1}, {st}, {nl})?; {w} }}"
+        );
+      }
+    },
   }
 }
 
@@ -1430,7 +1652,12 @@ fn can_tail_forward_return(ctx: &EmitCtx<'_>, block: &OptBlock) -> bool {
   };
   match last {
     OptOp::Call { dest, .. } => matches_1to1(dest),
-    OptOp::Load { dest, .. } | OptOp::Hint { dest, .. } if m >= 2 => {
+    OptOp::Load { dest, .. }
+    | OptOp::Read { dest, .. }
+    | OptOp::SliceRead { dest, .. }
+    | OptOp::Hint { dest, .. }
+      if m >= 2 =>
+    {
       matches_1to1(dest)
     },
     OptOp::Map { function, dest, .. }
@@ -1512,6 +1739,7 @@ fn emit_block_ops(
   };
   let m = values.len();
   let ic_expr = ctx.ic_expr(block.ic);
+  let finish = ctx.finish_method();
   let last = block.ops.last().unwrap();
 
   if m == 1 {
@@ -1519,11 +1747,15 @@ fn emit_block_ops(
       unreachable!();
     };
     let callee = ctx.callee_path(*function);
+    let call_expr = if ctx.is_push_pure(*function) {
+      format!("{callee}::<B>(rt, &[{}])?", emit_vals(args))
+    } else {
+      format!("{callee}::<B>(rt, {id}, {call_pc}, &[{}])?", emit_vals(args))
+    };
     let _ = writeln!(
       s,
-      "{{ let o = [{callee}::<B>(rt, {id}, {call_pc}, &[{}])?]; rt.count({ic_expr})?; \
-       rt.finish::<1>({id}, row, {ret_pc}, &o)?; return Ok(o[0]); }}",
-      emit_vals(args)
+      "{{ let o = [{call_expr}]; rt.count({ic_expr})?; \
+       rt.{finish}::<1>({id}, row, {ret_pc}, &o)?; return Ok(o[0]); }}"
     );
     return true;
   }
@@ -1532,17 +1764,37 @@ fn emit_block_ops(
   match last {
     OptOp::Call { pc: call_pc, function, args, .. } => {
       let callee = ctx.callee_path(*function);
-      let _ = writeln!(
-        s,
-        "{callee}::<B>(rt, {id}, {call_pc}, &[{}], out)?;",
-        emit_vals(args)
-      );
+      if ctx.is_push_pure(*function) {
+        let _ = writeln!(s, "{callee}::<B>(rt, &[{}], out)?;", emit_vals(args));
+      } else {
+        let _ = writeln!(
+          s,
+          "{callee}::<B>(rt, {id}, {call_pc}, &[{}], out)?;",
+          emit_vals(args)
+        );
+      }
     },
     OptOp::Load { pc: load_pc, pointer, .. } => {
       let _ = writeln!(
         s,
         "rt.load::<{m}>({id}, {load_pc}, {}, out)?;",
         emit_val(*pointer)
+      );
+    },
+    OptOp::Read { pc: read_pc, pointer, .. } => {
+      let _ = writeln!(
+        s,
+        "rt.ram_read::<{m}>({id}, {read_pc}, {}, out)?;",
+        emit_val(*pointer)
+      );
+    },
+    OptOp::SliceRead { pc: read_pc, slice, index, .. } => {
+      let _ = writeln!(
+        s,
+        "rt.slice_read::<{m}>({id}, {read_pc}, {}, {}, {}, out)?;",
+        emit_val(slice[0]),
+        emit_val(slice[1]),
+        emit_val(*index)
       );
     },
     OptOp::Map { pc: map_pc, function, args, .. } => {
@@ -1586,7 +1838,7 @@ fn emit_block_ops(
   }
   let _ = writeln!(
     s,
-    "rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {ret_pc}, out)?; return Ok(());"
+    "rt.count({ic_expr})?; rt.{finish}::<{m}>({id}, row, {ret_pc}, out)?; return Ok(());"
   );
   true
 }
@@ -1597,6 +1849,7 @@ fn emit_return_or_fail_term(
   block: &OptBlock,
 ) -> bool {
   let id = ctx.id;
+  let finish = ctx.finish_method();
   match &block.term {
     OptTerm::Return { pc, values } => {
       let ic_expr = ctx.ic_expr(block.ic);
@@ -1604,20 +1857,20 @@ fn emit_return_or_fail_term(
         0 => {
           let _ = writeln!(
             s,
-            "{{ rt.count({ic_expr})?; rt.finish::<0>({id}, row, {pc}, &[])?; return Ok(()); }}"
+            "{{ rt.count({ic_expr})?; rt.{finish}::<0>({id}, row, {pc}, &[])?; return Ok(()); }}"
           );
         },
         1 => {
           let _ = writeln!(
             s,
-            "{{ let o = [{}]; rt.count({ic_expr})?; rt.finish::<1>({id}, row, {pc}, &o)?; return Ok(o[0]); }}",
+            "{{ let o = [{}]; rt.count({ic_expr})?; rt.{finish}::<1>({id}, row, {pc}, &o)?; return Ok(o[0]); }}",
             emit_val(values[0])
           );
         },
         m => {
           let _ = writeln!(
             s,
-            "{{ *out = [{}]; rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {pc}, out)?; return Ok(()); }}",
+            "{{ *out = [{}]; rt.count({ic_expr})?; rt.{finish}::<{m}>({id}, row, {pc}, out)?; return Ok(()); }}",
             emit_vals(values)
           );
         },
@@ -1853,7 +2106,7 @@ fn emit_opt_body(
 
   let ctx = EmitCtx {
     id,
-    functions: plan.functions.len(),
+    plan,
     chunk_size,
     source_code: &program.functions[id].code,
     closed,
@@ -1888,12 +2141,14 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![
         Function {
           name: "scalar".into(),
           params: vec![Type::Field, Type::Field],
           result: Type::Field,
           registers: 2,
+          is_mutable: false,
           code: vec![
             Instruction::AssertEq {
               left: vec![0],
@@ -1909,6 +2164,7 @@ mod tests {
           params: vec![pair.clone(), pair],
           result: Type::Field,
           registers: 4,
+          is_mutable: false,
           code: vec![
             Instruction::AssertEq {
               left: vec![0, 1],
@@ -2137,6 +2393,7 @@ mod tests {
         params: vec![key_type.clone()],
         result: out_type.clone(),
         registers: kw + ow,
+        is_mutable: false,
         code: vec![
           Instruction::Hint {
             channel: channel.into(),
@@ -2159,6 +2416,7 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions,
       enums: vec![],
       tables: vec![],
@@ -2210,12 +2468,14 @@ mod tests {
         params: vec![Type::Field],
         result: Type::Field,
         registers: 2,
+        is_mutable: false,
         code,
       });
     }
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions,
       enums: vec![],
       tables: vec![],
@@ -2301,6 +2561,7 @@ mod tests {
       inputs: 2,
       outputs: 2,
       registers: 212,
+      is_mutable: false,
       initial: vec![(5, 42), (6, 99), (8, 123)],
       entries,
     };
@@ -2322,11 +2583,13 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "dead_div_and_switch".into(),
         params: vec![Type::Field, Type::Field],
         result: Type::Field,
         registers: 6,
+        is_mutable: false,
         code: vec![
           // r[2] = 7; r[3] = r[1] - r[2]; r[4] = 1 / r[3] (dead dest!)
           Instruction::Literal { dest: 2, value: 7 },
@@ -2422,11 +2685,13 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "Blake3::compress".into(),
         params: vec![fields(106)],
         result: fields(32),
         registers: 106,
+        is_mutable: false,
         code: vec![Instruction::Ret { value: (0..32).collect() }],
       }],
       enums: vec![],
@@ -2452,6 +2717,7 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![
         // f_0: tiny acyclic leaf arithmetic helper (no Load/Store)
         Function {
@@ -2459,6 +2725,7 @@ mod tests {
           params: vec![Type::Field, Type::Field],
           result: Type::Field,
           registers: 3,
+          is_mutable: false,
           code: vec![
             Instruction::Binary {
               operator: Binary::Add,
@@ -2475,6 +2742,7 @@ mod tests {
           params: vec![ptr_pair.clone()],
           result: Type::Field,
           registers: 3,
+          is_mutable: false,
           code: vec![
             Instruction::Load {
               r#type: pair.clone(),
@@ -2491,6 +2759,7 @@ mod tests {
           params: vec![ptr_pair.clone()],
           result: Type::Field,
           registers: 6,
+          is_mutable: false,
           code: vec![
             Instruction::Call { function: 1, args: vec![0], dest: vec![1] },
             Instruction::Branch { tests: vec![(1, 0)], otherwise: 3 },
@@ -2511,6 +2780,7 @@ mod tests {
           params: vec![Type::Field, Type::Field],
           result: Type::Field,
           registers: 4,
+          is_mutable: false,
           code: vec![
             Instruction::Store { r#type: pair, value: vec![0, 1], dest: 2 },
             Instruction::Call { function: 2, args: vec![2], dest: vec![3] },
@@ -2551,5 +2821,208 @@ mod tests {
     let f2 = source.split("fn f_2<").nth(1).expect("f_2 body");
     assert!(!f2.contains("rt.prefetch_load(2, 3,"), "dup in f_2:\n{f2}");
     assert!(!f2.contains("rt.prefetch_call::<2>(0,"), "leaf prefetched:\n{f2}");
+  }
+
+  #[test]
+  fn no_memoize_and_mutable_slice_codegen_emits_push_log_and_ram_ops() {
+    let mut_slice_f = Type::MutSlice { target: Box::new(Type::Field) };
+    let program = Program {
+      version: 3,
+      modulus: GOLDILOCKS,
+      no_memoize: true,
+      functions: vec![
+        // fn 0: pure no_memoize helper taking MutSlice, running SliceSub + SliceLen
+        Function {
+          name: "sub_len".into(),
+          params: vec![mut_slice_f],
+          result: Type::Field,
+          registers: 7,
+          is_mutable: false,
+          code: vec![
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Literal { dest: 3, value: 2 },
+            Instruction::SliceSub {
+              r#type: Type::Field,
+              slice: vec![0, 1],
+              start: 2,
+              len: 3,
+              dest: vec![4, 5],
+            },
+            Instruction::SliceLen {
+              r#type: Type::Field,
+              slice: vec![4, 5],
+              dest: 6,
+            },
+            Instruction::Ret { value: vec![6] },
+          ],
+        },
+        // fn 1: mutable entry exercising all RAM + slice opcodes + pure call
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 14,
+          is_mutable: true,
+          code: vec![
+            Instruction::Alloc {
+              r#type: Type::Field,
+              values: vec![0],
+              dest: 1,
+            },
+            Instruction::Read {
+              r#type: Type::Field,
+              pointer: 1,
+              dest: vec![2],
+            },
+            Instruction::Write {
+              r#type: Type::Field,
+              pointer: 1,
+              values: vec![2],
+            },
+            Instruction::MutPtrEq { dest: 3, left: 1, right: 1 },
+            Instruction::Literal { dest: 4, value: 4 },
+            Instruction::AllocSlice {
+              r#type: Type::Field,
+              init: vec![0],
+              len: 4,
+              dest: vec![5, 6],
+            },
+            Instruction::Literal { dest: 7, value: 0 },
+            Instruction::SliceWrite {
+              r#type: Type::Field,
+              slice: vec![5, 6],
+              index: 7,
+              values: vec![3],
+            },
+            Instruction::SliceRead {
+              r#type: Type::Field,
+              slice: vec![5, 6],
+              index: 7,
+              dest: vec![8],
+            },
+            Instruction::Call { function: 0, args: vec![5, 6], dest: vec![9] },
+            Instruction::Binary {
+              dest: 10,
+              operator: Binary::Add,
+              left: 8,
+              right: 9,
+            },
+            Instruction::Ret { value: vec![10] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "MutSliceCodegen").unwrap();
+    // Zero QueryMap hash lookups or prefetch_call in no_memoize program!
+    assert!(!source.contains("rt.begin_or_read"), "{source}");
+    assert!(!source.contains("rt.begin::<"), "{source}");
+    assert!(!source.contains("rt.finish::<"), "{source}");
+    assert!(!source.contains("rt.prefetch_call"), "{source}");
+    // Pure no_memoize function uses begin_push_pure + finish_push_pure + slice_sub.
+    assert!(source.contains("rt.begin_push_pure::<2>(0, a);"), "{source}");
+    assert!(source.contains("rt.finish_push_pure::<1>(0, row,"), "{source}");
+    assert!(source.contains("rt.slice_sub(0, 2,"), "{source}");
+    // Mutable function uses begin_mutable + finish_mutable + all RAM/slice ops.
+    assert!(
+      source.contains("rt.begin_mutable::<1>(caller, pc, 1, a)?;"),
+      "{source}"
+    );
+    assert!(source.contains("rt.finish_mutable::<1>(1, row,"), "{source}");
+    assert!(source.contains("rt.ram_alloc::<1>(1, 0,"), "{source}");
+    assert!(source.contains("rt.ram_read::<1>(1, 1,"), "{source}");
+    assert!(source.contains("rt.ram_write::<1>(1, 2,"), "{source}");
+    assert!(source.contains("rt.slice_alloc::<1>(1, 5,"), "{source}");
+    assert!(source.contains("rt.slice_write::<1>(1, 7,"), "{source}");
+    assert!(source.contains("rt.slice_read::<1>(1, 8,"), "{source}");
+    // Call to push-pure fn 0 passes no caller/pc arguments.
+    assert!(source.contains("c_0::<B>(rt, &["), "{source}");
+  }
+
+  #[test]
+  fn hybrid_program_keeps_memoized_pure_and_push_mutable_separate() {
+    let program = Program {
+      version: 3,
+      modulus: GOLDILOCKS,
+      no_memoize: false,
+      functions: vec![
+        // fn 0: pure memoized helper
+        Function {
+          name: "pure_inc".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 3,
+          is_mutable: false,
+          code: vec![
+            Instruction::Literal { dest: 1, value: 1 },
+            Instruction::Binary {
+              dest: 2,
+              operator: Binary::Add,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Ret { value: vec![2] },
+          ],
+        },
+        // fn 1: mutable caller invoking pure memoized fn 0
+        Function {
+          name: "mut_main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 4,
+          is_mutable: true,
+          code: vec![
+            Instruction::Alloc {
+              r#type: Type::Field,
+              values: vec![0],
+              dest: 1,
+            },
+            Instruction::Read {
+              r#type: Type::Field,
+              pointer: 1,
+              dest: vec![2],
+            },
+            Instruction::Call { function: 0, args: vec![2], dest: vec![3] },
+            Instruction::Ret { value: vec![3] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "mut_main".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "HybridCodegen").unwrap();
+    // Pure memoized fn 0 keeps begin_or_read + finish.
+    assert!(
+      source.contains("rt.begin_or_read::<1, 1>(caller, pc, 0, a, &mut o)?"),
+      "{source}"
+    );
+    assert!(source.contains("rt.finish::<1>(0, row,"), "{source}");
+    // Mutable fn 1 uses begin_mutable + finish_mutable.
+    assert!(
+      source.contains("rt.begin_mutable::<1>(caller, pc, 1, a)?;"),
+      "{source}"
+    );
+    assert!(source.contains("rt.finish_mutable::<1>(1, row,"), "{source}");
   }
 }

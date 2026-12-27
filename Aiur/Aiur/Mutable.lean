@@ -18,6 +18,7 @@ import Aiur.Mutable.Circuit.CompileFacts
 import Aiur.Mutable.Circuit.Soundness
 import Aiur.Mutable.Circuit.Completeness
 import Aiur.Mutable.MultiStark
+import Aiur.Mutable.Circuit.Optimize
 
 /-!
 # Mutable Aiur (`Aiur.Mutable`)
