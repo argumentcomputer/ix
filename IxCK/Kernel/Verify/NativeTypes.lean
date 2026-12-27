@@ -241,11 +241,11 @@ theorem hexprEqFO_toExpr {md : Mode} :
     simp only [HExpr.toExpr]
     rw [hexprEqFO_toExpr h.2, hexprEqFO_toExpr h.1.2]
   | .lam _ _ t₁ b₁ m₁, .lam _ _ t₂ b₂ m₂, h => by
-    simp only [hexprEqFO, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at h
+    simp only [hexprEqFO, Bool.and_eq_true, beq_iff_eq] at h
     simp only [HExpr.toExpr]
     rw [hexprEqFO_toExpr h.1.2, hexprEqFO_toExpr h.2, h.1.1.2]
   | .forallE _ _ t₁ b₁ m₁, .forallE _ _ t₂ b₂ m₂, h => by
-    simp only [hexprEqFO, Bool.and_eq_true, binderMetaEqFO_eq, beq_iff_eq] at h
+    simp only [hexprEqFO, Bool.and_eq_true, beq_iff_eq] at h
     simp only [HExpr.toExpr]
     rw [hexprEqFO_toExpr h.1.2, hexprEqFO_toExpr h.2, h.1.1.2]
   | .letE _ _ t₁ v₁ b₁ l₁, .letE _ _ t₂ v₂ b₂ l₂, h => by

@@ -285,6 +285,7 @@ def empty (cap : Nat := 64) : EnvLevelSoA :=
 @[inline] def hasParamAt (a : EnvLevelSoA) (i : Nat) : Bool := (a.flagsAt i &&& lflagHasParam) != (0 : UInt32)
 
 def internRaw (a : EnvLevelSoA) (tag x y flags : UInt32) : EnvLevelSoA × LevelId :=
+  let ⟨info, arg0, arg1, hc⟩ := a
   let tag := tag &&& (0x0F : UInt32)
   let x := x ||| (0 : UInt32)
   let y := y ||| (0 : UInt32)
@@ -292,20 +293,20 @@ def internRaw (a : EnvLevelSoA) (tag x y flags : UInt32) : EnvLevelSoA × LevelI
   let exact := ((x ||| y) &&& (0xE0000000 : UInt32)) == (0 : UInt32)
   if exact then
     let key := packTagPair29 tag.toUInt8 x y
-    let hit := a.hc.getRaw key
-    if hit != notFound32 && Nat.blt hit.toNat a.info.size &&
-        a.tagAt hit.toNat == tag && a.arg0At hit.toNat == x && a.arg1At hit.toNat == y then
-      (a, hit)
-    else if !Nat.blt a.info.size maxPhaseAHandles then (a, fallbackSentinel32)
+    let hit := hc.getRaw key
+    if hit != notFound32 && Nat.blt hit.toNat info.size &&
+        lvlInfoTag ((info.getD hit.toNat (0 : UInt32)) ||| (0 : UInt32)) == tag &&
+        ((arg0.getD hit.toNat (0 : UInt32)) ||| (0 : UInt32)) == x &&
+        ((arg1.getD hit.toNat (0 : UInt32)) ||| (0 : UInt32)) == y then
+      (⟨info, arg0, arg1, hc⟩, hit)
+    else if !Nat.blt info.size maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
     else
-      let id := UInt32.ofNat a.info.size
-      let ⟨info, arg0, arg1, hc⟩ := a
+      let id := UInt32.ofNat info.size
       let hc' := if hit == notFound32 then hc.insert key id else hc
       (⟨info.push (packLvlInfo tag flags), arg0.push x, arg1.push y, hc'⟩, id)
-  else if !Nat.blt a.info.size maxPhaseAHandles then (a, fallbackSentinel32)
+  else if !Nat.blt info.size maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
   else
-    let id := UInt32.ofNat a.info.size
-    let ⟨info, arg0, arg1, hc⟩ := a
+    let id := UInt32.ofNat info.size
     (⟨info.push (packLvlInfo tag flags), arg0.push x, arg1.push y, hc⟩, id)
 
 @[inline] def mkZero (a : EnvLevelSoA) : EnvLevelSoA × LevelId := (a, 0)
@@ -635,9 +636,11 @@ def readPageField (a : EnvExprSoA) (e : ExprId) (fld : Nat) : Nat → UInt32
 @[inline] def maskHiAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 5 0
 
 def pushNode (ea : EnvExprSoA) (info a0 a1 h mLo mHi : UInt32) : EnvExprSoA × ExprId :=
-  if !Nat.blt (ea.totalSize.toNat + 1) maxPhaseAHandles then (ea, fallbackSentinel32)
+  let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
+  if !Nat.blt (totalSize.toNat + 1) maxPhaseAHandles then
+    (⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩,
+     fallbackSentinel32)
   else
-    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
     let id := totalSize
     let lastIdx := pages.size - 1
     let pg := pages.getD lastIdx emptyPg
@@ -839,8 +842,8 @@ def empty (cap : Nat := 64) : RecRuleSoA :=
 @[inline] def size (r : RecRuleSoA) : Nat := r.ctorCid.size
 
 def pushRule (r : RecRuleSoA) (ctorCid ctorParams nfields rhs flags : UInt32) : RecRuleSoA × UInt32 :=
-  let idx := UInt32.ofNat r.ctorCid.size
   let ⟨cc, cp, nf, rh, fl⟩ := r
+  let idx := UInt32.ofNat cc.size
   (⟨cc.push (ctorCid ||| (0 : UInt32)),
     cp.push (ctorParams ||| (0 : UInt32)),
     nf.push (nfields ||| (0 : UInt32)),
@@ -886,11 +889,11 @@ def appendU32Loop (src : Array UInt32) : Nat → Nat → Array UInt32 → Array 
 
 def pushTable (p : ProjTableSoA) (structCid ctorCid numLvls numParams structSort : UInt32)
     (fieldBodies : Array ExprId) (fieldGuards : Array LevelId) : ProjTableSoA × UInt32 :=
-  let idx := UInt32.ofNat p.structCid.size
-  let bStart := UInt32.ofNat p.bodies.size
-  let gStart := UInt32.ofNat p.guards.size
-  let nF := UInt32.ofNat fieldBodies.size
   let ⟨sc, cc, nl, np, nf, ss, bs, gs, bd, gd⟩ := p
+  let idx := UInt32.ofNat sc.size
+  let bStart := UInt32.ofNat bd.size
+  let gStart := UInt32.ofNat gd.size
+  let nF := UInt32.ofNat fieldBodies.size
   (⟨sc.push (structCid ||| (0 : UInt32)),
     cc.push (ctorCid ||| (0 : UInt32)),
     nl.push (numLvls ||| (0 : UInt32)),
@@ -991,7 +994,7 @@ def empty (constCap : Nat := 128) (exprCap : Nat := 256) : ConIxEnv :=
 /-- Record a `Key .anon` for `cid` (used by `toExpr`/`toHExpr` and Track 2/3 interop). -/
 def setConstKey (env : ConIxEnv) (cid : ConstId) (k : Key .anon) : ConIxEnv :=
   let idx := cid.toNat
-  let ks0 := env.constKeys
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, ks0, failed⟩ := env
   let ks :=
     if Nat.blt idx ks0.size then ks0.setIfInBounds idx k
     else
@@ -999,7 +1002,7 @@ def setConstKey (env : ConIxEnv) (cid : ConstId) (k : Key .anon) : ConIxEnv :=
         | 0, arr => arr
         | m + 1, arr => pad m (arr.push (.id conIxZeroAddr))
       (pad (idx + 1 - ks0.size) ks0).setIfInBounds idx k
-  { env with constKeys := ks }
+  ⟨levels, exprs, consts, recRules, projTbls, tasks, ks, failed⟩
 
 /-- Read the `Key .anon` for `cid` (falls back to pinned role or `conIxZeroAddr`). -/
 def keyOfCid (env : ConIxEnv) (cid : ConstId) : Key .anon :=
@@ -1011,51 +1014,67 @@ def keyOfCid (env : ConIxEnv) (cid : ConstId) : Key .anon :=
 
 /-- Push an `extra0`/`extra1` pair into `EnvExprSoA`. -/
 def pushEnvExtra (env : ConIxEnv) (v0 v1 : UInt32) : ConIxEnv × UInt32 :=
-  let idx := env.exprs.extra0.size
-  if !Nat.blt idx maxPhaseAHandles then (env, fallbackSentinel32)
+  let ⟨levels, ea, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
+  let idx := extra0.size
+  if !Nat.blt idx maxPhaseAHandles then
+    let ea0 : EnvExprSoA := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩
+    (⟨levels, ea0, consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
   else
-    let ea := env.exprs
-    let ea' := { ea with
-      extra0 := ea.extra0.push (v0 ||| (0 : UInt32))
-      extra1 := ea.extra1.push (v1 ||| (0 : UInt32)) }
-    ({ env with exprs := ea' }, UInt32.ofNat idx)
+    let ea' : EnvExprSoA :=
+      ⟨pages, emptyPg, totalSize, lvlSlices,
+       extra0.push (v0 ||| (0 : UInt32)),
+       extra1.push (v1 ||| (0 : UInt32)),
+       natPool, strOff, strBytes, hc⟩
+    (⟨levels, ea', consts, recRules, projTbls, tasks, constKeys, failed⟩, UInt32.ofNat idx)
 
 /-- Push a level slice into `EnvExprSoA.lvlSlices`. -/
 def pushEnvLvlSlice (env : ConIxEnv) (us : Array LevelId) : ConIxEnv × UInt32 :=
-  let start := env.exprs.lvlSlices.size
+  let ⟨levels, ea, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
+  let start := lvlSlices.size
   let sl := packLvlSlice start us.size
-  if isSentinel32 sl then (env, fallbackSentinel32)
+  if isSentinel32 sl then
+    let ea0 : EnvExprSoA := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩
+    (⟨levels, ea0, consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
   else
     let rec go : Nat → Nat → Array UInt32 → Array UInt32
       | 0, _, acc => acc
       | rem + 1, i, acc =>
         if Nat.ble us.size i then acc
         else go rem (i + 1) (acc.push ((us.getD i (0 : UInt32)) ||| (0 : UInt32)))
-    let ea := env.exprs
-    let ea' := { ea with lvlSlices := go us.size 0 ea.lvlSlices }
-    ({ env with exprs := ea' }, sl)
+    let ea' : EnvExprSoA :=
+      ⟨pages, emptyPg, totalSize, go us.size 0 lvlSlices,
+       extra0, extra1, natPool, strOff, strBytes, hc⟩
+    (⟨levels, ea', consts, recRules, projTbls, tasks, constKeys, failed⟩, sl)
 
-/-- Intern an exact 2-operand expression node into `PhaseA` `EnvExprSoA`. -/
+/-- Intern an exact 2-operand expression node into `PhaseA` `EnvExprSoA` (strict line-1 destructure → RC=1!). -/
 def internEnvExpr2 (env : ConIxEnv) (etag a0 a1 info h mLo mHi : UInt32) : ConIxEnv × ExprId :=
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
   let exact := ((a0 ||| a1) &&& (0xC0000000 : UInt32)) == (0 : UInt32) && u32Lt etag (14 : UInt32)
   let h := nonZeroHash32 h
   if exact && infoPwCode info == pwCodeUnknown then
     let key := packTagPair29 etag.toUInt8 (a0 &&& scratchIdxMask32) (a1 &&& scratchIdxMask32)
-    let hit := env.exprs.hc.getRaw key
-    if hit != notFound32 && u32Lt hit env.exprs.totalSize &&
-        env.exprs.infoAt hit == info &&
-        env.exprs.arg0At hit == a0 &&
-        env.exprs.arg1At hit == a1 then
-      (env, hit)
+    let hit := exprs.hc.getRaw key
+    if hit != notFound32 && u32Lt hit exprs.totalSize &&
+        exprs.infoAt hit == info &&
+        exprs.arg0At hit == a0 &&
+        exprs.arg1At hit == a1 then
+      (⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩, hit)
     else
-      let (ea1, id) := env.exprs.pushNode info a0 a1 h mLo mHi
-      if isSentinel32 id then ({ env with exprs := ea1 }, id)
+      let (ea1, id) := exprs.pushNode info a0 a1 h mLo mHi
+      if isSentinel32 id then
+        (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
       else
-        let ea2 := if hit == notFound32 then { ea1 with hc := ea1.hc.insert key id } else ea1
-        ({ env with exprs := ea2 }, id)
+        let ea2 :=
+          if hit == notFound32 then
+            let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea1
+            ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc.insert key id⟩
+          else ea1
+        (⟨levels, ea2, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
   else
-    let (ea1, id) := env.exprs.pushNode info a0 a1 h mLo mHi
-    ({ env with exprs := ea1 }, id)
+    let (ea1, id) := exprs.pushNode info a0 a1 h mLo mHi
+    (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 /-- Phase-A smart constructors computing `info`, `hash32`, and `(bvarMaskLo, bvarMaskHi)`. -/
 def mkBVar (env : ConIxEnv) (idx : UInt32) : ConIxEnv × ExprId :=
@@ -1065,27 +1084,33 @@ def mkBVar (env : ConIxEnv) (idx : UInt32) : ConIxEnv × ExprId :=
   env.internEnvExpr2 etagBVar idx (0 : UInt32) info h mLo mHi
 
 def mkSort (env : ConIxEnv) (u : LevelId) : ConIxEnv × ExprId :=
-  let hasLP := env.levels.hasParamAt u.toNat
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let hasLP := levels.hasParamAt u.toNat
   let info := packInfo etagSort false hasLP false false pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (7 : UInt32) u
-  env.internEnvExpr2 etagSort u (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
+  (ConIxEnv.mk levels exprs consts recRules projTbls tasks constKeys failed).internEnvExpr2
+    etagSort u (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
 
 def mkConst0 (env : ConIxEnv) (cid : ConstId) : ConIxEnv × ExprId :=
-  let m0 := env.consts.meta0At cid
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let m0 := consts.meta0At cid
   let pf := cmetaPropFlags m0
   let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (0 : UInt32)
   let info := packInfo etagConst0 false false false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (11 : UInt32) cid
-  env.internEnvExpr2 etagConst0 cid (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
+  (ConIxEnv.mk levels exprs consts recRules projTbls tasks constKeys failed).internEnvExpr2
+    etagConst0 cid (0 : UInt32) info h (0 : UInt32) (0 : UInt32)
 
 def mkConst1 (env : ConIxEnv) (cid : ConstId) (u : LevelId) : ConIxEnv × ExprId :=
-  let m0 := env.consts.meta0At cid
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let m0 := consts.meta0At cid
   let pf := cmetaPropFlags m0
   let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) && cmetaNumLvls m0 == (1 : UInt32)
-  let hasLP := env.levels.hasParamAt u.toNat
+  let hasLP := levels.hasParamAt u.toNat
   let info := packInfo etagConst1 false hasLP false isPrf pwCodeUnknown (0 : UInt32)
   let h := mixHash32 (13 : UInt32) (mixHash32 cid u)
-  env.internEnvExpr2 etagConst1 cid u info h (0 : UInt32) (0 : UInt32)
+  (ConIxEnv.mk levels exprs consts recRules projTbls tasks constKeys failed).internEnvExpr2
+    etagConst1 cid u info h (0 : UInt32) (0 : UInt32)
 
 def mkConst (env : ConIxEnv) (cid : ConstId) (us : Array LevelId) : ConIxEnv × ExprId :=
   if Nat.beq us.size 0 then env.mkConst0 cid
@@ -1094,45 +1119,49 @@ def mkConst (env : ConIxEnv) (cid : ConstId) (us : Array LevelId) : ConIxEnv × 
     let (env1, sl) := env.pushEnvLvlSlice us
     if isSentinel32 sl then (env1, sl)
     else
+      let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env1
       let rec anyLP : Nat → Nat → Bool
         | 0, _ => false
         | rem + 1, i =>
           if Nat.ble us.size i then false
-          else if env1.levels.hasParamAt (us.getD i (0 : UInt32)).toNat then true
+          else if levels.hasParamAt (us.getD i (0 : UInt32)).toNat then true
           else anyLP rem (i + 1)
       let rec hashUs : Nat → Nat → UInt32 → UInt32
         | 0, _, acc => acc
         | rem + 1, i, acc =>
           if Nat.ble us.size i then acc
           else hashUs rem (i + 1) (mixHash32 acc (us.getD i (0 : UInt32)))
-      let m0 := env1.consts.meta0At cid
+      let m0 := consts.meta0At cid
       let pf := cmetaPropFlags m0
       let isPrf := (pf &&& pflagAlwaysProp) != (0 : UInt32) &&
         Nat.beq us.size (cmetaNumLvls m0).toNat
       let hasLP := anyLP us.size 0
       let info := packInfo etagConst false hasLP false isPrf pwCodeUnknown (0 : UInt32)
       let h := hashUs us.size 0 (mixHash32 (17 : UInt32) cid)
-      let (ea1, id) := env1.exprs.pushNode info cid sl h (0 : UInt32) (0 : UInt32)
-      ({ env1 with exprs := ea1 }, id)
+      let (ea1, id) := exprs.pushNode info cid sl h (0 : UInt32) (0 : UInt32)
+      (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def mkApp (env : ConIxEnv) (fn arg : ExprId) : ConIxEnv × ExprId :=
-  let fi := env.exprs.infoAt fn
-  let ai := env.exprs.infoAt arg
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let fi := exprs.infoAt fn
+  let ai := exprs.infoAt arg
   let hasFV := infoHasFVar fi || infoHasFVar ai
   let hasLP := infoHasLP fi || infoHasLP ai
   let hasLPj := infoHasLetProj fi || infoHasLetProj ai
   -- Prop-ness is invariant under application (`headProofPW` property)
   let isPrf := infoIsProofFast fi
   let bvb := u32Max (infoBVarBound fi) (infoBVarBound ai)
-  let mLo := env.exprs.maskLoAt fn ||| env.exprs.maskLoAt arg
-  let mHi := env.exprs.maskHiAt fn ||| env.exprs.maskHiAt arg
+  let mLo := exprs.maskLoAt fn ||| exprs.maskLoAt arg
+  let mHi := exprs.maskHiAt fn ||| exprs.maskHiAt arg
   let info := packInfo etagApp hasFV hasLP hasLPj isPrf pwCodeUnknown bvb
-  let h := mixHash32 (19 : UInt32) (mixHash32 (env.exprs.hashAt fn) (env.exprs.hashAt arg))
-  env.internEnvExpr2 etagApp fn arg info h mLo mHi
+  let h := mixHash32 (19 : UInt32) (mixHash32 (exprs.hashAt fn) (exprs.hashAt arg))
+  (ConIxEnv.mk levels exprs consts recRules projTbls tasks constKeys failed).internEnvExpr2
+    etagApp fn arg info h mLo mHi
 
 def mkLam (env : ConIxEnv) (domTy body : ExprId) (pwCode : UInt32 := pwCodeNever) : ConIxEnv × ExprId :=
-  let di := env.exprs.infoAt domTy
-  let bi := env.exprs.infoAt body
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let di := exprs.infoAt domTy
+  let bi := exprs.infoAt body
   let hasFV := infoHasFVar di || infoHasFVar bi
   let hasLP := infoHasLP di || infoHasLP bi || u32Le pwCodeOneBase pwCode
   let hasLPj := infoHasLetProj di || infoHasLetProj bi
@@ -1140,75 +1169,85 @@ def mkLam (env : ConIxEnv) (domTy body : ExprId) (pwCode : UInt32 := pwCodeNever
   -- so `mkApp` never propagates `isProofFast` through an applied `λ` (`PropRead.proofPW`).
   let isPrf := false
   let bvb := u32Max (infoBVarBound di) (satPred16 (infoBVarBound bi))
-  let (sLo, sHi) := shiftBinderMask32 (env.exprs.maskLoAt body) (env.exprs.maskHiAt body)
-  let mLo := env.exprs.maskLoAt domTy ||| sLo
-  let mHi := env.exprs.maskHiAt domTy ||| sHi
+  let (sLo, sHi) := shiftBinderMask32 (exprs.maskLoAt body) (exprs.maskHiAt body)
+  let mLo := exprs.maskLoAt domTy ||| sLo
+  let mHi := exprs.maskHiAt domTy ||| sHi
   let info := packInfo etagLam hasFV hasLP hasLPj isPrf pwCode bvb
-  let h := mixHash32 (23 : UInt32) (mixHash32 (env.exprs.hashAt domTy) (mixHash32 (env.exprs.hashAt body) pwCode))
-  let (ea1, id) := env.exprs.pushNode info domTy body h mLo mHi
-  ({ env with exprs := ea1 }, id)
+  let h := mixHash32 (23 : UInt32) (mixHash32 (exprs.hashAt domTy) (mixHash32 (exprs.hashAt body) pwCode))
+  let (ea1, id) := exprs.pushNode info domTy body h mLo mHi
+  (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def mkForallE (env : ConIxEnv) (domTy body : ExprId) (pwCode : UInt32 := pwCodeNever) : ConIxEnv × ExprId :=
-  let di := env.exprs.infoAt domTy
-  let bi := env.exprs.infoAt body
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let di := exprs.infoAt domTy
+  let bi := exprs.infoAt body
   let hasFV := infoHasFVar di || infoHasFVar bi
   let hasLP := infoHasLP di || infoHasLP bi || u32Le pwCodeOneBase pwCode
   let hasLPj := infoHasLetProj di || infoHasLetProj bi
   let bvb := u32Max (infoBVarBound di) (satPred16 (infoBVarBound bi))
-  let (sLo, sHi) := shiftBinderMask32 (env.exprs.maskLoAt body) (env.exprs.maskHiAt body)
-  let mLo := env.exprs.maskLoAt domTy ||| sLo
-  let mHi := env.exprs.maskHiAt domTy ||| sHi
+  let (sLo, sHi) := shiftBinderMask32 (exprs.maskLoAt body) (exprs.maskHiAt body)
+  let mLo := exprs.maskLoAt domTy ||| sLo
+  let mHi := exprs.maskHiAt domTy ||| sHi
   let info := packInfo etagForallE hasFV hasLP hasLPj false pwCode bvb
-  let h := mixHash32 (29 : UInt32) (mixHash32 (env.exprs.hashAt domTy) (mixHash32 (env.exprs.hashAt body) pwCode))
-  let (ea1, id) := env.exprs.pushNode info domTy body h mLo mHi
-  ({ env with exprs := ea1 }, id)
+  let h := mixHash32 (29 : UInt32) (mixHash32 (exprs.hashAt domTy) (mixHash32 (exprs.hashAt body) pwCode))
+  let (ea1, id) := exprs.pushNode info domTy body h mLo mHi
+  (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def mkLetE (env : ConIxEnv) (ty val body : ExprId) : ConIxEnv × ExprId :=
   let (env1, ex) := env.pushEnvExtra val body
   if isSentinel32 ex then (env1, ex)
   else
-    let ti := env1.exprs.infoAt ty
-    let vi := env1.exprs.infoAt val
-    let bi := env1.exprs.infoAt body
+    let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env1
+    let ti := exprs.infoAt ty
+    let vi := exprs.infoAt val
+    let bi := exprs.infoAt body
     let hasFV := infoHasFVar ti || infoHasFVar vi || infoHasFVar bi
     let hasLP := infoHasLP ti || infoHasLP vi || infoHasLP bi
     let bvb := u32Max (u32Max (infoBVarBound ti) (infoBVarBound vi)) (satPred16 (infoBVarBound bi))
-    let (sLo, sHi) := shiftBinderMask32 (env1.exprs.maskLoAt body) (env1.exprs.maskHiAt body)
-    let mLo := env1.exprs.maskLoAt ty ||| env1.exprs.maskLoAt val ||| sLo
-    let mHi := env1.exprs.maskHiAt ty ||| env1.exprs.maskHiAt val ||| sHi
+    let (sLo, sHi) := shiftBinderMask32 (exprs.maskLoAt body) (exprs.maskHiAt body)
+    let mLo := exprs.maskLoAt ty ||| exprs.maskLoAt val ||| sLo
+    let mHi := exprs.maskHiAt ty ||| exprs.maskHiAt val ||| sHi
     let info := packInfo etagLetE hasFV hasLP true false pwCodeUnknown bvb
     let h := mixHash32 (31 : UInt32)
-      (mixHash32 (env1.exprs.hashAt ty) (mixHash32 (env1.exprs.hashAt val) (env1.exprs.hashAt body)))
-    let (ea1, id) := env1.exprs.pushNode info ty ex h mLo mHi
-    ({ env1 with exprs := ea1 }, id)
+      (mixHash32 (exprs.hashAt ty) (mixHash32 (exprs.hashAt val) (exprs.hashAt body)))
+    let (ea1, id) := exprs.pushNode info ty ex h mLo mHi
+    (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def mkNatLit (env : ConIxEnv) (n : Nat) : ConIxEnv × ExprId :=
+  let ⟨levels, ea, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
   if Nat.blt n 0x10000000000000000 then
     let lo := UInt32.ofNat n
     let hi := UInt32.ofNat (n >>> 32)
     let info := packInfo etagNatImm false false false false pwCodeUnknown (0 : UInt32)
     let h := mixHash32 (37 : UInt32) (mixHash32 lo hi)
-    let (ea1, id) := env.exprs.pushNode info lo hi h (0 : UInt32) (0 : UInt32)
-    ({ env with exprs := ea1 }, id)
+    let (ea1, id) := ea.pushNode info lo hi h (0 : UInt32) (0 : UInt32)
+    (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
   else
-    let poolIdx := env.exprs.natPool.size
-    if !Nat.blt poolIdx maxPhaseAHandles then (env, fallbackSentinel32)
+    let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
+    let poolIdx := natPool.size
+    if !Nat.blt poolIdx maxPhaseAHandles then
+      (⟨levels, ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩,
+        consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
     else
-      let ea0 := { env.exprs with natPool := env.exprs.natPool.push n }
+      let ea0 : EnvExprSoA :=
+        ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool.push n, strOff, strBytes, hc⟩
       let info := packInfo etagNatBig false false false false pwCodeUnknown (0 : UInt32)
       let h := mixHash32 (41 : UInt32) (UInt32.ofNat n)
       let (ea1, id) := ea0.pushNode info (UInt32.ofNat poolIdx) (0 : UInt32) h (0 : UInt32) (0 : UInt32)
-      ({ env with exprs := ea1 }, id)
+      (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def mkProj (env : ConIxEnv) (structCid fieldIdx : UInt32) (sub : ExprId) : ConIxEnv × ExprId :=
   let (env1, ex) := env.pushEnvExtra fieldIdx sub
   if isSentinel32 ex then (env1, ex)
   else
-    let si := env1.exprs.infoAt sub
+    let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env1
+    let si := exprs.infoAt sub
     let info := packInfo etagProj (infoHasFVar si) (infoHasLP si) true false pwCodeUnknown (infoBVarBound si)
-    let h := mixHash32 (43 : UInt32) (mixHash32 structCid (mixHash32 fieldIdx (env1.exprs.hashAt sub)))
-    let (ea1, id) := env1.exprs.pushNode info structCid ex h (env1.exprs.maskLoAt sub) (env1.exprs.maskHiAt sub)
-    ({ env1 with exprs := ea1 }, id)
+    let h := mixHash32 (43 : UInt32) (mixHash32 structCid (mixHash32 fieldIdx (exprs.hashAt sub)))
+    let mLo := exprs.maskLoAt sub
+    let mHi := exprs.maskHiAt sub
+    let (ea1, id) := exprs.pushNode info structCid ex h mLo mHi
+    (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 def appendBytesU8Loop (src : Array UInt8) : Nat → Nat → Array UInt8 → Array UInt8
   | 0, _, acc => acc
@@ -1224,18 +1263,22 @@ def hashBytesU8Loop (src : Array UInt8) : Nat → Nat → UInt32 → UInt32
 
 /-- Intern raw UTF-8 bytes as an `etagStrLit` in `PhaseA` `EnvExprSoA` (zero `String`). -/
 def mkStrLit (env : ConIxEnv) (bs : Array UInt8) : ConIxEnv × ExprId :=
-  let offIdx := env.exprs.strOff.size
-  let byteOff := env.exprs.strBytes.size
+  let ⟨levels, ea, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+  let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
+  let offIdx := strOff.size
+  let byteOff := strBytes.size
   if !Nat.blt offIdx maxPhaseAHandles || !Nat.blt byteOff maxPhaseAHandles then
-    (env, fallbackSentinel32)
+    (⟨levels, ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩,
+      consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
   else
-    let ea0 := { env.exprs with
-      strOff   := env.exprs.strOff.push (UInt32.ofNat byteOff)
-      strBytes := appendBytesU8Loop bs bs.size 0 env.exprs.strBytes }
+    let ea0 : EnvExprSoA :=
+      ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool,
+       strOff.push (UInt32.ofNat byteOff),
+       appendBytesU8Loop bs bs.size 0 strBytes, hc⟩
     let info := packInfo etagStrLit false false false false pwCodeUnknown (0 : UInt32)
     let h := hashBytesU8Loop bs bs.size 0 (mixHash32 (47 : UInt32) (UInt32.ofNat bs.size))
     let (ea1, id) := ea0.pushNode info (UInt32.ofNat offIdx) (UInt32.ofNat bs.size) h (0 : UInt32) (0 : UInt32)
-    ({ env with exprs := ea1 }, id)
+    (⟨levels, ea1, consts, recRules, projTbls, tasks, constKeys, failed⟩, id)
 
 end ConIxEnv
 

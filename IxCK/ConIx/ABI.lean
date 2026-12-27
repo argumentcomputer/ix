@@ -146,10 +146,10 @@ def bindWorkerCache (env : ConIxEnv) (wc : ConIxWorkerCache) :
     (isSmall, ConIxWorker.ofEnv env exprCap cacheCap maxFv, nc)
 
 def mkFreshNativeCheckCache (wcSmall : Bool) : CheckCache .anon :=
-  CheckCache.empty (if wcSmall then 256 else 512)
-                   (if wcSmall then 512 else 1024)
-                   (if wcSmall then 512 else 1024)
-                   (if wcSmall then 128 else 256)
+  CheckCache.empty (if wcSmall then 256 else 16384)
+                   (if wcSmall then 512 else 32768)
+                   (if wcSmall then 512 else 32768)
+                   (if wcSmall then 128 else 8192)
 
 def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
     (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
@@ -391,23 +391,25 @@ def finalizeStreamedOlean (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv
       rawBytes := bs, streamMagic := 0, streamNext := 0, streamTotal := 0,
       ixeRes := none, exportRes := none, oleanRes := some res }
 
+def finalizeExportLoadResult (nEnv : PhaseAEnv) (res : ExportLoadState) : ConIxPhaseAEnv :=
+  if res.status != arenaAccept then mkFailedConIxEnv (res.status == arenaDecline)
+  else
+    { mode := modeExport, failed := false, declined := false,
+      conixEnv := res.env,
+      nativeEnv := { nEnv with ctx := res.nativeCtx, limit := res.nativeLimit, indTrie := res.nativeTrie },
+      rawBytes := #[], streamMagic := 0, streamNext := 0, streamTotal := 0,
+      ixeRes := none, exportRes := some res, oleanRes := none }
+
 def finalizeStreamedExport (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv :=
   if Nat.beq bs.size 0 then
     { mode := modeExport, failed := false, declined := false,
-      conixEnv := default, nativeEnv := nEnv, rawBytes := bs,
+      conixEnv := default, nativeEnv := nEnv, rawBytes := #[],
       streamMagic := 0, streamNext := 0, streamTotal := 0,
       ixeRes := none, exportRes := none, oleanRes := none }
   else if firstNonWsByte bs != (0x7B : UInt8) then
     mkFailedConIxEnv false
   else
-    let res := loadExportBytes bs false
-    if res.status != arenaAccept then mkFailedConIxEnv (res.status == arenaDecline)
-    else
-      { mode := modeExport, failed := false, declined := false,
-        conixEnv := res.env,
-        nativeEnv := { nEnv with ctx := res.nativeCtx, limit := res.nativeLimit, indTrie := res.nativeTrie },
-        rawBytes := bs, streamMagic := 0, streamNext := 0, streamTotal := 0,
-        ixeRes := none, exportRes := some res, oleanRes := none }
+    finalizeExportLoadResult nEnv (loadExportBytes bs false)
 
 /-- Finalize a completed raw payload buffer (`bs`) for `ConIxNativeElf` framed streaming
 (`streamMagic ∈ {ixeV6MagicWordLE, oleanPackMagicLE, ndjsonChunkMagicLE}`). -/
@@ -480,7 +482,25 @@ def conix_env_add_batch (env : ConIxPhaseAEnv) (words : Array UInt32) (byteLen :
       let w3 := (words.getD 3 (0 : UInt32)) ||| (0 : UInt32)
       let cLen := w3.toNat
       if w0 != curSMagic || w1 != curSNext || !Nat.beq w2.toNat curSTotal ||
-         !Nat.beq byteLen (cLen + 16) || !Nat.ble (curRaw.size + cLen) curSTotal then
+         !Nat.beq byteLen (cLen + 16) then
+        mkFailedConIxEnv false
+      else if curSMagic == ndjsonChunkMagicLE then
+        -- Incremental chunk-by-chunk NDJSON streaming (`curRaw` holds ONLY the tiny trailing
+        -- line fragment across a 1 MiB chunk boundary — zero unbounded raw-byte buffering!)
+        match curExp with
+        | none => mkFailedConIxEnv false
+        | some st0 =>
+          if !Nat.ble (st0.streamRecv + cLen) curSTotal then mkFailedConIxEnv false
+          else
+            let chunkBytes := appendWordsPayloadLoop words 4 cLen cLen 0 (emptyU8 cLen)
+            let (st1, carry1) := feedExportChunkBytes st0 curRaw chunkBytes
+            if st1.status != arenaAccept then mkFailedConIxEnv (st1.status == arenaDecline)
+            else if Nat.beq st1.streamRecv curSTotal then
+              finalizeExportLoadResult curNative (finishExportStream st1 carry1)
+            else
+              ⟨modeStreaming, false, false, curConix, curNative, carry1,
+               ndjsonChunkMagicLE, curSNext + (1 : UInt32), curSTotal, none, some st1, none⟩
+      else if !Nat.ble (curRaw.size + cLen) curSTotal then
         mkFailedConIxEnv false
       else
         let raw1 := appendWordsPayloadLoop words 4 cLen cLen 0 curRaw
@@ -505,13 +525,30 @@ def conix_env_add_batch (env : ConIxPhaseAEnv) (words : Array UInt32) (byteLen :
       let w3 := (words.getD 3 (0 : UInt32)) ||| (0 : UInt32)
       let totLen := w2.toNat
       let cLen := w3.toNat
-      let raw0 := emptyU8 totLen
-      let raw1 := appendWordsPayloadLoop words 4 cLen cLen 0 raw0
-      if Nat.beq raw1.size totLen then
-        finalizeStreamedPayload curNative w0 raw1
+      if w0 == ndjsonChunkMagicLE then
+        if Nat.beq totLen 0 then
+          { mode := modeExport, failed := false, declined := false,
+            conixEnv := default, nativeEnv := curNative, rawBytes := #[],
+            streamMagic := 0, streamNext := 0, streamTotal := 0,
+            ixeRes := none, exportRes := none, oleanRes := none }
+        else
+          let st0 := ExportLoadState.mkInit false (Nat.blt totLen 4096)
+          let chunkBytes := appendWordsPayloadLoop words 4 cLen cLen 0 (emptyU8 cLen)
+          let (st1, carry1) := feedExportChunkBytes st0 (emptyU8 0) chunkBytes
+          if st1.status != arenaAccept then mkFailedConIxEnv (st1.status == arenaDecline)
+          else if Nat.beq st1.streamRecv totLen then
+            finalizeExportLoadResult curNative (finishExportStream st1 carry1)
+          else
+            ⟨modeStreaming, false, false, curConix, curNative, carry1,
+             ndjsonChunkMagicLE, (1 : UInt32), totLen, none, some st1, none⟩
       else
-        ⟨modeStreaming, false, false, curConix, curNative, raw1,
-         w0, (1 : UInt32), totLen, curIxe, curExp, curOl⟩
+        let raw0 := emptyU8 totLen
+        let raw1 := appendWordsPayloadLoop words 4 cLen cLen 0 raw0
+        if Nat.beq raw1.size totLen then
+          finalizeStreamedPayload curNative w0 raw1
+        else
+          ⟨modeStreaming, false, false, curConix, curNative, raw1,
+           w0, (1 : UInt32), totLen, curIxe, curExp, curOl⟩
     else if w0 == ixeV6MagicWordLE then
       -- Native `.ixe` v6 `soa_radix` container (`[0xE9, 0x00, 0x00, 0x06]`)
       if curMode != modeEmpty then mkFailedConIxEnv false

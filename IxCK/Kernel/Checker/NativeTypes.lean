@@ -193,19 +193,26 @@ def bytesEqRev (n : Nat) (a b : Array UInt8) : Bool :=
     else
       if Nat.blt n b.size then false else bytesEqRev n a b
 
+/-- First-order `Decidable (b = true)` via direct `Bool` case split (avoids `Bool.decEq` calls
+in `PtrEqReflect`-certified equality functions like `stringEqArr`/`hexprEqFO`). -/
+@[inline] def decEqTrue (b : Bool) : Decidable (b = true) :=
+  match b with
+  | true => isTrue rfl
+  | false => isFalse fun h => Bool.noConfusion h
+
 /-- Zero-allocation structural equality on `Address` (avoids `Array.toList`, `PtrEq-v2` certifiable!). -/
 @[inline] def addressEqArr (a b : Address) : Bool :=
   let da := a.hash.data
   let db := b.hash.data
   let len := da.size
-  if Nat.beq len db.size then bytesEqRev len da db else false
+  @ite Bool (Nat.beq len db.size = true) (decEqTrue (Nat.beq len db.size)) (bytesEqRev len da db) false
 
 /-- Zero-allocation structural equality on `String` via UTF-8 `ByteArray` (`PtrEq-v2` certifiable!). -/
 @[inline] def stringEqArr (a b : String) : Bool :=
   let da := a.toByteArray.data
   let db := b.toByteArray.data
   let len := da.size
-  if Nat.beq len db.size then bytesEqRev len da db else false
+  @ite Bool (Nat.beq len db.size = true) (decEqTrue (Nat.beq len db.size)) (bytesEqRev len da db) false
 
 /-- Zero-allocation structural equality on `Literal` (`PtrEq-v2` certifiable!). -/
 def litEqArr (a b : Literal) : Bool :=
@@ -610,14 +617,14 @@ def hexprEqFO {md : Mode} (a b : HExpr md) : Bool :=
   | .lam h₁ _ t₁ b₁ m₁ =>
     match b with
     | .lam h₂ _ t₂ b₂ m₂ =>
-      Nat.beq h₁.toNat h₂.toNat && binderMetaEqFO m₁ m₂ && hexprEqFO t₁ t₂ && hexprEqFO b₁ b₂
+      Nat.beq h₁.toNat h₂.toNat && (m₁ == m₂) && hexprEqFO t₁ t₂ && hexprEqFO b₁ b₂
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .const _ _ _ _ => false | .app _ _ _ _ => false | .forallE _ _ _ _ _ => false
     | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
   | .forallE h₁ _ t₁ b₁ m₁ =>
     match b with
     | .forallE h₂ _ t₂ b₂ m₂ =>
-      Nat.beq h₁.toNat h₂.toNat && binderMetaEqFO m₁ m₂ && hexprEqFO t₁ t₂ && hexprEqFO b₁ b₂
+      Nat.beq h₁.toNat h₂.toNat && (m₁ == m₂) && hexprEqFO t₁ t₂ && hexprEqFO b₁ b₂
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
     | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false

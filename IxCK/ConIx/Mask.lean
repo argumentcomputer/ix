@@ -398,8 +398,9 @@ def installConstWithMasks (env : ConIxEnv) (cid : ConstId) (key : Ix.Kernel.Key 
   let (npLo, npHi) := computeNonProofMask env typeId
   let m0 := packConstMeta0 kind hintKind canUnfold pf numLvls tar
   let env1 := env.setConstKey cid key
-  let cs' := env1.consts.setEntry cid m0 typeId valId aux0 aux1 declLimit npLo npHi maxDepKey capsSnap
-  { env1 with consts := cs' }
+  let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env1
+  let cs' := consts.setEntry cid m0 typeId valId aux0 aux1 declLimit npLo npHi maxDepKey capsSnap
+  ⟨levels, exprs, cs', recRules, projTbls, tasks, constKeys, failed⟩
 
 /-! ## Specification Hooks for Track 3 (`IxCK.ConIx.Verify.NonProofMask`) -/
 

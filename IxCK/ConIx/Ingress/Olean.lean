@@ -453,8 +453,9 @@ def oleanDecodeLevelToKernel (bs : Array UInt8) (rs : OleanRegionSet)
 @[inline] def ehMemoStore (pKey : UInt64) (nt' : ExportNameTable) (m : EHMemo)
     (e : Expr .anon) (he : HExpr .anon) :
     UInt32 × ExportNameTable × EHMemo × Expr .anon × HExpr .anon :=
-  let slot := UInt32.ofNat m.exprs.size
-  let m' : EHMemo := ⟨m.map.insert pKey slot, m.exprs.push e, m.hexprs.push he⟩
+  let ⟨mp, es, hs⟩ := m
+  let slot := UInt32.ofNat es.size
+  let m' : EHMemo := ⟨mp.insert pKey slot, es.push e, hs.push he⟩
   (arenaAccept, nt', m', e, he)
 
 def oleanDecodeExprEHLeaf (bs : Array UInt8) (rs : OleanRegionSet)
