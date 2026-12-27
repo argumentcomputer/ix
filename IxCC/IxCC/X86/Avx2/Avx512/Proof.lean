@@ -205,15 +205,15 @@ private theorem evexDisp_roundTrip (dispScale baseLow : Nat) (d : Imm32) (rest :
         Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, pure, StateT.pure,
         readLE4_le4, Option.bind_some, UInt32.ofNat_toNat]
 
-private theorem modRM_mode_eq (m reg rm : Nat) (hm : m < 4) :
+theorem modRM_mode_eq (m reg rm : Nat) (hm : m < 4) :
     Decode.modMode (modRM m reg rm) = m := by
   simp only [Decode.modMode, modRM, UInt8.toNat_ofNat']; omega
 
-private theorem modRM_reg_eq (m reg rm : Nat) :
+theorem modRM_reg_eq (m reg rm : Nat) :
     Decode.modReg (modRM m reg rm) = reg % 8 := by
   simp only [Decode.modReg, modRM, UInt8.toNat_ofNat']; omega
 
-private theorem modRM_rm_eq (m reg rm : Nat) :
+theorem modRM_rm_eq (m reg rm : Nat) :
     Decode.modRM (modRM m reg rm) = rm % 8 := by
   simp only [Decode.modRM, modRM, UInt8.toNat_ofNat']; omega
 
@@ -235,7 +235,7 @@ private theorem evexDispMode_fst_ne0_of_5 (dispScale : Nat) (d : Imm32) :
   · next hz => simp at hz
   · cases evexDisp8Byte? dispScale d <;> dsimp only <;> decide
 
-private theorem decode_register_gpr (g : GPR) :
+theorem decode_register_gpr (g : GPR) :
     Decode.register (registerExtended (gprCode g)) (registerLow (gprCode g)) = some g := by
   cases g <;> rfl
 
@@ -253,7 +253,7 @@ private theorem sib_fields (sc idx b : Nat) (hsc : sc < 4) (hidx : idx < 8) (hb 
     Decode.modRM (sib sc idx b) = b := by
   refine ⟨?_, ?_, ?_⟩ <;> simp only [sib, Decode.modMode, Decode.modReg, Decode.modRM, UInt8.toNat_ofNat'] <;> omega
 
-private theorem decodeEvexMemory_tail (dispScale : Nat) (reg : Zmm) (addr : MemAddr)
+theorem decodeEvexMemory_tail (dispScale : Nat) (reg : Zmm) (addr : MemAddr)
     (hcan : addr.canonical = true) (rest : List UInt8) :
     ∃ modrm more,
       (evexMemoryTail dispScale reg.loBit addr).bytes = modrm :: more ∧
@@ -365,7 +365,7 @@ private theorem decodeEvexMemory_tail (dispScale : Nat) (reg : Zmm) (addr : MemA
 
 /-! ## 3. Full Instruction & `ByteArray` Encode/Decode Round-Trip -/
 
-private theorem zmm_loBit_mod (r : Zmm) : r.loBit % 8 = r.loBit := Nat.mod_eq_of_lt r.loBit_lt
+theorem zmm_loBit_mod (r : Zmm) : r.loBit % 8 = r.loBit := Nat.mod_eq_of_lt r.loBit_lt
 
 private theorem decode_encode_mem_helper (dispScale : Nat) (map : EvexMap) (pp : EvexPP)
     (w : Bool) (op : UInt8) (reg : Zmm) (addr : MemAddr) (hcan : addr.canonical = true)
