@@ -1,14 +1,16 @@
 import IxOS.SelfHost.WireBuf
 import IxOS.SelfHost.LamCodec
 import IxCC.Cfg.Syntax
+import IxCC.Cfg.Rc.PtrEq
 
 /-!
 # Clean First-Order `Cfg` + Materialized Lowering Tables Codec (`IxOS.SelfHost.CfgCodec`)
 
-Lossless binary encoder/decoder for `CfgOut` (Stage 5 `StageOwnCfg` → Stage 6 `StageRtLir`).
+Lossless binary encoder/decoder for `CfgOut` (`StageArrConsume` → `StageRtLir`).
 Carries `consumed : IxCC.Cfg.Program` plus the materialized `ArrLayout` widths, `checkedVars`,
-`bounded64`, `bounded63`, `slowEntries`, and `slowLib` so Stage 6 (`StageRtLir`) reconstructs
-`CellTables`/`RawTables` with ZERO `Fir.ShapeInfer`, `Own.Plain`, or `Cfg.Rc.ArrayNative.consume`!
+`bounded64`, `bounded63`, `slowEntries`, `slowLib`, and `ptrPlan` so `StageRtLir` reconstructs
+`CellTables`/`RawTables` and applies `PtrEq.instrumentFuncs` + `ArrayInline.finishProgram`
+with ZERO `Fir.ShapeInfer`, `Own.Plain`, or `Cfg.Rc.ArrayNative.consume`!
 -/
 
 set_option autoImplicit false
@@ -37,6 +39,7 @@ structure CfgOut where
   checkedVars  : List (FunId × List Var)
   bounded64    : List (FunId × List Var)
   bounded63    : List (FunId × List Var)
+  ptrPlan      : List IxCC.Cfg.Rc.PtrEq.PtrEqEntry
   deriving Inhabited
 
 private def srcWidthCode : IxCC.Src.Width → UInt8
@@ -244,6 +247,25 @@ def rCfgFunPair (b : ByteArray) (keyFuel : Nat) (off : Nat) : RRes (FunId × Fun
   | .err e => .err e | .ok vars o6 =>
     .ok (f, { key, sig, blocks, regionFrame, vars }) o6
 
+def wPtrEqEntry (w : WBuf) (e : IxCC.Cfg.Rc.PtrEq.PtrEqEntry) : WBuf :=
+  let w := wNat64 w e.fid
+  let w := wNat64 w e.prefixLen
+  let w := wCtorKey w e.trueCtor
+  let w := wNat64 w e.trueTag
+  let w := wList wNat64 w e.ownedTaggedIdx
+  wBool w e.hasSelfTail
+
+def rPtrEqEntry (b : ByteArray) (keyFuel : Nat) (off : Nat) :
+    RRes IxCC.Cfg.Rc.PtrEq.PtrEqEntry :=
+  match rNat64 b off with
+  | .err e => .err e | .ok fid o1 => match rNat64 b o1 with
+  | .err e => .err e | .ok prefixLen o2 => match rCtorKey b keyFuel o2 with
+  | .err e => .err e | .ok trueCtor o3 => match rNat64 b o3 with
+  | .err e => .err e | .ok trueTag o4 => match rList rNat64 b o4 with
+  | .err e => .err e | .ok ownedTaggedIdx o5 => match rBool b o5 with
+  | .err e => .err e | .ok hasSelfTail o6 =>
+    .ok { fid, prefixLen, trueCtor, trueTag, ownedTaggedIdx, hasSelfTail } o6
+
 def encodeCfgOut (o : CfgOut) : ByteArray :=
   let w := wEmpty 65536
   let w := wU8 w o.cmd
@@ -264,7 +286,8 @@ def encodeCfgOut (o : CfgOut) : ByteArray :=
   let w := wList (wPair wNat64 fun w wd => w.push (srcWidthCode wd)) w o.retsWidths
   let w := wList (wPair wNat64 (wList wNat64)) w o.checkedVars
   let w := wList (wPair wNat64 (wList wNat64)) w o.bounded64
-  wList (wPair wNat64 (wList wNat64)) w o.bounded63
+  let w := wList (wPair wNat64 (wList wNat64)) w o.bounded63
+  wList wPtrEqEntry w o.ptrPlan
 
 def decodeCfgOut (b : ByteArray) : Except String CfgOut :=
   let keyFuel := 256
@@ -287,12 +310,14 @@ def decodeCfgOut (b : ByteArray) : Except String CfgOut :=
   | .err e => .error e | .ok retsWidths o16 => match rList (rPair rNat64 (rList rNat64)) b o16 with
   | .err e => .error e | .ok checkedVars o17 => match rList (rPair rNat64 (rList rNat64)) b o17 with
   | .err e => .error e | .ok bounded64 o18 => match rList (rPair rNat64 (rList rNat64)) b o18 with
-  | .err e => .error e | .ok bounded63 o19 =>
-    if o19 != b.size then .error s!"cfg: trailing bytes ({b.size - o19})"
+  | .err e => .error e | .ok bounded63 o19 => match rList (rPtrEqEntry · keyFuel ·) b o19 with
+  | .err e => .error e | .ok ptrPlan o20 =>
+    if o20 != b.size then .error s!"cfg: trailing bytes ({b.size - o20})"
     else
       let consumed : IxCC.Cfg.Program :=
         { funs := IxCC.Src.NatMap.ofList fs, size, exports, ctors, known }
     .ok { cmd, flags, packTail, rootAddr, reachedCount, names, useCells, consumed,
-          slowEntries, slowLib, varsWidths, retsWidths, checkedVars, bounded64, bounded63 }
+          slowEntries, slowLib, varsWidths, retsWidths, checkedVars, bounded64, bounded63,
+          ptrPlan }
 
 end IxOS.SelfHost.CfgCodec

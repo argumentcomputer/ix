@@ -1,6 +1,7 @@
 import IxOS.SelfHost.WireBuf
 import IxOS.SelfHost.XlCodec
 import IxOS.SelfHost.StackingClean
+import IxCC.Src.NatMap
 import IxCC.X86.Layout.Tunnel
 import IxCC.X86.Layout.Order
 import IxCC.X86.Layout.Linearize
@@ -8,13 +9,15 @@ import IxCC.X86.FuelSafepoint
 import IxCC.X86.ELF
 
 /-!
-# Self-Hosted Compiler Stage 19: Stacking, Layout, Linear Encoding & Validated ELF64 Emission
+# Self-Hosted Compiler Stage 19: Stacking, Layout, Block Sharing, Compact Encoding & Validated ELF64 Emission
 
-100% pure, first-order, linear-time `ByteArray` concatenation (`WireBuf.wAppend`, zero
-`ByteArray.append` reallocation loops, zero `Id.run do` / `Option` `do` / `for`-loop /
-`instBEqMnemonic` closures), `orderCheckClean` O(B log B) layout validation, first-order
-retry + direct-continuation multi-slab refill analysis, and fail-closed readback ELF64
-object validation (`checkElfClean`, zero `List UInt8` / chained-`&&` blowup).
+100% pure, first-order, linear-time `ByteArray` concatenation (`WireBuf.wEmpty` / `WireBuf.wAppend`,
+zero `ByteArray.emptyWithCapacity` / `ByteArray.append` reallocation loops, zero `Id.run do` /
+`Option` `do` / `for`-loop / `instBEqMnemonic` closures), `orderCheckClean` O(B log B) layout
+validation, hash-free certified bottom-up block sharing (`shareProgramCheckedClean`), compact
+`rel8` relaxation + 16-byte loop alignment (`planForProgramK` + `encodeCompactClean`), first-order
+retry + direct-continuation multi-slab refill analysis, and fail-closed readback ELF64 object
+validation (`checkElfClean`, zero `List UInt8` / chained-`&&` blowup).
 -/
 
 set_option autoImplicit false
@@ -33,6 +36,28 @@ open IxCC.X86.ELF (alignUp validName runtimeSymbols listIndex? relocationEntry
   nullSymbol textSectionSymbol functionSymbol undefinedFunctionSymbol
   buildStringTable sectionNames requireOffset provenanceNote nullSectionHeader
   SectionHeader elfHeader)
+
+private def patchSigned8Clean (input : ByteArray) (offset : Nat) (value : Int) :
+    Except IxCC.X86.Encode.Error ByteArray :=
+  if offset + 1 ≤ input.size then
+    .ok (input.set! offset (IxCC.X86.Encode.signed8Byte value))
+  else
+    .error (.invalidPatch offset input.size)
+
+private def patchSigned32Clean (input : ByteArray) (offset : Nat) (value : Int) :
+    Except IxCC.X86.Encode.Error ByteArray :=
+  if offset + 4 ≤ input.size then
+    let u := (Int32.ofInt value).toUInt32
+    let b0 := (u &&& 0xFF).toUInt8
+    let b1 := ((u >>> 8) &&& 0xFF).toUInt8
+    let b2 := ((u >>> 16) &&& 0xFF).toUInt8
+    let b3 := ((u >>> 24) &&& 0xFF).toUInt8
+    let t0 := input.set! offset b0
+    let t1 := t0.set! (offset + 1) b1
+    let t2 := t1.set! (offset + 2) b2
+    .ok (t2.set! (offset + 3) b3)
+  else
+    .error (.invalidPatch offset input.size)
 
 private def renderEncodeError : IxCC.X86.Encode.Error → String
   | .malformedControl => "x86 encode: malformed control"
@@ -71,7 +96,7 @@ private def applyFixupsLoop (fixups : Array Fixup) (offsets : Array Nat) :
           let afterPatch := fixup.offset + 4
           let disp := Int.ofNat targetOffset - Int.ofNat afterPatch
           if fitsSigned32 disp then
-            match patchSigned32 text fixup.offset disp with
+            match patchSigned32Clean text fixup.offset disp with
             | .error e => .error e
             | .ok text' => applyFixupsLoop fixups offsets fuel (i + 1) text' rels
           else .error (.displacementOutOfRange afterPatch targetOffset)
@@ -93,7 +118,7 @@ private def appendFuelStubsLoop (mask : Array Bool) (costs : Array Nat)
         let jbeDelta := Int.ofNat stubOff - Int.ofNat bodyOff
         if !fitsSigned32 jbeDelta then .error (.displacementOutOfRange bodyOff stubOff)
         else
-          match patchSigned32 text (bodyOff - 4) jbeDelta with
+          match patchSigned32Clean text (bodyOff - 4) jbeDelta with
           | .error e => .error e
           | .ok text1 =>
             let text2 := wAppend text1 slowStubTemplate
@@ -101,7 +126,7 @@ private def appendFuelStubsLoop (mask : Array Bool) (costs : Array Nat)
             if !fitsSigned32 jmpDelta then
               .error (.displacementOutOfRange (stubOff + slowStubLen) bodyOff)
             else
-              match patchSigned32 text2 (stubOff + 8) jmpDelta with
+              match patchSigned32Clean text2 (stubOff + 8) jmpDelta with
               | .error e => .error e
               | .ok text3 =>
                 let rels' := rels.push
@@ -121,7 +146,7 @@ private def patchSlabStubOne (text : ByteArray) (rels : Array Relocation)
   let brDelta := Int.ofNat stubOff - Int.ofNat (patchOff + 4)
   if !fitsSigned32 brDelta then .error (.displacementOutOfRange (patchOff + 4) stubOff)
   else
-    match patchSigned32 text patchOff brDelta with
+    match patchSigned32Clean text patchOff brDelta with
     | .error e => .error e
     | .ok text1 =>
       let text2 := wAppend text1 stubBytes
@@ -129,14 +154,14 @@ private def patchSlabStubOne (text : ByteArray) (rels : Array Relocation)
       let tDelta := Int.ofNat targetOff - Int.ofNat (tDispOff + 4)
       if !fitsSigned32 tDelta then .error (.displacementOutOfRange (tDispOff + 4) targetOff)
       else
-        match patchSigned32 text2 tDispOff tDelta with
+        match patchSigned32Clean text2 tDispOff tDelta with
         | .error e => .error e
         | .ok text3 =>
           let oDispOff := stubOff + oomJmpOff
           let oDelta := Int.ofNat oomOff - Int.ofNat (oDispOff + 4)
           if !fitsSigned32 oDelta then .error (.displacementOutOfRange (oDispOff + 4) oomOff)
           else
-            match patchSigned32 text3 oDispOff oDelta with
+            match patchSigned32Clean text3 oDispOff oDelta with
             | .error e => .error e
             | .ok text4 =>
               .ok (text4, rels.push { offset := stubOff + callRelocOff, symbol := slabAllocSymbol, addend := -4 })
@@ -856,7 +881,7 @@ private def encodeWithOptionsClean (prog : IxCC.X86.Program) (mask : Array Bool)
   let offsets := IxCC.X86.Encode.layout chunks
   let baseBytes := totalChunkBytes chunks chunks.size 0 0
   let stubReserve := mask.size * 4 + (refillSites.length + directSites.length) * 96 + 256
-  let text0 := concatChunksLoop chunks chunks.size 0 (ByteArray.emptyWithCapacity (baseBytes + stubReserve))
+  let text0 := concatChunksLoop chunks chunks.size 0 (wEmpty (baseBytes + stubReserve))
   let fixups := IxCC.X86.Encode.locatedFixups chunks offsets
   match applyFixupsLoop fixups offsets fixups.size 0 text0 #[] with
   | .error e => .error e
@@ -1077,7 +1102,7 @@ private def buildElfHeaders (sectionStrings : IxCC.X86.ELF.StringTable)
         reqSecName sectionStrings ".shstrtab" with
   | .ok textName, .ok relocationName, .ok noteSectionName, .ok symbolName,
     .ok stringName, .ok stackNoteName, .ok sectionStringName =>
-    let h0 := wAppend (ByteArray.emptyWithCapacity 512) nullSectionHeader
+    let h0 := wAppend (wEmpty 512) nullSectionHeader
     let h1 := wAppend h0 (SectionHeader.bytes
       { name := textName, sectionType := 1, flags := 0x6,
         offset := textOffset, size := textSize, alignment := 16 })
@@ -1123,7 +1148,7 @@ private def assembleElfSections (encoded : IxCC.X86.Encode.Output)
   | .error e => .error e
   | .ok headers =>
     let totalSize := sectionHeadersOffset + headers.size
-    let o0 := wAppend (ByteArray.emptyWithCapacity totalSize) (elfHeader sectionHeadersOffset 8 7)
+    let o0 := wAppend (wEmpty totalSize) (elfHeader sectionHeadersOffset 8 7)
     let o1 := wAppend (padToClean o0 textOffset) encoded.text
     let o2 := wAppend (padToClean o1 relocationOffset) relocs
     let o3 := wAppend (padToClean o2 noteOffset) note
@@ -1156,7 +1181,7 @@ private def writeElfCheckedClean (input : IxCC.X86.ELF.Input) : Except String By
             | none => .error "ELF: missing export string"
             | some exportOff =>
               let sym0 := wAppend
-                (wAppend (wAppend (ByteArray.emptyWithCapacity 512) nullSymbol) textSectionSymbol)
+                (wAppend (wAppend (wEmpty 512) nullSymbol) textSectionSymbol)
                 (functionSymbol exportOff (UInt64.ofNat entryOffset)
                   (UInt64.ofNat (input.encoded.text.size - entryOffset)))
               match writeExportSymsLoop input.encoded.text.size strings exports sym0 with
@@ -1167,7 +1192,7 @@ private def writeElfCheckedClean (input : IxCC.X86.ELF.Input) : Except String By
                 | .ok symbolTable =>
                   match relocBytesLoop input.encoded.relocations input.encoded.text.size
                       (3 + exports.length) symbols input.encoded.relocations.size 0
-                      (ByteArray.emptyWithCapacity (input.encoded.relocations.size * 24)) with
+                      (wEmpty (input.encoded.relocations.size * 24)) with
                   | .error e => .error e
                   | .ok relocs =>
                     let note := provenanceNote input.provenance
@@ -1176,7 +1201,931 @@ private def writeElfCheckedClean (input : IxCC.X86.ELF.Input) : Except String By
                     assembleElfSections input.encoded relocs note symbolTable
                       strings sectionStrings symCount
 
+/-! ## First-Order Certified Bottom-Up Block Sharing (Zero `instBEqMnemonic`) -/
+
+private def condCodeClean : IxCC.X86.Condition → Nat
+  | .eq => 0 | .ne => 1 | .unsignedLt => 2 | .unsignedLe => 3
+  | .unsignedGt => 4 | .unsignedGe => 5 | .signedLt => 6 | .signedLe => 7
+  | .signedGt => 8 | .signedGe => 9
+
+private def mnCodeClean : IxCC.X86.Mnemonic → Nat
+  | .add => 0 | .adc => 1 | .or => 2 | .and => 3 | .sub => 4 | .sbb => 5
+  | .xor => 6 | .cmp => 7 | .test => 8 | .not => 9 | .neg => 10 | .dec => 11
+  | .shl => 12 | .shr => 13 | .sar => 14 | .rol => 15 | .ror => 16
+  | .bswap => 17 | .bsr => 18 | .lzcnt => 19 | .tzcnt => 20
+  | .mov => 21 | .movzx => 22 | .movsx => 23 | .movsxd => 24 | .lea => 25
+  | .imul => 26 | .mul => 27 | .div => 28 | .idiv => 29 | .cdq => 30 | .cqo => 31
+  | .push => 32 | .pop => 33 | .call => 34 | .jmp => 35 | .ret => 36
+  | .movdqu => 37 | .movdqa => 38 | .pxor => 39 | .por => 40 | .pand => 41
+  | .paddb => 42 | .paddd => 43 | .paddq => 44 | .psubb => 45 | .psubd => 46
+  | .pslld => 47 | .psrld => 48 | .punpckldq => 49 | .punpckhdq => 50
+  | .pshufd => 51 | .pcmpeqb => 52 | .pcmpeqd => 53 | .pmovmskb => 54
+  | .movd => 55 | .movq => 56 | .pshufb => 57 | .popcnt => 58
+  | .aesenc => 59 | .aesenclast => 60 | .aesdec => 61 | .aesdeclast => 62
+  | .aesimc => 63 | .aeskeygenassist => 64 | .pclmulqdq => 65
+  | .rorx => 66 | .shlx => 67 | .shrx => 68 | .sarx => 69 | .mulx => 70
+  | .adcx => 71 | .adox => 72
+  | .setcc c => 100 + condCodeClean c
+  | .cmovcc c => 120 + condCodeClean c
+  | .jcc c => 140 + condCodeClean c
+
+private def widthCodeClean : IxCC.X86.Width → Nat
+  | .w8 => 0 | .w16 => 1 | .w32 => 2 | .w64 => 3
+
+private def opEnCodeClean : IxCC.X86.OpEn → Nat
+  | .MR => 0 | .RM => 1 | .MI => 2 | .MI8 => 3 | .M => 4 | .MC => 5
+  | .OI => 6 | .O => 7 | .RMI => 8 | .RMI8 => 9 | .RMV => 10 | .VRM => 11
+  | .D32 => 12 | .ZO => 13
+
+private def scaleCodeClean : IxCC.X86.Scale → Nat
+  | .one => 0 | .two => 1 | .four => 2 | .eight => 3
+
+private def xmmCodeClean : IxCC.X86.XMM → Nat
+  | .xmm0 => 0 | .xmm1 => 1 | .xmm2 => 2 | .xmm3 => 3
+  | .xmm4 => 4 | .xmm5 => 5 | .xmm6 => 6 | .xmm7 => 7
+  | .xmm8 => 8 | .xmm9 => 9 | .xmm10 => 10 | .xmm11 => 11
+  | .xmm12 => 12 | .xmm13 => 13 | .xmm14 => 14 | .xmm15 => 15
+
+private def intrCodeClean : IxCC.X86.Intrinsic → Nat
+  | .allocate => 0 | .reserve => 1 | .reuse => 2 | .releaseReservation => 3
+  | .retainShared => 4 | .releaseShared => 5 | .memcpy => 6 | .unsignedDiv => 7
+
+private def opEqClean (a b : IxCC.X86.Op) : Bool :=
+  mnCodeClean a.mn == mnCodeClean b.mn &&
+  widthCodeClean a.w == widthCodeClean b.w &&
+  opEnCodeClean a.form == opEnCodeClean b.form &&
+  widthCodeClean a.src == widthCodeClean b.src
+
+private def optGprEqClean : Option IxCC.X86.GPR → Option IxCC.X86.GPR → Bool
+  | none, none => true
+  | some x, some y => gprKeyClean x == gprKeyClean y
+  | _, _ => false
+
+private def optIndexEqClean : Option IxCC.X86.IndexReg → Option IxCC.X86.IndexReg → Bool
+  | none, none => true
+  | some x, some y => gprKeyClean x.gpr == gprKeyClean y.gpr
+  | _, _ => false
+
+private def memAddrEqClean (a b : IxCC.X86.MemAddr) : Bool :=
+  optGprEqClean a.base b.base &&
+  optIndexEqClean a.index b.index &&
+  scaleCodeClean a.scale == scaleCodeClean b.scale &&
+  a.displacement == b.displacement
+
+private def argEqClean : IxCC.X86.Arg → IxCC.X86.Arg → Bool
+  | .reg a, .reg b => gprKeyClean a == gprKeyClean b
+  | .xmm a, .xmm b => xmmCodeClean a == xmmCodeClean b
+  | .mem a, .mem b => memAddrEqClean a b
+  | .imm a, .imm b => a == b
+  | _, _ => false
+
+private def argsEqClean : List IxCC.X86.Arg → List IxCC.X86.Arg → Bool
+  | [], [] => true
+  | a :: as, b :: bs => if argEqClean a b then argsEqClean as bs else false
+  | _, _ => false
+
+private def chainPartsEqClean :
+    List (IxCC.X86.Op × List IxCC.X86.Arg) → List (IxCC.X86.Op × List IxCC.X86.Arg) → Bool
+  | [], [] => true
+  | (o1, a1) :: r1, (o2, a2) :: r2 =>
+    if opEqClean o1 o2 && argsEqClean a1 a2 then chainPartsEqClean r1 r2 else false
+  | _, _ => false
+
+private def instrEqClean : IxCC.X86.Instr → IxCC.X86.Instr → Bool
+  | .op o1 a1, .op o2 a2 => opEqClean o1 o2 && argsEqClean a1 a2
+  | .fused p1 pa1 c1 ca1, .fused p2 pa2 c2 ca2 =>
+    opEqClean p1 p2 && argsEqClean pa1 pa2 && opEqClean c1 c2 && argsEqClean ca1 ca2
+  | .chain f1 r1, .chain f2 r2 =>
+    opEqClean f1.1 f2.1 && argsEqClean f1.2 f2.2 && chainPartsEqClean r1 r2
+  | .call t1, .call t2 => t1 == t2
+  | .callRuntime i1, .callRuntime i2 => intrCodeClean i1 == intrCodeClean i2
+  | .unwind m1, .unwind m2 => memAddrEqClean m1 m2
+  | _, _ => false
+
+private def instrsArrEqLoop (a b : Array IxCC.X86.Instr) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    if h1 : i < a.size then
+      if h2 : i < b.size then
+        if instrEqClean a[i] b[i] then instrsArrEqLoop a b fuel (i + 1) else false
+      else false
+    else true
+
+private def reachEqClean : IxCC.X86.Reach → IxCC.X86.Reach → Bool
+  | .fall, .fall => true
+  | .rel32, .rel32 => true
+  | _, _ => false
+
+private def termEqClean : IxCC.X86.Terminator → IxCC.X86.Terminator → Bool
+  | .jump t1, .jump t2 => t1 == t2
+  | .tailCall t1, .tailCall t2 => t1 == t2
+  | .ret, .ret => true
+  | .branch p1 a1 c1 y1 n1 r1, .branch p2 a2 c2 y2 n2 r2 =>
+    opEqClean p1 p2 && argsEqClean a1 a2 && condCodeClean c1 == condCodeClean c2 &&
+    y1 == y2 && n1 == n2 && reachEqClean r1 r2
+  | _, _ => false
+
+private def blockEqClean (a b : IxCC.X86.Block) : Bool :=
+  a.instructions.size == b.instructions.size &&
+  instrsArrEqLoop a.instructions b.instructions a.instructions.size 0 &&
+  termEqClean a.terminator b.terminator
+
+private def remapBlockIdClean (map : Array Nat) (t : IxCC.X86.BlockId) : IxCC.X86.BlockId :=
+  UInt32.ofNat (map[t.toNat]?.getD t.toNat)
+
+private def remapInstrClean (map : Array Nat) : IxCC.X86.Instr → IxCC.X86.Instr
+  | .call t => .call (remapBlockIdClean map t)
+  | i => i
+
+private def clearReachTermClean : IxCC.X86.Terminator → IxCC.X86.Terminator
+  | .branch p a c y n _ => .branch p a c y n .rel32
+  | t => t
+
+private def remapTermClean (map : Array Nat) : IxCC.X86.Terminator → IxCC.X86.Terminator
+  | .jump t => .jump (remapBlockIdClean map t)
+  | .tailCall t => .tailCall (remapBlockIdClean map t)
+  | .ret => .ret
+  | .branch p a c y n _ =>
+    .branch p a c (remapBlockIdClean map y) (remapBlockIdClean map n) .rel32
+
+private def clearReachBlockClean (b : IxCC.X86.Block) : IxCC.X86.Block :=
+  { b with terminator := clearReachTermClean b.terminator }
+
+private def remapInstrsLoop (map : Array Nat) (ins : Array IxCC.X86.Instr) :
+    Nat → Nat → Array IxCC.X86.Instr → Array IxCC.X86.Instr
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < ins.size then
+      remapInstrsLoop map ins fuel (i + 1) (acc.push (remapInstrClean map ins[i]))
+    else acc
+
+private def remapBlockClean (map : Array Nat) (b : IxCC.X86.Block) : IxCC.X86.Block :=
+  { instructions := remapInstrsLoop map b.instructions b.instructions.size 0 (Array.mkEmpty b.instructions.size)
+    terminator := remapTermClean map b.terminator }
+
+private def markFallthroughLoop (blks : Array IxCC.X86.Block) :
+    Nat → Nat → Array IxCC.X86.Block → Array IxCC.X86.Block
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < blks.size then
+      let b := blks[i]
+      let b' := match b.terminator with
+        | .branch p a c y n _ =>
+          let reach : IxCC.X86.Reach := if n.toNat == i + 1 then .fall else .rel32
+          { b with terminator := .branch p a c y n reach }
+        | _ => b
+      markFallthroughLoop blks fuel (i + 1) (acc.push b')
+    else acc
+
+private def markFallthroughClean (p : IxCC.X86.Program) : IxCC.X86.Program :=
+  { p with blocks := markFallthroughLoop p.blocks p.blocks.size 0 (Array.mkEmpty p.blocks.size) }
+
+private def idMapLoop : Nat → Nat → Array Nat → Array Nat
+  | 0, _, acc => acc
+  | fuel + 1, i, acc => idMapLoop fuel (i + 1) (acc.push i)
+
+private def idMapClean (n : Nat) : Array Nat :=
+  idMapLoop n 0 (Array.mkEmpty n)
+
+private def composeMapLoop (m1 m2 : Array Nat) : Nat → Nat → Array Nat → Array Nat
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < m1.size then
+      let idx := m1[i]
+      composeMapLoop m1 m2 fuel (i + 1) (acc.push (m2[idx]?.getD idx))
+    else acc
+
+private def composeMapClean (m1 m2 : Array Nat) : Array Nat :=
+  composeMapLoop m1 m2 m1.size 0 (Array.mkEmpty m1.size)
+
+private def findBucketClean : List (IxCC.X86.Block × Nat) → IxCC.X86.Block → Option Nat
+  | [], _ => none
+  | (b, idx) :: rest, key =>
+    if blockEqClean b key then some idx else findBucketClean rest key
+
+private def bucketOfClean (b : IxCC.X86.Block) : Nat :=
+  let t := match b.terminator with
+    | .jump t => 1 + 4 * t.toNat
+    | .tailCall t => 2 + 4 * t.toNat
+    | .ret => 3
+    | .branch _ _ _ yes no _ => 4 * (yes.toNat + 4099 * no.toNat)
+  (b.instructions.size + 97 * t) % 4096
+
+private def shareStepArrLoop (blks : Array IxCC.X86.Block) :
+    Nat → Nat → IxCC.Src.NatMap (List (IxCC.X86.Block × Nat)) →
+    Array IxCC.X86.Block → Array Nat →
+    Array IxCC.X86.Block × Array Nat
+  | 0, _, _, unique, stepMap => (unique, stepMap)
+  | fuel + 1, i, seen, unique, stepMap =>
+    if h : i < blks.size then
+      let key := clearReachBlockClean blks[i]
+      let hv := bucketOfClean key
+      let bucket := (seen.get? hv).getD []
+      match findBucketClean bucket key with
+      | some canonical =>
+        shareStepArrLoop blks fuel (i + 1) seen unique (stepMap.push canonical)
+      | none =>
+        let idx := unique.size
+        let seen' := IxCC.Src.NatMap.setF 13 seen hv (some ((key, idx) :: bucket))
+        shareStepArrLoop blks fuel (i + 1) seen' (unique.push key) (stepMap.push idx)
+    else (unique, stepMap)
+
+private def remapBlocksArrLoop (map : Array Nat) (blks : Array IxCC.X86.Block) :
+    Nat → Nat → Array IxCC.X86.Block → Array IxCC.X86.Block
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < blks.size then
+      remapBlocksArrLoop map blks fuel (i + 1) (acc.push (remapBlockClean map blks[i]))
+    else acc
+
+private def shareStepClean (p : IxCC.X86.Program) : IxCC.X86.Program × Array Nat :=
+  let (unique, stepMap) :=
+    shareStepArrLoop p.blocks p.blocks.size 0 .leaf (Array.mkEmpty p.blocks.size) (Array.mkEmpty p.blocks.size)
+  let remapped := remapBlocksArrLoop stepMap unique unique.size 0 (Array.mkEmpty unique.size)
+  ({ blocks := remapped, entry := remapBlockIdClean stepMap p.entry }, stepMap)
+
+private def shareLoopClean : Nat → IxCC.X86.Program → Array Nat → IxCC.X86.Program × Array Nat
+  | 0, cur, acc => (markFallthroughClean cur, acc)
+  | fuel + 1, cur, acc =>
+    let (next, stepMap) := shareStepClean cur
+    if next.blocks.size == cur.blocks.size then
+      (markFallthroughClean cur, acc)
+    else
+      shareLoopClean fuel next (composeMapClean acc stepMap)
+
+private def instrsMatchRemappedLoop (map : Array Nat) (src dst : Array IxCC.X86.Instr) :
+    Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    if h1 : i < src.size then
+      if h2 : i < dst.size then
+        if instrEqClean dst[i] (remapInstrClean map src[i]) then
+          instrsMatchRemappedLoop map src dst fuel (i + 1)
+        else false
+      else false
+    else true
+
+private def blockMatchesClean (map : Array Nat) (src dst : IxCC.X86.Block) : Bool :=
+  dst.instructions.size == src.instructions.size &&
+  instrsMatchRemappedLoop map src.instructions dst.instructions src.instructions.size 0 &&
+  termEqClean (clearReachTermClean dst.terminator) (remapTermClean map src.terminator)
+
+private def checkSharingLoop (p q : IxCC.X86.Program) (map : Array Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    match p.blocks[i]?, map[i]? with
+    | some src, some j =>
+      match q.blocks[j]? with
+      | some dst =>
+        if blockMatchesClean map src dst then
+          checkSharingLoop p q map fuel (i + 1)
+        else false
+      | none => false
+    | none, _ => true
+    | some _, none => false
+
+private def checkSharingClean (p q : IxCC.X86.Program) (map : Array Nat) : Bool :=
+  map.size == p.blocks.size &&
+  decide (q.blocks.size < UInt32.size) &&
+  decide (p.entry.toNat < map.size) &&
+  q.entry == remapBlockIdClean map p.entry &&
+  checkSharingLoop p q map p.blocks.size 0
+
+private def remapExportsShare (map : Array Nat) :
+    List (String × IxCC.X86.BlockId) → List (String × IxCC.X86.BlockId) →
+    List (String × IxCC.X86.BlockId)
+  | [], acc => acc.reverse
+  | (sym, blk) :: rest, acc =>
+    remapExportsShare map rest ((sym, remapBlockIdClean map blk) :: acc)
+
+/-- Certified bottom-up block sharing & tail-merging matching `IxCC.Backend.shareChecked`
+bit-for-bit without `instBEqMnemonic` closures. -/
+def shareCheckedClean (program : IxCC.X86.Program) (exports : List (String × IxCC.X86.BlockId)) :
+    IxCC.X86.Program × List (String × IxCC.X86.BlockId) :=
+  let (shared, map) := shareLoopClean 8 program (idMapClean program.blocks.size)
+  if checkSharingClean program shared map &&
+     shared.blocks.size < program.blocks.size &&
+     programWellFormedClean shared then
+    (shared, remapExportsShare map exports [])
+  else
+    (program, exports)
+
+/-! ## First-Order Compact Encoding (`rel8` + `jmpFall` + 16B Loop Alignment + Multi-Byte NOPs) -/
+
+private structure BlockEncClean where
+  jccShort  : Bool := false
+  jmpShort  : Bool := false
+  jmpFall   : Bool := false
+  padBefore : Nat := 0
+
+private def blockEncEqClean (a b : BlockEncClean) : Bool :=
+  a.jccShort == b.jccShort && a.jmpShort == b.jmpShort &&
+  a.jmpFall == b.jmpFall && a.padBefore == b.padBefore
+
+private def blockEncArrEqLoop (a b : Array BlockEncClean) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    if h1 : i < a.size then
+      if h2 : i < b.size then
+        if blockEncEqClean a[i] b[i] then blockEncArrEqLoop a b fuel (i + 1) else false
+      else false
+    else true
+
+private def blockEncArrEqClean (a b : Array BlockEncClean) : Bool :=
+  a.size == b.size && blockEncArrEqLoop a b a.size 0
+
+private def padForAlignClean (cursor align : Nat) : Nat :=
+  if align ≤ 1 then 0
+  else
+    let rem := (align - cursor % align) % align
+    if rem == 1 then align + 1 else rem
+
+private def appendNopOneClean (w : ByteArray) (len : Nat) : ByteArray :=
+  match len with
+  | 2 => wAppend w (encodeOp IxCC.X86.Op.nop2 [])
+  | 3 => wAppend w (encodeOp IxCC.X86.Op.nopM32 [.mem { base := some .rax }])
+  | 4 => wAppend w (encodeOp IxCC.X86.Op.nopM16 [.mem { base := some .rax }])
+  | 5 => wAppend w (encodeOp IxCC.X86.Op.nopM16 [.mem { base := some .rax, index := some .rax, scale := .one }])
+  | 6 => wAppend w (encodeOp IxCC.X86.Op.nopM16 [.mem { base := some .rbp, index := some .rax, scale := .one }])
+  | 7 => wAppend w (encodeOp IxCC.X86.Op.nopM32 [.mem { base := some .rax, displacement := 128 }])
+  | 8 => wAppend w (encodeOp IxCC.X86.Op.nopM32 [.mem { base := some .rax, index := some .rax, scale := .one, displacement := 128 }])
+  | _ => wAppend w (encodeOp IxCC.X86.Op.nopM16 [.mem { base := some .rax, index := some .rax, scale := .one, displacement := 128 }])
+
+private def appendNopPadLoop : Nat → Nat → ByteArray → ByteArray
+  | 0, _, w => w
+  | fuel + 1, k, w =>
+    if k < 2 then w
+    else if k ≤ 9 then appendNopOneClean w k
+    else if k == 10 then appendNopOneClean (appendNopOneClean w 7) 3
+    else appendNopPadLoop fuel (k - 9) (appendNopOneClean w 9)
+
+private def appendNopPadClean (w : ByteArray) (k : Nat) : ByteArray :=
+  appendNopPadLoop (k + 1) k w
+
+private structure BlockMetaClean where
+  bodySize : Nat
+  term     : IxCC.X86.Terminator
+  prodSize : Nat
+  canFall  : Bool
+
+private def instrsByteSizeLoop (ins : Array IxCC.X86.Instr) : Nat → Nat → Nat → Nat
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < ins.size then
+      instrsByteSizeLoop ins fuel (i + 1) (acc + (encodeInstr ins[i]).bytes.size)
+    else acc
+
+private def termProdSizeClean : IxCC.X86.Terminator → Nat
+  | .branch producer args _ _ _ _ => (encodeOp producer args).size
+  | _ => 0
+
+private def termSizeFastClean (enc : BlockEncClean) (prodSize : Nat) : IxCC.X86.Terminator → Nat
+  | .jump _ => if enc.jmpFall then 0 else if enc.jmpShort then 2 else 5
+  | .tailCall _ => if enc.jmpShort then 2 else 5
+  | .branch _ _ _ _ _ .rel32 =>
+    prodSize + (if enc.jccShort then 2 else 6) + (if enc.jmpShort then 2 else 5)
+  | .branch _ _ _ _ _ .fall =>
+    prodSize + (if enc.jccShort then 2 else 6)
+  | .ret => 1
+
+private def precomputeMetaLoop (blks : Array IxCC.X86.Block) :
+    Nat → Nat → Array BlockMetaClean → Array BlockMetaClean
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < blks.size then
+      let b := blks[i]
+      let canFall := match b.terminator with
+        | .jump target => !b.instructions.isEmpty && target.toNat == i + 1 && target.toNat < blks.size
+        | _ => false
+      let m : BlockMetaClean :=
+        { bodySize := instrsByteSizeLoop b.instructions b.instructions.size 0 0
+          term := b.terminator
+          prodSize := termProdSizeClean b.terminator
+          canFall }
+      precomputeMetaLoop blks fuel (i + 1) (acc.push m)
+    else acc
+
+private def layoutDfsSuccsClean (b : IxCC.X86.Block) : List Nat :=
+  match b.terminator with
+  | .jump t | .tailCall t => [t.toNat]
+  | .branch _ _ _ yes no .fall => [no.toNat, yes.toNat]
+  | .branch _ _ _ yes no .rel32 =>
+    if no.toNat ≤ yes.toNat then [no.toNat, yes.toNat] else [yes.toNat, no.toNat]
+  | .ret => []
+
+private def markCallEntriesLoop (n : Nat) (ins : Array IxCC.X86.Instr) :
+    Nat → Nat → Array Bool → Array Bool
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < ins.size then
+      let acc' := match ins[i] with
+        | .call t => if t.toNat < n then acc.set! t.toNat true else acc
+        | _ => acc
+      markCallEntriesLoop n ins fuel (i + 1) acc'
+    else acc
+
+private def buildDfsGraphLoop (blks : Array IxCC.X86.Block) :
+    Nat → Nat → Array (List Nat) → Array Bool → Array (List Nat) × Array Bool
+  | 0, _, succs, entries => (succs, entries)
+  | fuel + 1, i, succs, entries =>
+    if h : i < blks.size then
+      let b := blks[i]
+      let entries' := markCallEntriesLoop blks.size b.instructions b.instructions.size 0 entries
+      buildDfsGraphLoop blks fuel (i + 1) (succs.push (layoutDfsSuccsClean b)) entries'
+    else (succs, entries)
+
+private def dfsLoopHeadersClean (n : Nat) (succs : Array (List Nat)) :
+    Nat → List (Nat × List Nat) → Array Bool → Array Bool → Array Bool →
+    Array Bool × Array Bool × Array Bool
+  | 0, _, onPath, seen, headers => (onPath, seen, headers)
+  | _, [], onPath, seen, headers => (onPath, seen, headers)
+  | fuel + 1, (b, []) :: rest, onPath, seen, headers =>
+    dfsLoopHeadersClean n succs fuel rest (onPath.set! b false) seen headers
+  | fuel + 1, (b, t :: ts) :: rest, onPath, seen, headers =>
+    if t < n then
+      if onPath[t]?.getD false then
+        let headers' := if t ≤ b then headers.set! t true else headers
+        dfsLoopHeadersClean n succs fuel ((b, ts) :: rest) onPath seen headers'
+      else if seen[t]?.getD false then
+        dfsLoopHeadersClean n succs fuel ((b, ts) :: rest) onPath seen headers
+      else
+        let tSuccs := succs[t]?.getD []
+        dfsLoopHeadersClean n succs fuel ((t, tSuccs) :: (b, ts) :: rest)
+          (onPath.set! t true) (seen.set! t true) headers
+    else
+      dfsLoopHeadersClean n succs fuel ((b, ts) :: rest) onPath seen headers
+
+private def dfsScanRootsLoop (n dfsFuel : Nat) (succs : Array (List Nat)) (filterEntries : Bool)
+    (entries : Array Bool) :
+    Nat → Nat → Array Bool → Array Bool → Array Bool →
+    Array Bool × Array Bool × Array Bool
+  | 0, _, onPath, seen, headers => (onPath, seen, headers)
+  | fuel + 1, r, onPath, seen, headers =>
+    if r < n then
+      let want := if filterEntries then entries[r]?.getD false else true
+      if want && !(seen[r]?.getD false) then
+        let rSuccs := succs[r]?.getD []
+        let (onPath', seen', headers') :=
+          dfsLoopHeadersClean n succs dfsFuel [(r, rSuccs)]
+            (onPath.set! r true) (seen.set! r true) headers
+        dfsScanRootsLoop n dfsFuel succs filterEntries entries fuel (r + 1) onPath' seen' headers'
+      else
+        dfsScanRootsLoop n dfsFuel succs filterEntries entries fuel (r + 1) onPath seen headers
+    else (onPath, seen, headers)
+
+private def loopHeaderFlagsClean (prog : IxCC.X86.Program) : Array Bool :=
+  let n := prog.blocks.size
+  let entries0 :=
+    let a := Array.replicate n false
+    if prog.entry.toNat < n then a.set! prog.entry.toNat true else a
+  let (succs, entries) := buildDfsGraphLoop prog.blocks n 0 (Array.mkEmpty n) entries0
+  let dfsFuel := 3 * n + 2
+  let onPath0 := Array.replicate n false
+  let seen0 := Array.replicate n false
+  let hdrs0 := Array.replicate n false
+  let (onPath1, seen1, hdrs1) := dfsScanRootsLoop n dfsFuel succs true entries n 0 onPath0 seen0 hdrs0
+  let (_, _, hdrs2) := dfsScanRootsLoop n dfsFuel succs false entries n 0 onPath1 seen1 hdrs1
+  hdrs2
+
+private def fits8AtClean (nextOff targetOff : Nat) : Bool :=
+  IxCC.X86.Encode.fitsSigned8 ((targetOff : Int) - (nextOff : Int))
+
+private def scanPlanLoop (metas : Array BlockMetaClean) (encs : Array BlockEncClean) :
+    Nat → Nat → Nat → Array Nat → Array Nat
+  | 0, _, _, starts => starts
+  | fuel + 1, i, cursor, starts =>
+    if h : i < metas.size then
+      let m := metas[i]
+      let enc := encs[i]?.getD {}
+      let start := cursor + enc.padBefore
+      let slotSz := enc.padBefore + m.bodySize + termSizeFastClean enc m.prodSize m.term
+      scanPlanLoop metas encs fuel (i + 1) (cursor + slotSz) (starts.push start)
+    else starts
+
+private def shrinkBlockNoAlignClean (starts : Array Nat) (m : BlockMetaClean)
+    (enc : BlockEncClean) (start : Nat) : BlockEncClean :=
+  let termOff := start + m.bodySize
+  match m.term with
+  | .jump target =>
+    let jmpF := m.canFall
+    let jmpS :=
+      if jmpF then false
+      else if enc.jmpShort then true
+      else match starts[target.toNat]? with
+        | some tgt => fits8AtClean (termOff + 2) tgt
+        | none => false
+    { jccShort := false, jmpShort := jmpS, jmpFall := jmpF, padBefore := 0 }
+  | .tailCall target =>
+    let jmpS :=
+      if enc.jmpShort then true
+      else match starts[target.toNat]? with
+        | some tgt => fits8AtClean (termOff + 2) tgt
+        | none => false
+    { jccShort := false, jmpShort := jmpS, jmpFall := false, padBefore := 0 }
+  | .branch _ _ _ yes no .rel32 =>
+    let pSize := m.prodSize
+    let jccS :=
+      if enc.jccShort then true
+      else match starts[yes.toNat]? with
+        | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+        | none => false
+    let jccLen := if jccS then 2 else 6
+    let jmpS :=
+      if enc.jmpShort then true
+      else match starts[no.toNat]? with
+        | some tgt => fits8AtClean (termOff + pSize + jccLen + 2) tgt
+        | none => false
+    { jccShort := jccS, jmpShort := jmpS, jmpFall := false, padBefore := 0 }
+  | .branch _ _ _ yes _ .fall =>
+    let pSize := m.prodSize
+    let jccS :=
+      if enc.jccShort then true
+      else match starts[yes.toNat]? with
+        | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+        | none => false
+    { jccShort := jccS, jmpShort := false, jmpFall := false, padBefore := 0 }
+  | .ret => {}
+
+private def shrinkNoAlignStepLoop (metas : Array BlockMetaClean) (encs : Array BlockEncClean)
+    (starts : Array Nat) : Nat → Nat → Bool → Array BlockEncClean → Array BlockEncClean × Bool
+  | 0, _, changed, acc => (acc, changed)
+  | fuel + 1, i, changed, acc =>
+    if h : i < metas.size then
+      let enc := encs[i]?.getD {}
+      let start := starts[i]?.getD 0
+      let enc' := shrinkBlockNoAlignClean starts metas[i] enc start
+      let ch := changed || !blockEncEqClean enc' enc
+      shrinkNoAlignStepLoop metas encs starts fuel (i + 1) ch (acc.push enc')
+    else (acc, changed)
+
+private def relaxShortNoAlignClean (metas : Array BlockMetaClean) :
+    Nat → Array BlockEncClean → Array BlockEncClean
+  | 0, encs => encs
+  | fuel + 1, encs =>
+    let starts := scanPlanLoop metas encs metas.size 0 0 (Array.mkEmpty metas.size)
+    let (encs', changed) := shrinkNoAlignStepLoop metas encs starts metas.size 0 false (Array.mkEmpty metas.size)
+    if changed then relaxShortNoAlignClean metas fuel encs' else encs'
+
+private def computeAlignLoop (metas : Array BlockMetaClean) (aligned : Array Bool)
+    (alignBytes : Nat) (encs : Array BlockEncClean) :
+    Nat → Nat → Nat → Array BlockEncClean → Array BlockEncClean
+  | 0, _, _, acc => acc
+  | fuel + 1, i, cursor, acc =>
+    if h : i < metas.size then
+      let m := metas[i]
+      let enc := encs[i]?.getD {}
+      let pad := if aligned[i]?.getD false then padForAlignClean cursor alignBytes else 0
+      let enc' : BlockEncClean := { enc with padBefore := pad }
+      let nextCursor := cursor + pad + m.bodySize + termSizeFastClean enc' m.prodSize m.term
+      computeAlignLoop metas aligned alignBytes encs fuel (i + 1) nextCursor (acc.push enc')
+    else acc
+
+private def computeAlignmentClean (metas : Array BlockMetaClean) (aligned : Array Bool)
+    (alignBytes : Nat) (encs : Array BlockEncClean) : Array BlockEncClean :=
+  computeAlignLoop metas aligned alignBytes encs metas.size 0 0 (Array.mkEmpty metas.size)
+
+private def skipFallForAlignClean (aligned : Array Bool) (alignBytes nextBlock termOff : Nat) : Bool :=
+  aligned[nextBlock]?.getD false && decide (10 ≤ padForAlignClean termOff alignBytes)
+
+private def relaxBlockGeneralClean (aligned : Array Bool) (alignBytes : Nat) (starts : Array Nat)
+    (i : Nat) (m : BlockMetaClean) (enc : BlockEncClean) (start : Nat) : BlockEncClean :=
+  let termOff := start + m.bodySize
+  match m.term with
+  | .jump target =>
+    let jmpF := m.canFall && !skipFallForAlignClean aligned alignBytes (i + 1) termOff
+    let jmpS :=
+      if jmpF then false
+      else match starts[target.toNat]? with
+        | some tgt => fits8AtClean (termOff + 2) tgt
+        | none => false
+    { enc with jccShort := false, jmpShort := jmpS, jmpFall := jmpF }
+  | .tailCall target =>
+    let jmpS := match starts[target.toNat]? with
+      | some tgt => fits8AtClean (termOff + 2) tgt
+      | none => false
+    { enc with jccShort := false, jmpShort := jmpS, jmpFall := false }
+  | .branch _ _ _ yes no .rel32 =>
+    let pSize := m.prodSize
+    let jccS := match starts[yes.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+      | none => false
+    let jccLen := if jccS then 2 else 6
+    let jmpS := match starts[no.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + jccLen + 2) tgt
+      | none => false
+    { enc with jccShort := jccS, jmpShort := jmpS }
+  | .branch _ _ _ yes _ .fall =>
+    let pSize := m.prodSize
+    let jccS := match starts[yes.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+      | none => false
+    { enc with jccShort := jccS, jmpShort := false }
+  | .ret => { enc with jccShort := false, jmpShort := false }
+
+private def relaxGeneralLoop (metas : Array BlockMetaClean) (aligned : Array Bool)
+    (alignBytes : Nat) (encs : Array BlockEncClean) (starts : Array Nat) :
+    Nat → Nat → Array BlockEncClean → Array BlockEncClean
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < metas.size then
+      let enc := encs[i]?.getD {}
+      let start := starts[i]?.getD 0
+      let enc' := relaxBlockGeneralClean aligned alignBytes starts i metas[i] enc start
+      relaxGeneralLoop metas aligned alignBytes encs starts fuel (i + 1) (acc.push enc')
+    else acc
+
+private def widenBlockClean (starts : Array Nat) (m : BlockMetaClean)
+    (enc : BlockEncClean) (start : Nat) : BlockEncClean :=
+  let termOff := start + m.bodySize
+  match m.term with
+  | .jump target =>
+    if enc.jmpFall then enc
+    else
+      let jmpS := enc.jmpShort && match starts[target.toNat]? with
+        | some tgt => fits8AtClean (termOff + 2) tgt
+        | none => false
+      { enc with jmpShort := jmpS }
+  | .tailCall target =>
+    let jmpS := enc.jmpShort && match starts[target.toNat]? with
+      | some tgt => fits8AtClean (termOff + 2) tgt
+      | none => false
+    { enc with jmpShort := jmpS }
+  | .branch _ _ _ yes no .rel32 =>
+    let pSize := m.prodSize
+    let jccS := enc.jccShort && match starts[yes.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+      | none => false
+    let jccLen := if jccS then 2 else 6
+    let jmpS := enc.jmpShort && match starts[no.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + jccLen + 2) tgt
+      | none => false
+    { enc with jccShort := jccS, jmpShort := jmpS }
+  | .branch _ _ _ yes _ .fall =>
+    let pSize := m.prodSize
+    let jccS := enc.jccShort && match starts[yes.toNat]? with
+      | some tgt => fits8AtClean (termOff + pSize + 2) tgt
+      | none => false
+    { enc with jccShort := jccS }
+  | .ret => enc
+
+private def widenStepLoop (metas : Array BlockMetaClean) (encs : Array BlockEncClean)
+    (starts : Array Nat) : Nat → Nat → Bool → Array BlockEncClean → Array BlockEncClean × Bool
+  | 0, _, changed, acc => (acc, changed)
+  | fuel + 1, i, changed, acc =>
+    if h : i < metas.size then
+      let enc := encs[i]?.getD {}
+      let start := starts[i]?.getD 0
+      let enc' := widenBlockClean starts metas[i] enc start
+      let ch := changed || !blockEncEqClean enc' enc
+      widenStepLoop metas encs starts fuel (i + 1) ch (acc.push enc')
+    else (acc, changed)
+
+private def relaxAlignPhase1Clean (metas : Array BlockMetaClean) (aligned : Array Bool)
+    (alignBytes : Nat) : Nat → Array BlockEncClean → Array BlockEncClean
+  | 0, encs => encs
+  | fuel + 1, encs =>
+    let starts := scanPlanLoop metas encs metas.size 0 0 (Array.mkEmpty metas.size)
+    let shrunk := relaxGeneralLoop metas aligned alignBytes encs starts metas.size 0 (Array.mkEmpty metas.size)
+    let next := computeAlignmentClean metas aligned alignBytes shrunk
+    if blockEncArrEqClean next encs then next
+    else relaxAlignPhase1Clean metas aligned alignBytes fuel next
+
+private def relaxAlignPhase2Clean (metas : Array BlockMetaClean) (aligned : Array Bool)
+    (alignBytes : Nat) : Nat → Array BlockEncClean → Array BlockEncClean
+  | 0, encs => encs
+  | fuel + 1, encs =>
+    let starts := scanPlanLoop metas encs metas.size 0 0 (Array.mkEmpty metas.size)
+    let (widened, changed) := widenStepLoop metas encs starts metas.size 0 false (Array.mkEmpty metas.size)
+    if changed then
+      let next := computeAlignmentClean metas aligned alignBytes widened
+      relaxAlignPhase2Clean metas aligned alignBytes fuel next
+    else encs
+
+/-- Exact first-order array-backed twin of `IxCC.X86.Layout.planForProgramK` with
+`{ relaxShort := true, alignLoops := true, alignEntries := false, alignBytes := 16 }`. -/
+def planForProgramClean (prog : IxCC.X86.Program) : Array BlockEncClean :=
+  let n := prog.blocks.size
+  let metas := precomputeMetaLoop prog.blocks n 0 (Array.mkEmpty n)
+  let aligned := loopHeaderFlagsClean prog
+  let base := relaxShortNoAlignClean metas 16 (Array.replicate n {})
+  let init := computeAlignmentClean metas aligned 16 base
+  let p1 := relaxAlignPhase1Clean metas aligned 16 8 init
+  let p2 := relaxAlignPhase2Clean metas aligned 16 (2 * n + 1) p1
+  computeAlignmentClean metas aligned 16 p2
+
+private structure CompactFixupClean where
+  offset : Nat
+  isRel8 : Bool
+  target : IxCC.X86.Encode.FixupTarget
+
+private structure CompactChunkClean where
+  bytes  : ByteArray
+  fixups : Array CompactFixupClean
+
+private def pushShiftedFixups32 (base : Nat) (fs : Array Fixup) :
+    Nat → Nat → Array CompactFixupClean → Array CompactFixupClean
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < fs.size then
+      let f := fs[i]
+      pushShiftedFixups32 base fs fuel (i + 1)
+        (acc.push { offset := base + f.offset, isRel8 := false, target := f.target })
+    else acc
+
+private def encodeCompactInstrsLoop (ins : Array IxCC.X86.Instr) :
+    Nat → Nat → ByteArray → Array CompactFixupClean →
+    ByteArray × Array CompactFixupClean
+  | 0, _, bytes, fixups => (bytes, fixups)
+  | fuel + 1, i, bytes, fixups =>
+    if h : i < ins.size then
+      let c := encodeInstr ins[i]
+      let base := bytes.size
+      let bytes' := wAppend bytes c.bytes
+      let fixups' := pushShiftedFixups32 base c.fixups c.fixups.size 0 fixups
+      encodeCompactInstrsLoop ins fuel (i + 1) bytes' fixups'
+    else (bytes, fixups)
+
+private def pushRel8Clean (bytes : ByteArray) (fixups : Array CompactFixupClean)
+    (o : IxCC.X86.Op) (target : IxCC.X86.Encode.FixupTarget) :
+    ByteArray × Array CompactFixupClean :=
+  let enc := encodeOp o [.imm 0]
+  let base := bytes.size
+  (wAppend bytes enc, fixups.push { offset := base + enc.size - 1, isRel8 := true, target })
+
+private def pushRel32Clean (bytes : ByteArray) (fixups : Array CompactFixupClean)
+    (o : IxCC.X86.Op) (target : IxCC.X86.Encode.FixupTarget) :
+    ByteArray × Array CompactFixupClean :=
+  let enc := encodeOp o [.imm 0]
+  let base := bytes.size
+  (wAppend bytes enc, fixups.push { offset := base + enc.size - 4, isRel8 := false, target })
+
+private def encodeCompactBlockClean (enc : BlockEncClean) (blk : IxCC.X86.Block) :
+    CompactChunkClean :=
+  let b0 := appendNopPadClean (wEmpty (enc.padBefore + blk.instructions.size * 6 + 16)) enc.padBefore
+  let (b1, f1) := encodeCompactInstrsLoop blk.instructions blk.instructions.size 0 b0 #[]
+  let (b2, f2) := match blk.terminator with
+    | .jump target =>
+      if enc.jmpFall then (b1, f1)
+      else if enc.jmpShort then pushRel8Clean b1 f1 IxCC.X86.Op.jmpRel8 (.block target)
+      else pushRel32Clean b1 f1 IxCC.X86.Op.jmpRel32 (.block target)
+    | .tailCall target =>
+      if enc.jmpShort then pushRel8Clean b1 f1 IxCC.X86.Op.jmpRel8 (.block target)
+      else pushRel32Clean b1 f1 IxCC.X86.Op.jmpRel32 (.block target)
+    | .branch producer args cond ifTrue ifFalse .rel32 =>
+      let b1p := wAppend b1 (encodeOp producer args)
+      let (b1j, f1j) :=
+        if enc.jccShort then pushRel8Clean b1p f1 (IxCC.X86.Op.jccRel8 cond) (.block ifTrue)
+        else pushRel32Clean b1p f1 (IxCC.X86.Op.jccRel32 cond) (.block ifTrue)
+      if enc.jmpShort then pushRel8Clean b1j f1j IxCC.X86.Op.jmpRel8 (.block ifFalse)
+      else pushRel32Clean b1j f1j IxCC.X86.Op.jmpRel32 (.block ifFalse)
+    | .branch producer args cond ifTrue _ .fall =>
+      let b1p := wAppend b1 (encodeOp producer args)
+      if enc.jccShort then pushRel8Clean b1p f1 (IxCC.X86.Op.jccRel8 cond) (.block ifTrue)
+      else pushRel32Clean b1p f1 (IxCC.X86.Op.jccRel32 cond) (.block ifTrue)
+    | .ret => (wAppend b1 (encodeOp IxCC.X86.Op.retZO []), f1)
+  { bytes := b2, fixups := f2 }
+
+private def buildCompactChunksLoop (blocks : Array IxCC.X86.Block)
+    (plan : Array BlockEncClean) :
+    Nat → Nat → Nat → Array CompactChunkClean → Array Nat → Array Nat →
+    Except IxCC.X86.Encode.Error (Array CompactChunkClean × Array Nat × Array Nat × Nat)
+  | 0, _, cursor, chunks, slotOffs, blkOffs => .ok (chunks, slotOffs, blkOffs, cursor)
+  | fuel + 1, i, cursor, chunks, slotOffs, blkOffs =>
+    if h : i < blocks.size then
+      let enc := plan[i]?.getD {}
+      if enc.padBefore == 1 then .error .malformedControl
+      else
+        let chunk := encodeCompactBlockClean enc blocks[i]
+        buildCompactChunksLoop blocks plan fuel (i + 1) (cursor + chunk.bytes.size)
+          (chunks.push chunk) (slotOffs.push cursor) (blkOffs.push (cursor + enc.padBefore))
+    else .ok (chunks, slotOffs, blkOffs, cursor)
+
+private def concatCompactChunksLoop (chunks : Array CompactChunkClean) :
+    Nat → Nat → ByteArray → ByteArray
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < chunks.size then
+      concatCompactChunksLoop chunks fuel (i + 1) (wAppend acc chunks[i].bytes)
+    else acc
+
+private def applyCompactBlockFixupsLoop (base : Nat) (fs : Array CompactFixupClean)
+    (blockOffsets : Array Nat) :
+    Nat → Nat → ByteArray → Array Relocation →
+    Except IxCC.X86.Encode.Error (ByteArray × Array Relocation)
+  | 0, _, text, rels => .ok (text, rels)
+  | fuel + 1, j, text, rels =>
+    if h : j < fs.size then
+      let f := fs[j]
+      let absOff := base + f.offset
+      match f.target with
+      | .intrinsic intr =>
+        applyCompactBlockFixupsLoop base fs blockOffsets fuel (j + 1) text
+          (rels.push { offset := absOff, symbol := intrinsicSymbol intr, addend := -4 })
+      | .block target =>
+        match blockOffsets[target.toNat]? with
+        | none => .error (.missingBlock target)
+        | some targetOffset =>
+          if f.isRel8 then
+            let afterPatch := absOff + 1
+            let disp := Int.ofNat targetOffset - Int.ofNat afterPatch
+            if IxCC.X86.Encode.fitsSigned8 disp then
+              match patchSigned8Clean text absOff disp with
+              | .error e => .error e
+              | .ok text' => applyCompactBlockFixupsLoop base fs blockOffsets fuel (j + 1) text' rels
+            else .error (.displacementOutOfRange afterPatch targetOffset)
+          else
+            let afterPatch := absOff + 4
+            let disp := Int.ofNat targetOffset - Int.ofNat afterPatch
+            if fitsSigned32 disp then
+              match patchSigned32Clean text absOff disp with
+              | .error e => .error e
+              | .ok text' => applyCompactBlockFixupsLoop base fs blockOffsets fuel (j + 1) text' rels
+            else .error (.displacementOutOfRange afterPatch targetOffset)
+    else .ok (text, rels)
+
+private def applyAllCompactFixupsLoop (chunks : Array CompactChunkClean)
+    (slotOffsets blockOffsets : Array Nat) :
+    Nat → Nat → ByteArray → Array Relocation →
+    Except IxCC.X86.Encode.Error (ByteArray × Array Relocation)
+  | 0, _, text, rels => .ok (text, rels)
+  | fuel + 1, i, text, rels =>
+    if h : i < chunks.size then
+      let base := slotOffsets[i]?.getD 0
+      let fs := chunks[i].fixups
+      match applyCompactBlockFixupsLoop base fs blockOffsets fs.size 0 text rels with
+      | .error e => .error e
+      | .ok (text', rels') =>
+        applyAllCompactFixupsLoop chunks slotOffsets blockOffsets fuel (i + 1) text' rels'
+    else .ok (text, rels)
+
+/-- First-order linear-time compact encoder matching `IxCC.X86.EncodeCompact.encodeKWith`
+bit-for-bit using packed `WireBuf.wEmpty` / `wAppend`. -/
+def encodeCompactClean (prog : IxCC.X86.Program) (plan : Array BlockEncClean) :
+    Except IxCC.X86.Encode.Error IxCC.X86.Encode.Output :=
+  let n := prog.blocks.size
+  match buildCompactChunksLoop prog.blocks plan n 0 0
+      (Array.mkEmpty n) (Array.mkEmpty n) (Array.mkEmpty n) with
+  | .error e => .error e
+  | .ok (chunks, slotOffsets, blockOffsets, totalBytes) =>
+    let text0 := concatCompactChunksLoop chunks chunks.size 0 (wEmpty (totalBytes + 16))
+    match applyAllCompactFixupsLoop chunks slotOffsets blockOffsets chunks.size 0 text0 #[] with
+    | .error e => .error e
+    | .ok (text, relocations) =>
+      .ok { text, blockOffsets, relocations }
+
+/-! ## First-Order Required ISA Profile Detection (`Exe.Cert.requiredIsaOf`) -/
+
+private def opIsaRankClean (o : IxCC.X86.Op) : Nat :=
+  match o.isaTier with
+  | .base => 0
+  | .ssse3 | .sse42 | .aesni | .pclmulqdq | .abm | .bmi1 | .bmi2 | .adx | .avx2 => 1
+  | _ => 2
+
+private def chainIsaRankClean : List (IxCC.X86.Op × List IxCC.X86.Arg) → Nat → Nat
+  | [], acc => acc
+  | (o, _) :: rest, acc => chainIsaRankClean rest (max acc (opIsaRankClean o))
+
+private def instrIsaRankClean : IxCC.X86.Instr → Nat
+  | .op o _ => opIsaRankClean o
+  | .fused p _ c _ => max (opIsaRankClean p) (opIsaRankClean c)
+  | .chain first rest => chainIsaRankClean rest (opIsaRankClean first.1)
+  | .call _ | .callRuntime _ | .unwind _ => 0
+
+private def instrsIsaRankLoop (ins : Array IxCC.X86.Instr) : Nat → Nat → Nat → Nat
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < ins.size then
+      let acc' := max acc (instrIsaRankClean ins[i])
+      if acc' >= 2 then 2 else instrsIsaRankLoop ins fuel (i + 1) acc'
+    else acc
+
+private def blocksIsaRankLoop (blks : Array IxCC.X86.Block) : Nat → Nat → Nat → Nat
+  | 0, _, acc => acc
+  | fuel + 1, i, acc =>
+    if h : i < blks.size then
+      let b := blks[i]
+      let a1 := instrsIsaRankLoop b.instructions b.instructions.size 0 acc
+      let a2 := match b.terminator with
+        | .branch p .. => max a1 (opIsaRankClean p)
+        | _ => a1
+      if a2 >= 2 then 2 else blocksIsaRankLoop blks fuel (i + 1) a2
+    else acc
+
+def requiredIsaStrClean (program : IxCC.X86.Program) : String :=
+  match blocksIsaRankLoop program.blocks program.blocks.size 0 0 with
+  | 0 => "x86_64-base"
+  | 1 => "x86_64-modern"
+  | _ => "x86_64-avx512"
+
 /-! ## Top-Level Stage 19 Pipeline -/
+
+private def hasExportSymbol (sym : String) : List IxCC.Xv.Stacking.Export → Bool
+  | [] => false
+  | e :: rest => if e.symbol == sym then true else hasExportSymbol sym rest
+
+private def sharedSymbolClean? : List IxCC.Xv.Stacking.Export → Option String
+  | [] => none
+  | e :: rest => if hasExportSymbol e.symbol rest then some e.symbol else sharedSymbolClean? rest
 
 private def remapExportsLoop (pos : IxCC.X86.Layout.NatMap Nat) :
     List IxCC.Xv.Stacking.Export → List (String × IxCC.X86.BlockId) → List (String × IxCC.X86.BlockId)
@@ -1196,83 +2145,91 @@ private def filterOtherExports (entrySym : String) :
     if e.1 != entrySym then e :: filterOtherExports entrySym rest
     else filterOtherExports entrySym rest
 
-private def emitStacked (inp : XlOut) (stacked : IxCC.Xv.Stacking.Stacked) :
-    Except (UInt8 × String) (String × ByteArray) :=
-  let enableFuel := (inp.flags &&& 0x01) != 0
-  let enableSlab := (inp.flags &&& 0x02) != 0
-  let tunnelled := IxCC.X86.Layout.tunnel stacked.program
-  let order := IxCC.X86.Layout.Order.produce tunnelled stacked.shape
-  if !orderCheckClean tunnelled stacked.shape order then
-    .error (1, "layout: the block order fails its check")
-  else
-    let (program, pos) := IxCC.X86.Layout.linearize tunnelled order.flatten
-    let exports := remapExportsLoop pos stacked.exports []
-    match findMainExport inp.xl.main stacked.exports with
-    | none => .error (1, "stacking: main is not a SysV export")
-    | some entryExport =>
-      let mask :=
-        if enableFuel then
-          IxCC.X86.FuelSafepoint.meteredMask program entryExport.symbol exports
-        else
-          Array.replicate program.blocks.size false
-      let costs :=
-        if enableFuel then
-          IxCC.X86.FuelSafepoint.regionCosts program mask
-        else
-          Array.replicate program.blocks.size 1
-      let (failHeap?, sites, directSites) :=
-        if enableSlab then
-          match findSlabRefillSitesClean program with
-          | some (fh, ss) => (some fh, ss, findDirectSlabRefillSitesClean program fh ss exports)
-          | none => (none, [], [])
-        else
-          (none, [], [])
-      match encodeWithOptionsClean program mask costs failHeap? sites directSites with
-      | .error e => .error (1, renderEncodeError e)
-      | .ok (encoded, fstats) =>
-        let rootAddr := (IxCC.Ixon.Address.ofBytes? inp.rootAddr).getD default
-        let provenance : IxCC.X86.ELF.Provenance := .ixir1Policy rootAddr 3 1
-        match writeElfCheckedClean
-          { encoded
-            entryBlock := program.entry
-            exportName := entryExport.symbol
-            exports := filterOtherExports entryExport.symbol exports
-            provenance } with
-        | .error e => .error (1, e)
-        | .ok elfBytes =>
-          let modeStr := if inp.useCells then "counted-cells" else "plain-rc"
-          let baseLine :=
-            s!"ixcc-native ({modeStr}): reached={inp.reachedCount} funcs={inp.xl.funcs.size} blocks={program.blocks.size} obj={elfBytes.size}B"
-          let fuelLine :=
-            if enableFuel then
-              s!"\nixos-fuel: instrumented {fstats.safepoints} safepoints (ixos_yield, cost min={fstats.minCost} max={fstats.maxCost})"
-            else ""
-          let slabLine :=
-            if enableSlab then
-              s!"\nixos-slab: instrumented {fstats.slabSites} multi-slab refill sites (ixos_slab_alloc)"
-            else ""
-          let stats := baseLine ++ fuelLine ++ slabLine
-          if inp.cmd == 0 then
-            .ok (stats, elfBytes)
-          else if inp.cmd == 1 then
-            let framed := wBytes (wBytes (wEmpty (inp.packTail.size + elfBytes.size + 16))
-              inp.packTail) elfBytes
-            .ok (stats, framed)
+private def emitStacked (inp : XlOut) (stacked : IxCC.Xv.Stacking.Stacked) : ByteArray :=
+  match sharedSymbolClean? stacked.exports with
+  | some dup => encodeError 1 s!"stacking: two exports share the symbol {dup}"
+  | none =>
+    let enableFuel := (inp.flags &&& 0x01) != 0
+    let enableSlab := (inp.flags &&& 0x02) != 0
+    let tunnelled := IxCC.X86.Layout.tunnel stacked.program
+    let order := IxCC.X86.Layout.Order.produce tunnelled stacked.shape
+    if !orderCheckClean tunnelled stacked.shape order then
+      encodeError 1 "layout: the block order fails its check"
+    else
+      let (program0, pos) := IxCC.X86.Layout.linearize tunnelled order.flatten
+      let exports0 := remapExportsLoop pos stacked.exports []
+      let (program, exports) := shareCheckedClean program0 exports0
+      match findMainExport inp.xl.main stacked.exports with
+      | none => encodeError 1 "stacking: main is not a SysV export"
+      | some entryExport =>
+        let encRes : Except IxCC.X86.Encode.Error (IxCC.X86.Encode.Output × FuelStats) :=
+          if !enableFuel && !enableSlab then
+            let plan := planForProgramClean program
+            match encodeCompactClean program plan with
+            | .error e => .error e
+            | .ok encoded =>
+              .ok (encoded, { safepoints := 0, minCost := 0, maxCost := 0, totalCost := 0, slabSites := 0 })
           else
-            .error (2, s!"unknown command id {inp.cmd}")
+            let mask :=
+              if enableFuel then
+                IxCC.X86.FuelSafepoint.meteredMask program entryExport.symbol exports
+              else
+                Array.replicate program.blocks.size false
+            let costs :=
+              if enableFuel then
+                IxCC.X86.FuelSafepoint.regionCosts program mask
+              else
+                Array.replicate program.blocks.size 1
+            let (failHeap?, sites, directSites) :=
+              if enableSlab then
+                match findSlabRefillSitesClean program with
+                | some (fh, ss) => (some fh, ss, findDirectSlabRefillSitesClean program fh ss exports)
+                | none => (none, [], [])
+              else
+                (none, [], [])
+            encodeWithOptionsClean program mask costs failHeap? sites directSites
+        match encRes with
+        | .error e => encodeError 1 (renderEncodeError e)
+        | .ok (encoded, fstats) =>
+          let rootAddr := (IxCC.Ixon.Address.ofBytes? inp.rootAddr).getD default
+          let provenance : IxCC.X86.ELF.Provenance := .ixir1Policy rootAddr 3 1
+          match writeElfCheckedClean
+            { encoded
+              entryBlock := program.entry
+              exportName := entryExport.symbol
+              exports := filterOtherExports entryExport.symbol exports
+              provenance } with
+          | .error e => encodeError 1 e
+          | .ok elfBytes =>
+            let modeStr := if inp.useCells then "counted-cells" else "plain-rc"
+            let reqStr := requiredIsaStrClean program
+            let baseLine :=
+              s!"ixcc-native ({modeStr}): reached={inp.reachedCount} funcs={inp.xl.funcs.size} blocks={program.blocks.size} obj={elfBytes.size}B"
+            let fuelLine :=
+              if enableFuel then
+                s!"\nixos-fuel: instrumented {fstats.safepoints} safepoints (ixos_yield, cost min={fstats.minCost} max={fstats.maxCost})"
+              else ""
+            let slabLine :=
+              if enableSlab then
+                s!"\nixos-slab: instrumented {fstats.slabSites} multi-slab refill sites (ixos_slab_alloc)"
+              else ""
+            let stats := baseLine ++ fuelLine ++ slabLine ++ s!"\nrequires: {reqStr}"
+            if inp.cmd == 0 then
+              encodeResponse 0 stats elfBytes
+            else if inp.cmd == 1 || inp.cmd == 2 || inp.cmd == 3 then
+              let framed := wBytes (wBytes (wEmpty (inp.packTail.size + elfBytes.size + 16))
+                inp.packTail) elfBytes
+              encodeResponse 0 stats framed
+            else
+              encodeError 2 s!"unknown command id {inp.cmd}"
 
-private def handleEmit (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageEmitRun (req : ByteArray) : ByteArray :=
   match decodeXlOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let frames := IxCC.Xv.Stacking.produce inp.xl
     match StackingClean.runArraysStr inp.xl frames inp.reps inp.envClobbers inp.envAllowRbp with
-    | .error e => .error (1, e)
+    | .error e => encodeError 1 e
     | .ok stacked => emitStacked inp stacked
-
-def stageEmitRun (req : ByteArray) : ByteArray :=
-  match handleEmit req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
 
 end IxOS.SelfHost.StageEmit

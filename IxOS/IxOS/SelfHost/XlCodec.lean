@@ -6,12 +6,13 @@ import IxCC.Xv.Stacking.Wrapper
 /-!
 # Clean First-Order `Xl` (`Xv.Program Loc`) Codec (`IxOS.SelfHost.XlCodec`)
 
-Lossless binary encoder/decoder for `XlOut` (Stage 7 `StageSelectAlloc` → Stage 8 `StageEmit`):
+Lossless binary encoder/decoder for `XlOut` (`StageRegAlloc` → `StageEmit`):
 - `cmd`, `flags`, `packTail`, `rootAddr`, `reachedCount`, `useCells`
-- `xl : IxCC.Xv.LProgram` (scalar `op`, `fused`, `chain`, `move`, `zero`, `call`)
+- `xl : IxCC.Xv.LProgram` (ALL x86-64, BMI2, ADX, ABM/BMI1, SSE2/SSSE3/SSE4.2,
+  AES-NI/PCLMULQDQ mnemonics, `vec16`, and register-resident `vec` XMM instructions)
 - `envAllowRbp`, `envClobbers`, `reps`
 
-Zero `NatLib`, zero `StateT`, zero `repr`, zero `Vec16`.
+Zero `NatLib`, zero `StateT`, zero `repr`, zero catch-all tags.
 -/
 
 set_option autoImplicit false
@@ -20,7 +21,7 @@ namespace IxOS.SelfHost.XlCodec
 
 open IxOS.SelfHost.WireBuf
 open IxCC.Xv
-open IxCC.X86 (GPR Width Scale Condition Mnemonic OpEn Op)
+open IxCC.X86 (GPR XMM Width Scale Condition Mnemonic OpEn Op Vec16Op VecBinOp VecShiftOp)
 open IxCC.Xv.Stacking (ArgRep)
 
 structure XlOut where
@@ -36,7 +37,7 @@ structure XlOut where
   reps         : Array (Option (List ArgRep))
   deriving Inhabited
 
-/-! ## Compact Enum Codecs -/
+/-! ## Compact Enum Codecs (Exhaustive, Zero Catch-Alls) -/
 
 private def gprCode : GPR → UInt8
   | .rax => 0 | .rcx => 1 | .rdx => 2 | .rbx => 3
@@ -49,6 +50,19 @@ private def gprOfCode : UInt8 → Option GPR
   | 4 => some .rsp | 5 => some .rbp | 6 => some .rsi | 7 => some .rdi
   | 8 => some .r8 | 9 => some .r9 | 10 => some .r10 | 11 => some .r11
   | 12 => some .r12 | 13 => some .r13 | 14 => some .r14 | 15 => some .r15
+  | _ => none
+
+private def xmmCode : XMM → UInt8
+  | .xmm0 => 0 | .xmm1 => 1 | .xmm2 => 2 | .xmm3 => 3
+  | .xmm4 => 4 | .xmm5 => 5 | .xmm6 => 6 | .xmm7 => 7
+  | .xmm8 => 8 | .xmm9 => 9 | .xmm10 => 10 | .xmm11 => 11
+  | .xmm12 => 12 | .xmm13 => 13 | .xmm14 => 14 | .xmm15 => 15
+
+private def xmmOfCode : UInt8 → Option XMM
+  | 0 => some .xmm0 | 1 => some .xmm1 | 2 => some .xmm2 | 3 => some .xmm3
+  | 4 => some .xmm4 | 5 => some .xmm5 | 6 => some .xmm6 | 7 => some .xmm7
+  | 8 => some .xmm8 | 9 => some .xmm9 | 10 => some .xmm10 | 11 => some .xmm11
+  | 12 => some .xmm12 | 13 => some .xmm13 | 14 => some .xmm14 | 15 => some .xmm15
   | _ => none
 
 private def widthCode : Width → UInt8
@@ -84,6 +98,36 @@ private def opEnOfCode : UInt8 → Option OpEn
   | 8 => some .RMI | 9 => some .RMI8 | 10 => some .RMV | 11 => some .VRM
   | 12 => some .D32 | 13 => some .ZO | _ => none
 
+private def vec16OpCode : Vec16Op → UInt8
+  | .zero16 => 0 | .copy16 => 1 | .xor16 => 2 | .and16 => 3
+  | .or16 => 4 | .add8x16 => 5 | .add32x4 => 6
+
+private def vec16OpOfCode : UInt8 → Option Vec16Op
+  | 0 => some .zero16 | 1 => some .copy16 | 2 => some .xor16 | 3 => some .and16
+  | 4 => some .or16 | 5 => some .add8x16 | 6 => some .add32x4 | _ => none
+
+private def vecBinOpCode : VecBinOp → UInt8
+  | .pxor => 0 | .por => 1 | .pand => 2
+  | .paddb => 3 | .paddd => 4 | .paddq => 5
+  | .psubb => 6 | .psubd => 7
+  | .punpckldq => 8 | .punpckhdq => 9
+  | .pcmpeqb => 10 | .pcmpeqd => 11
+  | .pshufb => 12
+
+private def vecBinOpOfCode : UInt8 → Option VecBinOp
+  | 0 => some .pxor | 1 => some .por | 2 => some .pand
+  | 3 => some .paddb | 4 => some .paddd | 5 => some .paddq
+  | 6 => some .psubb | 7 => some .psubd
+  | 8 => some .punpckldq | 9 => some .punpckhdq
+  | 10 => some .pcmpeqb | 11 => some .pcmpeqd
+  | 12 => some .pshufb | _ => none
+
+private def vecShiftOpCode : VecShiftOp → UInt8
+  | .pslld => 0 | .psrld => 1
+
+private def vecShiftOpOfCode : UInt8 → Option VecShiftOp
+  | 0 => some .pslld | 1 => some .psrld | _ => none
+
 private def resCode : IxCC.Sem.Resource → UInt8
   | .heap => 0 | .stack => 1 | .natOverflow => 2
 
@@ -110,34 +154,99 @@ private def wMn (w : WBuf) : Mnemonic → WBuf
   | .push => w.push 34 | .pop => w.push 35 | .call => w.push 36 | .jmp => w.push 37
   | .jcc c => (w.push 38).push (condCode c)
   | .ret => w.push 39
-  | _ => w.push 255
+  | .movdqu => w.push 40 | .movdqa => w.push 41 | .pxor => w.push 42 | .por => w.push 43
+  | .pand => w.push 44 | .paddb => w.push 45 | .paddd => w.push 46 | .paddq => w.push 47
+  | .psubb => w.push 48 | .psubd => w.push 49 | .pslld => w.push 50 | .psrld => w.push 51
+  | .punpckldq => w.push 52 | .punpckhdq => w.push 53 | .pshufd => w.push 54
+  | .pcmpeqb => w.push 55 | .pcmpeqd => w.push 56 | .pmovmskb => w.push 57
+  | .movd => w.push 58 | .movq => w.push 59 | .pshufb => w.push 60 | .popcnt => w.push 61
+  | .aesenc => w.push 62 | .aesenclast => w.push 63 | .aesdec => w.push 64
+  | .aesdeclast => w.push 65 | .aesimc => w.push 66 | .aeskeygenassist => w.push 67
+  | .pclmulqdq => w.push 68
+  | .rorx => w.push 69 | .shlx => w.push 70 | .shrx => w.push 71
+  | .sarx => w.push 72 | .mulx => w.push 73
+  | .adcx => w.push 74 | .adox => w.push 75
+
+private def rMn0 (t : UInt8) : Option Mnemonic :=
+  if t < 8 then
+    if t < 4 then
+      if t == 0 then some .add else if t == 1 then some .adc else if t == 2 then some .or else some .and
+    else
+      if t == 4 then some .sub else if t == 5 then some .sbb else if t == 6 then some .xor else some .cmp
+  else
+    if t < 12 then
+      if t == 8 then some .test else if t == 9 then some .not else if t == 10 then some .neg else some .dec
+    else
+      if t == 12 then some .shl else if t == 13 then some .shr else if t == 14 then some .sar else some .rol
+
+private def rMn1 (t : UInt8) : Option Mnemonic :=
+  if t < 24 then
+    if t < 20 then
+      if t == 16 then some .ror else if t == 17 then some .bswap else if t == 18 then some .bsr else some .lzcnt
+    else
+      if t == 20 then some .tzcnt else if t == 21 then some .mov else if t == 22 then some .movzx else some .movsx
+  else
+    if t < 28 then
+      if t == 24 then some .movsxd else if t == 25 then some .lea else if t == 26 then some .imul else some .mul
+    else
+      if t == 28 then some .div else if t == 29 then some .idiv else if t == 30 then some .cdq else some .cqo
+
+private def rMn2 (t : UInt8) : Option Mnemonic :=
+  if t < 40 then
+    if t == 34 then some .push else if t == 35 then some .pop else if t == 36 then some .call
+    else if t == 37 then some .jmp else if t == 39 then some .ret else none
+  else
+    if t < 44 then
+      if t == 40 then some .movdqu else if t == 41 then some .movdqa else if t == 42 then some .pxor else some .por
+    else
+      if t == 44 then some .pand else if t == 45 then some .paddb else if t == 46 then some .paddd else some .paddq
+
+private def rMn3 (t : UInt8) : Option Mnemonic :=
+  if t < 56 then
+    if t < 52 then
+      if t == 48 then some .psubb else if t == 49 then some .psubd else if t == 50 then some .pslld else some .psrld
+    else
+      if t == 52 then some .punpckldq else if t == 53 then some .punpckhdq else if t == 54 then some .pshufd else some .pcmpeqb
+  else
+    if t < 60 then
+      if t == 56 then some .pcmpeqd else if t == 57 then some .pmovmskb else if t == 58 then some .movd else some .movq
+    else
+      if t == 60 then some .pshufb else if t == 61 then some .popcnt else if t == 62 then some .aesenc else some .aesenclast
+
+private def rMn4 (t : UInt8) : Option Mnemonic :=
+  if t < 72 then
+    if t < 68 then
+      if t == 64 then some .aesdec else if t == 65 then some .aesdeclast else if t == 66 then some .aesimc else some .aeskeygenassist
+    else
+      if t == 68 then some .pclmulqdq else if t == 69 then some .rorx else if t == 70 then some .shlx else some .shrx
+  else
+    if t == 72 then some .sarx else if t == 73 then some .mulx else if t == 74 then some .adcx
+    else if t == 75 then some .adox else none
 
 private def rMn (b : ByteArray) (off : Nat) : RRes Mnemonic :=
   match rU8 b off with
   | .err e => .err e
-  | .ok 0 o => .ok .add o | .ok 1 o => .ok .adc o | .ok 2 o => .ok .or o | .ok 3 o => .ok .and o
-  | .ok 4 o => .ok .sub o | .ok 5 o => .ok .sbb o | .ok 6 o => .ok .xor o | .ok 7 o => .ok .cmp o
-  | .ok 8 o => .ok .test o | .ok 9 o => .ok .not o | .ok 10 o => .ok .neg o | .ok 11 o => .ok .dec o
-  | .ok 12 o => .ok .shl o | .ok 13 o => .ok .shr o | .ok 14 o => .ok .sar o | .ok 15 o => .ok .rol o
-  | .ok 16 o => .ok .ror o | .ok 17 o => .ok .bswap o | .ok 18 o => .ok .bsr o | .ok 19 o => .ok .lzcnt o
-  | .ok 20 o => .ok .tzcnt o | .ok 21 o => .ok .mov o | .ok 22 o => .ok .movzx o | .ok 23 o => .ok .movsx o
-  | .ok 24 o => .ok .movsxd o | .ok 25 o => .ok .lea o | .ok 26 o => .ok .imul o | .ok 27 o => .ok .mul o
-  | .ok 28 o => .ok .div o | .ok 29 o => .ok .idiv o | .ok 30 o => .ok .cdq o | .ok 31 o => .ok .cqo o
-  | .ok 32 o =>
-    match rU8 b o with
-    | .err e => .err e
-    | .ok cc o1 => match condOfCode cc with | some c => .ok (.setcc c) o1 | none => .err "xl: bad cond"
-  | .ok 33 o =>
-    match rU8 b o with
-    | .err e => .err e
-    | .ok cc o1 => match condOfCode cc with | some c => .ok (.cmovcc c) o1 | none => .err "xl: bad cond"
-  | .ok 34 o => .ok .push o | .ok 35 o => .ok .pop o | .ok 36 o => .ok .call o | .ok 37 o => .ok .jmp o
-  | .ok 38 o =>
-    match rU8 b o with
-    | .err e => .err e
-    | .ok cc o1 => match condOfCode cc with | some c => .ok (.jcc c) o1 | none => .err "xl: bad cond"
-  | .ok 39 o => .ok .ret o
-  | .ok t _ => .err s!"xl: bad mnemonic tag {t}"
+  | .ok t o =>
+    if t == 32 then
+      match rU8 b o with
+      | .err e => .err e
+      | .ok cc o1 => match condOfCode cc with | some c => .ok (.setcc c) o1 | none => .err "xl: bad cond"
+    else if t == 33 then
+      match rU8 b o with
+      | .err e => .err e
+      | .ok cc o1 => match condOfCode cc with | some c => .ok (.cmovcc c) o1 | none => .err "xl: bad cond"
+    else if t == 38 then
+      match rU8 b o with
+      | .err e => .err e
+      | .ok cc o1 => match condOfCode cc with | some c => .ok (.jcc c) o1 | none => .err "xl: bad cond"
+    else
+      let mn? : Option Mnemonic :=
+        if t < 32 then if t < 16 then rMn0 t else rMn1 t
+        else if t < 64 then if t < 48 then rMn2 t else rMn3 t
+        else rMn4 t
+      match mn? with
+      | some mn => .ok mn o
+      | none => .err s!"xl: bad mnemonic tag {t}"
 
 private def wOp (w : WBuf) (o : Op) : WBuf :=
   ((wMn w o.mn).push (widthCode o.w)).push (opEnCode o.form) |>.push (widthCode o.src)
@@ -159,7 +268,12 @@ private def rOp (b : ByteArray) (off : Nat) : RRes Op :=
           | some w, some form, some src => .ok { mn, w, form, src } o4
           | _, _, _ => .err "xl: bad op fields"
 
-/-! ## `Loc`, `Amode`, `XArg`, `Inst`, `Term`, `Func`, `LProgram` -/
+/-! ## `Loc`, `Amode`, `XArg`, `VecInst`, `Inst`, `Term`, `Func`, `LProgram` -/
+
+private def rXMM (b : ByteArray) (off : Nat) : RRes XMM :=
+  match rU8 b off with
+  | .err e => .err e
+  | .ok c o => match xmmOfCode c with | some r => .ok r o | none => .err "xl: bad xmm"
 
 private def wLoc (w : WBuf) : Loc → WBuf
   | .reg r => (w.push 0).push (gprCode r)
@@ -241,6 +355,86 @@ private def rChainPart (b : ByteArray) (off : Nat) : RRes (Op × List Loc × Lis
       | .err e => .err e
       | .ok args o3 => .ok (op, defs, args) o3
 
+private def wVecInstLoc (w : WBuf) : VecInst Loc → WBuf
+  | .vload128 dst src => wAmodeLoc ((w.push 0).push (xmmCode dst)) src
+  | .vstore128 dst src => (wAmodeLoc (w.push 1) dst).push (xmmCode src)
+  | .vmov dst src => ((w.push 2).push (xmmCode dst)).push (xmmCode src)
+  | .vzero dst => (w.push 3).push (xmmCode dst)
+  | .vbin op dst src => (((w.push 4).push (vecBinOpCode op)).push (xmmCode dst)).push (xmmCode src)
+  | .vshift op dst imm => (((w.push 5).push (vecShiftOpCode op)).push (xmmCode dst)).push (imm &&& 0xFF)
+  | .vpshufd dst src imm => (((w.push 6).push (xmmCode dst)).push (xmmCode src)).push (imm &&& 0xFF)
+  | .vmovdFromGpr dst src => wLoc ((w.push 7).push (xmmCode dst)) src
+  | .vmovdToGpr dst src => (wLoc (w.push 8) dst).push (xmmCode src)
+  | .vmovqFromGpr dst src => wLoc ((w.push 9).push (xmmCode dst)) src
+  | .vmovqToGpr dst src => (wLoc (w.push 10) dst).push (xmmCode src)
+  | .vpmovmskb dst src => (wLoc (w.push 11) dst).push (xmmCode src)
+
+private def rVecInstLoc (b : ByteArray) (off : Nat) : RRes (VecInst Loc) :=
+  match rU8 b off with
+  | .err e => .err e
+  | .ok 0 o =>
+    match rXMM b o with
+    | .err e => .err e
+    | .ok dst o1 => match rAmodeLoc b o1 with | .err e => .err e | .ok src o2 => .ok (.vload128 dst src) o2
+  | .ok 1 o =>
+    match rAmodeLoc b o with
+    | .err e => .err e
+    | .ok dst o1 => match rXMM b o1 with | .err e => .err e | .ok src o2 => .ok (.vstore128 dst src) o2
+  | .ok 2 o =>
+    match rXMM b o with
+    | .err e => .err e
+    | .ok dst o1 => match rXMM b o1 with | .err e => .err e | .ok src o2 => .ok (.vmov dst src) o2
+  | .ok 3 o =>
+    match rXMM b o with | .err e => .err e | .ok dst o1 => .ok (.vzero dst) o1
+  | .ok 4 o =>
+    match rU8 b o with
+    | .err e => .err e
+    | .ok oc o1 =>
+      match vecBinOpOfCode oc with
+      | none => .err "xl: bad vecbinop"
+      | some op =>
+        match rXMM b o1 with
+        | .err e => .err e
+        | .ok dst o2 => match rXMM b o2 with | .err e => .err e | .ok src o3 => .ok (.vbin op dst src) o3
+  | .ok 5 o =>
+    match rU8 b o with
+    | .err e => .err e
+    | .ok oc o1 =>
+      match vecShiftOpOfCode oc with
+      | none => .err "xl: bad vecshiftop"
+      | some op =>
+        match rXMM b o1 with
+        | .err e => .err e
+        | .ok dst o2 => match rU8 b o2 with | .err e => .err e | .ok imm o3 => .ok (.vshift op dst imm) o3
+  | .ok 6 o =>
+    match rXMM b o with
+    | .err e => .err e
+    | .ok dst o1 =>
+      match rXMM b o1 with
+      | .err e => .err e
+      | .ok src o2 => match rU8 b o2 with | .err e => .err e | .ok imm o3 => .ok (.vpshufd dst src imm) o3
+  | .ok 7 o =>
+    match rXMM b o with
+    | .err e => .err e
+    | .ok dst o1 => match rLoc b o1 with | .err e => .err e | .ok src o2 => .ok (.vmovdFromGpr dst src) o2
+  | .ok 8 o =>
+    match rLoc b o with
+    | .err e => .err e
+    | .ok dst o1 => match rXMM b o1 with | .err e => .err e | .ok src o2 => .ok (.vmovdToGpr dst src) o2
+  | .ok 9 o =>
+    match rXMM b o with
+    | .err e => .err e
+    | .ok dst o1 => match rLoc b o1 with | .err e => .err e | .ok src o2 => .ok (.vmovqFromGpr dst src) o2
+  | .ok 10 o =>
+    match rLoc b o with
+    | .err e => .err e
+    | .ok dst o1 => match rXMM b o1 with | .err e => .err e | .ok src o2 => .ok (.vmovqToGpr dst src) o2
+  | .ok 11 o =>
+    match rLoc b o with
+    | .err e => .err e
+    | .ok dst o1 => match rXMM b o1 with | .err e => .err e | .ok src o2 => .ok (.vpmovmskb dst src) o2
+  | .ok t _ => .err s!"xl: bad vecinst tag {t}"
+
 private def wInstLoc (w : WBuf) : Inst Loc → WBuf
   | .op o defs args => wList wXArgLoc (wList wLoc (wOp (w.push 0) o) defs) args
   | .fused p pargs q defs cargs =>
@@ -249,7 +443,9 @@ private def wInstLoc (w : WBuf) : Inst Loc → WBuf
   | .move d s => wLoc (wLoc (w.push 3) d) s
   | .zero x => wLoc (w.push 4) x
   | .call f args rets => wList wLoc (wList wLoc (wNat64 (w.push 5) f) args) rets
-  | .vec16 .. | .vec .. => w.push 255
+  | .vec16 op dst src1 src2 =>
+    wOption wAmodeLoc (wOption wAmodeLoc (wAmodeLoc ((w.push 6).push (vec16OpCode op)) dst) src1) src2
+  | .vec vi => wVecInstLoc (w.push 7) vi
 
 private def rInstLoc (b : ByteArray) (off : Nat) : RRes (Inst Loc) :=
   match rU8 b off with
@@ -302,6 +498,26 @@ private def rInstLoc (b : ByteArray) (off : Nat) : RRes (Inst Loc) :=
         match rList rLoc b o2 with
         | .err e => .err e
         | .ok rets o3 => .ok (.call f args rets) o3
+  | .ok 6 o =>
+    match rU8 b o with
+    | .err e => .err e
+    | .ok oc o1 =>
+      match vec16OpOfCode oc with
+      | none => .err "xl: bad vec16op"
+      | some op =>
+        match rAmodeLoc b o1 with
+        | .err e => .err e
+        | .ok dst o2 =>
+          match rOption rAmodeLoc b o2 with
+          | .err e => .err e
+          | .ok src1 o3 =>
+            match rOption rAmodeLoc b o3 with
+            | .err e => .err e
+            | .ok src2 o4 => .ok (.vec16 op dst src1 src2) o4
+  | .ok 7 o =>
+    match rVecInstLoc b o with
+    | .err e => .err e
+    | .ok vi o1 => .ok (.vec vi) o1
   | .ok t _ => .err s!"xl: bad inst tag {t}"
 
 private def wEdgeLoc (w : WBuf) (e : Edge Loc) : WBuf :=

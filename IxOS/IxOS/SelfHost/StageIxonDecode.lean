@@ -1415,7 +1415,7 @@ def stageIxonDecodeRun (req : ByteArray) : ByteArray :=
   else
     let cmd := req.get! 0
     let flags := req.get! 1
-    if cmd != 0 && cmd != 1 then encodeError 2 s!"unknown command id {cmd}"
+    if cmd > 4 then encodeError 2 s!"unknown command id {cmd}"
     else match readU16LE req 2 with
       | none => encodeError 2 "truncated root count"
       | some numRoots =>

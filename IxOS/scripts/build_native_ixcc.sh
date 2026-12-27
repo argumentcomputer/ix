@@ -1,32 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build self-hosted 100% static zero-libc 21-stage `IxOS/.lake/build/bin/ixcc-native`!
+# Build self-hosted 100% static zero-libc 32-stage `IxOS/.lake/build/bin/ixcc-native`!
 #
-# Architecture (21 clean decoupled pure-Ix stages linked into ONE static zero-libc ELF):
-#   Stage  0 (`st0_`):  `StageIxonDecode`   (.ixe          -> DecodedEnvOut)
-#   Stage  1 (`st1_`):  `StageAutoHints`    (DecodedEnvOut -> HintsOut)
-#   Stage  2 (`st2_`):  `StageReadConsts`   (HintsOut      -> IngressOut)
-#   Stage  3 (`st3_`):  `StageNatLibCheck`  (IngressOut    -> IngressOut + NatLib)
-#   Stage  4 (`st4_`):  `StageSrcTablePrim` (IngressOut    -> IngressOut + prim/word/arr/limb)
-#   Stage  5 (`st5_`):  `StageSrcTableEqn`  (IngressOut    -> IngressOut + csimp/eqn/case/lazy/guess)
-#   Stage  6 (`st6_`):  `StageSrcRel`       (IngressOut    -> SrcCheckedOut)
-#   Stage  7 (`st7_`):  `StageErase`        (SrcCheckedOut -> FrontOut / Lam)
-#   Stage  8 (`st8_`):  `StageAnfConvert`   (FrontOut      -> AnfOut)
-#   Stage  9 (`st9_`):  `StageAnfShrink`    (mode++AnfOut  -> st++AnfOut)
-#   Stage 10 (`st10_`): `StageAnfSpec`      (phase++AnfOut -> st++AnfOut)
-#   Stage 11 (`st11_`): `StageDefun`        (AnfOut        -> AnfOut)
-#   Stage 12 (`st12_`): `StageDefunNarrow`  (AnfOut        -> AnfOut)
-#   Stage 13 (`st13_`): `StageFirLower`     (AnfOut        -> FirOut)
-#   Stage 14 (`st14_`): `StageShapeBox`     (FirOut        -> BoxedShapeOut)
-#   Stage 15 (`st15_`): `StageOwnPlan`      (BoxedShapeOut -> CfgRawOut)
-#   Stage 16 (`st16_`): `StageArrConsume`   (CfgRawOut     -> CfgOut)
-#   Stage 17 (`st17_`): `StageRtLir`        (CfgOut        -> LowerOut / Lir)
-#   Stage 18 (`st18_`): `StageSelectAlloc`  (LowerOut      -> XlOut / Xv.LProgram)
-#   Stage 19 (`st19_`): `StageEmit`         (XlOut         -> ELF64 .o / pack input)
-#   Stage 20 (`st20_`): `StagePack`         (pack input    -> .ixsip)
+# Architecture (32 clean decoupled pure-Ix stages linked into ONE static zero-libc ELF):
+#   Stage  0 (`st0_`):  `StageIxonDecode`     (.ixe          -> DecodedEnvOut)
+#   Stage  1 (`st1_`):  `StageAutoHints`      (DecodedEnvOut -> HintsOut)
+#   Stage  2 (`st2_`):  `StageReadConsts`     (HintsOut      -> IngressOut)
+#   Stage  3 (`st3_`):  `StageNatLibCheck`    (IngressOut    -> IngressOut + NatLib)
+#   Stage  4 (`st4_`):  `StageSrcTablePrim`   (IngressOut    -> IngressOut + prim/word/arr/limb)
+#   Stage  5 (`st5_`):  `StageSrcTableEqn`    (IngressOut    -> IngressOut + csimp/eqn/case/lazy/guess)
+#   Stage  6 (`st6_`):  `StageSrcRel`         (IngressOut    -> SrcCheckedOut + exeTail)
+#   Stage  7 (`st7_`):  `StageErase`          (SrcCheckedOut -> FrontOut / Lam)
+#   Stage  8 (`st8_`):  `StageAnfConvert`     (FrontOut      -> AnfOut)
+#   Stage  9 (`st9_`):  `StageAnfShrink`      (mode++AnfOut  -> st++AnfOut)
+#   Stage 10 (`st10_`): `StageAnfSpec`        (phase++AnfOut -> st++AnfOut)
+#   Stage 11 (`st11_`): `StageDefun`          (AnfOut        -> AnfOut)
+#   Stage 12 (`st12_`): `StageDefunNarrow`    (AnfOut        -> AnfOut)
+#   Stage 13 (`st13_`): `StageFirLower`       (AnfOut        -> FirOut)
+#   Stage 14 (`st14_`): `StageFirOpt`         (FirOut        -> FirOut; all 17 Own.Plain.FirOpt passes)
+#   Stage 15 (`st15_`): `StageShapeBox`       (FirOut        -> BoxedShapeOut / natcells dump)
+#   Stage 16 (`st16_`): `StageShapeBoxPacked` (FirOut        -> BoxedShapeOut; --packed-exports)
+#   Stage 17 (`st17_`): `StageOwnPlan`        (BoxedShapeOut -> CfgRawOut; FBIP reset/reuse + borrows/uniqs)
+#   Stage 18 (`st18_`): `StageOwnPlanArr`     (BoxedShapeOut -> CfgRawOut; array/borrow fallback cascade)
+#   Stage 19 (`st19_`): `StagePtrEq`          (CfgRawOut     -> CfgRawOut; certified PtrEq discovery)
+#   Stage 20 (`st20_`): `StageArrConsume`     (CfgRawOut     -> CfgOut; ArrayNative.consumeAll + NatCells gates)
+#   Stage 21 (`st21_`): `StageRtLir`          (CfgOut        -> LowerOut; PtrEq + ArrayInline + tight clobbers + allowRbp)
+#   Stage 22 (`st22_`): `StageLirOptLocal`    (LowerOut      -> LowerOut; validated GVN/LICM/hoist/mergeJump/compact + GC)
+#   Stage 23 (`st23_`): `StageLirOptStructA`  (LowerOut      -> LowerOut; validated inline/versionOdd/ifConv/tailLoop/slowExit + GC)
+#   Stage 24 (`st24_`): `StageLirOptStructB`  (LowerOut      -> LowerOut; validated unroll/sinkLoad/tagUnswitch/guardPeel/stripMine + GC)
+#   Stage 25 (`st25_`): `StageSelect[1]`      (LowerOut      -> XvOut; SelectClean + zero16 + SinkJump + RegSimd)
+#   Stage 26 (`st26_`): `StageSelect[2]`      (XvOut         -> XvOut; RegSimdMulti + RegSimdU8)
+#   Stage 27 (`st27_`): `StageSelect[3]`      (XvOut         -> XvOut; RegSimdU64 + LoopXmm + CarryChain + retarget ISA + Schedule)
+#   Stage 28 (`st28_`): `StageRegAlloc`       (XvOut         -> XlOut; 14-GPR IRC GraphColor -> LinearScan -> AllSlots, validated)
+#   Stage 29 (`st29_`): `StageEmit`           (XlOut         -> ELF64 .o; BlockSharing + RelaxShort/AlignLoops or FuelSafepoint)
+#   Stage 30 (`st30_`): `StagePack`           (packTail++.o  -> .ixsip)
+#   Stage 31 (`st31_`): `StageExe`            (exeTail++.o   -> standalone static Linux ELF64 ET_EXEC)
 #
-# All 21 stages are exported & compiled in parallel with plain `ixcc compile --replay-only`
+# All 32 stages are exported & compiled in parallel with plain `ixcc compile --replay-only --no-opt`
 # (0 undefined symbols per stage), symbol-prefixed via `objcopy --prefix-symbols=st<k>_`,
 # and linked with freestanding zero-libc `start_x86_64.o`, `nolibc_pthread.o`, `nolibc_libc.o`,
 # `trampoline.o`, and `native_ixcc_cli.o` into ONE static zero-libc executable.
@@ -93,17 +104,19 @@ BASE_LP="$(cd "$REPO_ROOT" && lake env printenv LEAN_PATH)"
 IXCC_LP="$(cd "$IXCC_DIR" && lake env printenv LEAN_PATH)"
 MERGED_LP="${LEAN_OUT}:${IXCC_LP}:${BASE_LP}"
 
-# 1. Compile all SelfHost Lean modules (`-DwarningAsError=true`).
+# 1. Compile all SelfHost Lean modules (`-DwarningAsError=true`) in topological order.
 SELFHOST_MODS=(
     WireBuf V3EnvCodec LamCodec SrcCodec HintsCodec AnfCodec FirCodec ShapeCodec
-    CfgCodec CfgRawCodec LirCodec XlCodec
+    CfgCodec CfgRawCodec LirCodec XvCodec XlCodec
     RelAnnotate IxonIngress SrcEqnClean EraseClean AnfWalkClean RtLowerClean
-    SelectClean AllSlotsClean StackingClean
+    LirOptClean SelectClean AllSlotsClean AllocClean StackingClean
     StageIxonDecode StageAutoHints StageReadConsts StageNatLibCheck
     StageSrcTablePrim StageSrcTableEqn StageSrcRel StageErase
     StageAnfConvert StageAnfShrink StageAnfSpec StageDefun StageDefunNarrow
-    StageFirLower StageShapeBox StageOwnPlan StageArrConsume
-    StageRtLir StageSelectAlloc StageEmit StagePack
+    StageFirLower StageFirOpt StageShapeBox StageShapeBoxPacked
+    StageOwnPlan StageOwnPlanArr StagePtrEq StageArrConsume
+    StageRtLir StageLirOptLocal StageLirOptStructA StageLirOptStructB
+    StageSelect StageRegAlloc StageEmit StagePack StageExe
     BackendCore
 )
 
@@ -121,15 +134,18 @@ done
 
 STAGE_NAMES=(
     ixon autohints readconsts natlib tblprim tbleqn srcrel erase
-    anfconv anfshr anfspec defun narrow firlow shapebox ownplan arrcons
-    rtlir selectalloc emit pack
+    anfconv anfshr anfspec defun narrow firlow firopt shapebox shapeboxp
+    ownplan ownplanarr ptreq arrcons rtlir liroptloc liroptsa liroptsb
+    select1 select2 select3 regalloc emit pack exe
 )
 STAGE_MODS=(
     StageIxonDecode StageAutoHints StageReadConsts StageNatLibCheck
     StageSrcTablePrim StageSrcTableEqn StageSrcRel StageErase
     StageAnfConvert StageAnfShrink StageAnfSpec StageDefun StageDefunNarrow
-    StageFirLower StageShapeBox StageOwnPlan StageArrConsume
-    StageRtLir StageSelectAlloc StageEmit StagePack
+    StageFirLower StageFirOpt StageShapeBox StageShapeBoxPacked
+    StageOwnPlan StageOwnPlanArr StagePtrEq StageArrConsume
+    StageRtLir StageLirOptLocal StageLirOptStructA StageLirOptStructB
+    StageSelect StageSelect StageSelect StageRegAlloc StageEmit StagePack StageExe
 )
 STAGE_ROOTS=(
     IxOS.SelfHost.StageIxonDecode.stageIxonDecodeRun
@@ -146,19 +162,32 @@ STAGE_ROOTS=(
     IxOS.SelfHost.StageDefun.stageDefunRun
     IxOS.SelfHost.StageDefunNarrow.stageDefunNarrowRun
     IxOS.SelfHost.StageFirLower.stageFirLowerRun
+    IxOS.SelfHost.StageFirOpt.stageFirOptRun
     IxOS.SelfHost.StageShapeBox.stageShapeBoxRun
+    IxOS.SelfHost.StageShapeBoxPacked.stageShapeBoxPackedRun
     IxOS.SelfHost.StageOwnPlan.stageOwnPlanRun
+    IxOS.SelfHost.StageOwnPlanArr.stageOwnPlanArrRun
+    IxOS.SelfHost.StagePtrEq.stagePtrEqRun
     IxOS.SelfHost.StageArrConsume.stageArrConsumeRun
     IxOS.SelfHost.StageRtLir.stageRtLirRun
-    IxOS.SelfHost.StageSelectAlloc.stageSelectAllocRun
+    IxOS.SelfHost.StageLirOptLocal.stageLirOptLocalRun
+    IxOS.SelfHost.StageLirOptStructA.stageLirOptStructARun
+    IxOS.SelfHost.StageLirOptStructB.stageLirOptStructBRun
+    IxOS.SelfHost.StageSelect.stageSelectRun
+    IxOS.SelfHost.StageSelect.stageSelectSimdRun
+    IxOS.SelfHost.StageSelect.stageSelectSchedRun
+    IxOS.SelfHost.StageRegAlloc.stageRegAllocRun
     IxOS.SelfHost.StageEmit.stageEmitRun
     IxOS.SelfHost.StagePack.stagePackRun
+    IxOS.SelfHost.StageExe.stageExeRun
 )
 NUM_STAGES="${#STAGE_NAMES[@]}"
 
 for ((i = 0; i < NUM_STAGES; i++)); do
+    sname="${STAGE_NAMES[$i]}"
     raw_o="$BUILD/stage${i}_raw.o"
-    if [[ ! -f "$raw_o" || "$ELFPACK_OLEAN" -nt "$raw_o" || \
+    ixe="$BUILD/stage${i}_${sname}.ixe"
+    if [[ ! -f "$raw_o" || ! -f "$ixe" || "$ELFPACK_OLEAN" -nt "$raw_o" || \
           "$LIB_EQNS_OLEAN" -nt "$raw_o" || "$IXCC_BIN" -nt "$raw_o" ]]; then
         NEED_REBUILD=1
     fi
@@ -214,6 +243,7 @@ verify_static_elf() {
 
 # 2. Export all stage `.ixe` files in parallel & compile Stage 1 `.o` files in parallel.
 if [[ "$NEED_REBUILD" -eq 1 ]]; then
+    rm -f "$BUILD"/stage*.ixe "$BUILD"/stage*_raw.o "$BUILD"/stage*.o "$BUILD"/stage*_s1.log
     TMP_ROOT_DIR="$(mktemp -d)"
     trap 'rm -rf "$TMP_ROOT_DIR"' EXIT
 
@@ -249,11 +279,13 @@ EOF
         echo "    stage${i}_${sname}.ixe = $(stat -c%s "$BUILD/stage${i}_${sname}.ixe") bytes"
     done
 
-    echo "=== 2. Stage 1: Compiling ${NUM_STAGES} stage .ixe -> .o in parallel via plain ixcc --replay-only ==="
+    s1_jobs="${IXCC_STAGE1_JOBS:-16}"
+    workers_per_stage="${IXCC_STAGE1_WORKERS:-4}"
+    echo "=== 2. Stage 1: Compiling ${NUM_STAGES} stage .ixe -> .o (up to ${s1_jobs} concurrent, ${workers_per_stage} workers each) via ixcc --replay-only --no-opt ==="
     t_s10="$(date +%s)"
-    workers_per_stage="$(( ($(nproc) + NUM_STAGES - 1) / NUM_STAGES ))"
-    if [[ "$workers_per_stage" -lt 4 ]]; then workers_per_stage=4; fi
     compile_pids=()
+    s1_running=0
+    s1_fail=0
     for ((i = 0; i < NUM_STAGES; i++)); do
         sname="${STAGE_NAMES[$i]}"
         sroot="${STAGE_ROOTS[$i]}"
@@ -277,8 +309,14 @@ EOF
             cat "$BUILD/stage${i}_s1.log" | sed 's/^/    /'
         ) &
         compile_pids+=($!)
+        s1_running=$((s1_running + 1))
+        if [[ "$s1_running" -ge "$s1_jobs" ]]; then
+            if ! wait -n; then
+                s1_fail=1
+            fi
+            s1_running=$((s1_running - 1))
+        fi
     done
-    s1_fail=0
     for pid in "${compile_pids[@]}"; do
         if ! wait "$pid"; then
             s1_fail=1
@@ -369,12 +407,18 @@ if [[ "$BOOTSTRAP" -eq 1 ]]; then
     rm -rf "$BOOT_DIR"
     mkdir -p "$BOOT_DIR"
 
+    # Default to `--no-opt` for fast bootstrap (matching Stage 1's `--no-opt`, while still running
+    # full 17-pass FirOpt, FBIP/borrow/uniq ownership, PtrEq, ArrayInline, Vec16/Schedule, 14-GPR
+    # IRC GraphColor/LinearScan RegAlloc, BlockSharing, and RelaxShort/AlignLoops). Set
+    # `IXCC_BOOTSTRAP_OPT=--opt` to include full LIR SSA optimization in Stage 2/3 bootstrap.
+    BOOT_OPT_FLAG="${IXCC_BOOTSTRAP_OPT:---no-opt}"
+
     run_self_stage() {
         local compiler="$1"
         local label="$2"
         local prefix="$3"
-        local max_jobs="${IXCC_BOOTSTRAP_JOBS:-8}"
-        echo "  --- ${label}: compiling all ${NUM_STAGES} stages (up to ${max_jobs} concurrent) with ${compiler} ---"
+        local max_jobs="${IXCC_BOOTSTRAP_JOBS:-16}"
+        echo "  --- ${label}: compiling all ${NUM_STAGES} stages (up to ${max_jobs} concurrent, ${BOOT_OPT_FLAG}) with ${compiler} ---"
         local t_all0="$(date +%s)"
         local pids=()
         local running=0
@@ -384,7 +428,7 @@ if [[ "$BOOTSTRAP" -eq 1 ]]; then
             local sroot="${STAGE_ROOTS[$i]}"
             (
                 local t0="$(date +%s)"
-                if ! "$compiler" compile --replay-only \
+                if ! "$compiler" compile --replay-only "$BOOT_OPT_FLAG" \
                     --root "$sroot" \
                     "$BUILD/stage${i}_${sname}.ixe" \
                     -o "$BOOT_DIR/${prefix}_stage${i}_raw.o" --stats \

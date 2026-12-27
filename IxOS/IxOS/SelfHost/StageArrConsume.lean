@@ -242,13 +242,14 @@ private def handleArrConsume (req : ByteArray) : Except (UInt8 × String) (Strin
                     retsWidths
                     checkedVars
                     bounded64 := b64
-                    bounded63 := b63 }
+                    bounded63 := b63
+                    ptrPlan := inp.ptrPlan }
                 let payload := encodeCfgOut out
-                .ok (s!"arrConsume: cfgFuns={consumed.size} cells={useCells} wire={payload.size}B", payload)
+                .ok (s!"arrConsume: cfgFuns={consumed.size} cells={useCells} ptrEq={inp.ptrPlan.length} wire={payload.size}B", payload)
 
 def stageArrConsumeRun (req : ByteArray) : ByteArray :=
   match handleArrConsume req with
   | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+  | .error (code, msg) => encodeError code msg
 
 end IxOS.SelfHost.StageArrConsume

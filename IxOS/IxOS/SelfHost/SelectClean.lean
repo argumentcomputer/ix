@@ -41,6 +41,7 @@ structure SelCtx where
   effects : List Nat
   site    : Option Nat := none
   body    : List IxCC.Lir.Stmt := []
+  useMulx : Bool := false
 
 /-- Minimal selection state (no firing statistics map). -/
 structure SelSt where
@@ -54,7 +55,7 @@ inductive SelRes (α : Type) where
 
 /-! ## Tiny Concrete Predicates (Zero `Mnemonic.beq` / `Op.beq`) -/
 
-private def isAndMn : Mnemonic → Bool
+private def isAndOp : IxCC.Lir.BinOp → Bool
   | .and => true
   | _ => false
 
@@ -563,10 +564,10 @@ private def narrowed (w : Width) (x dst : VReg) (body : List (Inst VReg)) : List
   if isNarrow w then body ++ [.op (row .movzx .w32 .RM w) [x] [.r dst]]
   else body
 
-private def aluImm (mn : Mnemonic) (wo : Width) (dst a : VReg) (k : Word) (st : SelSt) :
+private def aluImm (mn : Mnemonic) (isAnd : Bool) (wo : Width) (dst a : VReg) (k : Word) (st : SelSt) :
     List (Inst VReg) × SelSt :=
   if wo.truncate k == 0 then
-    if isAndMn mn then ([.zero dst], st)
+    if isAnd then ([.zero dst], st)
     else (truncTo wo dst a, st)
   else match imm8? wo k with
   | some ci => ([.op (row mn wo .MI8) [dst] [.r a, .i ci]], st)
@@ -633,18 +634,18 @@ where
             else
               .ok (narrowed ext x dst [.op (row mn wo .MR) [dst] [.r av, .r bv]]) st1
     | .v av, .imm k =>
-        let (body, st1) := aluImm mn wo dst av (trunc k) st0
+        let (body, st1) := aluImm mn (isAndOp o) wo dst av (trunc k) st0
         .ok (narrowed ext x dst body) st1
     | .imm k, .v bv =>
         if isSubOp o then
           let (t, pre, st1) := materialize k st0
           .ok (narrowed ext x dst (pre ++ [.op (row mn wo .MR) [dst] [.r t, .r bv]])) st1
         else
-          let (body, st1) := aluImm mn wo dst bv (trunc k) st0
+          let (body, st1) := aluImm mn (isAndOp o) wo dst bv (trunc k) st0
           .ok (narrowed ext x dst body) st1
     | .imm ka, .imm kb =>
         let (t, pre, st1) := materialize ka st0
-        let (body, st2) := aluImm mn wo dst t (trunc kb) st1
+        let (body, st2) := aluImm mn (isAndOp o) wo dst t (trunc kb) st1
         .ok (narrowed ext x dst (pre ++ body)) st2
 
 private def mulImm (wo : Width) (dst a : VReg) (k : Word) (st : SelSt) :
@@ -810,7 +811,7 @@ private def selectLoad (c : SelCtx) (x : VReg) (w : Width) (e : IxCC.Lir.Ext)
           let (t, st2) := fresh st1
           let (t', st3) := fresh st2
           let bit : Word := UInt64.ofNat (2 ^ (w.bits - 1))
-          let (addIs, st4) := aluImm .add .w64 x t' (0 - bit) st3
+          let (addIs, st4) := aluImm .add false .w64 x t' (0 - bit) st3
           .ok ([.op zeroRow [t] [.m am],
                 .op (row .xor .w32 .MI) [t'] [.r t, .i (ImmKind.imm32.norm bit)]] ++ addIs) st4
 
@@ -846,23 +847,25 @@ private def selectBsr64 (x : VReg) (a : IxCC.Lir.Arg) (st : SelSt) : List (Inst 
   let (a', pre, st1) := argReg a st
   (pre ++ [.op (row .bsr .w64 .RM) [x] [.r a', .r a']], st1)
 
-/-- Portable x86-64-base widening 64×64→128 unsigned multiply (`mul r/m64`). -/
+/-- Widening 64×64→128 unsigned multiply (`mulx r64, r64, r/m64` when `c.useMulx`,
+portable x86-64-base `mul r/m64` otherwise). -/
 private def selectMulWide (c : SelCtx) (i : Nat) (lo hi : VReg)
     (a b : IxCC.Lir.Arg) (st : SelSt) : SelRes (List (Inst VReg)) :=
+  let mulOp : Op := if c.useMulx then Op.mulxVRM .w64 else Op.mulM .w64
   match a, b with
   | .v a', .v b' =>
       match sinkLoad? c b' i 8 st with
       | .err e => .err e
-      | .ok (some m) st1 => .ok [.op (Op.mulM .w64) [lo, hi] [.m m, .r a']] st1
+      | .ok (some m) st1 => .ok [.op mulOp [lo, hi] [.m m, .r a']] st1
       | .ok none st1 =>
           match sinkLoad? c a' i 8 st1 with
           | .err e => .err e
-          | .ok (some m) st2 => .ok [.op (Op.mulM .w64) [lo, hi] [.m m, .r b']] st2
-          | .ok none st2 => .ok [.op (Op.mulM .w64) [lo, hi] [.r b', .r a']] st2
+          | .ok (some m) st2 => .ok [.op mulOp [lo, hi] [.m m, .r b']] st2
+          | .ok none st2 => .ok [.op mulOp [lo, hi] [.r b', .r a']] st2
   | _, _ =>
       let (a', preA, st1) := argReg a st
       let (b', preB, st2) := argReg b st1
-      .ok (preA ++ preB ++ [.op (Op.mulM .w64) [lo, hi] [.r b', .r a']]) st2
+      .ok (preA ++ preB ++ [.op mulOp [lo, hi] [.r b', .r a']]) st2
 
 private def addCarryImm? : IxCC.Lir.Arg → Option (OpEn × Word)
   | .imm kb =>
@@ -874,143 +877,155 @@ private def addCarryImm? : IxCC.Lir.Arg → Option (OpEn × Word)
           | none => none
   | .v _ => none
 
+private def selectDivWide (c : SelCtx) (i : Nat) (r1 r2 : VReg)
+    (hi lo d : IxCC.Lir.Arg) (st : SelSt) : SelRes (List (Inst VReg)) :=
+  let (hi', preHi, st1) := argReg hi st
+  let (lo', preLo, st2) := argReg lo st1
+  match d with
+  | .v y =>
+      match sinkLoad? c y i 8 st2 with
+      | .err e => .err e
+      | .ok (some m) st3 =>
+          .ok (preHi ++ preLo ++ [.op (Op.divM .w64) [r1, r2] [.m m, .r lo', .r hi']]) st3
+      | .ok none st3 =>
+          .ok (preHi ++ preLo ++ [.op (Op.divM .w64) [r1, r2] [.r y, .r lo', .r hi']]) st3
+  | .imm k =>
+      let (t, preD, st3) := materialize k st2
+      .ok (preHi ++ preLo ++ preD ++ [.op (Op.divM .w64) [r1, r2] [.r t, .r lo', .r hi']]) st3
+
+private def selectAddCarry (r1 r2 : VReg) (a b cin : IxCC.Lir.Arg) (st : SelSt) :
+    SelRes (List (Inst VReg)) :=
+  match cin with
+  | .imm k =>
+      let (a', preA, st1) := argReg a st
+      if k == 0 then
+        match addCarryImm? b with
+        | some (form, imm) =>
+            .ok (preA ++ [
+              .chain [(row .add .w64 form, [r1], [.r a', .i imm]),
+                      (Op.setccM .unsignedLt, [r2], [])]]) st1
+        | none =>
+            let (b', preB, st2) := argReg b st1
+            .ok (preA ++ preB ++ [
+              .chain [(row .add .w64 .MR, [r1], [.r a', .r b']),
+                      (Op.setccM .unsignedLt, [r2], [])]]) st2
+      else
+        let (b', preB, st2) := argReg b st1
+        if a' != r1 then
+          .ok (preA ++ preB ++ [
+            .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
+            .fused (row .cmp .w64 .MR) [.r r1, .r a'] (Op.setccM .unsignedLe) [r2] []]) st2
+        else
+          let (s1, st3) := fresh st2
+          let (c1, st4) := fresh st3
+          .ok (preA ++ preB ++ [
+            .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
+            .fused (row .cmp .w64 .MR) [.r s1, .r a'] (Op.setccM .unsignedLe) [c1] [],
+            .move r1 s1,
+            .move r2 c1]) st4
+  | .v c' =>
+      if isImmZero b then
+        let (a', preA, st1) := argReg a st
+        let (z0, st2) := fresh st1
+        .ok (preA ++ [
+          .zero z0,
+          .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                  (row .adc .w64 .MI8, [r1], [.r a', .i 0]),
+                  (Op.setccM .unsignedLt, [r2], [])]]) st2
+      else
+        let (a', preA, st1) := argReg a st
+        let (b', preB, st2) := argReg b st1
+        let (z0, st3) := fresh st2
+        .ok (preA ++ preB ++ [
+          .zero z0,
+          .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                  (row .adc .w64 .MR, [r1], [.r a', .r b']),
+                  (Op.setccM .unsignedLt, [r2], [])]]) st3
+
+private def selectSubBorrow (r1 r2 : VReg) (a b cin : IxCC.Lir.Arg) (st : SelSt) :
+    SelRes (List (Inst VReg)) :=
+  match cin with
+  | .imm k =>
+      let (a', preA, st1) := argReg a st
+      let (b', preB, st2) := argReg b st1
+      if k == 0 then
+        .ok (preA ++ preB ++ [
+          .chain [(row .sub .w64 .MR, [r1], [.r a', .r b']),
+                  (Op.setccM .unsignedLt, [r2], [])]]) st2
+      else
+        let (s1, st3) := fresh st2
+        if a' != r2 && b' != r2 && r1 != r2 then
+          .ok (preA ++ preB ++ [
+            .fused (row .cmp .w64 .MR) [.r a', .r b'] (Op.setccM .unsignedLe) [r2] [],
+            .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
+            .op (row .sub .w64 .MI8) [r1] [.r s1, .i 1]]) st3
+        else
+          let (d1, st4) := fresh st3
+          let (b1, st5) := fresh st4
+          .ok (preA ++ preB ++ [
+            .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
+            .op (row .sub .w64 .MI8) [d1] [.r s1, .i 1],
+            .fused (row .cmp .w64 .MR) [.r a', .r b'] (Op.setccM .unsignedLe) [b1] [],
+            .move r1 d1,
+            .move r2 b1]) st5
+  | .v c' =>
+      if isImmZero b then
+        let (a', preA, st1) := argReg a st
+        let (z0, st2) := fresh st1
+        .ok (preA ++ [
+          .zero z0,
+          .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                  (row .sbb .w64 .MI8, [r1], [.r a', .i 0]),
+                  (Op.setccM .unsignedLt, [r2], [])]]) st2
+      else
+        let (a', preA, st1) := argReg a st
+        let (b', preB, st2) := argReg b st1
+        let (z0, st3) := fresh st2
+        .ok (preA ++ preB ++ [
+          .zero z0,
+          .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                  (row .sbb .w64 .MR, [r1], [.r a', .r b']),
+                  (Op.setccM .unsignedLt, [r2], [])]]) st3
+
+private def selectMulAddCarry (c : SelCtx) (i : Nat) (r1 r2 : VReg)
+    (a b acc carry : IxCC.Lir.Arg) (st : SelSt) : SelRes (List (Inst VReg)) :=
+  if isImmZero acc && isImmZero carry then
+    selectMulWide c i r1 r2 a b st
+  else if isImmZero acc || isImmZero carry then
+    let addend := if isImmZero carry then acc else carry
+    let (x', preX, st1) := argReg addend st
+    let (pLo, st2) := fresh st1
+    let (pHi, st3) := fresh st2
+    match selectMulWide c i pLo pHi a b st3 with
+    | .err e => .err e
+    | .ok mulIs st4 =>
+        .ok (preX ++ mulIs ++ [
+          .chain [(row .add .w64 .MR, [r1], [.r pLo, .r x']),
+                  (row .adc .w64 .MI8, [r2], [.r pHi, .i 0])]]) st4
+  else
+    let (acc', preAcc, st1) := argReg acc st
+    let (c', preC, st2) := argReg carry st1
+    let (pLo, st3) := fresh st2
+    let (pHi, st4) := fresh st3
+    let (s1, st5) := fresh st4
+    let (h1, st6) := fresh st5
+    match selectMulWide c i pLo pHi a b st6 with
+    | .err e => .err e
+    | .ok mulIs st7 =>
+        .ok (preAcc ++ preC ++ mulIs ++ [
+          .chain [(row .add .w64 .MR, [s1], [.r pLo, .r acc']),
+                  (row .adc .w64 .MI8, [h1], [.r pHi, .i 0])],
+          .chain [(row .add .w64 .MR, [r1], [.r s1, .r c']),
+                  (row .adc .w64 .MI8, [r2], [.r h1, .i 0])]]) st7
+
 private def selectLimb (c : SelCtx) (i : Nat) (r1 r2 : VReg)
     (op : IxCC.Lir.LimbOp) (st : SelSt) : SelRes (List (Inst VReg)) :=
   match op with
   | .mulWide64 a b => selectMulWide c i r1 r2 a b st
-  | .divWide64 hi lo d =>
-      let (hi', preHi, st1) := argReg hi st
-      let (lo', preLo, st2) := argReg lo st1
-      match d with
-      | .v y =>
-          match sinkLoad? c y i 8 st2 with
-          | .err e => .err e
-          | .ok (some m) st3 =>
-              .ok (preHi ++ preLo ++ [.op (Op.divM .w64) [r1, r2] [.m m, .r lo', .r hi']]) st3
-          | .ok none st3 =>
-              .ok (preHi ++ preLo ++ [.op (Op.divM .w64) [r1, r2] [.r y, .r lo', .r hi']]) st3
-      | .imm k =>
-          let (t, preD, st3) := materialize k st2
-          .ok (preHi ++ preLo ++ preD ++ [.op (Op.divM .w64) [r1, r2] [.r t, .r lo', .r hi']]) st3
-  | .addCarry64 a b cin =>
-      match cin with
-      | .imm k =>
-          let (a', preA, st1) := argReg a st
-          if k == 0 then
-            match addCarryImm? b with
-            | some (form, imm) =>
-                .ok (preA ++ [
-                  .chain [(row .add .w64 form, [r1], [.r a', .i imm]),
-                          (Op.setccM .unsignedLt, [r2], [])]]) st1
-            | none =>
-                let (b', preB, st2) := argReg b st1
-                .ok (preA ++ preB ++ [
-                  .chain [(row .add .w64 .MR, [r1], [.r a', .r b']),
-                          (Op.setccM .unsignedLt, [r2], [])]]) st2
-          else
-            let (b', preB, st2) := argReg b st1
-            if a' != r1 then
-              .ok (preA ++ preB ++ [
-                .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
-                .fused (row .cmp .w64 .MR) [.r r1, .r a'] (Op.setccM .unsignedLe) [r2] []]) st2
-            else
-              let (s1, st3) := fresh st2
-              let (c1, st4) := fresh st3
-              .ok (preA ++ preB ++ [
-                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
-                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (Op.setccM .unsignedLe) [c1] [],
-                .move r1 s1,
-                .move r2 c1]) st4
-      | .v c' =>
-          if isImmZero b then
-            let (a', preA, st1) := argReg a st
-            let (z0, st2) := fresh st1
-            .ok (preA ++ [
-              .zero z0,
-              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
-                      (row .adc .w64 .MI8, [r1], [.r a', .i 0]),
-                      (Op.setccM .unsignedLt, [r2], [])]]) st2
-          else
-            let (a', preA, st1) := argReg a st
-            let (b', preB, st2) := argReg b st1
-            let (z0, st3) := fresh st2
-            .ok (preA ++ preB ++ [
-              .zero z0,
-              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
-                      (row .adc .w64 .MR, [r1], [.r a', .r b']),
-                      (Op.setccM .unsignedLt, [r2], [])]]) st3
-  | .subBorrow64 a b cin =>
-      match cin with
-      | .imm k =>
-          let (a', preA, st1) := argReg a st
-          let (b', preB, st2) := argReg b st1
-          if k == 0 then
-            .ok (preA ++ preB ++ [
-              .chain [(row .sub .w64 .MR, [r1], [.r a', .r b']),
-                      (Op.setccM .unsignedLt, [r2], [])]]) st2
-          else
-            let (s1, st3) := fresh st2
-            if a' != r2 && b' != r2 && r1 != r2 then
-              .ok (preA ++ preB ++ [
-                .fused (row .cmp .w64 .MR) [.r a', .r b'] (Op.setccM .unsignedLe) [r2] [],
-                .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
-                .op (row .sub .w64 .MI8) [r1] [.r s1, .i 1]]) st3
-            else
-              let (d1, st4) := fresh st3
-              let (b1, st5) := fresh st4
-              .ok (preA ++ preB ++ [
-                .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
-                .op (row .sub .w64 .MI8) [d1] [.r s1, .i 1],
-                .fused (row .cmp .w64 .MR) [.r a', .r b'] (Op.setccM .unsignedLe) [b1] [],
-                .move r1 d1,
-                .move r2 b1]) st5
-      | .v c' =>
-          if isImmZero b then
-            let (a', preA, st1) := argReg a st
-            let (z0, st2) := fresh st1
-            .ok (preA ++ [
-              .zero z0,
-              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
-                      (row .sbb .w64 .MI8, [r1], [.r a', .i 0]),
-                      (Op.setccM .unsignedLt, [r2], [])]]) st2
-          else
-            let (a', preA, st1) := argReg a st
-            let (b', preB, st2) := argReg b st1
-            let (z0, st3) := fresh st2
-            .ok (preA ++ preB ++ [
-              .zero z0,
-              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
-                      (row .sbb .w64 .MR, [r1], [.r a', .r b']),
-                      (Op.setccM .unsignedLt, [r2], [])]]) st3
-  | .mulAddCarry64 a b acc carry =>
-      if isImmZero acc && isImmZero carry then
-        selectMulWide c i r1 r2 a b st
-      else if isImmZero acc || isImmZero carry then
-        let addend := if isImmZero carry then acc else carry
-        let (x', preX, st1) := argReg addend st
-        let (pLo, st2) := fresh st1
-        let (pHi, st3) := fresh st2
-        match selectMulWide c i pLo pHi a b st3 with
-        | .err e => .err e
-        | .ok mulIs st4 =>
-            .ok (preX ++ mulIs ++ [
-              .chain [(row .add .w64 .MR, [r1], [.r pLo, .r x']),
-                      (row .adc .w64 .MI8, [r2], [.r pHi, .i 0])]]) st4
-      else
-        let (acc', preAcc, st1) := argReg acc st
-        let (c', preC, st2) := argReg carry st1
-        let (pLo, st3) := fresh st2
-        let (pHi, st4) := fresh st3
-        let (s1, st5) := fresh st4
-        let (h1, st6) := fresh st5
-        match selectMulWide c i pLo pHi a b st6 with
-        | .err e => .err e
-        | .ok mulIs st7 =>
-            .ok (preAcc ++ preC ++ mulIs ++ [
-              .chain [(row .add .w64 .MR, [s1], [.r pLo, .r acc']),
-                      (row .adc .w64 .MI8, [h1], [.r pHi, .i 0])],
-              .chain [(row .add .w64 .MR, [r1], [.r s1, .r c']),
-                      (row .adc .w64 .MI8, [r2], [.r h1, .i 0])]]) st7
+  | .divWide64 hi lo d => selectDivWide c i r1 r2 hi lo d st
+  | .addCarry64 a b cin => selectAddCarry r1 r2 a b cin st
+  | .subBorrow64 a b cin => selectSubBorrow r1 r2 a b cin st
+  | .mulAddCarry64 a b acc carry => selectMulAddCarry c i r1 r2 a b acc carry st
 
 private def selectAssign (c : SelCtx) (i : Nat) (x : VReg)
     (r : IxCC.Lir.Rhs) (st : SelSt) : SelRes (List (Inst VReg)) :=
@@ -1177,13 +1192,13 @@ private def blockAvoids (dead : List VReg) (b : Block VReg) : Bool :=
   b.body.toList.all (fun i => i.uses.all fun x => !dead.contains x) &&
     (b.term.uses ++ b.term.edgeUses).all fun x => !dead.contains x
 
-private def selectBlock (fn : FunId) (uses : NatMap Nat) (label : Label) (b : IxCC.Lir.Block)
-    (st : SelSt) : SelRes (Block VReg × List VReg) :=
+private def selectBlock (useMulx : Bool) (fn : FunId) (uses : NatMap Nat) (label : Label)
+    (b : IxCC.Lir.Block) (st : SelSt) : SelRes (Block VReg × List VReg) :=
   let st0 : SelSt := { st with consumed := [] }
   let body := b.body.toList
   let ctx : SelCtx :=
     { fn, label, size := body.length, uses, defs := defSites body,
-      effects := effectSites body, body }
+      effects := effectSites body, body, useMulx }
   match selectTerm ctx b.term st0 with
   | .err e => .err e
   | .ok (pre, term) st1 =>
@@ -1193,19 +1208,20 @@ private def selectBlock (fn : FunId) (uses : NatMap Nat) (label : Label) (b : Ix
           .ok ({ params := b.params, body := out.toArray, term, cold := b.cold },
                consumedDefs body st2.consumed) st2
 
-private def selectBlocks (fn : FunId) (uses : NatMap Nat) :
+private def selectBlocks (useMulx : Bool) (fn : FunId) (uses : NatMap Nat) :
     List (IxCC.Lir.Block × Label) → SelSt → SelRes (List (Block VReg × List VReg))
   | [], st => .ok [] st
   | (b, l) :: rest, st =>
-      match selectBlock fn uses l b st with
+      match selectBlock useMulx fn uses l b st with
       | .err e => .err e
       | .ok pair st1 =>
-          match selectBlocks fn uses rest st1 with
+          match selectBlocks useMulx fn uses rest st1 with
           | .err e => .err e
           | .ok pairs st2 => .ok (pair :: pairs) st2
 
-private def selectFunc (fn : FunId) (f : IxCC.Lir.Func) : Except String (Func VReg) :=
-  match selectBlocks fn (useCounts f) f.blocks.toList.zipIdx { next := maxVReg f + 1 } with
+private def selectFunc (useMulx : Bool) (fn : FunId) (f : IxCC.Lir.Func) :
+    Except String (Func VReg) :=
+  match selectBlocks useMulx fn (useCounts f) f.blocks.toList.zipIdx { next := maxVReg f + 1 } with
   | .err e => .error e
   | .ok sel _ =>
       let dead := sel.flatMap (·.2)
@@ -1217,16 +1233,26 @@ private def selectFunc (fn : FunId) (f : IxCC.Lir.Func) : Except String (Func VR
           .ok { name := f.name, params := f.params, results := f.results,
                 blocks := blocks.toArray, conv := f.conv }
 
-private def selectFuncs : List (IxCC.Lir.Func × FunId) → Except String (List (Func VReg))
-  | [] => .ok []
-  | (f, fn) :: rest => do
-      let f' ← selectFunc fn f
-      let rest' ← selectFuncs rest
-      return f' :: rest'
+private def selectFuncs (useMulx : Bool) :
+    List (IxCC.Lir.Func × FunId) → List (Func VReg) → Except String (List (Func VReg))
+  | [], acc => .ok acc.reverse
+  | (f, fn) :: rest, acc =>
+      match selectFunc useMulx fn f with
+      | .error e => .error e
+      | .ok f' => selectFuncs useMulx rest (f' :: acc)
+
+private def selectWithMulx (useMulx : Bool) (p : IxCC.Lir.Program) : Except String VProgram :=
+  match selectFuncs useMulx p.funcs.toList.zipIdx [] with
+  | .error e => .error e
+  | .ok funcs => .ok { funcs := funcs.toArray, main := p.main }
 
 /-- Clean portable `x86_64-base` scalar instruction selection (`Lir.Program → Xv.VProgram`). -/
-def selectBase (p : IxCC.Lir.Program) : Except String VProgram := do
-  let funcs ← selectFuncs p.funcs.toList.zipIdx
-  return { funcs := funcs.toArray, main := p.main }
+def selectBase (p : IxCC.Lir.Program) : Except String VProgram :=
+  selectWithMulx false p
+
+/-- Clean first-order pre-retarget scalar selection (`mulx` widening multiply), matching
+`IxCC.Xv.Select.selectFuncs` prior to `Vec16.optProgramPreSchedWith`, `retarget`, and `Schedule`. -/
+def selectRaw (p : IxCC.Lir.Program) : Except String VProgram :=
+  selectWithMulx true p
 
 end IxOS.SelfHost.SelectClean

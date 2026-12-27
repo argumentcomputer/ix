@@ -4,6 +4,7 @@ import IxOS.SelfHost.AnfWalkClean
 import IxCC.Anf.Shrink
 import IxCC.Anf.Inline
 import IxCC.Anf.Specialize
+import IxCC.Anf.Defun
 import IxCC.Anf.Prune
 import IxCC.Anf.WellFormed
 
@@ -1122,6 +1123,524 @@ private def remapGlobalsOpt (m : Src.NatMap GlobalId) : Option Exp → Option Ex
   | some e => some (remapGlobalsExp m e)
 end
 
+/-! ## First-Order Specialization & Pre-P8 Recursive Root-Group Separation (`separateSharedRecPreP8`) -/
+
+private inductive SRes (α : Type) where
+  | ok (val : α) (st : Specialize.St)
+  | err (msg : String)
+
+private def chargeSpec (cost : Nat × Nat) (st : Specialize.St) : SRes Unit :=
+  if st.work + cost.1 > Specialize.maxWork || st.nodes + cost.2 > Specialize.maxNodes then
+    .err "specialize: work budget exhausted"
+  else .ok () { st with work := st.work + cost.1, nodes := st.nodes + cost.2 }
+
+private def resOpd (σ : List Opd) : Atom → Except String Opd
+  | .var i =>
+    match σ[i]? with
+    | some o => .ok o
+    | none => .error s!"walk: variable #{i} out of scope"
+  | .lit l => .ok (.lit l)
+  | .box => .ok .box
+
+private def resOpdList (σ : List Opd) : List Atom → Except String (List Opd)
+  | [] => .ok []
+  | a :: as =>
+    match resOpd σ a with
+    | .error e => .error e
+    | .ok o =>
+      match resOpdList σ as with
+      | .error e => .error e
+      | .ok os => .ok (o :: os)
+
+private def resAtom (σ : List Opd) (d : Nat) (a : Atom) : Except String Atom :=
+  match resOpd σ a with
+  | .error e => .error e
+  | .ok o => .ok (o.atom d)
+
+private def resAtomList (σ : List Opd) (d : Nat) : List Atom → Except String (List Atom)
+  | [] => .ok []
+  | a :: as =>
+    match resAtom σ d a with
+    | .error e => .error e
+    | .ok a' =>
+      match resAtomList σ d as with
+      | .error e => .error e
+      | .ok as' => .ok (a' :: as')
+
+private def substRedirect (r? : Option Walk.Redirect) (σLen : Nat) (g : GlobalId)
+    (as : List Atom) (os : List Opd) : Option (GlobalId × List Opd) :=
+  match r? with
+  | none => none
+  | some r =>
+    if r.g == g && Walk.fixedAt r σLen as then
+      match Walk.redirectArgs r os with
+      | some os' => some (r.spec, os')
+      | none => none
+    else none
+
+private inductive SubTask where
+  | exp (σ : List Opd) (d : Nat) (e : Exp)
+  | alts (σ : List Opd) (d : Nat) (x' : Atom) (todo acc : List Alt) (dflt : Option Exp)
+
+private def substWalk (r? : Option Walk.Redirect) : Nat → SubTask → Except String Exp
+  | 0, _ => .error "walk: fuel"
+  | fuel + 1, .alts σ d x' todo acc dflt =>
+    match todo with
+    | [] =>
+      match dflt with
+      | none => .ok (.case x' acc.reverse none)
+      | some e0 =>
+        match substWalk r? fuel (.exp σ d e0) with
+        | .error err => .error err
+        | .ok d' => .ok (.case x' acc.reverse (some d'))
+    | .mk key n b :: rest =>
+      match substWalk r? fuel (.exp (paramOpds d n ++ σ) (d + n) b) with
+      | .error err => .error err
+      | .ok b' => substWalk r? fuel (.alts σ d x' rest (.mk key n b' :: acc) dflt)
+  | fuel + 1, .exp σ d e =>
+    match e with
+    | .trap => .ok .trap
+    | .tick b =>
+      match substWalk r? fuel (.exp σ d b) with
+      | .error err => .error err
+      | .ok b' => .ok (.tick b')
+    | .ret a =>
+      match resAtom σ d a with
+      | .error err => .error err
+      | .ok a' => .ok (.ret a')
+    | .jump j as =>
+      match resAtomList σ d as with
+      | .error err => .error err
+      | .ok as' => .ok (.jump j as')
+    | .join n rec b body =>
+      match substWalk r? fuel (.exp (paramOpds d n ++ σ) (d + n) b) with
+      | .error err => .error err
+      | .ok b' =>
+        match substWalk r? fuel (.exp σ d body) with
+        | .error err => .error err
+        | .ok body' => .ok (.join n rec b' body')
+    | .case x alts dflt =>
+      match resAtom σ d x with
+      | .error err => .error err
+      | .ok x' => substWalk r? fuel (.alts σ d x' alts [] dflt)
+    | .bind c b body =>
+      let bRes : Except String Bind :=
+        match b with
+        | .atom a => (resAtom σ d a).map Bind.atom
+        | .con cc as => (resAtomList σ d as).map (Bind.con cc)
+        | .proj cc i x => (resAtom σ d x).map (Bind.proj cc i)
+        | .prim p as => (resAtomList σ d as).map (Bind.prim p)
+        | .glob g => .ok (.glob g)
+        | .app f as =>
+          match resAtom σ d f with
+          | .error err => .error err
+          | .ok f' => (resAtomList σ d as).map (Bind.app f')
+        | .fn ps fb =>
+          let n := ps.length
+          (substWalk r? fuel (.exp (paramOpds d n ++ σ) (d + n) fb)).map (Bind.fn ps)
+        | .call g as =>
+          match resOpdList σ as with
+          | .error err => .error err
+          | .ok os =>
+            match substRedirect r? σ.length g as os with
+            | some (sp, os') => .ok (.call sp (Walk.atoms d os'))
+            | none => .ok (.call g (Walk.atoms d os))
+      match bRes with
+      | .error err => .error err
+      | .ok b' =>
+        match substWalk r? fuel (.exp (.lvl d :: σ) (d + 1) body) with
+        | .error err => .error err
+        | .ok body' => .ok (.bind c b' body')
+
+private def substFuel : Nat := 1 <<< 24
+
+private def prologueClean (defs : Src.NatMap Specialize.Def) (m : List (Nat × Opd)) (t : Nat) :
+    List Nat → Except String (List Bind × List (Nat × Opd))
+  | [] => .ok ([], m)
+  | l :: ls =>
+    let bRes : Except String Bind :=
+      match defs.get? l with
+      | some (.con c fs) => .ok (Bind.con c (fs.map fun o => (Specialize.mapOpd defs m o).atom t))
+      | some (.glob g) => .ok (Bind.glob g)
+      | some (.fn df ps body _) =>
+        let n := ps.length
+        let captured := (List.range df).map fun j => Specialize.mapOpd defs m (.lvl (df - 1 - j))
+        match substWalk none substFuel (.exp (paramOpds t n ++ captured) (t + n) body) with
+        | .error e => .error e
+        | .ok body' => .ok (Bind.fn ps body')
+      | some (.pap fl _ _ _ as) =>
+        .ok (Bind.app ((Specialize.mapOpd defs m (.lvl fl)).atom t)
+          (as.map fun o => (Specialize.mapOpd defs m o).atom t))
+      | _ => .error s!"specialize: level {l} has no definition"
+    match bRes with
+    | .error e => .error e
+    | .ok b =>
+      match prologueClean defs ((l, .lvl t) :: m) (t + 1) ls with
+      | .error e => .error e
+      | .ok (bs, m') => .ok (b :: bs, m')
+
+private def buildSpecClean (defs : Src.NatMap Specialize.Def) (t : Specialize.Trees)
+    (roots : List (Nat × Opd)) (g : GlobalId) (gd : GDef) (key : Key.GKey) (s : GlobalId) :
+    Except String GDef :=
+  let H := t.holes.length
+  let m0 : List (Nat × Opd) := t.levelHoles.map fun (l, h) => (l, .lvl h)
+  match prologueClean defs m0 H (Specialize.sortNats t.needed) with
+  | .error e => .error e
+  | .ok (pro, m) =>
+    let n := gd.ps.length
+    let σ := (List.range n).reverse.map fun i => Specialize.specParam defs roots m t i
+    let r := Specialize.specRedirect defs roots m t g n s
+    match substWalk (some r) substFuel (.exp σ (H + pro.length) gd.body) with
+    | .error e => .error e
+    | .ok body =>
+      let ps := t.holes.map fun
+        | .param i => gd.ps.getD i .many
+        | _ => .many
+      .ok { key, ps, result := gd.result, body := Specialize.binds pro body }
+
+private def specializeClean (src : Program) (inv : Nat) (fkey : Key.GKey)
+    (defs : Src.NatMap Specialize.Def) (d : Nat) (g : GlobalId) (gd : GDef)
+    (mask : List Bool) (as : List Atom) (st : Specialize.St) :
+    SRes (Option (GlobalId × List Atom)) :=
+  let (t, keys, roots) := Specialize.siteTrees src defs fkey inv d mask as
+  if t.holes.isEmpty || roots.all (fun (_, o) => match o with
+      | .lvl l => (t.levelHoles.lookup l).isSome
+      | .lit (.nat _) => false
+      | _ => true) then
+    .ok none st
+  else
+    let key := Key.GKey.spec gd.key keys
+    let args := Specialize.siteArgs t d as
+    match st.prog.globalList.find? (fun (_, gd') => decide (gd'.key = key)) with
+    | some (s, gd') =>
+      if src.size ≤ s then
+        match buildSpecClean defs t roots g gd key s with
+        | .error e => .err e
+        | .ok spec =>
+          if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then .ok (some (s, args)) st
+          else .ok none st
+      else .ok none st
+    | none =>
+      let s := st.prog.size
+      match buildSpecClean defs t roots g gd key s with
+      | .error e => .err e
+      | .ok spec =>
+        let gs := st.prog.globalList.map (fun (p : GlobalId × GDef) => p.2)
+        .ok (some (s, args))
+          { st with prog := st.prog.withGlobals (gs ++ [spec]), specs := st.specs + 1 }
+
+private inductive RwTask where
+  | exp (defs : Src.NatMap Specialize.Def) (d : Nat) (e : Exp)
+  | alts (defs : Src.NatMap Specialize.Def) (d : Nat) (x : Atom) (todo acc : List Alt) (dflt : Option Exp)
+
+private def treesWorkClean (defs : Src.NatMap Specialize.Def) (cap : Nat) :
+    Nat → List Opd → Nat → Nat
+  | 0, _, acc => acc
+  | _, [], acc => acc
+  | fuel + 1, o :: todo, acc =>
+    if acc > cap then acc
+    else
+      match o with
+      | .lvl l =>
+        match defs.get? l with
+        | some (.con _ fs) => treesWorkClean defs cap fuel (fs ++ todo) (acc + 1 + fs.length)
+        | some (.fn df ps b _) =>
+          let n := expNodesUpToClean cap b
+          if acc + n > cap then acc + n + 1
+          else
+            let frees := b.free ps.length
+            let k := frees.length
+            if acc + n + k > cap then acc + n + k + 1
+            else
+              treesWorkClean defs cap fuel
+                ((Specialize.dedup frees).map (fun j => Opd.lvl (df - 1 - j)) ++ todo)
+                (acc + 1 + n + k)
+        | some (.pap fl _ _ _ as) =>
+          treesWorkClean defs cap fuel (.lvl fl :: as ++ todo) (acc + 2 + as.length)
+        | _ => treesWorkClean defs cap fuel todo (acc + 1)
+      | _ => treesWorkClean defs cap fuel todo (acc + 1)
+
+private def siteCostClean (defs : Src.NatMap Specialize.Def) (d : Nat) (gd : GDef)
+    (mask : List Bool) (as : List Atom) (size specs : Nat) : Nat × Nat :=
+  let masked := ((as.map (·.opd d)).zip mask).filterMap fun (o, m) => if m then some o else none
+  let v := min (treesWorkClean defs Specialize.maxTreeWork (Specialize.maxTreeWork + 2) masked 0)
+    (Specialize.maxTreeWork + 1)
+  let body := expNodesUpToClean Specialize.maxWork gd.body
+  (3 * body + body * (body + v) + v * v + size + specs * (v + 1), body + v)
+
+private def rewriteClean (src : Program) (inv : Nat) (fkey : Key.GKey)
+    (D : List (GlobalId × List Bool)) : Nat → RwTask → Specialize.St → SRes Exp
+  | 0, _, _ => .err "specialize: fuel"
+  | fuel + 1, .alts defs d x todo acc dflt, st =>
+    match todo with
+    | [] =>
+      match dflt with
+      | none => .ok (.case x acc.reverse none) st
+      | some e0 =>
+        match rewriteClean src inv fkey D fuel (.exp defs d e0) st with
+        | .err err => .err err
+        | .ok d' st1 => .ok (.case x acc.reverse (some d')) st1
+    | .mk key n b :: rest =>
+      match rewriteClean src inv fkey D fuel (.exp (blankDefs defs d n) (d + n) b) st with
+      | .err err => .err err
+      | .ok b' st1 =>
+        rewriteClean src inv fkey D fuel (.alts defs d x rest (.mk key n b' :: acc) dflt) st1
+  | fuel + 1, .exp defs d e, st =>
+    match e with
+    | .bind c b body =>
+      let (idx, st1) := match b with
+        | .fn .. => (st.fns, { st with fns := st.fns + 1 })
+        | _ => (0, st)
+      let bRes : SRes Bind := match b with
+        | .fn ps fb =>
+          match rewriteClean src inv fkey D fuel (.exp (blankDefs defs d ps.length) (d + ps.length) fb) st1 with
+          | .err err => .err err
+          | .ok fb' st2 => .ok (.fn ps fb') st2
+        | .call g as =>
+          match D.lookup g, src.global? g with
+          | some mask, some gd =>
+            match chargeSpec (siteCostClean defs d gd mask as st1.prog.size st1.specs) st1 with
+            | .err err => .err err
+            | .ok () st2 =>
+              if Specialize.fixedOk gd g mask then
+                match specializeClean src inv fkey defs d g gd mask as st2 with
+                | .err err => .err err
+                | .ok (some (s, args)) st3 => .ok (.call s args) st3
+                | .ok none st3 => .ok b st3
+              else .ok b st2
+          | _, _ => .ok b st1
+        | _ => .ok b st1
+      match bRes with
+      | .err err => .err err
+      | .ok b' st2 =>
+        let df := match b with
+          | .glob g => if ((src.arity? g).getD 0) > 0 then Specialize.Def.glob g else .blank
+          | .app f as => Specialize.appDef src fkey inv d defs f as
+          | _ => Specialize.defOf d defs c b idx
+        match rewriteClean src inv fkey D fuel (.exp (defs.insert d df) (d + 1) body) st2 with
+        | .err err => .err err
+        | .ok body' st3 => .ok (.bind c b' body') st3
+    | .join n r jb body =>
+      match rewriteClean src inv fkey D fuel (.exp (blankDefs defs d n) (d + n) jb) st with
+      | .err err => .err err
+      | .ok jb' st1 =>
+        match rewriteClean src inv fkey D fuel (.exp defs d body) st1 with
+        | .err err => .err err
+        | .ok body' st2 => .ok (.join n r jb' body') st2
+    | .case x alts dflt =>
+      rewriteClean src inv fkey D fuel (.alts defs d x alts [] dflt) st
+    | .tick b =>
+      match rewriteClean src inv fkey D fuel (.exp defs d b) st with
+      | .err err => .err err
+      | .ok b' st1 => .ok (.tick b') st1
+    | other => .ok other st
+
+private def runSpecLoop (cert : Specialize.Cert) (P : Program) :
+    List (GlobalId × GDef) → Specialize.St → Except String Program
+  | [], st => .ok st.prog
+  | (f, gd) :: rest, st =>
+    let D := (cert.decisions.filter (·.caller == f)).map fun d => (d.callee, d.mask)
+    if D.isEmpty then runSpecLoop cert P rest st
+    else
+      let n := gd.ps.length
+      match rewriteClean P cert.inv gd.key D (4 * expNodesUpToClean maxGlobalNodes gd.body + 64)
+          (.exp (Src.NatMap.ofList ((List.range n).map (·, Specialize.Def.blank))) n gd.body)
+          { st with fns := 0 } with
+      | .err e => .error e
+      | .ok body st1 =>
+        let gs := st1.prog.globalList.map fun (g, gd') => if g == f then { gd' with body } else gd'
+        runSpecLoop cert P rest { st1 with prog := st1.prog.withGlobals gs }
+
+private def runSpecClean (cert : Specialize.Cert) (P : Program) : Except String Program :=
+  runSpecLoop cert P P.globalList { prog := P }
+
+private def specCallerShrinksLoop (P : Program) (p : Shrink.Params) :
+    Nat → GDef → Nat → Bool
+  | 0, _, prevNodes => prevNodes ≤ 8192
+  | rem + 1, cur, _ =>
+    match shrinkRoundClean P p.caseOfCase p.smallJoin cur with
+    | .error _ => false
+    | .ok (next, f) =>
+      let nextNodes := expNodesUpToClean 14337 next.body
+      if !(nextNodes ≤ 14336 &&
+          expDepthUpToClean maxDepth maxGlobalNodes next.body ≤ maxDepth) then
+        false
+      else if f.total == 0 || nextNodes ≤ 2048 then true
+      else specCallerShrinksLoop P p rem next nextNodes
+
+private def specCallerShrinksFast (P : Program) (p : Shrink.Params) (gd : GDef) : Bool :=
+  if expNodesLeClean gd.body 1536 &&
+      expDepthUpToClean maxDepth maxGlobalNodes gd.body ≤ maxDepth then
+    true
+  else
+    specCallerShrinksLoop P p 6 gd (expNodesUpToClean 14337 gd.body)
+
+private def buildBaseKeyTrie (P : Program) : Defun.KeyTrie :=
+  P.globalList.foldl (init := .empty) fun t (g, gd) =>
+    t.add (Defun.gkeyCode gd.key) (gd.key, g)
+
+private def specTouchedShrinkOk (p : Shrink.Params) (P : Program) (baseKeyTrie : Defun.KeyTrie)
+    (ds : List Specialize.Decision) (S : Program) : Bool :=
+  let newPairs : List (Key.GKey × GlobalId) :=
+    (List.range (S.size - P.size)).filterMap fun k =>
+      (S.global? (P.size + k)).map fun gd' => (gd'.key, P.size + k)
+  if (Defun.firstEqualKeysT newPairs baseKeyTrie).isSome then false
+  else
+    let newOk := (List.range (S.size - P.size)).all fun k =>
+      match S.global? (P.size + k) with
+      | some gd' => specCallerShrinksFast S p gd'
+      | none => true
+    if !newOk then false
+    else
+      let callers := (ds.foldl (init := ((.leaf : Src.NatSet), ([] : List GlobalId)))
+        fun (seen, acc) d =>
+          if seen.contains d.caller then (seen, acc) else (Src.NatSet.insert seen d.caller, d.caller :: acc)).2
+      callers.all fun f =>
+        match P.global? f, S.global? f with
+        | some gdOld, some gdNew =>
+          specCallerShrinksFast S p gdNew || !specCallerShrinksFast P p gdOld
+        | _, some gdNew => specCallerShrinksFast S p gdNew
+        | _, none => true
+
+private def takeSpecStepClean (p : Shrink.Params) (P : Program) (sc : Specialize.Cert) (cap : Nat) :
+    Option Program :=
+  if sc.decisions.isEmpty then none
+  else
+    match runSpecClean sc P with
+    | .ok S =>
+      if S.size == P.size then none
+      else
+        let baseKeyTrie := buildBaseKeyTrie P
+        if specTouchedShrinkOk p P baseKeyTrie sc.decisions S then
+          (checkReachableClean S cap).toOption
+        else none
+    | .error _ => none
+
+private def countSharedRec (nUser : Nat) (Q : Program) : Nat :=
+  let uR := reachAnfFrom Q (Q.roots.take nUser) false
+  let lR := reachAnfFrom Q (Q.roots.drop nUser) true
+  let dr := Inline.directRecursive Q
+  Q.globalList.countP fun (g', gd') =>
+    uR.contains g' && lR.contains g' && dr.contains g' &&
+      !Q.roots.contains g' && !Walk.isDispatchKey gd'.key
+
+private def tryRecMasks (sp : Shrink.Params) (cur : Program) (nUser cap inv beforeCnt : Nat)
+    (g : GlobalId) (callers : List GlobalId) : List (List Bool) → Option Program
+  | [] => none
+  | mask :: rest =>
+    let sc : Specialize.Cert :=
+      { inv, decisions := callers.map fun f => { caller := f, callee := g, mask } }
+    match takeSpecStepClean sp cur sc cap with
+    | some P4 =>
+      if countSharedRec nUser P4 < beforeCnt then some P4
+      else tryRecMasks sp cur nUser cap inv beforeCnt g callers rest
+    | none => tryRecMasks sp cur nUser cap inv beforeCnt g callers rest
+
+private def tryRecSides (sp : Shrink.Params) (cur : Program) (nUser cap inv beforeCnt : Nat)
+    (g : GlobalId) (maskCands : List (List Bool)) : List (List GlobalId) → Option Program
+  | [] => none
+  | callers :: rest =>
+    match tryRecMasks sp cur nUser cap inv beforeCnt g callers maskCands with
+    | some P4 => some P4
+    | none => tryRecSides sp cur nUser cap inv beforeCnt g maskCands rest
+
+private def trySeparateSharedRecs (sp : Shrink.Params) (cur : Program)
+    (userReach libReach : Src.NatMap Unit) (nUser cap inv beforeCnt : Nat) :
+    List (GlobalId × GDef) → Option Program
+  | [] => none
+  | (g, gd) :: rest =>
+    let fm := Specialize.fixedMask g gd
+    if !fm.any id then
+      trySeparateSharedRecs sp cur userReach libReach nUser cap inv beforeCnt rest
+    else
+      let singleBitMasks : List (List Bool) :=
+        if fm.countP id ≤ 1 then []
+        else (List.range fm.length).filterMap fun i =>
+          if fm.getD i false then some ((List.range fm.length).map (· == i)) else none
+      let maskCands : List (List Bool) := fm :: singleBitMasks
+      let libCallers : List GlobalId :=
+        cur.globalList.filterMap fun (f, fgd) =>
+          if libReach.contains f && !userReach.contains f && f != g &&
+              !Walk.isDispatchKey fgd.key && fgd.body.sites.contains g then
+            some f
+          else none
+      let userCallers : List GlobalId :=
+        cur.globalList.filterMap fun (f, fgd) =>
+          if userReach.contains f && !libReach.contains f && f != g &&
+              !Walk.isDispatchKey fgd.key && fgd.body.sites.contains g then
+            some f
+          else none
+      let sideCands : List (List GlobalId) :=
+        [libCallers, userCallers].filter fun cs =>
+          !cs.isEmpty && cs.length ≤ Specialize.maxCertDecisions
+      match tryRecSides sp cur nUser cap inv beforeCnt g maskCands sideCands with
+      | some P4 => some P4
+      | none => trySeparateSharedRecs sp cur userReach libReach nUser cap inv beforeCnt rest
+
+private def separateSharedRecLoop (B : Inline.Budgets) (sp : Shrink.Params)
+    (nUser cap invBase : Nat) : Nat → Nat → Program → Program
+  | 0, _, cur => cur
+  | fuel + 1, round, cur =>
+    let userReach := reachAnfFrom cur (cur.roots.take nUser) false
+    let libReach := reachAnfFrom cur (cur.roots.drop nUser) true
+    let directRecs := Inline.directRecursive cur
+    let sharedRecs : List (GlobalId × GDef) :=
+      cur.globalList.filter fun (g, gd) =>
+        userReach.contains g && libReach.contains g &&
+          directRecs.contains g && !cur.roots.contains g &&
+          !Walk.isDispatchKey gd.key &&
+          gd.ps.length ≤ Specialize.maxCertMask
+    if sharedRecs.isEmpty then cur
+    else
+      let sharedRecSet : Src.NatSet :=
+        sharedRecs.foldl (init := .leaf) fun s (g, _) => s.insert g
+      let bridges : Src.NatSet :=
+        cur.globalList.foldl (init := .leaf) fun s (h, hgd) =>
+          if userReach.contains h && libReach.contains h &&
+              !directRecs.contains h && !cur.roots.contains h &&
+              !Walk.isDispatchKey hgd.key &&
+              !Inline.isNoInlineKey B.noInline hgd.key &&
+              !Inline.hasDirectWrittenContract hgd &&
+              expNodesLeClean hgd.body 256 && hgd.body.sites.any sharedRecSet.contains then
+            s.insert h
+          else s
+      let inlined? : Option Program :=
+        if bridges.size == 0 then none
+        else
+          let rBridge : Inline.Round :=
+            cur.globalList.filterMap fun (f, fgd) =>
+              if !libReach.contains f || userReach.contains f || Walk.isDispatchKey fgd.key then none
+              else
+                let cs := (fgd.body.sites.foldl
+                  (init := ((.leaf : Src.NatSet), ([] : List GlobalId)))
+                  fun (seen, acc) h =>
+                    if h != f && bridges.contains h && !seen.contains h then
+                      match cur.global? h with
+                      | some hgd =>
+                        if Inline.inlineAllowedFor B fgd.key hgd.key then
+                          (Src.NatSet.insert seen h, h :: acc)
+                        else (seen, acc)
+                      | none => (seen, acc)
+                    else (seen, acc)).2.reverse.take Inline.maxCertCallees
+                if cs.isEmpty then none else some (f, cs)
+          if rBridge.isEmpty then none
+          else
+            match (takeRoundSmartInfo sp cur rBridge cap 0).1 with
+            | some (r', P3) => some (shrinkSubsetBounded sp (touchedSet r') 0 cap 2 P3)
+            | none => none
+      match inlined? with
+      | some P3 => separateSharedRecLoop B sp nUser cap invBase fuel (round + 1) P3
+      | none =>
+        match trySeparateSharedRecs sp cur userReach libReach nUser cap
+            (invBase + round) sharedRecs.length sharedRecs with
+        | some P4 => separateSharedRecLoop B sp nUser cap invBase fuel (round + 1) P4
+        | none => cur
+
+private def separateSharedRecPreP8 (B : Inline.Budgets) (sp : Shrink.Params)
+    (nUser cap invBase : Nat) (P0 : Program) : Program :=
+  if nUser == 0 || nUser ≥ P0.roots.length then P0
+  else separateSharedRecLoop B sp nUser cap invBase 4 0 P0
+
 private def cloneSharedForLib (nUser : Nat) (P : Program) : Program :=
   let userReach := reachAnfFrom P (P.roots.take nUser) false
   let libReach := reachAnfFrom P (P.roots.drop nUser) true
@@ -1156,7 +1675,8 @@ private def separateRootGroups (bInline0 : Inline.Budgets) (sp : Shrink.Params)
     let q1 := collapseDispBridges B sp nUser cap 6 P0
     let q2 := separateSmallBatch B sp nUser cap 8 q1
     let q3 := separateOneByOne B sp nUser cap 24 q2
-    let q4 := cloneSharedForLib nUser q3
+    let q3b := separateSharedRecPreP8 B sp nUser cap 110 q3
+    let q4 := cloneSharedForLib nUser q3b
     let q4b := collapseDispBridges B sp nUser cap 4 q4
     let q4c := inlineTinyLibLoop B sp nUser cap 16 12 q4b
     let q4d := inlineTinyLibLoop B sp nUser cap 64 8 q4c
@@ -1287,7 +1807,12 @@ private def handleAnfShrink (req : ByteArray) : Except (UInt8 × String) (String
             | none => p0
           let (p2, _) := shrinkFixpointBounded sp 0 dictCap 4 p1 false
           let p3 := Prune.run p2
-          (p3, false, IxCC.Anf.firstOrder p3, "final")
+          let p4 :=
+            if wantCells && inp.nUser > 0 && inp.nUser < p3.roots.length then
+              let bSep : Inline.Budgets := { bInline with noInline := Inline.expandNoInline bInline p3 }
+              Prune.run (separateSharedRecPreP8 bSep sp inp.nUser dictCap 100 p3)
+            else p3
+          (p4, false, IxCC.Anf.firstOrder p4, "final")
         else
           let (p0, _) := shrinkFixpointBounded sp 0 rawCap 4 inp.anf false
           let noInline := Inline.expandNoInline bInline p0
@@ -1312,6 +1837,6 @@ private def handleAnfShrink (req : ByteArray) : Except (UInt8 × String) (String
 def stageAnfShrinkRun (req : ByteArray) : ByteArray :=
   match handleAnfShrink req with
   | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+  | .error (code, msg) => encodeError code msg
 
 end IxOS.SelfHost.StageAnfShrink
