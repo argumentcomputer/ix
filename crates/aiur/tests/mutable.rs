@@ -2110,10 +2110,10 @@ fn ixcc_mutable_fbip_list_executes_with_zero_hashmaps_and_reduced_allocs() {
   let num_fns = checked.program().functions.len();
 
   for (entry, n, expected_out, expected_cells) in [
-    ("main0", 5u64, 20u64, 6usize),
-    ("main0", 8u64, 44u64, 9usize),
-    ("main1", 5u64, 35u64, 6usize),
-    ("main1", 8u64, 80u64, 9usize),
+    ("main0", 5u64, 20u64, 5usize),
+    ("main0", 8u64, 44u64, 8usize),
+    ("main1", 5u64, 35u64, 10usize),
+    ("main1", 8u64, 80u64, 16usize),
   ] {
     let rec = hints.execute(entry, vec![n]).unwrap();
     assert_eq!(rec.output, vec![expected_out], "{entry}({n}) output");
@@ -2133,12 +2133,13 @@ fn ixcc_mutable_fbip_list_executes_with_zero_hashmaps_and_reduced_allocs() {
         checked.program().functions[fn_id].name
       );
     }
-    // Perceus FBIP + intrusive free-list recycling: only `n + 1` physical RAM
-    // cells total (1 root free-list cell + `n` recycled `Cell` nodes).
+    // Full-RC + leaking FBIP: `main0` reuses all `n` `Cell` nodes in place (`n`
+    // cells total, zero root `fl` cell); `main1` leaks list A before allocating
+    // list B (`2n` cells total, still in-place FBIP within `mapInc`/`revList`).
     assert_eq!(
       rec.ram.total_cells(),
       expected_cells,
-      "{entry}({n}) physical RAM cells (FBIP + free-list reuse)"
+      "{entry}({n}) physical RAM cells (FBIP in-place reuse + leaking)"
     );
   }
 }
@@ -2158,7 +2159,7 @@ fn stark_ixcc_mutable_fbip_list_proves_and_verifies() {
       .expect("build MutableStarkBackend for IxCC Perceus/FBIP program");
 
   for (entry, n, expected_out, expected_cells) in
-    [("main0", 5u64, 20u64, 6usize), ("main1", 5u64, 35u64, 6usize)]
+    [("main0", 5u64, 20u64, 5usize), ("main1", 5u64, 35u64, 10usize)]
   {
     let rec = hints.execute(entry, vec![n]).unwrap();
     assert_eq!(rec.output, vec![expected_out]);
@@ -2197,14 +2198,14 @@ fn ixcc_mutable_fbip_array_executes_with_zero_hashmaps_and_in_place_slices() {
   let num_fns = checked.program().functions.len();
 
   for (entry, n, expected_out, expected_cells) in [
-    ("main0", 0u64, 0u64, 1usize),
-    ("main0", 1u64, 8_127_964_987_469_403_345u64, 6usize),
-    ("main0", 4u64, 1_944_323_620_504_734_340u64, 6usize),
-    ("main0", 6u64, 425_461_055_186_793_640u64, 14usize),
-    ("main1", 0u64, 0u64, 1usize),
-    ("main1", 1u64, 2_230_704_212_436_683_194u64, 8usize),
-    ("main1", 4u64, 2_106_795_716_588_200_736u64, 11usize),
-    ("main1", 6u64, 7_181_229_119_152_895_928u64, 21usize),
+    ("main0", 0u64, 0u64, 0usize),
+    ("main0", 1u64, 8_127_964_987_469_403_345u64, 5usize),
+    ("main0", 4u64, 1_944_323_620_504_734_340u64, 5usize),
+    ("main0", 6u64, 425_461_055_186_793_640u64, 13usize),
+    ("main1", 0u64, 0u64, 0usize),
+    ("main1", 1u64, 2_230_704_212_436_683_194u64, 7usize),
+    ("main1", 4u64, 2_106_795_716_588_200_736u64, 10usize),
+    ("main1", 6u64, 7_181_229_119_152_895_928u64, 20usize),
   ] {
     let rec = hints.execute(entry, vec![n]).unwrap();
     assert_eq!(rec.output, vec![expected_out], "{entry}({n}) 63-bit output");
@@ -2244,8 +2245,8 @@ fn stark_ixcc_mutable_fbip_array_proves_and_verifies() {
       .expect("build MutableStarkBackend for IxCC Array FBIP program");
 
   for (entry, n, expected_out, expected_cells) in [
-    ("main0", 4u64, 1_944_323_620_504_734_340u64, 6usize),
-    ("main1", 4u64, 2_106_795_716_588_200_736u64, 11usize),
+    ("main0", 4u64, 1_944_323_620_504_734_340u64, 5usize),
+    ("main1", 4u64, 2_106_795_716_588_200_736u64, 10usize),
   ] {
     let rec = hints.execute(entry, vec![n]).unwrap();
     assert_eq!(rec.output, vec![expected_out]);
