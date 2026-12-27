@@ -3584,7 +3584,7 @@ def is_rec_field_peel := aiur_fn⟦
                               spec_lift_by: Field) -> (Field, Field) {
       match (*(ty)) {
         KernelTypes::KExprNode::Forall(_, body, _) => {
-          is_rec_field_peel(body, flat, spec_lift_by) } ,
+          is_rec_field_peel(body, flat, spec_lift_by + 1) } ,
         KernelTypes::KExprNode::Let(_, v, b) => {
           is_rec_field_peel(KernelSubst::expr_inst1(b, v, 0), flat, spec_lift_by) } ,
         _ => {

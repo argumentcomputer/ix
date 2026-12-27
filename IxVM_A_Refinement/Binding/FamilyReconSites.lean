@@ -78,9 +78,25 @@ section Sites
 
 variable {κ : _root_.Address → KKey}
 
-/-- **`KernelCheck::whnf_tele(rc, ty, types)`** is `whnfTele` (at every large enough fuel of head
-normalization and of binders) on `TmOExact`, preserving `AddrIn S κ`. -/
-theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop} {V : ReconView}
+private theorem heapDescent_mono {h₁ h₂ : Heap F} {t : Aiur.Ty} {p : SourceValue F} {d : Nat}
+    (ext : Heap.Extends h₁ h₂) (hd : RomBound.HeapDescent h₁ t p d) :
+    RomBound.HeapDescent h₂ t p d := by
+  induction hd with
+  | here cell typed => exact .here (ext.getElem?_eq cell) typed
+  | down cell typed arg _ ih => exact .down (ext.getElem?_eq cell) typed arg ih
+
+private theorem tmOExact_descent_zero {h : Heap F} {E : KExpr} {p : SourceValue F}
+    (hE : TmOExact κ h E p) : RomBound.HeapDescent h (.enum kexprEnum) p 0 := by
+  obtain ⟨_, rE⟩ := hE
+  cases rE with
+  | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ | const cell _ _
+  | app cell _ _ | lam cell _ _ _ | forallE cell _ _ _ | letE cell _ _ _
+  | litNat cell _ _ | litStr cell _ _ | proj cell _ _ =>
+    exact .here cell (by simp [Value.type])
+
+/-- **`KernelCheck::whnf_tele`** together with a `HeapDescent` witnessing the peeled `Forall`
+telescope length on the output pointer. -/
+theorem whnf_tele_spec_descent {rootCalls : List (Call F)} {S : _root_.Address → Prop} {V : ReconView}
     (hA : AddrOf κ V) (hD : DefnAnswers rootCalls S κ V) (hI : IndAnswers rootCalls S κ V)
     (hC : CtorOfAnswers rootCalls S V) (hM : ModeledAnswers rootCalls S V) :
     ∀ (N : Nat) {xrc xty xtys r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -89,7 +105,8 @@ theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop}
       IxVM.Consistency.Bounded cs → (∀ c ∈ cs, c ∈ rootCalls) →
       TmOExact κ h E xty → AddrIn S κ E →
       Heap.Extends h h' ∧ ∃ E', (∃ a, ∀ f n, a ≤ f → a ≤ n →
-        whnfTele V f n E = some E') ∧ TmOExact κ h' E' r ∧ AddrIn S κ E' := by
+        whnfTele V f n E = some E') ∧ TmOExact κ h' E' r ∧ AddrIn S κ E' ∧
+        RomBound.HeapDescent h' (.enum kexprEnum) r (peelAll E').1.length := by
   intro N
   induction N with
   | zero => intro _ _ _ _ _ _ _ _ hlen; exact absurd hlen (Nat.not_lt_zero _)
@@ -107,7 +124,7 @@ theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop}
       obtain ⟨D, B, ℓ, rfl, rD, rB, rl⟩ := rW.forallE_of_load ld
       have ext₂ : Heap.Extends m₂
           (m₂ ++ [.construct kexprListEnum "Cons" [x_dom, xtys]]) := Heap.Extends.snoc _ _
-      obtain ⟨ext₃, B', ⟨a, ha⟩, hB', hB'in⟩ := ih (by rw [hc] at hlen; simp at hlen; omega) ev₁
+      obtain ⟨ext₃, B', ⟨a, ha⟩, hB', hB'in, hdescB⟩ := ih (by rw [hc] at hlen; simp at hlen; omega) ev₁
         (RomBound.bounded_mono hbnd fun c hc' => by rw [hc]; simp [hc'])
         (fun c hc' => hsub c (by rw [hc]; simp [hc']))
         ((TmOExact.ofTmExact rB).mono ext₂) hWin.2
@@ -116,11 +133,19 @@ theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop}
         Heap.Extends.snoc _ _
       have ext₅ := (ext₂.trans ext₃).trans ext₄
       obtain ⟨kB, rB'⟩ := hB'
+      have hdesc : RomBound.HeapDescent
+          (m₉ ++ [.construct "KernelTypes::KExprNode" "Forall" [x_dom, v₈, x_bl]])
+          (.enum kexprEnum) (.ptr (.enum kexprEnum) m₉.length)
+          (peelAll (.forallE D B' (bmeta ℓ))).1.length := by
+        simp only [peelAll, List.length_cons]
+        exact .down (v := .construct "KernelTypes::KExprNode" "Forall" [x_dom, v₈, x_bl])
+          (by simp) (by simp [Value.type, kexprEnum]) (by simp [RomBound.cellArgs])
+          (heapDescent_mono ext₄ hdescB)
       refine ⟨hext, .forallE D B' (bmeta ℓ), ?_,
         ⟨max kW kB, .forallE (by simp)
           (tmExact_depth_le (rD.mono ext₅) _ (Nat.le_max_left _ _))
           (tmExact_depth_le (rB'.mono ext₄) _ (by omega)) (rl.mono ext₅)⟩,
-        ⟨hWin.1, hB'in⟩⟩
+        ⟨hWin.1, hB'in⟩, hdesc⟩
       obtain ⟨n₀, hn₀⟩ := htoW
       refine ⟨max n₀ a + 1, fun f n hf hn => ?_⟩
       obtain ⟨n', rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
@@ -130,11 +155,32 @@ theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop}
         (RomBound.bounded_mono hbnd fun c hc' => by rw [hc]; simp [hc'])
         (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hE hEin
       have hiW := isForall_of_notLet hW ld hne hnl
-      refine ⟨hext, W0, ?_, hW, hWin⟩
+      have hpeel0 : (peelAll W0).1.length = 0 := by
+        cases W0 with
+        | forallE _ _ _ => simp [isForall] at hiW
+        | _ => rfl
+      refine ⟨hext, W0, ?_, hW, hWin, hpeel0 ▸ tmOExact_descent_zero hW⟩
       obtain ⟨n₀, hn₀⟩ := htoW
       refine ⟨n₀ + 1, fun f n hf hn => ?_⟩
       obtain ⟨n', rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
       simp only [whnfTele, hnf, hn₀ f (by omega), hiW]
+
+/-- **`KernelCheck::whnf_tele(rc, ty, types)`** is `whnfTele` (at every large enough fuel of head
+normalization and of binders) on `TmOExact`, preserving `AddrIn S κ`. -/
+theorem whnf_tele_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop} {V : ReconView}
+    (hA : AddrOf κ V) (hD : DefnAnswers rootCalls S κ V) (hI : IndAnswers rootCalls S κ V)
+    (hC : CtorOfAnswers rootCalls S V) (hM : ModeledAnswers rootCalls S V) :
+    ∀ (N : Nat) {xrc xty xtys r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+      {E : KExpr}, cs.length < N →
+      ObsFn W "KernelCheck::whnf_tele" [xrc, xty, xtys] h r h' cs →
+      IxVM.Consistency.Bounded cs → (∀ c ∈ cs, c ∈ rootCalls) →
+      TmOExact κ h E xty → AddrIn S κ E →
+      Heap.Extends h h' ∧ ∃ E', (∃ a, ∀ f n, a ≤ f → a ≤ n →
+        whnfTele V f n E = some E') ∧ TmOExact κ h' E' r ∧ AddrIn S κ E' := by
+  intro N xrc xty xtys r h h' cs E hlen ev hbnd hsub hE hEin
+  obtain ⟨ext, E', hwh, hE', hE'in, -⟩ :=
+    whnf_tele_spec_descent hA hD hI hC hM N hlen ev hbnd hsub hE hEin
+  exact ⟨ext, E', hwh, hE', hE'in⟩
 
 /-- **`KernelCheck::collect_n_doms_whnf(rc, ty, n, types)`** is `collectDoms` on `TmOExact`,
 preserving `AddrIn S κ`. -/

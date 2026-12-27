@@ -376,17 +376,168 @@ def take_chunk_blocks := aiur_fn⟦
     }
 ⟧
 
+  -- RFC 7693 Section 3.2 `BLAKE2b` 12-round compression taking `h_ref: DigestRef` and
+  -- `blk_ref: BlockRef` with all 12 rounds inlined into a single row (`m` loaded once,
+  -- zero inter-round copies or round-helper rows) and returning `DigestRef`.
+def compress_ref := aiur_fn⟦
+  fn compress_ref(h_ref: DigestRef, blk_ref: BlockRef,
+                  t_lo: U64, t_hi: U64, is_last: Field) -> DigestRef {
+      let h = *(h_ref);
+      let m = *(blk_ref);
+      let iv_w = Blake2b512::iv();
+      let v12 = Blake2b512::u64_xor(iv_w[4], t_lo);
+      let v13 = Blake2b512::u64_xor(iv_w[5], t_hi);
+      let f0 = match is_last {
+        0 => { UInt64::ZERO },
+        _ => { UInt64::MAX },
+      };
+      let v14 = Blake2b512::u64_xor(iv_w[6], f0);
+      -- Round 0: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(h[0], h[4], iv_w[0], v12, m[0], m[1]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(h[1], h[5], iv_w[1], v13, m[2], m[3]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(h[2], h[6], iv_w[2], v14, m[4], m[5]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(h[3], h[7], iv_w[3], iv_w[7], m[6], m[7]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[8], m[9]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[10], m[11]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[12], m[13]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[14], m[15]);
+      -- Round 1: [14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[14], m[10]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[4], m[8]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[9], m[15]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[13], m[6]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[1], m[12]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[0], m[2]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[11], m[7]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[5], m[3]);
+      -- Round 2: [11,8,12,0,5,2,15,13,10,14,3,6,7,1,9,4]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[11], m[8]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[12], m[0]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[5], m[2]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[15], m[13]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[10], m[14]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[3], m[6]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[7], m[1]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[9], m[4]);
+      -- Round 3: [7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[7], m[9]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[3], m[1]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[13], m[12]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[11], m[14]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[2], m[6]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[5], m[10]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[4], m[0]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[15], m[8]);
+      -- Round 4: [9,0,5,7,2,4,10,15,14,1,11,12,6,8,3,13]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[9], m[0]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[5], m[7]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[2], m[4]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[10], m[15]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[14], m[1]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[11], m[12]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[6], m[8]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[3], m[13]);
+      -- Round 5: [2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[2], m[12]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[6], m[10]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[0], m[11]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[8], m[3]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[4], m[13]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[7], m[5]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[15], m[14]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[1], m[9]);
+      -- Round 6: [12,5,1,15,14,13,4,10,0,7,6,3,9,2,8,11]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[12], m[5]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[1], m[15]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[14], m[13]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[4], m[10]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[0], m[7]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[6], m[3]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[9], m[2]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[8], m[11]);
+      -- Round 7: [13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[13], m[11]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[7], m[14]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[12], m[1]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[3], m[9]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[5], m[0]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[15], m[4]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[8], m[6]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[2], m[10]);
+      -- Round 8: [6,15,14,9,11,3,0,8,12,2,13,7,1,4,10,5]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[6], m[15]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[14], m[9]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[11], m[3]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[0], m[8]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[12], m[2]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[13], m[7]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[1], m[4]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[10], m[5]);
+      -- Round 9: [10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[10], m[2]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[8], m[4]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[7], m[6]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[1], m[5]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[15], m[11]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[9], m[14]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[3], m[12]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[13], m[0]);
+      -- Round 10: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[0], m[1]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[2], m[3]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[4], m[5]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[6], m[7]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[8], m[9]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[10], m[11]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[12], m[13]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[14], m[15]);
+      -- Round 11: [14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3]
+      let [v0, v4, v8, v12]  = Blake2b512::g_fn(v0, v4, v8, v12, m[14], m[10]);
+      let [v1, v5, v9, v13]  = Blake2b512::g_fn(v1, v5, v9, v13, m[4], m[8]);
+      let [v2, v6, v10, v14] = Blake2b512::g_fn(v2, v6, v10, v14, m[9], m[15]);
+      let [v3, v7, v11, v15] = Blake2b512::g_fn(v3, v7, v11, v15, m[13], m[6]);
+      let [v0, v5, v10, v15] = Blake2b512::g_fn(v0, v5, v10, v15, m[1], m[12]);
+      let [v1, v6, v11, v12] = Blake2b512::g_fn(v1, v6, v11, v12, m[0], m[2]);
+      let [v2, v7, v8, v13]  = Blake2b512::g_fn(v2, v7, v8, v13, m[11], m[7]);
+      let [v3, v4, v9, v14]  = Blake2b512::g_fn(v3, v4, v9, v14, m[5], m[3]);
+      &([
+        Blake2b512::u64_xor(h[0], Blake2b512::u64_xor(v0, v8)),
+        Blake2b512::u64_xor(h[1], Blake2b512::u64_xor(v1, v9)),
+        Blake2b512::u64_xor(h[2], Blake2b512::u64_xor(v2, v10)),
+        Blake2b512::u64_xor(h[3], Blake2b512::u64_xor(v3, v11)),
+        Blake2b512::u64_xor(h[4], Blake2b512::u64_xor(v4, v12)),
+        Blake2b512::u64_xor(h[5], Blake2b512::u64_xor(v5, v13)),
+        Blake2b512::u64_xor(h[6], Blake2b512::u64_xor(v6, v14)),
+        Blake2b512::u64_xor(h[7], Blake2b512::u64_xor(v7, v15))
+      ])
+    }
+⟧
+
+  -- Single-block 2-to-1 Merkle node compression (`128` bytes = `left || right`).
+def compress_pair := aiur_fn⟦
+  fn compress_pair(init_h: Blake2b512::Digest64, left: Blake2b512::Digest64,
+                   right: Blake2b512::Digest64) -> Blake2b512::Digest64 {
+      let block: Blake2b512::Block128 = [
+        left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
+        right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7]
+      ];
+      let t128: U64 = [UInt8::BYTE_128, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
+                       UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
+      *(compress_ref(&(init_h), &(block), t128, UInt64::ZERO, 1))
+    }
+⟧
+
   -- Compress the non-empty block list of one leaf chunk (`chunk_len <= 16384`, `t_hi = 0`).
 def compress_chunk_blocks := aiur_fn⟦
-  fn compress_chunk_blocks(h: Blake2b512::Digest64, blocks: Lists::List<BlockRef>,
-        t_prev: Field, len_u64: U64) -> Blake2b512::Digest64 {
+  fn compress_chunk_blocks(h_ref: DigestRef, blocks: Lists::List<BlockRef>,
+        t_prev: Field, len_u64: U64) -> DigestRef {
       let Lists::Node::Cons(blk_ref, tail) = *(blocks);
       match *(tail) {
         Lists::Node::Nil => {
-          Blake2b512::compress(h, *(blk_ref), len_u64, UInt64::ZERO, 1) },
+          compress_ref(h_ref, blk_ref, len_u64, UInt64::ZERO, 1) },
         _ => {
           let t_next = t_prev + 128;
-          let h1 = Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_next), UInt64::ZERO, 0);
+          let h1 = compress_ref(h_ref, blk_ref, UInt64::from_field(t_next), UInt64::ZERO, 0);
           compress_chunk_blocks(h1, tail, t_next, len_u64) },
       }
     }
@@ -400,7 +551,7 @@ def merge_stack := aiur_fn⟦
         CvStackNode::Push(top_h, top_cv, rest) => {
           match Fields::is_zero(top_h - height) {
             1 => {
-              let merged = Blake2b512::compress_pair(node_init_nonroot(), *(top_cv), *(cv));
+              let merged = compress_pair(node_init_nonroot(), *(top_cv), *(cv));
               merge_stack(rest, height + 1, &(merged)) },
             _ => { &(CvStackNode::Push(height, cv, stack)) },
           } },
@@ -417,9 +568,9 @@ def fold_stack := aiur_fn⟦
         CvStackNode::Push(_h, left_cv, rest) => {
           match *(rest) {
             CvStackNode::Nil => {
-              Blake2b512::compress_pair(node_init_root(), *(left_cv), *(acc)) },
+              compress_pair(node_init_root(), *(left_cv), *(acc)) },
             _ => {
-              let merged = Blake2b512::compress_pair(node_init_nonroot(), *(left_cv), *(acc));
+              let merged = compress_pair(node_init_nonroot(), *(left_cv), *(acc));
               fold_stack(rest, &(merged)) },
           } },
       }
@@ -437,15 +588,15 @@ def hash_chunks := aiur_fn⟦
       let is_root = is_first * (1 - has_more);
       let len_u64 = UInt64::from_field(chunk_len);
       let h0 = leaf_init(chunk_idx, len_u64, is_root);
-      let cv = compress_chunk_blocks(h0, blocks, 0, len_u64);
+      let cv_ref = compress_chunk_blocks(&(h0), blocks, 0, len_u64);
       match has_more {
         0 => {
           match is_first {
-            1 => { cv },
-            _ => { fold_stack(stack, &(cv)) },
+            1 => { *(cv_ref) },
+            _ => { fold_stack(stack, cv_ref) },
           } },
         _ => {
-          let stack2 = merge_stack(stack, 0, &(cv));
+          let stack2 = merge_stack(stack, 0, cv_ref);
           hash_chunks(rest, UInt64::wrapping_succ(chunk_idx), stack2) },
       }
     }

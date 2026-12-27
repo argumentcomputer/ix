@@ -3329,11 +3329,15 @@ private theorem build_all_motives_walk_rawLen_m0 {rootCalls : List (Call F)}
       -- `expr_lift` at shift `0` is identity (`vmtL = vmt`)
       have hmtL_eq : vmtL = vmt ∧ m3 = m2 := by
         match Obs.«KernelSubst::expr_lift».obs evlift with
-        | .n0 (he16 := hr1) (he17 := hm1) .. => exact ⟨hr1, hm1⟩
-        | .other_n0 (hne19 := hne) .. | .other_n1_BVar (hne19 := hne) ..
-        | .other_n1_App (hne19 := hne) .. | .other_n1_Lam (hne19 := hne) ..
-        | .other_n1_Forall (hne19 := hne) .. | .other_n1_Let (hne19 := hne) ..
-        | .other_n1_Proj (hne19 := hne) .. | .other_n1_other (hne19 := hne) .. =>
+        | .n0 _ hr1 hm1 _ => exact ⟨hr1, hm1⟩
+        | .other_n0 _ _ _ _ _ hne _ _ _ _ _
+        | .other_other_BVar _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _
+        | .other_other_App _ _ _ _ _ _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _
+        | .other_other_Lam _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _
+        | .other_other_Forall _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _
+        | .other_other_Let _ _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _
+        | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _
+        | .other_other_other _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ =>
           exact (hne rfl).elim
       obtain ⟨rfl, rfl⟩ := hmtL_eq
       -- Unpack `build_motive_type_flat` for `e0.aux = false`

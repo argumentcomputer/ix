@@ -34,6 +34,7 @@ theorem nat_step (c : ScopedCtx) (hc : ScopedCoreBase c) :
   | .klimbs_le, _, _, _, _, _, ev, ih => klimbs_le_step c ev ih
   | .klimbs_dec, _, _, _, _, _, ev, ih => klimbs_dec_step c ev ih
   | .divmod_256, _, _, _, _, _, ev, ih => divmod_256_step c ev ih
+  | .klimbs_mul_nzb, _, _, _, _, _, ev, ih => klimbs_mul_nzb_step c ev ih
   | .klimbs_mul, _, _, _, _, _, ev, ih => klimbs_mul_step c ev ih
   | .klimbs_mul_single, _, _, _, _, _, ev, ih => klimbs_mul_single_step c ev ih
   | .klimbs_is_zero, _, _, _, _, _, ev, ih => klimbs_is_zero_step c ev ih
@@ -41,6 +42,7 @@ theorem nat_step (c : ScopedCtx) (hc : ScopedCoreBase c) :
   | .klimbs_div, _, _, _, _, _, ev, ih => klimbs_div_step c ev ih
   | .klimbs_mod, _, _, _, _, _, ev, ih => klimbs_mod_step c ev ih
   | .klimbs_gcd, _, _, _, _, _, ev, ih => klimbs_gcd_step c ev ih
+  | .klimbs_div2, _, _, _, _, _, ev, ih => klimbs_div2_step c ev ih
   | .klimbs_pow, _, _, _, _, _, ev, ih => klimbs_pow_step c ev ih
   | .klimbs_land, _, _, _, _, _, ev, ih => klimbs_land_step c ev ih
   | .klimbs_lor, _, _, _, _, _, ev, ih => klimbs_lor_step c ev ih

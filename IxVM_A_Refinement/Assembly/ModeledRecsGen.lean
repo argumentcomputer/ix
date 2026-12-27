@@ -6667,8 +6667,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
                 ∀ φ : LevelParam → Nat,
                   (us_fn.map (invPosLevel lpsR)).map (Level.eval φ) = ct.lvls.map (Level.eval φ)) ∧
               leafR.getAppArgs.take ct.nPc =
-                (List.range ct.nPc).map fun p => .bvar (B.obs.np + i + tele - 1 - p)) ∧
-            (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)) ∧
+                (List.range ct.nPc).map fun p => .bvar (B.obs.np + i + tele - 1 - p))) ∧
         (∀ dfvs ws,
           dfvs.length = x.nF →
           (∀ i < x.nF, ∃ e0,
@@ -6843,8 +6842,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
                   ∀ φ : LevelParam → Nat,
                     (us_fn.map (invPosLevel lpsR)).map (Level.eval φ) = ct.lvls.map (Level.eval φ)) ∧
                 leafR.getAppArgs.take ct.nPc =
-                  (List.range ct.nPc).map fun p => .bvar (B.obs.np + i + tele - 1 - p)) ∧
-              (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)) := by
+                  (List.range ct.nPc).map fun p => .bvar (B.obs.np + i + tele - 1 - p))) := by
     intro c hc_ge rc hrc
     have hc : c < rs.size := (Array.getElem?_eq_some_iff.mp hrc).1
     set T := B.entries c rc hrc
@@ -7751,8 +7749,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
                   ∀ φ : LevelParam → Nat,
                     (us_fn.map (invPosLevel lpsR)).map (Level.eval φ) = ct.lvls.map (Level.eval φ)) ∧
                 leafR.getAppArgs.take ct.nPc =
-                  (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p)) ∧
-              (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)) := by
+                  (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p))) := by
       intro cty np after pfDoms ri rm pfRet pfNorm _ hctor hpeel hfc _
       have hek_eq : hE.ek = T.e.ek := Option.some.inj (hE.ek_at.symm.trans T.e.ek_at)
       have hind_eq : hE.indD = T.e.pInfo :=
@@ -7933,7 +7930,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
         cases hir : isRecField V B.obs.flat i nd with
         | none => trivial
         | some t =>
-          obtain ⟨hlt, htele_mf, hl_alen, hl_idxmf, hauxF_ok, hauxT_ok⟩ := hrf i nd t hnd hir
+          obtain ⟨hlt, htele_mf, hl_alen, hl_idxmf, hauxF_ok⟩ := hrf i nd t hnd hir
           obtain ⟨hnPc_t, hnIdx_t, hlvls_t, hek_t⟩ := hct_eq_t t hlt
           refine ⟨(D.hpfNorm_ok i nd hnd).2.2.1, hlt,
             fun d hd => hmf_invPos (htele_mf d hd),
@@ -7944,8 +7941,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
               exact ⟨fun k_fn us_fn hfn => by
                   obtain ⟨h1, h2⟩ := hfn_t k_fn us_fn hfn
                   exact ⟨hek_t ▸ h1, fun φ => (h2 φ).trans (hlv_eval hlvls_t φ).symm⟩,
-                by rw [hnPc_t]; exact htake_t⟩,
-            fun haxT => by simpa only [hek_t] using hauxT_ok (hek_t ▸ haxT)⟩
+                by rw [hnPc_t]; exact htake_t⟩⟩
       · have hc_ge : B.msB.size ≤ c := Nat.le_of_not_lt hc_lt
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, haux_ctors⟩ :=
           haux_cert_all c hc_ge rc hrc
@@ -7957,7 +7953,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
         cases hir : isRecField V B.obs.flat i nd with
         | none => trivial
         | some t =>
-          obtain ⟨hlt, htele_mf, hl_alen, hl_idxmf, hauxF_ok, hauxT_ok⟩ := hrf i nd t hnd hir
+          obtain ⟨hlt, htele_mf, hl_alen, hl_idxmf, hauxF_ok⟩ := hrf i nd t hnd hir
           obtain ⟨hnPc_t, hnIdx_t, hlvls_t, hek_t⟩ := hct_eq_t t hlt
           refine ⟨(D.hpfNorm_ok i nd hnd).2.2.1, hlt,
             fun d hd => hmf_invPos (htele_mf d hd),
@@ -7968,8 +7964,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
               exact ⟨fun k_fn us_fn hfn => by
                   obtain ⟨h1, h2⟩ := hfn_t k_fn us_fn hfn
                   exact ⟨hek_t ▸ h1, fun φ => (h2 φ).trans (hlv_eval hlvls_t φ).symm⟩,
-                by rw [hnPc_t]; exact htake_t⟩,
-            fun haxT => by simpa only [hek_t] using hauxT_ok (hek_t ▸ haxT)⟩
+                by rw [hnPc_t]; exact htake_t⟩⟩
     -- 1. Run `fieldsClassify_recCtorChecked` at `J_false` to obtain `hK53_eqPW`!
     let J_false : JudgementsW .anon := { rulesJW with defeq := fun _ _ _ _ => False }
     have h1_false := Decl.fieldsClassify_recCtorChecked (J := J_false) (env := env) (spec := spec)

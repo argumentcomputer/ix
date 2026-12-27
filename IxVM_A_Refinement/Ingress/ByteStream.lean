@@ -68,7 +68,7 @@ theorem lt_fields_zero_spec {x r : SourceValue F} {h h' : Heap F} {cs : List (Ca
   refine ⟨b.val, hlb, ?_, hr, hh⟩
   rw [hb, ZMod.natCast_zmod_val]
 
-/-! ## `IxByteStream::read_byte_stream_tail` and `IxByteStream::read_byte_stream` -/
+/-! ## `IxByteStream::read_byte_stream` -/
 
 theorem field_ne_of_ne {a b : Nat} (ha : a < 4294967296) (hb : b < 4294967296) (hab : a ≠ b)
     (h : (a : F) = (b : F)) : False :=
@@ -231,8 +231,47 @@ private theorem selectArm_lit_match {n k : Nat} (hn : n < 4294967296) (hk : k < 
     subst heq
     exact MatchesConst.none_inv (MatchesConst.literal (n : F)) nm rfl
 
+private theorem obsStoreCons8_ix {locals : Environment F Nat}
+    {u0 u1 u2 u3 u4 u5 u6 u7 : String} {a0 a1 a2 a3 a4 a5 a6 a7 : UInt8}
+    {tailPtr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {rest : List UInt8}
+    (hu0 : locals.find? (·.1 == u0) = some (u0, bv64 a0))
+    (hu1 : locals.find? (·.1 == u1) = some (u1, bv64 a1))
+    (hu2 : locals.find? (·.1 == u2) = some (u2, bv64 a2))
+    (hu3 : locals.find? (·.1 == u3) = some (u3, bv64 a3))
+    (hu4 : locals.find? (·.1 == u4) = some (u4, bv64 a4))
+    (hu5 : locals.find? (·.1 == u5) = some (u5, bv64 a5))
+    (hu6 : locals.find? (·.1 == u6) = some (u6, bv64 a6))
+    (hu7 : locals.find? (·.1 == u7) = some (u7, bv64 a7))
+    (htail : locals.find? (·.1 == "tail") = some ("tail", tailPtr))
+    (hst : Stream64 h rest tailPtr)
+    (d : ObsExpr W [] locals
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u0,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u1,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u2,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u3,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u4,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u5,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u6,
+      (.store (.construct "Lists::Node" (some [.field]) "Cons" [.var u7, .var "tail"]))]))]))]))]))]))]))]))
+      h r h' cs) :
+    Heap.Extends h h' ∧ ∃ bytes : List UInt8, bytes.length = rest.length + 8 ∧ Stream64 h' bytes r := by
+  have hcons := obsStoreConsVar_ix hu0 d (fun _ _ _ d =>
+    obsStoreConsVar_ix hu1 d (fun _ _ _ d =>
+      obsStoreConsVar_ix hu2 d (fun _ _ _ d =>
+        obsStoreConsVar_ix hu3 d (fun _ _ _ d =>
+          obsStoreConsVar_ix hu4 d (fun _ _ _ d =>
+            obsStoreConsVar_ix hu5 d (fun _ _ _ d =>
+              obsStoreConsVar_ix hu6 d (fun _ _ _ d =>
+                obsStoreConsVar_ix hu7 d (fun rt ht ct dt => by
+                  obtain ⟨lt, rfl, rfl⟩ := dt.var_inv
+                  rw [htail, Option.some.injEq, Prod.mk.injEq] at lt
+                  rcases lt with ⟨_, rfl⟩
+                  exact ⟨Heap.Extends.refl _, rest, rfl, hst⟩))))))))
+  obtain ⟨ext, bytes, hlen, hst'⟩ := hcons
+  exact ⟨ext, bytes, by omega, hst'⟩
+
 /-- **`IxByteStream::read_byte_stream(channel, idx, len)`** builds a stream of exactly `len`
-bytes (8 bytes per loop step, 0..7 byte tails inline). -/
+bytes (32 bytes/row for `len ≥ 32`, 8 bytes/row for `8 ≤ len < 32`, and 0..7 inline). -/
 theorem read_byte_stream_spec : ∀ (n : Nat) {ch idx r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}, n < 4294967296 →
     ObsFn W "IxByteStream::read_byte_stream" [ch, idx, .field (n : F)] h r h' cs →
@@ -343,57 +382,174 @@ theorem read_byte_stream_spec : ∀ (n : Nat) {ch idx r : SourceValue F} {h h' :
     · have hbs := matchPattern_wildcard_inv mt8
       subst hbs
       have hn8 : 8 ≤ n := by omega
-      obtain ⟨_, _, d1⟩ := obsLetHintByte_ix db obsKeyVar_ix
-      obtain ⟨_, _, d2⟩ := obsLetHintByte_ix d1 obsKeyAdd_ix
-      obtain ⟨_, _, d3⟩ := obsLetHintByte_ix d2 obsKeyAdd_ix
-      obtain ⟨_, _, d4⟩ := obsLetHintByte_ix d3 obsKeyAdd_ix
-      obtain ⟨_, _, d5⟩ := obsLetHintByte_ix d4 obsKeyAdd_ix
-      obtain ⟨_, _, d6⟩ := obsLetHintByte_ix d5 obsKeyAdd_ix
-      obtain ⟨_, _, d7⟩ := obsLetHintByte_ix d6 obsKeyAdd_ix
-      obtain ⟨_, _, d8⟩ := obsLetHintByte_ix d7 obsKeyAdd_ix
-      obtain ⟨_, _, _, d9⟩ := obsLetPairU8_ix d8
-      obtain ⟨_, _, _, d10⟩ := obsLetPairU8_ix d9
-      obtain ⟨_, _, _, d11⟩ := obsLetPairU8_ix d10
-      obtain ⟨_, _, _, d12⟩ := obsLetPairU8_ix d11
-      obtain ⟨tailVal, htail, bs_t, _, _, dtail, mtt, dbody, -⟩ := d12.letValue_inv
-      obtain ⟨cvals, _, _, _, cargs, evrec, -⟩ := dtail.call_inv
-      rw [instanceName_plain_some] at evrec
-      obtain ⟨c0, _, _, _, _, rfl, dc0, ca1, -⟩ := cargs.cons_inv
-      obtain ⟨c1, _, _, _, _, rfl, dc1, ca2, -⟩ := ca1.cons_inv
-      obtain ⟨c2, _, _, _, _, rfl, dc2, ca3, -⟩ := ca2.cons_inv
-      obtain ⟨rfl, rfl, rfl⟩ := ca3.nil_inv
-      obtain ⟨_, rfl, rfl⟩ := dc0.var_inv
-      obtain ⟨_, _, _, _, _, d1l, d1r, _, -⟩ := dc1.binary_inv
-      obtain ⟨_, rfl, rfl⟩ := d1l.var_inv
-      obtain ⟨_, rfl, rfl⟩ := d1r.literal_inv
-      obtain ⟨x2, y2, _, _, _, d2l, d2r, op2, -⟩ := dc2.binary_inv
-      obtain ⟨l2, rfl, rfl⟩ := d2l.var_inv
-      have hx2 : x2 = .field (n : F) := by
-        simp at l2; exact l2.symm
-      subst hx2
-      obtain ⟨rfl, rfl, rfl⟩ := d2r.literal_inv
-      simp only [evalBinOp, Except.ok.injEq] at op2
-      subst op2
-      have hsub : ((n : F) - (8 : F)) = ((n - 8 : Nat) : F) := by
-        have : n = (n - 8) + 8 := by omega
-        conv_lhs => rw [this]
-        push_cast; ring
-      rw [hsub] at evrec
-      obtain ⟨ext_rec, rest, hlen_rest, hst_rest⟩ := ih (n - 8) (by omega) (by omega) evrec
-      obtain rfl := matchPattern_bind_inv mtt
-      have hcons := obsStoreConsVar_ix (by simp; rfl) dbody (fun _ _ _ d =>
-        obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-          obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-            obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-              obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-                obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-                  obsStoreConsVar_ix (by simp; rfl) d (fun _ _ _ d =>
-                    obsStoreConsVar_ix (by simp; rfl) d (fun rt ht ct dt => by
-                      obtain ⟨lt, rfl, rfl⟩ := dt.var_inv
-                      simp at lt; subst lt
-                      exact ⟨Heap.Extends.refl _, rest, hlen_rest, hst_rest⟩))))))))
-      obtain ⟨ext_body, bytes, hlen_b, hst_b⟩ := hcons
-      exact ⟨ext_rec.trans ext_body, bytes, by omega, hst_b⟩
+      obtain ⟨vlt, mlt, bs_lt, body_lt, _, _, dlt, sel_lt, db_lt, -⟩ := db.matchValue_inv
+      obtain ⟨_, _, _, _, args_lt, ev_lt, -⟩ := dlt.call_inv
+      rw [instanceName_plain_some] at ev_lt
+      obtain ⟨x0, _, _, _, _, rfl, dx0, a1, -⟩ := args_lt.cons_inv
+      obtain ⟨x1, _, _, _, _, rfl, dx1, a2, -⟩ := a1.cons_inv
+      obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+      obtain ⟨lx0, rfl, rfl⟩ := dx0.var_inv
+      simp at lx0; subst lx0
+      obtain ⟨rfl, rfl, rfl⟩ := dx1.literal_inv
+      obtain ⟨fa, fb, ha, hb, hlt_a, hlt_b, hr_lt, hmlt⟩ := Lib.less_than_fields_spec ev_lt
+      subst hmlt
+      have hfa : fa.val = n := by
+        have := Value.field.inj ha
+        rw [← this, ZMod.val_natCast_of_lt (by show n < 18446744069414584321; omega)]
+      have hfb : fb.val = 32 := by
+        have := Value.field.inj hb
+        rw [← this, show ((32 : F)).val = 32 by decide]
+      rw [hfa, hfb] at hr_lt
+      subst hr_lt
+      rcases selectArm_cons_inv sel_lt with ⟨mt1, rfl⟩ | ⟨nm1, sel_lt2⟩
+      · obtain ⟨_, rfl⟩ := MatchesConst.some_inv (MatchesConst.literal 1) mt1
+        obtain ⟨_, _, d1⟩ := obsLetHintByte_ix db_lt obsKeyVar_ix
+        obtain ⟨_, _, d2⟩ := obsLetHintByte_ix d1 obsKeyAdd_ix
+        obtain ⟨_, _, d3⟩ := obsLetHintByte_ix d2 obsKeyAdd_ix
+        obtain ⟨_, _, d4⟩ := obsLetHintByte_ix d3 obsKeyAdd_ix
+        obtain ⟨_, _, d5⟩ := obsLetHintByte_ix d4 obsKeyAdd_ix
+        obtain ⟨_, _, d6⟩ := obsLetHintByte_ix d5 obsKeyAdd_ix
+        obtain ⟨_, _, d7⟩ := obsLetHintByte_ix d6 obsKeyAdd_ix
+        obtain ⟨_, _, d8⟩ := obsLetHintByte_ix d7 obsKeyAdd_ix
+        obtain ⟨_, _, _, d9⟩ := obsLetPairU8_ix d8
+        obtain ⟨_, _, _, d10⟩ := obsLetPairU8_ix d9
+        obtain ⟨_, _, _, d11⟩ := obsLetPairU8_ix d10
+        obtain ⟨_, _, _, d12⟩ := obsLetPairU8_ix d11
+        obtain ⟨tailVal, htail, bs_t, _, _, dtail, mtt, dbody, -⟩ := d12.letValue_inv
+        obtain ⟨cvals, _, _, _, cargs, evrec, -⟩ := dtail.call_inv
+        rw [instanceName_plain_some] at evrec
+        obtain ⟨c0, _, _, _, _, rfl, dc0, ca1, -⟩ := cargs.cons_inv
+        obtain ⟨c1, _, _, _, _, rfl, dc1, ca2, -⟩ := ca1.cons_inv
+        obtain ⟨c2, _, _, _, _, rfl, dc2, ca3, -⟩ := ca2.cons_inv
+        obtain ⟨rfl, rfl, rfl⟩ := ca3.nil_inv
+        obtain ⟨_, rfl, rfl⟩ := dc0.var_inv
+        obtain ⟨_, _, _, _, _, d1l, d1r, _, -⟩ := dc1.binary_inv
+        obtain ⟨_, rfl, rfl⟩ := d1l.var_inv
+        obtain ⟨_, rfl, rfl⟩ := d1r.literal_inv
+        obtain ⟨x2, y2, _, _, _, d2l, d2r, op2, -⟩ := dc2.binary_inv
+        obtain ⟨l2, rfl, rfl⟩ := d2l.var_inv
+        have hx2 : x2 = .field (n : F) := by simp at l2; exact l2.symm
+        subst hx2
+        obtain ⟨rfl, rfl, rfl⟩ := d2r.literal_inv
+        simp only [evalBinOp, Except.ok.injEq] at op2
+        subst op2
+        have hsub : ((n : F) - (8 : F)) = ((n - 8 : Nat) : F) := by
+          have : n = (n - 8) + 8 := by omega
+          conv_lhs => rw [this]
+          push_cast; ring
+        rw [hsub] at evrec
+        obtain ⟨ext_rec, rest, hlen_rest, hst_rest⟩ := ih (n - 8) (by omega) (by omega) evrec
+        obtain rfl := matchPattern_bind_inv mtt
+        obtain ⟨ext_body, bytes, hlen_b, hst_b⟩ := obsStoreCons8_ix
+          (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+          (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+          rfl hst_rest dbody
+        exact ⟨ext_rec.trans ext_body, bytes, by omega, hst_b⟩
+      · have hne1 := MatchesConst.none_inv (MatchesConst.literal 1) nm1
+        have hn32 : 32 ≤ n := by
+          by_contra hlt
+          simp only [show n < 32 by omega, ↓reduceIte] at hne1
+          exact hne1 rfl
+        rcases selectArm_cons_inv sel_lt2 with ⟨mt2, rfl⟩ | ⟨nm2, _⟩
+        · have hbs2 := matchPattern_wildcard_inv mt2
+          subst hbs2
+          obtain ⟨_, _, d1⟩ := obsLetHintByte_ix db_lt obsKeyVar_ix
+          obtain ⟨_, _, d2⟩ := obsLetHintByte_ix d1 obsKeyAdd_ix
+          obtain ⟨_, _, d3⟩ := obsLetHintByte_ix d2 obsKeyAdd_ix
+          obtain ⟨_, _, d4⟩ := obsLetHintByte_ix d3 obsKeyAdd_ix
+          obtain ⟨_, _, d5⟩ := obsLetHintByte_ix d4 obsKeyAdd_ix
+          obtain ⟨_, _, d6⟩ := obsLetHintByte_ix d5 obsKeyAdd_ix
+          obtain ⟨_, _, d7⟩ := obsLetHintByte_ix d6 obsKeyAdd_ix
+          obtain ⟨_, _, d8⟩ := obsLetHintByte_ix d7 obsKeyAdd_ix
+          obtain ⟨_, _, d9⟩ := obsLetHintByte_ix d8 obsKeyAdd_ix
+          obtain ⟨_, _, d10⟩ := obsLetHintByte_ix d9 obsKeyAdd_ix
+          obtain ⟨_, _, d11⟩ := obsLetHintByte_ix d10 obsKeyAdd_ix
+          obtain ⟨_, _, d12⟩ := obsLetHintByte_ix d11 obsKeyAdd_ix
+          obtain ⟨_, _, d13⟩ := obsLetHintByte_ix d12 obsKeyAdd_ix
+          obtain ⟨_, _, d14⟩ := obsLetHintByte_ix d13 obsKeyAdd_ix
+          obtain ⟨_, _, d15⟩ := obsLetHintByte_ix d14 obsKeyAdd_ix
+          obtain ⟨_, _, d16⟩ := obsLetHintByte_ix d15 obsKeyAdd_ix
+          obtain ⟨_, _, d17⟩ := obsLetHintByte_ix d16 obsKeyAdd_ix
+          obtain ⟨_, _, d18⟩ := obsLetHintByte_ix d17 obsKeyAdd_ix
+          obtain ⟨_, _, d19⟩ := obsLetHintByte_ix d18 obsKeyAdd_ix
+          obtain ⟨_, _, d20⟩ := obsLetHintByte_ix d19 obsKeyAdd_ix
+          obtain ⟨_, _, d21⟩ := obsLetHintByte_ix d20 obsKeyAdd_ix
+          obtain ⟨_, _, d22⟩ := obsLetHintByte_ix d21 obsKeyAdd_ix
+          obtain ⟨_, _, d23⟩ := obsLetHintByte_ix d22 obsKeyAdd_ix
+          obtain ⟨_, _, d24⟩ := obsLetHintByte_ix d23 obsKeyAdd_ix
+          obtain ⟨_, _, d25⟩ := obsLetHintByte_ix d24 obsKeyAdd_ix
+          obtain ⟨_, _, d26⟩ := obsLetHintByte_ix d25 obsKeyAdd_ix
+          obtain ⟨_, _, d27⟩ := obsLetHintByte_ix d26 obsKeyAdd_ix
+          obtain ⟨_, _, d28⟩ := obsLetHintByte_ix d27 obsKeyAdd_ix
+          obtain ⟨_, _, d29⟩ := obsLetHintByte_ix d28 obsKeyAdd_ix
+          obtain ⟨_, _, d30⟩ := obsLetHintByte_ix d29 obsKeyAdd_ix
+          obtain ⟨_, _, d31⟩ := obsLetHintByte_ix d30 obsKeyAdd_ix
+          obtain ⟨_, _, d32⟩ := obsLetHintByte_ix d31 obsKeyAdd_ix
+          obtain ⟨_, _, _, d33⟩ := obsLetPairU8_ix d32
+          obtain ⟨_, _, _, d34⟩ := obsLetPairU8_ix d33
+          obtain ⟨_, _, _, d35⟩ := obsLetPairU8_ix d34
+          obtain ⟨_, _, _, d36⟩ := obsLetPairU8_ix d35
+          obtain ⟨_, _, _, d37⟩ := obsLetPairU8_ix d36
+          obtain ⟨_, _, _, d38⟩ := obsLetPairU8_ix d37
+          obtain ⟨_, _, _, d39⟩ := obsLetPairU8_ix d38
+          obtain ⟨_, _, _, d40⟩ := obsLetPairU8_ix d39
+          obtain ⟨_, _, _, d41⟩ := obsLetPairU8_ix d40
+          obtain ⟨_, _, _, d42⟩ := obsLetPairU8_ix d41
+          obtain ⟨_, _, _, d43⟩ := obsLetPairU8_ix d42
+          obtain ⟨_, _, _, d44⟩ := obsLetPairU8_ix d43
+          obtain ⟨_, _, _, d45⟩ := obsLetPairU8_ix d44
+          obtain ⟨_, _, _, d46⟩ := obsLetPairU8_ix d45
+          obtain ⟨_, _, _, d47⟩ := obsLetPairU8_ix d46
+          obtain ⟨_, _, _, d48⟩ := obsLetPairU8_ix d47
+          obtain ⟨tailVal, htail, bs_t, _, _, dtail, mtt, dbody1, -⟩ := d48.letValue_inv
+          obtain ⟨cvals, _, _, _, cargs, evrec, -⟩ := dtail.call_inv
+          rw [instanceName_plain_some] at evrec
+          obtain ⟨c0, _, _, _, _, rfl, dc0, ca1, -⟩ := cargs.cons_inv
+          obtain ⟨c1, _, _, _, _, rfl, dc1, ca2, -⟩ := ca1.cons_inv
+          obtain ⟨c2, _, _, _, _, rfl, dc2, ca3, -⟩ := ca2.cons_inv
+          obtain ⟨rfl, rfl, rfl⟩ := ca3.nil_inv
+          obtain ⟨_, rfl, rfl⟩ := dc0.var_inv
+          obtain ⟨_, _, _, _, _, d1l, d1r, _, -⟩ := dc1.binary_inv
+          obtain ⟨_, rfl, rfl⟩ := d1l.var_inv
+          obtain ⟨_, rfl, rfl⟩ := d1r.literal_inv
+          obtain ⟨x2, y2, _, _, _, d2l, d2r, op2, -⟩ := dc2.binary_inv
+          obtain ⟨l2, rfl, rfl⟩ := d2l.var_inv
+          have hx2 : x2 = .field (n : F) := by simp at l2; exact l2.symm
+          subst hx2
+          obtain ⟨rfl, rfl, rfl⟩ := d2r.literal_inv
+          simp only [evalBinOp, Except.ok.injEq] at op2
+          subst op2
+          have hsub : ((n : F) - (32 : F)) = ((n - 32 : Nat) : F) := by
+            have : n = (n - 32) + 32 := by omega
+            conv_lhs => rw [this]
+            push_cast; ring
+          rw [hsub] at evrec
+          obtain ⟨ext_rec, rest0, hlen_r0, hst_r0⟩ := ih (n - 32) (by omega) (by omega) evrec
+          obtain rfl := matchPattern_bind_inv mtt
+          obtain ⟨t1Val, ht1, _, _, _, dt1, mtt1, dbody2, -⟩ := dbody1.letValue_inv
+          obtain ⟨ext1, rest1, hlen_r1, hst_r1⟩ := obsStoreCons8_ix
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            rfl hst_r0 dt1
+          obtain rfl := matchPattern_bind_inv mtt1
+          obtain ⟨t2Val, ht2, _, _, _, dt2, mtt2, dbody3, -⟩ := dbody2.letValue_inv
+          obtain ⟨ext2, rest2, hlen_r2, hst_r2⟩ := obsStoreCons8_ix
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            rfl hst_r1 dt2
+          obtain rfl := matchPattern_bind_inv mtt2
+          obtain ⟨t3Val, ht3, _, _, _, dt3, mtt3, dbody4, -⟩ := dbody3.letValue_inv
+          obtain ⟨ext3, rest3, hlen_r3, hst_r3⟩ := obsStoreCons8_ix
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            rfl hst_r2 dt3
+          obtain rfl := matchPattern_bind_inv mtt3
+          obtain ⟨ext4, bytes, hlen_b, hst_b⟩ := obsStoreCons8_ix
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl)
+            rfl hst_r3 dbody4
+          exact ⟨(((ext_rec.trans ext1).trans ext2).trans ext3).trans ext4, bytes, by omega, hst_b⟩
+        · exact (matchPattern_wildcard_none nm2).elim
     · exact (matchPattern_wildcard_none nm8).elim
 
 /-- **`IxByteStream::read_finite_byte_stream(channel, idx, len)`** returns a stream of `len`

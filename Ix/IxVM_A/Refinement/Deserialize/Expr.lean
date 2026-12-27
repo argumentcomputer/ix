@@ -78,7 +78,8 @@ private theorem deserializeExpr_arm2_ref {bytes : List UInt8} {i n1 : Nat} {t : 
       (.letValue (.tuple [.bind "ref_idx", .bind "s2"])
         (.call "IxonDeserialize::get_tagn0" (some []) [.var "s"])
         (.letValue (.tuple [.bind "univ_list", .bind "s3"])
-          (.call "IxonDeserialize::get_u64_list" (some []) [.var "s2", .var "size"])
+          (.call "IxonDeserialize::get_u64_list_f" (some [])
+            [.var "s2", .call "UInt64::to_field" (some []) [.var "size"]])
           (.tuple
             [.store (.construct "Ixon::Expr" (some []) "Ref" [.var "ref_idx", .var "univ_list"]),
              .var "s3"]))) m24 r h') :
@@ -105,15 +106,20 @@ private theorem deserializeExpr_arm2_ref {bytes : List UInt8} {i n1 : Nat} {t : 
     beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at l62
   rcases l62 with ⟨_, rfl⟩
   obtain ⟨v63, vs64, m65, rfl, d66, args67⟩ := args61.cons_inv
-  obtain ⟨l68, rfl⟩ := d66.var_inv
+  obtain ⟨vs66, m66, args66, callee66⟩ := d66.call_inv
+  obtain ⟨v66a, vs66b, m66c, rfl, d66a, args66b⟩ := args66.cons_inv
+  obtain ⟨l68, rfl⟩ := d66a.var_inv
   simp only [List.cons_append, List.nil_append, List.find?_cons,
     show ("ref_idx" == "size") = false by decide,
     show ("s2" == "size") = false by decide, hsize, Option.some.injEq, Prod.mk.injEq] at l68
   rcases l68 with ⟨_, rfl⟩
+  obtain ⟨rfl, rfl⟩ := args66b.nil_inv
+  rw [instanceName_plain_some] at callee66
+  obtain ⟨hlt_sz, rfl, rfl⟩ := u64ToField_refines t.value.toNat_lt callee66
   obtain ⟨rfl, rfl⟩ := args67.nil_inv
   rw [instanceName_plain_some] at callee56
   obtain ⟨ext1, univIdxs, n3, listPtr, restPtr3, hprog3, hok3, hlen3, rfl, listRep, hrep3⟩ :=
-    getU64List_progress t.value.toNat t.value.toNat_lt hrep2 callee56
+    getU64ListF_progress t.value.toNat hlt_sz hrep2 callee56
   obtain rfl := matchPattern_tuple2_bind rfl mt51
   obtain ⟨vs69, args70, rfl⟩ := d52.tuple_inv
   obtain ⟨v71, vs72, m73, rfl, d74, args75⟩ := args70.cons_inv
@@ -172,7 +178,8 @@ private theorem deserializeExpr_arm3_rec {bytes : List UInt8} {i n1 : Nat} {t : 
       (.letValue (.tuple [.bind "rec_idx", .bind "s2"])
         (.call "IxonDeserialize::get_tagn0" (some []) [.var "s"])
         (.letValue (.tuple [.bind "univ_list", .bind "s3"])
-          (.call "IxonDeserialize::get_u64_list" (some []) [.var "s2", .var "size"])
+          (.call "IxonDeserialize::get_u64_list_f" (some [])
+            [.var "s2", .call "UInt64::to_field" (some []) [.var "size"]])
           (.tuple
             [.store (.construct "Ixon::Expr" (some []) "Rec" [.var "rec_idx", .var "univ_list"]),
              .var "s3"]))) m24 r h') :
@@ -199,15 +206,20 @@ private theorem deserializeExpr_arm3_rec {bytes : List UInt8} {i n1 : Nat} {t : 
     beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at l62
   rcases l62 with ⟨_, rfl⟩
   obtain ⟨v63, vs64, m65, rfl, d66, args67⟩ := args61.cons_inv
-  obtain ⟨l68, rfl⟩ := d66.var_inv
+  obtain ⟨vs66, m66, args66, callee66⟩ := d66.call_inv
+  obtain ⟨v66a, vs66b, m66c, rfl, d66a, args66b⟩ := args66.cons_inv
+  obtain ⟨l68, rfl⟩ := d66a.var_inv
   simp only [List.cons_append, List.nil_append, List.find?_cons,
     show ("rec_idx" == "size") = false by decide,
     show ("s2" == "size") = false by decide, hsize, Option.some.injEq, Prod.mk.injEq] at l68
   rcases l68 with ⟨_, rfl⟩
+  obtain ⟨rfl, rfl⟩ := args66b.nil_inv
+  rw [instanceName_plain_some] at callee66
+  obtain ⟨hlt_sz, rfl, rfl⟩ := u64ToField_refines t.value.toNat_lt callee66
   obtain ⟨rfl, rfl⟩ := args67.nil_inv
   rw [instanceName_plain_some] at callee56
   obtain ⟨ext1, univIdxs, n3, listPtr, restPtr3, hprog3, hok3, hlen3, rfl, listRep, hrep3⟩ :=
-    getU64List_progress t.value.toNat t.value.toNat_lt hrep2 callee56
+    getU64ListF_progress t.value.toNat hlt_sz hrep2 callee56
   obtain rfl := matchPattern_tuple2_bind rfl mt51
   obtain ⟨vs69, args70, rfl⟩ := d52.tuple_inv
   obtain ⟨v71, vs72, m73, rfl, d74, args75⟩ := args70.cons_inv
@@ -360,23 +372,24 @@ private theorem deserializeExpr_arm7_app {bytes : List UInt8} {i n1 : Nat} {t : 
     (hsize : locals.find? (·.1 == "size") = some ("size", u64Value t.value.toNat))
     (hs : locals.find? (·.1 == "s") = some ("s", restPtr1))
     (d29 : EvalExpr W [] locals
-      (.letValue .wildcard
-        (.builtin (.assertEq { message := some "App with zero arguments" })
-          [.call "UInt64::is_zero" (some []) [.var "size"], .literal 0])
-        (.letValue (.tuple [.bind "func", .bind "s2"])
-          (.call "IxonDeserialize::get_expr" (some []) [.var "s"])
-          (.matchValue (.load (.var "func"))
-            [(.construct (.named "Ixon::Expr" []) "App" [.wildcard, .wildcard],
-              .letValue .wildcard
-                (.builtin (.assertEq { message := some "non-canonical application telescope" })
-                  [.literal 0, .literal 1])
-                (.call "IxonDeserialize::get_app_telescope" (some [])
-                  [.var "func", .var "s2", .var "size"])),
-             (.wildcard,
-              .call "IxonDeserialize::get_app_telescope" (some [])
-                [.var "func", .var "s2", .var "size"])]))) m24 r h') :
+      (.letValue (.bind "n") (.call "UInt64::to_field" (some []) [.var "size"])
+        (.letValue .wildcard
+          (.builtin (.assertEq { message := some "App with zero arguments" })
+            [.call "Fields::is_zero" (some []) [.var "n"], .literal 0])
+          (.letValue (.tuple [.bind "func", .bind "s2"])
+            (.call "IxonDeserialize::get_expr" (some []) [.var "s"])
+            (.matchValue (.load (.var "func"))
+              [(.construct (.named "Ixon::Expr" []) "App" [.wildcard, .wildcard],
+                .letValue .wildcard
+                  (.builtin (.assertEq { message := some "non-canonical application telescope" })
+                    [.literal 0, .literal 1])
+                  (.call "IxonDeserialize::get_app_telescope" (some [])
+                    [.var "func", .var "s2", .var "n"])),
+               (.wildcard,
+                .call "IxonDeserialize::get_app_telescope" (some [])
+                  [.var "func", .var "s2", .var "n"])])))) m24 r h') :
     ExprPost bytes i m24 h' r := by
-  obtain ⟨hsz_ne0, d30⟩ := evalExpr_assert_u64_nonZero t.value.toNat_lt hsize d29
+  obtain ⟨hlt_sz, hsz_ne0, d30⟩ := evalExpr_let_u64_to_field_nonZero t.value.toNat_lt hsize d29
   have htval_ne0 : (t.value == 0) = false := by
     simp only [beq_eq_false_iff_ne]
     intro h0
@@ -385,7 +398,9 @@ private theorem deserializeExpr_arm7_app {bytes : List UInt8} {i n1 : Nat} {t : 
   obtain ⟨vs37, m38, args39, callee40⟩ := d34.call_inv
   obtain ⟨v41, vs42, m43, rfl, d44, args45⟩ := args39.cons_inv
   obtain ⟨l46, rfl⟩ := d44.var_inv
-  rw [hs, Option.some.injEq, Prod.mk.injEq] at l46; rcases l46 with ⟨_, rfl⟩
+  simp only [List.find?_cons, show ("n" == "s") = false by decide, hs, Option.some.injEq,
+    Prod.mk.injEq] at l46
+  rcases l46 with ⟨_, rfl⟩
   obtain ⟨rfl, rfl⟩ := args45.nil_inv
   rw [instanceName_plain_some] at callee40
   obtain ⟨ext1, base, n2, basePtr, restPtr2, hn2_pos, hdrop_lt2, hfuel_base, rfl, baseRep, hrep2⟩ :=
@@ -408,15 +423,16 @@ private theorem deserializeExpr_arm7_app {bytes : List UInt8} {i n1 : Nat} {t : 
   obtain ⟨v66, vs67, m68, rfl, d69, args70⟩ := args64.cons_inv
   obtain ⟨l71, rfl⟩ := d69.var_inv
   simp only [List.cons_append, List.nil_append, List.find?_cons,
-    show ("func" == "size") = false by decide,
-    show ("s2" == "size") = false by decide, hsize, Option.some.injEq, Prod.mk.injEq] at l71
+    show ("func" == "n") = false by decide,
+    show ("s2" == "n") = false by decide, beq_self_eq_true, Option.some.injEq,
+    Prod.mk.injEq] at l71
   rcases l71 with ⟨_, rfl⟩
   obtain ⟨rfl, rfl⟩ := args70.nil_inv
   rw [instanceName_plain_some] at callee53
   have hIH2 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n1 + n2)).length + 1) :=
     hIH1.mono (by omega)
   obtain ⟨ext2, resExpr, n3, resPtr, restPtr3, hprog3, hfuel_args, rfl, resRep, hrep3⟩ :=
-    getAppTelescope_refines_at_of_ih t.value.toNat t.value.toNat_lt hIH2 baseRep hrep2 callee53
+    getAppTelescope_refines_at_of_ih t.value.toNat (by omega) hlt_sz hIH2 baseRep hrep2 callee53
   rw [show i + n1 + n2 + n3 = i + (n1 + n2 + n3) by omega] at hprog3 hrep3
   refine ⟨ext1.trans ext2, resExpr, n1 + n2 + n3, resPtr, restPtr3,
     by omega, by omega, fun fuel hfuel => ?_, rfl, resRep, hrep3⟩
@@ -446,13 +462,14 @@ private theorem deserializeExpr_arm8_lam {bytes : List UInt8} {i n1 : Nat} {t : 
     (hsize : locals.find? (·.1 == "size") = some ("size", u64Value t.value.toNat))
     (hs : locals.find? (·.1 == "s") = some ("s", restPtr1))
     (d29 : EvalExpr W [] locals
-      (.letValue .wildcard
-        (.builtin (.assertEq { message := some "Lam with zero binders" })
-          [.call "UInt64::is_zero" (some []) [.var "size"], .literal 0])
-        (.call "IxonDeserialize::get_lam_telescope" (some []) [.var "s", .var "size"]))
+      (.letValue (.bind "n") (.call "UInt64::to_field" (some []) [.var "size"])
+        (.letValue .wildcard
+          (.builtin (.assertEq { message := some "Lam with zero binders" })
+            [.call "Fields::is_zero" (some []) [.var "n"], .literal 0])
+          (.call "IxonDeserialize::get_lam_telescope" (some []) [.var "s", .var "n"])))
       m24 r h') :
     ExprPost bytes i m24 h' r := by
-  obtain ⟨hsz_ne0, d30⟩ := evalExpr_assert_u64_nonZero t.value.toNat_lt hsize d29
+  obtain ⟨hlt_sz, hsz_ne0, d30⟩ := evalExpr_let_u64_to_field_nonZero t.value.toNat_lt hsize d29
   have htval_ne0 : (t.value == 0) = false := by
     simp only [beq_eq_false_iff_ne]
     intro h0
@@ -460,15 +477,18 @@ private theorem deserializeExpr_arm8_lam {bytes : List UInt8} {i n1 : Nat} {t : 
   obtain ⟨vs31, m32, args33, callee34⟩ := d30.call_inv
   obtain ⟨v35, vs36, m37, rfl, d38, args39⟩ := args33.cons_inv
   obtain ⟨l40, rfl⟩ := d38.var_inv
-  rw [hs, Option.some.injEq, Prod.mk.injEq] at l40; rcases l40 with ⟨_, rfl⟩
+  simp only [List.find?_cons, show ("n" == "s") = false by decide, hs, Option.some.injEq,
+    Prod.mk.injEq] at l40
+  rcases l40 with ⟨_, rfl⟩
   obtain ⟨v41, vs42, m43, rfl, d44, args45⟩ := args39.cons_inv
   obtain ⟨l46, rfl⟩ := d44.var_inv
-  rw [hsize, Option.some.injEq, Prod.mk.injEq] at l46; rcases l46 with ⟨_, rfl⟩
+  simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at l46
+  rcases l46 with ⟨_, rfl⟩
   obtain ⟨rfl, rfl⟩ := args45.nil_inv
   rw [instanceName_plain_some] at callee34
   obtain ⟨ext1, binders, bodyExpr, nb, n2, resPtr, restPtr2,
       hn2_pos, hprog2, hne_lam, hfuel_lam, rfl, resRep, hrep2⟩ :=
-    getLamTelescope_refines_at_of_ih t.value.toNat t.value.toNat_lt hIH1 hrep1 callee34
+    getLamTelescope_refines_at_of_ih t.value.toNat hlt_sz hIH1 hrep1 callee34
   rw [show i + n1 + n2 = i + (n1 + n2) by omega] at hprog2 hrep2
   refine ⟨ext1, binders.foldr (fun ty result => .lam ty result) bodyExpr,
     n1 + n2, resPtr, restPtr2,
@@ -495,13 +515,14 @@ private theorem deserializeExpr_arm9_all {bytes : List UInt8} {i n1 : Nat} {t : 
     (hsize : locals.find? (·.1 == "size") = some ("size", u64Value t.value.toNat))
     (hs : locals.find? (·.1 == "s") = some ("s", restPtr1))
     (d29 : EvalExpr W [] locals
-      (.letValue .wildcard
-        (.builtin (.assertEq { message := some "All with zero binders" })
-          [.call "UInt64::is_zero" (some []) [.var "size"], .literal 0])
-        (.call "IxonDeserialize::get_all_telescope" (some []) [.var "s", .var "size"]))
+      (.letValue (.bind "n") (.call "UInt64::to_field" (some []) [.var "size"])
+        (.letValue .wildcard
+          (.builtin (.assertEq { message := some "All with zero binders" })
+            [.call "Fields::is_zero" (some []) [.var "n"], .literal 0])
+          (.call "IxonDeserialize::get_all_telescope" (some []) [.var "s", .var "n"])))
       m24 r h') :
     ExprPost bytes i m24 h' r := by
-  obtain ⟨hsz_ne0, d30⟩ := evalExpr_assert_u64_nonZero t.value.toNat_lt hsize d29
+  obtain ⟨hlt_sz, hsz_ne0, d30⟩ := evalExpr_let_u64_to_field_nonZero t.value.toNat_lt hsize d29
   have htval_ne0 : (t.value == 0) = false := by
     simp only [beq_eq_false_iff_ne]
     intro h0
@@ -509,15 +530,18 @@ private theorem deserializeExpr_arm9_all {bytes : List UInt8} {i n1 : Nat} {t : 
   obtain ⟨vs31, m32, args33, callee34⟩ := d30.call_inv
   obtain ⟨v35, vs36, m37, rfl, d38, args39⟩ := args33.cons_inv
   obtain ⟨l40, rfl⟩ := d38.var_inv
-  rw [hs, Option.some.injEq, Prod.mk.injEq] at l40; rcases l40 with ⟨_, rfl⟩
+  simp only [List.find?_cons, show ("n" == "s") = false by decide, hs, Option.some.injEq,
+    Prod.mk.injEq] at l40
+  rcases l40 with ⟨_, rfl⟩
   obtain ⟨v41, vs42, m43, rfl, d44, args45⟩ := args39.cons_inv
   obtain ⟨l46, rfl⟩ := d44.var_inv
-  rw [hsize, Option.some.injEq, Prod.mk.injEq] at l46; rcases l46 with ⟨_, rfl⟩
+  simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at l46
+  rcases l46 with ⟨_, rfl⟩
   obtain ⟨rfl, rfl⟩ := args45.nil_inv
   rw [instanceName_plain_some] at callee34
   obtain ⟨ext1, binders, bodyExpr, nb, n2, resPtr, restPtr2,
       hn2_pos, hprog2, hne_all, hfuel_all, rfl, resRep, hrep2⟩ :=
-    getAllTelescope_refines_at_of_ih t.value.toNat t.value.toNat_lt hIH1 hrep1 callee34
+    getAllTelescope_refines_at_of_ih t.value.toNat hlt_sz hIH1 hrep1 callee34
   rw [show i + n1 + n2 = i + (n1 + n2) by omega] at hprog2 hrep2
   refine ⟨ext1, binders.foldr (fun ty result => .all ty result) bodyExpr,
     n1 + n2, resPtr, restPtr2,
@@ -573,6 +597,18 @@ private theorem deserializeExpr_arm10_let {bytes : List UInt8} {i n1 : Nat} {t :
   simp only [bind, EStateM.bind] at hlet_ok
   exact hlet_ok
 
+private theorem sourceFunction_prepare_of_same_params
+    {enums : String → Option Aiur.EnumDecl}
+    {f1 f2 : SourceFunction F} {args : List (SourceValue F)} {res}
+    (h : SourceFunction.prepare enums f1 args = .ok res)
+    (hp : f1.params = f2.params) :
+    SourceFunction.prepare enums f2 args =
+      .ok (f2.types, (f2.params.map Prod.fst).zip args, f2.body) := by
+  simp only [SourceFunction.prepare, hp] at h ⊢
+  split at h
+  · rename_i hc; simp [hc]
+  · cases h
+
 /-- **Every terminating derivation of `IxonDeserialize::get_expr` at reader
 offset `i`** refines `Ixon.getExprFuel fuel` for every `fuel > (bytes.drop i).length`,
 extending the heap with a `RepExpr` pointer and advancing the stream by `n > 0`
@@ -600,22 +636,171 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
   intro m
   induction m using Nat.strong_induction_on with
   | _ m ih =>
-  intro i stream r h h' hm rep ev
+  intro i stream r h0 h' hm rep ev
   have body := ev.function_inv IxVM_A.IxonDeserialize.get_expr.lookup
     (by simp [IxVM_A.IxonDeserialize.get_expr, ControlLower.hasControl])
   simp only [IxVM_A.IxonDeserialize.get_expr] at body
-  obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-  obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-  obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-  obtain ⟨l15, rfl⟩ := d13.var_inv
-  simp only [List.map, List.zip] at l15
-  have l15' : v10 = stream := by
-    change some ("stream", stream) = some ("stream", v10) at l15
-    exact (Prod.mk.inj (Option.some.inj l15)).2.symm
-  subst l15'
-  obtain ⟨rfl, rfl⟩ := args14.nil_inv
-  rw [instanceName_plain_some] at callee9
-  obtain ⟨rfl, t, n1, restPtr1, hok_drop, hrep1, rfl⟩ := getTagN4_refines rep callee9
+  -- Unpack the inlined `get_tagn4` header prefix and reconstruct `EvalFn W "IxonDeserialize::get_tagn4"`
+  obtain ⟨v_cell, m_c, bs_c, d_ld, mt_c, d_after_ld⟩ := body.letValue_inv
+  obtain ⟨p_st, d_stvar, hld_st⟩ := d_ld.load_inv
+  obtain ⟨l_st, hm_c⟩ := d_stvar.var_inv
+  subst m_c
+  simp at l_st; subst l_st
+  obtain ⟨ys_c, hv_cell, hlen_c, ml_c⟩ := matchPattern_construct_inv mt_c
+  rcases ys_c with _ | ⟨v_byte, _ | ⟨v_s0, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen_c
+  simp only [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure,
+    Except.ok.injEq, Option.some.injEq] at ml_c
+  subst ml_c
+  obtain ⟨v_bits, m_b, bs_b, d_bd, mt_b, d_after_bd⟩ := d_after_ld.letValue_inv
+  obtain ⟨_, m_bd1, args_bd, callee_bd⟩ := d_bd.call_inv
+  obtain ⟨_, _, m_bd0, rfl, d_bvar, args_bd1⟩ := args_bd.cons_inv
+  obtain ⟨l_byte, hm_bd0⟩ := d_bvar.var_inv
+  subst m_bd0
+  simp only [List.cons_append, List.find?_cons, beq_self_eq_true, Option.some.injEq,
+    Prod.mk.injEq] at l_byte
+  rcases l_byte with ⟨_, rfl⟩
+  obtain ⟨rfl, hm_bd1⟩ := args_bd1.nil_inv
+  subst m_bd1
+  obtain ⟨ys_b, hv_bits, hlen_b, ml_b⟩ := matchPattern_array_inv mt_b
+  rcases ys_b with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, _ | ⟨_, _⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp at hlen_b
+  simp only [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure,
+    Except.ok.injEq, Option.some.injEq] at ml_b
+  subst ml_b
+  obtain ⟨v_flag, m_f, bs_f, d_fl, mt_f, d_after_fl⟩ := d_after_bd.letValue_inv
+  obtain ⟨fl_a, fl_t3, _, d_fl2, d_flt3, op_fl3⟩ := d_fl.binary_inv
+  obtain ⟨fl_b, fl_t2, _, d_fl1, d_flt2, op_fl2⟩ := d_fl2.binary_inv
+  obtain ⟨fl_b4, fl_t1, _, d_flb4, d_flt1, op_fl1⟩ := d_fl1.binary_inv
+  obtain ⟨l_b4, rfl⟩ := d_flb4.var_inv; simp at l_b4; subst l_b4
+  obtain ⟨c2, v_b5, _, d_c2, d_b5, op_t1⟩ := d_flt1.binary_inv
+  obtain ⟨rfl, rfl⟩ := d_c2.literal_inv
+  obtain ⟨l_b5, rfl⟩ := d_b5.var_inv; simp at l_b5; subst l_b5
+  obtain ⟨c4, v_b6, _, d_c4, d_b6, op_t2⟩ := d_flt2.binary_inv
+  obtain ⟨rfl, rfl⟩ := d_c4.literal_inv
+  obtain ⟨l_b6, rfl⟩ := d_b6.var_inv; simp at l_b6; subst l_b6
+  obtain ⟨c8, v_b7, _, d_c8, d_b7, op_t3⟩ := d_flt3.binary_inv
+  obtain ⟨rfl, rfl⟩ := d_c8.literal_inv
+  obtain ⟨l_b7, rfl⟩ := d_b7.var_inv; simp at l_b7; subst l_b7
+  rw [matchPattern_bind] at mt_f
+  simp only [Except.ok.injEq, Option.some.injEq] at mt_f; subst mt_f
+  obtain ⟨v_low, m_l, bs_l, d_lo, mt_l, d_after_lo⟩ := d_after_fl.letValue_inv
+  obtain ⟨lo_a, lo_t2, _, d_lo1, d_lot2, op_lo2⟩ := d_lo.binary_inv
+  obtain ⟨lo_b0, lo_t1, _, d_lob0, d_lot1, op_lo1⟩ := d_lo1.binary_inv
+  obtain ⟨l_b0, rfl⟩ := d_lob0.var_inv; simp at l_b0; subst l_b0
+  obtain ⟨c2', v_b1, _, d_c2', d_b1, op_lt1⟩ := d_lot1.binary_inv
+  obtain ⟨rfl, rfl⟩ := d_c2'.literal_inv
+  obtain ⟨l_b1, rfl⟩ := d_b1.var_inv; simp at l_b1; subst l_b1
+  obtain ⟨c4', v_b2, _, d_c4', d_b2, op_lt2⟩ := d_lot2.binary_inv
+  obtain ⟨rfl, rfl⟩ := d_c4'.literal_inv
+  obtain ⟨l_b2, rfl⟩ := d_b2.var_inv; simp at l_b2; subst l_b2
+  rw [matchPattern_bind] at mt_l
+  simp only [Except.ok.injEq, Option.some.injEq] at mt_l; subst mt_l
+  obtain ⟨v_sz_s, m_s, bs_s, d_szs, mt_s, d_match⟩ := d_after_lo.letValue_inv
+  obtain ⟨ys_s, hv_szs, hlen_s, ml_s⟩ := matchPattern_tuple_inv mt_s
+  rcases ys_s with _ | ⟨v_size, _ | ⟨v_rest, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen_s
+  simp only [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure,
+    Except.ok.injEq, Option.some.injEq] at ml_s
+  subst ml_s
+  subst hv_szs
+  have htag4 : EvalFn W "IxonDeserialize::get_tagn4" [stream] h0
+      (.tuple [.tuple [v_flag, v_size], v_rest]) m_s := by
+    refine EvalFn.intro (types := []) (locals := [("stream", stream)])
+      (expr := IxVM_A.IxonDeserialize.get_tagn4.body) ?_ ?_
+    · have hpe : ∃ res, W.prepare "IxonDeserialize::get_expr" [stream] = .ok res := by
+        cases ev with | intro hp _ | returned hp _ => exact ⟨_, hp⟩
+      obtain ⟨_, hpe⟩ := hpe
+      have hlk1 := IxVM_A.IxonDeserialize.get_expr.lookup
+      have hlk2 := IxVM_A.IxonDeserialize.get_tagn4.lookup
+      change IxVM_A.source.program.sourceFunction? "IxonDeserialize::get_expr" = _ at hlk1
+      change IxVM_A.source.program.sourceFunction? "IxonDeserialize::get_tagn4" = _ at hlk2
+      dsimp only [W, Source.world, sourceWorld] at hpe ⊢
+      rw [hlk1] at hpe
+      rw [hlk2]
+      dsimp only at hpe ⊢
+      exact sourceFunction_prepare_of_same_params hpe rfl
+    · simp only [IxVM_A.IxonDeserialize.get_tagn4]
+      refine EvalExpr.letValue (bindings := [("byte", v_byte), ("s", v_s0)])
+        (EvalExpr.load (EvalExpr.var (by simp)) hld_st)
+        (by rw [hv_cell, matchPattern_construct]; simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure]) ?_
+      refine EvalExpr.letValue
+        (bindings := [("b0", b0), ("b1", b1), ("b2", b2), ("b3", b3), ("b4", b4), ("b5", b5), ("b6", b6), ("b7", b7)])
+        (EvalExpr.call (.cons (EvalExpr.var (by simp)) .nil) callee_bd)
+        (by rw [hv_bits, matchPattern_array]; simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure]) ?_
+      refine EvalExpr.letValue (bindings := [("flag", v_flag)])
+        (EvalExpr.binary
+          (EvalExpr.binary
+            (EvalExpr.binary (EvalExpr.var (by simp))
+              (EvalExpr.binary .literal (EvalExpr.var (by simp)) op_t1) op_fl1)
+            (EvalExpr.binary .literal (EvalExpr.var (by simp)) op_t2) op_fl2)
+          (EvalExpr.binary .literal (EvalExpr.var (by simp)) op_t3) op_fl3)
+        (by simp [matchPattern_bind]) ?_
+      refine EvalExpr.letValue (bindings := [("low", v_low)])
+        (EvalExpr.binary
+          (EvalExpr.binary (EvalExpr.var (by simp))
+            (EvalExpr.binary .literal (EvalExpr.var (by simp)) op_lt1) op_lo1)
+          (EvalExpr.binary .literal (EvalExpr.var (by simp)) op_lt2) op_lo2)
+        (by simp [matchPattern_bind]) ?_
+      obtain ⟨v_b3, m_b3, bs_b3, body_b3, d_b3, sel_b3, d_arm_b3⟩ := d_szs.matchValue_inv
+      obtain ⟨l_b3, rfl⟩ := d_b3.var_inv; simp at l_b3; subst l_b3
+      rcases selectArm_literal_inv sel_b3 with ⟨hc0, rfl, rfl⟩ | ⟨hne0, sel_b3'⟩
+      · -- Arm `b3 = 0`
+        obtain ⟨vs_a0, args_a0, hv_a0⟩ := d_arm_b3.tuple_inv
+        obtain ⟨v_arr, vs_a1, m_a1, rfl, d_arr, args_a1⟩ := args_a0.cons_inv
+        obtain ⟨v_s0', vs_a2, m_a2, rfl, d_s0', args_a2⟩ := args_a1.cons_inv
+        obtain ⟨l_s0', rfl⟩ := d_s0'.var_inv; simp at l_s0'; subst l_s0'
+        obtain ⟨rfl, rfl⟩ := args_a2.nil_inv
+        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hv_a0
+        rcases hv_a0 with ⟨rfl, rfl⟩
+        obtain ⟨vs_el, args_el, rfl⟩ := d_arr.array_inv
+        obtain ⟨e0, es1, m1, rfl, de0, aes1⟩ := args_el.cons_inv
+        obtain ⟨_, _, a_ff, callee_ff⟩ := de0.call_inv
+        obtain ⟨_, _, _, rfl, d_low, a_ff1⟩ := a_ff.cons_inv
+        obtain ⟨l_low, rfl⟩ := d_low.var_inv; simp at l_low; subst l_low
+        obtain ⟨rfl, rfl⟩ := a_ff1.nil_inv
+        obtain ⟨e1, es2, m2, rfl, de1, aes2⟩ := aes1.cons_inv
+        obtain ⟨e2, es3, m3, rfl, de2, aes3⟩ := aes2.cons_inv
+        obtain ⟨e3, es4, m4, rfl, de3, aes4⟩ := aes3.cons_inv
+        obtain ⟨e4, es5, m5, rfl, de4, aes5⟩ := aes4.cons_inv
+        obtain ⟨e5, es6, m6, rfl, de5, aes6⟩ := aes5.cons_inv
+        obtain ⟨e6, es7, m7, rfl, de6, aes7⟩ := aes6.cons_inv
+        obtain ⟨e7, es8, m8, rfl, de7, aes8⟩ := aes7.cons_inv
+        obtain ⟨rfl, rfl⟩ := aes8.nil_inv
+        have de_glob : ∀ {locals₀ locals' : Environment F Nat} {h1 h2 : Heap F} {v : SourceValue F},
+            EvalExpr W [] locals₀ (.global "UInt8::BYTE_0" (some .field)) h1 v h2 →
+            EvalExpr W [] locals' (.global "UInt8::BYTE_0" (some .field)) h1 v h2 := by
+          intro _ _ _ _ _ hg; cases hg with | global h1 h2 h3 => exact .global h1 h2 h3
+        refine EvalExpr.matchValue (bindings := []) (EvalExpr.var (value := b3) (by simp))
+          (by simp [SourceSemantics.selectArm, hc0, matchPattern_literal, bind, Except.bind, pure, Except.pure]; rfl) ?_
+        exact EvalExpr.tuple (.cons
+          (EvalExpr.tuple (.cons (EvalExpr.var (by simp))
+            (.cons (EvalExpr.array
+              (.cons (EvalExpr.call (.cons (EvalExpr.var (by simp)) .nil) callee_ff)
+              (.cons (de_glob de1) (.cons (de_glob de2) (.cons (de_glob de3)
+              (.cons (de_glob de4) (.cons (de_glob de5) (.cons (de_glob de6)
+              (.cons (de_glob de7) .nil))))))))) .nil)))
+          (.cons (EvalExpr.var (by simp)) .nil))
+      · rcases selectArm_literal_inv sel_b3' with ⟨hc1, rfl, rfl⟩ | ⟨_, sel_b3''⟩
+        · -- Arm `b3 = 1`
+          obtain ⟨_, _, a_tl, callee_tl⟩ := d_arm_b3.call_inv
+          obtain ⟨_, _, _, rfl, d_tl1, a_tl1⟩ := a_tl.cons_inv
+          obtain ⟨l_tl1, rfl⟩ := d_tl1.var_inv; simp at l_tl1; subst l_tl1
+          obtain ⟨_, _, _, rfl, d_tl2, a_tl2⟩ := a_tl1.cons_inv
+          obtain ⟨rfl, rfl⟩ := d_tl2.literal_inv
+          obtain ⟨_, _, _, rfl, d_tl3, a_tl3⟩ := a_tl2.cons_inv
+          obtain ⟨l_tl3, rfl⟩ := d_tl3.var_inv; simp at l_tl3; subst l_tl3
+          obtain ⟨rfl, rfl⟩ := a_tl3.nil_inv
+          refine EvalExpr.matchValue (bindings := []) (EvalExpr.var (value := b3) (by simp))
+            (by simp [SourceSemantics.selectArm, hc1, matchPattern_literal, bind, Except.bind, pure, Except.pure]; rfl) ?_
+          refine EvalExpr.letValue (bindings := [("value", v_size), ("rest", v_rest)])
+            (EvalExpr.call (.cons (EvalExpr.var (by simp)) (.cons .literal (.cons (EvalExpr.var (by simp)) .nil))) callee_tl)
+            (by simp [matchPattern_tuple, matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure]) ?_
+          exact EvalExpr.tuple (.cons
+            (EvalExpr.tuple (.cons (EvalExpr.var (by simp)) (.cons (EvalExpr.var (by simp)) .nil)))
+            (.cons (EvalExpr.var (by simp)) .nil))
+        · simp only [SourceSemantics.selectArm] at sel_b3''; cases sel_b3''
+  obtain ⟨rfl, t, n1, restPtr1, hok_drop, hrep1, htag_eq⟩ := getTagN4_refines rep htag4
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htag_eq
+  rcases htag_eq with ⟨⟨rfl, rfl⟩, rfl⟩
   have hok1 : Ixon.getTagN 4 { idx := i, bytes := ⟨bytes.toArray⟩ } =
       .ok t { idx := i + n1, bytes := ⟨bytes.toArray⟩ } := getTagN_drop hok_drop
   obtain ⟨hn1_pos, _⟩ := getTagN_pos hok_drop
@@ -625,25 +810,17 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
   rw [List.drop_drop] at hrep1
   have hIH1 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n1)).length + 1) :=
     fun hlt rep' ev' => ih _ (by omega) rfl rep' ev'
-  obtain rfl := matchPattern_tuple2_bind rfl mt4
-  obtain ⟨v16, m17, bs18, d19, mt20, d21⟩ := d5.letValue_inv
-  obtain ⟨l22, rfl⟩ := d19.var_inv
-  simp only [List.cons_append, List.find?_cons, beq_self_eq_true, Option.some.injEq,
-    Prod.mk.injEq] at l22
-  rcases l22 with ⟨_, rfl⟩
-  obtain rfl := matchPattern_tuple2_bind rfl mt20
-  obtain ⟨v23, m24, bs25, body26, d27, sel28, d29⟩ := d21.matchValue_inv
+  obtain ⟨v23, m24, bs25, body26, d27, sel28, d29⟩ := d_match.matchValue_inv
   obtain ⟨l30, rfl⟩ := d27.var_inv
-  simp only [List.cons_append, List.find?_cons, beq_self_eq_true, Option.some.injEq,
-    Prod.mk.injEq] at l30
-  rcases l30 with ⟨_, rfl⟩
+  simp only [List.cons_append, List.find?_cons, show ("size" == "flag") = false by decide] at l30
+  simp at l30; subst l30
   clear hok_drop rep hm ih
   rcases selectArm_literal_inv sel28 with ⟨hc0, rfl, rfl⟩ | ⟨hneq0, sel1⟩
   · -- Arm 0: Srt
     have hflag0 : t.flag = 0 :=
       UInt8.ext ((natCast_eq_zero_iff t.flag.toNat_lt).mp (Value.field.inj hc0))
     clear hc0 hIH1
-    exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 rfl rfl
+    exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp)
       (fun _ _ hc => .sort hc)
       (fun _ => by simp only [Ixon.getExprFromTag, hflag0, pure, EStateM.pure]) d29
   · clear hneq0
@@ -652,7 +829,7 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
       have hflag1 : t.flag = 1 :=
         UInt8.ext ((natCast_eq_one_iff t.flag.toNat_lt).mp (Value.field.inj hc1))
       clear hc1 hIH1
-      exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 rfl rfl
+      exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp)
         (fun _ _ hc => .var hc)
         (fun _ => by simp only [Ixon.getExprFromTag, hflag1, pure, EStateM.pure]) d29
     · clear hneq1
@@ -661,28 +838,28 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
         have hflag2 : t.flag = 2 :=
           UInt8.ext ((natCast_eq_ofNat_iff (n := 2) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc2))
         clear hc2 hIH1
-        exact deserializeExpr_arm2_ref hok1 hflag2 hn1_pos hdrop_lt1 hrep1 rfl rfl d29
+        exact deserializeExpr_arm2_ref hok1 hflag2 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp) d29
       · clear hneq2
         rcases selectArm_literal_inv sel3 with ⟨hc3, rfl, rfl⟩ | ⟨hneq3, sel4⟩
         · -- Arm 3: Rec
           have hflag3 : t.flag = 3 :=
             UInt8.ext ((natCast_eq_ofNat_iff (n := 3) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc3))
           clear hc3 hIH1
-          exact deserializeExpr_arm3_rec hok1 hflag3 hn1_pos hdrop_lt1 hrep1 rfl rfl d29
+          exact deserializeExpr_arm3_rec hok1 hflag3 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp) d29
         · clear hneq3
           rcases selectArm_literal_inv sel4 with ⟨hc4, rfl, rfl⟩ | ⟨hneq4, sel5⟩
           · -- Arm 4: Prj
             have hflag4 : t.flag = 4 :=
               UInt8.ext ((natCast_eq_ofNat_iff (n := 4) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc4))
             clear hc4
-            exact deserializeExpr_arm4_prj hok1 hflag4 hn1_pos hdrop_lt1 hrep1 hIH1 rfl rfl d29
+            exact deserializeExpr_arm4_prj hok1 hflag4 hn1_pos hdrop_lt1 hrep1 hIH1 (by simp) (by simp) d29
           · clear hneq4
             rcases selectArm_literal_inv sel5 with ⟨hc5, rfl, rfl⟩ | ⟨hneq5, sel6⟩
             · -- Arm 5: Str
               have hflag5 : t.flag = 5 :=
                 UInt8.ext ((natCast_eq_ofNat_iff (n := 5) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc5))
               clear hc5 hIH1
-              exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 rfl rfl
+              exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp)
                 (fun _ _ hc => .str hc)
                 (fun _ => by simp only [Ixon.getExprFromTag, hflag5, pure, EStateM.pure]) d29
             · clear hneq5
@@ -691,7 +868,7 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
                 have hflag6 : t.flag = 6 :=
                   UInt8.ext ((natCast_eq_ofNat_iff (n := 6) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc6))
                 clear hc6 hIH1
-                exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 rfl rfl
+                exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp)
                   (fun _ _ hc => .nat hc)
                   (fun _ => by simp only [Ixon.getExprFromTag, hflag6, pure, EStateM.pure]) d29
               · clear hneq6
@@ -700,35 +877,35 @@ theorem deserializeExpr_refines_at {bytes : List UInt8} {i : Nat}
                   have hflag7 : t.flag = 7 :=
                     UInt8.ext ((natCast_eq_ofNat_iff (n := 7) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc7))
                   clear hc7
-                  exact deserializeExpr_arm7_app hok1 hflag7 hn1_pos hdrop_lt1 hrep1 hIH1 rfl rfl d29
+                  exact deserializeExpr_arm7_app hok1 hflag7 hn1_pos hdrop_lt1 hrep1 hIH1 (by simp) (by simp) d29
                 · clear hneq7
                   rcases selectArm_literal_inv sel8 with ⟨hc8, rfl, rfl⟩ | ⟨hneq8, sel9⟩
                   · -- Arm 8: Lam (telescope)
                     have hflag8 : t.flag = 8 :=
                       UInt8.ext ((natCast_eq_ofNat_iff (n := 8) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc8))
                     clear hc8
-                    exact deserializeExpr_arm8_lam hok1 hflag8 hn1_pos hdrop_lt1 hrep1 hIH1 rfl rfl d29
+                    exact deserializeExpr_arm8_lam hok1 hflag8 hn1_pos hdrop_lt1 hrep1 hIH1 (by simp) (by simp) d29
                   · clear hneq8
                     rcases selectArm_literal_inv sel9 with ⟨hc9, rfl, rfl⟩ | ⟨hneq9, sel10⟩
                     · -- Arm 9: All (telescope)
                       have hflag9 : t.flag = 9 :=
                         UInt8.ext ((natCast_eq_ofNat_iff (n := 9) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc9))
                       clear hc9
-                      exact deserializeExpr_arm9_all hok1 hflag9 hn1_pos hdrop_lt1 hrep1 hIH1 rfl rfl d29
+                      exact deserializeExpr_arm9_all hok1 hflag9 hn1_pos hdrop_lt1 hrep1 hIH1 (by simp) (by simp) d29
                     · clear hneq9
                       rcases selectArm_literal_inv sel10 with ⟨hc10, rfl, rfl⟩ | ⟨hneq10, sel11⟩
                       · -- Arm 10: Let
                         have hflag10 : t.flag = 10 :=
                           UInt8.ext ((natCast_eq_ofNat_iff (n := 10) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc10))
                         clear hc10
-                        exact deserializeExpr_arm10_let hok1 hflag10 hn1_pos hdrop_lt1 hrep1 hIH1 rfl rfl d29
+                        exact deserializeExpr_arm10_let hok1 hflag10 hn1_pos hdrop_lt1 hrep1 hIH1 (by simp) (by simp) d29
                       · clear hneq10
                         rcases selectArm_literal_inv sel11 with ⟨hc11, rfl, rfl⟩ | ⟨_, sel12⟩
                         · -- Arm 11: Share
                           have hflag11 : t.flag = 11 :=
                             UInt8.ext ((natCast_eq_ofNat_iff (n := 11) t.flag.toNat_lt (by decide)).mp (Value.field.inj hc11))
                           clear hc11 hIH1
-                          exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 rfl rfl
+                          exact deserializeExpr_arm_unary hok1 hn1_pos hdrop_lt1 hrep1 (by simp) (by simp)
                             (fun _ _ hc => .share hc)
                             (fun _ => by simp only [Ixon.getExprFromTag, hflag11, pure, EStateM.pure]) d29
                         · simp only [SourceSemantics.selectArm] at sel12; cases sel12
@@ -796,12 +973,13 @@ theorem getExpr_refines {bytes : List UInt8}
   deserializeExpr_refines rep ev
 
 /-- Top-level refinement for `IxonDeserialize::get_app_telescope` at offset `i`. -/
-theorem getAppTelescope_refines_at (count : Nat) (hcount : count < 18446744073709551616)
+theorem getAppTelescope_refines_at (count : Nat) (hpos : 0 < count)
+    (hcount : count < 72057594037927936)
     {bytes : List UInt8} {i : Nat} {acc : Ixon.Expr}
     {accPtr stream r : SourceValue F} {h h' : Heap F}
     (hacc : RepExpr h acc accPtr)
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
-    (ev : EvalFn W "IxonDeserialize::get_app_telescope" [accPtr, stream, u64Value count] h r h') :
+    (ev : EvalFn W "IxonDeserialize::get_app_telescope" [accPtr, stream, .field (count : F)] h r h') :
     Heap.Extends h h' ∧
     ∃ (res : Ixon.Expr) (n : Nat) (resPtr restPtr : SourceValue F),
       (bytes.drop (i + n)).length + count ≤ (bytes.drop i).length ∧
@@ -812,14 +990,14 @@ theorem getAppTelescope_refines_at (count : Nat) (hcount : count < 1844674407370
       r = .tuple [resPtr, restPtr] ∧
       RepExpr h' res resPtr ∧
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + n)) restPtr :=
-  getAppTelescope_refines_at_of_ih count hcount
+  getAppTelescope_refines_at_of_ih count hpos hcount
     (fun _ rep' ev' => deserializeExpr_refines_at rep' ev') hacc rep ev
 
 /-- Top-level refinement for `IxonDeserialize::get_lam_telescope` at offset `i`. -/
-theorem getLamTelescope_refines_at (count : Nat) (hcount : count < 18446744073709551616)
+theorem getLamTelescope_refines_at (count : Nat) (hcount : count < 72057594037927936)
     {bytes : List UInt8} {i : Nat} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
-    (ev : EvalFn W "IxonDeserialize::get_lam_telescope" [stream, u64Value count] h r h') :
+    (ev : EvalFn W "IxonDeserialize::get_lam_telescope" [stream, .field (count : F)] h r h') :
     Heap.Extends h h' ∧
     ∃ (binders : List Ixon.Expr) (body : Ixon.Expr)
       (nb n : Nat) (resPtr restPtr : SourceValue F),
@@ -839,10 +1017,10 @@ theorem getLamTelescope_refines_at (count : Nat) (hcount : count < 1844674407370
     (fun _ rep' ev' => deserializeExpr_refines_at rep' ev') rep ev
 
 /-- Top-level refinement for `IxonDeserialize::get_all_telescope` at offset `i`. -/
-theorem getAllTelescope_refines_at (count : Nat) (hcount : count < 18446744073709551616)
+theorem getAllTelescope_refines_at (count : Nat) (hcount : count < 72057594037927936)
     {bytes : List UInt8} {i : Nat} {stream r : SourceValue F} {h h' : Heap F}
     (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
-    (ev : EvalFn W "IxonDeserialize::get_all_telescope" [stream, u64Value count] h r h') :
+    (ev : EvalFn W "IxonDeserialize::get_all_telescope" [stream, .field (count : F)] h r h') :
     Heap.Extends h h' ∧
     ∃ (binders : List Ixon.Expr) (body : Ixon.Expr)
       (nb n : Nat) (resPtr restPtr : SourceValue F),

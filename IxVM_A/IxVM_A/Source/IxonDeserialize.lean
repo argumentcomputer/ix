@@ -122,14 +122,30 @@ def get_u64_list := aiur_fn⟦
     }
 ⟧
 
+def get_u64_list_f := aiur_fn⟦
+  fn get_u64_list_f(stream: Bytes::Stream, count: Field) -> (Lists::List<UInt64::U64>, Bytes::Stream) {
+      match count {
+        0 => {  ((&(Lists::Node::Nil)), stream) } ,
+        1 => {
+          let (val, s) = get_tagn0(stream);
+          ((&(Lists::Node::Cons(val, (&(Lists::Node::Nil))))), s) } ,
+        _ => {
+          let (val, s) = get_tagn0(stream);
+          let (rest, s2) = get_u64_list_f(s, count - 1);
+          ((&(Lists::Node::Cons(val, rest))), s2) } ,
+      }
+    }
+⟧
+
 def get_app_telescope := aiur_fn⟦
-  fn get_app_telescope(func: &Ixon::Expr, stream: Bytes::Stream, count: UInt64::U64) -> (&Ixon::Expr, Bytes::Stream) {
-      let is_zero = UInt64::is_zero(count);
-      match is_zero {
-        1 => {  (func, stream) } ,
-        0 => {
+  fn get_app_telescope(func: &Ixon::Expr, stream: Bytes::Stream, count: Field) -> (&Ixon::Expr, Bytes::Stream) {
+      match count {
+        1 => {
           let (arg, s) = get_expr(stream);
-          get_app_telescope((&(Ixon::Expr::App(func, arg))), s, UInt64::saturating_pred(count)) } ,
+          ((&(Ixon::Expr::App(func, arg))), s) } ,
+        _ => {
+          let (arg, s) = get_expr(stream);
+          get_app_telescope((&(Ixon::Expr::App(func, arg))), s, count - 1) } ,
       }
     }
 ⟧
@@ -138,10 +154,9 @@ def get_app_telescope := aiur_fn⟦
   -- the expression but in its node of the record's binder-data section.
 
 def get_lam_telescope := aiur_fn⟦
-  fn get_lam_telescope(stream: Bytes::Stream, count: UInt64::U64) -> (&Ixon::Expr, Bytes::Stream) {
-      let is_zero = UInt64::is_zero(count);
-      match is_zero {
-        1 => {
+  fn get_lam_telescope(stream: Bytes::Stream, count: Field) -> (&Ixon::Expr, Bytes::Stream) {
+      match count {
+        0 => {
           let (body, s) = get_expr(stream);
           match (*(body)) {
             Ixon::Expr::Lam(_, _) => {
@@ -149,19 +164,18 @@ def get_lam_telescope := aiur_fn⟦
               (body, s) } ,
             _ => {  (body, s) } ,
           } } ,
-        0 => {
+        _ => {
           let (ty, s2) = get_expr(stream);
-          let (inner, s3) = get_lam_telescope(s2, UInt64::saturating_pred(count));
+          let (inner, s3) = get_lam_telescope(s2, count - 1);
           ((&(Ixon::Expr::Lam(ty, inner))), s3) } ,
       }
     }
 ⟧
 
 def get_all_telescope := aiur_fn⟦
-  fn get_all_telescope(stream: Bytes::Stream, count: UInt64::U64) -> (&Ixon::Expr, Bytes::Stream) {
-      let is_zero = UInt64::is_zero(count);
-      match is_zero {
-        1 => {
+  fn get_all_telescope(stream: Bytes::Stream, count: Field) -> (&Ixon::Expr, Bytes::Stream) {
+      match count {
+        0 => {
           let (body, s) = get_expr(stream);
           match (*(body)) {
             Ixon::Expr::All(_, _) => {
@@ -169,9 +183,9 @@ def get_all_telescope := aiur_fn⟦
               (body, s) } ,
             _ => {  (body, s) } ,
           } } ,
-        0 => {
+        _ => {
           let (ty, s2) = get_expr(stream);
-          let (inner, s3) = get_all_telescope(s2, UInt64::saturating_pred(count));
+          let (inner, s3) = get_all_telescope(s2, count - 1);
           ((&(Ixon::Expr::All(ty, inner))), s3) } ,
       }
     }
@@ -179,8 +193,14 @@ def get_all_telescope := aiur_fn⟦
 
 def get_expr := aiur_fn⟦
   fn get_expr(stream: Bytes::Stream) -> (&Ixon::Expr, Bytes::Stream) {
-      let (tag, s) = get_tagn4(stream);
-      let (flag, size) = tag;
+      let Lists::Node::Cons(byte, s0) = (*(stream));
+      let [b0, b1, b2, b3, b4, b5, b6, b7] = UInt8::bit_decomposition(byte);
+      let flag = b4 + 2 * b5 + 4 * b6 + 8 * b7;
+      let low = b0 + 2 * b1 + 4 * b2;
+      let (size, s) = match b3 {
+        0 => {  ([UInt8::from_field(low), UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], s0) } ,
+        1 => {  get_tagn_tail(low, 4, s0) } ,
+      };
       match flag {
 
         0 => {  ((&(Ixon::Expr::Srt(size))), s) } ,
@@ -189,12 +209,12 @@ def get_expr := aiur_fn⟦
 
         2 => {
           let (ref_idx, s2) = get_tagn0(s);
-          let (univ_list, s3) = get_u64_list(s2, size);
+          let (univ_list, s3) = get_u64_list_f(s2, UInt64::to_field(size));
           ((&(Ixon::Expr::Ref(ref_idx, univ_list))), s3) } ,
 
         3 => {
           let (rec_idx, s2) = get_tagn0(s);
-          let (univ_list, s3) = get_u64_list(s2, size);
+          let (univ_list, s3) = get_u64_list_f(s2, UInt64::to_field(size));
           ((&(Ixon::Expr::Rec(rec_idx, univ_list))), s3) } ,
 
         4 => {
@@ -207,23 +227,26 @@ def get_expr := aiur_fn⟦
         6 => {  ((&(Ixon::Expr::Nat(size))), s) } ,
 
         7 => {
-          assert_eq!(UInt64::is_zero(size), 0, "App with zero arguments");
+          let n = UInt64::to_field(size);
+          assert_eq!(Fields::is_zero(n), 0, "App with zero arguments");
           let (func, s2) = get_expr(s);
 
           match (*(func)) {
             Ixon::Expr::App(_, _) => {
               assert_eq!(0, 1, "non-canonical application telescope");
-              get_app_telescope(func, s2, size) } ,
-            _ => {  get_app_telescope(func, s2, size) } ,
+              get_app_telescope(func, s2, n) } ,
+            _ => {  get_app_telescope(func, s2, n) } ,
           } } ,
 
         8 => {
-          assert_eq!(UInt64::is_zero(size), 0, "Lam with zero binders");
-          get_lam_telescope(s, size) } ,
+          let n = UInt64::to_field(size);
+          assert_eq!(Fields::is_zero(n), 0, "Lam with zero binders");
+          get_lam_telescope(s, n) } ,
 
         9 => {
-          assert_eq!(UInt64::is_zero(size), 0, "All with zero binders");
-          get_all_telescope(s, size) } ,
+          let n = UInt64::to_field(size);
+          assert_eq!(Fields::is_zero(n), 0, "All with zero binders");
+          get_all_telescope(s, n) } ,
 
         10 => {  get_expr_let(s, size) } ,
 
@@ -314,18 +337,78 @@ def get_bytes16 := aiur_fn⟦
 
 def get_address := aiur_fn⟦
   fn get_address(stream: Bytes::Stream) -> (Bytes::AddressRef, Bytes::Stream) {
-      let (q0, s) = get_bytes16(stream);
-      let (q1, s) = get_bytes16(s);
-      let (q2, s) = get_bytes16(s);
-      let (q3, s) = get_bytes16(s);
-      ((&([q0[0], q0[1], q0[2], q0[3], q0[4], q0[5], q0[6], q0[7],
-           q0[8], q0[9], q0[10], q0[11], q0[12], q0[13], q0[14], q0[15],
-           q1[0], q1[1], q1[2], q1[3], q1[4], q1[5], q1[6], q1[7],
-           q1[8], q1[9], q1[10], q1[11], q1[12], q1[13], q1[14], q1[15],
-           q2[0], q2[1], q2[2], q2[3], q2[4], q2[5], q2[6], q2[7],
-           q2[8], q2[9], q2[10], q2[11], q2[12], q2[13], q2[14], q2[15],
-           q3[0], q3[1], q3[2], q3[3], q3[4], q3[5], q3[6], q3[7],
-           q3[8], q3[9], q3[10], q3[11], q3[12], q3[13], q3[14], q3[15]])), s)
+      let Lists::Node::Cons(b0, s) = (*(stream));
+      let Lists::Node::Cons(b1, s) = (*(s));
+      let Lists::Node::Cons(b2, s) = (*(s));
+      let Lists::Node::Cons(b3, s) = (*(s));
+      let Lists::Node::Cons(b4, s) = (*(s));
+      let Lists::Node::Cons(b5, s) = (*(s));
+      let Lists::Node::Cons(b6, s) = (*(s));
+      let Lists::Node::Cons(b7, s) = (*(s));
+      let Lists::Node::Cons(b8, s) = (*(s));
+      let Lists::Node::Cons(b9, s) = (*(s));
+      let Lists::Node::Cons(b10, s) = (*(s));
+      let Lists::Node::Cons(b11, s) = (*(s));
+      let Lists::Node::Cons(b12, s) = (*(s));
+      let Lists::Node::Cons(b13, s) = (*(s));
+      let Lists::Node::Cons(b14, s) = (*(s));
+      let Lists::Node::Cons(b15, s) = (*(s));
+      let Lists::Node::Cons(b16, s) = (*(s));
+      let Lists::Node::Cons(b17, s) = (*(s));
+      let Lists::Node::Cons(b18, s) = (*(s));
+      let Lists::Node::Cons(b19, s) = (*(s));
+      let Lists::Node::Cons(b20, s) = (*(s));
+      let Lists::Node::Cons(b21, s) = (*(s));
+      let Lists::Node::Cons(b22, s) = (*(s));
+      let Lists::Node::Cons(b23, s) = (*(s));
+      let Lists::Node::Cons(b24, s) = (*(s));
+      let Lists::Node::Cons(b25, s) = (*(s));
+      let Lists::Node::Cons(b26, s) = (*(s));
+      let Lists::Node::Cons(b27, s) = (*(s));
+      let Lists::Node::Cons(b28, s) = (*(s));
+      let Lists::Node::Cons(b29, s) = (*(s));
+      let Lists::Node::Cons(b30, s) = (*(s));
+      let Lists::Node::Cons(b31, s) = (*(s));
+      let Lists::Node::Cons(b32, s) = (*(s));
+      let Lists::Node::Cons(b33, s) = (*(s));
+      let Lists::Node::Cons(b34, s) = (*(s));
+      let Lists::Node::Cons(b35, s) = (*(s));
+      let Lists::Node::Cons(b36, s) = (*(s));
+      let Lists::Node::Cons(b37, s) = (*(s));
+      let Lists::Node::Cons(b38, s) = (*(s));
+      let Lists::Node::Cons(b39, s) = (*(s));
+      let Lists::Node::Cons(b40, s) = (*(s));
+      let Lists::Node::Cons(b41, s) = (*(s));
+      let Lists::Node::Cons(b42, s) = (*(s));
+      let Lists::Node::Cons(b43, s) = (*(s));
+      let Lists::Node::Cons(b44, s) = (*(s));
+      let Lists::Node::Cons(b45, s) = (*(s));
+      let Lists::Node::Cons(b46, s) = (*(s));
+      let Lists::Node::Cons(b47, s) = (*(s));
+      let Lists::Node::Cons(b48, s) = (*(s));
+      let Lists::Node::Cons(b49, s) = (*(s));
+      let Lists::Node::Cons(b50, s) = (*(s));
+      let Lists::Node::Cons(b51, s) = (*(s));
+      let Lists::Node::Cons(b52, s) = (*(s));
+      let Lists::Node::Cons(b53, s) = (*(s));
+      let Lists::Node::Cons(b54, s) = (*(s));
+      let Lists::Node::Cons(b55, s) = (*(s));
+      let Lists::Node::Cons(b56, s) = (*(s));
+      let Lists::Node::Cons(b57, s) = (*(s));
+      let Lists::Node::Cons(b58, s) = (*(s));
+      let Lists::Node::Cons(b59, s) = (*(s));
+      let Lists::Node::Cons(b60, s) = (*(s));
+      let Lists::Node::Cons(b61, s) = (*(s));
+      let Lists::Node::Cons(b62, s) = (*(s));
+      let Lists::Node::Cons(b63, s) = (*(s));
+      ((&([b0, b1, b2, b3, b4, b5, b6, b7,
+           b8, b9, b10, b11, b12, b13, b14, b15,
+           b16, b17, b18, b19, b20, b21, b22, b23,
+           b24, b25, b26, b27, b28, b29, b30, b31,
+           b32, b33, b34, b35, b36, b37, b38, b39,
+           b40, b41, b42, b43, b44, b45, b46, b47,
+           b48, b49, b50, b51, b52, b53, b54, b55,
+           b56, b57, b58, b59, b60, b61, b62, b63])), s)
     }
 ⟧
 

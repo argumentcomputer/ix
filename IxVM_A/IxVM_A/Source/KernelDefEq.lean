@@ -147,18 +147,22 @@ def k_is_def_eq := aiur_fn⟦
 def k_def_eq_rebase := aiur_fn⟦
   fn k_def_eq_rebase(rc: KernelRoles::RoleCtx, a: KernelTypes::KExpr, b: KernelTypes::KExpr, types: Lists::List<KernelTypes::KExpr>,
                            base: Field) -> Field {
-      match KernelSubst::expr_glb(a, 0) {
-        0 => {  k_is_def_eq_ordered(rc, a, b, KernelSubst::ctx_trim(types, base)) } ,
-        ga => {
-          match KernelSubst::expr_glb(b, 0) {
+      match base {
+        1 => {  k_is_def_eq_ordered(rc, a, b, KernelSubst::ctx_trim(types, 1)) } ,
+        _ => {
+          match KernelSubst::expr_glb(a, 0) {
             0 => {  k_is_def_eq_ordered(rc, a, b, KernelSubst::ctx_trim(types, base)) } ,
-            gb => {
-              let g = KernelSubst::lbr_min(KernelSubst::lbr_min(ga, gb), Lists::length(types));
-              match g {
+            ga => {
+              match KernelSubst::expr_glb(b, 0) {
                 0 => {  k_is_def_eq_ordered(rc, a, b, KernelSubst::ctx_trim(types, base)) } ,
-                _ => {
-                  k_is_def_eq_ordered(rc, KernelSubst::expr_lower(a, g, 0), KernelSubst::expr_lower(b, g, 0),
-                    KernelSubst::ctx_trim(Lists::drop(types, g), base - g)) } ,
+                gb => {
+                  let g = KernelSubst::lbr_min(KernelSubst::lbr_min(ga, gb), Lists::length(types));
+                  match g {
+                    0 => {  k_is_def_eq_ordered(rc, a, b, KernelSubst::ctx_trim(types, base)) } ,
+                    _ => {
+                      k_is_def_eq_ordered(rc, KernelSubst::expr_lower(a, g, 0), KernelSubst::expr_lower(b, g, 0),
+                        KernelSubst::ctx_trim(Lists::drop(types, g), base - g)) } ,
+                  } } ,
               } } ,
           } } ,
       }

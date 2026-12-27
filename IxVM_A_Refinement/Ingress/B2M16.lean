@@ -45,16 +45,19 @@ open Cryptix.B2M16 (chunkSize chunkCount chunkLen leafSalt nodeSalt hashLeaf has
 local macro "find_loc64" : tactic =>
   `(tactic| repeat (first | exact obs_find_head_ix | apply obs_find_tail_ix (by decide)))
 
+local macro "find_tail_ix" h:term : tactic =>
+  `(tactic| repeat (first | exact $h | apply obs_find_tail_ix (by decide)))
+
 /-! ## Heap loading, byte streams, and tuple/pattern helpers -/
 
 theorem load_cell_ix {h : Heap F} {addr : Nat} {name ctor : String} {args : List (SourceValue F)}
     (cell : h[addr]? = some (.construct name ctor args)) :
     loadValue h (.ptr (.enum name) addr) = .ok (.construct name ctor args) := by
-  simp [loadValue, cell, Value.type]
+  simp [loadValue, cell]
 
 theorem loadValue_snoc_ix (h : Heap F) (v : SourceValue F) :
     loadValue (h ++ [v]) (.ptr v.type h.length) = .ok v := by
-  simp [loadValue, List.getElem?_concat_length]
+  simp [loadValue]
 
 theorem loadValue_extend_ix {h h' : Heap F} (ext : Heap.Extends h h') {p v : SourceValue F}
     (hl : loadValue h p = .ok v) : loadValue h' p = .ok v := by
@@ -1008,6 +1011,26 @@ theorem load_block128 {h : Heap F} {b : Block} {v : SourceValue F}
   obtain ⟨addr, rfl, cell⟩ := hr
   simp [loadValue, cell, block128V_type]
 
+/-- Core type of a heap-stored `Blake2b512::Digest64` cell (`[[Field; 8]; 8]`). -/
+abbrev digest64Ty : Aiur.Ty := .tuple (List.replicate 8 (.tuple (List.replicate 8 .field)))
+
+theorem digest64V_type (d : Digest64) : Value.type (digest64V d) = digest64Ty := by
+  simp [digest64V, digest64Ty, Value.type, u64W_type, List.replicate]
+
+/-- Heap representation of `B2M16::DigestRef = &Blake2b512::Digest64`. -/
+def RepDigest64 (h : Heap F) (d : Digest64) (v : SourceValue F) : Prop :=
+  ∃ addr, v = .ptr digest64Ty addr ∧ h[addr]? = some (digest64V d)
+
+theorem RepDigest64.mono {h h' : Heap F} (ext : Heap.Extends h h') {d : Digest64}
+    {v : SourceValue F} (hr : RepDigest64 h d v) : RepDigest64 h' d v := by
+  obtain ⟨addr, rfl, cell⟩ := hr
+  exact ⟨addr, rfl, ext.getElem?_eq cell⟩
+
+theorem load_digest64 {h : Heap F} {d : Digest64} {v : SourceValue F}
+    (hr : RepDigest64 h d v) : loadValue h v = .ok (digest64V d) := by
+  obtain ⟨addr, rfl, cell⟩ := hr
+  simp [loadValue, cell, digest64V_type]
+
 private theorem obsMatchWord16_ix {locals : Environment F Nat}
     {inpVar nw0 nw1 nn ns : String} {inpPtr : SourceValue F} {bytes : List UInt8}
     {eShort eFull : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -1729,7 +1752,591 @@ theorem take_chunk_blocks_refines :
             exact stream64_nil_snoc _
         · rw [heqb] at hfu; simp at hfu
 
-/-! ## `B2M16::compress_chunk_blocks` and equivalence to `Cryptix.B2M16.hashLeaf` -/
+/-! ## `B2M16::compress_ref`, `B2M16::compress_pair`, and `B2M16::compress_chunk_blocks` -/
+
+private theorem obsLetArray4_b2m {locals : Environment F Nat}
+    {n0 n1 n2 n3 : String} {e body : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.letValue (.array [.bind n0, .bind n1, .bind n2, .bind n3]) e body) h r h' cs) :
+    ∃ v0 v1 v2 v3 hm c1 c2, ObsExpr W [] locals e h (.tuple [v0, v1, v2, v3]) hm c1 ∧
+      ObsExpr W [] ((n0, v0) :: (n1, v1) :: (n2, v2) :: (n3, v3) :: locals) body hm r h' c2 := by
+  obtain ⟨_, hm, _, c1, c2, de, hmt, db, -⟩ := d.letValue_inv
+  obtain ⟨_, rfl, -, ml0⟩ := matchPattern_array_inv hmt
+  obtain ⟨v0, _, _, _, rfl, mt0, ml1, rfl⟩ := matchListWith_cons_inv ml0
+  obtain rfl := matchPattern_bind_inv mt0
+  obtain ⟨v1, _, _, _, rfl, mt1, ml2, rfl⟩ := matchListWith_cons_inv ml1
+  obtain rfl := matchPattern_bind_inv mt1
+  obtain ⟨v2, _, _, _, rfl, mt2, ml3, rfl⟩ := matchListWith_cons_inv ml2
+  obtain rfl := matchPattern_bind_inv mt2
+  obtain ⟨v3, _, _, _, rfl, mt3, ml4, rfl⟩ := matchListWith_cons_inv ml3
+  obtain rfl := matchPattern_bind_inv mt3
+  obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml4
+  exact ⟨v0, v1, v2, v3, hm, c1, c2, de, db⟩
+
+private structure HasState16 (locals : Environment F Nat) (s : Cryptix.CertiBlake2b.State) : Prop where
+  v0 : locals.find? (·.1 == "v0") = some ("v0", u64W s.v0)
+  v1 : locals.find? (·.1 == "v1") = some ("v1", u64W s.v1)
+  v2 : locals.find? (·.1 == "v2") = some ("v2", u64W s.v2)
+  v3 : locals.find? (·.1 == "v3") = some ("v3", u64W s.v3)
+  v4 : locals.find? (·.1 == "v4") = some ("v4", u64W s.v4)
+  v5 : locals.find? (·.1 == "v5") = some ("v5", u64W s.v5)
+  v6 : locals.find? (·.1 == "v6") = some ("v6", u64W s.v6)
+  v7 : locals.find? (·.1 == "v7") = some ("v7", u64W s.v7)
+  v8 : locals.find? (·.1 == "v8") = some ("v8", u64W s.v8)
+  v9 : locals.find? (·.1 == "v9") = some ("v9", u64W s.v9)
+  v10 : locals.find? (·.1 == "v10") = some ("v10", u64W s.v10)
+  v11 : locals.find? (·.1 == "v11") = some ("v11", u64W s.v11)
+  v12 : locals.find? (·.1 == "v12") = some ("v12", u64W s.v12)
+  v13 : locals.find? (·.1 == "v13") = some ("v13", u64W s.v13)
+  v14 : locals.find? (·.1 == "v14") = some ("v14", u64W s.v14)
+  v15 : locals.find? (·.1 == "v15") = some ("v15", u64W s.v15)
+
+private theorem obsGVar_b2m {locals : Environment F Nat} {n0 n1 n2 n3 : String}
+    {w0 w1 w2 w3 : UInt64} {m : Block} {j0 j1 : Nat} (hj0 : j0 < 16) (hj1 : j1 < 16)
+    {body : Aiur.Generic.Expr F} {hb he : Heap F} {res : SourceValue F} {c : List (Call F)}
+    (h0 : locals.find? (·.1 == n0) = some (n0, u64W w0))
+    (h1 : locals.find? (·.1 == n1) = some (n1, u64W w1))
+    (h2 : locals.find? (·.1 == n2) = some (n2, u64W w2))
+    (h3 : locals.find? (·.1 == n3) = some (n3, u64W w3))
+    (hm : locals.find? (·.1 == "m") = some ("m", block128V m))
+    (de : ObsExpr W [] locals
+      (.letValue (.array [.bind n0, .bind n1, .bind n2, .bind n3])
+        (.call "Blake2b512::g_fn" (some [])
+          [.var n0, .var n1, .var n2, .var n3, .index (.var "m") j0, .index (.var "m") j1])
+        body) hb res he c) :
+    let mv := #[m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7,
+                m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15]
+    let g := Cryptix.CertiBlake2b.mix w0 w1 w2 w3 mv[j0] mv[j1]
+    ∃ c', ObsExpr W [] ((n0, u64W g.1) :: (n1, u64W g.2.1) ::
+      (n2, u64W g.2.2.1) :: (n3, u64W g.2.2.2) :: locals) body hb res he c' := by
+  obtain ⟨_, _, _, _, _, _, c2, dc, db⟩ := obsLetArray4_b2m de
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    da0, da1, da2, da3, da4, da5, evg⟩ := obsCall6_ix dc
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h0 da0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h1 da1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h2 da2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix h3 da3
+  obtain ⟨p4, rfl⟩ := obsIdx_ix hm da4; obtain rfl := ok_inj_ix ((proj_block128V_ix m j0 hj0).symm.trans p4)
+  obtain ⟨p5, rfl⟩ := obsIdx_ix hm da5; obtain rfl := ok_inj_ix ((proj_block128V_ix m j1 hj1).symm.trans p5)
+  obtain ⟨hg, rfl⟩ := g_fn_refines evg
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hg
+  rcases hg with ⟨rfl, rfl, rfl, rfl⟩
+  exact ⟨c2, db⟩
+
+private theorem obsInlinedRound_b2m {locals : Environment F Nat}
+    {s : Cryptix.CertiBlake2b.State} {m : Block} {hd : Digest64}
+    {i0 i1 i2 i3 i4 i5 i6 i7 i8 i9 i10 i11 i12 i13 i14 i15 : Nat}
+    (h0 : i0 < 16) (h1 : i1 < 16) (h2 : i2 < 16) (h3 : i3 < 16)
+    (h4 : i4 < 16) (h5 : i5 < 16) (h6 : i6 < 16) (h7 : i7 < 16)
+    (h8 : i8 < 16) (h9 : i9 < 16) (h10 : i10 < 16) (h11 : i11 < 16)
+    (h12 : i12 < 16) (h13 : i13 < 16) (h14 : i14 < 16) (h15 : i15 < 16)
+    {body : Aiur.Generic.Expr F} {hb he : Heap F} {res : SourceValue F} {c : List (Call F)}
+    (hs : HasState16 locals s)
+    (hm : locals.find? (·.1 == "m") = some ("m", block128V m))
+    (hh : locals.find? (·.1 == "h") = some ("h", digest64V hd))
+    (d : ObsExpr W [] locals
+      (.letValue (.array [.bind "v0", .bind "v4", .bind "v8", .bind "v12"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v0", .var "v4", .var "v8", .var "v12", .index (.var "m") i0, .index (.var "m") i1])
+      (.letValue (.array [.bind "v1", .bind "v5", .bind "v9", .bind "v13"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v1", .var "v5", .var "v9", .var "v13", .index (.var "m") i2, .index (.var "m") i3])
+      (.letValue (.array [.bind "v2", .bind "v6", .bind "v10", .bind "v14"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v2", .var "v6", .var "v10", .var "v14", .index (.var "m") i4, .index (.var "m") i5])
+      (.letValue (.array [.bind "v3", .bind "v7", .bind "v11", .bind "v15"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v3", .var "v7", .var "v11", .var "v15", .index (.var "m") i6, .index (.var "m") i7])
+      (.letValue (.array [.bind "v0", .bind "v5", .bind "v10", .bind "v15"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v0", .var "v5", .var "v10", .var "v15", .index (.var "m") i8, .index (.var "m") i9])
+      (.letValue (.array [.bind "v1", .bind "v6", .bind "v11", .bind "v12"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v1", .var "v6", .var "v11", .var "v12", .index (.var "m") i10, .index (.var "m") i11])
+      (.letValue (.array [.bind "v2", .bind "v7", .bind "v8", .bind "v13"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v2", .var "v7", .var "v8", .var "v13", .index (.var "m") i12, .index (.var "m") i13])
+      (.letValue (.array [.bind "v3", .bind "v4", .bind "v9", .bind "v14"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v3", .var "v4", .var "v9", .var "v14", .index (.var "m") i14, .index (.var "m") i15])
+      body)))))))) hb res he c) :
+    let mv := #[m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7,
+                m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15]
+    let pm : Block := ⟨mv[i0], mv[i1], mv[i2], mv[i3], mv[i4], mv[i5], mv[i6], mv[i7],
+                       mv[i8], mv[i9], mv[i10], mv[i11], mv[i12], mv[i13], mv[i14], mv[i15]⟩
+    ∃ locals' c',
+      HasState16 locals' (Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s pm) pm) ∧
+      locals'.find? (·.1 == "m") = some ("m", block128V m) ∧
+      locals'.find? (·.1 == "h") = some ("h", digest64V hd) ∧
+      ObsExpr W [] locals' body hb res he c' := by
+  obtain ⟨_, d1⟩ := obsGVar_b2m h0 h1 hs.v0 hs.v4 hs.v8 hs.v12 hm d
+  obtain ⟨_, d2⟩ := obsGVar_b2m h2 h3 (by find_tail_ix hs.v1) (by find_tail_ix hs.v5) (by find_tail_ix hs.v9) (by find_tail_ix hs.v13) (by find_tail_ix hm) d1
+  obtain ⟨_, d3⟩ := obsGVar_b2m h4 h5 (by find_tail_ix hs.v2) (by find_tail_ix hs.v6) (by find_tail_ix hs.v10) (by find_tail_ix hs.v14) (by find_tail_ix hm) d2
+  obtain ⟨_, d4⟩ := obsGVar_b2m h6 h7 (by find_tail_ix hs.v3) (by find_tail_ix hs.v7) (by find_tail_ix hs.v11) (by find_tail_ix hs.v15) (by find_tail_ix hm) d3
+  obtain ⟨_, d5⟩ := obsGVar_b2m h8 h9 (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) d4
+  obtain ⟨_, d6⟩ := obsGVar_b2m h10 h11 (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) d5
+  obtain ⟨_, d7⟩ := obsGVar_b2m h12 h13 (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) d6
+  obtain ⟨c8, d8⟩ := obsGVar_b2m h14 h15 (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) d7
+  refine ⟨_, c8, ⟨by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64⟩,
+    by find_tail_ix hm, by find_tail_ix hh, d8⟩
+
+private theorem obsFinXorVar_b2m {locals : Environment F Nat} {hd : Digest64}
+    {hw va vb : UInt64} {na nb : String} {i : Nat}
+    (hproj : projectValue (digest64V hd) i = .ok (u64W hw))
+    {hb he : Heap F} {res : SourceValue F} {cs : List (Call F)}
+    (hh : locals.find? (·.1 == "h") = some ("h", digest64V hd))
+    (ha : locals.find? (·.1 == na) = some (na, u64W va))
+    (hbv : locals.find? (·.1 == nb) = some (nb, u64W vb))
+    (d : ObsExpr W [] locals
+      (.call "Blake2b512::u64_xor" (some [])
+        [.index (.var "h") i,
+         .call "Blake2b512::u64_xor" (some []) [.var na, .var nb]])
+      hb res he cs) :
+    res = u64W (hw ^^^ (va ^^^ vb)) ∧ he = hb := by
+  obtain ⟨_, _, _, _, _, _, _, dhi, dinner, evouter⟩ := obsCall2_ix d
+  obtain ⟨phi, rfl⟩ := obsIdx_ix hh dhi
+  obtain rfl := ok_inj_ix (hproj.symm.trans phi)
+  obtain ⟨_, _, _, _, _, _, _, dva, dvb, evin⟩ := obsCall2_ix dinner
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix ha dva
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hbv dvb
+  obtain ⟨rfl, rfl⟩ := u64_xor_refines evin
+  exact u64_xor_refines evouter
+
+private theorem hasState16_round_eq {loc : Environment F Nat} {s : Cryptix.CertiBlake2b.State}
+    {m pm : Block} {r : Nat} (hpm : pm = Cryptix.CertiBlake2b.sigmaBlock r m)
+    (hs : HasState16 loc (Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s pm) pm)) :
+    HasState16 loc (Cryptix.CertiBlake2b.round r s m) := by
+  subst hpm; exact hs
+
+private theorem obsInlinedRound0_b2m {locals : Environment F Nat}
+    {hd : Digest64} {m : Block} {w12 w13 w14 : UInt64}
+    {body : Aiur.Generic.Expr F} {hb he : Heap F} {res : SourceValue F} {c : List (Call F)}
+    (d : ObsExpr W [] locals
+      (.letValue (.array [.bind "v0", .bind "v4", .bind "v8", .bind "v12"])
+        (.call "Blake2b512::g_fn" (some []) [.index (.var "h") 0, .index (.var "h") 4, .index (.var "iv_w") 0, .var "v12", .index (.var "m") 0, .index (.var "m") 1])
+      (.letValue (.array [.bind "v1", .bind "v5", .bind "v9", .bind "v13"])
+        (.call "Blake2b512::g_fn" (some []) [.index (.var "h") 1, .index (.var "h") 5, .index (.var "iv_w") 1, .var "v13", .index (.var "m") 2, .index (.var "m") 3])
+      (.letValue (.array [.bind "v2", .bind "v6", .bind "v10", .bind "v14"])
+        (.call "Blake2b512::g_fn" (some []) [.index (.var "h") 2, .index (.var "h") 6, .index (.var "iv_w") 2, .var "v14", .index (.var "m") 4, .index (.var "m") 5])
+      (.letValue (.array [.bind "v3", .bind "v7", .bind "v11", .bind "v15"])
+        (.call "Blake2b512::g_fn" (some []) [.index (.var "h") 3, .index (.var "h") 7, .index (.var "iv_w") 3, .index (.var "iv_w") 7, .index (.var "m") 6, .index (.var "m") 7])
+      (.letValue (.array [.bind "v0", .bind "v5", .bind "v10", .bind "v15"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v0", .var "v5", .var "v10", .var "v15", .index (.var "m") 8, .index (.var "m") 9])
+      (.letValue (.array [.bind "v1", .bind "v6", .bind "v11", .bind "v12"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v1", .var "v6", .var "v11", .var "v12", .index (.var "m") 10, .index (.var "m") 11])
+      (.letValue (.array [.bind "v2", .bind "v7", .bind "v8", .bind "v13"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v2", .var "v7", .var "v8", .var "v13", .index (.var "m") 12, .index (.var "m") 13])
+      (.letValue (.array [.bind "v3", .bind "v4", .bind "v9", .bind "v14"])
+        (.call "Blake2b512::g_fn" (some []) [.var "v3", .var "v4", .var "v9", .var "v14", .index (.var "m") 14, .index (.var "m") 15])
+      body)))))))) hb res he c)
+    (hh : locals.find? (·.1 == "h") = some ("h", digest64V hd))
+    (hm : locals.find? (·.1 == "m") = some ("m", block128V m))
+    (hiv : locals.find? (·.1 == "iv_w") = some ("iv_w", digest64V Cryptix.CertiBlake2b.iv))
+    (hv12 : locals.find? (·.1 == "v12") = some ("v12", u64W w12))
+    (hv13 : locals.find? (·.1 == "v13") = some ("v13", u64W w13))
+    (hv14 : locals.find? (·.1 == "v14") = some ("v14", u64W w14)) :
+    let s0 : Cryptix.CertiBlake2b.State :=
+      ⟨hd.w0, hd.w1, hd.w2, hd.w3, hd.w4, hd.w5, hd.w6, hd.w7,
+       Cryptix.CertiBlake2b.iv.w0, Cryptix.CertiBlake2b.iv.w1,
+       Cryptix.CertiBlake2b.iv.w2, Cryptix.CertiBlake2b.iv.w3,
+       w12, w13, w14, Cryptix.CertiBlake2b.iv.w7⟩
+    ∃ locals' c',
+      HasState16 locals' (Cryptix.CertiBlake2b.round 0 s0 m) ∧
+      locals'.find? (·.1 == "m") = some ("m", block128V m) ∧
+      locals'.find? (·.1 == "h") = some ("h", digest64V hd) ∧
+      ObsExpr W [] locals' body hb res he c' := by
+  -- Col 0
+  obtain ⟨_, _, _, _, _, _, _, dc0, dr0a⟩ := obsLetArray4_b2m d
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    g0a, g0b, g0c, g0d, g0x, g0y, evg0⟩ := obsCall6_ix dc0
+  obtain ⟨p0a, rfl⟩ := obsIdx_ix hh g0a; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 0 (by decide)).symm.trans p0a)
+  obtain ⟨p0b, rfl⟩ := obsIdx_ix hh g0b; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 4 (by decide)).symm.trans p0b)
+  obtain ⟨p0c, rfl⟩ := obsIdx_ix hiv g0c; obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 0 (by decide)).symm.trans p0c)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix hv12 g0d
+  obtain ⟨p0x, rfl⟩ := obsIdx_ix hm g0x; obtain rfl := ok_inj_ix ((proj_block128V_ix m 0 (by decide)).symm.trans p0x)
+  obtain ⟨p0y, rfl⟩ := obsIdx_ix hm g0y; obtain rfl := ok_inj_ix ((proj_block128V_ix m 1 (by decide)).symm.trans p0y)
+  obtain ⟨hg0, rfl⟩ := g_fn_refines evg0
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hg0; rcases hg0 with ⟨rfl, rfl, rfl, rfl⟩
+  -- Col 1
+  obtain ⟨_, _, _, _, _, _, _, dc1, dr0b⟩ := obsLetArray4_b2m dr0a
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    g1a, g1b, g1c, g1d, g1x, g1y, evg1⟩ := obsCall6_ix dc1
+  obtain ⟨p1a, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g1a; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 1 (by decide)).symm.trans p1a)
+  obtain ⟨p1b, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g1b; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 5 (by decide)).symm.trans p1b)
+  obtain ⟨p1c, rfl⟩ := obsIdx_ix (by find_tail_ix hiv) g1c; obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 1 (by decide)).symm.trans p1c)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_tail_ix hv13) g1d
+  obtain ⟨p1x, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g1x; obtain rfl := ok_inj_ix ((proj_block128V_ix m 2 (by decide)).symm.trans p1x)
+  obtain ⟨p1y, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g1y; obtain rfl := ok_inj_ix ((proj_block128V_ix m 3 (by decide)).symm.trans p1y)
+  obtain ⟨hg1, rfl⟩ := g_fn_refines evg1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hg1; rcases hg1 with ⟨rfl, rfl, rfl, rfl⟩
+  -- Col 2
+  obtain ⟨_, _, _, _, _, _, _, dc2, dr0c⟩ := obsLetArray4_b2m dr0b
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    g2a, g2b, g2c, g2d, g2x, g2y, evg2⟩ := obsCall6_ix dc2
+  obtain ⟨p2a, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g2a; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 2 (by decide)).symm.trans p2a)
+  obtain ⟨p2b, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g2b; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 6 (by decide)).symm.trans p2b)
+  obtain ⟨p2c, rfl⟩ := obsIdx_ix (by find_tail_ix hiv) g2c; obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 2 (by decide)).symm.trans p2c)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_tail_ix hv14) g2d
+  obtain ⟨p2x, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g2x; obtain rfl := ok_inj_ix ((proj_block128V_ix m 4 (by decide)).symm.trans p2x)
+  obtain ⟨p2y, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g2y; obtain rfl := ok_inj_ix ((proj_block128V_ix m 5 (by decide)).symm.trans p2y)
+  obtain ⟨hg2, rfl⟩ := g_fn_refines evg2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hg2; rcases hg2 with ⟨rfl, rfl, rfl, rfl⟩
+  -- Col 3
+  obtain ⟨_, _, _, _, _, _, _, dc3, dr0d⟩ := obsLetArray4_b2m dr0c
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    g3a, g3b, g3c, g3d, g3x, g3y, evg3⟩ := obsCall6_ix dc3
+  obtain ⟨p3a, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g3a; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 3 (by decide)).symm.trans p3a)
+  obtain ⟨p3b, rfl⟩ := obsIdx_ix (by find_tail_ix hh) g3b; obtain rfl := ok_inj_ix ((proj_digest64V_ix hd 7 (by decide)).symm.trans p3b)
+  obtain ⟨p3c, rfl⟩ := obsIdx_ix (by find_tail_ix hiv) g3c; obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 3 (by decide)).symm.trans p3c)
+  obtain ⟨p3d, rfl⟩ := obsIdx_ix (by find_tail_ix hiv) g3d; obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 7 (by decide)).symm.trans p3d)
+  obtain ⟨p3x, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g3x; obtain rfl := ok_inj_ix ((proj_block128V_ix m 6 (by decide)).symm.trans p3x)
+  obtain ⟨p3y, rfl⟩ := obsIdx_ix (by find_tail_ix hm) g3y; obtain rfl := ok_inj_ix ((proj_block128V_ix m 7 (by decide)).symm.trans p3y)
+  obtain ⟨hg3, rfl⟩ := g_fn_refines evg3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hg3; rcases hg3 with ⟨rfl, rfl, rfl, rfl⟩
+  -- Diag 0..3
+  obtain ⟨_, dr0e⟩ := obsGVar_b2m (by decide) (by decide) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) dr0d
+  obtain ⟨_, dr0f⟩ := obsGVar_b2m (by decide) (by decide) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) dr0e
+  obtain ⟨_, dr0g⟩ := obsGVar_b2m (by decide) (by decide) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) dr0f
+  obtain ⟨c1, dr1⟩ := obsGVar_b2m (by decide) (by decide) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_tail_ix hm) dr0g
+  refine ⟨_, c1, ⟨by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64,
+    by find_loc64, by find_loc64, by find_loc64, by find_loc64⟩,
+    by find_tail_ix hm, by find_tail_ix hh, dr1⟩
+
+private theorem obsFinalize_b2m {locals : Environment F Nat} {hd : Digest64}
+    {s : Cryptix.CertiBlake2b.State} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hh : locals.find? (·.1 == "h") = some ("h", digest64V hd))
+    (hs : HasState16 locals s)
+    (d : ObsExpr W [] locals
+      (.store (.array [
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 0, .call "Blake2b512::u64_xor" (some []) [.var "v0", .var "v8"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 1, .call "Blake2b512::u64_xor" (some []) [.var "v1", .var "v9"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 2, .call "Blake2b512::u64_xor" (some []) [.var "v2", .var "v10"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 3, .call "Blake2b512::u64_xor" (some []) [.var "v3", .var "v11"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 4, .call "Blake2b512::u64_xor" (some []) [.var "v4", .var "v12"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 5, .call "Blake2b512::u64_xor" (some []) [.var "v5", .var "v13"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 6, .call "Blake2b512::u64_xor" (some []) [.var "v6", .var "v14"]],
+        .call "Blake2b512::u64_xor" (some []) [.index (.var "h") 7, .call "Blake2b512::u64_xor" (some []) [.var "v7", .var "v15"]]]))
+      h r h' cs) :
+    Heap.Extends h h' ∧ RepDigest64 h' (Cryptix.CertiBlake2b.finalizeCompress hd s) r := by
+  obtain ⟨_, _, darr, rfl, rfl⟩ := d.store_inv
+  obtain ⟨_, fargs, rfl⟩ := darr.array_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx0, fa1, -⟩ := fargs.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx1, fa2, -⟩ := fa1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx2, fa3, -⟩ := fa2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx3, fa4, -⟩ := fa3.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx4, fa5, -⟩ := fa4.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx5, fa6, -⟩ := fa5.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx6, fa7, -⟩ := fa6.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dfx7, fa8, -⟩ := fa7.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := fa8.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 0) (hw := hd.w0) rfl hh hs.v0 hs.v8 dfx0
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 1) (hw := hd.w1) rfl hh hs.v1 hs.v9 dfx1
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 2) (hw := hd.w2) rfl hh hs.v2 hs.v10 dfx2
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 3) (hw := hd.w3) rfl hh hs.v3 hs.v11 dfx3
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 4) (hw := hd.w4) rfl hh hs.v4 hs.v12 dfx4
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 5) (hw := hd.w5) rfl hh hs.v5 hs.v13 dfx5
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 6) (hw := hd.w6) rfl hh hs.v6 hs.v14 dfx6
+  obtain ⟨rfl, rfl⟩ := obsFinXorVar_b2m (i := 7) (hw := hd.w7) rfl hh hs.v7 hs.v15 dfx7
+  have hxor_assoc : ∀ a b c : UInt64, a ^^^ (b ^^^ c) = a ^^^ b ^^^ c := fun a b c => by
+    apply UInt64.toNat_inj.mp
+    simp only [UInt64.toNat_xor]
+    exact (Nat.xor_assoc a.toNat b.toNat c.toNat).symm
+  have hval : Value.tuple [
+      u64W (hd.w0 ^^^ (s.v0 ^^^ s.v8)), u64W (hd.w1 ^^^ (s.v1 ^^^ s.v9)),
+      u64W (hd.w2 ^^^ (s.v2 ^^^ s.v10)), u64W (hd.w3 ^^^ (s.v3 ^^^ s.v11)),
+      u64W (hd.w4 ^^^ (s.v4 ^^^ s.v12)), u64W (hd.w5 ^^^ (s.v5 ^^^ s.v13)),
+      u64W (hd.w6 ^^^ (s.v6 ^^^ s.v14)), u64W (hd.w7 ^^^ (s.v7 ^^^ s.v15))] =
+      digest64V (Cryptix.CertiBlake2b.finalizeCompress hd s) := by
+    simp only [Cryptix.CertiBlake2b.finalizeCompress, digest64V, hxor_assoc]
+  rw [hval, digest64V_type]
+  exact ⟨Heap.Extends.snoc _ _, ⟨_, rfl, List.getElem?_concat_length⟩⟩
+
+private theorem compress_eq_chain (hd : Digest64) (m : Block) (tLo tHi : UInt64) (isLast : Bool)
+    (s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 : Cryptix.CertiBlake2b.State)
+    (h0 : s0 = Cryptix.CertiBlake2b.initCompressState hd tLo tHi isLast)
+    (h1 : s1 = Cryptix.CertiBlake2b.round 0 s0 m)
+    (h2 : s2 = Cryptix.CertiBlake2b.round 1 s1 m)
+    (h3 : s3 = Cryptix.CertiBlake2b.round 2 s2 m)
+    (h4 : s4 = Cryptix.CertiBlake2b.round 3 s3 m)
+    (h5 : s5 = Cryptix.CertiBlake2b.round 4 s4 m)
+    (h6 : s6 = Cryptix.CertiBlake2b.round 5 s5 m)
+    (h7 : s7 = Cryptix.CertiBlake2b.round 6 s6 m)
+    (h8 : s8 = Cryptix.CertiBlake2b.round 7 s7 m)
+    (h9 : s9 = Cryptix.CertiBlake2b.round 8 s8 m)
+    (h10 : s10 = Cryptix.CertiBlake2b.round 9 s9 m)
+    (h11 : s11 = Cryptix.CertiBlake2b.round 10 s10 m)
+    (h12 : s12 = Cryptix.CertiBlake2b.round 11 s11 m) :
+    compress hd m tLo tHi isLast = Cryptix.CertiBlake2b.finalizeCompress hd s12 := by
+  subst h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12; rfl
+
+/-- **`B2M16::compress_ref`** computes RFC 7693 §3.2 `Cryptix.CertiBlake2b.compress` with all
+12 rounds inlined and allocates the resulting `DigestRef`. -/
+theorem compress_ref_refines {hd : Digest64} {m : Block} {tLo tHi : UInt64} {isLast : Bool}
+    {hdPtr blkPtr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hrh : RepDigest64 h hd hdPtr) (hrb : RepBlock128 h m blkPtr)
+    (ev : ObsFn W "B2M16::compress_ref"
+      [hdPtr, blkPtr, u64W tLo, u64W tHi, .field (if isLast then 1 else 0)]
+      h r h' cs) :
+    Heap.Extends h h' ∧ RepDigest64 h' (compress hd m tLo tHi isLast) r := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.compress_ref.lookup
+    (by simp [IxVM_A.B2M16.compress_ref, ControlLower.hasControl]) ev
+  simp only [IxVM_A.B2M16.compress_ref, List.map, List.zip, List.zipWith] at d0
+  -- let h = *(h_ref)
+  obtain ⟨_, _, _, _, dldh, d1⟩ := obsLetBind_ix d0; clear d0
+  obtain ⟨_, dvhref, hlh⟩ := dldh.load_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvhref
+  obtain rfl := ok_inj_ix ((load_digest64 hrh).symm.trans hlh)
+  -- let m = *(blk_ref)
+  obtain ⟨_, _, _, _, dldm, d2⟩ := obsLetBind_ix d1; clear d1
+  obtain ⟨_, dvbref, hlm⟩ := dldm.load_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvbref
+  obtain rfl := ok_inj_ix ((load_block128 hrb).symm.trans hlm)
+  -- let iv_w = Blake2b512::iv()
+  obtain ⟨_, _, _, _, div, d3⟩ := obsLetBind_ix d2; clear d2
+  obtain ⟨_, eviv⟩ := obsCall0_ix div
+  obtain ⟨rfl, rfl⟩ := iv_refines eviv
+  -- let v12 = u64_xor(iv_w[4], t_lo)
+  obtain ⟨_, _, _, _, dv12, d4⟩ := obsLetBind_ix d3; clear d3
+  obtain ⟨_, _, _, _, _, _, _, da12, db12, ev12⟩ := obsCall2_ix dv12
+  obtain ⟨p12, rfl⟩ := obsIdx_ix obs_find_head_ix da12
+  obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 4 (by decide)).symm.trans p12)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) db12
+  obtain ⟨rfl, rfl⟩ := u64_xor_refines ev12
+  -- let v13 = u64_xor(iv_w[5], t_hi)
+  obtain ⟨_, _, _, _, dv13, d5⟩ := obsLetBind_ix d4; clear d4
+  obtain ⟨_, _, _, _, _, _, _, da13, db13, ev13⟩ := obsCall2_ix dv13
+  obtain ⟨p13, rfl⟩ := obsIdx_ix (by find_loc64) da13
+  obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 5 (by decide)).symm.trans p13)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) db13
+  obtain ⟨rfl, rfl⟩ := u64_xor_refines ev13
+  -- let f0 = match is_last { 0 => ZERO, _ => MAX }
+  obtain ⟨f0V, hf0, _, _, df0, d6⟩ := obsLetBind_ix d5; clear d5
+  obtain ⟨_, h_f0, _, _, _, _, dsc, sel, dbr, -⟩ := df0.matchValue_inv
+  obtain ⟨rfl, heq_hf0, rfl⟩ := obsVar_ix (by find_loc64) dsc
+  have hf0_eq : f0V = u64W (if isLast then 0xffffffffffffffff else 0) ∧ hf0 = h_f0 := by
+    cases isLast
+    · simp only [Bool.false_eq_true, ↓reduceIte] at sel ⊢
+      rcases selectArm_cons_inv sel with ⟨mt, rfl⟩ | ⟨nm, -⟩
+      · simp only [matchPattern_literal, ↓reduceIte, Except.ok.injEq, Option.some.injEq] at mt
+        subst mt
+        exact obsGlobal_u64Zero_ix dbr
+      · simp only [matchPattern_literal, ↓reduceIte, Except.ok.injEq, reduceCtorEq] at nm
+    · simp only [↓reduceIte] at sel ⊢
+      rcases selectArm_cons_inv sel with ⟨mt, rfl⟩ | ⟨-, sel2⟩
+      · simp only [matchPattern_literal, zero_ne_one, ↓reduceIte, Except.ok.injEq,
+          reduceCtorEq] at mt
+      · obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv sel2
+        exact obsGlobal_u64Max_ix dbr
+  rcases hf0_eq with ⟨rfl, rfl⟩
+  obtain rfl := heq_hf0
+  -- let v14 = u64_xor(iv_w[6], f0)
+  obtain ⟨_, _, _, _, dv14, d7⟩ := obsLetBind_ix d6; clear d6
+  obtain ⟨_, _, _, _, _, _, _, da14, db14, ev14⟩ := obsCall2_ix dv14
+  obtain ⟨p14, rfl⟩ := obsIdx_ix (by find_loc64) da14
+  obtain rfl := ok_inj_ix ((proj_digest64V_ix Cryptix.CertiBlake2b.iv 6 (by decide)).symm.trans p14)
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix db14
+  obtain ⟨rfl, rfl⟩ := u64_xor_refines ev14
+  -- Introduce truly opaque round states `s0..s12` so `whnf` never unfolds `mix` across rounds
+  obtain ⟨s0, hs0_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.initCompressState hd tLo tHi isLast := ⟨_, rfl⟩
+  obtain ⟨s1, hs1_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 0 s0 m := ⟨_, rfl⟩
+  obtain ⟨s2, hs2_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 1 s1 m := ⟨_, rfl⟩
+  obtain ⟨s3, hs3_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 2 s2 m := ⟨_, rfl⟩
+  obtain ⟨s4, hs4_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 3 s3 m := ⟨_, rfl⟩
+  obtain ⟨s5, hs5_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 4 s4 m := ⟨_, rfl⟩
+  obtain ⟨s6, hs6_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 5 s5 m := ⟨_, rfl⟩
+  obtain ⟨s7, hs7_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 6 s6 m := ⟨_, rfl⟩
+  obtain ⟨s8, hs8_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 7 s7 m := ⟨_, rfl⟩
+  obtain ⟨s9, hs9_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 8 s8 m := ⟨_, rfl⟩
+  obtain ⟨s10, hs10_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 9 s9 m := ⟨_, rfl⟩
+  obtain ⟨s11, hs11_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 10 s10 m := ⟨_, rfl⟩
+  obtain ⟨s12, hs12_eq⟩ : ∃ s, s = Cryptix.CertiBlake2b.round 11 s11 m := ⟨_, rfl⟩
+  -- Round 0
+  obtain ⟨loc1, _, hs1, hm1, hh1, dr1⟩ := obsInlinedRound0_b2m d7
+    (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) (by find_loc64) obs_find_head_ix
+  have hs1' : HasState16 loc1 s1 := by
+    have h0' : (⟨hd.w0, hd.w1, hd.w2, hd.w3, hd.w4, hd.w5, hd.w6, hd.w7,
+        Cryptix.CertiBlake2b.iv.w0, Cryptix.CertiBlake2b.iv.w1,
+        Cryptix.CertiBlake2b.iv.w2, Cryptix.CertiBlake2b.iv.w3,
+        Cryptix.CertiBlake2b.iv.w4 ^^^ tLo, Cryptix.CertiBlake2b.iv.w5 ^^^ tHi,
+        Cryptix.CertiBlake2b.iv.w6 ^^^ (if isLast then 0xffffffffffffffff else 0),
+        Cryptix.CertiBlake2b.iv.w7⟩ : Cryptix.CertiBlake2b.State) = s0 := hs0_eq.symm
+    rw [hs1_eq, ← h0']; exact hs1
+  clear d7 hs1
+  -- Rounds 1..11
+  obtain ⟨loc2, _, hs2, hm2, hh2, dr2⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs1' hm1 hh1 dr1
+  have hs2' : HasState16 loc2 s2 := hs2_eq.symm ▸ hasState16_round_eq (r := 1) rfl hs2
+  clear loc1 hs1' hm1 hh1 dr1 hs2
+  obtain ⟨loc3, _, hs3, hm3, hh3, dr3⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs2' hm2 hh2 dr2
+  have hs3' : HasState16 loc3 s3 := hs3_eq.symm ▸ hasState16_round_eq (r := 2) rfl hs3
+  clear loc2 hs2' hm2 hh2 dr2 hs3
+  obtain ⟨loc4, _, hs4, hm4, hh4, dr4⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs3' hm3 hh3 dr3
+  have hs4' : HasState16 loc4 s4 := hs4_eq.symm ▸ hasState16_round_eq (r := 3) rfl hs4
+  clear loc3 hs3' hm3 hh3 dr3 hs4
+  obtain ⟨loc5, _, hs5, hm5, hh5, dr5⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs4' hm4 hh4 dr4
+  have hs5' : HasState16 loc5 s5 := hs5_eq.symm ▸ hasState16_round_eq (r := 4) rfl hs5
+  clear loc4 hs4' hm4 hh4 dr4 hs5
+  obtain ⟨loc6, _, hs6, hm6, hh6, dr6⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs5' hm5 hh5 dr5
+  have hs6' : HasState16 loc6 s6 := hs6_eq.symm ▸ hasState16_round_eq (r := 5) rfl hs6
+  clear loc5 hs5' hm5 hh5 dr5 hs6
+  obtain ⟨loc7, _, hs7, hm7, hh7, dr7⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs6' hm6 hh6 dr6
+  have hs7' : HasState16 loc7 s7 := hs7_eq.symm ▸ hasState16_round_eq (r := 6) rfl hs7
+  clear loc6 hs6' hm6 hh6 dr6 hs7
+  obtain ⟨loc8, _, hs8, hm8, hh8, dr8⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs7' hm7 hh7 dr7
+  have hs8' : HasState16 loc8 s8 := hs8_eq.symm ▸ hasState16_round_eq (r := 7) rfl hs8
+  clear loc7 hs7' hm7 hh7 dr7 hs8
+  obtain ⟨loc9, _, hs9, hm9, hh9, dr9⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs8' hm8 hh8 dr8
+  have hs9' : HasState16 loc9 s9 := hs9_eq.symm ▸ hasState16_round_eq (r := 8) rfl hs9
+  clear loc8 hs8' hm8 hh8 dr8 hs9
+  obtain ⟨loc10, _, hs10, hm10, hh10, dr10⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs9' hm9 hh9 dr9
+  have hs10' : HasState16 loc10 s10 := hs10_eq.symm ▸ hasState16_round_eq (r := 9) rfl hs10
+  clear loc9 hs9' hm9 hh9 dr9 hs10
+  obtain ⟨loc11, _, hs11, hm11, hh11, dr11⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs10' hm10 hh10 dr10
+  have hs11' : HasState16 loc11 s11 := hs11_eq.symm ▸ hasState16_round_eq (r := 10) rfl hs11
+  clear loc10 hs10' hm10 hh10 dr10 hs11
+  obtain ⟨loc12, _, hs12, -, hh12, dr12⟩ := obsInlinedRound_b2m
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    hs11' hm11 hh11 dr11
+  have hs12' : HasState16 loc12 s12 := hs12_eq.symm ▸ hasState16_round_eq (r := 11) rfl hs12
+  clear loc11 hs11' hm11 hh11 dr11 hs12
+  rw [compress_eq_chain hd m tLo tHi isLast s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12
+    hs0_eq hs1_eq hs2_eq hs3_eq hs4_eq hs5_eq hs6_eq hs7_eq hs8_eq hs9_eq hs10_eq hs11_eq hs12_eq]
+  exact obsFinalize_b2m hh12 hs12' dr12
+
+/-- **`B2M16::compress_pair`** computes single-block 128-byte parent node compression via
+`B2M16::compress_ref`, extending the heap. -/
+theorem b2m16_compress_pair_refines {initH left right : Digest64} {r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn W "B2M16::compress_pair"
+      [digest64V initH, digest64V left, digest64V right] h r h' cs) :
+    Heap.Extends h h' ∧ r = digest64V (compress initH (pair64Block left right) 128 0 true) := by
+  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.compress_pair.lookup
+    (by simp [IxVM_A.B2M16.compress_pair, ControlLower.hasControl]) ev
+  simp only [IxVM_A.B2M16.compress_pair, List.map, List.zip, List.zipWith] at d0
+  -- let block: Block128 = [left[0..7], right[0..7]]
+  obtain ⟨_, _, _, _, dblk, d1⟩ := obsLetBind_ix d0
+  obtain ⟨_, dbi1, hap1⟩ := dblk.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, darr1, dae1, -⟩ := dbi1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dae1.nil_inv
+  have rfl_b := Builtin.ascribe_inv hap1; subst rfl_b
+  obtain ⟨_, args1, rfl⟩ := darr1.array_inv
+  obtain ⟨_, _, _, _, _, rfl, dl0, a1, -⟩ := args1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl1, a2, -⟩ := a1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl2, a3, -⟩ := a2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl3, a4, -⟩ := a3.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl4, a5, -⟩ := a4.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl5, a6, -⟩ := a5.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl6, a7, -⟩ := a6.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dl7, a8, -⟩ := a7.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr0, a9, -⟩ := a8.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr1, a10, -⟩ := a9.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr2, a11, -⟩ := a10.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr3, a12, -⟩ := a11.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr4, a13, -⟩ := a12.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr5, a14, -⟩ := a13.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr6, a15, -⟩ := a14.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dr7, a16, -⟩ := a15.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a16.nil_inv
+  obtain ⟨pl0, rfl⟩ := obsIdx_ix (by find_loc64) dl0; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 0 (by decide)).symm.trans pl0)
+  obtain ⟨pl1, rfl⟩ := obsIdx_ix (by find_loc64) dl1; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 1 (by decide)).symm.trans pl1)
+  obtain ⟨pl2, rfl⟩ := obsIdx_ix (by find_loc64) dl2; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 2 (by decide)).symm.trans pl2)
+  obtain ⟨pl3, rfl⟩ := obsIdx_ix (by find_loc64) dl3; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 3 (by decide)).symm.trans pl3)
+  obtain ⟨pl4, rfl⟩ := obsIdx_ix (by find_loc64) dl4; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 4 (by decide)).symm.trans pl4)
+  obtain ⟨pl5, rfl⟩ := obsIdx_ix (by find_loc64) dl5; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 5 (by decide)).symm.trans pl5)
+  obtain ⟨pl6, rfl⟩ := obsIdx_ix (by find_loc64) dl6; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 6 (by decide)).symm.trans pl6)
+  obtain ⟨pl7, rfl⟩ := obsIdx_ix (by find_loc64) dl7; obtain rfl := ok_inj_ix ((proj_digest64V_ix left 7 (by decide)).symm.trans pl7)
+  obtain ⟨pr0, rfl⟩ := obsIdx_ix (by find_loc64) dr0; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 0 (by decide)).symm.trans pr0)
+  obtain ⟨pr1, rfl⟩ := obsIdx_ix (by find_loc64) dr1; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 1 (by decide)).symm.trans pr1)
+  obtain ⟨pr2, rfl⟩ := obsIdx_ix (by find_loc64) dr2; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 2 (by decide)).symm.trans pr2)
+  obtain ⟨pr3, rfl⟩ := obsIdx_ix (by find_loc64) dr3; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 3 (by decide)).symm.trans pr3)
+  obtain ⟨pr4, rfl⟩ := obsIdx_ix (by find_loc64) dr4; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 4 (by decide)).symm.trans pr4)
+  obtain ⟨pr5, rfl⟩ := obsIdx_ix (by find_loc64) dr5; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 5 (by decide)).symm.trans pr5)
+  obtain ⟨pr6, rfl⟩ := obsIdx_ix (by find_loc64) dr6; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 6 (by decide)).symm.trans pr6)
+  obtain ⟨pr7, rfl⟩ := obsIdx_ix (by find_loc64) dr7; obtain rfl := ok_inj_ix ((proj_digest64V_ix right 7 (by decide)).symm.trans pr7)
+  -- let t128: U64 = [BYTE_128, BYTE_0, ...]
+  obtain ⟨_, _, _, _, dt128, d2⟩ := obsLetBind_ix d1
+  obtain ⟨_, dbi2, hap2⟩ := dt128.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, darr2, dae2, -⟩ := dbi2.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dae2.nil_inv
+  have rfl_t := Builtin.ascribe_inv hap2; subst rfl_t
+  obtain ⟨_, args2, rfl⟩ := darr2.array_inv
+  obtain ⟨_, _, _, _, _, rfl, dt0, b1, -⟩ := args2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt1, b2, -⟩ := b1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt2, b3, -⟩ := b2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt3, b4, -⟩ := b3.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt4, b5, -⟩ := b4.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt5, b6, -⟩ := b5.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt6, b7, -⟩ := b6.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, dt7, b8, -⟩ := b7.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := b8.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsGlobal_u8_ix (b := 128) (eq_of_isLiteral (by decide +kernel)) dt0
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt1
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt2
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt3
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt4
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt5
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt6
+  obtain ⟨rfl, rfl⟩ := obsGlobal_byte0_ix dt7
+  -- *(compress_ref(&(init_h), &(block), t128, UInt64::ZERO, 1))
+  obtain ⟨_, dcall, hld_out⟩ := d2.load_inv
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    da0, da1, da2, da3, da4, evc⟩ := obsCall5_ix dcall
+  obtain ⟨_, h0, dvh, rfl, rfl⟩ := da0.store_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvh
+  obtain ⟨_, _, dvb, rfl, rfl⟩ := da1.store_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvb
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix da2
+  obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix da3
+  obtain ⟨rfl, rfl, rfl⟩ := da4.literal_inv
+  have ht128_eq : Value.tuple [bv64 128, bv64 0, bv64 0, bv64 0,
+      bv64 0, bv64 0, bv64 0, bv64 0] = u64W 128 := by
+    simp [u64W, bv64, u64Byte]
+  change ObsFn W "B2M16::compress_ref"
+      [.ptr (Value.type (digest64V initH)) h0.length,
+       .ptr (Value.type (block128V (pair64Block left right))) (h0 ++ [digest64V initH]).length,
+       Value.tuple [bv64 128, bv64 0, bv64 0, bv64 0, bv64 0, bv64 0, bv64 0, bv64 0],
+       u64W 0, .field 1]
+      ((h0 ++ [digest64V initH]) ++ [block128V (pair64Block left right)]) _ _ _ at evc
+  rw [ht128_eq, digest64V_type, block128V_type] at evc
+  have ext1 := Heap.Extends.snoc h0 (digest64V initH)
+  have ext2 := Heap.Extends.snoc (h0 ++ [digest64V initH]) (block128V (pair64Block left right))
+  have hrh : RepDigest64 ((h0 ++ [digest64V initH]) ++ [block128V (pair64Block left right)])
+      initH (.ptr digest64Ty h0.length) :=
+    (RepDigest64.mono ext2 ⟨h0.length, rfl, List.getElem?_concat_length⟩)
+  have hrb : RepBlock128 ((h0 ++ [digest64V initH]) ++ [block128V (pair64Block left right)])
+      (pair64Block left right) (.ptr block128Ty (h0 ++ [digest64V initH]).length) :=
+    ⟨(h0 ++ [digest64V initH]).length, rfl, List.getElem?_concat_length⟩
+  obtain ⟨ext3, hrout⟩ := compress_ref_refines (isLast := true) hrh hrb evc
+  obtain rfl := ok_inj_ix ((load_digest64 hrout).symm.trans hld_out)
+  exact ⟨(ext1.trans ext2).trans ext3, rfl⟩
 
 /-- Pure model of `B2M16::compress_chunk_blocks`. -/
 def compressBlocksModel (hd : Digest64) (tPrev : Nat) (lenU64 : UInt64) : List Block → Digest64
@@ -1740,18 +2347,19 @@ def compressBlocksModel (hd : Digest64) (tPrev : Nat) (lenU64 : UInt64) : List B
     let h1 := compress hd b tNext.toUInt64 0 false
     compressBlocksModel h1 tNext lenU64 (b2 :: rest)
 
-/-- **`B2M16::compress_chunk_blocks`** compresses a non-empty chunk block list without
-allocating. -/
+/-- **`B2M16::compress_chunk_blocks`** compresses a non-empty chunk block list via
+`B2M16::compress_ref`, extending the heap and returning `RepDigest64`. -/
 theorem compress_chunk_blocks_refines :
     ∀ (bs : List Block) {hd : Digest64} {tPrev : Nat} {lenU64 : UInt64}
-      {blksPtr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      {hdPtr blksPtr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       bs ≠ [] → tPrev + 128 * bs.length < 2 ^ 56 →
+      RepDigest64 h hd hdPtr →
       RepBlockList h bs blksPtr →
       ObsFn W "B2M16::compress_chunk_blocks"
-        [digest64V hd, blksPtr, .field (tPrev : F), u64W lenU64] h r h' cs →
-      r = digest64V (compressBlocksModel hd tPrev lenU64 bs) ∧ h' = h
-  | [], _, _, _, _, _, _, _, _, hne, _, _, _ => absurd rfl hne
-  | b :: rest, hd, tPrev, lenU64, blksPtr, r, h, h', cs, _, hbound, hblks, ev => by
+        [hdPtr, blksPtr, .field (tPrev : F), u64W lenU64] h r h' cs →
+      Heap.Extends h h' ∧ RepDigest64 h' (compressBlocksModel hd tPrev lenU64 bs) r
+  | [], _, _, _, _, _, _, _, _, _, hne, _, _, _, _ => absurd rfl hne
+  | b :: rest, hd, tPrev, lenU64, hdPtr, blksPtr, r, h, h', cs, _, hbound, hrhd, hblks, ev => by
     have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.B2M16.compress_chunk_blocks.lookup
       (by simp [IxVM_A.B2M16.compress_chunk_blocks, ControlLower.hasControl]) ev
     simp only [IxVM_A.B2M16.compress_chunk_blocks, List.map, List.zip, List.zipWith] at d0
@@ -1776,13 +2384,11 @@ theorem compress_chunk_blocks_refines :
           obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
             da0, da1, da2, da3, da4, evc⟩ := obsCall5_ix dbr
           obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) da0
-          obtain ⟨_, dvbref, hlb⟩ := da1.load_inv
-          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvbref
-          obtain rfl := ok_inj_ix ((load_block128 hrb).symm.trans hlb)
+          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) da1
           obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) da2
           obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix da3
           obtain ⟨rfl, rfl, rfl⟩ := da4.literal_inv
-          exact compress_refines (isLast := true) evc
+          exact compress_ref_refines (isLast := true) hrhd hrb evc
         · rw [matchPattern_construct, blockList_ctor_ix] at nm
           simp [matchListWith] at nm
       · cases habs
@@ -1801,29 +2407,28 @@ theorem compress_chunk_blocks_refines :
       obtain rfl := binop_add_ix opadd
       have htn_eq : ((tPrev : Nat) : F) + 128 = ((tPrev + 128 : Nat) : F) := by push_cast; ring
       rw [htn_eq] at d2
-      -- let h1 = Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_next), UInt64::ZERO, 0)
-      obtain ⟨_, _, _, _, dh1, d3⟩ := obsLetBind_ix d2
+      -- let h1 = compress_ref(h_ref, blk_ref, UInt64::from_field(t_next), UInt64::ZERO, 0)
+      obtain ⟨h1Ptr, mh1, _, _, dh1, d3⟩ := obsLetBind_ix d2
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
         da0, da1, da2, da3, da4, evc⟩ := obsCall5_ix dh1
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) da0
-      obtain ⟨_, dvbref, hlb⟩ := da1.load_inv
-      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvbref
-      obtain rfl := ok_inj_ix ((load_block128 hrb).symm.trans hlb)
+      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) da1
       obtain ⟨_, _, _, _, dvtn, evff⟩ := obsCall1_ix da2
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvtn
       simp only [List.length_cons] at hbound
       obtain ⟨rfl, rfl⟩ := u64_fromField_ix (n := tPrev + 128) (by omega) evff
       obtain ⟨rfl, rfl⟩ := obsGlobal_u64Zero_ix da3
       obtain ⟨rfl, rfl, rfl⟩ := da4.literal_inv
-      obtain ⟨rfl, rfl⟩ := compress_refines (isLast := false) evc
+      obtain ⟨ext1, hrh1⟩ := compress_ref_refines (isLast := false) hrhd hrb evc
       -- recursive call compress_chunk_blocks(h1, tail, t_next, len_u64)
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, dc0, dc1, dc2, dc3, evrec⟩ := obsCall4_ix d3
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dc0
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dc1
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dc2
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dc3
-      exact compress_chunk_blocks_refines (b2 :: rest2) (List.cons_ne_nil _ _)
-        (by simp only [List.length_cons]; omega) hrtail evrec
+      obtain ⟨ext2, hres⟩ := compress_chunk_blocks_refines (b2 :: rest2) (List.cons_ne_nil _ _)
+        (by simp only [List.length_cons]; omega) hrh1 (hrtail.mono ext1) evrec
+      exact ⟨ext1.trans ext2, hres⟩
 
 private theorem word64_take_eq {bytes : List UInt8} {off n : Nat} (hn : off + 8 ≤ n) :
     word64 ⟨(bytes.take n).toArray⟩ off = word64 ⟨bytes.toArray⟩ off := by
@@ -2042,26 +2647,6 @@ theorem compressBlocksModel_eq_hashLeaf (bytes : List UInt8) (chunkIdx : UInt64)
     rfl
 
 /-! ## `B2M16::merge_stack` and `B2M16::fold_stack` -/
-
-/-- Core type of a heap-stored `Blake2b512::Digest64` cell (`[[Field; 8]; 8]`). -/
-abbrev digest64Ty : Aiur.Ty := .tuple (List.replicate 8 (.tuple (List.replicate 8 .field)))
-
-theorem digest64V_type (d : Digest64) : Value.type (digest64V d) = digest64Ty := by
-  simp [digest64V, digest64Ty, Value.type, u64W_type, List.replicate]
-
-/-- Heap representation of `B2M16::DigestRef = &Blake2b512::Digest64`. -/
-def RepDigest64 (h : Heap F) (d : Digest64) (v : SourceValue F) : Prop :=
-  ∃ addr, v = .ptr digest64Ty addr ∧ h[addr]? = some (digest64V d)
-
-theorem RepDigest64.mono {h h' : Heap F} (ext : Heap.Extends h h') {d : Digest64}
-    {v : SourceValue F} (hr : RepDigest64 h d v) : RepDigest64 h' d v := by
-  obtain ⟨addr, rfl, cell⟩ := hr
-  exact ⟨addr, rfl, ext.getElem?_eq cell⟩
-
-theorem load_digest64 {h : Heap F} {d : Digest64} {v : SourceValue F}
-    (hr : RepDigest64 h d v) : loadValue h v = .ok (digest64V d) := by
-  obtain ⟨addr, rfl, cell⟩ := hr
-  simp [loadValue, cell, digest64V_type]
 
 /-- Heap representation of `B2M16::CvStack = &B2M16::CvStackNode`. -/
 inductive RepCvStack (h : Heap F) : List (Nat × Digest64) → SourceValue F → Prop where
@@ -2293,7 +2878,7 @@ theorem merge_stack_refines (bytes : ByteArray) :
             obtain ⟨_, dvcv, hlcv⟩ := dcv'.load_inv
             obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvcv
             obtain rfl := ok_inj_ix ((load_digest64 hcv).symm.trans hlcv)
-            obtain ⟨rfl, rfl⟩ := compress_pair_refines evcp
+            obtain ⟨ext_cp, rfl⟩ := b2m16_compress_pair_refines evcp
             -- merge_stack(rest, height + 1, &(merged))
             obtain ⟨_, _, _, _, _, _, _, _, _, _, dr0, dr1, dr2, evrec⟩ := obsCall3_ix drec
             obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dr0
@@ -2326,8 +2911,8 @@ theorem merge_stack_refines (bytes : ByteArray) :
               have : (r / 2 + 1) * 2 = r + 1 := by omega
               rwa [this]
             obtain ⟨st', ext2, hmod', hrst'⟩ := ih (r / 2) (by omega) (topH + 1) hbound' hrestMod
-              (hrrest.mono (Heap.Extends.snoc _ _)) ⟨_, rfl, List.getElem?_concat_length⟩ evrec
-            refine ⟨st', (Heap.Extends.snoc _ _).trans ext2, ?_, hrst'⟩
+              (hrrest.mono (ext_cp.trans (Heap.Extends.snoc _ _))) ⟨_, rfl, List.getElem?_concat_length⟩ evrec
+            refine ⟨st', (ext_cp.trans (Heap.Extends.snoc _ _)).trans ext2, ?_, hrst'⟩
             rw [CvStackModel.eq_def]
             simp only [Nat.add_one_ne_zero, ↓reduceDIte, show (r + 1) % 2 = 0 by omega,
               ↓reduceIte, show (r + 1) / 2 = r / 2 + 1 by omega]
@@ -2442,9 +3027,9 @@ theorem fold_stack_refines :
             obtain ⟨_, dva, hla⟩ := dacc.load_inv
             obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dva
             obtain rfl := ok_inj_ix ((load_digest64 hacc).symm.trans hla)
-            obtain ⟨rfl, rfl⟩ := compress_pair_refines evcp
+            obtain ⟨ext_cp, rfl⟩ := b2m16_compress_pair_refines evcp
             rw [hashNode_eq_compress_nodeInit]
-            exact ⟨Heap.Extends.refl _, rfl⟩
+            exact ⟨ext_cp, rfl⟩
           · rw [matchPattern_construct, hcn] at nmr
             simp [matchListWith] at nmr
         · cases habs
@@ -2464,15 +3049,16 @@ theorem fold_stack_refines :
         obtain ⟨_, dva, hla⟩ := dacc.load_inv
         obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dva
         obtain rfl := ok_inj_ix ((load_digest64 hacc).symm.trans hla)
-        obtain ⟨rfl, rfl⟩ := compress_pair_refines evcp
+        obtain ⟨ext_cp, rfl⟩ := b2m16_compress_pair_refines evcp
         obtain ⟨_, _, _, _, _, _, _, dvrest2, dstm, evrec⟩ := obsCall2_ix drec
         obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvrest2
         obtain ⟨_, _, dvm, rfl, rfl⟩ := dstm.store_inv
         obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvm
         rw [hashNode_eq_compress_nodeInit, digest64V_type] at evrec
-        obtain ⟨ext2, hr⟩ := fold_stack_refines (hd2 :: tl2) (hrrest.mono (Heap.Extends.snoc _ _))
+        obtain ⟨ext2, hr⟩ := fold_stack_refines (hd2 :: tl2)
+          (hrrest.mono (ext_cp.trans (Heap.Extends.snoc _ _)))
           ⟨_, rfl, List.getElem?_concat_length⟩ evrec
-        exact ⟨(Heap.Extends.snoc _ _).trans ext2, hr⟩
+        exact ⟨(ext_cp.trans (Heap.Extends.snoc _ _)).trans ext2, hr⟩
     · exact (selectArm_nil_inv sel3).elim
 
 /-! ## `B2M16::hash_chunks`, `B2M16::hash`, `B2M16::bytes_to_addr`, `B2M16::verify_bytes_against` -/
@@ -2632,18 +3218,24 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
     obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dlu
     obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dir
     obtain ⟨rfl, rfl⟩ := leaf_init_refines (len := min rem.length 16384) (by omega) evli
-    -- let cv = compress_chunk_blocks(h0, blocks, 0, len_u64)
-    obtain ⟨_, _, _, _, dcv, d7⟩ := obsLetBind_ix d6
+    -- let cv_ref = compress_chunk_blocks(&(h0), blocks, 0, len_u64)
+    obtain ⟨cvPtr, m_cv, _, _, dcv, d7⟩ := obsLetBind_ix d6
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, dc0, dc1, dc2, dc3, evccb⟩ := obsCall4_ix dcv
-    obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dc0
+    obtain ⟨_, h_h0, dvh0, rfl, rfl⟩ := dc0.store_inv
+    obtain ⟨rfl, heq_h0, rfl⟩ := obsVar_ix obs_find_head_ix dvh0
+    rw [← heq_h0] at ext1 hrblks hsrest
     obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dc1
     obtain ⟨rfl, rfl, rfl⟩ := dc2.literal_inv
     obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dc3
     have hblks_len : (chunkBlocksModel 0 rem).length ≤ 128 :=
       chunkBlocksModel_length_le 128 0 rem rfl
-    obtain ⟨rfl, rfl⟩ := compress_chunk_blocks_refines (chunkBlocksModel 0 rem) (tPrev := 0)
-      (chunkBlocksModel_nonempty rem) (by omega) hrblks
+    rw [digest64V_type] at evccb
+    have ext_h0 := Heap.Extends.snoc h_h0 (digest64V (leafInit64 chunkIdx.toUInt64 (min rem.length 16384).toUInt32 isRoot))
+    obtain ⟨ext_ccb, hcv_rep⟩ := compress_chunk_blocks_refines (chunkBlocksModel 0 rem) (tPrev := 0)
+      (chunkBlocksModel_nonempty rem) (by omega)
+      ⟨h_h0.length, rfl, List.getElem?_concat_length⟩ (hrblks.mono ext_h0)
       (by simpa only [Nat.cast_zero] using evccb)
+    have ext12 := (ext1.trans ext_h0).trans ext_ccb
     -- Relate `cv` to `b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 isRoot`
     have htake_len : (rem.take 16384).length = min rem.length 16384 :=
       List.length_take.trans (Nat.min_comm _ _)
@@ -2653,7 +3245,7 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
         b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 isRoot := by
       rw [← htake_len, compressBlocksModel_eq_hashLeaf rem chunkIdx.toUInt64 isRoot,
         b2m16NodeTree_one, chunk_extract_eq_take full chunkIdx hvalid]
-    rw [hcv_eq] at d7
+    rw [hcv_eq] at hcv_rep
     -- match has_more { 0 => ..., _ => ... }
     obtain ⟨_, _, _, _, _, _, dhm2, selhm, dbrhm, -⟩ := d7.matchValue_inv
     obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dhm2
@@ -2696,10 +3288,12 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
           rcases selectArm_cons_inv self2 with ⟨mt1, rfl⟩ | ⟨nm1, -⟩
           · simp only [matchPattern_literal, ↓reduceIte, Except.ok.injEq, Option.some.injEq] at mt1
             subst mt1
-            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dbrf2
+            obtain ⟨_, dvcv, hlcv⟩ := dbrf2.load_inv
+            obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvcv
+            obtain rfl := ok_inj_ix ((load_digest64 hcv_rep).symm.trans hlcv)
             have hisr_true : isRoot = true := by simp [isRoot, hc0, hhmCase]
             rw [hisr_true, root_eq_b2m16NodeTree, hcnt_eq, hc0]
-            exact ⟨ext1, rfl⟩
+            exact ⟨ext12, rfl⟩
           · simp only [matchPattern_literal, ↓reduceIte, Except.ok.injEq, reduceCtorEq] at nm1
         · -- Multi-chunk final chunk (chunkIdx > 0, hasMore = false -> isRoot = false, fold_stack)
           simp only [hc0, ↓reduceIte] at self2
@@ -2707,16 +3301,12 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
           · simp only [matchPattern_literal, one_ne_zero, ↓reduceIte, Except.ok.injEq,
               reduceCtorEq] at mt1
           obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv self2'
-          obtain ⟨_, _, _, _, _, _, _, dvst, dacc, evfold⟩ := obsCall2_ix dbrf2
+          obtain ⟨_, _, _, _, _, _, _, dvst, dvcv, evfold⟩ := obsCall2_ix dbrf2
           obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvst
-          obtain ⟨_, h_st, dvcv, rfl, rfl⟩ := dacc.store_inv
-          obtain ⟨rfl, heq_st, rfl⟩ := obsVar_ix obs_find_head_ix dvcv
-          rw [← heq_st] at ext1
+          obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvcv
           have hisr_false : isRoot = false := by simp [isRoot, hc0]
-          rw [hisr_false, digest64V_type] at evfold
-          have ext2 := Heap.Extends.snoc h_st (digest64V (b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 false))
-          obtain ⟨ext3, hr⟩ := fold_stack_refines st ((hst.mono ext1).mono ext2)
-            ⟨h_st.length, rfl, List.getElem?_concat_length⟩ evfold
+          rw [hisr_false] at hcv_rep
+          obtain ⟨ext3, hr⟩ := fold_stack_refines st (hst.mono ext12) hcv_rep evfold
           have hfin := StackRep64_finalize ⟨full.toArray⟩ chunkIdx (st.map Prod.snd)
             (CvStackModel_to_StackRep64 ⟨full.toArray⟩ hidx_lt64 hmod)
           cases hmap : st.map Prod.snd with
@@ -2727,7 +3317,7 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
             rw [hmap] at hfin hr
             dsimp only at hfin hr
             rw [hr, hfin, root_eq_b2m16NodeTree, hcnt_eq]
-            exact ⟨(ext1.trans ext2).trans ext3, rfl⟩
+            exact ⟨ext12.trans ext3, rfl⟩
       · simp only [matchPattern_literal, ↓reduceIte, Except.ok.injEq, reduceCtorEq] at nm0
     · -- hasMore = true -> merge_stack & recurse on rest!
       have hrem_drop_ne : rem.drop 16384 ≠ [] := by
@@ -2742,21 +3332,15 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
       · simp only [matchPattern_literal, zero_ne_one, ↓reduceIte, Except.ok.injEq,
           reduceCtorEq] at mt0
       obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv selhm2
-      -- let stack2 = merge_stack(stack, 0, &(cv))
+      -- let stack2 = merge_stack(stack, 0, cv_ref)
       obtain ⟨st2Ptr, m2, _, _, dms, drec⟩ := obsLetBind_ix dbrhm
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, dvst, dl0', dcvst, evms⟩ := obsCall3_ix dms
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, dvst, dl0', dvcv, evms⟩ := obsCall3_ix dms
       obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix (by find_loc64) dvst
       obtain ⟨rfl, rfl, rfl⟩ := dl0'.literal_inv
-      obtain ⟨_, h_st, dvcv, rfl, rfl⟩ := dcvst.store_inv
-      obtain ⟨rfl, heq_st, rfl⟩ := obsVar_ix obs_find_head_ix dvcv
-      rw [← heq_st] at ext1 hsrest
-      rw [hisr_false, digest64V_type] at evms
-      have ext2 := Heap.Extends.snoc h_st (digest64V (b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 false))
-      have hcv_rep : RepDigest64 (h_st ++ [digest64V (b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 false)])
-          (b2m16NodeTree ⟨full.toArray⟩ chunkIdx 1 false) (.ptr digest64Ty h_st.length) :=
-        ⟨h_st.length, rfl, List.getElem?_concat_length⟩
+      obtain ⟨rfl, rfl, rfl⟩ := obsVar_ix obs_find_head_ix dvcv
+      rw [hisr_false] at hcv_rep
       obtain ⟨st2, ext3, hmod2, hrst2⟩ := merge_stack_refines ⟨full.toArray⟩ chunkIdx 0
-        (by simpa only [Nat.pow_zero, Nat.mul_one] using hidx_succ_lt64) hmod ((hst.mono ext1).mono ext2)
+        (by simpa only [Nat.pow_zero, Nat.mul_one] using hidx_succ_lt64) hmod (hst.mono ext12)
         (by simpa only [Nat.pow_zero, Nat.mul_one] using hcv_rep)
         (by simpa only [Nat.cast_zero] using evms)
       -- hash_chunks(rest, UInt64::wrapping_succ(chunk_idx), stack2)
@@ -2777,8 +3361,8 @@ theorem hash_chunks_refines_aux (full : List UInt8) (hfull : full.length < 18446
       have hlen_lt : (full.drop ((chunkIdx + 1) * 16384)).length < remLen := by
         rw [← hdrop_next, List.length_drop]; omega
       obtain ⟨ext4, hr⟩ := ih (full.drop ((chunkIdx + 1) * 16384)).length hlen_lt (chunkIdx + 1) st2
-        rfl (.inr hrem_drop_ne) hmod2 ((hsrest.mono ext2).mono ext3) hrst2 evrec
-      exact ⟨((ext1.trans ext2).trans ext3).trans ext4, hr⟩
+        rfl (.inr hrem_drop_ne) hmod2 ((hsrest.mono (ext_h0.trans ext_ccb)).mono ext3) hrst2 evrec
+      exact ⟨(ext12.trans ext3).trans ext4, hr⟩
 
 /-- **`B2M16::hash`** computes `Cryptix.B2M16.root` on any byte stream of fewer than `2^64`
 bytes, extending the heap. -/

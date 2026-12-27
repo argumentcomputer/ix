@@ -341,9 +341,10 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
 /-- **`KernelCheck::is_rec_field_peel`** computes `isRecField V es liftBy E` exactly on
 `TmOExact` when `κ` is injective and `AddrOf κ V` holds (with zero no-let premise). -/
 theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ)
-    {V : ReconView} (hA : AddrOf κ V) {liftBy : Nat} (hlift : liftBy < 4611686018427387904)
+    {V : ReconView} (hA : AddrOf κ V) {liftBy : Nat}
     {es : List FlatEntry} {E : KExpr} {xty xflat r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
+    (hlift : liftBy + (peelAll E).1.length < 4611686018427387904)
     (ev : ObsFn W "KernelCheck::is_rec_field_peel"
       [xty, xflat, .field (liftBy : F)] h r h' cs)
     (hbnd : IxVM.Consistency.Bounded cs)
@@ -355,25 +356,23 @@ theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.I
   have sub : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → IxVM.Consistency.Bounded cs' :=
     fun hs => RomBound.bounded_mono hbnd hs
   match Obs.«KernelCheck::is_rec_field_peel».obs ev with
-  | .Forall (x_body := xbody) (cs40 := cs1) (ld12 := ld) (ev42 := e1) (hc67 := hc) .. =>
+  | .Forall _ xbody _ cs1 _ ld op e1 hc =>
+    obtain rfl := binop_add_one_nat op
     obtain ⟨D, B, ℓ, rfl, -, hB, -⟩ := TmOExact.forallE_of_load hE ld
     have hlt : cs1.length < cs.length := by rw [hc]; simp
-    have hrec := is_rec_field_peel_spec hinj hA hlift e1
+    have hrec := is_rec_field_peel_spec hinj hA
+      (by simp only [peelAll, List.length_cons] at hlift; omega) e1
       (sub fun c hc' => by rw [hc]; simp [hc']) hB hes
-    simpa [isRecField, peelAll] using hrec
-  | .Let (x_v := xv) (x_b := xb) (v_wqlgkxlw := v') (m_fhppzpwh := m')
-      (cs_yqrxeseo := cs1) (cs_itgiedpj := cs2) (ld12 := ld)
-      (ev_gemvpjgn := e1) (ev_zkphyhvi := e2) (hc_qubwlzze := hc) .. =>
+    have hadd : liftBy + 1 + (peelAll B).1.length = liftBy + ((peelAll B).1.length + 1) := by omega
+    simpa [isRecField, peelAll, hadd] using hrec
+  | .Let _ xv xb cs2 v' m' cs1 ld e1 e2 hc =>
     obtain ⟨T, V0, B, rfl, -, hv, hb⟩ := TmOExact.letE_of_load hE ld
     have hv' := expr_inst1_tmOExact (sub fun c hc' => by rw [hc]; simp [hc']) hb hv e1
     have hlt : cs2.length < cs.length := by
       rw [hc]; simp only [List.length_cons, List.length_append]; omega
     exact is_rec_field_peel_spec hinj hA hlift e2
       (sub fun c hc' => by rw [hc]; simp [hc']) hv' (flatList_mono e1.heap_extends hes)
-  | .other_Const (v1 := v) (m73 := m1) (cs_jssmsurq := cs1) (x_head := xhd) (x_args := xargs)
-      (x_caddr := xca) (x_us := xus) (cs144 := cs2) (ld12 := ld) (hne68 := hnf)
-      (hne_ttotnwna := hnl) (ev_ygzmqkmf := evsp) (ld122 := ldh) (ev146 := evfm)
-      (hc186 := hc) .. =>
+  | .other_Const v m1 cs1 xhd xargs xca xus cs2 ld hnf hnl evsp ldh evfm hc =>
     have hpeel := peelAll_of_not_forall_not_let hE ld hnf hnl
     obtain ⟨hfn, -, hargs⟩ := collect_spine_zeta_spec hE
       (sub fun c hc' => by rw [hc]; simp [hc']) evsp
@@ -381,14 +380,12 @@ theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.I
     have evfm' : ObsFn W "KernelCheck::flat_find_matching"
         [xflat, xca, xus, xargs, .field (liftBy : F), .field ((0 : Nat) : F)] m1 r h' cs2 := by
       simpa using evfm
-    have hfm := flat_find_matching_spec hinj hlift es 0 evfm'
+    have hfm := flat_find_matching_spec hinj (by omega) es 0 evfm'
       (sub fun c hc' => by rw [hc]; simp [hc'])
       (flatList_mono evsp.heap_extends hes) rca rus hargs
-    simp only [isRecField, hpeel, hfn_eq, hA (ixAddr ca)]
+    simp only [isRecField, hpeel, List.length_nil, Nat.add_zero, hfn_eq, hA (ixAddr ca)]
     simpa using hfm
-  | .other_other (v1 := v) (m73 := m1) (cs_jssmsurq := cs1) (x_head := xhd) (x_args := xargs)
-      (v111 := vh) (ld12 := ld) (hne68 := hnf) (hne_ttotnwna := hnl) (ev_ygzmqkmf := evsp)
-      (ld122 := ldh) (hne187 := hneC) (he195 := hr) (hc209 := hc) .. =>
+  | .other_other v m1 cs1 xhd xargs vh ld hnf hnl evsp ldh hneC hr _ hc =>
     subst hr
     have hpeel := peelAll_of_not_forall_not_let hE ld hnf hnl
     obtain ⟨hfn, hnlh, -⟩ := collect_spine_zeta_spec hE
@@ -436,7 +433,7 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       {domsAcc normAcc : List KExpr} {recAcc recMemAcc : List Nat}
       {xrc xty xflat xdoms xrec xrecmem xnorm xtys r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
-      liftBy + fidx + (peelAll E).1.length < 4611686018427387904 →
+      liftBy + fidx + (peelAll E).1.length < 2305843009213693952 →
       ObsFn W "KernelCheck::walk_fields_classify"
         [xrc, xty, xflat, xdoms, xrec, xrecmem, xnorm, .field (fidx : F),
           .field (liftBy : F), xtys] h r h' cs →
@@ -474,10 +471,14 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       (ev309 := evnext) (hc398 := hc) .. =>
     subst hm3 hm4 hm5 hm6 hm7
     obtain ⟨D, B, ℓ, rfl, hD1, hB, -⟩ := TmOExact.forallE_of_load hE ld
-    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn⟩ := whnf_tele_spec hA hD hI hC hM (cs1.length + 1)
+    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn, hdesc⟩ := whnf_tele_spec_descent hA hD hI hC hM (cs1.length + 1)
       (Nat.lt_succ_self _) evw (sub fun c hc' => by rw [hc]; simp [hc'])
       (rsub fun c hc' => by rw [hc]; simp [hc']) hD1 hEin.1
     obtain rfl := binop_add_nat oplb
+    have hnd_peel_lt : (peelAll nd).1.length < 2 ^ 39 :=
+      RomBound.bounded_descent_lt hbnd
+        (c := ⟨"KernelCheck::is_rec_field_peel", [vnd, xflat, .field ((liftBy + fidx : Nat) : F)], m1⟩)
+        (by rw [hc]; simp) (by simp) hdesc
     have hrf := is_rec_field_peel_spec hinj hA (by simp [peelAll] at hbound; omega) evrecf
       (sub fun c hc' => by rw [hc]; simp [hc']) hnd (flatList_mono ext1 hes)
     cases hrf_eq : isRecField V es (liftBy + fidx) nd with
@@ -541,10 +542,14 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       (hc496 := hc) (hnt0 := hnt) .. =>
     subst hm3 hm4 hm5
     obtain ⟨D, B, ℓ, rfl, hD1, hB, -⟩ := TmOExact.forallE_of_load hE ld
-    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn⟩ := whnf_tele_spec hA hD hI hC hM (cs1.length + 1)
+    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn, hdesc⟩ := whnf_tele_spec_descent hA hD hI hC hM (cs1.length + 1)
       (Nat.lt_succ_self _) evw (sub fun c hc' => by rw [hc]; simp [hc'])
       (rsub fun c hc' => by rw [hc]; simp [hc']) hD1 hEin.1
     obtain rfl := binop_add_nat oplb
+    have hnd_peel_lt : (peelAll nd).1.length < 2 ^ 39 :=
+      RomBound.bounded_descent_lt hbnd
+        (c := ⟨"KernelCheck::is_rec_field_peel", [vnd, xflat, .field ((liftBy + fidx : Nat) : F)], m1⟩)
+        (by rw [hc]; simp) (by simp) hdesc
     have hrf := is_rec_field_peel_spec hinj hA (by simp [peelAll] at hbound; omega) evrecf
       (sub fun c hc' => by rw [hc]; simp [hc']) hnd (flatList_mono ext1 hes)
     cases hrf_eq : isRecField V es (liftBy + fidx) nd with
@@ -636,7 +641,7 @@ theorem walk_fields_classify_nil_spec {rootCalls : List (Call F)} {S : _root_.Ad
     {es : List FlatEntry} {liftBy : Nat} {E : KExpr}
     {xrc xty xflat xdoms xrec xrecmem xnorm xtys r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hbound : liftBy + (peelAll E).1.length < 4611686018427387904)
+    (hbound : liftBy + (peelAll E).1.length < 2305843009213693952)
     (ev : ObsFn W "KernelCheck::walk_fields_classify"
       [xrc, xty, xflat, xdoms, xrec, xrecmem, xnorm, .field 0, .field (liftBy : F), xtys] h r h' cs)
     (hbnd : IxVM.Consistency.Bounded cs) (hsub : ∀ c ∈ cs, c ∈ rootCalls)

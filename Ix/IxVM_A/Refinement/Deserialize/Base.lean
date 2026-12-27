@@ -1602,6 +1602,33 @@ private theorem take64_split4 (bytes : List UInt8) :
       show bytes.drop 32 = (bytes.drop 16).drop 16 by rw [List.drop_drop],
       ← List.take_add, ← List.take_add]
 
+/-- **`IxonDeserialize::get_address` on a byte stream of length `≥ 64`** reads
+64 bytes directly, stores them as a 64-byte tuple cell on the heap, and returns
+the cell pointer and the stream pointer to `bytes.drop 64`. -/
+theorem getAddress_run {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
+    (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
+    (hlen : 64 ≤ bytes.length) :
+    ∃ restPtr,
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop 64) restPtr ∧
+      ∀ k, Mirrors.«IxonDeserialize::get_address» (k + 1) h stream =
+        some (
+          let v : SourceValue F :=
+            .tuple ((bytes.take 64).map (fun b => (.field (b.toNat : F) : SourceValue F)))
+          (.tuple [.ptr v.type h.length, restPtr], h ++ [v])) := by
+  obtain ⟨restPtr, dropRep, hread⟩ := readStreamBytes_run 64 rep hlen
+  exact ⟨restPtr, dropRep, fun k => by rw [Mirrors.«IxonDeserialize::get_address», hread]; rfl⟩
+
+/-- **`IxonDeserialize::get_address` on a byte stream of length `< 64`** fails (`none`). -/
+theorem getAddress_short {bytes : List UInt8} {stream : SourceValue F} {h : Heap F}
+    (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h bytes stream)
+    (hlt : bytes.length < 64) (k : Nat) :
+    Mirrors.«IxonDeserialize::get_address» k h stream = none := by
+  cases k with
+  | zero => rfl
+  | succ k =>
+    rw [Mirrors.«IxonDeserialize::get_address», readStreamBytes_short 64 rep hlt]
+    rfl
+
 /-- **Every terminating derivation of `IxonDeserialize::get_address` on a
 valid byte stream** requires `64 ≤ bytes.length`, extends the heap with a
 64-byte `RepAddress64Ref` cell for `takeAddress bytes`, and returns a stream pointer
@@ -1614,108 +1641,33 @@ theorem getAddress_refines {bytes : List UInt8} {stream r : SourceValue F} {h h'
       r = .tuple [addrPtr, restPtr] ∧
       IxVM.Refinement.RepAddress64Ref addressTy h' (takeAddress bytes hlen) addrPtr ∧
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop 64) restPtr := by
-  have body := ev.function_inv IxVM_A.IxonDeserialize.get_address.lookup
-    (by simp [IxVM_A.IxonDeserialize.get_address, ControlLower.hasControl])
-  simp only [IxVM_A.IxonDeserialize.get_address] at body
-  obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-  obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-  obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-  obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-  obtain ⟨rfl, rfl⟩ := args14.nil_inv
-  rw [instanceName_plain_some] at callee9
-  obtain ⟨rfl, h16_0, s1, rfl, hrep1⟩ := getBytes16_refines rep callee9
-  obtain ⟨ys18, hp19, hl20, ml21⟩ := matchPattern_tuple_inv mt4
-  rcases ys18 with _ | ⟨y22, _ | ⟨y23, _ | ⟨_, _⟩⟩⟩ <;> simp at hl20
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp19
-  rcases hp19 with ⟨rfl, rfl⟩
-  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml21
-  subst ml21
-  obtain ⟨v24, m25, bs26, d27, mt28, d29⟩ := d5.letValue_inv
-  obtain ⟨vs30, m31, args32, callee33⟩ := d27.call_inv
-  obtain ⟨v34, vs35, m36, rfl, d37, args38⟩ := args32.cons_inv
-  obtain ⟨l39, rfl⟩ := d37.var_inv; simp at l39; subst l39
-  obtain ⟨rfl, rfl⟩ := args38.nil_inv
-  rw [instanceName_plain_some] at callee33
-  obtain ⟨rfl, h16_1, s2, rfl, hrep2⟩ := getBytes16_refines hrep1 callee33
-  obtain ⟨ys42, hp43, hl44, ml45⟩ := matchPattern_tuple_inv mt28
-  rcases ys42 with _ | ⟨y46, _ | ⟨y47, _ | ⟨_, _⟩⟩⟩ <;> simp at hl44
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp43
-  rcases hp43 with ⟨rfl, rfl⟩
-  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml45
-  subst ml45
-  rw [List.drop_drop, show 16 + 16 = 32 from rfl] at hrep2
-  obtain ⟨v48, m49, bs50, d51, mt52, d53⟩ := d29.letValue_inv
-  obtain ⟨vs54, m55, args56, callee57⟩ := d51.call_inv
-  obtain ⟨v58, vs59, m60, rfl, d61, args62⟩ := args56.cons_inv
-  obtain ⟨l63, rfl⟩ := d61.var_inv; simp at l63; subst l63
-  obtain ⟨rfl, rfl⟩ := args62.nil_inv
-  rw [instanceName_plain_some] at callee57
-  obtain ⟨rfl, h16_2, s3, rfl, hrep3⟩ := getBytes16_refines hrep2 callee57
-  obtain ⟨ys66, hp67, hl68, ml69⟩ := matchPattern_tuple_inv mt52
-  rcases ys66 with _ | ⟨y70, _ | ⟨y71, _ | ⟨_, _⟩⟩⟩ <;> simp at hl68
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp67
-  rcases hp67 with ⟨rfl, rfl⟩
-  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml69
-  subst ml69
-  rw [List.drop_drop, show 32 + 16 = 48 from rfl] at hrep3
-  obtain ⟨v72, m73, bs74, d75, mt76, d77⟩ := d53.letValue_inv
-  obtain ⟨vs78, m79, args80, callee81⟩ := d75.call_inv
-  obtain ⟨v82, vs83, m84, rfl, d85, args86⟩ := args80.cons_inv
-  obtain ⟨l87, rfl⟩ := d85.var_inv; simp at l87; subst l87
-  obtain ⟨rfl, rfl⟩ := args86.nil_inv
-  rw [instanceName_plain_some] at callee81
-  obtain ⟨rfl, h16_3, s4, rfl, hrep4⟩ := getBytes16_refines hrep3 callee81
-  obtain ⟨ys90, hp91, hl92, ml93⟩ := matchPattern_tuple_inv mt76
-  rcases ys90 with _ | ⟨y94, _ | ⟨y95, _ | ⟨_, _⟩⟩⟩ <;> simp at hl92
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hp91
-  rcases hp91 with ⟨rfl, rfl⟩
-  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml93
-  subst ml93
-  rw [List.drop_drop, show 48 + 16 = 64 from rfl] at hrep4
-  have hlen : 64 ≤ bytes.length := by
-    simp only [List.length_drop] at h16_3
-    omega
-  obtain ⟨vs96, args97, rfl⟩ := d77.tuple_inv
-  obtain ⟨v98, vs99, m100, rfl, d101, args102⟩ := args97.cons_inv
-  obtain ⟨v103, m104, d105, rfl, rfl⟩ := d101.store_inv
-  obtain ⟨vs106, args107, rfl⟩ := d105.array_inv
-  obtain ⟨vs108, rfl, args109⟩ := evalIdx16_chunk h16_0 (by simp [List.map_take]) args107
-  obtain ⟨vs110, rfl, args111⟩ := evalIdx16_chunk h16_1 (by simp [List.map_take, List.map_drop]) args109
-  obtain ⟨vs112, rfl, args113⟩ := evalIdx16_chunk h16_2 (by simp [List.map_take, List.map_drop]) args111
-  obtain ⟨vs114, rfl, args115⟩ := evalIdx16_chunk h16_3 (by simp [List.map_take, List.map_drop]) args113
-  obtain ⟨rfl, rfl⟩ := args115.nil_inv
-  obtain ⟨v116, vs117, m118, rfl, d119, args120⟩ := args102.cons_inv
-  obtain ⟨l121, rfl⟩ := d119.var_inv; simp at l121; subst l121
-  obtain ⟨rfl, rfl⟩ := args120.nil_inv
-  have hbytes :
-      ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-       ((bytes.drop 16).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-       ((bytes.drop 32).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-       ((bytes.drop 48).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++ []) =
-      (bytes.take 64).map (fun b => (.field (b.toNat : F) : SourceValue F)) := by
-    simp only [List.append_nil, ← List.map_append, ← List.append_assoc, take64_split4 bytes]
-  have hcell_eq :
-      (Value.tuple
-        ((bytes.take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-         (((bytes.drop 16).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-          (((bytes.drop 32).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++
-           (((bytes.drop 48).take 16).map (fun b => (.field (b.toNat : F) : SourceValue F)) ++ [])))) : SourceValue F) =
-      Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) := by
-    simp only [← List.append_assoc, hbytes, IxVM.Refinement.addrCell64, takeAddress,
-      Vector.toList_mk, List.toList_toArray]
-  rw [hcell_eq]
-  have ext : Heap.Extends m104 (m104 ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))]) :=
-    Heap.Extends.snoc m104 _
-  have htype : (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) : SourceValue F).type =
-      addressTy := IxVM.Refinement.addrCell64_type (takeAddress bytes hlen)
-  have hrepAddr : IxVM.Refinement.RepAddress64Ref addressTy
-      (m104 ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))])
-      (takeAddress bytes hlen)
-      (.ptr (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))).type m104.length) := by
-    refine ⟨m104.length, .tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)),
-      congrArg (Value.ptr · m104.length) htype, by simp, rfl⟩
-  exact ⟨ext, hlen, _, s4, rfl, hrepAddr,
-    Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext hrep4⟩
+  obtain ⟨k0, hk0⟩ := Mirrors.«IxonDeserialize::get_address».of_eval ev
+  have run := hk0 (k0 + 1) (by omega)
+  by_cases hlen : 64 ≤ bytes.length
+  · obtain ⟨restPtr, dropRep, hrun⟩ := getAddress_run rep hlen
+    rw [hrun k0] at run
+    simp only [Option.some.injEq, Prod.mk.injEq] at run
+    rcases run with ⟨rfl, rfl⟩
+    have hcell_eq :
+        (Value.tuple ((bytes.take 64).map (fun b => (.field (b.toNat : F) : SourceValue F))) :
+          SourceValue F) =
+        Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) := by
+      simp only [IxVM.Refinement.addrCell64, takeAddress, Vector.toList_mk, List.toList_toArray]
+    rw [hcell_eq]
+    have ext : Heap.Extends h (h ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))]) :=
+      Heap.Extends.snoc h _
+    have htype : (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)) : SourceValue F).type =
+        addressTy := IxVM.Refinement.addrCell64_type (takeAddress bytes hlen)
+    have hrepAddr : IxVM.Refinement.RepAddress64Ref addressTy
+        (h ++ [.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))])
+        (takeAddress bytes hlen)
+        (.ptr (Value.tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen))).type h.length) := by
+      refine ⟨h.length, .tuple (IxVM.Refinement.addrCell64 (takeAddress bytes hlen)),
+        congrArg (Value.ptr · h.length) htype, by simp, rfl⟩
+    exact ⟨ext, hlen, _, restPtr, rfl, hrepAddr,
+      Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext dropRep⟩
+  · rw [getAddress_short rep (by omega) (k0 + 1)] at run
+    cases run
 
 /-- **Every terminating derivation of `IxonDeserialize::get_definition_proj` on
 a valid byte stream** reads a TagN0 index `t` followed by a 64-byte block
@@ -2563,6 +2515,93 @@ theorem evalExpr_assert_u64_nonZero {types : Types} {locals : Environment F Nat}
   simp only [Except.ok.injEq, Option.some.injEq] at mt4
   subst mt4
   exact ⟨hne, d5⟩
+
+theorem u64ToField_refines {n : Nat} (hn : n < 18446744073709551616)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "UInt64::to_field" [u64Value n] h r h') :
+    n < 72057594037927936 ∧ r = .field (n : F) ∧ h' = h := by
+  obtain ⟨k0, hk0⟩ := Mirrors.«UInt64::to_field».of_eval ev
+  have run := hk0 (k0 + 2) (by omega)
+  by_cases hlt : n < 72057594037927936
+  · rw [u64ToField_run hlt k0 h, Option.some.injEq, Prod.mk.injEq] at run
+    exact ⟨hlt, run.1.symm, run.2.symm⟩
+  · rw [u64ToField_none (by omega) hn (k0 + 2) h] at run
+    cases run
+
+theorem fieldsIsZero_refines {n : Nat} (hn : n < 72057594037927936)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "Fields::is_zero" [.field (n : F)] h r h') :
+    r = .field (if n = 0 then 1 else 0) ∧ h' = h := by
+  have body := ev.function_inv IxVM_A.Fields.is_zero.lookup
+    (by simp [IxVM_A.Fields.is_zero, ControlLower.hasControl])
+  simp only [IxVM_A.Fields.is_zero] at body
+  obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+  obtain ⟨l7, rfl⟩ := d4.var_inv
+  simp only [List.map, List.zip, List.find?_cons, beq_self_eq_true, Option.some.injEq,
+    Prod.mk.injEq] at l7
+  rcases l7 with ⟨_, rfl⟩
+  have hmod : (72057594037927936 : Nat) < Aiur.Library.U32.Goldilocks.modulus := by decide
+  rcases selectArm_literal_inv sel5 with ⟨hc0, rfl, rfl⟩ | ⟨hneq0, sel1⟩
+  · obtain ⟨rfl, rfl⟩ := d6.literal_inv
+    have h0 : n = 0 := by
+      have hv := congrArg ZMod.val (Value.field.inj hc0)
+      rw [ZMod.val_natCast_of_lt (Nat.lt_trans hn hmod), ZMod.val_zero] at hv
+      exact hv
+    subst h0
+    exact ⟨rfl, rfl⟩
+  · rcases selectArm_wildcard_inv sel1 with ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := d6.literal_inv
+    have hne : n ≠ 0 := fun h0 => by subst h0; exact hneq0 rfl
+    simp [hne]
+
+theorem evalExpr_let_u64_to_field_nonZero {types : Types} {locals : Environment F Nat}
+    {sz : Nat} (hsz : sz < 18446744073709551616)
+    (hlookup : locals.find? (·.1 == "size") = some ("size", u64Value sz))
+    {msg : Option String} {rest : Generic.Expr F} {before after : Heap F} {result : SourceValue F}
+    (ev : EvalExpr W types locals
+      (.letValue (.bind "n") (.call "UInt64::to_field" (some []) [(.var "size")])
+        (.letValue .wildcard
+          (.builtin (.assertEq { message := msg, runtimeCheck := true })
+            [(.call "Fields::is_zero" (some []) [(.var "n")]), (.literal 0)])
+          rest))
+      before result after) :
+    sz < 72057594037927936 ∧ sz ≠ 0 ∧
+      EvalExpr W types (("n", .field (sz : F)) :: locals) rest before result after := by
+  obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := ev.letValue_inv
+  obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
+  obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
+  obtain ⟨l15, rfl⟩ := d13.var_inv
+  rw [hlookup, Option.some.injEq, Prod.mk.injEq] at l15
+  rcases l15 with ⟨_, rfl⟩
+  obtain ⟨rfl, rfl⟩ := args14.nil_inv
+  rw [instanceName_plain_some] at callee9
+  obtain ⟨hlt, rfl, rfl⟩ := u64ToField_refines hsz callee9
+  rw [matchPattern_bind] at mt4
+  simp only [Except.ok.injEq, Option.some.injEq] at mt4
+  subst mt4
+  obtain ⟨v16, m17, bs18, d19, mt20, d21⟩ := d5.letValue_inv
+  obtain ⟨vs22, args23, app24⟩ := d19.builtin_inv
+  obtain ⟨v25, vs26, m27, rfl, d28, args29⟩ := args23.cons_inv
+  obtain ⟨vs30, m31, args32, callee33⟩ := d28.call_inv
+  obtain ⟨v34, vs35, m36, rfl, d37, args38⟩ := args32.cons_inv
+  obtain ⟨l39, rfl⟩ := d37.var_inv
+  simp only [List.cons_append, List.find?_cons, beq_self_eq_true, Option.some.injEq,
+    Prod.mk.injEq] at l39
+  rcases l39 with ⟨_, rfl⟩
+  obtain ⟨rfl, rfl⟩ := args38.nil_inv
+  rw [instanceName_plain_some] at callee33
+  obtain ⟨rfl, rfl⟩ := fieldsIsZero_refines hlt callee33
+  obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args29.cons_inv
+  obtain ⟨rfl, rfl⟩ := d43.literal_inv
+  obtain ⟨rfl, rfl⟩ := args44.nil_inv
+  have hne : sz ≠ 0 := by
+    intro h0
+    subst h0
+    simp [Builtin.apply, evalAssertEq, Value.pointerFree] at app24
+  rw [matchPattern_wildcard] at mt20
+  simp only [Except.ok.injEq, Option.some.injEq] at mt20
+  subst mt20
+  exact ⟨hlt, hne, d21⟩
 
 theorem evalExpr_store_unary_expr {types : Types} {locals : Environment F Nat}
     {ctor : String} {szVal sVal : SourceValue F}

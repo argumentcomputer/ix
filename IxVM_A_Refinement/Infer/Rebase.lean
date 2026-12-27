@@ -80,12 +80,20 @@ theorem k_infer_rebase_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : List
   subst hargs
   obtain ⟨n, hnd, hl⟩ := htypes.1.toRepList
   rcases Obs.«KernelInfer::k_infer_rebase».obs ev with
-    ⟨m_g, cs_g, cs_core, v_tr, m_tr, cs_tr, ev_glb, ev_trim, ev_core, hc⟩ |
+    ⟨cs_core, v_tr, m_tr, cs_tr, _, ev_trim, ev_core, hc⟩ |
+    ⟨m_g, cs_g, cs_core, v_tr, m_tr, cs_tr, _, ev_glb, ev_trim, ev_core, hc⟩ |
     ⟨v_g, m_g, cs_g, m_min, cs_min, v_len, m_len, cs_len, cs_core, v_tr, m_tr, cs_tr,
-      ev_glb, hne_g, ev_len, ev_min, ev_trim, ev_core, hc⟩ |
+      _, ev_glb, hne_g, ev_len, ev_min, ev_trim, ev_core, hc⟩ |
     ⟨v_g, m_g, cs_g, v1, m2, cs12, v16, m45, cs53, v134, m135, cs145, v149, v150, m159, cs167,
-      m194, cs202, v205, v206, m208, cs216, cs254, ev28, hne_g, ev55, ev14, hne130, ev169, ev218,
+      m194, cs202, v205, v206, m208, cs216, cs254, _, ev28, hne_g, ev55, ev14, hne130, ev169, ev218,
       op248, ev204, ev147, ev256, hc280⟩
+  · -- fast path `base = 1`: skip `expr_glb`, infer directly under the cut context list
+    subst hc
+    have htr := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types (.field 1) rfl
+      (good.sub fun x hx => by simp [hx]) Γ d htypes
+    have e1 := ObsFn.heap_extends ev_trim
+    exact ih.get (.infer .k_infer_core) (by lt_calls) ev_core rc e v_tr rfl
+      (good.sub fun x hx => by simp [hx]) (RCRep.mono e1 hrc) d Γ htr E (Tm.mono e1 hE)
   · -- fast path `ge = 0`: the core under the cut context list
     subst hc
     have e0 := ObsFn.heap_extends ev_glb

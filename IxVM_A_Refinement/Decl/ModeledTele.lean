@@ -1329,10 +1329,10 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
         fun hfn ty val body s c d Γ T V B hargs hs hc0 ht hv hb => ?_⟩
       · subst hfn hargs
         match Obs.«KernelSubst::expr_lift».obs ev with
-        | .n0 (hv14 := hv) (he16 := hr) (he17 := he) .. =>
+        | .n0 hv hr he _ =>
           subst hr he; injection hv with hv; subst hv
           rw [ZMod.val_zero, Nat.add_zero]; exact hE
-        | .other_n0 (ev36 := e1) (ev59 := e2) (he81 := hr) (he82 := he) (hc83 := hc) .. =>
+        | .other_n0 _ _ _ _ _ _ e1 e2 hr he hc =>
           subst hc hr he
           obtain ⟨rfl, sl⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1346,14 +1346,14 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
             (Q := fun n i => ZMod.val i < ZMod.val c + n) fun n i hi => by omega
           simpa using tmExact_of_idxLt (k := ZMod.val c) (m := 0) hE (Nat.add_zero _).symm
             hidx (d + ZMod.val s) Γ (ZMod.val c) (Nat.le_refl _)
-        | .other_n1_BVar (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_zxuqhldl := hr)
-            (hm_jxognspy := hm) (op_ddurrpyr := op) (hc_tssuzvdf := hc) .. =>
+        | .other_other_BVar _ _ _ _ _ _ _ _ _ e1 e2 hne ld hr hm op hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
           obtain ⟨c', y, hc', hy, -, hy32, hltf, rfl⟩ := SubstAux.ltf e2
           injection hc' with hc'; subst hc'
-          have hlt := SubstAux.ltf_one hltf.symm
+          have hlt : ZMod.val c < ZMod.val y := by
+            by_contra hge; simp only [hge, ↓reduceIte] at hltf; exact hne hltf
           obtain ⟨i, rfl, hsm, hbc⟩ := hE.bvar_of_load ld
           obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_bvar_val ld e1
           rw [hlbr] at hy; injection hy with hy; subst hy
@@ -1366,8 +1366,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           · omega
           · exact tmExact_store_bvarFree_eq (by omega) (by omega) (by omega)
               (by rw [hv]; unfold fvIdx; omega)
-        | .other_n1_App (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_lhthkmdy := hr)
-            (hm_lkqgdqjj := hm) (ev_dldoddhd := e3) (ev_bretmskq := e4) (hc_dlddceds := hc) .. =>
+        | .other_other_App _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 e4 hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1379,9 +1378,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           have sa := (ih _ _ _ _ _ _ tele_lt_calls e4 (bounded_sub tele_sub_calls bd)).1
             rfl _ s c d Γ Ea rfl hs (ha.mono e3.heap_extends)
           exact tmExact_store_app (sf.mono e4.heap_extends) sa
-        | .other_n1_Lam (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_eawjwxzg := hr)
-            (hm_fjzjufvc := hm) (ev_dinjqkux := e3) (op_vzhxvrtx := op) (ev_jjaxcdue := e4)
-            (hc_zxxtlxny := hc) .. =>
+        | .other_other_Lam _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
           subst hc hr hm; rw [SubstAux.add_ok op] at e4
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1395,9 +1392,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           rw [SubstAux.val_succ32 hc32] at sb
           exact tmExact_store_lam (st.mono e4.heap_extends) sb
             (hl.mono (e3.heap_extends.trans e4.heap_extends))
-        | .other_n1_Forall (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wljmpcwa := hr)
-            (hm_lnuidxgg := hm) (ev_hgsapotx := e3) (op_glxuasev := op) (ev_gssmelog := e4)
-            (hc_wnqbyufa := hc) .. =>
+        | .other_other_Forall _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
           subst hc hr hm; rw [SubstAux.add_ok op] at e4
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1411,8 +1406,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           rw [SubstAux.val_succ32 hc32] at sb
           exact tmExact_store_forallE (st.mono e4.heap_extends) sb
             (hl.mono (e3.heap_extends.trans e4.heap_extends))
-        | .other_n1_Let (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (ev_gowysupi := e3)
-            (hc_imonhfda := hc) .. =>
+        | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld e3 hc =>
           subst hc
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1421,8 +1415,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := hE.letE_of_load ld
           exact (ih _ _ _ _ _ _ tele_lt_calls e3 (bounded_sub tele_sub_calls bd)).2
             rfl _ _ _ s c d Γ T V B rfl hs hc32 ht hv hb
-        | .other_n1_Proj (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wfuvnwup := hr)
-            (hm_rhzmdxhb := hm) (ev_oofnxjme := e3) (hc_ufbwpkdo := hc) .. =>
+        | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1434,9 +1427,7 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
             ((ih _ _ _ _ _ _ tele_lt_calls e3 (bounded_sub tele_sub_calls bd)).1
               rfl _ s c d Γ Es rfl hs hes)
-        | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
-            (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4) (hne_pcthgpyl := n5)
-            (hne_wsdscrdh := n6) (hc_cpeakbbh := hc) .. =>
+        | .other_other_other _ _ _ _ _ _ _ _ e1 e2 hne ld n1 n2 n3 n4 n5 n6 _ _ hc =>
           subst hc
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1444,7 +1435,8 @@ private theorem expr_lift_open_exact_aux (κ : _root_.Address → KKey) :
           injection hc' with hc'; subst hc'
           obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_other_zero ld n1 n2 n3 n4 n5 n6 e1
           rw [hlbr] at hy; injection hy with hy; subst hy
-          have hlt := SubstAux.ltf_one hltf.symm
+          have hlt : ZMod.val c < ZMod.val (0 : F) := by
+            by_contra hge; simp only [hge, ↓reduceIte] at hltf; exact hne hltf
           rw [ZMod.val_zero] at hlt; omega
       · subst hfn hargs
         match Obs.«KernelSubst::expr_lift_let».obs ev with
@@ -1629,7 +1621,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
         fun hfn ty val body s c T V B hargs hc0 ht hv hb nt nv nb => ?_⟩
       · subst hfn hargs
         match Obs.«KernelSubst::expr_lower».obs ev with
-        | .n0 (hv14 := hv) (he16 := hr) (he17 := he) .. =>
+        | .n0 hv hr he _ =>
           subst hr he; injection hv with hv; subst hv
           simp only [ZMod.val_zero, Nat.add_zero] at hE ⊢
           have hlow0 : ∀ (X : KExpr) (m : Nat), X.lowerBVars 0 m = X := by
@@ -1639,7 +1631,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
             | _ => intro m; simp_all [Expr.lowerBVars]
           rw [hlow0]
           exact hE
-        | .other_n0 (ev36 := e1) (ev59 := e2) (he81 := hr) (he82 := he) (hc83 := hc) .. =>
+        | .other_n0 _ _ _ _ _ _ e1 e2 hr he hc =>
           subst hc hr he
           obtain ⟨rfl, sl⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1657,14 +1649,14 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
           rw [Nat.add_zero] at heq_low hrep_c
           rw [heq_low]
           exact hrep_c
-        | .other_n1_BVar (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_zxuqhldl := hr)
-            (hm_jxognspy := hm) (op_pfueucrn := op) (hc_tssuzvdf := hc) .. =>
+        | .other_other_BVar _ _ _ _ _ _ _ _ _ e1 e2 hne ld hr hm op hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
           obtain ⟨c', y, hc', hy, -, hy32, hltf, rfl⟩ := SubstAux.ltf e2
           injection hc' with hc'; subst hc'
-          have hlt := SubstAux.ltf_one hltf.symm
+          have hlt : ZMod.val c < ZMod.val y := by
+            by_contra hge; simp only [hge, ↓reduceIte] at hltf; exact hne hltf
           obtain ⟨i, rfl, hsm, hbc⟩ := hE.bvar_of_load ld
           obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_bvar_val ld e1
           rw [hlbr] at hy; injection hy with hy; subst hy
@@ -1684,8 +1676,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
             rw [hl]
             exact tmExact_store_bvarLocal (by omega) (by omega)
           · exact nomatch hd
-        | .other_n1_App (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_lhthkmdy := hr)
-            (hm_lkqgdqjj := hm) (ev_ozlepaea := e3) (ev_lnvpubyf := e4) (hc_dlddceds := hc) .. =>
+        | .other_other_App _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 e4 hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1698,9 +1689,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
           have sa := (ih _ _ _ _ _ _ tele_lt_calls e4 (bounded_sub tele_sub_calls bd)).1
             rfl _ s c Ea rfl (ha.mono e3.heap_extends) (SubstAux.idxAll_heap e3.heap_extends na)
           exact tmExact_store_app (sf.mono e4.heap_extends) sa
-        | .other_n1_Lam (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_eawjwxzg := hr)
-            (hm_fjzjufvc := hm) (ev_thyntvrp := e3) (op_vzhxvrtx := op) (ev_vtehlont := e4)
-            (hc_zxxtlxny := hc) .. =>
+        | .other_other_Lam _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
           subst hc hr hm; rw [SubstAux.add_ok op] at e4
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1722,9 +1711,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
             at sb
           exact tmExact_store_lam (st.mono e4.heap_extends) sb
             (hl.mono (e3.heap_extends.trans e4.heap_extends))
-        | .other_n1_Forall (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wljmpcwa := hr)
-            (hm_lnuidxgg := hm) (ev_uvqcsayu := e3) (op_glxuasev := op) (ev_kogtemxp := e4)
-            (hc_wnqbyufa := hc) .. =>
+        | .other_other_Forall _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
           subst hc hr hm; rw [SubstAux.add_ok op] at e4
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1746,8 +1733,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
             at sb
           exact tmExact_store_forallE (st.mono e4.heap_extends) sb
             (hl.mono (e3.heap_extends.trans e4.heap_extends))
-        | .other_n1_Let (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (ev_jxykqhji := e3)
-            (hc_imonhfda := hc) .. =>
+        | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld e3 hc =>
           subst hc
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1760,8 +1746,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
             (by rw [show rp + (ZMod.val c + 1) + ZMod.val s =
               rp + ZMod.val c + ZMod.val s + 1 by omega]; exact hb)
             nt nv (SubstAux.noIdx_unbody nb (by omega) (by omega))
-        | .other_n1_Proj (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wfuvnwup := hr)
-            (hm_rhzmdxhb := hm) (ev_skxsyodm := e3) (hc_ufbwpkdo := hc) .. =>
+        | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 hc =>
           subst hc hr hm
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1773,9 +1758,7 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
           exact tmExact_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
             ((ih _ _ _ _ _ _ tele_lt_calls e3 (bounded_sub tele_sub_calls bd)).1
               rfl _ s c Es rfl hes (SubstAux.idxAll_proj_inv hn ld))
-        | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
-            (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4) (hne_pcthgpyl := n5)
-            (hne_wsdscrdh := n6) (hc_cpeakbbh := hc) .. =>
+        | .other_other_other _ _ _ _ _ _ _ _ e1 e2 hne ld n1 n2 n3 n4 n5 n6 _ _ hc =>
           subst hc
           obtain ⟨rfl, -⟩ := SubstAux.gall κ .expr_lbr _ _ _ _ _ e1 _ rfl
             (bounded_sub tele_sub_calls bd)
@@ -1783,7 +1766,8 @@ private theorem expr_lower_local_exact_aux (κ : _root_.Address → KKey) (rp : 
           injection hc' with hc'; subst hc'
           obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_other_zero ld n1 n2 n3 n4 n5 n6 e1
           rw [hlbr] at hy; injection hy with hy; subst hy
-          have hlt := SubstAux.ltf_one hltf.symm
+          have hlt : ZMod.val c < ZMod.val (0 : F) := by
+            by_contra hge; simp only [hge, ↓reduceIte] at hltf; exact hne hltf
           rw [ZMod.val_zero] at hlt; omega
       · subst hfn hargs
         match Obs.«KernelSubst::expr_lower_let».obs ev with

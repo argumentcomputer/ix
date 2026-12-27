@@ -199,27 +199,13 @@ def convert_expr := aiur_fn⟦
           ((&(KernelTypes::KExprNode::Const(ref_addr, levels))), 0) } ,
 
         Ixon::Expr::Prj(type_ref_idx, field_idx, inner) => {
-          let (ki, bi) = convert_expr(inner, sharing, bound, refs, recur_addrs, univs);
-          match bi {
-            0 => {
-              let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));
-              ((&(KernelTypes::KExprNode::Proj(type_addr, UInt64::to_field(field_idx), ki))), 0) } ,
-            _ => {  (ki, 1) } ,
-          } } ,
+          convert_expr_prj(type_ref_idx, field_idx, inner, sharing, bound, refs, recur_addrs, univs) } ,
 
         Ixon::Expr::Str(blob_ref_idx) => {
-          let blob_addr = Lists::lookup(refs, UInt64::to_field(blob_ref_idx));
-          let bs = Ingress::load_verified_blob(blob_addr);
-
-          KernelNatPrim::utf8_validate(bs);
-          ((&(KernelTypes::KExprNode::Lit(KernelTypes::KLiteral::Str(bs)))), 0) } ,
+          convert_expr_str(blob_ref_idx, refs) } ,
 
         Ixon::Expr::Nat(blob_ref_idx) => {
-          let blob_addr = Lists::lookup(refs, UInt64::to_field(blob_ref_idx));
-          let bs = Ingress::load_verified_blob(blob_addr);
-          assert_nat_blob_canonical(bs);
-          let limbs = bytes_to_limbs(bs);
-          ((&(KernelTypes::KExprNode::Lit(KernelTypes::KLiteral::Nat(limbs)))), 0) } ,
+          convert_expr_nat(blob_ref_idx, refs) } ,
 
         Ixon::Expr::App(f, a) => {
           let (kf, bf) = convert_expr(f, sharing, bound, refs, recur_addrs, univs);
@@ -236,19 +222,80 @@ def convert_expr := aiur_fn⟦
           ((&(KernelTypes::KExprNode::BVar(0))), 1) } ,
 
         Ixon::Expr::Let(_, ty, val, body) => {
-          let (kt, bt) = convert_expr(ty, sharing, bound, refs, recur_addrs, univs);
-          let (kv, bv) = convert_expr(val, sharing, bound, refs, recur_addrs, univs);
-          let (kb, bb) = convert_expr(body, sharing, bound, refs, recur_addrs, univs);
-          match (bt + bv) + bb {
-            0 => {  ((&(KernelTypes::KExprNode::Let(kt, kv, kb))), 0) } ,
-            _ => {  (kt, 1) } ,
-          } } ,
+          convert_expr_let(ty, val, body, sharing, bound, refs, recur_addrs, univs) } ,
 
         Ixon::Expr::Share(idx) => {
           let n = UInt64::to_field(idx);
           assert_eq!(UInt32::less_than_fields(n, bound), 1, "sharing reference is not to an earlier entry");
           let Lists::Node::Cons(s, _) = (*(Lists::drop(sharing, n)));
           convert_expr(s, sharing, n, refs, recur_addrs, univs) } ,
+      }
+    }
+⟧
+
+def convert_expr_prj := aiur_fn⟦
+  fn convert_expr_prj(
+      type_ref_idx: UInt64::U64,
+      field_idx: UInt64::U64,
+      inner: &Ixon::Expr,
+      sharing: Lists::List<&Ixon::Expr>,
+      bound: Field,
+      refs: Lists::List<Bytes::AddressRef>,
+      recur_addrs: Lists::List<Bytes::AddressRef>,
+      univs: Lists::List<&Ixon::Univ>
+    ) -> (KernelTypes::KExpr, Field) {
+      let (ki, bi) = convert_expr(inner, sharing, bound, refs, recur_addrs, univs);
+      match bi {
+        0 => {
+          let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));
+          ((&(KernelTypes::KExprNode::Proj(type_addr, UInt64::to_field(field_idx), ki))), 0) } ,
+        _ => {  (ki, 1) } ,
+      }
+    }
+⟧
+
+def convert_expr_str := aiur_fn⟦
+  fn convert_expr_str(
+      blob_ref_idx: UInt64::U64,
+      refs: Lists::List<Bytes::AddressRef>
+    ) -> (KernelTypes::KExpr, Field) {
+      let blob_addr = Lists::lookup(refs, UInt64::to_field(blob_ref_idx));
+      let bs = Ingress::load_verified_blob(blob_addr);
+      KernelNatPrim::utf8_validate(bs);
+      ((&(KernelTypes::KExprNode::Lit(KernelTypes::KLiteral::Str(bs)))), 0)
+    }
+⟧
+
+def convert_expr_nat := aiur_fn⟦
+  fn convert_expr_nat(
+      blob_ref_idx: UInt64::U64,
+      refs: Lists::List<Bytes::AddressRef>
+    ) -> (KernelTypes::KExpr, Field) {
+      let blob_addr = Lists::lookup(refs, UInt64::to_field(blob_ref_idx));
+      let bs = Ingress::load_verified_blob(blob_addr);
+      assert_nat_blob_canonical(bs);
+      let limbs = bytes_to_limbs(bs);
+      ((&(KernelTypes::KExprNode::Lit(KernelTypes::KLiteral::Nat(limbs)))), 0)
+    }
+⟧
+
+def convert_expr_let := aiur_fn⟦
+  fn convert_expr_let(
+      ty: &Ixon::Expr,
+      val: &Ixon::Expr,
+      body: &Ixon::Expr,
+      sharing: Lists::List<&Ixon::Expr>,
+      bound: Field,
+      refs: Lists::List<Bytes::AddressRef>,
+      recur_addrs: Lists::List<Bytes::AddressRef>,
+      univs: Lists::List<&Ixon::Univ>
+    ) -> (KernelTypes::KExpr, Field) {
+      let (kt, bt) = convert_expr(ty, sharing, bound, refs, recur_addrs, univs);
+      let (kv, bv) = convert_expr(val, sharing, bound, refs, recur_addrs, univs);
+      let (kb, bb) = convert_expr(body, sharing, bound, refs, recur_addrs, univs);
+      match (bt + bv) + bb {
+        0 => {  ((&(KernelTypes::KExprNode::Let(kt, kv, kb))), 0) } ,
+        _ => {  (kt, 1) } ,
       }
     }
 ⟧
@@ -441,27 +488,10 @@ def convert_annotated := aiur_fn⟦
           ((&(KernelTypes::KExprNode::Forall(kt2, kb2, l))), n2) } ,
 
         Ixon::Expr::Let(_, ty, val, body) => {
-          let (kt, bt) = convert_expr(ty, sharing, bound, refs, recur_addrs, univs);
-          let (kv, bv) = convert_expr(val, sharing, bound, refs, recur_addrs, univs);
-          let (kb, bb) = convert_expr(body, sharing, bound, refs, recur_addrs, univs);
-          let (kt2, n1) = match bt {
-            0 => {  (kt, nodes) } ,
-            _ => {  convert_annotated(ty, sharing, bound, refs, recur_addrs, univs, tbl, nodes) } ,
-          };
-          let (kv2, n2) = match bv {
-            0 => {  (kv, n1) } ,
-            _ => {  convert_annotated(val, sharing, bound, refs, recur_addrs, univs, tbl, n1) } ,
-          };
-          let (kb2, n3) = match bb {
-            0 => {  (kb, n2) } ,
-            _ => {  convert_annotated(body, sharing, bound, refs, recur_addrs, univs, tbl, n2) } ,
-          };
-          ((&(KernelTypes::KExprNode::Let(kt2, kv2, kb2))), n3) } ,
+          convert_annotated_let(ty, val, body, sharing, bound, refs, recur_addrs, univs, tbl, nodes) } ,
 
         Ixon::Expr::Prj(type_ref_idx, field_idx, inner) => {
-          let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));
-          let (ki, n1) = convert_annotated(inner, sharing, bound, refs, recur_addrs, univs, tbl, nodes);
-          ((&(KernelTypes::KExprNode::Proj(type_addr, UInt64::to_field(field_idx), ki))), n1) } ,
+          convert_annotated_prj(type_ref_idx, field_idx, inner, sharing, bound, refs, recur_addrs, univs, tbl, nodes) } ,
 
         Ixon::Expr::Share(idx) => {
           let n = UInt64::to_field(idx);
@@ -471,6 +501,57 @@ def convert_annotated := aiur_fn⟦
           let entry_nodes = binder_nodes(tbl, 1, n, UInt64::to_field(variant));
           (convert_block(s, sharing, n, refs, recur_addrs, univs, tbl, entry_nodes), n1) } ,
       }
+    }
+⟧
+
+def convert_annotated_let := aiur_fn⟦
+  fn convert_annotated_let(
+      ty: &Ixon::Expr,
+      val: &Ixon::Expr,
+      body: &Ixon::Expr,
+      sharing: Lists::List<&Ixon::Expr>,
+      bound: Field,
+      refs: Lists::List<Bytes::AddressRef>,
+      recur_addrs: Lists::List<Bytes::AddressRef>,
+      univs: Lists::List<&Ixon::Univ>,
+      tbl: Convert::BinderTree,
+      nodes: Lists::List<Ixon::BinderNode>
+    ) -> (KernelTypes::KExpr, Lists::List<Ixon::BinderNode>) {
+      let (kt, bt) = convert_expr(ty, sharing, bound, refs, recur_addrs, univs);
+      let (kv, bv) = convert_expr(val, sharing, bound, refs, recur_addrs, univs);
+      let (kb, bb) = convert_expr(body, sharing, bound, refs, recur_addrs, univs);
+      let (kt2, n1) = match bt {
+        0 => {  (kt, nodes) } ,
+        _ => {  convert_annotated(ty, sharing, bound, refs, recur_addrs, univs, tbl, nodes) } ,
+      };
+      let (kv2, n2) = match bv {
+        0 => {  (kv, n1) } ,
+        _ => {  convert_annotated(val, sharing, bound, refs, recur_addrs, univs, tbl, n1) } ,
+      };
+      let (kb2, n3) = match bb {
+        0 => {  (kb, n2) } ,
+        _ => {  convert_annotated(body, sharing, bound, refs, recur_addrs, univs, tbl, n2) } ,
+      };
+      ((&(KernelTypes::KExprNode::Let(kt2, kv2, kb2))), n3)
+    }
+⟧
+
+def convert_annotated_prj := aiur_fn⟦
+  fn convert_annotated_prj(
+      type_ref_idx: UInt64::U64,
+      field_idx: UInt64::U64,
+      inner: &Ixon::Expr,
+      sharing: Lists::List<&Ixon::Expr>,
+      bound: Field,
+      refs: Lists::List<Bytes::AddressRef>,
+      recur_addrs: Lists::List<Bytes::AddressRef>,
+      univs: Lists::List<&Ixon::Univ>,
+      tbl: Convert::BinderTree,
+      nodes: Lists::List<Ixon::BinderNode>
+    ) -> (KernelTypes::KExpr, Lists::List<Ixon::BinderNode>) {
+      let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));
+      let (ki, n1) = convert_annotated(inner, sharing, bound, refs, recur_addrs, univs, tbl, nodes);
+      ((&(KernelTypes::KExprNode::Proj(type_addr, UInt64::to_field(field_idx), ki))), n1)
     }
 ⟧
 

@@ -724,14 +724,22 @@ theorem k_def_eq_rebase_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : Lis
   intro rc a b types base hargs good hrc d Γ htypes A B hA hB hr
   subst hargs
   rcases Obs.«KernelDefEq::k_def_eq_rebase».obs ev with
-    ⟨m_a, cs_a, cs_ord, v_tr, m_tr, cs_tr, ev_ga, ev_trim, ev_ord, hc⟩ |
-    ⟨v_a, m_a, cs_a, m_b, cs_b, cs_ord, v_tr, m_tr, cs_tr, ev_ga, _, ev_gb, ev_trim, ev_ord, hc⟩ |
+    ⟨cs_ord, v_tr, m_tr, cs_tr, _, ev_trim, ev_ord, hc⟩ |
+    ⟨m_a, cs_a, cs_ord, v_tr, m_tr, cs_tr, _, ev_ga, ev_trim, ev_ord, hc⟩ |
+    ⟨v_a, m_a, cs_a, m_b, cs_b, cs_ord, v_tr, m_tr, cs_tr, _, ev_ga, _, ev_gb, ev_trim, ev_ord, hc⟩ |
     ⟨v_a, m_a, cs_a, v_b, m_b, cs_b, m_min2, cs_min2, v_min1, v_len, m_min1, cs_min1, m_len,
-      cs_len, cs_ord, v_tr, m_tr, cs_tr, ev_ga, _, ev_gb, _, ev_min1, ev_len, ev_min2, ev_trim,
+      cs_len, cs_ord, v_tr, m_tr, cs_tr, _, ev_ga, _, ev_gb, _, ev_min1, ev_len, ev_min2, ev_trim,
       ev_ord, hc⟩ |
     ⟨v_a, m32, cs40, v_b, m59, cs67, v1, m2, cs12, v15, v16, m18, cs26, m86, cs94, cs186, v190,
-      v191, v192, m201, cs209, m236, cs244, m271, cs279, v282, v283, m285, cs293, ev42, _, ev69,
+      v191, v192, m201, cs209, m236, cs244, m271, cs279, v282, v283, m285, cs293, _, ev42, _, ev69,
       _, ev28, ev96, ev14, hne179, ev211, ev246, ev295, op325, ev281, ev188, hc328⟩
+  · subst hc
+    have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types (.field 1) rfl
+      (good.sub fun x hx => by simp [hx]) Γ d htypes
+    have x1 := ObsFn.heap_extends ev_trim
+    exact ih.get (.defEq .k_is_def_eq_ordered) (by lt_calls) ev_ord rc a b v_tr rfl
+      (good.sub fun x hx => by simp [hx]) (RCRep.mono x1 hrc) d Γ ht A B (Tm.mono x1 hA)
+      (Tm.mono x1 hB) hr
   · subst hc
     have x0 : Heap.Extends h m_a := ObsFn.heap_extends ev_ga
     have ht := ih.get (.subst .ctx_trim) (by lt_calls) ev_trim types base rfl

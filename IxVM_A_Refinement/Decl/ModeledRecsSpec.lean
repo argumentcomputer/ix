@@ -6661,8 +6661,7 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
                 ∀ φ : LevelParam → Nat,
                   (us_fn.map (invPosLevel lpsR)).map (Level.eval φ) = ct.lvls.map (Level.eval φ)) ∧
               leafR.getAppArgs.take ct.nPc =
-                (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p)) ∧
-            (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)))
+                (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p))))
     (hlink : ∀ dfvs dres ws,
       openPisAtFvars x.nF x.tyD spec.nP = some (dfvs, dres) →
       targetPiDomsWith dfvs x.tyN = some ws →
@@ -7027,7 +7026,7 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
       rw [hir] at hfspec
       have hed_eq_nd : ed = nd := (heffNorm_ok i nd ed hnd_at hed_at).2.2 (by rw [hir]; rfl)
       rw [hed_eq_nd]
-      obtain ⟨hnd_cr, ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩ := hfspec
+      obtain ⟨hnd_cr, ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok⟩ := hfspec
       set hEt := hA.entry t ht_lt
       have hct_eq : g.cls.getD t default = hEt.ci := by
         rw [List.getD_eq_getElem?_getD, hEt.ci_at]; exact Option.getD_some
@@ -7185,47 +7184,22 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
               · have hp_et : p < hEt.ek.params.length := by rw [hlen_t, ← hEt.nPc_eq]; exact hp
                 set s := hEt.ek.params[p]'hp_et
                 have hs_at : hEt.ek.params[p]? = some s := List.getElem?_eq_getElem hp_et
-                have harg_p := specPrefix_getElem? hEt.ek.params (peelAll nd).2.getAppArgs i p s hspec_pre hs_at
+                have harg_p := specPrefix_getElem? hEt.ek.params (peelAll nd).2.getAppArgs
+                  (i + (peelAll nd).1.length) p s hspec_pre hs_at
                 set d₁ := substBVars g.params 0 (invPosOf lpsR s)
                 refine ⟨d₁, d₁, by rw [hds_t, List.getElem?_map, hs_at]; rfl, ?_, Or.inl (ExprEqPW.refl _)⟩
                 rw [substBVars_getAppArgs _ _ _ hleaf_nb, (invPosOf_peelAll lpsR nd).2, invPosOf_getAppArgs,
                   List.getElem?_map, List.getElem?_map, harg_p]
                 simp only [Option.map_some, invPosOf_liftLooseBVars]
                 congr 1
-                rcases hauxT_ok haux_t with htele0 | hclosed0
-                · have hxs_nil : xs = [] := List.eq_nil_of_length_eq_zero (by omega)
-                  rw [hxs_nil, List.append_nil]
-                  have htake_len : (dfvs.take i).length = i := by
-                    simp [hdfvs_len, Nat.min_eq_left (Nat.le_of_lt (by omega : i < pfDoms.length))]
-                  have hdrop := substBVars_liftLooseBVars_drop (vs₁ := g.params) (vs₂ := dfvs.take i) 0
-                    (invPosOf lpsR s) (by
-                      rw [Nat.zero_add, hA.g_params_len, invPosOf_looseBVarsBounded]
-                      exact (hcl_t s (List.getElem_mem hp_et)).2)
-                  rwa [htake_len] at hdrop
-                · have hs_lb0 : (invPosOf lpsR s).looseBVarsBounded 0 = true := by
-                    rw [invPosOf_looseBVarsBounded]; exact hclosed0 s (List.getElem_mem hp_et)
-                  rw [liftLooseBVars_of_looseBVarsBounded i 0 _ hs_lb0]
-                  have hsub_id : ∀ (vs : List KExpr) (c0 : Nat) (e0 : KExpr),
-                      e0.looseBVarsBounded c0 = true → substBVars vs c0 e0 = e0 := by
-                    intro vs c0 e0
-                    induction e0 generalizing c0 with
-                    | bvar j =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlb0
-                      have hng : ¬ (c0 ≤ j ∧ j < c0 + vs.length) := by omega
-                      simp [substBVars, hng]
-                    | fvar _ _ _ | sort _ | const _ _ | lit _ => intro _; rfl
-                    | app f0 a0 ihf iha =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, ihf c0 hlb0.1, iha c0 hlb0.2]
-                    | lam t0 b0 _ iht ihb | forallE t0 b0 _ iht ihb =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, iht c0 hlb0.1, ihb (c0 + 1) hlb0.2]
-                    | letE t0 v0 b0 _ iht ihv ihb =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, iht c0 hlb0.1.1, ihv c0 hlb0.1.2, ihb (c0 + 1) hlb0.2]
-                    | proj _ _ e0 ihe => intro hlb0; simp only [substBVars, ihe c0 hlb0]
-                  dsimp only [d₁]
-                  rw [hsub_id _ 0 _ hs_lb0, hsub_id _ 0 _ hs_lb0]
+                rw [List.append_assoc]
+                have htail_len : (dfvs.take i ++ xs).length = i + (peelAll nd).1.length := by
+                  simp [hdfvs_len, Nat.min_eq_left (Nat.le_of_lt (by omega : i < pfDoms.length)), hxs_len]
+                have hdrop := substBVars_liftLooseBVars_drop (vs₁ := g.params) (vs₂ := dfvs.take i ++ xs) 0
+                  (invPosOf lpsR s) (by
+                    rw [Nat.zero_add, hA.g_params_len, invPosOf_looseBVarsBounded]
+                    exact (hcl_t s (List.getElem_mem hp_et)).2)
+                rwa [htail_len] at hdrop
       | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
       | lit _ | proj _ _ _ => rw [hfn] at hir; cases hir
 

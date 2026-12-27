@@ -229,6 +229,33 @@ theorem g_has_bvar_in_range_let (κ : _root_.Address → KKey) {args : List (Sou
 
 /-! ## `expr_has_bvar_at` -/
 
+theorem g_expr_has_bvar_at_let (κ : _root_.Address → KKey) {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
+    (ev : ObsFn W "KernelSubst::expr_has_bvar_at_let" args h r h' calls) (ih : GIH κ calls) :
+    G.expr_has_bvar_at_let κ args h r h' calls := by
+  intro ty val body j hargs bd
+  subst hargs
+  match Obs.«KernelSubst::expr_has_bvar_at_let».obs ev with
+  | .n1 _ _ e1 hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
+    exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
+  | .other_n1 _ _ _ _ _ e1 _ e2 hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
+    exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
+  | .other_other _ _ _ _ _ _ _ _ e1 hne1 e2 hne2 o1 e3 hc =>
+    subst hc
+    rw [add_ok o1] at e3
+    obtain ⟨rfl, t01, st⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨rfl, v01, sv⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨rfl, h01, sb⟩ := ih.get .expr_has_bvar_at lt_calls e3 _ _ rfl (bounded_sub sub_calls bd)
+    refine ⟨rfl, h01, fun hr d Γ k T V B ht hv hb =>
+      ⟨st (zero_of_ne_one t01 hne1) d Γ k T ht,
+       sv (zero_of_ne_one v01 hne2) d Γ k V hv,
+       noIdx_succ (sb hr d Γ (k + 1) B hb)⟩⟩
+
 theorem g_expr_has_bvar_at (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelSubst::expr_has_bvar_at" args h r h' calls) (ih : GIH κ calls) :
@@ -236,91 +263,101 @@ theorem g_expr_has_bvar_at (κ : _root_.Address → KKey) {args : List (SourceVa
   intro e j hargs bd
   subst hargs
   match Obs.«KernelSubst::expr_has_bvar_at».obs ev with
-  | .BVar_n0 (he48 := hr) (he49 := he) .. =>
-    subst hr he
+  | .n0 _ _ _ _ _ e_lbr e_lt hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, sl⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨j', y, hj', hy, -, -, hr', rfl⟩ := ltf e_lt
+    injection hj' with hj'; subst hj'
+    have hge := ltf_zero hr'.symm
+    refine ⟨rfl, .inl rfl, fun _ d Γ k E hE => ?_⟩
+    obtain ⟨b, hb, b1, -, b3, -, -⟩ := sl d Γ k E hE
+    rw [hb] at hy; injection hy with hy; subst hy
+    rw [val_natCast (lt_mod_of_le_idx b1)] at hge
+    exact idxAll_mono b3 (fun n i hi => Or.inl (by omega))
+  | .other_BVar_n0 _ _ _ _ _ _ _ e_lbr e_lt _ _ _ hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .BVar_other (ld12 := ld) (op41 := op) (hne51 := hne) (he55 := hr) (he56 := he) .. =>
-    subst hr he
+  | .other_BVar_other _ _ _ _ _ _ _ _ e_lbr e_lt _ ld op hne hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     refine ⟨rfl, .inl rfl, fun _ d Γ k E hE => ?_⟩
     obtain ⟨i, rfl, -, -⟩ := Tm.bvar_of_load hE ld
     have hij : i ≠ j := fun hij => hne (by rw [sub_ok op, hij, sub_self])
     have hv : ZMod.val i ≠ ZMod.val j := fun hv => hij (ZMod.val_injective _ hv)
     exact idxAll_bvar_of_load ld (by show ZMod.val i < ZMod.val j + 0 ∨ ZMod.val j + 1 + 0 ≤ ZMod.val i; omega)
-  | .App_n1 (ev89 := e1) (he110 := hr) (he111 := he) (hc112 := hc) .. =>
+  | .other_App_n1 _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ _ e1 hr he hc =>
     subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .App_other (ld12 := ld) (ev89 := e1) (hne113 := hne) (ev122 := e2) (hc139 := hc) .. =>
+  | .other_App_other _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld e1 hne e2 hc =>
     subst hc
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, f01, sf⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     obtain ⟨rfl, h01, sa⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
     refine ⟨rfl, h01, fun hr d Γ k E hE => ?_⟩
     obtain ⟨Ef, Ea, rfl, hf, ha⟩ := Tm.app_of_load hE ld
     exact idxAll_app_of_load ld (sf (zero_of_ne_one f01 hne) d Γ k Ef hf) (sa hr d Γ k Ea ha)
-  | .Lam_n1 (ev_ehcsflle := e1) (he_opcvlshe := hr) (he_hrwqhjwe := he)
-      (hc_sgloqhqt := hc) .. =>
+  | .other_Lam_n1 _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ _ e1 hr he hc =>
     subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .Lam_other (ld12 := ld) (ev_ehcsflle := e1) (hne_puvcobve := hne) (op_xsuckhej := o1)
-      (ev_hzubxzdt := e2) (hc_kjyrsefa := hc) .. =>
+  | .other_Lam_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld e1 hne o1 e2 hc =>
     subst hc
     rw [add_ok o1] at e2
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, t01, st⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     obtain ⟨rfl, h01, sb⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
     refine ⟨rfl, h01, fun hr d Γ k E hE => ?_⟩
     obtain ⟨T, B, ℓ, rfl, ht, hb, -⟩ := Tm.lam_of_load hE ld
     exact idxAll_lam_of_load ld (st (zero_of_ne_one t01 hne) d Γ k T ht)
       (noIdx_body (noIdx_succ (sb hr d Γ (k + 1) B hb)))
-  | .Forall_n1 (ev_yzpfnyxb := e1) (he_aimigplr := hr) (he_wduolnkx := he)
-      (hc_gwofqrgs := hc) .. =>
+  | .other_Forall_n1 _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ _ e1 hr he hc =>
     subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .Forall_other (ld12 := ld) (ev_yzpfnyxb := e1) (hne_oaofvnuw := hne) (op_lodmzmbq := o1)
-      (ev_xzylsozy := e2) (hc_hkhtpxta := hc) .. =>
+  | .other_Forall_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld e1 hne o1 e2 hc =>
     subst hc
     rw [add_ok o1] at e2
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, t01, st⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     obtain ⟨rfl, h01, sb⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
     refine ⟨rfl, h01, fun hr d Γ k E hE => ?_⟩
     obtain ⟨T, B, ℓ, rfl, ht, hb, -⟩ := Tm.forallE_of_load hE ld
     exact idxAll_forallE_of_load ld (st (zero_of_ne_one t01 hne) d Γ k T ht)
       (noIdx_body (noIdx_succ (sb hr d Γ (k + 1) B hb)))
-  | .Let_n1 (ev_bafbiisq := e1) (he_sxwvfoky := hr) (he_gcaqzehi := he)
-      (hc_pkcqbaim := hc) .. =>
-    subst hc hr he
-    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
-    exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .Let_other_n1 (ev_bafbiisq := e1) (ev_gtukkuqn := e2) (he_qgxgbmzs := hr)
-      (he_gspxrfrt := he) (hc_nbyvmsym := hc) .. =>
-    subst hc hr he
-    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
-    obtain ⟨rfl, -⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
-    exact ⟨rfl, .inr rfl, fun h0 => absurd h0 field_one_ne_zero⟩
-  | .Let_other_other (ld12 := ld) (ev_bafbiisq := e1) (hne_fzggprzf := hne1)
-      (ev_gtukkuqn := e2) (hne_ljkwlwlc := hne2) (op_myxviohh := o1)
-      (ev_jfwvejyy := e3) (hc_lswgdhyb := hc) .. =>
+  | .other_Let _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld e_let hc =>
     subst hc
-    rw [add_ok o1] at e3
-    obtain ⟨rfl, t01, st⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
-    obtain ⟨rfl, v01, sv⟩ := ih.get .expr_has_bvar_at lt_calls e2 _ _ rfl (bounded_sub sub_calls bd)
-    obtain ⟨rfl, h01, sb⟩ := ih.get .expr_has_bvar_at lt_calls e3 _ _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
+    obtain ⟨rfl, h01, sl⟩ := ih.get .expr_has_bvar_at_let lt_calls e_let _ _ _ _ rfl (bounded_sub sub_calls bd)
     refine ⟨rfl, h01, fun hr d Γ k E hE => ?_⟩
     obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := Tm.letE_of_load hE ld
-    exact idxAll_letE_of_load ld
-      (st (zero_of_ne_one t01 hne1) d Γ k T ht)
-      (sv (zero_of_ne_one v01 hne2) d Γ k V hv)
-      (noIdx_body (noIdx_succ (sb hr d Γ (k + 1) B hb)))
-  | .Proj (ld12 := ld) (ev338 := e1) (hc355 := hc) .. =>
+    obtain ⟨n1, n2, n3⟩ := sl hr d Γ k T V B ht hv hb
+    exact idxAll_letE_of_load ld n1 n2 (noIdx_body n3)
+  | .other_Proj _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld e1 hc =>
     subst hc
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     obtain ⟨rfl, h01, s1⟩ := ih.get .expr_has_bvar_at lt_calls e1 _ _ rfl (bounded_sub sub_calls bd)
     refine ⟨rfl, h01, fun hr d Γ k E hE => ?_⟩
     obtain ⟨a, i, Es, -, rfl, -, hes⟩ := Tm.proj_of_load hE ld
     exact idxAll_proj_of_load ld (s1 hr d Γ k Es hes)
-  | .other (ld12 := ld) (hne58 := n1) (hne140 := n2) (hne194 := n3) (hne248 := n4)
-      (hne309 := n5) (hne356 := n6) (he360 := hr) (he361 := he) .. =>
-    subst hr he
+  | .other_other _ _ _ _ _ _ _ e_lbr e_lt _ ld n1 n2 n3 n4 n5 n6 hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e_lbr _ rfl (bounded_sub sub_calls bd)
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     exact ⟨rfl, .inl rfl, fun _ d Γ k E hE => idxAll_of_other hE ld n1 n2 n3 n4 n5 n6⟩
 
 /-! ## Direct node-level facts for fused substitution walks -/
@@ -367,20 +404,28 @@ theorem expr_has_bvar_at_bvar_one {h h' : Heap F} {e : SourceValue F} {i j : F} 
     (ev : ObsFn W "KernelSubst::expr_has_bvar_at" [e, .field j] h (.field 1) h' cs) :
     h' = h ∧ i = j := by
   match Obs.«KernelSubst::expr_has_bvar_at».obs ev with
-  | .BVar_n0 (ld12 := ld') (op41 := op) (he49 := hh) .. =>
+  | .n0 _ _ _ _ _ _ _ hr _ _ => exact absurd hr field_one_ne_zero
+  | .other_BVar_n0 _ _ _ _ _ _ _ e_lbr e_lt _ ld' op _ hh _ =>
+    obtain ⟨rfl, -⟩ := expr_lbr_bvar_val ld e_lbr
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     have hsame := Except.ok.inj (ld.symm.trans ld')
     simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hsame
     subst hsame hh
     have hsub := sub_ok op
     injection hsub with h0
     exact ⟨rfl, sub_eq_zero.mp h0.symm⟩
-  | .BVar_other (he55 := hr) .. => exact absurd hr field_one_ne_zero
-  | .other (he360 := hr) .. => exact absurd hr field_one_ne_zero
-  | .App_n1 (ld12 := ld') .. | .App_other (ld12 := ld') ..
-  | .Lam_n1 (ld12 := ld') .. | .Lam_other (ld12 := ld') ..
-  | .Forall_n1 (ld12 := ld') .. | .Forall_other (ld12 := ld') ..
-  | .Let_n1 (ld12 := ld') .. | .Let_other_n1 (ld12 := ld') ..
-  | .Let_other_other (ld12 := ld') .. | .Proj (ld12 := ld') .. =>
+  | .other_BVar_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ => exact absurd hr field_one_ne_zero
+  | .other_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ => exact absurd hr field_one_ne_zero
+  | .other_App_n1 _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _
+  | .other_App_other _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _
+  | .other_Lam_n1 _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _
+  | .other_Lam_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _ _
+  | .other_Forall_n1 _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _
+  | .other_Forall_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ _ _ _
+  | .other_Let _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _
+  | .other_Proj _ _ _ _ _ _ _ _ _ _ e_lbr e_lt _ ld' _ _ =>
+    obtain ⟨rfl, -⟩ := expr_lbr_bvar_val ld e_lbr
+    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e_lt
     have hsame := Except.ok.inj (ld.symm.trans ld')
     simp [kexprEnum] at hsame
 

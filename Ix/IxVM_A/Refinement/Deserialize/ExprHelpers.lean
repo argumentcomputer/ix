@@ -267,6 +267,172 @@ theorem getU64List_progress (count : Nat) (hcount : count < 18446744073709551616
         · simp [Ixon.getTagN0Values, bind, EStateM.bind, hok1, hok2, pure, EStateM.pure, Nat.add_assoc]
       · exact (hc28 rfl).elim
 
+theorem natCast_ne_zero_of_lt {n : Nat} (hpos : 0 < n) (hlt : n < 72057594037927936) :
+    (n : F) ≠ 0 := by
+  intro h
+  have hv := congrArg ZMod.val h
+  have hmod : 72057594037927936 < Aiur.Library.U32.Goldilocks.modulus := by decide
+  rw [ZMod.val_natCast_of_lt (Nat.lt_trans hlt hmod), ZMod.val_zero] at hv
+  omega
+
+theorem natCast_ne_one_of_lt {n : Nat} (hgt : 1 < n) (hlt : n < 72057594037927936) :
+    (n : F) ≠ 1 := by
+  intro h
+  have hv := congrArg ZMod.val h
+  have hmod : 72057594037927936 < Aiur.Library.U32.Goldilocks.modulus := by decide
+  rw [ZMod.val_natCast_of_lt (Nat.lt_trans hlt hmod), ZMod.val_one] at hv
+  omega
+
+/-- Field-counted `get_u64_list_f` refinement with progress bound. -/
+theorem getU64ListF_progress (count : Nat) (hcount : count < 72057594037927936)
+    {bytes : List UInt8} {i : Nat} {stream r : SourceValue F} {h h' : Heap F}
+    (rep : Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream)
+    (ev : EvalFn W "IxonDeserialize::get_u64_list_f" [stream, .field (count : F)] h r h') :
+    Heap.Extends h h' ∧
+    ∃ (vals : List UInt64) (n : Nat) (listPtr restPtr : SourceValue F),
+      (bytes.drop (i + n)).length + count ≤ (bytes.drop i).length ∧
+      Ixon.getTagN0Values count { idx := i, bytes := ⟨bytes.toArray⟩ } =
+        .ok vals { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
+      vals.length = count ∧
+      r = .tuple [listPtr, restPtr] ∧
+      Aiur.Library.List.RepList u64ListEnum Aiur.Library.RepU64 h' vals listPtr ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + n)) restPtr := by
+  induction count generalizing i stream r h h' with
+  | zero =>
+    have body := ev.function_inv IxVM_A.IxonDeserialize.get_u64_list_f.lookup
+      (by simp [IxVM_A.IxonDeserialize.get_u64_list_f, ControlLower.hasControl])
+    simp only [IxVM_A.IxonDeserialize.get_u64_list_f] at body
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    rcases selectArm_literal_inv sel5 with ⟨_, rfl, rfl⟩ | ⟨hc, _⟩
+    · obtain ⟨vs8, args9, rfl⟩ := d6.tuple_inv
+      obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args9.cons_inv
+      obtain ⟨v15, m16, d17, rfl, rfl⟩ := d13.store_inv
+      obtain ⟨vs18, args19, rfl⟩ := d17.construct_inv
+      obtain ⟨rfl, rfl⟩ := args19.nil_inv
+      obtain ⟨v20, vs21, m22, rfl, d23, args24⟩ := args14.cons_inv
+      obtain ⟨l25, rfl⟩ := d23.var_inv; simp at l25; subst l25
+      obtain ⟨rfl, rfl⟩ := args24.nil_inv
+      rw [value_type_construct]
+      have ext := Aiur.Library.List.allocNil_extends u64ListEnum m16
+      refine ⟨ext, [], 0, (Aiur.Library.List.allocNil u64ListEnum m16).1, stream, by simp,
+        by simp [Ixon.getTagN0Values, pure, EStateM.pure], rfl, rfl,
+        Aiur.Library.List.allocNil_rep u64ListEnum Aiur.Library.RepU64 m16,
+        by simpa [Aiur.Library.List.allocNil, u64ListEnum] using Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext rep⟩
+    · exact (hc (by simp)).elim
+  | succ count ih =>
+    have body := ev.function_inv IxVM_A.IxonDeserialize.get_u64_list_f.lookup
+      (by simp [IxVM_A.IxonDeserialize.get_u64_list_f, ControlLower.hasControl])
+    simp only [IxVM_A.IxonDeserialize.get_u64_list_f] at body
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    have hne0 : ((count + 1 : Nat) : F) ≠ 0 := natCast_ne_zero_of_lt (by omega) hcount
+    rcases selectArm_literal_inv sel5 with ⟨hc0, _, _⟩ | ⟨_, sel6⟩
+    · exact (hne0 (by simpa using Value.field.inj hc0)).elim
+    · cases count with
+      | zero =>
+        rcases selectArm_literal_inv sel6 with ⟨_, rfl, rfl⟩ | ⟨hc1, _⟩
+        · obtain ⟨v30, m31, bs32, d33, mt34, d35⟩ := d6.letValue_inv
+          obtain ⟨vs36, m37, args38, callee39⟩ := d33.call_inv
+          obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args38.cons_inv
+          obtain ⟨l45, rfl⟩ := d43.var_inv; simp at l45; subst l45
+          obtain ⟨rfl, rfl⟩ := args44.nil_inv
+          rw [instanceName_plain_some] at callee39
+          obtain ⟨rfl, t, n1, restPtr1, hok_drop, _, hrep1, rfl⟩ := getTagN0_refines rep callee39
+          have hok1 := getTagN_drop hok_drop
+          have hdrop_lt1 : (bytes.drop (i + n1)).length < (bytes.drop i).length := by
+            rw [← List.drop_drop]; exact drop_length_lt_of_getTagN hok_drop
+          rw [List.drop_drop] at hrep1
+          obtain rfl := matchPattern_tuple2_bind rfl mt34
+          obtain ⟨vs50, args51, rfl⟩ := d35.tuple_inv
+          obtain ⟨v52, vs53, m54, rfl, d55, args56⟩ := args51.cons_inv
+          obtain ⟨v57, m58, d59, rfl, rfl⟩ := d55.store_inv
+          obtain ⟨vs60, args61, rfl⟩ := d59.construct_inv
+          obtain ⟨v62, vs63, m64, rfl, d65, args66⟩ := args61.cons_inv
+          obtain ⟨l67, rfl⟩ := d65.var_inv; simp at l67; subst l67
+          obtain ⟨v68, vs69, m70, rfl, d71, args72⟩ := args66.cons_inv
+          obtain ⟨v73, m74, d75, rfl, rfl⟩ := d71.store_inv
+          obtain ⟨vs76, args77, rfl⟩ := d75.construct_inv
+          obtain ⟨rfl, rfl⟩ := args77.nil_inv
+          obtain ⟨rfl, rfl⟩ := args72.nil_inv
+          obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args56.cons_inv
+          obtain ⟨l83, rfl⟩ := d81.var_inv; simp at l83; subst l83
+          obtain ⟨rfl, rfl⟩ := args82.nil_inv
+          rw [value_type_construct, value_type_construct]
+          have extNil := Aiur.Library.List.allocNil_extends u64ListEnum m74
+          let nilPtr := (Aiur.Library.List.allocNil u64ListEnum m74).1
+          let mNil := (Aiur.Library.List.allocNil u64ListEnum m74).2
+          have nilRep := Aiur.Library.List.allocNil_rep u64ListEnum Aiur.Library.RepU64 m74
+          have extCons := Aiur.Library.List.allocCons_extends u64ListEnum (u64Value t.value.toNat) nilPtr mNil
+          refine ⟨extNil.trans extCons, [t.value], n1,
+            (Aiur.Library.List.allocCons u64ListEnum (u64Value t.value.toNat) nilPtr mNil).1, restPtr1,
+            by omega,
+            by simp [Ixon.getTagN0Values, bind, EStateM.bind, hok1, pure, EStateM.pure],
+            rfl, rfl,
+            Aiur.Library.List.allocCons_rep u64ListEnum Aiur.Library.repU64_heapMono₂
+              (repU64_u64Value mNil t.value) nilRep,
+            Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum (extNil.trans extCons) hrep1⟩
+        · exact (hc1 (by simp)).elim
+      | succ count =>
+        have hne1 : ((count + 2 : Nat) : F) ≠ 1 := natCast_ne_one_of_lt (by omega) hcount
+        rcases selectArm_literal_inv sel6 with ⟨hc1, _, _⟩ | ⟨_, sel7⟩
+        · exact (hne1 (by
+            rw [show ((count + 2 : Nat) : F) = ((count + 1 : Nat) : F) + 1 by push_cast; ring]
+            exact Value.field.inj hc1)).elim
+        · obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv sel7
+          obtain ⟨v30, m31, bs32, d33, mt34, d35⟩ := d6.letValue_inv
+          obtain ⟨vs36, m37, args38, callee39⟩ := d33.call_inv
+          obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args38.cons_inv
+          obtain ⟨l45, rfl⟩ := d43.var_inv; simp at l45; subst l45
+          obtain ⟨rfl, rfl⟩ := args44.nil_inv
+          rw [instanceName_plain_some] at callee39
+          obtain ⟨rfl, t, n1, restPtr1, hok_drop, _, hrep1, rfl⟩ := getTagN0_refines rep callee39
+          have hok1 := getTagN_drop hok_drop
+          have hdrop_lt1 : (bytes.drop (i + n1)).length < (bytes.drop i).length := by
+            rw [← List.drop_drop]; exact drop_length_lt_of_getTagN hok_drop
+          rw [List.drop_drop] at hrep1
+          obtain rfl := matchPattern_tuple2_bind rfl mt34
+          obtain ⟨v54, m55, bs56, d57, mt58, d59⟩ := d35.letValue_inv
+          obtain ⟨vs60, m61, args62, callee63⟩ := d57.call_inv
+          obtain ⟨v64, vs65, m66, rfl, d67, args68⟩ := args62.cons_inv
+          obtain ⟨l69, rfl⟩ := d67.var_inv; simp at l69; subst l69
+          obtain ⟨v70, vs71, m72, rfl, d73, args74⟩ := args68.cons_inv
+          obtain ⟨x75, y76, m77, d78, d79, op80⟩ := d73.binary_inv
+          obtain ⟨l81, rfl⟩ := d78.var_inv; simp at l81; subst l81
+          obtain ⟨rfl, rfl⟩ := d79.literal_inv
+          simp only [evalBinOp, Except.ok.injEq] at op80
+          have hv70 : v70 = .field ((count + 1 : Nat) : F) := by
+            rw [← op80]; congr 1; push_cast; ring
+          subst hv70
+          obtain ⟨rfl, rfl⟩ := args74.nil_inv
+          rw [instanceName_plain_some] at callee63
+          obtain ⟨ext1, tailVals, n2, tailListPtr, restPtr2, hprog2, hok2, hlen2, rfl, tailListRep, hrep2⟩ :=
+            ih (by omega) hrep1 callee63
+          obtain rfl := matchPattern_tuple2_bind rfl mt58
+          obtain ⟨vs95, args96, rfl⟩ := d59.tuple_inv
+          obtain ⟨v97, vs98, m99, rfl, d100, args101⟩ := args96.cons_inv
+          obtain ⟨v102, m103, d104, rfl, rfl⟩ := d100.store_inv
+          obtain ⟨vs105, args106, rfl⟩ := d104.construct_inv
+          obtain ⟨v107, vs108, m109, rfl, d110, args111⟩ := args106.cons_inv
+          obtain ⟨l112, rfl⟩ := d110.var_inv; simp at l112; subst l112
+          obtain ⟨v113, vs114, m115, rfl, d116, args117⟩ := args111.cons_inv
+          obtain ⟨l118, rfl⟩ := d116.var_inv; simp at l118; subst l118
+          obtain ⟨rfl, rfl⟩ := args117.nil_inv
+          obtain ⟨v119, vs120, m121, rfl, d122, args123⟩ := args101.cons_inv
+          obtain ⟨l124, rfl⟩ := d122.var_inv; simp at l124; subst l124
+          obtain ⟨rfl, rfl⟩ := args123.nil_inv
+          rw [value_type_construct]
+          have ext2 := Aiur.Library.List.allocCons_extends u64ListEnum (u64Value t.value.toNat) tailListPtr m103
+          refine ⟨ext1.trans ext2, t.value :: tailVals, n1 + n2,
+            (Aiur.Library.List.allocCons u64ListEnum (u64Value t.value.toNat) tailListPtr m103).1, restPtr2,
+            ?_, ?_, by simp [hlen2], rfl,
+            Aiur.Library.List.allocCons_rep u64ListEnum Aiur.Library.repU64_heapMono₂
+              (repU64_u64Value m103 t.value) tailListRep,
+            by rw [← Nat.add_assoc]; exact Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum ext2 hrep2⟩
+          · rw [show i + (n1 + n2) = i + n1 + n2 by omega]; omega
+          · rw [Ixon.getTagN0Values]
+            simp [bind, EStateM.bind, hok1, hok2, pure, EStateM.pure, Nat.add_assoc]
+
 theorem evalExpr_reject_ctor_inv {types : Types} {locals : Environment F Nat}
     {varName ctor : String} {wildcards : List (Generic.Pattern F)} {ptr : SourceValue F}
     {msg : Option String} {failBody okBody : Generic.Expr F}
@@ -424,13 +590,14 @@ theorem ExprRefinesAtUpTo.mono {bytes : List UInt8} {b1 b2 : Nat} (hle : b1 ≤ 
 
 /-- **Refinement of `IxonDeserialize::get_app_telescope` at offset `i`** under
 `ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1)`. -/
-theorem getAppTelescope_refines_at_of_ih (count : Nat) (hcount : count < 18446744073709551616) :
+theorem getAppTelescope_refines_at_of_ih (count : Nat) (hpos : 0 < count)
+    (hcount : count < 72057594037927936) :
     ∀ {bytes : List UInt8} {i : Nat} {acc : Ixon.Expr}
       {accPtr stream r : SourceValue F} {h h' : Heap F},
       ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1) →
       RepExpr h acc accPtr →
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream →
-      EvalFn W "IxonDeserialize::get_app_telescope" [accPtr, stream, u64Value count] h r h' →
+      EvalFn W "IxonDeserialize::get_app_telescope" [accPtr, stream, .field (count : F)] h r h' →
       Heap.Extends h h' ∧
       ∃ (res : Ixon.Expr) (n : Nat) (resPtr restPtr : SourceValue F),
         (bytes.drop (i + n)).length + count ≤ (bytes.drop i).length ∧
@@ -442,55 +609,57 @@ theorem getAppTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
         RepExpr h' res resPtr ∧
         Aiur.Library.Bytes.RepByteStream byteStreamEnum h' (bytes.drop (i + n)) restPtr := by
   induction count with
-  | zero =>
-    intro bytes i acc accPtr stream r h h' _ hacc hrep ev
-    have body := ev.function_inv IxVM_A.IxonDeserialize.get_app_telescope.lookup
-      (by simp [IxVM_A.IxonDeserialize.get_app_telescope, ControlLower.hasControl])
-    simp only [IxVM_A.IxonDeserialize.get_app_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨_, rfl, rfl⟩ | ⟨hc26, _⟩
-    · obtain ⟨vs28, args29, rfl⟩ := d24.tuple_inv
-      obtain ⟨v30, vs31, m32, rfl, d33, args34⟩ := args29.cons_inv
-      obtain ⟨l35, rfl⟩ := d33.var_inv; simp at l35; subst l35
-      obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args34.cons_inv
-      obtain ⟨l45, rfl⟩ := d43.var_inv; simp at l45; subst l45
-      obtain ⟨rfl, rfl⟩ := args44.nil_inv
-      refine ⟨Heap.Extends.refl h', acc, 0, accPtr, stream, by simp,
-        fun _ _ => by simp [Ixon.getExprAppArgs, pure, EStateM.pure], rfl, hacc,
-        by simpa using hrep⟩
-    · exact (hc26 rfl).elim
+  | zero => omega
   | succ count ih =>
     intro bytes i acc accPtr stream r h h' hIH hacc hrep ev
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_app_telescope.lookup
       (by simp [IxVM_A.IxonDeserialize.get_app_telescope, ControlLower.hasControl])
     simp only [IxVM_A.IxonDeserialize.get_app_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [Nat.succ_ne_zero, ↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨hc26, _, _⟩ | ⟨_, sel27⟩
-    · simp at hc26
-    · rcases selectArm_literal_inv sel27 with ⟨_, rfl, rfl⟩ | ⟨hc28, _⟩
-      · obtain ⟨v30, m31, bs32, d33, mt34, d35⟩ := d24.letValue_inv
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    cases count with
+    | zero =>
+      rcases selectArm_literal_inv sel5 with ⟨_, rfl, rfl⟩ | ⟨hc1, _⟩
+      · obtain ⟨v30, m31, bs32, d33, mt34, d35⟩ := d6.letValue_inv
+        obtain ⟨vs36, m37, args38, callee39⟩ := d33.call_inv
+        obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args38.cons_inv
+        obtain ⟨l45, rfl⟩ := d43.var_inv; simp at l45; subst l45
+        obtain ⟨rfl, rfl⟩ := args44.nil_inv
+        rw [instanceName_plain_some] at callee39
+        obtain ⟨ext1, arg, n1, argPtr, restPtr1, hn1_pos, hdrop_lt1, hfuel_arg, rfl, argRep, hrep1⟩ :=
+          hIH (Nat.lt_succ_self _) hrep callee39
+        obtain rfl := matchPattern_tuple2_bind rfl mt34
+        obtain ⟨vs50, args51, rfl⟩ := d35.tuple_inv
+        obtain ⟨v52, vs53, m54, rfl, d55, args56⟩ := args51.cons_inv
+        obtain ⟨v57, m58, d59, rfl, rfl⟩ := d55.store_inv
+        obtain ⟨vs60, args61, rfl⟩ := d59.construct_inv
+        obtain ⟨v62, vs63, m64, rfl, d65, args66⟩ := args61.cons_inv
+        obtain ⟨l67, rfl⟩ := d65.var_inv; simp at l67; subst l67
+        obtain ⟨v68, vs69, m70, rfl, d71, args72⟩ := args66.cons_inv
+        obtain ⟨l73, rfl⟩ := d71.var_inv; simp at l73; subst l73
+        obtain ⟨rfl, rfl⟩ := args72.nil_inv
+        obtain ⟨v74, vs75, m76, rfl, d77, args78⟩ := args56.cons_inv
+        obtain ⟨l79, rfl⟩ := d77.var_inv; simp at l79; subst l79
+        obtain ⟨rfl, rfl⟩ := args78.nil_inv
+        simp only [instanceName_plain_some, value_type_construct]
+        let cellApp : SourceValue F := .construct "Ixon::Expr" "App" [accPtr, argPtr]
+        have extStore : Heap.Extends m58 (m58 ++ [cellApp]) := Heap.Extends.snoc m58 cellApp
+        have happRep : RepExpr (m58 ++ [cellApp]) (.app acc arg) (.ptr (.enum "Ixon::Expr") m58.length) :=
+          .app (by simp [cellApp]) ((hacc.mono ext1).mono extStore) (argRep.mono extStore)
+        have hrep1' := Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum extStore hrep1
+        refine ⟨ext1.trans extStore, .app acc arg, n1, .ptr (.enum "Ixon::Expr") m58.length, restPtr1,
+          by omega, fun fuel hfuel => ?_, rfl, happRep, hrep1'⟩
+        have harg_ok := hfuel_arg fuel hfuel
+        simp [Ixon.getExprAppArgs, bind, EStateM.bind, harg_ok, pure, EStateM.pure]
+      · exact (hc1 (by simp)).elim
+    | succ count =>
+      have hne1 : ((count + 2 : Nat) : F) ≠ 1 := natCast_ne_one_of_lt (by omega) hcount
+      rcases selectArm_literal_inv sel5 with ⟨hc1, _, _⟩ | ⟨_, sel6⟩
+      · exact (hne1 (by
+          rw [show ((count + 2 : Nat) : F) = ((count + 1 : Nat) : F) + 1 by push_cast; ring]
+          exact Value.field.inj hc1)).elim
+      · obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv sel6
+        obtain ⟨v30, m31, bs32, d33, mt34, d35⟩ := d6.letValue_inv
         obtain ⟨vs36, m37, args38, callee39⟩ := d33.call_inv
         obtain ⟨v40, vs41, m42, rfl, d43, args44⟩ := args38.cons_inv
         obtain ⟨l45, rfl⟩ := d43.var_inv; simp at l45; subst l45
@@ -511,13 +680,13 @@ theorem getAppTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
         obtain ⟨v72, vs73, m74, rfl, d75, args76⟩ := args54.cons_inv
         obtain ⟨l77, rfl⟩ := d75.var_inv; simp at l77; subst l77
         obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args76.cons_inv
-        obtain ⟨vs83, m84, args85, callee86⟩ := d81.call_inv
-        obtain ⟨v87, vs88, m89, rfl, d90, args91⟩ := args85.cons_inv
-        obtain ⟨l92, rfl⟩ := d90.var_inv; simp at l92; subst l92
-        obtain ⟨rfl, rfl⟩ := args91.nil_inv
-        rw [instanceName_plain_some] at callee86
-        obtain ⟨hsp, rfl⟩ := u64SaturatingPred_refines hcount callee86
-        simp only [Nat.add_sub_cancel] at hsp; subst hsp
+        obtain ⟨x83, y84, m85, d86, d87, op88⟩ := d81.binary_inv
+        obtain ⟨l89, rfl⟩ := d86.var_inv; simp at l89; subst l89
+        obtain ⟨rfl, rfl⟩ := d87.literal_inv
+        simp only [evalBinOp, Except.ok.injEq] at op88
+        have hv78 : v78 = .field ((count + 1 : Nat) : F) := by
+          rw [← op88]; congr 1; push_cast; ring
+        subst hv78
         obtain ⟨rfl, rfl⟩ := args82.nil_inv
         simp only [instanceName_plain_some, value_type_construct] at callee49
         let cellApp : SourceValue F := .construct "Ixon::Expr" "App" [accPtr, argPtr]
@@ -528,23 +697,23 @@ theorem getAppTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
         have hIH' : ExprRefinesAtUpTo bytes ((bytes.drop (i + n1)).length + 1) :=
           hIH.mono (by omega)
         obtain ⟨ext2, res, n2, resPtr, restPtr2, hprog2, hfuel_rest, rfl, resRep, hrep2⟩ :=
-          ih (by omega) hIH' happRep hrep1' callee49
+          ih (by omega) (by omega) hIH' happRep hrep1' callee49
         rw [Nat.add_assoc] at hprog2 hrep2
         refine ⟨(ext1.trans extStore).trans ext2, res, n1 + n2, resPtr, restPtr2,
           by omega, fun fuel hfuel => ?_, rfl, resRep, hrep2⟩
         have harg_ok := hfuel_arg fuel hfuel
         have hrest_ok := hfuel_rest fuel (by omega)
         rw [Nat.add_assoc] at hrest_ok
-        simp [Ixon.getExprAppArgs, bind, EStateM.bind, harg_ok, hrest_ok]
-      · exact (hc28 rfl).elim
+        rw [Ixon.getExprAppArgs]
+        simp [bind, EStateM.bind, harg_ok, hrest_ok]
 
 /-- **Refinement of `IxonDeserialize::get_lam_telescope` at offset `i`** under
 `ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1)`. -/
-theorem getLamTelescope_refines_at_of_ih (count : Nat) (hcount : count < 18446744073709551616) :
+theorem getLamTelescope_refines_at_of_ih (count : Nat) (hcount : count < 72057594037927936) :
     ∀ {bytes : List UInt8} {i : Nat} {stream r : SourceValue F} {h h' : Heap F},
       ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1) →
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream →
-      EvalFn W "IxonDeserialize::get_lam_telescope" [stream, u64Value count] h r h' →
+      EvalFn W "IxonDeserialize::get_lam_telescope" [stream, .field (count : F)] h r h' →
       Heap.Extends h h' ∧
       ∃ (binders : List Ixon.Expr) (body : Ixon.Expr)
         (nb n : Nat) (resPtr restPtr : SourceValue F),
@@ -566,20 +735,10 @@ theorem getLamTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_lam_telescope.lookup
       (by simp [IxVM_A.IxonDeserialize.get_lam_telescope, ControlLower.hasControl])
     simp only [IxVM_A.IxonDeserialize.get_lam_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨_, rfl, rfl⟩ | ⟨hc26, _⟩
-    · obtain ⟨v27, m28, bs29, d30, mt31, d32⟩ := d24.letValue_inv
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    rcases selectArm_literal_inv sel5 with ⟨_, rfl, rfl⟩ | ⟨hc0, _⟩
+    · obtain ⟨v27, m28, bs29, d30, mt31, d32⟩ := d6.letValue_inv
       obtain ⟨vs33, m34, args35, callee36⟩ := d30.call_inv
       obtain ⟨v37, vs38, m39, rfl, d40, args41⟩ := args35.cons_inv
       obtain ⟨l42, rfl⟩ := d40.var_inv; simp at l42; subst l42
@@ -600,98 +759,88 @@ theorem getLamTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
         fun fuel hfuel => ⟨by simp [Ixon.getExprLamBinders, pure, EStateM.pure],
           by simpa using hfuel_body fuel hfuel⟩,
         rfl, bodyRep, hrep1⟩
-    · exact (hc26 rfl).elim
+    · exact (hc0 (by simp)).elim
   | succ count ih =>
     intro bytes i stream r h h' hIH hrep ev
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_lam_telescope.lookup
       (by simp [IxVM_A.IxonDeserialize.get_lam_telescope, ControlLower.hasControl])
     simp only [IxVM_A.IxonDeserialize.get_lam_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [Nat.succ_ne_zero, ↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨hc26, _, _⟩ | ⟨_, sel27⟩
-    · simp at hc26
-    · rcases selectArm_literal_inv sel27 with ⟨_, rfl, rfl⟩ | ⟨hc28, _⟩
-      · -- let (ty, s2) = get_expr(stream)
-        obtain ⟨v46, m47, bs48, d49, mt50, d51⟩ := d24.letValue_inv
-        obtain ⟨vs52, m53, args54, callee55⟩ := d49.call_inv
-        obtain ⟨v56, vs57, m58, rfl, d59, args60⟩ := args54.cons_inv
-        obtain ⟨l61, rfl⟩ := d59.var_inv; simp at l61; subst l61
-        obtain ⟨rfl, rfl⟩ := args60.nil_inv
-        rw [instanceName_plain_some] at callee55
-        obtain ⟨ext1, ty, n2, tyPtr, restPtr2, hn2_pos, hdrop_lt2, hfuel_ty, rfl, tyRep, hrep2⟩ :=
-          hIH (Nat.lt_succ_self _) hrep callee55
-        obtain rfl := matchPattern_tuple2_bind rfl mt50
-        -- let (inner, s3) = get_lam_telescope(s2, UInt64::saturating_pred(count))
-        obtain ⟨v62, m63, bs64, d65, mt66, d67⟩ := d51.letValue_inv
-        obtain ⟨vs68, m69, args70, callee71⟩ := d65.call_inv
-        obtain ⟨v72, vs73, m74, rfl, d75, args76⟩ := args70.cons_inv
-        obtain ⟨l77, rfl⟩ := d75.var_inv; simp at l77; subst l77
-        obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args76.cons_inv
-        obtain ⟨vs83, m84, args85, callee86⟩ := d81.call_inv
-        obtain ⟨v87, vs88, m89, rfl, d90, args91⟩ := args85.cons_inv
-        obtain ⟨l92, rfl⟩ := d90.var_inv; simp at l92; subst l92
-        obtain ⟨rfl, rfl⟩ := args91.nil_inv
-        rw [instanceName_plain_some] at callee86
-        obtain ⟨hsp, rfl⟩ := u64SaturatingPred_refines hcount callee86
-        simp only [Nat.add_sub_cancel] at hsp; subst hsp
-        obtain ⟨rfl, rfl⟩ := args82.nil_inv
-        rw [instanceName_plain_some] at callee71
-        have hIH2 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n2)).length + 1) :=
-          hIH.mono (by omega)
-        obtain ⟨ext2, tailBinders, bodyExpr, nb, n3, innerPtr, restPtr3,
-            hn3_pos, hprog3, hne_lam, hfuel_tail, rfl, innerRep, hrep3⟩ :=
-          ih (by omega) hIH2 hrep2 callee71
-        obtain rfl := matchPattern_tuple2_bind rfl mt66
-        -- ((&(Lam(ty, inner))), s3)
-        obtain ⟨vs93, args94, rfl⟩ := d67.tuple_inv
-        obtain ⟨v95, vs96, m97, rfl, d98, args99⟩ := args94.cons_inv
-        obtain ⟨v100, m101, d102, rfl, rfl⟩ := d98.store_inv
-        obtain ⟨vs103, args104, rfl⟩ := d102.construct_inv
-        obtain ⟨v111, vs112, m113, rfl, d114, args115⟩ := args104.cons_inv
-        obtain ⟨l116, rfl⟩ := d114.var_inv; simp at l116; subst l116
-        obtain ⟨v117, vs118, m119, rfl, d120, args121⟩ := args115.cons_inv
-        obtain ⟨l122, rfl⟩ := d120.var_inv; simp at l122; subst l122
-        obtain ⟨rfl, rfl⟩ := args121.nil_inv
-        obtain ⟨v123, vs124, m125, rfl, d126, args127⟩ := args99.cons_inv
-        obtain ⟨l128, rfl⟩ := d126.var_inv; simp at l128; subst l128
-        obtain ⟨rfl, rfl⟩ := args127.nil_inv
-        simp only [instanceName_plain_some, value_type_construct]
-        let cellLam : SourceValue F := .construct "Ixon::Expr" "Lam" [tyPtr, innerPtr]
-        have extStore : Heap.Extends m101 (m101 ++ [cellLam]) := Heap.Extends.snoc m101 cellLam
-        have lamRep : RepExpr (m101 ++ [cellLam])
-            ((ty :: tailBinders).foldr (fun ty result => .lam ty result) bodyExpr)
-            (.ptr (.enum "Ixon::Expr") m101.length) :=
-          .lam (by simp [cellLam]) ((tyRep.mono ext2).mono extStore) (innerRep.mono extStore)
-        have hrep3' := Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum extStore hrep3
-        rw [show i + n2 + n3 = i + (n2 + n3) by omega] at hprog3 hrep3'
-        refine ⟨(ext1.trans ext2).trans extStore, ty :: tailBinders, bodyExpr,
-          n2 + nb, n2 + n3, .ptr (.enum "Ixon::Expr") m101.length, restPtr3,
-          by omega, by omega, hne_lam, fun fuel hfuel => ?_, rfl, lamRep, hrep3'⟩
-        have hty_ok := hfuel_ty fuel (by omega)
-        obtain ⟨htail_b, htail_body⟩ := hfuel_tail fuel (by omega)
-        rw [show i + n2 + nb = i + (n2 + nb) by omega] at htail_b htail_body
-        rw [show i + n2 + n3 = i + (n2 + n3) by omega] at htail_body
-        refine ⟨?_, htail_body⟩
-        simp [Ixon.getExprLamBinders, bind, EStateM.bind, hty_ok, htail_b, pure, EStateM.pure]
-      · exact (hc28 rfl).elim
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    have hne0 : ((count + 1 : Nat) : F) ≠ 0 := natCast_ne_zero_of_lt (by omega) hcount
+    rcases selectArm_literal_inv sel5 with ⟨hc0, _, _⟩ | ⟨_, sel6⟩
+    · exact (hne0 (by simpa using Value.field.inj hc0)).elim
+    · obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv sel6
+      -- let (ty, s2) = get_expr(stream)
+      obtain ⟨v46, m47, bs48, d49, mt50, d51⟩ := d6.letValue_inv
+      obtain ⟨vs52, m53, args54, callee55⟩ := d49.call_inv
+      obtain ⟨v56, vs57, m58, rfl, d59, args60⟩ := args54.cons_inv
+      obtain ⟨l61, rfl⟩ := d59.var_inv; simp at l61; subst l61
+      obtain ⟨rfl, rfl⟩ := args60.nil_inv
+      rw [instanceName_plain_some] at callee55
+      obtain ⟨ext1, ty, n2, tyPtr, restPtr2, hn2_pos, hdrop_lt2, hfuel_ty, rfl, tyRep, hrep2⟩ :=
+        hIH (Nat.lt_succ_self _) hrep callee55
+      obtain rfl := matchPattern_tuple2_bind rfl mt50
+      -- let (inner, s3) = get_lam_telescope(s2, count - 1)
+      obtain ⟨v62, m63, bs64, d65, mt66, d67⟩ := d51.letValue_inv
+      obtain ⟨vs68, m69, args70, callee71⟩ := d65.call_inv
+      obtain ⟨v72, vs73, m74, rfl, d75, args76⟩ := args70.cons_inv
+      obtain ⟨l77, rfl⟩ := d75.var_inv; simp at l77; subst l77
+      obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args76.cons_inv
+      obtain ⟨x83, y84, m85, d86, d87, op88⟩ := d81.binary_inv
+      obtain ⟨l89, rfl⟩ := d86.var_inv; simp at l89; subst l89
+      obtain ⟨rfl, rfl⟩ := d87.literal_inv
+      simp only [evalBinOp, Except.ok.injEq] at op88
+      have hv78 : v78 = .field (count : F) := by
+        rw [← op88]; congr 1; ring
+      subst hv78
+      obtain ⟨rfl, rfl⟩ := args82.nil_inv
+      rw [instanceName_plain_some] at callee71
+      have hIH2 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n2)).length + 1) :=
+        hIH.mono (by omega)
+      obtain ⟨ext2, tailBinders, bodyExpr, nb, n3, innerPtr, restPtr3,
+          hn3_pos, hprog3, hne_lam, hfuel_tail, rfl, innerRep, hrep3⟩ :=
+        ih (by omega) hIH2 hrep2 callee71
+      obtain rfl := matchPattern_tuple2_bind rfl mt66
+      -- ((&(Lam(ty, inner))), s3)
+      obtain ⟨vs93, args94, rfl⟩ := d67.tuple_inv
+      obtain ⟨v95, vs96, m97, rfl, d98, args99⟩ := args94.cons_inv
+      obtain ⟨v100, m101, d102, rfl, rfl⟩ := d98.store_inv
+      obtain ⟨vs103, args104, rfl⟩ := d102.construct_inv
+      obtain ⟨v111, vs112, m113, rfl, d114, args115⟩ := args104.cons_inv
+      obtain ⟨l116, rfl⟩ := d114.var_inv; simp at l116; subst l116
+      obtain ⟨v117, vs118, m119, rfl, d120, args121⟩ := args115.cons_inv
+      obtain ⟨l122, rfl⟩ := d120.var_inv; simp at l122; subst l122
+      obtain ⟨rfl, rfl⟩ := args121.nil_inv
+      obtain ⟨v123, vs124, m125, rfl, d126, args127⟩ := args99.cons_inv
+      obtain ⟨l128, rfl⟩ := d126.var_inv; simp at l128; subst l128
+      obtain ⟨rfl, rfl⟩ := args127.nil_inv
+      simp only [instanceName_plain_some, value_type_construct]
+      let cellLam : SourceValue F := .construct "Ixon::Expr" "Lam" [tyPtr, innerPtr]
+      have extStore : Heap.Extends m101 (m101 ++ [cellLam]) := Heap.Extends.snoc m101 cellLam
+      have lamRep : RepExpr (m101 ++ [cellLam])
+          ((ty :: tailBinders).foldr (fun ty result => .lam ty result) bodyExpr)
+          (.ptr (.enum "Ixon::Expr") m101.length) :=
+        .lam (by simp [cellLam]) ((tyRep.mono ext2).mono extStore) (innerRep.mono extStore)
+      have hrep3' := Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum extStore hrep3
+      rw [show i + n2 + n3 = i + (n2 + n3) by omega] at hprog3 hrep3'
+      refine ⟨(ext1.trans ext2).trans extStore, ty :: tailBinders, bodyExpr,
+        n2 + nb, n2 + n3, .ptr (.enum "Ixon::Expr") m101.length, restPtr3,
+        by omega, by omega, hne_lam, fun fuel hfuel => ?_, rfl, lamRep, hrep3'⟩
+      have hty_ok := hfuel_ty fuel (by omega)
+      obtain ⟨htail_b, htail_body⟩ := hfuel_tail fuel (by omega)
+      rw [show i + n2 + nb = i + (n2 + nb) by omega] at htail_b htail_body
+      rw [show i + n2 + n3 = i + (n2 + n3) by omega] at htail_body
+      refine ⟨?_, htail_body⟩
+      simp [Ixon.getExprLamBinders, bind, EStateM.bind, hty_ok, htail_b, pure, EStateM.pure]
 
 /-- **Refinement of `IxonDeserialize::get_all_telescope` at offset `i`** under
 `ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1)`. -/
-theorem getAllTelescope_refines_at_of_ih (count : Nat) (hcount : count < 18446744073709551616) :
+theorem getAllTelescope_refines_at_of_ih (count : Nat) (hcount : count < 72057594037927936) :
     ∀ {bytes : List UInt8} {i : Nat} {stream r : SourceValue F} {h h' : Heap F},
       ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1) →
       Aiur.Library.Bytes.RepByteStream byteStreamEnum h (bytes.drop i) stream →
-      EvalFn W "IxonDeserialize::get_all_telescope" [stream, u64Value count] h r h' →
+      EvalFn W "IxonDeserialize::get_all_telescope" [stream, .field (count : F)] h r h' →
       Heap.Extends h h' ∧
       ∃ (binders : List Ixon.Expr) (body : Ixon.Expr)
         (nb n : Nat) (resPtr restPtr : SourceValue F),
@@ -713,20 +862,10 @@ theorem getAllTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_all_telescope.lookup
       (by simp [IxVM_A.IxonDeserialize.get_all_telescope, ControlLower.hasControl])
     simp only [IxVM_A.IxonDeserialize.get_all_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨_, rfl, rfl⟩ | ⟨hc26, _⟩
-    · obtain ⟨v27, m28, bs29, d30, mt31, d32⟩ := d24.letValue_inv
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    rcases selectArm_literal_inv sel5 with ⟨_, rfl, rfl⟩ | ⟨hc0, _⟩
+    · obtain ⟨v27, m28, bs29, d30, mt31, d32⟩ := d6.letValue_inv
       obtain ⟨vs33, m34, args35, callee36⟩ := d30.call_inv
       obtain ⟨v37, vs38, m39, rfl, d40, args41⟩ := args35.cons_inv
       obtain ⟨l42, rfl⟩ := d40.var_inv; simp at l42; subst l42
@@ -747,90 +886,80 @@ theorem getAllTelescope_refines_at_of_ih (count : Nat) (hcount : count < 1844674
         fun fuel hfuel => ⟨by simp [Ixon.getExprAllBinders, pure, EStateM.pure],
           by simpa using hfuel_body fuel hfuel⟩,
         rfl, bodyRep, hrep1⟩
-    · exact (hc26 rfl).elim
+    · exact (hc0 (by simp)).elim
   | succ count ih =>
     intro bytes i stream r h h' hIH hrep ev
     have body := ev.function_inv IxVM_A.IxonDeserialize.get_all_telescope.lookup
       (by simp [IxVM_A.IxonDeserialize.get_all_telescope, ControlLower.hasControl])
     simp only [IxVM_A.IxonDeserialize.get_all_telescope] at body
-    obtain ⟨v0, m1, bs2, d3, mt4, d5⟩ := body.letValue_inv
-    obtain ⟨vs6, m7, args8, callee9⟩ := d3.call_inv
-    obtain ⟨v10, vs11, m12, rfl, d13, args14⟩ := args8.cons_inv
-    obtain ⟨l15, rfl⟩ := d13.var_inv; simp at l15; subst l15
-    obtain ⟨rfl, rfl⟩ := args14.nil_inv
-    rw [instanceName_plain_some] at callee9
-    obtain ⟨hiz, rfl⟩ := u64IsZero_refines hcount callee9
-    simp only [Nat.succ_ne_zero, ↓reduceIte] at hiz; subst hiz
-    rw [matchPattern_bind] at mt4
-    simp only [Except.ok.injEq, Option.some.injEq] at mt4; subst mt4
-    obtain ⟨v18, m19, bs20, body21, d22, sel23, d24⟩ := d5.matchValue_inv
-    obtain ⟨l25, rfl⟩ := d22.var_inv; simp at l25; subst l25
-    rcases selectArm_literal_inv sel23 with ⟨hc26, _, _⟩ | ⟨_, sel27⟩
-    · simp at hc26
-    · rcases selectArm_literal_inv sel27 with ⟨_, rfl, rfl⟩ | ⟨hc28, _⟩
-      · -- let (ty, s2) = get_expr(stream)
-        obtain ⟨v46, m47, bs48, d49, mt50, d51⟩ := d24.letValue_inv
-        obtain ⟨vs52, m53, args54, callee55⟩ := d49.call_inv
-        obtain ⟨v56, vs57, m58, rfl, d59, args60⟩ := args54.cons_inv
-        obtain ⟨l61, rfl⟩ := d59.var_inv; simp at l61; subst l61
-        obtain ⟨rfl, rfl⟩ := args60.nil_inv
-        rw [instanceName_plain_some] at callee55
-        obtain ⟨ext1, ty, n2, tyPtr, restPtr2, hn2_pos, hdrop_lt2, hfuel_ty, rfl, tyRep, hrep2⟩ :=
-          hIH (Nat.lt_succ_self _) hrep callee55
-        obtain rfl := matchPattern_tuple2_bind rfl mt50
-        -- let (inner, s3) = get_all_telescope(s2, UInt64::saturating_pred(count))
-        obtain ⟨v62, m63, bs64, d65, mt66, d67⟩ := d51.letValue_inv
-        obtain ⟨vs68, m69, args70, callee71⟩ := d65.call_inv
-        obtain ⟨v72, vs73, m74, rfl, d75, args76⟩ := args70.cons_inv
-        obtain ⟨l77, rfl⟩ := d75.var_inv; simp at l77; subst l77
-        obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args76.cons_inv
-        obtain ⟨vs83, m84, args85, callee86⟩ := d81.call_inv
-        obtain ⟨v87, vs88, m89, rfl, d90, args91⟩ := args85.cons_inv
-        obtain ⟨l92, rfl⟩ := d90.var_inv; simp at l92; subst l92
-        obtain ⟨rfl, rfl⟩ := args91.nil_inv
-        rw [instanceName_plain_some] at callee86
-        obtain ⟨hsp, rfl⟩ := u64SaturatingPred_refines hcount callee86
-        simp only [Nat.add_sub_cancel] at hsp; subst hsp
-        obtain ⟨rfl, rfl⟩ := args82.nil_inv
-        rw [instanceName_plain_some] at callee71
-        have hIH2 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n2)).length + 1) :=
-          hIH.mono (by omega)
-        obtain ⟨ext2, tailBinders, bodyExpr, nb, n3, innerPtr, restPtr3,
-            hn3_pos, hprog3, hne_all, hfuel_tail, rfl, innerRep, hrep3⟩ :=
-          ih (by omega) hIH2 hrep2 callee71
-        obtain rfl := matchPattern_tuple2_bind rfl mt66
-        -- ((&(All(ty, inner))), s3)
-        obtain ⟨vs93, args94, rfl⟩ := d67.tuple_inv
-        obtain ⟨v95, vs96, m97, rfl, d98, args99⟩ := args94.cons_inv
-        obtain ⟨v100, m101, d102, rfl, rfl⟩ := d98.store_inv
-        obtain ⟨vs103, args104, rfl⟩ := d102.construct_inv
-        obtain ⟨v111, vs112, m113, rfl, d114, args115⟩ := args104.cons_inv
-        obtain ⟨l116, rfl⟩ := d114.var_inv; simp at l116; subst l116
-        obtain ⟨v117, vs118, m119, rfl, d120, args121⟩ := args115.cons_inv
-        obtain ⟨l122, rfl⟩ := d120.var_inv; simp at l122; subst l122
-        obtain ⟨rfl, rfl⟩ := args121.nil_inv
-        obtain ⟨v123, vs124, m125, rfl, d126, args127⟩ := args99.cons_inv
-        obtain ⟨l128, rfl⟩ := d126.var_inv; simp at l128; subst l128
-        obtain ⟨rfl, rfl⟩ := args127.nil_inv
-        simp only [instanceName_plain_some, value_type_construct]
-        let cellAll : SourceValue F := .construct "Ixon::Expr" "All" [tyPtr, innerPtr]
-        have extStore : Heap.Extends m101 (m101 ++ [cellAll]) := Heap.Extends.snoc m101 cellAll
-        have allRep : RepExpr (m101 ++ [cellAll])
-            ((ty :: tailBinders).foldr (fun ty result => .all ty result) bodyExpr)
-            (.ptr (.enum "Ixon::Expr") m101.length) :=
-          .all (by simp [cellAll]) ((tyRep.mono ext2).mono extStore) (innerRep.mono extStore)
-        have hrep3' := Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum extStore hrep3
-        rw [show i + n2 + n3 = i + (n2 + n3) by omega] at hprog3 hrep3'
-        refine ⟨(ext1.trans ext2).trans extStore, ty :: tailBinders, bodyExpr,
-          n2 + nb, n2 + n3, .ptr (.enum "Ixon::Expr") m101.length, restPtr3,
-          by omega, by omega, hne_all, fun fuel hfuel => ?_, rfl, allRep, hrep3'⟩
-        have hty_ok := hfuel_ty fuel (by omega)
-        obtain ⟨htail_b, htail_body⟩ := hfuel_tail fuel (by omega)
-        rw [show i + n2 + nb = i + (n2 + nb) by omega] at htail_b htail_body
-        rw [show i + n2 + n3 = i + (n2 + n3) by omega] at htail_body
-        refine ⟨?_, htail_body⟩
-        simp [Ixon.getExprAllBinders, bind, EStateM.bind, hty_ok, htail_b, pure, EStateM.pure]
-      · exact (hc28 rfl).elim
+    obtain ⟨v0, m1, bs2, body3, d4, sel5, d6⟩ := body.matchValue_inv
+    obtain ⟨l7, rfl⟩ := d4.var_inv; simp at l7; subst l7
+    have hne0 : ((count + 1 : Nat) : F) ≠ 0 := natCast_ne_zero_of_lt (by omega) hcount
+    rcases selectArm_literal_inv sel5 with ⟨hc0, _, _⟩ | ⟨_, sel6⟩
+    · exact (hne0 (by simpa using Value.field.inj hc0)).elim
+    · obtain ⟨rfl, rfl⟩ := selectArm_wildcard_inv sel6
+      -- let (ty, s2) = get_expr(stream)
+      obtain ⟨v46, m47, bs48, d49, mt50, d51⟩ := d6.letValue_inv
+      obtain ⟨vs52, m53, args54, callee55⟩ := d49.call_inv
+      obtain ⟨v56, vs57, m58, rfl, d59, args60⟩ := args54.cons_inv
+      obtain ⟨l61, rfl⟩ := d59.var_inv; simp at l61; subst l61
+      obtain ⟨rfl, rfl⟩ := args60.nil_inv
+      rw [instanceName_plain_some] at callee55
+      obtain ⟨ext1, ty, n2, tyPtr, restPtr2, hn2_pos, hdrop_lt2, hfuel_ty, rfl, tyRep, hrep2⟩ :=
+        hIH (Nat.lt_succ_self _) hrep callee55
+      obtain rfl := matchPattern_tuple2_bind rfl mt50
+      -- let (inner, s3) = get_all_telescope(s2, count - 1)
+      obtain ⟨v62, m63, bs64, d65, mt66, d67⟩ := d51.letValue_inv
+      obtain ⟨vs68, m69, args70, callee71⟩ := d65.call_inv
+      obtain ⟨v72, vs73, m74, rfl, d75, args76⟩ := args70.cons_inv
+      obtain ⟨l77, rfl⟩ := d75.var_inv; simp at l77; subst l77
+      obtain ⟨v78, vs79, m80, rfl, d81, args82⟩ := args76.cons_inv
+      obtain ⟨x83, y84, m85, d86, d87, op88⟩ := d81.binary_inv
+      obtain ⟨l89, rfl⟩ := d86.var_inv; simp at l89; subst l89
+      obtain ⟨rfl, rfl⟩ := d87.literal_inv
+      simp only [evalBinOp, Except.ok.injEq] at op88
+      have hv78 : v78 = .field (count : F) := by
+        rw [← op88]; congr 1; ring
+      subst hv78
+      obtain ⟨rfl, rfl⟩ := args82.nil_inv
+      rw [instanceName_plain_some] at callee71
+      have hIH2 : ExprRefinesAtUpTo bytes ((bytes.drop (i + n2)).length + 1) :=
+        hIH.mono (by omega)
+      obtain ⟨ext2, tailBinders, bodyExpr, nb, n3, innerPtr, restPtr3,
+          hn3_pos, hprog3, hne_all, hfuel_tail, rfl, innerRep, hrep3⟩ :=
+        ih (by omega) hIH2 hrep2 callee71
+      obtain rfl := matchPattern_tuple2_bind rfl mt66
+      -- ((&(All(ty, inner))), s3)
+      obtain ⟨vs93, args94, rfl⟩ := d67.tuple_inv
+      obtain ⟨v95, vs96, m97, rfl, d98, args99⟩ := args94.cons_inv
+      obtain ⟨v100, m101, d102, rfl, rfl⟩ := d98.store_inv
+      obtain ⟨vs103, args104, rfl⟩ := d102.construct_inv
+      obtain ⟨v111, vs112, m113, rfl, d114, args115⟩ := args104.cons_inv
+      obtain ⟨l116, rfl⟩ := d114.var_inv; simp at l116; subst l116
+      obtain ⟨v117, vs118, m119, rfl, d120, args121⟩ := args115.cons_inv
+      obtain ⟨l122, rfl⟩ := d120.var_inv; simp at l122; subst l122
+      obtain ⟨rfl, rfl⟩ := args121.nil_inv
+      obtain ⟨v123, vs124, m125, rfl, d126, args127⟩ := args99.cons_inv
+      obtain ⟨l128, rfl⟩ := d126.var_inv; simp at l128; subst l128
+      obtain ⟨rfl, rfl⟩ := args127.nil_inv
+      simp only [instanceName_plain_some, value_type_construct]
+      let cellAll : SourceValue F := .construct "Ixon::Expr" "All" [tyPtr, innerPtr]
+      have extStore : Heap.Extends m101 (m101 ++ [cellAll]) := Heap.Extends.snoc m101 cellAll
+      have allRep : RepExpr (m101 ++ [cellAll])
+          ((ty :: tailBinders).foldr (fun ty result => .all ty result) bodyExpr)
+          (.ptr (.enum "Ixon::Expr") m101.length) :=
+        .all (by simp [cellAll]) ((tyRep.mono ext2).mono extStore) (innerRep.mono extStore)
+      have hrep3' := Aiur.Library.Bytes.repByteStream_heapMono₂ byteStreamEnum extStore hrep3
+      rw [show i + n2 + n3 = i + (n2 + n3) by omega] at hprog3 hrep3'
+      refine ⟨(ext1.trans ext2).trans extStore, ty :: tailBinders, bodyExpr,
+        n2 + nb, n2 + n3, .ptr (.enum "Ixon::Expr") m101.length, restPtr3,
+        by omega, by omega, hne_all, fun fuel hfuel => ?_, rfl, allRep, hrep3'⟩
+      have hty_ok := hfuel_ty fuel (by omega)
+      obtain ⟨htail_b, htail_body⟩ := hfuel_tail fuel (by omega)
+      rw [show i + n2 + nb = i + (n2 + nb) by omega] at htail_b htail_body
+      rw [show i + n2 + n3 = i + (n2 + n3) by omega] at htail_body
+      refine ⟨?_, htail_body⟩
+      simp [Ixon.getExprAllBinders, bind, EStateM.bind, hty_ok, htail_b, pure, EStateM.pure]
 
 /-- **Refinement of `IxonDeserialize::get_expr_let` at offset `i`** under
 `ExprRefinesAtUpTo bytes ((bytes.drop i).length + 1)`: the header value `sz` is
