@@ -177,10 +177,17 @@ def ConIxShellConfig.check (cfg : ConIxShellConfig) : Bool :=
   (cfg.pipeMaxBytes % 4096 == 0) &&
   decide (cfg.pipeMaxBytes ≤ maxSharedInputBytes)
 
+/-- Production `32T` base `IxckShellConfig` for `ConIx` (`128 MiB` stack, `512 MiB` worker heap,
+`32 GiB` demand-paged hardware-sealed `PROT_READ` `env_region` for full `Mathlib` without OOM). -/
+def conIxProdBase32 : IxckShellConfig :=
+  { prodConfig32 with envRegionBytes := 32 * 2 ^ 30 }
+
+theorem conIxProdBase32_check : conIxProdBase32.check = true := by decide
+
 /-- Production `32T` `ConIx` configuration (`128 MiB` stack, `512 MiB` worker heap,
-`8 GiB` `env_region`, `1 GiB` pipe/`--olean` virtual cap). -/
+`32 GiB` `env_region`, `1 GiB` pipe/`--olean` virtual cap). -/
 def conIxProdConfig32 : ConIxShellConfig :=
-  { base := prodConfig32, pipeMaxBytes := 1 * 2 ^ 30 }
+  { base := conIxProdBase32, pipeMaxBytes := 1 * 2 ^ 30 }
 
 theorem conIxProdConfig32_check : conIxProdConfig32.check = true := by decide
 

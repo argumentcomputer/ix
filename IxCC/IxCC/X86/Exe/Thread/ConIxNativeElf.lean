@@ -620,7 +620,7 @@ theorem conIxNativeElf_seccomp_and_seal (s : ConIxShellSpec) :
   have hPre := conIxShell_syscalls_strictly_pre_seccomp s
   have hLx := ixckShell_lock_xadd_decode_encode
   refine ⟨⟨conIxProdConfig32_check, conIxCompactConfig32_check, conIxRefConfig4_check⟩,
-    (ixckEnvRegion_disjoint conIxProdConfig32.base prodConfig32_check).2.1,
+    (ixckEnvRegion_disjoint conIxProdConfig32.base conIxProdBase32_check).2.1,
     ⟨hPre.1, hPre.2.1, hPre.2.2.1, hPre.2.2.2.1, hPre.2.2.2.2.1, hPre.2.2.2.2.2.1,
      hPre.2.2.2.2.2.2.1, hPre.2.2.2.2.2.2.2.1, hPre.2.2.2.2.2.2.2.2.1, hPre.2.2.2.2.2.2.2.2.2.1,
      hPre.2.2.2.2.2.2.2.2.2.2.1, hPre.2.2.2.2.2.2.2.2.2.2.2, conIxShell_postSeccomp_closed s⟩,
@@ -783,14 +783,36 @@ theorem conIxNativeElf_trailer_integrity {cfg : ConIxShellConfig} (e : EmittedCo
 private structure EmitCliOpts where
   objPath?      : Option String := none
   profile       : String := "compact32"
+  envRegion?    : Option Nat := none
+  pipeMax?      : Option Nat := none
   outPath?      : Option String := none
   dumpMlir?     : Option String := none
   dumpA1Ndjson? : Option String := none
+
+private def parseNatCliArg (flag s : String) : Except String Nat :=
+  match s.toNat? with
+  | some n => .ok n
+  | none => .error s!"emit-con-ix: {flag} expects a natural number, got '{s}'"
 
 private def parseEmitCliArgs (acc : EmitCliOpts) : List String → Except String EmitCliOpts
   | [] => .ok acc
   | "--obj" :: p :: rest => parseEmitCliArgs { acc with objPath? := some p } rest
   | "--profile" :: pr :: rest => parseEmitCliArgs { acc with profile := pr } rest
+  | "--region" :: v :: rest => do
+      let n ← parseNatCliArg "--region" v
+      parseEmitCliArgs { acc with envRegion? := some n } rest
+  | "--env-region" :: v :: rest => do
+      let n ← parseNatCliArg "--env-region" v
+      parseEmitCliArgs { acc with envRegion? := some n } rest
+  | "--region-mb" :: v :: rest => do
+      let n ← parseNatCliArg "--region-mb" v
+      parseEmitCliArgs { acc with envRegion? := some (n * 2 ^ 20) } rest
+  | "--region-gb" :: v :: rest => do
+      let n ← parseNatCliArg "--region-gb" v
+      parseEmitCliArgs { acc with envRegion? := some (n * 2 ^ 30) } rest
+  | "--pipe-max" :: v :: rest => do
+      let n ← parseNatCliArg "--pipe-max" v
+      parseEmitCliArgs { acc with pipeMax? := some n } rest
   | "-o" :: p :: rest => parseEmitCliArgs { acc with outPath? := some p } rest
   | "--out" :: p :: rest => parseEmitCliArgs { acc with outPath? := some p } rest
   | "--dump-mlir" :: p :: rest => parseEmitCliArgs { acc with dumpMlir? := some p } rest
@@ -802,7 +824,7 @@ def emitConIxMain (args : List String) : IO UInt32 := do
   match parseEmitCliArgs {} args with
   | .error e =>
     IO.eprintln e
-    IO.eprintln "usage: emit-con-ix [--obj <con_ix.o>] [--profile ref4|compact32|prod32] [-o <con-ix.elf>] [--dump-mlir <out.mlir>] [--dump-a1-ndjson <out.ndjson>]"
+    IO.eprintln "usage: emit-con-ix [--obj <con_ix.o>] [--profile ref4|compact32|prod32] [--region <bytes>|--region-mb <N>|--region-gb <N>] [--pipe-max <bytes>] [-o <con-ix.elf>] [--dump-mlir <out.mlir>] [--dump-a1-ndjson <out.ndjson>]"
     return 1
   | .ok opts =>
     if let some mlirPath := opts.dumpMlir? then
@@ -813,11 +835,22 @@ def emitConIxMain (args : List String) : IO UInt32 := do
       IO.FS.writeFile ⟨ndPath⟩ txt
       IO.println s!"emit-con-ix: wrote lean4export 3.1.0 a1ElfBytes NDJSON ({txt.utf8ByteSize} B) -> {ndPath}"
     if let some outPath := opts.outPath? then
-      let cfg : ConIxShellConfig :=
+      let cfg0 : ConIxShellConfig :=
         match opts.profile with
         | "ref4" => conIxRefConfig4
         | "prod32" => conIxProdConfig32
         | _ => conIxCompactConfig32
+      let cfg1 : ConIxShellConfig :=
+        match opts.envRegion? with
+        | some bytes => { cfg0 with base := { cfg0.base with envRegionBytes := bytes } }
+        | none => cfg0
+      let cfg : ConIxShellConfig :=
+        match opts.pipeMax? with
+        | some bytes => { cfg1 with pipeMaxBytes := bytes }
+        | none => cfg1
+      unless cfg.check do
+        IO.eprintln s!"emit-con-ix: invalid ConIxShellConfig (env_region={cfg.base.envRegionBytes} B, max={maxIxckEnvRegionBytes} B, pipe_max={cfg.pipeMaxBytes} B)"
+        return 1
       let kernelObj ← match opts.objPath? with
         | some p => IO.FS.readBinFile ⟨p⟩
         | none => pure conIxRefKernelObj
@@ -828,7 +861,7 @@ def emitConIxMain (args : List String) : IO UInt32 := do
       | .ok emitted =>
         IO.FS.writeBinFile ⟨outPath⟩ emitted.fullElfBytes
         let _ ← IO.Process.output { cmd := "chmod", args := #["+x", outPath] }
-        IO.println s!"emit-con-ix: emitted {outPath} ({emitted.fullElfBytes.size} B; core={emitted.coreBytes.size} B, E9 09={emitted.e909Bytes.size} B, profile={opts.profile})"
+        IO.println s!"emit-con-ix: emitted {outPath} ({emitted.fullElfBytes.size} B; core={emitted.coreBytes.size} B, E9 09={emitted.e909Bytes.size} B, profile={opts.profile}, env_region={cfg.base.envRegionBytes} B)"
     else if opts.dumpMlir?.isNone && opts.dumpA1Ndjson?.isNone then
       IO.eprintln "emit-con-ix: specify at least one of -o <out.elf>, --dump-mlir <out.mlir>, or --dump-a1-ndjson <out.ndjson>"
       return 1
