@@ -207,21 +207,52 @@ def runLocal (p : Program) : Program :=
 def localPlan (p : Program) : ProgPlan :=
   { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
 
-/-- Validated single-function local optimization: optimizes only function `fi` and
-keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan` under the call summaries
-`progSums p`, then checks only that function's shape and SSA (`checkFuncWf`); the
-singleton-plan `checkProgramWithPlan` holds by construction (`runLocalAt_check`), so untouched
-functions are never re-compared. -/
-def runLocalAt (p : Program) (fi : FunId) : Program :=
+/-- Bounded call summaries for `runLocalAt`: skips whole-program `progSums`
+when `sumCandidates` has `> 64` odd-entry candidates or any candidate exceeds
+`512` blocks (matching `Lir.Opt.Producer.localSums`). -/
+def localSums (p : Program) : Array (Option CallSummary) :=
+  let cands := sumCandidates p
+  if cands.length ≤ 64 && cands.all fun (fi, _) =>
+      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512 then
+    progSums p
+  else #[]
+
+/-- `checkSummaries` accepts `localSums p`. -/
+theorem checkSummaries_localSums (p : Program) : checkSummaries p (localSums p) = true := by
+  unfold localSums
+  dsimp only
+  split
+  · exact checkSummaries_progSums p
+  · rfl
+
+/-- `localSums` reads only the functions of the program. -/
+theorem localSums_withMain (p : Program) (g : FunId) :
+    localSums { p with main := g } = localSums p := by
+  have hc : sumCandidates { p with main := g } = sumCandidates p := rfl
+  unfold localSums
+  simp only [hc, progSums_withMain]
+
+/-- Validated single-function local optimization using precomputed call summaries `sums`:
+optimizes only function `fi`, validates with `checkFuncWithPlan` under `sums`, and checks
+only that function's shape and SSA (`checkFuncWf`). -/
+def runLocalAtWithSums (p : Program) (fi : FunId) (sums : Array (Option CallSummary)) : Program :=
   match p.funcs[fi]? with
   | none => p
   | some F =>
       if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
-      else match optimizeFuncWithPlan F (progSums p) with
+      else match optimizeFuncWithPlan F sums with
       | (_, none) => p
       | (G, some _) =>
           let cand : Program := { p with funcs := p.funcs.set! fi G }
           if checkFuncWf cand fi then cand else p
+
+/-- Validated single-function local optimization: optimizes only function `fi` and
+keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan` under the call summaries
+`localSums p`, then checks only that function's shape and SSA (`checkFuncWf`); the
+singleton-plan `checkProgramWithPlan` holds by construction (`runLocalAt_check`), so untouched
+functions are never re-compared. -/
+def runLocalAt (p : Program) (fi : FunId) : Program :=
+  runLocalAtWithSums p fi (localSums p)
 
 /-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
 `IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
@@ -394,28 +425,95 @@ def hotFuncOrder (funcs : Array Func) : List FunId :=
         if hot[fi]?.getD false then (fi :: hAcc, cAcc) else (hAcc, fi :: cAcc)
     hs.reverse ++ cs.reverse
 
-/-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
-allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
-duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
-and dead-store elimination on unrolled straight-line rounds. -/
+/-- Extended forward jump-block merge site finder in `O(B + S)` time (precomputed `predCounts`
+and lazy single-pass register-use locations instead of `O(B^2 * S)` scans): finds the first
+site matching `findMergeJumpSite` (`≤ 64` stmts: sole-predecessor merges, multi-predecessor
+store-only/single-succ merges, and constant-arg threading into empty forward `.br` blocks), or
+falls back to the first larger sole-predecessor straight-line merge (`≤ 256` stmts, zero code
+duplication since the target block is cleared to a dead stub). -/
 def findMergeJumpSiteDriver (F : Func) : Option (Label × Label) :=
-  (findMergeJumpSite F).orElse fun _ =>
-    let preds := F.preds
-    (List.range F.blocks.size).findSome? fun a =>
-      match F.blocks[a]? with
-      | none => none
-      | some blkA =>
-          if blkA.cold then none
-          else match blkA.term with
-          | .jump { target := b, .. } =>
-              if preds[b]?.getD [] != [a] then none
-              else match F.blocks[b]? with
-              | none => none
-              | some blkB =>
-                  if blkA.body.size + blkB.body.size ≤ 256 && mergeJumpMode F a b == some true then
-                    some (a, b)
-                  else none
-          | _ => none
+  let n := F.blocks.size
+  if n ≤ 1 then none
+  else
+    let predCounts := F.predCounts
+    let edgesMono (a b : Label) (blkB : Block) : Bool :=
+      blkB.term.edges.all fun e => decide (e.target ≤ a) == decide (e.target ≤ b)
+    let needsUseMap : Bool :=
+      (List.range n).any fun a =>
+        match F.blocks[a]? with
+        | none => false
+        | some blkA =>
+            !blkA.cold &&
+            match blkA.term with
+            | .jump { target := b, args := jArgs } =>
+                a < b && b < n &&
+                match F.blocks[b]? with
+                | none => false
+                | some blkB =>
+                    !blkB.params.isEmpty &&
+                    jArgs.length == blkB.params.length &&
+                    blkA.body.size + blkB.body.size ≤ 256
+            | _ => false
+    -- `none`: unused; `some (some u)`: used only in block `u`; `some none`: used in ≥ 2 blocks.
+    let regUseLoc : Src.NatMap (Option Label) :=
+      if !needsUseMap then .leaf
+      else
+        let recUse (u : Label) (m : Src.NatMap (Option Label)) (x : VReg) :
+            Src.NatMap (Option Label) :=
+          match m.get? x with
+          | none => m.insert x (some u)
+          | some (some v) => if v == u then m else m.insert x none
+          | some none => m
+        (List.range n).foldl (init := .leaf) fun m u =>
+          match F.blocks[u]? with
+          | none => m
+          | some blk =>
+              let m1 := blk.body.foldl (init := m) fun acc s => s.uses.foldl (recUse u) acc
+              let m2 := blk.term.uses.foldl (recUse u) m1
+              blk.term.edgeUses.foldl (recUse u) m2
+    let paramsUnusedFast (ps : List VReg) : Bool :=
+      ps.isEmpty || ps.all fun p => (regUseLoc.get? p).isNone
+    let paramsLocalToFast (b : Label) (ps : List VReg) : Bool :=
+      ps.isEmpty || ps.all fun p =>
+        match regUseLoc.get? p with
+        | none => true
+        | some (some u) => u == b
+        | some none => false
+    let rec scan : Nat → Nat → Option (Label × Label) → Option (Label × Label)
+      | 0, _, pass2 => pass2
+      | fuel + 1, a, pass2 =>
+          if a ≥ n then pass2
+          else
+            let blkA := F.blocks[a]!
+            if blkA.cold then scan fuel (a + 1) pass2
+            else match blkA.term with
+            | .jump { target := b, args := jArgs } =>
+                if !(a < b) || b ≥ n then scan fuel (a + 1) pass2
+                else
+                  let blkB := F.blocks[b]!
+                  let totalBody := blkA.body.size + blkB.body.size
+                  if totalBody > 256 || jArgs.length != blkB.params.length || !edgesMono a b blkB then
+                    scan fuel (a + 1) pass2
+                  else if predCounts[b]! == 1 && paramsUnusedFast blkB.params then
+                    if totalBody ≤ 64 then some (a, b)
+                    else scan fuel (a + 1) (pass2.orElse fun _ => some (a, b))
+                  else if totalBody ≤ 64 then
+                    let multiCand :=
+                      (blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1) ||
+                      (blkB.body.isEmpty && !blkB.params.isEmpty &&
+                        jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                        blkB.term.edges.all (fun e => decide (b < e.target)) &&
+                        match blkB.term with | .br .. => true | _ => false)
+                    if multiCand &&
+                       noDupRegs blkB.params &&
+                       paramsLocalToFast b blkB.params &&
+                       (mjSubstStmts? (blkB.params.zip jArgs) blkB.body.toList).isSome &&
+                       (mjSubstTerm? (blkB.params.zip jArgs) blkB.term).isSome then
+                      some (a, b)
+                    else scan fuel (a + 1) pass2
+                  else scan fuel (a + 1) pass2
+            | _ => scan fuel (a + 1) pass2
+    scan n 0 none
 
 def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
   (hotFuncOrder p.funcs).findSome? fun fi =>
@@ -513,14 +611,24 @@ def mergeJumpAt (p : Program) (fi : FunId) : Program :=
     let q3 := mergeJumpOnlyAt q2 fi
     if checkFuncWf q3 fi then q3 else p
 
-/-- Coalesce forward jump chains across small functions (`≤ 256` blocks) to eliminate `jmp +0`
-hops left by branch folding and RC inlining. -/
-def mergeJumpPassLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextMergeJumpFunc doneFns p with
-      | none => p
-      | some fi => mergeJumpPassLoop fuel (doneFns.insert fi) (mergeJumpAt p fi)
+/-- Single linear pass over `order` coalescing forward jump chains in up to `fuel` functions
+(`≤ 6000` blocks), eliminating repeated `O(F)` `hotFuncOrder` rescans. -/
+def mergeJumpOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
+  | _, _, [], p => p
+  | 0, _, _ :: _, p => p
+  | fuel + 1, doneFns, fi :: rest, p =>
+      if doneFns.contains fi then mergeJumpOrderLoop (fuel + 1) doneFns rest p
+      else match p.funcs[fi]? with
+      | none => mergeJumpOrderLoop (fuel + 1) doneFns rest p
+      | some F =>
+          if F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome then
+            mergeJumpOrderLoop fuel (doneFns.insert fi) rest (mergeJumpAt p fi)
+          else mergeJumpOrderLoop (fuel + 1) doneFns rest p
+
+/-- Coalesce forward jump chains across functions (`≤ 6000` blocks) in a single `hotFuncOrder`
+pass to eliminate `jmp +0` hops left by branch folding and RC inlining. -/
+def mergeJumpPassLoop (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  mergeJumpOrderLoop fuel doneFns (hotFuncOrder p.funcs) p
 
 /-- The size of the blocks of function `fi` not marked cold (`0` when there is no such function). -/
 def hotSizeAt (p : Program) (fi : FunId) : Nat :=
@@ -619,26 +727,34 @@ def sinkLoadAt (p : Program) (fi : FunId) : Program :=
     let q2 := mergeJumpOnlyAt q1 fi
     if checkFuncWf q2 fi then q2 else p
 
-/-- Sink dead loads across functions (`≤ 1000` blocks) to shorten hot-path live ranges and
-eliminate dead field loads before RC/tag/key branches. -/
-def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextSinkLoadFunc doneFns p with
-      | none => p
-      | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
+/-- Single linear pass over `order` sinking dead loads in up to `fuel` functions (`≤ 3000` blocks). -/
+def sinkLoadOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
+  | _, _, [], p => p
+  | 0, _, _ :: _, p => p
+  | fuel + 1, doneFns, fi :: rest, p =>
+      if doneFns.contains fi then sinkLoadOrderLoop (fuel + 1) doneFns rest p
+      else match p.funcs[fi]? with
+      | none => sinkLoadOrderLoop (fuel + 1) doneFns rest p
+      | some F =>
+          if F.blocks.size ≤ 3000 && (findSinkLoadSite F).isSome then
+            sinkLoadOrderLoop fuel (doneFns.insert fi) rest (sinkLoadAt p fi)
+          else sinkLoadOrderLoop (fuel + 1) doneFns rest p
 
-/-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: after the cleanup
-`versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the hot cost of the versioned function
-is smaller than the dispatch (`oddParams.length + 1`) plus the hot cost of the unversioned function
-after the same cleanup (all blocks of the slow copy are cold). -/
+/-- Sink dead loads across functions (`≤ 3000` blocks) in a single `hotFuncOrder` pass to shorten
+hot-path live ranges and eliminate dead field loads before RC/tag/key branches. -/
+def sinkLoadPassLoop (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  sinkLoadOrderLoop fuel doneFns (hotFuncOrder p.funcs) p
+
+/-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: compares
+local SSA simplification (`#[]` summaries, strictly `O(|F|)` with zero whole-program `progSums`
+scans) on the versioned vs unversioned function. -/
 def versionOddFuncSimplifies (funcs : Array Func) (fi : FunId) (oddParams : List VReg) : Bool :=
   let p : Program := { funcs, main := 0 }
   match versionOddFuncSite p fi oddParams with
   | none => false
   | some q =>
-      hotCostAt (mergeJumpAt (runLocalAt q fi) fi) fi <
-        hotCostAt (mergeJumpAt (runLocalAt p fi) fi) fi + oddParams.length + 1
+      hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums q fi #[]) fi) fi <
+        hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums p fi #[]) fi) fi + oddParams.length + 1
 
 /-- The first function outside `doneFns` (hot-reachable functions first) with an odd-entry
 versioning site (`findVersionOddFuncSiteIn`) whose version simplifies its fast copy
@@ -654,34 +770,62 @@ def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
         | none => none
         | some ps => if versionOddFuncSimplifies p.funcs fi ps then some (fi, ps) else none
 
-/-- Iterated odd-fixnum entry function versioning (at most once per function),
-cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step so scalar RC
-tag checks, dead heap/drop branches, and empty jump chains vanish before inlining and unrolling.
-Functions whose site fails `acceptFuncStep` are recorded in `doneFns` so remaining functions
-still version. -/
-def versionOddFuncLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextVersionOddFuncSite doneFns p with
-      | none => p
-      | some (fi, oddParams) =>
-          let (p1, ch) := acceptFuncStep p fi (versionOddFuncSite p fi oddParams)
-          if ch then
-            versionOddFuncLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
-          else
-            versionOddFuncLoop fuel (doneFns.insert fi) p
+/-- Single linear pass over `order` for odd-fixnum entry function versioning (at most once per
+function, testing each candidate function at most once instead of `O(fuel * F)` times). -/
+def versionOddFuncOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
+  | _, _, [], p => p
+  | 0, _, _ :: _, p => p
+  | fuel + 1, doneFns, fi :: rest, p =>
+      if doneFns.contains fi then versionOddFuncOrderLoop (fuel + 1) doneFns rest p
+      else match p.funcs[fi]? with
+      | none => versionOddFuncOrderLoop (fuel + 1) doneFns rest p
+      | some F =>
+          match findVersionOddFuncSiteIn p fi F with
+          | none => versionOddFuncOrderLoop (fuel + 1) doneFns rest p
+          | some oddParams =>
+              if versionOddFuncSimplifies p.funcs fi oddParams then
+                let (p1, ch) := acceptFuncStep p fi (versionOddFuncSite p fi oddParams)
+                if ch then
+                  versionOddFuncOrderLoop fuel (doneFns.insert fi) rest (mergeJumpAt (runLocalAt p1 fi) fi)
+                else
+                  versionOddFuncOrderLoop fuel (doneFns.insert fi) rest p
+              else versionOddFuncOrderLoop (fuel + 1) doneFns rest p
 
-/-- Iterated bounded tail-helper inlining with `skipFns` tracking functions whose site failed
-`acceptFuncStep` so remaining functions still inline. -/
-def inlineTailLoopWith (deny : CopyDeny) : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, skipFns, p =>
-      match findNextTailHelperSite p deny skipFns with
+/-- Iterated odd-fixnum entry function versioning (at most once per function) in a single
+`hotFuncOrder` pass, cleaning up the modified function with `runLocalAt` + `mergeJumpAt`. -/
+def versionOddFuncLoop (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  versionOddFuncOrderLoop fuel doneFns (hotFuncOrder p.funcs) p
+
+/-- Scan `order` forward for the next unskipped function with a tail-helper inline site,
+returning `(fi, blk, rest)` so each skipped function is visited at most once. -/
+def nextTailHelperInOrder (p : Program) (deny : CopyDeny) (skipFns : Src.NatSet) :
+    List FunId → Option (FunId × Label × List FunId)
+  | [] => none
+  | fi :: rest =>
+      if skipFns.contains fi then nextTailHelperInOrder p deny skipFns rest
+      else match findTailHelperSite p fi deny with
+      | some blk => some (fi, blk, rest)
+      | none => nextTailHelperInOrder p deny skipFns rest
+
+/-- Single linear pass over `order` for bounded tail-helper inlining (keeps `fi` while it still
+inlines additional sites, advances to `rest` on `none`/rejection with zero rescanning). -/
+def inlineTailOrderLoop (deny : CopyDeny) :
+    Nat → Src.NatSet → List FunId → Program → Program
+  | 0, _, _, p => p
+  | fuel + 1, skipFns, order, p =>
+      match nextTailHelperInOrder p deny skipFns order with
       | none => p
-      | some (fi, blk) =>
+      | some (fi, blk, rest) =>
           let (p1, ch) := acceptFuncStep p fi (inlineTailSite p fi blk)
-          if ch then inlineTailLoopWith deny fuel skipFns (mergeJumpAt (runLocalAt p1 fi) fi)
-          else inlineTailLoopWith deny fuel (skipFns.insert fi) p
+          if ch then
+            inlineTailOrderLoop deny fuel skipFns (fi :: rest) (mergeJumpAt (runLocalAt p1 fi) fi)
+          else
+            inlineTailOrderLoop deny fuel (skipFns.insert fi) rest p
+
+/-- Iterated bounded tail-helper inlining in a single `hotFuncOrder` pass; only sites `deny` allows. -/
+def inlineTailLoopWith (deny : CopyDeny) (fuel : Nat) (skipFns : Src.NatSet) (p : Program) :
+    Program :=
+  inlineTailOrderLoop deny fuel skipFns (hotFuncOrder p.funcs) p
 
 /-- Iterated bounded tail-helper inlining (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`),
 cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step; only sites
@@ -689,37 +833,61 @@ cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each s
 def inlineTailLoop (deny : CopyDeny) (fuel : Nat) (p : Program) : Program :=
   inlineTailLoopWith deny fuel .leaf p
 
-/-- Iterated bounded helper-call inlining with `skipFns` tracking functions whose site failed
-`acceptFuncStep` so remaining functions still inline. -/
-def inlineHelpersLoopWith (deny : CopyDeny) : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, skipFns, p =>
-      match findNextHelperSite p deny skipFns with
+/-- Scan `order` forward for the next unskipped function with a helper-call inline site. -/
+def nextHelperCallInOrder (p : Program) (deny : CopyDeny) (skipFns : Src.NatSet) :
+    List FunId → Option (FunId × Label × Nat × List FunId)
+  | [] => none
+  | fi :: rest =>
+      if skipFns.contains fi then nextHelperCallInOrder p deny skipFns rest
+      else match findHelperCallSite p fi deny with
+      | some (blk, pos) => some (fi, blk, pos, rest)
+      | none => nextHelperCallInOrder p deny skipFns rest
+
+/-- Single linear pass over `order` for bounded helper-call inlining. -/
+def inlineHelpersOrderLoop (deny : CopyDeny) :
+    Nat → Src.NatSet → List FunId → Program → Program
+  | 0, _, _, p => p
+  | fuel + 1, skipFns, order, p =>
+      match nextHelperCallInOrder p deny skipFns order with
       | none => p
-      | some (fi, blk, pos) =>
+      | some (fi, blk, pos, rest) =>
           let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
-          if ch then inlineHelpersLoopWith deny fuel skipFns (mergeJumpAt (runLocalAt p1 fi) fi)
-          else inlineHelpersLoopWith deny fuel (skipFns.insert fi) p
+          if ch then
+            inlineHelpersOrderLoop deny fuel skipFns (fi :: rest) (mergeJumpAt (runLocalAt p1 fi) fi)
+          else
+            inlineHelpersOrderLoop deny fuel (skipFns.insert fi) rest p
+
+/-- Iterated bounded helper-call inlining in a single `hotFuncOrder` pass; only sites `deny` allows. -/
+def inlineHelpersLoopWith (deny : CopyDeny) (fuel : Nat) (skipFns : Src.NatSet) (p : Program) :
+    Program :=
+  inlineHelpersOrderLoop deny fuel skipFns (hotFuncOrder p.funcs) p
 
 /-- Iterated bounded helper-call inlining, cleaning up with `runLocalAt` + `mergeJumpAt` after each
 step; only sites `deny` allows. -/
 def inlineHelpersLoop (deny : CopyDeny) (fuel : Nat) (p : Program) : Program :=
   inlineHelpersLoopWith deny fuel .leaf p
 
-/-- Iterated odd-fixnum loop versioning (at most one loop per function),
-cleaning up with `runLocalAt` + `mergeJumpAt` after each step. Functions whose site fails
-`acceptFuncStep` are recorded in `doneFns` so remaining functions still version. -/
-def versionOddLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextVersionOddSite doneFns p with
-      | none => p
-      | some (fi, h, idxs, outers) =>
-          let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
-          if ch then
-            versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
-          else
-            versionOddLoop fuel (doneFns.insert fi) p
+/-- Single linear pass over `order` for odd-fixnum loop versioning (at most one loop per function). -/
+def versionOddOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
+  | _, _, [], p => p
+  | 0, _, _ :: _, p => p
+  | fuel + 1, doneFns, fi :: rest, p =>
+      if doneFns.contains fi then versionOddOrderLoop (fuel + 1) doneFns rest p
+      else match p.funcs[fi]? with
+      | none => versionOddOrderLoop (fuel + 1) doneFns rest p
+      | some F =>
+          match findVersionOddLoopSite F with
+          | none => versionOddOrderLoop (fuel + 1) doneFns rest p
+          | some (h, idxs, outers) =>
+              let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
+              if ch then
+                versionOddOrderLoop fuel (doneFns.insert fi) rest (mergeJumpAt (runLocalAt p1 fi) fi)
+              else
+                versionOddOrderLoop fuel (doneFns.insert fi) rest p
+
+/-- Iterated odd-fixnum loop versioning (at most one loop per function) in a single `hotFuncOrder` pass. -/
+def versionOddLoop (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  versionOddOrderLoop fuel doneFns (hotFuncOrder p.funcs) p
 
 /-- Iterated diamond if-conversion on a single function `fi`, converting all ready diamonds before
 running the single post-pass local cleanup in `ifConvDiamondStep`. -/
@@ -747,32 +915,65 @@ def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :
       let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAt (mergeJumpOnlyAt q1 fi) fi) fi) fi
       if checkFuncWf q2 fi then (q2, true) else (p, false)
 
-/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt`
-after each step. Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so
-remaining functions still convert. -/
-def ifConvLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, skipFns, p =>
-      match findNextIfConvSite skipFns p with
-      | none => p
-      | some (fi, b) =>
-          let (p1, ch) := ifConvDiamondStep p fi b
-          if ch then ifConvLoop fuel skipFns p1 else ifConvLoop fuel (skipFns.insert fi) p
+/-- Scan `order` forward for the next unskipped function with a diamond if-conversion site. -/
+def nextIfConvInOrder (p : Program) (skipFns : Src.NatSet) :
+    List FunId → Option (FunId × Label × List FunId)
+  | [] => none
+  | fi :: rest =>
+      if skipFns.contains fi then nextIfConvInOrder p skipFns rest
+      else match p.funcs[fi]? with
+      | none => nextIfConvInOrder p skipFns rest
+      | some F =>
+          match findIfConvDiamondSite F with
+          | some b => some (fi, b, rest)
+          | none => nextIfConvInOrder p skipFns rest
 
-/-- Iterated bounded self-recursive inlining/peeling with `skipFns` tracking functions whose
-site failed `acceptFuncStep` so remaining functions still peel. -/
-def inlineSelfLoopWith : Nat → Src.NatMap Nat → Src.NatSet → Program → Program
+/-- Single linear pass over `order` for branchless diamond if-conversion (retries `fi` while
+converting a diamond exposes another ready diamond in `fi`, advances to `rest` otherwise). -/
+def ifConvOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
   | 0, _, _, p => p
-  | fuel + 1, counts, skipFns, p =>
-      match findNextSelfSite counts p skipFns with
+  | fuel + 1, skipFns, order, p =>
+      match nextIfConvInOrder p skipFns order with
       | none => p
-      | some (fi, blk, pos) =>
+      | some (fi, b, rest) =>
+          let (p1, ch) := ifConvDiamondStep p fi b
+          if ch then ifConvOrderLoop fuel skipFns (fi :: rest) p1
+          else ifConvOrderLoop fuel (skipFns.insert fi) rest p
+
+/-- Iterated branchless diamond if-conversion in a single `hotFuncOrder` pass. -/
+def ifConvLoop (fuel : Nat) (skipFns : Src.NatSet) (p : Program) : Program :=
+  ifConvOrderLoop fuel skipFns (hotFuncOrder p.funcs) p
+
+/-- Scan `order` forward for the next unskipped function with a self-call inline site. -/
+def nextSelfCallInOrder (p : Program) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) :
+    List FunId → Option (FunId × Label × Nat × List FunId)
+  | [] => none
+  | fi :: rest =>
+      if skipFns.contains fi then nextSelfCallInOrder p counts skipFns rest
+      else match findSelfCallSite p fi selfInlineMaxBlocks (counts.getD fi 0) with
+      | some (blk, pos) => some (fi, blk, pos, rest)
+      | none => nextSelfCallInOrder p counts skipFns rest
+
+/-- Single linear pass over `order` for bounded self-recursive inlining/peeling. -/
+def inlineSelfOrderLoop :
+    Nat → Src.NatMap Nat → Src.NatSet → List FunId → Program → Program
+  | 0, _, _, _, p => p
+  | fuel + 1, counts, skipFns, order, p =>
+      match nextSelfCallInOrder p counts skipFns order with
+      | none => p
+      | some (fi, blk, pos, rest) =>
           let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
           if ch then
             let counts' := counts.insert fi (counts.getD fi 0 + 1)
-            inlineSelfLoopWith fuel counts' skipFns (slowExitStep (mergeJumpAt (runLocalAt p1 fi) fi) fi)
+            inlineSelfOrderLoop fuel counts' skipFns (fi :: rest)
+              (slowExitStep (mergeJumpAt (runLocalAt p1 fi) fi) fi)
           else
-            inlineSelfLoopWith fuel counts (skipFns.insert fi) p
+            inlineSelfOrderLoop fuel counts (skipFns.insert fi) rest p
+
+/-- Iterated bounded self-recursive inlining/peeling in a single `hotFuncOrder` pass. -/
+def inlineSelfLoopWith (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) (p : Program) :
+    Program :=
+  inlineSelfOrderLoop fuel counts skipFns (hotFuncOrder p.funcs) p
 
 /-- Iterated bounded self-recursive inlining/peeling with per-function peel budgets and balanced
 arm peeling, cleaning up with `runLocalAt` + `mergeJumpAt` + `slowExitStep` after each step so
@@ -780,24 +981,31 @@ cold slow returns from inlined versioned copies split out of the caller's hot co
 def inlineSelfLoop (fuel : Nat) (counts : Src.NatMap Nat) (p : Program) : Program :=
   inlineSelfLoopWith fuel counts .leaf p
 
-/-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function),
-cleaning up with `runLocalAt` + `mergeJumpAt` after each step. Functions whose site fails
-`acceptFuncStep` (or has out-of-range `U`) are recorded in `doneFns` so remaining functions
-still unroll. -/
-def unrollLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextUnrollSite doneFns p with
-      | none => p
-      | some (fi, h, U) =>
-          if 1 ≤ U && U ≤ 4 then
-            let (p1, ch) := acceptFuncStep p fi (unrollLoopSite p fi h U)
-            if ch then
-              unrollLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
-            else
-              unrollLoop fuel (doneFns.insert fi) p
-          else
-            unrollLoop fuel (doneFns.insert fi) p
+/-- Single linear pass over `order` for bounded hot-loop unrolling (`1 ≤ U ≤ 4`). -/
+def unrollOrderLoop : Nat → Src.NatSet → List FunId → Program → Program
+  | _, _, [], p => p
+  | 0, _, _ :: _, p => p
+  | fuel + 1, doneFns, fi :: rest, p =>
+      if doneFns.contains fi then unrollOrderLoop (fuel + 1) doneFns rest p
+      else match p.funcs[fi]? with
+      | none => unrollOrderLoop (fuel + 1) doneFns rest p
+      | some F =>
+          match findUnrollLoopSite F with
+          | none => unrollOrderLoop (fuel + 1) doneFns rest p
+          | some (h, U) =>
+              if 1 ≤ U && U ≤ 4 then
+                let (p1, ch) := acceptFuncStep p fi (unrollLoopSite p fi h U)
+                if ch then
+                  unrollOrderLoop fuel (doneFns.insert fi) rest (mergeJumpAt (runLocalAt p1 fi) fi)
+                else
+                  unrollOrderLoop fuel (doneFns.insert fi) rest p
+              else
+                unrollOrderLoop fuel (doneFns.insert fi) rest p
+
+/-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function) in a single
+`hotFuncOrder` pass. -/
+def unrollLoop (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  unrollOrderLoop fuel doneFns (hotFuncOrder p.funcs) p
 
 /-- Clock scaling for `n` inlining steps (`k ↦ 2k + 1` iterated `n` times). -/
 def inlineClock : Nat → Nat → Nat
@@ -1515,6 +1723,84 @@ private theorem progSums_eq_of_sumEnvEq {p q : Program} (h : SumEnvEq p q) :
   rw [← hcands]
   exact sumsFix_eq h.1 _ _ hagree
 
+private theorem localSums_eq_of_sumEnvEq {p q : Program} (h : SumEnvEq p q) :
+    localSums p = localSums q := by
+  unfold localSums
+  dsimp only
+  obtain ⟨hcands, hagree⟩ := sumCandidates_eq_of_sumEnvEq h
+  rw [← hcands]
+  have hall : (sumCandidates p).all (fun (fi, _) => ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512) =
+      (sumCandidates p).all (fun (fi, _) => ((q.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512) := by
+    rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
+    constructor
+    · intro hp ⟨fi, odd⟩ hx
+      have hfi := hagree (fi, odd) hx
+      have hp' := hp (fi, odd) hx
+      dsimp only at hfi hp' ⊢
+      rw [← hfi]; exact hp'
+    · intro hq ⟨fi, odd⟩ hx
+      have hfi := hagree (fi, odd) hx
+      have hq' := hq (fi, odd) hx
+      dsimp only at hfi hq' ⊢
+      rw [hfi]; exact hq'
+  rw [hall, progSums_eq_of_sumEnvEq h]
+
+/-- `q` preserves `p.funcs.size` and every function index other than `fi`. -/
+private def OnlyChangedAt (p q : Program) (fi : FunId) : Prop :=
+  p.funcs.size = q.funcs.size ∧ ∀ j, j ≠ fi → p.funcs[j]? = q.funcs[j]?
+
+private theorem onlyChangedAt_refl (p : Program) (fi : FunId) : OnlyChangedAt p p fi :=
+  ⟨rfl, fun _ _ => rfl⟩
+
+private theorem onlyChangedAt_trans {p q r : Program} {fi : FunId}
+    (h1 : OnlyChangedAt p q fi) (h2 : OnlyChangedAt q r fi) : OnlyChangedAt p r fi :=
+  ⟨h1.1.trans h2.1, fun j hj => (h1.2 j hj).trans (h2.2 j hj)⟩
+
+private theorem onlyChangedAt_set! (p : Program) (fi : FunId) (G : Func) :
+    OnlyChangedAt p { p with funcs := p.funcs.set! fi G } fi :=
+  ⟨by simp [Array.set!_eq_setIfInBounds], fun j hj => by
+    rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hj]⟩
+
+/-- Refresh cached `sums` (invariant: `sums = localSums p`) after a single-function
+update at `fi` producing `q`. O(1) whenever `q.funcs[fi] == p.funcs[fi]` or neither
+has an odd-entry dispatch (`oddDispatchIdxs`); recomputes `localSums q` otherwise. -/
+def refreshSums (p q : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Array (Option CallSummary) :=
+  if p.funcs.size != q.funcs.size then localSums q
+  else match p.funcs[fi]?, q.funcs[fi]? with
+  | some F, some G =>
+      if G == F || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone) then sums
+      else localSums q
+  | _, _ => localSums q
+
+private theorem refreshSums_eq {p q : Program} {fi : FunId} (h : OnlyChangedAt p q fi) :
+    refreshSums p q (localSums p) fi = localSums q := by
+  unfold refreshSums
+  have hsz : (p.funcs.size != q.funcs.size) = false := by simp [h.1]
+  simp only [hsz, Bool.false_eq_true, ↓reduceIte]
+  cases hp : p.funcs[fi]? with
+  | none => rfl
+  | some F =>
+      cases hq : q.funcs[fi]? with
+      | none => rfl
+      | some G =>
+          dsimp only
+          split
+          · rename_i hc
+            apply localSums_eq_of_sumEnvEq
+            refine ⟨h.1, fun j hj => ?_⟩
+            by_cases hji : j = fi
+            · subst hji
+              simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hc
+              rcases hc with hGF | ⟨hNF, hNG⟩
+              · rw [hp, hq, hGF]
+              · rw [hp, hq] at hj
+                rcases hj with h1 | h2
+                · cases hodd : oddDispatchIdxs F <;> simp [hodd] at h1 hNF
+                · cases hodd : oddDispatchIdxs G <;> simp [hodd] at h2 hNG
+            · exact h.2 j hji
+          · rfl
+
 private theorem array_set!_eq_self_iff {α : Type} [DecidableEq α] (a : Array α) {fi : Nat}
     {F G : α} (hF : a[fi]? = some F) :
     (a.set! fi G == a) = (G == F) := by
@@ -1704,14 +1990,14 @@ private theorem runLocalAt_local {p q : Program} {fi : FunId}
   have hltq : fi < q.funcs.size := hif.1 ▸ hltp
   have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
   have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
-  unfold runLocalAt
-  rw [hp, hq, progSums_eq_of_sumEnvEq hsum]
+  unfold runLocalAt runLocalAtWithSums
+  rw [hp, hq, localSums_eq_of_sumEnvEq hsum]
   dsimp only
   split
   · refine ⟨p.funcs[fi], ?_, ?_⟩
     · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
     · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
-  · cases hopt : optimizeFuncWithPlan p.funcs[fi] (progSums q) with
+  · cases hopt : optimizeFuncWithPlan p.funcs[fi] (localSums q) with
     | mk G opl =>
         cases opl with
         | none =>
@@ -1845,59 +2131,957 @@ private theorem mergeJumpAt_local {p q : Program} {fi : FunId}
       · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
       · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
 
+private theorem onlyChangedAt_mergeJumpFuncLoop :
+    ∀ (fuel : Nat) (p : Program) (fi : FunId), OnlyChangedAt p (mergeJumpFuncLoop fuel p fi) fi
+  | 0, p, fi => onlyChangedAt_refl p fi
+  | fuel + 1, p, fi => by
+      unfold mergeJumpFuncLoop
+      cases p.funcs[fi]? with
+      | none => exact onlyChangedAt_refl p fi
+      | some F =>
+          dsimp only
+          cases findMergeJumpSiteDriver F with
+          | none => exact onlyChangedAt_refl p fi
+          | some ab =>
+              unfold mergeJumpSite
+              cases p.funcs[fi]? with
+              | none => exact onlyChangedAt_refl p fi
+              | some F' =>
+                  dsimp only
+                  cases mergeJumpMode F' ab.1 ab.2 with
+                  | none => exact onlyChangedAt_refl p fi
+                  | some clearB =>
+                      exact onlyChangedAt_trans (onlyChangedAt_set! p fi _)
+                        (onlyChangedAt_mergeJumpFuncLoop fuel _ fi)
+
+private theorem onlyChangedAt_splitCriticalEdgesAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (splitCriticalEdgesAt p fi) fi := by
+  unfold splitCriticalEdgesAt
+  cases p.funcs[fi]? with
+  | none => exact onlyChangedAt_refl p fi
+  | some F => exact onlyChangedAt_set! p fi _
+
+private theorem onlyChangedAt_runLocalAtWithSums (p : Program) (fi : FunId)
+    (sums : Array (Option CallSummary)) :
+    OnlyChangedAt p (runLocalAtWithSums p fi sums) fi := by
+  unfold runLocalAtWithSums
+  cases p.funcs[fi]? with
+  | none => exact onlyChangedAt_refl p fi
+  | some F =>
+      dsimp only
+      split
+      · exact onlyChangedAt_refl p fi
+      · cases optimizeFuncWithPlan F sums with
+        | mk G opl =>
+            cases opl with
+            | none => exact onlyChangedAt_refl p fi
+            | some _ =>
+                dsimp only
+                split
+                · exact onlyChangedAt_set! p fi G
+                · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_runLocalAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (runLocalAt p fi) fi :=
+  onlyChangedAt_runLocalAtWithSums p fi (localSums p)
+
+private theorem runLocalAtWithSums_localSums (p : Program) (fi : FunId) :
+    runLocalAtWithSums p fi (localSums p) = runLocalAt p fi := rfl
+
+private theorem onlyChangedAt_runPruneAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (runPruneAt p fi) fi := by
+  unfold runPruneAt
+  cases p.funcs[fi]? with
+  | none => exact onlyChangedAt_refl p fi
+  | some F =>
+      dsimp only
+      split
+      · exact onlyChangedAt_refl p fi
+      · split
+        · exact onlyChangedAt_refl p fi
+        · split
+          · exact onlyChangedAt_set! p fi _
+          · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_runCompactAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (runCompactAt p fi) fi := by
+  unfold runCompactAt
+  cases p.funcs[fi]? with
+  | none => exact onlyChangedAt_refl p fi
+  | some F =>
+      dsimp only
+      split
+      · exact onlyChangedAt_refl p fi
+      · split
+        · exact onlyChangedAt_refl p fi
+        · split
+          · exact onlyChangedAt_set! p fi _
+          · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_mergeJumpOnlyAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (mergeJumpOnlyAt p fi) fi := by
+  unfold mergeJumpOnlyAt
+  dsimp only
+  split
+  · exact onlyChangedAt_refl p fi
+  · have h0 := onlyChangedAt_mergeJumpFuncLoop mergeJumpFuel p fi
+    have h1 : OnlyChangedAt p (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) fi := by
+      split
+      · exact h0
+      · exact onlyChangedAt_trans h0 (onlyChangedAt_splitCriticalEdgesAt _ fi)
+    generalize (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi = true then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) = q1 at h1 ⊢
+    have h2 := onlyChangedAt_trans h1 (onlyChangedAt_runPruneAt q1 fi)
+    split
+    · exact h2
+    · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_mergeJumpAt (p : Program) (fi : FunId) :
+    OnlyChangedAt p (mergeJumpAt p fi) fi := by
+  unfold mergeJumpAt
+  dsimp only
+  split
+  · exact onlyChangedAt_refl p fi
+  · have h0 := onlyChangedAt_mergeJumpFuncLoop mergeJumpFuel p fi
+    have h1 : OnlyChangedAt p (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) fi := by
+      split
+      · exact h0
+      · exact onlyChangedAt_trans h0 (onlyChangedAt_splitCriticalEdgesAt _ fi)
+    generalize (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi = true then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) = q1 at h1 ⊢
+    have h2 := onlyChangedAt_trans h1 (onlyChangedAt_runLocalAt q1 fi)
+    have h3 := onlyChangedAt_trans h2 (onlyChangedAt_mergeJumpOnlyAt _ fi)
+    split
+    · exact h3
+    · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_slowExitAt {p q : Program} {fi : FunId}
+    (h : slowExitAt p fi = some q) : OnlyChangedAt p q fi := by
+  unfold slowExitAt at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some F =>
+      rw [hp] at h; dsimp only at h
+      split at h
+      · cases h
+      · cases hs : slowExitFunc F with
+        | none => rw [hs] at h; cases h
+        | some G =>
+            rw [hs] at h; dsimp only at h
+            split at h
+            · cases h
+            · split at h
+              · cases h; exact onlyChangedAt_set! p fi G
+              · cases h
+
+private theorem onlyChangedAt_sinkLoadSite {p q : Program} {fi : FunId}
+    {b pos : Nat} {x : VReg} {w : Width} {ext : Ext} {addr : Addr}
+    {t1 : Label} {inSub1 : Array Bool} {t2? : Option (Label × VReg)} {inSub2 : Array Bool}
+    (h : sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2 = some q) :
+    OnlyChangedAt p q fi := by
+  unfold sinkLoadSite at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some F =>
+      rw [hp] at h; dsimp only at h
+      split at h
+      · cases h; exact onlyChangedAt_set! p fi _
+      · cases h
+
+private theorem onlyChangedAt_sinkLoadFuncLoop :
+    ∀ (fuel : Nat) (p : Program) (fi : FunId), OnlyChangedAt p (sinkLoadFuncLoop fuel p fi) fi
+  | 0, p, fi => onlyChangedAt_refl p fi
+  | fuel + 1, p, fi => by
+      unfold sinkLoadFuncLoop
+      cases p.funcs[fi]? with
+      | none => exact onlyChangedAt_refl p fi
+      | some F =>
+          dsimp only
+          cases findSinkLoadSite F with
+          | none => exact onlyChangedAt_refl p fi
+          | some site =>
+              dsimp only
+              cases h : sinkLoadSite p fi site.1 site.2.1 site.2.2.1 site.2.2.2.1 site.2.2.2.2.1
+                  site.2.2.2.2.2.1 site.2.2.2.2.2.2.1 site.2.2.2.2.2.2.2.1 site.2.2.2.2.2.2.2.2.1
+                  site.2.2.2.2.2.2.2.2.2 with
+              | none => exact onlyChangedAt_refl p fi
+              | some p1 =>
+                  exact onlyChangedAt_trans (onlyChangedAt_sinkLoadSite h)
+                    (onlyChangedAt_sinkLoadFuncLoop fuel p1 fi)
+
+private theorem onlyChangedAt_acceptFuncStep {p : Program} {fi : FunId} {q? : Option Program}
+    (hq : ∀ q, q? = some q → OnlyChangedAt p q fi) :
+    OnlyChangedAt p (acceptFuncStep p fi q?).1 fi := by
+  unfold acceptFuncStep
+  cases h : q? with
+  | none => exact onlyChangedAt_refl p fi
+  | some q =>
+      dsimp only
+      split
+      · exact hq q h
+      · exact onlyChangedAt_refl p fi
+
+private theorem onlyChangedAt_versionOddFuncSite {p q : Program} {fi : FunId} {ps : List VReg}
+    (h : versionOddFuncSite p fi ps = some q) : OnlyChangedAt p q fi := by
+  unfold versionOddFuncSite at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some F =>
+      rw [hp] at h; dsimp only at h
+      split at h
+      · cases h; exact onlyChangedAt_set! p fi _
+      · cases h
+
+private theorem onlyChangedAt_inlineTailSite {p q : Program} {fi : FunId} {blk : Label}
+    (h : inlineTailSite p fi blk = some q) : OnlyChangedAt p q fi := by
+  unfold inlineTailSite at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some caller =>
+      rw [hp] at h; dsimp only at h
+      cases hb : caller.blocks[blk]? with
+      | none => rw [hb] at h; cases h
+      | some b =>
+          rw [hb] at h; dsimp only at h
+          cases ht : b.term with
+          | tail gi as =>
+              rw [ht] at h; dsimp only at h
+              cases hg : p.funcs[gi]? with
+              | none => rw [hg] at h; cases h
+              | some callee =>
+                  rw [hg] at h; dsimp only at h
+                  split at h
+                  · cases h; exact onlyChangedAt_set! p fi _
+                  · cases h
+          | _ => rw [ht] at h; cases h
+
+private theorem onlyChangedAt_inlineCallSite {p q : Program} {fi : FunId} {blk pos : Nat}
+    (h : inlineCallSite p fi blk pos = some q) : OnlyChangedAt p q fi := by
+  unfold inlineCallSite at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some caller =>
+      rw [hp] at h; dsimp only at h
+      cases hb : caller.blocks[blk]? with
+      | none => rw [hb] at h; cases h
+      | some b =>
+          rw [hb] at h; dsimp only at h
+          cases hs : b.body[pos]? with
+          | some st =>
+              rw [hs] at h
+              cases st with
+              | call rs gi as =>
+                  dsimp only at h
+                  cases hg : p.funcs[gi]? with
+                  | none => rw [hg] at h; cases h
+                  | some callee =>
+                      rw [hg] at h; dsimp only at h
+                      split at h
+                      · cases h; exact onlyChangedAt_set! p fi _
+                      · cases h
+              | _ => cases h
+          | none => rw [hs] at h; cases h
+
+private theorem onlyChangedAt_versionOddLoopSite {p q : Program} {fi : FunId} {hLbl : Label}
+    {idxs : List Nat} {outers : List VReg}
+    (h : versionOddLoopSite p fi hLbl idxs outers = some q) : OnlyChangedAt p q fi := by
+  unfold versionOddLoopSite at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some F =>
+      rw [hp] at h; dsimp only at h
+      cases hc : classifyLoopExits F hLbl with
+      | none => rw [hc] at h; cases h
+      | some cls =>
+          rw [hc] at h; dsimp only at h
+          split at h
+          · cases h; exact onlyChangedAt_set! p fi _
+          · cases h
+
+private theorem onlyChangedAt_unrollLoopSite {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
+    (h : unrollLoopSite p fi hLbl U = some q) : OnlyChangedAt p q fi := by
+  unfold unrollLoopSite at h
+  split at h
+  · cases h
+  · cases hp : p.funcs[fi]? with
+    | none => rw [hp] at h; cases h
+    | some F =>
+        rw [hp] at h; dsimp only at h
+        cases hc : classifyLoopExits F hLbl with
+        | none => rw [hc] at h; cases h
+        | some cls =>
+            rw [hc] at h; dsimp only at h
+            split at h
+            · cases h; exact onlyChangedAt_set! p fi _
+            · cases h
+
+private theorem onlyChangedAt_ifConvDiamondSite {p q : Program} {fi : FunId} {b : Label}
+    (h : ifConvDiamondSite p fi b = some q) : OnlyChangedAt p q fi := by
+  unfold ifConvDiamondSite ifConvDiamondSiteWith at h
+  cases hp : p.funcs[fi]? with
+  | none => rw [hp] at h; cases h
+  | some F =>
+      rw [hp] at h; dsimp only at h
+      cases hb : F.blocks[b]? with
+      | none => rw [hb] at h; cases h
+      | some blk =>
+          rw [hb] at h; dsimp only at h
+          cases ht : blk.term with
+          | br _ _ _ _ eT eF =>
+              rw [ht] at h; dsimp only at h
+              cases hT : extractDiamondArm F b b 5 eT.target with
+              | none => rw [hT] at h; cases h
+              | some armT =>
+                  cases hF : extractDiamondArm F b b 5 eF.target with
+                  | none => rw [hT, hF] at h; cases h
+                  | some armF =>
+                      rw [hT, hF] at h; dsimp only at h
+                      split at h
+                      · cases h; exact onlyChangedAt_set! p fi _
+                      · cases h
+          | _ => rw [ht] at h; cases h
+
+private theorem onlyChangedAt_ifConvFuncLoop :
+    ∀ (fuel : Nat) (p : Program) (fi : FunId), OnlyChangedAt p (ifConvFuncLoop fuel p fi) fi
+  | 0, p, fi => onlyChangedAt_refl p fi
+  | fuel + 1, p, fi => by
+      unfold ifConvFuncLoop
+      cases p.funcs[fi]? with
+      | none => exact onlyChangedAt_refl p fi
+      | some F =>
+          dsimp only
+          cases findIfConvDiamondSite F with
+          | none => exact onlyChangedAt_refl p fi
+          | some b =>
+              dsimp only
+              cases h : ifConvDiamondSite p fi b with
+              | none => exact onlyChangedAt_refl p fi
+              | some p1 =>
+                  exact onlyChangedAt_trans (onlyChangedAt_ifConvDiamondSite h)
+                    (onlyChangedAt_ifConvFuncLoop fuel p1 fi)
+
+/-! ### Cached-`sums` linear pass drivers (provably equal to their specs) -/
+
+/-- `mergeJumpAt` reusing cached `sums = localSums p` (O(1) `refreshSums` whenever `fi`
+is not an odd-entry dispatch candidate). -/
+def mergeJumpAtWithSums (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Program × Array (Option CallSummary) :=
+  let q0 := mergeJumpFuncLoop mergeJumpFuel p fi
+  if q0 == p then (p, sums)
+  else
+    let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
+    let sums1 := refreshSums p q1 sums fi
+    let q2 := runLocalAtWithSums q1 fi sums1
+    let q3 := mergeJumpOnlyAt q2 fi
+    if checkFuncWf q3 fi then (q3, refreshSums p q3 sums fi) else (p, sums)
+
+private theorem mergeJumpAtWithSums_eq (p : Program) (fi : FunId) :
+    mergeJumpAtWithSums p (localSums p) fi = (mergeJumpAt p fi, localSums (mergeJumpAt p fi)) := by
+  unfold mergeJumpAtWithSums mergeJumpAt
+  dsimp only
+  split
+  · rfl
+  · have h0 := onlyChangedAt_mergeJumpFuncLoop mergeJumpFuel p fi
+    have h1 : OnlyChangedAt p (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) fi := by
+      split
+      · exact h0
+      · exact onlyChangedAt_trans h0 (onlyChangedAt_splitCriticalEdgesAt _ fi)
+    generalize (if checkFuncWf (mergeJumpFuncLoop mergeJumpFuel p fi) fi = true then
+        mergeJumpFuncLoop mergeJumpFuel p fi else splitCriticalEdgesAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi) = q1 at h1 ⊢
+    rw [refreshSums_eq h1, runLocalAtWithSums_localSums]
+    have h2 := onlyChangedAt_trans h1 (onlyChangedAt_runLocalAt q1 fi)
+    have h3 := onlyChangedAt_trans h2 (onlyChangedAt_mergeJumpOnlyAt _ fi)
+    have hs3 := refreshSums_eq h3
+    split
+    · exact Prod.ext rfl hs3
+    · rfl
+
+/-- `slowExitStep` reusing cached `sums = localSums p`. -/
+def slowExitStepWithSums (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Program × Array (Option CallSummary) :=
+  match slowExitAt p fi with
+  | none => (p, sums)
+  | some q =>
+      let sums1 := refreshSums p q sums fi
+      let q1 := runLocalAtWithSums q fi sums1
+      if q1 == q then (p, sums)
+      else
+        let sums2 := refreshSums q q1 sums1 fi
+        let (r, sums3) := mergeJumpAtWithSums q1 sums2 fi
+        if hotCostAt r fi < hotCostAt p fi then (r, sums3) else (p, sums)
+
+private theorem slowExitStepWithSums_eq (p : Program) (fi : FunId) :
+    slowExitStepWithSums p (localSums p) fi = (slowExitStep p fi, localSums (slowExitStep p fi)) := by
+  unfold slowExitStepWithSums slowExitStep
+  cases h : slowExitAt p fi with
+  | none => rfl
+  | some q =>
+      dsimp only
+      have hs1 := refreshSums_eq (onlyChangedAt_slowExitAt h)
+      rw [hs1]
+      change (if runLocalAt q fi == q then (p, localSums p)
+        else let sums2 := refreshSums q (runLocalAt q fi) (localSums q) fi
+             let (r, sums3) := mergeJumpAtWithSums (runLocalAt q fi) sums2 fi
+             if hotCostAt r fi < hotCostAt p fi then (r, sums3) else (p, localSums p)) = _
+      split
+      · rfl
+      · have hs2 := refreshSums_eq (onlyChangedAt_runLocalAt q fi)
+        dsimp only
+        rw [hs2, mergeJumpAtWithSums_eq]
+        dsimp only
+        split <;> rfl
+
+/-- `slowExitPass` threading cached `sums` across all functions in `O(F)` total. -/
+def slowExitPassWithSums : List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | [], p, sums => (p, sums)
+  | fi :: fis, p, sums =>
+      let (p', sums') := slowExitStepWithSums p sums fi
+      slowExitPassWithSums fis p' sums'
+
+private theorem slowExitPassWithSums_eq :
+    ∀ (fis : List FunId) (p : Program),
+      slowExitPassWithSums fis p (localSums p) =
+        (slowExitPass fis p, localSums (slowExitPass fis p))
+  | [], _ => rfl
+  | fi :: fis, p => by
+      simp only [slowExitPassWithSums, slowExitPass, List.foldl_cons, slowExitStepWithSums_eq]
+      exact slowExitPassWithSums_eq fis (slowExitStep p fi)
+
+/-- `tailLoopAt` reusing cached `sums = localSums p`. -/
+def tailLoopAtWithSums (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Program × Array (Option CallSummary) :=
+  match p.funcs[fi]? with
+  | none => (p, sums)
+  | some F =>
+      if isTrivialStub F || 2 * F.blocks.size > maxLocalOptBlocks then (p, sums)
+      else match tailLoopFunc F fi with
+        | none => (p, sums)
+        | some G =>
+            let cand : Program := { p with funcs := p.funcs.set! fi G }
+            if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) #[] (some fi) then
+              let sums1 := refreshSums p cand sums fi
+              let q1 := runLocalAtWithSums cand fi sums1
+              let sums2 := refreshSums cand q1 sums1 fi
+              mergeJumpAtWithSums q1 sums2 fi
+            else (p, sums)
+
+private theorem tailLoopAtWithSums_eq (p : Program) (fi : FunId) :
+    tailLoopAtWithSums p (localSums p) fi = (tailLoopAt p fi, localSums (tailLoopAt p fi)) := by
+  unfold tailLoopAtWithSums tailLoopAt
+  cases p.funcs[fi]? with
+  | none => rfl
+  | some F =>
+      dsimp only
+      split
+      · rfl
+      · cases tailLoopFunc F fi with
+        | none => rfl
+        | some G =>
+            dsimp only
+            split
+            · have hs1 := refreshSums_eq (onlyChangedAt_set! p fi G)
+              rw [hs1, runLocalAtWithSums_localSums]
+              have hs2 := refreshSums_eq (onlyChangedAt_runLocalAt { p with funcs := p.funcs.set! fi G } fi)
+              rw [hs2, mergeJumpAtWithSums_eq]
+            · rfl
+
+/-- `tailLoopPass` threading cached `sums` across all functions in `O(F)` total. -/
+def tailLoopPassWithSums : List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | [], p, sums => (p, sums)
+  | fi :: fis, p, sums =>
+      let (p', sums') := tailLoopAtWithSums p sums fi
+      tailLoopPassWithSums fis p' sums'
+
+private theorem tailLoopPassWithSums_eq :
+    ∀ (fis : List FunId) (p : Program),
+      tailLoopPassWithSums fis p (localSums p) =
+        (tailLoopPass fis p, localSums (tailLoopPass fis p))
+  | [], _ => rfl
+  | fi :: fis, p => by
+      simp only [tailLoopPassWithSums, tailLoopPass, List.foldl_cons, tailLoopAtWithSums_eq]
+      exact tailLoopPassWithSums_eq fis (tailLoopAt p fi)
+
+/-- `sinkLoadAt` reusing cached `sums = localSums p`. -/
+def sinkLoadAtWithSums (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Program × Array (Option CallSummary) :=
+  let q0 := sinkLoadFuncLoop sinkLoadFuel p fi
+  if q0 == p then (p, sums)
+  else
+    let sums0 := refreshSums p q0 sums fi
+    let q1 := runLocalAtWithSums q0 fi sums0
+    let q2 := mergeJumpOnlyAt q1 fi
+    if checkFuncWf q2 fi then (q2, refreshSums p q2 sums fi) else (p, sums)
+
+private theorem sinkLoadAtWithSums_eq (p : Program) (fi : FunId) :
+    sinkLoadAtWithSums p (localSums p) fi = (sinkLoadAt p fi, localSums (sinkLoadAt p fi)) := by
+  unfold sinkLoadAtWithSums sinkLoadAt
+  dsimp only
+  have h0 := onlyChangedAt_sinkLoadFuncLoop sinkLoadFuel p fi
+  generalize sinkLoadFuncLoop sinkLoadFuel p fi = q0 at h0 ⊢
+  split
+  · rfl
+  · rw [refreshSums_eq h0, runLocalAtWithSums_localSums]
+    have h1 := onlyChangedAt_trans h0 (onlyChangedAt_runLocalAt q0 fi)
+    have h2 := onlyChangedAt_trans h1 (onlyChangedAt_mergeJumpOnlyAt _ fi)
+    generalize mergeJumpOnlyAt (runLocalAt q0 fi) fi = q2 at h2 ⊢
+    by_cases hc : checkFuncWf q2 fi = true
+    · simp only [hc, ↓reduceIte]
+      exact Prod.ext rfl (refreshSums_eq h2)
+    · simp only [hc]
+      rfl
+
+/-- Single-pass `sinkLoadOrderLoop` threading cached `sums`. -/
+def sinkLoadOrderLoopWithSums :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | _, _, [], p, sums => (p, sums)
+  | 0, _, _ :: _, p, sums => (p, sums)
+  | fuel + 1, doneFns, fi :: rest, p, sums =>
+      if doneFns.contains fi then sinkLoadOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      else match p.funcs[fi]? with
+      | none => sinkLoadOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      | some F =>
+          if F.blocks.size ≤ 3000 && (findSinkLoadSite F).isSome then
+            let (p', sums') := sinkLoadAtWithSums p sums fi
+            sinkLoadOrderLoopWithSums fuel (doneFns.insert fi) rest p' sums'
+          else sinkLoadOrderLoopWithSums (fuel + 1) doneFns rest p sums
+
+private theorem sinkLoadOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (p : Program),
+      sinkLoadOrderLoopWithSums fuel doneFns order p (localSums p) =
+        (sinkLoadOrderLoop fuel doneFns order p, localSums (sinkLoadOrderLoop fuel doneFns order p))
+  | _, _, [], _ => rfl
+  | 0, _, _ :: _, _ => rfl
+  | fuel + 1, doneFns, fi :: rest, p => by
+      unfold sinkLoadOrderLoopWithSums sinkLoadOrderLoop
+      split
+      · exact sinkLoadOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+      · cases p.funcs[fi]? with
+        | none => exact sinkLoadOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+        | some F =>
+            dsimp only
+            split
+            · rw [sinkLoadAtWithSums_eq]
+              exact sinkLoadOrderLoopWithSums_eq fuel (doneFns.insert fi) rest (sinkLoadAt p fi)
+            · exact sinkLoadOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+
+/-- Cleanup helper `mergeJumpAt (runLocalAt p1 fi) fi` reusing cached `sums = localSums p`
+after a single-function change `p → p1` at `fi`. -/
+private def cleanupAtWithSums (p p1 : Program) (sums : Array (Option CallSummary)) (fi : FunId) :
+    Program × Array (Option CallSummary) :=
+  let sums1 := refreshSums p p1 sums fi
+  let p2 := runLocalAtWithSums p1 fi sums1
+  let sums2 := refreshSums p1 p2 sums1 fi
+  mergeJumpAtWithSums p2 sums2 fi
+
+private theorem cleanupAtWithSums_eq {p p1 : Program} {fi : FunId}
+    (h : OnlyChangedAt p p1 fi) :
+    cleanupAtWithSums p p1 (localSums p) fi =
+      (mergeJumpAt (runLocalAt p1 fi) fi, localSums (mergeJumpAt (runLocalAt p1 fi) fi)) := by
+  unfold cleanupAtWithSums
+  dsimp only
+  rw [refreshSums_eq h, runLocalAtWithSums_localSums]
+  have h2 := refreshSums_eq (onlyChangedAt_runLocalAt p1 fi)
+  rw [h2, mergeJumpAtWithSums_eq]
+
+/-- Single-pass `versionOddFuncOrderLoop` threading cached `sums`. -/
+def versionOddFuncOrderLoopWithSums :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | _, _, [], p, sums => (p, sums)
+  | 0, _, _ :: _, p, sums => (p, sums)
+  | fuel + 1, doneFns, fi :: rest, p, sums =>
+      if doneFns.contains fi then versionOddFuncOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      else match p.funcs[fi]? with
+      | none => versionOddFuncOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      | some F =>
+          match findVersionOddFuncSiteIn p fi F with
+          | none => versionOddFuncOrderLoopWithSums (fuel + 1) doneFns rest p sums
+          | some oddParams =>
+              if versionOddFuncSimplifies p.funcs fi oddParams then
+                let (p1, ch) := acceptFuncStep p fi (versionOddFuncSite p fi oddParams)
+                if ch then
+                  let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+                  versionOddFuncOrderLoopWithSums fuel (doneFns.insert fi) rest p2 sums2
+                else
+                  versionOddFuncOrderLoopWithSums fuel (doneFns.insert fi) rest p sums
+              else versionOddFuncOrderLoopWithSums (fuel + 1) doneFns rest p sums
+
+private theorem versionOddFuncOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (p : Program),
+      versionOddFuncOrderLoopWithSums fuel doneFns order p (localSums p) =
+        (versionOddFuncOrderLoop fuel doneFns order p, localSums (versionOddFuncOrderLoop fuel doneFns order p))
+  | _, _, [], _ => rfl
+  | 0, _, _ :: _, _ => rfl
+  | fuel + 1, doneFns, fi :: rest, p => by
+      unfold versionOddFuncOrderLoopWithSums versionOddFuncOrderLoop
+      split
+      · exact versionOddFuncOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+      · cases p.funcs[fi]? with
+        | none => exact versionOddFuncOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+        | some F =>
+            dsimp only
+            cases findVersionOddFuncSiteIn p fi F with
+            | none => exact versionOddFuncOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+            | some oddParams =>
+                dsimp only
+                split
+                · split
+                  · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_versionOddFuncSite h)]
+                    dsimp only
+                    exact versionOddFuncOrderLoopWithSums_eq fuel (doneFns.insert fi) rest _
+                  · exact versionOddFuncOrderLoopWithSums_eq fuel (doneFns.insert fi) rest p
+                · exact versionOddFuncOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+
+/-- Single-pass `inlineTailOrderLoop` threading cached `sums`. -/
+def inlineTailOrderLoopWithSums (deny : CopyDeny) :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | 0, _, _, p, sums => (p, sums)
+  | fuel + 1, skipFns, order, p, sums =>
+      match nextTailHelperInOrder p deny skipFns order with
+      | none => (p, sums)
+      | some (fi, blk, rest) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineTailSite p fi blk)
+          if ch then
+            let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+            inlineTailOrderLoopWithSums deny fuel skipFns (fi :: rest) p2 sums2
+          else
+            inlineTailOrderLoopWithSums deny fuel (skipFns.insert fi) rest p sums
+
+private theorem inlineTailOrderLoopWithSums_eq (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (order : List FunId) (p : Program),
+      inlineTailOrderLoopWithSums deny fuel skipFns order p (localSums p) =
+        (inlineTailOrderLoop deny fuel skipFns order p, localSums (inlineTailOrderLoop deny fuel skipFns order p))
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, order, p => by
+      unfold inlineTailOrderLoopWithSums inlineTailOrderLoop
+      cases nextTailHelperInOrder p deny skipFns order with
+      | none => rfl
+      | some x =>
+          rcases x with ⟨fi, blk, rest⟩
+          dsimp only
+          split
+          · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_inlineTailSite h)]
+            dsimp only
+            exact inlineTailOrderLoopWithSums_eq deny fuel skipFns (fi :: rest) _
+          · exact inlineTailOrderLoopWithSums_eq deny fuel (skipFns.insert fi) rest p
+
+/-- Single-pass `inlineHelpersOrderLoop` threading cached `sums`. -/
+def inlineHelpersOrderLoopWithSums (deny : CopyDeny) :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | 0, _, _, p, sums => (p, sums)
+  | fuel + 1, skipFns, order, p, sums =>
+      match nextHelperCallInOrder p deny skipFns order with
+      | none => (p, sums)
+      | some (fi, blk, pos, rest) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then
+            let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+            inlineHelpersOrderLoopWithSums deny fuel skipFns (fi :: rest) p2 sums2
+          else
+            inlineHelpersOrderLoopWithSums deny fuel (skipFns.insert fi) rest p sums
+
+private theorem inlineHelpersOrderLoopWithSums_eq (deny : CopyDeny) :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (order : List FunId) (p : Program),
+      inlineHelpersOrderLoopWithSums deny fuel skipFns order p (localSums p) =
+        (inlineHelpersOrderLoop deny fuel skipFns order p, localSums (inlineHelpersOrderLoop deny fuel skipFns order p))
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, order, p => by
+      unfold inlineHelpersOrderLoopWithSums inlineHelpersOrderLoop
+      cases nextHelperCallInOrder p deny skipFns order with
+      | none => rfl
+      | some x =>
+          rcases x with ⟨fi, blk, pos, rest⟩
+          dsimp only
+          split
+          · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_inlineCallSite h)]
+            dsimp only
+            exact inlineHelpersOrderLoopWithSums_eq deny fuel skipFns (fi :: rest) _
+          · exact inlineHelpersOrderLoopWithSums_eq deny fuel (skipFns.insert fi) rest p
+
+/-- Single-pass `versionOddOrderLoop` threading cached `sums`. -/
+def versionOddOrderLoopWithSums :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | _, _, [], p, sums => (p, sums)
+  | 0, _, _ :: _, p, sums => (p, sums)
+  | fuel + 1, doneFns, fi :: rest, p, sums =>
+      if doneFns.contains fi then versionOddOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      else match p.funcs[fi]? with
+      | none => versionOddOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      | some F =>
+          match findVersionOddLoopSite F with
+          | none => versionOddOrderLoopWithSums (fuel + 1) doneFns rest p sums
+          | some (h, idxs, outers) =>
+              let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
+              if ch then
+                let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+                versionOddOrderLoopWithSums fuel (doneFns.insert fi) rest p2 sums2
+              else
+                versionOddOrderLoopWithSums fuel (doneFns.insert fi) rest p sums
+
+private theorem versionOddOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (p : Program),
+      versionOddOrderLoopWithSums fuel doneFns order p (localSums p) =
+        (versionOddOrderLoop fuel doneFns order p, localSums (versionOddOrderLoop fuel doneFns order p))
+  | _, _, [], _ => rfl
+  | 0, _, _ :: _, _ => rfl
+  | fuel + 1, doneFns, fi :: rest, p => by
+      unfold versionOddOrderLoopWithSums versionOddOrderLoop
+      split
+      · exact versionOddOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+      · cases p.funcs[fi]? with
+        | none => exact versionOddOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+        | some F =>
+            dsimp only
+            cases findVersionOddLoopSite F with
+            | none => exact versionOddOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+            | some site =>
+                dsimp only
+                split
+                · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_versionOddLoopSite h)]
+                  dsimp only
+                  exact versionOddOrderLoopWithSums_eq fuel (doneFns.insert fi) rest _
+                · exact versionOddOrderLoopWithSums_eq fuel (doneFns.insert fi) rest p
+
+/-- `ifConvDiamondStep` reusing cached `sums = localSums p`. -/
+def ifConvDiamondStepWithSums (p : Program) (sums : Array (Option CallSummary)) (fi : FunId)
+    (b : Label) : Program × Array (Option CallSummary) × Bool :=
+  match ifConvDiamondSite p fi b with
+  | none => (p, sums, false)
+  | some q0 =>
+      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi
+      let q1m := mergeJumpOnlyAt q1 fi
+      let sums1m := refreshSums p q1m sums fi
+      let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAtWithSums q1m fi sums1m) fi) fi
+      if checkFuncWf q2 fi then (q2, refreshSums p q2 sums fi, true) else (p, sums, false)
+
+private theorem ifConvDiamondStepWithSums_eq (p : Program) (fi : FunId) (b : Label) :
+    ifConvDiamondStepWithSums p (localSums p) fi b =
+      ((ifConvDiamondStep p fi b).1, localSums (ifConvDiamondStep p fi b).1, (ifConvDiamondStep p fi b).2) := by
+  unfold ifConvDiamondStepWithSums ifConvDiamondStep
+  cases h : ifConvDiamondSite p fi b with
+  | none => rfl
+  | some q0 =>
+      dsimp only
+      have h1 := onlyChangedAt_trans (onlyChangedAt_ifConvDiamondSite h)
+        (onlyChangedAt_ifConvFuncLoop ifConvFuel q0 fi)
+      have h1p := onlyChangedAt_trans h1 (onlyChangedAt_runPruneAt _ fi)
+      have h1m := onlyChangedAt_trans h1p (onlyChangedAt_mergeJumpOnlyAt _ fi)
+      generalize mergeJumpOnlyAt (runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi) fi = q1m at h1m ⊢
+      rw [refreshSums_eq h1m, runLocalAtWithSums_localSums]
+      have h2l := onlyChangedAt_trans h1m (onlyChangedAt_runLocalAt q1m fi)
+      have h2m := onlyChangedAt_trans h2l (onlyChangedAt_mergeJumpOnlyAt _ fi)
+      have h2c := onlyChangedAt_trans h2m (onlyChangedAt_runCompactAt _ fi)
+      generalize runCompactAt (mergeJumpOnlyAt (runLocalAt q1m fi) fi) fi = q2 at h2c ⊢
+      by_cases hc : checkFuncWf q2 fi = true
+      · simp only [hc, ↓reduceIte]
+        exact Prod.ext rfl (Prod.ext (refreshSums_eq h2c) rfl)
+      · simp only [hc]
+        rfl
+
+/-- Single-pass `ifConvOrderLoop` threading cached `sums`. -/
+def ifConvOrderLoopWithSums :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | 0, _, _, p, sums => (p, sums)
+  | fuel + 1, skipFns, order, p, sums =>
+      match nextIfConvInOrder p skipFns order with
+      | none => (p, sums)
+      | some (fi, b, rest) =>
+          let (p1, sums1, ch) := ifConvDiamondStepWithSums p sums fi b
+          if ch then ifConvOrderLoopWithSums fuel skipFns (fi :: rest) p1 sums1
+          else ifConvOrderLoopWithSums fuel (skipFns.insert fi) rest p sums
+
+private theorem ifConvOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (skipFns : Src.NatSet) (order : List FunId) (p : Program),
+      ifConvOrderLoopWithSums fuel skipFns order p (localSums p) =
+        (ifConvOrderLoop fuel skipFns order p, localSums (ifConvOrderLoop fuel skipFns order p))
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, order, p => by
+      unfold ifConvOrderLoopWithSums ifConvOrderLoop
+      cases nextIfConvInOrder p skipFns order with
+      | none => rfl
+      | some x =>
+          rcases x with ⟨fi, b, rest⟩
+          dsimp only
+          rw [ifConvDiamondStepWithSums_eq]
+          dsimp only
+          split
+          · exact ifConvOrderLoopWithSums_eq fuel skipFns (fi :: rest) _
+          · exact ifConvOrderLoopWithSums_eq fuel (skipFns.insert fi) rest p
+
+/-- Single-pass `inlineSelfOrderLoop` threading cached `sums`. -/
+def inlineSelfOrderLoopWithSums :
+    Nat → Src.NatMap Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | 0, _, _, _, p, sums => (p, sums)
+  | fuel + 1, counts, skipFns, order, p, sums =>
+      match nextSelfCallInOrder p counts skipFns order with
+      | none => (p, sums)
+      | some (fi, blk, pos, rest) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then
+            let counts' := counts.insert fi (counts.getD fi 0 + 1)
+            let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+            let (p3, sums3) := slowExitStepWithSums p2 sums2 fi
+            inlineSelfOrderLoopWithSums fuel counts' skipFns (fi :: rest) p3 sums3
+          else
+            inlineSelfOrderLoopWithSums fuel counts (skipFns.insert fi) rest p sums
+
+private theorem inlineSelfOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (counts : Src.NatMap Nat) (skipFns : Src.NatSet) (order : List FunId) (p : Program),
+      inlineSelfOrderLoopWithSums fuel counts skipFns order p (localSums p) =
+        (inlineSelfOrderLoop fuel counts skipFns order p, localSums (inlineSelfOrderLoop fuel counts skipFns order p))
+  | 0, _, _, _, _ => rfl
+  | fuel + 1, counts, skipFns, order, p => by
+      unfold inlineSelfOrderLoopWithSums inlineSelfOrderLoop
+      cases nextSelfCallInOrder p counts skipFns order with
+      | none => rfl
+      | some x =>
+          rcases x with ⟨fi, blk, pos, rest⟩
+          dsimp only
+          split
+          · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_inlineCallSite h)]
+            dsimp only
+            rw [slowExitStepWithSums_eq]
+            dsimp only
+            exact inlineSelfOrderLoopWithSums_eq fuel (counts.insert fi (counts.getD fi 0 + 1)) skipFns (fi :: rest) _
+          · exact inlineSelfOrderLoopWithSums_eq fuel counts (skipFns.insert fi) rest p
+
+/-- Single-pass `unrollOrderLoop` threading cached `sums`. -/
+def unrollOrderLoopWithSums :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
+    Program × Array (Option CallSummary)
+  | _, _, [], p, sums => (p, sums)
+  | 0, _, _ :: _, p, sums => (p, sums)
+  | fuel + 1, doneFns, fi :: rest, p, sums =>
+      if doneFns.contains fi then unrollOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      else match p.funcs[fi]? with
+      | none => unrollOrderLoopWithSums (fuel + 1) doneFns rest p sums
+      | some F =>
+          match findUnrollLoopSite F with
+          | none => unrollOrderLoopWithSums (fuel + 1) doneFns rest p sums
+          | some (h, U) =>
+              if 1 ≤ U && U ≤ 4 then
+                let (p1, ch) := acceptFuncStep p fi (unrollLoopSite p fi h U)
+                if ch then
+                  let (p2, sums2) := cleanupAtWithSums p p1 sums fi
+                  unrollOrderLoopWithSums fuel (doneFns.insert fi) rest p2 sums2
+                else
+                  unrollOrderLoopWithSums fuel (doneFns.insert fi) rest p sums
+              else
+                unrollOrderLoopWithSums fuel (doneFns.insert fi) rest p sums
+
+private theorem unrollOrderLoopWithSums_eq :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (p : Program),
+      unrollOrderLoopWithSums fuel doneFns order p (localSums p) =
+        (unrollOrderLoop fuel doneFns order p, localSums (unrollOrderLoop fuel doneFns order p))
+  | _, _, [], _ => rfl
+  | 0, _, _ :: _, _ => rfl
+  | fuel + 1, doneFns, fi :: rest, p => by
+      unfold unrollOrderLoopWithSums unrollOrderLoop
+      split
+      · exact unrollOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+      · cases p.funcs[fi]? with
+        | none => exact unrollOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+        | some F =>
+            dsimp only
+            cases findUnrollLoopSite F with
+            | none => exact unrollOrderLoopWithSums_eq (fuel + 1) doneFns rest p
+            | some hU =>
+                dsimp only
+                split
+                · split
+                  · rw [cleanupAtWithSums_eq (onlyChangedAt_acceptFuncStep fun _ h => onlyChangedAt_unrollLoopSite h)]
+                    dsimp only
+                    exact unrollOrderLoopWithSums_eq fuel (doneFns.insert fi) rest _
+                  · exact unrollOrderLoopWithSums_eq fuel (doneFns.insert fi) rest p
+                · exact unrollOrderLoopWithSums_eq fuel (doneFns.insert fi) rest p
+
 private def ValidMergeSpec (p : Program) (spec : Array (Option Func)) : Prop :=
   ∀ fi G, spec[fi]? = some (some G) → (mergeJumpAt p fi).funcs[fi]? = some G
 
-private def mergeJumpReplay (p : Program) (spec : Array (Option Func)) :
-    Nat → Src.NatSet → Program → Bool → Bool → Program
-  | 0, _, q, _, _ => q
-  | fuel + 1, doneFns, q, sumsClean, ifaceClean =>
-      match findNextMergeJumpFunc doneFns q with
-      | none => q
-      | some fi =>
-          if sumsClean && ifaceClean && decide (fi < p.funcs.size) && (q.funcs[fi]? == p.funcs[fi]?) then
-            match spec[fi]?, q.funcs[fi]? with
-            | some (some G), some F =>
-                let q' : Program := { q with funcs := q.funcs.set! fi G }
-                let ifOk := funcIfaceEqB F G
-                let sumOk := (G == F) || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
-                mergeJumpReplay p spec fuel (doneFns.insert fi) q' sumOk ifOk
-            | _, _ =>
-                mergeJumpReplay p spec fuel (doneFns.insert fi) (mergeJumpAt q fi) false false
+/-- Single-pass replay over `order` for parallel `mergeJumpPassLoopPar`, threading cached `sums`
+and eliminating repeated `O(F)` `hotFuncOrder` rescans during replay. -/
+private def mergeJumpOrderReplay (p : Program) (spec : Array (Option Func)) :
+    Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) → Bool → Bool →
+    Program × Array (Option CallSummary)
+  | _, _, [], q, sums, _, _ => (q, sums)
+  | 0, _, _ :: _, q, sums, _, _ => (q, sums)
+  | fuel + 1, doneFns, fi :: rest, q, sums, sumsClean, ifaceClean =>
+      if doneFns.contains fi then
+        mergeJumpOrderReplay p spec (fuel + 1) doneFns rest q sums sumsClean ifaceClean
+      else match q.funcs[fi]? with
+      | none => mergeJumpOrderReplay p spec (fuel + 1) doneFns rest q sums sumsClean ifaceClean
+      | some F =>
+          if F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome then
+            if sumsClean && ifaceClean && decide (fi < p.funcs.size) && (q.funcs[fi]? == p.funcs[fi]?) then
+              match spec[fi]? with
+              | some (some G) =>
+                  let q' : Program := { q with funcs := q.funcs.set! fi G }
+                  let ifOk := funcIfaceEqB F G
+                  let sumOk := (G == F) || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
+                  let sums' := if sumOk then sums else localSums q'
+                  mergeJumpOrderReplay p spec fuel (doneFns.insert fi) rest q' sums' sumOk ifOk
+              | _ =>
+                  let (q', sums') := mergeJumpAtWithSums q sums fi
+                  mergeJumpOrderReplay p spec fuel (doneFns.insert fi) rest q' sums' false false
+            else
+              let (q', sums') := mergeJumpAtWithSums q sums fi
+              mergeJumpOrderReplay p spec fuel (doneFns.insert fi) rest q' sums' false false
           else
-            mergeJumpReplay p spec fuel (doneFns.insert fi) (mergeJumpAt q fi) false false
+            mergeJumpOrderReplay p spec (fuel + 1) doneFns rest q sums sumsClean ifaceClean
 
-private theorem mergeJumpReplay_eq (p : Program) (spec : Array (Option Func))
+private theorem mergeJumpOrderReplay_eq (p : Program) (spec : Array (Option Func))
     (hspec : ValidMergeSpec p spec) :
-    ∀ (fuel : Nat) (doneFns : Src.NatSet) (q : Program) (sumsClean ifaceClean : Bool),
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (q : Program)
+      (sums : Array (Option CallSummary)) (sumsClean ifaceClean : Bool),
+      sums = localSums q →
       (sumsClean = true → SumEnvEq p q) →
       (ifaceClean = true → ProgIfaceEq p q) →
-      mergeJumpReplay p spec fuel doneFns q sumsClean ifaceClean =
-        mergeJumpPassLoop fuel doneFns q
-  | 0, _, _, _, _, _, _ => rfl
-  | fuel + 1, doneFns, q, sumsClean, ifaceClean, hsum, hif => by
-      unfold mergeJumpReplay mergeJumpPassLoop
-      cases hnext : findNextMergeJumpFunc doneFns q with
-      | none => rfl
-      | some fi =>
-          dsimp only
-          by_cases hcond : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
-              (q.funcs[fi]? == p.funcs[fi]?)) = true
-          · rw [hcond]
-            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcond
-            obtain ⟨⟨⟨hs, hi⟩, hltp⟩, hfi⟩ := hcond
-            cases hsp : spec[fi]? with
-            | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
-            | some o =>
-                cases o with
-                | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
-                | some G =>
-                    cases hqfi : q.funcs[fi]? with
-                    | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
-                    | some F =>
+      mergeJumpOrderReplay p spec fuel doneFns order q sums sumsClean ifaceClean =
+        (mergeJumpOrderLoop fuel doneFns order q, localSums (mergeJumpOrderLoop fuel doneFns order q))
+  | _, _, [], _, _, _, _, hsq, _, _ => Prod.ext rfl hsq
+  | 0, _, _ :: _, _, _, _, _, hsq, _, _ => Prod.ext rfl hsq
+  | fuel + 1, doneFns, fi :: rest, q, sums, sumsClean, ifaceClean, hsq, hsum, hif => by
+      subst hsq
+      unfold mergeJumpOrderReplay mergeJumpOrderLoop
+      split
+      · exact mergeJumpOrderReplay_eq p spec hspec (fuel + 1) doneFns rest q (localSums q) sumsClean ifaceClean rfl hsum hif
+      · cases hqfi : q.funcs[fi]? with
+        | none => exact mergeJumpOrderReplay_eq p spec hspec (fuel + 1) doneFns rest q (localSums q) sumsClean ifaceClean rfl hsum hif
+        | some F =>
+            dsimp only
+            split
+            · by_cases hcond : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
+                  (some F == p.funcs[fi]?)) = true
+              · rw [hcond]
+                simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcond
+                obtain ⟨⟨⟨hs, hi⟩, hltp⟩, hfi⟩ := hcond
+                have hfi' : p.funcs[fi]? = q.funcs[fi]? := hfi.symm.trans hqfi.symm
+                cases hsp : spec[fi]? with
+                | none =>
+                    rw [mergeJumpAtWithSums_eq]
+                    exact mergeJumpOrderReplay_eq p spec hspec fuel _ rest _ _ false false rfl
+                      (fun h => by cases h) (fun h => by cases h)
+                | some o =>
+                    cases o with
+                    | none =>
+                        rw [mergeJumpAtWithSums_eq]
+                        exact mergeJumpOrderReplay_eq p spec hspec fuel _ rest _ _ false false rfl
+                          (fun h => by cases h) (fun h => by cases h)
+                    | some G =>
                         have hsumP := hsum hs
                         have hifP := hif hi
-                        obtain ⟨G', hGp, hGq⟩ := mergeJumpAt_local hifP hsumP hfi.symm hltp
+                        obtain ⟨G', hGp, hGq⟩ := mergeJumpAt_local hifP hsumP hfi' hltp
                         have hGeq : G' = G := by
                           have h1 := hspec fi G hsp
                           rw [hGp] at h1
@@ -1905,10 +3089,11 @@ private theorem mergeJumpReplay_eq (p : Program) (spec : Array (Option Func))
                             rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltp]
                           rw [h2] at h1
                           exact Option.some.inj h1
-                        subst hGeq
+                        rw [hGeq] at hGq
                         rw [hGq]
-                        apply mergeJumpReplay_eq p spec hspec fuel _ _ _ _
-                        · intro hsumOk
+                        have hsumStep : ∀ (hsumOk : ((G == F) || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)) = true),
+                            SumEnvEq p { q with funcs := q.funcs.set! fi G } := by
+                          intro hsumOk
                           simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hsumOk
                           rcases hsumOk with hGF | ⟨hNF, hNG⟩
                           · rw [hGF]
@@ -1916,39 +3101,54 @@ private theorem mergeJumpReplay_eq (p : Program) (spec : Array (Option Func))
                               beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hqfi]; exact beq_self_eq_true _)
                             rw [hself]; exact hsumP
                           · exact sumEnvEq_set!_nonCand hsumP hqfi hNF hNG
+                        apply mergeJumpOrderReplay_eq p spec hspec fuel _ rest _ _ _ _
+                        · split
+                          · rename_i hok
+                            rw [← localSums_eq_of_sumEnvEq hsumP, localSums_eq_of_sumEnvEq (hsumStep hok)]
+                          · rfl
+                        · exact hsumStep
                         · intro hifOk
                           exact progIfaceEq_set! hifP fi hqfi (funcIfaceEq_of_bool hifOk)
-          · have hcondF : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
-                (q.funcs[fi]? == p.funcs[fi]?)) = false := Bool.eq_false_iff.mpr hcond
-            rw [hcondF]
-            exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
+              · have hcondF : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
+                    (some F == p.funcs[fi]?)) = false := Bool.eq_false_iff.mpr hcond
+                rw [hcondF, mergeJumpAtWithSums_eq]
+                exact mergeJumpOrderReplay_eq p spec hspec fuel _ rest _ _ false false rfl
+                  (fun h => by cases h) (fun h => by cases h)
+            · exact mergeJumpOrderReplay_eq p spec hspec (fuel + 1) doneFns rest q (localSums q) sumsClean ifaceClean rfl hsum hif
 
-/-- Deterministic `workers`-way parallel `mergeJumpPassLoop`: precomputes candidate
-`mergeJumpAt p fi` results in parallel across `workers` LPT-balanced tasks and replays
-in exact `findNextMergeJumpFunc` order, provably equal to `mergeJumpPassLoop`. -/
-def mergeJumpPassLoopPar (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+/-- Deterministic `workers`-way parallel `mergeJumpPassLoop` sharing precomputed `sums = localSums p`
+across all LPT-balanced tasks and replaying in a single linear pass over `order`. -/
+def mergeJumpPassLoopParWithSums (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program)
+    (sums : Array (Option CallSummary)) : Program × Array (Option CallSummary) :=
+  let order := hotFuncOrder p.funcs
   if workers ≤ 1 || fuel == 0 || p.funcs.size ≤ 1 then
-    mergeJumpPassLoop fuel doneFns p
+    mergeJumpOrderReplay p #[] fuel doneFns order p sums false false
   else
-    let fis : Array FunId := (((hotFuncOrder p.funcs).filter fun fi =>
+    let fis : Array FunId := ((order.filter fun fi =>
       !doneFns.contains fi &&
         match p.funcs[fi]? with
         | some F => F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome
         | none => false).take fuel).toArray
     if fis.size ≤ 1 then
-      mergeJumpPassLoop fuel doneFns p
+      mergeJumpOrderReplay p #[] fuel doneFns order p sums false false
     else
       let computed : Array (FunId × Option Func) :=
         parMapRangeWeighted workers (fun k => funcWeight p (fis[k]?.getD 0)) fis.size fun k =>
           match fis[k]? with
-          | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?)
+          | some fi => (fi, (mergeJumpAtWithSums p sums fi).1.funcs[fi]?)
           | none => (0, none)
       let spec : Array (Option Func) :=
         computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
           match g? with
           | some G => acc.set! fi (some G)
           | none => acc
-      mergeJumpReplay p spec fuel doneFns p true true
+      mergeJumpOrderReplay p spec fuel doneFns order p sums true true
+
+/-- Deterministic `workers`-way parallel `mergeJumpPassLoop`: precomputes candidate
+`mergeJumpAt p fi` results in parallel across `workers` LPT-balanced tasks (sharing a single
+`localSums p` pass) and replays in exact `hotFuncOrder` order, provably equal to `mergeJumpPassLoop`. -/
+def mergeJumpPassLoopPar (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  (mergeJumpPassLoopParWithSums workers fuel doneFns p (localSums p)).1
 
 private theorem validMergeSpec_foldl (p : Program)
     (ps : List (FunId × Option Func))
@@ -1978,22 +3178,26 @@ private theorem validMergeSpec_foldl (p : Program)
           · simp only [heq, ↓reduceIte] at hget
             exact hinit fi G' hget
 
-theorem mergeJumpPassLoopPar_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) :
-    mergeJumpPassLoopPar workers fuel doneFns p = mergeJumpPassLoop fuel doneFns p := by
-  unfold mergeJumpPassLoopPar
+private theorem mergeJumpPassLoopParWithSums_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) :
+    mergeJumpPassLoopParWithSums workers fuel doneFns p (localSums p) =
+      (mergeJumpPassLoop fuel doneFns p, localSums (mergeJumpPassLoop fuel doneFns p)) := by
+  unfold mergeJumpPassLoopParWithSums mergeJumpPassLoop
+  dsimp only
   split
-  · rfl
-  · dsimp only
-    split
-    · rfl
-    · let fis : Array FunId := (((hotFuncOrder p.funcs).filter fun fi =>
+  · exact mergeJumpOrderReplay_eq p #[] (fun _ _ h => by cases h) fuel doneFns (hotFuncOrder p.funcs) p
+      (localSums p) false false rfl (fun h => by cases h) (fun h => by cases h)
+  · split
+    · exact mergeJumpOrderReplay_eq p #[] (fun _ _ h => by cases h) fuel doneFns (hotFuncOrder p.funcs) p
+        (localSums p) false false rfl (fun h => by cases h) (fun h => by cases h)
+    · let order := hotFuncOrder p.funcs
+      let fis : Array FunId := ((order.filter fun fi =>
         !doneFns.contains fi &&
           match p.funcs[fi]? with
           | some F => F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome
           | none => false).take fuel).toArray
       let computed := parMapRangeWeighted workers (fun k => funcWeight p (fis[k]?.getD 0)) fis.size fun k =>
         match fis[k]? with
-        | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?)
+        | some fi => (fi, (mergeJumpAtWithSums p (localSums p) fi).1.funcs[fi]?)
         | none => (0, none)
       let spec := computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
         match g? with | some G => acc.set! fi (some G) | none => acc
@@ -2005,15 +3209,24 @@ theorem mergeJumpPassLoopPar_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p :
           rw [Array.getElem?_replicate] at h; split at h <;> cases h)
         intro x hx G hxG
         have hx' : x ∈ ((List.range fis.size).toArray.map fun k =>
-            match fis[k]? with | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?) | none => (0, none)).toList := by
+            match fis[k]? with | some fi => (fi, (mergeJumpAtWithSums p (localSums p) fi).1.funcs[fi]?) | none => (0, none)).toList := by
           simpa only [computed, parMapRangeWeighted_eq] using hx
         rw [Array.toList_map] at hx'
         obtain ⟨k, _, rfl⟩ := List.mem_map.mp hx'
         cases hfk : fis[k]? with
         | none => simp [hfk] at hxG
-        | some fi => simpa [hfk] using hxG
-      exact mergeJumpReplay_eq p spec hspec fuel doneFns p true true
+        | some fi =>
+            rw [hfk] at hxG
+            dsimp only at hxG
+            rw [mergeJumpAtWithSums_eq] at hxG
+            simpa [hfk] using hxG
+      exact mergeJumpOrderReplay_eq p spec hspec fuel doneFns order p (localSums p) true true rfl
         (fun _ => sumEnvEq_refl p) (fun _ => progIfaceEq_refl p)
+
+theorem mergeJumpPassLoopPar_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) :
+    mergeJumpPassLoopPar workers fuel doneFns p = mergeJumpPassLoop fuel doneFns p := by
+  unfold mergeJumpPassLoopPar
+  rw [mergeJumpPassLoopParWithSums_eq]
 
 /-- Parallel `loopStages` (`runLoopVersionPar` + parallel jump coalescing). -/
 def loopStagesParFull (workers : Nat) (p : Program) : Program :=
@@ -2025,26 +3238,66 @@ theorem loopStagesParFull_eq (workers : Nat) (p : Program) :
   unfold loopStagesParFull loopStages
   simp only [runLoopVersionPar_eq, mergeJumpPassLoopPar_eq]
 
-/-- Parallel `postLoopStages` (`stripMine4Program` + `unrollLoop` + `runStripMinePar` + parallel coalescing). -/
+@[inline] private def pipeS (ps : Program × Array (Option CallSummary))
+    (f : Program → Array (Option CallSummary) → Program × Array (Option CallSummary)) :
+    Program × Array (Option CallSummary) :=
+  f ps.1 ps.2
+
+private theorem pipeS_eq
+    (f : Program → Array (Option CallSummary) → Program × Array (Option CallSummary))
+    (g : Program → Program)
+    {ps : Program × Array (Option CallSummary)} {p : Program}
+    (hps : ps = (p, localSums p))
+    (hfg : ∀ q, f q (localSums q) = (g q, localSums (g q))) :
+    pipeS ps f = (g p, localSums (g p)) := by
+  unfold pipeS; rw [hps]; exact hfg p
+
+/-- Parallel `postLoopStages` (`stripMine4Program` + cached-sums `unrollLoop` + `runStripMinePar` + parallel coalescing). -/
 def postLoopStagesParFull (workers : Nat) (unchanged : Src.NatSet) (p : Program) : Program :=
   let q0 := stripMine4Program p
-  let q1 := unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p q0)) q0
+  let sums0 := localSums q0
+  let (q1, _) := unrollOrderLoopWithSums postUnrollFuel (unionNatSets unchanged (diffFuncs p q0))
+    (hotFuncOrder q0.funcs) q0 sums0
   let q2 := runStripMinePar workers q1
   mergeJumpPassLoopPar workers mergeJumpPassFuel (sameFuncs p q2) q2
 
 theorem postLoopStagesParFull_eq (workers : Nat) (unchanged : Src.NatSet) (p : Program) :
     postLoopStagesParFull workers unchanged p = postLoopStages unchanged p := by
   unfold postLoopStagesParFull postLoopStages
-  simp only [runStripMinePar_eq, mergeJumpPassLoopPar_eq]
+  have h1 : unrollOrderLoopWithSums postUnrollFuel
+      (unionNatSets unchanged (diffFuncs p (stripMine4Program p)))
+      (hotFuncOrder (stripMine4Program p).funcs) (stripMine4Program p) (localSums (stripMine4Program p)) =
+      (unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p (stripMine4Program p))) (stripMine4Program p),
+       localSums (unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p (stripMine4Program p))) (stripMine4Program p))) :=
+    unrollOrderLoopWithSums_eq postUnrollFuel (unionNatSets unchanged (diffFuncs p (stripMine4Program p)))
+      (hotFuncOrder (stripMine4Program p).funcs) (stripMine4Program p)
+  dsimp only
+  rw [h1]
+  dsimp only
+  rw [runStripMinePar_eq, mergeJumpPassLoopPar_eq]
 
-/-- Deterministic parallel per-function `Lir.Opt` driver (`B12b`):
-optimizes functions across `workers` LPT-balanced worker tasks (matching `--workers N`)
-for `runLocal`, `mergeJumpPassLoop`, `runLoopVersion`, and `runStripMine`, preserving exact
-function order and bit-identical output (`runPar_eq_run`). -/
-def runPar (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) : Program :=
-  let p1 := runLocalPar workers p
+@[inline] private def mkSums (p : Program) : Program × Array (Option CallSummary) :=
+  (p, localSums p)
+
+private def runParPre (workers : Nat) (p : Program) (deny : CopyDeny) :
+    Program × Array (Option CallSummary) :=
+  let s1  := mkSums (runLocalPar workers p)
+  let s1s := pipeS s1 (slowExitPassWithSums (List.range p.funcs.size))
+  let s1m := pipeS s1s (mergeJumpPassLoopParWithSums workers mergeJumpPassFuel .leaf)
+  let s1v := pipeS s1m (fun q sums => versionOddFuncOrderLoopWithSums versionOddFuncFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let s2  := pipeS s1v (fun q sums => inlineTailOrderLoopWithSums deny tailInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let s3  := pipeS s2  (fun q sums => inlineHelpersOrderLoopWithSums deny helperInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let s3t := pipeS s3  (tailLoopPassWithSums (List.range p.funcs.size))
+  let s4  := pipeS s3t (fun q sums => versionOddOrderLoopWithSums versionOddFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let s5  := pipeS s4  (fun q sums => ifConvOrderLoopWithSums ifConvFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let s6  := pipeS s5  (fun q sums => inlineSelfOrderLoopWithSums selfInlineFuel .leaf .leaf (hotFuncOrder q.funcs) q sums)
+  let s7  := pipeS s6  (fun q sums => unrollOrderLoopWithSums unrollFuel .leaf (hotFuncOrder q.funcs) q sums)
+  pipeS s7 (fun q sums => sinkLoadOrderLoopWithSums sinkLoadPassFuel .leaf (hotFuncOrder q.funcs) q sums)
+
+private def runPre (p : Program) (deny : CopyDeny) : Program :=
+  let p1 := runLocal p
   let p1s := slowExitPass (List.range p.funcs.size) p1
-  let p1m := mergeJumpPassLoopPar workers mergeJumpPassFuel .leaf p1s
+  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1s
   let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
   let p2 := inlineTailLoop deny tailInlineFuel p1v
   let p3 := inlineHelpersLoop deny helperInlineFuel p2
@@ -2053,7 +3306,72 @@ def runPar (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) : Program :=
   let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
-  let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
+  sinkLoadPassLoop sinkLoadPassFuel .leaf p7
+
+private theorem runParPre_eq (workers : Nat) (p : Program) (deny : CopyDeny) :
+    runParPre workers p deny = (runPre p deny, localSums (runPre p deny)) := by
+  have h1 : mkSums (runLocalPar workers p) = (runLocal p, localSums (runLocal p)) := by
+    unfold mkSums; rw [runLocalPar_eq]
+  have h1s := pipeS_eq
+    (slowExitPassWithSums (List.range p.funcs.size))
+    (slowExitPass (List.range p.funcs.size)) h1
+    (slowExitPassWithSums_eq (List.range p.funcs.size))
+  have h1m := pipeS_eq
+    (mergeJumpPassLoopParWithSums workers mergeJumpPassFuel .leaf)
+    (mergeJumpPassLoop mergeJumpPassFuel .leaf) h1s
+    (mergeJumpPassLoopParWithSums_eq workers mergeJumpPassFuel .leaf)
+  have h1v := pipeS_eq
+    (fun q sums => versionOddFuncOrderLoopWithSums versionOddFuncFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (versionOddFuncLoop versionOddFuncFuel .leaf) h1m
+    fun q => versionOddFuncOrderLoopWithSums_eq versionOddFuncFuel .leaf (hotFuncOrder q.funcs) q
+  have h2 := pipeS_eq
+    (fun q sums => inlineTailOrderLoopWithSums deny tailInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (inlineTailLoop deny tailInlineFuel) h1v
+    fun q => inlineTailOrderLoopWithSums_eq deny tailInlineFuel .leaf (hotFuncOrder q.funcs) q
+  have h3 := pipeS_eq
+    (fun q sums => inlineHelpersOrderLoopWithSums deny helperInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (inlineHelpersLoop deny helperInlineFuel) h2
+    fun q => inlineHelpersOrderLoopWithSums_eq deny helperInlineFuel .leaf (hotFuncOrder q.funcs) q
+  have h3t := pipeS_eq
+    (tailLoopPassWithSums (List.range p.funcs.size))
+    (tailLoopPass (List.range p.funcs.size)) h3
+    (tailLoopPassWithSums_eq (List.range p.funcs.size))
+  have h4 := pipeS_eq
+    (fun q sums => versionOddOrderLoopWithSums versionOddFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (versionOddLoop versionOddFuel .leaf) h3t
+    fun q => versionOddOrderLoopWithSums_eq versionOddFuel .leaf (hotFuncOrder q.funcs) q
+  have h5 := pipeS_eq
+    (fun q sums => ifConvOrderLoopWithSums ifConvFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (ifConvLoop ifConvFuel .leaf) h4
+    fun q => ifConvOrderLoopWithSums_eq ifConvFuel .leaf (hotFuncOrder q.funcs) q
+  have h6 := pipeS_eq
+    (fun q sums => inlineSelfOrderLoopWithSums selfInlineFuel .leaf .leaf (hotFuncOrder q.funcs) q sums)
+    (inlineSelfLoop selfInlineFuel .leaf) h5
+    fun q => inlineSelfOrderLoopWithSums_eq selfInlineFuel .leaf .leaf (hotFuncOrder q.funcs) q
+  have h7 := pipeS_eq
+    (fun q sums => unrollOrderLoopWithSums unrollFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (unrollLoop unrollFuel .leaf) h6
+    fun q => unrollOrderLoopWithSums_eq unrollFuel .leaf (hotFuncOrder q.funcs) q
+  have h8 := pipeS_eq
+    (fun q sums => sinkLoadOrderLoopWithSums sinkLoadPassFuel .leaf (hotFuncOrder q.funcs) q sums)
+    (sinkLoadPassLoop sinkLoadPassFuel .leaf) h7
+    fun q => sinkLoadOrderLoopWithSums_eq sinkLoadPassFuel .leaf (hotFuncOrder q.funcs) q
+  unfold runParPre runPre
+  dsimp only
+  exact h8
+
+private theorem runParPre_fst_eq (workers : Nat) (p : Program) (deny : CopyDeny) :
+    (runParPre workers p deny).1 = runPre p deny := by
+  rw [runParPre_eq]
+
+/-- Deterministic parallel per-function `Lir.Opt` driver (`B12b`):
+optimizes functions across `workers` LPT-balanced worker tasks (matching `--workers N`)
+for `runLocal`, `mergeJumpPassLoop`, `runLoopVersion`, and `runStripMine`, and threads
+cached call summaries (`localSums` + O(1) `refreshSums`) with single-pass `hotFuncOrder`
+across every stage (eliminating all `O(F^2)` `progSums`/`hotFuncOrder` rescans) while
+preserving exact function order and bit-identical output (`runPar_eq_run`). -/
+def runPar (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) : Program :=
+  let p8 := (runParPre workers p deny).1
   let p9 := loopStagesParFull workers p8
   postLoopStagesParFull workers (sameFuncs p8 p9) p9
 
@@ -2063,7 +3381,13 @@ Consequently, every soundness theorem (`run_wellFormed`, `run_sim`, `run_refines
 transfers immediately to `runPar` with zero changes to existing proofs. -/
 theorem runPar_eq_run (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) :
     runPar workers p deny = run p deny := by
-  unfold runPar run
-  simp only [runLocalPar_eq, mergeJumpPassLoopPar_eq, loopStagesParFull_eq, postLoopStagesParFull_eq]
+  have hrun : run p deny =
+      postLoopStages (sameFuncs (runPre p deny) (loopStages (runPre p deny)))
+        (loopStages (runPre p deny)) := by
+    unfold run runPre; rfl
+  rw [hrun]
+  unfold runPar
+  dsimp only
+  rw [runParPre_fst_eq, loopStagesParFull_eq, postLoopStagesParFull_eq]
 
 end IxCC.Lir.Opt

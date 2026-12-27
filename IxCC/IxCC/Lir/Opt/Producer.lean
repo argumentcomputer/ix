@@ -184,17 +184,7 @@ def keepChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option
   | some (cand, s) => if checkFuncWf cand fi then some (cand, s) else none
   | none => none
 
-/-- Call summaries used by local optimization passes: skip whole-program `progSums`
-when the program has many or very large odd-entry dispatch candidates (e.g. large
-`--nat-cells` closures where `progSums` scans hundreds of functions per step). -/
-private def localSums (p : Program) : Array (Option CallSummary) :=
-  let cands := sumCandidates p
-  if cands.length ≤ 64 && cands.all fun (fi, _) =>
-      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512 then
-    progSums p
-  else #[]
-
-/-- `runLocalAt` with its step. -/
+/-- `runLocalAt` with its step (reusing `Driver.localSums`). -/
 def localAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
