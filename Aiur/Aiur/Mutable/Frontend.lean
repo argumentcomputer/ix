@@ -9,13 +9,16 @@ Surface syntax categories and elaborators (`aiur_mut⟦ ... ⟧` and `aiur_mut% 
 lowering directly to `MutProgram Nat` with compile-time type and effect checking.
 
 Supports:
-- Types: `Field`, `()`, `(T1, T2, ...)`, `&T`, `&mut T`, nominal enum types
+- Program headers: optional leading `no_memo;` (disables pure-function call memoization globally)
+- Types: `Field`, `()`, `(T1, T2, ...)`, `&T`, `&mut T`, `&mut [T]`, nominal enum types
 - Declarations: `enum`, `fn` (`isMutable := false`), `mut fn` (`isMutable := true`),
   `table`, `map`
 - Statements and expressions: `let pat = e1; e2`, sequencing `e1; e2`, blocks `{ ... }`,
   literals, variables, tuples, projections `e.0` / `e.1.0`, enum constructors,
   arithmetic `+`, `-`, `*`, `/`, unary `-`, immutable memory `&e` / `*e` / `ptr_eq`,
   mutable RAM `alloc(e)` / `&mut e` / `read(p)` / `write(p, v)` / `mut_ptr_eq`,
+  mutable slices `alloc_slice(init, len)` / `slice_len(s)` / `slice_read(s, i)` /
+  `slice_write(s, i, v)` / `slice_sub(s, start, len)`,
   `assert_eq!` / `constrain_eq!`, `hint::<T>(...)`, `match`, and function calls.
 -/
 
@@ -38,8 +41,10 @@ declare_syntax_cat aiur_mut_decl (behavior := symbol)
 declare_syntax_cat aiur_mut_program (behavior := symbol)
 
 -- Types
+syntax:75 (name := mutStxDblMutSliceTy) atomic("&&" &"mut" "[") aiur_mut_type "]" : aiur_mut_type
 syntax:75 (name := mutStxDblMutPtrTy) atomic("&&" &"mut") aiur_mut_type:75 : aiur_mut_type
 syntax:75 (name := mutStxDblPtrTy) "&&" aiur_mut_type:75 : aiur_mut_type
+syntax:75 (name := mutStxMutSliceTy) atomic("&" &"mut" "[") aiur_mut_type "]" : aiur_mut_type
 syntax:75 (name := mutStxMutPtrTy) atomic("&" &"mut") aiur_mut_type:75 : aiur_mut_type
 syntax:75 (name := mutStxPtrTy) "&" aiur_mut_type:75 : aiur_mut_type
 syntax (name := mutStxNamedTy) ident : aiur_mut_type
@@ -99,10 +104,6 @@ syntax (name := mutStxPureFn) &"fn" ident "(" sepBy(aiur_mut_param, ",", ",", al
   "->" aiur_mut_type "{" (aiur_mut_body)? "}" : aiur_mut_function
 syntax (name := mutStxMutFn) &"mut" &"fn" ident "(" sepBy(aiur_mut_param, ",", ",", allowTrailingSep) ")"
   "->" aiur_mut_type "{" (aiur_mut_body)? "}" : aiur_mut_function
-syntax (name := mutStxNoMemoFn) &"no_memo" &"fn" ident "(" sepBy(aiur_mut_param, ",", ",", allowTrailingSep) ")"
-  "->" aiur_mut_type "{" (aiur_mut_body)? "}" : aiur_mut_function
-syntax (name := mutStxNoMemoMutFn) &"no_memo" &"mut" &"fn" ident "(" sepBy(aiur_mut_param, ",", ",", allowTrailingSep) ")"
-  "->" aiur_mut_type "{" (aiur_mut_body)? "}" : aiur_mut_function
 syntax (name := mutStxNullaryCtor) ident : aiur_mut_constructor
 syntax (name := mutStxPayloadCtor) ident "(" sepBy(aiur_mut_type, ",", ",", allowTrailingSep) ")" : aiur_mut_constructor
 syntax (name := mutStxEnumDef) &"enum" ident "{" sepBy(aiur_mut_constructor, ",", ",", allowTrailingSep) "}" : aiur_mut_enum
@@ -114,7 +115,7 @@ syntax (name := mutStxTableDecl) aiur_mut_table : aiur_mut_decl
 syntax (name := mutStxMapDecl) aiur_mut_map : aiur_mut_decl
 syntax (name := mutStxFnDecl) aiur_mut_function : aiur_mut_decl
 syntax (name := mutStxEnumDecl) aiur_mut_enum : aiur_mut_decl
-syntax (name := mutStxProgram) aiur_mut_decl* : aiur_mut_program
+syntax (name := mutStxProgram) (atomic(&"no_memo" ";"))? aiur_mut_decl* : aiur_mut_program
 
 private def readMutIdent (stx : Syntax) : Except String String :=
   match stx.getId with
@@ -132,6 +133,7 @@ private partial def lowerMutType (stx : Syntax) : Except String MutTy := do
   let kind := stx.getKind
   if kind == `choice then
     if let some preferred := stx.getArgs.find? (fun a =>
+        a.getKind == ``mutStxMutSliceTy || a.getKind == ``mutStxDblMutSliceTy ||
         a.getKind == ``mutStxMutPtrTy || a.getKind == ``mutStxDblMutPtrTy) then
       lowerMutType preferred
     else
@@ -141,10 +143,14 @@ private partial def lowerMutType (stx : Syntax) : Except String MutTy := do
         | .ok ty => return ty
         | .error msg => error := msg
       throw error
+  else if kind == ``mutStxDblMutSliceTy then
+    return .ptr (.mutSlice (← lowerMutType stx[3]))
   else if kind == ``mutStxDblMutPtrTy then
     return .ptr (.mutPtr (← lowerMutType stx[2]))
   else if kind == ``mutStxDblPtrTy then
     return .ptr (.ptr (← lowerMutType stx[1]))
+  else if kind == ``mutStxMutSliceTy then
+    return .mutSlice (← lowerMutType stx[3])
   else if kind == ``mutStxMutPtrTy then
     return .mutPtr (← lowerMutType stx[2])
   else if kind == ``mutStxPtrTy then
@@ -301,6 +307,26 @@ mutual
           match args with
           | [left, right] => return .mutPtrEq left right
           | _ => throw "mut_ptr_eq expects 2 mutable pointer arguments"
+      | "alloc_slice" =>
+          match args with
+          | [init, len] => return .allocSlice init len
+          | _ => throw "alloc_slice expects 2 arguments (init, len)"
+      | "slice_len" =>
+          match args with
+          | [slice] => return .sliceLen slice
+          | _ => throw "slice_len expects 1 mutable slice argument"
+      | "slice_read" =>
+          match args with
+          | [slice, index] => return .sliceRead slice index
+          | _ => throw "slice_read expects 2 arguments (slice, index)"
+      | "slice_write" =>
+          match args with
+          | [slice, index, value] => return .sliceWrite slice index value
+          | _ => throw "slice_write expects 3 arguments (slice, index, value)"
+      | "slice_sub" =>
+          match args with
+          | [slice, start, len] => return .sliceSub slice start len
+          | _ => throw "slice_sub expects 3 arguments (slice, start, len)"
       | "hint" =>
           throw "hint requires an explicit result type: hint::<T>(...)"
       | _ => return .call name args
@@ -323,7 +349,8 @@ private def lowerMutEnum (stx : Syntax) : Except String MutEnumDecl := do
   return { name, constructors }
 
 private def reservedMutBuiltins : List String :=
-  ["hint", "alloc", "read", "write", "ptr_eq", "mut_ptr_eq"]
+  ["hint", "alloc", "read", "write", "ptr_eq", "mut_ptr_eq",
+   "alloc_slice", "slice_len", "slice_read", "slice_write", "slice_sub"]
 
 private partial def lowerMutFunction (decls : MutDeclarations) (stx : Syntax) :
     Except String (MutFunction Nat) := do
@@ -335,9 +362,8 @@ private partial def lowerMutFunction (decls : MutDeclarations) (stx : Syntax) :
       | .error msg => error := msg
     throw error
   let kind := stx.getKind
-  let isMutable := kind == ``mutStxMutFn || kind == ``mutStxNoMemoMutFn
-  let noMemoize := kind == ``mutStxNoMemoFn || kind == ``mutStxNoMemoMutFn
-  let offset := (if isMutable then 1 else 0) + (if noMemoize then 1 else 0)
+  let isMutable := kind == ``mutStxMutFn
+  let offset := if isMutable then 1 else 0
   let name ← readMutIdent stx[1 + offset]
   if reservedMutBuiltins.contains name then
     throw s!"'{name}' is a reserved Mutable Aiur built-in and cannot name a function"
@@ -367,7 +393,6 @@ private partial def lowerMutFunction (decls : MutDeclarations) (stx : Syntax) :
     result := ← lowerMutType stx[6 + offset]
     body := destructuring.foldr (fun (pattern, key) b => .letValue pattern (.var key) b) body
     isMutable
-    noMemoize
   }
 
 private def mutConstantOfExpr : MutExpr Nat → Except String (MutConstant Nat)
@@ -447,7 +472,8 @@ def prepareMutSource (source : String) : Except String String :=
 
 /-- Lower a parsed `aiur_mut_program` syntax tree without running `typecheck`. -/
 def lowerMutProgramSyntax (stx : Syntax) : Except String (MutProgram Nat) := do
-  let declarations := stx[0].getArgs.toList
+  let noMemoize := !stx[0].getArgs.isEmpty
+  let declarations := stx[1].getArgs.toList
   let enums ← (declarations.filter (·.getKind == ``mutStxEnumDecl)).mapM (fun d => lowerMutEnum d[0])
   (checkMutDeclarations enums).mapError toString
   return {
@@ -455,6 +481,7 @@ def lowerMutProgramSyntax (stx : Syntax) : Except String (MutProgram Nat) := do
     enums
     tables := ← (declarations.filter (·.getKind == ``mutStxTableDecl)).mapM (fun d => lowerMutTable d[0])
     maps := ← (declarations.filter (·.getKind == ``mutStxMapDecl)).mapM (fun d => lowerMutMap d[0])
+    noMemoize
   }
 
 /-- Lower and typecheck a parsed `aiur_mut_program` syntax tree. -/
@@ -496,6 +523,7 @@ private def quoteMutTy : MutTy → Lean.Expr
   | .enum name => mkApp (mkConst ``MutTy.enum) (toExpr name)
   | .ptr target => mkApp (mkConst ``MutTy.ptr) (quoteMutTy target)
   | .mutPtr target => mkApp (mkConst ``MutTy.mutPtr) (quoteMutTy target)
+  | .mutSlice target => mkApp (mkConst ``MutTy.mutSlice) (quoteMutTy target)
   | .tuple items => mkApp (mkConst ``MutTy.tuple) (quoteMutList (mkConst ``MutTy) (items.map quoteMutTy))
 
 private def quoteMutPattern : MutPattern Nat → Lean.Expr
@@ -524,6 +552,15 @@ private def quoteMutExpr : MutExpr Nat → Lean.Expr
   | .read pointer => mkApp2 (mkConst ``MutExpr.read) mutNatType (quoteMutExpr pointer)
   | .write pointer value => mkApp3 (mkConst ``MutExpr.write) mutNatType
       (quoteMutExpr pointer) (quoteMutExpr value)
+  | .allocSlice init len => mkApp3 (mkConst ``MutExpr.allocSlice) mutNatType
+      (quoteMutExpr init) (quoteMutExpr len)
+  | .sliceLen slice => mkApp2 (mkConst ``MutExpr.sliceLen) mutNatType (quoteMutExpr slice)
+  | .sliceRead slice index => mkApp3 (mkConst ``MutExpr.sliceRead) mutNatType
+      (quoteMutExpr slice) (quoteMutExpr index)
+  | .sliceWrite slice index value => mkApp4 (mkConst ``MutExpr.sliceWrite) mutNatType
+      (quoteMutExpr slice) (quoteMutExpr index) (quoteMutExpr value)
+  | .sliceSub slice start len => mkApp4 (mkConst ``MutExpr.sliceSub) mutNatType
+      (quoteMutExpr slice) (quoteMutExpr start) (quoteMutExpr len)
   | .hint type key channel => mkApp4 (mkConst ``MutExpr.hint) mutNatType
       (quoteMutTy type) (quoteMutExpr key) (toExpr channel)
   | .neg value => mkApp2 (mkConst ``MutExpr.neg) mutNatType (quoteMutExpr value)
@@ -563,8 +600,8 @@ private def quoteMutFunction (defn : MutFunction Nat) : Lean.Expr :=
   let paramType := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``String) (mkConst ``MutTy)
   let params := defn.params.map fun (name, type) =>
     mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``String) (mkConst ``MutTy) (toExpr name) (quoteMutTy type)
-  mkApp7 (mkConst ``MutFunction.mk) mutNatType (toExpr defn.name) (quoteMutList paramType params)
-    (quoteMutTy defn.result) (quoteMutExpr defn.body) (toExpr defn.isMutable) (toExpr defn.noMemoize)
+  mkApp6 (mkConst ``MutFunction.mk) mutNatType (toExpr defn.name) (quoteMutList paramType params)
+    (quoteMutTy defn.result) (quoteMutExpr defn.body) (toExpr defn.isMutable)
 
 private def quoteMutEnum (decl : MutEnumDecl) : Lean.Expr :=
   let constructors := decl.constructors.map fun ctor =>
@@ -584,6 +621,7 @@ private def quoteMutConstant : MutConstant Nat → Lean.Expr
         (args.map quoteMutConstant))
   | .ptr _ address => nomatch address
   | .mutPtr _ address => nomatch address
+  | .mutSlice _ base _ => nomatch base
 termination_by value => sizeOf value
 
 private def quoteMutTable (trace : MutTable Nat) : Lean.Expr :=
@@ -598,11 +636,12 @@ private def quoteMutMap (defn : MutMapDecl) : Lean.Expr :=
     (quoteMutTy defn.result) (toExpr defn.input) (toExpr defn.output)
 
 private def quoteMutProgram (program : MutProgram Nat) : Lean.Expr :=
-  mkApp5 (mkConst ``MutProgram.mk) mutNatType
+  mkApp6 (mkConst ``MutProgram.mk) mutNatType
     (quoteMutList (mkApp (mkConst ``MutFunction) mutNatType) (program.functions.map quoteMutFunction))
     (quoteMutList (mkConst ``MutEnumDecl) (program.enums.map quoteMutEnum))
     (quoteMutList (mkApp (mkConst ``MutTable) mutNatType) (program.tables.map quoteMutTable))
     (quoteMutList (mkConst ``MutMapDecl) (program.maps.map quoteMutMap))
+    (toExpr program.noMemoize)
 
 /-- Elaborate an embedded Mutable Aiur program `aiur_mut⟦ ... ⟧` directly to a checked `MutProgram Nat`. -/
 elab (name := aiurMutEmbedded) "aiur_mut⟦" prog:aiur_mut_program "⟧" : term => do
@@ -774,141 +813,155 @@ private theorem sampleProg_find_counter_swap [Field F] :
     MutExpr.map, MutPattern.map, MutProgram.findFunction?]
 
 private theorem evalExprWith_let [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {pat : MutPattern F} {val body : MutExpr F} {s s1 : MutStore F}
     {v : MutSourceValue F} {bs : MutEnvironment F Nat}
-    (hval : evalExprWith p h locals fuel val s = .ok (v, s1))
+    (hval : evalExprWith p h natDec locals fuel val s = .ok (v, s1))
     (hpat : pat.bindings v = some bs) :
-    evalExprWith p h locals (fuel + 1) (.letValue pat val body) s =
-      evalExprWith p h (bs ++ locals) fuel body s1 := by
+    evalExprWith p h natDec locals (fuel + 1) (.letValue pat val body) s =
+      evalExprWith p h natDec (bs ++ locals) fuel body s1 := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hval, hpat]
 
 private theorem evalExprWith_var [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {name k : String} {v : MutSourceValue F} {s : MutStore F}
     (hfind : locals.find? (·.1 == name) = some (k, v)) :
-    evalExprWith p h locals (fuel + 1) (.var name) s = .ok (v, s) := by
+    evalExprWith p h natDec locals (fuel + 1) (.var name) s = .ok (v, s) := by
   simp only [evalExprWith, hfind, pure, StateT.pure, Except.pure]
 
 private theorem evalExprWith_literal [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {c : F} {s : MutStore F} :
-    evalExprWith p h locals (fuel + 1) (.literal c) s = .ok (.field c, s) := rfl
+    evalExprWith p h natDec locals (fuel + 1) (.literal c) s = .ok (.field c, s) := rfl
 
 private theorem evalExprWith_unit [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {s : MutStore F} :
-    evalExprWith p h locals (fuel + 1) (.tuple []) s = .ok (.tuple [], s) := rfl
+    evalExprWith p h natDec locals (fuel + 1) (.tuple []) s = .ok (.tuple [], s) := rfl
 
 private theorem evalExprWith_alloc [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {e : MutExpr F} {s : MutStore F} {v : MutSourceValue F} {ty : MutTy}
     {heap : MutHeap F} {ram : MutRam F}
-    (he : evalExprWith p h locals fuel e s = .ok (v, (heap, ram)))
+    (he : evalExprWith p h natDec locals fuel e s = .ok (v, (heap, ram)))
     (ht : v.type = ty) :
-    evalExprWith p h locals (fuel + 1) (.alloc e) s =
+    evalExprWith p h natDec locals (fuel + 1) (.alloc e) s =
       .ok (.mutPtr ty ram.length, (heap, ram ++ [v])) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, he]
   rw [← ht]
   rfl
 
 private theorem evalExprWith_read [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {e : MutExpr F} {s : MutStore F} {ptr v : MutSourceValue F}
     {heap : MutHeap F} {ram : MutRam F}
-    (he : evalExprWith p h locals fuel e s = .ok (ptr, (heap, ram)))
+    (he : evalExprWith p h natDec locals fuel e s = .ok (ptr, (heap, ram)))
     (hr : readRam ram ptr = .ok v) :
-    evalExprWith p h locals (fuel + 1) (.read e) s = .ok (v, (heap, ram)) := by
+    evalExprWith p h natDec locals (fuel + 1) (.read e) s = .ok (v, (heap, ram)) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, he]
   have hget : (get : MutEvaluation F (MutStore F)) (heap, ram) = .ok ((heap, ram), (heap, ram)) := rfl
   rw [hget]; simp only []; rw [hr]; rfl
 
 private theorem evalExprWith_write [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {pe ve : MutExpr F} {s s1 : MutStore F} {ptr v : MutSourceValue F}
     {heap : MutHeap F} {ram ram' : MutRam F}
-    (hp : evalExprWith p h locals fuel pe s = .ok (ptr, s1))
-    (hv : evalExprWith p h locals fuel ve s1 = .ok (v, (heap, ram)))
+    (hp : evalExprWith p h natDec locals fuel pe s = .ok (ptr, s1))
+    (hv : evalExprWith p h natDec locals fuel ve s1 = .ok (v, (heap, ram)))
     (hw : writeRam ram ptr v = .ok ram') :
-    evalExprWith p h locals (fuel + 1) (.write pe ve) s = .ok (.tuple [], (heap, ram')) := by
+    evalExprWith p h natDec locals (fuel + 1) (.write pe ve) s = .ok (.tuple [], (heap, ram')) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hp, hv]
   have hget : (get : MutEvaluation F (MutStore F)) (heap, ram) = .ok ((heap, ram), (heap, ram)) := rfl
   rw [hget]; simp only []; rw [hw]; rfl
 
 private theorem evalExprWith_mutPtrEq [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {le re : MutExpr F} {s s1 : MutStore F} {lv rv v : MutSourceValue F}
     {heap : MutHeap F} {ram : MutRam F}
-    (hl : evalExprWith p h locals fuel le s = .ok (lv, s1))
-    (hr : evalExprWith p h locals fuel re s1 = .ok (rv, (heap, ram)))
+    (hl : evalExprWith p h natDec locals fuel le s = .ok (lv, s1))
+    (hr : evalExprWith p h natDec locals fuel re s1 = .ok (rv, (heap, ram)))
     (heq : evalMutPtrEq ram lv rv = .ok v) :
-    evalExprWith p h locals (fuel + 1) (.mutPtrEq le re) s = .ok (v, (heap, ram)) := by
+    evalExprWith p h natDec locals (fuel + 1) (.mutPtrEq le re) s = .ok (v, (heap, ram)) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hl, hr]
   have hget : (get : MutEvaluation F (MutStore F)) (heap, ram) = .ok ((heap, ram), (heap, ram)) := rfl
   rw [hget]; simp only []; rw [heq]; rfl
 
 private theorem evalExprWith_assertEq [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {a : Aiur.Assertion} {le re : MutExpr F} {s s1 s2 : MutStore F}
     {lv rv v : MutSourceValue F}
-    (hl : evalExprWith p h locals fuel le s = .ok (lv, s1))
-    (hr : evalExprWith p h locals fuel re s1 = .ok (rv, s2))
+    (hl : evalExprWith p h natDec locals fuel le s = .ok (lv, s1))
+    (hr : evalExprWith p h natDec locals fuel re s1 = .ok (rv, s2))
     (ha : evalAssertEq a lv rv = .ok v) :
-    evalExprWith p h locals (fuel + 1) (.assertEq a le re) s = .ok (v, s2) := by
+    evalExprWith p h natDec locals (fuel + 1) (.assertEq a le re) s = .ok (v, s2) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hl, hr]
   rw [ha]; rfl
 
 private theorem evalExprWith_binary [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {op : Aiur.BinOp} {le re : MutExpr F} {s s1 s2 : MutStore F}
     {lv rv v : MutSourceValue F}
-    (hl : evalExprWith p h locals fuel le s = .ok (lv, s1))
-    (hr : evalExprWith p h locals fuel re s1 = .ok (rv, s2))
+    (hl : evalExprWith p h natDec locals fuel le s = .ok (lv, s1))
+    (hr : evalExprWith p h natDec locals fuel re s1 = .ok (rv, s2))
     (hb : evalBinOp op lv rv = .ok v) :
-    evalExprWith p h locals (fuel + 1) (.binary op le re) s = .ok (v, s2) := by
+    evalExprWith p h natDec locals (fuel + 1) (.binary op le re) s = .ok (v, s2) := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hl, hr]
   rw [hb]; rfl
 
 private theorem evalExprWith_construct1 [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {en cn : String} {e : MutExpr F} {s s1 : MutStore F} {v : MutSourceValue F}
-    (he : evalExprWith p h locals fuel e s = .ok (v, s1)) :
-    evalExprWith p h locals (fuel + 1) (.construct en cn [e]) s =
+    (he : evalExprWith p h natDec locals fuel e s = .ok (v, s1)) :
+    evalExprWith p h natDec locals (fuel + 1) (.construct en cn [e]) s =
       .ok (.construct en cn [v], s1) := by
   simp only [evalExprWith, List.mapM_cons, List.mapM_nil, bind, StateT.bind, Except.bind,
     pure, StateT.pure, Except.pure, he]
 
 private theorem evalExprWith_tuple2 [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {e1 e2 : MutExpr F} {s s1 s2 : MutStore F} {v1 v2 : MutSourceValue F}
-    (h1 : evalExprWith p h locals fuel e1 s = .ok (v1, s1))
-    (h2 : evalExprWith p h locals fuel e2 s1 = .ok (v2, s2)) :
-    evalExprWith p h locals (fuel + 1) (.tuple [e1, e2]) s =
+    (h1 : evalExprWith p h natDec locals fuel e1 s = .ok (v1, s1))
+    (h2 : evalExprWith p h natDec locals fuel e2 s1 = .ok (v2, s2)) :
+    evalExprWith p h natDec locals (fuel + 1) (.tuple [e1, e2]) s =
       .ok (.tuple [v1, v2], s2) := by
   simp only [evalExprWith, List.mapM_cons, List.mapM_nil, bind, StateT.bind, Except.bind,
     pure, StateT.pure, Except.pure, h1, h2]
 
 private theorem evalExprWith_call2 [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {name : String} {e1 e2 : MutExpr F} {s s1 s2 : MutStore F}
     {v1 v2 : MutSourceValue F} {bs : MutEnvironment F Nat} {body : MutExpr F}
-    (h1 : evalExprWith p h locals fuel e1 s = .ok (v1, s1))
-    (h2 : evalExprWith p h locals fuel e2 s1 = .ok (v2, s2))
+    (h1 : evalExprWith p h natDec locals fuel e1 s = .ok (v1, s1))
+    (h2 : evalExprWith p h natDec locals fuel e2 s1 = .ok (v2, s2))
     (hprep : prepareCall p name [v1, v2] = .ok (bs, body)) :
-    evalExprWith p h locals (fuel + 1) (.call name [e1, e2]) s =
-      evalExprWith p h bs fuel body s2 := by
+    evalExprWith p h natDec locals (fuel + 1) (.call name [e1, e2]) s =
+      evalExprWith p h natDec bs fuel body s2 := by
   simp only [evalExprWith, List.mapM_cons, List.mapM_nil, bind, StateT.bind, Except.bind,
     pure, StateT.pure, Except.pure, h1, h2]
   rw [hprep]; rfl
 
 private theorem evalExprWith_match [Field F] [DecidableEq F]
-    {p : MutProgram F} {h : MutHintProvider F p.enums} {locals : MutEnvironment F Nat}
+    {p : MutProgram F} {h : MutHintProvider F p.enums} {natDec : MutNatDecoder F}
+    {locals : MutEnvironment F Nat}
     {fuel : Nat} {sc : MutExpr F} {arms : List (MutPattern F × MutExpr F)}
     {s s1 : MutStore F} {v : MutSourceValue F} {bs : MutEnvironment F Nat} {body : MutExpr F}
-    (hsc : evalExprWith p h locals fuel sc s = .ok (v, s1))
+    (hsc : evalExprWith p h natDec locals fuel sc s = .ok (v, s1))
     (harm : selectArm v arms = some (bs, body)) :
-    evalExprWith p h locals (fuel + 1) (.matchValue sc arms) s =
-      evalExprWith p h (bs ++ locals) fuel body s1 := by
+    evalExprWith p h natDec locals (fuel + 1) (.matchValue sc arms) s =
+      evalExprWith p h natDec (bs ++ locals) fuel body s1 := by
   simp only [evalExprWith, bind, StateT.bind, Except.bind, hsc, harm]
 
 private theorem bindings_bind [DecidableEq F] (name : String) (v : MutValue F A) :
@@ -920,15 +973,15 @@ private theorem bindings_wildcard [DecidableEq F] (v : MutValue F A) :
   simp [MutPattern.bindings]
 
 private theorem prepareCall_two [DecidableEq F] {p : MutProgram F} {name p1 p2 : String}
-    {t1 t2 res : MutTy} {body : MutExpr F} {isMut noMemo : Bool} {v1 v2 : MutSourceValue F}
-    (hfn : p.findFunction? name = some ⟨name, [(p1, t1), (p2, t2)], res, body, isMut, noMemo⟩)
+    {t1 t2 res : MutTy} {body : MutExpr F} {isMut : Bool} {v1 v2 : MutSourceValue F}
+    (hfn : p.findFunction? name = some ⟨name, [(p1, t1), (p2, t2)], res, body, isMut⟩)
     (ht1 : v1.type = t1) (hw1 : v1.wellFormed p.enums = true)
     (ht2 : v2.type = t2) (hw2 : v2.wellFormed p.enums = true) :
     prepareCall p name [v1, v2] = .ok ([(p1, v1), (p2, v2)], body) := by
   simp [prepareCall, hfn, ht1, hw1, ht2, hw2, bind, Except.bind, pure, Except.pure]
 
 private theorem sampleProg_eval_swap [Field F] [DecidableEq F] (x y : F) (fuel : Nat) :
-    evalExprWith (sampleProg F) MutHintProvider.unavailable
+    evalExprWith (sampleProg F) MutHintProvider.unavailable MutNatDecoder.none
       [("a", .mutPtr .field 0), ("b", .mutPtr .field 1)] (fuel + 6)
       (.letValue (.bind "va") (.read (.var "a"))
         (.letValue (.bind "vb") (.read (.var "b"))
@@ -947,7 +1000,7 @@ private theorem sampleProg_eval_swap [Field F] [DecidableEq F] (x y : F) (fuel :
   exact evalExprWith_unit
 
 private theorem sampleProg_eval_bump [Field F] [DecidableEq F] (x y d : F) (fuel : Nat) :
-    evalExprWith (sampleProg F) MutHintProvider.unavailable
+    evalExprWith (sampleProg F) MutHintProvider.unavailable MutNatDecoder.none
       [("p", .mutPtr .field 0), ("s", .construct "Step" "Add" [.field d])] (fuel + 7)
       (.letValue (.bind "cur") (.read (.var "p"))
         (.letValue (.bind "next")
@@ -983,7 +1036,7 @@ private theorem eval_of_steps [Field F] [DecidableEq F] {p : MutProgram F}
     (htc : typecheck p = .ok ())
     (hentry : checkEntry p name = .ok ())
     (hprep : prepareCall p name args = .ok (locals, body))
-    (heval : evalExprWith p MutHintProvider.unavailable locals fuel body ([], []) = .ok (res, st)) :
+    (heval : evalExprWith p MutHintProvider.unavailable MutNatDecoder.none locals fuel body ([], []) = .ok (res, st)) :
     eval p name args fuel = .ok res := by
   simp only [eval, run, htc, hentry, hprep, heval, bind, Except.bind, Except.map]
 
@@ -1007,7 +1060,7 @@ theorem sampleCounterSwap_eval [Field F] [DecidableEq F] (x y : F) :
     (by simp [sampleProg_enums, MutValue.wellFormed, MutDeclarations.findConstructor?,
           MutDeclarations.findEnum?, MutValue.type])
   have hBody :
-      evalExprWith (sampleProg F) MutHintProvider.unavailable
+      evalExprWith (sampleProg F) MutHintProvider.unavailable MutNatDecoder.none
         [("x", .field x), ("y", .field y)] 20
         (.letValue (.bind "a") (.alloc (.var "x"))
           (.letValue (.bind "b") (.alloc (.var "y"))
@@ -1102,11 +1155,13 @@ private def sampleAllSyntaxStr : MutProgram Nat := aiur_mut% "
 example : sampleAllSyntax = sampleAllSyntaxStr := rfl
 
 private def sampleNoMemo : MutProgram Nat := aiur_mut⟦
-  no_memo fn fast_square(x: Field) -> Field {
+  no_memo;
+
+  fn fast_square(x: Field) -> Field {
     x * x
   }
 
-  no_memo mut fn fast_bump(x: Field) -> Field {
+  mut fn fast_bump(x: Field) -> Field {
     let p = alloc(x);
     write(p, fast_square(read(p)));
     read(p)
@@ -1114,11 +1169,13 @@ private def sampleNoMemo : MutProgram Nat := aiur_mut⟦
 ⟧
 
 private def sampleNoMemoStr : MutProgram Nat := aiur_mut% "
-  no_memo fn fast_square(x: Field) -> Field {
+  no_memo;
+
+  fn fast_square(x: Field) -> Field {
     x * x
   }
 
-  no_memo mut fn fast_bump(x: Field) -> Field {
+  mut fn fast_bump(x: Field) -> Field {
     let p = alloc(x);
     write(p, fast_square(read(p)));
     read(p)
@@ -1128,7 +1185,48 @@ private def sampleNoMemoStr : MutProgram Nat := aiur_mut% "
 example : sampleNoMemo = sampleNoMemoStr := rfl
 
 example :
-    sampleNoMemo.functions.map (fun f => (f.name, f.isMutable, f.noMemoize)) =
-      [("fast_square", false, true), ("fast_bump", true, true)] := rfl
+    sampleNoMemo.noMemoize = true ∧
+    sampleNoMemo.functions.map (fun f => (f.name, f.isMutable)) =
+      [("fast_square", false), ("fast_bump", true)] := ⟨rfl, rfl⟩
+
+private def sampleSlice : MutProgram Nat := aiur_mut⟦
+  fn pure_len(s: &mut [Field]) -> Field {
+    let tail = slice_sub(s, 1, slice_len(s) - 1);
+    slice_len(tail)
+  }
+
+  fn unbox_slice(p: &&mut [Field]) -> &mut [Field] {
+    *p
+  }
+
+  mut fn slice_demo(x: Field, y: Field) -> (Field, Field) {
+    let s = alloc_slice(x, 3);
+    slice_write(s, 1, y);
+    let sub = slice_sub(unbox_slice(&s), 1, 2);
+    let first = slice_read(sub, 0);
+    (first, pure_len(s))
+  }
+⟧
+
+private def sampleSliceStr : MutProgram Nat := aiur_mut% "
+  fn pure_len(s: &mut [Field]) -> Field {
+    let tail = slice_sub(s, 1, slice_len(s) - 1);
+    slice_len(tail)
+  }
+
+  fn unbox_slice(p: &&mut [Field]) -> &mut [Field] {
+    *p
+  }
+
+  mut fn slice_demo(x: Field, y: Field) -> (Field, Field) {
+    let s = alloc_slice(x, 3);
+    slice_write(s, 1, y);
+    let sub = slice_sub(unbox_slice(&s), 1, 2);
+    let first = slice_read(sub, 0);
+    (first, pure_len(s))
+  }
+"
+
+example : sampleSlice = sampleSliceStr := rfl
 
 end Aiur.Mutable

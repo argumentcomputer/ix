@@ -3,16 +3,22 @@ import Aiur.Mutable.Memory
 import Aiur.Scalar.Circuit.Basic
 import Aiur.Scalar.Circuit.CompileFacts
 import Aiur.Mutable.Circuit.Telescoping
+import Aiur.Mutable.Circuit.Slice
+
+set_option backward.do.legacy false
 
 /-! # Mutable Aiur Circuit IR (`Aiur.Mutable.Circuit.Basic`)
 
 Core circuit structures for Mutable Aiur, extending the immutable Aiur circuit IR with:
 - Timestamp-carrying mutable call messages (`MutMessage`, `MutSend`),
 - Offline-checked mutable RAM operations (`RamOpKind`, `RamOp`, `RamOpEval`),
-- 48-bit 3-limb timestamp difference range checks (`TsRangeCheck`),
+- 48-bit 3-limb timestamp difference range checks (`TsRangeCheck`) and general
+  48-bit 3-limb `<RANGE16>` bounds checks (`Range48Check`),
+- `<SLICE_INIT:w>` bulk slice allocation operations (`SliceInitOp`, `SliceInitOpEval`),
 - Chronologically ordered mutable event trees (`MutEvent`) flattening into
-  `Telescoping.MutStep`s and active `RamOp`s in exact evaluation order,
-- Activation padding (`MutChip.activate`) fixing mutable receive multiplicity to `active`.
+  `Telescoping.MutStep`s, active `RamOp`s, and active `SliceInitOp`s in exact evaluation order,
+- Activation padding (`MutChip.activate`, `MutSystem.activate`) fixing receive multiplicity
+  to `active` for mutable chips and for all chips when global `system.noMemoize = true`.
 -/
 
 namespace Aiur.Mutable
@@ -311,24 +317,168 @@ theorem TsRangeCheck.valid_of_nat_diff [Field F] {a : Var → F} {chk : TsRangeC
       linear_combination this
     linear_combination hcast
 
+/-- General 48-bit 3×16-bit `<RANGE16>` range check: when `enable ≠ 0`, `limbs = [l0, l1, l2]`
+each lie in `[0, 65536)` and `value = l0 + 2^16 * l1 + 2^32 * l2`. -/
+structure Range48Check (F : Type) where
+  value : ArithExpr F
+  limbs : List Var
+  enable : ArithExpr F
+  deriving Repr, BEq
+
+def Range48Check.inBounds (numVars : Nat) (chk : Range48Check F) : Bool :=
+  chk.value.inBounds numVars &&
+  chk.limbs.all (· < numVars) &&
+  chk.enable.inBounds numVars
+
+theorem Range48Check.inBounds_mono {chk : Range48Check F} {before after : Nat}
+    (h : before ≤ after) (hb : chk.inBounds before = true) :
+    chk.inBounds after = true := by
+  simp only [Range48Check.inBounds, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hb ⊢
+  exact ⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono h hb.1.1,
+    fun v hm => lt_of_lt_of_le (hb.1.2 v hm) h⟩,
+    Scalar.Circuit.ArithExpr.inBounds_mono h hb.2⟩
+
+/-- Validity of a 48-bit 3-limb range check under assignment `a`: whenever `enable ≠ 0`,
+`limbs` has 3 16-bit limbs summing to `value`. -/
+def Range48Check.Valid [Field F] (a : Var → F) (chk : Range48Check F) : Prop :=
+  chk.enable.denote a ≠ 0 →
+    (∀ v ∈ chk.limbs, ∃ n : Nat, n < 2 ^ 16 ∧ a v = (n : F)) ∧
+    match chk.limbs with
+    | [l0, l1, l2] =>
+        chk.value.denote a =
+          a l0 + ((2 ^ 16 : Nat) : F) * a l1 + ((2 ^ 32 : Nat) : F) * a l2
+    | _ => False
+
+/-- Any enabled valid `Range48Check` certifies `Slice.InRange48 F (chk.value.denote a)`. -/
+theorem Range48Check.valid_implies_inRange48 [Field F] {a : Var → F} {chk : Range48Check F}
+    (hvalid : chk.Valid a) (hen : chk.enable.denote a ≠ 0) :
+    Slice.InRange48 F (chk.value.denote a) := by
+  obtain ⟨hbound, hmatch⟩ := hvalid hen
+  rcases hlimbs : chk.limbs with _ | ⟨l0, _ | ⟨l1, _ | ⟨l2, _ | rest⟩⟩⟩
+  · simp [hlimbs] at hmatch
+  · simp [hlimbs] at hmatch
+  · simp [hlimbs] at hmatch
+  · simp only [hlimbs] at hbound hmatch
+    obtain ⟨n0, hn0, hl0⟩ := hbound l0 (by simp)
+    obtain ⟨n1, hn1, hl1⟩ := hbound l1 (by simp)
+    obtain ⟨n2, hn2, hl2⟩ := hbound l2 (by simp)
+    refine ⟨n0, n1, n2, by omega, by omega, by omega, ?_⟩
+    rw [hmatch, hl0, hl1, hl2]
+    push_cast
+    norm_num
+  · simp [hlimbs] at hmatch
+
+/-- Completeness helper: any natural value `val < 2^48` decomposed into 3 16-bit limbs
+satisfies `Range48Check.Valid`. -/
+theorem Range48Check.valid_of_nat [Field F] {a : Var → F} {chk : Range48Check F}
+    {l0 l1 l2 : Var} {val : Nat}
+    (hlimbs : chk.limbs = [l0, l1, l2])
+    (hval : chk.value.denote a = (val : F))
+    (hsmall : val < 2 ^ 48)
+    (hl0 : a l0 = ((val % 2 ^ 16 : Nat) : F))
+    (hl1 : a l1 = (((val / 2 ^ 16) % 2 ^ 16 : Nat) : F))
+    (hl2 : a l2 = ((val / 2 ^ 32 : Nat) : F)) :
+    chk.Valid a := by
+  intro _
+  rw [hlimbs]
+  dsimp only
+  refine ⟨?_, ?_⟩
+  · intro v hv
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl | rfl
+    · exact ⟨val % 2 ^ 16, by omega, hl0⟩
+    · exact ⟨(val / 2 ^ 16) % 2 ^ 16, by omega, hl1⟩
+    · exact ⟨val / 2 ^ 32, by omega, hl2⟩
+  · rw [hval, hl0, hl1, hl2]
+    have hnat : val = val % 2 ^ 16 +
+        2 ^ 16 * ((val / 2 ^ 16) % 2 ^ 16) +
+        2 ^ 32 * (val / 2 ^ 32) := by omega
+    have hcast := congrArg (fun n : Nat => (n : F)) hnat
+    push_cast at hcast
+    linear_combination hcast
+
+/-- Canonical channel name for `<SLICE_INIT:w>` segments in `Telescoping` call claims. -/
+def sliceInitChannel (w : Nat) : String :=
+  s!"<SLICE_INIT:{w}>"
+
+/-- Symbolic `<SLICE_INIT:w>` operation emitted by `.allocSlice` when `len ≠ 0`. -/
+structure SliceInitOp (F : Type) where
+  width : Nat
+  tIn : ArithExpr F
+  len : ArithExpr F
+  init : MutWireValue (ArithExpr F)
+  base : ArithExpr F
+  tOut : ArithExpr F
+  enable : ArithExpr F
+  deriving Repr, BEq
+
+def SliceInitOp.inBounds (numVars : Nat) (op : SliceInitOp F) : Bool :=
+  op.tIn.inBounds numVars &&
+  op.len.inBounds numVars &&
+  op.init.words.all (ArithExpr.inBounds numVars) &&
+  op.base.inBounds numVars &&
+  op.tOut.inBounds numVars &&
+  op.enable.inBounds numVars
+
+theorem SliceInitOp.inBounds_mono {op : SliceInitOp F} {before after : Nat}
+    (h : before ≤ after) (hb : op.inBounds before = true) :
+    op.inBounds after = true := by
+  simp only [SliceInitOp.inBounds, Bool.and_eq_true, List.all_eq_true] at hb ⊢
+  exact ⟨⟨⟨⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono h hb.1.1.1.1.1,
+    Scalar.Circuit.ArithExpr.inBounds_mono h hb.1.1.1.1.2⟩,
+    fun p hm => Scalar.Circuit.ArithExpr.inBounds_mono h (hb.1.1.1.2 p hm)⟩,
+    Scalar.Circuit.ArithExpr.inBounds_mono h hb.1.1.2⟩,
+    Scalar.Circuit.ArithExpr.inBounds_mono h hb.1.2⟩,
+    Scalar.Circuit.ArithExpr.inBounds_mono h hb.2⟩
+
+/-- Concrete evaluated `<SLICE_INIT:w>` operation under a row assignment. -/
+structure SliceInitOpEval (F : Type) where
+  width : Nat
+  tIn : F
+  len : F
+  init : MutWireValue F
+  base : F
+  tOut : F
+  deriving Repr, BEq, DecidableEq
+
+def SliceInitOp.eval [Field F] (op : SliceInitOp F) (a : Var → F) : SliceInitOpEval F :=
+  { width := op.width
+    tIn := op.tIn.denote a
+    len := op.len.denote a
+    init := op.init.map (ArithExpr.denote a)
+    base := op.base.denote a
+    tOut := op.tOut.denote a }
+
+def SliceInitOp.callPayload [Field F] (op : SliceInitOp F) (a : Var → F) : MutCallPayload F :=
+  (sliceInitChannel op.width,
+   [⟨.field, [op.len.denote a]⟩, op.init.map (ArithExpr.denote a)],
+   ⟨.field, [op.base.denote a]⟩)
+
+def SliceInitOp.callClaim [Field F] (op : SliceInitOp F) (a : Var → F) :
+    Telescoping.CallClaim (MutCallPayload F) F :=
+  ⟨op.callPayload a, op.tIn.denote a, op.tOut.denote a⟩
+
 /-- Chronologically ordered trace of mutable operations recorded by the compiler in exact
 source evaluation order. -/
 inductive MutEvent (F : Type) where
   | ram (op : RamOp F)
   | call (send : MutSend F)
+  | sliceInit (op : SliceInitOp F)
   | choice (arms : List (ArithExpr F × List (MutEvent F)))
   deriving Repr
 
-/-- A single flattened active mutable event (either a RAM operation or a mutable call). -/
+/-- A single flattened active mutable event (RAM operation, mutable call, or `<SLICE_INIT:w>`). -/
 inductive ActiveEvent (F : Type) where
   | ram (op : RamOp F)
   | call (send : MutSend F)
+  | sliceInit (op : SliceInitOp F)
   deriving Repr
 
 mutual
   def MutEvent.inBounds (numVars : Nat) : MutEvent F → Bool
     | .ram op => op.inBounds numVars
     | .call send => send.inBounds numVars && send.timing.isSome
+    | .sliceInit op => op.inBounds numVars
     | .choice arms => MutEvent.armsInBounds numVars arms
   termination_by e => sizeOf e
 
@@ -372,6 +522,9 @@ mutual
     | call send =>
         simp only [MutEvent.inBounds, Bool.and_eq_true] at hb ⊢
         exact ⟨MutSend.inBounds_mono h hb.1, hb.2⟩
+    | sliceInit op =>
+        simp only [MutEvent.inBounds] at hb ⊢
+        exact SliceInitOp.inBounds_mono h hb
     | choice arms =>
         simp only [MutEvent.inBounds] at hb ⊢
         exact MutEvent.armsInBounds_mono h hb
@@ -406,6 +559,7 @@ mutual
       MutEvent F → List (ActiveEvent F)
     | .ram op => if op.enable.denote a = 1 then [.ram op] else []
     | .call send => if send.enable.denote a = 1 then [.call send] else []
+    | .sliceInit op => if op.enable.denote a ≠ 0 then [.sliceInit op] else []
     | .choice arms => MutEvent.activeEventsArms a arms
   termination_by e => sizeOf e
 
@@ -443,7 +597,10 @@ theorem MutEvent.activeEvents_append [Field F] [DecidableEq F] (a : Var → F)
   | cons x xs ih => simp [ih, List.append_assoc]
 
 mutual
-  /-- Flatten one mutable event into `Telescoping.MutStep`s for enabled operations. -/
+  /-- Flatten one mutable event into `Telescoping.MutStep`s for enabled operations.
+  Enabled `.sliceInit` operations emit a `Telescoping.MutStep.mutCall` on
+  `sliceInitChannel op.width`, so `<SLICE_INIT:w>` segments enter `Telescoping`
+  directly as leaf `ActiveMutRow`s with zero changes to `Telescoping.lean`. -/
   def MutEvent.activeStepsOf [Field F] [DecidableEq F] (a : Var → F) :
       MutEvent F → List (Telescoping.MutStep (MutCallPayload F) F)
     | .ram op => if op.enable.denote a = 1 then [.ramTick (op.curTs.denote a)] else []
@@ -453,6 +610,8 @@ mutual
           | some claim => [.mutCall claim]
           | none => []
         else []
+    | .sliceInit op =>
+        if op.enable.denote a ≠ 0 then [.mutCall (op.callClaim a)] else []
     | .choice arms => MutEvent.activeStepsArms a arms
   termination_by e => sizeOf e
 
@@ -496,6 +655,7 @@ mutual
       MutEvent F → List (RamOp F)
     | .ram op => if op.enable.denote a = 1 then [op] else []
     | .call _ => []
+    | .sliceInit _ => []
     | .choice arms => MutEvent.activeRamOpsArms a arms
   termination_by e => sizeOf e
 
@@ -533,6 +693,50 @@ theorem MutEvent.activeRamOps_append [Field F] [DecidableEq F] (a : Var → F)
   | cons x xs ih => simp [ih, List.append_assoc]
 
 mutual
+  /-- Flatten one mutable event into its enabled `SliceInitOp`s in evaluation order. -/
+  def MutEvent.activeSliceInitsOf [Field F] [DecidableEq F] (a : Var → F) :
+      MutEvent F → List (SliceInitOp F)
+    | .ram _ => []
+    | .call _ => []
+    | .sliceInit op => if op.enable.denote a ≠ 0 then [op] else []
+    | .choice arms => MutEvent.activeSliceInitsArms a arms
+  termination_by e => sizeOf e
+
+  /-- Flatten a list of mutable events into enabled `SliceInitOp`s in evaluation order. -/
+  def MutEvent.activeSliceInits [Field F] [DecidableEq F] (a : Var → F) :
+      List (MutEvent F) → List (SliceInitOp F)
+    | [] => []
+    | e :: es => e.activeSliceInitsOf a ++ MutEvent.activeSliceInits a es
+  termination_by es => sizeOf es
+
+  def MutEvent.activeSliceInitsArms [Field F] [DecidableEq F] (a : Var → F) :
+      List (ArithExpr F × List (MutEvent F)) → List (SliceInitOp F)
+    | [] => []
+    | (sel, evs) :: rest =>
+        (if sel.denote a = 1 then MutEvent.activeSliceInits a evs else []) ++
+          MutEvent.activeSliceInitsArms a rest
+  termination_by arms => sizeOf arms
+end
+
+@[simp] theorem MutEvent.activeSliceInits_nil [Field F] [DecidableEq F] (a : Var → F) :
+    MutEvent.activeSliceInits a [] = [] := by
+  simp [MutEvent.activeSliceInits]
+
+@[simp] theorem MutEvent.activeSliceInits_cons [Field F] [DecidableEq F] (a : Var → F)
+    (e : MutEvent F) (es : List (MutEvent F)) :
+    MutEvent.activeSliceInits a (e :: es) =
+      e.activeSliceInitsOf a ++ MutEvent.activeSliceInits a es := by
+  simp [MutEvent.activeSliceInits]
+
+theorem MutEvent.activeSliceInits_append [Field F] [DecidableEq F] (a : Var → F)
+    (xs ys : List (MutEvent F)) :
+    MutEvent.activeSliceInits a (xs ++ ys) =
+      MutEvent.activeSliceInits a xs ++ MutEvent.activeSliceInits a ys := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih => simp [ih, List.append_assoc]
+
+mutual
   theorem MutEvent.activeStepsOf_ramTicks [Field F] [DecidableEq F] (a : Var → F) (e : MutEvent F) :
       (e.activeStepsOf a).filterMap Telescoping.MutStep.ramTimestamp? =
         (e.activeRamOpsOf a).map (fun op => op.curTs.denote a) := by
@@ -545,6 +749,9 @@ mutual
         split
         · cases send.callClaim? a <;> simp [Telescoping.MutStep.ramTimestamp?]
         · simp
+    | sliceInit op =>
+        simp only [MutEvent.activeStepsOf, MutEvent.activeRamOpsOf]
+        split <;> simp [Telescoping.MutStep.ramTimestamp?]
     | choice arms =>
         simp only [MutEvent.activeStepsOf, MutEvent.activeRamOpsOf]
         exact MutEvent.activeStepsArms_ramTicks a arms
@@ -606,11 +813,12 @@ theorem validSteps_append {Msg F : Type} [Add F] [One F] {cur mid fin : F}
           exact ⟨hin, ih hrest⟩
 
 /-- A compiled Mutable Aiur function chip. Pure functions have `isMutable = false`,
-`tIn = none`, `tOut = none`, `ramOps = []`, `tsChecks = []`, and `events = []`. -/
+`tIn = none`, `tOut = none`, `ramOps = []`, `tsChecks = []`, `sliceInits = []`, and
+`events = []` (pure functions may still carry `rangeChecks` from `.sliceSub`).
+Global `noMemoize` lives on `MutSystem`. -/
 structure MutChip (F : Type) where
   name : String
   isMutable : Bool
-  noMemoize : Bool := false
   inputs : List (MutWireValue Var)
   output : MutWireValue (ArithExpr F)
   tIn : Option Var
@@ -621,6 +829,8 @@ structure MutChip (F : Type) where
   memory : List (MutMemoryLookup F)
   ramOps : List (RamOp F)
   tsChecks : List (TsRangeCheck F)
+  rangeChecks : List (Range48Check F) := []
+  sliceInits : List (SliceInitOp F) := []
   events : List (MutEvent F)
   deriving Repr
 
@@ -630,14 +840,16 @@ def MutChip.wellFormed (chip : MutChip F) : Bool :=
   (match chip.isMutable, chip.tIn, chip.tOut with
    | true, some v, some e => decide (v < chip.numVars) && e.inBounds chip.numVars
    | false, none, none =>
-       chip.ramOps.isEmpty && chip.tsChecks.isEmpty && chip.events.isEmpty &&
-       chip.sends.all (fun s => s.timing.isNone)
+       chip.ramOps.isEmpty && chip.tsChecks.isEmpty && chip.sliceInits.isEmpty &&
+       chip.events.isEmpty && chip.sends.all (fun s => s.timing.isNone)
    | _, _, _ => false) &&
   chip.constraints.all (ArithExpr.inBounds chip.numVars) &&
   chip.sends.all (MutSend.inBounds chip.numVars) &&
   chip.memory.all (MutMemoryLookup.inBounds chip.numVars) &&
   chip.ramOps.all (RamOp.inBounds chip.numVars) &&
   chip.tsChecks.all (TsRangeCheck.inBounds chip.numVars) &&
+  chip.rangeChecks.all (Range48Check.inBounds chip.numVars) &&
+  chip.sliceInits.all (SliceInitOp.inBounds chip.numVars) &&
   MutEvent.listInBounds chip.numVars chip.events
 
 def MutChip.ValidRow [Field F] (chip : MutChip F) (rom : MutWireROM F) (row : Row F) : Prop :=
@@ -645,7 +857,8 @@ def MutChip.ValidRow [Field F] (chip : MutChip F) (rom : MutWireROM F) (row : Ro
   row.values.length = chip.numVars ∧
   Satisfies chip.constraints row.assignment ∧
   (∀ lookup ∈ chip.memory, lookup.Valid rom row.assignment) ∧
-  (∀ chk ∈ chip.tsChecks, chk.Valid row.assignment)
+  (∀ chk ∈ chip.tsChecks, chk.Valid row.assignment) ∧
+  (∀ rc ∈ chip.rangeChecks, rc.Valid row.assignment)
 
 def MutChip.receive [Field F] (chip : MutChip F) (row : Row F) : MutMessage F :=
   { channel := chip.name
@@ -682,7 +895,12 @@ def MutChip.activeRamOps [Field F] [DecidableEq F] (chip : MutChip F) (row : Row
     List (RamOp F) :=
   MutEvent.activeRamOps row.assignment chip.events
 
-/-! ### Activation Padding (`MutChip.activate`) -/
+/-- Active `<SLICE_INIT:w>` operations of a chip row in exact chronological evaluation order. -/
+def MutChip.activeSliceInits [Field F] [DecidableEq F] (chip : MutChip F) (row : Row F) :
+    List (SliceInitOp F) :=
+  MutEvent.activeSliceInits row.assignment chip.events
+
+/-! ### Activation Padding (`MutChip.activate`, `MutSystem.activate`) -/
 
 /-- Replace the constant term of `p` by `p(0) * sel`, preserving `p` when `sel = 1`
 and making the all-zero row vanish. -/
@@ -721,10 +939,17 @@ def activateRamOp [Field F] (sel : Var) (op : RamOp F) : RamOp F :=
 def activateTsCheck [Field F] (sel : Var) (chk : TsRangeCheck F) : TsRangeCheck F :=
   { chk with enable := activatePoly sel chk.enable }
 
+def activateRangeCheck [Field F] (sel : Var) (chk : Range48Check F) : Range48Check F :=
+  { chk with enable := activatePoly sel chk.enable }
+
+def activateSliceInitOp [Field F] (sel : Var) (op : SliceInitOp F) : SliceInitOp F :=
+  { op with enable := activatePoly sel op.enable }
+
 mutual
   def MutEvent.activate [Field F] (sel : Var) : MutEvent F → MutEvent F
     | .ram op => .ram (activateRamOp sel op)
     | .call send => .call (activateSend sel send)
+    | .sliceInit op => .sliceInit (activateSliceInitOp sel op)
     | .choice arms => .choice (MutEvent.activateArms sel arms)
   termination_by e => sizeOf e
 
@@ -746,6 +971,7 @@ mutual
   def MutEvent.enables : MutEvent F → List (ArithExpr F)
     | .ram op => [op.enable]
     | .call send => [send.enable]
+    | .sliceInit op => [op.enable]
     | .choice arms => MutEvent.armsEnables arms
   termination_by e => sizeOf e
 
@@ -767,13 +993,16 @@ def MutChip.activationGuards [Field F] (chip : MutChip F) : List (ArithExpr F) :
   (chip.memory.map fun m => activatePoly sel m.enable) ++
   (chip.ramOps.map fun op => activatePoly sel op.enable) ++
   (chip.tsChecks.map fun chk => activatePoly sel chk.enable) ++
+  (chip.rangeChecks.map fun rc => activatePoly sel rc.enable) ++
+  (chip.sliceInits.map fun op => activatePoly sel op.enable) ++
   (MutEvent.listEnables chip.events).map (activatePoly sel)
 
 /-- Activation padding with selector column `chip.numVars`.
 Active rows (`a chip.numVars = 1`) satisfy the exact original chip; inactive rows
-(`a chip.numVars = 0`) silence every send, ROM lookup, RAM op, timestamp check, and event.
-For mutable chips (`isMutable = true`), the receive multiplicity is fixed to `active`
-(`MutChip.receiveMultiplicity`), never a free `multCol`. -/
+(`a chip.numVars = 0`) silence every send, ROM lookup, RAM op, timestamp check,
+range check, slice-init op, and event.
+For mutable chips (`isMutable = true`) and for all chips when global `noMemoize = true`,
+the receive multiplicity is fixed to `active` (`MutChip.receiveMultiplicity`), never a free `multCol`. -/
 def MutChip.activate [Field F] (chip : MutChip F) : MutChip F :=
   let sel := chip.numVars
   { chip with
@@ -785,25 +1014,30 @@ def MutChip.activate [Field F] (chip : MutChip F) : MutChip F :=
     memory := chip.memory.map (activateMemory sel)
     ramOps := chip.ramOps.map (activateRamOp sel)
     tsChecks := chip.tsChecks.map (activateTsCheck sel)
+    rangeChecks := chip.rangeChecks.map (activateRangeCheck sel)
+    sliceInits := chip.sliceInits.map (activateSliceInitOp sel)
     events := MutEvent.activateList sel chip.events }
 
-/-- True iff this chip uses fixed `active` receive multiplicity (append-only push log):
-either a mutable chip (`isMutable = true`) or a pure `noMemoize` chip (`noMemoize = true`). -/
-def MutChip.usesFixedActiveReceive (chip : MutChip F) : Bool :=
-  chip.isMutable || chip.noMemoize
+/-- True iff this chip uses fixed `active` receive multiplicity (append-only push log)
+under global `noMemoize`: either a mutable chip (`isMutable = true`) or any chip when
+`noMemoize = true`. -/
+def MutChip.usesFixedActiveReceive (chip : MutChip F) (noMemoize : Bool := false) : Bool :=
+  chip.isMutable || noMemoize
 
 /-- Receive multiplicity expression for an activated chip lowered to MultiStark:
-for mutable chips (`isMutable = true`) and pure `noMemoize` chips (`noMemoize = true`),
-fixed to `.var actCol` (enforcing unit multiplicity per active row); for memoized pure chips,
+for mutable chips (`isMutable = true`) or when global `noMemoize = true`, fixed to
+`.var actCol` (enforcing unit multiplicity per active row); for memoized pure chips,
 `.var multCol`. -/
-def MutChip.receiveMultiplicity (chip : MutChip F) (actCol multCol : Var) : ArithExpr F :=
-  if chip.usesFixedActiveReceive then .var actCol else .var multCol
+def MutChip.receiveMultiplicity (chip : MutChip F) (noMemoize : Bool) (actCol multCol : Var) :
+    ArithExpr F :=
+  if chip.usesFixedActiveReceive noMemoize then .var actCol else .var multCol
 
-@[simp] theorem MutChip.activate_noMemoize [Field F] (chip : MutChip F) :
-    chip.activate.noMemoize = chip.noMemoize := rfl
+@[simp] theorem MutChip.activate_isMutable [Field F] (chip : MutChip F) :
+    chip.activate.isMutable = chip.isMutable := rfl
 
-@[simp] theorem MutChip.activate_usesFixedActiveReceive [Field F] (chip : MutChip F) :
-    chip.activate.usesFixedActiveReceive = chip.usesFixedActiveReceive := rfl
+@[simp] theorem MutChip.activate_usesFixedActiveReceive [Field F] (chip : MutChip F)
+    (noMemoize : Bool) :
+    chip.activate.usesFixedActiveReceive noMemoize = chip.usesFixedActiveReceive noMemoize := rfl
 
 mutual
   private theorem MutEvent.enables_inBounds {e : MutEvent F} {bound : Nat}
@@ -822,6 +1056,12 @@ mutual
         subst hp
         simp only [MutEvent.inBounds, MutSend.inBounds, Bool.and_eq_true] at hb
         exact hb.1.1.1.2
+    | sliceInit op =>
+        intro p hp
+        simp only [MutEvent.enables, List.mem_singleton] at hp
+        subst hp
+        simp only [MutEvent.inBounds, SliceInitOp.inBounds, Bool.and_eq_true] at hb
+        exact hb.2
     | choice arms =>
         simp only [MutEvent.inBounds] at hb
         simp only [MutEvent.enables]
@@ -875,6 +1115,10 @@ mutual
         simp only [MutEvent.activate, MutEvent.inBounds, activateSend, MutSend.inBounds,
           Bool.and_eq_true] at hb ⊢
         exact ⟨⟨⟨⟨hb.1.1.1.1, activatePoly_inBounds hsel hb.1.1.1.2⟩, hb.1.1.2⟩, hb.1.2⟩, hb.2⟩
+    | sliceInit op =>
+        simp only [MutEvent.activate, MutEvent.inBounds, activateSliceInitOp, SliceInitOp.inBounds,
+          Bool.and_eq_true] at hb ⊢
+        exact ⟨hb.1, activatePoly_inBounds hsel hb.2⟩
     | choice arms =>
         simp only [MutEvent.activate, MutEvent.inBounds] at hb ⊢
         exact MutEvent.activateArms_inBounds hsel hb
@@ -911,8 +1155,8 @@ theorem MutChip.activate_wellFormed [Field F] {chip : MutChip F}
   have hle : chip.numVars ≤ chip.numVars + 1 := Nat.le_succ _
   have hlt : chip.numVars < chip.numVars + 1 := Nat.lt_succ_self _
   simp only [MutChip.wellFormed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hwf ⊢
-  rcases hwf with ⟨⟨⟨⟨⟨⟨⟨⟨hIn, hOut⟩, hMut⟩, hCon⟩, hSends⟩, hMem⟩, hRam⟩, hTs⟩, hEvs⟩
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  rcases hwf with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hIn, hOut⟩, hMut⟩, hCon⟩, hSends⟩, hMem⟩, hRam⟩, hTs⟩, hRc⟩, hSi⟩, hEvs⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
   · intro id hm
     exact lt_of_lt_of_le (hIn id hm) hle
   · intro p hm
@@ -921,17 +1165,20 @@ theorem MutChip.activate_wellFormed [Field F] {chip : MutChip F}
     cases hM : chip.isMutable <;> cases hI : chip.tIn <;> cases hO : chip.tOut <;>
       simp only [hM, hI, hO, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hMut ⊢
     all_goals try exact hMut
-    · rcases hMut with ⟨⟨⟨hRamEmpty, hTsEmpty⟩, hEvsEmpty⟩, hNoTim⟩
+    · rcases hMut with ⟨⟨⟨⟨hRamEmpty, hTsEmpty⟩, hSiEmpty⟩, hEvsEmpty⟩, hNoTim⟩
       cases hR : chip.ramOps with
       | cons => simp [hR] at hRamEmpty
       | nil =>
       cases hT : chip.tsChecks with
       | cons => simp [hT] at hTsEmpty
       | nil =>
+      cases hS : chip.sliceInits with
+      | cons => simp [hS] at hSiEmpty
+      | nil =>
       cases hE : chip.events with
       | cons => simp [hE] at hEvsEmpty
       | nil =>
-      refine ⟨⟨⟨rfl, rfl⟩, by simp [MutEvent.activateList]⟩, ?_⟩
+      refine ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, by simp [MutEvent.activateList]⟩, ?_⟩
       intro s hs
       obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hs
       exact hNoTim orig horig
@@ -946,7 +1193,8 @@ theorem MutChip.activate_wellFormed [Field F] {chip : MutChip F}
         Bool.and_eq_true, decide_eq_true_eq]
       refine ⟨⟨trivial, hlt⟩, ?_⟩
       simp only [MutChip.activationGuards, List.mem_append, List.mem_map] at hg
-      rcases hg with ((((⟨s, hs, rfl⟩ | ⟨m, hm, rfl⟩) | ⟨op, hop, rfl⟩) | ⟨chk, hchk, rfl⟩) | ⟨e, he, rfl⟩)
+      rcases hg with ((((((⟨s, hs, rfl⟩ | ⟨m, hm, rfl⟩) | ⟨op, hop, rfl⟩) |
+          ⟨chk, hchk, rfl⟩) | ⟨rc, hrc, rfl⟩) | ⟨op, hop, rfl⟩) | ⟨e, he, rfl⟩)
       · have hs' := hSends s hs
         simp only [MutSend.inBounds, Bool.and_eq_true] at hs'
         exact activatePoly_inBounds hlt (Scalar.Circuit.ArithExpr.inBounds_mono hle hs'.1.1.2)
@@ -959,6 +1207,12 @@ theorem MutChip.activate_wellFormed [Field F] {chip : MutChip F}
       · have hchk' := hTs chk hchk
         simp only [TsRangeCheck.inBounds, Bool.and_eq_true] at hchk'
         exact activatePoly_inBounds hlt (Scalar.Circuit.ArithExpr.inBounds_mono hle hchk'.2)
+      · have hrc' := hRc rc hrc
+        simp only [Range48Check.inBounds, Bool.and_eq_true] at hrc'
+        exact activatePoly_inBounds hlt (Scalar.Circuit.ArithExpr.inBounds_mono hle hrc'.2)
+      · have hop' := hSi op hop
+        simp only [SliceInitOp.inBounds, Bool.and_eq_true] at hop'
+        exact activatePoly_inBounds hlt (Scalar.Circuit.ArithExpr.inBounds_mono hle hop'.2)
       · exact activatePoly_inBounds hlt
           (Scalar.Circuit.ArithExpr.inBounds_mono hle (MutEvent.listEnables_inBounds hEvs e he))
   · intro s hs
@@ -980,6 +1234,16 @@ theorem MutChip.activate_wellFormed [Field F] {chip : MutChip F}
     obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hchk
     have ho := TsRangeCheck.inBounds_mono hle (hTs orig horig)
     simp only [activateTsCheck, TsRangeCheck.inBounds, Bool.and_eq_true] at ho ⊢
+    exact ⟨ho.1, activatePoly_inBounds hlt ho.2⟩
+  · intro rc hrc
+    obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hrc
+    have ho := Range48Check.inBounds_mono hle (hRc orig horig)
+    simp only [activateRangeCheck, Range48Check.inBounds, Bool.and_eq_true] at ho ⊢
+    exact ⟨ho.1, activatePoly_inBounds hlt ho.2⟩
+  · intro op hop
+    obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hop
+    have ho := SliceInitOp.inBounds_mono hle (hSi orig horig)
+    simp only [activateSliceInitOp, SliceInitOp.inBounds, Bool.and_eq_true] at ho ⊢
     exact ⟨ho.1, activatePoly_inBounds hlt ho.2⟩
   · exact MutEvent.activateList_inBounds hlt (MutEvent.listInBounds_mono hle hEvs)
 
@@ -1006,6 +1270,9 @@ mutual
     | call send =>
         simp [MutEvent.activate, MutEvent.activeStepsOf, activateSend, MutSend.callClaim?,
           MutSend.message, hact]
+    | sliceInit op =>
+        simp [MutEvent.activate, MutEvent.activeStepsOf, activateSliceInitOp,
+          SliceInitOp.callClaim, SliceInitOp.callPayload, hact]
     | choice arms =>
         simp only [MutEvent.activate, MutEvent.activeStepsOf]
         exact MutEvent.activateArms_activeStepsArms_active sel a hact arms
@@ -1060,6 +1327,9 @@ private theorem MutEvent.activate_activeStepsOf_inactive [Field F] [DecidableEq 
   | call send =>
       have hz := hzero send.enable (by simp [MutEvent.enables])
       simp [MutEvent.activate, MutEvent.activeStepsOf, activateSend, hz]
+  | sliceInit op =>
+      have hz := hzero op.enable (by simp [MutEvent.enables])
+      simp [MutEvent.activate, MutEvent.activeStepsOf, activateSliceInitOp, hz]
   | choice arms =>
       simp only [MutEvent.activate, MutEvent.activeStepsOf]
       exact MutEvent.activateArms_activeStepsArms_inactive sel a arms
@@ -1096,8 +1366,9 @@ theorem MutChip.activate_active_constraints_iff [Field F] {chip : MutChip F} {a 
 theorem MutChip.activate_zero_satisfies [Field F] (chip : MutChip F) (rom : MutWireROM F) :
     Satisfies chip.activate.constraints (fun _ => 0) ∧
     (∀ lookup ∈ chip.activate.memory, lookup.Valid rom (fun _ => 0)) ∧
-    (∀ chk ∈ chip.activate.tsChecks, chk.Valid (fun _ => 0)) := by
-  refine ⟨?_, ?_, ?_⟩
+    (∀ chk ∈ chip.activate.tsChecks, chk.Valid (fun _ => 0)) ∧
+    (∀ rc ∈ chip.activate.rangeChecks, rc.Valid (fun _ => 0)) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro p hp
     simp only [MutChip.activate, List.mem_append, List.mem_cons, List.mem_map] at hp
     rcases hp with (rfl | ⟨q, _, rfl⟩) | ⟨g, hg, rfl⟩
@@ -1105,7 +1376,8 @@ theorem MutChip.activate_zero_satisfies [Field F] (chip : MutChip F) (rom : MutW
     · exact activatePoly_zero _ _
     · have hg0 : g.denote (fun _ => 0) = 0 := by
         simp only [MutChip.activationGuards, List.mem_append, List.mem_map] at hg
-        rcases hg with ((((⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) <;>
+        rcases hg with ((((((⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) |
+            ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) <;>
           exact activatePoly_zero _ _
       simp [silentPoly, Scalar.Circuit.ArithExpr.denote, hg0]
   · intro lookup hm
@@ -1116,17 +1388,47 @@ theorem MutChip.activate_zero_satisfies [Field F] (chip : MutChip F) (rom : MutW
     obtain ⟨orig, _, rfl⟩ := List.mem_map.mp hchk
     intro hen
     simp [activateTsCheck] at hen
+  · intro rc hrc
+    obtain ⟨orig, _, rfl⟩ := List.mem_map.mp hrc
+    intro hen
+    simp [activateRangeCheck] at hen
 
-/-- A compiled Mutable Aiur circuit system. -/
+/-- A compiled Mutable Aiur circuit system with global `noMemoize` mode.
+When `noMemoize = true`, pure chips also use fixed receive multiplicity `active`
+(with no free `mult_col`). -/
 structure MutSystem (F : Type) where
   chips : List (MutChip F)
   enums : MutDeclarations := []
   tables : List (MutTable F) := []
   maps : List MutMapDecl := []
+  noMemoize : Bool := false
   deriving Repr
 
 def MutSystem.findChip? (system : MutSystem F) (name : String) : Option (MutChip F) :=
   system.chips.find? (·.name == name)
+
+/-- Activate every chip in a `MutSystem`, preserving `noMemoize` and all metadata. -/
+def MutSystem.activate [Field F] (system : MutSystem F) : MutSystem F :=
+  { system with chips := system.chips.map MutChip.activate }
+
+/-- True iff `chip` in `system` uses fixed `active` receive multiplicity (no free `mult_col`). -/
+def MutSystem.usesFixedActiveReceive (system : MutSystem F) (chip : MutChip F) : Bool :=
+  chip.usesFixedActiveReceive system.noMemoize
+
+/-- Receive multiplicity expression for `chip` in `system`. -/
+def MutSystem.receiveMultiplicity (system : MutSystem F) (chip : MutChip F)
+    (actCol multCol : Var) : ArithExpr F :=
+  chip.receiveMultiplicity system.noMemoize actCol multCol
+
+@[simp] theorem MutSystem.activate_noMemoize [Field F] (system : MutSystem F) :
+    system.activate.noMemoize = system.noMemoize := rfl
+
+theorem MutSystem.activate_wellFormed [Field F] {system : MutSystem F}
+    (hwf : ∀ chip ∈ system.chips, chip.wellFormed = true) :
+    ∀ chip ∈ system.activate.chips, chip.wellFormed = true := by
+  intro chip hmem
+  obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hmem
+  exact MutChip.activate_wellFormed (hwf orig horig)
 
 def encodeMutMapEntry [NatCast F] [Zero F] (decls : MutDeclarations) (name : String)
     (entry : MutMapEntry F) : Option (MutMessage F) := do

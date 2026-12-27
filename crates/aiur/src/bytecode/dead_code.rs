@@ -45,8 +45,9 @@ pub(super) fn eliminate<W, F>(
   // liveness before processing each instruction, including both branch arms.
   for pc in (0..function.code.len()).rev() {
     use Instruction::{
-      Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
-      Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
+      Alloc, AllocSlice, AssertEq, Binary, Branch, Call, Copy, Fail, Guard,
+      Hint, Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, SliceLen,
+      SliceRead, SliceSub, SliceWrite, Store, Write,
     };
     let mut live = match &function.code[pc] {
       Ret { .. } | Fail { .. } => empty.clone(),
@@ -156,6 +157,36 @@ pub(super) fn eliminate<W, F>(
       Write { pointer, values, .. } => {
         set(&mut live, *pointer, true);
         reads(&mut live, values);
+      },
+      AllocSlice { init, len, dest, .. } => {
+        writes(&mut live, dest);
+        reads(&mut live, init);
+        set(&mut live, *len, true);
+      },
+      SliceLen { slice, dest, .. } => {
+        if contains(&live, *dest) {
+          set(&mut live, *dest, false);
+          reads(&mut live, slice);
+        } else {
+          *op = nop();
+        }
+      },
+      SliceRead { slice, index, dest, .. } => {
+        writes(&mut live, dest);
+        reads(&mut live, slice);
+        set(&mut live, *index, true);
+      },
+      SliceWrite { slice, index, values, .. } => {
+        reads(&mut live, slice);
+        set(&mut live, *index, true);
+        reads(&mut live, values);
+      },
+      SliceSub { slice, start, len, dest, .. } => {
+        // Bounds check can fail even if the destination registers are dead.
+        writes(&mut live, dest);
+        reads(&mut live, slice);
+        set(&mut live, *start, true);
+        set(&mut live, *len, true);
       },
     }
     before[pc] = live;

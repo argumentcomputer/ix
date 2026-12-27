@@ -1,4 +1,6 @@
 import IxCC.Own.Plain.Semantics
+import IxCC.Own.Plain.Proof.Arrays
+import IxCC.Own.Plain.Proof.Owned.Reach
 import Aiur.Library.U32.Goldilocks
 
 /-! # Intrusive Free-List + Perceus RC/FBIP Physical Heap Simulation Model
@@ -32,6 +34,26 @@ Key components:
    - `simHeap_ctor_eq`, `simHeap_readback_field_eq`: live cell projection preserves `ValRel`.
    - `simHeap_goldilocks_rc_no_wrap`: bounded reference counts never wrap modulo
      `Aiur.Library.U32.Goldilocks.modulus`.
+4. **Dynamic Array Primitives & Perceus O(1) In-Place Reuse:**
+   - Physical bodies, placement, list allocation, and value model (`physArrBody`,
+     `PhysState.placeInPlace`, `PhysState.placeCopy`, `PhysState.placeEmpty`,
+     `PhysState.allocListStep`, `PhysState.allocList`, `PhysVal.asArr`, `PhysVal.asList`,
+     `physPModel`, `PhysState.inPlace`, `PhysState.evalArr`).
+   - Exact algebraic cancellation laws (`inc_dropAll_cancel`, `inc_dropAll_shared_cancel`,
+     `rcInc_replicate_dropAll_equiv`, `rcInc_replicate_equiv`, `rcInc_replicate_one_equiv`,
+     `placeCopy_set_cancel`, `placeCopy_set_cancel_decFirst`, `placeCopy_push_cancel`,
+     `placeCopy_push_cancel_decFirst`, `placeCopy_push_empty_cancel`, `placeCopy_pop_decFirst`)
+     and their `SimHeap` backward bridges (`simHeap_replicate_opt_backward`,
+     `simHeap_replicate_one_opt_backward`, `simHeap_set_cow_opt_backward`,
+     `simHeap_set_cow_decFirst_backward`, `simHeap_push_cow_opt_backward`,
+     `simHeap_push_cow_decFirst_backward`, `simHeap_push_empty_opt_backward`,
+     `simHeap_pop_cow_decFirst_backward`).
+   - Forward and backward simulation theorems (`simHeap_placeInPlace`,
+     `simHeap_placeInPlace_backward`, `simHeap_placeCopy`, `simHeap_placeCopy_backward`,
+     `simHeap_placeEmpty`, `simHeap_placeEmpty_backward`, `simHeap_allocListStep`,
+     `simHeap_allocListStep_backward`, `simHeap_allocList`, `simHeap_allocList_backward`,
+     `simHeap_arr_asArr`, `simHeap_arr_asList`, `simHeap_evalArr`, `simHeap_evalArr_backward`)
+     preserving `SimHeap`, `Balance`, `ReachablePreserved`, and reachable addresses.
 -/
 
 set_option autoImplicit false
@@ -2455,5 +2477,3931 @@ theorem simHeap_goldilocks_rc_no_wrap {H : Heap false} {st : PhysState}
     intro hle
     simpa using Nat.cast_sub (R := Aiur.Library.U32.Goldilocks.F) hle
   exact ⟨⟨a, pb, hφl, hcell⟩, hEq1, hEq0, hval, hAdd, hAddVal, hSub⟩
+
+/-! ## 11. Dynamic Array Operations, Physical Value Model & Cancellation Laws -/
+
+/-- Physical array cell body for elements `us`: `Fir.arrInfo us.length` with fields `us`. -/
+def physArrBody (us : List PhysVal) : PhysBody :=
+  { ctor := IxCC.Fir.arrInfo us.length, fields := us }
+
+theorem bodyRel_arrBody {φ : Nat → Option Nat} {vs : List RVal} {us : List PhysVal}
+    (h : List.Forall₂ (ValRel φ) vs us) : BodyRel φ (arrBody vs) (physArrBody us) :=
+  ⟨by simp [arrBody, physArrBody, h.length_eq], h⟩
+
+/-- Physical in-place array update (Perceus O(1) reuse when `rc == 1`): overwrites cell `a`
+with `physArrBody us` in place (zero allocations) and recursively decrements `removed`. -/
+def PhysState.placeInPlace (fuel : Nat) (st : PhysState) (us : List PhysVal) (a : Nat)
+    (removed : List PhysVal) : Option (PhysVal × PhysState) := do
+  let st₁ := st.reuseInPlace a (physArrBody us)
+  let st₂ ← st₁.rcDecList fuel removed
+  some (.ptr a, st₂)
+
+/-- Physical copy-based array placement: retains every element of `us`, allocates a fresh cell
+via `allocCell` (reusing the intrusive free list when non-empty), and releases `consumed`. -/
+def PhysState.placeCopy (fuel : Nat) (st : PhysState) (us : List PhysVal)
+    (consumed : List PhysVal) : Option (PhysVal × PhysState) := do
+  let st₁ ← st.rcIncList us
+  let (a, st₂) := st₁.allocCell (physArrBody us)
+  let st₃ ← st₂.rcDecList fuel consumed
+  some (.ptr a, st₃)
+
+/-- Physical empty array placement: releases `consumed` and returns the immediate empty array
+`.imm (.ctor0 (IxCC.Fir.arrInfo 0))`. -/
+def PhysState.placeEmpty (fuel : Nat) (st : PhysState) (consumed : List PhysVal) :
+    Option (PhysVal × PhysState) := do
+  let st₁ ← st.rcDecList fuel consumed
+  some (.imm (.ctor0 (IxCC.Fir.arrInfo 0)), st₁)
+
+/-- Walk `xs` (passed in reverse by `PhysState.allocList`), incrementing each element by 1 and
+allocating a fresh `consC` cell `[x, acc]`. Mirrors `Own.Plain.allocListStep` 1-for-1. -/
+def PhysState.allocListStep (consC : IxCC.Fir.CtorInfo) (st : PhysState) (acc : PhysVal) :
+    List PhysVal → Option (PhysVal × PhysState)
+  | [] => some (acc, st)
+  | x :: xs => do
+    let st₁ ← st.rcInc x 1
+    let (a, st₂) := st₁.allocCell { ctor := consC, fields := [x, acc] }
+    st₂.allocListStep consC (.ptr a) xs
+
+/-- Allocate a fresh boxed linked list representing `xs` in `st`, mirroring `Own.Plain.allocList`. -/
+def PhysState.allocList (nilC consC : IxCC.Fir.CtorInfo) (st : PhysState)
+    (xs : List PhysVal) : Option (PhysVal × PhysState) :=
+  st.allocListStep consC (.imm (.ctor0 nilC)) xs.reverse
+
+/-- Read a physical value as an array's elements: a live cell under `.arr` or the fieldless
+empty array `.imm (.ctor0 c)` with `c.key = .arr`. -/
+def PhysVal.asArr (st : PhysState) : PhysVal → Option (List PhysVal)
+  | .ptr a =>
+    match st.cells[a]? with
+    | some (.live _ pb) => if pb.ctor.key = .arr then some pb.fields else none
+    | _ => none
+  | .imm (.ctor0 c) => if c.key = .arr then some [] else none
+  | _ => none
+
+/-- Read a finite boxed `List` constructor spine in `PhysState` under pinned `nilC`/`consC`
+with depth fuel `fuel`, mirroring `Own.RVal.asListAux`. -/
+def PhysVal.asListAux (nilC consC : IxCC.Fir.CtorInfo) (st : PhysState) :
+    Nat → PhysVal → Option (List PhysVal)
+  | _, .imm (.ctor0 c) => if c = nilC then some [] else none
+  | fuel + 1, .ptr a =>
+    match st.cells[a]? with
+    | some (.live _ pb) =>
+      if pb.ctor = nilC && pb.fields.isEmpty then some []
+      else if pb.ctor = consC then
+        match pb.fields with
+        | [hd, tl] => (PhysVal.asListAux nilC consC st fuel tl).map (hd :: ·)
+        | _ => none
+      else none
+    | _ => none
+  | _, _ => none
+
+/-- Read a finite boxed `List` constructor spine in `PhysState` under pinned `nilC`/`consC`. -/
+def PhysVal.asList (nilC consC : IxCC.Fir.CtorInfo) (st : PhysState) (v : PhysVal) :
+    Option (List PhysVal) :=
+  PhysVal.asListAux nilC consC st (st.cells.length + 1) v
+
+/-- Physical pending value for `IxCC.Src.ArrOp.eval`, mirroring `IxCC.Own.PVal`. -/
+inductive PhysPVal where
+  | val (v : PhysVal)
+  | arr (xs : List PhysPVal)
+  | list (xs : List PhysPVal)
+  deriving Inhabited
+
+def PhysPVal.asNat : PhysPVal → Option Nat
+  | .val (.imm (.lit (.nat n))) => some n
+  | _ => none
+
+def PhysPVal.asArr (st : PhysState) : PhysPVal → Option (List PhysPVal)
+  | .val v => (v.asArr st).map (·.map .val)
+  | .arr xs => some xs
+  | .list _ => none
+
+def PhysPVal.asList (nilC consC : IxCC.Fir.CtorInfo) (st : PhysState) :
+    PhysPVal → Option (List PhysPVal)
+  | .val v => (v.asList nilC consC st).map (·.map .val)
+  | .list xs => some xs
+  | .arr _ => none
+
+/-- Physical value model for `IxCC.Src.ArrOp.eval`, mirroring `IxCC.Own.pmodel (nc := false)`. -/
+def physPModel (st : PhysState)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo) := none) :
+    IxCC.Sem.ValModel PhysPVal where
+  nat n := .val (.imm (.lit (.nat n)))
+  asNat := PhysPVal.asNat
+  arr := .arr
+  asArr := PhysPVal.asArr st
+  list := match lc with
+    | some _ => .list
+    | none => fun _ => .val (.imm .erased)
+  asList := match lc with
+    | some (nilC, consC) => PhysPVal.asList nilC consC st
+    | none => fun _ => none
+
+/-- The physical body of a unique (`rc = 1`) live cell at address `a`. -/
+def PhysState.uniqueBody (st : PhysState) (a : Nat) : Option PhysBody :=
+  match st.cells[a]? with
+  | some (.live 1 pb) => some pb
+  | _ => none
+
+/-- Physical in-place eligibility for `set`, `push`, and `pop` on a unique (`rc = 1`) cell,
+mirroring `Own.Plain.inPlace`. -/
+def PhysState.inPlace (st : PhysState) :
+    IxCC.Src.ArrOp → List PhysVal → Option (Nat × List PhysVal)
+  | .set, [.ptr a, .imm (.lit (.nat i)), _] =>
+    match st.uniqueBody a with
+    | some pb =>
+      match pb.fields[i]? with
+      | some old => some (a, [old])
+      | none => none
+    | none => none
+  | .push, [.ptr a, _] =>
+    match st.uniqueBody a with
+    | some _ => some (a, [])
+    | none => none
+  | .pop, [.ptr a] =>
+    match st.uniqueBody a with
+    | some pb =>
+      match pb.fields.getLast? with
+      | some last => some (a, [last])
+      | none => none
+    | none => none
+  | _, _ => none
+
+/-- Physical consumed argument values left-to-right, mirroring `Own.Plain.consumedVals`. -/
+def physConsumedVals : List ArgUse → List PhysVal → List PhysVal
+  | .consume :: us, v :: vs => v :: physConsumedVals us vs
+  | _ :: us, _ :: vs => physConsumedVals us vs
+  | _, _ => []
+
+/-- Extract physical values from a list of pending physical values, mirroring `Own.Plain.pvals`. -/
+def physPvals : List PhysPVal → Option (List PhysVal)
+  | [] => some []
+  | .val v :: ps => (physPvals ps).map (v :: ·)
+  | .arr _ :: _ => none
+  | .list _ :: _ => none
+
+/-- Physical array placement mirroring `Own.Plain.placeArr`. -/
+def PhysState.placeArr (fuel : Nat) (st : PhysState) (op : IxCC.Src.ArrOp)
+    (pvs us : List PhysVal) : Option (PhysVal × PhysState) :=
+  match us with
+  | [] => st.placeEmpty fuel (physConsumedVals (arrSig op).args pvs)
+  | _ :: _ =>
+    match st.inPlace op pvs with
+    | some (a, removed) => st.placeInPlace fuel us a removed
+    | none => st.placeCopy fuel us (physConsumedVals (arrSig op).args pvs)
+
+/-- Full physical evaluation of an array primitive, mirroring `Own.Plain.evalArr (nc := false)`. -/
+def PhysState.evalArr (fuel : Nat) (st : PhysState) (op : IxCC.Src.ArrOp)
+    (pvs : List PhysVal)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo) := none) :
+    Option (PhysVal × PhysState) :=
+  match op.eval (physPModel st lc) (pvs.map .val) with
+  | .ok (.val u) => do
+    let st₁ ← st.rcDecList fuel (physConsumedVals (arrSig op).args pvs)
+    some (u, st₁)
+  | .ok (.arr ps) =>
+    match physPvals ps with
+    | some us => st.placeArr fuel op pvs us
+    | none => none
+  | .ok (.list ps) =>
+    match lc, physPvals ps with
+    | some (nilC, consC), some us => do
+      let (r, st₁) ← st.allocList nilC consC us
+      let st₂ ← st₁.rcDecList fuel (physConsumedVals (arrSig op).args pvs)
+      some (r, st₂)
+    | _, _ => none
+  | _ => none
+
+/-! ### Algebraic & Cancellation Laws for `inc`, `alloc`, `dropAll`, and `placeCopy` -/
+
+theorem setCell_self {H : Heap false} {l : Nat} {c : Cell}
+    (hc : H.cell? l = some c) : setCell H l c = H := by
+  cases H with
+  | mk cells =>
+    simp only [setCell]
+    congr 1
+    apply Array.ext'
+    apply List.ext_getElem?
+    intro k
+    rw [Array.getElem?_toList, Array.getElem?_toList]
+    simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+    have hl : l < cells.size := (Array.getElem?_eq_some_iff.mp hc).1
+    simp only [hl, ite_true]
+    by_cases hlk : l = k
+    · subst hlk; simpa [Heap.cell?] using hc.symm
+    · simp [hlk]
+
+theorem setCell_setCell_same (H : Heap false) (l : Nat) (c₁ c₂ : Cell) :
+    setCell (setCell H l c₁) l c₂ = setCell H l c₂ := by
+  cases H with
+  | mk cells =>
+    simp only [setCell]
+    congr 1
+    apply Array.ext'
+    apply List.ext_getElem?
+    intro k
+    rw [Array.getElem?_toList, Array.getElem?_toList]
+    simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, Array.size_setIfInBounds]
+    by_cases hlk : l = k <;> simp [hlk]
+
+theorem setCell_setCell_comm (H : Heap false) {l₁ l₂ : Nat} (hne : l₁ ≠ l₂) (c₁ c₂ : Cell) :
+    setCell (setCell H l₁ c₁) l₂ c₂ = setCell (setCell H l₂ c₂) l₁ c₁ := by
+  cases H with
+  | mk cells =>
+    simp only [setCell]
+    congr 1
+    apply Array.ext'
+    apply List.ext_getElem?
+    intro k
+    rw [Array.getElem?_toList, Array.getElem?_toList]
+    simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, Array.size_setIfInBounds]
+    by_cases hk1 : l₁ = k <;> by_cases hk2 : l₂ = k
+    · exact absurd (hk1.trans hk2.symm) hne
+    · simp [hk1, hk2]
+    · simp [hk1, hk2]
+    · simp [hk1, hk2]
+
+theorem inc_zero_of_canDup {H : Heap false} {v : RVal} (hdup : CanDup H v) :
+    IxCC.Own.Rc.inc H v 0 = some H := by
+  cases v with
+  | lit _ | ctor0 _ | erased => rfl
+  | loc l =>
+    simp only [CanDup] at hdup
+    cases hc : H.cell? l with
+    | none => simp [dynCount, hc] at hdup
+    | some c =>
+      cases c with
+      | dead => simp [dynCount, hc] at hdup
+      | live rc m b =>
+        cases m with
+        | static => simp [dynCount, hc] at hdup
+        | dyn =>
+          have hpos : 0 < rc := by simpa [dynCount, hc] using hdup
+          rw [inc_dyn hc hpos 0, Nat.add_zero, setCell_self hc]
+
+theorem inc_add (H : Heap false) (v : RVal) (m n : Nat) :
+    (IxCC.Own.Rc.inc H v m).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v n) =
+      IxCC.Own.Rc.inc H v (m + n) := by
+  cases v with
+  | lit _ | ctor0 _ | erased => rfl
+  | loc l =>
+    cases hc : H.cell? l with
+    | none => simp [IxCC.Own.Rc.inc, changeCount, hc]
+    | some c =>
+      cases c with
+      | dead => simp [IxCC.Own.Rc.inc, changeCount, hc]
+      | live rc m₀ b =>
+        cases m₀ with
+        | static => simp [IxCC.Own.Rc.inc, changeCount, hc]
+        | dyn =>
+          by_cases hrc : rc = 0
+          · simp [IxCC.Own.Rc.inc, changeCount, hc, hrc]
+          · have hpos : 0 < rc := by omega
+            have hl : l < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+            rw [inc_dyn hc hpos m, inc_dyn hc hpos (m + n)]
+            simp only [Option.bind_some]
+            have hc₁ : (setCell H l (.live (rc + m) .dyn b)).cell? l =
+                some (.live (rc + m) .dyn b) := by
+              rw [setCell_cell H l _ hl l]; simp
+            rw [inc_dyn hc₁ (by omega) n, setCell_setCell_same, Nat.add_assoc]
+
+theorem inc_cell_ne {H H₁ : Heap false} {l₁ l₂ n : Nat}
+    (hne : l₁ ≠ l₂) (hinc : IxCC.Own.Rc.inc H (.loc l₂) n = some H₁) :
+    H₁.cell? l₁ = H.cell? l₁ := by
+  cases hc₂ : H.cell? l₂ with
+  | none => simp [IxCC.Own.Rc.inc, changeCount, hc₂] at hinc
+  | some c₂ =>
+    cases c₂ with
+    | dead => simp [IxCC.Own.Rc.inc, changeCount, hc₂] at hinc
+    | live rc₂ m₂ b₂ =>
+      cases m₂ with
+      | static =>
+        simp only [IxCC.Own.Rc.inc, changeCount, hc₂, Option.some.injEq] at hinc
+        subst hinc; rfl
+      | dyn =>
+        by_cases h2 : rc₂ = 0
+        · simp [IxCC.Own.Rc.inc, changeCount, hc₂, h2] at hinc
+        · have hl₂ : l₂ < H.size := (Array.getElem?_eq_some_iff.mp hc₂).1
+          rw [inc_dyn hc₂ (by omega) n, Option.some.injEq] at hinc
+          subst hinc
+          rw [setCell_cell H l₂ _ hl₂ l₁, ite_eq_right (Ne.symm hne)]
+
+theorem inc_comm (H : Heap false) (u v : RVal) (m n : Nat) :
+    (IxCC.Own.Rc.inc H u m).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v n) =
+      (IxCC.Own.Rc.inc H v n).bind (fun H₁ => IxCC.Own.Rc.inc H₁ u m) := by
+  cases u with
+  | lit _ | ctor0 _ | erased => simp [IxCC.Own.Rc.inc, changeCount]
+  | loc l₁ =>
+    cases v with
+    | lit _ | ctor0 _ | erased => simp [IxCC.Own.Rc.inc, changeCount]
+    | loc l₂ =>
+      by_cases heq : l₁ = l₂
+      · subst heq; rw [inc_add, inc_add, Nat.add_comm]
+      · cases hc₁ : H.cell? l₁ with
+        | none =>
+          have hl : IxCC.Own.Rc.inc H (.loc l₁) m = none := by
+            simp [IxCC.Own.Rc.inc, changeCount, hc₁]
+          rw [hl, Option.bind_none]
+          cases h2 : IxCC.Own.Rc.inc H (.loc l₂) n with
+          | none => rfl
+          | some H₁ =>
+            have hc₁' : H₁.cell? l₁ = none := (inc_cell_ne heq h2).trans hc₁
+            simp [IxCC.Own.Rc.inc, changeCount, hc₁']
+        | some c₁ =>
+          cases c₁ with
+          | dead =>
+            have hl : IxCC.Own.Rc.inc H (.loc l₁) m = none := by
+              simp [IxCC.Own.Rc.inc, changeCount, hc₁]
+            rw [hl, Option.bind_none]
+            cases h2 : IxCC.Own.Rc.inc H (.loc l₂) n with
+            | none => rfl
+            | some H₁ =>
+              have hc₁' : H₁.cell? l₁ = some .dead := (inc_cell_ne heq h2).trans hc₁
+              simp [IxCC.Own.Rc.inc, changeCount, hc₁']
+          | live rc₁ m₁ b₁ =>
+            cases m₁ with
+            | static =>
+              have hl : IxCC.Own.Rc.inc H (.loc l₁) m = some H := by
+                simp [IxCC.Own.Rc.inc, changeCount, hc₁]
+              rw [hl, Option.bind_some]
+              cases h2 : IxCC.Own.Rc.inc H (.loc l₂) n with
+              | none => rfl
+              | some H₁ =>
+                have hc₁' : H₁.cell? l₁ = some (.live rc₁ .static b₁) :=
+                  (inc_cell_ne heq h2).trans hc₁
+                simp [IxCC.Own.Rc.inc, changeCount, hc₁']
+            | dyn =>
+              by_cases h1 : rc₁ = 0
+              · have hl : IxCC.Own.Rc.inc H (.loc l₁) m = none := by
+                  simp [IxCC.Own.Rc.inc, changeCount, hc₁, h1]
+                rw [hl, Option.bind_none]
+                cases h2 : IxCC.Own.Rc.inc H (.loc l₂) n with
+                | none => rfl
+                | some H₁ =>
+                  have hc₁' : H₁.cell? l₁ = some (.live 0 .dyn b₁) := by
+                    rw [inc_cell_ne heq h2, ← h1]; exact hc₁
+                  simp [IxCC.Own.Rc.inc, changeCount, hc₁']
+              · have hl₁ : l₁ < H.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+                rw [inc_dyn hc₁ (by omega) m, Option.bind_some]
+                cases hc₂ : H.cell? l₂ with
+                | none =>
+                  have hc₂' : (setCell H l₁ (.live (rc₁ + m) .dyn b₁)).cell? l₂ = none := by
+                    rw [setCell_cell H l₁ _ hl₁ l₂, ite_eq_right heq]; exact hc₂
+                  simp [IxCC.Own.Rc.inc, changeCount, hc₂, hc₂']
+                | some c₂ =>
+                  cases c₂ with
+                  | dead =>
+                    have hc₂' : (setCell H l₁ (.live (rc₁ + m) .dyn b₁)).cell? l₂ = some .dead := by
+                      rw [setCell_cell H l₁ _ hl₁ l₂, ite_eq_right heq]; exact hc₂
+                    simp [IxCC.Own.Rc.inc, changeCount, hc₂, hc₂']
+                  | live rc₂ m₂ b₂ =>
+                    cases m₂ with
+                    | static =>
+                      have hc₂' : (setCell H l₁ (.live (rc₁ + m) .dyn b₁)).cell? l₂ =
+                          some (.live rc₂ .static b₂) := by
+                        rw [setCell_cell H l₁ _ hl₁ l₂, ite_eq_right heq]; exact hc₂
+                      have hr₂ : IxCC.Own.Rc.inc H (.loc l₂) n = some H := by
+                        simp [IxCC.Own.Rc.inc, changeCount, hc₂]
+                      have hl₂ : IxCC.Own.Rc.inc (setCell H l₁ (.live (rc₁ + m) .dyn b₁))
+                          (.loc l₂) n = some (setCell H l₁ (.live (rc₁ + m) .dyn b₁)) := by
+                        simp [IxCC.Own.Rc.inc, changeCount, hc₂']
+                      rw [hr₂, Option.bind_some, hl₂, inc_dyn hc₁ (by omega) m]
+                    | dyn =>
+                      by_cases h2 : rc₂ = 0
+                      · have hc₂' : (setCell H l₁ (.live (rc₁ + m) .dyn b₁)).cell? l₂ =
+                            some (.live 0 .dyn b₂) := by
+                          rw [setCell_cell H l₁ _ hl₁ l₂, ite_eq_right heq, ← h2]; exact hc₂
+                        simp [IxCC.Own.Rc.inc, changeCount, hc₂, hc₂', h2]
+                      · have hl₂ : l₂ < H.size := (Array.getElem?_eq_some_iff.mp hc₂).1
+                        have hc₂' : (setCell H l₁ (.live (rc₁ + m) .dyn b₁)).cell? l₂ =
+                            some (.live rc₂ .dyn b₂) := by
+                          rw [setCell_cell H l₁ _ hl₁ l₂, ite_eq_right heq]; exact hc₂
+                        have hc₁' : (setCell H l₂ (.live (rc₂ + n) .dyn b₂)).cell? l₁ =
+                            some (.live rc₁ .dyn b₁) := by
+                          rw [setCell_cell H l₂ _ hl₂ l₁, ite_eq_right (Ne.symm heq)]; exact hc₁
+                        rw [inc_dyn hc₂ (by omega) n, inc_dyn hc₂' (by omega) n]
+                        simp only [Option.bind_some]
+                        rw [inc_dyn hc₁' (by omega) m, setCell_setCell_comm H heq]
+
+theorem inc_alloc_comm {H H₁ : Heap false} {v : RVal} {n : Nat} (b : Body)
+    (hinc : IxCC.Own.Rc.inc H v n = some H₁) :
+    IxCC.Own.Rc.inc (H.alloc .rc b).2 v n = some (H₁.alloc .rc b).2 ∧
+      (H₁.alloc .rc b).1 = (H.alloc .rc b).1 := by
+  have hsz : H₁.size = H.size := (inc_preserves_cell_body hinc).1
+  have hr : (H₁.alloc .rc b).1 = (H.alloc .rc b).1 := by
+    simp only [Heap.alloc]; congr 1
+  refine ⟨?_, hr⟩
+  cases v with
+  | lit _ | ctor0 _ | erased =>
+    simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc ⊢
+    subst hinc; rfl
+  | loc l =>
+    cases hc : H.cell? l with
+    | none => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+    | some c =>
+      cases c with
+      | dead => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+      | live rc m b₀ =>
+        have hl : l < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+        have hca : (H.alloc .rc b).2.cell? l = some (.live rc m b₀) := by
+          simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+          have hne : l ≠ H.cells.size := Nat.ne_of_lt hl
+          rw [ite_eq_right hne]; exact hc
+        cases m with
+        | static =>
+          simp only [IxCC.Own.Rc.inc, changeCount, hc, Option.some.injEq] at hinc
+          subst hinc
+          simp [IxCC.Own.Rc.inc, changeCount, hca]
+        | dyn =>
+          by_cases hrc : rc = 0
+          · simp [IxCC.Own.Rc.inc, changeCount, hc, hrc] at hinc
+          · rw [inc_dyn hc (by omega) n, Option.some.injEq] at hinc
+            subst hinc
+            rw [inc_dyn hca (by omega) n, setCell_alloc_comm hl (.live (rc + n) .dyn b₀) b]
+
+theorem incList_singleton (H : Heap false) (v : RVal) :
+    incList H [v] = IxCC.Own.Rc.inc H v 1 := by
+  simp only [incList, bind, Option.bind]
+  cases IxCC.Own.Rc.inc H v 1 <;> rfl
+
+theorem incList_append (H : Heap false) (xs ys : List RVal) :
+    incList H (xs ++ ys) = (incList H xs).bind (fun H₁ => incList H₁ ys) := by
+  induction xs generalizing H with
+  | nil => simp [incList]
+  | cons x xs ih =>
+    simp only [List.cons_append, incList, bind, Option.bind]
+    cases IxCC.Own.Rc.inc H x 1 with
+    | none => rfl
+    | some H₁ => exact ih H₁
+
+theorem incList_replicate_succ (H : Heap false) (v : RVal) :
+    ∀ n : Nat, incList H (List.replicate (n + 1) v) = IxCC.Own.Rc.inc H v (n + 1)
+  | 0 => incList_singleton H v
+  | n + 1 => by
+    simp only [List.replicate_succ, incList, bind, Option.bind]
+    have ih := fun H₁ => incList_replicate_succ H₁ v n
+    have hbind : (IxCC.Own.Rc.inc H v 1).bind (fun H₁ => incList H₁ (List.replicate (n + 1) v)) =
+        (IxCC.Own.Rc.inc H v 1).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v (n + 1)) := by
+      cases IxCC.Own.Rc.inc H v 1 with
+      | none => rfl
+      | some H₁ => exact ih H₁
+    change (IxCC.Own.Rc.inc H v 1).bind (fun H₁ => incList H₁ (List.replicate (n + 1) v)) = _
+    rw [hbind, inc_add, Nat.add_comm 1 (n + 1)]
+
+theorem incList_cons_comm (H : Heap false) (v : RVal) (xs : List RVal) :
+    incList H (v :: xs) = (incList H xs).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v 1) := by
+  induction xs generalizing H with
+  | nil => exact incList_singleton H v
+  | cons x xs ih =>
+    change (IxCC.Own.Rc.inc H v 1).bind
+        (fun H₁ => (IxCC.Own.Rc.inc H₁ x 1).bind (fun H₂ => incList H₂ xs)) =
+      ((IxCC.Own.Rc.inc H x 1).bind (fun H₁ => incList H₁ xs)).bind
+        (fun H₂ => IxCC.Own.Rc.inc H₂ v 1)
+    rw [← Option.bind_assoc, inc_comm H v x 1 1, Option.bind_assoc, Option.bind_assoc]
+    cases IxCC.Own.Rc.inc H x 1 with
+    | none => rfl
+    | some H₁ => exact ih H₁
+
+theorem incList_insert_comm (H : Heap false) (xs : List RVal) (v : RVal) (ys : List RVal) :
+    incList H (xs ++ v :: ys) =
+      (incList H (xs ++ ys)).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v 1) := by
+  rw [incList_append, incList_append, Option.bind_assoc]
+  cases incList H xs with
+  | none => rfl
+  | some H₁ => exact incList_cons_comm H₁ v ys
+
+private theorem list_set_eq_take_cons_drop {α : Type} :
+    ∀ (xs : List α) (i : Nat) (v : α), i < xs.length →
+      xs.set i v = xs.take i ++ v :: xs.drop (i + 1)
+  | [], _, _, hi => by simp at hi
+  | x :: xs, 0, v, _ => rfl
+  | x :: xs, i + 1, v, hi => by
+    simp only [List.set_cons_succ, List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+    rw [list_set_eq_take_cons_drop xs i v (by simpa using hi)]
+
+theorem incList_set_split {xs : List RVal} {i : Nat} (hi : i < xs.length)
+    (H : Heap false) (v : RVal) :
+    incList H (xs.set i v) =
+      (incList H (xs.take i ++ xs.drop (i + 1))).bind (fun H₁ => IxCC.Own.Rc.inc H₁ v 1) := by
+  rw [list_set_eq_take_cons_drop xs i v hi, incList_insert_comm]
+
+/-- **Exact `inc` / `dropAll` cancellation on `Own.Heap`**:
+incrementing `v` by 1 and immediately releasing `[v]` restores the exact original heap `H`. -/
+theorem inc_dropAll_cancel {H H₁ : Heap false} {v : RVal}
+    (hinc : IxCC.Own.Rc.inc H v 1 = some H₁) :
+    dropAll H₁ [v] = some H := by
+  cases v with
+  | lit _ | ctor0 _ | erased =>
+    simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc
+    subst hinc
+    rw [dropAll_cons_step (H₁ := H) (ps₁ := []) rfl, dropAll_nil]
+  | loc l =>
+    cases hc : H.cell? l with
+    | none => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+    | some c =>
+      cases c with
+      | dead => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+      | live rc m b =>
+        cases m with
+        | static =>
+          simp only [IxCC.Own.Rc.inc, changeCount, hc, Option.some.injEq] at hinc
+          subst hinc
+          have hstep : releaseOne H (.loc l) [] = some (H, []) := by simp [releaseOne, hc]
+          rw [dropAll_cons_step hstep, dropAll_nil]
+        | dyn =>
+          cases rc with
+          | zero => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+          | succ rc =>
+            have hl : l < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+            rw [inc_dyn hc (by omega) 1, Option.some.injEq] at hinc
+            subst hinc
+            have hc₁ : (setCell H l (.live (rc + 2) .dyn b)).cell? l =
+                some (.live (rc + 2) .dyn b) := by
+              rw [setCell_cell H l _ hl l]; simp
+            have hstep : releaseOne (setCell H l (.live (rc + 2) .dyn b)) (.loc l) [] =
+                some (setCell (setCell H l (.live (rc + 2) .dyn b)) l (.live (rc + 1) .dyn b), []) := by
+              simp [releaseOne, hc₁]
+            rw [dropAll_cons_step hstep, dropAll_nil, setCell_setCell_same, setCell_self hc]
+
+/-- **Copy-on-write shared-cell cancellation**:
+when cell `l` is shared (`rc ≥ 2`), incrementing `v` by 1 and then dropping `[.loc l, v]`
+produces the exact same heap as dropping `[.loc l]` directly (even if `v = .loc l`!). -/
+theorem inc_dropAll_shared_cancel {H H₁ : Heap false} {l rc : Nat} {b : Body} {v : RVal}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hinc : IxCC.Own.Rc.inc H v 1 = some H₁) :
+    dropAll H₁ [.loc l, v] = some (setCell H l (.live (rc + 1) .dyn b)) ∧
+      dropAll H [.loc l] = some (setCell H l (.live (rc + 1) .dyn b)) := by
+  have hl : l < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+  have hdropH : dropAll H [.loc l] = some (setCell H l (.live (rc + 1) .dyn b)) := by
+    have hstep : releaseOne H (.loc l) [] = some (setCell H l (.live (rc + 1) .dyn b), []) := by
+      simp [releaseOne, hc]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  refine ⟨?_, hdropH⟩
+  by_cases hv : v = .loc l
+  · subst hv
+    rw [inc_dyn hc (by omega) 1, Option.some.injEq] at hinc
+    subst hinc
+    have hc₁ : (setCell H l (.live (rc + 3) .dyn b)).cell? l = some (.live (rc + 3) .dyn b) := by
+      rw [setCell_cell H l _ hl l]; simp
+    have hstep₁ : releaseOne (setCell H l (.live (rc + 3) .dyn b)) (.loc l) [.loc l] =
+        some (setCell (setCell H l (.live (rc + 3) .dyn b)) l (.live (rc + 2) .dyn b), [.loc l]) := by
+      simp [releaseOne, hc₁]
+    rw [dropAll_cons_step hstep₁, setCell_setCell_same]
+    have hc₂ : (setCell H l (.live (rc + 2) .dyn b)).cell? l = some (.live (rc + 2) .dyn b) := by
+      rw [setCell_cell H l _ hl l]; simp
+    have hstep₂ : releaseOne (setCell H l (.live (rc + 2) .dyn b)) (.loc l) [] =
+        some (setCell (setCell H l (.live (rc + 2) .dyn b)) l (.live (rc + 1) .dyn b), []) := by
+      simp [releaseOne, hc₂]
+    rw [dropAll_cons_step hstep₂, dropAll_nil, setCell_setCell_same]
+  · have hc₁ : H₁.cell? l = some (.live (rc + 2) .dyn b) := by
+      cases v with
+      | lit _ | ctor0 _ | erased =>
+        simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc
+        subst hinc; exact hc
+      | loc k =>
+        have hkl : l ≠ k := fun h => hv (by rw [h])
+        rw [inc_cell_ne hkl hinc]; exact hc
+    have hstep₁ : releaseOne H₁ (.loc l) [v] =
+        some (setCell H₁ l (.live (rc + 1) .dyn b), [v]) := by
+      simp [releaseOne, hc₁]
+    rw [dropAll_cons_step hstep₁]
+    have hincDec : IxCC.Own.Rc.inc (setCell H l (.live (rc + 1) .dyn b)) v 1 =
+        some (setCell H₁ l (.live (rc + 1) .dyn b)) := by
+      cases v with
+      | lit _ | ctor0 _ | erased =>
+        simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc ⊢
+        subst hinc; rfl
+      | loc k =>
+        have hkl : k ≠ l := fun h => hv (by rw [h])
+        cases hck : H.cell? k with
+        | none => simp [IxCC.Own.Rc.inc, changeCount, hck] at hinc
+        | some ck =>
+          cases ck with
+          | dead => simp [IxCC.Own.Rc.inc, changeCount, hck] at hinc
+          | live rck mk bk =>
+            have hck' : (setCell H l (.live (rc + 1) .dyn b)).cell? k =
+                some (.live rck mk bk) := by
+              rw [setCell_cell H l _ hl k, ite_eq_right (Ne.symm hkl)]; exact hck
+            cases mk with
+            | static =>
+              simp only [IxCC.Own.Rc.inc, changeCount, hck, Option.some.injEq] at hinc
+              subst hinc
+              simp [IxCC.Own.Rc.inc, changeCount, hck']
+            | dyn =>
+              by_cases hz : rck = 0
+              · simp [IxCC.Own.Rc.inc, changeCount, hck, hz] at hinc
+              · rw [inc_dyn hck (by omega) 1, Option.some.injEq] at hinc
+                subst hinc
+                rw [inc_dyn hck' (by omega) 1, setCell_setCell_comm H (Ne.symm hkl)]
+    exact inc_dropAll_cancel hincDec
+
+/-- **Replicate raw cancellation**: for `n ≥ 1`, incrementing `v` by `n - 1` produces the exact
+same heap as `incList H (List.replicate n v)` followed by `dropAll [v]`. -/
+theorem rcInc_replicate_dropAll_equiv {H H₁ : Heap false} {v : RVal} {n : Nat}
+    (hn : 1 ≤ n) (hinc : IxCC.Own.Rc.inc H v (n - 1) = some H₁) :
+    ∃ H₂, incList H (List.replicate n v) = some H₂ ∧ dropAll H₂ [v] = some H₁ := by
+  obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hinc
+  rw [incList_replicate_succ, ← inc_add, hinc, Option.bind_some]
+  have hinc1 : ∃ H₂, IxCC.Own.Rc.inc H₁ v 1 = some H₂ := by
+    cases v with
+    | lit _ | ctor0 _ | erased => exact ⟨H₁, rfl⟩
+    | loc l =>
+      cases hc : H.cell? l with
+      | none => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+      | some c =>
+        cases c with
+        | dead => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+        | live rc m b =>
+          cases m with
+          | static =>
+            simp only [IxCC.Own.Rc.inc, changeCount, hc, Option.some.injEq] at hinc
+            subst hinc; exact ⟨H, by simp [IxCC.Own.Rc.inc, changeCount, hc]⟩
+          | dyn =>
+            by_cases hz : rc = 0
+            · simp [IxCC.Own.Rc.inc, changeCount, hc, hz] at hinc
+            · have hl : l < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+              rw [inc_dyn hc (by omega) k, Option.some.injEq] at hinc
+              subst hinc
+              have hc₁ : (setCell H l (.live (rc + k) .dyn b)).cell? l =
+                  some (.live (rc + k) .dyn b) := by
+                rw [setCell_cell H l _ hl l]; simp
+              exact ⟨_, inc_dyn hc₁ (by omega) 1⟩
+  obtain ⟨H₂, hH₂⟩ := hinc1
+  exact ⟨H₂, hH₂, inc_dropAll_cancel hH₂⟩
+
+/-- **Replicate placement optimization (`rcInc_replicate_equiv`)**:
+for `n ≥ 1` with `v` consumed, a single `Rc.inc H v (n - 1)` followed by `alloc` produces the
+EXACT same result and heap as `Own.Plain.placeCopy H .replicate [.lit (.nat n), v] (List.replicate n v)`. -/
+theorem rcInc_replicate_equiv {H H₁ : Heap false} {v : RVal} {n : Nat}
+    (hn : 1 ≤ n) (hinc : IxCC.Own.Rc.inc H v (n - 1) = some H₁) :
+    placeCopy H .replicate [.lit (.nat n), v] (List.replicate n v) =
+      .ok (H₁.alloc .rc (arrBody (List.replicate n v))) := by
+  obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+  simp only [Nat.add_sub_cancel] at hinc
+  obtain ⟨H₂, hincL, _⟩ := rcInc_replicate_dropAll_equiv (n := k + 1) (by omega) hinc
+  have hinc1 : IxCC.Own.Rc.inc H₁ v 1 = some H₂ := by
+    rw [incList_replicate_succ, ← inc_add, hinc, Option.bind_some] at hincL
+    exact hincL
+  have ⟨hincAlloc, hrEq⟩ := inc_alloc_comm (arrBody (List.replicate (k + 1) v)) hinc1
+  have hdrop := inc_dropAll_cancel hincAlloc
+  unfold placeCopy
+  rw [hincL]
+  change IxCC.Sem.Result.ofOption
+      ((dropAll (H₂.alloc .rc (arrBody (List.replicate (k + 1) v))).2 [v]).map
+        ((H₂.alloc .rc (arrBody (List.replicate (k + 1) v))).1, ·)) = _
+  rw [hdrop, hrEq]
+  rfl
+
+/-- `replicate 1 v` optimization: zero increments and zero decrements, just allocate `[v]`. -/
+theorem rcInc_replicate_one_equiv {H : Heap false} {v : RVal} (hdup : CanDup H v) :
+    placeCopy H .replicate [.lit (.nat 1), v] [v] = .ok (H.alloc .rc (arrBody [v])) :=
+  rcInc_replicate_equiv (n := 1) (Nat.le_refl 1) (inc_zero_of_canDup hdup)
+
+/-- **Copy-on-write `set` cancellation (`rc > 1`)**:
+incrementing only the other elements (`j ≠ idx`), allocating the new array, and dropping `[.loc l]`
+produces the exact same result and heap as `Own.Plain.placeCopy H .set [.loc l, .lit (.nat idx), v]`. -/
+theorem placeCopy_set_cancel {H H₁' : Heap false} {l rc idx : Nat} {b : Body} {v : RVal}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hidx : idx < b.fields.length)
+    (hinc : incList H (b.fields.take idx ++ b.fields.drop (idx + 1)) = some H₁')
+    (hdup : CanDup H v) :
+    ∃ H₃,
+      dropAll (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2 [.loc l] = some H₃ ∧
+      placeCopy H .set [.loc l, .lit (.nat idx), v] (b.fields.set idx v) =
+        .ok ((H₁'.alloc .rc (arrBody (b.fields.set idx v))).1, H₃) := by
+  obtain ⟨_, hcb, hdyn⟩ := incList_preserves_cell_body hinc
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hdup₁ : CanDup H₁' v := by
+    cases v with
+    | loc k => simp only [CanDup] at hdup ⊢; have := hdyn k; omega
+    | lit _ | ctor0 _ | erased => trivial
+  have hinc1 : ∃ H₁, IxCC.Own.Rc.inc H₁' v 1 = some H₁ := by
+    cases v with
+    | lit _ | ctor0 _ | erased => exact ⟨H₁', rfl⟩
+    | loc k =>
+      simp only [CanDup] at hdup₁
+      cases hck : H₁'.cell? k with
+      | none => simp [dynCount, hck] at hdup₁
+      | some ck =>
+        cases ck with
+        | dead => simp [dynCount, hck] at hdup₁
+        | live rck mk bk =>
+          cases mk with
+          | static => simp [dynCount, hck] at hdup₁
+          | dyn => exact ⟨_, inc_dyn hck (by simpa [dynCount, hck] using hdup₁) 1⟩
+  obtain ⟨H₁, hH₁⟩ := hinc1
+  have hincFull : incList H (b.fields.set idx v) = some H₁ := by
+    rw [incList_set_split hidx H v, hinc, Option.bind_some]; exact hH₁
+  have ⟨hincAlloc, hrEq⟩ := inc_alloc_comm (arrBody (b.fields.set idx v)) hH₁
+  have hl₁ : l < H₁'.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+  have hcAlloc : (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2.cell? l =
+      some (.live (rc₁' + 2) .dyn b) := by
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+    have hne : l ≠ H₁'.cells.size := Nat.ne_of_lt hl₁
+    rw [ite_eq_right hne]; exact hc₁
+  obtain ⟨hdropBoth, hdropOne⟩ := inc_dropAll_shared_cancel hcAlloc hincAlloc
+  refine ⟨setCell (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2 l (.live (rc₁' + 1) .dyn b),
+    hdropOne, ?_⟩
+  unfold placeCopy
+  rw [hincFull]
+  change IxCC.Sem.Result.ofOption
+      ((dropAll (H₁.alloc .rc (arrBody (b.fields.set idx v))).2 [.loc l, v]).map
+        ((H₁.alloc .rc (arrBody (b.fields.set idx v))).1, ·)) = _
+  rw [hdropBoth, hrEq]
+  rfl
+
+/-- Pre-alloc decrement variant of `placeCopy_set_cancel` (when `rc > 1` decrements `l` before
+allocating the new array cell). -/
+theorem placeCopy_set_cancel_decFirst {H H₁' : Heap false} {l rc idx : Nat} {b : Body} {v : RVal}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hidx : idx < b.fields.length)
+    (hinc : incList H (b.fields.take idx ++ b.fields.drop (idx + 1)) = some H₁')
+    (hdup : CanDup H v) :
+    ∃ H₁'',
+      dropAll H₁' [.loc l] = some H₁'' ∧
+      placeCopy H .set [.loc l, .lit (.nat idx), v] (b.fields.set idx v) =
+        .ok (H₁''.alloc .rc (arrBody (b.fields.set idx v))) := by
+  obtain ⟨_, hcb, _⟩ := incList_preserves_cell_body hinc
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hl₁ : l < H₁'.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+  obtain ⟨H₃, hdropAlloc, hplace⟩ := placeCopy_set_cancel hc hidx hinc hdup
+  have hdrop₁ : dropAll H₁' [.loc l] = some (setCell H₁' l (.live (rc₁' + 1) .dyn b)) := by
+    have hstep : releaseOne H₁' (.loc l) [] = some (setCell H₁' l (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hc₁]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  have hcAlloc : (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2.cell? l =
+      some (.live (rc₁' + 2) .dyn b) := by
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+    have hne : l ≠ H₁'.cells.size := Nat.ne_of_lt hl₁
+    rw [ite_eq_right hne]; exact hc₁
+  have hH₃Eq : H₃ = ((setCell H₁' l (.live (rc₁' + 1) .dyn b)).alloc .rc
+      (arrBody (b.fields.set idx v))).2 := by
+    have hstep : releaseOne (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2 (.loc l) [] =
+        some (setCell (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2 l
+          (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hcAlloc]
+    rw [dropAll_cons_step hstep, dropAll_nil, Option.some.injEq] at hdropAlloc
+    rw [← hdropAlloc, setCell_alloc_comm hl₁]
+  have hrEq : (H₁'.alloc .rc (arrBody (b.fields.set idx v))).1 =
+      ((setCell H₁' l (.live (rc₁' + 1) .dyn b)).alloc .rc (arrBody (b.fields.set idx v))).1 := by
+    simp [Heap.alloc, setCell, Array.set!_eq_setIfInBounds]
+  refine ⟨setCell H₁' l (.live (rc₁' + 1) .dyn b), hdrop₁, ?_⟩
+  rw [hplace, hH₃Eq, hrEq]
+
+/-- **Copy-on-write `push` cancellation (`rc > 1`)**:
+incrementing only `b.fields`, allocating `b.fields ++ [v]`, and dropping `[.loc l]` produces the
+exact same result and heap as `Own.Plain.placeCopy H .push [.loc l, v] (b.fields ++ [v])`. -/
+theorem placeCopy_push_cancel {H H₁' : Heap false} {l rc : Nat} {b : Body} {v : RVal}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hinc : incList H b.fields = some H₁')
+    (hdup : CanDup H v) :
+    ∃ H₃,
+      dropAll (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2 [.loc l] = some H₃ ∧
+      placeCopy H .push [.loc l, v] (b.fields ++ [v]) =
+        .ok ((H₁'.alloc .rc (arrBody (b.fields ++ [v]))).1, H₃) := by
+  obtain ⟨_, hcb, hdyn⟩ := incList_preserves_cell_body hinc
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hdup₁ : CanDup H₁' v := by
+    cases v with
+    | loc k => simp only [CanDup] at hdup ⊢; have := hdyn k; omega
+    | lit _ | ctor0 _ | erased => trivial
+  have hinc1 : ∃ H₁, IxCC.Own.Rc.inc H₁' v 1 = some H₁ := by
+    cases v with
+    | lit _ | ctor0 _ | erased => exact ⟨H₁', rfl⟩
+    | loc k =>
+      simp only [CanDup] at hdup₁
+      cases hck : H₁'.cell? k with
+      | none => simp [dynCount, hck] at hdup₁
+      | some ck =>
+        cases ck with
+        | dead => simp [dynCount, hck] at hdup₁
+        | live rck mk bk =>
+          cases mk with
+          | static => simp [dynCount, hck] at hdup₁
+          | dyn => exact ⟨_, inc_dyn hck (by simpa [dynCount, hck] using hdup₁) 1⟩
+  obtain ⟨H₁, hH₁⟩ := hinc1
+  have hincFull : incList H (b.fields ++ [v]) = some H₁ := by
+    rw [incList_append, hinc, Option.bind_some, incList_singleton]
+    exact hH₁
+  have ⟨hincAlloc, hrEq⟩ := inc_alloc_comm (arrBody (b.fields ++ [v])) hH₁
+  have hl₁ : l < H₁'.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+  have hcAlloc : (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2.cell? l =
+      some (.live (rc₁' + 2) .dyn b) := by
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+    have hne : l ≠ H₁'.cells.size := Nat.ne_of_lt hl₁
+    rw [ite_eq_right hne]; exact hc₁
+  obtain ⟨hdropBoth, hdropOne⟩ := inc_dropAll_shared_cancel hcAlloc hincAlloc
+  refine ⟨setCell (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2 l (.live (rc₁' + 1) .dyn b),
+    hdropOne, ?_⟩
+  unfold placeCopy
+  rw [hincFull]
+  change IxCC.Sem.Result.ofOption
+      ((dropAll (H₁.alloc .rc (arrBody (b.fields ++ [v]))).2 [.loc l, v]).map
+        ((H₁.alloc .rc (arrBody (b.fields ++ [v]))).1, ·)) = _
+  rw [hdropBoth, hrEq]
+  rfl
+
+/-- Pre-alloc decrement variant of `placeCopy_push_cancel`. -/
+theorem placeCopy_push_cancel_decFirst {H H₁' : Heap false} {l rc : Nat} {b : Body} {v : RVal}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hinc : incList H b.fields = some H₁')
+    (hdup : CanDup H v) :
+    ∃ H₁'',
+      dropAll H₁' [.loc l] = some H₁'' ∧
+      placeCopy H .push [.loc l, v] (b.fields ++ [v]) =
+        .ok (H₁''.alloc .rc (arrBody (b.fields ++ [v]))) := by
+  obtain ⟨_, hcb, _⟩ := incList_preserves_cell_body hinc
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hl₁ : l < H₁'.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+  obtain ⟨H₃, hdropAlloc, hplace⟩ := placeCopy_push_cancel hc hinc hdup
+  have hdrop₁ : dropAll H₁' [.loc l] = some (setCell H₁' l (.live (rc₁' + 1) .dyn b)) := by
+    have hstep : releaseOne H₁' (.loc l) [] = some (setCell H₁' l (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hc₁]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  have hcAlloc : (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2.cell? l =
+      some (.live (rc₁' + 2) .dyn b) := by
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+    have hne : l ≠ H₁'.cells.size := Nat.ne_of_lt hl₁
+    rw [ite_eq_right hne]; exact hc₁
+  have hH₃Eq : H₃ = ((setCell H₁' l (.live (rc₁' + 1) .dyn b)).alloc .rc
+      (arrBody (b.fields ++ [v]))).2 := by
+    have hstep : releaseOne (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2 (.loc l) [] =
+        some (setCell (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2 l
+          (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hcAlloc]
+    rw [dropAll_cons_step hstep, dropAll_nil, Option.some.injEq] at hdropAlloc
+    rw [← hdropAlloc, setCell_alloc_comm hl₁]
+  have hrEq : (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).1 =
+      ((setCell H₁' l (.live (rc₁' + 1) .dyn b)).alloc .rc (arrBody (b.fields ++ [v]))).1 := by
+    simp [Heap.alloc, setCell, Array.set!_eq_setIfInBounds]
+  refine ⟨setCell H₁' l (.live (rc₁' + 1) .dyn b), hdrop₁, ?_⟩
+  rw [hplace, hH₃Eq, hrEq]
+
+/-- **`push` on an empty array cancellation**: zero increments and zero decrements, just allocate
+the 1-element array `[v]`. -/
+theorem placeCopy_push_empty_cancel {H : Heap false} {c : IxCC.Fir.CtorInfo} {v : RVal}
+    (hdup : CanDup H v) :
+    placeCopy H .push [.ctor0 c, v] [v] = .ok (H.alloc .rc (arrBody [v])) := by
+  have hinc1 : ∃ H₁, IxCC.Own.Rc.inc H v 1 = some H₁ := by
+    cases v with
+    | lit _ | ctor0 _ | erased => exact ⟨H, rfl⟩
+    | loc k =>
+      simp only [CanDup] at hdup
+      cases hck : H.cell? k with
+      | none => simp [dynCount, hck] at hdup
+      | some ck =>
+        cases ck with
+        | dead => simp [dynCount, hck] at hdup
+        | live rck mk bk =>
+          cases mk with
+          | static => simp [dynCount, hck] at hdup
+          | dyn => exact ⟨_, inc_dyn hck (by simpa [dynCount, hck] using hdup) 1⟩
+  obtain ⟨H₁, hH₁⟩ := hinc1
+  have hincL : incList H [v] = some H₁ := by rw [incList_singleton]; exact hH₁
+  have ⟨hincAlloc, hrEq⟩ := inc_alloc_comm (arrBody [v]) hH₁
+  have hdropV := inc_dropAll_cancel hincAlloc
+  have hdropBoth : dropAll (H₁.alloc .rc (arrBody [v])).2 [.ctor0 c, v] =
+      some (H.alloc .rc (arrBody [v])).2 := by
+    have hstep : releaseOne (H₁.alloc .rc (arrBody [v])).2 (.ctor0 c) [v] =
+        some ((H₁.alloc .rc (arrBody [v])).2, [v]) := rfl
+    rw [dropAll_cons_step hstep, hdropV]
+  unfold placeCopy
+  rw [hincL]
+  change IxCC.Sem.Result.ofOption
+      ((dropAll (H₁.alloc .rc (arrBody [v])).2 [.ctor0 c, v]).map
+        ((H₁.alloc .rc (arrBody [v])).1, ·)) = _
+  rw [hdropBoth, hrEq]
+  rfl
+
+/-- Pre-alloc decrement variant of `placeCopy` for shared `pop` (`rc > 1`). -/
+theorem placeCopy_pop_decFirst {H H₁ : Heap false} {l rc : Nat} {b : Body}
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hinc : incList H b.fields.dropLast = some H₁) :
+    ∃ H₁',
+      dropAll H₁ [.loc l] = some H₁' ∧
+      placeCopy H .pop [.loc l] b.fields.dropLast =
+        .ok (H₁'.alloc .rc (arrBody b.fields.dropLast)) := by
+  obtain ⟨_, hcb, _⟩ := incList_preserves_cell_body hinc
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hl₁ : l < H₁.size := (Array.getElem?_eq_some_iff.mp hc₁).1
+  have hdrop₁ : dropAll H₁ [.loc l] = some (setCell H₁ l (.live (rc₁' + 1) .dyn b)) := by
+    have hstep : releaseOne H₁ (.loc l) [] = some (setCell H₁ l (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hc₁]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  have hcAlloc : (H₁.alloc .rc (arrBody b.fields.dropLast)).2.cell? l =
+      some (.live (rc₁' + 2) .dyn b) := by
+    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
+    have hne : l ≠ H₁.cells.size := Nat.ne_of_lt hl₁
+    rw [ite_eq_right hne]; exact hc₁
+  have hdropAlloc : dropAll (H₁.alloc .rc (arrBody b.fields.dropLast)).2 [.loc l] =
+      some ((setCell H₁ l (.live (rc₁' + 1) .dyn b)).alloc .rc (arrBody b.fields.dropLast)).2 := by
+    have hstep : releaseOne (H₁.alloc .rc (arrBody b.fields.dropLast)).2 (.loc l) [] =
+        some (setCell (H₁.alloc .rc (arrBody b.fields.dropLast)).2 l
+          (.live (rc₁' + 1) .dyn b), []) := by
+      simp [releaseOne, hcAlloc]
+    rw [dropAll_cons_step hstep, dropAll_nil, setCell_alloc_comm hl₁]
+  have hrEq : (H₁.alloc .rc (arrBody b.fields.dropLast)).1 =
+      ((setCell H₁ l (.live (rc₁' + 1) .dyn b)).alloc .rc (arrBody b.fields.dropLast)).1 := by
+    simp [Heap.alloc, setCell, Array.set!_eq_setIfInBounds]
+  refine ⟨setCell H₁ l (.live (rc₁' + 1) .dyn b), hdrop₁, ?_⟩
+  unfold placeCopy
+  rw [hinc]
+  change IxCC.Sem.Result.ofOption
+      ((dropAll (H₁.alloc .rc (arrBody b.fields.dropLast)).2 [.loc l]).map
+        ((H₁.alloc .rc (arrBody b.fields.dropLast)).1, ·)) = _
+  rw [hdropAlloc, hrEq]
+  rfl
+
+theorem inc_mass_totalFields {H H' : Heap false} {v : RVal} {n : Nat}
+    (hinc : IxCC.Own.Rc.inc H v n = some H') :
+    mass H' ≤ mass H + n ∧ totalFields H' = totalFields H := by
+  cases v with
+  | lit _ | ctor0 _ | erased =>
+    simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc
+    subst hinc; exact ⟨by omega, rfl⟩
+  | loc l =>
+    cases hc : H.cell? l with
+    | none => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+    | some c =>
+      cases c with
+      | dead => simp [IxCC.Own.Rc.inc, changeCount, hc] at hinc
+      | live rc m b =>
+        cases m with
+        | static =>
+          simp only [IxCC.Own.Rc.inc, changeCount, hc, Option.some.injEq] at hinc
+          subst hinc; exact ⟨by omega, rfl⟩
+        | dyn =>
+          by_cases hz : rc = 0
+          · simp [IxCC.Own.Rc.inc, changeCount, hc, hz] at hinc
+          · rw [inc_dyn hc (by omega) n, Option.some.injEq] at hinc
+            subst hinc
+            have hm := mass_set hc (.live (rc + n) .dyn b)
+            have hf := totalFields_set hc (.live (rc + n) .dyn b)
+            simp only [cellMass, cellFields] at hm hf
+            exact ⟨by omega, by omega⟩
+
+theorem incList_mass_totalFields {H H' : Heap false} {xs : List RVal}
+    (hinc : incList H xs = some H') :
+    mass H' ≤ mass H + xs.length ∧ totalFields H' = totalFields H := by
+  induction xs generalizing H with
+  | nil =>
+    simp only [incList, Option.some.injEq] at hinc; subst hinc
+    exact ⟨by simp, rfl⟩
+  | cons x xs ih =>
+    simp only [incList, bind, Option.bind] at hinc
+    cases hi : IxCC.Own.Rc.inc H x 1 with
+    | none => simp [hi] at hinc
+    | some H₁ =>
+      rw [hi] at hinc
+      obtain ⟨hm₁, hf₁⟩ := inc_mass_totalFields hi
+      obtain ⟨hm₂, hf₂⟩ := ih hinc
+      exact ⟨by simp only [List.length_cons]; omega, hf₂.trans hf₁⟩
+
+theorem reachablePreserved_incN {H H' : Heap false} {ext : Nat → Nat} {v : RVal} {n : Nat}
+    (hinc : IxCC.Own.Rc.inc H v n = some H') :
+    ReachablePreserved H H' ext := by
+  obtain ⟨hsz, hcb, _⟩ := inc_preserves_cell_body hinc
+  refine ⟨by omega, fun l rc m b _ hc => ?_⟩
+  cases m with
+  | dyn =>
+    obtain ⟨rc', _, hc'⟩ := hcb l rc b hc
+    exact ⟨rc', hc'⟩
+  | static =>
+    cases v with
+    | lit _ | ctor0 _ | erased =>
+      simp only [IxCC.Own.Rc.inc, changeCount, Option.some.injEq] at hinc
+      subst hinc; exact ⟨rc, hc⟩
+    | loc k =>
+      cases hck : H.cell? k with
+      | none => simp [IxCC.Own.Rc.inc, changeCount, hck] at hinc
+      | some ck =>
+        cases ck with
+        | dead => simp [IxCC.Own.Rc.inc, changeCount, hck] at hinc
+        | live rck mk bk =>
+          cases mk with
+          | static =>
+            simp only [IxCC.Own.Rc.inc, changeCount, hck, Option.some.injEq] at hinc
+            subst hinc; exact ⟨rc, hc⟩
+          | dyn =>
+            by_cases hz : rck = 0
+            · simp [IxCC.Own.Rc.inc, changeCount, hck, hz] at hinc
+            · have hk : k < H.size := (Array.getElem?_eq_some_iff.mp hck).1
+              rw [inc_dyn hck (by omega) n, Option.some.injEq] at hinc
+              subst hinc
+              have hne : k ≠ l := by
+                intro he; subst he; rw [hc] at hck; cases hck
+              rw [setCell_cell H k _ hk l, ite_eq_right hne]
+              exact ⟨rc, hc⟩
+
+theorem reachablePreserved_incList {H H' : Heap false} {ext : Nat → Nat} {xs : List RVal}
+    (hinc : incList H xs = some H') :
+    ReachablePreserved H H' ext := by
+  induction xs generalizing H with
+  | nil =>
+    simp only [incList, Option.some.injEq] at hinc; subst hinc
+    exact ReachablePreserved.refl H ext
+  | cons x xs ih =>
+    simp only [incList, bind, Option.bind] at hinc
+    cases hi : IxCC.Own.Rc.inc H x 1 with
+    | none => simp [hi] at hinc
+    | some H₁ =>
+      rw [hi] at hinc
+      exact (ReachablePreserved.inc hi).trans (ih hinc)
+
+/-! ## 12. Core Backward Helpers & Reachable Address Preservation -/
+
+/-- Any step that preserves `SimHeap`, `ReachablePreserved H H' ext`, and submap stability below
+`H.size` preserves the physical addresses of all locations reachable from `ext` in `H`
+(directly matching `Backward.AddrPreserved`). -/
+theorem reachable_addr_preserved {H H' : Heap false} {st st' : PhysState}
+    {φ φ' : Nat → Option Nat} {fl fl' : List Nat} {ext : Nat → Nat} {roots : List RVal}
+    (hsim : SimHeap H st φ fl)
+    (hsim' : SimHeap H' st' φ' fl')
+    (hbal : Balance H ext roots)
+    (hsub : ∀ k a, k < H.size → φ' k = some a → φ k = some a)
+    (hreach : ReachablePreserved H H' ext) :
+    ∀ l, ReachableFrom H ext (.loc l) → φ' l = φ l := by
+  intro l hr
+  have hdyn : 0 < dynCount H l := hr.canDup hbal
+  cases hcl : H.cell? l with
+  | none => simp [dynCount, hcl] at hdyn
+  | some c =>
+    cases c with
+    | dead => simp [dynCount, hcl] at hdyn
+    | live rc m b =>
+      cases m with
+      | static => simp [dynCount, hcl] at hdyn
+      | dyn =>
+        obtain ⟨a, _, hφl, _, _, _⟩ := hsim.live_mapped l rc b hcl
+        have hlt : l < H.size := hsim.lt_size hφl
+        obtain ⟨rc', hcl'⟩ := hreach.2 l rc .dyn b hr hcl
+        obtain ⟨a', _, hφ'l, _, _, _⟩ := hsim'.live_mapped l rc' b hcl'
+        have heq := hsub l a' hlt hφ'l
+        rw [hφl] at heq
+        cases heq
+        rw [hφl, hφ'l]
+
+/-- Backward counterpart of `simHeap_inc`: physical `rcInc` succeeding implies logical `Rc.inc`
+succeeds with identical `φ` and `fl`. -/
+theorem simHeap_inc_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {v : RVal} {pv : PhysVal} {n : Nat}
+    (hsim : SimHeap H st φ fl) (hv : ValRel φ v pv)
+    (hphys : st.rcInc pv n = some st') :
+    ∃ H', IxCC.Own.Rc.inc H v n = some H' ∧
+      SimHeap H' st' φ fl ∧
+      st'.cells.length = st.cells.length ∧
+      st'.flHead = st.flHead := by
+  cases v with
+  | lit _ | ctor0 _ | erased =>
+    have hpv : pv = .imm _ := hv.imm_eq rfl
+    subst hpv
+    simp only [PhysState.rcInc, Option.some.injEq] at hphys
+    subst hphys
+    exact ⟨H, rfl, hsim, rfl, rfl⟩
+  | loc l =>
+    obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp hv
+    obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+    obtain ⟨pb, _, hcell, hbody⟩ := hsim.live_at hc hφl
+    simp only [PhysState.rcInc, hcell] at hphys
+    by_cases hrc : rc = 0
+    · simp [hrc] at hphys
+    · simp only [beq_iff_eq, hrc, ite_false, Option.some.injEq] at hphys
+      subst hphys
+      refine ⟨setCell H l (.live (rc + n) .dyn b), inc_dyn hc (by omega) n,
+        simHeap_set_rc hsim hc hφl hcell hbody, by simp, rfl⟩
+
+/-- Backward counterpart of `simHeap_incList`. -/
+theorem simHeap_incList_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {vs : List RVal} {pvs : List PhysVal}
+    (hsim : SimHeap H st φ fl) (hvs : List.Forall₂ (ValRel φ) vs pvs)
+    (hphys : st.rcIncList pvs = some st') :
+    ∃ H', incList H vs = some H' ∧
+      SimHeap H' st' φ fl ∧
+      st'.cells.length = st.cells.length ∧
+      st'.flHead = st.flHead := by
+  induction hvs generalizing H st with
+  | nil =>
+    simp only [PhysState.rcIncList, Option.some.injEq] at hphys
+    subst hphys
+    exact ⟨H, rfl, hsim, rfl, rfl⟩
+  | @cons x px xs pxs hv hrest ih =>
+    simp only [PhysState.rcIncList, bind, Option.bind] at hphys
+    cases hp : st.rcInc px 1 with
+    | none => simp [hp] at hphys
+    | some st₁ =>
+      rw [hp] at hphys
+      obtain ⟨H₁, hinc₁, hsim₁, hlen₁, hfl₁⟩ := simHeap_inc_backward hsim hv hp
+      obtain ⟨H₂, hinc₂, hsim₂, hlen₂, hfl₂⟩ := ih hsim₁ hphys
+      exact ⟨H₂, by simp [incList, hinc₁, hinc₂], hsim₂, hlen₂.trans hlen₁, hfl₂.trans hfl₁⟩
+
+/-- Backward counterpart of `simHeap_dropAll` (requires NO fuel lower bound thanks to
+`rcDecList_fuel_mono`). -/
+theorem simHeap_dropAll_backward {H : Heap false} {vs : List RVal}
+    {st st' : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    {ext : Nat → Nat} {pvs : List PhysVal} {fuel : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext vs)
+    (hvs : List.Forall₂ (ValRel φ) vs pvs)
+    (hphys : st.rcDecList fuel pvs = some st') :
+    ∃ H' φ' fl',
+      dropAll H vs = some H' ∧
+      SimHeap H' st' φ' fl' ∧
+      Balance H' ext [] ∧
+      st'.cells.length = st.cells.length ∧
+      (∀ k a, φ' k = some a → φ k = some a) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ l, ReachableFrom H ext (.loc l) → φ' l = φ l) := by
+  let F := max fuel (decFuel H vs)
+  have hphysF : st.rcDecList F pvs = some st' :=
+    rcDecList_fuel_mono hphys (Nat.le_max_left _ _)
+  obtain ⟨H', st'', φ', fl', hdrop, hdec, hsim', hb', hlen, hsub, _, _, _⟩ :=
+    simHeap_dropAll H vs hsim hb hvs (Nat.le_max_right fuel (decFuel H vs))
+  rw [hphysF] at hdec
+  cases hdec
+  have hreach : ReachablePreserved H H' ext := ReachablePreserved.dropAll H vs hb hdrop
+  have haddr := reachable_addr_preserved hsim hsim' hb (fun k a _ h => hsub k a h) hreach
+  exact ⟨H', φ', fl', hdrop, hsim', hb', hlen, hsub, hreach, haddr⟩
+
+/-! ## 13. Array Placement & Boxed List Allocation Simulation -/
+
+/-- Forward simulation of `Own.Plain.placeInPlace` by `PhysState.placeInPlace`:
+reuses the unique array cell in place at the EXACT same physical address `a` with ZERO new cell
+allocations (`st'.cells.length = st.cells.length`), drops `removed`, and preserves `SimHeap`,
+`Balance`, `ReachablePreserved`, and reachable addresses. -/
+theorem simHeap_placeInPlace {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l a fuel : Nat} {b : Body} {others us removed : List RVal}
+    {pus premoved : List PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live 1 .dyn b))
+    (hφl : φ l = some a)
+    (hb : Balance H ext (.loc l :: others))
+    (hmass : ∀ k, refsIn k (b.fields ++ others) = refsIn k (us ++ removed))
+    (hus : List.Forall₂ (ValRel φ) us pus)
+    (hrem : List.Forall₂ (ValRel φ) removed premoved)
+    (hfuel : mass H + totalFields H + us.length + removed.length ≤ fuel) :
+    ∃ H' st' φ' fl',
+      placeInPlace H us l removed = .ok (.loc H.size, H') ∧
+      st.placeInPlace fuel pus a premoved = some (.ptr a, st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      st'.cells.length = st.cells.length ∧
+      H'.cell? H.size = some (.live 1 .dyn (arrBody us)) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  have hmassB : ∀ k, refsIn k (b.fields ++ others) = refsIn k ((arrBody us).fields ++ removed) :=
+    hmass
+  obtain ⟨hnoL_us, hnoL_rem, _, hnoS_rem⟩ := reuse_mass_avoid hc hb hmassB
+  let φ₁ := Function.update (Function.update φ l none) H.size (some a)
+  obtain ⟨H₁, hreuse, hsim₁, hlen₁, _⟩ :=
+    simHeap_reuseInPlace_of_old hsim hc hb hφl (bodyRel_arrBody hus) (refsIn_eq_zero hnoL_us)
+  have hH₁Eq : H₁ = reusedHeap H l (arrBody us) := (reuseCell_of_some hc hreuse).2
+  obtain ⟨H₁', hreuse', hb₁⟩ := reuseCell_balance hc hb hmassB
+  rw [hreuse] at hreuse'
+  simp only [Option.some.injEq, Prod.mk.injEq] at hreuse'
+  obtain ⟨_, rfl⟩ := hreuse'
+  have hbRem : Balance H₁ (fun k => ext k + refsIn k [.loc H.size]) removed := by
+    intro k
+    have h1 := hb₁ k
+    simp only [refsIn] at h1 ⊢
+    omega
+  have hforRem : List.Forall₂ (ValRel φ₁) removed premoved :=
+    ValRel.list_of_agree hrem fun k hk => by
+      have hks : k ≠ H.size := fun h => refsIn_eq_zero hnoS_rem (h ▸ hk)
+      have hkl : k ≠ l := fun h => refsIn_eq_zero hnoL_rem (h ▸ hk)
+      dsimp only [φ₁]
+      rw [Function.update_of_ne hks, Function.update_of_ne hkl]
+  have hmassH₁ : mass H₁ = mass H := by
+    rw [hH₁Eq, reusedHeap, mass_alloc]
+    have hm := mass_set hc .dead; simp only [cellMass] at hm; omega
+  have hfieldsH₁ : totalFields H₁ + b.fields.length = totalFields H + us.length := by
+    rw [hH₁Eq, reusedHeap, totalFields_alloc]
+    have hf := totalFields_set hc .dead
+    simp only [cellFields, arrBody] at hf ⊢; omega
+  have hfuelRem : decFuel H₁ removed ≤ fuel := by unfold decFuel; omega
+  obtain ⟨H₂, st₂, φ₂, fl₂, hdrop, hdec, hsim₂, hb₂ext, hlen₂, hsub₂, _, _, _⟩ :=
+    simHeap_dropAll H₁ removed hsim₁ hbRem hforRem hfuelRem
+  have hcellH₁ : H₁.cell? H.size = some (.live 1 .dyn (arrBody us)) := by
+    rw [hH₁Eq]; exact reusedHeap_new H l (arrBody us)
+  have hcellH₂ : H₂.cell? H.size = some (.live 1 .dyn (arrBody us)) :=
+    dropAll_preserves_unique_external H₁ removed hbRem hcellH₁ (by simp [refsIn]) hdrop
+  have hnewLive : 0 < dynCount H₂ H.size := by simp [dynCount, hcellH₂]
+  have hvalRes : ValRel φ₂ (.loc H.size) (.ptr a) :=
+    hsim₂.valRel_of_submap hsub₂ (by simp only [ValRel, Function.update_self])
+      (fun _ he => by cases he; exact hnewLive)
+  have hb₂ : Balance H₂ ext [.loc H.size] := balance_merge_pending hb₂ext
+  have hsubLt : ∀ k x, k < H.size → φ₂ k = some x → φ k = some x := by
+    intro k x hlt hkx
+    have h1 := hsub₂ k x hkx
+    have hks : k ≠ H.size := Nat.ne_of_lt hlt
+    rw [Function.update_of_ne hks] at h1
+    by_cases hkl : k = l
+    · subst hkl; rw [Function.update_self] at h1; cases h1
+    · rwa [Function.update_of_ne hkl] at h1
+  have hreach : ReachablePreserved H H₂ ext :=
+    (ReachablePreserved.reuseCell hc hb hreuse).trans
+      ((ReachablePreserved.dropAll H₁ removed hbRem hdrop).mono_ext (fun k => by omega))
+  have haddr := reachable_addr_preserved hsim hsim₂ hb hsubLt hreach
+  refine ⟨H₂, st₂, φ₂, fl₂, ?_, ?_, hsim₂, hvalRes, hb₂, hlen₂.trans hlen₁, hcellH₂,
+    hsubLt, hreach, haddr⟩
+  · simp [placeInPlace, hreuse, hdrop, IxCC.Sem.Result.ofOption]
+  · simp [PhysState.placeInPlace, bind, Option.bind, hdec]
+
+/-- Backward counterpart of `simHeap_placeInPlace` (no fuel lower bound required). -/
+theorem simHeap_placeInPlace_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l a fuel : Nat} {b : Body} {others us removed : List RVal}
+    {pus premoved : List PhysVal} {prv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live 1 .dyn b))
+    (hφl : φ l = some a)
+    (hb : Balance H ext (.loc l :: others))
+    (hmass : ∀ k, refsIn k (b.fields ++ others) = refsIn k (us ++ removed))
+    (hus : List.Forall₂ (ValRel φ) us pus)
+    (hrem : List.Forall₂ (ValRel φ) removed premoved)
+    (hphys : st.placeInPlace fuel pus a premoved = some (prv, st')) :
+    ∃ H' φ' fl',
+      prv = .ptr a ∧
+      placeInPlace H us l removed = .ok (.loc H.size, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      st'.cells.length = st.cells.length ∧
+      H'.cell? H.size = some (.live 1 .dyn (arrBody us)) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  simp only [PhysState.placeInPlace, bind, Option.bind] at hphys
+  cases hdec : (st.reuseInPlace a (physArrBody pus)).rcDecList fuel premoved with
+  | none => simp [hdec] at hphys
+  | some st₂ =>
+    rw [hdec] at hphys
+    simp only [Option.some.injEq, Prod.mk.injEq] at hphys
+    obtain ⟨rfl, rfl⟩ := hphys
+    have hdecF : (st.reuseInPlace a (physArrBody pus)).rcDecList
+        (max fuel (mass H + totalFields H + us.length + removed.length)) premoved = some st₂ :=
+      rcDecList_fuel_mono hdec (Nat.le_max_left _ _)
+    obtain ⟨H', st'', φ', fl', hplace, hphysF, hsim', hval', hb', hlen', hcell',
+        hsub', hreach', haddr'⟩ :=
+      simHeap_placeInPlace hsim hc hφl hb hmass hus hrem (Nat.le_max_right fuel _)
+    simp only [PhysState.placeInPlace, bind, Option.bind, hdecF,
+      Option.some.injEq, Prod.mk.injEq] at hphysF
+    obtain ⟨_, rfl⟩ := hphysF
+    exact ⟨H', φ', fl', rfl, hplace, hsim', hval', hb', hlen', hcell', hsub', hreach', haddr'⟩
+
+/-- Forward simulation of `Own.Plain.placeCopy` by `PhysState.placeCopy`:
+retains all elements `us`, allocates via `allocCell` (reusing the intrusive free list with ZERO
+RAM growth whenever `st.flHead.isSome`), and releases `consumed`. -/
+theorem simHeap_placeCopy {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs us : List RVal} {pus pcons : List PhysVal} {fuel : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hdup : ∀ u ∈ us, CanDup H u)
+    (hus : List.Forall₂ (ValRel φ) us pus)
+    (hcons : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs) pcons)
+    (hfuel : mass H + totalFields H + 2 * us.length +
+      (consumedVals (arrSig op).args vs).length + 1 ≤ fuel) :
+    ∃ a H' st' φ' fl',
+      placeCopy H op vs us = .ok (.loc H.size, H') ∧
+      st.placeCopy fuel pus pcons = some (.ptr a, st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st'.cells.length = st.cells.length) ∧
+      (st.flHead = none → st'.cells.length = st.cells.length + 1) ∧
+      H'.cell? H.size = some (.live 1 .dyn (arrBody us)) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  let consumed := consumedVals (arrSig op).args vs
+  obtain ⟨H₁, hincL, hb₁⟩ := incList_balance hb hdup
+  obtain ⟨st₁, hpinc, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList hsim hus hincL
+  have hsz₁ : H₁.size = H.size := (incList_preserves_cell_body hincL).1
+  have halloc := simHeap_alloc hsim₁ (bodyRel_arrBody hus)
+  rcases hcall : st₁.allocCell (physArrBody pus) with ⟨a, st₂⟩
+  simp only [hcall] at halloc
+  obtain ⟨fl₂, hsim₂, hvalAlloc, hvalExt, hlenFree, hlenNone⟩ := halloc
+  let H₂ := (H₁.alloc .rc (arrBody us)).2
+  let φ₂ := Function.update φ H₁.size (some a)
+  have hbUs : Balance H₁ (fun k => ext k + refsIn k consumed) us :=
+    balance_split_pending hb₁
+  have hbAlloc : Balance H₂ (fun k => ext k + refsIn k consumed) [.loc H₁.size] :=
+    balance_alloc hbUs
+  have hbCons : Balance H₂ (fun k => ext k + refsIn k [.loc H₁.size]) consumed := by
+    intro k
+    have h := hbAlloc k
+    simp only [refsIn] at h ⊢
+    omega
+  have hforCons : List.Forall₂ (ValRel φ₂) consumed pcons := by
+    have hmono : ∀ {xs : List RVal} {ys : List PhysVal},
+        List.Forall₂ (ValRel φ) xs ys → List.Forall₂ (ValRel φ₂) xs ys := by
+      intro xs ys h
+      induction h with
+      | nil => exact .nil
+      | cons hxy _ ih => exact .cons (hvalExt _ _ hxy) ih
+    exact hmono hcons
+  obtain ⟨hm₁, hf₁⟩ := incList_mass_totalFields hincL
+  have hm₂ : mass H₂ = mass H₁ + 1 := mass_alloc H₁ (arrBody us)
+  have hf₂ : totalFields H₂ = totalFields H₁ + us.length := totalFields_alloc H₁ (arrBody us)
+  have hfuelCons : decFuel H₂ consumed ≤ fuel := by
+    unfold decFuel; dsimp only [consumed]; omega
+  obtain ⟨H₃, st₃, φ₃, fl₃, hdrop, hdec, hsim₃, hb₃ext, hlen₃, hsub₃, _, _, _⟩ :=
+    simHeap_dropAll H₂ consumed hsim₂ hbCons hforCons hfuelCons
+  have hcellH₂ : H₂.cell? H₁.size = some (.live 1 .dyn (arrBody us)) := by
+    simp [H₂, Heap.alloc, Heap.cell?, Heap.size, AllocPol.mode]
+  have hcellH₃ : H₃.cell? H₁.size = some (.live 1 .dyn (arrBody us)) :=
+    dropAll_preserves_unique_external H₂ consumed hbCons hcellH₂ (by simp [refsIn]) hdrop
+  have hnewLive : 0 < dynCount H₃ H₁.size := by simp [dynCount, hcellH₃]
+  have hvalRes : ValRel φ₃ (.loc H₁.size) (.ptr a) :=
+    hsim₃.valRel_of_submap hsub₃ hvalAlloc (fun _ he => by cases he; exact hnewLive)
+  have hb₃ : Balance H₃ ext [.loc H₁.size] := balance_merge_pending hb₃ext
+  have hsubLt : ∀ k x, k < H.size → φ₃ k = some x → φ k = some x := by
+    intro k x hlt hkx
+    have h1 := hsub₃ k x hkx
+    have hne : k ≠ H₁.size := by omega
+    rwa [Function.update_of_ne hne] at h1
+  have hreach : ReachablePreserved H H₃ ext :=
+    (reachablePreserved_incList hincL).trans
+      ((ReachablePreserved.alloc H₁ ext (arrBody us)).trans
+        ((ReachablePreserved.dropAll H₂ consumed hbCons hdrop).mono_ext (fun k => by omega)))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hplace : placeCopy H op vs us = .ok (.loc H.size, H₃) := by
+    unfold placeCopy
+    simp only [hincL]
+    change IxCC.Sem.Result.ofOption ((dropAll H₂ consumed).map (RVal.loc H₁.size, ·)) = _
+    rw [hdrop, hsz₁]; rfl
+  have hphys : st.placeCopy fuel pus pcons = some (.ptr a, st₃) := by
+    simp only [PhysState.placeCopy, bind, Option.bind, hpinc]
+    change (let (a, st₂) := st₁.allocCell (physArrBody pus);
+      (st₂.rcDecList fuel pcons).bind (fun st₃ => some (PhysVal.ptr a, st₃))) = _
+    rw [hcall]; simp [hdec]
+  refine ⟨a, H₃, st₃, φ₃, fl₃, hplace, hphys, hsim₃, hsz₁ ▸ hvalRes, hsz₁ ▸ hb₃, ?_, ?_,
+    hsz₁ ▸ hcellH₃, hsubLt, hreach, haddr⟩
+  · intro hflSome
+    rw [hlen₃, hlenFree (by rwa [hfl₁]), hlen₁]
+  · intro hflNone
+    rw [hlen₃, hlenNone (by rwa [hfl₁]), hlen₁]
+
+/-- Backward counterpart of `simHeap_placeCopy` (no fuel lower bound required). -/
+theorem simHeap_placeCopy_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs us : List RVal} {pus pcons : List PhysVal}
+    {fuel : Nat} {prv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hdup : ∀ u ∈ us, CanDup H u)
+    (hus : List.Forall₂ (ValRel φ) us pus)
+    (hcons : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs) pcons)
+    (hphys : st.placeCopy fuel pus pcons = some (prv, st')) :
+    ∃ a H' φ' fl',
+      prv = .ptr a ∧
+      placeCopy H op vs us = .ok (.loc H.size, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st'.cells.length = st.cells.length) ∧
+      (st.flHead = none → st'.cells.length = st.cells.length + 1) ∧
+      H'.cell? H.size = some (.live 1 .dyn (arrBody us)) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  simp only [PhysState.placeCopy, bind, Option.bind] at hphys
+  cases hpinc : st.rcIncList pus with
+  | none => simp [hpinc] at hphys
+  | some st₁ =>
+    rw [hpinc] at hphys
+    rcases hcall : st₁.allocCell (physArrBody pus) with ⟨a₀, st₂⟩
+    simp only [hcall] at hphys
+    cases hdec : st₂.rcDecList fuel pcons with
+    | none => simp [hdec] at hphys
+    | some st₃ =>
+      rw [hdec] at hphys
+      simp only [Option.some.injEq, Prod.mk.injEq] at hphys
+      obtain ⟨rfl, rfl⟩ := hphys
+      have hdecF : st₂.rcDecList
+          (max fuel (mass H + totalFields H + 2 * us.length +
+            (consumedVals (arrSig op).args vs).length + 1)) pcons = some st₃ :=
+        rcDecList_fuel_mono hdec (Nat.le_max_left _ _)
+      obtain ⟨a, H', st'', φ', fl', hplace, hphysF, hsim', hval', hb', hlenF, hlenN,
+          hcell', hsub', hreach', haddr'⟩ :=
+        simHeap_placeCopy hsim hb hdup hus hcons (Nat.le_max_right fuel _)
+      simp only [PhysState.placeCopy, bind, Option.bind, hpinc, hcall, hdecF,
+        Option.some.injEq, Prod.mk.injEq] at hphysF
+      obtain ⟨hptr, rfl⟩ := hphysF
+      simp only [PhysVal.ptr.injEq] at hptr
+      subst hptr
+      exact ⟨a₀, H', φ', fl', rfl, hplace, hsim', hval', hb', hlenF, hlenN, hcell',
+        hsub', hreach', haddr'⟩
+
+/-- Forward simulation of `Own.Plain.placeArr H op vs []` by `PhysState.placeEmpty`. -/
+theorem simHeap_placeEmpty {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs : List RVal} {pcons : List PhysVal} {fuel : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hcons : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs) pcons)
+    (hfuel : decFuel H (consumedVals (arrSig op).args vs) ≤ fuel) :
+    ∃ H' st' φ' fl',
+      placeArr H op vs [] = .ok (.ctor0 (IxCC.Fir.arrInfo 0), H') ∧
+      st.placeEmpty fuel pcons = some (.imm (.ctor0 (IxCC.Fir.arrInfo 0)), st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.ctor0 (IxCC.Fir.arrInfo 0)) (.imm (.ctor0 (IxCC.Fir.arrInfo 0))) ∧
+      Balance H' ext [.ctor0 (IxCC.Fir.arrInfo 0)] ∧
+      st'.cells.length = st.cells.length ∧
+      (∀ k x, φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨H', st', φ', fl', hdrop, hdec, hsim', hb', hlen, hsub, _, _, _⟩ :=
+    simHeap_dropAll H (consumedVals (arrSig op).args vs) hsim hb hcons hfuel
+  have hreach := ReachablePreserved.dropAll H (consumedVals (arrSig op).args vs) hb hdrop
+  have haddr := reachable_addr_preserved hsim hsim' hb (fun k a _ h => hsub k a h) hreach
+  refine ⟨H', st', φ', fl', ?_, ?_, hsim', rfl, by simpa [Balance, refsIn] using hb',
+    hlen, hsub, hreach, haddr⟩
+  · simp [placeArr, hdrop, IxCC.Sem.Result.ofOption]
+  · simp [PhysState.placeEmpty, bind, Option.bind, hdec]
+
+/-- Backward counterpart of `simHeap_placeEmpty` (no fuel lower bound required). -/
+theorem simHeap_placeEmpty_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs : List RVal} {pcons : List PhysVal}
+    {fuel : Nat} {prv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hcons : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs) pcons)
+    (hphys : st.placeEmpty fuel pcons = some (prv, st')) :
+    ∃ H' φ' fl',
+      prv = .imm (.ctor0 (IxCC.Fir.arrInfo 0)) ∧
+      placeArr H op vs [] = .ok (.ctor0 (IxCC.Fir.arrInfo 0), H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.ctor0 (IxCC.Fir.arrInfo 0)) (.imm (.ctor0 (IxCC.Fir.arrInfo 0))) ∧
+      Balance H' ext [.ctor0 (IxCC.Fir.arrInfo 0)] ∧
+      st'.cells.length = st.cells.length ∧
+      (∀ k x, φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  simp only [PhysState.placeEmpty, bind, Option.bind] at hphys
+  cases hdec : st.rcDecList fuel pcons with
+  | none => simp [hdec] at hphys
+  | some st₁ =>
+    rw [hdec] at hphys
+    simp only [Option.some.injEq, Prod.mk.injEq] at hphys
+    obtain ⟨rfl, rfl⟩ := hphys
+    obtain ⟨H', φ', fl', hdrop, hsim', hb', hlen, hsub, hreach, haddr⟩ :=
+      simHeap_dropAll_backward hsim hb hcons hdec
+    exact ⟨H', φ', fl', rfl, by simp [placeArr, hdrop, IxCC.Sem.Result.ofOption],
+      hsim', rfl, by simpa [Balance, refsIn] using hb', hlen, hsub, hreach, haddr⟩
+
+/-- `allocListStep` succeeds and preserves `Balance` when `acc` is balanced and every element is
+duplicable (`CanDup`). -/
+theorem allocListStep_balance (consC : IxCC.Fir.CtorInfo) {H : Heap false}
+    {ext : Nat → Nat} {acc : RVal} {xs : List RVal}
+    (hb : Balance H ext [acc]) (hdup : ∀ x ∈ xs, CanDup H x) :
+    ∃ r H', allocListStep consC H acc xs = some (r, H') ∧ Balance H' ext [r] := by
+  induction xs generalizing H acc with
+  | nil => exact ⟨acc, H, rfl, hb⟩
+  | cons x xs ih =>
+    have hx : CanDup H x := hdup x List.mem_cons_self
+    obtain ⟨H₁, hi, hb₁, _⟩ := inc_root hb hx
+    have hdyn₁ := (inc_preserves_cell_body hi).2.2
+    let b : Body := { ctor := consC, fields := [x, acc] }
+    have hb₂ : Balance (H₁.alloc .rc b).2 ext [(H₁.alloc .rc b).1] := balance_alloc hb₁
+    have hdup₂ : ∀ y ∈ xs, CanDup (H₁.alloc .rc b).2 y := by
+      intro y hy
+      have hdy := hdup y (List.mem_cons_of_mem _ hy)
+      cases y with
+      | lit _ | ctor0 _ | erased => trivial
+      | loc k =>
+        simp only [CanDup] at hdy ⊢
+        rw [dynCount_alloc H₁ b k]
+        have := hdyn₁ k
+        by_cases hks : k = H₁.size
+        · simp [hks]
+        · simp [hks]; omega
+    obtain ⟨r, H', hstep, hb'⟩ := ih hb₂ hdup₂
+    refine ⟨r, H', ?_, hb'⟩
+    simp only [allocListStep, bind, Option.bind, hi]
+    exact hstep
+
+/-- Forward simulation of `Own.Plain.allocListStep` by `PhysState.allocListStep`. -/
+theorem simHeap_allocListStep {consC : IxCC.Fir.CtorInfo} {H H' : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {acc r : RVal} {pacc : PhysVal}
+    {xs : List RVal} {pxs : List PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hacc : ValRel φ acc pacc)
+    (hxs : List.Forall₂ (ValRel φ) xs pxs)
+    (halloc : allocListStep consC H acc xs = some (r, H')) :
+    ∃ pr st' φ' fl',
+      st.allocListStep consC pacc pxs = some (pr, st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' r pr ∧
+      (∀ v pv, ValRel φ v pv → ValRel φ' v pv) ∧
+      (∀ k, k < H.size → φ' k = φ k) ∧
+      (∀ ext, ReachablePreserved H H' ext) ∧
+      (∀ ext, Balance H ext [acc] → Balance H' ext [r]) ∧
+      st'.cells.length ≤ st.cells.length + xs.length := by
+  induction xs generalizing pxs H st φ fl acc pacc with
+  | nil =>
+    cases hxs
+    simp only [allocListStep, Option.some.injEq, Prod.mk.injEq] at halloc
+    obtain ⟨rfl, rfl⟩ := halloc
+    exact ⟨pacc, st, φ, fl, rfl, hsim, hacc, fun _ _ h => h, fun _ _ => rfl,
+      fun ext => ReachablePreserved.refl H ext, fun _ hb => hb, by simp⟩
+  | cons x xs ih =>
+    cases hxs with
+    | cons hx hrest =>
+      rename_i px pxs'
+      simp only [allocListStep, bind, Option.bind] at halloc
+      cases hi : IxCC.Own.Rc.inc H x 1 with
+      | none => simp [hi] at halloc
+      | some H₁ =>
+        rw [hi] at halloc
+        obtain ⟨st₁, hpinc, hsim₁, hlen₁, _⟩ := simHeap_inc hsim hx hi
+        have hsz₁ : H₁.size = H.size := (inc_preserves_cell_body hi).1
+        let b : Body := { ctor := consC, fields := [x, acc] }
+        let pb : PhysBody := { ctor := consC, fields := [px, pacc] }
+        have hbody : BodyRel φ b pb := ⟨rfl, .cons hx (.cons hacc .nil)⟩
+        have haStep := simHeap_alloc hsim₁ hbody
+        rcases hcall : st₁.allocCell pb with ⟨a, st₂⟩
+        simp only [hcall] at haStep
+        obtain ⟨fl₂, hsim₂, hvalA, hvalExt₂, hlenF₂, hlenN₂⟩ := haStep
+        let φ₂ := Function.update φ H₁.size (some a)
+        have hrest₂ : List.Forall₂ (ValRel φ₂) xs pxs' := by
+          have hmono : ∀ {as : List RVal} {bs : List PhysVal},
+              List.Forall₂ (ValRel φ) as bs → List.Forall₂ (ValRel φ₂) as bs := by
+            intro as bs h
+            induction h with
+            | nil => exact .nil
+            | cons hxy _ ih' => exact .cons (hvalExt₂ _ _ hxy) ih'
+          exact hmono hrest
+        obtain ⟨pr, st', φ', fl', hphysRest, hsim', hvalR, hvalExt', hlt', hreach', hbal', hlen'⟩ :=
+          ih hsim₂ hvalA hrest₂ halloc
+        have hlen₂Le : st₂.cells.length ≤ st₁.cells.length + 1 := by
+          cases hfl : st₁.flHead with
+          | none => rw [hlenN₂ hfl]
+          | some _ => rw [hlenF₂ (by simp [hfl])]; omega
+        have hcanDupX : CanDup H x := by
+          cases x with
+          | lit _ | ctor0 _ | erased => trivial
+          | loc l =>
+            obtain ⟨ax, _, hφx⟩ := ValRel.loc_iff.mp hx
+            obtain ⟨rc, bx, hcx⟩ := hsim.only_live_mapped l ax hφx
+            have hrcPos : 0 < rc := by
+              by_contra hz
+              have h0 : rc = 0 := by omega
+              simp [IxCC.Own.Rc.inc, changeCount, hcx, h0] at hi
+            simpa [CanDup, dynCount, hcx] using hrcPos
+        refine ⟨pr, st', φ', fl', ?_, hsim', hvalR,
+          fun v pv hv => hvalExt' v pv (hvalExt₂ v pv hv), ?_, ?_, ?_, ?_⟩
+        · simp only [PhysState.allocListStep, bind, Option.bind, hpinc]
+          change (let (a, st₂) := st₁.allocCell pb; st₂.allocListStep consC (.ptr a) pxs') = _
+          rw [hcall]; exact hphysRest
+        · intro k hk
+          have hk₂ : k < (H₁.alloc .rc b).2.size := by
+            rw [IxCC.Own.Proof.alloc_size, hsz₁]; omega
+          rw [hlt' k hk₂]
+          exact Function.update_of_ne (by omega : k ≠ H₁.size) (some a) φ
+        · intro ext
+          exact (ReachablePreserved.inc hi).trans
+            ((ReachablePreserved.alloc H₁ ext b).trans (hreach' ext))
+        · intro ext hb
+          obtain ⟨H₁', hi', hb₁, _⟩ := inc_root hb hcanDupX
+          rw [hi] at hi'; cases hi'
+          exact hbal' ext (balance_alloc hb₁)
+        · simp only [List.length_cons]; omega
+
+/-- Backward simulation of `PhysState.allocListStep` to `Own.Plain.allocListStep`. -/
+theorem simHeap_allocListStep_backward {consC : IxCC.Fir.CtorInfo} {H : Heap false}
+    {st st' : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    {acc : RVal} {pacc pr : PhysVal} {xs : List RVal} {pxs : List PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hacc : ValRel φ acc pacc)
+    (hxs : List.Forall₂ (ValRel φ) xs pxs)
+    (hphys : st.allocListStep consC pacc pxs = some (pr, st')) :
+    ∃ r H' φ' fl',
+      allocListStep consC H acc xs = some (r, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' r pr ∧
+      (∀ v pv, ValRel φ v pv → ValRel φ' v pv) ∧
+      (∀ k, k < H.size → φ' k = φ k) ∧
+      (∀ ext, ReachablePreserved H H' ext) ∧
+      (∀ ext, Balance H ext [acc] → Balance H' ext [r]) ∧
+      st'.cells.length ≤ st.cells.length + xs.length := by
+  induction xs generalizing pxs H st φ fl acc pacc with
+  | nil =>
+    cases hxs
+    simp only [PhysState.allocListStep, Option.some.injEq, Prod.mk.injEq] at hphys
+    obtain ⟨rfl, rfl⟩ := hphys
+    exact ⟨acc, H, φ, fl, rfl, hsim, hacc, fun _ _ h => h, fun _ _ => rfl,
+      fun ext => ReachablePreserved.refl H ext, fun _ hb => hb, by simp⟩
+  | cons x xs ih =>
+    cases hxs with
+    | cons hx hrest =>
+      rename_i px pxs'
+      simp only [PhysState.allocListStep, bind, Option.bind] at hphys
+      cases hpinc : st.rcInc px 1 with
+      | none => simp [hpinc] at hphys
+      | some st₁ =>
+        rw [hpinc] at hphys
+        obtain ⟨H₁, hi, hsim₁, hlen₁, _⟩ := simHeap_inc_backward hsim hx hpinc
+        have hsz₁ : H₁.size = H.size := (inc_preserves_cell_body hi).1
+        let b : Body := { ctor := consC, fields := [x, acc] }
+        let pb : PhysBody := { ctor := consC, fields := [px, pacc] }
+        have hbody : BodyRel φ b pb := ⟨rfl, .cons hx (.cons hacc .nil)⟩
+        have haStep := simHeap_alloc hsim₁ hbody
+        rcases hcall : st₁.allocCell pb with ⟨a, st₂⟩
+        simp only [hcall] at haStep hphys
+        obtain ⟨fl₂, hsim₂, hvalA, hvalExt₂, hlenF₂, hlenN₂⟩ := haStep
+        let φ₂ := Function.update φ H₁.size (some a)
+        have hrest₂ : List.Forall₂ (ValRel φ₂) xs pxs' := by
+          have hmono : ∀ {as : List RVal} {bs : List PhysVal},
+              List.Forall₂ (ValRel φ) as bs → List.Forall₂ (ValRel φ₂) as bs := by
+            intro as bs h
+            induction h with
+            | nil => exact .nil
+            | cons hxy _ ih' => exact .cons (hvalExt₂ _ _ hxy) ih'
+          exact hmono hrest
+        have hphys₂ : st₂.allocListStep consC (.ptr a) pxs' = some (pr, st') := by
+          simpa [pb, hcall] using hphys
+        obtain ⟨r, H', φ', fl', hallocRest, hsim', hvalR, hvalExt', hlt', hreach', hbal', hlen'⟩ :=
+          ih hsim₂ hvalA hrest₂ hphys₂
+        have hlen₂Le : st₂.cells.length ≤ st₁.cells.length + 1 := by
+          cases hfl : st₁.flHead with
+          | none => rw [hlenN₂ hfl]
+          | some _ => rw [hlenF₂ (by simp [hfl])]; omega
+        have hcanDupX : CanDup H x := by
+          cases x with
+          | lit _ | ctor0 _ | erased => trivial
+          | loc l =>
+            obtain ⟨ax, _, hφx⟩ := ValRel.loc_iff.mp hx
+            obtain ⟨rc, bx, hcx⟩ := hsim.only_live_mapped l ax hφx
+            have hrcPos : 0 < rc := by
+              by_contra hz
+              have h0 : rc = 0 := by omega
+              simp [IxCC.Own.Rc.inc, changeCount, hcx, h0] at hi
+            simpa [CanDup, dynCount, hcx] using hrcPos
+        refine ⟨r, H', φ', fl', by simp only [allocListStep, bind, Option.bind, hi]; exact hallocRest,
+          hsim', hvalR, fun v pv hv => hvalExt' v pv (hvalExt₂ v pv hv), ?_, ?_, ?_, ?_⟩
+        · intro k hk
+          have hk₂ : k < (H₁.alloc .rc b).2.size := by
+            rw [IxCC.Own.Proof.alloc_size, hsz₁]; omega
+          rw [hlt' k hk₂]
+          exact Function.update_of_ne (by omega : k ≠ H₁.size) (some a) φ
+        · intro ext
+          exact (ReachablePreserved.inc hi).trans
+            ((ReachablePreserved.alloc H₁ ext b).trans (hreach' ext))
+        · intro ext hb
+          obtain ⟨H₁', hi', hb₁, _⟩ := inc_root hb hcanDupX
+          rw [hi] at hi'; cases hi'
+          exact hbal' ext (balance_alloc hb₁)
+        · simp only [List.length_cons]; omega
+
+private theorem forall₂_append_list {α β : Type} {R : α → β → Prop}
+    {xs₁ xs₂ : List α} {ys₁ ys₂ : List β}
+    (h₁ : List.Forall₂ R xs₁ ys₁) (h₂ : List.Forall₂ R xs₂ ys₂) :
+    List.Forall₂ R (xs₁ ++ xs₂) (ys₁ ++ ys₂) := by
+  induction h₁ with
+  | nil => exact h₂
+  | cons hab _ ih => exact .cons hab ih
+
+private theorem forall₂_reverse {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) : List.Forall₂ R xs.reverse ys.reverse := by
+  induction h with
+  | nil => exact .nil
+  | cons hab _ ih =>
+    simp only [List.reverse_cons]
+    exact forall₂_append_list ih (.cons hab .nil)
+
+/-- Forward simulation of `Own.Plain.allocList` by `PhysState.allocList`. -/
+theorem simHeap_allocList {nilC consC : IxCC.Fir.CtorInfo} {H H' : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {r : RVal}
+    {xs : List RVal} {pxs : List PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hxs : List.Forall₂ (ValRel φ) xs pxs)
+    (halloc : allocList nilC consC H xs = some (r, H')) :
+    ∃ pr st' φ' fl',
+      st.allocList nilC consC pxs = some (pr, st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' r pr ∧
+      (∀ v pv, ValRel φ v pv → ValRel φ' v pv) ∧
+      (∀ k, k < H.size → φ' k = φ k) ∧
+      (∀ ext, ReachablePreserved H H' ext) ∧
+      (∀ ext, Balance H ext [] → Balance H' ext [r]) ∧
+      st'.cells.length ≤ st.cells.length + xs.length := by
+  obtain ⟨pr, st', φ', fl', hphys, hsim', hvalR, hvalExt, hlt, hreach, hbal, hlen⟩ :=
+    simHeap_allocListStep hsim (acc := .ctor0 nilC) (pacc := .imm (.ctor0 nilC)) rfl
+      (forall₂_reverse hxs) halloc
+  refine ⟨pr, st', φ', fl', hphys, hsim', hvalR, hvalExt, hlt, hreach, ?_, by simpa using hlen⟩
+  intro ext hb
+  exact hbal ext (by simpa [Balance, refsIn] using hb)
+
+/-- Backward simulation of `PhysState.allocList` to `Own.Plain.allocList`. -/
+theorem simHeap_allocList_backward {nilC consC : IxCC.Fir.CtorInfo} {H : Heap false}
+    {st st' : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    {pr : PhysVal} {xs : List RVal} {pxs : List PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hxs : List.Forall₂ (ValRel φ) xs pxs)
+    (hphys : st.allocList nilC consC pxs = some (pr, st')) :
+    ∃ r H' φ' fl',
+      allocList nilC consC H xs = some (r, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' r pr ∧
+      (∀ v pv, ValRel φ v pv → ValRel φ' v pv) ∧
+      (∀ k, k < H.size → φ' k = φ k) ∧
+      (∀ ext, ReachablePreserved H H' ext) ∧
+      (∀ ext, Balance H ext [] → Balance H' ext [r]) ∧
+      st'.cells.length ≤ st.cells.length + xs.length := by
+  obtain ⟨r, H', φ', fl', halloc, hsim', hvalR, hvalExt, hlt, hreach, hbal, hlen⟩ :=
+    simHeap_allocListStep_backward hsim (acc := .ctor0 nilC) (pacc := .imm (.ctor0 nilC)) rfl
+      (forall₂_reverse hxs) hphys
+  refine ⟨r, H', φ', fl', halloc, hsim', hvalR, hvalExt, hlt, hreach, ?_, by simpa using hlen⟩
+  intro ext hb
+  exact hbal ext (by simpa [Balance, refsIn] using hb)
+
+/-! ### Optimized Runtime Placement Simulation (`replicate`, CoW `set`, CoW `push`, empty `push`) -/
+
+private theorem forall₂_replicate {α β : Type} {R : α → β → Prop} {x : α} {y : β}
+    (h : R x y) : ∀ n : Nat, List.Forall₂ R (List.replicate n x) (List.replicate n y)
+  | 0 => .nil
+  | n + 1 => .cons h (forall₂_replicate h n)
+
+private theorem forall₂_take {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) : ∀ n : Nat, List.Forall₂ R (xs.take n) (ys.take n) := by
+  induction h with
+  | nil => intro _; simp
+  | cons hab _ ih =>
+    intro n
+    cases n with
+    | zero => exact .nil
+    | succ n => exact .cons hab (ih n)
+
+private theorem forall₂_drop {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) : ∀ n : Nat, List.Forall₂ R (xs.drop n) (ys.drop n) := by
+  induction h with
+  | nil => intro _; simp
+  | cons hab hrest ih =>
+    intro n
+    cases n with
+    | zero => exact .cons hab hrest
+    | succ n => exact ih n
+
+private theorem forall₂_set {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) {a : α} {b : β} (hab : R a b) :
+    ∀ i : Nat, List.Forall₂ R (xs.set i a) (ys.set i b) := by
+  induction h with
+  | nil => intro _; exact .nil
+  | cons hxy hrest ih =>
+    intro i
+    cases i with
+    | zero => exact .cons hab hrest
+    | succ i => exact .cons hxy (ih i)
+
+/-- Optimized `rt_arr_replicate` backward simulation (`n ≥ 1`):
+a single `st.rcInc pv (n - 1)` followed by `st₁.allocCell (physArrBody (List.replicate n pv))`
+produces the exact `Own.Plain.placeCopy` result and heap with preserved `SimHeap`, `Balance`,
+`ReachablePreserved`, and reachable addresses. -/
+theorem simHeap_replicate_opt_backward {H : Heap false} {st st₁ st₂ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {v : RVal} {pv : PhysVal} {n a : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext [v])
+    (hv : ValRel φ v pv)
+    (hn : 1 ≤ n)
+    (hincPhys : st.rcInc pv (n - 1) = some st₁)
+    (hallocPhys : st₁.allocCell (physArrBody (List.replicate n pv)) = (a, st₂)) :
+    ∃ H' φ' fl',
+      placeCopy H .replicate [.lit (.nat n), v] (List.replicate n v) = .ok (.loc H.size, H') ∧
+      SimHeap H' st₂ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₂.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ l, ReachableFrom H ext (.loc l) → φ' l = φ l) := by
+  obtain ⟨H₁, hinc, hsim₁, hlen₁, hfl₁⟩ := simHeap_inc_backward hsim hv hincPhys
+  have hsz₁ : H₁.size = H.size := (inc_preserves_cell_body hinc).1
+  have hplace := rcInc_replicate_equiv hn hinc
+  have halloc := simHeap_alloc hsim₁ (bodyRel_arrBody (forall₂_replicate hv n))
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim₂, hvalA, _, hlenF, _⟩ := halloc
+  let H₂ := (H₁.alloc .rc (arrBody (List.replicate n v))).2
+  let φ' := Function.update φ H₁.size (some a)
+  have hcanDup : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc l =>
+      have hbl := hb l; simp only [refsIn, ite_true] at hbl
+      change 0 < dynCount H l; omega
+  have hb₁ : Balance H₁ ext (List.replicate n v) := by
+    obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+    simp only [Nat.add_sub_cancel] at hinc
+    have hbRep : ∀ m : Nat, ∃ Hm, IxCC.Own.Rc.inc H v m = some Hm ∧
+        Balance Hm ext (List.replicate (m + 1) v) := by
+      intro m
+      induction m with
+      | zero =>
+        exact ⟨H, inc_zero_of_canDup hcanDup, by simpa using hb⟩
+      | succ m ih =>
+        obtain ⟨Hm, him, hbm⟩ := ih
+        have hcanM : CanDup Hm v := by
+          cases v with
+          | lit _ | ctor0 _ | erased => trivial
+          | loc l =>
+            have := (inc_preserves_cell_body him).2.2 l
+            simp only [CanDup] at hcanDup ⊢; omega
+        obtain ⟨Hm', him', hbm', _⟩ := inc_root hbm hcanM
+        have hcomb : IxCC.Own.Rc.inc H v (m + 1) = some Hm' := by
+          rw [← inc_add, him, Option.bind_some]; exact him'
+        exact ⟨Hm', hcomb, by simpa [List.replicate_succ] using hbm'⟩
+    obtain ⟨Hm, him, hbm⟩ := hbRep k
+    rw [hinc] at him; cases him; exact hbm
+  have hb₂ : Balance H₂ ext [.loc H₁.size] := balance_alloc hb₁
+  have hsubLt : ∀ k x, k < H.size → φ' k = some x → φ k = some x := by
+    intro k x hlt hkx
+    dsimp only [φ'] at hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₁.size)] at hkx
+  have hreach : ReachablePreserved H H₂ ext :=
+    (reachablePreserved_incN hinc).trans (ReachablePreserved.alloc H₁ ext _)
+  have haddr := reachable_addr_preserved hsim hsim₂ hb hsubLt hreach
+  have hrEq : (H₁.alloc .rc (arrBody (List.replicate n v))).1 = .loc H.size :=
+    congrArg RVal.loc hsz₁
+  refine ⟨H₂, φ', fl', ?_, hsim₂, hsz₁ ▸ hvalA, hsz₁ ▸ hb₂, ?_, hsubLt, hreach, haddr⟩
+  · rw [hplace, ← hrEq]
+  · intro hflSome
+    rw [hlenF (by rwa [hfl₁]), hlen₁]
+
+/-- Optimized copy-on-write `rt_arr_set` (`rc > 1`) backward simulation (decrement after alloc):
+increments only `j ≠ idx`, allocates `set idx pv`, and drops `[.ptr a]`, matching
+`Own.Plain.placeCopy H .set [.loc l, .lit (.nat idx), v] (b.fields.set idx v)` exactly. -/
+theorem simHeap_set_cow_opt_backward {H : Heap false} {st st₁ st₂ st₃ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l rc a aNew idx fuel : Nat} {b : Body} {pb : PhysBody} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hφl : φ l = some a)
+    (hcellA : st.cells[a]? = some (.live (rc + 2) pb))
+    (hidx : idx < b.fields.length)
+    (hb : Balance H ext [.loc l, v])
+    (hv : ValRel φ v pv)
+    (hincPhys : st.rcIncList (pb.fields.take idx ++ pb.fields.drop (idx + 1)) = some st₁)
+    (hallocPhys : st₁.allocCell (physArrBody (pb.fields.set idx pv)) = (aNew, st₂))
+    (hdecPhys : st₂.rcDecList fuel [.ptr a] = some st₃) :
+    ∃ H' φ' fl',
+      placeCopy H .set [.loc l, .lit (.nat idx), v] (b.fields.set idx v) =
+        .ok (.loc H.size, H') ∧
+      SimHeap H' st₃ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr aNew) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₃.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨pb', _, hcellA', hbody⟩ := hsim.live_at hc hφl
+  rw [hcellA] at hcellA'
+  simp only [Option.some.injEq, PhysCell.live.injEq] at hcellA'
+  obtain ⟨_, rfl⟩ := hcellA'
+  let other := b.fields.take idx ++ b.fields.drop (idx + 1)
+  let pother := pb.fields.take idx ++ pb.fields.drop (idx + 1)
+  have hforOther : List.Forall₂ (ValRel φ) other pother :=
+    forall₂_append_list (forall₂_take hbody.2 idx) (forall₂_drop hbody.2 (idx + 1))
+  have hforSet : List.Forall₂ (ValRel φ) (b.fields.set idx v) (pb.fields.set idx pv) :=
+    forall₂_set hbody.2 hv idx
+  obtain ⟨H₁', hincL, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList_backward hsim hforOther hincPhys
+  have hsz₁ : H₁'.size = H.size := (incList_preserves_cell_body hincL).1
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hdupOther : ∀ u ∈ other, CanDup H u := by
+    intro u hu
+    rcases List.mem_append.mp hu with hu | hu
+    · exact canDup_field hb hc (List.mem_of_mem_take hu)
+    · exact canDup_field hb hc (List.mem_of_mem_drop hu)
+  obtain ⟨H₁'', hincL', hb₁'⟩ := incList_balance hb hdupOther
+  rw [hincL] at hincL'; cases hincL'
+  have halloc := simHeap_alloc hsim₁ (bodyRel_arrBody hforSet)
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl₂, hsim₂, hvalNew, hvalExt, hlenF, _⟩ := halloc
+  let H₂ := (H₁'.alloc .rc (arrBody (b.fields.set idx v))).2
+  let φ₂ := Function.update φ H₁'.size (some aNew)
+  have hbSet : Balance H₁' (fun k => ext k + refsIn k [.loc l]) (b.fields.set idx v) := by
+    intro k
+    have h1 := hb₁' k
+    dsimp only [other] at h1
+    rw [list_set_eq_take_cons_drop b.fields idx v hidx]
+    simp only [refsIn_append, refsIn] at h1 ⊢
+    omega
+  have hbAlloc : Balance H₂ (fun k => ext k + refsIn k [.loc l]) [.loc H₁'.size] :=
+    balance_alloc hbSet
+  have hbDrop : Balance H₂ (fun k => ext k + refsIn k [.loc H₁'.size]) [.loc l] := by
+    intro k
+    have h := hbAlloc k
+    simp only [refsIn] at h ⊢
+    omega
+  have hvalA₂ : ValRel φ₂ (.loc l) (.ptr a) := hvalExt (.loc l) (.ptr a) hφl
+  obtain ⟨H₃, φ₃, fl₃, hdrop, hsim₃, hb₃ext, hlen₃, hsub₃, hreach₃, _⟩ :=
+    simHeap_dropAll_backward hsim₂ hbDrop (.cons hvalA₂ .nil) hdecPhys
+  obtain ⟨H₃', hdrop', hplace⟩ := placeCopy_set_cancel hc hidx hincL hdupV
+  rw [hdrop] at hdrop'; cases hdrop'
+  have hcellH₂ : H₂.cell? H₁'.size = some (.live 1 .dyn (arrBody (b.fields.set idx v))) := by
+    simp [H₂, Heap.alloc, Heap.cell?, Heap.size, AllocPol.mode]
+  have hcellH₃ : H₃.cell? H₁'.size = some (.live 1 .dyn (arrBody (b.fields.set idx v))) :=
+    dropAll_preserves_unique_external H₂ [.loc l] hbDrop hcellH₂ (by simp [refsIn]) hdrop
+  have hvalRes : ValRel φ₃ (.loc H₁'.size) (.ptr aNew) :=
+    hsim₃.valRel_of_submap hsub₃ hvalNew (fun _ he => by cases he; simp [dynCount, hcellH₃])
+  have hb₃ : Balance H₃ ext [.loc H₁'.size] := balance_merge_pending hb₃ext
+  have hsubLt : ∀ k x, k < H.size → φ₃ k = some x → φ k = some x := by
+    intro k x hlt hkx
+    have h1 := hsub₃ k x hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₁'.size)] at h1
+  have hreach : ReachablePreserved H H₃ ext :=
+    (reachablePreserved_incList hincL).trans
+      ((ReachablePreserved.alloc H₁' ext _).trans
+        (hreach₃.mono_ext (fun k => by omega)))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hrEq : (H₁'.alloc .rc (arrBody (b.fields.set idx v))).1 = .loc H.size :=
+    congrArg RVal.loc hsz₁
+  refine ⟨H₃, φ₃, fl₃, hrEq ▸ hplace, hsim₃, hsz₁ ▸ hvalRes, hsz₁ ▸ hb₃, ?_,
+    hsubLt, hreach, haddr⟩
+  intro hflSome
+  rw [hlen₃, hlenF (by rwa [hfl₁]), hlen₁]
+
+/-- Optimized copy-on-write `rt_arr_push` (`rc > 1`) backward simulation (decrement after alloc):
+increments only `pb.fields`, allocates `pb.fields ++ [pv]`, and drops `[.ptr a]`, matching
+`Own.Plain.placeCopy H .push [.loc l, v] (b.fields ++ [v])` exactly. -/
+theorem simHeap_push_cow_opt_backward {H : Heap false} {st st₁ st₂ st₃ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l rc a aNew fuel : Nat} {b : Body} {pb : PhysBody} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hφl : φ l = some a)
+    (hcellA : st.cells[a]? = some (.live (rc + 2) pb))
+    (hb : Balance H ext [.loc l, v])
+    (hv : ValRel φ v pv)
+    (hincPhys : st.rcIncList pb.fields = some st₁)
+    (hallocPhys : st₁.allocCell (physArrBody (pb.fields ++ [pv])) = (aNew, st₂))
+    (hdecPhys : st₂.rcDecList fuel [.ptr a] = some st₃) :
+    ∃ H' φ' fl',
+      placeCopy H .push [.loc l, v] (b.fields ++ [v]) = .ok (.loc H.size, H') ∧
+      SimHeap H' st₃ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr aNew) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₃.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨pb', _, hcellA', hbody⟩ := hsim.live_at hc hφl
+  rw [hcellA] at hcellA'
+  simp only [Option.some.injEq, PhysCell.live.injEq] at hcellA'
+  obtain ⟨_, rfl⟩ := hcellA'
+  have hforPush : List.Forall₂ (ValRel φ) (b.fields ++ [v]) (pb.fields ++ [pv]) :=
+    forall₂_append_list hbody.2 (.cons hv .nil)
+  obtain ⟨H₁', hincL, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList_backward hsim hbody.2 hincPhys
+  have hsz₁ : H₁'.size = H.size := (incList_preserves_cell_body hincL).1
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hdupFields : ∀ u ∈ b.fields, CanDup H u := fun u hu => canDup_field hb hc hu
+  obtain ⟨H₁'', hincL', hb₁'⟩ := incList_balance hb hdupFields
+  rw [hincL] at hincL'; cases hincL'
+  have halloc := simHeap_alloc hsim₁ (bodyRel_arrBody hforPush)
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl₂, hsim₂, hvalNew, hvalExt, hlenF, _⟩ := halloc
+  let H₂ := (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).2
+  let φ₂ := Function.update φ H₁'.size (some aNew)
+  have hbPush : Balance H₁' (fun k => ext k + refsIn k [.loc l]) (b.fields ++ [v]) := by
+    intro k
+    have h1 := hb₁' k
+    simp only [refsIn_append, refsIn] at h1 ⊢
+    omega
+  have hbAlloc : Balance H₂ (fun k => ext k + refsIn k [.loc l]) [.loc H₁'.size] :=
+    balance_alloc hbPush
+  have hbDrop : Balance H₂ (fun k => ext k + refsIn k [.loc H₁'.size]) [.loc l] := by
+    intro k
+    have h := hbAlloc k
+    simp only [refsIn] at h ⊢
+    omega
+  have hvalA₂ : ValRel φ₂ (.loc l) (.ptr a) := hvalExt (.loc l) (.ptr a) hφl
+  obtain ⟨H₃, φ₃, fl₃, hdrop, hsim₃, hb₃ext, hlen₃, hsub₃, hreach₃, _⟩ :=
+    simHeap_dropAll_backward hsim₂ hbDrop (.cons hvalA₂ .nil) hdecPhys
+  obtain ⟨H₃', hdrop', hplace⟩ := placeCopy_push_cancel hc hincL hdupV
+  rw [hdrop] at hdrop'; cases hdrop'
+  have hcellH₂ : H₂.cell? H₁'.size = some (.live 1 .dyn (arrBody (b.fields ++ [v]))) := by
+    simp [H₂, Heap.alloc, Heap.cell?, Heap.size, AllocPol.mode]
+  have hcellH₃ : H₃.cell? H₁'.size = some (.live 1 .dyn (arrBody (b.fields ++ [v]))) :=
+    dropAll_preserves_unique_external H₂ [.loc l] hbDrop hcellH₂ (by simp [refsIn]) hdrop
+  have hvalRes : ValRel φ₃ (.loc H₁'.size) (.ptr aNew) :=
+    hsim₃.valRel_of_submap hsub₃ hvalNew (fun _ he => by cases he; simp [dynCount, hcellH₃])
+  have hb₃ : Balance H₃ ext [.loc H₁'.size] := balance_merge_pending hb₃ext
+  have hsubLt : ∀ k x, k < H.size → φ₃ k = some x → φ k = some x := by
+    intro k x hlt hkx
+    have h1 := hsub₃ k x hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₁'.size)] at h1
+  have hreach : ReachablePreserved H H₃ ext :=
+    (reachablePreserved_incList hincL).trans
+      ((ReachablePreserved.alloc H₁' ext _).trans
+        (hreach₃.mono_ext (fun k => by omega)))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hrEq : (H₁'.alloc .rc (arrBody (b.fields ++ [v]))).1 = .loc H.size :=
+    congrArg RVal.loc hsz₁
+  refine ⟨H₃, φ₃, fl₃, hrEq ▸ hplace, hsim₃, hsz₁ ▸ hvalRes, hsz₁ ▸ hb₃, ?_,
+    hsubLt, hreach, haddr⟩
+  intro hflSome
+  rw [hlen₃, hlenF (by rwa [hfl₁]), hlen₁]
+
+/-- Optimized `rt_arr_push` on an empty array: directly allocates `[pv]` with zero increments
+and zero decrements. -/
+theorem simHeap_push_empty_opt_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {c : IxCC.Fir.CtorInfo} {v : RVal} {pv : PhysVal} {a : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext [.ctor0 c, v])
+    (hv : ValRel φ v pv)
+    (hallocPhys : st.allocCell (physArrBody [pv]) = (a, st')) :
+    ∃ H' φ' fl',
+      placeCopy H .push [.ctor0 c, v] [v] = .ok (.loc H.size, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st'.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hplace := placeCopy_push_empty_cancel (c := c) hdupV
+  have halloc := simHeap_alloc hsim (bodyRel_arrBody (.cons hv .nil))
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim', hvalA, _, hlenF, _⟩ := halloc
+  have hbV : Balance H ext [v] := by simpa [Balance, refsIn] using hb
+  have hb' : Balance (H.alloc .rc (arrBody [v])).2 ext [.loc H.size] := balance_alloc hbV
+  have hsubLt : ∀ k x, k < H.size → Function.update φ H.size (some a) k = some x → φ k = some x := by
+    intro k x hlt hkx
+    rwa [Function.update_of_ne (Nat.ne_of_lt hlt)] at hkx
+  have hreach := ReachablePreserved.alloc H ext (arrBody [v])
+  have haddr := reachable_addr_preserved hsim hsim' hb hsubLt hreach
+  exact ⟨(H.alloc .rc (arrBody [v])).2, Function.update φ H.size (some a), fl',
+    hplace, hsim', hvalA, hb', hlenF, hsubLt, hreach, haddr⟩
+
+/-- Optimized `rt_arr_replicate` for `n = 1` skipping `rcInc`: directly allocates `[pv]`. -/
+theorem simHeap_replicate_one_opt_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {v : RVal} {pv : PhysVal} {a : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hb : Balance H ext [v])
+    (hv : ValRel φ v pv)
+    (hallocPhys : st.allocCell (physArrBody [pv]) = (a, st')) :
+    ∃ H' φ' fl',
+      placeCopy H .replicate [.lit (.nat 1), v] [v] = .ok (.loc H.size, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr a) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st'.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hplace := rcInc_replicate_one_equiv hdupV
+  have halloc := simHeap_alloc hsim (bodyRel_arrBody (.cons hv .nil))
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim', hvalA, _, hlenF, _⟩ := halloc
+  have hb' : Balance (H.alloc .rc (arrBody [v])).2 ext [.loc H.size] := balance_alloc hb
+  have hsubLt : ∀ k x, k < H.size → Function.update φ H.size (some a) k = some x → φ k = some x := by
+    intro k x hlt hkx
+    rwa [Function.update_of_ne (Nat.ne_of_lt hlt)] at hkx
+  have hreach := ReachablePreserved.alloc H ext (arrBody [v])
+  have haddr := reachable_addr_preserved hsim hsim' hb hsubLt hreach
+  exact ⟨(H.alloc .rc (arrBody [v])).2, Function.update φ H.size (some a), fl',
+    hplace, hsim', hvalA, hb', hlenF, hsubLt, hreach, haddr⟩
+
+/-- Pre-alloc decrement variant of `simHeap_set_cow_opt_backward` (when `rc > 1` decrements `a`
+before allocating the new copy cell). -/
+theorem simHeap_set_cow_decFirst_backward {H : Heap false} {st st₁ st₂ st₃ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l rc a aNew idx fuel : Nat} {b : Body} {pb : PhysBody} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hφl : φ l = some a)
+    (hcellA : st.cells[a]? = some (.live (rc + 2) pb))
+    (hidx : idx < b.fields.length)
+    (hb : Balance H ext [.loc l, v])
+    (hv : ValRel φ v pv)
+    (hincPhys : st.rcIncList (pb.fields.take idx ++ pb.fields.drop (idx + 1)) = some st₁)
+    (hdecPhys : st₁.rcDecList fuel [.ptr a] = some st₂)
+    (hallocPhys : st₂.allocCell (physArrBody (pb.fields.set idx pv)) = (aNew, st₃)) :
+    ∃ H' φ' fl',
+      placeCopy H .set [.loc l, .lit (.nat idx), v] (b.fields.set idx v) =
+        .ok (.loc H.size, H') ∧
+      SimHeap H' st₃ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr aNew) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₃.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨pb', _, hcellA', hbody⟩ := hsim.live_at hc hφl
+  rw [hcellA] at hcellA'
+  simp only [Option.some.injEq, PhysCell.live.injEq] at hcellA'
+  obtain ⟨_, rfl⟩ := hcellA'
+  let other := b.fields.take idx ++ b.fields.drop (idx + 1)
+  let pother := pb.fields.take idx ++ pb.fields.drop (idx + 1)
+  have hforOther : List.Forall₂ (ValRel φ) other pother :=
+    forall₂_append_list (forall₂_take hbody.2 idx) (forall₂_drop hbody.2 (idx + 1))
+  have hforSet : List.Forall₂ (ValRel φ) (b.fields.set idx v) (pb.fields.set idx pv) :=
+    forall₂_set hbody.2 hv idx
+  obtain ⟨H₁', hincL, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList_backward hsim hforOther hincPhys
+  obtain ⟨hsz₁, hcb₁, _⟩ := incList_preserves_cell_body hincL
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb₁ l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hdupOther : ∀ u ∈ other, CanDup H u := by
+    intro u hu
+    rcases List.mem_append.mp hu with hu | hu
+    · exact canDup_field hb hc (List.mem_of_mem_take hu)
+    · exact canDup_field hb hc (List.mem_of_mem_drop hu)
+  obtain ⟨H₁'', hincL', hb₁'⟩ := incList_balance hb hdupOther
+  rw [hincL] at hincL'; cases hincL'
+  -- Step 2: decrement shared cell `l` / `a` in place (rc₁' + 2 → rc₁' + 1, so φ and fl stay identical!)
+  obtain ⟨pb₁, _, hcellA₁, hbody₁⟩ := hsim₁.live_at hc₁ hφl
+  have hst₂Eq : st₂ = { st₁ with cells := st₁.cells.set a (.live (rc₁' + 1) pb₁) } := by
+    cases fuel with
+    | zero => simp [PhysState.rcDecList] at hdecPhys
+    | succ fuel' =>
+      have hne0 : rc₁' + 2 ≠ 0 := by omega
+      have hne1 : rc₁' + 2 ≠ 1 := by omega
+      simp only [PhysState.rcDecList, hcellA₁, beq_iff_eq, hne0, hne1, ite_false,
+        Option.some.injEq] at hdecPhys
+      simpa using hdecPhys.symm
+  let H₂ := setCell H₁' l (.live (rc₁' + 1) .dyn b)
+  have hsim₂ : SimHeap H₂ st₂ φ fl := hst₂Eq ▸ simHeap_set_rc hsim₁ hc₁ hφl hcellA₁ hbody₁
+  have hsz₂ : H₂.size = H.size := (setCell_size H₁' l _).trans hsz₁
+  have hlen₂ : st₂.cells.length = st.cells.length := by rw [hst₂Eq]; simpa using hlen₁
+  have hfl₂ : st₂.flHead = st.flHead := by rw [hst₂Eq]; exact hfl₁
+  have hbDecPre : Balance H₁' (fun k => ext k + refsIn k (b.fields.set idx v)) [.loc l] := by
+    intro k
+    have h1 := hb₁' k
+    dsimp only [other] at h1
+    rw [list_set_eq_take_cons_drop b.fields idx v hidx]
+    simp only [refsIn_append, refsIn] at h1 ⊢
+    omega
+  have hb₂Set : Balance H₂ ext (b.fields.set idx v) :=
+    balance_merge_pending (balance_shared hc₁ hbDecPre)
+  -- Step 3: allocate new array
+  have halloc := simHeap_alloc hsim₂ (bodyRel_arrBody hforSet)
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim₃, hvalNew, _, hlenF, _⟩ := halloc
+  obtain ⟨H₂', hdrop₁, hplace⟩ := placeCopy_set_cancel_decFirst hc hidx hincL hdupV
+  have hdropH₁ : dropAll H₁' [.loc l] = some H₂ := by
+    have hstep : releaseOne H₁' (.loc l) [] = some (H₂, []) := by simp [releaseOne, hc₁, H₂]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  rw [hdropH₁] at hdrop₁; cases hdrop₁
+  have hb₃ : Balance (H₂.alloc .rc (arrBody (b.fields.set idx v))).2 ext [.loc H₂.size] :=
+    balance_alloc hb₂Set
+  have hsubLt : ∀ k x, k < H.size → Function.update φ H₂.size (some aNew) k = some x → φ k = some x := by
+    intro k x hlt hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₂.size)] at hkx
+  have hreach : ReachablePreserved H (H₂.alloc .rc (arrBody (b.fields.set idx v))).2 ext :=
+    (reachablePreserved_incList hincL).trans
+      (((ReachablePreserved.dropAll H₁' [.loc l] hbDecPre hdropH₁).mono_ext (fun k => by omega)).trans
+        (ReachablePreserved.alloc H₂ ext _))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hrEq : (H₂.alloc .rc (arrBody (b.fields.set idx v))).1 = .loc H.size :=
+    congrArg RVal.loc hsz₂
+  refine ⟨(H₂.alloc .rc (arrBody (b.fields.set idx v))).2, Function.update φ H₂.size (some aNew), fl',
+    ?_, hsim₃, hsz₂ ▸ hvalNew, hsz₂ ▸ hb₃, ?_, hsubLt, hreach, haddr⟩
+  · rw [hplace, ← hrEq]
+  · intro hflSome; rw [hlenF (by rwa [hfl₂]), hlen₂]
+
+/-- Pre-alloc decrement variant of `simHeap_push_cow_opt_backward` (when `rc > 1` decrements `a`
+before allocating the new copy cell). -/
+theorem simHeap_push_cow_decFirst_backward {H : Heap false} {st st₁ st₂ st₃ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l rc a aNew fuel : Nat} {b : Body} {pb : PhysBody} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hφl : φ l = some a)
+    (hcellA : st.cells[a]? = some (.live (rc + 2) pb))
+    (hb : Balance H ext [.loc l, v])
+    (hv : ValRel φ v pv)
+    (hincPhys : st.rcIncList pb.fields = some st₁)
+    (hdecPhys : st₁.rcDecList fuel [.ptr a] = some st₂)
+    (hallocPhys : st₂.allocCell (physArrBody (pb.fields ++ [pv])) = (aNew, st₃)) :
+    ∃ H' φ' fl',
+      placeCopy H .push [.loc l, v] (b.fields ++ [v]) = .ok (.loc H.size, H') ∧
+      SimHeap H' st₃ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr aNew) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₃.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨pb', _, hcellA', hbody⟩ := hsim.live_at hc hφl
+  rw [hcellA] at hcellA'
+  simp only [Option.some.injEq, PhysCell.live.injEq] at hcellA'
+  obtain ⟨_, rfl⟩ := hcellA'
+  have hforPush : List.Forall₂ (ValRel φ) (b.fields ++ [v]) (pb.fields ++ [pv]) :=
+    forall₂_append_list hbody.2 (.cons hv .nil)
+  obtain ⟨H₁', hincL, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList_backward hsim hbody.2 hincPhys
+  obtain ⟨hsz₁, hcb₁, _⟩ := incList_preserves_cell_body hincL
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb₁ l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hdupV : CanDup H v := by
+    cases v with
+    | lit _ | ctor0 _ | erased => trivial
+    | loc k =>
+      have hbk := hb k; simp only [refsIn, ite_true] at hbk
+      change 0 < dynCount H k; omega
+  have hdupFields : ∀ u ∈ b.fields, CanDup H u := fun u hu => canDup_field hb hc hu
+  obtain ⟨H₁'', hincL', hb₁'⟩ := incList_balance hb hdupFields
+  rw [hincL] at hincL'; cases hincL'
+  obtain ⟨pb₁, _, hcellA₁, hbody₁⟩ := hsim₁.live_at hc₁ hφl
+  have hst₂Eq : st₂ = { st₁ with cells := st₁.cells.set a (.live (rc₁' + 1) pb₁) } := by
+    cases fuel with
+    | zero => simp [PhysState.rcDecList] at hdecPhys
+    | succ fuel' =>
+      have hne0 : rc₁' + 2 ≠ 0 := by omega
+      have hne1 : rc₁' + 2 ≠ 1 := by omega
+      simp only [PhysState.rcDecList, hcellA₁, beq_iff_eq, hne0, hne1, ite_false,
+        Option.some.injEq] at hdecPhys
+      simpa using hdecPhys.symm
+  let H₂ := setCell H₁' l (.live (rc₁' + 1) .dyn b)
+  have hsim₂ : SimHeap H₂ st₂ φ fl := hst₂Eq ▸ simHeap_set_rc hsim₁ hc₁ hφl hcellA₁ hbody₁
+  have hsz₂ : H₂.size = H.size := (setCell_size H₁' l _).trans hsz₁
+  have hlen₂ : st₂.cells.length = st.cells.length := by rw [hst₂Eq]; simpa using hlen₁
+  have hfl₂ : st₂.flHead = st.flHead := by rw [hst₂Eq]; exact hfl₁
+  have hbDecPre : Balance H₁' (fun k => ext k + refsIn k (b.fields ++ [v])) [.loc l] := by
+    intro k
+    have h1 := hb₁' k
+    simp only [refsIn_append, refsIn] at h1 ⊢
+    omega
+  have hb₂Push : Balance H₂ ext (b.fields ++ [v]) :=
+    balance_merge_pending (balance_shared hc₁ hbDecPre)
+  have halloc := simHeap_alloc hsim₂ (bodyRel_arrBody hforPush)
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim₃, hvalNew, _, hlenF, _⟩ := halloc
+  obtain ⟨H₂', hdrop₁, hplace⟩ := placeCopy_push_cancel_decFirst hc hincL hdupV
+  have hdropH₁ : dropAll H₁' [.loc l] = some H₂ := by
+    have hstep : releaseOne H₁' (.loc l) [] = some (H₂, []) := by simp [releaseOne, hc₁, H₂]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  rw [hdropH₁] at hdrop₁; cases hdrop₁
+  have hb₃ : Balance (H₂.alloc .rc (arrBody (b.fields ++ [v]))).2 ext [.loc H₂.size] :=
+    balance_alloc hb₂Push
+  have hsubLt : ∀ k x, k < H.size → Function.update φ H₂.size (some aNew) k = some x → φ k = some x := by
+    intro k x hlt hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₂.size)] at hkx
+  have hreach : ReachablePreserved H (H₂.alloc .rc (arrBody (b.fields ++ [v]))).2 ext :=
+    (reachablePreserved_incList hincL).trans
+      (((ReachablePreserved.dropAll H₁' [.loc l] hbDecPre hdropH₁).mono_ext (fun k => by omega)).trans
+        (ReachablePreserved.alloc H₂ ext _))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hrEq : (H₂.alloc .rc (arrBody (b.fields ++ [v]))).1 = .loc H.size :=
+    congrArg RVal.loc hsz₂
+  refine ⟨(H₂.alloc .rc (arrBody (b.fields ++ [v]))).2, Function.update φ H₂.size (some aNew), fl',
+    ?_, hsim₃, hsz₂ ▸ hvalNew, hsz₂ ▸ hb₃, ?_, hsubLt, hreach, haddr⟩
+  · rw [hplace, ← hrEq]
+  · intro hflSome; rw [hlenF (by rwa [hfl₂]), hlen₂]
+
+/-- Pre-alloc decrement variant for copy-on-write `rt_arr_pop` (`rc > 1`). -/
+theorem simHeap_pop_cow_decFirst_backward {H : Heap false} {st st₁ st₂ st₃ : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {l rc a aNew fuel : Nat} {b : Body} {pb : PhysBody}
+    (hsim : SimHeap H st φ fl)
+    (hc : H.cell? l = some (.live (rc + 2) .dyn b))
+    (hφl : φ l = some a)
+    (hcellA : st.cells[a]? = some (.live (rc + 2) pb))
+    (hb : Balance H ext [.loc l])
+    (hincPhys : st.rcIncList pb.fields.dropLast = some st₁)
+    (hdecPhys : st₁.rcDecList fuel [.ptr a] = some st₂)
+    (hallocPhys : st₂.allocCell (physArrBody pb.fields.dropLast) = (aNew, st₃)) :
+    ∃ H' φ' fl',
+      placeCopy H .pop [.loc l] b.fields.dropLast = .ok (.loc H.size, H') ∧
+      SimHeap H' st₃ φ' fl' ∧
+      ValRel φ' (.loc H.size) (.ptr aNew) ∧
+      Balance H' ext [.loc H.size] ∧
+      (st.flHead.isSome → st₃.cells.length = st.cells.length) ∧
+      (∀ k x, k < H.size → φ' k = some x → φ k = some x) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ k, ReachableFrom H ext (.loc k) → φ' k = φ k) := by
+  obtain ⟨pb', _, hcellA', hbody⟩ := hsim.live_at hc hφl
+  rw [hcellA] at hcellA'
+  simp only [Option.some.injEq, PhysCell.live.injEq] at hcellA'
+  obtain ⟨_, rfl⟩ := hcellA'
+  have hforDrop : List.Forall₂ (ValRel φ) b.fields.dropLast pb.fields.dropLast := by
+    rw [List.dropLast_eq_take, List.dropLast_eq_take, hbody.2.length_eq]
+    exact forall₂_take hbody.2 _
+  obtain ⟨H₁', hincL, hsim₁, hlen₁, hfl₁⟩ := simHeap_incList_backward hsim hforDrop hincPhys
+  obtain ⟨hsz₁, hcb₁, _⟩ := incList_preserves_cell_body hincL
+  obtain ⟨rc₁, hrcLe, hc₁⟩ := hcb₁ l (rc + 2) b hc
+  obtain ⟨rc₁', rfl⟩ : ∃ r, rc₁ = r + 2 := ⟨rc₁ - 2, by omega⟩
+  have hdupDrop : ∀ u ∈ b.fields.dropLast, CanDup H u :=
+    fun u hu => canDup_field hb hc (List.dropLast_subset _ hu)
+  obtain ⟨H₁'', hincL', hb₁'⟩ := incList_balance hb hdupDrop
+  rw [hincL] at hincL'; cases hincL'
+  obtain ⟨pb₁, _, hcellA₁, hbody₁⟩ := hsim₁.live_at hc₁ hφl
+  have hst₂Eq : st₂ = { st₁ with cells := st₁.cells.set a (.live (rc₁' + 1) pb₁) } := by
+    cases fuel with
+    | zero => simp [PhysState.rcDecList] at hdecPhys
+    | succ fuel' =>
+      have hne0 : rc₁' + 2 ≠ 0 := by omega
+      have hne1 : rc₁' + 2 ≠ 1 := by omega
+      simp only [PhysState.rcDecList, hcellA₁, beq_iff_eq, hne0, hne1, ite_false,
+        Option.some.injEq] at hdecPhys
+      simpa using hdecPhys.symm
+  let H₂ := setCell H₁' l (.live (rc₁' + 1) .dyn b)
+  have hsim₂ : SimHeap H₂ st₂ φ fl := hst₂Eq ▸ simHeap_set_rc hsim₁ hc₁ hφl hcellA₁ hbody₁
+  have hsz₂ : H₂.size = H.size := (setCell_size H₁' l _).trans hsz₁
+  have hlen₂ : st₂.cells.length = st.cells.length := by rw [hst₂Eq]; simpa using hlen₁
+  have hfl₂ : st₂.flHead = st.flHead := by rw [hst₂Eq]; exact hfl₁
+  have hbDecPre : Balance H₁' (fun k => ext k + refsIn k b.fields.dropLast) [.loc l] := by
+    intro k
+    have h1 := hb₁' k
+    simp only [refsIn_append, refsIn] at h1 ⊢
+    omega
+  have hb₂Drop : Balance H₂ ext b.fields.dropLast :=
+    balance_merge_pending (balance_shared hc₁ hbDecPre)
+  have halloc := simHeap_alloc hsim₂ (bodyRel_arrBody hforDrop)
+  simp only [hallocPhys] at halloc
+  obtain ⟨fl', hsim₃, hvalNew, _, hlenF, _⟩ := halloc
+  obtain ⟨H₂', hdrop₁, hplace⟩ := placeCopy_pop_decFirst hc hincL
+  have hdropH₁ : dropAll H₁' [.loc l] = some H₂ := by
+    have hstep : releaseOne H₁' (.loc l) [] = some (H₂, []) := by simp [releaseOne, hc₁, H₂]
+    rw [dropAll_cons_step hstep, dropAll_nil]
+  rw [hdropH₁] at hdrop₁; cases hdrop₁
+  have hb₃ : Balance (H₂.alloc .rc (arrBody b.fields.dropLast)).2 ext [.loc H₂.size] :=
+    balance_alloc hb₂Drop
+  have hsubLt : ∀ k x, k < H.size → Function.update φ H₂.size (some aNew) k = some x → φ k = some x := by
+    intro k x hlt hkx
+    rwa [Function.update_of_ne (by omega : k ≠ H₂.size)] at hkx
+  have hreach : ReachablePreserved H (H₂.alloc .rc (arrBody b.fields.dropLast)).2 ext :=
+    (reachablePreserved_incList hincL).trans
+      (((ReachablePreserved.dropAll H₁' [.loc l] hbDecPre hdropH₁).mono_ext (fun k => by omega)).trans
+        (ReachablePreserved.alloc H₂ ext _))
+  have haddr := reachable_addr_preserved hsim hsim₃ hb hsubLt hreach
+  have hrEq : (H₂.alloc .rc (arrBody b.fields.dropLast)).1 = .loc H.size :=
+    congrArg RVal.loc hsz₂
+  refine ⟨(H₂.alloc .rc (arrBody b.fields.dropLast)).2, Function.update φ H₂.size (some aNew), fl',
+    ?_, hsim₃, hsz₂ ▸ hvalNew, hsz₂ ▸ hb₃, ?_, hsubLt, hreach, haddr⟩
+  · rw [hplace, ← hrEq]
+  · intro hflSome; rw [hlenF (by rwa [hfl₂]), hlen₂]
+
+/-! ## 14. Physical Value Model Correspondence (`simHeap_arr_asArr`, `simHeap_arr_asList`) -/
+
+/-- Value relation between pending `Own.PVal` and physical `PhysPVal`. -/
+inductive PValRel (φ : Nat → Option Nat) : PVal → PhysPVal → Prop where
+  | val {v : RVal} {pv : PhysVal} (h : ValRel φ v pv) : PValRel φ (.val v) (.val pv)
+  | arr {xs : List PVal} {ys : List PhysPVal}
+      (h : IxCC.Sem.Forall2 (PValRel φ) xs ys) : PValRel φ (.arr xs) (.arr ys)
+  | list {xs : List PVal} {ys : List PhysPVal}
+      (h : IxCC.Sem.Forall2 (PValRel φ) xs ys) : PValRel φ (.list xs) (.list ys)
+
+theorem forall2_iff_listForall₂ {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β} :
+    IxCC.Sem.Forall2 R xs ys ↔ List.Forall₂ R xs ys := by
+  constructor
+  · intro h; induction h with
+    | nil => exact .nil
+    | cons hab _ ih => exact .cons hab ih
+  · intro h; induction h with
+    | nil => exact .nil
+    | cons hab _ ih => exact .cons hab ih
+
+/-- Exact bidirectional correspondence between reading an array from `Own.Heap false`
+(`RVal.asArr`) and from `PhysState` (`PhysVal.asArr`) under `SimHeap` and `ValRel`. -/
+theorem simHeap_arr_asArr {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl) (hv : ValRel φ v pv) :
+    (∀ fs, v.asArr H = some fs →
+      ∃ pfs, pv.asArr st = some pfs ∧ List.Forall₂ (ValRel φ) fs pfs) ∧
+    (∀ pfs, pv.asArr st = some pfs →
+      ∃ fs, v.asArr H = some fs ∧ List.Forall₂ (ValRel φ) fs pfs) := by
+  constructor
+  · intro fs h
+    cases v with
+    | lit _ | erased => simp [RVal.asArr] at h
+    | ctor0 c =>
+      have hpv : pv = .imm (.ctor0 c) := hv.imm_eq rfl
+      subst hpv
+      simp only [RVal.asArr] at h
+      split at h
+      · next hc =>
+        simp only [Option.some.injEq] at h; subst h
+        exact ⟨[], by simp [PhysVal.asArr, hc], .nil⟩
+      · cases h
+    | loc l =>
+      obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp hv
+      obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+      obtain ⟨pb, _, hcell, hctor, hfields⟩ := hsim.live_at hc hφl
+      simp only [RVal.asArr, hc] at h
+      split at h
+      · next hkey =>
+        simp only [Option.some.injEq] at h; subst h
+        exact ⟨pb.fields, by simp [PhysVal.asArr, hcell, hctor, hkey], hfields⟩
+      · cases h
+  · intro pfs h
+    cases pv with
+    | imm w =>
+      cases w with
+      | lit _ | erased | loc _ => simp [PhysVal.asArr] at h
+      | ctor0 c =>
+        have hvEq : v = .ctor0 c := by
+          cases v <;> simp [ValRel] at hv
+          exact congrArg RVal.ctor0 hv.symm
+        subst hvEq
+        simp only [PhysVal.asArr] at h
+        split at h
+        · next hc =>
+          simp only [Option.some.injEq] at h; subst h
+          exact ⟨[], by simp [RVal.asArr, hc], .nil⟩
+        · cases h
+    | ptr a =>
+      have hvLoc : ∃ l, v = .loc l ∧ φ l = some a := by
+        cases v <;> simp [ValRel] at hv
+        exact ⟨_, rfl, hv⟩
+      obtain ⟨l, rfl, hφl⟩ := hvLoc
+      obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+      obtain ⟨pb, _, hcell, hctor, hfields⟩ := hsim.live_at hc hφl
+      simp only [PhysVal.asArr, hcell] at h
+      split at h
+      · next hkey =>
+        simp only [Option.some.injEq] at h; subst h
+        exact ⟨b.fields, by simp [RVal.asArr, hc, ← hctor, hkey], hfields⟩
+      · cases h
+
+private theorem forall₂_pair_left {α β : Type} {R : α → β → Prop} {a₁ a₂ : α} {ys : List β}
+    (h : List.Forall₂ R [a₁, a₂] ys) : ∃ b₁ b₂, ys = [b₁, b₂] ∧ R a₁ b₁ ∧ R a₂ b₂ := by
+  cases h with
+  | cons h1 hrest =>
+    cases hrest with
+    | cons h2 hnil =>
+      cases hnil with
+      | nil => exact ⟨_, _, rfl, h1, h2⟩
+
+private theorem forall₂_pair_right {α β : Type} {R : α → β → Prop} {xs : List α} {b₁ b₂ : β}
+    (h : List.Forall₂ R xs [b₁, b₂]) : ∃ a₁ a₂, xs = [a₁, a₂] ∧ R a₁ b₁ ∧ R a₂ b₂ := by
+  cases h with
+  | cons h1 hrest =>
+    cases hrest with
+    | cons h2 hnil =>
+      cases hnil with
+      | nil => exact ⟨_, _, rfl, h1, h2⟩
+
+/-- Fuel-indexed bidirectional correspondence between `RVal.asListAux` and `PhysVal.asListAux`
+(requires NO `HeapOk`). -/
+theorem simHeap_arr_asListAux {nilC consC : IxCC.Fir.CtorInfo}
+    {H : Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    (hsim : SimHeap H st φ fl) :
+    ∀ (k : Nat) {v : RVal} {pv : PhysVal}, ValRel φ v pv →
+      (∀ fs, RVal.asListAux nilC consC H k v = some fs →
+        ∃ pfs, PhysVal.asListAux nilC consC st k pv = some pfs ∧ List.Forall₂ (ValRel φ) fs pfs) ∧
+      (∀ pfs, PhysVal.asListAux nilC consC st k pv = some pfs →
+        ∃ fs, RVal.asListAux nilC consC H k v = some fs ∧ List.Forall₂ (ValRel φ) fs pfs)
+  | 0, v, pv, hv => by
+    constructor
+    · intro fs h
+      cases v with
+      | lit _ | erased | loc _ => simp [RVal.asListAux] at h
+      | ctor0 c =>
+        have hpv : pv = .imm (.ctor0 c) := hv.imm_eq rfl; subst hpv
+        simp only [RVal.asListAux] at h
+        split at h
+        · next heq => cases h; exact ⟨[], by simp [PhysVal.asListAux, heq], .nil⟩
+        · cases h
+    · intro pfs h
+      cases pv with
+      | ptr _ => simp [PhysVal.asListAux] at h
+      | imm w =>
+        cases w with
+        | lit _ | erased | loc _ => simp [PhysVal.asListAux] at h
+        | ctor0 c =>
+          have hvEq : v = .ctor0 c := by cases v <;> simp [ValRel] at hv; exact congrArg RVal.ctor0 hv.symm
+          subst hvEq
+          simp only [PhysVal.asListAux] at h
+          split at h
+          · next heq => cases h; exact ⟨[], by simp [RVal.asListAux, heq], .nil⟩
+          · cases h
+  | k + 1, v, pv, hv => by
+    constructor
+    · intro fs h
+      cases v with
+      | lit _ | erased => simp [RVal.asListAux] at h
+      | ctor0 c =>
+        have hpv : pv = .imm (.ctor0 c) := hv.imm_eq rfl; subst hpv
+        simp only [RVal.asListAux] at h
+        split at h
+        · next heq => cases h; exact ⟨[], by simp [PhysVal.asListAux, heq], .nil⟩
+        · cases h
+      | loc l =>
+        obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp hv
+        obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+        obtain ⟨pb, _, hcell, hctor, hfields⟩ := hsim.live_at hc hφl
+        simp only [RVal.asListAux, hc] at h
+        have hlenEq : b.fields.length = pb.fields.length := hfields.length_eq
+        have hemptyIff : b.fields.isEmpty = pb.fields.isEmpty := by
+          cases hb0 : b.fields <;> cases hpb0 : pb.fields <;> simp_all
+        split at h
+        · next hnil =>
+          cases h
+          exact ⟨[], by simp [PhysVal.asListAux, hcell, hctor, ← hemptyIff, hnil], .nil⟩
+        · next hnil =>
+          split at h
+          · next hcons =>
+            cases hbf : b.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf] at h
+                  cases hfs' : RVal.asListAux nilC consC H k tl with
+                  | none => simp [hfs'] at h
+                  | some fs' =>
+                    simp only [hfs', Option.map_some, Option.some.injEq] at h
+                    subst h
+                    rw [hbf] at hfields
+                    obtain ⟨phd, ptl, hpbf, hhd, htl⟩ := forall₂_pair_left hfields
+                    obtain ⟨pfs', hpfs', hfor'⟩ :=
+                      (simHeap_arr_asListAux hsim k htl).1 fs' hfs'
+                    refine ⟨phd :: pfs', ?_, .cons hhd hfor'⟩
+                    simp [PhysVal.asListAux, hcell, hctor, hcons, hpbf, hpfs']
+          · cases h
+    · intro pfs h
+      cases pv with
+      | imm w =>
+        cases w with
+        | lit _ | erased | loc _ => simp [PhysVal.asListAux] at h
+        | ctor0 c =>
+          have hvEq : v = .ctor0 c := by cases v <;> simp [ValRel] at hv; exact congrArg RVal.ctor0 hv.symm
+          subst hvEq
+          simp only [PhysVal.asListAux] at h
+          split at h
+          · next heq => cases h; exact ⟨[], by simp [RVal.asListAux, heq], .nil⟩
+          · cases h
+      | ptr a =>
+        have hvLoc : ∃ l, v = .loc l ∧ φ l = some a := by
+          cases v <;> simp [ValRel] at hv
+          exact ⟨_, rfl, hv⟩
+        obtain ⟨l, rfl, hφl⟩ := hvLoc
+        obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+        obtain ⟨pb, _, hcell, hctor, hfields⟩ := hsim.live_at hc hφl
+        simp only [PhysVal.asListAux, hcell] at h
+        have hlenEq : b.fields.length = pb.fields.length := hfields.length_eq
+        have hemptyIff : b.fields.isEmpty = pb.fields.isEmpty := by
+          cases hb0 : b.fields <;> cases hpb0 : pb.fields <;> simp_all
+        split at h
+        · next hnil =>
+          cases h
+          exact ⟨[], by simp [RVal.asListAux, hc, ← hctor, hemptyIff, hnil], .nil⟩
+        · next hnil =>
+          split at h
+          · next hcons =>
+            cases hpbf : pb.fields with
+            | nil => simp [hpbf] at h
+            | cons phd ptl0 =>
+              cases ptl0 with
+              | nil => simp [hpbf] at h
+              | cons ptl prest =>
+                cases prest with
+                | cons _ _ => simp [hpbf] at h
+                | nil =>
+                  simp only [hpbf] at h
+                  cases hpfs' : PhysVal.asListAux nilC consC st k ptl with
+                  | none => simp [hpfs'] at h
+                  | some pfs' =>
+                    simp only [hpfs', Option.map_some, Option.some.injEq] at h
+                    subst h
+                    rw [hpbf] at hfields
+                    obtain ⟨hd, tl, hbf, hhd, htl⟩ := forall₂_pair_right hfields
+                    obtain ⟨fs', hfs', hfor'⟩ :=
+                      (simHeap_arr_asListAux hsim k htl).2 pfs' hpfs'
+                    refine ⟨hd :: fs', ?_, .cons hhd hfor'⟩
+                    simp [RVal.asListAux, hc, ← hctor, hcons, hbf, hfs']
+          · cases h
+
+theorem rval_asListAux_fuel_mono {nilC consC : IxCC.Fir.CtorInfo} {H : Heap false} :
+    ∀ {k₁ k₂ : Nat} {v : RVal} {fs : List RVal},
+      RVal.asListAux nilC consC H k₁ v = some fs → k₁ ≤ k₂ →
+      RVal.asListAux nilC consC H k₂ v = some fs
+  | _, _, .ctor0 _, _, h, _ => by simpa [RVal.asListAux] using h
+  | _, _, .lit _, _, h, _ => by simp [RVal.asListAux] at h
+  | _, _, .erased, _, h, _ => by simp [RVal.asListAux] at h
+  | 0, _, .loc _, _, h, _ => by simp [RVal.asListAux] at h
+  | k₁ + 1, k₂, .loc l, fs, h, hle => by
+    obtain ⟨k₂', rfl⟩ : ∃ k, k₂ = k + 1 := ⟨k₂ - 1, by omega⟩
+    simp only [RVal.asListAux] at h ⊢
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some c =>
+      simp only [hc] at h ⊢
+      cases c with
+      | dead => simp at h
+      | live rc m b =>
+        simp only [] at h ⊢
+        split at h
+        · simp [*] at h ⊢
+        · split at h
+          · cases hbf : b.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf, Option.map_eq_some_iff] at h
+                  obtain ⟨fs', hfs', rfl⟩ := h
+                  have hmono := rval_asListAux_fuel_mono hfs' (by omega : k₁ ≤ k₂')
+                  simp [*]
+          · simp [*] at h
+
+private theorem nodup_length_le_of_lt :
+    ∀ {n : Nat} {xs : List Nat}, xs.Nodup → (∀ x ∈ xs, x < n) → xs.length ≤ n
+  | 0, xs, _, hlt => by
+    cases xs with
+    | nil => exact Nat.le_refl 0
+    | cons x _ => exact absurd (hlt x List.mem_cons_self) (Nat.not_lt_zero x)
+  | n + 1, xs, hnd, hlt => by
+    by_cases hmem : n ∈ xs
+    · have hnd' : (xs.erase n).Nodup := hnd.erase n
+      have hnotMem : n ∉ xs.erase n := List.Nodup.not_mem_erase hnd
+      have hlt' : ∀ x ∈ xs.erase n, x < n := by
+        intro x hx
+        have hlt1 := hlt x (List.mem_of_mem_erase hx)
+        have hne : x ≠ n := fun he => hnotMem (he ▸ hx)
+        omega
+      have ih := nodup_length_le_of_lt hnd' hlt'
+      have hlen := List.length_erase_of_mem hmem
+      omega
+    · have hlt' : ∀ x ∈ xs, x < n := by
+        intro x hx
+        have hlt1 := hlt x hx
+        have hne : x ≠ n := fun he => hmem (he ▸ hx)
+        omega
+      exact Nat.le_trans (nodup_length_le_of_lt hnd hlt') (Nat.le_succ n)
+
+/-- Every finite boxed list spine starting at a `ValRel`-mapped root in a `HeapOk` heap visits
+a strictly decreasing (`Nodup`) sequence of mapped dynamic cells, so its length is bounded by
+both `H.size` and `st.cells.length`. -/
+private theorem asListAux_visited_of_heapOk {nilC consC : IxCC.Fir.CtorInfo}
+    {H : Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    (hsim : SimHeap H st φ fl) (hok : HeapOk H) :
+    ∀ (k : Nat) {v : RVal} {pv : PhysVal} {fs : List RVal},
+      ValRel φ v pv → RVal.asListAux nilC consC H k v = some fs →
+      ∃ visited : List Nat,
+        visited.Nodup ∧
+        (∀ x ∈ visited, ∃ ax, φ x = some ax) ∧
+        (∀ l, v = .loc l → ∀ x ∈ visited, x ≤ l) ∧
+        (v.isImm = true → visited = []) ∧
+        RVal.asListAux nilC consC H visited.length v = some fs
+  | 0, v, _, fs, _, h => by
+    cases v with
+    | lit _ | erased | loc _ => simp [RVal.asListAux] at h
+    | ctor0 c => exact ⟨[], List.nodup_nil, (fun _ hx => by cases hx),
+        (fun _ hl => by cases hl), (fun _ => rfl), h⟩
+  | k + 1, v, pv, fs, hv, h => by
+    cases v with
+    | lit _ | erased => simp [RVal.asListAux] at h
+    | ctor0 c =>
+      exact ⟨[], List.nodup_nil, (fun _ hx => by cases hx),
+        (fun _ hl => by cases hl), (fun _ => rfl), by simpa [RVal.asListAux] using h⟩
+    | loc l =>
+      obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp hv
+      obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+      obtain ⟨pb, _, _, _, hfields⟩ := hsim.live_at hc hφl
+      simp only [RVal.asListAux, hc] at h
+      split at h
+      · next hnil =>
+        cases h
+        refine ⟨[l], List.nodup_singleton l, ?_, ?_, fun hi => by simp [RVal.isImm] at hi, ?_⟩
+        · intro x hx; simp only [List.mem_singleton] at hx; subst hx; exact ⟨a, hφl⟩
+        · intro l₀ hl₀ x hx; cases hl₀; simp only [List.mem_singleton] at hx; subst hx; exact Nat.le_refl _
+        · simp [RVal.asListAux, hc, hnil]
+      · next hnil =>
+        split at h
+        · next hcons =>
+          cases hbf : b.fields with
+          | nil => simp [hbf] at h
+          | cons hd tl0 =>
+            cases tl0 with
+            | nil => simp [hbf] at h
+            | cons tl rest =>
+              cases rest with
+              | cons _ _ => simp [hbf] at h
+              | nil =>
+                simp only [hbf] at h
+                cases hfs' : RVal.asListAux nilC consC H k tl with
+                | none => simp [hfs'] at h
+                | some fs' =>
+                  simp only [hfs', Option.map_some, Option.some.injEq] at h
+                  subst h
+                  rw [hbf] at hfields
+                  obtain ⟨_, _, _, _, htl⟩ := forall₂_pair_left hfields
+                  obtain ⟨vis', hnd', hmap', hle', himm', hrun'⟩ :=
+                    asListAux_visited_of_heapOk hsim hok k htl hfs'
+                  have hltL : ∀ x ∈ vis', x < l := by
+                    intro x hx
+                    cases tl with
+                    | loc l' =>
+                      have hl'lt : l' < l := (hok l rc .dyn b hc).2.2.2.2 l' (by simp [hbf])
+                      have hxle : x ≤ l' := hle' l' rfl x hx
+                      omega
+                    | lit _ | ctor0 _ | erased =>
+                      rw [himm' rfl] at hx; cases hx
+                  have hnotMem : l ∉ vis' := fun hm => Nat.lt_irrefl l (hltL l hm)
+                  refine ⟨l :: vis', List.nodup_cons.mpr ⟨hnotMem, hnd'⟩, ?_, ?_,
+                    fun hi => by simp [RVal.isImm] at hi, ?_⟩
+                  · intro x hx
+                    rcases List.mem_cons.mp hx with rfl | hx
+                    · exact ⟨a, hφl⟩
+                    · exact hmap' x hx
+                  · intro l₀ hl₀ x hx
+                    cases hl₀
+                    rcases List.mem_cons.mp hx with rfl | hx
+                    · exact Nat.le_refl _
+                    · exact Nat.le_of_lt (hltL x hx)
+                  · simp [List.length_cons, RVal.asListAux, hc, hcons, hbf, hrun']
+        · cases h
+
+/-- Any `asListAux` derivation at arbitrary fuel `k` on a `ValRel`-mapped root in a `HeapOk` heap
+implies `RVal.asList` (at fuel `H.size + 1`) AND `PhysVal.asList` (at fuel `st.cells.length + 1`). -/
+private theorem filterMap_length_eq {α β : Type} (f : α → Option β) :
+    ∀ {xs : List α}, (∀ x ∈ xs, ∃ y, f x = some y) → (xs.filterMap f).length = xs.length
+  | [], _ => rfl
+  | x :: xs, h => by
+    obtain ⟨y, hy⟩ := h x List.mem_cons_self
+    simp only [List.filterMap_cons, hy, List.length_cons]
+    exact congrArg Nat.succ (filterMap_length_eq f fun z hz => h z (List.mem_cons_of_mem _ hz))
+
+private theorem filterMap_nodup_of_inj {α β : Type} (f : α → Option β)
+    (hinj : ∀ x₁ x₂ y, f x₁ = some y → f x₂ = some y → x₁ = x₂) :
+    ∀ {xs : List α}, xs.Nodup → (xs.filterMap f).Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, hnd => by
+    obtain ⟨hnotX, hndXs⟩ := List.nodup_cons.mp hnd
+    simp only [List.filterMap_cons]
+    cases hx : f x with
+    | none => exact filterMap_nodup_of_inj f hinj hndXs
+    | some y =>
+      refine List.nodup_cons.mpr ⟨?_, filterMap_nodup_of_inj f hinj hndXs⟩
+      intro hmem
+      obtain ⟨z, hzMem, hzEq⟩ := List.mem_filterMap.mp hmem
+      exact hnotX ((hinj x z y hx hzEq) ▸ hzMem)
+
+/-- Any `asListAux` derivation at arbitrary fuel `k` on a `ValRel`-mapped root in a `HeapOk` heap
+implies `RVal.asList` (at fuel `H.size + 1`) AND `PhysVal.asList` (at fuel `st.cells.length + 1`). -/
+theorem simHeap_arr_asList_of_aux {nilC consC : IxCC.Fir.CtorInfo}
+    {H : Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    {k : Nat} {v : RVal} {pv : PhysVal} {fs : List RVal}
+    (hsim : SimHeap H st φ fl) (hok : HeapOk H) (hv : ValRel φ v pv)
+    (haux : RVal.asListAux nilC consC H k v = some fs) :
+    v.asList nilC consC H = some fs ∧
+    ∃ pfs, pv.asList nilC consC st = some pfs ∧ List.Forall₂ (ValRel φ) fs pfs := by
+  obtain ⟨vis, hnd, hmap, _, _, hrun⟩ := asListAux_visited_of_heapOk hsim hok k hv haux
+  have hltH : ∀ x ∈ vis, x < H.size := by
+    intro x hx
+    obtain ⟨ax, hφx⟩ := hmap x hx
+    exact hsim.lt_size hφx
+  have hlenH : vis.length ≤ H.size := nodup_length_le_of_lt hnd hltH
+  have hlenAddrs : (vis.filterMap φ).length = vis.length := filterMap_length_eq φ hmap
+  have hndAddrs : (vis.filterMap φ).Nodup := filterMap_nodup_of_inj φ hsim.inj hnd
+  have hltAddrs : ∀ a ∈ vis.filterMap φ, a < st.cells.length := by
+    intro a ha
+    obtain ⟨x, _, hφx⟩ := List.mem_filterMap.mp ha
+    exact hsim.addr_lt_length hφx
+  have hlenSt : vis.length ≤ st.cells.length := by
+    rw [← hlenAddrs]
+    exact nodup_length_le_of_lt hndAddrs hltAddrs
+  have hRval : v.asList nilC consC H = some fs :=
+    rval_asListAux_fuel_mono hrun (by omega : vis.length ≤ H.size + 1)
+  have hRvalSt : RVal.asListAux nilC consC H (st.cells.length + 1) v = some fs :=
+    rval_asListAux_fuel_mono hrun (by omega : vis.length ≤ st.cells.length + 1)
+  exact ⟨hRval, (simHeap_arr_asListAux hsim (st.cells.length + 1) hv).1 fs hRvalSt⟩
+
+/-- Exact bidirectional correspondence between reading a boxed `List` from `Own.Heap false`
+(`RVal.asList`) and from `PhysState` (`PhysVal.asList`) under `SimHeap`, `HeapOk`, and `ValRel`. -/
+theorem simHeap_arr_asList {nilC consC : IxCC.Fir.CtorInfo}
+    {H : Heap false} {st : PhysState} {φ : Nat → Option Nat} {fl : List Nat}
+    {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ fl) (hok : HeapOk H) (hv : ValRel φ v pv) :
+    (∀ fs, v.asList nilC consC H = some fs →
+      ∃ pfs, pv.asList nilC consC st = some pfs ∧ List.Forall₂ (ValRel φ) fs pfs) ∧
+    (∀ pfs, pv.asList nilC consC st = some pfs →
+      ∃ fs, v.asList nilC consC H = some fs ∧ List.Forall₂ (ValRel φ) fs pfs) := by
+  constructor
+  · intro fs h
+    exact (simHeap_arr_asList_of_aux hsim hok hv h).2
+  · intro pfs h
+    obtain ⟨fs, hfsAux, hfor⟩ :=
+      (simHeap_arr_asListAux hsim (st.cells.length + 1) hv).2 pfs h
+    exact ⟨fs, (simHeap_arr_asList_of_aux hsim hok hv hfsAux).1, hfor⟩
+
+/-- Forward `ModelRel` between `pmodel H lc` and `physPModel st lc` under `PValRel φ`. -/
+theorem simHeap_pmodel_rel_forward {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat}
+    (hsim : SimHeap H st φ fl) (hok : HeapOk H)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)) :
+    IxCC.Sem.ModelRel (pmodel H lc) (physPModel st lc) (PValRel φ) where
+  nat n := .val rfl
+  asNat := by
+    intro v w n hrel hnat
+    cases hrel with
+    | val hv =>
+      rename_i rv pv
+      cases rv with
+      | lit l =>
+        cases l with
+        | nat m =>
+          simp only [pmodel, PVal.asNat, Option.some.injEq] at hnat
+          subst hnat
+          have hpv : _ = PhysVal.imm (.lit (.nat m)) := hv.imm_eq rfl
+          subst hpv; rfl
+        | str _ => simp [pmodel, PVal.asNat] at hnat
+      | loc _ | ctor0 _ | erased => simp [pmodel, PVal.asNat] at hnat
+    | arr _ | list _ => simp [pmodel, PVal.asNat] at hnat
+  arr h := .arr h
+  asArr := by
+    intro v w xs hrel harr
+    cases hrel with
+    | arr h =>
+      simp only [pmodel, PVal.asArr, Option.some.injEq] at harr
+      subst harr; exact ⟨_, rfl, h⟩
+    | list _ => simp [pmodel, PVal.asArr] at harr
+    | val hv =>
+      simp only [pmodel, PVal.asArr, Option.map_eq_some_iff] at harr
+      obtain ⟨fs, hfs, rfl⟩ := harr
+      obtain ⟨pfs, hpfs, hfor⟩ := (simHeap_arr_asArr hsim hv).1 fs hfs
+      refine ⟨pfs.map .val, by simp [physPModel, PhysPVal.asArr, hpfs], ?_⟩
+      clear hpfs hfs hv
+      induction hfor with
+      | nil => exact .nil
+      | cons hab _ ih => exact .cons (.val hab) ih
+  list h := by
+    cases lc with
+    | none => exact .val rfl
+    | some _ => exact .list h
+  asList := by
+    intro v w xs hrel hlist
+    cases lc with
+    | none => simp [pmodel] at hlist
+    | some nc =>
+      obtain ⟨nilC, consC⟩ := nc
+      cases hrel with
+      | list h =>
+        simp only [pmodel, PVal.asList, Option.some.injEq] at hlist
+        subst hlist; exact ⟨_, rfl, h⟩
+      | arr _ => simp [pmodel, PVal.asList] at hlist
+      | val hv =>
+        simp only [pmodel, PVal.asList, Option.map_eq_some_iff] at hlist
+        obtain ⟨fs, hfs, rfl⟩ := hlist
+        obtain ⟨pfs, hpfs, hfor⟩ := (simHeap_arr_asList hsim hok hv).1 fs hfs
+        refine ⟨pfs.map .val, by simp [physPModel, PhysPVal.asList, hpfs], ?_⟩
+        clear hpfs hfs hv
+        induction hfor with
+        | nil => exact .nil
+        | cons hab _ ih => exact .cons (.val hab) ih
+
+/-- Backward `ModelRel` between `physPModel st lc` and `pmodel H lc` under swapped `PValRel φ`. -/
+theorem simHeap_pmodel_rel_backward {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat}
+    (hsim : SimHeap H st φ fl) (hok : HeapOk H)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)) :
+    IxCC.Sem.ModelRel (physPModel st lc) (pmodel H lc) (fun pw w => PValRel φ w pw) where
+  nat n := .val rfl
+  asNat := by
+    intro pw w n hrel hnat
+    cases hrel with
+    | val hv =>
+      rename_i rv pv
+      cases pv with
+      | ptr _ => simp [physPModel, PhysPVal.asNat] at hnat
+      | imm u =>
+        cases u with
+        | lit l =>
+          cases l with
+          | nat m =>
+            simp only [physPModel, PhysPVal.asNat, Option.some.injEq] at hnat
+            subst hnat
+            have hrv : rv = .lit (.nat m) := by
+              cases rv <;> simp [ValRel] at hv
+              exact congrArg RVal.lit hv.symm
+            subst hrv; rfl
+          | str _ => simp [physPModel, PhysPVal.asNat] at hnat
+        | loc _ | ctor0 _ | erased => simp [physPModel, PhysPVal.asNat] at hnat
+    | arr _ | list _ => simp [physPModel, PhysPVal.asNat] at hnat
+  arr h := by
+    refine .arr ?_
+    induction h with
+    | nil => exact .nil
+    | cons hab _ ih => exact .cons hab ih
+  asArr := by
+    intro pw w pxs hrel harr
+    cases hrel with
+    | arr h =>
+      simp only [physPModel, PhysPVal.asArr, Option.some.injEq] at harr
+      subst harr
+      refine ⟨_, rfl, ?_⟩
+      induction h with
+      | nil => exact .nil
+      | cons hab _ ih => exact .cons hab ih
+    | list _ => simp [physPModel, PhysPVal.asArr] at harr
+    | val hv =>
+      simp only [physPModel, PhysPVal.asArr, Option.map_eq_some_iff] at harr
+      obtain ⟨pfs, hpfs, rfl⟩ := harr
+      obtain ⟨fs, hfs, hfor⟩ := (simHeap_arr_asArr hsim hv).2 pfs hpfs
+      refine ⟨fs.map .val, by simp [pmodel, PVal.asArr, hfs], ?_⟩
+      clear hpfs hfs hv
+      induction hfor with
+      | nil => exact .nil
+      | cons hab _ ih => exact .cons (.val hab) ih
+  list h := by
+    cases lc with
+    | none => exact .val rfl
+    | some _ =>
+      refine .list ?_
+      induction h with
+      | nil => exact .nil
+      | cons hab _ ih => exact .cons hab ih
+  asList := by
+    intro pw w pxs hrel hlist
+    cases lc with
+    | none => simp [physPModel] at hlist
+    | some nc =>
+      obtain ⟨nilC, consC⟩ := nc
+      cases hrel with
+      | list h =>
+        simp only [physPModel, PhysPVal.asList, Option.some.injEq] at hlist
+        subst hlist
+        refine ⟨_, rfl, ?_⟩
+        induction h with
+        | nil => exact .nil
+        | cons hab _ ih => exact .cons hab ih
+      | arr _ => simp [physPModel, PhysPVal.asList] at hlist
+      | val hv =>
+        simp only [physPModel, PhysPVal.asList, Option.map_eq_some_iff] at hlist
+        obtain ⟨pfs, hpfs, rfl⟩ := hlist
+        obtain ⟨fs, hfs, hfor⟩ := (simHeap_arr_asList hsim hok hv).2 pfs hpfs
+        refine ⟨fs.map .val, by simp [pmodel, PVal.asList, hfs], ?_⟩
+        clear hpfs hfs hv
+        induction hfor with
+        | nil => exact .nil
+        | cons hab _ ih => exact .cons (.val hab) ih
+
+/-! ## 15. End-to-End `evalArr` Simulation (`simHeap_evalArr`, `simHeap_evalArr_backward`) -/
+
+private theorem physConsumedVals_rel {φ : Nat → Option Nat} :
+    ∀ (uses : List ArgUse) {vs : List RVal} {pvs : List PhysVal},
+      List.Forall₂ (ValRel φ) vs pvs →
+      List.Forall₂ (ValRel φ) (consumedVals uses vs) (physConsumedVals uses pvs)
+  | [], _, _, _ => .nil
+  | u :: _, [], [], .nil => by cases u <;> exact .nil
+  | .consume :: us, _ :: _, _ :: _, .cons hv hrest => .cons hv (physConsumedVals_rel us hrest)
+  | .read :: us, _ :: _, _ :: _, .cons _ hrest => physConsumedVals_rel us hrest
+  | .imm :: us, _ :: _, _ :: _, .cons _ hrest => physConsumedVals_rel us hrest
+
+private theorem consumedVals_length_le :
+    ∀ (uses : List ArgUse) (vs : List RVal), (consumedVals uses vs).length ≤ vs.length
+  | [], _ => Nat.zero_le _
+  | u :: _, [] => by cases u <;> exact Nat.le_refl 0
+  | .consume :: us, _ :: vs => Nat.succ_le_succ (consumedVals_length_le us vs)
+  | .read :: us, _ :: vs => Nat.le_trans (consumedVals_length_le us vs) (Nat.le_succ _)
+  | .imm :: us, _ :: vs => Nat.le_trans (consumedVals_length_le us vs) (Nat.le_succ _)
+
+private theorem physPvals_map (pus : List PhysVal) : physPvals (pus.map .val) = some pus := by
+  induction pus with
+  | nil => rfl
+  | cons u us ih => simp [physPvals, ih]
+
+private theorem forall2_pvalRel_val_left {φ : Nat → Option Nat} :
+    ∀ {us : List RVal} {pps : List PhysPVal},
+      IxCC.Sem.Forall2 (PValRel φ) (us.map .val) pps →
+      ∃ pus, pps = pus.map .val ∧ List.Forall₂ (ValRel φ) us pus
+  | [], [], .nil => ⟨[], rfl, .nil⟩
+  | _ :: _, _ :: _, .cons hxy hrest => by
+    cases hxy with
+    | val hv =>
+      obtain ⟨pus, rfl, hfor⟩ := forall2_pvalRel_val_left hrest
+      exact ⟨_ :: pus, rfl, .cons hv hfor⟩
+
+private theorem forall₂_getElem?_left {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β} {i : Nat} {x : α},
+      List.Forall₂ R xs ys → xs[i]? = some x → ∃ y, ys[i]? = some y ∧ R x y
+  | [], _, _, _, .nil, h => by simp at h
+  | _ :: _, _ :: _, 0, _, .cons hxy _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h; exact ⟨_, rfl, hxy⟩
+  | _ :: _, _ :: _, i + 1, _, .cons _ hrest, h => by
+    obtain ⟨y, hy, hr⟩ := forall₂_getElem?_left hrest (by simpa using h)
+    exact ⟨y, by simpa using hy, hr⟩
+
+private theorem forall₂_getElem?_right {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β} {i : Nat} {y : β},
+      List.Forall₂ R xs ys → ys[i]? = some y → ∃ x, xs[i]? = some x ∧ R x y
+  | [], _, _, _, .nil, h => by simp at h
+  | _ :: _, _ :: _, 0, _, .cons hxy _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h; exact ⟨_, rfl, hxy⟩
+  | _ :: _, _ :: _, i + 1, _, .cons _ hrest, h => by
+    obtain ⟨x, hx, hr⟩ := forall₂_getElem?_right hrest (by simpa using h)
+    exact ⟨x, by simpa using hx, hr⟩
+
+private theorem forall₂_getLast?_left {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β} {x : α},
+      List.Forall₂ R xs ys → xs.getLast? = some x → ∃ y, ys.getLast? = some y ∧ R x y
+  | [], [], _, .nil, h => by simp at h
+  | [_], [_], _, .cons hxy .nil, h => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h; subst h; exact ⟨_, rfl, hxy⟩
+  | _ :: _ :: _, _ :: _ :: _, _, .cons _ hrest, h => by
+    obtain ⟨y, hy, hr⟩ := forall₂_getLast?_left hrest (by simpa [List.getLast?_cons_cons] using h)
+    exact ⟨y, by simpa [List.getLast?_cons_cons] using hy, hr⟩
+
+private theorem forall₂_getLast?_right {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β} {y : β},
+      List.Forall₂ R xs ys → ys.getLast? = some y → ∃ x, xs.getLast? = some x ∧ R x y
+  | [], [], _, .nil, h => by simp at h
+  | [_], [_], _, .cons hxy .nil, h => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h; subst h; exact ⟨_, rfl, hxy⟩
+  | _ :: _ :: _, _ :: _ :: _, _, .cons _ hrest, h => by
+    obtain ⟨x, hx, hr⟩ := forall₂_getLast?_right hrest (by simpa [List.getLast?_cons_cons] using h)
+    exact ⟨x, by simpa [List.getLast?_cons_cons] using hx, hr⟩
+
+private theorem uniqueBody_corresp {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {l a : Nat}
+    (hsim : SimHeap H st φ fl) (hφl : φ l = some a) :
+    (∀ b, uniqueBody H l = some b → ∃ pb, st.uniqueBody a = some pb ∧ BodyRel φ b pb) ∧
+    (∀ pb, st.uniqueBody a = some pb → ∃ b, uniqueBody H l = some b ∧ BodyRel φ b pb) := by
+  obtain ⟨rc, b₀, hc⟩ := hsim.only_live_mapped l a hφl
+  obtain ⟨pb₀, _, hcell, hbody⟩ := hsim.live_at hc hφl
+  constructor
+  · intro b hu
+    simp only [uniqueBody, hc] at hu
+    cases rc with
+    | zero => simp at hu
+    | succ rc =>
+      cases rc with
+      | zero =>
+        simp only [Option.some.injEq] at hu; subst hu
+        exact ⟨pb₀, by simp [PhysState.uniqueBody, hcell], hbody⟩
+      | succ _ => simp at hu
+  · intro pb hu
+    simp only [PhysState.uniqueBody, hcell] at hu
+    cases rc with
+    | zero => simp at hu
+    | succ rc =>
+      cases rc with
+      | zero =>
+        simp only [Option.some.injEq] at hu; subst hu
+        exact ⟨b₀, by simp [uniqueBody, hc], hbody⟩
+      | succ _ => simp at hu
+
+/-- Exact bidirectional correspondence between `Own.Plain.inPlace` and `PhysState.inPlace`. -/
+theorem simHeap_inPlace_corresp {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {op : IxCC.Src.ArrOp}
+    {vs : List RVal} {pvs : List PhysVal}
+    (hsim : SimHeap H st φ fl) (hvs : List.Forall₂ (ValRel φ) vs pvs) :
+    (∀ l removed, inPlace H op vs = some (l, removed) →
+      ∃ a premoved, φ l = some a ∧ st.inPlace op pvs = some (a, premoved) ∧
+        List.Forall₂ (ValRel φ) removed premoved) ∧
+    (∀ a premoved, st.inPlace op pvs = some (a, premoved) →
+      ∃ l removed, φ l = some a ∧ inPlace H op vs = some (l, removed) ∧
+        List.Forall₂ (ValRel φ) removed premoved) := by
+  constructor
+  · intro l removed hin
+    cases op with
+    | set =>
+      cases hvs with
+      | nil => simp [inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | nil => simp [inPlace] at hin
+        | cons h1 hrest2 =>
+          cases hrest2 with
+          | nil => simp [inPlace] at hin
+          | cons h2 hrest3 =>
+            cases hrest3 with
+            | cons _ _ => simp [inPlace] at hin
+            | nil =>
+              rename_i v0 pv0 v1 pv1 v2 pv2
+              cases v0 with
+              | lit _ | ctor0 _ | erased => simp [inPlace] at hin
+              | loc l' =>
+                cases v1 with
+                | loc _ | ctor0 _ | erased => simp [inPlace] at hin
+                | lit lit1 =>
+                  cases lit1 with
+                  | str _ => simp [inPlace] at hin
+                  | nat i =>
+                    obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp h0
+                    have hpv1 : pv1 = .imm (.lit (.nat i)) := h1.imm_eq rfl; subst hpv1
+                    simp only [inPlace] at hin
+                    cases hu : uniqueBody H l' with
+                    | none => simp [hu] at hin
+                    | some b =>
+                      rw [hu] at hin
+                      cases hf : b.fields[i]? with
+                      | none => simp [hf] at hin
+                      | some old =>
+                        simp only [hf, Option.some.injEq, Prod.mk.injEq] at hin
+                        obtain ⟨rfl, rfl⟩ := hin
+                        obtain ⟨pb, hpu, hbody⟩ := (uniqueBody_corresp hsim hφl).1 b hu
+                        obtain ⟨pold, hpold, hrelOld⟩ := forall₂_getElem?_left hbody.2 hf
+                        exact ⟨a, [pold], hφl, by simp [PhysState.inPlace, hpu, hpold], .cons hrelOld .nil⟩
+    | push =>
+      cases hvs with
+      | nil => simp [inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | nil => simp [inPlace] at hin
+        | cons h1 hrest2 =>
+          cases hrest2 with
+          | cons _ _ => simp [inPlace] at hin
+          | nil =>
+            rename_i v0 pv0 v1 pv1
+            cases v0 with
+            | lit _ | ctor0 _ | erased => simp [inPlace] at hin
+            | loc l' =>
+              obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp h0
+              simp only [inPlace] at hin
+              cases hu : uniqueBody H l' with
+              | none => simp [hu] at hin
+              | some b =>
+                simp only [hu, Option.some.injEq, Prod.mk.injEq] at hin
+                obtain ⟨rfl, rfl⟩ := hin
+                obtain ⟨pb, hpu, _⟩ := (uniqueBody_corresp hsim hφl).1 b hu
+                exact ⟨a, [], hφl, by simp [PhysState.inPlace, hpu], .nil⟩
+    | pop =>
+      cases hvs with
+      | nil => simp [inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | cons _ _ => simp [inPlace] at hin
+        | nil =>
+          rename_i v0 pv0
+          cases v0 with
+          | lit _ | ctor0 _ | erased => simp [inPlace] at hin
+          | loc l' =>
+            obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp h0
+            simp only [inPlace] at hin
+            cases hu : uniqueBody H l' with
+            | none => simp [hu] at hin
+            | some b =>
+              rw [hu] at hin
+              cases hf : b.fields.getLast? with
+              | none => simp [hf] at hin
+              | some last =>
+                simp only [hf, Option.some.injEq, Prod.mk.injEq] at hin
+                obtain ⟨rfl, rfl⟩ := hin
+                obtain ⟨pb, hpu, hbody⟩ := (uniqueBody_corresp hsim hφl).1 b hu
+                obtain ⟨plast, hplast, hrelLast⟩ := forall₂_getLast?_left hbody.2 hf
+                exact ⟨a, [plast], hφl, by simp [PhysState.inPlace, hpu, hplast], .cons hrelLast .nil⟩
+    | empty | replicate | size | get | append | extract | copySlice | ofList | toList
+    | toLimbs | ofLimbs => simp [inPlace] at hin
+  · intro a premoved hin
+    cases op with
+    | set =>
+      cases hvs with
+      | nil => simp [PhysState.inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | nil => simp [PhysState.inPlace] at hin
+        | cons h1 hrest2 =>
+          cases hrest2 with
+          | nil => simp [PhysState.inPlace] at hin
+          | cons h2 hrest3 =>
+            cases hrest3 with
+            | cons _ _ => simp [PhysState.inPlace] at hin
+            | nil =>
+              rename_i v0 pv0 v1 pv1 v2 pv2
+              cases pv0 with
+              | imm _ => simp [PhysState.inPlace] at hin
+              | ptr a' =>
+                cases pv1 with
+                | ptr _ => simp [PhysState.inPlace] at hin
+                | imm w1 =>
+                  cases w1 with
+                  | loc _ | ctor0 _ | erased => simp [PhysState.inPlace] at hin
+                  | lit lit1 =>
+                    cases lit1 with
+                    | str _ => simp [PhysState.inPlace] at hin
+                    | nat i =>
+                      have hv0 : ∃ l, v0 = .loc l ∧ φ l = some a' := by
+                        cases v0 <;> simp [ValRel] at h0; exact ⟨_, rfl, h0⟩
+                      obtain ⟨l, rfl, hφl⟩ := hv0
+                      have hv1 : v1 = .lit (.nat i) := by
+                        cases v1 <;> simp [ValRel] at h1; exact congrArg RVal.lit h1.symm
+                      subst hv1
+                      simp only [PhysState.inPlace] at hin
+                      cases hpu : st.uniqueBody a' with
+                      | none => simp [hpu] at hin
+                      | some pb =>
+                        rw [hpu] at hin
+                        cases hf : pb.fields[i]? with
+                        | none => simp [hf] at hin
+                        | some pold =>
+                          simp only [hf, Option.some.injEq, Prod.mk.injEq] at hin
+                          obtain ⟨rfl, rfl⟩ := hin
+                          obtain ⟨b, hu, hbody⟩ := (uniqueBody_corresp hsim hφl).2 pb hpu
+                          obtain ⟨old, hold, hrelOld⟩ := forall₂_getElem?_right hbody.2 hf
+                          exact ⟨l, [old], hφl, by simp [inPlace, hu, hold], .cons hrelOld .nil⟩
+    | push =>
+      cases hvs with
+      | nil => simp [PhysState.inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | nil => simp [PhysState.inPlace] at hin
+        | cons h1 hrest2 =>
+          cases hrest2 with
+          | cons _ _ => simp [PhysState.inPlace] at hin
+          | nil =>
+            rename_i v0 pv0 v1 pv1
+            cases pv0 with
+            | imm _ => simp [PhysState.inPlace] at hin
+            | ptr a' =>
+              have hv0 : ∃ l, v0 = .loc l ∧ φ l = some a' := by
+                cases v0 <;> simp [ValRel] at h0; exact ⟨_, rfl, h0⟩
+              obtain ⟨l, rfl, hφl⟩ := hv0
+              simp only [PhysState.inPlace] at hin
+              cases hpu : st.uniqueBody a' with
+              | none => simp [hpu] at hin
+              | some pb =>
+                simp only [hpu, Option.some.injEq, Prod.mk.injEq] at hin
+                obtain ⟨rfl, rfl⟩ := hin
+                obtain ⟨b, hu, _⟩ := (uniqueBody_corresp hsim hφl).2 pb hpu
+                exact ⟨l, [], hφl, by simp [inPlace, hu], .nil⟩
+    | pop =>
+      cases hvs with
+      | nil => simp [PhysState.inPlace] at hin
+      | cons h0 hrest1 =>
+        cases hrest1 with
+        | cons _ _ => simp [PhysState.inPlace] at hin
+        | nil =>
+          rename_i v0 pv0
+          cases pv0 with
+          | imm _ => simp [PhysState.inPlace] at hin
+          | ptr a' =>
+            have hv0 : ∃ l, v0 = .loc l ∧ φ l = some a' := by
+              cases v0 <;> simp [ValRel] at h0; exact ⟨_, rfl, h0⟩
+            obtain ⟨l, rfl, hφl⟩ := hv0
+            simp only [PhysState.inPlace] at hin
+            cases hpu : st.uniqueBody a' with
+            | none => simp [hpu] at hin
+            | some pb =>
+              rw [hpu] at hin
+              cases hf : pb.fields.getLast? with
+              | none => simp [hf] at hin
+              | some plast =>
+                simp only [hf, Option.some.injEq, Prod.mk.injEq] at hin
+                obtain ⟨rfl, rfl⟩ := hin
+                obtain ⟨b, hu, hbody⟩ := (uniqueBody_corresp hsim hφl).2 pb hpu
+                obtain ⟨last, hlast, hrelLast⟩ := forall₂_getLast?_right hbody.2 hf
+                exact ⟨l, [last], hφl, by simp [inPlace, hu, hlast], .cons hrelLast .nil⟩
+    | empty | replicate | size | get | append | extract | copySlice | ofList | toList
+    | toLimbs | ofLimbs => simp [PhysState.inPlace] at hin
+
+private theorem asListAux_edgeCount_pos {nilC consC : IxCC.Fir.CtorInfo} {H : Heap false} :
+    ∀ (fuel : Nat) {v : RVal} {fs : List RVal} {k : Nat},
+      RVal.asListAux nilC consC H fuel v = some fs → RVal.loc k ∈ fs → 0 < edgeCount H k
+  | _, .ctor0 _, _, _, h, hmem => by
+    simp only [RVal.asListAux] at h
+    split at h
+    · cases h; cases hmem
+    · cases h
+  | _, .lit _, _, _, h, _ => by simp [RVal.asListAux] at h
+  | _, .erased, _, _, h, _ => by simp [RVal.asListAux] at h
+  | 0, .loc _, _, _, h, _ => by simp [RVal.asListAux] at h
+  | fuel + 1, .loc l, fs, k, h, hmem => by
+    simp only [RVal.asListAux] at h
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some c =>
+      cases c with
+      | dead => simp [hc] at h
+      | live rc m b =>
+        simp only [hc] at h
+        split at h
+        · cases h; cases hmem
+        · split at h
+          · cases hbf : b.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf] at h
+                  cases hfs' : RVal.asListAux nilC consC H fuel tl with
+                  | none => simp [hfs'] at h
+                  | some fs' =>
+                    simp only [hfs', Option.map_some, Option.some.injEq] at h
+                    subst h
+                    rcases List.mem_cons.mp hmem with rfl | hmem'
+                    · have hle := refsIn_fields_le hc k
+                      have hpos : 0 < refsIn k b.fields := by
+                        rw [hbf]; simp [refsIn]
+                      omega
+                    · exact asListAux_edgeCount_pos fuel hfs' hmem'
+          · cases h
+
+private theorem elemOrigin_canDup {H : Heap false} {ext : Nat → Nat}
+    {lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)} {op : IxCC.Src.ArrOp}
+    {vs : List RVal} {u : RVal}
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hor : ElemOrigin H lc op vs u) : CanDup H u := by
+  cases u with
+  | lit _ | ctor0 _ | erased => trivial
+  | loc k =>
+    change 0 < dynCount H k
+    have hbk := hb k
+    rcases hor with hcm | ⟨a, _, _, fs, hfs, hmem⟩ | ⟨nilC, consC, _, l, _, _, fs, hfs, hmem⟩ | ⟨_, h⟩
+    · have := refsIn_pos hcm; omega
+    · cases a with
+      | lit _ | erased => simp [RVal.asArr] at hfs
+      | ctor0 c =>
+        simp only [RVal.asArr] at hfs
+        split at hfs
+        · cases hfs; cases hmem
+        · cases hfs
+      | loc l =>
+        simp only [RVal.asArr] at hfs
+        cases hc : H.cell? l with
+        | none => simp [hc] at hfs
+        | some c =>
+          cases c with
+          | dead => simp [hc] at hfs
+          | live rc m b =>
+            simp only [hc] at hfs
+            split at hfs
+            · cases hfs
+              have hle := refsIn_fields_le hc k
+              have hp := refsIn_pos hmem
+              omega
+            · cases hfs
+    · have hedge := asListAux_edgeCount_pos (H.size + 1) hfs hmem
+      omega
+    · cases h
+
+private theorem map_pval_inj : ∀ {xs ys : List RVal}, xs.map PVal.val = ys.map PVal.val → xs = ys
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | _ :: _, _ :: _, h => by
+    simp only [List.map_cons, List.cons.injEq, PVal.val.injEq] at h
+    rw [h.1, map_pval_inj h.2]
+
+private theorem dropLast_append_getLast : ∀ {xs : List RVal} {x : RVal},
+    xs.getLast? = some x → xs.dropLast ++ [x] = xs
+  | [], _, h => by cases h
+  | [a], x, h => by simp only [List.getLast?_singleton, Option.some.injEq] at h; subst h; rfl
+  | a :: b :: xs, x, h => by
+    have h' : (b :: xs).getLast? = some x := h
+    show a :: ((b :: xs).dropLast ++ [x]) = a :: b :: xs
+    rw [dropLast_append_getLast h']
+
+private theorem refsIn_set_eq (k : Nat) : ∀ {fs : List RVal} {i : Nat} {old : RVal} (v : RVal),
+    fs[i]? = some old → refsIn k (fs.set i v) + refsIn k [old] = refsIn k fs + refsIn k [v]
+  | [], _, _, _, h => by simp at h
+  | _ :: _, 0, _, _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
+    simp only [List.set_cons_zero, refsIn]; omega
+  | _ :: fs, i + 1, _, v, h => by
+    have ih := refsIn_set_eq k (fs := fs) (i := i) v (by simpa using h)
+    simp only [List.set_cons_succ, refsIn] at ih ⊢; omega
+
+private theorem inPlace_arr_spec {H : Heap false}
+    {lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)} {op : IxCC.Src.ArrOp}
+    {vs us removed : List RVal} {l : Nat}
+    (hin : inPlace H op vs = some (l, removed))
+    (he : op.eval (pmodel H lc) (vs.map .val) = .ok (.arr (us.map .val))) :
+    ∃ b others, H.cell? l = some (.live 1 .dyn b) ∧
+      consumedVals (arrSig op).args vs = .loc l :: others ∧
+      (∀ k, refsIn k (b.fields ++ others) = refsIn k (us ++ removed)) := by
+  have hunique : ∀ {l₀ b₀}, uniqueBody H l₀ = some b₀ → H.cell? l₀ = some (.live 1 .dyn b₀) := by
+    intro l₀ b₀ h; unfold uniqueBody at h; split at h
+    · cases h; assumption
+    · cases h
+  have hasArr : ∀ {l₀ b₀ fs}, H.cell? l₀ = some (.live 1 .dyn b₀) →
+      (RVal.loc l₀).asArr H = some fs → fs = b₀.fields := by
+    intro l₀ b₀ fs hc ha; simp only [RVal.asArr, hc] at ha
+    split at ha
+    · exact (Option.some.inj ha).symm
+    · cases ha
+  cases op with
+  | set =>
+    match vs, hin, he with
+    | [.loc l', .lit (.nat i), v], hin, he =>
+      simp only [inPlace] at hin
+      cases hu : uniqueBody H l' with
+      | none => simp [hu] at hin
+      | some b =>
+        cases hf : b.fields[i]? with
+        | none => simp [hu, hf] at hin
+        | some old =>
+          simp only [hu, hf, Option.some.injEq, Prod.mk.injEq] at hin
+          obtain ⟨rfl, rfl⟩ := hin
+          have hc := hunique hu
+          simp only [List.map, IxCC.Src.ArrOp.eval] at he
+          split at he
+          · next xs n hxs hn =>
+            obtain ⟨fs, hfs, rfl⟩ := pmodel_asArr_val hxs
+            have hfb := hasArr hc hfs; subst hfb
+            have hni : n = i := by
+              simp only [pmodel, PVal.asNat, Option.some.injEq] at hn; exact hn.symm
+            subst hni
+            split at he
+            · simp only [IxCC.Sem.Result.ok.injEq, pmodel, PVal.arr.injEq] at he
+              have hus : us = b.fields.set n v := map_pval_inj (by rw [List.map_set]; exact he.symm)
+              subst hus
+              refine ⟨b, [v], hc, rfl, fun k => ?_⟩
+              have hEq := refsIn_set_eq k v hf
+              simp only [refsIn_append] at *; omega
+            · cases he
+          · cases he
+    | [], hin, _ | [_], hin, _ | [_, _], hin, _ | _ :: _ :: _ :: _ :: _, hin, _ =>
+      simp [inPlace] at hin
+    | [.lit _, _, _], hin, _ | [.ctor0 _, _, _], hin, _ | [.erased, _, _], hin, _ =>
+      simp [inPlace] at hin
+    | [.loc _, .loc _, _], hin, _ | [.loc _, .ctor0 _, _], hin, _ | [.loc _, .erased, _], hin, _
+    | [.loc _, .lit (.str _), _], hin, _ =>
+      simp [inPlace] at hin
+  | push =>
+    match vs, hin, he with
+    | [.loc l', v], hin, he =>
+      simp only [inPlace] at hin
+      cases hu : uniqueBody H l' with
+      | none => simp [hu] at hin
+      | some b =>
+        simp only [hu, Option.some.injEq, Prod.mk.injEq] at hin
+        obtain ⟨rfl, rfl⟩ := hin
+        have hc := hunique hu
+        simp only [List.map, IxCC.Src.ArrOp.eval] at he
+        split at he
+        · next xs hxs =>
+          obtain ⟨fs, hfs, rfl⟩ := pmodel_asArr_val hxs
+          have hfb := hasArr hc hfs; subst hfb
+          simp only [IxCC.Sem.Result.ok.injEq, pmodel, PVal.arr.injEq] at he
+          have hus : us = b.fields ++ [v] := map_pval_inj (by simp [he])
+          subst hus
+          exact ⟨b, [v], hc, rfl, fun k => by simp only [refsIn_append, refsIn]; omega⟩
+        · cases he
+    | [], hin, _ | [_], hin, _ | _ :: _ :: _ :: _, hin, _ => simp [inPlace] at hin
+    | [.lit _, _], hin, _ | [.ctor0 _, _], hin, _ | [.erased, _], hin, _ => simp [inPlace] at hin
+  | pop =>
+    match vs, hin, he with
+    | [.loc l'], hin, he =>
+      simp only [inPlace] at hin
+      cases hu : uniqueBody H l' with
+      | none => simp [hu] at hin
+      | some b =>
+        cases hf : b.fields.getLast? with
+        | none => simp [hu, hf] at hin
+        | some last =>
+          simp only [hu, hf, Option.some.injEq, Prod.mk.injEq] at hin
+          obtain ⟨rfl, rfl⟩ := hin
+          have hc := hunique hu
+          simp only [List.map, IxCC.Src.ArrOp.eval] at he
+          split at he
+          · next xs hxs =>
+            obtain ⟨fs, hfs, rfl⟩ := pmodel_asArr_val hxs
+            have hfb := hasArr hc hfs; subst hfb
+            simp only [IxCC.Sem.Result.ok.injEq, pmodel, PVal.arr.injEq] at he
+            have hus : us = b.fields.dropLast :=
+              map_pval_inj (by rw [List.map_dropLast]; exact he.symm)
+            subst hus
+            have hsplit := dropLast_append_getLast hf
+            refine ⟨b, [], hc, rfl, fun k => ?_⟩
+            have hEq := congrArg (refsIn k) hsplit
+            simp only [refsIn_append, refsIn] at hEq ⊢; omega
+          · cases he
+    | [], hin, _ | _ :: _ :: _, hin, _ => simp [inPlace] at hin
+    | [.lit _], hin, _ | [.ctor0 _], hin, _ | [.erased], hin, _ => simp [inPlace] at hin
+  | empty | replicate | size | get | append | extract | copySlice | ofList | toList
+  | toLimbs | ofLimbs => simp [inPlace] at hin
+
+/-- Length of the array computed by `op.eval` (0 if scalar, list, trap, or stuck). -/
+def arrResLen (H : Heap false) (op : IxCC.Src.ArrOp) (vs : List RVal)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo) := none) : Nat :=
+  match op.eval (pmodel H lc) (vs.map .val) with
+  | .ok (.arr ps) => ps.length
+  | _ => 0
+
+/-- Explicit sufficient fuel for `PhysState.evalArr` to simulate `Own.Plain.evalArr`. -/
+def evalArrFuel (H : Heap false) (op : IxCC.Src.ArrOp) (vs : List RVal)
+    (lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo) := none) : Nat :=
+  mass H + totalFields H + 2 * arrResLen H op vs lc + vs.length + 1
+
+/-- `PhysState.evalArr` is monotone in its fuel parameter. -/
+theorem PhysState.evalArr_fuel_mono {fuel₁ fuel₂ : Nat} {st st' : PhysState}
+    {op : IxCC.Src.ArrOp} {pvs : List PhysVal}
+    {lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)} {prv : PhysVal}
+    (h : st.evalArr fuel₁ op pvs lc = some (prv, st')) (hle : fuel₁ ≤ fuel₂) :
+    st.evalArr fuel₂ op pvs lc = some (prv, st') := by
+  unfold PhysState.evalArr at h ⊢
+  cases he : op.eval (physPModel st lc) (pvs.map .val) with
+  | timeout | resource _ | trap | stuck => simp [he] at h
+  | ok pp =>
+    simp only [he] at h ⊢
+    cases pp with
+    | val u =>
+      simp only [bind, Option.bind] at h ⊢
+      cases hd : st.rcDecList fuel₁ (physConsumedVals (arrSig op).args pvs) with
+      | none => simp [hd] at h
+      | some st₁ =>
+        rw [hd] at h; rw [rcDecList_fuel_mono hd hle]; exact h
+    | arr ps =>
+      cases hp : physPvals ps with
+      | none => simp [hp] at h
+      | some us =>
+        simp only [hp] at h ⊢
+        cases us with
+        | nil =>
+          simp only [PhysState.placeArr, PhysState.placeEmpty, bind, Option.bind] at h ⊢
+          cases hd : st.rcDecList fuel₁ (physConsumedVals (arrSig op).args pvs) with
+          | none => simp [hd] at h
+          | some st₁ =>
+            rw [hd] at h; rw [rcDecList_fuel_mono hd hle]; exact h
+        | cons u us' =>
+          simp only [PhysState.placeArr] at h ⊢
+          cases hin : st.inPlace op pvs with
+          | some pr =>
+            simp only [hin, PhysState.placeInPlace, bind, Option.bind] at h ⊢
+            cases hd : (st.reuseInPlace pr.1 (physArrBody (u :: us'))).rcDecList fuel₁ pr.2 with
+            | none => simp [hd] at h
+            | some st₂ =>
+              rw [hd] at h; rw [rcDecList_fuel_mono hd hle]; exact h
+          | none =>
+            simp only [hin, PhysState.placeCopy, bind, Option.bind] at h ⊢
+            cases hi : st.rcIncList (u :: us') with
+            | none => simp [hi] at h
+            | some st₁ =>
+              rw [hi] at h
+              dsimp only at h ⊢
+              rcases hcall : st₁.allocCell (physArrBody (u :: us')) with ⟨a, st₂⟩
+              rw [hcall] at h
+              dsimp only at h ⊢
+              cases hd : st₂.rcDecList fuel₁ (physConsumedVals (arrSig op).args pvs) with
+              | none => simp [hd] at h
+              | some st₃ =>
+                rw [hd] at h
+                rw [rcDecList_fuel_mono hd hle]
+                exact h
+    | list ps =>
+      cases lc with
+      | none => simp at h
+      | some nc =>
+        obtain ⟨nilC, consC⟩ := nc
+        cases hp : physPvals ps with
+        | none => simp [hp] at h
+        | some us =>
+          simp only [hp, bind, Option.bind] at h ⊢
+          cases ha : st.allocList nilC consC us with
+          | none => simp [ha] at h
+          | some pr =>
+            rw [ha] at h
+            dsimp only at h ⊢
+            cases hd : pr.2.rcDecList fuel₁ (physConsumedVals (arrSig op).args pvs) with
+            | none => simp [hd] at h
+            | some st₂ =>
+              rw [hd] at h
+              rw [rcDecList_fuel_mono hd hle]
+              exact h
+
+/-- **End-to-End Forward Simulation of `Own.Plain.evalArr`**:
+for every `IxCC.Src.ArrOp`, whenever `Own.Plain.evalArr H op vs lc = .ok (rv, H')`, physical
+evaluation `st.evalArr fuel op pvs lc` (for `fuel ≥ evalArrFuel H op vs lc`) succeeds with
+related result `ValRel φ' rv prv`, preserved `SimHeap`, `Balance`, `ReachablePreserved`,
+submap stability below `H.size`, and reachable address preservation (`AddrPreserved`). -/
+theorem simHeap_evalArr {H H' : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs : List RVal} {pvs : List PhysVal}
+    {lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)} {rv : RVal} {fuel : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hok : HeapOk H)
+    (hvs : List.Forall₂ (ValRel φ) vs pvs)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hfuel : evalArrFuel H op vs lc ≤ fuel)
+    (heval : evalArr H op vs lc = .ok (rv, H')) :
+    ∃ prv st' φ' fl',
+      st.evalArr fuel op pvs lc = some (prv, st') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' rv prv ∧
+      (op = .get → Balance H' ext []) ∧
+      (op ≠ .get → Balance H' ext [rv]) ∧
+      (∀ k a, k < H.size → φ' k = some a → φ k = some a) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ l, ReachableFrom H ext (.loc l) → φ' l = φ l) := by
+  have hforArgs : IxCC.Sem.Forall2 (PValRel φ) (vs.map .val) (pvs.map .val) := by
+    clear hb hfuel heval hsim hok
+    induction hvs with
+    | nil => exact .nil
+    | cons hv _ ih => exact .cons (.val hv) ih
+  have href := IxCC.Src.ArrOp.eval_refines (simHeap_pmodel_rel_forward hsim hok lc) op hforArgs
+  cases he : op.eval (pmodel H lc) (vs.map .val) with
+  | timeout | resource _ | trap | stuck => simp [evalArr, he] at heval
+  | ok p =>
+    rw [he] at href
+    generalize hpe : op.eval (physPModel st lc) (pvs.map .val) = pres at href
+    cases href with
+    | resource f => exact absurd hpe (IxCC.Src.ArrOp.eval_ne_resource _ _ _ f)
+    | @ok _ pp hrel =>
+      have hconsRel : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs)
+          (physConsumedVals (arrSig op).args pvs) :=
+        physConsumedVals_rel (arrSig op).args hvs
+      cases hrel with
+      | @val u pu hvu =>
+        obtain ⟨hconsNil, hor⟩ : ResultOrigin H lc op vs (.val u) := eval_origin he
+        have hpconsNil : physConsumedVals (arrSig op).args pvs = [] := by
+          rw [hconsNil] at hconsRel
+          exact List.eq_nil_of_length_eq_zero hconsRel.length_eq.symm
+        rw [evalArr_val_base (Or.inl rfl) he, hconsNil, dropAll_nil] at heval
+        simp only [Option.map_some, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq,
+          Prod.mk.injEq] at heval
+        obtain ⟨rfl, rfl⟩ := heval
+        have hbNil : Balance H ext [] := hconsNil ▸ hb
+        have hbalNe : op ≠ .get → Balance H ext [u] := by
+          intro hne
+          rcases hor with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨rfl, _⟩ | ⟨_, n, rfl⟩
+          · simpa [Balance, refsIn] using hbNil
+          · simpa [Balance, refsIn] using hbNil
+          · exact absurd rfl hne
+          · simpa [Balance, refsIn] using hbNil
+        refine ⟨pu, st, φ, fl, ?_, hsim, hvu, fun _ => hbNil, hbalNe, fun _ _ _ h => h,
+          ReachablePreserved.refl H ext, fun _ _ => rfl⟩
+        simp [PhysState.evalArr, hpe, hpconsNil, PhysState.rcDecList]
+      | @arr ps pps hps =>
+        obtain ⟨us, rfl, hor⟩ := eval_arr_vals he
+        obtain ⟨pus, rfl, hus⟩ := forall2_pvalRel_val_left hps
+        have hdup : ∀ u ∈ us, CanDup H u := fun u hu => elemOrigin_canDup hb (hor u hu)
+        have hresLen : arrResLen H op vs lc = us.length := by simp [arrResLen, he]
+        have hconsLe : (consumedVals (arrSig op).args vs).length ≤ vs.length :=
+          consumedVals_length_le _ _
+        have hopNeGet : op ≠ .get := by
+          intro hEq; subst hEq
+          have hro : ResultOrigin H lc .get vs (.arr (us.map .val)) := eval_origin he
+          simp [ResultOrigin, arrSig] at hro
+        rw [evalArr_arr he] at heval
+        cases us with
+        | nil =>
+          cases hus
+          have hfuelE : decFuel H (consumedVals (arrSig op).args vs) ≤ fuel := by
+            unfold decFuel; unfold evalArrFuel at hfuel; omega
+          obtain ⟨H₁, st', φ', fl', hplace, hphysE, hsim', hval', hb', _, hsub', hreach', haddr'⟩ :=
+            simHeap_placeEmpty hsim hb hconsRel hfuelE
+          rw [hplace, IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          obtain ⟨rfl, rfl⟩ := heval
+          refine ⟨.imm (.ctor0 (IxCC.Fir.arrInfo 0)), st', φ', fl', ?_, hsim', hval',
+            fun h => absurd h hopNeGet, fun _ => hb', fun k a _ h => hsub' k a h, hreach', haddr'⟩
+          simp only [PhysState.evalArr, hpe, physPvals_map, PhysState.placeArr]; exact hphysE
+        | cons u us' =>
+          cases hin : inPlace H op vs with
+          | some pr =>
+            obtain ⟨l, removed⟩ := pr
+            obtain ⟨a, premoved, hφl, hpin, hremRel⟩ :=
+              (simHeap_inPlace_corresp hsim hvs).1 l removed hin
+            obtain ⟨b, others, hc, hconsEq, hmass⟩ := inPlace_arr_spec hin he
+            have hbIn : Balance H ext (.loc l :: others) := hconsEq ▸ hb
+            have hremLen : removed.length ≤ 1 := by
+              cases op <;> simp [inPlace] at hin
+              all_goals
+                repeat' split at hin
+                all_goals try cases hin
+                all_goals simp
+            have hfuelIn : mass H + totalFields H + (u :: us').length + removed.length ≤ fuel := by
+              unfold evalArrFuel at hfuel; rw [hresLen] at hfuel; omega
+            obtain ⟨H₁, st', φ', fl', hplace, hphysIn, hsim', hval', hb', _, _,
+                hsub', hreach', haddr'⟩ :=
+              simHeap_placeInPlace hsim hc hφl hbIn hmass hus hremRel hfuelIn
+            rw [placeArr_inPlace hin, hplace, IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+            obtain ⟨rfl, rfl⟩ := heval
+            refine ⟨.ptr a, st', φ', fl', ?_, hsim', hval',
+              fun h => absurd h hopNeGet, fun _ => hb', hsub', hreach', haddr'⟩
+            cases hus with
+            | cons _ _ =>
+              simp only [PhysState.evalArr, hpe, physPvals_map, PhysState.placeArr, hpin]; exact hphysIn
+          | none =>
+            have hpinNone : st.inPlace op pvs = none := by
+              cases hpin : st.inPlace op pvs with
+              | none => rfl
+              | some pr =>
+                obtain ⟨l, removed, _, hinSome, _⟩ :=
+                  (simHeap_inPlace_corresp hsim hvs).2 pr.1 pr.2 hpin
+                rw [hin] at hinSome; cases hinSome
+            have hfuelC : mass H + totalFields H + 2 * (u :: us').length +
+                (consumedVals (arrSig op).args vs).length + 1 ≤ fuel := by
+              unfold evalArrFuel at hfuel; rw [hresLen] at hfuel; omega
+            obtain ⟨a, H₁, st', φ', fl', hplace, hphysC, hsim', hval', hb', _, _, _,
+                hsub', hreach', haddr'⟩ :=
+              simHeap_placeCopy hsim hb hdup hus hconsRel hfuelC
+            rw [placeArr_copy hin, hplace, IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+            obtain ⟨rfl, rfl⟩ := heval
+            refine ⟨.ptr a, st', φ', fl', ?_, hsim', hval',
+              fun h => absurd h hopNeGet, fun _ => hb', hsub', hreach', haddr'⟩
+            cases hus with
+            | cons _ _ =>
+              simp only [PhysState.evalArr, hpe, physPvals_map, PhysState.placeArr, hpinNone]; exact hphysC
+      | @list ps pps hps =>
+        obtain ⟨rfl, hlcSome, us, rfl, hor⟩ := eval_list_vals he
+        cases hlcEq : lc with
+        | none => simp [hlcEq] at hlcSome
+        | some nc =>
+          obtain ⟨nilC, consC⟩ := nc
+          subst hlcEq
+          obtain ⟨pus, rfl, hus⟩ := forall2_pvalRel_val_left hps
+          have hconsNil : consumedVals (arrSig .toList).args vs = [] :=
+            (eval_origin he).2.2.1
+          have hpconsNil : physConsumedVals (arrSig .toList).args pvs = [] := by
+            rw [hconsNil] at hconsRel
+            exact List.eq_nil_of_length_eq_zero hconsRel.length_eq.symm
+          rw [evalArr_list he, hconsNil] at heval
+          cases hal : allocList nilC consC H us with
+          | none => simp [hal] at heval
+          | some pr =>
+            obtain ⟨r, H₁⟩ := pr
+            simp only [hal, dropAll_nil, Option.map_some, IxCC.Sem.Result.ofOption,
+              IxCC.Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+            obtain ⟨rfl, rfl⟩ := heval
+            obtain ⟨pr', st', φ', fl', hphysAl, hsim', hval', _, hlt', hreach', hbal', _⟩ :=
+              simHeap_allocList hsim hus hal
+            have hbNil : Balance H ext [] := hconsNil ▸ hb
+            have hsubLt : ∀ k a, k < H.size → φ' k = some a → φ k = some a := by
+              intro k a hlt hkx; rw [hlt' k hlt] at hkx; exact hkx
+            have haddr' := reachable_addr_preserved hsim hsim' hb hsubLt (hreach' ext)
+            refine ⟨pr', st', φ', fl', ?_, hsim', hval',
+              (fun h => by cases h), fun _ => hbal' ext hbNil, hsubLt, hreach' ext, haddr'⟩
+            simp only [PhysState.evalArr, hpe, physPvals_map, bind, Option.bind, hphysAl, hpconsNil, PhysState.rcDecList]
+
+/-- **End-to-End Backward Simulation of `PhysState.evalArr` to `Own.Plain.evalArr`**:
+for every `IxCC.Src.ArrOp`, whenever physical evaluation `st.evalArr fuel op pvs lc = some (prv, st')`
+succeeds (for ANY `fuel`, with NO fuel lower bound!), `Own.Plain.evalArr H op vs lc = .ok (rv, H')`
+also succeeds with related result `ValRel φ' rv prv`, preserved `SimHeap`, `Balance`,
+`ReachablePreserved`, submap stability below `H.size`, and reachable address preservation
+(`AddrPreserved`). -/
+theorem simHeap_evalArr_backward {H : Heap false} {st st' : PhysState}
+    {φ : Nat → Option Nat} {fl : List Nat} {ext : Nat → Nat}
+    {op : IxCC.Src.ArrOp} {vs : List RVal} {pvs : List PhysVal}
+    {lc : Option (IxCC.Fir.CtorInfo × IxCC.Fir.CtorInfo)} {prv : PhysVal} {fuel : Nat}
+    (hsim : SimHeap H st φ fl)
+    (hok : HeapOk H)
+    (hvs : List.Forall₂ (ValRel φ) vs pvs)
+    (hb : Balance H ext (consumedVals (arrSig op).args vs))
+    (hphys : st.evalArr fuel op pvs lc = some (prv, st')) :
+    ∃ rv H' φ' fl',
+      evalArr H op vs lc = .ok (rv, H') ∧
+      SimHeap H' st' φ' fl' ∧
+      ValRel φ' rv prv ∧
+      (op = .get → Balance H' ext []) ∧
+      (op ≠ .get → Balance H' ext [rv]) ∧
+      (∀ k a, k < H.size → φ' k = some a → φ k = some a) ∧
+      ReachablePreserved H H' ext ∧
+      (∀ l, ReachableFrom H ext (.loc l) → φ' l = φ l) := by
+  have hforArgs : IxCC.Sem.Forall2 (fun pw w => PValRel φ w pw) (pvs.map .val) (vs.map .val) := by
+    clear hb hphys hsim hok
+    induction hvs with
+    | nil => exact .nil
+    | cons hv _ ih => exact .cons (.val hv) ih
+  have href := IxCC.Src.ArrOp.eval_refines (simHeap_pmodel_rel_backward hsim hok lc) op hforArgs
+  unfold PhysState.evalArr at hphys
+  cases hpe : op.eval (physPModel st lc) (pvs.map .val) with
+  | timeout | resource _ | trap | stuck => simp [hpe] at hphys
+  | ok pp =>
+    rw [hpe] at href
+    simp only [hpe] at hphys
+    generalize he : op.eval (pmodel H lc) (vs.map .val) = sres at href
+    cases href with
+    | resource f => exact absurd he (IxCC.Src.ArrOp.eval_ne_resource _ _ _ f)
+    | @ok _ p hrel =>
+      have hconsRel : List.Forall₂ (ValRel φ) (consumedVals (arrSig op).args vs)
+          (physConsumedVals (arrSig op).args pvs) :=
+        physConsumedVals_rel (arrSig op).args hvs
+      cases hrel with
+      | @val u pu hvu =>
+        obtain ⟨hconsNil, hor⟩ : ResultOrigin H lc op vs (.val u) := eval_origin he
+        have hpconsNil : physConsumedVals (arrSig op).args pvs = [] := by
+          rw [hconsNil] at hconsRel
+          exact List.eq_nil_of_length_eq_zero hconsRel.length_eq.symm
+        simp only [hpconsNil, PhysState.rcDecList, bind, Option.bind,
+          Option.some.injEq, Prod.mk.injEq] at hphys
+        obtain ⟨rfl, rfl⟩ := hphys
+        have hbNil : Balance H ext [] := hconsNil ▸ hb
+        have hbalNe : op ≠ .get → Balance H ext [u] := by
+          intro hne
+          rcases hor with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨rfl, _⟩ | ⟨_, n, rfl⟩
+          · simpa [Balance, refsIn] using hbNil
+          · simpa [Balance, refsIn] using hbNil
+          · exact absurd rfl hne
+          · simpa [Balance, refsIn] using hbNil
+        have heval : evalArr H op vs lc = .ok (u, H) := by
+          rw [evalArr_val_base (Or.inl rfl) he, hconsNil, dropAll_nil]; rfl
+        exact ⟨u, H, φ, fl, heval, hsim, hvu, fun _ => hbNil, hbalNe, fun _ _ _ h => h,
+          ReachablePreserved.refl H ext, fun _ _ => rfl⟩
+      | @arr ps pps hps =>
+        obtain ⟨us, rfl, hor⟩ := eval_arr_vals he
+        obtain ⟨pus, rfl, hus⟩ := forall2_pvalRel_val_left hps
+        have hdup : ∀ u ∈ us, CanDup H u := fun u hu => elemOrigin_canDup hb (hor u hu)
+        have hopNeGet : op ≠ .get := by
+          intro hEq; subst hEq
+          have hro : ResultOrigin H lc .get vs (.arr (us.map .val)) := eval_origin he
+          simp [ResultOrigin, arrSig] at hro
+        simp only [physPvals_map] at hphys
+        cases us with
+        | nil =>
+          cases hus
+          simp only [PhysState.placeArr] at hphys
+          obtain ⟨H', φ', fl', rfl, hplace, hsim', hval', hb', _, hsub', hreach', haddr'⟩ :=
+            simHeap_placeEmpty_backward hsim hb hconsRel hphys
+          exact ⟨.ctor0 (IxCC.Fir.arrInfo 0), H', φ', fl', by rw [evalArr_arr he]; exact hplace,
+            hsim', hval', fun h => absurd h hopNeGet, fun _ => hb',
+            fun k a _ h => hsub' k a h, hreach', haddr'⟩
+        | cons u us' =>
+          cases hus with
+          | cons hu hus' =>
+            rename_i pu pus'
+            have husAll : List.Forall₂ (ValRel φ) (u :: us') (pu :: pus') := .cons hu hus'
+            simp only [PhysState.placeArr] at hphys
+            cases hpin : st.inPlace op pvs with
+            | some pr =>
+              obtain ⟨a, premoved⟩ := pr
+              simp only [hpin] at hphys
+              obtain ⟨l, removed, hφl, hin, hremRel⟩ :=
+                (simHeap_inPlace_corresp hsim hvs).2 a premoved hpin
+              obtain ⟨b, others, hc, hconsEq, hmass⟩ := inPlace_arr_spec hin he
+              have hbIn : Balance H ext (.loc l :: others) := hconsEq ▸ hb
+              obtain ⟨H', φ', fl', rfl, hplace, hsim', hval', hb', _, _, hsub', hreach', haddr'⟩ :=
+                simHeap_placeInPlace_backward hsim hc hφl hbIn hmass husAll hremRel hphys
+              exact ⟨.loc H.size, H', φ', fl',
+                by rw [evalArr_arr he, placeArr_inPlace hin]; exact hplace,
+                hsim', hval', fun h => absurd h hopNeGet, fun _ => hb', hsub', hreach', haddr'⟩
+            | none =>
+              simp only [hpin] at hphys
+              have hinNone : inPlace H op vs = none := by
+                cases hin : inPlace H op vs with
+                | none => rfl
+                | some pr =>
+                  obtain ⟨a, premoved, _, hpinSome, _⟩ :=
+                    (simHeap_inPlace_corresp hsim hvs).1 pr.1 pr.2 hin
+                  rw [hpin] at hpinSome; cases hpinSome
+              obtain ⟨a, H', φ', fl', rfl, hplace, hsim', hval', hb', _, _, _,
+                  hsub', hreach', haddr'⟩ :=
+                simHeap_placeCopy_backward hsim hb hdup husAll hconsRel hphys
+              exact ⟨.loc H.size, H', φ', fl',
+                by rw [evalArr_arr he, placeArr_copy hinNone]; exact hplace,
+                hsim', hval', fun h => absurd h hopNeGet, fun _ => hb', hsub', hreach', haddr'⟩
+      | @list ps pps hps =>
+        obtain ⟨rfl, hlcSome, us, rfl, hor⟩ := eval_list_vals he
+        cases hlcEq : lc with
+        | none => simp [hlcEq] at hlcSome
+        | some nc =>
+          obtain ⟨nilC, consC⟩ := nc
+          subst hlcEq
+          obtain ⟨pus, rfl, hus⟩ := forall2_pvalRel_val_left hps
+          have hconsNil : consumedVals (arrSig .toList).args vs = [] :=
+            (eval_origin he).2.2.1
+          have hpconsNil : physConsumedVals (arrSig .toList).args pvs = [] := by
+            rw [hconsNil] at hconsRel
+            exact List.eq_nil_of_length_eq_zero hconsRel.length_eq.symm
+          simp only [physPvals_map, hpconsNil, bind, Option.bind] at hphys
+          cases hphysAl : st.allocList nilC consC pus with
+          | none => simp [hphysAl] at hphys
+          | some pr =>
+            obtain ⟨pr', st₁⟩ := pr
+            simp only [hphysAl, PhysState.rcDecList, Option.some.injEq, Prod.mk.injEq] at hphys
+            obtain ⟨rfl, rfl⟩ := hphys
+            obtain ⟨r, H', φ', fl', hal, hsim', hval', _, hlt', hreach', hbal', _⟩ :=
+              simHeap_allocList_backward hsim hus hphysAl
+            have hbNil : Balance H ext [] := hconsNil ▸ hb
+            have hsubLt : ∀ k a, k < H.size → φ' k = some a → φ k = some a := by
+              intro k a hlt hkx; rw [hlt' k hlt] at hkx; exact hkx
+            have haddr' := reachable_addr_preserved hsim hsim' hb hsubLt (hreach' ext)
+            have heval : evalArr H .toList vs (some (nilC, consC)) = .ok (r, H') := by
+              rw [evalArr_list he, hal, hconsNil]
+              simp [dropAll_nil, IxCC.Sem.Result.ofOption]
+            exact ⟨r, H', φ', fl', heval, hsim', hval',
+              (fun h => by cases h), fun _ => hbal' ext hbNil, hsubLt, hreach' ext, haddr'⟩
 
 end IxCCAiur.Mutable.HeapModel

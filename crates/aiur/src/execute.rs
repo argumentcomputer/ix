@@ -211,7 +211,7 @@ impl<B: FieldBackend> Execution<B> {
     function: usize,
     args: &[B::Element],
   ) -> Option<u64> {
-    let table = self.queries.tables.get(function)?;
+    let table = self.queries.table(function)?;
     if table.static_map.is_some() {
       return None;
     }
@@ -222,11 +222,13 @@ impl<B: FieldBackend> Execution<B> {
   /// width bucket, as whitespace-separated text: the `AIUR_INDEX_SIZES` file
   /// that sizes a later execution's indexes.
   pub fn index_sizes(&self) -> String {
-    let rows = self
-      .queries
-      .tables
-      .iter()
-      .map(|table| if table.static_map.is_some() { 0 } else { table.len() });
+    let skipped = std::iter::repeat_n(0usize, self.queries.table_offset);
+    let rows =
+      skipped.chain(
+        self.queries.tables.iter().map(|table| {
+          if table.static_map.is_some() { 0 } else { table.len() }
+        }),
+      );
     rows
       .chain(self.memory.width_counts().map(|(_, n)| n))
       .map(|n| n.to_string())
@@ -581,10 +583,19 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       .validate(&args, self.program.field)
       .map_err(error)?;
     let root = QueryInput { function: selected.function, args };
-    let mut queries = QueryMap::from_templates(
-      &self.program.query_templates,
-      self.program.field,
-    );
+    let mut queries = if self.program.program.no_memoize {
+      let num_fns = self.program.program.functions.len();
+      QueryMap::from_maps_only(
+        num_fns,
+        &self.program.query_templates[num_fns..],
+        self.program.field,
+      )
+    } else {
+      QueryMap::from_templates(
+        &self.program.query_templates,
+        self.program.field,
+      )
+    };
     queries.bind_maps_uncounted(&self.maps);
     let memory = Memory::from_layout(self.program.memory_layout.clone());
     let ram = RamStore::with_widths(self.program.ram_widths.iter().copied());
@@ -632,16 +643,28 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     &self,
     reservation: Option<&crate::budget::RecordReservation>,
   ) -> Result<(QueryMap<B>, Memory<B::Element>), ExecutionError> {
-    let mut queries = QueryMap::from_templates(
-      &self.program.query_templates,
-      self.program.field,
-    );
+    let no_memoize = self.program.program.no_memoize;
+    let mut queries = if no_memoize {
+      let num_fns = self.program.program.functions.len();
+      QueryMap::from_maps_only(
+        num_fns,
+        &self.program.query_templates[num_fns..],
+        self.program.field,
+      )
+    } else {
+      QueryMap::from_templates(
+        &self.program.query_templates,
+        self.program.field,
+      )
+    };
     queries.reserve_with(reservation);
-    if let Some(sccs) = &self.program.depth {
-      queries.track_depth(sccs);
-    }
-    if let Some(refs) = &self.program.refs {
-      queries.record_refs(refs);
+    if !no_memoize {
+      if let Some(sccs) = &self.program.depth {
+        queries.track_depth(sccs);
+      }
+      if let Some(refs) = &self.program.refs {
+        queries.record_refs(refs);
+      }
     }
     for map in &self.maps {
       queries.budget.reserve(map.rows().saturating_mul(size_of::<u64>()))?;
@@ -652,7 +675,7 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     // Index sizes of an earlier record of the same claim
     // ([`Execution::index_sizes`]): sizing every index up front avoids the
     // rehashes of growing to them and their transient old-and-new peak.
-    if let Some(path) = std::env::var_os("AIUR_INDEX_SIZES") {
+    if !no_memoize && let Some(path) = std::env::var_os("AIUR_INDEX_SIZES") {
       match std::fs::read_to_string(&path).map(|text| {
         text
           .split_whitespace()
@@ -677,7 +700,8 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
           path.display()
         ),
       }
-    } else if std::env::var("AIUR_AUTO_INDEX_SIZES").as_deref() != Ok("0")
+    } else if !no_memoize
+      && std::env::var("AIUR_AUTO_INDEX_SIZES").as_deref() != Ok("0")
       && let Some((table_hints, rom_hints)) =
         self.program.auto_index_size_hints()
     {
@@ -954,7 +978,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       self.start_push_frame(function_id, FrameKind::Mutable, destination)?;
       return Ok(Request::Started);
     }
-    if self.program.no_memoize[function_id] {
+    if self.program.program.no_memoize {
       self.start_push_frame(function_id, FrameKind::PushPure, destination)?;
       return Ok(Request::Started);
     }
@@ -1135,7 +1159,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
         self.program.outputs[root.function].width(),
         self.program.field.zero(),
       );
-      self.record.queries.tables[root.function]
+      self
+        .record
+        .queries
+        .table_mut(root.function)
+        .unwrap()
         .static_map
         .as_mut()
         .unwrap()
@@ -1218,6 +1246,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       let exit = {
         let frames = &mut self.frames;
         let reg_stack = &mut self.reg_stack;
+        let table_offset = self.record.queries.table_offset;
         let tables = &mut self.record.queries.tables;
         let budget = &self.record.queries.budget;
         let memory = &mut self.record.memory;
@@ -1613,7 +1642,10 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("table");
               }
-              let map = tables[*function as usize].static_map.as_mut().unwrap();
+              let map = tables[*function as usize - table_offset]
+                .static_map
+                .as_mut()
+                .unwrap();
               if let Err(message) =
                 op.eval(field, regs, reg_lists, map.counts_mut())
               {
@@ -1641,7 +1673,8 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("table");
               }
-              let map = tables[*function].static_map.as_mut().unwrap();
+              let map =
+                tables[*function - table_offset].static_map.as_mut().unwrap();
               if let Err(message) = call(regs, map.counts_mut()) {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
@@ -1933,8 +1966,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
           let reg_end = self.frames[frame_idx].reg_end;
           let instruction = &program.execution_functions[cur_fn].code[pc];
           use Instruction::{
-            Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint,
-            Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
+            Alloc, AllocSlice, AssertEq, Binary, Branch, Call, Copy, Fail,
+            Guard, Hint, Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret,
+            SliceLen, SliceRead, SliceSub, SliceWrite, Store, Write,
           };
           #[cfg(feature = "function-profile-ops")]
           if let Some(profile) = &mut self.profile {
@@ -1962,6 +1996,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               Alloc { .. } => "alloc",
               Read { .. } => "read",
               Write { .. } => "write",
+              AllocSlice { .. } => "alloc_slice",
+              SliceLen { .. } => "slice_len",
+              SliceRead { .. } => "slice_read",
+              SliceWrite { .. } => "slice_write",
+              SliceSub { .. } => "slice_sub",
               Hint { .. } => "hint",
               AssertEq { .. } => "assert_eq",
               Ret { .. } => "return",
@@ -2022,8 +2061,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               continue;
             },
             Call { function, args, dest } => {
-              if let Some(map) =
-                &mut self.record.queries.tables[*function].static_map
+              if let Some(map) = self
+                .record
+                .queries
+                .table_mut(*function)
+                .and_then(|t| t.static_map.as_mut())
               {
                 let regs = &mut self.reg_stack[reg_base..reg_end];
                 self.arguments.clear();
@@ -2258,6 +2300,192 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 .checked_add(1)
                 .ok_or_else(|| self.error("logical clock overflow"))?;
             },
+            AllocSlice { init, len, dest, .. } => {
+              let len_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + *len]).map_err(
+                  |error| self.error(format!("slice length overflow: {error}")),
+                )?;
+              if len_u64 >= (1u64 << 48) {
+                return Err(self.error("slice length exceeds 48-bit bound"));
+              }
+              let len_usize = usize::try_from(len_u64)
+                .map_err(|_err| self.error("slice length overflow"))?;
+              let regs = &self.reg_stack[reg_base..reg_end];
+              self.arguments.clear();
+              self.arguments.extend(init.iter().map(|r| regs[*r]));
+              if ram_needs_check[ram_type] {
+                program.ram_types[ram_type]
+                  .1
+                  .validate_registers(&self.arguments, field)
+                  .map_err(|e| self.error(e))?;
+              }
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_start = self.record.ram.log().len();
+              let (base, end_ts) = self
+                .record
+                .ram
+                .alloc_slice(width, &self.arguments, len_usize, cur_ts)
+                .map_err(|e| self.error(e.to_string()))?;
+              let base_u64 = u64::try_from(base)
+                .map_err(|_err| self.error("RAM address overflow"))?;
+              if len_usize > 0 {
+                let last_addr = base_u64
+                  .checked_add(len_u64 - 1)
+                  .ok_or_else(|| self.error("RAM address overflow"))?;
+                if B::Word::from(last_addr) >= field.modulus() {
+                  return Err(self.error("RAM exceeds field capacity"));
+                }
+                self.pending_ram.push(ev_start);
+              }
+              self.clock = end_ts;
+              self.reg_stack[reg_base + dest[0]] = field.from_u64(base_u64);
+              self.reg_stack[reg_base + dest[1]] = field.from_u64(len_u64);
+            },
+            SliceLen { slice, dest, .. } => {
+              let len_val = self.reg_stack[reg_base + slice[1]];
+              self.reg_stack[reg_base + *dest] = len_val;
+            },
+            SliceRead { slice, index, dest, .. } => {
+              let base_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[0]]).map_err(
+                  |error| self.error(format!("slice base overflow: {error}")),
+                )?;
+              let len_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[1]]).map_err(
+                  |error| self.error(format!("slice length overflow: {error}")),
+                )?;
+              let idx_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + *index]).map_err(
+                  |error| self.error(format!("slice index overflow: {error}")),
+                )?;
+              if idx_u64 >= len_u64 {
+                return Err(self.error(format!(
+                  "slice index {idx_u64} out of bounds for slice length {len_u64}"
+                )));
+              }
+              if idx_u64 >= (1u64 << 48)
+                || (len_u64 - 1 - idx_u64) >= (1u64 << 48)
+              {
+                return Err(
+                  self.error("slice index or length exceeds 48-bit bound"),
+                );
+              }
+              let addr_u64 = base_u64
+                .checked_add(idx_u64)
+                .ok_or_else(|| self.error("RAM address overflow"))?;
+              let addr = usize::try_from(addr_u64)
+                .map_err(|_err| self.error("RAM address overflow"))?;
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_idx = self.record.ram.log().len();
+              let (words, _prev_ts) =
+                match self.record.ram.read(width, addr, cur_ts) {
+                  Ok(res) => res,
+                  Err(e) => return Err(self.error(e.to_string())),
+                };
+              write_wide(&mut self.reg_stack[reg_base..reg_end], dest, words);
+              self.pending_ram.push(ev_idx);
+              self.clock = self
+                .clock
+                .checked_add(1)
+                .ok_or_else(|| self.error("logical clock overflow"))?;
+            },
+            SliceWrite { slice, index, values, .. } => {
+              let base_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[0]]).map_err(
+                  |error| self.error(format!("slice base overflow: {error}")),
+                )?;
+              let len_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[1]]).map_err(
+                  |error| self.error(format!("slice length overflow: {error}")),
+                )?;
+              let idx_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + *index]).map_err(
+                  |error| self.error(format!("slice index overflow: {error}")),
+                )?;
+              if idx_u64 >= len_u64 {
+                return Err(self.error(format!(
+                  "slice index {idx_u64} out of bounds for slice length {len_u64}"
+                )));
+              }
+              if idx_u64 >= (1u64 << 48)
+                || (len_u64 - 1 - idx_u64) >= (1u64 << 48)
+              {
+                return Err(
+                  self.error("slice index or length exceeds 48-bit bound"),
+                );
+              }
+              let addr_u64 = base_u64
+                .checked_add(idx_u64)
+                .ok_or_else(|| self.error("RAM address overflow"))?;
+              let addr = usize::try_from(addr_u64)
+                .map_err(|_err| self.error("RAM address overflow"))?;
+              let regs = &self.reg_stack[reg_base..reg_end];
+              self.arguments.clear();
+              self.arguments.extend(values.iter().map(|r| regs[*r]));
+              if ram_needs_check[ram_type] {
+                program.ram_types[ram_type]
+                  .1
+                  .validate_registers(&self.arguments, field)
+                  .map_err(|e| self.error(e))?;
+              }
+              let width = program.ram_types[ram_type].1.width();
+              let cur_ts = self.clock;
+              let ev_idx = self.record.ram.log().len();
+              self
+                .record
+                .ram
+                .write_in_place(width, addr, &self.arguments, cur_ts)
+                .map_err(|e| self.error(e.to_string()))?;
+              self.pending_ram.push(ev_idx);
+              self.clock = self
+                .clock
+                .checked_add(1)
+                .ok_or_else(|| self.error("logical clock overflow"))?;
+            },
+            SliceSub { slice, start, len, dest, .. } => {
+              let base_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[0]]).map_err(
+                  |error| self.error(format!("slice base overflow: {error}")),
+                )?;
+              let slice_len_u64 =
+                field.try_to_u64(self.reg_stack[reg_base + slice[1]]).map_err(
+                  |error| self.error(format!("slice length overflow: {error}")),
+                )?;
+              let start_u64 = field
+                .try_to_u64(self.reg_stack[reg_base + *start])
+                .map_err(|error| {
+                  self.error(format!("slice_sub start overflow: {error}"))
+                })?;
+              let new_len_u64 = field
+                .try_to_u64(self.reg_stack[reg_base + *len])
+                .map_err(|error| {
+                  self.error(format!("slice_sub len overflow: {error}"))
+                })?;
+              let end_u128 = u128::from(start_u64) + u128::from(new_len_u64);
+              if end_u128 > u128::from(slice_len_u64) {
+                return Err(self.error(format!(
+                  "slice_sub [{start_u64}..+{new_len_u64}) out of bounds for slice length {slice_len_u64}"
+                )));
+              }
+              let rem_u64 = slice_len_u64 - start_u64 - new_len_u64;
+              if start_u64 >= (1u64 << 48)
+                || new_len_u64 >= (1u64 << 48)
+                || rem_u64 >= (1u64 << 48)
+              {
+                return Err(self.error("slice_sub bounds exceed 48-bit bound"));
+              }
+              let out_base_u64 = if new_len_u64 == 0 {
+                0
+              } else {
+                base_u64
+                  .checked_add(start_u64)
+                  .ok_or_else(|| self.error("slice_sub address overflow"))?
+              };
+              self.reg_stack[reg_base + dest[0]] = field.from_u64(out_base_u64);
+              self.reg_stack[reg_base + dest[1]] = field.from_u64(new_len_u64);
+            },
           }
           self.frames[frame_idx].pc = pc + 1;
           self.frames[frame_idx].cursor = next;
@@ -2283,6 +2511,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![
         Function {
           name: "check_code".into(),
@@ -2299,7 +2528,6 @@ mod tests {
             Instruction::Ret { value: vec![0] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "check_default".into(),
@@ -2316,7 +2544,6 @@ mod tests {
             Instruction::Ret { value: vec![0] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -2360,6 +2587,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "check_pair".into(),
         params: vec![pair.clone(), pair],
@@ -2375,7 +2603,6 @@ mod tests {
           Instruction::Ret { value: vec![0] },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],

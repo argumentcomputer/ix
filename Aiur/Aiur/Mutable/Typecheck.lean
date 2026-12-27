@@ -5,11 +5,13 @@ set_option backward.do.legacy false
 /-! # Mutable Aiur Type & Effect Checker (`Aiur.Mutable.Typecheck`)
 
 Typechecking and effect checking for Mutable Aiur programs:
-- Pure functions (`isMutable = false`) cannot perform `alloc`, `read`, `write`, or call mutable functions.
+- Pure functions (`isMutable = false`) cannot perform `alloc`, `read`, `write`,
+  `allocSlice`, `sliceRead`, `sliceWrite`, or call mutable functions.
 - Mutable functions (`isMutable = true`) may perform RAM operations and call both pure and mutable functions.
-- `mutPtrEq` is permitted in both pure and mutable functions (opaque address comparison only).
+- `mutPtrEq`, `sliceLen`, and `sliceSub` are permitted in both pure and mutable functions
+  (opaque address comparison / pure slice metadata & subslice slicing).
 - `hint`, `assertEq`, tables, maps, and public entry parameters all require `pointerFree` types
-  (rejecting both immutable `ptr` and mutable `mutPtr`).
+  (rejecting `ptr`, `mutPtr`, and `mutSlice`).
 -/
 
 namespace Aiur.Mutable
@@ -28,6 +30,7 @@ inductive MutCheckError where
   | typeMismatch (function : String) (expected actual : MutTy)
   | expectedPointer (function : String)
   | expectedMutPointer (function : String)
+  | expectedMutSlice (function : String)
   | expectedTuple (function : String)
   | tupleArity (function : String) (expected actual : Nat)
   | projectionBounds (function : String) (index size : Nat)
@@ -60,6 +63,7 @@ instance : ToString MutCheckError where
         s!"type mismatch in function '{fn}': expected {repr expected}, got {repr actual}"
     | .expectedPointer fn => s!"expected an immutable pointer in function '{fn}'"
     | .expectedMutPointer fn => s!"expected a mutable pointer in function '{fn}'"
+    | .expectedMutSlice fn => s!"expected a mutable slice in function '{fn}'"
     | .expectedTuple fn => s!"expected a tuple in function '{fn}'"
     | .tupleArity fn expected actual =>
         s!"tuple pattern in function '{fn}' has {actual} components; expected {expected}"
@@ -138,7 +142,8 @@ def checkPattern (decls : MutDeclarations) (caller : String) (pattern : MutPatte
 
 mutual
   /-- Typecheck and effect-check an expression. When `allowMut = false`, RAM operations
-  (`alloc`, `read`, `write`) and calls to mutable functions are rejected. -/
+  (`alloc`, `read`, `write`, `allocSlice`, `sliceRead`, `sliceWrite`) and calls to
+  mutable functions are rejected. -/
   def inferType (program : MutProgram α) (caller : String) (allowMut : Bool)
       (locals : List (String × MutTy)) (expr : MutExpr α) : Except MutCheckError MutTy := do
     match expr with
@@ -184,6 +189,34 @@ mutual
           | throw (.expectedMutPointer caller)
         requireType caller target (← inferType program caller allowMut locals value)
         return .tuple []
+    | .allocSlice init len =>
+        if !allowMut then throw (.mutableOpInPure caller)
+        let target ← inferType program caller allowMut locals init
+        requireType caller .field (← inferType program caller allowMut locals len)
+        return .mutSlice target
+    | .sliceLen slice =>
+        let .mutSlice _ ← inferType program caller allowMut locals slice
+          | throw (.expectedMutSlice caller)
+        return .field
+    | .sliceRead slice index =>
+        if !allowMut then throw (.mutableOpInPure caller)
+        let .mutSlice target ← inferType program caller allowMut locals slice
+          | throw (.expectedMutSlice caller)
+        requireType caller .field (← inferType program caller allowMut locals index)
+        return target
+    | .sliceWrite slice index value =>
+        if !allowMut then throw (.mutableOpInPure caller)
+        let .mutSlice target ← inferType program caller allowMut locals slice
+          | throw (.expectedMutSlice caller)
+        requireType caller .field (← inferType program caller allowMut locals index)
+        requireType caller target (← inferType program caller allowMut locals value)
+        return .tuple []
+    | .sliceSub slice start len =>
+        let .mutSlice target ← inferType program caller allowMut locals slice
+          | throw (.expectedMutSlice caller)
+        requireType caller .field (← inferType program caller allowMut locals start)
+        requireType caller .field (← inferType program caller allowMut locals len)
+        return .mutSlice target
     | .hint type key _ =>
         let keyType ← inferType program caller allowMut locals key
         requirePointerFree program.enums s!"hint key in '{caller}'" keyType
@@ -409,15 +442,19 @@ theorem requireTypes_ok {caller : String} {expected actual : List MutTy}
     ⟨length, fun h => requireType_ok (all _ h)⟩
   simpa only [List.forall₂_eq_eq_eq] using related
 
-/-- Effect-purity invariant: `expr` contains no direct RAM operations (`alloc`, `read`, `write`)
+/-- Effect-purity invariant: `expr` contains no direct RAM operations
+(`alloc`, `read`, `write`, `allocSlice`, `sliceRead`, `sliceWrite`)
 and every call targets a pure signature (`isMutable = false`). -/
 def MutExpr.PureSafe (program : MutProgram α) : MutExpr α → Prop
   | .literal _ | .var _ => True
   | .tuple items | .construct _ _ items => ∀ e ∈ items, e.PureSafe program
-  | .project v _ | .store v | .load v | .neg v | .hint _ v _ => v.PureSafe program
-  | .alloc _ | .read _ | .write _ _ => False
+  | .project v _ | .store v | .load v | .sliceLen v | .neg v | .hint _ v _ => v.PureSafe program
+  | .alloc _ | .read _ | .write _ _
+  | .allocSlice _ _ | .sliceRead _ _ | .sliceWrite _ _ _ => False
   | .letValue _ v b | .binary _ v b | .assertEq _ v b | .ptrEq v b | .mutPtrEq v b =>
       v.PureSafe program ∧ b.PureSafe program
+  | .sliceSub s a l =>
+      s.PureSafe program ∧ a.PureSafe program ∧ l.PureSafe program
   | .call name args =>
       (∀ sig, program.findSignature? name = some sig → sig.isMutable = false) ∧
         ∀ e ∈ args, e.PureSafe program
@@ -437,15 +474,21 @@ decreasing_by
 theorem MutExpr.PureSafe.noMutOps {program : MutProgram α} :
     ∀ {expr : MutExpr α}, expr.PureSafe program → expr.noMutOps = true
   | .literal _, _ | .var _, _ => by simp [MutExpr.noMutOps]
-  | .alloc _, safe | .read _, safe | .write _ _, safe => by
+  | .alloc _, safe | .read _, safe | .write _ _, safe
+  | .allocSlice _ _, safe | .sliceRead _ _, safe | .sliceWrite _ _ _, safe => by
       simp [MutExpr.PureSafe] at safe
-  | .project v _, safe | .store v, safe | .load v, safe | .neg v, safe | .hint _ v _, safe => by
+  | .project v _, safe | .store v, safe | .load v, safe | .sliceLen v, safe
+  | .neg v, safe | .hint _ v _, safe => by
       simp only [MutExpr.noMutOps]
       exact MutExpr.PureSafe.noMutOps (by simpa [MutExpr.PureSafe] using safe)
   | .letValue _ v b, safe | .binary _ v b, safe | .assertEq _ v b, safe
   | .ptrEq v b, safe | .mutPtrEq v b, safe => by
       simp only [MutExpr.PureSafe] at safe
       simp [MutExpr.noMutOps, MutExpr.PureSafe.noMutOps safe.1, MutExpr.PureSafe.noMutOps safe.2]
+  | .sliceSub s a l, safe => by
+      simp only [MutExpr.PureSafe] at safe
+      simp [MutExpr.noMutOps, MutExpr.PureSafe.noMutOps safe.1,
+        MutExpr.PureSafe.noMutOps safe.2.1, MutExpr.PureSafe.noMutOps safe.2.2]
   | .tuple items, safe | .construct _ _ items, safe => by
       simp only [MutExpr.PureSafe] at safe
       simp only [MutExpr.noMutOps, List.all_eq_true, List.mem_map, id_eq, forall_exists_index,
@@ -482,8 +525,24 @@ mutual
       ∀ {expr : MutExpr α} {ty : MutTy},
         inferType program caller false locals expr = .ok ty → expr.PureSafe program
     | .literal _, _, _ | .var _, _, _ => by simp [MutExpr.PureSafe]
-    | .alloc _, _, checked | .read _, _, checked | .write _ _, _, checked => by
+    | .alloc _, _, checked | .read _, _, checked | .write _ _, _, checked
+    | .allocSlice _ _, _, checked | .sliceRead _ _, _, checked | .sliceWrite _ _ _, _, checked => by
         simp [inferType, bind, Except.bind] at checked
+    | .sliceLen slice, _, checked => by
+        simp only [inferType] at checked
+        obtain ⟨_, sliceRun, _⟩ := Aiur.except_bind_ok.mp checked
+        simpa [MutExpr.PureSafe] using inferType_pure_safe sliceRun
+    | .sliceSub slice start len, _, checked => by
+        simp only [inferType] at checked
+        obtain ⟨sTy, sliceRun, rest⟩ := Aiur.except_bind_ok.mp checked
+        cases sTy with
+        | field | tuple _ | ptr _ | mutPtr _ | enum _ => cases rest
+        | mutSlice target =>
+            obtain ⟨_, startRun, rest⟩ := Aiur.except_bind_ok.mp rest
+            obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+            obtain ⟨_, lenRun, _⟩ := Aiur.except_bind_ok.mp rest
+            simp only [MutExpr.PureSafe]
+            exact ⟨inferType_pure_safe sliceRun, inferType_pure_safe startRun, inferType_pure_safe lenRun⟩
     | .tuple items, _, checked => by
         simp only [inferType] at checked
         obtain ⟨_, itemsRun, _⟩ := Aiur.except_bind_ok.mp checked
@@ -541,7 +600,7 @@ mutual
         simp only [inferType] at checked
         obtain ⟨leftTy, leftRun, rest⟩ := Aiur.except_bind_ok.mp checked
         cases leftTy with
-        | field | tuple _ | mutPtr _ | enum _ => cases rest
+        | field | tuple _ | mutPtr _ | mutSlice _ | enum _ => cases rest
         | ptr target =>
             obtain ⟨_, rightRun, _⟩ := Aiur.except_bind_ok.mp rest
             simp only [MutExpr.PureSafe]
@@ -550,7 +609,7 @@ mutual
         simp only [inferType] at checked
         obtain ⟨leftTy, leftRun, rest⟩ := Aiur.except_bind_ok.mp checked
         cases leftTy with
-        | field | tuple _ | ptr _ | enum _ => cases rest
+        | field | tuple _ | ptr _ | mutSlice _ | enum _ => cases rest
         | mutPtr target =>
             obtain ⟨_, rightRun, _⟩ := Aiur.except_bind_ok.mp rest
             simp only [MutExpr.PureSafe]
@@ -645,6 +704,7 @@ theorem inferType_pure_no_mut_ops {program : MutProgram α} {caller : String}
   | field => simp [MutConstant.toExpr, MutExpr.PureSafe]
   | ptr _ addr => exact Empty.elim addr
   | mutPtr _ addr => exact Empty.elim addr
+  | mutSlice _ base _ => exact Empty.elim base
   | tuple items | construct _ _ items =>
       simp only [MutConstant.toExpr, MutExpr.PureSafe, List.mem_map, forall_exists_index, and_imp,
         forall_apply_eq_imp_iff₂]
@@ -658,6 +718,7 @@ termination_by sizeOf value
   | field => simp [MutConstant.toExpr, MutExpr.noHints]
   | ptr _ addr => exact Empty.elim addr
   | mutPtr _ addr => exact Empty.elim addr
+  | mutSlice _ base _ => exact Empty.elim base
   | tuple items | construct _ _ items =>
       simp only [MutConstant.toExpr, MutExpr.noHints, List.map_map, List.all_map, List.all_eq_true]
       intro item _

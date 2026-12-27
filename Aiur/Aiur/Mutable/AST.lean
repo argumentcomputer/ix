@@ -16,12 +16,14 @@ from pure `Aiur`, and certified wire-format roundtrip proofs for Mutable Aiur.
 
 namespace Aiur.Mutable
 
-/-- Types of Mutable Aiur, extending `Aiur.Ty` with mutable RAM pointers `mutPtr`. -/
+/-- Types of Mutable Aiur, extending `Aiur.Ty` with mutable RAM pointers `mutPtr`
+and mutable RAM slices `mutSlice`. -/
 inductive MutTy where
   | field
   | tuple (items : List MutTy)
   | ptr (target : MutTy)
   | mutPtr (target : MutTy)
+  | mutSlice (target : MutTy)
   | enum (name : String)
   deriving Repr
 
@@ -40,14 +42,19 @@ mutual
         match MutTy.decEq x y with
         | .isTrue h => .isTrue (congrArg MutTy.mutPtr h)
         | .isFalse h => .isFalse (fun eq => h (MutTy.mutPtr.inj eq))
+    | .mutSlice x, .mutSlice y =>
+        match MutTy.decEq x y with
+        | .isTrue h => .isTrue (congrArg MutTy.mutSlice h)
+        | .isFalse h => .isFalse (fun eq => h (MutTy.mutSlice.inj eq))
     | .enum x, .enum y =>
         if h : x = y then .isTrue (by cases h; rfl)
         else .isFalse (fun eq => h (MutTy.enum.inj eq))
-    | .field, .tuple _ | .field, .ptr _ | .field, .mutPtr _ | .field, .enum _ |
-      .tuple _, .field | .tuple _, .ptr _ | .tuple _, .mutPtr _ | .tuple _, .enum _ |
-      .ptr _, .field | .ptr _, .tuple _ | .ptr _, .mutPtr _ | .ptr _, .enum _ |
-      .mutPtr _, .field | .mutPtr _, .tuple _ | .mutPtr _, .ptr _ | .mutPtr _, .enum _ |
-      .enum _, .field | .enum _, .tuple _ | .enum _, .ptr _ | .enum _, .mutPtr _ =>
+    | .field, .tuple _ | .field, .ptr _ | .field, .mutPtr _ | .field, .mutSlice _ | .field, .enum _ |
+      .tuple _, .field | .tuple _, .ptr _ | .tuple _, .mutPtr _ | .tuple _, .mutSlice _ | .tuple _, .enum _ |
+      .ptr _, .field | .ptr _, .tuple _ | .ptr _, .mutPtr _ | .ptr _, .mutSlice _ | .ptr _, .enum _ |
+      .mutPtr _, .field | .mutPtr _, .tuple _ | .mutPtr _, .ptr _ | .mutPtr _, .mutSlice _ | .mutPtr _, .enum _ |
+      .mutSlice _, .field | .mutSlice _, .tuple _ | .mutSlice _, .ptr _ | .mutSlice _, .mutPtr _ | .mutSlice _, .enum _ |
+      .enum _, .field | .enum _, .tuple _ | .enum _, .ptr _ | .enum _, .mutPtr _ | .enum _, .mutSlice _ =>
         .isFalse (by intro h; cases h)
   termination_by left _ => sizeOf left
 
@@ -85,11 +92,13 @@ def MutDeclarations.findConstructor? (decls : MutDeclarations) (name constructor
   let decl ← decls.findEnum? name
   decl.constructors.find? (·.name == constructor)
 
-/-- Finite inline layout; both immutable `ptr` and mutable `mutPtr` occupy 1 field column. -/
+/-- Finite inline layout; `ptr` and `mutPtr` occupy 1 field column, and `mutSlice` occupies
+2 field columns (`[base, len]`). -/
 inductive MutLayout where
   | field
   | ptr (target : MutTy)
   | mutPtr (target : MutTy)
+  | mutSlice (target : MutTy)
   | tuple (items : List MutLayout)
   | enum (name : String) (constructors : List (String × MutLayout))
   deriving Repr
@@ -99,6 +108,7 @@ mutual
     | .field, .field => true
     | .ptr t, .ptr u => t == u
     | .mutPtr t, .mutPtr u => t == u
+    | .mutSlice t, .mutSlice u => t == u
     | .tuple xs, .tuple ys => MutLayout.listBeq xs ys
     | .enum n cs, .enum n' cs' => n == n' && MutLayout.ctorListBeq cs cs'
     | _, _ => false
@@ -123,6 +133,7 @@ def MutLayout.type : MutLayout → MutTy
   | .field => .field
   | .ptr target => .ptr target
   | .mutPtr target => .mutPtr target
+  | .mutSlice target => .mutSlice target
   | .tuple items => .tuple (items.map MutLayout.type)
   | .enum name _ => .enum name
 termination_by layout => sizeOf layout
@@ -156,6 +167,7 @@ theorem MutLayout.enumParts_enumWords {count : Nat} {zero tag : α} (payload : L
 
 def MutLayout.width : MutLayout → Nat
   | .field | .ptr _ | .mutPtr _ => 1
+  | .mutSlice _ => 2
   | .tuple items => (items.map MutLayout.width).sum
   | .enum _ constructors => MutLayout.tagWidth constructors.length +
       ((constructors.map fun c => c.2.width).foldr max 0)
@@ -175,10 +187,10 @@ def MutLayout.payloadWidth (constructors : List (String × MutLayout)) : Nat :=
     (rest : List (String × MutLayout)) :
     MutLayout.payloadWidth ((name, layout) :: rest) = max layout.width (MutLayout.payloadWidth rest) := rfl
 
-/-- True iff no immutable or mutable pointer appears anywhere in the layout. -/
+/-- True iff no immutable pointer, mutable pointer, or mutable slice appears anywhere in the layout. -/
 def MutLayout.pointerFree : MutLayout → Bool
   | .field => true
-  | .ptr _ | .mutPtr _ => false
+  | .ptr _ | .mutPtr _ | .mutSlice _ => false
   | .tuple items => (items.map MutLayout.pointerFree).all id
   | .enum _ constructors => (constructors.map (fun ctor => ctor.2.pointerFree)).all id
 termination_by layout => sizeOf layout
@@ -192,6 +204,7 @@ def MutTy.checkNames (decls : MutDeclarations) : MutTy → Except Aiur.DeclError
   | .field => .ok ()
   | .ptr target => target.checkNames decls
   | .mutPtr target => target.checkNames decls
+  | .mutSlice target => target.checkNames decls
   | .tuple items => do
       for item in items do item.checkNames decls
   | .enum name =>
@@ -203,6 +216,7 @@ def MutTy.layoutWith (resolve : String → Except Aiur.DeclError MutLayout) :
   | .field => .ok .field
   | .ptr target => .ok (.ptr target)
   | .mutPtr target => .ok (.mutPtr target)
+  | .mutSlice target => .ok (.mutSlice target)
   | .tuple items => return .tuple (← items.mapM (MutTy.layoutWith resolve))
   | .enum name => resolve name
 termination_by type => sizeOf type
@@ -241,6 +255,13 @@ theorem MutTy.pointerFree_mutPtr (decls : MutDeclarations) (target : MutTy) :
   | error _ => simp [MutTy.checkNames, h, bind, Except.bind]
   | ok u => cases u; simp [MutTy.checkNames, h, MutDeclarations.expand, MutTy.layoutWith, MutLayout.pointerFree, bind, Except.bind]
 
+theorem MutTy.pointerFree_mutSlice (decls : MutDeclarations) (target : MutTy) :
+    (MutTy.mutSlice target).pointerFree decls = false := by
+  unfold MutTy.pointerFree MutDeclarations.layout
+  cases h : target.checkNames decls with
+  | error _ => simp [MutTy.checkNames, h, bind, Except.bind]
+  | ok u => cases u; simp [MutTy.checkNames, h, MutDeclarations.expand, MutTy.layoutWith, MutLayout.pointerFree, bind, Except.bind]
+
 def checkMutEnum (decls : MutDeclarations) (decl : MutEnumDecl) : Except Aiur.DeclError Unit := do
   if decl.name = "Field" then throw (.reservedType decl.name)
   if decl.constructors.isEmpty then throw (.emptyEnum decl.name)
@@ -258,12 +279,14 @@ def checkMutDeclarations (decls : MutDeclarations) : Except Aiur.DeclError Unit 
 
 /-! ### Values and Constants -/
 
-/-- A structured value with both immutable ROM pointers (`ptr`) and mutable RAM pointers (`mutPtr`). -/
+/-- A structured value with immutable ROM pointers (`ptr`), mutable RAM pointers (`mutPtr`),
+and mutable RAM slices (`mutSlice`). -/
 inductive MutValue (α : Type) (Address : Type := α) where
   | field (value : α)
   | tuple (items : List (MutValue α Address))
   | ptr (target : MutTy) (address : Address)
   | mutPtr (target : MutTy) (address : Address)
+  | mutSlice (target : MutTy) (base : Address) (len : Address)
   | construct (enumName constructor : String) (args : List (MutValue α Address))
   deriving Repr
 
@@ -273,6 +296,7 @@ mutual
     | .tuple xs, .tuple ys => MutValue.listBeq xs ys
     | .ptr t x, .ptr u y => t == u && x == y
     | .mutPtr t x, .mutPtr u y => t == u && x == y
+    | .mutSlice t b l, .mutSlice u b' l' => t == u && b == b' && l == l'
     | .construct e c xs, .construct e' c' ys => e == e' && c == c' && MutValue.listBeq xs ys
     | _, _ => false
   termination_by left _ => sizeOf left
@@ -303,17 +327,22 @@ mutual
     | .mutPtr t x, .mutPtr u y =>
         if h : t = u ∧ x = y then .isTrue (by rcases h with ⟨rfl, rfl⟩; rfl)
         else .isFalse (fun eq => h (MutValue.mutPtr.inj eq))
+    | .mutSlice t b l, .mutSlice u b' l' =>
+        if h : t = u ∧ b = b' ∧ l = l' then
+          .isTrue (by rcases h with ⟨rfl, rfl, rfl⟩; rfl)
+        else .isFalse (fun eq => h (MutValue.mutSlice.inj eq))
     | .construct e c xs, .construct e' c' ys =>
         if h : e = e' ∧ c = c' then
           match MutValue.listDecEq xs ys with
           | .isTrue hs => .isTrue (by rcases h with ⟨rfl, rfl⟩; cases hs; rfl)
           | .isFalse hs => .isFalse (fun eq => hs (MutValue.construct.inj eq).2.2)
         else .isFalse (fun eq => h ⟨(MutValue.construct.inj eq).1, (MutValue.construct.inj eq).2.1⟩)
-    | .field _, .tuple _ | .field _, .ptr _ _ | .field _, .mutPtr _ _ | .field _, .construct _ _ _ |
-      .tuple _, .field _ | .tuple _, .ptr _ _ | .tuple _, .mutPtr _ _ | .tuple _, .construct _ _ _ |
-      .ptr _ _, .field _ | .ptr _ _, .tuple _ | .ptr _ _, .mutPtr _ _ | .ptr _ _, .construct _ _ _ |
-      .mutPtr _ _, .field _ | .mutPtr _ _, .tuple _ | .mutPtr _ _, .ptr _ _ | .mutPtr _ _, .construct _ _ _ |
-      .construct _ _ _, .field _ | .construct _ _ _, .tuple _ | .construct _ _ _, .ptr _ _ | .construct _ _ _, .mutPtr _ _ =>
+    | .field _, .tuple _ | .field _, .ptr _ _ | .field _, .mutPtr _ _ | .field _, .mutSlice _ _ _ | .field _, .construct _ _ _ |
+      .tuple _, .field _ | .tuple _, .ptr _ _ | .tuple _, .mutPtr _ _ | .tuple _, .mutSlice _ _ _ | .tuple _, .construct _ _ _ |
+      .ptr _ _, .field _ | .ptr _ _, .tuple _ | .ptr _ _, .mutPtr _ _ | .ptr _ _, .mutSlice _ _ _ | .ptr _ _, .construct _ _ _ |
+      .mutPtr _ _, .field _ | .mutPtr _ _, .tuple _ | .mutPtr _ _, .ptr _ _ | .mutPtr _ _, .mutSlice _ _ _ | .mutPtr _ _, .construct _ _ _ |
+      .mutSlice _ _ _, .field _ | .mutSlice _ _ _, .tuple _ | .mutSlice _ _ _, .ptr _ _ | .mutSlice _ _ _, .mutPtr _ _ | .mutSlice _ _ _, .construct _ _ _ |
+      .construct _ _ _, .field _ | .construct _ _ _, .tuple _ | .construct _ _ _, .ptr _ _ | .construct _ _ _, .mutPtr _ _ | .construct _ _ _, .mutSlice _ _ _ =>
         .isFalse (by intro h; cases h)
   termination_by left _ => sizeOf left
 
@@ -337,6 +366,7 @@ def MutValue.type : MutValue α Address → MutTy
   | .tuple items => .tuple (items.map MutValue.type)
   | .ptr target _ => .ptr target
   | .mutPtr target _ => .mutPtr target
+  | .mutSlice target _ _ => .mutSlice target
   | .construct name _ _ => .enum name
 termination_by value => sizeOf value
 
@@ -345,6 +375,7 @@ def MutValue.map (f : α → β) : MutValue α → MutValue β
   | .tuple items => .tuple (items.map (MutValue.map f))
   | .ptr target address => .ptr target (f address)
   | .mutPtr target address => .mutPtr target (f address)
+  | .mutSlice target base len => .mutSlice target (f base) (f len)
   | .construct name ctor args => .construct name ctor (args.map (MutValue.map f))
 termination_by value => sizeOf value
 
@@ -353,6 +384,7 @@ def MutValue.mapAddress (f : A → B) : MutValue F A → MutValue F B
   | .tuple items => .tuple (items.map (MutValue.mapAddress f))
   | .ptr target address => .ptr target (f address)
   | .mutPtr target address => .mutPtr target (f address)
+  | .mutSlice target base len => .mutSlice target (f base) (f len)
   | .construct name ctor args => .construct name ctor (args.map (MutValue.mapAddress f))
 termination_by value => sizeOf value
 
@@ -361,6 +393,7 @@ def MutValue.flatten : MutValue α → List α
   | .tuple items => items.flatMap MutValue.flatten
   | .ptr _ address => [address]
   | .mutPtr _ address => [address]
+  | .mutSlice _ base len => [base, len]
   | .construct _ _ args => args.flatMap MutValue.flatten
 termination_by value => sizeOf value
 
@@ -369,6 +402,7 @@ def MutValue.addresses : MutValue α Address → List Address
   | .tuple items => items.flatMap MutValue.addresses
   | .ptr _ address => [address]
   | .mutPtr _ address => [address]
+  | .mutSlice _ base _ => [base]
   | .construct _ _ args => args.flatMap MutValue.addresses
 termination_by value => sizeOf value
 
@@ -377,6 +411,7 @@ def MutValue.pointerFree : MutValue α Address → Bool
   | .tuple items => (items.map MutValue.pointerFree).all id
   | .ptr _ _ => false
   | .mutPtr _ _ => false
+  | .mutSlice _ _ _ => false
   | .construct _ _ args => (args.map MutValue.pointerFree).all id
 termination_by value => sizeOf value
 
@@ -384,6 +419,7 @@ def MutValue.wellFormed (decls : MutDeclarations) : MutValue F Address → Bool
   | .field _ => true
   | .ptr _ _ => true
   | .mutPtr _ _ => true
+  | .mutSlice _ _ _ => true
   | .tuple values => (values.map (MutValue.wellFormed decls)).all id
   | .construct name ctor values =>
       match decls.findConstructor? name ctor with
@@ -414,6 +450,7 @@ def MutConstant.map (f : α → β) : MutConstant α → MutConstant β
   | .construct name ctor args => .construct name ctor (args.map (MutConstant.map f))
   | .ptr _ address => nomatch address
   | .mutPtr _ address => nomatch address
+  | .mutSlice _ base _ => nomatch base
 termination_by value => sizeOf value
 
 def MutValue.toConstant? : MutValue α Address → Option (MutConstant α)
@@ -422,6 +459,7 @@ def MutValue.toConstant? : MutValue α Address → Option (MutConstant α)
   | .construct name ctor args => (.construct name ctor ·) <$> args.mapM MutValue.toConstant?
   | .ptr _ _ => none
   | .mutPtr _ _ => none
+  | .mutSlice _ _ _ => none
 termination_by value => sizeOf value
 
 @[simp] theorem MutValue.wellFormed_field (decls : MutDeclarations) (x : F) :
@@ -432,6 +470,9 @@ termination_by value => sizeOf value
 
 @[simp] theorem MutValue.wellFormed_mutPtr (decls : MutDeclarations) (target : MutTy) (x : A) :
     (@MutValue.mutPtr F A target x).wellFormed decls = true := by simp [wellFormed]
+
+@[simp] theorem MutValue.wellFormed_mutSlice (decls : MutDeclarations) (target : MutTy) (base len : A) :
+    (@MutValue.mutSlice F A target base len).wellFormed decls = true := by simp [wellFormed]
 
 @[simp] theorem MutValue.wellFormed_tuple (decls : MutDeclarations) (values : List (MutValue F A)) :
     (.tuple values : MutValue F A).wellFormed decls = true ↔
@@ -449,7 +490,7 @@ theorem MutValue.wellFormed_construct (decls : MutDeclarations) (name ctor : Str
 @[simp] theorem MutValue.type_mapAddress (encode : A → B) (value : MutValue F A) :
     (value.mapAddress encode).type = value.type := by
   cases value with
-  | field | ptr | mutPtr | construct => simp [MutValue.mapAddress, MutValue.type]
+  | field | ptr | mutPtr | mutSlice | construct => simp [MutValue.mapAddress, MutValue.type]
   | tuple values =>
       simp only [MutValue.mapAddress, MutValue.type, List.map_map, MutTy.tuple.injEq]
       apply List.map_congr_left
@@ -465,7 +506,7 @@ decreasing_by
     (value : MutValue F A) :
     (value.mapAddress encode).wellFormed decls = value.wellFormed decls := by
   cases value with
-  | field | ptr | mutPtr => simp [MutValue.mapAddress]
+  | field | ptr | mutPtr | mutSlice => simp [MutValue.mapAddress]
   | tuple values =>
       simp only [MutValue.mapAddress, MutValue.wellFormed, List.map_map]
       congr 1
@@ -487,7 +528,7 @@ termination_by sizeOf value
 @[simp] theorem MutValue.pointerFree_mapAddress (encode : A → B) (value : MutValue F A) :
     (value.mapAddress encode).pointerFree = value.pointerFree := by
   cases value with
-  | field | ptr | mutPtr => simp only [MutValue.mapAddress, MutValue.pointerFree]
+  | field | ptr | mutPtr | mutSlice => simp only [MutValue.mapAddress, MutValue.pointerFree]
   | tuple values | construct _ _ values =>
       simp only [MutValue.mapAddress, MutValue.pointerFree, List.map_map, Function.comp_def]
       apply congrArg (fun values : List Bool => values.all id)
@@ -508,6 +549,7 @@ termination_by sizeOf value
   | field => simp [MutConstant.toValue, MutValue.mapAddress, MutValue.pointerFree]
   | ptr _ address => exact Empty.elim address
   | mutPtr _ address => exact Empty.elim address
+  | mutSlice _ base _ => exact Empty.elim base
   | tuple items | construct _ _ items =>
       simp only [MutConstant.toValue, MutValue.mapAddress, MutValue.pointerFree, List.map_map,
         List.all_eq_true, List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
@@ -647,6 +689,11 @@ inductive MutExpr (α : Type) where
   | alloc (value : MutExpr α)
   | read (pointer : MutExpr α)
   | write (pointer value : MutExpr α)
+  | allocSlice (init : MutExpr α) (len : MutExpr α)
+  | sliceLen (slice : MutExpr α)
+  | sliceRead (slice : MutExpr α) (index : MutExpr α)
+  | sliceWrite (slice : MutExpr α) (index : MutExpr α) (value : MutExpr α)
+  | sliceSub (slice : MutExpr α) (start : MutExpr α) (len : MutExpr α)
   | hint (type : MutTy) (key : MutExpr α) (channel : String := "")
   | neg (value : MutExpr α)
   | binary (op : Aiur.BinOp) (left right : MutExpr α)
@@ -670,6 +717,11 @@ mutual
     | .alloc v, .alloc v' => MutExpr.beq v v'
     | .read p, .read p' => MutExpr.beq p p'
     | .write p v, .write p' v' => MutExpr.beq p p' && MutExpr.beq v v'
+    | .allocSlice i l, .allocSlice i' l' => MutExpr.beq i i' && MutExpr.beq l l'
+    | .sliceLen s, .sliceLen s' => MutExpr.beq s s'
+    | .sliceRead s i, .sliceRead s' i' => MutExpr.beq s s' && MutExpr.beq i i'
+    | .sliceWrite s i v, .sliceWrite s' i' v' => MutExpr.beq s s' && MutExpr.beq i i' && MutExpr.beq v v'
+    | .sliceSub s a l, .sliceSub s' a' l' => MutExpr.beq s s' && MutExpr.beq a a' && MutExpr.beq l l'
     | .hint t k c, .hint t' k' c' => t == t' && MutExpr.beq k k' && c == c'
     | .neg v, .neg v' => MutExpr.beq v v'
     | .binary op l r, .binary op' l' r' => op == op' && MutExpr.beq l l' && MutExpr.beq r r'
@@ -703,6 +755,7 @@ def MutConstant.toExpr : MutConstant α → MutExpr α
   | .construct name ctor args => .construct name ctor (args.map MutConstant.toExpr)
   | .ptr _ address => nomatch address
   | .mutPtr _ address => nomatch address
+  | .mutSlice _ base _ => nomatch base
 termination_by value => sizeOf value
 
 def MutExpr.map (f : α → β) : MutExpr α → MutExpr β
@@ -717,6 +770,11 @@ def MutExpr.map (f : α → β) : MutExpr α → MutExpr β
   | .alloc value => .alloc (value.map f)
   | .read pointer => .read (pointer.map f)
   | .write pointer value => .write (pointer.map f) (value.map f)
+  | .allocSlice init len => .allocSlice (init.map f) (len.map f)
+  | .sliceLen slice => .sliceLen (slice.map f)
+  | .sliceRead slice index => .sliceRead (slice.map f) (index.map f)
+  | .sliceWrite slice index value => .sliceWrite (slice.map f) (index.map f) (value.map f)
+  | .sliceSub slice start len => .sliceSub (slice.map f) (start.map f) (len.map f)
   | .hint type key channel => .hint type (key.map f) channel
   | .neg value => .neg (value.map f)
   | .binary op left right => .binary op (left.map f) (right.map f)
@@ -743,11 +801,15 @@ def MutExpr.noHints : MutExpr α → Bool
   | .literal _ | .var _ => true
   | .tuple items | .construct _ _ items | .call _ items =>
       (items.map MutExpr.noHints).all id
-  | .project value _ | .store value | .load value | .alloc value | .read value | .neg value =>
+  | .project value _ | .store value | .load value | .alloc value | .read value
+  | .sliceLen value | .neg value =>
       value.noHints
-  | .letValue _ value body | .write value body | .binary _ value body
+  | .letValue _ value body | .write value body | .allocSlice value body
+  | .sliceRead value body | .binary _ value body
   | .assertEq _ value body | .ptrEq value body | .mutPtrEq value body =>
       value.noHints && body.noHints
+  | .sliceWrite a b c | .sliceSub a b c =>
+      a.noHints && b.noHints && c.noHints
   | .matchValue value arms => value.noHints && (arms.map fun arm => arm.2.noHints).all id
 termination_by expr => sizeOf expr
 decreasing_by
@@ -760,17 +822,21 @@ decreasing_by
       | omega
       | cases arm; simp_all only [Prod.mk.sizeOf_spec]; omega
 
-/-- Syntactic predicate excluding direct RAM operations (`alloc`, `read`, `write`). -/
+/-- Syntactic predicate excluding direct RAM operations
+(`alloc`, `read`, `write`, `allocSlice`, `sliceRead`, `sliceWrite`). -/
 def MutExpr.noMutOps : MutExpr α → Bool
-  | .alloc _ | .read _ | .write _ _ => false
+  | .alloc _ | .read _ | .write _ _
+  | .allocSlice _ _ | .sliceRead _ _ | .sliceWrite _ _ _ => false
   | .literal _ | .var _ => true
   | .tuple items | .construct _ _ items | .call _ items =>
       (items.map MutExpr.noMutOps).all id
-  | .project value _ | .store value | .load value | .neg value | .hint _ value _ =>
+  | .project value _ | .store value | .load value | .sliceLen value | .neg value | .hint _ value _ =>
       value.noMutOps
   | .letValue _ value body | .binary _ value body | .assertEq _ value body
   | .ptrEq value body | .mutPtrEq value body =>
       value.noMutOps && body.noMutOps
+  | .sliceSub a b c =>
+      a.noMutOps && b.noMutOps && c.noMutOps
   | .matchValue value arms => value.noMutOps && (arms.map fun arm => arm.2.noMutOps).all id
 termination_by expr => sizeOf expr
 decreasing_by
@@ -809,7 +875,6 @@ structure MutFunction (α : Type) where
   result : MutTy
   body : MutExpr α
   isMutable : Bool := false
-  noMemoize : Bool := false
   deriving Repr, BEq
 
 structure MutProgram (α : Type) where
@@ -817,6 +882,7 @@ structure MutProgram (α : Type) where
   enums : MutDeclarations := []
   tables : List (MutTable α) := []
   maps : List MutMapDecl := []
+  noMemoize : Bool := false
   deriving Repr, BEq
 
 def MutProgram.findFunction? (program : MutProgram α) (name : String) : Option (MutFunction α) :=
@@ -931,13 +997,14 @@ def _root_.Aiur.MapDecl.toMut (decl : Aiur.MapDecl) : MutMapDecl :=
   ⟨decl.name, decl.params.map (fun p => (p.1, p.2.toMut)), decl.result.toMut, decl.input, decl.output⟩
 
 def _root_.Aiur.Function.toMut (fn : Aiur.Function α) : MutFunction α :=
-  ⟨fn.name, fn.params.map (fun p => (p.1, p.2.toMut)), fn.result.toMut, fn.body.toMut, false, false⟩
+  ⟨fn.name, fn.params.map (fun p => (p.1, p.2.toMut)), fn.result.toMut, fn.body.toMut, false⟩
 
 def _root_.Aiur.Program.toMutable (program : Aiur.Program α) : MutProgram α :=
   ⟨program.functions.map Aiur.Function.toMut,
    program.enums.toMut,
    program.tables.map Aiur.Table.toMut,
-   program.maps.map Aiur.MapDecl.toMut⟩
+   program.maps.map Aiur.MapDecl.toMut,
+   false⟩
 
 /-! ### Wire Representation, Encoding, Decoding, and Certified Roundtrips -/
 
@@ -949,6 +1016,8 @@ structure MutWireValue (α : Type) where
 def MutWireValue.field (value : α) : MutWireValue α := ⟨.field, [value]⟩
 def MutWireValue.ptr (target : MutTy) (address : α) : MutWireValue α := ⟨.ptr target, [address]⟩
 def MutWireValue.mutPtr (target : MutTy) (address : α) : MutWireValue α := ⟨.mutPtr target, [address]⟩
+def MutWireValue.mutSlice (target : MutTy) (base len : α) : MutWireValue α :=
+  ⟨.mutSlice target, [base, len]⟩
 def MutWireValue.tuple (values : List (MutWireValue α)) : MutWireValue α :=
   ⟨.tuple (values.map MutWireValue.type), values.flatMap MutWireValue.words⟩
 
@@ -968,6 +1037,8 @@ mutual
     | .field, .field value => some [value]
     | .ptr target, .ptr actual address => if target = actual then some [address] else none
     | .mutPtr target, .mutPtr actual address => if target = actual then some [address] else none
+    | .mutSlice target, .mutSlice actual base len =>
+        if target = actual then some [base, len] else none
     | .tuple layouts, .tuple values => encodeList layouts values
     | .enum name constructors, .construct actual ctor args => do
         if name ≠ actual then none else do
@@ -999,6 +1070,7 @@ mutual
     | .field, [value] => some (.field value)
     | .ptr target, [address] => some (.ptr target address)
     | .mutPtr target, [address] => some (.mutPtr target address)
+    | .mutSlice target, [base, len] => some (.mutSlice target base len)
     | .tuple layouts, words => return .tuple (← decodeList layouts words)
     | .enum name constructors, words => do
         let (tag, payload) ← enumParts constructors.length ((0 : Nat) : F) words
@@ -1074,6 +1146,7 @@ mutual
     | field : MutLayout.Describes decls .field .field
     | ptr : MutLayout.Describes decls (.ptr target) (.ptr target)
     | mutPtr : MutLayout.Describes decls (.mutPtr target) (.mutPtr target)
+    | mutSlice : MutLayout.Describes decls (.mutSlice target) (.mutSlice target)
     | tuple : MutLayoutsDescribe decls layouts types →
         MutLayout.Describes decls (.tuple layouts) (.tuple types)
     | enum : decls.findEnum? name = some definition →
@@ -1121,6 +1194,7 @@ private theorem mutLayoutWith_describes {decls : MutDeclarations}
   | field => simp only [MutTy.layoutWith, Except.ok.injEq] at run; subst layout; exact .field
   | ptr => simp only [MutTy.layoutWith, Except.ok.injEq] at run; subst layout; exact .ptr
   | mutPtr => simp only [MutTy.layoutWith, Except.ok.injEq] at run; subst layout; exact .mutPtr
+  | mutSlice => simp only [MutTy.layoutWith, Except.ok.injEq] at run; subst layout; exact .mutSlice
   | enum name => exact resolved name layout (by simpa [MutTy.layoutWith] using run)
   | tuple types =>
       cases mapped : types.mapM (MutTy.layoutWith resolve) with
@@ -1193,7 +1267,7 @@ theorem MutTagsDistinct.tail [NatCast F] {start count : Nat}
   exact safe i j (by omega) (by omega) (by omega) (by omega) same
 
 def MutLayout.TagSafe (F : Type) [NatCast F] : MutLayout → Prop
-  | .field | .ptr _ | .mutPtr _ => True
+  | .field | .ptr _ | .mutPtr _ | .mutSlice _ => True
   | .tuple layouts => ∀ layout ∈ layouts, layout.TagSafe F
   | .enum _ constructors => MutTagsDistinct F 0 constructors.length ∧
       ∀ pair ∈ constructors, pair.2.TagSafe F
@@ -1205,7 +1279,7 @@ decreasing_by
     first | omega | cases ‹String × MutLayout›; simp_all only [Prod.mk.sizeOf_spec]; omega
 
 def MutLayout.NamesUnique : MutLayout → Prop
-  | .field | .ptr _ | .mutPtr _ => True
+  | .field | .ptr _ | .mutPtr _ | .mutSlice _ => True
   | .tuple layouts => ∀ layout ∈ layouts, layout.NamesUnique
   | .enum _ constructors => (constructors.map Prod.fst).Nodup ∧
       ∀ pair ∈ constructors, pair.2.NamesUnique
@@ -1274,8 +1348,9 @@ theorem MutLayout.Describes.tagSafe [NatCast F]
     (motive_2 := fun layouts _ _ => ∀ layout ∈ layouts, layout.TagSafe F)
     (motive_3 := fun layouts ctors _ => layouts.length = ctors.length ∧
       ∀ pair ∈ layouts, pair.2.TagSafe F)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
   · simp [MutLayout.TagSafe]
+  · intro _; simp [MutLayout.TagSafe]
   · intro _; simp [MutLayout.TagSafe]
   · intro _; simp [MutLayout.TagSafe]
   · intro _ _ _ ih; simpa only [MutLayout.TagSafe] using ih
@@ -1296,8 +1371,9 @@ theorem MutLayout.Describes.namesUnique {decls : MutDeclarations}
     (motive_2 := fun layouts _ _ => ∀ layout ∈ layouts, layout.NamesUnique)
     (motive_3 := fun layouts ctors _ => layouts.map Prod.fst = ctors.map MutConstructorDecl.name ∧
       ∀ pair ∈ layouts, pair.2.NamesUnique)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
   · simp [MutLayout.NamesUnique]
+  · intro _; simp [MutLayout.NamesUnique]
   · intro _; simp [MutLayout.NamesUnique]
   · intro _; simp [MutLayout.NamesUnique]
   · intro _ _ _ ih; simpa only [MutLayout.NamesUnique] using ih
@@ -1329,12 +1405,17 @@ mutual
         case mutPtr _ _ =>
           obtain ⟨rfl, rfl⟩ := encoded
           simp [MutLayout.width]
+    | mutSlice target =>
+        cases value <;> simp [encode] at encoded
+        case mutSlice _ _ _ =>
+          obtain ⟨rfl, rfl⟩ := encoded
+          simp [MutLayout.width]
     | tuple layouts =>
         cases value <;> simp [encode] at encoded
         case tuple _ => simpa only [MutLayout.width] using encodeList_length encoded
     | enum name constructors =>
         cases value <;> simp only [encode] at encoded
-        case field | tuple | ptr | mutPtr => cases encoded
+        case field | tuple | ptr | mutPtr | mutSlice => cases encoded
         case construct _ _ _ =>
           split at encoded
           · cases encoded
@@ -1427,13 +1508,18 @@ mutual
         case mutPtr _ _ =>
           obtain ⟨rfl, rfl⟩ := encoded
           simp [decode]
+    | mutSlice target =>
+        cases value <;> simp [encode] at encoded
+        case mutSlice _ _ _ =>
+          obtain ⟨rfl, rfl⟩ := encoded
+          simp [decode]
     | tuple layouts =>
         cases value <;> simp [encode] at encoded
         case tuple _ =>
           simp [decode, decodeList_encode (by simpa only [TagSafe] using safe) encoded]
     | enum name constructors =>
         cases value <;> simp only [encode] at encoded
-        case field | ptr | mutPtr | tuple => cases encoded
+        case field | ptr | mutPtr | mutSlice | tuple => cases encoded
         case construct actual ctor args =>
           split at encoded
           · cases encoded
@@ -1554,6 +1640,16 @@ mutual
             cases xs with
             | cons => simp [decode] at decoded
             | nil => simp only [decode, Option.some.injEq] at decoded; subst value; simp [encode]
+    | mutSlice target =>
+        cases words with
+        | nil => simp [decode] at decoded
+        | cons b rest =>
+            cases rest with
+            | nil => simp [decode] at decoded
+            | cons l rest' =>
+                cases rest' with
+                | cons => simp [decode] at decoded
+                | nil => simp only [decode, Option.some.injEq] at decoded; subst value; simp [encode]
     | tuple layouts =>
         simp only [decode] at decoded
         obtain ⟨values, run, finished⟩ := Option.bind_eq_some_iff.mp decoded
@@ -1616,7 +1712,7 @@ mutual
         · rename_i selected
           obtain ⟨value, run, finished⟩ := Option.bind_eq_some_iff.mp decoded
           cases value with
-          | field | ptr | mutPtr | construct => simp only [] at finished; cases finished
+          | field | ptr | mutPtr | mutSlice | construct => simp only [] at finished; cases finished
           | tuple values =>
               dsimp only at finished
               split at finished

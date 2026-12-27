@@ -157,12 +157,12 @@ fn unknown_tags_and_out_of_range_values_are_rejected() {
     f(&mut r)
   };
   let checks: [(&[u8], Check, &str); 6] = [
-    (&[5], |r| ty(r).map(drop), "type tag 5"),
+    (&[6], |r| ty(r).map(drop), "type tag 6"),
     (&[5], |r| io_type(r).map(drop), "IO type tag 5"),
     (
-      &[19],
+      &[24],
       |r| instruction::<u64>(r, Version::V2, None).map(drop),
-      "instruction tag 19",
+      "instruction tag 24",
     ),
     (
       &[3, 0, 4, 0, 0],

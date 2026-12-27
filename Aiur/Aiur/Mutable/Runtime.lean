@@ -72,6 +72,9 @@ inductive MutEvalError where
   | expectedTuple
   | expectedPointer
   | expectedMutPointer
+  | expectedMutSlice
+  | sliceInvalidNat
+  | sliceBoundsExceeded (index limit : Nat)
   | malformedValue (type : MutTy)
   | danglingPointer (address : Nat)
   | danglingMutPointer (address : Nat)
@@ -193,9 +196,72 @@ def selectArm [DecidableEq F] (value : MutValue F Address) :
       | some bindings => some (bindings, body)
       | none => selectArm value rest
 
+/-- Exclusive upper bound (`2 ^ 48`) on slice lengths, indices, and subslice offsets,
+matching the 48-bit timestamp/range-check limb bound of Mutable Aiur circuits. -/
+def sliceBound : Nat := 2 ^ 48
+
+/-- Certified partial decoder from field elements to natural numbers, used by the
+executable evaluator to decode slice lengths, indices, and subslice bounds. -/
+structure MutNatDecoder (F : Type) [NatCast F] where
+  toNat : F → Option Nat
+  sound : ∀ x n, toNat x = some n → x = (n : F)
+
+namespace MutNatDecoder
+
+/-- Default decoder rejecting all field-to-`Nat` conversions (for slice-free evaluation
+over an arbitrary `[Field F]`). -/
+def none [NatCast F] : MutNatDecoder F where
+  toNat _ := Option.none
+  sound _ _ h := by cases h
+
+/-- A decoder is complete below `sliceBound` when every canonical cast `(n : F)` with
+`n < sliceBound` decodes back to `some n`. -/
+def Complete [NatCast F] (dec : MutNatDecoder F) : Prop :=
+  ∀ n < sliceBound, dec.toNat (n : F) = some n
+
+/-- Linear-search certified decoder for small natural numbers `< bound`,
+polymorphic over any `[NatCast F] [DecidableEq F]`. -/
+def ofBounded [NatCast F] [DecidableEq F] (bound : Nat) : MutNatDecoder F where
+  toNat x := (List.range bound).find? (fun n => decide (x = (n : F)))
+  sound x n h := by
+    simpa using List.find?_some h
+
+end MutNatDecoder
+
+/-- Decode a field value into a bounded natural number `< sliceBound` using `natDec`. -/
+def decodeFieldNat [NatCast F] (natDec : MutNatDecoder F) :
+    MutSourceValue F → Except MutEvalError Nat
+  | .field x =>
+      match natDec.toNat x with
+      | some n =>
+          if n < sliceBound then .ok n else .error (.sliceBoundsExceeded n sliceBound)
+      | none => .error .sliceInvalidNat
+  | _ => .error .expectedField
+
+theorem decodeFieldNat_ok [NatCast F] {natDec : MutNatDecoder F} {val : MutSourceValue F} {n : Nat}
+    (h : decodeFieldNat natDec val = .ok n) :
+    val = .field (n : F) ∧ n < sliceBound := by
+  cases val with
+  | tuple | ptr | mutPtr | mutSlice | construct => simp [decodeFieldNat] at h
+  | field x =>
+      simp only [decodeFieldNat] at h
+      cases hdec : natDec.toNat x with
+      | none => simp [hdec] at h
+      | some m =>
+          simp only [hdec] at h
+          split at h
+          · cases h
+            exact ⟨congrArg MutValue.field (natDec.sound x n hdec), ‹_›⟩
+          · cases h
+
+theorem decodeFieldNat_of_complete [NatCast F] {natDec : MutNatDecoder F}
+    (hComp : natDec.Complete) {n : Nat} (hn : n < sliceBound) :
+    decodeFieldNat natDec (.field (n : F)) = .ok n := by
+  simp [decodeFieldNat, hComp n hn, hn]
+
 def evalNeg [Field F] : MutValue F Address → Except MutEvalError (MutValue F Address)
   | .field x => .ok (.field (-x))
-  | .tuple _ | .ptr _ _ | .mutPtr _ _ | .construct _ _ _ => .error .expectedField
+  | .tuple _ | .ptr _ _ | .mutPtr _ _ | .mutSlice _ _ _ | .construct _ _ _ => .error .expectedField
 
 def evalBinOp [Field F] [DecidableEq F] (op : Aiur.BinOp) :
     MutValue F Address → MutValue F Address → Except MutEvalError (MutValue F Address)
@@ -270,13 +336,65 @@ def writeRam (ram : MutRam F) (pointer value : MutSourceValue F) :
       return ram.set address value
   | _ => throw .expectedMutPointer
 
+/-- Mutable RAM slice allocation: allocates `len` contiguous cells initialized to `init`.
+An empty slice (`len = 0`) returns canonical `(base = 0, len = 0)` without mutating RAM. -/
+def allocSliceRam (ram : MutRam F) (init : MutSourceValue F) (len : Nat) :
+    MutSourceValue F × MutRam F :=
+  if len = 0 then (.mutSlice init.type 0 0, ram)
+  else (.mutSlice init.type ram.length len, ram ++ List.replicate len init)
+
+theorem allocSliceRam_eq (ram : MutRam F) (init : MutSourceValue F) (len : Nat) :
+    allocSliceRam ram init len =
+      (.mutSlice init.type (if len = 0 then 0 else ram.length) len,
+       ram ++ List.replicate len init) := by
+  cases len <;> simp [allocSliceRam]
+
+/-- Pure read of a mutable slice's length as a field element. -/
+def sliceLenVal [NatCast F] : MutSourceValue F → Except MutEvalError (MutSourceValue F)
+  | .mutSlice _ _ len => .ok (.field (len : F))
+  | _ => .error .expectedMutSlice
+
+/-- Bounds-checked mutable RAM slice read at index `idx`. -/
+def sliceReadRam (ram : MutRam F) (slice : MutSourceValue F) (idx : Nat) :
+    Except MutEvalError (MutSourceValue F) :=
+  match slice with
+  | .mutSlice target base len => do
+      if !(idx < len) then throw (.sliceBoundsExceeded idx len)
+      let some value := ram[base + idx]? | throw (.danglingMutPointer (base + idx))
+      if value.type ≠ target then throw (.ramTypeMismatch target value.type)
+      return value
+  | _ => throw .expectedMutSlice
+
+/-- Bounds-checked mutable RAM slice write at index `idx`, preserving the cell's `MutTy`. -/
+def sliceWriteRam (ram : MutRam F) (slice : MutSourceValue F) (idx : Nat)
+    (value : MutSourceValue F) : Except MutEvalError (MutRam F) :=
+  match slice with
+  | .mutSlice target base len => do
+      if !(idx < len) then throw (.sliceBoundsExceeded idx len)
+      let some existing := ram[base + idx]? | throw (.danglingMutPointer (base + idx))
+      if existing.type ≠ target then throw (.ramTypeMismatch target existing.type)
+      if value.type ≠ target then throw (.ramTypeMismatch target value.type)
+      return ram.set (base + idx) value
+  | _ => throw .expectedMutSlice
+
+/-- Pure bounds-checked subslice `[start, start + newLen)`. Empty subslices canonicalize
+their base address to `0`. -/
+def sliceSubVal (slice : MutSourceValue F) (start newLen : Nat) :
+    Except MutEvalError (MutSourceValue F) :=
+  match slice with
+  | .mutSlice target base len =>
+      if start + newLen ≤ len then
+        .ok (.mutSlice target (if newLen == 0 then 0 else base + start) newLen)
+      else .error (.sliceBoundsExceeded (start + newLen) len)
+  | _ => .error .expectedMutSlice
+
 /-! ### Runtime Inversion & Typing Lemmas -/
 
 theorem loadValue_ok {heap : MutHeap F} {ptr result : MutSourceValue F}
     (h : loadValue heap ptr = .ok result) :
     ∃ target addr, ptr = .ptr target addr ∧ heap[addr]? = some result ∧ result.type = target := by
   cases ptr with
-  | field | tuple | mutPtr | construct => simp [loadValue] at h
+  | field | tuple | mutPtr | mutSlice | construct => simp [loadValue] at h
   | ptr target addr =>
       cases hget : heap[addr]? with
       | none => simp [loadValue, hget] at h
@@ -291,7 +409,7 @@ theorem readRam_ok {ram : MutRam F} {ptr result : MutSourceValue F}
     (h : readRam ram ptr = .ok result) :
     ∃ target addr, ptr = .mutPtr target addr ∧ ram[addr]? = some result ∧ result.type = target := by
   cases ptr with
-  | field | tuple | ptr | construct => simp [readRam] at h
+  | field | tuple | ptr | mutSlice | construct => simp [readRam] at h
   | mutPtr target addr =>
       cases hget : ram[addr]? with
       | none => simp [readRam, hget] at h
@@ -311,7 +429,7 @@ theorem writeRam_ok {ram ram' : MutRam F} {ptr value : MutSourceValue F}
       value.type = target ∧
       ram' = ram.set addr value := by
   cases ptr with
-  | field | tuple | ptr | construct => simp [writeRam] at h
+  | field | tuple | ptr | mutSlice | construct => simp [writeRam] at h
   | mutPtr target addr =>
       cases hget : ram[addr]? with
       | none => simp [writeRam, hget] at h
@@ -322,6 +440,83 @@ theorem writeRam_ok {ram ram' : MutRam F} {ptr value : MutSourceValue F}
               exact ⟨target, addr, existing, rfl, hget, hex, hv, h.symm⟩
             · simp [writeRam, hget, hex, hv] at h
           · simp [writeRam, hget, hex, bind, Except.bind] at h
+
+theorem sliceLenVal_ok [NatCast F] {slice result : MutSourceValue F} :
+    sliceLenVal slice = .ok result ↔
+      ∃ target base len, slice = .mutSlice target base len ∧ result = .field (len : F) := by
+  cases slice <;> simp [sliceLenVal]
+  exact eq_comm
+
+theorem sliceReadRam_ok {ram : MutRam F} {slice result : MutSourceValue F} {idx : Nat} :
+    sliceReadRam ram slice idx = .ok result ↔
+      ∃ target base len, slice = .mutSlice target base len ∧
+        idx < len ∧ ram[base + idx]? = some result ∧ result.type = target := by
+  cases slice with
+  | field | tuple | ptr | mutPtr | construct => simp [sliceReadRam]
+  | mutSlice target base len =>
+      constructor
+      · intro h
+        by_cases hlt : idx < len
+        · cases hget : ram[base + idx]? with
+          | none => simp [sliceReadRam, hlt, hget] at h
+          | some v =>
+              by_cases hty : v.type = target
+              · simp [sliceReadRam, hlt, hget, hty] at h
+                subst h
+                exact ⟨target, base, len, rfl, hlt, hget, hty⟩
+              · simp [sliceReadRam, hlt, hget, hty] at h
+        · simp [sliceReadRam, hlt, bind, Except.bind] at h
+      · rintro ⟨_, _, _, hEq, hlt, hget, hty⟩
+        cases hEq
+        simp [sliceReadRam, hlt, hget, hty]
+
+theorem sliceWriteRam_ok {ram ram' : MutRam F} {slice value : MutSourceValue F} {idx : Nat} :
+    sliceWriteRam ram slice idx value = .ok ram' ↔
+      ∃ target base len existing,
+        slice = .mutSlice target base len ∧
+        idx < len ∧
+        ram[base + idx]? = some existing ∧
+        existing.type = target ∧
+        value.type = target ∧
+        ram' = ram.set (base + idx) value := by
+  cases slice with
+  | field | tuple | ptr | mutPtr | construct => simp [sliceWriteRam]
+  | mutSlice target base len =>
+      constructor
+      · intro h
+        by_cases hlt : idx < len
+        · cases hget : ram[base + idx]? with
+          | none => simp [sliceWriteRam, hlt, hget] at h
+          | some existing =>
+              by_cases hex : existing.type = target
+              · by_cases hv : value.type = target
+                · simp [sliceWriteRam, hlt, hget, hex, hv] at h
+                  exact ⟨target, base, len, existing, rfl, hlt, hget, hex, hv, h.symm⟩
+                · simp [sliceWriteRam, hlt, hget, hex, hv] at h
+              · simp [sliceWriteRam, hlt, hget, hex, bind, Except.bind] at h
+        · simp [sliceWriteRam, hlt, bind, Except.bind] at h
+      · rintro ⟨_, _, _, existing, hEq, hlt, hget, hex, hv, rfl⟩
+        cases hEq
+        simp [sliceWriteRam, hlt, hget, hex, hv]
+
+theorem sliceSubVal_ok {slice result : MutSourceValue F} {start newLen : Nat} :
+    sliceSubVal slice start newLen = .ok result ↔
+      ∃ target base len, slice = .mutSlice target base len ∧
+        start + newLen ≤ len ∧
+        result = .mutSlice target (if newLen = 0 then 0 else base + start) newLen := by
+  cases slice with
+  | field | tuple | ptr | mutPtr | construct => simp [sliceSubVal]
+  | mutSlice target base len =>
+      constructor
+      · intro h
+        by_cases hle : start + newLen ≤ len
+        · simp only [sliceSubVal, hle, ↓reduceIte, Except.ok.injEq] at h
+          refine ⟨target, base, len, rfl, hle, ?_⟩
+          simpa [beq_iff_eq] using h.symm
+        · simp [sliceSubVal, hle] at h
+      · rintro ⟨_, _, _, hEq, hle, rfl⟩
+        cases hEq
+        simp [sliceSubVal, hle, beq_iff_eq]
 
 mutual
   theorem MutPattern.bindings_wellFormed [DecidableEq F] {decls : MutDeclarations}
@@ -338,7 +533,7 @@ mutual
         simpa [MutEnvironment.WellFormed] using formed
     | literal _ =>
         cases value with
-        | tuple | ptr | mutPtr | construct => simp [MutPattern.bindings] at matched
+        | tuple | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at matched
         | field _ =>
             simp only [MutPattern.bindings] at matched
             split at matched
@@ -346,14 +541,14 @@ mutual
             · cases matched
     | tuple patterns =>
         cases value with
-        | field | ptr | mutPtr | construct => simp [MutPattern.bindings] at matched
+        | field | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at matched
         | tuple values =>
             simp only [MutPattern.bindings] at matched
             exact MutPattern.bindingsList_wellFormed
               ((MutValue.wellFormed_tuple _ _).mp formed) matched
     | construct name ctor patterns =>
         cases value with
-        | field | tuple | ptr | mutPtr => simp [MutPattern.bindings] at matched
+        | field | tuple | ptr | mutPtr | mutSlice => simp [MutPattern.bindings] at matched
         | construct _ _ values =>
             obtain ⟨_, _, _, valuesFormed⟩ := (MutValue.wellFormed_construct _ _ _ _).mp formed
             simp only [MutPattern.bindings] at matched
@@ -438,7 +633,7 @@ mutual
         subst types; subst bindings; rfl
     | literal _ =>
         cases value with
-        | tuple | ptr | mutPtr | construct => simp [MutPattern.bindings] at matched
+        | tuple | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at matched
         | field _ =>
             simp [patternTypes, MutValue.type, requireType, bind, Except.bind, pure,
               Except.pure] at checked
@@ -449,7 +644,7 @@ mutual
             · cases matched
     | tuple patterns =>
         cases value with
-        | field | ptr | mutPtr | construct => simp [MutPattern.bindings] at matched
+        | field | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at matched
         | tuple values =>
             simp only [MutPattern.bindings] at matched
             simp only [patternTypes, MutValue.type] at checked
@@ -459,7 +654,7 @@ mutual
                 ((MutValue.wellFormed_tuple _ _).mp formed) matched
     | construct name ctor patterns =>
         cases value with
-        | field | ptr | mutPtr | tuple => simp [MutPattern.bindings] at matched
+        | field | ptr | mutPtr | mutSlice | tuple => simp [MutPattern.bindings] at matched
         | construct _ _ values =>
             simp only [MutPattern.bindings] at matched
             split at matched

@@ -67,12 +67,12 @@ end MutEvaluation
 /-! ### 1. Soundness of Executable Evaluator (`evalExprWith_sound`) -/
 
 private theorem evalArgs_of_mapM_exact [Field F] [DecidableEq F]
-    {locals : MutEnvironment F Nat} {fuel : Nat}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {fuel : Nat}
     (sound : ∀ expr before result after,
-      evalExprWith program hints locals fuel expr before = .ok (result, after) →
+      evalExprWith program hints natDec locals fuel expr before = .ok (result, after) →
         ExactEvalExpr program locals expr before result after)
     {args : List (MutExpr F)} {values : List (MutSourceValue F)} {before after : MutStore F}
-    (executed : args.mapM (evalExprWith program hints locals fuel) before = .ok (values, after)) :
+    (executed : args.mapM (evalExprWith program hints natDec locals fuel) before = .ok (values, after)) :
     ExactEvalArgs program locals args before values after := by
   induction args generalizing before values with
   | nil =>
@@ -88,9 +88,9 @@ private theorem evalArgs_of_mapM_exact [Field F] [DecidableEq F]
 /-- Every successful run of the fueled evaluator `evalExprWith` has an exact-address
 fuel-free big-step derivation `ExactEvalExpr`. -/
 theorem evalExprWith_sound [Field F] [DecidableEq F]
-    {locals : MutEnvironment F Nat} {fuel : Nat} {expr : MutExpr F}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {fuel : Nat} {expr : MutExpr F}
     {before after : MutStore F} {result : MutSourceValue F}
-    (executed : evalExprWith program hints locals fuel expr before = .ok (result, after)) :
+    (executed : evalExprWith program hints natDec locals fuel expr before = .ok (result, after)) :
     ExactEvalExpr program locals expr before result after := by
   induction fuel generalizing locals expr before result after with
   | zero => simp [evalExprWith] at executed
@@ -186,6 +186,81 @@ theorem evalExprWith_sound [Field F] [DecidableEq F]
               Except.bind] using setRest
           cases same
           exact .write (ih ptrRun) (ih valRun) writeOK
+      | allocSlice initExpr lenExpr =>
+          simp only [evalExprWith] at executed
+          obtain ⟨initVal, middle, initRun, rest1⟩ := MutEvaluation.bind_ok.mp executed
+          obtain ⟨lenVal, last, lenRun, rest2⟩ := MutEvaluation.bind_ok.mp rest1
+          obtain ⟨n, st', decLift, rest3⟩ := MutEvaluation.bind_ok.mp rest2
+          obtain ⟨decOK, rfl⟩ := MutEvaluation.lift_ok.mp decLift
+          obtain ⟨rfl, hnBound⟩ := decodeFieldNat_ok decOK
+          rcases last with ⟨midHeap, midRam⟩
+          have same : (allocSliceRam midRam initVal n).1 = result ∧
+              (midHeap, (allocSliceRam midRam initVal n).2) = after := by
+            have h' : ((allocSliceRam midRam initVal n).1,
+                (midHeap, (allocSliceRam midRam initVal n).2)) = (result, after) := by
+              simpa [bind, StateT.bind, MutEvaluation.get_apply, set, StateT.set,
+                pure, StateT.pure, Except.pure, Except.bind] using rest3
+            exact Prod.mk.inj h'
+          rw [allocSliceRam_eq] at same
+          rcases same with ⟨rfl, rfl⟩
+          exact .allocSlice (ih initRun) (ih lenRun) hnBound
+      | sliceLen sliceExpr =>
+          simp only [evalExprWith] at executed
+          obtain ⟨sliceVal, last, sliceRun, opRun⟩ := MutEvaluation.bind_ok.mp executed
+          obtain ⟨lenOK, rfl⟩ := MutEvaluation.lift_ok.mp opRun
+          obtain ⟨target, base, len, rfl, rfl⟩ := sliceLenVal_ok.mp lenOK
+          exact .sliceLen (ih sliceRun)
+      | sliceRead sliceExpr idxExpr =>
+          simp only [evalExprWith] at executed
+          obtain ⟨sliceVal, middle, sliceRun, rest1⟩ := MutEvaluation.bind_ok.mp executed
+          obtain ⟨idxVal, last, idxRun, rest2⟩ := MutEvaluation.bind_ok.mp rest1
+          obtain ⟨idx, st', decLift, rest3⟩ := MutEvaluation.bind_ok.mp rest2
+          obtain ⟨decOK, rfl⟩ := MutEvaluation.lift_ok.mp decLift
+          obtain ⟨rfl, hidxBound⟩ := decodeFieldNat_ok decOK
+          rcases last with ⟨lastHeap, lastRam⟩
+          have lifted : (liftM (sliceReadRam lastRam sliceVal idx) : MutEvaluation F _) (lastHeap, lastRam) =
+              .ok (result, after) := by
+            simpa [bind, StateT.bind, MutEvaluation.get_apply, Except.bind] using rest3
+          obtain ⟨readOK, rfl⟩ := MutEvaluation.lift_ok.mp lifted
+          obtain ⟨target, base, len, rfl, hIn, hGet, hTy⟩ := sliceReadRam_ok.mp readOK
+          exact .sliceRead (ih sliceRun) (ih idxRun) hidxBound hIn hGet hTy
+      | sliceWrite sliceExpr idxExpr valExpr =>
+          simp only [evalExprWith] at executed
+          obtain ⟨sliceVal, mid1, sliceRun, rest1⟩ := MutEvaluation.bind_ok.mp executed
+          obtain ⟨idxVal, mid2, idxRun, rest2⟩ := MutEvaluation.bind_ok.mp rest1
+          obtain ⟨val, last, valRun, rest3⟩ := MutEvaluation.bind_ok.mp rest2
+          obtain ⟨idx, st', decLift, rest4⟩ := MutEvaluation.bind_ok.mp rest3
+          obtain ⟨decOK, rfl⟩ := MutEvaluation.lift_ok.mp decLift
+          obtain ⟨rfl, hidxBound⟩ := decodeFieldNat_ok decOK
+          rcases last with ⟨lastHeap, lastRam⟩
+          have rest' : (liftM (sliceWriteRam lastRam sliceVal idx val) >>= fun ram' =>
+              set (lastHeap, ram') >>= fun _ =>
+                (pure (.tuple []) : MutEvaluation F (MutSourceValue F))) (lastHeap, lastRam) =
+              .ok (result, after) := by
+            simpa [bind, StateT.bind, MutEvaluation.get_apply, Except.bind] using rest4
+          obtain ⟨ram', st'', writeLift, setRest⟩ := MutEvaluation.bind_ok.mp rest'
+          obtain ⟨writeOK, rfl⟩ := MutEvaluation.lift_ok.mp writeLift
+          obtain ⟨target, base, len, existing, rfl, hIn, hCell, hExTy, hValTy, rfl⟩ :=
+            sliceWriteRam_ok.mp writeOK
+          have same : (.tuple [], (lastHeap, lastRam.set (base + idx) val)) = (result, after) := by
+            simpa [bind, StateT.bind, set, StateT.set, pure, StateT.pure, Except.pure,
+              Except.bind] using setRest
+          cases same
+          exact .sliceWrite (ih sliceRun) (ih idxRun) (ih valRun) hidxBound hIn hCell hExTy hValTy
+      | sliceSub sliceExpr startExpr lenExpr =>
+          simp only [evalExprWith] at executed
+          obtain ⟨sliceVal, mid1, sliceRun, rest1⟩ := MutEvaluation.bind_ok.mp executed
+          obtain ⟨startVal, mid2, startRun, rest2⟩ := MutEvaluation.bind_ok.mp rest1
+          obtain ⟨lenVal, last, lenRun, rest3⟩ := MutEvaluation.bind_ok.mp rest2
+          obtain ⟨startIdx, st1, startDecLift, rest4⟩ := MutEvaluation.bind_ok.mp rest3
+          obtain ⟨startDecOK, rfl⟩ := MutEvaluation.lift_ok.mp startDecLift
+          obtain ⟨rfl, hStartBound⟩ := decodeFieldNat_ok startDecOK
+          obtain ⟨newLen, st2, lenDecLift, opRun⟩ := MutEvaluation.bind_ok.mp rest4
+          obtain ⟨lenDecOK, rfl⟩ := MutEvaluation.lift_ok.mp lenDecLift
+          obtain ⟨rfl, hLenBound⟩ := decodeFieldNat_ok lenDecOK
+          obtain ⟨subOK, rfl⟩ := MutEvaluation.lift_ok.mp opRun
+          obtain ⟨target, base, len, rfl, hIn, rfl⟩ := sliceSubVal_ok.mp subOK
+          exact .sliceSub (ih sliceRun) (ih startRun) (ih lenRun) hStartBound hLenBound hIn
       | hint type key channel =>
           simp only [evalExprWith] at executed
           obtain ⟨_, _, keyRun, rest⟩ := MutEvaluation.bind_ok.mp executed
@@ -250,31 +325,32 @@ theorem evalExprWith_sound [Field F] [DecidableEq F]
 
 /-- Every successful run of `evalExprWith` implies general big-step `EvalExpr`. -/
 theorem evalExprWith_sound_eval [Field F] [DecidableEq F]
-    {locals : MutEnvironment F Nat} {fuel : Nat} {expr : MutExpr F}
+    {natDec : MutNatDecoder F} {locals : MutEnvironment F Nat} {fuel : Nat} {expr : MutExpr F}
     {before after : MutStore F} {result : MutSourceValue F}
-    (executed : evalExprWith program hints locals fuel expr before = .ok (result, after)) :
+    (executed : evalExprWith program hints natDec locals fuel expr before = .ok (result, after)) :
     EvalExpr program locals expr before result after :=
   (evalExprWith_sound executed).toEvalExpr
 
 /-! ### 2. Completeness of Exact Big-Step Evaluation (`exactEvalExpr_complete`) -/
 
 theorem ExactEvalExpr.eventually_runs [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F} (hNat : natDec.Complete)
     {locals : MutEnvironment F Nat} {expr : MutExpr F} {result : MutSourceValue F}
     {before after : MutStore F}
     (evaluates : ExactEvalExpr program locals expr before result after)
     (safe : program.noHints = true) :
     expr.noHints = true →
     ∃ minimum, ∀ fuel, minimum ≤ fuel →
-      evalExprWith program hints locals fuel expr before = .ok (result, after) := by
+      evalExprWith program hints natDec locals fuel expr before = .ok (result, after) := by
   induction evaluates using ExactEvalExpr.rec
     (motive_2 := fun locals exprs before values after _ =>
       (∀ expr ∈ exprs, expr.noHints = true) →
         ∃ minimum, ∀ fuel, minimum ≤ fuel →
-          exprs.mapM (evalExprWith program hints locals fuel) before = .ok (values, after))
+          exprs.mapM (evalExprWith program hints natDec locals fuel) before = .ok (values, after))
     (motive_3 := fun name args before result after _ =>
       ∃ minimum, ∀ fuel, minimum ≤ fuel → ∃ locals expr,
         prepareCall program name args = .ok (locals, expr) ∧
-          evalExprWith program hints locals fuel expr before = .ok (result, after)) with
+          evalExprWith program hints natDec locals fuel expr before = .ok (result, after)) with
   | literal =>
       intro _
       refine ⟨1, fun fuel enough => ?_⟩
@@ -353,6 +429,77 @@ theorem ExactEvalExpr.eventually_runs [Field F] [DecidableEq F]
           simp [evalExprWith, pRuns fuel (by omega), vRuns fuel (by omega), written,
             bind, StateT.bind, Except.bind, MutEvaluation.get_apply, MutEvaluation.lift_apply,
             Except.map, set, StateT.set, pure, StateT.pure, Except.pure]
+  | allocSlice _ _ hLen initIH lenIH =>
+      intro exprSafe
+      simp only [MutExpr.noHints, Bool.and_eq_true] at exprSafe
+      obtain ⟨iMin, iRuns⟩ := initIH exprSafe.1
+      obtain ⟨lMin, lRuns⟩ := lenIH exprSafe.2
+      have hDec := decodeFieldNat_of_complete hNat hLen
+      refine ⟨max iMin lMin + 1, fun fuel enough => ?_⟩
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          simp [evalExprWith, iRuns fuel (by omega), lRuns fuel (by omega), hDec,
+            allocSliceRam_eq, bind, StateT.bind, Except.bind, MutEvaluation.get_apply,
+            MutEvaluation.lift_apply, Except.map, set, StateT.set, pure, StateT.pure, Except.pure]
+  | sliceLen _ sliceIH =>
+      intro exprSafe
+      obtain ⟨sMin, sRuns⟩ := sliceIH (by simpa [MutExpr.noHints] using exprSafe)
+      refine ⟨sMin + 1, fun fuel enough => ?_⟩
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          simp [evalExprWith, sRuns fuel (by omega), sliceLenVal, bind, StateT.bind,
+            Except.bind, MutEvaluation.lift_apply, Except.map]
+  | @sliceRead _ _ _ _ _ _ _ target base len idx _ _ hIdxB hIn hLoaded hTyped sliceIH idxIH =>
+      intro exprSafe
+      simp only [MutExpr.noHints, Bool.and_eq_true] at exprSafe
+      obtain ⟨sMin, sRuns⟩ := sliceIH exprSafe.1
+      obtain ⟨iMin, iRuns⟩ := idxIH exprSafe.2
+      have hDec := decodeFieldNat_of_complete hNat hIdxB
+      have hRead : sliceReadRam _ (.mutSlice target base len) idx = .ok _ :=
+        sliceReadRam_ok.mpr ⟨target, base, len, rfl, hIn, hLoaded, hTyped⟩
+      refine ⟨max sMin iMin + 1, fun fuel enough => ?_⟩
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          simp [evalExprWith, sRuns fuel (by omega), iRuns fuel (by omega), hDec, hRead,
+            bind, StateT.bind, Except.bind, MutEvaluation.get_apply, MutEvaluation.lift_apply,
+            Except.map]
+  | @sliceWrite _ _ _ _ _ _ _ _ _ target base len idx existing _ _ _ hIdxB hIn hCell hExTy hValTy sliceIH idxIH valIH =>
+      intro exprSafe
+      simp only [MutExpr.noHints, Bool.and_eq_true] at exprSafe
+      obtain ⟨sMin, sRuns⟩ := sliceIH exprSafe.1.1
+      obtain ⟨iMin, iRuns⟩ := idxIH exprSafe.1.2
+      obtain ⟨vMin, vRuns⟩ := valIH exprSafe.2
+      have hDec := decodeFieldNat_of_complete hNat hIdxB
+      have hWrite : sliceWriteRam _ (.mutSlice target base len) idx _ = .ok _ :=
+        sliceWriteRam_ok.mpr ⟨target, base, len, existing, rfl, hIn, hCell, hExTy, hValTy, rfl⟩
+      refine ⟨max (max sMin iMin) vMin + 1, fun fuel enough => ?_⟩
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          simp [evalExprWith, sRuns fuel (by omega), iRuns fuel (by omega), vRuns fuel (by omega),
+            hDec, hWrite, bind, StateT.bind, Except.bind, MutEvaluation.get_apply,
+            MutEvaluation.lift_apply, Except.map, set, StateT.set, pure, StateT.pure, Except.pure]
+  | @sliceSub _ _ _ _ _ _ _ _ target base len start newLen _ _ _ hSB hLB hIn sliceIH startIH lenIH =>
+      intro exprSafe
+      simp only [MutExpr.noHints, Bool.and_eq_true] at exprSafe
+      obtain ⟨sMin, sRuns⟩ := sliceIH exprSafe.1.1
+      obtain ⟨stMin, stRuns⟩ := startIH exprSafe.1.2
+      obtain ⟨lMin, lRuns⟩ := lenIH exprSafe.2
+      have hStartDec := decodeFieldNat_of_complete hNat hSB
+      have hLenDec := decodeFieldNat_of_complete hNat hLB
+      have hSub : sliceSubVal (F := F) (.mutSlice target base len) start newLen =
+          .ok (.mutSlice target (if newLen = 0 then 0 else base + start) newLen) :=
+        sliceSubVal_ok.mpr ⟨target, base, len, rfl, hIn, rfl⟩
+      refine ⟨max (max sMin stMin) lMin + 1, fun fuel enough => ?_⟩
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+          simp [evalExprWith, sRuns fuel (by omega), stRuns fuel (by omega), lRuns fuel (by omega),
+            hStartDec, hLenDec, hSub, bind, StateT.bind, Except.bind, MutEvaluation.lift_apply,
+            Except.map]
   | hint => intro impossible; simp [MutExpr.noHints] at impossible
   | binary _ _ computed leftIH rightIH =>
       intro exprSafe
@@ -452,23 +599,26 @@ theorem ExactEvalExpr.eventually_runs [Field F] [DecidableEq F]
       exact ⟨minimum, fun fuel enough => ⟨_, _, prepared, runs fuel enough⟩⟩
 
 /-- Completeness: any hint-free `ExactEvalExpr` derivation executes to the same
-result and store `(heap, ram)` in `evalExprWith` for some finite fuel. -/
+result and store `(heap, ram)` in `evalExprWith` for some finite fuel,
+given a `natDec` complete below `sliceBound`. -/
 theorem exactEvalExpr_complete [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F} (hNat : natDec.Complete)
     {locals : MutEnvironment F Nat} {expr : MutExpr F} {result : MutSourceValue F}
     {before after : MutStore F}
     (evaluates : ExactEvalExpr program locals expr before result after)
     (safe : program.noHints = true) (exprSafe : expr.noHints = true) :
-    ∃ fuel, evalExprWith program hints locals fuel expr before = .ok (result, after) := by
-  obtain ⟨minimum, runs⟩ := evaluates.eventually_runs (hints := hints) safe exprSafe
+    ∃ fuel, evalExprWith program hints natDec locals fuel expr before = .ok (result, after) := by
+  obtain ⟨minimum, runs⟩ := evaluates.eventually_runs (hints := hints) hNat safe exprSafe
   exact ⟨minimum, runs minimum (Nat.le_refl _)⟩
 
 theorem run_eq_ok_iff [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F}
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat}
     {result : MutSourceValue F} {store : MutStore F} :
-    run program name args fuel hints = .ok (result, store) ↔
+    run program name args fuel hints natDec = .ok (result, store) ↔
       typecheck program = .ok () ∧ checkEntry program name = .ok () ∧ ∃ locals expr,
         prepareCall program name args = .ok (locals, expr) ∧
-        evalExprWith program hints locals fuel expr ([], []) = .ok (result, store) := by
+        evalExprWith program hints natDec locals fuel expr ([], []) = .ok (result, store) := by
   cases checked : typecheck program with
   | error _ => simp [run, checked, bind, Except.bind]
   | ok finished =>
@@ -488,41 +638,45 @@ theorem run_eq_ok_iff [Field F] [DecidableEq F]
               · rintro ⟨_, _, ⟨rfl, rfl⟩, executed⟩; exact executed
 
 theorem eval_eq_ok_iff [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F}
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat} {result : MutSourceValue F} :
-    eval program name args fuel hints = .ok result ↔
-      ∃ store, run program name args fuel hints = .ok (result, store) := by
-  cases executed : run program name args fuel hints with
+    eval program name args fuel hints natDec = .ok result ↔
+      ∃ store, run program name args fuel hints natDec = .ok (result, store) := by
+  cases executed : run program name args fuel hints natDec with
   | error _ => simp [eval, executed, Except.map]
   | ok pair => cases pair; simp [eval, executed, Except.map]
 
 /-- Successful `run` implies `typecheck`, `checkEntry`, and `ExactEvalFn` (and `EvalCall`). -/
 theorem run_sound [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F}
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat}
     {result : MutSourceValue F} {store : MutStore F}
-    (executed : run program name args fuel hints = .ok (result, store)) :
+    (executed : run program name args fuel hints natDec = .ok (result, store)) :
     typecheck program = .ok () ∧ checkEntry program name = .ok () ∧
       ExactEvalFn program name args ([], []) result store := by
   obtain ⟨htc, hentry, _, _, hprep, hbody⟩ := run_eq_ok_iff.mp executed
   exact ⟨htc, hentry, .intro hprep (evalExprWith_sound hbody)⟩
 
 theorem eval_sound [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F}
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat} {result : MutSourceValue F}
-    (executed : eval program name args fuel hints = .ok result) :
+    (executed : eval program name args fuel hints natDec = .ok result) :
     EvalCall program name args result := by
   obtain ⟨store, hrun⟩ := eval_eq_ok_iff.mp executed
   obtain ⟨_, hentry, hexact⟩ := run_sound hrun
   exact ⟨hentry, store, hexact.toEvalFn⟩
 
 theorem exactEvalFn_complete [Field F] [DecidableEq F]
+    {natDec : MutNatDecoder F} (hNat : natDec.Complete)
     (checked : typecheck program = .ok ())
     {name : String} (entry : checkEntry program name = .ok ())
     {args : List (MutSourceValue F)} {result : MutSourceValue F} {store : MutStore F}
     (evaluates : ExactEvalFn program name args ([], []) result store)
     (safe : program.noHints = true) :
-    ∃ fuel, run program name args fuel hints = .ok (result, store) := by
+    ∃ fuel, run program name args fuel hints natDec = .ok (result, store) := by
   cases evaluates with
   | intro prepared body =>
-      obtain ⟨fuel, hrun⟩ := exactEvalExpr_complete (hints := hints) body safe
+      obtain ⟨fuel, hrun⟩ := exactEvalExpr_complete (hints := hints) hNat body safe
         (prepareCall_noHints safe prepared)
       exact ⟨fuel, run_eq_ok_iff.mpr ⟨checked, entry, _, _, prepared, hrun⟩⟩
 
@@ -541,6 +695,7 @@ mutual
         exact ⟨by simp [MutConstant.toValue, MutValue.mapAddress], rfl⟩
     | ptr _ a => exact Empty.elim a
     | mutPtr _ a => exact Empty.elim a
+    | mutSlice _ b _ => exact Empty.elim b
     | tuple items =>
         simp only [MutConstant.toExpr] at h
         cases h with
@@ -667,7 +822,7 @@ theorem evalExpr_preserves_wellTyped [Field F] [DecidableEq F]
       obtain ⟨inputType, inputRun, rest⟩ := Aiur.except_bind_ok.mp hty
       obtain ⟨inputShape, inputFormed, hStore⟩ := ih hL hH hR caller allowMut inputType inputRun
       cases input with
-      | field | ptr | mutPtr | construct => cases projected
+      | field | ptr | mutPtr | mutSlice | construct => cases projected
       | tuple values =>
           simp only [MutValue.type] at inputShape
           subst inputType
@@ -759,6 +914,84 @@ theorem evalExpr_preserves_wellTyped [Field F] [DecidableEq F]
         refine ⟨hStore12.1, MutRam.wellFormed_set hStore12.2.1 valFormed, hStore12.2.2.1, ?_⟩
         exact hStore12.2.2.2.trans
           (MutRam.TypePreserving.set_same_type hget (hvalTy.trans hexTy.symm))
+  | allocSlice _ _ _ initIH lenIH =>
+      intro hL hH hR caller allowMut type hty
+      simp only [inferType] at hty
+      split at hty
+      · simp [bind, Except.bind] at hty
+      · obtain ⟨initTy, initRun, rest⟩ := Aiur.except_bind_ok.mp hty
+        obtain ⟨lenTy, lenRun, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain rfl := Aiur.except_pure_ok.mp rest
+        obtain ⟨initShape, initFormed, hStore1⟩ := initIH hL hH hR caller allowMut initTy initRun
+        obtain ⟨_, _, hStore2⟩ := lenIH hL hStore1.1 hStore1.2.1 caller allowMut lenTy lenRun
+        have hStore12 := hStore1.trans hStore2
+        refine ⟨by simp [MutValue.type, initShape], by simp, ?_⟩
+        refine ⟨hStore12.1, MutRam.wellFormed_append_replicate hStore12.2.1 initFormed,
+          hStore12.2.2.1, ?_⟩
+        exact hStore12.2.2.2.trans (MutRam.TypePreserving.append_replicate _ _ _)
+  | sliceLen _ sliceIH =>
+      intro hL hH hR caller allowMut type hty
+      simp only [inferType] at hty
+      obtain ⟨sTy, sliceRun, rest⟩ := Aiur.except_bind_ok.mp hty
+      obtain ⟨sShape, _, hStore⟩ := sliceIH hL hH hR caller allowMut sTy sliceRun
+      simp only [MutValue.type] at sShape
+      subst sTy
+      obtain rfl := Aiur.except_pure_ok.mp rest
+      exact ⟨by simp [MutValue.type], by simp, hStore⟩
+  | sliceRead _ _ _ _ loaded typed sliceIH idxIH =>
+      intro hL hH hR caller allowMut type hty
+      simp only [inferType] at hty
+      split at hty
+      · simp [bind, Except.bind] at hty
+      · obtain ⟨sTy, sliceRun, rest⟩ := Aiur.except_bind_ok.mp hty
+        obtain ⟨sShape, _, hStore1⟩ := sliceIH hL hH hR caller allowMut sTy sliceRun
+        simp only [MutValue.type] at sShape
+        subst sTy
+        obtain ⟨idxTy, idxRun, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain rfl := Aiur.except_pure_ok.mp rest
+        obtain ⟨_, _, hStore2⟩ := idxIH hL hStore1.1 hStore1.2.1 caller allowMut idxTy idxRun
+        have hStore12 := hStore1.trans hStore2
+        exact ⟨typed, hStore12.2.1 _ (List.mem_of_getElem? loaded), hStore12⟩
+  | sliceWrite _ _ _ _ _ cell existingTyped valueTyped sliceIH idxIH valIH =>
+      intro hL hH hR caller allowMut type hty
+      simp only [inferType] at hty
+      split at hty
+      · simp [bind, Except.bind] at hty
+      · obtain ⟨sTy, sliceRun, rest⟩ := Aiur.except_bind_ok.mp hty
+        obtain ⟨sShape, _, hStore1⟩ := sliceIH hL hH hR caller allowMut sTy sliceRun
+        simp only [MutValue.type] at sShape
+        subst sTy
+        obtain ⟨idxTy, idxRun, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain ⟨valTy, valRun, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+        obtain rfl := Aiur.except_pure_ok.mp rest
+        obtain ⟨_, _, hStore2⟩ := idxIH hL hStore1.1 hStore1.2.1 caller allowMut idxTy idxRun
+        have hStore12 := hStore1.trans hStore2
+        obtain ⟨_, valFormed, hStore3⟩ := valIH hL hStore12.1 hStore12.2.1 caller allowMut valTy valRun
+        have hStore123 := hStore12.trans hStore3
+        refine ⟨by simp [MutValue.type], by simp, ?_⟩
+        refine ⟨hStore123.1, MutRam.wellFormed_set hStore123.2.1 valFormed, hStore123.2.2.1, ?_⟩
+        exact hStore123.2.2.2.trans
+          (MutRam.TypePreserving.set_same_type cell (valueTyped.trans existingTyped.symm))
+  | sliceSub _ _ _ _ _ _ sliceIH startIH lenIH =>
+      intro hL hH hR caller allowMut type hty
+      simp only [inferType] at hty
+      obtain ⟨sTy, sliceRun, rest⟩ := Aiur.except_bind_ok.mp hty
+      obtain ⟨sShape, _, hStore1⟩ := sliceIH hL hH hR caller allowMut sTy sliceRun
+      simp only [MutValue.type] at sShape
+      subst sTy
+      obtain ⟨stTy, startRun, rest⟩ := Aiur.except_bind_ok.mp rest
+      obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+      obtain ⟨lTy, lenRun, rest⟩ := Aiur.except_bind_ok.mp rest
+      obtain ⟨_, _, rest⟩ := Aiur.except_bind_ok.mp rest
+      obtain rfl := Aiur.except_pure_ok.mp rest
+      obtain ⟨_, _, hStore2⟩ := startIH hL hStore1.1 hStore1.2.1 caller allowMut stTy startRun
+      have hStore12 := hStore1.trans hStore2
+      obtain ⟨_, _, hStore3⟩ := lenIH hL hStore12.1 hStore12.2.1 caller allowMut lTy lenRun
+      exact ⟨by simp [MutValue.type], by simp, hStore12.trans hStore3⟩
   | hint _ typed ih =>
       intro hL hH hR caller allowMut type hty
       simp only [inferType] at hty
@@ -777,7 +1010,7 @@ theorem evalExpr_preserves_wellTyped [Field F] [DecidableEq F]
       obtain ⟨_, _, hStore⟩ := ih hL hH hR caller allowMut inTy inRun
       cases input with
       | field _ => cases operation; exact ⟨by simp [MutValue.type], by simp, hStore⟩
-      | tuple | ptr | mutPtr | construct => cases operation
+      | tuple | ptr | mutPtr | mutSlice | construct => cases operation
   | @binary locals lhs before x middle rhs y after op result _ _ operation leftIH rightIH =>
       intro hL hH hR caller allowMut type hty
       simp only [inferType] at hty
@@ -789,10 +1022,10 @@ theorem evalExpr_preserves_wellTyped [Field F] [DecidableEq F]
       obtain ⟨_, _, hStore1⟩ := leftIH hL hH hR caller allowMut lTy lRun
       obtain ⟨_, _, hStore2⟩ := rightIH hL hStore1.1 hStore1.2.1 caller allowMut rTy rRun
       cases x with
-      | tuple | ptr | mutPtr | construct => cases operation
+      | tuple | ptr | mutPtr | mutSlice | construct => cases operation
       | field _ =>
           cases y with
-          | tuple | ptr | mutPtr | construct => cases operation
+          | tuple | ptr | mutPtr | mutSlice | construct => cases operation
           | field _ =>
               cases op <;> simp only [evalBinOp] at operation
               all_goals first
@@ -986,9 +1219,15 @@ theorem evalExpr_pure_preserves_ram [Field F] [DecidableEq F]
   | literal | var => intro _; rfl
   | nil => rfl
   | tuple _ ih | construct _ ih => intro hp; exact ih (by simpa [MutExpr.PureSafe] using hp)
-  | project _ _ ih | store _ ih | load _ _ ih | hint _ _ ih | neg _ _ ih =>
+  | project _ _ ih | store _ ih | load _ _ ih | sliceLen _ ih | hint _ _ ih | neg _ _ ih =>
       intro hp; exact ih (by simpa [MutExpr.PureSafe] using hp)
-  | alloc _ _ | read _ _ _ | write _ _ _ _ _ => intro hp; simp [MutExpr.PureSafe] at hp
+  | alloc _ _ | read _ _ _ | write _ _ _ _ _
+  | allocSlice _ _ _ _ _ | sliceRead _ _ _ _ _ _ _ _
+  | sliceWrite _ _ _ _ _ _ _ _ _ _ _ => intro hp; simp [MutExpr.PureSafe] at hp
+  | sliceSub _ _ _ _ _ _ sIH stIH lIH =>
+      intro hp
+      simp only [MutExpr.PureSafe] at hp
+      exact (lIH hp.2.2).trans ((stIH hp.2.1).trans (sIH hp.1))
   | letValue _ _ _ vIH bIH | binary _ _ _ vIH bIH | assertEq _ _ _ vIH bIH
   | ptrEq _ _ _ _ _ vIH bIH | mutPtrEq _ _ _ _ vIH bIH =>
       intro hp

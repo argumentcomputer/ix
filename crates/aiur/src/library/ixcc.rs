@@ -465,6 +465,7 @@ mod tests {
     let main_prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "Prog::main0".into(),
         params: vec![Type::Field],
@@ -494,7 +495,6 @@ mod tests {
           Instruction::Ret { value: vec![1] },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -510,6 +510,7 @@ mod tests {
     let advice_prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "Prog::f1".into(),
         params: vec![Type::Field],
@@ -526,7 +527,6 @@ mod tests {
           Instruction::Ret { value: vec![2] },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -580,6 +580,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "Prog::dm64".into(),
         params: vec![key_type.clone()],
@@ -596,7 +597,6 @@ mod tests {
           Instruction::Ret { value: vec![16, 17, 18, 19] },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],

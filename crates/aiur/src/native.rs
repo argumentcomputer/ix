@@ -576,12 +576,17 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
             | I::MutPtrEq { dest, left, right } => {
               NativeOp::PtrEq { dest: *dest, left: *left, right: *right }
             },
-            I::Alloc { .. } | I::Read { .. } | I::Write { .. } => {
-              NativeOp::Fail {
-                message:
-                  "mutable RAM instructions are not supported by native codegen"
-                    .into(),
-              }
+            I::Alloc { .. }
+            | I::Read { .. }
+            | I::Write { .. }
+            | I::AllocSlice { .. }
+            | I::SliceLen { .. }
+            | I::SliceRead { .. }
+            | I::SliceWrite { .. }
+            | I::SliceSub { .. } => NativeOp::Fail {
+              message:
+                "mutable RAM instructions are not supported by native codegen"
+                  .into(),
             },
           };
           let next = match op {
@@ -4421,6 +4426,7 @@ mod tests {
     Program {
       version: 2,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![Function {
         name: "main".into(),
         params: vec![Type::Field],
@@ -4439,7 +4445,6 @@ mod tests {
           I::Ret { value: vec![1] },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -4639,7 +4644,6 @@ mod tests {
           Instruction::Ret { value: (kw..kw + ow).collect() },
         ],
         is_mutable: false,
-        no_memoize: false,
       });
       entries.push(Entry {
         name: name.into(),
@@ -4652,6 +4656,7 @@ mod tests {
     Program {
       version: 2,
       modulus: Goldilocks::ORDER_U64,
+      no_memoize: false,
       functions,
       enums: vec![],
       tables: vec![],
@@ -5137,7 +5142,6 @@ mod tests {
           Instruction::Ret { value: (2..2 + ow).collect() },
         ],
         is_mutable: false,
-        no_memoize: false,
       });
       entries.push(Entry {
         name: name.into(),
@@ -5149,6 +5153,7 @@ mod tests {
     Program {
       version: 2,
       modulus: Goldilocks::ORDER_U64,
+      no_memoize: false,
       functions,
       enums: vec![],
       tables: vec![],
@@ -5450,6 +5455,7 @@ mod tests {
     let prog = Program {
       version: 2,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![
         // fn 0: MemoRetained
         Function {
@@ -5459,7 +5465,6 @@ mod tests {
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 1: MemoKeep (calls fn 0)
         Function {
@@ -5472,7 +5477,6 @@ mod tests {
             I::Ret { value: vec![1] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 2: MemoAdaptive (does not reach retained)
         Function {
@@ -5482,7 +5486,6 @@ mod tests {
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 3: Intercept M=1 (<= 8 -> begin_or_read)
         Function {
@@ -5492,7 +5495,6 @@ mod tests {
           registers: 2,
           code: vec![I::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 4: Intercept M=9 (> 8 -> begin + read_output INTERCEPT_ROW)
         Function {
@@ -5502,7 +5504,6 @@ mod tests {
           registers: 16,
           code: vec![I::Ret { value: (0..9).collect() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 5: ROM store + load
         Function {
@@ -5516,7 +5517,6 @@ mod tests {
             I::Ret { value: vec![3, 4] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         // fn 6: second MemoAdaptive for mid-recursion active eviction test
         Function {
@@ -5526,7 +5526,6 @@ mod tests {
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -5732,6 +5731,7 @@ mod tests {
     let prog = Program {
       version: 2,
       modulus: Goldilocks::ORDER_U64,
+      no_memoize: false,
       functions: vec![
         Function {
           name: "retained".into(),
@@ -5740,7 +5740,6 @@ mod tests {
           registers: 1,
           code: vec![I::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "adaptive_dag".into(),
@@ -5749,7 +5748,6 @@ mod tests {
           registers: 2,
           code: vec![I::Ret { value: vec![1] }],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       enums: vec![],

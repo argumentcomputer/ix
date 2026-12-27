@@ -4,7 +4,7 @@ import Aiur.Mutable.Eval
 
 Defines:
 - `HeapValueEq`: structural value equivalence unfolding immutable `ptr` cells through `MutHeap F`
-  (mutable `mutPtr` values are never unfolded and compare only by literal identity).
+  (mutable `mutPtr` and `mutSlice` values are never unfolded and compare only by literal identity).
 - `EvalExpr` / `EvalArgs` / `EvalFn`: fuel-free big-step evaluation over `MutStore F := MutHeap F × MutRam F`,
   where `ptrEq` is one-way sound via `HeapValueEq` on the immutable heap, and `mutPtrEq` uses exact
   RAM address equality (`a₁ = a₂`).
@@ -15,7 +15,7 @@ Defines:
 namespace Aiur.Mutable
 
 /-- Structural value equivalence unfolding immutable `ptr` cells through `heap`.
-Mutable `mutPtr` values are never unfolded; they match only via `refl` (exact identity). -/
+Mutable `mutPtr` and `mutSlice` values are never unfolded; they match only via `refl` (exact identity). -/
 inductive HeapValueEq (heap : MutHeap F) : MutSourceValue F → MutSourceValue F → Prop where
   | refl (v : MutSourceValue F) : HeapValueEq heap v v
   | tuple (items : List.Forall₂ (HeapValueEq heap) xs ys) :
@@ -85,6 +85,13 @@ theorem HeapValueEq.eq_of_pointerFree {heap : MutHeap F} {x y : MutSourceValue F
       rename_i hall
       exact congrArg₂ List.cons (h (hall _ (by simp))) (t (fun v hv => hall v (by simp [hv])))
 
+theorem HeapValueEq.mutSlice_iff {heap : MutHeap F} {target : MutTy} {base len : Nat}
+    {v : MutSourceValue F} :
+    HeapValueEq heap (.mutSlice target base len) v ↔ v = .mutSlice target base len := by
+  constructor
+  · intro h; cases h; rfl
+  · rintro rfl; exact .refl _
+
 mutual
   /-- Fuel-free big-step evaluation over `(MutHeap F × MutRam F)`.
   `ptrEq` uses one-way `HeapValueEq` on the immutable heap; `mutPtrEq` uses exact address equality. -/
@@ -121,6 +128,44 @@ mutual
         (value : EvalExpr program locals valExpr middle val after)
         (written : writeRam after.2 ptrVal val = .ok ram') :
         EvalExpr program locals (.write ptrExpr valExpr) before (.tuple []) (after.1, ram')
+    | allocSlice {len : Nat}
+        (init : EvalExpr program locals initExpr before initVal middle)
+        (lenE : EvalExpr program locals lenExpr middle (.field (len : F)) (midHeap, midRam))
+        (lenBound : len < sliceBound) :
+        EvalExpr program locals (.allocSlice initExpr lenExpr) before
+          (.mutSlice initVal.type (if len = 0 then 0 else midRam.length) len)
+          (midHeap, midRam ++ List.replicate len initVal)
+    | sliceLen {target : MutTy} {base len : Nat}
+        (slice : EvalExpr program locals sliceExpr before (.mutSlice target base len) after) :
+        EvalExpr program locals (.sliceLen sliceExpr) before (.field (len : F)) after
+    | sliceRead {target : MutTy} {base len idx : Nat}
+        (slice : EvalExpr program locals sliceExpr before (.mutSlice target base len) middle)
+        (index : EvalExpr program locals idxExpr middle (.field (idx : F)) after)
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (loaded : after.2[base + idx]? = some result)
+        (typed : result.type = target) :
+        EvalExpr program locals (.sliceRead sliceExpr idxExpr) before result after
+    | sliceWrite {target : MutTy} {base len idx : Nat} {existing : MutSourceValue F}
+        (slice : EvalExpr program locals sliceExpr before (.mutSlice target base len) mid1)
+        (index : EvalExpr program locals idxExpr mid1 (.field (idx : F)) mid2)
+        (value : EvalExpr program locals valExpr mid2 val after)
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (cell : after.2[base + idx]? = some existing)
+        (existingTyped : existing.type = target)
+        (valueTyped : val.type = target) :
+        EvalExpr program locals (.sliceWrite sliceExpr idxExpr valExpr) before
+          (.tuple []) (after.1, after.2.set (base + idx) val)
+    | sliceSub {target : MutTy} {base len start newLen : Nat}
+        (slice : EvalExpr program locals sliceExpr before (.mutSlice target base len) mid1)
+        (startE : EvalExpr program locals startExpr mid1 (.field (start : F)) mid2)
+        (lenE : EvalExpr program locals lenExpr mid2 (.field (newLen : F)) after)
+        (startBound : start < sliceBound)
+        (lenBound : newLen < sliceBound)
+        (inBounds : start + newLen ≤ len) :
+        EvalExpr program locals (.sliceSub sliceExpr startExpr lenExpr) before
+          (.mutSlice target (if newLen = 0 then 0 else base + start) newLen) after
     | hint (key : EvalExpr program locals expr before input after)
         {value : MutConstant F} (typed : value.WellTyped program.enums type) :
         EvalExpr program locals (.hint type expr channel) before value.toValue after
@@ -208,6 +253,44 @@ mutual
         (value : ExactEvalExpr program locals valExpr middle val after)
         (written : writeRam after.2 ptrVal val = .ok ram') :
         ExactEvalExpr program locals (.write ptrExpr valExpr) before (.tuple []) (after.1, ram')
+    | allocSlice {len : Nat}
+        (init : ExactEvalExpr program locals initExpr before initVal middle)
+        (lenE : ExactEvalExpr program locals lenExpr middle (.field (len : F)) (midHeap, midRam))
+        (lenBound : len < sliceBound) :
+        ExactEvalExpr program locals (.allocSlice initExpr lenExpr) before
+          (.mutSlice initVal.type (if len = 0 then 0 else midRam.length) len)
+          (midHeap, midRam ++ List.replicate len initVal)
+    | sliceLen {target : MutTy} {base len : Nat}
+        (slice : ExactEvalExpr program locals sliceExpr before (.mutSlice target base len) after) :
+        ExactEvalExpr program locals (.sliceLen sliceExpr) before (.field (len : F)) after
+    | sliceRead {target : MutTy} {base len idx : Nat}
+        (slice : ExactEvalExpr program locals sliceExpr before (.mutSlice target base len) middle)
+        (index : ExactEvalExpr program locals idxExpr middle (.field (idx : F)) after)
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (loaded : after.2[base + idx]? = some result)
+        (typed : result.type = target) :
+        ExactEvalExpr program locals (.sliceRead sliceExpr idxExpr) before result after
+    | sliceWrite {target : MutTy} {base len idx : Nat} {existing : MutSourceValue F}
+        (slice : ExactEvalExpr program locals sliceExpr before (.mutSlice target base len) mid1)
+        (index : ExactEvalExpr program locals idxExpr mid1 (.field (idx : F)) mid2)
+        (value : ExactEvalExpr program locals valExpr mid2 val after)
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (cell : after.2[base + idx]? = some existing)
+        (existingTyped : existing.type = target)
+        (valueTyped : val.type = target) :
+        ExactEvalExpr program locals (.sliceWrite sliceExpr idxExpr valExpr) before
+          (.tuple []) (after.1, after.2.set (base + idx) val)
+    | sliceSub {target : MutTy} {base len start newLen : Nat}
+        (slice : ExactEvalExpr program locals sliceExpr before (.mutSlice target base len) mid1)
+        (startE : ExactEvalExpr program locals startExpr mid1 (.field (start : F)) mid2)
+        (lenE : ExactEvalExpr program locals lenExpr mid2 (.field (newLen : F)) after)
+        (startBound : start < sliceBound)
+        (lenBound : newLen < sliceBound)
+        (inBounds : start + newLen ≤ len) :
+        ExactEvalExpr program locals (.sliceSub sliceExpr startExpr lenExpr) before
+          (.mutSlice target (if newLen = 0 then 0 else base + start) newLen) after
     | hint (key : ExactEvalExpr program locals keyExpr before keyValue after)
         {value : MutConstant F} (typed : value.WellTyped program.enums type) :
         ExactEvalExpr program locals (.hint type keyExpr channel) before value.toValue after
@@ -276,6 +359,13 @@ theorem ExactEvalExpr.toEvalExpr [Field F] [DecidableEq F] {program : MutProgram
   | alloc _ ih => exact .alloc ih
   | read _ r ih => exact .read ih r
   | write _ _ w pIH vIH => exact .write pIH vIH w
+  | allocSlice _ _ hLen iIH lIH => exact .allocSlice iIH lIH hLen
+  | sliceLen _ sIH => exact .sliceLen sIH
+  | sliceRead _ _ hB hIn hL hT sIH iIH => exact .sliceRead sIH iIH hB hIn hL hT
+  | sliceWrite _ _ _ hB hIn hC hET hVT sIH iIH vIH =>
+      exact .sliceWrite sIH iIH vIH hB hIn hC hET hVT
+  | sliceSub _ _ _ hSB hLB hIn sIH stIH lIH =>
+      exact .sliceSub sIH stIH lIH hSB hLB hIn
   | hint _ t ih => exact .hint ih t
   | neg _ n ih => exact .neg ih n
   | binary _ _ op lIH rIH => exact .binary lIH rIH op

@@ -14,6 +14,10 @@ fn default_runtime_check() -> bool {
   true
 }
 
+fn is_false(v: &bool) -> bool {
+  !*v
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Type {
@@ -21,6 +25,7 @@ pub enum Type {
   Tuple { items: Vec<Type> },
   Ptr { target: Box<Type> },
   MutPtr { target: Box<Type> },
+  MutSlice { target: Box<Type> },
   Enum { name: String },
 }
 
@@ -137,6 +142,36 @@ pub enum Instruction<F = u64> {
     left: usize,
     right: usize,
   },
+  AllocSlice {
+    r#type: Type,
+    init: Vec<usize>,
+    len: usize,
+    dest: Vec<usize>,
+  },
+  SliceLen {
+    r#type: Type,
+    slice: Vec<usize>,
+    dest: usize,
+  },
+  SliceRead {
+    r#type: Type,
+    slice: Vec<usize>,
+    index: usize,
+    dest: Vec<usize>,
+  },
+  SliceWrite {
+    r#type: Type,
+    slice: Vec<usize>,
+    index: usize,
+    values: Vec<usize>,
+  },
+  SliceSub {
+    r#type: Type,
+    slice: Vec<usize>,
+    start: usize,
+    len: usize,
+    dest: Vec<usize>,
+  },
 }
 
 impl<W> Instruction<W> {
@@ -191,6 +226,21 @@ impl<W> Instruction<W> {
       Self::MutPtrEq { dest, left, right } => {
         Instruction::MutPtrEq { dest, left, right }
       },
+      Self::AllocSlice { r#type, init, len, dest } => {
+        Instruction::AllocSlice { r#type, init, len, dest }
+      },
+      Self::SliceLen { r#type, slice, dest } => {
+        Instruction::SliceLen { r#type, slice, dest }
+      },
+      Self::SliceRead { r#type, slice, index, dest } => {
+        Instruction::SliceRead { r#type, slice, index, dest }
+      },
+      Self::SliceWrite { r#type, slice, index, values } => {
+        Instruction::SliceWrite { r#type, slice, index, values }
+      },
+      Self::SliceSub { r#type, slice, start, len, dest } => {
+        Instruction::SliceSub { r#type, slice, start, len, dest }
+      },
     }
   }
 }
@@ -204,8 +254,6 @@ pub struct Function<F = u64> {
   pub code: Vec<Instruction<F>>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub is_mutable: bool,
-  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-  pub no_memoize: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table<F = u64> {
@@ -234,6 +282,8 @@ pub struct Entry {
 pub struct Program<F = u64> {
   pub version: u32,
   pub modulus: F,
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub no_memoize: bool,
   pub functions: Vec<Function<F>>,
   pub enums: Vec<Enum>,
   pub tables: Vec<Table<F>>,
@@ -246,6 +296,7 @@ pub(crate) enum Layout {
   Field,
   Pointer,
   MutPointer,
+  MutSlice,
   Tuple {
     items: Vec<Layout>,
     width: usize,
@@ -269,6 +320,7 @@ impl Layout {
   pub(crate) fn width(&self) -> usize {
     match self {
       Self::Field | Self::Pointer | Self::MutPointer => 1,
+      Self::MutSlice => 2,
       Self::Tuple { width, .. } => *width,
       Self::Enum { constructors, payload, .. } => {
         payload + usize::from(constructors.len() > 1)
@@ -278,7 +330,7 @@ impl Layout {
   pub(crate) fn pointer_free(&self) -> bool {
     match self {
       Self::Field => true,
-      Self::Pointer | Self::MutPointer => false,
+      Self::Pointer | Self::MutPointer | Self::MutSlice => false,
       Self::Tuple { items, .. } => items.iter().all(Self::pointer_free),
       Self::Enum { constructors, .. } => {
         constructors.iter().all(Self::pointer_free)
@@ -286,12 +338,16 @@ impl Layout {
     }
   }
   /// Whether each word of a value of this layout may hold a mutable pointer
-  /// (`Type::MutPtr`), used by static validation to forbid `AssertEq` on
-  /// mutable pointers.
+  /// (`Type::MutPtr`) or mutable slice handle (`Type::MutSlice`), used by
+  /// static validation to forbid `AssertEq` on mutable pointers/slices.
   pub(crate) fn mut_ptr_words(&self, out: &mut Vec<bool>) {
     match self {
       Self::Field | Self::Pointer => out.push(false),
       Self::MutPointer => out.push(true),
+      Self::MutSlice => {
+        out.push(true);
+        out.push(true);
+      },
       Self::Tuple { items, .. } => {
         for item in items {
           item.mut_ptr_words(out);
@@ -322,6 +378,10 @@ impl Layout {
     match self {
       Self::Field => out.push(false),
       Self::Pointer | Self::MutPointer => out.push(true),
+      Self::MutSlice => {
+        out.push(false);
+        out.push(false);
+      },
       Self::Tuple { items, .. } => {
         for item in items {
           item.narrow_words(out);
@@ -347,7 +407,7 @@ impl Layout {
   #[inline]
   pub(crate) fn has_shape_checks(&self) -> bool {
     match self {
-      Self::Field | Self::Pointer | Self::MutPointer => false,
+      Self::Field | Self::Pointer | Self::MutPointer | Self::MutSlice => false,
       Self::Tuple { shape_checks, .. } | Self::Enum { shape_checks, .. } => {
         *shape_checks
       },
@@ -401,6 +461,7 @@ impl Layout {
       Self::Field
       | Self::Pointer
       | Self::MutPointer
+      | Self::MutSlice
       | Self::Tuple { shape_checks: false, .. }
       | Self::Enum { shape_checks: false, .. } => Ok(()),
       Self::Enum { flat_widths: Some(widths), .. } => {
@@ -471,6 +532,7 @@ impl Type {
       Self::Field => Ok(Layout::Field),
       Self::Ptr { .. } => Ok(Layout::Pointer),
       Self::MutPtr { .. } => Ok(Layout::MutPointer),
+      Self::MutSlice { .. } => Ok(Layout::MutSlice),
       Self::Tuple { items } => {
         let items = items
           .iter()
@@ -679,8 +741,10 @@ pub struct CheckedProgram<B: FieldBackend = PrimeField> {
   pub(crate) ram_types: Vec<(Type, Layout)>,
   pub(crate) ram_needs_check: Vec<bool>,
   pub(crate) ram_widths: Vec<usize>,
+  pub(crate) slice_widths: Vec<usize>,
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  pub(crate) has_slice_sub: bool,
   pub(crate) is_mutable: Vec<bool>,
-  pub(crate) no_memoize: Vec<bool>,
   pub(crate) has_mutable_functions: bool,
   pub(crate) has_push_log_functions: bool,
   pub(crate) output_needs_check: Vec<bool>,
@@ -714,6 +778,9 @@ impl<B: FieldBackend> CheckedProgram<B> {
     queries: &crate::query::QueryMap<B>,
     memory: &crate::memory::Memory<B::Element>,
   ) {
+    if self.program.no_memoize {
+      return;
+    }
     let table_lens: Vec<usize> = queries
       .tables
       .iter()
@@ -790,8 +857,8 @@ fn link_registers<B: FieldBackend>(
   writes[..input].fill(1);
   for op in &function.code {
     use Instruction::{
-      Alloc, Binary, Call, Copy, Hint, Literal, Load, MutPtrEq, Neg, PtrEq,
-      Read, Store,
+      Alloc, AllocSlice, Binary, Call, Copy, Hint, Literal, Load, MutPtrEq,
+      Neg, PtrEq, Read, SliceLen, SliceRead, SliceSub, Store,
     };
     let dest: &[usize] = match op {
       Literal { dest, .. }
@@ -800,12 +867,16 @@ fn link_registers<B: FieldBackend>(
       | Store { dest, .. }
       | PtrEq { dest, .. }
       | Alloc { dest, .. }
-      | MutPtrEq { dest, .. } => std::slice::from_ref(dest),
+      | MutPtrEq { dest, .. }
+      | SliceLen { dest, .. } => std::slice::from_ref(dest),
       Copy { dest, .. }
       | Call { dest, .. }
       | Load { dest, .. }
       | Read { dest, .. }
-      | Hint { dest, .. } => dest,
+      | Hint { dest, .. }
+      | AllocSlice { dest, .. }
+      | SliceRead { dest, .. }
+      | SliceSub { dest, .. } => dest,
       _ => &[],
     };
     for &reg in dest {
@@ -847,8 +918,9 @@ fn link_registers<B: FieldBackend>(
   };
   for op in &mut linked.code {
     use Instruction::{
-      Alloc, AssertEq, Binary, Branch, Call, Copy, Guard, Hint, Load, MutPtrEq,
-      Neg, PtrEq, Read, Ret, Store, Write,
+      Alloc, AllocSlice, AssertEq, Binary, Branch, Call, Copy, Guard, Hint,
+      Load, MutPtrEq, Neg, PtrEq, Read, Ret, SliceLen, SliceRead, SliceSub,
+      SliceWrite, Store, Write,
     };
     match op {
       Copy { dest, source } => {
@@ -874,6 +946,25 @@ fn link_registers<B: FieldBackend>(
       Write { pointer, values, .. } => {
         read(pointer);
         values.iter_mut().for_each(read);
+      },
+      AllocSlice { init, len, .. } => {
+        init.iter_mut().for_each(read);
+        read(len);
+      },
+      SliceLen { slice, .. } => slice.iter_mut().for_each(read),
+      SliceRead { slice, index, .. } => {
+        slice.iter_mut().for_each(read);
+        read(index);
+      },
+      SliceWrite { slice, index, values, .. } => {
+        slice.iter_mut().for_each(read);
+        read(index);
+        values.iter_mut().for_each(read);
+      },
+      SliceSub { slice, start, len, .. } => {
+        slice.iter_mut().for_each(read);
+        read(start);
+        read(len);
       },
       Hint { key, .. } => key.iter_mut().for_each(read),
       AssertEq { left, right, .. } => {
@@ -962,7 +1053,10 @@ fn execution_steps<W: Word>(
       ram_type: match &function.code[pc] {
         Instruction::Alloc { r#type, .. }
         | Instruction::Read { r#type, .. }
-        | Instruction::Write { r#type, .. } => {
+        | Instruction::Write { r#type, .. }
+        | Instruction::AllocSlice { r#type, .. }
+        | Instruction::SliceRead { r#type, .. }
+        | Instruction::SliceWrite { r#type, .. } => {
           ram_ids.get(r#type).copied().unwrap_or(usize::MAX)
         },
         _ => usize::MAX,
@@ -1065,28 +1159,42 @@ impl<B: FieldBackend> CheckedProgram<B> {
   pub fn is_mutable(&self, id: usize) -> bool {
     self.is_mutable.get(id).copied().unwrap_or(false)
   }
-  /// Whether function `id` opts out of memoization (`no_memoize == true`),
-  /// recording each call in the append-only push log without `QueryMap` hashing.
-  pub fn no_memoize(&self, id: usize) -> bool {
-    self.no_memoize.get(id).copied().unwrap_or(false)
+  /// Whether the program globally disables function memoization
+  /// (`program.no_memoize == true`), recording every pure function call in the
+  /// append-only push log without `QueryMap` hashing.
+  pub fn no_memoize(&self) -> bool {
+    self.program.no_memoize
   }
   /// Whether function `id` uses the append-only push log instead of `QueryMap`
-  /// (`is_mutable(id) || no_memoize(id)`).
+  /// (`is_mutable(id) || (id < num_functions && no_memoize())`).
   pub fn uses_push_log(&self, id: usize) -> bool {
-    self.is_mutable(id) || self.no_memoize(id)
+    self.is_mutable(id)
+      || (id < self.program.functions.len() && self.program.no_memoize)
   }
   /// Whether any function in the checked program is mutable.
   pub fn has_mutable_functions(&self) -> bool {
     self.has_mutable_functions
   }
   /// Whether any function in the checked program uses the append-only push log
-  /// (`is_mutable || no_memoize`).
+  /// (`program.no_memoize || any(f.is_mutable)`).
   pub fn has_push_log_functions(&self) -> bool {
     self.has_push_log_functions
   }
-  /// Sorted unique mutable RAM payload widths referenced by `Alloc`/`Read`/`Write`.
+  /// Sorted unique mutable RAM payload widths referenced by `Alloc`/`Read`/
+  /// `Write`/`AllocSlice`/`SliceRead`/`SliceWrite`.
   pub fn ram_widths(&self) -> &[usize] {
     &self.ram_widths
+  }
+  /// Sorted unique mutable slice element widths referenced by `AllocSlice`
+  /// (each gets a `<SLICE_INIT:w>` chip in `MutableStarkBackend`).
+  pub fn slice_widths(&self) -> &[usize] {
+    &self.slice_widths
+  }
+  /// Whether any function contains a `SliceSub` instruction (which requires
+  /// `<RANGE16>` bounds checks even if the function is pure).
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  pub(crate) fn has_slice_sub(&self) -> bool {
+    self.has_slice_sub
   }
   /// Sorted unique immutable ROM payload widths referenced by `Store`/`Load`.
   pub fn rom_widths(&self) -> Vec<usize> {
@@ -1269,13 +1377,12 @@ impl<W: Word> Program<W> {
     }
     let is_mutable: Vec<bool> =
       self.functions.iter().map(|f| f.is_mutable).collect();
-    let no_memoize: Vec<bool> =
-      self.functions.iter().map(|f| f.no_memoize).collect();
     let has_mutable_functions = is_mutable.iter().any(|&m| m);
-    let has_push_log_functions =
-      has_mutable_functions || no_memoize.iter().any(|&nm| nm);
+    let has_push_log_functions = has_mutable_functions || self.no_memoize;
     let mut memory_layouts = HashMap::new();
     let mut ram_layouts = HashMap::new();
+    let mut slice_width_set = HashSet::new();
+    let mut has_slice_sub = false;
     for (id, function) in self.functions.iter().enumerate() {
       check_function(
         function,
@@ -1288,6 +1395,8 @@ impl<W: Word> Program<W> {
         backend,
         &mut memory_layouts,
         &mut ram_layouts,
+        &mut slice_width_set,
+        &mut has_slice_sub,
       )
       .map_err(|e| format!("{}: {e}", function.name))?;
     }
@@ -1316,6 +1425,8 @@ impl<W: Word> Program<W> {
       ram_types.iter().map(|(_, layout)| layout.width()).collect();
     ram_widths.sort_unstable();
     ram_widths.dedup();
+    let mut slice_widths: Vec<usize> = slice_width_set.into_iter().collect();
+    slice_widths.sort_unstable();
     let output_needs_check: Vec<bool> =
       outputs.iter().map(Layout::has_shape_checks).collect();
     let packable = backend.try_to_u64(backend.neg(backend.one())).is_ok();
@@ -1381,7 +1492,6 @@ impl<W: Word> Program<W> {
           .map(|op| op.map_constants(|v| backend.from_word(v)))
           .collect(),
         is_mutable: f.is_mutable,
-        no_memoize: f.no_memoize,
       })
       .collect();
     Ok(CheckedProgram {
@@ -1396,8 +1506,9 @@ impl<W: Word> Program<W> {
       ram_types,
       ram_needs_check,
       ram_widths,
+      slice_widths,
+      has_slice_sub,
       is_mutable,
-      no_memoize,
       has_mutable_functions,
       has_push_log_functions,
       output_needs_check,
@@ -1470,11 +1581,15 @@ fn constant_divisions<B: FieldBackend>(
       | Instruction::Store { dest, .. }
       | Instruction::PtrEq { dest, .. }
       | Instruction::Alloc { dest, .. }
-      | Instruction::MutPtrEq { dest, .. } => writes.push((*dest, None)),
+      | Instruction::MutPtrEq { dest, .. }
+      | Instruction::SliceLen { dest, .. } => writes.push((*dest, None)),
       Instruction::Call { dest, .. }
       | Instruction::Load { dest, .. }
       | Instruction::Read { dest, .. }
-      | Instruction::Hint { dest, .. } => {
+      | Instruction::Hint { dest, .. }
+      | Instruction::AllocSlice { dest, .. }
+      | Instruction::SliceRead { dest, .. }
+      | Instruction::SliceSub { dest, .. } => {
         writes.extend(dest.iter().map(|dest| (*dest, None)));
       },
       Instruction::Jump { .. }
@@ -1506,6 +1621,8 @@ fn check_function<B: FieldBackend>(
   field: B,
   layouts: &mut HashMap<Type, Layout>,
   ram_layouts: &mut HashMap<Type, Layout>,
+  slice_widths: &mut HashSet<usize>,
+  has_slice_sub: &mut bool,
 ) -> Result<(), String> {
   let input = input_layout.width();
   if input > f.registers || f.code.is_empty() {
@@ -1531,8 +1648,9 @@ fn check_function<B: FieldBackend>(
     let mut writes: Vec<(usize, bool)> = vec![];
     let mut successors = vec![pc + 1];
     use Instruction::{
-      Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint, Jump,
-      Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
+      Alloc, AllocSlice, AssertEq, Binary, Branch, Call, Copy, Fail, Guard,
+      Hint, Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, SliceLen,
+      SliceRead, SliceSub, SliceWrite, Store, Write,
     };
     match instruction {
       Literal { dest, value } => {
@@ -1656,6 +1774,88 @@ fn check_function<B: FieldBackend>(
         ram_layouts.insert(r#type.clone(), layout);
         reads.push(*pointer);
         reads.extend(values);
+      },
+      AllocSlice { r#type, init, len, dest } => {
+        if !f.is_mutable {
+          return Err(
+            "alloc_slice is only allowed in mutable functions".into(),
+          );
+        }
+        if dest.len() != 2 {
+          return Err("alloc_slice destination width must be 2".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        let width = layout.width();
+        if width != init.len() {
+          return Err("alloc_slice width mismatch".into());
+        }
+        ram_layouts.insert(r#type.clone(), layout);
+        slice_widths.insert(width);
+        reads.extend(init);
+        reads.push(*len);
+        writes.push((dest[0], true));
+        writes.push((dest[1], true));
+      },
+      SliceLen { r#type, slice, dest } => {
+        let _ = r#type.layout(enums, &mut vec![])?;
+        if slice.len() != 2 {
+          return Err("slice_len slice width must be 2".into());
+        }
+        reads.extend(slice);
+        writes.push((*dest, false));
+      },
+      SliceRead { r#type, slice, index, dest } => {
+        if !f.is_mutable {
+          return Err("slice_read is only allowed in mutable functions".into());
+        }
+        if slice.len() != 2 {
+          return Err("slice_read slice width must be 2".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        if layout.width() != dest.len() {
+          return Err("slice_read width mismatch".into());
+        }
+        let mut read_mut = Vec::with_capacity(dest.len());
+        layout.mut_ptr_words(&mut read_mut);
+        ram_layouts.insert(r#type.clone(), layout);
+        reads.extend(slice);
+        reads.push(*index);
+        for (&d, &is_m) in dest.iter().zip(&read_mut) {
+          writes.push((d, is_m));
+        }
+      },
+      SliceWrite { r#type, slice, index, values } => {
+        if !f.is_mutable {
+          return Err(
+            "slice_write is only allowed in mutable functions".into(),
+          );
+        }
+        if slice.len() != 2 {
+          return Err("slice_write slice width must be 2".into());
+        }
+        let layout = r#type.layout(enums, &mut vec![])?;
+        if layout.width() != values.len() {
+          return Err("slice_write width mismatch".into());
+        }
+        ram_layouts.insert(r#type.clone(), layout);
+        reads.extend(slice);
+        reads.push(*index);
+        reads.extend(values);
+      },
+      SliceSub { r#type, slice, start, len, dest } => {
+        let _ = r#type.layout(enums, &mut vec![])?;
+        if slice.len() != 2 {
+          return Err("slice_sub slice width must be 2".into());
+        }
+        if dest.len() != 2 {
+          return Err("slice_sub destination width must be 2".into());
+        }
+        *has_slice_sub = true;
+        reads.extend(slice);
+        reads.push(*start);
+        reads.push(*len);
+        writes.push((dest[0], true));
+        writes.push((dest[1], true));
       },
       Hint { r#type, key_type, key, dest, .. } => {
         let layout = r#type.layout(enums, &mut vec![])?;
