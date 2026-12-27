@@ -156,7 +156,7 @@ pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
 /// Fallback canonical 64-byte `B2M16` content-addressed Ixon hash of
 /// `IxCCAiur.IxVM.verify` (Ix 0.6.0 native `B2M16` cutover).
 pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
-  "d7aa6384a0e95092c18a314607a4aa73b41c24eb201891a642271972ea80362b1b88c10a200d1b7872376bd0edff3725d89d2e2a70c1c04f2a53113fd2cc067e";
+  "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f";
 
 /// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
 /// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.
