@@ -1879,9 +1879,9 @@ private def pushNatCandsProofQueueLoop (cands : Array (IxAddr × IxAddr)) :
 
 private def extraPairLt (a b : IxAddr × CId) : Bool := cmpAddr a.1 b.1 == .lt
 
-private def handleReadConsts (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageReadConstsRun (req : ByteArray) : ByteArray :=
   match decodeHintsOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let rootAddrs := pushRootAddrsLoop inp.namedRoots inp.namedRoots.size 0 (Array.mkEmpty inp.namedRoots.size)
     let pinned := pinnedAddressesFast inp.pins
@@ -1895,7 +1895,7 @@ private def handleReadConsts (req : ByteArray) : Except (UInt8 × String) (Strin
     let eqnGroups := buildEqnGroups eqns
     let initRead : Array (Option ReadSlot) := Array.replicate inp.consts.size none
     match reachLoopFast inp.rawData inp.consts eqnGroups 4294967296 0 initQueue initRead with
-    | .error e => .error (1, e)
+    | .error e => encodeError 1 e
     | .ok readArr =>
       let initLayout : FastLayout :=
         { refs := #[], addrs := #[], items := #[], sources := #[],
@@ -1907,7 +1907,7 @@ private def handleReadConsts (req : ByteArray) : Except (UInt8 × String) (Strin
         else (msort extraPairLt layout.extraByAddr.toList).toArray
       match checkProjectionsLoop inp.rawData inp.consts layout.constToCId extraSorted
           layout.projections layout.projections.size 0 with
-      | .error e => .error (1, e)
+      | .error e => encodeError 1 e
       | .ok () =>
         let dummyCtx : ConvCtx :=
           { rawData := inp.rawData, blobs := inp.blobs,
@@ -1915,11 +1915,11 @@ private def handleReadConsts (req : ByteArray) : Except (UInt8 × String) (Strin
         match convItemsLoop inp.rawData inp.blobs inp.consts layout extraSorted
             layout.items.size 0 none dummyCtx (FastShareTable.mkEmpty 0)
             (Array.mkEmpty layout.items.size) .leaf with
-        | .error e => .error (1, e)
+        | .error e => encodeError 1 e
         | .ok (constEntries, byStatement) =>
           match resolveRootsOutLoop inp.rawData inp.consts layout.constToCId extraSorted
               rootAddrs rootAddrs.size 0 (Array.mkEmpty rootAddrs.size) with
-          | .error e => .error (1, e)
+          | .error e => encodeError 1 e
           | .ok rootIds =>
             let known := buildKnownFast inp.rawData inp.consts layout.constToCId extraSorted inp.pins
             let p : Program :=
@@ -1938,11 +1938,6 @@ private def handleReadConsts (req : ByteArray) : Except (UInt8 × String) (Strin
                 proposals := inp.proposals
                 program := p }
             let payload := encodeIngressOut out
-            .ok (s!"readConsts: consts={p.size} wire={payload.size}B", payload)
-
-def stageReadConstsRun (req : ByteArray) : ByteArray :=
-  match handleReadConsts req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+            encodeResponse 0 s!"readConsts: consts={p.size} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageReadConsts

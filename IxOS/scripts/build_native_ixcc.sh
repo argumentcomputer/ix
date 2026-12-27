@@ -366,15 +366,19 @@ if [[ "$BOOTSTRAP" -eq 1 ]]; then
     echo ""
     echo "=== 7. TRUE STAGE 1 -> STAGE 2 -> STAGE 3 SELF-HOSTING BOOTSTRAP (ZERO LEAN, ZERO LIBC!) ==="
     BOOT_DIR="$BUILD/bootstrap"
+    rm -rf "$BOOT_DIR"
     mkdir -p "$BOOT_DIR"
 
     run_self_stage() {
         local compiler="$1"
         local label="$2"
         local prefix="$3"
-        echo "  --- ${label}: compiling all ${NUM_STAGES} stages in parallel with ${compiler} ---"
+        local max_jobs="${IXCC_BOOTSTRAP_JOBS:-8}"
+        echo "  --- ${label}: compiling all ${NUM_STAGES} stages (up to ${max_jobs} concurrent) with ${compiler} ---"
         local t_all0="$(date +%s)"
         local pids=()
+        local running=0
+        local fail=0
         for ((i = 0; i < NUM_STAGES; i++)); do
             local sname="${STAGE_NAMES[$i]}"
             local sroot="${STAGE_ROOTS[$i]}"
@@ -393,8 +397,14 @@ if [[ "$BOOTSTRAP" -eq 1 ]]; then
                 cat "$BOOT_DIR/${prefix}_stage${i}.log" | sed 's/^/      /'
             ) &
             pids+=($!)
+            running=$((running + 1))
+            if [[ "$running" -ge "$max_jobs" ]]; then
+                if ! wait -n; then
+                    fail=1
+                fi
+                running=$((running - 1))
+            fi
         done
-        local fail=0
         for pid in "${pids[@]}"; do
             if ! wait "$pid"; then
                 fail=1

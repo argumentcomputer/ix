@@ -1641,13 +1641,13 @@ private def listPropsToArrLoop : List Proposal → Array Proposal → Array Prop
 
 /-! ## Entry Point -/
 
-private def handleAutoHints (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageAutoHintsRun (req : ByteArray) : ByteArray :=
   match decodeDecodedEnvOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let plainRcOnly := (inp.flags &&& 0x08) != 0
     match pinsOfBinding inp.rawData inp.consts inp.binding with
-    | .error e => .error (1, e)
+    | .error e => encodeError 1 e
     | .ok pins =>
       let chosen := inp.resolvedRoots
       let (names, namedRoots) := buildRootNamesLoop chosen chosen.size 0 [] (Array.mkEmpty chosen.size)
@@ -1670,11 +1670,6 @@ private def handleAutoHints (req : ByteArray) : Except (UInt8 × String) (String
           blobs := inp.blobs, consts := inp.consts,
           rawData := inp.rawData, rawOff := inp.rawOff, rawLen := inp.rawLen }
       let payload := encodeHintsOut out
-      .ok (s!"autoHints: props={proposals.size} natCands={natCands.size} wire={payload.size}B", payload)
-
-def stageAutoHintsRun (req : ByteArray) : ByteArray :=
-  match handleAutoHints req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+      encodeResponse 0 s!"autoHints: props={proposals.size} natCands={natCands.size} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageAutoHints

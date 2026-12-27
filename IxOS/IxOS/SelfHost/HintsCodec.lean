@@ -306,7 +306,7 @@ private def rPinsFlat (b : ByteArray) (off : Nat) : RRes Pins :=
           wordOps, arrayMk, listNil, listCons, prodMk, stringOfByteArray, byteArrayMk } o25
 
 private def wProposalFlat (w : WBuf) (pr : Proposal) : WBuf :=
-  let w := V3EnvCodec.wAddr (w.push (propKindCode pr.kind)) pr.subject
+  let w := V3EnvCodec.wAddr (wU8 w (propKindCode pr.kind)) pr.subject
   let w := wOptAddr w pr.theorem?
   let w := wOptAddr w pr.target?
   let w := wOptNat64 w pr.arity?
@@ -380,7 +380,7 @@ private def rAddrPairsLoop (b : ByteArray) (off : Nat) :
 
 private def wNatRepEqnsLoop (w : WBuf) : List (ArrayOp × Nat) → WBuf
   | [] => w
-  | (op, n) :: rest => wNatRepEqnsLoop (wNat64 (w.push (arrayOpCodeFlat op)) n) rest
+  | (op, n) :: rest => wNatRepEqnsLoop (wNat64 (wU8 w (arrayOpCodeFlat op)) n) rest
 
 private def rNatRepEqnsLoop (b : ByteArray) (off : Nat) :
     Nat → List (ArrayOp × Nat) → RRes (List (ArrayOp × Nat))
@@ -392,7 +392,7 @@ private def rNatRepEqnsLoop (b : ByteArray) (off : Nat) :
         | .err e => .err e | .ok n o2 => rNatRepEqnsLoop b o2 rem ((op, n) :: acc)
 
 def encodeHintsOut (o : HintsOut) : ByteArray :=
-  let w := wEmpty 262144
+  let w := wEmpty (o.rawLen + 262144)
   let w := wU8 w o.cmd
   let w := wU8 w o.flags
   let w := wBytes w o.packTail
@@ -403,8 +403,11 @@ def encodeHintsOut (o : HintsOut) : ByteArray :=
   let w := wAddrPairsLoop o.natCands o.natCands.size 0 (wNat64 w o.natCands.size)
   let w := wNatRepEqnsLoop (wNat64 w o.natRepEqns.length) o.natRepEqns
   let w := wNat64 w o.rawLen
-  let (w, prev1) := wSpans w o.rawOff o.blobs
-  let (w, _) := wSpans w prev1 o.consts
+  let w := wSpans w o.rawOff o.blobs
+  let prev1 :=
+    if o.blobs.isEmpty then o.rawOff
+    else let last := o.blobs.back!; last.dataOff + last.dataLen
+  let w := wSpans w prev1 o.consts
   appendRawSlice w o.rawData o.rawOff o.rawLen
 
 def decodeHintsOut (b : ByteArray) : Except String HintsOut :=

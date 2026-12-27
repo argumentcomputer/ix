@@ -211,8 +211,8 @@ def getAnonymousEnvClean (maxEntries : Nat := 16384)
     (IxCC.Src.AddrMap.empty : IxCC.Src.AddrMap ByteArray)
   return { consts, blobs, root, main, assumptions, hints, metadata, binding }
 
-def decodeAnonymousEnvClean (bytes : ByteArray) (maxBytes : Nat := 128 * 1024 * 1024)
-    (maxEntries : Nat := 200000) (maxObjectBytes : Nat := 1024 * 1024) :
+def decodeAnonymousEnvClean (bytes : ByteArray) (maxBytes : Nat := 256 * 1024 * 1024)
+    (maxEntries : Nat := 400000) (maxObjectBytes : Nat := 4 * 1024 * 1024) :
     Except String V3Env := do
   if bytes.size > maxBytes then throw "ixon-v4: environment byte budget exceeded"
   _root_.Ixon.runGetExact (getAnonymousEnvClean maxEntries maxObjectBytes) bytes

@@ -49,12 +49,16 @@ private def natLimbsLoop : Nat → Nat → List UInt64 → List UInt64
 
 private def two63 : Nat := 1 <<< 63
 
+private def wU64ListElems (w : WBuf) : List UInt64 → WBuf
+  | [] => w
+  | x :: rest => wU64ListElems (wU64 w x) rest
+
 def wBigNat (w : WBuf) (n : Nat) : WBuf :=
   if n < two63 then
     wVarU64 (w.push 0) (UInt64.ofNat n)
   else
     let limbs := natLimbsLoop 1024 n []
-    wList wU64 (w.push 1) limbs
+    wU64ListElems (wNat64 (w.push 1) limbs.length) limbs
 
 private def limbsToNatRev : List UInt64 → Nat → Nat
   | [], acc => acc
@@ -209,7 +213,7 @@ def rLit (b : ByteArray) (off : Nat) : RRes Lit :=
     | .ok s o1 => .ok (.str s) o1
   | .ok t _ => .err s!"lam: bad lit tag {t}"
 
-def wBinderMode (w : WBuf) (m : BinderMode) : WBuf := w.push m.toCode
+def wBinderMode (w : WBuf) (m : BinderMode) : WBuf := wU8 w m.toCode
 def rBinderMode (b : ByteArray) (off : Nat) : RRes BinderMode :=
   match rU8 b off with
   | .err e => .err e
@@ -218,7 +222,7 @@ def rBinderMode (b : ByteArray) (off : Nat) : RRes BinderMode :=
     | some m => .ok m o
     | none => .err s!"lam: bad binderMode {c}"
 
-def wResultMode (w : WBuf) (m : ResultMode) : WBuf := w.push m.toCode
+def wResultMode (w : WBuf) (m : ResultMode) : WBuf := wU8 w m.toCode
 def rResultMode (b : ByteArray) (off : Nat) : RRes ResultMode :=
   match rU8 b off with
   | .err e => .err e
@@ -227,7 +231,7 @@ def rResultMode (b : ByteArray) (off : Nat) : RRes ResultMode :=
     | some m => .ok m o
     | none => .err s!"lam: bad resultMode {c}"
 
-def wLetMode (w : WBuf) (m : LetMode) : WBuf := w.push m.toCode
+def wLetMode (w : WBuf) (m : LetMode) : WBuf := wU8 w m.toCode
 def rLetMode (b : ByteArray) (off : Nat) : RRes LetMode :=
   match rU8 b off with
   | .err e => .err e

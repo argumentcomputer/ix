@@ -50,29 +50,129 @@ def readU64LE (b : ByteArray) (off : Nat) : Option UInt64 :=
           ((b.get! (off + 7)).toUInt64 <<< 56))
   else none
 
-private def pushBytesLoop (bs : ByteArray) : Nat → Nat → ByteArray → ByteArray
+abbrev WBuf := ByteArray
+
+/-- Allocate an empty `WBuf` with non-zero capacity argument (`cap + 1`) so `Array.emptyWithCapacity`
+erases to `arrEmpty (cap + 1)` instead of `ByteArray.emptyWithCapacity`'s `arrEmpty 0`.
+This prevents ANF CSE from merging `WBuf` roots with boxed `#[]` (`arrEmpty 0`) and keeps
+`WBuf` statically `.packed .w8` (`0x7F02`, 512 MiB max) even when `FirOpt` is not run. -/
+def wEmpty (cap : Nat := 1024) : WBuf :=
+  ByteArray.mk (Array.emptyWithCapacity (cap + 1))
+
+private def pushBytes8 (bs : ByteArray) : Nat → Nat → ByteArray → ByteArray
   | 0, _, w => w
   | rem + 1, i, w =>
-    if h : i < bs.size then pushBytesLoop bs rem (i + 1) (w.push bs[i])
+    if h : i + 7 < bs.size then
+      let w := w.push (bs[i]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 1]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 2]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 3]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 4]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 5]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 6]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 7] &&& 0xFF)
+      pushBytes8 bs rem (i + 8) w
     else w
 
-/-- Linear-time in-place byte-array append (avoids `ByteArray.copySlice` reallocation). -/
+private def pushBytesTail (bs : ByteArray) : Nat → Nat → ByteArray → ByteArray
+  | 0, _, w => w
+  | rem + 1, i, w =>
+    if h : i < bs.size then pushBytesTail bs rem (i + 1) (w.push (bs[i] &&& 0xFF))
+    else w
+
+private def pushBytesChunks (bs : ByteArray) : Nat → Nat → ByteArray → ByteArray
+  | 0, _, w => w
+  | chunks + 1, i, w =>
+    pushBytesChunks bs chunks (i + 16384) (pushBytes8 bs 2048 i w)
+
+/-- Append slice `bs[off .. off + len)` into `w`, keeping `w` statically `.packed .w8` (`0x7F02`).
+2-level chunked (16 KiB outer / 8-byte unrolled inner) so call depth stays `< 35K` even at 512 MiB
+without borrow-based tail-call elimination. -/
+def wAppendSlice (w bs : ByteArray) (off len : Nat) : ByteArray :=
+  let avail :=
+    if off < bs.size then
+      let maxLen := bs.size - off
+      if len ≤ maxLen then len else maxLen
+    else 0
+  let chunks := avail / 16384
+  let rem := avail % 16384
+  let w1 := pushBytesChunks bs chunks off w
+  let off1 := off + chunks * 16384
+  let n8 := rem / 8
+  let w2 := pushBytes8 bs n8 off1 w1
+  pushBytesTail bs (rem % 8) (off1 + n8 * 8) w2
+
+/-- Linear-time in-place byte-array append (avoids `ByteArray.copySlice` reallocation and
+keeps `w` statically `.packed .w8` (`0x7F02`, 512 MiB max) even when `bs` is boxed `0x7F01`). -/
 def wAppend (w bs : ByteArray) : ByteArray :=
-  pushBytesLoop bs bs.size 0 w
+  wAppendSlice w bs 0 bs.size
+
+/-- Alpha-distinct from both `pushBytes*` (`(bs, rem, i, w)`) and `copyPayload*`
+(`(w, bs, i, rem)`) so Ixon content-addressing never merges the boxed-input response message copy
+with the packed-input payload copy. -/
+private def copyMsgLoop (i : Nat) (bs : ByteArray) (w : ByteArray) : Nat → ByteArray
+  | 0 => w
+  | rem + 1 =>
+    if h : i < bs.size then copyMsgLoop (i + 1) bs (w.push (bs[i] &&& 0xFF)) rem
+    else w
+
+/-- Alpha-distinct from `pushBytes*` and `copyMsgLoop` (parameter order `(w, bs, i, rem)`),
+called ONLY on packed `payload` so both `payload` and `encodeResponse`'s return `ByteArray` stay
+statically `.packed .w8` (`0x7F02`, 512 MiB max), 2-level chunked for bounded call depth. -/
+private def copyPayload8 (w : ByteArray) (bs : ByteArray) : Nat → Nat → ByteArray
+  | _, 0 => w
+  | i, rem + 1 =>
+    if h : i + 7 < bs.size then
+      let w := w.push (bs[i]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 1]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 2]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 3]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 4]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 5]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 6]'(by omega) &&& 0xFF)
+      let w := w.push (bs[i + 7] &&& 0xFF)
+      copyPayload8 w bs (i + 8) rem
+    else w
+
+private def copyPayloadTail (w : ByteArray) (bs : ByteArray) : Nat → Nat → ByteArray
+  | _, 0 => w
+  | i, rem + 1 =>
+    if h : i < bs.size then copyPayloadTail (w.push (bs[i] &&& 0xFF)) bs (i + 1) rem
+    else w
+
+private def copyPayloadChunks (w : ByteArray) (bs : ByteArray) : Nat → Nat → ByteArray
+  | _, 0 => w
+  | i, chunks + 1 =>
+    copyPayloadChunks (copyPayload8 w bs i 2048) bs (i + 16384) chunks
+
+/-- Encode a payload-free error response (`status`, `msgLen`, `msgBytes`) without touching
+`copyPayload*` or `ByteArray.empty`, keeping `encodeResponse`'s `payload` parameter strictly
+`.packed .w8` (`0x7F02`). -/
+def encodeError (status : UInt8) (msg : String) : ByteArray :=
+  let msgBytes := msg.toUTF8
+  let hdr := pushU32LE
+    ((wEmpty (5 + msgBytes.size)).push (status &&& 0xFF))
+    msgBytes.size
+  copyMsgLoop 0 msgBytes hdr msgBytes.size
 
 def encodeResponse (status : UInt8) (msg : String) (payload : ByteArray) : ByteArray :=
   let msgBytes := msg.toUTF8
-  let hdr := pushU32LE (ByteArray.emptyWithCapacity (5 + msgBytes.size + payload.size) |>.push status)
+  let hdr := pushU32LE
+    ((wEmpty (5 + msgBytes.size + payload.size)).push (status &&& 0xFF))
     msgBytes.size
-  wAppend (wAppend hdr msgBytes) payload
+  let withMsg := copyMsgLoop 0 msgBytes hdr msgBytes.size
+  let avail := payload.size
+  let chunks := avail / 16384
+  let rem := avail % 16384
+  let out1 := copyPayloadChunks withMsg payload 0 chunks
+  let off1 := chunks * 16384
+  let n8 := rem / 8
+  let out2 := copyPayload8 out1 payload off1 n8
+  copyPayloadTail out2 payload (off1 + n8 * 8) (rem % 8)
 
 /-! ## Binary Writer (`WBuf`) -/
 
-abbrev WBuf := ByteArray
-
-def wEmpty (cap : Nat := 1024) : WBuf := ByteArray.emptyWithCapacity cap
-
-def wU8 (w : WBuf) (b : UInt8) : WBuf := w.push b
+def wU8 (w : WBuf) (b : UInt8) : WBuf := w.push (b &&& 0xFF)
 
 def wBool (w : WBuf) (b : Bool) : WBuf := w.push (if b then 1 else 0)
 
