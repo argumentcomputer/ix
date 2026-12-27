@@ -6,14 +6,15 @@ import Aiur.Mutable.Circuit.Compile
 set_option autoImplicit false
 set_option backward.do.legacy false
 
-/-! # End-to-End Size-Class Perceus/FBIP Benchmarks for Mutable Aiur (`IxCCAiur.Mutable.Examples`)
+/-! # End-to-End Full-RC + Leaking Size-Class Perceus/FBIP Benchmarks for Mutable Aiur (`IxCCAiur.Mutable.Examples`)
 
 Concrete `IxCC.Fir.Program` benchmarks compiled end-to-end through `compileFirToMutable`
-(certified dead pure-primitive elimination `dcePurePrimFir` + fail-closed Perceus ownership
-via `IxCC.Own.Plain.checkOwnedAuto` + size-class `lowerOwnPlain` with 3-bucket intrusive free
-lists `CellS/M/L`, non-recursive join-point elimination/inlining, `PrimSpec`'s 8-bit shared
-`u8_pair_in` 64-bit `Nat` / Stage-W1 `WordOp` pure primitives, and `Runtime`'s dynamic
-`MutSlice<Val>` `Array` helpers under global `MutProgram.noMemoize = true`):
+(certified STARK-friendly FIR optimizer `starkFirOpt` + fail-closed Perceus ownership via
+`IxCC.Own.Plain.checkOwnedAuto` + Full-RC leaking size-class `lowerOwnPlain` with 1-constructor
+irrefutable `CellS/M/L` cells, zero free lists / zero `fl` threading, inline `.alloc`,
+non-recursive join-point elimination/inlining, `PrimSpec`'s 8-bit shared `u8_pair_in` 64-bit
+`Nat` / Stage-W1 `WordOp` pure primitives, and `Runtime`'s dynamic `MutSlice<Val>` `Array`
+helpers under global `MutProgram.noMemoize = true`):
 
 1. **Global zero-memoization & zero immutable pointers:** every lowered program sets global
    `prog.noMemoize = true` (preserved through `compileBytecode` as `bc.noMemoize = true` with
@@ -27,45 +28,42 @@ lists `CellS/M/L`, non-recursive join-point elimination/inlining, `PrimSpec`'s 8
    bridge to full `Aiur.Mutable.typecheck`, `Aiur.Mutable.compileBytecode`, and
    `Aiur.Mutable.Circuit.compile` via `typecheck_toField_of_withoutTables` and
    `PrimSpec.primTables_check_toField`.
-3. **3-bucket size-class RAM cell widths:** `freeListsTy` has width 6, `Val` has width 3,
-   `CellS` (arrays + arity 1..2) has width 10, `CellM` (arity 3..5) has width 19, and `CellL`
-   has width 3 when no arity-`≥ 6` constructors exist (22 for arity 6).
+3. **3-bucket Full-RC size-class RAM cell widths:** `Val` has width 3, 1-constructor `CellS`
+   (arrays + arity 1..2, 0 tag columns) has width 9, `CellM` (arity 3..5) has width 18, and
+   `CellL` has width 1 when no arity-`≥ 6` constructors exist (21 for arity 6).
 4. **Benchmark 1 — FBIP in-place list pipeline (`fbipListFir`):**
    - `main0(n)`: `sumList (revList (mapInc (mkList n)))` — Perceus `.reset`/`.reuse` fires in
-     both `mapInc` and `revGo`, keeping `ram.length = n + 1` (1 root 3-bucket free-list tuple
-     cell + `n` small `CellS` nodes of width 10 vs `3*n + 1` without FBIP; 0 new allocations
-     in `mapInc` and `revList`).
-   - `main1(n)`: builds list A, maps `+1` in-place, sums & drops A onto the `.small` intrusive
-     free list, rebuilds list B popping every cell from the free list (0 new allocations),
-     reverses B in-place (0 new allocations), sums & drops B — 4 list constructions in just
-     `n` physical `CellS` cells (`ram.length = n + 1`).
+     both `mapInc` and `revGo`, keeping `ram.length = n` (`n` small `CellS` nodes of width 9
+     vs `3*n` without FBIP; 0 new allocations in `mapInc` and `revList`, no root `fl` cell).
+   - `main1(n)`: builds list A (`n` cells), maps `+1` in-place (0 new allocs), sums & leaks A,
+     rebuilds list B (`n` fresh cells), reverses B in-place (0 new allocs), sums & leaks B —
+     4 logical list constructions in `2*n` physical `CellS` cells (`ram.length = 2*n`).
 5. **Benchmark 2 — Shared vs unique dynamic reuse (`sharedReuseFir`):**
    shares `xs` (`rc = 2`), maps once (dynamic `rc > 1` fallback allocates `n` fresh `CellS`
    cells while decrementing `xs` back to `rc = 1`), maps a second time (dynamic `rc == 1`
-   reuses `xs` in-place), drops both lists onto the `.small` free list, then rebuilds `ws`
-   from the free list — 4 lists in `2*n` physical `CellS` cells (`ram.length = 2*n + 1`).
+   reuses `xs` in-place), sums & leaks both lists, then rebuilds `ws` (`n` fresh cells) —
+   4 lists in `3*n` physical `CellS` cells (`ram.length = 3*n`).
 6. **Benchmark 3 — Pure numeric recursion (`fibFir`):**
    exercises `PrimSpec`'s 64-bit `Nat` helpers (`p_ble`, `p_sub`, `p_add`, 8-bit pair range
-   tables) under global `noMemoize = true` with 0 heap allocations (`ram.length = 1`).
+   tables) under global `noMemoize = true` with 0 heap allocations (`ram.length = 0`).
 7. **Benchmark 4 — `MutSlice<Val>` Dynamic `Array` + 64-Bit `WordOp` FBIP (`fbipArrayFir`):**
    - `main0(n)`: builds an `Array` of `n` entries via `arrEmpty` + loop of `arrPush` (O(1)
      in-place + 2× geometric growth across `cap = 4 → 8`), updates every slot in-place via
      `arrSet` using 64-bit `UInt64` hash mixing (`word .w64 .mul`, `word .w64 .xor`,
      `word .w64 .shiftRight`, `word .w64 .land` with 63-bit constant `0x2545f4914f6cdd1d`),
      reads slots via O(1) `arrGet` + `arrSize`, pops in-place via `arrPop`, and returns the
-     63-bit checksum (`< 2^63`) with 0 extra RAM allocations (`ram.length = 6` for `n = 1..4`,
-     `14` for `n = 5..8`).
+     63-bit checksum (`< 2^63`) with 0 extra RAM allocations (`ram.length = 0` for `n = 0`,
+     `5` for `n = 1..4`, `13` for `n = 5..8`).
    - `main1(n)`: shared vs unique array `arrSet` (`rc = 2` CoW fallback once costing `n + 1`
-     RAM cells followed by `rc = 1` in-place `arrSet` costing 0 RAM cells: `ram.length = 9`
-     for `n = 2`, `11` for `n = 4`, `21` for `n = 6`).
-8. **Benchmark 5 — 3-Size-Class Recycling + Dead `Nat.pow 2 64` DCE + Non-Recursive JP
-   Inlining (`sizeClassDceJpFir`):**
-   exercises all three size-class buckets (`.small` `CellS` width 10, `.medium` `CellM`
-   width 19, `.large` `CellL` width 22), recycles one cell of every class across repeated
-   calls (`ram.length = 4` = 1 root `fl` + 1 `CellS` + 1 `CellM` + 1 `CellL`), verifies
-   certified `dcePurePrimFir` removes a dead `let _ := Nat.pow 2 64` chain that would
-   otherwise trap strict 64-bit `p_pow`, exercises inline `natBeq` + fast `p_xor32`, and
-   eliminates/inlines all 3 non-recursive join points (0 lifted JP functions emitted).
+     RAM cells followed by `rc = 1` in-place `arrSet` costing 0 RAM cells: `ram.length = 0`
+     for `n = 0`, `8` for `n = 2`).
+8. **Benchmark 5 — 3-Size-Class + Dead `Nat.pow 2 64` DCE + Non-Recursive JP Inlining
+   (`sizeClassDceJpFir`):**
+   exercises all three size-class buckets (`.small` `CellS` width 9, `.medium` `CellM`
+   width 18, `.large` `CellL` width 21), verifies `starkFirOpt` deforests all 3 temporary
+   cells and eliminates the dead `let _ := Nat.pow 2 64` chain (`ram.length = 0` across both
+   calls), exercises inline `natBeq` + fast `p_xor32`, and eliminates/inlines all 3
+   non-recursive join points (0 lifted JP functions emitted).
 9. **Rust-compatible Goldilocks v3 `.ixa` + JSON export** (`fbipListBytecode`,
    `fbipListIxaBytes`, `fbipListJson`, `writeFbipFixture`, `fbipArrayBytecode`,
    `fbipArrayIxaBytes`, `fbipArrayJson`, `writeArrayFixture`) and certified
@@ -219,9 +217,8 @@ def fnFbipMain0 : Fun :=
           (.bind 3 (.call 3 [.var 2])
             (.tcall 4 [.var 3]))) }
 
-/-- `f6(n)`: build list A = `mkList n`, map `+1` in-place, sum & drop A (pushing all `n` cells
-onto the `.small` free list), rebuild list B = `mkList n` (popping all `n` cells from the free
-list), reverse B in-place, sum & drop B, and return `sumA + sumB`. -/
+/-- `f6(n)`: build list A = `mkList n`, map `+1` in-place, sum & leak A, rebuild list B = `mkList n`,
+reverse B in-place, sum & leak B, and return `sumA + sumB`. -/
 def fnFbipMain1 : Fun :=
   { key := .const 6 []
     params := [(0, .tobj)]
@@ -258,8 +255,8 @@ def fbipListFir : Program :=
 2. `ys = mapInc xs` (`xs` shared with `rc = 2` → dynamic fallback allocates `n` fresh cells and
    decrements `xs` back to `rc = 1`)
 3. `zs = mapInc xs` (`xs` now unique with `rc = 1` → dynamic reuse overwrites `xs` in-place!)
-4. `sumList ys`, `sumList zs` (both push all `2*n` cells onto the `.small` free list)
-5. `ws = mkList n` (pops `n` cells from the free list with 0 new allocations)
+4. `sumList ys`, `sumList zs` (leaks both lists after summing)
+5. `ws = mkList n` (`n` fresh `CellS` cells)
 6. returns `sumList ys + sumList zs + sumList ws`. -/
 def fnSharedReuseMain : Fun :=
   { key := .const 3 []
@@ -501,9 +498,8 @@ def fnSizeClassStep : Fun :=
         .mk kBoolFalse (.jmp 2 [.var 0])
       ] none }
 
-/-- `f1(x)` (`main0`): calls `f0(x)` and `f0(x + 1)` sequentially so the second call pops all
-3 cells (`.small` `CellS`, `.medium` `CellM`, `.large` `CellL`) back from the 3-bucket free
-list with 0 new RAM allocations (`ram.length = 4` = 1 root `fl` + 1 `CellS` + 1 `CellM` + 1 `CellL`). -/
+/-- `f1(x)` (`main0`): calls `f0(x)` and `f0(x + 1)` sequentially (`starkFirOpt` deforests all
+3 temporary cells across both calls, leaving `ram.length = 0`). -/
 def fnSizeClassMain : Fun :=
   { key := .const 1 []
     params := [(0, .tobj)]
@@ -724,19 +720,19 @@ def compileCircuitFast (prog : MutProgram Nat) :
 /-! ## Concrete `#guard` Checks — Size-Class RAM Layout Widths -/
 
 private def sizeClassWidthsCheck : Except String (List Nat × List Nat) := do
-  let wShared := [freeListsTy, valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
+  let wShared := [valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
     ((repEnums sharedCtors).layout ty).map (·.width)
-  let w3 := [freeListsTy, valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
+  let w3 := [valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
     ((repEnums sizeClassCtors).layout ty).map (·.width)
   match wShared, w3 with
   | .ok a, .ok b => pure (a, b)
   | .error e, _ => throw s!"shared layout error: {repr e}"
   | _, .error e => throw s!"sizeClass layout error: {repr e}"
 
--- [freeListsTy, Val, CellS, CellM, CellL]:
---   no large ctors (`sharedCtors`): [6, 3, 10, 19, 3]
---   with arity-6 Hex (`sizeClassCtors`): [6, 3, 10, 19, 22]
-#guard sizeClassWidthsCheck == .ok ([6, 3, 10, 19, 3], [6, 3, 10, 19, 22])
+-- [Val, CellS, CellM, CellL] (1-ctor irrefutable cells, 0 tag columns, zero free lists):
+--   no large ctors (`sharedCtors`): [3, 9, 18, 1]
+--   with arity-6 Hex (`sizeClassCtors`): [3, 9, 18, 21]
+#guard sizeClassWidthsCheck == .ok ([3, 9, 18, 1], [3, 9, 18, 21])
 
 /-! ## Concrete `#guard` Checks — Benchmark 1 (`fbipListFir`) -/
 
@@ -761,16 +757,16 @@ private def fbipListSuiteCheck :
   let m1_8 ← runCheckedEntry fp hints 1 [8] 20000
   return ([mapIncFbip, revGoFbip, noMemo, noImmPtrs, circuitOk], (m0_5, m0_8, m1_5, m1_8))
 
--- main0(5): output = 20, heap = 0, ram = 6 (1 root fl + 5 CellS nodes vs 16 without FBIP)
--- main0(8): output = 44, heap = 0, ram = 9 (1 root fl + 8 CellS nodes vs 25 without FBIP)
--- main1(5): output = 35, heap = 0, ram = 6 (4 list lifetimes/transforms in 5 physical CellS cells)
--- main1(8): output = 80, heap = 0, ram = 9 (32 logical Cons nodes in 8 physical CellS cells)
+-- main0(5): output = 20, heap = 0, ram = 5  (5 CellS nodes reused in-place vs 15 without FBIP)
+-- main0(8): output = 44, heap = 0, ram = 8  (8 CellS nodes reused in-place vs 24 without FBIP)
+-- main1(5): output = 35, heap = 0, ram = 10 (5 cells for A + 5 fresh cells for B; map & rev in-place)
+-- main1(8): output = 80, heap = 0, ram = 16 (8 cells for A + 8 fresh cells for B; map & rev in-place)
 #guard fbipListSuiteCheck == .ok (
   [true, true, true, true, true],
-  ( { output := 20, heapLen := 0, ramLen := 6 },
-    { output := 44, heapLen := 0, ramLen := 9 },
-    { output := 35, heapLen := 0, ramLen := 6 },
-    { output := 80, heapLen := 0, ramLen := 9 } )
+  ( { output := 20, heapLen := 0, ramLen := 5 },
+    { output := 44, heapLen := 0, ramLen := 8 },
+    { output := 35, heapLen := 0, ramLen := 10 },
+    { output := 80, heapLen := 0, ramLen := 16 } )
 )
 
 /-! ## Concrete `#guard` Checks — Benchmark 2 (`sharedReuseFir`) -/
@@ -786,8 +782,8 @@ private def sharedReuseSuiteCheck : Except String (Bool × Bool × RunMetrics) :
   let m ← runCheckedEntry fp (PrimSpec.primHints fp.enums) 0 [4] 20000
   return (mapIncDynFbip, circuitOk, m)
 
--- n = 4: sum ys = 14, sum zs = 14, sum ws = 10 -> total = 38; heap = 0; ram = 9 (1 root + 2*4 CellS)
-#guard sharedReuseSuiteCheck == .ok (true, true, { output := 38, heapLen := 0, ramLen := 9 })
+-- n = 4: sum ys = 14, sum zs = 14, sum ws = 10 -> total = 38; heap = 0; ram = 12 (xs + ys + ws; zs reuses xs in-place)
+#guard sharedReuseSuiteCheck == .ok (true, true, { output := 38, heapLen := 0, ramLen := 12 })
 
 /-! ## Concrete `#guard` Checks — Benchmark 3 (`fibFir`) -/
 
@@ -801,11 +797,11 @@ private def fibSuiteCheck : Except String (Bool × RunMetrics × RunMetrics) := 
   let f7 ← runCheckedEntry fp hints 0 [7] 20000
   return (circuitOk, f5, f7)
 
--- fib(5) = 5, fib(7) = 13, heap = 0, ram = 1 (only the root fl cell, 0 heap object allocations)
+-- fib(5) = 5, fib(7) = 13, heap = 0, ram = 0 (zero RAM allocations)
 #guard fibSuiteCheck == .ok (
   true,
-  { output := 5, heapLen := 0, ramLen := 1 },
-  { output := 13, heapLen := 0, ramLen := 1 }
+  { output := 5, heapLen := 0, ramLen := 0 },
+  { output := 13, heapLen := 0, ramLen := 0 }
 )
 
 /-! ## Concrete `#guard` Checks — Benchmark 4 (`fbipArrayFir`) -/
@@ -838,14 +834,14 @@ private def fbipArraySuiteCheck :
     metrics := metrics ++ [(m.heapLen, m.ramLen)]
   return ([noMemo, noImmPtrs, hasArrOps, mixArrOwnsParam0, circuitOk], metrics)
 
--- main0(0): ram = 1  (root fl only; Arr0)
--- main0(1): ram = 6  (1 root fl + 1 CellS + 4-slot initial slice; 0 allocs in mixArr/pop)
--- main0(5): ram = 14 (1 root fl + 1 CellS + 4-slot + 8-slot 2× growth; 0 allocs in mixArr/pop)
--- main1(0): ram = 1  (root fl only; Arr0)
--- main1(2): ram = 9  (6 + 2-slot CoW clone + 1 CellS; rc=2 CoW once, rc=1 in-place)
+-- main0(0): ram = 0  (Arr0; zero RAM allocations)
+-- main0(1): ram = 5  (1 CellS + 4-slot initial slice; 0 allocs in mixArr/pop)
+-- main0(5): ram = 13 (1 CellS + 4-slot + 8-slot 2× growth; 0 allocs in mixArr/pop)
+-- main1(0): ram = 0  (Arr0; zero RAM allocations)
+-- main1(2): ram = 8  (5 + 2-slot CoW clone + 1 CellS; rc=2 CoW once, rc=1 in-place)
 #guard fbipArraySuiteCheck == .ok (
   [true, true, true, true, true],
-  [(0, 1), (0, 6), (0, 14), (0, 1), (0, 9)]
+  [(0, 0), (0, 5), (0, 13), (0, 0), (0, 8)]
 )
 
 /-! ## Concrete `#guard` Checks — Benchmark 5 (`sizeClassDceJpFir`) -/
@@ -869,12 +865,12 @@ private def sizeClassDceJpSuiteCheck :
     throw s!"sizeClassDceJp mismatch: mut=({m0.output}, {m10.output}), fir=({f0}, {f10})"
   return ([noLiftedJps, hasLarge6, noImmPtrs, circuitOk], m0, m10)
 
--- main0(0)  = 114, heap = 0, ram = 1 (root fl only: starkFirOpt deforests all 3 temp cells!)
--- main0(10) = 34,  heap = 0, ram = 1 (zero heap allocations across both calls)
+-- main0(0)  = 114, heap = 0, ram = 0 (starkFirOpt deforests all 3 temp cells!)
+-- main0(10) = 34,  heap = 0, ram = 0 (zero RAM allocations across both calls)
 #guard sizeClassDceJpSuiteCheck == .ok (
   [true, true, true, true],
-  { output := 114, heapLen := 0, ramLen := 1 },
-  { output := 34, heapLen := 0, ramLen := 1 }
+  { output := 114, heapLen := 0, ramLen := 0 },
+  { output := 34, heapLen := 0, ramLen := 0 }
 )
 
 /-! ## Bytecode, `.ixa`, JSON Export & Fixture Writers -/

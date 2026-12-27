@@ -1454,10 +1454,10 @@ fn main() {{
 
   // 3. Real Lean-exported ixcc_fbip_list.ixa (PrimeField + Goldilocks).
   let list_cases = [
-    ("main0", 5u64, 20u64, 6usize),
-    ("main0", 8u64, 44u64, 9usize),
-    ("main1", 5u64, 35u64, 6usize),
-    ("main1", 8u64, 80u64, 9usize),
+    ("main0", 5u64, 20u64, 5usize),
+    ("main0", 8u64, 44u64, 8usize),
+    ("main1", 5u64, 35u64, 10usize),
+    ("main1", 8u64, 80u64, 16usize),
   ];
   check_fbip_fixture::<_, IxccFbipList>(
     &fixtures,
@@ -1474,14 +1474,14 @@ fn main() {{
 
   // 4. Real Lean-exported ixcc_fbip_array.ixa (PrimeField + Goldilocks).
   let array_cases = [
-    ("main0", 0u64, 0u64, 1usize),
-    ("main0", 1u64, 8_127_964_987_469_403_345u64, 6usize),
-    ("main0", 4u64, 1_944_323_620_504_734_340u64, 6usize),
-    ("main0", 6u64, 425_461_055_186_793_640u64, 14usize),
-    ("main1", 0u64, 0u64, 1usize),
-    ("main1", 1u64, 2_230_704_212_436_683_194u64, 8usize),
-    ("main1", 4u64, 2_106_795_716_588_200_736u64, 11usize),
-    ("main1", 6u64, 7_181_229_119_152_895_928u64, 21usize),
+    ("main0", 0u64, 0u64, 0usize),
+    ("main0", 1u64, 8_127_964_987_469_403_345u64, 5usize),
+    ("main0", 4u64, 1_944_323_620_504_734_340u64, 5usize),
+    ("main0", 6u64, 425_461_055_186_793_640u64, 13usize),
+    ("main1", 0u64, 0u64, 0usize),
+    ("main1", 1u64, 2_230_704_212_436_683_194u64, 7usize),
+    ("main1", 4u64, 2_106_795_716_588_200_736u64, 10usize),
+    ("main1", 6u64, 7_181_229_119_152_895_928u64, 20usize),
   ];
   check_fbip_fixture::<_, IxccFbipArray>(
     &fixtures,

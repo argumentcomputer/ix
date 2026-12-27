@@ -14,15 +14,16 @@ set_option autoImplicit false
 /-!
 # Perceus/FBIP Mutable Aiur Backend (`IxCCAiur.Mutable`)
 
-Umbrella module re-exporting the certified Perceus/FBIP `IxCC.Fir → Aiur.Mutable`
-compiler pipeline, runtime proofs, Goldilocks STARK soundness, and benchmarks:
+Umbrella module re-exporting the certified Full-RC leaking Perceus/FBIP
+`IxCC.Fir → Aiur.Mutable` compiler pipeline, runtime proofs, Goldilocks STARK
+soundness, and benchmarks:
 
-- **Representation (`Rep`):** 3 size-class cell buckets (`CellS` width 10, `CellM`
-  width 19, `CellL` arity ≥ 6) with arity-bucketed payloads (`ObjBodyS`/`ObjBodyM`/
-  `ObjBodyL`), 3-bucket intrusive free-list tuple (`freeListsTy`), uniform tagged
-  values (`Val` with 64-bit 2-limb `N(Field, Field)`, `E`, `C0(Field)`, `Arr0`,
-  `PS`/`PM`/`PL`), and valid inline enum layouts (`repEnums_valid`) with zero
-  immutable pointers.
+- **Representation (`Rep`):** 8 inline enums (`repEnums_valid`) with 3 size-class
+  1-constructor irrefutable live cell buckets (`CellS` width 9, `CellM` width 18,
+  `CellL` arity ≥ 6; exact `rc ≥ 1`, 0 tag columns, zero free lists), arity-bucketed
+  payloads (`ObjBodyS`/`ObjBodyM`/`ObjBodyL`), uniform tagged values (`Val` with
+  64-bit 2-limb `N(Field, Field)`, `E`, `C0(Field)`, `Arr0`, `PS`/`PM`/`PL`), and
+  zero immutable pointers.
 - **Certified STARK-friendly FIR optimization (`Pass`, `StarkFirOpt`):** eliminates
   dead join points (`DeadJpErase`), propagates copies/literals, performs dominated `.proj`
   CSE and local ctor-proj deforestation, folds in-range fixed-width word identities,
@@ -35,29 +36,33 @@ compiler pipeline, runtime proofs, Goldilocks STARK soundness, and benchmarks:
   `MutProgram.noMemoize = true`, including 32-bit bitwise fast paths (`p_land32`/
   `p_lor32`/`p_xor32`), `hi == 0` arithmetic fast paths, and direct `pow2_u32`-backed
   shifts (`p_u64_shr_k`/`p_u64_shl_k`, zero `divmod`).
-- **Runtime helpers (`Runtime`):** pure recursive `p_gcd` and `p_pow` plus 34 mutable
-  size-class Perceus RC (`rt_free_push_{s,m,l}`, `rt_alloc_cell_{s,m,l}`, `rt_rc_inc`,
-  arity-bucketed `rt_rc_dec_{s,m,l}`, `rt_drop_slot`, `rt_ensure_unique_{s,m,l}`) and
-  O(1) `MutSlice<Val>` dynamic `Array` helpers (`isMutable = true`) with zero `.store`/`.load`.
+- **Runtime helpers (`Runtime`):** pure recursive `p_gcd` and `p_pow` plus 30 mutable
+  Full-RC leaking Perceus helpers (split `rt_rc_inc_{s,m,l}` + `rt_rc_inc`, leaking
+  arity-bucketed `rt_rc_dec_{s,m,l}` + `rt_rc_dec`, write-first inline-`.alloc`
+  `rt_ensure_unique_{s,m,l}` + `rt_ensure_unique`) and O(1) `MutSlice<Val>` dynamic
+  `Array` helpers (`isMutable = true`) with zero free-list threading and zero `.store`/`.load`.
 - **Lowering (`Lower`):** fail-closed pipeline (`compileFirToMutable`) applying
-  `dcePurePrimFir`, running the certified ownership producer cascade gated by
+  `starkFirOpt`, running the certified ownership producer cascade gated by
   `IxCC.Own.Plain.checkOwnedAuto`, eliminating/inlining non-recursive join points,
   inlining hot 0-hint primitives (`natBeq`, `maskWidthE .w32`, widening `convert`),
-  and lowering size-class FBIP `reset`/`reuse` (with cross-class fallback), all 16
-  `Nat` ops, all 15 Stage-W1 `WordOp`s, and all 12 `ArrOp`s to `MutProgram Nat`
-  with global `noMemoize = true`.
-- **Physical heap model (`HeapModel`):** executable 3-bucket intrusive free-list RAM
-  (`PhysState`) and forward/backward simulation (`SimHeap`) against
+  emitting inline `.alloc` for constructors and cross-class/none `reuseE`, 0-instruction
+  `.dropSlot`, write-first `resetE`, and zero-overhead `ram = []` entry wrappers for
+  all 16 `Nat` ops, all 15 Stage-W1 `WordOp`s, and all 12 `ArrOp`s with global
+  `noMemoize = true`.
+- **Physical heap model (`HeapModel`):** executable Full-RC leaking RAM (`PhysState`,
+  1-constructor `PhysCell.live`, total `allocCell`/`dropSlot`, write-first `resetCell`/
+  `ensureUnique`/CoW arrays) and forward/backward simulation (`SimHeap`) against
   `IxCC.Own.Plain.Semantics`, covering cross-class `reuseSlot` and all `ArrOp`s with
   no Goldilocks reference-count wraparound.
-- **Runtime specs (`RuntimeSpecs`):** monotonic `cellAddr` + `cellClass` + disjoint-
-  `MutSlice` `RamRel` bridge and certified big-step backward specifications for
-  `p_gcd`, `p_pow`, all size-class Perceus helpers, all 6 loop helpers, and all 12
-  `ArrOp` entry helpers.
+- **Runtime specs (`RuntimeSpecs`):** monotonic `cellAddr : Nat → Option Nat` +
+  `cellClass` + disjoint-`MutSlice` `RamRel` bridge (starting from `ram = []`) and
+  certified big-step backward specifications for `p_gcd`, `p_pow`, all 12 core Perceus
+  helpers, all 6 loop helpers, and all 12 `ArrOp` entry helpers (unified via
+  `rt_arr_op_spec`).
 - **Backward & STARK soundness (`Backward`):** end-to-end backward simulation from
   `Aiur.Mutable`, Goldilocks `AcceptedMutTrace`, and certified optimized circuits
   (`Aiur.Mutable.Circuit.Optimize.checkMutSystemOpt`) directly to `IxCC.Fir.evalCall`,
-  with a concrete Goldilocks non-vacuity witness.
+  with a concrete Goldilocks non-vacuity witness (`ram = []`).
 - **Benchmarks & wire export (`Examples`):** FBIP list, shared-reuse, fib, dynamic
   `Array`, and 3-size-class + DCE + JP-inlining benchmarks, plus Goldilocks v3 `.ixa`/JSON
   export and circuit compilation invariants.
