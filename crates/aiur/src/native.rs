@@ -3610,6 +3610,284 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(true)
   }
 
+  /// Native exact-tally fast path for compiled `MmcsV7::b2_round2_m1`
+  /// (`136 -> 81`): executes 15.75 packed `BLAKE2b-512` `G` quarter-rounds
+  /// (full round `2k` + round `2k+1` with `G15` deferring byte 7 of `rotr16`
+  /// and final `rotr63`) in native `u64` registers while bumping the exact
+  /// same `xor_map` (`383` lookups) and `split7_map` (`120` lookups)
+  /// fixed-table tallies, counting `total_ic`, and finishing `row`. Returns
+  /// `Ok(false)` to fall back to the generated body whenever direct
+  /// `u32.bytes` hints are disabled or any input element exceeds its range.
+  #[inline(never)]
+  #[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+  pub fn b2_round2_m1_direct(
+    &mut self,
+    function: usize,
+    row: usize,
+    ret_pc: usize,
+    total_ic: u64,
+    xor_map: usize,
+    split7_map: usize,
+    a: &[B::Element; 136],
+    out: &mut [B::Element; 81],
+  ) -> Result<bool, Failed> {
+    if self.demand.is_some()
+      || (self.direct_hints & DirectHint::U32Bytes.bit()) == 0
+      || self.program.program.modulus <= (3u64 << 32)
+    {
+      return Ok(false);
+    }
+    const MAX_AM_LIMB: u64 = 2 * (u32::MAX as u64);
+    const U32_LIM: u64 = 1u64 << 32;
+    let fd = self.program.field;
+
+    let mut am_lo = [0u64; 4];
+    let mut am_hi = [0u64; 4];
+    for i in 0..4 {
+      let lo = fd.to_u64(a[i * 2]);
+      let hi = fd.to_u64(a[i * 2 + 1]);
+      if lo > MAX_AM_LIMB || hi > MAX_AM_LIMB {
+        return Ok(false);
+      }
+      am_lo[i] = lo;
+      am_hi[i] = hi;
+    }
+
+    let mut vb = [0u64; 4];
+    let mut byte_or = 0u64;
+    for i in 0..4 {
+      let off = 8 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vb[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut vc = [0u64; 4];
+    let mut limb_or = 0u64;
+    for i in 0..4 {
+      let lo = fd.to_u64(a[40 + i * 2]);
+      let hi = fd.to_u64(a[40 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      vc[i] = lo | (hi << 32);
+    }
+
+    let mut vd = [0u64; 4];
+    for i in 0..4 {
+      let off = 48 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vd[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut m0r = [0u64; 12];
+    for i in 0..12 {
+      let lo = fd.to_u64(a[80 + i * 2]);
+      let hi = fd.to_u64(a[80 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      m0r[i] = lo | (hi << 32);
+    }
+
+    let mut m1 = [0u64; 16];
+    for i in 0..16 {
+      let lo = fd.to_u64(a[104 + i * 2]);
+      let hi = fd.to_u64(a[104 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      m1[i] = lo | (hi << 32);
+    }
+
+    if byte_or >= 256 || limb_or >= U32_LIM {
+      return Ok(false);
+    }
+
+    // SAFETY: `self.tally` handles outlive this call and do not alias.
+    let t_xor = unsafe { self.tally::<65536>(xor_map) };
+    let t_split7 = unsafe { self.tally::<65536>(split7_map) };
+
+    #[inline(always)]
+    fn bump8(t: Tally<65536>, lhs: u64, rhs: u64) {
+      let lb = lhs.to_le_bytes();
+      let rb = rhs.to_le_bytes();
+      t.bump((usize::from(lb[0]) << 8) | usize::from(rb[0]));
+      t.bump((usize::from(lb[1]) << 8) | usize::from(rb[1]));
+      t.bump((usize::from(lb[2]) << 8) | usize::from(rb[2]));
+      t.bump((usize::from(lb[3]) << 8) | usize::from(rb[3]));
+      t.bump((usize::from(lb[4]) << 8) | usize::from(rb[4]));
+      t.bump((usize::from(lb[5]) << 8) | usize::from(rb[5]));
+      t.bump((usize::from(lb[6]) << 8) | usize::from(rb[6]));
+      t.bump((usize::from(lb[7]) << 8) | usize::from(rb[7]));
+    }
+
+    #[inline(always)]
+    fn g_fused(
+      am_l: u64,
+      am_h: u64,
+      b: &mut u64,
+      c: &mut u64,
+      d: &mut u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) -> u64 {
+      let sum_lo = am_l + (*b & 0xffff_ffff);
+      let res_lo = sum_lo & 0xffff_ffff;
+      let sum_hi = am_h + (*b >> 32) + (sum_lo >> 32);
+      let mut va = res_lo | ((sum_hi & 0xffff_ffff) << 32);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(32);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_xor, *b, *c);
+      *b = (*b ^ *c).rotate_right(24);
+
+      va = va.wrapping_add(*b).wrapping_add(y);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(16);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_split7, *b, *c);
+      *b = (*b ^ *c).rotate_right(63);
+      va
+    }
+
+    #[inline(always)]
+    fn g_full(
+      v: &mut [u64; 16],
+      ai: usize,
+      bi: usize,
+      ci: usize,
+      di: usize,
+      x: u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) {
+      let (mut va, mut vb, mut vc, mut vd) = (v[ai], v[bi], v[ci], v[di]);
+      va = va.wrapping_add(vb).wrapping_add(x);
+      bump8(t_xor, vd, va);
+      vd = (vd ^ va).rotate_right(32);
+
+      vc = vc.wrapping_add(vd);
+      bump8(t_xor, vb, vc);
+      vb = (vb ^ vc).rotate_right(24);
+
+      va = va.wrapping_add(vb).wrapping_add(y);
+      bump8(t_xor, vd, va);
+      vd = (vd ^ va).rotate_right(16);
+
+      vc = vc.wrapping_add(vd);
+      bump8(t_split7, vb, vc);
+      vb = (vb ^ vc).rotate_right(63);
+      v[ai] = va;
+      v[bi] = vb;
+      v[ci] = vc;
+      v[di] = vd;
+    }
+
+    let mut v = [0u64; 16];
+    // Round 1 column half (fused am[0..4]).
+    for i in 0..4 {
+      let mut b = vb[i];
+      let mut c = vc[i];
+      let mut d = vd[i];
+      v[i] = g_fused(am_lo[i], am_hi[i], &mut b, &mut c, &mut d, m0r[i], t_xor, t_split7);
+      v[4 + i] = b;
+      v[8 + i] = c;
+      v[12 + i] = d;
+    }
+
+    // Round 1 diagonal half (all 4 full).
+    g_full(&mut v, 0, 5, 10, 15, m0r[4], m0r[5], t_xor, t_split7);
+    g_full(&mut v, 1, 6, 11, 12, m0r[6], m0r[7], t_xor, t_split7);
+    g_full(&mut v, 2, 7, 8, 13, m0r[8], m0r[9], t_xor, t_split7);
+    g_full(&mut v, 3, 4, 9, 14, m0r[10], m0r[11], t_xor, t_split7);
+
+    // Round 2 column half (all 4 full).
+    g_full(&mut v, 0, 4, 8, 12, m1[0], m1[1], t_xor, t_split7);
+    g_full(&mut v, 1, 5, 9, 13, m1[2], m1[3], t_xor, t_split7);
+    g_full(&mut v, 2, 6, 10, 14, m1[4], m1[5], t_xor, t_split7);
+    g_full(&mut v, 3, 7, 11, 15, m1[6], m1[7], t_xor, t_split7);
+
+    // Round 2 diagonal half: G12..G14 full, G15 defers byte 7 of `rotr16` and `rotr63`.
+    g_full(&mut v, 0, 5, 10, 15, m1[8], m1[9], t_xor, t_split7);
+    g_full(&mut v, 1, 6, 11, 12, m1[10], m1[11], t_xor, t_split7);
+    g_full(&mut v, 2, 7, 8, 13, m1[12], m1[13], t_xor, t_split7);
+
+    let (mut v3, mut v4, mut v9, mut v14) = (v[3], v[4], v[9], v[14]);
+    v3 = v3.wrapping_add(v4).wrapping_add(m1[14]);
+    bump8(t_xor, v14, v3);
+    v14 = (v14 ^ v3).rotate_right(32);
+
+    v9 = v9.wrapping_add(v14);
+    bump8(t_xor, v4, v9);
+    v4 = (v4 ^ v9).rotate_right(24);
+
+    let sum_lo = (v3 & 0xffff_ffff) + (v4 & 0xffff_ffff) + (m1[15] & 0xffff_ffff);
+    let res_lo = sum_lo & 0xffff_ffff;
+    let sum_hi = (v3 >> 32) + (v4 >> 32) + (m1[15] >> 32) + (sum_lo >> 32);
+    let res_hi_lo3 = sum_hi & 0x00ff_ffff;
+    let hi_rem = sum_hi >> 24;
+
+    let d7_bytes = v14.to_le_bytes();
+    let r7_bytes = (res_lo | (res_hi_lo3 << 32)).to_le_bytes();
+    for k in 0..7 {
+      t_xor.bump((usize::from(d7_bytes[k]) << 8) | usize::from(r7_bytes[k]));
+    }
+    let v14_out = [
+      d7_bytes[2] ^ r7_bytes[2],
+      d7_bytes[3] ^ r7_bytes[3],
+      d7_bytes[4] ^ r7_bytes[4],
+      d7_bytes[5] ^ r7_bytes[5],
+      d7_bytes[6] ^ r7_bytes[6],
+      d7_bytes[7],
+      d7_bytes[0] ^ r7_bytes[0],
+      d7_bytes[1] ^ r7_bytes[1],
+    ];
+    v[4] = v4;
+    v[9] = v9;
+
+    // Pack 81 output elements: `[v0..3 (WordP), v4..7 (U64), v8..11 (WordP), v12..15 (U64), hi_rem]`.
+    for i in 0..3 {
+      out[i * 2] = fd.from_canonical_u64(v[i] & 0xffff_ffff);
+      out[i * 2 + 1] = fd.from_canonical_u64(v[i] >> 32);
+    }
+    out[6] = fd.from_canonical_u64(res_lo);
+    out[7] = fd.from_canonical_u64(res_hi_lo3);
+    for i in 0..4 {
+      let bytes = v[4 + i].to_le_bytes();
+      let off = 8 + i * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for i in 0..4 {
+      out[40 + i * 2] = fd.from_canonical_u64(v[8 + i] & 0xffff_ffff);
+      out[40 + i * 2 + 1] = fd.from_canonical_u64(v[8 + i] >> 32);
+    }
+    for (idx, word) in [(0usize, v[12]), (1usize, v[13]), (3usize, v[15])] {
+      let bytes = word.to_le_bytes();
+      let off = 48 + idx * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for j in 0..8 {
+      out[64 + j] = fd.from_canonical_u64(u64::from(v14_out[j]));
+    }
+    out[80] = fd.from_canonical_u64(hi_rem);
+
+    self.count(total_ic)?;
+    self.finish::<81>(function, row, ret_pc, out)?;
+    Ok(true)
+  }
+
   /// `a / b` for the division at `function`/`pc`.
   #[inline(never)]
   pub fn divide(

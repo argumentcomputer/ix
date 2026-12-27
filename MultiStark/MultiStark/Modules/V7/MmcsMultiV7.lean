@@ -28,8 +28,8 @@ module MmcsMultiV7 {
     }
 
   enum RowsBlock16Read {
-      Full(&Block128P, Lists::List<U64P>, Lists::List<Lists::List<U64P>>),
-      Short(&Block128P, Field)
+      Full(Block128P, Lists::List<U64P>, Lists::List<Lists::List<U64P>>),
+      Short(Block128P, Field)
     }
 
   fn assert_same_row_p(a: Lists::List<U64P>, b: Lists::List<U64P>) -> Field {
@@ -79,34 +79,104 @@ module MmcsMultiV7 {
       }
     }
 
+  inline fn maybe_cons_eq(r: Lists::List<U64P>, lh: Field, target: Field,
+        tail: Lists::List<Lists::List<U64P>>) -> Lists::List<Lists::List<U64P>> {
+      match lh - target {
+        0 => { match (*(r)) {
+          Lists::Node::Nil => { tail } ,
+          _ => { (&(Lists::Node::Cons(r, tail))) } ,
+        } } ,
+        _ => { tail } ,
+      }
+    }
+
+  fn select_rows_1(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
+        -> Lists::List<Lists::List<U64P>> {
+      match (*(rows)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(r, rrest) => {
+          let &Lists::Node::Cons(lh, lrest) = lhs;
+          maybe_cons_eq(r, lh, target, select_rows_1(rrest, lrest, target)) } ,
+      }
+    }
+
+  -- 4-way unrolled `select_rows` with inline `lh - target == 0` check (eliminating
+  -- `Fields::is_zero` calls and cutting rows 4x across ~250-circuit shards).
   fn select_rows(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
         -> Lists::List<Lists::List<U64P>> {
       match (*(rows)) {
-        Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(r0, rr0) => {
+          match (*(rr0)) {
+            Lists::Node::Cons(r1, rr1) => {
+              match (*(rr1)) {
+                Lists::Node::Cons(r2, rr2) => {
+                  match (*(rr2)) {
+                    Lists::Node::Cons(r3, rr3) => {
+                      let &Lists::Node::Cons(lh0, lr0) = lhs;
+                      let &Lists::Node::Cons(lh1, lr1) = lr0;
+                      let &Lists::Node::Cons(lh2, lr2) = lr1;
+                      let &Lists::Node::Cons(lh3, lr3) = lr2;
+                      let t = select_rows(rr3, lr3, target);
+                      maybe_cons_eq(r0, lh0, target,
+                        maybe_cons_eq(r1, lh1, target,
+                          maybe_cons_eq(r2, lh2, target,
+                            maybe_cons_eq(r3, lh3, target, t)))) } ,
+                    _ => { select_rows_1(rows, lhs, target) } ,
+                  } } ,
+                _ => { select_rows_1(rows, lhs, target) } ,
+              } } ,
+            _ => { select_rows_1(rows, lhs, target) } ,
+          } } ,
+      }
+    }
+
+  inline fn maybe_cons_le(r: Lists::List<U64P>, lh: Field, target: Field,
+        tail: Lists::List<Lists::List<U64P>>) -> Lists::List<Lists::List<U64P>> {
+      match UInt32::less_than_fields(target, lh) {
+        1 => { tail } ,
+        _ => { match (*(r)) {
+          Lists::Node::Nil => { tail } ,
+          _ => { (&(Lists::Node::Cons(r, tail))) } ,
+        } } ,
+      }
+    }
+
+  fn select_rows_le_1(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
+        -> Lists::List<Lists::List<U64P>> {
+      match (*(rows)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(r, rrest) => {
           let &Lists::Node::Cons(lh, lrest) = lhs;
-          match Fields::is_zero(lh - target) {
-            0 => {  select_rows(rrest, lrest, target) } ,
-            _ => {  match (*(r)) {
-              Lists::Node::Nil => {  select_rows(rrest, lrest, target) } ,
-              _ => {  (&(Lists::Node::Cons(r, select_rows(rrest, lrest, target)))) } ,
-            } } ,
-          } } ,
+          maybe_cons_le(r, lh, target, select_rows_le_1(rrest, lrest, target)) } ,
       }
     }
 
   fn select_rows_le(rows: Lists::List<Lists::List<U64P>>, lhs: Lists::List<Field>, target: Field)
         -> Lists::List<Lists::List<U64P>> {
       match (*(rows)) {
-        Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
-        Lists::Node::Cons(r, rrest) => {
-          let &Lists::Node::Cons(lh, lrest) = lhs;
-          match UInt32::less_than_fields(target, lh) {
-            1 => {  select_rows_le(rrest, lrest, target) } ,
-            _ => {  match (*(r)) {
-              Lists::Node::Nil => {  select_rows_le(rrest, lrest, target) } ,
-              _ => {  (&(Lists::Node::Cons(r, select_rows_le(rrest, lrest, target)))) } ,
-            } } ,
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(r0, rr0) => {
+          match (*(rr0)) {
+            Lists::Node::Cons(r1, rr1) => {
+              match (*(rr1)) {
+                Lists::Node::Cons(r2, rr2) => {
+                  match (*(rr2)) {
+                    Lists::Node::Cons(r3, rr3) => {
+                      let &Lists::Node::Cons(lh0, lr0) = lhs;
+                      let &Lists::Node::Cons(lh1, lr1) = lr0;
+                      let &Lists::Node::Cons(lh2, lr2) = lr1;
+                      let &Lists::Node::Cons(lh3, lr3) = lr2;
+                      let t = select_rows_le(rr3, lr3, target);
+                      maybe_cons_le(r0, lh0, target,
+                        maybe_cons_le(r1, lh1, target,
+                          maybe_cons_le(r2, lh2, target,
+                            maybe_cons_le(r3, lh3, target, t)))) } ,
+                    _ => { select_rows_le_1(rows, lhs, target) } ,
+                  } } ,
+                _ => { select_rows_le_1(rows, lhs, target) } ,
+              } } ,
+            _ => { select_rows_le_1(rows, lhs, target) } ,
           } } ,
       }
     }
@@ -157,7 +227,20 @@ module MmcsMultiV7 {
       }
     }
 
-  -- Fast-path 4-word unrolled read of canonical packed `U64P` words directly off `cur`.
+  fn rows_skip_empty(rows: Lists::List<Lists::List<U64P>>)
+        -> (Lists::List<U64P>, Lists::List<Lists::List<U64P>>, Field) {
+      match (*(rows)) {
+        Lists::Node::Nil => { ((&(Lists::Node::Nil)), rows, 0) } ,
+        Lists::Node::Cons(r, rrest) => {
+          match (*(r)) {
+            Lists::Node::Nil => { rows_skip_empty(rrest) } ,
+            _ => { (r, rrest, 1) } ,
+          } } ,
+      }
+    }
+
+  -- Fast-path 4-word unrolled read of canonical packed `U64P` words directly off `cur`,
+  -- advancing directly to the next row when `cur == Nil` to avoid `rows_pop` fallbacks.
   fn take_rows_quad(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsQuadRead {
       match (*(cur)) {
         Lists::Node::Cons(w0, r0) => {
@@ -174,7 +257,13 @@ module MmcsMultiV7 {
               } } ,
             _ => { take_rows_quad_slow(cur, rows) } ,
           } } ,
-        Lists::Node::Nil => { take_rows_quad_slow(cur, rows) } ,
+        Lists::Node::Nil => {
+          match (*(rows)) {
+            Lists::Node::Nil => {
+              let z: U64P = [0, 0];
+              RowsQuadRead::Short([z, z, z, z], 0) } ,
+            Lists::Node::Cons(r, rrest) => { take_rows_quad(r, rrest) } ,
+          } } ,
       }
     }
 
@@ -182,29 +271,29 @@ module MmcsMultiV7 {
       let z: U64P = [0, 0];
       match take_rows_quad(cur, rows) {
         RowsQuadRead::Short(q0, n0) => {
-          RowsBlock16Read::Short(&([q0[0], q0[1], q0[2], q0[3], z, z, z, z, z, z, z, z, z, z, z, z]), n0) } ,
+          RowsBlock16Read::Short([q0[0], q0[1], q0[2], q0[3], z, z, z, z, z, z, z, z, z, z, z, z], n0) } ,
         RowsQuadRead::Full(q0, c1, r1) => {
           match take_rows_quad(c1, r1) {
             RowsQuadRead::Short(q1, n1) => {
-              RowsBlock16Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], z, z, z, z, z, z, z, z]), 32 + n1) } ,
+              RowsBlock16Read::Short([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], z, z, z, z, z, z, z, z], 32 + n1) } ,
             RowsQuadRead::Full(q1, c2, r2) => {
               match take_rows_quad(c2, r2) {
                 RowsQuadRead::Short(q2, n2) => {
-                  RowsBlock16Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], z, z, z, z]), 64 + n2) } ,
+                  RowsBlock16Read::Short([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], z, z, z, z], 64 + n2) } ,
                 RowsQuadRead::Full(q2, c3, r3) => {
                   match take_rows_quad(c3, r3) {
                     RowsQuadRead::Short(q3, n3) => {
-                      RowsBlock16Read::Short(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]]), 96 + n3) } ,
+                      RowsBlock16Read::Short([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]], 96 + n3) } ,
                     RowsQuadRead::Full(q3, c4, r4) => {
-                      RowsBlock16Read::Full(&([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]]), c4, r4) } ,
+                      RowsBlock16Read::Full([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3], q2[0], q2[1], q2[2], q2[3], q3[0], q3[1], q3[2], q3[3]], c4, r4) } ,
                   } } ,
               } } ,
           } } ,
       }
     }
 
-  -- Fast-path 16-word direct read off `cur` (eliminates 4 `take_rows_quad` calls on every
-  -- interior 128B block of a wide trace row; falls back to `take_rows_block16_slow` at row edges).
+  -- Fast-path 16-word direct read off `cur` (by-value `Block128P`, zero `<ROM:32>` round-trip;
+  -- advances directly across `cur == Nil` boundaries before falling back to `take_rows_block16_slow`).
   fn take_rows_block16(cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>) -> RowsBlock16Read {
       match (*(cur)) {
         Lists::Node::Cons(w0, r0) => { match (*(r0)) {
@@ -223,7 +312,7 @@ module MmcsMultiV7 {
         Lists::Node::Cons(w13, r13) => { match (*(r13)) {
         Lists::Node::Cons(w14, r14) => { match (*(r14)) {
         Lists::Node::Cons(w15, r15) => {
-          RowsBlock16Read::Full(&([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]), r15, rows) } ,
+          RowsBlock16Read::Full([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15], r15, rows) } ,
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
@@ -239,39 +328,46 @@ module MmcsMultiV7 {
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
         _ => { take_rows_block16_slow(cur, rows) } , } } ,
-        Lists::Node::Nil => { take_rows_block16_slow(cur, rows) } ,
+        Lists::Node::Nil => {
+          match (*(rows)) {
+            Lists::Node::Nil => {
+              let z: Block128P = [[0, 0]; 16];
+              RowsBlock16Read::Short(z, 0) } ,
+            Lists::Node::Cons(r, rrest) => { take_rows_block16(r, rrest) } ,
+          } } ,
       }
     }
 
   fn v7_rows_hash_loop(h: Digest64, cur: Lists::List<U64P>, rows: Lists::List<Lists::List<U64P>>, t_prev: Field) -> Digest64 {
       match take_rows_block16(cur, rows) {
-        RowsBlock16Read::Short(blk_ref, cnt) => {
-          MmcsV7::b2_compress_p(h, *(blk_ref), t_prev + cnt, 1) } ,
-        RowsBlock16Read::Full(blk_ref, c_next, r_next) => {
+        RowsBlock16Read::Short(blk, cnt) => {
+          MmcsV7::b2_compress_p(h, blk, t_prev + cnt, 1) } ,
+        RowsBlock16Read::Full(blk, c_next, r_next) => {
           let t_next = t_prev + 128;
-          let more = match (*(c_next)) {
-            Lists::Node::Cons(_x, _r) => { 1 } ,
-            Lists::Node::Nil => { rows_has_more(c_next, r_next) } ,
+          let (c2, r2, more) = match (*(c_next)) {
+            Lists::Node::Cons(_x, _r) => { (c_next, r_next, 1) } ,
+            Lists::Node::Nil => { rows_skip_empty(r_next) } ,
           };
           match more {
             0 => {
-              MmcsV7::b2_compress_p(h, *(blk_ref), t_next, 1) } ,
+              MmcsV7::b2_compress_p(h, blk, t_next, 1) } ,
             _ => {
-              let h1 = MmcsV7::b2_compress_p(h, *(blk_ref), t_next, 0);
-              v7_rows_hash_loop(h1, c_next, r_next, t_next) } ,
+              let h1 = MmcsV7::b2_compress_p(h, blk, t_next, 0);
+              v7_rows_hash_loop(h1, c2, r2, t_next) } ,
           } } ,
       }
     }
 
   -- Hash selected packed rows directly in 16-word (128B) BLAKE2b blocks under `init_v7_merkle_leaf()`.
+  -- Starts directly at the first non-empty row so block 0 hits `take_rows_block16`'s fast path.
   fn v7_rows_hash(rows: Lists::List<Lists::List<U64P>>) -> Digest64P {
-      let nil_u64: Lists::List<U64P> = (&(Lists::Node::Nil));
-      match rows_has_more(nil_u64, rows) {
+      let (cur0, rows0, more) = rows_skip_empty(rows);
+      match more {
         0 => {
           let z: Block128P = [[0, 0]; 16];
           (&(MmcsV7::b2_compress_p(TranscriptV7::init_v7_merkle_leaf(), z, 0, 1))) } ,
         _ => {
-          (&(v7_rows_hash_loop(TranscriptV7::init_v7_merkle_leaf(), nil_u64, rows, 0))) } ,
+          (&(v7_rows_hash_loop(TranscriptV7::init_v7_merkle_leaf(), cur0, rows0, 0))) } ,
       }
     }
 

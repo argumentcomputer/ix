@@ -4,13 +4,14 @@ import MultiStark.Modules.V7.TranscriptV7
 /-! # Protocol `v7` / `v7-zk` Packed `BLAKE2b-512` & Merkle Module (`MmcsV7`)
 
 Provides:
-- Packed 1-round (`7.75`-G minus 1 byte) RFC 7693 `BLAKE2b-512` compression (`b2_round1_m1`,
-  `b2_half_lo`, `b2_half_hi`, `b2_compress_p`, `b2_compress_pair`, `b2_squeeze_block`) using
-  `(lo32, hi32)` message/state packing and `u32.bytes` hints (100% reusing `UInt8::pair_inputs`):
-  - `b2_round1_m1` runs `248 = 31*8` lookups (`mw=656 = 41*16`, `s2w=155`, `q5=40` → `tot_w=851`,
-    `2^20` rows = `892M <= 920M` = `87,381` comp/shard AND `41` BLAKE2b blocks/query!).
-  - Standalone `b2_half_lo`/`b2_half_hi` compile at `856` cols (fitting `2^20` @ `920M`), and
-    `b2_compress_p` drops to `578` cols (so NO circuit in `ix-aggr-v7` exceeds `856` columns!).
+- Packed 2-round (`15.75`-G minus 1 byte) RFC 7693 `BLAKE2b-512` compression (`b2_round2_m1`,
+  `b2_compress_p`, `b2_compress_pair`, `b2_squeeze_block`) using `(lo32, hi32)` message/state
+  packing and `u32.bytes` hints (100% reusing `UInt8::pair_inputs`):
+  - `b2_round2_m1` runs `504 = 63*8` lookups (`mw=1264 = 79*16`, `s2w=315`, `q5=40` → `tot_w=1619`,
+    `2^20` rows = `1.698B <= 1.84B` = `174,762` comp/shard at `H = 2^20` instead of `2^21`!).
+  - Eliminates `b2_half_lo` and `b2_half_hi` completely (`6` calls directly from `b2_compress_p`),
+    cutting per-compression cells from `12,502` down to `~10,700` while preserving `4 * c_b2 < 1`
+    for `k = 4` quad-arity recursion!
 - `UInt8::pair_inputs`-only `u8_from_field`, `u8_bits`, `u64_add`, `u64_wrapping_succ`,
   `u64_sub_with_borrow` enabling `stripUnusedU8Tables` to drop `<table:UInt8::byte_inputs>`
   (`h=9`) and `<table:UInt8::sum_inputs>` (`h=10`).
@@ -39,13 +40,12 @@ module MmcsV7 {
   -- Packed 128-byte BLAKE2b message block (`32` fields instead of `128` bytes).
   type Block128P = [WordP; 16];
 
-  -- Packed 1-round (`7.75`-G minus 1 byte) RFC 7693 `BLAKE2b-512` compression (`b2_round1_m1`,
-  -- `b2_half_lo`, `b2_half_hi`, `b2_compress_p`, `b2_compress_pair`, `b2_squeeze_block`) using
-  -- `(lo32, hi32)` message/state packing and `u32.bytes` hints (100% reusing `UInt8::pair_inputs`):
-  -- - `b2_round1_m1` runs `248 = 31*8` lookups (`mw=656 = 41*16`, `s2w=155`, `q5=40` -> `tot_w=851`,
-  --   fitting `2^20` rows = `892M <= 920M` = `87,381` comp/shard AND saving 1 full BLAKE2b block/query!).
-  -- - Standalone `b2_half_lo`/`b2_half_hi` compile at `k=8` (`~816` cols, fitting `2^20` @ `920M`),
-  --   and `b2_compress_p` stays `578` cols (NO circuit exceeds `851` columns!).
+  -- Packed 2-round (`15.75`-G minus 1 byte) RFC 7693 `BLAKE2b-512` compression (`b2_round2_m1`,
+  -- `b2_compress_p`, `b2_compress_pair`, `b2_squeeze_block`) using `(lo32, hi32)` message/state
+  -- packing and `u32.bytes` hints (100% reusing `UInt8::pair_inputs`):
+  -- - `b2_round2_m1` runs `504 = 63*8` lookups (`mw=1264 = 79*16`, `s2w=315`, `q5=40` -> `tot_w=1619`,
+  --   fitting `2^20` rows = `1.698B <= 1.84B` = `174,762` comp/shard at `H = 2^20`!).
+  -- - Eliminates `b2_half_lo`/`b2_half_hi` completely (`6` calls directly from `b2_compress_p`).
   inline fn u8_from_field(x: Field) -> U8 {
     let (b, _) = UInt8::from_fields(x, 0);
     b
@@ -287,8 +287,8 @@ module MmcsV7 {
   }
 
   -- Same as `add3_p_xor_rotr16` for bytes `0..6`, deferring byte 7 (`hi_rem = r7 + 256*c_hi`,
-  -- `d[7]` stored at slot 5) to the caller so `b2_round1_m1` hits `248 = 31*8` lookups and
-  -- `mw = 656 = 41*16` (`s2w = 155`, `tot_w = 851`, saving 1 full BLAKE2b block/query!).
+  -- `d[7]` stored at slot 5) to the caller so `b2_round2_m1` hits `504 = 63*8` lookups and
+  -- `mw = 1264 = 79*16` (`s2w = 315`, `tot_w = 1619`, saving 2 full BLAKE2b blocks/query!).
   inline fn add3_p_xor_rotr16_m1(a: WordP, b: U64, y: WordP, d: U64) -> (WordP, U64, Field) {
     let sum_lo = a[0] + Blake2b512::lo32(b) + y[0];
     let raw_lo = hint::<[Field; 4]>("u32.bytes", sum_lo);
@@ -319,80 +319,55 @@ module MmcsV7 {
     (a, b, c, d, hi_rem)
   }
 
-  -- Packed 1-round BLAKE2b (`248 = 31*8` lookups, `mw=656 = 41*16`, `s2w=155`, `q5=40` ->
-  -- `tot_w=851`, `2^20` rows = `892M <= 920M` = `87,381` comp/shard AND 41 blocks/query!).
-  -- Caller completes `G7`'s deferred byte 7 of `rotr16` and final `rotr63`.
-  fn b2_round1_m1(
+  -- Packed 2-round BLAKE2b (`504 = 63*8` lookups, `mw=1264 = 79*16`, `s2w=315`, `q5=40` ->
+  -- `tot_w=1619`, `2^20` rows = `1.698B <= 1.84B` = `174,762` comp/shard at `H = 2^20`!).
+  -- Caller completes round 2 `G7`'s deferred byte 7 of `rotr16` and final `rotr63`.
+  fn b2_round2_m1(
     am: [WordP; 4],
     vb: [U64; 4],
     vc: [WordP; 4],
     vd: [U64; 4],
-    m0r: [WordP; 12]
+    m0r: [WordP; 12],
+    m1: Block128P
   ) -> ([WordP; 4], [U64; 4], [WordP; 4], [U64; 4], Field) {
-    -- Column half
+    -- Round 1 column half
     let (v0, v4, v8, v12) = g_fn_p_fused(am[0], vb[0], vc[0], vd[0], m0r[0]);
     let (v1, v5, v9, v13) = g_fn_p_fused(am[1], vb[1], vc[1], vd[1], m0r[1]);
     let (v2, v6, v10, v14) = g_fn_p_fused(am[2], vb[2], vc[2], vd[2], m0r[2]);
     let (v3, v7, v11, v15) = g_fn_p_fused(am[3], vb[3], vc[3], vd[3], m0r[3]);
-    -- Diagonal half (`G7` defers byte 7 of `rotr16` and `rotr63`)
+    -- Round 1 diagonal half (all 4 full)
     let (v0, v5, v10, v15) = g_fn_p(v0, v5, v10, v15, m0r[4], m0r[5]);
     let (v1, v6, v11, v12) = g_fn_p(v1, v6, v11, v12, m0r[6], m0r[7]);
     let (v2, v7, v8, v13) = g_fn_p(v2, v7, v8, v13, m0r[8], m0r[9]);
-    let (v3, v4, v9, v14, hi_rem) = g_fn_p_no63_m1(v3, v4, v9, v14, m0r[10], m0r[11]);
+    let (v3, v4, v9, v14) = g_fn_p(v3, v4, v9, v14, m0r[10], m0r[11]);
+    -- Round 2 column half
+    let (v0, v4, v8, v12) = g_fn_p(v0, v4, v8, v12, m1[0], m1[1]);
+    let (v1, v5, v9, v13) = g_fn_p(v1, v5, v9, v13, m1[2], m1[3]);
+    let (v2, v6, v10, v14) = g_fn_p(v2, v6, v10, v14, m1[4], m1[5]);
+    let (v3, v7, v11, v15) = g_fn_p(v3, v7, v11, v15, m1[6], m1[7]);
+    -- Round 2 diagonal half (`G15` defers byte 7 of `rotr16` and `rotr63`)
+    let (v0, v5, v10, v15) = g_fn_p(v0, v5, v10, v15, m1[8], m1[9]);
+    let (v1, v6, v11, v12) = g_fn_p(v1, v6, v11, v12, m1[10], m1[11]);
+    let (v2, v7, v8, v13) = g_fn_p(v2, v7, v8, v13, m1[12], m1[13]);
+    let (v3, v4, v9, v14, hi_rem) = g_fn_p_no63_m1(v3, v4, v9, v14, m1[14], m1[15]);
     ([v0, v1, v2, v3], [v4, v5, v6, v7], [v8, v9, v10, v11], [v12, v13, v14, v15], hi_rem)
   }
 
-  inline fn b2_r1_complete(
+  inline fn b2_r2_complete(
     va: [WordP; 4], vb: [U64; 4], vc: [WordP; 4], vd: [U64; 4],
-    x0: WordP, x1: WordP, x2: WordP, x3: WordP, m0r: [WordP; 12]
+    x0: WordP, x1: WordP, x2: WordP, x3: WordP, m0r: [WordP; 12], m1: Block128P
   ) -> ([WordP; 4], [U64; 4], [WordP; 4], [U64; 4]) {
-    let (va, vb, vc, vd, hi_rem) = b2_round1_m1(fuse_am(va, x0, x1, x2, x3), vb, vc, vd, m0r);
+    let (va, vb, vc, vd, hi_rem) = b2_round2_m1(fuse_am(va, x0, x1, x2, x3), vb, vc, vd, m0r, m1);
     let raw7 = hint::<[Field; 4]>("u32.bytes", hi_rem);
     let v14p = vd[2];
     let (x7, r7) = UInt8::xor_check_right(v14p[5], raw7[0]);
     let c_hi = (hi_rem - UInt8::to_field(r7)) / 256;
-    constrain_eq!(c_hi * (c_hi - 1) * (c_hi - 2), 0, "b2v7 g7 c_hi");
+    constrain_eq!(c_hi * (c_hi - 1) * (c_hi - 2), 0, "b2v7 g15 c_hi");
     let v3_full: WordP = [va[3][0], va[3][1] + 16777216 * UInt8::to_field(r7)];
     let v14_full: U64 = [v14p[0], v14p[1], v14p[2], v14p[3], v14p[4], x7, v14p[6], v14p[7]];
     let (v9, v4) = add2_p_xor_rotr63(vc[1], v14_full, vb[0]);
     ([va[0], va[1], va[2], v3_full], [v4, vb[1], vb[2], vb[3]],
      [vc[0], v9, vc[2], vc[3]], [vd[0], vd[1], v14_full, vd[3]])
-  }
-
-  -- Rounds 0..5 (`6` calls to `b2_round1_m1`, grouped with `b2_half_hi` so max circuit width <= 858).
-  fn b2_half_lo(
-    va: [WordP; 4], vb: [U64; 4], vc: [WordP; 4], vd: [U64; 4], m: Block128P
-  ) -> ([WordP; 4], [U64; 4], [WordP; 4], [U64; 4]) {
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[0], m[2], m[4], m[6],
-      [m[1], m[3], m[5], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[14], m[4], m[9], m[13],
-      [m[10], m[8], m[15], m[6], m[1], m[12], m[0], m[2], m[11], m[7], m[5], m[3]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[11], m[12], m[5], m[15],
-      [m[8], m[0], m[2], m[13], m[10], m[14], m[3], m[6], m[7], m[1], m[9], m[4]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[7], m[3], m[13], m[11],
-      [m[9], m[1], m[12], m[14], m[2], m[6], m[5], m[10], m[4], m[0], m[15], m[8]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[9], m[5], m[2], m[10],
-      [m[0], m[7], m[4], m[15], m[14], m[1], m[11], m[12], m[6], m[8], m[3], m[13]]);
-    b2_r1_complete(va, vb, vc, vd, m[2], m[6], m[0], m[8],
-      [m[12], m[10], m[11], m[3], m[4], m[13], m[7], m[5], m[15], m[14], m[1], m[9]])
-  }
-
-  -- Rounds 6..11 (`6` calls to `b2_round1_m1`, grouped with `b2_half_lo`).
-  fn b2_half_hi(
-    va: [WordP; 4], vb: [U64; 4], vc: [WordP; 4], vd: [U64; 4], m: Block128P
-  ) -> ([WordP; 4], [U64; 4], [WordP; 4], [U64; 4]) {
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[12], m[1], m[14], m[4],
-      [m[5], m[15], m[13], m[10], m[0], m[7], m[6], m[3], m[9], m[2], m[8], m[11]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[13], m[7], m[12], m[3],
-      [m[11], m[14], m[1], m[9], m[5], m[0], m[15], m[4], m[8], m[6], m[2], m[10]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[6], m[14], m[11], m[0],
-      [m[15], m[9], m[3], m[8], m[12], m[2], m[13], m[7], m[1], m[4], m[10], m[5]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[10], m[8], m[7], m[1],
-      [m[2], m[4], m[6], m[5], m[15], m[11], m[9], m[14], m[3], m[12], m[13], m[0]]);
-    let (va, vb, vc, vd) = b2_r1_complete(va, vb, vc, vd, m[0], m[2], m[4], m[6],
-      [m[1], m[3], m[5], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]]);
-    b2_r1_complete(va, vb, vc, vd, m[14], m[4], m[9], m[13],
-      [m[10], m[8], m[15], m[6], m[1], m[12], m[0], m[2], m[11], m[7], m[5], m[3]])
   }
 
   inline fn fuse_am(va: [WordP; 4], x0: WordP, x1: WordP, x2: WordP, x3: WordP) -> [WordP; 4] {
@@ -458,8 +433,24 @@ module MmcsV7 {
     let vb = [h[4], h[5], h[6], h[7]];
     let vc = [u64_to_wordp(iv_w[0]), u64_to_wordp(iv_w[1]), u64_to_wordp(iv_w[2]), u64_to_wordp(iv_w[3])];
     let vd = [v12, iv_w[5], v14, iv_w[7]];
-    let (va, vb, vc, vd) = b2_half_lo(va, vb, vc, vd, m);
-    let (va, vb, vc, vd) = b2_half_hi(va, vb, vc, vd, m);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[0], m[2], m[4], m[6],
+      [m[1], m[3], m[5], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]],
+      [m[14], m[10], m[4], m[8], m[9], m[15], m[13], m[6], m[1], m[12], m[0], m[2], m[11], m[7], m[5], m[3]]);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[11], m[12], m[5], m[15],
+      [m[8], m[0], m[2], m[13], m[10], m[14], m[3], m[6], m[7], m[1], m[9], m[4]],
+      [m[7], m[9], m[3], m[1], m[13], m[12], m[11], m[14], m[2], m[6], m[5], m[10], m[4], m[0], m[15], m[8]]);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[9], m[5], m[2], m[10],
+      [m[0], m[7], m[4], m[15], m[14], m[1], m[11], m[12], m[6], m[8], m[3], m[13]],
+      [m[2], m[12], m[6], m[10], m[0], m[11], m[8], m[3], m[4], m[13], m[7], m[5], m[15], m[14], m[1], m[9]]);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[12], m[1], m[14], m[4],
+      [m[5], m[15], m[13], m[10], m[0], m[7], m[6], m[3], m[9], m[2], m[8], m[11]],
+      [m[13], m[11], m[7], m[14], m[12], m[1], m[3], m[9], m[5], m[0], m[15], m[4], m[8], m[6], m[2], m[10]]);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[6], m[14], m[11], m[0],
+      [m[15], m[9], m[3], m[8], m[12], m[2], m[13], m[7], m[1], m[4], m[10], m[5]],
+      [m[10], m[2], m[8], m[4], m[7], m[6], m[1], m[5], m[15], m[11], m[9], m[14], m[3], m[12], m[13], m[0]]);
+    let (va, vb, vc, vd) = b2_r2_complete(va, vb, vc, vd, m[0], m[2], m[4], m[6],
+      [m[1], m[3], m[5], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]],
+      [m[14], m[10], m[4], m[8], m[9], m[15], m[13], m[6], m[1], m[12], m[0], m[2], m[11], m[7], m[5], m[3]]);
     [
       xor_wordp_u64(h[0], va[0], vc[0]),
       xor_wordp_u64(h[1], va[1], vc[1]),

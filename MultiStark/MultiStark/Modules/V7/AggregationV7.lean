@@ -35,6 +35,13 @@ module AggregationV7 {
       More(B2M16::Address64Ref, Field, Lists::List<B2M16::Address64Ref>, Lists::List<B2M16::Address64Ref>)
     }
 
+  enum AggrNextQuad {
+      Done,
+      More(B2M16::Address64Ref, Field,
+           Lists::List<B2M16::Address64Ref>, Lists::List<B2M16::Address64Ref>,
+           Lists::List<B2M16::Address64Ref>, Lists::List<B2M16::Address64Ref>)
+    }
+
   enum AggrOptBridge {
       NoBridge,
       SomeBridge(B2M16::Address64Ref, B2M16::Address64Ref, B2M16::Address64Ref, U64, B2M16::Address64Ref)
@@ -888,6 +895,318 @@ module AggregationV7 {
       let output_assumptions = aggr_load_optional_tree(output_asm);
       aggr_assert_structural_difference(left_assumptions, right_assumptions,
         left_root, right_root, output_assumptions);
+      ()
+    }
+
+  -- Shape 19 & 20 (`k = 4` quad-arity flat & structural aggregation) helpers.
+  fn aggr_merge_disjoint(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>)
+        -> Lists::List<B2M16::Address64Ref> {
+      match ((*(left)), (*(right))) {
+        (Lists::Node::Nil, _) => { right } ,
+        (_, Lists::Node::Nil) => { left } ,
+        (Lists::Node::Cons(a, ar), Lists::Node::Cons(b, br)) => {
+          match aggr_address_order(a, b) {
+            0 => { (&(Lists::Node::Cons(a, aggr_merge_disjoint(ar, right)))) } ,
+            1 => {
+              assert_eq!(0, 1, "aggr v7 quad: child subject sets overlap");
+              left } ,
+            _ => { (&(Lists::Node::Cons(b, aggr_merge_disjoint(left, br)))) } ,
+          } } ,
+      }
+    }
+
+  fn aggr_merge_union(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>)
+        -> Lists::List<B2M16::Address64Ref> {
+      match ((*(left)), (*(right))) {
+        (Lists::Node::Nil, _) => { right } ,
+        (_, Lists::Node::Nil) => { left } ,
+        (Lists::Node::Cons(a, ar), Lists::Node::Cons(b, br)) => {
+          match aggr_address_order(a, b) {
+            0 => { (&(Lists::Node::Cons(a, aggr_merge_union(ar, right)))) } ,
+            1 => { (&(Lists::Node::Cons(a, aggr_merge_union(ar, br)))) } ,
+            _ => { (&(Lists::Node::Cons(b, aggr_merge_union(left, br)))) } ,
+          } } ,
+      }
+    }
+
+  fn aggr_difference_list(left: Lists::List<B2M16::Address64Ref>, right: Lists::List<B2M16::Address64Ref>,
+        left_subjects: Lists::List<B2M16::Address64Ref>) -> Lists::List<B2M16::Address64Ref> {
+      match aggr_next_assumption(left, right) {
+        AggrNextAssumption::Done => { (&(Lists::Node::Nil)) } ,
+        AggrNextAssumption::More(candidate, source, left_rest, right_rest) => {
+          match Fields::is_zero(source - 2) {
+            1 => {
+              let (discharged, subject_rest) = aggr_seek_subject(candidate, left_subjects);
+              match discharged {
+                1 => { aggr_difference_list(left_rest, right_rest, subject_rest) } ,
+                _ => { (&(Lists::Node::Cons(candidate,
+                  aggr_difference_list(left_rest, right_rest, subject_rest)))) } ,
+              } } ,
+            _ => { (&(Lists::Node::Cons(candidate,
+              aggr_difference_list(left_rest, right_rest, left_subjects)))) } ,
+          } } ,
+      }
+    }
+
+  fn aggr_assert_axioms_merge_4(
+        ax0: Options::Option<B2M16::Address64Ref>,
+        ax1: Options::Option<B2M16::Address64Ref>,
+        ax2: Options::Option<B2M16::Address64Ref>,
+        ax3: Options::Option<B2M16::Address64Ref>,
+        out_ax: Options::Option<B2M16::Address64Ref>) -> () {
+      let same = aggr_opt_address_eq(ax0, ax1)
+        * aggr_opt_address_eq(ax0, ax2)
+        * aggr_opt_address_eq(ax0, ax3);
+      match same {
+        1 => {
+          assert_eq!(aggr_opt_address_eq(ax0, out_ax), 1,
+            "aggr v7 quad: claims differ in axioms");
+          () } ,
+        _ => {
+          let l0 = aggr_load_optional_tree(ax0);
+          let l1 = aggr_load_optional_tree(ax1);
+          let l2 = aggr_load_optional_tree(ax2);
+          let l3 = aggr_load_optional_tree(ax3);
+          let merged = aggr_merge_union(aggr_merge_union(l0, l1), aggr_merge_union(l2, l3));
+          match (*(merged)) {
+            Lists::Node::Nil => {
+              assert_eq!(aggr_opt_address_eq(out_ax, Options::Option::None), 1,
+                "aggr v7 quad: expected empty axioms");
+              () } ,
+            _ => {
+              let Options::Option::Some(oa) = out_ax;
+              let out_leaves = aggr_load_canonical_tree(oa);
+              aggr_assert_same_list(merged, out_leaves) } ,
+          } } ,
+      }
+    }
+
+  -- Single-pass sorted merge of 4 child assumption lists yielding each unique candidate once
+  -- together with `first_idx ∈ {0, 1, 2, 3}` (the smallest child index containing it).
+  fn aggr_next_quad_assumption(
+        l0: Lists::List<B2M16::Address64Ref>,
+        l1: Lists::List<B2M16::Address64Ref>,
+        l2: Lists::List<B2M16::Address64Ref>,
+        l3: Lists::List<B2M16::Address64Ref>) -> AggrNextQuad {
+      match (aggr_next_assumption(l0, l1), aggr_next_assumption(l2, l3)) {
+        (AggrNextAssumption::Done, AggrNextAssumption::Done) => { AggrNextQuad::Done } ,
+        (AggrNextAssumption::More(a, src01, l0r, l1r), AggrNextAssumption::Done) => {
+          let f01 = match Fields::is_zero(src01 - 2) { 1 => { 1 } , _ => { 0 } , };
+          AggrNextQuad::More(a, f01, l0r, l1r, l2, l3) } ,
+        (AggrNextAssumption::Done, AggrNextAssumption::More(b, src23, l2r, l3r)) => {
+          let f23 = match Fields::is_zero(src23 - 2) { 1 => { 3 } , _ => { 2 } , };
+          AggrNextQuad::More(b, f23, l0, l1, l2r, l3r) } ,
+        (AggrNextAssumption::More(a, src01, l0r, l1r), AggrNextAssumption::More(b, src23, l2r, l3r)) => {
+          let f01 = match Fields::is_zero(src01 - 2) { 1 => { 1 } , _ => { 0 } , };
+          let f23 = match Fields::is_zero(src23 - 2) { 1 => { 3 } , _ => { 2 } , };
+          match aggr_address_order(a, b) {
+            0 => { AggrNextQuad::More(a, f01, l0r, l1r, l2, l3) } ,
+            1 => { AggrNextQuad::More(a, f01, l0r, l1r, l2r, l3r) } ,
+            _ => { AggrNextQuad::More(b, f23, l0, l1, l2r, l3r) } ,
+          } } ,
+      }
+    }
+
+  -- Structural discharge choice on IO channel 6 keyed by `candidate`:
+  -- `[0]` = keep; `[1, target_child, count, (side_i, sib_i)...]` = prove `candidate ∈ S_{target_child}`
+  -- with `target_child < first_idx` and `0 <= count <= 64` (0 permitted for singleton subject root).
+  fn aggr_quad_discharge_choice(candidate: B2M16::Address64Ref, first_idx: Field,
+        r0: B2M16::Address64Ref, r1: B2M16::Address64Ref, r2: B2M16::Address64Ref) -> Field {
+      let (idx, len) = hint::<(Field, Field)>("stark.io.address", (6, B2M16::address64_to_fields((*(candidate)))));
+      let bytes = StarkIO::read_byte_stream(6, idx, len);
+      let (choice, rest) = aggr_read_byte(bytes);
+      assert_eq!(UInt8::less_than(choice, UInt8::BYTE_2), 1,
+        "aggr v7 quad structural: discharge choice must be 0 or 1");
+      match UInt8::to_field(choice) {
+        0 => {
+          let Lists::Node::Nil = (*(rest));
+          0 } ,
+        _ => {
+          let (target_byte, rest1) = aggr_read_byte(rest);
+          let target = UInt8::to_field(target_byte);
+          assert_eq!(UInt32::less_than_fields(target, first_idx), 1,
+            "aggr v7 quad structural: discharge target child must precede first assuming child");
+          let target_root = match target {
+            0 => { r0 } ,
+            1 => { r1 } ,
+            _ => {
+              assert_eq!(target, 2, "aggr v7 quad structural: target child out of range");
+              r2 } ,
+          };
+          let (count, path) = aggr_read_byte(rest1);
+          assert_eq!(UInt8::less_than(count, UInt8::BYTE_65), 1,
+            "aggr v7 quad structural: Merkle path exceeds 64 steps");
+          let (actual_root, stop) = aggr_fold_path(aggr_leaf_hash(candidate),
+            UInt8::to_field(count), path);
+          let Lists::Node::Nil = (*(stop));
+          assert_eq!(B2M16::address64_eq(actual_root, target_root), 1,
+            "aggr v7 quad structural: assumption path does not reach target child root");
+          1 } ,
+      }
+    }
+
+  fn aggr_assert_quad_structural_difference(
+        l0: Lists::List<B2M16::Address64Ref>,
+        l1: Lists::List<B2M16::Address64Ref>,
+        l2: Lists::List<B2M16::Address64Ref>,
+        l3: Lists::List<B2M16::Address64Ref>,
+        r0: B2M16::Address64Ref, r1: B2M16::Address64Ref, r2: B2M16::Address64Ref,
+        output: Lists::List<B2M16::Address64Ref>) -> () {
+      match aggr_next_quad_assumption(l0, l1, l2, l3) {
+        AggrNextQuad::Done => {
+          let Lists::Node::Nil = (*(output));
+          () } ,
+        AggrNextQuad::More(candidate, first_idx, l0r, l1r, l2r, l3r) => {
+          match aggr_quad_discharge_choice(candidate, first_idx, r0, r1, r2) {
+            1 => { aggr_assert_quad_structural_difference(l0r, l1r, l2r, l3r, r0, r1, r2, output) } ,
+            _ => {
+              let Lists::Node::Cons(actual, output_rest) = (*(output));
+              assert_eq!(B2M16::address64_eq(candidate, actual), 1,
+                "aggr v7 quad structural: outstanding assumption mismatch");
+              aggr_assert_quad_structural_difference(l0r, l1r, l2r, l3r, r0, r1, r2, output_rest) } ,
+          } } ,
+      }
+    }
+
+  fn aggr_read_quad_kinds() -> (Field, Field, Field, Field) {
+      let (kidx, klen) = hint::<(Field, Field)>("stark.io.info", (6, 1));
+      assert_eq!(klen, 4, "aggr v7 quad: child-kind hint must be 4 bytes");
+      let ks = StarkIO::read_byte_stream(6, kidx, klen);
+      let (b0, ks1) = aggr_read_byte(ks);
+      let (b1, ks2) = aggr_read_byte(ks1);
+      let (b2, ks3) = aggr_read_byte(ks2);
+      let (b3, kstop) = aggr_read_byte(ks3);
+      let Lists::Node::Nil = (*(kstop));
+      let k0 = UInt8::to_field(b0);
+      let k1 = UInt8::to_field(b1);
+      let k2 = UInt8::to_field(b2);
+      let k3 = UInt8::to_field(b3);
+      assert_eq!(k0 * (k0 - 1), 0, "aggr v7 quad: child 0 kind must be 0 or 1");
+      assert_eq!(k1 * (k1 - 1), 0, "aggr v7 quad: child 1 kind must be 0 or 1");
+      assert_eq!(k2 * (k2 - 1), 0, "aggr v7 quad: child 2 kind must be 0 or 1");
+      assert_eq!(k3 * (k3 - 1), 0, "aggr v7 quad: child 3 kind must be 0 or 1");
+      (k0, k1, k2, k3)
+    }
+
+  -- Shape 19: Flat 4-child aggregation (`((c0 + c1) + (c2 + c3))`, arbitrary leaf/aggr kind mix).
+  -- Channel 6 key 1 carries `[k0, k1, k2, k3] ∈ {0, 1}^4`; output claim bytes on Channel 2 key 4.
+  fn aggr_quad_v7(
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
+        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
+        out_claim_digest: [Field; 8]) -> () {
+      let (k0, k1, k2, k3) = aggr_read_quad_kinds();
+      let d0 = aggr_child_check_env_digest(k0, 0,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d1 = aggr_child_check_env_digest(k1, 1,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d2 = aggr_child_check_env_digest(k2, 2,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d3 = aggr_child_check_env_digest(k3, 3,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+
+      let (ctx0, r0, asm0) = aggr_parse_check_env(aggr_load_preimage(d0));
+      let (ctx1, r1, asm1) = aggr_parse_check_env(aggr_load_preimage(d1));
+      let (ctx2, r2, asm2) = aggr_parse_check_env(aggr_load_preimage(d2));
+      let (ctx3, r3, asm3) = aggr_parse_check_env(aggr_load_preimage(d3));
+
+      let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 4));
+      let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+        "aggr v7 quad: output claim digest mismatch");
+      let (out_ctx, out_root, out_asm) = aggr_parse_check_env(output_bytes);
+      aggr_assert_same_context_base(ctx0, ctx1);
+      aggr_assert_same_context_base(ctx0, ctx2);
+      aggr_assert_same_context_base(ctx0, ctx3);
+      aggr_assert_same_context_base(ctx0, out_ctx);
+      let (_s0, _b0, ax0, _v0) = ctx0;
+      let (_s1, _b1, ax1, _v1) = ctx1;
+      let (_s2, _b2, ax2, _v2) = ctx2;
+      let (_s3, _b3, ax3, _v3) = ctx3;
+      let (_so, _bo, axo, _vo) = out_ctx;
+      aggr_assert_axioms_merge_4(ax0, ax1, ax2, ax3, axo);
+
+      let s0 = aggr_load_canonical_tree(r0);
+      let s1 = aggr_load_canonical_tree(r1);
+      let s2 = aggr_load_canonical_tree(r2);
+      let s3 = aggr_load_canonical_tree(r3);
+      let a0 = aggr_load_optional_tree(asm0);
+      let a1 = aggr_load_optional_tree(asm1);
+      let a2 = aggr_load_optional_tree(asm2);
+      let a3 = aggr_load_optional_tree(asm3);
+      let out_subjects = aggr_load_canonical_tree(out_root);
+      let out_assumptions = aggr_load_optional_tree(out_asm);
+
+      aggr_assert_disjoint(s0, a0);
+      aggr_assert_disjoint(s1, a1);
+      aggr_assert_disjoint(s2, a2);
+      aggr_assert_disjoint(s3, a3);
+      let s01 = aggr_merge_disjoint(s0, s1);
+      let s23 = aggr_merge_disjoint(s2, s3);
+      let a01 = aggr_difference_list(a0, a1, s0);
+      let a23 = aggr_difference_list(a2, a3, s2);
+      aggr_assert_disjoint(s01, a01);
+      aggr_assert_disjoint(s23, a23);
+      aggr_assert_disjoint_union(s01, s23, out_subjects);
+      aggr_assert_difference(a01, a23, s01, out_assumptions);
+      ()
+    }
+
+  -- Shape 20: Structural 4-child aggregation (`node_hash(node_hash(r0, r1), node_hash(r2, r3))`,
+  -- arbitrary leaf/aggr kind mix), bit-exact with binary `((c0 + c1) + (c2 + c3))`.
+  -- Channel 6 key 1 carries `[k0, k1, k2, k3] ∈ {0, 1}^4`; output claim bytes on Channel 2 key 4.
+  fn aggr_quad_structural_v7(
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
+        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
+        out_claim_digest: [Field; 8]) -> () {
+      let (k0, k1, k2, k3) = aggr_read_quad_kinds();
+      let d0 = aggr_child_check_env_digest(k0, 0,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d1 = aggr_child_check_env_digest(k1, 1,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d2 = aggr_child_check_env_digest(k2, 2,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+      let d3 = aggr_child_check_env_digest(k3, 3,
+        ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
+
+      let (ctx0, r0, asm0) = aggr_parse_check_env(aggr_load_preimage(d0));
+      let (ctx1, r1, asm1) = aggr_parse_check_env(aggr_load_preimage(d1));
+      let (ctx2, r2, asm2) = aggr_parse_check_env(aggr_load_preimage(d2));
+      let (ctx3, r3, asm3) = aggr_parse_check_env(aggr_load_preimage(d3));
+
+      let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 4));
+      let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
+      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+        "aggr v7 quad structural: output claim digest mismatch");
+      let (out_ctx, out_root, out_asm) = aggr_parse_check_env(output_bytes);
+      aggr_assert_same_context_base(ctx0, ctx1);
+      aggr_assert_same_context_base(ctx0, ctx2);
+      aggr_assert_same_context_base(ctx0, ctx3);
+      aggr_assert_same_context_base(ctx0, out_ctx);
+      let (_s0, _b0, ax0, _v0) = ctx0;
+      let (_s1, _b1, ax1, _v1) = ctx1;
+      let (_s2, _b2, ax2, _v2) = ctx2;
+      let (_s3, _b3, ax3, _v3) = ctx3;
+      let (_so, _bo, axo, _vo) = out_ctx;
+      aggr_assert_axioms_merge_4(ax0, ax1, ax2, ax3, axo);
+
+      assert_eq!(B2M16::address64_eq(r0, r1), 0,
+        "aggr v7 quad structural: child 0 and 1 subject roots must be distinct");
+      assert_eq!(B2M16::address64_eq(r2, r3), 0,
+        "aggr v7 quad structural: child 2 and 3 subject roots must be distinct");
+      let r01 = aggr_node_hash(r0, r1);
+      let r23 = aggr_node_hash(r2, r3);
+      assert_eq!(B2M16::address64_eq(r01, r23), 0,
+        "aggr v7 quad structural: left-pair and right-pair subject roots must be distinct");
+      let expected_root = aggr_node_hash(r01, r23);
+      assert_eq!(B2M16::address64_eq(out_root, expected_root), 1,
+        "aggr v7 quad structural: output subject root mismatch");
+
+      let a0 = aggr_load_optional_tree(asm0);
+      let a1 = aggr_load_optional_tree(asm1);
+      let a2 = aggr_load_optional_tree(asm2);
+      let a3 = aggr_load_optional_tree(asm3);
+      let out_assumptions = aggr_load_optional_tree(out_asm);
+      aggr_assert_quad_structural_difference(a0, a1, a2, a3, r0, r1, r2, out_assumptions);
       ()
     }
 

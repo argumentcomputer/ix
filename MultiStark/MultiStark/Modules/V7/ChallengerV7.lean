@@ -268,6 +268,224 @@ module ChallengerV7 {
        UInt64::ZERO, UInt64::ZERO, UInt64::ZERO, UInt64::ZERO]
     }
 
+  -- Direct packed `WordP` OOD / pinned-round absorption into `V7Ch`, eliminating the
+  -- byte-by-byte `round_onto -> b8_onto -> take_word8_p` round-trip while staying 100%
+  -- bit-exact with RFC 7693 `BLAKE2b-512` over `next_round || state || flattened_ext5_le`.
+  fn ext5_to_wordp5(e: Ext5) -> [WordP; 5] {
+      [MmcsV7::u64_to_wordp(Goldilocks::gl_to_bytes(e[0])),
+       MmcsV7::u64_to_wordp(Goldilocks::gl_to_bytes(e[1])),
+       MmcsV7::u64_to_wordp(Goldilocks::gl_to_bytes(e[2])),
+       MmcsV7::u64_to_wordp(Goldilocks::gl_to_bytes(e[3])),
+       MmcsV7::u64_to_wordp(Goldilocks::gl_to_bytes(e[4]))]
+    }
+
+  fn collect_mat_rows(mat: Lists::List<Lists::List<Ext5>>,
+        tail: Lists::List<Lists::List<Ext5>>) -> Lists::List<Lists::List<Ext5>> {
+      match (*(mat)) {
+        Lists::Node::Nil => { tail } ,
+        Lists::Node::Cons(row, rest) => {
+          (&(Lists::Node::Cons(row, collect_mat_rows(rest, tail)))) } ,
+      }
+    }
+
+  fn collect_round_rows(round: ProofDeserializeV7::OpenedRound5,
+        tail: Lists::List<Lists::List<Ext5>>) -> Lists::List<Lists::List<Ext5>> {
+      match (*(round)) {
+        Lists::Node::Nil => { tail } ,
+        Lists::Node::Cons(mat, rest) => {
+          collect_mat_rows(mat, collect_round_rows(rest, tail)) } ,
+      }
+    }
+
+  fn ext5_rows_has_more(cur: Lists::List<Ext5>, rows: Lists::List<Lists::List<Ext5>>) -> Field {
+      match (*(cur)) {
+        Lists::Node::Cons(_e, _rest) => { 1 } ,
+        Lists::Node::Nil => {
+          match (*(rows)) {
+            Lists::Node::Nil => { 0 } ,
+            Lists::Node::Cons(r, rrest) => { ext5_rows_has_more(r, rrest) } ,
+          } } ,
+      }
+    }
+
+  fn pop_ext5_p(cur: Lists::List<Ext5>, rows: Lists::List<Lists::List<Ext5>>)
+        -> ([WordP; 5], Lists::List<Ext5>, Lists::List<Lists::List<Ext5>>, Field) {
+      let z: WordP = [0, 0];
+      match (*(cur)) {
+        Lists::Node::Cons(e, rest) => {
+          (ext5_to_wordp5(e), rest, rows, 1) } ,
+        Lists::Node::Nil => {
+          match (*(rows)) {
+            Lists::Node::Nil => { ([z, z, z, z, z], cur, rows, 0) } ,
+            Lists::Node::Cons(r, rrest) => { pop_ext5_p(r, rrest) } ,
+          } } ,
+      }
+    }
+
+  inline fn pop_wordp(ws: Lists::List<WordP>) -> (WordP, Lists::List<WordP>, Field) {
+      match (*(ws)) {
+        Lists::Node::Nil => { ([0, 0], ws, 0) } ,
+        Lists::Node::Cons(w, rest) => { (w, rest, 1) } ,
+      }
+    }
+
+  fn hash_ext5_tail(h: Digest64, rem: [WordP; 4], rem_len: Field,
+        a: [WordP; 5], ok1: Field, b: [WordP; 5], ok2: Field, t_prev: Field) -> Digest64 {
+      let tail2 = match ok2 {
+        0 => { (&(Lists::Node::Nil)) } ,
+        _ => {
+          (&(Lists::Node::Cons(b[0], (&(Lists::Node::Cons(b[1], (&(Lists::Node::Cons(b[2],
+          (&(Lists::Node::Cons(b[3], (&(Lists::Node::Cons(b[4], (&(Lists::Node::Nil))))))))))))))))) } ,
+      };
+      let tail1 = match ok1 {
+        0 => { tail2 } ,
+        _ => {
+          (&(Lists::Node::Cons(a[0], (&(Lists::Node::Cons(a[1], (&(Lists::Node::Cons(a[2],
+          (&(Lists::Node::Cons(a[3], (&(Lists::Node::Cons(a[4], tail2))))))))))))))) } ,
+      };
+      let ws = match rem_len {
+        0 => { tail1 } ,
+        1 => { (&(Lists::Node::Cons(rem[0], tail1))) } ,
+        2 => { (&(Lists::Node::Cons(rem[0], (&(Lists::Node::Cons(rem[1], tail1)))))) } ,
+        3 => { (&(Lists::Node::Cons(rem[0], (&(Lists::Node::Cons(rem[1], (&(Lists::Node::Cons(rem[2], tail1))))))))) } ,
+        _ => { (&(Lists::Node::Cons(rem[0], (&(Lists::Node::Cons(rem[1], (&(Lists::Node::Cons(rem[2], (&(Lists::Node::Cons(rem[3], tail1)))))))))))) } ,
+      };
+      let (w0, s1, c0) = pop_wordp(ws);
+      let (w1, s2, c1) = pop_wordp(s1);
+      let (w2, s3, c2) = pop_wordp(s2);
+      let (w3, s4, c3) = pop_wordp(s3);
+      let (w4, s5, c4) = pop_wordp(s4);
+      let (w5, s6, c5) = pop_wordp(s5);
+      let (w6, s7, c6) = pop_wordp(s6);
+      let (w7, s8, c7) = pop_wordp(s7);
+      let (w8, s9, c8) = pop_wordp(s8);
+      let (w9, s10, c9) = pop_wordp(s9);
+      let (w10, s11, c10) = pop_wordp(s10);
+      let (w11, s12, c11) = pop_wordp(s11);
+      let (w12, s13, c12) = pop_wordp(s12);
+      let (w13, s14, c13) = pop_wordp(s13);
+      let (w14, s15, c14) = pop_wordp(s14);
+      let (w15, s16, c15) = pop_wordp(s15);
+      let Lists::Node::Nil = (*(s16));
+      let cnt = c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7
+              + c8 + c9 + c10 + c11 + c12 + c13 + c14 + c15;
+      MmcsV7::b2_compress_p(h, [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15],
+        t_prev + 8 * cnt, 1)
+    }
+
+  fn hash_ext5_loop(h: Digest64, cur: Lists::List<Ext5>, rows: Lists::List<Lists::List<Ext5>>,
+        rem: [WordP; 4], rem_len: Field, t_prev: Field) -> Digest64 {
+      let z: WordP = [0, 0];
+      let z5: [WordP; 5] = [z, z, z, z, z];
+      let (a, cur1, rows1, ok1) = pop_ext5_p(cur, rows);
+      match ok1 {
+        0 => { hash_ext5_tail(h, rem, rem_len, z5, 0, z5, 0, t_prev) } ,
+        _ => {
+          let (b, cur2, rows2, ok2) = pop_ext5_p(cur1, rows1);
+          match ok2 {
+            0 => { hash_ext5_tail(h, rem, rem_len, a, 1, z5, 0, t_prev) } ,
+            _ => {
+              let (c, cur3, rows3, ok3) = pop_ext5_p(cur2, rows2);
+              match ok3 {
+                0 => { hash_ext5_tail(h, rem, rem_len, a, 1, b, 1, t_prev) } ,
+                _ => {
+                  let (blk, next_rem, next_rem_len, is_last, t_end, cur_n, rows_n) = match rem_len {
+                    0 => {
+                      let (d, cur4, rows4, ok4) = pop_ext5_p(cur3, rows3);
+                      match ok4 {
+                        0 => {
+                          ([a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                            c[0], c[1], c[2], c[3], c[4], z],
+                           [z, z, z, z], 0, 1, t_prev + 120, cur4, rows4) } ,
+                        _ => {
+                          ([a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                            c[0], c[1], c[2], c[3], c[4], d[0]],
+                           [d[1], d[2], d[3], d[4]], 4, 0, t_prev + 128, cur4, rows4) } ,
+                      } } ,
+                    1 => {
+                      let more = ext5_rows_has_more(cur3, rows3);
+                      ([rem[0], a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                        c[0], c[1], c[2], c[3], c[4]],
+                       [z, z, z, z], 0, 1 - more, t_prev + 128, cur3, rows3) } ,
+                    2 => {
+                      ([rem[0], rem[1], a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                        c[0], c[1], c[2], c[3]],
+                       [c[4], z, z, z], 1, 0, t_prev + 128, cur3, rows3) } ,
+                    3 => {
+                      ([rem[0], rem[1], rem[2], a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                        c[0], c[1], c[2]],
+                       [c[3], c[4], z, z], 2, 0, t_prev + 128, cur3, rows3) } ,
+                    _ => {
+                      ([rem[0], rem[1], rem[2], rem[3], a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4],
+                        c[0], c[1]],
+                       [c[2], c[3], c[4], z], 3, 0, t_prev + 128, cur3, rows3) } ,
+                  };
+                  let h1 = MmcsV7::b2_compress_p(h, blk, t_end, is_last);
+                  match is_last {
+                    1 => { h1 } ,
+                    _ => { hash_ext5_loop(h1, cur_n, rows_n, next_rem, next_rem_len, t_end) } ,
+                  } } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  -- Observe a list of `Ext5` rows directly into a clean (`dirty == 0`) `V7Ch` and flush.
+  -- If the rows contain zero `Ext5` elements, returns `ch` unchanged (matching `ch_observe_stream(ch, Nil)`).
+  fn ch_observe_ext5_rows_and_flush(ch: V7Ch, rows: Lists::List<Lists::List<Ext5>>) -> V7Ch {
+      let V7Ch::Mk(round, state, pending, dirty, _sqz_ctr, sqz_buf, _sqz_pos) = ch;
+      assert_eq!(dirty, 0, "v7 ch_observe_ext5_rows_and_flush requires clean challenger");
+      let Lists::Node::Nil = (*(pending));
+      let nil_e: Lists::List<Ext5> = (&(Lists::Node::Nil));
+      let (a, cur1, rows1, ok1) = pop_ext5_p(nil_e, rows);
+      match ok1 {
+        0 => { ch } ,
+        _ => {
+          let next_round = MmcsV7::u64_wrapping_succ(round);
+          let st = *(state);
+          let nr = MmcsV7::u64_to_wordp(next_round);
+          let s0 = MmcsV7::u64_to_wordp(st[0]);
+          let s1 = MmcsV7::u64_to_wordp(st[1]);
+          let s2 = MmcsV7::u64_to_wordp(st[2]);
+          let s3 = MmcsV7::u64_to_wordp(st[3]);
+          let s4 = MmcsV7::u64_to_wordp(st[4]);
+          let s5 = MmcsV7::u64_to_wordp(st[5]);
+          let s6 = MmcsV7::u64_to_wordp(st[6]);
+          let s7 = MmcsV7::u64_to_wordp(st[7]);
+          let z: WordP = [0, 0];
+          let (b, cur2, rows2, ok2) = pop_ext5_p(cur1, rows1);
+          let next_state = match ok2 {
+            0 => {
+              let blk0: Block128P = [nr, s0, s1, s2, s3, s4, s5, s6, s7,
+                                     a[0], a[1], a[2], a[3], a[4], z, z];
+              MmcsV7::b2_compress_p(TranscriptV7::init_v7_abs_batch(), blk0, 112, 1) } ,
+            _ => {
+              let blk0: Block128P = [nr, s0, s1, s2, s3, s4, s5, s6, s7,
+                                     a[0], a[1], a[2], a[3], a[4], b[0], b[1]];
+              let h1 = MmcsV7::b2_compress_p(TranscriptV7::init_v7_abs_batch(), blk0, 128, 0);
+              hash_ext5_loop(h1, cur2, rows2, [b[2], b[3], b[4], z], 3, 128) } ,
+          };
+          V7Ch::Mk(next_round, (&(next_state)), (&(Lists::Node::Nil)), 0, UInt64::ZERO, sqz_buf, 8) } ,
+      }
+    }
+
+  -- Direct packed absorption of all OOD evaluation rounds in `PcsV7::pcs_fri_verify_v7`.
+  fn ch_observe_ood_v7(ch: V7Ch,
+        stage1: ProofDeserializeV7::OpenedRound5,
+        stage2: ProofDeserializeV7::OpenedRound5,
+        q_opened: ProofDeserializeV7::OpenedRound5,
+        prep_opt: ProofDeserializeV7::PreprocessedOptV7) -> V7Ch {
+      let rows_p = match prep_opt {
+        ProofDeserializeV7::PreprocessedOptV7::NoPreprocessed => { (&(Lists::Node::Nil)) } ,
+        ProofDeserializeV7::PreprocessedOptV7::SomePreprocessed(pr) => {
+          collect_round_rows(pr, (&(Lists::Node::Nil))) } ,
+      };
+      let rows = collect_round_rows(stage1,
+        collect_round_rows(stage2,
+          collect_round_rows(q_opened, rows_p)));
+      ch_observe_ext5_rows_and_flush(ch, rows)
+    }
+
   -- `state_0 = H_abs_bt(0_u64_le || 0^64 || seed)`.
   fn ch_init(seed: Bytes::Stream) -> V7Ch {
       let z = zero_digest64();
@@ -407,8 +625,7 @@ module ChallengerV7 {
       let preamble = BatchVerifierV7::limbs_onto(shape_limbs, preamble);
       let ch = ch_observe_stream(ch, preamble);
       let (z0, _z0_ws, ch) = ch_sample_ext5(ch);
-      let pins_bytes = PcsV7::round_onto(pinned, (&(Lists::Node::Nil)));
-      let ch = ch_observe_stream(ch, pins_bytes);
+      let ch = ch_observe_ext5_rows_and_flush(ch, collect_round_rows(pinned, (&(Lists::Node::Nil))));
       let (beta, beta_ws, ch) = ch_sample_ext5(ch);
       let ch = ch_observe_stream(ch, ext5_words_onto(beta_ws, (&(Lists::Node::Nil))));
       let (gamma, gamma_ws, ch) = ch_sample_ext5(ch);

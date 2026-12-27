@@ -5,7 +5,7 @@ import Aiur.Modules.Frontend
 Top-level entrypoint of `MultiStark.aggregateV7Program`:
 - Verifies the 144-byte `B2M16` `allowed_blob` (`B2M16(ixvm_v7_vk) || verify_idx || B2M16(aggr_v7_vk) || aggr_idx`)
   on IO channel 3 against `allowed_digest : [Field; 8]` (`B2M16[..32]`).
-- Dispatches shape `0..18` from IO channel 6 to `AggregationV7` over native Protocol `v7`
+- Dispatches shape `0..20` from IO channel 6 to `AggregationV7` over native Protocol `v7`
   (`F9 00`, `GoldilocksExt5` + `BLAKE2b-512` + Stage-1 pinning) child STARK proofs —
   ZERO `Fp^3` and ZERO `BLAKE3`! -/
 
@@ -70,6 +70,10 @@ module MultiStark {
         17 => {  AggregationV7::aggr_dynamic_link(ixvm_vk_addr, self_vk_addr,
           verify_idx, aggr_idx, allowed_digest, out_claim_digest) } ,
         18 => {  AggregationV7::aggr_discharge_eval(ixvm_vk_addr, self_vk_addr,
+          verify_idx, aggr_idx, allowed_digest, out_claim_digest) } ,
+        19 => {  AggregationV7::aggr_quad_v7(ixvm_vk_addr, self_vk_addr,
+          verify_idx, aggr_idx, allowed_digest, out_claim_digest) } ,
+        20 => {  AggregationV7::aggr_quad_structural_v7(ixvm_vk_addr, self_vk_addr,
           verify_idx, aggr_idx, allowed_digest, out_claim_digest) } ,
       }
     }
