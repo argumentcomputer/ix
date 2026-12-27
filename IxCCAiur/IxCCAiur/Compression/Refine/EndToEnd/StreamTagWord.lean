@@ -1,4 +1,6 @@
 import IxCCAiur.StreamElimStageB
+import IxCCAiur.CertifiedBindings23Concrete
+import IxCCAiur.CertifiedBindingsCodecBytes
 
 /-! The linked word reader for two-, three- and four-byte tag payloads.
 A short input reconstructs the prefix with fresh cons constructors. The
