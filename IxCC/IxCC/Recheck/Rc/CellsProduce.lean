@@ -158,7 +158,10 @@ def produceCellsLowered (cfg : Config) (front : ProducedFir)
   let isFallbackRefusal (e : Err) : Bool :=
     e.code == "cert.parse" || e.code == "own.plain" ||
     e.code == "rc.cfg" || e.code == "rc.scope"
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapCellsFull enriched
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayoutCells fir
+  let noReset : Src.NatMap Own.Plain.Live.VSet :=
+    arrL.vars.map fun m => m.map fun _ => ()
+  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapCellsFull enriched noReset
   match tryCellsOwn fbipBodies fbipBorrows fbipUniqs with
   | .ok pl => pure pl
   | .error e =>

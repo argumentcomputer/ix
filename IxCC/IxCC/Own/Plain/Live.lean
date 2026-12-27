@@ -1542,8 +1542,8 @@ mutual
 /-- Unified FBIP ownership placement engine: when `deep = false`, runs standard shallow-unique
 `reset`/`reuse` placement (`placeFbip`); when `deep = true`, tracks deep uniqueness `dun ⊆ uniq`
 and promotes reset fields (`placeFbipDeep`). -/
-def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
-    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (noReset : VSet)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (ac : ACode) (brw : VSet := .leaf) (natCells : Bool := false) : Code × Nat :=
   match ac with
@@ -1555,11 +1555,11 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         let uniq' := VSet.inter uniq owned'
         let dun' := if deep then VSet.inter dun owned' else .leaf
         let brw' := if pre.isEmpty && post.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm' pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm' pbrw
           uniq' dun' slots nextSlot k brw' natCells
         (actionPrefix pre (.bind x r (actionPrefix post k')), ns)
       else if imm.contains y then
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned
           (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniq x)
           (if deep then Src.NatSet.insert dun x else .leaf)
           slots nextSlot k (VSet.inter brw liveK) natCells
@@ -1568,13 +1568,13 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
         let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm
           (Src.NatSet.insert pbrw x) (VSet.inter uniq owned')
           (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k brw' natCells
         (.bind x r (actionPrefix (decs dead) k'), ns)
       else
         let tryProjReset : Option (Code × Nat) :=
-          if !VSet.isEmpty brw || !owned.contains y ||
+          if !VSet.isEmpty brw || !owned.contains y || noReset.contains y ||
               known.natZero == some key || known.natSucc == some key then none
           else match Fir.CtorInfo.ofKey ctors key with
           | none => none
@@ -1606,7 +1606,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
                     let uniqAfter := if yIsDun then VSet.addVars uniqBase freshLive else uniqBase
                     let dunAfter := if yIsDun then VSet.addVars dunBase freshLive else dunBase
                     let slots' := if hasCtor then (nextSlot, cls, isU) :: slots else slots
-                    let (bodyCode, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+                    let (bodyCode, ns1) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
                       ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter .leaf natCells
                     let cont := actionPrefix (decs deadOther) bodyCode
                     let resetBody :=
@@ -1618,7 +1618,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         | none =>
           if liveK.contains x && canBorrowProj owned x k borrows natCells known.natSucc pbrw (!slots.isEmpty) then
             let brw' := Src.NatSet.insert (VSet.inter brw liveK) x
-            let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
+            let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
               uniq dun slots nextSlot k brw' natCells
             (.bind x r k', ns)
           else
@@ -1629,7 +1629,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
             let owned' := VSet.inter owned liveK
             let dunSrc := if deep then (if !incs.isEmpty then VSet.inter imm dun else dun) else .leaf
             let brw' := if dead.isEmpty then VSet.inter brw liveK else .leaf
-            let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+            let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
               (VSet.inter uniq owned') (if deep then VSet.inter dunSrc owned' else .leaf) slots nextSlot k brw' natCells
             (.bind x r (actionPrefix (incs ++ decs dead) k'), ns)
     | .prim (.arr op) args =>
@@ -1652,7 +1652,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
       match sig.result with
       | .imm =>
         let brw' := if !sig.release && deadBefore.isEmpty && deadAfter.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedKeep
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ ownedKeep
           (Src.NatSet.insert imm x) pbrw (Src.NatSet.insert uniqBase x)
           (if deep then Src.NatSet.insert dunBase x else .leaf)
           slots nextSlot k brw' natCells
@@ -1672,7 +1672,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
              decs deadAfter)
           else (ownedKeep, uniqBase, dunBase, Action.dec x :: decs deadAfter)
         let brw' := if !sig.release && deadBefore.isEmpty && post.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
           uniqNext dunNext slots nextSlot k brw' natCells
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
       | .borrowed _ =>
@@ -1685,7 +1685,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         let dunNext := if deep && emitsInc then VSet.inter imm dunBase else dunBase
         let brwBase := if !sig.release && deadBefore.isEmpty && deadAfter.isEmpty then VSet.inter brw liveK else .leaf
         let brw' := if liveK.contains x && !emitsInc then Src.NatSet.insert brwBase x else brwBase
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ ownedNext imm pbrw
           uniqBase dunNext slots nextSlot k brw' natCells
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
     | .prim op args =>
@@ -1702,7 +1702,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
           if sig.result == .imm then Src.NatSet.insert d1 x else d1
         else .leaf
         let brw' := if pre.isEmpty && post.isEmpty then VSet.inter brw liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm' pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm' pbrw
           uniq' dun' slots nextSlot k brw' natCells
         (actionPrefix pre (.bind x r (actionPrefix post k')), ns)
       else
@@ -1711,18 +1711,18 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
         let brw' := if dead.isEmpty then VSet.inter (VSet.diff brw imm) liveK else .leaf
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
           (VSet.inter uniq owned') (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k brw' natCells
         (.bind x r (actionPrefix (decs dead) k'), ns)
     | .arg (.var y) =>
       if imm.contains y then
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned
           (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK) natCells
         (.bind x r k', ns)
       else if !owned.contains y && pbrw.contains y then
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm
           (Src.NatSet.insert pbrw x) (VSet.inter uniq owned')
           (if deep then VSet.inter dun owned' else .leaf) slots nextSlot k .leaf natCells
         (.bind x r (actionPrefix (decs dead) k'), ns)
@@ -1739,16 +1739,16 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
              if movedU then Src.NatSet.insert u1 x else u1,
              if movedD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
           else (owned, u1, d1, [Action.dec x])
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned imm pbrw
           (VSet.inter u2 owned) (if deep then VSet.inter d2 owned else .leaf) slots nextSlot k .leaf natCells
         (actionPrefix incs (.bind x r (actionPrefix post k')), ns)
     | .arg _ =>
-      let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+      let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned
         (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK) natCells
       (.bind x r k', ns)
     | .ctor c args =>
       if c.arity == 0 then
-        let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned
+        let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned
           (Src.NatSet.insert imm x) pbrw uniq dun slots nextSlot k (VSet.inter brw liveK) natCells
         (.bind x r k', ns)
       else
@@ -1760,14 +1760,14 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
         let u1 := VSet.inter ((argVars args).foldl (fun u v => VSet.eraseP u v) uniq) owned
         let d1 := if deep then VSet.inter ((argVars args).foldl (fun d v => VSet.eraseP d v) dunSrc) owned else .leaf
         let isNat := known.natZero == some c.key || known.natSucc == some c.key
-        match (if isNat then none else Ctx.validReuseCtor c >>= fun cls => pickSlot cls slots) with
+        match (if isNat || noReset.contains x then none else Ctx.validReuseCtor c >>= fun cls => pickSlot cls slots) with
         | some ((s, sUniq), slots') =>
           let (owned', u', d', post) :=
             if liveK.contains x then
               (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
                if deep && sUniq && allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
             else (owned, u1, d1, [Action.dec x])
-          let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+          let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
             u' d' slots' nextSlot k .leaf natCells
           (actionPrefix (decs dead ++ incs) (.reuse x s c args sUniq (actionPrefix post k')), ns)
         | none =>
@@ -1776,7 +1776,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
               (Src.NatSet.insert owned x, Src.NatSet.insert u1 x,
                if deep && allD && incs.isEmpty then Src.NatSet.insert d1 x else d1, [])
             else (owned, u1, d1, [Action.dec x])
-          let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
+          let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned' imm pbrw
             u' d' slots nextSlot k .leaf natCells
           (actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post k')), ns)
     | .call g args =>
@@ -1802,7 +1802,7 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
            if calleeRetU && calleeRetD then Src.NatSet.insert d1 x else d1,
            decs deadAfter)
         else (ownedAfterCall, u1, d1, Action.dec x :: decs deadAfter)
-      let (k', ns) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ ownedFinal imm pbrw
+      let (k', ns) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ ownedFinal imm pbrw
         uFinal dFinal slots nextSlot k .leaf natCells
       (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
   | .jp j ps rec body k captured liveBody liveK =>
@@ -1814,13 +1814,13 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
     let jpU := if deep then VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (jUniqs.getD j []))) ownedBody' else .leaf
     let jpD := if deep then VSet.inter (VSet.ofVars (Ctx.entryUniqueParams ps (zipAnd (jUniqs.getD j []) (jDuns.getD j [])))) ownedBody' else .leaf
     let Δbody := if rec then Δ.insert j capturedSet else Δ
-    let (bodyInner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δbody
+    let (bodyInner, ns1) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δbody
       ownedBody' imm pbrw jpU jpD [] nextSlot body .leaf natCells
     let bodyCode := actionPrefix (decs deadBody) bodyInner
     let deadK := VSet.toSortedVars (VSet.diff owned liveK)
     let ownedK := VSet.inter owned liveK
     let (keepSlots, dropSlots) := splitSlotsFor k slots
-    let (kInner, ns2) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns
+    let (kInner, ns2) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns
       (Δ.insert j capturedSet) ownedK imm pbrw (VSet.inter uniq ownedK)
       (if deep then VSet.inter dun ownedK else .leaf) keepSlots ns1 k .leaf natCells
     let kCode := dropSlotsPrefix dropSlots (actionPrefix (decs deadK) kInner)
@@ -1831,9 +1831,9 @@ def placeFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) 
     let dead := VSet.toSortedVars (VSet.diff owned keep)
     (dropSlotsPrefix slots (actionPrefix (incs ++ decs dead) (.jmp j args)), nextSlot)
   | .case x alts d =>
-    let (alts', ns1) := placeAltsFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+    let (alts', ns1) := placeAltsFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
       owned imm pbrw uniq dun slots nextSlot x alts brw natCells
-    let (d', ns2) := placeOptFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+    let (d', ns2) := placeOptFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
       owned imm pbrw uniq dun slots ns1 d brw natCells
     (.case x alts' d', ns2)
   | .ret a =>
@@ -1856,8 +1856,8 @@ decreasing_by
        dsimp only at hle
        omega)
 
-def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
-    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (noReset : VSet)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (x : Var) (alts : List AAlt) (brw : VSet := .leaf) (natCells : Bool := false) : List Alt × Nat :=
   match alts with
@@ -1867,7 +1867,7 @@ def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Kno
     let brwInArm := VSet.inter brw lb
     let tryReset : Option (Code × Nat) :=
       if !VSet.isEmpty brwInArm || !owned.contains x || imm.contains x || pbrw.contains x ||
-          known.natZero == some key || known.natSucc == some key then none
+          noReset.contains x || known.natZero == some key || known.natSucc == some key then none
       else match Fir.CtorInfo.ofKey ctors key with
       | none => none
       | some ctor =>
@@ -1894,7 +1894,7 @@ def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Kno
               let uniqAfter := if xIsDun then VSet.addVars uniqBase freshLive else uniqBase
               let dunAfter := if xIsDun then VSet.addVars dunBase freshLive else dunBase
               let slots' := if hasCtor then (nextSlot, cls, isU) :: keepSlots else keepSlots
-              let (bodyCode, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+              let (bodyCode, ns1) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
                 ownedAfter imm pbrw uniqAfter dunAfter slots' (nextSlot + 1) bodyAfter .leaf natCells
               let cont := actionPrefix (decs deadAfter) bodyCode
               let resetBody :=
@@ -1909,11 +1909,11 @@ def placeAltsFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Kno
         let dead := VSet.toSortedVars (VSet.diff owned lb)
         let owned' := VSet.inter owned lb
         let brwArm := if dropSlots.isEmpty && dead.isEmpty then brwInArm else .leaf
-        let (inner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+        let (inner, ns1) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
           owned' imm pbrw (VSet.inter uniq owned')
           (if deep then VSet.inter dun owned' else .leaf) keepSlots nextSlot ab brwArm natCells
         (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner), ns1)
-    let (rest', ns2) := placeAltsFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+    let (rest', ns2) := placeAltsFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
       owned imm pbrw uniq dun slots ns1 x rest brw natCells
     (.mk key armCode :: rest', ns2)
 termination_by ACode.altsSz alts
@@ -1927,8 +1927,8 @@ decreasing_by
        dsimp only at hle
        omega)
 
-def placeOptFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
-    (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
+def placeOptFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Known) (noReset : VSet)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
     (opt : Option (ACode × VSet)) (brw : VSet := .leaf) (natCells : Bool := false) : Option Code × Nat :=
   match opt with
@@ -1938,7 +1938,7 @@ def placeOptFbipCore (deep : Bool) (ctors : List Lam.CtorInfo) (known : Lam.Know
     let dead := VSet.toSortedVars (VSet.diff owned ld)
     let owned' := VSet.inter owned ld
     let brwArm := if dropSlots.isEmpty && dead.isEmpty then VSet.inter brw ld else .leaf
-    let (inner, ns1) := placeFbipCore deep ctors known borrows uniqs duns jUniqs jDuns Δ
+    let (inner, ns1) := placeFbipCore deep ctors known noReset borrows uniqs duns jUniqs jDuns Δ
       owned' imm pbrw (VSet.inter uniq owned')
       (if deep then VSet.inter dun owned' else .leaf) keepSlots nextSlot ad brwArm natCells
     (some (dropSlotsPrefix dropSlots (actionPrefix (decs dead) inner)), ns1)
@@ -1951,18 +1951,20 @@ end
 
 def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (ac : ACode) (brw : VSet := .leaf) (natCells : Bool := false) : Code × Nat :=
-  placeFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot ac brw natCells
+    (ac : ACode) (brw : VSet := .leaf) (natCells : Bool := false) (noReset : VSet := .leaf) : Code × Nat :=
+  placeFbipCore false ctors known noReset borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot ac brw natCells
 
 def placeAltsFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (x : Var) (alts : List AAlt) (brw : VSet := .leaf) (natCells : Bool := false) : List Alt × Nat :=
-  placeAltsFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot x alts brw natCells
+    (x : Var) (alts : List AAlt) (brw : VSet := .leaf) (natCells : Bool := false)
+    (noReset : VSet := .leaf) : List Alt × Nat :=
+  placeAltsFbipCore false ctors known noReset borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot x alts brw natCells
 
 def placeOptFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (opt : Option (ACode × VSet)) (brw : VSet := .leaf) (natCells : Bool := false) : Option Code × Nat :=
-  placeOptFbipCore false ctors known borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot opt brw natCells
+    (opt : Option (ACode × VSet)) (brw : VSet := .leaf) (natCells : Bool := false)
+    (noReset : VSet := .leaf) : Option Code × Nat :=
+  placeOptFbipCore false ctors known noReset borrows uniqs .leaf .leaf .leaf Δ owned imm pbrw uniq .leaf slots nextSlot opt brw natCells
 
 mutual
 /-- Whether sinking `.reset s` through pure non-releasing bindings and `.case` can land
@@ -2131,7 +2133,7 @@ def sinkResets (c : Code) (natCells : Bool := false) : Code :=
 /-- Place `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`/`dropSlot`, and static `@[unique]` on one body. -/
 def liveBodyFull (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
     (selfBorrows selfUniqs : List Bool) (params : List Var) (ab : ACode) (lb : VSet)
-    (natCells : Bool := false) : Code :=
+    (natCells : Bool := false) (noReset : VSet := .leaf) : Code :=
   let owned := VSet.ofVars (Ctx.entryOwned params selfBorrows)
   let pbrw := VSet.ofVars (Ctx.entryBorrowed params selfBorrows)
   let uniq := VSet.ofVars (Ctx.entryUnique params selfBorrows selfUniqs)
@@ -2140,12 +2142,14 @@ def liveBodyFull (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Borr
   let uniq' := VSet.inter uniq owned'
   sinkResets
     (actionPrefix (decs dead)
-      (placeFbip ctors known borrows uniqs .leaf owned' .leaf pbrw uniq' [] 0 ab .leaf natCells).1)
+      (placeFbip ctors known borrows uniqs .leaf owned' .leaf pbrw uniq' [] 0 ab .leaf natCells noReset).1)
     natCells
 
 /-- Full Track A3+A4 ownership producer: liveness + interprocedural `@[borrowed]` + interprocedural
-`@[unique]` + FBIP `reset`/`reuse` placement. -/
-def liveMapFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+`@[unique]` + FBIP `reset`/`reuse` placement. `noResetMap` optionally lists per-function variables
+that hold raw unboxed scalar registers and must not be targeted by `reset`/`reuse`. -/
+def liveMapFull (F : Fir.Program) (noResetMap : Src.NatMap VSet := .leaf) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
   let borrows := inferBorrows F
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body
   let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
@@ -2154,7 +2158,8 @@ def liveMapFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
     let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
     let bs := borrows.getD f []
     let us := (uniqs.getD f ([], false)).1
-    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb) 0 1 F.funs
+    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb
+      (noReset := noResetMap.getD f .leaf)) 0 1 F.funs
   (bodies, borrows, uniqs)
 
 /-- Check whether `dst` and `src` have statically certified `.arr _ _` shapes with matching
@@ -2382,8 +2387,11 @@ def pruneEnsureMap (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.Nat
       pruneEnsureCode arrUniqueOk uniqs ju ev .leaf initUniq .leaf natCells F.known.natSucc ab) 0 1 F.funs
 
 /-- Full counted-cells (`natCells := true`) ownership producer: interprocedural `@borrowed`,
-interprocedural & join-point `@unique`, epoch-borrowed `proj`/`arrGet`, and FBIP `reset`/`reuse`. -/
-def liveMapCellsFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+interprocedural & join-point `@unique`, epoch-borrowed `proj`/`arrGet`, and FBIP `reset`/`reuse`.
+`noResetMap` optionally lists per-function variables that hold raw unboxed scalar registers and
+must not be targeted by `reset`/`reuse`. -/
+def liveMapCellsFull (F : Fir.Program) (noResetMap : Src.NatMap VSet := .leaf) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
   let borrows := inferBorrowsWith F true (natCells := true)
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body
   let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
@@ -2392,7 +2400,8 @@ def liveMapCellsFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSi
     let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
     let bs := borrows.getD f []
     let us := (uniqs.getD f ([], false)).1
-    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb (natCells := true)) 0 1 F.funs
+    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb
+      (natCells := true) (noReset := noResetMap.getD f .leaf)) 0 1 F.funs
   (bodies, borrows, uniqs)
 
 /-- Array-aware counted-cells (`natCells := true`) ownership producer without `reset`/`reuse`
@@ -2873,20 +2882,20 @@ data structures and static deep drops. -/
 def placeFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (ac : ACode) (brw : VSet := .leaf) : Code × Nat :=
-  placeFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot ac brw
+    (ac : ACode) (brw : VSet := .leaf) (noReset : VSet := .leaf) : Code × Nat :=
+  placeFbipCore true ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot ac brw
 
 def placeAltsFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (x : Var) (alts : List AAlt) : List Alt × Nat :=
-  placeAltsFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot x alts
+    (x : Var) (alts : List AAlt) (noReset : VSet := .leaf) : List Alt × Nat :=
+  placeAltsFbipCore true ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot x alts
 
 def placeOptFbipDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)
     (Δ : Src.NatMap VSet) (owned imm pbrw uniq dun : VSet) (slots : ActiveSlots) (nextSlot : Nat)
-    (opt : Option (ACode × VSet)) : Option Code × Nat :=
-  placeOptFbipCore true ctors known borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot opt
+    (opt : Option (ACode × VSet)) (noReset : VSet := .leaf) : Option Code × Nat :=
+  placeOptFbipCore true ctors known noReset borrows uniqs duns jUniqs jDuns Δ owned imm pbrw uniq dun slots nextSlot opt
 
 def liveBodyDeep (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (duns : DunSigs) (jUniqs : JUniq) (jDuns : JDun)

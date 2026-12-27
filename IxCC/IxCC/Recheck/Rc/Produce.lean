@@ -273,7 +273,7 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
         { stage := .anf, code := "anf.produce", message := m }
       finishTrace trace
   let dictTrace (c : Nat) : Except Err Anf.Pipeline.Trace :=
-    (Anf.DictSpec.produce budgets lam c).mapError fun m =>
+    (Anf.DictSpec.produce budgets lam c (splitUserRoots? := splitUserRoots?)).mapError fun m =>
       { stage := .anf, code := "anf.produce", message := m }
   let dictCap := if splitUserRoots?.isSome && cap > Anf.maxBackWork then cap - cap / 8 else cap
   let runDict : Unit → Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
@@ -282,12 +282,14 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
       match finishTrace trace with
       | .ok r => pure r
       | .error e =>
-        -- The schedule fit `cap`, but the closures step or the root separation after it
-        -- pushed the program past it: re-run the schedule with a quarter of `cap` left for
-        -- them before abandoning it (the fallback schedule costs far more on these programs).
-        match dictTrace (cap - cap / 4) >>= finishTrace with
-        | .ok r => pure r
-        | .error _ => throw e
+        -- A `defun.*` failure (e.g. `defun.budget`: too many closure keys) cannot be fixed by
+        -- starving `DictSpec` of budget; only a post-P8 `backWork` overflow benefits from
+        -- reserving headroom.
+        if e.code.startsWith "defun." then throw e
+        else
+          match dictTrace (cap - cap / 4) >>= finishTrace with
+          | .ok r => pure r
+          | .error _ => throw e
   if Anf.DictSpec.shouldPreferDictSpec lam then
     match runDict () with
     | .ok r => .ok r
@@ -296,12 +298,20 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
     match runStd () with
     | .ok r@(trStd, anfStd, _) =>
       let stdPre := ((trStd.stages.getLast?).map Prod.snd).getD anfStd
-      if Anf.firstOrder stdPre then .ok r
+      let stdShared := match splitUserRoots? with
+        | some nUser => Anf.DictSpec.hasSharedRootGlobals anfStd nUser
+        | none => false
+      if Anf.firstOrder stdPre && !stdShared then .ok r
       else
         match runDict () with
         | .ok rDict@(trDict, anfDict, _) =>
           let dictPre := ((trDict.stages.getLast?).map Prod.snd).getD anfDict
-          if Anf.firstOrder dictPre || anfDict.size < anfStd.size then .ok rDict
+          let dictShared := match splitUserRoots? with
+            | some nUser => Anf.DictSpec.hasSharedRootGlobals anfDict nUser
+            | none => false
+          if (stdShared && !dictShared) ||
+              (!dictShared && (Anf.firstOrder dictPre || anfDict.size < anfStd.size)) then
+            .ok rDict
           else .ok r
         | .error _ => .ok r
     | .error e =>

@@ -12,6 +12,7 @@ import IxCC.Exe.Cert.CellsCheck
 import IxCC.Exe.Cert.CellsGrounded
 import IxCC.Cli.Thread
 import IxCC.Recheck.Rc.CellsAsserts
+import IxCC.X86.FuelSafepoint
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
@@ -122,6 +123,8 @@ structure Options where
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
   isa : Option Xv.Select.IsaTarget := none
+  ixosFuel : Bool := false
+  ixosSlab : Bool := false
   kernel : List (Ix.Kernel.Host.Setting × String) := []
   deriving Inhabited
 
@@ -211,6 +214,9 @@ def parseRest (o : Options) : List String → Except String Options
     if l == "natcells" then parseRest { o with dumps := l :: o.dumps } rest
     else throw s!"unknown IR level {l} (supported: natcells)"
   | "--stats" :: rest => parseRest { o with stats := true } rest
+  | "--ixos-fuel" :: rest => parseRest { o with ixosFuel := true } rest
+  | "--ixos-slab" :: rest => parseRest { o with ixosSlab := true } rest
+  | "--ixos" :: rest => parseRest { o with ixosFuel := true, ixosSlab := true } rest
   | "--ixon" :: rest => parseRest { o with ixon := true } rest
   | "--max-records" :: v :: rest => parseRest { o with kernel := (.maxRecords, v) :: o.kernel } rest
   | "--max-blobs" :: v :: rest => parseRest { o with kernel := (.maxBlobs, v) :: o.kernel } rest
@@ -328,6 +334,8 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
       throw "--packed-exports with --exe requires --no-embed-cert"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
+  if (o.ixosFuel || o.ixosSlab) && (cmd != .compile || o.out.isNone) then
+    throw "--ixos-fuel/--ixos-slab/--ixos apply only to compile -o OUT.o"
   if o.cert.isSome && o.rcExplicit then throw "cannot combine --rc with --cert"
   if cmd == .checkCert && o.cert.isNone then throw "check-cert needs --cert"
   if let some why := outputClash o then throw why
@@ -344,7 +352,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
     throw "--expect-target and --expect-env apply only to grounded .ix.cert \
       executables (omit --cert)"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
-      !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
+      !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.ixosFuel || o.ixosSlab ||
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
     throw "verify-exe accepts only FILE [--closure FILE] \
       [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|modern|avx512] \
@@ -1125,14 +1133,32 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
     let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp o.packedExports)
+      Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1))
     let mut outputs : Array Output := #[]
-    if let some f := o.out then outputs := outputs.push { path := f, bytes := p.backend.object }
+    let mut stdout : Array String := #["certification: none (uncertified staging route; \
+      no certificate, no replay)"]
+    if let some f := o.out then
+      if o.ixosFuel || o.ixosSlab then
+        let prov := cfg.provenance.getD
+          (.ixir1Policy ((inp.program.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
+        let iopts : X86.FuelSafepoint.IxosInstrumentOpts :=
+          { enableFuel := o.ixosFuel, enableSlab := o.ixosSlab }
+        let (fuelBytes, stats) ← phase .declined (lift fun _ =>
+          (X86.FuelSafepoint.instrumentObjectWith iopts p.backend prov).mapError (cliErr "cli.ixosFuel"))
+        outputs := outputs.push { path := f, bytes := fuelBytes }
+        if o.ixosFuel then
+          stdout := stdout.push
+            s!"ixos-fuel: instrumented {stats.safepoints} safepoints (ixos_yield, cost min={stats.minCost} max={stats.maxCost})"
+        if o.ixosSlab then
+          stdout := stdout.push
+            s!"ixos-slab: instrumented {stats.slabSites} multi-slab refill sites (ixos_slab_alloc)"
+      else
+        outputs := outputs.push { path := f, bytes := p.backend.object }
     if let some f := o.exe then
       let bytes ← phase .declined (lift fun _ => Recheck.NatCells.buildExe p o.layout)
       outputs := outputs.push { path := f, bytes, executable := true }
-    return { outputs, stdout := #["certification: none (uncertified staging route; \
-      no certificate, no replay)", requiresLine p.backend.program] }
+    stdout := stdout.push (requiresLine p.backend.program)
+    return { outputs, stdout }
   let certBytes? ← match o.cert with
     | some f => some <$> phase .usage (readBin f)
     | none => pure none
@@ -1140,8 +1166,25 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   let (certBytes, art, exeBytes?, isOpt, claim?, abi?, directStatus?) ← phase failKind (lift fun _ =>
     compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits)
   let mut outputs : Array Output := #[]
+  let mut ixosLines : Array String := #[]
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
-  if let some f := o.out then outputs := outputs.push { path := f, bytes := art.object }
+  if let some f := o.out then
+    if o.ixosFuel || o.ixosSlab then
+      let prov := if isOpt then RcReplay.cellsOptProvenance cfg art.front
+        else RcReplay.cellsProvenance cfg art.front
+      let iopts : X86.FuelSafepoint.IxosInstrumentOpts :=
+        { enableFuel := o.ixosFuel, enableSlab := o.ixosSlab }
+      let (fuelBytes, stats) ← phase .declined (lift fun _ =>
+        (X86.FuelSafepoint.instrumentObjectWith iopts art.backend prov).mapError (cliErr "cli.ixosFuel"))
+      outputs := outputs.push { path := f, bytes := fuelBytes }
+      if o.ixosFuel then
+        ixosLines := ixosLines.push
+          s!"ixos-fuel: instrumented {stats.safepoints} safepoints (ixos_yield, cost min={stats.minCost} max={stats.maxCost})"
+      if o.ixosSlab then
+        ixosLines := ixosLines.push
+          s!"ixos-slab: instrumented {stats.slabSites} multi-slab refill sites (ixos_slab_alloc)"
+    else
+      outputs := outputs.push { path := f, bytes := art.object }
   if let (some f, some eb) := (o.exe, exeBytes?) then
     outputs := outputs.push { path := f, bytes := eb, executable := true }
   let routeName := if isOpt then "cells-opt" else "cells"
@@ -1162,6 +1205,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     else
       s!"certification: replay-only (counted-cells {routeName}{kindTag} replay verified)"
   stdout := stdout.push certLine
+  stdout := stdout ++ ixosLines
   if o.command == "check-cert" then
     stdout := stdout.push
       "warning: check-cert --nat-cells is replay-only (skips grounding, checkSeedClosure, \

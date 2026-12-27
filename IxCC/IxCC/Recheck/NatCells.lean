@@ -142,7 +142,8 @@ after the user's; the slow edges call them (`NatLib.slowChecked`, which refuses 
 with no entry). When `packedExports := true`, infers cross-export packed array/struct parameter
 shapes (`Fir.ShapeInfer.inferPackedExportParams`) so multi-root drivers (`envBuild → envProbe`)
 share `.packed .w32`/`.w64`/`.w8` arrays directly across export boundaries. -/
-def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := false) :
+def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := false)
+    (workers : Nat := 1) :
     Except Err Produced := do
   let (lib, cfg, front) ← cellsFront cfg inp
   let (rootParams, seedDyns) :=
@@ -184,7 +185,7 @@ def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := 
           (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
-    let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.run preLir)
+    let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.runPar workers preLir)
     let gcMap := preMap.map fun m => m.bind fun mid => (postMap[mid]?).join
     let layout : Cfg.Rc.Native.Layout :=
       ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩

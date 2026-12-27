@@ -424,6 +424,7 @@ structure Cx where
   widen : Bool
   f : FunId
   jps : Src.NatMap (List Var)
+  jpsAll : Src.NatMap (List (List Var)) := .leaf
   /-- Frozen live functions that dead-function inference must not mutate. -/
   frozen : Src.NatMap Bool := .leaf
   /-- When `true`, do not widen static `fields` or live `dynDatas` (`idx < liveDynLimit`). -/
@@ -789,6 +790,8 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         match aop with
         | .empty => (some (.arr emptyElem (some 0)), w)
         | _ => (none, w)
+    | .word wd wop =>
+      (some (.natLt (wop.resultWidth wd).size), w)
     | _ =>
       if isBoolPrim op then
         match boolEnum? cx.P cx.t with
@@ -824,7 +827,9 @@ def goCode (cx : Cx) : Code → W → W
     let w2 : W := { vm, st := w1.st.touch ch }
     goCode cx k w2
   | .jp _ _ _ body k, w => goCode cx k (goCode cx body w)
-  | .jmp j as, w => jmpArgs cx.t cx.widen (cx.jps.getD j []) as w
+  | .jmp j as, w =>
+    (cx.jpsAll.getD j [cx.jps.getD j []]).foldl (init := w) fun wAcc ps =>
+      jmpArgs cx.t cx.widen ps as wAcc
   | .case _ alts d, w => goOpt cx d (goAlts cx alts w)
   | .ret a, w => joinRet cx w (argShape? w.vm a)
   | .tcall g as, w =>
@@ -883,14 +888,40 @@ def joinsOfOpt : Option Code → Src.NatMap (List Var) → Src.NatMap (List Var)
 
 end
 
+mutual
+
+/-- All parameter lists of every `.jp j ps` occurrence in a body (preserves sibling join points
+that share a `JoinId`). -/
+private def joinsAllOf : Code → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | .bind _ _ k, m => joinsAllOf k m
+  | .jp j ps _ b k, m =>
+    let cur := m.getD j []
+    joinsAllOf k (joinsAllOf b (m.insert j (ps :: cur)))
+  | .case _ alts d, m => joinsAllOfOpt d (joinsAllOfAlts alts m)
+  | .jmp .., m | .ret _, m | .tcall .., m | .trap, m => m
+
+private def joinsAllOfAlts :
+    List Alt → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | [], m => m
+  | .mk _ b :: rest, m => joinsAllOfAlts rest (joinsAllOf b m)
+
+private def joinsAllOfOpt :
+    Option Code → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | none, m => m
+  | some c, m => joinsAllOf c m
+
+end
+
 /-- A function with the parameters of its join points. -/
 structure FunInfo where
   f : FunId
   fd : Fir.Fun
   jps : Src.NatMap (List Var)
+  jpsAll : Src.NatMap (List (List Var)) := .leaf
 
 def funInfos (P : Program) : List FunInfo :=
-  P.funs.toList.map fun e => { f := e.1, fd := e.2, jps := joinsOf e.2.body .leaf }
+  P.funs.toList.map fun e =>
+    { f := e.1, fd := e.2, jps := joinsOf e.2.body .leaf, jpsAll := joinsAllOf e.2.body .leaf }
 
 def paramVars (t : Tables) (dynDatas : List DynData) (widen : Bool) :
     List Var → List (Option Shape) → Src.NatMap Shape × Bool → Src.NatMap Shape × Bool
@@ -901,7 +932,7 @@ def paramVars (t : Tables) (dynDatas : List DynData) (widen : Bool) :
 
 /-- One function, once. -/
 def funPass (P : Program) (t : Tables) (widen : Bool) (st : St) (fi : FunInfo) : St :=
-  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps }
+  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll }
   let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
     (st.vars.getD fi.f .leaf, false)
   let w := goCode cx fi.fd.body { vm, st := st.touch ch }
@@ -923,7 +954,8 @@ def fillParams (funs : List FunInfo) (st : St) : St :=
 def fillJoins (funs : List FunInfo) (st : St) : St :=
   funs.foldl (init := st) fun st fi =>
     let vm := st.vars.getD fi.f .leaf
-    let missing := (fi.jps.toList.flatMap (·.2)).filter fun p => (vm.get? p).isNone
+    let allJoinParams := fi.jpsAll.toList.flatMap fun (_, pss) => pss.flatten
+    let missing := allJoinParams.filter fun p => (vm.get? p).isNone
     if missing.isEmpty then st
     else
       { st with
@@ -1096,8 +1128,8 @@ private def backpropCode (t : Tables) (st : St) (fi : FunInfo) :
     backpropCode t st fi k (vm1, ch || ch1)
   | .jp _ _ _ b k, acc => backpropCode t st fi k (backpropCode t st fi b acc)
   | .jmp j as, (vm, ch) =>
-    let ps := (fi.jps.getD j []).map fun p => vm.getD p .any
-    pushBackArgs t st as ps (vm, ch)
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := (vm, ch)) fun acc ps =>
+      pushBackArgs t st as (ps.map fun p => acc.1.getD p .any) acc
   | .case _ alts d, acc => backpropOpt t st fi d (backpropAlts t st fi alts acc)
   | .ret a, (vm, ch) =>
     let (vm1, ch1) := pushBackArg t st vm a (st.rets.getD fi.f .any)
@@ -1206,7 +1238,8 @@ private def arrEdgesCode (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
     arrEdgesCode fiMap fi k (here ++ acc)
   | .jp _ _ _ b k, acc => arrEdgesCode fiMap fi k (arrEdgesCode fiMap fi b acc)
   | .jmp j as, acc =>
-    argVarEdges fi.f (fun i => ((fi.jps.getD j [])[i]?).map (.var fi.f)) 0 as ++ acc
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := acc) fun acc' ps =>
+      argVarEdges fi.f (fun i => (ps[i]?).map (.var fi.f)) 0 as ++ acc'
   | .case _ alts d, acc => arrEdgesOpt fiMap fi d (arrEdgesAlts fiMap fi alts acc)
   | .ret (.var y), acc => (.var fi.f y, .ret fi.f) :: acc
   | .ret _, acc => acc
@@ -1510,9 +1543,10 @@ private def deadDemandCode (t : Tables) (liveDynEnd : Nat) (st : St) (fi : FunIn
     let acc1 := deadDemandCode t liveDynEnd st fi b acc
     deadDemandCode t liveDynEnd st fi k acc1
   | .jmp j as, acc =>
-    let ps := (fi.jps.getD j []).map fun p => acc.vm.getD p .any
-    let (vm', ch') := deadDemandArgs liveDynEnd as ps (acc.vm, false)
-    { acc with vm := vm', changed := acc.changed || ch' }
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := acc) fun acc' ps =>
+      let (vm', ch') := deadDemandArgs liveDynEnd as (ps.map fun p => acc'.vm.getD p .any)
+        (acc'.vm, false)
+      { acc' with vm := vm', changed := acc'.changed || ch' }
   | .case _ alts d, acc =>
     deadDemandOpt t liveDynEnd st fi d (deadDemandAlts t liveDynEnd st fi alts acc)
   | .ret a, acc =>
@@ -1629,7 +1663,9 @@ private def deadDemandLoop (P : Program) (t : Tables) (liveDynLimit : Nat)
 
 private def deadFunPass (P : Program) (t : Tables) (frozen : Src.NatMap Bool)
     (liveDynLimit : Nat) (widen : Bool) (st : St) (fi : FunInfo) : St :=
-  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, frozen, deadMode := true, liveDynLimit }
+  let cx : Cx :=
+    { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll, frozen, deadMode := true,
+      liveDynLimit }
   let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
     (st.vars.getD fi.f .leaf, false)
   let w := goCode cx fi.fd.body { vm, st := st.touch ch }
@@ -1723,6 +1759,29 @@ def cleanShape (t : Tables) : Shape → Shape
     | _, _ => .data d
   | σ => σ
 
+/-- Synchronize `vars` and `joins` for every `JoinId` of `fi`: when sibling join points share a
+`JoinId` (with matching arity), every copy's parameter variables receive the pairwise join of all
+copies' shapes so `Fir.Shape.paramsOk` holds for every `.jp j ps` occurrence. -/
+private def syncJoinShapes (joinFn : Shape → Shape → Shape) (fi : FunInfo)
+    (vars : Src.NatMap Shape) : Src.NatMap Shape × Src.NatMap (List Shape) :=
+  let getV (m : Src.NatMap Shape) (x : Var) : Shape := m.getD x .any
+  fi.jpsAll.toList.foldl (init := (vars, (.leaf : Src.NatMap (List Shape)))) fun (vm, jm) (j, pss) =>
+    match pss with
+    | [] => (vm, jm)
+    | [ps] => (vm, jm.insert j (ps.map (getV vm)))
+    | ps0 :: rest =>
+      let initShapes := ps0.map (getV vm)
+      let joined := rest.foldl (init := initShapes) fun acc ps =>
+        if ps.length == acc.length then
+          (acc.zip ps).map fun (s, p) => joinFn s (getV vm p)
+        else acc
+      let vm' := pss.foldl (init := vm) fun m ps =>
+        if ps.length == joined.length then
+          (ps.zip joined).foldl (init := m) fun m' (p, s) =>
+            if s == .any then m'.erase p else m'.insert p s
+        else m
+      (vm', jm.insert j joined)
+
 /-- The certificate a state stands for: what is unseen is `any`. -/
 def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
   let funs' := funs.foldl (init := (.leaf : Src.NatMap FunShapes)) fun m fi =>
@@ -1731,11 +1790,10 @@ def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
     -- a parameter's variable is listed at the parameter's shape, whatever was seen of it
     let vm := ((fi.fd.params.map (·.1)).zip ps).foldl (init := vm) fun m e =>
       m.insert e.1 (cleanShape t (e.2.getD .any))
-    let vars := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun m e =>
+    let vars0 := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun m e =>
       let s := cleanShape t e.2
       if s == .any then m else m.insert e.1 s
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun m e =>
-      m.insert e.1 (e.2.map fun p => vars.getD p .any)
+    let (vars, joins) := syncJoinShapes (joinT t st.dynDatas false) fi vars0
     m.insert fi.f
       { params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
         ret := cleanShape t ((st.rets.get? fi.f).getD .any)
@@ -2080,7 +2138,8 @@ private def demoteRhsFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f
           | .var y => demoteTarget tbl { vars := [(f, y)] } (fs.var y)
           | _ => {}
         let dDst : FlowDemote := match dst with
-          | .data d => { datas := [d] }
+          | .data d =>
+            if tbl.getD d false then { anyVars := [(f, x)] } else { datas := [d] }
           | _ => demoteTarget tbl { vars := [(f, x)] } dst
         dArr.add dDst
     | .replicate, [_, v] =>
@@ -2129,22 +2188,22 @@ private def demoteOptFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f
   | some c => demoteCodeFlow P cert tbl f fs c
 end
 
-private def dataRefsInShape : Shape → List Nat → List Nat
-  | .data d, acc => if acc.contains d then acc else d :: acc
-  | .arr e _, acc => dataRefsInShape e acc
-  | .inter a b, acc => dataRefsInShape b (dataRefsInShape a acc)
+private def dataRefsInShape (tbl : Array Bool) : Shape → List Nat → List Nat
+  | .data d, acc => if tbl.getD d false || acc.contains d then acc else d :: acc
+  | .arr e _, acc => dataRefsInShape tbl e acc
+  | .inter a b, acc => dataRefsInShape tbl b (dataRefsInShape tbl a acc)
   | _, acc => acc
 
-private def expandDemoteDatas (cert : ShapeCert) : Nat → List Nat → List Nat
+private def expandDemoteDatas (cert : ShapeCert) (tbl : Array Bool) : Nat → List Nat → List Nat
   | 0, ds => ds
   | fuel + 1, ds =>
     let ds' := ds.foldl (init := ds) fun acc d =>
       match cert.data? d with
       | some D =>
         D.ctors.foldl (init := acc) fun acc2 (_, fl) =>
-          fl.foldl (init := acc2) fun acc3 s => dataRefsInShape s acc3
+          fl.foldl (init := acc2) fun acc3 s => dataRefsInShape tbl s acc3
       | none => acc
-    if ds'.length == ds.length then ds else expandDemoteDatas cert fuel ds'
+    if ds'.length == ds.length then ds else expandDemoteDatas cert tbl fuel ds'
 
 private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCert)
     (d : FlowDemote) : ShapeCert :=
@@ -2166,8 +2225,12 @@ private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCer
     | some p => demoteVar m g p.1
     | none => m
   let funs3 := d.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
-    match (fiMap.get? f).bind fun fi => (fi.jps.getD j [])[i]? with
-    | some p => demoteVar m f p
+    match fiMap.get? f with
+    | some fi =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
+        match ps[i]? with
+        | some p => demoteVar m' f p
+        | none => m'
     | none => m
   let funs4 := d.rets.foldl (init := funs3) fun m f =>
     let fs := m.getD f {}
@@ -2176,17 +2239,17 @@ private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCer
   -- Keep `params` and `joins` synchronized with `vars`
   let funs5 := funs.foldl (init := funs4) fun m fi =>
     let fs := m.getD fi.f {}
-    let params := (fi.fd.params.map (·.1)).map fun x => fs.var x
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun jm e =>
-      jm.insert e.1 (e.2.map fun p => fs.var p)
-    m.insert fi.f { fs with params, joins }
-  let allDatas := expandDemoteDatas cert (cert.datas.length + 1) d.datas
+    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
+    m.insert fi.f { fs with vars, params, joins }
+  let tbl := allBoxedTable cert
+  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) d.datas
   let fieldDemoteDatas : List Nat :=
     d.dataFields.foldl (init := []) fun acc (idx, ck, fi) =>
       match (cert.data? idx).bind fun D => (ctorFields D ck).bind fun fl => fl[fi]? with
-      | some (.data d') => if acc.contains d' then acc else d' :: acc
+      | some (.data d') => if tbl.getD d' false || acc.contains d' then acc else d' :: acc
       | _ => acc
-  let allDatas := expandDemoteDatas cert (cert.datas.length + 1) (allDatas ++ fieldDemoteDatas)
+  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) (allDatas ++ fieldDemoteDatas)
   let datas' := cert.datas.zipIdx.map fun (D, idx) =>
     let D1 := if allDatas.contains idx then demoteDataDecl P cert idx D else D
     let hits := d.dataFields.filter (·.1 == idx)
@@ -2278,8 +2341,12 @@ private def applyCheckWiden (funs : List FunInfo) (cert : ShapeCert) (w : CheckW
     | some p => widenVar m g p.1
     | none => m
   let funs3 := w.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
-    match (fiMap.get? f).bind fun fi => (fi.jps.getD j [])[i]? with
-    | some p => widenVar m f p
+    match fiMap.get? f with
+    | some fi =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
+        match ps[i]? with
+        | some p => widenVar m' f p
+        | none => m'
     | none => m
   let funs4 := w.rets.foldl (init := funs3) fun m f =>
     let orig := (cert.fn f).ret
@@ -2290,10 +2357,9 @@ private def applyCheckWiden (funs : List FunInfo) (cert : ShapeCert) (w : CheckW
     if orig == .any || fs.ret == next then m else m.insert f { fs with ret := next }
   let funs5 := funs.foldl (init := funs4) fun m fi =>
     let fs := m.getD fi.f {}
-    let params := (fi.fd.params.map (·.1)).map fun x => fs.var x
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun jm e =>
-      jm.insert e.1 (e.2.map fun p => fs.var p)
-    m.insert fi.f { fs with params, joins }
+    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
+    m.insert fi.f { fs with vars, params, joins }
   { cert with funs := funs5 }
 
 private def settleFlows (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
