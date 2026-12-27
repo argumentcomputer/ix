@@ -2251,6 +2251,10 @@ impl<B: FieldBackend> QueryTable<B> {
 #[derive(Clone, Debug)]
 pub struct QueryMap<B: FieldBackend = PrimeField> {
   pub(crate) tables: Vec<QueryTable<B>>,
+  /// Callable ID of `tables[0]`. Zero for memoized programs; equal to
+  /// `num_functions` when `program.no_memoize` is enabled (so zero function
+  /// `QueryTable`s are allocated, and `tables` holds only static `Map`s).
+  pub(crate) table_offset: usize,
   pub(crate) budget: crate::budget::Budget,
 }
 
@@ -2266,8 +2270,40 @@ impl<B: FieldBackend> QueryMap<B> {
         .iter()
         .map(|template| QueryTable::from_template(template, field))
         .collect(),
+      table_offset: 0,
       budget: Default::default(),
     }
+  }
+
+  /// Allocate only static-map slots (`num_functions..num_functions + num_maps`)
+  /// when `program.no_memoize` is enabled, avoiding any function `QueryTable`
+  /// allocation whatsoever.
+  pub(crate) fn from_maps_only(
+    num_functions: usize,
+    map_templates: &[QueryTableTemplate],
+    field: B,
+  ) -> Self {
+    Self {
+      tables: map_templates
+        .iter()
+        .map(|template| QueryTable::from_template(template, field))
+        .collect(),
+      table_offset: num_functions,
+      budget: Default::default(),
+    }
+  }
+
+  #[inline]
+  pub(crate) fn table(&self, callable: usize) -> Option<&QueryTable<B>> {
+    callable.checked_sub(self.table_offset).and_then(|i| self.tables.get(i))
+  }
+
+  #[inline]
+  pub(crate) fn table_mut(
+    &mut self,
+    callable: usize,
+  ) -> Option<&mut QueryTable<B>> {
+    callable.checked_sub(self.table_offset).and_then(|i| self.tables.get_mut(i))
   }
 
   /// Tables of the given input widths whose row columns (inputs, then
@@ -2281,11 +2317,15 @@ impl<B: FieldBackend> QueryMap<B> {
       tables: tables
         .map(|(inputs, narrow)| QueryTable::new(inputs, narrow, field))
         .collect(),
+      table_offset: 0,
       budget: Default::default(),
     }
   }
   /// Record the references of the functions `plan` names.
   pub(crate) fn record_refs(&mut self, plan: &crate::refs::RefPlan) {
+    if self.table_offset != 0 {
+      return;
+    }
     for (table, function) in self.tables.iter_mut().zip(&plan.functions) {
       table.refs = function.as_ref().map(|_| Default::default());
     }
@@ -2300,7 +2340,7 @@ impl<B: FieldBackend> QueryMap<B> {
   pub(crate) fn drop_indexes(&mut self, keep_table: &[bool]) -> usize {
     let mut freed = 0usize;
     for (idx, table) in self.tables.iter_mut().enumerate() {
-      if !keep_table.get(idx).copied().unwrap_or(false) {
+      if !keep_table.get(self.table_offset + idx).copied().unwrap_or(false) {
         freed += table.drop_index();
       }
     }
@@ -2336,6 +2376,9 @@ impl<B: FieldBackend> QueryMap<B> {
   }
   /// Track honest heights for the functions whose SCC `sccs` names.
   pub(crate) fn track_depth(&mut self, sccs: &[u32]) {
+    if self.table_offset != 0 {
+      return;
+    }
     for (table, &scc) in self.tables.iter_mut().zip(sccs) {
       table.set_track_depth(scc != crate::trace::depth::NO_SCC);
     }
@@ -2368,12 +2411,21 @@ impl<B: FieldBackend> QueryMap<B> {
   /// Multiplicities in the original fixed map's row order, including unused
   /// rows. Function callables and unknown IDs have no fixed counts.
   pub fn fixed_counts(&self, callable: usize) -> Option<&[u64]> {
-    self.tables.get(callable)?.static_map.as_ref().map(|map| &*map.counts)
+    self.table(callable)?.static_map.as_ref().map(|map| &*map.counts)
   }
   /// Stored rows for one callable. Fixed maps include unused rows; function
-  /// callables count distinct memoized queries, without scanning their payloads.
+  /// callables count distinct memoized queries (0 when `program.no_memoize`
+  /// skips function table allocation), without scanning their payloads.
   pub fn callable_rows(&self, callable: usize) -> Option<usize> {
-    self.tables.get(callable).map(QueryTable::len)
+    if callable < self.table_offset {
+      return Some(0);
+    }
+    self.table(callable).map(QueryTable::len)
+  }
+  /// Number of allocated `QueryTable` slots (0 for functions when
+  /// `program.no_memoize` is enabled; only static maps remain).
+  pub fn allocated_table_count(&self) -> usize {
+    self.tables.len()
   }
   /// Iterate over the recorded `(args, output)` rows of one callable without
   /// scanning other tables. Fixed maps omit unused rows.
@@ -2382,7 +2434,7 @@ impl<B: FieldBackend> QueryMap<B> {
     callable: usize,
   ) -> impl Iterator<Item = (Cow<'_, [B::Element]>, QueryOutputRef<'_, B::Element>)>
   {
-    self.tables.get(callable).into_iter().flat_map(|table| {
+    self.table(callable).into_iter().flat_map(|table| {
       (0..table.len())
         .filter(move |&row| table.static_map.is_none() || table.count(row) != 0)
         .map(move |row| (table.input(row), table.output(row)))
@@ -2400,7 +2452,7 @@ impl<B: FieldBackend> QueryMap<B> {
   ) where
     F: FnMut(&[B::Element], &[B::Element], u64),
   {
-    let Some(table) = self.tables.get(callable) else {
+    let Some(table) = self.table(callable) else {
       return;
     };
     let rows = table.len();
@@ -2434,7 +2486,7 @@ impl<B: FieldBackend> QueryMap<B> {
     function: usize,
     args: &[B::Element],
   ) -> Option<QueryOutputRef<'_, B::Element>> {
-    let table = self.tables.get(function)?;
+    let table = self.table(function)?;
     if let Some(map) = &table.static_map {
       let row = map.binding.row(args).ok()?;
       let multiplicity = *map.counts.get(row)?;
@@ -2471,7 +2523,9 @@ impl<B: FieldBackend> QueryMap<B> {
   ) -> impl Iterator<
     Item = (QueryInputRef<'_, B::Element>, QueryOutputRef<'_, B::Element>),
   > {
-    self.tables.iter().enumerate().flat_map(|(function, table)| {
+    let table_offset = self.table_offset;
+    self.tables.iter().enumerate().flat_map(move |(idx, table)| {
+      let function = table_offset + idx;
       (0..table.len())
         .filter(move |&row| table.static_map.is_none() || table.count(row) != 0)
         .map(move |row| {
@@ -2561,7 +2615,7 @@ impl<F: Copy> MutableCallRecordRef<'_, F> {
 }
 
 /// Append-only call record table for a single push-log function (either a
-/// mutable function or a pure function with `no_memoize: true`).
+/// mutable function or any pure function in a `Program.no_memoize` program).
 ///
 /// Unlike [`QueryTable`], this stores **no** `RowIndex`, **no** hash table,
 /// **no** probing, and **no** multiplicity column: every call gets its own
@@ -2696,10 +2750,10 @@ impl<F: Copy> MutableCallTable<F> {
 
 /// Per-function collection of append-only [`MutableCallTable`]s.
 ///
-/// Memoized pure functions (`!is_mutable && !no_memoize`) leave their
-/// corresponding table empty (they continue using memoized [`QueryMap`]).
-/// Both mutable functions (`is_mutable: true`) and pure `no_memoize: true`
-/// functions bump-push their calls here with zero hashing or probing.
+/// When `program.no_memoize` is `false`, pure functions leave their table
+/// empty and continue using memoized [`QueryMap`]. When `program.no_memoize`
+/// is `true`, EVERY function (mutable and pure alike) bump-pushes its calls
+/// here with zero `QueryMap` allocation or hashing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MutableQueryLog<F = u64> {
   tables: Vec<MutableCallTable<F>>,

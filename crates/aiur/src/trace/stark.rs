@@ -65,8 +65,9 @@ pub use lookup_groups::{
   DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
 };
 pub use ram::{
-  AllocSiteLayout, FunctionChipLayout, MutableStarkBackend, RANGE16_HEIGHT,
-  ReadSiteLayout, WriteSiteLayout,
+  AllocSiteLayout, AllocSliceSiteLayout, FunctionChipLayout,
+  MutableStarkBackend, RANGE16_HEIGHT, ReadSiteLayout, SliceReadSiteLayout,
+  SliceSubSiteLayout, SliceWriteSiteLayout, WriteSiteLayout,
 };
 pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::{CircuitWireStats, batch::decode_batch_proof};
@@ -128,6 +129,7 @@ pub const ROM: u64 = 2;
 pub const RAM: u64 = 3;
 pub const ALLOC: u64 = 4;
 pub const RANGE16: u64 = 5;
+pub const SLICE_INIT: u64 = 6;
 pub const MEMSEG: u64 = 16;
 
 /// The FRI parameters that vary. This adapter and the recursive verifier fix

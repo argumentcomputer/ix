@@ -38,6 +38,10 @@ fn mut_ptr(target: Type) -> Type {
   Type::MutPtr { target: Box::new(target) }
 }
 
+fn mut_slice(target: Type) -> Type {
+  Type::MutSlice { target: Box::new(target) }
+}
+
 fn imm_ptr(target: Type) -> Type {
   Type::Ptr { target: Box::new(target) }
 }
@@ -46,6 +50,23 @@ fn make_program(functions: Vec<Function>, entries: Vec<Entry>) -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
+    functions,
+    enums: vec![],
+    tables: vec![],
+    maps: vec![],
+    entries,
+  }
+}
+
+fn make_no_memoize_program(
+  functions: Vec<Function>,
+  entries: Vec<Entry>,
+) -> Program {
+  Program {
+    version: VERSION,
+    modulus: GOLDILOCKS,
+    no_memoize: true,
     functions,
     enums: vec![],
     tables: vec![],
@@ -74,7 +95,6 @@ fn counter_program() -> Program {
       result: Type::Field,
       registers: 6,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
         Op::Read { r#type: Type::Field, pointer: 1, dest: vec![2] },
@@ -201,7 +221,6 @@ fn stark_multi_word_ram_bucket_proves_and_verifies() {
       result: triple.clone(),
       registers: 10,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         Op::Alloc { r#type: triple.clone(), values: vec![0, 1, 2], dest: 3 },
         Op::Read { r#type: triple.clone(), pointer: 3, dest: vec![4, 5, 6] },
@@ -259,7 +278,6 @@ fn aliasing_program() -> Program {
       result: out_ty,
       registers: 9,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         Op::Literal { dest: 0, value: 0 },
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
@@ -367,7 +385,6 @@ fn recursive_sum_program() -> Program {
         result: Type::Field,
         registers: 12,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Branch { tests: vec![(0, 0)], otherwise: 3 },
           Op::Read { r#type: Type::Field, pointer: 1, dest: vec![2] },
@@ -398,7 +415,6 @@ fn recursive_sum_program() -> Program {
         result: Type::Field,
         registers: 4,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Literal { dest: 1, value: 0 },
           Op::Alloc { r#type: Type::Field, values: vec![1], dest: 2 },
@@ -474,7 +490,6 @@ fn mixed_pure_and_mutable_program() -> Program {
         result: Type::Field,
         registers: 4,
         is_mutable: false,
-        no_memoize: false,
         code: vec![
           Op::Binary { dest: 1, operator: Binary::Mul, left: 0, right: 0 },
           Op::Literal { dest: 2, value: 1 },
@@ -488,7 +503,6 @@ fn mixed_pure_and_mutable_program() -> Program {
         result: Type::Field,
         registers: 9,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Literal { dest: 1, value: 0 },
           Op::Alloc { r#type: Type::Field, values: vec![1], dest: 2 },
@@ -559,7 +573,6 @@ fn mixed_rom_and_ram_program() -> Program {
       result: out_ty,
       registers: 19,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         // Immutable ROM: two stores of (a, b) intern to the SAME address!
         Op::Store { r#type: pair.clone(), value: vec![0, 1], dest: 2 },
@@ -643,7 +656,6 @@ fn effect_checker_rejects_ram_ops_and_mutable_calls_in_pure_functions() {
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: false,
       code: vec![
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
         Op::Ret { value: vec![0] },
@@ -661,7 +673,6 @@ fn effect_checker_rejects_ram_ops_and_mutable_calls_in_pure_functions() {
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: false,
       code: vec![
         Op::Read { r#type: Type::Field, pointer: 0, dest: vec![1] },
         Op::Ret { value: vec![1] },
@@ -679,7 +690,6 @@ fn effect_checker_rejects_ram_ops_and_mutable_calls_in_pure_functions() {
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: false,
       code: vec![
         Op::Write { r#type: Type::Field, pointer: 0, values: vec![1] },
         Op::Ret { value: vec![1] },
@@ -698,7 +708,6 @@ fn effect_checker_rejects_ram_ops_and_mutable_calls_in_pure_functions() {
         result: Type::Field,
         registers: 2,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
           Op::Ret { value: vec![0] },
@@ -710,7 +719,6 @@ fn effect_checker_rejects_ram_ops_and_mutable_calls_in_pure_functions() {
         result: Type::Field,
         registers: 2,
         is_mutable: false,
-        no_memoize: false,
         code: vec![
           Op::Call { function: 0, args: vec![0], dest: vec![1] },
           Op::Ret { value: vec![1] },
@@ -732,7 +740,6 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
       result: Type::Field,
       registers: 2,
       is_mutable: true,
-      no_memoize: false,
       code: vec![Op::Literal { dest: 1, value: 0 }, Op::Ret { value: vec![1] }],
     }],
     vec![Entry {
@@ -755,7 +762,6 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
         result: Type::Field,
         registers: 2,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Hint {
             channel: "c".into(),
@@ -776,6 +782,7 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
   let p_table = Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![],
     enums: vec![],
     tables: vec![
@@ -805,7 +812,6 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
       result: Type::Field,
       registers: 4,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
         Op::Copy { dest: vec![2], source: vec![1] },
@@ -831,7 +837,6 @@ fn mut_ptr_is_rejected_in_entry_args_hints_tables_maps_and_assert_eq() {
       result: Type::Field,
       registers: 3,
       is_mutable: false,
-      no_memoize: false,
       code: vec![
         Op::Store { r#type: Type::Field, value: vec![0], dest: 1 },
         Op::Store { r#type: Type::Field, value: vec![0], dest: 2 },
@@ -907,7 +912,6 @@ fn adversarial_stale_read_is_rejected_by_multi_stark() {
       result: Type::Field,
       registers: 4,
       is_mutable: true,
-      no_memoize: false,
       code: vec![
         Op::Literal { dest: 0, value: 10 },
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
@@ -1005,7 +1009,6 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
         result: Type::Field,
         registers: 2,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Write { r#type: Type::Field, pointer: 0, values: vec![1] },
           Op::Ret { value: vec![1] },
@@ -1017,7 +1020,6 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
         result: Type::Field,
         registers: 4,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Literal { dest: 0, value: 5 },
           Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
@@ -1186,10 +1188,11 @@ fn adversarial_omitted_or_tampered_ram_final_cell_is_rejected_by_multi_stark() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 8: Pure `no_memoize: true` functions (append-only push log without clock/RAM)
+// Test 8: Global `Program.no_memoize = true` (append-only push log without QueryMap)
 
 fn mut_calling_no_memoize_helper_program() -> Program {
-  // fn 0 (PURE, no_memoize: true): cube_plus_one(x: Field) -> Field = x*x*x + 1
+  // Program with `no_memoize: true`:
+  // fn 0 (PURE): cube_plus_one(x: Field) -> Field = x*x*x + 1
   // fn 1 (MUT, entry): entry(x: Field) -> Field:
   //   p = alloc(0)                 // t=1 -> 2
   //   a = cube_plus_one(x)         // push call #1 (clock unchanged!)
@@ -1198,7 +1201,7 @@ fn mut_calling_no_memoize_helper_program() -> Program {
   //   c = cube_plus_one(x)         // push call #3 (NOT memoized!)
   //   v = read(p)                  // t=3 -> 4
   //   ret v + b + c
-  make_program(
+  make_no_memoize_program(
     vec![
       Function {
         name: "cube_plus_one".into(),
@@ -1206,7 +1209,6 @@ fn mut_calling_no_memoize_helper_program() -> Program {
         result: Type::Field,
         registers: 5,
         is_mutable: false,
-        no_memoize: true,
         code: vec![
           Op::Binary { dest: 1, operator: Binary::Mul, left: 0, right: 0 },
           Op::Binary { dest: 2, operator: Binary::Mul, left: 1, right: 0 },
@@ -1221,7 +1223,6 @@ fn mut_calling_no_memoize_helper_program() -> Program {
         result: Type::Field,
         registers: 9,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Literal { dest: 1, value: 0 },
           Op::Alloc { r#type: Type::Field, values: vec![1], dest: 2 },
@@ -1248,18 +1249,18 @@ fn mut_calling_no_memoize_helper_program() -> Program {
 #[test]
 fn pure_no_memoize_helper_bypasses_query_map_and_leaves_clock_unchanged() {
   let checked = mut_calling_no_memoize_helper_program().check().unwrap();
+  assert!(checked.no_memoize());
   assert!(!checked.is_mutable(0));
-  assert!(checked.no_memoize(0));
   assert!(checked.uses_push_log(0));
   assert!(checked.is_mutable(1));
-  assert!(!checked.no_memoize(1));
   assert!(checked.uses_push_log(1));
 
   let rec = checked.execute("mut_caller", vec![3]).unwrap();
   // 3^3 + 1 = 28; 3 * 28 = 84
   assert_eq!(rec.output, vec![84]);
-  // Zero rows in memoized QueryMap for BOTH functions!
+  // Zero QueryMap hash tables allocated or populated for functions!
   assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
   assert_eq!(rec.queries.callable_rows(0), Some(0));
   assert_eq!(rec.queries.callable_rows(1), Some(0));
   // Helper recorded 3 distinct append-only push records with t_in=0, t_out=0!
@@ -1336,75 +1337,57 @@ fn stark_pure_no_memoize_helper_proves_verifies_and_rejects_tamper() {
 
 #[cfg(feature = "stark")]
 #[test]
-fn stark_pure_no_memoize_entry_and_pure_memoized_caller_prove_and_verify() {
-  // fn 0 (PURE, no_memoize: true): double_add(x: Field) -> Field = 2*x + 5
-  // fn 1 (PURE, no_memoize: true, entry): entry_no_memo(x: Field) -> Field
-  //   calls fn 0 twice on x and returns sum (also tests push-pure -> push-pure!)
-  // fn 2 (PURE, memoized, entry): entry_memo_caller(x: Field) -> Field
-  //   calls fn 0 twice on x (tests memoized pure -> no_memoize pure!)
-  let prog = make_program(
-    vec![
-      Function {
-        name: "double_add".into(),
-        params: vec![Type::Field],
-        result: Type::Field,
-        registers: 4,
-        is_mutable: false,
-        no_memoize: true,
-        code: vec![
-          Op::Binary { dest: 1, operator: Binary::Add, left: 0, right: 0 },
-          Op::Literal { dest: 2, value: 5 },
-          Op::Binary { dest: 3, operator: Binary::Add, left: 1, right: 2 },
-          Op::Ret { value: vec![3] },
-        ],
-      },
-      Function {
-        name: "entry_no_memo".into(),
-        params: vec![Type::Field],
-        result: Type::Field,
-        registers: 4,
-        is_mutable: false,
-        no_memoize: true,
-        code: vec![
-          Op::Call { function: 0, args: vec![0], dest: vec![1] },
-          Op::Call { function: 0, args: vec![0], dest: vec![2] },
-          Op::Binary { dest: 3, operator: Binary::Add, left: 1, right: 2 },
-          Op::Ret { value: vec![3] },
-        ],
-      },
-      Function {
-        name: "entry_memo_caller".into(),
-        params: vec![Type::Field],
-        result: Type::Field,
-        registers: 4,
-        is_mutable: false,
-        no_memoize: false,
-        code: vec![
-          Op::Call { function: 0, args: vec![0], dest: vec![1] },
-          Op::Call { function: 0, args: vec![0], dest: vec![2] },
-          Op::Binary { dest: 3, operator: Binary::Add, left: 1, right: 2 },
-          Op::Ret { value: vec![3] },
-        ],
-      },
-    ],
-    vec![
-      Entry {
-        name: "entry_no_memo".into(),
-        function: 1,
-        inputs: vec![IoType::Field],
-        output: Some(IoType::Field),
-      },
-      Entry {
-        name: "entry_memo_caller".into(),
-        function: 2,
-        inputs: vec![IoType::Field],
-        output: Some(IoType::Field),
-      },
-    ],
+fn stark_global_no_memoize_recursive_pure_fib_proves_with_zero_query_maps() {
+  // Pure recursive `fib(n)` under global `Program.no_memoize = true`:
+  //   0: branch [(r0, 0)] otherwise 3
+  //   1: r1 = 0
+  //   2: ret r1
+  //   3: branch [(r0, 1)] otherwise 6
+  //   4: r1 = 1
+  //   5: ret r1
+  //   6: r2 = 1
+  //   7: r3 = r0 - r2
+  //   8: r4 = call fib(r3)
+  //   9: r5 = 2
+  //  10: r6 = r0 - r5
+  //  11: r7 = call fib(r6)
+  //  12: r8 = r4 + r7
+  //  13: ret r8
+  let prog = make_no_memoize_program(
+    vec![Function {
+      name: "fib".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 9,
+      is_mutable: false,
+      code: vec![
+        Op::Branch { tests: vec![(0, 0)], otherwise: 3 },
+        Op::Literal { dest: 1, value: 0 },
+        Op::Ret { value: vec![1] },
+        Op::Branch { tests: vec![(0, 1)], otherwise: 6 },
+        Op::Literal { dest: 1, value: 1 },
+        Op::Ret { value: vec![1] },
+        Op::Literal { dest: 2, value: 1 },
+        Op::Binary { dest: 3, operator: Binary::Sub, left: 0, right: 2 },
+        Op::Call { function: 0, args: vec![3], dest: vec![4] },
+        Op::Literal { dest: 5, value: 2 },
+        Op::Binary { dest: 6, operator: Binary::Sub, left: 0, right: 5 },
+        Op::Call { function: 0, args: vec![6], dest: vec![7] },
+        Op::Binary { dest: 8, operator: Binary::Add, left: 4, right: 7 },
+        Op::Ret { value: vec![8] },
+      ],
+    }],
+    vec![Entry {
+      name: "fib".into(),
+      function: 0,
+      inputs: vec![IoType::Field],
+      output: Some(IoType::Field),
+    }],
   )
   .check()
   .unwrap();
 
+  assert!(prog.no_memoize());
   assert!(!prog.has_mutable_functions());
   assert!(prog.has_push_log_functions());
 
@@ -1412,44 +1395,49 @@ fn stark_pure_no_memoize_entry_and_pure_memoized_caller_prove_and_verify() {
     MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
   // Pure-only program emits NO <RANGE16> / <ALLOC> / <RAM_FINAL> overhead!
   assert_eq!(backend.range16_circuit_index(), None);
+  let layout = backend.function_layout(0).unwrap();
+  assert!(!layout.is_mutable);
+  assert!(layout.no_memoize);
+  assert_eq!(layout.mult_col, None);
+  assert_eq!(layout.t_in_col, None);
+  assert_eq!(layout.t_out_col, None);
 
-  // 1. Pure `no_memoize: true` entry point.
-  let rec1 = prog.execute("entry_no_memo", vec![7]).unwrap();
-  // 2 * (2*7 + 5) = 38
-  assert_eq!(rec1.output, vec![38]);
-  assert_eq!(rec1.final_clock, 0);
-  assert_eq!(rec1.queries.len(), 0);
-  assert_eq!(rec1.mutable_queries.table(0).unwrap().len(), 2);
-  assert_eq!(rec1.mutable_queries.table(1).unwrap().len(), 1);
-  let proof1 = backend.prove("entry_no_memo", &[7], &rec1).unwrap();
-  backend.verify("entry_no_memo", &[7], &[38], 0, &proof1).unwrap();
-  assert!(backend.verify("entry_no_memo", &[7], &[39], 0, &proof1).is_err());
+  let rec = prog.execute("fib", vec![6]).unwrap();
+  assert_eq!(rec.output, vec![8]);
+  assert_eq!(rec.final_clock, 0);
+  // ZERO QueryMap entries AND zero QueryTable allocations!
+  assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
+  // Unmemoized call tree of fib(6) has 2 * F(7) - 1 = 25 invocations.
+  assert_eq!(rec.mutable_queries.table(0).unwrap().len(), 25);
 
-  // 2. Pure memoized entry calling pure `no_memoize: true` helper twice.
-  let rec2 = prog.execute("entry_memo_caller", vec![7]).unwrap();
-  assert_eq!(rec2.output, vec![38]);
-  assert_eq!(rec2.final_clock, 0);
-  assert_eq!(rec2.queries.callable_rows(2), Some(1));
-  assert_eq!(rec2.queries.callable_rows(0), Some(0));
-  assert_eq!(rec2.mutable_queries.table(0).unwrap().len(), 2);
-  let proof2 = backend.prove("entry_memo_caller", &[7], &rec2).unwrap();
-  backend.verify("entry_memo_caller", &[7], &[38], 0, &proof2).unwrap();
+  let proof = backend.prove("fib", &[6], &rec).unwrap();
+  backend.verify("fib", &[6], &[8], 0, &proof).unwrap();
+  assert!(backend.verify("fib", &[6], &[9], 0, &proof).is_err());
+
+  // Negative control: activate an uncalled ghost row in padding -> rejected!
+  let mut ghost = backend.build_traces(&rec).unwrap();
+  let w = layout.main_width;
+  assert_eq!(ghost[0].height(), 32);
+  let row0 = ghost[0].values[0..w].to_vec();
+  ghost[0].values[25 * w..26 * w].copy_from_slice(&row0);
+  let forged = backend.prove_traces("fib", &[6], &[8], 0, ghost).unwrap();
   assert!(
-    backend.verify("entry_memo_caller", &[7], &[37], 0, &proof2).is_err()
+    backend.verify("fib", &[6], &[8], 0, &forged).is_err(),
+    "multi-stark MUST reject uncalled ghost row in global no_memoize fib chip"
   );
 }
 
 #[test]
 fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
-  // Pure `no_memoize: true` with Alloc -> rejected.
-  let p_alloc = make_program(
+  // Pure function under global `no_memoize: true` with Alloc -> rejected.
+  let p_alloc = make_no_memoize_program(
     vec![Function {
       name: "bad_nm_alloc".into(),
       params: vec![Type::Field],
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: true,
       code: vec![
         Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
         Op::Ret { value: vec![0] },
@@ -1459,15 +1447,14 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
   );
   assert!(p_alloc.check().unwrap_err().contains("mutable"));
 
-  // Pure `no_memoize: true` with Read -> rejected.
-  let p_read = make_program(
+  // Pure function under global `no_memoize: true` with Read -> rejected.
+  let p_read = make_no_memoize_program(
     vec![Function {
       name: "bad_nm_read".into(),
       params: vec![mut_ptr(Type::Field)],
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: true,
       code: vec![
         Op::Read { r#type: Type::Field, pointer: 0, dest: vec![1] },
         Op::Ret { value: vec![1] },
@@ -1477,15 +1464,14 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
   );
   assert!(p_read.check().unwrap_err().contains("mutable"));
 
-  // Pure `no_memoize: true` with Write -> rejected.
-  let p_write = make_program(
+  // Pure function under global `no_memoize: true` with Write -> rejected.
+  let p_write = make_no_memoize_program(
     vec![Function {
       name: "bad_nm_write".into(),
       params: vec![mut_ptr(Type::Field), Type::Field],
       result: Type::Field,
       registers: 2,
       is_mutable: false,
-      no_memoize: true,
       code: vec![
         Op::Write { r#type: Type::Field, pointer: 0, values: vec![1] },
         Op::Ret { value: vec![1] },
@@ -1495,8 +1481,8 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
   );
   assert!(p_write.check().unwrap_err().contains("mutable"));
 
-  // Pure `no_memoize: true` calling a mutable function -> rejected.
-  let p_call = make_program(
+  // Pure function under global `no_memoize: true` calling a mutable function -> rejected.
+  let p_call = make_no_memoize_program(
     vec![
       Function {
         name: "mut_callee".into(),
@@ -1504,7 +1490,6 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
         result: Type::Field,
         registers: 2,
         is_mutable: true,
-        no_memoize: false,
         code: vec![
           Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
           Op::Ret { value: vec![0] },
@@ -1516,7 +1501,6 @@ fn pure_no_memoize_function_still_enforces_pure_effect_checking() {
         result: Type::Field,
         registers: 2,
         is_mutable: false,
-        no_memoize: true,
         code: vec![
           Op::Call { function: 0, args: vec![0], dest: vec![1] },
           Op::Ret { value: vec![1] },
@@ -1539,7 +1523,6 @@ fn no_memoize_roundtrips_through_v3_binary_artifact_and_json_and_preserves_v2()
       result: Type::Field,
       registers: 1,
       is_mutable: false,
-      no_memoize: false,
       code: vec![Op::Ret { value: vec![0] }],
     }],
     vec![],
@@ -1552,81 +1535,74 @@ fn no_memoize_roundtrips_through_v3_binary_artifact_and_json_and_preserves_v2()
   assert_eq!(decoded_pure.program.version, 2);
   assert_eq!(decoded_pure.program, pure_v2);
 
-  // 2. Program exercising all 4 flag combinations (0, 1, 2, 3) encodes as v3 and round-trips!
-  let all_flags = make_program(
+  // 2. Global `no_memoize: true` program with pure + mutable functions encodes
+  //    as v3 and round-trips through JSON and binary `.ixa`.
+  let nm_mixed = make_no_memoize_program(
     vec![
       Function {
-        name: "f00".into(),
+        name: "pure_fn".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 1,
         is_mutable: false,
-        no_memoize: false,
         code: vec![Op::Ret { value: vec![0] }],
       },
       Function {
-        name: "f10".into(),
+        name: "mut_fn".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 1,
         is_mutable: true,
-        no_memoize: false,
-        code: vec![Op::Ret { value: vec![0] }],
-      },
-      Function {
-        name: "f01".into(),
-        params: vec![Type::Field],
-        result: Type::Field,
-        registers: 1,
-        is_mutable: false,
-        no_memoize: true,
-        code: vec![Op::Ret { value: vec![0] }],
-      },
-      Function {
-        name: "f11".into(),
-        params: vec![Type::Field],
-        result: Type::Field,
-        registers: 1,
-        is_mutable: true,
-        no_memoize: true,
         code: vec![Op::Ret { value: vec![0] }],
       },
     ],
     vec![],
   );
-  let json = serde_json::to_string(&all_flags).unwrap();
+  let json = serde_json::to_string(&nm_mixed).unwrap();
+  assert!(json.contains("\"no_memoize\":true"));
   let from_json: Program = serde_json::from_str(&json).unwrap();
-  assert_eq!(from_json, all_flags);
+  assert_eq!(from_json, nm_mixed);
 
-  let encoded = Package { program: all_flags.clone(), trace: None }.encode();
+  let encoded = Package { program: nm_mixed.clone(), trace: None }.encode();
   let decoded = Package::decode(&encoded).unwrap();
   assert_eq!(decoded.program.version, 3);
-  assert_eq!(decoded.program.functions, all_flags.functions);
+  assert!(decoded.program.no_memoize);
+  assert_eq!(decoded.program.functions, nm_mixed.functions);
 
-  // 3. Invalid flags byte (>= 4) in v3 binary artifact MUST be rejected!
-  let single_nm = make_program(
+  // 3a. Invalid program_flags byte (>= 2) in v3 binary artifact MUST be rejected!
+  let single_nm = make_no_memoize_program(
     vec![Function {
       name: "nm".into(),
       params: vec![Type::Field],
       result: Type::Field,
       registers: 1,
       is_mutable: false,
-      no_memoize: true,
       code: vec![Op::Ret { value: vec![0] }],
     }],
     vec![],
   );
-  let mut bad_bytes = Package { program: single_nm, trace: None }.encode();
-  // Locate the flags byte (0x02) right after `code = [Ret([0])]` (`[1, 12, 1, 0]`)
-  // and mutate it to invalid flags byte `4`.
-  let pat = [1u8, 12, 1, 0, 2];
-  let pos = bad_bytes
+  let good_bytes = Package { program: single_nm, trace: None }.encode();
+  // Header is: 8-byte magic ("IXAIURP\0"), 1-byte format_version (2),
+  // 1-byte program version (3), 9-byte Goldilocks modulus (0xf8 + 8 LE bytes),
+  // then 1-byte `program_flags` (0x01) at offset 19!
+  assert_eq!(good_bytes[19], 1);
+  let mut bad_prog_flags = good_bytes.clone();
+  bad_prog_flags[19] = 2;
+  let err = Package::decode(&bad_prog_flags).unwrap_err();
+  assert!(err.contains("program flags tag 2"), "{err}");
+
+  // 3b. Invalid fn_flags byte (>= 2) in v3 binary artifact MUST be rejected!
+  // Locate the function flags byte (0x00) right after `code = [Ret([0])]` (`[1, 12, 1, 0]`)
+  // and mutate it to invalid flags byte `2`.
+  let mut bad_fn_flags = good_bytes;
+  let pat = [1u8, 12, 1, 0, 0];
+  let pos = bad_fn_flags
     .windows(pat.len())
     .position(|w| w == pat)
-    .expect("v3 flags byte after Ret([0])");
-  bad_bytes[pos + 4] = 4;
-  let err = Package::decode(&bad_bytes).unwrap_err();
-  assert!(err.contains("function flags tag 4"), "{err}");
+    .expect("v3 fn_flags byte after Ret([0])");
+  bad_fn_flags[pos + 4] = 2;
+  let err = Package::decode(&bad_fn_flags).unwrap_err();
+  assert!(err.contains("function flags tag 2"), "{err}");
 }
 
 #[test]
@@ -1639,17 +1615,17 @@ fn lean_exported_mutable_and_no_memoize_decodes_and_executes() {
     serde_json::from_str(json_str).expect("decode Lean-exported JSON");
   assert_eq!(pkg.program, from_json);
   assert_eq!(pkg.program.version, 3);
+  assert!(pkg.program.no_memoize);
   assert!(!pkg.program.functions[0].is_mutable);
-  assert!(pkg.program.functions[0].no_memoize);
   assert!(pkg.program.functions[1].is_mutable);
-  assert!(!pkg.program.functions[1].no_memoize);
 
   let checked = pkg.program.check().expect("check Lean-exported program");
   let rec = checked.execute("cross_demo", vec![3, 7]).unwrap();
   // swap + bump_val(+10): (7 + 10, 3 + 10) = (17, 13)
   assert_eq!(rec.output, vec![17, 13]);
-  // ZERO hashmap queries (both functions use append-only push log)!
+  // ZERO hashmap queries and zero function QueryTable allocations!
   assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
   assert_eq!(rec.mutable_queries.table(0).unwrap().len(), 2);
   assert_eq!(rec.mutable_queries.table(1).unwrap().len(), 1);
   // 1 entry bump + 2 alloc + 4 read + 2 write = 9 clock ticks
@@ -1681,17 +1657,64 @@ fn stark_lean_exported_mutable_and_no_memoize_proves_and_verifies() {
   );
 }
 
+#[cfg(feature = "stark")]
+#[test]
+fn stark_lean_exported_mut_slice_and_no_memoize_proves_and_verifies() {
+  let ixa_bytes = include_bytes!("fixtures/lean_slice_cross.ixa");
+  let json_str = include_str!("fixtures/lean_slice_cross.json");
+
+  let pkg =
+    Package::decode(ixa_bytes).expect("decode Lean-exported v3 MutSlice .ixa");
+  let from_json: Program =
+    serde_json::from_str(json_str).expect("decode Lean-exported MutSlice JSON");
+  assert_eq!(pkg.program, from_json);
+  assert_eq!(pkg.program.version, 3);
+  assert!(pkg.program.no_memoize);
+  assert!(!pkg.program.functions[0].is_mutable);
+  assert!(pkg.program.functions[1].is_mutable);
+
+  let checked = pkg.program.check().expect("check Lean-exported MutSlice prog");
+  // sum_to(5) = 15, s = [5, 42, 15, 5], sub = s[1..3] = [42, 15] -> (2, 42, 15)
+  let rec = checked.execute("slice_demo", vec![5, 42]).unwrap();
+  assert_eq!(rec.output, vec![2, 42, 15]);
+  assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .unwrap();
+  let proof = backend.prove("slice_demo", &[5, 42], &rec).unwrap();
+  backend
+    .verify("slice_demo", &[5, 42], &[2, 42, 15], rec.final_clock, &proof)
+    .unwrap();
+  assert!(
+    backend
+      .verify("slice_demo", &[5, 42], &[2, 42, 16], rec.final_clock, &proof)
+      .is_err()
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Test 10: IxCC.Fir -> Aiur.Mutable Perceus/FBIP compiler cross-language STARK
 
 fn ixcc_mutable_prim_hints() -> HintChannels<u64> {
   let mut channels = HintChannels::new();
-  let pair = Type::Tuple { items: vec![Type::Field, Type::Field] };
-  let quad = Type::Tuple {
-    items: vec![Type::Field, Type::Field, Type::Field, Type::Field],
-  };
+  let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let quad = Type::Tuple { items: vec![Type::Field; 4] };
+  let oct = Type::Tuple { items: vec![Type::Field; 8] };
+
   channels
-    .insert_fixed::<1, 4>("prim.range31", Type::Field, quad, |[x]| {
+    .insert_fixed::<1, 2>("prim.range16", Type::Field, pair.clone(), |[x]| {
+      Ok([x & 0xffu64, (x >> 8) & 0xffu64])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<1, 2>("prim.split16", Type::Field, pair.clone(), |[x]| {
+      Ok([x & 0xffffu64, (x >> 16) & 0xffffu64])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<1, 4>("prim.range31", Type::Field, quad.clone(), |[x]| {
       Ok([
         x & 0xffu64,
         (x >> 8) & 0xffu64,
@@ -1701,23 +1724,130 @@ fn ixcc_mutable_prim_hints() -> HintChannels<u64> {
     })
     .unwrap();
   channels
-    .insert_fixed::<2, 2>("prim.sub", pair.clone(), pair.clone(), |[a, b]| {
+    .insert_fixed::<1, 4>("prim.range32", Type::Field, quad.clone(), |[x]| {
+      Ok([
+        x & 0xffu64,
+        (x >> 8) & 0xffu64,
+        (x >> 16) & 0xffu64,
+        (x >> 24) & 0xffu64,
+      ])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<2, 2>("prim.sub31", pair.clone(), pair.clone(), |[a, b]| {
       if a < b { Ok([1, b - a - 1]) } else { Ok([0, a - b]) }
     })
     .unwrap();
   channels
-    .insert_fixed::<2, 2>("prim.blt", pair.clone(), pair.clone(), |[a, b]| {
+    .insert_fixed::<2, 2>("prim.blt31", pair.clone(), pair.clone(), |[a, b]| {
       if a < b { Ok([1, b - a - 1]) } else { Ok([0, a - b]) }
     })
     .unwrap();
   channels
-    .insert_fixed::<2, 2>("prim.ble", pair.clone(), pair.clone(), |[a, b]| {
-      if a <= b { Ok([1, b - a]) } else { Ok([0, a - b - 1]) }
+    .insert_fixed::<1, 2>(
+      "prim.u64_of_field",
+      Type::Field,
+      pair.clone(),
+      |[x]| Ok([x & 0xffff_ffffu64, (x >> 32) & 0x7fff_ffffu64]),
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<4, 4>(
+      "prim.u64_add_c",
+      quad.clone(),
+      quad.clone(),
+      |[al, ah, bl, bh]| {
+        let s0 = (al as u128) + (bl as u128);
+        let r_lo = (s0 & 0xffff_ffff) as u64;
+        let c_lo = (s0 >> 32) as u64;
+        let s1 = (ah as u128) + (bh as u128) + (c_lo as u128);
+        let r_hi = (s1 & 0xffff_ffff) as u64;
+        let c_hi = (s1 >> 32) as u64;
+        Ok([r_lo, c_lo, r_hi, c_hi])
+      },
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<4, 4>(
+      "prim.u64_sub_b",
+      quad.clone(),
+      quad.clone(),
+      |[al, ah, bl, bh]| {
+        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
+        let br0: u128 = if al < bl { 1 } else { 0 };
+        let r_lo = (al + (br0 << 32) - bl) as u64;
+        let br1: u128 = if ah < bh + br0 { 1 } else { 0 };
+        let r_hi = (ah + (br1 << 32) - (bh + br0)) as u64;
+        Ok([r_lo, br0 as u64, r_hi, br1 as u64])
+      },
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<4, 4>(
+      "prim.u64_mul_w",
+      quad.clone(),
+      quad.clone(),
+      |[al, ah, bl, bh]| {
+        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
+        let (a0, a1, a2, a3) = (al & 0xffff, al >> 16, ah & 0xffff, ah >> 16);
+        let (b0, b1, b2, b3) = (bl & 0xffff, bl >> 16, bh & 0xffff, bh >> 16);
+        let s0 = a0 * b0 + ((a0 * b1 + a1 * b0) << 16);
+        let r_lo = (s0 & 0xffff_ffff) as u64;
+        let k1 = s0 >> 32;
+        let s1 = k1
+          + (a0 * b2 + a1 * b1 + a2 * b0)
+          + ((a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0) << 16);
+        let r_hi = (s1 & 0xffff_ffff) as u64;
+        let k2 = s1 >> 32;
+        Ok([r_lo, k1 as u64, r_hi, k2 as u64])
+      },
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<4, 4>(
+      "prim.u64_divmod",
+      quad.clone(),
+      quad.clone(),
+      |[al, ah, bl, bh]| {
+        let a = (al as u128) + ((ah as u128) << 32);
+        let b = (bl as u128) + ((bh as u128) << 32);
+        if b == 0 {
+          Ok([0, 0, al, ah])
+        } else {
+          let q = a / b;
+          let r = a % b;
+          Ok([
+            (q & 0xffff_ffff) as u64,
+            (q >> 32) as u64,
+            (r & 0xffff_ffff) as u64,
+            (r >> 32) as u64,
+          ])
+        }
+      },
+    )
+    .unwrap();
+  channels
+    .insert_fixed::<2, 4>("prim.u8_bitops", pair.clone(), quad, |[a, b]| {
+      Ok([a & 0xfu64, (a >> 4) & 0xfu64, b & 0xfu64, (b >> 4) & 0xfu64])
     })
     .unwrap();
   channels
-    .insert_fixed::<2, 2>("prim.divmod", pair.clone(), pair, |[a, b]| {
-      if b == 0 { Ok([0, a]) } else { Ok([a / b, a % b]) }
+    .insert_fixed::<2, 8>("prim.u32_bitops", pair, oct, |[a, b]| {
+      Ok([
+        a & 0xffu64,
+        (a >> 8) & 0xffu64,
+        (a >> 16) & 0xffu64,
+        (a >> 24) & 0xffu64,
+        b & 0xffu64,
+        (b >> 8) & 0xffu64,
+        (b >> 16) & 0xffu64,
+        (b >> 24) & 0xffu64,
+      ])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<1, 1>("prim.u64_pow2", Type::Field, Type::Field, |[k]| {
+      Ok([if k < 32 { 0 } else { 1 }])
     })
     .unwrap();
   channels
@@ -1735,8 +1865,8 @@ fn ixcc_mutable_fbip_list_executes_with_zero_hashmaps_and_reduced_allocs() {
   assert_eq!(pkg.program, from_json);
   assert_eq!(pkg.program.version, 3);
   assert!(
-    pkg.program.functions.iter().all(|f| f.is_mutable || f.no_memoize),
-    "every compiled IxCC.Fir -> Aiur.Mutable function must use the push log"
+    pkg.program.no_memoize,
+    "IxCC.Fir -> Aiur.Mutable program must enable global program.no_memoize"
   );
 
   let checked = pkg.program.check().expect("check IxCC Perceus/FBIP program");
@@ -1755,7 +1885,12 @@ fn ixcc_mutable_fbip_list_executes_with_zero_hashmaps_and_reduced_allocs() {
     assert_eq!(rec.output, vec![expected_out], "{entry}({n}) output");
     // ZERO immutable ROM allocations (100% MutPtr heap).
     assert_eq!(rec.memory.len(), 0, "{entry}({n}) must allocate 0 ROM cells");
-    // ZERO memoized function QueryMap entries (every function uses push log).
+    // ONLY the 2 static maps live in `queries` (ZERO function QueryTables allocated!).
+    assert_eq!(
+      rec.queries.allocated_table_count(),
+      checked.program().maps.len(),
+      "{entry}({n}) must allocate QueryTables only for static maps"
+    );
     for fn_id in 0..num_fns {
       assert_eq!(
         rec.queries.callable_rows(fn_id),
@@ -1806,4 +1941,1112 @@ fn stark_ixcc_mutable_fbip_list_proves_and_verifies() {
       "tampered output must be rejected by multi-stark"
     );
   }
+}
+
+#[test]
+fn ixcc_mutable_fbip_array_executes_with_zero_hashmaps_and_in_place_slices() {
+  let ixa_bytes = include_bytes!("fixtures/ixcc_fbip_array.ixa");
+  let json_str = include_str!("fixtures/ixcc_fbip_array.json");
+
+  let pkg = Package::decode(ixa_bytes)
+    .expect("decode Lean-exported IxCC MutSlice Array FBIP v3 .ixa");
+  let from_json: Program = serde_json::from_str(json_str)
+    .expect("decode Lean-exported IxCC MutSlice Array FBIP JSON");
+  assert_eq!(pkg.program, from_json);
+  assert_eq!(pkg.program.version, 3);
+  assert!(pkg.program.no_memoize);
+
+  let checked = pkg.program.check().expect("check IxCC Array FBIP program");
+  let hints = checked
+    .prepare_hint_channels(&[], &ixcc_mutable_prim_hints())
+    .expect("bind PrimSpec hint channels");
+  let num_fns = checked.program().functions.len();
+
+  for (entry, n, expected_out, expected_cells) in [
+    ("main0", 0u64, 0u64, 1usize),
+    ("main0", 1u64, 8_127_964_987_469_403_345u64, 6usize),
+    ("main0", 4u64, 1_944_323_620_504_734_340u64, 6usize),
+    ("main0", 6u64, 425_461_055_186_793_640u64, 14usize),
+    ("main1", 0u64, 0u64, 1usize),
+    ("main1", 1u64, 2_230_704_212_436_683_194u64, 8usize),
+    ("main1", 4u64, 2_106_795_716_588_200_736u64, 11usize),
+    ("main1", 6u64, 7_181_229_119_152_895_928u64, 21usize),
+  ] {
+    let rec = hints.execute(entry, vec![n]).unwrap();
+    assert_eq!(rec.output, vec![expected_out], "{entry}({n}) 63-bit output");
+    assert_eq!(rec.memory.len(), 0, "{entry}({n}) must allocate 0 ROM cells");
+    assert_eq!(
+      rec.queries.allocated_table_count(),
+      checked.program().maps.len(),
+      "{entry}({n}) must allocate QueryTables only for static maps"
+    );
+    for fn_id in 0..num_fns {
+      assert_eq!(
+        rec.queries.callable_rows(fn_id),
+        Some(0),
+        "{entry}({n}) function {fn_id} must have 0 QueryMap rows"
+      );
+    }
+    assert_eq!(
+      rec.ram.total_cells(),
+      expected_cells,
+      "{entry}({n}) physical RAM+slice cells (O(1) in-place MutSlice reuse)"
+    );
+  }
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn stark_ixcc_mutable_fbip_array_proves_and_verifies() {
+  let ixa_bytes = include_bytes!("fixtures/ixcc_fbip_array.ixa");
+  let pkg = Package::decode(ixa_bytes)
+    .expect("decode Lean-exported IxCC MutSlice Array FBIP v3 .ixa");
+  let checked = pkg.program.check().expect("check IxCC Array FBIP program");
+  let hints = checked
+    .prepare_hint_channels(&[], &ixcc_mutable_prim_hints())
+    .expect("bind PrimSpec hint channels");
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .expect("build MutableStarkBackend for IxCC Array FBIP program");
+
+  for (entry, n, expected_out, expected_cells) in [
+    ("main0", 4u64, 1_944_323_620_504_734_340u64, 6usize),
+    ("main1", 4u64, 2_106_795_716_588_200_736u64, 11usize),
+  ] {
+    let rec = hints.execute(entry, vec![n]).unwrap();
+    assert_eq!(rec.output, vec![expected_out]);
+    assert_eq!(rec.ram.total_cells(), expected_cells);
+
+    let proof = backend.prove(entry, &[n], &rec).unwrap();
+    backend
+      .verify(entry, &[n], &[expected_out], rec.final_clock, &proof)
+      .expect("honest Goldilocks STARK proof of IxCC Array FBIP must verify");
+    assert!(
+      backend
+        .verify(entry, &[n], &[expected_out ^ 1], rec.final_clock, &proof)
+        .is_err(),
+      "tampered output must be rejected by multi-stark"
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Test 11: MutSlice<Field> lifecycle (empty & non-empty alloc, loop read/write,
+//          in-place reverse, sub-slice aliasing parent, pure SliceLen/SliceSub,
+//          v3 binary/JSON round-trip, and Goldilocks multi-stark prove + verify)
+
+fn scalar_slice_demo_program() -> Program {
+  let out_ty = Type::Tuple { items: vec![Type::Field; 4] };
+  let io_out = IoType::Tuple { items: vec![IoType::Field; 4] };
+  make_no_memoize_program(
+    vec![
+      Function {
+        name: "pure_sub_len".into(),
+        params: vec![mut_slice(Type::Field)],
+        result: Type::Field,
+        registers: 7,
+        is_mutable: false,
+        code: vec![
+          Op::Literal { dest: 2, value: 1 },
+          Op::Literal { dest: 3, value: 2 },
+          Op::SliceSub {
+            r#type: Type::Field,
+            slice: vec![0, 1],
+            start: 2,
+            len: 3,
+            dest: vec![4, 5],
+          },
+          Op::SliceLen { r#type: Type::Field, slice: vec![4, 5], dest: 6 },
+          Op::Ret { value: vec![6] },
+        ],
+      },
+      Function {
+        name: "fill_loop".into(),
+        params: vec![mut_slice(Type::Field), Type::Field, Type::Field],
+        result: Type::Tuple { items: vec![] },
+        registers: 10,
+        is_mutable: true,
+        code: vec![
+          Op::Binary { dest: 4, operator: Binary::Sub, left: 3, right: 2 },
+          Op::Branch { tests: vec![(4, 0)], otherwise: 3 },
+          Op::Ret { value: vec![] },
+          Op::Literal { dest: 5, value: 1 },
+          Op::Binary { dest: 6, operator: Binary::Add, left: 2, right: 5 },
+          Op::Literal { dest: 7, value: 10 },
+          Op::Binary { dest: 8, operator: Binary::Mul, left: 6, right: 7 },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![0, 1],
+            index: 2,
+            values: vec![8],
+          },
+          Op::Call { function: 1, args: vec![0, 1, 6, 3], dest: vec![] },
+          Op::Ret { value: vec![] },
+        ],
+      },
+      Function {
+        name: "sum_loop".into(),
+        params: vec![mut_slice(Type::Field), Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 12,
+        is_mutable: true,
+        code: vec![
+          Op::SliceLen { r#type: Type::Field, slice: vec![0, 1], dest: 4 },
+          Op::Binary { dest: 5, operator: Binary::Sub, left: 4, right: 2 },
+          Op::Branch { tests: vec![(5, 0)], otherwise: 4 },
+          Op::Ret { value: vec![3] },
+          Op::SliceRead {
+            r#type: Type::Field,
+            slice: vec![0, 1],
+            index: 2,
+            dest: vec![6],
+          },
+          Op::Binary { dest: 7, operator: Binary::Add, left: 3, right: 6 },
+          Op::Literal { dest: 8, value: 1 },
+          Op::Binary { dest: 9, operator: Binary::Add, left: 2, right: 8 },
+          Op::Call { function: 2, args: vec![0, 1, 9, 7], dest: vec![10] },
+          Op::Ret { value: vec![10] },
+        ],
+      },
+      Function {
+        name: "slice_demo".into(),
+        params: vec![Type::Field],
+        result: out_ty,
+        registers: 26,
+        is_mutable: true,
+        code: vec![
+          Op::Literal { dest: 1, value: 77 },
+          Op::Literal { dest: 2, value: 0 },
+          Op::AllocSlice {
+            r#type: Type::Field,
+            init: vec![1],
+            len: 2,
+            dest: vec![3, 4],
+          },
+          Op::SliceLen { r#type: Type::Field, slice: vec![3, 4], dest: 5 },
+          Op::Literal { dest: 6, value: 10 },
+          Op::AllocSlice {
+            r#type: Type::Field,
+            init: vec![6],
+            len: 0,
+            dest: vec![7, 8],
+          },
+          Op::Call { function: 1, args: vec![7, 8, 2, 0], dest: vec![] },
+          Op::Literal { dest: 9, value: 1 },
+          Op::Literal { dest: 10, value: 3 },
+          Op::SliceSub {
+            r#type: Type::Field,
+            slice: vec![7, 8],
+            start: 9,
+            len: 10,
+            dest: vec![11, 12],
+          },
+          Op::SliceLen { r#type: Type::Field, slice: vec![11, 12], dest: 13 },
+          Op::Literal { dest: 14, value: 2 },
+          Op::SliceSub {
+            r#type: Type::Field,
+            slice: vec![7, 8],
+            start: 14,
+            len: 2,
+            dest: vec![15, 16],
+          },
+          Op::SliceLen { r#type: Type::Field, slice: vec![15, 16], dest: 17 },
+          Op::AssertEq {
+            left: vec![17],
+            right: vec![2],
+            message: Some("empty sub-slice must have length 0".into()),
+            runtime_check: true,
+          },
+          Op::Call { function: 0, args: vec![7, 8], dest: vec![18] },
+          Op::Literal { dest: 19, value: 200 },
+          Op::Literal { dest: 20, value: 400 },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 2,
+            values: vec![19],
+          },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 14,
+            values: vec![20],
+          },
+          Op::SliceRead {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 2,
+            dest: vec![21],
+          },
+          Op::SliceRead {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 14,
+            dest: vec![22],
+          },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 2,
+            values: vec![22],
+          },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![11, 12],
+            index: 14,
+            values: vec![21],
+          },
+          Op::Call { function: 2, args: vec![7, 8, 2, 2], dest: vec![23] },
+          Op::Ret { value: vec![5, 13, 18, 23] },
+        ],
+      },
+    ],
+    vec![Entry {
+      name: "slice_demo".into(),
+      function: 3,
+      inputs: vec![IoType::Field],
+      output: Some(io_out),
+    }],
+  )
+}
+
+#[test]
+fn mut_slice_scalar_executes_and_roundtrips_json_and_v3_binary() {
+  let prog = scalar_slice_demo_program();
+  let json = serde_json::to_string(&prog).unwrap();
+  assert!(json.contains("\"mut_slice\""));
+  assert!(json.contains("\"alloc_slice\""));
+  assert!(json.contains("\"slice_len\""));
+  assert!(json.contains("\"slice_read\""));
+  assert!(json.contains("\"slice_write\""));
+  assert!(json.contains("\"slice_sub\""));
+  let from_json: Program = serde_json::from_str(&json).unwrap();
+  assert_eq!(from_json, prog);
+
+  let encoded = Package { program: prog.clone(), trace: None }.encode();
+  let decoded = Package::decode(&encoded).unwrap();
+  assert_eq!(decoded.program.version, 3);
+  assert!(decoded.program.no_memoize);
+  assert_eq!(decoded.program.functions, prog.functions);
+
+  let checked = decoded.program.check().unwrap();
+  assert_eq!(checked.ram_widths(), &[1]);
+  assert_eq!(checked.slice_widths(), &[1]);
+
+  let rec = checked.execute("slice_demo", vec![5]).unwrap();
+  assert_eq!(rec.output, vec![0, 3, 2, 690]);
+  assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
+  assert_eq!(rec.ram.bucket(1).unwrap().len(), 5);
+  assert_eq!(rec.ram.slice_inits().len(), 1);
+  assert_eq!(rec.ram.slice_inits()[0].len, 5);
+  assert_eq!(rec.ram.slice_inits()[0].base_addr, 0);
+  let final_elems: Vec<u64> = (0..5)
+    .map(|i| rec.ram.bucket(1).unwrap().cell_words(i).unwrap()[0])
+    .collect();
+  assert_eq!(final_elems, vec![10, 400, 30, 200, 50]);
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn stark_mut_slice_scalar_loop_and_subslice_proves_and_verifies() {
+  let checked = scalar_slice_demo_program().check().unwrap();
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .unwrap();
+  assert!(backend.slice_init_circuit_index(1).is_some());
+  assert!(backend.alloc_circuit_index(1).is_some());
+  assert!(backend.ram_final_circuit_index(1).is_some());
+
+  let rec = checked.execute("slice_demo", vec![5]).unwrap();
+  assert_eq!(rec.output, vec![0, 3, 2, 690]);
+
+  let proof = backend.prove("slice_demo", &[5], &rec).unwrap();
+  backend
+    .verify("slice_demo", &[5], &rec.output, rec.final_clock, &proof)
+    .unwrap();
+  assert!(
+    backend
+      .verify("slice_demo", &[5], &[0, 3, 2, 691], rec.final_clock, &proof)
+      .is_err()
+  );
+  assert!(
+    backend
+      .verify("slice_demo", &[5], &rec.output, rec.final_clock + 1, &proof)
+      .is_err()
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Test 12: Multi-word `MutSlice<(Field, Field)>` in-place open-addressed
+//          hash table (insert + linear probe) + MutSlice inside an Enum!
+
+fn multi_word_slice_hashtable_program() -> Program {
+  use aiur::bytecode::{Constructor, Enum};
+  let pair = Type::Tuple { items: vec![Type::Field, Type::Field] };
+  let tbl_enum = Type::Enum { name: "HashTable".into() };
+  let out_ty = Type::Tuple { items: vec![Type::Field; 3] };
+  let io_out = IoType::Tuple { items: vec![IoType::Field; 3] };
+
+  Program {
+    version: VERSION,
+    modulus: GOLDILOCKS,
+    no_memoize: true,
+    enums: vec![Enum {
+      name: "HashTable".into(),
+      constructors: vec![
+        Constructor { name: "Empty".into(), fields: vec![] },
+        Constructor {
+          name: "Live".into(),
+          fields: vec![mut_slice(pair.clone())],
+        },
+      ],
+    }],
+    tables: vec![],
+    maps: vec![],
+    functions: vec![
+      Function {
+        name: "ht_insert".into(),
+        params: vec![
+          mut_slice(pair.clone()),
+          Type::Field,
+          Type::Field,
+          Type::Field,
+        ],
+        result: Type::Tuple { items: vec![] },
+        registers: 10,
+        is_mutable: true,
+        code: vec![
+          Op::SliceRead {
+            r#type: pair.clone(),
+            slice: vec![0, 1],
+            index: 2,
+            dest: vec![5, 6],
+          },
+          Op::Branch { tests: vec![(5, 0)], otherwise: 4 },
+          Op::SliceWrite {
+            r#type: pair.clone(),
+            slice: vec![0, 1],
+            index: 2,
+            values: vec![3, 4],
+          },
+          Op::Ret { value: vec![] },
+          Op::Literal { dest: 7, value: 1 },
+          Op::Binary { dest: 8, operator: Binary::Add, left: 2, right: 7 },
+          Op::Call { function: 0, args: vec![0, 1, 8, 3, 4], dest: vec![] },
+          Op::Ret { value: vec![] },
+        ],
+      },
+      Function {
+        name: "ht_probe".into(),
+        params: vec![mut_slice(pair.clone()), Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 11,
+        is_mutable: true,
+        code: vec![
+          Op::SliceRead {
+            r#type: pair.clone(),
+            slice: vec![0, 1],
+            index: 2,
+            dest: vec![4, 5],
+          },
+          Op::Binary { dest: 6, operator: Binary::Sub, left: 4, right: 3 },
+          Op::Branch { tests: vec![(6, 0)], otherwise: 4 },
+          Op::Ret { value: vec![5] },
+          Op::Literal { dest: 7, value: 1 },
+          Op::Binary { dest: 8, operator: Binary::Add, left: 2, right: 7 },
+          Op::Call { function: 1, args: vec![0, 1, 8, 3], dest: vec![9] },
+          Op::Ret { value: vec![9] },
+        ],
+      },
+      Function {
+        name: "unwrap_ht".into(),
+        params: vec![tbl_enum],
+        result: mut_slice(pair.clone()),
+        registers: 3,
+        is_mutable: false,
+        code: vec![
+          Op::Guard { tests: vec![(0, 1)], message: "expected Live".into() },
+          Op::Ret { value: vec![1, 2] },
+        ],
+      },
+      Function {
+        name: "ht_demo".into(),
+        params: vec![],
+        result: out_ty,
+        registers: 20,
+        is_mutable: true,
+        code: vec![
+          Op::Literal { dest: 0, value: 0 },
+          Op::Literal { dest: 1, value: 4 },
+          Op::AllocSlice {
+            r#type: pair.clone(),
+            init: vec![0, 0],
+            len: 1,
+            dest: vec![2, 3],
+          },
+          Op::Literal { dest: 4, value: 1 },
+          Op::Call { function: 2, args: vec![4, 2, 3], dest: vec![5, 6] },
+          Op::Literal { dest: 7, value: 101 },
+          Op::Literal { dest: 8, value: 1001 },
+          Op::Call { function: 0, args: vec![5, 6, 4, 7, 8], dest: vec![] },
+          Op::Literal { dest: 9, value: 2 },
+          Op::Literal { dest: 10, value: 202 },
+          Op::Literal { dest: 11, value: 2002 },
+          Op::Call { function: 0, args: vec![5, 6, 9, 10, 11], dest: vec![] },
+          Op::Literal { dest: 12, value: 303 },
+          Op::Literal { dest: 13, value: 3003 },
+          Op::Call { function: 0, args: vec![5, 6, 4, 12, 13], dest: vec![] },
+          Op::Call { function: 1, args: vec![5, 6, 4, 12], dest: vec![14] },
+          Op::Call { function: 1, args: vec![5, 6, 4, 7], dest: vec![15] },
+          Op::SliceLen { r#type: pair, slice: vec![5, 6], dest: 16 },
+          Op::Ret { value: vec![14, 15, 16] },
+        ],
+      },
+    ],
+    entries: vec![Entry {
+      name: "ht_demo".into(),
+      function: 3,
+      inputs: vec![],
+      output: Some(io_out),
+    }],
+  }
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn stark_multi_word_mut_slice_hashtable_and_enum_wrapping_proves_and_verifies()
+{
+  let checked = multi_word_slice_hashtable_program().check().unwrap();
+  assert_eq!(checked.ram_widths(), &[2]);
+  assert_eq!(checked.slice_widths(), &[2]);
+
+  let rec = checked.execute("ht_demo", vec![]).unwrap();
+  assert_eq!(rec.output, vec![3003, 1001, 4]);
+  assert_eq!(rec.queries.len(), 0);
+  assert_eq!(rec.queries.allocated_table_count(), 0);
+  let bucket = rec.ram.bucket(2).unwrap();
+  assert_eq!(bucket.len(), 4);
+  assert_eq!(bucket.cell_words(0), Some(&[0, 0][..]));
+  assert_eq!(bucket.cell_words(1), Some(&[101, 1001][..]));
+  assert_eq!(bucket.cell_words(2), Some(&[202, 2002][..]));
+  assert_eq!(bucket.cell_words(3), Some(&[303, 3003][..]));
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .unwrap();
+  assert!(backend.slice_init_circuit_index(2).is_some());
+  let proof = backend.prove("ht_demo", &[], &rec).unwrap();
+  backend
+    .verify("ht_demo", &[], &[3003, 1001, 4], rec.final_clock, &proof)
+    .unwrap();
+  assert!(
+    backend
+      .verify("ht_demo", &[], &[3004, 1001, 4], rec.final_clock, &proof)
+      .is_err()
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Test 13: Static validation & runtime bounds-check negative controls for MutSlice
+
+#[test]
+fn mut_slice_static_checks_and_runtime_bounds_reject_all_violations() {
+  let p_pure_alloc = make_program(
+    vec![Function {
+      name: "bad_alloc_slice".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 4,
+      is_mutable: false,
+      code: vec![
+        Op::Literal { dest: 1, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![0],
+          len: 1,
+          dest: vec![2, 3],
+        },
+        Op::Ret { value: vec![0] },
+      ],
+    }],
+    vec![],
+  );
+  assert!(p_pure_alloc.check().unwrap_err().contains("mutable"));
+
+  let p_pure_read = make_program(
+    vec![Function {
+      name: "bad_slice_read".into(),
+      params: vec![mut_slice(Type::Field), Type::Field],
+      result: Type::Field,
+      registers: 4,
+      is_mutable: false,
+      code: vec![
+        Op::SliceRead {
+          r#type: Type::Field,
+          slice: vec![0, 1],
+          index: 2,
+          dest: vec![3],
+        },
+        Op::Ret { value: vec![3] },
+      ],
+    }],
+    vec![],
+  );
+  assert!(p_pure_read.check().unwrap_err().contains("mutable"));
+
+  let p_pure_write = make_program(
+    vec![Function {
+      name: "bad_slice_write".into(),
+      params: vec![mut_slice(Type::Field), Type::Field, Type::Field],
+      result: Type::Field,
+      registers: 4,
+      is_mutable: false,
+      code: vec![
+        Op::SliceWrite {
+          r#type: Type::Field,
+          slice: vec![0, 1],
+          index: 2,
+          values: vec![3],
+        },
+        Op::Ret { value: vec![2] },
+      ],
+    }],
+    vec![],
+  );
+  assert!(p_pure_write.check().unwrap_err().contains("mutable"));
+
+  let p_entry = make_program(
+    vec![Function {
+      name: "bad_slice_entry".into(),
+      params: vec![mut_slice(Type::Field)],
+      result: Type::Field,
+      registers: 3,
+      is_mutable: true,
+      code: vec![Op::Literal { dest: 2, value: 0 }, Op::Ret { value: vec![2] }],
+    }],
+    vec![Entry {
+      name: "bad_slice_entry".into(),
+      function: 0,
+      inputs: vec![IoType::Tuple { items: vec![IoType::Field; 2] }],
+      output: Some(IoType::Field),
+    }],
+  );
+  assert!(p_entry.check().unwrap_err().contains("pointer"));
+
+  for (r#type, key_type) in [
+    (mut_slice(Type::Field), Type::Field),
+    (Type::Field, mut_slice(Type::Field)),
+  ] {
+    let p_hint = make_program(
+      vec![Function {
+        name: "bad_slice_hint".into(),
+        params: vec![Type::Field],
+        result: Type::Field,
+        registers: 4,
+        is_mutable: true,
+        code: vec![
+          Op::Hint {
+            channel: "c".into(),
+            r#type,
+            key_type,
+            key: vec![0],
+            dest: vec![1, 2],
+          },
+          Op::Ret { value: vec![0] },
+        ],
+      }],
+      vec![],
+    );
+    assert!(p_hint.check().unwrap_err().contains("hint"));
+  }
+
+  let p_table = Program {
+    version: VERSION,
+    modulus: GOLDILOCKS,
+    no_memoize: false,
+    functions: vec![],
+    enums: vec![],
+    tables: vec![
+      Table {
+        name: "bad_slice_in".into(),
+        r#type: Type::Tuple { items: vec![mut_slice(Type::Field)] },
+        rows: vec![vec![0, 0]],
+      },
+      Table { name: "ok_out".into(), r#type: Type::Field, rows: vec![vec![0]] },
+    ],
+    maps: vec![Map {
+      name: "bad_slice_map".into(),
+      params: vec![mut_slice(Type::Field)],
+      result: Type::Field,
+      input: 0,
+      output: 1,
+    }],
+    entries: vec![],
+  };
+  assert!(p_table.check().unwrap_err().contains("pointer"));
+
+  let p_assert = make_program(
+    vec![Function {
+      name: "bad_slice_assert".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 6,
+      is_mutable: true,
+      code: vec![
+        Op::Literal { dest: 1, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![0],
+          len: 1,
+          dest: vec![2, 3],
+        },
+        Op::Copy { dest: vec![4, 5], source: vec![2, 3] },
+        Op::AssertEq {
+          left: vec![2, 3],
+          right: vec![4, 5],
+          message: None,
+          runtime_check: true,
+        },
+        Op::Ret { value: vec![0] },
+      ],
+    }],
+    vec![],
+  );
+  assert!(p_assert.check().unwrap_err().contains("mutable pointer"));
+
+  let bounds_prog = make_program(
+    vec![
+      Function {
+        name: "read_at".into(),
+        params: vec![Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 6,
+        is_mutable: true,
+        code: vec![
+          Op::Literal { dest: 2, value: 42 },
+          Op::AllocSlice {
+            r#type: Type::Field,
+            init: vec![2],
+            len: 0,
+            dest: vec![3, 4],
+          },
+          Op::SliceRead {
+            r#type: Type::Field,
+            slice: vec![3, 4],
+            index: 1,
+            dest: vec![5],
+          },
+          Op::Ret { value: vec![5] },
+        ],
+      },
+      Function {
+        name: "write_at".into(),
+        params: vec![Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 6,
+        is_mutable: true,
+        code: vec![
+          Op::Literal { dest: 2, value: 42 },
+          Op::AllocSlice {
+            r#type: Type::Field,
+            init: vec![2],
+            len: 0,
+            dest: vec![3, 4],
+          },
+          Op::SliceWrite {
+            r#type: Type::Field,
+            slice: vec![3, 4],
+            index: 1,
+            values: vec![2],
+          },
+          Op::Ret { value: vec![2] },
+        ],
+      },
+      Function {
+        name: "sub_at".into(),
+        params: vec![Type::Field, Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 9,
+        is_mutable: true,
+        code: vec![
+          Op::Literal { dest: 3, value: 42 },
+          Op::AllocSlice {
+            r#type: Type::Field,
+            init: vec![3],
+            len: 0,
+            dest: vec![4, 5],
+          },
+          Op::SliceSub {
+            r#type: Type::Field,
+            slice: vec![4, 5],
+            start: 1,
+            len: 2,
+            dest: vec![6, 7],
+          },
+          Op::SliceLen { r#type: Type::Field, slice: vec![6, 7], dest: 8 },
+          Op::Ret { value: vec![8] },
+        ],
+      },
+    ],
+    vec![
+      Entry {
+        name: "read_at".into(),
+        function: 0,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+      Entry {
+        name: "write_at".into(),
+        function: 1,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+      Entry {
+        name: "sub_at".into(),
+        function: 2,
+        inputs: vec![IoType::Field, IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+    ],
+  )
+  .check()
+  .unwrap();
+
+  assert_eq!(bounds_prog.execute("read_at", vec![3, 2]).unwrap().output, [42]);
+  assert_eq!(bounds_prog.execute("write_at", vec![3, 2]).unwrap().output, [42]);
+  assert_eq!(bounds_prog.execute("sub_at", vec![3, 1, 2]).unwrap().output, [2]);
+  assert_eq!(bounds_prog.execute("sub_at", vec![3, 3, 0]).unwrap().output, [0]);
+  assert!(
+    bounds_prog
+      .execute("read_at", vec![3, 3])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+  assert!(
+    bounds_prog
+      .execute("read_at", vec![0, 0])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+  assert!(
+    bounds_prog
+      .execute("write_at", vec![3, 3])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+  assert!(
+    bounds_prog
+      .execute("write_at", vec![0, 0])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+  assert!(
+    bounds_prog
+      .execute("sub_at", vec![3, 2, 2])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+  assert!(
+    bounds_prog
+      .execute("sub_at", vec![3, 4, 0])
+      .unwrap_err()
+      .message
+      .contains("out of bounds")
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Test 14: Adversarial STARK negative controls for MutSlice (real multi-stark!)
+
+#[cfg(feature = "stark")]
+#[test]
+fn adversarial_slice_read_oob_into_adjacent_slice_is_rejected_by_multi_stark() {
+  let prog = make_program(
+    vec![Function {
+      name: "read_first_slice".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 9,
+      is_mutable: true,
+      code: vec![
+        Op::Literal { dest: 1, value: 11 },
+        Op::Literal { dest: 2, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![1],
+          len: 2,
+          dest: vec![3, 4],
+        },
+        Op::Literal { dest: 5, value: 99 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![5],
+          len: 2,
+          dest: vec![6, 7],
+        },
+        Op::SliceRead {
+          r#type: Type::Field,
+          slice: vec![3, 4],
+          index: 0,
+          dest: vec![8],
+        },
+        Op::Ret { value: vec![8] },
+      ],
+    }],
+    vec![Entry {
+      name: "read_first_slice".into(),
+      function: 0,
+      inputs: vec![IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
+  let rec = prog.execute("read_first_slice", vec![1]).unwrap();
+  assert_eq!(rec.output, vec![11]);
+  assert_eq!(rec.final_clock, 6);
+  let honest = backend.prove("read_first_slice", &[1], &rec).unwrap();
+  backend
+    .verify("read_first_slice", &[1], &[11], rec.final_clock, &honest)
+    .unwrap();
+
+  // Attack: Forge a trace for `claim(idx = 2, output = 99)` reading OOB `idx = 2 == s1.len`
+  // right into `s2[0]` (addr 2, val 99, t_prev = 3, ts_delta = 5 - 3 - 1 = 1),
+  // balancing RAM, RAM_FINAL, ALLOC, SLICE_INIT, and RANGE16 counts for idx & ts_delta!
+  let mut tampered = backend.build_traces(&rec).unwrap();
+  let layout = backend.function_layout(0).unwrap();
+  let rsite = &layout.slice_read_sites[0];
+  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+
+  {
+    let fn_vals = &mut tampered[layout.circuit_index].values;
+    fn_vals[layout.arg_cols[0]] = Val::from_u64(2);
+    fn_vals[rsite.idx_limb_cols[0]] = Val::from_u64(2);
+    fn_vals[rsite.eff_addr_col] = Val::from_u64(2);
+    fn_vals[rsite.value_cols[0]] = Val::from_u64(99);
+    fn_vals[rsite.t_prev_col] = Val::from_u64(3);
+    fn_vals[rsite.ts_limb_cols[0]] = Val::from_u64(1);
+    fn_vals[layout.out_cols[0]] = Val::from_u64(99);
+  }
+  let rf_w = 4;
+  tampered[ram_final_ci].values[rf_w + 2] = Val::from_u64(2);
+  tampered[ram_final_ci].values[2 * rf_w + 2] = Val::from_u64(5);
+
+  let forged = backend
+    .prove_traces("read_first_slice", &[2], &[99], rec.final_clock, tampered)
+    .unwrap();
+  assert!(
+    backend
+      .verify("read_first_slice", &[2], &[99], rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject OOB SliceRead reading idx == len into adjacent slice"
+  );
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn adversarial_slice_init_tampering_is_rejected_by_multi_stark() {
+  let prog = make_program(
+    vec![Function {
+      name: "alloc_two".into(),
+      params: vec![],
+      result: Type::Field,
+      registers: 5,
+      is_mutable: true,
+      code: vec![
+        Op::Literal { dest: 0, value: 7 },
+        Op::Literal { dest: 1, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![0],
+          len: 1,
+          dest: vec![2, 3],
+        },
+        Op::SliceLen { r#type: Type::Field, slice: vec![2, 3], dest: 4 },
+        Op::Ret { value: vec![4] },
+      ],
+    }],
+    vec![Entry {
+      name: "alloc_two".into(),
+      function: 0,
+      inputs: vec![],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
+  let rec = prog.execute("alloc_two", vec![]).unwrap();
+  assert_eq!(rec.output, vec![2]);
+  assert_eq!(rec.final_clock, 3);
+
+  let honest = backend.prove("alloc_two", &[], &rec).unwrap();
+  backend.verify("alloc_two", &[], &[2], rec.final_clock, &honest).unwrap();
+
+  let si_ci = backend.slice_init_circuit_index(1).unwrap();
+  let si_w = 8;
+
+  // Attack 2A: Orphan active row (`active=1, is_start=0, is_end=1`) appended in row 2
+  // with NO continuing predecessor — while balancing BOTH `<ALLOC:1>` (adding addr 2)
+  // AND `<RAM_FINAL:1>` (draining addr 2 at ts=3, val=7) so ONLY `<SLICE_INIT:1>`'s
+  // segment-continuity transition constraint rejects this orphan row!
+  let alloc_ci = backend.alloc_circuit_index(1).unwrap();
+  let ram_final_ci = backend.ram_final_circuit_index(1).unwrap();
+  let mut orphan = backend.build_traces(&rec).unwrap();
+  assert_eq!(orphan[si_ci].height(), 2);
+  let mut four_rows = orphan[si_ci].values.clone();
+  four_rows.resize(4 * si_w, Val::ZERO);
+  let r2 = 2 * si_w;
+  four_rows[r2] = Val::ONE;
+  four_rows[r2 + 1] = Val::ZERO;
+  four_rows[r2 + 2] = Val::ONE;
+  four_rows[r2 + 3] = Val::from_u64(2);
+  four_rows[r2 + 4] = Val::ONE;
+  four_rows[r2 + 5] = Val::from_u64(3);
+  four_rows[r2 + 7] = Val::from_u64(7);
+  orphan[si_ci] = RowMajorMatrix::new(four_rows, si_w);
+  orphan[alloc_ci] = RowMajorMatrix::new(
+    vec![
+      Val::ONE,
+      Val::ZERO,
+      Val::ONE,
+      Val::ONE,
+      Val::ONE,
+      Val::from_u64(2),
+      Val::ZERO,
+      Val::ZERO,
+    ],
+    2,
+  );
+  let mut rf_four = orphan[ram_final_ci].values.clone();
+  rf_four.resize(4 * 4, Val::ZERO);
+  rf_four[8] = Val::ONE;
+  rf_four[9] = Val::from_u64(2);
+  rf_four[10] = Val::from_u64(3);
+  rf_four[11] = Val::from_u64(7);
+  orphan[ram_final_ci] = RowMajorMatrix::new(rf_four, 4);
+  let forged_orphan = backend
+    .prove_traces("alloc_two", &[], &[2], rec.final_clock, orphan)
+    .unwrap();
+  assert!(
+    backend
+      .verify("alloc_two", &[], &[2], rec.final_clock, &forged_orphan)
+      .is_err(),
+    "multi-stark MUST reject orphan active row in <SLICE_INIT:w>"
+  );
+
+  // Attack 2B: Wrong `rem` / premature segment end (`is_end = 1` on row 0 where rem = 2).
+  let mut bad_rem = backend.build_traces(&rec).unwrap();
+  bad_rem[si_ci].values[2] = Val::ONE;
+  let forged_rem = backend
+    .prove_traces("alloc_two", &[], &[2], rec.final_clock, bad_rem)
+    .unwrap();
+  assert!(
+    backend
+      .verify("alloc_two", &[], &[2], rec.final_clock, &forged_rem)
+      .is_err(),
+    "multi-stark MUST reject wrong rem / premature end in <SLICE_INIT:w>"
+  );
+
+  // Attack 2C: Overlapping `<ALLOC:1>` address in `<SLICE_INIT:1>` (row 1 reuses `cur_addr = 0`).
+  let mut dup_addr = backend.build_traces(&rec).unwrap();
+  dup_addr[si_ci].values[si_w + 3] = Val::ZERO;
+  let forged_addr = backend
+    .prove_traces("alloc_two", &[], &[2], rec.final_clock, dup_addr)
+    .unwrap();
+  assert!(
+    backend
+      .verify("alloc_two", &[], &[2], rec.final_clock, &forged_addr)
+      .is_err(),
+    "multi-stark MUST reject overlapping <ALLOC:w> address in <SLICE_INIT:w>"
+  );
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn adversarial_slice_sub_oob_is_rejected_by_multi_stark() {
+  let prog = make_program(
+    vec![Function {
+      name: "sub_len_of_two".into(),
+      params: vec![Type::Field, Type::Field],
+      result: Type::Field,
+      registers: 9,
+      is_mutable: true,
+      code: vec![
+        Op::Literal { dest: 2, value: 42 },
+        Op::Literal { dest: 3, value: 2 },
+        Op::AllocSlice {
+          r#type: Type::Field,
+          init: vec![2],
+          len: 3,
+          dest: vec![4, 5],
+        },
+        Op::SliceSub {
+          r#type: Type::Field,
+          slice: vec![4, 5],
+          start: 0,
+          len: 1,
+          dest: vec![6, 7],
+        },
+        Op::SliceLen { r#type: Type::Field, slice: vec![6, 7], dest: 8 },
+        Op::Ret { value: vec![8] },
+      ],
+    }],
+    vec![Entry {
+      name: "sub_len_of_two".into(),
+      function: 0,
+      inputs: vec![IoType::Field, IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_stark_params()).unwrap();
+  let rec = prog.execute("sub_len_of_two", vec![1, 1]).unwrap();
+  assert_eq!(rec.output, vec![1]);
+  let honest = backend.prove("sub_len_of_two", &[1, 1], &rec).unwrap();
+  backend
+    .verify("sub_len_of_two", &[1, 1], &[1], rec.final_clock, &honest)
+    .unwrap();
+
+  // Attack: Tamper SliceSub witness for `claim(start=1, new_len=2, out=2)`
+  // extending past parent `len = 2` (1 + 2 = 3 > 2)!
+  let mut tampered = backend.build_traces(&rec).unwrap();
+  let layout = backend.function_layout(0).unwrap();
+  let ssite = &layout.slice_sub_sites[0];
+  let range16_ci = backend.range16_circuit_index().unwrap();
+
+  let inv2 = Val::from_u64((GOLDILOCKS + 1) / 2);
+  {
+    let fn_vals = &mut tampered[layout.circuit_index].values;
+    fn_vals[layout.arg_cols[1]] = Val::from_u64(2);
+    fn_vals[ssite.new_len_limb_cols[0]] = Val::from_u64(2);
+    fn_vals[ssite.inv_new_col] = inv2;
+    fn_vals[layout.out_cols[0]] = Val::from_u64(2);
+  }
+  tampered[range16_ci].values[1] -= Val::ONE;
+  tampered[range16_ci].values[2] += Val::ONE;
+
+  let forged = backend
+    .prove_traces("sub_len_of_two", &[1, 2], &[2], rec.final_clock, tampered)
+    .unwrap();
+  assert!(
+    backend
+      .verify("sub_len_of_two", &[1, 2], &[2], rec.final_clock, &forged)
+      .is_err(),
+    "multi-stark MUST reject SliceSub extending past parent slice length"
+  );
 }

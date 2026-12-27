@@ -6,28 +6,34 @@ set_option backward.do.legacy false
 /-! # End-to-End Circuit Witness Completeness for Mutable Aiur (`Aiur.Mutable.Circuit.Completeness`)
 
 Composes `Aiur.Mutable.Circuit.CompileFacts`, `Aiur.Mutable.Circuit.Telescoping`,
-and `Aiur.Mutable.Circuit.OfflineRam` to prove end-to-end witness completeness for
-compiled Mutable Aiur programs (both mutable and pure entries, including `noMemoize`
-functions and precommitted maps).
+`Aiur.Mutable.Circuit.OfflineRam`, `Aiur.Mutable.Circuit.NoMemoize`, and
+`Aiur.Mutable.Circuit.Slice` to prove end-to-end witness completeness for
+compiled Mutable Aiur programs (both mutable and pure entries, including global
+`noMemoize`, safe width-bucketed `MutSlice<T>`, and precommitted maps).
 
 Main results:
 1. `CompleteWitness` & `CompleteWitness.Valid`: full witness bundle containing
    - a valid immutable `rom : MutWireROM F` encoding the final heap,
-   - `pureRows` forming a finite closed `PureDerivation` forest discharging all pure calls,
+   - `pureRows` forming a finite closed `PureDerivation` forest discharging all pure calls
+     (with exact 1-to-1 unit-multiplicity balance under global `noMemoize`),
    - `mutRows` containing every active mutable call row in chronological order with
-     `ValidRow`, `ValidTiming`, and 48-bit `TsRangeCheck.Valid`,
+     `ValidRow`, `ValidTiming`, 48-bit `TsRangeCheck.Valid`, and 48-bit `Range48Check.Valid`,
+   - `sliceInitTables : List (Nat × List (Slice.SliceInitRow F))` with
+     `Slice.ValidSliceInitTable` for each used slice width, emitting consecutive `<ALLOC:w>`
+     and `<RAM:w>` events matching every non-empty `allocSlice` operation,
    - chronological `events : List (OfflineRam.RamEvent F)` matching all enabled RAM ops
-     of `mutRows` up to permutation,
+     of `mutRows` plus all bulk slice allocations of `sliceInitTables` up to permutation,
    - `allocs` (`OfflineRam.buildAllocs` or literal `OfflineRam.consecutiveAllocs` per width)
      and `finals` (`OfflineRam.buildFinals`),
    - final clock `tEnd ≤ 2 ^ 48`, and canonical entry `wires` / `output`.
-2. `mutable_call_balanced_complete`: exact 1-to-1 `Telescoping.MutCallBalanced` and zero
-   field-valued call balance ledger for `mutRows`.
+2. `mutable_call_balanced_complete`: exact 1-to-1 `fnMutCallBalanced` and unified
+   `Telescoping.MutCallBalanced` (over function rows and `<SLICE_INIT:w>` segments)
+   plus vanishing field-valued call balance ledgers.
 3. `mutable_ram_balanced_complete`: `OfflineRam.AllocTableValid`, `allocBalance`,
    `ramBalance`, `TsRangeBound F 48`, and zero `allocFieldLedger` / `ramFieldLedger`.
 4. `mutable_circuit_complete` & `mutable_circuit_complete_consecutive`: end-to-end
-   completeness from `ExactEvalFn` (for arbitrary per-width injective `encRam` and for
-   per-width consecutive `0..N-1` addresses under `SmallCast`).
+   completeness from `ExactEvalFn` (for arbitrary slice-contiguous per-width injective
+   `encRam` and for per-width consecutive `0..N-1` addresses under `SmallCast`).
 5. `mutable_run_complete`, `mutable_run_complete_consecutive`, `mutable_run_complete_finite`,
    and `mutable_run_complete_goldilocks`: executable wrappers from `run` via `run_sound`.
 -/
@@ -39,13 +45,14 @@ set_option maxRecDepth 8192
 
 /-! ## 1. Canonical Entry Values and Pointer-Free Arguments -/
 
-theorem mapDualAddress_of_pointerFree {v : MutSourceValue F} (hfree : v.pointerFree = true)
-    (h₁ r₁ h₂ r₂ : Nat → F) :
+theorem mapDualAddress_of_pointerFree [NatCast F] [Zero F] {v : MutSourceValue F}
+    (hfree : v.pointerFree = true) (h₁ r₁ h₂ r₂ : Nat → F) :
     mapDualAddress h₁ r₁ v = mapDualAddress h₂ r₂ v := by
   cases v with
   | field x => simp [mapDualAddress]
   | ptr _ _ => simp [MutValue.pointerFree] at hfree
   | mutPtr _ _ => simp [MutValue.pointerFree] at hfree
+  | mutSlice _ _ _ => simp [MutValue.pointerFree] at hfree
   | tuple xs =>
       simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [mapDualAddress, MutValue.tuple.injEq]
@@ -64,34 +71,37 @@ theorem mapDualAddress_of_pointerFree {v : MutSourceValue F} (hfree : v.pointerF
       exact mapDualAddress_of_pointerFree (hfree x hx) h₁ r₁ h₂ r₂
 termination_by sizeOf v
 
-theorem mapDualAddress_eq_mapAddress (f : Nat → F) (v : MutSourceValue F) :
-    mapDualAddress f f v = MutValue.mapAddress f v := by
+theorem mapDualAddress_eq_mapAddress_of_pointerFree [NatCast F] [Zero F] {v : MutSourceValue F}
+    (hfree : v.pointerFree = true) (hA rA f : Nat → F) :
+    mapDualAddress hA rA v = MutValue.mapAddress f v := by
   cases v with
   | field _ => simp [mapDualAddress, MutValue.mapAddress]
-  | ptr _ _ => simp [mapDualAddress, MutValue.mapAddress]
-  | mutPtr _ _ => simp [mapDualAddress, MutValue.mapAddress]
+  | ptr _ _ => simp [MutValue.pointerFree] at hfree
+  | mutPtr _ _ => simp [MutValue.pointerFree] at hfree
+  | mutSlice _ _ _ => simp [MutValue.pointerFree] at hfree
   | tuple xs =>
+      simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [mapDualAddress, MutValue.mapAddress, MutValue.tuple.injEq]
       apply List.map_congr_left
       intro x hx
       have _ : sizeOf x < sizeOf (MutValue.tuple xs) := by
         have := List.sizeOf_lt_of_mem hx; simp; omega
-      exact mapDualAddress_eq_mapAddress f x
+      exact mapDualAddress_eq_mapAddress_of_pointerFree (hfree x hx) hA rA f
   | construct name ctor xs =>
+      simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [mapDualAddress, MutValue.mapAddress, MutValue.construct.injEq, true_and]
       apply List.map_congr_left
       intro x hx
       have _ : sizeOf x < sizeOf (MutValue.construct name ctor xs) := by
         have := List.sizeOf_lt_of_mem hx; simp; omega
-      exact mapDualAddress_eq_mapAddress f x
+      exact mapDualAddress_eq_mapAddress_of_pointerFree (hfree x hx) hA rA f
 termination_by sizeOf v
 
-theorem entryValues_eq [Zero F] {args : List (MutSourceValue F)}
+theorem entryValues_eq [NatCast F] [Zero F] {args : List (MutSourceValue F)}
     (hfree : ∀ v ∈ args, v.pointerFree = true) (hA rA : Nat → F) :
     args.map (mapDualAddress hA rA) = entryValues args :=
   List.map_congr_left fun v hv =>
-    (mapDualAddress_of_pointerFree (hfree v hv) hA rA (fun _ => 0) (fun _ => 0)).trans
-      (mapDualAddress_eq_mapAddress (fun _ => 0) v)
+    mapDualAddress_eq_mapAddress_of_pointerFree (hfree v hv) hA rA (fun _ => 0)
 
 private theorem checkEntryTypes_ok {decls : MutDeclarations} {index : Nat} {tys : List MutTy}
     (hok : checkEntryTypes decls index tys = .ok ()) :
@@ -128,6 +138,7 @@ private theorem toConstant_some_pointerFree {v : MutValue F A} {c : MutConstant 
       exact ⟨by simp [MutValue.pointerFree], by simp [MutConstant.toValue, MutValue.mapAddress]⟩
   | ptr _ _ => simp [MutValue.toConstant?] at h
   | mutPtr _ _ => simp [MutValue.toConstant?] at h
+  | mutSlice _ _ _ => simp [MutValue.toConstant?] at h
   | tuple xs =>
       cases hmap : xs.mapM MutValue.toConstant? with
       | none => simp [MutValue.toConstant?, hmap] at h
@@ -385,6 +396,47 @@ theorem perWidthRamAddr_inj [Field F] {decls : MutDeclarations} {ram : MutRam F}
   · have := perWidthRamRank_lt_of_lt hlt hw; omega
   · rfl
   · have := perWidthRamRank_lt_of_lt hgt hw.symm; omega
+
+theorem perWidthRamRank_sliceContig (decls : MutDeclarations) (ram : MutRam F)
+    {target : MutTy} {base len : Nat}
+    (hcells : ∀ k < len, (ram[base + k]?).map MutValue.type = some target) :
+    ∀ k < len, perWidthRamRank decls ram (base + k) = perWidthRamRank decls ram base + k := by
+  have hwAt : ∀ r < len, ramCellWidth decls ram (base + r) = cellWireWidth decls target := by
+    intro r hr
+    have h := hcells r hr
+    unfold ramCellWidth
+    cases hget : ram[base + r]? with
+    | none => simp [hget] at h
+    | some v =>
+        simp only [hget, Option.map_some, Option.some.injEq] at h
+        simp [h]
+  intro k hk
+  induction k with
+  | zero => simp
+  | succ m ih =>
+      have hm : m < len := by omega
+      have hsub := ih hm
+      have hw1 : ramCellWidth decls ram (base + (m + 1)) = cellWireWidth decls target := hwAt (m + 1) hk
+      have hw2 : ramCellWidth decls ram (base + m) = cellWireWidth decls target := hwAt m hm
+      unfold perWidthRamRank at hsub ⊢
+      rw [hw1]
+      rw [hw2] at hsub
+      have hadd : base + (m + 1) = (base + m) + 1 := by omega
+      rw [hadd, List.range_succ, List.filter_append, List.length_append, hsub]
+      simp [hw2]
+      omega
+
+/-- Consecutive per-width RAM addresses automatically map every homogeneous slice
+`[base, base + len)` to contiguous addresses `encRam base + k`. -/
+theorem perWidthRamAddr_sliceContig [Field F] (decls : MutDeclarations) (ram : MutRam F) :
+    ∀ target base len,
+      (∀ k < len, (ram[base + k]?).map MutValue.type = some target) →
+      ∀ k < len,
+        perWidthRamAddr (F := F) decls ram (base + k) =
+          perWidthRamAddr (F := F) decls ram base + (k : F) := by
+  intro target base len hcells k hk
+  unfold perWidthRamAddr
+  rw [perWidthRamRank_sliceContig decls ram hcells k hk, Nat.cast_add]
 
 private theorem countP_range_ramCellWidth (decls : MutDeclarations) (ram : MutRam F) (w : Nat) :
     ((List.range ram.length).filter fun j => decide (ramCellWidth decls ram j = w)).length =
@@ -838,7 +890,7 @@ theorem mapClaim_of_lookupMap [Field F] [DecidableEq F] {program : MutProgram F}
       (args.map (mapDualAddress heapAddr ramAddr)))
     (hdecRes : wRes.decode program.enums = some (mapDualAddress heapAddr ramAddr c.toValue)) :
     system.MapClaim ⟨name, wArgs, wRes, none⟩ := by
-  obtain ⟨hcheck, _, _, _, henums, htables, hmaps⟩ := compile_stages compiled
+  obtain ⟨hcheck, _, _, _, henums, htables, hmaps, _⟩ := compile_stages compiled
   have hdecls : checkMutDeclarations program.enums = .ok () := typecheck_declarations hcheck
   unfold lookupMap at hlookup
   cases hmap : program.findMap? name with
@@ -917,24 +969,12 @@ theorem mapClaim_of_lookupMap [Field F] [DecidableEq F] {program : MutProgram F}
                       unfold MutSystem.MapClaim MutSystem.mapClaims
                       rw [henums, htables, hmaps]
                       refine List.mem_flatMap.mpr ⟨map, hmapMem, ?_⟩
-                      have hsame : (MutProgram.mk [] program.enums program.tables program.maps).mapEntries map =
+                      have hsame : (MutProgram.mk [] program.enums program.tables program.maps false).mapEntries map =
                           program.mapEntries map := rfl
                       rw [hsame]
                       exact List.mem_filterMap.mpr ⟨⟨cArgs, rowRes⟩, hmapEntry, hencEntry⟩
 
-/-! ## 5. Offline RAM Event Bridge, `encodeRamState`, `encodeTsMap`, and `EventsTsChain` -/
-
-
-/-- Canonical flat tuple comparing circuit `RamOpEval` against `OfflineRam.RamEvent`. -/
-abbrev CircuitRamTuple (F : Type) :=
-  OfflineRam.RamOpKind × Nat × F × F × F × List F × List F
-
-def RamOpEval.toCircuitTuple (op : RamOpEval F) : CircuitRamTuple F :=
-  (op.kind.toOffline, op.width, op.address, op.prevTs, op.curTs,
-    op.oldValue.words, op.newValue.words)
-
-def ramEventTuple [NatCast F] (e : OfflineRam.RamEvent F) : CircuitRamTuple F :=
-  (e.kind, e.width, e.addr, e.prevTs, (e.curTs : F), e.oldVal, e.newVal)
+/-! ## 5. Offline RAM Event Bridge, `<SLICE_INIT:w>` Table Construction, `encodeRamState`, `encodeTsMap`, and `EventsTsChain` -/
 
 /-- Wire-level RAM map encoded by a source `ram : MutRam F` under `(heapAddr, ramAddr)`. -/
 def encodeRamState [NatCast F] [Zero F] [DecidableEq F] (decls : MutDeclarations)
@@ -1378,6 +1418,711 @@ theorem encodeTsMap_set [NatCast F] [Zero F] [DecidableEq F]
           exact hk (Prod.ext (hwIdx.symm.trans hjp.1).symm hjp.2.symm)
         simp [List.getElem?_set_ne (Ne.symm hne)]
 
+/-! ### Multi-Cell `allocSlice` Replay, Timestamp Chain, and `<SLICE_INIT:w>` Table Construction -/
+
+/-- Replay of `Slice.segmentToOfflineRamEvents` appends `List.replicate len initVal` to
+`encodeRamState` when `ramAddr` is contiguous on the slice interval. -/
+theorem replay_allocSlice [Field F] [DecidableEq F]
+    {decls : MutDeclarations} {heapAddr ramAddr : Nat → F} {ram finalRam : MutRam F}
+    {initVal : MutSourceValue F} {wInit : MutWireValue F} {len tCur : Nat}
+    (hPres' : MutRam.TypePreserving (ram ++ List.replicate len initVal) finalRam)
+    (hRamInj : ∀ i < finalRam.length, ∀ j < finalRam.length,
+      ramCellWidth decls finalRam i = ramCellWidth decls finalRam j →
+      ramAddr i = ramAddr j → i = j)
+    (hRamContig : ∀ k < len, ramAddr (ram.length + k) = ramAddr ram.length + (k : F))
+    (henc : (mapDualAddress heapAddr ramAddr initVal).encode decls = some wInit) :
+    OfflineRam.replay (encodeRamState decls heapAddr ramAddr ram)
+      (Slice.segmentToOfflineRamEvents wInit.words.length len (ramAddr ram.length) tCur wInit.words) =
+      some (encodeRamState decls heapAddr ramAddr (ram ++ List.replicate len initVal)) := by
+  have go : ∀ n ≤ len,
+      OfflineRam.replay (encodeRamState decls heapAddr ramAddr ram)
+        (Slice.segmentToOfflineRamEvents wInit.words.length n (ramAddr ram.length) tCur wInit.words) =
+        some (encodeRamState decls heapAddr ramAddr (ram ++ List.replicate n initVal)) := by
+    intro n
+    induction n with
+    | zero => intro _; simp [Slice.segmentToOfflineRamEvents, OfflineRam.replay]
+    | succ m ih =>
+        intro hm
+        have hmLt : m < len := by omega
+        have hprev := ih (Nat.le_of_succ_le hm)
+        have hstepEq :
+            Slice.segmentToOfflineRamEvents wInit.words.length (m + 1)
+              (ramAddr ram.length) tCur wInit.words =
+            Slice.segmentToOfflineRamEvents wInit.words.length m
+              (ramAddr ram.length) tCur wInit.words ++
+            [{ width := wInit.words.length
+               addr := ramAddr ram.length + (m : F)
+               kind := .alloc
+               prevTs := 0
+               curTs := tCur + m
+               oldVal := []
+               newVal := wInit.words }] := by
+          simp [Slice.segmentToOfflineRamEvents, List.range_succ]
+        rw [hstepEq]
+        refine replay_append hprev ?_
+        have hrep : ram ++ List.replicate (m + 1) initVal =
+            (ram ++ List.replicate m initVal) ++ [initVal] := by
+          rw [List.replicate_succ', List.append_assoc]
+        have hPresStep : MutRam.TypePreserving ((ram ++ List.replicate m initVal) ++ [initVal]) finalRam := by
+          have hSplit : ram ++ List.replicate len initVal =
+              ((ram ++ List.replicate m initVal) ++ [initVal]) ++ List.replicate (len - (m + 1)) initVal := by
+            rw [← hrep, List.append_assoc, ← List.replicate_add]
+            congr 2; omega
+          have hTp1 : MutRam.TypePreserving ((ram ++ List.replicate m initVal) ++ [initVal])
+              (ram ++ List.replicate len initVal) := by
+            rw [hSplit]; exact MutRam.TypePreserving.append _ _
+          exact hTp1.trans hPres'
+        have hLenM : (ram ++ List.replicate m initVal).length = ram.length + m := by simp
+        have hAddrM : ramAddr (ram ++ List.replicate m initVal).length = ramAddr ram.length + (m : F) := by
+          rw [hLenM]; exact hRamContig m hmLt
+        have hfresh := encodeRamState_fresh hPresStep hRamInj henc
+        have hupd := encodeRamState_alloc hPresStep hRamInj henc
+        rw [hAddrM] at hfresh hupd
+        rw [hrep]
+        simp only [OfflineRam.replay, OfflineRam.replayStep, hfresh, and_self, ↓reduceIte, ← hupd]
+  exact go len le_rfl
+
+/-- `EventsTsChain` across `Slice.segmentToOfflineRamEvents` appends
+`(List.range len).map (tCur + ·)` to `encodeTsMap`. -/
+theorem eventsTsChain_allocSlice [Field F] [DecidableEq F]
+    {decls : MutDeclarations} {heapAddr ramAddr : Nat → F} {ram finalRam : MutRam F}
+    {rts : List Nat} {initVal : MutSourceValue F} {wInit : MutWireValue F} {len tCur : Nat}
+    (hrtsLen : rts.length = ram.length)
+    (hPres' : MutRam.TypePreserving (ram ++ List.replicate len initVal) finalRam)
+    (hRamInj : ∀ i < finalRam.length, ∀ j < finalRam.length,
+      ramCellWidth decls finalRam i = ramCellWidth decls finalRam j →
+      ramAddr i = ramAddr j → i = j)
+    (hRamContig : ∀ k < len, ramAddr (ram.length + k) = ramAddr ram.length + (k : F))
+    (henc : (mapDualAddress heapAddr ramAddr initVal).encode decls = some wInit) :
+    EventsTsChain (encodeTsMap decls ramAddr ram rts)
+      (Slice.segmentToOfflineRamEvents wInit.words.length len (ramAddr ram.length) tCur wInit.words)
+      (encodeTsMap decls ramAddr (ram ++ List.replicate len initVal)
+        (rts ++ (List.range len).map (fun k => tCur + k))) := by
+  have go : ∀ n ≤ len,
+      EventsTsChain (encodeTsMap decls ramAddr ram rts)
+        (Slice.segmentToOfflineRamEvents wInit.words.length n (ramAddr ram.length) tCur wInit.words)
+        (encodeTsMap decls ramAddr (ram ++ List.replicate n initVal)
+          (rts ++ (List.range n).map (fun k => tCur + k))) := by
+    intro n
+    induction n with
+    | zero => intro _; simpa [Slice.segmentToOfflineRamEvents] using EventsTsChain.nil
+    | succ m ih =>
+        intro hm
+        have hmLt : m < len := by omega
+        have hprev := ih (Nat.le_of_succ_le hm)
+        have hstepEq :
+            Slice.segmentToOfflineRamEvents wInit.words.length (m + 1)
+              (ramAddr ram.length) tCur wInit.words =
+            Slice.segmentToOfflineRamEvents wInit.words.length m
+              (ramAddr ram.length) tCur wInit.words ++
+            [{ width := wInit.words.length
+               addr := ramAddr ram.length + (m : F)
+               kind := .alloc
+               prevTs := 0
+               curTs := tCur + m
+               oldVal := []
+               newVal := wInit.words }] := by
+          simp [Slice.segmentToOfflineRamEvents, List.range_succ]
+        rw [hstepEq]
+        refine hprev.append ?_
+        have hrep : ram ++ List.replicate (m + 1) initVal =
+            (ram ++ List.replicate m initVal) ++ [initVal] := by
+          rw [List.replicate_succ', List.append_assoc]
+        have hrtsRep : rts ++ (List.range (m + 1)).map (fun k => tCur + k) =
+            (rts ++ (List.range m).map (fun k => tCur + k)) ++ [tCur + m] := by
+          rw [List.range_succ, List.map_append, List.map_singleton, List.append_assoc]
+        have hPresStep : MutRam.TypePreserving ((ram ++ List.replicate m initVal) ++ [initVal]) finalRam := by
+          have hSplit : ram ++ List.replicate len initVal =
+              ((ram ++ List.replicate m initVal) ++ [initVal]) ++ List.replicate (len - (m + 1)) initVal := by
+            rw [← hrep, List.append_assoc, ← List.replicate_add]
+            congr 2; omega
+          have hTp1 : MutRam.TypePreserving ((ram ++ List.replicate m initVal) ++ [initVal])
+              (ram ++ List.replicate len initVal) := by
+            rw [hSplit]; exact MutRam.TypePreserving.append _ _
+          exact hTp1.trans hPres'
+        have hLenM : (ram ++ List.replicate m initVal).length = ram.length + m := by simp
+        have hRtsLenM : (rts ++ (List.range m).map (fun k => tCur + k)).length =
+            (ram ++ List.replicate m initVal).length := by simp [hrtsLen]
+        have hAddrM : ramAddr (ram ++ List.replicate m initVal).length = ramAddr ram.length + (m : F) := by
+          rw [hLenM]; exact hRamContig m hmLt
+        have hfresh := encodeTsMap_fresh (rts := rts ++ (List.range m).map (fun k => tCur + k))
+          hPresStep hRamInj henc
+        have hupd := encodeTsMap_alloc (tCur := tCur + m) hRtsLenM hPresStep hRamInj henc
+        rw [hAddrM] at hfresh hupd
+        rw [hrep, hrtsRep]
+        refine .cons (fun h => (h rfl).elim) (fun _ => hfresh) ?_
+        rw [← hupd]
+        exact .nil
+  exact go len le_rfl
+
+/-- `OfflineRam.buildAllocs` on `Slice.segmentToOfflineRamEvents` produces the exact
+`List.range' ram.length len` allocation entries. -/
+theorem buildAllocs_allocSlice [Field F] [DecidableEq F]
+    {decls : MutDeclarations} {heapAddr ramAddr : Nat → F} {ram finalRam : MutRam F}
+    {initVal : MutSourceValue F} {wInit : MutWireValue F} {len tCur : Nat}
+    (hPres' : MutRam.TypePreserving (ram ++ List.replicate len initVal) finalRam)
+    (hRamContig : ∀ k < len, ramAddr (ram.length + k) = ramAddr ram.length + (k : F))
+    (henc : (mapDualAddress heapAddr ramAddr initVal).encode decls = some wInit) :
+    OfflineRam.buildAllocs
+      (Slice.segmentToOfflineRamEvents wInit.words.length len (ramAddr ram.length) tCur wInit.words) =
+      (List.range' ram.length len).map fun i => ⟨ramCellWidth decls finalRam i, ramAddr i⟩ := by
+  have hAllAlloc : ∀ e ∈ Slice.segmentToOfflineRamEvents wInit.words.length len
+      (ramAddr ram.length) tCur wInit.words, decide (e.kind = .alloc) = true := by
+    intro e he
+    obtain ⟨k, _, rfl⟩ := List.mem_map.mp he
+    rfl
+  unfold OfflineRam.buildAllocs
+  rw [List.filter_eq_self.mpr hAllAlloc]
+  simp only [Slice.segmentToOfflineRamEvents, List.map_map, Function.comp_def]
+  have hRange' : List.range' ram.length len = (List.range len).map (fun k => ram.length + k) := by
+    apply List.ext_getElem (by simp)
+    intro i hi _
+    simp
+  rw [hRange', List.map_map]
+  apply List.map_congr_left
+  intro k hk
+  have hkLt : k < len := List.mem_range.mp hk
+  have hwFinal : ramCellWidth decls finalRam (ram.length + k) = wInit.words.length := by
+    have hlt : ram.length + k < (ram ++ List.replicate len initVal).length := by simp; omega
+    rw [ramCellWidth_of_typePreserving hPres' hlt]
+    have hget : (ram ++ List.replicate len initVal)[ram.length + k]? = some initVal := by
+      rw [List.getElem?_append_right (Nat.le_add_right _ _)]
+      simp [hkLt]
+    have hw := wire_width_eq_cellWireWidth henc
+    simp [ramCellWidth, hget, mapDualAddress_type, hw]
+  simp only [Function.comp_def, hwFinal, hRamContig k hkLt]
+
+/-- Construct the `seg.len` active rows of `<SLICE_INIT:w>` for a single slice segment. -/
+def buildSegmentRows [Field F] (seg : SliceSegment F) : List (Slice.SliceInitRow F) :=
+  (List.range seg.len).map fun (k : Nat) =>
+    let remNat := seg.len - k
+    { active := 1
+      isStart := if k = 0 then 1 else 0
+      isEnd := if k + 1 = seg.len then 1 else 0
+      curAddr := seg.base + (k : F)
+      rem := (remNat : F)
+      curTs := seg.tStart + (k : F)
+      invRemM1 := if k + 1 = seg.len then 0 else ((remNat - 1 : Nat) : F)⁻¹
+      init := seg.init }
+
+@[simp] theorem buildSegmentRows_length [Field F] (seg : SliceSegment F) :
+    (buildSegmentRows seg).length = seg.len := by
+  simp [buildSegmentRows]
+
+theorem buildSegmentRows_valid [Field F] {seg : SliceSegment F}
+    (hpos : 1 ≤ seg.len) (hbound : seg.len < sliceBound)
+    (hinit : seg.init.length = seg.width)
+    (hSmall : OfflineRam.SmallCast F sliceBound) :
+    Slice.ValidSliceInitTable seg.width (buildSegmentRows seg) := by
+  refine {
+    row_init_len := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      exact hinit
+    row_active_bool := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      simp
+    row_isStart_bool := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      dsimp only; split_ifs <;> ring
+    row_isEnd_bool := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      dsimp only; split_ifs <;> ring
+    row_inactive_start := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      simp
+    row_inactive_end := by
+      intro r hr
+      obtain ⟨k, _, rfl⟩ := List.mem_map.mp hr
+      simp
+    row_end_rem := by
+      intro r hr
+      obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hr
+      have hkLt : k < seg.len := List.mem_range.mp hk
+      dsimp only
+      split_ifs with h
+      · have h1 : seg.len - k = 1 := by omega
+        rw [h1]; simp
+      · simp
+    row_cont_rem_ne_one := by
+      intro r hr
+      obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hr
+      have hkLt : k < seg.len := List.mem_range.mp hk
+      dsimp only
+      split_ifs with h
+      · ring
+      · have hmPos : 1 ≤ seg.len - k - 1 := by omega
+        have hmLt : seg.len - k - 1 < sliceBound := by omega
+        have hmNe : ((seg.len - k - 1 : Nat) : F) ≠ 0 := by
+          intro h0
+          have := hSmall (seg.len - k - 1) hmLt h0
+          omega
+        have hremEq : ((seg.len - k : Nat) : F) - 1 = ((seg.len - k - 1 : Nat) : F) := by
+          have hnat : seg.len - k = (seg.len - k - 1) + 1 := by omega
+          conv_lhs => rw [hnat]
+          push_cast; ring
+        rw [hremEq, mul_inv_cancel₀ hmNe]; ring
+    first_row := by
+      intro hpos'
+      simp [buildSegmentRows]
+    last_row := by
+      intro hpos'
+      have hlt : seg.len - 1 < seg.len := by omega
+      have h1 : seg.len - 1 + 1 = seg.len := by omega
+      simp [buildSegmentRows, h1]
+    adj_cont_start := by
+      intro i hi
+      simp only [buildSegmentRows_length] at hi
+      have hne1 : i + 1 ≠ seg.len := by omega
+      have hne0 : i + 1 ≠ 0 := by omega
+      simp [buildSegmentRows, hne1, hne0]
+    adj_curAddr := by
+      intro i hi
+      simp only [buildSegmentRows_length] at hi
+      simp only [buildSegmentRows, List.getElem_map, List.getElem_range]
+      push_cast; ring
+    adj_curTs := by
+      intro i hi
+      simp only [buildSegmentRows_length] at hi
+      simp only [buildSegmentRows, List.getElem_map, List.getElem_range]
+      push_cast; ring
+    adj_rem := by
+      intro i hi
+      simp only [buildSegmentRows_length] at hi
+      simp only [buildSegmentRows, List.getElem_map, List.getElem_range]
+      have hnat : seg.len - i = (seg.len - (i + 1)) + 1 := by omega
+      conv_lhs => rw [hnat]
+      push_cast; ring
+    adj_init := by
+      intro i hi j _
+      simp only [buildSegmentRows_length] at hi
+      simp [buildSegmentRows]
+  }
+
+theorem buildSegmentRows_calls [Field F] [DecidableEq F] {seg : SliceSegment F}
+    (hpos : 1 ≤ seg.len) :
+    Slice.sliceInitCalls seg.width (buildSegmentRows seg) = [seg.toSliceInitCall] := by
+  rcases seg with ⟨w, len, base, tStart, init⟩
+  dsimp only at hpos
+  cases len with
+  | zero => omega
+  | succ m =>
+      unfold Slice.sliceInitCalls buildSegmentRows
+      rw [List.range_succ_eq_map, List.map_cons, List.filterMap_cons]
+      have htail : (((List.range m).map (· + 1)).map fun (k : Nat) =>
+          ({ active := 1
+             isStart := if k = 0 then (1 : F) else 0
+             isEnd := if k + 1 = m + 1 then 1 else 0
+             curAddr := base + (k : F)
+             rem := ((m + 1 - k : Nat) : F)
+             curTs := tStart + (k : F)
+             invRemM1 := if k + 1 = m + 1 then 0 else ((m + 1 - k - 1 : Nat) : F)⁻¹
+             init := init } : Slice.SliceInitRow F)).filterMap
+          (fun r => if r.isStart = 1 then
+            some ({ width := w, tStart := r.curTs, len := r.rem, init := r.init,
+                    base := r.curAddr, tOut := r.curTs + r.rem } : Slice.SliceInitCall F)
+          else none) = [] := by
+        rw [List.filterMap_eq_nil_iff]
+        intro r hr
+        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hr
+        obtain ⟨j, _, rfl⟩ := List.mem_map.mp hk
+        have hne : (0 : F) ≠ 1 := zero_ne_one
+        simp [hne]
+      rw [htail]
+      simp [SliceSegment.toSliceInitCall]
+
+theorem buildSegmentRows_allocs [Field F] [DecidableEq F] (seg : SliceSegment F) :
+    Slice.sliceInitAllocs seg.width (buildSegmentRows seg) = seg.toAllocs := by
+  simp [Slice.sliceInitAllocs, buildSegmentRows, SliceSegment.toAllocs, List.filterMap_map]
+
+theorem buildSegmentRows_ramEvents [Field F] [DecidableEq F] (seg : SliceSegment F) :
+    Slice.sliceInitRamEvents seg.width (buildSegmentRows seg) = seg.toRamTuples := by
+  simp [Slice.sliceInitRamEvents, buildSegmentRows, SliceSegment.toRamTuples, List.filterMap_map]
+
+theorem validSliceInitTable_nil [Field F] (w : Nat) :
+    Slice.ValidSliceInitTable (F := F) w [] :=
+  { row_init_len := by simp
+    row_active_bool := by simp
+    row_isStart_bool := by simp
+    row_isEnd_bool := by simp
+    row_inactive_start := by simp
+    row_inactive_end := by simp
+    row_end_rem := by simp
+    row_cont_rem_ne_one := by simp
+    first_row := by simp
+    last_row := by simp
+    adj_cont_start := by simp
+    adj_curAddr := by simp
+    adj_curTs := by simp
+    adj_rem := by simp
+    adj_init := by simp }
+
+theorem validSliceInitTable_append [Field F] {w : Nat}
+    {r₁ r₂ : List (Slice.SliceInitRow F)}
+    (h₁ : Slice.ValidSliceInitTable w r₁) (h₂ : Slice.ValidSliceInitTable w r₂) :
+    Slice.ValidSliceInitTable w (r₁ ++ r₂) := by
+  cases hne1 : r₁ with
+  | nil => simpa using h₂
+  | cons a as =>
+      cases hne2 : r₂ with
+      | nil => simpa [hne1] using h₁
+      | cons b bs =>
+          subst hne1; subst hne2
+          have hpos1 : 0 < (a :: as).length := by simp
+          have hpos2 : 0 < (b :: bs).length := by simp
+          refine {
+            row_init_len := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_init_len r) (h₂.row_init_len r)
+            row_active_bool := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_active_bool r) (h₂.row_active_bool r)
+            row_isStart_bool := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_isStart_bool r) (h₂.row_isStart_bool r)
+            row_isEnd_bool := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_isEnd_bool r) (h₂.row_isEnd_bool r)
+            row_inactive_start := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_inactive_start r) (h₂.row_inactive_start r)
+            row_inactive_end := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_inactive_end r) (h₂.row_inactive_end r)
+            row_end_rem := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_end_rem r) (h₂.row_end_rem r)
+            row_cont_rem_ne_one := fun r hr =>
+              (List.mem_append.mp hr).elim (h₁.row_cont_rem_ne_one r) (h₂.row_cont_rem_ne_one r)
+            first_row := fun _ => by
+              rw [List.getElem_append_left hpos1]
+              exact h₁.first_row hpos1
+            last_row := fun _ => by
+              have hidx : (a :: as).length ≤ ((a :: as) ++ (b :: bs)).length - 1 := by
+                rw [List.length_append]; omega
+              have hlast : ((a :: as) ++ (b :: bs))[((a :: as) ++ (b :: bs)).length - 1]'(by
+                  rw [List.length_append]; omega) =
+                  (b :: bs)[(b :: bs).length - 1]'(by omega) := by
+                rw [List.getElem_append_right hidx]
+                congr 1
+                rw [List.length_append]; omega
+              rw [hlast]
+              exact h₂.last_row hpos2
+            adj_cont_start := fun i hi => by
+              by_cases hlt : i + 1 < (a :: as).length
+              · rw [List.getElem_append_left hlt, List.getElem_append_left (by omega)]
+                exact h₁.adj_cont_start i hlt
+              · by_cases heq : i + 1 = (a :: as).length
+                · have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (a :: as)[(a :: as).length - 1]'(by omega) := by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi = (b :: bs)[0]'hpos2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  have hf := h₂.first_row hpos2
+                  simp only [Nat.cast_one] at hf
+                  exact hf.trans (h₁.last_row hpos1).symm
+                · have hge : (a :: as).length ≤ i := by omega
+                  have hlt2 : (i - (a :: as).length) + 1 < (b :: bs).length := by
+                    rw [List.length_append] at hi; omega
+                  have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (b :: bs)[i - (a :: as).length]'(by omega) :=
+                    List.getElem_append_right hge
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi =
+                      (b :: bs)[(i - (a :: as).length) + 1]'hlt2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  exact h₂.adj_cont_start (i - (a :: as).length) hlt2
+            adj_curAddr := fun i hi => by
+              by_cases hlt : i + 1 < (a :: as).length
+              · rw [List.getElem_append_left hlt, List.getElem_append_left (by omega)]
+                exact h₁.adj_curAddr i hlt
+              · by_cases heq : i + 1 = (a :: as).length
+                · have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (a :: as)[(a :: as).length - 1]'(by omega) := by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega
+                  rw [hgi, h₁.last_row hpos1, zero_mul]
+                · have hge : (a :: as).length ≤ i := by omega
+                  have hlt2 : (i - (a :: as).length) + 1 < (b :: bs).length := by
+                    rw [List.length_append] at hi; omega
+                  have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (b :: bs)[i - (a :: as).length]'(by omega) :=
+                    List.getElem_append_right hge
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi =
+                      (b :: bs)[(i - (a :: as).length) + 1]'hlt2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  exact h₂.adj_curAddr (i - (a :: as).length) hlt2
+            adj_curTs := fun i hi => by
+              by_cases hlt : i + 1 < (a :: as).length
+              · rw [List.getElem_append_left hlt, List.getElem_append_left (by omega)]
+                exact h₁.adj_curTs i hlt
+              · by_cases heq : i + 1 = (a :: as).length
+                · have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (a :: as)[(a :: as).length - 1]'(by omega) := by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega
+                  rw [hgi, h₁.last_row hpos1, zero_mul]
+                · have hge : (a :: as).length ≤ i := by omega
+                  have hlt2 : (i - (a :: as).length) + 1 < (b :: bs).length := by
+                    rw [List.length_append] at hi; omega
+                  have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (b :: bs)[i - (a :: as).length]'(by omega) :=
+                    List.getElem_append_right hge
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi =
+                      (b :: bs)[(i - (a :: as).length) + 1]'hlt2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  exact h₂.adj_curTs (i - (a :: as).length) hlt2
+            adj_rem := fun i hi => by
+              by_cases hlt : i + 1 < (a :: as).length
+              · rw [List.getElem_append_left hlt, List.getElem_append_left (by omega)]
+                exact h₁.adj_rem i hlt
+              · by_cases heq : i + 1 = (a :: as).length
+                · have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (a :: as)[(a :: as).length - 1]'(by omega) := by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega
+                  rw [hgi, h₁.last_row hpos1, zero_mul]
+                · have hge : (a :: as).length ≤ i := by omega
+                  have hlt2 : (i - (a :: as).length) + 1 < (b :: bs).length := by
+                    rw [List.length_append] at hi; omega
+                  have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (b :: bs)[i - (a :: as).length]'(by omega) :=
+                    List.getElem_append_right hge
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi =
+                      (b :: bs)[(i - (a :: as).length) + 1]'hlt2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  exact h₂.adj_rem (i - (a :: as).length) hlt2
+            adj_init := fun i hi j hj => by
+              by_cases hlt : i + 1 < (a :: as).length
+              · rw [List.getElem_append_left hlt, List.getElem_append_left (by omega)]
+                exact h₁.adj_init i hlt j hj
+              · by_cases heq : i + 1 = (a :: as).length
+                · have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (a :: as)[(a :: as).length - 1]'(by omega) := by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega
+                  rw [hgi, h₁.last_row hpos1, zero_mul]
+                · have hge : (a :: as).length ≤ i := by omega
+                  have hlt2 : (i - (a :: as).length) + 1 < (b :: bs).length := by
+                    rw [List.length_append] at hi; omega
+                  have hgi : ((a :: as) ++ (b :: bs))[i]'(by omega) =
+                      (b :: bs)[i - (a :: as).length]'(by omega) :=
+                    List.getElem_append_right hge
+                  have hgi1 : ((a :: as) ++ (b :: bs))[i + 1]'hi =
+                      (b :: bs)[(i - (a :: as).length) + 1]'hlt2 := by
+                    rw [List.getElem_append_right (by omega)]; congr 1; omega
+                  rw [hgi, hgi1]
+                  exact h₂.adj_init (i - (a :: as).length) hlt2 j hj
+          }
+
+/-- Group a list of `SliceSegment`s into per-width `<SLICE_INIT:w>` tables. -/
+def buildSliceInitTables [Field F] (segs : List (SliceSegment F)) :
+    List (Nat × List (Slice.SliceInitRow F)) :=
+  ((segs.map (·.width)).dedup).map fun w =>
+    (w, (segs.filter fun s => decide (s.width = w)).flatMap buildSegmentRows)
+
+@[simp] theorem buildSliceInitTables_nil [Field F] :
+    buildSliceInitTables (F := F) [] = [] := rfl
+
+theorem buildSliceInitTables_nodup [Field F] (segs : List (SliceSegment F)) :
+    ((buildSliceInitTables segs).map Prod.fst).Nodup := by
+  unfold buildSliceInitTables
+  rw [List.map_map]
+  simpa [Function.comp_def] using List.nodup_dedup (segs.map (·.width))
+
+theorem buildSliceInitTables_valid [Field F] {segs : List (SliceSegment F)}
+    (hSmall : OfflineRam.SmallCast F sliceBound)
+    (hSegs : ∀ s ∈ segs, 1 ≤ s.len ∧ s.len < sliceBound ∧ s.init.length = s.width) :
+    ∀ t ∈ buildSliceInitTables segs, Slice.ValidSliceInitTable t.1 t.2 := by
+  intro t ht
+  obtain ⟨w, _, rfl⟩ := List.mem_map.mp ht
+  dsimp only
+  suffices ∀ (xs : List (SliceSegment F)),
+      (∀ s ∈ xs, s.width = w ∧ 1 ≤ s.len ∧ s.len < sliceBound ∧ s.init.length = s.width) →
+      Slice.ValidSliceInitTable w (xs.flatMap buildSegmentRows) by
+    refine this _ fun s hs => ?_
+    obtain ⟨hmem, hweq⟩ := List.mem_filter.mp hs
+    exact ⟨of_decide_eq_true hweq, hSegs s hmem⟩
+  intro xs
+  induction xs with
+  | nil => intro _; exact validSliceInitTable_nil w
+  | cons s rest ih =>
+      intro hall
+      obtain ⟨hsw, h1, h2, h3⟩ := hall s List.mem_cons_self
+      have hhd : Slice.ValidSliceInitTable w (buildSegmentRows s) :=
+        hsw ▸ buildSegmentRows_valid h1 h2 h3 hSmall
+      exact validSliceInitTable_append hhd (ih fun x hx => hall x (List.mem_cons_of_mem _ hx))
+
+private theorem perm_flatMap_filter_dedup {α β : Type} [DecidableEq α] [DecidableEq β]
+    (f : α → β) (xs : List α) :
+    ((xs.map f).dedup.flatMap fun b => xs.filter fun x => decide (f x = b)).Perm xs := by
+  apply list_perm_of_countP_eq
+  intro x
+  let p : α → Bool := fun y => decide (y = x)
+  have hgo : ∀ (l : List β), l.Nodup →
+      ((l.flatMap fun b => xs.filter fun y => decide (f y = b)).countP p) =
+        if f x ∈ l then xs.countP p else 0 := by
+    intro l
+    induction l with
+    | nil => intro _; simp
+    | cons b bs ih =>
+        intro hnd
+        rw [List.nodup_cons] at hnd
+        simp only [List.flatMap_cons, List.countP_append, ih hnd.2]
+        by_cases hfx : f x = b
+        · subst hfx
+          have hfilt : (xs.filter fun y => decide (f y = f x)).countP p = xs.countP p := by
+            rw [List.countP_filter]
+            apply List.countP_congr
+            intro y _
+            simp only [p]
+            by_cases hyx : y = x
+            · subst hyx; simp
+            · simp [hyx]
+          simp [hnd.1, hfilt]
+        · have hfilt : (xs.filter fun y => decide (f y = b)).countP p = 0 := by
+            rw [List.countP_eq_zero]
+            intro y hy
+            obtain ⟨_, hfy⟩ := List.mem_filter.mp hy
+            simp only [p, decide_eq_true_eq]
+            intro hyx; subst hyx
+            exact hfx (of_decide_eq_true hfy)
+          simp [hfx, hfilt]
+  rw [hgo (xs.map f).dedup (List.nodup_dedup _)]
+  by_cases hmem : f x ∈ (xs.map f).dedup
+  · simp [hmem, p]
+  · simp only [hmem, ↓reduceIte]
+    symm
+    rw [List.countP_eq_zero]
+    intro y hy
+    simp only [p, decide_eq_true_eq]
+    intro hyx; subst hyx
+    exact hmem (List.mem_dedup.mpr (List.mem_map.mpr ⟨y, hy, rfl⟩))
+
+private theorem sliceInitCalls_append [Field F] [DecidableEq F] (w : Nat)
+    (r₁ r₂ : List (Slice.SliceInitRow F)) :
+    Slice.sliceInitCalls w (r₁ ++ r₂) =
+      Slice.sliceInitCalls w r₁ ++ Slice.sliceInitCalls w r₂ := by
+  simp [Slice.sliceInitCalls, List.filterMap_append]
+
+private theorem sliceInitAllocs_append [Field F] [DecidableEq F] (w : Nat)
+    (r₁ r₂ : List (Slice.SliceInitRow F)) :
+    Slice.sliceInitAllocs w (r₁ ++ r₂) =
+      Slice.sliceInitAllocs w r₁ ++ Slice.sliceInitAllocs w r₂ := by
+  simp [Slice.sliceInitAllocs, List.filterMap_append]
+
+private theorem sliceInitRamEvents_append [Field F] [DecidableEq F] (w : Nat)
+    (r₁ r₂ : List (Slice.SliceInitRow F)) :
+    Slice.sliceInitRamEvents w (r₁ ++ r₂) =
+      Slice.sliceInitRamEvents w r₁ ++ Slice.sliceInitRamEvents w r₂ := by
+  simp [Slice.sliceInitRamEvents, List.filterMap_append]
+
+theorem buildSliceInitTables_calls_perm [Field F] [DecidableEq F] {segs : List (SliceSegment F)}
+    (hpos : ∀ s ∈ segs, 1 ≤ s.len) :
+    (allSliceInitProvidedCalls (buildSliceInitTables segs)).Perm
+      (segs.map SliceSegment.toSliceInitCall) := by
+  have hflat : ∀ (w : Nat) (xs : List (SliceSegment F)),
+      (∀ s ∈ xs, s.width = w ∧ 1 ≤ s.len) →
+      Slice.sliceInitCalls w (xs.flatMap buildSegmentRows) =
+        xs.map SliceSegment.toSliceInitCall := by
+    intro w xs
+    induction xs with
+    | nil => intro _; simp [Slice.sliceInitCalls]
+    | cons s rest ih =>
+        intro hall
+        obtain ⟨hsw, h1⟩ := hall s List.mem_cons_self
+        rw [List.flatMap_cons, sliceInitCalls_append, ← hsw, buildSegmentRows_calls h1,
+          hsw, ih fun x hx => hall x (List.mem_cons_of_mem _ hx)]
+        rfl
+  have heq : allSliceInitProvidedCalls (buildSliceInitTables segs) =
+      (((segs.map (·.width)).dedup.flatMap fun w =>
+        segs.filter fun s => decide (s.width = w))).map SliceSegment.toSliceInitCall := by
+    unfold allSliceInitProvidedCalls buildSliceInitTables
+    rw [List.flatMap_map, List.map_flatMap]
+    apply List.flatMap_congr
+    intro w _
+    exact hflat w _ fun s hs => by
+      obtain ⟨hmem, hweq⟩ := List.mem_filter.mp hs
+      exact ⟨of_decide_eq_true hweq, hpos s hmem⟩
+  rw [heq]
+  exact (perm_flatMap_filter_dedup (·.width) segs).map SliceSegment.toSliceInitCall
+
+theorem buildSliceInitTables_ramEvents_perm [Field F] [DecidableEq F]
+    (segs : List (SliceSegment F)) :
+    (allSliceInitRamEvents (buildSliceInitTables segs)).Perm
+      (segs.flatMap SliceSegment.toRamTuples) := by
+  have hflat : ∀ (w : Nat) (xs : List (SliceSegment F)),
+      (∀ s ∈ xs, s.width = w) →
+      Slice.sliceInitRamEvents w (xs.flatMap buildSegmentRows) =
+        xs.flatMap SliceSegment.toRamTuples := by
+    intro w xs
+    induction xs with
+    | nil => intro _; simp [Slice.sliceInitRamEvents]
+    | cons s rest ih =>
+        intro hall
+        have hsw := hall s List.mem_cons_self
+        rw [List.flatMap_cons, sliceInitRamEvents_append, ← hsw, buildSegmentRows_ramEvents s,
+          hsw, ih fun x hx => hall x (List.mem_cons_of_mem _ hx)]
+        rfl
+  have heq : allSliceInitRamEvents (buildSliceInitTables segs) =
+      (((segs.map (·.width)).dedup.flatMap fun w =>
+        segs.filter fun s => decide (s.width = w))).flatMap SliceSegment.toRamTuples := by
+    unfold allSliceInitRamEvents buildSliceInitTables
+    rw [List.flatMap_map, List.flatMap_assoc]
+    apply List.flatMap_congr
+    intro w _
+    exact hflat w _ fun s hs => of_decide_eq_true (List.mem_filter.mp hs).2
+  rw [heq]
+  have perm_flatMap : ∀ {xs ys : List (SliceSegment F)}, xs.Perm ys →
+      (xs.flatMap SliceSegment.toRamTuples).Perm (ys.flatMap SliceSegment.toRamTuples) := by
+    intro xs ys h
+    induction h with
+    | nil => exact .nil
+    | cons x _ ih => exact ih.append_left (SliceSegment.toRamTuples x)
+    | swap x y l =>
+        simp only [List.flatMap_cons, ← List.append_assoc]
+        exact List.perm_append_comm.append_right _
+    | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+  exact perm_flatMap (perm_flatMap_filter_dedup (·.width) segs)
+
+theorem buildSliceInitTables_row_length_le [Field F] (segs : List (SliceSegment F))
+    {t : Nat × List (Slice.SliceInitRow F)} (ht : t ∈ buildSliceInitTables segs) :
+    t.2.length ≤ (segs.map (·.len)).sum := by
+  obtain ⟨w, _, rfl⟩ := List.mem_map.mp ht
+  dsimp only
+  have hlen : ∀ xs : List (SliceSegment F),
+      (xs.flatMap buildSegmentRows).length = (xs.map (·.len)).sum := by
+    intro xs
+    induction xs with
+    | nil => simp
+    | cons s rest ih => simp [ih]
+  rw [hlen]
+  have hle : ∀ (p : SliceSegment F → Bool) (xs : List (SliceSegment F)),
+      ((xs.filter p).map (·.len)).sum ≤ (xs.map (·.len)).sum := by
+    intro p xs
+    induction xs with
+    | nil => simp
+    | cons s rest ih =>
+        simp only [List.filter_cons, List.map_cons, List.sum_cons]
+        split
+        · simp only [List.map_cons, List.sum_cons]; omega
+        · omega
+  exact hle _ segs
+
+theorem allSliceInitRamEvents_map_allocs' [Field F] [DecidableEq F]
+    (tables : List (Nat × List (Slice.SliceInitRow F))) :
+    (allSliceInitRamEvents tables).map (fun u => (⟨u.1, u.2.1⟩ : OfflineRam.AllocEntry F)) =
+      allSliceInitAllocs tables := by
+  induction tables with
+  | nil => rfl
+  | cons tbl rest ih =>
+      rcases tbl with ⟨w, rows⟩
+      simp only [allSliceInitRamEvents, allSliceInitAllocs] at ih ⊢
+      simp only [List.flatMap_cons, List.map_append, ih]
+      congr 1
+      induction rows with
+      | nil => rfl
+      | cons r rs ihr =>
+          simp only [Slice.sliceInitRamEvents, Slice.sliceInitAllocs, List.filterMap_cons] at ihr ⊢
+          by_cases h : r.active = 1 <;> simp [h, ihr]
+
 /-! ## 6. Mutable Pointer Typing and Store Type Preservation -/
 
 /-- Every `mutPtr target idx` inside a source value points to a cell in `finalRam` of exact
@@ -1386,6 +2131,7 @@ def MutPtrsTyped (finalRam : MutRam F) : MutSourceValue F → Prop
   | .field _ => True
   | .ptr _ _ => True
   | .mutPtr target idx => finalRam[idx]?.map MutValue.type = some target
+  | .mutSlice _ _ _ => True
   | .tuple xs => ∀ x ∈ xs, MutPtrsTyped finalRam x
   | .construct _ _ xs => ∀ x ∈ xs, MutPtrsTyped finalRam x
 termination_by v => sizeOf v
@@ -1396,6 +2142,7 @@ theorem MutPtrsTyped.of_pointerFree {finalRam : MutRam F} {v : MutSourceValue F}
   | field _ => simp [MutPtrsTyped]
   | ptr _ _ => simp [MutValue.pointerFree] at hfree
   | mutPtr _ _ => simp [MutValue.pointerFree] at hfree
+  | mutSlice _ _ _ => simp [MutValue.pointerFree] at hfree
   | tuple xs =>
       simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq] at hfree
       simp only [MutPtrsTyped]
@@ -1435,14 +2182,14 @@ mutual
             split at hm
             · simp only [Option.some.injEq] at hm; subst hm; intro _ h; cases h
             · cases hm
-        | tuple | ptr | mutPtr | construct => simp [MutPattern.bindings] at hm
+        | tuple | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at hm
     | tuple pats =>
         cases v with
         | tuple xs =>
             simp only [MutPtrsTyped] at hv
             simp only [MutPattern.bindings] at hm
             exact MutPtrsTyped.pattern_bindingsList hv hm
-        | field | ptr | mutPtr | construct => simp [MutPattern.bindings] at hm
+        | field | ptr | mutPtr | mutSlice | construct => simp [MutPattern.bindings] at hm
     | construct name ctor pats =>
         cases v with
         | construct en cn xs =>
@@ -1451,7 +2198,7 @@ mutual
             · simp only [MutPtrsTyped] at hv
               exact MutPtrsTyped.pattern_bindingsList hv hm
             · cases hm
-        | field | tuple | ptr | mutPtr => simp [MutPattern.bindings] at hm
+        | field | tuple | ptr | mutPtr | mutSlice => simp [MutPattern.bindings] at hm
   termination_by sizeOf pat
 
   theorem MutPtrsTyped.pattern_bindingsList [DecidableEq F] {finalRam : MutRam F}
@@ -1513,13 +2260,24 @@ theorem exactEvalExpr_typePreserving [Field F] [DecidableEq F] {program : MutPro
     (motive_3 := fun _ _ b _ a _ => b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2) with
   | literal | var | nil => exact ⟨List.prefix_refl _, MutRam.TypePreserving.refl _⟩
   | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | read _ _ ih
-  | hint _ _ ih | neg _ _ ih | intro _ _ ih => exact ih
+  | sliceLen _ ih | hint _ _ ih | neg _ _ ih | intro _ _ ih => exact ih
   | store _ ih => exact ⟨ih.1.trans (List.prefix_append _ _), ih.2⟩
   | alloc _ ih => exact ⟨ih.1, ih.2.trans (MutRam.TypePreserving.append_singleton _ _)⟩
   | write _ _ hw pIH vIH =>
       obtain ⟨_, _, existing, _, hget, hexTy, hvalTy, rfl⟩ := writeRam_ok hw
       exact ⟨pIH.1.trans vIH.1,
         (pIH.2.trans vIH.2).trans (MutRam.TypePreserving.set_same_type hget (hvalTy.trans hexTy.symm))⟩
+  | allocSlice _ _ _ h1 h2 =>
+      exact ⟨h1.1.trans h2.1,
+        (h1.2.trans h2.2).trans (MutRam.TypePreserving.append_replicate _ _ _)⟩
+  | sliceRead _ _ _ _ _ _ h1 h2 =>
+      exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+  | sliceWrite _ _ _ _ _ hcell hexTy hvalTy h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1,
+        ((h1.2.trans h2.2).trans h3.2).trans
+          (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm))⟩
+  | sliceSub _ _ _ _ _ _ h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1, (h1.2.trans h2.2).trans h3.2⟩
   | letValue _ _ _ h1 h2 | binary _ _ _ h1 h2 | assertEq _ _ _ h1 h2
   | ptrEq _ _ _ _ h1 h2 | mutPtrEq _ _ _ _ h1 h2 | call _ _ h1 h2
   | matchValue _ _ _ h1 h2 | cons _ _ h1 h2 =>
@@ -1528,7 +2286,7 @@ theorem exactEvalExpr_typePreserving [Field F] [DecidableEq F] {program : MutPro
 private theorem projectValue_ok {v res : MutValue F A} {idx : Nat}
     (h : projectValue v idx = .ok res) : ∃ xs, v = .tuple xs ∧ xs[idx]? = some res := by
   cases v with
-  | field | ptr | mutPtr | construct => simp [projectValue] at h
+  | field | ptr | mutPtr | mutSlice | construct => simp [projectValue] at h
   | tuple xs =>
       simp only [projectValue] at h
       cases hget : xs[idx]? with
@@ -1542,16 +2300,16 @@ private theorem evalNeg_isField [Field F] {v res : MutValue F A}
     (h : evalNeg v = .ok res) : ∃ x : F, res = .field x := by
   cases v with
   | field x => cases h; exact ⟨-x, rfl⟩
-  | tuple | ptr | mutPtr | construct => cases h
+  | tuple | ptr | mutPtr | mutSlice | construct => cases h
 
 private theorem evalBinOp_isField [Field F] [DecidableEq F] {op : Aiur.BinOp}
     {lv rv res : MutValue F A} (h : evalBinOp op lv rv = .ok res) :
     ∃ x : F, res = .field x := by
   cases lv with
-  | tuple | ptr | mutPtr | construct => simp [evalBinOp] at h
+  | tuple | ptr | mutPtr | mutSlice | construct => simp [evalBinOp] at h
   | field _ =>
       cases rv with
-      | tuple | ptr | mutPtr | construct => simp [evalBinOp] at h
+      | tuple | ptr | mutPtr | mutSlice | construct => simp [evalBinOp] at h
       | field _ =>
           cases op <;> simp only [evalBinOp] at h
           all_goals first
@@ -1649,6 +2407,47 @@ theorem exactEvalExpr_mutPtrsTyped [Field F] [DecidableEq F] {program : MutProgr
       rcases List.mem_or_eq_of_mem_set hv' with hv' | rfl
       · exact hRa v hv'
       · exact hVal
+  | allocSlice _ hl _ ihI ihL =>
+      intro hL hH hR hP
+      have hPa := (MutRam.TypePreserving.append_replicate _ _ _).trans hP
+      have hPm := (exactEvalExpr_typePreserving hl).2.trans hPa
+      obtain ⟨hInit, hHm, hRm⟩ := ihI hL hH hR hPm
+      obtain ⟨_, hHa, hRa⟩ := ihL hL hHm hRm hPa
+      refine ⟨by simp [MutPtrsTyped], hHa, fun v hv' => ?_⟩
+      rcases List.mem_append.mp hv' with hv' | hv'
+      · exact hRa v hv'
+      · rcases List.mem_replicate.mp hv' with ⟨_, rfl⟩
+        exact hInit
+  | sliceLen _ ih =>
+      intro hL hH hR hP
+      obtain ⟨_, hH', hR'⟩ := ih hL hH hR hP
+      exact ⟨by simp [MutPtrsTyped], hH', hR'⟩
+  | sliceRead _ hi _ _ hget _ ihS ihI =>
+      intro hL hH hR hP
+      have hPm := (exactEvalExpr_typePreserving hi).2.trans hP
+      obtain ⟨_, hHm, hRm⟩ := ihS hL hH hR hPm
+      obtain ⟨_, hHa, hRa⟩ := ihI hL hHm hRm hP
+      exact ⟨hRa _ (List.mem_of_getElem? hget), hHa, hRa⟩
+  | sliceWrite _ hi hv _ _ hcell hexTy hvalTy ihS ihI ihV =>
+      intro hL hH hR hP
+      have hPa := (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm)).trans hP
+      have hPm2 := (exactEvalExpr_typePreserving hv).2.trans hPa
+      have hPm1 := (exactEvalExpr_typePreserving hi).2.trans hPm2
+      obtain ⟨_, hH1, hR1⟩ := ihS hL hH hR hPm1
+      obtain ⟨_, hH2, hR2⟩ := ihI hL hH1 hR1 hPm2
+      obtain ⟨hVal, hHa, hRa⟩ := ihV hL hH2 hR2 hPa
+      refine ⟨by simp [MutPtrsTyped], hHa, fun v hv' => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hv' with hv' | rfl
+      · exact hRa v hv'
+      · exact hVal
+  | sliceSub _ hst hnl _ _ _ ihS ihSt ihNl =>
+      intro hL hH hR hP
+      have hPm2 := (exactEvalExpr_typePreserving hnl).2.trans hP
+      have hPm1 := (exactEvalExpr_typePreserving hst).2.trans hPm2
+      obtain ⟨_, hH1, hR1⟩ := ihS hL hH hR hPm1
+      obtain ⟨_, hH2, hR2⟩ := ihSt hL hH1 hR1 hPm2
+      obtain ⟨_, hHa, hRa⟩ := ihNl hL hH2 hR2 hP
+      exact ⟨by simp [MutPtrsTyped], hHa, hRa⟩
   | hint _ _ ih =>
       intro hL hH hR hP
       obtain ⟨_, hH', hR'⟩ := ih hL hH hR hP
@@ -1765,6 +2564,50 @@ mutual
         (tsLt : prevTs < t') :
         FullTimedExpr program locals (.write ptrExpr valExpr) before t rts
           (.tuple []) (after.1, ram') (t' + 1) (rts'.set addr t')
+    | allocSlice {len : Nat}
+        (init : FullTimedExpr program locals initExpr before t rts initVal mid tm rtsm)
+        (lenE : FullTimedExpr program locals lenExpr mid tm rtsm (.field (len : F)) (midHeap, midRam) t' rts')
+        (lenBound : len < sliceBound) :
+        FullTimedExpr program locals (.allocSlice initExpr lenExpr) before t rts
+          (.mutSlice initVal.type (if len = 0 then 0 else midRam.length) len)
+          (midHeap, midRam ++ List.replicate len initVal)
+          (t' + len) (rts' ++ (List.range len).map (fun k => t' + k))
+    | sliceLen {target : MutTy} {base len : Nat}
+        (slice : FullTimedExpr program locals sliceExpr before t rts (.mutSlice target base len) after t' rts') :
+        FullTimedExpr program locals (.sliceLen sliceExpr) before t rts (.field (len : F)) after t' rts'
+    | sliceRead {target : MutTy} {base len idx prevTs : Nat}
+        (slice : FullTimedExpr program locals sliceExpr before t rts (.mutSlice target base len) mid tm rtsm)
+        (index : FullTimedExpr program locals idxExpr mid tm rtsm (.field (idx : F)) after t' rts')
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (loaded : after.2[base + idx]? = some result)
+        (typed : result.type = target)
+        (tsAt : rts'[base + idx]? = some prevTs)
+        (tsLt : prevTs < t') :
+        FullTimedExpr program locals (.sliceRead sliceExpr idxExpr) before t rts
+          result after (t' + 1) (rts'.set (base + idx) t')
+    | sliceWrite {target : MutTy} {base len idx prevTs : Nat} {existing : MutSourceValue F}
+        (slice : FullTimedExpr program locals sliceExpr before t rts (.mutSlice target base len) mid1 t1 rts1)
+        (index : FullTimedExpr program locals idxExpr mid1 t1 rts1 (.field (idx : F)) mid2 t2 rts2)
+        (value : FullTimedExpr program locals valExpr mid2 t2 rts2 val after t' rts')
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (cell : after.2[base + idx]? = some existing)
+        (existingTyped : existing.type = target)
+        (valueTyped : val.type = target)
+        (tsAt : rts'[base + idx]? = some prevTs)
+        (tsLt : prevTs < t') :
+        FullTimedExpr program locals (.sliceWrite sliceExpr idxExpr valExpr) before t rts
+          (.tuple []) (after.1, after.2.set (base + idx) val) (t' + 1) (rts'.set (base + idx) t')
+    | sliceSub {target : MutTy} {base len start newLen : Nat}
+        (slice : FullTimedExpr program locals sliceExpr before t rts (.mutSlice target base len) mid1 t1 rts1)
+        (startE : FullTimedExpr program locals startExpr mid1 t1 rts1 (.field (start : F)) mid2 t2 rts2)
+        (lenE : FullTimedExpr program locals lenExpr mid2 t2 rts2 (.field (newLen : F)) after t' rts')
+        (startBound : start < sliceBound)
+        (lenBound : newLen < sliceBound)
+        (inBounds : start + newLen ≤ len) :
+        FullTimedExpr program locals (.sliceSub sliceExpr startExpr lenExpr) before t rts
+          (.mutSlice target (if newLen = 0 then 0 else base + start) newLen) after t' rts'
     | hint (key : FullTimedExpr program locals keyExpr before t rts keyValue after t' rts')
         {value : MutConstant F} (typed : value.WellTyped program.enums type) :
         FullTimedExpr program locals (.hint type keyExpr channel) before t rts value.toValue after t' rts'
@@ -1841,6 +2684,12 @@ theorem FullTimedExpr.toExact [Field F] [DecidableEq F] {program : MutProgram F}
   | alloc _ ih => exact .alloc ih
   | read _ hr _ _ ih => exact .read ih hr
   | write _ _ _ hw _ _ h1 h2 => exact .write h1 h2 hw
+  | allocSlice _ _ hb h1 h2 => exact .allocSlice h1 h2 hb
+  | sliceLen _ ih => exact .sliceLen ih
+  | sliceRead _ _ hb hin hget hty _ _ h1 h2 => exact .sliceRead h1 h2 hb hin hget hty
+  | sliceWrite _ _ _ hb hin hcell hex hval _ _ h1 h2 h3 =>
+      exact .sliceWrite h1 h2 h3 hb hin hcell hex hval
+  | sliceSub _ _ _ hsb hlb hin h1 h2 h3 => exact .sliceSub h1 h2 h3 hsb hlb hin
   | hint _ ht ih => exact .hint ih ht
   | neg _ hn ih => exact .neg ih hn
   | binary _ _ ho h1 h2 => exact .binary h1 h2 ho
@@ -1874,7 +2723,8 @@ theorem FullTimedExpr.mono [Field F] [DecidableEq F] {program : MutProgram F}
     (motive_3 := fun _ _ b t _ _ a t' _ _ =>
       t ≤ t' ∧ b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2) with
   | literal | var | nil => exact ⟨le_rfl, List.prefix_refl _, MutRam.TypePreserving.refl _⟩
-  | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | hint _ _ ih | neg _ _ ih =>
+  | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | sliceLen _ ih
+  | hint _ _ ih | neg _ _ ih =>
       exact ih
   | store _ ih => exact ⟨ih.1, ih.2.1.trans (List.prefix_append _ _), ih.2.2⟩
   | alloc _ ih =>
@@ -1884,6 +2734,20 @@ theorem FullTimedExpr.mono [Field F] [DecidableEq F] {program : MutProgram F}
       obtain ⟨_, _, existing, _, hget, hexTy, hvalTy, rfl⟩ := writeRam_ok hw
       exact ⟨Nat.le_succ_of_le (h1.1.trans h2.1), h1.2.1.trans h2.2.1,
         (h1.2.2.trans h2.2.2).trans (MutRam.TypePreserving.set_same_type hget (hvalTy.trans hexTy.symm))⟩
+  | allocSlice _ _ _ h1 h2 =>
+      exact ⟨(h1.1.trans h2.1).trans (Nat.le_add_right _ _), h1.2.1.trans h2.2.1,
+        (h1.2.2.trans h2.2.2).trans (MutRam.TypePreserving.append_replicate _ _ _)⟩
+  | sliceRead _ _ _ _ _ _ _ _ h1 h2 =>
+      exact ⟨Nat.le_succ_of_le (h1.1.trans h2.1), h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+  | sliceWrite _ _ _ _ _ hcell hexTy hvalTy _ _ h1 h2 h3 =>
+      exact ⟨Nat.le_succ_of_le ((h1.1.trans h2.1).trans h3.1),
+        (h1.2.1.trans h2.2.1).trans h3.2.1,
+        ((h1.2.2.trans h2.2.2).trans h3.2.2).trans
+          (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm))⟩
+  | sliceSub _ _ _ _ _ _ h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1,
+        (h1.2.1.trans h2.2.1).trans h3.2.1,
+        (h1.2.2.trans h2.2.2).trans h3.2.2⟩
   | letValue _ _ _ h1 h2 | binary _ _ _ h1 h2 | assertEq _ _ _ h1 h2
   | ptrEq _ _ _ _ h1 h2 | mutPtrEq _ _ _ _ h1 h2 | call _ _ h1 h2
   | matchValue _ _ _ h1 h2 | cons _ _ h1 h2 =>
@@ -1923,7 +2787,7 @@ theorem FullTimedExpr.rts_inv [Field F] [DecidableEq F] {program : MutProgram F}
   | literal | var => intro hl hlt; exact ⟨hl, hlt⟩
   | nil => rename_i hl hlt; exact ⟨hl, hlt⟩
   | tuple _ ih | construct _ ih | project _ _ ih | store _ ih | load _ _ ih
-  | hint _ _ ih | neg _ _ ih => exact ih
+  | sliceLen _ ih | hint _ _ ih | neg _ _ ih => exact ih
   | alloc _ ih =>
       intro hl hlt
       obtain ⟨hl', hlt'⟩ := ih hl hlt
@@ -1947,6 +2811,37 @@ theorem FullTimedExpr.rts_inv [Field F] [DecidableEq F] {program : MutProgram F}
       rcases List.mem_or_eq_of_mem_set hx with hx | rfl
       · exact Nat.lt_succ_of_lt (hlt2 x hx)
       · exact Nat.lt_succ_self _
+  | allocSlice _ _ _ ih1 ih2 =>
+      intro hl hlt
+      obtain ⟨hl1, hlt1⟩ := ih1 hl hlt
+      obtain ⟨hl2, hlt2⟩ := ih2 hl1 hlt1
+      refine ⟨by simp [hl2], fun x hx => ?_⟩
+      rcases List.mem_append.mp hx with hx | hx
+      · have := hlt2 x hx; omega
+      · obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hx
+        have := List.mem_range.mp hk; omega
+  | sliceRead _ _ _ _ _ _ _ _ ih1 ih2 =>
+      intro hl hlt
+      obtain ⟨hl1, hlt1⟩ := ih1 hl hlt
+      obtain ⟨hl2, hlt2⟩ := ih2 hl1 hlt1
+      refine ⟨by simp [hl2], fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact Nat.lt_succ_of_lt (hlt2 x hx)
+      · exact Nat.lt_succ_self _
+  | sliceWrite _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3 =>
+      intro hl hlt
+      obtain ⟨hl1, hlt1⟩ := ih1 hl hlt
+      obtain ⟨hl2, hlt2⟩ := ih2 hl1 hlt1
+      obtain ⟨hl3, hlt3⟩ := ih3 hl2 hlt2
+      refine ⟨by simp [hl3], fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact Nat.lt_succ_of_lt (hlt3 x hx)
+      · exact Nat.lt_succ_self _
+  | sliceSub _ _ _ _ _ _ ih1 ih2 ih3 =>
+      intro hl hlt
+      obtain ⟨hl1, hlt1⟩ := ih1 hl hlt
+      obtain ⟨hl2, hlt2⟩ := ih2 hl1 hlt1
+      exact ih3 hl2 hlt2
   | letValue _ _ _ ih1 ih2 | binary _ _ _ ih1 ih2 | assertEq _ _ _ ih1 ih2
   | ptrEq _ _ _ _ ih1 ih2 | mutPtrEq _ _ _ _ ih1 ih2 | call _ _ ih1 ih2
   | matchValue _ _ _ ih1 ih2 =>
@@ -2006,8 +2901,20 @@ private theorem exactEvalExpr_pure_toFullTimed [Field F] [DecidableEq F] {progra
       intro hp
       obtain ⟨hr, ht⟩ := ih (by simpa [MutExpr.PureSafe] using hp)
       exact ⟨hr, .load ht hl⟩
-  | alloc _ _ | read _ _ _ | write _ _ _ _ _ =>
+  | alloc _ _ | read _ _ _ | write _ _ _ _ _
+  | allocSlice _ _ _ _ _ | sliceRead _ _ _ _ _ _ _ _ | sliceWrite _ _ _ _ _ _ _ _ _ _ _ =>
       intro hp; simp [MutExpr.PureSafe] at hp
+  | sliceLen _ ih =>
+      intro hp
+      obtain ⟨hr, ht⟩ := ih (by simpa [MutExpr.PureSafe] using hp)
+      exact ⟨hr, .sliceLen ht⟩
+  | sliceSub _ _ _ hsb hlb hin ih1 ih2 ih3 =>
+      intro hp
+      simp only [MutExpr.PureSafe] at hp
+      obtain ⟨hr1, ht1⟩ := ih1 hp.1
+      obtain ⟨hr2, ht2⟩ := ih2 hp.2.1
+      obtain ⟨hr3, ht3⟩ := ih3 hp.2.2
+      exact ⟨hr3.trans (hr2.trans hr1), .sliceSub ht1 ht2 ht3 hsb hlb hin⟩
   | hint _ hty ih =>
       intro hp
       obtain ⟨hr, ht⟩ := ih (by simpa [MutExpr.PureSafe] using hp)
@@ -2112,6 +3019,14 @@ theorem TimedEvalExpr.toFullTimed [Field F] [DecidableEq F] {program : MutProgra
   | alloc _ ih => exact .alloc ih
   | read _ hr hts hlt ih => exact .read ih hr hts hlt
   | write _ _ ho hw hts hlt h1 h2 => exact .write h1 h2 ho hw hts hlt
+  | allocSlice _ _ hb h1 h2 => exact .allocSlice h1 h2 hb
+  | sliceLen _ ih => exact .sliceLen ih
+  | sliceRead _ _ hb hin hget hty hts hlt h1 h2 =>
+      exact .sliceRead h1 h2 hb hin hget hty hts hlt
+  | sliceWrite _ _ _ hb hin hcell hex hval hts hlt h1 h2 h3 =>
+      exact .sliceWrite h1 h2 h3 hb hin hcell hex hval hts hlt
+  | sliceSub _ _ _ hsb hlb hin h1 h2 h3 =>
+      exact .sliceSub h1 h2 h3 hsb hlb hin
   | hint _ ht ih => exact .hint ih ht
   | neg _ hn ih => exact .neg ih hn
   | binary _ _ ho h1 h2 => exact .binary h1 h2 ho
@@ -2160,13 +3075,35 @@ theorem TimedEvalFn.toFullTimed [Field F] [DecidableEq F] {program : MutProgram 
 
 /-! ## 8. Active Event Bounds, Agreement, and Compositional `ExprTrace` -/
 
+/-- Active mutable function calls (excluding `<SLICE_INIT:w>`) extracted from `MutEvent`s. -/
+def activeFnCallsOf [Field F] [DecidableEq F] (a : Var → F) (evs : List (MutEvent F)) :
+    List (Telescoping.CallClaim (MutCallPayload F) F) :=
+  (MutEvent.activeEvents a evs).filterMap fun
+    | .call send => send.callClaim? a
+    | .ram _ | .sliceInit _ => none
+
+@[simp] theorem activeFnCallsOf_nil [Field F] [DecidableEq F] (a : Var → F) :
+    activeFnCallsOf a [] = [] := by
+  simp [activeFnCallsOf]
+
+theorem activeFnCallsOf_append [Field F] [DecidableEq F] (a : Var → F)
+    (xs ys : List (MutEvent F)) :
+    activeFnCallsOf a (xs ++ ys) = activeFnCallsOf a xs ++ activeFnCallsOf a ys := by
+  simp [activeFnCallsOf, MutEvent.activeEvents_append, List.filterMap_append]
+
+private theorem perm_interleave3 {α : Type} (a₁ b₁ c₁ a₂ b₂ c₂ : List α) :
+    ((a₁ ++ b₁ ++ c₁) ++ (a₂ ++ b₂ ++ c₂)).Perm ((a₁ ++ a₂) ++ (b₁ ++ b₂) ++ (c₁ ++ c₂)) :=
+  (perm_interleave (a₁ ++ b₁) c₁ (a₂ ++ b₂) c₂).trans
+    ((perm_interleave a₁ b₁ a₂ b₂).append_right (c₁ ++ c₂))
+
 mutual
   /-- Variable-bound invariant for active branches of `MutEvent` trees: all active
   operations and all choice selectors stay `< bound`, so extending an assignment beyond
-  `bound` preserves every active step and active RAM op. -/
+  `bound` preserves every active call, active RAM op, and active `<SLICE_INIT:w>` op. -/
   def ActiveEventBounded [Field F] (bound : Nat) (a : Var → F) : MutEvent F → Prop
     | .ram op => op.inBounds bound = true
     | .call send => send.inBounds bound = true
+    | .sliceInit op => op.inBounds bound = true
     | .choice arms => ActiveArmsBounded bound a arms
   termination_by e => sizeOf e
 
@@ -2237,30 +3174,60 @@ private theorem ramOp_eval_of_agree [Field F] {bound : Nat} {a b : Var → F}
       Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree (hb.1.2 p h)
   simp only [ha, hp, hc, ho, hn]
 
+private theorem sliceInitOp_call_of_agree [Field F] {bound : Nat} {a b : Var → F}
+    (hagree : ∀ id < bound, b id = a id) {op : SliceInitOp F} (hb : op.inBounds bound = true) :
+    op.enable.denote b = op.enable.denote a ∧ op.toSliceInitCall b = op.toSliceInitCall a := by
+  simp only [SliceInitOp.inBounds, Bool.and_eq_true, List.all_eq_true] at hb
+  refine ⟨Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree hb.2, ?_⟩
+  unfold SliceInitOp.toSliceInitCall
+  have htIn := Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree hb.1.1.1.1.1
+  have hlen := Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree hb.1.1.1.1.2
+  have hinit : op.init.words.map (ArithExpr.denote b) = op.init.words.map (ArithExpr.denote a) :=
+    List.map_congr_left fun p hp =>
+      Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree (hb.1.1.1.2 p hp)
+  have hbase := Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree hb.1.1.2
+  have htOut := Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree hb.1.2
+  simp only [MutWireValue.map, htIn, hlen, hinit, hbase, htOut]
+
 mutual
   theorem ActiveEventBounded.mono_agree [Field F] [DecidableEq F]
       {b₁ b₂ : Nat} (hle : b₁ ≤ b₂) {a b : Var → F} (hagree : ∀ id < b₁, b id = a id)
       {e : MutEvent F} (hb : ActiveEventBounded b₁ a e) :
       ActiveEventBounded b₂ b e ∧
-      e.activeStepsOf b = e.activeStepsOf a ∧
-      (e.activeRamOpsOf b).map (fun op => (op.eval b).toCircuitTuple) =
-        (e.activeRamOpsOf a).map (fun op => (op.eval a).toCircuitTuple) := by
+      (e.activeEventsOf b).filterMap (fun | .call s => s.callClaim? b | .ram _ | .sliceInit _ => none) =
+        (e.activeEventsOf a).filterMap (fun | .call s => s.callClaim? a | .ram _ | .sliceInit _ => none) ∧
+      (e.activeRamOpsOf b).map (fun op => (op.eval b).toFieldTuple) =
+        (e.activeRamOpsOf a).map (fun op => (op.eval a).toFieldTuple) ∧
+      (e.activeSliceInitsOf b).map (fun op => op.toSliceInitCall b) =
+        (e.activeSliceInitsOf a).map (fun op => op.toSliceInitCall a) := by
     cases e with
     | ram op =>
         simp only [ActiveEventBounded] at hb ⊢
         have ⟨hen, hev⟩ := ramOp_eval_of_agree hagree hb
-        have hcur : op.curTs.denote b = op.curTs.denote a := congrArg RamOpEval.curTs hev
-        refine ⟨RamOp.inBounds_mono hle hb, ?_, ?_⟩
-        · simp [MutEvent.activeStepsOf, hen, hcur]
-        · simp only [MutEvent.activeRamOpsOf, hen]
-          split <;> simp [hev]
+        refine ⟨RamOp.inBounds_mono hle hb, ?_, ?_, by simp [MutEvent.activeSliceInitsOf]⟩
+        · simp only [MutEvent.activeEventsOf, hen]; split <;> simp
+        · simp only [MutEvent.activeRamOpsOf, hen]; split <;> simp [hev]
     | call send =>
         simp only [ActiveEventBounded] at hb ⊢
         have ⟨hen, hmsg⟩ := send_message_of_agree hagree hb
-        refine ⟨MutSend.inBounds_mono hle hb, ?_, by simp [MutEvent.activeRamOpsOf]⟩
-        simp [MutEvent.activeStepsOf, MutSend.callClaim?, hen, hmsg]
+        refine ⟨MutSend.inBounds_mono hle hb, ?_, by simp [MutEvent.activeRamOpsOf],
+          by simp [MutEvent.activeSliceInitsOf]⟩
+        simp only [MutEvent.activeEventsOf, hen]
+        split
+        · simp only [List.filterMap_cons, List.filterMap_nil, MutSend.callClaim?, hmsg]
+        · rfl
+    | sliceInit op =>
+        simp only [ActiveEventBounded] at hb ⊢
+        have ⟨hen, hcall⟩ := sliceInitOp_call_of_agree hagree hb
+        refine ⟨SliceInitOp.inBounds_mono hle hb, ?_, by simp [MutEvent.activeRamOpsOf], ?_⟩
+        · simp only [MutEvent.activeEventsOf, hen]; split <;> simp
+        · simp only [MutEvent.activeSliceInitsOf, hen]
+          split
+          · simp [hcall]
+          · rfl
     | choice arms =>
-        simp only [ActiveEventBounded, MutEvent.activeStepsOf, MutEvent.activeRamOpsOf] at hb ⊢
+        simp only [ActiveEventBounded, MutEvent.activeEventsOf, MutEvent.activeRamOpsOf,
+          MutEvent.activeSliceInitsOf] at hb ⊢
         exact ActiveArmsBounded.mono_agree hle hagree hb
   termination_by sizeOf e
 
@@ -2268,29 +3235,40 @@ mutual
       {b₁ b₂ : Nat} (hle : b₁ ≤ b₂) {a b : Var → F} (hagree : ∀ id < b₁, b id = a id)
       {es : List (MutEvent F)} (hb : ActiveEventsBounded b₁ a es) :
       ActiveEventsBounded b₂ b es ∧
-      MutEvent.activeSteps b es = MutEvent.activeSteps a es ∧
-      (MutEvent.activeRamOps b es).map (fun op => (op.eval b).toCircuitTuple) =
-        (MutEvent.activeRamOps a es).map (fun op => (op.eval a).toCircuitTuple) := by
+      activeFnCallsOf b es = activeFnCallsOf a es ∧
+      (MutEvent.activeRamOps b es).map (fun op => (op.eval b).toFieldTuple) =
+        (MutEvent.activeRamOps a es).map (fun op => (op.eval a).toFieldTuple) ∧
+      (MutEvent.activeSliceInits b es).map (fun op => op.toSliceInitCall b) =
+        (MutEvent.activeSliceInits a es).map (fun op => op.toSliceInitCall a) := by
     cases es with
     | nil => simp [ActiveEventsBounded]
     | cons e es =>
         simp only [ActiveEventsBounded] at hb ⊢
         have h1 := ActiveEventBounded.mono_agree hle hagree hb.1
         have h2 := ActiveEventsBounded.mono_agree hle hagree hb.2
-        refine ⟨⟨h1.1, h2.1⟩, ?_, ?_⟩
-        · simp [MutEvent.activeSteps_cons, h1.2.1, h2.2.1]
-        · simp [MutEvent.activeRamOps_cons, List.map_append, h1.2.2, h2.2.2]
+        refine ⟨⟨h1.1, h2.1⟩, ?_, ?_, ?_⟩
+        · simp only [activeFnCallsOf, MutEvent.activeEvents_cons, List.filterMap_append]
+          rw [h1.2.1]; exact congrArg _ h2.2.1
+        · simp [MutEvent.activeRamOps_cons, List.map_append, h1.2.2.1, h2.2.2.1]
+        · simp [MutEvent.activeSliceInits_cons, List.map_append, h1.2.2.2, h2.2.2.2]
   termination_by sizeOf es
 
   theorem ActiveArmsBounded.mono_agree [Field F] [DecidableEq F]
       {b₁ b₂ : Nat} (hle : b₁ ≤ b₂) {a b : Var → F} (hagree : ∀ id < b₁, b id = a id)
       {arms : List (ArithExpr F × List (MutEvent F))} (hb : ActiveArmsBounded b₁ a arms) :
       ActiveArmsBounded b₂ b arms ∧
-      MutEvent.activeStepsArms b arms = MutEvent.activeStepsArms a arms ∧
-      (MutEvent.activeRamOpsArms b arms).map (fun op => (op.eval b).toCircuitTuple) =
-        (MutEvent.activeRamOpsArms a arms).map (fun op => (op.eval a).toCircuitTuple) := by
+      (MutEvent.activeEventsArms b arms).filterMap
+          (fun | .call s => s.callClaim? b | .ram _ | .sliceInit _ => none) =
+        (MutEvent.activeEventsArms a arms).filterMap
+          (fun | .call s => s.callClaim? a | .ram _ | .sliceInit _ => none) ∧
+      (MutEvent.activeRamOpsArms b arms).map (fun op => (op.eval b).toFieldTuple) =
+        (MutEvent.activeRamOpsArms a arms).map (fun op => (op.eval a).toFieldTuple) ∧
+      (MutEvent.activeSliceInitsArms b arms).map (fun op => op.toSliceInitCall b) =
+        (MutEvent.activeSliceInitsArms a arms).map (fun op => op.toSliceInitCall a) := by
     match arms with
-    | [] => simp [ActiveArmsBounded, MutEvent.activeStepsArms, MutEvent.activeRamOpsArms]
+    | [] =>
+        simp [ActiveArmsBounded, MutEvent.activeEventsArms, MutEvent.activeRamOpsArms,
+          MutEvent.activeSliceInitsArms]
     | (sel, evs) :: rest =>
         simp only [ActiveArmsBounded] at hb ⊢
         have hselEq : sel.denote b = sel.denote a :=
@@ -2298,27 +3276,35 @@ mutual
         have hrest := ActiveArmsBounded.mono_agree hle hagree hb.2.2
         by_cases h1 : sel.denote a = 1
         · have hevs := ActiveEventsBounded.mono_agree hle hagree (hb.2.1 h1)
-          refine ⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono hle hb.1, fun _ => hevs.1, hrest.1⟩, ?_, ?_⟩
-          · simp [MutEvent.activeStepsArms, hselEq, h1, hevs.2.1, hrest.2.1]
-          · simp [MutEvent.activeRamOpsArms, hselEq, h1, List.map_append, hevs.2.2, hrest.2.2]
+          refine ⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono hle hb.1, fun _ => hevs.1, hrest.1⟩,
+            ?_, ?_, ?_⟩
+          · simp only [MutEvent.activeEventsArms, hselEq, h1, ↓reduceIte, List.filterMap_append]
+            rw [← hrest.2.1]; exact congrArg (· ++ _) hevs.2.1
+          · simp [MutEvent.activeRamOpsArms, hselEq, h1, List.map_append, hevs.2.2.1, hrest.2.2.1]
+          · simp [MutEvent.activeSliceInitsArms, hselEq, h1, List.map_append,
+              hevs.2.2.2, hrest.2.2.2]
         · refine ⟨⟨Scalar.Circuit.ArithExpr.inBounds_mono hle hb.1,
-              fun h => (h1 (hselEq.symm.trans h)).elim, hrest.1⟩, ?_, ?_⟩
-          · simp [MutEvent.activeStepsArms, hselEq, h1, hrest.2.1]
-          · simp [MutEvent.activeRamOpsArms, hselEq, h1, hrest.2.2]
+              fun h => (h1 (hselEq.symm.trans h)).elim, hrest.1⟩, ?_, ?_, ?_⟩
+          · simp [MutEvent.activeEventsArms, hselEq, h1, hrest.2.1]
+          · simp [MutEvent.activeRamOpsArms, hselEq, h1, hrest.2.2.1]
+          · simp [MutEvent.activeSliceInitsArms, hselEq, h1, hrest.2.2.2]
   termination_by sizeOf arms
 end
 
 theorem activeStepsArms_zero [Field F] [DecidableEq F] {a : Var → F}
     {arms : List (ArithExpr F × List (MutEvent F))}
     (hzero : ∀ s ∈ arms.map Prod.fst, s.denote a = 0) :
-    MutEvent.activeStepsArms a arms = [] ∧ MutEvent.activeRamOpsArms a arms = [] := by
+    MutEvent.activeEventsArms a arms = [] ∧
+    MutEvent.activeRamOpsArms a arms = [] ∧
+    MutEvent.activeSliceInitsArms a arms = [] := by
   induction arms with
-  | nil => simp [MutEvent.activeStepsArms, MutEvent.activeRamOpsArms]
+  | nil => simp [MutEvent.activeEventsArms, MutEvent.activeRamOpsArms, MutEvent.activeSliceInitsArms]
   | cons arm rest ih =>
       rcases arm with ⟨sel, evs⟩
       have h0 : sel.denote a = 0 := hzero sel (by simp)
       have htl := ih (fun s hs => hzero s (by simp [hs]))
-      simp [MutEvent.activeStepsArms, MutEvent.activeRamOpsArms, h0, htl.1, htl.2]
+      simp [MutEvent.activeEventsArms, MutEvent.activeRamOpsArms, MutEvent.activeSliceInitsArms,
+        h0, htl.1, htl.2.1, htl.2.2]
 
 theorem activeArmsBounded_zero [Field F] {bound : Nat} {a : Var → F}
     {arms : List (ArithExpr F × List (MutEvent F))}
@@ -2334,12 +3320,14 @@ theorem activeArmsBounded_zero [Field F] {bound : Nat} {a : Var → F}
       exact ⟨hb sel (by simp), fun h1 => (zero_ne_one (h0.symm.trans h1)).elim,
         ih (fun s hs => hb s (by simp [hs])) (fun s hs => hzero s (by simp [hs]))⟩
 
-/-- Compositional circuit trace invariant for lowering an expression or subcall. -/
+/-- Compositional circuit trace invariant for lowering an expression or subcall,
+tracking mutable function rows, `<SLICE_INIT:w>` segments, and chronological RAM events. -/
 structure ExprTrace [Field F] [DecidableEq F] (system : MutSystem F) (rom : MutWireROM F)
     (heapAddr ramAddr : Nat → F) (finalRam : MutRam F)
     (a : Var → F) (evs : List (MutEvent F))
     (ram ram' : MutRam F) (tStart tEnd : Nat) (rts rts' : List Nat) : Type where
   mutRows : List (MutChip F × Row F)
+  sliceSegs : List (SliceSegment F)
   ramEvents : List (OfflineRam.RamEvent F)
   mutRowsValid : ∀ p ∈ mutRows,
     system.findChip? p.2.chip = some p.1 ∧
@@ -2349,13 +3337,18 @@ structure ExprTrace [Field F] [DecidableEq F] (system : MutSystem F) (rom : MutW
     (p.1.toActiveMutRow p.2).ValidTiming ∧
     (∀ s ∈ p.1.sends, s.enable.denote p.2.assignment = 1 → s.timing = none →
       HasPureDerivation system rom (s.message p.2.assignment))
-  callBal : (mutRows.map fun p => (p.1.toActiveMutRow p.2).claim).Perm
-    (((MutEvent.activeSteps a evs).filterMap Telescoping.MutStep.mutCall?) ++
-      mutRows.flatMap fun p => (p.1.toActiveMutRow p.2).mutCalls)
-  ramPerm : (ramEvents.map ramEventTuple).Perm
-    (((MutEvent.activeRamOps a evs).map fun op => (op.eval a).toCircuitTuple) ++
-      mutRows.flatMap fun p => (p.1.activeRamOps p.2).map fun op =>
-        (op.eval p.2.assignment).toCircuitTuple)
+  sliceSegsValid : ∀ s ∈ sliceSegs,
+    1 ≤ s.len ∧ s.len < sliceBound ∧ s.init.length = s.width
+  fnCallBal : (mutRows.map fun p => (p.1.toActiveMutRow p.2).claim).Perm
+    (activeFnCallsOf a evs ++ mutRows.flatMap fun p => p.1.activeFnMutCalls p.2)
+  sliceInitBal : (sliceSegs.map SliceSegment.toSliceInitCall).Perm
+    ((MutEvent.activeSliceInits a evs).map (·.toSliceInitCall a) ++
+      mutRows.flatMap fun p => p.1.activeSliceInitCalls p.2)
+  ramPerm : (ramEvents.map offlineEventToFieldTuple).Perm
+    (((MutEvent.activeRamOps a evs).map fun op => (op.eval a).toFieldTuple) ++
+      (mutRows.flatMap fun p => (p.1.activeRamOps p.2).map fun op =>
+        (op.eval p.2.assignment).toFieldTuple) ++
+      (sliceSegs.flatMap SliceSegment.toRamTuples).map sliceRamTupleToFieldTuple)
   ramSorted : ramEvents.Pairwise (fun x y => x.curTs < y.curTs)
   ramBounds : ∀ e ∈ ramEvents, tStart ≤ e.curTs ∧ e.curTs < tEnd
   ramReplay : OfflineRam.replay (encodeRamState system.enums heapAddr ramAddr ram) ramEvents =
@@ -2370,19 +3363,23 @@ def ExprTrace.empty [Field F] [DecidableEq F] {system : MutSystem F} {rom : MutW
     {heapAddr ramAddr : Nat → F} {finalRam : MutRam F}
     {a : Var → F} {ram : MutRam F} {t : Nat} {rts : List Nat} :
     ExprTrace system rom heapAddr ramAddr finalRam a [] ram ram t t rts rts :=
-  ⟨[], [], by simp, by simp, by simp, .nil, by simp, rfl, .nil, by simp [OfflineRam.buildAllocs]⟩
+  ⟨[], [], [], by simp, by simp, by simp, by simp, by simp, .nil, by simp, rfl, .nil,
+    by simp [OfflineRam.buildAllocs]⟩
 
 def ExprTrace.of_events_eq [Field F] [DecidableEq F] {system : MutSystem F} {rom : MutWireROM F}
     {heapAddr ramAddr : Nat → F} {finalRam : MutRam F}
     {a b : Var → F} {evs₁ evs₂ : List (MutEvent F)}
     {ram ram' : MutRam F} {tStart tEnd : Nat} {rts rts' : List Nat}
     (tr : ExprTrace system rom heapAddr ramAddr finalRam a evs₁ ram ram' tStart tEnd rts rts')
-    (hsteps : MutEvent.activeSteps b evs₂ = MutEvent.activeSteps a evs₁)
-    (hram : (MutEvent.activeRamOps b evs₂).map (fun op => (op.eval b).toCircuitTuple) =
-      (MutEvent.activeRamOps a evs₁).map (fun op => (op.eval a).toCircuitTuple)) :
+    (hcalls : activeFnCallsOf b evs₂ = activeFnCallsOf a evs₁)
+    (hram : (MutEvent.activeRamOps b evs₂).map (fun op => (op.eval b).toFieldTuple) =
+      (MutEvent.activeRamOps a evs₁).map (fun op => (op.eval a).toFieldTuple))
+    (hslice : (MutEvent.activeSliceInits b evs₂).map (fun op => op.toSliceInitCall b) =
+      (MutEvent.activeSliceInits a evs₁).map (fun op => op.toSliceInitCall a)) :
     ExprTrace system rom heapAddr ramAddr finalRam b evs₂ ram ram' tStart tEnd rts rts' :=
-  ⟨tr.mutRows, tr.ramEvents, tr.mutRowsValid,
-   by rw [hsteps]; exact tr.callBal,
+  ⟨tr.mutRows, tr.sliceSegs, tr.ramEvents, tr.mutRowsValid, tr.sliceSegsValid,
+   by rw [hcalls]; exact tr.fnCallBal,
+   by rw [hslice]; exact tr.sliceInitBal,
    by rw [hram]; exact tr.ramPerm,
    tr.ramSorted, tr.ramBounds, tr.ramReplay, tr.ramTsChain, tr.ramAllocs⟩
 
@@ -2394,7 +3391,7 @@ def ExprTrace.of_agree [Field F] [DecidableEq F] {system : MutSystem F} {rom : M
     (tr : ExprTrace system rom heapAddr ramAddr finalRam a evs ram ram' tStart tEnd rts rts') :
     ExprTrace system rom heapAddr ramAddr finalRam b evs ram ram' tStart tEnd rts rts' :=
   have hm := ActiveEventsBounded.mono_agree le_rfl hagree hb
-  tr.of_events_eq hm.2.1 hm.2.2
+  tr.of_events_eq hm.2.1 hm.2.2.1 hm.2.2.2
 
 def ExprTrace.append [Field F] [DecidableEq F] {system : MutSystem F} {rom : MutWireROM F}
     {heapAddr ramAddr : Nat → F} {finalRam : MutRam F}
@@ -2405,15 +3402,22 @@ def ExprTrace.append [Field F] [DecidableEq F] {system : MutSystem F} {rom : Mut
     (ht₁₂ : t₁ ≤ t₂) (ht₂₃ : t₂ ≤ t₃)
     (hr₁₂ : ram.length ≤ ramMid.length) (hr₂₃ : ramMid.length ≤ ram'.length) :
     ExprTrace system rom heapAddr ramAddr finalRam a (evs₁ ++ evs₂) ram ram' t₁ t₃ rts₁ rts₃ := by
-  refine ⟨h₁.mutRows ++ h₂.mutRows, h₁.ramEvents ++ h₂.ramEvents, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨h₁.mutRows ++ h₂.mutRows, h₁.sliceSegs ++ h₂.sliceSegs, h₁.ramEvents ++ h₂.ramEvents,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro p hp
     rcases List.mem_append.mp hp with hp | hp
     · exact h₁.mutRowsValid p hp
     · exact h₂.mutRowsValid p hp
-  · simp only [List.map_append, MutEvent.activeSteps_append, List.filterMap_append, List.flatMap_append]
-    exact (h₁.callBal.append h₂.callBal).trans (perm_interleave _ _ _ _)
+  · intro s hs
+    rcases List.mem_append.mp hs with hs | hs
+    · exact h₁.sliceSegsValid s hs
+    · exact h₂.sliceSegsValid s hs
+  · simp only [List.map_append, activeFnCallsOf_append, List.flatMap_append]
+    exact (h₁.fnCallBal.append h₂.fnCallBal).trans (perm_interleave _ _ _ _)
+  · simp only [List.map_append, MutEvent.activeSliceInits_append, List.flatMap_append]
+    exact (h₁.sliceInitBal.append h₂.sliceInitBal).trans (perm_interleave _ _ _ _)
   · simp only [List.map_append, MutEvent.activeRamOps_append, List.flatMap_append]
-    exact (h₁.ramPerm.append h₂.ramPerm).trans (perm_interleave _ _ _ _)
+    exact (h₁.ramPerm.append h₂.ramPerm).trans (perm_interleave3 _ _ _ _ _ _)
   · rw [List.pairwise_append]
     refine ⟨h₁.ramSorted, h₂.ramSorted, fun x hx y hy => ?_⟩
     have hx' := (h₁.ramBounds x hx).2
@@ -2455,10 +3459,11 @@ def ExprTrace.single_alloc [Field F] [DecidableEq F] {system : MutSystem F} {rom
     rw [ramCellWidth_of_typePreserving hPres' hlt]
     have := wire_width_eq_cellWireWidth henc
     simp [ramCellWidth, mapDualAddress_type, this]
-  refine ⟨[], [e], by simp, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
-  · simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf, hen, Telescoping.MutStep.mutCall?]
+  refine ⟨[], [], [e], by simp, by simp, ?_, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
+  · simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf, hen]
+  · simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf]
   · simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, hen, heval,
-      RamOpEval.toCircuitTuple, ramEventTuple, RamOpKind.toOffline, e]
+      RamOpEval.toFieldTuple, offlineEventToFieldTuple, RamOpKind.toOffline, e]
   · intro x hx
     simp only [List.mem_singleton] at hx; subst hx
     exact ⟨le_rfl, Nat.lt_succ_self _⟩
@@ -2488,10 +3493,11 @@ def ExprTrace.single_read [Field F] [DecidableEq F] {system : MutSystem F} {rom 
       ram ram tCur (tCur + 1) rts (rts.set idx tCur) := by
   let e : OfflineRam.RamEvent F :=
     ⟨wVal.words.length, ramAddr idx, .read, (prevTs : F), tCur, wVal.words, wVal.words⟩
-  refine ⟨[], [e], by simp, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
-  · simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf, hen, Telescoping.MutStep.mutCall?]
+  refine ⟨[], [], [e], by simp, by simp, ?_, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
+  · simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf, hen]
+  · simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf]
   · simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, hen, heval,
-      RamOpEval.toCircuitTuple, ramEventTuple, RamOpKind.toOffline, e]
+      RamOpEval.toFieldTuple, offlineEventToFieldTuple, RamOpKind.toOffline, e]
   · intro x hx
     simp only [List.mem_singleton] at hx; subst hx
     exact ⟨le_rfl, Nat.lt_succ_self _⟩
@@ -2533,10 +3539,11 @@ def ExprTrace.single_write [Field F] [DecidableEq F] {system : MutSystem F} {rom
     by_cases hEq : i = idx
     · subst hEq; rw [List.getElem?_set_self hlt, hget]; simp [hty]
     · rw [List.getElem?_set_ne (Ne.symm hEq)]
-  refine ⟨[], [e], by simp, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
-  · simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf, hen, Telescoping.MutStep.mutCall?]
+  refine ⟨[], [], [e], by simp, by simp, ?_, ?_, ?_, List.pairwise_singleton _ _, ?_, ?_, ?_, ?_⟩
+  · simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf, hen]
+  · simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf]
   · simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, hen, heval,
-      RamOpEval.toCircuitTuple, ramEventTuple, RamOpKind.toOffline, e]
+      RamOpEval.toFieldTuple, offlineEventToFieldTuple, RamOpKind.toOffline, e]
   · intro x hx
     simp only [List.mem_singleton] at hx; subst hx
     exact ⟨le_rfl, Nat.lt_succ_self _⟩
@@ -2552,12 +3559,69 @@ def ExprTrace.single_write [Field F] [DecidableEq F] {system : MutSystem F} {rom
     exact .nil
   · simp [OfflineRam.buildAllocs, e]
 
+def ExprTrace.single_allocSlice [Field F] [DecidableEq F] {system : MutSystem F} {rom : MutWireROM F}
+    {heapAddr ramAddr : Nat → F} {finalRam : MutRam F}
+    {a : Var → F} {op : SliceInitOp F} {ram : MutRam F} {initVal : MutSourceValue F}
+    {wInit : MutWireValue F} {len tCur : Nat} {rts : List Nat}
+    (hlenPos : 1 ≤ len) (hlenB : len < sliceBound)
+    (hrtsLen : rts.length = ram.length)
+    (hPres' : MutRam.TypePreserving (ram ++ List.replicate len initVal) finalRam)
+    (hRamInj : ∀ i < finalRam.length, ∀ j < finalRam.length,
+      ramCellWidth system.enums finalRam i = ramCellWidth system.enums finalRam j →
+      ramAddr i = ramAddr j → i = j)
+    (hRamContig : ∀ k < len, ramAddr (ram.length + k) = ramAddr ram.length + (k : F))
+    (henc : (mapDualAddress heapAddr ramAddr initVal).encode system.enums = some wInit)
+    (hen : op.enable.denote a ≠ 0)
+    (hcall : op.toSliceInitCall a =
+      { width := wInit.words.length
+        tStart := (tCur : F)
+        len := (len : F)
+        init := wInit.words
+        base := ramAddr ram.length
+        tOut := (tCur : F) + (len : F) }) :
+    ExprTrace system rom heapAddr ramAddr finalRam a [.sliceInit op]
+      ram (ram ++ List.replicate len initVal) tCur (tCur + len)
+      rts (rts ++ (List.range len).map (fun k => tCur + k)) := by
+  let seg : SliceSegment F := ⟨wInit.words.length, len, ramAddr ram.length, (tCur : F), wInit.words⟩
+  let evs := Slice.segmentToOfflineRamEvents wInit.words.length len (ramAddr ram.length) tCur wInit.words
+  refine ⟨[], [seg], evs, by simp, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro s hs
+    simp only [List.mem_singleton] at hs; subst hs
+    exact ⟨hlenPos, hlenB, rfl⟩
+  · simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf, hen]
+  · simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf, hen, hcall, seg,
+      SliceSegment.toSliceInitCall]
+  · simp only [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, MutEvent.activeRamOps_nil,
+      List.append_nil, List.map_nil, List.flatMap_nil, List.nil_append, List.flatMap_cons,
+      SliceSegment.toRamTuples, evs, seg, Slice.segmentToOfflineRamEvents, List.map_map]
+    have hEq : (List.range len).map (offlineEventToFieldTuple ∘ fun k : Nat =>
+        ({ width := wInit.words.length, addr := ramAddr ram.length + (k : F), kind := .alloc,
+           prevTs := 0, curTs := tCur + k, oldVal := [], newVal := wInit.words } :
+          OfflineRam.RamEvent F)) =
+      (List.range len).map (sliceRamTupleToFieldTuple ∘ fun k : Nat =>
+        (wInit.words.length, ramAddr ram.length + (k : F), (tCur : F) + (k : F), wInit.words)) := by
+      apply List.map_congr_left
+      intro k _
+      simp [Function.comp_def, offlineEventToFieldTuple, sliceRamTupleToFieldTuple, Nat.cast_add]
+    rw [hEq]
+  · exact Slice.segmentToOfflineRamEvents_pairwise_curTs _ _ _ _ _
+  · intro e he
+    obtain ⟨k, hk, rfl⟩ := List.mem_map.mp he
+    have hkLt : k < len := List.mem_range.mp hk
+    dsimp only; omega
+  · exact replay_allocSlice hPres' hRamInj hRamContig henc
+  · exact eventsTsChain_allocSlice hrtsLen hPres' hRamInj hRamContig henc
+  · have hlenDiff : (ram ++ List.replicate len initVal).length - ram.length = len := by simp
+    rw [hlenDiff]
+    exact buildAllocs_allocSlice hPres' hRamContig henc
+
 /-- Mutable call trace bundle returned for a compiled mutable function call. -/
 structure MutFnTrace [Field F] [DecidableEq F] (system : MutSystem F) (rom : MutWireROM F)
     (heapAddr ramAddr : Nat → F) (finalRam : MutRam F)
     (claim : Telescoping.CallClaim (MutCallPayload F) F)
     (ram ram' : MutRam F) (tStart tEnd : Nat) (rts rts' : List Nat) : Type where
   mutRows : List (MutChip F × Row F)
+  sliceSegs : List (SliceSegment F)
   ramEvents : List (OfflineRam.RamEvent F)
   mutRowsValid : ∀ p ∈ mutRows,
     system.findChip? p.2.chip = some p.1 ∧
@@ -2567,12 +3631,16 @@ structure MutFnTrace [Field F] [DecidableEq F] (system : MutSystem F) (rom : Mut
     (p.1.toActiveMutRow p.2).ValidTiming ∧
     (∀ s ∈ p.1.sends, s.enable.denote p.2.assignment = 1 → s.timing = none →
       HasPureDerivation system rom (s.message p.2.assignment))
-  callBal : Telescoping.MutCallBalanced (mutRows.map fun p => p.1.toActiveMutRow p.2) claim
-  ramPerm : (ramEvents.map ramEventTuple).Perm
-    (mutRows.flatMap fun p => (p.1.activeRamOps p.2).map fun op =>
-      (op.eval p.2.assignment).toCircuitTuple)
+  sliceSegsValid : ∀ s ∈ sliceSegs,
+    1 ≤ s.len ∧ s.len < sliceBound ∧ s.init.length = s.width
+  fnCallBal : fnMutCallBalanced mutRows claim
+  sliceInitBal : (sliceSegs.map SliceSegment.toSliceInitCall).Perm
+    (allSliceInitDemandedCalls mutRows)
+  ramPerm : (ramEvents.map offlineEventToFieldTuple).Perm
+    ((activeRamOpsEval mutRows).map RamOpEval.toFieldTuple ++
+      (sliceSegs.flatMap SliceSegment.toRamTuples).map sliceRamTupleToFieldTuple)
   ramSorted : ramEvents.Pairwise (fun x y => x.curTs < y.curTs)
-  ramBounds : ∀ e ∈ ramEvents, tStart ≤ e.curTs ∧ e.curTs < tEnd
+  ramBounds : ∀ e ∈ ramEvents, tStart + 1 ≤ e.curTs ∧ e.curTs < tEnd
   ramReplay : OfflineRam.replay (encodeRamState system.enums heapAddr ramAddr ram) ramEvents =
     some (encodeRamState system.enums heapAddr ramAddr ram')
   ramTsChain : EventsTsChain (encodeTsMap system.enums ramAddr ram rts) ramEvents
@@ -2588,14 +3656,15 @@ def ExprTrace.of_mutCall [Field F] [DecidableEq F] {system : MutSystem F} {rom :
     (hen : send.enable.denote a = 1) (hclaim : send.callClaim? a = some claim)
     (htr : MutFnTrace system rom heapAddr ramAddr finalRam claim ram ram' tStart tEnd rts rts') :
     ExprTrace system rom heapAddr ramAddr finalRam a [.call send] ram ram' tStart tEnd rts rts' := by
-  refine ⟨htr.mutRows, htr.ramEvents, htr.mutRowsValid, ?_, ?_,
-    htr.ramSorted, htr.ramBounds, htr.ramReplay, htr.ramTsChain, htr.ramAllocs⟩
-  · have hbal := htr.callBal
-    unfold Telescoping.MutCallBalanced at hbal
-    simp only [List.map_map, Function.comp_def, List.flatMap_map] at hbal
-    simpa [MutEvent.activeSteps_cons, MutEvent.activeStepsOf, hen, hclaim,
-      Telescoping.MutStep.mutCall?] using hbal
-  · simpa [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf] using htr.ramPerm
+  refine ⟨htr.mutRows, htr.sliceSegs, htr.ramEvents, htr.mutRowsValid, htr.sliceSegsValid,
+    ?_, ?_, ?_, htr.ramSorted, fun e he => by have := htr.ramBounds e he; omega,
+    htr.ramReplay, htr.ramTsChain, htr.ramAllocs⟩
+  · simpa [fnMutCallBalanced, activeFnCallsOf, MutEvent.activeEvents_cons,
+      MutEvent.activeEventsOf, hen, hclaim] using htr.fnCallBal
+  · simpa [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf,
+      allSliceInitDemandedCalls] using htr.sliceInitBal
+  · simpa [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, activeRamOpsEval,
+      List.map_flatMap, List.map_map, Function.comp_def] using htr.ramPerm
 
 /-! ## 9. Trace-Collecting Compiler Completeness (`fullTimed_trace_complete`) -/
 
@@ -2666,7 +3735,7 @@ private theorem localsEnvironment_zip_vars' [Field F] (names : List String)
       | nil => simp
       | cons w ws => simp [symOfVars_denote', ih]
 
-private theorem mapDualEnv_zip' (heapAddr ramAddr : Nat → F) (names : List String)
+private theorem mapDualEnv_zip' [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F) (names : List String)
     (sArgs : List (MutSourceValue F)) :
     mapDualEnv heapAddr ramAddr (names.zip sArgs) =
       names.zip (sArgs.map (mapDualAddress heapAddr ramAddr)) := by
@@ -2723,6 +3792,7 @@ private theorem exactEvalExpr_constant_toExpr [Field F] [DecidableEq F] {program
       exact ⟨by simp [MutConstant.toValue, MutValue.mapAddress], rfl⟩
   | ptr _ a => exact Empty.elim a
   | mutPtr _ a => exact Empty.elim a
+  | mutSlice _ b _ => exact Empty.elim b
   | tuple items =>
       simp only [MutConstant.toExpr] at h
       cases h with
@@ -2816,11 +3886,13 @@ private theorem lowerArms_pure_steps_ramOps [Field F] [DecidableEq F] {program :
     {armInfo : List (ArithExpr F × List (MutEvent F))} {before after : Compiler.BuildState F}
     (compiled : Compiler.lowerArms program function false locals scrutinee scrutTs result tJoinOpt
       remaining arms before = .ok (armInfo, after)) (a : Var → F) :
-    MutEvent.activeStepsArms a armInfo = [] ∧ MutEvent.activeRamOpsArms a armInfo = [] := by
+    MutEvent.activeEventsArms a armInfo = [] ∧
+    MutEvent.activeRamOpsArms a armInfo = [] ∧
+    MutEvent.activeSliceInitsArms a armInfo = [] := by
   match arms with
   | [] =>
       obtain ⟨rfl, _⟩ := Compiler.pure_ok.mp (by simpa only [Compiler.lowerArms] using compiled)
-      simp [MutEvent.activeStepsArms, MutEvent.activeRamOpsArms]
+      simp [MutEvent.activeEventsArms, MutEvent.activeRamOpsArms, MutEvent.activeSliceInitsArms]
   | (pat, body) :: rest =>
       simp only [Compiler.lowerArms] at compiled
       obtain ⟨⟨test, bindings⟩, _, _, r1⟩ := Compiler.bind_ok.mp compiled
@@ -2838,15 +3910,19 @@ private theorem lowerArms_pure_steps_ramOps [Field F] [DecidableEq F] {program :
                 result tJoinOpt (.mul remaining (.sub (.const 1) test)) rest
               pure ((.var selVar, bRes.events) :: restInfo) : Compiler.Build F _) s7 =
             .ok (armInfo, after) →
-          MutEvent.activeStepsArms a armInfo = [] ∧ MutEvent.activeRamOpsArms a armInfo = [] := by
+          MutEvent.activeEventsArms a armInfo = [] ∧
+          MutEvent.activeRamOpsArms a armInfo = [] ∧
+          MutEvent.activeSliceInitsArms a armInfo = [] := by
         intro s7 hr7
         split at hr7
         · obtain ⟨rfl, _⟩ := Compiler.pure_ok.mp hr7
-          simp [MutEvent.activeStepsArms, MutEvent.activeRamOpsArms, hbEvs]
+          simp [MutEvent.activeEventsArms, MutEvent.activeRamOpsArms,
+            MutEvent.activeSliceInitsArms, hbEvs]
         · obtain ⟨tailInfo, _, h8, fin⟩ := Compiler.bind_ok.mp hr7
           obtain ⟨rfl, _⟩ := Compiler.pure_ok.mp fin
           have htail := lowerArms_pure_steps_ramOps h8 a
-          simp [MutEvent.activeStepsArms, MutEvent.activeRamOpsArms, hbEvs, htail.1, htail.2]
+          simp [MutEvent.activeEventsArms, MutEvent.activeRamOpsArms,
+            MutEvent.activeSliceInitsArms, hbEvs, htail.1, htail.2.1, htail.2.2]
       cases hopt : tJoinOpt with
       | none =>
           rw [hopt] at r6
@@ -2875,7 +3951,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
     (hwf : before.WellFormed)
     (hv : before.Valid (buildWireROM program.enums heapAddr ramAddr finalHeap)
       (pureCallPred system (buildWireROM program.enums heapAddr ramAddr finalHeap))
-      (fun _ => True) initial)
+      (fun _ => True) (fun _ => True) initial)
     (hlb : Compiler.LocalsBounded before.nextVar locals)
     (hsb : Compiler.Bounded before.nextVar scrutinee)
     (ht : scrutTs.inBounds before.nextVar = true)
@@ -2904,7 +3980,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
         b0.WellFormed →
         b0.Valid (buildWireROM program.enums heapAddr ramAddr finalHeap)
           (pureCallPred system (buildWireROM program.enums heapAddr ramAddr finalHeap))
-          (fun _ => True) init →
+          (fun _ => True) (fun _ => True) init →
         Compiler.LocalsBounded b0.nextVar loc →
         en.inBounds b0.nextVar = true →
         cur.inBounds b0.nextVar = true →
@@ -2914,7 +3990,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
         (isMutable = true → cur.denote init = (tStart : F)) →
         ∃ a, Compiler.Extension (buildWireROM program.enums heapAddr ramAddr finalHeap)
           (pureCallPred system (buildWireROM program.enums heapAddr ramAddr finalHeap))
-          (fun _ => True) b0 a0 init a ∧
+          (fun _ => True) (fun _ => True) b0 a0 init a ∧
           Compiler.Bounded a0.nextVar res.value ∧
           res.nextTs.inBounds a0.nextVar = true ∧
           (res.value.map (ArithExpr.denote a)).decode program.enums =
@@ -2926,7 +4002,8 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
           heap'.WellFormed program.enums ∧
           ram'.WellFormed program.enums) :
     let rom := buildWireROM program.enums heapAddr ramAddr finalHeap
-    ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) before after initial a ∧
+    ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) (fun _ => True)
+        before after initial a ∧
       (∀ s ∈ armInfo.map Prod.fst, s.inBounds after.nextVar = true) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).Pairwise (fun x y => x * y = 0) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).sum = 1 ∧
@@ -2936,7 +4013,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
       heap'.WellFormed program.enums ∧
       ram'.WellFormed program.enums := by
   intro rom
-  obtain ⟨hcheck, htags, _, _, _, _, _⟩ := compile_stages compiled
+  obtain ⟨hcheck, htags, _, _, _, _, _, _⟩ := compile_stages compiled
   have hdecls : checkMutDeclarations program.enums = .ok () := typecheck_declarations hcheck
   induction arms generalizing remaining armInfo before initial with
   | nil => simp [selectArm] at hsel
@@ -2996,7 +4073,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
           have e16 := e15.trans e6
           have e36 := e35.trans e6
           have hstep : ∃ s7, Compiler.Extension rom (pureCallPred system rom) (fun _ => True)
-              s6 s7 a5 a5 ∧
+              (fun _ => True) s6 s7 a5 a5 ∧
               (if pat.irrefutable program.enums = true then
                   pure [(.var selVar, bRes.events)]
                else do
@@ -3034,10 +4111,12 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
             have htrChoice : ExprTrace system rom heapAddr ramAddr finalRam a5
                 [.choice [(.var selVar, bRes.events)]] ram ram' tStart tEnd rts rts' :=
               tr5.of_events_eq
-                (by simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf,
-                  MutEvent.activeStepsArms, hselDen])
+                (by simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf,
+                  MutEvent.activeEventsArms, hselDen])
                 (by simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf,
                   MutEvent.activeRamOpsArms, hselDen])
+                (by simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf,
+                  MutEvent.activeSliceInitsArms, hselDen])
             refine ⟨a5, e17, by simpa using e37.bound bselE, by simp,
               by simp [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, hsel1_5], ?_,
               ⟨htrChoice⟩, hHW2, hRW2⟩
@@ -3063,10 +4142,13 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
             have htrChoice : ExprTrace system rom heapAddr ramAddr finalRam a8
                 [.choice ((.var selVar, bRes.events) :: tailInfo)] ram ram' tStart tEnd rts rts' :=
               tr5.of_events_eq
-                (by simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf,
-                  MutEvent.activeStepsArms, hselDen, hTailZero.1, hm58.2.1])
+                (by simp only [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf,
+                  MutEvent.activeEventsArms, MutEvent.activeEvents_nil, hselDen, ↓reduceIte,
+                  hTailZero.1, List.append_nil]; exact hm58.2.1)
                 (by simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf,
-                  MutEvent.activeRamOpsArms, hselDen, hTailZero.2, hm58.2.2])
+                  MutEvent.activeRamOpsArms, hselDen, hTailZero.2.1, hm58.2.2.1])
+                (by simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf,
+                  MutEvent.activeSliceInitsArms, hselDen, hTailZero.2.2, hm58.2.2.2])
             refine ⟨a8, e17.trans e8, ?_, ?_, ?_, ?_, ⟨htrChoice⟩, hHW2, hRW2⟩
             · intro s hs
               rcases List.mem_cons.mp hs with rfl | hs
@@ -3121,7 +4203,7 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
           have e16 := e15.trans e6
           have e36 := e35.trans e6
           have hstep : ∃ s7, Compiler.Extension rom (pureCallPred system rom) (fun _ => True)
-              s6 s7 a5 a5 ∧
+              (fun _ => True) s6 s7 a5 a5 ∧
               (if pat.irrefutable program.enums = true then
                   pure [(.var selVar, bRes.events)]
                else do
@@ -3172,10 +4254,12 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
             have htrChoice : ExprTrace system rom heapAddr ramAddr finalRam a8
                 [.choice ((.var selVar, bRes.events) :: tailInfo)] ram ram' tStart tEnd rts rts' :=
               trTail.of_events_eq
-                (by simp [MutEvent.activeSteps_cons, MutEvent.activeStepsOf,
-                  MutEvent.activeStepsArms, hselDen0])
+                (by simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf,
+                  MutEvent.activeEventsArms, hselDen0])
                 (by simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf,
                   MutEvent.activeRamOpsArms, hselDen0])
+                (by simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf,
+                  MutEvent.activeSliceInitsArms, hselDen0])
             refine ⟨a8, e17.trans e8, ?_, ?_, ?_, ?_, ⟨htrChoice⟩, hHW2, hRW2⟩
             · intro s hs
               rcases List.mem_cons.mp hs with rfl | hs
@@ -3191,21 +4275,28 @@ private theorem lowerArms_trace_complete [Field F] [DecidableEq F]
                 fun h1 => (zero_ne_one (hselDen0.symm.trans h1)).elim, hArmsB8⟩
 
 /-- Unified trace-collecting witness completeness across all expressions, argument lists,
-pure function/map calls, and mutable function calls. -/
+pure function/map calls, and mutable function calls (including `MutSlice<T>`). -/
 private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
     {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F} {finalRam : MutRam F}
+    (hSmall : OfflineRam.SmallCast F sliceBound)
     (hHeapInj : ∀ i < finalHeap.length, ∀ j < finalHeap.length, heapAddr i = heapAddr j → i = j)
     (hRamInj : ∀ i < finalRam.length, ∀ j < finalRam.length,
       ramCellWidth program.enums finalRam i = ramCellWidth program.enums finalRam j →
       ramAddr i = ramAddr j → i = j)
+    (hRamContig : ∀ target base len,
+      (∀ k < len, (finalRam[base + k]?).map MutValue.type = some target) →
+      ∀ k < len, ramAddr (base + k) = ramAddr base + (k : F))
     {name : String} {args : List (MutSourceValue F)} {before after : MutStore F}
     {tStart tEnd : Nat} {rts rts' : List Nat} {result : MutSourceValue F}
     (heval : FullTimedFn program name args before tStart rts result after tEnd rts') :
     let rom := buildWireROM program.enums heapAddr ramAddr finalHeap
     before.1.WellFormed program.enums →
     before.2.WellFormed program.enums →
+    (∀ v ∈ args, ValueSlicesValid before.2 v) →
+    HeapSlicesValid before.2 before.1 →
+    RamSlicesValid before.2 before.2 →
     after.1 <+: finalHeap →
     MutRam.TypePreserving after.2 finalRam →
     (∀ v ∈ args, MutPtrsTyped finalRam v) →
@@ -3228,7 +4319,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
             ⟨(name, wArgs, wRes), (tStart : F), (tEnd : F)⟩ before.2 after.2 tStart tEnd rts rts')
     | none => True := by
   intro rom
-  obtain ⟨hcheck, htags, _, _, henums, _, _⟩ := compile_stages compiled
+  obtain ⟨hcheck, htags, _, _, henums, _, _, _⟩ := compile_stages compiled
   have hdecls : checkMutDeclarations program.enums = .ok () := typecheck_declarations hcheck
   have hRamInjSys : ∀ i < finalRam.length, ∀ j < finalRam.length,
       ramCellWidth system.enums finalRam i = ramCellWidth system.enums finalRam j →
@@ -3240,7 +4331,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         {b0 a0 : Compiler.BuildState F} {init : Var → F},
         Compiler.lowerExpr program function isMutable locals enable curTs expr b0 = .ok (res, a0) →
         b0.WellFormed →
-        b0.Valid rom (pureCallPred system rom) (fun _ => True) init →
+        b0.Valid rom (pureCallPred system rom) (fun _ => True) (fun _ => True) init →
         Compiler.LocalsBounded b0.nextVar locals →
         enable.inBounds b0.nextVar = true →
         curTs.inBounds b0.nextVar = true →
@@ -3249,6 +4340,9 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           (Compiler.localsEnvironment locals init) (mapDualEnv heapAddr ramAddr sLocals) →
         before.1.WellFormed program.enums →
         before.2.WellFormed program.enums →
+        EnvSlicesValid before.2 sLocals →
+        HeapSlicesValid before.2 before.1 →
+        RamSlicesValid before.2 before.2 →
         after.1 <+: finalHeap →
         MutRam.TypePreserving after.2 finalRam →
         (∀ p ∈ sLocals, MutPtrsTyped finalRam p.2) →
@@ -3257,7 +4351,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         (isMutable = true → curTs.denote init = (tStart : F) ∧
           rts.length = before.2.length ∧ ∀ x ∈ rts, x < tStart) →
         tEnd ≤ 2 ^ 48 →
-        ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) b0 a0 init a ∧
+        ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) (fun _ => True)
+            b0 a0 init a ∧
           Compiler.Bounded a0.nextVar res.value ∧
           res.nextTs.inBounds a0.nextVar = true ∧
           (res.value.map (ArithExpr.denote a)).decode program.enums =
@@ -3276,7 +4371,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         Compiler.lowerArgs program function isMutable locals enable curTs args b0 =
           .ok ((vals, nextTs, evs), a0) →
         b0.WellFormed →
-        b0.Valid rom (pureCallPred system rom) (fun _ => True) init →
+        b0.Valid rom (pureCallPred system rom) (fun _ => True) (fun _ => True) init →
         Compiler.LocalsBounded b0.nextVar locals →
         enable.inBounds b0.nextVar = true →
         curTs.inBounds b0.nextVar = true →
@@ -3285,6 +4380,9 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           (Compiler.localsEnvironment locals init) (mapDualEnv heapAddr ramAddr sLocals) →
         before.1.WellFormed program.enums →
         before.2.WellFormed program.enums →
+        EnvSlicesValid before.2 sLocals →
+        HeapSlicesValid before.2 before.1 →
+        RamSlicesValid before.2 before.2 →
         after.1 <+: finalHeap →
         MutRam.TypePreserving after.2 finalRam →
         (∀ p ∈ sLocals, MutPtrsTyped finalRam p.2) →
@@ -3293,7 +4391,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         (isMutable = true → curTs.denote init = (tStart : F) ∧
           rts.length = before.2.length ∧ ∀ x ∈ rts, x < tStart) →
         tEnd ≤ 2 ^ 48 →
-        ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) b0 a0 init a ∧
+        ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) (fun _ => True)
+            b0 a0 init a ∧
           (∀ v ∈ vals, Compiler.Bounded a0.nextVar v) ∧
           nextTs.inBounds a0.nextVar = true ∧
           Compiler.DecodesValues program.enums
@@ -3308,6 +4407,9 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     (motive_3 := fun fnName fnArgs b t0 r0 res a t1 r1 _ =>
       b.1.WellFormed program.enums →
       b.2.WellFormed program.enums →
+      (∀ v ∈ fnArgs, ValueSlicesValid b.2 v) →
+      HeapSlicesValid b.2 b.1 →
+      RamSlicesValid b.2 b.2 →
       a.1 <+: finalHeap →
       MutRam.TypePreserving a.2 finalRam →
       (∀ v ∈ fnArgs, MutPtrsTyped finalRam v) →
@@ -3329,10 +4431,10 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
             Nonempty (MutFnTrace system rom heapAddr ramAddr finalRam
               ⟨(fnName, wArgs, wRes), (t0 : F), (t1 : F)⟩ b.2 a.2 t0 t1 r0 r1)
       | none => True)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ heval
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ heval
   · -- literal
     intro locals value store t rts function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW _ _ _ _ _ htS _
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW _ _ _ _ _ _ _ _ htS _
     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [Compiler.lowerExpr] using hlow)
     exact ⟨init, .refl hwf hv, Compiler.bounded_field.mpr rfl, ht,
       by simpa [mapDualAddress, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote] using
@@ -3340,7 +4442,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       fun hm => (htS hm).1, by simp [ActiveEventsBounded], ⟨.empty⟩, hHW, hRW⟩
   · -- var
     intro name value locals store t rts hlookup function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW _ _ _ _ _ htS _
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW _ _ _ _ _ _ _ _ htS _
     cases hf : cLoc.find? (·.1 == name) with
     | none => simp [Compiler.lowerExpr, hf] at hlow
     | some pair =>
@@ -3359,19 +4461,19 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- tuple
     intro locals exprs before t rts values after t' rts' _ ihArgs
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨⟨vals, ts', evs⟩, _, hargs, fin⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
     obtain ⟨a, ext, bs, bt, hdec, hts', hEvB, htr, hHW', hRW'⟩ :=
-      ihArgs hargs hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      ihArgs hargs hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     exact ⟨a, ext, Compiler.bounded_tuple.mpr bs, bt,
       by simpa only [Compiler.MutWireValue.map_tuple, mapDualAddress] using
         Compiler.decode_tuple hdecls htags hdec, hts', hEvB, htr, hHW', hRW'⟩
   · -- construct
     intro locals exprs before t rts values after t' rts' cname ctor _ ihArgs
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     cases hf : program.enums.findEnum? cname with
     | none => simp [Compiler.lowerExpr, hf] at hlow
     | some defn =>
@@ -3392,7 +4494,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
               · simp at r2
               · obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp r2
                 obtain ⟨a, ext, bs, bt, hdec, hts', hEvB, htr, hHW', hRW'⟩ :=
-                  ihArgs hargs hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+                  ihArgs hargs hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                    hHSub hRPres hLP hHP hRP htS htB
                 have hdecCon := Compiler.decode_construct hdecls htags hf hi hdec
                   (by simpa [List.map_map, Function.comp_def] using htys') hlay
                 have hmapWire :
@@ -3439,12 +4542,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- project
     intro locals expr before t rts input after t' rts' idx sVal _ hproj ihE
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨v, _, he', r1⟩ := Compiler.bind_ok.mp hlow
     rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
     cases ty with
-    | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+    | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
     | tuple tys =>
         dsimp only at r1
         obtain ⟨items, _, hs, r2⟩ := Compiler.bind_ok.mp r1
@@ -3454,7 +4557,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         | some proj =>
             obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [hp] using r2)
             obtain ⟨a, ext, bv, bt, hdec, hts', hEvB, htr, hHW', hRW'⟩ :=
-              ihE he' hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+              ihE he' hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                hHSub hRPres hLP hHP hRP htS htB
             obtain ⟨wVals, hwTup, hdecItems⟩ := Compiler.splitValues_decode hdecls hs hdec
             obtain ⟨wItem, hwAt, hwDec⟩ := Compiler.DecodesValues.getElem hdecItems
               (i := idx) (w := proj.map (ArithExpr.denote a)) (by simp [List.getElem?_map, hp])
@@ -3469,7 +4573,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     intro locals expr before t rts input mid tm rtsm sBinds rest sVal after t' rts' pat
       hval hm hbody ihV ihB
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨vRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨⟨test, patBinds⟩, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
@@ -3479,9 +4583,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     have hvm := hval.mono
     have hbm := hbody.mono
     have hMidPres := hbm.2.2.trans hRPres
+    obtain ⟨hTP1, hV1S, hHeap1S, hRam1S⟩ :=
+      exactEvalExpr_preserves_slicesValid hval.toExact hEnvS hHeapS hRamS
     obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-      ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW (hbm.2.1.trans hHSub) hMidPres
-        hLP hHP hRP htS (hbm.1.trans htB)
+      ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+        (hbm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hbm.1.trans htB)
     obtain ⟨hInP, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hval.toExact hLP hHP hRP hMidPres
     obtain ⟨a2, e2, tb2, lb2⟩ := Compiler.lowerPattern_complete h2 e1.layout e1.valid bv1
     have e12 := e1.trans e2
@@ -3508,6 +4614,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       rcases List.mem_append.mp hp with hp | hp
       · exact hBindsP p hp
       · exact hLP p hp
+    have hEnvS' : EnvSlicesValid mid.2 (sBinds ++ locals) :=
+      envSlicesValid_append.mpr ⟨ValueSlicesValid.pattern_bindings hV1S hm, hEnvS.mono hTP1⟩
     have htMid : isMutable = true → vRes.nextTs.denote a2 = (tm : F) ∧
         rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun hmut => by
       have ⟨hrl, hrlLt⟩ := hval.rts_inv (htS hmut).2.1 (htS hmut).2.2
@@ -3516,17 +4624,17 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       ihB h4 e3.layout e3.valid
         (Compiler.localsBounded_append.mpr ⟨lb2.mono e3.increase, hlb.mono e13.increase⟩)
         (e13.bound he) ((e2.trans e3).bound bt1) ((e13.polynomial he).trans hact)
-        hdecLoc' hHW1 hRW1 hHSub hRPres hLocP' hHmP hRmP htMid htB
+        hdecLoc' hHW1 hRW1 hEnvS' hHeap1S hRam1S hHSub hRPres hLocP' hHmP hRmP htMid htB
     have e24 := (e2.trans e3).trans e4
     have hm1 := ActiveEventsBounded.mono_agree e24.increase e24.agree hEvB1
-    have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2
+    have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2
     exact ⟨a4, e13.trans e4, bv4, bt4, hdec4, hts4,
       hm1.1.append hEvB4,
       ⟨tr1'.append tr4 hvm.1 hbm.1 hvm.2.2.1 hbm.2.2.1⟩, hHW2, hRW2⟩
   · -- store
     intro locals expr before t rts input midHeap midRam t' rts' _ ihV
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨vRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨addr, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
@@ -3536,7 +4644,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
     have hmidSub : midHeap <+: finalHeap := (List.prefix_append midHeap [input]).trans hHSub
     obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-      ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW hmidSub hRPres hLP hHP hRP htS htB
+      ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+        hmidSub hRPres hLP hHP hRP htS htB
     obtain ⟨a2, e2, baddr, ha2⟩ :=
       Compiler.fresh_complete h2 e1.layout e1.valid (heapAddr midHeap.length)
     have e12 := e1.trans e2
@@ -3575,7 +4684,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       by simpa only [Compiler.bounded_ptr] using ((e3.trans e4).trans e5).bound ab,
       e25.bound bt1, ?_,
       fun hmut => (e25.polynomial bt1).trans (hts1 hmut),
-      hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2⟩,
+      hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2⟩,
       MutHeap.wellFormed_append_singleton hHW1 hinWf, hRW1⟩
     simp only [Compiler.MutWireValue.map_ptr, ArithExpr.denote,
       Scalar.Circuit.ArithExpr.denote, haddr4, mapDualAddress, hinTy]
@@ -3583,13 +4692,13 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- load
     intro locals expr before t rts input after t' rts' sVal _ hload ihP
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     obtain ⟨target, idx, rfl, hget, hsrcTy⟩ := loadValue_ok hload
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
     cases ty with
-    | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+    | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
     | ptr target' =>
         cases ws with
         | nil => simp at r1
@@ -3603,7 +4712,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
               obtain ⟨⟨⟩, s5, h5, fin⟩ := Compiler.bind_ok.mp r4
               obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
               obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-                ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+                ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                  hHSub hRPres hLP hHP hRP htS htB
               have hptrEq := Compiler.ptr_decoded_eq hdec1
               simp only [mapDualAddress] at hptrEq
               rcases MutValue.ptr.inj hptrEq with ⟨rfl, haddrEq⟩
@@ -3651,11 +4761,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                 e25.bound bt1,
                 by rw [symOfVars_denote', houtEq]; exact hwDec,
                 fun hmut => (e25.polynomial bt1).trans (hts1 hmut),
-                hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2⟩, hHW1, hRW1⟩
+                hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2⟩, hHW1, hRW1⟩
   · -- alloc
     intro locals expr before t rts input midHeap midRam t1 rts1 hval ihV
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     split at hlow
     · simp at hlow
@@ -3671,8 +4781,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       have hvm := hval.mono
       have hmidPres := (MutRam.TypePreserving.append_singleton midRam input).trans hRPres
       obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-        ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hmidPres
-          hLP hHP hRP htS (Nat.le_of_succ_le htB)
+        ihV h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+          hHSub hmidPres hLP hHP hRP htS (Nat.le_of_succ_le htB)
       obtain ⟨a2, e2, baddr, ha2⟩ :=
         Compiler.fresh_complete h2 e1.layout e1.valid (ramAddr midRam.length)
       have e12 := e1.trans e2
@@ -3718,7 +4828,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         hrts1Len hRPres hRamInjSys henc4 henOp hevalOp
       have e25 := e24.trans e5
       have hm1 := ActiveEventsBounded.mono_agree e25.increase e25.agree hEvB1
-      have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2
+      have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2
       have trAll := tr1'.append trAlloc hvm.1 (Nat.le_succ t1) hvm.2.2.1 (by simp)
       have hEvAlloc : ActiveEventsBounded s5.nextVar a4 [.ram op] := by
         simpa [ActiveEventsBounded, ActiveEventBounded] using RamOp.inBounds_mono e5.increase hopB
@@ -3736,7 +4846,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- read
     intro locals expr before t rts after t1 rts1 sVal target idx prevTs hptr hread htsAt htsLt ihP
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     obtain ⟨_, _, hEqP, hget, hresTy⟩ := readRam_ok hread
     cases hEqP
     simp only [Compiler.lowerExpr] at hlow
@@ -3748,7 +4858,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
       rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | tuple _ | ptr _ | «enum» _ => simp at r1
+      | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
       | mutPtr target' =>
           cases ws with
           | nil => simp at r1
@@ -3769,7 +4879,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                 obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                 have hpm := hptr.mono
                 obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-                  ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres
+                  ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres
                     hLP hHP hRP htS (Nat.le_of_succ_le htB)
                 have hptrEq := Compiler.mutPtr_decoded_eq hdec1
                 simp only [mapDualAddress] at hptrEq
@@ -3822,7 +4932,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                   hrts1Len hRPres hRamInjSys hget htsAt hencVal henOp hevalOp
                 have e211 := e210.trans e11
                 have hm1 := ActiveEventsBounded.mono_agree e211.increase e211.agree hEvB1
-                have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2
+                have tr1' := tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2
                 have trAll := tr1'.append trRead hpm.1 (Nat.le_succ t1) hpm.2.2.1 le_rfl
                 have hEvRead : ActiveEventsBounded s11.nextVar a10 [.ram op] := by
                   simpa [ActiveEventsBounded, ActiveEventBounded] using
@@ -3838,7 +4948,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     intro locals ptrExpr before t rts mid tm rtsm valExpr newVal afterW t1 rts1 ram'
       target idx prevTs oldVal hptr hval holdAt hwr htsAt htsLt ihP ihV
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     obtain ⟨_, _, existing, hEqP, hgetEx, holdTy, hnewTy, rfl⟩ := writeRam_ok hwr
     cases hEqP
     have hExEq : existing = oldVal := Option.some.inj (hgetEx.symm.trans holdAt)
@@ -3852,7 +4962,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
       rcases pRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
       cases ty with
-      | field | tuple _ | ptr _ | «enum» _ => simp at r1
+      | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
       | mutPtr target' =>
           cases ws with
           | nil => simp at r1
@@ -3879,9 +4989,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                   have hSetPres := MutRam.TypePreserving.set_same_type holdAt (hnewTy.trans holdTy.symm)
                   have hAfterPres := hSetPres.trans hRPres
                   have hMidPres := hvm.2.2.trans hAfterPres
+                  obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                    exactEvalExpr_preserves_slicesValid hptr.toExact hEnvS hHeapS hRamS
                   obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-                    ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW (hvm.2.1.trans hHSub) hMidPres
-                      hLP hHP hRP htS (hvm.1.trans (Nat.le_of_succ_le htB))
+                    ihP h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                      (hvm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hvm.1.trans (Nat.le_of_succ_le htB))
                   obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hptr.toExact hLP hHP hRP hMidPres
                   have hptrEq := Compiler.mutPtr_decoded_eq hdec1
                   simp only [mapDualAddress] at hptrEq
@@ -3893,8 +5005,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                   obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
                     ihV h2 e1.layout e1.valid
                       (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-                      (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hAfterPres
-                      hLP hHmP hRmP htMid (Nat.le_of_succ_le htB)
+                      (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                      hHSub hAfterPres hLP hHmP hRmP htMid (Nat.le_of_succ_le htB)
                   have holdWf : oldVal.wellFormed program.enums = true :=
                     hRW2 oldVal (List.mem_of_getElem? holdAt)
                   obtain ⟨a3, e3, bold, holdDec⟩ := Compiler.freshValue_decoded_complete
@@ -3957,8 +5069,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                   have e312 := e311.trans e12
                   have hm1 := ActiveEventsBounded.mono_agree e212.increase e212.agree hEvB1
                   have hm2 := ActiveEventsBounded.mono_agree e312.increase e312.agree hEvB2
-                  have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2).append
-                    (tr2.of_events_eq hm2.2.1 hm2.2.2) hpm.1 hvm.1 hpm.2.2.1 hvm.2.2.1
+                  have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                    (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2) hpm.1 hvm.1 hpm.2.2.1 hvm.2.2.1
                   have trAll := tr12.append trWrite (hpm.1.trans hvm.1) (Nat.le_succ t1)
                     (hpm.2.2.1.trans hvm.2.2.1) (by simp)
                   have trAll' : ExprTrace system rom heapAddr ramAddr finalRam a11
@@ -3976,10 +5088,882 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                   intro _
                   change vRes.nextTs.denote a11 + 1 = ((t1 + 1 : Nat) : F)
                   rw [hts11]; push_cast; rfl
+  · -- allocSlice
+    intro locals initExpr before t rts initVal mid tm rtsm lenExpr midHeap midRam t1 rts1 len
+      hinit hlenE hlenB ihInit ihLen
+      function isMutable cLoc enable curTs res b0 a0 init
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
+    simp only [Compiler.lowerExpr] at hlow
+    split at hlow
+    · simp at hlow
+    · rename_i hm
+      have hmut : isMutable = true := by simpa using hm
+      subst hmut
+      obtain ⟨iRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
+      obtain ⟨lRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+      obtain ⟨lenField, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+      obtain ⟨hlenVal, rfl⟩ := Compiler.asField_ok h3
+      obtain ⟨isZeroVar, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+      obtain ⟨nonEmptyVar, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+      obtain ⟨invLenVar, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+      obtain ⟨baseVar, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+      obtain ⟨tAfterVar, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+      obtain ⟨⟨⟩, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+      obtain ⟨⟨⟩, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+      obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+      obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+      obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+      obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+      obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+      obtain ⟨⟨⟩, s16, h16, r16⟩ := Compiler.bind_ok.mp r15
+      obtain ⟨⟨⟩, s17, h17, r17⟩ := Compiler.bind_ok.mp r16
+      obtain ⟨⟨⟩, s18, h18, r18⟩ := Compiler.bind_ok.mp r17
+      obtain ⟨⟨⟩, s19, h19, fin⟩ := Compiler.bind_ok.mp r18
+      obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+      have him := hinit.mono
+      have hlm := hlenE.mono
+      have hmidRamSub : MutRam.TypePreserving midRam finalRam :=
+        (MutRam.TypePreserving.append_replicate midRam len initVal).trans hRPres
+      have hMidPres := hlm.2.2.trans hmidRamSub
+      obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+        exactEvalExpr_preserves_slicesValid hinit.toExact hEnvS hHeapS hRamS
+      obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
+        ihInit h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+          (hlm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hlm.1.trans (by omega))
+      obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hinit.toExact hLP hHP hRP hMidPres
+      have htMid : true = true → iRes.nextTs.denote a1 = (tm : F) ∧
+          rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun _ => by
+        have ⟨hrl, hrlLt⟩ := hinit.rts_inv (htS rfl).2.1 (htS rfl).2.2
+        exact ⟨hts1 rfl, hrl, hrlLt⟩
+      obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
+        ihLen h2 e1.layout e1.valid
+          (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+          (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+          hHSub hmidRamSub hLP hHmP hRmP htMid (by omega)
+      rw [hlenVal, Compiler.bounded_field] at bv2
+      rw [hlenVal] at hdec2
+      have hlenEq2 : lenField.denote a2 = (len : F) := by
+        have h2f : ((MutWireValue.field lenField).map (ArithExpr.denote a2)).decode program.enums =
+            some (.field (lenField.denote a2)) := by
+          rw [Compiler.MutWireValue.map_field]
+          exact Compiler.decode_field program.enums (lenField.denote a2)
+        exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+      let izVal : F := if len = 0 then 1 else 0
+      let neVal : F := if len = 0 then 0 else 1
+      let invVal : F := if len = 0 then 0 else (len : F)⁻¹
+      let baseVal : F := if len = 0 then 0 else ramAddr midRam.length
+      let tAVal : F := ((t1 + len : Nat) : F)
+      obtain ⟨a4, e4, bIz, haIz⟩ := Compiler.fresh_complete h4 e2.layout e2.valid izVal
+      obtain ⟨a5, e5, bNe, haNe⟩ := Compiler.fresh_complete h5 e4.layout e4.valid neVal
+      obtain ⟨a6, e6, bInv, haInv⟩ := Compiler.fresh_complete h6 e5.layout e5.valid invVal
+      obtain ⟨a7, e7, bBase, haBase⟩ := Compiler.fresh_complete h7 e6.layout e6.valid baseVal
+      obtain ⟨a8, e8, bTA, haTA⟩ := Compiler.fresh_complete h8 e7.layout e7.valid tAVal
+      have e48 := (((e4.trans e5).trans e6).trans e7).trans e8
+      have e58 := ((e5.trans e6).trans e7).trans e8
+      have e68 := (e6.trans e7).trans e8
+      have e78 := e7.trans e8
+      have e18 := (e1.trans e2).trans e48
+      have e28 := e2.trans e48
+      have e9 := Compiler.boolean_complete h9 e8.layout e8.valid (e18.bound he)
+        (Or.inr ((e18.polynomial he).trans hact))
+      have e19 := e18.trans e9
+      obtain ⟨a10, e10⟩ := Compiler.validateValue_complete htags h10 e9.layout e9.valid
+        (e19.bound he) (bv1.mono (e28.trans e9).increase)
+        (Or.inr ⟨_, (e28.trans e9).decoded_value bv1 hdec1⟩)
+      have e1_10 := e19.trans e10
+      have e4_10 := (e48.trans e9).trans e10
+      have e5_10 := (e58.trans e9).trans e10
+      have e6_10 := (e68.trans e9).trans e10
+      have e7_10 := (e78.trans e9).trans e10
+      have e8_10 := (e8.trans e9).trans e10
+      have e9_10 := e9.trans e10
+      have hact10 : enable.denote a10 = 1 := (e1_10.polynomial he).trans hact
+      have hlen10 : lenField.denote a10 = (len : F) := (e4_10.polynomial bv2).trans hlenEq2
+      have hts10 : lRes.nextTs.denote a10 = (t1 : F) := (e4_10.polynomial bt2).trans (hts2 rfl)
+      have hIz10 : a10 isZeroVar = izVal := (e5_10.agree isZeroVar bIz).trans haIz
+      have hNe10 : a10 nonEmptyVar = neVal := (e6_10.agree nonEmptyVar bNe).trans haNe
+      have hInv10 : a10 invLenVar = invVal := (e7_10.agree invLenVar bInv).trans haInv
+      have hBase10 : a10 baseVar = baseVal := (e8_10.agree baseVar bBase).trans haBase
+      have hTA10 : a10 tAfterVar = tAVal := (e9_10.agree tAfterVar bTA).trans haTA
+      have bIz10 : isZeroVar < s10.nextVar := lt_of_lt_of_le bIz e5_10.increase
+      have bNe10 : nonEmptyVar < s10.nextVar := lt_of_lt_of_le bNe e6_10.increase
+      have bInv10 : invLenVar < s10.nextVar := lt_of_lt_of_le bInv e7_10.increase
+      have bBase10 : baseVar < s10.nextVar := lt_of_lt_of_le bBase e8_10.increase
+      have bTA10 : tAfterVar < s10.nextVar := lt_of_lt_of_le bTA e9_10.increase
+      have e11 := Compiler.boolean_complete h11 e10.layout e10.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz10])
+        (by change a10 isZeroVar = 0 ∨ a10 isZeroVar = 1
+            rw [hIz10]; by_cases h0 : len = 0 <;> simp [izVal, h0])
+      have e12 := Compiler.guarded_complete h12 e11.layout e11.valid
+        ((e1_10.trans e11).bound he)
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bIz10 e11.increase, (e4_10.trans e11).bound bv2])
+        (Or.inr (by
+          change a10 isZeroVar * lenField.denote a10 = 0
+          rw [hIz10, hlen10]; by_cases h0 : len = 0 <;> simp [izVal, h0]))
+      have e13 := Compiler.constrain_complete h13 e12.layout e12.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bNe10 (e11.trans e12).increase,
+          (e1_10.trans (e11.trans e12)).bound he,
+          lt_of_lt_of_le bIz10 (e11.trans e12).increase])
+        (by change a10 nonEmptyVar - enable.denote a10 * (1 - a10 isZeroVar) = 0
+            rw [hNe10, hact10, hIz10]; by_cases h0 : len = 0 <;> simp [izVal, neVal, h0])
+      have e14 := Compiler.boolean_complete h14 e13.layout e13.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bNe10 ((e11.trans e12).trans e13).increase])
+        (by change a10 nonEmptyVar = 0 ∨ a10 nonEmptyVar = 1
+            rw [hNe10]; by_cases h0 : len = 0 <;> simp [neVal, h0])
+      have e11_14 := ((e11.trans e12).trans e13).trans e14
+      have e15 := Compiler.constrain_complete h15 e14.layout e14.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bNe10 e11_14.increase, (e4_10.trans e11_14).bound bv2,
+          lt_of_lt_of_le bInv10 e11_14.increase])
+        (by change a10 nonEmptyVar * (1 - lenField.denote a10 * a10 invLenVar) = 0
+            rw [hNe10, hlen10, hInv10]
+            by_cases h0 : len = 0
+            · simp [neVal, h0]
+            · have hneF : (len : F) ≠ 0 := fun hz => h0 (hSmall len hlenB hz)
+              simp [neVal, invVal, h0, mul_inv_cancel₀ hneF])
+      have e11_15 := e11_14.trans e15
+      have e16 := Compiler.constrain_complete h16 e15.layout e15.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          (e1_10.trans e11_15).bound he, lt_of_lt_of_le bNe10 e11_15.increase,
+          lt_of_lt_of_le bBase10 e11_15.increase])
+        (by change (enable.denote a10 - a10 nonEmptyVar) * a10 baseVar = 0
+            rw [hact10, hNe10, hBase10]; by_cases h0 : len = 0 <;> simp [neVal, baseVal, h0])
+      have e11_16 := e11_15.trans e16
+      have e17 := Compiler.constrain_complete h17 e16.layout e16.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          (e1_10.trans e11_16).bound he, lt_of_lt_of_le bNe10 e11_16.increase,
+          lt_of_lt_of_le bTA10 e11_16.increase, (e4_10.trans e11_16).bound bt2])
+        (by change (enable.denote a10 - a10 nonEmptyVar) *
+              (a10 tAfterVar - lRes.nextTs.denote a10) = 0
+            rw [hact10, hNe10, hTA10, hts10]
+            by_cases h0 : len = 0 <;> simp [neVal, tAVal, h0])
+      have e11_17 := e11_16.trans e17
+      have e18' := Compiler.constrain_complete h18 e17.layout e17.valid
+        (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bNe10 e11_17.increase, lt_of_lt_of_le bTA10 e11_17.increase,
+          (e4_10.trans e11_17).bound bt2, (e4_10.trans e11_17).bound bv2])
+        (by change a10 nonEmptyVar * (a10 tAfterVar - lRes.nextTs.denote a10 - lenField.denote a10) = 0
+            rw [hTA10, hts10, hlen10]; simp [tAVal])
+      have e11_18 := e11_17.trans e18'
+      have hdec1_10 := (e2.trans e4_10).decoded_value bv1 hdec1
+      let op : SliceInitOp F := SliceInitOp.mk iRes.value.words.length lRes.nextTs lenField
+        iRes.value (.var baseVar) (.var tAfterVar) (.var nonEmptyVar)
+      have hopB : op.inBounds s18.nextVar = true := by
+        simp [op, SliceInitOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          (e4_10.trans e11_18).bound bt2, (e4_10.trans e11_18).bound bv2,
+          lt_of_lt_of_le bBase10 e11_18.increase, lt_of_lt_of_le bTA10 e11_18.increase,
+          lt_of_lt_of_le bNe10 e11_18.increase, List.all_eq_true]
+        exact bv1.mono ((e2.trans e4_10).trans e11_18).increase
+      have e19' := Compiler.emitSliceInit_complete h19 e18'.layout e18'.valid hopB (fun _ => trivial)
+      have e11_19 := e11_18.trans e19'
+      have e4_19 := e4_10.trans e11_19
+      have e2_19 := e2.trans e4_19
+      obtain ⟨hwInitTy, hwInitWf, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+      have hcn := Compiler.layout_checkNames hlay1
+      have hinTy : initVal.type = iRes.value.type := by simpa [mapDualAddress_type] using hwInitTy
+      have hinWf : initVal.wellFormed program.enums = true := by
+        simpa [mapDualAddress_wellFormed] using hwInitWf
+      have hm1 := ActiveEventsBounded.mono_agree e2_19.increase e2_19.agree hEvB1
+      have hm2 := ActiveEventsBounded.mono_agree e4_19.increase e4_19.agree hEvB2
+      have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+        (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2) him.1 hlm.1 him.2.2.1 hlm.2.2.1
+      have hEvSlice : ActiveEventsBounded s19.nextVar a10 [.sliceInit op] := by
+        simpa [ActiveEventsBounded, ActiveEventBounded] using
+          SliceInitOp.inBounds_mono e19'.increase hopB
+      have trSlice : ExprTrace system rom heapAddr ramAddr finalRam a10 [.sliceInit op]
+          midRam (midRam ++ List.replicate len initVal) t1 (t1 + len)
+          rts1 (rts1 ++ (List.range len).map (fun k => t1 + k)) := by
+        by_cases h0 : len = 0
+        · subst h0
+          have hne0 : op.enable.denote a10 = 0 := by
+            change a10 nonEmptyVar = 0; simp [hNe10, neVal]
+          simpa using (ExprTrace.empty (system := system) (rom := rom) (heapAddr := heapAddr)
+            (ramAddr := ramAddr) (finalRam := finalRam) (a := a10) (ram := midRam)
+            (t := t1) (rts := rts1)).of_events_eq
+            (by simp [activeFnCallsOf, MutEvent.activeEvents_cons, MutEvent.activeEventsOf, hne0])
+            (by simp [MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf])
+            (by simp [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf, hne0])
+        · have hpos : 1 ≤ len := by omega
+          have hencInit : (mapDualAddress heapAddr ramAddr initVal).encode system.enums =
+              some (iRes.value.map (ArithExpr.denote a10)) := by
+            rw [henums]; exact decode_encode_roundtrip hdecls hdec1_10
+          have hrts1Len : rts1.length = midRam.length := by
+            have ⟨h1l, h1lt⟩ := hinit.rts_inv (htS rfl).2.1 (htS rfl).2.2
+            exact (hlenE.rts_inv h1l h1lt).1
+          have hcellsFin : ∀ k < len,
+              (finalRam[midRam.length + k]?).map MutValue.type = some initVal.type := by
+            intro k hk
+            have hlt : midRam.length + k < (midRam ++ List.replicate len initVal).length := by
+              simp; omega
+            rw [hRPres.2 (midRam.length + k) hlt]
+            rw [List.getElem?_append_right (Nat.le_add_right _ _)]
+            simp [hk]
+          have hContig : ∀ k < len,
+              ramAddr (midRam.length + k) = ramAddr midRam.length + (k : F) :=
+            hRamContig initVal.type midRam.length len hcellsFin
+          have henOp : op.enable.denote a10 ≠ 0 := by
+            change a10 nonEmptyVar ≠ 0; simp [hNe10, neVal, h0]
+          have hcallOp : op.toSliceInitCall a10 =
+              { width := (iRes.value.map (ArithExpr.denote a10)).words.length
+                tStart := (t1 : F)
+                len := (len : F)
+                init := (iRes.value.map (ArithExpr.denote a10)).words
+                base := ramAddr midRam.length
+                tOut := (t1 : F) + (len : F) } := by
+            simp [op, SliceInitOp.toSliceInitCall, MutWireValue.map, ArithExpr.denote,
+              Scalar.Circuit.ArithExpr.denote, hts10, hlen10, hBase10, baseVal, hTA10, tAVal, h0,
+              Nat.cast_add]
+          exact ExprTrace.single_allocSlice (system := system) (rom := rom)
+            hpos hlenB hrts1Len hRPres hRamInjSys hContig hencInit henOp hcallOp
+      have trAll := tr12.append trSlice (him.1.trans hlm.1) (Nat.le_add_right t1 len)
+        (him.2.2.1.trans hlm.2.2.1) (by simp)
+      refine ⟨a10, e1_10.trans e11_19,
+        Compiler.bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bBase10 e11_19.increase], e4_19.bound bv2⟩,
+        by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+          lt_of_lt_of_le bTA10 e11_19.increase],
+        ?_, fun _ => hTA10, (hm1.1.append hm2.1).append hEvSlice,
+        ⟨trAll⟩, hHW2, MutRam.wellFormed_append_replicate hRW2 hinWf⟩
+      simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+        Scalar.Circuit.ArithExpr.denote, hBase10, hlen10, mapDualAddress, hinTy]
+      have hbaseEq : baseVal = if len = 0 then 0 else ramAddr (if len = 0 then 0 else midRam.length) := by
+        by_cases h0 : len = 0 <;> simp [baseVal, h0]
+      rw [hbaseEq]
+      exact Compiler.decode_mutSlice hcn _ (len : F)
+  · -- sliceLen
+    intro locals sliceExpr before t rts after t' rts' target base len hslice ihS
+      function isMutable cLoc enable curTs res b0 a0 init
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
+    simp only [Compiler.lowerExpr] at hlow
+    obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
+    rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+    cases ty with
+    | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+    | mutSlice target' =>
+        cases ws with
+        | nil => simp at r1
+        | cons baseE ws => cases ws with
+          | nil => simp at r1
+          | cons lenE ws => cases ws with
+            | cons => simp at r1
+            | nil =>
+                obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [] using r1)
+                obtain ⟨a, ext, bv, bt, hdec, hts', hEvB, htr, hHW', hRW'⟩ :=
+                  ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                    hHSub hRPres hLP hHP hRP htS htB
+                have hsliceEq := Compiler.mutSlice_decoded_eq hdec
+                simp only [mapDualAddress] at hsliceEq
+                have hlenEq := (MutValue.mutSlice.inj hsliceEq).2.2
+                refine ⟨a, ext, Compiler.bounded_field.mpr (bv lenE (by simp)), bt,
+                  ?_, hts', hEvB, htr, hHW', hRW'⟩
+                simp only [Compiler.MutWireValue.map_field, ← hlenEq, mapDualAddress]
+                exact Compiler.decode_field program.enums (len : F)
+  · -- sliceRead
+    intro locals sliceExpr before t rts mid tm rtsm idxExpr after t1 rts1 sVal target base len
+      idx prevTs hslice hidx hidxB hIn hget hty htsAt htsLt ihS ihI
+      function isMutable cLoc enable curTs res b0 a0 init
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
+    simp only [Compiler.lowerExpr] at hlow
+    split at hlow
+    · simp at hlow
+    · rename_i hm
+      have hmut : isMutable = true := by simpa using hm
+      subst hmut
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
+      rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target' =>
+          cases ws with
+          | nil => simp at r1
+          | cons baseE ws => cases ws with
+            | nil => simp at r1
+            | cons lenE ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  dsimp only at r1
+                  obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                  obtain ⟨idxE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                  obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                  obtain ⟨⟨⟩, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                  obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                  obtain ⟨val, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                  obtain ⟨tPrev, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                  obtain ⟨l0, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                  obtain ⟨l1, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                  obtain ⟨l2, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                  obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                  obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                  obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                  obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                  obtain ⟨⟨⟩, s15, h15, fin⟩ := Compiler.bind_ok.mp r14
+                  obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                  have hsm := hslice.mono
+                  have him := hidx.mono
+                  have hMidPres := him.2.2.trans hRPres
+                  obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                    exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                  have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                    (hVal1S.mono him.2.2).mono hRPres
+                  simp only [valueSlicesValid_mutSlice] at hSliceFin
+                  obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                  obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
+                    ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                      (him.2.1.trans hHSub) hMidPres hLP hHP hRP htS (him.1.trans (Nat.le_of_succ_le htB))
+                  obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hslice.toExact hLP hHP hRP hMidPres
+                  have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                  simp only [mapDualAddress] at hsliceEq
+                  rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                  have hne0 : len ≠ 0 := by omega
+                  simp only [hne0, ↓reduceIte] at hbaseEq
+                  have htMid : true = true → ts1.denote a1 = (tm : F) ∧
+                      rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun _ => by
+                    have ⟨hrl, hrlLt⟩ := hslice.rts_inv (htS rfl).2.1 (htS rfl).2.2
+                    exact ⟨hts1 rfl, hrl, hrlLt⟩
+                  obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
+                    ihI h2 e1.layout e1.valid
+                      (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                      (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                      hHSub hRPres hLP hHmP hRmP htMid (Nat.le_of_succ_le htB)
+                  rw [hidxVal, Compiler.bounded_field] at bv2
+                  rw [hidxVal] at hdec2
+                  have hidxEq2 : idxE.denote a2 = (idx : F) := by
+                    have h2f : ((MutWireValue.field idxE).map (ArithExpr.denote a2)).decode program.enums =
+                        some (.field (idxE.denote a2)) := by
+                      rw [Compiler.MutWireValue.map_field]
+                      exact Compiler.decode_field program.enums (idxE.denote a2)
+                    exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                  have e12 := e1.trans e2
+                  obtain ⟨a4, e4⟩ := Compiler.emitRange48_active h4 e2.layout e2.valid
+                    (e12.bound he) bv2 ((e12.polynomial he).trans hact) hidxEq2 hidxB
+                  have e14 := e12.trans e4
+                  have hremB : (ArithExpr.sub (.sub lenE (.const 1)) idxE).inBounds s4.nextVar = true := by
+                    simp [Scalar.Circuit.ArithExpr.inBounds,
+                      (e2.trans e4).bound (bv1 lenE (by simp)), e4.bound bv2]
+                  have hremEq : (ArithExpr.sub (.sub lenE (.const 1)) idxE).denote a4 =
+                      ((len - 1 - idx : Nat) : F) := by
+                    change lenE.denote a4 - 1 - idxE.denote a4 = _
+                    rw [(e2.trans e4).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                      (e4.polynomial bv2).trans hidxEq2]
+                    have hnat : len = (len - 1 - idx) + 1 + idx := by omega
+                    have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                    push_cast at hcast
+                    linear_combination hcast
+                  obtain ⟨a5, e5⟩ := Compiler.emitRange48_active h5 e4.layout e4.valid
+                    (e14.bound he) hremB ((e14.polynomial he).trans hact) hremEq
+                    (by unfold sliceBound at hlenLt; omega)
+                  have e15 := e14.trans e5
+                  have hvalWf : sVal.wellFormed program.enums = true :=
+                    hRW2 sVal (List.mem_of_getElem? hget)
+                  obtain ⟨a6, e6, bval, hvalDec⟩ := Compiler.freshValue_decoded_complete
+                    hdecls htags h6 e5.layout e5.valid (mapDualAddress heapAddr ramAddr sVal)
+                    (by simp [mapDualAddress_type, hty])
+                    (by simp [mapDualAddress_wellFormed, hvalWf])
+                  have hvalDecSym : ((val.map ArithExpr.var).map (ArithExpr.denote a6)).decode
+                      program.enums = some (mapDualAddress heapAddr ramAddr sVal) := by
+                    rw [symOfVars_denote']; exact hvalDec
+                  have e16 := e15.trans e6
+                  have e46 := (e4.trans e5).trans e6
+                  obtain ⟨a14, e7_14, btP, htPVal⟩ := Compiler.tsCheckBlock_active htags
+                    h7 h8 h9 h10 h11 h12 h13 h14 e6.layout e6.valid (e16.bound he)
+                    (e46.bound bt2) bval ((e16.polynomial he).trans hact) hvalDecSym
+                    ((e46.polynomial bt2).trans (hts2 rfl)) htsLt (by omega)
+                  have e1_14 := e16.trans e7_14
+                  have e4_14 := e46.trans e7_14
+                  have e2_14 := e2.trans e4_14
+                  have hts14 : iRes.nextTs.denote a14 = (t1 : F) :=
+                    (e4_14.polynomial bt2).trans (hts2 rfl)
+                  have haddr14 : baseE.denote a14 + idxE.denote a14 = ramAddr (base + idx) := by
+                    rw [(e2_14.polynomial (bv1 baseE (by simp))), ← hbaseEq,
+                      (e4_14.polynomial bv2).trans hidxEq2]
+                    exact (hRamContig target base len hcellsFin idx hIn).symm
+                  have hvalDec14 := e7_14.decoded_value bval hvalDecSym
+                  let op : RamOp F := RamOp.mk .read val.words.length (.add baseE idxE) (.var tPrev)
+                    iRes.nextTs (val.map ArithExpr.var) (val.map ArithExpr.var) enable
+                  have hopB : op.inBounds s14.nextVar = true := by
+                    simp [op, RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      e2_14.bound (bv1 baseE (by simp)), e4_14.bound bv2, btP, e4_14.bound bt2,
+                      e1_14.bound he, List.all_eq_true]
+                    intro v hv'
+                    have h := (bval.mono e7_14.increase) (.var v) (by simp [hv'])
+                    simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                  have e15' := Compiler.emitRamOp_complete h15 e7_14.layout e7_14.valid hopB
+                    (fun _ => trivial)
+                  have hencVal : (mapDualAddress heapAddr ramAddr sVal).encode system.enums =
+                      some ((val.map ArithExpr.var).map (ArithExpr.denote a14)) := by
+                    rw [henums]; exact decode_encode_roundtrip hdecls hvalDec14
+                  have hrts1Len : rts1.length = after.2.length := by
+                    have ⟨h1l, h1lt⟩ := hslice.rts_inv (htS rfl).2.1 (htS rfl).2.2
+                    exact (hidx.rts_inv h1l h1lt).1
+                  have henOp : op.enable.denote a14 = 1 := (e1_14.polynomial he).trans hact
+                  have hevalOp : op.eval a14 = ⟨.read,
+                      ((val.map ArithExpr.var).map (ArithExpr.denote a14)).words.length,
+                      ramAddr (base + idx), (prevTs : F), (t1 : F),
+                      (val.map ArithExpr.var).map (ArithExpr.denote a14),
+                      (val.map ArithExpr.var).map (ArithExpr.denote a14)⟩ := by
+                    simp [op, RamOp.eval, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+                      haddr14, htPVal, hts14]
+                  have trRead := ExprTrace.single_read (system := system) (rom := rom)
+                    hrts1Len hRPres hRamInjSys hget htsAt hencVal henOp hevalOp
+                  have e4_15 := e4_14.trans e15'
+                  have e2_15 := e2_14.trans e15'
+                  have hm1 := ActiveEventsBounded.mono_agree e2_15.increase e2_15.agree hEvB1
+                  have hm2 := ActiveEventsBounded.mono_agree e4_15.increase e4_15.agree hEvB2
+                  have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                    (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2) hsm.1 him.1 hsm.2.2.1 him.2.2.1
+                  have trAll := tr12.append trRead (hsm.1.trans him.1) (Nat.le_succ t1)
+                    (hsm.2.2.1.trans him.2.2.1) le_rfl
+                  have hEvRead : ActiveEventsBounded s15.nextVar a14 [.ram op] := by
+                    simpa [ActiveEventsBounded, ActiveEventBounded] using
+                      RamOp.inBounds_mono e15'.increase hopB
+                  refine ⟨a14, e1_14.trans e15', bval.mono (e7_14.trans e15').increase,
+                    by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, e4_15.bound bt2],
+                    hvalDec14, ?_, (hm1.1.append hm2.1).append hEvRead,
+                    ⟨trAll⟩, hHW2, hRW2⟩
+                  intro _
+                  change iRes.nextTs.denote a14 + 1 = ((t1 + 1 : Nat) : F)
+                  rw [hts14]; push_cast; rfl
+  · -- sliceWrite
+    intro locals sliceExpr before t rts mid1 t1 rts1 idxExpr mid2 t2 rts2 valExpr newVal
+      afterW t3 rts3 target base len idx prevTs existing
+      hslice hidx hval hidxB hIn hcell hexTy hvalTy htsAt htsLt ihS ihI ihV
+      function isMutable cLoc enable curTs res b0 a0 init
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
+    simp only [Compiler.lowerExpr] at hlow
+    split at hlow
+    · simp at hlow
+    · rename_i hm
+      have hmut : isMutable = true := by simpa using hm
+      subst hmut
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
+      rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target' =>
+          cases ws with
+          | nil => simp at r1
+          | cons baseE ws => cases ws with
+            | nil => simp at r1
+            | cons lenE ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  dsimp only at r1
+                  obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                  obtain ⟨idxE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                  obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                  obtain ⟨vRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                  split at r4
+                  · simp at r4
+                  · obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                    obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                    obtain ⟨oldValV, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                    obtain ⟨tPrev, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                    obtain ⟨l0, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                    obtain ⟨l1, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                    obtain ⟨l2, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                    obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                    obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                    have hsm := hslice.mono
+                    have him := hidx.mono
+                    have hvm := hval.mono
+                    have hSetPres := MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm)
+                    have hAfterPres := hSetPres.trans hRPres
+                    have hMid2Pres := hvm.2.2.trans hAfterPres
+                    have hMid1Pres := him.2.2.trans hMid2Pres
+                    obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                      exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                    obtain ⟨hTP2, _, hHeap2S, hRam2S⟩ :=
+                      exactEvalExpr_preserves_slicesValid hidx.toExact (hEnvS.mono hTP1) hHeap1S hRam1S
+                    have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                      ((hVal1S.mono him.2.2).mono hvm.2.2).mono hAfterPres
+                    simp only [valueSlicesValid_mutSlice] at hSliceFin
+                    obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                    obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
+                      ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                        ((him.2.1.trans hvm.2.1).trans hHSub) hMid1Pres hLP hHP hRP htS
+                        ((him.1.trans hvm.1).trans (Nat.le_of_succ_le htB))
+                    obtain ⟨_, hHm1P, hRm1P⟩ :=
+                      exactEvalExpr_mutPtrsTyped hslice.toExact hLP hHP hRP hMid1Pres
+                    have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                    simp only [mapDualAddress] at hsliceEq
+                    rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                    have hne0 : len ≠ 0 := by omega
+                    simp only [hne0, ↓reduceIte] at hbaseEq
+                    have htMid1 : true = true → ts1.denote a1 = (t1 : F) ∧
+                        rts1.length = mid1.2.length ∧ ∀ x ∈ rts1, x < t1 := fun _ => by
+                      have ⟨hrl, hrlLt⟩ := hslice.rts_inv (htS rfl).2.1 (htS rfl).2.2
+                      exact ⟨hts1 rfl, hrl, hrlLt⟩
+                    obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
+                      ihI h2 e1.layout e1.valid
+                        (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                        (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                        (hvm.2.1.trans hHSub) hMid2Pres hLP hHm1P hRm1P htMid1
+                        (hvm.1.trans (Nat.le_of_succ_le htB))
+                    obtain ⟨_, hHm2P, hRm2P⟩ :=
+                      exactEvalExpr_mutPtrsTyped hidx.toExact hLP hHm1P hRm1P hMid2Pres
+                    rw [hidxVal, Compiler.bounded_field] at bv2
+                    rw [hidxVal] at hdec2
+                    have hidxEq2 : idxE.denote a2 = (idx : F) := by
+                      have h2f : ((MutWireValue.field idxE).map (ArithExpr.denote a2)).decode program.enums =
+                          some (.field (idxE.denote a2)) := by
+                        rw [Compiler.MutWireValue.map_field]
+                        exact Compiler.decode_field program.enums (idxE.denote a2)
+                      exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                    have e12 := e1.trans e2
+                    have htMid2 : true = true → iRes.nextTs.denote a2 = (t2 : F) ∧
+                        rts2.length = mid2.2.length ∧ ∀ x ∈ rts2, x < t2 := fun _ => by
+                      have ⟨h1l, h1lt⟩ := hslice.rts_inv (htS rfl).2.1 (htS rfl).2.2
+                      have ⟨h2l, h2lt⟩ := hidx.rts_inv h1l h1lt
+                      exact ⟨hts2 rfl, h2l, h2lt⟩
+                    obtain ⟨a4, e4, bv4, bt4, hdec4, hts4, hEvB4, ⟨tr4⟩, hHW3, hRW3⟩ :=
+                      ihV h4 e2.layout e2.valid
+                        (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hact)
+                        (e12.environment hlb hdecLoc) hHW2 hRW2 (hEnvS.mono (hTP1.trans hTP2))
+                        hHeap2S hRam2S hHSub hAfterPres hLP hHm2P hRm2P htMid2
+                        (Nat.le_of_succ_le htB)
+                    have e14 := e12.trans e4
+                    obtain ⟨a5, e5⟩ := Compiler.emitRange48_active h5 e4.layout e4.valid
+                      (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hact)
+                      ((e4.polynomial bv2).trans hidxEq2) hidxB
+                    have e15 := e14.trans e5
+                    have hremB : (ArithExpr.sub (.sub lenE (.const 1)) idxE).inBounds s5.nextVar = true := by
+                      simp [Scalar.Circuit.ArithExpr.inBounds,
+                        ((e2.trans e4).trans e5).bound (bv1 lenE (by simp)),
+                        (e4.trans e5).bound bv2]
+                    have hremEq : (ArithExpr.sub (.sub lenE (.const 1)) idxE).denote a5 =
+                        ((len - 1 - idx : Nat) : F) := by
+                      change lenE.denote a5 - 1 - idxE.denote a5 = _
+                      rw [((e2.trans e4).trans e5).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                        ((e4.trans e5).polynomial bv2).trans hidxEq2]
+                      have hnat : len = (len - 1 - idx) + 1 + idx := by omega
+                      have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                      push_cast at hcast
+                      linear_combination hcast
+                    obtain ⟨a6, e6⟩ := Compiler.emitRange48_active h6 e5.layout e5.valid
+                      (e15.bound he) hremB ((e15.polynomial he).trans hact) hremEq
+                      (by unfold sliceBound at hlenLt; omega)
+                    have e16 := e15.trans e6
+                    have holdWf : existing.wellFormed program.enums = true :=
+                      hRW3 existing (List.mem_of_getElem? hcell)
+                    obtain ⟨a7, e7, bold, holdDec⟩ := Compiler.freshValue_decoded_complete
+                      hdecls htags h7 e6.layout e6.valid (mapDualAddress heapAddr ramAddr existing)
+                      (by simp [mapDualAddress_type, hexTy])
+                      (by simp [mapDualAddress_wellFormed, holdWf])
+                    have holdDecSym : ((oldValV.map ArithExpr.var).map (ArithExpr.denote a7)).decode
+                        program.enums = some (mapDualAddress heapAddr ramAddr existing) := by
+                      rw [symOfVars_denote']; exact holdDec
+                    have e17 := e16.trans e7
+                    have e57 := (e5.trans e6).trans e7
+                    obtain ⟨a15, e8_15, btP, htPVal⟩ := Compiler.tsCheckBlock_active htags
+                      h8 h9 h10 h11 h12 h13 h14 h15 e7.layout e7.valid (e17.bound he)
+                      (e57.bound bt4) (bv4.mono e57.increase) ((e17.polynomial he).trans hact)
+                      (e57.decoded_value bv4 hdec4) ((e57.polynomial bt4).trans (hts4 rfl))
+                      htsLt (by omega)
+                    have e1_15 := e17.trans e8_15
+                    have e5_15 := e57.trans e8_15
+                    have e4_15 := e4.trans e5_15
+                    have e2_15 := e2.trans e4_15
+                    have hts15 : vRes.nextTs.denote a15 = (t3 : F) :=
+                      (e5_15.polynomial bt4).trans (hts4 rfl)
+                    have haddr15 : baseE.denote a15 + idxE.denote a15 = ramAddr (base + idx) := by
+                      rw [e2_15.polynomial (bv1 baseE (by simp)), ← hbaseEq,
+                        (e4_15.polynomial bv2).trans hidxEq2]
+                      exact (hRamContig target base len hcellsFin idx hIn).symm
+                    have hnewDec15 := e5_15.decoded_value bv4 hdec4
+                    have holdDec15 := e8_15.decoded_value bold holdDecSym
+                    let op : RamOp F := RamOp.mk .write vRes.value.words.length (.add baseE idxE)
+                      (.var tPrev) vRes.nextTs (oldValV.map ArithExpr.var) vRes.value enable
+                    have hopB : op.inBounds s15.nextVar = true := by
+                      simp [op, RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                        e2_15.bound (bv1 baseE (by simp)), e4_15.bound bv2, btP, e5_15.bound bt4,
+                        e1_15.bound he, List.all_eq_true]
+                      refine ⟨fun v hv' => ?_, bv4.mono e5_15.increase⟩
+                      have h := (bold.mono e8_15.increase) (.var v) (by simp [hv'])
+                      simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                    have e16' := Compiler.emitRamOp_complete h16 e8_15.layout e8_15.valid hopB
+                      (fun _ => trivial)
+                    have hnewWf : newVal.wellFormed program.enums = true := by
+                      have := (MutWireValue.decode_spec hdec4).2.1
+                      simpa [mapDualAddress_wellFormed] using this
+                    have hencOld : (mapDualAddress heapAddr ramAddr existing).encode system.enums =
+                        some ((oldValV.map ArithExpr.var).map (ArithExpr.denote a15)) := by
+                      rw [henums]; exact decode_encode_roundtrip hdecls holdDec15
+                    have hencNew : (mapDualAddress heapAddr ramAddr newVal).encode system.enums =
+                        some (vRes.value.map (ArithExpr.denote a15)) := by
+                      rw [henums]; exact decode_encode_roundtrip hdecls hnewDec15
+                    have hrts3Len : rts3.length = afterW.2.length := by
+                      have ⟨h1l, h1lt⟩ := hslice.rts_inv (htS rfl).2.1 (htS rfl).2.2
+                      have ⟨h2l, h2lt⟩ := hidx.rts_inv h1l h1lt
+                      exact (hval.rts_inv h2l h2lt).1
+                    have henOp : op.enable.denote a15 = 1 := (e1_15.polynomial he).trans hact
+                    have hevalOp : op.eval a15 = ⟨.write,
+                        (vRes.value.map (ArithExpr.denote a15)).words.length,
+                        ramAddr (base + idx), (prevTs : F), (t3 : F),
+                        (oldValV.map ArithExpr.var).map (ArithExpr.denote a15),
+                        vRes.value.map (ArithExpr.denote a15)⟩ := by
+                      simp [op, RamOp.eval, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+                        haddr15, htPVal, hts15]
+                    have trWrite := ExprTrace.single_write (system := system) (rom := rom)
+                      hrts3Len hAfterPres hRamInjSys hcell (hvalTy.trans hexTy.symm)
+                      htsAt hencOld hencNew henOp hevalOp
+                    have e5_16 := e5_15.trans e16'
+                    have e4_16 := e4_15.trans e16'
+                    have e2_16 := e2_15.trans e16'
+                    have hm1 := ActiveEventsBounded.mono_agree e2_16.increase e2_16.agree hEvB1
+                    have hm2 := ActiveEventsBounded.mono_agree e4_16.increase e4_16.agree hEvB2
+                    have hm4 := ActiveEventsBounded.mono_agree e5_16.increase e5_16.agree hEvB4
+                    have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                      (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2) hsm.1 him.1 hsm.2.2.1 him.2.2.1
+                    have tr124 := tr12.append (tr4.of_events_eq hm4.2.1 hm4.2.2.1 hm4.2.2.2)
+                      (hsm.1.trans him.1) hvm.1 (hsm.2.2.1.trans him.2.2.1) hvm.2.2.1
+                    have trAll := tr124.append trWrite
+                      ((hsm.1.trans him.1).trans hvm.1) (Nat.le_succ t3)
+                      ((hsm.2.2.1.trans him.2.2.1).trans hvm.2.2.1) (by simp)
+                    have hEvWrite : ActiveEventsBounded s16.nextVar a15 [.ram op] := by
+                      simpa [ActiveEventsBounded, ActiveEventBounded] using
+                        RamOp.inBounds_mono e16'.increase hopB
+                    refine ⟨a15, e1_15.trans e16', Compiler.bounded_tuple.mpr (by simp),
+                      by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, e5_16.bound bt4],
+                      by simpa only [Compiler.MutWireValue.map_tuple, List.map_nil,
+                        mapDualAddress] using Compiler.decode_tuple hdecls htags .nil,
+                      ?_, ((hm1.1.append hm2.1).append hm4.1).append hEvWrite,
+                      ⟨trAll⟩, hHW3, MutRam.wellFormed_set hRW3 hnewWf⟩
+                    intro _
+                    change vRes.nextTs.denote a15 + 1 = ((t3 + 1 : Nat) : F)
+                    rw [hts15]; push_cast; rfl
+  · -- sliceSub
+    intro locals sliceExpr before t rts mid1 t1 rts1 startExpr mid2 t2 rts2 lenExpr after t3 rts3
+      target base len startNat newLenNat hslice hstart hnewLen hstB hnlB hIn ihS ihSt ihNl
+      function isMutable cLoc enable curTs res b0 a0 init
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
+    simp only [Compiler.lowerExpr] at hlow
+    obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
+    rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+    cases ty with
+    | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+    | mutSlice target' =>
+        cases ws with
+        | nil => simp at r1
+        | cons baseE ws => cases ws with
+          | nil => simp at r1
+          | cons lenE ws => cases ws with
+            | cons => simp at r1
+            | nil =>
+                dsimp only at r1
+                obtain ⟨stRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                obtain ⟨startE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                obtain ⟨hstVal, rfl⟩ := Compiler.asField_ok h3
+                obtain ⟨nlRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                obtain ⟨newLenE, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                obtain ⟨hnlVal, rfl⟩ := Compiler.asField_ok h5
+                obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                obtain ⟨⟨⟩, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                obtain ⟨⟨⟩, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                obtain ⟨isZeroVar, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                obtain ⟨invNewVar, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                obtain ⟨outBaseVar, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                have hsm := hslice.mono
+                have hstm := hstart.mono
+                have hnlm := hnewLen.mono
+                have hMid2Pres := hnlm.2.2.trans hRPres
+                have hMid1Pres := hstm.2.2.trans hMid2Pres
+                obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                  exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                obtain ⟨hTP2, _, hHeap2S, hRam2S⟩ :=
+                  exactEvalExpr_preserves_slicesValid hstart.toExact (hEnvS.mono hTP1) hHeap1S hRam1S
+                have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                  ((hVal1S.mono hstm.2.2).mono hnlm.2.2).mono hRPres
+                simp only [valueSlicesValid_mutSlice] at hSliceFin
+                obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
+                  ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+                    ((hstm.2.1.trans hnlm.2.1).trans hHSub) hMid1Pres hLP hHP hRP htS
+                    ((hstm.1.trans hnlm.1).trans htB)
+                obtain ⟨_, hHm1P, hRm1P⟩ :=
+                  exactEvalExpr_mutPtrsTyped hslice.toExact hLP hHP hRP hMid1Pres
+                have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                simp only [mapDualAddress] at hsliceEq
+                rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                have htMid1 : isMutable = true → ts1.denote a1 = (t1 : F) ∧
+                    rts1.length = mid1.2.length ∧ ∀ x ∈ rts1, x < t1 := fun hmut => by
+                  have ⟨hrl, hrlLt⟩ := hslice.rts_inv (htS hmut).2.1 (htS hmut).2.2
+                  exact ⟨hts1 hmut, hrl, hrlLt⟩
+                obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
+                  ihSt h2 e1.layout e1.valid
+                    (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                    (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                    (hnlm.2.1.trans hHSub) hMid2Pres hLP hHm1P hRm1P htMid1 (hnlm.1.trans htB)
+                obtain ⟨_, hHm2P, hRm2P⟩ :=
+                  exactEvalExpr_mutPtrsTyped hstart.toExact hLP hHm1P hRm1P hMid2Pres
+                rw [hstVal, Compiler.bounded_field] at bv2
+                rw [hstVal] at hdec2
+                have hstEq2 : startE.denote a2 = (startNat : F) := by
+                  have h2f : ((MutWireValue.field startE).map (ArithExpr.denote a2)).decode program.enums =
+                      some (.field (startE.denote a2)) := by
+                    rw [Compiler.MutWireValue.map_field]
+                    exact Compiler.decode_field program.enums (startE.denote a2)
+                  exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                have e12 := e1.trans e2
+                have htMid2 : isMutable = true → stRes.nextTs.denote a2 = (t2 : F) ∧
+                    rts2.length = mid2.2.length ∧ ∀ x ∈ rts2, x < t2 := fun hmut => by
+                  have ⟨h1l, h1lt⟩ := hslice.rts_inv (htS hmut).2.1 (htS hmut).2.2
+                  have ⟨h2l, h2lt⟩ := hstart.rts_inv h1l h1lt
+                  exact ⟨hts2 hmut, h2l, h2lt⟩
+                obtain ⟨a4, e4, bv4, bt4, hdec4, hts4, hEvB4, ⟨tr4⟩, hHW3, hRW3⟩ :=
+                  ihNl h4 e2.layout e2.valid
+                    (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hact)
+                    (e12.environment hlb hdecLoc) hHW2 hRW2 (hEnvS.mono (hTP1.trans hTP2))
+                    hHeap2S hRam2S hHSub hRPres hLP hHm2P hRm2P htMid2 htB
+                rw [hnlVal, Compiler.bounded_field] at bv4
+                rw [hnlVal] at hdec4
+                have hnlEq4 : newLenE.denote a4 = (newLenNat : F) := by
+                  have h4f : ((MutWireValue.field newLenE).map (ArithExpr.denote a4)).decode program.enums =
+                      some (.field (newLenE.denote a4)) := by
+                    rw [Compiler.MutWireValue.map_field]
+                    exact Compiler.decode_field program.enums (newLenE.denote a4)
+                  exact MutValue.field.inj (Option.some.inj (h4f.symm.trans (by simpa [mapDualAddress] using hdec4)))
+                have e14 := e12.trans e4
+                obtain ⟨a6, e6⟩ := Compiler.emitRange48_active h6 e4.layout e4.valid
+                  (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hact)
+                  ((e4.polynomial bv2).trans hstEq2) hstB
+                have e16 := e14.trans e6
+                obtain ⟨a7, e7⟩ := Compiler.emitRange48_active h7 e6.layout e6.valid
+                  (e16.bound he) (e6.bound bv4) ((e16.polynomial he).trans hact)
+                  ((e6.polynomial bv4).trans hnlEq4) hnlB
+                have e17 := e16.trans e7
+                have hremB : (ArithExpr.sub (.sub lenE startE) newLenE).inBounds s7.nextVar = true := by
+                  simp [Scalar.Circuit.ArithExpr.inBounds,
+                    (((e2.trans e4).trans e6).trans e7).bound (bv1 lenE (by simp)),
+                    ((e4.trans e6).trans e7).bound bv2, (e6.trans e7).bound bv4]
+                have hremEq : (ArithExpr.sub (.sub lenE startE) newLenE).denote a7 =
+                    ((len - startNat - newLenNat : Nat) : F) := by
+                  change lenE.denote a7 - startE.denote a7 - newLenE.denote a7 = _
+                  rw [(((e2.trans e4).trans e6).trans e7).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                    (((e4.trans e6).trans e7).polynomial bv2).trans hstEq2,
+                    ((e6.trans e7).polynomial bv4).trans hnlEq4]
+                  have hnat : len = (len - startNat - newLenNat) + startNat + newLenNat := by omega
+                  have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                  push_cast at hcast
+                  linear_combination hcast
+                obtain ⟨a8, e8⟩ := Compiler.emitRange48_active h8 e7.layout e7.valid
+                  (e17.bound he) hremB ((e17.polynomial he).trans hact) hremEq
+                  (by unfold sliceBound at hlenLt; omega)
+                have e18 := e17.trans e8
+                let izVal : F := if newLenNat = 0 then 1 else 0
+                let invVal : F := if newLenNat = 0 then 0 else (newLenNat : F)⁻¹
+                let outBaseVal : F := if newLenNat = 0 then 0 else ramAddr (base + startNat)
+                obtain ⟨a9, e9, bIz, haIz⟩ := Compiler.fresh_complete h9 e8.layout e8.valid izVal
+                obtain ⟨a10, e10, bInv, haInv⟩ := Compiler.fresh_complete h10 e9.layout e9.valid invVal
+                obtain ⟨a11, e11, bOut, haOut⟩ := Compiler.fresh_complete h11 e10.layout e10.valid outBaseVal
+                have e9_11 := (e9.trans e10).trans e11
+                have e1_11 := e18.trans e9_11
+                have e6_11 := ((e6.trans e7).trans e8).trans e9_11
+                have e4_11 := e4.trans e6_11
+                have e2_11 := e2.trans e4_11
+                have hIz11 : a11 isZeroVar = izVal := ((e10.trans e11).agree isZeroVar bIz).trans haIz
+                have hInv11 : a11 invNewVar = invVal := (e11.agree invNewVar bInv).trans haInv
+                have hOut11 : a11 outBaseVar = outBaseVal := haOut
+                have hst11 : startE.denote a11 = (startNat : F) := (e4_11.polynomial bv2).trans hstEq2
+                have hnl11 : newLenE.denote a11 = (newLenNat : F) := (e6_11.polynomial bv4).trans hnlEq4
+                have hbase11 : baseE.denote a11 = (if len = 0 then 0 else ramAddr base) :=
+                  (e2_11.polynomial (bv1 baseE (by simp))).trans hbaseEq.symm
+                have bIz11 : isZeroVar < s11.nextVar := lt_of_lt_of_le bIz (e10.trans e11).increase
+                have bInv11 : invNewVar < s11.nextVar := lt_of_lt_of_le bInv e11.increase
+                have e12' := Compiler.boolean_complete h12 e11.layout e11.valid
+                  (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz11])
+                  (by change a11 isZeroVar = 0 ∨ a11 isZeroVar = 1
+                      rw [hIz11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, h0])
+                have e13' := Compiler.guarded_complete h13 e12'.layout e12'.valid
+                  ((e1_11.trans e12').bound he)
+                  (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                    lt_of_lt_of_le bIz11 e12'.increase, (e6_11.trans e12').bound bv4])
+                  (Or.inr (by
+                    change a11 isZeroVar * newLenE.denote a11 = 0
+                    rw [hIz11, hnl11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, h0]))
+                have e12_13 := e12'.trans e13'
+                have e14' := Compiler.guarded_complete h14 e13'.layout e13'.valid
+                  ((e1_11.trans e12_13).bound he)
+                  (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                    lt_of_lt_of_le bIz11 e12_13.increase, (e6_11.trans e12_13).bound bv4,
+                    lt_of_lt_of_le bInv11 e12_13.increase])
+                  (Or.inr (by
+                    change (1 - a11 isZeroVar) * (1 - newLenE.denote a11 * a11 invNewVar) = 0
+                    rw [hIz11, hnl11, hInv11]
+                    by_cases h0 : newLenNat = 0
+                    · simp [izVal, h0]
+                    · have hneF : (newLenNat : F) ≠ 0 :=
+                        fun hz => h0 (hSmall newLenNat hnlB hz)
+                      simp [izVal, invVal, h0, mul_inv_cancel₀ hneF]))
+                have e12_14 := e12_13.trans e14'
+                have e15' := Compiler.guarded_complete h15 e14'.layout e14'.valid
+                  ((e1_11.trans e12_14).bound he)
+                  (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                    lt_of_lt_of_le bIz11 e12_14.increase, lt_of_lt_of_le bOut e12_14.increase])
+                  (Or.inr (by
+                    change a11 isZeroVar * a11 outBaseVar = 0
+                    rw [hIz11, hOut11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, outBaseVal, h0]))
+                have e12_15 := e12_14.trans e15'
+                have e16' := Compiler.guarded_complete h16 e15'.layout e15'.valid
+                  ((e1_11.trans e12_15).bound he)
+                  (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                    lt_of_lt_of_le bIz11 e12_15.increase, lt_of_lt_of_le bOut e12_15.increase,
+                    (e2_11.trans e12_15).bound (bv1 baseE (by simp)),
+                    (e4_11.trans e12_15).bound bv2])
+                  (Or.inr (by
+                    change (1 - a11 isZeroVar) *
+                      (a11 outBaseVar - (baseE.denote a11 + startE.denote a11)) = 0
+                    rw [hIz11, hOut11, hbase11, hst11]
+                    by_cases h0 : newLenNat = 0
+                    · simp [izVal, h0]
+                    · have hlenNe0 : len ≠ 0 := by omega
+                      have hstLt : startNat < len := by omega
+                      have hcontig := hRamContig target base len hcellsFin startNat hstLt
+                      simp [izVal, outBaseVal, h0, hlenNe0, hcontig]))
+                have e12_16 := e12_15.trans e16'
+                have e6_16 := e6_11.trans e12_16
+                have e4_16 := e4_11.trans e12_16
+                have e2_16 := e2_11.trans e12_16
+                obtain ⟨_, _, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+                have hcn : target.checkNames program.enums = .ok () := by
+                  simpa [MutTy.checkNames] using Compiler.layout_checkNames hlay1
+                have hm1 := ActiveEventsBounded.mono_agree e2_16.increase e2_16.agree hEvB1
+                have hm2 := ActiveEventsBounded.mono_agree e4_16.increase e4_16.agree hEvB2
+                have hm4 := ActiveEventsBounded.mono_agree e6_16.increase e6_16.agree hEvB4
+                have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                  (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2) hsm.1 hstm.1 hsm.2.2.1 hstm.2.2.1
+                have trAll := tr12.append (tr4.of_events_eq hm4.2.1 hm4.2.2.1 hm4.2.2.2)
+                  (hsm.1.trans hstm.1) hnlm.1 (hsm.2.2.1.trans hstm.2.2.1) hnlm.2.2.1
+                refine ⟨a11, e1_11.trans e12_16,
+                  Compiler.bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds,
+                    Scalar.Circuit.ArithExpr.inBounds, lt_of_lt_of_le bOut e12_16.increase],
+                    e6_16.bound bv4⟩,
+                  e6_16.bound bt4, ?_,
+                  fun hmut => (e6_16.polynomial bt4).trans (hts4 hmut),
+                  (hm1.1.append hm2.1).append hm4.1, ⟨trAll⟩, hHW3, hRW3⟩
+                simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+                  Scalar.Circuit.ArithExpr.denote, hOut11, hnl11, mapDualAddress]
+                have houtEq : outBaseVal =
+                    if newLenNat = 0 then 0 else ramAddr (if newLenNat = 0 then 0 else base + startNat) := by
+                  by_cases h0 : newLenNat = 0 <;> simp [outBaseVal, h0]
+                rw [houtEq]
+                exact Compiler.decode_mutSlice hcn _ (newLenNat : F)
   · -- hint
     intro locals keyExpr before t rts keyVal after t' rts' type channel _ c hcTyped ihK
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨kRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     split at r1
@@ -3988,7 +5972,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       obtain ⟨⟨⟩, s3, h3, fin⟩ := Compiler.bind_ok.mp r3
       obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
       obtain ⟨a1, e1, _, bt1, _, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-        ihK h1 hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+        ihK h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+          hHSub hRPres hLP hHP hRP htS htB
       have hcSpec : c.type = type ∧ c.wellFormed program.enums = true := by
         simpa [MutValue.WellTyped, MutValue.hasType] using hcTyped
       obtain ⟨a2, e2, bres, hdec2⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
@@ -4004,24 +5989,24 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       exact ⟨a3, e12.trans e3, bres.mono e3.increase, e23.bound bt1,
         by rw [mapDualAddress_constant]; exact e3.decoded_value bres hdecSym,
         fun hmut => (e23.polynomial bt1).trans (hts1 hmut),
-        hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2⟩, hHW1, hRW1⟩
+        hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2⟩, hHW1, hRW1⟩
   · -- neg
     intro locals expr before t rts input after t' rts' sVal _ hneg ihE
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨vRes, _, h1, r1⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨poly, _, h2, fin⟩ := Compiler.bind_ok.mp r1
     obtain ⟨hval, rfl⟩ := Compiler.asField_ok h2
     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
     obtain ⟨a, ext, bv, bt, hdec, hts', hEvB, htr, hHW', hRW'⟩ :=
-      ihE h1 hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      ihE h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     rw [hval] at bv hdec
     have hwf' : mapDualAddress heapAddr ramAddr input = .field (poly.denote a) :=
       Option.some.inj (hdec.symm.trans (by
         rw [Compiler.MutWireValue.map_field]; exact Compiler.decode_field program.enums (poly.denote a)))
     cases input with
-    | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ => simp [evalNeg] at hneg
+    | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ => simp [evalNeg] at hneg
     | field x =>
         simp only [mapDualAddress, MutValue.field.injEq] at hwf'
         simp only [evalNeg, Except.ok.injEq] at hneg
@@ -4034,7 +6019,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- binary
     intro locals lhs before t rts lv mid tm rtsm rhs rv after t' rts' op sVal hl hr hcomp ihL ihR
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨lPoly, _, h2, r2⟩ := Compiler.bind_ok.mp r1
@@ -4045,9 +6030,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     have hlm := hl.mono
     have hrm := hr.mono
     have hMidPres := hrm.2.2.trans hRPres
+    obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+      exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
     obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-      ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW (hrm.2.1.trans hHSub) hMidPres
-        hLP hHP hRP htS (hrm.1.trans htB)
+      ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+        (hrm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hrm.1.trans htB)
     obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hl.toExact hLP hHP hRP hMidPres
     have htMid : isMutable = true → lRes.nextTs.denote x1 = (tm : F) ∧
         rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun hmut => by
@@ -4056,19 +6043,20 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
       ihR h3 e1.layout e1.valid
         (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-        (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hRPres hLP hHmP hRmP htMid htB
+        (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+        hHSub hRPres hLP hHmP hRmP htMid htB
     rw [hlVal, Compiler.bounded_field] at bv1
     rw [hrVal, Compiler.bounded_field] at bv2
     rw [hlVal] at hdec1; rw [hrVal] at hdec2
     have hdec1_2 := e2.decoded_value (Compiler.bounded_field.mpr bv1) hdec1
     have hm1 := ActiveEventsBounded.mono_agree e2.increase e2.agree hEvB1
-    have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2).append tr2 hlm.1 hrm.1 hlm.2.2.1 hrm.2.2.1
+    have tr12 := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append tr2 hlm.1 hrm.1 hlm.2.2.1 hrm.2.2.1
     have hEvB12 := hm1.1.append hEvB2
     cases lv with
-    | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ => simp [evalBinOp] at hcomp
+    | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ => simp [evalBinOp] at hcomp
     | field lv =>
         cases rv with
-        | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ => simp [evalBinOp] at hcomp
+        | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ => simp [evalBinOp] at hcomp
         | field rv =>
             have h1f : ((MutWireValue.field lPoly).map (ArithExpr.denote x2)).decode program.enums =
                 some (.field (lPoly.denote x2)) := by
@@ -4144,12 +6132,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                         div_eq_mul_inv]
                        exact Compiler.decode_field program.enums _,
                     fun hmut => (e34.polynomial bt2).trans (hts2 hmut),
-                    hm12.1, ⟨tr12.of_events_eq hm12.2.1 hm12.2.2⟩, hHW2, hRW2⟩
+                    hm12.1, ⟨tr12.of_events_eq hm12.2.1 hm12.2.2.1 hm12.2.2.2⟩, hHW2, hRW2⟩
   · -- assertEq
     intro locals lhs before t rts lv mid tm rtsm rhs rv after t' rts' assertion sVal
       hl hr haeq ihL ihR
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     obtain ⟨_, hsame, rfl⟩ := evalAssertEq_ok.mp haeq
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
@@ -4161,9 +6149,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       have hlm := hl.mono
       have hrm := hr.mono
       have hMidPres := hrm.2.2.trans hRPres
+      obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+        exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
       obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-        ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW (hrm.2.1.trans hHSub) hMidPres
-          hLP hHP hRP htS (hrm.1.trans htB)
+        ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+          (hrm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hrm.1.trans htB)
       obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hl.toExact hLP hHP hRP hMidPres
       have htMid : isMutable = true → lRes.nextTs.denote a1 = (tm : F) ∧
           rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun hmut => by
@@ -4172,7 +6162,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
         ihR h2 e1.layout e1.valid
           (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-          (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hRPres hLP hHmP hRmP htMid htB
+          (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+          hHSub hRPres hLP hHmP hRmP htMid htB
       have e12 := e1.trans e2
       have hdec1_2 := e2.decoded_value bv1 hdec1
       rw [hsame] at hdec1_2
@@ -4185,18 +6176,19 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           Compiler.decode_tuple hdecls htags .nil,
         fun hmut => (e3.polynomial bt2).trans (hts2 hmut),
         hm1.1.append hm2.1,
-        ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2).append (tr2.of_events_eq hm2.2.1 hm2.2.2)
+        ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+          (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2)
           hlm.1 hrm.1 hlm.2.2.1 hrm.2.2.1⟩, hHW2, hRW2⟩
   · -- ptrEq
     intro locals lhs before t rts mid tm rtsm rhs after t' rts' target i1 i2
       hl hr hb1 hb2 ihL ihR
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
     cases t1 with
-    | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+    | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
     | ptr target1 =>
         cases ws1 with
         | nil => simp at r1
@@ -4207,7 +6199,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
               obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
               rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
               cases t2 with
-              | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+              | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
               | ptr target2 =>
                   cases ws2 with
                   | nil => simp at r2
@@ -4222,8 +6214,10 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                           have hlm := hl.mono
                           have hrm := hr.mono
                           have hMidPres := hrm.2.2.trans hRPres
+                          obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                            exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
                           obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-                            ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW
+                            ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
                               (hrm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hrm.1.trans htB)
                           obtain ⟨_, hHmP, hRmP⟩ :=
                             exactEvalExpr_mutPtrsTyped hl.toExact hLP hHP hRP hMidPres
@@ -4234,8 +6228,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                           obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
                             ihR h2 e1.layout e1.valid
                               (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-                              (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hRPres
-                              hLP hHmP hRmP htMid htB
+                              (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                              hHSub hRPres hLP hHmP hRmP htMid htB
                           have hp1 := Compiler.ptr_decoded_eq hdec1
                           simp only [mapDualAddress] at hp1
                           have ha1Eq := (MutValue.ptr.inj hp1).2
@@ -4267,18 +6261,19 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                               Compiler.decode_field program.enums (if i1 = i2 then (1 : F) else 0),
                             fun hmut => (e3.polynomial bt2).trans (hts2 hmut),
                             hm1.1.append hm2.1,
-                            ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2).append (tr2.of_events_eq hm2.2.1 hm2.2.2)
+                            ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                              (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2)
                               hlm.1 hrm.1 hlm.2.2.1 hrm.2.2.1⟩, hHW2, hRW2⟩
   · -- mutPtrEq
     intro locals lhs before t rts mid tm rtsm rhs after t' rts' target i1 i2
       hl hr hb1 hb2 ihL ihR
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
     cases t1 with
-    | field | tuple _ | ptr _ | «enum» _ => simp at r1
+    | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
     | mutPtr target1 =>
         cases ws1 with
         | nil => simp at r1
@@ -4289,7 +6284,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
               obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
               rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
               cases t2 with
-              | field | tuple _ | ptr _ | «enum» _ => simp at r2
+              | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
               | mutPtr target2 =>
                   cases ws2 with
                   | nil => simp at r2
@@ -4304,8 +6299,10 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                           have hlm := hl.mono
                           have hrm := hr.mono
                           have hMidPres := hrm.2.2.trans hRPres
+                          obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                            exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
                           obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-                            ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW
+                            ihL h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
                               (hrm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hrm.1.trans htB)
                           obtain ⟨hP1, hHmP, hRmP⟩ :=
                             exactEvalExpr_mutPtrsTyped hl.toExact hLP hHP hRP hMidPres
@@ -4318,8 +6315,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                           obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
                             ihR h2 e1.layout e1.valid
                               (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-                              (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hRPres
-                              hLP hHmP hRmP htMid htB
+                              (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                              hHSub hRPres hLP hHmP hRmP htMid htB
                           have hp1 := Compiler.mutPtr_decoded_eq hdec1
                           simp only [mapDualAddress] at hp1
                           have ha1Eq := (MutValue.mutPtr.inj hp1).2
@@ -4363,13 +6360,14 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                               Compiler.decode_field program.enums (if i1 = i2 then (1 : F) else 0),
                             fun hmut => (e3.polynomial bt2).trans (hts2 hmut),
                             hm1.1.append hm2.1,
-                            ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2).append (tr2.of_events_eq hm2.2.1 hm2.2.2)
+                            ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append
+                              (tr2.of_events_eq hm2.2.1 hm2.2.2.1 hm2.2.2.2)
                               hlm.1 hrm.1 hlm.2.2.1 hrm.2.2.1⟩, hHW2, hRW2⟩
   · -- call
     intro locals cArgs before t rts vals mid tm rtsm cname sVal after t' rts'
       hargs hcallee ihArgs ihCallee
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     cases hf : program.findSignature? cname with
     | none => simp [Compiler.lowerExpr, hf] at hlow
     | some callee =>
@@ -4387,8 +6385,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
             have ham := hargs.mono
             have hcm := hcallee.mono
             have hMidPres := hcm.2.2.trans hRPres
+            obtain ⟨_, hValsSTup, hHeap1S, hRam1S⟩ :=
+              exactEvalExpr_preserves_slicesValid (FullTimedExpr.tuple hargs).toExact hEnvS hHeapS hRamS
+            have hValsS : ∀ v ∈ vals, ValueSlicesValid mid.2 v := by
+              simpa [valueSlicesValid_tuple] using hValsSTup
             obtain ⟨a1, e1, bArgs, bt1, hdecArgs, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-              ihArgs h1 hwf hv hlb he ht hact hdecLoc hHW hRW
+              ihArgs h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
                 (hcm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hcm.1.trans htB)
             obtain ⟨hValsP, hHmP, hRmP⟩ :=
               exactEvalExpr_mutPtrsTyped (ExactEvalExpr.tuple (ExactEvalArgs.cons (ExactEvalExpr.tuple (by
@@ -4426,7 +6428,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
             have hresDec5 : (result.map a5).decode program.enums =
                 some (mapDualAddress heapAddr ramAddr sVal) := by
               rw [e35.variables bres]; exact hresDec
-            have hCalleeRes := ihCallee hHW1 hRW1 hHSub hRPres hValsP' hHmP hRmP htB
+            have hCalleeRes := ihCallee hHW1 hRW1 hValsS hHeap1S hRam1S hHSub hRPres hValsP' hHmP hRmP htB
             cases hmutC : callee.isMutable with
             | true =>
                 simp only [hmutC, ↓reduceIte] at r6
@@ -4473,7 +6475,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                 have trCall := ExprTrace.of_mutCall ((e16.polynomial he).trans hact) hclaimEq childTr
                 have e27 := e26.trans e7
                 have hm1 := ActiveEventsBounded.mono_agree e27.increase e27.agree hEvB1
-                have trAll := (tr1.of_events_eq hm1.2.1 hm1.2.2).append trCall
+                have trAll := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append trCall
                   ham.1 hcm.1 ham.2.2.1 hcm.2.2.1
                 have hEvCall : ActiveEventsBounded s7.nextVar a6 [.call send] := by
                   simpa [ActiveEventsBounded, ActiveEventBounded] using
@@ -4517,13 +6519,13 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
                     exact ⟨a5, e15.trans e6, bres.mono (e35.trans e6).increase, e26.bound bt1,
                       by rw [symOfVars_denote']; exact hresDec5,
                       fun hmut => (e26.polynomial bt1).trans (hts1 hmut),
-                      hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2⟩,
+                      hm1.1, ⟨tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2⟩,
                       hfnWT.2.2.1, hfnWT.2.2.2.1⟩
   · -- matchValue
     intro locals expr before t rts input mid tm rtsm arms binds body sVal after t' rts'
       hscrut hsel hbranch ihS ihB
       function isMutable cLoc enable curTs res b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerExpr] at hlow
     obtain ⟨⟨⟩, _, hc, r0⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨_, rfl⟩ := Compiler.lift_eq_ok hc
@@ -4535,9 +6537,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     have hsm := hscrut.mono
     have hbm := hbranch.mono
     have hMidPres := hbm.2.2.trans hRPres
+    obtain ⟨hTP1, hScrutS, hHeap1S, hRam1S⟩ :=
+      exactEvalExpr_preserves_slicesValid hscrut.toExact hEnvS hHeapS hRamS
     obtain ⟨a1, e1, bs1, bt1, hdecS, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-      ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW (hbm.2.1.trans hHSub) hMidPres
-        hLP hHP hRP htS (hbm.1.trans htB)
+      ihS h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+        (hbm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (hbm.1.trans htB)
     obtain ⟨hInP, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hscrut.toExact hLP hHP hRP hMidPres
     have hlocWf := decoded_env_wellFormed' hdecLoc
     have hlocTys := decoded_env_types' hdecLoc
@@ -4569,12 +6573,14 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       rcases List.mem_append.mp hp with hp | hp
       · exact hBindsP p hp
       · exact hLP p hp
+    have hEnvS' : EnvSlicesValid mid.2 (binds ++ locals) :=
+      envSlicesValid_append.mpr ⟨ValueSlicesValid.of_selectArm hScrutS hsel, hEnvS.mono hTP1⟩
     have hBranchWrapped :
         ∀ {loc : Compiler.Locals F} {en cur : ArithExpr F} {res' : Compiler.Lowered F}
           {b0' a0' : Compiler.BuildState F} {init' : Var → F},
           Compiler.lowerExpr program function isMutable loc en cur body b0' = .ok (res', a0') →
           b0'.WellFormed →
-          b0'.Valid rom (pureCallPred system rom) (fun _ => True) init' →
+          b0'.Valid rom (pureCallPred system rom) (fun _ => True) (fun _ => True) init' →
           Compiler.LocalsBounded b0'.nextVar loc →
           en.inBounds b0'.nextVar = true →
           cur.inBounds b0'.nextVar = true →
@@ -4582,7 +6588,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           Compiler.DecodesEnvironment program.enums
             (Compiler.localsEnvironment loc init') (mapDualEnv heapAddr ramAddr (binds ++ locals)) →
           (isMutable = true → cur.denote init' = (tm : F)) →
-          ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) b0' a0' init' a ∧
+          ∃ a, Compiler.Extension rom (pureCallPred system rom) (fun _ => True) (fun _ => True)
+              b0' a0' init' a ∧
             Compiler.Bounded a0'.nextVar res'.value ∧
             res'.nextTs.inBounds a0'.nextVar = true ∧
             (res'.value.map (ArithExpr.denote a)).decode program.enums =
@@ -4594,7 +6601,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
             after.1.WellFormed program.enums ∧
             after.2.WellFormed program.enums := by
       intro loc en cur res' b0' a0' init' hlo hwf' hv' hlb' he' ht' hact' hdec' hcur'
-      exact ihB hlo hwf' hv' hlb' he' ht' hact' hdec' hHW1 hRW1 hHSub hRPres
+      exact ihB hlo hwf' hv' hlb' he' ht' hact' hdec' hHW1 hRW1 hEnvS' hHeap1S hRam1S hHSub hRPres
         hLocP' hHmP hRmP (fun hmut => by
           have ⟨hrl, hrlLt⟩ := hscrut.rts_inv (htS hmut).2.1 (htS hmut).2.2
           exact ⟨hcur' hmut, hrl, hrlLt⟩) htB
@@ -4638,7 +6645,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           ((e34.trans e5).trans e57).decoded_value bres hresDecSym,
           fun _ => (e5.agree tJoin btJ).trans htJVal,
           hm1.1.append (by simpa [ActiveEventsBounded, ActiveEventBounded] using hmArms.1),
-          ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2).append trArms' hsm.1 hbm.1 hsm.2.2.1 hbm.2.2.1⟩,
+          ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append trArms'
+            hsm.1 hbm.1 hsm.2.2.1 hbm.2.2.1⟩,
           hHW2, hRW2⟩
     | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at r4
@@ -4664,13 +6672,16 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         have hm1 := ActiveEventsBounded.mono_agree e27.increase e27.agree hEvB1
         have hScrutEvs := Compiler.lowerExpr_pure_events h1
         have hArmsNil := lowerArms_pure_steps_ramOps h5 a5
-        have trComb := (tr1.of_events_eq hm1.2.1 hm1.2.2).append trArms
+        have trComb := (tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append trArms
           hsm.1 hbm.1 hsm.2.2.1 hbm.2.2.1
         have trEmpty : ExprTrace system rom heapAddr ramAddr finalRam a5 [] before.2 after.2
             t t' rts rts' :=
           trComb.of_events_eq
-            (by simp [hScrutEvs, MutEvent.activeStepsOf, hArmsNil.1])
-            (by simp [hScrutEvs, MutEvent.activeRamOpsOf, hArmsNil.2])
+            (by simp [activeFnCallsOf, hScrutEvs, MutEvent.activeEvents_cons,
+                MutEvent.activeEventsOf, hArmsNil.1])
+            (by simp [hScrutEvs, MutEvent.activeRamOps_cons, MutEvent.activeRamOpsOf, hArmsNil.2.1])
+            (by simp [hScrutEvs, MutEvent.activeSliceInits_cons, MutEvent.activeSliceInitsOf,
+                hArmsNil.2.2])
         exact ⟨a5, (e15.trans e6).trans e7, bres.mono ((e3.trans e5).trans e57).increase,
           e27.bound bt1,
           ((e3.trans e5).trans e57).decoded_value bres hresDecSym,
@@ -4680,7 +6691,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
           hHW2, hRW2⟩
   · -- nil
     intro locals store t rts function isMutable cLoc enable curTs vals nextTs evs b0 a0 init
-      hlow hwf hv _ _ ht _ _ hHW hRW _ _ _ _ _ htS _
+      hlow hwf hv _ _ ht _ _ hHW hRW _ _ _ _ _ _ _ _ htS _
     simp only [Compiler.lowerArgs, Compiler.pure_ok, Prod.mk.injEq] at hlow
     rcases hlow with ⟨⟨rfl, rfl, rfl⟩, rfl⟩
     exact ⟨init, .refl hwf hv, by simp, ht, .nil, fun hm => (htS hm).1,
@@ -4688,7 +6699,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
   · -- cons
     intro locals expr before t rts v mid tm rtsm exprs vs after t' rts' hhd htl ihH ihT
       function isMutable cLoc enable curTs vals nextTs evs b0 a0 init
-      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hHSub hRPres hLP hHP hRP htS htB
+      hlow hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS hHSub hRPres hLP hHP hRP htS htB
     simp only [Compiler.lowerArgs] at hlow
     obtain ⟨hRes, s1, h1, r1⟩ := Compiler.bind_ok.mp hlow
     obtain ⟨⟨tVals, tTs, tEvs⟩, s2, h2, fin⟩ := Compiler.bind_ok.mp r1
@@ -4698,9 +6709,11 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     have hhm := hhd.mono
     have htm := htl.mono
     have hMidPres := htm.2.2.trans hRPres
+    obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+      exactEvalExpr_preserves_slicesValid hhd.toExact hEnvS hHeapS hRamS
     obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hEvB1, ⟨tr1⟩, hHW1, hRW1⟩ :=
-      ihH h1 hwf hv hlb he ht hact hdecLoc hHW hRW (htm.2.1.trans hHSub) hMidPres
-        hLP hHP hRP htS (htm.1.trans htB)
+      ihH h1 hwf hv hlb he ht hact hdecLoc hHW hRW hEnvS hHeapS hRamS
+        (htm.2.1.trans hHSub) hMidPres hLP hHP hRP htS (htm.1.trans htB)
     obtain ⟨_, hHmP, hRmP⟩ := exactEvalExpr_mutPtrsTyped hhd.toExact hLP hHP hRP hMidPres
     have htMid : isMutable = true → hRes.nextTs.denote a1 = (tm : F) ∧
         rtsm.length = mid.2.length ∧ ∀ x ∈ rtsm, x < tm := fun hmut => by
@@ -4709,11 +6722,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     obtain ⟨a2, e2, bvs2, bt2, hdec2, hts2, hEvB2, ⟨tr2⟩, hHW2, hRW2⟩ :=
       ihT h2 e1.layout e1.valid
         (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-        (e1.environment hlb hdecLoc) hHW1 hRW1 hHSub hRPres hLP hHmP hRmP htMid htB
+        (e1.environment hlb hdecLoc) hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+        hHSub hRPres hLP hHmP hRmP htMid htB
     have hm1 := ActiveEventsBounded.mono_agree e2.increase e2.agree hEvB1
     refine ⟨a2, e1.trans e2, ?_, bt2, .cons (e2.decoded_value bv1 hdec1) hdec2,
       hts2, hm1.1.append hEvB2,
-      ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2).append tr2 hhm.1 htm.1 hhm.2.2.1 htm.2.2.1⟩,
+      ⟨(tr1.of_events_eq hm1.2.1 hm1.2.2.1 hm1.2.2.2).append tr2 hhm.1 htm.1 hhm.2.2.1 htm.2.2.1⟩,
       hHW2, hRW2⟩
     intro w hw'
     rcases List.mem_cons.mp hw' with rfl | hw'
@@ -4721,7 +6735,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
     · exact bvs2 w hw'
   · -- FullTimedFn.pure
     intro fnName fnArgs locals body hB hA ram t rts sRes hsig hprep hbody ihB
-      hHW hRW hHSub hRPres hArgsP hHP hRP _
+      hHW hRW hArgsS hHeapS hRamS hHSub hRPres hArgsP hHP hRP _
     simp only [hsig]
     intro wArgs wRes hdecArgs hdecRes
     rcases prepareCall_spec hprep with fnCase | mapCase
@@ -4751,7 +6765,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         h1, h2, h3, h4, h5, h6, hchipEq⟩ := Compiler.lowerFunction_stages_pure hmut hlow
       obtain ⟨a1, e1, bIns, hdecIns⟩ := Compiler.freshValues_decoded_complete hdecls htags h1
         Compiler.BuildState.WellFormed.empty
-        (Compiler.BuildState.Valid.empty rom (pureCallPred system rom) (fun _ => True) (fun _ => 0))
+        (Compiler.BuildState.Valid.empty rom (pureCallPred system rom) (fun _ => True)
+          (fun _ => True) (fun _ => 0))
         (fnArgs.map (mapDualAddress heapAddr ramAddr)) hMapTys hMapWf
       obtain ⟨a2, e2, bOut, hdecOut⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
         e1.layout e1.valid (mapDualAddress heapAddr ramAddr sRes)
@@ -4796,8 +6811,10 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         exact Compiler.DecodesEnvironment.zip hdecIns
       have hLocP4 : ∀ p ∈ (func.params.map Prod.fst).zip fnArgs, MutPtrsTyped finalRam p.2 :=
         fun p hp => hArgsP p.2 (List.of_mem_zip hp).2
+      have hEnvS4 : EnvSlicesValid ram ((func.params.map Prod.fst).zip fnArgs) :=
+        fun p hp => hArgsS p.2 (List.of_mem_zip hp).2
       obtain ⟨a5, e5, bLow, _, hdecLow, _, _, _, _, _⟩ :=
-        ihB h5 e4.layout e4.valid hlb4 rfl rfl rfl hdecLoc4 hHW hRW hHSub hRPres
+        ihB h5 e4.layout e4.valid hlb4 rfl rfl rfl hdecLoc4 hHW hRW hEnvS4 hHeapS hRamS hHSub hRPres
           hLocP4 hHP hRP (fun h => by cases h) (Nat.zero_le _)
       have e35 := e34.trans e5
       have hdecOut5 : ((output.map ArithExpr.var).map (ArithExpr.denote a5)).decode program.enums =
@@ -4826,11 +6843,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         rw [symOfVars_denote', map_vars_congr' hagree (bOut.mono e36.increase), e36.variables bOut]
         exact hdecOut
       have hchipValid : chip.ValidRow rom row := by
-        refine ⟨hwfChip, ?_, ?_, ?_, ?_⟩
+        refine ⟨hwfChip, ?_, ?_, ?_, ?_, ?_⟩
         · simp [row, hchipEq]
         · simpa [hchipEq] using hvalidRow.constraints
         · simpa [hchipEq] using hvalidRow.memory
         · simpa [hchipEq] using hvalidRow.tsChecks
+        · simpa [hchipEq] using hvalidRow.rangeChecks
       have hchipPure : chip.isMutable = false := hchipIface.2.1.trans hmut
       have hnoRam := compile_pure_no_ram compiled hchipMem hchipPure
       have hPremDer : ∀ m ∈ chip.premises row, HasPureDerivation system rom m := by
@@ -4839,7 +6857,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         split at hsel
         · rename_i hen
           cases hsel
-          have hst : s.timing = none := hnoRam.2.2.2.2.2 s hs
+          have hst : s.timing = none := hnoRam.2.2.2.2.2.2 s hs
           have hsIn : s ∈ s₆.sends.toList := by simpa [hchipEq] using hs
           exact hvalidRow.sends s hsIn hen (by simp [MutSend.message, hst])
         · cases hsel
@@ -4857,7 +6875,7 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
       exact ⟨PureDerivation.table (mapClaim_of_lookupMap compiled hlookup hdecArgs hdecRes)⟩
   · -- FullTimedFn.mutable
     intro fnName fnArgs locals body b0 t0 r0 sRes a0 t1 r1 hsig hprep hbody ihB
-      hHW hRW hHSub hRPres hArgsP hHP hRP htB
+      hHW hRW hArgsS hHeapS hRamS hHSub hRPres hArgsP hHP hRP htB
     simp only [hsig]
     intro hrtsLen hrtsLt wArgs wRes hdecArgs hdecRes
     rcases prepareCall_spec hprep with fnCase | mapCase
@@ -4886,7 +6904,8 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         h1, h2, h3, h4, h5, h6, h7, hchipEq⟩ := Compiler.lowerFunction_stages_mut hmut hlow
       obtain ⟨a1, e1, bIns, hdecIns⟩ := Compiler.freshValues_decoded_complete hdecls htags h1
         Compiler.BuildState.WellFormed.empty
-        (Compiler.BuildState.Valid.empty rom (pureCallPred system rom) (fun _ => True) (fun _ => 0))
+        (Compiler.BuildState.Valid.empty rom (pureCallPred system rom) (fun _ => True)
+          (fun _ => True) (fun _ => 0))
         (fnArgs.map (mapDualAddress heapAddr ramAddr)) hMapTys hMapWf
       obtain ⟨a2, e2, bOut, hdecOut⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
         e1.layout e1.valid (mapDualAddress heapAddr ramAddr sRes)
@@ -4939,10 +6958,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         rw [(e45.agree tInVar btIn).trans htInVal]; push_cast; rfl
       have hLocP5 : ∀ p ∈ (func.params.map Prod.fst).zip fnArgs, MutPtrsTyped finalRam p.2 :=
         fun p hp => hArgsP p.2 (List.of_mem_zip hp).2
+      have hEnvS5 : EnvSlicesValid b0.2 ((func.params.map Prod.fst).zip fnArgs) :=
+        fun p hp => hArgsS p.2 (List.of_mem_zip hp).2
       obtain ⟨a6, e6, bLow, btLow, hdecLow, htsLow, hEvB6, ⟨bodyTr⟩, _, _⟩ :=
         ihB h6 e5.layout e5.valid hlb5 rfl
           (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, btIn5])
-          rfl hdecLoc5 hHW hRW hHSub hRPres hLocP5 hHP hRP
+          rfl hdecLoc5 hHW hRW hEnvS5 hHeapS hRamS hHSub hRPres hLocP5 hHP hRP
           (fun _ => ⟨htsStart5, hrtsLen, fun x hx => Nat.lt_succ_of_lt (hrtsLt x hx)⟩) htB
       have e36 := e35.trans e6
       have hdecOut6 : ((output.map ArithExpr.var).map (ArithExpr.denote a6)).decode program.enums =
@@ -4958,11 +6979,12 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         simp [row, Scalar.Circuit.Row.assignment, List.getElem?_map, List.getElem?_range hlt]
       have hvalidRow := e7.valid.of_agree e7.layout hagree
       have hchipValid : chip.ValidRow rom row := by
-        refine ⟨hwfChip, ?_, ?_, ?_, ?_⟩
+        refine ⟨hwfChip, ?_, ?_, ?_, ?_, ?_⟩
         · simp [row, hchipEq]
         · simpa [hchipEq] using hvalidRow.constraints
         · simpa [hchipEq] using hvalidRow.memory
         · simpa [hchipEq] using hvalidRow.tsChecks
+        · simpa [hchipEq] using hvalidRow.rangeChecks
       have hchipMut : chip.isMutable = true := hchipIface.2.1.trans hmut
       have htiming := (compile_mutable_validTiming compiled hchipMem hchipMut hchipValid.2.2.1).1
       have hdecInRow : Compiler.DecodesValues program.enums
@@ -5003,40 +7025,146 @@ private theorem fullTimed_trace_complete [Field F] [DecidableEq F]
         have hsIn : s ∈ s₇.sends.toList := by simpa [hchipEq] using hs
         exact hvalidRow.sends s hsIn hen (by simp [MutSend.message, hnone])
       have hEvEq : chip.events = lowered.events := by simp [hchipEq]
-      refine ⟨⟨(chip, row) :: bodyTrRow.mutRows, bodyTrRow.ramEvents, ?_, ?_, ?_,
-        bodyTrRow.ramSorted, ?_, bodyTrRow.ramReplay, bodyTrRow.ramTsChain, bodyTrRow.ramAllocs⟩⟩
+      refine ⟨⟨(chip, row) :: bodyTrRow.mutRows, bodyTrRow.sliceSegs, bodyTrRow.ramEvents, ?_,
+        bodyTrRow.sliceSegsValid, ?_, ?_, ?_, bodyTrRow.ramSorted, bodyTrRow.ramBounds,
+        bodyTrRow.ramReplay, bodyTrRow.ramTsChain, bodyTrRow.ramAllocs⟩⟩
       · intro p hp
         rcases List.mem_cons.mp hp with rfl | hp
         · exact ⟨hfindChip, hchipMem, hchipMut, hchipValid, htiming, hPureSends⟩
         · exact bodyTrRow.mutRowsValid p hp
-      · unfold Telescoping.MutCallBalanced
-        simp only [List.map_cons, List.flatMap_cons, hclaimEq, List.map_map, Function.comp_def,
-          List.flatMap_map]
+      · unfold fnMutCallBalanced
+        simp only [List.map_cons, List.flatMap_cons, hclaimEq]
         apply List.Perm.cons
-        have hcb := bodyTrRow.callBal
-        simpa only [MutChip.toActiveMutRow, MutChip.toActiveMutRowAssign,
-          Telescoping.ActiveMutRow.mutCalls, hEvEq] using hcb
-      · simp only [List.flatMap_cons, MutChip.activeRamOps, hEvEq]
-        exact bodyTrRow.ramPerm
-      · intro e he
-        have hb := bodyTrRow.ramBounds e he
-        exact ⟨Nat.le_of_succ_le hb.1, hb.2⟩
+        have hfnEq : chip.activeFnMutCalls row = activeFnCallsOf row.assignment lowered.events := by
+          unfold MutChip.activeFnMutCalls activeFnCallsOf
+          rw [hEvEq]
+          congr 1
+        rw [hfnEq]
+        exact bodyTrRow.fnCallBal
+      · unfold allSliceInitDemandedCalls
+        simp only [List.flatMap_cons, MutChip.activeSliceInitCalls, MutChip.activeSliceInits, hEvEq]
+        exact bodyTrRow.sliceInitBal
+      · simp only [activeRamOpsEval, List.flatMap_cons, MutChip.activeRamOps, hEvEq,
+          List.map_append, List.map_map, Function.comp_def, List.append_assoc]
+        simpa only [activeRamOpsEval, MutChip.activeRamOps, List.map_flatMap, List.map_map,
+          Function.comp_def, List.append_assoc] using bodyTrRow.ramPerm
     · obtain ⟨_, hfnNone, hlookup, _, _⟩ := mapCase
       obtain ⟨map, hmap, _⟩ := lookupMap_spec hlookup
       simp [MutProgram.findSignature?, hfnNone, hmap] at hsig
 
 /-! ## 10. End-to-End `CompleteWitness` and Completeness Theorems -/
 
+/-- Any permutation of lists has vanishing difference of field-valued `Telescoping.listLedger`s. -/
+private theorem listLedger_sub_eq_zero_of_perm {α F : Type} [DecidableEq α] [Field F]
+    {xs ys : List α} (hperm : xs.Perm ys) :
+    Telescoping.listLedger (F := F) xs - Telescoping.listLedger (F := F) ys = 0 := by
+  rw [sub_eq_zero]
+  ext claim
+  simp only [Telescoping.listLedger_apply]
+  exact congrArg (Nat.cast (R := F)) (hperm.count_eq claim)
+
 /-- Exact `MutCallBalanced` implies the field-valued call balance ledger vanishes identically. -/
 theorem mutCallBalanced_field_ledger_zero {Msg F : Type} [DecidableEq Msg] [DecidableEq F]
     [Field F] {rows : List (Telescoping.ActiveMutRow Msg F)}
     {root : Telescoping.CallClaim Msg F}
     (hbal : Telescoping.MutCallBalanced rows root) :
-    Telescoping.provideLedger rows - Telescoping.demandLedger rows root = 0 := by
-  rw [sub_eq_zero]
-  ext claim
-  simp only [Telescoping.provideLedger, Telescoping.demandLedger, Telescoping.listLedger_apply]
-  exact congrArg (Nat.cast (R := F)) (hbal.count_eq claim)
+    Telescoping.provideLedger rows - Telescoping.demandLedger rows root = 0 :=
+  listLedger_sub_eq_zero_of_perm hbal
+
+theorem fnMutCallBalanced_field_ledger_zero [Field F] [DecidableEq F]
+    {mutRows : List (MutChip F × Row F)}
+    {root : Telescoping.CallClaim (MutCallPayload F) F}
+    (hbal : fnMutCallBalanced mutRows root) :
+    fnMutProvideFieldLedger mutRows - fnMutDemandFieldLedger mutRows root = 0 :=
+  listLedger_sub_eq_zero_of_perm hbal
+
+theorem sliceInitCallBalanced_field_ledger_zero [Field F] [DecidableEq F]
+    {mutRows : List (MutChip F × Row F)}
+    {sliceInitTables : List (Nat × List (Slice.SliceInitRow F))}
+    (hbal : sliceInitCallBalanced mutRows sliceInitTables) :
+    sliceInitCallFieldLedger mutRows sliceInitTables = 0 :=
+  listLedger_sub_eq_zero_of_perm hbal
+
+private theorem single_field_sum_eq_int_cast {α β F : Type*} [Ring F]
+    (l : List α) (f : α → β) (x : β) :
+    (l.map fun a => Finsupp.single (f a) (1 : F)).sum x =
+      (((l.map fun a => Finsupp.single (f a) (1 : ℤ)).sum x : ℤ) : F) := by
+  classical
+  induction l with
+  | nil => simp
+  | cons hd tl ih =>
+      simp only [List.map_cons, List.sum_cons, Finsupp.add_apply, Int.cast_add, ih]
+      by_cases h : f hd = x <;> simp [h]
+
+private theorem single_ite_field_sum_eq_int_cast {α β F : Type*} [Ring F]
+    (l : List α) (p : α → Prop) [DecidablePred p] (f : α → β) (x : β) :
+    (l.map fun a => if p a then Finsupp.single (f a) (1 : F) else 0).sum x =
+      (((l.map fun a => if p a then Finsupp.single (f a) (1 : ℤ) else 0).sum x : ℤ) : F) := by
+  classical
+  induction l with
+  | nil => simp
+  | cons hd tl ih =>
+      simp only [List.map_cons, List.sum_cons, Finsupp.add_apply, Int.cast_add, ih]
+      by_cases hp : p hd
+      · by_cases hf : f hd = x <;> simp [hp, hf]
+      · simp [hp]
+
+theorem rawAllocFieldLedgerWithSlices_eq_zero_of_balance [Field F] [DecidableEq F]
+    {mutRows : List (MutChip F × Row F)}
+    {sliceInitTables : List (Nat × List (Slice.SliceInitRow F))}
+    {allocs : List (OfflineRam.AllocEntry F)}
+    (hbal : rawAllocBalanceWithSlices mutRows sliceInitTables allocs) :
+    rawAllocFieldLedgerWithSlices mutRows sliceInitTables allocs = 0 := by
+  ext t
+  have h1 : rawAllocFieldLedgerWithSlices mutRows sliceInitTables allocs t =
+      ((rawAllocLedgerWithSlices mutRows sliceInitTables allocs t : ℤ) : F) := by
+    simp only [rawAllocFieldLedgerWithSlices, rawAllocLedgerWithSlices,
+      rawAllocFieldLedger, rawAllocLedger, OfflineRam.allocPushLedger,
+      Finsupp.sub_apply, Int.cast_sub]
+    rw [single_field_sum_eq_int_cast allocs,
+      single_ite_field_sum_eq_int_cast (activeRamOpsEval mutRows),
+      single_field_sum_eq_int_cast (allSliceInitAllocs sliceInitTables)]
+  rw [h1, hbal]
+  simp
+
+theorem rawRamFieldLedgerWithSlices_eq_zero_of_balance [Field F] [DecidableEq F]
+    {mutRows : List (MutChip F × Row F)}
+    {sliceInitTables : List (Nat × List (Slice.SliceInitRow F))}
+    {finals : List (OfflineRam.FinalEntry F)}
+    (hbal : rawRamBalanceWithSlices mutRows sliceInitTables finals) :
+    rawRamFieldLedgerWithSlices mutRows sliceInitTables finals = 0 := by
+  ext t
+  have h1 : rawRamFieldLedgerWithSlices mutRows sliceInitTables finals t =
+      ((rawRamLedgerWithSlices mutRows sliceInitTables finals t : ℤ) : F) := by
+    simp only [rawRamFieldLedgerWithSlices, rawRamLedgerWithSlices,
+      rawRamFieldLedger, rawRamLedger, OfflineRam.ramFinalPullLedger,
+      Finsupp.add_apply, Finsupp.sub_apply, Int.cast_add, Int.cast_sub]
+    rw [single_field_sum_eq_int_cast (activeRamOpsEval mutRows),
+      single_ite_field_sum_eq_int_cast (activeRamOpsEval mutRows),
+      single_field_sum_eq_int_cast finals,
+      single_field_sum_eq_int_cast (allSliceInitRamEvents sliceInitTables)]
+  rw [h1, hbal]
+  simp
+
+private theorem pairwise_lt_length_le {l : List Nat} {lo hi : Nat}
+    (hpw : l.Pairwise (· < ·)) (hb : ∀ x ∈ l, lo ≤ x ∧ x < hi) :
+    l.length ≤ hi - lo := by
+  induction l generalizing lo with
+  | nil => simp
+  | cons a rest ih =>
+      rw [List.pairwise_cons] at hpw
+      have ha := hb a List.mem_cons_self
+      have hrest := ih hpw.2 (lo := a + 1) fun x hx =>
+        ⟨hpw.1 x hx, (hb x (List.mem_cons_of_mem _ hx)).2⟩
+      simp only [List.length_cons]
+      omega
+
+private theorem sliceSegs_flatMap_toRamTuples_length [Field F]
+    (segs : List (SliceSegment F)) :
+    (segs.flatMap SliceSegment.toRamTuples).length = (segs.map (·.len)).sum := by
+  induction segs with
+  | nil => simp
+  | cons s rest ih => simp [SliceSegment.toRamTuples, ih]
 
 private theorem layout_of_pointerFree {decls : MutDeclarations} {ty : MutTy}
     (hpf : ty.pointerFree decls = true) :
@@ -5103,7 +7231,7 @@ private theorem encode_entry_wires_and_output [Field F] [DecidableEq F]
       Compiler.DecodesValues program.enums wires (entryValues args) ∧
       Compiler.DecodesValues program.enums wires (args.map (mapDualAddress encHeap encRam)) ∧
       output.decode program.enums = some (mapDualAddress encHeap encRam value) := by
-  obtain ⟨hcheck, htags, _, _, _, _, _⟩ := compile_stages compiled
+  obtain ⟨hcheck, htags, _, _, _, _, _, _⟩ := compile_stages compiled
   obtain ⟨sig, hsig, hEntryPF⟩ := checkEntry_spec hentry
   cases hexact with
   | intro hprep hbody =>
@@ -5182,16 +7310,21 @@ def entryIsMutable (program : MutProgram F) (name : String) : Bool :=
   | some sig => sig.isMutable
   | none => false
 
-/-- Complete end-to-end circuit witness for a compiled Mutable Aiur program execution. -/
+/-- Complete end-to-end circuit witness for a compiled Mutable Aiur program execution
+(including global `noMemoize` pure derivation forests and width-bucketed `<SLICE_INIT:w>` tables). -/
 structure CompleteWitness (F : Type) where
   /-- Valid immutable wire ROM encoding the final immutable heap. -/
   rom : MutWireROM F
   /-- Active pure chip rows forming a finite closed derivation forest for all pure calls
-  (including `noMemoize` functions). -/
+  (giving exact 1-to-1 balance for global `noMemoize` programs). -/
   pureRows : List (MutChip F × Row F)
   /-- Active mutable call rows in chronological order (empty for pure entries). -/
   mutRows : List (MutChip F × Row F)
-  /-- Chronological offline RAM events matching the active RAM operations of `mutRows`. -/
+  /-- Per-width `<SLICE_INIT:w>` tables discharging every non-empty `allocSlice` operation
+  (empty for pure entries or slice-free executions). -/
+  sliceInitTables : List (Nat × List (Slice.SliceInitRow F))
+  /-- Chronological offline RAM events matching the active RAM operations of `mutRows`
+  plus the bulk `<SLICE_INIT:w>` allocations of `sliceInitTables`. -/
   events : List (OfflineRam.RamEvent F)
   /-- Allocation table (`OfflineRam.buildAllocs` or per-width `OfflineRam.consecutiveAllocs`). -/
   allocs : List (OfflineRam.AllocEntry F)
@@ -5206,7 +7339,7 @@ structure CompleteWitness (F : Type) where
 
 /-- Root mutable call claim for a mutable entry execution from clock `0` to `w.tEnd`. -/
 def CompleteWitness.rootClaim [NatCast F] (w : CompleteWitness F) (name : String) :
-    Telescoping.CallClaim (String × List (MutWireValue F) × MutWireValue F) F :=
+    Telescoping.CallClaim (MutCallPayload F) F :=
   ⟨(name, w.wires, w.output), ((0 : Nat) : F), (w.tEnd : F)⟩
 
 /-- Root pure call message for a pure entry execution. -/
@@ -5215,7 +7348,7 @@ def CompleteWitness.rootPureMsg (w : CompleteWitness F) (name : String) : MutMes
 
 /-- Active mutable row summaries extracted from `w.mutRows`. -/
 def CompleteWitness.activeMutRows [Field F] [DecidableEq F] (w : CompleteWitness F) :
-    List (Telescoping.ActiveMutRow (String × List (MutWireValue F) × MutWireValue F) F) :=
+    List (Telescoping.ActiveMutRow (MutCallPayload F) F) :=
   w.mutRows.map fun p => p.1.toActiveMutRow p.2
 
 /-- Exact list of pure call demands that `w.pureRows` (together with precommitted map claims)
@@ -5243,36 +7376,50 @@ structure CompleteWitness.Valid [Field F] [DecidableEq F]
     system.findChip? p.2.chip = some p.1 ∧ p.1 ∈ system.chips ∧
       p.1.isMutable = false ∧ p.1.ValidRow w.rom p.2
   /-- `w.pureRows` forms a finite closed `PureDerivations` forest discharging all pure demands
-  (giving exact 1-to-1 balance even for `noMemoize` functions). -/
+  (giving exact 1-to-1 balance for global `noMemoize` programs). -/
   pureDerivations : Nonempty
     { d : PureDerivations system w.rom (w.pureDemands name isMutable) // d.rows = w.pureRows }
   /-- Every mutable row belongs to a mutable chip in `system` and satisfies `ValidRow`,
-  `ValidTiming`, and every 48-bit `TsRangeCheck.Valid`. -/
+  `ValidTiming`, every 48-bit `TsRangeCheck.Valid`, and every 48-bit `Range48Check.Valid`. -/
   mutRowsValid : ∀ p ∈ w.mutRows,
     system.findChip? p.2.chip = some p.1 ∧ p.1 ∈ system.chips ∧ p.1.isMutable = true ∧
       p.1.ValidRow w.rom p.2 ∧ (p.1.toActiveMutRow p.2).ValidTiming ∧
-      ∀ chk ∈ p.1.tsChecks, chk.Valid p.2.assignment
-  /-- For mutable entries, `w.mutRows` satisfies exact 1-to-1 telescoping call balance. -/
+      (∀ chk ∈ p.1.tsChecks, chk.Valid p.2.assignment) ∧
+      (∀ rc ∈ p.1.rangeChecks, rc.Valid p.2.assignment)
+  /-- Width keys across `w.sliceInitTables` are duplicate-free. -/
+  sliceInitWidthsNodup : (w.sliceInitTables.map Prod.fst).Nodup
+  /-- Every width-bucketed `<SLICE_INIT:w>` table satisfies `Slice.ValidSliceInitTable`. -/
+  sliceInitTablesValid : ∀ t ∈ w.sliceInitTables, Slice.ValidSliceInitTable t.1 t.2
+  /-- Every width-bucketed `<SLICE_INIT:w>` table stays strictly below `sliceBound`. -/
+  sliceInitTablesBound : ∀ t ∈ w.sliceInitTables, t.2.length < sliceBound
+  /-- For mutable entries, `w.mutRows` satisfies exact 1-to-1 function call balance. -/
   mutCallBalanced : isMutable = true →
-    Telescoping.MutCallBalanced w.activeMutRows (w.rootClaim name)
-  /-- For mutable entries, the field-valued call balance ledger vanishes identically. -/
+    fnMutCallBalanced w.mutRows (w.rootClaim name)
+  /-- For mutable entries, the field-valued function call balance ledger vanishes identically. -/
   mutCallFieldZero : isMutable = true →
-    Telescoping.provideLedger w.activeMutRows -
-      Telescoping.demandLedger w.activeMutRows (w.rootClaim name) = 0
-  /-- For pure entries, all mutable and RAM witness components are empty and `tEnd = 0`. -/
+    fnMutProvideFieldLedger w.mutRows -
+      fnMutDemandFieldLedger w.mutRows (w.rootClaim name) = 0
+  /-- Exact 1-to-1 `<SLICE_INIT:w>` call bus balance between `w.mutRows` and `w.sliceInitTables`. -/
+  sliceInitCallBalanced : sliceInitCallBalanced w.mutRows w.sliceInitTables
+  /-- Field-valued `<SLICE_INIT:w>` call bus ledger vanishes identically. -/
+  sliceInitCallFieldZero : sliceInitCallFieldLedger w.mutRows w.sliceInitTables = 0
+  /-- For pure entries, all mutable, slice-init, and RAM witness components are empty and `tEnd = 0`. -/
   pureModeEmpty : isMutable = false →
-    w.mutRows = [] ∧ w.events = [] ∧ w.allocs = [] ∧ w.finals = [] ∧ w.tEnd = 0
-  /-- Active RAM events of `w.mutRows` (via `MutChip.activeRamOps`) match `w.events` up to permutation. -/
+    w.mutRows = [] ∧ w.sliceInitTables = [] ∧ w.events = [] ∧ w.allocs = [] ∧
+      w.finals = [] ∧ w.tEnd = 0
+  /-- Active RAM events of `w.mutRows` (via `MutChip.activeRamOps`) plus `w.sliceInitTables`
+  match `w.events` up to permutation. -/
   eventsCircuitMatch :
-    (w.mutRows.flatMap fun p =>
-      (p.1.activeRamOps p.2).map fun op => (op.eval p.2.assignment).toCircuitTuple).Perm
-      (w.events.map ramEventTuple)
-  /-- Enabled `c.ramOps` across `w.mutRows` match `w.events` up to permutation. -/
+    ((activeRamOpsEval w.mutRows).map RamOpEval.toFieldTuple ++
+      (allSliceInitRamEvents w.sliceInitTables).map sliceRamTupleToFieldTuple).Perm
+      (w.events.map offlineEventToFieldTuple)
+  /-- Enabled `c.ramOps` across `w.mutRows` plus `w.sliceInitTables` match `w.events` up to permutation. -/
   eventsEnabledRamMatch :
-    (w.mutRows.flatMap fun p =>
+    ((w.mutRows.flatMap fun p =>
       (p.1.ramOps.filter (fun op => decide (op.enable.denote p.2.assignment = 1))).map
-        fun op => (op.eval p.2.assignment).toCircuitTuple).Perm
-      (w.events.map ramEventTuple)
+        fun op => (op.eval p.2.assignment).toFieldTuple) ++
+      (allSliceInitRamEvents w.sliceInitTables).map sliceRamTupleToFieldTuple).Perm
+      (w.events.map offlineEventToFieldTuple)
   /-- `w.events` is strictly increasing in natural timestamp `curTs`. -/
   eventsSorted : w.events.Pairwise (fun a b => a.curTs < b.curTs)
   /-- Every event timestamp lies strictly below `w.tEnd`. -/
@@ -5283,30 +7430,43 @@ structure CompleteWitness.Valid [Field F] [DecidableEq F]
   eventsPrevTs : OfflineRam.PrevTsConsistent w.events
   /-- Allocation table has no duplicate `(width, addr)` entries. -/
   allocTableValid : OfflineRam.AllocTableValid w.allocs
-  /-- Exact 1-to-1 allocation bus balance between `w.events` and `w.allocs`. -/
+  /-- Exact 1-to-1 chronological allocation bus balance between `w.events` and `w.allocs`. -/
   allocBalanced : OfflineRam.allocBalance w.events w.allocs
-  /-- Exact 1-to-1 RAM memory bus balance between `w.events` and `w.finals`. -/
+  /-- Exact 1-to-1 chronological RAM memory bus balance between `w.events` and `w.finals`. -/
   ramBalanced : OfflineRam.ramBalance w.events w.finals
+  /-- Exact 1-to-1 unordered allocation bus balance across `w.mutRows`, `w.sliceInitTables`, `w.allocs`. -/
+  rawAllocBalanced : rawAllocBalanceWithSlices w.mutRows w.sliceInitTables w.allocs
+  /-- Exact 1-to-1 unordered RAM memory bus balance across `w.mutRows`, `w.sliceInitTables`, `w.finals`. -/
+  rawRamBalanced : rawRamBalanceWithSlices w.mutRows w.sliceInitTables w.finals
   /-- Every event satisfies the 48-bit timestamp range bound. -/
   tsRangeBounds : ∀ e ∈ w.events, OfflineRam.TsRangeBound F 48 e
-  /-- Field-valued allocation bus ledger vanishes identically. -/
+  /-- Field-valued chronological allocation bus ledger vanishes identically. -/
   allocFieldZero : OfflineRam.allocFieldLedger w.events w.allocs = 0
-  /-- Field-valued RAM bus ledger vanishes identically. -/
+  /-- Field-valued chronological RAM bus ledger vanishes identically. -/
   ramFieldZero : OfflineRam.ramFieldLedger w.events w.finals = 0
+  /-- Field-valued unordered allocation bus ledger (with slice-init tables) vanishes identically. -/
+  rawAllocFieldZero : rawAllocFieldLedgerWithSlices w.mutRows w.sliceInitTables w.allocs = 0
+  /-- Field-valued unordered RAM bus ledger (with slice-init tables) vanishes identically. -/
+  rawRamFieldZero : rawRamFieldLedgerWithSlices w.mutRows w.sliceInitTables w.finals = 0
 
 /-- Telescoping call-balance completeness: every constructed `MutFnTrace` satisfies exact
-1-to-1 `Telescoping.MutCallBalanced` and zero field-valued call balance ledger. -/
+1-to-1 function call balance (`fnMutCallBalanced`), exact 1-to-1 `<SLICE_INIT:w>` call balance
+(`sliceInitCallBalanced`), and vanishing field-valued ledgers on both buses. -/
 theorem mutable_call_balanced_complete [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F} {finalRam : MutRam F}
-    {root : Telescoping.CallClaim (String × List (MutWireValue F) × MutWireValue F) F}
+    {root : Telescoping.CallClaim (MutCallPayload F) F}
     {ram ram' : MutRam F} {tStart tEnd : Nat} {rts rts' : List Nat}
     (tr : MutFnTrace system (buildWireROM program.enums heapAddr ramAddr finalHeap)
       heapAddr ramAddr finalRam root ram ram' tStart tEnd rts rts') :
-    Telescoping.MutCallBalanced (tr.mutRows.map fun p => p.1.toActiveMutRow p.2) root ∧
-    Telescoping.provideLedger (tr.mutRows.map fun p => p.1.toActiveMutRow p.2) -
-      Telescoping.demandLedger (tr.mutRows.map fun p => p.1.toActiveMutRow p.2) root = 0 :=
-  ⟨tr.callBal, mutCallBalanced_field_ledger_zero tr.callBal⟩
+    fnMutCallBalanced tr.mutRows root ∧
+    fnMutProvideFieldLedger tr.mutRows - fnMutDemandFieldLedger tr.mutRows root = 0 ∧
+    sliceInitCallBalanced tr.mutRows (buildSliceInitTables tr.sliceSegs) ∧
+    sliceInitCallFieldLedger tr.mutRows (buildSliceInitTables tr.sliceSegs) = 0 := by
+  have hSliceBal : sliceInitCallBalanced tr.mutRows (buildSliceInitTables tr.sliceSegs) :=
+    (buildSliceInitTables_calls_perm fun s hs => (tr.sliceSegsValid s hs).1).trans tr.sliceInitBal
+  exact ⟨tr.fnCallBal, fnMutCallBalanced_field_ledger_zero tr.fnCallBal,
+    hSliceBal, sliceInitCallBalanced_field_ledger_zero hSliceBal⟩
 
 /-- Offline RAM completeness wrapper composing `OfflineRam.ram_replay_complete` with
 allocation-table permutation (supporting both `buildAllocs` and per-width `consecutiveAllocs`)
@@ -5336,9 +7496,10 @@ theorem mutable_ram_balanced_complete [Field F] [DecidableEq F]
     OfflineRam.ramFieldLedger_eq_zero_of_balance hRamBal⟩
 
 /-- Timed end-to-end completeness theorem: given a compiled program, valid entry,
-`TimedEvalFn` from the empty store with final clock `tEnd ≤ 2 ^ 48`, injective `encHeap`,
-and per-width injective `encRam`, constructs a complete valid circuit witness `CompleteWitness`
-for both mutable and pure entries (including `noMemoize` functions and precommitted maps). -/
+`TimedEvalFn` from the empty store with final clock `tEnd ≤ 2 ^ 48`, `SmallCast F sliceBound`,
+injective `encHeap`, and per-width injective + slice-contiguous `encRam`, constructs a complete
+valid circuit witness `CompleteWitness` for both mutable and pure entries (including global
+`noMemoize` programs, safe width-bucketed `MutSlice<T>`, and precommitted maps). -/
 theorem timed_circuit_complete [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
@@ -5347,11 +7508,15 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
     {heap : MutHeap F} {ram : MutRam F} {tEnd : Nat} {rts' : List Nat}
     (htimed : TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts')
     (hClock : tEnd ≤ 2 ^ 48)
+    (hSmall : OfflineRam.SmallCast F sliceBound)
     (encHeap encRam : Nat → F)
     (hHeapInj : ∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j)
     (hRamInj : ∀ i < ram.length, ∀ j < ram.length,
       ramCellWidth program.enums ram i = ramCellWidth program.enums ram j →
-      encRam i = encRam j → i = j) :
+      encRam i = encRam j → i = j)
+    (hRamContig : ∀ target base len,
+      (∀ k < len, (ram[base + k]?).map MutValue.type = some target) →
+      ∀ k < len, encRam (base + k) = encRam base + (k : F)) :
     ∃ w : CompleteWitness F,
       w.rom = buildWireROM program.enums encHeap encRam heap ∧
       w.tEnd = tEnd ∧
@@ -5361,7 +7526,7 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
       w.finals = OfflineRam.buildFinals w.events ∧
       w.Valid system name (entryIsMutable program name)
         (entryValues args) (mapDualAddress encHeap encRam value) := by
-  obtain ⟨hcheck, _, _, _, henums, _, _⟩ := compile_stages compiled
+  obtain ⟨hcheck, _, _, _, henums, _, _, _⟩ := compile_stages compiled
   have hfull := htimed.toFullTimed hcheck
   have hexact := hfull.toExact
   obtain ⟨sig, hsig, _⟩ := checkEntry_spec hentry
@@ -5374,8 +7539,11 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
   have hromValid : rom.Valid := buildWireROM_valid hHeapInj
   have hArgsP : ∀ v ∈ args, MutPtrsTyped ram v :=
     fun v hv => MutPtrsTyped.of_pointerFree (hArgsPF v hv)
-  have hTrace := fullTimed_trace_complete compiled hHeapInj hRamInj hfull
+  have hArgsS : ∀ v ∈ args, ValueSlicesValid [] v :=
+    fun v hv => ValueSlicesValid.of_pointerFree (hArgsPF v hv)
+  have hTrace := fullTimed_trace_complete compiled hSmall hHeapInj hRamInj hRamContig hfull
     (MutHeap.wellFormed_nil program.enums) (MutRam.wellFormed_nil program.enums)
+    hArgsS (by simp [HeapSlicesValid]) (by simp [RamSlicesValid])
     (List.prefix_refl heap) (MutRam.TypePreserving.refl ram)
     hArgsP (by simp) (by simp) hClock
   have hEntryIsMut : entryIsMutable program name = sig.isMutable := by
@@ -5392,12 +7560,14 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         obtain ⟨s, hs, hen, hnone, rfl⟩ := MutChip.mem_purePremises_iff.mp hmPrem
         exact (tr.mutRowsValid (c, r) hcr).2.2.2.2.2 s hs hen hnone
       obtain ⟨dPure⟩ := pureDerivations_nonempty_iff.mpr hPureDemands
+      let tables := buildSliceInitTables tr.sliceSegs
       let allocs := OfflineRam.buildAllocs tr.ramEvents
       let finals := OfflineRam.buildFinals tr.ramEvents
       let w : CompleteWitness F := {
         rom := rom
         pureRows := dPure.rows
         mutRows := tr.mutRows
+        sliceInitTables := tables
         events := tr.ramEvents
         allocs := allocs
         finals := finals
@@ -5415,29 +7585,50 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
       obtain ⟨hAllocVal, hAllocBal, hRamBal, hTsRange, hAllocField, hRamField⟩ :=
         mutable_ram_balanced_complete hReplayEmpty hPrevTs tr.ramSorted hBound hClock
           (List.Perm.refl allocs)
-      obtain ⟨hCallBal, hCallField⟩ := mutable_call_balanced_complete tr
+      obtain ⟨hCallBal, hCallField, hSliceCallBal, hSliceCallField⟩ :=
+        mutable_call_balanced_complete tr
       have hAllocsList : allocs = (List.range ram.length).map
           (fun i => ⟨ramCellWidth program.enums ram i, encRam i⟩) := by
         simpa [allocs, henums, List.range_eq_range'] using tr.ramAllocs
-      have hEnabledMatch : (tr.mutRows.flatMap fun p =>
-          (p.1.ramOps.filter (fun op => decide (op.enable.denote p.2.assignment = 1))).map
-            fun op => (op.eval p.2.assignment).toCircuitTuple).Perm
-          (tr.ramEvents.map ramEventTuple) := by
-        have hEq : (tr.mutRows.flatMap fun p =>
+      have hSliceRamPerm : (allSliceInitRamEvents tables).Perm
+          (tr.sliceSegs.flatMap SliceSegment.toRamTuples) :=
+        buildSliceInitTables_ramEvents_perm tr.sliceSegs
+      have hEventsPerm : (tr.ramEvents.map offlineEventToFieldTuple).Perm
+          ((activeRamOpsEval tr.mutRows).map RamOpEval.toFieldTuple ++
+            (allSliceInitRamEvents tables).map sliceRamTupleToFieldTuple) :=
+        tr.ramPerm.trans ((hSliceRamPerm.symm.map sliceRamTupleToFieldTuple).append_left _)
+      have hEnabledEq :
+          (tr.mutRows.flatMap fun p =>
             (p.1.ramOps.filter (fun op => decide (op.enable.denote p.2.assignment = 1))).map
-              fun op => (op.eval p.2.assignment).toCircuitTuple) =
-            (tr.mutRows.flatMap fun p =>
-              (p.1.activeRamOps p.2).map fun op => (op.eval p.2.assignment).toCircuitTuple) := by
-          simp only [List.flatMap]
-          congr 1
-          apply List.map_congr_left
-          intro p hp
+              fun op => (op.eval p.2.assignment).toFieldTuple) =
+          (activeRamOpsEval tr.mutRows).map RamOpEval.toFieldTuple := by
+        rw [activeRamOpsEval_eq_filter_ramOps compiled (fun p hp => by
           obtain ⟨_, hmem, hcmut, hval, _, _⟩ := tr.mutRowsValid p hp
-          have hramEq := (compile_mutable_validTiming compiled hmem hcmut hval.2.2.1).2.2.2
-          change (p.1.ramOps.filter _).map _ = (MutEvent.activeRamOps p.2.assignment p.1.events).map _
-          rw [hramEq]
-        rw [hEq]
-        exact tr.ramPerm.symm
+          exact ⟨hmem, hcmut, hval.2.2.1⟩)]
+        simp [List.map_flatMap, List.map_map, Function.comp_def]
+      have hRawAllocBal : rawAllocBalanceWithSlices tr.mutRows tables allocs :=
+        (allocBalance_execTree_iff_raw (allSliceInitRamEvents_map_allocs' tables) hEventsPerm).mp
+          hAllocBal
+      have hRawRamBal : rawRamBalanceWithSlices tr.mutRows tables finals :=
+        (ramBalance_execTree_iff_raw hEventsPerm).mp hRamBal
+      have hEvLenLt : tr.ramEvents.length < sliceBound := by
+        have hpw : (tr.ramEvents.map (·.curTs)).Pairwise (· < ·) :=
+          List.pairwise_map.mpr tr.ramSorted
+        have hle := pairwise_lt_length_le hpw (lo := 1) (hi := tEnd) (fun x hx => by
+          obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx
+          exact tr.ramBounds e he)
+        simp only [List.length_map] at hle
+        unfold sliceBound
+        omega
+      have hTablesBound : ∀ t ∈ tables, t.2.length < sliceBound := by
+        intro t ht
+        have h1 := buildSliceInitTables_row_length_le tr.sliceSegs ht
+        have h2 : (tr.sliceSegs.map (·.len)).sum ≤ tr.ramEvents.length := by
+          have hlenEq := tr.ramPerm.length_eq
+          simp only [List.length_map, List.length_append,
+            sliceSegs_flatMap_toRamTuples_length] at hlenEq
+          omega
+        omega
       refine ⟨w, rfl, rfl, rfl, hAllocsList, rfl, ?_⟩
       refine {
         romValid := hromValid
@@ -5448,12 +7639,17 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         pureDerivations := ⟨⟨dPure, rfl⟩⟩
         mutRowsValid := fun p hp => by
           obtain ⟨hfind, hmem, hcmut, hval, htim, _⟩ := tr.mutRowsValid p hp
-          exact ⟨hfind, hmem, hcmut, hval, htim, hval.2.2.2.2⟩
+          exact ⟨hfind, hmem, hcmut, hval, htim, hval.2.2.2.2.1, hval.2.2.2.2.2⟩
+        sliceInitWidthsNodup := buildSliceInitTables_nodup tr.sliceSegs
+        sliceInitTablesValid := buildSliceInitTables_valid hSmall tr.sliceSegsValid
+        sliceInitTablesBound := hTablesBound
         mutCallBalanced := fun _ => hCallBal
         mutCallFieldZero := fun _ => hCallField
+        sliceInitCallBalanced := hSliceCallBal
+        sliceInitCallFieldZero := hSliceCallField
         pureModeEmpty := fun h => by cases h
-        eventsCircuitMatch := tr.ramPerm.symm
-        eventsEnabledRamMatch := hEnabledMatch
+        eventsCircuitMatch := hEventsPerm.symm
+        eventsEnabledRamMatch := by rw [hEnabledEq]; exact hEventsPerm.symm
         eventsSorted := tr.ramSorted
         eventsBounded := hBound
         eventsReplay := ⟨encodeRamState system.enums encHeap encRam ram, hReplayEmpty⟩
@@ -5461,9 +7657,13 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         allocTableValid := hAllocVal
         allocBalanced := hAllocBal
         ramBalanced := hRamBal
+        rawAllocBalanced := hRawAllocBal
+        rawRamBalanced := hRawRamBal
         tsRangeBounds := hTsRange
         allocFieldZero := hAllocField
         ramFieldZero := hRamField
+        rawAllocFieldZero := rawAllocFieldLedgerWithSlices_eq_zero_of_balance hRawAllocBal
+        rawRamFieldZero := rawRamFieldLedgerWithSlices_eq_zero_of_balance hRawRamBal
       }
   | false =>
       have hPureRamClock : ram = [] ∧ tEnd = 0 := by
@@ -5479,6 +7679,7 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         rom := rom
         pureRows := dPure.rows
         mutRows := []
+        sliceInitTables := []
         events := []
         allocs := []
         finals := []
@@ -5500,11 +7701,16 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         pureRowsValid := dPure.rows_valid
         pureDerivations := ⟨⟨dPure, rfl⟩⟩
         mutRowsValid := by simp [w]
+        sliceInitWidthsNodup := by simp [w]
+        sliceInitTablesValid := by simp [w]
+        sliceInitTablesBound := by simp [w]
         mutCallBalanced := fun h => by cases h
         mutCallFieldZero := fun h => by cases h
-        pureModeEmpty := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
-        eventsCircuitMatch := by simp [w]
-        eventsEnabledRamMatch := by simp [w]
+        sliceInitCallBalanced := by simp [w, sliceInitCallBalanced, allSliceInitProvidedCalls, allSliceInitDemandedCalls]
+        sliceInitCallFieldZero := by simp [w, sliceInitCallFieldLedger, allSliceInitProvidedCalls, allSliceInitDemandedCalls, Telescoping.listLedger]
+        pureModeEmpty := fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+        eventsCircuitMatch := by simp [w, activeRamOpsEval, allSliceInitRamEvents]
+        eventsEnabledRamMatch := by simp [w, allSliceInitRamEvents]
         eventsSorted := .nil
         eventsBounded := by simp [w]
         eventsReplay := ⟨fun _ => none, rfl⟩
@@ -5512,9 +7718,13 @@ theorem timed_circuit_complete [Field F] [DecidableEq F]
         allocTableValid := hAllocVal
         allocBalanced := hAllocBal
         ramBalanced := hRamBal
+        rawAllocBalanced := by simp [w, rawAllocBalanceWithSlices, rawAllocLedger, activeRamOpsEval, OfflineRam.allocPushLedger]
+        rawRamBalanced := by simp [w, rawRamBalanceWithSlices, rawRamLedger, activeRamOpsEval, OfflineRam.ramFinalPullLedger]
         tsRangeBounds := hTsRange
         allocFieldZero := hAllocField
         ramFieldZero := hRamField
+        rawAllocFieldZero := by simp [w, rawAllocFieldLedger, activeRamOpsEval]
+        rawRamFieldZero := by simp [w, rawRamFieldLedger, activeRamOpsEval]
       }
 
 /-- For pure entry points (`entryIsMutable program name = false`), every `TimedEvalFn` from
@@ -5534,8 +7744,9 @@ theorem timedEvalFn_pure_clock_zero [Field F] [DecidableEq F] {program : MutProg
       | some sig => simp [hs] at hsig hpure; rw [hsig] at hpure; cases hpure
 
 /-- End-to-end circuit completeness from `ExactEvalFn` (for both mutable and pure entries,
-including `noMemoize` functions and precommitted maps) under any injective `encHeap` and
-per-width injective `encRam`. -/
+including global `noMemoize` programs, safe width-bucketed `MutSlice<T>`, and precommitted maps)
+under `SmallCast F sliceBound`, any injective `encHeap`, and any per-width injective +
+slice-contiguous `encRam`. -/
 theorem mutable_circuit_complete [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
@@ -5545,11 +7756,15 @@ theorem mutable_circuit_complete [Field F] [DecidableEq F]
     (hexact : ExactEvalFn program name args ([], []) value (heap, ram))
     (hClock : ∀ tEnd rts',
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
+    (hSmall : OfflineRam.SmallCast F sliceBound)
     (encHeap encRam : Nat → F)
     (hHeapInj : ∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j)
     (hRamInj : ∀ i < ram.length, ∀ j < ram.length,
       ramCellWidth program.enums ram i = ramCellWidth program.enums ram j →
-      encRam i = encRam j → i = j) :
+      encRam i = encRam j → i = j)
+    (hRamContig : ∀ target base len,
+      (∀ k < len, (ram[base + k]?).map MutValue.type = some target) →
+      ∀ k < len, encRam (base + k) = encRam base + (k : F)) :
     ∃ w : CompleteWitness F,
       w.rom = buildWireROM program.enums encHeap encRam heap ∧
       w.allocs = OfflineRam.buildAllocs w.events ∧
@@ -5562,12 +7777,13 @@ theorem mutable_circuit_complete [Field F] [DecidableEq F]
   obtain ⟨tEnd, rts', htimed, _, _, _⟩ :=
     ExactEvalFn.toTimed hcheck hexact (t := 0) (rts := []) rfl (by simp)
   obtain ⟨w, hrom, _, hallB, hallL, hfin, hval⟩ :=
-    timed_circuit_complete compiled hentry htimed (hClock tEnd rts' htimed) encHeap encRam
-      hHeapInj hRamInj
+    timed_circuit_complete compiled hentry htimed (hClock tEnd rts' htimed) hSmall encHeap encRam
+      hHeapInj hRamInj hRamContig
   exact ⟨w, hrom, hallB, hallL, hfin, hval⟩
 
 /-- End-to-end circuit completeness with per-width consecutive RAM addressing `0, 1, ..., count_w - 1`:
-the constructed witness has literal `w.allocs = OfflineRam.consecutiveAllocs (ramWidthCounts program.enums ram)`. -/
+the constructed witness has literal `w.allocs = OfflineRam.consecutiveAllocs (ramWidthCounts program.enums ram)`,
+automatically satisfying per-width injectivity and slice contiguity (`perWidthRamAddr_sliceContig`). -/
 theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
@@ -5579,7 +7795,7 @@ theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
     (encHeap : Nat → F)
     (hHeapInj : ∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j)
-    (hSmall : OfflineRam.SmallCast F (ram.length + 1)) :
+    (hSmall : OfflineRam.SmallCast F (max sliceBound (ram.length + 1))) :
     let encRam := perWidthRamAddr (F := F) program.enums ram
     ∃ w : CompleteWitness F,
       w.rom = buildWireROM program.enums encHeap encRam heap ∧
@@ -5588,10 +7804,16 @@ theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
       w.Valid system name (entryIsMutable program name)
         (entryValues args) (mapDualAddress encHeap encRam value) := by
   intro encRam
+  have hSmallSlice : OfflineRam.SmallCast F sliceBound :=
+    OfflineRam.smallCast_mono hSmall (le_max_left _ _)
+  have hSmallRam : OfflineRam.SmallCast F (ram.length + 1) :=
+    OfflineRam.smallCast_mono hSmall (le_max_right _ _)
   have hRamInj := perWidthRamAddr_inj (F := F) (decls := program.enums) (ram := ram)
-    hSmall (Nat.le_succ ram.length)
+    hSmallRam (Nat.le_succ ram.length)
+  have hRamContig := perWidthRamAddr_sliceContig (F := F) program.enums ram
   obtain ⟨w0, hrom, hallB, hallL, hfin, hval⟩ :=
-    mutable_circuit_complete compiled hentry hexact hClock encHeap encRam hHeapInj hRamInj
+    mutable_circuit_complete compiled hentry hexact hClock hSmallSlice encHeap encRam
+      hHeapInj hRamInj hRamContig
   let consec := OfflineRam.consecutiveAllocs (F := F) (ramWidthCounts program.enums ram)
   have hPerm : (OfflineRam.buildAllocs w0.events).Perm consec := by
     rw [← hallB, hallL]
@@ -5602,15 +7824,21 @@ theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
     (OfflineRam.allocBalance_perm_allocs hPerm).mp (hallB ▸ hval.allocBalanced)
   have hAllocField : OfflineRam.allocFieldLedger w0.events consec = 0 :=
     OfflineRam.allocFieldLedger_eq_zero_of_balance hAllocBal
+  have hRawAllocBal : rawAllocBalanceWithSlices w0.mutRows w0.sliceInitTables consec :=
+    (allocBalance_execTree_iff_raw (allSliceInitRamEvents_map_allocs' w0.sliceInitTables)
+      hval.eventsCircuitMatch.symm).mp hAllocBal
+  have hRawAllocField : rawAllocFieldLedgerWithSlices w0.mutRows w0.sliceInitTables consec = 0 :=
+    rawAllocFieldLedgerWithSlices_eq_zero_of_balance hRawAllocBal
   have hPureEmpty : entryIsMutable program name = false →
-      w.mutRows = [] ∧ w.events = [] ∧ w.allocs = [] ∧ w.finals = [] ∧ w.tEnd = 0 := by
+      w.mutRows = [] ∧ w.sliceInitTables = [] ∧ w.events = [] ∧ w.allocs = [] ∧
+        w.finals = [] ∧ w.tEnd = 0 := by
     intro hpure
-    obtain ⟨hm, he, ha, hf, ht⟩ := hval.pureModeEmpty hpure
+    obtain ⟨hm, hs, he, ha, hf, ht⟩ := hval.pureModeEmpty hpure
     have hconsecNil : consec = [] := by
       have hp0 : ([] : List (OfflineRam.AllocEntry F)).Perm consec := by
         simpa [← hallB, ha] using hPerm
       exact hp0.nil_eq.symm
-    exact ⟨hm, he, hconsecNil, hf, ht⟩
+    exact ⟨hm, hs, he, hconsecNil, hf, ht⟩
   refine ⟨w, hrom, rfl, hfin, ?_⟩
   exact {
     romValid := hval.romValid
@@ -5620,8 +7848,13 @@ theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
     pureRowsValid := hval.pureRowsValid
     pureDerivations := hval.pureDerivations
     mutRowsValid := hval.mutRowsValid
+    sliceInitWidthsNodup := hval.sliceInitWidthsNodup
+    sliceInitTablesValid := hval.sliceInitTablesValid
+    sliceInitTablesBound := hval.sliceInitTablesBound
     mutCallBalanced := hval.mutCallBalanced
     mutCallFieldZero := hval.mutCallFieldZero
+    sliceInitCallBalanced := hval.sliceInitCallBalanced
+    sliceInitCallFieldZero := hval.sliceInitCallFieldZero
     pureModeEmpty := hPureEmpty
     eventsCircuitMatch := hval.eventsCircuitMatch
     eventsEnabledRamMatch := hval.eventsEnabledRamMatch
@@ -5632,26 +7865,35 @@ theorem mutable_circuit_complete_consecutive [Field F] [DecidableEq F]
     allocTableValid := hAllocVal
     allocBalanced := hAllocBal
     ramBalanced := hval.ramBalanced
+    rawAllocBalanced := hRawAllocBal
+    rawRamBalanced := hval.rawRamBalanced
     tsRangeBounds := hval.tsRangeBounds
     allocFieldZero := hAllocField
     ramFieldZero := hval.ramFieldZero
+    rawAllocFieldZero := hRawAllocField
+    rawRamFieldZero := hval.rawRamFieldZero
   }
 
-/-- Executable end-to-end completeness theorem from `run` (via `run_sound`). -/
+/-- Executable end-to-end completeness theorem from `run` (via `run_sound`, polymorphic over
+any certified `natDec : MutNatDecoder F`). -/
 theorem mutable_run_complete [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat}
-    {hints : MutHintProvider F program.enums} {value : MutSourceValue F}
-    {heap : MutHeap F} {ram : MutRam F}
-    (executed : run program name args fuel hints = .ok (value, (heap, ram)))
+    {hints : MutHintProvider F program.enums} {natDec : MutNatDecoder F}
+    {value : MutSourceValue F} {heap : MutHeap F} {ram : MutRam F}
+    (executed : run program name args fuel hints natDec = .ok (value, (heap, ram)))
     (hClock : ∀ tEnd rts',
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
+    (hSmall : OfflineRam.SmallCast F sliceBound)
     (encHeap encRam : Nat → F)
     (hHeapInj : ∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j)
     (hRamInj : ∀ i < ram.length, ∀ j < ram.length,
       ramCellWidth program.enums ram i = ramCellWidth program.enums ram j →
-      encRam i = encRam j → i = j) :
+      encRam i = encRam j → i = j)
+    (hRamContig : ∀ target base len,
+      (∀ k < len, (ram[base + k]?).map MutValue.type = some target) →
+      ∀ k < len, encRam (base + k) = encRam base + (k : F)) :
     ∃ w : CompleteWitness F,
       w.rom = buildWireROM program.enums encHeap encRam heap ∧
       w.allocs = OfflineRam.buildAllocs w.events ∧
@@ -5661,7 +7903,8 @@ theorem mutable_run_complete [Field F] [DecidableEq F]
       w.Valid system name (entryIsMutable program name)
         (entryValues args) (mapDualAddress encHeap encRam value) := by
   obtain ⟨_, hentry, hexact⟩ := run_sound executed
-  exact mutable_circuit_complete compiled hentry hexact hClock encHeap encRam hHeapInj hRamInj
+  exact mutable_circuit_complete compiled hentry hexact hClock hSmall encHeap encRam
+    hHeapInj hRamInj hRamContig
 
 /-- Executable end-to-end completeness with literal per-width consecutive allocation table
 `OfflineRam.consecutiveAllocs`. -/
@@ -5669,14 +7912,14 @@ theorem mutable_run_complete_consecutive [Field F] [DecidableEq F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat}
-    {hints : MutHintProvider F program.enums} {value : MutSourceValue F}
-    {heap : MutHeap F} {ram : MutRam F}
-    (executed : run program name args fuel hints = .ok (value, (heap, ram)))
+    {hints : MutHintProvider F program.enums} {natDec : MutNatDecoder F}
+    {value : MutSourceValue F} {heap : MutHeap F} {ram : MutRam F}
+    (executed : run program name args fuel hints natDec = .ok (value, (heap, ram)))
     (hClock : ∀ tEnd rts',
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
     (encHeap : Nat → F)
     (hHeapInj : ∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j)
-    (hSmall : OfflineRam.SmallCast F (ram.length + 1)) :
+    (hSmall : OfflineRam.SmallCast F (max sliceBound (ram.length + 1))) :
     let encRam := perWidthRamAddr (F := F) program.enums ram
     ∃ w : CompleteWitness F,
       w.rom = buildWireROM program.enums encHeap encRam heap ∧
@@ -5701,20 +7944,20 @@ theorem finiteAddressEncoding_inj (F : Type) [Fintype F] [Zero F] {n : Nat}
   have hfin := (Fintype.equivFin F).symm.injective heq
   exact congrArg Fin.val hfin
 
-/-- Finite-field end-to-end completeness wrapper: automatically chooses injective address
-encodings `encHeap` and `encRam` whenever `heap.length ≤ Fintype.card F` and
-`ram.length ≤ Fintype.card F`. -/
+/-- Finite-field end-to-end completeness wrapper: chooses injective `encHeap` via
+`finiteAddressEncoding F` and natural contiguous `encRam := fun i => (i : F)` whenever
+`heap.length ≤ Fintype.card F` and `OfflineRam.SmallCast F (max sliceBound (ram.length + 1))`. -/
 theorem mutable_run_complete_finite [Field F] [DecidableEq F] [Fintype F]
     {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system)
     {name : String} {args : List (MutSourceValue F)} {fuel : Nat}
-    {hints : MutHintProvider F program.enums} {value : MutSourceValue F}
-    {heap : MutHeap F} {ram : MutRam F}
-    (executed : run program name args fuel hints = .ok (value, (heap, ram)))
+    {hints : MutHintProvider F program.enums} {natDec : MutNatDecoder F}
+    {value : MutSourceValue F} {heap : MutHeap F} {ram : MutRam F}
+    (executed : run program name args fuel hints natDec = .ok (value, (heap, ram)))
     (hClock : ∀ tEnd rts',
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
     (hHeapBound : heap.length ≤ Fintype.card F)
-    (hRamBound : ram.length ≤ Fintype.card F) :
+    (hSmall : OfflineRam.SmallCast F (max sliceBound (ram.length + 1))) :
     ∃ (encHeap encRam : Nat → F) (w : CompleteWitness F),
       (∀ i < heap.length, ∀ j < heap.length, encHeap i = encHeap j → i = j) ∧
       (∀ i < ram.length, ∀ j < ram.length, encRam i = encRam j → i = j) ∧
@@ -5723,27 +7966,40 @@ theorem mutable_run_complete_finite [Field F] [DecidableEq F] [Fintype F]
       w.finals = OfflineRam.buildFinals w.events ∧
       w.Valid system name (entryIsMutable program name)
         (entryValues args) (mapDualAddress encHeap encRam value) := by
-  let enc := finiteAddressEncoding F
+  let encHeap := finiteAddressEncoding F
+  let encRam : Nat → F := fun i => (i : F)
   have hHeapInj := finiteAddressEncoding_inj F hHeapBound
-  have hRamInj := finiteAddressEncoding_inj F hRamBound
+  have hSmallSlice : OfflineRam.SmallCast F sliceBound :=
+    OfflineRam.smallCast_mono hSmall (le_max_left _ _)
+  have hSmallRam : OfflineRam.SmallCast F (ram.length + 1) :=
+    OfflineRam.smallCast_mono hSmall (le_max_right _ _)
+  have hRamInj : ∀ i < ram.length, ∀ j < ram.length, encRam i = encRam j → i = j :=
+    fun i hi j hj heq => OfflineRam.smallCast_inj hSmallRam
+      (Nat.lt_succ_of_lt hi) (Nat.lt_succ_of_lt hj) heq
+  have hRamContig : ∀ target base len,
+      (∀ k < len, (ram[base + k]?).map MutValue.type = some target) →
+      ∀ k < len, encRam (base + k) = encRam base + (k : F) :=
+    fun _ base _ _ k _ => by simp [encRam, Nat.cast_add]
   obtain ⟨w, hrom, hallB, _, hfin, hval⟩ :=
-    mutable_run_complete compiled executed hClock enc enc hHeapInj
-      (fun i hi j hj _ heq => hRamInj i hi j hj heq)
-  exact ⟨enc, enc, w, hHeapInj, hRamInj, hrom, hallB, hfin, hval⟩
+    mutable_run_complete compiled executed hClock hSmallSlice encHeap encRam hHeapInj
+      (fun i hi j hj _ heq => hRamInj i hi j hj heq) hRamContig
+  exact ⟨encHeap, encRam, w, hHeapInj, hRamInj, hrom, hallB, hfin, hval⟩
 
 /-- Concrete Goldilocks end-to-end completeness wrapper: uses natural `Nat → Goldilocks.F`
 heap addresses and per-width consecutive `0..N-1` RAM addresses with literal
-`w.allocs = OfflineRam.consecutiveAllocs (ramWidthCounts program.enums ram)`. -/
+`w.allocs = OfflineRam.consecutiveAllocs (ramWidthCounts program.enums ram)`, discharging
+all slice and RAM characteristic bounds automatically from `hRamBound`. -/
 theorem mutable_run_complete_goldilocks
     {program : MutProgram Aiur.Library.U32.Goldilocks.F}
     {system : MutSystem Aiur.Library.U32.Goldilocks.F}
     (compiled : compile program = .ok system)
     {name : String} {args : List (MutSourceValue Aiur.Library.U32.Goldilocks.F)} {fuel : Nat}
     {hints : MutHintProvider Aiur.Library.U32.Goldilocks.F program.enums}
+    {natDec : MutNatDecoder Aiur.Library.U32.Goldilocks.F}
     {value : MutSourceValue Aiur.Library.U32.Goldilocks.F}
     {heap : MutHeap Aiur.Library.U32.Goldilocks.F}
     {ram : MutRam Aiur.Library.U32.Goldilocks.F}
-    (executed : run program name args fuel hints = .ok (value, (heap, ram)))
+    (executed : run program name args fuel hints natDec = .ok (value, (heap, ram)))
     (hClock : ∀ tEnd rts',
       TimedEvalFn program name args ([], []) 0 [] value (heap, ram) tEnd rts' → tEnd ≤ 2 ^ 48)
     (hHeapBound : heap.length ≤ Aiur.Library.U32.Goldilocks.modulus)
@@ -5764,8 +8020,11 @@ theorem mutable_run_complete_goldilocks
     rw [Nat.mod_eq_of_lt (lt_of_lt_of_le hi hHeapBound),
         Nat.mod_eq_of_lt (lt_of_lt_of_le hj hHeapBound)] at hmod
     exact hmod
-  have hSmall : OfflineRam.SmallCast Aiur.Library.U32.Goldilocks.F (ram.length + 1) :=
-    OfflineRam.smallCast_zmod Aiur.Library.U32.Goldilocks.modulus (by omega)
+  have hSmall : OfflineRam.SmallCast Aiur.Library.U32.Goldilocks.F (max sliceBound (ram.length + 1)) :=
+    OfflineRam.smallCast_zmod Aiur.Library.U32.Goldilocks.modulus (by
+      unfold sliceBound
+      have hmod : Aiur.Library.U32.Goldilocks.modulus = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+      omega)
   exact mutable_run_complete_consecutive compiled executed hClock
     (fun i => (i : Aiur.Library.U32.Goldilocks.F)) hHeapInj hSmall
 

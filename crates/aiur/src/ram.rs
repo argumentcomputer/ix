@@ -127,6 +127,18 @@ pub struct RamEvent<F = u64> {
   pub new_words: Vec<F>,
 }
 
+/// Compact record of one non-empty `AllocSlice` execution for `<SLICE_INIT:w>`
+/// trace population in `MutableStarkBackend`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SliceInitRecord<F = u64> {
+  pub width: usize,
+  pub start_ts: u64,
+  pub len: usize,
+  pub init_words: Vec<F>,
+  pub base_addr: usize,
+  pub end_ts: u64,
+}
+
 /// Chronological, append-only log of every RAM operation executed in a session.
 ///
 /// Uses flat Structure-of-Arrays storage (`headers` + `words`) so recording an
@@ -326,6 +338,7 @@ pub struct RamStore<F = u64> {
   buckets: Vec<RamBucket<F>>,
   small_widths: [u16; SMALL_WIDTH_TABLE],
   log: RamAccessLog<F>,
+  slice_inits: Vec<SliceInitRecord<F>>,
 }
 
 impl<F: Copy> Default for RamStore<F> {
@@ -340,6 +353,7 @@ impl<F: Copy> RamStore<F> {
       buckets: Vec::new(),
       small_widths: [NO_BUCKET; SMALL_WIDTH_TABLE],
       log: RamAccessLog::new(),
+      slice_inits: Vec::new(),
     }
   }
 
@@ -416,6 +430,72 @@ impl<F: Copy> RamStore<F> {
     bucket.last_ts.push(ts);
     self.log.push_alloc(width, addr, ts, words);
     Ok(addr)
+  }
+
+  /// Allocate a contiguous slice of `len` cells of `width` words, each
+  /// initialized to `init_words`, starting at timestamp `start_ts`.
+  ///
+  /// - When `len == 0`: allocates 0 cells, logs 0 events, and returns
+  ///   `(0, start_ts)`.
+  /// - When `len > 0`: allocates `len` contiguous cells in `bucket(width)`
+  ///   starting at `base = bucket.len()`, logging `len` [`RamOpKind::Alloc`]
+  ///   events at timestamps `start_ts .. start_ts + len`, recording a
+  ///   [`SliceInitRecord`] for `<SLICE_INIT:w>`, and returning
+  ///   `(base, start_ts + len)`.
+  pub fn alloc_slice(
+    &mut self,
+    width: usize,
+    init_words: &[F],
+    len: usize,
+    start_ts: u64,
+  ) -> Result<(usize, u64), RamError> {
+    if init_words.len() != width {
+      return Err(RamError::WidthMismatch {
+        expected: width,
+        got: init_words.len(),
+      });
+    }
+    if len == 0 {
+      return Ok((0, start_ts));
+    }
+    let len_u64 = u64::try_from(len).map_err(|_e| RamError::AddressOverflow)?;
+    let end_ts =
+      start_ts.checked_add(len_u64).ok_or(RamError::AddressOverflow)?;
+    let idx = self.ensure_bucket(width);
+    let bucket = &mut self.buckets[idx];
+    let base = bucket.last_ts.len();
+    let end_addr = base.checked_add(len).ok_or(RamError::AddressOverflow)?;
+    if u32::try_from(end_addr - 1).is_err() {
+      return Err(RamError::AddressOverflow);
+    }
+    let total_words =
+      len.checked_mul(width).ok_or(RamError::AddressOverflow)?;
+    bucket.words.reserve(total_words);
+    bucket.last_ts.reserve(len);
+    let mut ts = start_ts;
+    for k in 0..len {
+      let addr = base + k;
+      bucket.words.extend_from_slice(init_words);
+      bucket.last_ts.push(ts);
+      self.log.push_alloc(width, addr, ts, init_words);
+      ts += 1;
+    }
+    self.slice_inits.push(SliceInitRecord {
+      width,
+      start_ts,
+      len,
+      init_words: init_words.to_vec(),
+      base_addr: base,
+      end_ts,
+    });
+    Ok((base, end_ts))
+  }
+
+  /// Recorded non-empty `AllocSlice` calls in chronological order, for
+  /// `<SLICE_INIT:w>` STARK trace generation.
+  #[inline]
+  pub fn slice_inits(&self) -> &[SliceInitRecord<F>] {
+    &self.slice_inits
   }
 
   /// Read cell `addr` in bucket `width` at timestamp `ts`, recording a
@@ -642,5 +722,38 @@ mod tests {
     assert_eq!(ram.bucket(0).unwrap().len(), 2);
     assert_eq!(ram.bucket(0).unwrap().cell_last_ts(0), Some(3));
     assert_eq!(ram.bucket(0).unwrap().cell_last_ts(1), Some(4));
+  }
+
+  #[test]
+  fn alloc_slice_handles_empty_and_contiguous_multi_word_blocks() {
+    let mut ram = RamStore::<u64>::new();
+    // Empty slice: 0 cells, 0 log events, 0 slice_inits, ts unchanged.
+    assert_eq!(ram.alloc_slice(2, &[7, 8], 0, 5).unwrap(), (0, 5));
+    assert!(ram.is_empty());
+    assert!(ram.slice_inits().is_empty());
+
+    // Non-empty slice of 3 two-word elements at ts=5..8.
+    let (base0, end_ts0) = ram.alloc_slice(2, &[7, 8], 3, 5).unwrap();
+    assert_eq!((base0, end_ts0), (0, 8));
+    assert_eq!(ram.bucket(2).unwrap().len(), 3);
+    assert_eq!(ram.log().len(), 3);
+    for k in 0..3 {
+      let ev = ram.log().get(k).unwrap();
+      assert_eq!(ev.kind, RamOpKind::Alloc);
+      assert_eq!(ev.addr, k);
+      assert_eq!(ev.cur_ts, 5 + k as u64);
+      assert_eq!(ev.new_words, &[7, 8]);
+    }
+    assert_eq!(ram.slice_inits().len(), 1);
+    assert_eq!(ram.slice_inits()[0].base_addr, 0);
+    assert_eq!(ram.slice_inits()[0].len, 3);
+    assert_eq!(ram.slice_inits()[0].start_ts, 5);
+    assert_eq!(ram.slice_inits()[0].end_ts, 8);
+
+    // Second slice starts contiguously at base=3.
+    let (base1, end_ts1) = ram.alloc_slice(2, &[9, 10], 2, 10).unwrap();
+    assert_eq!((base1, end_ts1), (3, 12));
+    assert_eq!(ram.bucket(2).unwrap().len(), 5);
+    assert_eq!(ram.slice_inits().len(), 2);
   }
 }

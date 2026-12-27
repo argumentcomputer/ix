@@ -5,9 +5,11 @@ set_option backward.do.legacy false
 
 /-! # Mutable Aiur Bytecode & Compiler (`Aiur.Mutable.Execution`)
 
-Execution bytecode instructions (all 19 opcodes including mutable RAM `alloc`,
-`read`, `write`, `mutPtrEq`), function metadata (`isMutable`), total pure
-bytecode compiler `compileBytecode`, and structural preservation proofs.
+Execution bytecode instructions (all 24 opcodes including mutable RAM `alloc`,
+`read`, `write`, `mutPtrEq` and mutable slice `allocSlice`, `sliceLen`,
+`sliceRead`, `sliceWrite`, `sliceSub`), program-level `noMemoize` and
+per-function `isMutable` metadata, total pure bytecode compiler
+`compileBytecode`, and structural preservation proofs.
 -/
 
 namespace Aiur.Mutable
@@ -15,7 +17,8 @@ namespace Aiur.Mutable
 abbrev MutRegister := Nat
 
 /-- Execution instructions for Mutable Aiur, extending `Aiur.Execution.Instruction`
-with mutable RAM operations (`alloc`, `read`, `write`, `mutPtrEq`). -/
+with mutable RAM (`alloc`, `read`, `write`, `mutPtrEq`) and mutable slice
+(`allocSlice`, `sliceLen`, `sliceRead`, `sliceWrite`, `sliceSub`) operations. -/
 inductive MutInstruction (F : Type) where
   | literal (dest : MutRegister) (value : F)
   | copy (dest source : List MutRegister)
@@ -36,6 +39,11 @@ inductive MutInstruction (F : Type) where
   | read (type : MutTy) (pointer : MutRegister) (dest : List MutRegister)
   | write (type : MutTy) (pointer : MutRegister) (values : List MutRegister)
   | mutPtrEq (dest left right : MutRegister)
+  | allocSlice (type : MutTy) (init : List MutRegister) (len : MutRegister) (dest : List MutRegister)
+  | sliceLen (type : MutTy) (slice : List MutRegister) (dest : MutRegister)
+  | sliceRead (type : MutTy) (slice : List MutRegister) (index : MutRegister) (dest : List MutRegister)
+  | sliceWrite (type : MutTy) (slice : List MutRegister) (index : MutRegister) (values : List MutRegister)
+  | sliceSub (type : MutTy) (slice : List MutRegister) (start len : MutRegister) (dest : List MutRegister)
   deriving Repr, BEq
 
 structure MutBytecodeFunction (F : Type) where
@@ -45,7 +53,6 @@ structure MutBytecodeFunction (F : Type) where
   registers : Nat
   code : Array (MutInstruction F)
   isMutable : Bool := false
-  noMemoize : Bool := false
   deriving Repr, BEq
 
 structure MutBytecodeMap where
@@ -68,16 +75,45 @@ structure MutBytecode (F : Type) where
   tables : List (MutBytecodeTable F)
   maps : List MutBytecodeMap
   entries : List (String × Nat)
+  noMemoize : Bool := false
   deriving Repr, BEq
+
+/-- True iff `mutSlice` occurs anywhere inside a `MutTy`. -/
+def MutTy.hasSlice : MutTy → Bool
+  | .field | .enum _ => false
+  | .ptr target | .mutPtr target => target.hasSlice
+  | .mutSlice _ => true
+  | .tuple items => (items.map MutTy.hasSlice).any id
+termination_by ty => sizeOf ty
+
+/-- True iff an instruction is a slice opcode or mentions a `mutSlice` type. -/
+def MutInstruction.usesSlice : MutInstruction F → Bool
+  | .allocSlice _ _ _ _ | .sliceLen _ _ _ | .sliceRead _ _ _ _
+  | .sliceWrite _ _ _ _ | .sliceSub _ _ _ _ _ => true
+  | .store ty _ _ | .load ty _ _ | .alloc ty _ _ | .read ty _ _ | .write ty _ _ => ty.hasSlice
+  | .hint ty keyTy _ _ _ => ty.hasSlice || keyTy.hasSlice
+  | _ => false
 
 /-- True iff at least one compiled bytecode function is mutable. -/
 def MutBytecode.hasMutableFunctions (bc : MutBytecode F) : Bool :=
   bc.functions.any (·.isMutable)
 
-/-- True iff at least one compiled bytecode function uses the append-only push log
-(`isMutable = true` or `noMemoize = true`), requiring bytecode version 3 function flags. -/
+/-- True iff the bytecode program uses the append-only push log
+(global `noMemoize = true` or at least one mutable function). -/
 def MutBytecode.hasPushLogFunctions (bc : MutBytecode F) : Bool :=
-  bc.functions.any (fun f => f.isMutable || f.noMemoize)
+  bc.noMemoize || bc.hasMutableFunctions
+
+/-- True iff the bytecode program mentions any slice opcode or `mutSlice` type. -/
+def MutBytecode.hasSliceOpsOrTypes (bc : MutBytecode F) : Bool :=
+  bc.functions.any (fun f =>
+    f.params.any MutTy.hasSlice || f.result.hasSlice || f.code.any MutInstruction.usesSlice) ||
+  bc.enums.any (fun e => e.constructors.any (fun c => c.fields.any MutTy.hasSlice)) ||
+  bc.tables.any (fun t => t.type.hasSlice) ||
+  bc.maps.any (fun m => m.params.any MutTy.hasSlice || m.result.hasSlice)
+
+/-- True iff the bytecode program requires version 3 binary/JSON encoding. -/
+def MutBytecode.needsV3 (bc : MutBytecode F) : Bool :=
+  bc.noMemoize || bc.hasMutableFunctions || bc.hasSliceOpsOrTypes
 
 namespace MutCompiler
 
@@ -127,6 +163,7 @@ def callableIndex (program : MutProgram F) (name : String) : Except String Nat :
 mutual
   private def tyWidthWith (enumWidths : Std.HashMap String Nat) : MutTy → Option Nat
     | .field | .ptr _ | .mutPtr _ => some 1
+    | .mutSlice _ => some 2
     | .tuple items => tyListWidthWith enumWidths items 0
     | .enum name => enumWidths[name]?
   termination_by type => sizeOf type
@@ -339,6 +376,42 @@ mutual
         if val.type != target then throw "write value type mismatch"
         let _ ← emit (.write target (← liftM (scalar ptrVal)) val.words)
         return ⟨.tuple [], []⟩
+    | .allocSlice init len =>
+        let initVal ← expressionCtx ctx caller locals init
+        let lenVal ← expressionCtx ctx caller locals len
+        let result ← freshCtx (.mutSlice initVal.type) ctx
+        let _ ← emit (.allocSlice initVal.type initVal.words (← liftM (scalar lenVal)) result.words)
+        return result
+    | .sliceLen slice =>
+        let sliceVal ← expressionCtx ctx caller locals slice
+        let .mutSlice target := sliceVal.type | throw "slice_len on non-mutable-slice"
+        let result ← freshCtx .field ctx
+        let _ ← emit (.sliceLen target sliceVal.words (← liftM (scalar result)))
+        return result
+    | .sliceRead slice index =>
+        let sliceVal ← expressionCtx ctx caller locals slice
+        let .mutSlice target := sliceVal.type | throw "slice_read on non-mutable-slice"
+        let idxVal ← expressionCtx ctx caller locals index
+        let result ← freshCtx target ctx
+        let _ ← emit (.sliceRead target sliceVal.words (← liftM (scalar idxVal)) result.words)
+        return result
+    | .sliceWrite slice index value =>
+        let sliceVal ← expressionCtx ctx caller locals slice
+        let .mutSlice target := sliceVal.type | throw "slice_write on non-mutable-slice"
+        let idxVal ← expressionCtx ctx caller locals index
+        let val ← expressionCtx ctx caller locals value
+        if val.type != target then throw "slice_write value type mismatch"
+        let _ ← emit (.sliceWrite target sliceVal.words (← liftM (scalar idxVal)) val.words)
+        return ⟨.tuple [], []⟩
+    | .sliceSub slice start len =>
+        let sliceVal ← expressionCtx ctx caller locals slice
+        let .mutSlice target := sliceVal.type | throw "slice_sub on non-mutable-slice"
+        let startVal ← expressionCtx ctx caller locals start
+        let lenVal ← expressionCtx ctx caller locals len
+        let result ← freshCtx (.mutSlice target) ctx
+        let _ ← emit (.sliceSub target sliceVal.words (← liftM (scalar startVal))
+          (← liftM (scalar lenVal)) result.words)
+        return result
     | .hint type key channel =>
         let key ← expressionCtx ctx caller locals key
         let result ← freshCtx type ctx
@@ -395,8 +468,7 @@ def functionCtx [NatCast F] [Zero F] (ctx : Ctx F) (fn : MutFunction F) :
     let result ← expressionCtx ctx fn.name inputs fn.body
     let _ ← emit (.ret result.words)
   let (_, state) ← build.run {}
-  return ⟨fn.name, fn.params.map Prod.snd, fn.result, state.registers, state.code,
-    fn.isMutable, fn.noMemoize⟩
+  return ⟨fn.name, fn.params.map Prod.snd, fn.result, state.registers, state.code, fn.isMutable⟩
 
 end MutCompiler
 
@@ -417,7 +489,7 @@ def compileBytecodeChecked [NatCast F] [Zero F] [DecidableEq F] (program : MutPr
     ⟨map.name, map.params.map Prod.snd, map.result, tableNames.idxOf map.input, tableNames.idxOf map.output⟩
   let resolvedEntries ← entries.mapM fun name =>
     return (name, ← MutCompiler.callableIndex program name)
-  return ⟨functions, program.enums, tables, maps, resolvedEntries⟩
+  return ⟨functions, program.enums, tables, maps, resolvedEntries, program.noMemoize⟩
 
 /-- Typecheck and compile a Mutable Aiur program into execution bytecode over `[Field F]`. -/
 def compileBytecode [Field F] [DecidableEq F] (program : MutProgram F)
@@ -431,20 +503,19 @@ def compileBytecode [Field F] [DecidableEq F] (program : MutProgram F)
 private theorem functionCtx_meta [NatCast F] [Zero F]
     {ctx : MutCompiler.Ctx F} {fn : MutFunction F} {compiled : MutBytecodeFunction F}
     (h : MutCompiler.functionCtx ctx fn = .ok compiled) :
-    compiled.name = fn.name ∧ compiled.isMutable = fn.isMutable ∧
-      compiled.noMemoize = fn.noMemoize := by
+    compiled.name = fn.name ∧ compiled.isMutable = fn.isMutable := by
   unfold MutCompiler.functionCtx at h
   obtain ⟨⟨_, _⟩, _, finished⟩ := Aiur.except_bind_ok.mp h
   have eq := Aiur.except_pure_ok.mp finished
   subst eq
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl⟩
 
 private theorem mapM_functionCtx_meta [NatCast F] [Zero F]
     (ctx : MutCompiler.Ctx F) (fns : List (MutFunction F))
     {compiled : List (MutBytecodeFunction F)}
     (h : fns.mapM (MutCompiler.functionCtx ctx) = .ok compiled) :
-    compiled.map (fun f => (f.name, f.isMutable, f.noMemoize)) =
-      fns.map (fun f => (f.name, f.isMutable, f.noMemoize)) := by
+    compiled.map (fun f => (f.name, f.isMutable)) =
+      fns.map (fun f => (f.name, f.isMutable)) := by
   induction fns generalizing compiled with
   | nil =>
       simp only [List.mapM_nil, Aiur.except_pure_ok] at h
@@ -457,7 +528,7 @@ private theorem mapM_functionCtx_meta [NatCast F] [Zero F]
       have eq := Aiur.except_pure_ok.mp finished
       subst eq
       have hmeta := functionCtx_meta hc
-      simp [hmeta.1, hmeta.2.1, hmeta.2.2, ih hcs]
+      simp [hmeta.1, hmeta.2, ih hcs]
 
 private theorem findIdx?_beq_spec {xs : List String} {name : String} {idx : Nat}
     (h : xs.findIdx? (· == name) = some idx) :
@@ -516,13 +587,14 @@ private theorem mapM_entries_spec (program : MutProgram F) (entries : List Strin
       · exact callableIndex_spec hidx
       · exact hmem entry he
 
-/-- Compiled bytecode preserves exact function names, `isMutable`, and `noMemoize` flags in order,
-and every resolved entrypoint refers to a valid callable index whose name matches. -/
+/-- Compiled bytecode preserves global `noMemoize`, exact function names and `isMutable` flags
+in order, and every resolved entrypoint refers to a valid callable index whose name matches. -/
 theorem compileBytecode_preserves_flags [Field F] [DecidableEq F]
     {program : MutProgram F} {entries : List String} {bc : MutBytecode F}
     (h : compileBytecode program entries = .ok bc) :
-    bc.functions.map (fun f => (f.name, f.isMutable, f.noMemoize)) =
-      program.functions.map (fun f => (f.name, f.isMutable, f.noMemoize)) ∧
+    bc.noMemoize = program.noMemoize ∧
+    bc.functions.map (fun f => (f.name, f.isMutable)) =
+      program.functions.map (fun f => (f.name, f.isMutable)) ∧
     bc.entries.map Prod.fst = entries ∧
     ∀ entry ∈ bc.entries,
       entry.2 < bc.functions.length + bc.maps.length ∧
@@ -547,7 +619,7 @@ theorem compileBytecode_preserves_flags [Field F] [DecidableEq F]
         have := congrArg List.length hfnNames
         simpa using this
       obtain ⟨hentriesFst, hentriesSpec⟩ := mapM_entries_spec program entries hentries
-      refine ⟨hmeta, hentriesFst, fun entry he => ?_⟩
+      refine ⟨rfl, hmeta, hentriesFst, fun entry he => ?_⟩
       obtain ⟨hbound, hget⟩ := hentriesSpec entry he
       have hmapNames :
           (program.maps.map fun map =>
@@ -571,23 +643,15 @@ theorem compileBytecode_preserves_isMutable [Field F] [DecidableEq F]
     bc.entries.map Prod.fst = entries ∧
     ∀ entry ∈ bc.entries,
       entry.2 < bc.functions.length + bc.maps.length ∧
-      (bc.functions.map (·.name) ++ bc.maps.map (·.name))[entry.2]? = some entry.1 := by
-  obtain ⟨hflags, hentries, hvalid⟩ := compileBytecode_preserves_flags h
-  have hmut : bc.functions.map (fun f => (f.name, f.isMutable)) =
-      program.functions.map (fun f => (f.name, f.isMutable)) := by
-    have := congrArg (List.map fun t : String × Bool × Bool => (t.1, t.2.1)) hflags
-    simpa [List.map_map, Function.comp_def] using this
-  exact ⟨hmut, hentries, hvalid⟩
+      (bc.functions.map (·.name) ++ bc.maps.map (·.name))[entry.2]? = some entry.1 :=
+  (compileBytecode_preserves_flags h).2
 
-/-- Compiled bytecode preserves exact function names and `noMemoize` flags in order. -/
+/-- Compiled bytecode preserves global `noMemoize`. -/
 theorem compileBytecode_preserves_noMemoize [Field F] [DecidableEq F]
     {program : MutProgram F} {entries : List String} {bc : MutBytecode F}
     (h : compileBytecode program entries = .ok bc) :
-    bc.functions.map (fun f => (f.name, f.noMemoize)) =
-      program.functions.map (fun f => (f.name, f.noMemoize)) := by
-  have hflags := (compileBytecode_preserves_flags h).1
-  have := congrArg (List.map fun t : String × Bool × Bool => (t.1, t.2.2)) hflags
-  simpa [List.map_map, Function.comp_def] using this
+    bc.noMemoize = program.noMemoize :=
+  (compileBytecode_preserves_flags h).1
 
 /-- Bytecode mutability summary matches whether any source function is mutable. -/
 theorem compileBytecode_hasMutableFunctions [Field F] [DecidableEq F]
@@ -604,23 +668,13 @@ theorem compileBytecode_hasMutableFunctions [Field F] [DecidableEq F]
     rw [List.any_map]; rfl
   rw [MutBytecode.hasMutableFunctions, ← h1, ← h2, hflags]
 
-/-- Bytecode push-log summary matches whether any source function sets `isMutable` or `noMemoize`. -/
+/-- Bytecode push-log summary matches whether the program sets global `noMemoize`
+or contains any mutable function. -/
 theorem compileBytecode_hasPushLogFunctions [Field F] [DecidableEq F]
     {program : MutProgram F} {entries : List String} {bc : MutBytecode F}
     (h : compileBytecode program entries = .ok bc) :
-    bc.hasPushLogFunctions = program.functions.any (fun f => f.isMutable || f.noMemoize) := by
-  have hmeta := (compileBytecode_preserves_flags h).1
-  have hflags :
-      bc.functions.map (fun f => f.isMutable || f.noMemoize) =
-        program.functions.map (fun f => f.isMutable || f.noMemoize) := by
-    have := congrArg (List.map fun t : String × Bool × Bool => t.2.1 || t.2.2) hmeta
-    simpa [List.map_map, Function.comp_def] using this
-  have h1 : (bc.functions.map (fun f => f.isMutable || f.noMemoize)).any id =
-      bc.functions.any (fun f => f.isMutable || f.noMemoize) := by
-    rw [List.any_map]; rfl
-  have h2 : (program.functions.map (fun f => f.isMutable || f.noMemoize)).any id =
-      program.functions.any (fun f => f.isMutable || f.noMemoize) := by
-    rw [List.any_map]; rfl
-  rw [MutBytecode.hasPushLogFunctions, ← h1, ← h2, hflags]
+    bc.hasPushLogFunctions = (program.noMemoize || program.functions.any (·.isMutable)) := by
+  rw [MutBytecode.hasPushLogFunctions, compileBytecode_preserves_noMemoize h,
+    compileBytecode_hasMutableFunctions h]
 
 end Aiur.Mutable

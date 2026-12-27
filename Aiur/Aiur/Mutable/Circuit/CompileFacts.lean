@@ -12,20 +12,23 @@ set_option backward.do.legacy false
 Main results:
 1. `compile_wellFormed`: every compiled chip and its activated form are well-formed.
 2. `compile_enables_boolean`: on any valid row of a compiled chip, every send, ROM,
-   RAM, and timestamp-check enable evaluates to `0` or `1`.
+   RAM, timestamp-check, 48-bit range-check, and `<SLICE_INIT:w>` enable evaluates to
+   `0` or `1` (and every `TsRangeCheck` and `Range48Check` has 3 limbs).
 3. `compile_mutable_validTiming`: every valid row of a compiled mutable chip satisfies
-   `Telescoping.ActiveMutRow.ValidTiming`, `ownTicks ≤ 1 + c.ramOps.length`, exact
-   equality between `toActiveMutRow.mutCalls` and enabled mutable sends in `c.sends`,
-   and exact equality between `MutEvent.activeRamOps` and enabled ops in `c.ramOps`.
-4. `compile_pure_no_ram`: every compiled pure chip has `ramOps = []`, `tsChecks = []`,
-   `events = []`, and `s.timing = none` for every send.
+   `Telescoping.ActiveMutRow.ValidTiming`, `ownTicks ≤ 1 + c.ramOps.length`,
+   `toActiveMutRow.mutCalls` is a permutation of enabled mutable sends plus enabled
+   `<SLICE_INIT:w>` claims, `MutEvent.activeRamOps` equals enabled ops in `c.ramOps`,
+   and `MutEvent.activeSliceInits` equals enabled ops in `c.sliceInits`.
+4. `compile_pure_no_ram` & `compile_noMemoize`: every compiled pure chip has
+   `ramOps = []`, `tsChecks = []`, `sliceInits = []`, `events = []`, and `s.timing = none`
+   for every send; global `system.noMemoize = program.noMemoize`.
 5. `lowerExpr_sound` (and `lowerFunction_sound`): single-row local soundness from
-   compiled expression constraints + ROM + pure calls + chronological `EventsOracle`
-   to big-step `EvalExpr` / `EvalFn`.
+   compiled expression constraints + ROM + `Range48Check`s + pure calls + chronological
+   `EventsOracle` to big-step `EvalExpr` / `EvalFn`.
 6. `lowerExpr_complete` (and `lowerFunction_complete`): single-row local witness
    construction from `TimedEvalExpr` / `ExactEvalExpr` with concrete `(heap, ram)`
    encodings and starting clock `tStart` satisfying all constraints, ROM lookups,
-   RAM ops, `TsRangeCheck`s, and `ValidTiming`.
+   RAM ops, `TsRangeCheck`s, `Range48Check`s, `SliceInitOp`s, and `ValidTiming`.
 -/
 
 namespace Aiur.Mutable.Circuit
@@ -108,6 +111,12 @@ theorem lift_eq_ok {computation : Except MutCompileError α} {value : α}
 @[simp] theorem emitTsCheck_apply (chk : TsRangeCheck F) (state : BuildState F) :
     emitTsCheck chk state = .ok ((), { state with tsChecks := state.tsChecks.push chk }) := rfl
 
+@[simp] theorem emitRangeCheck_apply (chk : Range48Check F) (state : BuildState F) :
+    emitRangeCheck chk state = .ok ((), { state with rangeChecks := state.rangeChecks.push chk }) := rfl
+
+@[simp] theorem emitSliceInit_apply (op : SliceInitOp F) (state : BuildState F) :
+    emitSliceInit op state = .ok ((), { state with sliceInits := state.sliceInits.push op }) := rfl
+
 @[simp] theorem emitSend_apply (send : MutSend F) (state : BuildState F) :
     emitSend send state = .ok ((), { state with sends := state.sends.push send }) := rfl
 
@@ -177,7 +186,7 @@ theorem asField_ok {value : Symbolic F} {polynomial : ArithExpr F}
     value = .field polynomial ∧ before = after := by
   rcases value with ⟨type, words⟩
   cases type with
-  | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp [asField] at compiled
+  | tuple _ | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [asField] at compiled
   | field =>
       cases words with
       | nil => simp [asField] at compiled
@@ -226,24 +235,27 @@ structure StateMono (before after : BuildState F) : Prop where
   memory : before.memory.toList <+: after.memory.toList
   ramOps : before.ramOps.toList <+: after.ramOps.toList
   tsChecks : before.tsChecks.toList <+: after.tsChecks.toList
+  rangeChecks : before.rangeChecks.toList <+: after.rangeChecks.toList
+  sliceInits : before.sliceInits.toList <+: after.sliceInits.toList
 
 theorem StateMono.refl (s : BuildState F) : StateMono s s :=
   ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-   List.prefix_refl _, List.prefix_refl _⟩
+   List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
 
 theorem StateMono.trans {s₁ s₂ s₃ : BuildState F}
     (h₁ : StateMono s₁ s₂) (h₂ : StateMono s₂ s₃) : StateMono s₁ s₃ :=
   ⟨h₁.vars.trans h₂.vars, h₁.constraints.trans h₂.constraints,
    h₁.sends.trans h₂.sends, h₁.memory.trans h₂.memory,
-   h₁.ramOps.trans h₂.ramOps, h₁.tsChecks.trans h₂.tsChecks⟩
+   h₁.ramOps.trans h₂.ramOps, h₁.tsChecks.trans h₂.tsChecks,
+   h₁.rangeChecks.trans h₂.rangeChecks, h₁.sliceInits.trans h₂.sliceInits⟩
 
 theorem StateMono.satisfies [Field F] {s₁ s₂ : BuildState F} {a : Var → F}
     (h : StateMono s₁ s₂) (hsat : Satisfies s₂.constraints.toList a) :
     Satisfies s₁.constraints.toList a :=
   fun p hp => hsat p (h.constraints.subset hp)
 
-/-- Pure helpers (which emit no sends, ROM lookups, RAM ops, or timestamp checks) only grow
-`nextVar` and `constraints`. -/
+/-- Pure helpers (which emit no sends, ROM lookups, RAM ops, timestamp checks,
+range checks, or slice-init ops) only grow `nextVar` and `constraints`. -/
 structure PureStep (before after : BuildState F) : Prop where
   vars : before.nextVar ≤ after.nextVar
   constraints : before.constraints.toList <+: after.constraints.toList
@@ -251,31 +263,35 @@ structure PureStep (before after : BuildState F) : Prop where
   memory : after.memory = before.memory
   ramOps : after.ramOps = before.ramOps
   tsChecks : after.tsChecks = before.tsChecks
+  rangeChecks : after.rangeChecks = before.rangeChecks
+  sliceInits : after.sliceInits = before.sliceInits
 
 theorem PureStep.refl (s : BuildState F) : PureStep s s :=
-  ⟨le_rfl, List.prefix_refl _, rfl, rfl, rfl, rfl⟩
+  ⟨le_rfl, List.prefix_refl _, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem PureStep.trans {s₁ s₂ s₃ : BuildState F}
     (h₁ : PureStep s₁ s₂) (h₂ : PureStep s₂ s₃) : PureStep s₁ s₃ :=
   ⟨h₁.vars.trans h₂.vars, h₁.constraints.trans h₂.constraints,
    h₂.sends.trans h₁.sends, h₂.memory.trans h₁.memory,
-   h₂.ramOps.trans h₁.ramOps, h₂.tsChecks.trans h₁.tsChecks⟩
+   h₂.ramOps.trans h₁.ramOps, h₂.tsChecks.trans h₁.tsChecks,
+   h₂.rangeChecks.trans h₁.rangeChecks, h₂.sliceInits.trans h₁.sliceInits⟩
 
 theorem PureStep.toMono {s₁ s₂ : BuildState F} (h : PureStep s₁ s₂) : StateMono s₁ s₂ :=
   ⟨h.vars, h.constraints, h.sends ▸ List.prefix_refl _, h.memory ▸ List.prefix_refl _,
-   h.ramOps ▸ List.prefix_refl _, h.tsChecks ▸ List.prefix_refl _⟩
+   h.ramOps ▸ List.prefix_refl _, h.tsChecks ▸ List.prefix_refl _,
+   h.rangeChecks ▸ List.prefix_refl _, h.sliceInits ▸ List.prefix_refl _⟩
 
 theorem fresh_pure {before after : BuildState F} {v : Var}
     (h : fresh before = .ok (v, after)) : PureStep before after := by
   simp only [fresh_apply, Except.ok.injEq, Prod.mk.injEq] at h
   rcases h with ⟨rfl, rfl⟩
-  exact ⟨Nat.le_succ _, List.prefix_refl _, rfl, rfl, rfl, rfl⟩
+  exact ⟨Nat.le_succ _, List.prefix_refl _, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem freshValue_pure {decls : MutDeclarations} {ty : MutTy} {v : MutWireValue Var}
     {before after : BuildState F} (h : freshValue decls ty before = .ok (v, after)) :
     PureStep before after := by
   obtain ⟨_, _, rfl, rfl⟩ := freshValue_eq h
-  exact ⟨Nat.le_add_right _ _, List.prefix_refl _, rfl, rfl, rfl, rfl⟩
+  exact ⟨Nat.le_add_right _ _, List.prefix_refl _, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem freshValues_pure {decls : MutDeclarations} {tys : List MutTy}
     {vs : List (MutWireValue Var)} {before after : BuildState F}
@@ -296,7 +312,7 @@ theorem constrain_pure {p : ArithExpr F} {before after : BuildState F}
     (h : constrain p before = .ok ((), after)) : PureStep before after := by
   simp only [constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h
   subst after
-  exact ⟨le_rfl, ⟨[p], by simp⟩, rfl, rfl, rfl, rfl⟩
+  exact ⟨le_rfl, ⟨[p], by simp⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem guarded_pure {e p : ArithExpr F} {before after : BuildState F}
     (h : guarded e p before = .ok ((), after)) : PureStep before after :=
@@ -336,6 +352,16 @@ mutual
           | nil =>
               obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [validate] using h)
               exact .refl _
+    | mutSlice _ =>
+        cases ws with
+        | nil => simp [validate] at h
+        | cons w1 rest => cases rest with
+          | nil => simp [validate] at h
+          | cons w2 rest2 => cases rest2 with
+            | cons => simp [validate] at h
+            | nil =>
+                obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [validate] using h)
+                exact .refl _
     | tuple ls => exact validateList_pure (by simpa only [validate] using h)
     | «enum» _ ctors =>
         simp only [validate] at h
@@ -418,7 +444,7 @@ mutual
     | literal _ =>
         rcases v with ⟨ty, ws⟩
         cases ty with
-        | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at h
+        | tuple _ | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at h
         | field =>
             cases ws with
             | nil => simp [lowerPattern] at h
@@ -432,7 +458,7 @@ mutual
     | tuple pats =>
         rcases v with ⟨ty, ws⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at h
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at h
         | tuple tys =>
             simp only [lowerPattern] at h
             obtain ⟨_, _, h1, h2⟩ := bind_ok.mp h
@@ -527,7 +553,7 @@ private theorem forIn_exclude_pure (sel : ArithExpr F) (rest : List (ArithExpr F
         StateT.pure, pure, Except.pure, constrain_apply] at hfor
       have hstep : PureStep before
           { before with constraints := before.constraints.push (.mul sel other) } :=
-        ⟨le_rfl, ⟨[.mul sel other], by simp⟩, rfl, rfl, rfl, rfl⟩
+        ⟨le_rfl, ⟨[.mul sel other], by simp⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
       exact hstep.trans (ih hfor)
 
 theorem excludePairs_pure {selectors : List (ArithExpr F)} {before after : BuildState F}
@@ -541,8 +567,32 @@ theorem excludePairs_pure {selectors : List (ArithExpr F)} {before after : Build
       obtain ⟨⟨⟩, mid, hfor, hrest⟩ := bind_ok.mp h
       exact (forIn_exclude_pure sel rest hfor).trans (ih hrest)
 
-/-- All emitted `sends`, `memory`, `ramOps`, and `tsChecks` carry an explicit Boolean
-constraint on their `enable` expression, and all `tsChecks` have exactly 3 limbs. -/
+/-- `emitRange48` only grows `nextVar`, `constraints`, and `rangeChecks`. -/
+theorem emitRange48_mono [Field F] {enable val : ArithExpr F} {before after : BuildState F}
+    (h : emitRange48 enable val before = .ok ((), after)) :
+    StateMono before after ∧ after.sends = before.sends ∧ after.memory = before.memory ∧
+    after.ramOps = before.ramOps ∧ after.tsChecks = before.tsChecks ∧
+    after.sliceInits = before.sliceInits := by
+  simp only [emitRange48] at h
+  obtain ⟨l0, s1, h1, r1⟩ := bind_ok.mp h
+  obtain ⟨l1, s2, h2, r2⟩ := bind_ok.mp r1
+  obtain ⟨l2, s3, h3, r3⟩ := bind_ok.mp r2
+  obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+  obtain ⟨⟨⟩, s5, h5, h6⟩ := bind_ok.mp r4
+  have hp := ((((fresh_pure h1).trans (fresh_pure h2)).trans (fresh_pure h3)).trans
+    (boolean_pure h4)).trans (guarded_pure h5)
+  simp only [emitRangeCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h6
+  subst after
+  have hmono6 : StateMono s5
+      { s5 with rangeChecks := s5.rangeChecks.push ⟨val, [l0, l1, l2], enable⟩ } :=
+    ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+     List.prefix_refl _, List.prefix_refl _, ⟨[⟨val, [l0, l1, l2], enable⟩], by simp⟩,
+     List.prefix_refl _⟩
+  exact ⟨hp.toMono.trans hmono6, hp.sends, hp.memory, hp.ramOps, hp.tsChecks, hp.sliceInits⟩
+
+/-- All emitted `sends`, `memory`, `ramOps`, `tsChecks`, `rangeChecks`, and `sliceInits`
+carry an explicit Boolean constraint on their `enable` expression, and all `tsChecks` and
+`rangeChecks` have exactly 3 limbs. -/
 structure EnablesConstrained [Field F] (state : BuildState F) : Prop where
   sends : ∀ s ∈ state.sends.toList,
     .mul s.enable (.sub s.enable (.const 1)) ∈ state.constraints.toList
@@ -553,9 +603,14 @@ structure EnablesConstrained [Field F] (state : BuildState F) : Prop where
   tsChecks : ∀ chk ∈ state.tsChecks.toList,
     .mul chk.enable (.sub chk.enable (.const 1)) ∈ state.constraints.toList ∧
     chk.limbs.length = 3
+  rangeChecks : ∀ rc ∈ state.rangeChecks.toList,
+    .mul rc.enable (.sub rc.enable (.const 1)) ∈ state.constraints.toList ∧
+    rc.limbs.length = 3
+  sliceInits : ∀ op ∈ state.sliceInits.toList,
+    .mul op.enable (.sub op.enable (.const 1)) ∈ state.constraints.toList
 
 theorem EnablesConstrained.empty [Field F] : EnablesConstrained ({} : BuildState F) :=
-  ⟨by simp, by simp, by simp, by simp⟩
+  ⟨by simp, by simp, by simp, by simp, by simp, by simp⟩
 
 theorem EnablesConstrained.of_pureStep [Field F] {s₁ s₂ : BuildState F}
     (hp : PureStep s₁ s₂) (h : EnablesConstrained s₁) : EnablesConstrained s₂ :=
@@ -564,7 +619,35 @@ theorem EnablesConstrained.of_pureStep [Field F] {s₁ s₂ : BuildState F}
    fun op hop => hp.constraints.subset (h.ramOps op (by rwa [← hp.ramOps])),
    fun chk hchk =>
      let ⟨hc, hl⟩ := h.tsChecks chk (by rwa [← hp.tsChecks])
-     ⟨hp.constraints.subset hc, hl⟩⟩
+     ⟨hp.constraints.subset hc, hl⟩,
+   fun rc hrc =>
+     let ⟨hc, hl⟩ := h.rangeChecks rc (by rwa [← hp.rangeChecks])
+     ⟨hp.constraints.subset hc, hl⟩,
+   fun op hop => hp.constraints.subset (h.sliceInits op (by rwa [← hp.sliceInits]))⟩
+
+theorem emitRange48_enables [Field F] {enable val : ArithExpr F} {before after : BuildState F}
+    (h : emitRange48 enable val before = .ok ((), after))
+    (hbefore : EnablesConstrained before) : EnablesConstrained after := by
+  simp only [emitRange48] at h
+  obtain ⟨l0, s1, h1, r1⟩ := bind_ok.mp h
+  obtain ⟨l1, s2, h2, r2⟩ := bind_ok.mp r1
+  obtain ⟨l2, s3, h3, r3⟩ := bind_ok.mp r2
+  obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+  obtain ⟨⟨⟩, s5, h5, h6⟩ := bind_ok.mp r4
+  have hp13 := ((fresh_pure h1).trans (fresh_pure h2)).trans (fresh_pure h3)
+  have he5 := ((hbefore.of_pureStep hp13).of_pureStep (boolean_pure h4)).of_pureStep (guarded_pure h5)
+  have hbool4 : .mul enable (.sub enable (.const 1)) ∈ s4.constraints.toList := by
+    simp only [boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h4
+    subst s4; simp
+  have hbool5 := (guarded_pure h5).constraints.subset hbool4
+  simp only [emitRangeCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h6
+  subst after
+  refine ⟨he5.sends, he5.memory, he5.ramOps, he5.tsChecks, ?_, he5.sliceInits⟩
+  intro rc hrc
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hrc
+  rcases hrc with hrc | rfl
+  · exact he5.rangeChecks rc hrc
+  · exact ⟨hbool5, rfl⟩
 
 mutual
   theorem lowerExpr_enables [Field F] [DecidableEq F] {program : MutProgram F}
@@ -610,7 +693,7 @@ mutual
         obtain ⟨v, _, he, r1⟩ := bind_ok.mp compiled
         rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | tuple tys =>
             dsimp only at r1
             obtain ⟨items, _, hs, r2⟩ := bind_ok.mp r1
@@ -646,7 +729,7 @@ mutual
         have hbool4 := (validateValue_pure h4).constraints.subset hbool3
         simp only [requireCell_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h5
         subst s5
-        refine ⟨he4.sends, ?_, he4.ramOps, he4.tsChecks⟩
+        refine ⟨he4.sends, ?_, he4.ramOps, he4.tsChecks, he4.rangeChecks, he4.sliceInits⟩
         intro m hm
         simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hm
         rcases hm with hm | rfl
@@ -657,7 +740,7 @@ mutual
         obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr target =>
             cases ws with
             | nil => simp at r1
@@ -679,7 +762,7 @@ mutual
                   have hbool4 := (validateValue_pure h4).constraints.subset hbool3
                   simp only [requireCell_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h5
                   subst s5
-                  refine ⟨he4.sends, ?_, he4.ramOps, he4.tsChecks⟩
+                  refine ⟨he4.sends, ?_, he4.ramOps, he4.tsChecks, he4.rangeChecks, he4.sliceInits⟩
                   intro m hm
                   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hm
                   rcases hm with hm | rfl
@@ -703,7 +786,7 @@ mutual
           have hbool4 := (validateValue_pure h4).constraints.subset hbool3
           simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h5
           subst s5
-          refine ⟨he4.sends, he4.memory, ?_, he4.tsChecks⟩
+          refine ⟨he4.sends, he4.memory, ?_, he4.tsChecks, he4.rangeChecks, he4.sliceInits⟩
           intro op hop
           simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
           rcases hop with hop | rfl
@@ -716,7 +799,7 @@ mutual
         · obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
           rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
           cases ty with
-          | field | tuple _ | ptr _ | «enum» _ => simp at r1
+          | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
           | mutPtr target =>
               cases ws with
               | nil => simp at r1
@@ -749,7 +832,7 @@ mutual
                     simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h10
                     simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h11
                     subst s10; subst s11
-                    refine ⟨he9.sends, he9.memory, ?_, ?_⟩
+                    refine ⟨he9.sends, he9.memory, ?_, ?_, he9.rangeChecks, he9.sliceInits⟩
                     · intro op hop
                       simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
                       rcases hop with hop | rfl
@@ -767,7 +850,7 @@ mutual
         · obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
           rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
           cases ty with
-          | field | tuple _ | ptr _ | «enum» _ => simp at r1
+          | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
           | mutPtr target =>
               cases ws with
               | nil => simp at r1
@@ -802,7 +885,7 @@ mutual
                       simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h11
                       simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h12
                       subst s11; subst s12
-                      refine ⟨he10.sends, he10.memory, ?_, ?_⟩
+                      refine ⟨he10.sends, he10.memory, ?_, ?_, he10.rangeChecks, he10.sliceInits⟩
                       · intro op hop
                         simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
                         rcases hop with hop | rfl
@@ -813,6 +896,231 @@ mutual
                         rcases hchk with hchk | rfl
                         · exact he10.tsChecks chk hchk
                         · exact ⟨hbool10, rfl⟩
+    | allocSlice initExpr lenExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · obtain ⟨iRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          obtain ⟨lRes, s2, h2, r2⟩ := bind_ok.mp r1
+          obtain ⟨lenField, s3, h3, r3⟩ := bind_ok.mp r2
+          obtain ⟨_, rfl⟩ := asField_ok h3
+          obtain ⟨isZeroVar, s4, h4, r4⟩ := bind_ok.mp r3
+          obtain ⟨nonEmptyVar, s5, h5, r5⟩ := bind_ok.mp r4
+          obtain ⟨invLenVar, s6, h6, r6⟩ := bind_ok.mp r5
+          obtain ⟨baseVar, s7, h7, r7⟩ := bind_ok.mp r6
+          obtain ⟨tAfterVar, s8, h8, r8⟩ := bind_ok.mp r7
+          obtain ⟨⟨⟩, s9, h9, r9⟩ := bind_ok.mp r8
+          obtain ⟨⟨⟩, s10, h10, r10⟩ := bind_ok.mp r9
+          obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+          obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+          obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+          obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+          obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+          obtain ⟨⟨⟩, s16, h16, r16⟩ := bind_ok.mp r15
+          obtain ⟨⟨⟩, s17, h17, r17⟩ := bind_ok.mp r16
+          obtain ⟨⟨⟩, s18, h18, r18⟩ := bind_ok.mp r17
+          obtain ⟨⟨⟩, s19, h19, fin⟩ := bind_ok.mp r18
+          obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+          have he2 := lowerExpr_enables h2 (lowerExpr_enables h1 hbefore)
+          have hp2_14 : PureStep s2 s14 :=
+            ((((((((((fresh_pure h4).trans (fresh_pure h5)).trans (fresh_pure h6)).trans
+              (fresh_pure h7)).trans (fresh_pure h8)).trans (boolean_pure h9)).trans
+              (validateValue_pure h10)).trans (boolean_pure h11)).trans (guarded_pure h12)).trans
+              (constrain_pure h13)).trans (boolean_pure h14)
+          have hp14_18 : PureStep s14 s18 :=
+            (((constrain_pure h15).trans (constrain_pure h16)).trans
+              (constrain_pure h17)).trans (constrain_pure h18)
+          have he18 := he2.of_pureStep (hp2_14.trans hp14_18)
+          have hbool14 :
+              .mul (.var nonEmptyVar) (.sub (.var nonEmptyVar) (.const 1)) ∈ s14.constraints.toList := by
+            simp only [boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h14
+            subst s14; simp
+          have hbool18 := hp14_18.constraints.subset hbool14
+          simp only [emitSliceInit_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h19
+          subst s19
+          refine ⟨he18.sends, he18.memory, he18.ramOps, he18.tsChecks, he18.rangeChecks, ?_⟩
+          intro op hop
+          simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
+          rcases hop with hop | rfl
+          · exact he18.sliceInits op hop
+          · exact hbool18
+    | sliceLen sliceExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, _, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, _, _⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice _ =>
+            cases ws with
+            | nil => simp at r1
+            | cons _ ws => cases ws with
+              | nil => simp at r1
+              | cons _ ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    obtain ⟨rfl, rfl⟩ := pure_ok.mp r1
+                    exact lowerExpr_enables h1 hbefore
+    | sliceRead sliceExpr idxExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          rcases sRes with ⟨⟨ty, ws⟩, _, _⟩
+          cases ty with
+          | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+          | mutSlice target =>
+              cases ws with
+              | nil => simp at r1
+              | cons base ws => cases ws with
+                | nil => simp at r1
+                | cons len ws => cases ws with
+                  | cons => simp at r1
+                  | nil =>
+                      dsimp only at r1
+                      obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                      obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                      obtain ⟨_, rfl⟩ := asField_ok h3
+                      obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+                      obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                      obtain ⟨val, s6, h6, r6⟩ := bind_ok.mp r5
+                      obtain ⟨tPrev, s7, h7, r7⟩ := bind_ok.mp r6
+                      obtain ⟨l0, s8, h8, r8⟩ := bind_ok.mp r7
+                      obtain ⟨l1, s9, h9, r9⟩ := bind_ok.mp r8
+                      obtain ⟨l2, s10, h10, r10⟩ := bind_ok.mp r9
+                      obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+                      obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                      obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                      obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                      obtain ⟨⟨⟩, s15, h15, fin⟩ := bind_ok.mp r14
+                      obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                      have he5 := emitRange48_enables h5
+                        (emitRange48_enables h4 (lowerExpr_enables h2 (lowerExpr_enables h1 hbefore)))
+                      have hp5_10 : PureStep s5 s10 :=
+                        ((((freshValue_pure h6).trans (fresh_pure h7)).trans (fresh_pure h8)).trans
+                          (fresh_pure h9)).trans (fresh_pure h10)
+                      have he13 := (((he5.of_pureStep hp5_10).of_pureStep (boolean_pure h11)).of_pureStep
+                        (validateValue_pure h12)).of_pureStep (guarded_pure h13)
+                      have hbool11 : .mul enable (.sub enable (.const 1)) ∈ s11.constraints.toList := by
+                        simp only [boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h11
+                        subst s11; simp
+                      have hbool13 := ((validateValue_pure h12).trans (guarded_pure h13)).constraints.subset hbool11
+                      simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h14
+                      simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                      subst s14; subst s15
+                      refine ⟨he13.sends, he13.memory, ?_, ?_, he13.rangeChecks, he13.sliceInits⟩
+                      · intro op hop
+                        simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
+                        rcases hop with hop | rfl
+                        · exact he13.ramOps op hop
+                        · exact hbool13
+                      · intro chk hchk
+                        simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hchk
+                        rcases hchk with hchk | rfl
+                        · exact he13.tsChecks chk hchk
+                        · exact ⟨hbool13, rfl⟩
+    | sliceWrite sliceExpr idxExpr valExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          rcases sRes with ⟨⟨ty, ws⟩, _, _⟩
+          cases ty with
+          | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+          | mutSlice target =>
+              cases ws with
+              | nil => simp at r1
+              | cons base ws => cases ws with
+                | nil => simp at r1
+                | cons len ws => cases ws with
+                  | cons => simp at r1
+                  | nil =>
+                      dsimp only at r1
+                      obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                      obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                      obtain ⟨_, rfl⟩ := asField_ok h3
+                      obtain ⟨vRes, s4, h4, r4⟩ := bind_ok.mp r3
+                      split at r4
+                      · simp at r4
+                      · obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                        obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                        obtain ⟨oldVal, s7, h7, r7⟩ := bind_ok.mp r6
+                        obtain ⟨tPrev, s8, h8, r8⟩ := bind_ok.mp r7
+                        obtain ⟨l0, s9, h9, r9⟩ := bind_ok.mp r8
+                        obtain ⟨l1, s10, h10, r10⟩ := bind_ok.mp r9
+                        obtain ⟨l2, s11, h11, r11⟩ := bind_ok.mp r10
+                        obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                        obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                        obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                        obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                        obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                        obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                        have he6 := emitRange48_enables h6
+                          (emitRange48_enables h5
+                            (lowerExpr_enables h4 (lowerExpr_enables h2 (lowerExpr_enables h1 hbefore))))
+                        have hp6_11 : PureStep s6 s11 :=
+                          ((((freshValue_pure h7).trans (fresh_pure h8)).trans (fresh_pure h9)).trans
+                            (fresh_pure h10)).trans (fresh_pure h11)
+                        have he14 := (((he6.of_pureStep hp6_11).of_pureStep (boolean_pure h12)).of_pureStep
+                          (validateValue_pure h13)).of_pureStep (guarded_pure h14)
+                        have hbool12 : .mul enable (.sub enable (.const 1)) ∈ s12.constraints.toList := by
+                          simp only [boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h12
+                          subst s12; simp
+                        have hbool14 := ((validateValue_pure h13).trans (guarded_pure h14)).constraints.subset hbool12
+                        simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                        simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h16
+                        subst s15; subst s16
+                        refine ⟨he14.sends, he14.memory, ?_, ?_, he14.rangeChecks, he14.sliceInits⟩
+                        · intro op hop
+                          simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hop
+                          rcases hop with hop | rfl
+                          · exact he14.ramOps op hop
+                          · exact hbool14
+                        · intro chk hchk
+                          simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hchk
+                          rcases hchk with hchk | rfl
+                          · exact he14.tsChecks chk hchk
+                          · exact ⟨hbool14, rfl⟩
+    | sliceSub sliceExpr startExpr newLenExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, _, _⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨stRes, s2, h2, r2⟩ := bind_ok.mp r1
+                    obtain ⟨start, s3, h3, r3⟩ := bind_ok.mp r2
+                    obtain ⟨_, rfl⟩ := asField_ok h3
+                    obtain ⟨nlRes, s4, h4, r4⟩ := bind_ok.mp r3
+                    obtain ⟨newLen, s5, h5, r5⟩ := bind_ok.mp r4
+                    obtain ⟨_, rfl⟩ := asField_ok h5
+                    obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                    obtain ⟨⟨⟩, s7, h7, r7⟩ := bind_ok.mp r6
+                    obtain ⟨⟨⟩, s8, h8, r8⟩ := bind_ok.mp r7
+                    obtain ⟨_, s9, h9, r9⟩ := bind_ok.mp r8
+                    obtain ⟨_, s10, h10, r10⟩ := bind_ok.mp r9
+                    obtain ⟨_, s11, h11, r11⟩ := bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                    obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                    obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                    have he8 := emitRange48_enables h8 (emitRange48_enables h7
+                      (emitRange48_enables h6
+                        (lowerExpr_enables h4 (lowerExpr_enables h2 (lowerExpr_enables h1 hbefore)))))
+                    have hp8_16 : PureStep s8 s16 :=
+                      (((((((fresh_pure h9).trans (fresh_pure h10)).trans (fresh_pure h11)).trans
+                        (boolean_pure h12)).trans (guarded_pure h13)).trans (guarded_pure h14)).trans
+                        (guarded_pure h15)).trans (guarded_pure h16)
+                    exact he8.of_pureStep hp8_16
     | neg e =>
         simp only [lowerExpr] at compiled
         obtain ⟨_, _, h1, r1⟩ := bind_ok.mp compiled
@@ -845,7 +1153,7 @@ mutual
         obtain ⟨lRes, _, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, _, _⟩
         cases t1 with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr target1 =>
             cases ws1 with
             | nil => simp at r1
@@ -856,7 +1164,7 @@ mutual
                   obtain ⟨rRes, _, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, _, _⟩
                   cases t2 with
-                  | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                  | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                   | ptr target2 =>
                       cases ws2 with
                       | nil => simp at r2
@@ -875,7 +1183,7 @@ mutual
         obtain ⟨lRes, _, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, _, _⟩
         cases t1 with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target1 =>
             cases ws1 with
             | nil => simp at r1
@@ -886,7 +1194,7 @@ mutual
                   obtain ⟨rRes, _, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, _, _⟩
                   cases t2 with
-                  | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                  | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                   | mutPtr target2 =>
                       cases ws2 with
                       | nil => simp at r2
@@ -947,7 +1255,7 @@ mutual
                   have hbool6 := (fresh_pure h6).constraints.subset hbool5
                   simp only [emitSend_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h7
                   subst s7
-                  refine ⟨?_, he6.memory, he6.ramOps, he6.tsChecks⟩
+                  refine ⟨?_, he6.memory, he6.ramOps, he6.tsChecks, he6.rangeChecks, he6.sliceInits⟩
                   intro s hs
                   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hs
                   rcases hs with hs | rfl
@@ -957,7 +1265,7 @@ mutual
                   obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
                   simp only [emitSend_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h6
                   subst s6
-                  refine ⟨?_, he5.memory, he5.ramOps, he5.tsChecks⟩
+                  refine ⟨?_, he5.memory, he5.ramOps, he5.tsChecks, he5.rangeChecks, he5.sliceInits⟩
                   intro s hs
                   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hs
                   rcases hs with hs | rfl
@@ -1082,7 +1390,6 @@ theorem Compiler.lowerFunction_stages_mut [Field F] [DecidableEq F]
       chip = {
         name := func.name
         isMutable := true
-        noMemoize := func.noMemoize
         inputs := inputs
         output := output.map ArithExpr.var
         tIn := some tInVar
@@ -1093,6 +1400,8 @@ theorem Compiler.lowerFunction_stages_mut [Field F] [DecidableEq F]
         memory := s₇.memory.toList
         ramOps := s₇.ramOps.toList
         tsChecks := s₇.tsChecks.toList
+        rangeChecks := s₇.rangeChecks.toList
+        sliceInits := s₇.sliceInits.toList
         events := lowered.events
       } := by
   unfold Compiler.lowerFunction at compiled
@@ -1130,7 +1439,6 @@ theorem Compiler.lowerFunction_stages_pure [Field F] [DecidableEq F]
       chip = {
         name := func.name
         isMutable := false
-        noMemoize := func.noMemoize
         inputs := inputs
         output := output.map ArithExpr.var
         tIn := none
@@ -1141,6 +1449,8 @@ theorem Compiler.lowerFunction_stages_pure [Field F] [DecidableEq F]
         memory := s₆.memory.toList
         ramOps := s₆.ramOps.toList
         tsChecks := s₆.tsChecks.toList
+        rangeChecks := s₆.rangeChecks.toList
+        sliceInits := s₆.sliceInits.toList
         events := lowered.events
       } := by
   unfold Compiler.lowerFunction at compiled
@@ -1175,21 +1485,6 @@ theorem Compiler.lowerFunction_interface [Field F] [DecidableEq F]
         lowerFunction_stages_pure hm compiled
       exact ⟨rfl, rfl, (freshValues_spec h1).2.2.1, (freshValue_spec h2).2.2.1⟩
 
-theorem Compiler.lowerFunction_noMemoize [Field F] [DecidableEq F]
-    {program : MutProgram F} {func : MutFunction F} {chip : MutChip F}
-    (compiled : Compiler.lowerFunction program func = .ok chip) :
-    chip.noMemoize = func.noMemoize ∧
-      chip.usesFixedActiveReceive = (func.isMutable || func.noMemoize) := by
-  cases hm : func.isMutable with
-  | true =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ :=
-        lowerFunction_stages_mut hm compiled
-      simp [MutChip.usesFixedActiveReceive]
-  | false =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ :=
-        lowerFunction_stages_pure hm compiled
-      simp [MutChip.usesFixedActiveReceive]
-
 theorem Compiler.lowerFunction_enables_constrained [Field F] [DecidableEq F]
     {program : MutProgram F} {func : MutFunction F} {chip : MutChip F}
     (compiled : Compiler.lowerFunction program func = .ok chip) :
@@ -1198,7 +1493,12 @@ theorem Compiler.lowerFunction_enables_constrained [Field F] [DecidableEq F]
     (∀ op ∈ chip.ramOps, .mul op.enable (.sub op.enable (.const 1)) ∈ chip.constraints) ∧
     (∀ chk ∈ chip.tsChecks,
       .mul chk.enable (.sub chk.enable (.const 1)) ∈ chip.constraints ∧
-      chk.limbs.length = 3) := by
+      chk.limbs.length = 3) ∧
+    (∀ rc ∈ chip.rangeChecks,
+      .mul rc.enable (.sub rc.enable (.const 1)) ∈ chip.constraints ∧
+      rc.limbs.length = 3) ∧
+    (∀ op ∈ chip.sliceInits,
+      .mul op.enable (.sub op.enable (.const 1)) ∈ chip.constraints) := by
   cases hm : func.isMutable with
   | true =>
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, h1, h2, h3, h4, h5, h6, h7, rfl⟩ :=
@@ -1208,7 +1508,7 @@ theorem Compiler.lowerFunction_enables_constrained [Field F] [DecidableEq F]
         (((((freshValues_pure h1).trans (freshValue_pure h2)).trans
           (fresh_pure h3)).trans (validateValues_pure h4)).trans (validateValue_pure h5))
       have h7' := (lowerExpr_enables h6 h5').of_pureStep (constrainValue_pure h7)
-      exact ⟨h7'.sends, h7'.memory, h7'.ramOps, h7'.tsChecks⟩
+      exact ⟨h7'.sends, h7'.memory, h7'.ramOps, h7'.tsChecks, h7'.rangeChecks, h7'.sliceInits⟩
   | false =>
       obtain ⟨_, _, _, _, _, _, _, _, _, h1, h2, h3, h4, h5, h6, rfl⟩ :=
         lowerFunction_stages_pure hm compiled
@@ -1217,7 +1517,7 @@ theorem Compiler.lowerFunction_enables_constrained [Field F] [DecidableEq F]
         ((((freshValues_pure h1).trans (freshValue_pure h2)).trans
           (validateValues_pure h3)).trans (validateValue_pure h4))
       have h6' := (lowerExpr_enables h5 h4').of_pureStep (constrainValue_pure h6)
-      exact ⟨h6'.sends, h6'.memory, h6'.ramOps, h6'.tsChecks⟩
+      exact ⟨h6'.sends, h6'.memory, h6'.ramOps, h6'.tsChecks, h6'.rangeChecks, h6'.sliceInits⟩
 
 theorem compile_stages [Field F] [DecidableEq F] {program : MutProgram F} {system : MutSystem F}
     (compiled : compile program = .ok system) :
@@ -1225,7 +1525,7 @@ theorem compile_stages [Field F] [DecidableEq F] {program : MutProgram F} {syste
       program.functions.mapM (Compiler.lowerFunction program) = .ok system.chips ∧
       checkMutChips [] system.chips = .ok () ∧
       system.enums = program.enums ∧ system.tables = program.tables ∧
-      system.maps = program.maps := by
+      system.maps = program.maps ∧ system.noMemoize = program.noMemoize := by
   unfold compile at compiled
   obtain ⟨⟨⟩, checked, rest⟩ := Aiur.except_bind_ok.mp compiled
   have checked : typecheck program = .ok () := by
@@ -1236,7 +1536,7 @@ theorem compile_stages [Field F] [DecidableEq F] {program : MutProgram F} {syste
   obtain ⟨chips, mapped, rest⟩ := Aiur.except_bind_ok.mp rest
   obtain ⟨⟨⟩, chipsOk, finished⟩ := Aiur.except_bind_ok.mp rest
   obtain rfl := Aiur.except_pure_ok.mp finished
-  refine ⟨checked, ?_, mapped, chipsOk, rfl, rfl, rfl⟩
+  refine ⟨checked, ?_, mapped, chipsOk, rfl, rfl, rfl, rfl⟩
   apply (MutDeclarations.tagsValid_spec program.enums).mpr
   have each := Aiur.forIn_ok (items := program.enums) (action := checkMutEnumTags F) (by
     have combined := congrArg (fun r : Except MutCompileError PUnit => r >>= fun _ =>
@@ -1248,6 +1548,16 @@ theorem compile_stages [Field F] [DecidableEq F] {program : MutProgram F} {syste
   split at accepted
   · assumption
   · cases accepted
+
+theorem compile_noMemoize [Field F] [DecidableEq F]
+    {program : MutProgram F} {system : MutSystem F}
+    (compiled : compile program = .ok system) :
+    system.noMemoize = program.noMemoize ∧
+    ∀ chip ∈ system.chips,
+      system.usesFixedActiveReceive chip = (chip.isMutable || program.noMemoize) := by
+  have hnm := (compile_stages compiled).2.2.2.2.2.2.2
+  exact ⟨hnm, fun chip _ => by simp [MutSystem.usesFixedActiveReceive,
+    MutChip.usesFixedActiveReceive, hnm]⟩
 
 private theorem forall₂_of_mapM_ok {f : α → Except ε β} {xs : List α} {ys : List β}
     (mapped : xs.mapM f = .ok ys) : List.Forall₂ (fun x y => f x = .ok y) xs ys := by
@@ -1314,16 +1624,16 @@ theorem compile_wellFormed [Field F] [DecidableEq F] {program : MutProgram F}
   exact ⟨hwf, MutChip.activate_wellFormed hwf⟩
 
 /-- Theorem 4 (`compile_pure_no_ram`): every compiled pure chip (`c.isMutable = false`) has
-`tIn = none`, `tOut = none`, `ramOps = []`, `tsChecks = []`, `events = []`, and every
-send `s ∈ c.sends` has `s.timing = none`. -/
+`tIn = none`, `tOut = none`, `ramOps = []`, `tsChecks = []`, `sliceInits = []`, `events = []`,
+and every send `s ∈ c.sends` has `s.timing = none`. -/
 theorem compile_pure_no_ram [Field F] [DecidableEq F] {program : MutProgram F}
     {system : MutSystem F} (compiled : compile program = .ok system)
     {c : MutChip F} (hmem : c ∈ system.chips) (hpure : c.isMutable = false) :
-    c.tIn = none ∧ c.tOut = none ∧ c.ramOps = [] ∧ c.tsChecks = [] ∧ c.events = [] ∧
-      ∀ s ∈ c.sends, s.timing = none := by
+    c.tIn = none ∧ c.tOut = none ∧ c.ramOps = [] ∧ c.tsChecks = [] ∧ c.sliceInits = [] ∧
+      c.events = [] ∧ ∀ s ∈ c.sends, s.timing = none := by
   have hwf := (compile_wellFormed compiled hmem).1
   simp only [MutChip.wellFormed, hpure, Bool.and_eq_true, List.all_eq_true] at hwf
-  have hmut := hwf.1.1.1.1.1.1.2
+  have hmut := hwf.1.1.1.1.1.1.1.1.2
   cases htIn : c.tIn with
   | some _ => simp [htIn] at hmut
   | none =>
@@ -1332,11 +1642,12 @@ theorem compile_pure_no_ram [Field F] [DecidableEq F] {program : MutProgram F}
       | none =>
           simp only [htIn, htOut, Bool.and_eq_true, List.isEmpty_iff,
             List.all_eq_true, Option.isNone_iff_eq_none] at hmut
-          exact ⟨rfl, rfl, hmut.1.1.1, hmut.1.1.2, hmut.1.2, hmut.2⟩
+          exact ⟨rfl, rfl, hmut.1.1.1.1, hmut.1.1.1.2, hmut.1.1.2, hmut.1.2, hmut.2⟩
 
 /-- Theorem 2 (`compile_enables_boolean`): on any row assignment satisfying `c.constraints`
-of a compiled chip `c`, every send, ROM lookup, RAM op, and timestamp check enable evaluates
-to `0` or `1` (and every `TsRangeCheck` has exactly 3 limbs). -/
+of a compiled chip `c`, every send, ROM lookup, RAM op, timestamp check, 48-bit range check,
+and `<SLICE_INIT:w>` enable evaluates to `0` or `1` (and every `TsRangeCheck` and
+`Range48Check` has exactly 3 limbs). -/
 theorem compile_enables_boolean [Field F] [DecidableEq F] {program : MutProgram F}
     {system : MutSystem F} (compiled : compile program = .ok system)
     {c : MutChip F} (hmem : c ∈ system.chips) {a : Var → F}
@@ -1345,13 +1656,18 @@ theorem compile_enables_boolean [Field F] [DecidableEq F] {program : MutProgram 
     (∀ m ∈ c.memory, m.enable.denote a = 0 ∨ m.enable.denote a = 1) ∧
     (∀ op ∈ c.ramOps, op.enable.denote a = 0 ∨ op.enable.denote a = 1) ∧
     (∀ chk ∈ c.tsChecks, (chk.enable.denote a = 0 ∨ chk.enable.denote a = 1) ∧
-      chk.limbs.length = 3) := by
+      chk.limbs.length = 3) ∧
+    (∀ rc ∈ c.rangeChecks, (rc.enable.denote a = 0 ∨ rc.enable.denote a = 1) ∧
+      rc.limbs.length = 3) ∧
+    (∀ op ∈ c.sliceInits, op.enable.denote a = 0 ∨ op.enable.denote a = 1) := by
   obtain ⟨func, _, hlow⟩ := compile_chip_lowered compiled hmem
-  obtain ⟨hs, hm, hr, hts⟩ := Compiler.lowerFunction_enables_constrained hlow
+  obtain ⟨hs, hm, hr, hts, hrc, hsi⟩ := Compiler.lowerFunction_enables_constrained hlow
   refine ⟨fun s h => Scalar.Circuit.selector_boolean (hsat _ (hs s h)),
     fun m h => Scalar.Circuit.selector_boolean (hsat _ (hm m h)),
     fun op h => Scalar.Circuit.selector_boolean (hsat _ (hr op h)),
-    fun chk h => ⟨Scalar.Circuit.selector_boolean (hsat _ (hts chk h).1), (hts chk h).2⟩⟩
+    fun chk h => ⟨Scalar.Circuit.selector_boolean (hsat _ (hts chk h).1), (hts chk h).2⟩,
+    fun rc h => ⟨Scalar.Circuit.selector_boolean (hsat _ (hrc rc h).1), (hrc rc h).2⟩,
+    fun op h => Scalar.Circuit.selector_boolean (hsat _ (hsi op h))⟩
 
 /-! ## 3. Telescoping Timing Bridge (`compile_mutable_validTiming`) -/
 
@@ -1405,7 +1721,26 @@ private theorem excludePairs_pairwise [Field F] {selectors : List (ArithExpr F)}
       obtain ⟨other, hmem, rfl⟩ := List.mem_map.mp hy
       exact forIn_exclude_sat sel rest hfor hmidSat other hmem
 
-/-- Structural timing, active RAM op, and active mutable send invariant for `lowerExpr`. -/
+private theorem perm_append_interleave {α : Type} {a₁ a₂ s₁ s₂ i₁ i₂ : List α}
+    (h₁ : a₁.Perm (s₁ ++ i₁)) (h₂ : a₂.Perm (s₂ ++ i₂)) :
+    (a₁ ++ a₂).Perm ((s₁ ++ s₂) ++ (i₁ ++ i₂)) := by
+  refine (h₁.append h₂).trans ?_
+  have h1 : (s₁ ++ i₁) ++ (s₂ ++ i₂) = s₁ ++ (i₁ ++ s₂) ++ i₂ := by simp [List.append_assoc]
+  have h2 : (s₁ ++ (i₁ ++ s₂) ++ i₂).Perm (s₁ ++ (s₂ ++ i₁) ++ i₂) :=
+    ((List.Perm.refl s₁).append List.perm_append_comm).append (List.Perm.refl i₂)
+  have h3 : s₁ ++ (s₂ ++ i₁) ++ i₂ = (s₁ ++ s₂) ++ (i₁ ++ i₂) := by simp [List.append_assoc]
+  rw [h1, ← h3]
+  exact h2
+
+private theorem filterMap_active_sliceInitClaims_append [Field F] [DecidableEq F]
+    (a : Var → F) (xs ys : List (SliceInitOp F)) :
+    (xs ++ ys).filterMap (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) =
+      xs.filterMap (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) ++
+      ys.filterMap (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) :=
+  List.filterMap_append
+
+/-- Structural timing, active RAM op, active `<SLICE_INIT:w>` op, and active mutable send
+invariant for `lowerExpr`. -/
 structure ExprTimingInv [Field F] [DecidableEq F] (isMutable : Bool)
     (enable curTs : ArithExpr F) (res : Lowered F) (before after : BuildState F)
     (a : Var → F) : Prop where
@@ -1415,34 +1750,67 @@ structure ExprTimingInv [Field F] [DecidableEq F] (isMutable : Bool)
   inactiveSteps : enable.denote a = 0 →
     MutEvent.activeSteps a res.events = [] ∧
     MutEvent.activeRamOps a res.events = [] ∧
+    MutEvent.activeSliceInits a res.events = [] ∧
     MutEvent.activeEvents a res.events = [] ∧
     (∀ op ∈ after.ramOps.toList.drop before.ramOps.toList.length, op.enable.denote a = 0) ∧
-    (∀ s ∈ after.sends.toList.drop before.sends.toList.length, s.enable.denote a = 0)
+    (∀ s ∈ after.sends.toList.drop before.sends.toList.length, s.enable.denote a = 0) ∧
+    (∀ op ∈ after.sliceInits.toList.drop before.sliceInits.toList.length, op.enable.denote a = 0)
   ramOpsEq : isMutable = true → (enable.denote a = 0 ∨ enable.denote a = 1) →
     MutEvent.activeRamOps a res.events =
       (after.ramOps.toList.drop before.ramOps.toList.length).filter
         (fun op => decide (op.enable.denote a = 1))
-  mutCallsEq : isMutable = true → (enable.denote a = 0 ∨ enable.denote a = 1) →
-    (MutEvent.activeSteps a res.events).filterMap Telescoping.MutStep.mutCall? =
-      (after.sends.toList.drop before.sends.toList.length).filterMap
-        (fun s => if s.enable.denote a = 1 then s.callClaim? a else none)
+  sliceInitsEq : isMutable = true → (enable.denote a = 0 ∨ enable.denote a = 1) →
+    MutEvent.activeSliceInits a res.events =
+      (after.sliceInits.toList.drop before.sliceInits.toList.length).filter
+        (fun op => decide (op.enable.denote a = 1))
+  mutCallsPerm : isMutable = true → (enable.denote a = 0 ∨ enable.denote a = 1) →
+    ((MutEvent.activeSteps a res.events).filterMap Telescoping.MutStep.mutCall?).Perm
+      ((after.sends.toList.drop before.sends.toList.length).filterMap
+         (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) ++
+       (after.sliceInits.toList.drop before.sliceInits.toList.length).filterMap
+         (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none))
 
 private theorem exprTimingInv_pureStep [Field F] [DecidableEq F]
     {isMutable : Bool} {enable curTs : ArithExpr F} {res : Lowered F}
     {s₁ s₂ s₃ : BuildState F} {a : Var → F}
     (h : ExprTimingInv isMutable enable curTs res s₁ s₂ a)
     (hp : PureStep s₂ s₃) : ExprTimingInv isMutable enable curTs res s₁ s₃ a := by
-  refine ⟨h.mono.trans hp.toMono, h.validSteps, ?_, ?_, ?_⟩
+  refine ⟨h.mono.trans hp.toMono, h.validSteps, ?_, ?_, ?_, ?_⟩
   · intro hz
     have hi := h.inactiveSteps hz
-    rw [hp.ramOps, hp.sends]
+    rw [hp.ramOps, hp.sends, hp.sliceInits]
     exact hi
   · intro hm hb
     rw [hp.ramOps]
     exact h.ramOpsEq hm hb
   · intro hm hb
-    rw [hp.sends]
-    exact h.mutCallsEq hm hb
+    rw [hp.sliceInits]
+    exact h.sliceInitsEq hm hb
+  · intro hm hb
+    rw [hp.sends, hp.sliceInits]
+    exact h.mutCallsPerm hm hb
+
+private theorem exprTimingInv_range48 [Field F] [DecidableEq F]
+    {isMutable : Bool} {enable curTs val : ArithExpr F} {res : Lowered F}
+    {s₁ s₂ s₃ : BuildState F} {a : Var → F}
+    (h : ExprTimingInv isMutable enable curTs res s₁ s₂ a)
+    (hr : emitRange48 enable val s₂ = .ok ((), s₃)) :
+    ExprTimingInv isMutable enable curTs res s₁ s₃ a := by
+  obtain ⟨hmono, hsends, _, hram, _, hsi⟩ := emitRange48_mono hr
+  refine ⟨h.mono.trans hmono, h.validSteps, ?_, ?_, ?_, ?_⟩
+  · intro hz
+    have hi := h.inactiveSteps hz
+    rw [hram, hsends, hsi]
+    exact hi
+  · intro hm hb
+    rw [hram]
+    exact h.ramOpsEq hm hb
+  · intro hm hb
+    rw [hsi]
+    exact h.sliceInitsEq hm hb
+  · intro hm hb
+    rw [hsends, hsi]
+    exact h.mutCallsPerm hm hb
 
 private theorem exprTimingInv_purePrefix [Field F] [DecidableEq F]
     {isMutable : Bool} {enable curTs : ArithExpr F} {res : Lowered F}
@@ -1450,26 +1818,32 @@ private theorem exprTimingInv_purePrefix [Field F] [DecidableEq F]
     (hp : PureStep s₁ s₂)
     (h : ExprTimingInv isMutable enable curTs res s₂ s₃ a) :
     ExprTimingInv isMutable enable curTs res s₁ s₃ a := by
-  refine ⟨hp.toMono.trans h.mono, h.validSteps, ?_, ?_, ?_⟩
+  refine ⟨hp.toMono.trans h.mono, h.validSteps, ?_, ?_, ?_, ?_⟩
   · intro hz
     have hi := h.inactiveSteps hz
-    rw [← hp.ramOps, ← hp.sends]
+    rw [← hp.ramOps, ← hp.sends, ← hp.sliceInits]
     exact hi
   · intro hm hb
     rw [← hp.ramOps]
     exact h.ramOpsEq hm hb
   · intro hm hb
-    rw [← hp.sends]
-    exact h.mutCallsEq hm hb
+    rw [← hp.sliceInits]
+    exact h.sliceInitsEq hm hb
+  · intro hm hb
+    rw [← hp.sends, ← hp.sliceInits]
+    exact h.mutCallsPerm hm hb
 
 private theorem exprTimingInv_noop [Field F] [DecidableEq F]
     {isMutable : Bool} {enable curTs : ArithExpr F} {v : Symbolic F}
     {s : BuildState F} {a : Var → F} :
     ExprTimingInv isMutable enable curTs ⟨v, curTs, []⟩ s s a := by
   refine ⟨.refl s, fun _ _ => by simp [Telescoping.ValidSteps],
-    fun _ => ⟨by simp, by simp, by simp,
-      by simp [array_drop_size_toList], by simp [array_drop_size_toList]⟩,
-    fun _ _ => by simp [array_drop_size_toList], fun _ _ => by simp [array_drop_size_toList]⟩
+    fun _ => ⟨by simp, by simp, by simp, by simp,
+      by simp [array_drop_size_toList], by simp [array_drop_size_toList],
+      by simp [array_drop_size_toList]⟩,
+    fun _ _ => by simp [array_drop_size_toList],
+    fun _ _ => by simp [array_drop_size_toList],
+    fun _ _ => by simp [array_drop_size_toList]⟩
 
 private theorem exprTimingInv_seq [Field F] [DecidableEq F]
     {isMutable : Bool} {enable t₀ t₁ t₂ : ArithExpr F}
@@ -1480,16 +1854,18 @@ private theorem exprTimingInv_seq [Field F] [DecidableEq F]
     ExprTimingInv isMutable enable t₀ ⟨vOut, t₂, evs₁ ++ evs₂⟩ s₀ s₂ a := by
   have hramSplit := drop_append_of_prefix h₁.mono.ramOps h₂.mono.ramOps
   have hsendSplit := drop_append_of_prefix h₁.mono.sends h₂.mono.sends
-  refine ⟨h₁.mono.trans h₂.mono, ?_, ?_, ?_, ?_⟩
+  have hsiSplit := drop_append_of_prefix h₁.mono.sliceInits h₂.mono.sliceInits
+  refine ⟨h₁.mono.trans h₂.mono, ?_, ?_, ?_, ?_, ?_⟩
   · intro hm hact
     rw [MutEvent.activeSteps_append]
     exact validSteps_append (h₁.validSteps hm hact) (h₂.validSteps hm hact)
   · intro hz
-    obtain ⟨hs1, hr1, he1, hro1, hso1⟩ := h₁.inactiveSteps hz
-    obtain ⟨hs2, hr2, he2, hro2, hso2⟩ := h₂.inactiveSteps hz
+    obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := h₁.inactiveSteps hz
+    obtain ⟨hs2, hr2, hsi2, he2, hro2, hso2, hsio2⟩ := h₂.inactiveSteps hz
     refine ⟨by simp [MutEvent.activeSteps_append, hs1, hs2],
       by simp [MutEvent.activeRamOps_append, hr1, hr2],
-      by simp [MutEvent.activeEvents_append, he1, he2], ?_, ?_⟩
+      by simp [MutEvent.activeSliceInits_append, hsi1, hsi2],
+      by simp [MutEvent.activeEvents_append, he1, he2], ?_, ?_, ?_⟩
     · intro op hop
       rw [hramSplit, List.mem_append] at hop
       rcases hop with hop | hop
@@ -1500,12 +1876,21 @@ private theorem exprTimingInv_seq [Field F] [DecidableEq F]
       rcases hs with hs | hs
       · exact hso1 s hs
       · exact hso2 s hs
+    · intro op hop
+      rw [hsiSplit, List.mem_append] at hop
+      rcases hop with hop | hop
+      · exact hsio1 op hop
+      · exact hsio2 op hop
   · intro hm hb
     rw [MutEvent.activeRamOps_append, hramSplit, List.filter_append,
       h₁.ramOpsEq hm hb, h₂.ramOpsEq hm hb]
   · intro hm hb
-    rw [MutEvent.activeSteps_append, List.filterMap_append, hsendSplit,
-      filterMap_active_mutCalls_append, h₁.mutCallsEq hm hb, h₂.mutCallsEq hm hb]
+    rw [MutEvent.activeSliceInits_append, hsiSplit, List.filter_append,
+      h₁.sliceInitsEq hm hb, h₂.sliceInitsEq hm hb]
+  · intro hm hb
+    rw [MutEvent.activeSteps_append, List.filterMap_append, hsendSplit, hsiSplit,
+      filterMap_active_mutCalls_append, filterMap_active_sliceInitClaims_append]
+    exact perm_append_interleave (h₁.mutCallsPerm hm hb) (h₂.mutCallsPerm hm hb)
 
 private theorem exprTimingInv_ramAppend [Field F] [DecidableEq F]
     {enable curTs : ArithExpr F} {v₁ vOut : Symbolic F} {evs₁ : List (MutEvent F)}
@@ -1517,10 +1902,10 @@ private theorem exprTimingInv_ramAppend [Field F] [DecidableEq F]
   subst hs2
   have hmono2 : StateMono s₁ { s₁ with ramOps := s₁.ramOps.push op } :=
     ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-     ⟨[op], by simp⟩, List.prefix_refl _⟩
+     ⟨[op], by simp⟩, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
   have hramSplit := drop_append_of_prefix h₁.mono.ramOps hmono2.ramOps
   have hdrop1 : (s₁.ramOps.push op).toList.drop s₁.ramOps.toList.length = [op] := by simp
-  refine ⟨h₁.mono.trans hmono2, ?_, ?_, ?_, ?_⟩
+  refine ⟨h₁.mono.trans hmono2, ?_, ?_, ?_, ?_, ?_⟩
   · intro _ hact
     rw [MutEvent.activeSteps_append]
     apply validSteps_append (h₁.validSteps rfl hact)
@@ -1528,16 +1913,16 @@ private theorem exprTimingInv_ramAppend [Field F] [DecidableEq F]
       MutEvent.activeStepsOf, hen, hact, ↓reduceIte]
     exact ⟨rfl, by simp [Telescoping.ValidSteps, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote]⟩
   · intro hz
-    obtain ⟨hs1, hr1, he1, hro1, hso1⟩ := h₁.inactiveSteps hz
+    obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := h₁.inactiveSteps hz
     refine ⟨by simp [MutEvent.activeSteps_append, hs1, MutEvent.activeStepsOf, hen, hz],
       by simp [MutEvent.activeRamOps_append, hr1, MutEvent.activeRamOpsOf, hen, hz],
-      by simp [MutEvent.activeEvents_append, he1, MutEvent.activeEventsOf, hen, hz], ?_, ?_⟩
-    · intro op' hop'
-      rw [hramSplit, hdrop1, List.mem_append, List.mem_singleton] at hop'
-      rcases hop' with hop' | rfl
-      · exact hro1 op' hop'
-      · simp [hen, hz]
-    · exact hso1
+      by simp [MutEvent.activeSliceInits_append, hsi1, MutEvent.activeSliceInitsOf],
+      by simp [MutEvent.activeEvents_append, he1, MutEvent.activeEventsOf, hen, hz], ?_, hso1, hsio1⟩
+    intro op' hop'
+    rw [hramSplit, hdrop1, List.mem_append, List.mem_singleton] at hop'
+    rcases hop' with hop' | rfl
+    · exact hro1 op' hop'
+    · simp [hen, hz]
   · intro _ hb
     rw [MutEvent.activeRamOps_append, hramSplit, hdrop1, List.filter_append,
       h₁.ramOpsEq rfl hb]
@@ -1547,12 +1932,102 @@ private theorem exprTimingInv_ramAppend [Field F] [DecidableEq F]
     · simp [h0]
     · simp [h1]
   · intro _ hb
-    rw [MutEvent.activeSteps_append, List.filterMap_append, h₁.mutCallsEq rfl hb]
+    rw [MutEvent.activeSliceInits_append, h₁.sliceInitsEq rfl hb]
+    simp [MutEvent.activeSliceInitsOf]
+  · intro _ hb
+    rw [MutEvent.activeSteps_append, List.filterMap_append]
     have hnone : (MutEvent.activeSteps a [.ram op]).filterMap Telescoping.MutStep.mutCall? = [] := by
       simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil, List.append_nil,
         MutEvent.activeStepsOf]
       split <;> simp [Telescoping.MutStep.mutCall?]
     rw [hnone, List.append_nil]
+    exact h₁.mutCallsPerm rfl hb
+
+private theorem exprTimingInv_sliceInitAppend [Field F] [DecidableEq F]
+    {enable curTs : ArithExpr F} {v₁ vOut : Symbolic F} {evs₁ : List (MutEvent F)}
+    {op : SliceInitOp F} {isZeroVar nonEmptyVar tAfterVar : Var}
+    {s₀ s₁ s₂ : BuildState F} {a : Var → F}
+    (h₁ : ExprTimingInv true enable curTs ⟨v₁, op.tIn, evs₁⟩ s₀ s₁ a)
+    (htOut : op.tOut = .var tAfterVar)
+    (hen : op.enable = .var nonEmptyVar)
+    (hisZeroBool : a isZeroVar = 0 ∨ a isZeroVar = 1)
+    (hnonEmptyEq : a nonEmptyVar = enable.denote a * (1 - a isZeroVar))
+    (hzeroTs : (enable.denote a - a nonEmptyVar) * (a tAfterVar - op.tIn.denote a) = 0)
+    (hs2 : s₂ = { s₁ with sliceInits := s₁.sliceInits.push op }) :
+    ExprTimingInv true enable curTs ⟨vOut, .var tAfterVar, evs₁ ++ [.sliceInit op]⟩ s₀ s₂ a := by
+  subst hs2
+  have hmono2 : StateMono s₁ { s₁ with sliceInits := s₁.sliceInits.push op } :=
+    ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+     List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, ⟨[op], by simp⟩⟩
+  have hsiSplit := drop_append_of_prefix h₁.mono.sliceInits hmono2.sliceInits
+  have hdrop1 : (s₁.sliceInits.push op).toList.drop s₁.sliceInits.toList.length = [op] := by simp
+  have hopEn : op.enable.denote a = a nonEmptyVar := by
+    simp [hen, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote]
+  refine ⟨h₁.mono.trans hmono2, ?_, ?_, ?_, ?_, ?_⟩
+  · intro _ hact
+    rw [MutEvent.activeSteps_append]
+    apply validSteps_append (h₁.validSteps rfl hact)
+    rcases hisZeroBool with hz0 | hz1
+    · have hne1 : a nonEmptyVar = 1 := by rw [hnonEmptyEq, hact, hz0]; ring
+      simp [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil,
+        MutEvent.activeStepsOf, hopEn, hne1, SliceInitOp.callClaim, htOut,
+        ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, Telescoping.ValidSteps]
+    · have hne0 : a nonEmptyVar = 0 := by rw [hnonEmptyEq, hact, hz1]; ring
+      have htsEq : a tAfterVar = op.tIn.denote a := by
+        rw [hact, hne0, sub_zero, one_mul] at hzeroTs
+        exact sub_eq_zero.mp hzeroTs
+      simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil, List.append_nil,
+        MutEvent.activeStepsOf, hopEn, hne0, ne_eq, not_true_eq_false, ↓reduceIte,
+        Telescoping.ValidSteps, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, htsEq]
+  · intro hz
+    have hne0 : a nonEmptyVar = 0 := by rw [hnonEmptyEq, hz, zero_mul]
+    obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := h₁.inactiveSteps hz
+    refine ⟨by simp [MutEvent.activeSteps_append, hs1, MutEvent.activeStepsOf, hopEn, hne0],
+      by simp [MutEvent.activeRamOps_append, hr1, MutEvent.activeRamOpsOf],
+      by simp [MutEvent.activeSliceInits_append, hsi1, MutEvent.activeSliceInitsOf, hopEn, hne0],
+      by simp [MutEvent.activeEvents_append, he1, MutEvent.activeEventsOf, hopEn, hne0],
+      hro1, hso1, ?_⟩
+    intro op' hop'
+    rw [hsiSplit, hdrop1, List.mem_append, List.mem_singleton] at hop'
+    rcases hop' with hop' | rfl
+    · exact hsio1 op' hop'
+    · rw [hopEn, hne0]
+  · intro _ hb
+    rw [MutEvent.activeRamOps_append, h₁.ramOpsEq rfl hb]
+    simp [MutEvent.activeRamOpsOf]
+  · intro _ hb
+    rw [MutEvent.activeSliceInits_append, hsiSplit, hdrop1, List.filter_append,
+      h₁.sliceInitsEq rfl hb]
+    have hboolNe : a nonEmptyVar = 0 ∨ a nonEmptyVar = 1 := by
+      rcases hb with h0 | h1
+      · left; rw [hnonEmptyEq, h0, zero_mul]
+      · rcases hisZeroBool with hz0 | hz1
+        · right; rw [hnonEmptyEq, h1, hz0]; ring
+        · left; rw [hnonEmptyEq, h1, hz1]; ring
+    simp only [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInits_nil, List.append_nil,
+      MutEvent.activeSliceInitsOf, List.filter_cons, List.filter_nil, hopEn]
+    rcases hboolNe with h0 | h1
+    · simp [h0]
+    · simp [h1]
+  · intro _ hb
+    rw [MutEvent.activeSteps_append, List.filterMap_append, hsiSplit, hdrop1,
+      filterMap_active_sliceInitClaims_append, ← List.append_assoc]
+    have hboolNe : a nonEmptyVar = 0 ∨ a nonEmptyVar = 1 := by
+      rcases hb with h0 | h1
+      · left; rw [hnonEmptyEq, h0, zero_mul]
+      · rcases hisZeroBool with hz0 | hz1
+        · right; rw [hnonEmptyEq, h1, hz0]; ring
+        · left; rw [hnonEmptyEq, h1, hz1]; ring
+    have hstepEq :
+        (MutEvent.activeSteps a [.sliceInit op]).filterMap Telescoping.MutStep.mutCall? =
+        [op].filterMap (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) := by
+      simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil, List.append_nil,
+        MutEvent.activeStepsOf, List.filterMap_cons, List.filterMap_nil, hopEn]
+      rcases hboolNe with h0 | h1
+      · simp [h0]
+      · simp [h1, Telescoping.MutStep.mutCall?]
+    rw [hstepEq]
+    exact (h₁.mutCallsPerm rfl hb).append (List.Perm.refl _)
 
 mutual
   /-- Mutual timing, active RAM ops, and active mutable sends theorem for `lowerExpr`. -/
@@ -1578,7 +2053,7 @@ mutual
         obtain ⟨⟨vals, ts', evs⟩, _, hargs, fin⟩ := bind_ok.mp compiled
         obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
         have h := lowerArgs_timing hargs hsat
-        exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.mutCallsEq⟩
+        exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.sliceInitsEq, h.mutCallsPerm⟩
     | construct name ctor args =>
         cases hf : program.enums.findEnum? name with
         | none => simp [lowerExpr, hf] at compiled
@@ -1596,13 +2071,13 @@ mutual
                   · simp at r3
                   · obtain ⟨rfl, rfl⟩ := pure_ok.mp r3
                     have h := lowerArgs_timing hargs hsat
-                    exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.mutCallsEq⟩
+                    exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.sliceInitsEq, h.mutCallsPerm⟩
     | project e idx =>
         simp only [lowerExpr] at compiled
         obtain ⟨v, _, he, r1⟩ := bind_ok.mp compiled
         rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | tuple tys =>
             dsimp only at r1
             obtain ⟨items, _, hs, r2⟩ := bind_ok.mp r1
@@ -1612,7 +2087,7 @@ mutual
             | some _ =>
                 obtain ⟨rfl, rfl⟩ := pure_ok.mp (by simpa only [hp] using r2)
                 have h := lowerExpr_timing he hsat
-                exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.mutCallsEq⟩
+                exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.sliceInitsEq, h.mutCallsPerm⟩
     | letValue pat val body =>
         simp only [lowerExpr] at compiled
         obtain ⟨vRes, s1, h1, r1⟩ := bind_ok.mp compiled
@@ -1640,14 +2115,15 @@ mutual
         have hv := exprTimingInv_pureStep (lowerExpr_timing h1 (hp14.toMono.satisfies hsat)) hp14
         have hmono5 : StateMono s4 { s4 with memory := s4.memory.push ⟨.var addr, vRes.value, enable⟩ } :=
           ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, ⟨[⟨.var addr, vRes.value, enable⟩], by simp⟩,
-           List.prefix_refl _, List.prefix_refl _⟩
-        exact ⟨hv.mono.trans hmono5, hv.validSteps, hv.inactiveSteps, hv.ramOpsEq, hv.mutCallsEq⟩
+           List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+        exact ⟨hv.mono.trans hmono5, hv.validSteps, hv.inactiveSteps, hv.ramOpsEq,
+          hv.sliceInitsEq, hv.mutCallsPerm⟩
     | load operand =>
         simp only [lowerExpr] at compiled
         obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr target =>
             cases ws with
             | nil => simp at r1
@@ -1668,8 +2144,9 @@ mutual
                       { s4 with memory := s4.memory.push ⟨addr, resV.map ArithExpr.var, enable⟩ } :=
                     ⟨le_rfl, List.prefix_refl _, List.prefix_refl _,
                      ⟨[⟨addr, resV.map ArithExpr.var, enable⟩], by simp⟩,
-                     List.prefix_refl _, List.prefix_refl _⟩
-                  exact ⟨hv.mono.trans hmono5, hv.validSteps, hv.inactiveSteps, hv.ramOpsEq, hv.mutCallsEq⟩
+                     List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+                  exact ⟨hv.mono.trans hmono5, hv.validSteps, hv.inactiveSteps, hv.ramOpsEq,
+                    hv.sliceInitsEq, hv.mutCallsPerm⟩
     | alloc operand =>
         simp only [lowerExpr] at compiled
         split at compiled
@@ -1698,7 +2175,7 @@ mutual
           obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
           rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
           cases ty with
-          | field | tuple _ | ptr _ | «enum» _ => simp at r1
+          | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
           | mutPtr target =>
               cases ws with
               | nil => simp at r1
@@ -1729,13 +2206,15 @@ mutual
                     have hmono10 : StateMono s9 s10 := by
                       rw [← h10]
                       exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-                        List.prefix_refl _, ⟨[⟨ts, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩⟩
+                        List.prefix_refl _, ⟨[⟨ts, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩,
+                        List.prefix_refl _, List.prefix_refl _⟩
                     have hv10 : ExprTimingInv true enable curTs ⟨⟨.mutPtr target, [addr]⟩, ts, evs⟩
                         before s10 a := by
-                      refine ⟨hv9.mono.trans hmono10, hv9.validSteps, ?_, ?_, ?_⟩
+                      refine ⟨hv9.mono.trans hmono10, hv9.validSteps, ?_, ?_, ?_, ?_⟩
                       · rw [← h10]; exact hv9.inactiveSteps
                       · rw [← h10]; exact hv9.ramOpsEq
-                      · rw [← h10]; exact hv9.mutCallsEq
+                      · rw [← h10]; exact hv9.sliceInitsEq
+                      · rw [← h10]; exact hv9.mutCallsPerm
                     exact exprTimingInv_ramAppend hv10 rfl h11.symm
     | write ptrExpr valExpr =>
         simp only [lowerExpr] at compiled
@@ -1747,7 +2226,7 @@ mutual
           obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
           rcases pRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
           cases ty with
-          | field | tuple _ | ptr _ | «enum» _ => simp at r1
+          | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
           | mutPtr target =>
               cases ws with
               | nil => simp at r1
@@ -1786,14 +2265,289 @@ mutual
                       have hmono11 : StateMono s10 s11 := by
                         rw [← h11]
                         exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-                          List.prefix_refl _, ⟨[⟨vRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩⟩
+                          List.prefix_refl _, ⟨[⟨vRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩,
+                          List.prefix_refl _, List.prefix_refl _⟩
                       have hv11 : ExprTimingInv true enable curTs
                           ⟨vRes.value, vRes.nextTs, evs1 ++ vRes.events⟩ before s11 a := by
-                        refine ⟨hv10.mono.trans hmono11, hv10.validSteps, ?_, ?_, ?_⟩
+                        refine ⟨hv10.mono.trans hmono11, hv10.validSteps, ?_, ?_, ?_, ?_⟩
                         · rw [← h11]; exact hv10.inactiveSteps
                         · rw [← h11]; exact hv10.ramOpsEq
-                        · rw [← h11]; exact hv10.mutCallsEq
+                        · rw [← h11]; exact hv10.sliceInitsEq
+                        · rw [← h11]; exact hv10.mutCallsPerm
                       exact exprTimingInv_ramAppend hv11 rfl h12.symm
+    | allocSlice initExpr lenExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · rename_i hm
+          have hmut : isMutable = true := by simpa using hm
+          subst hmut
+          obtain ⟨iRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          obtain ⟨lRes, s2, h2, r2⟩ := bind_ok.mp r1
+          obtain ⟨lenField, s3, h3, r3⟩ := bind_ok.mp r2
+          obtain ⟨_, rfl⟩ := asField_ok h3
+          obtain ⟨isZeroVar, s4, h4, r4⟩ := bind_ok.mp r3
+          obtain ⟨nonEmptyVar, s5, h5, r5⟩ := bind_ok.mp r4
+          obtain ⟨invLenVar, s6, h6, r6⟩ := bind_ok.mp r5
+          obtain ⟨baseVar, s7, h7, r7⟩ := bind_ok.mp r6
+          obtain ⟨tAfterVar, s8, h8, r8⟩ := bind_ok.mp r7
+          obtain ⟨⟨⟩, s9, h9, r9⟩ := bind_ok.mp r8
+          obtain ⟨⟨⟩, s10, h10, r10⟩ := bind_ok.mp r9
+          obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+          obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+          obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+          obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+          obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+          obtain ⟨⟨⟩, s16, h16, r16⟩ := bind_ok.mp r15
+          obtain ⟨⟨⟩, s17, h17, r17⟩ := bind_ok.mp r16
+          obtain ⟨⟨⟩, s18, h18, r18⟩ := bind_ok.mp r17
+          obtain ⟨⟨⟩, s19, h19, fin⟩ := bind_ok.mp r18
+          obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+          simp only [emitSliceInit_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h19
+          have hp2_11 : PureStep s2 s11 :=
+            (((((((fresh_pure h4).trans (fresh_pure h5)).trans (fresh_pure h6)).trans
+              (fresh_pure h7)).trans (fresh_pure h8)).trans (boolean_pure h9)).trans
+              (validateValue_pure h10)).trans (boolean_pure h11)
+          have hp11_13 : PureStep s11 s13 := (guarded_pure h12).trans (constrain_pure h13)
+          have hp13_17 : PureStep s13 s17 :=
+            (((boolean_pure h14).trans (constrain_pure h15)).trans (constrain_pure h16)).trans
+              (constrain_pure h17)
+          have hp17_18 : PureStep s17 s18 := constrain_pure h18
+          have hp2_18 : PureStep s2 s18 := ((hp2_11.trans hp11_13).trans hp13_17).trans hp17_18
+          have hs18Sat : Satisfies s18.constraints.toList a := by rw [← h19] at hsat; exact hsat
+          have hs17Sat := hp17_18.toMono.satisfies hs18Sat
+          have hs13Sat := hp13_17.toMono.satisfies hs17Sat
+          have hs11Sat := hp11_13.toMono.satisfies hs13Sat
+          have hs2Sat := hp2_18.toMono.satisfies hs18Sat
+          have hv2 := lowerExpr_timing h2 hs2Sat
+          have hv1 := lowerExpr_timing h1 (hv2.mono.satisfies hs2Sat)
+          have hv18 := exprTimingInv_pureStep
+            (exprTimingInv_seq (vOut := .mutSlice iRes.value.type (.var baseVar) lenField) hv1 hv2)
+            hp2_18
+          have hisZeroBool : a isZeroVar = 0 ∨ a isZeroVar = 1 := by
+            simp only [boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h11
+            rw [← h11] at hs11Sat
+            exact Scalar.Circuit.selector_boolean
+              (hs11Sat (.mul (.var isZeroVar) (.sub (.var isZeroVar) (.const 1))) (by simp))
+          have hnonEmptyEq : a nonEmptyVar = enable.denote a * (1 - a isZeroVar) := by
+            simp only [constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h13
+            rw [← h13] at hs13Sat
+            have h := hs13Sat (.sub (.var nonEmptyVar) (.mul enable (.sub (.const 1) (.var isZeroVar))))
+              (by simp)
+            change a nonEmptyVar - enable.denote a * (1 - a isZeroVar) = 0 at h
+            exact sub_eq_zero.mp h
+          have hzeroTs : (enable.denote a - a nonEmptyVar) * (a tAfterVar - lRes.nextTs.denote a) = 0 := by
+            simp only [constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h17
+            rw [← h17] at hs17Sat
+            have h := hs17Sat (.mul (.sub enable (.var nonEmptyVar)) (.sub (.var tAfterVar) lRes.nextTs))
+              (by simp)
+            exact h
+          exact exprTimingInv_sliceInitAppend hv18 rfl rfl hisZeroBool hnonEmptyEq hzeroTs h19.symm
+    | sliceLen sliceExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, _, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice _ =>
+            cases ws with
+            | nil => simp at r1
+            | cons _ ws => cases ws with
+              | nil => simp at r1
+              | cons _ ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    obtain ⟨rfl, rfl⟩ := pure_ok.mp r1
+                    have h := lowerExpr_timing h1 hsat
+                    exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq,
+                      h.sliceInitsEq, h.mutCallsPerm⟩
+    | sliceRead sliceExpr idxExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · rename_i hm
+          have hmut : isMutable = true := by simpa using hm
+          subst hmut
+          obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+          cases ty with
+          | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+          | mutSlice target =>
+              cases ws with
+              | nil => simp at r1
+              | cons base ws => cases ws with
+                | nil => simp at r1
+                | cons len ws => cases ws with
+                  | cons => simp at r1
+                  | nil =>
+                      dsimp only at r1
+                      obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                      obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                      obtain ⟨_, rfl⟩ := asField_ok h3
+                      obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+                      obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                      obtain ⟨val, s6, h6, r6⟩ := bind_ok.mp r5
+                      obtain ⟨tPrev, s7, h7, r7⟩ := bind_ok.mp r6
+                      obtain ⟨l0, s8, h8, r8⟩ := bind_ok.mp r7
+                      obtain ⟨l1, s9, h9, r9⟩ := bind_ok.mp r8
+                      obtain ⟨l2, s10, h10, r10⟩ := bind_ok.mp r9
+                      obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+                      obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                      obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                      obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                      obtain ⟨⟨⟩, s15, h15, fin⟩ := bind_ok.mp r14
+                      obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                      simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h14
+                      simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                      have hp5_13 := (((((((freshValue_pure h6).trans (fresh_pure h7)).trans
+                        (fresh_pure h8)).trans (fresh_pure h9)).trans (fresh_pure h10)).trans
+                        (boolean_pure h11)).trans (validateValue_pure h12)).trans (guarded_pure h13)
+                      have hs13Sat : Satisfies s13.constraints.toList a := by
+                        rw [← h15, ← h14] at hsat; exact hsat
+                      have hs5Sat := hp5_13.toMono.satisfies hs13Sat
+                      have hs4Sat := (emitRange48_mono h5).1.satisfies hs5Sat
+                      have hs2Sat := (emitRange48_mono h4).1.satisfies hs4Sat
+                      have hv2 := lowerExpr_timing h2 hs2Sat
+                      have hv1 := lowerExpr_timing h1 (hv2.mono.satisfies hs2Sat)
+                      have hv5 := exprTimingInv_range48
+                        (exprTimingInv_range48 (exprTimingInv_seq (vOut := iRes.value) hv1 hv2) h4) h5
+                      have hv13 := exprTimingInv_pureStep hv5 hp5_13
+                      have hmono14 : StateMono s13 s14 := by
+                        rw [← h14]
+                        exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                          List.prefix_refl _, ⟨[⟨iRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩,
+                          List.prefix_refl _, List.prefix_refl _⟩
+                      have hv14 : ExprTimingInv true enable curTs
+                          ⟨iRes.value, iRes.nextTs, evs1 ++ iRes.events⟩ before s14 a := by
+                        refine ⟨hv13.mono.trans hmono14, hv13.validSteps, ?_, ?_, ?_, ?_⟩
+                        · rw [← h14]; exact hv13.inactiveSteps
+                        · rw [← h14]; exact hv13.ramOpsEq
+                        · rw [← h14]; exact hv13.sliceInitsEq
+                        · rw [← h14]; exact hv13.mutCallsPerm
+                      exact exprTimingInv_ramAppend hv14 rfl h15.symm
+    | sliceWrite sliceExpr idxExpr valExpr =>
+        simp only [lowerExpr] at compiled
+        split at compiled
+        · simp at compiled
+        · rename_i hm
+          have hmut : isMutable = true := by simpa using hm
+          subst hmut
+          obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+          rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+          cases ty with
+          | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+          | mutSlice target =>
+              cases ws with
+              | nil => simp at r1
+              | cons base ws => cases ws with
+                | nil => simp at r1
+                | cons len ws => cases ws with
+                  | cons => simp at r1
+                  | nil =>
+                      dsimp only at r1
+                      obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                      obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                      obtain ⟨_, rfl⟩ := asField_ok h3
+                      obtain ⟨vRes, s4, h4, r4⟩ := bind_ok.mp r3
+                      split at r4
+                      · simp at r4
+                      · obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                        obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                        obtain ⟨oldVal, s7, h7, r7⟩ := bind_ok.mp r6
+                        obtain ⟨tPrev, s8, h8, r8⟩ := bind_ok.mp r7
+                        obtain ⟨l0, s9, h9, r9⟩ := bind_ok.mp r8
+                        obtain ⟨l1, s10, h10, r10⟩ := bind_ok.mp r9
+                        obtain ⟨l2, s11, h11, r11⟩ := bind_ok.mp r10
+                        obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                        obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                        obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                        obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                        obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                        obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                        simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                        simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h16
+                        have hp6_14 := (((((((freshValue_pure h7).trans (fresh_pure h8)).trans
+                          (fresh_pure h9)).trans (fresh_pure h10)).trans (fresh_pure h11)).trans
+                          (boolean_pure h12)).trans (validateValue_pure h13)).trans (guarded_pure h14)
+                        have hs14Sat : Satisfies s14.constraints.toList a := by
+                          rw [← h16, ← h15] at hsat; exact hsat
+                        have hs6Sat := hp6_14.toMono.satisfies hs14Sat
+                        have hs5Sat := (emitRange48_mono h6).1.satisfies hs6Sat
+                        have hs4Sat := (emitRange48_mono h5).1.satisfies hs5Sat
+                        have hv4 := lowerExpr_timing h4 hs4Sat
+                        have hs2Sat := hv4.mono.satisfies hs4Sat
+                        have hv2 := lowerExpr_timing h2 hs2Sat
+                        have hv1 := lowerExpr_timing h1 (hv2.mono.satisfies hs2Sat)
+                        have hvSeq := exprTimingInv_seq (vOut := vRes.value)
+                          (exprTimingInv_seq (vOut := iRes.value) hv1 hv2) hv4
+                        have hv6 := exprTimingInv_range48 (exprTimingInv_range48 hvSeq h5) h6
+                        have hv14 := exprTimingInv_pureStep hv6 hp6_14
+                        have hmono15 : StateMono s14 s15 := by
+                          rw [← h15]
+                          exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                            List.prefix_refl _, ⟨[⟨vRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩], by simp⟩,
+                            List.prefix_refl _, List.prefix_refl _⟩
+                        have hv15 : ExprTimingInv true enable curTs
+                            ⟨vRes.value, vRes.nextTs, evs1 ++ iRes.events ++ vRes.events⟩ before s15 a := by
+                          refine ⟨hv14.mono.trans hmono15, hv14.validSteps, ?_, ?_, ?_, ?_⟩
+                          · rw [← h15]; exact hv14.inactiveSteps
+                          · rw [← h15]; exact hv14.ramOpsEq
+                          · rw [← h15]; exact hv14.sliceInitsEq
+                          · rw [← h15]; exact hv14.mutCallsPerm
+                        exact exprTimingInv_ramAppend hv15 rfl h16.symm
+    | sliceSub sliceExpr startExpr newLenExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨stRes, s2, h2, r2⟩ := bind_ok.mp r1
+                    obtain ⟨start, s3, h3, r3⟩ := bind_ok.mp r2
+                    obtain ⟨_, rfl⟩ := asField_ok h3
+                    obtain ⟨nlRes, s4, h4, r4⟩ := bind_ok.mp r3
+                    obtain ⟨newLen, s5, h5, r5⟩ := bind_ok.mp r4
+                    obtain ⟨_, rfl⟩ := asField_ok h5
+                    obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                    obtain ⟨⟨⟩, s7, h7, r7⟩ := bind_ok.mp r6
+                    obtain ⟨⟨⟩, s8, h8, r8⟩ := bind_ok.mp r7
+                    obtain ⟨_, s9, h9, r9⟩ := bind_ok.mp r8
+                    obtain ⟨_, s10, h10, r10⟩ := bind_ok.mp r9
+                    obtain ⟨_, s11, h11, r11⟩ := bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                    obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                    obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                    have hp8_16 : PureStep s8 s16 :=
+                      (((((((fresh_pure h9).trans (fresh_pure h10)).trans (fresh_pure h11)).trans
+                        (boolean_pure h12)).trans (guarded_pure h13)).trans (guarded_pure h14)).trans
+                        (guarded_pure h15)).trans (guarded_pure h16)
+                    have hs8Sat := hp8_16.toMono.satisfies hsat
+                    have hs7Sat := (emitRange48_mono h8).1.satisfies hs8Sat
+                    have hs6Sat := (emitRange48_mono h7).1.satisfies hs7Sat
+                    have hs4Sat := (emitRange48_mono h6).1.satisfies hs6Sat
+                    have hv4 := lowerExpr_timing h4 hs4Sat
+                    have hs2Sat := hv4.mono.satisfies hs4Sat
+                    have hv2 := lowerExpr_timing h2 hs2Sat
+                    have hv1 := lowerExpr_timing h1 (hv2.mono.satisfies hs2Sat)
+                    have hv8 := exprTimingInv_range48
+                      (exprTimingInv_range48
+                        (exprTimingInv_range48
+                          (exprTimingInv_seq (vOut := nlRes.value)
+                            (exprTimingInv_seq (vOut := stRes.value) hv1 hv2) hv4) h6) h7) h8
+                    have h := exprTimingInv_pureStep hv8 hp8_16
+                    exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq,
+                      h.sliceInitsEq, h.mutCallsPerm⟩
     | neg e =>
         simp only [lowerExpr] at compiled
         obtain ⟨vRes, _, h1, r1⟩ := bind_ok.mp compiled
@@ -1801,7 +2555,7 @@ mutual
         obtain ⟨_, rfl⟩ := asField_ok h2
         obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
         have h := lowerExpr_timing h1 hsat
-        exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.mutCallsEq⟩
+        exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.sliceInitsEq, h.mutCallsPerm⟩
     | hint type key _ =>
         simp only [lowerExpr] at compiled
         obtain ⟨kRes, s1, h1, r1⟩ := bind_ok.mp compiled
@@ -1812,7 +2566,7 @@ mutual
           obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
           have hp := (freshValue_pure h2).trans (validateValue_pure h3)
           have h := exprTimingInv_pureStep (lowerExpr_timing h1 (hp.toMono.satisfies hsat)) hp
-          exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.mutCallsEq⟩
+          exact ⟨h.mono, h.validSteps, h.inactiveSteps, h.ramOpsEq, h.sliceInitsEq, h.mutCallsPerm⟩
     | assertEq _ left right =>
         simp only [lowerExpr] at compiled
         obtain ⟨lRes, s1, h1, r1⟩ := bind_ok.mp compiled
@@ -1831,7 +2585,7 @@ mutual
         obtain ⟨lRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
         cases t1 with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr target1 =>
             cases ws1 with
             | nil => simp at r1
@@ -1842,7 +2596,7 @@ mutual
                   obtain ⟨rRes, s2, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                   cases t2 with
-                  | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                  | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                   | ptr target2 =>
                       cases ws2 with
                       | nil => simp at r2
@@ -1864,7 +2618,7 @@ mutual
         obtain ⟨lRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
         cases t1 with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target1 =>
             cases ws1 with
             | nil => simp at r1
@@ -1875,7 +2629,7 @@ mutual
                   obtain ⟨rRes, s2, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                   cases t2 with
-                  | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                  | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                   | mutPtr target2 =>
                       cases ws2 with
                       | nil => simp at r2
@@ -1949,10 +2703,11 @@ mutual
                     let send : MutSend F := ⟨name, argVals, result, some (tArgs, tAfter), enable⟩
                     have hmono7 : StateMono s6 { s6 with sends := s6.sends.push send } :=
                       ⟨le_rfl, List.prefix_refl _, ⟨[send], by simp⟩,
-                       List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+                       List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                       List.prefix_refl _, List.prefix_refl _⟩
                     have hsendSplit := drop_append_of_prefix hargs.mono.sends hmono7.sends
                     have hdrop1 : (s6.sends.push send).toList.drop s6.sends.toList.length = [send] := by simp
-                    refine ⟨hargs.mono.trans hmono7, ?_, ?_, ?_, ?_⟩
+                    refine ⟨hargs.mono.trans hmono7, ?_, ?_, ?_, ?_, ?_⟩
                     · intro _ hact
                       rw [MutEvent.activeSteps_append]
                       apply validSteps_append (hargs.validSteps rfl hact)
@@ -1962,11 +2717,12 @@ mutual
                         MutMessage.payload]
                       exact ⟨rfl, rfl⟩
                     · intro hz
-                      obtain ⟨hs1, hr1, he1, hro1, hso1⟩ := hargs.inactiveSteps hz
+                      obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := hargs.inactiveSteps hz
                       refine ⟨by simp [MutEvent.activeSteps_append, hs1, MutEvent.activeStepsOf, hz],
                         by simp [MutEvent.activeRamOps_append, hr1, MutEvent.activeRamOpsOf],
+                        by simp [MutEvent.activeSliceInits_append, hsi1, MutEvent.activeSliceInitsOf],
                         by simp [MutEvent.activeEvents_append, he1, MutEvent.activeEventsOf, hz],
-                        hro1, ?_⟩
+                        hro1, ?_, hsio1⟩
                       intro s hs
                       rw [hsendSplit, hdrop1, List.mem_append, List.mem_singleton] at hs
                       rcases hs with hs | rfl
@@ -1976,15 +2732,24 @@ mutual
                       rw [MutEvent.activeRamOps_append, hargs.ramOpsEq rfl hb]
                       simp [MutEvent.activeRamOpsOf]
                     · intro _ hb
+                      rw [MutEvent.activeSliceInits_append, hargs.sliceInitsEq rfl hb]
+                      simp [MutEvent.activeSliceInitsOf]
+                    · intro _ hb
                       rw [MutEvent.activeSteps_append, List.filterMap_append, hsendSplit, hdrop1,
-                        filterMap_active_mutCalls_append, hargs.mutCallsEq rfl hb]
-                      simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil,
-                        List.append_nil, MutEvent.activeStepsOf, List.filterMap_cons,
-                        List.filterMap_nil, send]
-                      rcases hb with h0 | h1
-                      · simp [h0]
-                      · simp [h1, MutSend.callClaim?, MutSend.message, MutMessage.callClaim?,
-                          MutMessage.payload, Telescoping.MutStep.mutCall?]
+                        filterMap_active_mutCalls_append]
+                      have hstepEq :
+                          (MutEvent.activeSteps a [.call send]).filterMap Telescoping.MutStep.mutCall? =
+                          [send].filterMap (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) := by
+                        simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil,
+                          List.append_nil, MutEvent.activeStepsOf, List.filterMap_cons,
+                          List.filterMap_nil, send]
+                        rcases hb with h0 | h1
+                        · simp [h0]
+                        · simp [h1, MutSend.callClaim?, MutSend.message, MutMessage.callClaim?,
+                            MutMessage.payload, Telescoping.MutStep.mutCall?]
+                      rw [hstepEq]
+                      simpa [List.append_nil] using
+                        perm_append_interleave (i₂ := []) (hargs.mutCallsPerm rfl hb) (List.Perm.refl _)
                 | false =>
                     simp only [hcm, Bool.false_eq_true, ↓reduceIte] at r6
                     obtain ⟨⟨⟩, s6, h6, fin⟩ := bind_ok.mp r6
@@ -1996,22 +2761,24 @@ mutual
                     let send : MutSend F := ⟨name, argVals, result, none, enable⟩
                     have hmono6 : StateMono s5 { s5 with sends := s5.sends.push send } :=
                       ⟨le_rfl, List.prefix_refl _, ⟨[send], by simp⟩,
-                       List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+                       List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                       List.prefix_refl _, List.prefix_refl _⟩
                     have hsendSplit := drop_append_of_prefix hargs.mono.sends hmono6.sends
                     have hdrop1 : (s5.sends.push send).toList.drop s5.sends.toList.length = [send] := by simp
-                    refine ⟨hargs.mono.trans hmono6, hargs.validSteps, ?_, hargs.ramOpsEq, ?_⟩
+                    refine ⟨hargs.mono.trans hmono6, hargs.validSteps, ?_, hargs.ramOpsEq,
+                      hargs.sliceInitsEq, ?_⟩
                     · intro hz
-                      obtain ⟨hs1, hr1, he1, hro1, hso1⟩ := hargs.inactiveSteps hz
-                      refine ⟨hs1, hr1, he1, hro1, ?_⟩
+                      obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := hargs.inactiveSteps hz
+                      refine ⟨hs1, hr1, hsi1, he1, hro1, ?_, hsio1⟩
                       intro s hs
                       rw [hsendSplit, hdrop1, List.mem_append, List.mem_singleton] at hs
                       rcases hs with hs | rfl
                       · exact hso1 s hs
                       · exact hz
                     · intro hm hb
-                      rw [hsendSplit, hdrop1, filterMap_active_mutCalls_append,
-                        hargs.mutCallsEq hm hb]
-                      simp [send, MutSend.callClaim?, MutSend.message, MutMessage.callClaim?]
+                      rw [hsendSplit, hdrop1, filterMap_active_mutCalls_append]
+                      simpa [send, MutSend.callClaim?, MutSend.message, MutMessage.callClaim?] using
+                        hargs.mutCallsPerm hm hb
     | matchValue scrutinee arms =>
         simp only [lowerExpr] at compiled
         obtain ⟨⟨⟩, _, hc, r0⟩ := bind_ok.mp compiled
@@ -2040,7 +2807,7 @@ mutual
               simpa [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
                 Scalar.Circuit.ArithExpr.denote_foldl_add, sub_eq_zero] using h0
             have hexcl := excludePairs_pairwise h6 ((constrain_pure h7).toMono.satisfies hsat)
-            obtain ⟨harmMono, harmBool, harmValid, harmRam, harmCalls, harmInact⟩ :=
+            obtain ⟨harmMono, harmBool, harmValid, harmRam, harmSi, harmCalls, harmInact⟩ :=
               lowerArms_timing h5 hs5Sat
             have hselValid : Scalar.Circuit.SelectorsValid (enable.denote a)
                 ((armInfo.map Prod.fst).map (ArithExpr.denote a)) :=
@@ -2057,10 +2824,11 @@ mutual
             have hscrut := exprTimingInv_pureStep (lowerExpr_timing h1 hs1Sat) hp14
             have hramSplit := drop_append_of_prefix hscrut.mono.ramOps harmMono.ramOps
             have hsendSplit := drop_append_of_prefix hscrut.mono.sends harmMono.sends
+            have hsiSplit := drop_append_of_prefix hscrut.mono.sliceInits harmMono.sliceInits
             have htot : ExprTimingInv true enable curTs
                 ⟨result.map ArithExpr.var, .var tJoin, sRes.events ++ [.choice armInfo]⟩
                 before s5 a := by
-              refine ⟨hscrut.mono.trans harmMono, ?_, ?_, ?_, ?_⟩
+              refine ⟨hscrut.mono.trans harmMono, ?_, ?_, ?_, ?_, ?_⟩
               · intro _ hact
                 rw [MutEvent.activeSteps_append]
                 apply validSteps_append (hscrut.validSteps rfl hact)
@@ -2069,16 +2837,17 @@ mutual
                 rw [hact] at hselValid
                 exact harmValid rfl rfl hselValid
               · intro hz
-                obtain ⟨hs1, hr1, he1, hro1, hso1⟩ := hscrut.inactiveSteps hz
+                obtain ⟨hs1, hr1, hsi1, he1, hro1, hso1, hsio1⟩ := hscrut.inactiveSteps hz
                 rw [hz] at hselValid
                 have hallZero := hselValid.inactive
                 have hzeroPair : ∀ p ∈ armInfo, p.1.denote a = 0 := fun p hp =>
                   hallZero (p.1.denote a) (List.mem_map.mpr ⟨p.1, List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩)
-                obtain ⟨has, har, hae, hro2, hso2⟩ := harmInact hzeroPair
+                obtain ⟨has, har, hasi, hae, hro2, hso2, hsio2⟩ := harmInact hzeroPair
                 refine ⟨by simp [MutEvent.activeSteps_append, hs1, MutEvent.activeStepsOf, has],
                   by simp [MutEvent.activeRamOps_append, hr1, MutEvent.activeRamOpsOf, har],
+                  by simp [MutEvent.activeSliceInits_append, hsi1, MutEvent.activeSliceInitsOf, hasi],
                   by simp [MutEvent.activeEvents_append, he1, MutEvent.activeEventsOf, hae],
-                  ?_, ?_⟩
+                  ?_, ?_, ?_⟩
                 · intro op hop
                   rw [hramSplit, List.mem_append] at hop
                   rcases hop with hop | hop
@@ -2089,16 +2858,27 @@ mutual
                   rcases hs with hs | hs
                   · exact hso1 s hs
                   · exact hso2 s hs
+                · intro op hop
+                  rw [hsiSplit, List.mem_append] at hop
+                  rcases hop with hop | hop
+                  · exact hsio1 op hop
+                  · exact hsio2 op hop
               · intro _ hb
                 rw [MutEvent.activeRamOps_append, hramSplit, List.filter_append,
                   hscrut.ramOpsEq rfl hb]
                 simp only [MutEvent.activeRamOps_cons, MutEvent.activeRamOps_nil, List.append_nil,
                   MutEvent.activeRamOpsOf, harmRam rfl]
               · intro _ hb
-                rw [MutEvent.activeSteps_append, List.filterMap_append, hsendSplit,
-                  filterMap_active_mutCalls_append, hscrut.mutCallsEq rfl hb]
+                rw [MutEvent.activeSliceInits_append, hsiSplit, List.filter_append,
+                  hscrut.sliceInitsEq rfl hb]
+                simp only [MutEvent.activeSliceInits_cons, MutEvent.activeSliceInits_nil, List.append_nil,
+                  MutEvent.activeSliceInitsOf, harmSi rfl]
+              · intro _ hb
+                rw [MutEvent.activeSteps_append, List.filterMap_append, hsendSplit, hsiSplit,
+                  filterMap_active_mutCalls_append, filterMap_active_sliceInitClaims_append]
                 simp only [MutEvent.activeSteps_cons, MutEvent.activeSteps_nil, List.append_nil,
-                  MutEvent.activeStepsOf, harmCalls rfl]
+                  MutEvent.activeStepsOf]
+                exact perm_append_interleave (hscrut.mutCallsPerm rfl hb) (harmCalls rfl)
             exact exprTimingInv_pureStep htot hp57
         | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at r4
@@ -2116,7 +2896,7 @@ mutual
               simpa [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
                 Scalar.Circuit.ArithExpr.denote_foldl_add, sub_eq_zero] using h0
             have hexcl := excludePairs_pairwise h6 ((constrain_pure h7).toMono.satisfies hsat)
-            obtain ⟨harmMono, harmBool, _, _, _, harmInact⟩ := lowerArms_timing h5 hs5Sat
+            obtain ⟨harmMono, harmBool, _, _, _, _, harmInact⟩ := lowerArms_timing h5 hs5Sat
             have hselValid : Scalar.Circuit.SelectorsValid (enable.denote a)
                 ((armInfo.map Prod.fst).map (ArithExpr.denote a)) :=
               ⟨by
@@ -2131,18 +2911,19 @@ mutual
             have hscrut := exprTimingInv_pureStep (lowerExpr_timing h1 hs1Sat) hp13
             have hramSplit := drop_append_of_prefix hscrut.mono.ramOps harmMono.ramOps
             have hsendSplit := drop_append_of_prefix hscrut.mono.sends harmMono.sends
+            have hsiSplit := drop_append_of_prefix hscrut.mono.sliceInits harmMono.sliceInits
             have htot : ExprTimingInv false enable curTs
                 ⟨result.map ArithExpr.var, sRes.nextTs, []⟩ before s5 a := by
               refine ⟨hscrut.mono.trans harmMono, (fun h => by cases h), ?_,
-                (fun h => by cases h), (fun h => by cases h)⟩
+                (fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
               intro hz
-              obtain ⟨_, _, _, hro1, hso1⟩ := hscrut.inactiveSteps hz
+              obtain ⟨_, _, _, _, hro1, hso1, hsio1⟩ := hscrut.inactiveSteps hz
               rw [hz] at hselValid
               have hallZero := hselValid.inactive
               have hzeroPair : ∀ p ∈ armInfo, p.1.denote a = 0 := fun p hp =>
                 hallZero (p.1.denote a) (List.mem_map.mpr ⟨p.1, List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩)
-              obtain ⟨_, _, _, hro2, hso2⟩ := harmInact hzeroPair
-              refine ⟨by simp, by simp, by simp, ?_, ?_⟩
+              obtain ⟨_, _, _, _, hro2, hso2, hsio2⟩ := harmInact hzeroPair
+              refine ⟨by simp, by simp, by simp, by simp, ?_, ?_, ?_⟩
               · intro op hop
                 rw [hramSplit, List.mem_append] at hop
                 rcases hop with hop | hop
@@ -2153,6 +2934,11 @@ mutual
                 rcases hs with hs | hs
                 · exact hso1 s hs
                 · exact hso2 s hs
+              · intro op hop
+                rw [hsiSplit, List.mem_append] at hop
+                rcases hop with hop | hop
+                · exact hsio1 op hop
+                · exact hsio2 op hop
             exact exprTimingInv_pureStep htot hp57
   termination_by sizeOf expr
 
@@ -2200,24 +2986,34 @@ mutual
           (after.ramOps.toList.drop before.ramOps.toList.length).filter
             (fun op => decide (op.enable.denote a = 1))) ∧
       (isMutable = true →
-        (MutEvent.activeStepsArms a armInfo).filterMap Telescoping.MutStep.mutCall? =
-          (after.sends.toList.drop before.sends.toList.length).filterMap
-            (fun s => if s.enable.denote a = 1 then s.callClaim? a else none)) ∧
+        MutEvent.activeSliceInitsArms a armInfo =
+          (after.sliceInits.toList.drop before.sliceInits.toList.length).filter
+            (fun op => decide (op.enable.denote a = 1))) ∧
+      (isMutable = true →
+        ((MutEvent.activeStepsArms a armInfo).filterMap Telescoping.MutStep.mutCall?).Perm
+          ((after.sends.toList.drop before.sends.toList.length).filterMap
+             (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) ++
+           (after.sliceInits.toList.drop before.sliceInits.toList.length).filterMap
+             (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none))) ∧
       ((∀ p ∈ armInfo, p.1.denote a = 0) →
         MutEvent.activeStepsArms a armInfo = [] ∧
         MutEvent.activeRamOpsArms a armInfo = [] ∧
+        MutEvent.activeSliceInitsArms a armInfo = [] ∧
         MutEvent.activeEventsArms a armInfo = [] ∧
         (∀ op ∈ after.ramOps.toList.drop before.ramOps.toList.length, op.enable.denote a = 0) ∧
-        (∀ s ∈ after.sends.toList.drop before.sends.toList.length, s.enable.denote a = 0)) := by
+        (∀ s ∈ after.sends.toList.drop before.sends.toList.length, s.enable.denote a = 0) ∧
+        (∀ op ∈ after.sliceInits.toList.drop before.sliceInits.toList.length, op.enable.denote a = 0)) := by
     match arms with
     | [] =>
         obtain ⟨rfl, rfl⟩ := pure_ok.mp (by simpa only [lowerArms] using compiled)
         refine ⟨.refl _, by simp, ?_,
           fun _ => by simp [MutEvent.activeRamOpsArms, array_drop_size_toList],
+          fun _ => by simp [MutEvent.activeSliceInitsArms, array_drop_size_toList],
           fun _ => by simp [MutEvent.activeStepsArms, array_drop_size_toList],
           fun _ => ⟨by simp [MutEvent.activeStepsArms], by simp [MutEvent.activeRamOpsArms],
-            by simp [MutEvent.activeEventsArms],
-            by simp [array_drop_size_toList], by simp [array_drop_size_toList]⟩⟩
+            by simp [MutEvent.activeSliceInitsArms], by simp [MutEvent.activeEventsArms],
+            by simp [array_drop_size_toList], by simp [array_drop_size_toList],
+            by simp [array_drop_size_toList]⟩⟩
         intro _ _ _ hsel
         have := hsel.sum
         simp at this
@@ -2277,7 +3073,7 @@ mutual
         split at r7
         · obtain ⟨rfl, rfl⟩ := pure_ok.mp r7
           obtain ⟨hb, hbool, hjoin⟩ := headPack hsat
-          refine ⟨hb.mono, ?_, ?_, ?_, ?_, ?_⟩
+          refine ⟨hb.mono, ?_, ?_, ?_, ?_, ?_, ?_⟩
           · intro p hp
             simp only [List.mem_singleton] at hp
             subst hp; exact hbool
@@ -2295,7 +3091,7 @@ mutual
             rcases hbool with h0 | h1
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one,
                 ↓reduceIte]
-              have hro := (hb.inactiveSteps h0).2.2.2.1
+              have hro := (hb.inactiveSteps h0).2.2.2.2.1
               symm
               apply List.filter_eq_nil_iff.mpr
               intro op hop
@@ -2303,31 +3099,51 @@ mutual
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
               exact hb.ramOpsEq hm (Or.inr h1)
           · intro hm
+            simp only [MutEvent.activeSliceInitsArms, List.append_nil]
+            rcases hbool with h0 | h1
+            · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one,
+                ↓reduceIte]
+              have hsio := (hb.inactiveSteps h0).2.2.2.2.2.2
+              symm
+              apply List.filter_eq_nil_iff.mpr
+              intro op hop
+              simp [hsio op hop]
+            · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
+              exact hb.sliceInitsEq hm (Or.inr h1)
+          · intro hm
             simp only [MutEvent.activeStepsArms, List.append_nil]
             rcases hbool with h0 | h1
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one,
                 ↓reduceIte, List.filterMap_nil]
-              have hso := (hb.inactiveSteps h0).2.2.2.2
-              symm
-              apply List.filterMap_eq_nil_iff.mpr
-              intro s hs
-              simp [hso s hs]
+              have hso := (hb.inactiveSteps h0).2.2.2.2.2.1
+              have hsio := (hb.inactiveSteps h0).2.2.2.2.2.2
+              have hnil1 : (s7.sends.toList.drop before.sends.toList.length).filterMap
+                  (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) = [] := by
+                apply List.filterMap_eq_nil_iff.mpr
+                intro s hs; simp [hso s hs]
+              have hnil2 : (s7.sliceInits.toList.drop before.sliceInits.toList.length).filterMap
+                  (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) = [] := by
+                apply List.filterMap_eq_nil_iff.mpr
+                intro op hop; simp [hsio op hop]
+              rw [hnil1, hnil2, List.append_nil]
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
-              exact hb.mutCallsEq hm (Or.inr h1)
+              exact hb.mutCallsPerm hm (Or.inr h1)
           · intro hall0
             have h0 : a selVar = 0 := hall0 (.var selVar, bRes.events) (by simp)
-            obtain ⟨_, _, _, hro, hso⟩ := hb.inactiveSteps h0
+            obtain ⟨_, _, _, _, hro, hso, hsio⟩ := hb.inactiveSteps h0
             exact ⟨by simp [MutEvent.activeStepsArms, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0],
               by simp [MutEvent.activeRamOpsArms, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0],
+              by simp [MutEvent.activeSliceInitsArms, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0],
               by simp [MutEvent.activeEventsArms, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0],
-              hro, hso⟩
+              hro, hso, hsio⟩
         · obtain ⟨tailInfo, s8, h8, fin⟩ := bind_ok.mp r7
           obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
-          obtain ⟨htMono, htBool, htValid, htRam, htCalls, htInact⟩ := lowerArms_timing h8 hsat
+          obtain ⟨htMono, htBool, htValid, htRam, htSi, htCalls, htInact⟩ := lowerArms_timing h8 hsat
           obtain ⟨hb, hbool, hjoin⟩ := headPack (htMono.satisfies hsat)
           have hramSplit := drop_append_of_prefix hb.mono.ramOps htMono.ramOps
           have hsendSplit := drop_append_of_prefix hb.mono.sends htMono.sends
-          refine ⟨hb.mono.trans htMono, ?_, ?_, ?_, ?_, ?_⟩
+          have hsiSplit := drop_append_of_prefix hb.mono.sliceInits htMono.sliceInits
+          refine ⟨hb.mono.trans htMono, ?_, ?_, ?_, ?_, ?_, ?_⟩
           · intro p hp
             rcases List.mem_cons.mp hp with rfl | hp
             · exact hbool
@@ -2365,33 +3181,62 @@ mutual
               symm
               apply List.filter_eq_nil_iff.mpr
               intro op hop
-              simp [(hb.inactiveSteps h0).2.2.2.1 op hop]
+              simp [(hb.inactiveSteps h0).2.2.2.2.1 op hop]
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
               exact hb.ramOpsEq hm (Or.inr h1)
           · intro hm
-            rw [hsendSplit, filterMap_active_mutCalls_append]
-            simp only [MutEvent.activeStepsArms, List.filterMap_append, htCalls hm]
+            rw [hsiSplit, List.filter_append]
+            simp only [MutEvent.activeSliceInitsArms, htSi hm]
             congr 1
             rcases hbool with h0 | h1
-            · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one,
-                ↓reduceIte, List.filterMap_nil]
+            · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one, ↓reduceIte]
               symm
-              apply List.filterMap_eq_nil_iff.mpr
-              intro s hs
-              simp [(hb.inactiveSteps h0).2.2.2.2 s hs]
+              apply List.filter_eq_nil_iff.mpr
+              intro op hop
+              simp [(hb.inactiveSteps h0).2.2.2.2.2.2 op hop]
             · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
-              exact hb.mutCallsEq hm (Or.inr h1)
+              exact hb.sliceInitsEq hm (Or.inr h1)
+          · intro hm
+            rw [hsendSplit, hsiSplit, filterMap_active_mutCalls_append,
+              filterMap_active_sliceInitClaims_append]
+            simp only [MutEvent.activeStepsArms, List.filterMap_append]
+            have hheadPerm :
+                ((if (ArithExpr.var selVar).denote a = 1 then MutEvent.activeSteps a bRes.events else []).filterMap
+                    Telescoping.MutStep.mutCall?).Perm
+                  ((s7.sends.toList.drop before.sends.toList.length).filterMap
+                      (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) ++
+                   (s7.sliceInits.toList.drop before.sliceInits.toList.length).filterMap
+                      (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none)) := by
+              rcases hbool with h0 | h1
+              · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h0, zero_ne_one,
+                  ↓reduceIte, List.filterMap_nil]
+                have hso := (hb.inactiveSteps h0).2.2.2.2.2.1
+                have hsio := (hb.inactiveSteps h0).2.2.2.2.2.2
+                have hnil1 : (s7.sends.toList.drop before.sends.toList.length).filterMap
+                    (fun s => if s.enable.denote a = 1 then s.callClaim? a else none) = [] := by
+                  apply List.filterMap_eq_nil_iff.mpr
+                  intro s hs; simp [hso s hs]
+                have hnil2 : (s7.sliceInits.toList.drop before.sliceInits.toList.length).filterMap
+                    (fun op => if op.enable.denote a = 1 then some (op.callClaim a) else none) = [] := by
+                  apply List.filterMap_eq_nil_iff.mpr
+                  intro op hop; simp [hsio op hop]
+                rw [hnil1, hnil2, List.append_nil]
+              · simp only [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote, h1, ↓reduceIte]
+                exact hb.mutCallsPerm hm (Or.inr h1)
+            exact perm_append_interleave hheadPerm (htCalls hm)
           · intro hall0
             have h0 : a selVar = 0 := hall0 (.var selVar, bRes.events) (by simp)
             have ht0 : ∀ p ∈ tailInfo, p.1.denote a = 0 := fun p hp => hall0 p (by simp [hp])
-            obtain ⟨_, _, _, hro1, hso1⟩ := hb.inactiveSteps h0
-            obtain ⟨hts, htr, hte, hro2, hso2⟩ := htInact ht0
+            obtain ⟨_, _, _, _, hro1, hso1, hsio1⟩ := hb.inactiveSteps h0
+            obtain ⟨hts, htr, htsi, hte, hro2, hso2, hsio2⟩ := htInact ht0
             refine ⟨by simp [MutEvent.activeStepsArms, ArithExpr.denote,
                 Scalar.Circuit.ArithExpr.denote, h0, hts],
               by simp [MutEvent.activeRamOpsArms, ArithExpr.denote,
                 Scalar.Circuit.ArithExpr.denote, h0, htr],
+              by simp [MutEvent.activeSliceInitsArms, ArithExpr.denote,
+                Scalar.Circuit.ArithExpr.denote, h0, htsi],
               by simp [MutEvent.activeEventsArms, ArithExpr.denote,
-                Scalar.Circuit.ArithExpr.denote, h0, hte], ?_, ?_⟩
+                Scalar.Circuit.ArithExpr.denote, h0, hte], ?_, ?_, ?_⟩
             · intro op hop
               rw [hramSplit, List.mem_append] at hop
               rcases hop with hop | hop
@@ -2402,6 +3247,11 @@ mutual
               rcases hs with hs | hs
               · exact hso1 s hs
               · exact hso2 s hs
+            · intro op hop
+              rw [hsiSplit, List.mem_append] at hop
+              rcases hop with hop | hop
+              · exact hsio1 op hop
+              · exact hsio2 op hop
   termination_by sizeOf arms
 end
 
@@ -2411,19 +3261,26 @@ end Compiler
 For every compiled mutable chip `c` and any row `row` satisfying `c.constraints`:
 1. `(c.toActiveMutRow row).ValidTiming` holds;
 2. `(c.toActiveMutRow row).ownTicks ≤ 1 + c.ramOps.length`;
-3. `(c.toActiveMutRow row).mutCalls` equals the enabled mutable sends of `c.sends`;
-4. `MutEvent.activeRamOps row.assignment c.events` equals the enabled RAM ops of `c.ramOps`. -/
+3. `(c.toActiveMutRow row).mutCalls` is a permutation of the enabled mutable sends of `c.sends`
+   appended with the enabled `<SLICE_INIT:w>` claims of `c.sliceInits`;
+4. `MutEvent.activeRamOps row.assignment c.events` equals the enabled RAM ops of `c.ramOps`;
+5. `MutEvent.activeSliceInits row.assignment c.events` equals the enabled `<SLICE_INIT:w>` ops
+   of `c.sliceInits`. -/
 theorem compile_mutable_validTiming [Field F] [DecidableEq F] {program : MutProgram F}
     {system : MutSystem F} (compiled : compile program = .ok system)
     {c : MutChip F} (hmem : c ∈ system.chips) (hmut : c.isMutable = true)
     {row : Row F} (hsat : Satisfies c.constraints row.assignment) :
     (c.toActiveMutRow row).ValidTiming ∧
     (c.toActiveMutRow row).ownTicks ≤ 1 + c.ramOps.length ∧
-    (c.toActiveMutRow row).mutCalls =
-      c.sends.filterMap (fun s =>
-        if s.enable.denote row.assignment = 1 then s.callClaim? row.assignment else none) ∧
+    (c.toActiveMutRow row).mutCalls.Perm
+      (c.sends.filterMap (fun s =>
+         if s.enable.denote row.assignment = 1 then s.callClaim? row.assignment else none) ++
+       c.sliceInits.filterMap (fun op =>
+         if op.enable.denote row.assignment = 1 then some (op.callClaim row.assignment) else none)) ∧
     MutEvent.activeRamOps row.assignment c.events =
-      c.ramOps.filter (fun op => decide (op.enable.denote row.assignment = 1)) := by
+      c.ramOps.filter (fun op => decide (op.enable.denote row.assignment = 1)) ∧
+    MutEvent.activeSliceInits row.assignment c.events =
+      c.sliceInits.filter (fun op => decide (op.enable.denote row.assignment = 1)) := by
   obtain ⟨func, _, hlow⟩ := compile_chip_lowered compiled hmem
   have hfuncMut : func.isMutable = true := by
     rw [← (Compiler.lowerFunction_interface hlow).2.1, hmut]
@@ -2439,12 +3296,17 @@ theorem compile_mutable_validTiming [Field F] [DecidableEq F] {program : MutProg
   have hramEq : MutEvent.activeRamOps row.assignment lowered.events =
       s₇.ramOps.toList.filter (fun op => decide (op.enable.denote row.assignment = 1)) := by
     simpa using hinv.ramOpsEq rfl (Or.inr rfl)
-  have hcallsEq : (MutEvent.activeSteps row.assignment lowered.events).filterMap
-        Telescoping.MutStep.mutCall? =
-      s₇.sends.toList.filterMap (fun s =>
-        if s.enable.denote row.assignment = 1 then s.callClaim? row.assignment else none) := by
-    simpa using hinv.mutCallsEq rfl (Or.inr rfl)
-  refine ⟨?_, ?_, hcallsEq, hramEq⟩
+  have hsiEq : MutEvent.activeSliceInits row.assignment lowered.events =
+      s₇.sliceInits.toList.filter (fun op => decide (op.enable.denote row.assignment = 1)) := by
+    simpa using hinv.sliceInitsEq rfl (Or.inr rfl)
+  have hcallsPerm : ((MutEvent.activeSteps row.assignment lowered.events).filterMap
+        Telescoping.MutStep.mutCall?).Perm
+      (s₇.sends.toList.filterMap (fun s =>
+         if s.enable.denote row.assignment = 1 then s.callClaim? row.assignment else none) ++
+       s₇.sliceInits.toList.filterMap (fun op =>
+         if op.enable.denote row.assignment = 1 then some (op.callClaim row.assignment) else none)) := by
+    simpa using hinv.mutCallsPerm rfl (Or.inr rfl)
+  refine ⟨?_, ?_, hcallsPerm, hramEq, hsiEq⟩
   · simpa [MutChip.toActiveMutRow, MutChip.toActiveMutRowAssign, Telescoping.ActiveMutRow.ValidTiming,
       ArithExpr.denote, Scalar.Circuit.ArithExpr.denote] using hinv.validSteps rfl rfl
   · simp only [MutChip.toActiveMutRow, MutChip.toActiveMutRowAssign,
@@ -2489,6 +3351,9 @@ theorem MutWireValue.map_congr {f g : α → β} (w : MutWireValue α)
 @[simp] theorem MutWireValue.map_mutPtr (f : α → β) (t : MutTy) (a : α) :
     (MutWireValue.mutPtr t a).map f = .mutPtr t (f a) := rfl
 
+@[simp] theorem MutWireValue.map_mutSlice (f : α → β) (t : MutTy) (b l : α) :
+    (MutWireValue.mutSlice t b l).map f = .mutSlice t (f b) (f l) := rfl
+
 @[simp] theorem MutWireValue.map_tuple (f : α → β) (ws : List (MutWireValue α)) :
     (MutWireValue.tuple ws).map f = .tuple (ws.map (MutWireValue.map f)) := by
   simp [MutWireValue.tuple, MutWireValue.map, List.map_flatMap, List.flatMap_map, Function.comp_def]
@@ -2527,6 +3392,14 @@ theorem decode_mutPtr [NatCast F] [Zero F] [DecidableEq F]
     MutDeclarations.expand, MutTy.layoutWith, MutLayout.decode, MutValue.hasType, MutValue.type,
     bind, Except.bind, Except.toOption]
 
+theorem decode_mutSlice [NatCast F] [Zero F] [DecidableEq F]
+    {decls : MutDeclarations} {target : MutTy} (hn : target.checkNames decls = .ok ())
+    (base len : F) :
+    (MutWireValue.mutSlice target base len).decode decls = some (.mutSlice target base len) := by
+  simp [MutWireValue.decode, MutWireValue.mutSlice, MutDeclarations.layout, MutTy.checkNames, hn,
+    MutDeclarations.expand, MutTy.layoutWith, MutLayout.decode, MutValue.hasType, MutValue.type,
+    bind, Except.bind, Except.toOption]
+
 theorem ptr_decoded_eq [NatCast F] [Zero F] [DecidableEq F]
     {decls : MutDeclarations} {target : MutTy} {addr : F} {v : MutValue F}
     (h : (MutWireValue.ptr target addr).decode decls = some v) :
@@ -2547,6 +3420,16 @@ theorem mutPtr_decoded_eq [NatCast F] [Zero F] [DecidableEq F]
   simp only [MutWireValue.mutPtr, MutLayout.decode, Option.some.injEq] at hdec
   exact hdec.symm
 
+theorem mutSlice_decoded_eq [NatCast F] [Zero F] [DecidableEq F]
+    {decls : MutDeclarations} {target : MutTy} {base len : F} {v : MutValue F}
+    (h : (MutWireValue.mutSlice target base len).decode decls = some v) :
+    v = .mutSlice target base len := by
+  obtain ⟨_, _, l, hl, hdec⟩ := MutWireValue.decode_spec h
+  have hd := MutDeclarations.layout_describes hl
+  cases hd
+  simp only [MutWireValue.mutSlice, MutLayout.decode, Option.some.injEq] at hdec
+  exact hdec.symm
+
 theorem mutLayout_describes_unique {decls : MutDeclarations} {l₁ l₂ : MutLayout} {ty : MutTy}
     (h₁ : l₁.Describes decls ty) (h₂ : l₂.Describes decls ty) : l₁ = l₂ := by
   have key : ∀ l₂, l₂.Describes decls ty → l₁ = l₂ := by
@@ -2554,8 +3437,9 @@ theorem mutLayout_describes_unique {decls : MutDeclarations} {l₁ l₂ : MutLay
       (motive_1 := fun l₁ ty _ => ∀ l₂, l₂.Describes decls ty → l₁ = l₂)
       (motive_2 := fun ls₁ tys _ => ∀ ls₂, MutLayoutsDescribe decls ls₂ tys → ls₁ = ls₂)
       (motive_3 := fun cs₁ ctors _ => ∀ cs₂, MutConstructorsDescribe decls cs₂ ctors → cs₁ = cs₂)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h₁
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h₁
     · intro l₂ h₂; cases h₂; rfl
+    · intro _ l₂ h₂; cases h₂; rfl
     · intro _ l₂ h₂; cases h₂; rfl
     · intro _ l₂ h₂; cases h₂; rfl
     · intro _ _ _ ih l₂ h₂; cases h₂ with | tuple h => exact congrArg MutLayout.tuple (ih _ h)
@@ -2603,7 +3487,7 @@ termination_by sizeOf constructors
 
 /-- Every enum constructor payload in a described layout is a tuple layout. -/
 def TuplePayloads : MutLayout → Prop
-  | .field | .ptr _ | .mutPtr _ => True
+  | .field | .ptr _ | .mutPtr _ | .mutSlice _ => True
   | .tuple ls => ∀ l ∈ ls, TuplePayloads l
   | .enum _ ctors => ∀ p ∈ ctors, (∃ ls, p.2 = .tuple ls) ∧ TuplePayloads p.2
 termination_by l => sizeOf l
@@ -2619,8 +3503,9 @@ theorem describes_tuplePayloads {decls : MutDeclarations} {l : MutLayout} {ty : 
     (motive_1 := fun l _ _ => TuplePayloads l)
     (motive_2 := fun ls _ _ => ∀ l ∈ ls, TuplePayloads l)
     (motive_3 := fun cs _ _ => ∀ p ∈ cs, (∃ ls, p.2 = .tuple ls) ∧ TuplePayloads p.2)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
   · simp [TuplePayloads]
+  · intro _; simp [TuplePayloads]
   · intro _; simp [TuplePayloads]
   · intro _; simp [TuplePayloads]
   · intro _ _ _ ih; simpa [TuplePayloads] using ih
@@ -2662,6 +3547,16 @@ mutual
           | nil =>
               simp only [MutLayout.decode, Option.some.injEq] at h
               subst v; simp [MutValue.type, MutLayout.type]
+    | mutSlice t =>
+        cases ws with
+        | nil => simp [MutLayout.decode] at h
+        | cons b xs => cases xs with
+          | nil => simp [MutLayout.decode] at h
+          | cons l xs => cases xs with
+            | cons => simp [MutLayout.decode] at h
+            | nil =>
+                simp only [MutLayout.decode, Option.some.injEq] at h
+                subst v; simp [MutValue.type, MutLayout.type]
     | tuple ls =>
         simp only [MutLayout.decode] at h
         obtain ⟨vs, hv, fin⟩ := Option.bind_eq_some_iff.mp h
@@ -2716,7 +3611,7 @@ theorem decodeConstructor_spec [NatCast F] [Zero F] [DecidableEq F]
       · rename_i selected
         obtain ⟨value, payloadRun, finished⟩ := Option.bind_eq_some_iff.mp decoded
         cases value with
-        | field | ptr | mutPtr | construct => cases finished
+        | field | ptr | mutPtr | mutSlice | construct => cases finished
         | tuple values =>
             dsimp only at finished
             split at finished
@@ -2746,7 +3641,7 @@ theorem describes_decode_wellFormed [NatCast F] [Zero F] [DecidableEq F]
         ∀ {ws : List F} {vs : List (MutValue F)},
           l.decode ws = some (MutValue.tuple vs) →
           vs.map MutValue.type = ctor.fields ∧ ∀ v ∈ vs, v.wellFormed decls = true)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hd
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hd
   · intro ws v h
     cases ws with
     | nil => simp [MutLayout.decode] at h
@@ -2765,6 +3660,14 @@ theorem describes_decode_wellFormed [NatCast F] [Zero F] [DecidableEq F]
     | cons x xs => cases xs with
       | cons => simp [MutLayout.decode] at h
       | nil => simp only [MutLayout.decode, Option.some.injEq] at h; subst v; simp [MutValue.type]
+  · intro t ws v h
+    cases ws with
+    | nil => simp [MutLayout.decode] at h
+    | cons b xs => cases xs with
+      | nil => simp [MutLayout.decode] at h
+      | cons l xs => cases xs with
+        | cons => simp [MutLayout.decode] at h
+        | nil => simp only [MutLayout.decode, Option.some.injEq] at h; subst v; simp [MutValue.type]
   · intro ls tys _ ih ws v h
     simp only [MutLayout.decode] at h
     obtain ⟨vs, hv, fin⟩ := Option.bind_eq_some_iff.mp h
@@ -3144,10 +4047,11 @@ theorem pointerFree_of_type {decls : MutDeclarations} {v : MutValue F A}
             (cs.map fun p => p.2.pointerFree).all id = true →
             ∀ ctor ∈ ctors, ∀ vs : List (MutValue F A), vs.map MutValue.type = ctor.fields →
             (∀ u ∈ vs, u.wellFormed decls = true) → (vs.map MutValue.pointerFree).all id = true)
-          ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hd
+          ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ hd
         · intro _ v' hty _
           cases v' <;> simp [MutValue.type] at hty
           simp [MutValue.pointerFree]
+        · intro _ h; simp [MutLayout.pointerFree] at h
         · intro _ h; simp [MutLayout.pointerFree] at h
         · intro _ h; simp [MutLayout.pointerFree] at h
         · intro _ _ _ ih hpf' v' hty hwf'
@@ -3187,7 +4091,7 @@ theorem exists_constant {v : MutValue F A} (h : v.pointerFree = true) :
     ∃ c : MutConstant F, c.toValue = v := by
   cases v with
   | field x => exact ⟨.field x, by simp [MutConstant.toValue, MutValue.mapAddress]⟩
-  | ptr _ _ | mutPtr _ _ => simp [MutValue.pointerFree] at h
+  | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ => simp [MutValue.pointerFree] at h
   | tuple xs =>
       simp only [MutValue.pointerFree, List.all_eq_true, List.mem_map, id_eq,
         forall_exists_index, and_imp, forall_apply_eq_imp_iff₂] at h
@@ -3488,6 +4392,14 @@ mutual
         | cons w rest => cases rest with
           | cons => simp [validate] at compiled
           | nil => exact ⟨.mutPtr target (w.denote a), by simp [MutLayout.decode]⟩
+    | mutSlice target =>
+        cases words with
+        | nil => simp [validate] at compiled
+        | cons b rest => cases rest with
+          | nil => simp [validate] at compiled
+          | cons l rest2 => cases rest2 with
+            | cons => simp [validate] at compiled
+            | nil => exact ⟨.mutSlice target (b.denote a) (l.denote a), by simp [MutLayout.decode]⟩
     | tuple layouts =>
         obtain ⟨vs, hv⟩ := validateList_sound
           (by simpa only [TuplePayloads] using proper)
@@ -3580,7 +4492,7 @@ mutual
           have hty := mutLayout_decode_type hval
           rw [htup, MutLayout.type] at hty
           cases val with
-          | field | ptr | mutPtr | construct => simp [MutValue.type] at hty
+          | field | ptr | mutPtr | mutSlice | construct => simp [MutValue.type] at hty
           | tuple vals =>
               have hpad : ((payload.map (ArithExpr.denote a)).drop layout.width).all
                   (fun x => decide (x = 0)) = true := by
@@ -3638,7 +4550,7 @@ mutual
     | literal lit =>
         rcases wire with ⟨ty, ws⟩
         cases ty with
-        | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at compiled
+        | tuple _ | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at compiled
         | field =>
             cases ws with
             | nil => simp [lowerPattern] at compiled
@@ -3665,7 +4577,7 @@ mutual
     | tuple pats =>
         rcases wire with ⟨ty, ws⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at compiled
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at compiled
         | tuple tys =>
             simp only [lowerPattern] at compiled
             obtain ⟨wires, _, h1, h2⟩ := bind_ok.mp compiled
@@ -3799,7 +4711,7 @@ mutual
     | tuple pats =>
         rcases wire with ⟨ty, ws⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at compiled
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at compiled
         | tuple tys =>
             simp only [lowerPattern] at compiled
             obtain ⟨wires, _, h1, h2⟩ := bind_ok.mp compiled
@@ -3916,7 +4828,8 @@ def ramSchema (wr : List (F × MutValue F)) : List (F × MutTy) :=
 /-- Relation connecting a source value `MutSourceValue F` (with `Nat` heap/RAM indices)
 to a decoded wire value `MutValue F` (with `F` addresses) under decoded `rom`, `heap`,
 and `schema := ramSchema wr`. -/
-inductive Represents (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy)) :
+inductive Represents [NatCast F] [Add F] [Zero F]
+    (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy)) :
     MutSourceValue F → MutValue F → Prop where
   | field (x : F) : Represents rom heap schema (.field x) (.field x)
   | tuple (items : List.Forall₂ (Represents rom heap schema) xs ys) :
@@ -3933,24 +4846,32 @@ inductive Represents (rom : MutROM F) (heap : MutHeap F) (schema : List (F × Mu
   | mutPtr {target : MutTy} {index : Nat} {addr : F}
       (inSchema : schema[index]? = some (addr, target)) :
       Represents rom heap schema (.mutPtr target index) (.mutPtr target addr)
+  | mutSlice {target : MutTy} {base len : Nat} {baseF : F}
+      (hlen : len < sliceBound)
+      (hzero : len = 0 → base = 0 ∧ baseF = 0)
+      (hcells : ∀ k < len, schema[base + k]? = some (baseF + (k : F), target)) :
+      Represents rom heap schema (.mutSlice target base len) (.mutSlice target baseF (len : F))
 
 /-- Environment-level `Represents` lifting. -/
-abbrev RepresentsEnv (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy))
+abbrev RepresentsEnv [NatCast F] [Add F] [Zero F]
+    (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy))
     (sEnv : MutEnvironment F Nat) (wEnv : MutEnvironment F) : Prop :=
   List.Forall₂ (fun p q => p.1 = q.1 ∧ Represents rom heap schema p.2 q.2) sEnv wEnv
 
-theorem Represents.type_eq {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
+theorem Represents.type_eq [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
     {s : MutSourceValue F} {w : MutValue F} (h : Represents rom heap schema s w) :
     s.type = w.type := by
   induction h using Represents.rec
     (motive_2 := fun xs ys _ => xs.map MutValue.type = ys.map MutValue.type) with
-  | field | ptr | mutPtr => simp [MutValue.type]
+  | field | ptr | mutPtr | mutSlice => simp [MutValue.type]
   | tuple _ ih => simp [MutValue.type, ih]
   | construct _ _ => simp [MutValue.type]
   | nil => rfl
   | cons _ _ h1 h2 => simp [h1, h2]
 
-theorem Represents.wellFormed {decls : MutDeclarations} {rom : MutROM F} {heap : MutHeap F}
+theorem Represents.wellFormed [NatCast F] [Add F] [Zero F]
+    {decls : MutDeclarations} {rom : MutROM F} {heap : MutHeap F}
     {schema : List (F × MutTy)} {s : MutSourceValue F} {w : MutValue F}
     (h : Represents rom heap schema s w) (hwf : w.wellFormed decls = true) :
     s.wellFormed decls = true := by
@@ -3959,7 +4880,7 @@ theorem Represents.wellFormed {decls : MutDeclarations} {rom : MutROM F} {heap :
       (motive_1 := fun s w _ => w.wellFormed decls = true → s.wellFormed decls = true)
       (motive_2 := fun xs ys _ => (∀ y ∈ ys, y.wellFormed decls = true) →
         ∀ x ∈ xs, x.wellFormed decls = true)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
     · intro _ _; simp
     · intro _ _ _ ih hwf'
       exact (MutValue.wellFormed_tuple _ _).mpr (ih ((MutValue.wellFormed_tuple _ _).mp hwf'))
@@ -3976,6 +4897,7 @@ theorem Represents.wellFormed {decls : MutDeclarations} {rom : MutROM F} {heap :
         ⟨ctor, hfc, (htyEq items).trans htys, ih hwfYs⟩
     · intro _ _ _ _ _ _ _ _ _ _ _ _; simp
     · intro _ _ _ _ _; simp
+    · intro _ _ _ _ _ _ _ _; simp
     · intro _ _ hx; cases hx
     · intro _ _ _ _ _ _ ih1 ih2 hall x hx
       rcases List.mem_cons.mp hx with rfl | hx
@@ -3983,7 +4905,8 @@ theorem Represents.wellFormed {decls : MutDeclarations} {rom : MutROM F} {heap :
       · exact ih2 (fun y hy => hall y (by simp [hy])) x hx
   exact main hwf
 
-theorem Represents.mono {rom : MutROM F} {heap heap' : MutHeap F}
+theorem Represents.mono [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap heap' : MutHeap F}
     {schema schema' : List (F × MutTy)} (hHeap : heap <+: heap') (hSchema : schema <+: schema')
     {s : MutSourceValue F} {w : MutValue F}
     (h : Represents rom heap schema s w) : Represents rom heap' schema' s w := by
@@ -3999,17 +4922,25 @@ theorem Represents.mono {rom : MutROM F} {heap heap' : MutHeap F}
   | mutPtr hS =>
       obtain ⟨rest, rfl⟩ := hSchema
       exact .mutPtr (by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hS).1]; exact hS)
+  | mutSlice hlen hzero hcells =>
+      obtain ⟨rest, rfl⟩ := hSchema
+      exact .mutSlice hlen hzero fun k hk => by
+        have hkS := hcells k hk
+        rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hkS).1]
+        exact hkS
   | nil => exact .nil
   | cons _ _ h1 h2 => exact .cons h1 h2
 
-theorem RepresentsEnv.mono {rom : MutROM F} {heap heap' : MutHeap F}
+theorem RepresentsEnv.mono [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap heap' : MutHeap F}
     {schema schema' : List (F × MutTy)} (hHeap : heap <+: heap') (hSchema : schema <+: schema')
     {sEnv : MutEnvironment F Nat} {wEnv : MutEnvironment F}
     (h : RepresentsEnv rom heap schema sEnv wEnv) :
     RepresentsEnv rom heap' schema' sEnv wEnv :=
   h.imp fun _ _ hp => ⟨hp.1, hp.2.mono hHeap hSchema⟩
 
-theorem RepresentsEnv.find {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
+theorem RepresentsEnv.find [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
     {sEnv : MutEnvironment F Nat} {wEnv : MutEnvironment F}
     (h : RepresentsEnv rom heap schema sEnv wEnv) (name : String) {w : MutValue F}
     (hf : wEnv.find? (·.1 == name) = some (name, w)) :
@@ -4027,7 +4958,8 @@ theorem RepresentsEnv.find {rom : MutROM F} {heap : MutHeap F} {schema : List (F
         rcases hf with ⟨rfl, rfl⟩
         exact ⟨s1, ⟨rfl, rfl⟩, hrep⟩
 
-theorem RepresentsEnv.zip {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
+theorem RepresentsEnv.zip [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
     {names : List String} {sArgs : List (MutSourceValue F)} {wArgs : List (MutValue F)}
     (h : List.Forall₂ (Represents rom heap schema) sArgs wArgs) :
     RepresentsEnv rom heap schema (names.zip sArgs) (names.zip wArgs) := by
@@ -4039,7 +4971,8 @@ theorem RepresentsEnv.zip {rom : MutROM F} {heap : MutHeap F} {schema : List (F 
       | cons n ns => exact .cons ⟨rfl, hd⟩ (ih (names := ns))
 
 mutual
-  theorem Represents.of_constant (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy))
+  theorem Represents.of_constant [NatCast F] [Add F] [Zero F]
+      (rom : MutROM F) (heap : MutHeap F) (schema : List (F × MutTy))
       (c : MutConstant F) : Represents rom heap schema c.toValue c.toValue := by
     cases c with
     | field x =>
@@ -4047,6 +4980,7 @@ mutual
         exact .field x
     | ptr _ a => exact Empty.elim a
     | mutPtr _ a => exact Empty.elim a
+    | mutSlice _ a _ => exact Empty.elim a
     | tuple xs =>
         simp only [MutConstant.toValue, MutValue.mapAddress]
         exact .tuple (Represents.of_constantList rom heap schema xs)
@@ -4055,7 +4989,8 @@ mutual
         exact .construct (Represents.of_constantList rom heap schema xs)
   termination_by sizeOf c
 
-  theorem Represents.of_constantList (rom : MutROM F) (heap : MutHeap F)
+  theorem Represents.of_constantList [NatCast F] [Add F] [Zero F]
+      (rom : MutROM F) (heap : MutHeap F)
       (schema : List (F × MutTy)) (cs : List (MutConstant F)) :
       List.Forall₂ (Represents rom heap schema)
         (cs.map (MutValue.mapAddress Empty.elim))
@@ -4068,7 +5003,8 @@ mutual
   termination_by sizeOf cs
 end
 
-theorem Represents.eq_of_pointerFree {rom : MutROM F} {heap : MutHeap F}
+theorem Represents.eq_of_pointerFree [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap : MutHeap F}
     {schema : List (F × MutTy)} {s : MutSourceValue F} {w : MutValue F}
     (h : Represents rom heap schema s w) (hpf : w.pointerFree = true) :
     ∃ c : MutConstant F, s = c.toValue ∧ w = c.toValue := by
@@ -4079,7 +5015,7 @@ theorem Represents.eq_of_pointerFree {rom : MutROM F} {heap : MutHeap F}
       (motive_2 := fun xs ys _ => (∀ y ∈ ys, y.pointerFree = true) →
         ∃ cs : List (MutConstant F),
           xs = cs.map MutConstant.toValue ∧ ys = cs.map MutConstant.toValue)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
     · intro x _; exact ⟨.field x, by simp [MutConstant.toValue, MutValue.mapAddress],
         by simp [MutConstant.toValue, MutValue.mapAddress]⟩
     · intro _ _ _ ih hpf'
@@ -4094,6 +5030,7 @@ theorem Represents.eq_of_pointerFree {rom : MutROM F} {heap : MutHeap F}
         by rw [h2]; simp only [MutConstant.toValue, MutValue.mapAddress]; rfl⟩
     · intro _ _ _ _ _ _ _ _ _ _ _ hpf'; simp [MutValue.pointerFree] at hpf'
     · intro _ _ _ _ hpf'; simp [MutValue.pointerFree] at hpf'
+    · intro _ _ _ _ _ _ _ hpf'; simp [MutValue.pointerFree] at hpf'
     · intro _; exact ⟨[], rfl, rfl⟩
     · intro _ _ _ _ _ _ ih1 ih2 hall
       obtain ⟨c, hc1, hc2⟩ := ih1 (hall _ (by simp))
@@ -4108,19 +5045,19 @@ mutual
     | field x =>
         cases b with
         | field y => simpa [MutConstant.toValue, MutValue.mapAddress] using h
-        | ptr _ e | mutPtr _ e => exact Empty.elim e
+        | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
         | tuple _ | construct _ _ _ => simp [MutConstant.toValue, MutValue.mapAddress] at h
-    | ptr _ e | mutPtr _ e => exact Empty.elim e
+    | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
     | tuple xs =>
         cases b with
-        | ptr _ e | mutPtr _ e => exact Empty.elim e
+        | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
         | field _ | construct _ _ _ => simp [MutConstant.toValue, MutValue.mapAddress] at h
         | tuple ys =>
             simp only [MutConstant.toValue, MutValue.mapAddress, MutValue.tuple.injEq] at h
             exact congrArg MutValue.tuple (mutConstant_toValueList_injective h)
     | construct n c xs =>
         cases b with
-        | ptr _ e | mutPtr _ e => exact Empty.elim e
+        | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
         | field _ | tuple _ => simp [MutConstant.toValue, MutValue.mapAddress] at h
         | construct n' c' ys =>
             simp only [MutConstant.toValue, MutValue.mapAddress, MutValue.construct.injEq] at h
@@ -4143,8 +5080,27 @@ mutual
   termination_by sizeOf xs
 end
 
-theorem Represents.heapValueEq {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
+theorem Represents.inv_mutSlice [NatCast F] [Add F] [Zero F]
+    {rom : MutROM F} {heap : MutHeap F} {schema : List (F × MutTy)}
+    {s : MutSourceValue F} {target : MutTy} {baseF lenF : F}
+    (h : Represents rom heap schema s (.mutSlice target baseF lenF)) :
+    ∃ sBase sLen,
+      s = .mutSlice target sBase sLen ∧
+      lenF = (sLen : F) ∧
+      sLen < sliceBound ∧
+      (sLen = 0 → sBase = 0 ∧ baseF = 0) ∧
+      (∀ k < sLen, schema[sBase + k]? = some (baseF + (k : F), target)) := by
+  generalize hw : MutValue.mutSlice target baseF lenF = w at h
+  cases h with
+  | field | tuple | construct | ptr | mutPtr => cases hw
+  | @mutSlice _ sBase sLen _ hlen hzero hcells =>
+      rcases MutValue.mutSlice.inj hw with ⟨rfl, rfl, hLenEq⟩
+      exact ⟨sBase, sLen, rfl, hLenEq, hlen, hzero, hcells⟩
+
+theorem Represents.heapValueEq [Field F] {rom : MutROM F} {heap : MutHeap F}
+    {schema : List (F × MutTy)}
     (hrom : rom.Valid) (hnodup : (schema.map Prod.fst).Nodup)
+    (hSmall : OfflineRam.SmallCast F sliceBound)
     {s₁ s₂ : MutSourceValue F} {w : MutValue F}
     (h₁ : Represents rom heap schema s₁ w) (h₂ : Represents rom heap schema s₂ w) :
     HeapValueEq heap s₁ s₂ := by
@@ -4153,7 +5109,7 @@ theorem Represents.heapValueEq {rom : MutROM F} {heap : MutHeap F} {schema : Lis
       (motive_1 := fun s₁ w _ => ∀ s₂, Represents rom heap schema s₂ w → HeapValueEq heap s₁ s₂)
       (motive_2 := fun xs₁ ys _ => ∀ xs₂, List.Forall₂ (Represents rom heap schema) xs₂ ys →
         List.Forall₂ (HeapValueEq heap) xs₁ xs₂)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ h₁
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h₁
     · intro x s₂ h₂; cases h₂; exact .refl _
     · intro _ _ _ ih s₂ h₂
       cases h₂ with | tuple h2 => exact .tuple (ih _ h2)
@@ -4172,13 +5128,32 @@ theorem Represents.heapValueEq {rom : MutROM F} {heap : MutHeap F} {schema : Lis
             (by simp [List.getElem?_map, hS₁]) (by simp [List.getElem?_map, hS₂])
           subst hi
           exact .refl _
+    · intro target b₁ l₁ baseF hlen₁ hzero₁ hcells₁ s₂ h₂
+      obtain ⟨b₂, l₂, rfl, hLenEq, hlen₂, hzero₂, hcells₂⟩ := h₂.inv_mutSlice
+      have hl : l₁ = l₂ := OfflineRam.smallCast_inj hSmall hlen₁ hlen₂ hLenEq
+      subst hl
+      by_cases h0 : l₁ = 0
+      · have hb1 : b₁ = 0 := (hzero₁ h0).1
+        have hb2 : b₂ = 0 := (hzero₂ h0).1
+        subst hb1; subst hb2
+        exact .refl _
+      · have hpos : 0 < l₁ := Nat.pos_of_ne_zero h0
+        have hS₁ := hcells₁ 0 hpos
+        have hS₂ := hcells₂ 0 hpos
+        simp only [Nat.add_zero] at hS₁ hS₂
+        have hb : b₁ = b₂ := Compiler.nodup_index hnodup (i := b₁) (j := b₂)
+          (value := baseF + ((0 : Nat) : F))
+          (by simp [List.getElem?_map, hS₁]) (by simp [List.getElem?_map, hS₂])
+        subst hb
+        exact .refl _
     · intro xs₂ h₂; cases h₂; exact .nil
     · intro _ _ _ _ _ _ ih1 ih2 xs₂ h₂
       cases h₂ with | cons h1 h2 => exact .cons (ih1 _ h1) (ih2 _ h2)
   exact main s₂ h₂
 
 mutual
-  theorem Represents.pattern_bindings [DecidableEq F] {rom : MutROM F} {heap : MutHeap F}
+  theorem Represents.pattern_bindings [NatCast F] [Add F] [Zero F] [DecidableEq F]
+      {rom : MutROM F} {heap : MutHeap F}
       {schema : List (F × MutTy)} {pat : MutPattern F} {s : MutSourceValue F} {w : MutValue F}
       (h : Represents rom heap schema s w) :
       (∀ wBinds, pat.bindings w = some wBinds →
@@ -4206,14 +5181,14 @@ mutual
               · simp [MutPattern.bindings, hx] at hm
             · intro hm
               simpa [MutPattern.bindings] using hm
-        | tuple | construct | ptr | mutPtr =>
+        | tuple | construct | ptr | mutPtr | mutSlice =>
             exact ⟨fun _ hm => by simp [MutPattern.bindings] at hm,
               fun _ => by simp [MutPattern.bindings]⟩
     | tuple pats =>
         cases h with
         | tuple items =>
             simpa only [MutPattern.bindings] using Represents.pattern_bindingsList items
-        | field | construct | ptr | mutPtr =>
+        | field | construct | ptr | mutPtr | mutSlice =>
             exact ⟨fun _ hm => by simp [MutPattern.bindings] at hm,
               fun _ => by simp [MutPattern.bindings]⟩
     | construct name ctor pats =>
@@ -4225,12 +5200,13 @@ mutual
             · constructor
               · intro _ h'; simp [MutPattern.bindings, hm] at h'
               · intro _; simp [MutPattern.bindings, hm]
-        | field | tuple | ptr | mutPtr =>
+        | field | tuple | ptr | mutPtr | mutSlice =>
             exact ⟨fun _ hm => by simp [MutPattern.bindings] at hm,
               fun _ => by simp [MutPattern.bindings]⟩
   termination_by sizeOf pat
 
-  theorem Represents.pattern_bindingsList [DecidableEq F] {rom : MutROM F} {heap : MutHeap F}
+  theorem Represents.pattern_bindingsList [NatCast F] [Add F] [Zero F] [DecidableEq F]
+      {rom : MutROM F} {heap : MutHeap F}
       {schema : List (F × MutTy)} {pats : List (MutPattern F)}
       {ss : List (MutSourceValue F)} {ws : List (MutValue F)}
       (h : List.Forall₂ (Represents rom heap schema) ss ws) :
@@ -4280,23 +5256,23 @@ mutual
 end
 
 /-- Synchronization invariant between source `ram` and wire RAM `wr = [(addr, wireVal)]`. -/
-structure RamSync (rom : MutROM F) (heap : MutHeap F)
+structure RamSync [NatCast F] [Add F] [Zero F] (rom : MutROM F) (heap : MutHeap F)
     (ram : MutRam F) (wr : List (F × MutValue F)) : Prop where
   nodup : (wr.map Prod.fst).Nodup
   rel : List.Forall₂ (fun s p => Represents rom heap (ramSchema wr) s p.2) ram wr
 
-theorem RamSync.schema_nodup {rom : MutROM F} {heap : MutHeap F}
+theorem RamSync.schema_nodup [NatCast F] [Add F] [Zero F] {rom : MutROM F} {heap : MutHeap F}
     {ram : MutRam F} {wr : List (F × MutValue F)} (h : RamSync rom heap ram wr) :
     ((ramSchema wr).map Prod.fst).Nodup := by
   simpa [ramSchema, List.map_map, Function.comp_def] using h.nodup
 
-theorem RamSync.mono_heap {rom : MutROM F} {heap heap' : MutHeap F}
+theorem RamSync.mono_heap [NatCast F] [Add F] [Zero F] {rom : MutROM F} {heap heap' : MutHeap F}
     {ram : MutRam F} {wr : List (F × MutValue F)}
     (hHeap : heap <+: heap') (h : RamSync rom heap ram wr) :
     RamSync rom heap' ram wr :=
   ⟨h.nodup, h.rel.imp fun _ _ hr => hr.mono hHeap (List.prefix_refl _)⟩
 
-theorem RamSync.alloc {rom : MutROM F} {heap : MutHeap F}
+theorem RamSync.alloc [NatCast F] [Add F] [Zero F] {rom : MutROM F} {heap : MutHeap F}
     {ram : MutRam F} {wr : List (F × MutValue F)}
     {s : MutSourceValue F} {w : MutValue F} {addr : F}
     (hsync : RamSync rom heap ram wr)
@@ -4325,7 +5301,72 @@ theorem RamSync.alloc {rom : MutROM F} {heap : MutHeap F}
     simp [ramSchema, hlen]
   exact ⟨hpref, ⟨hnodup', hrel'⟩, hptr⟩
 
-theorem RamSync.read {rom : MutROM F} {heap : MutHeap F}
+theorem RamSync.allocSlice [Field F] {rom : MutROM F} {heap : MutHeap F}
+    {ram : MutRam F} {wr : List (F × MutValue F)}
+    {s : MutSourceValue F} {w : MutValue F} {baseF : F} {len : Nat}
+    (hSmall : OfflineRam.SmallCast F sliceBound)
+    (hsync : RamSync rom heap ram wr)
+    (hrep : Represents rom heap (ramSchema wr) s w)
+    (hlenPos : 1 ≤ len) (hlenLt : len < sliceBound)
+    (hfresh : ∀ k < len, baseF + (k : F) ∉ wr.map Prod.fst) :
+    let ext := (List.range len).map (fun (k : Nat) => (baseF + (k : F), w))
+    ramSchema wr <+: ramSchema (wr ++ ext) ∧
+    RamSync rom heap (ram ++ List.replicate len s) (wr ++ ext) ∧
+    Represents rom heap (ramSchema (wr ++ ext))
+      (.mutSlice s.type (if len = 0 then 0 else ram.length) len)
+      (.mutSlice w.type baseF (len : F)) := by
+  intro ext
+  have hpref : ramSchema wr <+: ramSchema (wr ++ ext) :=
+    ⟨ramSchema ext, by simp [ramSchema]⟩
+  have hmap : ext.map Prod.fst = (List.range len).map (fun (k : Nat) => baseF + (k : F)) := by
+    simp [ext, List.map_map, Function.comp_def]
+  have hextNodup : (ext.map Prod.fst).Nodup := by
+    rw [hmap]
+    refine (List.nodup_map_iff_inj_on List.nodup_range).mpr ?_
+    intro k₁ hk₁ k₂ hk₂ heq
+    rw [List.mem_range] at hk₁ hk₂
+    have hcast : (k₁ : F) = (k₂ : F) := add_left_cancel heq
+    exact OfflineRam.smallCast_inj hSmall (lt_trans hk₁ hlenLt) (lt_trans hk₂ hlenLt) hcast
+  have hnodup' : ((wr ++ ext).map Prod.fst).Nodup := by
+    rw [List.map_append, List.nodup_append]
+    refine ⟨hsync.nodup, hextNodup, fun x hx y hy hEq => ?_⟩
+    subst hEq
+    rw [hmap, List.mem_map] at hy
+    obtain ⟨k, hk, rfl⟩ := hy
+    rw [List.mem_range] at hk
+    exact hfresh k hk hx
+  have hextRel : List.Forall₂
+      (fun s' p => Represents rom heap (ramSchema (wr ++ ext)) s' p.2)
+      (List.replicate len s) ext := by
+    have hrep' : Represents rom heap (ramSchema (wr ++ ext)) s w :=
+      hrep.mono (List.prefix_refl _) hpref
+    have hgen : ∀ (xs : List Nat),
+        List.Forall₂ (fun s' p => Represents rom heap (ramSchema (wr ++ ext)) s' p.2)
+          (List.replicate xs.length s) (xs.map (fun (k : Nat) => (baseF + (k : F), w))) := by
+      intro xs
+      induction xs with
+      | nil => exact .nil
+      | cons _ _ ih => exact .cons hrep' ih
+    simpa [ext, List.length_range] using hgen (List.range len)
+  have hrel' : List.Forall₂ (fun s' p => Represents rom heap (ramSchema (wr ++ ext)) s' p.2)
+      (ram ++ List.replicate len s) (wr ++ ext) :=
+    Compiler.forall₂_append
+      (hsync.rel.imp (fun _ _ hr => hr.mono (List.prefix_refl _) hpref))
+      hextRel
+  have hlen : ram.length = wr.length := hsync.rel.length_eq
+  have hne0 : len ≠ 0 := by omega
+  have hslice : Represents rom heap (ramSchema (wr ++ ext))
+      (.mutSlice s.type (if len = 0 then 0 else ram.length) len)
+      (.mutSlice w.type baseF (len : F)) := by
+    simp only [hne0, ↓reduceIte, hrep.type_eq]
+    refine .mutSlice hlenLt (fun h0 => (hne0 h0).elim) ?_
+    intro k hk
+    rw [ramSchema, List.map_append, List.getElem?_append_right (by simp [hlen])]
+    simp only [List.length_map, ← hlen, Nat.add_sub_cancel_left]
+    simp [ext, List.getElem?_map, List.getElem?_range hk]
+  exact ⟨hpref, ⟨hnodup', hrel'⟩, hslice⟩
+
+theorem RamSync.read [NatCast F] [Add F] [Zero F] {rom : MutROM F} {heap : MutHeap F}
     {ram : MutRam F} {wr : List (F × MutValue F)}
     {target : MutTy} {idx : Nat} {addr : F} {wVal : MutValue F}
     (hsync : RamSync rom heap ram wr)
@@ -4360,7 +5401,7 @@ theorem RamSync.read {rom : MutROM F} {heap : MutHeap F}
   refine ⟨sCell, ?_, hrep⟩
   simp [readRam, hsCell, hrep.type_eq, hty]
 
-theorem RamSync.write {rom : MutROM F} {heap : MutHeap F}
+theorem RamSync.write [NatCast F] [Add F] [Zero F] {rom : MutROM F} {heap : MutHeap F}
     {ram : MutRam F} {wr : List (F × MutValue F)}
     {target : MutTy} {pIdx idx : Nat} {addr : F} {wOld wNew : MutValue F}
     {sNew : MutSourceValue F}
@@ -4495,6 +5536,13 @@ def ActiveEventStep [Field F] [DecidableEq F] (program : MutProgram F) (rom : Mu
           heap <+: heap' ∧
           RamSync rom heap' ram' wr' ∧
           Represents rom heap' (ramSchema wr') sRes wRes
+  | .sliceInit op =>
+      ∃ (len : Nat) (wInit : MutValue F),
+        1 ≤ len ∧ len < sliceBound ∧
+        op.len.denote a = (len : F) ∧
+        (op.init.map (ArithExpr.denote a)).decode program.enums = some wInit ∧
+        (∀ k < len, op.base.denote a + (k : F) ∉ wr.map Prod.fst) ∧
+        wr' = wr ++ (List.range len).map (fun (k : Nat) => (op.base.denote a + (k : F), wInit))
 
 /-- Chronological oracle interpreting a stream of active mutable events against wire RAM `wr`. -/
 inductive EventsOracle [Field F] [DecidableEq F] (program : MutProgram F) (rom : MutROM F)
@@ -4529,11 +5577,13 @@ theorem EventsOracle.append [Field F] [DecidableEq F] {program : MutProgram F} {
 
 namespace Compiler
 
-/-- Single-row soundness bundle on a compiler `BuildState`: constraints, ROM lookups, and pure sends. -/
+/-- Single-row soundness bundle on a compiler `BuildState`: constraints, ROM lookups,
+48-bit `<RANGE16>` checks, and pure sends. -/
 structure BuildState.SoundValid [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (a : Var → F) (state : BuildState F) : Prop where
   constraints : Satisfies state.constraints.toList a
   memory : ∀ m ∈ state.memory.toList, m.Valid rom a
+  rangeChecks : ∀ rc ∈ state.rangeChecks.toList, rc.Valid a
   pureCalls : ∀ s ∈ state.sends.toList, PureSendSound program (rom.decode program.enums) a s
 
 theorem BuildState.SoundValid.of_mono [Field F] [DecidableEq F] {program : MutProgram F}
@@ -4542,7 +5592,25 @@ theorem BuildState.SoundValid.of_mono [Field F] [DecidableEq F] {program : MutPr
     BuildState.SoundValid program rom a s₁ :=
   ⟨hm.satisfies h.constraints,
    fun m hmem => h.memory m (hm.memory.subset hmem),
+   fun rc hrc => h.rangeChecks rc (hm.rangeChecks.subset hrc),
    fun s hs => h.pureCalls s (hm.sends.subset hs)⟩
+
+theorem emitRange48_sound [Field F] [DecidableEq F] {program : MutProgram F}
+    {rom : MutWireROM F} {enable val : ArithExpr F} {before after : BuildState F}
+    (compiled : emitRange48 enable val before = .ok ((), after))
+    {a : Var → F} (hsound : BuildState.SoundValid program rom a after)
+    (hact : enable.denote a = 1) :
+    Slice.InRange48 F (val.denote a) := by
+  simp only [emitRange48] at compiled
+  obtain ⟨l0, _, _, r1⟩ := bind_ok.mp compiled
+  obtain ⟨l1, _, _, r2⟩ := bind_ok.mp r1
+  obtain ⟨l2, _, _, r3⟩ := bind_ok.mp r2
+  obtain ⟨⟨⟩, _, _, r4⟩ := bind_ok.mp r3
+  obtain ⟨⟨⟩, _, _, h6⟩ := bind_ok.mp r4
+  simp only [emitRangeCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h6
+  subst after
+  have hchk := hsound.rangeChecks ⟨val, [l0, l1, l2], enable⟩ (by simp)
+  exact Range48Check.valid_implies_inRange48 hchk (by rw [hact]; exact one_ne_zero)
 
 mutual
   /-- Pure lowering (`isMutable = false`) produces zero mutable events. -/
@@ -4585,7 +5653,7 @@ mutual
         obtain ⟨v, _, h1, r1⟩ := bind_ok.mp compiled
         rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | tuple _ =>
             dsimp only at r1
             obtain ⟨items, _, _, r2⟩ := bind_ok.mp r1
@@ -4616,7 +5684,7 @@ mutual
         obtain ⟨pRes, _, h1, r1⟩ := bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr _ =>
             cases ws with
             | nil => simp at r1
@@ -4630,7 +5698,59 @@ mutual
                   obtain ⟨_, _, _, fin⟩ := bind_ok.mp r4
                   obtain ⟨rfl, _⟩ := pure_ok.mp fin
                   dsimp only; exact lowerExpr_pure_events h1
-    | alloc _ | read _ | write _ _ => simp [lowerExpr] at compiled
+    | alloc _ | read _ | write _ _ | allocSlice _ _ | sliceRead _ _ | sliceWrite _ _ _ =>
+        simp [lowerExpr] at compiled
+    | sliceLen sliceExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, _, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice _ =>
+            cases ws with
+            | nil => simp at r1
+            | cons _ ws => cases ws with
+              | nil => simp at r1
+              | cons _ ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    obtain ⟨rfl, _⟩ := pure_ok.mp (by simpa only [] using r1)
+                    dsimp only; exact lowerExpr_pure_events h1
+    | sliceSub sliceExpr startExpr newLenExpr =>
+        simp only [lowerExpr] at compiled
+        obtain ⟨sRes, _, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice _ =>
+            cases ws with
+            | nil => simp at r1
+            | cons _ ws => cases ws with
+              | nil => simp at r1
+              | cons _ ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨stRes, _, h2, r2⟩ := bind_ok.mp r1
+                    obtain ⟨_, _, _, r3⟩ := bind_ok.mp r2
+                    obtain ⟨nlRes, _, h4, r4⟩ := bind_ok.mp r3
+                    obtain ⟨_, _, _, r5⟩ := bind_ok.mp r4
+                    obtain ⟨_, _, _, r6⟩ := bind_ok.mp r5
+                    obtain ⟨_, _, _, r7⟩ := bind_ok.mp r6
+                    obtain ⟨_, _, _, r8⟩ := bind_ok.mp r7
+                    obtain ⟨_, _, _, r9⟩ := bind_ok.mp r8
+                    obtain ⟨_, _, _, r10⟩ := bind_ok.mp r9
+                    obtain ⟨_, _, _, r11⟩ := bind_ok.mp r10
+                    obtain ⟨_, _, _, r12⟩ := bind_ok.mp r11
+                    obtain ⟨_, _, _, r13⟩ := bind_ok.mp r12
+                    obtain ⟨_, _, _, r14⟩ := bind_ok.mp r13
+                    obtain ⟨_, _, _, r15⟩ := bind_ok.mp r14
+                    obtain ⟨_, _, _, fin⟩ := bind_ok.mp r15
+                    obtain ⟨rfl, _⟩ := pure_ok.mp fin
+                    have he1 : evs1 = [] := lowerExpr_pure_events h1
+                    have he2 := lowerExpr_pure_events h2
+                    have he4 := lowerExpr_pure_events h4
+                    simp [he1, he2, he4]
     | neg e =>
         simp only [lowerExpr] at compiled
         obtain ⟨vRes, _, h1, r1⟩ := bind_ok.mp compiled
@@ -4660,7 +5780,7 @@ mutual
         obtain ⟨lRes, _, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
         cases t1 with
-        | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+        | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
         | ptr _ =>
             cases ws1 with
             | nil => simp at r1
@@ -4671,7 +5791,7 @@ mutual
                   obtain ⟨rRes, _, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                   cases t2 with
-                  | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                  | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                   | ptr _ =>
                       cases ws2 with
                       | nil => simp at r2
@@ -4691,7 +5811,7 @@ mutual
         obtain ⟨lRes, _, h1, r1⟩ := bind_ok.mp compiled
         rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
         cases t1 with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr _ =>
             cases ws1 with
             | nil => simp at r1
@@ -4702,7 +5822,7 @@ mutual
                   obtain ⟨rRes, _, h2, r2⟩ := bind_ok.mp r1
                   rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                   cases t2 with
-                  | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                  | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                   | mutPtr _ =>
                       cases ws2 with
                       | nil => simp at r2
@@ -4985,6 +6105,7 @@ private def LowerArmsSoundP [Field F] [DecidableEq F] (program : MutProgram F) (
 
 private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {rom : MutWireROM F} (hrom : rom.Valid) {n : Nat}
     (ihExpr : LowerExprSoundP program rom n)
     (ihArgs : LowerArgsSoundP program rom n)
@@ -5091,7 +6212,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       obtain ⟨v, _, he, r1⟩ := Compiler.bind_ok.mp compiled
       rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | tuple tys =>
           dsimp only at r1
           obtain ⟨items, _, hs, r2⟩ := Compiler.bind_ok.mp r1
@@ -5173,7 +6294,8 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       have hmono5 : Compiler.StateMono s4 s5 := by
         rw [← h5]
         exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _,
-          ⟨[⟨.var addr, vRes.value, enable⟩], by simp⟩, List.prefix_refl _, List.prefix_refl _⟩
+          ⟨[⟨.var addr, vRes.value, enable⟩], by simp⟩, List.prefix_refl _, List.prefix_refl _,
+          List.prefix_refl _, List.prefix_refl _⟩
       have hp14 := ((Compiler.fresh_pure h2).trans (Compiler.boolean_pure h3)).trans
         (Compiler.validateValue_pure h4)
       have hs1Sound := (hsound.of_mono hmono5).of_mono hp14.toMono
@@ -5202,7 +6324,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
       rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+      | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | ptr target =>
           cases ws with
           | nil => simp at r1
@@ -5220,6 +6342,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                   rw [← h5]
                   exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _,
                     ⟨[⟨addr, resV.map ArithExpr.var, enable⟩], by simp⟩,
+                    List.prefix_refl _, List.prefix_refl _,
                     List.prefix_refl _, List.prefix_refl _⟩
                 have hp14 := ((Compiler.freshValue_pure h2).trans (Compiler.boolean_pure h3)).trans
                   (Compiler.validateValue_pure h4)
@@ -5263,7 +6386,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
         have hmono5 : Compiler.StateMono s4 s5 := by
           rw [← h5]
           exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-            Compiler.prefix_push _ _, List.prefix_refl _⟩
+            Compiler.prefix_push _ _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
         have hp14 := ((Compiler.fresh_pure h2).trans (Compiler.boolean_pure h3)).trans
           (Compiler.validateValue_pure h4)
         have hs1Sound := (hsound.of_mono hmono5).of_mono hp14.toMono
@@ -5294,7 +6417,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       · obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target =>
             cases ws with
             | nil => simp at r1
@@ -5318,7 +6441,8 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                   have hmono11 : Compiler.StateMono s9 s11 := by
                     rw [← h11, ← h10]
                     exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-                      Compiler.prefix_push _ _, Compiler.prefix_push _ _⟩
+                      Compiler.prefix_push _ _, Compiler.prefix_push _ _,
+                      List.prefix_refl _, List.prefix_refl _⟩
                   have hp19 := (((((((Compiler.freshValue_pure h2).trans (Compiler.fresh_pure h3)).trans
                     (Compiler.fresh_pure h4)).trans (Compiler.fresh_pure h5)).trans
                     (Compiler.fresh_pure h6)).trans (Compiler.boolean_pure h7)).trans
@@ -5349,7 +6473,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       · obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target =>
             cases ws with
             | nil => simp at r1
@@ -5376,7 +6500,8 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                     have hmono12 : Compiler.StateMono s10 s12 := by
                       rw [← h12, ← h11]
                       exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-                        Compiler.prefix_push _ _, Compiler.prefix_push _ _⟩
+                        Compiler.prefix_push _ _, Compiler.prefix_push _ _,
+                        List.prefix_refl _, List.prefix_refl _⟩
                     have hp210 := (((((((Compiler.freshValue_pure h3).trans (Compiler.fresh_pure h4)).trans
                       (Compiler.fresh_pure h5)).trans (Compiler.fresh_pure h6)).trans
                       (Compiler.fresh_pure h7)).trans (Compiler.boolean_pure h8)).trans
@@ -5414,6 +6539,555 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                               .write heval1 heval2 hwrOk, hHp1.trans hHp2, ?_, hSy3, .tuple .nil⟩
                             rw [hSchEq]
                             exact hSp1.trans hSp2
+  | allocSlice initExpr lenExpr =>
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨iRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        obtain ⟨lRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+        obtain ⟨lenField, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+        obtain ⟨hlenVal, rfl⟩ := Compiler.asField_ok h3
+        obtain ⟨isZeroVar, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+        obtain ⟨nonEmptyVar, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+        obtain ⟨invLenVar, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+        obtain ⟨baseVar, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+        obtain ⟨tAfterVar, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+        obtain ⟨⟨⟩, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+        obtain ⟨⟨⟩, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+        obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+        obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+        obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+        obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+        obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+        obtain ⟨⟨⟩, s16, h16, r16⟩ := Compiler.bind_ok.mp r15
+        obtain ⟨⟨⟩, s17, h17, r17⟩ := Compiler.bind_ok.mp r16
+        obtain ⟨⟨⟩, s18, h18, r18⟩ := Compiler.bind_ok.mp r17
+        obtain ⟨⟨⟩, s19, h19, fin⟩ := Compiler.bind_ok.mp r18
+        obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+        simp only [Compiler.emitSliceInit_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h19
+        have hmono19 : Compiler.StateMono s18 s19 := by
+          rw [← h19]
+          exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+            List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+            Compiler.prefix_push _ _⟩
+        have hp11_18 : Compiler.PureStep s11 s18 :=
+          ((((((Compiler.guarded_pure h12).trans (Compiler.constrain_pure h13)).trans
+            (Compiler.boolean_pure h14)).trans (Compiler.constrain_pure h15)).trans
+            (Compiler.constrain_pure h16)).trans (Compiler.constrain_pure h17)).trans
+            (Compiler.constrain_pure h18)
+        have hp12_18 : Compiler.PureStep s12 s18 :=
+          (((((Compiler.constrain_pure h13).trans (Compiler.boolean_pure h14)).trans
+            (Compiler.constrain_pure h15)).trans (Compiler.constrain_pure h16)).trans
+            (Compiler.constrain_pure h17)).trans (Compiler.constrain_pure h18)
+        have hp13_18 : Compiler.PureStep s13 s18 :=
+          ((((Compiler.boolean_pure h14).trans (Compiler.constrain_pure h15)).trans
+            (Compiler.constrain_pure h16)).trans (Compiler.constrain_pure h17)).trans
+            (Compiler.constrain_pure h18)
+        have hp16_18 : Compiler.PureStep s16 s18 :=
+          (Compiler.constrain_pure h17).trans (Compiler.constrain_pure h18)
+        have hp2_18 : Compiler.PureStep s2 s18 :=
+          ((((((((Compiler.fresh_pure h4).trans (Compiler.fresh_pure h5)).trans
+            (Compiler.fresh_pure h6)).trans (Compiler.fresh_pure h7)).trans
+            (Compiler.fresh_pure h8)).trans (Compiler.boolean_pure h9)).trans
+            (Compiler.validateValue_pure h10)).trans (Compiler.boolean_pure h11)).trans hp11_18
+        have hs18Sat := hmono19.satisfies hsound.constraints
+        have hs2Sound := (hsound.of_mono hmono19).of_mono hp2_18.toMono
+        have hs1Sound := hs2Sound.of_mono
+          (Compiler.lowerExpr_timing h2 hs2Sound.constraints).mono
+        rw [MutEvent.activeEvents_append, MutEvent.activeEvents_append] at hevents
+        obtain ⟨wr2, hev12, hevOp⟩ := hevents.split
+        obtain ⟨wr1, hev1, hev2⟩ := hev12.split
+        obtain ⟨wInit, sInit, h1', r1', hdec1, heval1, hHp1, hSp1, hSy1, hRep1⟩ :=
+          ihExpr (by simp at hsz; omega) h1 hs1Sound hact hdecLoc hrepLoc hsync hev1
+        obtain ⟨wLen, sLen, h2', r2', hdec2, heval2, hHp2, hSp2, hSy2, hRep2⟩ :=
+          ihExpr (by simp at hsz; omega) h2 hs2Sound hact hdecLoc
+            (hrepLoc.mono hHp1 hSp1) hSy1 hev2
+        rw [hlenVal] at hdec2
+        have hwLenEq : wLen = .field (lenField.denote a) := by
+          simpa [Compiler.decode_field] using hdec2.symm
+        subst hwLenEq
+        cases hRep2
+        have hizBool : a isZeroVar = 0 ∨ a isZeroVar = 1 := by
+          have hs11Sat := hp11_18.toMono.satisfies hs18Sat
+          simp only [Compiler.boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h11
+          have heq := hs11Sat (.mul (.var isZeroVar) (.sub (.var isZeroVar) (.const 1)))
+            (by rw [← h11]; simp)
+          change a isZeroVar * (a isZeroVar - 1) = 0 at heq
+          rcases mul_eq_zero.mp heq with h0 | h1'
+          · exact Or.inl h0
+          · exact Or.inr (sub_eq_zero.mp h1')
+        have hneEq : a nonEmptyVar = 1 - a isZeroVar := by
+          have hs13Sat := hp13_18.toMono.satisfies hs18Sat
+          simp only [Compiler.constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h13
+          have heq := hs13Sat
+            (.sub (.var nonEmptyVar) (.mul enable (.sub (.const 1) (.var isZeroVar))))
+            (by rw [← h13]; simp)
+          change a nonEmptyVar - enable.denote a * (1 - a isZeroVar) = 0 at heq
+          simpa [hact, sub_eq_zero] using heq
+        obtain ⟨hwInitTy, _, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+        have hcn : iRes.value.type.checkNames program.enums = .ok () :=
+          Compiler.layout_checkNames hlay1
+        have hRepInit2 := hRep1.mono hHp2 hSp2
+        rcases hizBool with hiz0 | hiz1
+        · have hne1 : a nonEmptyVar = 1 := by simp [hneEq, hiz0]
+          simp only [MutEvent.activeEvents_cons, MutEvent.activeEvents_nil, List.append_nil,
+            MutEvent.activeEventsOf, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+            hne1, ne_eq, one_ne_zero, not_false_eq_true, ↓reduceIte] at hevOp
+          cases hevOp with
+          | cons hstep hnil =>
+              cases hnil
+              obtain ⟨lenNat, wInit', hlenPos, hlenLt, hlenEq, hwInit', hfresh, rfl⟩ := hstep
+              have hEqW : wInit = wInit' := Option.some.inj (hdec1.symm.trans hwInit')
+              subst hEqW
+              have hSmall48 : OfflineRam.SmallCast F sliceBound :=
+                OfflineRam.smallCast_mono hSmall (by unfold sliceBound; norm_num)
+              obtain ⟨hSp3, hSy3, hRep3⟩ :=
+                hSy2.allocSlice hSmall48 hRepInit2 hlenPos hlenLt hfresh
+              rw [hwInitTy] at hRep3
+              rw [hlenEq] at heval2
+              exact ⟨.mutSlice iRes.value.type (a baseVar) (lenNat : F),
+                .mutSlice sInit.type (if lenNat = 0 then 0 else r2'.length) lenNat,
+                h2', r2' ++ List.replicate lenNat sInit,
+                by simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+                    Scalar.Circuit.ArithExpr.denote, hlenEq]
+                   exact Compiler.decode_mutSlice hcn (a baseVar) (lenNat : F),
+                .allocSlice heval1 heval2 hlenLt,
+                hHp1.trans hHp2, (hSp1.trans hSp2).trans hSp3, hSy3, hRep3⟩
+        · have hne0 : a nonEmptyVar = 0 := by simp [hneEq, hiz1]
+          have hlenZero : lenField.denote a = 0 := by
+            have hs12Sat := hp12_18.toMono.satisfies hs18Sat
+            simp only [Compiler.guarded_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h12
+            have heq := hs12Sat (.mul enable (.mul (.var isZeroVar) lenField))
+              (by rw [← h12]; simp)
+            change enable.denote a * (a isZeroVar * lenField.denote a) = 0 at heq
+            simpa [hact, hiz1] using heq
+          have hbaseZero : a baseVar = 0 := by
+            have hs16Sat := hp16_18.toMono.satisfies hs18Sat
+            simp only [Compiler.constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h16
+            have heq := hs16Sat (.mul (.sub enable (.var nonEmptyVar)) (.var baseVar))
+              (by rw [← h16]; simp)
+            change (enable.denote a - a nonEmptyVar) * a baseVar = 0 at heq
+            simpa [hact, hne0] using heq
+          simp only [MutEvent.activeEvents_cons, MutEvent.activeEvents_nil, List.append_nil,
+            MutEvent.activeEventsOf, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+            hne0, ne_eq, not_true_eq_false, ↓reduceIte] at hevOp
+          cases hevOp
+          have hlen0' : lenField.denote a = ((0 : Nat) : F) := by simpa using hlenZero
+          rw [hlen0'] at heval2
+          have htyEq : sInit.type = iRes.value.type := hRep1.type_eq.trans hwInitTy
+          refine ⟨.mutSlice iRes.value.type 0 ((0 : Nat) : F),
+            .mutSlice sInit.type (if 0 = 0 then 0 else r2'.length) 0,
+            h2', r2' ++ List.replicate 0 sInit,
+            by simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+                Scalar.Circuit.ArithExpr.denote, hbaseZero, hlen0']
+               exact Compiler.decode_mutSlice hcn 0 ((0 : Nat) : F),
+            .allocSlice heval1 heval2 (by unfold sliceBound; norm_num),
+            hHp1.trans hHp2, hSp1.trans hSp2, by simpa using hSy2, ?_⟩
+          simp only [↓reduceIte, htyEq]
+          exact .mutSlice (by unfold sliceBound; norm_num) (fun _ => ⟨rfl, rfl⟩)
+            (fun k hk => (Nat.not_lt_zero k hk).elim)
+  | sliceLen sliceExpr =>
+      simp only [Compiler.lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target =>
+          cases ws with
+          | nil => simp at r1
+          | cons base ws => cases ws with
+            | nil => simp at r1
+            | cons len ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [] using r1)
+                  obtain ⟨wSlice, sSlice, h1', r1', hdec1, heval1, hHp1, hSp1, hSy1, hRep1⟩ :=
+                    ihExpr (by simp at hsz; omega) h1 hsound hact hdecLoc hrepLoc hsync hevents
+                  have hwEq := Compiler.mutSlice_decoded_eq hdec1
+                  subst hwEq
+                  obtain ⟨sBase, sLen, rfl, hLenEq, _, _, _⟩ := hRep1.inv_mutSlice
+                  exact ⟨.field (sLen : F), .field (sLen : F), h1', r1',
+                    by simpa [Compiler.MutWireValue.map_field, hLenEq] using
+                      Compiler.decode_field program.enums (sLen : F),
+                    .sliceLen heval1, hHp1, hSp1, hSy1, .field _⟩
+  | sliceRead sliceExpr idxExpr =>
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                    obtain ⟨idx, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                    obtain ⟨⟨⟩, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                    obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                    obtain ⟨val, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                    obtain ⟨tPrev, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                    obtain ⟨l0, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                    obtain ⟨l1, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                    obtain ⟨l2, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                    obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, fin⟩ := Compiler.bind_ok.mp r14
+                    obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                    simp only [Compiler.emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h14
+                    simp only [Compiler.emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                    have hmono15 : Compiler.StateMono s13 s15 := by
+                      rw [← h15, ← h14]
+                      exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                        Compiler.prefix_push _ _, Compiler.prefix_push _ _,
+                        List.prefix_refl _, List.prefix_refl _⟩
+                    have hp5_13 := (((((((Compiler.freshValue_pure h6).trans (Compiler.fresh_pure h7)).trans
+                      (Compiler.fresh_pure h8)).trans (Compiler.fresh_pure h9)).trans
+                      (Compiler.fresh_pure h10)).trans (Compiler.boolean_pure h11)).trans
+                      (Compiler.validateValue_pure h12)).trans (Compiler.guarded_pure h13)
+                    have hs5Sound := (hsound.of_mono hmono15).of_mono hp5_13.toMono
+                    have hs4Sound := hs5Sound.of_mono (Compiler.emitRange48_mono h5).1
+                    have hs2Sound := hs4Sound.of_mono (Compiler.emitRange48_mono h4).1
+                    have hs1Sound := hs2Sound.of_mono
+                      (Compiler.lowerExpr_timing h2 hs2Sound.constraints).mono
+                    rw [MutEvent.activeEvents_append, MutEvent.activeEvents_append] at hevents
+                    obtain ⟨wr2, hev12, hevOp⟩ := hevents.split
+                    obtain ⟨wr1, hev1, hev2⟩ := hev12.split
+                    simp only [MutEvent.activeEvents_cons, MutEvent.activeEvents_nil,
+                      List.append_nil, MutEvent.activeEventsOf, hact, ↓reduceIte] at hevOp
+                    cases hevOp with
+                    | cons hstep hnil =>
+                        cases hnil
+                        obtain ⟨wVal, hwVal, hmem, rfl⟩ := hstep
+                        obtain ⟨wSlice, sSlice, h1', r1', hdec1, heval1, hHp1, hSp1, hSy1, hRep1⟩ :=
+                          ihExpr (by simp at hsz; omega) h1 hs1Sound hact hdecLoc hrepLoc hsync hev1
+                        obtain ⟨wIdx, sIdx, h2', r2', hdec2, heval2, hHp2, hSp2, hSy2, hRep2⟩ :=
+                          ihExpr (by simp at hsz; omega) h2 hs2Sound hact hdecLoc
+                            (hrepLoc.mono hHp1 hSp1) hSy1 hev2
+                        have hwSliceEq := Compiler.mutSlice_decoded_eq hdec1
+                        subst hwSliceEq
+                        rw [hidxVal] at hdec2
+                        have hwIdxEq : wIdx = .field (idx.denote a) := by
+                          simpa [Compiler.decode_field] using hdec2.symm
+                        subst hwIdxEq
+                        cases hRep2
+                        have hRep1' := hRep1.mono hHp2 hSp2
+                        obtain ⟨sBase, sLen, rfl, hLenEq, hlen, hzero, hcells⟩ := hRep1'.inv_mutSlice
+                        have hIdxR := Compiler.emitRange48_sound h4 hs4Sound hact
+                        have hRemR := Compiler.emitRange48_sound h5 hs5Sound hact
+                        change Slice.InRange48 F (len.denote a - 1 - idx.denote a) at hRemR
+                        rw [hLenEq] at hRemR
+                        obtain ⟨idxNat, hIdxLt, hIdxCast⟩ := Slice.boundsCheck_nat_lt
+                          (OfflineRam.smallCast_mono hSmall (by norm_num)) hlen hIdxR hRemR
+                        have hAddrEq : ArithExpr.denote a (.add base idx) =
+                            base.denote a + (idxNat : F) := by
+                          change base.denote a + idx.denote a = _
+                          rw [hIdxCast]
+                        dsimp only at hmem
+                        rw [hAddrEq] at hmem
+                        obtain ⟨sCell, hread, hrepCell⟩ := hSy2.read (hcells idxNat hIdxLt) hmem
+                        obtain ⟨_, _, hPtrEq, hget, htyCell⟩ := readRam_ok hread
+                        rcases MutValue.mutPtr.inj hPtrEq with ⟨rfl, rfl⟩
+                        rw [hIdxCast] at heval2
+                        exact ⟨wVal, sCell, h2', r2', hwVal,
+                          .sliceRead heval1 heval2 (lt_trans hIdxLt hlen) hIdxLt hget htyCell,
+                          hHp1.trans hHp2, hSp1.trans hSp2, hSy2, hrepCell⟩
+  | sliceWrite sliceExpr idxExpr valExpr =>
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                    obtain ⟨idx, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                    obtain ⟨vRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                    split at r4
+                    · simp at r4
+                    · obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                      obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                      obtain ⟨oldVal, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                      obtain ⟨tPrev, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                      obtain ⟨l0, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                      obtain ⟨l1, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                      obtain ⟨l2, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                      obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                      obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                      obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                      obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                      obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                      obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                      simp only [Compiler.emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                      simp only [Compiler.emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h16
+                      have hmono16 : Compiler.StateMono s14 s16 := by
+                        rw [← h16, ← h15]
+                        exact ⟨le_rfl, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                          Compiler.prefix_push _ _, Compiler.prefix_push _ _,
+                          List.prefix_refl _, List.prefix_refl _⟩
+                      have hp6_14 := (((((((Compiler.freshValue_pure h7).trans (Compiler.fresh_pure h8)).trans
+                        (Compiler.fresh_pure h9)).trans (Compiler.fresh_pure h10)).trans
+                        (Compiler.fresh_pure h11)).trans (Compiler.boolean_pure h12)).trans
+                        (Compiler.validateValue_pure h13)).trans (Compiler.guarded_pure h14)
+                      have hs6Sound := (hsound.of_mono hmono16).of_mono hp6_14.toMono
+                      have hs5Sound := hs6Sound.of_mono (Compiler.emitRange48_mono h6).1
+                      have hs4Sound := hs5Sound.of_mono (Compiler.emitRange48_mono h5).1
+                      have hs2Sound := hs4Sound.of_mono
+                        (Compiler.lowerExpr_timing h4 hs4Sound.constraints).mono
+                      have hs1Sound := hs2Sound.of_mono
+                        (Compiler.lowerExpr_timing h2 hs2Sound.constraints).mono
+                      rw [MutEvent.activeEvents_append, MutEvent.activeEvents_append,
+                        MutEvent.activeEvents_append] at hevents
+                      obtain ⟨wr3, hev123, hevOp⟩ := hevents.split
+                      obtain ⟨wr2, hev12, hev3⟩ := hev123.split
+                      obtain ⟨wr1, hev1, hev2⟩ := hev12.split
+                      simp only [MutEvent.activeEvents_cons, MutEvent.activeEvents_nil,
+                        List.append_nil, MutEvent.activeEventsOf, hact, ↓reduceIte] at hevOp
+                      cases hevOp with
+                      | cons hstep hnil =>
+                          cases hnil
+                          obtain ⟨wIdxCell, wOld, wNew, hwNew, hgetW, htyEq, rfl⟩ := hstep
+                          obtain ⟨wSlice, sSlice, h1', r1', hdec1, heval1, hHp1, hSp1, hSy1, hRep1⟩ :=
+                            ihExpr (by simp at hsz; omega) h1 hs1Sound hact hdecLoc hrepLoc hsync hev1
+                          obtain ⟨wIdx, sIdx, h2', r2', hdec2, heval2, hHp2, hSp2, hSy2, hRep2⟩ :=
+                            ihExpr (by simp at hsz; omega) h2 hs2Sound hact hdecLoc
+                              (hrepLoc.mono hHp1 hSp1) hSy1 hev2
+                          obtain ⟨wVal, sVal, h3', r3', hdec3, heval3, hHp3, hSp3, hSy3, hRep3⟩ :=
+                            ihExpr (by simp at hsz; omega) h4 hs4Sound hact hdecLoc
+                              (hrepLoc.mono (hHp1.trans hHp2) (hSp1.trans hSp2)) hSy2 hev3
+                          have hwSliceEq := Compiler.mutSlice_decoded_eq hdec1
+                          subst hwSliceEq
+                          rw [hidxVal] at hdec2
+                          have hwIdxEq : wIdx = .field (idx.denote a) := by
+                            simpa [Compiler.decode_field] using hdec2.symm
+                          subst hwIdxEq
+                          cases hRep2
+                          have hEqW : wVal = wNew := Option.some.inj (hdec3.symm.trans hwNew)
+                          subst hEqW
+                          have hRep1' := hRep1.mono (hHp2.trans hHp3) (hSp2.trans hSp3)
+                          obtain ⟨sBase, sLen, rfl, hLenEq, hlen, hzero, hcells⟩ := hRep1'.inv_mutSlice
+                          have hIdxR := Compiler.emitRange48_sound h5 hs5Sound hact
+                          have hRemR := Compiler.emitRange48_sound h6 hs6Sound hact
+                          change Slice.InRange48 F (len.denote a - 1 - idx.denote a) at hRemR
+                          rw [hLenEq] at hRemR
+                          obtain ⟨idxNat, hIdxLt, hIdxCast⟩ := Slice.boundsCheck_nat_lt
+                            (OfflineRam.smallCast_mono hSmall (by norm_num)) hlen hIdxR hRemR
+                          have hAddrEq : ArithExpr.denote a (.add base idx) =
+                              base.denote a + (idxNat : F) := by
+                            change base.denote a + idx.denote a = _
+                            rw [hIdxCast]
+                          dsimp only at hgetW
+                          rw [hAddrEq] at hgetW
+                          obtain ⟨hCellEq, hSchEq, hwrOk, hSy4⟩ :=
+                            hSy3.write (hcells idxNat hIdxLt) hgetW htyEq hRep3
+                          obtain ⟨_, _, existing, hPtrEq, hcellAt, hexTy, hvalTy, _⟩ := writeRam_ok hwrOk
+                          rcases MutValue.mutPtr.inj hPtrEq with ⟨rfl, rfl⟩
+                          rw [hIdxCast] at heval2
+                          subst hCellEq
+                          refine ⟨.tuple [], .tuple [], h3', r3'.set (sBase + idxNat) sVal,
+                            by simpa only [Compiler.MutWireValue.map_tuple, List.map_nil] using
+                              Compiler.decode_tuple hdecls htags .nil,
+                            .sliceWrite heval1 heval2 heval3 (lt_trans hIdxLt hlen) hIdxLt
+                              hcellAt hexTy hvalTy,
+                            (hHp1.trans hHp2).trans hHp3, ?_,
+                            by dsimp only; rw [hAddrEq]; exact hSy4, .tuple .nil⟩
+                          dsimp only
+                          rw [hAddrEq, hSchEq]
+                          exact (hSp1.trans hSp2).trans hSp3
+  | sliceSub sliceExpr startExpr newLenExpr =>
+      simp only [Compiler.lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target =>
+          cases ws with
+          | nil => simp at r1
+          | cons base ws => cases ws with
+            | nil => simp at r1
+            | cons len ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  dsimp only at r1
+                  obtain ⟨stRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                  obtain ⟨start, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                  obtain ⟨hstVal, rfl⟩ := Compiler.asField_ok h3
+                  obtain ⟨nlRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                  obtain ⟨newLen, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                  obtain ⟨hnlVal, rfl⟩ := Compiler.asField_ok h5
+                  obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                  obtain ⟨⟨⟩, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                  obtain ⟨⟨⟩, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                  obtain ⟨isZeroVar, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                  obtain ⟨invNewVar, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                  obtain ⟨outBaseVar, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                  obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                  obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                  obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                  obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                  obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                  obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                  have hp12_16 : Compiler.PureStep s12 s16 :=
+                    (((Compiler.guarded_pure h13).trans (Compiler.guarded_pure h14)).trans
+                      (Compiler.guarded_pure h15)).trans (Compiler.guarded_pure h16)
+                  have hp13_16 : Compiler.PureStep s13 s16 :=
+                    ((Compiler.guarded_pure h14).trans (Compiler.guarded_pure h15)).trans
+                      (Compiler.guarded_pure h16)
+                  have hp14_16 : Compiler.PureStep s14 s16 :=
+                    (Compiler.guarded_pure h15).trans (Compiler.guarded_pure h16)
+                  have hp15_16 : Compiler.PureStep s15 s16 := Compiler.guarded_pure h16
+                  have hp8_16 : Compiler.PureStep s8 s16 :=
+                    ((((Compiler.fresh_pure h9).trans (Compiler.fresh_pure h10)).trans
+                      (Compiler.fresh_pure h11)).trans (Compiler.boolean_pure h12)).trans hp12_16
+                  have hs8Sound := hsound.of_mono hp8_16.toMono
+                  have hs7Sound := hs8Sound.of_mono (Compiler.emitRange48_mono h8).1
+                  have hs6Sound := hs7Sound.of_mono (Compiler.emitRange48_mono h7).1
+                  have hs4Sound := hs6Sound.of_mono (Compiler.emitRange48_mono h6).1
+                  have hs2Sound := hs4Sound.of_mono
+                    (Compiler.lowerExpr_timing h4 hs4Sound.constraints).mono
+                  have hs1Sound := hs2Sound.of_mono
+                    (Compiler.lowerExpr_timing h2 hs2Sound.constraints).mono
+                  rw [MutEvent.activeEvents_append, MutEvent.activeEvents_append] at hevents
+                  obtain ⟨wr2, hev12, hev3⟩ := hevents.split
+                  obtain ⟨wr1, hev1, hev2⟩ := hev12.split
+                  obtain ⟨wSlice, sSlice, h1', r1', hdec1, heval1, hHp1, hSp1, hSy1, hRep1⟩ :=
+                    ihExpr (by simp at hsz; omega) h1 hs1Sound hact hdecLoc hrepLoc hsync hev1
+                  obtain ⟨wStart, sStart, h2', r2', hdec2, heval2, hHp2, hSp2, hSy2, hRep2⟩ :=
+                    ihExpr (by simp at hsz; omega) h2 hs2Sound hact hdecLoc
+                      (hrepLoc.mono hHp1 hSp1) hSy1 hev2
+                  obtain ⟨wNewLen, sNewLen, h3', r3', hdec3, heval3, hHp3, hSp3, hSy3, hRep3⟩ :=
+                    ihExpr (by simp at hsz; omega) h4 hs4Sound hact hdecLoc
+                      (hrepLoc.mono (hHp1.trans hHp2) (hSp1.trans hSp2)) hSy2 hev3
+                  have hwSliceEq := Compiler.mutSlice_decoded_eq hdec1
+                  subst hwSliceEq
+                  rw [hstVal] at hdec2
+                  have hwStartEq : wStart = .field (start.denote a) := by
+                    simpa [Compiler.decode_field] using hdec2.symm
+                  subst hwStartEq
+                  cases hRep2
+                  rw [hnlVal] at hdec3
+                  have hwNewLenEq : wNewLen = .field (newLen.denote a) := by
+                    simpa [Compiler.decode_field] using hdec3.symm
+                  subst hwNewLenEq
+                  cases hRep3
+                  obtain ⟨_, _, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+                  have hcn : target.checkNames program.enums = .ok () := by
+                    simpa [MutTy.checkNames] using Compiler.layout_checkNames hlay1
+                  have hRep1' := hRep1.mono (hHp2.trans hHp3) (hSp2.trans hSp3)
+                  obtain ⟨sBase, sLen, rfl, hLenEq, hlen, hzero, hcells⟩ := hRep1'.inv_mutSlice
+                  have hStartR := Compiler.emitRange48_sound h6 hs6Sound hact
+                  have hNewLenR := Compiler.emitRange48_sound h7 hs7Sound hact
+                  have hRemR := Compiler.emitRange48_sound h8 hs8Sound hact
+                  change Slice.InRange48 F (len.denote a - start.denote a - newLen.denote a) at hRemR
+                  rw [hLenEq] at hRemR
+                  obtain ⟨startNat, newLenNat, hLe, hStartCast, hNewLenCast⟩ :=
+                    Slice.subSliceBounds_nat_le hSmall hlen hStartR hNewLenR hRemR
+                  have hizBool : a isZeroVar = 0 ∨ a isZeroVar = 1 := by
+                    have hs12Sat := hp12_16.toMono.satisfies hsound.constraints
+                    simp only [Compiler.boolean_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h12
+                    have heq := hs12Sat
+                      (.mul (.var isZeroVar) (.sub (.var isZeroVar) (.const 1)))
+                      (by rw [← h12]; simp)
+                    change a isZeroVar * (a isZeroVar - 1) = 0 at heq
+                    rcases mul_eq_zero.mp heq with h0 | h1'
+                    · exact Or.inl h0
+                    · exact Or.inr (sub_eq_zero.mp h1')
+                  have hizZeroNew : a isZeroVar * newLen.denote a = 0 := by
+                    have hs13Sat := hp13_16.toMono.satisfies hsound.constraints
+                    simp only [Compiler.guarded_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h13
+                    have heq := hs13Sat (.mul enable (.mul (.var isZeroVar) newLen))
+                      (by rw [← h13]; simp)
+                    change enable.denote a * (a isZeroVar * newLen.denote a) = 0 at heq
+                    simpa [hact] using heq
+                  have hizInv : (1 - a isZeroVar) * (1 - newLen.denote a * a invNewVar) = 0 := by
+                    have hs14Sat := hp14_16.toMono.satisfies hsound.constraints
+                    simp only [Compiler.guarded_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h14
+                    have heq := hs14Sat (.mul enable
+                      (.mul (.sub (.const 1) (.var isZeroVar))
+                        (.sub (.const 1) (.mul newLen (.var invNewVar)))))
+                      (by rw [← h14]; simp)
+                    change enable.denote a *
+                      ((1 - a isZeroVar) * (1 - newLen.denote a * a invNewVar)) = 0 at heq
+                    simpa [hact] using heq
+                  have hizBase0 : a isZeroVar * a outBaseVar = 0 := by
+                    have hs15Sat := hp15_16.toMono.satisfies hsound.constraints
+                    simp only [Compiler.guarded_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h15
+                    have heq := hs15Sat (.mul enable (.mul (.var isZeroVar) (.var outBaseVar)))
+                      (by rw [← h15]; simp)
+                    change enable.denote a * (a isZeroVar * a outBaseVar) = 0 at heq
+                    simpa [hact] using heq
+                  have hizBaseAdd :
+                      (1 - a isZeroVar) * (a outBaseVar - (base.denote a + start.denote a)) = 0 := by
+                    simp only [Compiler.guarded_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at h16
+                    have heq := hsound.constraints (.mul enable
+                      (.mul (.sub (.const 1) (.var isZeroVar))
+                        (.sub (.var outBaseVar) (.add base start))))
+                      (by rw [← h16]; simp)
+                    change enable.denote a *
+                      ((1 - a isZeroVar) * (a outBaseVar - (base.denote a + start.denote a))) = 0 at heq
+                    simpa [hact] using heq
+                  have hStartBound : startNat < sliceBound := by omega
+                  have hNewLenBound : newLenNat < sliceBound := by omega
+                  have hRepOut : Represents (rom.decode program.enums) h3' (ramSchema wr')
+                      (.mutSlice target (if newLenNat = 0 then 0 else sBase + startNat) newLenNat)
+                      (.mutSlice target (a outBaseVar) (newLenNat : F)) := by
+                    refine .mutSlice hNewLenBound ?_ ?_
+                    · intro h0
+                      have hnl0 : newLen.denote a = 0 := by simpa [h0] using hNewLenCast
+                      have hiz1 : a isZeroVar = 1 := by
+                        rcases hizBool with hz0 | hz1
+                        · simp [hz0, hnl0] at hizInv
+                        · exact hz1
+                      have hout0 : a outBaseVar = 0 := by simpa [hiz1] using hizBase0
+                      simp [h0, hout0]
+                    · intro k hk
+                      have hne0 : newLenNat ≠ 0 := by omega
+                      have hnlNe : newLen.denote a ≠ 0 := by
+                        rw [hNewLenCast]
+                        intro hz
+                        have hSmall48 : OfflineRam.SmallCast F sliceBound :=
+                          OfflineRam.smallCast_mono hSmall (by unfold sliceBound; norm_num)
+                        exact hne0 (hSmall48 newLenNat hNewLenBound hz)
+                      have hiz0 : a isZeroVar = 0 := by
+                        rcases hizBool with hz0 | hz1
+                        · exact hz0
+                        · simp [hz1, hnlNe] at hizZeroNew
+                      have houtEq : a outBaseVar = base.denote a + (startNat : F) := by
+                        rw [hiz0, sub_zero, one_mul, sub_eq_zero, hStartCast] at hizBaseAdd
+                        exact hizBaseAdd
+                      simp only [hne0, ↓reduceIte, houtEq]
+                      have hcell := hcells (startNat + k) (by omega)
+                      rw [Nat.add_assoc]
+                      simpa [Nat.cast_add, add_assoc] using hcell
+                  rw [hStartCast] at heval2
+                  rw [hNewLenCast] at heval3
+                  exact ⟨.mutSlice target (a outBaseVar) (newLenNat : F),
+                    .mutSlice target (if newLenNat = 0 then 0 else sBase + startNat) newLenNat,
+                    h3', r3',
+                    by simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+                        Scalar.Circuit.ArithExpr.denote, hNewLenCast]
+                       exact Compiler.decode_mutSlice hcn (a outBaseVar) (newLenNat : F),
+                    .sliceSub heval1 heval2 heval3 hStartBound hNewLenBound hLe,
+                    (hHp1.trans hHp2).trans hHp3, (hSp1.trans hSp2).trans hSp3, hSy3, hRepOut⟩
   | neg e =>
       simp only [Compiler.lowerExpr] at compiled
       obtain ⟨vRes, _, h1, r1⟩ := Compiler.bind_ok.mp compiled
@@ -5503,7 +7177,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
       obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+      | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | ptr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -5514,7 +7188,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                 obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                 | ptr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -5567,13 +7241,14 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                                     have hR1' : (a2.denote a, wCell1) ∈ (rom.decode program.enums).entries :=
                                       haEq ▸ hR1
                                     exact Represents.heapValueEq hromD hSy2.schema_nodup
+                                      (OfflineRam.smallCast_mono hSmall (by unfold sliceBound; norm_num))
                                       (.ptr hH1 hR1' ht1 hwt1 hC1) (.ptr hH2 hR2 ht2 hwt2 hC2)
   | mutPtrEq left right =>
       simp only [Compiler.lowerExpr] at compiled
       obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | ptr _ | «enum» _ => simp at r1
+      | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
       | mutPtr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -5584,7 +7259,7 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                 obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                 | mutPtr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -5775,7 +7450,8 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                   have hmono7 : Compiler.StateMono s6 s7 := by
                     rw [← h7]
                     exact ⟨le_rfl, List.prefix_refl _, Compiler.prefix_push _ _,
-                      List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+                      List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                      List.prefix_refl _, List.prefix_refl _⟩
                   have hs5Sound := (hsound.of_mono hmono7).of_mono (Compiler.fresh_pure h6).toMono
                   have hs1Sound := hs5Sound.of_mono hp15.toMono
                   obtain ⟨wRes, hwRes⟩ :=
@@ -5805,7 +7481,8 @@ private theorem lowerExpr_sound_step [Field F] [DecidableEq F] {program : MutPro
                   have hmono6 : Compiler.StateMono s5 s6 := by
                     rw [← h6]
                     exact ⟨le_rfl, List.prefix_refl _, Compiler.prefix_push _ _,
-                      List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+                      List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+                      List.prefix_refl _, List.prefix_refl _⟩
                   have hs5Sound := hsound.of_mono hmono6
                   have hs1Sound := hs5Sound.of_mono hp15.toMono
                   obtain ⟨wRes, hwRes⟩ :=
@@ -6075,6 +7752,7 @@ private theorem lowerArms_sound_step [Field F] [DecidableEq F] {program : MutPro
 
 private theorem lowerSound_aux [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {rom : MutWireROM F} (hrom : rom.Valid) :
     ∀ n : Nat, LowerExprSoundP program rom n ∧ LowerArgsSoundP program rom n ∧
       LowerArmsSoundP program rom n
@@ -6084,18 +7762,19 @@ private theorem lowerSound_aux [Field F] [DecidableEq F] {program : MutProgram F
       · intro _ _ _ _ _ args _ _ _ _ _ hsz; cases args <;> simp at hsz
       · intro _ _ _ _ _ _ _ _ arms _ _ _ hsz; cases arms <;> simp at hsz
   | n + 1 =>
-      let ⟨ihE, ihA, ihM⟩ := lowerSound_aux hcheck htags hrom n
-      ⟨lowerExpr_sound_step hcheck htags hrom ihE ihA ihM,
+      let ⟨ihE, ihA, ihM⟩ := lowerSound_aux hcheck htags hSmall hrom n
+      ⟨lowerExpr_sound_step hcheck htags hSmall hrom ihE ihA ihM,
        lowerArgs_sound_step ihE ihA,
        lowerArms_sound_step hcheck htags ihE ihM⟩
 
 /-- Theorem 5 (`lowerExpr_sound`): Single-row local soundness of `lowerExpr`.
 Given an active expression lowering (`enable = 1`) whose constraints, ROM lookups,
-pure sends, and chronological active mutable event oracle all hold, the lowered
-expression produces a decoded wire value represented by a big-step `EvalExpr`
+48-bit `<RANGE16>` checks, pure sends, and chronological active mutable event oracle all hold,
+the lowered expression produces a decoded wire value represented by a big-step `EvalExpr`
 derivation ending in a synchronized `(heap', ram', wr')`. -/
 theorem lowerExpr_sound [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {rom : MutWireROM F} (hrom : rom.Valid)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Compiler.Lowered F}
@@ -6118,11 +7797,12 @@ theorem lowerExpr_sound [Field F] [DecidableEq F] {program : MutProgram F}
       ramSchema wr <+: ramSchema wr' ∧
       RamSync (rom.decode program.enums) heap' ram' wr' ∧
       Represents (rom.decode program.enums) heap' (ramSchema wr') sVal wVal :=
-  (lowerSound_aux hcheck htags hrom (sizeOf expr)).1 le_rfl compiled hsound hact hdecLoc
+  (lowerSound_aux hcheck htags hSmall hrom (sizeOf expr)).1 le_rfl compiled hsound hact hdecLoc
     hrepLoc hsync hevents
 
 theorem lowerArgs_sound [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {rom : MutWireROM F} (hrom : rom.Valid)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {args : List (MutExpr F)}
@@ -6146,11 +7826,12 @@ theorem lowerArgs_sound [Field F] [DecidableEq F] {program : MutProgram F}
       ramSchema wr <+: ramSchema wr' ∧
       RamSync (rom.decode program.enums) heap' ram' wr' ∧
       List.Forall₂ (Represents (rom.decode program.enums) heap' (ramSchema wr')) sVals wVals :=
-  (lowerSound_aux hcheck htags hrom (sizeOf args)).2.1 le_rfl compiled hsound hact hdecLoc
+  (lowerSound_aux hcheck htags hSmall hrom (sizeOf args)).2.1 le_rfl compiled hsound hact hdecLoc
     hrepLoc hsync hevents
 
 theorem lowerArms_sound [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {rom : MutWireROM F} (hrom : rom.Valid)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {scrutinee : Compiler.Symbolic F} {scrutTs : ArithExpr F} {result : Compiler.Symbolic F}
@@ -6181,7 +7862,7 @@ theorem lowerArms_sound [Field F] [DecidableEq F] {program : MutProgram F}
       ramSchema wr <+: ramSchema wr' ∧
       RamSync (rom.decode program.enums) heap' ram' wr' ∧
       Represents (rom.decode program.enums) heap' (ramSchema wr') sOut wOut :=
-  (lowerSound_aux hcheck htags hrom (sizeOf arms)).2.2 le_rfl compiled hsound hrem hsum
+  (lowerSound_aux hcheck htags hSmall hrom (sizeOf arms)).2.2 le_rfl compiled hsound hrem hsum
     hdecScrut hrepScrut hdecLoc hrepLoc hsync hevents
 
 private theorem findDuplicate_none_nodup {names seen : List String}
@@ -6271,6 +7952,7 @@ whose pure sends satisfy `PureSendSound` and whose chronological active events s
 synchronized final `(heap', ram', wr')`. -/
 theorem lowerFunction_sound [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {func : MutFunction F} (hmem : func ∈ program.functions)
     {chip : MutChip F} (hlow : Compiler.lowerFunction program func = .ok chip)
     {rom : MutWireROM F} (hrom : rom.Valid)
@@ -6367,10 +8049,10 @@ theorem lowerFunction_sound [Field F] [DecidableEq F] {program : MutProgram F}
         h1, h2, h3, h4, h5, h6, h7, rfl⟩ := Compiler.lowerFunction_stages_mut hmut hlow
       obtain ⟨hprep, hdecLoc⟩ := hArgsPrep (Compiler.freshValues_spec h1).2.2.1 hdecArgs
       have hs7Sound : Compiler.BuildState.SoundValid program rom row.assignment s₇ :=
-        ⟨hvalid.2.2.1, hvalid.2.2.2.1, hpure⟩
+        ⟨hvalid.2.2.1, hvalid.2.2.2.1, hvalid.2.2.2.2.2, hpure⟩
       have hs6Sound := hs7Sound.of_mono (Compiler.constrainValue_pure h7).toMono
       obtain ⟨wRes, sRes, h', r', hdecRes, heval, hHp, hSp, hSy, hRep⟩ :=
-        lowerExpr_sound hcheck htags hrom h6 hs6Sound rfl hdecLoc (RepresentsEnv.zip hrepArgs)
+        lowerExpr_sound hcheck htags hSmall hrom h6 hs6Sound rfl hdecLoc (RepresentsEnv.zip hrepArgs)
           hsync hevents
       have houtEq := Compiler.constrainValue_sound h7 hs7Sound.constraints rfl
       exact ⟨wRes, sRes, h', r', by rwa [houtEq], .intro hprep heval, hHp, hSp, hSy, hRep⟩
@@ -6379,10 +8061,10 @@ theorem lowerFunction_sound [Field F] [DecidableEq F] {program : MutProgram F}
         h1, h2, h3, h4, h5, h6, rfl⟩ := Compiler.lowerFunction_stages_pure hmut hlow
       obtain ⟨hprep, hdecLoc⟩ := hArgsPrep (Compiler.freshValues_spec h1).2.2.1 hdecArgs
       have hs6Sound : Compiler.BuildState.SoundValid program rom row.assignment s₆ :=
-        ⟨hvalid.2.2.1, hvalid.2.2.2.1, hpure⟩
+        ⟨hvalid.2.2.1, hvalid.2.2.2.1, hvalid.2.2.2.2.2, hpure⟩
       have hs5Sound := hs6Sound.of_mono (Compiler.constrainValue_pure h6).toMono
       obtain ⟨wRes, sRes, h', r', hdecRes, heval, hHp, hSp, hSy, hRep⟩ :=
-        lowerExpr_sound hcheck htags hrom h5 hs5Sound rfl hdecLoc (RepresentsEnv.zip hrepArgs)
+        lowerExpr_sound hcheck htags hSmall hrom h5 hs5Sound rfl hdecLoc (RepresentsEnv.zip hrepArgs)
           hsync hevents
       have houtEq := Compiler.constrainValue_sound h6 hs6Sound.constraints rfl
       exact ⟨wRes, sRes, h', r', by rwa [houtEq], .intro hprep heval, hHp, hSp, hSy, hRep⟩
@@ -6391,6 +8073,7 @@ theorem lowerFunction_sound [Field F] [DecidableEq F] {program : MutProgram F}
 discharging `EventsOracle` automatically and proving `ram' = ram`. -/
 theorem lowerFunction_sound_pure [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
+    (hSmall : OfflineRam.SmallCast F (2 ^ 50))
     {func : MutFunction F} (hmem : func ∈ program.functions) (hpureFn : func.isMutable = false)
     {chip : MutChip F} (hlow : Compiler.lowerFunction program func = .ok chip)
     {rom : MutWireROM F} (hrom : rom.Valid)
@@ -6415,7 +8098,7 @@ theorem lowerFunction_sound_pure [Field F] [DecidableEq F] {program : MutProgram
       (MutEvent.activeEvents row.assignment chip.events) wr wr := by
     rw [hevNil, MutEvent.activeEvents_nil]; exact EventsOracle.nil
   obtain ⟨wRes, sRes, h', r', hdecRes, hevalFn, hHp, _, _, hRep⟩ :=
-    lowerFunction_sound hcheck htags hmem hlow hrom hvalid hpure hevOracle hsync hdecArgs hrepArgs
+    lowerFunction_sound hcheck htags hSmall hmem hlow hrom hvalid hpure hevOracle hsync hdecArgs hrepArgs
   have hfind := typecheck_findFunction_of_mem hcheck hmem
   have hramEq : r' = ram := pure_preserves_ram hcheck hfind hpureFn hevalFn
   subst hramEq
@@ -6433,7 +8116,7 @@ def mutTagTests [Zero F] [One F] [NatCast F] [DecidableEq F] : Nat → F → Nat
 mutual
   /-- Admissibility conditions enforced by the enum validation gadget for `MutLayout`. -/
   def MutAdmissible [Field F] [DecidableEq F] : MutLayout → List F → Prop
-    | .field, [_] | .ptr _, [_] | .mutPtr _, [_] => True
+    | .field, [_] | .ptr _, [_] | .mutPtr _, [_] | .mutSlice _, [_, _] => True
     | .tuple layouts, words => MutAdmissibleList layouts words
     | .enum _ constructors, words =>
         match MutLayout.enumParts constructors.length ((0 : Nat) : F) words with
@@ -6510,6 +8193,13 @@ mutual
       | cons word rest => cases rest with
         | nil => simp [MutAdmissible]
         | cons => simp [MutLayout.decode] at decoded
+    | mutSlice target => cases words with
+      | nil => simp [MutLayout.decode] at decoded
+      | cons w1 rest => cases rest with
+        | nil => simp [MutLayout.decode] at decoded
+        | cons w2 rest => cases rest with
+          | nil => simp [MutAdmissible]
+          | cons => simp [MutLayout.decode] at decoded
     | tuple layouts =>
         simp only [MutLayout.decode] at decoded
         obtain ⟨values, inner, _⟩ := Option.bind_eq_some_iff.mp decoded
@@ -6559,7 +8249,7 @@ mutual
         · rename_i selected
           obtain ⟨result, payloadRun, finished⟩ := Option.bind_eq_some_iff.mp decoded
           cases result with
-          | field | ptr | mutPtr | construct => cases finished
+          | field | ptr | mutPtr | mutSlice | construct => cases finished
           | tuple args =>
               dsimp only at finished
               split at finished
@@ -6607,9 +8297,12 @@ theorem mutLayout_encode_isSome [NatCast F] [Zero F] {decls : MutDeclarations}
         match ctors.find? (·.name == name) with
         | none => false
         | some ctor => mutPayloadFormed decls ctor.fields args)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ described
   · intro value
     cases value <;> simp [MutLayout.encode, MutValue.hasType, MutValue.type]
+  · intro target value
+    cases value <;> simp [MutLayout.encode, MutValue.hasType, MutValue.type]
+    split <;> simp_all [eq_comm]
   · intro target value
     cases value <;> simp [MutLayout.encode, MutValue.hasType, MutValue.type]
     split <;> simp_all [eq_comm]
@@ -6622,7 +8315,7 @@ theorem mutLayout_encode_isSome [NatCast F] [Zero F] {decls : MutDeclarations}
     simpa [MutValue.wellFormed, mutPayloadFormed] using ih values
   · intro name definition constructors found _ ih value
     cases value with
-    | field | ptr | mutPtr | tuple => simp [MutLayout.encode, MutValue.hasType, MutValue.type]
+    | field | ptr | mutPtr | mutSlice | tuple => simp [MutLayout.encode, MutValue.hasType, MutValue.type]
     | construct actual ctor args =>
         by_cases same : name = actual
         · subst actual
@@ -6729,6 +8422,11 @@ def Bounded (bound : Nat) (value : Symbolic F) : Prop :=
     Bounded bound (.mutPtr target addr) ↔ addr.inBounds bound = true := by
   simp [Bounded, MutWireValue.mutPtr]
 
+@[simp] theorem bounded_mutSlice {bound : Nat} {target : MutTy} {base len : ArithExpr F} :
+    Bounded bound (.mutSlice target base len) ↔
+      base.inBounds bound = true ∧ len.inBounds bound = true := by
+  simp [Bounded, MutWireValue.mutSlice]
+
 @[simp] theorem bounded_tuple {bound : Nat} {values : List (Symbolic F)} :
     Bounded bound (.tuple values) ↔ ∀ value ∈ values, Bounded bound value := by
   simp only [Bounded, MutWireValue.tuple, List.mem_flatMap, forall_exists_index, and_imp]
@@ -6767,9 +8465,11 @@ structure BuildState.WellFormed (state : BuildState F) : Prop where
   memory : ∀ m ∈ state.memory.toList, m.inBounds state.nextVar = true
   ramOps : ∀ op ∈ state.ramOps.toList, op.inBounds state.nextVar = true
   tsChecks : ∀ chk ∈ state.tsChecks.toList, chk.inBounds state.nextVar = true
+  rangeChecks : ∀ rc ∈ state.rangeChecks.toList, rc.inBounds state.nextVar = true
+  sliceInits : ∀ op ∈ state.sliceInits.toList, op.inBounds state.nextVar = true
 
 theorem BuildState.WellFormed.empty : ({} : BuildState F).WellFormed :=
-  ⟨by simp, by simp, by simp, by simp, by simp⟩
+  ⟨by simp, by simp, by simp, by simp, by simp, by simp, by simp⟩
 
 theorem BuildState.WellFormed.grow {state : BuildState F} (hwf : state.WellFormed)
     {bound : Nat} (h : state.nextVar ≤ bound) :
@@ -6778,12 +8478,14 @@ theorem BuildState.WellFormed.grow {state : BuildState F} (hwf : state.WellForme
    fun s hs => MutSend.inBounds_mono h (hwf.sends s hs),
    fun m hm => MutMemoryLookup.inBounds_mono h (hwf.memory m hm),
    fun op hop => RamOp.inBounds_mono h (hwf.ramOps op hop),
-   fun chk hchk => TsRangeCheck.inBounds_mono h (hwf.tsChecks chk hchk)⟩
+   fun chk hchk => TsRangeCheck.inBounds_mono h (hwf.tsChecks chk hchk),
+   fun rc hrc => Range48Check.inBounds_mono h (hwf.rangeChecks rc hrc),
+   fun op hop => SliceInitOp.inBounds_mono h (hwf.sliceInits op hop)⟩
 
 theorem BuildState.WellFormed.constrain {state : BuildState F} (hwf : state.WellFormed)
     {p : ArithExpr F} (hb : p.inBounds state.nextVar = true) :
     { state with constraints := state.constraints.push p }.WellFormed := by
-  refine ⟨?_, hwf.sends, hwf.memory, hwf.ramOps, hwf.tsChecks⟩
+  refine ⟨?_, hwf.sends, hwf.memory, hwf.ramOps, hwf.tsChecks, hwf.rangeChecks, hwf.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -6793,7 +8495,7 @@ theorem BuildState.WellFormed.constrain {state : BuildState F} (hwf : state.Well
 theorem BuildState.WellFormed.requireCell {state : BuildState F} (hwf : state.WellFormed)
     {m : MutMemoryLookup F} (hb : m.inBounds state.nextVar = true) :
     { state with memory := state.memory.push m }.WellFormed := by
-  refine ⟨hwf.constraints, hwf.sends, ?_, hwf.ramOps, hwf.tsChecks⟩
+  refine ⟨hwf.constraints, hwf.sends, ?_, hwf.ramOps, hwf.tsChecks, hwf.rangeChecks, hwf.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -6803,7 +8505,7 @@ theorem BuildState.WellFormed.requireCell {state : BuildState F} (hwf : state.We
 theorem BuildState.WellFormed.emitRamOp {state : BuildState F} (hwf : state.WellFormed)
     {op : RamOp F} (hb : op.inBounds state.nextVar = true) :
     { state with ramOps := state.ramOps.push op }.WellFormed := by
-  refine ⟨hwf.constraints, hwf.sends, hwf.memory, ?_, hwf.tsChecks⟩
+  refine ⟨hwf.constraints, hwf.sends, hwf.memory, ?_, hwf.tsChecks, hwf.rangeChecks, hwf.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -6813,17 +8515,37 @@ theorem BuildState.WellFormed.emitRamOp {state : BuildState F} (hwf : state.Well
 theorem BuildState.WellFormed.emitTsCheck {state : BuildState F} (hwf : state.WellFormed)
     {chk : TsRangeCheck F} (hb : chk.inBounds state.nextVar = true) :
     { state with tsChecks := state.tsChecks.push chk }.WellFormed := by
-  refine ⟨hwf.constraints, hwf.sends, hwf.memory, hwf.ramOps, ?_⟩
+  refine ⟨hwf.constraints, hwf.sends, hwf.memory, hwf.ramOps, ?_, hwf.rangeChecks, hwf.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
   · exact hwf.tsChecks q hq
   · exact hb
 
+theorem BuildState.WellFormed.emitRangeCheck {state : BuildState F} (hwf : state.WellFormed)
+    {rc : Range48Check F} (hb : rc.inBounds state.nextVar = true) :
+    { state with rangeChecks := state.rangeChecks.push rc }.WellFormed := by
+  refine ⟨hwf.constraints, hwf.sends, hwf.memory, hwf.ramOps, hwf.tsChecks, ?_, hwf.sliceInits⟩
+  intro q hq
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
+  rcases hq with hq | rfl
+  · exact hwf.rangeChecks q hq
+  · exact hb
+
+theorem BuildState.WellFormed.emitSliceInit {state : BuildState F} (hwf : state.WellFormed)
+    {op : SliceInitOp F} (hb : op.inBounds state.nextVar = true) :
+    { state with sliceInits := state.sliceInits.push op }.WellFormed := by
+  refine ⟨hwf.constraints, hwf.sends, hwf.memory, hwf.ramOps, hwf.tsChecks, hwf.rangeChecks, ?_⟩
+  intro q hq
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
+  rcases hq with hq | rfl
+  · exact hwf.sliceInits q hq
+  · exact hb
+
 theorem BuildState.WellFormed.emitSend {state : BuildState F} (hwf : state.WellFormed)
     {s : MutSend F} (hb : s.inBounds state.nextVar = true) :
     { state with sends := state.sends.push s }.WellFormed := by
-  refine ⟨hwf.constraints, ?_, hwf.memory, hwf.ramOps, hwf.tsChecks⟩
+  refine ⟨hwf.constraints, ?_, hwf.memory, hwf.ramOps, hwf.tsChecks, hwf.rangeChecks, hwf.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -6831,25 +8553,30 @@ theorem BuildState.WellFormed.emitSend {state : BuildState F} (hwf : state.WellF
   · exact hb
 
 /-- Full witness validity on a compiler `BuildState`: constraints, ROM lookups,
-enabled sends, enabled RAM ops, and 48-bit timestamp range checks. -/
+enabled sends, enabled RAM ops, 48-bit timestamp range checks, 48-bit `<RANGE16>` checks,
+and enabled `<SLICE_INIT:w>` operations. -/
 structure BuildState.Valid [Field F] (rom : MutWireROM F) (calls : MutMessage F → Prop)
-    (ramPred : RamOpEval F → Prop) (a : Var → F) (state : BuildState F) : Prop where
+    (ramPred : RamOpEval F → Prop) (sliceInitPred : SliceInitOpEval F → Prop)
+    (a : Var → F) (state : BuildState F) : Prop where
   constraints : Satisfies state.constraints.toList a
   sends : ∀ s ∈ state.sends.toList, s.enable.denote a = 1 → calls (s.message a)
   memory : ∀ m ∈ state.memory.toList, m.Valid rom a
   ramOps : ∀ op ∈ state.ramOps.toList, op.enable.denote a = 1 → ramPred (op.eval a)
   tsChecks : ∀ chk ∈ state.tsChecks.toList, chk.Valid a
+  rangeChecks : ∀ rc ∈ state.rangeChecks.toList, rc.Valid a
+  sliceInits : ∀ op ∈ state.sliceInits.toList, op.enable.denote a = 1 → sliceInitPred (op.eval a)
 
 theorem BuildState.Valid.empty [Field F] (rom : MutWireROM F) (calls : MutMessage F → Prop)
-    (ramPred : RamOpEval F → Prop) (a : Var → F) :
-    ({} : BuildState F).Valid rom calls ramPred a :=
-  ⟨by simp [Satisfies, Scalar.Circuit.Satisfies], by simp, by simp, by simp, by simp⟩
+    (ramPred : RamOpEval F → Prop) (sliceInitPred : SliceInitOpEval F → Prop) (a : Var → F) :
+    ({} : BuildState F).Valid rom calls ramPred sliceInitPred a :=
+  ⟨by simp [Satisfies, Scalar.Circuit.Satisfies], by simp, by simp, by simp, by simp, by simp, by simp⟩
 
 theorem BuildState.Valid.of_agree [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {state : BuildState F} {a b : Var → F}
-    (hv : state.Valid rom calls ramPred a) (hwf : state.WellFormed)
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {state : BuildState F} {a b : Var → F}
+    (hv : state.Valid rom calls ramPred sliceInitPred a) (hwf : state.WellFormed)
     (agree : ∀ id < state.nextVar, b id = a id) :
-    state.Valid rom calls ramPred b := by
+    state.Valid rom calls ramPred sliceInitPred b := by
   constructor
   · intro p hp
     rw [Scalar.Circuit.ArithExpr.denote_eq_of_agree agree (hwf.constraints p hp)]
@@ -6940,12 +8667,59 @@ theorem BuildState.Valid.of_agree [Field F] {rom : MutWireROM F} {calls : MutMes
                 rw [hcur, hprev, agree l0 (hb.1.2 l0 (by simp [hls])),
                   agree l1 (hb.1.2 l1 (by simp [hls])), agree l2 (hb.1.2 l2 (by simp [hls]))]
                 exact heq
+  · intro rc hrc hact
+    have hb := hwf.rangeChecks rc hrc
+    simp only [Range48Check.inBounds, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hb
+    have hen : rc.enable.denote b = rc.enable.denote a :=
+      Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.2
+    have hval : rc.value.denote b = rc.value.denote a :=
+      Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.1.1
+    obtain ⟨hlimbs, heq⟩ := hv.rangeChecks rc hrc (by rwa [← hen])
+    refine ⟨fun v hv' => ?_, ?_⟩
+    · rw [agree v (hb.1.2 v hv')]
+      exact hlimbs v hv'
+    · cases hls : rc.limbs with
+      | nil => rw [hls] at heq; exact heq
+      | cons l0 r0 => cases r0 with
+        | nil => rw [hls] at heq; exact heq
+        | cons l1 r1 => cases r1 with
+          | nil => rw [hls] at heq; exact heq
+          | cons l2 r2 => cases r2 with
+            | cons => rw [hls] at heq; exact heq
+            | nil =>
+                simp only [hls] at heq ⊢
+                rw [hval, agree l0 (hb.1.2 l0 (by simp [hls])),
+                  agree l1 (hb.1.2 l1 (by simp [hls])), agree l2 (hb.1.2 l2 (by simp [hls]))]
+                exact heq
+  · intro op hop hact
+    have hb := hwf.sliceInits op hop
+    simp only [SliceInitOp.inBounds, Bool.and_eq_true, List.all_eq_true] at hb
+    have hen : op.enable.denote b = op.enable.denote a :=
+      Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.2
+    have heval : op.eval b = op.eval a := by
+      unfold SliceInitOp.eval
+      have htIn : op.tIn.denote b = op.tIn.denote a :=
+        Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.1.1.1.1.1
+      have hlen : op.len.denote b = op.len.denote a :=
+        Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.1.1.1.1.2
+      have hinit : op.init.map (ArithExpr.denote b) = op.init.map (ArithExpr.denote a) :=
+        MutWireValue.map_congr op.init
+          (fun p h => Scalar.Circuit.ArithExpr.denote_eq_of_agree agree (hb.1.1.1.2 p h))
+      have hbase : op.base.denote b = op.base.denote a :=
+        Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.1.1.2
+      have htOut : op.tOut.denote b = op.tOut.denote a :=
+        Scalar.Circuit.ArithExpr.denote_eq_of_agree agree hb.1.2
+      simp only [htIn, hlen, hinit, hbase, htOut]
+    rw [heval]
+    exact hv.sliceInits op hop (hen.symm.trans hact)
 
 theorem BuildState.Valid.constrain [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {state : BuildState F} {a : Var → F}
-    (hv : state.Valid rom calls ramPred a) {p : ArithExpr F} (hz : p.denote a = 0) :
-    { state with constraints := state.constraints.push p }.Valid rom calls ramPred a := by
-  refine ⟨?_, hv.sends, hv.memory, hv.ramOps, hv.tsChecks⟩
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {state : BuildState F} {a : Var → F}
+    (hv : state.Valid rom calls ramPred sliceInitPred a) {p : ArithExpr F} (hz : p.denote a = 0) :
+    { state with constraints := state.constraints.push p }.Valid
+      rom calls ramPred sliceInitPred a := by
+  refine ⟨?_, hv.sends, hv.memory, hv.ramOps, hv.tsChecks, hv.rangeChecks, hv.sliceInits⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -6954,64 +8728,73 @@ theorem BuildState.Valid.constrain [Field F] {rom : MutWireROM F} {calls : MutMe
 
 /-- A witness assignment extension preserving all variables `< before.nextVar`. -/
 structure Extension [Field F] (rom : MutWireROM F) (calls : MutMessage F → Prop)
-    (ramPred : RamOpEval F → Prop) (before after : BuildState F) (a b : Var → F) : Prop where
+    (ramPred : RamOpEval F → Prop) (sliceInitPred : SliceInitOpEval F → Prop)
+    (before after : BuildState F) (a b : Var → F) : Prop where
   increase : before.nextVar ≤ after.nextVar
   agree : ∀ id < before.nextVar, b id = a id
   layout : after.WellFormed
-  valid : after.Valid rom calls ramPred b
+  valid : after.Valid rom calls ramPred sliceInitPred b
 
 theorem Extension.refl [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {state : BuildState F} {a : Var → F}
-    (hwf : state.WellFormed) (hv : state.Valid rom calls ramPred a) :
-    Extension rom calls ramPred state state a a :=
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {state : BuildState F} {a : Var → F}
+    (hwf : state.WellFormed) (hv : state.Valid rom calls ramPred sliceInitPred a) :
+    Extension rom calls ramPred sliceInitPred state state a a :=
   ⟨le_rfl, fun _ _ => rfl, hwf, hv⟩
 
 theorem Extension.trans [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {s₁ s₂ s₃ : BuildState F} {a₁ a₂ a₃ : Var → F}
-    (h₁ : Extension rom calls ramPred s₁ s₂ a₁ a₂)
-    (h₂ : Extension rom calls ramPred s₂ s₃ a₂ a₃) :
-    Extension rom calls ramPred s₁ s₃ a₁ a₃ :=
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {s₁ s₂ s₃ : BuildState F} {a₁ a₂ a₃ : Var → F}
+    (h₁ : Extension rom calls ramPred sliceInitPred s₁ s₂ a₁ a₂)
+    (h₂ : Extension rom calls ramPred sliceInitPred s₂ s₃ a₂ a₃) :
+    Extension rom calls ramPred sliceInitPred s₁ s₃ a₁ a₃ :=
   ⟨h₁.increase.trans h₂.increase,
    fun id hlt => (h₂.agree id (lt_of_lt_of_le hlt h₁.increase)).trans (h₁.agree id hlt),
    h₂.layout, h₂.valid⟩
 
 theorem Extension.bound [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {p : ArithExpr F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {p : ArithExpr F}
     (hb : p.inBounds before.nextVar = true) : p.inBounds after.nextVar = true :=
   Scalar.Circuit.ArithExpr.inBounds_mono ext.increase hb
 
 theorem Extension.polynomial [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {p : ArithExpr F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {p : ArithExpr F}
     (hb : p.inBounds before.nextVar = true) : p.denote b = p.denote a :=
   Scalar.Circuit.ArithExpr.denote_eq_of_agree ext.agree hb
 
 theorem Extension.words [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {words : List (ArithExpr F)}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {words : List (ArithExpr F)}
     (hb : ∀ w ∈ words, w.inBounds before.nextVar = true) :
     words.map (ArithExpr.denote b) = words.map (ArithExpr.denote a) :=
   List.map_congr_left fun w hw => ext.polynomial (hb w hw)
 
 theorem Extension.value [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {val : Symbolic F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {val : Symbolic F}
     (hb : Bounded before.nextVar val) :
     val.map (ArithExpr.denote b) = val.map (ArithExpr.denote a) :=
   MutWireValue.map_congr _ fun p hp => ext.polynomial (hb p hp)
 
 theorem Extension.values [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {vals : List (Symbolic F)}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {vals : List (Symbolic F)}
     (hb : ∀ v ∈ vals, Bounded before.nextVar v) :
     vals.map (MutWireValue.map (ArithExpr.denote b)) =
       vals.map (MutWireValue.map (ArithExpr.denote a)) :=
   List.map_congr_left fun v hv => ext.value (hb v hv)
 
 theorem Extension.variables [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {vars : MutWireValue Var}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {vars : MutWireValue Var}
     (hb : Bounded (F := F) before.nextVar (vars.map ArithExpr.var)) :
     vars.map b = vars.map a := by
   apply MutWireValue.map_congr
@@ -7021,8 +8804,9 @@ theorem Extension.variables [Field F] {rom : MutWireROM F} {calls : MutMessage F
   exact ext.agree v hb'
 
 theorem Extension.locals [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {locals : Locals F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {before after : BuildState F} {a b : Var → F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {locals : Locals F}
     (hb : LocalsBounded before.nextVar locals) :
     localsEnvironment locals b = localsEnvironment locals a := by
   unfold localsEnvironment
@@ -7031,27 +8815,32 @@ theorem Extension.locals [Field F] {rom : MutWireROM F} {calls : MutMessage F �
   exact Prod.ext rfl (ext.value (hb p hp))
 
 theorem Extension.decoded_value [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {wire : Symbolic F} {v : MutValue F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b)
+    {wire : Symbolic F} {v : MutValue F}
     (hb : Bounded before.nextVar wire)
     (hdec : (wire.map (ArithExpr.denote a)).decode decls = some v) :
     (wire.map (ArithExpr.denote b)).decode decls = some v := by
   rwa [ext.value hb]
 
 theorem Extension.decoded_values [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {wires : List (Symbolic F)}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b)
+    {wires : List (Symbolic F)}
     {vs : List (MutValue F)} (hb : ∀ w ∈ wires, Bounded before.nextVar w)
     (hdec : DecodesValues decls (wires.map (MutWireValue.map (ArithExpr.denote a))) vs) :
     DecodesValues decls (wires.map (MutWireValue.map (ArithExpr.denote b))) vs := by
   rwa [ext.values hb]
 
 theorem Extension.environment [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {before after : BuildState F} {a b : Var → F}
-    (ext : Extension rom calls ramPred before after a b) {locals : Locals F}
+    (ext : Extension rom calls ramPred sliceInitPred before after a b) {locals : Locals F}
     {env : MutEnvironment F} (hb : LocalsBounded before.nextVar locals)
     (hdec : DecodesEnvironment decls (localsEnvironment locals a) env) :
     DecodesEnvironment decls (localsEnvironment locals b) env := by
@@ -7060,10 +8849,11 @@ theorem Extension.environment [Field F] [DecidableEq F] {decls : MutDeclarations
 /-! ### Atomic & Gadget Witness Completeness -/
 
 theorem fresh_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {v : Var} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {v : Var} {before after : BuildState F}
     (compiled : fresh before = .ok (v, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial) (val : F) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial) (val : F) :
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       v < after.nextVar ∧ a v = val := by
   simp only [fresh_apply, Except.ok.injEq, Prod.mk.injEq] at compiled
   rcases compiled with ⟨rfl, rfl⟩
@@ -7072,56 +8862,61 @@ theorem fresh_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → 
     Function.update_of_ne (Nat.ne_of_lt hlt) _ _
   have hv' := hv.of_agree hwf agree
   exact ⟨a, ⟨Nat.le_succ _, agree, hwf.grow (Nat.le_succ _),
-    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks⟩⟩,
+    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks,
+      hv'.rangeChecks, hv'.sliceInits⟩⟩,
     Nat.lt_succ_self _, by simp [a]⟩
 
 theorem constrain_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {p : ArithExpr F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {p : ArithExpr F} {before after : BuildState F}
     (compiled : constrain p before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : p.inBounds before.nextVar = true) (hz : p.denote a = 0) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [constrain_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
   subst after
   exact ⟨le_rfl, fun _ _ => rfl, hwf.constrain hb, hv.constrain hz⟩
 
 theorem guarded_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable p : ArithExpr F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable p : ArithExpr F} {before after : BuildState F}
     (compiled : guarded enable p before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true) (hp : p.inBounds before.nextVar = true)
     (hz : enable.denote a = 0 ∨ p.denote a = 0) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   apply constrain_complete compiled hwf hv
   · simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, he, hp]
   · change enable.denote a * p.denote a = 0
     rcases hz with h | h <;> simp [h]
 
 theorem boolean_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {sel : ArithExpr F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {sel : ArithExpr F} {before after : BuildState F}
     (compiled : boolean sel before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hs : sel.inBounds before.nextVar = true) (hb : sel.denote a = 0 ∨ sel.denote a = 1) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   apply constrain_complete compiled hwf hv
   · simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, hs]
   · change sel.denote a * (sel.denote a - 1) = 0
     rcases hb with h | h <;> simp [h]
 
 theorem requireCell_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable addr : ArithExpr F} {val : Symbolic F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable addr : ArithExpr F} {val : Symbolic F}
     {before after : BuildState F}
     (compiled : requireCell enable addr val before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true) (ha : addr.inBounds before.nextVar = true)
     (hval : Bounded before.nextVar val)
     (hmem : enable.denote a = 1 → (addr.denote a, val.map (ArithExpr.denote a)) ∈ rom.entries) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [requireCell_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
   subst after
   refine ⟨le_rfl, fun _ _ => rfl,
     hwf.requireCell (by simp [MutMemoryLookup.inBounds, ha, he, List.all_eq_true]; exact hval),
-    ⟨hv.constraints, hv.sends, ?_, hv.ramOps, hv.tsChecks⟩⟩
+    ⟨hv.constraints, hv.sends, ?_, hv.ramOps, hv.tsChecks, hv.rangeChecks, hv.sliceInits⟩⟩
   intro m hm
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hm
   rcases hm with hm | rfl
@@ -7129,16 +8924,17 @@ theorem requireCell_complete [Field F] {rom : MutWireROM F} {calls : MutMessage 
   · exact hmem
 
 theorem emitRamOp_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {op : RamOp F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {op : RamOp F} {before after : BuildState F}
     (compiled : emitRamOp op before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : op.inBounds before.nextVar = true)
     (hok : op.enable.denote a = 1 → ramPred (op.eval a)) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [emitRamOp_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
   subst after
   refine ⟨le_rfl, fun _ _ => rfl, hwf.emitRamOp hb,
-    ⟨hv.constraints, hv.sends, hv.memory, ?_, hv.tsChecks⟩⟩
+    ⟨hv.constraints, hv.sends, hv.memory, ?_, hv.tsChecks, hv.rangeChecks, hv.sliceInits⟩⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
@@ -7146,37 +8942,162 @@ theorem emitRamOp_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F 
   · exact hok
 
 theorem emitTsCheck_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {chk : TsRangeCheck F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {chk : TsRangeCheck F} {before after : BuildState F}
     (compiled : emitTsCheck chk before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : chk.inBounds before.nextVar = true) (hok : chk.Valid a) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [emitTsCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
   subst after
   refine ⟨le_rfl, fun _ _ => rfl, hwf.emitTsCheck hb,
-    ⟨hv.constraints, hv.sends, hv.memory, hv.ramOps, ?_⟩⟩
+    ⟨hv.constraints, hv.sends, hv.memory, hv.ramOps, ?_, hv.rangeChecks, hv.sliceInits⟩⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
   · exact hv.tsChecks q hq
   · exact hok
 
+theorem emitRangeCheck_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {rc : Range48Check F} {before after : BuildState F}
+    (compiled : emitRangeCheck rc before = .ok ((), after)) {a : Var → F}
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
+    (hb : rc.inBounds before.nextVar = true) (hok : rc.Valid a) :
+    Extension rom calls ramPred sliceInitPred before after a a := by
+  simp only [emitRangeCheck_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
+  subst after
+  refine ⟨le_rfl, fun _ _ => rfl, hwf.emitRangeCheck hb,
+    ⟨hv.constraints, hv.sends, hv.memory, hv.ramOps, hv.tsChecks, ?_, hv.sliceInits⟩⟩
+  intro q hq
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
+  rcases hq with hq | rfl
+  · exact hv.rangeChecks q hq
+  · exact hok
+
+theorem emitSliceInit_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {op : SliceInitOp F} {before after : BuildState F}
+    (compiled : emitSliceInit op before = .ok ((), after)) {a : Var → F}
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
+    (hb : op.inBounds before.nextVar = true)
+    (hok : op.enable.denote a = 1 → sliceInitPred (op.eval a)) :
+    Extension rom calls ramPred sliceInitPred before after a a := by
+  simp only [emitSliceInit_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
+  subst after
+  refine ⟨le_rfl, fun _ _ => rfl, hwf.emitSliceInit hb,
+    ⟨hv.constraints, hv.sends, hv.memory, hv.ramOps, hv.tsChecks, hv.rangeChecks, ?_⟩⟩
+  intro q hq
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
+  rcases hq with hq | rfl
+  · exact hv.sliceInits q hq
+  · exact hok
+
 theorem emitSend_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {send : MutSend F} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {send : MutSend F} {before after : BuildState F}
     (compiled : emitSend send before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : send.inBounds before.nextVar = true)
     (hok : send.enable.denote a = 1 → calls (send.message a)) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [emitSend_apply, Except.ok.injEq, Prod.mk.injEq, true_and] at compiled
   subst after
   refine ⟨le_rfl, fun _ _ => rfl, hwf.emitSend hb,
-    ⟨hv.constraints, ?_, hv.memory, hv.ramOps, hv.tsChecks⟩⟩
+    ⟨hv.constraints, ?_, hv.memory, hv.ramOps, hv.tsChecks, hv.rangeChecks, hv.sliceInits⟩⟩
   intro q hq
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hq
   rcases hq with hq | rfl
   · exact hv.sends q hq
   · exact hok
+
+theorem emitRange48_inactive [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable val : ArithExpr F} {before after : BuildState F}
+    (compiled : emitRange48 enable val before = .ok ((), after)) {initial : Var → F}
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
+    (he : enable.inBounds before.nextVar = true) (hval : val.inBounds before.nextVar = true)
+    (hz : enable.denote initial = 0) :
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
+  simp only [emitRange48] at compiled
+  obtain ⟨l0, s1, h1, r1⟩ := bind_ok.mp compiled
+  obtain ⟨l1, s2, h2, r2⟩ := bind_ok.mp r1
+  obtain ⟨l2, s3, h3, r3⟩ := bind_ok.mp r2
+  obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+  obtain ⟨⟨⟩, s5, h5, h6⟩ := bind_ok.mp r4
+  obtain ⟨a1, e1, bl0, _⟩ := fresh_complete h1 hwf hv 0
+  obtain ⟨a2, e2, bl1, _⟩ := fresh_complete h2 e1.layout e1.valid 0
+  obtain ⟨a3, e3, bl2, _⟩ := fresh_complete h3 e2.layout e2.valid 0
+  have e13 := (e1.trans e2).trans e3
+  have hz3 : enable.denote a3 = 0 := (e13.polynomial he).trans hz
+  have e4 := boolean_complete h4 e3.layout e3.valid (e13.bound he) (Or.inl hz3)
+  have e14 := e13.trans e4
+  have bl04 : l0 < s4.nextVar := lt_of_lt_of_le bl0 (((e2.trans e3).trans e4).increase)
+  have bl14 : l1 < s4.nextVar := lt_of_lt_of_le bl1 ((e3.trans e4).increase)
+  have bl24 : l2 < s4.nextVar := lt_of_lt_of_le bl2 e4.increase
+  have hpolyB : (range48Poly val l0 l1 l2).inBounds s4.nextVar = true := by
+    simp [range48Poly, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+      e14.bound hval, bl04, bl14, bl24]
+  have e5 := guarded_complete h5 e4.layout e4.valid (e14.bound he) hpolyB
+    (Or.inl ((e14.polynomial he).trans hz))
+  have e15 := e14.trans e5
+  have hchkB : (Range48Check.mk val [l0, l1, l2] enable).inBounds s5.nextVar = true := by
+    simp [Range48Check.inBounds, ArithExpr.inBounds,
+      e15.bound hval, e15.bound he, lt_of_lt_of_le bl04 e5.increase,
+      lt_of_lt_of_le bl14 e5.increase, lt_of_lt_of_le bl24 e5.increase]
+  have e6 := emitRangeCheck_complete h6 e5.layout e5.valid hchkB (by
+    intro hne; exact (hne ((e15.polynomial he).trans hz)).elim)
+  exact ⟨a3, e15.trans e6⟩
+
+theorem emitRange48_active [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable val : ArithExpr F} {before after : BuildState F}
+    (compiled : emitRange48 enable val before = .ok ((), after)) {initial : Var → F}
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
+    (he : enable.inBounds before.nextVar = true) (hval : val.inBounds before.nextVar = true)
+    (hact : enable.denote initial = 1)
+    {n : Nat} (hvalEq : val.denote initial = (n : F)) (hsmall : n < 2 ^ 48) :
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
+  simp only [emitRange48] at compiled
+  obtain ⟨l0, s1, h1, r1⟩ := bind_ok.mp compiled
+  obtain ⟨l1, s2, h2, r2⟩ := bind_ok.mp r1
+  obtain ⟨l2, s3, h3, r3⟩ := bind_ok.mp r2
+  obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+  obtain ⟨⟨⟩, s5, h5, h6⟩ := bind_ok.mp r4
+  obtain ⟨a1, e1, bl0, ha1⟩ := fresh_complete h1 hwf hv ((n % 2 ^ 16 : Nat) : F)
+  obtain ⟨a2, e2, bl1, ha2⟩ := fresh_complete h2 e1.layout e1.valid (((n / 2 ^ 16) % 2 ^ 16 : Nat) : F)
+  obtain ⟨a3, e3, bl2, ha3⟩ := fresh_complete h3 e2.layout e2.valid ((n / 2 ^ 32 : Nat) : F)
+  have e13 := (e1.trans e2).trans e3
+  have e4 := boolean_complete h4 e3.layout e3.valid (e13.bound he)
+    (Or.inr ((e13.polynomial he).trans hact))
+  have e14 := e13.trans e4
+  have e24 := (e2.trans e3).trans e4
+  have e34 := e3.trans e4
+  have bl04 : l0 < s4.nextVar := lt_of_lt_of_le bl0 e24.increase
+  have bl14 : l1 < s4.nextVar := lt_of_lt_of_le bl1 e34.increase
+  have bl24 : l2 < s4.nextVar := lt_of_lt_of_le bl2 e4.increase
+  have hval4 : val.denote a3 = (n : F) := (e14.polynomial hval).trans hvalEq
+  have hl04 : a3 l0 = ((n % 2 ^ 16 : Nat) : F) := (e24.agree l0 bl0).trans ha1
+  have hl14 : a3 l1 = (((n / 2 ^ 16) % 2 ^ 16 : Nat) : F) := (e34.agree l1 bl1).trans ha2
+  have hl24 : a3 l2 = ((n / 2 ^ 32 : Nat) : F) := (e4.agree l2 bl2).trans ha3
+  have hchkValid : (Range48Check.mk val [l0, l1, l2] enable).Valid a3 :=
+    Range48Check.valid_of_nat rfl hval4 hsmall hl04 hl14 hl24
+  have hpolyB : (range48Poly val l0 l1 l2).inBounds s4.nextVar = true := by
+    simp [range48Poly, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+      e14.bound hval, bl04, bl14, bl24]
+  have hpolyZero : (range48Poly val l0 l1 l2).denote a3 = 0 := by
+    have heq := (hchkValid (by rw [(e14.polynomial he).trans hact]; exact one_ne_zero)).2
+    change val.denote a3 -
+      (a3 l0 + ((2 ^ 16 : Nat) : F) * a3 l1 + ((2 ^ 32 : Nat) : F) * a3 l2) = 0
+    exact sub_eq_zero.mpr heq
+  have e5 := guarded_complete h5 e4.layout e4.valid (e14.bound he) hpolyB (Or.inr hpolyZero)
+  have e15 := e14.trans e5
+  have hchkB : (Range48Check.mk val [l0, l1, l2] enable).inBounds s5.nextVar = true := by
+    simp [Range48Check.inBounds, ArithExpr.inBounds,
+      e15.bound hval, e15.bound he, lt_of_lt_of_le bl04 e5.increase,
+      lt_of_lt_of_le bl14 e5.increase, lt_of_lt_of_le bl24 e5.increase]
+  have e6 := emitRangeCheck_complete h6 e5.layout e5.valid hchkB hchkValid
+  exact ⟨a3, e15.trans e6⟩
 
 def zeroValue [Zero F] (decls : MutDeclarations) (type : MutTy) : MutWireValue F :=
   ⟨type, List.replicate (((decls.layout type).toOption.map MutLayout.width).getD 0) 0⟩
@@ -7187,12 +9108,13 @@ theorem zeroValue_sized [Zero F] {decls : MutDeclarations} {type : MutTy} {layou
   ⟨layout, expanded, by simp [zeroValue, expanded, Except.toOption]⟩
 
 theorem freshValue_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {decls : MutDeclarations} {type : MutTy}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {decls : MutDeclarations} {type : MutTy}
     {vars : MutWireValue Var} {before after : BuildState F}
     (compiled : freshValue decls type before = .ok (vars, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (value : MutWireValue F) (shape : value.type = type) (sized : value.Sized decls) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       Bounded (F := F) after.nextVar (vars.map ArithExpr.var) ∧ vars.map a = value := by
   obtain ⟨expanded, expansion, rfl, rfl⟩ := freshValue_eq compiled
   obtain ⟨other, otherExpansion, width⟩ := sized
@@ -7210,7 +9132,8 @@ theorem freshValue_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F
         Nat.not_lt.mpr (Nat.le_add_right _ _)]
   have hv' := hv.of_agree hwf agree
   refine ⟨a, ⟨by simp, agree, hwf.grow (by simp),
-    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks⟩⟩, ?_, ?_⟩
+    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks,
+      hv'.rangeChecks, hv'.sliceInits⟩⟩, ?_, ?_⟩
   · intro p hp
     simp only [MutWireValue.words_map, List.mem_map] at hp
     obtain ⟨id, hid, rfl⟩ := hp
@@ -7221,11 +9144,12 @@ theorem freshValue_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F
   · cases value; simp_all [MutWireValue.map]
 
 theorem freshValue_zero_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {decls : MutDeclarations} {type : MutTy}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {decls : MutDeclarations} {type : MutTy}
     {vars : MutWireValue Var} {before after : BuildState F}
     (compiled : freshValue decls type before = .ok (vars, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial) :
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       Bounded (F := F) after.nextVar (vars.map ArithExpr.var) := by
   obtain ⟨_, expanded, _⟩ := freshValue_eq compiled
   obtain ⟨a, ext, bound, _⟩ := freshValue_complete compiled hwf hv (zeroValue decls type) rfl
@@ -7233,13 +9157,14 @@ theorem freshValue_zero_complete [Field F] {rom : MutWireROM F} {calls : MutMess
   exact ⟨a, ext, bound⟩
 
 theorem freshValue_decoded_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
-    {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} {decls : MutDeclarations}
+    {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {decls : MutDeclarations}
     (checked : checkMutDeclarations decls = .ok ()) (tags : decls.tagsValid F = true)
     {type : MutTy} {vars : MutWireValue Var} {before after : BuildState F}
     (compiled : freshValue decls type before = .ok (vars, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (value : MutValue F) (shape : value.type = type) (formed : value.wellFormed decls = true) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       Bounded (F := F) after.nextVar (vars.map ArithExpr.var) ∧
       (vars.map a).decode decls = some value := by
   obtain ⟨typeLayout, expanded, _⟩ := freshValue_eq compiled
@@ -7254,13 +9179,14 @@ theorem freshValue_decoded_complete [Field F] [DecidableEq F] {rom : MutWireROM 
     (MutLayout.decode_encode (layout_tagSafe tags expanded) encoded)
 
 theorem freshValues_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {decls : MutDeclarations} {types : List MutTy}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {decls : MutDeclarations} {types : List MutTy}
     {vars : List (MutWireValue Var)} {before after : BuildState F}
     (compiled : freshValues decls types before = .ok (vars, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (values : List (MutWireValue F)) (shape : values.map MutWireValue.type = types)
     (sized : ∀ v ∈ values, v.Sized decls) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vars, Bounded (F := F) after.nextVar (v.map ArithExpr.var)) ∧
       vars.map (MutWireValue.map a) = values := by
   induction values generalizing vars types before initial with
@@ -7285,14 +9211,15 @@ theorem freshValues_complete [Field F] {rom : MutWireROM F} {calls : MutMessage 
       · simp only [List.map_cons, e2.variables b1, v1, v2]
 
 theorem freshValues_decoded_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
-    {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} {decls : MutDeclarations}
+    {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {decls : MutDeclarations}
     (checked : checkMutDeclarations decls = .ok ()) (tags : decls.tagsValid F = true)
     {types : List MutTy} {vars : List (MutWireValue Var)} {before after : BuildState F}
     (compiled : freshValues decls types before = .ok (vars, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (values : List (MutValue F)) (shape : values.map MutValue.type = types)
     (formed : ∀ v ∈ values, v.wellFormed decls = true) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vars, Bounded (F := F) after.nextVar (v.map ArithExpr.var)) ∧
       DecodesValues decls (vars.map (MutWireValue.map a)) values := by
   induction values generalizing vars types before initial with
@@ -7320,11 +9247,12 @@ theorem freshValues_decoded_complete [Field F] [DecidableEq F] {rom : MutWireROM
 
 theorem equalIndicator_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
     {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
     {diff test : ArithExpr F} {before after : BuildState F}
     (compiled : equalIndicator diff before = .ok (test, after)) {initial : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hb : diff.inBounds before.nextVar = true) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       test.inBounds after.nextVar = true := by
   simp [equalIndicator, StateT.bind, bind, Except.bind, StateT.pure, pure, Except.pure] at compiled
   obtain ⟨rfl, rfl⟩ := compiled
@@ -7353,8 +9281,9 @@ theorem equalIndicator_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
     simp [Scalar.Circuit.ArithExpr.inBounds, lo, hi, db]
   have hv' := hv.of_agree hwf agree
   have grownValid : ({ before with nextVar := before.nextVar + 1 + 1 } : BuildState F).Valid
-      rom calls ramPred a :=
-    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks⟩
+      rom calls ramPred sliceInitPred a :=
+    ⟨hv'.constraints, hv'.sends, hv'.memory, hv'.ramOps, hv'.tsChecks,
+      hv'.rangeChecks, hv'.sliceInits⟩
   have z1 : (ArithExpr.mul (.var before.nextVar)
       (.sub (.var before.nextVar) (.const (1 : F)))).denote a = 0 := by
     change a before.nextVar * (a before.nextVar - 1) = 0
@@ -7374,13 +9303,14 @@ theorem equalIndicator_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
     by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, lo]⟩
 
 theorem zeroWords_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable : ArithExpr F} {words : List (ArithExpr F)}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable : ArithExpr F} {words : List (ArithExpr F)}
     {before after : BuildState F} (compiled : zeroWords enable words before = .ok ((), after))
-    {a : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    {a : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true)
     (hb : ∀ w ∈ words, w.inBounds before.nextVar = true)
     (hz : enable.denote a = 0 ∨ ∀ w ∈ words, w.denote a = 0) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   induction words generalizing before with
   | nil =>
       obtain ⟨_, rfl⟩ := pure_ok.mp compiled
@@ -7395,15 +9325,16 @@ theorem zeroWords_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F 
         (hz.imp_right fun zs p h => zs p (by simp [h])))
 
 theorem constrainWords_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable : ArithExpr F} {left right : List (ArithExpr F)}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable : ArithExpr F} {left right : List (ArithExpr F)}
     {before after : BuildState F}
     (compiled : constrainWords enable left right before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true)
     (hl : ∀ p ∈ left, p.inBounds before.nextVar = true)
     (hr : ∀ p ∈ right, p.inBounds before.nextVar = true)
     (heq : enable.denote a = 0 ∨ left.map (ArithExpr.denote a) = right.map (ArithExpr.denote a)) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   induction left generalizing right before with
   | nil =>
       cases right with
@@ -7434,14 +9365,15 @@ theorem constrainWords_complete [Field F] {rom : MutWireROM F} {calls : MutMessa
             (fun p h => e1.bound (hr p (by simp [h]))) htl)
 
 theorem constrainValue_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable : ArithExpr F} {left right : Symbolic F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable : ArithExpr F} {left right : Symbolic F}
     {before after : BuildState F}
     (compiled : constrainValue enable left right before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true)
     (hl : Bounded before.nextVar left) (hr : Bounded before.nextVar right)
     (heq : enable.denote a = 0 ∨ left.map (ArithExpr.denote a) = right.map (ArithExpr.denote a)) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   simp only [constrainValue] at compiled
   split at compiled
   · simp at compiled
@@ -7451,26 +9383,29 @@ theorem constrainValue_complete [Field F] {rom : MutWireROM F} {calls : MutMessa
 theorem constrainValue_decoded_complete [Field F] [DecidableEq F] {decls : MutDeclarations}
     (checked : checkMutDeclarations decls = .ok ()) {rom : MutWireROM F}
     {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
     {enable : ArithExpr F} {left right : Symbolic F} {before after : BuildState F}
     (compiled : constrainValue enable left right before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (he : enable.inBounds before.nextVar = true)
     (hl : Bounded before.nextVar left) (hr : Bounded before.nextVar right) {val : MutValue F}
     (h1 : (left.map (ArithExpr.denote a)).decode decls = some val)
     (h2 : (right.map (ArithExpr.denote a)).decode decls = some val) :
-    Extension rom calls ramPred before after a a :=
+    Extension rom calls ramPred sliceInitPred before after a a :=
   constrainValue_complete compiled hwf hv he hl hr (Or.inr (decode_injective checked h1 h2))
 
 mutual
   theorem validate_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
       {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+      {sliceInitPred : SliceInitOpEval F → Prop}
       {layout : MutLayout} {enable : ArithExpr F} {words : List (ArithExpr F)}
       {before after : BuildState F} (compiled : validate layout enable words before = .ok ((), after))
-      {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+      {initial : Var → F} (hwf : before.WellFormed)
+      (hv : before.Valid rom calls ramPred sliceInitPred initial)
       (he : enable.inBounds before.nextVar = true)
       (hb : ∀ w ∈ words, w.inBounds before.nextVar = true)
       (hadm : enable.denote initial = 0 ∨ MutAdmissible layout (words.map (ArithExpr.denote initial))) :
-      ∃ a, Extension rom calls ramPred before after initial a := by
+      ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
     cases layout with
     | field =>
         cases words with
@@ -7496,6 +9431,16 @@ mutual
           | nil =>
               obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [validate] using compiled)
               exact ⟨initial, .refl hwf hv⟩
+    | mutSlice _ =>
+        cases words with
+        | nil => simp [validate] at compiled
+        | cons w1 rest => cases rest with
+          | nil => simp [validate] at compiled
+          | cons w2 rest => cases rest with
+            | cons => simp [validate] at compiled
+            | nil =>
+                obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [validate] using compiled)
+                exact ⟨initial, .refl hwf hv⟩
     | tuple layouts =>
         exact validateList_complete (by simpa only [validate] using compiled) hwf hv he hb
           (by simpa only [MutAdmissible] using hadm)
@@ -7536,14 +9481,16 @@ mutual
 
   theorem validateList_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
       {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+      {sliceInitPred : SliceInitOpEval F → Prop}
       {layouts : List MutLayout} {enable : ArithExpr F} {words : List (ArithExpr F)}
       {before after : BuildState F}
       (compiled : validateList layouts enable words before = .ok ((), after))
-      {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+      {initial : Var → F} (hwf : before.WellFormed)
+      (hv : before.Valid rom calls ramPred sliceInitPred initial)
       (he : enable.inBounds before.nextVar = true)
       (hb : ∀ w ∈ words, w.inBounds before.nextVar = true)
       (hadm : enable.denote initial = 0 ∨ MutAdmissibleList layouts (words.map (ArithExpr.denote initial))) :
-      ∃ a, Extension rom calls ramPred before after initial a := by
+      ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
     cases layouts with
     | nil => cases words with
       | nil =>
@@ -7580,15 +9527,17 @@ mutual
 
   theorem validateConstructors_complete [Field F] [DecidableEq F] {rom : MutWireROM F}
       {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+      {sliceInitPred : SliceInitOpEval F → Prop}
       {constructors : List (String × MutLayout)} {enable tag : ArithExpr F}
       {payload tests : List (ArithExpr F)} {index : Nat} {before after : BuildState F}
       (compiled : validateConstructors constructors enable tag payload index before = .ok (tests, after))
-      {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+      {initial : Var → F} (hwf : before.WellFormed)
+      (hv : before.Valid rom calls ramPred sliceInitPred initial)
       (he : enable.inBounds before.nextVar = true) (ht : tag.inBounds before.nextVar = true)
       (hb : ∀ w ∈ payload, w.inBounds before.nextVar = true)
       (hadm : enable.denote initial = 0 ∨ MutAdmissibleConstructors constructors
         (tag.denote initial) (payload.map (ArithExpr.denote initial)) index) :
-      ∃ a, Extension rom calls ramPred before after initial a ∧
+      ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
         (∀ test ∈ tests, test.inBounds after.nextVar = true) ∧
         tests.map (ArithExpr.denote a) = mutTagTests constructors.length (tag.denote initial) index := by
     cases constructors with
@@ -7659,14 +9608,16 @@ end
 
 theorem validateValue_complete [Field F] [DecidableEq F] {decls : MutDeclarations}
     (tags : decls.tagsValid F = true) {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable : ArithExpr F} {wire : Symbolic F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable : ArithExpr F} {wire : Symbolic F}
     {before after : BuildState F}
     (compiled : validateValue decls enable wire before = .ok ((), after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds before.nextVar = true) (hb : Bounded before.nextVar wire)
     (hdec : enable.denote initial = 0 ∨
       ∃ v, (wire.map (ArithExpr.denote initial)).decode decls = some v) :
-    ∃ a, Extension rom calls ramPred before after initial a := by
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
   simp only [validateValue] at compiled
   obtain ⟨layout, _, h1, h2⟩ := bind_ok.mp compiled
   obtain ⟨hexp, rfl⟩ := getLayout_eq h1
@@ -7680,15 +9631,17 @@ theorem validateValue_complete [Field F] [DecidableEq F] {decls : MutDeclaration
 
 theorem validateValues_complete [Field F] [DecidableEq F] {decls : MutDeclarations}
     (tags : decls.tagsValid F = true) {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {enable : ArithExpr F} {wires : List (Symbolic F)}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {enable : ArithExpr F} {wires : List (Symbolic F)}
     {before after : BuildState F}
     (compiled : validateValues decls enable wires before = .ok ((), after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds before.nextVar = true)
     (hb : ∀ w ∈ wires, Bounded before.nextVar w)
     (hdec : enable.denote initial = 0 ∨
       ∀ w ∈ wires, ∃ v, (w.map (ArithExpr.denote initial)).decode decls = some v) :
-    ∃ a, Extension rom calls ramPred before after initial a := by
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
   induction wires generalizing before initial with
   | nil =>
       obtain ⟨_, rfl⟩ := pure_ok.mp compiled
@@ -7710,26 +9663,30 @@ theorem validateValues_complete [Field F] [DecidableEq F] {decls : MutDeclaratio
       exact ⟨b, e1.trans e2⟩
 
 theorem validateValue_inactive [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {enable : ArithExpr F} {wire : Symbolic F} {before after : BuildState F}
     (compiled : validateValue decls enable wire before = .ok ((), after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds before.nextVar = true) (hb : Bounded before.nextVar wire)
     (hz : enable.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred before after initial a := by
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
   simp only [validateValue] at compiled
   obtain ⟨layout, _, h1, h2⟩ := bind_ok.mp compiled
   obtain ⟨_, rfl⟩ := getLayout_eq h1
   exact validate_complete h2 hwf hv he hb (Or.inl hz)
 
 theorem validateValues_inactive [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {enable : ArithExpr F} {wires : List (Symbolic F)} {before after : BuildState F}
     (compiled : validateValues decls enable wires before = .ok ((), after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds before.nextVar = true)
     (hb : ∀ w ∈ wires, Bounded before.nextVar w) (hz : enable.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred before after initial a := by
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a := by
   induction wires generalizing before initial with
   | nil =>
       obtain ⟨_, rfl⟩ := pure_ok.mp compiled
@@ -7745,13 +9702,15 @@ theorem validateValues_inactive [Field F] [DecidableEq F] {decls : MutDeclaratio
 
 mutual
   theorem lowerPattern_complete [Field F] [DecidableEq F] {decls : MutDeclarations}
-      {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+      {rom : MutWireROM F} {calls : MutMessage F → Prop}
+      {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
       {pattern : MutPattern F} {wire : Symbolic F} {test : ArithExpr F} {bindings : Locals F}
       {before after : BuildState F}
       (compiled : lowerPattern decls pattern wire before = .ok ((test, bindings), after))
-      {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+      {initial : Var → F} (hwf : before.WellFormed)
+      (hv : before.Valid rom calls ramPred sliceInitPred initial)
       (hb : Bounded before.nextVar wire) :
-      ∃ a, Extension rom calls ramPred before after initial a ∧
+      ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
         test.inBounds after.nextVar = true ∧ LocalsBounded after.nextVar bindings := by
     cases pattern with
     | wildcard =>
@@ -7765,7 +9724,7 @@ mutual
     | literal lit =>
         rcases wire with ⟨ty, ws⟩
         cases ty with
-        | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at compiled
+        | tuple _ | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at compiled
         | field =>
             cases ws with
             | nil => simp [lowerPattern] at compiled
@@ -7782,7 +9741,7 @@ mutual
     | tuple pats =>
         rcases wire with ⟨ty, ws⟩
         cases ty with
-        | field | ptr _ | mutPtr _ | «enum» _ => simp [lowerPattern] at compiled
+        | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp [lowerPattern] at compiled
         | tuple tys =>
             simp only [lowerPattern] at compiled
             obtain ⟨wires, _, h1, h2⟩ := bind_ok.mp compiled
@@ -7828,13 +9787,15 @@ mutual
   termination_by sizeOf pattern
 
   theorem lowerPatterns_complete [Field F] [DecidableEq F] {decls : MutDeclarations}
-      {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+      {rom : MutWireROM F} {calls : MutMessage F → Prop}
+      {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
       {patterns : List (MutPattern F)} {wires : List (Symbolic F)}
       {test : ArithExpr F} {bindings : Locals F} {before after : BuildState F}
       (compiled : lowerPatterns decls patterns wires before = .ok ((test, bindings), after))
-      {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+      {initial : Var → F} (hwf : before.WellFormed)
+      (hv : before.Valid rom calls ramPred sliceInitPred initial)
       (hb : ∀ w ∈ wires, Bounded before.nextVar w) :
-      ∃ a, Extension rom calls ramPred before after initial a ∧
+      ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
         test.inBounds after.nextVar = true ∧ LocalsBounded after.nextVar bindings := by
     cases patterns with
     | nil =>
@@ -7864,15 +9825,17 @@ end
 
 private theorem excludeHead_complete [Field F] {rom : MutWireROM F}
     {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
     (sel : ArithExpr F) (rest : List (ArithExpr F)) {before after : BuildState F}
     (compiled : (forIn rest PUnit.unit (fun other _ => do
       constrain (.mul sel other)
       pure (ForInStep.yield PUnit.unit)) : Build F PUnit) before = .ok (PUnit.unit, after))
-    {a : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    {a : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hs : sel.inBounds before.nextVar = true)
     (hr : ∀ o ∈ rest, o.inBounds before.nextVar = true)
     (hz : ∀ o ∈ rest, sel.denote a * o.denote a = 0) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   induction rest generalizing before with
   | nil =>
       have same : before = after := by
@@ -7889,12 +9852,13 @@ private theorem excludeHead_complete [Field F] {rom : MutWireROM F}
       exact ⟨ext.increase, ext.agree, ext.layout, ext.valid⟩
 
 theorem excludePairs_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {selectors : List (ArithExpr F)} {before after : BuildState F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {selectors : List (ArithExpr F)} {before after : BuildState F}
     (compiled : excludePairs selectors before = .ok ((), after)) {a : Var → F}
-    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : ∀ s ∈ selectors, s.inBounds before.nextVar = true)
     (hex : (selectors.map (ArithExpr.denote a)).Pairwise (fun x y => x * y = 0)) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   induction selectors generalizing before with
   | nil =>
       simp only [excludePairs, pure_ok, true_and] at compiled
@@ -7910,15 +9874,17 @@ theorem excludePairs_complete [Field F] {rom : MutWireROM F} {calls : MutMessage
       exact e1.trans e2
 
 theorem sum_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Prop}
-    {ramPred : RamOpEval F → Prop} {selectors : List (ArithExpr F)} {enable : ArithExpr F}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
+    {selectors : List (ArithExpr F)} {enable : ArithExpr F}
     {before after : BuildState F}
     (compiled : constrain (.sub (selectors.foldl ArithExpr.add (.const 0)) enable) before =
       .ok ((), after))
-    {a : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred a)
+    {a : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred a)
     (hb : ∀ s ∈ selectors, s.inBounds before.nextVar = true)
     (he : enable.inBounds before.nextVar = true)
     (hsum : (selectors.map (ArithExpr.denote a)).sum = enable.denote a) :
-    Extension rom calls ramPred before after a a := by
+    Extension rom calls ramPred sliceInitPred before after a a := by
   apply constrain_complete compiled hwf hv
   · simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
       Scalar.Circuit.Compiler.foldl_add_inBounds (initial := .const (0 : F)) rfl hb, he]
@@ -7926,11 +9892,13 @@ theorem sum_complete [Field F] {rom : MutWireROM F} {calls : MutMessage F → Pr
       Scalar.Circuit.ArithExpr.denote_foldl_add, zero_add, sub_eq_zero]
     exact hsum
 
-/-- Witness helper for the 3-limb 48-bit timestamp check block shared by `read` and `write`:
-allocates `tPrev, l0, l1, l2`, constrains `boolean enable`, runs `validateValue`,
-constrains `guarded enable (tsDiffPoly curTs (.var tPrev) l0 l1 l2)`, and emits `TsRangeCheck`. -/
+/-- Witness helper for the 3-limb 48-bit timestamp check block shared by `read`, `write`,
+`sliceRead`, and `sliceWrite`: allocates `tPrev, l0, l1, l2`, constrains `boolean enable`,
+runs `validateValue`, constrains `guarded enable (tsDiffPoly curTs (.var tPrev) l0 l1 l2)`,
+and emits `TsRangeCheck`. -/
 theorem tsCheckBlock_inactive [Field F] [DecidableEq F] {decls : MutDeclarations}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {enable curTs : ArithExpr F} {valSym : Symbolic F}
     {tPrev l0 l1 l2 : Var} {s0 s1 s2 s3 s4 s5 s6 s7 s8 : BuildState F}
     (h1 : fresh s0 = .ok (tPrev, s1))
@@ -7941,10 +9909,11 @@ theorem tsCheckBlock_inactive [Field F] [DecidableEq F] {decls : MutDeclarations
     (h6 : validateValue decls enable valSym s5 = .ok ((), s6))
     (h7 : guarded enable (tsDiffPoly curTs (.var tPrev) l0 l1 l2) s6 = .ok ((), s7))
     (h8 : emitTsCheck ⟨curTs, .var tPrev, [l0, l1, l2], enable⟩ s7 = .ok ((), s8))
-    {initial : Var → F} (hwf : s0.WellFormed) (hv : s0.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : s0.WellFormed)
+    (hv : s0.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds s0.nextVar = true) (ht : curTs.inBounds s0.nextVar = true)
     (hval : Bounded s0.nextVar valSym) (hz : enable.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred s0 s8 initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred s0 s8 initial a ∧
       tPrev < s8.nextVar := by
   obtain ⟨a1, e1, btP, _⟩ := fresh_complete h1 hwf hv 0
   obtain ⟨a2, e2, bl0, _⟩ := fresh_complete h2 e1.layout e1.valid 0
@@ -7980,7 +9949,8 @@ theorem tsCheckBlock_inactive [Field F] [DecidableEq F] {decls : MutDeclarations
 
 theorem tsCheckBlock_active [Field F] [DecidableEq F] {decls : MutDeclarations}
     (tags : decls.tagsValid F = true)
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {enable curTs : ArithExpr F} {valSym : Symbolic F}
     {tPrev l0 l1 l2 : Var} {s0 s1 s2 s3 s4 s5 s6 s7 s8 : BuildState F}
     (h1 : fresh s0 = .ok (tPrev, s1))
@@ -7991,14 +9961,15 @@ theorem tsCheckBlock_active [Field F] [DecidableEq F] {decls : MutDeclarations}
     (h6 : validateValue decls enable valSym s5 = .ok ((), s6))
     (h7 : guarded enable (tsDiffPoly curTs (.var tPrev) l0 l1 l2) s6 = .ok ((), s7))
     (h8 : emitTsCheck ⟨curTs, .var tPrev, [l0, l1, l2], enable⟩ s7 = .ok ((), s8))
-    {initial : Var → F} (hwf : s0.WellFormed) (hv : s0.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : s0.WellFormed)
+    (hv : s0.Valid rom calls ramPred sliceInitPred initial)
     (he : enable.inBounds s0.nextVar = true) (ht : curTs.inBounds s0.nextVar = true)
     (hval : Bounded s0.nextVar valSym)
     (hact : enable.denote initial = 1)
     {val : MutValue F} (hdec : (valSym.map (ArithExpr.denote initial)).decode decls = some val)
     {prevN curN : Nat} (hcur : curTs.denote initial = (curN : F))
     (hlt : prevN < curN) (hsmall : curN - prevN - 1 < 2 ^ 48) :
-    ∃ a, Extension rom calls ramPred s0 s8 initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred s0 s8 initial a ∧
       tPrev < s8.nextVar ∧ a tPrev = (prevN : F) := by
   let d := curN - prevN - 1
   obtain ⟨a1, e1, btP, ha1⟩ := fresh_complete h1 hwf hv (prevN : F)
@@ -8049,24 +10020,25 @@ theorem tsCheckBlock_active [Field F] [DecidableEq F] {decls : MutDeclarations}
 
 private def LowerExprInactiveP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Lowered F}
     {before after : BuildState F},
     sizeOf expr ≤ n →
     lowerExpr program function isMutable locals enable curTs expr before = .ok (res, after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     LocalsBounded before.nextVar locals →
     enable.inBounds before.nextVar = true →
     curTs.inBounds before.nextVar = true →
     enable.denote initial = 0 →
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       Bounded after.nextVar res.value ∧
       res.nextTs.inBounds after.nextVar = true
 
 private def LowerArgsInactiveP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Locals F}
     {enable curTs : ArithExpr F} {args : List (MutExpr F)}
     {vals : List (Symbolic F)} {nextTs : ArithExpr F} {evs : List (MutEvent F)}
@@ -8074,18 +10046,19 @@ private def LowerArgsInactiveP [Field F] [DecidableEq F] (program : MutProgram F
     sizeOf args ≤ n →
     lowerArgs program function isMutable locals enable curTs args before =
       .ok ((vals, nextTs, evs), after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     LocalsBounded before.nextVar locals →
     enable.inBounds before.nextVar = true →
     curTs.inBounds before.nextVar = true →
     enable.denote initial = 0 →
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vals, Bounded after.nextVar v) ∧
       nextTs.inBounds after.nextVar = true
 
 private def LowerArmsInactiveP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Locals F}
     {scrutinee : Symbolic F} {scrutTs : ArithExpr F} {result : Symbolic F}
     {tJoinOpt : Option (ArithExpr F)} {remaining : ArithExpr F}
@@ -8095,7 +10068,8 @@ private def LowerArmsInactiveP [Field F] [DecidableEq F] (program : MutProgram F
     sizeOf arms ≤ n →
     lowerArms program function isMutable locals scrutinee scrutTs result
       tJoinOpt remaining arms before = .ok (armInfo, after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     LocalsBounded before.nextVar locals →
     Bounded before.nextVar scrutinee →
     scrutTs.inBounds before.nextVar = true →
@@ -8103,16 +10077,17 @@ private def LowerArmsInactiveP [Field F] [DecidableEq F] (program : MutProgram F
     (∀ tJ, tJoinOpt = some tJ → tJ.inBounds before.nextVar = true) →
     remaining.inBounds before.nextVar = true →
     remaining.denote initial = 0 →
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ s ∈ armInfo.map Prod.fst, s.inBounds after.nextVar = true) ∧
       (∀ s ∈ armInfo.map Prod.fst, s.denote a = 0)
 
 private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} {n : Nat}
-    (ihExpr : LowerExprInactiveP program rom calls ramPred n)
-    (ihArgs : LowerArgsInactiveP program rom calls ramPred n)
-    (ihArms : LowerArmsInactiveP program rom calls ramPred n) :
-    LowerExprInactiveP program rom calls ramPred (n + 1) := by
+    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {n : Nat}
+    (ihExpr : LowerExprInactiveP program rom calls ramPred sliceInitPred n)
+    (ihArgs : LowerArgsInactiveP program rom calls ramPred sliceInitPred n)
+    (ihArms : LowerArmsInactiveP program rom calls ramPred sliceInitPred n) :
+    LowerExprInactiveP program rom calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals enable curTs expr res before after hsz compiled
     initial hwf hv hlb he ht hinact
   cases expr with
@@ -8163,7 +10138,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨v, _, h1, r1⟩ := bind_ok.mp compiled
       rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | tuple tys =>
           dsimp only at r1
           obtain ⟨items, _, hs, r2⟩ := bind_ok.mp r1
@@ -8222,7 +10197,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
       rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+      | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | ptr target =>
           cases ws with
           | nil => simp at r1
@@ -8290,7 +10265,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       · obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target =>
             cases ws with
             | nil => simp at r1
@@ -8337,7 +10312,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       · obtain ⟨pRes, s1, h1, r1⟩ := bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target =>
             cases ws with
             | nil => simp at r1
@@ -8383,6 +10358,395 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
                     exact ⟨d, e111.trans e12, bounded_tuple.mpr (by simp),
                       by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
                         (e311.trans e12).bound bt2]⟩
+  | allocSlice initExpr lenExpr =>
+      simp only [lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨iRes, s1, h1, r1⟩ := bind_ok.mp compiled
+        obtain ⟨lRes, s2, h2, r2⟩ := bind_ok.mp r1
+        obtain ⟨lenField, s3, h3, r3⟩ := bind_ok.mp r2
+        obtain ⟨hlenVal, rfl⟩ := asField_ok h3
+        obtain ⟨isZeroVar, s4, h4, r4⟩ := bind_ok.mp r3
+        obtain ⟨nonEmptyVar, s5, h5, r5⟩ := bind_ok.mp r4
+        obtain ⟨invLenVar, s6, h6, r6⟩ := bind_ok.mp r5
+        obtain ⟨baseVar, s7, h7, r7⟩ := bind_ok.mp r6
+        obtain ⟨tAfterVar, s8, h8, r8⟩ := bind_ok.mp r7
+        obtain ⟨⟨⟩, s9, h9, r9⟩ := bind_ok.mp r8
+        obtain ⟨⟨⟩, s10, h10, r10⟩ := bind_ok.mp r9
+        obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+        obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+        obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+        obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+        obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+        obtain ⟨⟨⟩, s16, h16, r16⟩ := bind_ok.mp r15
+        obtain ⟨⟨⟩, s17, h17, r17⟩ := bind_ok.mp r16
+        obtain ⟨⟨⟩, s18, h18, r18⟩ := bind_ok.mp r17
+        obtain ⟨⟨⟩, s19, h19, fin⟩ := bind_ok.mp r18
+        obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+        obtain ⟨a1, e1, bv1, bt1⟩ := ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hinact
+        obtain ⟨a2, e2, bv2, bt2⟩ := ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+          (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hinact)
+        rw [hlenVal, bounded_field] at bv2
+        obtain ⟨a4, e4, bIz, haIz⟩ := fresh_complete h4 e2.layout e2.valid 0
+        obtain ⟨a5, e5, bNe, haNe⟩ := fresh_complete h5 e4.layout e4.valid 0
+        obtain ⟨a6, e6, bInv, _⟩ := fresh_complete h6 e5.layout e5.valid 0
+        obtain ⟨a7, e7, bBase, haBase⟩ := fresh_complete h7 e6.layout e6.valid 0
+        obtain ⟨a8, e8, bTA, _⟩ := fresh_complete h8 e7.layout e7.valid 0
+        have e48 := (((e4.trans e5).trans e6).trans e7).trans e8
+        have e58 := ((e5.trans e6).trans e7).trans e8
+        have e68 := (e6.trans e7).trans e8
+        have e78 := e7.trans e8
+        have e18 := (e1.trans e2).trans e48
+        have e28 := e2.trans e48
+        have hz8 : enable.denote a8 = 0 := (e18.polynomial he).trans hinact
+        have e9 := boolean_complete h9 e8.layout e8.valid (e18.bound he) (Or.inl hz8)
+        have e19 := e18.trans e9
+        obtain ⟨a10, e10⟩ := validateValue_inactive h10 e9.layout e9.valid (e19.bound he)
+          (bv1.mono (e28.trans e9).increase) ((e19.polynomial he).trans hinact)
+        have e1_10 := e19.trans e10
+        have e4_10 := (e48.trans e9).trans e10
+        have e5_10 := (e58.trans e9).trans e10
+        have e6_10 := (e68.trans e9).trans e10
+        have e7_10 := (e78.trans e9).trans e10
+        have e8_10 := (e8.trans e9).trans e10
+        have e9_10 := e9.trans e10
+        have hz10 : enable.denote a10 = 0 := (e1_10.polynomial he).trans hinact
+        have hIz10 : a10 isZeroVar = 0 := (e5_10.agree isZeroVar bIz).trans haIz
+        have hNe10 : a10 nonEmptyVar = 0 := (e6_10.agree nonEmptyVar bNe).trans haNe
+        have hBase10 : a10 baseVar = 0 := (e8_10.agree baseVar bBase).trans haBase
+        have bIz10 : isZeroVar < s10.nextVar := lt_of_lt_of_le bIz e5_10.increase
+        have bNe10 : nonEmptyVar < s10.nextVar := lt_of_lt_of_le bNe e6_10.increase
+        have bInv10 : invLenVar < s10.nextVar := lt_of_lt_of_le bInv e7_10.increase
+        have bBase10 : baseVar < s10.nextVar := lt_of_lt_of_le bBase e8_10.increase
+        have bTA10 : tAfterVar < s10.nextVar := lt_of_lt_of_le bTA e9_10.increase
+        have e11 := boolean_complete h11 e10.layout e10.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz10]) (Or.inl hIz10)
+        have e12 := guarded_complete h12 e11.layout e11.valid
+          ((e1_10.trans e11).bound he)
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bIz10 e11.increase, (e4_10.trans e11).bound bv2])
+          (Or.inl hz10)
+        have e13 := constrain_complete h13 e12.layout e12.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 (e11.trans e12).increase,
+            (e1_10.trans (e11.trans e12)).bound he,
+            lt_of_lt_of_le bIz10 (e11.trans e12).increase])
+          (by change a10 nonEmptyVar - enable.denote a10 * (1 - a10 isZeroVar) = 0
+              simp [hNe10, hz10])
+        have e14 := boolean_complete h14 e13.layout e13.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 ((e11.trans e12).trans e13).increase])
+          (Or.inl hNe10)
+        have e11_14 := ((e11.trans e12).trans e13).trans e14
+        have e15 := constrain_complete h15 e14.layout e14.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 e11_14.increase, (e4_10.trans e11_14).bound bv2,
+            lt_of_lt_of_le bInv10 e11_14.increase])
+          (by change a10 nonEmptyVar * (1 - lenField.denote a10 * a10 invLenVar) = 0
+              simp [hNe10])
+        have e11_15 := e11_14.trans e15
+        have e16 := constrain_complete h16 e15.layout e15.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e1_10.trans e11_15).bound he, lt_of_lt_of_le bNe10 e11_15.increase,
+            lt_of_lt_of_le bBase10 e11_15.increase])
+          (by change (enable.denote a10 - a10 nonEmptyVar) * a10 baseVar = 0
+              simp [hz10, hNe10])
+        have e11_16 := e11_15.trans e16
+        have e17 := constrain_complete h17 e16.layout e16.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e1_10.trans e11_16).bound he, lt_of_lt_of_le bNe10 e11_16.increase,
+            lt_of_lt_of_le bTA10 e11_16.increase, (e4_10.trans e11_16).bound bt2])
+          (by change (enable.denote a10 - a10 nonEmptyVar) *
+                (a10 tAfterVar - lRes.nextTs.denote a10) = 0
+              simp [hz10, hNe10])
+        have e11_17 := e11_16.trans e17
+        have e18' := constrain_complete h18 e17.layout e17.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 e11_17.increase, lt_of_lt_of_le bTA10 e11_17.increase,
+            (e4_10.trans e11_17).bound bt2, (e4_10.trans e11_17).bound bv2])
+          (by change a10 nonEmptyVar * (a10 tAfterVar - lRes.nextTs.denote a10 - lenField.denote a10) = 0
+              simp [hNe10])
+        have e11_18 := e11_17.trans e18'
+        have hopB : (SliceInitOp.mk iRes.value.words.length lRes.nextTs lenField iRes.value
+            (.var baseVar) (.var tAfterVar) (.var nonEmptyVar)).inBounds s18.nextVar = true := by
+          simp [SliceInitOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e4_10.trans e11_18).bound bt2, (e4_10.trans e11_18).bound bv2,
+            lt_of_lt_of_le bBase10 e11_18.increase, lt_of_lt_of_le bTA10 e11_18.increase,
+            lt_of_lt_of_le bNe10 e11_18.increase, List.all_eq_true]
+          exact bv1.mono ((e2.trans e4_10).trans e11_18).increase
+        have e19' := emitSliceInit_complete h19 e18'.layout e18'.valid hopB (by
+          intro hact; exact (zero_ne_one (hNe10.symm.trans hact)).elim)
+        have e11_19 := e11_18.trans e19'
+        exact ⟨a10, e1_10.trans e11_19,
+          bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bBase10 e11_19.increase], (e4_10.trans e11_19).bound bv2⟩,
+          by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bTA10 e11_19.increase]⟩
+  | sliceLen sliceExpr =>
+      simp only [lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target =>
+          cases ws with
+          | nil => simp at r1
+          | cons base ws => cases ws with
+            | nil => simp at r1
+            | cons len ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  obtain ⟨rfl, rfl⟩ := pure_ok.mp (by simpa only [] using r1)
+                  obtain ⟨a, ext, bv, bt⟩ := ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hinact
+                  exact ⟨a, ext, bounded_field.mpr (bv len (by simp)), bt⟩
+  | sliceRead sliceExpr idxExpr =>
+      simp only [lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                    obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := asField_ok h3
+                    obtain ⟨⟨⟩, s4, h4, r4⟩ := bind_ok.mp r3
+                    obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                    obtain ⟨val, s6, h6, r6⟩ := bind_ok.mp r5
+                    obtain ⟨tPrev, s7, h7, r7⟩ := bind_ok.mp r6
+                    obtain ⟨l0, s8, h8, r8⟩ := bind_ok.mp r7
+                    obtain ⟨l1, s9, h9, r9⟩ := bind_ok.mp r8
+                    obtain ⟨l2, s10, h10, r10⟩ := bind_ok.mp r9
+                    obtain ⟨⟨⟩, s11, h11, r11⟩ := bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, fin⟩ := bind_ok.mp r14
+                    obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                    obtain ⟨a1, e1, bv1, bt1⟩ := ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hinact
+                    obtain ⟨a2, e2, bv2, bt2⟩ := ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                      (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hinact)
+                    rw [hidxVal, bounded_field] at bv2
+                    have e12 := e1.trans e2
+                    obtain ⟨a4, e4⟩ := emitRange48_inactive h4 e2.layout e2.valid
+                      (e12.bound he) bv2 ((e12.polynomial he).trans hinact)
+                    have e14 := e12.trans e4
+                    have hremB : (ArithExpr.sub (.sub len (.const 1)) idx).inBounds s4.nextVar = true := by
+                      simp [Scalar.Circuit.ArithExpr.inBounds,
+                        (e2.trans e4).bound (bv1 len (by simp)), e4.bound bv2]
+                    obtain ⟨a5, e5⟩ := emitRange48_inactive h5 e4.layout e4.valid
+                      (e14.bound he) hremB ((e14.polynomial he).trans hinact)
+                    have e15 := e14.trans e5
+                    obtain ⟨a6, e6, bval⟩ := freshValue_zero_complete h6 e5.layout e5.valid
+                    have e16 := e15.trans e6
+                    have e46 := (e4.trans e5).trans e6
+                    obtain ⟨a14, e7_14, btP⟩ := tsCheckBlock_inactive h7 h8 h9 h10 h11 h12 h13 h14
+                      e6.layout e6.valid (e16.bound he) (e46.bound bt2) bval
+                      ((e16.polynomial he).trans hinact)
+                    have e1_14 := e16.trans e7_14
+                    have e4_14 := e46.trans e7_14
+                    have e2_14 := e2.trans e4_14
+                    have hopB : (RamOp.mk .read val.words.length (.add base idx) (.var tPrev)
+                        iRes.nextTs (val.map ArithExpr.var) (val.map ArithExpr.var) enable).inBounds
+                        s14.nextVar = true := by
+                      simp [RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                        e2_14.bound (bv1 base (by simp)), e4_14.bound bv2, btP, e4_14.bound bt2,
+                        e1_14.bound he, List.all_eq_true]
+                      intro v hv'
+                      have h := (bval.mono e7_14.increase) (.var v) (by simp [hv'])
+                      simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                    have e15' := emitRamOp_complete h15 e7_14.layout e7_14.valid hopB (by
+                      intro hact; exact (zero_ne_one (((e1_14.polynomial he).trans hinact).symm.trans hact)).elim)
+                    exact ⟨a14, e1_14.trans e15', bval.mono (e7_14.trans e15').increase,
+                      by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                        (e4_14.trans e15').bound bt2]⟩
+  | sliceWrite sliceExpr idxExpr valExpr =>
+      simp only [lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target =>
+            cases ws with
+            | nil => simp at r1
+            | cons base ws => cases ws with
+              | nil => simp at r1
+              | cons len ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := bind_ok.mp r1
+                    obtain ⟨idx, s3, h3, r3⟩ := bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := asField_ok h3
+                    obtain ⟨vRes, s4, h4, r4⟩ := bind_ok.mp r3
+                    split at r4
+                    · simp at r4
+                    · obtain ⟨⟨⟩, s5, h5, r5⟩ := bind_ok.mp r4
+                      obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                      obtain ⟨oldVal, s7, h7, r7⟩ := bind_ok.mp r6
+                      obtain ⟨tPrev, s8, h8, r8⟩ := bind_ok.mp r7
+                      obtain ⟨l0, s9, h9, r9⟩ := bind_ok.mp r8
+                      obtain ⟨l1, s10, h10, r10⟩ := bind_ok.mp r9
+                      obtain ⟨l2, s11, h11, r11⟩ := bind_ok.mp r10
+                      obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                      obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                      obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                      obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                      obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                      obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                      obtain ⟨a1, e1, bv1, bt1⟩ := ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hinact
+                      obtain ⟨a2, e2, bv2, bt2⟩ := ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                        (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hinact)
+                      rw [hidxVal, bounded_field] at bv2
+                      have e12 := e1.trans e2
+                      obtain ⟨a4, e4, bv4, bt4⟩ := ihExpr (by simp at hsz; omega) h4 e2.layout e2.valid
+                        (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hinact)
+                      have e14 := e12.trans e4
+                      obtain ⟨a5, e5⟩ := emitRange48_inactive h5 e4.layout e4.valid
+                        (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hinact)
+                      have e15 := e14.trans e5
+                      have hremB : (ArithExpr.sub (.sub len (.const 1)) idx).inBounds s5.nextVar = true := by
+                        simp [Scalar.Circuit.ArithExpr.inBounds,
+                          ((e2.trans e4).trans e5).bound (bv1 len (by simp)),
+                          (e4.trans e5).bound bv2]
+                      obtain ⟨a6, e6⟩ := emitRange48_inactive h6 e5.layout e5.valid
+                        (e15.bound he) hremB ((e15.polynomial he).trans hinact)
+                      have e16 := e15.trans e6
+                      obtain ⟨a7, e7, bold⟩ := freshValue_zero_complete h7 e6.layout e6.valid
+                      have e17 := e16.trans e7
+                      have e57 := (e5.trans e6).trans e7
+                      obtain ⟨a15, e8_15, btP⟩ := tsCheckBlock_inactive h8 h9 h10 h11 h12 h13 h14 h15
+                        e7.layout e7.valid (e17.bound he) (e57.bound bt4) (bv4.mono e57.increase)
+                        ((e17.polynomial he).trans hinact)
+                      have e1_15 := e17.trans e8_15
+                      have e5_15 := e57.trans e8_15
+                      have e4_15 := e4.trans e5_15
+                      have e2_15 := e2.trans e4_15
+                      have hopB : (RamOp.mk .write vRes.value.words.length (.add base idx)
+                          (.var tPrev) vRes.nextTs (oldVal.map ArithExpr.var) vRes.value
+                          enable).inBounds s15.nextVar = true := by
+                        simp [RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                          e2_15.bound (bv1 base (by simp)), e4_15.bound bv2, btP, e5_15.bound bt4,
+                          e1_15.bound he, List.all_eq_true]
+                        refine ⟨fun v hv' => ?_, bv4.mono e5_15.increase⟩
+                        have h := (bold.mono e8_15.increase) (.var v) (by simp [hv'])
+                        simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                      have e16' := emitRamOp_complete h16 e8_15.layout e8_15.valid hopB (by
+                        intro hact; exact (zero_ne_one (((e1_15.polynomial he).trans hinact).symm.trans hact)).elim)
+                      exact ⟨a15, e1_15.trans e16', bounded_tuple.mpr (by simp),
+                        by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                          (e5_15.trans e16').bound bt4]⟩
+  | sliceSub sliceExpr startExpr newLenExpr =>
+      simp only [lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target =>
+          cases ws with
+          | nil => simp at r1
+          | cons base ws => cases ws with
+            | nil => simp at r1
+            | cons len ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  dsimp only at r1
+                  obtain ⟨stRes, s2, h2, r2⟩ := bind_ok.mp r1
+                  obtain ⟨start, s3, h3, r3⟩ := bind_ok.mp r2
+                  obtain ⟨hstVal, rfl⟩ := asField_ok h3
+                  obtain ⟨nlRes, s4, h4, r4⟩ := bind_ok.mp r3
+                  obtain ⟨newLen, s5, h5, r5⟩ := bind_ok.mp r4
+                  obtain ⟨hnlVal, rfl⟩ := asField_ok h5
+                  obtain ⟨⟨⟩, s6, h6, r6⟩ := bind_ok.mp r5
+                  obtain ⟨⟨⟩, s7, h7, r7⟩ := bind_ok.mp r6
+                  obtain ⟨⟨⟩, s8, h8, r8⟩ := bind_ok.mp r7
+                  obtain ⟨isZeroVar, s9, h9, r9⟩ := bind_ok.mp r8
+                  obtain ⟨invNewVar, s10, h10, r10⟩ := bind_ok.mp r9
+                  obtain ⟨outBaseVar, s11, h11, r11⟩ := bind_ok.mp r10
+                  obtain ⟨⟨⟩, s12, h12, r12⟩ := bind_ok.mp r11
+                  obtain ⟨⟨⟩, s13, h13, r13⟩ := bind_ok.mp r12
+                  obtain ⟨⟨⟩, s14, h14, r14⟩ := bind_ok.mp r13
+                  obtain ⟨⟨⟩, s15, h15, r15⟩ := bind_ok.mp r14
+                  obtain ⟨⟨⟩, s16, h16, fin⟩ := bind_ok.mp r15
+                  obtain ⟨rfl, rfl⟩ := pure_ok.mp fin
+                  obtain ⟨a1, e1, bv1, bt1⟩ := ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hinact
+                  obtain ⟨a2, e2, bv2, bt2⟩ := ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                    (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hinact)
+                  rw [hstVal, bounded_field] at bv2
+                  have e12 := e1.trans e2
+                  obtain ⟨a4, e4, bv4, bt4⟩ := ihExpr (by simp at hsz; omega) h4 e2.layout e2.valid
+                    (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hinact)
+                  rw [hnlVal, bounded_field] at bv4
+                  have e14 := e12.trans e4
+                  obtain ⟨a6, e6⟩ := emitRange48_inactive h6 e4.layout e4.valid
+                    (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hinact)
+                  have e16 := e14.trans e6
+                  obtain ⟨a7, e7⟩ := emitRange48_inactive h7 e6.layout e6.valid
+                    (e16.bound he) (e6.bound bv4) ((e16.polynomial he).trans hinact)
+                  have e17 := e16.trans e7
+                  have hremB : (ArithExpr.sub (.sub len start) newLen).inBounds s7.nextVar = true := by
+                    simp [Scalar.Circuit.ArithExpr.inBounds,
+                      (((e2.trans e4).trans e6).trans e7).bound (bv1 len (by simp)),
+                      ((e4.trans e6).trans e7).bound bv2, (e6.trans e7).bound bv4]
+                  obtain ⟨a8, e8⟩ := emitRange48_inactive h8 e7.layout e7.valid
+                    (e17.bound he) hremB ((e17.polynomial he).trans hinact)
+                  have e18 := e17.trans e8
+                  obtain ⟨a9, e9, bIz, haIz⟩ := fresh_complete h9 e8.layout e8.valid 0
+                  obtain ⟨a10, e10, bInv, _⟩ := fresh_complete h10 e9.layout e9.valid 0
+                  obtain ⟨a11, e11, bOut, _⟩ := fresh_complete h11 e10.layout e10.valid 0
+                  have e9_11 := (e9.trans e10).trans e11
+                  have e1_11 := e18.trans e9_11
+                  have e6_11 := ((e6.trans e7).trans e8).trans e9_11
+                  have e4_11 := e4.trans e6_11
+                  have e2_11 := e2.trans e4_11
+                  have hz11 : enable.denote a11 = 0 := (e1_11.polynomial he).trans hinact
+                  have hIz11 : a11 isZeroVar = 0 := ((e10.trans e11).agree isZeroVar bIz).trans haIz
+                  have bIz11 : isZeroVar < s11.nextVar := lt_of_lt_of_le bIz (e10.trans e11).increase
+                  have bInv11 : invNewVar < s11.nextVar := lt_of_lt_of_le bInv e11.increase
+                  have e12' := boolean_complete h12 e11.layout e11.valid
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz11]) (Or.inl hIz11)
+                  have e13' := guarded_complete h13 e12'.layout e12'.valid
+                    ((e1_11.trans e12').bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12'.increase, (e6_11.trans e12').bound bv4])
+                    (Or.inl hz11)
+                  have e12_13 := e12'.trans e13'
+                  have e14' := guarded_complete h14 e13'.layout e13'.valid
+                    ((e1_11.trans e12_13).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_13.increase, (e6_11.trans e12_13).bound bv4,
+                      lt_of_lt_of_le bInv11 e12_13.increase])
+                    (Or.inl hz11)
+                  have e12_14 := e12_13.trans e14'
+                  have e15' := guarded_complete h15 e14'.layout e14'.valid
+                    ((e1_11.trans e12_14).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_14.increase, lt_of_lt_of_le bOut e12_14.increase])
+                    (Or.inl hz11)
+                  have e12_15 := e12_14.trans e15'
+                  have e16' := guarded_complete h16 e15'.layout e15'.valid
+                    ((e1_11.trans e12_15).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_15.increase, lt_of_lt_of_le bOut e12_15.increase,
+                      (e2_11.trans e12_15).bound (bv1 base (by simp)),
+                      (e4_11.trans e12_15).bound bv2])
+                    (Or.inl hz11)
+                  have e12_16 := e12_15.trans e16'
+                  exact ⟨a11, e1_11.trans e12_16,
+                    bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bOut e12_16.increase], (e6_11.trans e12_16).bound bv4⟩,
+                    (e6_11.trans e12_16).bound bt4⟩
   | neg e =>
       simp only [lowerExpr] at compiled
       obtain ⟨vRes, _, h1, r1⟩ := bind_ok.mp compiled
@@ -8426,7 +10790,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨lRes, s1, h1, r1⟩ := bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+      | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | ptr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -8437,7 +10801,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
                 obtain ⟨rRes, s2, h2, r2⟩ := bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                 | ptr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -8461,7 +10825,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨lRes, s1, h1, r1⟩ := bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | ptr _ | «enum» _ => simp at r1
+      | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
       | mutPtr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -8472,7 +10836,7 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
                 obtain ⟨rRes, s2, h2, r2⟩ := bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                 | mutPtr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -8687,10 +11051,11 @@ private theorem lowerExpr_inactive_step [Field F] [DecidableEq F] {program : Mut
             (((e23.trans e5).trans e6).trans e7).bound bt1⟩
 
 private theorem lowerArgs_inactive_step [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} {n : Nat}
-    (ihExpr : LowerExprInactiveP program rom calls ramPred n)
-    (ihArgs : LowerArgsInactiveP program rom calls ramPred n) :
-    LowerArgsInactiveP program rom calls ramPred (n + 1) := by
+    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {n : Nat}
+    (ihExpr : LowerExprInactiveP program rom calls ramPred sliceInitPred n)
+    (ihArgs : LowerArgsInactiveP program rom calls ramPred sliceInitPred n) :
+    LowerArgsInactiveP program rom calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals enable curTs args vals nextTs evs before after hsz compiled
     initial hwf hv hlb he ht hinact
   cases args with
@@ -8715,10 +11080,11 @@ private theorem lowerArgs_inactive_step [Field F] [DecidableEq F] {program : Mut
       · exact bvs2 v hv'
 
 private theorem lowerArms_inactive_step [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} {n : Nat}
-    (ihExpr : LowerExprInactiveP program rom calls ramPred n)
-    (ihArms : LowerArmsInactiveP program rom calls ramPred n) :
-    LowerArmsInactiveP program rom calls ramPred (n + 1) := by
+    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {n : Nat}
+    (ihExpr : LowerExprInactiveP program rom calls ramPred sliceInitPred n)
+    (ihArms : LowerArmsInactiveP program rom calls ramPred sliceInitPred n) :
+    LowerArmsInactiveP program rom calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals scrutinee scrutTs result tJoinOpt remaining arms armInfo
     before after hsz compiled initial hwf hv hlb hsb ht hrb hj hremB hrem0
   cases arms with
@@ -8759,7 +11125,7 @@ private theorem lowerArms_inactive_step [Field F] [DecidableEq F] {program : Mut
         (hrb.mono e15.increase) bv5 (Or.inl hsel0_5)
       have e16 := e15.trans e6
       have e36 := e35.trans e6
-      have hstep : ∃ s7, Extension rom calls ramPred s6 s7 a5 a5 ∧
+      have hstep : ∃ s7, Extension rom calls ramPred sliceInitPred s6 s7 a5 a5 ∧
           (if pat.irrefutable program.enums = true then
               pure [(.var selVar, bRes.events)]
            else do
@@ -8807,10 +11173,11 @@ private theorem lowerArms_inactive_step [Field F] [DecidableEq F] {program : Mut
           · exact zTail s hs
 
 private theorem lowerInactive_aux [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop} :
-    ∀ n : Nat, LowerExprInactiveP program rom calls ramPred n ∧
-      LowerArgsInactiveP program rom calls ramPred n ∧
-      LowerArmsInactiveP program rom calls ramPred n
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop} :
+    ∀ n : Nat, LowerExprInactiveP program rom calls ramPred sliceInitPred n ∧
+      LowerArgsInactiveP program rom calls ramPred sliceInitPred n ∧
+      LowerArmsInactiveP program rom calls ramPred sliceInitPred n
   | 0 => by
       refine ⟨?_, ?_, ?_⟩
       · intro _ _ _ _ _ expr _ _ _ hsz; cases expr <;> simp at hsz
@@ -8825,42 +11192,47 @@ private theorem lowerInactive_aux [Field F] [DecidableEq F] {program : MutProgra
 /-- Any compiled expression with `enable = 0` admits a valid witness extension
 for arbitrary well-typed in-bounds locals and `curTs`. -/
 theorem lowerExpr_inactive [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {function : String} {isMutable : Bool} {locals : Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Lowered F}
     {before after : BuildState F}
     (compiled : lowerExpr program function isMutable locals enable curTs expr before =
       .ok (res, after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : LocalsBounded before.nextVar locals)
     (he : enable.inBounds before.nextVar = true)
     (ht : curTs.inBounds before.nextVar = true)
     (hinact : enable.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       Bounded after.nextVar res.value ∧
       res.nextTs.inBounds after.nextVar = true :=
   (lowerInactive_aux (sizeOf expr)).1 le_rfl compiled hwf hv hlb he ht hinact
 
 theorem lowerArgs_inactive [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {function : String} {isMutable : Bool} {locals : Locals F}
     {enable curTs : ArithExpr F} {args : List (MutExpr F)}
     {vals : List (Symbolic F)} {nextTs : ArithExpr F} {evs : List (MutEvent F)}
     {before after : BuildState F}
     (compiled : lowerArgs program function isMutable locals enable curTs args before =
       .ok ((vals, nextTs, evs), after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : LocalsBounded before.nextVar locals)
     (he : enable.inBounds before.nextVar = true)
     (ht : curTs.inBounds before.nextVar = true)
     (hinact : enable.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vals, Bounded after.nextVar v) ∧
       nextTs.inBounds after.nextVar = true :=
   (lowerInactive_aux (sizeOf args)).2.1 le_rfl compiled hwf hv hlb he ht hinact
 
 theorem lowerArms_inactive [Field F] [DecidableEq F] {program : MutProgram F}
-    {rom : MutWireROM F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {rom : MutWireROM F} {calls : MutMessage F → Prop}
+    {ramPred : RamOpEval F → Prop} {sliceInitPred : SliceInitOpEval F → Prop}
     {function : String} {isMutable : Bool} {locals : Locals F}
     {scrutinee : Symbolic F} {scrutTs : ArithExpr F} {result : Symbolic F}
     {tJoinOpt : Option (ArithExpr F)} {remaining : ArithExpr F}
@@ -8869,7 +11241,8 @@ theorem lowerArms_inactive [Field F] [DecidableEq F] {program : MutProgram F}
     {before after : BuildState F}
     (compiled : lowerArms program function isMutable locals scrutinee scrutTs result
       tJoinOpt remaining arms before = .ok (armInfo, after))
-    {initial : Var → F} (hwf : before.WellFormed) (hv : before.Valid rom calls ramPred initial)
+    {initial : Var → F} (hwf : before.WellFormed)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : LocalsBounded before.nextVar locals)
     (hsb : Bounded before.nextVar scrutinee)
     (ht : scrutTs.inBounds before.nextVar = true)
@@ -8877,7 +11250,7 @@ theorem lowerArms_inactive [Field F] [DecidableEq F] {program : MutProgram F}
     (hj : ∀ tJ, tJoinOpt = some tJ → tJ.inBounds before.nextVar = true)
     (hremB : remaining.inBounds before.nextVar = true)
     (hrem0 : remaining.denote initial = 0) :
-    ∃ a, Extension rom calls ramPred before after initial a ∧
+    ∃ a, Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ s ∈ armInfo.map Prod.fst, s.inBounds after.nextVar = true) ∧
       (∀ s ∈ armInfo.map Prod.fst, s.denote a = 0) :=
   (lowerInactive_aux (sizeOf arms)).2.2 le_rfl compiled hwf hv hlb hsb ht hrb hj hremB hrem0
@@ -8888,19 +11261,23 @@ end Compiler
 
 /-- Dual-address encoding from source values (with `Nat` heap/RAM indices) to wire values
 (with `F` heap and RAM addresses). -/
-def mapDualAddress (heapAddr ramAddr : Nat → F) : MutSourceValue F → MutValue F
+def mapDualAddress [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F) :
+    MutSourceValue F → MutValue F
   | .field x => .field x
   | .tuple items => .tuple (items.map (mapDualAddress heapAddr ramAddr))
   | .ptr target idx => .ptr target (heapAddr idx)
   | .mutPtr target idx => .mutPtr target (ramAddr idx)
+  | .mutSlice target base len =>
+      .mutSlice target (if len = 0 then 0 else ramAddr base) (len : F)
   | .construct name ctor args =>
       .construct name ctor (args.map (mapDualAddress heapAddr ramAddr))
 termination_by v => sizeOf v
 
-@[simp] theorem mapDualAddress_type (heapAddr ramAddr : Nat → F) (v : MutSourceValue F) :
+@[simp] theorem mapDualAddress_type [NatCast F] [Zero F]
+    (heapAddr ramAddr : Nat → F) (v : MutSourceValue F) :
     (mapDualAddress heapAddr ramAddr v).type = v.type := by
   cases v with
-  | field | ptr | mutPtr | construct => simp [mapDualAddress, MutValue.type]
+  | field | ptr | mutPtr | mutSlice | construct => simp [mapDualAddress, MutValue.type]
   | tuple xs =>
       simp only [mapDualAddress, MutValue.type, List.map_map, MutTy.tuple.injEq]
       apply List.map_congr_left
@@ -8910,11 +11287,11 @@ termination_by sizeOf v
 decreasing_by
   simp_wf; have := List.sizeOf_lt_of_mem hx; omega
 
-@[simp] theorem mapDualAddress_wellFormed (decls : MutDeclarations)
+@[simp] theorem mapDualAddress_wellFormed [NatCast F] [Zero F] (decls : MutDeclarations)
     (heapAddr ramAddr : Nat → F) (v : MutSourceValue F) :
     (mapDualAddress heapAddr ramAddr v).wellFormed decls = v.wellFormed decls := by
   cases v with
-  | field | ptr | mutPtr => simp [mapDualAddress]
+  | field | ptr | mutPtr | mutSlice => simp [mapDualAddress]
   | tuple xs =>
       simp only [mapDualAddress, MutValue.wellFormed, List.map_map]
       congr 1
@@ -8936,11 +11313,12 @@ decreasing_by
   all_goals simp_wf
   all_goals have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega
 
-theorem mapDualAddress_constant (heapAddr ramAddr : Nat → F) (c : MutConstant F) :
+theorem mapDualAddress_constant [NatCast F] [Zero F]
+    (heapAddr ramAddr : Nat → F) (c : MutConstant F) :
     mapDualAddress heapAddr ramAddr c.toValue = c.toValue := by
   cases c with
   | field x => simp [MutConstant.toValue, MutValue.mapAddress, mapDualAddress]
-  | ptr _ e | mutPtr _ e => exact Empty.elim e
+  | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
   | tuple xs =>
       simp only [MutConstant.toValue, MutValue.mapAddress, mapDualAddress, List.map_map,
         MutValue.tuple.injEq]
@@ -8959,17 +11337,18 @@ decreasing_by
   all_goals have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega
 
 /-- Map a source environment to a wire environment via `mapDualAddress`. -/
-def mapDualEnv (heapAddr ramAddr : Nat → F) (env : MutEnvironment F Nat) : MutEnvironment F :=
+def mapDualEnv [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F) (env : MutEnvironment F Nat) :
+    MutEnvironment F :=
   env.map fun p => (p.1, mapDualAddress heapAddr ramAddr p.2)
 
-@[simp] theorem mapDualEnv_append (heapAddr ramAddr : Nat → F)
+@[simp] theorem mapDualEnv_append [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F)
     (l₁ l₂ : MutEnvironment F Nat) :
     mapDualEnv heapAddr ramAddr (l₁ ++ l₂) =
       mapDualEnv heapAddr ramAddr l₁ ++ mapDualEnv heapAddr ramAddr l₂ :=
   List.map_append
 
-theorem mapDualEnv_find (heapAddr ramAddr : Nat → F) {env : MutEnvironment F Nat}
-    {name : String} {v : MutSourceValue F}
+theorem mapDualEnv_find [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F)
+    {env : MutEnvironment F Nat} {name : String} {v : MutSourceValue F}
     (hf : env.find? (·.1 == name) = some (name, v)) :
     (mapDualEnv heapAddr ramAddr env).find? (·.1 == name) =
       some (name, mapDualAddress heapAddr ramAddr v) := by
@@ -8985,8 +11364,8 @@ theorem mapDualEnv_find (heapAddr ramAddr : Nat → F) {env : MutEnvironment F N
         exact ⟨rfl, rfl⟩
 
 mutual
-  theorem mapDualAddress_pattern_bindings [DecidableEq F] (heapAddr ramAddr : Nat → F)
-      (pat : MutPattern F) (v : MutSourceValue F) :
+  theorem mapDualAddress_pattern_bindings [NatCast F] [Zero F] [DecidableEq F]
+      (heapAddr ramAddr : Nat → F) (pat : MutPattern F) (v : MutSourceValue F) :
       (∀ bs, pat.bindings v = some bs →
         pat.bindings (mapDualAddress heapAddr ramAddr v) = some (mapDualEnv heapAddr ramAddr bs)) ∧
       (pat.bindings v = none → pat.bindings (mapDualAddress heapAddr ramAddr v) = none) := by
@@ -9004,14 +11383,14 @@ mutual
         | field x =>
             simp only [mapDualAddress, MutPattern.bindings]
             by_cases hx : lit = x <;> simp [hx, mapDualEnv]
-        | tuple | ptr | mutPtr | construct =>
+        | tuple | ptr | mutPtr | mutSlice | construct =>
             simp [mapDualAddress, MutPattern.bindings]
     | tuple pats =>
         cases v with
         | tuple xs =>
             simpa only [mapDualAddress, MutPattern.bindings] using
               mapDualAddress_pattern_bindingsList heapAddr ramAddr pats xs
-        | field | ptr | mutPtr | construct =>
+        | field | ptr | mutPtr | mutSlice | construct =>
             simp [mapDualAddress, MutPattern.bindings]
     | construct name ctor pats =>
         cases v with
@@ -9020,12 +11399,12 @@ mutual
             split
             · exact mapDualAddress_pattern_bindingsList heapAddr ramAddr pats xs
             · simp
-        | field | tuple | ptr | mutPtr =>
+        | field | tuple | ptr | mutPtr | mutSlice =>
             simp [mapDualAddress, MutPattern.bindings]
   termination_by sizeOf pat
 
-  theorem mapDualAddress_pattern_bindingsList [DecidableEq F] (heapAddr ramAddr : Nat → F)
-      (pats : List (MutPattern F)) (vs : List (MutSourceValue F)) :
+  theorem mapDualAddress_pattern_bindingsList [NatCast F] [Zero F] [DecidableEq F]
+      (heapAddr ramAddr : Nat → F) (pats : List (MutPattern F)) (vs : List (MutSourceValue F)) :
       (∀ bs, MutPattern.bindingsList pats vs = some bs →
         MutPattern.bindingsList pats (vs.map (mapDualAddress heapAddr ramAddr)) =
           some (mapDualEnv heapAddr ramAddr bs)) ∧
@@ -9114,6 +11493,50 @@ mutual
         (tsLt : prevTs < t') :
         TimedEvalExpr program locals (.write ptrExpr valExpr) before t rts
           (.tuple []) (after.1, ram') (t' + 1) (rts'.set addr t')
+    | allocSlice {len : Nat}
+        (init : TimedEvalExpr program locals initExpr before t rts initVal mid tm rtsm)
+        (lenE : TimedEvalExpr program locals lenExpr mid tm rtsm (.field (len : F)) (midHeap, midRam) t' rts')
+        (lenBound : len < sliceBound) :
+        TimedEvalExpr program locals (.allocSlice initExpr lenExpr) before t rts
+          (.mutSlice initVal.type (if len = 0 then 0 else midRam.length) len)
+          (midHeap, midRam ++ List.replicate len initVal)
+          (t' + len) (rts' ++ (List.range len).map (fun k => t' + k))
+    | sliceLen {target : MutTy} {base len : Nat}
+        (slice : TimedEvalExpr program locals sliceExpr before t rts (.mutSlice target base len) after t' rts') :
+        TimedEvalExpr program locals (.sliceLen sliceExpr) before t rts (.field (len : F)) after t' rts'
+    | sliceRead {target : MutTy} {base len idx prevTs : Nat}
+        (slice : TimedEvalExpr program locals sliceExpr before t rts (.mutSlice target base len) mid tm rtsm)
+        (index : TimedEvalExpr program locals idxExpr mid tm rtsm (.field (idx : F)) after t' rts')
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (loaded : after.2[base + idx]? = some result)
+        (typed : result.type = target)
+        (tsAt : rts'[base + idx]? = some prevTs)
+        (tsLt : prevTs < t') :
+        TimedEvalExpr program locals (.sliceRead sliceExpr idxExpr) before t rts
+          result after (t' + 1) (rts'.set (base + idx) t')
+    | sliceWrite {target : MutTy} {base len idx prevTs : Nat} {existing : MutSourceValue F}
+        (slice : TimedEvalExpr program locals sliceExpr before t rts (.mutSlice target base len) mid1 t1 rts1)
+        (index : TimedEvalExpr program locals idxExpr mid1 t1 rts1 (.field (idx : F)) mid2 t2 rts2)
+        (value : TimedEvalExpr program locals valExpr mid2 t2 rts2 val after t' rts')
+        (idxBound : idx < sliceBound)
+        (inBounds : idx < len)
+        (cell : after.2[base + idx]? = some existing)
+        (existingTyped : existing.type = target)
+        (valueTyped : val.type = target)
+        (tsAt : rts'[base + idx]? = some prevTs)
+        (tsLt : prevTs < t') :
+        TimedEvalExpr program locals (.sliceWrite sliceExpr idxExpr valExpr) before t rts
+          (.tuple []) (after.1, after.2.set (base + idx) val) (t' + 1) (rts'.set (base + idx) t')
+    | sliceSub {target : MutTy} {base len start newLen : Nat}
+        (slice : TimedEvalExpr program locals sliceExpr before t rts (.mutSlice target base len) mid1 t1 rts1)
+        (startE : TimedEvalExpr program locals startExpr mid1 t1 rts1 (.field (start : F)) mid2 t2 rts2)
+        (lenE : TimedEvalExpr program locals lenExpr mid2 t2 rts2 (.field (newLen : F)) after t' rts')
+        (startBound : start < sliceBound)
+        (lenBound : newLen < sliceBound)
+        (inBounds : start + newLen ≤ len) :
+        TimedEvalExpr program locals (.sliceSub sliceExpr startExpr lenExpr) before t rts
+          (.mutSlice target (if newLen = 0 then 0 else base + start) newLen) after t' rts'
     | hint (key : TimedEvalExpr program locals keyExpr before t rts keyValue after t' rts')
         {value : MutConstant F} (typed : value.WellTyped program.enums type) :
         TimedEvalExpr program locals (.hint type keyExpr channel) before t rts value.toValue after t' rts'
@@ -9174,18 +11597,29 @@ theorem ExactEvalExpr.store_mono [Field F] [DecidableEq F] {program : MutProgram
     {locals : MutEnvironment F Nat} {expr : MutExpr F} {before after : MutStore F}
     {result : MutSourceValue F}
     (h : ExactEvalExpr program locals expr before result after) :
-    before.1 <+: after.1 ∧ before.2.length ≤ after.2.length := by
+    before.1 <+: after.1 ∧ MutRam.TypePreserving before.2 after.2 := by
   induction h using ExactEvalExpr.rec
-    (motive_2 := fun _ _ b _ a _ => b.1 <+: a.1 ∧ b.2.length ≤ a.2.length)
-    (motive_3 := fun _ _ b _ a _ => b.1 <+: a.1 ∧ b.2.length ≤ a.2.length) with
-  | literal | var | nil => exact ⟨List.prefix_refl _, le_rfl⟩
+    (motive_2 := fun _ _ b _ a _ => b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2)
+    (motive_3 := fun _ _ b _ a _ => b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2) with
+  | literal | var | nil => exact ⟨List.prefix_refl _, MutRam.TypePreserving.refl _⟩
   | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | read _ _ ih
-  | hint _ _ ih | neg _ _ ih | intro _ _ ih => exact ih
+  | sliceLen _ ih | hint _ _ ih | neg _ _ ih | intro _ _ ih => exact ih
   | store _ ih => exact ⟨ih.1.trans ⟨[_], rfl⟩, ih.2⟩
-  | alloc _ ih => exact ⟨ih.1, ih.2.trans (by simp)⟩
+  | alloc _ ih => exact ⟨ih.1, ih.2.trans (MutRam.TypePreserving.append_singleton _ _)⟩
   | write _ _ hw pIH vIH =>
-      obtain ⟨_, _, _, _, _, _, _, rfl⟩ := writeRam_ok hw
-      exact ⟨pIH.1.trans vIH.1, pIH.2.trans (by simpa using vIH.2)⟩
+      obtain ⟨_, _, _, _, hget, holdTy, hnewTy, rfl⟩ := writeRam_ok hw
+      exact ⟨pIH.1.trans vIH.1,
+        (pIH.2.trans vIH.2).trans (MutRam.TypePreserving.set_same_type hget (hnewTy.trans holdTy.symm))⟩
+  | allocSlice _ _ _ h1 h2 =>
+      exact ⟨h1.1.trans h2.1,
+        (h1.2.trans h2.2).trans (MutRam.TypePreserving.append_replicate _ _ _)⟩
+  | sliceRead _ _ _ _ _ _ h1 h2 => exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+  | sliceWrite _ _ _ _ _ hcell hexTy hvalTy h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1,
+        ((h1.2.trans h2.2).trans h3.2).trans
+          (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm))⟩
+  | sliceSub _ _ _ _ _ _ h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1, (h1.2.trans h2.2).trans h3.2⟩
   | letValue _ _ _ h1 h2 | binary _ _ _ h1 h2 | assertEq _ _ _ h1 h2
   | ptrEq _ _ _ _ h1 h2 | mutPtrEq _ _ _ _ h1 h2 | call _ _ h1 h2
   | matchValue _ _ _ h1 h2 | cons _ _ h1 h2 =>
@@ -9210,6 +11644,12 @@ theorem TimedEvalExpr.toExact [Field F] [DecidableEq F] {program : MutProgram F}
   | alloc _ ih => exact .alloc ih
   | read _ hr _ _ ih => exact .read ih hr
   | write _ _ _ hw _ _ h1 h2 => exact .write h1 h2 hw
+  | allocSlice _ _ hb h1 h2 => exact .allocSlice h1 h2 hb
+  | sliceLen _ ih => exact .sliceLen ih
+  | sliceRead _ _ hb hin hget hty _ _ h1 h2 => exact .sliceRead h1 h2 hb hin hget hty
+  | sliceWrite _ _ _ hb hin hcell hex hval _ _ h1 h2 h3 =>
+      exact .sliceWrite h1 h2 h3 hb hin hcell hex hval
+  | sliceSub _ _ _ hsb hlb hin h1 h2 h3 => exact .sliceSub h1 h2 h3 hsb hlb hin
   | hint _ ht ih => exact .hint ih ht
   | neg _ hn ih => exact .neg ih hn
   | binary _ _ ho h1 h2 => exact .binary h1 h2 ho
@@ -9236,19 +11676,37 @@ theorem TimedEvalExpr.mono [Field F] [DecidableEq F] {program : MutProgram F}
     {locals : MutEnvironment F Nat} {expr : MutExpr F} {before after : MutStore F}
     {t t' : Nat} {rts rts' : List Nat} {result : MutSourceValue F}
     (h : TimedEvalExpr program locals expr before t rts result after t' rts') :
-    t ≤ t' ∧ before.1 <+: after.1 ∧ before.2.length ≤ after.2.length := by
+    t ≤ t' ∧ before.1 <+: after.1 ∧ MutRam.TypePreserving before.2 after.2 := by
   induction h using TimedEvalExpr.rec
-    (motive_2 := fun _ _ b t _ _ a t' _ _ => t ≤ t' ∧ b.1 <+: a.1 ∧ b.2.length ≤ a.2.length)
-    (motive_3 := fun _ _ b t _ _ a t' _ _ => t ≤ t' ∧ b.1 <+: a.1 ∧ b.2.length ≤ a.2.length) with
-  | literal | var | nil => exact ⟨le_rfl, List.prefix_refl _, le_rfl⟩
-  | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | hint _ _ ih | neg _ _ ih => exact ih
+    (motive_2 := fun _ _ b t _ _ a t' _ _ =>
+      t ≤ t' ∧ b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2)
+    (motive_3 := fun _ _ b t _ _ a t' _ _ =>
+      t ≤ t' ∧ b.1 <+: a.1 ∧ MutRam.TypePreserving b.2 a.2) with
+  | literal | var | nil => exact ⟨le_rfl, List.prefix_refl _, MutRam.TypePreserving.refl _⟩
+  | tuple _ ih | construct _ ih | project _ _ ih | load _ _ ih | sliceLen _ ih
+  | hint _ _ ih | neg _ _ ih => exact ih
   | store _ ih => exact ⟨ih.1, ih.2.1.trans ⟨[_], rfl⟩, ih.2.2⟩
-  | alloc _ ih => exact ⟨Nat.le_succ_of_le ih.1, ih.2.1, ih.2.2.trans (by simp)⟩
+  | alloc _ ih =>
+      exact ⟨Nat.le_succ_of_le ih.1, ih.2.1, ih.2.2.trans (MutRam.TypePreserving.append_singleton _ _)⟩
   | read _ _ _ _ ih => exact ⟨Nat.le_succ_of_le ih.1, ih.2.1, ih.2.2⟩
   | write _ _ _ hw _ _ h1 h2 =>
-      obtain ⟨_, _, _, _, _, _, _, rfl⟩ := writeRam_ok hw
+      obtain ⟨_, _, _, _, hget, holdTy, hnewTy, rfl⟩ := writeRam_ok hw
       exact ⟨Nat.le_succ_of_le (h1.1.trans h2.1), h1.2.1.trans h2.2.1,
-        h1.2.2.trans (by simpa using h2.2.2)⟩
+        (h1.2.2.trans h2.2.2).trans
+          (MutRam.TypePreserving.set_same_type hget (hnewTy.trans holdTy.symm))⟩
+  | allocSlice _ _ _ h1 h2 =>
+      exact ⟨Nat.le_trans (h1.1.trans h2.1) (Nat.le_add_right _ _), h1.2.1.trans h2.2.1,
+        (h1.2.2.trans h2.2.2).trans (MutRam.TypePreserving.append_replicate _ _ _)⟩
+  | sliceRead _ _ _ _ _ _ _ _ h1 h2 =>
+      exact ⟨Nat.le_succ_of_le (h1.1.trans h2.1), h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+  | sliceWrite _ _ _ _ _ hcell hexTy hvalTy _ _ h1 h2 h3 =>
+      exact ⟨Nat.le_succ_of_le ((h1.1.trans h2.1).trans h3.1),
+        (h1.2.1.trans h2.2.1).trans h3.2.1,
+        ((h1.2.2.trans h2.2.2).trans h3.2.2).trans
+          (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm))⟩
+  | sliceSub _ _ _ _ _ _ h1 h2 h3 =>
+      exact ⟨(h1.1.trans h2.1).trans h3.1, (h1.2.1.trans h2.2.1).trans h3.2.1,
+        (h1.2.2.trans h2.2.2).trans h3.2.2⟩
   | letValue _ _ _ h1 h2 | binary _ _ _ h1 h2 | assertEq _ _ _ h1 h2
   | ptrEq _ _ _ _ h1 h2 | mutPtrEq _ _ _ _ h1 h2 | call _ _ h1 h2
   | matchValue _ _ _ h1 h2 | cons _ _ h1 h2 =>
@@ -9257,25 +11715,25 @@ theorem TimedEvalExpr.mono [Field F] [DecidableEq F] {program : MutProgram F}
       cases he with
       | intro _ body =>
           have hm := ExactEvalExpr.store_mono body
-          exact ⟨le_rfl, hm.1, le_rfl⟩
+          exact ⟨le_rfl, hm.1, MutRam.TypePreserving.refl _⟩
   | mutable _ _ _ ih => exact ⟨Nat.le_of_succ_le ih.1, ih.2.1, ih.2.2⟩
 
 theorem TimedEvalArgs.mono [Field F] [DecidableEq F] {program : MutProgram F}
     {locals : MutEnvironment F Nat} {exprs : List (MutExpr F)} {before after : MutStore F}
     {t t' : Nat} {rts rts' : List Nat} {vals : List (MutSourceValue F)}
     (h : TimedEvalArgs program locals exprs before t rts vals after t' rts') :
-    t ≤ t' ∧ before.1 <+: after.1 ∧ before.2.length ≤ after.2.length :=
+    t ≤ t' ∧ before.1 <+: after.1 ∧ MutRam.TypePreserving before.2 after.2 :=
   (TimedEvalExpr.tuple h).mono
 
 theorem TimedEvalFn.mono [Field F] [DecidableEq F] {program : MutProgram F}
     {name : String} {args : List (MutSourceValue F)} {before after : MutStore F}
     {t t' : Nat} {rts rts' : List Nat} {result : MutSourceValue F}
     (h : TimedEvalFn program name args before t rts result after t' rts') :
-    t ≤ t' ∧ before.1 <+: after.1 ∧ before.2.length ≤ after.2.length := by
+    t ≤ t' ∧ before.1 <+: after.1 ∧ MutRam.TypePreserving before.2 after.2 := by
   cases h with
   | pure _ he =>
       cases he with
-      | intro _ body => exact ⟨le_rfl, (ExactEvalExpr.store_mono body).1, le_rfl⟩
+      | intro _ body => exact ⟨le_rfl, (ExactEvalExpr.store_mono body).1, MutRam.TypePreserving.refl _⟩
   | mutable _ _ body =>
       have hm := body.mono
       exact ⟨Nat.le_of_succ_le hm.1, hm.2.1, hm.2.2⟩
@@ -9360,6 +11818,59 @@ private theorem exactEvalExpr_toTimed_aux [Field F] [DecidableEq F] {program : M
       rcases List.mem_or_eq_of_mem_set hx with hx | rfl
       · exact Nat.lt_succ_of_lt (hlt'' x hx)
       · exact Nat.lt_succ_self _
+  | @allocSlice _ _ _ _ _ _ _ _ len _ _ hlenB ih1 ih2 =>
+      intro t rts hl hlt
+      obtain ⟨tm, rtsm, h1, hle1, hlm, hltm⟩ := ih1 t rts hl hlt
+      obtain ⟨t', rts', h2, hle2, hl', hlt''⟩ := ih2 tm rtsm hlm hltm
+      refine ⟨t' + len, rts' ++ (List.range len).map (fun k => t' + k),
+        .allocSlice h1 h2 hlenB, by omega, by simp [hl'], ?_⟩
+      intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · have := hlt'' x hx; omega
+      · obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hx
+        rw [List.mem_range] at hk
+        omega
+  | sliceLen _ ih =>
+      intro t rts hl hlt
+      obtain ⟨t', rts', he, hle, hl', hlt''⟩ := ih t rts hl hlt
+      exact ⟨t', rts', .sliceLen he, hle, hl', hlt''⟩
+  | @sliceRead _ _ _ _ _ _ _ target base len idx _ _ hidxB hIn hget hty ih1 ih2 =>
+      intro t rts hl hlt
+      obtain ⟨tm, rtsm, h1, hle1, hlm, hltm⟩ := ih1 t rts hl hlt
+      obtain ⟨t', rts', h2, hle2, hl', hlt''⟩ := ih2 tm rtsm hlm hltm
+      have hidx : base + idx < rts'.length := by
+        rw [hl']; exact (List.getElem?_eq_some_iff.mp hget).1
+      have htsAt : rts'[base + idx]? = some rts'[base + idx] := List.getElem?_eq_getElem hidx
+      have hprevLt : rts'[base + idx] < t' := hlt'' _ (List.getElem_mem hidx)
+      refine ⟨t' + 1, rts'.set (base + idx) t',
+        .sliceRead h1 h2 hidxB hIn hget hty htsAt hprevLt,
+        by omega, by simp [hl'], ?_⟩
+      intro x hx
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact Nat.lt_succ_of_lt (hlt'' x hx)
+      · exact Nat.lt_succ_self _
+  | @sliceWrite _ _ _ _ _ _ _ _ _ target base len idx _ _ _ _ hidxB hIn hcell hexTy hvalTy ih1 ih2 ih3 =>
+      intro t rts hl hlt
+      obtain ⟨t1, rts1, h1, hle1, hl1, hlt1⟩ := ih1 t rts hl hlt
+      obtain ⟨t2, rts2, h2, hle2, hl2, hlt2⟩ := ih2 t1 rts1 hl1 hlt1
+      obtain ⟨t', rts', h3, hle3, hl', hlt''⟩ := ih3 t2 rts2 hl2 hlt2
+      have hidx : base + idx < rts'.length := by
+        rw [hl']; exact (List.getElem?_eq_some_iff.mp hcell).1
+      have htsAt : rts'[base + idx]? = some rts'[base + idx] := List.getElem?_eq_getElem hidx
+      have hprevLt : rts'[base + idx] < t' := hlt'' _ (List.getElem_mem hidx)
+      refine ⟨t' + 1, rts'.set (base + idx) t',
+        .sliceWrite h1 h2 h3 hidxB hIn hcell hexTy hvalTy htsAt hprevLt,
+        by omega, by simp [hl'], ?_⟩
+      intro x hx
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact Nat.lt_succ_of_lt (hlt'' x hx)
+      · exact Nat.lt_succ_self _
+  | sliceSub _ _ _ hstB hnlB hIn ih1 ih2 ih3 =>
+      intro t rts hl hlt
+      obtain ⟨t1, rts1, h1, hle1, hl1, hlt1⟩ := ih1 t rts hl hlt
+      obtain ⟨t2, rts2, h2, hle2, hl2, hlt2⟩ := ih2 t1 rts1 hl1 hlt1
+      obtain ⟨t', rts', h3, hle3, hl', hlt''⟩ := ih3 t2 rts2 hl2 hlt2
+      exact ⟨t', rts', .sliceSub h1 h2 h3 hstB hnlB hIn, by omega, hl', hlt''⟩
   | hint _ ht ih =>
       intro t rts hl hlt
       obtain ⟨t', rts', he, hle, hl', hlt''⟩ := ih t rts hl hlt
@@ -9487,13 +11998,479 @@ theorem ExactEvalFn.toTimed [Field F] [DecidableEq F] {program : MutProgram F}
         subst hramEq
         exact ⟨t, rts, .pure hsig (.intro hprep hbody), le_rfl, hlen, hlt⟩
 
-/-- Context bundling ROM encoding, address injectivity, and target predicates on emitted
-sends and RAM operations for witness construction (`lowerExpr_complete` / `lowerFunction_complete`). -/
+/-! ### Semantic Slice Validity Invariant (`ValueSlicesValid`) -/
+
+/-- Every `MutSlice` inside a source value has `len < sliceBound` and all `len`
+contiguous cells `[base, base + len)` live in `ram` with element type `target`. -/
+def ValueSlicesValid (ram : MutRam F) : MutSourceValue F → Prop
+  | .field _ | .ptr _ _ | .mutPtr _ _ => True
+  | .mutSlice target base len =>
+      len < sliceBound ∧
+      ∀ k < len, (ram[base + k]?).map MutValue.type = some target
+  | .tuple items | .construct _ _ items => ∀ v ∈ items, ValueSlicesValid ram v
+termination_by v => sizeOf v
+
+@[simp] theorem valueSlicesValid_field (ram : MutRam F) (x : F) :
+    ValueSlicesValid ram (.field x) = True := by rw [ValueSlicesValid]
+
+@[simp] theorem valueSlicesValid_ptr (ram : MutRam F) (ty : MutTy) (a : Nat) :
+    ValueSlicesValid ram (.ptr ty a) = True := by rw [ValueSlicesValid]
+
+@[simp] theorem valueSlicesValid_mutPtr (ram : MutRam F) (ty : MutTy) (a : Nat) :
+    ValueSlicesValid ram (.mutPtr ty a) = True := by rw [ValueSlicesValid]
+
+@[simp] theorem valueSlicesValid_mutSlice (ram : MutRam F) (target : MutTy) (base len : Nat) :
+    ValueSlicesValid ram (.mutSlice target base len) =
+      (len < sliceBound ∧ ∀ k < len, (ram[base + k]?).map MutValue.type = some target) := by
+  rw [ValueSlicesValid]
+
+@[simp] theorem valueSlicesValid_tuple (ram : MutRam F) (items : List (MutSourceValue F)) :
+    ValueSlicesValid ram (.tuple items) = (∀ v ∈ items, ValueSlicesValid ram v) := by
+  rw [ValueSlicesValid]
+
+@[simp] theorem valueSlicesValid_construct (ram : MutRam F) (en cn : String)
+    (items : List (MutSourceValue F)) :
+    ValueSlicesValid ram (.construct en cn items) = (∀ v ∈ items, ValueSlicesValid ram v) := by
+  rw [ValueSlicesValid]
+
+def EnvSlicesValid (ram : MutRam F) (env : MutEnvironment F Nat) : Prop :=
+  ∀ b ∈ env, ValueSlicesValid ram b.2
+
+def HeapSlicesValid (ram : MutRam F) (heap : MutHeap F) : Prop :=
+  ∀ v ∈ heap, ValueSlicesValid ram v
+
+def RamSlicesValid (ram₁ ram₂ : MutRam F) : Prop :=
+  ∀ v ∈ ram₂, ValueSlicesValid ram₁ v
+
+theorem ValueSlicesValid.mono {ram ram' : MutRam F} (h : MutRam.TypePreserving ram ram')
+    {v : MutSourceValue F} (hv : ValueSlicesValid ram v) : ValueSlicesValid ram' v :=
+  match v, hv with
+  | .field _, _ | .ptr _ _, _ | .mutPtr _ _, _ => by simp
+  | .mutSlice target base len, hv => by
+      simp only [valueSlicesValid_mutSlice] at hv ⊢
+      refine ⟨hv.1, fun k hk => ?_⟩
+      have hkR := hv.2 k hk
+      cases hget : ram[base + k]? with
+      | none => simp [hget] at hkR
+      | some cell =>
+          have hlt : base + k < ram.length := (List.getElem?_eq_some_iff.mp hget).1
+          rw [h.2 (base + k) hlt]
+          exact hkR
+  | .tuple items, hv => by
+      simp only [valueSlicesValid_tuple] at hv ⊢
+      intro x hx
+      exact ValueSlicesValid.mono h (hv x hx)
+  | .construct _ _ items, hv => by
+      simp only [valueSlicesValid_construct] at hv ⊢
+      intro x hx
+      exact ValueSlicesValid.mono h (hv x hx)
+termination_by sizeOf v
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hx; omega
+
+theorem EnvSlicesValid.mono {ram ram' : MutRam F} (h : MutRam.TypePreserving ram ram')
+    {env : MutEnvironment F Nat} (he : EnvSlicesValid ram env) : EnvSlicesValid ram' env :=
+  fun b hb => (he b hb).mono h
+
+theorem HeapSlicesValid.mono {ram ram' : MutRam F} (h : MutRam.TypePreserving ram ram')
+    {heap : MutHeap F} (hh : HeapSlicesValid ram heap) : HeapSlicesValid ram' heap :=
+  fun v hv => (hh v hv).mono h
+
+theorem RamSlicesValid.mono {ram ram' : MutRam F} (h : MutRam.TypePreserving ram ram')
+    {cells : MutRam F} (hr : RamSlicesValid ram cells) : RamSlicesValid ram' cells :=
+  fun v hv => (hr v hv).mono h
+
+@[simp] theorem envSlicesValid_append {ram : MutRam F} {l₁ l₂ : MutEnvironment F Nat} :
+    EnvSlicesValid ram (l₁ ++ l₂) ↔ EnvSlicesValid ram l₁ ∧ EnvSlicesValid ram l₂ := by
+  simp [EnvSlicesValid, or_imp, forall_and]
+
+theorem ValueSlicesValid.of_constant (ram : MutRam F) (c : MutConstant F) :
+    ValueSlicesValid ram c.toValue := by
+  cases c with
+  | field _ => simp [MutConstant.toValue, MutValue.mapAddress]
+  | ptr _ e | mutPtr _ e | mutSlice _ e _ => exact Empty.elim e
+  | tuple xs =>
+      simp only [MutConstant.toValue, MutValue.mapAddress, valueSlicesValid_tuple]
+      intro v hv
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hv
+      exact ValueSlicesValid.of_constant ram x
+  | construct _ _ xs =>
+      simp only [MutConstant.toValue, MutValue.mapAddress, valueSlicesValid_construct]
+      intro v hv
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hv
+      exact ValueSlicesValid.of_constant ram x
+termination_by sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hx; omega
+
+theorem ValueSlicesValid.of_pointerFree {ram : MutRam F} {v : MutSourceValue F}
+    (hpf : v.pointerFree = true) : ValueSlicesValid ram v :=
+  match v, hpf with
+  | .field _, _ | .ptr _ _, _ | .mutPtr _ _, _ => by simp
+  | .mutSlice _ _ _, hpf => by simp [MutValue.pointerFree] at hpf
+  | .tuple xs, hpf => by
+      simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def,
+        id_eq] at hpf
+      simp only [valueSlicesValid_tuple]
+      intro x hx
+      exact ValueSlicesValid.of_pointerFree (hpf x hx)
+  | .construct _ _ xs, hpf => by
+      simp only [MutValue.pointerFree, List.all_map, List.all_eq_true, Function.comp_def,
+        id_eq] at hpf
+      simp only [valueSlicesValid_construct]
+      intro x hx
+      exact ValueSlicesValid.of_pointerFree (hpf x hx)
+termination_by sizeOf v
+decreasing_by
+  all_goals simp_wf
+  all_goals have := List.sizeOf_lt_of_mem hx; omega
+
+mutual
+  theorem ValueSlicesValid.pattern_bindings [DecidableEq F] {ram : MutRam F}
+      {pat : MutPattern F} {v : MutSourceValue F} {bs : MutEnvironment F Nat}
+      (hv : ValueSlicesValid ram v) (hm : pat.bindings v = some bs) :
+      EnvSlicesValid ram bs := by
+    cases pat with
+    | wildcard =>
+        simp only [MutPattern.bindings, Option.some.injEq] at hm
+        subst bs; intro _ h; cases h
+    | bind name =>
+        simp only [MutPattern.bindings, Option.some.injEq] at hm
+        subst bs; simpa [EnvSlicesValid] using hv
+    | literal lit =>
+        cases v with
+        | field x =>
+            simp only [MutPattern.bindings] at hm
+            split at hm
+            · simp only [Option.some.injEq] at hm; subst bs; intro _ h; cases h
+            · cases hm
+        | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+            simp [MutPattern.bindings] at hm
+    | tuple pats =>
+        cases v with
+        | tuple xs =>
+            exact ValueSlicesValid.pattern_bindingsList (by simpa using hv)
+              (by simpa [MutPattern.bindings] using hm)
+        | field _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+            simp [MutPattern.bindings] at hm
+    | construct name ctor pats =>
+        cases v with
+        | construct en cn xs =>
+            simp only [MutPattern.bindings] at hm
+            split at hm
+            · exact ValueSlicesValid.pattern_bindingsList (by simpa using hv) hm
+            · cases hm
+        | field _ | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ =>
+            simp [MutPattern.bindings] at hm
+  termination_by sizeOf pat
+
+  theorem ValueSlicesValid.pattern_bindingsList [DecidableEq F] {ram : MutRam F}
+      {pats : List (MutPattern F)} {vs : List (MutSourceValue F)} {bs : MutEnvironment F Nat}
+      (hvs : ∀ v ∈ vs, ValueSlicesValid ram v) (hm : MutPattern.bindingsList pats vs = some bs) :
+      EnvSlicesValid ram bs := by
+    cases pats with
+    | nil =>
+        cases vs with
+        | nil =>
+            simp only [MutPattern.bindingsList, Option.some.injEq] at hm
+            subst bs; intro _ h; cases h
+        | cons => simp [MutPattern.bindingsList] at hm
+    | cons pat pats =>
+        cases vs with
+        | nil => simp [MutPattern.bindingsList] at hm
+        | cons v vs =>
+            simp only [MutPattern.bindingsList] at hm
+            obtain ⟨b1, hb1, r1⟩ := Option.bind_eq_some_iff.mp hm
+            obtain ⟨b2, hb2, fin⟩ := Option.bind_eq_some_iff.mp r1
+            simp only [Option.pure_def, Option.some.injEq] at fin
+            subst bs
+            exact envSlicesValid_append.mpr
+              ⟨ValueSlicesValid.pattern_bindings (hvs v (by simp)) hb1,
+               ValueSlicesValid.pattern_bindingsList (fun x hx => hvs x (by simp [hx])) hb2⟩
+  termination_by sizeOf pats
+end
+
+theorem ValueSlicesValid.of_selectArm [DecidableEq F] {ram : MutRam F}
+    {v : MutSourceValue F} {arms : List (MutPattern F × MutExpr F)}
+    {bs : MutEnvironment F Nat} {body : MutExpr F}
+    (hv : ValueSlicesValid ram v) (hsel : selectArm v arms = some (bs, body)) :
+    EnvSlicesValid ram bs := by
+  induction arms with
+  | nil => simp [selectArm] at hsel
+  | cons arm rest ih =>
+      rcases arm with ⟨pat, armBody⟩
+      simp only [selectArm] at hsel
+      cases hm : pat.bindings v with
+      | some bs' =>
+          simp only [hm, Option.some.injEq, Prod.mk.injEq] at hsel
+          rcases hsel with ⟨rfl, rfl⟩
+          exact ValueSlicesValid.pattern_bindings hv hm
+      | none =>
+          simp only [hm] at hsel
+          exact ih hsel
+
+private theorem projectValue_ok_mem {v result : MutValue F A} {index : Nat}
+    (h : projectValue v index = .ok result) :
+    ∃ items, v = .tuple items ∧ result ∈ items := by
+  cases v with
+  | tuple items =>
+      simp only [projectValue] at h
+      cases hget : items[index]? with
+      | none => simp [hget] at h
+      | some item =>
+          simp only [hget, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          exact ⟨items, rfl, List.mem_of_getElem? hget⟩
+  | field _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+      simp [projectValue] at h
+
+private theorem evalNeg_ok_field [Field F] {v result : MutValue F A}
+    (h : evalNeg v = .ok result) : ∃ x, result = .field x := by
+  cases v with
+  | field x =>
+      simp only [evalNeg, Except.ok.injEq] at h
+      exact ⟨-x, h.symm⟩
+  | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+      simp [evalNeg] at h
+
+private theorem evalBinOp_ok_field [Field F] [DecidableEq F] {op : Aiur.BinOp}
+    {l r result : MutValue F A} (h : evalBinOp op l r = .ok result) :
+    ∃ x, result = .field x := by
+  cases l with
+  | field x =>
+      cases r with
+      | field y =>
+          cases op with
+          | add | sub | mul =>
+              simp only [evalBinOp, Except.ok.injEq] at h
+              exact ⟨_, h.symm⟩
+          | div =>
+              simp only [evalBinOp] at h
+              split at h
+              · cases h
+              · simp only [Except.ok.injEq] at h
+                exact ⟨_, h.symm⟩
+      | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+          simp [evalBinOp] at h
+  | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
+      simp [evalBinOp] at h
+
+theorem exactEvalExpr_preserves_slicesValid [Field F] [DecidableEq F] {program : MutProgram F}
+    {locals : MutEnvironment F Nat} {expr : MutExpr F} {before after : MutStore F}
+    {result : MutSourceValue F}
+    (heval : ExactEvalExpr program locals expr before result after)
+    (hEnv : EnvSlicesValid before.2 locals)
+    (hHeap : HeapSlicesValid before.2 before.1)
+    (hRam : RamSlicesValid before.2 before.2) :
+    MutRam.TypePreserving before.2 after.2 ∧
+    ValueSlicesValid after.2 result ∧
+    HeapSlicesValid after.2 after.1 ∧
+    RamSlicesValid after.2 after.2 := by
+  revert hEnv hHeap hRam
+  induction heval using ExactEvalExpr.rec
+    (motive_2 := fun locals _ before vals after _ =>
+      EnvSlicesValid before.2 locals → HeapSlicesValid before.2 before.1 →
+      RamSlicesValid before.2 before.2 →
+      MutRam.TypePreserving before.2 after.2 ∧
+      (∀ v ∈ vals, ValueSlicesValid after.2 v) ∧
+      HeapSlicesValid after.2 after.1 ∧
+      RamSlicesValid after.2 after.2)
+    (motive_3 := fun _ args before res after _ =>
+      (∀ a ∈ args, ValueSlicesValid before.2 a) → HeapSlicesValid before.2 before.1 →
+      RamSlicesValid before.2 before.2 →
+      MutRam.TypePreserving before.2 after.2 ∧
+      ValueSlicesValid after.2 res ∧
+      HeapSlicesValid after.2 after.1 ∧
+      RamSlicesValid after.2 after.2) with
+  | literal =>
+      intro _ hH hR
+      exact ⟨MutRam.TypePreserving.refl _, by simp, hH, hR⟩
+  | var hf =>
+      intro hE hH hR
+      exact ⟨MutRam.TypePreserving.refl _, hE _ (List.mem_of_find?_eq_some hf), hH, hR⟩
+  | tuple _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, hVs, hH', hR'⟩ := ih hE hH hR
+      exact ⟨hTP, by simpa using hVs, hH', hR'⟩
+  | construct _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, hVs, hH', hR'⟩ := ih hE hH hR
+      exact ⟨hTP, by simpa using hVs, hH', hR'⟩
+  | project _ hp ih =>
+      intro hE hH hR
+      obtain ⟨hTP, hV, hH', hR'⟩ := ih hE hH hR
+      obtain ⟨items, rfl, hmem⟩ := projectValue_ok_mem hp
+      simp only [valueSlicesValid_tuple] at hV
+      exact ⟨hTP, hV _ hmem, hH', hR'⟩
+  | letValue _ hm _ ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, hV1, hH1, hR1⟩ := ih1 hE hH hR
+      have hE' := envSlicesValid_append.mpr
+        ⟨ValueSlicesValid.pattern_bindings hV1 hm, hE.mono hTP1⟩
+      obtain ⟨hTP2, hV2, hH2, hR2⟩ := ih2 hE' hH1 hR1
+      exact ⟨hTP1.trans hTP2, hV2, hH2, hR2⟩
+  | store _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, hV, hH', hR'⟩ := ih hE hH hR
+      refine ⟨hTP, by simp, ?_, hR'⟩
+      intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact hH' x hx
+      · simp only [List.mem_singleton] at hx; subst hx; exact hV
+  | load _ hload ih =>
+      intro hE hH hR
+      obtain ⟨hTP, _, hH', hR'⟩ := ih hE hH hR
+      obtain ⟨_, _, _, hget, _⟩ := loadValue_ok hload
+      exact ⟨hTP, hH' _ (List.mem_of_getElem? hget), hH', hR'⟩
+  | alloc _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, hV, hH', hR'⟩ := ih hE hH hR
+      refine ⟨hTP.trans (MutRam.TypePreserving.append_singleton _ _), by simp,
+        hH'.mono (MutRam.TypePreserving.append_singleton _ _), ?_⟩
+      intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact (hR' x hx).mono (MutRam.TypePreserving.append_singleton _ _)
+      · simp only [List.mem_singleton] at hx; subst hx
+        exact hV.mono (MutRam.TypePreserving.append_singleton _ _)
+  | read _ hread ih =>
+      intro hE hH hR
+      obtain ⟨hTP, _, hH', hR'⟩ := ih hE hH hR
+      obtain ⟨_, _, _, hget, _⟩ := readRam_ok hread
+      exact ⟨hTP, hR' _ (List.mem_of_getElem? hget), hH', hR'⟩
+  | write _ _ hw ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, hV2, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      obtain ⟨_, _, _, _, hget, holdTy, hnewTy, rfl⟩ := writeRam_ok hw
+      have hTP' := MutRam.TypePreserving.set_same_type hget (hnewTy.trans holdTy.symm)
+      refine ⟨(hTP1.trans hTP2).trans hTP', by simp, hH2.mono hTP', ?_⟩
+      intro x hx
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact (hR2 x hx).mono hTP'
+      · exact hV2.mono hTP'
+  | allocSlice _ _ hlenB ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, hV1, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      refine ⟨(hTP1.trans hTP2).trans (MutRam.TypePreserving.append_replicate _ _ _), ?_,
+        hH2.mono (MutRam.TypePreserving.append_replicate _ _ _), ?_⟩
+      · simp only [valueSlicesValid_mutSlice]
+        refine ⟨hlenB, fun k hk => ?_⟩
+        have hne0 := Nat.ne_zero_of_lt hk
+        simp only [hne0, ↓reduceIte]
+        rw [List.getElem?_append_right (Nat.le_add_right _ _)]
+        simp [hk]
+      · intro x hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact (hR2 x hx).mono (MutRam.TypePreserving.append_replicate _ _ _)
+        · rcases List.mem_replicate.mp hx with ⟨_, rfl⟩
+          exact (hV1.mono hTP2).mono (MutRam.TypePreserving.append_replicate _ _ _)
+  | sliceLen _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, _, hH', hR'⟩ := ih hE hH hR
+      exact ⟨hTP, by simp, hH', hR'⟩
+  | sliceRead _ _ _ _ hget _ ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      exact ⟨hTP1.trans hTP2, hR2 _ (List.mem_of_getElem? hget), hH2, hR2⟩
+  | sliceWrite _ _ _ _ _ hcell hexTy hvalTy ih1 ih2 ih3 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      obtain ⟨hTP3, hV3, hH3, hR3⟩ := ih3 (hE.mono (hTP1.trans hTP2)) hH2 hR2
+      have hTP' := MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm)
+      refine ⟨((hTP1.trans hTP2).trans hTP3).trans hTP', by simp, hH3.mono hTP', ?_⟩
+      intro x hx
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact (hR3 x hx).mono hTP'
+      · exact hV3.mono hTP'
+  | sliceSub _ _ _ _ hnlB hIn ih1 ih2 ih3 =>
+      intro hE hH hR
+      obtain ⟨hTP1, hV1, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      obtain ⟨hTP3, _, hH3, hR3⟩ := ih3 (hE.mono (hTP1.trans hTP2)) hH2 hR2
+      have hSlice := hV1.mono (hTP2.trans hTP3)
+      simp only [valueSlicesValid_mutSlice] at hSlice
+      refine ⟨(hTP1.trans hTP2).trans hTP3, ?_, hH3, hR3⟩
+      simp only [valueSlicesValid_mutSlice]
+      refine ⟨hnlB, fun k hk => ?_⟩
+      have hne0 := Nat.ne_zero_of_lt hk
+      simp only [hne0, ↓reduceIte, Nat.add_assoc]
+      exact hSlice.2 (_ + k) (by omega)
+  | hint _ _ ih =>
+      intro hE hH hR
+      obtain ⟨hTP, _, hH', hR'⟩ := ih hE hH hR
+      exact ⟨hTP, ValueSlicesValid.of_constant _ _, hH', hR'⟩
+  | neg _ hneg ih =>
+      intro hE hH hR
+      obtain ⟨hTP, _, hH', hR'⟩ := ih hE hH hR
+      obtain ⟨x, rfl⟩ := evalNeg_ok_field hneg
+      exact ⟨hTP, by simp, hH', hR'⟩
+  | binary _ _ hcomp ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      obtain ⟨x, rfl⟩ := evalBinOp_ok_field hcomp
+      exact ⟨hTP1.trans hTP2, by simp, hH2, hR2⟩
+  | assertEq _ _ haeq ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      obtain ⟨_, _, rfl⟩ := evalAssertEq_ok.mp haeq
+      exact ⟨hTP1.trans hTP2, by simp, hH2, hR2⟩
+  | ptrEq _ _ _ _ ih1 ih2 | mutPtrEq _ _ _ _ ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, _, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, _, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      exact ⟨hTP1.trans hTP2, by simp, hH2, hR2⟩
+  | call _ _ ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, hVs, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, hRes, hH2, hR2⟩ := ih2 hVs hH1 hR1
+      exact ⟨hTP1.trans hTP2, hRes, hH2, hR2⟩
+  | matchValue _ hsel _ ih1 ih2 =>
+      intro hE hH hR
+      obtain ⟨hTP1, hV1, hH1, hR1⟩ := ih1 hE hH hR
+      have hE' := envSlicesValid_append.mpr
+        ⟨ValueSlicesValid.of_selectArm hV1 hsel, hE.mono hTP1⟩
+      obtain ⟨hTP2, hV2, hH2, hR2⟩ := ih2 hE' hH1 hR1
+      exact ⟨hTP1.trans hTP2, hV2, hH2, hR2⟩
+  | nil =>
+      rename_i _ hH hR
+      exact ⟨MutRam.TypePreserving.refl _, by simp, hH, hR⟩
+  | cons _ _ ih1 ih2 =>
+      rename_i hE hH hR
+      obtain ⟨hTP1, hV1, hH1, hR1⟩ := ih1 hE hH hR
+      obtain ⟨hTP2, hVs, hH2, hR2⟩ := ih2 (hE.mono hTP1) hH1 hR1
+      refine ⟨hTP1.trans hTP2, ?_, hH2, hR2⟩
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hV1.mono hTP2
+      · exact hVs x hx
+  | intro hprep _ ih =>
+      rename_i hArgs hH hR
+      rcases prepareCall_spec hprep with fnCase | mapCase
+      · obtain ⟨_, _, _, _, rfl, rfl⟩ := fnCase
+        refine ih (fun b hb => hArgs b.2 (List.of_mem_zip hb).2) hH hR
+      · obtain ⟨_, _, _, rfl, rfl⟩ := mapCase
+        refine ih (fun _ h => by cases h) hH hR
+
+/-- Context bundling ROM encoding, address injectivity, slice contiguity, and target predicates
+on emitted sends, RAM operations, and `<SLICE_INIT:w>` operations for witness construction
+(`lowerExpr_complete` / `lowerFunction_complete`). -/
 structure WitnessContext [Field F] [DecidableEq F] (program : MutProgram F) (rom : MutWireROM F)
-    (heapAddr ramAddr : Nat → F) (finalHeap : MutHeap F) (finalRamLen : Nat)
-    (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop) : Prop where
+    (heapAddr ramAddr : Nat → F) (finalHeap : MutHeap F) (finalRam : MutRam F)
+    (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
+    (sliceInitPred : SliceInitOpEval F → Prop) : Prop where
   heapInj : ∀ i < finalHeap.length, ∀ j < finalHeap.length, heapAddr i = heapAddr j → i = j
-  ramInj : ∀ i < finalRamLen, ∀ j < finalRamLen, ramAddr i = ramAddr j → i = j
+  ramInj : ∀ i < finalRam.length, ∀ j < finalRam.length, ramAddr i = ramAddr j → i = j
+  smallCast : OfflineRam.SmallCast F sliceBound
+  ramSliceContig : ∀ target base len,
+    (∀ k < len, (finalRam[base + k]?).map MutValue.type = some target) →
+    ∀ k < len, ramAddr (base + k) = ramAddr base + (k : F)
   heapInRom : ∀ i < finalHeap.length, ∀ s, finalHeap[i]? = some s →
     ∃ w, (heapAddr i, w) ∈ rom.entries ∧
       w.decode program.enums = some (mapDualAddress heapAddr ramAddr s)
@@ -9522,6 +12499,11 @@ structure WitnessContext [Field F] [DecidableEq F] (program : MutProgram F) (rom
     wOld.decode program.enums = some (mapDualAddress heapAddr ramAddr oldVal) →
     wNew.decode program.enums = some (mapDualAddress heapAddr ramAddr newVal) →
     ramPred ⟨.write, wNew.words.length, ramAddr idx, (prevTs : F), (curTs : F), wOld, wNew⟩
+  sliceInitOk : ∀ baseIdx len (initVal : MutSourceValue F) (tIn : Nat) (wInit : MutWireValue F),
+    1 ≤ len → len < sliceBound →
+    wInit.decode program.enums = some (mapDualAddress heapAddr ramAddr initVal) →
+    sliceInitPred ⟨wInit.words.length, (tIn : F), (len : F), wInit,
+      ramAddr baseIdx, ((tIn + len : Nat) : F)⟩
 
 private theorem getElem?_of_prefix {xs ys : List α} (h : xs <+: ys) {i : Nat} {x : α}
     (hx : xs[i]? = some x) : ys[i]? = some x := by
@@ -9576,15 +12558,16 @@ private theorem decoded_env_wellFormed [Field F] [DecidableEq F] {decls : MutDec
 
 private def LowerExprCompleteP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (heapAddr ramAddr : Nat → F) (finalHeap : MutHeap F)
-    (finalRamLen : Nat) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (finalRam : MutRam F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Compiler.Lowered F}
     {before after : Compiler.BuildState F},
     sizeOf expr ≤ n →
     Compiler.lowerExpr program function isMutable locals enable curTs expr before =
       .ok (res, after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     Compiler.LocalsBounded before.nextVar locals →
     enable.inBounds before.nextVar = true →
     curTs.inBounds before.nextVar = true →
@@ -9596,10 +12579,11 @@ private def LowerExprCompleteP [Field F] [DecidableEq F] (program : MutProgram F
       {sVal : MutSourceValue F},
     TimedEvalExpr program sLocals expr (heap, ram) tStart rts sVal (heap', ram') tEnd rts' →
     heap.WellFormed program.enums → ram.WellFormed program.enums →
-    heap' <+: finalHeap → ram'.length ≤ finalRamLen →
+    EnvSlicesValid ram sLocals → HeapSlicesValid ram heap → RamSlicesValid ram ram →
+    heap' <+: finalHeap → MutRam.TypePreserving ram' finalRam →
     (isMutable = true → curTs.denote initial = (tStart : F)) →
     tEnd ≤ 2 ^ 48 →
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       Compiler.Bounded after.nextVar res.value ∧
       res.nextTs.inBounds after.nextVar = true ∧
       (res.value.map (ArithExpr.denote a)).decode program.enums =
@@ -9610,8 +12594,8 @@ private def LowerExprCompleteP [Field F] [DecidableEq F] (program : MutProgram F
 
 private def LowerArgsCompleteP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (heapAddr ramAddr : Nat → F) (finalHeap : MutHeap F)
-    (finalRamLen : Nat) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (finalRam : MutRam F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {args : List (MutExpr F)}
     {vals : List (Compiler.Symbolic F)} {nextTs : ArithExpr F} {evs : List (MutEvent F)}
@@ -9619,7 +12603,8 @@ private def LowerArgsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
     sizeOf args ≤ n →
     Compiler.lowerArgs program function isMutable locals enable curTs args before =
       .ok ((vals, nextTs, evs), after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     Compiler.LocalsBounded before.nextVar locals →
     enable.inBounds before.nextVar = true →
     curTs.inBounds before.nextVar = true →
@@ -9631,10 +12616,11 @@ private def LowerArgsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
       {sVals : List (MutSourceValue F)},
     TimedEvalArgs program sLocals args (heap, ram) tStart rts sVals (heap', ram') tEnd rts' →
     heap.WellFormed program.enums → ram.WellFormed program.enums →
-    heap' <+: finalHeap → ram'.length ≤ finalRamLen →
+    EnvSlicesValid ram sLocals → HeapSlicesValid ram heap → RamSlicesValid ram ram →
+    heap' <+: finalHeap → MutRam.TypePreserving ram' finalRam →
     (isMutable = true → curTs.denote initial = (tStart : F)) →
     tEnd ≤ 2 ^ 48 →
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vals, Compiler.Bounded after.nextVar v) ∧
       nextTs.inBounds after.nextVar = true ∧
       Compiler.DecodesValues program.enums (vals.map (MutWireValue.map (ArithExpr.denote a)))
@@ -9645,8 +12631,8 @@ private def LowerArgsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
 
 private def LowerArmsCompleteP [Field F] [DecidableEq F] (program : MutProgram F)
     (rom : MutWireROM F) (heapAddr ramAddr : Nat → F) (finalHeap : MutHeap F)
-    (finalRamLen : Nat) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
-    (n : Nat) : Prop :=
+    (finalRam : MutRam F) (calls : MutMessage F → Prop) (ramPred : RamOpEval F → Prop)
+    (sliceInitPred : SliceInitOpEval F → Prop) (n : Nat) : Prop :=
   ∀ {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {scrutinee : Compiler.Symbolic F} {scrutTs : ArithExpr F} {result : Compiler.Symbolic F}
     {tJoinOpt : Option (ArithExpr F)} {remaining : ArithExpr F}
@@ -9656,7 +12642,8 @@ private def LowerArmsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
     sizeOf arms ≤ n →
     Compiler.lowerArms program function isMutable locals scrutinee scrutTs result
       tJoinOpt remaining arms before = .ok (armInfo, after) →
-    ∀ {initial : Var → F}, before.WellFormed → before.Valid rom calls ramPred initial →
+    ∀ {initial : Var → F}, before.WellFormed →
+    before.Valid rom calls ramPred sliceInitPred initial →
     Compiler.LocalsBounded before.nextVar locals →
     Compiler.Bounded before.nextVar scrutinee →
     scrutTs.inBounds before.nextVar = true →
@@ -9678,12 +12665,14 @@ private def LowerArmsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
     TimedEvalExpr program (binds ++ sLocals) body (heap, ram) tStart rts
       sVal (heap', ram') tEnd rts' →
     heap.WellFormed program.enums → ram.WellFormed program.enums →
-    heap' <+: finalHeap → ram'.length ≤ finalRamLen →
+    ValueSlicesValid ram sScrut →
+    EnvSlicesValid ram sLocals → HeapSlicesValid ram heap → RamSlicesValid ram ram →
+    heap' <+: finalHeap → MutRam.TypePreserving ram' finalRam →
     (isMutable = true → scrutTs.denote initial = (tStart : F)) →
     (∀ tJ, tJoinOpt = some tJ → tJ.denote initial = (tEnd : F)) →
     (∀ tJ, tJoinOpt = some tJ → isMutable = true) →
     tEnd ≤ 2 ^ 48 →
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ s ∈ armInfo.map Prod.fst, s.inBounds after.nextVar = true) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).Pairwise (fun x y => x * y = 0) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).sum = 1 ∧
@@ -9693,16 +12682,17 @@ private def LowerArmsCompleteP [Field F] [DecidableEq F] (program : MutProgram F
 private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {n : Nat}
-    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n)
-    (ihArgs : LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n)
-    (ihArms : LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n) :
-    LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred (n + 1) := by
+    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n)
+    (ihArgs : LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n)
+    (ihArms : LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n) :
+    LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals enable curTs expr res before after hsz compiled
     initial hwf hv hlb he ht hact sLocals hdecLoc heap heap' ram ram' tStart tEnd rts rts' sVal
-    heval hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+    heval hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
   have hdecls : checkMutDeclarations program.enums = .ok () := typecheck_declarations hcheck
   cases expr with
   | literal value =>
@@ -9738,7 +12728,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
           obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
           obtain ⟨a, ext, bs, bt, hdec, hts', hHW, hRW⟩ :=
             ihArgs (by simp at hsz; omega) hargs hwf hv hlb he ht hact hdecLoc
-              hitems hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+              hitems hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
           exact ⟨a, ext, Compiler.bounded_tuple.mpr bs, bt,
             by simpa only [Compiler.MutWireValue.map_tuple, mapDualAddress] using
               Compiler.decode_tuple hdecls htags hdec, hts', hHW, hRW⟩
@@ -9766,7 +12756,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                     · obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp r2
                       obtain ⟨a, ext, bs, bt, hdec, hts', hHW, hRW⟩ :=
                         ihArgs (by simp at hsz; omega) hargs hwf hv hlb he ht hact hdecLoc
-                          hitems hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+                          hitems hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
                       have hdecCon := Compiler.decode_construct hdecls htags hf hi hdec
                         (by simpa [List.map_map, Function.comp_def] using htys') hlay
                       have hmapWire :
@@ -9819,7 +12809,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨v, _, he', r1⟩ := Compiler.bind_ok.mp compiled
       rcases v with ⟨⟨ty, ws⟩, ts, evs⟩
       cases ty with
-      | field | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | field | ptr _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | tuple tys =>
           dsimp only at r1
           obtain ⟨items, _, hs, r2⟩ := Compiler.bind_ok.mp r1
@@ -9830,12 +12820,12 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
               obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [hp] using r2)
               obtain ⟨a, ext, bv, bt, hdec, hts', hHW, hRW⟩ :=
                 ihExpr (by simp at hsz; omega) he' hwf hv hlb he ht hact hdecLoc
-                  hsub hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+                  hsub hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
               obtain ⟨wVals, hwTup, hdecItems⟩ := Compiler.splitValues_decode hdecls hs hdec
               obtain ⟨wItem, hwAt, hwDec⟩ := Compiler.DecodesValues.getElem hdecItems
                 (i := idx) (w := proj.map (ArithExpr.denote a)) (by simp [List.getElem?_map, hp])
               cases input with
-              | field _ | ptr _ _ | mutPtr _ _ | construct _ _ _ =>
+              | field _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
                   simp [projectValue] at hproj
               | tuple sVals =>
                   simp only [mapDualAddress, MutValue.tuple.injEq] at hwTup
@@ -9864,9 +12854,12 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨bRes, s4, h4, fin⟩ := Compiler.bind_ok.mp r3
       obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
       have hbm := hbody.mono
+      obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+        exactEvalExpr_preserves_slicesValid hval.toExact hEnvS hHeapS hRamS
       obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
         ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-          hval hHeapWf hRamWf (hbm.2.1.trans hHeapSub) (hbm.2.2.trans hRamSub)
+          hval hHeapWf hRamWf hEnvS hHeapS hRamS
+          (hbm.2.1.trans hHeapSub) (hbm.2.2.trans hRamSub)
           htStart (hbm.1.trans htBound)
       obtain ⟨a2, e2, tb2, lb2⟩ := Compiler.lowerPattern_complete h2 e1.layout e1.valid bv1
       have e12 := e1.trans e2
@@ -9888,11 +12881,13 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
           (mapDualEnv heapAddr ramAddr (sBinds ++ sLocals)) := by
         rw [Compiler.localsEnvironment_append, mapDualEnv_append]
         exact Compiler.forall₂_append hdecBinds (e12.environment hlb hdecLoc)
+      have hEnv2S : EnvSlicesValid mR (sBinds ++ sLocals) :=
+        envSlicesValid_append.mpr ⟨ValueSlicesValid.pattern_bindings hVal1S hm, hEnvS.mono hTP1⟩
       obtain ⟨a4, e4, bv4, bt4, hdec4, hts4, hHW2, hRW2⟩ :=
         ihExpr (by simp at hsz; omega) h4 e3.layout e3.valid
           (Compiler.localsBounded_append.mpr ⟨lb2.mono e3.increase, hlb.mono e13.increase⟩)
           (e13.bound he) ((e2.trans e3).bound bt1) ((e13.polynomial he).trans hact)
-          hdecLoc' hbody hHW1 hRW1 hHeapSub hRamSub
+          hdecLoc' hbody hHW1 hRW1 hEnv2S hHeap1S hRam1S hHeapSub hRamSub
           (fun hmut => ((e2.trans e3).polynomial bt1).trans (hts1 hmut)) htBound
       exact ⟨a4, e13.trans e4, bv4, bt4, hdec4, hts4, hHW2, hRW2⟩
   | store operand =>
@@ -9910,7 +12905,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       have hmidSub : midHeap <+: finalHeap := List.IsPrefix.trans ⟨[input], rfl⟩ hHeapSub
       obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
         ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-          hval hHeapWf hRamWf hmidSub hRamSub htStart htBound
+          hval hHeapWf hRamWf hEnvS hHeapS hRamS hmidSub hRamSub htStart htBound
       obtain ⟨a2, e2, baddr, ha2⟩ :=
         Compiler.fresh_complete h2 e1.layout e1.valid (heapAddr midHeap.length)
       have e12 := e1.trans e2
@@ -9958,7 +12953,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
           obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
           rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
           cases ty with
-          | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+          | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
           | ptr target' =>
               cases ws with
               | nil => simp at r1
@@ -9973,7 +12968,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                     obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
                       ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-                        hptr hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+                        hptr hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
                     have hptrEq := Compiler.ptr_decoded_eq hdec1
                     simp only [mapDualAddress] at hptrEq
                     rcases MutValue.ptr.inj hptrEq with ⟨rfl, haddrEq⟩
@@ -10034,11 +13029,11 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
         obtain ⟨⟨⟩, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
         obtain ⟨⟨⟩, s5, h5, fin⟩ := Compiler.bind_ok.mp r4
         obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
-        have hmidRamSub : midRam.length ≤ finalRamLen :=
-          (by simp : midRam.length ≤ (midRam ++ [input]).length).trans hRamSub
+        have hmidRamSub : MutRam.TypePreserving midRam finalRam :=
+          (MutRam.TypePreserving.append_singleton midRam input).trans hRamSub
         obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
           ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-            hval hHeapWf hRamWf hHeapSub hmidRamSub htStart (Nat.le_of_succ_le htBound)
+            hval hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hmidRamSub htStart (Nat.le_of_succ_le htBound)
         obtain ⟨a2, e2, baddr, ha2⟩ :=
           Compiler.fresh_complete h2 e1.layout e1.valid (ramAddr midRam.length)
         have e12 := e1.trans e2
@@ -10099,7 +13094,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
         obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts, evs⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target' =>
             cases ws with
             | nil => simp at r1
@@ -10120,7 +13115,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                   obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                   obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
                     ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-                      hptr hHeapWf hRamWf hHeapSub hRamSub htStart (Nat.le_of_succ_le htBound)
+                      hptr hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart (Nat.le_of_succ_le htBound)
                   have hptrEq := Compiler.mutPtr_decoded_eq hdec1
                   simp only [mapDualAddress] at hptrEq
                   rcases MutValue.mutPtr.inj hptrEq with ⟨rfl, haddrEq⟩
@@ -10194,7 +13189,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
         obtain ⟨pRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
         rcases pRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
         cases ty with
-        | field | tuple _ | ptr _ | «enum» _ => simp at r1
+        | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
         | mutPtr target' =>
             cases ws with
             | nil => simp at r1
@@ -10217,11 +13212,13 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                     obtain ⟨⟨⟩, s12, h12, fin⟩ := Compiler.bind_ok.mp r11
                     obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                     have hvm := hval.mono
-                    have hramSubMid : aR.length ≤ finalRamLen := by
-                      simpa [List.length_set] using hRamSub
+                    have hramSubMid : MutRam.TypePreserving aR finalRam :=
+                      (MutRam.TypePreserving.set_same_type holdAt (hnewTy.trans holdTy.symm)).trans hRamSub
+                    obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                      exactEvalExpr_preserves_slicesValid hptr.toExact hEnvS hHeapS hRamS
                     obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
                       ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-                        hptr hHeapWf hRamWf (hvm.2.1.trans hHeapSub)
+                        hptr hHeapWf hRamWf hEnvS hHeapS hRamS (hvm.2.1.trans hHeapSub)
                         (hvm.2.2.trans hramSubMid) htStart
                         (hvm.1.trans (Nat.le_of_succ_le htBound))
                     have hptrEq := Compiler.mutPtr_decoded_eq hdec1
@@ -10230,7 +13227,8 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                     obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
                       ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
                         (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-                        (e1.environment hlb hdecLoc) hval hHW1 hRW1 hHeapSub hramSubMid
+                        (e1.environment hlb hdecLoc) hval hHW1 hRW1 (hEnvS.mono hTP1)
+                        hHeap1S hRam1S hHeapSub hramSubMid
                         hts1 (Nat.le_of_succ_le htBound)
                     have holdWf : oldVal.wellFormed program.enums = true :=
                       hRW2 oldVal (List.mem_of_getElem? holdAt)
@@ -10285,6 +13283,768 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                     intro _
                     change vRes.nextTs.denote a11 + 1 = ((t1 + 1 : Nat) : F)
                     rw [hts11]; push_cast; rfl
+  | allocSlice initExpr lenExpr =>
+      obtain ⟨len, initVal, mid, tm, rtsm, midHeap, midRam, t1, rts1,
+          hinit, hlenE, hlenB, rfl, rfl, rfl, rfl, rfl⟩ :
+          ∃ (len : Nat), ∃ initVal mid tm rtsm midHeap midRam t1 rts1,
+            TimedEvalExpr program sLocals initExpr (heap, ram) tStart rts initVal mid tm rtsm ∧
+            TimedEvalExpr program sLocals lenExpr mid tm rtsm (.field (len : F)) (midHeap, midRam) t1 rts1 ∧
+            len < sliceBound ∧
+            sVal = .mutSlice initVal.type (if len = 0 then 0 else midRam.length) len ∧
+            heap' = midHeap ∧ ram' = midRam ++ List.replicate len initVal ∧
+            tEnd = t1 + len ∧ rts' = rts1 ++ (List.range len).map (fun k => t1 + k) := by
+        cases heval
+        exact ⟨_, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›, rfl, rfl, rfl, rfl, rfl⟩
+      rcases mid with ⟨mH, mR⟩
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · rename_i hm
+        have hmut : isMutable = true := by simpa using hm
+        subst hmut
+        obtain ⟨iRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        obtain ⟨lRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+        obtain ⟨lenField, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+        obtain ⟨hlenVal, rfl⟩ := Compiler.asField_ok h3
+        obtain ⟨isZeroVar, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+        obtain ⟨nonEmptyVar, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+        obtain ⟨invLenVar, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+        obtain ⟨baseVar, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+        obtain ⟨tAfterVar, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+        obtain ⟨⟨⟩, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+        obtain ⟨⟨⟩, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+        obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+        obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+        obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+        obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+        obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+        obtain ⟨⟨⟩, s16, h16, r16⟩ := Compiler.bind_ok.mp r15
+        obtain ⟨⟨⟩, s17, h17, r17⟩ := Compiler.bind_ok.mp r16
+        obtain ⟨⟨⟩, s18, h18, r18⟩ := Compiler.bind_ok.mp r17
+        obtain ⟨⟨⟩, s19, h19, fin⟩ := Compiler.bind_ok.mp r18
+        obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+        have hlenM := hlenE.mono
+        have hmidRamSub : MutRam.TypePreserving midRam finalRam :=
+          (MutRam.TypePreserving.append_replicate midRam len initVal).trans hRamSub
+        obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+          exactEvalExpr_preserves_slicesValid hinit.toExact hEnvS hHeapS hRamS
+        obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
+          ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
+            hinit hHeapWf hRamWf hEnvS hHeapS hRamS
+            (hlenM.2.1.trans hHeapSub) (hlenM.2.2.trans hmidRamSub)
+            htStart (hlenM.1.trans (by omega))
+        obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
+          ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+            (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+            (e1.environment hlb hdecLoc) hlenE hHW1 hRW1 (hEnvS.mono hTP1)
+            hHeap1S hRam1S hHeapSub hmidRamSub hts1 (by omega)
+        rw [hlenVal, Compiler.bounded_field] at bv2
+        rw [hlenVal] at hdec2
+        have hlenEq2 : lenField.denote a2 = (len : F) := by
+          have h2f : ((MutWireValue.field lenField).map (ArithExpr.denote a2)).decode program.enums =
+              some (.field (lenField.denote a2)) := by
+            rw [Compiler.MutWireValue.map_field]
+            exact Compiler.decode_field program.enums (lenField.denote a2)
+          exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+        let izVal : F := if len = 0 then 1 else 0
+        let neVal : F := if len = 0 then 0 else 1
+        let invVal : F := if len = 0 then 0 else (len : F)⁻¹
+        let baseVal : F := if len = 0 then 0 else ramAddr midRam.length
+        let tAVal : F := ((t1 + len : Nat) : F)
+        obtain ⟨a4, e4, bIz, haIz⟩ := Compiler.fresh_complete h4 e2.layout e2.valid izVal
+        obtain ⟨a5, e5, bNe, haNe⟩ := Compiler.fresh_complete h5 e4.layout e4.valid neVal
+        obtain ⟨a6, e6, bInv, haInv⟩ := Compiler.fresh_complete h6 e5.layout e5.valid invVal
+        obtain ⟨a7, e7, bBase, haBase⟩ := Compiler.fresh_complete h7 e6.layout e6.valid baseVal
+        obtain ⟨a8, e8, bTA, haTA⟩ := Compiler.fresh_complete h8 e7.layout e7.valid tAVal
+        have e48 := (((e4.trans e5).trans e6).trans e7).trans e8
+        have e58 := ((e5.trans e6).trans e7).trans e8
+        have e68 := (e6.trans e7).trans e8
+        have e78 := e7.trans e8
+        have e18 := (e1.trans e2).trans e48
+        have e28 := e2.trans e48
+        have e9 := Compiler.boolean_complete h9 e8.layout e8.valid (e18.bound he)
+          (Or.inr ((e18.polynomial he).trans hact))
+        have e19 := e18.trans e9
+        obtain ⟨a10, e10⟩ := Compiler.validateValue_complete htags h10 e9.layout e9.valid
+          (e19.bound he) (bv1.mono (e28.trans e9).increase)
+          (Or.inr ⟨_, (e28.trans e9).decoded_value bv1 hdec1⟩)
+        have e1_10 := e19.trans e10
+        have e4_10 := (e48.trans e9).trans e10
+        have e5_10 := (e58.trans e9).trans e10
+        have e6_10 := (e68.trans e9).trans e10
+        have e7_10 := (e78.trans e9).trans e10
+        have e8_10 := (e8.trans e9).trans e10
+        have e9_10 := e9.trans e10
+        have hact10 : enable.denote a10 = 1 := (e1_10.polynomial he).trans hact
+        have hlen10 : lenField.denote a10 = (len : F) := (e4_10.polynomial bv2).trans hlenEq2
+        have hts10 : lRes.nextTs.denote a10 = (t1 : F) := (e4_10.polynomial bt2).trans (hts2 rfl)
+        have hIz10 : a10 isZeroVar = izVal := (e5_10.agree isZeroVar bIz).trans haIz
+        have hNe10 : a10 nonEmptyVar = neVal := (e6_10.agree nonEmptyVar bNe).trans haNe
+        have hInv10 : a10 invLenVar = invVal := (e7_10.agree invLenVar bInv).trans haInv
+        have hBase10 : a10 baseVar = baseVal := (e8_10.agree baseVar bBase).trans haBase
+        have hTA10 : a10 tAfterVar = tAVal := (e9_10.agree tAfterVar bTA).trans haTA
+        have bIz10 : isZeroVar < s10.nextVar := lt_of_lt_of_le bIz e5_10.increase
+        have bNe10 : nonEmptyVar < s10.nextVar := lt_of_lt_of_le bNe e6_10.increase
+        have bInv10 : invLenVar < s10.nextVar := lt_of_lt_of_le bInv e7_10.increase
+        have bBase10 : baseVar < s10.nextVar := lt_of_lt_of_le bBase e8_10.increase
+        have bTA10 : tAfterVar < s10.nextVar := lt_of_lt_of_le bTA e9_10.increase
+        have e11 := Compiler.boolean_complete h11 e10.layout e10.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz10])
+          (by change a10 isZeroVar = 0 ∨ a10 isZeroVar = 1
+              rw [hIz10]; by_cases h0 : len = 0 <;> simp [izVal, h0])
+        have e12 := Compiler.guarded_complete h12 e11.layout e11.valid
+          ((e1_10.trans e11).bound he)
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bIz10 e11.increase, (e4_10.trans e11).bound bv2])
+          (Or.inr (by
+            change a10 isZeroVar * lenField.denote a10 = 0
+            rw [hIz10, hlen10]; by_cases h0 : len = 0 <;> simp [izVal, h0]))
+        have e13 := Compiler.constrain_complete h13 e12.layout e12.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 (e11.trans e12).increase,
+            (e1_10.trans (e11.trans e12)).bound he,
+            lt_of_lt_of_le bIz10 (e11.trans e12).increase])
+          (by change a10 nonEmptyVar - enable.denote a10 * (1 - a10 isZeroVar) = 0
+              rw [hNe10, hact10, hIz10]; by_cases h0 : len = 0 <;> simp [izVal, neVal, h0])
+        have e14 := Compiler.boolean_complete h14 e13.layout e13.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 ((e11.trans e12).trans e13).increase])
+          (by change a10 nonEmptyVar = 0 ∨ a10 nonEmptyVar = 1
+              rw [hNe10]; by_cases h0 : len = 0 <;> simp [neVal, h0])
+        have e11_14 := ((e11.trans e12).trans e13).trans e14
+        have e15 := Compiler.constrain_complete h15 e14.layout e14.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 e11_14.increase, (e4_10.trans e11_14).bound bv2,
+            lt_of_lt_of_le bInv10 e11_14.increase])
+          (by change a10 nonEmptyVar * (1 - lenField.denote a10 * a10 invLenVar) = 0
+              rw [hNe10, hlen10, hInv10]
+              by_cases h0 : len = 0
+              · simp [neVal, h0]
+              · have hneF : (len : F) ≠ 0 := fun hz => h0 (hctx.smallCast len hlenB hz)
+                simp [neVal, invVal, h0, mul_inv_cancel₀ hneF])
+        have e11_15 := e11_14.trans e15
+        have e16 := Compiler.constrain_complete h16 e15.layout e15.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e1_10.trans e11_15).bound he, lt_of_lt_of_le bNe10 e11_15.increase,
+            lt_of_lt_of_le bBase10 e11_15.increase])
+          (by change (enable.denote a10 - a10 nonEmptyVar) * a10 baseVar = 0
+              rw [hact10, hNe10, hBase10]; by_cases h0 : len = 0 <;> simp [neVal, baseVal, h0])
+        have e11_16 := e11_15.trans e16
+        have e17 := Compiler.constrain_complete h17 e16.layout e16.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e1_10.trans e11_16).bound he, lt_of_lt_of_le bNe10 e11_16.increase,
+            lt_of_lt_of_le bTA10 e11_16.increase, (e4_10.trans e11_16).bound bt2])
+          (by change (enable.denote a10 - a10 nonEmptyVar) *
+                (a10 tAfterVar - lRes.nextTs.denote a10) = 0
+              rw [hact10, hNe10, hTA10, hts10]
+              by_cases h0 : len = 0 <;> simp [neVal, tAVal, h0])
+        have e11_17 := e11_16.trans e17
+        have e18' := Compiler.constrain_complete h18 e17.layout e17.valid
+          (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bNe10 e11_17.increase, lt_of_lt_of_le bTA10 e11_17.increase,
+            (e4_10.trans e11_17).bound bt2, (e4_10.trans e11_17).bound bv2])
+          (by change a10 nonEmptyVar * (a10 tAfterVar - lRes.nextTs.denote a10 - lenField.denote a10) = 0
+              rw [hTA10, hts10, hlen10]; simp [tAVal])
+        have e11_18 := e11_17.trans e18'
+        have hdec1_10 := (e2.trans e4_10).decoded_value bv1 hdec1
+        have hopB : (SliceInitOp.mk iRes.value.words.length lRes.nextTs lenField iRes.value
+            (.var baseVar) (.var tAfterVar) (.var nonEmptyVar)).inBounds s18.nextVar = true := by
+          simp [SliceInitOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            (e4_10.trans e11_18).bound bt2, (e4_10.trans e11_18).bound bv2,
+            lt_of_lt_of_le bBase10 e11_18.increase, lt_of_lt_of_le bTA10 e11_18.increase,
+            lt_of_lt_of_le bNe10 e11_18.increase, List.all_eq_true]
+          exact bv1.mono ((e2.trans e4_10).trans e11_18).increase
+        have e19' := Compiler.emitSliceInit_complete h19 e18'.layout e18'.valid hopB (fun hneAct => by
+          have hne0 : len ≠ 0 := by
+            intro h0
+            simp [ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+              hNe10, neVal, h0] at hneAct
+          have h := hctx.sliceInitOk midRam.length len initVal t1
+            (iRes.value.map (ArithExpr.denote a10)) (by omega) hlenB hdec1_10
+          simpa [SliceInitOp.eval, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+            hts10, hlen10, hBase10, baseVal, hTA10, tAVal, hne0] using h)
+        have e11_19 := e11_18.trans e19'
+        obtain ⟨hwInitTy, hwInitWf, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+        have hcn := Compiler.layout_checkNames hlay1
+        have hinTy : initVal.type = iRes.value.type := by simpa [mapDualAddress_type] using hwInitTy
+        have hinWf : initVal.wellFormed program.enums = true := by
+          simpa [mapDualAddress_wellFormed] using hwInitWf
+        refine ⟨a10, e1_10.trans e11_19,
+          Compiler.bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bBase10 e11_19.increase], (e4_10.trans e11_19).bound bv2⟩,
+          by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+            lt_of_lt_of_le bTA10 e11_19.increase],
+          ?_, fun _ => hTA10, hHW2, MutRam.wellFormed_append_replicate hRW2 hinWf⟩
+        simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+          Scalar.Circuit.ArithExpr.denote, hBase10, hlen10, mapDualAddress, hinTy]
+        have hbaseEq : baseVal = if len = 0 then 0 else ramAddr (if len = 0 then 0 else midRam.length) := by
+          by_cases h0 : len = 0 <;> simp [baseVal, h0]
+        rw [hbaseEq]
+        exact Compiler.decode_mutSlice hcn _ (len : F)
+  | sliceLen sliceExpr =>
+      obtain ⟨target, base, len, hslice, rfl⟩ : ∃ target base len,
+          TimedEvalExpr program sLocals sliceExpr (heap, ram) tStart rts
+            (.mutSlice target base len) (heap', ram') tEnd rts' ∧
+          sVal = .field (len : F) := by
+        cases heval; exact ⟨_, _, _, ‹_›, rfl⟩
+      simp only [Compiler.lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts, evs⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target' =>
+          cases ws with
+          | nil => simp at r1
+          | cons baseE ws => cases ws with
+            | nil => simp at r1
+            | cons lenE ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp (by simpa only [] using r1)
+                  obtain ⟨a, ext, bv, bt, hdec, hts', hHW, hRW⟩ :=
+                    ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
+                      hslice hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
+                  have hsliceEq := Compiler.mutSlice_decoded_eq hdec
+                  simp only [mapDualAddress] at hsliceEq
+                  have hlenEq := (MutValue.mutSlice.inj hsliceEq).2.2
+                  refine ⟨a, ext, Compiler.bounded_field.mpr (bv lenE (by simp)), bt, ?_, hts', hHW, hRW⟩
+                  simp only [Compiler.MutWireValue.map_field, ← hlenEq, mapDualAddress]
+                  exact Compiler.decode_field program.enums (len : F)
+  | sliceRead sliceExpr idxExpr =>
+      obtain ⟨target, base, len, idx, prevTs, mid, tm, rtsm, t1, rts1,
+          hslice, hidx, hidxB, hIn, hget, hty, htsAt, htsLt, rfl, rfl⟩ :
+          ∃ target, ∃ (base len idx prevTs : Nat), ∃ mid tm rtsm t1 rts1,
+            TimedEvalExpr program sLocals sliceExpr (heap, ram) tStart rts
+              (.mutSlice target base len) mid tm rtsm ∧
+            TimedEvalExpr program sLocals idxExpr mid tm rtsm (.field (idx : F)) (heap', ram') t1 rts1 ∧
+            idx < sliceBound ∧ idx < len ∧ ram'[base + idx]? = some sVal ∧ sVal.type = target ∧
+            rts1[base + idx]? = some prevTs ∧ prevTs < t1 ∧
+            tEnd = t1 + 1 ∧ rts' = rts1.set (base + idx) t1 := by
+        cases heval
+        exact ⟨_, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, rfl, rfl⟩
+      rcases mid with ⟨mH, mR⟩
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · rename_i hm
+        have hmut : isMutable = true := by simpa using hm
+        subst hmut
+        obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target' =>
+            cases ws with
+            | nil => simp at r1
+            | cons baseE ws => cases ws with
+              | nil => simp at r1
+              | cons lenE ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                    obtain ⟨idxE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                    obtain ⟨⟨⟩, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                    obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                    obtain ⟨val, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                    obtain ⟨tPrev, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                    obtain ⟨l0, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                    obtain ⟨l1, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                    obtain ⟨l2, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                    obtain ⟨⟨⟩, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                    obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                    obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                    obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                    obtain ⟨⟨⟩, s15, h15, fin⟩ := Compiler.bind_ok.mp r14
+                    obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                    have hidxM := hidx.mono
+                    obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                      exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                    have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                      (hVal1S.mono hidxM.2.2).mono hRamSub
+                    simp only [valueSlicesValid_mutSlice] at hSliceFin
+                    obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                    obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
+                      ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
+                        hslice hHeapWf hRamWf hEnvS hHeapS hRamS
+                        (hidxM.2.1.trans hHeapSub) (hidxM.2.2.trans hRamSub)
+                        htStart (hidxM.1.trans (Nat.le_of_succ_le htBound))
+                    have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                    simp only [mapDualAddress] at hsliceEq
+                    rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                    have hne0 : len ≠ 0 := by omega
+                    simp only [hne0, ↓reduceIte] at hbaseEq
+                    obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
+                      ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                        (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                        (e1.environment hlb hdecLoc) hidx hHW1 hRW1 (hEnvS.mono hTP1)
+                        hHeap1S hRam1S hHeapSub hRamSub hts1 (Nat.le_of_succ_le htBound)
+                    rw [hidxVal, Compiler.bounded_field] at bv2
+                    rw [hidxVal] at hdec2
+                    have hidxEq2 : idxE.denote a2 = (idx : F) := by
+                      have h2f : ((MutWireValue.field idxE).map (ArithExpr.denote a2)).decode program.enums =
+                          some (.field (idxE.denote a2)) := by
+                        rw [Compiler.MutWireValue.map_field]
+                        exact Compiler.decode_field program.enums (idxE.denote a2)
+                      exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                    have e12 := e1.trans e2
+                    obtain ⟨a4, e4⟩ := Compiler.emitRange48_active h4 e2.layout e2.valid
+                      (e12.bound he) bv2 ((e12.polynomial he).trans hact) hidxEq2 hidxB
+                    have e14 := e12.trans e4
+                    have hremB : (ArithExpr.sub (.sub lenE (.const 1)) idxE).inBounds s4.nextVar = true := by
+                      simp [Scalar.Circuit.ArithExpr.inBounds,
+                        (e2.trans e4).bound (bv1 lenE (by simp)), e4.bound bv2]
+                    have hremEq : (ArithExpr.sub (.sub lenE (.const 1)) idxE).denote a4 =
+                        ((len - 1 - idx : Nat) : F) := by
+                      change lenE.denote a4 - 1 - idxE.denote a4 = _
+                      rw [(e2.trans e4).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                        (e4.polynomial bv2).trans hidxEq2]
+                      have hnat : len = (len - 1 - idx) + 1 + idx := by omega
+                      have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                      push_cast at hcast
+                      linear_combination hcast
+                    obtain ⟨a5, e5⟩ := Compiler.emitRange48_active h5 e4.layout e4.valid
+                      (e14.bound he) hremB ((e14.polynomial he).trans hact) hremEq
+                      (by unfold sliceBound at hlenLt; omega)
+                    have e15 := e14.trans e5
+                    have hvalWf : sVal.wellFormed program.enums = true :=
+                      hRW2 sVal (List.mem_of_getElem? hget)
+                    obtain ⟨a6, e6, bval, hvalDec⟩ := Compiler.freshValue_decoded_complete
+                      hdecls htags h6 e5.layout e5.valid (mapDualAddress heapAddr ramAddr sVal)
+                      (by simp [mapDualAddress_type, hty])
+                      (by simp [mapDualAddress_wellFormed, hvalWf])
+                    have hvalDecSym : ((val.map ArithExpr.var).map (ArithExpr.denote a6)).decode
+                        program.enums = some (mapDualAddress heapAddr ramAddr sVal) := by
+                      simpa [Compiler.MutWireValue.map_map, Function.comp_def,
+                        ArithExpr.denote, Scalar.Circuit.ArithExpr.denote] using hvalDec
+                    have e16 := e15.trans e6
+                    have e46 := (e4.trans e5).trans e6
+                    obtain ⟨a14, e7_14, btP, htPVal⟩ := Compiler.tsCheckBlock_active htags
+                      h7 h8 h9 h10 h11 h12 h13 h14 e6.layout e6.valid (e16.bound he)
+                      (e46.bound bt2) bval ((e16.polynomial he).trans hact) hvalDecSym
+                      ((e46.polynomial bt2).trans (hts2 rfl)) htsLt (by omega)
+                    have e1_14 := e16.trans e7_14
+                    have e4_14 := e46.trans e7_14
+                    have e2_14 := e2.trans e4_14
+                    have hts14 : iRes.nextTs.denote a14 = (t1 : F) :=
+                      (e4_14.polynomial bt2).trans (hts2 rfl)
+                    have haddr14 : baseE.denote a14 + idxE.denote a14 = ramAddr (base + idx) := by
+                      rw [(e2_14.polynomial (bv1 baseE (by simp))), ← hbaseEq,
+                        (e4_14.polynomial bv2).trans hidxEq2]
+                      exact (hctx.ramSliceContig target base len hcellsFin idx hIn).symm
+                    have hvalDec14 := e7_14.decoded_value bval hvalDecSym
+                    have hopB : (RamOp.mk .read val.words.length (.add baseE idxE) (.var tPrev)
+                        iRes.nextTs (val.map ArithExpr.var) (val.map ArithExpr.var) enable).inBounds
+                        s14.nextVar = true := by
+                      simp [RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                        e2_14.bound (bv1 baseE (by simp)), e4_14.bound bv2, btP, e4_14.bound bt2,
+                        e1_14.bound he, List.all_eq_true]
+                      intro v hv'
+                      have h := (bval.mono e7_14.increase) (.var v) (by simp [hv'])
+                      simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                    have e15' := Compiler.emitRamOp_complete h15 e7_14.layout e7_14.valid hopB
+                      (fun _ => by
+                        have h := hctx.readOk (base + idx) sVal prevTs t1
+                          ((val.map ArithExpr.var).map (ArithExpr.denote a14)) htsLt hvalDec14
+                        simpa [RamOp.eval, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+                          haddr14, htPVal, hts14] using h)
+                    refine ⟨a14, e1_14.trans e15', bval.mono (e7_14.trans e15').increase,
+                      by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                        (e4_14.trans e15').bound bt2],
+                      hvalDec14, ?_, hHW2, hRW2⟩
+                    intro _
+                    change iRes.nextTs.denote a14 + 1 = ((t1 + 1 : Nat) : F)
+                    rw [hts14]; push_cast; rfl
+  | sliceWrite sliceExpr idxExpr valExpr =>
+      obtain ⟨target, base, len, idx, prevTs, existing, newVal, mid1, t1, rts1, mid2, t2, rts2,
+          afterW, t3, rts3, hslice, hidx, hval, hidxB, hIn, hcell, hexTy, hvalTy,
+          htsAt, htsLt, rfl, rfl, rfl, rfl, rfl⟩ :
+          ∃ target, ∃ (base len idx prevTs : Nat), ∃ existing newVal mid1 t1 rts1 mid2 t2 rts2 afterW t3 rts3,
+            TimedEvalExpr program sLocals sliceExpr (heap, ram) tStart rts
+              (.mutSlice target base len) mid1 t1 rts1 ∧
+            TimedEvalExpr program sLocals idxExpr mid1 t1 rts1 (.field (idx : F)) mid2 t2 rts2 ∧
+            TimedEvalExpr program sLocals valExpr mid2 t2 rts2 newVal afterW t3 rts3 ∧
+            idx < sliceBound ∧ idx < len ∧ afterW.2[base + idx]? = some existing ∧
+            existing.type = target ∧ newVal.type = target ∧
+            rts3[base + idx]? = some prevTs ∧ prevTs < t3 ∧
+            sVal = .tuple [] ∧ heap' = afterW.1 ∧ ram' = afterW.2.set (base + idx) newVal ∧
+            tEnd = t3 + 1 ∧ rts' = rts3.set (base + idx) t3 := by
+        cases heval
+        exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+          ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, rfl, rfl, rfl, rfl, rfl⟩
+      rcases mid1 with ⟨mH1, mR1⟩
+      rcases mid2 with ⟨mH2, mR2⟩
+      rcases afterW with ⟨aH, aR⟩
+      simp only [Compiler.lowerExpr] at compiled
+      split at compiled
+      · simp at compiled
+      · rename_i hm
+        have hmut : isMutable = true := by simpa using hm
+        subst hmut
+        obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+        rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+        cases ty with
+        | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+        | mutSlice target' =>
+            cases ws with
+            | nil => simp at r1
+            | cons baseE ws => cases ws with
+              | nil => simp at r1
+              | cons lenE ws => cases ws with
+                | cons => simp at r1
+                | nil =>
+                    dsimp only at r1
+                    obtain ⟨iRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                    obtain ⟨idxE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                    obtain ⟨hidxVal, rfl⟩ := Compiler.asField_ok h3
+                    obtain ⟨vRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                    split at r4
+                    · simp at r4
+                    · obtain ⟨⟨⟩, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                      obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                      obtain ⟨oldValV, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                      obtain ⟨tPrev, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                      obtain ⟨l0, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                      obtain ⟨l1, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                      obtain ⟨l2, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                      obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                      obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                      obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                      obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                      obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                      obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                      have hvm := hval.mono
+                      have him := hidx.mono
+                      have hramSubMid : MutRam.TypePreserving aR finalRam :=
+                        (MutRam.TypePreserving.set_same_type hcell (hvalTy.trans hexTy.symm)).trans hRamSub
+                      obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                        exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                      obtain ⟨hTP2, _, hHeap2S, hRam2S⟩ :=
+                        exactEvalExpr_preserves_slicesValid hidx.toExact (hEnvS.mono hTP1) hHeap1S hRam1S
+                      have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                        ((hVal1S.mono him.2.2).mono hvm.2.2).mono hramSubMid
+                      simp only [valueSlicesValid_mutSlice] at hSliceFin
+                      obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                      obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
+                        ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
+                          hslice hHeapWf hRamWf hEnvS hHeapS hRamS
+                          ((him.2.1.trans hvm.2.1).trans hHeapSub)
+                          ((him.2.2.trans hvm.2.2).trans hramSubMid)
+                          htStart ((him.1.trans hvm.1).trans (Nat.le_of_succ_le htBound))
+                      have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                      simp only [mapDualAddress] at hsliceEq
+                      rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                      have hne0 : len ≠ 0 := by omega
+                      simp only [hne0, ↓reduceIte] at hbaseEq
+                      obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
+                        ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                          (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                          (e1.environment hlb hdecLoc) hidx hHW1 hRW1 (hEnvS.mono hTP1)
+                          hHeap1S hRam1S (hvm.2.1.trans hHeapSub) (hvm.2.2.trans hramSubMid)
+                          hts1 (hvm.1.trans (Nat.le_of_succ_le htBound))
+                      rw [hidxVal, Compiler.bounded_field] at bv2
+                      rw [hidxVal] at hdec2
+                      have hidxEq2 : idxE.denote a2 = (idx : F) := by
+                        have h2f : ((MutWireValue.field idxE).map (ArithExpr.denote a2)).decode program.enums =
+                            some (.field (idxE.denote a2)) := by
+                          rw [Compiler.MutWireValue.map_field]
+                          exact Compiler.decode_field program.enums (idxE.denote a2)
+                        exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                      have e12 := e1.trans e2
+                      obtain ⟨a4, e4, bv4, bt4, hdec4, hts4, hHW3, hRW3⟩ :=
+                        ihExpr (by simp at hsz; omega) h4 e2.layout e2.valid
+                          (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hact)
+                          (e12.environment hlb hdecLoc) hval hHW2 hRW2 (hEnvS.mono (hTP1.trans hTP2))
+                          hHeap2S hRam2S hHeapSub hramSubMid hts2 (Nat.le_of_succ_le htBound)
+                      have e14 := e12.trans e4
+                      obtain ⟨a5, e5⟩ := Compiler.emitRange48_active h5 e4.layout e4.valid
+                        (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hact)
+                        ((e4.polynomial bv2).trans hidxEq2) hidxB
+                      have e15 := e14.trans e5
+                      have hremB : (ArithExpr.sub (.sub lenE (.const 1)) idxE).inBounds s5.nextVar = true := by
+                        simp [Scalar.Circuit.ArithExpr.inBounds,
+                          ((e2.trans e4).trans e5).bound (bv1 lenE (by simp)),
+                          (e4.trans e5).bound bv2]
+                      have hremEq : (ArithExpr.sub (.sub lenE (.const 1)) idxE).denote a5 =
+                          ((len - 1 - idx : Nat) : F) := by
+                        change lenE.denote a5 - 1 - idxE.denote a5 = _
+                        rw [((e2.trans e4).trans e5).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                          ((e4.trans e5).polynomial bv2).trans hidxEq2]
+                        have hnat : len = (len - 1 - idx) + 1 + idx := by omega
+                        have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                        push_cast at hcast
+                        linear_combination hcast
+                      obtain ⟨a6, e6⟩ := Compiler.emitRange48_active h6 e5.layout e5.valid
+                        (e15.bound he) hremB ((e15.polynomial he).trans hact) hremEq
+                        (by unfold sliceBound at hlenLt; omega)
+                      have e16 := e15.trans e6
+                      have holdWf : existing.wellFormed program.enums = true :=
+                        hRW3 existing (List.mem_of_getElem? hcell)
+                      obtain ⟨a7, e7, bold, holdDec⟩ := Compiler.freshValue_decoded_complete
+                        hdecls htags h7 e6.layout e6.valid (mapDualAddress heapAddr ramAddr existing)
+                        (by simp [mapDualAddress_type, hexTy])
+                        (by simp [mapDualAddress_wellFormed, holdWf])
+                      have holdDecSym : ((oldValV.map ArithExpr.var).map (ArithExpr.denote a7)).decode
+                          program.enums = some (mapDualAddress heapAddr ramAddr existing) := by
+                        simpa [Compiler.MutWireValue.map_map, Function.comp_def,
+                          ArithExpr.denote, Scalar.Circuit.ArithExpr.denote] using holdDec
+                      have e17 := e16.trans e7
+                      have e57 := (e5.trans e6).trans e7
+                      obtain ⟨a15, e8_15, btP, htPVal⟩ := Compiler.tsCheckBlock_active htags
+                        h8 h9 h10 h11 h12 h13 h14 h15 e7.layout e7.valid (e17.bound he)
+                        (e57.bound bt4) (bv4.mono e57.increase) ((e17.polynomial he).trans hact)
+                        (e57.decoded_value bv4 hdec4) ((e57.polynomial bt4).trans (hts4 rfl))
+                        htsLt (by omega)
+                      have e1_15 := e17.trans e8_15
+                      have e5_15 := e57.trans e8_15
+                      have e4_15 := e4.trans e5_15
+                      have e2_15 := e2.trans e4_15
+                      have hts15 : vRes.nextTs.denote a15 = (t3 : F) :=
+                        (e5_15.polynomial bt4).trans (hts4 rfl)
+                      have haddr15 : baseE.denote a15 + idxE.denote a15 = ramAddr (base + idx) := by
+                        rw [e2_15.polynomial (bv1 baseE (by simp)), ← hbaseEq,
+                          (e4_15.polynomial bv2).trans hidxEq2]
+                        exact (hctx.ramSliceContig target base len hcellsFin idx hIn).symm
+                      have hnewDec15 := e5_15.decoded_value bv4 hdec4
+                      have holdDec15 := e8_15.decoded_value bold holdDecSym
+                      have hopB : (RamOp.mk .write vRes.value.words.length (.add baseE idxE)
+                          (.var tPrev) vRes.nextTs (oldValV.map ArithExpr.var) vRes.value
+                          enable).inBounds s15.nextVar = true := by
+                        simp [RamOp.inBounds, ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                          e2_15.bound (bv1 baseE (by simp)), e4_15.bound bv2, btP, e5_15.bound bt4,
+                          e1_15.bound he, List.all_eq_true]
+                        refine ⟨fun v hv' => ?_, bv4.mono e5_15.increase⟩
+                        have h := (bold.mono e8_15.increase) (.var v) (by simp [hv'])
+                        simpa [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds] using h
+                      have e16' := Compiler.emitRamOp_complete h16 e8_15.layout e8_15.valid hopB
+                        (fun _ => by
+                          have h := hctx.writeOk (base + idx) existing newVal prevTs t3
+                            ((oldValV.map ArithExpr.var).map (ArithExpr.denote a15))
+                            (vRes.value.map (ArithExpr.denote a15)) htsLt holdDec15 hnewDec15
+                          simpa [RamOp.eval, ArithExpr.denote, Scalar.Circuit.ArithExpr.denote,
+                            haddr15, htPVal, hts15] using h)
+                      have hnewWf : newVal.wellFormed program.enums = true := by
+                        have := (MutWireValue.decode_spec hdec4).2.1
+                        simpa [mapDualAddress_wellFormed] using this
+                      refine ⟨a15, e1_15.trans e16', Compiler.bounded_tuple.mpr (by simp),
+                        by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                          (e5_15.trans e16').bound bt4],
+                        by simpa only [Compiler.MutWireValue.map_tuple, List.map_nil,
+                          mapDualAddress] using Compiler.decode_tuple hdecls htags .nil,
+                        ?_, hHW3, MutRam.wellFormed_set hRW3 hnewWf⟩
+                      intro _
+                      change vRes.nextTs.denote a15 + 1 = ((t3 + 1 : Nat) : F)
+                      rw [hts15]; push_cast; rfl
+  | sliceSub sliceExpr startExpr newLenExpr =>
+      obtain ⟨target, base, len, startNat, newLenNat, mid1, t1, rts1, mid2, t2, rts2,
+          hslice, hstart, hnewLen, hstB, hnlB, hIn, rfl⟩ :
+          ∃ target, ∃ (base len startNat newLenNat : Nat), ∃ mid1 t1 rts1 mid2 t2 rts2,
+            TimedEvalExpr program sLocals sliceExpr (heap, ram) tStart rts
+              (.mutSlice target base len) mid1 t1 rts1 ∧
+            TimedEvalExpr program sLocals startExpr mid1 t1 rts1 (.field (startNat : F)) mid2 t2 rts2 ∧
+            TimedEvalExpr program sLocals newLenExpr mid2 t2 rts2 (.field (newLenNat : F))
+              (heap', ram') tEnd rts' ∧
+            startNat < sliceBound ∧ newLenNat < sliceBound ∧ startNat + newLenNat ≤ len ∧
+            sVal = .mutSlice target (if newLenNat = 0 then 0 else base + startNat) newLenNat := by
+        cases heval
+        exact ⟨_, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›, rfl⟩
+      rcases mid1 with ⟨mH1, mR1⟩
+      rcases mid2 with ⟨mH2, mR2⟩
+      simp only [Compiler.lowerExpr] at compiled
+      obtain ⟨sRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
+      rcases sRes with ⟨⟨ty, ws⟩, ts1, evs1⟩
+      cases ty with
+      | field | tuple _ | ptr _ | mutPtr _ | «enum» _ => simp at r1
+      | mutSlice target' =>
+          cases ws with
+          | nil => simp at r1
+          | cons baseE ws => cases ws with
+            | nil => simp at r1
+            | cons lenE ws => cases ws with
+              | cons => simp at r1
+              | nil =>
+                  dsimp only at r1
+                  obtain ⟨stRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
+                  obtain ⟨startE, s3, h3, r3⟩ := Compiler.bind_ok.mp r2
+                  obtain ⟨hstVal, rfl⟩ := Compiler.asField_ok h3
+                  obtain ⟨nlRes, s4, h4, r4⟩ := Compiler.bind_ok.mp r3
+                  obtain ⟨newLenE, s5, h5, r5⟩ := Compiler.bind_ok.mp r4
+                  obtain ⟨hnlVal, rfl⟩ := Compiler.asField_ok h5
+                  obtain ⟨⟨⟩, s6, h6, r6⟩ := Compiler.bind_ok.mp r5
+                  obtain ⟨⟨⟩, s7, h7, r7⟩ := Compiler.bind_ok.mp r6
+                  obtain ⟨⟨⟩, s8, h8, r8⟩ := Compiler.bind_ok.mp r7
+                  obtain ⟨isZeroVar, s9, h9, r9⟩ := Compiler.bind_ok.mp r8
+                  obtain ⟨invNewVar, s10, h10, r10⟩ := Compiler.bind_ok.mp r9
+                  obtain ⟨outBaseVar, s11, h11, r11⟩ := Compiler.bind_ok.mp r10
+                  obtain ⟨⟨⟩, s12, h12, r12⟩ := Compiler.bind_ok.mp r11
+                  obtain ⟨⟨⟩, s13, h13, r13⟩ := Compiler.bind_ok.mp r12
+                  obtain ⟨⟨⟩, s14, h14, r14⟩ := Compiler.bind_ok.mp r13
+                  obtain ⟨⟨⟩, s15, h15, r15⟩ := Compiler.bind_ok.mp r14
+                  obtain ⟨⟨⟩, s16, h16, fin⟩ := Compiler.bind_ok.mp r15
+                  obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
+                  have hnlm := hnewLen.mono
+                  have hstm := hstart.mono
+                  obtain ⟨hTP1, hVal1S, hHeap1S, hRam1S⟩ :=
+                    exactEvalExpr_preserves_slicesValid hslice.toExact hEnvS hHeapS hRamS
+                  obtain ⟨hTP2, _, hHeap2S, hRam2S⟩ :=
+                    exactEvalExpr_preserves_slicesValid hstart.toExact (hEnvS.mono hTP1) hHeap1S hRam1S
+                  have hSliceFin : ValueSlicesValid finalRam (.mutSlice target base len) :=
+                    ((hVal1S.mono hstm.2.2).mono hnlm.2.2).mono hRamSub
+                  simp only [valueSlicesValid_mutSlice] at hSliceFin
+                  obtain ⟨hlenLt, hcellsFin⟩ := hSliceFin
+                  obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
+                    ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
+                      hslice hHeapWf hRamWf hEnvS hHeapS hRamS
+                      ((hstm.2.1.trans hnlm.2.1).trans hHeapSub)
+                      ((hstm.2.2.trans hnlm.2.2).trans hRamSub)
+                      htStart ((hstm.1.trans hnlm.1).trans htBound)
+                  have hsliceEq := Compiler.mutSlice_decoded_eq hdec1
+                  simp only [mapDualAddress] at hsliceEq
+                  rcases MutValue.mutSlice.inj hsliceEq with ⟨rfl, hbaseEq, hlenEq⟩
+                  obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
+                    ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
+                      (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
+                      (e1.environment hlb hdecLoc) hstart hHW1 hRW1 (hEnvS.mono hTP1)
+                      hHeap1S hRam1S (hnlm.2.1.trans hHeapSub) (hnlm.2.2.trans hRamSub)
+                      hts1 (hnlm.1.trans htBound)
+                  rw [hstVal, Compiler.bounded_field] at bv2
+                  rw [hstVal] at hdec2
+                  have hstEq2 : startE.denote a2 = (startNat : F) := by
+                    have h2f : ((MutWireValue.field startE).map (ArithExpr.denote a2)).decode program.enums =
+                        some (.field (startE.denote a2)) := by
+                      rw [Compiler.MutWireValue.map_field]
+                      exact Compiler.decode_field program.enums (startE.denote a2)
+                    exact MutValue.field.inj (Option.some.inj (h2f.symm.trans (by simpa [mapDualAddress] using hdec2)))
+                  have e12 := e1.trans e2
+                  obtain ⟨a4, e4, bv4, bt4, hdec4, hts4, hHW3, hRW3⟩ :=
+                    ihExpr (by simp at hsz; omega) h4 e2.layout e2.valid
+                      (hlb.mono e12.increase) (e12.bound he) bt2 ((e12.polynomial he).trans hact)
+                      (e12.environment hlb hdecLoc) hnewLen hHW2 hRW2 (hEnvS.mono (hTP1.trans hTP2))
+                      hHeap2S hRam2S hHeapSub hRamSub hts2 htBound
+                  rw [hnlVal, Compiler.bounded_field] at bv4
+                  rw [hnlVal] at hdec4
+                  have hnlEq4 : newLenE.denote a4 = (newLenNat : F) := by
+                    have h4f : ((MutWireValue.field newLenE).map (ArithExpr.denote a4)).decode program.enums =
+                        some (.field (newLenE.denote a4)) := by
+                      rw [Compiler.MutWireValue.map_field]
+                      exact Compiler.decode_field program.enums (newLenE.denote a4)
+                    exact MutValue.field.inj (Option.some.inj (h4f.symm.trans (by simpa [mapDualAddress] using hdec4)))
+                  have e14 := e12.trans e4
+                  obtain ⟨a6, e6⟩ := Compiler.emitRange48_active h6 e4.layout e4.valid
+                    (e14.bound he) (e4.bound bv2) ((e14.polynomial he).trans hact)
+                    ((e4.polynomial bv2).trans hstEq2) hstB
+                  have e16 := e14.trans e6
+                  obtain ⟨a7, e7⟩ := Compiler.emitRange48_active h7 e6.layout e6.valid
+                    (e16.bound he) (e6.bound bv4) ((e16.polynomial he).trans hact)
+                    ((e6.polynomial bv4).trans hnlEq4) hnlB
+                  have e17 := e16.trans e7
+                  have hremB : (ArithExpr.sub (.sub lenE startE) newLenE).inBounds s7.nextVar = true := by
+                    simp [Scalar.Circuit.ArithExpr.inBounds,
+                      (((e2.trans e4).trans e6).trans e7).bound (bv1 lenE (by simp)),
+                      ((e4.trans e6).trans e7).bound bv2, (e6.trans e7).bound bv4]
+                  have hremEq : (ArithExpr.sub (.sub lenE startE) newLenE).denote a7 =
+                      ((len - startNat - newLenNat : Nat) : F) := by
+                    change lenE.denote a7 - startE.denote a7 - newLenE.denote a7 = _
+                    rw [(((e2.trans e4).trans e6).trans e7).polynomial (bv1 lenE (by simp)), ← hlenEq,
+                      (((e4.trans e6).trans e7).polynomial bv2).trans hstEq2,
+                      ((e6.trans e7).polynomial bv4).trans hnlEq4]
+                    have hnat : len = (len - startNat - newLenNat) + startNat + newLenNat := by omega
+                    have hcast := congrArg (fun n : Nat => (n : F)) hnat
+                    push_cast at hcast
+                    linear_combination hcast
+                  obtain ⟨a8, e8⟩ := Compiler.emitRange48_active h8 e7.layout e7.valid
+                    (e17.bound he) hremB ((e17.polynomial he).trans hact) hremEq
+                    (by unfold sliceBound at hlenLt; omega)
+                  have e18 := e17.trans e8
+                  let izVal : F := if newLenNat = 0 then 1 else 0
+                  let invVal : F := if newLenNat = 0 then 0 else (newLenNat : F)⁻¹
+                  let outBaseVal : F := if newLenNat = 0 then 0 else ramAddr (base + startNat)
+                  obtain ⟨a9, e9, bIz, haIz⟩ := Compiler.fresh_complete h9 e8.layout e8.valid izVal
+                  obtain ⟨a10, e10, bInv, haInv⟩ := Compiler.fresh_complete h10 e9.layout e9.valid invVal
+                  obtain ⟨a11, e11, bOut, haOut⟩ := Compiler.fresh_complete h11 e10.layout e10.valid outBaseVal
+                  have e9_11 := (e9.trans e10).trans e11
+                  have e1_11 := e18.trans e9_11
+                  have e6_11 := ((e6.trans e7).trans e8).trans e9_11
+                  have e4_11 := e4.trans e6_11
+                  have e2_11 := e2.trans e4_11
+                  have hIz11 : a11 isZeroVar = izVal := ((e10.trans e11).agree isZeroVar bIz).trans haIz
+                  have hInv11 : a11 invNewVar = invVal := (e11.agree invNewVar bInv).trans haInv
+                  have hOut11 : a11 outBaseVar = outBaseVal := haOut
+                  have hst11 : startE.denote a11 = (startNat : F) := (e4_11.polynomial bv2).trans hstEq2
+                  have hnl11 : newLenE.denote a11 = (newLenNat : F) := (e6_11.polynomial bv4).trans hnlEq4
+                  have hbase11 : baseE.denote a11 = (if len = 0 then 0 else ramAddr base) :=
+                    (e2_11.polynomial (bv1 baseE (by simp))).trans hbaseEq.symm
+                  have bIz11 : isZeroVar < s11.nextVar := lt_of_lt_of_le bIz (e10.trans e11).increase
+                  have bInv11 : invNewVar < s11.nextVar := lt_of_lt_of_le bInv e11.increase
+                  have e12' := Compiler.boolean_complete h12 e11.layout e11.valid
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, bIz11])
+                    (by change a11 isZeroVar = 0 ∨ a11 isZeroVar = 1
+                        rw [hIz11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, h0])
+                  have e13' := Compiler.guarded_complete h13 e12'.layout e12'.valid
+                    ((e1_11.trans e12').bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12'.increase, (e6_11.trans e12').bound bv4])
+                    (Or.inr (by
+                      change a11 isZeroVar * newLenE.denote a11 = 0
+                      rw [hIz11, hnl11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, h0]))
+                  have e12_13 := e12'.trans e13'
+                  have e14' := Compiler.guarded_complete h14 e13'.layout e13'.valid
+                    ((e1_11.trans e12_13).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_13.increase, (e6_11.trans e12_13).bound bv4,
+                      lt_of_lt_of_le bInv11 e12_13.increase])
+                    (Or.inr (by
+                      change (1 - a11 isZeroVar) * (1 - newLenE.denote a11 * a11 invNewVar) = 0
+                      rw [hIz11, hnl11, hInv11]
+                      by_cases h0 : newLenNat = 0
+                      · simp [izVal, h0]
+                      · have hneF : (newLenNat : F) ≠ 0 :=
+                          fun hz => h0 (hctx.smallCast newLenNat hnlB hz)
+                        simp [izVal, invVal, h0, mul_inv_cancel₀ hneF]))
+                  have e12_14 := e12_13.trans e14'
+                  have e15' := Compiler.guarded_complete h15 e14'.layout e14'.valid
+                    ((e1_11.trans e12_14).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_14.increase, lt_of_lt_of_le bOut e12_14.increase])
+                    (Or.inr (by
+                      change a11 isZeroVar * a11 outBaseVar = 0
+                      rw [hIz11, hOut11]; by_cases h0 : newLenNat = 0 <;> simp [izVal, outBaseVal, h0]))
+                  have e12_15 := e12_14.trans e15'
+                  have e16' := Compiler.guarded_complete h16 e15'.layout e15'.valid
+                    ((e1_11.trans e12_15).bound he)
+                    (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds,
+                      lt_of_lt_of_le bIz11 e12_15.increase, lt_of_lt_of_le bOut e12_15.increase,
+                      (e2_11.trans e12_15).bound (bv1 baseE (by simp)),
+                      (e4_11.trans e12_15).bound bv2])
+                    (Or.inr (by
+                      change (1 - a11 isZeroVar) *
+                        (a11 outBaseVar - (baseE.denote a11 + startE.denote a11)) = 0
+                      rw [hIz11, hOut11, hbase11, hst11]
+                      by_cases h0 : newLenNat = 0
+                      · simp [izVal, h0]
+                      · have hlenNe0 : len ≠ 0 := by omega
+                        have hstLt : startNat < len := by omega
+                        have hcontig := hctx.ramSliceContig target base len hcellsFin startNat hstLt
+                        simp [izVal, outBaseVal, h0, hlenNe0, hcontig]))
+                  have e12_16 := e12_15.trans e16'
+                  obtain ⟨_, _, _, hlay1, _⟩ := MutWireValue.decode_spec hdec1
+                  have hcn : target.checkNames program.enums = .ok () := by
+                    simpa [MutTy.checkNames] using Compiler.layout_checkNames hlay1
+                  refine ⟨a11, e1_11.trans e12_16,
+                    Compiler.bounded_mutSlice.mpr ⟨by simp [ArithExpr.inBounds,
+                      Scalar.Circuit.ArithExpr.inBounds, lt_of_lt_of_le bOut e12_16.increase],
+                      (e6_11.trans e12_16).bound bv4⟩,
+                    (e6_11.trans e12_16).bound bt4, ?_,
+                    fun hmut => ((e6_11.trans e12_16).polynomial bt4).trans (hts4 hmut),
+                    hHW3, hRW3⟩
+                  simp only [Compiler.MutWireValue.map_mutSlice, ArithExpr.denote,
+                    Scalar.Circuit.ArithExpr.denote, hOut11, hnl11, mapDualAddress]
+                  have houtEq : outBaseVal =
+                      if newLenNat = 0 then 0 else ramAddr (if newLenNat = 0 then 0 else base + startNat) := by
+                    by_cases h0 : newLenNat = 0 <;> simp [outBaseVal, h0]
+                  rw [houtEq]
+                  exact Compiler.decode_mutSlice hcn _ (newLenNat : F)
   | neg e =>
       obtain ⟨input, hsub, hneg⟩ : ∃ input,
           TimedEvalExpr program sLocals e (heap, ram) tStart rts input (heap', ram') tEnd rts' ∧
@@ -10297,13 +14057,13 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
       obtain ⟨a, ext, bv, bt, hdec, hts', hHW, hRW⟩ :=
         ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-          hsub hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+          hsub hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
       rw [hval] at bv hdec
       have hwf' : mapDualAddress heapAddr ramAddr input = .field (poly.denote a) :=
         Option.some.inj (hdec.symm.trans (by
           rw [Compiler.MutWireValue.map_field]; exact Compiler.decode_field program.enums (poly.denote a)))
       cases input with
-      | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ =>
+      | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
           simp [evalNeg] at hneg
       | field x =>
           simp only [mapDualAddress, MutValue.field.injEq] at hwf'
@@ -10329,7 +14089,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
         obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
         obtain ⟨a1, e1, _, bt1, _, hts1, hHW1, hRW1⟩ :=
           ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-            hkey hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+            hkey hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
         have hcSpec : c.type = type ∧ c.wellFormed program.enums = true := by
           simpa [MutValue.WellTyped, MutValue.hasType] using hcTyped
         obtain ⟨a2, e2, bres, hdec2⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
@@ -10356,14 +14116,17 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
           · obtain ⟨⟨⟩, s3, h3, fin⟩ := Compiler.bind_ok.mp r2
             obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
             have hrm := hr.mono
+            obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+              exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
             obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
               ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-                hl hHeapWf hRamWf (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
+                hl hHeapWf hRamWf hEnvS hHeapS hRamS (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
                 htStart (hrm.1.trans htBound)
             obtain ⟨a2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
               ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
                 (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-                (e1.environment hlb hdecLoc) hr hHW1 hRW1 hHeapSub hRamSub hts1 htBound
+                (e1.environment hlb hdecLoc) hr hHW1 hRW1 (hEnvS.mono hTP1)
+                hHeap1S hRam1S hHeapSub hRamSub hts1 htBound
             have e12 := e1.trans e2
             have hdec1_2 := e2.decoded_value bv1 hdec1
             rw [hsame] at hdec1_2
@@ -10386,7 +14149,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | mutPtr _ | «enum» _ => simp at r1
+      | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r1
       | ptr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -10397,7 +14160,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                 obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | mutPtr _ | «enum» _ => simp at r2
+                | field | tuple _ | mutPtr _ | mutSlice _ | «enum» _ => simp at r2
                 | ptr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -10410,15 +14173,19 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                           · obtain ⟨eqE, s3, h3, fin⟩ := Compiler.bind_ok.mp r2
                             obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                             have hrm := hr.mono
+                            obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                              exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
                             obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
                               ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact
-                                hdecLoc hl hHeapWf hRamWf (hrm.2.1.trans hHeapSub)
-                                (hrm.2.2.trans hRamSub) htStart (hrm.1.trans htBound)
+                                hdecLoc hl hHeapWf hRamWf hEnvS hHeapS hRamS
+                                (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
+                                htStart (hrm.1.trans htBound)
                             obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
                               ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
                                 (hlb.mono e1.increase) (e1.bound he) bt1
                                 ((e1.polynomial he).trans hact) (e1.environment hlb hdecLoc)
-                                hr hHW1 hRW1 hHeapSub hRamSub hts1 htBound
+                                hr hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                                hHeapSub hRamSub hts1 htBound
                             have hp1 := Compiler.ptr_decoded_eq hdec1
                             simp only [mapDualAddress] at hp1
                             have ha1Eq := (MutValue.ptr.inj hp1).2
@@ -10460,7 +14227,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨lRes, s1, h1, r1⟩ := Compiler.bind_ok.mp compiled
       rcases lRes with ⟨⟨t1, ws1⟩, ts1, evs1⟩
       cases t1 with
-      | field | tuple _ | ptr _ | «enum» _ => simp at r1
+      | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r1
       | mutPtr target1 =>
           cases ws1 with
           | nil => simp at r1
@@ -10471,7 +14238,7 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                 obtain ⟨rRes, s2, h2, r2⟩ := Compiler.bind_ok.mp r1
                 rcases rRes with ⟨⟨t2, ws2⟩, ts2, evs2⟩
                 cases t2 with
-                | field | tuple _ | ptr _ | «enum» _ => simp at r2
+                | field | tuple _ | ptr _ | mutSlice _ | «enum» _ => simp at r2
                 | mutPtr target2 =>
                     cases ws2 with
                     | nil => simp at r2
@@ -10484,15 +14251,19 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                           · obtain ⟨eqE, s3, h3, fin⟩ := Compiler.bind_ok.mp r2
                             obtain ⟨rfl, rfl⟩ := Compiler.pure_ok.mp fin
                             have hrm := hr.mono
+                            obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+                              exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
                             obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
                               ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact
-                                hdecLoc hl hHeapWf hRamWf (hrm.2.1.trans hHeapSub)
-                                (hrm.2.2.trans hRamSub) htStart (hrm.1.trans htBound)
+                                hdecLoc hl hHeapWf hRamWf hEnvS hHeapS hRamS
+                                (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
+                                htStart (hrm.1.trans htBound)
                             obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
                               ihExpr (by simp at hsz; omega) h2 e1.layout e1.valid
                                 (hlb.mono e1.increase) (e1.bound he) bt1
                                 ((e1.polynomial he).trans hact) (e1.environment hlb hdecLoc)
-                                hr hHW1 hRW1 hHeapSub hRamSub hts1 htBound
+                                hr hHW1 hRW1 (hEnvS.mono hTP1) hHeap1S hRam1S
+                                hHeapSub hRamSub hts1 htBound
                             have hp1 := Compiler.mutPtr_decoded_eq hdec1
                             simp only [mapDualAddress] at hp1
                             have ha1Eq := (MutValue.mutPtr.inj hp1).2
@@ -10508,8 +14279,8 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                               rw [e3.polynomial (e2.bound (bv1 a1 (by simp))),
                                 e2.polynomial (bv1 a1 (by simp)), ← ha1Eq,
                                 e3.polynomial (bv2 a2 (by simp)), ← ha2Eq]
-                              exact ⟨hctx.ramInj i1 (lt_of_lt_of_le hb1 hRamSub) i2
-                                (lt_of_lt_of_le hb2 hRamSub), congrArg ramAddr⟩
+                              exact ⟨hctx.ramInj i1 (lt_of_lt_of_le hb1 hRamSub.1) i2
+                                (lt_of_lt_of_le hb2 hRamSub.1), congrArg ramAddr⟩
                             have hind := Compiler.equalIndicator_sound h3 e3.valid.constraints
                             change eqE.denote x3 =
                               if a1.denote x3 - a2.denote x3 = 0 then 1 else 0 at hind
@@ -10535,24 +14306,27 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
       obtain ⟨rPoly, _, h4, r4⟩ := Compiler.bind_ok.mp r3
       obtain ⟨hrVal, rfl⟩ := Compiler.asField_ok h4
       have hrm := hr.mono
+      obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+        exactEvalExpr_preserves_slicesValid hl.toExact hEnvS hHeapS hRamS
       obtain ⟨x1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
         ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-          hl hHeapWf hRamWf (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
+          hl hHeapWf hRamWf hEnvS hHeapS hRamS (hrm.2.1.trans hHeapSub) (hrm.2.2.trans hRamSub)
           htStart (hrm.1.trans htBound)
       obtain ⟨x2, e2, bv2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
         ihExpr (by simp at hsz; omega) h3 e1.layout e1.valid
           (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-          (e1.environment hlb hdecLoc) hr hHW1 hRW1 hHeapSub hRamSub hts1 htBound
+          (e1.environment hlb hdecLoc) hr hHW1 hRW1 (hEnvS.mono hTP1)
+          hHeap1S hRam1S hHeapSub hRamSub hts1 htBound
       rw [hlVal, Compiler.bounded_field] at bv1
       rw [hrVal, Compiler.bounded_field] at bv2
       rw [hlVal] at hdec1; rw [hrVal] at hdec2
       have hdec1_2 := e2.decoded_value (Compiler.bounded_field.mpr bv1) hdec1
       cases lv with
-      | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ =>
+      | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
           simp [evalBinOp] at hcomp
       | field lv =>
           cases rv with
-          | tuple _ | ptr _ _ | mutPtr _ _ | construct _ _ _ =>
+          | tuple _ | ptr _ _ | mutPtr _ _ | mutSlice _ _ _ | construct _ _ _ =>
               simp [evalBinOp] at hcomp
           | field rv =>
               have h1f : ((MutWireValue.field lPoly).map (ArithExpr.denote x2)).decode program.enums =
@@ -10651,7 +14425,8 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
               have hcm := hcallee.mono
               obtain ⟨a1, e1, bArgs, bt1, hdecArgs, hts1, hHW1, hRW1⟩ :=
                 ihArgs (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-                  hargs hHeapWf hRamWf (hcm.2.1.trans hHeapSub) (hcm.2.2.trans hRamSub)
+                  hargs hHeapWf hRamWf hEnvS hHeapS hRamS
+                  (hcm.2.1.trans hHeapSub) (hcm.2.2.trans hRamSub)
                   htStart (hcm.1.trans htBound)
               have hfnWT := evalFn_preserves_wellTyped hcheck hf hHW1 hRW1
                 hcallee.toExact.toEvalFn
@@ -10779,9 +14554,12 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
           obtain ⟨result, s2, h2, r3⟩ := Compiler.bind_ok.mp r2
           obtain ⟨⟨⟩, s3, h3, r4⟩ := Compiler.bind_ok.mp r3
           have hbm := hbranch.mono
+          obtain ⟨hTP1, hScrutS, hHeap1S, hRam1S⟩ :=
+            exactEvalExpr_preserves_slicesValid hscrut.toExact hEnvS hHeapS hRamS
           obtain ⟨a1, e1, bs1, bt1, hdecS, hts1, hHW1, hRW1⟩ :=
             ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-              hscrut hHeapWf hRamWf (hbm.2.1.trans hHeapSub) (hbm.2.2.trans hRamSub)
+              hscrut hHeapWf hRamWf hEnvS hHeapS hRamS
+              (hbm.2.1.trans hHeapSub) (hbm.2.2.trans hRamSub)
               htStart (hbm.1.trans htBound)
           have hlocWf := decoded_env_wellFormed hdecLoc
           have hlocTys := decoded_env_types hdecLoc
@@ -10829,7 +14607,8 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                   (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, btJ])
                   (e14.bound he) ((e14.polynomial he).trans hact)
                   (e24.decoded_value bs1 hdecS) (e34.decoded_value bres hresDecSym)
-                  (e14.environment hlb hdecLoc) hsel hbranch hHW1 hRW1 hHeapSub hRamSub
+                  (e14.environment hlb hdecLoc) hsel hbranch hHW1 hRW1
+                  hScrutS (hEnvS.mono hTP1) hHeap1S hRam1S hHeapSub hRamSub
                   (fun _ => (e24.polynomial bt1).trans (hts1 rfl))
                   (fun _ hopt => by cases hopt; exact htJVal) (fun _ _ => rfl) htBound
               have e15 := e14.trans e5
@@ -10854,7 +14633,8 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
                   (bres.mono e3.increase) (by simp)
                   (e13.bound he) ((e13.polynomial he).trans hact)
                   (e23.decoded_value bs1 hdecS) (e3.decoded_value bres hresDecSym)
-                  (e13.environment hlb hdecLoc) hsel hbranch hHW1 hRW1 hHeapSub hRamSub
+                  (e13.environment hlb hdecLoc) hsel hbranch hHW1 hRW1
+                  hScrutS (hEnvS.mono hTP1) hHeap1S hRam1S hHeapSub hRamSub
                   (fun h => by cases h) (fun _ h => by cases h) (fun _ h => by cases h) htBound
               have e15 := e13.trans e5
               have e6 := Compiler.excludePairs_complete h6 e5.layout e5.valid bSels hex
@@ -10868,14 +14648,14 @@ private theorem lowerExpr_complete_step [Field F] [DecidableEq F] {program : Mut
 
 private theorem lowerArgs_complete_step [Field F] [DecidableEq F] {program : MutProgram F}
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    {n : Nat}
-    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n)
-    (ihArgs : LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n) :
-    LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred (n + 1) := by
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {n : Nat}
+    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n)
+    (ihArgs : LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n) :
+    LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals enable curTs args vals nextTs evs before after hsz compiled
     initial hwf hv hlb he ht hact sLocals hdecLoc heap heap' ram ram' tStart tEnd rts rts' sVals
-    heval hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+    heval hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
   cases args with
   | nil =>
       cases heval
@@ -10892,14 +14672,18 @@ private theorem lowerArgs_complete_step [Field F] [DecidableEq F] {program : Mut
           simp only [Prod.mk.injEq] at hEq
           rcases hEq with ⟨rfl, rfl, rfl⟩
           have htm := htl.mono
+          obtain ⟨hTP1, _, hHeap1S, hRam1S⟩ :=
+            exactEvalExpr_preserves_slicesValid hhd.toExact hEnvS hHeapS hRamS
           obtain ⟨a1, e1, bv1, bt1, hdec1, hts1, hHW1, hRW1⟩ :=
             ihExpr (by simp at hsz; omega) h1 hwf hv hlb he ht hact hdecLoc
-              hhd hHeapWf hRamWf (htm.2.1.trans hHeapSub) (htm.2.2.trans hRamSub)
+              hhd hHeapWf hRamWf hEnvS hHeapS hRamS
+              (htm.2.1.trans hHeapSub) (htm.2.2.trans hRamSub)
               htStart (htm.1.trans htBound)
           obtain ⟨a2, e2, bvs2, bt2, hdec2, hts2, hHW2, hRW2⟩ :=
             ihArgs (by simp at hsz; omega) h2 e1.layout e1.valid
               (hlb.mono e1.increase) (e1.bound he) bt1 ((e1.polynomial he).trans hact)
-              (e1.environment hlb hdecLoc) htl hHW1 hRW1 hHeapSub hRamSub hts1 htBound
+              (e1.environment hlb hdecLoc) htl hHW1 hRW1 (hEnvS.mono hTP1)
+              hHeap1S hRam1S hHeapSub hRamSub hts1 htBound
           refine ⟨a2, e1.trans e2, ?_, bt2, .cons (e2.decoded_value bv1 hdec1) hdec2,
             hts2, hHW2, hRW2⟩
           intro v hv'
@@ -10910,15 +14694,15 @@ private theorem lowerArgs_complete_step [Field F] [DecidableEq F] {program : Mut
 private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    {n : Nat}
-    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n)
-    (ihArms : LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n) :
-    LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred (n + 1) := by
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop} {n : Nat}
+    (ihExpr : LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n)
+    (ihArms : LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n) :
+    LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred (n + 1) := by
   intro function isMutable locals scrutinee scrutTs result tJoinOpt remaining arms armInfo
     before after hsz compiled initial hwf hv hlb hsb ht hrb hj hremB hrem1 sScrut sVal
     hdecScrut hdecRes sLocals hdecLoc binds body hsel heap heap' ram ram' tStart tEnd rts rts'
-    hbranch hHeapWf hRamWf hHeapSub hRamSub htStart htJoin htJoinMut htBound
+    hbranch hHeapWf hRamWf hScrutS hEnvS hHeapS hRamS hHeapSub hRamSub htStart htJoin htJoinMut htBound
   have hdecls : checkMutDeclarations program.enums = .ok () := typecheck_declarations hcheck
   cases arms with
   | nil => simp [selectArm] at hsel
@@ -10964,11 +14748,13 @@ private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : Mut
               (mapDualEnv heapAddr ramAddr (sBinds ++ sLocals)) := by
             rw [Compiler.localsEnvironment_append, mapDualEnv_append]
             exact Compiler.forall₂_append (e24.environment lb1 hdecBinds) (e14.environment hlb hdecLoc)
+          have hEnvBindsS : EnvSlicesValid ram (sBinds ++ sLocals) :=
+            envSlicesValid_append.mpr ⟨ValueSlicesValid.pattern_bindings hScrutS hm, hEnvS⟩
           obtain ⟨a5, e5, bv5, bt5, hdec5, hts5, hHW2, hRW2⟩ :=
             ihExpr (by simp at hsz; omega) h5 e4.layout e4.valid
               (Compiler.localsBounded_append.mpr ⟨lb1.mono e24.increase, hlb.mono e14.increase⟩)
               ((e3.trans e4).bound bselE) (e14.bound ht) hsel1 hdecLoc'
-              hbranch hHeapWf hRamWf hHeapSub hRamSub
+              hbranch hHeapWf hRamWf hEnvBindsS hHeapS hRamS hHeapSub hRamSub
               (fun hmut => (e14.polynomial ht).trans (htStart hmut)) htBound
           have e15 := e14.trans e5
           have e35 := (e3.trans e4).trans e5
@@ -10978,7 +14764,7 @@ private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : Mut
             (e35.bound bselE) (hrb.mono e15.increase) bv5 (e15.decoded_value hrb hdecRes) hdec5
           have e16 := e15.trans e6
           have e36 := e35.trans e6
-          have hstep : ∃ s7, Compiler.Extension rom calls ramPred s6 s7 a5 a5 ∧
+          have hstep : ∃ s7, Compiler.Extension rom calls ramPred sliceInitPred s6 s7 a5 a5 ∧
               (if pat.irrefutable program.enums = true then
                   pure [(.var selVar, bRes.events)]
                else do
@@ -11077,7 +14863,7 @@ private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : Mut
             (hrb.mono e15.increase) bv5 (Or.inl hsel0_5)
           have e16 := e15.trans e6
           have e36 := e35.trans e6
-          have hstep : ∃ s7, Compiler.Extension rom calls ramPred s6 s7 a5 a5 ∧
+          have hstep : ∃ s7, Compiler.Extension rom calls ramPred sliceInitPred s6 s7 a5 a5 ∧
               (if pat.irrefutable program.enums = true then
                   pure [(.var selVar, bRes.events)]
                else do
@@ -11119,7 +14905,8 @@ private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : Mut
                 (hlb.mono e17.increase) (hsb.mono e17.increase) (e17.bound ht)
                 (hrb.mono e17.increase) (fun tJ h => e17.bound (hj tJ h)) hrem'B hrem'1
                 (e17.decoded_value hsb hdecScrut) (e17.decoded_value hrb hdecRes)
-                (e17.environment hlb hdecLoc) hsel hbranch hHeapWf hRamWf hHeapSub hRamSub
+                (e17.environment hlb hdecLoc) hsel hbranch hHeapWf hRamWf
+                hScrutS hEnvS hHeapS hRamS hHeapSub hRamSub
                 (fun hmut => (e17.polynomial ht).trans (htStart hmut))
                 (fun tJ h => (e17.polynomial (hj tJ h)).trans (htJoin tJ h)) htJoinMut htBound
             have hsel0_8 : a8 selVar = 0 :=
@@ -11138,12 +14925,13 @@ private theorem lowerArms_complete_step [Field F] [DecidableEq F] {program : Mut
 private theorem lowerComplete_aux [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred) :
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred) :
     ∀ n : Nat,
-      LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n ∧
-      LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n ∧
-      LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred n
+      LowerExprCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n ∧
+      LowerArgsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n ∧
+      LowerArmsCompleteP program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred n
   | 0 => by
       refine ⟨?_, ?_, ?_⟩
       · intro _ _ _ _ _ expr _ _ _ hsz; cases expr <;> simp at hsz
@@ -11158,20 +14946,21 @@ private theorem lowerComplete_aux [Field F] [DecidableEq F] {program : MutProgra
 /-- Theorem 6 (`lowerExpr_complete`): Single-row local witness construction for `lowerExpr`.
 Given a `TimedEvalExpr` derivation with `tEnd ≤ 2^48` and concrete `(heapAddr, ramAddr)`
 witness context, constructs a `Compiler.Extension` satisfying all generated constraints,
-ROM lookups, enabled sends, enabled RAM ops, 48-bit `TsRangeCheck`s, exact decoded output,
-and exact final timestamp. -/
+ROM lookups, enabled sends, enabled RAM ops, 48-bit `TsRangeCheck`s, 48-bit `Range48Check`s,
+enabled `<SLICE_INIT:w>` operations, exact decoded output, and exact final timestamp. -/
 theorem lowerExpr_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Compiler.Lowered F}
     {before after : Compiler.BuildState F}
     (compiled : Compiler.lowerExpr program function isMutable locals enable curTs expr before =
       .ok (res, after))
     {initial : Var → F} (hwf : before.WellFormed)
-    (hv : before.Valid rom calls ramPred initial)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : Compiler.LocalsBounded before.nextVar locals)
     (he : enable.inBounds before.nextVar = true)
     (ht : curTs.inBounds before.nextVar = true)
@@ -11183,10 +14972,12 @@ theorem lowerExpr_complete [Field F] [DecidableEq F] {program : MutProgram F}
     {sVal : MutSourceValue F}
     (heval : TimedEvalExpr program sLocals expr (heap, ram) tStart rts sVal (heap', ram') tEnd rts')
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hEnvS : EnvSlicesValid ram sLocals) (hHeapS : HeapSlicesValid ram heap)
+    (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htStart : isMutable = true → curTs.denote initial = (tStart : F))
     (htBound : tEnd ≤ 2 ^ 48) :
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       Compiler.Bounded after.nextVar res.value ∧
       res.nextTs.inBounds after.nextVar = true ∧
       (res.value.map (ArithExpr.denote a)).decode program.enums =
@@ -11195,13 +14986,14 @@ theorem lowerExpr_complete [Field F] [DecidableEq F] {program : MutProgram F}
       heap'.WellFormed program.enums ∧
       ram'.WellFormed program.enums :=
   (lowerComplete_aux hcheck htags hctx (sizeOf expr)).1 le_rfl compiled hwf hv hlb he ht hact
-    hdecLoc heval hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+    hdecLoc heval hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
 
 theorem lowerArgs_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {args : List (MutExpr F)}
     {vals : List (Compiler.Symbolic F)} {nextTs : ArithExpr F} {evs : List (MutEvent F)}
@@ -11209,7 +15001,7 @@ theorem lowerArgs_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (compiled : Compiler.lowerArgs program function isMutable locals enable curTs args before =
       .ok ((vals, nextTs, evs), after))
     {initial : Var → F} (hwf : before.WellFormed)
-    (hv : before.Valid rom calls ramPred initial)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : Compiler.LocalsBounded before.nextVar locals)
     (he : enable.inBounds before.nextVar = true)
     (ht : curTs.inBounds before.nextVar = true)
@@ -11221,10 +15013,12 @@ theorem lowerArgs_complete [Field F] [DecidableEq F] {program : MutProgram F}
     {sVals : List (MutSourceValue F)}
     (heval : TimedEvalArgs program sLocals args (heap, ram) tStart rts sVals (heap', ram') tEnd rts')
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hEnvS : EnvSlicesValid ram sLocals) (hHeapS : HeapSlicesValid ram heap)
+    (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htStart : isMutable = true → curTs.denote initial = (tStart : F))
     (htBound : tEnd ≤ 2 ^ 48) :
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ v ∈ vals, Compiler.Bounded after.nextVar v) ∧
       nextTs.inBounds after.nextVar = true ∧
       Compiler.DecodesValues program.enums (vals.map (MutWireValue.map (ArithExpr.denote a)))
@@ -11233,13 +15027,14 @@ theorem lowerArgs_complete [Field F] [DecidableEq F] {program : MutProgram F}
       heap'.WellFormed program.enums ∧
       ram'.WellFormed program.enums :=
   (lowerComplete_aux hcheck htags hctx (sizeOf args)).2.1 le_rfl compiled hwf hv hlb he ht hact
-    hdecLoc heval hHeapWf hRamWf hHeapSub hRamSub htStart htBound
+    hdecLoc heval hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart htBound
 
 theorem lowerArms_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {scrutinee : Compiler.Symbolic F} {scrutTs : ArithExpr F} {result : Compiler.Symbolic F}
     {tJoinOpt : Option (ArithExpr F)} {remaining : ArithExpr F}
@@ -11249,7 +15044,7 @@ theorem lowerArms_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (compiled : Compiler.lowerArms program function isMutable locals scrutinee scrutTs result
       tJoinOpt remaining arms before = .ok (armInfo, after))
     {initial : Var → F} (hwf : before.WellFormed)
-    (hv : before.Valid rom calls ramPred initial)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : Compiler.LocalsBounded before.nextVar locals)
     (hsb : Compiler.Bounded before.nextVar scrutinee)
     (ht : scrutTs.inBounds before.nextVar = true)
@@ -11271,35 +15066,39 @@ theorem lowerArms_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hbranch : TimedEvalExpr program (binds ++ sLocals) body (heap, ram) tStart rts
       sVal (heap', ram') tEnd rts')
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hScrutS : ValueSlicesValid ram sScrut)
+    (hEnvS : EnvSlicesValid ram sLocals) (hHeapS : HeapSlicesValid ram heap)
+    (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htStart : isMutable = true → scrutTs.denote initial = (tStart : F))
     (htJoin : ∀ tJ, tJoinOpt = some tJ → tJ.denote initial = (tEnd : F))
     (htJoinMut : ∀ tJ, tJoinOpt = some tJ → isMutable = true)
     (htBound : tEnd ≤ 2 ^ 48) :
-    ∃ a, Compiler.Extension rom calls ramPred before after initial a ∧
+    ∃ a, Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       (∀ s ∈ armInfo.map Prod.fst, s.inBounds after.nextVar = true) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).Pairwise (fun x y => x * y = 0) ∧
       ((armInfo.map Prod.fst).map (ArithExpr.denote a)).sum = 1 ∧
       heap'.WellFormed program.enums ∧
       ram'.WellFormed program.enums :=
   (lowerComplete_aux hcheck htags hctx (sizeOf arms)).2.2 le_rfl compiled hwf hv hlb hsb ht hrb hj
-    hremB hrem1 hdecScrut hdecRes hdecLoc hsel hbranch hHeapWf hRamWf hHeapSub hRamSub
-    htStart htJoin htJoinMut htBound
+    hremB hrem1 hdecScrut hdecRes hdecLoc hsel hbranch hHeapWf hRamWf hScrutS hEnvS hHeapS hRamS
+    hHeapSub hRamSub htStart htJoin htJoinMut htBound
 
 /-- `ExactEvalExpr` wrapper around `lowerExpr_complete`: instruments timestamps via
 `ExactEvalExpr.toTimed` and constructs the single-row witness extension. -/
 theorem lowerExpr_complete_of_exact [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {function : String} {isMutable : Bool} {locals : Compiler.Locals F}
     {enable curTs : ArithExpr F} {expr : MutExpr F} {res : Compiler.Lowered F}
     {before after : Compiler.BuildState F}
     (compiled : Compiler.lowerExpr program function isMutable locals enable curTs expr before =
       .ok (res, after))
     {initial : Var → F} (hwf : before.WellFormed)
-    (hv : before.Valid rom calls ramPred initial)
+    (hv : before.Valid rom calls ramPred sliceInitPred initial)
     (hlb : Compiler.LocalsBounded before.nextVar locals)
     (he : enable.inBounds before.nextVar = true)
     (ht : curTs.inBounds before.nextVar = true)
@@ -11312,14 +15111,16 @@ theorem lowerExpr_complete_of_exact [Field F] [DecidableEq F] {program : MutProg
     (heval : ExactEvalExpr program sLocals expr (heap, ram) sVal (heap', ram'))
     (hrtsLen : rts.length = ram.length) (hrtsLt : ∀ x ∈ rts, x < tStart)
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hEnvS : EnvSlicesValid ram sLocals) (hHeapS : HeapSlicesValid ram heap)
+    (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htStart : isMutable = true → curTs.denote initial = (tStart : F))
     (htBound : ∀ tEnd rts',
       TimedEvalExpr program sLocals expr (heap, ram) tStart rts sVal (heap', ram') tEnd rts' →
       tEnd ≤ 2 ^ 48) :
     ∃ tEnd rts' a,
       TimedEvalExpr program sLocals expr (heap, ram) tStart rts sVal (heap', ram') tEnd rts' ∧
-      Compiler.Extension rom calls ramPred before after initial a ∧
+      Compiler.Extension rom calls ramPred sliceInitPred before after initial a ∧
       Compiler.Bounded after.nextVar res.value ∧
       res.nextTs.inBounds after.nextVar = true ∧
       (res.value.map (ArithExpr.denote a)).decode program.enums =
@@ -11330,7 +15131,7 @@ theorem lowerExpr_complete_of_exact [Field F] [DecidableEq F] {program : MutProg
   obtain ⟨tEnd, rts', htimed, _, _, _⟩ := ExactEvalExpr.toTimed hcheck heval hrtsLen hrtsLt
   obtain ⟨a, ext, bv, bt, hdec, hts, hHW, hRW⟩ :=
     lowerExpr_complete hcheck htags hctx compiled hwf hv hlb he ht hact hdecLoc
-      htimed hHeapWf hRamWf hHeapSub hRamSub htStart (htBound tEnd rts' htimed)
+      htimed hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub htStart (htBound tEnd rts' htimed)
   exact ⟨tEnd, rts', a, htimed, ext, bv, bt, hdec, hts, hHW, hRW⟩
 
 private theorem symOfVars_denote [Field F] (w : MutWireValue Var) (a : Var → F) :
@@ -11351,8 +15152,8 @@ private theorem localsEnvironment_zip_vars [Field F] (names : List String)
       | cons w ws =>
           simp [symOfVars_denote, ih]
 
-private theorem mapDualEnv_zip (heapAddr ramAddr : Nat → F) (names : List String)
-    (sArgs : List (MutSourceValue F)) :
+private theorem mapDualEnv_zip [NatCast F] [Zero F] (heapAddr ramAddr : Nat → F)
+    (names : List String) (sArgs : List (MutSourceValue F)) :
     mapDualEnv heapAddr ramAddr (names.zip sArgs) =
       names.zip (sArgs.map (mapDualAddress heapAddr ramAddr)) := by
   unfold mapDualEnv
@@ -11387,17 +15188,18 @@ private theorem map_vars_congr [Field F] {bound : Nat} {a b : Var → F}
 /-- Chip-level single-row witness construction (`lowerFunction_complete`):
 given a `TimedEvalExpr` of `func.body` (starting at `tStart + 1` when `func.isMutable = true`,
 or `tStart` when `func.isMutable = false`) with `tEnd ≤ 2^48`, constructs a concrete `Row F`
-satisfying `chip.ValidRow rom row`, all enabled sends, all enabled RAM ops, exact decoded
-inputs and output, and (for mutable chips) `(chip.toActiveMutRow row).ValidTiming` with
-`claim.tIn = tStart` and `claim.tOut = tEnd`. -/
+satisfying `chip.ValidRow rom row`, all enabled sends, all enabled RAM ops, all enabled
+`<SLICE_INIT:w>` operations, exact decoded inputs and output, and (for mutable chips)
+`(chip.toActiveMutRow row).ValidTiming` with `claim.tIn = tStart` and `claim.tOut = tEnd`. -/
 theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hcheck : typecheck program = .ok ()) (htags : program.enums.tagsValid F = true)
     {func : MutFunction F} (hmem : func ∈ program.functions)
     {chip : MutChip F} (hlow : Compiler.lowerFunction program func = .ok chip)
     (hwfChip : chip.wellFormed = true)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {sArgs : List (MutSourceValue F)}
     (hArgsTy : sArgs.map MutValue.type = func.params.map Prod.snd)
     (hArgsWf : ∀ a ∈ sArgs, a.wellFormed program.enums = true)
@@ -11406,13 +15208,16 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
     (hbody : TimedEvalExpr program ((func.params.map Prod.fst).zip sArgs) func.body
       (heap, ram) (if func.isMutable then tStart + 1 else tStart) rts sRes (heap', ram') tEnd rts')
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hArgsS : ∀ a ∈ sArgs, ValueSlicesValid ram a)
+    (hHeapS : HeapSlicesValid ram heap) (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htBound : tEnd ≤ 2 ^ 48) :
     ∃ row : Row F,
       row.chip = chip.name ∧
       chip.ValidRow rom row ∧
       (∀ s ∈ chip.sends, s.enable.denote row.assignment = 1 → calls (s.message row.assignment)) ∧
       (∀ op ∈ chip.ramOps, op.enable.denote row.assignment = 1 → ramPred (op.eval row.assignment)) ∧
+      (∀ op ∈ chip.sliceInits, op.enable.denote row.assignment = 1 → sliceInitPred (op.eval row.assignment)) ∧
       Compiler.DecodesValues program.enums
         (chip.inputs.map (MutWireValue.map row.assignment))
         (sArgs.map (mapDualAddress heapAddr ramAddr)) ∧
@@ -11435,6 +15240,8 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
     prepareCall_of_function hfind hArgsTy.symm hArgsWf
   have hfnWT := evalFn_preserves_wellTyped hcheck hsig hHeapWf hRamWf
     (.intro hprep hbody.toExact.toEvalExpr)
+  have hEnvS : EnvSlicesValid ram ((func.params.map Prod.fst).zip sArgs) :=
+    fun b hb => hArgsS b.2 (List.of_mem_zip hb).2
   have hMapTys : (sArgs.map (mapDualAddress heapAddr ramAddr)).map MutValue.type =
       func.params.map Prod.snd := by
     simpa [List.map_map, Function.comp_def, mapDualAddress_type] using hArgsTy
@@ -11450,7 +15257,7 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
         h1, h2, h3, h4, h5, h6, h7, rfl⟩ := Compiler.lowerFunction_stages_mut hmut hlow
       obtain ⟨a1, e1, bIns, hdecIns⟩ := Compiler.freshValues_decoded_complete hdecls htags h1
         Compiler.BuildState.WellFormed.empty
-        (Compiler.BuildState.Valid.empty rom calls ramPred (fun _ => 0))
+        (Compiler.BuildState.Valid.empty rom calls ramPred sliceInitPred (fun _ => 0))
         (sArgs.map (mapDualAddress heapAddr ramAddr)) hMapTys hMapWf
       obtain ⟨a2, e2, bOut, hdecOut⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
         e1.layout e1.valid (mapDualAddress heapAddr ramAddr sRes)
@@ -11504,7 +15311,8 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
       obtain ⟨a6, e6, bLow, btLow, hdecLow, htsLow, hHW', hRW'⟩ :=
         lowerExpr_complete hcheck htags hctx h6 e5.layout e5.valid hlb5 rfl
           (by simp [ArithExpr.inBounds, Scalar.Circuit.ArithExpr.inBounds, btIn5])
-          rfl hdecLoc5 hbody hHeapWf hRamWf hHeapSub hRamSub (fun _ => htsStart5) htBound
+          rfl hdecLoc5 hbody hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub
+          (fun _ => htsStart5) htBound
       have e36 := e35.trans e6
       have hdecOut6 : ((output.map ArithExpr.var).map (ArithExpr.denote a6)).decode program.enums =
           some (mapDualAddress heapAddr ramAddr sRes) := by
@@ -11536,6 +15344,7 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
              numVars := s₇.nextVar, constraints := s₇.constraints.toList,
              sends := s₇.sends.toList, memory := s₇.memory.toList,
              ramOps := s₇.ramOps.toList, tsChecks := s₇.tsChecks.toList,
+             rangeChecks := s₇.rangeChecks.toList, sliceInits := s₇.sliceInits.toList,
              events := lowered.events } : MutChip F).toActiveMutRow row |>.ValidTiming := by
         have hp05 := ((((Compiler.freshValues_pure h1).trans (Compiler.freshValue_pure h2)).trans
           (Compiler.fresh_pure h3)).trans (Compiler.validateValues_pure h4)).trans
@@ -11552,7 +15361,8 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
       have htOutRow : lowered.nextTs.denote row.assignment = (tEnd : F) :=
         (Scalar.Circuit.ArithExpr.denote_eq_of_agree hagree (e7.bound btLow)).trans (htsLow rfl)
       refine ⟨row, rfl, ⟨hwfChip, by simp [row], hvalidRow.constraints, hvalidRow.memory,
-        hvalidRow.tsChecks⟩, hvalidRow.sends, hvalidRow.ramOps, hdecInRow, hdecOutRow,
+        hvalidRow.tsChecks, hvalidRow.rangeChecks⟩, hvalidRow.sends, hvalidRow.ramOps,
+        hvalidRow.sliceInits, hdecInRow, hdecOutRow,
         fun _ => ⟨htiming, htInRow, htOutRow⟩, hHW', hRW'⟩
   | false =>
       simp only [hmut, Bool.false_eq_true, ↓reduceIte] at hbody
@@ -11560,7 +15370,7 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
         h1, h2, h3, h4, h5, h6, rfl⟩ := Compiler.lowerFunction_stages_pure hmut hlow
       obtain ⟨a1, e1, bIns, hdecIns⟩ := Compiler.freshValues_decoded_complete hdecls htags h1
         Compiler.BuildState.WellFormed.empty
-        (Compiler.BuildState.Valid.empty rom calls ramPred (fun _ => 0))
+        (Compiler.BuildState.Valid.empty rom calls ramPred sliceInitPred (fun _ => 0))
         (sArgs.map (mapDualAddress heapAddr ramAddr)) hMapTys hMapWf
       obtain ⟨a2, e2, bOut, hdecOut⟩ := Compiler.freshValue_decoded_complete hdecls htags h2
         e1.layout e1.valid (mapDualAddress heapAddr ramAddr sRes)
@@ -11605,7 +15415,8 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
         exact Compiler.DecodesEnvironment.zip hdecIns
       obtain ⟨a5, e5, bLow, btLow, hdecLow, _, hHW', hRW'⟩ :=
         lowerExpr_complete hcheck htags hctx h5 e4.layout e4.valid hlb4 rfl rfl rfl
-          hdecLoc4 hbody hHeapWf hRamWf hHeapSub hRamSub (fun h => by cases h) htBound
+          hdecLoc4 hbody hHeapWf hRamWf hEnvS hHeapS hRamS hHeapSub hRamSub
+          (fun h => by cases h) htBound
       have e35 := e34.trans e5
       have hdecOut5 : ((output.map ArithExpr.var).map (ArithExpr.denote a5)).decode program.enums =
           some (mapDualAddress heapAddr ramAddr sRes) := by
@@ -11631,8 +15442,8 @@ theorem lowerFunction_complete [Field F] [DecidableEq F] {program : MutProgram F
         rw [symOfVars_denote, map_vars_congr hagree (bOut.mono e36.increase), e36.variables bOut]
         exact hdecOut
       refine ⟨row, rfl, ⟨hwfChip, by simp [row], hvalidRow.constraints, hvalidRow.memory,
-        hvalidRow.tsChecks⟩, hvalidRow.sends, hvalidRow.ramOps, hdecInRow, hdecOutRow,
-        (fun h => by cases h), hHW', hRW'⟩
+        hvalidRow.tsChecks, hvalidRow.rangeChecks⟩, hvalidRow.sends, hvalidRow.ramOps,
+        hvalidRow.sliceInits, hdecInRow, hdecOutRow, (fun h => by cases h), hHW', hRW'⟩
 
 /-- Compiled-system wrapper around `lowerFunction_complete`: automatically discharges
 `typecheck`, `tagsValid`, `lowerFunction`, and `chip.wellFormed` from `compile program = .ok system`. -/
@@ -11641,8 +15452,9 @@ theorem compile_chip_complete [Field F] [DecidableEq F] {program : MutProgram F}
     {chip : MutChip F} (hmem : chip ∈ system.chips)
     {func : MutFunction F} (hfn : program.findFunction? chip.name = some func)
     {rom : MutWireROM F} {heapAddr ramAddr : Nat → F} {finalHeap : MutHeap F}
-    {finalRamLen : Nat} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
-    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRamLen calls ramPred)
+    {finalRam : MutRam F} {calls : MutMessage F → Prop} {ramPred : RamOpEval F → Prop}
+    {sliceInitPred : SliceInitOpEval F → Prop}
+    (hctx : WitnessContext program rom heapAddr ramAddr finalHeap finalRam calls ramPred sliceInitPred)
     {sArgs : List (MutSourceValue F)}
     (hArgsTy : sArgs.map MutValue.type = func.params.map Prod.snd)
     (hArgsWf : ∀ a ∈ sArgs, a.wellFormed program.enums = true)
@@ -11651,13 +15463,16 @@ theorem compile_chip_complete [Field F] [DecidableEq F] {program : MutProgram F}
     (hbody : TimedEvalExpr program ((func.params.map Prod.fst).zip sArgs) func.body
       (heap, ram) (if func.isMutable then tStart + 1 else tStart) rts sRes (heap', ram') tEnd rts')
     (hHeapWf : heap.WellFormed program.enums) (hRamWf : ram.WellFormed program.enums)
-    (hHeapSub : heap' <+: finalHeap) (hRamSub : ram'.length ≤ finalRamLen)
+    (hArgsS : ∀ a ∈ sArgs, ValueSlicesValid ram a)
+    (hHeapS : HeapSlicesValid ram heap) (hRamS : RamSlicesValid ram ram)
+    (hHeapSub : heap' <+: finalHeap) (hRamSub : MutRam.TypePreserving ram' finalRam)
     (htBound : tEnd ≤ 2 ^ 48) :
     ∃ row : Row F,
       row.chip = chip.name ∧
       chip.ValidRow rom row ∧
       (∀ s ∈ chip.sends, s.enable.denote row.assignment = 1 → calls (s.message row.assignment)) ∧
       (∀ op ∈ chip.ramOps, op.enable.denote row.assignment = 1 → ramPred (op.eval row.assignment)) ∧
+      (∀ op ∈ chip.sliceInits, op.enable.denote row.assignment = 1 → sliceInitPred (op.eval row.assignment)) ∧
       Compiler.DecodesValues program.enums
         (chip.inputs.map (MutWireValue.map row.assignment))
         (sArgs.map (mapDualAddress heapAddr ramAddr)) ∧
@@ -11676,9 +15491,9 @@ theorem compile_chip_complete [Field F] [DecidableEq F] {program : MutProgram F}
   have hfind' := typecheck_findFunction_of_mem hcheck hmem'
   rw [hnameEq, hfind'] at hfn
   cases hfn
-  obtain ⟨row, hrc, hvr, hsends, hram, hdin, hdout, htim, hHW', hRW'⟩ :=
+  obtain ⟨row, hrc, hvr, hsends, hram, hsi, hdin, hdout, htim, hHW', hRW'⟩ :=
     lowerFunction_complete hcheck htags hmem' hlow' (compile_wellFormed compiled hmem).1
-      hctx hArgsTy hArgsWf hbody hHeapWf hRamWf hHeapSub hRamSub htBound
-  exact ⟨row, hrc, hvr, hsends, hram, hdin, hdout, fun hm => htim (hmutEq ▸ hm), hHW', hRW'⟩
+      hctx hArgsTy hArgsWf hbody hHeapWf hRamWf hArgsS hHeapS hRamS hHeapSub hRamSub htBound
+  exact ⟨row, hrc, hvr, hsends, hram, hsi, hdin, hdout, fun hm => htim (hmutEq ▸ hm), hHW', hRW'⟩
 
 end Aiur.Mutable.Circuit

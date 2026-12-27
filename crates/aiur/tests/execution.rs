@@ -14,13 +14,13 @@ fn function(name: &str, registers: usize, code: Vec<Op>) -> Function {
     registers,
     code,
     is_mutable: false,
-    no_memoize: false,
   }
 }
 fn program(functions: Vec<Function>, root: usize) -> Program {
   Program {
     version: VERSION,
     modulus: 65_537,
+    no_memoize: false,
     functions,
     enums: vec![],
     tables: vec![],

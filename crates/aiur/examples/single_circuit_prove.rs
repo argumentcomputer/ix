@@ -4495,6 +4495,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "Test::io".into(),
         params: vec![Type::Field],
@@ -4544,7 +4545,6 @@ mod tests {
           },
         ],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -4650,6 +4650,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
         params: vec![Type::Field; 8],
@@ -4657,7 +4658,6 @@ mod tests {
         registers: 50,
         code,
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],

@@ -6,13 +6,17 @@ set_option backward.do.legacy false
 /-! # Certified Circuit Compiler for Mutable Aiur (`Aiur.Mutable.Circuit.Compile`)
 
 Compiles a typechecked `MutProgram F` into a `MutSystem F`:
+- Global `noMemoize` is propagated to `MutSystem.noMemoize`.
 - Pure functions (`isMutable = false`) compile with `tIn = none`, `tOut = none`,
-  `ramOps = []`, `tsChecks = []`, `events = []`, and pure calls (`timing = none`).
+  `ramOps = []`, `tsChecks = []`, `sliceInits = []`, `events = []`, and pure calls
+  (`timing = none`), while still permitting `.sliceLen` and `.sliceSub` (with 48-bit
+  `<RANGE16>` `rangeChecks`).
 - Mutable functions (`isMutable = true`) allocate `tIn`, perform a mandatory `+1`
   entry timestamp bump, thread `curTs : ArithExpr F` through every expression in
-  exact source evaluation order, record chronological `MutEvent`s, emit 48-bit
-  3-limb `TsRangeCheck`s on `read`/`write`, and constrain join timestamps across
-  `matchValue` arms.
+  exact source evaluation order, record chronological `MutEvent`s (RAM ops, mutable calls,
+  and `<SLICE_INIT:w>` bulk slice allocations), emit 48-bit 3-limb `TsRangeCheck`s on
+  `read`/`write`/`sliceRead`/`sliceWrite` and 48-bit `Range48Check`s on slice bounds,
+  and constrain join timestamps across `matchValue` arms.
 -/
 
 namespace Aiur.Mutable.Circuit
@@ -35,6 +39,8 @@ structure BuildState (F : Type) where
   memory : Array (MutMemoryLookup F) := #[]
   ramOps : Array (RamOp F) := #[]
   tsChecks : Array (TsRangeCheck F) := #[]
+  rangeChecks : Array (Range48Check F) := #[]
+  sliceInits : Array (SliceInitOp F) := #[]
 
 abbrev Build (F : Type) := StateT (BuildState F) (Except MutCompileError)
 abbrev Symbolic (F : Type) := MutWireValue (ArithExpr F)
@@ -51,6 +57,13 @@ structure Lowered (F : Type) where
 `curTs - prevTs - 1 - (l0 + 2^16 * l1 + 2^32 * l2)`. -/
 def tsDiffPoly [Field F] (curTs prevTs : ArithExpr F) (l0 l1 l2 : Var) : ArithExpr F :=
   .sub (.sub (.sub curTs prevTs) (.const 1))
+    (.add (.add (.var l0) (.mul (.const ((2 ^ 16 : Nat) : F)) (.var l1)))
+      (.mul (.const ((2 ^ 32 : Nat) : F)) (.var l2)))
+
+/-- 3-limb 48-bit range-check polynomial:
+`val - (l0 + 2^16 * l1 + 2^32 * l2)`. -/
+def range48Poly [Field F] (val : ArithExpr F) (l0 l1 l2 : Var) : ArithExpr F :=
+  .sub val
     (.add (.add (.var l0) (.mul (.const ((2 ^ 16 : Nat) : F)) (.var l1)))
       (.mul (.const ((2 ^ 32 : Nat) : F)) (.var l2)))
 
@@ -77,8 +90,23 @@ def emitRamOp (op : RamOp F) : Build F Unit :=
 def emitTsCheck (chk : TsRangeCheck F) : Build F Unit :=
   modify fun state => { state with tsChecks := state.tsChecks.push chk }
 
+def emitRangeCheck (chk : Range48Check F) : Build F Unit :=
+  modify fun state => { state with rangeChecks := state.rangeChecks.push chk }
+
+def emitSliceInit (op : SliceInitOp F) : Build F Unit :=
+  modify fun state => { state with sliceInits := state.sliceInits.push op }
+
 def emitSend (send : MutSend F) : Build F Unit :=
   modify fun state => { state with sends := state.sends.push send }
+
+/-- Emit a 48-bit 3×16-bit `<RANGE16>` check on `val` under `enable`. -/
+def emitRange48 [Field F] (enable val : ArithExpr F) : Build F Unit := do
+  let l0 ← fresh
+  let l1 ← fresh
+  let l2 ← fresh
+  boolean enable
+  guarded enable (range48Poly val l0 l1 l2)
+  emitRangeCheck ⟨val, [l0, l1, l2], enable⟩
 
 def getLayout (decls : MutDeclarations) (type : MutTy) : Build F MutLayout :=
   liftM ((decls.layout type).mapError
@@ -126,7 +154,7 @@ def zeroWords (enable : ArithExpr F) : List (ArithExpr F) → Build F Unit
 mutual
   /-- Validate canonical enum tags and zero padding under `enable`. -/
   def validate [Field F] : MutLayout → ArithExpr F → List (ArithExpr F) → Build F Unit
-    | .field, _, [_] | .ptr _, _, [_] | .mutPtr _, _, [_] => pure ()
+    | .field, _, [_] | .ptr _, _, [_] | .mutPtr _, _, [_] | .mutSlice _, _, [_, _] => pure ()
     | .tuple layouts, enable, words => validateList layouts enable words
     | .enum _ constructors, enable, words => do
         let some (tag, payload) := MutLayout.enumParts constructors.length (.const 0) words
@@ -370,6 +398,134 @@ mutual
         }
         emitRamOp op
         return ⟨.tuple [], .add vRes.nextTs (.const 1), pRes.events ++ vRes.events ++ [.ram op]⟩
+    | .allocSlice initExpr lenExpr =>
+        if !isMutable then throw .invalidShape
+        let iRes ← lowerExpr program function isMutable locals enable curTs initExpr
+        let lRes ← lowerExpr program function isMutable locals enable iRes.nextTs lenExpr
+        let lenField ← asField lRes.value
+        let isZeroVar ← fresh
+        let nonEmptyVar ← fresh
+        let invLenVar ← fresh
+        let baseVar ← fresh
+        let tAfterVar ← fresh
+        let isZero : ArithExpr F := .var isZeroVar
+        let nonEmpty : ArithExpr F := .var nonEmptyVar
+        let invLen : ArithExpr F := .var invLenVar
+        let base : ArithExpr F := .var baseVar
+        let tAfter : ArithExpr F := .var tAfterVar
+        boolean enable
+        validateValue program.enums enable iRes.value
+        boolean isZero
+        guarded enable (.mul isZero lenField)
+        constrain (.sub nonEmpty (.mul enable (.sub (.const 1) isZero)))
+        boolean nonEmpty
+        constrain (.mul nonEmpty (.sub (.const 1) (.mul lenField invLen)))
+        constrain (.mul (.sub enable nonEmpty) base)
+        constrain (.mul (.sub enable nonEmpty) (.sub tAfter lRes.nextTs))
+        constrain (.mul nonEmpty (.sub (.sub tAfter lRes.nextTs) lenField))
+        let op : SliceInitOp F := {
+          width := iRes.value.words.length
+          tIn := lRes.nextTs
+          len := lenField
+          init := iRes.value
+          base := base
+          tOut := tAfter
+          enable := nonEmpty
+        }
+        emitSliceInit op
+        return ⟨.mutSlice iRes.value.type base lenField, tAfter,
+          iRes.events ++ lRes.events ++ [.sliceInit op]⟩
+    | .sliceLen sliceExpr =>
+        let sRes ← lowerExpr program function isMutable locals enable curTs sliceExpr
+        let ⟨.mutSlice _, [_, len]⟩ := sRes.value | throw .invalidShape
+        return ⟨.field len, sRes.nextTs, sRes.events⟩
+    | .sliceRead sliceExpr idxExpr =>
+        if !isMutable then throw .invalidShape
+        let sRes ← lowerExpr program function isMutable locals enable curTs sliceExpr
+        let ⟨.mutSlice target, [base, len]⟩ := sRes.value | throw .invalidShape
+        let iRes ← lowerExpr program function isMutable locals enable sRes.nextTs idxExpr
+        let idx ← asField iRes.value
+        emitRange48 enable idx
+        emitRange48 enable (.sub (.sub len (.const 1)) idx)
+        let val ← freshValue program.enums target
+        let valSym := val.map ArithExpr.var
+        let tPrev ← fresh
+        let l0 ← fresh
+        let l1 ← fresh
+        let l2 ← fresh
+        boolean enable
+        validateValue program.enums enable valSym
+        guarded enable (tsDiffPoly iRes.nextTs (.var tPrev) l0 l1 l2)
+        emitTsCheck ⟨iRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩
+        let op : RamOp F := {
+          kind := .read
+          width := val.words.length
+          address := .add base idx
+          prevTs := .var tPrev
+          curTs := iRes.nextTs
+          oldValue := valSym
+          newValue := valSym
+          enable := enable
+        }
+        emitRamOp op
+        return ⟨valSym, .add iRes.nextTs (.const 1),
+          sRes.events ++ iRes.events ++ [.ram op]⟩
+    | .sliceWrite sliceExpr idxExpr valExpr =>
+        if !isMutable then throw .invalidShape
+        let sRes ← lowerExpr program function isMutable locals enable curTs sliceExpr
+        let ⟨.mutSlice target, [base, len]⟩ := sRes.value | throw .invalidShape
+        let iRes ← lowerExpr program function isMutable locals enable sRes.nextTs idxExpr
+        let idx ← asField iRes.value
+        let vRes ← lowerExpr program function isMutable locals enable iRes.nextTs valExpr
+        if vRes.value.type ≠ target then throw .invalidShape
+        emitRange48 enable idx
+        emitRange48 enable (.sub (.sub len (.const 1)) idx)
+        let oldVal ← freshValue program.enums target
+        let oldValSym := oldVal.map ArithExpr.var
+        let tPrev ← fresh
+        let l0 ← fresh
+        let l1 ← fresh
+        let l2 ← fresh
+        boolean enable
+        validateValue program.enums enable vRes.value
+        guarded enable (tsDiffPoly vRes.nextTs (.var tPrev) l0 l1 l2)
+        emitTsCheck ⟨vRes.nextTs, .var tPrev, [l0, l1, l2], enable⟩
+        let op : RamOp F := {
+          kind := .write
+          width := vRes.value.words.length
+          address := .add base idx
+          prevTs := .var tPrev
+          curTs := vRes.nextTs
+          oldValue := oldValSym
+          newValue := vRes.value
+          enable := enable
+        }
+        emitRamOp op
+        return ⟨.tuple [], .add vRes.nextTs (.const 1),
+          sRes.events ++ iRes.events ++ vRes.events ++ [.ram op]⟩
+    | .sliceSub sliceExpr startExpr newLenExpr =>
+        let sRes ← lowerExpr program function isMutable locals enable curTs sliceExpr
+        let ⟨.mutSlice target, [base, len]⟩ := sRes.value | throw .invalidShape
+        let stRes ← lowerExpr program function isMutable locals enable sRes.nextTs startExpr
+        let start ← asField stRes.value
+        let nlRes ← lowerExpr program function isMutable locals enable stRes.nextTs newLenExpr
+        let newLen ← asField nlRes.value
+        emitRange48 enable start
+        emitRange48 enable newLen
+        emitRange48 enable (.sub (.sub len start) newLen)
+        let isZeroVar ← fresh
+        let invNewVar ← fresh
+        let outBaseVar ← fresh
+        let isZero : ArithExpr F := .var isZeroVar
+        let invNew : ArithExpr F := .var invNewVar
+        let outBase : ArithExpr F := .var outBaseVar
+        boolean isZero
+        guarded enable (.mul isZero newLen)
+        guarded enable (.mul (.sub (.const 1) isZero) (.sub (.const 1) (.mul newLen invNew)))
+        guarded enable (.mul isZero outBase)
+        guarded enable (.mul (.sub (.const 1) isZero) (.sub outBase (.add base start)))
+        return ⟨.mutSlice target outBase newLen, nlRes.nextTs,
+          sRes.events ++ stRes.events ++ nlRes.events⟩
     | .neg value =>
         let vRes ← lowerExpr program function isMutable locals enable curTs value
         let poly ← asField vRes.value
@@ -516,7 +672,6 @@ def lowerFunction [Field F] [DecidableEq F] (program : MutProgram F) (func : Mut
     return {
       name := func.name
       isMutable := true
-      noMemoize := func.noMemoize
       inputs := inputs
       output := output.map ArithExpr.var
       tIn := some tInVar
@@ -527,6 +682,8 @@ def lowerFunction [Field F] [DecidableEq F] (program : MutProgram F) (func : Mut
       memory := state.memory.toList
       ramOps := state.ramOps.toList
       tsChecks := state.tsChecks.toList
+      rangeChecks := state.rangeChecks.toList
+      sliceInits := state.sliceInits.toList
       events := lowered.events
     }
   else
@@ -543,7 +700,6 @@ def lowerFunction [Field F] [DecidableEq F] (program : MutProgram F) (func : Mut
     return {
       name := func.name
       isMutable := false
-      noMemoize := func.noMemoize
       inputs := inputs
       output := output.map ArithExpr.var
       tIn := none
@@ -554,6 +710,8 @@ def lowerFunction [Field F] [DecidableEq F] (program : MutProgram F) (func : Mut
       memory := state.memory.toList
       ramOps := state.ramOps.toList
       tsChecks := state.tsChecks.toList
+      rangeChecks := state.rangeChecks.toList
+      sliceInits := state.sliceInits.toList
       events := lowered.events
     }
 
@@ -579,6 +737,6 @@ def compile [Field F] [DecidableEq F] (program : MutProgram F) :
   for declaration in program.enums do checkMutEnumTags F declaration
   let chips ← program.functions.mapM (Compiler.lowerFunction program)
   let _ ← checkMutChips [] chips
-  return ⟨chips, program.enums, program.tables, program.maps⟩
+  return ⟨chips, program.enums, program.tables, program.maps, program.noMemoize⟩
 
 end Aiur.Mutable.Circuit

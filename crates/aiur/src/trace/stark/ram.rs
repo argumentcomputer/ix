@@ -24,7 +24,7 @@
 //! - **`<ROM:w>` scalar chips** (when immutable `Store`/`Load` are present) and
 //!   fixed table chips (when static `Map`s are present).
 use super::{
-  ALLOC, CALL, Parameters, Proof, RAM, RANGE16, ROM, WitnessField,
+  ALLOC, CALL, Parameters, Proof, RAM, RANGE16, ROM, SLICE_INIT, WitnessField,
   build_system_with_fri, check_system_shape, constant, main_var,
 };
 use crate::{
@@ -83,6 +83,63 @@ pub struct WriteSiteLayout {
   pub ts_next_col: usize,
 }
 
+/// Physical columns allocated for one `AllocSlice` site inside a mutable function chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocSliceSiteLayout {
+  pub pc: usize,
+  pub width: usize,
+  pub enable_col: usize,
+  pub is_zero_len_col: usize,
+  pub non_empty_col: usize,
+  pub inv_len_col: usize,
+  pub base_col: usize,
+  pub t_after_col: usize,
+}
+
+/// Physical columns allocated for one `SliceRead` site inside a mutable function chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceReadSiteLayout {
+  pub pc: usize,
+  pub width: usize,
+  pub enable_col: usize,
+  pub idx_limb_cols: [usize; 3],
+  pub rem_limb_cols: [usize; 3],
+  pub eff_addr_col: usize,
+  pub value_cols: Vec<usize>,
+  pub t_prev_col: usize,
+  pub ts_limb_cols: [usize; 3],
+  pub ts_next_col: usize,
+}
+
+/// Physical columns allocated for one `SliceWrite` site inside a mutable function chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceWriteSiteLayout {
+  pub pc: usize,
+  pub width: usize,
+  pub enable_col: usize,
+  pub idx_limb_cols: [usize; 3],
+  pub rem_limb_cols: [usize; 3],
+  pub eff_addr_col: usize,
+  pub old_value_cols: Vec<usize>,
+  pub t_prev_col: usize,
+  pub ts_limb_cols: [usize; 3],
+  pub ts_next_col: usize,
+}
+
+/// Physical columns allocated for one `SliceSub` site inside a function chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceSubSiteLayout {
+  pub pc: usize,
+  pub enable_col: usize,
+  pub start_limb_cols: [usize; 3],
+  pub new_len_limb_cols: [usize; 3],
+  pub rem_limb_cols: [usize; 3],
+  pub is_zero_new_col: usize,
+  pub non_empty_new_col: usize,
+  pub inv_new_col: usize,
+  pub out_base_col: usize,
+}
+
 /// Public physical column layout of one compiled function chip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionChipLayout {
@@ -104,6 +161,10 @@ pub struct FunctionChipLayout {
   pub alloc_sites: Vec<AllocSiteLayout>,
   pub read_sites: Vec<ReadSiteLayout>,
   pub write_sites: Vec<WriteSiteLayout>,
+  pub alloc_slice_sites: Vec<AllocSliceSiteLayout>,
+  pub slice_read_sites: Vec<SliceReadSiteLayout>,
+  pub slice_write_sites: Vec<SliceWriteSiteLayout>,
+  pub slice_sub_sites: Vec<SliceSubSiteLayout>,
 }
 
 /// A degree-<=1 value in a function chip: either a compile-time field constant
@@ -197,6 +258,54 @@ enum CompiledOp {
     limb_cols: [usize; 3],
     ts_next_col: usize,
   },
+  AllocSlice {
+    width: usize,
+    len: RegExpr,
+    is_zero_len_col: usize,
+    non_empty_col: usize,
+    inv_len_col: usize,
+    base_col: usize,
+    t_after_col: usize,
+  },
+  SliceRead {
+    width: usize,
+    base: RegExpr,
+    len: RegExpr,
+    index: RegExpr,
+    idx_limb_cols: [usize; 3],
+    rem_limb_cols: [usize; 3],
+    eff_addr_col: usize,
+    dest_cols: Vec<usize>,
+    t_prev_col: usize,
+    ts_limb_cols: [usize; 3],
+    ts_next_col: usize,
+  },
+  SliceWrite {
+    width: usize,
+    base: RegExpr,
+    len: RegExpr,
+    index: RegExpr,
+    idx_limb_cols: [usize; 3],
+    rem_limb_cols: [usize; 3],
+    eff_addr_col: usize,
+    old_cols: Vec<usize>,
+    t_prev_col: usize,
+    ts_limb_cols: [usize; 3],
+    ts_next_col: usize,
+  },
+  SliceSub {
+    base: RegExpr,
+    parent_len: RegExpr,
+    start: RegExpr,
+    new_len: RegExpr,
+    start_limb_cols: [usize; 3],
+    new_len_limb_cols: [usize; 3],
+    rem_limb_cols: [usize; 3],
+    is_zero_new_col: usize,
+    non_empty_new_col: usize,
+    inv_new_col: usize,
+    out_base_col: usize,
+  },
   CallPure {
     callee: usize,
     args: Vec<RegExpr>,
@@ -288,6 +397,8 @@ pub struct MutableStarkBackend<'a, B: WitnessField = PrimeField> {
   ram_widths: Vec<usize>,
   alloc_offset: usize,
   ram_final_offset: usize,
+  slice_widths: Vec<usize>,
+  slice_init_offset: usize,
   range16_circuit: Option<usize>,
   parameters: Parameters,
   enforce_floor: bool,
@@ -369,16 +480,26 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       names.push(format!("<RAM_FINAL:{w}>"));
     }
 
-    // 6. `<RANGE16>` fixed preprocessed circuit (height 2^16 = 65536).
-    let range16_circuit =
-      if !ram_widths.is_empty() || program.has_mutable_functions() {
-        let idx = circuits.len();
-        circuits.push(build_range16_circuit());
-        names.push("<RANGE16>".into());
-        Some(idx)
-      } else {
-        None
-      };
+    // 6. Mutable `<SLICE_INIT:w>` circuits (one per width used by `AllocSlice`).
+    let slice_widths = program.slice_widths().to_vec();
+    let slice_init_offset = circuits.len();
+    for &w in &slice_widths {
+      circuits.push(build_slice_init_circuit(w)?);
+      names.push(format!("<SLICE_INIT:{w}>"));
+    }
+
+    // 7. `<RANGE16>` fixed preprocessed circuit (height 2^16 = 65536).
+    let range16_circuit = if !ram_widths.is_empty()
+      || program.has_mutable_functions()
+      || program.has_slice_sub()
+    {
+      let idx = circuits.len();
+      circuits.push(build_range16_circuit());
+      names.push("<RANGE16>".into());
+      Some(idx)
+    } else {
+      None
+    };
 
     let (system, key) = build_system_with_fri(
       circuits,
@@ -403,6 +524,8 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       ram_widths,
       alloc_offset,
       ram_final_offset,
+      slice_widths,
+      slice_init_offset,
       range16_circuit,
       parameters,
       enforce_floor,
@@ -443,6 +566,14 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       .binary_search(&width)
       .ok()
       .map(|i| self.ram_final_offset + i)
+  }
+
+  pub fn slice_init_circuit_index(&self, width: usize) -> Option<usize> {
+    self
+      .slice_widths
+      .binary_search(&width)
+      .ok()
+      .map(|i| self.slice_init_offset + i)
   }
 
   pub const fn range16_circuit_index(&self) -> Option<usize> {
@@ -501,12 +632,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     let mut traces = Vec::with_capacity(self.system.circuits.len());
 
     // 1. Function traces.
-    // Lazily populated only if a memoized pure function calls a `no_memoize`
-    // pure helper (zero work otherwise).
-    let mut no_memo_lookup_cache: FxHashMap<
-      usize,
-      FxHashMap<Vec<u64>, Vec<Val>>,
-    > = FxHashMap::default();
+    let program_no_memoize = self.program.program.no_memoize;
     for compiled in &self.functions {
       let matrix = if compiled.layout.is_mutable {
         populate_mutable_function_trace(
@@ -515,14 +641,19 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
           record,
           &mut range16_counts,
         )?
-      } else if compiled.layout.no_memoize {
-        populate_push_pure_function_trace(self.program, compiled, record)?
+      } else if program_no_memoize {
+        populate_push_pure_function_trace(
+          self.program,
+          compiled,
+          record,
+          &mut range16_counts,
+        )?
       } else {
         populate_pure_function_trace(
           self.program,
           compiled,
           record,
-          &mut no_memo_lookup_cache,
+          &mut range16_counts,
         )?
       };
       traces.push(matrix);
@@ -564,7 +695,12 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
       traces.push(populate_ram_final_trace(record, w)?);
     }
 
-    // 6. `<RANGE16>` trace.
+    // 6. Mutable `<SLICE_INIT:w>` traces.
+    for &w in &self.slice_widths {
+      traces.push(populate_slice_init_trace(record, w)?);
+    }
+
+    // 7. `<RANGE16>` trace.
     if self.range16_circuit.is_some() {
       let values: Vec<Val> =
         range16_counts.into_iter().map(Val::from_u64).collect();
@@ -727,6 +863,95 @@ fn build_ram_final_circuit(
   args.extend((3..width).map(main_var));
   let constraints = vec![active.clone() * (active.clone() - constant(1))];
   let lookups = vec![Lookup::pull(active, args)];
+  Ok(CircuitInputs {
+    main_width: width,
+    constraints,
+    lookups,
+    ..Default::default()
+  })
+}
+
+fn build_slice_init_circuit(
+  payload_width: usize,
+) -> Result<CircuitInputs<Val>, String> {
+  // [active, is_start, is_end, cur_addr, rem, cur_ts, inv_rem_m1, init_0..init_{w-1}].
+  let width = payload_width
+    .checked_add(7)
+    .filter(|&w| u32::try_from(w).is_ok())
+    .ok_or("SLICE_INIT too wide")?;
+  let active = main_var(0);
+  let is_start = main_var(1);
+  let is_end = main_var(2);
+  let cur_addr = main_var(3);
+  let rem = main_var(4);
+  let cur_ts = main_var(5);
+  let inv_rem_m1 = main_var(6);
+
+  let next_active = Expr::main_next(0);
+  let next_is_start = Expr::main_next(1);
+  let next_cur_addr = Expr::main_next(3);
+  let next_rem = Expr::main_next(4);
+  let next_cur_ts = Expr::main_next(5);
+
+  // Given active, is_end ∈ {0, 1} and (1 - active) * is_end = 0,
+  // `cont = active - is_end` equals `active * (1 - is_end)` at degree 1.
+  let cont = active.clone() - is_end.clone();
+  let rem_m1 = rem.clone() - constant(1);
+
+  let mut constraints = vec![
+    active.clone() * (active.clone() - constant(1)),
+    is_start.clone() * (is_start.clone() - constant(1)),
+    is_end.clone() * (is_end.clone() - constant(1)),
+    (constant(1) - active.clone()) * is_start.clone(),
+    (constant(1) - active.clone()) * is_end.clone(),
+    is_end.clone() * rem_m1.clone(),
+    cont.clone() * (constant(1) - rem_m1 * inv_rem_m1),
+    Expr::IsFirstRow * (active.clone() - is_start.clone()),
+    Expr::IsLastRow * cont.clone(),
+    Expr::IsTransition
+      * (next_active * (constant(1) - next_is_start) - cont.clone()),
+    Expr::IsTransition
+      * cont.clone()
+      * (next_cur_addr - cur_addr.clone() - constant(1)),
+    Expr::IsTransition
+      * cont.clone()
+      * (next_cur_ts - cur_ts.clone() - constant(1)),
+    Expr::IsTransition * cont.clone() * (next_rem - rem.clone() + constant(1)),
+  ];
+  for j in 0..payload_width {
+    let col = 7 + j;
+    let col_u32 = u32::try_from(col).map_err(|_e| "SLICE_INIT col overflow")?;
+    constraints.push(
+      Expr::IsTransition
+        * cont.clone()
+        * (Expr::main_next(col_u32) - main_var(col)),
+    );
+  }
+
+  let mut slice_args = Vec::with_capacity(6 + payload_width);
+  slice_args.push(constant(SLICE_INIT));
+  slice_args.push(constant(payload_width as u64));
+  slice_args.push(cur_ts.clone());
+  slice_args.push(rem.clone());
+  slice_args.extend((7..width).map(main_var));
+  slice_args.push(cur_addr.clone());
+  slice_args.push(cur_ts.clone() + rem);
+
+  let alloc_args =
+    vec![constant(ALLOC), constant(payload_width as u64), cur_addr.clone()];
+
+  let mut ram_args = Vec::with_capacity(4 + payload_width);
+  ram_args.push(constant(RAM));
+  ram_args.push(constant(payload_width as u64));
+  ram_args.push(cur_addr);
+  ram_args.push(cur_ts);
+  ram_args.extend((7..width).map(main_var));
+
+  let lookups = vec![
+    Lookup::pull(is_start, slice_args),
+    Lookup::pull(active.clone(), alloc_args),
+    Lookup::push(active, ram_args),
+  ];
   Ok(CircuitInputs {
     main_width: width,
     constraints,
@@ -973,7 +1198,8 @@ fn compile_function_chip<B: WitnessField>(
   let active = main_var(active_col);
   constraints.push(active.clone() * (active.clone() - constant(1)));
 
-  let uses_push_log = f.is_mutable || f.no_memoize;
+  let program_no_memoize = checked.program.no_memoize;
+  let uses_push_log = f.is_mutable || program_no_memoize;
   let mult_col = if uses_push_log {
     None
   } else {
@@ -1007,7 +1233,7 @@ fn compile_function_chip<B: WitnessField>(
     recv_args.extend(out_cols.iter().copied().map(main_var));
     // FIXED multiplicity = `active` (NO free mult_col!).
     lookups.push(Lookup::pull(active.clone(), recv_args));
-  } else if f.no_memoize {
+  } else if program_no_memoize {
     let mut recv_args = Vec::with_capacity(2 + input_width + output_width);
     recv_args.push(constant(CALL));
     recv_args.push(constant(fn_id as u64));
@@ -1032,6 +1258,10 @@ fn compile_function_chip<B: WitnessField>(
   let mut alloc_sites = Vec::new();
   let mut read_sites = Vec::new();
   let mut write_sites = Vec::new();
+  let mut alloc_slice_sites = Vec::new();
+  let mut slice_read_sites = Vec::new();
+  let mut slice_write_sites = Vec::new();
+  let mut slice_sub_sites = Vec::new();
   let mut return_terms: Vec<(usize, Vec<RegExpr>, Option<RegExpr>)> =
     Vec::new();
 
@@ -1421,6 +1651,382 @@ fn compile_function_chip<B: WitnessField>(
             ts_next_col,
           });
         },
+        Instruction::AllocSlice { init, len, dest, .. } => {
+          let width = init.len();
+          let init_exprs: Vec<RegExpr> =
+            init.iter().map(|&r| env[r].expect("defined reg")).collect();
+          let len_expr = env[*len].expect("defined reg");
+          let cur_ts = ts_cur.expect("mutable function clock");
+          let is_zero_len_col = alloc_col();
+          let non_empty_col = alloc_col();
+          let inv_len_col = alloc_col();
+          let base_col = alloc_col();
+          let t_after_col = alloc_col();
+          let is_zero = main_var(is_zero_len_col);
+          let non_empty = main_var(non_empty_col);
+          let inv_len = main_var(inv_len_col);
+          let base = main_var(base_col);
+          let t_after = main_var(t_after_col);
+          // All constraints degree <= 3:
+          //   is_zero * (is_zero - 1) = 0
+          //   is_zero * len = 0
+          //   non_empty = sel * (1 - is_zero)
+          //   non_empty * (1 - len * inv_len) = 0
+          //   (sel - non_empty) * base = 0
+          //   (sel - non_empty) * (t_after - cur_ts) = 0
+          //   non_empty * (t_after - cur_ts - len) = 0
+          constraints.push(is_zero.clone() * (is_zero.clone() - constant(1)));
+          constraints.push(is_zero.clone() * len_expr.to_expr());
+          constraints
+            .push(non_empty.clone() - sel.clone() * (constant(1) - is_zero));
+          constraints.push(
+            non_empty.clone() * (constant(1) - len_expr.to_expr() * inv_len),
+          );
+          let empty_active = sel.clone() - non_empty.clone();
+          constraints.push(empty_active.clone() * base.clone());
+          constraints.push(empty_active * (t_after.clone() - cur_ts.to_expr()));
+          constraints.push(
+            non_empty.clone()
+              * (t_after.clone() - cur_ts.to_expr() - len_expr.to_expr()),
+          );
+          let mut l_args = Vec::with_capacity(6 + width);
+          l_args.push(constant(SLICE_INIT));
+          l_args.push(constant(width as u64));
+          l_args.push(cur_ts.to_expr());
+          l_args.push(len_expr.to_expr());
+          l_args.extend(init_exprs.iter().map(|v| v.to_expr()));
+          l_args.push(base);
+          l_args.push(t_after);
+          lookups.push(Lookup::push(non_empty, l_args));
+
+          ts_cur = Some(RegExpr::Col(t_after_col));
+          env[dest[0]] = Some(RegExpr::Col(base_col));
+          env[dest[1]] = Some(len_expr);
+          alloc_slice_sites.push(AllocSliceSiteLayout {
+            pc,
+            width,
+            enable_col: sel_col,
+            is_zero_len_col,
+            non_empty_col,
+            inv_len_col,
+            base_col,
+            t_after_col,
+          });
+          ops.push(CompiledOp::AllocSlice {
+            width,
+            len: len_expr,
+            is_zero_len_col,
+            non_empty_col,
+            inv_len_col,
+            base_col,
+            t_after_col,
+          });
+        },
+        Instruction::SliceLen { slice, dest, .. } => {
+          let len_expr = env[slice[1]].expect("defined reg");
+          env[*dest] = Some(len_expr);
+        },
+        Instruction::SliceRead { slice, index, dest, .. } => {
+          let width = dest.len();
+          let base = env[slice[0]].expect("defined reg");
+          let len = env[slice[1]].expect("defined reg");
+          let idx = env[*index].expect("defined reg");
+          let cur_ts = ts_cur.expect("mutable function clock");
+          let idx_l0 = alloc_col();
+          let idx_l1 = alloc_col();
+          let idx_l2 = alloc_col();
+          let rem_l0 = alloc_col();
+          let rem_l1 = alloc_col();
+          let rem_l2 = alloc_col();
+          let eff_addr_col = alloc_col();
+          let dest_cols: Vec<usize> = (0..width).map(|_| alloc_col()).collect();
+          let t_prev_col = alloc_col();
+          let ts_l0 = alloc_col();
+          let ts_l1 = alloc_col();
+          let ts_l2 = alloc_col();
+          let ts_next_col = alloc_col();
+
+          // 2-sided 48-bit RANGE16 bounds check: 0 <= idx < len in Nat (rejects len == 0!).
+          let idx_sum = main_var(idx_l0)
+            + pow2_16.clone() * main_var(idx_l1)
+            + pow2_32.clone() * main_var(idx_l2);
+          let rem_sum = main_var(rem_l0)
+            + pow2_16.clone() * main_var(rem_l1)
+            + pow2_32.clone() * main_var(rem_l2);
+          constraints.push(sel.clone() * (idx.to_expr() - idx_sum));
+          constraints.push(
+            sel.clone()
+              * (len.to_expr() - constant(1) - idx.to_expr() - rem_sum),
+          );
+          constraints.push(
+            sel.clone()
+              * (main_var(eff_addr_col) - base.to_expr() - idx.to_expr()),
+          );
+          // Clock bump & 48-bit strict timestamp ordering.
+          constraints.push(
+            main_var(ts_next_col)
+              - sel.clone() * (cur_ts.to_expr() + constant(1)),
+          );
+          let ts_sum = main_var(ts_l0)
+            + pow2_16.clone() * main_var(ts_l1)
+            + pow2_32.clone() * main_var(ts_l2);
+          constraints.push(
+            sel.clone()
+              * (cur_ts.to_expr()
+                - main_var(t_prev_col)
+                - constant(1)
+                - ts_sum),
+          );
+          for limb in [
+            idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2, ts_l0, ts_l1, ts_l2,
+          ] {
+            lookups.push(Lookup::push(
+              sel.clone(),
+              vec![constant(RANGE16), main_var(limb)],
+            ));
+          }
+          let mut pull_args = Vec::with_capacity(4 + width);
+          pull_args.push(constant(RAM));
+          pull_args.push(constant(width as u64));
+          pull_args.push(main_var(eff_addr_col));
+          pull_args.push(main_var(t_prev_col));
+          pull_args.extend(dest_cols.iter().copied().map(main_var));
+          lookups.push(Lookup::pull(sel.clone(), pull_args));
+
+          let mut push_args = Vec::with_capacity(4 + width);
+          push_args.push(constant(RAM));
+          push_args.push(constant(width as u64));
+          push_args.push(main_var(eff_addr_col));
+          push_args.push(cur_ts.to_expr());
+          push_args.extend(dest_cols.iter().copied().map(main_var));
+          lookups.push(Lookup::push(sel.clone(), push_args));
+
+          ts_cur = Some(RegExpr::Col(ts_next_col));
+          for (&r, &col) in dest.iter().zip(&dest_cols) {
+            env[r] = Some(RegExpr::Col(col));
+          }
+          slice_read_sites.push(SliceReadSiteLayout {
+            pc,
+            width,
+            enable_col: sel_col,
+            idx_limb_cols: [idx_l0, idx_l1, idx_l2],
+            rem_limb_cols: [rem_l0, rem_l1, rem_l2],
+            eff_addr_col,
+            value_cols: dest_cols.clone(),
+            t_prev_col,
+            ts_limb_cols: [ts_l0, ts_l1, ts_l2],
+            ts_next_col,
+          });
+          ops.push(CompiledOp::SliceRead {
+            width,
+            base,
+            len,
+            index: idx,
+            idx_limb_cols: [idx_l0, idx_l1, idx_l2],
+            rem_limb_cols: [rem_l0, rem_l1, rem_l2],
+            eff_addr_col,
+            dest_cols,
+            t_prev_col,
+            ts_limb_cols: [ts_l0, ts_l1, ts_l2],
+            ts_next_col,
+          });
+        },
+        Instruction::SliceWrite { slice, index, values, .. } => {
+          let width = values.len();
+          let base = env[slice[0]].expect("defined reg");
+          let len = env[slice[1]].expect("defined reg");
+          let idx = env[*index].expect("defined reg");
+          let new_vals: Vec<RegExpr> =
+            values.iter().map(|&r| env[r].expect("defined reg")).collect();
+          let cur_ts = ts_cur.expect("mutable function clock");
+          let idx_l0 = alloc_col();
+          let idx_l1 = alloc_col();
+          let idx_l2 = alloc_col();
+          let rem_l0 = alloc_col();
+          let rem_l1 = alloc_col();
+          let rem_l2 = alloc_col();
+          let eff_addr_col = alloc_col();
+          let old_cols: Vec<usize> = (0..width).map(|_| alloc_col()).collect();
+          let t_prev_col = alloc_col();
+          let ts_l0 = alloc_col();
+          let ts_l1 = alloc_col();
+          let ts_l2 = alloc_col();
+          let ts_next_col = alloc_col();
+
+          // 2-sided 48-bit RANGE16 bounds check: 0 <= idx < len in Nat.
+          let idx_sum = main_var(idx_l0)
+            + pow2_16.clone() * main_var(idx_l1)
+            + pow2_32.clone() * main_var(idx_l2);
+          let rem_sum = main_var(rem_l0)
+            + pow2_16.clone() * main_var(rem_l1)
+            + pow2_32.clone() * main_var(rem_l2);
+          constraints.push(sel.clone() * (idx.to_expr() - idx_sum));
+          constraints.push(
+            sel.clone()
+              * (len.to_expr() - constant(1) - idx.to_expr() - rem_sum),
+          );
+          constraints.push(
+            sel.clone()
+              * (main_var(eff_addr_col) - base.to_expr() - idx.to_expr()),
+          );
+          // Clock bump & 48-bit strict timestamp ordering.
+          constraints.push(
+            main_var(ts_next_col)
+              - sel.clone() * (cur_ts.to_expr() + constant(1)),
+          );
+          let ts_sum = main_var(ts_l0)
+            + pow2_16.clone() * main_var(ts_l1)
+            + pow2_32.clone() * main_var(ts_l2);
+          constraints.push(
+            sel.clone()
+              * (cur_ts.to_expr()
+                - main_var(t_prev_col)
+                - constant(1)
+                - ts_sum),
+          );
+          for limb in [
+            idx_l0, idx_l1, idx_l2, rem_l0, rem_l1, rem_l2, ts_l0, ts_l1, ts_l2,
+          ] {
+            lookups.push(Lookup::push(
+              sel.clone(),
+              vec![constant(RANGE16), main_var(limb)],
+            ));
+          }
+          let mut pull_args = Vec::with_capacity(4 + width);
+          pull_args.push(constant(RAM));
+          pull_args.push(constant(width as u64));
+          pull_args.push(main_var(eff_addr_col));
+          pull_args.push(main_var(t_prev_col));
+          pull_args.extend(old_cols.iter().copied().map(main_var));
+          lookups.push(Lookup::pull(sel.clone(), pull_args));
+
+          let mut push_args = Vec::with_capacity(4 + width);
+          push_args.push(constant(RAM));
+          push_args.push(constant(width as u64));
+          push_args.push(main_var(eff_addr_col));
+          push_args.push(cur_ts.to_expr());
+          push_args.extend(new_vals.iter().map(|v| v.to_expr()));
+          lookups.push(Lookup::push(sel.clone(), push_args));
+
+          ts_cur = Some(RegExpr::Col(ts_next_col));
+          slice_write_sites.push(SliceWriteSiteLayout {
+            pc,
+            width,
+            enable_col: sel_col,
+            idx_limb_cols: [idx_l0, idx_l1, idx_l2],
+            rem_limb_cols: [rem_l0, rem_l1, rem_l2],
+            eff_addr_col,
+            old_value_cols: old_cols.clone(),
+            t_prev_col,
+            ts_limb_cols: [ts_l0, ts_l1, ts_l2],
+            ts_next_col,
+          });
+          ops.push(CompiledOp::SliceWrite {
+            width,
+            base,
+            len,
+            index: idx,
+            idx_limb_cols: [idx_l0, idx_l1, idx_l2],
+            rem_limb_cols: [rem_l0, rem_l1, rem_l2],
+            eff_addr_col,
+            old_cols,
+            t_prev_col,
+            ts_limb_cols: [ts_l0, ts_l1, ts_l2],
+            ts_next_col,
+          });
+        },
+        Instruction::SliceSub { slice, start, len, dest, .. } => {
+          let base = env[slice[0]].expect("defined reg");
+          let parent_len = env[slice[1]].expect("defined reg");
+          let start_expr = env[*start].expect("defined reg");
+          let new_len_expr = env[*len].expect("defined reg");
+          let s0 = alloc_col();
+          let s1 = alloc_col();
+          let s2 = alloc_col();
+          let n0 = alloc_col();
+          let n1 = alloc_col();
+          let n2 = alloc_col();
+          let r0 = alloc_col();
+          let r1 = alloc_col();
+          let r2 = alloc_col();
+          let is_zero_new_col = alloc_col();
+          let non_empty_new_col = alloc_col();
+          let inv_new_col = alloc_col();
+          let out_base_col = alloc_col();
+
+          // 3-sided 48-bit RANGE16 bounds check: start + new_len <= parent_len in Nat.
+          let start_sum = main_var(s0)
+            + pow2_16.clone() * main_var(s1)
+            + pow2_32.clone() * main_var(s2);
+          let new_len_sum = main_var(n0)
+            + pow2_16.clone() * main_var(n1)
+            + pow2_32.clone() * main_var(n2);
+          let rem_sum = main_var(r0)
+            + pow2_16.clone() * main_var(r1)
+            + pow2_32.clone() * main_var(r2);
+          constraints.push(sel.clone() * (start_expr.to_expr() - start_sum));
+          constraints
+            .push(sel.clone() * (new_len_expr.to_expr() - new_len_sum));
+          constraints.push(
+            sel.clone()
+              * (parent_len.to_expr()
+                - start_expr.to_expr()
+                - new_len_expr.to_expr()
+                - rem_sum),
+          );
+          for limb in [s0, s1, s2, n0, n1, n2, r0, r1, r2] {
+            lookups.push(Lookup::push(
+              sel.clone(),
+              vec![constant(RANGE16), main_var(limb)],
+            ));
+          }
+          // Zero-length canonicalization (all constraints degree <= 3):
+          //   out_base = 0 if new_len == 0 else base + start.
+          let is_zero = main_var(is_zero_new_col);
+          let non_empty = main_var(non_empty_new_col);
+          let inv_new = main_var(inv_new_col);
+          let out_base = main_var(out_base_col);
+          constraints.push(is_zero.clone() * (is_zero.clone() - constant(1)));
+          constraints.push(is_zero.clone() * new_len_expr.to_expr());
+          constraints
+            .push(non_empty.clone() - sel.clone() * (constant(1) - is_zero));
+          constraints.push(
+            non_empty.clone()
+              * (constant(1) - new_len_expr.to_expr() * inv_new),
+          );
+          constraints
+            .push((sel.clone() - non_empty.clone()) * out_base.clone());
+          constraints.push(
+            non_empty * (out_base - base.to_expr() - start_expr.to_expr()),
+          );
+
+          env[dest[0]] = Some(RegExpr::Col(out_base_col));
+          env[dest[1]] = Some(new_len_expr);
+          slice_sub_sites.push(SliceSubSiteLayout {
+            pc,
+            enable_col: sel_col,
+            start_limb_cols: [s0, s1, s2],
+            new_len_limb_cols: [n0, n1, n2],
+            rem_limb_cols: [r0, r1, r2],
+            is_zero_new_col,
+            non_empty_new_col,
+            inv_new_col,
+            out_base_col,
+          });
+          ops.push(CompiledOp::SliceSub {
+            base,
+            parent_len,
+            start: start_expr,
+            new_len: new_len_expr,
+            start_limb_cols: [s0, s1, s2],
+            new_len_limb_cols: [n0, n1, n2],
+            rem_limb_cols: [r0, r1, r2],
+            is_zero_new_col,
+            non_empty_new_col,
+            inv_new_col,
+            out_base_col,
+          });
+        },
         Instruction::Call { function: callee, args, dest } => {
           let arg_exprs: Vec<RegExpr> =
             args.iter().map(|&r| env[r].expect("defined reg")).collect();
@@ -1444,10 +2050,7 @@ fn compile_function_chip<B: WitnessField>(
               t_out_col: t_call_out,
               dest_cols: dest_cols.clone(),
             });
-          } else if *callee < num_functions
-            && checked.no_memoize(*callee)
-            && uses_push_log
-          {
+          } else if *callee < num_functions && program_no_memoize {
             let mut l_args =
               Vec::with_capacity(2 + arg_exprs.len() + dest_cols.len());
             l_args.push(constant(CALL));
@@ -1616,7 +2219,7 @@ fn compile_function_chip<B: WitnessField>(
     circuit_index: fn_id,
     name: f.name.clone(),
     is_mutable: f.is_mutable,
-    no_memoize: f.no_memoize,
+    no_memoize: program_no_memoize,
     main_width,
     active_col,
     mult_col,
@@ -1628,6 +2231,10 @@ fn compile_function_chip<B: WitnessField>(
     alloc_sites,
     read_sites,
     write_sites,
+    alloc_slice_sites,
+    slice_read_sites,
+    slice_write_sites,
+    slice_sub_sites,
   };
   let circuit =
     CircuitInputs { main_width, constraints, lookups, ..Default::default() };
@@ -1641,7 +2248,7 @@ fn populate_pure_function_trace<B: WitnessField>(
   checked: &CheckedProgram<B>,
   compiled: &CompiledFunction,
   record: &Execution<B>,
-  no_memo_cache: &mut FxHashMap<usize, FxHashMap<Vec<u64>, Vec<Val>>>,
+  range16_counts: &mut [u64],
 ) -> Result<RowMajorMatrix<Val>, String> {
   let fn_id = compiled.layout.fn_id;
   let width = compiled.layout.main_width;
@@ -1674,7 +2281,6 @@ fn populate_pure_function_trace<B: WitnessField>(
       for (&col, &v) in compiled.layout.arg_cols.iter().zip(args) {
         row[col] = B::into_stark(v);
       }
-      let mut dummy_range = Vec::new();
       if let Err(e) = populate_function_row(
         checked,
         compiled,
@@ -1683,8 +2289,7 @@ fn populate_pure_function_trace<B: WitnessField>(
         None,
         &[],
         &[],
-        &mut dummy_range,
-        Some(no_memo_cache),
+        range16_counts,
       ) {
         result = Err(e);
         return;
@@ -1709,6 +2314,7 @@ fn populate_push_pure_function_trace<B: WitnessField>(
   checked: &CheckedProgram<B>,
   compiled: &CompiledFunction,
   record: &Execution<B>,
+  range16_counts: &mut [u64],
 ) -> Result<RowMajorMatrix<Val>, String> {
   let fn_id = compiled.layout.fn_id;
   let width = compiled.layout.main_width;
@@ -1727,7 +2333,6 @@ fn populate_push_pure_function_trace<B: WitnessField>(
       .checked_mul(width)
       .ok_or("no_memoize function trace size overflow")?,
   );
-  let mut dummy_range = Vec::new();
   for (row_idx, rec) in table.iter().enumerate() {
     let row = &mut values[row_idx * width..(row_idx + 1) * width];
     row[compiled.layout.active_col] = Val::ONE;
@@ -1742,8 +2347,7 @@ fn populate_push_pure_function_trace<B: WitnessField>(
       None,
       &[],
       rec.mutable_subcalls,
-      &mut dummy_range,
-      None,
+      range16_counts,
     )?;
     for (&col, &expected) in compiled.layout.out_cols.iter().zip(rec.output) {
       if row[col] != B::into_stark(expected) {
@@ -1795,7 +2399,6 @@ fn populate_mutable_function_trace<B: WitnessField>(
       rec.direct_ram_events,
       rec.mutable_subcalls,
       range16_counts,
-      None,
     )?;
     if row[compiled.layout.t_out_col.unwrap()] != Val::from_u64(rec.t_out) {
       return Err(format!(
@@ -1825,9 +2428,6 @@ fn populate_function_row<B: WitnessField>(
   direct_ram_events: &[usize],
   mutable_subcalls: &[(usize, usize)],
   range16_counts: &mut [u64],
-  mut no_memo_cache: Option<
-    &mut FxHashMap<usize, FxHashMap<Vec<u64>, Vec<Val>>>,
-  >,
 ) -> Result<(), String> {
   let stark_field = NativeField::<Val>::new();
   let mut ram_cursor = 0usize;
@@ -1999,54 +2599,233 @@ fn populate_function_row<B: WitnessField>(
           row[*ts_next_col] = Val::from_u64(ts + 1);
           cur_ts = Some(ts + 1);
         },
-        CompiledOp::CallPure { callee, args, dest_cols } => {
-          if *callee < checked.program.functions.len()
-            && checked.no_memoize(*callee)
-          {
-            let key_u64: Vec<u64> =
-              args.iter().map(|v| v.eval(row).as_canonical_u64()).collect();
-            let cache = no_memo_cache
-              .as_deref_mut()
-              .ok_or("missing no_memoize lookup cache for memoized caller")?;
-            let map = cache.entry(*callee).or_insert_with(|| {
-              let mut m = FxHashMap::default();
-              if let Some(tbl) = record.mutable_queries.table(*callee) {
-                for rec in tbl.iter() {
-                  let k: Vec<u64> = rec
-                    .args
-                    .iter()
-                    .map(|&v| B::into_stark(v).as_canonical_u64())
-                    .collect();
-                  let out_vals: Vec<Val> =
-                    rec.output.iter().copied().map(B::into_stark).collect();
-                  m.entry(k).or_insert(out_vals);
-                }
-              }
-              m
-            });
-            let out = map.get(&key_u64).ok_or_else(|| {
-              format!(
-                "missing no_memoize pure call record for callable {callee}"
-              )
-            })?;
-            for (&col, &val) in dest_cols.iter().zip(out.iter()) {
-              row[col] = val;
-            }
+        CompiledOp::AllocSlice {
+          width,
+          len,
+          is_zero_len_col,
+          non_empty_col,
+          inv_len_col,
+          base_col,
+          t_after_col,
+        } => {
+          let ts = cur_ts.expect("mutable clock");
+          let len_val = len.eval(row);
+          let len_u64 = len_val.as_canonical_u64();
+          if len_u64 == 0 {
+            row[*is_zero_len_col] = Val::ONE;
+            row[*non_empty_col] = Val::ZERO;
+            row[*inv_len_col] = Val::ZERO;
+            row[*base_col] = Val::ZERO;
+            row[*t_after_col] = Val::from_u64(ts);
           } else {
-            let field = checked.field;
-            let key_args: Vec<B::Element> = args
-              .iter()
-              .map(|v| field.from_u64(v.eval(row).as_canonical_u64()))
-              .collect();
-            let out = record
-              .queries
-              .get(&crate::QueryInput { function: *callee, args: key_args })
-              .ok_or_else(|| {
-                format!("missing pure query for callable {callee}")
-              })?;
-            for (&col, &val) in dest_cols.iter().zip(out.output.iter()) {
-              row[col] = B::into_stark(val);
+            let ev_idx = *direct_ram_events
+              .get(ram_cursor)
+              .ok_or("missing direct RAM event for AllocSlice")?;
+            ram_cursor += 1;
+            let ev = record
+              .ram
+              .log()
+              .get(ev_idx)
+              .ok_or("RAM log index out of bounds")?;
+            if ev.kind != RamOpKind::Alloc
+              || ev.width != *width
+              || ev.cur_ts != ts
+            {
+              return Err("RAM log mismatch at AllocSlice".into());
             }
+            row[*is_zero_len_col] = Val::ZERO;
+            row[*non_empty_col] = Val::ONE;
+            row[*inv_len_col] = stark_field.inverse(len_val).unwrap();
+            row[*base_col] = Val::from_usize(ev.addr);
+            let t_after =
+              ts.checked_add(len_u64).ok_or("AllocSlice timestamp overflow")?;
+            row[*t_after_col] = Val::from_u64(t_after);
+            cur_ts = Some(t_after);
+          }
+        },
+        CompiledOp::SliceRead {
+          width,
+          base,
+          len,
+          index,
+          idx_limb_cols,
+          rem_limb_cols,
+          eff_addr_col,
+          dest_cols,
+          t_prev_col,
+          ts_limb_cols,
+          ts_next_col,
+        } => {
+          let base_u64 = base.eval(row).as_canonical_u64();
+          let len_u64 = len.eval(row).as_canonical_u64();
+          let idx_u64 = index.eval(row).as_canonical_u64();
+          if idx_u64 >= len_u64 {
+            return Err("SliceRead index out of bounds in witness".into());
+          }
+          let idx_limbs =
+            record_u48_limbs(idx_u64, range16_counts, "SliceRead index")?;
+          let rem_limbs = record_u48_limbs(
+            len_u64 - 1 - idx_u64,
+            range16_counts,
+            "SliceRead remaining",
+          )?;
+          for i in 0..3 {
+            row[idx_limb_cols[i]] = Val::from_u64(idx_limbs[i]);
+            row[rem_limb_cols[i]] = Val::from_u64(rem_limbs[i]);
+          }
+          let eff_addr = base_u64 + idx_u64;
+          row[*eff_addr_col] = Val::from_u64(eff_addr);
+
+          let ev_idx = *direct_ram_events
+            .get(ram_cursor)
+            .ok_or("missing direct RAM event for SliceRead")?;
+          ram_cursor += 1;
+          let ev = record
+            .ram
+            .log()
+            .get(ev_idx)
+            .ok_or("RAM log index out of bounds")?;
+          let ts = cur_ts.expect("mutable clock");
+          if ev.kind != RamOpKind::Read
+            || ev.width != *width
+            || ev.cur_ts != ts
+            || u64::try_from(ev.addr).ok() != Some(eff_addr)
+          {
+            return Err("RAM log mismatch at SliceRead".into());
+          }
+          for (&col, &val) in dest_cols.iter().zip(ev.old_words) {
+            row[col] = B::into_stark(val);
+          }
+          let ts_limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
+          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
+          for i in 0..3 {
+            row[ts_limb_cols[i]] = Val::from_u64(ts_limbs[i]);
+          }
+          row[*ts_next_col] = Val::from_u64(ts + 1);
+          cur_ts = Some(ts + 1);
+        },
+        CompiledOp::SliceWrite {
+          width,
+          base,
+          len,
+          index,
+          idx_limb_cols,
+          rem_limb_cols,
+          eff_addr_col,
+          old_cols,
+          t_prev_col,
+          ts_limb_cols,
+          ts_next_col,
+        } => {
+          let base_u64 = base.eval(row).as_canonical_u64();
+          let len_u64 = len.eval(row).as_canonical_u64();
+          let idx_u64 = index.eval(row).as_canonical_u64();
+          if idx_u64 >= len_u64 {
+            return Err("SliceWrite index out of bounds in witness".into());
+          }
+          let idx_limbs =
+            record_u48_limbs(idx_u64, range16_counts, "SliceWrite index")?;
+          let rem_limbs = record_u48_limbs(
+            len_u64 - 1 - idx_u64,
+            range16_counts,
+            "SliceWrite remaining",
+          )?;
+          for i in 0..3 {
+            row[idx_limb_cols[i]] = Val::from_u64(idx_limbs[i]);
+            row[rem_limb_cols[i]] = Val::from_u64(rem_limbs[i]);
+          }
+          let eff_addr = base_u64 + idx_u64;
+          row[*eff_addr_col] = Val::from_u64(eff_addr);
+
+          let ev_idx = *direct_ram_events
+            .get(ram_cursor)
+            .ok_or("missing direct RAM event for SliceWrite")?;
+          ram_cursor += 1;
+          let ev = record
+            .ram
+            .log()
+            .get(ev_idx)
+            .ok_or("RAM log index out of bounds")?;
+          let ts = cur_ts.expect("mutable clock");
+          if ev.kind != RamOpKind::Write
+            || ev.width != *width
+            || ev.cur_ts != ts
+            || u64::try_from(ev.addr).ok() != Some(eff_addr)
+          {
+            return Err("RAM log mismatch at SliceWrite".into());
+          }
+          for (&col, &val) in old_cols.iter().zip(ev.old_words) {
+            row[col] = B::into_stark(val);
+          }
+          let ts_limbs = record_ts_delta_limbs(ts, ev.prev_ts, range16_counts)?;
+          row[*t_prev_col] = Val::from_u64(ev.prev_ts);
+          for i in 0..3 {
+            row[ts_limb_cols[i]] = Val::from_u64(ts_limbs[i]);
+          }
+          row[*ts_next_col] = Val::from_u64(ts + 1);
+          cur_ts = Some(ts + 1);
+        },
+        CompiledOp::SliceSub {
+          base,
+          parent_len,
+          start,
+          new_len,
+          start_limb_cols,
+          new_len_limb_cols,
+          rem_limb_cols,
+          is_zero_new_col,
+          non_empty_new_col,
+          inv_new_col,
+          out_base_col,
+        } => {
+          let base_u64 = base.eval(row).as_canonical_u64();
+          let parent_len_u64 = parent_len.eval(row).as_canonical_u64();
+          let start_u64 = start.eval(row).as_canonical_u64();
+          let new_len_val = new_len.eval(row);
+          let new_len_u64 = new_len_val.as_canonical_u64();
+          if u128::from(start_u64) + u128::from(new_len_u64)
+            > u128::from(parent_len_u64)
+          {
+            return Err("SliceSub out of bounds in witness".into());
+          }
+          let rem_u64 = parent_len_u64 - start_u64 - new_len_u64;
+          let start_limbs =
+            record_u48_limbs(start_u64, range16_counts, "SliceSub start")?;
+          let new_len_limbs =
+            record_u48_limbs(new_len_u64, range16_counts, "SliceSub len")?;
+          let rem_limbs =
+            record_u48_limbs(rem_u64, range16_counts, "SliceSub remaining")?;
+          for i in 0..3 {
+            row[start_limb_cols[i]] = Val::from_u64(start_limbs[i]);
+            row[new_len_limb_cols[i]] = Val::from_u64(new_len_limbs[i]);
+            row[rem_limb_cols[i]] = Val::from_u64(rem_limbs[i]);
+          }
+          if new_len_u64 == 0 {
+            row[*is_zero_new_col] = Val::ONE;
+            row[*non_empty_new_col] = Val::ZERO;
+            row[*inv_new_col] = Val::ZERO;
+            row[*out_base_col] = Val::ZERO;
+          } else {
+            row[*is_zero_new_col] = Val::ZERO;
+            row[*non_empty_new_col] = Val::ONE;
+            row[*inv_new_col] = stark_field.inverse(new_len_val).unwrap();
+            row[*out_base_col] = Val::from_u64(base_u64 + start_u64);
+          }
+        },
+        CompiledOp::CallPure { callee, args, dest_cols } => {
+          let field = checked.field;
+          let key_args: Vec<B::Element> = args
+            .iter()
+            .map(|v| field.from_u64(v.eval(row).as_canonical_u64()))
+            .collect();
+          let out = record
+            .queries
+            .get(&crate::QueryInput { function: *callee, args: key_args })
+            .ok_or_else(|| {
+              format!("missing pure query for callable {callee}")
+            })?;
+          for (&col, &val) in dest_cols.iter().zip(out.output.iter()) {
+            row[col] = B::into_stark(val);
           }
         },
         CompiledOp::CallPurePush { callee, dest_cols } => {
@@ -2171,6 +2950,23 @@ fn populate_function_row<B: WitnessField>(
   Ok(())
 }
 
+fn record_u48_limbs(
+  val: u64,
+  range16_counts: &mut [u64],
+  label: &str,
+) -> Result<[u64; 3], String> {
+  if val >= MAX_TS_DELTA_EXCLUSIVE {
+    return Err(format!("{label} value {val} exceeds 48 bits"));
+  }
+  let l0 = val & 0xffff;
+  let l1 = (val >> 16) & 0xffff;
+  let l2 = (val >> 32) & 0xffff;
+  range16_counts[l0 as usize] += 1;
+  range16_counts[l1 as usize] += 1;
+  range16_counts[l2 as usize] += 1;
+  Ok([l0, l1, l2])
+}
+
 fn record_ts_delta_limbs(
   cur_ts: u64,
   prev_ts: u64,
@@ -2181,17 +2977,7 @@ fn record_ts_delta_limbs(
       "RAM timestamp did not strictly increase: prev_ts={prev_ts}, cur_ts={cur_ts}"
     ));
   }
-  let delta = cur_ts - prev_ts - 1;
-  if delta >= MAX_TS_DELTA_EXCLUSIVE {
-    return Err(format!("RAM timestamp delta {delta} exceeds 48 bits"));
-  }
-  let l0 = delta & 0xffff;
-  let l1 = (delta >> 16) & 0xffff;
-  let l2 = (delta >> 32) & 0xffff;
-  range16_counts[l0 as usize] += 1;
-  range16_counts[l1 as usize] += 1;
-  range16_counts[l2 as usize] += 1;
-  Ok([l0, l1, l2])
+  record_u48_limbs(cur_ts - prev_ts - 1, range16_counts, "RAM timestamp delta")
 }
 
 fn populate_rom_trace<B: WitnessField>(
@@ -2274,4 +3060,56 @@ fn populate_ram_final_trace<B: WitnessField>(
     }
   }
   Ok(RowMajorMatrix::new(values, width))
+}
+
+fn populate_slice_init_trace<B: WitnessField>(
+  record: &Execution<B>,
+  payload_width: usize,
+) -> Result<RowMajorMatrix<Val>, String> {
+  let col_width = payload_width + 7;
+  let total_rows: usize = record
+    .ram
+    .slice_inits()
+    .iter()
+    .filter(|r| r.width == payload_width)
+    .map(|r| r.len)
+    .sum();
+  if total_rows == 0 {
+    return Ok(RowMajorMatrix::new(Vec::new(), col_width));
+  }
+  let height = total_rows
+    .checked_next_power_of_two()
+    .ok_or("SLICE_INIT height overflow")?;
+  let mut values = Val::zero_vec(
+    height.checked_mul(col_width).ok_or("SLICE_INIT size overflow")?,
+  );
+  let stark_field = NativeField::<Val>::new();
+  let mut row_idx = 0usize;
+  for rec in record.ram.slice_inits() {
+    if rec.width != payload_width {
+      continue;
+    }
+    let mut ts = rec.start_ts;
+    for k in 0..rec.len {
+      let row = &mut values[row_idx * col_width..(row_idx + 1) * col_width];
+      let rem = rec.len - k;
+      row[0] = Val::ONE;
+      row[1] = if k == 0 { Val::ONE } else { Val::ZERO };
+      row[2] = if k + 1 == rec.len { Val::ONE } else { Val::ZERO };
+      row[3] = Val::from_usize(rec.base_addr + k);
+      row[4] = Val::from_usize(rem);
+      row[5] = Val::from_u64(ts);
+      row[6] = if rem == 1 {
+        Val::ZERO
+      } else {
+        stark_field.inverse(Val::from_usize(rem - 1)).unwrap()
+      };
+      for (dst, &w) in row[7..].iter_mut().zip(&rec.init_words) {
+        *dst = B::into_stark(w);
+      }
+      row_idx += 1;
+      ts += 1;
+    }
+  }
+  Ok(RowMajorMatrix::new(values, col_width))
 }

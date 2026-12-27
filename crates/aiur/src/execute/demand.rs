@@ -1070,7 +1070,7 @@ impl DemandPlan {
     for fn_id in 0..n {
       if is_retained[fn_id] {
         policies.push(CallPolicy::MemoRetained);
-      } else if program.no_memoize(fn_id) {
+      } else if program.no_memoize() {
         policies.push(CallPolicy::NoMemo);
       } else if reaches_retained[fn_id] {
         policies.push(CallPolicy::MemoKeep);
@@ -4575,8 +4575,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
           let reg_end = self.frames[frame_idx].reg_end;
           let instruction = &program.execution_functions[cur_fn].code[pc];
           use Instruction::{
-            Alloc, AssertEq, Binary, Branch, Call, Copy, Fail, Guard, Hint,
-            Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret, Store, Write,
+            Alloc, AllocSlice, AssertEq, Binary, Branch, Call, Copy, Fail,
+            Guard, Hint, Jump, Literal, Load, MutPtrEq, Neg, PtrEq, Read, Ret,
+            SliceLen, SliceRead, SliceSub, SliceWrite, Store, Write,
           };
           match instruction {
             Literal { dest, value } => {
@@ -4870,7 +4871,14 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               regs[*dest] =
                 field.from_u64(u64::from(regs[*left] == regs[*right]));
             },
-            Alloc { .. } | Read { .. } | Write { .. } => {
+            Alloc { .. }
+            | Read { .. }
+            | Write { .. }
+            | AllocSlice { .. }
+            | SliceLen { .. }
+            | SliceRead { .. }
+            | SliceWrite { .. }
+            | SliceSub { .. } => {
               return Err(self.error(
                 "demand execution does not support mutable RAM instructions",
               ));
@@ -5047,6 +5055,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "Blake3::compress".into(),
         params: vec![
@@ -5062,7 +5071,6 @@ mod tests {
           message: "blake3 compress direct fallback".into(),
         }],
         is_mutable: false,
-        no_memoize: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -5125,6 +5133,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![
         Function {
           name: "BytesPrim::blake3_hash_leaf33".into(),
@@ -5133,7 +5142,6 @@ mod tests {
           registers: 8,
           code: vec![Instruction::Fail { message: "leaf33 fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_node65".into(),
@@ -5142,7 +5150,6 @@ mod tests {
           registers: 16,
           code: vec![Instruction::Fail { message: "node65 fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj38".into(),
@@ -5151,7 +5158,6 @@ mod tests {
           registers: 10,
           code: vec![Instruction::Fail { message: "proj38 fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj39".into(),
@@ -5160,7 +5166,6 @@ mod tests {
           registers: 11,
           code: vec![Instruction::Fail { message: "proj39 fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "BytesPrim::blake3_hash_proj".into(),
@@ -5175,7 +5180,6 @@ mod tests {
           registers: 12,
           code: vec![Instruction::Fail { message: "proj fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       enums: vec![],
@@ -5355,6 +5359,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![
         Enum {
           name: "Lists::Node<Field>".into(),
@@ -5401,7 +5406,6 @@ mod tests {
             Instruction::Fail { message: "read_byte_stream fallback".into() },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "Blake3::hash_blocks".into(),
@@ -5418,7 +5422,6 @@ mod tests {
             message: "hash_blocks fallback".into(),
           }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "Blake3::compress_layer".into(),
@@ -5429,7 +5432,6 @@ mod tests {
             message: "compress_layer fallback".into(),
           }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -5438,7 +5440,6 @@ mod tests {
           registers: 74,
           code: main_code,
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       tables: vec![],
@@ -5514,6 +5515,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![Enum {
         name: "Lists::Node<Field>".into(),
         constructors: vec![
@@ -5544,7 +5546,6 @@ mod tests {
             Instruction::Fail { message: "write_tag0 fallback".into() },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         // 1: IxCodec::read_tag0
         Function {
@@ -5563,7 +5564,6 @@ mod tests {
             message: "read_tag0 fallback".into(),
           }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 2: IxCodec::write_tag4
         Function {
@@ -5575,7 +5575,6 @@ mod tests {
             message: "write_tag4 fallback".into(),
           }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 3: IxCodec::read_tag4
         Function {
@@ -5595,7 +5594,6 @@ mod tests {
             message: "read_tag4 fallback".into(),
           }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 4: BytesPrim::byte_crumbs4
         Function {
@@ -5605,7 +5603,6 @@ mod tests {
           registers: 1,
           code: vec![Instruction::Fail { message: "crumbs fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 5: BytesPrim::digest_words_eq
         Function {
@@ -5615,7 +5612,6 @@ mod tests {
           registers: 16,
           code: vec![Instruction::Fail { message: "eq fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 6: UInt32::less_than_fields
         Function {
@@ -5625,7 +5621,6 @@ mod tests {
           registers: 2,
           code: vec![Instruction::Fail { message: "u32_lt fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 7: BytesPrim::digest_to_stream
         Function {
@@ -5635,7 +5630,6 @@ mod tests {
           registers: 8,
           code: vec![Instruction::Fail { message: "d2s fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 8: IxCodec::read_addr32
         Function {
@@ -5647,7 +5641,6 @@ mod tests {
           registers: 1,
           code: vec![Instruction::Fail { message: "addr32 fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 9: UInt64::add
         Function {
@@ -5657,7 +5650,6 @@ mod tests {
           registers: 16,
           code: vec![Instruction::Fail { message: "u64_add fallback".into() }],
           is_mutable: false,
-          no_memoize: false,
         },
         // 10: tag0_roundtrip(v) -> (ok, lo, hi)
         Function {
@@ -5682,7 +5674,6 @@ mod tests {
             Instruction::Ret { value: vec![5, 6, 7] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         // 11: tag4_roundtrip(flag, v) -> (ok, flag, lo, hi)
         Function {
@@ -5711,7 +5702,6 @@ mod tests {
             Instruction::Ret { value: vec![6, 7, 8, 9] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         // 12: addr32_roundtrip(d0..d7) -> (ok, w0..w7)
         Function {
@@ -5733,7 +5723,6 @@ mod tests {
             Instruction::Ret { value: (9..18).collect() },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       entries: vec![
@@ -5897,6 +5886,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -5917,7 +5907,6 @@ mod tests {
             Instruction::Ret { value: vec![2] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "oneshot_fn".into(),
@@ -5935,7 +5924,6 @@ mod tests {
             Instruction::Ret { value: vec![2] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -5971,7 +5959,6 @@ mod tests {
             Instruction::Ret { value: vec![9] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       entries: vec![Entry {
@@ -6038,6 +6025,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -6049,7 +6037,6 @@ mod tests {
           registers: 1,
           code: vec![Instruction::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "deep_countdown".into(),
@@ -6076,7 +6063,6 @@ mod tests {
             Instruction::Ret { value: vec![5] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -6091,7 +6077,6 @@ mod tests {
             Instruction::Ret { value: vec![4] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       entries: vec![Entry {
@@ -6136,6 +6121,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -6147,7 +6133,6 @@ mod tests {
           registers: 1,
           code: vec![Instruction::Ret { value: vec![0] }],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "adaptive_dag".into(),
@@ -6203,7 +6188,6 @@ mod tests {
             Instruction::Ret { value: vec![4] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "unique_loop".into(),
@@ -6232,7 +6216,6 @@ mod tests {
             Instruction::Ret { value: vec![7] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
         Function {
           name: "main".into(),
@@ -6262,7 +6245,6 @@ mod tests {
             Instruction::Ret { value: vec![11] },
           ],
           is_mutable: false,
-          no_memoize: false,
         },
       ],
       entries: vec![Entry {

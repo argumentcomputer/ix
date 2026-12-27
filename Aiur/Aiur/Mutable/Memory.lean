@@ -85,6 +85,16 @@ theorem wellFormed_append_singleton {decls : MutDeclarations} {ram : MutRam F}
   · exact hram v hv
   · simp only [List.mem_singleton] at hv; subst hv; exact hval
 
+theorem wellFormed_append_replicate {decls : MutDeclarations} {ram : MutRam F}
+    {len : Nat} {value : MutSourceValue F}
+    (hram : ram.WellFormed decls) (hval : value.wellFormed decls = true) :
+    MutRam.WellFormed decls (ram ++ List.replicate len value) := by
+  intro v hv
+  rcases List.mem_append.mp hv with hv | hv
+  · exact hram v hv
+  · rw [List.mem_replicate] at hv
+    exact hv.2 ▸ hval
+
 theorem wellFormed_set {decls : MutDeclarations} {ram : MutRam F}
     {addr : Nat} {value : MutSourceValue F}
     (hram : ram.WellFormed decls) (hval : value.wellFormed decls = true) :
@@ -102,10 +112,18 @@ theorem TypePreserving.trans {r₁ r₂ r₃ : MutRam F}
     MutRam.TypePreserving r₁ r₃ :=
   ⟨Nat.le_trans h₁₂.1 h₂₃.1, fun i hi => (h₂₃.2 i (Nat.lt_of_lt_of_le hi h₁₂.1)).trans (h₁₂.2 i hi)⟩
 
-theorem TypePreserving.append_singleton (ram : MutRam F) (value : MutSourceValue F) :
-    MutRam.TypePreserving ram (ram ++ [value]) := by
+theorem TypePreserving.append (ram ext : MutRam F) :
+    MutRam.TypePreserving ram (ram ++ ext) := by
   refine ⟨by simp, fun i hi => ?_⟩
   rw [List.getElem?_append_left hi]
+
+theorem TypePreserving.append_singleton (ram : MutRam F) (value : MutSourceValue F) :
+    MutRam.TypePreserving ram (ram ++ [value]) :=
+  TypePreserving.append ram [value]
+
+theorem TypePreserving.append_replicate (ram : MutRam F) (len : Nat) (value : MutSourceValue F) :
+    MutRam.TypePreserving ram (ram ++ List.replicate len value) :=
+  TypePreserving.append ram (List.replicate len value)
 
 theorem TypePreserving.set_same_type {ram : MutRam F} {addr : Nat}
     {existing value : MutSourceValue F}

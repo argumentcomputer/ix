@@ -20,6 +20,7 @@ fn pairs<B: FieldBackend<Word = u64>>(
   Program {
     version: VERSION,
     modulus: field.modulus(),
+    no_memoize: false,
     functions: vec![],
     enums: vec![],
     entries: vec![],
@@ -355,6 +356,7 @@ fn direct_byte_maps_and_word_hints_match_table_and_closure_execution() {
   let program = Program {
     version: VERSION,
     modulus: field.modulus(),
+    no_memoize: false,
     enums: vec![],
     tables,
     maps,
@@ -365,7 +367,6 @@ fn direct_byte_maps_and_word_hints_match_table_and_closure_execution() {
       registers: 61,
       code,
       is_mutable: false,
-      no_memoize: false,
     }],
     entries: vec![Entry {
       name: "all_ops".into(),

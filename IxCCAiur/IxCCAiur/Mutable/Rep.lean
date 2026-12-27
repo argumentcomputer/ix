@@ -10,12 +10,16 @@ injective naming conventions, constructor table lookup, and validity proof for
 lowering `IxCC.Own.Plain` to `Aiur.Mutable`:
 
 - `enum OptCell { None, Some(&mut Cell) }` — optional mutable cell pointer (free-list head and reset slots)
-- `enum Val { N(Field), E, C0(Field), P(&mut Cell) }` — uniform tagged value
-- `enum ObjBody { Shell, B<idx>(Val, ..., Val), ... }` — heap object payload for every non-nullary constructor
+- `enum Val { N(Field, Field), E, C0(Field), Arr0, P(&mut Cell) }` — uniform tagged value
+  (64-bit `Nat` / `UInt8` / `UInt16` / `UInt32` / `UInt64` carried as 32-bit limbs `(lo, hi)`,
+  empty array `Arr0` distinct from nullary user constructors `C0`)
+- `enum ObjBody { Shell, Arr(Field, &mut [Val]), B<idx>(Val, ..., Val), ... }` — heap object payload
+  for dynamic arrays (`(len, data)` where `slice_len(data)` is capacity) and non-nullary constructors
 - `enum Cell { Live(Field, ObjBody), Free(OptCell) }` — intrusive RC + free-list node in a single mutable cell bucket
 
-Because recursive references from `Cell` go strictly through `MutTy.mutPtr`, every
-enum declaration has a finite inline layout (`repEnums_valid`).
+Because recursive references from `Cell` go strictly through `MutTy.mutPtr` and
+`MutTy.mutSlice` (both finite-width pointer leaves), every enum declaration has a
+finite inline layout (`repEnums_valid`).
 -/
 
 namespace IxCCAiur.Mutable
@@ -24,8 +28,19 @@ open Aiur.Mutable
 open IxCC.Fir (FunId)
 open IxCC.Key (CtorKey)
 
-/-- Small `Nat` values are represented as field elements strictly below `2^31`. -/
-def natLimit : Nat := 2 ^ 31
+/-- Full 64-bit `Nat` and fixed-width word (`UInt8`/`UInt16`/`UInt32`/`UInt64`) limit:
+values `< 2^64` are represented as 32-bit limb pairs `(lo, hi)` with `lo, hi < limbLimit`. -/
+def natLimit : Nat := 2 ^ 64
+
+/-- Exclusive upper bound (`2^32`) for each 32-bit limb of a 64-bit value. -/
+def limbLimit : Nat := 2 ^ 32
+
+/-- Exclusive upper bound (`2^31`) for single-`Field` runtime quantities (cell reference
+counts, array lengths, capacities, and indices). -/
+def rcLimit : Nat := 2 ^ 31
+
+/-- Exclusive upper bound (`2^63`) for public Goldilocks `Field` inputs/outputs at `entryE`. -/
+def fieldEntryLimit : Nat := 2 ^ 63
 
 /-! ## Injective Naming Helpers -/
 
@@ -196,6 +211,11 @@ theorem bodyCtorName_ne_shell (idx : Nat) : bodyCtorName idx ≠ "Shell" := by
   have h1 := congrArg String.toList h
   simp [bodyCtorName] at h1
 
+theorem bodyCtorName_ne_arr (idx : Nat) : bodyCtorName idx ≠ "Arr" := by
+  intro h
+  have h1 := congrArg String.toList h
+  simp [bodyCtorName] at h1
+
 theorem localName_ne_slotName (n s : Nat) : localName n ≠ slotName s := by
   intro h
   have h1 := congrArg String.toList h
@@ -267,6 +287,7 @@ def cellEnumName : String := "Cell"
 def optCellTy : MutTy := .enum optCellEnumName
 def mutOptCellTy : MutTy := .mutPtr optCellTy
 def valTy : MutTy := .enum valEnumName
+def mutValSliceTy : MutTy := .mutSlice valTy
 def objBodyTy : MutTy := .enum objBodyEnumName
 def cellTy : MutTy := .enum cellEnumName
 def mutCellTy : MutTy := .mutPtr cellTy
@@ -282,9 +303,10 @@ def optCellDecl : MutEnumDecl :=
 def valDecl : MutEnumDecl :=
   { name := valEnumName
     constructors := [
-      { name := "N", fields := [.field] },
+      { name := "N", fields := [.field, .field] },
       { name := "E", fields := [] },
       { name := "C0", fields := [.field] },
+      { name := "Arr0", fields := [] },
       { name := "P", fields := [mutCellTy] }
     ] }
 
@@ -303,7 +325,10 @@ def payloadCtorDecls (ctors : List IxCC.Lam.CtorInfo) : List MutConstructorDecl 
 
 def objBodyDecl (ctors : List IxCC.Lam.CtorInfo) : MutEnumDecl :=
   { name := objBodyEnumName
-    constructors := { name := "Shell", fields := [] } :: payloadCtorDecls ctors }
+    constructors :=
+      { name := "Shell", fields := [] } ::
+      { name := "Arr", fields := [.field, mutValSliceTy] } ::
+      payloadCtorDecls ctors }
 
 def cellDecl : MutEnumDecl :=
   { name := cellEnumName
@@ -498,9 +523,11 @@ theorem repEnums_findConstructor_body {ctors : List IxCC.Lam.CtorInfo} {idx : Na
   unfold MutDeclarations.findConstructor?
   rw [repEnums_findEnum_objBody]
   simp only [bind, Option.bind, objBodyDecl, payloadCtorDecls, List.find?_cons]
-  have hne : ("Shell" == bodyCtorName idx) = false :=
+  have hneShell : ("Shell" == bodyCtorName idx) = false :=
     beq_false_of_ne (Ne.symm (bodyCtorName_ne_shell idx))
-  rw [hne]
+  have hneArr : ("Arr" == bodyCtorName idx) = false :=
+    beq_false_of_ne (Ne.symm (bodyCtorName_ne_arr idx))
+  rw [hneShell, hneArr]
   simpa using payloadCtorDeclsAux_find? 0 ctors idx info hget hpos
 
 private theorem duplicateName_none_of_nodup :
@@ -523,6 +550,10 @@ private theorem checkNames_optCellTy (ctors : List IxCC.Lam.CtorInfo) :
 private theorem checkNames_valTy (ctors : List IxCC.Lam.CtorInfo) :
     valTy.checkNames (repEnums ctors) = .ok () := by
   simp [MutTy.checkNames, valTy]
+
+private theorem checkNames_mutValSliceTy (ctors : List IxCC.Lam.CtorInfo) :
+    mutValSliceTy.checkNames (repEnums ctors) = .ok () := by
+  simp [MutTy.checkNames, mutValSliceTy, valTy]
 
 private theorem checkNames_objBodyTy (ctors : List IxCC.Lam.CtorInfo) :
     objBodyTy.checkNames (repEnums ctors) = .ok () := by
@@ -568,12 +599,18 @@ private theorem checkMutEnum_objBody (ctors : List IxCC.Lam.CtorInfo) :
     checkMutEnum (repEnums ctors) (objBodyDecl ctors) = .ok () := by
   have hnodup : ((objBodyDecl ctors).constructors.map MutConstructorDecl.name).Nodup := by
     simp only [objBodyDecl, payloadCtorDecls, List.map_cons, List.nodup_cons]
-    refine ⟨?_, payloadCtorDeclsAux_names_nodup 0 ctors⟩
-    intro hmem
-    rw [List.mem_map] at hmem
-    obtain ⟨c, hc, hname⟩ := hmem
-    obtain ⟨idx, _, hcn, _⟩ := payloadCtorDeclsAux_mem 0 ctors c hc
-    exact bodyCtorName_ne_shell idx (hcn.symm.trans hname)
+    refine ⟨?_, ?_, payloadCtorDeclsAux_names_nodup 0 ctors⟩
+    · intro hmem
+      simp only [List.mem_cons, List.mem_map] at hmem
+      rcases hmem with hEq | ⟨c, hc, hname⟩
+      · exact absurd hEq (by decide)
+      · obtain ⟨idx, _, hcn, _⟩ := payloadCtorDeclsAux_mem 0 ctors c hc
+        exact bodyCtorName_ne_shell idx (hcn.symm.trans hname)
+    · intro hmem
+      rw [List.mem_map] at hmem
+      obtain ⟨c, hc, hname⟩ := hmem
+      obtain ⟨idx, _, hcn, _⟩ := payloadCtorDeclsAux_mem 0 ctors c hc
+      exact bodyCtorName_ne_arr idx (hcn.symm.trans hname)
   have hdup : Aiur.duplicateName
       ((objBodyDecl ctors).constructors.map MutConstructorDecl.name) [] = none :=
     duplicateName_none_of_nodup _ [] hnodup (fun _ _ => List.not_mem_nil)
@@ -598,8 +635,12 @@ private theorem checkMutEnum_objBody (ctors : List IxCC.Lam.CtorInfo) :
       apply forIn_yield_ok
       intro ty hty
       simp only [objBodyDecl, payloadCtorDecls, List.mem_cons] at hctor
-      rcases hctor with rfl | hrest
+      rcases hctor with rfl | rfl | hrest
       · simp at hty
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hty
+        rcases hty with rfl | rfl
+        · simp [MutTy.checkNames, bind, Except.bind, pure, Except.pure]
+        · simp [checkNames_mutValSliceTy, bind, Except.bind, pure, Except.pure]
       · obtain ⟨_, _, _, hf⟩ := payloadCtorDeclsAux_mem 0 ctors ctor hrest
         simp [hf ty hty, checkNames_valTy, bind, Except.bind, pure, Except.pure]
     simp only [bind, Except.bind, pure, Except.pure] at hinner ⊢
@@ -615,9 +656,10 @@ private def optCellLayout : MutLayout :=
 
 private def valLayout : MutLayout :=
   .enum valEnumName [
-    ("N", .tuple [.field]),
+    ("N", .tuple [.field, .field]),
     ("E", .tuple []),
     ("C0", .tuple [.field]),
+    ("Arr0", .tuple []),
     ("P", .tuple [.mutPtr cellTy])
   ]
 
@@ -627,6 +669,10 @@ private theorem expand_field (decls : MutDeclarations) (d : Nat) :
 
 private theorem expand_mutPtr (decls : MutDeclarations) (d : Nat) (t : MutTy) :
     decls.expand d (.mutPtr t) = .ok (.mutPtr t) := by
+  cases d <;> simp [MutDeclarations.expand, MutTy.layoutWith]
+
+private theorem expand_mutSlice (decls : MutDeclarations) (d : Nat) (t : MutTy) :
+    decls.expand d (.mutSlice t) = .ok (.mutSlice t) := by
   cases d <;> simp [MutDeclarations.expand, MutTy.layoutWith]
 
 private theorem expand_valTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
@@ -669,19 +715,25 @@ private theorem expand_objBodyTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
       refine ⟨(c.name, .tuple ls) :: rest, ?_⟩
       rw [List.mapM_cons, hstep, hrest]
       rfl
-  obtain ⟨res, hres⟩ := hmap (objBodyDecl ctors).constructors (fun c hc ty hty => by
-    simp only [objBodyDecl, payloadCtorDecls, List.mem_cons] at hc
-    rcases hc with rfl | hrest
-    · simp at hty
-    · obtain ⟨_, _, _, hf⟩ := payloadCtorDeclsAux_mem 0 ctors c hrest
-      exact hf ty hty)
-  refine ⟨.enum objBodyEnumName res, ?_⟩
+  obtain ⟨rest, hrest⟩ := hmap (payloadCtorDecls ctors) (fun c hc ty hty => by
+    obtain ⟨_, _, _, hf⟩ := payloadCtorDeclsAux_mem 0 ctors c hc
+    exact hf ty hty)
+  have hshell : step { name := "Shell", fields := [] } = .ok ("Shell", .tuple []) := rfl
+  have harr : step { name := "Arr", fields := [.field, mutValSliceTy] } =
+      .ok ("Arr", .tuple [.field, .mutSlice valTy]) := by
+    simp [step, mutValSliceTy, expand_field, expand_mutSlice, List.mapM_cons, List.mapM_nil,
+      bind, Except.bind, pure, Except.pure]
+  have hall : (objBodyDecl ctors).constructors.mapM step =
+      .ok (("Shell", .tuple []) :: ("Arr", .tuple [.field, .mutSlice valTy]) :: rest) := by
+    simp only [objBodyDecl, List.mapM_cons, hshell, harr, hrest, bind, Except.bind, pure, Except.pure]
+  refine ⟨.enum objBodyEnumName
+    (("Shell", .tuple []) :: ("Arr", .tuple [.field, .mutSlice valTy]) :: rest), ?_⟩
   unfold MutDeclarations.expand
   simp only [MutTy.layoutWith, objBodyTy, repEnums_findEnum_objBody]
   change (do
     let constructors ← (objBodyDecl ctors).constructors.mapM step
     return MutLayout.enum objBodyEnumName constructors) = _
-  rw [hres]
+  rw [hall]
   rfl
 
 private theorem layout_optCellTy (ctors : List IxCC.Lam.CtorInfo) :
@@ -773,11 +825,15 @@ def noImmutablePtrs {α : Type} : MutExpr α → Bool
   | .literal _ | .var _ => true
   | .tuple items | .construct _ _ items | .call _ items =>
       (items.map noImmutablePtrs).all id
-  | .project value _ | .alloc value | .read value | .neg value | .hint _ value _ =>
+  | .project value _ | .alloc value | .read value | .sliceLen value
+  | .neg value | .hint _ value _ =>
       noImmutablePtrs value
-  | .letValue _ value body | .write value body | .binary _ value body
+  | .letValue _ value body | .write value body | .allocSlice value body
+  | .sliceRead value body | .binary _ value body
   | .assertEq _ value body | .ptrEq value body | .mutPtrEq value body =>
       noImmutablePtrs value && noImmutablePtrs body
+  | .sliceWrite a b c | .sliceSub a b c =>
+      noImmutablePtrs a && noImmutablePtrs b && noImmutablePtrs c
   | .matchValue scrutinee arms =>
       noImmutablePtrs scrutinee && (arms.map fun arm => noImmutablePtrs arm.2).all id
 termination_by expr => sizeOf expr
@@ -817,6 +873,27 @@ decreasing_by
 
 @[simp] theorem noImmutablePtrs_write {α : Type} (p v : MutExpr α) :
     noImmutablePtrs (.write p v) = (noImmutablePtrs p && noImmutablePtrs v) := by
+  simp [noImmutablePtrs]
+
+@[simp] theorem noImmutablePtrs_allocSlice {α : Type} (init len : MutExpr α) :
+    noImmutablePtrs (.allocSlice init len) = (noImmutablePtrs init && noImmutablePtrs len) := by
+  simp [noImmutablePtrs]
+
+@[simp] theorem noImmutablePtrs_sliceLen {α : Type} (s : MutExpr α) :
+    noImmutablePtrs (.sliceLen s) = noImmutablePtrs s := by simp [noImmutablePtrs]
+
+@[simp] theorem noImmutablePtrs_sliceRead {α : Type} (s idx : MutExpr α) :
+    noImmutablePtrs (.sliceRead s idx) = (noImmutablePtrs s && noImmutablePtrs idx) := by
+  simp [noImmutablePtrs]
+
+@[simp] theorem noImmutablePtrs_sliceWrite {α : Type} (s idx v : MutExpr α) :
+    noImmutablePtrs (.sliceWrite s idx v) =
+      (noImmutablePtrs s && noImmutablePtrs idx && noImmutablePtrs v) := by
+  simp [noImmutablePtrs]
+
+@[simp] theorem noImmutablePtrs_sliceSub {α : Type} (s a l : MutExpr α) :
+    noImmutablePtrs (.sliceSub s a l) =
+      (noImmutablePtrs s && noImmutablePtrs a && noImmutablePtrs l) := by
   simp [noImmutablePtrs]
 
 @[simp] theorem noImmutablePtrs_letValue {α : Type} (p : MutPattern α) (v b : MutExpr α) :
