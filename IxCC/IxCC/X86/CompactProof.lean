@@ -894,7 +894,7 @@ theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Enc
               rw [agreement] at halted
               contradiction
           | decode rip => simp [evaluated, LinearResultWith] at agreement
-      | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
+          | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction

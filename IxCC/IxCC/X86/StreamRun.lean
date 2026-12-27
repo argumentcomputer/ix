@@ -179,7 +179,7 @@ theorem halting_ret {checked : Checked} {output : Encode.Output} {externals : Ex
               rw [agreement] at halted
               contradiction
           | decode rip => simp [evaluated, LinearResult] at agreement
-      | reservedMxcsr _ => simp [evaluated, LinearResult] at agreement
+          | reservedMxcsr _ => simp [evaluated, LinearResult] at agreement
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction

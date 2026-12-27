@@ -222,10 +222,10 @@ private theorem natMap_get?_setF {α : Type} :
           omega
         cases m with
         | leaf =>
-          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts
-          simp only [beq_iff_eq, hk0, ↓reduceIte]
+          rw [IxCC.Src.NatMap.setF_succ_eq]
+          simp only [IxCC.Src.NatMap.parts, beq_iff_eq, hk0, ↓reduceIte]
           by_cases heven : k % 2 = 0
-          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?_node_eq, IxCC.Src.NatMap.get?]
             by_cases hk'0 : k' = 0
             · subst hk'0; simp [Ne.symm hk0]
             · simp only [beq_iff_eq, hk'0, ↓reduceIte]
@@ -239,7 +239,7 @@ private theorem natMap_get?_setF {α : Type} :
                   simp [hEq, hdiv, IxCC.Src.NatMap.get?]
               · have hne : k' ≠ k := by omega
                 simp [heven', hne]
-          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?_node_eq, IxCC.Src.NatMap.get?]
             by_cases hk'0 : k' = 0
             · subst hk'0; simp [Ne.symm hk0]
             · simp only [beq_iff_eq, hk'0, ↓reduceIte]
@@ -254,10 +254,10 @@ private theorem natMap_get?_setF {α : Type} :
                 · have hdiv : k' / 2 ≠ k / 2 := fun h => hEq (hiff.mp h)
                   simp [hEq, hdiv, IxCC.Src.NatMap.get?]
         | node v z o =>
-          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts
-          simp only [beq_iff_eq, hk0, ↓reduceIte]
+          rw [IxCC.Src.NatMap.setF_succ_eq]
+          simp only [IxCC.Src.NatMap.parts, beq_iff_eq, hk0, ↓reduceIte]
           by_cases heven : k % 2 = 0
-          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?_node_eq]
             by_cases hk'0 : k' = 0
             · subst hk'0; simp [Ne.symm hk0]
             · simp only [beq_iff_eq, hk'0, ↓reduceIte]
@@ -271,7 +271,7 @@ private theorem natMap_get?_setF {α : Type} :
                   simp [hEq, hdiv]
               · have hne : k' ≠ k := by omega
                 simp [heven', hne]
-          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?_node_eq]
             by_cases hk'0 : k' = 0
             · subst hk'0; simp [Ne.symm hk0]
             · simp only [beq_iff_eq, hk'0, ↓reduceIte]

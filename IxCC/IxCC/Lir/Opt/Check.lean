@@ -1694,19 +1694,19 @@ private theorem check_natMap_get?_parts {α : Type} (m : Src.NatMap α) (k : Nat
       split
       · rfl
       · split <;> rfl
-  | node v z o => rfl
+  | node v z o => exact Src.NatMap.get?_node_eq v z o k
 
 private theorem check_natMap_get?_setF {α : Type} :
     ∀ (fuel : Nat) (m : Src.NatMap α) (k : Nat) (x : Option α) (k' : Nat),
       k < fuel → (Src.NatMap.setF fuel m k x).get? k' = if k' = k then x else m.get? k'
   | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, k', hlt => by
-      unfold Src.NatMap.setF
+      rw [Src.NatMap.setF_succ_eq]
       rcases hparts : m.parts with ⟨v, z, o⟩
       dsimp only
       by_cases hk : k = 0
       · subst hk
-        simp only [BEq.rfl, ↓reduceIte, Src.NatMap.get?]
+        simp only [BEq.rfl, ↓reduceIte, Src.NatMap.get?_node_eq]
         by_cases hk' : k' = 0
         · subst hk'; simp
         · have hk'b : (k' == 0) = false := beq_false_of_ne hk'
@@ -1716,7 +1716,7 @@ private theorem check_natMap_get?_setF {α : Type} :
         have hhalf : k / 2 < fuel := by omega
         by_cases he : k % 2 = 0
         · have heb : (k % 2 == 0) = true := beq_iff_eq.mpr he
-          simp only [hkb, Bool.false_eq_true, ↓reduceIte, heb, Src.NatMap.get?]
+          simp only [hkb, Bool.false_eq_true, ↓reduceIte, heb, Src.NatMap.get?_node_eq]
           by_cases hk' : k' = 0
           · subst hk'
             have hne : (0 : Nat) ≠ k := fun h => hk h.symm
@@ -1739,7 +1739,7 @@ private theorem check_natMap_get?_setF {α : Type} :
               rw [check_natMap_get?_parts m k', hparts]
               simp [hne, hk'b, he'b]
         · have heb : (k % 2 == 0) = false := beq_false_of_ne he
-          simp only [hkb, Bool.false_eq_true, ↓reduceIte, heb, Src.NatMap.get?]
+          simp only [hkb, Bool.false_eq_true, ↓reduceIte, heb, Src.NatMap.get?_node_eq]
           by_cases hk' : k' = 0
           · subst hk'
             have hne : (0 : Nat) ≠ k := fun h => hk h.symm
