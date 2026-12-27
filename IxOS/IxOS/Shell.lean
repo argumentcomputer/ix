@@ -98,6 +98,59 @@ private theorem u64_sub_one_lt {x : UInt64} (h : 0 < x.toNat) : (x - 1).toNat < 
   simp
   omega
 
+private theorem u64Eq_eq_decide (a b : UInt64) : u64Eq a b = decide (a = b) := by
+  unfold u64Eq
+  by_cases h : a = b
+  · subst h
+    have hz : (a ^^^ a).toNat = 0 := by
+      rw [UInt64.toNat_xor]
+      apply Nat.eq_of_testBit_eq
+      intro i
+      simp
+    simp
+  · have hne : (a ^^^ b).toNat ≠ 0 := by
+      intro hz
+      apply h
+      apply UInt64.toNat_inj.mp
+      apply Nat.eq_of_testBit_eq
+      intro i
+      have htb : (a ^^^ b).toNat.testBit i = false := by simp [hz]
+      rw [UInt64.toNat_xor, Nat.testBit_xor] at htb
+      cases ha : a.toNat.testBit i <;> cases hb : b.toNat.testBit i <;> simp_all
+    cases hx : (a ^^^ b).toNat with
+    | zero => exact absurd hx hne
+    | succ _ => simp [h]
+
+private theorem u64Lt_eq_decide {a b : UInt64} (ha : a.toNat < 2 ^ 63) (hb : b.toNat < 2 ^ 63) :
+    u64Lt a b = decide (a.toNat < b.toNat) := by
+  unfold u64Lt
+  rw [u64Eq_eq_decide, u64Eq_eq_decide]
+  have hshift : ∀ x : UInt64, (x >>> (63 : UInt64)).toNat = x.toNat / 2 ^ 63 := by
+    intro x
+    rw [UInt64.toNat_shiftRight]
+    have h63 : (63 : UInt64).toNat % 64 = 63 := by decide
+    rw [h63, Nat.shiftRight_eq_div_pow]
+  by_cases heq : a = b
+  · subst heq; simp
+  · have hneNat : a.toNat ≠ b.toNat := fun h => heq (UInt64.toNat_inj.mp h)
+    by_cases hlt : a.toNat < b.toNat
+    · have hle : a ≤ b := UInt64.le_iff_toNat_le.mpr (Nat.le_of_lt hlt)
+      have hsub : (b - a).toNat = b.toNat - a.toNat := UInt64.toNat_sub_of_le b a hle
+      have hdiv : ((b - a) >>> (63 : UInt64)).toNat = 0 := by
+        rw [hshift, hsub]; exact Nat.div_eq_of_lt (by omega)
+      have hzero : (b - a) >>> (63 : UInt64) = 0 := UInt64.toNat_inj.mp hdiv
+      simp [heq, hlt, hzero]
+    · have hgt : b.toNat < a.toNat := by omega
+      have hsub : (b - a).toNat = 2 ^ 64 - a.toNat + b.toNat := by
+        rw [UInt64.toNat_sub, Nat.mod_eq_of_lt (by omega)]
+      have hdiv : ((b - a) >>> (63 : UInt64)).toNat ≠ 0 := by
+        rw [hshift, hsub]
+        have hpos : 1 ≤ (2 ^ 64 - a.toNat + b.toNat) / 2 ^ 63 :=
+          Nat.le_div_iff_mul_le (by decide : 0 < 2 ^ 63) |>.mpr (by omega)
+        omega
+      have hnz : (b - a) >>> (63 : UInt64) ≠ 0 := fun hz => hdiv (by rw [hz]; rfl)
+      simp [heq, hlt, hnz]
+
 private def revAcc {α : Type} (acc : List α) : List α → List α
   | [] => acc
   | x :: xs => revAcc (x :: acc) xs
@@ -118,6 +171,33 @@ private def listLenU64Go {α : Type} (acc : UInt64) : List α → UInt64
 
 private def listLenU64 {α : Type} (xs : List α) : UInt64 :=
   listLenU64Go 0 xs
+
+/-- Bounded structural length test: returns `true` iff `limit < xs.length`, stopping early
+after `limit + 1` elements (tail-recursive, O(1) stack, zero `NatLib`, zero overflow). -/
+def listLenExceeds {α : Type} (limit : UInt64) : List α → Bool
+  | [] => false
+  | _ :: rest =>
+    if u64Eq limit 0 then true
+    else listLenExceeds (limit - 1) rest
+
+theorem listLenExceeds_iff {α : Type} (limit : UInt64) (xs : List α) :
+    listLenExceeds limit xs = true ↔ limit.toNat < xs.length := by
+  induction xs generalizing limit with
+  | nil => simp [listLenExceeds]
+  | cons _ rest ih =>
+    unfold listLenExceeds
+    rw [u64Eq_eq_decide]
+    by_cases hz : limit = 0
+    · subst hz; simp
+    · have hpos : 0 < limit.toNat := by
+        cases h : limit.toNat with
+        | zero => exact absurd (UInt64.toNat_inj.mp h) hz
+        | succ _ => omega
+      have hsub : (limit - 1).toNat = limit.toNat - 1 := by
+        have hle : (1 : UInt64) ≤ limit := UInt64.le_iff_toNat_le.mpr hpos
+        rw [UInt64.toNat_sub_of_le limit 1 hle]; rfl
+      simp only [hz, decide_false, Bool.false_eq_true, ↓reduceIte, List.length_cons, ih, hsub]
+      omega
 
 private def nthU64 (xs : List UInt64) (idx : UInt64) : UInt64 :=
   match xs with
@@ -551,19 +631,97 @@ private def u64ToDecStrGo (f : Step2) (n : UInt64) : String :=
 def u64ToDecStr (n : UInt64) : String :=
   u64ToDecStrGo Step2.stop n
 
+/-- `floor((2^63 - 1) / 10) = 922337203685477580 < 2^63` (immediate 63-bit constant). -/
+private def maxU63Div10 : UInt64 := 922337203685477580
+
 private def parseU64Go (acc : UInt64) : List UInt8 → Option UInt64
   | [] => some acc
   | b :: rest =>
     let n := b.toUInt64
     if u64Lt 47 n && u64Lt n 58 then
-      parseU64Go (acc * 10 + (n - 48)) rest
+      let d := n - 48
+      if u64Lt maxU63Div10 acc then none
+      else if u64Eq acc maxU63Div10 && u64Lt 7 d then none
+      else parseU64Go (acc * 10 + d) rest
     else none
 
-/-- Parse an unsigned ASCII decimal `UInt64` from bytes (zero `NatLib`). -/
+/-- Parse a non-empty unsigned ASCII decimal `UInt64` strictly `< 2^63` from bytes
+(overflow-checked, zero `NatLib`). Rejects empty input, non-digits, and any value `≥ 2^63`. -/
 def parseU64Bytes (bs : List UInt8) : Option UInt64 :=
   match bs with
   | [] => none
   | _ :: _ => parseU64Go 0 bs
+
+theorem parseU64Bytes_nil : parseU64Bytes [] = none := rfl
+
+private theorem parseU64Go_lt (acc : UInt64) (hacc : acc.toNat < 2 ^ 63)
+    (bs : List UInt8) (v : UInt64) (h : parseU64Go acc bs = some v) :
+    v.toNat < 2 ^ 63 := by
+  induction bs generalizing acc with
+  | nil =>
+    simp only [parseU64Go, Option.some.injEq] at h
+    subst h
+    exact hacc
+  | cons b rest ih =>
+    unfold parseU64Go at h
+    dsimp only at h
+    have hb256 : b.toNat < 256 := b.toBitVec.isLt
+    have hb64 : b.toUInt64.toNat = b.toNat := UInt8.toNat_toUInt64 b
+    have hmax : maxU63Div10.toNat = 922337203685477580 := by decide
+    have h1 : u64Lt 47 b.toUInt64 = decide (47 < b.toNat) := by
+      rw [u64Lt_eq_decide (by decide) (by omega), hb64]; rfl
+    have h2 : u64Lt b.toUInt64 58 = decide (b.toNat < 58) := by
+      rw [u64Lt_eq_decide (by omega) (by decide), hb64]; rfl
+    rw [h1, h2] at h
+    by_cases hdig : 47 < b.toNat ∧ b.toNat < 58
+    · simp only [hdig.1, hdig.2, decide_true, Bool.and_self, ↓reduceIte] at h
+      have hd : (b.toUInt64 - 48).toNat = b.toNat - 48 := by
+        have hle : (48 : UInt64) ≤ b.toUInt64 :=
+          UInt64.le_iff_toNat_le.mpr (by rw [hb64]; show 48 ≤ b.toNat; omega)
+        rw [UInt64.toNat_sub_of_le b.toUInt64 48 hle, hb64]; rfl
+      have h3 : u64Lt maxU63Div10 acc = decide (922337203685477580 < acc.toNat) := by
+        rw [u64Lt_eq_decide (by omega) hacc, hmax]
+      rw [h3] at h
+      by_cases hgt : 922337203685477580 < acc.toNat
+      · simp [hgt] at h
+      · simp only [hgt, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+        have h4 : u64Lt 7 (b.toUInt64 - 48) = decide (7 < b.toNat - 48) := by
+          rw [u64Lt_eq_decide (by decide) (by omega), hd]; rfl
+        have h5 : u64Eq acc maxU63Div10 = decide (acc.toNat = 922337203685477580) := by
+          rw [u64Eq_eq_decide]
+          by_cases he : acc = maxU63Div10
+          · subst he; simp [hmax]
+          · have hne : acc.toNat ≠ 922337203685477580 := fun hn =>
+              he (UInt64.toNat_inj.mp (by omega))
+            simp [he, hne]
+        rw [h4, h5] at h
+        by_cases hcap : acc.toNat = 922337203685477580 ∧ 7 < b.toNat - 48
+        · simp [hcap.1, hcap.2] at h
+        · have hcond : (decide (acc.toNat = 922337203685477580) && decide (7 < b.toNat - 48)) = false := by
+            cases hca : decide (acc.toNat = 922337203685477580) <;>
+            cases hcb : decide (7 < b.toNat - 48) <;> simp_all
+          rw [hcond] at h
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          have hmul : (acc * 10).toNat = acc.toNat * 10 := by
+            rw [UInt64.toNat_mul]
+            have h10 : (10 : UInt64).toNat = 10 := rfl
+            rw [h10, Nat.mod_eq_of_lt (by omega)]
+          have hadd : (acc * 10 + (b.toUInt64 - 48)).toNat = acc.toNat * 10 + (b.toNat - 48) := by
+            rw [UInt64.toNat_add, hmul, hd, Nat.mod_eq_of_lt (by omega)]
+          have hnext : (acc * 10 + (b.toUInt64 - 48)).toNat < 2 ^ 63 := by omega
+          exact ih (acc * 10 + (b.toUInt64 - 48)) hnext h
+    · have hcond : (decide (47 < b.toNat) && decide (b.toNat < 58)) = false := by
+        by_cases ha : 47 < b.toNat <;> by_cases hb : b.toNat < 58 <;> simp_all
+      rw [hcond] at h
+      simp at h
+
+/-- Every value accepted by `parseU64Bytes` is strictly `< 2^63` (zero `UInt64` wraparound
+or IxCC 63-bit immediate overflow). -/
+theorem parseU64Bytes_lt (bs : List UInt8) (v : UInt64)
+    (h : parseU64Bytes bs = some v) : v.toNat < 2 ^ 63 := by
+  cases bs with
+  | nil => simp [parseU64Bytes] at h
+  | cons b rest => exact parseU64Go_lt 0 (by decide) (b :: rest) v h
 
 private def hexDigitByte (nib : UInt64) : UInt8 :=
   let n := nib &&& 0xF
@@ -719,7 +877,7 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~  usage: pipe <src> [-> <xform>] -> tee <sinkA> , <sinkB> [--rw]
 ~  error: tee needs two sinks separated by ','
 ~  error: pipeline needs at least 2 stages
-~  error: pipeline supports at most 4 stages
+~  error: pipeline supports at most 6 stages
 ~  type error: first stage '^' is not a Stream source
 ~  type error: middle stage '^' is not a Stream transform
 ~  type error: '^' is not a Stream tee
@@ -771,7 +929,16 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~  ^^^^  ^
 ~ => (^(sip=^)~, ^(sip=^))~^^(sip=^)~ -> ~  [pipe] ^ [Chan StreamMsg cap=2^]
 ~, sink=^~  [pipe-done]^
-~ ^=^^^~(^)~ls~enter~info~mkdir~remove~mv~write~read~analyze read~MockFS(virtual-ram, ro)~source~sink~ix-analyze~ix_analyze.ixsip~<hash>~ix-tee~loaded   ~in-store ~missing  ~rw~ro~dir~file~,"
+~ ^=^^^~(^)~ls~enter~info~mkdir~remove~mv~write~read~analyze read~MockFS(virtual-ram, ro)~source~sink~ix-analyze~ix_analyze.ixsip~<hash>~ix-tee~loaded   ~in-store ~missing  ~rw~ro~dir~file~,~[ix:xfm-pair] ~StreamIn + StreamConfig(pair) -> StreamOut
+~  error: stage '^' requires two arguments
+~[ix:src-pair] ~[ix:src-lit]  ~[ix:fs-dyn]   ~[ix:fs-pair]  ~DirCap(ro) + StreamConfig(pair) -> StreamOut
+~StreamConfig(text) -> StreamOut (zero-FS)
+~DirCap + StreamConfig -> stdout (FsReq/FsResp)
+~DirCap + StreamConfig(pair) -> stdout (FsReq/FsResp)
+~  error: stage '^' received unexpected extra argument
+~  error: pipeline stage has too many arguments
+~  error: invalid numeric argument for '^'
+"
 
 private def fmtSplitRev (args : List String) (curRev : List UInt8) (acc : List String) :
     List UInt8 → List String
@@ -928,6 +1095,20 @@ private def mRo              : UInt64 := 162
 private def mDir             : UInt64 := 163
 private def mFile            : UInt64 := 164
 private def mComma           : UInt64 := 165
+private def mBadgeXfmPair    : UInt64 := 166
+private def mDescXfmPair     : UInt64 := 167
+private def mPairNeedArgs    : UInt64 := 168
+private def mBadgeSrcPair    : UInt64 := 169
+private def mBadgeSrcLit     : UInt64 := 170
+private def mBadgeFsDyn      : UInt64 := 171
+private def mBadgeFsPair     : UInt64 := 172
+private def mDescSrcPair     : UInt64 := 173
+private def mDescSrcLit      : UInt64 := 174
+private def mDescFsDyn       : UInt64 := 175
+private def mDescFsPair      : UInt64 := 176
+def mStageExtraArg           : UInt64 := 177
+def mStageTooManyArgs        : UInt64 := 178
+def mBadComputeArg           : UInt64 := 179
 
 private def errnoNameGo (f : Step2) (e : UInt64) : String :=
   match f with
@@ -1088,6 +1269,37 @@ ix-cat|ix stream pipe src fs cat dyn|100% Ix dynamic source: streams any <path> 
 ix-grep|ix stream pipe xform filter grep dyn|100% Ix dynamic filter: keeps lines matching <pattern>|ix_streams.ixsip
 ix-save-to|ix stream pipe sink fs write dyn|100% Ix dynamic sink: writes Stream -> any <path> (--rw)|ix_streams.ixsip
 ix-tee|ix stream pipe tee fanout zero-copy|100% Ix fan-out: zero-copy PF_R tee to 2 downstream sinks|ix_streams.ixsip
+ix-print|ix coreutils stream pipe sink print stdout console cat|100% Ix sink: prints Stream to console stdout|ix_print.ixsip
+ix-nl|ix coreutils stream pipe xform nl number lines|100% Ix transform: prefixes each line with 1-indexed line number|ix_nl.ixsip
+ix-head|ix coreutils stream pipe xform head lines slice dyn|100% Ix filter: emits first <N> lines of Stream|ix_head.ixsip
+ix-tail|ix coreutils stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
+ix-lines|ix coreutils stream pipe xform lines slice range pair|100% Ix filter: emits 1-indexed inclusive line range <start> <end>|ix_lines.ixsip
+ix-grepn|ix coreutils stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
+ix-grepv|ix coreutils stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
+ix-lower|ix coreutils stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
+ix-replace|ix coreutils stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
+ix-cut|ix coreutils stream pipe xform cut field column delim csv pair|100% Ix filter: extracts 1-indexed field by 1-byte delim <delim> <N>|ix_cut.ixsip
+ix-uniq|ix coreutils stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
+ix-cksum|ix coreutils stream pipe sink cksum hash fnv checksum|100% Ix sink: streaming 64-bit FNV-1a checksum + byte/line count|ix_cksum.ixsip
+ix-tree|ix coreutils fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
+ix-append|ix coreutils stream pipe sink fs append write dyn|100% Ix dynamic sink: appends Stream to <path> without truncating (--rw)|ix_append.ixsip
+ix-concat|ix coreutils stream pipe src fs concat cat pair|100% Ix source: concatenates <fileA> then <fileB> into one Stream|ix_concat.ixsip
+ix-echo|ix coreutils stream pipe src echo literal text|100% Ix zero-FS source: emits unescaped <text> literal into Stream|ix_echo.ixsip
+ix-touch|ix coreutils fs actor touch create file dyn|100% Ix actor: creates empty <path> if missing without truncating existing (--rw)|ix_touch.ixsip
+ix-cp|ix coreutils fs actor cp copy file pair|100% Ix actor: multi-chunk file copy <src> <dst> via DirCap (--rw)|ix_cp.ixsip
+ix-hexdump|ix coreutils stream pipe xform hexdump hex binary inspect|100% Ix transform: canonical 16-byte/line hex + ASCII dump of Stream|ix_hexdump.ixsip
+ix-mkdirp|ix coreutils fs actor mkdirp mkdir dir create dyn|100% Ix actor: creates nested directory path <a/b/c> via DirCap (--rw)|ix_mkdirp.ixsip
+ix-du|ix coreutils fs actor du disk usage size dir recursive|100% Ix actor: bounded post-order cumulative directory usage via DirCap or MockFS|ix_du.ixsip
+ix-count|ix coreutils stream pipe sink count wc lines words bytes|100% Ix sink: prints streaming lines/words/bytes summary to stdout|ix_count.ixsip
+ix-rmr|ix coreutils fs actor rmr rm delete recursive dir dyn|100% Ix actor: bounded post-order recursive delete of <path> (--rw)|ix_rmr.ixsip
+ix-cmp|ix coreutils fs actor cmp compare diff bytes pair|100% Ix actor: streaming byte-by-byte compare of <fileA> vs <fileB>|ix_cmp.ixsip
+ix-diff|ix coreutils fs actor diff compare lines patch pair|100% Ix actor: bounded line-by-line diff of <fileA> vs <fileB>|ix_diff.ixsip
+ix-find|ix coreutils fs actor find search files dir recursive dyn|100% Ix actor: bounded deterministic filename search via DirCap or MockFS|ix_find.ixsip
+ix-rg|ix coreutils fs actor rg grep search recursive files dyn|100% Ix actor: bounded recursive multi-file grep via DirCap or MockFS|ix_rg.ixsip
+ix-dellines|ix coreutils stream pipe xform dellines edit delete range pair|100% Ix filter: deletes 1-indexed inclusive line range <start> <end>|ix_dellines.ixsip
+ix-tr|ix coreutils stream pipe xform tr translate replace chars pair|100% Ix transform: single-pass byte transliteration <from> <to>|ix_tr.ixsip
+ix-sort|ix coreutils stream pipe xform sort order lines merge|100% Ix transform: bounded O(1)-stack lexicographical line sort|ix_sort.ixsip
+ix-bytes|ix coreutils stream pipe xform bytes slice offset range pair|100% Ix filter: extracts 0-indexed byte range <offset> <len>|ix_bytes.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1102,6 +1314,37 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamWc, ixWcAddr), (capStreamFsSink, ixSaveAddr),
     (capStreamSrcDyn, ixCatAddr), (capStreamXformDyn, ixGrepAddr),
     (capStreamSinkDyn, ixSaveToAddr), (capStreamTee, ixTeeAddr),
+    (capStreamWc, ixPrintAddr),
+    (capStreamXform, ixNlAddr),
+    (capStreamXformDyn, ixHeadAddr),
+    (capStreamXformDyn, ixTailAddr),
+    (capStreamXformPair, ixLinesAddr),
+    (capStreamXformDyn, ixGrepnAddr),
+    (capStreamXformDyn, ixGrepvAddr),
+    (capStreamXform, ixLowerAddr),
+    (capStreamXformPair, ixReplaceAddr),
+    (capStreamXformPair, ixCutAddr),
+    (capStreamXform, ixUniqAddr),
+    (capStreamWc, ixCksumAddr),
+    (capFsActor, ixTreeAddr),
+    (capStreamSinkDyn, ixAppendAddr),
+    (capStreamSrcPair, ixConcatAddr),
+    (capStreamSrcLit, ixEchoAddr),
+    (capFsActorDyn, ixTouchAddr),
+    (capFsActorPair, ixCpAddr),
+    (capStreamXform, ixHexdumpAddr),
+    (capFsActorDyn, ixMkdirpAddr),
+    (capFsActor, ixDuAddr),
+    (capStreamWc, ixCountAddr),
+    (capFsActorDyn, ixRmrAddr),
+    (capFsActorPair, ixCmpAddr),
+    (capFsActorPair, ixDiffAddr),
+    (capFsActorDyn, ixFindAddr),
+    (capFsActorDyn, ixRgAddr),
+    (capStreamXformPair, ixDellinesAddr),
+    (capStreamXformPair, ixTrAddr),
+    (capStreamXform, ixSortAddr),
+    (capStreamXformPair, ixBytesAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
@@ -1124,21 +1367,39 @@ private def buildCatalogRows (acc : List CatalogEntry) :
     | _ => buildCatalogRows acc rows specs
   | _, _ => listRev acc
 
-/-- Seeded catalog of all 18 IxOS demo & system apps (decoded from ONE compact `PackStr`). -/
+/-- Seeded catalog of all 49 IxOS demo, system & `ix-coreutils` apps (decoded from ONE compact `PackStr`). -/
 def seedCatalog : List CatalogEntry :=
   buildCatalogRows [] (splitBytesBy 10 [] [] (unpackBytes catalogTablePack)) catalogSpecs
+
+/-- Maximum `CatalogEntry` items emitted per `CatalogResp.entries` IPC message so both the
+64 KiB IPC slab and the Shell's 4,093-byte `consoleWrite` chunk budget stay bounded for
+arbitrarily large catalogs. -/
+private def catalogPageSize : UInt64 := 16
+
+/-- Continuation status code in `CatalogResp.entries` indicating more pages follow on `ch1`. -/
+private def catStatusMore : UInt64 := 100
+
+/-- Maximum byte length allowed for a user-defined alias name in `CatalogReq.addAlias`
+(keeps every `formatCatalogEntries` page strictly below the 4,093B `consoleWrite` slab limit). -/
+def maxAliasNameBytes : UInt64 := 64
+
+/-- Maximum total entries allowed in the live Catalog table (49 seeded + up to 15 aliases). -/
+def maxCatalogEntries : UInt64 := 64
 
 /-- State machine for `runCatalogActor` (constructor 0 `init` is nullary). -/
 inductive CatalogState where
   | init
-  | waitReq   (table : List CatalogEntry)
-  | refresh   (table : List CatalogEntry) (status : UInt64) (note : String)
-              (todo : List CatalogEntry) (doneRev : List CatalogEntry) (quitAfter : Bool)
-  | waitSend  (table : List CatalogEntry) (quitAfter : Bool)
-  | fetchRead (table : List CatalogEntry) (storeFile : String) (offset seq : UInt64)
-  | fetchSend (table : List CatalogEntry) (storeFile : String) (nextOff nextSeq : UInt64)
-              (isLast : Bool)
-  | done      (code : UInt64)
+  | waitReq      (table : List CatalogEntry)
+  | refresh      (table : List CatalogEntry) (status : UInt64) (note : String)
+                 (todo : List CatalogEntry) (doneRev : List CatalogEntry)
+                 (pageCount : UInt64) (quitAfter : Bool)
+  | waitSend     (table : List CatalogEntry) (quitAfter : Bool)
+  | waitSendPage (table : List CatalogEntry) (status : UInt64) (note : String)
+                 (remTodo : List CatalogEntry) (quitAfter : Bool)
+  | fetchRead    (table : List CatalogEntry) (storeFile : String) (offset seq : UInt64)
+  | fetchSend    (table : List CatalogEntry) (storeFile : String) (nextOff nextSeq : UInt64)
+                 (isLast : Bool)
+  | done         (code : UInt64)
 
 private def catFindExact (name : String) : List CatalogEntry → Option CatalogEntry
   | [] => none
@@ -1168,9 +1429,10 @@ private def catStartRefresh (table : List CatalogEntry) (status : UInt64) (note 
       (CatalogState.waitSend table quitAfter)
   | e :: rest =>
     ExtendedActorStep.lookupEntry e.target
-      (CatalogState.refresh table status note (e :: rest) [] quitAfter)
+      (CatalogState.refresh table status note (e :: rest) [] 0 quitAfter)
 
-private def catHandleReq (table : List CatalogEntry) (req : CatalogReq) :
+/-- Pure request handler for `runCatalogActor` (`CatalogState.waitReq`). -/
+def catHandleReq (table : List CatalogEntry) (req : CatalogReq) :
     CatalogStep CatalogState :=
   match req with
   | CatalogReq.list _ =>
@@ -1189,12 +1451,19 @@ private def catHandleReq (table : List CatalogEntry) (req : CatalogReq) :
         | _ :: _ :: _ => catStartRefresh table 3 p!"ambiguous prefix; try 'find'" [] false
         | [] => catStartRefresh table 2 p!"not in catalog" [] false
   | CatalogReq.addAlias newName existingName =>
-    match catFindExact existingName table with
-    | none => catStartRefresh table 2 p!"source app not found" [] false
-    | some src =>
-      let entry' := { src with name := newName }
-      let table' := listApp table [entry']
-      catStartRefresh table' 0 p!"" [entry'] false
+    if strIsEmpty newName then
+      catStartRefresh table errInval p!"alias name empty" [] false
+    else if listLenExceeds maxAliasNameBytes (bytesOfStr newName) then
+      catStartRefresh table errInval p!"alias name too long (max 64B)" [] false
+    else if listLenExceeds (maxCatalogEntries - 1) table then
+      catStartRefresh table errNoMem p!"catalog full (max 64 entries)" [] false
+    else
+      match catFindExact existingName table with
+      | none => catStartRefresh table errNoEnt p!"source app not found" [] false
+      | some src =>
+        let entry' := { src with name := newName }
+        let table' := listApp table [entry']
+        catStartRefresh table' 0 p!"" [entry'] false
   | CatalogReq.fetchStream storeFile =>
     if strIsEmpty storeFile then
       ExtendedActorStep.sendFrozen 1 (CatalogResp.storeChunk 0 1 errNoEnt ByteArray.empty)
@@ -1203,6 +1472,54 @@ private def catHandleReq (table : List CatalogEntry) (req : CatalogReq) :
       ExtendedActorStep.readStoreChunk storeFile 0 (CatalogState.fetchRead table storeFile 0 0)
   | CatalogReq.quit _ =>
     catStartRefresh table 0 p!"" [] true
+
+/-- `CatalogReq.addAlias` rejects an empty alias name with `errInval` and leaves `table` unchanged. -/
+theorem catHandleReq_addAlias_rejects_empty (table : List CatalogEntry)
+    (newName existingName : String) (h : strIsEmpty newName = true) :
+    catHandleReq table (CatalogReq.addAlias newName existingName) =
+      ExtendedActorStep.sendFrozen 1 (CatalogResp.entries errInval p!"alias name empty" [])
+        (CatalogState.waitSend table false) := by
+  simp [catHandleReq, h, catStartRefresh]
+
+/-- `CatalogReq.addAlias` rejects any alias name exceeding `maxAliasNameBytes` (64B) with
+`errInval` and leaves `table` unchanged. -/
+theorem catHandleReq_addAlias_rejects_long_name (table : List CatalogEntry)
+    (newName existingName : String)
+    (h : maxAliasNameBytes.toNat < (bytesOfStr newName).length) :
+    catHandleReq table (CatalogReq.addAlias newName existingName) =
+      ExtendedActorStep.sendFrozen 1 (CatalogResp.entries errInval p!"alias name too long (max 64B)" [])
+        (CatalogState.waitSend table false) := by
+  have hne : strIsEmpty newName = false := by
+    unfold strIsEmpty
+    cases hbs : bytesOfStr newName with
+    | nil => rw [hbs] at h; simp at h
+    | cons _ _ => rfl
+  have hex : listLenExceeds maxAliasNameBytes (bytesOfStr newName) = true :=
+    (listLenExceeds_iff maxAliasNameBytes (bytesOfStr newName)).mpr h
+  simp [catHandleReq, hne, hex, catStartRefresh]
+
+/-- `CatalogReq.addAlias` rejects table growth once `table.length ≥ maxCatalogEntries` (64)
+with `errNoMem` and leaves `table` unchanged. -/
+theorem catHandleReq_addAlias_rejects_full (table : List CatalogEntry)
+    (newName existingName : String)
+    (hne : strIsEmpty newName = false)
+    (hlen : (bytesOfStr newName).length ≤ maxAliasNameBytes.toNat)
+    (hfull : maxCatalogEntries.toNat ≤ table.length) :
+    catHandleReq table (CatalogReq.addAlias newName existingName) =
+      ExtendedActorStep.sendFrozen 1 (CatalogResp.entries errNoMem p!"catalog full (max 64 entries)" [])
+        (CatalogState.waitSend table false) := by
+  have hnotlong : listLenExceeds maxAliasNameBytes (bytesOfStr newName) = false := by
+    cases hres : listLenExceeds maxAliasNameBytes (bytesOfStr newName) with
+    | false => rfl
+    | true =>
+      have hgt := (listLenExceeds_iff maxAliasNameBytes (bytesOfStr newName)).mp hres
+      omega
+  have hex : listLenExceeds (maxCatalogEntries - 1) table = true := by
+    apply (listLenExceeds_iff (maxCatalogEntries - 1) table).mpr
+    have h63 : (maxCatalogEntries - 1).toNat = 63 := by decide
+    have h64 : maxCatalogEntries.toNat = 64 := by decide
+    omega
+  simp [catHandleReq, hne, hnotlong, hex, catStartRefresh]
 
 /-- 100% Pure-Ix Catalog & Store SIP actor entrypoint:
 - `ch0` = `chanRecv CatalogReq`, `ch1` = `chanSend CatalogResp` (no `done` channel).
@@ -1217,7 +1534,7 @@ def runCatalogActor (st : CatalogState) (ev : CatalogEvent) : CatalogStep Catalo
     match ev with
     | ExtendedActorEvent.okObj req _ => catHandleReq table req
     | _ => ExtendedActorStep.exit 0
-  | CatalogState.refresh table status note todo doneRev quitAfter =>
+  | CatalogState.refresh table status note todo doneRev pageCount quitAfter =>
     let cid : UInt64 :=
       match ev with
       | ExtendedActorEvent.okWord w => w
@@ -1228,19 +1545,33 @@ def runCatalogActor (st : CatalogState) (ev : CatalogEvent) : CatalogStep Catalo
         (CatalogState.waitSend table quitAfter)
     | e :: rest =>
       let doneRev' := { e with codeId := cid } :: doneRev
+      let pageCount' := pageCount + 1
       match rest with
       | [] =>
         ExtendedActorStep.sendFrozen 1 (CatalogResp.entries status note (listRev doneRev'))
           (CatalogState.waitSend table quitAfter)
       | nextE :: more =>
-        ExtendedActorStep.lookupEntry nextE.target
-          (CatalogState.refresh table status note (nextE :: more) doneRev' quitAfter)
+        if u64Eq pageCount' catalogPageSize then
+          ExtendedActorStep.sendFrozen 1 (CatalogResp.entries catStatusMore note (listRev doneRev'))
+            (CatalogState.waitSendPage table status note (nextE :: more) quitAfter)
+        else
+          ExtendedActorStep.lookupEntry nextE.target
+            (CatalogState.refresh table status note (nextE :: more) doneRev' pageCount' quitAfter)
   | CatalogState.waitSend table quitAfter =>
     if quitAfter then ExtendedActorStep.exit 0
     else
       match ev with
       | ExtendedActorEvent.okWord _ => ExtendedActorStep.recv 0 (CatalogState.waitReq table)
       | _ => ExtendedActorStep.exit 0
+  | CatalogState.waitSendPage table status note remTodo quitAfter =>
+    match ev with
+    | ExtendedActorEvent.okWord _ =>
+      match remTodo with
+      | [] => ExtendedActorStep.recv 0 (CatalogState.waitReq table)
+      | nextE :: more =>
+        ExtendedActorStep.lookupEntry nextE.target
+          (CatalogState.refresh table status note (nextE :: more) [] 0 quitAfter)
+    | _ => ExtendedActorStep.exit 0
   | CatalogState.fetchRead table storeFile offset seq =>
     match ev with
     | ExtendedActorEvent.okBytes data _ =>
@@ -1283,10 +1614,11 @@ structure ShellCtx where
   sessionRw  : Bool
   scope      : String
 
-/-- Parsed stage name + optional runtime parameter (`ix-cat <file>`, `ix-grep <pat>`, etc.). -/
+/-- Parsed stage name + optional runtime parameters (`ix-cat <file>`, `ix-replace <old> <new>`, etc.). -/
 structure PipeStageReq where
   name : String
   arg  : String
+  arg2 : String := ""
 
 /-- Structural role of a stage inside a linear or zero-copy `tee` pipeline. -/
 inductive PipeRole where
@@ -1301,6 +1633,7 @@ inductive PipeRole where
 structure PipeStage where
   role  : PipeRole
   arg   : String
+  arg2  : String
   entry : CatalogEntry
 
 /-- Compact immutable pipeline configuration (3 fields). -/
@@ -1340,7 +1673,7 @@ inductive FsCont where
   | write       (path : String)
   | readChunk   (path : String) (off chunks firstSlab totalSz : UInt64) (lastByte : UInt8)
   | analyzeRead (path : String)
-  | runMint     (target : Hash256) (name fullDir : String) (wantRw : Bool)
+  | runMint     (target : Hash256) (name fullDir : String) (wantRw : Bool) (cfgOpt : Option StreamConfig)
   | pipeMint    (cfg : PipeCfg) (stages : List PipeStage) (caps : PipeCaps) (mintRole : UInt64)
   | shutdown
 
@@ -1355,6 +1688,7 @@ inductive LoadCont where
 inductive WriteNext where
   | toPrompt
   | yieldThenPrompt
+  | recvMoreApps
   | readNextChunk        (path : String) (off chunks firstSlab totalSz : UInt64) (lastByte : UInt8)
   | loadLookupAfterAdmit (target : Hash256) (k : LoadCont)
   | waitRunDone          (name : String) (doneCid : UInt64)
@@ -1382,10 +1716,10 @@ inductive LoadPhase where
 
 inductive RunPhase where
   | rawSpawn   (name : String)
-  | mockReq    (target : Hash256) (name : String)
-  | mockResp   (target : Hash256) (name : String) (mreq : UInt64)
-  | mockSpawn  (target : Hash256) (name : String) (mreq mresp : UInt64)
-  | openDone   (target : Hash256) (name grantDesc : String) (cReq cResp : UInt64)
+  | mockReq    (target : Hash256) (name : String) (cfgOpt : Option StreamConfig)
+  | mockResp   (target : Hash256) (name : String) (mreq : UInt64) (cfgOpt : Option StreamConfig)
+  | mockSpawn  (target : Hash256) (name : String) (mreq mresp : UInt64) (cfgOpt : Option StreamConfig)
+  | openDone   (target : Hash256) (name grantDesc : String) (cReq cResp : UInt64) (cfgOpt : Option StreamConfig)
   | actorSpawn (name grantDesc : String) (doneCid : UInt64)
   | actorDone  (name : String)
 
@@ -1586,17 +1920,35 @@ private def actRecvChan (cid hid evTag : UInt64) (next : ShellState) : ShellStep
 
 /-! ### Shell Formatting & Capability Helpers -/
 
-private def capKindBadge (k : UInt64) : String := shellMsg (11 + if u64Lt k 11 then k else 0)
-private def capKindDesc  (k : UInt64) : String := shellMsg (22 + if u64Lt k 11 then k else 0)
+private def capKindBadge (k : UInt64) : String :=
+  if u64Eq k capStreamXformPair then shellMsg mBadgeXfmPair
+  else if u64Eq k capStreamSrcPair then shellMsg mBadgeSrcPair
+  else if u64Eq k capStreamSrcLit then shellMsg mBadgeSrcLit
+  else if u64Eq k capFsActorDyn then shellMsg mBadgeFsDyn
+  else if u64Eq k capFsActorPair then shellMsg mBadgeFsPair
+  else shellMsg (11 + if u64Lt k 11 then k else 0)
 
-private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 11
-private def isSrcCapKind    (k : UInt64) : Bool := u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn
-private def isXformCapKind  (k : UInt64) : Bool := u64Eq k capStreamXform || u64Eq k capStreamXformDyn
+private def capKindDesc (k : UInt64) : String :=
+  if u64Eq k capStreamXformPair then shellMsg mDescXfmPair
+  else if u64Eq k capStreamSrcPair then shellMsg mDescSrcPair
+  else if u64Eq k capStreamSrcLit then shellMsg mDescSrcLit
+  else if u64Eq k capFsActorDyn then shellMsg mDescFsDyn
+  else if u64Eq k capFsActorPair then shellMsg mDescFsPair
+  else shellMsg (22 + if u64Lt k 11 then k else 0)
+
+private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 14
+private def isSrcCapKind    (k : UInt64) : Bool :=
+  u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn ||
+  u64Eq k capStreamSrcPair || u64Eq k capStreamSrcLit
+private def isXformCapKind  (k : UInt64) : Bool :=
+  u64Eq k capStreamXform || u64Eq k capStreamXformDyn || u64Eq k capStreamXformPair
 private def isSinkCapKind   (k : UInt64) : Bool :=
   u64Eq k capStreamWc || u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
 private def isFsSinkCapKind (k : UInt64) : Bool := u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
-private def isDynCapKind    (k : UInt64) : Bool :=
+def isDynCapKind    (k : UInt64) : Bool :=
   u64Eq k capStreamSrcDyn || u64Eq k capStreamXformDyn || u64Eq k capStreamSinkDyn
+def isPairCapKind   (k : UInt64) : Bool :=
+  u64Eq k capStreamXformPair || u64Eq k capStreamSrcPair
 
 private def formatCatalogEntryLine (e : CatalogEntry) : String :=
   let stStr :=
@@ -1640,9 +1992,9 @@ private def splitCommasBytes (curRev : List UInt8) (acc : List String) :
       | _ :: _ => splitCommasBytes [] (cm :: strOfBytes (listRev curRev) :: acc) rest
     else splitCommasBytes (b :: curRev) acc rest
 
-private def normalizePipeToksGo (acc : List String) : List String → List String
+private def normalizeTeeToksGo (acc : List String) : List String → List String
   | [] => listRev acc
-  | t :: rest => normalizePipeToksGo (revAcc acc (splitCommasBytes [] [] (bytesOfStr t))) rest
+  | t :: rest => normalizeTeeToksGo (revAcc acc (splitCommasBytes [] [] (bytesOfStr t))) rest
 
 private def extractPipeFlags (acc : List String) :
     List String → List String × Bool × String
@@ -1671,8 +2023,9 @@ private def splitByWord8 (sepW : UInt64) (curRev : List String) (acc : List (Lis
     else splitByWord8 sepW (t :: curRev) acc rest
 
 private def parseStageReq : List String → Option PipeStageReq
-  | [n] => some { name := n, arg := shellMsg mEmpty }
-  | [n, a] => some { name := n, arg := a }
+  | [n] => some { name := n, arg := shellMsg mEmpty, arg2 := shellMsg mEmpty }
+  | [n, a] => some { name := n, arg := a, arg2 := shellMsg mEmpty }
+  | [n, a, b] => some { name := n, arg := a, arg2 := b }
   | _ => none
 
 private def parseStageReqs (asLinear isFirst : Bool) (acc : List (PipeRole × PipeStageReq)) :
@@ -1695,10 +2048,13 @@ private def parseStageReqs (asLinear isFirst : Bool) (acc : List (PipeRole × Pi
       let role := if isFirst then PipeRole.src else PipeRole.xform
       parseStageReqs asLinear false ((role, sr) :: acc) rest
 
-private def parsePipeCmd (ctx : ShellCtx) (toksAfterPipe : List String) :
+/-- Parse a `pipe` command token stream into `(PipeCfg, List (PipeRole × PipeStageReq))` or a
+`shellMsgPack` error index. Preserves `(`, `)`, and `,` intact in all linear/upstream stage
+arguments; applies `splitCommasBytes` (`(` / `)` stripping and `,` splitting) ONLY to the
+`tee` / `ix-tee` fan-out target list. Rejects any stage with `> 3` tokens (`> 2` arguments). -/
+def parsePipeCmd (ctx : ShellCtx) (toksAfterPipe : List String) :
     Sum (PipeCfg × List (PipeRole × PipeStageReq)) UInt64 :=
-  let norm := normalizePipeToksGo [] toksAfterPipe
-  let (pipeToks, wantRw, capDir) := extractPipeFlags [] norm
+  let (pipeToks, wantRw, capDir) := extractPipeFlags [] toksAfterPipe
   let segs := splitByWord8 pw!"->" [] [] pipeToks
   let fullDir := joinScopePath ctx.scope capDir
   match listRev segs with
@@ -1711,24 +2067,25 @@ private def parsePipeCmd (ctx : ShellCtx) (toksAfterPipe : List String) :
         let nUp := listLenU64 upSegs
         if u64Eq nUp 0 || u64Lt 3 nUp then Sum.inr mUsePipeTee
         else
-          match splitByWord8 pw!"," [] [] teeTail with
+          let teeNorm := normalizeTeeToksGo [] teeTail
+          match splitByWord8 pw!"," [] [] teeNorm with
           | [segA, segB] =>
             match parseStageReqs false true [] upSegs, parseStageReq segA, parseStageReq segB with
             | some upReqs, some reqA, some reqB =>
               let teeReq : PipeRole × PipeStageReq :=
-                (PipeRole.tee, { name := shellMsg mIxTeeName, arg := shellMsg mEmpty })
+                (PipeRole.tee, { name := shellMsg mIxTeeName, arg := shellMsg mEmpty, arg2 := shellMsg mEmpty })
               let allReqs :=
                 listApp upReqs [teeReq, (PipeRole.teeSinkA, reqA), (PipeRole.teeSinkB, reqB)]
               Sum.inl ({ wantRw, isTee := true, fullDir }, allReqs)
-            | _, _, _ => Sum.inr mUsePipeTee
+            | _, _, _ => Sum.inr mStageTooManyArgs
           | _ => Sum.inr mErrTeeComma
       else
         let nSegs := listLenU64 segs
         if u64Lt nSegs 2 then Sum.inr mErrPipeMin
-        else if u64Lt 4 nSegs then Sum.inr mErrPipeMax
+        else if u64Lt 6 nSegs then Sum.inr mErrPipeMax
         else
           match parseStageReqs true true [] segs with
-          | none => Sum.inr mUsePipeLin
+          | none => Sum.inr mStageTooManyArgs
           | some reqs => Sum.inl ({ wantRw, isTee := false, fullDir }, reqs)
     | [] => Sum.inr mUsePipeLin
 
@@ -1751,7 +2108,14 @@ private def pipeSinkNeedsFs (role : PipeRole) : List PipeStage → Bool
       | _, _ => false
     if matchRole then isFsSinkCapKind s.entry.capKind else pipeSinkNeedsFs role rest
 
-private def validatePipeStages : List PipeStage → Option (UInt64 × String)
+/-- Validate resolved pipeline stages for role compatibility and exact argument arity:
+- 2-arg pair stages (`capStreamXformPair`, `capStreamSrcPair`) require both `arg` and `arg2`.
+- 1-arg dynamic stages (`capStreamSrcDyn`, `capStreamXformDyn`, `capStreamSinkDyn`) require `arg`
+  and reject non-empty `arg2`.
+- Literal source (`capStreamSrcLit`, `ix-echo`) accepts 0 or 1 arg and rejects non-empty `arg2`.
+- All 0-arg stages (`capStreamSrc`, `capStreamXform`, `capStreamWc`, `capStreamFsSink`,
+  `capStreamTee`) reject non-empty `arg` or `arg2`. -/
+def validatePipeStages : List PipeStage → Option (UInt64 × String)
   | [] => none
   | s :: rest =>
     let k := s.entry.capKind
@@ -1765,8 +2129,54 @@ private def validatePipeStages : List PipeStage → Option (UInt64 × String)
     match roleErr with
     | some e => some e
     | none =>
-      if isDynCapKind k && strIsEmpty s.arg then some (mDynNeedArg, s.entry.name)
-      else validatePipeStages rest
+      if isPairCapKind k then
+        if strIsEmpty s.arg || strIsEmpty s.arg2 then some (mPairNeedArgs, s.entry.name)
+        else validatePipeStages rest
+      else if isDynCapKind k then
+        if strIsEmpty s.arg then some (mDynNeedArg, s.entry.name)
+        else if !strIsEmpty s.arg2 then some (mStageExtraArg, s.entry.name)
+        else validatePipeStages rest
+      else if u64Eq k capStreamSrcLit then
+        if !strIsEmpty s.arg2 then some (mStageExtraArg, s.entry.name)
+        else validatePipeStages rest
+      else
+        if !strIsEmpty s.arg || !strIsEmpty s.arg2 then some (mStageExtraArg, s.entry.name)
+        else validatePipeStages rest
+
+/-- Any 0-arg pipeline stage receiving a non-empty positional argument is rejected by
+`validatePipeStages` (never silently dropped). -/
+theorem validatePipeStages_rejects_zero_arg_extra (s : PipeStage) (rest : List PipeStage)
+    (hnotPair : isPairCapKind s.entry.capKind = false)
+    (hnotDyn : isDynCapKind s.entry.capKind = false)
+    (hnotLit : u64Eq s.entry.capKind capStreamSrcLit = false)
+    (hextra : strIsEmpty s.arg = false ∨ strIsEmpty s.arg2 = false) :
+    (validatePipeStages (s :: rest)).isSome = true := by
+  unfold validatePipeStages
+  dsimp only
+  split
+  · rfl
+  · cases hextra with
+    | inl h1 => simp [hnotPair, hnotDyn, hnotLit, h1]
+    | inr h2 => simp [hnotPair, hnotDyn, hnotLit, h2]
+
+/-- Any 1-arg dynamic or literal pipeline stage receiving a non-empty second argument (`arg2`)
+is rejected by `validatePipeStages` (never silently dropped). -/
+theorem validatePipeStages_rejects_one_arg_extra (s : PipeStage) (rest : List PipeStage)
+    (hnotPair : isPairCapKind s.entry.capKind = false)
+    (harg2 : strIsEmpty s.arg2 = false) :
+    (validatePipeStages (s :: rest)).isSome = true := by
+  unfold validatePipeStages
+  dsimp only
+  split
+  · rfl
+  · simp only [hnotPair, Bool.false_eq_true, ↓reduceIte]
+    by_cases hdyn : isDynCapKind s.entry.capKind = true
+    · simp only [hdyn, ↓reduceIte]
+      cases h1 : strIsEmpty s.arg <;> simp [harg2]
+    · simp only [hdyn, Bool.false_eq_true, ↓reduceIte]
+      by_cases hlit : u64Eq s.entry.capKind capStreamSrcLit = true
+      · simp [hlit, harg2]
+      · simp [hlit, harg2]
 
 private def buildSinkArgs (inCh fsReq fsResp : UInt64) (doneArg : DynSpawnArg)
     (k : UInt64) (arg : String) : List DynSpawnArg :=
@@ -1784,15 +2194,24 @@ private def buildStageArgs (caps : PipeCaps) (streamChs doneChs : List UInt64)
   let doneArg := argSend (nthU64 doneChs idx) hNatWord
   match s.role with
   | PipeRole.src =>
-    let base := [argSend caps.srcReq hFsReq, argRecv caps.srcResp hFsResp,
-                 argSend (nthU64 streamChs 0) hStreamMsg]
-    if u64Eq k capStreamSrcDyn then
-      listApp base [DynSpawnArg.frozen (StreamConfig.file s.arg) (hashById hStreamCfg), doneArg]
-    else listApp base [doneArg]
+    if u64Eq k capStreamSrcLit then
+      [argSend (nthU64 streamChs 0) hStreamMsg,
+       DynSpawnArg.frozen (StreamConfig.pattern s.arg) (hashById hStreamCfg),
+       doneArg]
+    else
+      let base := [argSend caps.srcReq hFsReq, argRecv caps.srcResp hFsResp,
+                   argSend (nthU64 streamChs 0) hStreamMsg]
+      if u64Eq k capStreamSrcPair then
+        listApp base [DynSpawnArg.frozen (StreamConfig.pair s.arg s.arg2) (hashById hStreamCfg), doneArg]
+      else if u64Eq k capStreamSrcDyn then
+        listApp base [DynSpawnArg.frozen (StreamConfig.file s.arg) (hashById hStreamCfg), doneArg]
+      else listApp base [doneArg]
   | PipeRole.xform =>
     let base := [argRecv (nthU64 streamChs (idx - 1)) hStreamMsg,
                  argSend (nthU64 streamChs idx) hStreamMsg]
-    if u64Eq k capStreamXformDyn then
+    if u64Eq k capStreamXformPair then
+      listApp base [DynSpawnArg.frozen (StreamConfig.pair s.arg s.arg2) (hashById hStreamCfg), doneArg]
+    else if u64Eq k capStreamXformDyn then
       listApp base [DynSpawnArg.frozen (StreamConfig.pattern s.arg) (hashById hStreamCfg), doneArg]
     else listApp base [doneArg]
   | PipeRole.tee =>
@@ -1895,14 +2314,20 @@ private def pipeMintSinkA (ctx : ShellCtx) (cfg : PipeCfg) (stages : List PipeSt
       (FsCont.pipeMint cfg stages caps 1)
   else pipeMintSinkB ctx cfg stages caps
 
+private def pipeSrcNeedsFs : List PipeStage → Bool
+  | s :: _ => !u64Eq s.entry.capKind capStreamSrcLit
+  | [] => false
+
 private def pipeLoadNext (ctx : ShellCtx) (cfg : PipeCfg) (stages loadTodo : List PipeStage) :
     ShellStep ShellState :=
   match loadTodo with
   | [] =>
     let caps0 : PipeCaps := { srcReq := 0, srcResp := 0, sinkAReq := 0, sinkAResp := 0,
                               sinkBReq := 0, sinkBResp := 0 }
-    actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
-      (FsCont.pipeMint cfg stages caps0 0)
+    if pipeSrcNeedsFs stages then
+      actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
+        (FsCont.pipeMint cfg stages caps0 0)
+    else pipeMintSinkA ctx cfg stages caps0
   | s :: rest =>
     actEnsureLoad ctx s.entry.target s.entry.name s.entry.storeFile
       (LoadCont.pipeLoad cfg stages rest)
@@ -1932,42 +2357,99 @@ private def pipeResolveNext (ctx : ShellCtx) (cfg : PipeCfg)
 
 /-! ### `run` & Continuation Handlers -/
 
-private def parseRunFlags (toks : List String) : Bool × Bool × String × List String :=
-  let dot := shellMsg mDot
-  match toks with
-  | t :: rest =>
-    if eqWord8 t pw!"--mock" then (true, false, dot, rest)
-    else if eqWord8 t pw!"--ro" || eqWord8 t pw!"--rw" then
-      let rw := eqWord8 t pw!"--rw"
-      match rest with
-      | d :: more => if startsWithDash d then (false, rw, dot, rest) else (false, rw, d, more)
-      | [] => (false, rw, dot, [])
-    else (false, false, dot, toks)
-  | [] => (false, false, dot, [])
+private def isRunFlagTok (t : String) : Bool :=
+  eqWord8 t pw!"--mock" || eqWord8 t pw!"--ro" || eqWord8 t pw!"--rw"
 
-private def parseOptU64 (s : String) : UInt64 :=
-  match parseU64Bytes (bytesOfStr s) with
-  | some v => v
-  | none => 0
+private def countNonFlagsGo (acc : UInt64) : List String → UInt64
+  | [] => acc
+  | t :: rest => countNonFlagsGo (if isRunFlagTok t then acc else acc + 1) rest
+
+private def parseRunFlagsGo (allowDir : Bool) (needArgs : UInt64)
+    (useMock wantRw expectDir : Bool) (capDir : String)
+    (posRev : List String) : List String → Bool × Bool × String × List String
+  | [] => (useMock, wantRw, capDir, listRev posRev)
+  | t :: rest =>
+    if expectDir && allowDir && !startsWithDash t &&
+       u64Lt needArgs (listLenU64 posRev + countNonFlagsGo 0 (t :: rest)) then
+      parseRunFlagsGo allowDir needArgs useMock wantRw false t posRev rest
+    else if eqWord8 t pw!"--mock" then
+      parseRunFlagsGo allowDir needArgs true wantRw false capDir posRev rest
+    else if eqWord8 t pw!"--ro" || eqWord8 t pw!"--rw" then
+      parseRunFlagsGo allowDir needArgs useMock (eqWord8 t pw!"--rw") allowDir capDir posRev rest
+    else parseRunFlagsGo allowDir needArgs useMock wantRw false capDir (t :: posRev) rest
+
+/-- Parse `run` flags (`--mock`, `--ro [dir]`, `--rw [dir]`) and positional arguments.
+When `allowDir = false` (compute-only apps), `--ro`/`--rw` never consume a following
+positional argument as `capDir` (e.g. `run ix-fib --rw 10` keeps `10` in `args`). -/
+def parseRunFlagsFor (allowDir : Bool) (needArgs : UInt64) (toks : List String) :
+    Bool × Bool × String × List String :=
+  parseRunFlagsGo allowDir needArgs false false false (shellMsg mDot) [] toks
+
+/-- Parse 0..3 unsigned `< 2^63` decimal arguments for `capCompute` apps (fails closed on
+non-numeric input, values `≥ 2^63`, or `> 3` arguments; zero `NatLib`). -/
+def parseComputeArgs : List String → Option (UInt64 × UInt64 × UInt64)
+  | [] => some (0, 0, 0)
+  | [x] =>
+    match parseU64Bytes (bytesOfStr x) with
+    | some a0 => some (a0, 0, 0)
+    | none => none
+  | [x, y] =>
+    match parseU64Bytes (bytesOfStr x), parseU64Bytes (bytesOfStr y) with
+    | some a0, some a1 => some (a0, a1, 0)
+    | _, _ => none
+  | [x, y, z] =>
+    match parseU64Bytes (bytesOfStr x), parseU64Bytes (bytesOfStr y), parseU64Bytes (bytesOfStr z) with
+    | some a0, some a1, some a2 => some (a0, a1, a2)
+    | _, _, _ => none
+  | _ => none
 
 private def launchRunAfterLoadGo (f : Step2) (ctx : ShellCtx) (target : Hash256) (name : String)
     (capKind : UInt64) (restToks : List String) : ShellStep ShellState :=
   match f with
   | Step2.stop =>
-    let (useMock, wantRw, capDir, args) := parseRunFlags restToks
+    let allowDir : Bool := !u64Eq capKind capCompute
+    let needArgs : UInt64 :=
+      if u64Eq capKind capFsActorPair then 2
+      else if u64Eq capKind capFsActorDyn then 1
+      else 0
+    let (useMock, wantRw, capDir, args) := parseRunFlagsFor allowDir needArgs restToks
     if u64Eq capKind capCompute then
-      let a0 := match args with | x :: _ => parseOptU64 x | _ => 0
-      let a1 := match args with | _ :: y :: _ => parseOptU64 y | _ => 0
-      let a2 := match args with | _ :: _ :: z :: _ => parseOptU64 z | _ => 0
-      ExtendedActorStep.spawnRaw target a0 a1 a2
-        (ShellState.run ctx (RunPhase.rawSpawn name))
+      match parseComputeArgs args with
+      | some (a0, a1, a2) =>
+        ExtendedActorStep.spawnRaw target a0 a1 a2
+          (ShellState.run ctx (RunPhase.rawSpawn name))
+      | none => actSay1 ctx mBadComputeArg name
+    else if u64Eq capKind capFsActorDyn then
+      match args with
+      | a :: _ =>
+        let cfgOpt := some (StreamConfig.pattern a)
+        if useMock then
+          actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name cfgOpt))
+        else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
+        else
+          let fullDir := joinScopePath ctx.scope capDir
+          actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
+            (FsCont.runMint target name fullDir wantRw cfgOpt)
+      | [] => actSay1 ctx mDynNeedArg name
+    else if u64Eq capKind capFsActorPair then
+      match args with
+      | a :: b :: _ =>
+        let cfgOpt := some (StreamConfig.pair a b)
+        if useMock then
+          actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name cfgOpt))
+        else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
+        else
+          let fullDir := joinScopePath ctx.scope capDir
+          actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
+            (FsCont.runMint target name fullDir wantRw cfgOpt)
+      | _ => actSay1 ctx mPairNeedArgs name
     else if useMock then
-      actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name))
+      actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name none))
     else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
     else
       let fullDir := joinScopePath ctx.scope capDir
       actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
-        (FsCont.runMint target name fullDir wantRw)
+        (FsCont.runMint target name fullDir wantRw none)
   | Step2.go _ s => forceStep (launchRunAfterLoadGo s ctx target name capKind restToks)
 
 private def launchRunAfterLoad (ctx : ShellCtx) (target : Hash256) (name : String)
@@ -2005,7 +2487,11 @@ private def handleCatRespGo (f : Step2) (ctx : ShellCtx) (k : CatCont) (resp : C
     | CatCont.shutdown => actFsRpc ctx DirCap.quitReq FsCont.shutdown
     | CatCont.listApps =>
       match resp with
-      | CatalogResp.entries _ _ items => actSay ctx (formatCatalogEntries items)
+      | CatalogResp.entries st _ items =>
+        if u64Eq st catStatusMore then
+          actSayThen ctx (formatCatalogEntries items) WriteNext.recvMoreApps
+        else
+          actSay ctx (formatCatalogEntries items)
       | _ => actSayM ctx mErrCatUnexp
     | CatCont.inspectApp query =>
       match resp with
@@ -2057,7 +2543,7 @@ private def handleCatRespGo (f : Step2) (ctx : ShellCtx) (k : CatCont) (resp : C
         match resp with
         | CatalogResp.entries st note [e] =>
           if u64Eq st 0 then
-            pipeResolveNext ctx cfg rest ({ role, arg := sr.arg, entry := e } :: resolvedRev)
+            pipeResolveNext ctx cfg rest ({ role, arg := sr.arg, arg2 := sr.arg2, entry := e } :: resolvedRev)
           else actSay2 ctx mUnkStageFmt sr.name note
         | CatalogResp.entries _ note _ => actSay2 ctx mUnkStageFmt sr.name note
         | _ => actSayM ctx mErrCatIpc
@@ -2139,14 +2625,14 @@ private def handleFsRespGo (f : Step2) (ctx : ShellCtx) (k : FsCont) (resp : FsR
           (hashById hIxAnalyze) (hashById hFsResp) (hashById hNatWord) resp
           (ShellState.util ctx (UtilPhase.analyzePure path slabPtr))
       | _ => actSayErr ctx mOpAnalyzeRead errInval
-    | FsCont.runMint target name fullDir wantRw =>
+    | FsCont.runMint target name fullDir wantRw cfgOpt =>
       match resp with
       | FsResp.err e => actSay2 ctx mMintForFmt fullDir (errnoName e)
       | FsResp.okSubdir cReq cResp =>
         let dirDisp := if eqWord8 fullDir pw!"." then shellMsg mEmpty else fullDir
         let grantDesc := fmtMsg mDirCapFmt [dirDisp, shellMsg (if wantRw then mRw else mRo)]
         actOpenChan hNatWord 1
-          (ShellState.run ctx (RunPhase.openDone target name grantDesc cReq cResp))
+          (ShellState.run ctx (RunPhase.openDone target name grantDesc cReq cResp cfgOpt))
       | _ => actSayM ctx mErrMintIpc
     | FsCont.pipeMint cfg stages caps mintRole =>
       match resp with
@@ -2285,12 +2771,12 @@ private def dispatchCmdHighGo (f : Step2) (ctx : ShellCtx) (cid : UInt64) (args 
       | _ => actSayM ctx mUseAlias
     else if u64Eq cid 24 then
       match args with
-      | sidStr :: _ =>
+      | [sidStr] =>
         match parseU64Bytes (bytesOfStr sidStr) with
         | some sid =>
           ExtendedActorStep.killSip sid (ShellState.util ctx (UtilPhase.killWait sid))
         | none => actSayM ctx mUseKill
-      | [] => actSayM ctx mUseKill
+      | _ => actSayM ctx mUseKill
     else if u64Eq cid 25 then
       match args with
       | [] => actSayM ctx mUseRun
@@ -2458,29 +2944,35 @@ private def stepRunGo (f : Step2) (ctx : ShellCtx) (rp : RunPhase) (ev : ShellEv
         actSayThen ctx (fmtMsg mRunComputeFmt [name, u64ToDecStr child])
           WriteNext.yieldThenPrompt
       | _ => actSay1 ctx mSpawnFailFmt name
-    | RunPhase.mockReq target name =>
+    | RunPhase.mockReq target name cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord mreq =>
-        actOpenChan hFsResp 4 (ShellState.run ctx (RunPhase.mockResp target name mreq))
+        actOpenChan hFsResp 4 (ShellState.run ctx (RunPhase.mockResp target name mreq cfgOpt))
       | _ => actSayM ctx mErrMockChan
-    | RunPhase.mockResp target name mreq =>
+    | RunPhase.mockResp target name mreq cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord mresp =>
         ExtendedActorStep.spawnTyped (hashById hMockFs)
           [argRecv mreq hFsReq, argSend mresp hFsResp]
-          (ShellState.run ctx (RunPhase.mockSpawn target name mreq mresp))
+          (ShellState.run ctx (RunPhase.mockSpawn target name mreq mresp cfgOpt))
       | _ => actSayM ctx mErrMockChan
-    | RunPhase.mockSpawn target name mreq mresp =>
+    | RunPhase.mockSpawn target name mreq mresp cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord _ =>
         actOpenChan hNatWord 1
-          (ShellState.run ctx (RunPhase.openDone target name (shellMsg mMockDesc) mreq mresp))
+          (ShellState.run ctx (RunPhase.openDone target name (shellMsg mMockDesc) mreq mresp cfgOpt))
       | _ => actSayM ctx mErrMockSpawn
-    | RunPhase.openDone target name grantDesc cReq cResp =>
+    | RunPhase.openDone target name grantDesc cReq cResp cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord doneCid =>
-        ExtendedActorStep.spawnTyped target
-          [argSend cReq hFsReq, argRecv cResp hFsResp, argSend doneCid hNatWord]
+        let spawnArgs :=
+          match cfgOpt with
+          | some cfg =>
+            [argSend cReq hFsReq, argRecv cResp hFsResp,
+             DynSpawnArg.frozen cfg (hashById hStreamCfg), argSend doneCid hNatWord]
+          | none =>
+            [argSend cReq hFsReq, argRecv cResp hFsResp, argSend doneCid hNatWord]
+        ExtendedActorStep.spawnTyped target spawnArgs
           (ShellState.run ctx (RunPhase.actorSpawn name grantDesc doneCid))
       | _ => actSayM ctx mErrDoneChan
     | RunPhase.actorSpawn name grantDesc doneCid =>
@@ -2578,6 +3070,8 @@ private def stepWriteNextGo (f : Step2) (ctx : ShellCtx) (next : WriteNext) :
     match next with
     | WriteNext.toPrompt => actPrompt ctx
     | WriteNext.yieldThenPrompt => ExtendedActorStep.yield (ShellState.prompt ctx)
+    | WriteNext.recvMoreApps =>
+      actRecvChan ctx.catRespCid hCatResp 7 (ShellState.catRpc ctx true CatCont.listApps)
     | WriteNext.readNextChunk path off chunks firstSlab totalSz lastByte =>
       actFsRpc ctx (DirCap.readReq path off maxChunkBytes)
         (FsCont.readChunk path off chunks firstSlab totalSz lastByte)

@@ -1,4 +1,35 @@
 import IxOS
+import IxOSTests.Util.PrintTest
+import IxOSTests.Util.NlTest
+import IxOSTests.Util.HeadTest
+import IxOSTests.Util.TailTest
+import IxOSTests.Util.LinesTest
+import IxOSTests.Util.GrepnTest
+import IxOSTests.Util.GrepvTest
+import IxOSTests.Util.LowerTest
+import IxOSTests.Util.ReplaceTest
+import IxOSTests.Util.CutTest
+import IxOSTests.Util.UniqTest
+import IxOSTests.Util.CksumTest
+import IxOSTests.Util.TreeTest
+import IxOSTests.Util.AppendTest
+import IxOSTests.Util.ConcatTest
+import IxOSTests.Util.EchoTest
+import IxOSTests.Util.TouchTest
+import IxOSTests.Util.CpTest
+import IxOSTests.Util.HexdumpTest
+import IxOSTests.Util.MkdirpTest
+import IxOSTests.Util.DuTest
+import IxOSTests.Util.CountTest
+import IxOSTests.Util.RmrTest
+import IxOSTests.Util.CmpTest
+import IxOSTests.Util.DiffTest
+import IxOSTests.Util.FindTest
+import IxOSTests.Util.RgTest
+import IxOSTests.Util.DellinesTest
+import IxOSTests.Util.TrTest
+import IxOSTests.Util.SortTest
+import IxOSTests.Util.BytesTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -172,6 +203,81 @@ open IxOS
 
 /-- info: 'IxOS.Shell.runShellActor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Shell.runShellActor
+
+/-- info: 'IxOS.Shell.parseU64Bytes_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.parseU64Bytes_lt
+
+/-- info: 'IxOS.Shell.listLenExceeds_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.listLenExceeds_iff
+
+/-- info: 'IxOS.Shell.catHandleReq_addAlias_rejects_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.catHandleReq_addAlias_rejects_empty
+
+/-- info: 'IxOS.Shell.catHandleReq_addAlias_rejects_long_name' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.catHandleReq_addAlias_rejects_long_name
+
+/-- info: 'IxOS.Shell.catHandleReq_addAlias_rejects_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.catHandleReq_addAlias_rejects_full
+
+/-- info: 'IxOS.Shell.validatePipeStages_rejects_zero_arg_extra' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.validatePipeStages_rejects_zero_arg_extra
+
+/-- info: 'IxOS.Shell.validatePipeStages_rejects_one_arg_extra' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.validatePipeStages_rejects_one_arg_extra
+
+/-- info: 'IxOS.Util.bytesEq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.bytesEq_iff
+
+/-- info: 'IxOS.Util.u64ToHex16Bytes_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64ToHex16Bytes_length
+
+/-- info: 'IxOS.Util.u64ToDecBytes_digits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64ToDecBytes_digits
+
+/-- info: 'IxOS.Util.sanitizeAscii_idem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.sanitizeAscii_idem
+
+/-- info: 'IxOS.Util.splitBytesSlice_append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.splitBytesSlice_append
+
+/-- info: 'IxOS.Util.splitBytesSlice_fst_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.splitBytesSlice_fst_length_le
+
+/-- info: 'IxOS.Util.parseU64Bound63_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.parseU64Bound63_lt
+
+/-- info: 'IxOS.Util.unescapeBytes_no_backslash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.unescapeBytes_no_backslash
+
+/-- info: 'IxOS.Util.unescapeBytes_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.unescapeBytes_length_le
+
+/-- info: 'IxOS.Util.bytesLexLt_irrefl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.bytesLexLt_irrefl
+
+/-- info: 'IxOS.Util.strOfBytes_toByteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.strOfBytes_toByteArray
+
+/-- info: 'IxOS.Util.u64Fits63_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64Fits63_iff
+
+/-- info: 'IxOS.Util.u64AddChecked63_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64AddChecked63_spec
+
+/-- info: 'IxOS.Util.u64AddChecked63_eq_none_of_ge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64AddChecked63_eq_none_of_ge
+
+/-- info: 'IxOS.Util.isSafeAsciiPathByte_lt128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.isSafeAsciiPathByte_lt128
+
+/-- info: 'IxOS.Util.validChildNameAscii_lt128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.validChildNameAscii_lt128
+
+/-- info: 'IxOS.Util.validRelPathBytes_lt128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.validRelPathBytes_lt128
+
+/-- info: 'IxOS.Util.validRelPathBytes_strOfBytes_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.validRelPathBytes_strOfBytes_exact
 
 /-- info: 'IxOS.NativeMonitor.takeBytesFast_eq' does not depend on any axioms -/
 #guard_msgs in #print axioms IxOS.NativeMonitor.takeBytesFast_eq
@@ -1247,8 +1353,135 @@ def runFsTests : IO Unit := do
      dedupCache.length == 1 && dedupCache.head?.map (·.size) == some 2 &&
      b3_3073 == "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3")
 
+  -- `IxOS.Util.Common` zero-NatLib helpers
+  check "IxOS.Util.Common parseU64/u64ToDec/hex/strOfBytes/bytesEq/splitBytesSlice/unescape/parseU64Bound63"
+    (Util.parseU64Str "0" == some 0 &&
+     Util.parseU64Str "42" == some 42 &&
+     Util.parseU64Str "" == none &&
+     Util.parseU64Str "12a" == none &&
+     Util.parseU64StrBound63 "9223372036854775807" == some 9223372036854775807 &&
+     Util.parseU64StrBound63 "9223372036854775808" == none &&
+     Util.parseU64StrBound63 "18446744073709551616" == none &&
+     Util.parseU64StrBound63 "" == none &&
+     Util.splitBytesSlice 3 [1, 2, 3, 4, 5] == ([1, 2, 3], [4, 5]) &&
+     Util.splitBytesSlice 0 [1, 2] == ([], [1, 2]) &&
+     Util.unescapeBytes "a\\nb\\tc\\rd\\se\\0\\\\".toByteArray.data.toList ==
+       some [97, 10, 98, 9, 99, 13, 100, 32, 101, 0, 92] &&
+     Util.unescapeBytes "abc\\".toByteArray.data.toList == none &&
+     Util.unescapeBytes "abc\\z".toByteArray.data.toList == none &&
+     Util.bytesLexLt [65, 66] [65, 67] == true &&
+     Util.bytesLexLt [65, 66] [65, 66] == false &&
+     Util.strOfBytes (Util.u64ToDecBytes 0) == "0" &&
+     Util.strOfBytes (Util.u64ToDecBytes 123456) == "123456" &&
+     Util.strOfBytes (Util.u64ToHex16Bytes 0x0123456789abcdef) == "0123456789abcdef" &&
+     Util.strOfBytes (Util.u32ToHex8Bytes 0xdeadbeef) == "deadbeef" &&
+     Util.strOfBytes [65, 200, 66] == "A?B" &&
+     Util.bytesEq [1, 2, 3] [1, 2, 3] == true &&
+     Util.bytesEq [1, 2, 3] [1, 2, 4] == false &&
+     Util.u64AddChecked63 5000000000000000000 4223372036854775807 == some 9223372036854775807 &&
+     Util.u64AddChecked63 5000000000000000000 5000000000000000000 == none &&
+     Util.validChildNameAscii "ok.txt".toByteArray.data.toList == true &&
+     Util.validChildNameAscii ".".toByteArray.data.toList == false &&
+     Util.validChildNameAscii "..".toByteArray.data.toList == false &&
+     Util.validChildNameAscii "secret\r".toByteArray.data.toList == false &&
+     Util.validChildNameAscii "café".toByteArray.data.toList == false &&
+     Util.validRelPathBytes Util.maxSafeFsPathBytes "a/b/c.txt".toByteArray.data.toList == true &&
+     Util.validRelPathBytes Util.maxSafeFsPathBytes "../escape".toByteArray.data.toList == false &&
+     Util.validRelPathBytes Util.maxSafeFsPathBytes "/abs".toByteArray.data.toList == false &&
+     Util.validRelPathBytes Util.maxSafeFsPathBytes "a//b".toByteArray.data.toList == false)
+
+  -- `IxOS.Shell` hardening regressions (pipe punctuation, extra args, addAlias cap, <2^63)
+  let shCtx : Shell.ShellCtx :=
+    { fsReqCid := 0, fsRespCid := 1, catReqCid := 2, catRespCid := 3,
+      account := 0, sessionRw := true, scope := "" }
+  let findCat (nm : String) : Abi.CatalogEntry :=
+    (Shell.seedCatalog.find? (fun e => Shell.strEq e.name nm)).getD
+      { name := "", tags := "", summary := "", storeFile := "",
+        target := Abi.ixReadAddr, capKind := 0, codeId := Abi.codeNotLoaded }
+  let pipeReqs (cmd : String) : Option (Bool × Bool × List (String × String × String)) :=
+    match Shell.parsePipeCmd shCtx ((Shell.splitTokens cmd.toByteArray.data.toList).drop 1) with
+    | .inl (cfg, reqs) => some (cfg.wantRw, cfg.isTee, reqs.map fun (_, r) => (r.name, r.arg, r.arg2))
+    | .inr _ => none
+  check "Shell.parsePipeCmd preserves parens/commas in linear stages & keeps tee (...)"
+    (pipeReqs "pipe ix-echo hello(world) -> ix-print" ==
+       some (false, false, [("ix-echo", "hello(world)", ""), ("ix-print", "", "")]) &&
+     pipeReqs "pipe ix-cat f -> ix-grepn target() -> ix-print" ==
+       some (false, false, [("ix-cat", "f", ""), ("ix-grepn", "target()", ""), ("ix-print", "", "")]) &&
+     pipeReqs "pipe ix-echo (abc) -> ix-tr ( [ -> ix-print" ==
+       some (false, false, [("ix-echo", "(abc)", ""), ("ix-tr", "(", "["), ("ix-print", "", "")]) &&
+     pipeReqs "pipe ix-echo a,b,c -> ix-cut , 2 -> ix-print" ==
+       some (false, false, [("ix-echo", "a,b,c", ""), ("ix-cut", ",", "2"), ("ix-print", "", "")]) &&
+     pipeReqs "pipe ix-cat f -> tee (ix-cksum, ix-save-to out.txt) --rw" ==
+       some (true, true, [("ix-cat", "f", ""), ("ix-tee", "", ""),
+                          ("ix-cksum", "", ""), ("ix-save-to", "out.txt", "")]))
+  let stage (r : Shell.PipeRole) (nm a1 a2 : String) : Shell.PipeStage :=
+    { role := r, arg := a1, arg2 := a2, entry := findCat nm }
+  check "Shell.validatePipeStages & parsePipeCmd reject unexpected extra positional args"
+    (Shell.validatePipeStages [stage .src "ix-echo" "hello" "world", stage .sinkLinear "ix-print" "" ""] ==
+       some (Shell.mStageExtraArg, "ix-echo") &&
+     Shell.validatePipeStages [stage .src "ix-cat" "f" "extra", stage .sinkLinear "ix-print" "" ""] ==
+       some (Shell.mStageExtraArg, "ix-cat") &&
+     Shell.validatePipeStages [stage .src "ix-cat" "f" "", stage .xform "ix-nl" "foo" "", stage .sinkLinear "ix-print" "" ""] ==
+       some (Shell.mStageExtraArg, "ix-nl") &&
+     (match Shell.parsePipeCmd shCtx ["ix-replace", "a", "b", "c", "->", "ix-print"] with
+      | .inr e => e == Shell.mStageTooManyArgs
+      | _ => false))
+  let name64 := String.ofList (List.replicate 64 'a')
+  let name65 := String.ofList (List.replicate 65 'a')
+  let full64 := Shell.seedCatalog ++ List.replicate (64 - Shell.seedCatalog.length) (findCat "ix-read")
+  let isCatErr (st : Shell.CatalogStep Shell.CatalogState) (want : UInt64) : Bool :=
+    match st with | .sendFrozen 1 (.entries code _ []) _ => code == want | _ => false
+  check "Shell.catHandleReq addAlias enforces empty, 64B name, and 64-entry table caps"
+    (isCatErr (Shell.catHandleReq Shell.seedCatalog (.addAlias "" "ix-read")) Fs.errInval &&
+     (match Shell.catHandleReq Shell.seedCatalog (.addAlias name64 "ix-read") with
+      | .lookupEntry _ _ => true | _ => false) &&
+     isCatErr (Shell.catHandleReq Shell.seedCatalog (.addAlias name65 "ix-read")) Fs.errInval &&
+     isCatErr (Shell.catHandleReq full64 (.addAlias "a65" "ix-read")) Fs.errNoMem)
+  check "Shell ix-cut summary, overflow-checked parseU64Bytes/parseComputeArgs & parseRunFlagsFor"
+    ((findCat "ix-cut").summary == "100% Ix filter: extracts 1-indexed field by 1-byte delim <delim> <N>" &&
+     Shell.parseU64Bytes (Shell.bytesOfStr "9223372036854775807") == some 9223372036854775807 &&
+     Shell.parseU64Bytes (Shell.bytesOfStr "9223372036854775808") == none &&
+     Shell.parseU64Bytes (Shell.bytesOfStr "18446744073709551616") == none &&
+     Shell.parseComputeArgs ["9223372036854775808"] == none &&
+     Shell.parseComputeArgs ["20"] == some (20, 0, 0) &&
+     Shell.parseRunFlagsFor false 0 ["--rw", "10"] == (false, true, ".", ["10"]) &&
+     Shell.parseRunFlagsFor true 0 ["--rw", "docs"] == (false, true, "docs", []) &&
+     Shell.parseRunFlagsFor true 1 ["--rw", "docs", "f.txt"] == (false, true, "docs", ["f.txt"]) &&
+     Shell.parseRunFlagsFor true 1 ["--rw", "f.txt"] == (false, true, ".", ["f.txt"]))
+
 end IxOSTests
 
 def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
+  IxOSTests.Util.PrintTest.runTests
+  IxOSTests.Util.NlTest.runTests
+  IxOSTests.Util.HeadTest.runTests
+  IxOSTests.Util.TailTest.runTests
+  IxOSTests.Util.LinesTest.runTests
+  IxOSTests.Util.GrepnTest.runTests
+  IxOSTests.Util.GrepvTest.runTests
+  IxOSTests.Util.LowerTest.runTests
+  IxOSTests.Util.ReplaceTest.runTests
+  IxOSTests.Util.CutTest.runTests
+  IxOSTests.Util.UniqTest.runTests
+  IxOSTests.Util.CksumTest.runTests
+  IxOSTests.Util.TreeTest.runTests
+  IxOSTests.Util.AppendTest.runTests
+  IxOSTests.Util.ConcatTest.runTests
+  IxOSTests.Util.EchoTest.runTests
+  IxOSTests.Util.TouchTest.runTests
+  IxOSTests.Util.CpTest.runTests
+  IxOSTests.Util.HexdumpTest.runTests
+  IxOSTests.Util.MkdirpTest.runTests
+  IxOSTests.Util.DuTest.runTests
+  IxOSTests.Util.CountTest.runTests
+  IxOSTests.Util.RmrTest.runTests
+  IxOSTests.Util.CmpTest.runTests
+  IxOSTests.Util.DiffTest.runTests
+  IxOSTests.Util.FindTest.runTests
+  IxOSTests.Util.RgTest.runTests
+  IxOSTests.Util.DellinesTest.runTests
+  IxOSTests.Util.TrTest.runTests
+  IxOSTests.Util.SortTest.runTests
+  IxOSTests.Util.BytesTest.runTests
