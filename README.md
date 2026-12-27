@@ -10,7 +10,8 @@
 
   <p>
     <a href="https://github.com/argumentcomputer/ix-paper/blob/main/ix_paper.pdf">Paper</a> &middot;
-    <a href="https://argument.xyz/blog/ix-0-5/">Blog</a> &middot;
+    <a href="docs/0.6-release-notes.md">0.6.0 Notes</a> &middot;
+    <a href="docs/0.6-perf-report.md">Benchmarks</a> &middot;
     <a href="docs/README.md">Docs</a> &middot;
     <a href="docs/quickstart.md">Quickstart</a> &middot;
     <a href="docs/security.md">Security</a> &middot;
@@ -31,7 +32,7 @@
           <img src="docs/assets/ixon-light.svg" alt="IXON" width="124">
         </picture>
       </a><br/>
-      <sub><strong>Content-Addressed</strong><br/>BLAKE3 Merkle DAG</sub>
+      <sub><strong>Content-Addressed</strong><br/>64 B B2M16 Merkle DAG</sub>
     </td>
     <td align="center" valign="top" width="25%">
       <a href="IxCK/Kernel.lean">
@@ -51,7 +52,7 @@
           <img src="docs/assets/ixvm-light.svg" alt="IXVM" width="124">
         </picture>
       </a><br/>
-      <sub><strong>Post-Quantum zkVM</strong><br/>CertiFRI zkSTARKs</sub>
+      <sub><strong>Post-Quantum zkVM</strong><br/>Pure v7 &amp; CertiWHIR ZK</sub>
     </td>
     <td align="center" valign="top" width="25%">
       <a href="IxCC/README.md">
@@ -77,18 +78,23 @@ formal proof trees in the clear, Ix pairs mathematical claims and compiled binar
 with constant-size, post-quantum cryptographic arguments (`zkSTARK`s) — keeping
 verification $O(1)$ regardless of proof size and optionally zero-knowledge.
 
-Lean declarations lower into **IxON**, an $\alpha$-invariant, BLAKE3 content-addressed IR
-whose isolated per-declaration reference tables and certified three-phase subterm sharing
-collapse $\alpha$-equivalent duplicates and keep `.ixe` archives smaller than `.olean`
-files both raw and `zstd`-compressed, while storing display names and layout hints outside
-hashed records. **IxCK** — a circuit-friendly Lean kernel proved consistent in
-$\mathsf{ZFC}$ with $\omega$ inaccessible cardinals, checking `100%` of `safe` declarations
-alongside fenced `partial`/`unsafe` typing tiers with uniform in-kernel checked inductives —
-compiles through **IxCC** into both native x86-64 (`ixck-native`) and our default
-**IxVM-C** circuit prover (paired with compiler-disjoint **IxVM-A** over **CertiFRI**
-STARKs). On its native path, **IxCC**'s produce-and-recheck pipeline emits zero-`libc`,
-zero-`libgmp` Linux x86-64 executables carrying `.ix.cert` proof trailers — including
-standalone zero-`libc` STARK verifier binaries (`OuterCompiled`).
+Lean declarations lower into **IxON v6** (`IxVersion = [0x00, 0x06]`), an
+$\alpha$-invariant, **64-byte `BLAKE2b-512` (`B2M16`)** content-addressed IR
+whose isolated per-declaration reference tables and certified `dagShareRoots`
+subterm sharing collapse $\alpha$-equivalent duplicates and keep display names
+and layout hints outside hashed records. **IxCK** — a circuit-friendly Lean
+kernel proved consistent in $\mathsf{ZFC}$ with $\omega$ inaccessible cardinals,
+checking `100%` of `safe` declarations alongside fenced `partial`/`unsafe`
+typing tiers with uniform in-kernel checked inductives — compiles through
+**IxCC** into both standalone zero-C static x86-64 binaries (`con-ix`,
+`ixck-native`) and our default **IxVM-C** circuit prover (paired with
+compiler-disjoint **IxVM-A** over **Pure Protocol `v7`** 128-bit PQ QROM STARKs
+and `< 500 KiB` **`CertiWHIR` ZK**). On its native path, **IxCC**'s
+produce-and-recheck pipeline emits zero-`libc`, zero-`libgmp` Linux x86-64
+executables carrying Mode `0x03`/`0x04` `.ix.cert` and `E9 09` proof trailers —
+including certified `IxMP` ADX/AVX-512 bignums, deterministic IEEE-754 `IxFP` /
+batch-invariant `IxNN` neural networks, `IxCCAiurNative` trace/execution ELFs,
+and the pure-kernel `Eq.refl` (`∅` axioms) Bootstrap Ladder 3 `a1.elf`.
 
 ## Performance at a Glance
 
@@ -108,14 +114,15 @@ standalone zero-`libc` STARK verifier binaries (`OuterCompiled`).
   </picture>
 </p>
 
-- **Whole-library & multi-toolchain proving:** One 96 GiB workstation GPU proves and compresses all `684,691` safe Mathlib constants into a `~402–465 KiB` post-quantum STARK in `60m 15s` on default `IxVM-C` (`45m 46s` on `IxVM-A`, `~31m` wall / `21m 34s` lanes across 4 GPUs, `+~4%` on Mathlib for zero-knowledge), verifiable in `~3.0 ms` in Rust or **`40–50 ms`** in a standalone zero-`libc` `IxCC`-compiled x86-64 binary. Across 5 Lean toolchains, Ix proves 12 complete libraries (`8.65M` constants — including Anthropic's `1.32M`-constant Fermat's Last Theorem) and folds them into a single `409 KiB` `TruthLib` catalog STARK, with per-theorem `Ix.Margin` BLAKE3 Merkle inclusion proofs of `257 B` (`≤ 256` theorems) or `< 2 KiB` (`2,032 B` catalog / `2,056 B` depth-64) verified in microseconds.
-- **Certified native x86-64 compilation (`IxCC`):** Across 28 non-GMP reference-counted benchmarks (34 total including pure-Lean `NatLib` bignums), zero-`libc` `IxCC` executables outrun `Lean 4` (`1.51×`, tying `1.00×` across all 34 against `libgmp`), `OCaml` (`1.22×`), `OxCaml` (`1.05×`), and `CakeML` (`2.16×`, and `14.7×` on arbitrary-precision `Nat`), land within `~5%` of `CompCert` (`0.95×`), beat `Rust -O3` on symbolic tree rewriting (`1.19×`) and `Clang -O3` on scalars (`1.01×`), and scale `22.7–23.8×` across 24 cores on 5 of 6 parallel kernels.
-- **Out-of-circuit kernel checking & compact `IxON` serialization:** Outside the zkVM, `ixck --anon` checks Mathlib directly from authenticated `2.24 GiB` `.ixe` bytes (`2.33×` smaller raw and `1.24×` smaller `zstd -19` than `.olean`; `3.15×` smaller `zstd -19` on the `1.26 GB` anonymous checking prefix) in `4m 40s` on 32 cores — or **`2m 55s`** (`20.0 GiB` RSS at 32 cores; `8m 01s` in `15.1 GiB` RSS at 4 cores) via `IxCC`-compiled `ixck-native`, expending less total CPU work than C++ `leanchecker` (`33.7m`) and `lean4lean` (`40.1m`).
+- **Whole-library 128-bit PQ proving (Pure Protocol `v7` + `< 500 KiB` `CertiWHIR` ZK):** On Lean `v4.37.1`, one `96 GiB` Blackwell GPU proves **all `726,045` safe constants (`832,788` named / `731,840` unique) of full `Mathlib.ixe`** end-to-end in a single uninterrupted cold run in **`4h 54m 23s`** prove (`4h 55m 18s` wall; `IxVM-A`, `30.59 MiB` Pure-`v7` root verified zero-FFI in pure Lean in `4.96 s` with `4/4` tamper reject), shrinking to **`482.27–493.09 KiB` `CertiWHIR` ZK (`F9 05`)** (`~1.07 s` GPU prove, **`3.57–3.60 ms`** Rust verify). Full `Init-32` (`58,998` safe) proves in **`35.94 min`** (`IxVM-A`) / **`57.60 min`** (`IxVM-C`) with bit-exact dual-TCB `root_claim_b2m16` parity. Per-theorem `Ix.Margin` `B2M16` Merkle inclusion proofs are **`513 B`** (`≤ 524 B` wire budget, depth `8` for `≤ 256` constants) verified in microseconds.
+- **Certified native x86-64 compilation (`IxCC`), `IxMP`, `IxFP`/`IxNN`, & `IxCCAiurZkml`:** Across clean-room K1–K4 (`n=10` grounded Mode `0x03`), zero-`libc` `IxCC` beats Lean `v4.37.1` by **`1.79×`** (K2 beats Lean `1.82×`, GCC `1.15×`, and Clang `1.15×`), `DR3 StreamShell` `B2M16` streams at **`88.4–91.6 MiB/s`** (`12.93×` faster & `16.6×` less RSS), and `ThreadShell` scales **`31.94×` @ `32T`** (`99.8%` eff.). Pure-Lean `IxMP` Phase-1 accelerates K5 **`3.74×`** over `0.5.0`, while certified ADX/AVX-512 `.o` kernels **beat both Nix & Fat `libgmp 6.3.0`** (`1.29–1.66×` on `addmul_1`/`addmul_2`, `1.02–1.28×` on 3-prime NTT `big-mul` up to `65,536` limbs). Certified AVX-512 `f32_fma_tree16_zmm` hits **`80.67 GFLOP/s`** (`99.5%` GCC AVX-512), `IxNN` ships a `41,432 B` batch-invariant static ELF64 Mini-Transformer (`0` bit diffs across `648` runs), and `IxCCAiurZkml` sustains **`64.5M` INT8 MACs/s** (`38.3M` FP8 LUT MACs/s, `411k` FP32 FMAs/s, up to `693 M cells/s`, `26–40×` vs 32T CPU) on Blackwell with `< 500 KiB` `CertiWHIR` ZK proofs.
+- **Out-of-circuit kernel checking (`ixck` / `con-ix`) & `IxON v6`:** Outside the zkVM, `ixck check` verifies `Init+Std` (`v4.37.1`) in **`12.06 s`** (`32T`) / **`19.71 s`** (`8T`, **`9.96×`** faster than `0.5.0`), certified AVX-512 8-way `b2m16_leaf.o` hashes at **`82.5 GiB/s`** (`32T`), and zero-C static `con-ix` (`8.17 MiB` ELF64) verifies all `705,621` `Mathlib` tasks in `23.67 min` (`4T` Zen 5, `18.82 GiB` RSS). `.ixe` v6 `soa_radix` writes at **`3.10 GB/s`** (`15.8 ms` for `500k`), verifies in **`3.77 ms`** (`64T`), and cuts `SEC_NAMES` by **`−89.3%`**.
 
-For full benchmark tables, methodology, and interactive in-browser proof verification,
-see the **[benchmark write-up](https://argument.xyz/blog/ix-0-5/)**,
-**[docs/ixcc-bench-results.md](docs/ixcc-bench-results.md)**, and the
-**[Ix system paper](https://github.com/argumentcomputer/ix-paper/blob/main/ix_paper.pdf)** ([repository](https://github.com/argumentcomputer/ix-paper)).
+For full `0.6.0` ("Bourbaki") benchmark tables, methodology, and release details,
+see **[docs/0.6-perf-report.md](docs/0.6-perf-report.md)**,
+**[docs/0.6-release-notes.md](docs/0.6-release-notes.md)**,
+**[docs/ixcc-bench-results.md](docs/ixcc-bench-results.md)** (0.5.0 34-fixture baseline),
+and the **[Ix system paper](https://github.com/argumentcomputer/ix-paper/blob/main/ix_paper.pdf)** ([repository](https://github.com/argumentcomputer/ix-paper)).
 
 ## Build & Install
 
@@ -157,11 +164,14 @@ ix prove env local.ixe --ixes local.ixes --aggregate --out-ixes local-proven.ixe
 ROOT_PROOF=$(tail -n 1 prove.out)
 ix verify --aggregate --ixe local.ixe --ixes local-proven.ixes "$ROOT_PROOF"
 
-# 4. Compress to a standalone CertiFRI STARK (1-hop out of the box; --hops 4 with a local bundle)
-SHRUNK=$(ix compress "$ROOT_PROOF")          # add --mode stark-zk for blinded outer STARK
-ix verify "$SHRUNK"
+# 4. Compress & verify Pure v7 roots / < 500 KiB CertiWHIR ZK (F9 05) via ix-prover & stark-export
+#    (In 0.6.0, legacy v6 `ix compress` is retired fail-closed; terminal CertiWHIR ZK runs via ix-prover)
+ix-prover e2e-prove --ixe local.ixe --ixes local.ixes --ixvm ixvm-c.ixa --aggr aggr-v7-c.ixa \
+  --out-dir ./out --protocol v7 --v7-arity 16 --whir-terminal zk --whir-preset both --whir-qpow 28
+ix-prover whir-check cdhz25 zk ./out/whir_cdhz25_zk.bin --qpow 28
+lake -d MultiStark exe stark-export verify-v7 --tamper-test ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
 
-# 5. Export and verify a 257-byte Merkle margin proof (<= 256 claimable constants)
+# 5. Export and verify a 513-byte B2M16 Merkle margin proof (<= 256 claimable constants, <= 524 B budget)
 ix margin export --ixe local.ixe --proof "$ROOT_PROOF" --out margin256.json
 ix margin prove --table margin256.json MyModule.myTheorem --out theorem.ixmp
 ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
@@ -172,27 +182,31 @@ ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
 
 | Directory | Contents | In Soundness TCB? |
 | --- | --- | --- |
-| `Ix/` & `IxSharingVerify/` | `IxON` codec, certified 3-phase subterm sharing, `ix elab` `.ix` frontend, `CertiFRI` verifier bridges, `Ix.Margin`, and `ix` CLI (`Ix/Ledger/AcceptPaths.lean` 84-route ledger) | **Yes** (verifiers & specs) |
-| `IxCK/` & `Models/` | Standalone Mathlib-free certified Lean kernel, substructural mode checker, uniform checked inductives, and $\mathsf{ZFC} + \omega$ set-theoretic model proofs | **Yes** |
-| `IxCC/` | Certified produce-and-recheck compiler to zero-`libc` x86-64 ELF64, Perceus RC, pure-Lean `NatLib`/`IxMP` bignums, `.ix.cert` verifiers, and `OuterCompiled` verifier ELFs | **Yes** |
-| `Aiur/` & `IxCCAiur/` | Multi-field verified functional circuit DSL (`Aiur`), `Fir`-to-`Aiur` circuit backend (`IxCCAiur`), and default compiled **IxVM-C** refinement proofs | **Yes** |
-| `IxVM_A/`, `IxVM_A_Refinement/` & `MultiStark/` | Compiler-disjoint circuit twin (**IxVM-A**, `--backend ixvm-a`), 19-shape recursive aggregator, and 4-hop outer shrinker circuits | **Yes** (independent backstop) |
-| `crates/` | High-throughput Rust & CUDA witness generators, Plonky3/`multi-stark` provers, native fast-path STARK verifier, `ixon` Rust mirror, and `iroh` P2P transport | **Provers: No** (completeness only) |
-| `Tests/` & `Scripts/` | Definitional closure manifests, independent `leanchecker` kernel replay, and static TCB/import-disjointness gates | CI audit gates |
+| `Ix/` | `IxON v6` (`64 B` `B2M16`) codec, certified `dagShareRoots` sharing, `ix elab` `.ix` frontend, Pure `v7` / `CertiFRI` verifier bridges, `Ix.Margin` (`513 B`), and `ix` CLI (`Ix/Ledger/AcceptPaths.lean` 84-route ledger) | **Yes** (verifiers & specs) |
+| `IxCK/` & `Models/` | Standalone Mathlib-free certified Lean kernel (`IxCK`), zero-C `con-ix` static ELF64 kernel, substructural mode checker, uniform checked inductives, and $\mathsf{ZFC} + \omega$ set-theoretic model proofs | **Yes** |
+| `IxCC/` | Certified produce-and-recheck compiler to zero-`libc` x86-64 ELF64 (Mode `0x03`/`0x04` & `E9 09`), Perceus RC, `ThreadShell`/`StreamShell`, pure-Lean `IxMP` (ADX/AVX-512), `IxFP`/`IxNN`, `IxCC.Bootstrap` Ladder 3, and `IxCC.X86.Proof` | **Yes** |
+| `Aiur/`, `IxCCAiur/`, `IxCCAiurNative/` & `IxCCAiurZkml/` | Multi-field verified functional circuit DSL (`Aiur`), `Fir`-to-`Aiur` circuit backend (`IxCCAiur`), compiled **IxVM-C** refinement proofs, zero-Rust native executor/Stage-1 trace populator (`IxCCAiurNative`), and ZKML circuits (`IxCCAiurZkml`) | **Yes** |
+| `IxVM_A/`, `IxVM_A_Refinement/` & `MultiStark/` | Compiler-disjoint circuit twin (**IxVM-A**, `--backend ixvm-a`) and **21-shape (`0..20`, incl. `k=4` QuadJoin Shapes 19–20)** Pure Protocol `v7` recursive aggregator | **Yes** (independent backstop) |
+| `crates/` | High-throughput Rust & CUDA witness generators, Plonky3/`multi-stark` `v7` & `CertiWHIR` provers, native fast-path verifier, `ixon` (`soa_radix` v6) & `olean-reader` crates, and `iroh` P2P transport | **Provers: No** (completeness only) |
+| `Tests/`, `Scripts/` & `tools/` | Definitional closure manifests, independent `leanchecker` replay, static TCB/import-disjointness gates, and quarantined off-TCB Intel SDM XML (`tools/ixcc-sdm/`) & silicon differential oracles | CI audit gates (off-TCB) |
 
 Soundness in Ix is strictly a property of the verifiers: all Rust and CUDA provers sit
 outside the soundness TCB, so a prover bug can fail a run, never forge an accepted
 certificate. Every mechanized theorem across `IxCK`, `IxCC`, `Aiur`, `IxVM-C`, `IxVM-A`,
-and `CertiFRI` replays under `leanchecker` using **only** Lean's three standard axioms
-(`propext`, `Classical.choice`, `Quot.sound`) — enforced in CI with zero `sorry` and zero
-`native_decide`/`bv_decide` — establishing `123–124`-bit classical byte-ROM and
-`61.5–64.0`-bit post-quantum ideal-sponge QRO verifier bounds. Ix is currently in alpha;
-remaining 1.0 items (in-verifier closure/link checks vs. CI-pinned keys, certified
-`--mode stark-zk` prover hiding, release linking for `ix elab` statement proofs, verified
-zero-`libc` multi-threading, `~128`-bit post-quantum Protocol `v7`, and an external
+and `Cryptix` (`CertiFRI` / `CertiWHIR`) replays under `leanchecker` using **only** Lean's
+three standard axioms (`propext`, `Classical.choice`, `Quot.sound`) — enforced in CI with
+zero `sorry` and zero `native_decide`/`bv_decide`. **Ix 0.6.0 ("Bourbaki")** runs on
+**Pure Protocol `v7`** ($\mathbb{F}_{p^5}$ + `BLAKE2b-512` 128-bit PQ QROM `CDHZ25`,
+`lb=3, mla=4, lfp=8, q=187, qpow=28`) + `< 500 KiB` `CertiWHIR` ZK (`F9 05`) and `64 B`
+`B2M16` content addressing, retiring legacy Protocol `v6` (`Fp^3` + BLAKE3) and BN254 (`EP3`)
+fail-closed (keeping BLS12-381 `EP2` quarantined strictly under `ix legacy`). Ix is
+currently in alpha; remaining 1.0 items (wiring `CertiWHIR` `F9 04`/`F9 05` & `v7-zk`
+`F9 02` directly into `ix compress`/`ix verify`, certified `v7-zk` prover hiding,
+in-verifier closure/link discharges, release linking for `ix elab` statement proofs,
+verified zero-`libc` multi-threading TSO/`clone` proofs, AArch64, and an external
 cryptographic audit) are tracked in [docs/claims.md](docs/claims.md),
-[docs/security.md](docs/security.md), and
-[docs/roadmap-0.5-to-1.0.md](docs/roadmap-0.5-to-1.0.md).
+[docs/security.md](docs/security.md), [docs/0.6-release-notes.md](docs/0.6-release-notes.md),
+and [docs/roadmap-0.5-to-1.0.md](docs/roadmap-0.5-to-1.0.md).
 
 ## Contributing & Community
 

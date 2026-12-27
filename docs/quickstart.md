@@ -1,8 +1,8 @@
-# Quickstart (Ix 0.5.0)
+# Quickstart (Ix 0.6.0 "Bourbaki")
 
-This walkthrough takes a Lean 4 module (or `.ix` frontend source) through content-addressed compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
+This walkthrough takes a Lean 4 (`v4.37.1`) module (or `.ix` frontend source) through content-addressed `64 B` `B2M16` compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Pure Protocol `v7` Multi-STARK proving and aggregation (`ix prove` / `ix-prover`), verification (`ix verify` / `stark-export verify-v7`), `< 500 KiB` `CertiWHIR` ZK compression (`ix-prover`), and **513-byte** `B2M16` Merkle margin proofs (`ix margin`).
 
-Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` and `ixck --version` both print `4.34.1|0.5.0`).
+Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` and `ixck --version` both print `4.37.1|0.6.0`).
 
 ## 1. Compile a Lean Environment to Ixon
 
@@ -120,44 +120,40 @@ ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$ROOT_PROOF"
 ```
 
 What `ix verify` enforces by default:
-- **Pinned keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
-- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
+- **Pinned Pure `v7` keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys) (`parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28`, with `vk-b2m16`, `*-vk64`, and `*-zk-vk64` 64-byte digests). Legacy Protocol `v6` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, `mla=1`) envelopes are rejected fail-closed.
+- **Lean-checked verification:** Runs in `BatchVerifier.Mode.lean` against pinned Pure `v7` keys. To run the **pure-Lean zero-FFI verification path with zero Rust verifier**, pass `--ixvm-vk <vk>` / `--aggr-vk <vk>` or run `lake -d MultiStark exe stark-export verify-v7 --tamper-test <vk> <claims> <env>`.
 - **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
 
-## 6. Compress to a Transparent Endpoint 1 STARK
+## 6. Compress to `< 500 KiB` `CertiWHIR` ZK (`F9 05`)
 
-Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, one hop by default, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
-
-```sh
-# Transparent Protocol v6 outer proof (default: --mode stark, --profile compact, --hops 1)
-SHRUNK=$(ix compress "$ROOT_PROOF")
-ix verify "$SHRUNK"
-
-# Blinded Protocol v6-zk outer proof (in progress for Release 0.5; prints explicit
-# ZK in-progress notice on every run and makes no Rust prover hiding claim).
-SHRUNK_ZK=$(ix compress --mode stark-zk "$ROOT_PROOF")
-ix verify "$SHRUNK_ZK"
-```
-
-A proof made with the pinned 4-hop `lean-tiling2-v1` ladder needs no extra flags on release `ix verify`. For any custom/external `lean-tiling2-v1` chain (the format admits up to 8 hops), use `ix dev verify` with `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+In Ix 0.6.0, legacy Protocol `v6` (`IXSTARK6` v3 / `lean-tiling2-v1`) compression is retired fail-closed. Active **128-bit PQ QROM Pure Protocol `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`)** end-to-end proving, aggregation (21 shapes `0..20` incl. `k=4` QuadJoin), and terminal ZK wrapping run via `ix-prover`:
 
 ```sh
-ix dev verify "$SHRUNK" \
-  --outer-vk outer.vk --outer-vk-digest <64-hex-blake3> \
-  --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
+# 1. End-to-end Pure v7 proving + aggregation + < 500 KiB CertiWHIR ZK wrap (CDHZ25 & v7-J)
+ix-prover e2e-prove --ixe mymod.ixe --ixes mymod.ixes \
+  --ixvm ixvm-c.ixa --aggr aggr-v7-c.ixa --out-dir ./out \
+  --protocol v7 --v7-arity 16 --device 0 --max-ram-gib 180 \
+  --whir-terminal zk --whir-preset both --whir-qpow 28
+
+# 2. Independently verify the Pure v7 F9 00 root (Rust + pure-Lean zero-FFI)
+ix-prover v7-check ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
+lake -d MultiStark exe stark-export verify-v7 --tamper-test \
+  ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
+
+# 3. Independently verify the < 500 KiB CertiWHIR ZK (F9 05) proof (~3.6 ms)
+ix-prover whir-check cdhz25 zk ./out/whir_cdhz25_zk.bin --qpow 28
+ix-prover whir-check v7-j zk ./out/whir_v7j_zk.bin --qpow 28
 ```
 
-`ix compress` and `ix prove env --compress` default to transparent `--mode stark`, `--profile compact` (`ULTRA_COMPACT_400KB_ZK`, `lb = 4, q = 55, qpow = 30`), and 1-hop `compiled-trace-v1` (~5 MiB); pass `--profile balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`) and `--profile fast` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`).
+*(Legacy BLS12-381 pairing proofs remain quarantined strictly under `ix legacy`; legacy BN254/`EP3` was removed in Ix 0.6.0. See [legacy-pairing.md](legacy-pairing.md).)*
 
-The 4-hop `lean-tiling2-v1` ladder (`--hops 4`, under 500 KiB, using `lb = 5` outer profiles `q = 44/45/47`) needs a prover bundle (`bundle.json`, hop packages and fixed tables) that the repository does not ship: `tools/ep1-tiling2/` holds only the outer verifying keys and metadata that verification uses. Build a bundle with `Scripts/BuildEp1Tiling2Bundle.sh` (its header gives the inputs, including an exported aggregate root) and pass `--tiling2-bundle <DIR>` or set `IX_TILING2_BUNDLE_DIR`. Without one, `ix compress --hops 4` stops with "bundle manifest not found". Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) are strictly confined under `ix legacy`; see [legacy-pairing.md](legacy-pairing.md).
+## 7. Amortized 513-Byte `B2M16` Margin Proofs (`ix margin`)
 
-## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
+A margin table is a sorted canonical `B2M16` (`64 B` `BLAKE2b-512`) Merkle tree over at most **256 constants** (depth ≤ 8). A constant in the table is proved included in **513 bytes** at depth 8 (`1`-byte leaf index + `8 × 64`-byte siblings, inside the 524-byte `B2M16` margin budget).
 
-A margin table is a sorted canonical Merkle tree over at most **256 constants** (depth ≤ 8). A constant in the table is proved included in **257 bytes** at depth 8 (`1`-byte leaf index + `8 × 32`-byte siblings, inside Fermat's 262-byte margin budget).
+Binding a table to a proof has a limit in 0.6.0. `margin export --proof` and `margin verify --proof` require the table's root to equal the root in the `CheckEnv` claim, and that root covers every claimable constant of the proven environment. So the table must be the whole claimable set of that environment, which must have at most 256 constants. A curated subset of a larger environment (for example 256 chosen theorems of a library) is refused with "commits to CheckEnv root ..., which does not match exported table root ...". Two flows work:
 
-Binding a table to a proof has a limit in 0.5. `margin export --proof` and `margin verify --proof` require the table's root to equal the root in the `CheckEnv` claim, and that root covers every claimable constant of the proven environment. So the table must be the whole claimable set of that environment, which must have at most 256 constants. A curated subset of a larger environment (for example 256 chosen theorems of a library) is refused with "commits to CheckEnv root ..., which does not match exported table root ...". Two flows work:
-
-- prove an environment of at most 256 claimable constants and export its whole table (omit `--consts` and `--consts-file`); no test covers this path with a real proof, and it was not run for this release;
+- prove an environment of at most 256 claimable constants and export its whole table (omit `--consts` and `--consts-file`);
 - or export any curated table without `--proof`, and establish its root by other means before passing it with `--root`. In that case the commands check Merkle inclusion only and say so.
 
 ```sh
@@ -166,7 +162,7 @@ Binding a table to a proof has a limit in 0.5. `margin export --proof` and `marg
 ix margin export --ixe mymod.ixe \
   --proof "$ROOT_PROOF" --out margin256.json
 
-# 2. Generate a compact 257-byte inclusion proof for one constant
+# 2. Generate a compact 513-byte B2M16 inclusion proof for one constant
 ix margin prove --table margin256.json MyModule.myTheorem --out theorem.ixmp
 
 # 3. Verify the backing CheckEnv proof and the inclusion against its root
@@ -181,7 +177,7 @@ Checking only an unauthenticated `--root` or `--table` without `--proof` prints
 `inclusion-only (UNAUTHENTICATED ROOT)` and exits `6`. Compare the leaf address
 with your trusted compile. A name lookup in a supplied table cannot authenticate it.
 
-If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).
+If the reader holds only the root (and not the 64-byte `B2M16` leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `64`-byte leaf + `7 × 64`-byte siblings = **513 bytes** `≤ 524 B`).
 
 To build a `Reveal` claim committing to specific fields of a committed constant (`$COMM_ADDR`), write a JSON file encoding `Ix.RevealConstantInfo` (tagged by `"variant"` in `{defn, recr, axio, quot, cPrj, rPrj, iPrj, dPrj, muts}`) and pass `--info` (optionally with `--binders "$BINDERS_ADDR"`):
 

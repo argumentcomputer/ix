@@ -19,9 +19,9 @@
 | `commit_proof_of_work_bits` | `0` | fixed |
 | `cap_height` | `0` (strictly singleton Merkle roots) | fixed |
 | `stage_1_pinning` | `1` (mandatory Stage-1 OOD pinning before lookup challenges) | fixed |
-| Outer compact ZK compression | `CertiWHIR` (`< 500 KiB` PQ ZK) | active Endpoint 1 |
+| Outer compact ZK compression | `CertiWHIR` ZK (`F9 05`, `< 500 KiB` PQ ZK via `ix-prover`, `CDHZ25` & `v7-J`) | active Endpoint 1 |
 
-`tools/formal-aiur.keys` pins the Pure `v7` parameters line (`parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28`) and the Pure `v7` verifying keys for `ixvm-a`, `ixvm-c`, `aggregation-v7`, `aggregation-v7-a`, and `aggregation-v7-c` (with `vk-b2m16`, `*-vk64`, and `*-zk-vk64` 64-byte digests). Any incoming legacy `v6` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, layout-6/7 `Fp^3` VKs, or `mla=1`) envelope or key is rejected fail-closed with an explicit retirement error.
+`tools/formal-aiur.keys` pins the Pure `v7` parameters line (`parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28`) and the Pure `v7` verifying keys for `ixvm-a`, `ixvm-c`, `aggregation-v7`, `aggregation-v7-a`, and `aggregation-v7-c` (with `vk-b2m16`, `*-vk64`, and `*-zk-vk64` 64-byte digests; 21 aggregation shapes `0..20` incl. `k=4` QuadJoin Shapes `19`–`20`). Any incoming legacy `v6` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, layout-6/7 `Fp^3` VKs, or `mla=1`) envelope or key is rejected fail-closed with an explicit retirement error. *(Note: in Ix 0.6.0, `< 500 KiB` `CertiWHIR` ZK wrapping and verification run via `ix-prover e2e-prove --protocol v7 --whir-terminal zk` and `ix-prover whir-check --qpow 28`, alongside zero-FFI pure-Lean `stark-export verify-v7 --tamper-test`, while legacy `ix compress` `v6` FFI shrinker stubs fail closed pending full CLI `CertiWHIR` wiring.)*
 
 ---
 
@@ -661,15 +661,13 @@ The batching and commit terms lose one bit per doubling of the LDE; the proximit
 optimisation absorbs most of it. The `soundcalc` default-gap column falls below the 127 b it
 reports for the `2^23` shape.
 
-## Concrete Security Analysis Across All Three Endpoints
+## Historical Concrete Security Analysis Across Endpoints (Ix 0.5.0 `v6` vs. Legacy Pairings)
 
-In Release `0.5.0`, the supported production compact output is **Endpoint 1** —
-the transparent Protocol `v6` (or blinded-by-design `v6-zk`) STARK shrinker
-(`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, verified live
-in Lean by `OuterCompact.outerAcceptsStrict`). The pinned keys cover one
-`compiled-trace-v1` hop, the default, and a 4-hop `lean-tiling2-v1` ladder. The
-envelope format admits up to 8 hops; a chain other than the pinned one is verified
-only with `--outer-vk` / `--outer-vk-digest` / `--outer-meta` / `--outer-meta-digest`.
+> **Ix 0.6.0 Update:** In Ix 0.6.0 ("Bourbaki"), Protocol `v6` (`IXSTARK6\0` v3, `lean-tiling2-v1`, `Fp^3` + BLAKE3) is **retired fail-closed** and superseded by **Pure Protocol `v7`** ($\mathbb{F}_{p^5}$ + `BLAKE2b-512` 128-bit PQ QROM, `lb=3, mla=4, lfp=8, q=187, qpow=28`) + **`< 500 KiB` `CertiWHIR` ZK (`F9 05`)** (see [Active Pure Protocol `v7` Defaults](#active-pure-protocol-v7-defaults-inner_arity16_default) and [Active Pure Protocol `v7` / `v7-zk` & `CertiWHIR` Details](#active-pure-protocol-v7--v7-zk--certiwhir-zk-128-bit-pq-qrom-q1-details)). Endpoint 3 (BN254) was removed in Ix 0.6.0, and Endpoint 2 (BLS12-381) remains quarantined strictly under `ix legacy`. The table below preserves the historical Ix 0.5.0 `v6` derivation for audit cross-reference.
+
+In historical Release `0.5.0`, the compact output was Protocol `v6` (`IXSTARK6` v3, verified live
+in Lean by `OuterCompact.outerAcceptsStrict`), covering one
+`compiled-trace-v1` hop and a 4-hop `lean-tiling2-v1` ladder.
 The legacy hand-written recursive KZG (`IXCMP…`/`IXBN…`), Plonkish v2
 (`IXSTARK6` v2), and **Endpoint 3 (BN254, `IXL3BN1`)** endpoints were removed /
 retired and are unconditionally refused fail-closed. The pairing-based Aiur
@@ -678,12 +676,7 @@ as a legacy academic demonstration under `ix legacy` (refused by production
 `ix verify`, with no bundled release L3 verifying key or stage manifest; see
 [legacy-pairing.md](legacy-pairing.md)).
 
-Regardless of whether the inner stages are compiled from Aiur or wrapped by the
-STARK shrinker, the active endpoints (plus historical Endpoint 3 for reference)
-have distinct classical security, post-quantum security, trust setup, and
-on-chain verification properties:
-
-| Security Dimension | Endpoint 1: Native STARK (`v6` / `v6-zk`, `--stark` / `--stark-zk`, **supported production output**) | Endpoint 2: BLS12-381 KZG / EIP-2537 PLONK (`ix legacy --bls12-381`; legacy demo only) | Endpoint 3: BN254 (**REMOVED in Ix 0.6.0**; historical comparison only) |
+| Security Dimension | Historical 0.5.0 Endpoint 1: Protocol `v6` / `v6-zk` (**RETIRED in Ix 0.6.0**; replaced by Pure `v7` + `CertiWHIR` ZK) | Endpoint 2: BLS12-381 KZG / EIP-2537 PLONK (`ix legacy --bls12-381`; legacy demo only) | Endpoint 3: BN254 (**REMOVED in Ix 0.6.0**; historical comparison only) |
 | --- | --- | --- | --- |
 | **Headline Classical Security** | **124 b byte-ROM** (bits of hashing work) single-proof (`OuterCompact.outerAcceptsStrict`, `outerVerify_sound`) / **123 b** two-run (`123.7b`/`123b` for `--stark-zk` via `outerVerify_zk_sound_*`). Each bounds one verifier call. The multi-hop capstones (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`) assume `ChildKnowledgeAfter` and a chain of linked hops and have no instance at the pinned keys ([security.md](security.md), section 3); **127.71 b ideal-sponge hash ceiling** (`136.7–141.9 b` interactive JBR / Johnson query-phase estimate, distinct from overall hashing-work soundness; hash-limited by 32B `BLAKE3-256` `c=3/2` collisions — never `128.0b` classical with 32B digests). `CertiFRI` (`64a17ec8`) + `Ix.Cert.Security.SecurityAudit` (121-root manifest) prove full-cap Johnson-regime multi-shard **field-balance** (`BatchStatementHoldsFieldPlain`, $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$, $\theta = 569/1024, L = 5$ inner; $\theta = 37/128, L = 10$ default `ULTRA_COMPACT_400KB_ZK`; $\theta = 77/256, L = 8$ `--balanced` `COMPACT_400KB_BALANCED`), plus a guarded inner field and integer memo reduction at 133 bits per round for fixed-trace keys passing all shape, shard, row and degree gates (`guardedMemo_soundness_133`), and keyed byte-level soundness for `Profile.verifyBytesPinned` (executed directly by pure-Lean `ix verify --ixvm-vk/--aggr-vk` and `verify-multistark`). The integer side conditions of five concrete shapes (`ixvm-2p23` 64sh/4096sh, `aggr-2p22`, `rec-2p22`, `ep1-v6-hop4`) are discharged in the Lean kernel. `Scripts/CheckFormal.lean` compares the `ixvm-2p23` and `ixvm-c-2p23` ceilings with fixtures of the pinned keys (`Tests/Fixtures/fri-security/`). `ep1-v6-hop4` is the outer shape of the removed Plonkish shrinker, not of the shipped one. | **~113.44 b** *(Cheon $q$-SDH on Filecoin $2^{28}-2$ SRS; curve target-group exTNFS ~117–126 b, Pollard-$\rho$ ~127.25 b)* | **~100–103 b** *(BN254 target-group exTNFS; Botrel 2026: $2^{103.2}$ — rejected by 128-bit profile)* |
 | **Headline Post-Quantum Security** | **61.5 b per verifier call at the full cap**; **64.0 b** under tighter caps (`≤ 2^23`) that only `ix verify --qrom64` enforces, for a direct IxVM-C batch; about 60.0 b and 62.5 b for an explicit chain of eight hops in which every proof is output (a model chain: the shipped ladders have one and four hops, and a compact proof contains only the last proof). Ideal-sponge standard-QRO in **quantum oracle queries** (zero custom axioms, Zhandry compressed oracle + standard-QRO equivalence in `CertiFRI` `64a17ec8` + `Ix.Cert.Security.SecurityAudit` + `CompiledIxVMOuterQrom` + `CompiledIxVMFullQrom`). **Single-outer narrow recursion assumes local `ChildKnowledge`**. Covers inner binary `v6` (`Pinned.keyOk`), transparent EP1 (`compact400KBBalanced`/Fast/Compact + pinned-VK `outerCompact_outerKeyCheckPinnedVk_stdQro*`), **1-shard hiding outer compact `v6-zk`** (`~61.5b` full-cap via `outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*` & `64.0b` for `≤ 2^21/23/18` via `stdQro64_verifySingleMultiZk_*`), and multi-circuit / 4-circuit `Frontend+IxVM+Aggr+EP1` / zero-loss `ShardedTopo` / explicit-chain 8-hop transparent QRO. 32B `BLAKE3-256` gives `~84–85b` BHT (`83.0b` CMS19) hash headroom (`+19b` above 64b); multi-block byte-level BLAKE3 QROM and multi-circuit hiding QRO are post-0.5. *(A 128-bit PQ `v7` architecture with `Goldilocks^5` + `BLAKE2b-512` is documented below for post-0.5.)* | **0 bits** *(Shor breaks ECDLP / pairings in poly-time)* | **0 bits** *(Shor breaks ECDLP / pairings in poly-time)* |
@@ -845,27 +838,23 @@ by more than 34 bits:
 
 ---
 
-## Protocol `v7` / `v7-zk`: Post-0.5.0 128-Bit Post-Quantum (QROM-Q1) STARK Profile (Non-Default)
+## Active Pure Protocol `v7` / `v7-zk` & `CertiWHIR` ZK: 128-Bit PQ (QROM-Q1) Details
 
-*(Note: Release `0.5.0` ships Protocol `v6` + Stage-1 pinning above. Protocol `v7` / `v7-zk` is an in-tree non-default prototype/roadmap profile targeting 128-bit QROM-Q1 post-0.5.0.)*
+To achieve concrete **128-bit post-quantum security in unbounded-depth QROM (Model Q1)** across the active Ix 0.6.0 transparent STARK stack (IxVM, 21-shape `0..20` Aggregation, ZKML, and `< 500 KiB` `CertiWHIR` ZK Endpoint 1), **Pure Protocol `v7` / `v7-zk`** is the **sole active default protocol** in Ix 0.6.0 (replacing retired `v6` / `Fp^3` / BLAKE3 / `mla=1`):
 
-To achieve concrete **128-bit post-quantum security in unbounded-depth QROM (Model Q1)** across the transparent STARK stack (IxVM, Recursion, Aggregation, and Endpoint 1 `--stark-128` / `--stark-128-zk`), Protocol `v7` / `v7-zk` upgrades the extension field, symmetric hash, Fiat–Shamir mode, and multi-shard LogUp soundness mechanism:
+| Parameter | Active Pure `v7` Inner Default (`INNER_ARITY16_DEFAULT`) | Pure `v7` / `v7-zk` Presets (`Ix/Cert/V7/Params.lean`) | Active Endpoint 1: `< 500 KiB` `CertiWHIR` ZK (`F9 05`) |
+| --- | --- | --- | --- |
+| Base field | Goldilocks $\mathbb{F}_p$, $p = 2^{64} - 2^{32} + 1$ | Goldilocks $\mathbb{F}_p$ | Goldilocks $\mathbb{F}_p$ |
+| Extension field | $\mathbb{F}_{p^5} = \mathbb{F}_p[X]/(X^5 - 3)$ ($\approx 320$ bits, `extension_degree = 5`) | $\mathbb{F}_{p^5}$ (`extension_degree = 5`; `fp6` byte `6` rejected fail-closed until end-to-end) | $\mathbb{F}_{p^5}$ |
+| Hash / Merkle / Transcript | RFC 7693 `BLAKE2b-512` (512-bit state, 64 B `[u64; 8]` digests, 16 B `personal` domain separation) | RFC 7693 `BLAKE2b-512` (`v7-zk` `F9 02`: **`64 B` = `512`-bit keyed `BLAKE2b-512` leaf salts**, `zkLeafSaltBytes = 64`, `fixed_outer_shape = true`) | RFC 7693 `BLAKE2b-512` + ZOOK MSB blinding (`b0 = 6, m_ext = 21`) + `64 B` keyed leaf salts |
+| Fiat–Shamir mode | Chained-absorb + counter-mode squeeze (`state_r = H_abs(r ‖ state_{r-1} ‖ msg_r)`) | Chained-absorb + counter-mode squeeze | Fiat–Shamir over `BLAKE2b-512` (`CertiWHIR`) |
+| Multi-shard LogUp | Mandatory Stage-1 pinning (`stage_1_pinning = true`), `≤ 4,096` shards | Mandatory Stage-1 pinning, `≤ 4,096` shards (`maxBatchShardsFp5 = 4096`) | 1-proof terminal wrap (`N = 2^20`, `C = 20`, `k = 3`, `fln = 8`) |
+| FRI / WHIR parameters | **`(lb=3, q=187, cpow=0, qpow=28, mla=4, lfp=8, cap=0)`** *(active default)* | Also locked in `Params.lean`: 8-ary `(3, 187, 0, 28, mla=3, lfp=8)`, `ep1Lb4` `(4, 136, 0, 28, mla=3, lfp=8)` (`mla=1` retired fail-closed in prod) | **`CDHZ25`:** `q=[86,63,50,41], qpow=28` (`491–494 KiB`, `~3.6 ms` ver); **`v7-J`:** `q=[84,61,49,41], qpow=28` (`481–484 KiB`, `~3.6 ms` ver) |
+| Certified RBR / QROM-Q1 | $\varepsilon_{\mathrm{rbr}} \le \frac{3}{4} \cdot 2^{-261}$ ($\theta = 401/1024, L = 10$); `+2`-bit `CDHZ25` union bound for `≤ 4,096` shards; **$\le ((Q + N_v) / 2^{128})^2$** (conditional on `hForge` via Zhandry compressed oracle `C1=16, C2=16` & CMS19 `C1=32, C2=128`) | Same `CDHZ25` `128`-bit QROM-Q1 floor (`ep1Lb4`: $\theta = 287/1024, L = 14$) | `Cryptix/CertiWHIR` + `Proofs/CryptixProofs/CertiWHIR` (`WhirExt5Sound`, `WhirQrom`, `WhirZk`); `~0.84–1.08 s` Blackwell GPU prove, `~3.5–3.7 ms` Rust verify |
 
-| Parameter | Protocol `v7` Inner (IxVM / Rec / Aggr) | Protocol `v7` / `v7-zk` Endpoint 1 (`IXSTARK7`) |
-| --- | --- | --- |
-| Base field | Goldilocks $\mathbb{F}_p$, $p = 2^{64} - 2^{32} + 1$ | Goldilocks $\mathbb{F}_p$ |
-| Extension field | $\mathbb{F}_{p^5} = \mathbb{F}_p[X]/(X^5 - 3)$ ($\approx 320$ bits, `extension_degree = 5`) | $\mathbb{F}_{p^5}$ (`extension_degree = 5`) |
-| Hash / Merkle / Transcript | RFC 7693 `BLAKE2b-512` (512-bit state, 64B `[u64; 8]` digests, 16B `personal` domain separation) | RFC 7693 `BLAKE2b-512` (`v7-zk`: +256-bit leaf salts, $W_R = 8$, $2\times$ odd-coset hiding) |
-| Fiat–Shamir mode | Chained-absorb + counter-mode squeeze (`state_r = H_abs(r ‖ state_{r-1} ‖ msg_r)`) | Chained-absorb + counter-mode squeeze |
-| Multi-shard LogUp | Mandatory Stage-1 pinning (`stage_1_pinning = true`) | Mandatory Stage-1 pinning (`stage_1_pinning = true`) |
-| FRI batching & cap | `FriBatching::Tensor`, `cap_height = 0` | `FriBatching::Tensor`, `cap_height = 0` |
-| `(lb, q, cpow, qpow)` | `(3, 174, 0, 28)` (`mla = 1, lfp = 0`) | `(4, 130, 0, 28)` (`mla = 3, lfp = 8`) |
-| Certified RBR bound | $\varepsilon_{\mathrm{rbr}} \le \frac{3}{4} \cdot 2^{-261}$ ($\theta = 401/1024, L = 10$) | $\varepsilon_{\mathrm{rbr}} \le \frac{3}{4} \cdot 2^{-261}$ ($\theta = 287/1024, L = 14$) |
-| QROM-Q1 soundness | **$\le ((Q + N_v) / 2^{128})^2$** (and $< 1$ at $Q + N_v = 2^{128}$), conditional on `hForge` via the Zhandry compressed oracle (`C1 = 16, C2 = 16`) & CMS19 (`C1 = 32, C2 = 128`) | **$\le ((Q + N_v) / 2^{128})^2$** (and $< 1$ at $Q + N_v = 2^{128}$), conditional on `hForge` via the Zhandry compressed oracle & CMS19 |
-
-- **Rust & Parameter Mirror:** `crates/stark-key/src/security.rs` (`check_v7_pq_128`), `crates/aiur/src/trace/stark/v7.rs` (`V7Parameters`, `V7Backend`, `V7ZkBackend`), `crates/stark-shrinker/src/v7.rs` (`IXSTARK7`), mirrored in `Ix/Aiur/Parameters.lean` (`meetsSecurityFloorV7Pq128`, verified by `lean_mirror_matches`).
-- **In-Circuit Aiur Primitives:** `Aiur/Aiur/Library/Field/GoldilocksExt5.lean`, `Aiur/Aiur/Library/Blake2b512.lean` (reusing 100% existing `UInt8` tables), `MultiStark/MultiStark/Modules/V7/Primitives.lean`, and `MultiStark/MultiStark/V7Program.lean`.
-- **Machine-Checked Lean 4 QROM-Q1 Audit (`Ix/Cert/Security/Security128PqAudit.lean`):** Directly pins `[propext, Classical.choice, Quot.sound]` (zero `sorry`, zero `native_decide`, zero `bv_decide`, zero custom axioms) across `CertiFriProofs.Qrom.CompressedOracle` (the application assumes `hForge`, or an instantiated lifting model), `CertiFriProofs.P3.GoldilocksExt5*`, and concrete discharged shape theorems for `ixvm-2p23` (64 and 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and Endpoint 1 `ep1-v7-hop4`. *(Endpoints 2 & 3 KZG/pairings remain 0 bits PQ.)*
+- **Rust & Lean Parameter Mirror:** `crates/stark-key/src/security.rs` (`check_v7_pq_128`), `crates/aiur/src/trace/stark/v7.rs` (`V7Parameters`, `V7Backend`, `V7ZkBackend`), `crates/ix-prover/src/whir.rs` (`CertiWHIR` `F9 05`), mirrored in `Ix/Cert/V7/Params.lean` (`innerLb3Arity16Params`, `zkLeafSaltBytes = 64`) and `Ix/Aiur/Parameters.lean` (`meetsSecurityFloorV7Pq128`, verified by `lean_mirror_matches`).
+- **In-Circuit Aiur Primitives:** `Aiur/Aiur/Library/Field/GoldilocksExt5.lean`, `Aiur/Aiur/Library/Blake2b512.lean` (reusing existing `UInt8` tables), `MultiStark/MultiStark/Modules/V7/Primitives.lean`, `MultiStark/MultiStark/Modules/V7/AggregationV7.lean` (`21` shapes `0..20` incl. `k=4` QuadJoin Shapes `19`–`20`), and `MultiStark/MultiStark/V7Program.lean`.
+- **Machine-Checked Lean 4 QROM-Q1 Audit (`Ix/Cert/Security/Security128PqAudit.lean`):** Directly pins `[propext, Classical.choice, Quot.sound]` (zero `sorry`, zero `native_decide`, zero `bv_decide`, zero custom axioms) across `CryptixProofs.CertiFRI.Qrom.CompressedOracle` (conditional on `hForge`, or an instantiated lifting model), `CryptixProofs.CertiFRI.P3.GoldilocksExt5*`, and concrete discharged shape theorems for `ixvm-2p23` (64 and 4,096 shards), `ixvm-c-2p23`, `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and Endpoint 1 `ep1-v7-hop4`. *(Legacy Endpoint 2 BLS12-381 KZG/pairings remain 0 bits PQ; Endpoint 3 BN254 was removed in Ix 0.6.0.)*
 
 ---
 

@@ -1,17 +1,17 @@
-# Installing and Building Ix 0.5.0
+# Installing and Building Ix 0.6.0 ("Bourbaki")
 
-Ix 0.5.0 (Lean `4.34.1`, CertiFRI `64a17ec8`) ships three primary executables:
+Ix 0.6.0 (Lean `4.37.1`, `IxVersion = [0x00, 0x06]`, Pure Protocol `v7` + `CertiWHIR` ZK via `Cryptix`) ships three primary executables (plus `ix-prover` and `stark-export` for GPU Pure `v7` / `CertiWHIR` workflows):
 
 | Binary | Role | Typical size | CUDA / Prover linked |
 |---|---|---:|---|
-| `ixck` | Standalone certified Ixon kernel checker (IxCK) and host admission verifier (`check`, `verify-host`; `--version` reports `4.34.1\|0.5.0`) | ~149 MB | Neither (CPU-only) |
-| `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~705 MB (CPU build) | CPU default; CUDA opt-in via `IX_CUDA=1` |
-| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs, supports grounded standard-input executables) | — | CPU-only |
+| `ixck` | Standalone certified Ixon kernel checker (`IxCK`) and host admission verifier (`check`, `verify-host`; `--version` reports `4.37.1\|0.6.0`) | ~177 MB | Neither (CPU-only) |
+| `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, Pure `v7` prover, 21-shape aggregator, verifier, and `ix margin` (`513 B` `B2M16`) CLI (`--version` reports `4.37.1\|0.6.0`) | ~700 MB (CPU build) | CPU default; CUDA opt-in via `IX_CUDA=1` |
+| `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs, Mode `0x03`/`0x04`, `DR3 StreamShell`, `thread-exe`) | — | CPU-only |
 
 ## 1. Prerequisites
 
 - **Operating system:** Linux (`x86_64-linux` primary target for proving, CUDA, `ixcc`, and the Nix flake; `aarch64-linux` supported for CPU builds). macOS is not currently supported.
-- **Lean toolchain:** `leanprover/lean4:v4.34.1` (pinned in [`lean-toolchain`](../lean-toolchain), managed by `elan`).
+- **Lean toolchain:** `leanprover/lean4:v4.37.1` (pinned in [`lean-toolchain`](../lean-toolchain), managed by `elan`).
 - **Rust toolchain:** `1.98.1` (pinned in [`rust-toolchain.toml`](../rust-toolchain.toml), managed by `rustup`).
 - **System build dependencies:** `clang`, `libclang`, `pkg-config`, OpenSSL headers (`libssl-dev`), `zstd`, `git`, `curl`.
 - **Optional Nix:** Nix with flakes enabled (`nix build` / `nix develop`) provides pinned toolchains and system headers automatically.
@@ -39,14 +39,7 @@ nix build .#ixcc-cli
 nix develop
 ```
 
-Without `--outer-vk` and `--outer-meta`, `ix verify` checks a multi-hop (`lean-tiling2-v1`) shrunk
-proof against the pinned outer verifying keys and metadata in the directory `IX_TILING2_OUTER_DIR`
-(the six `outer-stark-*.vk` files and `outer-meta.json` of `tools/ep1-tiling2/`), or, when it is
-unset, in `tools/ep1-tiling2/` of the checkout `ix` finds (`IX_ROOT`, the checkout it was built in,
-or the working directory). The Nix package installs these files and its `ix` wrapper sets
-`IX_TILING2_OUTER_DIR` to them; for another installed `ix`, copy the directory and set the
-variable. Each file must match the BLAKE3 digest compiled into `ix` from
-`tools/ep1-tiling2/manifest.json`, so the directory itself is not trusted.
+Release `ix verify` verifies Pure Protocol `v7` keys pinned directly in embedded [`tools/formal-aiur.keys`](../tools/formal-aiur.keys) (`ixvm-a`, `ixvm-c`, `ixvm-c-pin`, `aggregation-v7`, `aggregation-v7-a`, `aggregation-v7-c`, with `vk-b2m16`, `*-vk64`, `*-zk-vk64`) and refuses 26 trust-affecting ambient environment variables (including `IX_TILING2_OUTER_DIR`, `IX_AIUR_CACHE`, `IX_ROOT`, and `IX_DEFAULT_BINDING_PROOF`) fail-closed with exit `2` (see [cli.md](cli.md) §4).
 
 ## 4. Building from Source with Lake and Cargo
 
@@ -113,8 +106,8 @@ lake -d IxCC exe ixcc --help
 lake env lean --run Scripts/CheckFormalKeys.lean
 
 # Verify versions and standalone checker help
-.lake/build/bin/ix --version      # 4.34.1|0.5.0
-.lake/build/bin/ixck --version    # 4.34.1|0.5.0
+.lake/build/bin/ix --version      # 4.37.1|0.6.0
+.lake/build/bin/ixck --version    # 4.37.1|0.6.0
 .lake/build/bin/ixck --help
 ```
 

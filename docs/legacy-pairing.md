@@ -12,10 +12,14 @@
 > for academic comparison and is refused by production `ix verify` and
 > `ix compress`.
 >
-> **Production replacement:** Use the transparent, hash-based Endpoint 1 STARK
-> shrinker (`ix compress` / `ix compress --mode stark-zk`) and, for
-> margin-sized per-theorem proofs, `ix margin` (257-byte BLAKE3 Merkle inclusion
-> proofs over a curated 256-constant table bound to a shared transparent STARK).
+> **Production replacement:** Use the post-quantum hash-based Endpoint 1 Pure
+> Protocol `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`) pipeline
+> (`ix-prover e2e-prove --protocol v7 --v7-arity 16 --whir-terminal zk` and
+> `ix-prover whir-check --qpow 28` / `stark-export verify-v7 --tamper-test` in
+> Ix 0.6.0, pending full `ix compress` CLI wiring) and, for margin-sized
+> per-theorem proofs, `ix margin` (**513-byte `B2M16` (`BLAKE2b-512`) Merkle
+> inclusion proofs**, `≤ 524 B` wire budget, over a curated 256-constant table
+> bound to a shared STARK).
 
 ---
 
@@ -24,10 +28,10 @@
 | Endpoint / Envelope | Magic / Format | Curve | Classical Security | Post-Quantum | Production Status | CLI Entry Points |
 |---|---|---|---|---|---|---|
 | **Aiur L3 PLONK (BLS12-381, `EP2`)** | `IXL3BL1\0` + `ix-l3-verifier-v1` | BLS12-381 | **~113.4 bits** (limited by Cheon's attack on published `2^28 − 2` Filecoin setup powers; exTNFS ~126 bits) | **0 bits** (Shor) | Legacy / unsupported in production; no bundled release manifest | `ix legacy setup --bls12-381`, `ix legacy compress --backend ixvm-a --bls12-381 --aiur-stages`, `ix legacy verify --backend ixvm-a --l3-verifier` |
-| **Aiur L3 PLONK (BN254, `EP3` — removed)** | `IXL3BN1\0` (tag permanently reserved/retired) | BN254 | ~100 bits (historical; exTNFS target-group field sieve) | 0 bits (Shor) | **Removed in Ix 0.6.0 & unconditionally refused fail-closed** everywhere (including `Proof::get` and `ix legacy verify`) | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
-| **Aiur CompressGL KZG & GL-to-BN Chain (removed)** | `IXACG…`, `IXAUCH…` | BN254 | ~100 bits (historical; exTNFS) | 0 bits (Shor) | **Removed in Ix 0.6.0 & unconditionally refused fail-closed** | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
-| **Recursive KZG (retired)** | `IXCMP…`, `IXBN…` | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
-| **Groth16 wrapper (retired)** | `IXGR…` / Plonkish v2 `IXSTARK6` v2 | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
+| **Aiur L3 PLONK (BN254, `EP3` — removed)** | `IXL3BN1\0` (tag permanently reserved/retired) | BN254 | ~100 bits (historical; exTNFS target-group field sieve) | 0 bits (Shor) | **Removed in Ix 0.6.0 & unconditionally refused fail-closed** everywhere (including `Proof::get` and `ix legacy verify`) | None — re-prove with Pure `v7` + `CertiWHIR` ZK (`ix-prover e2e-prove --protocol v7 --whir-terminal zk`) |
+| **Aiur CompressGL KZG & GL-to-BN Chain (removed)** | `IXACG…`, `IXAUCH…` | BN254 | ~100 bits (historical; exTNFS) | 0 bits (Shor) | **Removed in Ix 0.6.0 & unconditionally refused fail-closed** | None — re-prove with Pure `v7` + `CertiWHIR` ZK |
+| **Recursive KZG (retired)** | `IXCMP…`, `IXBN…` | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-prove with Pure `v7` + `CertiWHIR` ZK |
+| **Groth16 wrapper (retired)** | `IXGR…` / Plonkish v2 `IXSTARK6` v2 | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-prove with Pure `v7` + `CertiWHIR` ZK |
 
 For comparison, the **supported production endpoint** (and retired `v6` STARK envelopes):
 
@@ -93,23 +97,23 @@ All legacy BLS12-381 pairing setup and retired command stubs are grouped under `
 - `ix legacy compress`
 - `ix legacy verify`
 
-### Migrating to production transparent proofs
-1. **Whole-environment / catalog compression (no trusted setup, post-quantum hash-based):**
+### Migrating to production post-quantum proofs (Ix 0.6.0)
+1. **Whole-environment Pure `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`, no trusted setup, 128-bit PQ QROM):**
    ```sh
-   ix compress <aggregate-proof-addr>
-   # Or blinded (zero-knowledge outer STARK):
-   ix compress --mode stark-zk <aggregate-proof-addr>
+   ix-prover e2e-prove --ixe <env.ixe> --ixes <manifest.ixes> \
+     --ixvm <ixvm.ixa> --aggr <aggr-v7.ixa> --out-dir ./out \
+     --protocol v7 --v7-arity 16 --whir-terminal zk --whir-preset both --whir-qpow 28
+   ix-prover whir-check cdhz25 zk ./out/whir_cdhz25_zk.bin --qpow 28
    ```
-2. **Margin-sized per-theorem proofs (257 B for 256 curated constants, ≤ 262 B):**
+2. **Margin-sized per-theorem proofs (513 B `B2M16` for 256 curated constants, `≤ 524 B` wire budget):**
    ```sh
    ix margin export --ixe <env.ixe> --consts-file <headline-256.txt> --out table.json
    ix margin prove --table table.json --out theorem.margin <Const.name>
-   # <root-hex> must be a root you verified yourself; this form checks inclusion only.
-   # A curated table cannot be bound to a whole-environment proof in 0.5 (quickstart, section 7).
-   ix margin verify --root <root-hex> --leaf <const-hex> theorem.margin
+   # <root-128-hex> must be a 64-byte B2M16 root you verified yourself; this form checks inclusion only.
+   # A curated table cannot be bound to a whole-environment proof in 0.6.0 (quickstart, section 7).
+   ix margin verify --root <root-128-hex> --leaf <const-128-hex> theorem.margin
    ```
-3. **Whole-environment benchmark compression:**
+3. **Zero-FFI Pure-Lean verification of Pure `v7` `F9 00` root proofs:**
    ```sh
-   ix dev bench run --backend ixvm --env-mode compress --env-compression stark
-   ix dev bench run --backend ixvm --env-mode compress --env-compression stark-zk
+   lake -d MultiStark exe stark-export verify-v7 --tamper-test <v7.vk.bin> <root.claims> <root.f900>
    ```
