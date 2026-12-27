@@ -1,0 +1,90 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  Interim, hand-written specification of VZEROUPPER, in the format of Intel's machine-readable spec
+  (bugfinders/KrakenSDM/tool/sdm/data/instruction/*.xml).
+
+  Source: Intel 64 and IA-32 Architectures Software Developer's Manual, Order Number 325462-093US,
+  Vol. 2C 5-776, "VZEROUPPER-Zero Upper Bits of YMM and ZMM Registers" (opcode table, Instruction
+  Operand Encoding, Description, Operation, Other Exceptions), and Vol. 2A 2-32, Table 2-25 "Type 8
+  Class Exception Conditions".
+
+  The machine-readable spec at the pinned release has no form for VZEROUPPER (no instruction file
+  and no xed_iform); Intel tracks this as https://github.com/intel/SDM/issues/11. This file is our
+  transcription of that page's Operation section, and is to be deleted once Intel publishes
+  VZEROUPPER upstream (`generate.py` then fails until it is).
+
+  Transcription notes:
+  - Operation (PDF):
+        IF (64-bit mode) limit := 15 ELSE limit := 7
+        FOR i in 0 .. limit: simd_reg_file[i][MAXVL-1:128] := 0
+    Here `limit` is computed the same way, and `simd_reg_file[i][MAXVL-1:128]` is `ZMM[i][128 +: 384]`:
+    MAXVL is 512, the width of the spec's ZMM registers, which hold the overlapping XMM, YMM and ZMM
+    state. Registers above `limit` (ZMM16-ZMM31 in 64-bit mode) are not written.
+  - Encoding "VEX.128.0F.WIG 77": VEX.L = 0 (VEX.L = 1 is VZEROALL), no SIMD prefix, map 0F, W ignored,
+    no ModRM byte. Written as "VEX.L0.NP.0F.WIG 77", as the spec writes such encodings.
+  - Exceptions, Type 8 (Table 2-25), in the order and with the condition names the spec's VEX forms
+    use (e.g. VMOVUPS_XMMdq_XMMdq_10): LOCK prefix, real or virtual-8086 mode, CR4.OSXSAVE = 0,
+    XCR0[2:1] != 11b (XCR0_AVX_0), #NM if CR0.TS = 1. "VEX.vvvv != 1111B" is the decode check the
+    spec's VEX forms without a vvvv operand use. The CPUID.AVX check is omitted, as in the spec's AVX
+    forms.
+  - Form and xed_iform name are XED's (VZEROUPPER).
+-->
+<instruction>
+ <iform-group>
+  <iform name="VZEROUPPER" xed_iform="VZEROUPPER" encoding="VEX.L0.NP.0F.WIG 77" opcode="77" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Instr_VZEROUPPER</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     </decode_args>
+    <read_instr/><decode_checks>
+     <code>if not ((not context.vvvv[3] == 0b1) and (not context.vvvv[2:0] == 0b111)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip;</code>
+     </pre_execute>
+    <execute>
+     <code>Instr_VZEROUPPER();</code>
+     </execute>
+    <post_execute>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VZEROUPPER">
+    </assembly-syntax>
+   <cpuid-group name="AVX"><cpuid-flag>AVX</cpuid-flag></cpuid-group>
+   </iform>
+  </iform-group>
+ <operation name="VZEROUPPER" variant_kind="Standard variant" mnemonic="VZEROUPPER">
+  <code>let limit := if In_64Bit_Mode() then 15 else 7;</code>
+  <code>for i := 0 to limit do</code>
+  <code>    ZMM[i][128 +: 384] := Zero(384);</code>
+  <code>endfor;</code>
+  <callee>In_64Bit_Mode</callee>
+  <callee>Std::Bits::Zero</callee>
+  <var-used>ZMM</var-used>
+  </operation>
+ <category>avx</category>
+ </instruction>

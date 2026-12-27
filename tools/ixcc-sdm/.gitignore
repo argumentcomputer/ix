@@ -1,0 +1,7 @@
+.lake/
+lake-manifest.json
+tool/sdm/
+tool/sdm-download.*
+IxCCSdm/Generated/
+__pycache__/
+translate/__pycache__/

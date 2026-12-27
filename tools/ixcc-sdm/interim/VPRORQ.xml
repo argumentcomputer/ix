@@ -1,0 +1,973 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  Interim, hand-written specification of VPRORQ, in the format of Intel's machine-readable spec
+  (bugfinders/KrakenSDM/tool/sdm/data/instruction/*.xml).
+
+  Source: Intel 64 and IA-32 Architectures Software Developer's Manual, Order Number 325462-093US,
+  Vol. 2C 5-614 and 5-615, "VPRORD/VPRORVD/VPRORQ/VPRORVQ-Bit Rotate Right" (opcode table, Instruction
+  Operand Encoding, Description, Operation: RIGHT_ROTATE_QWORDS and "VPRORQ (EVEX encoded versions)"),
+  the same pages as VPRORD.xml. Only VPRORQ is transcribed here; VPRORVD and VPRORVQ are not Kraken
+  instructions.
+
+  The machine-readable spec at the pinned release has no form for VPRORQ (no instruction file and no
+  xed_iform); Intel tracks this as https://github.com/intel/SDM/issues/11. This file is our
+  transcription of that page's Operation section, and is to be deleted once Intel publishes VPRORQ
+  upstream (`generate.py` then fails until it is).
+
+  Transcription notes:
+  - Operation (PDF):
+        RIGHT_ROTATE_QWORDS(SRC, COUNT_SRC)
+        COUNT := COUNT_SRC modulo 64;
+        DEST[63:0] := (SRC >> COUNT) | (SRC << (64 - COUNT));
+
+        VPRORQ (EVEX encoded versions)
+        (KL, VL) = (2, 128), (4, 256), (8, 512)
+        FOR j := 0 TO KL-1
+            i := j * 64
+            IF k1[j] OR *no writemask* THEN
+                IF (EVEX.b = 1) AND (SRC1 *is memory*)
+                    THEN DEST[i+63:i] := RIGHT_ROTATE_QWORDS( SRC1[63:0], imm8)
+                    ELSE DEST[i+63:i] := RIGHT_ROTATE_QWORDS(SRC1[i+63:i], imm8)
+                FI;
+            ELSE
+                IF *merging-masking* THEN *DEST[i+63:i] remains unchanged*
+                ELSE *zeroing-masking* DEST[i+63:i] := 0
+                FI
+            FI;
+        ENDFOR
+        DEST[MAXVL-1:VL] := 0
+    These are transcribed exactly as VPRORD.xml transcribes VPRORD (see its notes), with 64-bit
+    elements: one form per vector length, register or memory source, and merging (_MASK, operation
+    PRORQ_m) or zeroing (_ZERO, operation PRORQ_z) masking. With broadcast the memory operand is a
+    quadword (`Masked_Vector_Mem_Read` with `element_size` 64).
+  - Encoding "EVEX.128/256/512.66.0F.W1 72 /0 ib", Op/En A: as VPRORD with EVEX.W1. Tuple type Full:
+    the compressed displacement is the vector length in bytes, or 8 with broadcast.
+  - Exceptions: as VPRORD's, with EVEX.W = 0 #UD (VEX_W_0) in place of EVEX.W = 1. VPRORD and VPRORQ
+    share opcode 72 /0 and differ by EVEX.W only; the spec writes such pairs (VPERMI2D/VPERMI2Q,
+    76 /r) with the same decode checks and the EVEX.W condition among the exceptions, as here.
+  - Form names follow the spec's EVEX forms (XED's iform plus _MASK or _ZERO); xed_iform names are
+    XED's (VPRORQ_XMMu64_MASKmskw_XMMu64_IMM8_AVX512, ...).
+-->
+<instruction>
+ <iform-group>
+  <iform name="VPRORQ_XMMu64_MASKmskw_XMMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_XMMu64_MASKmskw_XMMu64_IMM8_AVX512" encoding="EVEX.L0.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_XMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_XMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 128;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let old := Read_XMM(context.evex_v4 ++ context.vvvv, register_size);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_XMM(Calculate_RM(mod, rm, context), register_size);</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_XMM(context.evex_v4 ++ context.vvvv, result, (context.vex_prefix_present or context.evex_prefix_present));</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>xmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>xmm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_128"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_128_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="128"/>
+   </iform>
+  <iform name="VPRORQ_XMMu64_MASKmskw_XMMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_XMMu64_MASKmskw_XMMu64_IMM8_AVX512" encoding="EVEX.L0.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_XMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_XMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 128;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_XMM(Calculate_RM(mod, rm, context), register_size);</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_XMM(context.evex_v4 ++ context.vvvv, result, (context.vex_prefix_present or context.evex_prefix_present));</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>xmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>xmm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_128"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_128_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="128"/>
+   </iform>
+  <iform name="VPRORQ_XMMu64_MASKmskw_MEMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_XMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L0.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_XMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_XMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 128;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 16;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let old := Read_XMM(context.evex_v4 ++ context.vvvv, register_size);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_XMM(context.evex_v4 ++ context.vvvv, result, (context.vex_prefix_present or context.evex_prefix_present));</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>xmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m128<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_128"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_128_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="128"/>
+   </iform>
+  <iform name="VPRORQ_XMMu64_MASKmskw_MEMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_XMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L0.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_XMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 128;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 16;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_XMM(context.evex_v4 ++ context.vvvv, result, (context.vex_prefix_present or context.evex_prefix_present));</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>xmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m128<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_128"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_128_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="128"/>
+   </iform>
+  <iform name="VPRORQ_YMMu64_MASKmskw_YMMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_YMMu64_MASKmskw_YMMu64_IMM8_AVX512" encoding="EVEX.L1.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_YMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_YMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 256;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let old := Read_YMM(context.evex_v4 ++ context.vvvv);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_YMM(Calculate_RM(mod, rm, context));</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_YMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>ymm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>ymm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_256"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_256_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="256"/>
+   </iform>
+  <iform name="VPRORQ_YMMu64_MASKmskw_YMMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_YMMu64_MASKmskw_YMMu64_IMM8_AVX512" encoding="EVEX.L1.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_YMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_YMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 256;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_YMM(Calculate_RM(mod, rm, context));</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_YMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>ymm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>ymm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_256"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_256_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="256"/>
+   </iform>
+  <iform name="VPRORQ_YMMu64_MASKmskw_MEMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_YMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L1.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_YMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_YMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 256;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 32;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let old := Read_YMM(context.evex_v4 ++ context.vvvv);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_YMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>ymm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m256<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_256"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_256_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="256"/>
+   </iform>
+  <iform name="VPRORQ_YMMu64_MASKmskw_MEMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_YMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L1.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_YMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 256;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 32;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_YMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>ymm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m256<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_256"><cpuid-flag>AVX512F</cpuid-flag><cpuid-flag>AVX512VL</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_256_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="256"/>
+   </iform>
+  <iform name="VPRORQ_ZMMu64_MASKmskw_ZMMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_ZMMu64_MASKmskw_ZMMu64_IMM8_AVX512" encoding="EVEX.L2.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_ZMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_ZMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 512;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let old := Read_ZMM(context.evex_v4 ++ context.vvvv);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_ZMM(Calculate_RM(mod, rm, context));</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_ZMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>zmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>zmm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_512"><cpuid-flag>AVX512F</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_512_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="512"/>
+   </iform>
+  <iform name="VPRORQ_ZMMu64_MASKmskw_ZMMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_ZMMu64_MASKmskw_ZMMu64_IMM8_AVX512" encoding="EVEX.L2.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_And</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Calculate_RM</callee>
+   <callee>Current_Mode</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_ZMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_ZMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 512;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let src1 := Read_ZMM(Calculate_RM(mod, rm, context));</code>
+     <code>let imm8 := Mem_Fetch?(ip, 8);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01) and (context.evex_b == 0b0)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_ZMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>zmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>zmm<subscript>2</subscript></varname></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_512"><cpuid-flag>AVX512F</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_512_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="512"/>
+   </iform>
+  <iform name="VPRORQ_ZMMu64_MASKmskw_MEMu64_IMM8_AVX512_MASK" xed_iform="VPRORQ_ZMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L2.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Read_ZMM</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_ZMM</callee>
+   <callee>Instr_PRORQ_m</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 512;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 64;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let old := Read_ZMM(context.evex_v4 ++ context.vvvv);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_m(element_size, register_size, old, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_ZMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>zmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m512<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_512"><cpuid-flag>AVX512F</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_512_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="512"/>
+   </iform>
+  <iform name="VPRORQ_ZMMu64_MASKmskw_MEMu64_IMM8_AVX512_ZERO" xed_iform="VPRORQ_ZMMu64_MASKmskw_MEMu64_IMM8_AVX512" encoding="EVEX.L2.66.0F.W1 72 /0 ib" opcode="72" valid32="V" valid64="V">
+   <callee>Std::Boolean::Not</callee>
+   <callee>Std::Boolean::Strict_Or</callee>
+   <callee>Std::Integer::Positive_Divide</callee>
+   <callee>Std::Bits::Add_int</callee>
+   <callee>Std::Bits::Append</callee>
+   <callee>Std::Bits::Eq</callee>
+   <callee>Current_Mode</callee>
+   <callee>Effective_Address</callee>
+   <callee>Handle_RIP_Relative_Address</callee>
+   <callee>Masked_Vector_Mem_Read</callee>
+   <callee>Mem_Fetch</callee>
+   <callee>Read_Mask</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Report_Not_Available_Exception</callee>
+   <callee>Write_ZMM</callee>
+   <callee>Instr_PRORQ_z</callee>
+   <var-used>True</var-used>
+   <var-used>Real_Address_Mode</var-used>
+   <var-used>Virtual_8086_Mode</var-used>
+   <var-used>CR4</var-used>
+   <var-used>CR0</var-used>
+   <var-used>XCR0</var-used>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     <code>let register_size := 512;</code>
+     <code>let element_size := 64;</code>
+     </decode_args>
+    <read_instr><code>let disp8n := if context.evex_b == 0b1 then element_size / 8 else 64;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     <code>let k := Read_Mask(context.evex_aaa);</code>
+     <code>let imm8 := Mem_Fetch?(next_ip0, 8);</code>
+     <code>let effective_address := Handle_RIP_Relative_Address(address_size, is_rip_relative, ea_offset, next_ip0 + 1);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.vex_pp == 0b01)) then Report_Invalid_Opcode!(); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>ModeRealOrVirtual</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>VEX_W_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR4_OSXSAVE_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>XCR0_AVX_0</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><exception_check><exception_condition>CR0_TS_1</exception_condition>
+     <exception_fault>#NM</exception_fault>
+     </exception_check><pre_execute>
+     <code>let src1 := Masked_Vector_Mem_Read?(register_size, element_size, context.evex_b == 0b1, k, segment, effective_address, fault_suppression=&gt;True);</code>
+     <code>Next_IP := next_ip0 + 1;</code>
+     </pre_execute>
+    <execute>
+     <code>let result := Instr_PRORQ_z(element_size, register_size, k, src1, imm8);</code>
+     </execute>
+    <post_execute>
+     <code>Write_ZMM(context.evex_v4 ++ context.vvvv, result);</code>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="VPRORQ">
+    <asm-operand><varname>zmm<subscript>1</subscript></varname></asm-operand>
+    <asm-operand><varname>{k1}{z}</varname></asm-operand>
+    <asm-operand><varname>m512<subscript>2</subscript></varname><footnoteref linkend="b"/><footnoteref linkend="f"/></asm-operand>
+    <asm-operand><varname>imm8</varname></asm-operand>
+    </assembly-syntax>
+   <cpuid-group name="AVX512F_512"><cpuid-flag>AVX512F</cpuid-flag></cpuid-group>
+   <cpuid-group name="AVX512F_512_AVX10"><cpuid-flag>AVX10.1</cpuid-flag></cpuid-group>
+   <encoding-size name="element_size" size="64"/>
+   <encoding-size name="register_size" size="512"/>
+   </iform>
+ </iform-group>
+ <operation name="PRORQ_m" variant_kind="Masking variant" mnemonic="VPRORQ">
+  <code>let elements := register_size / element_size;</code>
+  <code>var result := Zero(register_size);</code>
+  <code>for j := 0 to elements-1 do</code>
+  <code>    if k[j] == 0b1 then</code>
+  <code>        let src := src1[j *: element_size];</code>
+  <code>        let count := Unsigned(imm8) % 64;</code>
+  <code>        result[j *: element_size] := Shift_Right_Logical(src, count) or Shift_Left_Logical(src, 64 - count);</code>
+  <code>    else</code>
+  <code>        result[j *: element_size] := old[j *: element_size];</code>
+  <code>    endif;</code>
+  <code>endfor;</code>
+  <callee>Std::Integer::Le</callee>
+  <callee>Std::Integer::Lt</callee>
+  <callee>Std::Integer::Multiply</callee>
+  <callee>Std::Integer::Positive_Divide</callee>
+  <callee>Std::Integer::Positive_Remainder</callee>
+  <callee>Std::Integer::Subtract</callee>
+  <callee>Std::Bits::Unsigned</callee>
+  <callee>Std::Bits::Eq</callee>
+  <callee>Std::Bits::Or</callee>
+  <callee>Std::Bits::Zero</callee>
+  <callee>Std::Bits::Shift_Left</callee>
+  <callee>Std::Bits::Shift_Right_Logical</callee>
+  <input name="element_size" type="Integer"/>
+  <input name="register_size" type="Integer"/>
+  <input name="old" type="Bits(register_size)"/>
+  <input name="k" type="Bits(64)"/>
+  <input name="src1" type="Bits(register_size)"/>
+  <input name="imm8" type="Bits(8)"/>
+  <output name="result" type="Bits(register_size)"/>
+  </operation>
+ <operation name="PRORQ_z" variant_kind="Zeroing variant" mnemonic="VPRORQ">
+  <code>let elements := register_size / element_size;</code>
+  <code>var result := Zero(register_size);</code>
+  <code>for j := 0 to elements-1 do</code>
+  <code>    if k[j] == 0b1 then</code>
+  <code>        let src := src1[j *: element_size];</code>
+  <code>        let count := Unsigned(imm8) % 64;</code>
+  <code>        result[j *: element_size] := Shift_Right_Logical(src, count) or Shift_Left_Logical(src, 64 - count);</code>
+  <code>    else</code>
+  <code>        result[j *: element_size] := Zero(element_size);</code>
+  <code>    endif;</code>
+  <code>endfor;</code>
+  <callee>Std::Integer::Le</callee>
+  <callee>Std::Integer::Lt</callee>
+  <callee>Std::Integer::Multiply</callee>
+  <callee>Std::Integer::Positive_Divide</callee>
+  <callee>Std::Integer::Positive_Remainder</callee>
+  <callee>Std::Integer::Subtract</callee>
+  <callee>Std::Bits::Unsigned</callee>
+  <callee>Std::Bits::Eq</callee>
+  <callee>Std::Bits::Or</callee>
+  <callee>Std::Bits::Zero</callee>
+  <callee>Std::Bits::Shift_Left</callee>
+  <callee>Std::Bits::Shift_Right_Logical</callee>
+  <input name="element_size" type="Integer"/>
+  <input name="register_size" type="Integer"/>
+  <input name="k" type="Bits(64)"/>
+  <input name="src1" type="Bits(register_size)"/>
+  <input name="imm8" type="Bits(8)"/>
+  <output name="result" type="Bits(register_size)"/>
+  </operation>
+ <category>avx512</category>
+ </instruction>

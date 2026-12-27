@@ -1,0 +1,120 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  Interim, hand-written specification of NOP, in the format of Intel's machine-readable spec
+  (bugfinders/KrakenSDM/tool/sdm/data/instruction/*.xml).
+
+  Source: Intel 64 and IA-32 Architectures Software Developer's Manual, Order Number 325462-093US,
+  Vol. 2B 4-160, "NOP-No Operation" (opcode table, Instruction Operand Encoding, Operation, Flags
+  Affected, Exceptions), and the note on Vol. 2D 6-32 ("XCHG (E)AX, (E)AX (encoded instruction byte
+  is 90H) is an alias for NOP regardless of data size prefixes, including REX.W").
+
+  The machine-readable spec at the pinned release has no form for NOP (no instruction file and no
+  xed_iform); Intel tracks this as https://github.com/intel/SDM/issues/11. This file is our
+  transcription of that page's Operation section, restricted to 64-bit mode, and is to be deleted
+  once Intel publishes NOP upstream (`generate.py` then fails until it is).
+
+  Transcription notes:
+  - The Operation section is prose: NOP "performs no operation", "does not alter the content of a
+    register and will not issue a memory operation", and changes no machine context except the
+    instruction pointer. So every form's execute section is empty (there is no `<operation>`), and
+    no form reads or writes a register or memory. The memory form computes its effective address only to find where the
+    instruction ends (`next_ip0`), as LEA's form does; the address itself is unused.
+  - Flags Affected: none. Exceptions (all operating modes): #UD if the LOCK prefix is used.
+  - The PDF's opcode column reads "NP 90" and "NP 0F 1F /0", but the same page lists "NOP r/m16"
+    (which takes a 66 prefix) and the 2-byte sequence "66 NOP" (66 90H) as NOPs, and Vol. 2D 6-32
+    says 90H is NOP regardless of data size prefixes. "NP" (no 66, F2 or F3 prefix) is therefore
+    not kept in the encoding strings below; F2 and F3 are rejected by the decode checks instead.
+  - Bytes this page does not describe as NOP fail closed, with a spec failure (Unimplemented_Feature)
+    rather than #UD, since processors execute them as other instructions: 90 with REX.B (or REX2's
+    B4) is XCHG with r8 (Vol. 2D 6-32, "90+rd"), F3 90 is PAUSE, and F2 90 and F2/F3 0F 1F are
+    outside the page's "NP" opcodes (no form in the spec has F2/F3 0F 1F either). A 66 prefix is
+    accepted, as above.
+  - Form and xed_iform names are XED's (NOP_90, NOP_GPRv_0F1F, NOP_MEMv_0F1F).
+-->
+<instruction>
+ <iform-group>
+  <iform name="NOP_90" xed_iform="NOP_90" encoding="90" opcode="90" valid32="V" valid64="V">
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Unimplemented_Feature</callee>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     </decode_args>
+    <read_instr/><decode_checks>
+     <code>if not ((context.rep_prefix == 0) and (context.rex_b3 == 0b0) and (context.rex_b4 == 0b0)) then Unimplemented_Feature("90 with REX.B, REX2.B4, F2 or F3: not NOP"); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip;</code>
+     </pre_execute>
+    <execute>
+     </execute>
+    <post_execute>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="NOP">
+    </assembly-syntax>
+   </iform>
+  <iform name="NOP_GPRv_0F1F" xed_iform="NOP_GPRv_0F1F" encoding="0F 1F /0" opcode="1f" valid32="V" valid64="V">
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Unimplemented_Feature</callee>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     </decode_args>
+    <read_instr/><decode_checks>
+     <code>if not ((context.rep_prefix == 0)) then Unimplemented_Feature("0F 1F with F2 or F3: not described as NOP"); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := ip;</code>
+     </pre_execute>
+    <execute>
+     </execute>
+    <post_execute>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="NOP">
+    <asm-operand><varname>rv</varname></asm-operand>
+    </assembly-syntax>
+   <encoding-size name="operand_size" size="16/32"/>
+   </iform>
+  <iform name="NOP_MEMv_0F1F" xed_iform="NOP_MEMv_0F1F" encoding="0F 1F /0" opcode="1f" valid32="V" valid64="V">
+   <callee>Effective_Address</callee>
+   <callee>Report_Invalid_Opcode</callee>
+   <callee>Unimplemented_Feature</callee>
+   <var-used>Next_IP</var-used>
+   <instr_code>
+    <decode_args>
+     </decode_args>
+    <read_instr><code>let disp8n := 1;</code>
+     <code>let (ea_offset, segment, next_ip0, is_rip_relative, base_uses_rsp) := Effective_Address?(address_size, context, mod, rm, disp8n, ip);</code>
+     </read_instr><decode_checks>
+     <code>if not ((context.rep_prefix == 0)) then Unimplemented_Feature("0F 1F with F2 or F3: not described as NOP"); endif;</code>
+     </decode_checks>
+    <exception_checks>
+     </exception_checks>
+    <exception_check><exception_condition>LockPrefix</exception_condition>
+     <exception_fault>#UD</exception_fault>
+     </exception_check><pre_execute>
+     <code>Next_IP := next_ip0;</code>
+     </pre_execute>
+    <execute>
+     </execute>
+    <post_execute>
+     </post_execute>
+    </instr_code>
+   <assembly-syntax mnemonic="NOP">
+    <asm-operand><varname>mv</varname></asm-operand>
+    </assembly-syntax>
+   <encoding-size name="operand_size" size="16/32"/>
+   </iform>
+  </iform-group>
+ <category>misc</category>
+ </instruction>
